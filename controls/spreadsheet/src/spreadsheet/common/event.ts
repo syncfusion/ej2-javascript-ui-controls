@@ -330,6 +330,18 @@ export const refreshChartCellModel: string = 'refreshChartCellModel';
 /** @hidden */
 export const refreshImagePosition: string = 'refreshImagePosition';
 /** @hidden */
+export const shapeTextEdit: string = 'shapeTextEdit';
+/** @hidden */
+export const renderRichText: string = 'renderRichText';
+/** @hidden */
+export const setShape: string = 'setShape';
+/** @hidden */
+export const deleteShape: string = 'deleteShape';
+/** @hidden */
+export const refreshShapeObj: string = 'refreshShapeObj';
+/** @hidden */
+export const showShapePane: string = 'showShapePane';
+/** @hidden */
 export const updateTableWidth: string = 'updateTableWidth';
 /** @hidden */
 export const focusBorder: string = 'focusBorder';
@@ -347,6 +359,20 @@ export const removeDesignChart: string = 'removeDesignChart';
 export const chartDesignTab: string = 'chartDesignTab';
 /** @hidden */
 export const undoRedoForChartDesign: string = 'undoRedoForChartDesign';
+/** @hidden */
+export const activateShapeDrawMode: string = 'activateShapeDrawMode';
+/** @hidden */
+export const renderShapes: string = 'renderShapes';
+/** @hidden */
+export const insertShapeFormat: string = 'insertShapeFormat';
+/** @hidden */
+export const removeShapeFormat: string = 'removeShapeFormat';
+/** @hidden */
+export const createShapeColorPickers: string = 'createShapeColorPickers';
+/** @hidden */
+export const editShapeText: string = 'editShapeText';
+/** @hidden */
+export const refreshShapePaneUI: string = 'refreshShapePaneUI';
 /** @hidden */
 export const protectWorkbook: string = 'protectWorkbook';
 /** @hidden */
@@ -411,3 +437,5 @@ export const insertFormControl: string = 'insertFormControl';
 export const cellSave: string = 'cellSave';
 /** @hidden */
 export const formControlUndoRedo: string = 'formControlUndoRedo';
+/** @hidden */
+export const getLocalizedFormulaSyntax: string = 'getLocalizedFormulaSyntax';

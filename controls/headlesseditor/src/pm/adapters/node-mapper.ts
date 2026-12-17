@@ -3,6 +3,13 @@ import { EditorNode, TextNode } from '../../core/model/editor-node';
 import { Mark } from '../../core/model/mark';
 import { PMMarkType, PMNodeType } from '../pm-guard';
 
+/** The JSON-omission flags carried on a raw attribute spec. */
+interface IOmitSpec {
+    omitWhenNull?: boolean;
+    omitWhenDefault?: boolean;
+    default?: unknown;
+}
+
 /**
  * NodeMapper — converts individual EditorNode ↔ ProseMirror Node.
  *
@@ -56,7 +63,7 @@ export class NodeMapper {
         if (pmNode.isText) {
             const marks: Mark[] = (pmNode.marks ?? []).map((m: PMMark) => ({
                 type: m.type.name,
-                attrs: (m.attrs ?? {}) as Record<string, unknown>
+                attrs: NodeMapper.copyAttrs(m.attrs, m.type.spec.attrs)
             }));
             const textNode: TextNode = {
                 type: 'text',
@@ -69,12 +76,7 @@ export class NodeMapper {
         }
 
         // Collect attrs
-        const attrs: Record<string, unknown> = {};
-        if (pmNode.attrs) {
-            for (const key of Object.keys(pmNode.attrs)) {
-                attrs[key as string] = pmNode.attrs[key as string];
-            }
-        }
+        const attrs: Record<string, unknown> = NodeMapper.copyAttrs(pmNode.attrs, pmNode.type.spec.attrs);
 
         // Recursively convert children
         const children: EditorNode[] = [];
@@ -88,5 +90,38 @@ export class NodeMapper {
             children,
             marks: []
         };
+    }
+
+    /**
+     * Copies node or mark attributes for the document JSON, leaving out
+     * attributes whose spec sets `omitWhenNull` while their value is `null`, and
+     * attributes whose spec sets `omitWhenDefault` while their value equals the default.
+     *
+     * @param {Object} pmAttrs - The ProseMirror attributes.
+     * @param {Object} attrSpecs - The raw attribute specs of the node or mark type.
+     * @returns {Object} The attributes to expose.
+     */
+    private static copyAttrs(
+        pmAttrs: Readonly<Record<string, unknown>> | null | undefined,
+        attrSpecs: Readonly<Record<string, unknown>> | null | undefined
+    ): Record<string, unknown> {
+        const attrs: Record<string, unknown> = {};
+        if (!pmAttrs) {
+            return attrs;
+        }
+        for (const key of Object.keys(pmAttrs)) {
+            const value: unknown = pmAttrs[key as string];
+            const spec: IOmitSpec | undefined = attrSpecs
+                ? attrSpecs[key as string] as IOmitSpec | undefined
+                : undefined;
+            if (value === null && spec && spec.omitWhenNull) {
+                continue;
+            }
+            if (spec && spec.omitWhenDefault && value === spec.default) {
+                continue;
+            }
+            attrs[key as string] = value;
+        }
+        return attrs;
     }
 }

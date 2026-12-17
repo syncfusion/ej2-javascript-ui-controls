@@ -182,9 +182,10 @@ export interface BodyInsets {
     readonly bottom?: number | undefined;
 }
 /**
- * @private
  * Typed MVP state read from `wps:bodyPr`.
  * Residual `prstTxWarp` / 3D / extLst / unknown attrs are flagged, not modeled.
+ *
+ * @private
  */
 export interface BodyPropertiesState {
     readonly verticalAnchor: TextAnchoring | undefined;
@@ -616,7 +617,10 @@ export function buildBodyPrElement(state: {
     }
     if (state.textWrapInside !== undefined) {
         if (!isTextBodyWrap(state.textWrapInside)) {
-            throw new DocxError('content/invalid-shape', `Invalid bodyPr wrap "${String(state.textWrapInside)}" (schema: none|square only)`);
+            throw new DocxError(
+                'content/invalid-body-wrap',
+                `Invalid bodyPr wrap "${String(state.textWrapInside)}". Allowed values: none | square`
+            );
         }
         attributes.push({
             namespaceUri: '',
@@ -734,8 +738,10 @@ export function hasModeledBodyPrFields(state: {
         state.autoFit !== undefined);
 }
 /**
+ * Re-export Emus brand helper for encode callers that store inset EMUs.
+ *
  * @private
- * Re-export Emus brand helper for encode callers that store inset EMUs. */
+ */
 export type BodyInsetEmus = Emus;
 
 /**

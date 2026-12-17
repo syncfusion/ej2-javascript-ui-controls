@@ -14,15 +14,15 @@ export class OptionFetcher {
      *
      * Mirrors `useFetchOptions` (utils.tsx lines 359–471).
      *
-     * @param componentOptions - Options config (array fallback handled by
+     * @param {any} componentOptions - Options config (array fallback handled by
      *   caller; this method only handles `type==='url'` objects).
-     * @param componentId - Id of the requesting component (for stale
+     * @param {string} componentId - Id of the requesting component (for stale
      *   avoidance by the caller). Not used internally beyond tagging.
-     * @param formValues - Current form values (id-keyed) used to resolve
+     * @param {Record<string, any>} formValues - Current form values (id-keyed) used to resolve
      *   `{field}` references when `components` is provided.
-     * @param components - Schema components used to map name-keyed context
+     * @param {FormNode[]} components - Schema components used to map name-keyed context
      *   from id-keyed `formValues`.
-     * @returns Promise resolving to the option array (or empty array on
+     * @returns {Promise} Promise resolving to the option array (or empty array on
      *   error / non-url config). Never rejects — errors are caught and return `[]`.
      */
     public static fetch(
@@ -31,7 +31,7 @@ export class OptionFetcher {
         formValues?: Record<string, any>,
         components?: FormNode[]
     ): Promise<{ id: string; options: string[] }> {
-        const isUrlType =
+        const isUrlType: boolean =
             componentOptions &&
             typeof componentOptions === 'object' &&
             !Array.isArray(componentOptions) &&
@@ -44,7 +44,7 @@ export class OptionFetcher {
 
         const urlConfig: any = componentOptions;
 
-        return new Promise<{ id: string; options: string[] }>((resolve) => {
+        return new Promise<{ id: string; options: string[] }>((resolve: (value: { id: string; options: string[] }) => void) => {
             try {
                 const headers: Record<string, string> = {};
 
@@ -57,7 +57,7 @@ export class OptionFetcher {
                 }
 
                 // Create DataManager with selected adaptor
-                const dataManager = new DataManager({
+                const dataManager: DataManager = new DataManager({
                     url: urlConfig.url,
                     adaptor: getAdaptorInstance(urlConfig.adaptorType),
                     headers: Object.keys(headers).length ? headers : undefined

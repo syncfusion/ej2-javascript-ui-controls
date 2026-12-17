@@ -315,7 +315,6 @@ export class DashboardLayout extends Component<HTMLElement> implements INotifyPr
     private isWindowResizing: boolean = false;
     private isManualRefresh: boolean = false;
 
-
     /**
      * If allowDragging is set to true, then the DashboardLayout allows you to drag and reorder the panels.
      *
@@ -785,7 +784,7 @@ export class DashboardLayout extends Component<HTMLElement> implements INotifyPr
         const templateFn: Function = this.templateParser(content);
         const templateElements: HTMLElement[] = [];
         if (((<string>content)[0] === '.' || (<string>content)[0] === '#') &&
-            document.querySelector(<string>content).tagName !== 'SCRIPT') {
+            !isNullOrUndefined(document.querySelector(content)) && document.querySelector(<string>content).tagName !== 'SCRIPT') {
             const eleVal: HTMLElement = <HTMLElement>document.querySelector(<string>content);
             if (!isNullOrUndefined(eleVal)) {
                 if (eleVal.style.display === 'none') {
@@ -888,6 +887,7 @@ export class DashboardLayout extends Component<HTMLElement> implements INotifyPr
                 this.panelContent.appendChild(this.panelBody);
                 this.renderReactTemplates();
             }
+
         }
         return cellElement;
     }

@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-gantt/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-gantt)
-
 # JavaScript Gantt Control
 
 The [JavaScript Gantt](https://www.syncfusion.com/gantt-sdk/javascript-gantt-chart?utm_source=npm&utm_medium=listing&utm_campaign=javascript-gantt-npm) control is a project planning and management tool used to display and manage hierarchical tasks with timeline details. It helps assess how long a project should take, determine the resources needed, manage the dependencies between tasks, and plan the order in which the tasks should be completed.

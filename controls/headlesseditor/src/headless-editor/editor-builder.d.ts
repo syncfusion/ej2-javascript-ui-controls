@@ -16,12 +16,13 @@ import { DocumentRoot } from '../core/model/editor-node';
 import { PMPlugin } from '../pm/pm-guard';
 import { IntegrationManager } from '../pm/integration/integration-manager';
 import { EditorConfig } from '../core/model/editor-config';
-import { ExtensionManager } from '../extensions/extension-manager';
-import { ExtensionCompiler } from '../extensions/extension-compiler';
+import { ExtensionManager } from '../core/extensions/extension-manager';
+import { ExtensionCompiler } from '../core/extensions/extension-compiler';
 import { EventBus } from '../core/events/event-bus';
 import { CommandRegistry } from '../core/commands/registry';
 import { HeadlessEditor } from './headless-editor';
 import { UploadStateRegistry } from '../core/services/upload-state-registry';
+import { EditorStorage } from '../core/extensions/extension-storage';
 import { DiagnosticsService } from '../core/diagnostics';
 import { CommandManager } from '../core/commands/manager';
 /**
@@ -38,6 +39,15 @@ export interface EditorBuilderOptions {
     extensionManager?: ExtensionManager;
     extensionCompiler: ExtensionCompiler;
     commandManager: CommandManager;
+    /** Per-instance extension storage. One entry for every registered extension. */
+    storage: EditorStorage;
+    /**
+     * The merged editor configuration (defaults applied). The Editor instance
+     * receives this exact object, so runtime mutations performed through
+     * `editor.setOptions()` are observable by plugins that captured a reference
+     * to it during initialization.
+     */
+    config: EditorConfig;
 }
 /**
  * EditorBuilder — internal factory for Editor initialization.
@@ -56,6 +66,7 @@ export declare class EditorBuilder {
     private extensionCompiler;
     private diagnostics;
     private commandManager;
+    private storage;
     integration: IntegrationManager;
     /**
      * Compiled extension artifacts. Set after `_initializeExtensions()` runs.
@@ -164,7 +175,7 @@ export declare class EditorBuilder {
      *   3. focusBlurPlugin        — bridges DOM focus/blur events to EventBus
      *   4. specialNodeDeletionPlugin — two-beat selection/deletion for built-in special blocks
      *   5. compileInputRulesPlugin     — text-pattern → command dispatch (NEW)
-     *   6. ...artifacts.plugins        — plugins contributed by extensions (last)
+     *   (extension plugins are appended later through `initializedPlugins()`)
      *
      * **Why History Must Be First:**
      * The history plugin tracks all editor state changes to build the undo/redo stacks.
@@ -178,6 +189,26 @@ export declare class EditorBuilder {
      * @throws {Error} If history plugin is not found at index 0 after assembly.
      */
     private buildPlugins;
+    /**
+     * Node names opted into two-step deletion by custom extensions.
+     *
+     * Only `selectNodeOnDelete === true` participates. Each such extension
+     * contributes every non-inline name from `nodes()`. A throw or a non-array
+     * result skips that extension. Built-in names stay in the plugin.
+     *
+     * @returns {string[]} Block node names to pass as `nodeNames`.
+     */
+    private collectSpecialNodeNames;
+    /**
+     * Returns the extension-contributed plugins produced after
+     * `bindEditorAndFinalize()` has run. The caller is responsible for
+     * appending these to the live EditorState via `integration.addPlugins`,
+     * exactly like `initializedKeymapPlugin()`.
+     *
+     * @returns {PMPlugin[]} The ProseMirror plugins contributed by extensions.
+     * @hidden
+     */
+    initializedPlugins(): PMPlugin[];
     /**
      * Build only the keymap plugin. Called from Editor.create() after
      * `extensionCompiler.bindEditorAndFinalize()` has populated the keyboard shortcut
@@ -229,6 +260,49 @@ export declare class EditorBuilder {
      * @private
      */
     private _parseHtmlContent;
+    /**
+     * Parse Markdown content using the Markdown extension's parser:
+     *
+     *     Markdown (string)
+     *         ↓
+     *     createMarkdownParser(pmSchema).parse()
+     *         ↓
+     *     PM Document
+     *         ↓
+     *     DocumentMapper.fromPMDoc()
+     *         ↓
+     *     EditorDocument
+     *
+     * The Markdown extension must be registered — its parser compiles the
+     * token map from the live schema, so unregistered node types are pruned
+     * automatically. When the extension is missing, or parsing fails or
+     * yields no content, falls back to the default empty document with a
+     * diagnostic warning (mirroring the HTML path behavior).
+     *
+     * @param {string} markdown - Markdown string to parse.
+     * @returns {DocumentRoot} Parsed EditorDocument or empty document on failure.
+     * @private
+     */
+    private _parseMarkdownContent;
+    /**
+     * Parse JSON content into a `DocumentRoot`:
+     *
+     *     JSON (string)
+     *         ↓
+     *     JSON.parse()
+     *         ↓
+     *     DocumentRoot
+     *
+     * Expects a serialized `DocumentRoot` (a `type: 'document'` node or an
+     * array of `EditorNode`s). When parsing fails, or the result is not a
+     * document-shaped object, falls back to the default empty document with
+     * a diagnostic warning (mirroring the HTML and Markdown paths).
+     *
+     * @param {string} json - Serialized document JSON to parse.
+     * @returns {DocumentRoot} Parsed EditorDocument or empty document on failure.
+     * @private
+     */
+    private _parseJsonContent;
     /**
      * Builds a default empty document (single paragraph).
      * Used when no initial document is provided in EditorConfig.

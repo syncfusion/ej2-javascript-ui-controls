@@ -1,4 +1,4 @@
-import { Property, ChildProperty } from '@syncfusion/ej2-base';
+import { Property, ChildProperty } from '@syncfusion/ej2-base';import { RecurrenceModel } from './recurrence-model';
 
 /**
  * Interface for a class Holiday
@@ -41,5 +41,14 @@ export interface HolidayModel {
      * @default null
      */
     cssClass?: string;
+
+    /**
+     * Defines the recurrence configuration for this holiday.
+     *
+     * When omitted or `null`, the holiday is a one-time fixed-range rule.
+     *
+     * @default null
+     */
+    recurrence?: RecurrenceModel;
 
 }

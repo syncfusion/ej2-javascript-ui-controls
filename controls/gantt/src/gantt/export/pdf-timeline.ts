@@ -224,43 +224,63 @@ export class PdfTimeline {
         const nonWorkingDays: number[] = this.parent.nonWorkingDayIndex;
         let isHoliday : boolean = false;
         const holidayContainerColor: PdfSolidBrush = new PdfSolidBrush(ganttStyle.holiday.backgroundColor);
-        if (this.parent.highlightWeekends && nonWorkingDays.indexOf(days) !== -1 && (this.parent.timelineModule.bottomTier === 'Day' || this.parent.timelineModule.bottomTier === 'None' && this.parent.timelineModule.topTier === 'Day')) {
+        if (this.parent.highlightProjectNonWorkingTime && this.parent.highlightWeekends && nonWorkingDays.indexOf(days) !== -1 && (this.parent.timelineModule.bottomTier === 'Day' || this.parent.timelineModule.bottomTier === 'None' && this.parent.timelineModule.topTier === 'Day')) {
             cellBackgroundColor = holidayContainerColor;
             isHoliday = true;
         }
-        this.parent.calendarModule.holidays.map((item: HolidayModel) => {
-            const fromDate: Date = new Date(item.from);
-            const toDate: Date = new  Date(item.to);
-            const timelinedate: Date  = new Date(currentDate);
-            if (fromDate <= timelinedate && toDate >= timelinedate && (this.parent.timelineModule.bottomTier === 'Day' || (this.parent.timelineModule.bottomTier === 'None' && this.parent.timelineModule.topTier === 'Day'))) {
+        let expandedHolidayMatched: boolean = false;
+        if (this.parent.highlightProjectNonWorkingTime) {
+            this.parent.calendarModule.holidays.map((item: HolidayModel) => {
+                const fromDate: Date = new Date(item.from);
+                const toDate: Date = new Date(item.to);
+                const timelinedate: Date = new Date(currentDate);
+                if (fromDate <= timelinedate && toDate >= timelinedate && (this.parent.timelineModule.bottomTier === 'Day' || (this.parent.timelineModule.bottomTier === 'None' && this.parent.timelineModule.topTier === 'Day'))) {
+                    cellBackgroundColor = holidayContainerColor;
+                    if (fromDate.getTime() === timelinedate.getTime()) {
+                        this.holidayWidth = x;
+                    }
+                    if (toDate.getTime() === timelinedate.getTime()) {
+                        this.holidayLabel = item.label;
+                        const changeDate: Date = new Date(item.to);
+                        changeDate.setDate(changeDate.getDate() + 1);
+                        const day: number = this.parent.dataOperation.getTaskWidth(fromDate, changeDate);
+                        this.holidayNumberOfDays = pixelToPoint(day) / width;
+                        this.holidayCompleted = true;
+                    }
+                    isHoliday = true;
+                    expandedHolidayMatched = true;
+                }
+                else if (this.parent.timelineModule.bottomTier !== 'Day') {
+                    if (this.detailsTimeline.startDate <= fromDate && this.detailsTimeline.endDate >= fromDate) {
+                        this.parent.timelineModule.bottomTierCollection.map((items: TimelineFormat) => {
+                            if (items.startDate <= fromDate && items.endDate >= fromDate) {
+                                if (items.startDate === currentDate) {
+                                    this.fitHolidayCompleted = true;
+                                    this.fromDataHoliday = item.from;
+                                    this.holidayLabel = item.label;
+                                }
+                            }
+                        });
+                    }
+                }
+            });
+        }
+        if (!expandedHolidayMatched && currentDate &&
+            (this.parent.timelineModule.bottomTier === 'Day' ||
+            (this.parent.timelineModule.bottomTier === 'None' && this.parent.timelineModule.topTier === 'Day'))) {
+            const context: any = this.parent.defaultCalendarContext;
+            const dayStamp: number = new Date(currentDate).setHours(0, 0, 0, 0);
+            const meta: { label: string; cssClass: string } = context && context.expandedHolidayMeta
+                ? context.expandedHolidayMeta[dayStamp as number] : null;
+            if (meta) {
                 cellBackgroundColor = holidayContainerColor;
-                if (fromDate.getTime() === timelinedate.getTime()) {
-                    this.holidayWidth = x;
-                }
-                if (toDate.getTime() === timelinedate.getTime()) {
-                    this.holidayLabel = item.label;
-                    const changeDate: Date  = new Date(item.to);
-                    changeDate.setDate(changeDate.getDate() + 1);
-                    const day: number = this.parent.dataOperation.getTaskWidth(fromDate, changeDate);
-                    this.holidayNumberOfDays = pixelToPoint(day) / width;
-                    this.holidayCompleted = true;
-                }
+                this.holidayWidth = x;
+                this.holidayLabel = meta.label;
+                this.holidayNumberOfDays = 1;
+                this.holidayCompleted = true;
                 isHoliday = true;
             }
-            else if (this.parent.timelineModule.bottomTier !== 'Day') {
-                if (this.detailsTimeline.startDate <= fromDate && this.detailsTimeline.endDate >= fromDate) {
-                    this.parent.timelineModule.bottomTierCollection.map((items: TimelineFormat) => {
-                        if (items.startDate <= fromDate && items.endDate >= fromDate) {
-                            if (items.startDate === currentDate) {
-                                this.fitHolidayCompleted = true;
-                                this.fromDataHoliday = item.from;
-                                this.holidayLabel = item.label;
-                            }
-                        }
-                    });
-                }
-            }
-        });
+        }
 
         const timelineborder: any = isHoliday && ganttStyle.holiday && ganttStyle.holiday.borders
             ? ganttStyle.holiday.borders.left
@@ -280,7 +300,7 @@ export class PdfTimeline {
         // rectangle for chart side timeline
         graphics.drawRectangle(gridLineColor, cellBackgroundColor, x, y + pixelToPoint(height), adjustedWidth,
                                this.gantt.layouter.pageHeightCollection[this.pageIndex].totalHeight - this.timelineHeight);
-        if (this.parent.highlightWeekends && !(this.parent.timelineModule.bottomTier === 'Day' || this.parent.timelineModule.bottomTier === 'None' && this.parent.timelineModule.topTier === 'Day')) {
+        if (this.parent.highlightProjectNonWorkingTime && this.parent.highlightWeekends && !(this.parent.timelineModule.bottomTier === 'Day' || this.parent.timelineModule.bottomTier === 'None' && this.parent.timelineModule.topTier === 'Day')) {
             const startDate: Date = this.detailsTimeline.startDate;
             const endDate: Date = this.detailsTimeline.endDate;
             const currentDateNow: Date = new Date(startDate);

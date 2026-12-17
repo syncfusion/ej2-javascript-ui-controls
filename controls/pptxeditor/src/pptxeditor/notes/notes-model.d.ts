@@ -6,7 +6,12 @@
  * Pure state holder. No DOM access, so it can be reused by a future editable
  * Notes Pane without change. Only the active slide's notes are ever held.
  */
-/** One formatted run of speaker-notes text. A run whose text is `"\n"` is a line break. * @internal
+import { NotesPaneState } from './notes-public';
+/**
+ * One formatted run of speaker-notes text. A run whose text is `"\n"` is a line break.
+ *
+ * @internal
+ * @private
  */
 export interface NotesRunSnapshot {
     readonly text: string;
@@ -21,7 +26,11 @@ export interface NotesRunSnapshot {
     readonly fontFamily?: string;
     readonly fontSizePt?: number;
 }
-/** Bullet or auto-number marker of a notes paragraph. * @internal
+/**
+ * Bullet or auto-number marker of a notes paragraph.
+ *
+ * @internal
+ * @private
  */
 export interface NotesBulletSnapshot {
     readonly kind: 'character' | 'numbered';
@@ -31,7 +40,11 @@ export interface NotesBulletSnapshot {
     readonly scheme?: string;
     readonly startAt?: number;
 }
-/** One paragraph of speaker-notes text. * @internal
+/**
+ * One paragraph of speaker-notes text.
+ *
+ * @internal
+ * @private
  */
 export interface NotesParagraphSnapshot {
     readonly runs: NotesRunSnapshot[];
@@ -41,20 +54,29 @@ export interface NotesParagraphSnapshot {
     readonly indentPt?: number;
     readonly bullet?: NotesBulletSnapshot;
 }
-/** Clone-safe notes content for a single slide. * @internal
+/**
+ * Clone-safe notes content for a single slide.
+ *
+ * @internal
+ * @private
  */
 export interface NotesSnapshot {
     /** 0-based slide index the notes belong to. */
     readonly index: number;
     readonly paragraphs: NotesParagraphSnapshot[];
 }
-/** Notes Pane visibility state. * @internal
- */
-export declare type NotesPaneState = 'hidden' | 'expanded' | 'collapsed';
-/** Loads notes for a 0-based slide index; resolves `undefined` when unsupported. * @internal
+/**
+ * Loads notes for a 0-based slide index; resolves `undefined` when unsupported.
+ *
+ * @internal
+ * @private
  */
 export declare type NotesLoader = (index: number) => Promise<NotesSnapshot | undefined>;
-/** Result of a completed (non-superseded) notes load. * @internal
+/**
+ * Result of a completed (non-superseded) notes load.
+ *
+ * @internal
+ * @private
  */
 export interface NotesLoadResult {
     readonly index: number;
@@ -66,11 +88,13 @@ export interface NotesLoadResult {
  * @param {NotesSnapshot | undefined} snapshot - Notes content
  * @returns {string} Plain text, empty when there are no notes
  * @internal
+ * @private
  */
 export declare function notesToPlainText(snapshot: NotesSnapshot | undefined): string;
 /**
  * Holds Notes Pane state and the notes of the currently loaded slide.
  * @internal
+ * @private
  */
 export declare class NotesModel {
     private state;

@@ -21,6 +21,7 @@ export class AdvancedFilter implements IAction {
     private queryBuilder: QueryBuilder | null = null;
     private currentRule: RuleModel | null = null;
     private filterRuleToRestore: RuleModel | null = null;
+    private dialogRule: RuleModel | null = null;
     private qbContainer: HTMLElement | null = null;
     private dialogContainer: HTMLElement | null = null;
     private l10n: L10n;
@@ -57,6 +58,7 @@ export class AdvancedFilter implements IAction {
         this.dialog = null;
         this.currentRule = null;
         this.filterRuleToRestore = null;
+        this.dialogRule = null;
         this.baseQuery = null;
         this.hasEmptyState = false;
         this.filterRequestType = null;
@@ -99,6 +101,7 @@ export class AdvancedFilter implements IAction {
     public closeDialog(): void {
         if (this.dialog && this.dialog.visible) {
             this.saveCurrentValidRule();
+            this.dialogRule = null;
             this.dialog.hide();
         }
     }
@@ -167,12 +170,14 @@ export class AdvancedFilter implements IAction {
         this.filterRequestType = 'filtering';
         this.currentRule = extend({}, {}, rule, true) as RuleModel;
         this.filterRuleToRestore = extend({}, {}, rule, true) as RuleModel;
+        this.dialogRule = null;
         if (this.baseQuery) {
-            this.parent.query = this.baseQuery.clone().where(predicate);
+            this.parent.setProperties({ query: this.baseQuery.clone().where(predicate) }, true);
         } else {
-            this.parent.query = new Query().where(predicate);
+            this.parent.setProperties({ query: new Query().where(predicate) }, true);
         }
         this.setAdvancedFilterEnabled(true);
+        this.parent.refresh();
     }
 
     public refreshComplete(args: { requestType?: string }): void {
@@ -237,12 +242,14 @@ export class AdvancedFilter implements IAction {
             dialog: this.dialog,
             queryBuilder: this.queryBuilder
         });
-        this.parent.query = this.baseQuery || new Query();
+        this.parent.setProperties({ query: this.baseQuery || new Query() }, true);
         this.currentRule = null;
         this.filterRuleToRestore = null;
+        this.dialogRule = null;
         this.baseQuery = null;
         this.hasEmptyState = true;
         this.setAdvancedFilterEnabled(false);
+        this.parent.refresh();
     }
 
     /// Refreshes the QueryBuilder UI when grid columns change.
@@ -274,14 +281,29 @@ export class AdvancedFilter implements IAction {
         if (!rule) {
             this.currentRule = null;
             this.filterRuleToRestore = null;
+            this.dialogRule = null;
             this.hasEmptyState = true;
             this.updateQueryBuilder({ condition: 'and', rules: [] });
             return;
         }
         this.currentRule = extend({}, {}, rule, true) as RuleModel;
         this.filterRuleToRestore = extend({}, {}, rule, true) as RuleModel;
+        this.dialogRule = null;
         this.hasEmptyState = false;
         this.updateQueryBuilder(rule);
+    }
+
+    /**
+     * Loads a draft rule into the shared Advanced Filter dialog without changing the applied rule.
+     *
+     * @param {RuleModel} rule - The draft rule to display.
+     * @returns {void}
+     * @hidden
+     */
+    public setDialogRule(rule: RuleModel): void {
+        this.dialogRule = extend({}, {}, rule, true) as RuleModel;
+        this.hasEmptyState = false;
+        this.updateQueryBuilder(this.dialogRule);
     }
 
     private updateQueryBuilder(rule: RuleModel): void {
@@ -457,26 +479,22 @@ export class AdvancedFilter implements IAction {
             return null;
         }
         const normalizedRule: RuleModel = this.normalizeRule(rule, qbColumns) || rule;
-        const tempContainer: HTMLElement = createElement('div');
-        document.body.appendChild(tempContainer);
-        const tempQueryBuilder: QueryBuilder = new QueryBuilder({
-            columns: qbColumns,
-            rule: normalizedRule
-        } as QueryBuilderModel);
-        tempQueryBuilder.appendTo(tempContainer);
-        try {
-            return tempQueryBuilder.getPredicate(normalizedRule) as Predicate;
-        } finally {
-            tempQueryBuilder.destroy();
-            remove(tempContainer);
+        if (!this.dialog) {
+            this.createDialog();
         }
+        if (!this.queryBuilder || this.queryBuilder.isDestroyed) {
+            this.queryBuilder = null;
+            this.createQueryBuilder();
+        }
+        return this.queryBuilder ? this.queryBuilder.getPredicate(normalizedRule) as Predicate : null;
     }
 
     /// Creates and initializes the QueryBuilder component within the dialog.
     private createQueryBuilder(): void {
-        if (this.queryBuilder || !this.qbContainer) {
+        if ((this.queryBuilder && !this.queryBuilder.isDestroyed) || !this.qbContainer) {
             return;
         }
+        this.queryBuilder = null;
         const qbColumns: QueryBuilderColumnDefinition[] = this.mapColumns();
         if (qbColumns.length === 0) {
             return;
@@ -508,7 +526,8 @@ export class AdvancedFilter implements IAction {
         if (this.hasEmptyState) {
             return { condition: 'and', rules: [] } as RuleModel;
         }
-        const rule: RuleModel | null = (this.hasValidFilterRule(this.currentRule) && this.currentRule)
+        const rule: RuleModel | null = (this.hasValidFilterRule(this.dialogRule) && this.dialogRule)
+            || (this.hasValidFilterRule(this.currentRule) && this.currentRule)
             || (this.hasValidFilterRule(this.filterRuleToRestore) && this.filterRuleToRestore)
             || configuredRule;
         return rule ? extend({}, {}, rule, true) as RuleModel : null;
@@ -601,12 +620,11 @@ export class AdvancedFilter implements IAction {
         if (!this.qbContainer) {
             return;
         }
-        if (this.queryBuilder && !this.queryBuilder.isDestroyed) {
-            this.queryBuilder.destroy();
+        if (!this.queryBuilder || this.queryBuilder.isDestroyed) {
             this.queryBuilder = null;
+            this.qbContainer.innerHTML = '';
+            this.createQueryBuilder();
         }
-        this.qbContainer.innerHTML = '';
-        this.createQueryBuilder();
         this.restoreQueryBuilderRule();
     }
 
@@ -633,5 +651,9 @@ export class AdvancedFilter implements IAction {
 
     private onCancelClick(): void {
         this.closeDialog();
+        this.filterRuleToRestore = this.currentRule
+            ? extend({}, {}, this.currentRule, true) as RuleModel
+            : null;
+        this.dialogRule = null;
     }
 }

@@ -4,7 +4,7 @@
  * bridges PM-free constructors → real PM NodeView factories
  */
 import { PMNode, PMEditorView, PMNodeView } from '../pm-guard';
-import { NodeViewConstructor, NodeViewDescriptor } from '../../extensions/types';
+import { NodeViewConstructor, NodeViewDescriptor } from '../../core/extensions/types';
 
 /** PM NodeViewConstructor signature*/
 type PMNodeViewFactory = (

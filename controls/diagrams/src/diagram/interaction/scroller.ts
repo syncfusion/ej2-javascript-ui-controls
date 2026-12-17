@@ -167,7 +167,6 @@ export class DiagramScroller {
     private isFitToPageAction: boolean = false;
     /** @private */
     public isNegativeOffset: boolean = false;
-
     /**
      * Temporarily disables viewport restriction during print and export operations.
      *
@@ -395,6 +394,7 @@ export class DiagramScroller {
             this.horizontalOffset = offset.x;
             this.verticalOffset = offset.y;
         }
+
         this.transform = {
             tx: Math.max(this.horizontalOffset, -pageBounds.left) / this.currentZoom, ty:
                 Math.max(this.verticalOffset, -pageBounds.top) / this.currentZoom,

@@ -14,23 +14,26 @@ import { FeatureMultiPackagePart } from '../document/feature-multi-package-part'
 import { EntityType } from '../document/entity-type';
 import { pointToEmus, emuToPoint, scalePoint, pxToPoint } from '../document/length';
 import { Paragraph } from '../document/paragraph';
-import { FeatureRunParagraphItem, ParagraphItem } from '../document/text-range';
+import { FeatureRunParagraphItem, ParagraphItem, WireRunGroup } from '../document/text-range';
+import { CharacterFormat } from '../document/character-format';
 import { allocateRelationshipId, relationshipsWith, TargetMode, OpcRelationship, RelationshipId, Relationships } from '../../core/opc/relationships';
 import { partByName, relationshipsForPart, withPartRelationships, OpcPackage, PackagePart } from '../../core/opc/package';
 import { partName, partNameKey, resolveInternalTarget, PartName } from '../../core/opc/part-name';
 import { BlockContent } from '../document/paragraph';
 import { featureId, registerFeature, registerFeatureMaterializeHandler, registerFeatureMultiPartHandler, registerFeatureRunLeafHandler, replaceOrAddPackagePart, usedMainDocumentRelationshipIds, visitBlocksInDocumentOrder, visitParagraphsInDocumentOrder } from '../../core/registry/index';
-import { sniffImageContentType, sniffImagePixelDimensions } from './image-sniff';
+import { contentTypeForImageFormat, evaluateSvgImageBytes, extensionForMediaType, isSvgImageBytes, ImageFormat, sniffImageContentType, sniffImageFormat, sniffImagePixelDimensions, SVG_CONTENT_TYPE } from './image-sniff';
 import { requirePictureCaptionAuthoring } from './caption-authoring-api';
-import { CaptionNumberingFormat, CaptionPosition, CaptionNumberingFormat as CaptionNumberingFormatValue, CaptionPosition as CaptionPositionValue } from './caption-enums';
-import { bindCaptionHostDocument, hostDocumentOf } from './caption-host';
-import { decodePictureHost, encodePictureHost, EncodePictureHostInput, PictureHostState } from './host-codec';
-import { assertEnumMember, HORIZONTAL_ALIGNMENT_SET, HORIZONTAL_ORIGIN_SET, HorizontalOrigin, PicturePlacement, PICTURE_PLACEMENT_SET, TEXT_WRAPPING_STYLE_SET, TextWrappingStyle, VERTICAL_ALIGNMENT_SET, VERTICAL_ORIGIN_SET, VerticalOrigin, HorizontalAlignment as HorizontalAlignmentType, HorizontalOrigin as HorizontalOriginType, PicturePlacement as PicturePlacementType, TextWrappingStyle as TextWrappingStyleType, VerticalAlignment as VerticalAlignmentType, VerticalOrigin as VerticalOriginType } from './layout-types';
+import { CaptionNumberingFormat, CaptionPosition } from './caption-enums';
+import { bindCaptionHostDocument, hostDocumentOf, resolvePictureHyperlinkExternal } from './caption-host';
+import { decodeAlternateContentPictureHost, decodePictureHost, decodeVmlPictureHost, encodePictureHost, EncodePictureHostInput, PictureHostState, PictureLayoutProps, PictureCrop, defaultPictureLayoutProps, clonePictureLayoutProps, MAX_PICTURE_DISTANCE_PT, MAX_PICTURE_Z_ORDER } from './host-codec';
+import { assertEnumMember, HORIZONTAL_ALIGNMENT_SET, HORIZONTAL_ORIGIN_SET, HorizontalOrigin, PicturePlacement, PICTURE_PLACEMENT_SET, TEXT_WRAPPING_STYLE_SET, TEXT_WRAPPING_TYPE_WIRE_SET, TextWrappingStyle, TextWrappingType, VERTICAL_ALIGNMENT_SET, VERTICAL_ORIGIN_SET, VerticalOrigin, HorizontalAlignment as HorizontalAlignmentType, HorizontalOrigin as HorizontalOriginType, PicturePlacement as PicturePlacementType, TextWrappingStyle as TextWrappingStyleType, VerticalAlignment as VerticalAlignmentType, VerticalOrigin as VerticalOriginType } from './layout-types';
 import { FeatureMultiPartLoadContext } from '../../core/registry/multi-part-handlers';
 import { OpenXmlElement } from '../../core/xml/index';
 import { FeatureId } from '../../core/registry/feature-registry';
 import { ContentTypeRecord } from '../../core/opc/content-types';
+
 const IMAGES: FeatureId = featureId('images');
+
 /**
  *  Transitional image relationship (ECMA-376-4 Â§9.2.10).
  *
@@ -56,11 +59,16 @@ const PNG_CONTENT_TYPE: string = 'image/png';
  * @private
  */
 const JPEG_CONTENT_TYPE: string = 'image/jpeg';
-/** Supported image content types for create/replace.
+/** Media type of an image part (PNG, JPEG, GIF, BMP, TIFF, ICO, WMF, EMF); see the exported `ImageType`.
  *
  * @public
  */
-type ImageType = typeof PNG_CONTENT_TYPE | typeof JPEG_CONTENT_TYPE;
+type ImageType = string;
+// Media type of the bytes: PNG/JPEG plus every other format the .NET ImageFormat enumeration covers.
+function detectContentType(bytes: Uint8Array): ImageType | undefined {
+    const basic: ImageType | undefined = sniffImageContentType(bytes);
+    return basic !== undefined ? basic : contentTypeForImageFormat(sniffImageFormat(bytes));
+}
 /** Default display size (points) when intrinsic pixels cannot be sniffed. */
 const DEFAULT_IMAGE_WIDTH_PT: number = 100;
 const DEFAULT_IMAGE_HEIGHT_PT: number = 100;
@@ -153,6 +161,30 @@ export interface ImageOptions {
      * Gets the vertical alignment.
      */
     readonly verticalAlignment?: VerticalAlignmentType;
+    /**
+     * Gets the wrap side used by square, tight and through wrapping.
+     *
+     * @defaultValue `'bothSides'`
+     */
+    readonly wrapText?: TextWrappingType;
+    /** Gets the distance in points between the text and the top edge of the picture. */
+    readonly distanceFromTop?: number;
+    /** Gets the distance in points between the text and the bottom edge of the picture. */
+    readonly distanceFromBottom?: number;
+    /** Gets the distance in points between the text and the left edge of the picture. */
+    readonly distanceFromLeft?: number;
+    /** Gets the distance in points between the text and the right edge of the picture. */
+    readonly distanceFromRight?: number;
+    /** Gets a value indicating whether the picture is placed behind the text. */
+    readonly behindDocument?: boolean;
+    /** Gets a value indicating whether the picture can overlap other floating objects. */
+    readonly allowOverlap?: boolean;
+    /** Gets a value indicating whether a picture anchored in a table cell is laid out inside the cell. */
+    readonly layoutInCell?: boolean;
+    /** Gets the z-order (`relativeHeight`) of the picture. */
+    readonly zOrder?: number;
+    /** Gets the crop of the picture, in percent. */
+    readonly crop?: PictureCrop;
 }
 /** @deprecated Use {@link ImageOptions}. */
 export type InsertImageOptions = ImageOptions;
@@ -197,10 +229,16 @@ function resolveImageLayout(bytes: Uint8Array, options: ImageOptions | undefined
         width = DEFAULT_IMAGE_WIDTH_PT;
         height = DEFAULT_IMAGE_HEIGHT_PT;
     }
-    const sniffed: ImageType = sniffImageContentType(bytes);
+    const sniffed: ImageType = detectContentType(bytes);
     const contentType: ImageType = opts.imageType != null ? opts.imageType : sniffed;
     if (contentType === undefined) {
-        throw new DocxError('content/invalid-image', 'Image contentType is required when bytes are not PNG or JPEG');
+        if (isSvgImageBytes(bytes)) {
+            const svgMessage: string = 'SVG images require a fallback raster image. Use appendImage(svgData, fallbackImageBytes).';
+            throw new DocxError('content/invalid-image', svgMessage);
+        }
+        const unknownMessage: string = 'Image format is not recognized. Supported formats are PNG, JPEG, GIF, BMP, TIFF, ICO, WMF and EMF; ' +
+            'set options.imageType for other raster data.';
+        throw new DocxError('content/invalid-image', unknownMessage);
     }
     return { width, height, contentType };
 }
@@ -238,10 +276,19 @@ interface ImageInit {
     readonly docPrId?: number;
     readonly preservedHost?: OpenXmlElement;
     readonly layoutDirty?: boolean;
+    readonly layoutProps?: PictureLayoutProps;
     /** DrawingML picture hyperlink relationship id (`a:hlinkClick/@r:id`). */
     readonly hyperlinkRelationshipId?: string;
     /** Runtime target URI for picture-backed hyperlinks (not serialized on the picture part). */
     readonly hyperlinkTarget?: string;
+    /** Relationship id of the SVG part (`asvg:svgBlip/@r:embed`). */
+    readonly svgRelationshipId?: string;
+    /** Relationship id of the linked image (`a:blip/@r:link`). */
+    readonly linkRelationshipId?: string;
+    /** Web address of the linked image (target of the external relationship). */
+    readonly externalLink?: string;
+    /** The picture is hidden (`wp:docPr/@hidden`). */
+    readonly hidden?: boolean;
 }
 /**
  * Build {@link ImageInit} without writing `undefined` into optional
@@ -272,52 +319,57 @@ function imageInit(parts: {
     readonly docPrId?: number | undefined;
     readonly preservedHost?: OpenXmlElement | undefined;
     readonly layoutDirty?: boolean | undefined;
+    readonly layoutProps?: PictureLayoutProps | undefined;
     readonly hyperlinkRelationshipId?: string | undefined;
     readonly hyperlinkTarget?: string | undefined;
+    readonly svgRelationshipId?: string | undefined;
+    readonly linkRelationshipId?: string | undefined;
+    readonly externalLink?: string | undefined;
+    readonly hidden?: boolean | undefined;
 }): ImageInit {
-    return {
+    // Copy only the optional members that are defined. This is written as a loop on purpose: a chain of
+    // conditional object spreads here makes the TypeScript 3.3 compiler run out of memory.
+    const source: { [key: string]: unknown } = parts as { [key: string]: unknown };
+    const init: { [key: string]: unknown } = {
         relationshipId: parts.relationshipId,
         width: parts.width,
-        height: parts.height,
-        ...(parts.name !== undefined ? { name: parts.name } : {}),
-        ...(parts.title !== undefined ? { title: parts.title } : {}),
-        ...(parts.description !== undefined ? { description: parts.description } : {}),
-        ...(parts.lockAspectRatio !== undefined
-            ? { lockAspectRatio: parts.lockAspectRatio }
-            : {}),
-        ...(parts.rotation !== undefined ? { rotation: parts.rotation } : {}),
-        ...(parts.flipHorizontal !== undefined
-            ? { flipHorizontal: parts.flipHorizontal }
-            : {}),
-        ...(parts.flipVertical !== undefined ? { flipVertical: parts.flipVertical } : {}),
-        ...(parts.placement !== undefined ? { placement: parts.placement } : {}),
-        ...(parts.wrapping !== undefined ? { wrapping: parts.wrapping } : {}),
-        ...(parts.horizontalOrigin !== undefined
-            ? { horizontalOrigin: parts.horizontalOrigin }
-            : {}),
-        ...(parts.verticalOrigin !== undefined
-            ? { verticalOrigin: parts.verticalOrigin }
-            : {}),
-        ...(parts.horizontalPosition !== undefined
-            ? { horizontalPosition: parts.horizontalPosition }
-            : {}),
-        ...(parts.verticalPosition !== undefined
-            ? { verticalPosition: parts.verticalPosition }
-            : {}),
-        ...(parts.horizontalAlignment !== undefined
-            ? { horizontalAlignment: parts.horizontalAlignment }
-            : {}),
-        ...(parts.verticalAlignment !== undefined
-            ? { verticalAlignment: parts.verticalAlignment }
-            : {}),
-        ...(parts.docPrId !== undefined ? { docPrId: parts.docPrId } : {}),
-        ...(parts.preservedHost !== undefined ? { preservedHost: parts.preservedHost } : {}),
-        ...(parts.layoutDirty !== undefined ? { layoutDirty: parts.layoutDirty } : {}),
-        ...(parts.hyperlinkRelationshipId !== undefined
-            ? { hyperlinkRelationshipId: parts.hyperlinkRelationshipId }
-            : {}),
-        ...(parts.hyperlinkTarget !== undefined ? { hyperlinkTarget: parts.hyperlinkTarget } : {})
+        height: parts.height
     };
+    for (const key of Object.keys(source)) {
+        // eslint-disable-next-line security/detect-object-injection -- key comes from Object.keys of the same object
+        const value: unknown = source[key];
+        if (value !== undefined) {
+            // eslint-disable-next-line security/detect-object-injection -- key comes from Object.keys of the same object
+            init[key] = value;
+        }
+    }
+    return init as unknown as ImageInit;
+}
+function requireScale(value: number): void {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 10675) {
+        throw new RangeError('Scale factor must be between 0 and 10675');
+    }
+}
+function requireDistance(name: string, value: number): number {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > MAX_PICTURE_DISTANCE_PT) {
+        throw new RangeError(`Invalid ${name} value "${String(value)}"; expected a finite number from 0 to ${String(MAX_PICTURE_DISTANCE_PT)} points`);
+    }
+    return value;
+}
+function requireCropEdge(name: string, value: number | undefined): number {
+    if (value === undefined) {
+        return 0;
+    }
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+        throw new RangeError(`Invalid crop.${name} value "${String(value)}"; expected a finite number`);
+    }
+    return value;
+}
+function requireBoolean(name: string, value: boolean): boolean {
+    if (typeof value !== 'boolean') {
+        throw new RangeError(`Invalid ${name} value "${String(value)}"; expected a boolean`);
+    }
+    return value;
 }
 function resolvePlacementAndWrapping(placement: PicturePlacementType | undefined, wrapping: TextWrappingStyleType | undefined): {
     placement: PicturePlacementType;
@@ -340,6 +392,42 @@ function resolvePlacementAndWrapping(placement: PicturePlacementType | undefined
  * @public
  */
 export class Picture extends ParagraphItem implements FeatureRunLeaf {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.Picture;
+    }
+    /**
+     * Gets a value indicating whether the item is a picture; always true.
+     *
+     * @defaultValue `true`
+     * @private
+     */
+    get isPicture(): boolean {
+        return true;
+    }
+    /**
+     * Gets the kind of the element. Same as {@link entityType}.
+     *
+     * @returns {EntityType} The element type.
+     * @private
+     */
+    get elementType(): EntityType {
+        return this.entityType;
+    }
+    /**
+     * Gets the z-order of the picture. Same as {@link zOrder}.
+     *
+     * @returns {number} The z-order.
+     * @private
+     */
+    getZOrder(): number {
+        return this.zOrder;
+    }
     /**
      * Gets the entity type of the item. Always {@link EntityType.Picture}.
      *
@@ -368,10 +456,152 @@ export class Picture extends ParagraphItem implements FeatureRunLeaf {
     private verticalAlignmentValue: VerticalAlignmentType | undefined;
     private docPrIdValue: number;
     private preservedHostValue: OpenXmlElement | undefined;
+    private is2007ShapeValue: boolean = false;
     private layoutDirtyValue: boolean;
+    private layoutPropsValue: PictureLayoutProps;
     private hyperlinkRelationshipIdValue: string | undefined;
     private hyperlinkTargetValue: string | undefined;
+    /** Result of {@link hasExternalHyperlink} captured when the picture was cloned out of a document. */
+    private externalHyperlinkSnapshot: boolean | undefined;
     private cloneSourceBytes: Uint8Array | undefined;
+    /** Bytes read from the header/footer part's own relationships on load. */
+    private loadedPartBytes: Uint8Array | undefined;
+    private cloneSourceSvg: Uint8Array | undefined;
+    private svgRelationshipIdValue: string | undefined;
+    private linkRelationshipIdValue: string | undefined;
+    private externalLinkValue: string | undefined;
+    private hiddenValue: boolean;
+    private groupLeftValue: number = 0;
+    private groupTopValue: number = 0;
+    /**
+     * Group that holds the picture as a child, or undefined for a picture in a paragraph.
+     *
+     * @private
+     */
+    parentGroup: object | undefined;
+    /**
+     * Position of a group child against the origin of its group, in points (set when it joins a group).
+     *
+     * @private
+     */
+    groupAbsolutePosition: { x: number; y: number; } | undefined;
+    /**
+     * Gets or sets the X position, in points, of the picture in the coordinate space of its parent group
+     * (`pic:spPr/a:xfrm/a:off/@x`). Only meaningful for a child of a group shape.
+     *
+     * @default 0
+     * @throws RangeError when the value is not a finite number.
+     * @private
+     */
+    get groupLeft(): number {
+        return this.groupLeftValue;
+    }
+    set groupLeft(value: number) {
+        if (typeof value !== 'number' || !isFinite(value)) {
+            throw new RangeError(`Invalid groupLeft "${String(value)}"; expected a finite number of points`);
+        }
+        this.groupLeftValue = value;
+    }
+    /**
+     * Gets or sets the Y position, in points, of the picture in the coordinate space of its parent group
+     * (`pic:spPr/a:xfrm/a:off/@y`). Only meaningful for a child of a group shape.
+     *
+     * @default 0
+     * @throws RangeError when the value is not a finite number.
+     * @private
+     */
+    get groupTop(): number {
+        return this.groupTopValue;
+    }
+    set groupTop(value: number) {
+        if (typeof value !== 'number' || !isFinite(value)) {
+            throw new RangeError(`Invalid groupTop "${String(value)}"; expected a finite number of points`);
+        }
+        this.groupTopValue = value;
+    }
+    /**
+     * Whether a property that changes the written picture markup was edited since the picture was loaded.
+     *
+     * @returns {boolean} True when the picture no longer matches its loaded markup.
+     * @private
+     */
+    hasPendingLayoutChanges(): boolean {
+        return this.layoutDirtyValue;
+    }
+    private anchoringParagraphValue: Paragraph | undefined;
+    private runGroupValue: WireRunGroup | undefined;
+    private detachedCharacterFormat: CharacterFormat | undefined;
+    /**
+     * Binds the run that stores the picture. Formatting set on {@link Picture.characterFormat} before the picture was
+     * stored in a paragraph moves to the run.
+     *
+     * @param {WireRunGroup} group - The run group of the item that stores the picture.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    bindRunGroup(group: WireRunGroup): void {
+        if (this.detachedCharacterFormat !== undefined) {
+            group.characterFormat.hydrate(this.detachedCharacterFormat.snapshot());
+            this.detachedCharacterFormat = undefined;
+        }
+        this.runGroupValue = group;
+    }
+    /**
+     * Gets the character formatting of the run that holds the picture (`w:rPr`), for example the revision, hidden or
+     * highlight state of the run.
+     *
+     * @returns {CharacterFormat} The character format of the picture run.
+     * @public
+     */
+    get characterFormat(): CharacterFormat {
+        if (this.runGroupValue !== undefined) {
+            return this.runGroupValue.characterFormat;
+        }
+        if (this.detachedCharacterFormat === undefined) {
+            this.detachedCharacterFormat = new CharacterFormat({ notifyCharacterFormatMutation: (): void => undefined });
+        }
+        return this.detachedCharacterFormat;
+    }
+    /**
+     * Binds the paragraph that holds the picture. A picture is stored through a run wrapper, so this keeps
+     * {@link Picture.ownerParagraph} valid for the picture itself.
+     *
+     * @param {Paragraph | undefined} paragraph - The paragraph that holds the picture.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    bindAnchoringParagraph(paragraph: Paragraph | undefined): void {
+        this.anchoringParagraphValue = paragraph;
+    }
+    /**
+     * @returns {Paragraph | undefined} The paragraph that holds the picture.
+     * @private
+     */
+    protected fallbackOwnerParagraph(): Paragraph | undefined {
+        return this.anchoringParagraphValue;
+    }
+    /**
+     * Whether the picture was read from a Word 2007 VML `w:pict` that has no DrawingML counterpart. Mirrors DocIO
+     * `WPicture.IsShape`, which a group child takes as its `Is2007Shape`.
+     *
+     * @returns {boolean} `true` when the picture comes from VML only.
+     * @private
+     */
+    get is2007Shape(): boolean {
+        return this.is2007ShapeValue;
+    }
+    /**
+     * The drawing id (`pic:cNvPr/@id` / `wp:docPr/@id`).
+     *
+     * @private
+     */
+    get docPrId(): number {
+        return this.docPrIdValue;
+    }
+    set docPrId(value: number) {
+        this.docPrIdValue = value;
+        this.layoutDirtyValue = true;
+    }
     /**
      * Initializes a new instance of the Picture class.
      *
@@ -426,8 +656,13 @@ export class Picture extends ParagraphItem implements FeatureRunLeaf {
             this.docPrIdValue = 1;
             this.preservedHostValue = undefined;
             this.layoutDirtyValue = true;
+            this.layoutPropsValue = defaultPictureLayoutProps();
             this.hyperlinkRelationshipIdValue = undefined;
             this.hyperlinkTargetValue = undefined;
+            this.svgRelationshipIdValue = undefined;
+            this.linkRelationshipIdValue = undefined;
+            this.externalLinkValue = undefined;
+            this.hiddenValue = false;
             bindCaptionHostDocument(this, documentOrRelationshipIdOrInit);
             return;
         }
@@ -460,9 +695,15 @@ export class Picture extends ParagraphItem implements FeatureRunLeaf {
         this.verticalAlignmentValue = init.verticalAlignment;
         this.docPrIdValue = init.docPrId != null ? init.docPrId : 1;
         this.preservedHostValue = init.preservedHost;
+        this.is2007ShapeValue = init.preservedHost !== undefined && init.preservedHost.localName === 'pict';
         this.layoutDirtyValue = init.layoutDirty != null ? init.layoutDirty : init.preservedHost === undefined;
+        this.layoutPropsValue = init.layoutProps !== undefined ? clonePictureLayoutProps(init.layoutProps) : defaultPictureLayoutProps();
         this.hyperlinkRelationshipIdValue = init.hyperlinkRelationshipId;
         this.hyperlinkTargetValue = init.hyperlinkTarget;
+        this.svgRelationshipIdValue = init.svgRelationshipId;
+        this.linkRelationshipIdValue = init.linkRelationshipId;
+        this.externalLinkValue = init.externalLink;
+        this.hiddenValue = init.hidden === true;
     }
     /**
      *   Build from decoded host state.
@@ -493,8 +734,12 @@ export class Picture extends ParagraphItem implements FeatureRunLeaf {
             verticalAlignment: state.verticalAlignment,
             docPrId: state.docPrId,
             preservedHost: state.preservedHost,
-            layoutDirty: false,
-            hyperlinkRelationshipId: state.hyperlinkRelationshipId
+            layoutProps: state.layoutProps,
+            layoutDirty: state.preservedHost === undefined,
+            hyperlinkRelationshipId: state.hyperlinkRelationshipId,
+            svgRelationshipId: state.svgRelationshipId,
+            linkRelationshipId: state.linkRelationshipId,
+            ...(state.hidden === true ? { hidden: true } : {})
         }));
     }
     /**
@@ -518,8 +763,9 @@ export class Picture extends ParagraphItem implements FeatureRunLeaf {
         this.layoutDirtyValue = true;
     }
     /**
-     * @private
      * DrawingML picture hyperlink relationship id (`a:hlinkClick/@r:id`).
+     *
+     * @private
      */
     get hyperlinkRelationshipId(): string | undefined {
         return this.hyperlinkRelationshipIdValue;
@@ -529,9 +775,10 @@ export class Picture extends ParagraphItem implements FeatureRunLeaf {
         this.layoutDirtyValue = true;
     }
     /**
-     * @private
      * Runtime target URI for a picture-backed hyperlink. Not written to the
      * picture DrawingML tree; the package relationship carries the target.
+     *
+     * @private
      */
     get hyperlinkTarget(): string | undefined {
         return this.hyperlinkTargetValue;
@@ -540,8 +787,10 @@ export class Picture extends ParagraphItem implements FeatureRunLeaf {
         this.hyperlinkTargetValue = value;
     }
     /**
+     * Relationship id for the image media part; empty until materialized at save.
+     *
      * @private
-     * Relationship id for the image media part; empty until materialized at save. */
+     */
     get relationshipId(): string {
         return this.relationshipIdValue;
     }
@@ -759,6 +1008,426 @@ export class Picture extends ParagraphItem implements FeatureRunLeaf {
         this.layoutDirtyValue = true;
     }
     /**
+     * Gets or sets how text wraps beside the picture for square, tight and through wrapping
+     * (`wrapText` on `wp:wrapSquare`, `wp:wrapTight` and `wp:wrapThrough`).
+     *
+     * @defaultValue `TextWrappingType.Both`
+     * @throws RangeError when `value` is not one of the schema tokens (the model-only `Unknown` is rejected).
+     */
+    get wrapText(): TextWrappingType {
+        return this.layoutPropsValue.wrapText;
+    }
+    set wrapText(value: TextWrappingType) {
+        if (!TEXT_WRAPPING_TYPE_WIRE_SET.has(value)) {
+            throw new RangeError(`Invalid wrapText value "${String(value)}"; expected one of: ${[...TEXT_WRAPPING_TYPE_WIRE_SET].join(', ')}`);
+        }
+        this.layoutPropsValue.wrapText = value;
+        this.layoutDirtyValue = true;
+    }
+    /**
+     * Gets or sets the distance in points between the text and the top edge of the picture (`distT`).
+     *
+     * @defaultValue `0`
+     * @throws RangeError when the value is not a finite number from 0 to 1584.
+     */
+    get distanceFromTop(): number {
+        return this.layoutPropsValue.distanceFromTop;
+    }
+    set distanceFromTop(value: number) {
+        this.layoutPropsValue.distanceFromTop = requireDistance('distanceFromTop', value);
+        this.layoutDirtyValue = true;
+    }
+    /**
+     * Gets or sets the distance in points between the text and the bottom edge of the picture (`distB`).
+     *
+     * @defaultValue `0`
+     * @throws RangeError when the value is not a finite number from 0 to 1584.
+     */
+    get distanceFromBottom(): number {
+        return this.layoutPropsValue.distanceFromBottom;
+    }
+    set distanceFromBottom(value: number) {
+        this.layoutPropsValue.distanceFromBottom = requireDistance('distanceFromBottom', value);
+        this.layoutDirtyValue = true;
+    }
+    /**
+     * Gets or sets the distance in points between the text and the left edge of the picture (`distL`).
+     *
+     * @defaultValue `9`
+     * @throws RangeError when the value is not a finite number from 0 to 1584.
+     */
+    get distanceFromLeft(): number {
+        return this.layoutPropsValue.distanceFromLeft;
+    }
+    set distanceFromLeft(value: number) {
+        this.layoutPropsValue.distanceFromLeft = requireDistance('distanceFromLeft', value);
+        this.layoutDirtyValue = true;
+    }
+    /**
+     * Gets or sets the distance in points between the text and the right edge of the picture (`distR`).
+     *
+     * @defaultValue `9`
+     * @throws RangeError when the value is not a finite number from 0 to 1584.
+     */
+    get distanceFromRight(): number {
+        return this.layoutPropsValue.distanceFromRight;
+    }
+    set distanceFromRight(value: number) {
+        this.layoutPropsValue.distanceFromRight = requireDistance('distanceFromRight', value);
+        this.layoutDirtyValue = true;
+    }
+    /**
+     * Gets or sets a value indicating whether the picture is placed behind the text (`behindDoc`).
+     *
+     * @defaultValue `false`
+     */
+    get behindDocument(): boolean {
+        return this.layoutPropsValue.behindDocument;
+    }
+    set behindDocument(value: boolean) {
+        this.layoutPropsValue.behindDocument = requireBoolean('behindDocument', value);
+        this.layoutDirtyValue = true;
+    }
+    /**
+     * Gets or sets a value indicating whether the picture can overlap other floating objects (`allowOverlap`).
+     *
+     * @defaultValue `true`
+     */
+    get allowOverlap(): boolean {
+        return this.layoutPropsValue.allowOverlap;
+    }
+    set allowOverlap(value: boolean) {
+        this.layoutPropsValue.allowOverlap = requireBoolean('allowOverlap', value);
+        this.layoutDirtyValue = true;
+    }
+    /**
+     * Gets or sets a value indicating whether a picture anchored in a table cell is displayed inside the cell (`layoutInCell`).
+     *
+     * @defaultValue `true`
+     */
+    get layoutInCell(): boolean {
+        return this.layoutPropsValue.layoutInCell;
+    }
+    set layoutInCell(value: boolean) {
+        this.layoutPropsValue.layoutInCell = requireBoolean('layoutInCell', value);
+        this.layoutDirtyValue = true;
+    }
+    /**
+     * Gets or sets the z-order of the picture (`relativeHeight`); a larger value is drawn above a smaller one.
+     *
+     * @defaultValue `251658240`
+     * @throws RangeError when the value is not an integer from 0 to 4294967295.
+     */
+    get zOrder(): number {
+        return this.layoutPropsValue.zOrder;
+    }
+    set zOrder(value: number) {
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > MAX_PICTURE_Z_ORDER) {
+            throw new RangeError(`Invalid zOrder value "${String(value)}"; expected an integer from 0 to ${String(MAX_PICTURE_Z_ORDER)}`);
+        }
+        this.layoutPropsValue.zOrder = value;
+        this.layoutDirtyValue = true;
+    }
+    /**
+     * Gets or sets the crop of the picture as percentages of the source image (`a:srcRect`).
+     * The getter returns a copy; assign a new object to change it.
+     *
+     * @throws RangeError when an edge is not a finite number.
+     */
+    get crop(): PictureCrop {
+        return { ...this.layoutPropsValue.crop };
+    }
+    set crop(value: PictureCrop) {
+        // null/undefined resets the crop.
+        const source: Partial<PictureCrop> = value != null ? value : {};
+        this.layoutPropsValue.crop = {
+            top: requireCropEdge('top', source.top),
+            bottom: requireCropEdge('bottom', source.bottom),
+            left: requireCropEdge('left', source.left),
+            right: requireCropEdge('right', source.right)
+        };
+        this.layoutDirtyValue = true;
+    }
+    /**
+     * Gets or sets the text wrapping type. Same as {@link wrapText}; matches the .NET `WPicture.TextWrappingType` name.
+     */
+    get textWrappingType(): TextWrappingType {
+        return this.wrapText;
+    }
+    set textWrappingType(value: TextWrappingType) {
+        this.wrapText = value;
+    }
+    /**
+     * Gets or sets whether the picture is below the text. Same as {@link behindDocument}; matches the .NET `WPicture.IsBelowText` name.
+     */
+    get isBelowText(): boolean {
+        return this.behindDocument;
+    }
+    set isBelowText(value: boolean) {
+        this.behindDocument = value;
+    }
+    /**
+     * Gets or sets the z-order index. Same as {@link zOrder}; matches the .NET `WPicture.OrderIndex` name.
+     */
+    get orderIndex(): number {
+        return this.zOrder;
+    }
+    set orderIndex(value: number) {
+        this.zOrder = value;
+    }
+    /**
+     * Gets or sets the crop offsets in percent. Same data as {@link crop}; matches the .NET `WPicture.FillRectangle` member names.
+     */
+    get fillRectangle(): { topOffset: number; bottomOffset: number; leftOffset: number; rightOffset: number; } {
+        const c: PictureCrop = this.crop;
+        return { topOffset: c.top, bottomOffset: c.bottom, leftOffset: c.left, rightOffset: c.right };
+    }
+    set fillRectangle(value: { topOffset: number; bottomOffset: number; leftOffset: number; rightOffset: number; }) {
+        const v: Partial<typeof value> = value != null ? value : {};
+        this.crop = { top: v.topOffset, bottom: v.bottomOffset, left: v.leftOffset, right: v.rightOffset } as PictureCrop;
+    }
+    /**
+     * Gets or sets the alternative text. Same as {@link description}; matches the .NET `WPicture.AlternativeText` name.
+     */
+    get alternativeText(): string | undefined {
+        return this.description;
+    }
+    set alternativeText(value: string | undefined) {
+        this.description = value;
+    }
+    /**
+     * Gets or sets the web address of the linked image (`a:blip/@r:link`, an external image relationship).
+     *
+     * A picture that has both embedded image bytes and an external link keeps both (the embedded image is the
+     * fallback). Setting `undefined` or an empty string removes the link. The link is read from the document
+     * relationships when it is opened.
+     *
+     * @defaultValue `undefined`
+     * @throws TypeError when `value` is neither a string nor undefined.
+     */
+    get externalLink(): string | undefined {
+        return this.externalLinkValue;
+    }
+    set externalLink(value: string | undefined) {
+        if (value != null && typeof value !== 'string') {
+            throw new TypeError('externalLink must be a string or undefined');
+        }
+        this.externalLinkValue = value != null && value.length > 0 ? value : undefined;
+        if (this.externalLinkValue === undefined) {
+            // Removing the address removes `a:blip/@r:link`; the relationship is dropped with it.
+            this.linkRelationshipIdValue = undefined;
+        }
+    }
+    /**
+     * Gets a value indicating whether the picture hyperlink (`a:hlinkClick/@r:id`) targets an external web address.
+     *
+     * The value is `true` only when the hyperlink relationship resolves to a non-empty target with
+     * `TargetMode="External"`. It is `false` when the picture has no hyperlink, the relationship id is empty,
+     * the relationship is internal, or the relationship cannot be resolved.
+     *
+     * @defaultValue `false`
+     * @private
+     */
+    get hasExternalHyperlink(): boolean {
+        const id: string | undefined = this.hyperlinkRelationshipIdValue;
+        if (id === undefined || id.trim().length === 0) {
+            return false;
+        }
+        const authored: string | undefined = this.hyperlinkTargetValue;
+        if (authored !== undefined && authored.trim().length > 0) {
+            return true;
+        }
+        const host: WordDocument | undefined = hostDocumentOf(this);
+        if (host === undefined) {
+            return this.externalHyperlinkSnapshot === true;
+        }
+        const resolved: boolean | undefined = resolvePictureHyperlinkExternal(host, id);
+        if (resolved !== undefined) {
+            return resolved;
+        }
+        const rels: Relationships = relationshipsForPart(host.opcPackage(), partName('/word/document.xml'));
+        for (const rel of rels.items) {
+            if (rel.id === id) {
+                return rel.targetMode === TargetMode.External && rel.target.trim().length > 0;
+            }
+        }
+        return false;
+    }
+    /**
+     * Gets or sets the raw image bytes of the picture (the bytes behind `a:blip/@r:embed`).
+     *
+     * Matches .NET `WPicture.ImageBytes`. The getter returns a copy, so mutating the returned array never changes
+     * the picture. The setter stores a copy of the supplied bytes: on a picture that belongs to a document it loads the
+     * image (like {@link loadImage}); on a picture that is not yet attached to a document the bytes are kept and registered
+     * when the picture is imported into a document. Empty arrays are ignored and never produce an image part.
+     *
+     * @defaultValue `undefined`
+     * @throws TypeError when the value is neither a Uint8Array nor undefined.
+     * @public
+     */
+    get imageBytes(): Uint8Array | undefined {
+        const host: WordDocument | undefined = hostDocumentOf(this);
+        let bytes: Uint8Array | undefined = this.loadedPartBytes !== undefined ? this.loadedPartBytes
+            : host === undefined ? undefined : inlinePictureBytes(host, this);
+        if (bytes === undefined || bytes.length === 0) {
+            bytes = this.cloneSourceBytes;
+        }
+        return bytes === undefined || bytes.length === 0 ? undefined : bytes.slice();
+    }
+    set imageBytes(value: Uint8Array | undefined) {
+        if (value != null && !(value instanceof Uint8Array)) {
+            throw new TypeError('imageBytes must be a Uint8Array or undefined');
+        }
+        if (value == null || value.length === 0) {
+            return;
+        }
+        const copy: Uint8Array = value.slice();
+        if (hostDocumentOf(this) === undefined) {
+            this.cloneSourceBytes = copy;
+            return;
+        }
+        this.loadImage(copy);
+    }
+    /**
+     * Gets or sets a value indicating whether the picture is visible (`wp:docPr/@hidden` absent). The default
+     * value is `true`. Matches .NET `WPicture.Visible`.
+     *
+     * @throws TypeError when `value` is not a boolean.
+     */
+    get visible(): boolean {
+        return !this.hiddenValue;
+    }
+    set visible(value: boolean) {
+        if (typeof value !== 'boolean') {
+            throw new TypeError('visible must be a boolean');
+        }
+        if (this.hiddenValue === !value) {
+            return;
+        }
+        this.hiddenValue = !value;
+        this.layoutDirtyValue = true;
+    }
+    /**
+     * Gets a value indicating whether the picture has no image data of its own and is drawn as a shape
+     * (no embedded or linked image). Matches .NET `WPicture.IsShape`.
+     *
+     * @private
+     */
+    get isShape(): boolean {
+        return this.relationshipIdValue.length === 0 && this.linkRelationshipIdValue === undefined
+            && this.cloneSourceBytes === undefined && this.imageBytesForScale() === undefined;
+    }
+    /**
+     * Gets a value indicating whether the image is a Windows metafile (EMF or WMF).
+     * Matches .NET `WPicture.IsMetaFile`; `false` when the image bytes are unavailable.
+     *
+     * @private
+     */
+    get isMetaFile(): boolean {
+        const bytes: Uint8Array | undefined = this.imageBytesForScale();
+        if (bytes === undefined) {
+            return false;
+        }
+        const format: ImageFormat = sniffImageFormat(bytes);
+        return format === ImageFormat.Emf || format === ImageFormat.Wmf;
+    }
+    /**
+     * Gets or sets the width scale factor of the picture in percent (display width relative to the intrinsic
+     * image width; 100 when the intrinsic size is unknown). Matches .NET `WPicture.WidthScale`.
+     *
+     * @throws RangeError when the value is not between 0 and 10675.
+     */
+    get widthScale(): number {
+        const native: { width: number; height: number; } | undefined = this.nativeSizePoints();
+        return native === undefined || native.width <= 0 ? 100 : (this.widthValue / native.width) * 100;
+    }
+    set widthScale(value: number) {
+        requireScale(value);
+        const native: { width: number; height: number; } | undefined = this.nativeSizePoints();
+        if (native !== undefined && native.width > 0) {
+            this.width = native.width * value / 100;
+        } else {
+            this.width = this.widthValue * value / 100;
+        }
+    }
+    /**
+     * Gets or sets the height scale factor of the picture in percent (display height relative to the intrinsic
+     * image height; 100 when the intrinsic size is unknown). Matches .NET `WPicture.HeightScale`.
+     *
+     * @throws RangeError when the value is not between 0 and 10675.
+     */
+    get heightScale(): number {
+        const native: { width: number; height: number; } | undefined = this.nativeSizePoints();
+        return native === undefined || native.height <= 0 ? 100 : (this.heightValue / native.height) * 100;
+    }
+    set heightScale(value: number) {
+        requireScale(value);
+        const native: { width: number; height: number; } | undefined = this.nativeSizePoints();
+        if (native !== undefined && native.height > 0) {
+            this.height = native.height * value / 100;
+        } else {
+            this.height = this.heightValue * value / 100;
+        }
+    }
+    /**
+     * A clone or scratch picture that carries its own bytes registers them with the document of the paragraph it is
+     * added to, so the image part exists before the document is saved. No-op when the picture already has a relationship.
+     *
+     * @param {WordDocument} document - The document that now owns this picture.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    adoptPendingCloneBytes(document: WordDocument): void {
+        if (this.relationshipIdValue.length === 0 && this.cloneSourceBytes !== undefined) {
+            this.adoptCloneBytes(document);
+        }
+    }
+    private imageBytesForScale(): Uint8Array | undefined {
+        if (this.cloneSourceBytes !== undefined) {
+            return this.cloneSourceBytes;
+        }
+        if (this.loadedPartBytes !== undefined) {
+            return this.loadedPartBytes;
+        }
+        const host: WordDocument | undefined = hostDocumentOf(this);
+        return host === undefined ? undefined : inlinePictureBytes(host, this);
+    }
+    /**
+     * Records the image bytes of a picture loaded from a header/footer part, whose relationship
+     * lives in that part's own rels rather than the main document's.
+     *
+     * @param {Uint8Array} bytes - The image bytes.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    setLoadedPartBytes(bytes: Uint8Array): void {
+        this.loadedPartBytes = bytes;
+    }
+    private nativeSizePoints(): { width: number; height: number; } | undefined {
+        const bytes: Uint8Array | undefined = this.imageBytesForScale();
+        const pixels: { width: number; height: number; } | undefined = bytes === undefined ? undefined : sniffImagePixelDimensions(bytes);
+        return pixels === undefined ? undefined : { width: pxToPoint(pixels.width), height: pxToPoint(pixels.height) };
+    }
+    /**
+     * @returns {string | undefined} The relationship id written as `a:blip/@r:link`.
+     * @private
+     */
+    get linkRelationshipId(): string | undefined {
+        return this.linkRelationshipIdValue;
+    }
+    /**
+     * @param {string} relationshipId - The external image relationship id.
+     * @param {string} target - The web address of the relationship.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    resolveLinkRelationship(relationshipId: string, target: string | undefined): void {
+        this.linkRelationshipIdValue = relationshipId;
+        if (target !== undefined) {
+            this.externalLinkValue = target;
+        }
+    }
+    /**
      *  @private
      *
      * @returns {boolean} The result.
@@ -776,8 +1445,45 @@ export class Picture extends ParagraphItem implements FeatureRunLeaf {
         this.relationshipIdValue = relationshipId;
     }
     /**
-     *   Apply optional authoring fields from {@link ImageOptions}.
+     *   Apply the wrapping, distance, z-order and crop fields of {@link ImageOptions}.
      *
+     * @param {ImageOptions} options - The options.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    applyLayoutOptions(options: ImageOptions): void {
+        if (options.wrapText !== undefined) {
+            this.wrapText = options.wrapText;
+        }
+        if (options.distanceFromTop !== undefined) {
+            this.distanceFromTop = options.distanceFromTop;
+        }
+        if (options.distanceFromBottom !== undefined) {
+            this.distanceFromBottom = options.distanceFromBottom;
+        }
+        if (options.distanceFromLeft !== undefined) {
+            this.distanceFromLeft = options.distanceFromLeft;
+        }
+        if (options.distanceFromRight !== undefined) {
+            this.distanceFromRight = options.distanceFromRight;
+        }
+        if (options.behindDocument !== undefined) {
+            this.behindDocument = options.behindDocument;
+        }
+        if (options.allowOverlap !== undefined) {
+            this.allowOverlap = options.allowOverlap;
+        }
+        if (options.layoutInCell !== undefined) {
+            this.layoutInCell = options.layoutInCell;
+        }
+        if (options.zOrder !== undefined) {
+            this.zOrder = options.zOrder;
+        }
+        if (options.crop !== undefined) {
+            this.crop = options.crop;
+        }
+    }
+    /**
      * @param {ImageOptions} options - The options.
      * @returns {void} Nothing is returned.
      * @private
@@ -832,6 +1538,7 @@ export class Picture extends ParagraphItem implements FeatureRunLeaf {
         if (options.verticalPosition !== undefined) {
             this.verticalPosition = options.verticalPosition;
         }
+        this.applyLayoutOptions(options);
     }
     /**
      * Add a Word-style caption paragraph next to this picture.
@@ -894,13 +1601,105 @@ export class Picture extends ParagraphItem implements FeatureRunLeaf {
      * @throws DocxError when the picture is not attached to a document
      * @public
      */
-    loadImage(imageBytes: Uint8Array): void {
+    loadImage(imageBytes: Uint8Array): void;
+    /**
+     * Loads the SVG image and the fallback raster image of the picture.
+     *
+     * @param {Uint8Array} svgData - The byte array that specifies the SVG image as bytes.
+     * @param {Uint8Array} imageBytes - The byte array that specifies the fallback image as bytes.
+     * @returns {void} Nothing is returned.
+     * @throws TypeError when `svgData` is null or undefined, or is not a *svg format
+     * @public
+     */
+    loadImage(svgData: Uint8Array, imageBytes: Uint8Array): void;
+    /**
+     * Loads the image bytes (or the SVG data together with the fallback image bytes).
+     *
+     * @param {Uint8Array} imageOrSvgBytes - The image bytes, or the SVG bytes when a fallback image is also given.
+     * @param {Uint8Array} fallbackImageBytes - The fallback image bytes for the SVG data.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    loadImage(imageOrSvgBytes: Uint8Array, fallbackImageBytes?: Uint8Array): void {
+        if (fallbackImageBytes !== undefined) {
+            evaluateSvgImageBytes(imageOrSvgBytes);
+            this.loadRasterImage(fallbackImageBytes);
+            this.loadSvgImage(imageOrSvgBytes);
+            return;
+        }
+        this.loadRasterImage(imageOrSvgBytes);
+    }
+    /**
+     * Registers SVG bytes with the document this picture is bound to (used by `Paragraph.appendImage(svgData, fallback)`).
+     *
+     * @param {Uint8Array} svgData - The SVG bytes.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    attachSvgData(svgData: Uint8Array): void {
+        this.loadSvgImage(svgData);
+    }
+    // Registers the SVG bytes of this picture with the owning document.
+    private loadSvgImage(svgData: Uint8Array): void {
+        const document: WordDocument = hostDocumentOf(this);
+        if (document === undefined) {
+            throw new DocxError('model/detached-object', 'Picture is not attached to a document; cannot load SVG data');
+        }
+        const catalog: ImagesCatalog = imagesFor(document);
+        const existingSvgId: string | undefined = this.svgRelationshipIdValue;
+        if (existingSvgId !== undefined && existingSvgId.length > 0 && catalog.bytesForRelationship(existingSvgId) !== undefined) {
+            catalog.replaceSvgBytes(existingSvgId, svgData);
+        }
+        else {
+            this.svgRelationshipIdValue = undefined;
+            catalog.registerPendingSvg(this, svgData);
+        }
+        this.layoutDirtyValue = true;
+    }
+    /**
+     * Gets the SVG image as byte array. Read-only.
+     *
+     * @returns {Uint8Array | undefined} The byte array that represents SVG image bytes; undefined when the picture has no SVG image.
+     * @public
+     */
+    get svgData(): Uint8Array | undefined {
+        const document: WordDocument = hostDocumentOf(this);
+        if (document === undefined) {
+            return this.cloneSourceSvg;
+        }
+        const catalog: ImagesCatalog = imagesFor(document);
+        const pending: Uint8Array | undefined = catalog.pendingSvgFor(this);
+        if (pending !== undefined) {
+            return pending;
+        }
+        if (this.svgRelationshipIdValue === undefined || this.svgRelationshipIdValue.length === 0) {
+            return this.cloneSourceSvg;
+        }
+        return catalog.bytesForRelationship(this.svgRelationshipIdValue);
+    }
+    /**
+     * @returns {string | undefined} The relationship id of the SVG part.
+     * @private
+     */
+    get svgRelationshipId(): string | undefined {
+        return this.svgRelationshipIdValue;
+    }
+    /**
+     * @param {string} relationshipId - The relationship id.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    resolveSvgRelationshipId(relationshipId: string): void {
+        this.svgRelationshipIdValue = relationshipId;
+    }
+    // Loads the raster (fallback) image bytes.
+    private loadRasterImage(imageBytes: Uint8Array): void {
         const document: WordDocument = hostDocumentOf(this);
         if (document === undefined) {
             throw new DocxError('model/detached-object', 'Picture is not attached to a document; cannot load image bytes');
         }
         const catalog: ImagesCatalog = imagesFor(document);
-        const sniffed: ImageType = sniffImageContentType(imageBytes);
+        const sniffed: ImageType = detectContentType(imageBytes);
         const contentType: ImageType = sniffed != null ? sniffed : PNG_CONTENT_TYPE;
         if (this.isPendingRelationship()) {
             if (catalog.pendingBytesFor(this) !== undefined) {
@@ -930,7 +1729,7 @@ export class Picture extends ParagraphItem implements FeatureRunLeaf {
                     const usedKeys: Set<string> = usedPartNameKeys(document, catalog);
                     const allocated: { entry: ImagePartEntry; relationshipId: string; } = catalog.allocatePart(
                         pending,
-                        (sniffImageContentType(pending) || PNG_CONTENT_TYPE),
+                        (detectContentType(pending) || PNG_CONTENT_TYPE),
                         usedMainDocumentRelationshipIds(document),
                         usedKeys
                     );
@@ -940,8 +1739,13 @@ export class Picture extends ParagraphItem implements FeatureRunLeaf {
             }
         }
 
-        if (this.relationshipIdValue.length === 0) {
+        const isLinkOnly: boolean = this.linkRelationshipIdValue !== undefined && this.linkRelationshipIdValue.length > 0;
+        if (this.relationshipIdValue.length === 0 && !isLinkOnly) {
             throw new DocxError('model/detached-object', 'Inline image relationship id is not materialized; save the document first');
+        }
+        const svgOwner: WordDocument = hostDocumentOf(this);
+        if (svgOwner !== undefined && imagesFor(svgOwner).pendingSvgFor(this) !== undefined) {
+            imagesFor(svgOwner).materializeSvgFor(this, svgOwner);
         }
         const input: EncodePictureHostInput = {
             placement: this.placementValue,
@@ -965,7 +1769,11 @@ export class Picture extends ParagraphItem implements FeatureRunLeaf {
             docPrId: this.docPrIdValue,
             preservedHost: this.preservedHostValue,
             layoutDirty: this.layoutDirtyValue,
-            hyperlinkRelationshipId: this.hyperlinkRelationshipIdValue
+            layoutProps: this.layoutPropsValue,
+            hyperlinkRelationshipId: this.hyperlinkRelationshipIdValue,
+            svgRelationshipId: this.svgRelationshipIdValue,
+            linkRelationshipId: this.linkRelationshipIdValue,
+            hidden: this.hiddenValue
         };
         return encodePictureHost(input);
     }
@@ -1008,13 +1816,23 @@ export class Picture extends ParagraphItem implements FeatureRunLeaf {
             docPrId: this.docPrIdValue,
             preservedHost: this.preservedHostValue,
             layoutDirty: this.layoutDirtyValue,
+            layoutProps: this.layoutPropsValue,
             hyperlinkRelationshipId: this.hyperlinkRelationshipIdValue,
-            hyperlinkTarget: this.hyperlinkTargetValue
+            hyperlinkTarget: this.hyperlinkTargetValue,
+            ...(this.svgRelationshipIdValue !== undefined ? { svgRelationshipId: this.svgRelationshipIdValue } : {}),
+            ...(this.linkRelationshipIdValue !== undefined ? { linkRelationshipId: this.linkRelationshipIdValue } : {}),
+            ...(this.externalLinkValue !== undefined ? { externalLink: this.externalLinkValue } : {}),
+            ...(this.hiddenValue ? { hidden: true } : {})
         };
         const copy: Picture = new Picture(init);
+        copy.externalHyperlinkSnapshot = this.hasExternalHyperlink;
         const host: WordDocument | undefined = hostDocumentOf(this);
+        const sourceBytes: Uint8Array | undefined = this.loadedPartBytes !== undefined ? this.loadedPartBytes
+            : host !== undefined ? inlinePictureBytes(host, this) : this.cloneSourceBytes;
+        copy.cloneSourceBytes = sourceBytes === undefined || sourceBytes.length === 0 ? undefined : sourceBytes.slice();
         if (host !== undefined) {
-            copy.cloneSourceBytes = inlinePictureBytes(host, this);
+            const svg: Uint8Array | undefined = this.svgData;
+            copy.cloneSourceSvg = svg === undefined ? undefined : svg.slice();
         }
         return copy;
     }
@@ -1041,12 +1859,26 @@ export class Picture extends ParagraphItem implements FeatureRunLeaf {
      */
     adoptCloneBytes(document: WordDocument): void {
         const bytes: Uint8Array | undefined = this.cloneSourceBytes;
+        if (this.externalLinkValue !== undefined) {
+            // The link relationship id belongs to the source package; the web address is re-registered on save.
+            this.linkRelationshipIdValue = undefined;
+        }
         if (bytes === undefined) {
+            if (this.externalLinkValue !== undefined) {
+                bindCaptionHostDocument(this, document);
+            }
             return;
         }
+        const svg: Uint8Array | undefined = this.cloneSourceSvg;
         this.cloneSourceBytes = undefined;
+        this.cloneSourceSvg = undefined;
         this.relationshipIdValue = '';
+        this.svgRelationshipIdValue = undefined;
         bindCaptionHostDocument(this, document);
+        if (svg !== undefined) {
+            this.loadImage(svg, bytes);
+            return;
+        }
         this.loadImage(bytes);
     }
 }
@@ -1064,6 +1896,12 @@ export class ImagesCatalog implements FeatureMultiPackagePart {
         readonly source: PartName;
         readonly relationship: OpcRelationship;
         readonly media: ImagePartEntry;
+    }> = [];
+    private readonly pendingSvgs: Map<Picture, Uint8Array> = new Map<Picture, Uint8Array>();
+    /** External image relationships (picture `externalLink`) waiting to be written on save. */
+    private readonly pendingExternalLinks: Array<{
+        readonly source: PartName;
+        readonly relationship: OpcRelationship;
     }> = [];
     private readonly pendingImages: Map<Picture, {
         readonly bytes: Uint8Array;
@@ -1103,7 +1941,8 @@ export class ImagesCatalog implements FeatureMultiPackagePart {
      * @returns {boolean} The result.
      */
     isDirty(): boolean {
-        if (this.pendingRemovals.length > 0 || this.pendingImages.size > 0 || this.scopedMedia.length > 0) {
+        if (this.pendingRemovals.length > 0 || this.pendingImages.size > 0 || this.pendingSvgs.size > 0 || this.scopedMedia.length > 0
+            || this.pendingExternalLinks.length > 0) {
             return true;
         }
         for (const entry of this.entries.values()) {
@@ -1153,11 +1992,23 @@ export class ImagesCatalog implements FeatureMultiPackagePart {
                 list.push(item.relationship);
             }
         }
+        for (const item of this.pendingExternalLinks) {
+            const list: OpcRelationship[] = bySource.get(item.source);
+            if (list === undefined) {
+                bySource.set(item.source, [item.relationship]);
+            }
+            else {
+                list.push(item.relationship);
+            }
+        }
         for (const [source, added] of bySource) {
             const existing: Relationships = relationshipsForPart(next, source);
-            next = withPartRelationships(next, source, relationshipsWith([...existing.items, ...added], existing.opaque));
+            const addedIds: Set<string> = new Set<string>(added.map((rel: OpcRelationship) => rel.id));
+            const kept: OpcRelationship[] = existing.items.filter((rel: OpcRelationship) => !addedIds.has(rel.id));
+            next = withPartRelationships(next, source, relationshipsWith([...kept, ...added], existing.opaque));
         }
         this.scopedMedia.length = 0;
+        this.pendingExternalLinks.length = 0;
         return next;
     }
     /**
@@ -1202,6 +2053,60 @@ export class ImagesCatalog implements FeatureMultiPackagePart {
      */
     discardPendingImage(picture: Picture): void {
         this.pendingImages.delete(picture);
+        this.pendingSvgs.delete(picture);
+    }
+    /**
+     * @param {Picture} picture - The picture.
+     * @returns {Uint8Array | undefined} The SVG bytes waiting for save-time materialization.
+     * @private
+     */
+    pendingSvgFor(picture: Picture): Uint8Array | undefined {
+        return this.pendingSvgs.get(picture);
+    }
+    /**
+     * @param {Picture} picture - The picture.
+     * @param {Uint8Array} svgData - The SVG bytes.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    registerPendingSvg(picture: Picture, svgData: Uint8Array): void {
+        this.pendingSvgs.set(picture, svgData);
+    }
+    /**
+     * @param {string} relationshipId - The SVG relationship id.
+     * @param {Uint8Array} svgData - The SVG bytes.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    replaceSvgBytes(relationshipId: string, svgData: Uint8Array): void {
+        const entry: ImagePartEntry = this.byRelationshipId.get(relationshipId);
+        if (entry === undefined) {
+            throw new DocxError('content/unknown-image', `Image relationship ${relationshipId} is not loaded`);
+        }
+        entry.data = svgData;
+        entry.dirty = true;
+    }
+    /**
+     * Allocates the SVG package part and relationship of a picture in the main document.
+     *
+     * @param {Picture} picture - The picture.
+     * @param {WordDocument} document - The owning document.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    materializeSvgFor(picture: Picture, document: WordDocument): void {
+        const svg: Uint8Array | undefined = this.pendingSvgs.get(picture);
+        if (svg === undefined) {
+            return;
+        }
+        const allocated: { entry: ImagePartEntry; relationshipId: string; } = this.allocatePart(
+            svg,
+            SVG_CONTENT_TYPE,
+            usedMainDocumentRelationshipIds(document),
+            usedPartNameKeys(document, this)
+        );
+        picture.resolveSvgRelationshipId(allocated.relationshipId);
+        this.pendingSvgs.delete(picture);
     }
     /**
      *   Replace bytes on a not-yet-materialized picture.
@@ -1225,11 +2130,12 @@ export class ImagesCatalog implements FeatureMultiPackagePart {
      * @returns {void} Nothing is returned.
      */
     materializePending(document: WordDocument): void {
-        if (this.pendingImages.size === 0) {
+        this.materializeExternalLinks(document);
+        if (this.pendingImages.size === 0 && this.pendingSvgs.size === 0) {
             return;
         }
         this.materializeHeaderFooterPending(document);
-        if (this.pendingImages.size === 0) {
+        if (this.pendingImages.size === 0 && this.pendingSvgs.size === 0) {
             return;
         }
         const hashToRelationshipId: Map<string, string> = new Map<string, string>();
@@ -1238,10 +2144,15 @@ export class ImagesCatalog implements FeatureMultiPackagePart {
                 if (!picture.isPendingRelationship()) {
                     continue;
                 }
+                if (!picture.isPendingRelationship()) {
+                    this.materializeSvgFor(picture, document);
+                    continue;
+                }
                 const pending: { readonly bytes: Uint8Array; readonly contentType: ImageType; } = this.pendingImages.get(picture);
                 if (pending === undefined) {
                     continue;
                 }
+                this.materializeSvgFor(picture, document);
                 const hash: string = sha256(pending.bytes);
                 let relationshipId: string = hashToRelationshipId.get(hash);
                 if (relationshipId === undefined) {
@@ -1258,6 +2169,114 @@ export class ImagesCatalog implements FeatureMultiPackagePart {
                 this.pendingImages.delete(picture);
             }
         });
+    }
+    /**
+     *  Registers the external image relationship of every picture whose `externalLink` has no matching
+     *  relationship yet (main story and header/footer parts), reusing an existing one with the same address.
+     *
+     * @param {WordDocument} document - Specifies the document.
+     * @returns {void} Nothing.
+     */
+    private materializeExternalLinks(document: WordDocument): void {
+        const pkg: OpcPackage = document.opcPackage();
+        const process: (paragraph: Paragraph, source: PartName, usedIds: Set<string>) => void =
+            (paragraph: Paragraph, source: PartName, usedIds: Set<string>): void => {
+                for (const picture of picturesInParagraph(paragraph)) {
+                    const url: string | undefined = picture.externalLink;
+                    if (url === undefined) {
+                        continue;
+                    }
+                    const currentId: string | undefined = picture.linkRelationshipId;
+                    if (currentId !== undefined && this.externalImageTarget(pkg, source, currentId) === url) {
+                        continue;
+                    }
+                    let id: string | undefined = this.findExternalImageId(pkg, source, url);
+                    if (id === undefined) {
+                        id = allocateRelationshipId(usedIds);
+                        usedIds.add(id);
+                        this.pendingExternalLinks.push({
+                            source,
+                            relationship: {
+                                id: id as RelationshipId,
+                                type: IMAGE_RELATIONSHIP_TYPE,
+                                target: url,
+                                targetMode: TargetMode.External,
+                                extraAttributes: [],
+                                children: []
+                            }
+                        });
+                    }
+                    picture.resolveLinkRelationship(id, undefined);
+                }
+            };
+        const mainSource: PartName = partName('/word/document.xml');
+        const mainUsed: Set<string> = usedRelationshipIds(document, this);
+        visitParagraphsInDocumentOrder(document, (paragraph: Paragraph) => process(paragraph, mainSource, mainUsed));
+        for (const part of headerFooterPartBlocks(document)) {
+            const used: Set<string> = new Set<string>(relationshipsForPart(pkg, part.partName).items.map((rel: OpcRelationship) => rel.id));
+            for (const item of this.scopedMedia) {
+                if (item.source === part.partName) {
+                    used.add(item.relationship.id);
+                }
+            }
+            for (const item of this.pendingExternalLinks) {
+                if (item.source === part.partName) {
+                    used.add(item.relationship.id);
+                }
+            }
+            visitBlocksInDocumentOrder(part.blocks, (paragraph: Paragraph) => process(paragraph, part.partName, used));
+        }
+    }
+    // Target of an external image relationship of `source`, from pending links first, then the package.
+    private externalImageTarget(pkg: OpcPackage, source: PartName, id: string): string | undefined {
+        const key: string = partNameKey(source);
+        for (const item of this.pendingExternalLinks) {
+            if (item.relationship.id === id && partNameKey(item.source) === key) {
+                return item.relationship.target;
+            }
+        }
+        const rel: OpcRelationship | undefined = relationshipsForPart(pkg, source).items.find((item: OpcRelationship) => item.id === id);
+        return rel !== undefined && rel.targetMode === TargetMode.External ? rel.target : undefined;
+    }
+    // Id of an existing (or pending) external image relationship of `source` that points to `url`.
+    private findExternalImageId(pkg: OpcPackage, source: PartName, url: string): string | undefined {
+        const key: string = partNameKey(source);
+        for (const item of this.pendingExternalLinks) {
+            if (item.relationship.target === url && partNameKey(item.source) === key) {
+                return item.relationship.id;
+            }
+        }
+        const rel: OpcRelationship | undefined = relationshipsForPart(pkg, source).items.find((item: OpcRelationship) =>
+            item.targetMode === TargetMode.External && item.target === url
+            && IMAGE_RELATIONSHIP_TYPES.indexOf(item.type as (typeof IMAGE_RELATIONSHIP_TYPES)[number]) !== -1);
+        return rel !== undefined ? rel.id : undefined;
+    }
+    /**
+     *  Reads the web address of each picture's `a:blip/@r:link` from the relationships of the part it lives in.
+     *
+     * @param {WordDocument} document - Specifies the document.
+     * @returns {void} Nothing.
+     */
+    private resolveExternalLinks(document: WordDocument): void {
+        const pkg: OpcPackage = document.opcPackage();
+        const resolve: (paragraph: Paragraph, rels: Relationships) => void = (paragraph: Paragraph, rels: Relationships): void => {
+            for (const picture of picturesInParagraph(paragraph)) {
+                const id: string | undefined = picture.linkRelationshipId;
+                if (id === undefined || picture.externalLink !== undefined) {
+                    continue;
+                }
+                const rel: OpcRelationship | undefined = rels.items.find((item: OpcRelationship) => item.id === id);
+                if (rel !== undefined && rel.targetMode === TargetMode.External) {
+                    picture.resolveLinkRelationship(id, rel.target);
+                }
+            }
+        };
+        const mainRels: Relationships = relationshipsForPart(pkg, partName('/word/document.xml'));
+        visitParagraphsInDocumentOrder(document, (paragraph: Paragraph) => resolve(paragraph, mainRels));
+        for (const part of headerFooterPartBlocks(document)) {
+            const rels: Relationships = relationshipsForPart(pkg, part.partName);
+            visitBlocksInDocumentOrder(part.blocks, (paragraph: Paragraph) => resolve(paragraph, rels));
+        }
     }
     /**
      *  Resolve pending pictures that live in header/footer parts (relationships are part-scoped).
@@ -1294,6 +2313,7 @@ export class ImagesCatalog implements FeatureMultiPackagePart {
                     const pending: { readonly bytes: Uint8Array; readonly contentType: ImageType } = picture.isPendingRelationship()
                         ? this.pendingImages.get(picture)
                         : undefined;
+                    this.materializeScopedSvg(picture, part.partName, usedIds, usedNames);
                     if (pending === undefined) {
                         continue;
                     }
@@ -1332,13 +2352,50 @@ export class ImagesCatalog implements FeatureMultiPackagePart {
             });
         }
     }
+    // Allocates the SVG media part and a part-scoped relationship for a header/footer picture.
+    private materializeScopedSvg(picture: Picture, source: PartName, usedIds: Set<string>, usedNames: Set<string>): void {
+        const svg: Uint8Array | undefined = this.pendingSvgs.get(picture);
+        if (svg === undefined) {
+            return;
+        }
+        const name: PartName = allocateImagePartName(SVG_CONTENT_TYPE, usedNames);
+        usedNames.add(partNameKey(name));
+        const media: ImagePartEntry = {
+            partName: name,
+            relationshipId: allocateRelationshipId(new Set()),
+            relationshipType: IMAGE_RELATIONSHIP_TYPE,
+            contentType: SVG_CONTENT_TYPE,
+            data: svg,
+            dirty: true,
+            pendingRelationship: undefined
+        };
+        const relId: RelationshipId = allocateRelationshipId(usedIds);
+        usedIds.add(relId);
+        this.scopedMedia.push({
+            source,
+            media,
+            relationship: {
+                id: relId,
+                type: IMAGE_RELATIONSHIP_TYPE,
+                target: relativeTarget(media.partName),
+                extraAttributes: [],
+                children: []
+            }
+        });
+        picture.resolveSvgRelationshipId(relId);
+        this.pendingSvgs.delete(picture);
+    }
     /**
      *  @private
      *
      * @returns {ReadonlyArray<string>} The result.
      */
     pendingRelationshipIds(): ReadonlyArray<string> {
-        return [...this.byRelationshipId.keys()];
+        const mainSource: string = partNameKey(partName('/word/document.xml'));
+        const external: string[] = this.pendingExternalLinks
+            .filter((item: { source: PartName; relationship: OpcRelationship; }) => partNameKey(item.source) === mainSource)
+            .map((item: { source: PartName; relationship: OpcRelationship; }) => item.relationship.id);
+        return [...this.byRelationshipId.keys(), ...external];
     }
     /**
      *  @private
@@ -1398,7 +2455,7 @@ export class ImagesCatalog implements FeatureMultiPackagePart {
             throw new DocxError('content/unknown-image', `Image relationship ${relationshipId} is not loaded`);
         }
         entry.data = data;
-        const sniffed: ImageType = sniffImageContentType(data);
+        const sniffed: ImageType = detectContentType(data);
         if (sniffed !== undefined) {
             entry.contentType = sniffed;
         }
@@ -1421,10 +2478,22 @@ export class ImagesCatalog implements FeatureMultiPackagePart {
             // Side effect: picturesInParagraph binds hostDocumentOf for each leaf.
             picturesInParagraph(paragraph);
         });
+        this.resolveExternalLinks(document);
     }
 }
+function headerFooterPartBlocks(document: WordDocument): ReadonlyArray<{ partName: PartName; blocks: ReadonlyArray<BlockContent>; }> {
+    const catalog: { partBlocks?: () => ReadonlyArray<{ partName: PartName; blocks: ReadonlyArray<BlockContent>; }>; } | undefined =
+        document.featurePart(featureId('headers-footers')) as {
+            partBlocks?: () => ReadonlyArray<{ partName: PartName; blocks: ReadonlyArray<BlockContent>; }>;
+        } | undefined;
+    if (catalog === undefined || catalog === null || typeof catalog.partBlocks !== 'function') {
+        return [];
+    }
+    return catalog.partBlocks();
+}
 function extensionForContentType(contentType: ImageType): string {
-    return contentType === JPEG_CONTENT_TYPE ? 'jpeg' : 'png';
+    const extension: string | undefined = extensionForMediaType(contentType);
+    return extension !== undefined ? extension : 'png';
 }
 function sha256(data: Uint8Array): string {
     return sha256Hex(data);
@@ -1464,6 +2533,12 @@ function contentTypeForPart(part: PackagePart): string {
     }
     if (lower.endsWith('.gif')) {
         return 'image/gif';
+    }
+    for (const extension of ['svg', 'bmp', 'emf', 'wmf', 'ico', 'tif', 'tiff']) {
+        if (lower.endsWith('.' + extension)) {
+            const mapped: string | undefined = extension === 'tiff' ? 'image/tiff' : [SVG_CONTENT_TYPE, 'image/bmp', 'image/x-emf', 'image/x-wmf', 'image/x-icon', 'image/tiff'][['svg', 'bmp', 'emf', 'wmf', 'ico', 'tif'].indexOf(extension)];
+            return mapped as string;
+        }
     }
     if (part.contentType.length > 0) {
         return part.contentType;
@@ -1593,6 +2668,25 @@ export function registerImagesFeature(): void {
             return Picture.fromHostState(state);
         }
     });
+    // A picture wrapped in mc:AlternateContent (the Choice holds the drawing, the Fallback its VML copy) becomes a Picture.
+    registerFeatureRunLeafHandler({
+        featureId: IMAGES,
+        wmlLocalName: 'AlternateContent',
+        namespaceUri: 'http://schemas.openxmlformats.org/markup-compatibility/2006',
+        tryParse(element: OpenXmlElement): Picture | undefined {
+            const state: PictureHostState = decodeAlternateContentPictureHost(element);
+            return state === undefined ? undefined : Picture.fromHostState(state);
+        }
+    });
+    // A plain VML picture (compatibility mode) becomes a Picture, not a drawing shape.
+    registerFeatureRunLeafHandler({
+        featureId: IMAGES,
+        wmlLocalName: 'pict',
+        tryParse(element: OpenXmlElement): Picture | undefined {
+            const state: PictureHostState = decodeVmlPictureHost(element);
+            return state === undefined ? undefined : Picture.fromHostState(state);
+        }
+    }, { prepend: true });
 }
 /**
  * Image media catalog for a document.
@@ -1764,6 +2858,14 @@ export function replaceInlinePictureBytes(document: WordDocument, picture: Pictu
 export function replaceInlineImageBytes(document: WordDocument, image: Picture, bytes: Uint8Array): void {
     replaceInlinePictureBytes(document, image, bytes);
 }
+// Drops the SVG media of a removed picture.
+function removePictureSvg(document: WordDocument, picture: Picture): void {
+    const svgId: string | undefined = picture.svgRelationshipId;
+    imagesFor(document).discardPendingImage(picture);
+    if (svgId !== undefined && svgId.length > 0) {
+        imagesFor(document).removeEntry(svgId);
+    }
+}
 /**
  * Remove an inline picture run from its paragraph and drop its media on the next save.
  *
@@ -1783,6 +2885,7 @@ export function removeInlinePicture(document: WordDocument, paragraph: Paragraph
             else {
                 imagesFor(document).discardPendingImage(picture);
             }
+            removePictureSvg(document, picture);
             return;
         }
         if (item instanceof FeatureRunParagraphItem && isPictureLeaf(item) && (item.value as Picture) === picture) {
@@ -1793,6 +2896,7 @@ export function removeInlinePicture(document: WordDocument, paragraph: Paragraph
             else {
                 imagesFor(document).discardPendingImage(picture);
             }
+            removePictureSvg(document, picture);
             return;
         }
     }
@@ -1831,7 +2935,17 @@ export function isPictureLeaf(item: ParagraphItem | Picture): item is (FeatureRu
 export function isImageLeaf(item: ParagraphItem | Picture): item is (FeatureRunParagraphItem & { value: Picture }) | Picture {
     return isPictureLeaf(item);
 }
-Paragraph.prototype.appendImage = function (this: Paragraph, bytes: Uint8Array, options?: ImageOptions): Picture {
+type AppendImageArgument = ImageOptions | Uint8Array;
+Paragraph.prototype.appendImage = function (
+    this: Paragraph, bytes: Uint8Array, optionsOrFallback?: AppendImageArgument, svgOptions?: ImageOptions
+): Picture {
+    // appendImage(svgData, fallbackImageBytes, options?) mirrors DocIO AppendPicture(svgData, imageBytes).
+    const svgData: Uint8Array | undefined = optionsOrFallback instanceof Uint8Array ? bytes : undefined;
+    if (svgData !== undefined) {
+        evaluateSvgImageBytes(svgData);
+        bytes = optionsOrFallback as Uint8Array;
+    }
+    const options: ImageOptions | undefined = svgData !== undefined ? svgOptions : optionsOrFallback as ImageOptions | undefined;
     const opts: ImageOptions = options != null ? options : {};
     const catalog: ImagesCatalog = imagesFor(this.owningDocument());
     const layout: { width: number; height: number; contentType: ImageType; } = resolveImageLayout(bytes, opts);
@@ -1857,8 +2971,12 @@ Paragraph.prototype.appendImage = function (this: Paragraph, bytes: Uint8Array, 
         verticalAlignment: opts.verticalAlignment,
         layoutDirty: true
     }));
+    picture.applyLayoutOptions(opts);
     catalog.registerPendingImage(picture, bytes, layout.contentType);
     bindCaptionHostDocument(picture, this.owningDocument());
+    if (svgData !== undefined) {
+        picture.attachSvgData(svgData);
+    }
     this.appendFeatureRunItem(IMAGES, picture);
     return picture;
 };

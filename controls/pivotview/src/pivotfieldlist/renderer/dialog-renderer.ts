@@ -449,8 +449,17 @@ export class DialogRenderer {
             componentHeight = this.parent.staticPivotGridModule.getComponentHeight();
         }
         const pivotHeight: number = componentHeight || pivotElement.offsetHeight;
-        const top: number = pivotElement.offsetTop + (dialogHeight < pivotHeight ?
+        let top: number = pivotElement.offsetTop + (dialogHeight < pivotHeight ?
             (pivotHeight - dialogHeight) / 2 : 0);
+        const owner: PivotView = this.parent.pivotGridModule || this.parent.staticPivotGridModule;
+        if (owner && owner.isFullScreen && isNullOrUndefined(this.parent.target)) {
+            const viewportHeight: number = window.innerHeight;
+            const scrollTop: number = window.pageYOffset || 0;
+            top = scrollTop + Math.min(Math.max(top - scrollTop, 0), Math.max(0, viewportHeight - dialogHeight));
+            dialogElement.style.maxHeight = viewportHeight + 'px';
+        } else {
+            dialogElement.style.maxHeight = '';
+        }
         this.fieldListDialog.setProperties({ position: { X: 'center', Y: top } });
         if (!isNullOrUndefined(this.parent.pivotFieldList) && this.parent.clonedFieldList &&
             Object.keys(this.parent.clonedFieldList).length === 0 && (this.parent.isDeferLayoutUpdate || (this.parent.pivotGridModule &&

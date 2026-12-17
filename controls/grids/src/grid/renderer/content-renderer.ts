@@ -306,6 +306,9 @@ export class ContentRender implements IRenderer {
     public refreshContentRows(args: NotifyArgs = {}): void {
         const gObj: IGrid = this.parent;
         if (gObj.currentViewData.length === 0) { return; }
+        const isReactColumnVirtualScroll: boolean = this.parent.isReact && this.parent.enableColumnVirtualization
+            && args.requestType === 'virtualscroll' && args.virtualInfo && args.virtualInfo.sentinelInfo
+            && args.virtualInfo.sentinelInfo.axis === 'X';
         if (gObj.editSettings && gObj.editModule && gObj.editSettings.mode === 'Batch' && gObj.editModule.formObj
             && gObj.editSettings.showConfirmDialog === false) {
             gObj.editModule.destroyForm();
@@ -314,9 +317,11 @@ export class ContentRender implements IRenderer {
         const isReact: boolean = gObj.isReact && !isNullOrUndefined(gObj.rowTemplate);
         const isReactPrintGrid: boolean = this.parent.printGridParent && this.parent.printGridParent.isReact;
         let frag: DocumentFragment | HTMLElement = isReact || isReactPrintGrid ? gObj.createElement( literals.tbody, { attrs: { role: 'rowgroup' } }) : document.createDocumentFragment();
-        if (!this.initialPageRecords) {
+        if (!this.initialPageRecords || (gObj.isColumnDomVirtualization() && args.requestType !== 'dom-virtualscroll')) {
             this.initialPageRecords = extend([], dataSource);
         }
+        const isDomColumnScroll: boolean = gObj.isColumnDomVirtualization() && args.requestType === 'dom-virtualscroll'
+            && !!args.virtualInfo && !!args.virtualInfo.sentinelInfo && args.virtualInfo.sentinelInfo.axis === 'X';
         const hdrfrag: DocumentFragment = isReact ? gObj.createElement( literals.tbody, { attrs: { role: 'rowgroup' } }) : document.createDocumentFragment();
         let refFrag: DocumentFragment | HTMLElement;
         let refHdrfrag: DocumentFragment;
@@ -353,13 +358,14 @@ export class ContentRender implements IRenderer {
         let currentGroupFrozen: boolean = false;
         let isGroupFrozenHdr: boolean = this.parent.frozenRows && this.parent.groupSettings.columns.length ? true : false;
         if (isGroupAdaptive(gObj)) {
-            if (['sorting', 'filtering', 'searching', 'grouping', 'ungrouping', 'reorder', 'save', 'delete', 'refresh-aggregate-on-save']
+            if (['refresh', 'sorting', 'filtering', 'searching', 'grouping', 'ungrouping', 'reorder', 'save', 'delete', 'refresh-aggregate-on-save']
                 .some((value: string) => { return args.requestType === value; })) {
                 this.emptyVcRows();
             }
         }
         let modelData: Row<Column>[];
         modelData = this.checkCache(modelData, args);
+        this.parent.isReactColumnVirtualScroll = isReactColumnVirtualScroll;
         if (gObj.isRowPinned) {
             const query: Query = new Query();
             const dataModule: Data = this.parent.getDataModule();
@@ -393,13 +399,8 @@ export class ContentRender implements IRenderer {
             }
             this.parent.destroyTemplate(['template'], templatetoclear);
         }
-        if (this.parent.isAngular && !(args.requestType === 'infiniteScroll' && !this.parent.infiniteScrollSettings.enableCache)
-            && registeredTemplates && this.parent.columnTemplateIDs && this.parent.columnTemplateIDs.length > 0
-            && !args.isFrozen && !isFrozenLeft) {
-            this.parent.destroyTemplate(this.parent.columnTemplateIDs);
-            this.parent.columnTemplateIDs = [];
-        }
-        if ((this.parent.isReact || this.parent.isVue) && !(args.requestType === 'infiniteScroll' && !this.parent.infiniteScrollSettings.enableCache) && !args.isFrozen) {
+        if (((this.parent.isReact && args.requestType !== 'infiniteScroll') ||
+            (this.parent.isVue && !(args.requestType === 'infiniteScroll' && !this.parent.infiniteScrollSettings.enableCache))) && !args.isFrozen) {
             let templates: string[] = [
                 this.parent.isVue ? 'template' : 'columnTemplate', 'rowTemplate', 'detailTemplate',
                 'captionTemplate', 'commandsTemplate', 'groupFooterTemplate', 'groupCaptionTemplate'
@@ -409,7 +410,18 @@ export class ContentRender implements IRenderer {
                     this.parent.isVue ? 'template' : 'columnTemplate', 'commandsTemplate'
                 ];
             }
+            templates = this.parent.columnTemplateIDs && this.parent.columnTemplateIDs.length && !isReactColumnVirtualScroll ?
+                [...templates, ...this.parent.columnTemplateIDs] : templates;
             clearReactVueTemplates(this.parent, templates);
+            if (!isReactColumnVirtualScroll) {
+                this.parent.columnTemplateIDs = [];
+            }
+        }
+        if (this.parent.isAngular && !(args.requestType === 'infiniteScroll' && !this.parent.infiniteScrollSettings.enableCache)
+            && registeredTemplates && this.parent.columnTemplateIDs && this.parent.columnTemplateIDs.length > 0
+            && !args.isFrozen && !isFrozenLeft) {
+            this.parent.destroyTemplate(this.parent.columnTemplateIDs);
+            this.parent.columnTemplateIDs = [];
         }
         for (let i: number = 0; i < gObj.pinnedTopRowModels.length; i++) {
             const pinRow: Element = row.render(gObj.pinnedTopRowModels[parseInt(i.toString(), 10)], columns);
@@ -433,7 +445,9 @@ export class ContentRender implements IRenderer {
         this.tbody = this.getTable().querySelector( literals.tbody);
         let startIndex: number = 0;
         let blockLoad: boolean = true;
-        if (isGroupAdaptive(gObj) && gObj.vcRows.length) {
+        const isCollapsedVirtualGroup: boolean = gObj.enableVirtualization && gObj.groupSettings.columns.length > 0
+            && (gObj.groupSettings.defaultExpanded === false || gObj.groupSettings.defaultExpanded === 0);
+        if (isGroupAdaptive(gObj) && gObj.vcRows.length && !isCollapsedVirtualGroup) {
             const top: string = 'top';
             const scrollTop: number = !isNullOrUndefined(args.virtualInfo.offsets) ? args.virtualInfo.offsets.top :
                 (!isNullOrUndefined(args.scrollTop) ? args.scrollTop[`${top}`] : 0);
@@ -463,6 +477,18 @@ export class ContentRender implements IRenderer {
         }
         const isVFFrozenOnly: boolean = gObj.frozenRows && this.parent.enableVirtualization
             && args.requestType === 'reorder';
+        if (isDomColumnScroll && gObj.frozenRows) {
+            const frozenData: Object[] = (this.initialPageRecords as Object[]).slice(0, gObj.frozenRows);
+            const frozenModels: Row<Column>[] = this.generator.generateRows(frozenData, { startIndex: 0 });
+            for (const frozenModel of frozenModels) {
+                tr = row.render(frozenModel, columns);
+                addFixedColumnBorder(tr);
+                hdrfrag.appendChild(tr);
+            }
+            if (!gObj.isRowDomVirtualization()) {
+                modelData.splice(0, gObj.frozenRows);
+            }
+        }
         if ((gObj.frozenRows && args.requestType === 'virtualscroll' && args.virtualInfo.sentinelInfo.axis === 'X') || isVFFrozenOnly) {
             const bIndex: number[] = args.virtualInfo.blockIndexes;
             const page: number = args.virtualInfo.page;
@@ -640,9 +666,15 @@ export class ContentRender implements IRenderer {
                     this.parent.contentModule as GroupLazyLoadRenderer).refRowsObj[this.parent.pageSettings.currentPage]
             });
         }
-        gObj.removeMaskRow();
+        // With DOM virtualization the window is drawn in the next animation frame, so the loading rows stay until then.
+        // Removing them here would show an empty content area for one frame.
+        const keepMaskUntilDraw: boolean = isInfiniteScroll && this.parent.isRowDomVirtualization();
+        if (!keepMaskUntilDraw) {
+            gObj.removeMaskRow();
+        }
         this.parent.notify('removeGanttShimmer', { requestType: 'hideShimmer'});
         if (((gObj.frozenRows || gObj.isRowPinned) && args.requestType !== 'virtualscroll' && args.requestType !== 'dom-virtualscroll'  && !isInfiniteScroll && this.ensureVirtualFrozenHeaderRender(args))
+            || (isDomColumnScroll && (gObj.frozenRows || gObj.isRowPinned))
             || (args.requestType === 'virtualscroll' && args.virtualInfo.sentinelInfo && args.virtualInfo.sentinelInfo.axis === 'X')
             || ((args.requestType === 'virtualscroll' || isInfiniteScroll || args.requestType === 'delete') && gObj.isRowPinned)) {
             hdrTbody = gObj.getHeaderTable().querySelector( literals.tbody);
@@ -665,8 +697,11 @@ export class ContentRender implements IRenderer {
         getUpdateUsingRaf<HTMLElement>(
             () => {
                 this.parent.notify(events.beforeFragAppend, args);
+                // An infinite scroll block is appended to the rendered rows, except with DOM virtualization where every
+                // render is a replacement window built from the row model.
                 if ((!this.parent.enableVirtualization || this.parent.isRowDomVirtualization())
-                    && (!this.parent.enableColumnVirtualization || isColumnVirtualInfiniteProcess) && !isInfiniteScroll) {
+                    && (!this.parent.enableColumnVirtualization || isColumnVirtualInfiniteProcess)
+                    && (!isInfiniteScroll || this.parent.isRowDomVirtualization())) {
                     if (!gObj.isReact) {
                         this.tbody.innerHTML = '';
                     }
@@ -682,7 +717,7 @@ export class ContentRender implements IRenderer {
                     updateBlazorTemplate(gObj.element.id + 'rowTemplate', 'RowTemplate', gObj);
                 }
                 if (!isNullOrUndefined(this.parent.infiniteScrollModule) && ((this.parent.enableInfiniteScrolling
-                    && !this.isInfiniteColumnvirtualization()) || isColumnVirtualInfiniteProcess)) {
+                    && !this.isInfiniteColumnvirtualization() && !this.parent.enableDomVirtualization) || isColumnVirtualInfiniteProcess)) {
                     this.isAddRows = false;
                     this.parent.notify(events.removeInfiniteRows, { args: args });
                     this.parent.notify(events.appendInfiniteContent, {
@@ -699,6 +734,9 @@ export class ContentRender implements IRenderer {
                 } else {
                     this.useGroupCache = false;
                     this.appendContent(this.tbody, frag as DocumentFragment, args);
+                }
+                if (keepMaskUntilDraw) {
+                    gObj.removeMaskRow();
                 }
                 if (this.parent.editSettings.showAddNewRow && (this.parent.enableVirtualization || this.parent.enableInfiniteScrolling)) {
                     const newRow: Element = this.parent.element.querySelector('.e-addrow-removed');

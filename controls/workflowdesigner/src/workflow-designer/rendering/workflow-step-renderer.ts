@@ -8,6 +8,7 @@ import { WorkflowStepType } from '../models/workflow-enums';
 import { PortResolver } from '../mapping/port-resolver';
 import { FormatterOutput, WorkflowFormatterRuntimeOutput } from '../simulation/formatter-output';
 import { WorkflowNodeCatalog, WorkflowNodeCatalogEntry } from './node-catalog';
+import { NODE_CARD_SIZE } from './node-size';
 
 /**
  * Produces the custom content nodes for a workflow step, or `null` when no custom template is configured.
@@ -16,12 +17,8 @@ import { WorkflowNodeCatalog, WorkflowNodeCatalogEntry } from './node-catalog';
  */
 export type WorkflowStepTemplateRenderer = (step: WorkflowStep, state: WorkflowStepState) => Node[] | null;
 
-/** Square card edge length. Mirrors `--wf-node-card-size` in
- * `src/styles/workflow-designer.scss`. Bounds for the Diagram node are
- * **exactly** this size so layout/routing is square; the caption and
- * port labels render as *overflowed* HTML siblings positioned outside
- * the bounds (see `createCardHtml`). */
-const NODE_CARD_SIZE: number = 80;
+/* Bounds for the Diagram node are **exactly** `NODE_CARD_SIZE`, so layout/routing is square; the caption and
+ * port labels render as *overflowed* HTML siblings positioned outside the bounds (see `createCardHtml`). */
 /** Compact fallback width/height for ALL single-output steps. Bounds
  * stay exactly 80×80 — caption + port labels are rendered as overflowed
  * HTML siblings so they do not consume layout space. */
@@ -107,7 +104,7 @@ export class WorkflowStepRenderer {
         if (step.stepType === 'Switch' || WorkflowStepRenderer.hasFormatterRuntime(step)) {
             step.size = { width: width, height: height };
         }
-        const content: HTMLElement = WorkflowStepRenderer.createInitialContentElement(step, 'idle', template);
+        const content: HTMLElement = WorkflowStepRenderer.createInitialContentElement(step, 'Idle', template);
         const custom: boolean = !!content.querySelector('[' + CUSTOM_HOST_ATTRIBUTE + ']');
         const node: NodeModel = {
             id: step.id,
@@ -124,7 +121,7 @@ export class WorkflowStepRenderer {
             ports: this.createPorts(step)
         };
         this.stepById.set(nodeId, step);
-        this.stateById.set(nodeId, 'idle');
+        this.stateById.set(nodeId, 'Idle');
         return node;
     }
 
@@ -184,14 +181,14 @@ export class WorkflowStepRenderer {
         const nodeId: string = String(node.id || step.id || '');
         this.stepById.set(nodeId, step);
         node.addInfo = { isWorkflowNode: true, workflowStepType: step.stepType, workflowStep: step };
-        if (changes.name !== undefined
+        if (changes.label !== undefined
             || changes.stepType !== undefined
             || 'appearance' in changes
             || 'stateAppearance' in changes
             || 'size' in changes
             || changes.customProps !== undefined
             || changes.props !== undefined) {
-            const state: WorkflowStepState = this.stateById.get(nodeId) || 'idle';
+            const state: WorkflowStepState = this.stateById.get(nodeId) || 'Idle';
             this.paint(node, step, state, template);
         }
         if (changes.position) {
@@ -277,7 +274,7 @@ export class WorkflowStepRenderer {
         const storedStep: WorkflowStep = this.getStoredStep(node);
         const state: WorkflowStepState = this.stateById.get(nodeId)
             || WorkflowStepRenderer.readStateFromAddInfo(node)
-            || 'idle';
+            || 'Idle';
         node.addInfo = {
             isWorkflowNode: true,
             workflowStepType: storedStep.stepType,
@@ -334,16 +331,16 @@ export class WorkflowStepRenderer {
             return false;
         }
 
-        const state: WorkflowStepState = this.stateById.get(nodeId) || 'idle';
-        if (state !== 'running') {
+        const state: WorkflowStepState = this.stateById.get(nodeId) || 'Idle';
+        if (state !== 'Running') {
             return false;
         }
 
         // Transition the tracked state first so a full repaint (below) and any
         // later dataBind() render the completed card, never the running one.
-        this.stateById.set(nodeId, 'completed');
+        this.stateById.set(nodeId, 'Completed');
         if (node.addInfo && typeof node.addInfo === 'object') {
-            (node.addInfo as { visualState?: unknown }).visualState = 'completed';
+            (node.addInfo as { visualState?: unknown }).visualState = 'Completed';
         }
 
         const card: Element | null = this.findStepCard(node);
@@ -351,7 +348,7 @@ export class WorkflowStepRenderer {
             card.classList.remove('e-wf-state-running');
         } else if (template) {
             // Custom content has no built-in animation to strip; repaint it for the new state.
-            this.paint(node, this.getStoredStep(node), 'completed', template);
+            this.paint(node, this.getStoredStep(node), 'Completed', template);
             return true;
         }
 
@@ -362,7 +359,7 @@ export class WorkflowStepRenderer {
         const content: unknown = (node.shape as { content?: string | HTMLElement | Function }).content;
         if (!(content instanceof HTMLElement)) {
             const storedStep: WorkflowStep = this.getStoredStep(node);
-            WorkflowStepRenderer.setHtmlContent(node, WorkflowStepRenderer.createCardElement(storedStep, 'completed', template));
+            WorkflowStepRenderer.setHtmlContent(node, WorkflowStepRenderer.createCardElement(storedStep, 'Completed', template));
             return true;
         }
 
@@ -436,7 +433,7 @@ export class WorkflowStepRenderer {
         const value: unknown = (node as NodeModel & { addInfo?: { workflowStep?: WorkflowStep } }).addInfo;
         return value && typeof value === 'object' && (value as { workflowStep?: WorkflowStep }).workflowStep
             ? (value as { workflowStep: WorkflowStep }).workflowStep
-            : { stepType: this.getStoredStepType(node), name: '' } as WorkflowStep;
+            : { stepType: this.getStoredStepType(node), label: '' } as WorkflowStep;
     }
 
     /**
@@ -494,7 +491,7 @@ export class WorkflowStepRenderer {
      * The returned element preserves the existing class structure:
      *
      * - e-wf-step-card
-     * - e-wf-state-{state}
+     * - e-wf-state-{state} (lower case: idle, running, completed or failed)
      * - e-wf-execution-path
      * - e-wf-step-icon
      * - e-wf-step-icon-html
@@ -543,11 +540,11 @@ export class WorkflowStepRenderer {
         if (step.stepType === 'Formatter' && WorkflowStepRenderer.hasFormatterRuntime(step)) {
             card.classList.add('e-wf-formatter-card');
         }
-        if (state !== 'idle') {
-            card.classList.add('e-wf-state-' + state);
+        if (state !== 'Idle') {
+            card.classList.add('e-wf-state-' + state.toLowerCase());
         }
 
-        if (state === 'running') {
+        if (state === 'Running') {
             card.appendChild(WorkflowStepRenderer.createExecutionPathElement());
         }
 
@@ -613,13 +610,13 @@ export class WorkflowStepRenderer {
         state: WorkflowStepState,
         appearance: WorkflowStepAppearance | undefined
     ): string {
-        if (state === 'running') {
+        if (state === 'Running') {
             return RUNNING_NODE_STROKE;
         }
-        if (state === 'completed') {
+        if (state === 'Completed') {
             return COMPLETED_NODE_STROKE;
         }
-        if (state === 'failed') {
+        if (state === 'Failed') {
             return FAILED_NODE_STROKE;
         }
         // Idle: `textColor`, when author-set, wins
@@ -650,7 +647,7 @@ export class WorkflowStepRenderer {
         header.className = 'e-wf-formatter-head';
         const label: HTMLSpanElement = document.createElement('span');
         label.className = 'e-wf-step-label';
-        label.textContent = step.name || '';
+        label.textContent = step.label || '';
         header.appendChild(label);
         card.appendChild(header);
 
@@ -802,7 +799,7 @@ export class WorkflowStepRenderer {
             caption.style.color = captionColor;
         }
 
-        caption.textContent = step.name || '';
+        caption.textContent = step.label || '';
         return caption;
     }
 
@@ -1022,7 +1019,7 @@ export class WorkflowStepRenderer {
         // value. The base stroke color is Idle-only (the states keep their own border colors), so a state
         // border color comes only from `stateAppearance`.
         const fill: string | undefined = (stateOverride && stateOverride.fill) || (appearance && appearance.fill);
-        const strokeColor: string | undefined = state === 'idle'
+        const strokeColor: string | undefined = state === 'Idle'
             ? (appearance && appearance.strokeColor)
             : (stateOverride && stateOverride.strokeColor);
         const strokeWidth: number | undefined = stateOverride && typeof stateOverride.strokeWidth === 'number'
@@ -1047,12 +1044,12 @@ export class WorkflowStepRenderer {
      * @returns {WorkflowStepAppearance | undefined} The state overrides, if any.
      */
     private static getStateOverride(step: WorkflowStep, state: WorkflowStepState): WorkflowStepAppearance | undefined {
-        if (state === 'idle' || !step.stateAppearance) {
+        if (state === 'Idle' || !step.stateAppearance) {
             return undefined;
         }
-        const entry: WorkflowStepAppearance | undefined = state === 'running'
+        const entry: WorkflowStepAppearance | undefined = state === 'Running'
             ? step.stateAppearance.running
-            : state === 'completed' ? step.stateAppearance.completed : step.stateAppearance.failed;
+            : state === 'Completed' ? step.stateAppearance.completed : step.stateAppearance.failed;
         return entry && typeof entry === 'object' ? entry : undefined;
     }
 

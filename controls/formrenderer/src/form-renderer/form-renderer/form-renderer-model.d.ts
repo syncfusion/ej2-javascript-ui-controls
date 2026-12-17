@@ -1,4 +1,4 @@
-import { Component, Collection, Property, Event, EmitType, NotifyPropertyChanges, enableRipple, createElement, ChildProperty, isNullOrUndefined, L10n, getComponent, addClass, compile, SanitizeHtmlHelper } from '@syncfusion/ej2-base';import { Tab, Toolbar } from '@syncfusion/ej2-navigations';import { Tooltip } from '@syncfusion/ej2-popups';import { FormValidator, Signature } from '@syncfusion/ej2-inputs';import { FormLayout, FormNode, Schema } from './types/form-schema';import { renderFormField } from './render-form-field';import { resolveCustomWidget, ResolvedCustomWidget } from './custom-widget-resolver';import { mergeSchema, UnifiedSchema, inferTypeFromWidget } from '../common/json-converter';import { UniversalJsonParser } from '../common/parser';import { VALIDATION_REGEX, formatDateValues, splitWidths } from '../common/utils';import StaticHtmlRenderer from '../common/static-html-renderer';import { ConditionalRuleEngine, FormValueType } from '../common/index';import { ExpressionEngine, DependencyGraph } from '../common/expressions/expression-engine';import { MinMaxRuleEngine } from '../common/minmax-rule-engine';import { CustomValidationEngine } from '../common/custom-validation-engine';import { RichTextEditor } from '@syncfusion/ej2-richtexteditor';import { ImageEditor } from '@syncfusion/ej2-image-editor';
+import { Component, Collection, Property, Event, EmitType, NotifyPropertyChanges, enableRipple, createElement, ChildProperty, isNullOrUndefined, L10n, getComponent, addClass, compile, SanitizeHtmlHelper, EventHandler } from '@syncfusion/ej2-base';import { Tab, Toolbar, Stepper } from '@syncfusion/ej2-navigations';import { Pager } from '@syncfusion/ej2-grids';import { Tooltip } from '@syncfusion/ej2-popups';import { FormValidator, Signature } from '@syncfusion/ej2-inputs';import { Button } from '@syncfusion/ej2-buttons';import { ButtonDefinition, FormLayout, FormNode, Schema, MatrixRow } from './types/form-schema';import { renderFormField } from './render-form-field';import { resolveCustomWidget, ResolvedCustomWidget } from './custom-widget-resolver';import { mergeSchema, UnifiedSchema, inferTypeFromWidget } from '../common/json-converter';import { UniversalJsonParser } from '../common/parser';import { VALIDATION_REGEX, formatDateValues, splitWidths } from '../common/utils';import StaticHtmlRenderer from '../common/static-html-renderer';import { ConditionalRuleEngine, FormValueType } from '../common/index';import { DynamicPanelInstance, DynamicPanelState, aggregatePanelValue, buildInstanceChildren, buildInstanceSuffix, createPanelState, materialiseInstances, rewriteExpression } from '../common/dynamic-panel-component';import { ExpressionEngine, DependencyGraph } from '../common/expressions/expression-engine';import { MinMaxRuleEngine } from '../common/minmax-rule-engine';import { CustomValidationEngine } from '../common/custom-validation-engine';import { RichTextEditor } from '@syncfusion/ej2-richtexteditor';import { ImageEditor } from '@syncfusion/ej2-image-editor';
 import {FieldDataType,SubmitEventArgs,ChangeEventArgs,ButtonClickEventArgs,FailureEventArgs} from "./form-renderer";
 import {ComponentModel} from '@syncfusion/ej2-base';
 
@@ -60,15 +60,15 @@ export interface FormRendererModel extends ComponentModel{
 
     /**
      * Specifies the form layout configuration (only applies when layout details are NOT available in the schema). Determines how form fields are arranged in columns.
-     * 
+     *
      * @default 'SingleColumn'
      */
     layout?: FormLayout | string;
 
     /**
      * Specifies the CSS class name to apply to the root form container element. This property supports space-separated multiple classes.
-     * 
-     * @default "" 
+     *
+     * @default ""
      */
     className?: string;
 

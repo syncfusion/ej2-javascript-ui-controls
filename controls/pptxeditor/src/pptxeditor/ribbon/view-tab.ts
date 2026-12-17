@@ -11,17 +11,14 @@ import {
     RibbonItemType,
     RibbonItemSize
 } from '@syncfusion/ej2-ribbon';
-import {
-    RibbonGroupId,
-    RibbonItemId,
-    RibbonTabId,
-    RibbonHost
-} from './types';
+import { RibbonGroupId, RibbonItemId, RibbonTabId } from './types';
+import { RibbonHost } from './ribbon-host';
 import { applyMobileIconOnly } from './home-tab';
 import { localize } from '../localization/localization';
 
 /**
  * ROADMAP zoom percentage presets for the View Zoom ComboBox.
+ * @private
  */
 export const VIEW_ZOOM_PRESETS: number[] = [
     25, 50, 75, 100, 125, 150, 200, 400
@@ -32,6 +29,7 @@ export const VIEW_ZOOM_PRESETS: number[] = [
  *
  * @param {number} percent - Zoom percentage
  * @returns {string} Label such as `100%`
+ * @private
  */
 export function formatZoomPercentLabel(percent: number): string {
     return String(percent) + '%';
@@ -42,6 +40,7 @@ export function formatZoomPercentLabel(percent: number): string {
  *
  * @param {unknown} raw - ComboBox value or typed text
  * @returns {number|null} Parsed number, or null when empty/invalid
+ * @private
  */
 export function parseZoomPercentInput(raw: unknown): number | null {
     if (typeof raw === 'number') {
@@ -109,6 +108,9 @@ function viewButtonItem(
 }
 
 /** Zoom drop-down entry ids (stable for tests / customization). */
+/**
+ * @private
+ */
 export const ZOOM_MENU_ID: { Dialog: string; FitWindow: string; FitWidth: string; } = {
     Dialog: 'pptx-ribbon-zoom-menu-dialog',
     FitWindow: 'pptx-ribbon-zoom-menu-fit-window',
@@ -120,6 +122,7 @@ export const ZOOM_MENU_ID: { Dialog: string; FitWindow: string; FitWidth: string
  *
  * @param {RibbonHost} host - Editor ribbon host
  * @returns {RibbonGroupModel} Group model
+ * @private
  */
 export function buildShowGroup(host: RibbonHost): RibbonGroupModel {
     const thumbsVisible: boolean =
@@ -188,6 +191,7 @@ export function buildShowGroup(host: RibbonHost): RibbonGroupModel {
  *
  * @param {RibbonHost} host - Editor ribbon host
  * @returns {RibbonGroupModel} Group model
+ * @private
  */
 export function buildZoomGroup(host: RibbonHost): RibbonGroupModel {
     const items: { id: string; text: string; }[] = [
@@ -266,6 +270,7 @@ export function buildZoomGroup(host: RibbonHost): RibbonGroupModel {
  *
  * @param {RibbonHost} host - Editor ribbon host
  * @returns {RibbonTabModel} Tab model
+ * @private
  */
 export function buildViewTab(host: RibbonHost): RibbonTabModel {
     return applyMobileIconOnly({

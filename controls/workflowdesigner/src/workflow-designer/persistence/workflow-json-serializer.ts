@@ -1,6 +1,6 @@
 import { WorkflowConnection } from '../models/workflow-connection';
 import { WorkflowConnectionStyle } from '../models/workflow-style';
-import { CURRENT_WORKFLOW_SCHEMA_VERSION, WorkflowDefinitionModel } from '../models/workflow-definition';
+import { CURRENT_WORKFLOW_SCHEMA_VERSION, WorkflowDefinition } from '../models/workflow-definition';
 import { WorkflowSchemaVersion } from '../models/workflow-enums';
 import { WorkflowPosition } from '../models/workflow-position';
 import { WorkflowRetryPolicy, WorkflowStepErrorHandling } from '../models/workflow-error-handling';
@@ -8,6 +8,8 @@ import { WorkflowSize } from '../models/workflow-size';
 import { WorkflowStepAppearance, WorkflowStepStateAppearance } from '../models/workflow-appearance';
 import { WorkflowStep } from '../models/workflow-step';
 import { WorkflowStickyNote } from '../models/workflow-sticky-note';
+import { WorkflowCustomStepDefinitionModel } from '../models/workflow-custom-step-model';
+import { CustomStepResolver } from '../rendering/custom-step-resolver';
 import { WorkflowStickyNoteStyle } from '../models/workflow-style';
 import { IdRegistry } from './id-registry';
 import { WorkflowImportError } from './errors';
@@ -22,13 +24,14 @@ interface WorkflowSerializationSource {
     workflowSteps: WorkflowStep[];
     workflowConnections: WorkflowConnection[];
     stickyNotes?: WorkflowStickyNote[];
+    customDefinitions?: WorkflowCustomStepDefinitionModel[];
     id?: string;
     name?: string;
     /**
-     * `Reference` (default): `credentialRef` is a name resolved by the host and is exported.
-     * `Inline`: `credentialRef` holds a raw key and is stripped.
+     * `Server` (default): `credentialRef` is a name resolved by the host and is exported.
+     * `Direct`: `credentialRef` holds a raw key and is stripped.
      */
-    credentialMode?: 'Reference' | 'Inline';
+    aiConnectionMode?: 'Server' | 'Direct';
 }
 
 type JsonPrimitive = string | number | boolean | null;
@@ -53,20 +56,23 @@ export class WorkflowJsonSerializer {
         return new WorkflowImportError(LocaleContext.text(key, fallback), [], code);
     }
 
-    private credentialMode: 'Reference' | 'Inline' = 'Reference';
+    private aiConnectionMode: 'Server' | 'Direct' = 'Server';
 
     /**
      * Creates a persistence definition from the public workflow collections.
      *
      * @param {WorkflowSerializationSource} model The public workflow collections, id and name.
-     * @returns {WorkflowDefinitionModel} An explicitly projected JSON-safe workflow definition.
+     * @returns {WorkflowDefinition} An explicitly projected JSON-safe workflow definition.
      * @private
      */
-    public serialize(model: WorkflowSerializationSource): WorkflowDefinitionModel {
-        this.credentialMode = model.credentialMode === 'Inline' ? 'Inline' : 'Reference';
-        const definition: WorkflowDefinitionModel = {
+    public serialize(model: WorkflowSerializationSource): WorkflowDefinition {
+        this.aiConnectionMode = model.aiConnectionMode === 'Direct' ? 'Direct' : 'Server';
+        const customDefinitions: WorkflowCustomStepDefinitionModel[] = model.customDefinitions || [];
+        const definition: WorkflowDefinition = {
             schemaVersion: CURRENT_WORKFLOW_SCHEMA_VERSION,
-            workflowSteps: model.workflowSteps.map((step: WorkflowStep) => this.serializeStep(step)),
+            workflowSteps: model.workflowSteps.map(
+                (step: WorkflowStep) => this.serializeStep(step, customDefinitions)
+            ),
             workflowConnections: model.workflowConnections.map(
                 (connection: WorkflowConnection) => this.serializeConnection(connection)
             ),
@@ -87,17 +93,17 @@ export class WorkflowJsonSerializer {
     /**
      * Parses, validates and normalizes a complete workflow definition.
      *
-     * @param {WorkflowDefinitionModel|string} input A workflow definition object or JSON string.
-     * @returns {WorkflowDefinitionModel} A validated JSON-safe workflow definition.
+     * @param {WorkflowDefinition|string} input A workflow definition object or JSON string.
+     * @returns {WorkflowDefinition} A validated JSON-safe workflow definition.
      * @throws WorkflowImportError when the input is malformed, unsupported or duplicated.
      * @private
      */
-    public deserialize(input: WorkflowDefinitionModel | string): WorkflowDefinitionModel {
+    public deserialize(input: WorkflowDefinition | string): WorkflowDefinition {
         const value: unknown = typeof input === 'string' ? this.parseJson(input) : input;
         const definition: Record<string, unknown> = this.requireObject(value, 'Workflow definition must be an object.');
 
         const version: unknown = definition.schemaVersion || definition.version;
-        if (version !== '1.0' && version !== '1.1') {
+        if (version !== '1.0') {
             throw new WorkflowImportError(LocaleContext.text('errorImportVersion'), [], 'IMPORT_UNSUPPORTED_VERSION');
         }
         const workflowSteps: unknown[] = this.requireArray(definition.workflowSteps, 'workflowSteps must be an array.');
@@ -132,7 +138,7 @@ export class WorkflowJsonSerializer {
             return this.normalizeStickyNote(record);
         });
 
-        const normalized: WorkflowDefinitionModel = {
+        const normalized: WorkflowDefinition = {
             schemaVersion: version as WorkflowSchemaVersion,
             workflowSteps: normalizedSteps,
             workflowConnections: normalizedConnections,
@@ -147,11 +153,17 @@ export class WorkflowJsonSerializer {
         return SchemaMigrator.migrate(normalized);
     }
 
-    private serializeStep(step: WorkflowStep): WorkflowStep {
+    private serializeStep(step: WorkflowStep, customDefinitions: WorkflowCustomStepDefinitionModel[]): WorkflowStep {
+        const customDefinition: WorkflowCustomStepDefinitionModel | undefined = step.stepType === 'Custom'
+            ? customDefinitions.filter(
+                (candidate: WorkflowCustomStepDefinitionModel) => candidate && candidate.id === step.customStepId
+            )[0]
+            : undefined;
+        const customProps: Record<string, unknown> = this.serializeCustomProps(step.customProps);
         const result: WorkflowStep = {
             id: step.id,
             stepType: step.stepType,
-            name: step.name,
+            label: step.label,
             // Strip empty values from props so a workflow that the author has
             // not yet configured round-trips through export -> import without
             // tripping per-field "is required" validators (e.g. an Approve step
@@ -163,12 +175,13 @@ export class WorkflowJsonSerializer {
             // so the validated read path skips the rule entirely. User-set
             // non-empty values (e.g. `{ reviewers: [{type:'Role',...}] }`)
             // and structured empties with a non-empty leaf pass through.
-            props: this.sanitizeSecretsForExport(
-                step.stepType,
-                this.serializeStepProps(step.props)
-            ),
+            props: this.sanitizeSecretsForExport(step.stepType, step.stepType === 'Custom'
+                ? this.serializeCustomStepProps(step.props)
+                : this.serializeStepProps(step.props)),
             customStepId: step.customStepId || undefined,
-            customProps: this.serializeCustomProps(step.customProps),
+            customProps: customDefinition
+                ? CustomStepResolver.attachDefinitionSnapshot(customProps, customDefinition)
+                : customProps,
             position: this.serializePosition(step.position),
             size: this.serializeSize(step.size),
             appearance: this.serializeAppearance(step.appearance),
@@ -198,6 +211,11 @@ export class WorkflowJsonSerializer {
         return this.isRecord(sanitized) ? sanitized : undefined;
     }
 
+    private serializeCustomStepProps(props: unknown): Record<string, unknown> | undefined {
+        const sanitized: unknown = this.sanitizeJsonValue(props);
+        return this.isRecord(sanitized) ? sanitized : undefined;
+    }
+
     /**
      * Walks a serialized props bag and removes raw secret values before
      * they reach the persisted JSON.
@@ -224,10 +242,10 @@ export class WorkflowJsonSerializer {
         if (stepType === 'AI') {
             // `credential` and `apiKey` are always raw keys and are never exported.
             // `credentialRef` is a reference name; drafts saved before `apiKey`
-            // existed kept the raw Inline key there, so it is still stripped in Inline mode.
+            // existed kept the raw Direct-mode key there, so it is still stripped in Direct mode.
             delete sanitized.credential;
             delete sanitized.apiKey;
-            if (this.credentialMode === 'Inline') {
+            if (this.aiConnectionMode === 'Direct') {
                 delete sanitized.credentialRef;
             }
         }
@@ -339,7 +357,7 @@ export class WorkflowJsonSerializer {
     private serializeStickyNote(stickyNote: WorkflowStickyNote): WorkflowStickyNote {
         return {
             id: stickyNote.id,
-            text: stickyNote.text,
+            content: stickyNote.content,
             position: this.serializePosition(stickyNote.position),
             size: this.serializeSize(stickyNote.size),
             style: this.serializeStickyNoteStyle(stickyNote.style)
@@ -423,6 +441,7 @@ export class WorkflowJsonSerializer {
         }
         return {
             fill: style.fill,
+            textColor: style.textColor,
             strokeWidth: style.strokeWidth,
             cornerRadius: style.cornerRadius,
             opacity: style.opacity,
@@ -446,8 +465,7 @@ export class WorkflowJsonSerializer {
     private normalizeStep(record: Record<string, unknown>): WorkflowStep {
         const result: WorkflowStep = {
             id: this.readString(record.id),
-            // `nodeName` is the name used before version 1 of the API.
-            name: this.readString(record.name !== undefined ? record.name : record.nodeName),
+            label: this.readString(record.label),
             props: this.sanitizeJsonValue(record.props) as WorkflowStep['props'],
             customStepId: typeof record.customStepId === 'string' && record.customStepId ? record.customStepId : undefined,
             customProps: this.sanitizeObject(record.customProps),
@@ -473,6 +491,14 @@ export class WorkflowJsonSerializer {
                 legacyProps.memoryHistorySize = legacyProps.contextWindowLength;
             }
             delete legacyProps.contextWindowLength;
+        }
+        if (legacyProps && record.stepType === 'Notify' && legacyProps.channel === 'SMS') {
+            // Earlier workflows stored the SMS channel as 'SMS'; the value is now 'Sms'.
+            legacyProps.channel = 'Sms';
+        }
+        if (legacyProps && record.stepType === 'AI' && legacyProps.outputFormat === 'JSON') {
+            // Earlier workflows stored the JSON output format as 'JSON'; the value is now 'Json'.
+            legacyProps.outputFormat = 'Json';
         }
         if (typeof record.stepType === 'string') {
             // Untyped JSON: the step type and its props are checked by the validator.
@@ -500,7 +526,8 @@ export class WorkflowJsonSerializer {
     private normalizeStickyNote(record: Record<string, unknown>): WorkflowStickyNote {
         return {
             id: this.readString(record.id),
-            text: this.readString(record.text),
+            // `text` is the legacy name of `content`; it is accepted on import only.
+            content: this.readString(record.content !== undefined ? record.content : record.text),
             position: this.normalizePosition(record.position),
             size: this.normalizeSize(record.size),
             style: this.normalizeStickyNoteStyle(record.style)
@@ -581,6 +608,7 @@ export class WorkflowJsonSerializer {
         }
         return {
             fill: this.readString(value.fill),
+            textColor: this.readString(value.textColor),
             strokeWidth: this.readNumber(value.strokeWidth),
             cornerRadius: this.readNumber(value.cornerRadius),
             opacity: this.readNumber(value.opacity),

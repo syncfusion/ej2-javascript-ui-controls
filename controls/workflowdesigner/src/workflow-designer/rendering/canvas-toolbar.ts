@@ -4,7 +4,7 @@ import { L10n } from '@syncfusion/ej2-base';
 import { Tooltip } from '@syncfusion/ej2-popups';
 import { WorkflowCanvasToolbarItem } from '../models/workflow-enums';
 import { WorkflowCanvasToolbarSettingsModel } from '../models/workflow-toolbar-settings-model';
-import { WorkflowStepCollectionSettingsModel } from '../models/workflow-node-collection-settings-model';
+import { WorkflowStepPaletteSettingsModel } from '../models/workflow-node-collection-settings-model';
 import { ServiceLocator } from './service';
 
 interface ToolbarButtonDefinition {
@@ -23,7 +23,7 @@ interface ToolbarButtonDefinition {
 /**
  * Authoritative visual grouping for canvas toolbar items.
  * Items separated by a vertical line belong to different groups:
- *  - authoring  : structural inputs (Add Node, Sticky Note)
+ *  - authoring  : structural inputs (Add Step, Sticky Note)
  *  - navigation : cursor style (Select, Pan)
  *  - zoom       : viewport (ZoomOut, ZoomIn, Fit, ResetZoom)
  *  - cleanup    : diagram-wide actions (Clear)
@@ -31,7 +31,7 @@ interface ToolbarButtonDefinition {
  * won't render their separator.
  */
 const TOOLBAR_GROUPS: { after: WorkflowCanvasToolbarItem; key: string }[] = [
-    { after: 'StickyNote', key: 'navigation' },
+    { after: 'AddStickyNote', key: 'navigation' },
     { after: 'Pan', key: 'zoom' },
     { after: 'ResetZoom', key: 'cleanup' }
 ];
@@ -46,6 +46,22 @@ const TOOLBAR_GROUPS: { after: WorkflowCanvasToolbarItem; key: string }[] = [
  * @private
  */
 export class CanvasToolbar {
+    /**
+     * Class and id suffixes for items whose public names changed. Keeping the earlier suffixes means
+     * theme styles and tests that target these classes and ids keep working.
+     */
+    private static readonly legacySuffix: { [item: string]: string } = { AddStep: 'add', AddStickyNote: 'stickynote', FitToPage: 'fit' };
+
+    /**
+     * Returns the class and id suffix of a toolbar item.
+     *
+     * @param {WorkflowCanvasToolbarItem} item - The toolbar item.
+     * @returns {string} The suffix used in generated classes and ids.
+     */
+    private static cssSuffix(item: WorkflowCanvasToolbarItem): string {
+        return CanvasToolbar.legacySuffix[`${item}`] || String(item).toLowerCase();
+    }
+
     private readonly host: HTMLElement;
     private readonly diagram: Diagram;
     private settings: WorkflowCanvasToolbarSettingsModel;
@@ -54,7 +70,7 @@ export class CanvasToolbar {
     private readonly clearWorkflow?: () => void;
     private readonly serviceLocator: ServiceLocator;
     private l10n: L10n;
-    private stepCollectionSettings?: WorkflowStepCollectionSettingsModel;
+    private stepPaletteSettings?: WorkflowStepPaletteSettingsModel;
     private element: HTMLDivElement | null = null;
     private toolbar: Toolbar | null = null;
     private toolbarElement: HTMLDivElement | null = null;
@@ -90,7 +106,7 @@ export class CanvasToolbar {
      * @param {Function} addStickyNote Optional sticky-note callback.
      * @param {Function} toggleNodeCollection Optional node-collection callback; accepts optional boolean to indicate source (true=user handle, false=toolbar).
      * @param {Function} clearWorkflow Optional handler that wipes all steps, connections and sticky notes via `Diagram.clear()`.
-     * @param {WorkflowStepCollectionSettingsModel} stepCollectionSettings Optional step collection settings to check if node collection is enabled.
+     * @param {WorkflowStepPaletteSettingsModel} stepPaletteSettings Optional step collection settings to check if node collection is enabled.
      * @private
      */
     public constructor(
@@ -101,7 +117,7 @@ export class CanvasToolbar {
         addStickyNote?: () => void,
         toggleNodeCollection?: (fromUserHandle?: boolean) => void,
         clearWorkflow?: () => void,
-        stepCollectionSettings?: WorkflowStepCollectionSettingsModel
+        stepPaletteSettings?: WorkflowStepPaletteSettingsModel
     ) {
         this.host = host;
         this.diagram = diagram;
@@ -111,7 +127,7 @@ export class CanvasToolbar {
         this.addStickyNote = addStickyNote || (() => undefined);
         this.toggleNodeCollection = toggleNodeCollection || (() => undefined);
         this.clearWorkflow = clearWorkflow;
-        this.stepCollectionSettings = stepCollectionSettings;
+        this.stepPaletteSettings = stepPaletteSettings;
     }
 
     /**
@@ -141,7 +157,7 @@ export class CanvasToolbar {
         const definitions: ToolbarButtonDefinition[] = this.definitions();
         const visible: WorkflowCanvasToolbarItem[] = this.settings.items && this.settings.items.length
             ? this.settings.items
-            : ['Add', 'StickyNote', 'Select', 'Pan', 'ZoomOut', 'ZoomIn', 'Fit', 'ResetZoom', 'Clear'];
+            : ['AddStep', 'AddStickyNote', 'Select', 'Pan', 'ZoomOut', 'ZoomIn', 'FitToPage', 'ResetZoom', 'Clear'];
         const definitionByItem: Map<WorkflowCanvasToolbarItem, ToolbarButtonDefinition> =
             new Map<WorkflowCanvasToolbarItem, ToolbarButtonDefinition>();
         definitions.forEach((definition: ToolbarButtonDefinition) => {
@@ -217,7 +233,7 @@ export class CanvasToolbar {
      * @returns {string} The item id.
      */
     private itemId(item: WorkflowCanvasToolbarItem): string {
-        return `e-wf-canvas-toolbar-item-${item.toLowerCase()}`;
+        return `e-wf-canvas-toolbar-item-${CanvasToolbar.cssSuffix(item)}`;
     }
 
     /**
@@ -260,7 +276,7 @@ export class CanvasToolbar {
             id: this.itemId(definition.item),
             prefixIcon: `e-icons ${definition.icon} e-wf-toolbar-icon`,
             cssClass:
-                `e-wf-toolbar-button e-wf-canvas-toolbar-button e-wf-canvas-toolbar-${definition.item.toLowerCase()}`
+                `e-wf-toolbar-button e-wf-canvas-toolbar-button e-wf-canvas-toolbar-${CanvasToolbar.cssSuffix(definition.item)}`
         };
     }
 
@@ -297,7 +313,7 @@ export class CanvasToolbar {
      * @private
      */
     public setReadOnly(readOnly: boolean): void {
-        const editing: WorkflowCanvasToolbarItem[] = ['Add', 'StickyNote', 'Clear'];
+        const editing: WorkflowCanvasToolbarItem[] = ['AddStep', 'AddStickyNote', 'Clear'];
         editing.forEach((item: WorkflowCanvasToolbarItem) => {
             const model: ItemModel | undefined = this.itemModels.get(item);
             if (!model || !this.toolbar) {
@@ -329,8 +345,8 @@ export class CanvasToolbar {
      * @private
      */
     public updateAddButtonState(): void {
-        const isAddButtonDisabled: boolean = this.stepCollectionSettings && this.stepCollectionSettings.visible === false;
-        const item: WorkflowCanvasToolbarItem = 'Add';
+        const isAddButtonDisabled: boolean = this.stepPaletteSettings && this.stepPaletteSettings.visible === false;
+        const item: WorkflowCanvasToolbarItem = 'AddStep';
         const model: ItemModel | undefined = this.itemModels.get(item);
         if (!model || !this.toolbar) {
             return;
@@ -443,11 +459,11 @@ export class CanvasToolbar {
     private definitions(): ToolbarButtonDefinition[] {
         return [
             {
-                item: 'Add',
+                item: 'AddStep',
                 icon: 'e-plus',
                 labelKey: 'addNode',
                 action: () => {
-                    if (this.stepCollectionSettings && this.stepCollectionSettings.visible === false) {
+                    if (this.stepPaletteSettings && this.stepPaletteSettings.visible === false) {
                         return;
                     }
                     this.toggleNodeCollection(false);
@@ -468,7 +484,7 @@ export class CanvasToolbar {
                 shortcut: 'P'
             },
             {
-                item: 'StickyNote',
+                item: 'AddStickyNote',
                 icon: 'e-add-notes',
                 labelKey: 'addStickyNote',
                 action: () => this.addStickyNote(),
@@ -489,7 +505,7 @@ export class CanvasToolbar {
                 shortcut: 'Ctrl++'
             },
             {
-                item: 'Fit',
+                item: 'FitToPage',
                 icon: 'e-zoom-to-fit',
                 labelKey: 'fit',
                 action: () => this.diagram.fitToPage(),

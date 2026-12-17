@@ -34,10 +34,19 @@ export function detectFormat(bytes: Uint8Array): FormatType {
         return 'docx';
     }
 
-    // Try to decode as UTF-8 and detect HTML
+    // Only the start of the content decides; a large body (for example an embedded font) is not decoded here.
+    // The start is decoded as UTF-8, replacing bytes that are not valid, so an HTML fragment saved in a legacy code
+    // page is recognized as well.
+    const head: Uint8Array = bytes.subarray(0, 4096);
+    let text: string;
     try {
-        const text: string = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-        const trimmed: string = text.replace(/^\s+/, '').toLowerCase();
+        text = new TextDecoder('utf-8', { fatal: true }).decode(head);
+    } catch {
+        text = new TextDecoder('utf-8', { fatal: false }).decode(head);
+    }
+    try {
+        // A byte order mark, white space (also a no-break space), comments and an XML declaration may come first.
+        const trimmed: string = stripMarkupPrologue(text).toLowerCase();
 
         // Common HTML document starts
         const htmlStarts: string[] = [
@@ -88,10 +97,25 @@ export function detectFormat(bytes: Uint8Array): FormatType {
         if (/^<\s*[a-zA-Z][a-zA-Z0-9:-]*[\s>/]/.test(trimmed)) {
             return 'html';
         }
+
+        // An HTML fragment may start with text: plain text followed by a recognizable tag, with no binary control bytes.
+        if (/^[^<\u0000-\u0008]*<\/?(p|div|span|br|ul|ol|li|table|tr|td|th|h[1-6]|b|i|u|strong|em|a|img|font|sub|sup|hr|blockquote|pre|code)[\s>/]/.test(trimmed)) {
+            return 'html';
+        }
     } catch {
-        // Binary content that can't be decoded as UTF-8
-        // Likely DOCX or other binary format
+        // Not text; likely another binary format
     }
 
     return 'unknown';
+}
+
+function stripMarkupPrologue(text: string): string {
+    let rest: string = text.replace(/^[﻿\s ​]+/, '');
+    for (;;) {
+        const before: string = rest;
+        rest = rest.replace(/^<\?xml[\s\S]*?\?>[﻿\s ]*/i, '').replace(/^<!--[\s\S]*?-->[﻿\s ]*/, '');
+        if (rest === before) {
+            return rest;
+        }
+    }
 }

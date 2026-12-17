@@ -1,11 +1,19 @@
 import { RibbonGroupBase, IRibbonGroup } from '../ribbon-interfaces';
 import { RibbonGroupModel, Ribbon, RibbonItemSize, ItemOrientation, DisplayMode } from '@syncfusion/ej2-ribbon';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
+import { ItemModel, MenuEventArgs } from '@syncfusion/ej2-splitbuttons';
+import { PasteOptions } from '../../../document-editor/base/types';
+import { Editor } from '../../../document-editor/implementation/editor/editor';
+
+const PASTE_KEEP_SOURCE: string = 'KeepSourceFormatting';
+const PASTE_MATCH_DESTINATION: string = 'MergeWithExistingFormatting';
+const PASTE_TEXT_ONLY: string = 'KeepTextOnly';
 
 // Clipboard group constants
 export const CLIPBOARD_GROUP_ID: string = '_clipboard_group';
 export const CUT_ID: string = '_cut';
 export const COPY_ID: string = '_copy';
+export const PASTE_ID: string = '_paste';
 export const LOCAL_CLIPBOARD_ID: string = '_local_clipboard';
 // Simplified-ribbon variant of the same Local Clipboard command; see
 // getGroupModel() for why it carries a distinct item id.
@@ -20,6 +28,47 @@ export const FORMAT_PAINTER_ID: string = '_format_painter';
 export class ClipboardGroup extends RibbonGroupBase implements IRibbonGroup {
     private formatPainterClickTimer: number;
     private formatPainterDblClickHandler: EventListener;
+
+    /**
+     * Pastes the system clipboard, or the local clipboard when local paste is on.
+     * A formatting choice is applied through the paste options the editor already has.
+     *
+     * @param {PasteOptions} pasteOption - The formatting choice.
+     * @returns {void}
+     * @private
+     */
+    public pasteFromRibbon(pasteOption: PasteOptions): void {
+        if (isNullOrUndefined(this.documentEditor) || isNullOrUndefined(this.documentEditor.editor) || this.documentEditor.isReadOnly) {
+            return;
+        }
+        const editor: Editor = this.documentEditor.editor;
+        editor.pasteRequestedOption = pasteOption;
+        if (this.documentEditor.enableLocalPaste) {
+            editor.paste(undefined, pasteOption);
+            editor.pasteRequestedOption = undefined;
+            return;
+        }
+        editor.pasteFromSystemClipboard();
+    }
+
+    /**
+     * Builds the three ribbon Paste formatting choices.
+     *
+     * @returns {ItemModel[]} The dropdown items.
+     * @private
+     */
+    public getPasteMenuItems(): ItemModel[] {
+        if (isNullOrUndefined(this.localObj)) {
+            return [];
+        }
+        // Same three choices and icons as Selection.createPasteElement for DefaultPaste.
+        return [
+            { text: this.localObj.getConstant('Keep source formatting'), id: PASTE_KEEP_SOURCE, iconCss: 'e-icons e-de-paste-source' },
+            { text: this.localObj.getConstant('Match destination formatting'), id: PASTE_MATCH_DESTINATION, iconCss: 'e-icons e-de-paste-merge' },
+            { text: this.localObj.getConstant('Text only'), id: PASTE_TEXT_ONLY, iconCss: 'e-icons e-de-paste-text' }
+        ];
+    }
+
     /**
      * Get the Ribbon group model for Clipboard
      *
@@ -35,21 +84,38 @@ export class ClipboardGroup extends RibbonGroupBase implements IRibbonGroup {
             header: this.localObj.getConstant('Clipboard'),
             enableGroupOverflow: true,
             overflowHeader: this.localObj.getConstant('Clipboard'),
-            // Classic layout matches Word's Clipboard group: the existing Local
-            // Clipboard button is the primary large item on the left, with the
-            // remaining commands (Cut, Copy, Format Painter) as small icons in
-            // the column beside it. The Local Clipboard button itself — id, key
-            // tip, icon, toggle behavior, and tooltip — is unchanged.
+            // Classic layout matches Word's Clipboard group: Paste is the primary
+            // large item, then Local Clipboard, with Cut, Copy, and Format Painter
+            // as small icons in the column beside them.
             // The Simplified ("Normal") ribbon shows a separate icon-only
-            // variant of the same button after Format Painter, so that layout
-            // reads Cut, Copy, Format Painter, Local Clipboard.
+            // variant of Local Clipboard after Format Painter.
             orientation: ItemOrientation.Column,
             groupIconCss: 'e-icons e-de-ctnr-paste',
             collections: [
                 {
+                    // Paste sits in its own collection: a column collection draws only three items.
+                    items: [{
+                        type: 'DropDown',
+                        keyTip: 'V',
+                        allowedSizes: RibbonItemSize.Small | RibbonItemSize.Medium | RibbonItemSize.Large,
+                        displayOptions: DisplayMode.Classic | DisplayMode.Simplified,
+                        dropDownSettings: {
+                            content: this.localObj.getConstant('Paste'),
+                            // e-de-paste is the paste glyph. e-de-ctnr-paste is the same glyph and is the class the ribbon theme paints on a button.
+                            iconCss: 'e-icons e-de-ctnr-clipboard',
+                            items: this.getPasteMenuItems(),
+                            select: (args: MenuEventArgs): void => {
+                                this.pasteFromRibbon(args.item.id as PasteOptions);
+                            }
+                        },
+                        id: id + PASTE_ID,
+                        ribbonTooltipSettings: { content: this.localObj.getConstant('Paste') }
+                    }]
+                },
+                {
                     items: [{
                         type: 'Button',
-                        keyTip: 'V',
+                        keyTip: 'L',
                         allowedSizes: RibbonItemSize.Large,
                         displayOptions: DisplayMode.Classic,
                         buttonSettings: {
@@ -129,10 +195,7 @@ export class ClipboardGroup extends RibbonGroupBase implements IRibbonGroup {
                 },
                 {
                     // Simplified ("Normal") ribbon only: the same Local Clipboard
-                    // command as an icon-only small item after Format Painter, so
-                    // the flat order reads Cut, Copy, Format Painter, Local
-                    // Clipboard. Classic mode keeps the large presentation above
-                    // and never renders this variant.
+                    // command as an icon-only small item after Format Painter.
                     id: id + '_local_clipboard_simplified_collection',
                     items: [{
                         type: 'Button',
@@ -320,7 +383,12 @@ export class ClipboardGroup extends RibbonGroupBase implements IRibbonGroup {
             ribbon.enableItem(id + CUT_ID);
             ribbon.enableItem(id + COPY_ID);
         }
-
+        // Paste is available whenever editing is allowed, even with no selection.
+        if (this.container.documentEditor.isReadOnly) {
+            ribbon.disableItem(id + PASTE_ID);
+        } else {
+            ribbon.enableItem(id + PASTE_ID);
+        }
         // Format Painter: enabled when editable, reflects active state for accessibility.
         const isPainterDisabled: boolean = this.documentEditor.isReadOnly || !this.documentEditor.isDocumentLoaded;
         if (isPainterDisabled) {

@@ -5,8 +5,8 @@ import { updateBlazorTemplate, resetBlazorTemplate, SanitizeHtmlHelper, getValue
 import { DataManager, UrlAdaptor, Query, WebApiAdaptor, ODataV4Adaptor, ReturnOption, Predicate } from '@syncfusion/ej2-data';
 import { Button, ButtonModel } from '@syncfusion/ej2-buttons';
 import { RichTextEditorModel } from '@syncfusion/ej2-richtexteditor';
-import { DatePicker, DatePickerModel, DateTimePicker, DateRange, RangeEventArgs } from '@syncfusion/ej2-calendars';
-import { DateTimePickerModel, DateRangePickerModel, TimePickerModel } from '@syncfusion/ej2-calendars';
+import { DateRange, RangeEventArgs } from '@syncfusion/ej2-calendars';
+import { DatePickerModel, DateTimePickerModel, DateRangePickerModel, TimePickerModel } from '@syncfusion/ej2-calendars';
 import { createSpinner, hideSpinner, SpinnerArgs, showSpinner} from '@syncfusion/ej2-popups';
 import { Tooltip, TooltipEventArgs, TipPointerPosition } from '@syncfusion/ej2-popups';
 import { NumericTextBox, NumericTextBoxModel, TextBox, TextBoxModel, SliderChangeEventArgs, ValidArgs } from '@syncfusion/ej2-inputs';
@@ -18,6 +18,8 @@ import { MultiSelectChangeEventArgs, ChangeEventArgs as DropDownsChangeEventArgs
 import { Rte } from '../modules/rte';
 import { Slider } from '../modules/slider';
 import { ComboBox } from '../modules/combo-box';
+import { DatePicker } from '../modules/date-picker';
+import { DateTimePicker } from '../modules/date-time-picker';
 import { TimePicker } from '../modules/time-picker';
 import { MultiSelect } from '../modules/multi-select';
 import { ColorPicker } from '../modules/color-picker';
@@ -100,7 +102,7 @@ export type AdaptorType = 'UrlAdaptor' | 'ODataV4Adaptor' | 'WebApiAdaptor';
  */
 export type InputType = 'AutoComplete' | 'Color' | 'ComboBox' | 'Date' | 'DateRange' | 'DateTime' | 'DropDownList' |
 'Mask' | 'MultiSelect' | 'Numeric' | 'RTE' | 'Slider' | 'Text' | 'Time';
-type ComponentTypes = DatePicker | DateTimePicker | DropDownList | MaskedTextBox | NumericTextBox | TextBox;
+type ComponentTypes = DropDownList | MaskedTextBox | NumericTextBox | TextBox;
 type DropDownTypes = AutoCompleteModel | ComboBoxModel | DropDownListModel | MultiSelectModel;
 
 /**
@@ -173,6 +175,14 @@ export class InPlaceEditor extends Component<HTMLElement> implements INotifyProp
      * @hidden
      */
     public comboBoxModule: ComboBox;
+    /**
+     * @hidden
+     */
+    public dateModule: DatePicker;
+    /**
+     * @hidden
+     */
+    public dateTimeModule: DateTimePicker;
     /**
      * @hidden
      */
@@ -550,7 +560,7 @@ export class InPlaceEditor extends Component<HTMLElement> implements INotifyProp
         this.dateType = ['Date', 'DateTime', 'Time'];
         this.inputDataEle=['Date', 'DateTime', 'DateRange', 'Time', 'Numeric'];
         this.dropDownEle = ['AutoComplete', 'ComboBox', 'DropDownList', 'MultiSelect'];
-        this.moduleList = ['AutoComplete', 'Color', 'ComboBox', 'DateRange', 'MultiSelect', 'RTE', 'Slider', 'Time'];
+        this.moduleList = ['AutoComplete', 'Color', 'ComboBox', 'Date', 'DateRange', 'DateTime', 'MultiSelect', 'RTE', 'Slider', 'Time'];
     }
     /**
      * Initialize the event handler
@@ -894,12 +904,6 @@ export class InPlaceEditor extends Component<HTMLElement> implements INotifyProp
                 (this.model as DropDownListModel).showClearButton = true;
             }
             switch (this.type) {
-            case 'Date':
-                this.componentObj = new DatePicker(this.model as DatePickerModel);
-                break;
-            case 'DateTime':
-                this.componentObj = new DateTimePicker(this.model as DateTimePickerModel);
-                break;
             case 'DropDownList':
                 this.componentObj = new DropDownList(this.model as DropDownListModel);
                 break;

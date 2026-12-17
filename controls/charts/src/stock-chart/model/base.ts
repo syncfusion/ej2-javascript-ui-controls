@@ -11,9 +11,9 @@ import { MinorGridLinesModel, MinorTickLinesModel } from '../../chart/axis/axis-
 import { MajorGridLines, MajorTickLines, MinorTickLines, MinorGridLines, CrosshairTooltip, AxisLine } from '../../chart/axis/axis';
 import { ConnectorType } from '../../accumulation-chart/model/enum';
 import { Animation, CornerRadius, Margin, LinearGradient, RadialGradient } from '../../common/model/base';
-import { TextOverflow, Alignment, Regions, Units, Position, FlagType, LabelPlacement, EmptyPointMode, LegendShape, ChartTheme, ValueType, EdgeLabelPlacement, ChartRangePadding, IntervalType, SkeletonType, LabelIntersectAction } from '../../common/utils/enum';
+import { TextOverflow, Alignment, Regions, Units, Position, FlagType, LabelPlacement, EmptyPointMode, LegendShape, ChartTheme, ValueType, EdgeLabelPlacement, ChartRangePadding, IntervalType, SkeletonType, LabelIntersectAction, DataGroupingApproximation, DataGroupingIntervalType, DataGroupingAnchor, DataGroupingBoundaryAnchor } from '../../common/utils/enum';
 import { AnimationModel, EmptyPointSettingsModel, IChartEventArgs, Font, FontModel, Border, BorderModel, ConnectorModel, CornerRadiusModel, MarginModel, LinearGradientModel, RadialGradientModel } from '../../chart/index';
-import { StockChartBorderModel, StockChartConnectorModel, StockChartStripLineSettingsModel, StockSeriesModel } from './base-model';
+import { StockChartBorderModel, StockChartConnectorModel, StockChartStripLineSettingsModel, StockSeriesModel, StockChartDataGroupingSettingsModel } from './base-model';
 import { StockChartFontModel } from './base-model';
 import { stockEventFont } from '../../common/model/theme';
 
@@ -459,6 +459,101 @@ export class StockChartConnector extends ChildProperty<StockChartConnector> {
 }
 
 /**
+ * Defines a time unit and the multiples of it that data grouping may select.
+ */
+export interface StockChartDataGroupingUnit {
+    /**
+     * Specifies the time unit.
+     *
+     * @default 'Days'
+     */
+    intervalType?: DataGroupingIntervalType;
+    /**
+     * Specifies the allowed multiples of the unit.
+     *
+     * @default [1]
+     */
+    intervals?: number[];
+}
+
+/**
+ * Configures the data grouping of a stock series.
+ */
+export class StockChartDataGroupingSettings extends ChildProperty<StockChartDataGroupingSettings> {
+    /**
+     * Enables or disables data grouping for the series. The `DataGrouping` module must be injected.
+     *
+     * @default false
+     */
+    @Property(false)
+    public enabled: boolean;
+
+    /**
+     * Groups the data even when the visible points already fit in the plot area.
+     *
+     * @default false
+     */
+    @Property(false)
+    public forced: boolean;
+
+    /**
+     * Groups the complete series first and then crops the grouped result to the visible range.
+     *
+     * @default false
+     */
+    @Property(false)
+    public groupAll: boolean;
+
+    /**
+     * Specifies the target width in pixels of a grouped point. Series specific default when not set.
+     *
+     * @default null
+     */
+    @Property(null)
+    public groupPixelWidth: number;
+
+    /**
+     * Specifies how the points of a group are combined. Series specific default when not set.
+     *
+     * @default null
+     */
+    @Property(null)
+    public approximation: DataGroupingApproximation;
+
+    /**
+     * Specifies the units and multiples that grouping may select. The default table is used when not set.
+     *
+     * @default null
+     */
+    @Property(null)
+    public units: StockChartDataGroupingUnit[];
+
+    /**
+     * Specifies the X-position of the grouped points.
+     *
+     * @default 'Start'
+     */
+    @Property('Start')
+    public anchor: DataGroupingAnchor;
+
+    /**
+     * Specifies the X-position of the first grouped point of the complete data set. Inherits `anchor` when not set.
+     *
+     * @default null
+     */
+    @Property(null)
+    public firstAnchor: DataGroupingBoundaryAnchor;
+
+    /**
+     * Specifies the X-position of the last grouped point of the complete data set. Inherits `anchor` when not set.
+     *
+     * @default null
+     */
+    @Property(null)
+    public lastAnchor: DataGroupingBoundaryAnchor;
+}
+
+/**
  * Configures the Annotation for chart.
  */
 export class StockSeries extends ChildProperty<StockSeries> {
@@ -819,6 +914,12 @@ export class StockSeries extends ChildProperty<StockSeries> {
      */
     @Property(true)
     public showNearestTooltip: boolean;
+
+    /**
+     * Configures the data grouping of the series. Requires the `DataGrouping` module.
+     */
+    @Complex<StockChartDataGroupingSettingsModel>({}, StockChartDataGroupingSettings)
+    public dataGrouping: StockChartDataGroupingSettingsModel;
 
     /** @private */
     public localData: Object = undefined;
@@ -1308,12 +1409,6 @@ export class StockChartIndicator extends ChildProperty<StockChartIndicator> {
 
 
 }
-
-/**
- * Configures the axes in the stock chart.
- *
- * @public
- */
 
 export class StockChartAxis extends ChildProperty<StockChartAxis> {
 

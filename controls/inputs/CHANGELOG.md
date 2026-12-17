@@ -2,69 +2,7 @@
 
 ## [Unreleased]
 
-## 35.2.17 (2026-12-08)
-
-### Uploader
-
-#### Bug Fixes
-
-- `#I891741` - Fixed an issue where "Uploader component overwrites custom aria-label from htmlAttributes with hard-coded "Uploader" value" has been resolved.
-
-### Input
-
-#### Bug Fixes
-
-- `#I891431` - Resolved an accessibility issue where decorative input group icons were exposed to screen readers.
-
-## 35.2.15 (2026-12-01)
-
-### NumericTextBox
-
-#### Bug Fixes
-
-- `#I889369` - Resolved an issue where Angular NumericTextBox with enablePersistence did not retain the latest entered value after page reload or navigation.
-
-## 35.2.14 (2026-11-26)
-
-### TextBox
-
-#### Bug Fixes
-
-- `#I889589` - Fixed an issue where input components could throw a null reference exception during initialization or dynamic DOM updates when dependent elements were not available at the time of execution.
-
-## 35.2.12 (2026-11-18)
-
-### TextBox
-
-#### Bug Fixes
-
-- `#I871777` - Resolved a memory leak issue in the TextBox (Input) component by properly cleaning up resize event handlers and preventing retention of detached DOM elements during component destruction.
-
-## 35.1.43 (2026-11-03)
-
-### Input
-
-#### Bug Fixes
-
-- `#I874489` - Fixed an accessibility issue with the floating label when no placeholder was provided.
-
-## 35.1.42 (2026-10-27)
-
-### TextBox
-
-#### Bug Fixes
-
-- `#I878826` - Resolved the accessibility issue where label and placeholder text in Angular input components under the Material theme did not meet WCAG AA contrast ratio requirements.
-
-## 35.1.41 (2026-10-20)
-
-### ColorPicker
-
-#### Bug Fixes
-
-- `#I876207` - Provided proper `noColor` value support for the component.
-
-## 35.1.37 (2026-09-29)
+## 36.1.28 (2026-12-17)
 
 ### ColorPicker
 

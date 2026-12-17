@@ -3,12 +3,15 @@ export * from './body-pr';
 export * from './drawing-shape';
 export * from './encode-builders';
 export * from './fill-format';
+export * from './geometry-extras';
 export * from './host-codec';
 export * from './line-format';
 export * from './parse-register';
 export * from './shape-types';
 export * from './sp-pr';
 export * from './text-frame';
+export * from './text-box-format';
+export * from './theme-style';
 export {
     ANCHOR_DEFAULT_SIDE_DIST_EMU,
     CHART_GRAPHIC_DATA_URI,
@@ -33,11 +36,11 @@ export * from './wrap-format';
  */
 import { registerAlwaysOnBodyFeatureBootstrap } from '../document/body-always-on';
 import { Paragraph } from '../document/paragraph';
-import { appendGroupToParagraph, appendShapeToParagraph } from './authoring';
+import { appendGroupToParagraph, appendShapeToParagraph, appendTextBoxToParagraph } from './authoring';
 import { registerDrawingFeature } from './parse-register';
 import { GroupOptions } from './types';
 import { AutoShapeType } from './shape-types';
-import { GroupShape, Shape } from './drawing-shape';
+import { GroupShape, Shape, TextBox } from './drawing-shape';
 
 Paragraph.prototype.appendShape = function (
     this: Paragraph,
@@ -46,6 +49,9 @@ Paragraph.prototype.appendShape = function (
     height: number
 ): Shape {
     return appendShapeToParagraph(this, autoShapeType, width, height);
+};
+Paragraph.prototype.appendTextBox = function (this: Paragraph, width: number, height: number): TextBox {
+    return appendTextBoxToParagraph(this, width, height);
 };
 Paragraph.prototype.appendGroup = function (this: Paragraph, options: GroupOptions): GroupShape {
     return appendGroupToParagraph(this, options);

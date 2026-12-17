@@ -13,8 +13,15 @@
 import { CommandRegistration, CommandRegistry } from './registry';
 import { CommandExecutor } from './executor';
 import { ChainExecutor, DryRunChainExecutor } from './chain-executor';
-import { ChainResult, HistoryCommandInChainError } from './types';
+import { ChainResult, EditorRef, HistoryCommandInChainError } from './types';
 import { IntegrationManager } from '../../pm/integration/integration-manager';
+import { EventBus } from '../events/event-bus';
+import { EditorEvent } from '../events/editor-event';
+import { BEFORE_COMMAND_EXECUTE, COMMAND_EXECUTED } from '../events/event-names';
+import {
+    BeforeCommandExecuteEventArgs,
+    CommandExecutedEventArgs
+} from '../events/public-events/command-events';
 
 // ── History command names that are forbidden inside a chain ───────────────────
 
@@ -33,12 +40,21 @@ export class ChainBuilder {
     private readonly registry: CommandRegistry;
     private readonly cmdExecutor: CommandExecutor;
     private readonly integration: IntegrationManager;
+    private readonly eventBus: EventBus | null;
+    private readonly editorRef: EditorRef | undefined;
     private readonly steps: ChainStep[];
 
-    constructor(registry: CommandRegistry, integration: IntegrationManager) {
+    constructor(
+        registry: CommandRegistry,
+        integration: IntegrationManager,
+        eventBus?: EventBus | null,
+        editor?: EditorRef
+    ) {
         this.registry = registry;
         this.cmdExecutor = new CommandExecutor();
         this.integration = integration;
+        this.eventBus = eventBus ?? null;
+        this.editorRef = editor;
         this.steps = [];
     }
 
@@ -82,9 +98,23 @@ export class ChainBuilder {
             return { success: false, reason: 'empty' };
         }
 
-        const chainExecutor: ChainExecutor = new ChainExecutor(this.integration, this.registry);
+        const chainExecutor: ChainExecutor = new ChainExecutor(this.integration, this.registry, this.editorRef);
         try {
             for (const step of this.steps) {
+                // A cancelled step aborts the chain before anything is
+                // dispatched, so the document stays untouched.
+                const beforeExecuteEvent: EditorEvent<BeforeCommandExecuteEventArgs> = {
+                    type: BEFORE_COMMAND_EXECUTE,
+                    payload: {
+                        name: step.name,
+                        payload: step.payload,
+                        cancel: false
+                    }
+                };
+                this.eventBus.publish(beforeExecuteEvent);
+                if (beforeExecuteEvent.payload.cancel) {
+                    return { success: false, reason: 'aborted', failedStep: step.name };
+                }
                 const registration: CommandRegistration = this.registry.get(step.name);
                 const dispatched: boolean = this.cmdExecutor.run(
                     registration.command,
@@ -95,10 +125,19 @@ export class ChainBuilder {
                 if (!dispatched) {
                     return { success: false, reason: 'aborted', failedStep: step.name };
                 }
+                const executedEvent: EditorEvent<CommandExecutedEventArgs> = {
+                    type: COMMAND_EXECUTED,
+                    payload: {
+                        name: step.name,
+                        payload: step.payload
+                    }
+                };
+                this.eventBus.publish(executedEvent);
             }
 
-            chainExecutor.commit();
-            return { success: true };
+            return chainExecutor.commit()
+                ? { success: true }
+                : { success: false, reason: 'aborted' };
         } finally {
             this.integration.focusView();
         }
@@ -120,7 +159,7 @@ export class ChainBuilder {
             return false;
         }
 
-        const dryExecutor: DryRunChainExecutor = new DryRunChainExecutor(this.integration, this.registry);
+        const dryExecutor: DryRunChainExecutor = new DryRunChainExecutor(this.integration, this.registry, this.editorRef);
 
         for (const step of this.steps) {
             const registration: CommandRegistration = this.registry.get(step.name);

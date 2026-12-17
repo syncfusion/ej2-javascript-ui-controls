@@ -16,5 +16,3 @@ export * from './dialog-fields';
 export * from './dialog-fields-model';
 export * from './sort-settings';
 export * from './sort-settings-model';
-export * from './kanban-web-mcp-settings';
-export * from './kanban-web-mcp-settings-model';

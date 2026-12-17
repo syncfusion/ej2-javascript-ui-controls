@@ -2,69 +2,13 @@
 
 ## [Unreleased]
 
-## 35.2.15 (2026-12-01)
-
-### GanttChart
-
-#### Features
-
-**Introduced S-Curve for Project Performance Visualization**
-
-S-Curve provides a visual representation of cumulative project progress and duration over time within the Gantt Chart. It enables project performance analysis by comparing earned progress against planned duration throughout the project schedule.
-
-To use this feature, inject the `SCurve` module using `Gantt.Inject(SCurve)` and enable it through the `sCurveSettings.visible` property. Configure one or more datasets through the `sCurveSettings.dataSet` collection to display **Progress** and **Duration** S-Curves. You can also customize S-Curve tooltips using the `tooltipSettings.sCurve` property and include S-Curves in PDF export output for project reporting.
-
-**Introduced Progress Line Support**
-
-Progress Line enables users to visualize project progress against a specified status date by displaying a graphical progress indicator across the Gantt timeline. This helps identify whether tasks are progressing as planned and provides better visibility into project schedule performance.
-
-To use this feature, inject the `ProgressLine` module using `Gantt.Inject(ProgressLine)` and enable it through the `progressLine` property. You can configure the status date and customize the appearance of the progress line through the `statusDate`, `lineColor`, and `lineWidth` properties.
-
-**Introduced Segment Tooltip Support**
-
-Segment Tooltip provides detailed information for individual task segments when hovering over a segment. This improves task visibility and helps users quickly understand segment-specific details without additional interaction.
-
-To use this feature, enable the `showSegmentTooltip` through the `tooltipSettings` property.
-
-## 35.2.14 (2026-11-26)
-
-### GanttChart
-
-#### Feature
-
-**Introduced Dom Virtualization for Improved Scrolling Performance**
-
-Dom Virtualization improves Gantt Chart scrolling performance when working with large task collections by rendering only the rows visible within the viewport and dynamically updating the Dom during scrolling. This reduces the number of rendered elements, resulting in smoother scrolling, lower memory consumption, and improved responsiveness when navigating large datasets.
-
-To use this feature, inject the `DomVirtualization` module using `Gantt.Inject(DomVirtualization)` and enable it through the `enableDomVirtualization` property. You can also configure the number of buffered rows rendered outside the viewport through `domVirtualizationSettings.rowBuffer` (default: `20`).
-
-## 35.2.12 (2026-11-18)
+## 36.1.28 (2026-12-17)
 
 ### GanttChart
 
 #### Breaking Changes
 
-- Added a lightweight Notes editor with rich-text formatting, without introducing a full rich-text editor dependency. This helps keep bundle size low and supports rendering Gantt charts in Power Apps environment. By default, an empty notes field displays a text editor without a toolbar. Enable `disableHtmlEncode` property on the notes column to enable the formatting toolbar, with options for text styling, fonts, colours, lists, and links.
-
-#### Bug fix
-
-- `I888876` - Resolved a null reference exception that occurred during parent taskbar editing when the parent task was linked to an unscheduled task in the Gantt Chart.
-
-## 35.1.43 (2026-11-03)
-
-### GanttChart
-
-#### Bug Fix
-
-- `#F198621` - Resolved an issue that caused an exception during initial Gantt Chart rendering when `enablePersistence` was enabled with remote data binding.
-
-## 35.1.41 (2026-10-20)
-
-### GanttChart
-
-#### Bug Fix
-
-- Enhanced Gantt Chart performance and scalability through internal optimizations, delivering up to 2.5 times faster loading and execution speeds for large project datasets. Validated with projects containing up to 50,000 tasks and task hierarchies up to 10 levels deep, providing a more responsive user experience for complex scheduling scenarios.
+- The `WebMCP` integration has been removed from the Gantt component, with no deprecation period. The `enableWebMcp`, `webMcpSettings` and `beforeWebMcpToolExecute` members, the `GanttWebMcpSettings` model, the `GanttWebMcp` module (`WebMcpGantt` class) and the `WebMcpTool`, `WebMcpToolExecuteEventArgs` and `WebMcpToolResponse` interfaces are removed. Remove these members from your code. Do not use `@syncfusion/ej2-webmcp` with the Gantt component: the Gantt no longer provides a `WebMCP` integration.
 
 ## 30.1.37 (2025-06-25)
 

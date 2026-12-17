@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-blockeditor/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-blockeditor)
-
 # JavaScript Block Editor Component
 
 > **Using this package with an AI coding agent**

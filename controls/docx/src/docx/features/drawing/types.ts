@@ -4,11 +4,12 @@
  * @private
  */
 import { featureId } from '../../core/registry/index';
-import { Emus, emuToPoint } from '../document/length';
+import { Emus } from '../document/length';
 import { HorizontalAlignment as HorizontalAlignmentType, HorizontalOrigin as HorizontalOriginType, TextWrappingStyle as TextWrappingStyleType, VerticalAlignment as VerticalAlignmentType, VerticalOrigin as VerticalOriginType } from '../images/layout-types';
 import { BodyInsets, TextAnchoring, TextAutoFit, TextBodyWrap, TextHorzOverflow, TextVerticalType, TextVertOverflow } from './body-pr';
 import { ShapeFill, ShapeLine } from './sp-pr';
 import { FeatureId } from '../../core/registry/feature-registry';
+
 /**
  * @private
  */
@@ -347,16 +348,22 @@ export interface ShapeBodyPrOptions {
      */
     readonly textWrapInside?: TextBodyWrap | undefined;
     /**
+     * Vertical text overflow (`@vertOverflow`).
+     *
      * @private
-     * Vertical text overflow (`@vertOverflow`). */
+     */
     readonly verticalOverflow?: TextVertOverflow | undefined;
     /**
+     * Horizontal text overflow (`@horzOverflow`).
+     *
      * @private
-     * Horizontal text overflow (`@horzOverflow`). */
+     */
     readonly horizontalOverflow?: TextHorzOverflow | undefined;
     /**
+     * WordArt source flag (`@fromWordArt`).
+     *
      * @private
-     * WordArt source flag (`@fromWordArt`). */
+     */
     readonly fromWordArt?: boolean | undefined;
     /**
      * Gets the insets between the shape boundary and its text.

@@ -487,6 +487,7 @@ export class Mention extends DropDownBase {
         super.preRender();
     }
 
+
     /**
      * To Initialize the control rendering
      *

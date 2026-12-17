@@ -51,6 +51,10 @@ export type PdfAnnotationType =
      */
     'Polygon' |
     /**
+     * Polyline - Represents the annotation type as Polyline.
+     */
+    'Polyline' |
+    /**
      * Sticky - Represents the annotation type as StickyNotes.
      */
     'StickyNotes' |

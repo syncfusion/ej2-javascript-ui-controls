@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-headless-editor/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-headless-editor)
-
 # JavaScript Headless Editor Library
 
 > **Using this package with an AI coding agent**
@@ -167,19 +165,32 @@ Now, open your project in a browser, and the Headless Editor will be displayed! 
 
 ### Key features
 
-* **Headless Editing Foundation**: Provides a UI-independent editing engine that can be integrated with different editor interfaces and application frameworks.
-* **ProseMirror-Based Editing**: Uses ProseMirror as the underlying document model and editing engine for structured content, transactions, selections, and plugin.
-* **Extensible Editor Architecture**: Provides an extension system for adding, configuring, and composing editor functionality without coupling features to a specific UI.
-* **Command Framework**: Introduces a centralized command system for content manipulation, formatting, selection, lists, and document transformations.
-* **Structured Document Model**: Supports nodes, inline marks, blocks, nested content, and schema-based document structures for reliable content management.
-* **Rich Content Support**: Provides built-in foundations for headings, lists, links, images, tables, code blocks, callout, and collapsible sections.
-* **Custom NodeView Support**: Enables custom rendering and interactive UI for complex document elements such as images, tables, and other structured content.
-* **Event System**: Provides editor life cycle, content, selection, focus, paste, delete, and file events for monitoring and customizing editor behavior.
-* **Schema Management**: Provides schema definition, validation, and migration capabilities to maintain structured and consistent editor content.
-* **File and Upload Handling**: Provides reusable file handling and upload-state infrastructure for media and other file-based editing scenarios.
-* **Keyboard and Selection Support**: Provides configurable keyboard bindings and selection APIs for building customized editing interactions.
-* **Reusable Editing Foundation**: Provides a common foundation that can be used to build different editor experiences, including rich-text and structured content editors.
-
+* **Markdown Import and Export:** Adds support for importing Markdown content into the Headless Editor and exporting editor content back to Markdown format.
+* **Real-Time Collaboration:** Enables multiple users to edit the same document simultaneously with real-time synchronization.
+* **Mentions:** Adds support for structured inline mentions within editor content.
+* **Comment Support:** Adds contextual commenting capabilities to create, reply to, resolve, and manage comments within editor content.
+* **Track Changes:** Adds support for tracking document changes, allowing users to review and manage modifications.
+* **Version History:** Adds support for managing document versions and maintaining editing history.
+* **Content Insertion Commands:** Adds commands to insert HTML, plain text, and JSON content at the current selection position.
+* **Inline-Style HTML Export:** Adds support for exporting HTML with inline CSS styles through the export styles extension.
+* **Block-Level Clear Formatting:** Extends clear-format functionality to remove formatting applied at the block level.
+* **Command Execution Events:** Adds events to monitor command execution within the editor.
+* **RTL and Dynamic Direction Support:** Adds right-to-left (RTL) editing support and the ability to dynamically update the editor's text direction.
+* **Enhanced Selection Context:** Enhances the `getSelectionContext` API to provide improved selection context information.
+* **Advanced Table Cell Editing:** Adds `TableCellCommand` to support table cell editing operations.
+* **Advanced Table Editing:** Adds `TableEditCommand` to support table editing operations.
+* **Numbered Rows in Tables:** Adds support for displaying row numbers in tables.
+* **Quick Table Row and Column Insertion:** Enhances table editing with quick row and column addition.
+* **Table Cell Merge and Split:** Adds support for merging and splitting table cells.
+* **Table Gripper:** Adds table gripper support for interacting with table rows and columns.
+* **Freeze Rows and Columns:** Adds support for freezing table rows and columns during scrolling.
+* **Default Table Headers:** Adds support for enabling default header rows and columns in tables.
+* **Format Painter:** Adds support for copying formatting from one selection and applying it to another.
+* **Word and Character Count:** Adds extensions to count words and characters in editor content.
+* **Line Height:** Adds a line-height extension to configure spacing between lines of text.
+* **Audio and Video Extensions:** Adds support for inserting and managing audio and video content through dedicated extensions.
+* **Find and Replace:** Adds support for searching content, navigating between matches, and replacing individual or multiple occurrences.
+* **Dynamic Placeholder Properties:** Adds support for dynamically updating placeholder properties after editor initialization.
 
 <p align="center">
 Trusted by the world's leading companies

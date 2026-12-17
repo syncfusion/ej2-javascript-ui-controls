@@ -4,20 +4,28 @@
  * @public
  */
 import { Revision } from '../revisions/collection';
+import { TableRow } from './index';
+import { FormatBase } from '../document/format-base';
 import { createTableBordersHost, createCellBordersHost, Borders } from './borders';
 import { Paddings, PaddingsHost } from './paddings';
 import {
     readTableAlignment,
     readTableBorders,
     readTableCellMargins,
+    readTableBidi,
     readTableCellSpacing,
+    readTableIndent,
     readTableLayout,
     readTablePreferredWidth,
     readTableShading,
+    readTableStyle,
     writeTableAlignment,
     writeTableBorders,
     writeTableCellMargins,
+    writeTableBidi,
     writeTableCellSpacing,
+    writeTableIndent,
+    emptyPropsToUndefined,
     writeTableLayout,
     writeTablePreferredWidth,
     writeTableShading,
@@ -31,9 +39,16 @@ import {
     pointToTwips, TableCellBorders
 } from './tbl-pr';
 import {
+    readRowAlignment,
     readRowCantSplit,
+    readRowGridCount,
+    readRowGridWidth,
+    readRowHeight,
+    readRowIsHeader,
     readRowShading,
     writeRowCantSplit,
+    writeRowGridCount,
+    writeRowGridWidth,
     writeRowShading
 } from './tr-pr';
 import {
@@ -60,7 +75,11 @@ import {
     writeIsSamePaddingsAsTable,
     writeVerticalMerge,
     TableCellTextDirection,
-    TableCellVerticalAlignment
+    TableCellVerticalAlignment,
+    readCellHideMark,
+    writeCellHideMark,
+    readCellPreferredWidth,
+    writeCellPreferredWidth
 } from './tc-pr';
 import {
     readTablePositioning,
@@ -68,7 +87,130 @@ import {
     TablePositioningBag
 } from './tbl-pr-positioning';
 import { OpenXmlElement } from '../../core/xml/index';
+import { elementChildren, wmlElement } from '../document/wml';
+import { HorizontalAlignment, VerticalAlignment } from '../images/layout-types';
 import { Color, colorToHexWire, normalizeColorHex } from '../document/color';
+
+/**
+ * Specifies the shading texture of a table cell. Each member maps to the `w:shd/@w:val` pattern token;
+ * members without a WordprocessingML pattern (for example 2.5 percent steps) cannot be serialized.
+ *
+ * @private
+ */
+export enum TextureStyle {
+    /** Specifies no texture. */
+    TextureNone = 'clear',
+    /** Specifies solid shading. */
+    TextureSolid = 'solid',
+    /** Specifies 2.5 percent shading. */
+    Texture2Pt5Percent = 'pct2_5',
+    /** Specifies 5 percent shading. */
+    Texture5Percent = 'pct5',
+    /** Specifies 7.5 percent shading. */
+    Texture7Pt5Percent = 'pct7_5',
+    /** Specifies 10 percent shading. */
+    Texture10Percent = 'pct10',
+    /** Specifies 12.5 percent shading. */
+    Texture12Pt5Percent = 'pct12',
+    /** Specifies 15 percent shading. */
+    Texture15Percent = 'pct15',
+    /** Specifies 17.5 percent shading. */
+    Texture17Pt5Percent = 'pct17_5',
+    /** Specifies 20 percent shading. */
+    Texture20Percent = 'pct20',
+    /** Specifies 22.5 percent shading. */
+    Texture22Pt5Percent = 'pct22_5',
+    /** Specifies 25 percent shading. */
+    Texture25Percent = 'pct25',
+    /** Specifies 27.5 percent shading. */
+    Texture27Pt5Percent = 'pct27_5',
+    /** Specifies 30 percent shading. */
+    Texture30Percent = 'pct30',
+    /** Specifies 32.5 percent shading. */
+    Texture32Pt5Percent = 'pct32_5',
+    /** Specifies 35 percent shading. */
+    Texture35Percent = 'pct35',
+    /** Specifies 37.5 percent shading. */
+    Texture37Pt5Percent = 'pct37',
+    /** Specifies 40 percent shading. */
+    Texture40Percent = 'pct40',
+    /** Specifies 42.5 percent shading. */
+    Texture42Pt5Percent = 'pct42_5',
+    /** Specifies 45 percent shading. */
+    Texture45Percent = 'pct45',
+    /** Specifies 47.5 percent shading. */
+    Texture47Pt5Percent = 'pct47_5',
+    /** Specifies 50 percent shading. */
+    Texture50Percent = 'pct50',
+    /** Specifies 52.5 percent shading. */
+    Texture52Pt5Percent = 'pct52_5',
+    /** Specifies 55 percent shading. */
+    Texture55Percent = 'pct55',
+    /** Specifies 57.5 percent shading. */
+    Texture57Pt5Percent = 'pct57_5',
+    /** Specifies 60 percent shading. */
+    Texture60Percent = 'pct60',
+    /** Specifies 62.5 percent shading. */
+    Texture62Pt5Percent = 'pct62',
+    /** Specifies 65 percent shading. */
+    Texture65Percent = 'pct65',
+    /** Specifies 67.5 percent shading. */
+    Texture67Pt5Percent = 'pct67_5',
+    /** Specifies 70 percent shading. */
+    Texture70Percent = 'pct70',
+    /** Specifies 72.5 percent shading. */
+    Texture72Pt5Percent = 'pct72_5',
+    /** Specifies 75 percent shading. */
+    Texture75Percent = 'pct75',
+    /** Specifies 77.5 percent shading. */
+    Texture77Pt5Percent = 'pct77_5',
+    /** Specifies 80 percent shading. */
+    Texture80Percent = 'pct80',
+    /** Specifies 82.5 percent shading. */
+    Texture82Pt5Percent = 'pct82_5',
+    /** Specifies 85 percent shading. */
+    Texture85Percent = 'pct85',
+    /** Specifies 87.5 percent shading. */
+    Texture87Pt5Percent = 'pct87',
+    /** Specifies 90 percent shading. */
+    Texture90Percent = 'pct90',
+    /** Specifies 92.5 percent shading. */
+    Texture92Pt5Percent = 'pct92_5',
+    /** Specifies 95 percent shading. */
+    Texture95Percent = 'pct95',
+    /** Specifies 97.5 percent shading. */
+    Texture97Pt5Percent = 'pct97_5',
+    /** Specifies the horizontal texture. */
+    TextureHorizontal = 'thinHorzStripe',
+    /** Specifies the vertical texture. */
+    TextureVertical = 'thinVertStripe',
+    /** Specifies the diagonal down texture. */
+    TextureDiagonalDown = 'thinReverseDiagStripe',
+    /** Specifies the diagonal up texture. */
+    TextureDiagonalUp = 'thinDiagStripe',
+    /** Specifies the cross texture. */
+    TextureCross = 'thinHorzCross',
+    /** Specifies the diagonal cross texture. */
+    TextureDiagonalCross = 'thinDiagCross',
+    /** Specifies the dark horizontal texture. */
+    TextureDarkHorizontal = 'horzStripe',
+    /** Specifies the dark vertical texture. */
+    TextureDarkVertical = 'vertStripe',
+    /** Specifies the dark diagonal down texture. */
+    TextureDarkDiagonalDown = 'reverseDiagStripe',
+    /** Specifies the dark diagonal up texture. */
+    TextureDarkDiagonalUp = 'diagStripe',
+    /** Specifies the dark cross texture. */
+    TextureDarkCross = 'horzCross',
+    /** Specifies the dark diagonal cross texture. */
+    TextureDarkDiagonalCross = 'diagCross',
+    /** Specifies the nil texture. */
+    TextureNil = 'nil'
+}
+
+function textureStyleValues(): TextureStyle[] {
+    return Object.keys(TextureStyle).map((k: string) => TextureStyle[k as keyof typeof TextureStyle]);
+}
 
 /**
  * Horizontal merge / vertical merge token.
@@ -132,6 +274,13 @@ export interface TableFormatHost {
 export interface RowFormatHost {
     readTrPr(): OpenXmlElement | undefined;
     writeTrPr(next: OpenXmlElement | undefined): void;
+    /** The row `w:tblPrEx` (table property exceptions), when the host supports it. */
+    readTblPrEx?(): OpenXmlElement | undefined;
+    writeTblPrEx?(next: OpenXmlElement | undefined): void;
+    /** The owning table `w:tblPr` (inherited when the row has no exception). */
+    readOwnerTblPr?(): OpenXmlElement | undefined;
+    /** The row that owns the format (the .NET `RowFormat.OwnerRow`). */
+    readOwnerRow?(): TableRow | undefined;
 }
 
 /**
@@ -140,6 +289,8 @@ export interface RowFormatHost {
 export interface CellFormatHost {
     readTcPr(): OpenXmlElement | undefined;
     writeTcPr(next: OpenXmlElement | undefined): void;
+    /** The row format of the owning row, which supplies inherited borders and paddings. */
+    readOwnerRowFormat?(): RowFormat | undefined;
 }
 
 function shdFill(shd: TableShading | undefined): string | undefined {
@@ -225,6 +376,16 @@ function shdFromFill(fill: string | undefined, prev: TableShading | undefined): 
     };
 }
 
+function checkGridWidth(value: TableWidth | undefined): TableWidth | undefined {
+    if (value === undefined) {
+        return undefined;
+    }
+    if (['auto', 'dxa', 'nil', 'pct'].indexOf(value.type) < 0 || typeof value.value !== 'number' || !isFinite(value.value) || value.value < 0) {
+        throw new RangeError('Grid width must have a valid type and a non-negative finite value');
+    }
+    return value;
+}
+
 function wireMergeToCellMerge(v: 'restart' | 'continue' | undefined): CellMerge {
     if (v === 'restart') {
         return CellMerge.Start;
@@ -244,6 +405,24 @@ function cellMergeToWire(v: CellMerge): 'restart' | 'continue' | undefined {
     }
     return undefined;
 }
+
+// Numeric values of the .NET HorizontalPosition / VerticalPosition enums, which .NET keeps in
+// TablePositioning.HorizPosition / VertPosition when the position is given by an alignment (tblpXSpec / tblpYSpec).
+const HORIZONTAL_POSITION_CODE: { [alignment: string]: number } = {
+    left: 0,
+    center: -4,
+    right: -8,
+    inside: -12,
+    outside: -16
+};
+const VERTICAL_POSITION_CODE: { [alignment: string]: number } = {
+    none: 0,
+    top: -4,
+    center: -8,
+    bottom: -12,
+    inside: -16,
+    outside: -20
+};
 
 /**
  * Floating table position (`w:tblpPr`).
@@ -266,84 +445,174 @@ export class TablePositioning {
         return bag !== undefined ? bag : {};
     }
 
-    private writeBag(next: TablePositioningBag): void {
+    private update(change: { -readonly [K in keyof TablePositioningBag]?: TablePositioningBag[K] }): void {
+        const next: TablePositioningBag = { ...this.readBag(), ...change };
         this.host.writeTblPr(writeTablePositioning(this.host.readTblPr(), next));
     }
 
+    /**
+     * Gets or sets a value indicating whether allow table to overlap.
+     * The default value is true.
+     */
+    get allowOverlap(): boolean {
+        const v: boolean = this.readBag().allowOverlap;
+        return v !== undefined ? v : true;
+    }
+    set allowOverlap(value: boolean) {
+        if (readTablePositioning(this.host.readTblPr()) === undefined) {
+            // Like .NET, the value is only serialized for a table that wraps text around (w:tblpPr).
+            return;
+        }
+        this.update({ allowOverlap: value === true });
+    }
+
+    /**
+     * Gets or sets the horizontal offset of the table, in points. Setting an offset
+     * replaces any absolute {@link horizPositionAbs}.
+     */
     get horizontalPosition(): number {
-        const v: number = this.readBag().horizontalPosition;
-        return v !== undefined ? v : 0;
+        const bag: TablePositioningBag = this.readBag();
+        if (bag.horizontalPosition !== undefined) {
+            return bag.horizontalPosition;
+        }
+        // .NET stores the absolute alignment in the same field: Center -4, Right -8, Inside -12, Outside -16.
+        const code: number = bag.horizontalAlignment !== undefined ? HORIZONTAL_POSITION_CODE[bag.horizontalAlignment] : undefined;
+        return code !== undefined ? code : 0;
     }
     set horizontalPosition(value: number) {
-        const prev: TablePositioningBag = this.readBag();
-        this.writeBag({
-            horizontalPosition: value,
-            verticalPosition: prev.verticalPosition,
-            horizontalOrigin: prev.horizontalOrigin,
-            verticalOrigin: prev.verticalOrigin,
-            distanceFromTop: prev.distanceFromTop,
-            distanceFromBottom: prev.distanceFromBottom,
-            distanceFromLeft: prev.distanceFromLeft,
-            distanceFromRight: prev.distanceFromRight,
-            unknownAttributes: prev.unknownAttributes
-        });
+        this.update({ horizontalPosition: value, horizontalAlignment: undefined });
     }
 
+    /**
+     * Gets or sets the vertical offset of the table, in points. Setting an offset
+     * replaces any absolute {@link vertPositionAbs}.
+     */
     get verticalPosition(): number {
-        const v: number = this.readBag().verticalPosition;
-        return v !== undefined ? v : 0;
+        const bag: TablePositioningBag = this.readBag();
+        if (bag.verticalPosition !== undefined) {
+            return bag.verticalPosition;
+        }
+        // .NET stores the absolute alignment in the same field: Top -4, Center -8, Bottom -12, Inside -16, Outside -20.
+        const code: number = bag.verticalAlignment !== undefined ? VERTICAL_POSITION_CODE[bag.verticalAlignment] : undefined;
+        return code !== undefined ? code : 0;
     }
     set verticalPosition(value: number) {
-        const prev: TablePositioningBag = this.readBag();
-        this.writeBag({
-            horizontalPosition: prev.horizontalPosition,
-            verticalPosition: value,
-            horizontalOrigin: prev.horizontalOrigin,
-            verticalOrigin: prev.verticalOrigin,
-            distanceFromTop: prev.distanceFromTop,
-            distanceFromBottom: prev.distanceFromBottom,
-            distanceFromLeft: prev.distanceFromLeft,
-            distanceFromRight: prev.distanceFromRight,
-            unknownAttributes: prev.unknownAttributes
-        });
+        this.update({ verticalPosition: value, verticalAlignment: undefined });
     }
 
+    /**
+     * Gets or sets the horizontal origin the table position is relative to.
+     * The default value is {@link TableHorizontalOrigin.Column}.
+     */
     get horizontalOrigin(): TableHorizontalOrigin {
         const v: TableHorizontalOrigin = this.readBag().horizontalOrigin;
-        return v !== undefined ? v : TableHorizontalOrigin.Margin;
+        return v !== undefined ? v : TableHorizontalOrigin.Column;
     }
     set horizontalOrigin(value: TableHorizontalOrigin) {
-        const prev: TablePositioningBag = this.readBag();
-        this.writeBag({
-            horizontalPosition: prev.horizontalPosition,
-            verticalPosition: prev.verticalPosition,
-            horizontalOrigin: value,
-            verticalOrigin: prev.verticalOrigin,
-            distanceFromTop: prev.distanceFromTop,
-            distanceFromBottom: prev.distanceFromBottom,
-            distanceFromLeft: prev.distanceFromLeft,
-            distanceFromRight: prev.distanceFromRight,
-            unknownAttributes: prev.unknownAttributes
-        });
+        if (value !== TableHorizontalOrigin.Margin && value !== TableHorizontalOrigin.Page && value !== TableHorizontalOrigin.Column) {
+            throw new RangeError('Unsupported TableHorizontalOrigin value');
+        }
+        this.update({ horizontalOrigin: value });
     }
 
+    /**
+     * Gets or sets the vertical origin the table position is relative to.
+     * The default value is {@link TableVerticalOrigin.Margin}.
+     */
     get verticalOrigin(): TableVerticalOrigin {
         const v: TableVerticalOrigin = this.readBag().verticalOrigin;
         return v !== undefined ? v : TableVerticalOrigin.Margin;
     }
     set verticalOrigin(value: TableVerticalOrigin) {
-        const prev: TablePositioningBag = this.readBag();
-        this.writeBag({
-            horizontalPosition: prev.horizontalPosition,
-            verticalPosition: prev.verticalPosition,
-            horizontalOrigin: prev.horizontalOrigin,
-            verticalOrigin: value,
-            distanceFromTop: prev.distanceFromTop,
-            distanceFromBottom: prev.distanceFromBottom,
-            distanceFromLeft: prev.distanceFromLeft,
-            distanceFromRight: prev.distanceFromRight,
-            unknownAttributes: prev.unknownAttributes
-        });
+        if (value !== TableVerticalOrigin.Margin && value !== TableVerticalOrigin.Page && value !== TableVerticalOrigin.Paragraph) {
+            throw new RangeError('Unsupported TableVerticalOrigin value');
+        }
+        this.update({ verticalOrigin: value });
+    }
+
+    /**
+     * Gets or sets the absolute horizontal position of the floating table (`w:tblpXSpec`).
+     * The default value is {@link HorizontalAlignment.Left}; any other value replaces the
+     * numeric {@link horizPosition}. Only Left, Center, Right, Inside and Outside are valid.
+     */
+    get horizPositionAbs(): HorizontalAlignment {
+        const v: HorizontalAlignment = this.readBag().horizontalAlignment;
+        return v !== undefined ? v : HorizontalAlignment.Left;
+    }
+    set horizPositionAbs(value: HorizontalAlignment) {
+        if (
+            value !== HorizontalAlignment.Left &&
+            value !== HorizontalAlignment.Center &&
+            value !== HorizontalAlignment.Right &&
+            value !== HorizontalAlignment.Inside &&
+            value !== HorizontalAlignment.Outside
+        ) {
+            throw new RangeError('Unsupported horizPositionAbs value');
+        }
+        this.update({ horizontalAlignment: value, horizontalPosition: undefined });
+    }
+
+    /**
+     * Gets or sets the absolute vertical position of the floating table (`w:tblpYSpec`).
+     * The default value is {@link VerticalAlignment.None}; any other value replaces the
+     * numeric {@link vertPosition}. Only None, Top, Center, Bottom, Inside and Outside are valid.
+     */
+    get vertPositionAbs(): VerticalAlignment {
+        const v: VerticalAlignment = this.readBag().verticalAlignment;
+        return v !== undefined ? v : VerticalAlignment.None;
+    }
+    set vertPositionAbs(value: VerticalAlignment) {
+        if (
+            value !== VerticalAlignment.None &&
+            value !== VerticalAlignment.Top &&
+            value !== VerticalAlignment.Center &&
+            value !== VerticalAlignment.Bottom &&
+            value !== VerticalAlignment.Inside &&
+            value !== VerticalAlignment.Outside
+        ) {
+            throw new RangeError('Unsupported vertPositionAbs value');
+        }
+        this.update({ verticalAlignment: value, verticalPosition: undefined });
+    }
+
+    /**
+     * Gets or sets the horizontal offset in points (.NET name of {@link horizontalPosition}).
+     */
+    get horizPosition(): number {
+        return this.horizontalPosition;
+    }
+    set horizPosition(value: number) {
+        this.horizontalPosition = value;
+    }
+
+    /**
+     * Gets or sets the vertical offset in points (.NET name of {@link verticalPosition}).
+     */
+    get vertPosition(): number {
+        return this.verticalPosition;
+    }
+    set vertPosition(value: number) {
+        this.verticalPosition = value;
+    }
+
+    /**
+     * Gets or sets the horizontal origin (.NET name of {@link horizontalOrigin}).
+     */
+    get horizRelationTo(): TableHorizontalOrigin {
+        return this.horizontalOrigin;
+    }
+    set horizRelationTo(value: TableHorizontalOrigin) {
+        this.horizontalOrigin = value;
+    }
+
+    /**
+     * Gets or sets the vertical origin (.NET name of {@link verticalOrigin}).
+     */
+    get vertRelationTo(): TableVerticalOrigin {
+        return this.verticalOrigin;
+    }
+    set vertRelationTo(value: TableVerticalOrigin) {
+        this.verticalOrigin = value;
     }
 
     get distanceFromTop(): number {
@@ -351,18 +620,7 @@ export class TablePositioning {
         return v !== undefined ? v : 0;
     }
     set distanceFromTop(value: number) {
-        const prev: TablePositioningBag = this.readBag();
-        this.writeBag({
-            horizontalPosition: prev.horizontalPosition,
-            verticalPosition: prev.verticalPosition,
-            horizontalOrigin: prev.horizontalOrigin,
-            verticalOrigin: prev.verticalOrigin,
-            distanceFromTop: value,
-            distanceFromBottom: prev.distanceFromBottom,
-            distanceFromLeft: prev.distanceFromLeft,
-            distanceFromRight: prev.distanceFromRight,
-            unknownAttributes: prev.unknownAttributes
-        });
+        this.update({ distanceFromTop: value });
     }
 
     get distanceFromBottom(): number {
@@ -370,18 +628,7 @@ export class TablePositioning {
         return v !== undefined ? v : 0;
     }
     set distanceFromBottom(value: number) {
-        const prev: TablePositioningBag = this.readBag();
-        this.writeBag({
-            horizontalPosition: prev.horizontalPosition,
-            verticalPosition: prev.verticalPosition,
-            horizontalOrigin: prev.horizontalOrigin,
-            verticalOrigin: prev.verticalOrigin,
-            distanceFromTop: prev.distanceFromTop,
-            distanceFromBottom: value,
-            distanceFromLeft: prev.distanceFromLeft,
-            distanceFromRight: prev.distanceFromRight,
-            unknownAttributes: prev.unknownAttributes
-        });
+        this.update({ distanceFromBottom: value });
     }
 
     get distanceFromLeft(): number {
@@ -389,18 +636,7 @@ export class TablePositioning {
         return v !== undefined ? v : 0;
     }
     set distanceFromLeft(value: number) {
-        const prev: TablePositioningBag = this.readBag();
-        this.writeBag({
-            horizontalPosition: prev.horizontalPosition,
-            verticalPosition: prev.verticalPosition,
-            horizontalOrigin: prev.horizontalOrigin,
-            verticalOrigin: prev.verticalOrigin,
-            distanceFromTop: prev.distanceFromTop,
-            distanceFromBottom: prev.distanceFromBottom,
-            distanceFromLeft: value,
-            distanceFromRight: prev.distanceFromRight,
-            unknownAttributes: prev.unknownAttributes
-        });
+        this.update({ distanceFromLeft: value });
     }
 
     get distanceFromRight(): number {
@@ -408,18 +644,92 @@ export class TablePositioning {
         return v !== undefined ? v : 0;
     }
     set distanceFromRight(value: number) {
-        const prev: TablePositioningBag = this.readBag();
-        this.writeBag({
-            horizontalPosition: prev.horizontalPosition,
-            verticalPosition: prev.verticalPosition,
-            horizontalOrigin: prev.horizontalOrigin,
-            verticalOrigin: prev.verticalOrigin,
-            distanceFromTop: prev.distanceFromTop,
-            distanceFromBottom: prev.distanceFromBottom,
-            distanceFromLeft: prev.distanceFromLeft,
-            distanceFromRight: value,
-            unknownAttributes: prev.unknownAttributes
-        });
+        this.update({ distanceFromRight: value });
+    }
+}
+
+/**
+ * Property keys of {@link TableFormat} and {@link RowFormat}, with the values of the .NET `RowFormat.*Key` constants.
+ *
+ * @private
+ */
+export enum RowFormatKey {
+    Borders = 1,
+    RowHeight = 2,
+    Paddings = 3,
+    PreferredWidthType = 11,
+    PreferredWidth = 12,
+    GridBeforeWidthType = 13,
+    GridBeforeWidth = 14,
+    GridAfterWidthType = 15,
+    GridAfterWidth = 16,
+    CellSpacing = 52,
+    LeftIndent = 53,
+    SpacingBetweenCells = 102,
+    IsAutoResizedCells = 103,
+    BidiTable = 104,
+    RowAlignment = 105,
+    IsBreakAcrossPages = 106,
+    IsHeaderRow = 107,
+    ShadingColor = 108,
+    TextureStyle = 110,
+    ForeColor = 111,
+    Positioning = 120,
+    TableStyleName = 125
+}
+
+/**
+ * Property keys of {@link CellFormat}, with the values of the .NET `CellFormat.*Key` constants.
+ *
+ * @private
+ */
+export enum CellFormatKey {
+    Borders = 1,
+    VerticalAlignment = 2,
+    Paddings = 3,
+    ShadingColor = 4,
+    ForeColor = 5,
+    VerticalMerge = 6,
+    TextureStyle = 7,
+    HorizontalMerge = 8,
+    TextWrap = 9,
+    FitText = 10,
+    TextDirection = 11,
+    CellWidth = 12,
+    PreferredWidthType = 13,
+    PreferredWidth = 14,
+    CellGridSpan = 17
+}
+
+/**
+ * Whether the table `w:tblPr` authors the property of the .NET `RowFormat` key (the table-level part of the key set).
+ *
+ * @param {OpenXmlElement | undefined} tblPr - The table properties.
+ * @param {number} key - The {@link RowFormatKey} value.
+ * @returns {boolean} True when the property is authored.
+ */
+function tablePropertyAuthored(tblPr: OpenXmlElement | undefined, key: number): boolean {
+    if (tblPr === undefined) {
+        return false;
+    }
+    const shd: TableShading = readTableShading(tblPr);
+    switch (key) {
+    case RowFormatKey.Borders: return readTableBorders(tblPr) !== undefined;
+    case RowFormatKey.Paddings: return readTableCellMargins(tblPr) !== undefined;
+    case RowFormatKey.PreferredWidth:
+    case RowFormatKey.PreferredWidthType: return readTablePreferredWidth(tblPr) !== undefined;
+    case RowFormatKey.CellSpacing:
+    case RowFormatKey.SpacingBetweenCells: return readTableCellSpacing(tblPr) !== undefined;
+    case RowFormatKey.LeftIndent: return readTableIndent(tblPr) !== undefined;
+    case RowFormatKey.IsAutoResizedCells: return readTableLayout(tblPr) !== undefined;
+    case RowFormatKey.BidiTable: return readTableBidi(tblPr);
+    case RowFormatKey.RowAlignment: return readTableAlignment(tblPr) !== undefined;
+    case RowFormatKey.ShadingColor: return shd !== undefined && shd.fill !== undefined;
+    case RowFormatKey.ForeColor: return shd !== undefined && shd.color !== undefined;
+    case RowFormatKey.TextureStyle: return shd !== undefined && shd.pattern !== undefined;
+    case RowFormatKey.Positioning: return readTablePositioning(tblPr) !== undefined;
+    case RowFormatKey.TableStyleName: return readTableStyle(tblPr) !== undefined;
+    default: return false;
     }
 }
 
@@ -428,32 +738,9 @@ export class TablePositioning {
  *
  * @public
  */
-export class TableFormat {
+export class TableFormat extends FormatBase {
     private readonly host: TableFormatHost;
 
-    /**
-     * Tracked-change revisions that apply to this format object. Not publicly writable.
-     *
-     * @private
-     */
-    private revisionInternal: Revision[] = [];
-
-    /**
-     * @returns {Revision[]} A copy of the revisions stored on this format object.
-     * @private
-     */
-    listRevisionsInternal(): Revision[] {
-        return this.revisionInternal.slice();
-    }
-
-    /**
-     * @param {Revision[]} revisions - The revisions that replace the stored ones; duplicates are dropped.
-     * @returns {void} Nothing is returned.
-     * @private
-     */
-    replaceRevisionsInternal(revisions: Revision[]): void {
-        this.revisionInternal = revisions.filter((revision: Revision, at: number) => revisions.indexOf(revision) === at);
-    }
     private readonly bordersInstance: Borders;
     private readonly paddingsInstance: Paddings;
     private readonly positioningInstance: TablePositioning;
@@ -463,6 +750,7 @@ export class TableFormat {
      * @private
      */
     constructor(host: TableFormatHost) {
+        super();
         this.host = host;
         this.bordersInstance = new Borders(
             createTableBordersHost(
@@ -552,6 +840,17 @@ export class TableFormat {
     }
 
     /**
+     * Gets or sets a value indicating whether the table is laid out right-to-left (`w:bidiVisual`).
+     * The default value is false.
+     */
+    get bidi(): boolean {
+        return readTableBidi(this.host.readTblPr());
+    }
+    set bidi(value: boolean) {
+        this.host.writeTblPr(writeTableBidi(this.host.readTblPr(), value === true));
+    }
+
+    /**
      * Gets or sets a value indicating whether the wrap around option is enabled.
      */
     get wrapAround(): boolean {
@@ -580,8 +879,33 @@ export class TableFormat {
     }
 
     /**
+     * Determines whether the property is explicitly authored on the table (`w:tblPr`). Mirrors the .NET
+     * `FormatBase.HasKey` for the `RowFormat.*Key` constants, see {@link RowFormatKey}.
+     *
+     * @param {RowFormatKey | number | string} key - The property key.
+     * @returns {boolean} True when the table authors the property.
      * @private
+     */
+    hasKey(key: RowFormatKey | number | string): boolean {
+        return typeof key === 'number' ? tablePropertyAuthored(this.host.readTblPr(), key) : super.hasKey(key);
+    }
+
+    /**
+     * Determines whether the property has a value on the table. The table has no parent other than its table style,
+     * so this equals {@link TableFormat.hasKey}. Mirrors `RowFormat.HasValue`.
+     *
+     * @param {RowFormatKey | number | string} key - The property key.
+     * @returns {boolean} True when the table authors the property.
+     * @private
+     */
+    hasValue(key: RowFormatKey | number | string): boolean {
+        return this.hasKey(key);
+    }
+
+    /**
      * Preferred width bag used by AutoFit / width helpers.
+     *
+     * @private
      */
     get preferredWidth(): TableWidth | undefined {
         return readTablePreferredWidth(this.host.readTblPr());
@@ -606,39 +930,250 @@ export class TableFormat {
  *
  * @public
  */
-export class RowFormat {
-    private readonly host: RowFormatHost;
-
+export class RowFormat extends FormatBase {
     /**
-     * Tracked-change revisions that apply to this format object. Not publicly writable.
+     * Specifies the constant value for the texture style key (the .NET `RowFormat.TextureStyleKey`).
      *
      * @private
      */
-    private revisionInternal: Revision[] = [];
+    static readonly TextureStyleKey: number = RowFormatKey.TextureStyle;
 
     /**
-     * @returns {Revision[]} A copy of the revisions stored on this format object.
+     * Specifies the constant value for the positioning key (the .NET `RowFormat.PositioningKey`).
+     *
      * @private
      */
-    listRevisionsInternal(): Revision[] {
-        return this.revisionInternal.slice();
-    }
+    static readonly PositioningKey: number = RowFormatKey.Positioning;
 
-    /**
-     * @param {Revision[]} revisions - The revisions that replace the stored ones; duplicates are dropped.
-     * @returns {void} Nothing is returned.
-     * @private
-     */
-    replaceRevisionsInternal(revisions: Revision[]): void {
-        this.revisionInternal = revisions.filter((revision: Revision, at: number) => revisions.indexOf(revision) === at);
-    }
+    private readonly host: RowFormatHost;
+
 
     /**
      * @param {RowFormatHost} host - The host.
      * @private
      */
     constructor(host: RowFormatHost) {
+        super();
         this.host = host;
+        const exRead: () => OpenXmlElement = () => {
+            const ex: OpenXmlElement = this.readEx();
+            return ex !== undefined ? ex : wmlElement('tblPrEx');
+        };
+        const inherited: () => OpenXmlElement = () => {
+            const owner: OpenXmlElement = this.host.readOwnerTblPr !== undefined ? this.host.readOwnerTblPr() : undefined;
+            return owner !== undefined ? owner : wmlElement('tblPr');
+        };
+        this.bordersInstance = new Borders(
+            createTableBordersHost(
+                () => {
+                    const own: TableBorders = readTableBorders(exRead());
+                    const base: TableBorders = readTableBorders(inherited());
+                    return own === undefined && base === undefined ? undefined : { ...base, ...own };
+                },
+                (value: TableBorders | undefined) => {
+                    this.writeEx(writeTableBorders(exRead(), value));
+                }
+            ),
+            true
+        );
+        const padHost: PaddingsHost = {
+            read: () => {
+                const own: TableCellMargins = readTableCellMargins(exRead());
+                const base: TableCellMargins = readTableCellMargins(inherited());
+                return own === undefined && base === undefined ? undefined : { ...base, ...own };
+            },
+            write: (value: TableCellMargins | undefined) => {
+                this.writeEx(writeTableCellMargins(exRead(), value));
+            }
+        };
+        this.paddingsInstance = new Paddings(padHost);
+    }
+
+    private readonly bordersInstance: Borders;
+    private readonly paddingsInstance: Paddings;
+
+    private readEx(): OpenXmlElement | undefined {
+        return this.host.readTblPrEx !== undefined ? this.host.readTblPrEx() : undefined;
+    }
+
+    private writeEx(next: OpenXmlElement): void {
+        if (this.host.writeTblPrEx === undefined) {
+            throw new Error('This row does not support table property exceptions');
+        }
+        const renamed: OpenXmlElement = wmlElement('tblPrEx', {
+            attributes: next.attributes,
+            namespaceDeclarations: next.namespaceDeclarations,
+            children: elementChildren(next)
+        });
+        this.host.writeTblPrEx(emptyPropsToUndefined(renamed));
+    }
+
+    /**
+     * Gets the row that owns this format (the .NET `RowFormat.OwnerRow`), or undefined for a detached format.
+     *
+     * @private
+     */
+    get ownerRow(): TableRow | undefined {
+        return this.host.readOwnerRow !== undefined ? this.host.readOwnerRow() : undefined;
+    }
+
+    /**
+     * Determines whether the property is explicitly authored on the row (`w:trPr` / `w:tblPrEx`). Mirrors the .NET
+     * `FormatBase.HasKey` for the `RowFormat.*Key` constants, see {@link RowFormatKey}.
+     *
+     * @param {RowFormatKey | number | string} key - The property key.
+     * @returns {boolean} True when the row authors the property.
+     * @private
+     */
+    hasKey(key: RowFormatKey | number | string): boolean {
+        if (typeof key !== 'number') {
+            return super.hasKey(key);
+        }
+        const trPr: OpenXmlElement = this.host.readTrPr();
+        const ex: OpenXmlElement = this.readEx();
+        const shd: TableShading = readRowShading(trPr);
+        switch (key) {
+        case RowFormatKey.Borders: return ex !== undefined && readTableBorders(ex) !== undefined;
+        case RowFormatKey.Paddings: return ex !== undefined && readTableCellMargins(ex) !== undefined;
+        case RowFormatKey.LeftIndent: return ex !== undefined && readTableIndent(ex) !== undefined;
+        case RowFormatKey.RowHeight: return readRowHeight(trPr) !== undefined;
+        case RowFormatKey.IsBreakAcrossPages: return readRowCantSplit(trPr) !== undefined;
+        case RowFormatKey.IsHeaderRow: return readRowIsHeader(trPr) !== undefined;
+        case RowFormatKey.RowAlignment: return readRowAlignment(trPr) !== undefined;
+        case RowFormatKey.ShadingColor: return shd !== undefined && shd.fill !== undefined;
+        case RowFormatKey.ForeColor: return shd !== undefined && shd.color !== undefined;
+        case RowFormatKey.TextureStyle: return shd !== undefined && shd.pattern !== undefined;
+        case RowFormatKey.GridBeforeWidth:
+        case RowFormatKey.GridBeforeWidthType: return readRowGridWidth(trPr, 'wBefore') !== undefined;
+        case RowFormatKey.GridAfterWidth:
+        case RowFormatKey.GridAfterWidthType: return readRowGridWidth(trPr, 'wAfter') !== undefined;
+        default: return false;
+        }
+    }
+
+    /**
+     * Determines whether the property has a value on the row or is inherited from the owning table (borders,
+     * paddings, indent, positioning and so on). Mirrors `RowFormat.HasValue`, which reads the table properties the
+     * row shares.
+     *
+     * @param {RowFormatKey | number | string} key - The property key.
+     * @returns {boolean} True when the row or its table authors the property.
+     * @private
+     */
+    hasValue(key: RowFormatKey | number | string): boolean {
+        if (this.hasKey(key)) {
+            return true;
+        }
+        const owner: OpenXmlElement = this.host.readOwnerTblPr !== undefined ? this.host.readOwnerTblPr() : undefined;
+        return typeof key === 'number' && tablePropertyAuthored(owner, key);
+    }
+
+    /**
+     * Determines whether the property is set on the row or inherited from its table. Equals
+     * {@link RowFormat.hasValue}, as the table is the only parent of a row.
+     *
+     * @param {RowFormatKey | number | string} key - The property key.
+     * @returns {boolean} True when the property is set or inherited.
+     * @private
+     */
+    hasValueWithParent(key: RowFormatKey | number | string): boolean {
+        return this.hasValue(key);
+    }
+
+    /**
+     * Gets the borders of the row (`w:tblPrEx/w:tblBorders`). Edges the row does not override are
+     * inherited from the owning table.
+     */
+    get borders(): Borders {
+        return this.bordersInstance;
+    }
+
+    /**
+     * Gets the cell paddings of the row (`w:tblPrEx/w:tblCellMar`). Edges the row does not
+     * override are inherited from the owning table.
+     */
+    get paddings(): Paddings {
+        return this.paddingsInstance;
+    }
+
+    /**
+     * Gets or sets the left indent of the row, in points (`w:tblPrEx/w:tblInd`). Falls back to
+     * the indent of the owning table, then 0. The value must be between -1080 and 1080.
+     */
+    get leftIndent(): number {
+        const ex: OpenXmlElement = this.readEx();
+        const own: number = ex !== undefined ? readTableIndent(ex) : undefined;
+        if (own !== undefined) {
+            return own;
+        }
+        const owner: OpenXmlElement = this.host.readOwnerTblPr !== undefined ? this.host.readOwnerTblPr() : undefined;
+        const base: number = owner !== undefined ? readTableIndent(owner) : undefined;
+        return base !== undefined ? base : 0;
+    }
+    set leftIndent(value: number) {
+        if (typeof value !== 'number' || isNaN(value) || value < -1080 || value > 1080) {
+            throw new RangeError('Table left indent must be between -1080 pt and 1080 pt');
+        }
+        const ex: OpenXmlElement = this.readEx();
+        this.writeEx(writeTableIndent(ex !== undefined ? ex : wmlElement('tblPrEx'), value));
+    }
+
+    /**
+     * Gets or sets the number of grid columns skipped before the first cell (`w:gridBefore`).
+     * The default value is 0 (.NET reports -1 for none and only serializes values above 0).
+     * Setting 0 also removes `w:wBefore`, as .NET only writes the width with a positive count.
+     */
+    get gridBefore(): number {
+        const n: number = readRowGridCount(this.host.readTrPr(), 'gridBefore');
+        return n !== undefined ? n : 0;
+    }
+    set gridBefore(value: number) {
+        this.host.writeTrPr(this.writeGrid('gridBefore', 'wBefore', value));
+    }
+
+    /**
+     * Gets or sets the number of grid columns skipped after the last cell (`w:gridAfter`).
+     * The default value is 0. Setting 0 also removes `w:wAfter`.
+     */
+    get gridAfter(): number {
+        const n: number = readRowGridCount(this.host.readTrPr(), 'gridAfter');
+        return n !== undefined ? n : 0;
+    }
+    set gridAfter(value: number) {
+        this.host.writeTrPr(this.writeGrid('gridAfter', 'wAfter', value));
+    }
+
+    private writeGrid(count: 'gridBefore' | 'gridAfter', width: 'wBefore' | 'wAfter', value: number): OpenXmlElement | undefined {
+        if (typeof value !== 'number' || !isFinite(value) || value < 0 || Math.floor(value) !== value) {
+            throw new RangeError(count + ' must be a non-negative integer');
+        }
+        if (value === 0) {
+            const cleared: OpenXmlElement = writeRowGridCount(this.host.readTrPr(), count, undefined);
+            return writeRowGridWidth(cleared, width, undefined);
+        }
+        return writeRowGridCount(this.host.readTrPr(), count, value);
+    }
+
+    /**
+     * Gets or sets the preferred width of the empty area before the first cell (`w:wBefore`).
+     * Returns undefined when absent.
+     */
+    get gridBeforeWidth(): TableWidth | undefined {
+        return readRowGridWidth(this.host.readTrPr(), 'wBefore');
+    }
+    set gridBeforeWidth(value: TableWidth | undefined) {
+        this.host.writeTrPr(writeRowGridWidth(this.host.readTrPr(), 'wBefore', checkGridWidth(value)));
+    }
+
+    /**
+     * Gets or sets the preferred width of the empty area after the last cell (`w:wAfter`).
+     * Returns undefined when absent.
+     */
+    get gridAfterWidth(): TableWidth | undefined {
+        return readRowGridWidth(this.host.readTrPr(), 'wAfter');
+    }
+    set gridAfterWidth(value: TableWidth | undefined) {
+        this.host.writeTrPr(writeRowGridWidth(this.host.readTrPr(), 'wAfter', checkGridWidth(value)));
     }
 
     /**
@@ -673,32 +1208,16 @@ export class RowFormat {
  *
  * @public
  */
-export class CellFormat {
-    private readonly host: CellFormatHost;
-
+export class CellFormat extends FormatBase {
     /**
-     * Tracked-change revisions that apply to this format object. Not publicly writable.
+     * Specifies the constant value for the texture style key (the .NET `CellFormat.TextureStyleKey`).
      *
      * @private
      */
-    private revisionInternal: Revision[] = [];
+    static readonly TextureStyleKey: number = CellFormatKey.TextureStyle;
 
-    /**
-     * @returns {Revision[]} A copy of the revisions stored on this format object.
-     * @private
-     */
-    listRevisionsInternal(): Revision[] {
-        return this.revisionInternal.slice();
-    }
+    private readonly host: CellFormatHost;
 
-    /**
-     * @param {Revision[]} revisions - The revisions that replace the stored ones; duplicates are dropped.
-     * @returns {void} Nothing is returned.
-     * @private
-     */
-    replaceRevisionsInternal(revisions: Revision[]): void {
-        this.revisionInternal = revisions.filter((revision: Revision, at: number) => revisions.indexOf(revision) === at);
-    }
     private readonly bordersInstance: Borders;
     private readonly paddingsInstance: Paddings;
 
@@ -707,6 +1226,7 @@ export class CellFormat {
      * @private
      */
     constructor(host: CellFormatHost) {
+        super();
         this.host = host;
         this.bordersInstance = new Borders(
             createCellBordersHost(
@@ -850,6 +1370,161 @@ export class CellFormat {
     }
     set samePaddingsAsTable(value: boolean) {
         this.host.writeTcPr(writeIsSamePaddingsAsTable(this.host.readTcPr(), value));
+    }
+
+    /**
+     * Gets or sets the foreground (pattern) color of the cell shading as a hexadecimal RGB string, 'auto',
+     * or a {@link Color} value.
+     *
+     * @private
+     */
+    get foreColor(): string | Color | undefined {
+        const shd: TableShading = readCellShading(this.host.readTcPr());
+        return shd === undefined ? undefined : shd.color;
+    }
+    set foreColor(value: string | Color | undefined) {
+        const prev: TableShading = readCellShading(this.host.readTcPr());
+        const wire: string = value === undefined ? 'auto' : shadingFillToWire(value);
+        this.writeShading(prev === undefined ? undefined : prev.fill, wire === undefined ? 'auto' : wire,
+                          prev === undefined || prev.pattern === undefined ? 'clear' : prev.pattern);
+    }
+
+    /**
+     * Gets or sets the shading texture of the cell. The default value is {@link TextureStyle.TextureNone}.
+     *
+     * @private
+     */
+    get textureStyle(): TextureStyle {
+        const shd: TableShading = readCellShading(this.host.readTcPr());
+        const pattern: string = shd === undefined ? undefined : shd.pattern;
+        if (pattern === undefined) {
+            return TextureStyle.TextureNone;
+        }
+        return textureStyleValues().indexOf(pattern as TextureStyle) >= 0 ? pattern as TextureStyle : TextureStyle.TextureNone;
+    }
+    set textureStyle(value: TextureStyle) {
+        if (textureStyleValues().indexOf(value) < 0) {
+            throw new RangeError('Unsupported textureStyle value');
+        }
+        if (value.indexOf('_') >= 0) {
+            throw new RangeError('textureStyle has no WordprocessingML pattern');
+        }
+        const prev: TableShading = readCellShading(this.host.readTcPr());
+        this.writeShading(prev === undefined ? undefined : prev.fill,
+                          prev === undefined || prev.color === undefined ? 'auto' : prev.color, value);
+    }
+
+    /**
+     * Gets or sets the width of the cell in points (`w:tcW` of type `dxa`). Returns 0 when no point width is authored.
+     *
+     * @private
+     */
+    get cellWidth(): number {
+        const w: TableWidth = readCellPreferredWidth(this.host.readTcPr());
+        return w !== undefined && w.type === 'dxa' ? w.value : 0;
+    }
+    set cellWidth(value: number) {
+        if (typeof value !== 'number' || !isFinite(value) || value < 0) {
+            throw new RangeError('cellWidth must be a non-negative finite number');
+        }
+        this.host.writeTcPr(writeCellPreferredWidth(this.host.readTcPr(), { type: 'dxa', value: value }));
+    }
+
+    /**
+     * Gets or sets the preferred width of the cell (`w:tcW`).
+     *
+     * @private
+     */
+    get preferredWidth(): TableWidth | undefined {
+        return readCellPreferredWidth(this.host.readTcPr());
+    }
+    set preferredWidth(value: TableWidth | undefined) {
+        this.host.writeTcPr(writeCellPreferredWidth(this.host.readTcPr(), value === undefined ? undefined : checkGridWidth(value)));
+    }
+
+    /**
+     * Gets or sets a value indicating whether the end-of-cell mark is hidden (`w:hideMark`).
+     *
+     * @private
+     */
+    get hideMark(): boolean {
+        return readCellHideMark(this.host.readTcPr()) === true;
+    }
+    set hideMark(value: boolean) {
+        this.host.writeTcPr(writeCellHideMark(this.host.readTcPr(), value ? true : undefined));
+    }
+
+    /**
+     * Determines whether the property is explicitly authored on the cell (`w:tcPr`). Mirrors .NET
+     * `FormatBase.HasKey` for the `CellFormat.*Key` constants, see {@link CellFormatKey}.
+     *
+     * @param {CellFormatKey | number | string} key - The property key.
+     * @returns {boolean} True when the cell authors the property.
+     * @private
+     */
+    hasKey(key: CellFormatKey | number | string): boolean {
+        if (typeof key !== 'number') {
+            return super.hasKey(key);
+        }
+        const tcPr: OpenXmlElement = this.host.readTcPr();
+        const shd: TableShading = readCellShading(tcPr);
+        switch (key) {
+        case CellFormatKey.Borders: return readCellBorders(tcPr) !== undefined;
+        case CellFormatKey.Paddings: return readCellMargins(tcPr) !== undefined;
+        case CellFormatKey.VerticalAlignment: return readCellVerticalAlignment(tcPr) !== undefined;
+        case CellFormatKey.ShadingColor: return shd !== undefined && shd.fill !== undefined;
+        case CellFormatKey.ForeColor: return shd !== undefined && shd.color !== undefined;
+        case CellFormatKey.TextureStyle: return shd !== undefined && shd.pattern !== undefined;
+        case CellFormatKey.VerticalMerge: return readVerticalMerge(tcPr) !== undefined;
+        case CellFormatKey.HorizontalMerge: return readHorizontalMerge(tcPr) !== undefined;
+        case CellFormatKey.TextWrap: return readCellNoWrap(tcPr) !== undefined;
+        case CellFormatKey.FitText: return readCellFitText(tcPr) !== undefined;
+        case CellFormatKey.TextDirection: return readCellTextDirection(tcPr) !== undefined;
+        case CellFormatKey.CellWidth:
+        case CellFormatKey.PreferredWidthType:
+        case CellFormatKey.PreferredWidth: return readCellPreferredWidth(tcPr) !== undefined;
+        case CellFormatKey.CellGridSpan: return readGridSpan(tcPr) !== undefined;
+        default: return false;
+        }
+    }
+
+    /**
+     * Determines whether the property has a value on the cell. Mirrors .NET `CellFormat.HasValue`, which only
+     * reports properties set on the cell itself.
+     *
+     * @param {CellFormatKey | number | string} key - The property key.
+     * @returns {boolean} True when the cell authors the property.
+     * @private
+     */
+    hasValue(key: CellFormatKey | number | string): boolean {
+        return this.hasKey(key);
+    }
+
+    /**
+     * Determines whether the property is set on the cell or inherited from the owning row and table. Only the
+     * borders and paddings are inherited, as in .NET (`CellFormat.OwnerRowFormat`).
+     *
+     * @param {CellFormatKey | number | string} key - The property key.
+     * @returns {boolean} True when the property is set or inherited.
+     * @private
+     */
+    hasValueWithParent(key: CellFormatKey | number | string): boolean {
+        if (this.hasKey(key)) {
+            return true;
+        }
+        const rowFormat: RowFormat = this.host.readOwnerRowFormat !== undefined ? this.host.readOwnerRowFormat() : undefined;
+        if (rowFormat === undefined) {
+            return false;
+        }
+        if (key === CellFormatKey.Borders) {
+            return rowFormat.hasValue(RowFormatKey.Borders);
+        }
+        return key === CellFormatKey.Paddings ? rowFormat.hasValue(RowFormatKey.Paddings) : false;
+    }
+
+    private writeShading(fill: string | undefined, color: string, pattern: string): void {
+        const isDefault: boolean = fill === undefined && color === 'auto' && pattern === 'clear';
+        this.host.writeTcPr(writeCellShading(this.host.readTcPr(), isDefault ? undefined : { fill: fill, color: color, pattern: pattern }));
     }
 }
 

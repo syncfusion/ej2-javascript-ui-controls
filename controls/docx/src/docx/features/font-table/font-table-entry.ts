@@ -84,16 +84,22 @@ export interface FontEmbedRef {
      */
     readonly slot: FontEmbedSlot;
     /**
+     * `r:id` targeting the font part relationship.
+     *
      * @private
-     * `r:id` targeting the font part relationship. */
+     */
     readonly relationshipId: string;
     /**
+     * Optional `w:fontKey`.
+     *
      * @private
-     * Optional `w:fontKey`. */
+     */
     readonly fontKey: string | undefined;
     /**
+     * Optional `w:subsetted`.
+     *
      * @private
-     * Optional `w:subsetted`. */
+     */
     readonly subsetted: boolean | undefined;
 }
 interface ModeledEmbed {

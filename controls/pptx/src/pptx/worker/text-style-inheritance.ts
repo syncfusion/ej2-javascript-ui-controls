@@ -336,6 +336,9 @@ export function resolveTextCharacterStyleSnapshot(character: TextCharacterFills 
         { id: 'direct/list', fills: fillsAt(input.shapeList, input.level) },
         { id: 'direct/list/default', fills: fillsAt(input.shapeList, -1) },
         { id: 'table-style', fills: input.tableStyle === undefined ? undefined : input.tableStyle.characterFills },
+        // A shape's style font reference (p:style/a:fontRef, e.g. white for an inserted rectangle) outranks the master and
+        // presentation text defaults, as in PowerPoint; only the shape's own text properties are stronger.
+        { id: 'fontRef', fills: input.fontReferenceFills },
         { id: 'layout/' + suffix, fills: inherited === undefined ? undefined : inherited.layout },
         { id: 'layout/paragraph', fills: input.layoutDirect.characterFills },
         { id: 'layout/list', fills: fillsAt(input.layoutList, input.level) },
@@ -347,8 +350,7 @@ export function resolveTextCharacterStyleSnapshot(character: TextCharacterFills 
         { id: 'txStyles', fills: fillsAt(input.masterTextStyle, input.level) },
         { id: 'txStyles/default', fills: fillsAt(input.masterTextStyle, -1) },
         { id: 'defaultTextStyle', fills: fillsAt(input.presentationDefault, input.level) },
-        { id: 'defaultTextStyle/default', fills: fillsAt(input.presentationDefault, -1) },
-        { id: 'fontRef', fills: input.fontReferenceFills }];
+        { id: 'defaultTextStyle/default', fills: fillsAt(input.presentationDefault, -1) }];
     return resolveTextCharacterFills(sources);
 }
 /**

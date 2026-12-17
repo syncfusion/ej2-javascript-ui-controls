@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-image-editor/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-image-editor)
-
 # JavaScript Image Editor Control (JavaScript Photo Editor Control)
 
 > **Using this package with an AI coding agent**

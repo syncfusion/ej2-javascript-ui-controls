@@ -123,6 +123,15 @@ export class CellFormat {
                 }
             }
             const cellModel: CellModel = getCell(args.rowIdx, args.colIdx, sheet, null, true);
+            if (args.style.textAlign === 'justify') {
+                this.parent.notify('restoreOverflowGrid', {
+                    sheet: sheet, rowIdx: args.rowIdx, colIdx: args.colIdx, oldValue: cellModel.value as string, style: cellModel.style
+                });
+                if (!cellModel.wrap) {
+                    cellModel.wrap = true;
+                }
+                this.parent.notify(wrapEvent, { range: [args.rowIdx, args.colIdx, args.rowIdx, args.colIdx], wrap: true, sheet: sheet });
+            }
             if (!sheet.rows[args.rowIdx] || !sheet.rows[args.rowIdx].customHeight) {
                 if (args.isHeightCheckNeeded) {
                     if (!args.manualUpdate) {

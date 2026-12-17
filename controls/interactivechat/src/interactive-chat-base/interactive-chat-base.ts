@@ -1,15 +1,29 @@
 import { Component, select, compile, INotifyPropertyChanged, NotifyPropertyChanges, isNullOrUndefined as isNOU, formatUnit, Event, EmitType, append, addClass, removeClass, Property, ChildProperty, Collection, BaseEventArgs } from '@syncfusion/ej2-base';
-import { attributes, EventHandler, remove } from '@syncfusion/ej2-base';
+import { attributes, EventHandler, remove, SanitizeHtmlHelper } from '@syncfusion/ej2-base';
 import { InterActiveChatBaseModel, ToolbarItemModel } from './interactive-chat-base-model';
 import { TextArea } from '@syncfusion/ej2-inputs';
 import { ItemType, ItemAlign } from '@syncfusion/ej2-navigations';
 
-/* eslint-disable @typescript-eslint/no-misused-new, no-redeclare */
-interface ClipboardItem {
-    new (items: { [mimeType: string]: Blob }): ClipboardItem;
+interface ClipboardItemConstructor {
+    new (items: { [mimeType: string]: Blob }): object;
 }
-declare let ClipboardItem: any;
-/* eslint-enable @typescript-eslint/no-misused-new, no-redeclare */
+declare const ClipboardItem: ClipboardItemConstructor;
+
+interface ClipboardNavigator extends Navigator {
+    clipboard: {
+        write(items: object[]): Promise<void>;
+        writeText?(text: string): Promise<void>;
+    };
+}
+
+interface InteractiveChatHandlers {
+    applyPromptChange(newState: TextState, oldState: TextState, event: KeyboardEvent): void;
+    onSendIconClick(event?: Event): void;
+    footerKeyHandler(event: KeyboardEvent): void;
+    onFocusEditableTextarea(event?: FocusEvent): void;
+    onBlurEditableTextarea(event?: FocusEvent): void;
+    handleInput(event: Event): void;
+}
 
 export interface TextState {
     content: string;
@@ -191,6 +205,18 @@ export interface ToolbarItemClickedEventArgs extends BaseEventArgs {
      * @default -1
      */
     dataIndex?: number
+
+    /**
+     * Specifies the id of the message whose action bar raised the click.
+     * Not set for header toolbar clicks.
+     */
+    messageId?: string
+
+    /**
+     * Specifies the message role (`user` or `assistant`) for an action-bar click.
+     * Not set for header toolbar clicks.
+     */
+    role?: string
 }
 
 /**
@@ -353,12 +379,15 @@ export class InterActiveChatBase extends Component<HTMLElement> implements INoti
         tempElement.style.position = 'fixed';
         tempElement.style.opacity = '0';
         document.body.appendChild(tempElement);
-        (navigator as any).clipboard.write([
-            new ClipboardItem({
-                'text/html': new Blob([tempElement.innerHTML], { type: 'text/html' }),
-                'text/plain': new Blob([tempElement.innerText], { type: 'text/plain' })
-            })
-        ]);
+        const nav: ClipboardNavigator = window.navigator as ClipboardNavigator;
+        if (nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+            nav.clipboard.write([
+                new ClipboardItem({
+                    'text/html': new Blob([tempElement.innerHTML], { type: 'text/html' }),
+                    'text/plain': new Blob([tempElement.innerText], { type: 'text/plain' })
+                })
+            ]);
+        }
         document.body.removeChild(tempElement);
     }
 
@@ -368,8 +397,8 @@ export class InterActiveChatBase extends Component<HTMLElement> implements INoti
         }
         const mimeType: string = file.type;
         const supportedTypes: string[] = ['image/png'];
-        if ((supportedTypes as any).includes(mimeType)) {
-            void (navigator as any).clipboard.write([
+        if (supportedTypes.indexOf(mimeType) !== -1) {
+            void (navigator as ClipboardNavigator).clipboard.write([
                 new ClipboardItem({ [mimeType]: file })
             ]);
             return;
@@ -384,7 +413,7 @@ export class InterActiveChatBase extends Component<HTMLElement> implements INoti
             ctx.drawImage(img, 0, 0);
             canvas.toBlob((blob: Blob) => {
                 if (blob) {
-                    void (navigator as any).clipboard.write([
+                    void (navigator as ClipboardNavigator).clipboard.write([
                         new ClipboardItem({ [blob.type]: blob })
                     ]);
                 }
@@ -428,7 +457,7 @@ export class InterActiveChatBase extends Component<HTMLElement> implements INoti
             this.renderSuggestionList(suggestionsArray, suggestionList, isSuggestionTemplate, contextName, suggestionTemplate,
                                       templateName, onSuggestionClick);
             if (suggestionHeader) {
-                this.suggestionHeader.innerHTML = suggestionHeader;
+                this.suggestionHeader.innerHTML = SanitizeHtmlHelper.sanitize(suggestionHeader);
             }
             this.suggestionsElement.append(suggestionList);
             this.content.append(this.suggestionsElement);
@@ -438,17 +467,17 @@ export class InterActiveChatBase extends Component<HTMLElement> implements INoti
     private renderSuggestionList(suggestionsArray: string[], suggestionWrapper: HTMLElement, isSuggestionTemplate: boolean,
                                  contextName: string, suggestionTemplate: string | Function, templateName: string,
                                  onSuggestionClick: (e: Event, suggestion?: string) => void): void {
-        const suggestionsListElement: HTMLElement = this.createElement('ul', { attrs: { 'tabindex': '-1' } }) as HTMLElement;
+        const suggestionsListElement: HTMLElement = this.createElement('ul', { attrs: { 'tabindex': '-1', role: 'list' } }) as HTMLElement;
         suggestionsArray.forEach((suggestion: string, i: number) => {
             const suggestionList: HTMLLIElement = this.createElement('li');
-            attributes(suggestionList, { 'tabindex': '0' });
+            attributes(suggestionList, { 'tabindex': '0', role: 'listitem' });
             EventHandler.add(suggestionList, 'click', (event: Event) => { onSuggestionClick.call(this, event, suggestion); }, this);
             EventHandler.add(suggestionList, 'keydown', (event: KeyboardEvent) => this.suggestionItemHandler(event, suggestion), this);
             if (isSuggestionTemplate) {
                 const suggestionContext: object = { index: i, [contextName]: suggestionsArray[parseInt(i.toString(), 10)] };
                 this.updateContent(suggestionTemplate, suggestionList, suggestionContext, templateName);
             } else {
-                suggestionList.innerHTML = suggestion;
+                suggestionList.textContent = suggestion;
             }
             suggestionsListElement.append(suggestionList);
         });
@@ -456,7 +485,8 @@ export class InterActiveChatBase extends Component<HTMLElement> implements INoti
     }
 
     private suggestionItemHandler(event: KeyboardEvent, suggestionText: string): void {
-        if (event.key === 'Enter' && !event.shiftKey) {
+        if ((event.key === 'Enter' && !event.shiftKey) || event.key === ' ') {
+            event.preventDefault();
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             (this as any).onSuggestionClick(event, suggestionText);
         }
@@ -500,15 +530,17 @@ export class InterActiveChatBase extends Component<HTMLElement> implements INoti
 
     private renderFooter(className: string, prompt: string, promptPlaceholder: string,
                          showClearButton: boolean = false): void {
+        void showClearButton;
         this.editableTextarea = this.createElement('div', {
             attrs: {
                 class: className,
                 contenteditable: 'true',
                 placeholder: promptPlaceholder,
                 role: 'textbox',
+                'aria-label': promptPlaceholder,
                 'aria-multiline': 'true'
             },
-            innerHTML: prompt
+            innerHTML: SanitizeHtmlHelper.sanitize(prompt || '')
         });
         const hiddenTextarea: HTMLTextAreaElement = this.createElement('textarea', {
             attrs: {
@@ -614,7 +646,7 @@ export class InterActiveChatBase extends Component<HTMLElement> implements INoti
         const current: TextState = this.undoStack.pop();
         const previous: TextState = this.undoStack[this.undoStack.length - 1];
         this.redoStack.push(current);
-        (this as any).applyPromptChange(previous, current, event);
+        (this as unknown as InteractiveChatHandlers).applyPromptChange(previous, current, event);
     }
     protected redo(event: KeyboardEvent): void {
         if (this.redoStack.length === 0) {
@@ -627,7 +659,7 @@ export class InterActiveChatBase extends Component<HTMLElement> implements INoti
         };
         const next: TextState = this.redoStack.pop();
         this.undoStack.push(next);
-        (this as any).applyPromptChange(next, current, event);
+        (this as unknown as InteractiveChatHandlers).applyPromptChange(next, current, event);
     }
     protected setFocusAtEnd(textArea: HTMLElement): void {
         const range: Range = document.createRange();
@@ -710,7 +742,8 @@ export class InterActiveChatBase extends Component<HTMLElement> implements INoti
     }
     protected handlePaste(event: Event): void {
         event.preventDefault(); // Prevent default paste behavior
-        const pasteContent: string = (event as any).clipboardData.getData('text/plain') || '';
+        const clipboardData: DataTransfer | null = (event as ClipboardEvent).clipboardData;
+        const pasteContent: string = clipboardData ? clipboardData.getData('text/plain') : '';
         const selection: Selection | null = window.getSelection();
         if (!selection || selection.rangeCount === 0) {
             return;
@@ -907,19 +940,18 @@ export class InterActiveChatBase extends Component<HTMLElement> implements INoti
     protected wireFooterEvents(
         footerTemplate: string | Function
     ): void {
+        const handlers: InteractiveChatHandlers = this as unknown as InteractiveChatHandlers;
         if (this.sendIcon) {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            EventHandler.add(this.sendIcon, 'click', (this as any).onSendIconClick, this);
+            EventHandler.add(this.sendIcon, 'click', handlers.onSendIconClick, this);
         }
         if (this.footer && !footerTemplate) {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            EventHandler.add(this.footer, 'keydown', (this as any).footerKeyHandler, this);
+            EventHandler.add(this.footer, 'keydown', handlers.footerKeyHandler, this);
         }
         if (this.editableTextarea) {
-            EventHandler.add(this.editableTextarea, 'focus', (this as any).onFocusEditableTextarea, this);
-            EventHandler.add(this.editableTextarea, 'blur', (this as any).onBlurEditableTextarea, this);
+            EventHandler.add(this.editableTextarea, 'focus', handlers.onFocusEditableTextarea, this);
+            EventHandler.add(this.editableTextarea, 'blur', handlers.onBlurEditableTextarea, this);
             EventHandler.add(this.editableTextarea, 'paste', this.handlePaste, this);
-            EventHandler.add(this.editableTextarea, 'input', (this as any).handleInput, this);
+            EventHandler.add(this.editableTextarea, 'input', handlers.handleInput, this);
             EventHandler.add(<HTMLElement & Window><unknown>window, 'resize', this.updateFooterElementClass, this);
         }
     }
@@ -927,19 +959,18 @@ export class InterActiveChatBase extends Component<HTMLElement> implements INoti
     protected unWireFooterEvents(
         footerTemplate: string | Function
     ): void {
+        const handlers: InteractiveChatHandlers = this as unknown as InteractiveChatHandlers;
         if (this.sendIcon) {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            EventHandler.remove(this.sendIcon, 'click', (this as any).onSendIconClick);
+            EventHandler.remove(this.sendIcon, 'click', handlers.onSendIconClick);
         }
         if (this.footer && !footerTemplate) {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            EventHandler.remove(this.footer, 'keydown', (this as any).footerKeyHandler);
+            EventHandler.remove(this.footer, 'keydown', handlers.footerKeyHandler);
         }
         if (this.editableTextarea) {
-            EventHandler.remove(this.editableTextarea, 'focus', (this as any).onFocusEditableTextarea);
-            EventHandler.remove(this.editableTextarea, 'blur', (this as any).onBlurEditableTextarea);
+            EventHandler.remove(this.editableTextarea, 'focus', handlers.onFocusEditableTextarea);
+            EventHandler.remove(this.editableTextarea, 'blur', handlers.onBlurEditableTextarea);
             EventHandler.remove(this.editableTextarea, 'paste', this.handlePaste);
-            EventHandler.remove(this.editableTextarea, 'input', (this as any).handleInput);
+            EventHandler.remove(this.editableTextarea, 'input', handlers.handleInput);
             EventHandler.remove(<HTMLElement & Window><unknown>window, 'resize', this.updateFooterElementClass);
         }
     }
@@ -952,6 +983,19 @@ export class InterActiveChatBase extends Component<HTMLElement> implements INoti
             }
         }
     }
+    /**
+     * Destroys the component; a pending undo snapshot of the prompt input is dropped so it cannot run afterwards.
+     *
+     * @returns {void}
+     */
+    public destroy(): void {
+        if (this.undoDelayTimer) {
+            clearTimeout(this.undoDelayTimer);
+            this.undoDelayTimer = null;
+        }
+        super.destroy();
+    }
+
     // eslint-disable-next-line  @typescript-eslint/no-explicit-any
     protected destroyAndNullify(obj: any): void {
         if (obj) {

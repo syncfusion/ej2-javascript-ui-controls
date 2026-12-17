@@ -59,7 +59,6 @@ export interface IColorPickerModel extends ColorPickerModel {
 }
 /**
  * @hidden
- * @private
  */
 export interface IColorPickerEventArgs extends ColorPickerEventArgs {
     item?: IColorPickerModel;

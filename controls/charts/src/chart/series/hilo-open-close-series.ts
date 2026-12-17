@@ -1,4 +1,4 @@
-import { withInRange, ChartLocation, pathAnimation, getElement } from '../../common/utils/helper';
+import { withInRange, ChartLocation, pathAnimation, getElement, getAccessibilityX } from '../../common/utils/helper';
 import { PathOption, Rect } from '@syncfusion/ej2-svg-base';
 import { DoubleRange } from '../utils/double-range';
 import { Series, Points } from './chart-series';
@@ -22,8 +22,26 @@ export class HiloOpenCloseSeries extends ColumnBase {
     public render(series: Series): void {
         this.sideBySideInfo[series.index] = this.getSideBySideInfo(series);
         const borderWidth: number = Math.max(series.border.width, 2);
-        for (const point of series.points) {
-            this.renderPoint(series, point, this.sideBySideInfo[series.index], borderWidth);
+        const allPoints: Points[] = series.points as Points[];
+        const len: number = allPoints.length;
+        // PERF: stock chart with far more points than pixels - skip points sharing a pixel column with the last drawn one.
+        const width: number = series.clipRect ? series.clipRect.width : 0;
+        if (series.chart.stockChart && !series.chart.requireInvertedAxis && width > 0 && len > width * 2) {
+            const xTolerance: number = Math.abs(series.xAxis.visibleRange.delta / width);
+            let prevXValue: number = -Infinity;
+            for (let i: number = 0; i < len; i++) {
+                const point: Points = allPoints[i as number];
+                if (prevXValue === -Infinity || point.xValue - prevXValue >= xTolerance || point.xValue < prevXValue) {
+                    this.renderPoint(series, point, this.sideBySideInfo[series.index], borderWidth);
+                    prevXValue = point.xValue;
+                } else {
+                    point.symbolLocations = []; point.regions = [];
+                }
+            }
+        } else {
+            for (const point of allPoints) {
+                this.renderPoint(series, point, this.sideBySideInfo[series.index], borderWidth);
+            }
         }
     }
 
@@ -137,7 +155,6 @@ export class HiloOpenCloseSeries extends ColumnBase {
     protected drawHiloOpenClosePath(
         series: Series, point: Points, open: ChartLocation, close: ChartLocation, rect: Rect, argsData: IPointRenderEventArgs
     ): void {
-        // region highlow
         let direction: string;
         if (series.chart.requireInvertedAxis) {
             direction = ('M' + ' ' + (rect.x) + ' ' + (rect.y + rect.height / 2) + ' ' +
@@ -172,7 +189,7 @@ export class HiloOpenCloseSeries extends ColumnBase {
             element.id = series.chart.element.id + '_Series_' + series.index + '_Point_' + point.index;
         }
         element.setAttribute('role', 'img');
-        element.setAttribute('aria-label', series.accessibility.accessibilityDescriptionFormat ? series.formatAccessibilityDescription(point, series) : (point.x.toString() + ':' + point.high.toString()
+        element.setAttribute('aria-label', series.accessibility.accessibilityDescriptionFormat ? series.formatAccessibilityDescription(point, series) : (String(getAccessibilityX(point, series)) + ':' + point.high.toString()
             + ':' + point.low.toString() + ':' + point.close.toString() + ':' + point.open.toString()));
         if (!series.chart.enableCanvas) {
             series.seriesElement.appendChild(element);

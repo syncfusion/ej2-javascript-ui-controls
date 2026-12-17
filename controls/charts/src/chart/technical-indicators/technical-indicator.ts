@@ -232,7 +232,7 @@ export class TechnicalIndicator extends SeriesBase {
         if (series) {
             this.xData = series.xData;
             this.yData = series.yData;
-            this.points = (series as Series).points;
+            this.points = series.isBoosted && series.boostData ? chart.boostModule.indicatorPoints(series) : (series as Series).points;
         }
         const type: string = firstToLowerCase(this.type);
         if (this.visible) {

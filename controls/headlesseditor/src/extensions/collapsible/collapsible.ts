@@ -5,7 +5,7 @@
  * with isExpanded attribute and 'toggleCollapsible' command.
  */
 
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { NodeDefinition } from '../../core/schema/types/node-definition';
 import type { AttributeDefinition } from '../../core/schema/types/attribute-definition';
 import { NodeContent } from '../../core/schema/types/content-expression';
@@ -18,7 +18,7 @@ import {
     ExtensionScope,
     NodeViewConstructor,
     NodeViewDescriptor
-} from '../types';
+} from '../../core/extensions/types';
 
 import { toggleCollapsibleCommand } from './commands/toggle-collapsible';
 import { collapseCommand } from './commands/collapse';
@@ -36,7 +36,7 @@ import { getSvgIcon } from '../../core/utils/common';
 /**
  * Options accepted by the Collapsible extension.
  */
-export interface CollapsibleExtensionOptions extends ExtensionOptions {
+export interface CollapsibleExtensionOptions {
     /**
      * HTML attributes applied to the outer collapsible `<div>` container.
      * Merged with the required `data-type` and `data-collapsed` attributes.

@@ -1,5 +1,6 @@
 import { ParagraphElementType, registerParagraphElementClassifier } from '../document/element-type';
-import { WordDocument } from '../document/document';
+import { EntityType } from '../document/entity-type';
+import { WordDocument, registerAfterLoadHandler } from '../document/document';
 import { FeatureBlock } from '../document/feature-block';
 import { Paragraph, BlockContent } from '../document/paragraph';
 import { ParagraphItem } from '../document/text-range';
@@ -8,9 +9,13 @@ import { isWml, wmlAttr, wmlElement } from '../document/wml';
 import { enumValues } from '../../core/compat/object-compat';
 import { DetachedObjectError, DocxError } from '../../core/errors/docx-error';
 import { featureId, registerFeature, registerFeatureBlockHandler, registerFeatureInlineHandler, registerFeatureMaterializeHandler, visitParagraphsInDocumentOrder } from '../../core/registry/index';
+import { registerBoundaryMarkers } from '../bookmarks/index';
 import { OpenXmlAttribute, OpenXmlElement } from '../../core/xml/index';
 import { FeatureId } from '../../core/registry/feature-registry';
+
 const EDITABLE_RANGES: FeatureId = featureId('editable-ranges');
+/** Internal marker for a detached marker whose id is generated on insertion; never serialized. */
+const PENDING_RANGE_ID: number = -1;
 /**
  * Editor group for an editable range (`ST_EdGrp`, ECMA-376-1 §17.18.21).
  *
@@ -20,7 +25,7 @@ const EDITABLE_RANGES: FeatureId = featureId('editable-ranges');
  *
  * @private
  */
-export enum EditableRangeEditorGroup {
+export enum EditorType {
     None = 'none',
     Everyone = 'everyone',
     Administrators = 'administrators',
@@ -29,7 +34,7 @@ export enum EditableRangeEditorGroup {
     Owners = 'owners',
     Current = 'current'
 }
-const EDITOR_GROUPS: ReadonlyArray<string> = enumValues<EditableRangeEditorGroup>(EditableRangeEditorGroup);
+const EDITOR_GROUPS: ReadonlyArray<string> = enumValues<EditorType>(EditorType);
 /**
  * Physical displacement relative to a custom XML markup element
  * (`ST_DisplacedByCustomXml`, ECMA-376-1 §17.18.13).
@@ -93,51 +98,86 @@ function parseDisplaced(raw: string | undefined): DisplacedByCustomXml | undefin
     }
     return DISPLACED_VALUES.find((value: DisplacedByCustomXml) => value === raw);
 }
-function parseEditorGroup(raw: string | undefined): EditableRangeEditorGroup | undefined {
+function parseEditorGroup(raw: string | undefined): EditorType | undefined {
     if (raw === undefined) {
         return undefined;
     }
-    return EDITOR_GROUPS.find((value: string) => value === raw) as EditableRangeEditorGroup | undefined;
+    return EDITOR_GROUPS.find((value: string) => value === raw) as EditorType | undefined;
 }
 function parseColumn(raw: string | undefined): number | undefined {
     return parseDecimalId(raw);
 }
 /**
- * Editable-range start marker (`w:permStart`, ECMA-376-1 §17.13.7.2).
+ * Represents the start marker of an editable range, the region of a protected document that specific users or editor groups may edit.
  *
- * Paired with an {@link EditableRangeEnd} by matching {@link EditableRangeStart.rangeId}
- * (`w:id`). Markers are first-class DOM nodes occupying an exact slot among
- * paragraph inlines (or body blocks for run-level markers between paragraphs),
- * so relative order versus runs, bookmarks, fields, and other content is stable.
+ * ```typescript
+ * let document: WordDocument = WordDocument.open(data);
+ * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+ * let start: EditableRangeStart = new EditableRangeStart(document);
+ * start.editorGroup = EditorType.Everyone;
+ * paragraph.items.add(start);
+ * paragraph.appendText('Editable content');
+ * paragraph.items.add(new EditableRangeEnd(document));
+ * document.protect(ProtectionType.AllowOnlyReading);
+ * document.save('Output.docx');
+ * ```
  *
- * @remarks
- * - `rangeId` maps `w:id` (non-negative after save materialization; a negative
- *   pending id is allocated on author and remapped before save).
- * - `editorGroup` maps `w:edGrp` (`ST_EdGrp`); `editor` maps `w:ed`.
- * - `columnFirst` / `columnLast` map `w:colFirst` / `w:colLast` (zero-based
- *   table column span).
- * - Attributes outside the modeled set are preserved verbatim and re-emitted on
- *   serialization (lossless round-trip).
- * - `undefined` means the attribute is absent on serialize; assigning a value
- *   emits it; assigning `undefined` removes it.
- *
- * @private
+ * @public
  */
 export class EditableRangeStart extends ParagraphItem implements FeatureInline, FeatureBlock {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.EditableRangeStart;
+    }
     private rangeIdValue: number;
-    private editorGroupValue: EditableRangeEditorGroup | undefined;
+    private editorGroupValue: EditorType | undefined;
     private editorValue: string | undefined;
     private columnFirstValue: number | undefined;
     private columnLastValue: number | undefined;
     private displacedByCustomXmlValue: DisplacedByCustomXml | undefined;
     private readonly residual: OpenXmlAttribute[];
     /**
+     * Initializes a detached start marker owned by the specified document. A unique identifier is assigned when the marker is inserted into a paragraph.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * let start: EditableRangeStart = new EditableRangeStart(document);
+     * start.singleUser = 'user1@contoso.com';
+     * paragraph.items.add(start);
+     * paragraph.appendText('Editable content');
+     * paragraph.items.add(new EditableRangeEnd(document));
+     * document.save('Output.docx');
+     * ```
+     *
+     * @param {object} document - Specifies the document that owns the marker.
+     */
+    constructor(document: object);
+    /**
      * @param {number} rangeId - The range id.
      * @param {Object} options - The options.
      * @private
      */
     constructor(rangeId: number, options?: {
-        readonly editorGroup?: EditableRangeEditorGroup | undefined;
+        readonly editorGroup?: EditorType | undefined;
+        readonly editor?: string | undefined;
+        readonly columnFirst?: number | undefined;
+        readonly columnLast?: number | undefined;
+        readonly displacedByCustomXml?: DisplacedByCustomXml | undefined;
+        readonly residualAttributes?: ReadonlyArray<OpenXmlAttribute> | undefined;
+    });
+    /**
+     * @param {number | object} rangeIdOrDocument - The range id, or the owning document of a detached marker.
+     * @param {Object} options - The options.
+     * @private
+     */
+    constructor(rangeIdOrDocument: number | object, options?: {
+        readonly editorGroup?: EditorType | undefined;
         readonly editor?: string | undefined;
         readonly columnFirst?: number | undefined;
         readonly columnLast?: number | undefined;
@@ -145,8 +185,13 @@ export class EditableRangeStart extends ParagraphItem implements FeatureInline, 
         readonly residualAttributes?: ReadonlyArray<OpenXmlAttribute> | undefined;
     }) {
         super();
-        this.rangeIdValue = rangeId;
-        this.editorGroupValue = options == null ? undefined : options.editorGroup;
+        if (typeof rangeIdOrDocument === 'number') {
+            this.rangeIdValue = rangeIdOrDocument;
+        } else {
+            this.rangeIdValue = PENDING_RANGE_ID;
+            this.setDocumentContext(rangeIdOrDocument);
+        }
+        this.editorGroupValue = options == null ? (typeof rangeIdOrDocument === 'number' ? undefined : EditorType.None) : options.editorGroup;
         this.editorValue = options == null ? undefined : options.editor;
         this.columnFirstValue = options == null ? undefined : options.columnFirst;
         this.columnLastValue = options == null ? undefined : options.columnLast;
@@ -154,10 +199,37 @@ export class EditableRangeStart extends ParagraphItem implements FeatureInline, 
         this.residual = (options == null ? undefined : options.residualAttributes) !== undefined ? [...options.residualAttributes] : [];
     }
     /**
-     * Editable-range identifier shared with the paired end marker (`w:id`).
+     * Gets the identifier shared by the paired start and end markers as a number.
+     *
+     * @returns {number} Returns the numeric range identifier.
+     * @private
      */
     get rangeId(): number {
         return this.rangeIdValue;
+    }
+    /**
+     * Gets or sets the identifier of the editable range as a string. Assigning a value pairs the marker with the end marker that has the same identifier.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange = document.editableRanges.findById('0');
+     * let start: EditableRangeStart = range.editableRangeStart;
+     * console.log(start.id);
+     * start.id = '5';
+     * document.save('Output.docx');
+     * ```
+     *
+     * @returns {string} Returns the editable range identifier.
+     */
+    get id(): string {
+        return this.rangeId.toString();
+    }
+    set id(value: string) {
+        const parsed: number | undefined = parseDecimalId(value);
+        if (parsed === undefined) {
+            throw new RangeError('Editable range id must be a non-negative decimal number');
+        }
+        this.rangeIdValue = parsed;
     }
     /**
      * @param {number} rangeId - The range id.
@@ -175,45 +247,92 @@ export class EditableRangeStart extends ParagraphItem implements FeatureInline, 
         return this.rangeIdValue < 0;
     }
     /**
-     * Editor group allowed to edit the range (`w:edGrp`, `ST_EdGrp`).
+     * Gets or sets the editor group that is allowed to edit the editable range. Assigning a group clears the single user.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange = document.editableRanges.findById('0');
+     * range.editableRangeStart.editorGroup = EditorType.Everyone;
+     * document.save('Output.docx');
+     * ```
+     *
+     * @returns {EditorType | undefined} Returns the assigned editor group.
      */
-    get editorGroup(): EditableRangeEditorGroup | undefined {
+    get editorGroup(): EditorType | undefined {
         return this.editorGroupValue;
     }
-    set editorGroup(value: EditableRangeEditorGroup | undefined) {
+    set editorGroup(value: EditorType | undefined) {
         this.editorGroupValue = value;
+        // DocIO parity: assigning a group replaces a single editor (`EditorGroup` setter clears `SingleUser`).
+        if (value !== undefined) {
+            this.editorValue = undefined;
+        }
     }
     /**
-     * Single editor allowed to edit the range (`w:ed`) — `DOMAIN\user`,
-     * `user@domain`, or a machine-local `user` form.
+     * Gets or sets the user who is permitted to edit the editable range. Assigning a user clears the editor group.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange = document.editableRanges.findById('0');
+     * range.editableRangeStart.singleUser = 'user1@contoso.com';
+     * document.save('Output.docx');
+     * ```
+     *
+     * @returns {string | undefined} Returns the assigned user name.
      */
-    get editor(): string | undefined {
+    get singleUser(): string | undefined {
         return this.editorValue;
     }
-    set editor(value: string | undefined) {
+    set singleUser(value: string | undefined) {
         this.editorValue = value;
+        // DocIO parity: assigning a single editor replaces the group (`SingleUser` setter clears `EditorGroup`).
+        if (value !== undefined) {
+            this.editorGroupValue = undefined;
+        }
     }
     /**
-     * Zero-based first table column of the range (`w:colFirst`).
+     * Gets or sets the zero-based index of the first table column covered by the editable range.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange = document.editableRanges.findById('0');
+     * range.editableRangeStart.firstColumn = 0;
+     * range.editableRangeStart.lastColumn = 1;
+     * document.save('Output.docx');
+     * ```
+     *
+     * @returns {number | undefined} Returns the first column index.
      */
-    get columnFirst(): number | undefined {
+    get firstColumn(): number | undefined {
         return this.columnFirstValue;
     }
-    set columnFirst(value: number | undefined) {
+    set firstColumn(value: number | undefined) {
         this.columnFirstValue = value;
     }
     /**
-     * Zero-based last table column of the range (`w:colLast`).
+     * Gets or sets the zero-based index of the last table column covered by the editable range.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange = document.editableRanges.findById('0');
+     * range.editableRangeStart.firstColumn = 0;
+     * range.editableRangeStart.lastColumn = 1;
+     * document.save('Output.docx');
+     * ```
+     *
+     * @returns {number | undefined} Returns the last column index.
      */
-    get columnLast(): number | undefined {
+    get lastColumn(): number | undefined {
         return this.columnLastValue;
     }
-    set columnLast(value: number | undefined) {
+    set lastColumn(value: number | undefined) {
         this.columnLastValue = value;
     }
     /**
-     * Displacement relative to a custom XML markup element
-     * (`w:displacedByCustomXml`).
+     * Gets or sets the displacement of the marker relative to a custom XML markup element.
+     *
+     * @returns {DisplacedByCustomXml | undefined} Returns the displacement value.
+     * @private
      */
     get displacedByCustomXml(): DisplacedByCustomXml | undefined {
         return this.displacedByCustomXmlValue;
@@ -222,18 +341,44 @@ export class EditableRangeStart extends ParagraphItem implements FeatureInline, 
         this.displacedByCustomXmlValue = value;
     }
     /**
+     * Generates a unique range id when a detached marker is inserted into a paragraph.
+     *
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    protected onAttachedToOwner(): void {
+        if (this.rangeIdValue >= 0 || this.ownerParagraph === undefined) {
+            return;
+        }
+        try {
+            this.rangeIdValue = nextEditableRangeId(this.ownerParagraph.owningDocument());
+        } catch (error) {
+            if (!(error instanceof DetachedObjectError)) {
+                throw error;
+            }
+        }
+    }
+    /**
+     * Residual attributes preserved for lossless serialization.
+     *
      * @returns {ReadonlyArray<OpenXmlAttribute>} The result.
      * @private
-     * Residual attributes preserved for lossless serialization.
      */
     residualAttributes(): ReadonlyArray<OpenXmlAttribute> {
         return this.residual;
     }
     /**
-     * Creates a detached copy of this marker.
+     * Creates a duplicate copy of the entity.
      *
-     * @returns {EditableRangeStart} The copy.
-     * @private
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange = document.editableRanges.findById('0');
+     * let copy: EditableRangeStart = range.editableRangeStart.clone();
+     * copy.singleUser = 'user2@contoso.com';
+     * document.save('Output.docx');
+     * ```
+     *
+     * @returns {EditableRangeStart} Returns the copy of this marker.
      */
     clone(): EditableRangeStart {
         return cloneEditableRangeStart(this);
@@ -260,17 +405,61 @@ export class EditableRangeStart extends ParagraphItem implements FeatureInline, 
     }
 }
 /**
- * Editable-range end marker (`w:permEnd`, ECMA-376-1 §17.13.7.1).
+ * Represents the end marker of an editable range. It is paired with an EditableRangeStart that has the same identifier.
  *
- * Paired with an {@link EditableRangeStart} by matching `w:id`. The end marker
- * carries only the identifier, optional displacement, and residual attributes.
+ * ```typescript
+ * let document: WordDocument = WordDocument.open(data);
+ * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+ * let start: EditableRangeStart = new EditableRangeStart(document);
+ * paragraph.items.add(start);
+ * paragraph.appendText('Editable content');
+ * let end: EditableRangeEnd = new EditableRangeEnd(document);
+ * paragraph.items.add(end);
+ * console.log(start.id === end.id);
+ * document.save('Output.docx');
+ * ```
  *
- * @private
+ * @public
  */
 export class EditableRangeEnd extends ParagraphItem implements FeatureInline, FeatureBlock {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.EditableRangeEnd;
+    }
     private rangeIdValue: number;
     private displacedByCustomXmlValue: DisplacedByCustomXml | undefined;
     private readonly residual: OpenXmlAttribute[];
+    private isAfterParagraphMarkValue: boolean = false;
+    private isAfterCellMarkValue: boolean = false;
+    private isAfterRowMarkValue: boolean = false;
+    private isAfterTableMarkValue: boolean = false;
+    /**
+     * Internal: the end was a direct child of `w:tbl` after a `w:tr`.
+     *
+     * @private
+     */
+    isRowSibling: boolean = false;
+    /**
+     * Initializes a detached end marker owned by the specified document. When inserted without an assigned identifier, it closes the last open editable range start in the document.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+     * let start: EditableRangeStart = new EditableRangeStart(document);
+     * paragraph.items.add(start);
+     * paragraph.appendText('Editable content');
+     * paragraph.items.add(new EditableRangeEnd(document));
+     * document.save('Output.docx');
+     * ```
+     *
+     * @param {object} document - Specifies the document that owns the marker.
+     */
+    constructor(document: object);
     /**
      * @param {number} rangeId - The range id.
      * @param {Object} options - The options.
@@ -279,17 +468,58 @@ export class EditableRangeEnd extends ParagraphItem implements FeatureInline, Fe
     constructor(rangeId: number, options?: {
         readonly displacedByCustomXml?: DisplacedByCustomXml | undefined;
         readonly residualAttributes?: ReadonlyArray<OpenXmlAttribute> | undefined;
+    });
+    /**
+     * @param {number | object} rangeIdOrDocument - The range id, or the owning document of a detached marker.
+     * @param {Object} options - The options.
+     * @private
+     */
+    constructor(rangeIdOrDocument: number | object, options?: {
+        readonly displacedByCustomXml?: DisplacedByCustomXml | undefined;
+        readonly residualAttributes?: ReadonlyArray<OpenXmlAttribute> | undefined;
     }) {
         super();
-        this.rangeIdValue = rangeId;
+        if (typeof rangeIdOrDocument === 'number') {
+            this.rangeIdValue = rangeIdOrDocument;
+        } else {
+            this.rangeIdValue = PENDING_RANGE_ID;
+            this.setDocumentContext(rangeIdOrDocument);
+        }
         this.displacedByCustomXmlValue = options == null ? undefined : options.displacedByCustomXml;
         this.residual = (options == null ? undefined : options.residualAttributes) !== undefined ? [...options.residualAttributes] : [];
     }
     /**
-     * Editable-range identifier shared with the paired start marker (`w:id`).
+     * Gets the identifier shared by the paired start and end markers as a number.
+     *
+     * @returns {number} Returns the numeric range identifier.
+     * @private
      */
     get rangeId(): number {
         return this.rangeIdValue;
+    }
+    /**
+     * Gets or sets the identifier of the editable range as a string. Assigning a value pairs the marker with the start marker that has the same identifier.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange = document.editableRanges.findById('0');
+     * let end: EditableRangeEnd = range.editableRangeEnd;
+     * console.log(end.id);
+     * end.id = '5';
+     * document.save('Output.docx');
+     * ```
+     *
+     * @returns {string} Returns the editable range identifier.
+     */
+    get id(): string {
+        return this.rangeId.toString();
+    }
+    set id(value: string) {
+        const parsed: number | undefined = parseDecimalId(value);
+        if (parsed === undefined) {
+            throw new RangeError('Editable range id must be a non-negative decimal number');
+        }
+        this.rangeIdValue = parsed;
     }
     /**
      * @param {number} rangeId - The range id.
@@ -307,8 +537,54 @@ export class EditableRangeEnd extends ParagraphItem implements FeatureInline, Fe
         return this.rangeIdValue < 0;
     }
     /**
-     * Displacement relative to a custom XML markup element
-     * (`w:displacedByCustomXml`).
+     * Whether the end sits after the paragraph mark (same meaning as `BookmarkEnd.isAfterParagraphMark`).
+     *
+     * @private
+     */
+    get isAfterParagraphMark(): boolean {
+        return this.isAfterParagraphMarkValue;
+    }
+    set isAfterParagraphMark(value: boolean) {
+        this.isAfterParagraphMarkValue = value;
+    }
+    /**
+     * Whether the end sits after a table cell mark (same meaning as `BookmarkEnd.isAfterCellMark`).
+     *
+     * @private
+     */
+    get isAfterCellMark(): boolean {
+        return this.isAfterCellMarkValue;
+    }
+    set isAfterCellMark(value: boolean) {
+        this.isAfterCellMarkValue = value;
+    }
+    /**
+     * Whether the end sits after a table row mark (same meaning as `BookmarkEnd.isAfterRowMark`).
+     *
+     * @private
+     */
+    get isAfterRowMark(): boolean {
+        return this.isAfterRowMarkValue;
+    }
+    set isAfterRowMark(value: boolean) {
+        this.isAfterRowMarkValue = value;
+    }
+    /**
+     * Whether the end sits after a table mark (same meaning as `BookmarkEnd.isAfterTableMark`).
+     *
+     * @private
+     */
+    get isAfterTableMark(): boolean {
+        return this.isAfterTableMarkValue;
+    }
+    set isAfterTableMark(value: boolean) {
+        this.isAfterTableMarkValue = value;
+    }
+    /**
+     * Gets or sets the displacement of the marker relative to a custom XML markup element.
+     *
+     * @returns {DisplacedByCustomXml | undefined} Returns the displacement value.
+     * @private
      */
     get displacedByCustomXml(): DisplacedByCustomXml | undefined {
         return this.displacedByCustomXmlValue;
@@ -317,18 +593,83 @@ export class EditableRangeEnd extends ParagraphItem implements FeatureInline, Fe
         this.displacedByCustomXmlValue = value;
     }
     /**
+     * Pairs a detached end marker without an id with the last open start of the document, or
+     * generates a unique id when there is none.
+     *
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    protected onAttachedToOwner(): void {
+        if (this.rangeIdValue >= 0 || this.ownerParagraph === undefined) {
+            return;
+        }
+        try {
+            const document: WordDocument = this.ownerParagraph.owningDocument();
+            const markers: EditableRangeMarker[] = collectEditableRangeMarkersInDocumentOrder(document);
+            const paired: Set<EditableRangeStart> = new Set<EditableRangeStart>();
+            for (const range of pairEditableRanges(markers)) {
+                paired.add(range.editableRangeStart);
+            }
+            let open: EditableRangeStart | undefined;
+            for (const marker of markers) {
+                if (marker instanceof EditableRangeStart && !paired.has(marker) && marker.rangeId >= 0) {
+                    open = marker;
+                }
+            }
+            this.rangeIdValue = open !== undefined ? open.rangeId : nextEditableRangeId(document);
+        } catch (error) {
+            if (!(error instanceof DetachedObjectError)) {
+                throw error;
+            }
+        }
+    }
+    /**
+     * Residual attributes preserved for lossless serialization.
+     *
      * @returns {ReadonlyArray<OpenXmlAttribute>} The result.
      * @private
-     * Residual attributes preserved for lossless serialization.
      */
     residualAttributes(): ReadonlyArray<OpenXmlAttribute> {
         return this.residual;
     }
     /**
-     * Creates a detached copy of this marker.
+     * Gets the start marker that this end marker closes: the start with the same identifier in the document.
+     * It is `undefined` when the marker is not attached to a document or has no start.
      *
-     * @returns {EditableRangeEnd} The copy.
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange = document.editableRanges.findById('0');
+     * let start: EditableRangeStart | undefined = range.editableRangeEnd.editableRangeStart;
+     * ```
+     *
+     * @returns {EditableRangeStart | undefined} The matching start marker.
      * @private
+     */
+    get editableRangeStart(): EditableRangeStart | undefined {
+        if (this.ownerParagraph === undefined || this.rangeIdValue < 0) {
+            return undefined;
+        }
+        try {
+            const range: EditableRange | undefined = editableRangeById(this.ownerParagraph.owningDocument(), this.rangeIdValue);
+            return range === undefined ? undefined : range.editableRangeStart;
+        } catch (error) {
+            if (error instanceof DetachedObjectError) {
+                return undefined;
+            }
+            throw error;
+        }
+    }
+    /**
+     * Creates a duplicate copy of the entity.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange = document.editableRanges.findById('0');
+     * let copy: EditableRangeEnd = range.editableRangeEnd.clone();
+     * document.save('Output.docx');
+     * ```
+     *
+     * @returns {EditableRangeEnd} Returns the copy of this marker.
      */
     clone(): EditableRangeEnd {
         return cloneEditableRangeEnd(this);
@@ -343,14 +684,18 @@ export class EditableRangeEnd extends ParagraphItem implements FeatureInline, Fe
     }
 }
 /**
- * Live query view over a paired start/end marker pair, resolved by `w:id`.
+ * Represents an editable range, which pairs a start marker with its end marker and exposes the users or editor groups allowed to edit the enclosed content.
  *
- * The view does not own markup: {@link EditableRangeStart} and
- * {@link EditableRangeEnd} remain in their host containers (which may be
- * different paragraphs), and property reads write through to the live start
- * marker.
+ * ```typescript
+ * let document: WordDocument = WordDocument.open(data);
+ * for (let range of document.editableRanges) {
+ *     range.editorGroup = EditorType.Editors;
+ * }
+ * document.protect(ProtectionType.AllowOnlyReading);
+ * document.save('Output.docx');
+ * ```
  *
- * @private
+ * @public
  */
 export class EditableRange {
     private readonly startMarkerValue: EditableRangeStart;
@@ -365,54 +710,134 @@ export class EditableRange {
         this.endMarkerValue = end;
     }
     /**
-     * Identifier shared by the paired markers (`w:id`).
+     * Gets the identifier shared by the paired start and end markers as a number.
+     *
+     * @returns {number} Returns the numeric range identifier.
+     * @private
      */
     get rangeId(): number {
         return this.startMarkerValue.rangeId;
     }
     /**
-     * Start marker (`w:permStart`).
+     * Gets the identifier of the editable range as a string.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange = document.editableRanges.findById('0');
+     * console.log(range.id);
+     * document.save('Output.docx');
+     * ```
+     *
+     * @returns {string} Returns the editable range identifier.
      */
-    get startMarker(): EditableRangeStart {
+    get id(): string {
+        return this.editableRangeStart.id;
+    }
+    /**
+     * Gets the start marker of the editable range.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange = document.editableRanges.findById('0');
+     * let start: EditableRangeStart = range.editableRangeStart;
+     * console.log(start.id);
+     * document.save('Output.docx');
+     * ```
+     *
+     * @returns {EditableRangeStart} Returns the start marker associated with this editable range.
+     */
+    get editableRangeStart(): EditableRangeStart {
         return this.startMarkerValue;
     }
     /**
-     * End marker (`w:permEnd`).
+     * Gets the end marker of the editable range.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange = document.editableRanges.findById('0');
+     * let end: EditableRangeEnd = range.editableRangeEnd;
+     * console.log(end.id);
+     * document.save('Output.docx');
+     * ```
+     *
+     * @returns {EditableRangeEnd} Returns the end marker associated with this editable range.
      */
-    get endMarker(): EditableRangeEnd {
+    get editableRangeEnd(): EditableRangeEnd {
         return this.endMarkerValue;
     }
     /**
-     * Editor group allowed to edit the range (`w:edGrp` on the start marker).
-     * Assignment writes through to {@link EditableRangeStart.editorGroup}.
+     * Gets or sets the editor group that is allowed to edit the editable range. The value is stored on the start marker, and assigning a group clears the single user.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange = document.editableRanges.findById('0');
+     * range.editorGroup = EditorType.Editors;
+     * document.save('Output.docx');
+     * ```
+     *
+     * @returns {EditorType | undefined} Returns the editor group assigned to the editable range.
      */
-    get editorGroup(): EditableRangeEditorGroup | undefined {
+    get editorGroup(): EditorType | undefined {
         return this.startMarkerValue.editorGroup;
     }
-    set editorGroup(value: EditableRangeEditorGroup | undefined) {
+    set editorGroup(value: EditorType | undefined) {
         this.startMarkerValue.editorGroup = value;
     }
     /**
-     * Single editor allowed to edit the range (`w:ed` on the start marker).
-     * Assignment writes through to {@link EditableRangeStart.editor}.
+     * Gets or sets the user who is permitted to edit the editable range. Assigning a user clears the editor group.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange = document.editableRanges.findById('0');
+     * range.singleUser = 'user1@contoso.com';
+     * document.save('Output.docx');
+     * ```
+     *
+     * @returns {string | undefined} Returns the user name assigned to the editable range.
      */
-    get editor(): string | undefined {
-        return this.startMarkerValue.editor;
+    get singleUser(): string | undefined {
+        return this.startMarkerValue.singleUser;
     }
-    set editor(value: string | undefined) {
-        this.startMarkerValue.editor = value;
+    set singleUser(value: string | undefined) {
+        this.startMarkerValue.singleUser = value;
     }
     /**
-     * Zero-based first table column of the range (`w:colFirst`).
+     * Gets or sets the zero-based index of the first table column covered by the editable range.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange = document.editableRanges.findById('0');
+     * range.firstColumn = 0;
+     * range.lastColumn = 2;
+     * document.save('Output.docx');
+     * ```
+     *
+     * @returns {number | undefined} Returns the first column index.
      */
-    get columnFirst(): number | undefined {
-        return this.startMarkerValue.columnFirst;
+    get firstColumn(): number | undefined {
+        return this.startMarkerValue.firstColumn;
+    }
+    set firstColumn(value: number | undefined) {
+        this.startMarkerValue.firstColumn = value;
     }
     /**
-     * Zero-based last table column of the range (`w:colLast`).
+     * Gets or sets the zero-based index of the last table column covered by the editable range.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange = document.editableRanges.findById('0');
+     * range.firstColumn = 0;
+     * range.lastColumn = 2;
+     * document.save('Output.docx');
+     * ```
+     *
+     * @returns {number | undefined} Returns the last column index.
      */
-    get columnLast(): number | undefined {
-        return this.startMarkerValue.columnLast;
+    get lastColumn(): number | undefined {
+        return this.startMarkerValue.lastColumn;
+    }
+    set lastColumn(value: number | undefined) {
+        this.startMarkerValue.lastColumn = value;
     }
     /**
      * Whether both markers are paragraph inlines of the same paragraph.
@@ -452,8 +877,8 @@ type MarkerLocation = {
  * @private
  */
 export function editableRangeMarkersShareParagraph(document: WordDocument, range: EditableRange): boolean {
-    const startLoc: MarkerLocation = locateMarker(document, range.startMarker);
-    const endLoc: MarkerLocation = locateMarker(document, range.endMarker);
+    const startLoc: MarkerLocation = locateMarker(document, range.editableRangeStart);
+    const endLoc: MarkerLocation = locateMarker(document, range.editableRangeEnd);
     // TS 3.3 does not narrow unions through `(x == null ? undefined : x.kind)`.
     return (startLoc !== undefined &&
         endLoc !== undefined &&
@@ -523,9 +948,9 @@ export function cloneEditableRangeStart(source: EditableRangeStart, options?: {
     let ts331: any;
     return new EditableRangeStart(((ts331 = options == null ? undefined : options.rangeId), ts331 != null ? ts331 : source.rangeId), {
         editorGroup: source.editorGroup,
-        editor: source.editor,
-        columnFirst: source.columnFirst,
-        columnLast: source.columnLast,
+        editor: source.singleUser,
+        columnFirst: source.firstColumn,
+        columnLast: source.lastColumn,
         displacedByCustomXml: source.displacedByCustomXml,
         residualAttributes: source.residualAttributes()
     });
@@ -541,11 +966,17 @@ export function cloneEditableRangeStart(source: EditableRangeStart, options?: {
 export function cloneEditableRangeEnd(source: EditableRangeEnd, options?: {
     readonly rangeId?: number;
 }): EditableRangeEnd {
-    let ts332: any;
-    return new EditableRangeEnd(((ts332 = options == null ? undefined : options.rangeId), ts332 != null ? ts332 : source.rangeId), {
+    const rangeId: number = options !== undefined && options.rangeId !== undefined ? options.rangeId : source.rangeId;
+    const copy: EditableRangeEnd = new EditableRangeEnd(rangeId, {
         displacedByCustomXml: source.displacedByCustomXml,
         residualAttributes: source.residualAttributes()
     });
+    copy.isAfterParagraphMark = source.isAfterParagraphMark;
+    copy.isAfterCellMark = source.isAfterCellMark;
+    copy.isAfterRowMark = source.isAfterRowMark;
+    copy.isAfterTableMark = source.isAfterTableMark;
+    copy.isRowSibling = source.isRowSibling;
+    return copy;
 }
 /**
  * Clone a paired range’s markers onto a target document with a fresh pending id.
@@ -563,10 +994,10 @@ export function cloneEditableRangeForInsert(document: WordDocument, range: Edita
     readonly start: EditableRangeStart;
     readonly end: EditableRangeEnd;
 } {
-    const pendingId: number = allocatePendingEditableRangeId(document);
+    const pendingId: number = nextEditableRangeId(document);
     return {
-        start: cloneEditableRangeStart(range.startMarker, { rangeId: pendingId }),
-        end: cloneEditableRangeEnd(range.endMarker, { rangeId: pendingId })
+        start: cloneEditableRangeStart(range.editableRangeStart, { rangeId: pendingId }),
+        end: cloneEditableRangeEnd(range.editableRangeEnd, { rangeId: pendingId })
     };
 }
 /**
@@ -579,7 +1010,7 @@ export function cloneEditableRangeForInsert(document: WordDocument, range: Edita
  * @param {WordDocument} document - Owning document (used for body-level marker removal)
  * @param {EditableRange} range - Pair view from a query or authoring API
  * @returns {void} Nothing
- * @throws {@link DocxError} `content/unknown-editable-range` when either marker
+ * @throws {DocxError} `content/unknown-editable-range` when either marker
  *   is not found in the document.
  * @example
  * ```ts
@@ -589,8 +1020,8 @@ export function cloneEditableRangeForInsert(document: WordDocument, range: Edita
  * @private
  */
 export function removeEditableRange(document: WordDocument, range: EditableRange): void {
-    const startLoc: MarkerLocation = locateMarker(document, range.startMarker);
-    const endLoc: MarkerLocation = locateMarker(document, range.endMarker);
+    const startLoc: MarkerLocation = locateMarker(document, range.editableRangeStart);
+    const endLoc: MarkerLocation = locateMarker(document, range.editableRangeEnd);
     if (startLoc === undefined || endLoc === undefined) {
         throw new DocxError('content/unknown-editable-range', 'Editable range markers are not in this document');
     }
@@ -598,23 +1029,23 @@ export function removeEditableRange(document: WordDocument, range: EditableRange
     const startOrder: number = markerDocumentOrderKey(startLoc);
     const endOrder: number = markerDocumentOrderKey(endLoc);
     if (startOrder > endOrder) {
-        removeMarkerAt(startLoc, range.startMarker);
+        removeMarkerAt(startLoc, range.editableRangeStart);
         // Re-locate end after start removal if both were body blocks with shifting indices.
-        const endReloc: MarkerLocation = locateMarker(document, range.endMarker);
+        const endReloc: MarkerLocation = locateMarker(document, range.editableRangeEnd);
         if (endReloc === undefined) {
             throw new DocxError('content/unknown-editable-range', 'Editable range end marker is not in this document');
         }
-        removeMarkerAt(endReloc, range.endMarker);
+        removeMarkerAt(endReloc, range.editableRangeEnd);
     }
     else {
-        removeMarkerAt(endLoc, range.endMarker);
-        const startReloc: MarkerLocation = locateMarker(document, range.startMarker);
+        removeMarkerAt(endLoc, range.editableRangeEnd);
+        const startReloc: MarkerLocation = locateMarker(document, range.editableRangeStart);
         if (startReloc === undefined) {
             throw new DocxError('content/unknown-editable-range', 'Editable range start marker is not in this document');
         }
-        removeMarkerAt(startReloc, range.startMarker);
+        removeMarkerAt(startReloc, range.editableRangeStart);
     }
-    rangeByStart.delete(range.startMarker);
+    rangeByStart.delete(range.editableRangeStart);
 }
 function markerDocumentOrderKey(location: MarkerLocation): number {
     if (location.kind === 'block') {
@@ -690,16 +1121,10 @@ export function remapEditableRangeIdsInParagraphToPending(paragraph: Paragraph):
     const document: WordDocument = paragraph.owningDocument();
     const content: ParagraphItem[] = paragraph.items.toArray();
     const oldToPending: Map<number, number> = new Map<number, number>();
-    const usedIds: Set<number> = new Set<number>();
-    collectEditableRangeIds(document, (id: number) => {
-        usedIds.add(id);
-    });
+    let nextId: number = nextEditableRangeId(document);
     const allocPending: () => number = (): number => {
-        let candidate: number = -1;
-        while (usedIds.has(candidate)) {
-            candidate -= 1;
-        }
-        usedIds.add(candidate);
+        const candidate: number = nextId;
+        nextId += 1;
         return candidate;
     };
     for (const item of content) {
@@ -739,16 +1164,10 @@ export function cloneEditableRangeMarkersFromParagraph(document: WordDocument, s
     }>;
 } {
     const oldToPending: Map<number, number> = new Map<number, number>();
-    const usedPending: Set<number> = new Set<number>();
-    collectEditableRangeIds(document, (id: number) => {
-        usedPending.add(id);
-    });
+    let nextId: number = nextEditableRangeId(document);
     const allocPending: () => number = (): number => {
-        let candidate: number = -1;
-        while (usedPending.has(candidate)) {
-            candidate -= 1;
-        }
-        usedPending.add(candidate);
+        const candidate: number = nextId;
+        nextId += 1;
         return candidate;
     };
     const content: ParagraphItem[] = sourceParagraph.items.toArray();
@@ -800,7 +1219,7 @@ function parseEditableRangeStart(element: OpenXmlElement): EditableRangeStart | 
     }
     const consumed: Set<string> = new Set<string>(['id']);
     const editorGroupRaw: string = wmlAttribute(element, 'edGrp');
-    const editorGroup: EditableRangeEditorGroup = parseEditorGroup(editorGroupRaw);
+    const editorGroup: EditorType = parseEditorGroup(editorGroupRaw);
     if (editorGroupRaw !== undefined && editorGroup !== undefined) {
         consumed.add('edGrp');
     }
@@ -935,7 +1354,7 @@ function collectEditableRangeIds(document: WordDocument, visit: (rangeId: number
 const rangeByStart: WeakMap<EditableRangeStart, EditableRange> = new WeakMap<EditableRangeStart, EditableRange>();
 function pairViewForMarkers(start: EditableRangeStart, end: EditableRangeEnd): EditableRange {
     let range: EditableRange = rangeByStart.get(start);
-    if (range === undefined || range.endMarker !== end) {
+    if (range === undefined || range.editableRangeEnd !== end) {
         range = new EditableRange(start, end);
         rangeByStart.set(start, range);
     }
@@ -963,7 +1382,7 @@ function pairEditableRanges(markers: ReadonlyArray<EditableRangeMarker>): Editab
             }
             pairedEnd.add(candidate);
             let range: EditableRange = rangeByStart.get(start);
-            if (range === undefined || range.endMarker !== candidate) {
+            if (range === undefined || range.editableRangeEnd !== candidate) {
                 range = new EditableRange(start, candidate);
                 rangeByStart.set(start, range);
             }
@@ -1013,7 +1432,7 @@ export function editableRangesStartingInParagraph(paragraph: Paragraph): Readonl
     const all: ReadonlyArray<EditableRange> = editableRangesInDocument(owner);
     return all.filter((range: EditableRange) => {
         for (const inline of paragraph.items) {
-            if (inline === range.startMarker) {
+            if (inline === range.editableRangeStart) {
                 return true;
             }
         }
@@ -1055,6 +1474,92 @@ export function editableRangeById(document: WordDocument, rangeId: number): Edit
 export function editableRangeMarkersInDocument(document: WordDocument): ReadonlyArray<EditableRangeMarker> {
     return collectEditableRangeMarkersInDocumentOrder(document);
 }
+/**
+ * Removes a marker from wherever it sits (paragraph inline or body-level block).
+ *
+ * @param {WordDocument} document - The document.
+ * @param {EditableRangeMarker} marker - The marker.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+function removeMarkerFromDocument(document: WordDocument, marker: EditableRangeMarker): void {
+    if (marker.ownerParagraph !== undefined) {
+        marker.ownerParagraph.items.remove(marker);
+        return;
+    }
+    const location: MarkerLocation | undefined = locateMarker(document, marker);
+    if (location !== undefined) {
+        removeMarkerAt(location, marker);
+    }
+}
+
+/**
+ * Normalizes the editable ranges of a document the way Microsoft Word does on load.
+ *
+ * - A start without a matching end, and an end without a matching start, are removed.
+ * - Of several starts that share an id before the matching end, the first one is kept.
+ * - Valid ranges that reuse an id receive unique generated ids (start and end together).
+ * - A start without an editor group or single editor gets the group `none`.
+ *
+ * After this pass the markers in the DOM form exactly the ranges of {@link EditableRangeCollection}.
+ *
+ * @param {WordDocument} document - The document.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+export function normalizeEditableRanges(document: WordDocument): void {
+    const markers: EditableRangeMarker[] = collectEditableRangeMarkersInDocumentOrder(document);
+    if (markers.length === 0) {
+        return;
+    }
+    const open: Map<number, EditableRangeStart> = new Map<number, EditableRangeStart>();
+    const drop: EditableRangeMarker[] = [];
+    const pairs: Array<{ start: EditableRangeStart; end: EditableRangeEnd }> = [];
+    let nextId: number = 0;
+    for (const marker of markers) {
+        if (marker.rangeId >= nextId) {
+            nextId = marker.rangeId + 1;
+        }
+        if (marker instanceof EditableRangeStart) {
+            if (open.has(marker.rangeId)) {
+                drop.push(marker);
+            } else {
+                open.set(marker.rangeId, marker);
+            }
+            continue;
+        }
+        const start: EditableRangeStart | undefined = open.get(marker.rangeId);
+        if (start === undefined) {
+            drop.push(marker);
+            continue;
+        }
+        open.delete(marker.rangeId);
+        pairs.push({ start, end: marker });
+    }
+    open.forEach((start: EditableRangeStart) => {
+        drop.push(start);
+    });
+    for (const marker of drop) {
+        removeMarkerFromDocument(document, marker);
+    }
+    pairs.sort((a: { start: EditableRangeStart }, b: { start: EditableRangeStart }) => markers.indexOf(a.start) - markers.indexOf(b.start));
+    const used: Set<number> = new Set<number>();
+    for (const pair of pairs) {
+        if (used.has(pair.start.rangeId)) {
+            pair.start.setRangeId(nextId);
+            pair.end.setRangeId(nextId);
+            nextId += 1;
+        }
+        used.add(pair.start.rangeId);
+        if (pair.start.editorGroup === undefined && pair.start.singleUser === undefined &&
+            !pair.start.residualAttributes().some((a: OpenXmlAttribute) => a.localName === 'edGrp')) {
+            pair.start.editorGroup = EditorType.None;
+        }
+    }
+}
+
+registerAfterLoadHandler(normalizeEditableRanges);
+
 function materializeEditableRangeIds(document: WordDocument): void {
     const remap: Map<number, number> = new Map<number, number>();
     let nextId: number = 0;
@@ -1078,23 +1583,6 @@ function materializeEditableRangeIds(document: WordDocument): void {
     });
 }
 /**
- * @param {WordDocument} document - The document.
- * @returns {number} The result.
- * @private
- * Allocate a pending (negative) id unique among editable-range markers.
- */
-export function allocatePendingEditableRangeId(document: WordDocument): number {
-    const used: Set<number> = new Set<number>();
-    collectEditableRangeIds(document, (rangeId: number) => {
-        used.add(rangeId);
-    });
-    let candidate: number = -1;
-    while (used.has(candidate)) {
-        candidate -= 1;
-    }
-    return candidate;
-}
-/**
  * Next free non-negative editable-range id for the document (max existing + 1).
  *
  * Does not allocate or mutate markers; save-time materialization still remaps
@@ -1113,11 +1601,189 @@ export function nextEditableRangeId(document: WordDocument): number {
     });
     return nextId;
 }
+/**
+ * Represents the read-only collection of editable ranges in a document. It always reflects the current content of the document.
+ *
+ * ```typescript
+ * let document: WordDocument = WordDocument.open(data);
+ * let ranges: EditableRangeCollection = document.editableRanges;
+ * for (let i: number = 0; i < ranges.count; i++) {
+ *     ranges.item(i).singleUser = 'user1@contoso.com';
+ * }
+ * document.save('Output.docx');
+ * ```
+ *
+ * @public
+ */
+export class EditableRangeCollection implements Iterable<EditableRange> {
+    readonly [index: number]: EditableRange;
+    private readonly document: WordDocument;
+    private indexedLength: number = 0;
+    /**
+     * @param {WordDocument} document - Owning document.
+     * @private
+     */
+    constructor(document: WordDocument) {
+        this.document = document;
+    }
+    /**
+     * Gets the number of editable ranges in the document.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let ranges: EditableRangeCollection = document.editableRanges;
+     * console.log(ranges.count);
+     * document.save('Output.docx');
+     * ```
+     *
+     * @returns {number} Returns the number of editable ranges.
+     */
+    get count(): number {
+        return editableRangesInDocument(this.document).length;
+    }
+    /**
+     * Gets the editable range at the specified zero-based position in document order.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange | undefined = document.editableRanges.item(0);
+     * if (range) {
+     *     range.singleUser = 'user1@contoso.com';
+     * }
+     * document.save('Output.docx');
+     * ```
+     *
+     * @param {number} index - Specifies the zero-based index.
+     * @returns {EditableRange | undefined} Returns the editable range at the specified index; otherwise, undefined.
+     */
+    item(index: number): EditableRange | undefined {
+        const all: ReadonlyArray<EditableRange> = editableRangesInDocument(this.document);
+        // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length
+        return index >= 0 && index < all.length && index === Math.floor(index) ? all[index] : undefined;
+    }
+    /**
+     * Finds an editable range by its identifier.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange | undefined = document.editableRanges.findById('0');
+     * if (range) {
+     *     range.editorGroup = EditorType.Everyone;
+     * }
+     * document.save('Output.docx');
+     * ```
+     *
+     * @param {number | string} id - Specifies the editable range identifier.
+     * @returns {EditableRange | undefined} Returns the matching editable range; otherwise, undefined.
+     */
+    findById(id: number | string): EditableRange | undefined {
+        let numeric: number = NaN;
+        if (typeof id === 'number') {
+            numeric = id;
+        } else if (typeof id === 'string' && /^\d+$/.test(id.trim())) {
+            numeric = parseInt(id.trim(), 10);
+        }
+        return isFinite(numeric) ? editableRangeById(this.document, numeric) : undefined;
+    }
+    /**
+     * Removes the specified editable range from the document. Both markers are removed and the enclosed content is kept.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * let range: EditableRange | undefined = document.editableRanges.findById('0');
+     * if (range) {
+     *     document.editableRanges.remove(range);
+     * }
+     * document.save('Output.docx');
+     * ```
+     *
+     * @param {EditableRange} editableRange - Specifies the editable range to remove.
+     * @returns {void}
+     * @throws {DocxError} Thrown when the editable range does not belong to this document.
+     */
+    remove(editableRange: EditableRange): void {
+        removeEditableRange(this.document, editableRange);
+        this.rebuildIndexProperties();
+    }
+    /**
+     * Removes the editable range at the specified zero-based position.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * if (document.editableRanges.count > 0) {
+     *     document.editableRanges.removeAt(0);
+     * }
+     * document.save('Output.docx');
+     * ```
+     *
+     * @param {number} index - Specifies the zero-based index of the editable range to remove.
+     * @returns {void}
+     * @throws {RangeError} Thrown when the index is out of range.
+     */
+    removeAt(index: number): void {
+        const range: EditableRange | undefined = this.item(index);
+        if (range === undefined) {
+            throw new RangeError('Editable range index ' + String(index) + ' is out of range');
+        }
+        this.remove(range);
+    }
+    /**
+     * Refreshes the numeric index properties (`collection[0]`) from the document. Property
+     * access cannot tell an index from an id (`collection['0']`), so numbers address by position;
+     * use {@link EditableRangeCollection.findById} to look a range up by id.
+     *
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    rebuildIndexProperties(): void {
+        const items: ReadonlyArray<EditableRange> = editableRangesInDocument(this.document);
+        const limit: number = Math.max(items.length, this.indexedLength);
+        for (let i: number = 0; i < limit; i += 1) {
+            if (i < items.length) {
+                // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length
+                Object.defineProperty(this, String(i), { value: items[i], writable: false, enumerable: true, configurable: true });
+            } else {
+                delete (this as unknown as { [key: string]: unknown })[String(i)];
+            }
+        }
+        this.indexedLength = items.length;
+    }
+    /**
+     * @returns {Iterator<EditableRange>} Iterator over a snapshot of the ranges.
+     */
+    [Symbol.iterator](): Iterator<EditableRange> {
+        const items: ReadonlyArray<EditableRange> = editableRangesInDocument(this.document);
+        let i: number = 0;
+        return {
+            next(): IteratorResult<EditableRange> {
+                if (i >= items.length) {
+                    return { done: true, value: undefined as unknown as EditableRange };
+                }
+                return { done: false, value: items[i++] };
+            }
+        };
+    }
+}
+const editableRangeCollections: WeakMap<WordDocument, EditableRangeCollection> = new WeakMap<WordDocument, EditableRangeCollection>();
+Object.defineProperty(WordDocument.prototype, 'editableRanges', {
+    configurable: true,
+    enumerable: false,
+    get(this: WordDocument): EditableRangeCollection {
+        let collection: EditableRangeCollection = editableRangeCollections.get(this);
+        if (collection === undefined) {
+            collection = new EditableRangeCollection(this);
+            editableRangeCollections.set(this, collection);
+        }
+        collection.rebuildIndexProperties();
+        return collection;
+    }
+});
 let registered: boolean = false;
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetEditableRangesFeatureForTests(): void {
     registered = false;
@@ -1174,6 +1840,12 @@ export function registerEditableRangesFeature(): void {
             return parseEditableRangeEnd(element);
         }
     });
+    registerBoundaryMarkers({
+        startClass: EditableRangeStart,
+        endClass: EditableRangeEnd,
+        parseStart: parseEditableRangeStart,
+        parseEnd: parseEditableRangeEnd
+    });
     registerFeatureMaterializeHandler({
         featureId: EDITABLE_RANGES,
         materialize(document: WordDocument): void {
@@ -1208,109 +1880,42 @@ export function isEditableRangeEndInline(
     return inline instanceof EditableRangeEnd;
 }
 /**
- * Options when wrapping existing paragraph content in an editable range.
+ * Appends a new editable range start marker to this paragraph and allocates its identifier
+ * (DocIO `IWParagraph.AppendEditableRangeStart`).
  *
+ * @param {Paragraph} this - The paragraph receiving the marker.
+ * @returns {EditableRangeStart} The created start marker.
  * @private
  */
-export interface EditableRangeWrapOptions {
-    /** Inclusive start index into `paragraph.content` (pre-insert). */
-    startInlineIndex: number;
-    /** Exclusive end index into `paragraph.content` (pre-insert). */
-    endInlineIndex: number;
-    /** Optional editor group (`w:edGrp`). */
-    editorGroup?: EditableRangeEditorGroup;
-    /** Optional single editor name (`w:ed`). */
-    editor?: string;
-    /** Optional first table column index (`w:colFirst`). */
-    columnFirst?: number;
-    /** Optional last table column index (`w:colLast`). */
-    columnLast?: number;
-}
-function assertEditableRangeIndices(paragraph: Paragraph, startInlineIndex: number, endInlineIndex: number): void {
-    const length: number = paragraph.items.length;
-    if (!Number.isInteger(startInlineIndex) ||
-        !Number.isInteger(endInlineIndex) ||
-        startInlineIndex < 0 ||
-        endInlineIndex < startInlineIndex ||
-        endInlineIndex > length) {
-        throw new DocxError('content/invalid-editable-range', `Editable range indices out of range: start=${String(startInlineIndex)} end=${String(endInlineIndex)} length=${String(length)}`);
-    }
-}
-/**
- * Wrap an existing same-paragraph content slice in a new editable range.
- *
- * Indices refer to the current `paragraph.content` array **before** insertion:
- * the start marker is inserted at `startInlineIndex`, and the end marker is
- * inserted so that it follows the original slice
- * (`endInlineIndex + 1` after the start push). Enclosed content is not copied
- * or moved. Cross-paragraph authoring is not supported — use load/preserve for
- * multi-paragraph ranges.
- *
- * @param {Paragraph} paragraph - Paragraph that owns the inlines to wrap
- * @param {EditableRangeWrapOptions} options - Inclusive/exclusive indices and optional editor metadata
- * @returns {EditableRange} Live pair view for the new markers (pending id until save)
- * @example
- * ```ts
- * insertEditableRangeAt(paragraph, {
- *   startInlineIndex: 1,
- *   endInlineIndex: 2,
- *   editorGroup: 'editors',
- * });
- * ```
- * @private
- */
-export function insertEditableRangeAt(paragraph: Paragraph, options: EditableRangeWrapOptions): EditableRange {
-    assertEditableRangeIndices(paragraph, options.startInlineIndex, options.endInlineIndex);
-    const document: WordDocument = paragraph.owningDocument();
-    const rangeId: number = allocatePendingEditableRangeId(document);
-    const start: EditableRangeStart = new EditableRangeStart(rangeId, {
-        editorGroup: options.editorGroup,
-        editor: options.editor,
-        columnFirst: options.columnFirst,
-        columnLast: options.columnLast
-    });
-    const end: EditableRangeEnd = new EditableRangeEnd(rangeId);
-    paragraph.insertFeatureInlineAt(options.startInlineIndex, EDITABLE_RANGES, start);
-    // After inserting start, original exclusive end shifts by +1.
-    paragraph.insertFeatureInlineAt(options.endInlineIndex + 1, EDITABLE_RANGES, end);
-    return pairViewForMarkers(start, end);
-}
-/**
- * Options for {@link Paragraph.appendEditableRange}.
- *
- * @private
- */
-export interface AppendEditableRangeOptions {
-    /** Optional editor group (`w:edGrp`). */
-    editorGroup?: EditableRangeEditorGroup;
-    /** Optional single editor name (`w:ed`). */
-    editor?: string;
-    /** Optional first table column index (`w:colFirst`). */
-    columnFirst?: number;
-    /** Optional last table column index (`w:colLast`). */
-    columnLast?: number;
-}
-Paragraph.prototype.appendEditableRange = function (
-    this: Paragraph,
-    text: string,
-    options: AppendEditableRangeOptions = {}
-): EditableRange {
-    const document: WordDocument = this.owningDocument();
-    const rangeId: number = allocatePendingEditableRangeId(document);
-    const start: EditableRangeStart = new EditableRangeStart(rangeId, {
-        editorGroup: options.editorGroup,
-        editor: options.editor,
-        columnFirst: options.columnFirst,
-        columnLast: options.columnLast
-    });
+Paragraph.prototype.appendEditableRangeStart = function (this: Paragraph): EditableRangeStart {
+    const start: EditableRangeStart = new EditableRangeStart(this.owningDocument());
     this.appendFeatureInline(EDITABLE_RANGES, start);
-    this.appendText(text);
-    const end: EditableRangeEnd = new EditableRangeEnd(rangeId);
-    this.appendFeatureInline(EDITABLE_RANGES, end);
-    return pairViewForMarkers(start, end);
+    return start;
 };
-Paragraph.prototype.insertEditableRangeAt = function (this: Paragraph, options: EditableRangeWrapOptions): EditableRange {
-    return insertEditableRangeAt(this, options);
+/**
+ * Appends an end marker to this paragraph, paired with `editableRangeStart` or, when omitted,
+ * with the last editable range start in the document (DocIO `IWParagraph.AppendEditableRangeEnd`).
+ *
+ * @param {Paragraph} this - The paragraph receiving the marker.
+ * @param {EditableRangeStart} editableRangeStart - The start marker to close.
+ * @returns {EditableRangeEnd} The created end marker.
+ * @private
+ */
+Paragraph.prototype.appendEditableRangeEnd = function (this: Paragraph, editableRangeStart?: EditableRangeStart): EditableRangeEnd {
+    let start: EditableRangeStart | undefined = editableRangeStart;
+    if (start === undefined) {
+        for (const marker of collectEditableRangeMarkersInDocumentOrder(this.owningDocument())) {
+            if (marker instanceof EditableRangeStart) {
+                start = marker;
+            }
+        }
+    }
+    if (start === undefined) {
+        throw new DocxError('content/unknown-editable-range', 'There is no editable range start to close');
+    }
+    const end: EditableRangeEnd = new EditableRangeEnd(start.rangeId);
+    this.appendFeatureInline(EDITABLE_RANGES, end);
+    return end;
 };
 /**
  * Feature id string for editable-range markers (`editable-ranges`).

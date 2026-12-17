@@ -4,9 +4,10 @@ import { BodyItemCollection } from './body-item-collection';
 import { Paragraph } from './paragraph';
 
 /**
- * @private
  * Factory that creates a detached instance for typed `add()` / `insert()` with
  * no customer-supplied item (paragraph / table / block CC shells).
+ *
+ * @private
  */
 export type TypedItemFactory<T extends BodyItem> = () => T;
 
@@ -267,10 +268,11 @@ export class TypedBodyItemCollection<T extends BodyItem> implements Iterable<T> 
     }
 
     /**
+     * Replace the factory used by parameterless add/insert.
+     *
      * @param {TypedItemFactory<T> | undefined} factory - The factory.
      * @returns {void} Nothing is returned.
      * @private
-     * Replace the factory used by parameterless add/insert.
      */
     setFactory(factory: TypedItemFactory<T> | undefined): void {
         (this as unknown as { factory: TypedItemFactory<T> | undefined }).factory = factory;
@@ -370,7 +372,7 @@ export class TableCollection extends TypedBodyItemCollection<BodyItem> {
 /**
  * Block content controls in a section body (filtered view).
  *
- * @public
+ * @private
  */
 export class BlockContentControlCollection extends TypedBodyItemCollection<BodyItem> {
     /**
@@ -390,9 +392,10 @@ export class BlockContentControlCollection extends TypedBodyItemCollection<BodyI
 }
 
 /**
- * @private
  * Registration hooks so features can supply table / CC factories and filters
  * without core value-importing feature modules.
+ *
+ * @private
  */
 export type TypedCollectionHooks = {
     isTable?(item: BodyItem): boolean;
@@ -429,12 +432,13 @@ export function currentTypedCollectionHooks(): TypedCollectionHooks {
 }
 
 /**
- * @param {BodyItemCollection} items - The items.
- * @returns {TableCollection} The result.
- * @private
  * Live filter/factory over {@link currentTypedCollectionHooks} so long-lived
  * section collections do not permanently capture a pre-registration snapshot
  * (hooks object is replaced on each {@link registerTypedCollectionHooks} call).
+ *
+ * @param {BodyItemCollection} items - The items.
+ * @returns {TableCollection} The result.
+ * @private
  */
 export function createTableCollection(items: BodyItemCollection): TableCollection {
     const filter: TypedCollectionFilter<BodyItem> = (item: BodyItem): item is BodyItem => {
@@ -452,11 +456,12 @@ export function createTableCollection(items: BodyItemCollection): TableCollectio
 }
 
 /**
+ * Live filter/factory over {@link currentTypedCollectionHooks} (see
+ * {@link createTableCollection}).
+ *
  * @param {BodyItemCollection} items - The items.
  * @returns {BlockContentControlCollection} The result.
  * @private
- * Live filter/factory over {@link currentTypedCollectionHooks} (see
- * {@link createTableCollection}).
  */
 export function createBlockContentControlCollection(
     items: BodyItemCollection

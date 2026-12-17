@@ -10,6 +10,9 @@ import { LocaleContext } from '../localization/locale-context';
 import { isHttpUrl } from '../validation/url-check';
 import { localeDefaults } from '../localization/locale-defaults';
 
+/**
+ * @private
+ */
 export interface ApiRequestExecutionResult {
     ok: boolean;
     status: number;

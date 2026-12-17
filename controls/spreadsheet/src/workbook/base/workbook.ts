@@ -5,9 +5,8 @@ import { WorkbookModel } from './workbook-model';
 import { getWorkbookRequiredModules } from '../common/module';
 import { SheetModel, CellModel, ColumnModel, RowModel, getData, RangeModel, isHiddenRow, isHiddenCol, OpenSettingsModel } from './index';
 import { OpenOptions, BeforeOpenEventArgs, OpenFailureArgs, UndoRedoEventArgs } from '../../spreadsheet/common/interface';
-import { DefineName, CellStyle, updateRowColCount, getIndexesFromAddress, workbookLocale, getUpdatedRange, SpreadsheetWebMcpSettings, SpreadsheetWebMcpSettingsModel, FormControlModel } from '../common/index';
+import { DefineName, CellStyle, updateRowColCount, getIndexesFromAddress, workbookLocale, getUpdatedRange, FormControlModel } from '../common/index';
 import { BorderType, getSheetIndexFromAddress, CalculationMode, getISOTime, localeData } from '../common/index';
-import { WebMcpToolExecuteEventArgs, WebMcpTool, getWebMcpTools } from '../common/index';
 import * as events from '../common/event';
 import { CellStyleModel, DefineNameModel, HyperlinkModel, insertModel, InsertDeleteModelArgs, getAddressInfo } from '../common/index';
 import { setCellFormat, sheetCreated, deleteModel, ModelType, ProtectSettingsModel, ValidationModel, setLockCells } from '../common/index';
@@ -15,17 +14,18 @@ import { BeforeSaveEventArgs, SaveCompleteEventArgs, BeforeCellFormatArgs, Unpro
 import { SaveOptions, SetCellFormatArgs, ClearOptions, AutoFillSettings, AutoFillDirection, AutoFillType, dateToInt } from '../common/index';
 import { SortOptions, BeforeSortEventArgs, SortEventArgs, FindOptions, CellInfoEventArgs, ConditionalFormatModel } from '../common/index';
 import { FilterEventArgs, FilterOptions, BeforeFilterEventArgs, ChartModel, getCellIndexes, getCellAddress } from '../common/index';
-import { setMerge, MergeType, MergeArgs, ImageModel, FilterCollectionModel, SortCollectionModel, dataChanged } from '../common/index';
+import { setMerge, MergeType, MergeArgs, ImageModel, ShapeModel, FilterCollectionModel, SortCollectionModel, dataChanged } from '../common/index';
 import { getCell, skipDefaultValue, setCell, wrap as wrapText, OpenSettings } from './cell';
 import { DataBind, setRow, setColumn, InsertDeleteEventArgs, NumberFormatArgs, parseLocaleNumber, refreshRibbonIcons } from '../index';
 import { WorkbookSave, WorkbookFormula, WorkbookOpen, WorkbookSort, WorkbookFilter, WorkbookImage } from '../integrations/index';
-import { WorkbookChart } from '../integrations/index';
+import { WorkbookChart, WorkbookShape } from '../integrations/index';
 import { WorkbookNumberFormat, getFormatFromType } from '../integrations/number-format';
 import { WorkbookEdit, WorkbookCellFormat, WorkbookHyperlink, WorkbookInsert, WorkbookProtectSheet, WorkbookAutoFill } from '../actions/index';
 import { WorkbookDataValidation, WorkbookMerge, addListValidationDropdown, checkColumnValidation } from '../index';
 import { ServiceLocator } from '../services/index';
 import { setLinkModel, setImage, setChart, setAutoFill, BeforeCellUpdateArgs, updateCell, isNumber } from '../common/index';
-import { deleteChart, finiteAlert, formulaBarOperation, insertFormControl, processSheetComments, processSheetNotes } from '../../spreadsheet/common/event';
+import { deleteChart, finiteAlert, formulaBarOperation, processSheetComments, processSheetNotes } from '../../spreadsheet/common/event';
+import { setShape, deleteShape, insertFormControl } from '../../spreadsheet/common/event';
 import { beginAction, WorkbookFindAndReplace, getRangeIndexes, workbookEditOperation, clearCFRule, CFArgs, setCFRule } from '../index';
 import { WorkbookConditionalFormat } from '../actions/conditional-formatting';
 import { AutoFillSettingsModel, Spreadsheet } from '../..';
@@ -103,6 +103,9 @@ export class Workbook extends Component<HTMLElement> implements INotifyPropertyC
 
     /** @hidden */
     public isEdit: boolean = false;
+
+    /** @hidden */
+    public isShapeTextEdit: boolean = false;
 
     /**
      * Defines the width of the Spreadsheet. It accepts width as pixels, number, and percentage.
@@ -266,6 +269,14 @@ export class Workbook extends Component<HTMLElement> implements INotifyPropertyC
      */
     @Property(true)
     public allowFormControl: boolean;
+
+    /**
+     * It allows you to insert and manage shapes in a spreadsheet.
+     *
+     * @default true
+     */
+    @Property(true)
+    public allowShape: boolean;
 
     /**
      * It allows to enable/disable AutoFill functionalities.
@@ -514,48 +525,6 @@ export class Workbook extends Component<HTMLElement> implements INotifyPropertyC
     public beforeCellUpdate: EmitType<BeforeCellUpdateArgs>;
 
     /**
-     * Specifies whether the WebMCP integration is enabled in the Spreadsheet.
-     * When set to `true`, the Spreadsheet provides a set of tools with schema definitions and execute functions
-     * that allow AI models to perform actions within the spreadsheet context.
-     *
-     * @default false
-     */
-    @Property(false)
-    public enableWebMcp: boolean;
-
-    /**
-     * Specifies the WebMCP integration settings for the Spreadsheet.
-     * Use `name`, `tools`, and `exposedTo` to customize registration.
-     *
-     * @default {}
-     */
-    @Complex<SpreadsheetWebMcpSettingsModel>({}, SpreadsheetWebMcpSettings)
-    public webMcpSettings: SpreadsheetWebMcpSettingsModel;
-
-    /**
-     * Triggers before a WebMCP tool execution begins.
-     * Use this event to inspect, modify, or cancel the tool execution before it takes effect.
-     * ```html
-     * <div id='Spreadsheet'></div>
-     * ```
-     * ```typescript
-     * new Spreadsheet({
-     *     beforeWebMcpToolExecute: (args: WebMcpToolExecuteEventArgs) => {
-     *         // Cancel execution for restricted tools
-     *         if (args.toolName === 'editCell' && args.parameters?.address === 'A1') {
-     *             args.cancel = true;
-     *         }
-     *     }
-     *     ...
-     * }, '#Spreadsheet');
-     * ```
-     *
-     * @event beforeWebMcpToolExecute
-     */
-    @Event()
-    public beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
-
-    /**
      * It allows to enable/disable freeze pane functionality in spreadsheet.
      *
      * @default true
@@ -651,7 +620,7 @@ export class Workbook extends Component<HTMLElement> implements INotifyPropertyC
             DataBind, WorkbookSave, WorkbookOpen, WorkbookNumberFormat, WorkbookCellFormat, WorkbookEdit,
             WorkbookFormula, WorkbookSort, WorkbookHyperlink, WorkbookFilter, WorkbookInsert, WorkbookFindAndReplace,
             WorkbookDataValidation, WorkbookProtectSheet, WorkbookMerge, WorkbookConditionalFormat, WorkbookImage, WorkbookChart,
-            WorkbookAutoFill);
+            WorkbookShape, WorkbookAutoFill);
         this.commonCellStyle = {};
         if (options && options.cellStyle) { this.commonCellStyle = options.cellStyle; }
         if (this.getModuleName() === 'workbook') {
@@ -1165,19 +1134,6 @@ export class Workbook extends Component<HTMLElement> implements INotifyPropertyC
         return args.calcValue;
     }
 
-    /**
-     * Returns the WebMCP tool schema definitions for the specified tool names.
-     * When `toolNames` is omitted, schema definitions for all available tools are returned.
-     *
-     * @param {string[]} toolNames - Optional list of tool names to filter. When omitted, all tool schema definitions are returned.
-     * @returns {WebMcpTool[]} An array of tool schema definitions matching the specified names.
-     */
-    public getWebMcpTools(toolNames?: string[]): WebMcpTool[] {
-        const args: { toolNames?: string[], tools?: WebMcpTool[] } = { toolNames };
-        this.notify(getWebMcpTools, args);
-        return args.tools || [];
-    }
-
     private initEmptySheet(): void {
         if (!this.sheets.length) {
             this.createSheet();
@@ -1386,6 +1342,7 @@ export class Workbook extends Component<HTMLElement> implements INotifyPropertyC
      * @param {boolean} jsonConfig.ignoreWrap - If true, text wrapping settings will be excluded when loading the JSON data.
      * @param {boolean} jsonConfig.ignoreChart - If true, charts will be excluded when loading the JSON data.
      * @param {boolean} jsonConfig.ignoreImage - If true, images will be excluded when loading the JSON data.
+     * @param {boolean} jsonConfig.ignoreShape - If true, shapes will be excluded when loading the JSON data.
      * @param {boolean} jsonConfig.ignoreNote -  If true, notes will be excluded when loading the JSON data.
      * @returns {void} - Opens the specified JSON object.
      */
@@ -1407,6 +1364,7 @@ export class Workbook extends Component<HTMLElement> implements INotifyPropertyC
                     wrap: jsonConfig.ignoreWrap,
                     chart: jsonConfig.ignoreChart,
                     image: jsonConfig.ignoreImage,
+                    shape: jsonConfig.ignoreShape,
                     notes: jsonConfig.ignoreNote
                 };
                 if (jsonConfig.ignoreFreezePane) { skipProps.push(...['frozenColumns', 'frozenRows']); }
@@ -1500,6 +1458,7 @@ export class Workbook extends Component<HTMLElement> implements INotifyPropertyC
      * @param {boolean} jsonConfig.ignoreWrap - If true, text wrapping settings will be excluded from the JSON output.
      * @param {boolean} jsonConfig.ignoreChart - If true, charts will be excluded from the JSON output.
      * @param {boolean} jsonConfig.ignoreImage - If true, images will be excluded from the JSON output.
+     * @param {boolean} jsonConfig.ignoreShape - If true, shape will be excluded from the JSON output.
      * @param {boolean} jsonConfig.ignoreNote -  If true, notes will be excluded from the JSON output.
      * @returns {Promise<object>} - To Saves the Spreadsheet data as JSON object.
      */
@@ -2001,6 +1960,16 @@ export class Workbook extends Component<HTMLElement> implements INotifyPropertyC
     }
 
     /**
+     * Used to set the shape in spreadsheet.
+     *
+     * @param {ShapeModel} shapes - Specifies the options to insert shape in spreadsheet.
+     * @returns {void} - To set the shape in spreadsheet.
+     */
+    public insertShape(shapes: ShapeModel[]): void {
+        this.notify(setShape, { options: shapes, isPublic: true });
+    }
+
+    /**
      * Used to perform autofill action based on the specified range in spreadsheet.
      *
      * @param {string} fillRange - Specifies the fill range.
@@ -2045,6 +2014,17 @@ export class Workbook extends Component<HTMLElement> implements INotifyPropertyC
      */
     public deleteChart(id?: string): void {
         this.notify(deleteChart, { id: id });
+    }
+
+    /**
+     * Used to delete the shape from spreadsheet.
+     *
+     * @param {string} id - Specifies the shape id.
+     * @param {number | string} sheet - Specifies the sheet index or name in spreadsheet.
+     * @returns {void} - To delete the shape from spreadsheet.
+     */
+    public deleteShape(id: string, sheet?: number | string): void {
+        this.notify(deleteShape, { id: id, sheet: sheet ? sheet : this.activeSheetIndex, isPublic: true });
     }
 
     /**

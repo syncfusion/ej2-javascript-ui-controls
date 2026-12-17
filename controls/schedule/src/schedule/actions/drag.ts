@@ -11,7 +11,7 @@ import { VerticalEvent } from '../event-renderer/vertical-view';
 import * as cls from '../base/css-constant';
 import * as events from '../base/constant';
 import * as util from '../base/util';
-import { NavigationDirection, View } from '../base/type';
+import { NavigationDirection, View, EventDragRestriction } from '../base/type';
 
 const MINUTES_PER_DAY: number = 1440;
 const EXACT_MIN_INTERVAL: number = 30;
@@ -55,6 +55,10 @@ export class DragAndDrop extends ActionBase {
     private isExactAnchorSnap: boolean = false;
     private exactGrabMs: number = 0;
     private exactCloneOffset: number = 0;
+    private restriction: EventDragRestriction = 'None';
+    private originalStart: Date = null;
+    private originalEnd: Date = null;
+    private originalGroupIndex: number = 0;
 
     public wireDragEvent(element: HTMLElement): void {
         new Draggable(element, {
@@ -190,6 +194,10 @@ export class DragAndDrop extends ActionBase {
                     pointerEvents: 'none'
                 });
             }
+            if (this.restriction === 'Resource') {
+                // the time is locked, so the clone keeps the vertical position of the original event whatever the cursor does
+                return { left: leftValue, top: formatUnit(this.actionObj.element.offsetTop) };
+            }
             let top: number = parseInt(<string>e.top, 10);
             top = top < 0 ? 0 : top;
             if (this.slotsUptoCursor < 0) {
@@ -267,6 +275,12 @@ export class DragAndDrop extends ActionBase {
             this.actionObj.start = eventObj[this.parent.eventFields.startTime] as Date;
             this.actionObj.end = eventObj[this.parent.eventFields.endTime] as Date;
             this.actionObj.groupIndex = parseInt(this.actionObj.element.getAttribute('data-group-index') || '0', 10);
+            this.originalStart = new Date(this.actionObj.start.getTime());
+            this.originalEnd = new Date(this.actionObj.end.getTime());
+            this.originalGroupIndex = this.actionObj.groupIndex;
+            this.restriction = (this.parent.activeViewOptions.group.resources.length > 0 && !this.parent.uiStateValues.isGroupAdaptive &&
+                (this.parent.eventDragRestriction === 'Resource' || this.parent.eventDragRestriction === 'Time')) ?
+                this.parent.eventDragRestriction : 'None';
             // An all-day event has no time of day: it moves by whole days (months in grouped Timeline year) like in Slot mode
             this.isExactAllDay = !!eventObj[this.parent.eventFields.isAllDay];
             this.isExactDayDrag = this.parent.eventBase.isExactDayCellView() && !this.isExactAllDay;
@@ -292,6 +306,9 @@ export class DragAndDrop extends ActionBase {
                 this.isExactIntervalSnap = true;
             }
             this.actionObj.navigation = dragEventArgs.navigation;
+            if (this.restriction === 'Resource' && this.actionObj.navigation) {
+                this.actionObj.navigation.enable = false;
+            }
             this.actionObj.scroll = dragEventArgs.scroll;
             this.enableCurrentViewDrag = dragArgs.dragWithinRange && !dragArgs.navigation.enable && this.parent.allowMultiDrag;
             this.actionObj.excludeSelectors = dragEventArgs.excludeSelectors;
@@ -430,6 +447,7 @@ export class DragAndDrop extends ActionBase {
         this.updateScrollPosition(e);
         this.updateNavigatingPosition(e);
         this.updateDraggingDateTime(e);
+        this.applyDragRestriction();
         this.updateExactFeedback(e);
         const dragArgs: DragEventArgs = {
             data: eventObj, event: e, element: this.actionObj.element, startTime: this.actionObj.start,
@@ -457,6 +475,49 @@ export class DragAndDrop extends ActionBase {
         }
     }
 
+    /**
+     * Keeps the dragged values on the axis the restriction forbids. It is the single place of the rule, so a drop without
+     * a final drag event cannot save a forbidden change.
+     *
+     * @returns {void}
+     */
+    private applyDragRestriction(): void {
+        if (this.restriction === 'Resource') {
+            this.actionObj.start = new Date(this.originalStart.getTime());
+            this.actionObj.end = new Date(this.originalEnd.getTime());
+            this.actionObj.isAllDay = null;
+        } else if (this.restriction === 'Time') {
+            this.actionObj.groupIndex = this.originalGroupIndex;
+        }
+    }
+
+    private getCellDay(cell: HTMLElement): number {
+        return util.resetTime(new Date(parseInt(cell.getAttribute('data-date'), 10))).getTime();
+    }
+
+    /**
+     * Returns the cell of the resource and day that the restriction allows, instead of the cell under the cursor.
+     *
+     * @param {HTMLElement[]} cells - Specifies the cells to search.
+     * @param {HTMLElement} target - Specifies the cell under the cursor.
+     * @returns {HTMLElement} The allowed cell, or the target when none is found.
+     */
+    private getRestrictedCell(cells: HTMLElement[], target: HTMLElement): HTMLElement {
+        if (this.restriction === 'None' || !target || !target.getAttribute('data-date')) {
+            return target;
+        }
+        const groupIndex: number = this.restriction === 'Time' ? this.originalGroupIndex :
+            parseInt(target.getAttribute('data-group-index'), 10);
+        const day: number = this.restriction === 'Time' ? this.getCellDay(target) : util.resetTime(new Date(this.originalStart.getTime())).getTime();
+        for (const cell of cells) {
+            if (cell.getAttribute('data-date') && parseInt(cell.getAttribute('data-group-index'), 10) === groupIndex &&
+                this.getCellDay(cell) === day) {
+                return cell;
+            }
+        }
+        return target;
+    }
+
     private dragStop(e: MouseEvent): void {
         this.isCursorAhead = false;
         this.isPreventMultiDrag = false;
@@ -475,8 +536,9 @@ export class DragAndDrop extends ActionBase {
         }
         const target: HTMLElement = ((e.target as Element).classList && (!(e.target as Element).classList.contains('e-work-cells') && this.parent.cellTemplate) ?
             closest(e.target as Element, '.e-work-cells') : e.target) as HTMLElement;
+        this.applyDragRestriction();
         const dragArgs: DragEventArgs = {
-            cancel: false, data: this.getChangedData(this.updatedData), selectedData: this.updatedData,
+            cancel: false, data: this.getChangedData(this.restriction === 'Time' ? [] : this.updatedData), selectedData: this.updatedData,
             event: e, element: this.actionObj.element, target: target
         };
         this.actionObj.action = null;
@@ -665,7 +727,7 @@ export class DragAndDrop extends ActionBase {
                 !(closest(this.actionObj.target as Element, 'td').classList.contains(cls.ALLDAY_CELLS_CLASS)))) {
             return;
         }
-        if (this.parent.activeViewOptions.timeScale.enable) {
+        if (this.parent.activeViewOptions.timeScale.enable && this.restriction !== 'Resource') {
             this.swapDragging(e);
         }
         const dragArea: HTMLElement = this.parent.element.querySelector('.' + cls.CONTENT_WRAP_CLASS) as HTMLElement;
@@ -711,11 +773,17 @@ export class DragAndDrop extends ActionBase {
             closest(this.actionObj.target as Element, 'td').classList.contains(cls.ALLDAY_CELLS_CLASS))) {
             index = (closest((<HTMLTableCellElement>this.actionObj.target), 'td') as HTMLTableCellElement).cellIndex;
         }
-        const colIndex: number = isNullOrUndefined(index) ? (<HTMLTableCellElement>closest(this.actionObj.clone, 'td')).cellIndex : index;
-        this.actionObj.index = colIndex;
+        let colIndex: number = isNullOrUndefined(index) ? (<HTMLTableCellElement>closest(this.actionObj.clone, 'td')).cellIndex : index;
         if (isNullOrUndefined(tr)) {
+            this.actionObj.index = colIndex;
             return;
         }
+        if (this.restriction !== 'None') {
+            const cells: HTMLElement[] = [].slice.call(tr.children);
+            const allowed: HTMLElement = this.getRestrictedCell(cells, cells[parseInt(colIndex.toString(), 10)]);
+            colIndex = cells.indexOf(allowed) < 0 ? colIndex : cells.indexOf(allowed);
+        }
+        this.actionObj.index = colIndex;
         const td: HTMLElement = tr.children[parseInt(colIndex.toString(), 10)] as HTMLElement;
         if (this.parent.activeViewOptions.group.resources.length > 0 && !this.parent.uiStateValues.isGroupAdaptive) {
             this.actionObj.groupIndex = parseInt(td.getAttribute('data-group-index'), 10);
@@ -746,6 +814,10 @@ export class DragAndDrop extends ActionBase {
             const index: number = this.parent.activeViewOptions.group.byDate || (this.parent.virtualScrollModule &&
                 !this.parent.activeViewOptions.timeScale.enable) ? colIndex : undefined;
             this.updateAllDayEvents(dragStart, dragEnd, index);
+        }
+        if (this.restriction === 'Resource') {
+            dragStart = new Date(this.originalStart.getTime());
+            dragEnd = new Date(this.originalEnd.getTime());
         }
         this.actionObj.start = new Date(+dragStart);
         this.actionObj.end = new Date(+dragEnd);
@@ -1107,6 +1179,9 @@ export class DragAndDrop extends ActionBase {
             const cellTable: Element = closest(td, 'table') || this.parent.element;
             const workCells: HTMLElement[] = [].slice.call(cellTable.querySelectorAll('.' + cls.WORK_CELLS_CLASS));
             td = <HTMLTableCellElement>workCells[this.actionObj.index];
+            if (this.restriction !== 'None') {
+                td = this.getRestrictedCell(workCells, td) as HTMLTableCellElement;
+            }
             const currentDate: Date = this.parent.getDateFromElement(td);
             if (!isNullOrUndefined(currentDate)) {
                 if (this.parent.activeViewOptions.group.resources.length > 0) {
@@ -1123,6 +1198,9 @@ export class DragAndDrop extends ActionBase {
                 }
                 if (this.parent.eventBase.isExactGroupedYear() && !this.isExactIntervalSnap) {
                     this.keepDayOfMonth(dragStart, eventObj[this.parent.eventFields.startTime] as Date);
+                }
+                if (this.restriction === 'Resource') {
+                    dragStart.setTime(this.originalStart.getTime());
                 }
                 const dragEnd: Date = new Date(dragStart.getTime());
                 dragEnd.setMilliseconds(eventDuration);
@@ -1377,6 +1455,9 @@ export class DragAndDrop extends ActionBase {
         if (this.isExactIntervalSnap) {
             eventStart = this.getExactSnappedStart(eventStart);
         }
+        if (this.restriction === 'Resource') {
+            eventStart = new Date(this.originalStart.getTime());
+        }
         const eventEnd: Date = new Date(eventStart.getTime());
         eventEnd.setMilliseconds(eventDuration);
         let eventsData: Record<string, any>[] = [this.getUpdatedEvent(eventStart, eventEnd, this.actionObj.event)];
@@ -1554,7 +1635,8 @@ export class DragAndDrop extends ActionBase {
         rowIndex = (rowIndex < 0) ? 0 : (rowIndex > trCollection.length - 1) ? trCollection.length - 1 : rowIndex;
         const targetCell: HTMLElement = closest((<HTMLElement>this.actionObj.target), 'td') as HTMLElement;
         const fixedWrap: HTMLElement = targetCell ? closest(targetCell, '.' + cls.FIXED_CONTENT_WRAP_CLASS) as HTMLElement : null;
-        if (fixedWrap && this.parent.fixedRowsModule) {
+        if (fixedWrap && this.parent.fixedRowsModule &&
+            (this.restriction !== 'Time' || parseInt(targetCell.getAttribute('data-group-index'), 10) === this.originalGroupIndex)) {
             const fixedContainer: HTMLElement = fixedWrap.querySelector('.' + cls.FIXED_EVENT_TABLE_CLASS +
                 ' .' + cls.APPOINTMENT_CONTAINER_CLASS + '[data-group-index="' + targetCell.getAttribute('data-group-index') + '"]');
             if (fixedContainer) {
@@ -1569,6 +1651,11 @@ export class DragAndDrop extends ActionBase {
                 return;
             }
         }
+        if (this.restriction === 'Time') {
+            const containers: Element[] = [].slice.call(dragArea.querySelectorAll('.e-appointment-container:not(.e-hidden)'));
+            const originalRow: number = containers.indexOf(closest(this.actionObj.element, '.' + cls.APPOINTMENT_CONTAINER_CLASS));
+            rowIndex = originalRow < 0 ? rowIndex : originalRow;
+        }
         this.actionObj.index = rowIndex;
         const eventContainer: Element = dragArea.querySelectorAll('.e-appointment-container:not(.e-hidden)').item(rowIndex);
         let eventWrapper: HTMLElement = eventContainer.querySelector('.' + cls.APPOINTMENT_WRAPPER_CLASS) as HTMLElement;
@@ -1580,13 +1667,16 @@ export class DragAndDrop extends ActionBase {
         const td: HTMLTableCellElement = closest((<HTMLTableCellElement>this.actionObj.target), 'td') as HTMLTableCellElement;
         this.actionObj.groupIndex = (td && !isNaN(parseInt(td.getAttribute('data-group-index'), 10)))
             ? parseInt(td.getAttribute('data-group-index'), 10) : this.actionObj.groupIndex;
+        if (this.restriction === 'Time') {
+            this.actionObj.groupIndex = this.originalGroupIndex;
+        }
         if (!isNullOrUndefined(this.parent.eventDragArea)) {
             return;
         }
         let top: number = this.parent.getElementHeight((<HTMLElement>trCollection[parseInt(rowIndex.toString(), 10)])) * rowIndex;
         if (this.parent.rowAutoHeight) {
             const cursorElement: HTMLElement = this.getCursorElement(e);
-            if (cursorElement) {
+            if (cursorElement && this.restriction !== 'Time') {
                 top = cursorElement.classList.contains(cls.WORK_CELLS_CLASS) ? cursorElement.offsetTop :
                     (cursorElement.offsetParent && cursorElement.offsetParent.classList.contains(cls.APPOINTMENT_CLASS)) ?
                         (cursorElement.offsetParent as HTMLElement).offsetTop : top;

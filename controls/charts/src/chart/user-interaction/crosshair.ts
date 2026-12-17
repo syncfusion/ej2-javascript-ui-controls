@@ -96,7 +96,8 @@ export class Crosshair {
         }
         // Tooltip for chart series.
         if (!chart.disableTrackTooltip) {
-            if (chart.crosshair.enable && withInBounds(chart.mouseX, chart.mouseY, chart.chartAxisLayoutPanel.seriesClipRect)) {
+            if (chart.crosshair.enable && withInBounds(chart.mouseX, chart.mouseY, chart.chartAxisLayoutPanel.seriesClipRect) &&
+                !(chart.axisBreakModule && chart.axisBreakModule.isMouseInGap(chart))) {
                 if (chart.startMove || !chart.isTouch) {
                     this.crosshair();
                 }
@@ -185,6 +186,23 @@ export class Crosshair {
     }
 
     /**
+     * Returns the crosshair group in the overlay svg above the WebGL canvas, or null when boost is not drawing.
+     *
+     * @returns {HTMLElement} - The group.
+     */
+    private getOverlayGroup(): HTMLElement {
+        const chart: Chart = this.chart;
+        const overlay: Element = chart.boostModule ? chart.boostModule.getOverlay() : null;
+        if (!overlay) { return null; }
+        let group: HTMLElement = document.getElementById(this.elementID + '_Crosshair_Overlay');
+        if (!group || group.parentNode !== overlay) {
+            group = chart.renderer.createGroup({ id: this.elementID + '_Crosshair_Overlay', style: 'pointer-events:none;' }) as HTMLElement;
+            overlay.insertBefore(group, overlay.firstChild);
+        }
+        return group;
+    }
+
+    /**
      * Renders the crosshair.
      *
      * @returns {void}
@@ -202,7 +220,7 @@ export class Crosshair {
         let tooltipdiv: Element = document.getElementById(this.elementID + '_tooltip');
         const chartRect: Rect = chart.chartAxisLayoutPanel.seriesClipRect;
         const crossGroup: HTMLElement = chart.enableCanvas ? document.getElementById(this.elementID + '_Secondary_Element') :
-            document.getElementById(this.elementID + '_UserInteraction');
+            this.getOverlayGroup() || document.getElementById(this.elementID + '_UserInteraction');
         let crosshairsvg: Element;
         let cross: HTMLElement = document.getElementById(this.elementID + '_Crosshair');
         if (chart.enableCanvas) {
@@ -563,6 +581,8 @@ export class Crosshair {
         });
     }
 
+
+
     private tooltipLocation(text: string[] | string, axis: Axis, bounds: Rect, axisRect: Rect): Rect {
 
         const padding: number = 5; const arrowPadding: number = 9;
@@ -664,7 +684,7 @@ export class Crosshair {
     public removeCrosshair(duration: number): void {
         const chart: Chart = this.chart;
         const crosshair: HTMLElement = chart.enableCanvas ? document.getElementById(this.elementID + '_Crosshair') :
-            document.getElementById(this.elementID + '_UserInteraction');
+            document.getElementById(this.elementID + '_Crosshair_Overlay') || document.getElementById(this.elementID + '_UserInteraction');
         const crosshairtooltip: HTMLElement = chart.enableCanvas ? document.getElementById(this.elementID + '_crosshair_axis') : null;
         this.stopAnimation();
         if (crosshair && crosshair.getAttribute('opacity') !== '0') {

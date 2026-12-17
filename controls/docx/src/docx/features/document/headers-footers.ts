@@ -1,9 +1,12 @@
 import { Body } from './body';
 import { BlockContent, Paragraph } from './paragraph';
+import { ParagraphItem, ParagraphItemOwner } from './paragraph-item';
+import { DetachedObjectError } from '../../core/errors/docx-error';
 import { Document, WordDocument } from './document';
 import { Section } from './section';
+import { Sections } from './sections';
 import { Watermark } from '../watermark/model';
-import { DetachedObjectError } from '../../core/errors/docx-error';
+
 
 /**
  * OOXML header/footer reference slot (`default` | `first` | `even`).
@@ -15,9 +18,18 @@ export type HeaderFooterSlotRef = 'default' | 'first' | 'even';
 /**
  * Header vs footer story kind.
  *
- * @public
+ * @private
  */
 export type HeaderFooterKind = 'header' | 'footer';
+
+/**
+ * The type of a header or footer, in .NET `HeaderFooterType` index order.
+ *
+ * @private
+ */
+export type HeaderFooterSlotType = 'evenHeader' | 'oddHeader' | 'evenFooter' | 'oddFooter' | 'firstPageHeader' | 'firstPageFooter';
+
+const SLOT_TYPES: HeaderFooterSlotType[] = ['evenHeader', 'oddHeader', 'evenFooter', 'oddFooter', 'firstPageHeader', 'firstPageFooter'];
 
 /**
  * Header or footer story body.
@@ -28,7 +40,7 @@ export type HeaderFooterKind = 'header' | 'footer';
  *
  * @public
  */
-export class HeaderFooter extends Body {
+export class HeaderFooter extends Body implements ParagraphItemOwner {
     private readonly kindValue: HeaderFooterKind;
     private readonly refTypeValue: HeaderFooterSlotRef;
     private relationshipIdValue: string;
@@ -84,23 +96,52 @@ export class HeaderFooter extends Body {
     }
 
     /**
-     * Gets the watermark held by this header or footer, when any.
+     * Gets or sets the watermark associated with this header or footer.
      *
-     * @private
+     * @public
      */
     get watermark(): Watermark | undefined {
         return this.watermarkValue;
     }
 
+    set watermark(value: Watermark | undefined) {
+        if (value === undefined && this.watermarkValue === undefined) {
+            return;
+        }
+        this.ensureMaterializedForMutation();
+        this.bindWatermark(value);
+        this.runSync();
+    }
+
     /**
+     * Assigns the watermark without materializing the part or marking it changed (load / initial bind).
+     *
      * @param {Watermark | undefined} value - The watermark.
      * @returns {void} Nothing is returned.
      * @private
      */
-    setWatermark(value: Watermark | undefined): void {
+    bindWatermark(value: Watermark | undefined): void {
+        const previous: Watermark | undefined = this.watermarkValue;
+        if (previous !== undefined && previous !== value && previous.owner === this) {
+            previous.detach();
+        }
         this.watermarkValue = value;
         if (value !== undefined) {
-            value.setOwner(this);
+            // A watermark shared by several headers and footers is owned by the one it was assigned to last.
+            value.attach(this);
+        }
+    }
+
+    /**
+     * Confirms that `target` is the watermark of this header or footer.
+     *
+     * @param {ParagraphItem} target - The watermark.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    assertAttachedItem(target: ParagraphItem): void {
+        if (target !== this.watermarkValue) {
+            throw new DetachedObjectError('This watermark is no longer attached');
         }
     }
 
@@ -115,7 +156,7 @@ export class HeaderFooter extends Body {
         const body: Body = super.clone();
         const copy: HeaderFooter = new HeaderFooter(section, this.kindValue, this.refTypeValue, body.listBlocks());
         if (this.watermarkValue !== undefined) {
-            copy.setWatermark(this.watermarkValue.clone());
+            copy.bindWatermark(this.watermarkValue.clone());
         }
         return copy;
     }
@@ -127,6 +168,54 @@ export class HeaderFooter extends Body {
      */
     get kind(): HeaderFooterKind {
         return this.kindValue;
+    }
+
+    /**
+     * Gets or sets a value indicating whether this header or footer is linked to the header or footer of the previous section.
+     * It is linked when the section is not the first one and this story has no content. Setting `true` clears the content;
+     * setting `false` copies the content of the nearest previous section (or adds an empty paragraph).
+     *
+     * @returns {boolean} `true` if linked to the previous section; otherwise `false`.
+     * @public
+     */
+    get linkToPrevious(): boolean {
+        const section: Section | undefined = this.owningSection();
+        if (section === undefined) {
+            return false;
+        }
+        return section.owningDocument().sections.indexOf(section) > 0 && this.items.count === 0;
+    }
+
+    set linkToPrevious(value: boolean) {
+        if (this.linkToPrevious === value) {
+            return;
+        }
+        if (value) {
+            this.items.clear();
+            return;
+        }
+        const section: Section | undefined = this.owningSection();
+        const sections: Sections = section.owningDocument().sections;
+        for (let i: number = sections.indexOf(section) - 1; i >= 0; i--) {
+            const source: HeaderFooter = this.slotOf(sections[i as number]);
+            if (source.items.count > 0) {
+                for (const item of source.items.toArray()) {
+                    this.items.add(item.clone());
+                }
+                break;
+            }
+        }
+        if (this.items.count === 0) {
+            this.paragraphs.add(new Paragraph(undefined));
+        }
+    }
+
+    private slotOf(section: Section): HeaderFooter {
+        const slots: HeadersFooters = section.headersFooters;
+        if (this.kindValue === 'header') {
+            return this.refTypeValue === 'default' ? slots.oddHeader : this.refTypeValue === 'first' ? slots.firstPageHeader : slots.evenHeader;
+        }
+        return this.refTypeValue === 'default' ? slots.oddFooter : this.refTypeValue === 'first' ? slots.firstPageFooter : slots.evenFooter;
     }
 
     /**
@@ -148,21 +237,23 @@ export class HeaderFooter extends Body {
     }
 
     /**
+     * Bind or rebind the relationship id after lazy part creation.
+     *
      * @param {string} relationshipId - The relationship id.
      * @returns {void} Nothing is returned.
      * @private
-     * Bind or rebind the relationship id after lazy part creation.
      */
     bindRelationshipId(relationshipId: string): void {
         this.relationshipIdValue = relationshipId;
     }
 
     /**
+     * Feature wires lazy part creation and catalog block sync.
+     *
      * @param {Function} materialize - The materialize.
      * @param {Function} sync - The sync.
      * @returns {void} Nothing is returned.
      * @private
-     * Feature wires lazy part creation and catalog block sync.
      */
     bindLifecycleHandlers(materialize: () => void, sync: () => void): void {
         this.materializeHandler = materialize;
@@ -171,20 +262,22 @@ export class HeaderFooter extends Body {
     }
 
     /**
+     * Unregistered placeholder: mutations throw feature-not-registered.
+     *
      * @returns {void} Nothing is returned.
      * @private
-     * Unregistered placeholder: mutations throw feature-not-registered.
      */
     markFeatureRequiredOnMutate(): void {
         this.requireFeatureOnMutate = true;
     }
 
     /**
+     * Replace internal store without materializing or marking the part dirty
+     * (catalog load / initial bind).
+     *
      * @param {ReadonlyArray<BlockContent>} items - The items.
      * @returns {void} Nothing is returned.
      * @private
-     * Replace internal store without materializing or marking the part dirty
-     * (catalog load / initial bind).
      */
     replaceItemsSilent(items: ReadonlyArray<BlockContent>): void {
         this.suppressSync = true;
@@ -218,12 +311,13 @@ export class HeaderFooter extends Body {
     }
 
     /**
-     * @param {Paragraph} target - The target.
-     * @returns {void} Nothing is returned.
-     * @private
      * Nested paragraph/item mutation path: materialize + catalog dirty.
      * Block-level replace already runs sync; in-place TextRange/format edits
      * only reach Body via assertAttachedParagraph and must dirty the part too.
+     *
+     * @param {Paragraph} target - The target.
+     * @returns {void} Nothing is returned.
+     * @private
      */
     assertAttachedParagraph(target: Paragraph): void {
         this.ensureMaterializedForMutation();
@@ -322,10 +416,11 @@ export class HeadersFooters {
     }
 
     /**
+     * Bind the owning section (called from {@link Section} construction).
+     *
      * @param {Section} section - The section.
      * @returns {void} Nothing is returned.
      * @private
-     * Bind the owning section (called from {@link Section} construction).
      */
     bindSection(section: Section): void {
         this.section = section;
@@ -386,6 +481,78 @@ export class HeadersFooters {
     }
 
     /**
+     * Gets the header of the odd (default) pages. Same as {@link HeadersFooters.oddHeader}.
+     *
+     * @public
+     */
+    get header(): HeaderFooter {
+        return this.oddHeader;
+    }
+
+    /**
+     * Gets the footer of the odd (default) pages. Same as {@link HeadersFooters.oddFooter}.
+     *
+     * @public
+     */
+    get footer(): HeaderFooter {
+        return this.oddFooter;
+    }
+
+    /**
+     * Gets a value indicating whether all the headers and footers are empty.
+     *
+     * @returns {boolean} `true` if every header and footer has no content; otherwise `false`.
+     * @public
+     */
+    get isEmpty(): boolean {
+        return this.toArray().every((hf: HeaderFooter): boolean => hf.items.count === 0);
+    }
+
+    /**
+     * Gets the header or footer by its zero-based index: 0 EvenHeader, 1 OddHeader, 2 EvenFooter, 3 OddFooter,
+     * 4 FirstPageHeader, 5 FirstPageFooter.
+     *
+     * @param {number} index - The index, 0 to 5.
+     * @returns {HeaderFooter} The header or footer.
+     * @public
+     */
+    get(index: number): HeaderFooter {
+        if (index < 0 || index > 5 || Math.floor(index) !== index) {
+            throw new RangeError('index must be between 0 and 5');
+        }
+        return this.getByType(SLOT_TYPES[index as number]);
+    }
+
+    /**
+     * Gets the header or footer by its type.
+     *
+     * @param {HeaderFooterSlotType} type - The header or footer type.
+     * @returns {HeaderFooter} The header or footer.
+     * @public
+     */
+    getByType(type: HeaderFooterSlotType): HeaderFooter {
+        switch (type) {
+        case 'evenHeader': return this.evenHeader;
+        case 'oddHeader': return this.oddHeader;
+        case 'evenFooter': return this.evenFooter;
+        case 'oddFooter': return this.oddFooter;
+        case 'firstPageHeader': return this.firstPageHeader;
+        case 'firstPageFooter': return this.firstPageFooter;
+        }
+        throw new Error('Invalid header/footer type');
+    }
+
+    /**
+     * Gets the six headers and footers in index order (see {@link HeadersFooters.get}).
+     *
+     * @returns {HeaderFooter[]} The headers and footers.
+     * @private
+     */
+    toArray(): HeaderFooter[] {
+        return SLOT_TYPES.map((type: HeaderFooterSlotType): HeaderFooter => this.getByType(type));
+    }
+
+    /**
      * Gets or sets a value indicating whether the link to previous option is enabled.
      *
      * @public
@@ -409,11 +576,12 @@ export class HeadersFooters {
     }
 
     /**
+     * Clone every materialized header/footer slot of `source` into this instance.
+     *
      * @param {HeadersFooters} source - Source slots.
      * @param {Section} section - Section that owns the cloned slots.
      * @returns {void} Nothing is returned.
      * @private
-     * Clone every materialized header/footer slot of `source` into this instance.
      */
     cloneFrom(source: HeadersFooters, section: Section): void {
         this.section = section;
@@ -543,11 +711,12 @@ let linkToPreviousHandler: LinkToPreviousHandler | undefined;
 let linkToPreviousQuery: LinkToPreviousQuery | undefined;
 
 /**
+ * Feature registers package-side linkToPrevious apply/query.
+ *
  * @param {LinkToPreviousHandler} apply - The apply.
  * @param {LinkToPreviousQuery} query - The query.
  * @returns {void} Nothing is returned.
  * @private
- * Feature registers package-side linkToPrevious apply/query.
  */
 export function registerHeadersFootersLinkToPreviousHandlers(
     apply: LinkToPreviousHandler,

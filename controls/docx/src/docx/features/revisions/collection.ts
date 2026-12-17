@@ -7,8 +7,9 @@ import {
     TextRange
 } from '../document/text-range';
 import { DrawingShape } from '../drawing/drawing-shape';
+import { BlockContentControl, InlineContentControl } from '../content-controls/index';
 import { elementChildren, isWml, wmlElement, wValAttribute } from '../document/wml';
-import { OpenXmlChild, OpenXmlElement, WML_TRANSITIONAL_NAMESPACE } from '../../core/xml/index';
+import { OpenXmlAttribute, OpenXmlChild, OpenXmlElement, WML_TRANSITIONAL_NAMESPACE } from '../../core/xml/index';
 import { CharacterFormat, CharacterFormatSnapshot, parseCharacterFormat } from '../document/character-format';
 import { ParagraphFormat, parseParagraphFormat } from '../document/paragraph-format';
 import { Body } from '../document/body';
@@ -35,6 +36,7 @@ import {
     revisionHostDocuments
 } from './index';
 
+
 /**
  * Represents a tracked change in a document, as reported by {@link RevisionCollection}.
  *
@@ -55,6 +57,7 @@ import {
 export class Revision {
     private readonly source: RevisionSource;
     private resolved: boolean = false;
+    private readonly childRevisionList: Revision[] = [];
     /**
      * @param {RevisionSource} source - The backing tracked change.
      * @private
@@ -166,6 +169,51 @@ export class Revision {
      */
     isActive(): boolean {
         return !this.resolved && this.source.isPresent();
+    }
+    /**
+     * Gets the name of a move revision (the name of its move range). It is an empty string for every other revision type.
+     *
+     * @returns {string} The move range name, or an empty string.
+     * @private
+     */
+    get name(): string {
+        const identifier: string | undefined = this.source.moveIdentifier;
+        return identifier === undefined ? '' : identifier;
+    }
+    /**
+     * Gets the revisions that belong to this revision but are not listed separately in the document revisions: the changes
+     * of other authors made inside a row, a field or a move that this revision covers.
+     *
+     * @returns {ReadonlyArray<Revision>} The child revisions; empty when there are none.
+     * @private
+     */
+    get childRevisions(): ReadonlyArray<Revision> {
+        return this.childRevisionList;
+    }
+    /**
+     * Adds a child revision. A revision is added once and never to itself.
+     *
+     * @param {Revision} revision - The child revision.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    addChildRevision(revision: Revision): void {
+        if (revision !== this && this.childRevisionList.indexOf(revision) < 0) {
+            this.childRevisionList.push(revision);
+        }
+    }
+    /**
+     * Removes a child revision.
+     *
+     * @param {Revision} revision - The child revision.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    removeChildRevision(revision: Revision): void {
+        const at: number = this.childRevisionList.indexOf(revision);
+        if (at >= 0) {
+            this.childRevisionList.splice(at, 1);
+        }
     }
     /**
      * @returns {string | undefined} Move range name when this revision is a move side.
@@ -477,22 +525,24 @@ class ContentRevisionSource implements RevisionSource {
     bind(): void {
         for (const shape of this.shapes()) {
             for (const member of this.group) {
-                shape.addRevisionInternal(member);
+                shape.addContentRevision(member);
             }
         }
     }
     release(): void {
         for (const shape of this.shapes()) {
             for (const member of this.group) {
-                shape.removeRevisionInternal(member);
+                shape.removeContentRevision(member);
             }
         }
     }
-    private shapes(): DrawingShape[] {
-        const found: DrawingShape[] = [];
+    // The typed elements (shape, group, chart, picture) of the runs the change wraps: the revision belongs to them.
+    private shapes(): Array<DrawingShape | ParagraphItem> {
+        const found: Array<DrawingShape | ParagraphItem> = [];
         for (const member of this.group) {
             for (const item of member.members()) {
-                if (item instanceof FeatureRunParagraphItem && item.value instanceof DrawingShape) {
+                if (item instanceof FeatureRunParagraphItem
+                    && (item.value instanceof DrawingShape || item.value instanceof ParagraphItem)) {
                     found.push(item.value);
                 }
             }
@@ -507,7 +557,9 @@ class ContentRevisionSource implements RevisionSource {
             }
             const keep: boolean = keepContent(member.kind, acceptChange);
             if (located.kind === 'inline') {
-                const markerId: number | undefined = enclosingMoveStartId(located.paragraph, located.index, member.kind);
+                const markerId: number | undefined = member.moveRangeId !== undefined
+                    ? member.moveRangeId
+                    : enclosingMoveStartId(located.paragraph, located.index, member.kind);
                 applyInlineResolution(located.paragraph, located.index, member, keep);
                 if (markerId !== undefined) {
                     removeMoveMarkers(located, member.kind, markerId, keep);
@@ -783,7 +835,7 @@ function applyInlineResolution(paragraph: Paragraph, index: number, change: RunT
             if (member.listRevisionsInternal().indexOf(change) < 0) {
                 continue;
             }
-            member.removeRevisionInternal(change);
+            member.removeContentRevision(change);
             if (!keep && !change.isMarker(member)) {
                 paragraph.items.remove(member);
             }
@@ -1051,6 +1103,455 @@ class MarkFormattingRevisionSource implements RevisionSource {
     }
 }
 
+/**
+ * Tracked paragraph mark (`w:pPr/w:rPr/w:ins`, `w:del`, `w:moveFrom`, `w:moveTo`). The revision is
+ * stored on the paragraph's `breakCharacterFormat`.
+ */
+class ParagraphMarkRevisionSource implements RevisionSource {
+    readonly author: string;
+    readonly dateText: string | undefined;
+    readonly type: RevisionType;
+    readonly moveIdentifier: undefined = undefined;
+    readonly key: OpenXmlElement;
+    private readonly paragraph: Paragraph;
+    private readonly document: WordDocument;
+    private readonly kind: string;
+    constructor(document: WordDocument, paragraph: Paragraph, mark: OpenXmlElement) {
+        this.document = document;
+        this.paragraph = paragraph;
+        this.key = mark;
+        this.kind = mark.localName;
+        this.author = changeAuthor(mark);
+        this.dateText = changeDate(mark);
+        this.type = revisionTypeForKind(mark.localName as TrackChangeKind);
+    }
+    isPresent(): boolean {
+        return !isDetachedParagraph(this.paragraph)
+            && paragraphMarkRevisions(this.paragraph).indexOf(this.key) >= 0;
+    }
+    bind(revision: Revision): void {
+        const format: CharacterFormat = this.paragraph.breakCharacterFormat;
+        format.replaceRevisionsInternal(withRevision(format.listRevisionsInternal(), revision));
+    }
+    release(revision: Revision): void {
+        const format: CharacterFormat = this.paragraph.breakCharacterFormat;
+        format.replaceRevisionsInternal(withoutRevision(format.listRevisionsInternal(), revision));
+    }
+    apply(acceptChange: boolean): void {
+        if (isDetachedParagraph(this.paragraph)) {
+            return;
+        }
+        let owner: Body | undefined;
+        for (const body of allBodies(this.document)) {
+            if (body.listBlocks().some((block: BlockContent) => block.type === 'paragraph' && block.paragraph === this.paragraph)) {
+                owner = body;
+                break;
+            }
+        }
+        resolveParagraphMark(this.paragraph, acceptChange, owner, this.kind);
+    }
+}
+
+type ContentControlEndMarkOwner = BlockContentControl | InlineContentControl;
+
+/**
+ * Tracked end mark of a content control (`w:sdtEndPr/w:rPr/w:ins|w:del|w:moveFrom|w:moveTo`). The
+ * revision is stored on the control's `breakCharacterFormat`.
+ */
+class ContentControlEndMarkRevisionSource implements RevisionSource {
+    readonly author: string;
+    readonly dateText: string | undefined;
+    readonly type: RevisionType;
+    readonly moveIdentifier: undefined = undefined;
+    readonly key: OpenXmlElement;
+    private readonly owner: ContentControlEndMarkOwner;
+    constructor(owner: ContentControlEndMarkOwner, mark: OpenXmlElement) {
+        this.owner = owner;
+        this.key = mark;
+        this.author = changeAuthor(mark);
+        this.dateText = changeDate(mark);
+        this.type = revisionTypeForKind(mark.localName as TrackChangeKind);
+    }
+    isPresent(): boolean {
+        return endMarkRevisions(this.owner).indexOf(this.key) >= 0;
+    }
+    bind(revision: Revision): void {
+        const format: CharacterFormat = this.owner.breakCharacterFormat;
+        format.replaceRevisionsInternal(withRevision(format.listRevisionsInternal(), revision));
+    }
+    release(revision: Revision): void {
+        const format: CharacterFormat = this.owner.breakCharacterFormat;
+        format.replaceRevisionsInternal(withoutRevision(format.listRevisionsInternal(), revision));
+    }
+    apply(): void {
+        const format: CharacterFormat = this.owner.breakCharacterFormat;
+        const snap: CharacterFormatSnapshot = format.snapshot();
+        snap.rPrExtra = snap.rPrExtra.filter((child: OpenXmlElement) => child !== this.key);
+        format.hydrate(snap);
+        this.owner.notifyCharacterFormatMutation();
+    }
+}
+
+function endMarkRevisions(owner: ContentControlEndMarkOwner): OpenXmlElement[] {
+    return owner.breakCharacterFormat.snapshot().rPrExtra.filter(isParagraphMarkRevision);
+}
+
+/** Where a custom XML range marker sits compared with the block content control it crosses. */
+type RangeBoundary = 'BeforeContentControl' | 'InsideContentControl' | 'AfterContentControl';
+
+/**
+ * A `customXmlInsRange*`, `customXmlDelRange*` or `customXmlMove*Range*` start/end pair that crosses the boundary of a
+ * block content control. The markers stay where they are in the body (they are written again from there); the
+ * revision records the range for the control it affects.
+ */
+class CustomXmlRangeRevisionSource implements RevisionSource {
+    readonly author: string;
+    readonly dateText: string | undefined;
+    readonly dateUtcText: string | undefined;
+    readonly type: RevisionType;
+    readonly moveIdentifier: undefined = undefined;
+    readonly rangeId: number;
+    readonly startBoundary: RangeBoundary;
+    readonly endBoundary: RangeBoundary;
+    readonly key: OpenXmlElement;
+    private readonly document: WordDocument;
+    private readonly control: BlockContentControl;
+    private readonly end: OpenXmlElement;
+    constructor(
+        document: WordDocument, control: BlockContentControl, start: OpenXmlElement, end: OpenXmlElement,
+        startBoundary: RangeBoundary, endBoundary: RangeBoundary
+    ) {
+        this.document = document;
+        this.control = control;
+        this.key = start;
+        this.end = end;
+        this.startBoundary = startBoundary;
+        this.endBoundary = endBoundary;
+        this.rangeId = Number(wAttr(start, 'id'));
+        this.author = changeAuthor(start);
+        this.dateText = changeDate(start);
+        const utc: OpenXmlAttribute | undefined = start.attributes.filter((a: OpenXmlAttribute) => a.localName === 'dateUtc')[0];
+        this.dateUtcText = utc === undefined ? undefined : utc.value;
+        const name: string = start.localName;
+        this.type = name.indexOf('Ins') >= 0
+            ? RevisionType.Insertions
+            : name.indexOf('Del') >= 0 ? RevisionType.Deletions : name.indexOf('MoveFrom') >= 0 ? RevisionType.MoveFrom : RevisionType.MoveTo;
+    }
+    isPresent(): boolean {
+        return customXmlMarkerContainer(this.document, this.key) !== undefined;
+    }
+    bind(revision: Revision): void {
+        this.control.addContentRevision(revision);
+    }
+    release(revision: Revision): void {
+        this.control.removeContentRevision(revision);
+    }
+    apply(acceptChange: boolean): void {
+        // Content that was inserted (or moved here) goes away when rejected; content that was deleted (or moved
+        // away) goes away when accepted. Otherwise only the range markers are resolved.
+        const contentGoesAway: boolean = this.type === RevisionType.Insertions || this.type === RevisionType.MoveTo
+            ? !acceptChange
+            : acceptChange;
+        for (const marker of [this.key, this.end]) {
+            const located: { body: Body; index: number } | undefined = customXmlMarkerContainer(this.document, marker);
+            if (located !== undefined) {
+                located.body.removeRawBlockAt(located.index);
+            }
+        }
+        if (!contentGoesAway) {
+            return;
+        }
+        const control: { body: Body; index: number } | undefined = findBlockControl(this.document, this.control);
+        if (control !== undefined) {
+            // The range markers of the other ranges that surround the control go with it.
+            const blocks: ReadonlyArray<BlockContent> = control.body.listBlocks();
+            const after: number = control.index + 1;
+            // eslint-disable-next-line security/detect-object-injection -- index bounded by the block list; not a user-controlled property name
+            if (customXmlRangeMarker(blocks[after], 'End') !== undefined) {
+                control.body.removeRawBlockAt(after);
+            }
+            control.body.removeRawBlockAt(control.index);
+            if (customXmlRangeMarker(blocks[control.index - 1], 'Start') !== undefined) {
+                control.body.removeRawBlockAt(control.index - 1);
+            }
+        }
+    }
+}
+
+function inlineRangeMarker(item: ParagraphItem | undefined, side: 'Start' | 'End'): OpenXmlElement | undefined {
+    return item instanceof OpaqueParagraphItem ? customXmlRangeMarker({ type: 'opaque', xml: item.xml } as BlockContent, side) : undefined;
+}
+
+// The collection of paragraph items (the paragraph's or an inline control's) that holds the item, with its index.
+function inlineItemHolder(
+    items: { snapshot(): ParagraphItem[]; remove(item: ParagraphItem): void }, match: (item: ParagraphItem) => boolean
+): { items: { snapshot(): ParagraphItem[]; remove(item: ParagraphItem): void }; item: ParagraphItem } | undefined {
+    for (const item of items.snapshot()) {
+        if (match(item)) {
+            return { items, item };
+        }
+        if (item instanceof InlineContentControl) {
+            const inner: ReturnType<typeof inlineItemHolder> = inlineItemHolder(item.paragraphItems, match);
+            if (inner !== undefined) {
+                return inner;
+            }
+        }
+    }
+    return undefined;
+}
+
+/**
+ * A `customXml*Range*` start/end pair that crosses the boundary of an inline content control. Like the block form the
+ * markers stay where they are (as opaque paragraph items) and the revision is stored on the control.
+ */
+class InlineCustomXmlRangeRevisionSource implements RevisionSource {
+    readonly author: string;
+    readonly dateText: string | undefined;
+    readonly dateUtcText: string | undefined;
+    readonly type: RevisionType;
+    readonly moveIdentifier: undefined = undefined;
+    readonly rangeId: number;
+    readonly startBoundary: RangeBoundary;
+    readonly endBoundary: RangeBoundary;
+    readonly key: OpenXmlElement;
+    private readonly document: WordDocument;
+    private readonly control: InlineContentControl;
+    private readonly end: OpenXmlElement;
+    constructor(
+        document: WordDocument, control: InlineContentControl, start: OpenXmlElement, end: OpenXmlElement,
+        startBoundary: RangeBoundary, endBoundary: RangeBoundary
+    ) {
+        this.document = document;
+        this.control = control;
+        this.key = start;
+        this.end = end;
+        this.startBoundary = startBoundary;
+        this.endBoundary = endBoundary;
+        this.rangeId = Number(wAttr(start, 'id'));
+        this.author = changeAuthor(start);
+        this.dateText = changeDate(start);
+        const utc: OpenXmlAttribute | undefined = start.attributes.filter((a: OpenXmlAttribute) => a.localName === 'dateUtc')[0];
+        this.dateUtcText = utc === undefined ? undefined : utc.value;
+        const name: string = start.localName;
+        this.type = name.indexOf('Ins') >= 0
+            ? RevisionType.Insertions
+            : name.indexOf('Del') >= 0 ? RevisionType.Deletions : name.indexOf('MoveFrom') >= 0 ? RevisionType.MoveFrom : RevisionType.MoveTo;
+    }
+    isPresent(): boolean {
+        return this.holder(this.key) !== undefined;
+    }
+    bind(revision: Revision): void {
+        this.control.addContentRevision(revision);
+    }
+    release(revision: Revision): void {
+        this.control.removeContentRevision(revision);
+    }
+    apply(acceptChange: boolean): void {
+        const contentGoesAway: boolean = this.type === RevisionType.Insertions || this.type === RevisionType.MoveTo
+            ? !acceptChange
+            : acceptChange;
+        for (const marker of [this.key, this.end]) {
+            const found: ReturnType<typeof inlineItemHolder> = this.holder(marker);
+            if (found !== undefined) {
+                found.items.remove(found.item);
+            }
+        }
+        if (contentGoesAway) {
+            const found: ReturnType<typeof inlineItemHolder> = this.holderOf(this.control);
+            if (found !== undefined) {
+                found.items.remove(found.item);
+            }
+        }
+    }
+    private holder(marker: OpenXmlElement): ReturnType<typeof inlineItemHolder> {
+        return this.holderOf(undefined, marker);
+    }
+    private holderOf(control?: InlineContentControl, marker?: OpenXmlElement): ReturnType<typeof inlineItemHolder> {
+        let found: ReturnType<typeof inlineItemHolder>;
+        for (const root of allBodies(this.document)) {
+            visitBlocksInDocumentOrder(root.listBlocks(), (paragraph: Paragraph) => {
+                if (found === undefined) {
+                    found = inlineItemHolder(paragraph.items, (item: ParagraphItem): boolean =>
+                        control !== undefined ? item === control : item instanceof OpaqueParagraphItem && item.xml === marker);
+                }
+            }, true);
+        }
+        return found;
+    }
+}
+
+function collectInlineCustomXmlRangeRevisions(document: WordDocument, push: (source: RevisionSource) => void): void {
+    const seen: Set<InlineContentControl> = new Set<InlineContentControl>();
+    const scan: (items: ReadonlyArray<ParagraphItem>) => void = (items: ReadonlyArray<ParagraphItem>): void => {
+        items.forEach((item: ParagraphItem, i: number) => {
+            if (!(item instanceof InlineContentControl) || seen.has(item)) {
+                return;
+            }
+            seen.add(item);
+            const inside: ParagraphItem[] = item.paragraphItems.snapshot();
+            const starts: Array<{ marker: OpenXmlElement; boundary: RangeBoundary; }> = [];
+            const ends: Array<{ marker: OpenXmlElement; boundary: RangeBoundary; }> = [];
+            const add: (list: typeof starts, marker: OpenXmlElement | undefined, boundary: RangeBoundary) => void =
+                (list: typeof starts, marker: OpenXmlElement | undefined, boundary: RangeBoundary): void => {
+                    if (marker !== undefined) {
+                        list.push({ marker, boundary });
+                    }
+                };
+            add(starts, inlineRangeMarker(items[i - 1], 'Start'), 'BeforeContentControl');
+            add(starts, inlineRangeMarker(inside[inside.length - 1], 'Start'), 'InsideContentControl');
+            add(ends, inlineRangeMarker(inside[0], 'End'), 'InsideContentControl');
+            add(ends, inlineRangeMarker(items[i + 1], 'End'), 'AfterContentControl');
+            for (const start of starts) {
+                const id: string | undefined = wAttr(start.marker, 'id');
+                const type: string = start.marker.localName.slice(0, -'Start'.length);
+                const end: { marker: OpenXmlElement; boundary: RangeBoundary; } | undefined = ends.filter(
+                    (e: { marker: OpenXmlElement; boundary: RangeBoundary; }) =>
+                        wAttr(e.marker, 'id') === id && e.marker.localName === type + 'End')[0];
+                if (end !== undefined) {
+                    push(new InlineCustomXmlRangeRevisionSource(document, item, start.marker, end.marker, start.boundary, end.boundary));
+                }
+            }
+            scan(inside);
+        });
+    };
+    for (const root of allBodies(document)) {
+        visitBlocksInDocumentOrder(root.listBlocks(), (paragraph: Paragraph) => {
+            scan(paragraph.items.snapshot());
+        }, true);
+    }
+}
+
+function forEachBlockBody(body: Body, visit: (body: Body) => void): void {
+    visit(body);
+    for (const block of body.listBlocks().slice()) {
+        if (block.type === 'feature' && block.value instanceof BlockContentControl) {
+            forEachBlockBody(block.value.body, visit);
+        }
+        else if (block.type === 'feature' && block.value instanceof Table) {
+            for (const row of block.value.listRows()) {
+                for (const cell of row.listCells()) {
+                    forEachBlockBody(cell, visit);
+                }
+            }
+        }
+    }
+}
+
+function customXmlMarkerContainer(document: WordDocument, marker: OpenXmlElement): { body: Body; index: number } | undefined {
+    let found: { body: Body; index: number } | undefined;
+    for (const root of allBodies(document)) {
+        forEachBlockBody(root, (body: Body) => {
+            const blocks: ReadonlyArray<BlockContent> = body.listBlocks();
+            for (let i: number = 0; i < blocks.length && found === undefined; i += 1) {
+                // eslint-disable-next-line security/detect-object-injection -- index bounded by the array length; not a user-controlled property name
+                const block: BlockContent = blocks[i]!;
+                if (block.type === 'opaque' && block.xml === marker) {
+                    found = { body, index: i };
+                }
+            }
+        });
+    }
+    return found;
+}
+
+function findBlockControl(document: WordDocument, control: BlockContentControl): { body: Body; index: number } | undefined {
+    let found: { body: Body; index: number } | undefined;
+    for (const root of allBodies(document)) {
+        forEachBlockBody(root, (body: Body) => {
+            const blocks: ReadonlyArray<BlockContent> = body.listBlocks();
+            for (let i: number = 0; i < blocks.length && found === undefined; i += 1) {
+                // eslint-disable-next-line security/detect-object-injection -- index bounded by the array length; not a user-controlled property name
+                const block: BlockContent = blocks[i]!;
+                if (block.type === 'feature' && block.value === control) {
+                    found = { body, index: i };
+                }
+            }
+        });
+    }
+    return found;
+}
+
+function customXmlRangeMarker(block: BlockContent | undefined, side: 'Start' | 'End'): OpenXmlElement | undefined {
+    if (block === undefined || block.type !== 'opaque') {
+        return undefined;
+    }
+    const name: string = block.xml.localName;
+    return /^customXml(Ins|Del|MoveFrom|MoveTo)Range/.test(name) && name.slice(-side.length) === side ? block.xml : undefined;
+}
+
+function collectCustomXmlRangeRevisions(document: WordDocument, push: (source: RevisionSource) => void): void {
+    for (const root of allBodies(document)) {
+        forEachBlockBody(root, (body: Body) => {
+            const blocks: ReadonlyArray<BlockContent> = body.listBlocks();
+            for (let i: number = 0; i < blocks.length; i += 1) {
+                // eslint-disable-next-line security/detect-object-injection -- index bounded by the array length; not a user-controlled property name
+                const block: BlockContent = blocks[i]!;
+                if (block.type !== 'feature' || !(block.value instanceof BlockContentControl)) {
+                    continue;
+                }
+                const control: BlockContentControl = block.value;
+                const inside: ReadonlyArray<BlockContent> = control.body.listBlocks();
+                const starts: Array<{ marker: OpenXmlElement; boundary: RangeBoundary; }> = [];
+                const ends: Array<{ marker: OpenXmlElement; boundary: RangeBoundary; }> = [];
+                const add: (list: typeof starts, marker: OpenXmlElement | undefined, boundary: RangeBoundary) => void =
+                    (list: typeof starts, marker: OpenXmlElement | undefined, boundary: RangeBoundary): void => {
+                        if (marker !== undefined) {
+                            list.push({ marker, boundary });
+                        }
+                    };
+                add(starts, customXmlRangeMarker(blocks[i - 1], 'Start'), 'BeforeContentControl');
+                add(starts, customXmlRangeMarker(inside[inside.length - 1], 'Start'), 'InsideContentControl');
+                add(ends, customXmlRangeMarker(inside[0], 'End'), 'InsideContentControl');
+                add(ends, customXmlRangeMarker(blocks[i + 1], 'End'), 'AfterContentControl');
+                for (const start of starts) {
+                    const id: string | undefined = wAttr(start.marker, 'id');
+                    const type: string = start.marker.localName.slice(0, -'Start'.length);
+                    const end: { marker: OpenXmlElement; boundary: RangeBoundary; } | undefined = ends.filter(
+                        (e: { marker: OpenXmlElement; boundary: RangeBoundary; }) =>
+                            wAttr(e.marker, 'id') === id && e.marker.localName === type + 'End')[0];
+                    if (end !== undefined) {
+                        push(new CustomXmlRangeRevisionSource(document, control, start.marker, end.marker, start.boundary, end.boundary));
+                    }
+                }
+            }
+        });
+    }
+}
+
+function collectBlockContentControls(blocks: ReadonlyArray<BlockContent>, found: BlockContentControl[]): void {
+    for (const block of blocks) {
+        if (block.type === 'feature' && block.value instanceof BlockContentControl) {
+            found.push(block.value);
+            collectBlockContentControls(block.value.body.listBlocks(), found);
+        }
+    }
+}
+
+function collectContentControlEndMarks(document: WordDocument, push: (source: RevisionSource) => void): void {
+    const owners: ContentControlEndMarkOwner[] = [];
+    for (const body of allBodies(document)) {
+        const blocks: BlockContentControl[] = [];
+        collectBlockContentControls(body.listBlocks(), blocks);
+        owners.push(...blocks);
+        visitBlocksInDocumentOrder(body.listBlocks(), (paragraph: Paragraph) => {
+            for (const item of paragraph.items.snapshot()) {
+                if (item instanceof InlineContentControl && owners.indexOf(item) < 0) {
+                    owners.push(item);
+                }
+            }
+        }, true);
+    }
+    for (const owner of owners) {
+        for (const mark of endMarkRevisions(owner)) {
+            push(new ContentControlEndMarkRevisionSource(owner, mark));
+        }
+    }
+}
+
+function paragraphMarkRevisions(paragraph: Paragraph): OpenXmlElement[] {
+    return paragraph.breakCharacterFormat.snapshot().rPrExtra.filter(isParagraphMarkRevision);
+}
+
 function markPropertyChange(paragraph: Paragraph): OpenXmlElement | undefined {
     for (const child of paragraph.breakCharacterFormat.snapshot().rPrExtra) {
         if (isWml(child, 'rPrChange')) {
@@ -1287,7 +1788,18 @@ function resolveStyleChange(target: StyleChangeTarget, acceptChange: boolean): v
     style.replaceOpaqueChild(parent, cloneWithoutChange(parent, change, undefined));
 }
 
-type TableRevisionKind = 'tblPrChange' | 'tblGridChange' | 'trPrChange' | 'tcPrChange' | 'rowIns' | 'rowDel';
+type TableRevisionKind = 'tblPrChange' | 'tblGridChange' | 'trPrChange' | 'tcPrChange' | 'rowIns' | 'rowDel' | 'rowMoveFrom' | 'rowMoveTo'
+| 'cellIns' | 'cellDel' | 'cellMerge';
+// The tracked marker a row or cell revision is written as.
+const TABLE_MARKERS: Map<string, string> = new Map<string, string>([
+    ['rowIns', 'ins'], ['rowDel', 'del'], ['rowMoveFrom', 'moveFrom'], ['rowMoveTo', 'moveTo'],
+    ['cellIns', 'cellIns'], ['cellDel', 'cellDel'], ['cellMerge', 'cellMerge']
+]);
+function tableMarker(kind: string): string {
+    return TABLE_MARKERS.get(kind) as string;
+}
+const ROW_KINDS: string[] = ['rowIns', 'rowDel', 'rowMoveFrom', 'rowMoveTo'];
+const CELL_KINDS: string[] = ['cellIns', 'cellDel', 'cellMerge'];
 
 interface TableRevisionTarget {
     readonly kind: TableRevisionKind;
@@ -1417,9 +1929,12 @@ class TableRevisionSource implements RevisionSource {
         this.key = change;
         this.author = changeAuthor(change);
         this.dateText = changeDate(change);
-        this.type = target.kind === 'rowIns'
+        const kind: TableRevisionKind = target.kind;
+        this.type = kind === 'rowIns' || kind === 'cellIns'
             ? RevisionType.Insertions
-            : target.kind === 'rowDel' ? RevisionType.Deletions : RevisionType.Formatting;
+            : kind === 'rowDel' || kind === 'cellDel'
+                ? RevisionType.Deletions
+                : kind === 'rowMoveFrom' ? RevisionType.MoveFrom : kind === 'rowMoveTo' ? RevisionType.MoveTo : RevisionType.Formatting;
     }
     isPresent(): boolean {
         const { table, row, cell } = this.target;
@@ -1448,10 +1963,32 @@ class TableRevisionSource implements RevisionSource {
             table.tableFormat.replaceRevisionsInternal(change(table.tableFormat.listRevisionsInternal()));
         }
         else if (kind === 'tblGridChange') {
-            table.replaceTrackTblGridInternal(change(table.listTrackTblGridInternal()));
+            if (add) {
+                table.addContentRevision(revision);
+            }
+            else {
+                table.removeContentRevision(revision);
+            }
         }
         else if (kind === 'trPrChange' && row !== undefined) {
             row.rowFormat.replaceRevisionsInternal(change(row.rowFormat.listRevisionsInternal()));
+        }
+        else if (ROW_KINDS.indexOf(kind) >= 0 && row !== undefined) {
+            // The insertion, deletion or move of the row belongs to the row itself.
+            if (add) {
+                row.addContentRevision(revision);
+            }
+            else {
+                row.removeContentRevision(revision);
+            }
+        }
+        else if (CELL_KINDS.indexOf(kind) >= 0 && cell !== undefined) {
+            if (add) {
+                cell.addContentRevision(revision);
+            }
+            else {
+                cell.removeContentRevision(revision);
+            }
         }
         else if (kind === 'tcPrChange' && cell !== undefined) {
             cell.cellFormat.replaceRevisionsInternal(change(cell.cellFormat.listRevisionsInternal()));
@@ -1473,9 +2010,57 @@ class TableRevisionSource implements RevisionSource {
             const next: OpenXmlElement = resolveTableContainer(cell.readTcPr()!, 'tcPrChange', 'tcPr', acceptChange, ['cellIns', 'cellDel', 'cellMerge']);
             cell.writeTcPr(hasProperties(next) ? next : undefined);
         }
-        else if (row !== undefined) {
-            this.resolveRow(row, kind === 'rowIns', acceptChange);
+        else if (ROW_KINDS.indexOf(kind) >= 0 && row !== undefined) {
+            this.resolveRow(row, kind === 'rowIns' || kind === 'rowMoveTo', acceptChange, tableMarker(kind));
         }
+        else if (CELL_KINDS.indexOf(kind) >= 0 && row !== undefined && cell !== undefined) {
+            this.resolveCell(row, cell, acceptChange);
+        }
+    }
+    /**
+     * An inserted cell is kept on accept and removed on reject, a deleted cell the other way round; a merge change
+     * accepted keeps the merge, rejected restores the previous merge state.
+     *
+     * @param {TableRow} row - The row.
+     * @param {TableCell} cell - The cell.
+     * @param {boolean} acceptChange - The acceptChange.
+     * @returns {void} Nothing is returned.
+     */
+    private resolveCell(row: TableRow, cell: TableCell, acceptChange: boolean): void {
+        const kind: TableRevisionKind = this.target.kind;
+        const tcPr: OpenXmlElement | undefined = cell.readTcPr();
+        const marker: OpenXmlElement | undefined = directChange(tcPr, tableMarker(kind));
+        if (kind !== 'cellMerge' && (kind === 'cellIns' ? !acceptChange : acceptChange)) {
+            if (row.listCells().length > 1) {
+                row.cells.remove(cell);
+            }
+            return;
+        }
+        if (tcPr === undefined || marker === undefined) {
+            return;
+        }
+        const children: OpenXmlChild[] = [];
+        for (const child of tcPr.children) {
+            if (child === marker) {
+                continue;
+            }
+            if (kind === 'cellMerge' && !acceptChange && child.kind === 'element' && (isWml(child, 'vMerge') || isWml(child, 'hMerge'))) {
+                continue;
+            }
+            children.push(child);
+        }
+        if (kind === 'cellMerge' && !acceptChange) {
+            const original: OpenXmlAttribute | undefined = marker.attributes.filter((a: OpenXmlAttribute) => a.localName === 'vMergeOrig')[0];
+            if (original !== undefined && original.value !== '') {
+                children.push({
+                    kind: 'element', namespaceUri: marker.namespaceUri, prefix: marker.prefix, localName: 'vMerge',
+                    attributes: original.value === 'rest' ? [{ ...original, localName: 'val', value: 'restart', prefix: marker.prefix }] : [],
+                    namespaceDeclarations: [], children: []
+                });
+            }
+        }
+        const next: OpenXmlElement = { ...tcPr, children };
+        cell.writeTcPr(hasProperties(next) ? next : undefined);
     }
     private current(): OpenXmlElement | undefined {
         const { kind, table, row, cell } = this.target;
@@ -1489,9 +2074,12 @@ class TableRevisionSource implements RevisionSource {
         case 'tcPrChange':
             return cell === undefined ? undefined : directChange(cell.readTcPr(), 'tcPrChange');
         case 'rowIns':
-            return row === undefined ? undefined : directChange(row.readTrPr(), 'ins');
+        case 'rowDel':
+        case 'rowMoveFrom':
+        case 'rowMoveTo':
+            return row === undefined ? undefined : directChange(row.readTrPr(), tableMarker(this.target.kind));
         default:
-            return row === undefined ? undefined : directChange(row.readTrPr(), 'del');
+            return cell === undefined ? undefined : directChange(cell.readTcPr(), tableMarker(this.target.kind));
         }
     }
     /**
@@ -1500,22 +2088,23 @@ class TableRevisionSource implements RevisionSource {
      * @param {TableRow} row - The row.
      * @param {boolean} inserted - The inserted.
      * @param {boolean} acceptChange - The acceptChange.
+     * @param {string} markerName - The tracked marker of the row (ins, del, moveFrom, moveTo).
      * @returns {void} Nothing is returned.
      */
-    private resolveRow(row: TableRow, inserted: boolean, acceptChange: boolean): void {
+    private resolveRow(row: TableRow, inserted: boolean, acceptChange: boolean, markerName: string): void {
         const rowGoesAway: boolean = inserted ? !acceptChange : acceptChange;
         if (rowGoesAway) {
             this.removeRow(row);
             return;
         }
         const trPr: OpenXmlElement | undefined = row.readTrPr();
-        const marker: OpenXmlElement | undefined = directChange(trPr, inserted ? 'ins' : 'del');
+        const marker: OpenXmlElement | undefined = directChange(trPr, markerName);
         if (trPr !== undefined && marker !== undefined) {
             const next: OpenXmlElement = { ...trPr, children: trPr.children.filter((child: OpenXmlChild) => child !== marker) };
             row.writeTrPr(hasProperties(next) ? next : undefined);
         }
         // Content and paragraph marks that belong to the row operation are resolved the same way.
-        const kind: string = inserted ? 'ins' : 'del';
+        const kind: string = markerName;
         for (const cell of row.listCells()) {
             for (const block of cell.listBlocks().slice()) {
                 if (block.type !== 'paragraph') {
@@ -1613,8 +2202,14 @@ function collectTableRevisions(document: WordDocument, push: (source: RevisionSo
                 const trPr: OpenXmlElement | undefined = row.readTrPr();
                 add({ kind: 'rowIns', table, row }, directChange(trPr, 'ins'));
                 add({ kind: 'rowDel', table, row }, directChange(trPr, 'del'));
+                add({ kind: 'rowMoveFrom', table, row }, directChange(trPr, 'moveFrom'));
+                add({ kind: 'rowMoveTo', table, row }, directChange(trPr, 'moveTo'));
                 add({ kind: 'trPrChange', table, row }, directChange(trPr, 'trPrChange'));
                 for (const cell of row.listCells()) {
+                    const tcPr: OpenXmlElement | undefined = cell.readTcPr();
+                    add({ kind: 'cellIns', table, row, cell }, directChange(tcPr, 'cellIns'));
+                    add({ kind: 'cellDel', table, row, cell }, directChange(tcPr, 'cellDel'));
+                    add({ kind: 'cellMerge', table, row, cell }, directChange(tcPr, 'cellMerge'));
                     add({ kind: 'tcPrChange', table, row, cell }, directChange(cell.readTcPr(), 'tcPrChange'));
                 }
             }
@@ -1674,7 +2269,8 @@ function collectRevisions(document: WordDocument): Revision[] {
         if (first === undefined) {
             continue;
         }
-        push(new ContentRevisionSource(group, moveNames.get(first)));
+        const named: string | undefined = moveNames.get(first);
+        push(new ContentRevisionSource(group, named !== undefined ? named : first.moveRangeName));
     }
     const visitedParagraphs: Set<Paragraph> = new Set<Paragraph>();
     for (const body of allBodies(document)) {
@@ -1688,6 +2284,9 @@ function collectRevisions(document: WordDocument): Revision[] {
         }, false);
     }
     collectTableRevisions(document, push);
+    collectContentControlEndMarks(document, push);
+    collectCustomXmlRangeRevisions(document, push);
+    collectInlineCustomXmlRangeRevisions(document, push);
     collectStyleDefinitionRevisions(document, push);
     collectSectionRevisions(document, push);
     return ordered;
@@ -1709,6 +2308,9 @@ function collectParagraphFormatting(paragraph: Paragraph, push: (source: Revisio
     const markChange: OpenXmlElement | undefined = markPropertyChange(paragraph);
     if (markChange !== undefined) {
         push(new MarkFormattingRevisionSource(paragraph, markChange));
+    }
+    for (const mark of paragraphMarkRevisions(paragraph)) {
+        push(new ParagraphMarkRevisionSource(document, paragraph, mark));
     }
     const runLists: ReadonlyArray<ParagraphItem>[] = [paragraph.items.snapshot()];
     for (const item of paragraph.items.snapshot()) {
@@ -1908,7 +2510,9 @@ function sourceKey(source: RevisionSource): object {
     if (source instanceof MathRevisionSource) {
         return (source as unknown as { wrapper: object }).wrapper;
     }
-    if (source instanceof TableRevisionSource) {
+    if (source instanceof TableRevisionSource || source instanceof ParagraphMarkRevisionSource
+        || source instanceof ContentControlEndMarkRevisionSource || source instanceof CustomXmlRangeRevisionSource
+        || source instanceof InlineCustomXmlRangeRevisionSource) {
         return source.key;
     }
     if (source instanceof MarkFormattingRevisionSource) {

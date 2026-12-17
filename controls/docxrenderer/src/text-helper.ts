@@ -8,6 +8,8 @@ import { BaselineAlignment, BiDirectionalOverride, CharacterRangeType, FontScrip
 import { MajorMinorFontScheme } from './themes/major-minor-font-scheme';
 import { FontScheme, FontSchemeStruct } from './themes/font-scheme';
 import { DocxRenderer } from './docx-renderer';
+import { PdfDocument } from '@syncfusion/ej2-pdf';
+import { PDFCanvasRenderingContext2D } from './pdf-canvas';
 /**
  * @private
  */
@@ -34,6 +36,36 @@ export interface TextHeightInfo {
  */
 export interface FontHeightInfo {
     [key: string]: FontSizeInfo
+}
+export const RTF_SPACE_SCALING_FACTOR: number = 1.68;
+/**
+ * Checks whether the RTF space scaling applies to the character format. English locales (primary language id 9)
+ * keep the regular space width.
+ *
+ * @private
+ * @param {WCharacterFormat} format - the character format of the text.
+ * @returns {boolean} - true when the scaling applies.
+ */
+export function isRtfSpaceScalingApplicable(format: WCharacterFormat): boolean {
+    const localeId: number = format.localeIdAscii;
+    return localeId !== undefined && localeId !== null && (localeId & 0x3ff) !== 9;
+}
+/**
+ * Gets the number of spaces that are part of a run of multiple consecutive spaces. A single space is not counted.
+ *
+ * @private
+ * @param {string} text - the text to check.
+ * @returns {number} - the count of spaces in runs of two or more.
+ */
+export function getConsecutiveSpaceCount(text: string): number {
+    const runs: RegExpMatchArray = text.match(/ {2,}/g);
+    let count: number = 0;
+    if (runs) {
+        for (const run of runs) {
+            count += run.length;
+        }
+    }
+    return count;
 }
 /**
  * @private
@@ -87,6 +119,13 @@ export class TextHelper {
     }
     public constructor(documentHelper: DocxRenderer) {
         this.documentHelper = documentHelper;
+        if (typeof document === 'undefined') {
+            // Node.js (PDF export only): no canvas exists, so measure with PDF font metrics.
+            const pdfContext: PDFCanvasRenderingContext2D = new PDFCanvasRenderingContext2D();
+            pdfContext.setDocument(new PdfDocument());
+            this.context = pdfContext as unknown as CanvasRenderingContext2D;
+            return;
+        }
         const canvas: HTMLCanvasElement = document.createElement('canvas') as HTMLCanvasElement;
         const ctx: CanvasRenderingContext2D = canvas.getContext('2d');
         if (!ctx) {
@@ -226,7 +265,14 @@ export class TextHelper {
         {
             text += 'A';
         }
-        return Math.abs(this.context.measureText(text).width * scaleFactor);
+        let width: number = this.context.measureText(text).width;
+        if (this.documentHelper.hasRtfDefaultCharacterProperties && isRtfSpaceScalingApplicable(characterFormat)) {
+            const spaceCount: number = getConsecutiveSpaceCount(text);
+            if (spaceCount > 0) {
+                width += spaceCount * this.context.measureText(' ').width * (RTF_SPACE_SCALING_FACTOR - 1);
+            }
+        }
+        return Math.abs(width * scaleFactor);
     }
 
     public getWidthWithZWJ(firstText: string, zwj: string, nextText: string, characterFormat: WCharacterFormat,

@@ -96,7 +96,11 @@ export class FormDesignerToolbar {
      * @returns {void}
      */
     public resetFormDesignerToolbar(): void {
-        if (this.pdfViewer.isFormDesignerToolbarVisible && this.pdfViewer.enableFormDesignerToolbar) {
+        if (!this.toolbarElement) {
+            return;
+        }
+        if (this.pdfViewer.isFormDesignerToolbarVisible && this.pdfViewer.enableFormDesignerToolbar &&
+            !(this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields)) {
             this.pdfViewer.designerMode = true;
             this.pdfViewer.formDesignerModule.setMode('designer');
             this.adjustViewer(false);
@@ -123,7 +127,10 @@ export class FormDesignerToolbar {
      * @returns {void}
      */
     public showFormDesignerToolbar(element?: HTMLElement, isInitialLoading?: boolean): void {
-        if (!this.isToolbarHidden) {
+        if (!this.toolbarElement) {
+            return;
+        }
+        if (!this.isToolbarHidden || (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields)) {
             if (element) {
                 this.primaryToolbar.deSelectItem(element);
             } else {
@@ -420,6 +427,7 @@ export class FormDesignerToolbar {
             drpDownBtn.enableRtl = this.pdfViewer.enableRtl;
         }
         drpDownBtn.appendTo(this.handWrittenSignatureItem);
+        this.handWrittenSignatureItem.setAttribute('aria-label', this.pdfViewer.localeObj.getConstant('FormField Signature'));
     }
 
     private hoverInitialBtn(event: ExtendedMouseEvent): void {
@@ -450,9 +458,6 @@ export class FormDesignerToolbar {
     }
 
     private onToolbarClicked(args: ClickEventArgs): void {
-        if (this.pdfViewer.readOnlySettings.formFields) {
-            return;
-        }
         if (args && (args as IToolbarClick).item && this.pdfViewer.formDesignerModule) {
             // Check datetime before textbox — id must not be treated as plain textbox.
             if ((args as IToolbarClick).item.id.indexOf('barcode') !== -1) {

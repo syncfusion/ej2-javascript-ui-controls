@@ -164,7 +164,3 @@ export const collapseActionComplete: string = 'collapseActionComplete';
 export const hierarchyCheckstateUpdate: string = 'hierarchy-checkstate-update';
 /** @hidden */
 export const beforeDomVirtualRenderRows: string = 'before-dom-virtual-rows-render';
-/** @hidden */
-export const getWebMcpTools: string = 'getWebMcpTools';
-/** @hidden */
-export const registerWebMcpTools: string = 'registerWebMcpTools';

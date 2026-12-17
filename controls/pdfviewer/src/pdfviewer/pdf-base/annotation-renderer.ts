@@ -1,9 +1,452 @@
 import { Browser, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { Rect, Size } from './../ej2-drawings/index';
-import { PdfAnnotationBorder, PdfDocument, PdfPage, PdfRotationAngle, PdfSquareAnnotation, PdfAnnotationFlag, _PdfDictionary, _PdfName, PdfBorderEffectStyle, PdfBorderEffect, PdfAnnotationState, PdfAnnotationStateModel, PdfCircleAnnotation, PdfPopupAnnotation, PdfLineAnnotation, PdfLineEndingStyle, PdfFont, PdfFontStyle, PdfFontFamily, PdfStandardFont, PdfStringFormat, PdfTextAlignment, PdfRubberStampAnnotation, PdfPen, PdfBrush, PdfGraphics, PdfVerticalAlignment, PdfGraphicsState, PdfPath, PdfRubberStampAnnotationIcon, PdfBitmap, PdfImage, PdfPolyLineAnnotation, PdfCircleMeasurementType, PdfPopupIcon, PdfFreeTextAnnotation, PdfBorderStyle, PdfAnnotationCollection, PdfRectangleAnnotation, PdfPolygonAnnotation, PdfEllipseAnnotation, PdfTextMarkupAnnotation, PdfAnnotation, PdfInkAnnotation, PdfLineIntent, PdfAppearance, PdfTemplate, PdfTextMarkupAnnotationType, PdfLineCaptionType, PdfMeasurementUnit, PdfAnnotationIntent, PdfTrueTypeFont, _decode, _PdfBaseStream, _annotationFlagsToString, _RtlRenderer, _UnicodeLine, _UnicodeTrueTypeFont, PdfRedactionAnnotation, Rectangle, Point, PdfColor, PdfForm, PdfField, PdfUriAnnotation, PdfDocumentLinkAnnotation, PdfDestinationMode, PdfDestination, PdfTextWebLinkAnnotation} from '@syncfusion/ej2-pdf';
-import { PdfViewer, PdfViewerBase, SizeBase, PageRenderer, IPoint, SquigglySettings, StrikethroughSettings, UnderlineSettings, StickyNotesSettings, StampSettings, InkAnnotationSettings, FreeTextSettings, PolygonSettings, AreaSettings, VolumeSettings, PerimeterSettings, RadiusSettings, DistanceSettings, LineSettings, ArrowSettings, RectangleSettings, CircleSettings, HighlightSettingsModel, AnnotationSettingsModel } from '../index';
-import { PdfViewerUtils } from '../base/pdfviewer-utlis';
+import { PdfAnnotationBorder, PdfDocument, PdfPage, PdfRotationAngle, PdfSquareAnnotation, PdfAnnotationFlag, _PdfDictionary, _PdfName, _PdfReference, PdfBorderEffectStyle, PdfBorderEffect, PdfAnnotationState, PdfAnnotationStateModel, PdfCircleAnnotation, PdfPopupAnnotation, PdfPopupAnnotationCollection, PdfLineAnnotation, PdfLineEndingStyle, PdfFont, PdfFontStyle, PdfFontFamily, PdfStandardFont, PdfStringFormat, PdfTextAlignment, PdfRubberStampAnnotation, PdfPen, PdfBrush, PdfGraphics, PdfVerticalAlignment, PdfGraphicsState, PdfPath, PdfRubberStampAnnotationIcon, PdfBitmap, PdfImage, PdfPolyLineAnnotation, PdfCircleMeasurementType, PdfPopupIcon, PdfFreeTextAnnotation, PdfBorderStyle, PdfAnnotationCollection, PdfRectangleAnnotation, PdfPolygonAnnotation, PdfEllipseAnnotation, PdfTextMarkupAnnotation, PdfAnnotation, PdfInkAnnotation, PdfLineIntent, PdfAppearance, PdfTemplate, PdfTextMarkupAnnotationType, PdfLineCaptionType, PdfMeasurementUnit, PdfAnnotationIntent, PdfTrueTypeFont, _decode, _PdfBaseStream, _annotationFlagsToString, _RtlRenderer, _UnicodeLine, _UnicodeTrueTypeFont, PdfRedactionAnnotation, Rectangle, Point, PdfColor, PdfForm, PdfField, PdfUriAnnotation, PdfDocumentLinkAnnotation, PdfDestinationMode, PdfDestination, PdfTextWebLinkAnnotation} from '@syncfusion/ej2-pdf';
+import { LineHeadStyle, PdfViewer, PdfViewerBase, SizeBase, PageRenderer, IPoint, AllowedInteraction, SquigglySettings, StrikethroughSettings, UnderlineSettings, StickyNotesSettings, StampSettings, InkAnnotationSettings, FreeTextSettings, PolygonSettings, AreaSettings, VolumeSettings, PerimeterSettings, RadiusSettings, DistanceSettings, LineSettings, ArrowSettings, RectangleSettings, CircleSettings, HighlightSettingsModel, AnnotationSettingsModel, AnnotationSelectorSettingsModel, ShapeLabelSettingsModel, PdfBoundsModel, IAnnotationList, CustomStampTextModel, IRectangle } from '../index';
 import { getCanvasDataURL } from '../annotation/appearance-util';
+import { AnnotationStatus, PdfViewerUtils } from '../base/pdfviewer-utlis';
+import { IAnnotationBoundsContract } from '../annotation/annotation-contracts';
+import { PointModel } from '../ej2-drawings/primitives/point-model';
+import { PdfFontModel } from '../drawing/pdf-annotation-model';
+import { PdfComment, PdfReview, IPointBase, IAnnotationItem, Annotation, IRectangleAnnotation } from '../annotation';
+import { IMeasure, INumberFormat } from '../annotation/measure-annotation';
+
+/**
+ * A single entry of the annotation module's appearance cache, keyed by the
+ * annotation's `templateAppearanceId` (its `NM` value).
+ * @hidden
+ */
+type AppearanceCacheEntry = NonNullable<Annotation['appearanceCache']>[string];
+
+/**
+ * The bounds of an annotation as they arrive in the annotation payload.
+ *
+ * The payload carries the pixel rectangle of the annotation either with the
+ * `left` / `top` spelling or with the `x` / `y` spelling of the rectangle
+ * model, and the width / height are always present. The renderer reads the
+ * bounds from the `left` / `top` spelling, so that is the one declared here.
+ * @hidden
+ */
+interface IRendererBoundsPayload {
+    left?: number;
+    top?: number;
+    width?: number;
+    height?: number;
+    x?: number;
+    y?: number;
+    right?: number;
+    bottom?: number;
+}
+
+/**
+ * The members that every annotation payload carries.
+ *
+ * The annotation payload is either the client side annotation model or the
+ * annotation collection entry, and the two spell their members differently,
+ * so the shared members are declared here as optional and each payload
+ * declares the members that its annotation kind adds.
+ * @hidden
+ */
+interface IAnnotationPayloadBase {
+    shapeAnnotationType?: string;
+    author?: string;
+    subject?: string;
+    note?: string;
+    notes?: string;
+    modifiedDate?: string;
+    opacity?: number;
+    annotName?: string;
+    annotationId?: string;
+    id?: string;
+    originalName?: string;
+    customData?: object;
+    isPrint?: boolean;
+    isCommentLock?: boolean;
+    isLocked?: boolean;
+    annotationIndex?: number;
+    pageNumber?: number;
+    pageIndex?: number;
+    status?: AnnotationStatus;
+    annotationRotation?: number;
+    annotationSelectorSettings?: AnnotationSelectorSettingsModel;
+    annotationSettings?: AnnotationSettingsModel | object;
+    allowedInteractions?: AllowedInteraction | AllowedInteraction[];
+    review?: PdfReview;
+    comments?: PdfComment[];
+}
+
+/**
+ * The shape annotation payload as it reaches the renderer.
+ *
+ * The renderer receives the annotation either as the client side annotation
+ * model, whose bounds, colours and vertex points are JSON strings, or as the
+ * annotation collection entry, whose bounds and vertex points are still
+ * structured values. Both spellings are declared here and the renderer reads
+ * the value it needs at each site.
+ * @hidden
+ */
+interface IShapeAnnotationPayload extends IAnnotationPayloadBase {
+    bounds?: IRendererBoundsPayload | PdfBoundsModel | string;
+    vertexPoints?: PointModel[] | string;
+    rectangleDifference?: string[] | string;
+    strokeColor?: string;
+    fillColor?: string;
+    borderDashArray?: number[] | string;
+    thickness?: number;
+    rotateAngle?: string | number;
+    borderStyle?: string;
+    cloudIntensity?: number;
+    lineHeadStart?: string;
+    lineHeadEnd?: string;
+    enableShapeLabel?: boolean;
+    labelContent?: string;
+    labelFillColor?: string;
+    labelBorderColor?: string;
+    fontColor?: string;
+    fontSize?: number;
+    fontFamily?: string;
+    labelBounds?: IRendererBoundsPayload | PdfBoundsModel | string;
+    shapeLabelName?: string;
+    pageNumber?: number;
+    annotationIndex?: number;
+    review?: PdfReview;
+    comments?: PdfComment[];
+    layer?: string;
+}
+
+/**
+ * The measure annotation payload as it reaches the renderer.
+ *
+ * The measure annotations carry the calibration of the measurement next to
+ * the shape properties, and the calibration arrives as a JSON string.
+ * @hidden
+ */
+interface IMeasureAnnotationPayload extends IShapeAnnotationPayload {
+    calibrate?: IMeasure | string;
+    caption?: boolean;
+    captionPosition?: string;
+    leaderLength?: number;
+    leaderLineExtension?: number;
+    leaderLineOffset?: number;
+    indent?: string;
+}
+
+/**
+ * The link annotation payload as it reaches the renderer.
+ * @hidden
+ */
+interface ILinkAnnotationPayload extends IAnnotationPayloadBase {
+    bounds?: IRendererBoundsPayload | PdfBoundsModel | string;
+    destinationLocation?: IPoint | string;
+    destinationPageIndex?: number;
+    zoomValue?: number;
+    url?: string;
+    thickness?: number;
+    strokeColor?: string;
+}
+
+/**
+ * The redaction annotation payload as it reaches the renderer.
+ *
+ * The redaction bounds arrive as a single rectangle or as a list of
+ * rectangles, depending on whether the redaction covers one region or
+ * several, and the marker colours arrive as JSON strings.
+ * @hidden
+ */
+interface IRedactionAnnotationPayload extends IAnnotationPayloadBase {
+    bounds?: IRendererBoundsPayload | IRendererBoundsPayload[] | PdfBoundsModel | string;
+    rotateAngle?: string | number;
+    borderStyle?: string;
+    borderDashArray?: number[] | string;
+    thickness?: number;
+    rectangleDifference?: string[] | string;
+    fillColor?: string;
+    markerFillColor?: string;
+    markerBorderColor?: string;
+    markerOpacity?: number;
+    fontColor?: string;
+    fontSize?: number;
+    fontFamily?: string;
+    textAlign?: string;
+    overlayText?: string;
+    isRepeat?: boolean;
+    cloudIntensity?: number;
+    isCloudShape?: boolean;
+    annotType?: string;
+    pageNumber?: number;
+    annotationIndex?: number;
+    review?: PdfReview;
+    comments?: PdfComment[];
+}
+
+/**
+ * The ink annotation payload as it reaches the renderer.
+ *
+ * The ink data arrives as the JSON serialised stroke segments of the ink
+ * annotation and the bounds arrive either structured or serialised.
+ * @hidden
+ */
+interface IInkAnnotationPayload extends IAnnotationPayloadBase {
+    bounds?: IRendererBoundsPayload | PdfBoundsModel | string;
+    data?: string;
+    notes?: string;
+    note?: string;
+    thickness?: number;
+    opacity?: number;
+    strokeColor?: string;
+    color?: PdfColor;
+    rotationAngle?: string;
+    pageNumber?: number;
+    pageIndex?: number;
+    annotationIndex?: number;
+    review?: PdfReview;
+    comments?: PdfComment[];
+    /**
+     * Whether the ink annotation is a Freehand Highlight. The stored ink
+     * annotation (`IInkAnnotation`) carries the flag, and the renderer writes
+     * the 'IT' (Intent) marker of the PDF annotation from it.
+     */
+    enableInkHighlight?: boolean;
+    layer?: string;
+}
+
+/**
+ * The text markup annotation payload as it reaches the renderer.
+ *
+ * The text markup annotation carries the colour of the markup, the segments
+ * it covers and the rotation of the annotation.
+ * @hidden
+ */
+interface ITextMarkupAnnotationPayload extends IAnnotationPayloadBase {
+    bounds?: IRendererBoundsPayload | IRendererBoundsPayload[] | PdfBoundsModel | string;
+    color?: string;
+    textMarkupAnnotationType?: string;
+    textMarkupContent?: string;
+    annotationRotation?: number;
+    annotationSettings?: AnnotationSettingsModel | object;
+    pageNumber?: number;
+    pageIndex?: number;
+    annotationIndex?: number;
+    review?: PdfReview;
+    comments?: PdfComment[];
+    layer?: string;
+}
+
+/**
+ * A command of a standard stamp path (`M`, `L`, `C`, ...) with its points.
+ * @hidden
+ */
+interface IStampPathCommand {
+    command: string;
+    x: number;
+    y: number;
+    x1?: number;
+    y1?: number;
+    x2?: number;
+    y2?: number;
+}
+
+/**
+ * The stamp annotation payload as it reaches the renderer.
+ *
+ * The stamp annotation carries the stamp path of the dynamic stamp, the
+ * template of a custom text stamp and the bounds of the stamp wrapper.
+ * @hidden
+ */
+interface IStampAnnotationPayload extends IAnnotationPayloadBase {
+    bounds?: IRendererBoundsPayload | PdfBoundsModel | string;
+    /**
+     * The path of a standard stamp: the stamp module stores the parsed path
+     * commands (`splitArrayCollection`) in the member it declares as text.
+     */
+    stampAnnotationPath?: string | IStampPathCommand[];
+    stampAnnotationType?: string;
+    stampFillcolor?: string;
+    fillColor?: string;
+    strokeColor?: string;
+    icon?: string;
+    isDynamicStamp?: boolean;
+    dynamicText?: string;
+    /**
+     * The custom text stamp template. The annotation model declares the
+     * template as the stamp text model while the renderer hands the template
+     * to the PDF template, so both spellings are declared here.
+     */
+    template?: CustomStampTextModel | PdfTemplate | string;
+    /**
+     * The size of the custom text stamp template. The stamp module declares the
+     * template size as a number while the renderer reads the width and the
+     * height of the template, so the size is declared with both members.
+     */
+    templateSize?: number | { width?: number; height?: number; };
+    wrapperBounds?: Rect;
+    rotateAngle?: string | number;
+    annotationSettings?: AnnotationSettingsModel | object;
+    pageNumber?: number;
+    pageIndex?: number;
+    annotationIndex?: number;
+    review?: PdfReview;
+    comments?: PdfComment[];
+    layer?: string;
+}
+
+/**
+ * The sticky note payload as it reaches the renderer.
+ * @hidden
+ */
+interface IPopupAnnotationPayload extends IAnnotationPayloadBase {
+    bounds?: IRendererBoundsPayload | PdfBoundsModel | string;
+    pageNumber?: number;
+    annotationIndex?: number;
+    review?: PdfReview;
+    comments?: PdfComment[];
+    layer?: string;
+}
+
+/**
+ * The free text annotation payload as it reaches the renderer.
+ *
+ * The free text annotation carries the callout points, the font of the text
+ * and the transparency flag, next to the text properties.
+ * @hidden
+ */
+interface IFreeTextAnnotationPayload extends IAnnotationPayloadBase {
+    bounds?: IRendererBoundsPayload | PdfBoundsModel | string;
+    calloutLines?: PointModel[] | string;
+    cloudIntensity?: number;
+    dynamicText?: string;
+    font?: PdfFontModel;
+    fontColor?: string;
+    fontSize?: number;
+    fontFamily?: string;
+    isTransparentSet?: boolean;
+    lineEndingStyle?: string;
+    padding?: number[];
+    rectangleDifference?: string[] | string;
+    borderDashArray?: number[] | string;
+    borderStyle?: string;
+    rotateAngle?: number;
+    strokeColor?: string;
+    fillColor?: string;
+    textAlign?: string;
+    thickness?: number;
+    opacity?: number;
+    pageNumber?: number;
+    pageIndex?: number;
+    annotationIndex?: number;
+    review?: PdfReview;
+    comments?: PdfComment[];
+    layer?: string;
+}
+
+/**
+ * The bounds of the link and the signature annotation.
+ *
+ * The link annotation and the signature annotation keep the rectangle of the
+ * drawing module next to the annotation bounds, so their bounds name their
+ * members in both spellings.
+ * @hidden
+ */
+interface IRectangleBoundsShape {
+    X?: number;
+    Y?: number;
+    Width?: number;
+    Height?: number;
+    Left?: number;
+    Top?: number;
+    Right?: number;
+    Bottom?: number;
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+}
+
+/**
+ * A value read from a PDF dictionary entry that holds a name (`_PdfName`,
+ * which exposes `name`) or its text form.
+ *
+ * @hidden
+ */
+interface IPdfNameValue {
+    name?: string;
+    toString(): string;
+}
+
+/**
+ * The bounds that an annotation holds on the runtime annotation models.
+ *
+ * The bounds are the pixel rectangle of the annotation. The runtime models
+ * keep them either as the annotation bounds, whose members are named in the
+ * PascalCase spelling, or as the rectangle of the drawing module, whose
+ * members are named in the lower case spelling.
+ * @hidden
+ */
+interface IAnnotationBoundsShape {
+    X: number;
+    Y: number;
+    Width: number;
+    Height: number;
+    Left: number;
+    Top: number;
+    Right?: number;
+    Bottom?: number;
+    Location?: { X: number; Y: number; };
+    Size?: { Width?: number; Height?: number; IsEmpty?: boolean; };
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+}
+
+/**
+ * The bounds of an annotation on the runtime annotation models.
+ * @hidden
+ */
+type IAnnotationBounds = IAnnotationBoundsShape;
+
+/**
+ * The lock properties that the renderer reads from a loaded annotation.
+ *
+ * The runtime annotation models keep the lock, the comment lock and the print
+ * flag of the annotation, and the renderer writes the flags of the PDF
+ * annotation onto them.
+ * @hidden
+ */
+interface IAnnotationLockHolder {
+    IsLocked?: boolean;
+    IsCommentLock?: boolean;
+    IsPrint?: boolean;
+    ShapeAnnotationType?: string;
+    AnnotType?: string;
+}
+
+/**
+ * The annotation name holder that the renderer makes unique.
+ *
+ * The runtime annotation models name their annotation with `AnnotName` and
+ * keep the name that was replaced with `OriginalName`, while the PDF
+ * annotation names its annotation with `name`.
+ * @hidden
+ */
+interface IAnnotationNameHolder {
+    AnnotName?: string;
+    OriginalName?: string;
+    SignatureName?: string;
+    name?: string;
+}
+
+/**
+ * The font collection that the renderer resolves a free text annotation with.
+ *
+ * The collection maps a font name onto the font stream of that font. The
+ * font stream is a byte array when the collection was built from the
+ * fallback fonts of the viewer and a base64 string when it was built from the
+ * custom fonts, and the font helper accepts both.
+ * @hidden
+ */
+interface IFontCollectionPayload {
+    [key: string]: Uint8Array | string;
+}
 
 /**
  * AnnotationRenderer
@@ -39,19 +482,19 @@ export class AnnotationRenderer {
     }
 
     /**
-     * @param {any} details - details
+     * @param {IShapeAnnotationPayload} details - details
      * @param {PdfPage} page - page
      * @param {boolean} isSpecificExport - export specific shape annotation
      * @private
-     * @returns {any} - returns shape annotation
+     * @returns {PdfAnnotation} - returns shape annotation
      */
-    public addShape(details: any, page: PdfPage, isSpecificExport?: boolean): any {
-        const shapeAnnotation: any = details;
+    public addShape(details: IShapeAnnotationPayload, page: PdfPage, isSpecificExport?: boolean): PdfAnnotation {
+        const shapeAnnotation: IShapeAnnotationPayload = details;
         const isLock: boolean = this.checkAnnotationLock(shapeAnnotation);
-        let lastAnnotation: any = null;
+        let lastAnnotation: PdfAnnotation = null;
         if (!isNullOrUndefined(shapeAnnotation.shapeAnnotationType) && shapeAnnotation.shapeAnnotationType === 'Line') {
-            const points: any = JSON.parse(shapeAnnotation.vertexPoints);
-            const linePoints: any = this.getSaveVertexPoints(points, page);
+            const points: PointModel[] = JSON.parse(shapeAnnotation.vertexPoints as string);
+            const linePoints: Point[] = this.getSaveVertexPoints(points, page);
             const startPoint: Point = {x: linePoints[0].x, y: linePoints[0].y};
             const endPoint: Point =  {x: linePoints[1].x, y: linePoints[1].y};
             const lineAnnotation: PdfLineAnnotation = new PdfLineAnnotation(startPoint, endPoint);
@@ -65,12 +508,12 @@ export class AnnotationRenderer {
                 lineAnnotation.subject = shapeAnnotation.subject.toString();
             }
             if (!isNullOrUndefined(shapeAnnotation.strokeColor)) {
-                const strokeColor: any = JSON.parse(shapeAnnotation.strokeColor);
+                const strokeColor: { r: number; g: number; b: number } = JSON.parse(shapeAnnotation.strokeColor);
                 const color: PdfColor = {r: strokeColor.r, g: strokeColor.g, b: strokeColor.b};
                 lineAnnotation.color = color;
             }
             if (!isNullOrUndefined(shapeAnnotation.fillColor)) {
-                const fillColor: any = JSON.parse(shapeAnnotation.fillColor);
+                const fillColor: { r: number; g: number; b: number; a: number } = JSON.parse(shapeAnnotation.fillColor);
                 if (!isNullOrUndefined(fillColor.r) && !isNullOrUndefined(fillColor.g) && !isNullOrUndefined(fillColor.b) &&
                     !isNullOrUndefined(fillColor.a) && fillColor.a > 0) {
                     const innerColor: PdfColor = {r: fillColor.r, g: fillColor.g, b: fillColor.b};
@@ -83,7 +526,7 @@ export class AnnotationRenderer {
             const lineBorder: PdfAnnotationBorder = new PdfAnnotationBorder();
             lineBorder.width = shapeAnnotation.thickness;
             lineBorder.style = this.getBorderStyle(shapeAnnotation.borderStyle);
-            lineBorder.dash = shapeAnnotation.borderDashArray;
+            lineBorder.dash = shapeAnnotation.borderDashArray as number[];
             lineAnnotation.border = lineBorder;
             lineAnnotation.rotationAngle = this.getRotateAngle(shapeAnnotation.rotateAngle);
             lineAnnotation.lineEndingStyle.begin = this.getLineEndingStyle(shapeAnnotation.lineHeadStart);
@@ -93,9 +536,9 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(shapeAnnotation.modifiedDate));
                 lineAnnotation.modifiedDate = dateValue;
             }
-            const commentsDetails: any = shapeAnnotation.comments;
-            const bounds: any = JSON.parse(shapeAnnotation.bounds);
-            lineAnnotation.bounds = bounds;
+            const commentsDetails: PdfComment[] = shapeAnnotation.comments;
+            const bounds: { left: number; top: number; width: number; height: number } = JSON.parse(shapeAnnotation.bounds as string);
+            lineAnnotation.bounds = bounds as unknown as Rectangle;
             lineAnnotation.bounds.x = bounds.left;
             lineAnnotation.bounds.y = bounds.top;
             if (commentsDetails.length > 0) {
@@ -104,9 +547,12 @@ export class AnnotationRenderer {
                                                                            lineAnnotation.bounds));
                 }
             }
-            const reviewDetails: any = shapeAnnotation.review;
+            const reviewDetails: PdfReview = shapeAnnotation.review;
             lineAnnotation.reviewHistory.add(this.addReviewCollections(reviewDetails, lineAnnotation.bounds));
             this.preserveIsLockProperty(shapeAnnotation, lineAnnotation);
+            if (!isNullOrUndefined(shapeAnnotation.layer)) {
+                lineAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(shapeAnnotation.layer);
+            }
             if (!isNullOrUndefined(shapeAnnotation.customData)) {
                 lineAnnotation.setValues('CustomData', JSON.stringify(shapeAnnotation.customData));
             }
@@ -127,12 +573,12 @@ export class AnnotationRenderer {
             page.annotations.add(lineAnnotation);
         }
         else if (!isNullOrUndefined(shapeAnnotation.shapeAnnotationType) && shapeAnnotation.shapeAnnotationType === 'Square') {
-            const bounds: Rect = JSON.parse(shapeAnnotation.bounds);
+            const bounds: Rect = JSON.parse(shapeAnnotation.bounds as string);
             if (isNullOrUndefined(bounds.left)) {
-                shapeAnnotation.bounds.left = 0;
+                (shapeAnnotation.bounds as IRendererBoundsPayload).left = 0;
             }
             if (isNullOrUndefined(bounds.top)) {
-                shapeAnnotation.bounds.top = 0;
+                (shapeAnnotation.bounds as IRendererBoundsPayload).top = 0;
             }
             const cropValues : PointBase = this.getCropBoxValue(page, false);
             const left: number = this.convertPixelToPoint(bounds.left);
@@ -162,12 +608,12 @@ export class AnnotationRenderer {
                 squareAnnotation.subject = shapeAnnotation.subject.toString();
             }
             if (!isNullOrUndefined(shapeAnnotation.strokeColor)) {
-                const strokeColor: any = JSON.parse(shapeAnnotation.strokeColor);
+                const strokeColor: { r: number; g: number; b: number } = JSON.parse(shapeAnnotation.strokeColor);
                 const color: PdfColor = {r: strokeColor.r, g: strokeColor.g, b: strokeColor.b};
                 squareAnnotation.color = color;
             }
             if (!isNullOrUndefined(shapeAnnotation.fillColor)) {
-                const fillColor: any = JSON.parse(shapeAnnotation.fillColor);
+                const fillColor: { r: number; g: number; b: number; a: number } = JSON.parse(shapeAnnotation.fillColor);
                 if (!this.isTransparentColor(fillColor)) {
                     const innerColor: PdfColor = {r: fillColor.r, g: fillColor.g, b: fillColor.b};
                     squareAnnotation.innerColor = innerColor;
@@ -183,10 +629,13 @@ export class AnnotationRenderer {
             if (!isNullOrUndefined(shapeAnnotation.opacity)) {
                 squareAnnotation.opacity = shapeAnnotation.opacity;
             }
+            if (!isNullOrUndefined(shapeAnnotation.layer)) {
+                squareAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(shapeAnnotation.layer);
+            }
             const lineBorder: PdfAnnotationBorder = new PdfAnnotationBorder();
             lineBorder.width = shapeAnnotation.thickness;
             lineBorder.style = this.getBorderStyle(shapeAnnotation.borderStyle);
-            lineBorder.dash = shapeAnnotation.borderDashArray;
+            lineBorder.dash = shapeAnnotation.borderDashArray as number[];
             squareAnnotation.border = lineBorder;
             squareAnnotation.rotationAngle = this.getRotateAngle(shapeAnnotation.rotateAngle);
             let dateValue: Date;
@@ -194,21 +643,21 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(shapeAnnotation.modifiedDate));
                 squareAnnotation.modifiedDate = dateValue;
             }
-            const commentsDetails: any = shapeAnnotation.comments;
+            const commentsDetails: PdfComment[] = shapeAnnotation.comments;
             if (commentsDetails.length > 0) {
                 for (let i: number = 0; i < commentsDetails.length; i++) {
                     squareAnnotation.comments.add(this.addCommentsCollection(commentsDetails[parseInt(i.toString(), 10)],
                                                                              squareAnnotation.bounds));
                 }
             }
-            const reviewDetails: any = shapeAnnotation.review;
+            const reviewDetails: PdfReview = shapeAnnotation.review;
             squareAnnotation.reviewHistory.add(this.addReviewCollections(reviewDetails, squareAnnotation.bounds));
             if (!isNullOrUndefined(shapeAnnotation.borderStyle) && shapeAnnotation.borderStyle === 'Cloud') {
                 const borderEffect: PdfBorderEffect = new PdfBorderEffect();
                 borderEffect.style = PdfBorderEffectStyle.cloudy;
                 borderEffect.intensity = shapeAnnotation.cloudIntensity;
                 squareAnnotation.borderEffect = borderEffect;
-                const rectDifferences: string[] = JSON.parse(shapeAnnotation.rectangleDifference);
+                const rectDifferences: string[] = JSON.parse(shapeAnnotation.rectangleDifference as string);
                 if (rectDifferences && rectDifferences.length > 0) {
                     const rd: number[] = this.getRDValues(rectDifferences);
                     squareAnnotation._dictionary.update('RD', rd);
@@ -235,7 +684,7 @@ export class AnnotationRenderer {
             page.annotations.add(squareAnnotation);
         }
         else if (!isNullOrUndefined(shapeAnnotation.shapeAnnotationType) && shapeAnnotation.shapeAnnotationType === 'Circle') {
-            const bounds: Rect = JSON.parse(shapeAnnotation.bounds);
+            const bounds: Rect = JSON.parse(shapeAnnotation.bounds as string);
             const left: number = !isNullOrUndefined(bounds.left) ? this.convertPixelToPoint(bounds.left) : 0;
             const top: number = !isNullOrUndefined(bounds.top) ? this.convertPixelToPoint(bounds.top) : 0;
             const width: number = !isNullOrUndefined(bounds.width) ? this.convertPixelToPoint(bounds.width) : 0;
@@ -263,12 +712,12 @@ export class AnnotationRenderer {
                 circleAnnotation.subject = shapeAnnotation.subject.toString();
             }
             if (!isNullOrUndefined(shapeAnnotation.strokeColor)) {
-                const strokeColor: any = JSON.parse(shapeAnnotation.strokeColor);
+                const strokeColor: { r: number; g: number; b: number } = JSON.parse(shapeAnnotation.strokeColor);
                 const color: PdfColor = {r: strokeColor.r, g: strokeColor.g, b: strokeColor.b};
                 circleAnnotation.color = color;
             }
             if (!isNullOrUndefined(shapeAnnotation.fillColor)) {
-                const fillColor: any = JSON.parse(shapeAnnotation.fillColor);
+                const fillColor: { r: number; g: number; b: number; a: number } = JSON.parse(shapeAnnotation.fillColor);
                 if (!this.isTransparentColor(fillColor)) {
                     const innerColor: PdfColor = {r: fillColor.r, g: fillColor.g, b: fillColor.b};
                     circleAnnotation.innerColor = innerColor;
@@ -287,7 +736,7 @@ export class AnnotationRenderer {
             const lineBorder: PdfAnnotationBorder = new PdfAnnotationBorder();
             lineBorder.width = shapeAnnotation.thickness;
             lineBorder.style = this.getBorderStyle(shapeAnnotation.borderStyle);
-            lineBorder.dash = shapeAnnotation.borderDashArray;
+            lineBorder.dash = shapeAnnotation.borderDashArray as number[];
             circleAnnotation.border = lineBorder;
             circleAnnotation.rotationAngle = this.getRotateAngle(shapeAnnotation.rotateAngle);
             let dateValue: Date;
@@ -295,27 +744,30 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(shapeAnnotation.modifiedDate));
                 circleAnnotation.modifiedDate = dateValue;
             }
-            const commentsDetails: any = shapeAnnotation.comments;
+            const commentsDetails: PdfComment[] = shapeAnnotation.comments;
             if (commentsDetails.length > 0) {
                 for (let i: number = 0; i < commentsDetails.length; i++) {
                     circleAnnotation.comments.add(this.addCommentsCollection(commentsDetails[parseInt(i.toString(), 10)],
                                                                              circleAnnotation.bounds));
                 }
             }
-            const reviewDetails: any = shapeAnnotation.review;
+            const reviewDetails: PdfReview = shapeAnnotation.review;
             circleAnnotation.reviewHistory.add(this.addReviewCollections(reviewDetails, circleAnnotation.bounds));
             if (!isNullOrUndefined(shapeAnnotation.borderStyle) && shapeAnnotation.borderStyle === 'Cloud') {
                 const borderEffect: PdfBorderEffect = new PdfBorderEffect();
                 borderEffect.style = PdfBorderEffectStyle.cloudy;
                 borderEffect.intensity = shapeAnnotation.cloudIntensity;
                 circleAnnotation.borderEffect = borderEffect;
-                const rectDifferences: string[] = JSON.parse(shapeAnnotation.rectangleDifference);
+                const rectDifferences: string[] = JSON.parse(shapeAnnotation.rectangleDifference as string);
                 if (rectDifferences && rectDifferences.length > 0) {
                     const rd: number[] = this.getRDValues(rectDifferences);
                     circleAnnotation._dictionary.update('RD', rd);
                 }
             }
             this.preserveIsLockProperty(shapeAnnotation, circleAnnotation);
+            if (!isNullOrUndefined(shapeAnnotation.layer)) {
+                circleAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(shapeAnnotation.layer);
+            }
             if (!isNullOrUndefined(shapeAnnotation.customData)) {
                 circleAnnotation.setValues('CustomData', JSON.stringify(shapeAnnotation.customData));
             }
@@ -336,14 +788,14 @@ export class AnnotationRenderer {
             page.annotations.add(circleAnnotation);
         }
         else if (!isNullOrUndefined(shapeAnnotation.shapeAnnotationType) && shapeAnnotation.shapeAnnotationType === 'Polygon') {
-            const points: any = JSON.parse(shapeAnnotation.vertexPoints);
+            const points: PointModel[] = JSON.parse(shapeAnnotation.vertexPoints as string);
             const linePoints: Point[] = this.getSaveVertexPoints(points, page);
-            const bounds: Rect = JSON.parse(shapeAnnotation.bounds);
+            const bounds: Rect = JSON.parse(shapeAnnotation.bounds as string);
             if (isNullOrUndefined(bounds.left)) {
-                shapeAnnotation.bounds.left = 0;
+                (shapeAnnotation.bounds as IRendererBoundsPayload).left = 0;
             }
             if (isNullOrUndefined(bounds.top)) {
-                shapeAnnotation.bounds.top = 0;
+                (shapeAnnotation.bounds as IRendererBoundsPayload).top = 0;
             }
             const left: number = this.convertPixelToPoint(bounds.left);
             const top: number = this.convertPixelToPoint(bounds.top);
@@ -361,12 +813,12 @@ export class AnnotationRenderer {
             }
             polygonAnnotation._dictionary.set('NM', shapeAnnotation.annotName.toString());
             if (!isNullOrUndefined(shapeAnnotation.strokeColor)) {
-                const strokeColor: any = JSON.parse(shapeAnnotation.strokeColor);
+                const strokeColor: { r: number; g: number; b: number } = JSON.parse(shapeAnnotation.strokeColor);
                 const color: PdfColor = {r: strokeColor.r, g: strokeColor.g, b: strokeColor.b};
                 polygonAnnotation.color = color;
             }
             if (!isNullOrUndefined(shapeAnnotation.fillColor)) {
-                const fillColor: any = JSON.parse(shapeAnnotation.fillColor);
+                const fillColor: { r: number; g: number; b: number; a: number } = JSON.parse(shapeAnnotation.fillColor);
                 if (!this.isTransparentColor(fillColor)){
                     const innerColor: PdfColor = {r: fillColor.r, g: fillColor.g, b: fillColor.b};
                     polygonAnnotation.innerColor = innerColor;
@@ -385,7 +837,7 @@ export class AnnotationRenderer {
             const lineBorder: PdfAnnotationBorder = new PdfAnnotationBorder();
             lineBorder.width = shapeAnnotation.thickness;
             lineBorder.style = this.getBorderStyle(shapeAnnotation.borderStyle);
-            lineBorder.dash = shapeAnnotation.borderDashArray;
+            lineBorder.dash = shapeAnnotation.borderDashArray as number[];
             polygonAnnotation.border = lineBorder;
             polygonAnnotation.rotationAngle = this.getRotateAngle(shapeAnnotation.rotateAngle);
             let dateValue: Date;
@@ -393,27 +845,30 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(shapeAnnotation.modifiedDate));
                 polygonAnnotation.modifiedDate = dateValue;
             }
-            const commentsDetails: any = shapeAnnotation.comments;
+            const commentsDetails: PdfComment[] = shapeAnnotation.comments;
             if (commentsDetails.length > 0) {
                 for (let i: number = 0; i < commentsDetails.length; i++) {
                     polygonAnnotation.comments.add(this.addCommentsCollection(commentsDetails[parseInt(i.toString(), 10)],
                                                                               polygonAnnotation.bounds));
                 }
             }
-            const reviewDetails: any = shapeAnnotation.review;
+            const reviewDetails: PdfReview = shapeAnnotation.review;
             polygonAnnotation.reviewHistory.add(this.addReviewCollections(reviewDetails, polygonAnnotation.bounds));
             if (!isNullOrUndefined(shapeAnnotation.borderStyle) && shapeAnnotation.borderStyle === 'Cloud') {
                 const borderEffect: PdfBorderEffect = new PdfBorderEffect();
                 borderEffect.style = PdfBorderEffectStyle.cloudy;
                 borderEffect.intensity = shapeAnnotation.cloudIntensity;
                 polygonAnnotation.borderEffect = borderEffect;
-                const rectDifferences: string[] = JSON.parse(shapeAnnotation.rectangleDifference);
+                const rectDifferences: string[] = JSON.parse(shapeAnnotation.rectangleDifference as string);
                 if (rectDifferences && rectDifferences.length > 0) {
                     const rd: number[] = this.getRDValues(rectDifferences);
                     polygonAnnotation._dictionary.update('RD', rd);
                 }
             }
             this.preserveIsLockProperty(shapeAnnotation, polygonAnnotation);
+            if (!isNullOrUndefined(shapeAnnotation.layer)) {
+                polygonAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(shapeAnnotation.layer);
+            }
             if (!isNullOrUndefined(shapeAnnotation.customData)) {
                 polygonAnnotation.setValues('CustomData', JSON.stringify(shapeAnnotation.customData));
             }
@@ -434,9 +889,9 @@ export class AnnotationRenderer {
             page.annotations.add(polygonAnnotation);
         }
         else if (!isNullOrUndefined(shapeAnnotation.shapeAnnotationType) && shapeAnnotation.shapeAnnotationType === 'Polyline') {
-            const points: any = JSON.parse(shapeAnnotation.vertexPoints);
+            const points: PointModel[] = JSON.parse(shapeAnnotation.vertexPoints as string);
             const linePoints: Point[] = this.getSaveVertexPoints(points, page);
-            const bounds: Rect = JSON.parse(shapeAnnotation.bounds);
+            const bounds: Rect = JSON.parse(shapeAnnotation.bounds as string);
             const polylineAnnotation: PdfPolyLineAnnotation = new PdfPolyLineAnnotation(linePoints);
             lastAnnotation = polylineAnnotation;
             polylineAnnotation.bounds = new Rect(
@@ -454,12 +909,13 @@ export class AnnotationRenderer {
             }
             polylineAnnotation._dictionary.set('NM', shapeAnnotation.annotName.toString());
             if (!isNullOrUndefined(shapeAnnotation.strokeColor)) {
-                const strokeColor: any = JSON.parse(shapeAnnotation.strokeColor);
+                const strokeColor: { r: number; g: number; b: number } = JSON.parse(shapeAnnotation.strokeColor);
                 const color: PdfColor = {r: strokeColor.r, g: strokeColor.g, b: strokeColor.b};
                 polylineAnnotation.color = color;
             }
-            if (!isNullOrUndefined(shapeAnnotation.fillColor)) {
-                const fillColor: any = JSON.parse(shapeAnnotation.fillColor);
+            //A polyline is stroke-only: an empty fill colour means "no fill" and must not be parsed.
+            if (!isNullOrUndefined(shapeAnnotation.fillColor) && shapeAnnotation.fillColor !== '') {
+                const fillColor: { r: number; g: number; b: number; a: number } = JSON.parse(shapeAnnotation.fillColor);
                 if (!this.isTransparentColor(fillColor)){
                     const innerColor: PdfColor = {r: fillColor.r, g: fillColor.g, b: fillColor.b};
                     polylineAnnotation.innerColor = innerColor;
@@ -478,7 +934,7 @@ export class AnnotationRenderer {
             const lineBorder: PdfAnnotationBorder = new PdfAnnotationBorder();
             lineBorder.width = shapeAnnotation.thickness;
             lineBorder.style = this.getBorderStyle(shapeAnnotation.borderStyle);
-            lineBorder.dash = shapeAnnotation.borderDashArray;
+            lineBorder.dash = shapeAnnotation.borderDashArray as number[];
             polylineAnnotation.border = lineBorder;
             polylineAnnotation.rotationAngle = this.getRotateAngle(shapeAnnotation.rotateAngle);
             polylineAnnotation.beginLineStyle = this.getLineEndingStyle(shapeAnnotation.lineHeadStart);
@@ -488,21 +944,21 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(shapeAnnotation.modifiedDate));
                 polylineAnnotation.modifiedDate = dateValue;
             }
-            const commentsDetails: any = shapeAnnotation.comments;
+            const commentsDetails: PdfComment[] = shapeAnnotation.comments;
             if (commentsDetails.length > 0) {
                 for (let i: number = 0; i < commentsDetails.length; i++) {
                     polylineAnnotation.comments.add(this.addCommentsCollection(commentsDetails[parseInt(i.toString(), 10)],
                                                                                polylineAnnotation.bounds));
                 }
             }
-            const reviewDetails: any = shapeAnnotation.review;
+            const reviewDetails: PdfReview = shapeAnnotation.review;
             polylineAnnotation.reviewHistory.add(this.addReviewCollections(reviewDetails, polylineAnnotation.bounds));
             if (!isNullOrUndefined(shapeAnnotation.borderStyle) && shapeAnnotation.borderStyle === 'Cloud') {
                 const dictionary: _PdfDictionary = new _PdfDictionary(page._crossReference);
                 dictionary.update('S', _PdfName.get('C'));
                 dictionary.update('I', shapeAnnotation.cloudIntensity);
                 polylineAnnotation._dictionary.update('BE', dictionary);
-                const rectDifferences: string[] = JSON.parse(shapeAnnotation.rectangleDifference);
+                const rectDifferences: string[] = JSON.parse(shapeAnnotation.rectangleDifference as string);
                 if (rectDifferences && rectDifferences.length > 0) {
                     const rd: number[] = this.getRDValues(rectDifferences);
                     polylineAnnotation._dictionary.update('RD', rd);
@@ -510,6 +966,9 @@ export class AnnotationRenderer {
             }
             this.preserveIsLockProperty(shapeAnnotation, polylineAnnotation);
             polylineAnnotation.setAppearance(true);
+            if (!isNullOrUndefined(shapeAnnotation.layer)) {
+                polylineAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(shapeAnnotation.layer);
+            }
             if (!isNullOrUndefined(shapeAnnotation.customData)) {
                 polylineAnnotation.setValues('CustomData', JSON.stringify(shapeAnnotation.customData));
             }
@@ -534,16 +993,17 @@ export class AnnotationRenderer {
         if (isSpecificExport && !isNullOrUndefined(lastAnnotation)) {
             return lastAnnotation;
         }
+        return undefined;
     }
 
     /**
-     * @param {any} details - details
+     * @param {IShapeAnnotationPayload} details - details
      * @param {PdfPage} page - page
      * @private
      * @returns {void}
      */
-    public updateShape(details: any, page: PdfPage): void {
-        const shapeAnnotation: any = details;
+    public updateShape(details: IShapeAnnotationPayload, page: PdfPage): void {
+        const shapeAnnotation: IShapeAnnotationPayload = details;
         const isLock: boolean = this.checkAnnotationLock(shapeAnnotation);
         const pageNo: number = parseInt(shapeAnnotation['pageNumber'].toString(), 10);
         const annotationIndex: number = parseInt(shapeAnnotation['annotationIndex'].toString(), 10);
@@ -551,8 +1011,8 @@ export class AnnotationRenderer {
         let annotation: PdfAnnotation;
         let shapeLableAnnotation: PdfAnnotation;
         const pdfAnnotations: PdfAnnotationCollection = page.annotations;
-        const matchedAnnotation: any =
-            this.pdfViewerBase.pdfAnnotationList.find((item: any) => item.annotationIndex === annotationIndex &&
+        const matchedAnnotation: IAnnotationList =
+            this.pdfViewerBase.pdfAnnotationList.find((item: IAnnotationList) => item.annotationIndex === annotationIndex &&
                 item.pageIndex === pageNo);
         for (let i: number = 0; i < pdfAnnotations.count; i++) {
             const currentAnnotation: PdfAnnotation = page.annotations.at(i);
@@ -561,8 +1021,8 @@ export class AnnotationRenderer {
                 break;
             }
         }
-        const matchedShapeLabelAnnotation: any =
-            this.pdfViewerBase.pdfAnnotationList.find((item: any) => item.annotation.name === shapeLabelName);
+        const matchedShapeLabelAnnotation: IAnnotationList =
+            this.pdfViewerBase.pdfAnnotationList.find((item: IAnnotationList) => item.annotation.name === shapeLabelName);
         if (matchedShapeLabelAnnotation) {
             for (let i: number = 0; i < pdfAnnotations.count; i++) {
                 const currentAnnotation: PdfAnnotation = page.annotations.at(i);
@@ -573,7 +1033,7 @@ export class AnnotationRenderer {
             }
         }
         if (!isNullOrUndefined(shapeAnnotation.shapeAnnotationType) && shapeAnnotation.shapeAnnotationType === 'Line' && (annotation instanceof PdfLineAnnotation)) {
-            const points: any = JSON.parse(shapeAnnotation.vertexPoints);
+            const points: PointModel[] = JSON.parse(shapeAnnotation.vertexPoints as string);
             const linePoints: Point[] = this.getSaveVertexPoints(points, page);
             const lineAnnotation: PdfLineAnnotation = annotation;
             lineAnnotation.linePoints = linePoints;
@@ -604,7 +1064,7 @@ export class AnnotationRenderer {
             const lineBorder: PdfAnnotationBorder = lineAnnotation.border;
             lineBorder.width = shapeAnnotation.thickness;
             lineBorder.style = this.getBorderStyle(shapeAnnotation.borderStyle);
-            lineBorder.dash = shapeAnnotation.borderDashArray;
+            lineBorder.dash = shapeAnnotation.borderDashArray as number[];
             lineAnnotation.border = lineBorder;
             lineAnnotation.rotationAngle = this.getRotateAngle(shapeAnnotation.rotateAngle);
             lineAnnotation.lineEndingStyle.begin = this.getLineEndingStyle(shapeAnnotation.lineHeadStart);
@@ -614,19 +1074,19 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(shapeAnnotation.modifiedDate));
                 lineAnnotation.modifiedDate = dateValue;
             }
-            const commentsDetails: any = shapeAnnotation.comments;
-            const bounds: any = JSON.parse(shapeAnnotation.bounds);
+            const commentsDetails: PdfComment[] = shapeAnnotation.comments;
+            const bounds: { left: number; top: number; width: number; height: number } = JSON.parse(shapeAnnotation.bounds as string);
             lineAnnotation.bounds.height = bounds.height;
             lineAnnotation.bounds.width = bounds.width;
             lineAnnotation.bounds.x = bounds.left;
             lineAnnotation.bounds.y = bounds.top;
             if (commentsDetails.length > 0) {
-                const validIndices: any = commentsDetails.map((detail: any) => detail.commentsIndex);
+                const validIndices: number[] = commentsDetails.map((detail: PdfComment) => detail.commentsIndex);
                 // Step 1: Update existing comments
                 this.updateCommentsRecursively(lineAnnotation.comments, commentsDetails, lineAnnotation.bounds);
                 // Step 2: Remove comments not present in commentsDetails
                 const validAnnotNames: Set<string> = new Set(
-                    commentsDetails.map(function (detail: any): string {
+                    commentsDetails.map(function (detail: PdfComment): string {
                         return detail.annotName;
                     })
                 );
@@ -638,28 +1098,30 @@ export class AnnotationRenderer {
                     }
                 }
             }
-            const reviewDetails: any = shapeAnnotation.review;
+            const reviewDetails: PdfReview = shapeAnnotation.review;
             this.updateReviewCollections(lineAnnotation, reviewDetails, lineAnnotation.bounds);
             this.preserveIsLockProperty(shapeAnnotation, lineAnnotation);
             if (!isNullOrUndefined(shapeAnnotation.customData)) {
                 lineAnnotation.setValues('CustomData', JSON.stringify(shapeAnnotation.customData));
             }
+            if (!isNullOrUndefined(shapeAnnotation.layer)) {
+                lineAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(shapeAnnotation.layer);
+            }
             if (shapeAnnotation.allowedInteractions && shapeAnnotation['allowedInteractions'] != null) {
                 lineAnnotation.setValues('AllowedInteractions', JSON.stringify(shapeAnnotation['allowedInteractions']));
             }
-            lineAnnotation.setAppearance(true);
-            if (this.shouldRegenerateAppearance(shapeAnnotation)) {
+            if (this.shouldRegenerateAppearance(shapeAnnotation as IAnnotationItem)) {
                 lineAnnotation.setAppearance(true);
             }
             lineAnnotation._dictionary._updated = true;
         }
         else if (!isNullOrUndefined(shapeAnnotation.shapeAnnotationType) && shapeAnnotation.shapeAnnotationType === 'Square' && (annotation instanceof PdfSquareAnnotation || annotation instanceof PdfRectangleAnnotation)) {
-            const bounds: Rect = JSON.parse(shapeAnnotation.bounds);
+            const bounds: Rect = JSON.parse(shapeAnnotation.bounds as string);
             if (isNullOrUndefined(bounds.left)) {
-                shapeAnnotation.bounds.left = 0;
+                (shapeAnnotation.bounds as IRendererBoundsPayload).left = 0;
             }
             if (isNullOrUndefined(bounds.top)) {
-                shapeAnnotation.bounds.top = 0;
+                (shapeAnnotation.bounds as IRendererBoundsPayload).top = 0;
             }
             const cropValues: PointBase = this.getCropBoxValue(page, false);
             const left: number = this.convertPixelToPoint(bounds.left);
@@ -714,7 +1176,7 @@ export class AnnotationRenderer {
             const lineBorder: PdfAnnotationBorder = squareAnnotation.border;
             lineBorder.width = shapeAnnotation.thickness;
             lineBorder.style = this.getBorderStyle(shapeAnnotation.borderStyle);
-            lineBorder.dash = shapeAnnotation.borderDashArray;
+            lineBorder.dash = shapeAnnotation.borderDashArray as number[];
             squareAnnotation.border = lineBorder;
             squareAnnotation.rotationAngle = this.getRotateAngle(shapeAnnotation.rotateAngle);
             let dateValue: Date;
@@ -722,18 +1184,18 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(shapeAnnotation.modifiedDate));
                 squareAnnotation.modifiedDate = dateValue;
             }
-            const commentsDetails: any = shapeAnnotation.comments;
+            const commentsDetails: PdfComment[] = shapeAnnotation.comments;
             if (commentsDetails.length > 0) {
-                const validIndices: any = commentsDetails.map((detail: any) => detail.commentsIndex);
+                const validIndices: number[] = commentsDetails.map((detail: PdfComment) => detail.commentsIndex);
                 // Step 1: Update existing comments
-                this.updateCommentsRecursively(commentsDetails.comments, commentsDetails, commentsDetails.bounds);
+                this.updateCommentsRecursively(squareAnnotation.comments, commentsDetails, squareAnnotation.bounds);
                 // Step 2: Remove comments not present in commentsDetails
                 const validAnnotNames: Set<string> = new Set(
-                    commentsDetails.map(function (detail: any): string {
+                    commentsDetails.map(function (detail: PdfComment): string {
                         return detail.annotName;
                     })
                 );
-                this.removeDeletedCommentsRecursively(commentsDetails.comments, validAnnotNames);
+                this.removeDeletedCommentsRecursively(squareAnnotation.comments, validAnnotNames);
                 // Step 3: Add new comments
                 for (const detail of commentsDetails) {
                     if (detail.commentStatus === 'NewlyAdded' && detail.shapeAnnotationType === '') {
@@ -741,14 +1203,14 @@ export class AnnotationRenderer {
                     }
                 }
             }
-            const reviewDetails: any = shapeAnnotation.review;
+            const reviewDetails: PdfReview = shapeAnnotation.review;
             this.updateReviewCollections(squareAnnotation, reviewDetails, squareAnnotation.bounds);
             if (!isNullOrUndefined(shapeAnnotation.borderStyle) && shapeAnnotation.borderStyle === 'Cloud') {
                 const borderEffect: PdfBorderEffect = squareAnnotation.borderEffect;
                 borderEffect.style = PdfBorderEffectStyle.cloudy;
                 borderEffect.intensity = shapeAnnotation.cloudIntensity;
                 squareAnnotation.borderEffect = borderEffect;
-                const rectDifferences: string[] = JSON.parse(shapeAnnotation.rectangleDifference);
+                const rectDifferences: string[] = JSON.parse(shapeAnnotation.rectangleDifference as string);
                 if (rectDifferences && rectDifferences.length > 0) {
                     const rd: number[] = this.getRDValues(rectDifferences);
                     squareAnnotation._dictionary.update('RD', rd);
@@ -765,13 +1227,16 @@ export class AnnotationRenderer {
             if (shapeAnnotation.allowedInteractions && shapeAnnotation['allowedInteractions'] != null) {
                 squareAnnotation.setValues('AllowedInteractions', JSON.stringify(shapeAnnotation['allowedInteractions']));
             }
-            if (this.shouldRegenerateAppearance(shapeAnnotation)) {
+            if (!isNullOrUndefined(shapeAnnotation.layer)) {
+                squareAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(shapeAnnotation.layer);
+            }
+            if (this.shouldRegenerateAppearance(shapeAnnotation as IAnnotationItem)) {
                 squareAnnotation.setAppearance(true);
             }
             squareAnnotation._dictionary._updated = true;
         }
         else if (!isNullOrUndefined(shapeAnnotation.shapeAnnotationType) && shapeAnnotation.shapeAnnotationType === 'Circle' && (annotation instanceof PdfCircleAnnotation || annotation instanceof PdfEllipseAnnotation)) {
-            const bounds: Rect = JSON.parse(shapeAnnotation.bounds);
+            const bounds: Rect = JSON.parse(shapeAnnotation.bounds as string);
             const left: number = !isNullOrUndefined(bounds.left) ? this.convertPixelToPoint(bounds.left) : 0;
             const top: number = !isNullOrUndefined(bounds.top) ? this.convertPixelToPoint(bounds.top) : 0;
             const width: number = !isNullOrUndefined(bounds.width) ? this.convertPixelToPoint(bounds.width) : 0;
@@ -821,10 +1286,13 @@ export class AnnotationRenderer {
             if (!isNullOrUndefined(shapeAnnotation.opacity)) {
                 circleAnnotation.opacity = shapeAnnotation.opacity;
             }
+            if (!isNullOrUndefined(shapeAnnotation.layer)) {
+                circleAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(shapeAnnotation.layer);
+            }
             const lineBorder: PdfAnnotationBorder = circleAnnotation.border;
             lineBorder.width = shapeAnnotation.thickness;
             lineBorder.style = this.getBorderStyle(shapeAnnotation.borderStyle);
-            lineBorder.dash = shapeAnnotation.borderDashArray;
+            lineBorder.dash = shapeAnnotation.borderDashArray as number[];
             circleAnnotation.border = lineBorder;
             circleAnnotation.rotationAngle = this.getRotateAngle(shapeAnnotation.rotateAngle);
             let dateValue: Date;
@@ -832,14 +1300,14 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(shapeAnnotation.modifiedDate));
                 circleAnnotation.modifiedDate = dateValue;
             }
-            const commentsDetails: any = shapeAnnotation.comments;
+            const commentsDetails: PdfComment[] = shapeAnnotation.comments;
             if (commentsDetails.length > 0) {
-                const validIndices: any = commentsDetails.map((detail: any) => detail.commentsIndex);
+                const validIndices: number[] = commentsDetails.map((detail: PdfComment) => detail.commentsIndex);
                 // Step 1: Update existing comments
                 this.updateCommentsRecursively(circleAnnotation.comments, commentsDetails, circleAnnotation.bounds);
                 // Step 2: Remove comments not present in commentsDetails
                 const validAnnotNames: Set<string> = new Set(
-                    commentsDetails.map(function (detail: any): string {
+                    commentsDetails.map(function (detail: PdfComment): string {
                         return detail.annotName;
                     })
                 );
@@ -851,14 +1319,14 @@ export class AnnotationRenderer {
                     }
                 }
             }
-            const reviewDetails: any = shapeAnnotation.review;
+            const reviewDetails: PdfReview = shapeAnnotation.review;
             this.updateReviewCollections(circleAnnotation, reviewDetails, circleAnnotation.bounds);
             if (!isNullOrUndefined(shapeAnnotation.borderStyle) && shapeAnnotation.borderStyle === 'Cloud') {
                 const borderEffect: PdfBorderEffect = circleAnnotation.borderEffect;
                 borderEffect.style = PdfBorderEffectStyle.cloudy;
                 borderEffect.intensity = shapeAnnotation.cloudIntensity;
                 circleAnnotation.borderEffect = borderEffect;
-                const rectDifferences: string[] = JSON.parse(shapeAnnotation.rectangleDifference);
+                const rectDifferences: string[] = JSON.parse(shapeAnnotation.rectangleDifference as string);
                 if (rectDifferences && rectDifferences.length > 0) {
                     const rd: number[] = this.getRDValues(rectDifferences);
                     circleAnnotation._dictionary.update('RD', rd);
@@ -875,20 +1343,20 @@ export class AnnotationRenderer {
             if (shapeAnnotation.allowedInteractions && shapeAnnotation['allowedInteractions'] != null){
                 circleAnnotation.setValues('AllowedInteractions', JSON.stringify(shapeAnnotation['allowedInteractions']));
             }
-            if (this.shouldRegenerateAppearance(shapeAnnotation)) {
+            if (this.shouldRegenerateAppearance(shapeAnnotation as IAnnotationItem)) {
                 circleAnnotation.setAppearance(true);
             }
             circleAnnotation._dictionary._updated = true;
         }
         else if (!isNullOrUndefined(shapeAnnotation.shapeAnnotationType) && shapeAnnotation.shapeAnnotationType === 'Polygon' && (annotation instanceof PdfPolygonAnnotation)) {
-            const points: any = JSON.parse(shapeAnnotation.vertexPoints);
+            const points: PointModel[] = JSON.parse(shapeAnnotation.vertexPoints as string);
             const linePoints: Point[] = this.getSaveVertexPoints(points, page);
-            const bounds: Rect = JSON.parse(shapeAnnotation.bounds);
+            const bounds: Rect = JSON.parse(shapeAnnotation.bounds as string);
             if (isNullOrUndefined(bounds.left)) {
-                shapeAnnotation.bounds.left = 0;
+                (shapeAnnotation.bounds as IRendererBoundsPayload).left = 0;
             }
             if (isNullOrUndefined(bounds.top)) {
-                shapeAnnotation.bounds.top = 0;
+                (shapeAnnotation.bounds as IRendererBoundsPayload).top = 0;
             }
             const left: number = this.convertPixelToPoint(bounds.left);
             const top: number = this.convertPixelToPoint(bounds.top);
@@ -930,7 +1398,7 @@ export class AnnotationRenderer {
             const lineBorder: PdfAnnotationBorder = polygonAnnotation.border;
             lineBorder.width = shapeAnnotation.thickness;
             lineBorder.style = this.getBorderStyle(shapeAnnotation.borderStyle);
-            lineBorder.dash = shapeAnnotation.borderDashArray;
+            lineBorder.dash = shapeAnnotation.borderDashArray as number[];
             polygonAnnotation.border = lineBorder;
             polygonAnnotation.rotationAngle = this.getRotateAngle(shapeAnnotation.rotateAngle);
             let dateValue: Date;
@@ -938,14 +1406,14 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(shapeAnnotation.modifiedDate));
                 polygonAnnotation.modifiedDate = dateValue;
             }
-            const commentsDetails: any = shapeAnnotation.comments;
+            const commentsDetails: PdfComment[] = shapeAnnotation.comments;
             if (commentsDetails.length > 0) {
-                const validIndices: any = commentsDetails.map((detail: any) => detail.commentsIndex);
+                const validIndices: number[] = commentsDetails.map((detail: PdfComment) => detail.commentsIndex);
                 // Step 1: Update existing comments
                 this.updateCommentsRecursively(polygonAnnotation.comments, commentsDetails, polygonAnnotation.bounds);
                 // Step 2: Remove comments not present in commentsDetails
                 const validAnnotNames: Set<string> = new Set(
-                    commentsDetails.map(function (detail: any): string {
+                    commentsDetails.map(function (detail: PdfComment): string {
                         return detail.annotName;
                     })
                 );
@@ -957,14 +1425,14 @@ export class AnnotationRenderer {
                     }
                 }
             }
-            const reviewDetails: any = shapeAnnotation.review;
+            const reviewDetails: PdfReview = shapeAnnotation.review;
             this.updateReviewCollections(polygonAnnotation, reviewDetails, polygonAnnotation.bounds);
             if (!isNullOrUndefined(shapeAnnotation.borderStyle) && shapeAnnotation.borderStyle === 'Cloud') {
                 const borderEffect: PdfBorderEffect = polygonAnnotation.borderEffect;
                 borderEffect.style = PdfBorderEffectStyle.cloudy;
                 borderEffect.intensity = shapeAnnotation.cloudIntensity;
                 polygonAnnotation.borderEffect = borderEffect;
-                const rectDifferences: string[] = JSON.parse(shapeAnnotation.rectangleDifference);
+                const rectDifferences: string[] = JSON.parse(shapeAnnotation.rectangleDifference as string);
                 if (rectDifferences && rectDifferences.length > 0) {
                     const rd: number[] = this.getRDValues(rectDifferences);
                     polygonAnnotation._dictionary.update('RD', rd);
@@ -981,15 +1449,18 @@ export class AnnotationRenderer {
             if (!isNullOrUndefined(shapeAnnotation.allowedInteractions)) {
                 polygonAnnotation.setValues('AllowedInteractions', JSON.stringify(shapeAnnotation.allowedInteractions));
             }
-            if (this.shouldRegenerateAppearance(shapeAnnotation)) {
+            if (!isNullOrUndefined(shapeAnnotation.layer)) {
+                polygonAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(shapeAnnotation.layer);
+            }
+            if (this.shouldRegenerateAppearance(shapeAnnotation as IAnnotationItem)) {
                 polygonAnnotation.setAppearance(true);
             }
             polygonAnnotation._dictionary._updated = true;
         }
         else if (!isNullOrUndefined(shapeAnnotation.shapeAnnotationType) && shapeAnnotation.shapeAnnotationType === 'Polyline' && (annotation instanceof PdfPolyLineAnnotation)) {
-            const points: any = JSON.parse(shapeAnnotation.vertexPoints);
+            const points: PointModel[] = JSON.parse(shapeAnnotation.vertexPoints as string);
             const linePoints: Point[] = this.getSaveVertexPoints(points, page);
-            const bounds: Rect = JSON.parse(shapeAnnotation.bounds);
+            const bounds: Rect = JSON.parse(shapeAnnotation.bounds as string);
             const polylineAnnotation: PdfPolyLineAnnotation = annotation;
             polylineAnnotation._points = linePoints;
             polylineAnnotation.bounds = {
@@ -1030,7 +1501,7 @@ export class AnnotationRenderer {
             const lineBorder: PdfAnnotationBorder = polylineAnnotation.border;
             lineBorder.width = shapeAnnotation.thickness;
             lineBorder.style = this.getBorderStyle(shapeAnnotation.borderStyle);
-            lineBorder.dash = shapeAnnotation.borderDashArray;
+            lineBorder.dash = shapeAnnotation.borderDashArray as number[];
             polylineAnnotation.border = lineBorder;
             polylineAnnotation.rotationAngle = this.getRotateAngle(shapeAnnotation.rotateAngle);
             polylineAnnotation.beginLineStyle = this.getLineEndingStyle(shapeAnnotation.lineHeadStart);
@@ -1040,14 +1511,14 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(shapeAnnotation.modifiedDate));
                 polylineAnnotation.modifiedDate = dateValue;
             }
-            const commentsDetails: any = shapeAnnotation.comments;
+            const commentsDetails: PdfComment[] = shapeAnnotation.comments;
             if (commentsDetails.length > 0) {
-                const validIndices: any = commentsDetails.map((detail: any) => detail.commentsIndex);
+                const validIndices: number[] = commentsDetails.map((detail: PdfComment) => detail.commentsIndex);
                 // Step 1: Update existing comments
                 this.updateCommentsRecursively(polylineAnnotation.comments, commentsDetails, polylineAnnotation.bounds);
                 // Step 2: Remove comments not present in commentsDetails
                 const validAnnotNames: Set<string> = new Set(
-                    commentsDetails.map(function (detail: any): string {
+                    commentsDetails.map(function (detail: PdfComment): string {
                         return detail.annotName;
                     })
                 );
@@ -1059,21 +1530,24 @@ export class AnnotationRenderer {
                     }
                 }
             }
-            const reviewDetails: any = shapeAnnotation.review;
+            const reviewDetails: PdfReview = shapeAnnotation.review;
             this.updateReviewCollections(polylineAnnotation, reviewDetails, polylineAnnotation.bounds);
             if (!isNullOrUndefined(shapeAnnotation.borderStyle) && shapeAnnotation.borderStyle === 'Cloud') {
                 const dictionary: _PdfDictionary = polylineAnnotation._dictionary;
                 dictionary.update('S', _PdfName.get('C'));
                 dictionary.update('I', shapeAnnotation.cloudIntensity);
                 polylineAnnotation._dictionary.update('BE', dictionary);
-                const rectDifferences: string[] = JSON.parse(shapeAnnotation.rectangleDifference);
+                const rectDifferences: string[] = JSON.parse(shapeAnnotation.rectangleDifference as string);
                 if (rectDifferences && rectDifferences.length > 0) {
                     const rd: number[] = this.getRDValues(rectDifferences);
                     polylineAnnotation._dictionary.update('RD', rd);
                 }
             }
+            if (!isNullOrUndefined(shapeAnnotation.layer)) {
+                polylineAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(shapeAnnotation.layer);
+            }
             this.preserveIsLockProperty(shapeAnnotation, polylineAnnotation);
-            if (this.shouldRegenerateAppearance(shapeAnnotation)) {
+            if (this.shouldRegenerateAppearance(shapeAnnotation as IAnnotationItem)) {
                 polylineAnnotation.setAppearance(true);
             }
             if (!isNullOrUndefined(shapeAnnotation.customData)) {
@@ -1107,7 +1581,7 @@ export class AnnotationRenderer {
             freeTextAnnotation.annotationIntent = PdfAnnotationIntent.freeTextTypeWriter;
             let fontSize: number = 0;
             if (!isNullOrUndefined(shapeAnnotation.fontSize)) {
-                fontSize = parseFloat(shapeAnnotation.fontSize);
+                fontSize = parseFloat(shapeAnnotation.fontSize.toString());
             }
             fontSize = !isNullOrUndefined(fontSize) && !isNaN(fontSize) && fontSize > 0 ? fontSize : 16;
             const modifiedFontSize: number = this.convertPixelToPoint(fontSize);
@@ -1132,7 +1606,7 @@ export class AnnotationRenderer {
             freeTextAnnotation.opacity = 1.0;
             if (Object.prototype.hasOwnProperty.call(shapeAnnotation, 'opacity')) {
                 if (!isNullOrUndefined(shapeAnnotation.opacity)) {
-                    freeTextAnnotation.opacity = parseFloat(shapeAnnotation.opacity);
+                    freeTextAnnotation.opacity = parseFloat(shapeAnnotation.opacity.toString());
                 }
             }
             const color: { [key: string]: number } = JSON.parse(shapeAnnotation.labelBorderColor);
@@ -1144,19 +1618,19 @@ export class AnnotationRenderer {
             const textMarkupColor: { [key: string]: number } = JSON.parse(shapeAnnotation.fontColor);
             const color3: PdfColor = {r: textMarkupColor.r, g: textMarkupColor.g, b: textMarkupColor.b};
             freeTextAnnotation.textMarkUpColor = color3;
-            const commentsDetails: any = freeTextAnnotation.comments;
+            const commentsDetails: PdfComment[] = freeTextAnnotation.comments as unknown as PdfComment[];
             if (commentsDetails.length > 0) {
-                const validIndices: any = commentsDetails.map((detail: any) => detail.commentsIndex);
+                const validIndices: number[] = commentsDetails.map((detail: PdfComment) => detail.commentsIndex);
                 // Step 1: Update existing comments
                 for (let j: number = 0; j < freeTextAnnotation.comments.count; j++) {
-                    const detail: any = commentsDetails.find((d: any) => d.commentsIndex === j);
+                    const detail: PdfComment = commentsDetails.find((d: PdfComment) => d.commentsIndex === j);
                     if (detail && detail.commentStatus === 'ExistingModified') {
                         this.updateCommentsCollection(detail, freeTextAnnotation.comments.at(j), freeTextAnnotation.bounds);
                     }
                 }
                 // Step 2: Remove comments not present in commentsDetails
                 for (let j: number = freeTextAnnotation.comments.count - 1; j >= 0; j--) {
-                    if (!validIndices.includes(j)) {
+                    if (validIndices.indexOf(j) === -1) {
                         freeTextAnnotation.comments.removeAt(j);
                     }
                 }
@@ -1168,28 +1642,28 @@ export class AnnotationRenderer {
                 }
             }
             if (!isNullOrUndefined(shapeAnnotation.customData)) {
-                freeTextAnnotation.setValues('CustomData', shapeAnnotation.customData);
+                freeTextAnnotation.setValues('CustomData', shapeAnnotation.customData as unknown as string);
             }
             freeTextAnnotation._dictionary._updated = true;
         }
     }
 
     /**
-     * @param {any} details - details
+     * @param {ILinkAnnotationPayload} details - details
      * @param {PdfPage} page - page
      * @param {PdfDocument} loadedDocument - loadedDocument
      * @private
      * @returns {void}
      */
-    public addLink(details: any, page: PdfPage, loadedDocument: PdfDocument): void {
-        const linkAnnotation: any = details;
+    public addLink(details: ILinkAnnotationPayload, page: PdfPage, loadedDocument: PdfDocument): void {
+        const linkAnnotation: ILinkAnnotationPayload = details;
         if (!isNullOrUndefined(linkAnnotation.shapeAnnotationType) && linkAnnotation.shapeAnnotationType === 'Link') {
-            const bounds: Rect = JSON.parse(linkAnnotation.bounds);
+            const bounds: Rect = JSON.parse(linkAnnotation.bounds as string);
             if (isNullOrUndefined(bounds.left)) {
-                linkAnnotation.bounds.left = 0;
+                (linkAnnotation.bounds as IRendererBoundsPayload).left = 0;
             }
             if (isNullOrUndefined(bounds.top)) {
-                linkAnnotation.bounds.top = 0;
+                (linkAnnotation.bounds as IRendererBoundsPayload).top = 0;
             }
             const cropValues: PointBase = this.getCropBoxValue(page, false);
             const left: number = this.convertPixelToPoint(bounds.left);
@@ -1215,7 +1689,7 @@ export class AnnotationRenderer {
                     linkAnnotations.subject = linkAnnotation.subject.toString();
                 }
                 if (!isNullOrUndefined(linkAnnotation.strokeColor)) {
-                    const strokeColor: any = JSON.parse(linkAnnotation.strokeColor);
+                    const strokeColor: { r: number; g: number; b: number; a: number } = JSON.parse(linkAnnotation.strokeColor);
                     const color: PdfColor = { r: strokeColor.r, g: strokeColor.g, b: strokeColor.b };
                     linkAnnotations.color = color;
                     if (strokeColor.a === 0) {
@@ -1232,13 +1706,13 @@ export class AnnotationRenderer {
                 page.annotations.add(linkAnnotations);
             }
             else if (!isNullOrUndefined(linkAnnotation.destinationPageIndex)) {
-                const destinationPage: PdfPage = loadedDocument.getPage(parseInt(linkAnnotation.destinationPageIndex, 10));
-                const destinationBounds: IPoint = JSON.parse(linkAnnotation.destinationLocation);
+                const destinationPage: PdfPage = loadedDocument.getPage(parseInt(linkAnnotation.destinationPageIndex.toString(), 10));
+                const destinationBounds: IPoint = JSON.parse(linkAnnotation.destinationLocation as string);
                 if (isNullOrUndefined(destinationBounds.x)) {
-                    linkAnnotation.destinationLocation.x = 0;
+                    (linkAnnotation.destinationLocation as IPoint).x = 0;
                 }
                 if (isNullOrUndefined(destinationBounds.y)) {
-                    linkAnnotation.destinationLocation.y = 0;
+                    (linkAnnotation.destinationLocation as IPoint).y = 0;
                 }
                 const destinationCropValues: PointBase = this.getCropBoxValue(destinationPage, false);
                 const destinationBoundsLeft: number = this.convertPixelToPoint(destinationBounds.x);
@@ -1270,7 +1744,7 @@ export class AnnotationRenderer {
                     linkAnnotations.subject = linkAnnotation.subject.toString();
                 }
                 if (!isNullOrUndefined(linkAnnotation.strokeColor)) {
-                    const strokeColor: any = JSON.parse(linkAnnotation.strokeColor);
+                    const strokeColor: { r: number; g: number; b: number; a: number } = JSON.parse(linkAnnotation.strokeColor);
                     const color: PdfColor = { r: strokeColor.r, g: strokeColor.g, b: strokeColor.b };
                     linkAnnotations.color = color;
                     if (strokeColor.a === 0) {
@@ -1296,7 +1770,7 @@ export class AnnotationRenderer {
                     linkAnnotations.subject = linkAnnotation.subject.toString();
                 }
                 if (!isNullOrUndefined(linkAnnotation.strokeColor)) {
-                    const strokeColor: any = JSON.parse(linkAnnotation.strokeColor);
+                    const strokeColor: { r: number; g: number; b: number; a: number } = JSON.parse(linkAnnotation.strokeColor);
                     const color: PdfColor = { r: strokeColor.r, g: strokeColor.g, b: strokeColor.b };
                     linkAnnotations.color = color;
                     if (strokeColor.a === 0) {
@@ -1316,30 +1790,31 @@ export class AnnotationRenderer {
     }
 
     /**
-     * @param {any} details - details
+     * @param {IRedactionAnnotationPayload} details - details
      * @param {PdfPage} page - page
      * @param {boolean} canRedact - canRedact
      * @param {boolean} isSpecificExport - export specific redact annotation
      * @private
-     * @returns {any} - returns redaction annotation
+     * @returns {PdfRedactionAnnotation} - returns redaction annotation
      */
-    public addRedact(details: any, page: PdfPage, canRedact: boolean, isSpecificExport?: boolean): any {
-        const redactionAnnotation: any = details;
+    public addRedact(details: IRedactionAnnotationPayload, page: PdfPage, canRedact: boolean,
+                     isSpecificExport?: boolean): PdfRedactionAnnotation {
+        const redactionAnnotation: IRedactionAnnotationPayload = details;
         const isLock: boolean = this.checkAnnotationLock(redactionAnnotation);
-        let bounds: any = JSON.parse(redactionAnnotation.bounds);
+        const parsedBounds: { left?: number; top?: number; x?: number; y?: number; width?: number; height?: number }[] =
+            JSON.parse(redactionAnnotation.bounds as string);
         let left: number;
         let top: number;
         let width: number;
         let height: number;
-        // const bounds: {[key: string]: number}[] = JSON.parse(markupAnnotation.bounds);
         const boundsCollection: Rect[] = [];
-        if (bounds.length > 1) {
-            for (let i: number = 0; i < bounds.length; i++){
-                const bound:  {[key: string]: number} = bounds[parseInt(i.toString(), 10)];
+        if (parsedBounds.length > 1) {
+            for (let i: number = 0; i < parsedBounds.length; i++){
+                const bound:  {[key: string]: number} = parsedBounds[parseInt(i.toString(), 10)];
                 const cropValues: PointBase = this.getCropBoxValue(page, true);
                 if (!isNullOrUndefined(bound['left']) || !isNullOrUndefined(bound['x'])){
-                    const left: any = bound['left'] ? bound['left'] : bound['x'];
-                    const top: any = bound['top'] ? bound['top'] : bound['y'];
+                    const left: number = bound['left'] ? bound['left'] : bound['x'];
+                    const top: number = bound['top'] ? bound['top'] : bound['y'];
                     boundsCollection.push(new Rect(cropValues.x + this.convertPixelToPoint(left), cropValues.y + this.convertPixelToPoint(top), Object.prototype.hasOwnProperty.call(bound, 'width') ? this.convertPixelToPoint(bound['width']) : 0, Object.prototype.hasOwnProperty.call(bound, 'height') ? this.convertPixelToPoint(bound['height']) : 0));
                 }
             }
@@ -1348,13 +1823,16 @@ export class AnnotationRenderer {
             width = this.convertPixelToPoint(boundsCollection[0].width);
             height = this.convertPixelToPoint(boundsCollection[0].height);
         } else {
-            if (isNullOrUndefined(bounds.width)) {
-                bounds = bounds[0];
-            }
-            left = this.convertPixelToPoint(bounds.left);
-            top = this.convertPixelToPoint(bounds.top);
-            width = this.convertPixelToPoint(bounds.width);
-            height = this.convertPixelToPoint(bounds.height);
+            // The parsed payload is either a single bounds object or a one-element array
+            // of bounds objects; `width` is only present on the object form.
+            const boundShape: { left?: number; top?: number; x?: number; y?: number; width?: number; height?: number } =
+                parsedBounds as { left?: number; top?: number; x?: number; y?: number; width?: number; height?: number };
+            const singleBound: { left?: number; top?: number; x?: number; y?: number; width?: number; height?: number } =
+                isNullOrUndefined(boundShape.width) ? parsedBounds[0] : boundShape;
+            left = this.convertPixelToPoint(singleBound.left);
+            top = this.convertPixelToPoint(singleBound.top);
+            width = this.convertPixelToPoint(singleBound.width);
+            height = this.convertPixelToPoint(singleBound.height);
         }
         const cropValues : PointBase = this.getCropBoxValue(page, false);
         let cropX : number = 0;
@@ -1387,7 +1865,7 @@ export class AnnotationRenderer {
         // Redaction-specific properties
         redactAnnotation.opacity = canRedact ? 1 : redactionAnnotation.markerOpacity;
         if (!isNullOrUndefined(redactionAnnotation.fillColor)) {
-            const fillColor: any = JSON.parse(redactionAnnotation.fillColor);
+            const fillColor: { r: number; g: number; b: number; a: number } = JSON.parse(redactionAnnotation.fillColor);
             if (!this.isTransparentColor(fillColor)) {
                 const innerColor: PdfColor = {r: fillColor.r, g: fillColor.g, b: fillColor.b};
                 redactAnnotation.innerColor = innerColor;
@@ -1401,7 +1879,7 @@ export class AnnotationRenderer {
             }
         }
         if (!isNullOrUndefined(redactionAnnotation.markerFillColor)) {
-            const markerFillColor: any = JSON.parse(redactionAnnotation.markerFillColor);
+            const markerFillColor: { r: number; g: number; b: number; a: number } = JSON.parse(redactionAnnotation.markerFillColor);
             if (!this.isTransparentColor(markerFillColor)) {
                 const innerColor: PdfColor = {r: markerFillColor.r, g: markerFillColor.g, b: markerFillColor.b};
                 redactAnnotation.appearanceFillColor = innerColor;
@@ -1415,7 +1893,7 @@ export class AnnotationRenderer {
             }
         }
         if (!isNullOrUndefined(redactionAnnotation.markerBorderColor) && !canRedact) {
-            const markerBorderColor: any = JSON.parse(redactionAnnotation.markerBorderColor);
+            const markerBorderColor: { [key: string]: number } = JSON.parse(redactionAnnotation.markerBorderColor);
             const color: PdfColor = {r: markerBorderColor.r, g: markerBorderColor.g, b: markerBorderColor.b};
             redactAnnotation.borderColor = color;
         }
@@ -1423,7 +1901,7 @@ export class AnnotationRenderer {
         redactAnnotation.repeatText = redactionAnnotation.isRepeat;
         // Font properties
         if (!isNullOrUndefined(redactionAnnotation.fontColor)) {
-            const fontColor: any = JSON.parse(redactionAnnotation.fontColor);
+            const fontColor: { [key: string]: number } = JSON.parse(redactionAnnotation.fontColor);
             const color: PdfColor = {r: fontColor.r, g: fontColor.g, b: fontColor.b};
             redactAnnotation.textColor = color;
         }
@@ -1433,7 +1911,7 @@ export class AnnotationRenderer {
         const lineBorder: PdfAnnotationBorder = new PdfAnnotationBorder();
         lineBorder.width = redactionAnnotation.thickness;
         lineBorder.style = this.getBorderStyle(redactionAnnotation.borderStyle);
-        lineBorder.dash = redactionAnnotation.borderDashArray;
+        lineBorder.dash = redactionAnnotation.borderDashArray as number[];
         redactAnnotation.border = lineBorder;
         redactAnnotation.rotationAngle = this.getRotateAngle(redactionAnnotation.rotateAngle);
         if (boundsCollection.length > 0){
@@ -1452,20 +1930,20 @@ export class AnnotationRenderer {
             dateValue = new Date(Date.parse(redactionAnnotation.modifiedDate));
             redactAnnotation.modifiedDate = dateValue;
         }
-        const commentsDetails: any = redactionAnnotation.comments;
+        const commentsDetails: PdfComment[] = redactionAnnotation.comments;
         if (commentsDetails.length > 0) {
             for (let i: number = 0; i < commentsDetails.length; i++) {
                 redactAnnotation.comments.add(this.addCommentsCollection(commentsDetails[parseInt(i.toString(), 10)],
                                                                          redactAnnotation.bounds));
             }
         }
-        const reviewDetails: any = redactionAnnotation.review;
+        const reviewDetails: PdfReview = redactionAnnotation.review;
         redactAnnotation.reviewHistory.add(this.addReviewCollections(reviewDetails, redactAnnotation.bounds));
         if (!isNullOrUndefined(redactionAnnotation.isCloudShape) && redactionAnnotation.isCloudShape) {
             const borderEffect: PdfBorderEffect = new PdfBorderEffect();
             borderEffect.style = PdfBorderEffectStyle.cloudy;
             borderEffect.intensity = redactionAnnotation.cloudIntensity;
-            const rectDifferences: string[] = JSON.parse(redactionAnnotation.rectangleDifference);
+            const rectDifferences: string[] = JSON.parse(redactionAnnotation.rectangleDifference as string);
             if (rectDifferences && rectDifferences.length > 0) {
                 const rd: number[] = this.getRDValues(rectDifferences);
                 redactAnnotation._dictionary.update('RD', rd);
@@ -1492,23 +1970,24 @@ export class AnnotationRenderer {
         if (isSpecificExport) {
             return redactAnnotation;
         }
+        return undefined;
     }
 
     /**
-     * @param {any} details - details
+     * @param {IRedactionAnnotationPayload} details - details
      * @param {PdfPage} page - page
      * @param {boolean} canRedact - canRedact
      * @private
      * @returns {void}
      */
-    public updateRedact(details: any, page: PdfPage, canRedact: boolean): void {
-        const redactionAnnotation: any = details;
+    public updateRedact(details: IRedactionAnnotationPayload, page: PdfPage, canRedact: boolean): void {
+        const redactionAnnotation: IRedactionAnnotationPayload = details;
         const pageNo: number = parseInt(redactionAnnotation['pageNumber'].toString(), 10);
         const annotationIndex: number = parseInt(redactionAnnotation['annotationIndex'].toString(), 10);
         let annotation: PdfAnnotation;
         const pdfAnnotations: PdfAnnotationCollection = page.annotations;
-        const matchedAnnotation: any =
-            this.pdfViewerBase.pdfAnnotationList.find((item: any) => item.annotationIndex === annotationIndex &&
+        const matchedAnnotation: IAnnotationList =
+            this.pdfViewerBase.pdfAnnotationList.find((item: IAnnotationList) => item.annotationIndex === annotationIndex &&
                 item.pageIndex === pageNo);
         for (let i: number = 0; i < pdfAnnotations.count; i++) {
             const currentAnnotation: PdfAnnotation = page.annotations.at(i);
@@ -1518,20 +1997,20 @@ export class AnnotationRenderer {
             }
         }
         const isLock: boolean = this.checkAnnotationLock(redactionAnnotation);
-        let bounds: any = JSON.parse(redactionAnnotation.bounds);
+        const parsedBounds: { left?: number; top?: number; x?: number; y?: number; width?: number; height?: number }[] =
+            JSON.parse(redactionAnnotation.bounds as string);
         let left: number;
         let top: number;
         let width: number;
         let height: number;
-        // const bounds: {[key: string]: number}[] = JSON.parse(markupAnnotation.bounds);
         const boundsCollection: Rect[] = [];
-        if (bounds.length > 1) {
-            for (let i: number = 0; i < bounds.length; i++){
-                const bound:  {[key: string]: number} = bounds[parseInt(i.toString(), 10)];
+        if (parsedBounds.length > 1) {
+            for (let i: number = 0; i < parsedBounds.length; i++){
+                const bound:  {[key: string]: number} = parsedBounds[parseInt(i.toString(), 10)];
                 const cropValues: PointBase = this.getCropBoxValue(page, true);
                 if (!isNullOrUndefined(bound['left']) || !isNullOrUndefined(bound['x'])){
-                    const left: any = bound['left'] ? bound['left'] : bound['x'];
-                    const top: any = bound['top'] ? bound['top'] : bound['y'];
+                    const left: number = bound['left'] ? bound['left'] : bound['x'];
+                    const top: number = bound['top'] ? bound['top'] : bound['y'];
                     boundsCollection.push(new Rect(cropValues.x + this.convertPixelToPoint(left), cropValues.y + this.convertPixelToPoint(top), Object.prototype.hasOwnProperty.call(bound, 'width') ? this.convertPixelToPoint(bound['width']) : 0, Object.prototype.hasOwnProperty.call(bound, 'height') ? this.convertPixelToPoint(bound['height']) : 0));
                 }
             }
@@ -1540,13 +2019,16 @@ export class AnnotationRenderer {
             width = this.convertPixelToPoint(boundsCollection[0].width);
             height = this.convertPixelToPoint(boundsCollection[0].height);
         } else {
-            if (isNullOrUndefined(bounds.width)) {
-                bounds = bounds[0];
-            }
-            left = this.convertPixelToPoint(bounds.left);
-            top = this.convertPixelToPoint(bounds.top);
-            width = this.convertPixelToPoint(bounds.width);
-            height = this.convertPixelToPoint(bounds.height);
+            // The parsed payload is either a single bounds object or a one-element array
+            // of bounds objects; `width` is only present on the object form.
+            const boundShape: { left?: number; top?: number; x?: number; y?: number; width?: number; height?: number } =
+                parsedBounds as { left?: number; top?: number; x?: number; y?: number; width?: number; height?: number };
+            const singleBound: { left?: number; top?: number; x?: number; y?: number; width?: number; height?: number } =
+                isNullOrUndefined(boundShape.width) ? parsedBounds[0] : boundShape;
+            left = this.convertPixelToPoint(singleBound.left);
+            top = this.convertPixelToPoint(singleBound.top);
+            width = this.convertPixelToPoint(singleBound.width);
+            height = this.convertPixelToPoint(singleBound.height);
         }
         const cropValues : PointBase = this.getCropBoxValue(page, false);
         let cropX : number = 0;
@@ -1575,8 +2057,7 @@ export class AnnotationRenderer {
             if (!isNullOrUndefined(redactionAnnotation.note)) {
                 redactAnnotation.text = redactionAnnotation.note.toString();
             }
-            redactAnnotation.author = !isNullOrUndefined(redactionAnnotation.author) &&
-                redactionAnnotation.author.toString() !== '' ? redactionAnnotation.author.toString() : 'Guest';
+            redactAnnotation.author = redactionAnnotation.author && redactionAnnotation.author.toString();
             redactAnnotation._dictionary.set('NM', redactionAnnotation.annotName.toString());
             if (!isNullOrUndefined(redactionAnnotation.subject)) {
                 redactAnnotation.subject = redactionAnnotation.subject.toString();
@@ -1631,7 +2112,7 @@ export class AnnotationRenderer {
             const lineBorder: PdfAnnotationBorder = redactAnnotation.border;
             lineBorder.width = redactionAnnotation.thickness;
             lineBorder.style = this.getBorderStyle(redactionAnnotation.borderStyle);
-            lineBorder.dash = redactionAnnotation.borderDashArray;
+            lineBorder.dash = redactionAnnotation.borderDashArray as number[];
             redactAnnotation.border = lineBorder;
             redactAnnotation.rotationAngle = this.getRotateAngle(redactionAnnotation.rotateAngle);
             if (boundsCollection.length > 0) {
@@ -1650,19 +2131,19 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(redactionAnnotation.modifiedDate));
                 redactAnnotation.modifiedDate = dateValue;
             }
-            const commentsDetails: any = redactionAnnotation.comments;
+            const commentsDetails: PdfComment[] = redactionAnnotation.comments;
             if (commentsDetails.length > 0) {
-                const validIndices: any = commentsDetails.map((detail: any) => detail.commentsIndex);
+                const validIndices: number[] = commentsDetails.map((detail: PdfComment) => detail.commentsIndex);
                 // Step 1: Update existing comments
                 for (let j: number = 0; j < redactAnnotation.comments.count; j++) {
-                    const detail: any = commentsDetails.find((d: any) => d.commentsIndex === j);
+                    const detail: PdfComment = commentsDetails.find((d: PdfComment) => d.commentsIndex === j);
                     if (detail && detail.commentStatus === 'ExistingModified') {
                         this.updateCommentsCollection(detail, redactAnnotation.comments.at(j), redactAnnotation.bounds);
                     }
                 }
                 // Step 2: Remove comments not present in commentsDetails
                 for (let j: number = redactAnnotation.comments.count - 1; j >= 0; j--) {
-                    if (!validIndices.includes(j)) {
+                    if (validIndices.indexOf(j) === -1) {
                         redactAnnotation.comments.removeAt(j);
                     }
                 }
@@ -1673,13 +2154,13 @@ export class AnnotationRenderer {
                     }
                 }
             }
-            const reviewDetails: any = redactionAnnotation.review;
+            const reviewDetails: PdfReview = redactionAnnotation.review;
             this.updateReviewCollections(redactAnnotation, reviewDetails, redactAnnotation.bounds);
             if (!isNullOrUndefined(redactionAnnotation.isCloudShape) && redactionAnnotation.isCloudShape) {
                 const borderEffect: PdfBorderEffect = redactAnnotation._borderEffect;
                 borderEffect.style = PdfBorderEffectStyle.cloudy;
                 borderEffect.intensity = redactionAnnotation.cloudIntensity;
-                const rectDifferences: string[] = JSON.parse(redactionAnnotation.rectangleDifference);
+                const rectDifferences: string[] = JSON.parse(redactionAnnotation.rectangleDifference as string);
                 if (rectDifferences && rectDifferences.length > 0) {
                     const rd: number[] = this.getRDValues(rectDifferences);
                     redactAnnotation._dictionary.update('RD', rd);
@@ -1695,7 +2176,7 @@ export class AnnotationRenderer {
             if (!isNullOrUndefined(redactionAnnotation.annotType)) {
                 redactAnnotation.setValues('RedactionType', (redactionAnnotation.annotType));
             }
-            if (this.shouldRegenerateAppearance(redactionAnnotation)) {
+            if (this.shouldRegenerateAppearance(redactionAnnotation as IAnnotationItem)) {
                 redactAnnotation.setAppearance(true);
             }
             redactAnnotation._dictionary._updated = true;
@@ -1704,15 +2185,15 @@ export class AnnotationRenderer {
 
     /**
      * @private
-     * @param {any} details - details
+     * @param {IInkAnnotationPayload} details - details
      * @param {PdfPage} page - page
      * @param {boolean} isSpecificExport - export specific annotation
      * @returns {PdfInkAnnotation} - returns ink annotation
      */
-    public saveInkSignature(details: any, page: PdfPage, isSpecificExport?: boolean): PdfInkAnnotation {
-        const inkSignatureAnnotation: any = details;
-        const bounds: Rect = JSON.parse(inkSignatureAnnotation.bounds);
-        const stampObjects: any = JSON.parse(inkSignatureAnnotation.data.toString());
+    public saveInkSignature(details: IInkAnnotationPayload, page: PdfPage, isSpecificExport?: boolean): PdfInkAnnotation {
+        const inkSignatureAnnotation: IInkAnnotationPayload = details;
+        const bounds: Rect = JSON.parse(inkSignatureAnnotation.bounds as string);
+        const stampObjects: { command: string; x: number; y: number }[] = JSON.parse(inkSignatureAnnotation.data.toString());
         const rotationAngle: number = this.getInkRotateAngle(page.rotation.toString());
         const left: number = this.convertPixelToPoint(bounds.x);
         const top: number = this.convertPixelToPoint(bounds.y);
@@ -1723,7 +2204,7 @@ export class AnnotationRenderer {
         const opacity: number = inkSignatureAnnotation.opacity;
         const thickness: number = parseInt(inkSignatureAnnotation.thickness.toString(), 10);
         if (!isNullOrUndefined(inkSignatureAnnotation.strokeColor)) {
-            const strokeColor: any = JSON.parse(inkSignatureAnnotation.strokeColor);
+            const strokeColor: { r: number; g: number; b: number } = JSON.parse(inkSignatureAnnotation.strokeColor);
             const color: PdfColor = {r: strokeColor.r, g: strokeColor.g, b: strokeColor.b};
             inkSignatureAnnotation.color = color;
         }
@@ -1733,7 +2214,7 @@ export class AnnotationRenderer {
         let maximumY: number = -1;
         const drawingPath: PdfPath = new PdfPath();
         for (let p: number = 0; p < stampObjects.length; p++) {
-            const val: any = stampObjects[parseInt(p.toString(), 10)];
+            const val: { command: string; x: number; y: number } = stampObjects[parseInt(p.toString(), 10)];
             drawingPath.addLine({x: val.x, y: val.y}, {x: 0, y: 0});
         }
         const rotatedPath: Path = this.getRotatedPathForMinMax(drawingPath._points, rotationAngle);
@@ -1774,7 +2255,7 @@ export class AnnotationRenderer {
         let isNewValues: number = 0;
         if (rotationAngle !== 0) {
             for (let j: number = 0; j < stampObjects.length; j++) {
-                const val: any = stampObjects[parseInt(j.toString(), 10)];
+                const val: { command: string; x: number; y: number } = stampObjects[parseInt(j.toString(), 10)];
                 const path: string = val['command'].toString();
                 if (path === 'M' && j !== isNewValues) {
                     isNewValues = j;
@@ -1793,7 +2274,7 @@ export class AnnotationRenderer {
         }
         else {
             for (let j: number = 0; j < stampObjects.length; j++) {
-                const val: any = stampObjects[parseInt(j.toString(), 10)];
+                const val: { command: string; x: number; y: number } = stampObjects[parseInt(j.toString(), 10)];
                 const path: string = val['command'].toString();
                 if (path === 'M' && j !== isNewValues) {
                     isNewValues = j;
@@ -1816,7 +2297,7 @@ export class AnnotationRenderer {
             if (rotationAngle !== 0) {
                 const pathCollection: Point[][] = [];
                 for (let i: number = isNewValues; i < stampObjects.length; i++) {
-                    const val: any = stampObjects[parseInt(i.toString(), 10)];
+                    const val: { command: string; x: number; y: number } = stampObjects[parseInt(i.toString(), 10)];
                     const path: string = val['command'].toString();
                     if (path === 'M' && i !== isNewValues) {
                         pathCollection.push(linePoints);
@@ -1828,7 +2309,7 @@ export class AnnotationRenderer {
                     pathCollection.push(linePoints);
                 }
                 for (let g: number = 0; g < pathCollection.length; g++) {
-                    let graphicsPoints: any = [];
+                    let graphicsPoints: Point[] = [];
                     const pointsCollections: Point[] = pathCollection[parseInt(g.toString(), 10)];
                     if (pointsCollections.length > 0) {
                         const rotatedPoints: PdfPath = this.getRotatedPath(pointsCollections, rotationAngle);
@@ -1846,7 +2327,7 @@ export class AnnotationRenderer {
             }
             else {
                 for (let i: number = isNewValues; i < stampObjects.length; i++) {
-                    const val: any = stampObjects[parseInt(i.toString(), 10)];
+                    const val: { command: string; x: number; y: number } = stampObjects[parseInt(i.toString(), 10)];
                     const path: string = val['command'].toString();
                     if (path === 'M' && i !== isNewValues) {
                         inkAnnotation.inkPointsCollection.push(linePoints);
@@ -1871,15 +2352,17 @@ export class AnnotationRenderer {
         else if (!isNullOrUndefined(inkSignatureAnnotation.notes)) {
             inkAnnotation.text = inkSignatureAnnotation.notes.toString();
         }
-
+        if (!isNullOrUndefined(inkSignatureAnnotation.layer)) {
+            inkAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(inkSignatureAnnotation.layer);
+        }
         let dateValue: Date;
         if (!isNullOrUndefined(inkSignatureAnnotation.modifiedDate) && !isNaN(Date.parse(inkSignatureAnnotation.modifiedDate))) {
             dateValue = new Date(Date.parse(inkSignatureAnnotation.modifiedDate));
             inkAnnotation.modifiedDate = dateValue;
         }
-        const reviewDetails: any = inkSignatureAnnotation.review;
+        const reviewDetails: PdfReview = inkSignatureAnnotation.review;
         inkAnnotation.reviewHistory.add(this.addReviewCollections(reviewDetails, inkAnnotation.bounds));
-        const commentsDetails: any = inkSignatureAnnotation.comments;
+        const commentsDetails: PdfComment[] = inkSignatureAnnotation.comments;
         if (commentsDetails.length > 0) {
             for (let i: number = 0; i < commentsDetails.length; i++) {
                 inkAnnotation.comments.add(this.addCommentsCollection(commentsDetails[parseInt(i.toString(), 10)], inkAnnotation.bounds));
@@ -1924,25 +2407,25 @@ export class AnnotationRenderer {
         if (isSpecificExport) {
             return inkAnnotation;
         }
-        return inkSignatureAnnotation;
+        return inkSignatureAnnotation as unknown as PdfInkAnnotation;
     }
 
     /**
      * @private
-     * @param {any} details - details
+     * @param {IInkAnnotationPayload} details - details
      * @param {PdfPage} page - page
      * @returns {void}
      */
-    public updateInkSignature(details: any, page: PdfPage): void {
-        const inkSignatureAnnotation: any = details;
+    public updateInkSignature(details: IInkAnnotationPayload, page: PdfPage): void {
+        const inkSignatureAnnotation: IInkAnnotationPayload = details;
         const pageNo: number = inkSignatureAnnotation['pageNumber']
             ? parseInt(inkSignatureAnnotation['pageNumber'].toString(), 10)
             : parseInt(inkSignatureAnnotation['pageIndex'].toString(), 10);
         const annotationIndex: number = parseInt(inkSignatureAnnotation['annotationIndex'].toString(), 10);
         let annotation: PdfAnnotation;
         const pdfAnnotations: PdfAnnotationCollection = page.annotations;
-        const matchedAnnotation: any =
-            this.pdfViewerBase.pdfAnnotationList.find((item: any) => item.annotationIndex === annotationIndex &&
+        const matchedAnnotation: IAnnotationList =
+            this.pdfViewerBase.pdfAnnotationList.find((item: IAnnotationList) => item.annotationIndex === annotationIndex &&
                 item.pageIndex === pageNo);
         for (let i: number = 0; i < pdfAnnotations.count; i++) {
             const currentAnnotation: PdfAnnotation = page.annotations.at(i);
@@ -1951,8 +2434,8 @@ export class AnnotationRenderer {
                 break;
             }
         }
-        const bounds: Rect = JSON.parse(inkSignatureAnnotation.bounds);
-        const stampObjects: any = JSON.parse(inkSignatureAnnotation.data.toString());
+        const bounds: Rect = JSON.parse(inkSignatureAnnotation.bounds as string);
+        const stampObjects: { command: string; x: number; y: number }[] = JSON.parse(inkSignatureAnnotation.data.toString());
         const rotationAngle: number = this.getInkRotateAngle(page.rotation.toString());
         const left: number = this.convertPixelToPoint(bounds.x);
         const top: number = this.convertPixelToPoint(bounds.y);
@@ -1973,7 +2456,7 @@ export class AnnotationRenderer {
         let maximumY: number = -1;
         const drawingPath: PdfPath = new PdfPath();
         for (let p: number = 0; p < stampObjects.length; p++) {
-            const val: any = stampObjects[parseInt(p.toString(), 10)];
+            const val: { command: string; x: number; y: number } = stampObjects[parseInt(p.toString(), 10)];
             drawingPath.addLine({x: val.x, y: val.y}, {x: 0, y: 0});
         }
         const rotatedPath: Path = this.getRotatedPathForMinMax(drawingPath._points, rotationAngle);
@@ -2012,11 +2495,11 @@ export class AnnotationRenderer {
         }
         let linePoints: Point[] = [];
         const isNewValues: number = 0;
-        const segments: any[] = [];
-        let currentSegment: any[] = [];
+        const segments: { command: string; x: number; y: number }[][] = [];
+        let currentSegment: { command: string; x: number; y: number }[] = [];
         if (rotationAngle !== 0) {
             for (let j: number = 0; j < stampObjects.length; j++) {
-                const val: any = stampObjects[parseInt(j.toString(), 10)];
+                const val: { command: string; x: number; y: number } = stampObjects[parseInt(j.toString(), 10)];
                 const path: string = val['command'].toString();
                 if (path === 'M' && currentSegment.length > 0) {
                     segments.push(currentSegment);
@@ -2039,7 +2522,7 @@ export class AnnotationRenderer {
         }
         else {
             for (let j: number = 0; j < stampObjects.length; j++) {
-                const val: any = stampObjects[parseInt(j.toString(), 10)];
+                const val: { command: string; x: number; y: number } = stampObjects[parseInt(j.toString(), 10)];
                 const path: string = val['command'].toString();
                 if (path === 'M' && currentSegment.length > 0) {
                     segments.push(currentSegment);
@@ -2058,7 +2541,7 @@ export class AnnotationRenderer {
         if (annotation instanceof PdfInkAnnotation) {
             const inkAnnotation: PdfInkAnnotation = annotation;
             inkAnnotation.color = colors;
-            const newBounds: any = { x: left, y: top, width: width, height: height };
+            const newBounds: Rectangle = { x: left, y: top, width: width, height: height };
 
             // Calculate ink points collection from segments
             const newInkPoints: Point[][] = this.buildInkPointsCollection(segments, rotationAngle, minimumX, minimumY,
@@ -2072,7 +2555,7 @@ export class AnnotationRenderer {
                 // Clear existing stroke data in place to avoid duplicate rendering
                 inkAnnotation._points = [];
                 if (inkAnnotation.inkPointsCollection) {
-                    (inkAnnotation.inkPointsCollection as any).length = 0;
+                    (inkAnnotation.inkPointsCollection as Point[][]).length = 0;
                 }
                 // Apply new ink points collection
                 inkAnnotation.inkPointsCollection = newInkPoints;
@@ -2094,16 +2577,16 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(inkSignatureAnnotation.modifiedDate));
                 inkAnnotation.modifiedDate = dateValue;
             }
-            const reviewDetails: any = inkSignatureAnnotation.review;
+            const reviewDetails: PdfReview = inkSignatureAnnotation.review;
             this.updateReviewCollections(inkAnnotation, reviewDetails, inkAnnotation.bounds);
-            const commentsDetails: any = inkSignatureAnnotation.comments;
+            const commentsDetails: PdfComment[] = inkSignatureAnnotation.comments;
             if (commentsDetails.length > 0) {
-                const validIndices: any = commentsDetails.map((detail: any) => detail.commentsIndex);
+                const validIndices: number[] = commentsDetails.map((detail: PdfComment) => detail.commentsIndex);
                 // Step 1: Update existing comments
                 this.updateCommentsRecursively(inkAnnotation.comments, commentsDetails, inkAnnotation.bounds);
                 // Step 2: Remove comments not present in commentsDetails
                 const validAnnotNames: Set<string> = new Set(
-                    commentsDetails.map(function (detail: any): string {
+                    commentsDetails.map(function (detail: PdfComment): string {
                         return detail.annotName;
                     })
                 );
@@ -2114,6 +2597,9 @@ export class AnnotationRenderer {
                         inkAnnotation.comments.add(this.addCommentsCollection(detail, inkAnnotation.bounds));
                     }
                 }
+            }
+            if (!isNullOrUndefined(inkSignatureAnnotation.layer)) {
+                inkAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(inkSignatureAnnotation.layer);
             }
             this.preserveIsLockProperty(inkSignatureAnnotation, inkAnnotation);
             inkAnnotation.border.width = thickness;
@@ -2134,34 +2620,34 @@ export class AnnotationRenderer {
                 inkSignatureAnnotation.enableInkHighlight) {
                 inkAnnotation._dictionary.update('IT', new _PdfName('InkHighlight'));
             }
-            if (this.shouldRegenerateAppearance(inkSignatureAnnotation)) {
+            if (this.shouldRegenerateAppearance(inkSignatureAnnotation as IAnnotationItem)) {
                 inkAnnotation.setAppearance(true);
             }
             inkAnnotation._dictionary._updated = true;
         }
     }
 
-    private buildInkPointsCollection(segments: any[], rotationAngle: number, minimumX: number, minimumY: number,
-                                     newDifferenceX: number, newDifferenceY: number, left: number, top: number,
-                                     pageHeight: number): Point[][] {
+    private buildInkPointsCollection(segments: { command: string; x: number; y: number }[][], rotationAngle: number,
+                                     minimumX: number, minimumY: number, newDifferenceX: number, newDifferenceY: number,
+                                     left: number, top: number, pageHeight: number): Point[][] {
         // Calculates ink points collection from segments based on rotation angle.
         // Builds a collection of point arrays representing individual strokes.
         const newInkPoints: Point[][] = [];
         for (let s: number = 0; s < segments.length; s++) {
-            const segment: any[] = segments[(s as number)];
+            const segment: { command: string; x: number; y: number }[] = segments[(s as number)];
             if (!segment || segment.length < 2) {
                 continue;
             }
             if (rotationAngle !== 0) {
                 const pointArray: Point[] = [];
                 for (let i: number = 0; i < segment.length; i++) {
-                    const val: any = segment[(i as number)];
+                    const val: { command: string; x: number; y: number } = segment[(i as number)];
                     if (!val || val.x === undefined || val.y === undefined) {
                         continue;
                     }
                     pointArray.push({
-                        x: parseFloat(val.x),
-                        y: parseFloat(val.y)
+                        x: parseFloat(val.x.toString()),
+                        y: parseFloat(val.y.toString())
                     });
                 }
                 if (pointArray.length < 2) {
@@ -2188,7 +2674,7 @@ export class AnnotationRenderer {
             } else {
                 const graphicsPoints: Point[] = [];
                 for (let i: number = 0; i < segment.length; i++) {
-                    const val: any = segment[(i as number)];
+                    const val: { command: string; x: number; y: number } = segment[(i as number)];
                     if (!val || val.x === undefined || val.y === undefined) {
                         continue;
                     }
@@ -2207,7 +2693,7 @@ export class AnnotationRenderer {
     }
 
     private hasInkAnnotationGeometryChanged(
-        inkAnnotation: PdfInkAnnotation, newBounds: any, pageRotation: number, newInkPoints?: Point[][]
+        inkAnnotation: PdfInkAnnotation, newBounds: Rectangle, pageRotation: number, newInkPoints?: Point[][]
     ): boolean {
         // Compares ink annotation bounds, rotation, and drawing data to determine if geometry has changed.
 
@@ -2286,7 +2772,7 @@ export class AnnotationRenderer {
         ];
     }
 
-    private getRotatedPoints(pointsCollection: Point[], rotationAngle: any): Path {
+    private getRotatedPoints(pointsCollection: Point[], rotationAngle: number): Path {
         const graphicsPath: Path = new Path();
         for (let j: number = 0; j < pointsCollection.length; j++) {
             graphicsPath.moveTo(pointsCollection[parseInt(j.toString(), 10)].x, pointsCollection[parseInt((j).toString(), 10)].y);
@@ -2317,14 +2803,15 @@ export class AnnotationRenderer {
     }
 
     /**
-     * @param {any} details -details
+     * @param {ITextMarkupAnnotationPayload} details -details
      * @param {PdfDocument} loadedDocument - loadedDocument
      * @param {boolean} isSpecificExport - export specific sticky notes annotation
      * @private
-     * @returns {any} - returns textmarkup annotation
+     * @returns {PdfTextMarkupAnnotation} - returns textmarkup annotation
      */
-    public addTextMarkup(details: any, loadedDocument: PdfDocument, isSpecificExport?: boolean): any {
-        const markupAnnotation: any = details;
+    public addTextMarkup(details: ITextMarkupAnnotationPayload, loadedDocument: PdfDocument,
+                         isSpecificExport?: boolean): PdfTextMarkupAnnotation {
+        const markupAnnotation: ITextMarkupAnnotationPayload = details;
         const pageNo: number = !isNullOrUndefined(markupAnnotation['pageNumber']) ? parseInt(markupAnnotation['pageNumber'].toString(), 10)
             : parseInt(markupAnnotation['pageIndex'].toString(), 10);
         const page: PdfPage = loadedDocument.getPage(pageNo);
@@ -2343,7 +2830,7 @@ export class AnnotationRenderer {
             annotationtypes.textMarkupType = PdfTextMarkupAnnotationType.squiggly;
             break;
         }
-        const bounds: {[key: string]: number}[] = JSON.parse(markupAnnotation.bounds);
+        const bounds: {[key: string]: number}[] = JSON.parse(markupAnnotation.bounds as string);
         const boundsCollection: Rect[] = [];
         for (let i: number = 0; i < bounds.length; i++){
             const bound:  {[key: string]: number} = bounds[parseInt(i.toString(), 10)];
@@ -2367,7 +2854,10 @@ export class AnnotationRenderer {
             annotation.text = markupAnnotation.note.toString();
         }
         if (!isNullOrUndefined(markupAnnotation.annotationRotation)){
-            (annotation as any).rotateAngle = this.getRotateAngle(markupAnnotation.annotationRotation);
+            // The rotation is kept as an expando member of the PDF annotation.
+            const rotatableAnnotation: PdfTextMarkupAnnotation & { rotateAngle?: PdfRotationAngle } = annotation;
+            rotatableAnnotation.rotateAngle =
+                this.getRotateAngle(markupAnnotation.annotationRotation);
         }
         let dateValue: Date;
         if (!isNullOrUndefined(markupAnnotation.modifiedDate) && !isNaN(Date.parse(markupAnnotation.modifiedDate))) {
@@ -2376,7 +2866,7 @@ export class AnnotationRenderer {
         }
         annotation._dictionary.set('NM', markupAnnotation.annotName.toString());
         if (!isNullOrUndefined(markupAnnotation.color)) {
-            const annotColor: any = JSON.parse(markupAnnotation.color);
+            const annotColor: { r: number; g: number; b: number } = JSON.parse(markupAnnotation.color);
             const color: PdfColor = {r: annotColor.r, g: annotColor.g, b: annotColor.b};
             annotation.color = color;
         }
@@ -2394,20 +2884,23 @@ export class AnnotationRenderer {
             }
             annotation.boundsCollection = boundArrayCollection;
         }
-        const commentsDetails: any = markupAnnotation.comments;
+        const commentsDetails: PdfComment[] = markupAnnotation.comments;
         if (commentsDetails.length > 0) {
             for (let i: number = 0; i < commentsDetails.length; i++) {
                 annotation.comments.add(this.addCommentsCollection(commentsDetails[parseInt(i.toString(), 10)], annotation.bounds));
             }
         }
-        const reviewDetails: any = markupAnnotation.review;
+        const reviewDetails: PdfReview = markupAnnotation.review;
         annotation.reviewHistory.add(this.addReviewCollections(reviewDetails, annotation.bounds));
         if (!isNullOrUndefined(markupAnnotation.color)) {
-            const annotColor: any = JSON.parse(markupAnnotation.color);
+            const annotColor: { r: number; g: number; b: number } = JSON.parse(markupAnnotation.color);
             const color: PdfColor = {r: annotColor.r, g: annotColor.g, b: annotColor.b};
             annotation.textMarkUpColor = color;
         }
         this.preserveIsLockProperty(markupAnnotation, annotation);
+        if (!isNullOrUndefined(markupAnnotation.layer)) {
+            annotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(markupAnnotation.layer);
+        }
         if (!isNullOrUndefined(markupAnnotation.customData)) {
             annotation.setValues('CustomData', JSON.stringify(markupAnnotation.customData));
         }
@@ -2423,29 +2916,30 @@ export class AnnotationRenderer {
         if (!isNullOrUndefined(markupAnnotation.isPrint)) {
             annotation._dictionary.set('IsPrint', markupAnnotation.isPrint);
         }
-        if (this.shouldRegenerateAppearance(markupAnnotation)) {
+        if (this.shouldRegenerateAppearance(markupAnnotation as IAnnotationItem)) {
             annotation.setAppearance(true);
         }
         page.annotations.add(annotation);
         if (isSpecificExport) {
             return annotation;
         }
+        return undefined;
     }
 
     /**
-     * @param {any} details -details
+     * @param {ITextMarkupAnnotationPayload} details -details
      * @param {PdfDocument} loadedDocument - loadedDocument
      * @private
      * @returns {void}
      */
-    public updateTextMarkup(details: any, loadedDocument: PdfDocument): void{
-        const markupAnnotation: any = details;
+    public updateTextMarkup(details: ITextMarkupAnnotationPayload, loadedDocument: PdfDocument): void{
+        const markupAnnotation: ITextMarkupAnnotationPayload = details;
         const pageNo: number = parseInt(markupAnnotation['pageNumber'].toString(), 10);
         const annotationIndex: number = parseInt(markupAnnotation['annotationIndex'].toString(), 10);
         const page: PdfPage = loadedDocument.getPage(pageNo);
         const pdfAnnotations: PdfAnnotationCollection = page.annotations;
-        const matchedAnnotation: any =
-            this.pdfViewerBase.pdfAnnotationList.find((item: any) => item.annotationIndex === annotationIndex &&
+        const matchedAnnotation: IAnnotationList =
+            this.pdfViewerBase.pdfAnnotationList.find((item: IAnnotationList) => item.annotationIndex === annotationIndex &&
                 item.pageIndex === pageNo);
         let annotationtypes: PdfAnnotation;
         for (let i: number = 0; i < pdfAnnotations.count; i++) {
@@ -2470,7 +2964,7 @@ export class AnnotationRenderer {
                 annotationtypes.textMarkupType = PdfTextMarkupAnnotationType.squiggly;
                 break;
             }
-            const bounds: { [key: string]: number }[] = JSON.parse(markupAnnotation.bounds);
+            const bounds: { [key: string]: number }[] = JSON.parse(markupAnnotation.bounds as string);
             const boundsCollection: Rect[] = [];
             for (let i: number = 0; i < bounds.length; i++) {
                 const bound: { [key: string]: number } = bounds[parseInt(i.toString(), 10)];
@@ -2487,7 +2981,7 @@ export class AnnotationRenderer {
                 };
             }
             annotation.textMarkupType = annotationtypes.textMarkupType;
-            const isLock: boolean = markupAnnotation.annotationSettings.isLock;
+            const isLock: boolean = (markupAnnotation.annotationSettings as AnnotationSettingsModel).isLock;
             annotation.author = markupAnnotation.author && markupAnnotation.author.toString();
             if (!isNullOrUndefined(markupAnnotation.subject) && markupAnnotation.subject !== '') {
                 annotation.subject = markupAnnotation.subject.toString();
@@ -2496,7 +2990,10 @@ export class AnnotationRenderer {
                 annotation.text = markupAnnotation.note.toString();
             }
             if (!isNullOrUndefined(markupAnnotation.annotationRotation)) {
-                (annotation as any).rotateAngle = this.getRotateAngle(markupAnnotation.annotationRotation);
+                // The rotation is kept as an expando member of the PDF annotation.
+                const rotatableAnnotation: PdfTextMarkupAnnotation & { rotateAngle?: PdfRotationAngle } = annotation;
+                rotatableAnnotation.rotateAngle =
+                    this.getRotateAngle(markupAnnotation.annotationRotation);
             }
             let dateValue: Date;
             if (!isNullOrUndefined(markupAnnotation.modifiedDate) && !isNaN(Date.parse(markupAnnotation.modifiedDate))) {
@@ -2512,6 +3009,9 @@ export class AnnotationRenderer {
             if (!isNullOrUndefined(markupAnnotation.opacity)) {
                 annotation.opacity = markupAnnotation.opacity;
             }
+            if (!isNullOrUndefined(markupAnnotation.layer)) {
+                annotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(markupAnnotation.layer);
+            }
             if (boundsCollection.length > 0) {
                 // Don't need to set bounds explicitly for text markup annotation
                 const boundArrayCollection: Rectangle[] = [];
@@ -2523,14 +3023,14 @@ export class AnnotationRenderer {
                 }
                 annotation.boundsCollection = boundArrayCollection;
             }
-            const commentsDetails: any = markupAnnotation.comments;
+            const commentsDetails: PdfComment[] = markupAnnotation.comments;
             if (commentsDetails.length > 0) {
-                const validIndices: any = commentsDetails.map((detail: any) => detail.commentsIndex);
+                const validIndices: number[] = commentsDetails.map((detail: PdfComment) => detail.commentsIndex);
                 // Step 1: Update existing comments
                 this.updateCommentsRecursively(annotation.comments, commentsDetails, annotation.bounds);
                 // Step 2: Remove comments not present in commentsDetails
                 const validAnnotNames: Set<string> = new Set(
-                    commentsDetails.map(function (detail: any): string {
+                    commentsDetails.map(function (detail: PdfComment): string {
                         return detail.annotName;
                     })
                 );
@@ -2542,7 +3042,7 @@ export class AnnotationRenderer {
                     }
                 }
             }
-            const reviewDetails: any = markupAnnotation.review;
+            const reviewDetails: PdfReview = markupAnnotation.review;
             this.updateReviewCollections(annotation, reviewDetails, annotation.bounds);
             if (!isNullOrUndefined(markupAnnotation.color)) {
                 const annotColor: { [key: string]: number } = JSON.parse(markupAnnotation.color);
@@ -2559,7 +3059,7 @@ export class AnnotationRenderer {
             if (!isNullOrUndefined(markupAnnotation.textMarkupContent)) {
                 annotation._dictionary.set('TextMarkupContent', markupAnnotation.textMarkupContent.toString());
             }
-            if (this.shouldRegenerateAppearance(markupAnnotation)) {
+            if (this.shouldRegenerateAppearance(markupAnnotation as IAnnotationItem)) {
                 annotation.setAppearance(true);
             }
             annotation._dictionary._updated = true;
@@ -2590,7 +3090,7 @@ export class AnnotationRenderer {
         return [cropBoxX, cropBoxY];
     }
 
-    private preserveIsLockProperty(annotation: any, annotPDF: any): void {
+    private preserveIsLockProperty(annotation: IAnnotationPayloadBase, annotPDF: PdfAnnotation): void {
         let isLock: boolean = this.checkAnnotationLock(annotation);
         let isPrint: boolean = false;
         let isCommentLock: boolean = false;
@@ -2628,23 +3128,24 @@ export class AnnotationRenderer {
 
     /**
      * @private
-     * @param {any} details - details
+     * @param {IStampAnnotationPayload} details - details
      * @param {PdfPage} page - page
      * @param {boolean} isSpecificExport - It describes about export specific annotation
-     * @returns {any} - returns stamp annotation
+     * @returns {PdfRubberStampAnnotation} - returns stamp annotation
      */
-    public addCustomStampAnnotation(details: any, page: PdfPage, isSpecificExport?: boolean): any {
-        const stampAnnotation: any = details;
-        const bounds: Rect = JSON.parse(stampAnnotation.bounds);
+    public addCustomStampAnnotation(details: IStampAnnotationPayload, page: PdfPage, isSpecificExport?: boolean): PdfRubberStampAnnotation {
+        const stampAnnotation: IStampAnnotationPayload = details;
+        const bounds: Rect = JSON.parse(stampAnnotation.bounds as string);
         const pageNo: number = !isNullOrUndefined(stampAnnotation['pageNumber']) ? parseInt(stampAnnotation['pageNumber'].toString(), 10) : parseInt(stampAnnotation['pageIndex'].toString(), 10);
         const cropValues : PointBase = this.getCropBoxValue(page, false);
         let left: number = 0;
         let top: number = 0;
         let lastStampAnnotation: PdfRubberStampAnnotation = null;
         const graphics: PdfGraphics = page.graphics;
-        const isTemplate: boolean = (!isNullOrUndefined(stampAnnotation.template) && (stampAnnotation.template !== '')) ? true : false;
+        const isTemplate: boolean = (!isNullOrUndefined(stampAnnotation.template) &&
+            stampAnnotation.template !== '') ? true : false;
         if (Object.prototype.hasOwnProperty.call(stampAnnotation, 'wrapperBounds') && !isTemplate) {
-            const wrapperBounds: any = stampAnnotation.wrapperBounds;
+            const wrapperBounds: Rect = stampAnnotation.wrapperBounds;
             const boundsXY: Rect = this.calculateBoundsXY(wrapperBounds, bounds, pageNo, page);
             left = boundsXY.x;
             top = boundsXY.y;
@@ -2674,10 +3175,10 @@ export class AnnotationRenderer {
             }
         }
         const opacity: number = stampAnnotation.opacity;
-        const rotateAngle: number = stampAnnotation.rotateAngle;
+        const rotateAngle: number = stampAnnotation.rotateAngle as number;
         let isLock: boolean = false;
         if (Object.prototype.hasOwnProperty.call(stampAnnotation, 'annotationSettings') && !isNullOrUndefined(stampAnnotation.annotationSettings)) {
-            const annotationSettings: any = stampAnnotation.annotationSettings;
+            const annotationSettings: AnnotationSettingsModel = stampAnnotation.annotationSettings as AnnotationSettingsModel;
             if (!isNullOrUndefined(annotationSettings.isLock)) {
                 isLock = annotationSettings.isLock;
             }
@@ -2692,12 +3193,14 @@ export class AnnotationRenderer {
                 const dictionary: _PdfDictionary = new _PdfDictionary(page._crossReference);
                 const state: PdfGraphicsState = appearance.graphics.save();
                 appearance.graphics.setTransparency(opacity);
-                const template: PdfTemplate = new PdfTemplate(stampAnnotation.template, dictionary._crossReference);
+                const template: PdfTemplate = new PdfTemplate(stampAnnotation.template as _PdfBaseStream,
+                                                              dictionary._crossReference);
                 template._isExported = true;
-                template._appearance = stampAnnotation.template;
+                template._appearance = stampAnnotation.template as string;
                 template._crossReference = dictionary._crossReference;
-                template._size = {width: stampAnnotation.templateSize.width, height: stampAnnotation.templateSize.height};
-                const bounds: any = {x: 0, y: 0, width: width, height: height };
+                template._size = {width: (stampAnnotation.templateSize as { width?: number; height?: number; }).width,
+                    height: (stampAnnotation.templateSize as { width?: number; height?: number; }).height};
+                const bounds: Rectangle = {x: 0, y: 0, width: width, height: height };
                 appearance.graphics.drawTemplate(template, bounds);
                 appearance.graphics.restore(state);
             }
@@ -2723,8 +3226,9 @@ export class AnnotationRenderer {
                     }
                     else {
                         const appearance: PdfAppearance = rubberStampAnnotation.appearance;
-                        const filterAnnot: any =
-                            this.pdfViewerBase.pngData.filter((nameStamp: any) => nameStamp.name === stampAnnotation.annotName);
+                        const filterAnnot: PdfRubberStampAnnotation[] =
+                            this.pdfViewerBase.pngData.filter((nameStamp: PdfRubberStampAnnotation) =>
+                                nameStamp.name === stampAnnotation.annotName);
                         const dictionary: _PdfDictionary = filterAnnot[0]._dictionary.get('AP');
                         const pngDictionary: _PdfBaseStream = dictionary.get('N');
                         appearance.normal = new PdfTemplate(pngDictionary, page._crossReference);
@@ -2743,15 +3247,18 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(stampAnnotation.modifiedDate));
                 rubberStampAnnotation.modifiedDate = dateValue;
             }
-            const commentsDetails: any = stampAnnotation.comments;
+            const commentsDetails: PdfComment[] = stampAnnotation.comments;
             if (commentsDetails.length > 0) {
                 for (let i: number = 0; i < commentsDetails.length; i++) {
                     rubberStampAnnotation.comments.add(this.addCommentsCollection(commentsDetails[parseInt(i.toString(), 10)],
                                                                                   rubberStampAnnotation.bounds));
                 }
             }
-            const reviewDetails: any = stampAnnotation.review;
+            const reviewDetails: PdfReview = stampAnnotation.review;
             rubberStampAnnotation.reviewHistory.add(this.addReviewCollections(reviewDetails, rubberStampAnnotation.bounds));
+            if (!isNullOrUndefined(stampAnnotation.layer)) {
+                rubberStampAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(stampAnnotation.layer);
+            }
             if (!isNullOrUndefined(stampAnnotation.author) && stampAnnotation.author) {
                 rubberStampAnnotation.author = stampAnnotation.author.toString();
             }
@@ -2824,14 +3331,14 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(stampAnnotation.modifiedDate));
                 rubberStampAnnotation.modifiedDate = dateValue;
             }
-            const commentsDetails: any = stampAnnotation.comments;
+            const commentsDetails: PdfComment[] = stampAnnotation.comments;
             if (commentsDetails.length > 0) {
                 for (let i: number = 0; i < commentsDetails.length; i++) {
                     rubberStampAnnotation.comments.add(this.addCommentsCollection(commentsDetails[parseInt(i.toString(), 10)],
                                                                                   rubberStampAnnotation.bounds));
                 }
             }
-            const reviewDetails: any = stampAnnotation.review;
+            const reviewDetails: PdfReview = stampAnnotation.review;
             rubberStampAnnotation.reviewHistory.add(this.addReviewCollections(reviewDetails, rubberStampAnnotation.bounds));
             let isIconExists: boolean = false;
             if (isDynamic !== 'true') {
@@ -2839,7 +3346,8 @@ export class AnnotationRenderer {
             }
             let graphicsPath: PdfPath;
             if (icon.trim() === 'Accepted' || icon.trim() === 'Rejected') {
-                graphicsPath = this.drawStampAsPath(stampAnnotation.stampAnnotationPath, rubberStampAnnotation, textBrush, stampBrush);
+                graphicsPath = this.drawStampAsPath(stampAnnotation.stampAnnotationPath as IStampPathCommand[],
+                                                    rubberStampAnnotation, textBrush, stampBrush);
             }
             else if (isIconExists) {
                 if (page.rotation === PdfRotationAngle.angle90 || page.rotation === PdfRotationAngle.angle270) {
@@ -2858,6 +3366,9 @@ export class AnnotationRenderer {
             rubberStampAnnotation.opacity = opacity;
             rubberStampAnnotation.author = stampAnnotation.author && stampAnnotation.author.toString();
             this.preserveIsLockProperty(stampAnnotation, rubberStampAnnotation);
+            if (!isNullOrUndefined(stampAnnotation.layer)) {
+                rubberStampAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(stampAnnotation.layer);
+            }
             if (stampAnnotation.allowedInteractions && stampAnnotation['allowedInteractions'] !== 'null') {
                 rubberStampAnnotation.setValues('AllowedInteractions', JSON.stringify(stampAnnotation.allowedInteractions));
             }
@@ -2908,23 +3419,24 @@ export class AnnotationRenderer {
         if (isSpecificExport && !isNullOrUndefined(lastStampAnnotation)) {
             return lastStampAnnotation;
         }
+        return undefined;
     }
 
     /**
      * @private
-     * @param {any} details - details
+     * @param {IStampAnnotationPayload} details - details
      * @param {PdfPage} page - page
      * @returns {void}
      */
-    public updateCustomStampAnnotation(details: any, page: PdfPage): void {
-        const stampAnnotation: any = details;
-        const bounds: Rect = JSON.parse(stampAnnotation.bounds);
+    public updateCustomStampAnnotation(details: IStampAnnotationPayload, page: PdfPage): void {
+        const stampAnnotation: IStampAnnotationPayload = details;
+        const bounds: Rect = JSON.parse(stampAnnotation.bounds as string);
         const pageNo: number = parseInt(stampAnnotation['pageNumber'].toString(), 10);
         const annotationIndex: number = parseInt(stampAnnotation['annotationIndex'].toString(), 10);
         let annotation: PdfAnnotation;
         const pdfAnnotations: PdfAnnotationCollection = page.annotations;
-        const matchedAnnotation: any =
-            this.pdfViewerBase.pdfAnnotationList.find((item: any) => item.annotationIndex === annotationIndex &&
+        const matchedAnnotation: IAnnotationList =
+            this.pdfViewerBase.pdfAnnotationList.find((item: IAnnotationList) => item.annotationIndex === annotationIndex &&
                 item.pageIndex === pageNo);
         for (let i: number = 0; i < pdfAnnotations.count; i++) {
             const currentAnnotation: PdfAnnotation = page.annotations.at(i);
@@ -2937,9 +3449,10 @@ export class AnnotationRenderer {
         let left: number = 0;
         let top: number = 0;
         const graphics: PdfGraphics = page.graphics;
-        const isTemplate: boolean = (!isNullOrUndefined(stampAnnotation.template) && (stampAnnotation.template !== '')) ? true : false;
+        const isTemplate: boolean = (!isNullOrUndefined(stampAnnotation.template) &&
+            stampAnnotation.template !== '') ? true : false;
         if (Object.prototype.hasOwnProperty.call(stampAnnotation, 'wrapperBounds') && !isTemplate) {
-            const wrapperBounds: any = stampAnnotation.wrapperBounds;
+            const wrapperBounds: Rect = stampAnnotation.wrapperBounds;
             const boundsXY: Rect = this.calculateBoundsXY(wrapperBounds, bounds, pageNo, page);
             left = boundsXY.x;
             top = boundsXY.y;
@@ -2969,10 +3482,10 @@ export class AnnotationRenderer {
             }
         }
         const opacity: number = stampAnnotation.opacity;
-        const rotateAngle: number = stampAnnotation.rotateAngle;
+        const rotateAngle: number = stampAnnotation.rotateAngle as number;
         let isLock: boolean = false;
         if (Object.prototype.hasOwnProperty.call(stampAnnotation, 'annotationSettings') && !isNullOrUndefined(stampAnnotation.annotationSettings)) {
-            const annotationSettings: any = stampAnnotation.annotationSettings;
+            const annotationSettings: AnnotationSettingsModel = stampAnnotation.annotationSettings as AnnotationSettingsModel;
             if (!isNullOrUndefined(annotationSettings.isLock)) {
                 isLock = annotationSettings.isLock;
             }
@@ -2992,14 +3505,14 @@ export class AnnotationRenderer {
                     dateValue = new Date(Date.parse(stampAnnotation.modifiedDate));
                     rubberStampAnnotation.modifiedDate = dateValue;
                 }
-                const commentsDetails: any = stampAnnotation.comments;
+                const commentsDetails: PdfComment[] = stampAnnotation.comments;
                 if (commentsDetails.length > 0) {
-                    const validIndices: any = commentsDetails.map((detail: any) => detail.commentsIndex);
+                    const validIndices: number[] = commentsDetails.map((detail: PdfComment) => detail.commentsIndex);
                     // Step 1: Update existing comments
                     this.updateCommentsRecursively(rubberStampAnnotation.comments, commentsDetails, rubberStampAnnotation.bounds);
                     // Step 2: Remove comments not present in commentsDetails
                     const validAnnotNames: Set<string> = new Set(
-                        commentsDetails.map(function (detail: any): string {
+                        commentsDetails.map(function (detail: PdfComment): string {
                             return detail.annotName;
                         })
                     );
@@ -3011,8 +3524,11 @@ export class AnnotationRenderer {
                         }
                     }
                 }
-                const reviewDetails: any = stampAnnotation.review;
+                const reviewDetails: PdfReview = stampAnnotation.review;
                 this.updateReviewCollections(rubberStampAnnotation, reviewDetails, rubberStampAnnotation.bounds);
+                if (!isNullOrUndefined(stampAnnotation.layer)) {
+                    rubberStampAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(stampAnnotation.layer);
+                }
                 if (!isNullOrUndefined(stampAnnotation.author) && stampAnnotation.author) {
                     rubberStampAnnotation.author = stampAnnotation.author.toString();
                 }
@@ -3043,18 +3559,18 @@ export class AnnotationRenderer {
     }
 
     /**
-     * @param {any} details - details
+     * @param {IMeasureAnnotationPayload} details - details
      * @param {PdfPage} page - page
      * @param {boolean} isSpecificExport - export specific measure annotation
      * @private
-     * @returns {any} - returns measure annotation
+     * @returns {PdfAnnotation} - returns measure annotation
      */
-    public addMeasure(details: any, page: PdfPage, isSpecificExport?: boolean): any {
-        const measureShapeAnnotation: any = details;
-        let lastAnnotation: any = null;
+    public addMeasure(details: IMeasureAnnotationPayload, page: PdfPage, isSpecificExport?: boolean): PdfAnnotation {
+        const measureShapeAnnotation: IMeasureAnnotationPayload = details;
+        let lastAnnotation: PdfAnnotation = null;
         if (!isNullOrUndefined(measureShapeAnnotation.shapeAnnotationType) && measureShapeAnnotation.shapeAnnotationType === 'Line') {
-            const points: any = JSON.parse(measureShapeAnnotation.vertexPoints);
-            const linePoints: any = this.getSaveVertexPoints(points, page);
+            const points: PointModel[] = JSON.parse(measureShapeAnnotation.vertexPoints as string);
+            const linePoints: Point[] = this.getSaveVertexPoints(points, page);
             const startPoint: Point = {x: linePoints[0].x, y: linePoints[0].y};
             const endPoint: Point =  {x: linePoints[1].x, y: linePoints[1].y};
             const lineAnnotation: PdfLineAnnotation = new PdfLineAnnotation(startPoint, endPoint);
@@ -3070,11 +3586,11 @@ export class AnnotationRenderer {
                 lineAnnotation.name = measureShapeAnnotation.annotName.toString();
             }
             if (!isNullOrUndefined(measureShapeAnnotation.strokeColor)) {
-                const strokeColor: any = JSON.parse(measureShapeAnnotation.strokeColor);
+                const strokeColor: { r: number; g: number; b: number } = JSON.parse(measureShapeAnnotation.strokeColor);
                 lineAnnotation.color = {r: strokeColor.r, g: strokeColor.g, b: strokeColor.b};
             }
             if (!isNullOrUndefined(measureShapeAnnotation.fillColor)) {
-                const fillColor: any = JSON.parse(measureShapeAnnotation.fillColor);
+                const fillColor: { r: number; g: number; b: number; a: number } = JSON.parse(measureShapeAnnotation.fillColor);
                 if (!this.isTransparentColor(fillColor)) {
                     const innerColor: PdfColor = {r: fillColor.r, g: fillColor.g, b: fillColor.b};
                     lineAnnotation.innerColor = innerColor;
@@ -3096,7 +3612,7 @@ export class AnnotationRenderer {
                 lineBorder.style = this.getBorderStyle(measureShapeAnnotation.borderStyle);
             }
             if (!isNullOrUndefined(measureShapeAnnotation.borderDashArray)) {
-                lineBorder.dash = measureShapeAnnotation.borderDashArray;
+                lineBorder.dash = measureShapeAnnotation.borderDashArray as number[];
             }
             lineAnnotation.border = lineBorder;
             lineAnnotation.rotationAngle = this.getRotateAngle(measureShapeAnnotation.rotateAngle);
@@ -3112,9 +3628,10 @@ export class AnnotationRenderer {
             lineAnnotation.caption.cap = !hasUniCode && measureShapeAnnotation.caption;
             lineAnnotation.leaderExt = this.convertPixelToPoint(measureShapeAnnotation.leaderLength);
             lineAnnotation.leaderLine = this.convertPixelToPoint(measureShapeAnnotation.leaderLineExtension);
-            const commentsDetails: any = measureShapeAnnotation.comments;
-            const bounds: any = JSON.parse(measureShapeAnnotation.bounds);
-            lineAnnotation.bounds = bounds;
+            const commentsDetails: PdfComment[] = measureShapeAnnotation.comments;
+            const bounds: { left: number; top: number; width: number; height: number } =
+                JSON.parse(measureShapeAnnotation.bounds as string);
+            lineAnnotation.bounds = bounds as unknown as Rectangle;
             lineAnnotation.bounds.x = bounds.left;
             lineAnnotation.bounds.y = bounds.top;
             if (commentsDetails.length > 0) {
@@ -3123,13 +3640,16 @@ export class AnnotationRenderer {
                                                                            lineAnnotation.bounds));
                 }
             }
-            const reviewDetails: any = measureShapeAnnotation.review;
+            const reviewDetails: PdfReview = measureShapeAnnotation.review;
             lineAnnotation.reviewHistory.add(this.addReviewCollections(reviewDetails, lineAnnotation.bounds));
             lineAnnotation._dictionary.update('LLO', measureShapeAnnotation.leaderLineOffset);
             this.preserveIsLockProperty(measureShapeAnnotation, lineAnnotation);
-            const measureDetail: any = JSON.parse(measureShapeAnnotation.calibrate);
+            const measureDetail: IMeasure = JSON.parse(measureShapeAnnotation.calibrate as string);
             if (!isNullOrUndefined(measureDetail)) {
                 lineAnnotation._dictionary.set('Measure', this.setMeasureDictionary(measureDetail));
+            }
+            if (!isNullOrUndefined(measureShapeAnnotation.layer)) {
+                lineAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(measureShapeAnnotation.layer);
             }
             if (!isNullOrUndefined(measureShapeAnnotation.customData)) {
                 lineAnnotation.setValues('CustomData', JSON.stringify(measureShapeAnnotation.customData));
@@ -3151,7 +3671,7 @@ export class AnnotationRenderer {
             lastAnnotation = lineAnnotation;
         }
         else if (!isNullOrUndefined(measureShapeAnnotation.shapeAnnotationType) && measureShapeAnnotation.shapeAnnotationType === 'Polyline') {
-            const points: any = JSON.parse(measureShapeAnnotation.vertexPoints);
+            const points: PointModel[] = JSON.parse(measureShapeAnnotation.vertexPoints as string);
             const linePoints: Point[] = this.getSaveVertexPoints(points, page);
             const polylineAnnotation: PdfPolyLineAnnotation = new PdfPolyLineAnnotation(linePoints);
             polylineAnnotation.author = measureShapeAnnotation.author && measureShapeAnnotation.author.toString();
@@ -3163,12 +3683,12 @@ export class AnnotationRenderer {
                 polylineAnnotation.subject = measureShapeAnnotation.subject.toString();
             }
             if (!isNullOrUndefined(measureShapeAnnotation.strokeColor)) {
-                const strokeColor: any = JSON.parse(measureShapeAnnotation.strokeColor);
+                const strokeColor: { r: number; g: number; b: number } = JSON.parse(measureShapeAnnotation.strokeColor);
                 const color: PdfColor = {r: strokeColor.r, g: strokeColor.g, b: strokeColor.b};
                 polylineAnnotation.color = color;
             }
             if (!isNullOrUndefined(measureShapeAnnotation.fillColor)) {
-                const fillColor: any = JSON.parse(measureShapeAnnotation.fillColor);
+                const fillColor: { r: number; g: number; b: number; a: number } = JSON.parse(measureShapeAnnotation.fillColor);
                 if (!this.isTransparentColor(fillColor)) {
                     const innerColor: PdfColor = {r: fillColor.r, g: fillColor.g, b: fillColor.b};
                     polylineAnnotation.innerColor = innerColor;
@@ -3187,7 +3707,7 @@ export class AnnotationRenderer {
             const lineBorder: PdfAnnotationBorder = new PdfAnnotationBorder();
             lineBorder.width = measureShapeAnnotation.thickness;
             lineBorder.style = this.getBorderStyle(measureShapeAnnotation.borderStyle);
-            lineBorder.dash = measureShapeAnnotation.borderDashArray;
+            lineBorder.dash = measureShapeAnnotation.borderDashArray as number[];
             polylineAnnotation.border = lineBorder;
             polylineAnnotation.rotationAngle = this.getRotateAngle(measureShapeAnnotation.rotateAngle);
             polylineAnnotation.beginLineStyle = this.getLineEndingStyle(measureShapeAnnotation.lineHeadStart);
@@ -3197,9 +3717,10 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(measureShapeAnnotation.modifiedDate));
                 polylineAnnotation.modifiedDate = dateValue;
             }
-            const commentsDetails: any = measureShapeAnnotation.comments;
-            const bounds: any = JSON.parse(measureShapeAnnotation.bounds);
-            polylineAnnotation.bounds = bounds;
+            const commentsDetails: PdfComment[] = measureShapeAnnotation.comments;
+            const bounds: { left: number; top: number; width: number; height: number } =
+                JSON.parse(measureShapeAnnotation.bounds as string);
+            polylineAnnotation.bounds = bounds as unknown as Rectangle;
             polylineAnnotation.bounds.x = bounds.left;
             polylineAnnotation.bounds.y = bounds.top;
             if (commentsDetails.length > 0) {
@@ -3209,7 +3730,7 @@ export class AnnotationRenderer {
                 }
             }
             polylineAnnotation.lineExtension = this.convertPixelToPoint(measureShapeAnnotation.leaderLength);
-            const reviewDetails: any = measureShapeAnnotation.review;
+            const reviewDetails: PdfReview = measureShapeAnnotation.review;
             polylineAnnotation.reviewHistory.add(this.addReviewCollections(reviewDetails, polylineAnnotation.bounds));
             polylineAnnotation._dictionary.set('IT', _PdfName.get(measureShapeAnnotation.indent.toString()));
             if (!isNullOrUndefined(measureShapeAnnotation.borderStyle) && measureShapeAnnotation.borderStyle === 'Cloud') {
@@ -3217,14 +3738,17 @@ export class AnnotationRenderer {
                 dictionary.update('S', _PdfName.get('C'));
                 dictionary.update('I', measureShapeAnnotation.cloudIntensity);
                 polylineAnnotation._dictionary.update('BE', dictionary);
-                const rectDifferences: string[] = JSON.parse(measureShapeAnnotation.rectangleDifference);
+                const rectDifferences: string[] = JSON.parse(measureShapeAnnotation.rectangleDifference as string);
                 if (rectDifferences && rectDifferences.length > 0) {
                     const rd: number[] = this.getRDValues(rectDifferences);
                     polylineAnnotation._dictionary.update('RD', rd);
                 }
             }
             this.preserveIsLockProperty(measureShapeAnnotation, polylineAnnotation);
-            const measureDetail: any = JSON.parse(measureShapeAnnotation.calibrate);
+            const measureDetail: IMeasure = JSON.parse(measureShapeAnnotation.calibrate as string);
+            if (!isNullOrUndefined(measureShapeAnnotation.layer)) {
+                polylineAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(measureShapeAnnotation.layer);
+            }
             if (!isNullOrUndefined(measureDetail)) {
                 polylineAnnotation._dictionary.set('Measure', this.setMeasureDictionary(measureDetail));
             }
@@ -3247,15 +3771,19 @@ export class AnnotationRenderer {
             page.annotations.add(polylineAnnotation);
             lastAnnotation = polylineAnnotation;
         }
-        else if (!isNullOrUndefined(measureShapeAnnotation.shapeAnnotationType) && (measureShapeAnnotation.shapeAnnotationType === 'Polyline') && (measureShapeAnnotation.shapeAnnotationType === 'PolygonRadius') || (measureShapeAnnotation.shapeAnnotationType === 'Circle')) {
+        else if (!isNullOrUndefined(measureShapeAnnotation.shapeAnnotationType) && (measureShapeAnnotation.shapeAnnotationType as string) === 'Polyline' &&
+                (measureShapeAnnotation.shapeAnnotationType as string) === 'PolygonRadius' || (measureShapeAnnotation.shapeAnnotationType === 'Circle')) {
             const circleMeasurementAnnotation: PdfCircleAnnotation = this.addCircleMeasurementAnnotation(measureShapeAnnotation, page);
             if (measureShapeAnnotation.originalName) {
                 circleMeasurementAnnotation.name = measureShapeAnnotation.originalName;
             }
+            if (!isNullOrUndefined(measureShapeAnnotation.layer)) {
+                circleMeasurementAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(measureShapeAnnotation.layer);
+            }
             page.annotations.add(circleMeasurementAnnotation);
             lastAnnotation = circleMeasurementAnnotation;
         } else if (!isNullOrUndefined(measureShapeAnnotation.shapeAnnotationType) && (measureShapeAnnotation.shapeAnnotationType === 'Polygon') && measureShapeAnnotation.indent !== 'PolygonRadius') {
-            const points: any = JSON.parse(measureShapeAnnotation.vertexPoints);
+            const points: PointModel[] = JSON.parse(measureShapeAnnotation.vertexPoints as string);
             const linePoints: Point[] = this.getSaveVertexPoints(points, page);
             const polygonAnnotation: PdfPolygonAnnotation = new PdfPolygonAnnotation(linePoints);
             polygonAnnotation.author = measureShapeAnnotation.author && measureShapeAnnotation.author.toString();
@@ -3269,11 +3797,11 @@ export class AnnotationRenderer {
                 polygonAnnotation.subject = measureShapeAnnotation.subject.toString();
             }
             if (!isNullOrUndefined(measureShapeAnnotation.strokeColor)) {
-                const strokeColor: any = JSON.parse(measureShapeAnnotation.strokeColor);
+                const strokeColor: { r: number; g: number; b: number } = JSON.parse(measureShapeAnnotation.strokeColor);
                 polygonAnnotation.color = {r: strokeColor.r, g: strokeColor.g, b: strokeColor.b};
             }
             if (!isNullOrUndefined(measureShapeAnnotation.fillColor)) {
-                const fillColor: any = JSON.parse(measureShapeAnnotation.fillColor);
+                const fillColor: { r: number; g: number; b: number; a: number } = JSON.parse(measureShapeAnnotation.fillColor);
                 if (!this.isTransparentColor(fillColor)) {
                     const innerColor: PdfColor = {r: fillColor.r, g: fillColor.g, b: fillColor.b};
                     polygonAnnotation.innerColor = innerColor;
@@ -3293,7 +3821,7 @@ export class AnnotationRenderer {
             lineBorder.width = measureShapeAnnotation.thickness;
             lineBorder.style = this.getBorderStyle(measureShapeAnnotation.borderStyle);
             if (!isNullOrUndefined(measureShapeAnnotation.borderDashArray)) {
-                lineBorder.dash = measureShapeAnnotation.borderDashArray;
+                lineBorder.dash = measureShapeAnnotation.borderDashArray as number[];
             }
             polygonAnnotation.border = lineBorder;
             polygonAnnotation._dictionary.update('IT', _PdfName.get(measureShapeAnnotation.indent.toString()));
@@ -3303,9 +3831,10 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(measureShapeAnnotation.modifiedDate));
                 polygonAnnotation.modifiedDate = dateValue;
             }
-            const commentsDetails: any = measureShapeAnnotation.comments;
-            const bounds: any = JSON.parse(measureShapeAnnotation.bounds);
-            polygonAnnotation.bounds = bounds;
+            const commentsDetails: PdfComment[] = measureShapeAnnotation.comments;
+            const bounds: { left: number; top: number; width: number; height: number } =
+                JSON.parse(measureShapeAnnotation.bounds as string);
+            polygonAnnotation.bounds = bounds as unknown as Rectangle;
             polygonAnnotation.bounds.x = bounds.left;
             polygonAnnotation.bounds.y = bounds.top;
             if (commentsDetails.length > 0) {
@@ -3315,19 +3844,19 @@ export class AnnotationRenderer {
                 }
             }
             polygonAnnotation.lineExtension = this.convertPixelToPoint(measureShapeAnnotation.leaderLength);
-            const reviewDetails: any = measureShapeAnnotation.review;
+            const reviewDetails: PdfReview = measureShapeAnnotation.review;
             polygonAnnotation.reviewHistory.add(this.addReviewCollections(reviewDetails, polygonAnnotation.bounds));
             if (!isNullOrUndefined(measureShapeAnnotation.borderStyle) && measureShapeAnnotation.borderStyle === 'Cloud') {
                 polygonAnnotation.borderEffect.style = PdfBorderEffectStyle.cloudy;
                 polygonAnnotation.borderEffect.intensity = measureShapeAnnotation['cloudIntensity'];
-                const rectDifferences: string[] = JSON.parse(measureShapeAnnotation.rectangleDifference);
+                const rectDifferences: string[] = JSON.parse(measureShapeAnnotation.rectangleDifference as string);
                 if (rectDifferences && rectDifferences.length > 0) {
                     const rd: number[] = this.getRDValues(rectDifferences);
                     polygonAnnotation._dictionary.update('RD', rd);
                 }
             }
             this.preserveIsLockProperty(measureShapeAnnotation, polygonAnnotation);
-            const measureDetail: any = JSON.parse(measureShapeAnnotation.calibrate);
+            const measureDetail: IMeasure = JSON.parse(measureShapeAnnotation.calibrate as string);
             if (!isNullOrUndefined(measureDetail)) {
                 polygonAnnotation._dictionary.set('Measure', this.setMeasureDictionary(measureDetail));
                 if (measureShapeAnnotation['indent'] === 'PolygonVolume' && Object.prototype.hasOwnProperty.call(measureDetail, 'depth')) {
@@ -3349,6 +3878,9 @@ export class AnnotationRenderer {
             if (!isNullOrUndefined(measureShapeAnnotation.isPrint)) {
                 polygonAnnotation._dictionary.set('IsPrint', measureShapeAnnotation.isPrint);
             }
+            if (!isNullOrUndefined(measureShapeAnnotation.layer)) {
+                polygonAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(measureShapeAnnotation.layer);
+            }
             polygonAnnotation.setAppearance(true);
             page.annotations.add(polygonAnnotation);
             lastAnnotation = polygonAnnotation;
@@ -3359,14 +3891,15 @@ export class AnnotationRenderer {
         if (isSpecificExport && !isNullOrUndefined(lastAnnotation)) {
             return lastAnnotation;
         }
+        return undefined;
     }
 
     /**
-     * @param {any} annot - annotation details
+     * @param {IShapeAnnotationPayload} annot - annotation details
      * @param {PdfPage} page - page
      * @returns {void}
      */
-    private addLabelToAnnotations(annot: any, page: PdfPage): void {
+    private addLabelToAnnotations(annot: IShapeAnnotationPayload, page: PdfPage): void {
         const labelBounds: { [Key: string]: number } = JSON.parse(annot.labelBounds.toString());
         const left: number = this.convertPixelToPoint(labelBounds.left);
         let top: number = this.convertPixelToPoint(labelBounds.top);
@@ -3387,7 +3920,7 @@ export class AnnotationRenderer {
         annotation.annotationIntent = PdfAnnotationIntent.freeTextTypeWriter;
         let fontSize: number = 0;
         if (!isNullOrUndefined(annot.fontSize)) {
-            fontSize = parseFloat(annot.fontSize);
+            fontSize = parseFloat(annot.fontSize.toString());
         }
         fontSize = !isNullOrUndefined(fontSize) && !isNaN(fontSize) && fontSize > 0 ? fontSize : 16;
         const fontFamily: PdfFontFamily = this.getFontFamily(annot.fontFamily);
@@ -3413,7 +3946,7 @@ export class AnnotationRenderer {
         annotation.opacity = 1.0;
         if (Object.prototype.hasOwnProperty.call(annot, 'opacity')) {
             if (!isNullOrUndefined(annot.opacity)) {
-                annotation.opacity = parseFloat(annot.opacity);
+                annotation.opacity = parseFloat(annot.opacity.toString());
             }
         }
         const color: { [key: string]: number } = JSON.parse(annot.labelBorderColor);
@@ -3425,14 +3958,15 @@ export class AnnotationRenderer {
         const textMarkupColor: { [key: string]: number } = JSON.parse(annot.fontColor);
         const color3: PdfColor = { r: textMarkupColor.r, g: textMarkupColor.g, b: textMarkupColor.b };
         annotation.textMarkUpColor = color3;
-        const commentsDetails: any = annotation.comments;
+        const commentsDetails: { length?: number; [index: number]: PdfComment; } =
+            annotation.comments as unknown as { length?: number; [index: number]: PdfComment; };
         if (commentsDetails.length > 0) {
             for (let i: number = 0; i < commentsDetails.length; i++) {
                 annotation.comments.add(this.addCommentsCollection(commentsDetails[parseInt(i.toString(), 10)], annotation.bounds));
             }
         }
         if (!isNullOrUndefined(annot.customData)) {
-            annotation.setValues('CustomData', annot.customData);
+            annotation.setValues('CustomData', annot.customData as unknown as string);
         }
         if (!isNullOrUndefined(annot.isPrint)) {
             annotation._dictionary.set('IsPrint', annot.isPrint);
@@ -3441,19 +3975,19 @@ export class AnnotationRenderer {
     }
 
     /**
-     * @param {any} details - details
+     * @param {IMeasureAnnotationPayload} details - details
      * @param {PdfPage} page - page
      * @private
      * @returns {void}
      */
-    public updateMeasure(details: any, page: PdfPage): void {
-        const measureShapeAnnotation: any = details;
+    public updateMeasure(details: IMeasureAnnotationPayload, page: PdfPage): void {
+        const measureShapeAnnotation: IMeasureAnnotationPayload = details;
         const pageNo: number = parseInt(measureShapeAnnotation['pageNumber'].toString(), 10);
         const annotationIndex: number = parseInt(measureShapeAnnotation['annotationIndex'].toString(), 10);
         let annotation: PdfAnnotation;
         const pdfAnnotations: PdfAnnotationCollection = page.annotations;
-        const matchedAnnotation: any =
-            this.pdfViewerBase.pdfAnnotationList.find((item: any) => item.annotationIndex === annotationIndex &&
+        const matchedAnnotation: IAnnotationList =
+            this.pdfViewerBase.pdfAnnotationList.find((item: IAnnotationList) => item.annotationIndex === annotationIndex &&
                 item.pageIndex === pageNo);
         for (let i: number = 0; i < pdfAnnotations.count; i++) {
             const currentAnnotation: PdfAnnotation = page.annotations.at(i);
@@ -3463,7 +3997,7 @@ export class AnnotationRenderer {
             }
         }
         if (!isNullOrUndefined(measureShapeAnnotation.shapeAnnotationType) && measureShapeAnnotation.shapeAnnotationType === 'Line' && (annotation instanceof PdfLineAnnotation)) {
-            const points: any = JSON.parse(measureShapeAnnotation.vertexPoints);
+            const points: PointModel[] = JSON.parse(measureShapeAnnotation.vertexPoints as string);
             const linePoints: Point[] = this.getSaveVertexPoints(points, page);
             const lineAnnotation: PdfLineAnnotation = annotation;
             lineAnnotation.linePoints = linePoints;
@@ -3505,7 +4039,7 @@ export class AnnotationRenderer {
                 lineBorder.style = this.getBorderStyle(measureShapeAnnotation.borderStyle);
             }
             if (!isNullOrUndefined(measureShapeAnnotation.borderDashArray)) {
-                lineBorder.dash = measureShapeAnnotation.borderDashArray;
+                lineBorder.dash = measureShapeAnnotation.borderDashArray as number[];
             }
             lineAnnotation.border = lineBorder;
             lineAnnotation.rotationAngle = this.getRotateAngle(measureShapeAnnotation.rotateAngle);
@@ -3521,19 +4055,20 @@ export class AnnotationRenderer {
             lineAnnotation.caption.cap = !hasUniCode && measureShapeAnnotation.caption;
             lineAnnotation.leaderExt = this.convertPixelToPoint(measureShapeAnnotation.leaderLength);
             lineAnnotation.leaderLine = this.convertPixelToPoint(measureShapeAnnotation.leaderLineExtension);
-            const commentsDetails: any = measureShapeAnnotation.comments;
-            const bounds: any = JSON.parse(measureShapeAnnotation.bounds);
+            const commentsDetails: PdfComment[] = measureShapeAnnotation.comments;
+            const bounds: { left: number; top: number; width: number; height: number } =
+                JSON.parse(measureShapeAnnotation.bounds as string);
             lineAnnotation.bounds.height = bounds.height;
             lineAnnotation.bounds.width = bounds.width;
             lineAnnotation.bounds.x = bounds.left;
             lineAnnotation.bounds.y = bounds.top;
             if (commentsDetails.length > 0) {
-                const validIndices: any = commentsDetails.map((detail: any) => detail.commentsIndex);
+                const validIndices: number[] = commentsDetails.map((detail: PdfComment) => detail.commentsIndex);
                 // Step 1: Update existing comments
                 this.updateCommentsRecursively(lineAnnotation.comments, commentsDetails, lineAnnotation.bounds);
                 // Step 2: Remove comments not present in commentsDetails
                 const validAnnotNames: Set<string> = new Set(
-                    commentsDetails.map(function (detail: any): string {
+                    commentsDetails.map(function (detail: PdfComment): string {
                         return detail.annotName;
                     })
                 );
@@ -3545,11 +4080,14 @@ export class AnnotationRenderer {
                     }
                 }
             }
-            const reviewDetails: any = measureShapeAnnotation.review;
+            const reviewDetails: PdfReview = measureShapeAnnotation.review;
             this.updateReviewCollections(lineAnnotation, reviewDetails, lineAnnotation.bounds);
             lineAnnotation._dictionary.update('LLO', measureShapeAnnotation.leaderLineOffset);
             this.preserveIsLockProperty(measureShapeAnnotation, lineAnnotation);
-            const measureDetail: any = JSON.parse(measureShapeAnnotation.calibrate);
+            if (!isNullOrUndefined(measureShapeAnnotation.layer)) {
+                lineAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(measureShapeAnnotation.layer);
+            }
+            const measureDetail: IMeasure = JSON.parse(measureShapeAnnotation.calibrate as string);
             if (!isNullOrUndefined(measureDetail)) {
                 lineAnnotation._dictionary.set('Measure', this.setMeasureDictionary(measureDetail));
             }
@@ -3559,13 +4097,13 @@ export class AnnotationRenderer {
             if (measureShapeAnnotation.allowedInteractions && measureShapeAnnotation['allowedInteractions'] != null){
                 lineAnnotation.setValues('AllowedInteractions', JSON.stringify(measureShapeAnnotation['allowedInteractions']));
             }
-            if (this.shouldRegenerateAppearance(measureShapeAnnotation)) {
+            if (this.shouldRegenerateAppearance(measureShapeAnnotation as IAnnotationItem)) {
                 lineAnnotation.setAppearance(true);
             }
             lineAnnotation._dictionary._updated = true;
         }
         else if (!isNullOrUndefined(measureShapeAnnotation.shapeAnnotationType) && measureShapeAnnotation.shapeAnnotationType === 'Polyline' && (annotation instanceof PdfPolyLineAnnotation)) {
-            const points: any = JSON.parse(measureShapeAnnotation.vertexPoints);
+            const points: PointModel[] = JSON.parse(measureShapeAnnotation.vertexPoints as string);
             const linePoints: Point[] = this.getSaveVertexPoints(points, page);
             const polylineAnnotation: PdfPolyLineAnnotation = annotation;
             polylineAnnotation._points = linePoints;
@@ -3599,10 +4137,13 @@ export class AnnotationRenderer {
             if (!isNullOrUndefined(measureShapeAnnotation.opacity)) {
                 polylineAnnotation.opacity = measureShapeAnnotation.opacity;
             }
+            if (!isNullOrUndefined(measureShapeAnnotation.layer)) {
+                polylineAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(measureShapeAnnotation.layer);
+            }
             const lineBorder: PdfAnnotationBorder = polylineAnnotation.border;
             lineBorder.width = measureShapeAnnotation.thickness;
             lineBorder.style = this.getBorderStyle(measureShapeAnnotation.borderStyle);
-            lineBorder.dash = measureShapeAnnotation.borderDashArray;
+            lineBorder.dash = measureShapeAnnotation.borderDashArray as number[];
             polylineAnnotation.border = lineBorder;
             polylineAnnotation.rotationAngle = this.getRotateAngle(measureShapeAnnotation.rotateAngle);
             polylineAnnotation.beginLineStyle = this.getLineEndingStyle(measureShapeAnnotation.lineHeadStart);
@@ -3612,18 +4153,19 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(measureShapeAnnotation.modifiedDate));
                 polylineAnnotation.modifiedDate = dateValue;
             }
-            const commentsDetails: any = measureShapeAnnotation.comments;
-            const bounds: any = JSON.parse(measureShapeAnnotation.bounds);
-            polylineAnnotation.bounds = bounds;
+            const commentsDetails: PdfComment[] = measureShapeAnnotation.comments;
+            const bounds: { left: number; top: number; width: number; height: number } =
+                JSON.parse(measureShapeAnnotation.bounds as string);
+            polylineAnnotation.bounds = bounds as unknown as Rectangle;
             polylineAnnotation.bounds.x = bounds.left;
             polylineAnnotation.bounds.y = bounds.top;
             if (commentsDetails.length > 0) {
-                const validIndices: any = commentsDetails.map((detail: any) => detail.commentsIndex);
+                const validIndices: number[] = commentsDetails.map((detail: PdfComment) => detail.commentsIndex);
                 // Step 1: Update existing comments
                 this.updateCommentsRecursively(polylineAnnotation.comments, commentsDetails, polylineAnnotation.bounds);
                 // Step 2: Remove comments not present in commentsDetails
                 const validAnnotNames: Set<string> = new Set(
-                    commentsDetails.map(function (detail: any): string {
+                    commentsDetails.map(function (detail: PdfComment): string {
                         return detail.annotName;
                     })
                 );
@@ -3636,7 +4178,7 @@ export class AnnotationRenderer {
                 }
             }
             polylineAnnotation.lineExtension = this.convertPixelToPoint(measureShapeAnnotation.leaderLength);
-            const reviewDetails: any = measureShapeAnnotation.review;
+            const reviewDetails: PdfReview = measureShapeAnnotation.review;
             this.updateReviewCollections(polylineAnnotation, reviewDetails, polylineAnnotation.bounds);
             polylineAnnotation._dictionary.set('IT', _PdfName.get(measureShapeAnnotation.indent.toString()));
             if (!isNullOrUndefined(measureShapeAnnotation.borderStyle) && measureShapeAnnotation.borderStyle === 'Cloud') {
@@ -3644,14 +4186,14 @@ export class AnnotationRenderer {
                 dictionary.update('S', _PdfName.get('C'));
                 dictionary.update('I', measureShapeAnnotation.cloudIntensity);
                 polylineAnnotation._dictionary.update('BE', dictionary);
-                const rectDifferences: string[] = JSON.parse(measureShapeAnnotation.rectangleDifference);
+                const rectDifferences: string[] = JSON.parse(measureShapeAnnotation.rectangleDifference as string);
                 if (rectDifferences && rectDifferences.length > 0) {
                     const rd: number[] = this.getRDValues(rectDifferences);
                     polylineAnnotation._dictionary.update('RD', rd);
                 }
             }
             this.preserveIsLockProperty(measureShapeAnnotation, polylineAnnotation);
-            const measureDetail: any = JSON.parse(measureShapeAnnotation.calibrate);
+            const measureDetail: IMeasure = JSON.parse(measureShapeAnnotation.calibrate as string);
             if (!isNullOrUndefined(measureDetail)) {
                 polylineAnnotation._dictionary.set('Measure', this.setMeasureDictionary(measureDetail));
             }
@@ -3661,24 +4203,25 @@ export class AnnotationRenderer {
             if (measureShapeAnnotation.allowedInteractions && measureShapeAnnotation['allowedInteractions'] !== null){
                 polylineAnnotation.setValues('AllowedInteractions', JSON.stringify(measureShapeAnnotation['allowedInteractions']));
             }
-            if (this.shouldRegenerateAppearance(measureShapeAnnotation)) {
+            if (this.shouldRegenerateAppearance(measureShapeAnnotation as IAnnotationItem)) {
                 polylineAnnotation.setAppearance(true);
             }
             polylineAnnotation._dictionary._updated = true;
 
         }
-        else if (!isNullOrUndefined(measureShapeAnnotation.shapeAnnotationType) && (measureShapeAnnotation.shapeAnnotationType === 'Polyline') && (measureShapeAnnotation.shapeAnnotationType === 'PolygonRadius') || (measureShapeAnnotation.shapeAnnotationType === 'Circle')) {
-            const bounds: Rect = JSON.parse(measureShapeAnnotation.bounds);
+        else if (!isNullOrUndefined(measureShapeAnnotation.shapeAnnotationType) && (measureShapeAnnotation.shapeAnnotationType as string) === 'Polyline' &&
+                (measureShapeAnnotation.shapeAnnotationType as string) === 'PolygonRadius' || (measureShapeAnnotation.shapeAnnotationType === 'Circle')) {
+            const bounds: Rect = JSON.parse(measureShapeAnnotation.bounds as string);
             const cropValues: PointBase = this.getCropBoxValue(page, false);
             const left: number = this.convertPixelToPoint(bounds.left);
             const top: number = this.convertPixelToPoint(bounds.top);
             const width: number = this.convertPixelToPoint(bounds.width);
             const height: number = this.convertPixelToPoint(bounds.height);
             if (isNullOrUndefined(bounds.left)) {
-                measureShapeAnnotation.bounds.left = 0;
+                (measureShapeAnnotation.bounds as IRendererBoundsPayload).left = 0;
             }
             if (isNullOrUndefined(bounds.top)) {
-                measureShapeAnnotation.bounds.top = 0;
+                (measureShapeAnnotation.bounds as IRendererBoundsPayload).top = 0;
             }
             let cropX: number = 0;
             let cropY: number = 0;
@@ -3728,7 +4271,7 @@ export class AnnotationRenderer {
                 const lineBorder: PdfAnnotationBorder = circleAnnotation.border;
                 lineBorder.width = measureShapeAnnotation.thickness;
                 lineBorder.style = this.getBorderStyle(measureShapeAnnotation.borderStyle);
-                lineBorder.dash = measureShapeAnnotation.borderDashArray;
+                lineBorder.dash = measureShapeAnnotation.borderDashArray as number[];
                 circleAnnotation.border = lineBorder;
                 circleAnnotation.rotationAngle = this.getRotateAngle(measureShapeAnnotation.rotateAngle);
                 let dateValue: Date;
@@ -3736,14 +4279,14 @@ export class AnnotationRenderer {
                     dateValue = new Date(Date.parse(measureShapeAnnotation.modifiedDate));
                     circleAnnotation.modifiedDate = dateValue;
                 }
-                const commentsDetails: any = measureShapeAnnotation.comments;
+                const commentsDetails: PdfComment[] = measureShapeAnnotation.comments;
                 if (commentsDetails.length > 0) {
-                    const validIndices: any = commentsDetails.map((detail: any) => detail.commentsIndex);
+                    const validIndices: number[] = commentsDetails.map((detail: PdfComment) => detail.commentsIndex);
                     // Step 1: Update existing comments
                     this.updateCommentsRecursively(circleAnnotation.comments, commentsDetails, circleAnnotation.bounds);
                     // Step 2: Remove comments not present in commentsDetails
                     const validAnnotNames: Set<string> = new Set(
-                        commentsDetails.map(function (detail: any): string {
+                        commentsDetails.map(function (detail: PdfComment): string {
                             return detail.annotName;
                         })
                     );
@@ -3755,13 +4298,13 @@ export class AnnotationRenderer {
                         }
                     }
                 }
-                const reviewDetails: any = measureShapeAnnotation.review;
+                const reviewDetails: PdfReview = measureShapeAnnotation.review;
                 this.updateReviewCollections(circleAnnotation, reviewDetails, circleAnnotation.bounds);
                 if (!isNullOrUndefined(measureShapeAnnotation.borderStyle) && measureShapeAnnotation.borderStyle === 'Cloud') {
                     const borderEffect: PdfBorderEffect = circleAnnotation.borderEffect;
                     borderEffect.style = PdfBorderEffectStyle.cloudy; borderEffect.intensity = measureShapeAnnotation.cloudIntensity;
                     circleAnnotation.borderEffect = borderEffect;
-                    const rectDifferences: string[] = JSON.parse(measureShapeAnnotation.rectangleDifference);
+                    const rectDifferences: string[] = JSON.parse(measureShapeAnnotation.rectangleDifference as string);
                     if (rectDifferences && rectDifferences.length > 0) {
                         const rd: number[] = this.getRDValues(rectDifferences);
                         circleAnnotation._dictionary.update('RD', rd);
@@ -3773,20 +4316,23 @@ export class AnnotationRenderer {
                 }
                 this.preserveIsLockProperty(measureShapeAnnotation, circleAnnotation);
                 circleAnnotation.measureType = PdfCircleMeasurementType.radius;
-                const measureDetail: any = JSON.parse(measureShapeAnnotation.calibrate);
+                const measureDetail: IMeasure = JSON.parse(measureShapeAnnotation.calibrate as string);
                 if (!isNullOrUndefined(measureDetail)) {
                     circleAnnotation._dictionary.set('Measure', this.setMeasureDictionary(measureDetail));
                 }
                 if (!isNullOrUndefined(measureShapeAnnotation.customData)) {
                     circleAnnotation.setValues('CustomData', JSON.stringify(measureShapeAnnotation.customData));
                 }
-                if (this.shouldRegenerateAppearance(measureShapeAnnotation)) {
+                if (this.shouldRegenerateAppearance(measureShapeAnnotation as IAnnotationItem)) {
                     circleAnnotation.setAppearance(true);
+                }
+                if (!isNullOrUndefined(measureShapeAnnotation.layer)) {
+                    circleAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(measureShapeAnnotation.layer);
                 }
                 circleAnnotation._dictionary._updated = true;
             }
         } else if (!isNullOrUndefined(measureShapeAnnotation.shapeAnnotationType) && (measureShapeAnnotation.shapeAnnotationType === 'Polygon') && measureShapeAnnotation.indent !== 'PolygonRadius' && (annotation instanceof PdfPolygonAnnotation)) {
-            const points: any = JSON.parse(measureShapeAnnotation.vertexPoints);
+            const points: PointModel[] = JSON.parse(measureShapeAnnotation.vertexPoints as string);
             const linePoints: Point[] = this.getSaveVertexPoints(points, page);
             const polygonAnnotation: PdfPolygonAnnotation = annotation;
             polygonAnnotation._points = linePoints;
@@ -3825,7 +4371,7 @@ export class AnnotationRenderer {
             lineBorder.width = measureShapeAnnotation.thickness;
             lineBorder.style = this.getBorderStyle(measureShapeAnnotation.borderStyle);
             if (!isNullOrUndefined(measureShapeAnnotation.borderDashArray)) {
-                lineBorder.dash = measureShapeAnnotation.borderDashArray;
+                lineBorder.dash = measureShapeAnnotation.borderDashArray as number[];
             }
             polygonAnnotation.border = lineBorder;
             polygonAnnotation._dictionary.update('IT', _PdfName.get(measureShapeAnnotation.indent.toString()));
@@ -3835,18 +4381,19 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(measureShapeAnnotation.modifiedDate));
                 polygonAnnotation.modifiedDate = dateValue;
             }
-            const commentsDetails: any = measureShapeAnnotation.comments;
-            const bounds: any = JSON.parse(measureShapeAnnotation.bounds);
-            polygonAnnotation.bounds = bounds;
+            const commentsDetails: PdfComment[] = measureShapeAnnotation.comments;
+            const bounds: { left: number; top: number; width: number; height: number } =
+                JSON.parse(measureShapeAnnotation.bounds as string);
+            polygonAnnotation.bounds = bounds as unknown as Rectangle;
             polygonAnnotation.bounds.x = bounds.left;
             polygonAnnotation.bounds.y = bounds.top;
             if (commentsDetails.length > 0) {
-                const validIndices: any = commentsDetails.map((detail: any) => detail.commentsIndex);
+                const validIndices: number[] = commentsDetails.map((detail: PdfComment) => detail.commentsIndex);
                 // Step 1: Update existing comments
                 this.updateCommentsRecursively(polygonAnnotation.comments, commentsDetails, polygonAnnotation.bounds);
                 // Step 2: Remove comments not present in commentsDetails
                 const validAnnotNames: Set<string> = new Set(
-                    commentsDetails.map(function (detail: any): string {
+                    commentsDetails.map(function (detail: PdfComment): string {
                         return detail.annotName;
                     })
                 );
@@ -3858,13 +4405,16 @@ export class AnnotationRenderer {
                     }
                 }
             }
+            if (!isNullOrUndefined(measureShapeAnnotation.layer)) {
+                polygonAnnotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(measureShapeAnnotation.layer);
+            }
             polygonAnnotation.lineExtension = this.convertPixelToPoint(measureShapeAnnotation.leaderLength);
-            const reviewDetails: any = measureShapeAnnotation.review;
+            const reviewDetails: PdfReview = measureShapeAnnotation.review;
             this.updateReviewCollections(polygonAnnotation, reviewDetails, polygonAnnotation.bounds);
             if (!isNullOrUndefined(measureShapeAnnotation.borderStyle) && measureShapeAnnotation.borderStyle === 'Cloud') {
                 polygonAnnotation.borderEffect.style = PdfBorderEffectStyle.cloudy;
                 polygonAnnotation.borderEffect.intensity = measureShapeAnnotation['cloudIntensity'];
-                const rectDifferences: string[] = JSON.parse(measureShapeAnnotation.rectangleDifference);
+                const rectDifferences: string[] = JSON.parse(measureShapeAnnotation.rectangleDifference as string);
                 if (rectDifferences && rectDifferences.length > 0) {
                     const rd: number[] = this.getRDValues(rectDifferences);
                     polygonAnnotation._dictionary.update('RD', rd);
@@ -3875,7 +4425,7 @@ export class AnnotationRenderer {
                 polygonAnnotation.borderEffect.style = PdfBorderEffectStyle.solid;
             }
             this.preserveIsLockProperty(measureShapeAnnotation, polygonAnnotation);
-            const measureDetail: any = JSON.parse(measureShapeAnnotation.calibrate);
+            const measureDetail: IMeasure = JSON.parse(measureShapeAnnotation.calibrate as string);
             if (!isNullOrUndefined(measureDetail)) {
                 polygonAnnotation._dictionary.set('Measure', this.setMeasureDictionary(measureDetail));
                 if (measureShapeAnnotation['indent'] === 'PolygonVolume' && Object.prototype.hasOwnProperty.call(measureDetail, 'depth')) {
@@ -3888,7 +4438,7 @@ export class AnnotationRenderer {
             if (measureShapeAnnotation.allowedInteractions && measureShapeAnnotation['allowedInteractions'] != null){
                 polygonAnnotation.setValues('AllowedInteractions', JSON.stringify(measureShapeAnnotation['allowedInteractions']));
             }
-            if (this.shouldRegenerateAppearance(measureShapeAnnotation)) {
+            if (this.shouldRegenerateAppearance(measureShapeAnnotation as IAnnotationItem)) {
                 polygonAnnotation.setAppearance(true);
             }
             polygonAnnotation._dictionary._updated = true;
@@ -3896,15 +4446,15 @@ export class AnnotationRenderer {
     }
 
     /**
-     * @param {any} details - details
+     * @param {IPopupAnnotationPayload} details - details
      * @param {PdfPage} page - page
      * @param {boolean} isSpecificExport - export specific sticky notes annotation
      * @private
-     * @returns {any} - returns sticky notes annotation
+     * @returns {PdfPopupAnnotation} - returns sticky notes annotation
      */
-    public addStickyNotes(details: any, page: PdfPage, isSpecificExport?: boolean): any {
-        const popUpAnnotation: any = details;
-        const bounds: Rect = JSON.parse(popUpAnnotation.bounds);
+    public addStickyNotes(details: IPopupAnnotationPayload, page: PdfPage, isSpecificExport?: boolean): PdfPopupAnnotation {
+        const popUpAnnotation: IPopupAnnotationPayload = details;
+        const bounds: Rect = JSON.parse(popUpAnnotation.bounds as string);
         const cropValues : PointBase = this.getCropBoxValue(page, false);
         const left: number = this.convertPixelToPoint(bounds.left);
         const top: number = this.convertPixelToPoint(bounds.top);
@@ -3935,13 +4485,13 @@ export class AnnotationRenderer {
             dateValue = new Date(Date.parse(popUpAnnotation.modifiedDate));
             annotation.modifiedDate = dateValue;
         }
-        const commentsDetails: any = popUpAnnotation.comments;
+        const commentsDetails: PdfComment[] = popUpAnnotation.comments;
         if (commentsDetails.length > 0) {
             for (let i: number = 0; i < commentsDetails.length; i++) {
                 annotation.comments.add(this.addCommentsCollection(commentsDetails[parseInt(i.toString(), 10)], annotation.bounds));
             }
         }
-        const reviewDetails: any = popUpAnnotation.review;
+        const reviewDetails: PdfReview = popUpAnnotation.review;
         annotation.reviewHistory.add(this.addReviewCollections(reviewDetails, annotation.bounds));
         const color: PdfColor = {r: 255, g: 255, b: 51};
         annotation.color = color;
@@ -3954,30 +4504,34 @@ export class AnnotationRenderer {
         if (popUpAnnotation.originalName) {
             annotation.name = popUpAnnotation.originalName;
         }
+        if (!isNullOrUndefined(popUpAnnotation.layer)) {
+            annotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(popUpAnnotation.layer);
+        }
         if (!isNullOrUndefined(popUpAnnotation.isPrint)) {
-            annotation.setValues('IsPrint', popUpAnnotation.isPrint);
+            annotation.setValues('IsPrint', popUpAnnotation.isPrint.toString());
         }
         annotation.setAppearance(true);
         page.annotations.add(annotation);
         if (isSpecificExport) {
             return annotation;
         }
+        return undefined;
     }
 
     /**
-     * @param {any} details - details
+     * @param {IPopupAnnotationPayload} details - details
      * @param {PdfPage} page - page
      * @private
      * @returns {void}
      */
-    public updateStickyNotes(details: any, page: PdfPage): void {
-        const popUpAnnotation: any = details;
+    public updateStickyNotes(details: IPopupAnnotationPayload, page: PdfPage): void {
+        const popUpAnnotation: IPopupAnnotationPayload = details;
         const pageNo: number = parseInt(popUpAnnotation['pageNumber'].toString(), 10);
         const annotationIndex: number = parseInt(popUpAnnotation['annotationIndex'].toString(), 10);
         let stickyNotesAnnotation: PdfAnnotation;
         const pdfAnnotations: PdfAnnotationCollection = page.annotations;
-        const matchedAnnotation: any =
-            this.pdfViewerBase.pdfAnnotationList.find((item: any) => item.annotationIndex === annotationIndex &&
+        const matchedAnnotation: IAnnotationList =
+            this.pdfViewerBase.pdfAnnotationList.find((item: IAnnotationList) => item.annotationIndex === annotationIndex &&
                 item.pageIndex === pageNo);
         for (let i: number = 0; i < pdfAnnotations.count; i++) {
             const currentAnnotation: PdfAnnotation = page.annotations.at(i);
@@ -3986,7 +4540,7 @@ export class AnnotationRenderer {
                 break;
             }
         }
-        const bounds: Rect = JSON.parse(popUpAnnotation.bounds);
+        const bounds: Rect = JSON.parse(popUpAnnotation.bounds as string);
         const cropValues : PointBase = this.getCropBoxValue(page, false);
         const left: number = this.convertPixelToPoint(bounds.left);
         const top: number = this.convertPixelToPoint(bounds.top);
@@ -4020,14 +4574,14 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(popUpAnnotation.modifiedDate));
                 annotation.modifiedDate = dateValue;
             }
-            const commentsDetails: any = popUpAnnotation.comments;
+            const commentsDetails: PdfComment[] = popUpAnnotation.comments;
             if (commentsDetails.length > 0) {
-                const validIndices: any = commentsDetails.map((detail: any) => detail.commentsIndex);
+                const validIndices: number[] = commentsDetails.map((detail: PdfComment) => detail.commentsIndex);
                 // Step 1: Update existing comments
                 this.updateCommentsRecursively(annotation.comments, commentsDetails, annotation.bounds);
                 // Step 2: Remove comments not present in commentsDetails
                 const validAnnotNames: Set<string> = new Set(
-                    commentsDetails.map(function (detail: any): string {
+                    commentsDetails.map(function (detail: PdfComment): string {
                         return detail.annotName;
                     })
                 );
@@ -4039,7 +4593,10 @@ export class AnnotationRenderer {
                     }
                 }
             }
-            const reviewDetails: any = popUpAnnotation.review;
+            if (!isNullOrUndefined(popUpAnnotation.layer)) {
+                annotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(popUpAnnotation.layer);
+            }
+            const reviewDetails: PdfReview = popUpAnnotation.review;
             this.updateReviewCollections(annotation, reviewDetails, annotation.bounds);
             const color: PdfColor = {r: 255, g: 255, b: 51};
             annotation.color = color;
@@ -4053,16 +4610,17 @@ export class AnnotationRenderer {
         }
     }
 
-    private updateCommentsRecursively(pdfComments: any, commentsDetails: any[], bounds: any): void {
+    private updateCommentsRecursively(pdfComments: PdfPopupAnnotationCollection, commentsDetails: PdfComment[],
+                                      bounds: Rectangle): void {
         if (!pdfComments || typeof pdfComments.count !== 'number') {
             return;
         }
         for (let i: number = 0; i < pdfComments.count; i++) {
-            const pdfComment: any = pdfComments.at(i);
+            const pdfComment: PdfPopupAnnotation = pdfComments.at(i);
             if (!pdfComment) {
                 continue;
             }
-            const detail: any = commentsDetails.find((d: any) => {
+            const detail: PdfComment = commentsDetails.find((d: PdfComment) => {
                 return d.annotName === pdfComment._dictionary.get('NM');
             });
             if (detail && detail.commentStatus === 'ExistingModified') {
@@ -4082,12 +4640,12 @@ export class AnnotationRenderer {
         }
     }
 
-    private removeDeletedCommentsRecursively(pdfComments: any, validAnnotNames: Set<string>): void {
+    private removeDeletedCommentsRecursively(pdfComments: PdfPopupAnnotationCollection, validAnnotNames: Set<string>): void {
         if (!pdfComments || typeof pdfComments.count !== 'number' || typeof pdfComments.removeAt !== 'function') {
             return;
         }
         for (let i: number = pdfComments.count - 1; i >= 0; i--) {
-            const popup: any = pdfComments.at(i);
+            const popup: PdfPopupAnnotation = pdfComments.at(i);
             if (!popup) {
                 continue;
             }
@@ -4102,27 +4660,27 @@ export class AnnotationRenderer {
         }
     }
 
-    private getPopupAnnotName(popup: any): string | undefined {
+    private getPopupAnnotName(popup: PdfPopupAnnotation): string | undefined {
         if (!popup || !popup._dictionary || typeof popup._dictionary.get !== 'function') {
             return undefined;
         }
         if (!popup._dictionary.has('NM')) {
             return undefined;
         }
-        const nmValue: any = popup._dictionary.get('NM');
+        const nmValue: IPdfNameValue | string = popup._dictionary.get('NM');
         if (isNullOrUndefined(nmValue)) {
             return undefined;
         }
-        return nmValue.toString();
+        return String(nmValue);
     }
 
-    private static hasDynamicText(freeTextAnnotation: any): boolean {
+    private static hasDynamicText(freeTextAnnotation: IFreeTextAnnotationPayload): boolean {
         return Object.prototype.hasOwnProperty.call(freeTextAnnotation, 'dynamicText') &&
                !isNullOrUndefined(freeTextAnnotation.dynamicText.toString());
     }
 
-    private static setFontFromKeys(freeTextAnnotation: any, annotation: PdfFreeTextAnnotation,
-                                   textFont: { [key: string]: any }, fontSize: number, fontStyle: PdfFontStyle): void {
+    private static setFontFromKeys(freeTextAnnotation: IFreeTextAnnotationPayload, annotation: PdfFreeTextAnnotation,
+                                   textFont: IFontCollectionPayload, fontSize: number, fontStyle: PdfFontStyle): void {
         const font: PdfTrueTypeFont = PdfViewerUtils.tryGetFontFromKeys(textFont,
                                                                         freeTextAnnotation.dynamicText.toString(), fontSize, fontStyle);
         if (!isNullOrUndefined(font)) {
@@ -4136,16 +4694,17 @@ export class AnnotationRenderer {
 
 
     /**
-     * @param {any} details - details
+     * @param {IFreeTextAnnotationPayload} details - details
      * @param {PdfPage} page - page
      * @param {string} textFont - textFont
      * @param {boolean} isSpecificExport - export specific freetext annotation
      * @private
-     * @returns {any} - returns freetext annotation
+     * @returns {PdfFreeTextAnnotation} - returns freetext annotation
      */
-    public addFreeText(details: any, page: PdfPage, textFont?: { [key: string]: any; }, isSpecificExport?: boolean): any {
-        const freeTextAnnotation: any = details;
-        const bounds: Rect = JSON.parse(freeTextAnnotation.bounds);
+    public addFreeText(details: IFreeTextAnnotationPayload, page: PdfPage, textFont?: IFontCollectionPayload,
+                       isSpecificExport?: boolean): PdfFreeTextAnnotation {
+        const freeTextAnnotation: IFreeTextAnnotationPayload = details;
+        const bounds: Rect = JSON.parse(freeTextAnnotation.bounds as string);
         const cropValues : PointBase = this.getCropBoxValue(page, false);
         const left: number = this.convertPixelToPoint(bounds.left);
         const top: number = this.convertPixelToPoint(bounds.top);
@@ -4170,18 +4729,13 @@ export class AnnotationRenderer {
             dateValue = new Date(Date.parse(freeTextAnnotation.modifiedDate));
             annotation.modifiedDate = dateValue;
         }
-        const reviewDetails: any = freeTextAnnotation.review;
+        const reviewDetails: PdfReview = freeTextAnnotation.review;
         annotation.reviewHistory.add(this.addReviewCollections(reviewDetails, annotation.bounds));
         annotation._dictionary.set('NM', freeTextAnnotation.annotName.toString());
         if (freeTextAnnotation.calloutLines) {
             const points: Point[] = typeof freeTextAnnotation.calloutLines === 'string' ?
-                JSON.parse(freeTextAnnotation.calloutLines) as Point[] : freeTextAnnotation.calloutLines;
-            annotation.calloutLines = [];
-            for (let index: number = 0; index < points.length; index++) {
-                const x: number = this.convertPixelToPoint(points[parseInt(index.toString(), 10)].x);
-                const y: number = this.convertPixelToPoint(points[parseInt(index.toString(), 10)].y);
-                annotation.calloutLines.push({ x: x, y: y });
-            }
+                JSON.parse(freeTextAnnotation.calloutLines  as string) as Point[] : freeTextAnnotation.calloutLines as Point[];
+            annotation.calloutLines = this.getRotatedCalloutPoints(points, page);
             annotation.lineEndingStyle = this.getLineEndingStyle(freeTextAnnotation.lineEndingStyle ?
                 freeTextAnnotation.lineEndingStyle : 'Open');
             annotation.annotationIntent = PdfAnnotationIntent.freeTextCallout;
@@ -4191,22 +4745,21 @@ export class AnnotationRenderer {
         }
         let fontSize: number = 0;
         if (!isNullOrUndefined(freeTextAnnotation.fontSize)) {
-            fontSize = parseFloat(freeTextAnnotation.fontSize);
+            fontSize = parseFloat(freeTextAnnotation.fontSize.toString());
         }
         fontSize = !isNullOrUndefined(fontSize) && !isNaN(fontSize) && fontSize > 0 ? fontSize : 16; //default 16px
         const fontFamily: PdfFontFamily = this.getFontFamily(freeTextAnnotation.fontFamily);
         let fontJson: {[key: string]: boolean} = {};
         if (Object.prototype.hasOwnProperty.call(freeTextAnnotation, 'font') && !isNullOrUndefined(freeTextAnnotation.font)) {
-            fontJson = freeTextAnnotation.font;
+            fontJson = freeTextAnnotation.font as {[key: string]: boolean};
         }
         const fontStyle: PdfFontStyle = this.getFontStyle(fontJson);
         annotation.font = new PdfStandardFont(fontFamily, this.convertPixelToPoint(fontSize), fontStyle);
         if (AnnotationRenderer.hasDynamicText(freeTextAnnotation)) {
             if (!isNullOrUndefined(textFont) && Object.keys(textFont).length > 0) {
-                const fontKey: any = PdfViewerUtils.getFontKey(textFont, freeTextAnnotation.fontFamily.toLowerCase());
+                const fontKey: string = PdfViewerUtils.getFontKey(textFont, freeTextAnnotation.fontFamily.toLowerCase());
                 if (!isNullOrUndefined(fontKey)) {
-                    let fontStream: any = textFont[`${fontKey}`];
-                    fontStream = PdfViewerUtils.processFontStream(fontStream);
+                    const fontStream: string = PdfViewerUtils.processFontStream(textFont[`${fontKey}`]) as string;
                     const font: PdfTrueTypeFont = new PdfTrueTypeFont(fontStream, this.convertPixelToPoint(fontSize), fontStyle);
                     const glyphPresent: boolean = PdfViewerUtils.isSupportedFont(freeTextAnnotation.dynamicText.toString(), font);
                     annotation.setAppearance(glyphPresent);
@@ -4240,13 +4793,13 @@ export class AnnotationRenderer {
         const rotateAngle: string = 'RotateAngle' + Math.abs(freeTextAnnotation.rotateAngle);
         annotation.rotationAngle = this.getRotateAngle(rotateAngle);
         const lineBorder: PdfAnnotationBorder = new PdfAnnotationBorder();
-        const pxThickness: any = !isNullOrUndefined(freeTextAnnotation.thickness) ? freeTextAnnotation.thickness : 1;
+        const pxThickness: number = !isNullOrUndefined(freeTextAnnotation.thickness) ? freeTextAnnotation.thickness : 1;
         lineBorder.width = pxThickness * (72 / 96);
         if (!isNullOrUndefined(freeTextAnnotation.borderStyle) && freeTextAnnotation.borderStyle !== '') {
             lineBorder.style = this.getBorderStyle(freeTextAnnotation.borderStyle);
         }
         if (!isNullOrUndefined(freeTextAnnotation.borderDashArray)) {
-            lineBorder.dash = freeTextAnnotation.borderDashArray;
+            lineBorder.dash = freeTextAnnotation.borderDashArray as number[];
         }
         annotation.border = lineBorder;
         if (Object.prototype.hasOwnProperty.call(freeTextAnnotation, 'padding') && !isNullOrUndefined(freeTextAnnotation.padding)){
@@ -4259,7 +4812,7 @@ export class AnnotationRenderer {
             borderEffect.intensity = freeTextAnnotation.cloudIntensity;
             annotation.borderEffect = borderEffect;
             if (freeTextAnnotation.rectangleDifference) {
-                const rectDifferences: string[] = JSON.parse(freeTextAnnotation.rectangleDifference);
+                const rectDifferences: string[] = JSON.parse(freeTextAnnotation.rectangleDifference as string);
                 if (rectDifferences && rectDifferences.length > 0) {
                     const rd: number[] = this.getRDValues(rectDifferences);
                     annotation._dictionary.update('RD', rd);
@@ -4268,7 +4821,7 @@ export class AnnotationRenderer {
         }
         annotation.opacity = !isNullOrUndefined(freeTextAnnotation.opacity) ? freeTextAnnotation.opacity : 1;
         if (!isNullOrUndefined(freeTextAnnotation.strokeColor)) {
-            const strokeColor: any = JSON.parse(freeTextAnnotation.strokeColor);
+            const strokeColor: { r: number; g: number; b: number } = JSON.parse(freeTextAnnotation.strokeColor);
             const color: PdfColor = {r: strokeColor.r, g: strokeColor.g, b: strokeColor.b};
             annotation.borderColor = color;
             // Modified Implementation for setting border width for transparent border
@@ -4277,7 +4830,7 @@ export class AnnotationRenderer {
             }
         }
         if (!isNullOrUndefined(freeTextAnnotation.fillColor)) {
-            const fillColor: any = JSON.parse(freeTextAnnotation.fillColor);
+            const fillColor: { r: number; g: number; b: number; a: number } = JSON.parse(freeTextAnnotation.fillColor);
             if (!this.isTransparentColor(fillColor)){
                 const color: PdfColor = {r: fillColor.r, g: fillColor.g, b: fillColor.b};
                 if (freeTextAnnotation.isTransparentSet) {
@@ -4296,19 +4849,22 @@ export class AnnotationRenderer {
             }
         }
         if (!isNullOrUndefined(freeTextAnnotation.fontColor)) {
-            const textMarkupColor: any = JSON.parse(freeTextAnnotation.fontColor);
+            const textMarkupColor: { [key: string]: number } = JSON.parse(freeTextAnnotation.fontColor);
             if (!this.isTransparentColor(textMarkupColor)){
                 const fontColor: PdfColor = {r: textMarkupColor.r, g: textMarkupColor.g, b: textMarkupColor.b};
                 annotation.textMarkUpColor = fontColor;
             }
         }
-        const commentsDetails: any = freeTextAnnotation.comments;
+        const commentsDetails: PdfComment[] = freeTextAnnotation.comments;
         if (commentsDetails.length > 0) {
             for (let i: number = 0; i < commentsDetails.length; i++) {
                 annotation.comments.add(this.addCommentsCollection(commentsDetails[parseInt(i.toString(), 10)], annotation.bounds));
             }
         }
         this.preserveIsLockProperty(freeTextAnnotation, annotation);
+        if (!isNullOrUndefined(freeTextAnnotation.layer)) {
+            annotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(freeTextAnnotation.layer);
+        }
         if (!isNullOrUndefined(freeTextAnnotation.customData)) {
             annotation.setValues('CustomData', JSON.stringify(freeTextAnnotation.customData));
         }
@@ -4334,25 +4890,26 @@ export class AnnotationRenderer {
         if (isSpecificExport) {
             return annotation;
         }
+        return undefined;
     }
 
     /**
-     * @param {any} details - details
+     * @param {IFreeTextAnnotationPayload} details - details
      * @param {PdfPage} page - page
      * @param {string} textFont - textFont
      * @private
      * @returns {void}
      */
-    public updateFreeText(details: any, page: PdfPage, textFont?: { [key: string]: any; }): void {
-        const freeTextAnnotation: any = details;
+    public updateFreeText(details: IFreeTextAnnotationPayload, page: PdfPage, textFont?: IFontCollectionPayload): void {
+        const freeTextAnnotation: IFreeTextAnnotationPayload = details;
         const pageNo: number = freeTextAnnotation['pageNumber']
             ? parseInt(freeTextAnnotation['pageNumber'].toString(), 10)
             : parseInt(freeTextAnnotation['pageIndex'].toString(), 10);
         const annotationIndex: number = parseInt(freeTextAnnotation['annotationIndex'].toString(), 10);
         let freeTextPdfAnnotation: PdfAnnotation;
         const pdfAnnotations: PdfAnnotationCollection = page.annotations;
-        const matchedAnnotation: any =
-            this.pdfViewerBase.pdfAnnotationList.find((item: any) => item.annotationIndex === annotationIndex &&
+        const matchedAnnotation: IAnnotationList =
+            this.pdfViewerBase.pdfAnnotationList.find((item: IAnnotationList) => item.annotationIndex === annotationIndex &&
                 item.pageIndex === pageNo);
         for (let i: number = 0; i < pdfAnnotations.count; i++) {
             const currentAnnotation: PdfAnnotation = page.annotations.at(i);
@@ -4361,7 +4918,7 @@ export class AnnotationRenderer {
                 break;
             }
         }
-        const bounds: Rect = JSON.parse(freeTextAnnotation.bounds);
+        const bounds: Rect = JSON.parse(freeTextAnnotation.bounds as string);
         const cropValues : PointBase = this.getCropBoxValue(page, false);
         const left: number = this.convertPixelToPoint(bounds.left);
         const top: number = this.convertPixelToPoint(bounds.top);
@@ -4381,7 +4938,7 @@ export class AnnotationRenderer {
             const annotation: PdfFreeTextAnnotation = freeTextPdfAnnotation;
             const x: number = cropX + left;
             const y: number = cropY + top;
-            let textBoxBounds: any;
+            let textBoxBounds: Rectangle;
             if (freeTextAnnotation.calloutLines) {
                 annotation._textBoxBounds = { x: x, y: y, width: width, height: height };
                 textBoxBounds = annotation._textBoxBounds;
@@ -4390,7 +4947,7 @@ export class AnnotationRenderer {
                 annotation.bounds = { x: x, y: y, width: width, height: height };
                 textBoxBounds = annotation.bounds;
             }
-            if (this.shouldRegenerateAppearance(freeTextAnnotation)) {
+            if (this.shouldRegenerateAppearance(freeTextAnnotation as IAnnotationItem)) {
                 annotation.setAppearance(true);
             }
             if (isNullOrUndefined(freeTextAnnotation['author'])) {
@@ -4402,11 +4959,11 @@ export class AnnotationRenderer {
                 dateValue = new Date(Date.parse(freeTextAnnotation.modifiedDate));
                 annotation.modifiedDate = dateValue;
             }
-            const reviewDetails: any = freeTextAnnotation.review;
+            const reviewDetails: PdfReview = freeTextAnnotation.review;
             annotation.reviewHistory.add(this.addReviewCollections(reviewDetails, textBoxBounds));
             annotation._dictionary.set('NM', freeTextAnnotation.annotName.toString());
             if (freeTextAnnotation.calloutLines) {
-                const points: any = JSON.parse(freeTextAnnotation.calloutLines);
+                const points: PointModel[] = JSON.parse(freeTextAnnotation.calloutLines as string);
                 const calloutPoints: { x: number; y: number }[] = [];
                 for (let index: number = 0; index < points.length; index++) {
                     const x: number = this.convertPixelToPoint(points[parseInt(index.toString(), 10)].x);
@@ -4429,22 +4986,21 @@ export class AnnotationRenderer {
             }
             let fontSize: number = 0;
             if (!isNullOrUndefined(freeTextAnnotation.fontSize)) {
-                fontSize = parseFloat(freeTextAnnotation.fontSize);
+                fontSize = parseFloat(freeTextAnnotation.fontSize.toString());
             }
             fontSize = !isNullOrUndefined(fontSize) && !isNaN(fontSize) && fontSize > 0 ? fontSize : 16; //default 16px
             const fontFamily: PdfFontFamily = this.getFontFamily(freeTextAnnotation.fontFamily);
             let fontJson: { [key: string]: boolean } = {};
             if (Object.prototype.hasOwnProperty.call(freeTextAnnotation, 'font') && !isNullOrUndefined(freeTextAnnotation.font)) {
-                fontJson = freeTextAnnotation.font;
+                fontJson = freeTextAnnotation.font as { [key: string]: boolean };
             }
             const fontStyle: PdfFontStyle = this.getFontStyle(fontJson);
             annotation.font = new PdfStandardFont(fontFamily, this.convertPixelToPoint(fontSize), fontStyle);
             if (AnnotationRenderer.hasDynamicText(freeTextAnnotation)) {
                 if (!isNullOrUndefined(textFont) && Object.keys(textFont).length > 0) {
-                    const fontKey: any = PdfViewerUtils.getFontKey(textFont, freeTextAnnotation.fontFamily.toLowerCase());
+                    const fontKey: string = PdfViewerUtils.getFontKey(textFont, freeTextAnnotation.fontFamily.toLowerCase());
                     if (!isNullOrUndefined(fontKey)) {
-                        let fontStream: any = textFont[`${fontKey}`];
-                        fontStream = PdfViewerUtils.processFontStream(fontStream);
+                        const fontStream: string = PdfViewerUtils.processFontStream(textFont[`${fontKey}`]) as string;
                         const font: PdfTrueTypeFont = new PdfTrueTypeFont(fontStream, this.convertPixelToPoint(fontSize), fontStyle);
                         const glyphPresent: boolean = PdfViewerUtils.isSupportedFont(freeTextAnnotation.dynamicText.toString(), font);
                         annotation.setAppearance(glyphPresent);
@@ -4482,7 +5038,7 @@ export class AnnotationRenderer {
             const lineBorder: PdfAnnotationBorder = annotation.border;
             lineBorder.width = !isNullOrUndefined(freeTextAnnotation.thickness) ? freeTextAnnotation.thickness : 1;
             lineBorder.style = this.getBorderStyle(freeTextAnnotation.borderStyle);
-            lineBorder.dash = freeTextAnnotation.borderDashArray;
+            lineBorder.dash = freeTextAnnotation.borderDashArray as number[];
             annotation.border = lineBorder;
             annotation.border.width = lineBorder.width;
             if (Object.prototype.hasOwnProperty.call(freeTextAnnotation, 'padding') && !isNullOrUndefined(freeTextAnnotation.padding)) {
@@ -4495,7 +5051,7 @@ export class AnnotationRenderer {
                 borderEffect.intensity = freeTextAnnotation.cloudIntensity;
                 annotation.borderEffect = borderEffect;
                 if (freeTextAnnotation.rectangleDifference) {
-                    const rectDifferences: string[] = JSON.parse(freeTextAnnotation.rectangleDifference);
+                    const rectDifferences: string[] = JSON.parse(freeTextAnnotation.rectangleDifference as string);
                     if (rectDifferences && rectDifferences.length > 0) {
                         const rd: number[] = this.getRDValues(rectDifferences);
                         annotation._dictionary.update('RD', rd);
@@ -4541,14 +5097,14 @@ export class AnnotationRenderer {
                     annotation.textMarkUpColor = fontColor;
                 }
             }
-            const commentsDetails: any = freeTextAnnotation.comments;
+            const commentsDetails: PdfComment[] = freeTextAnnotation.comments;
             if (commentsDetails.length > 0) {
-                const validIndices: any = commentsDetails.map((detail: any) => detail.commentsIndex);
+                const validIndices: number[] = commentsDetails.map((detail: PdfComment) => detail.commentsIndex);
                 // Step 1: Update existing comments
                 this.updateCommentsRecursively(annotation.comments, commentsDetails, annotation.bounds);
                 // Step 2: Remove comments not present in commentsDetails
                 const validAnnotNames: Set<string> = new Set(
-                    commentsDetails.map(function (detail: any): string {
+                    commentsDetails.map(function (detail: PdfComment): string {
                         return detail.annotName;
                     })
                 );
@@ -4561,6 +5117,9 @@ export class AnnotationRenderer {
                 }
             }
             this.preserveIsLockProperty(freeTextAnnotation, annotation);
+            if (!isNullOrUndefined(freeTextAnnotation.layer)) {
+                annotation.layer = this.pdfViewer.pdfRendererModule.findAnnotationLayerById(freeTextAnnotation.layer);
+            }
             if (!isNullOrUndefined(freeTextAnnotation.customData)) {
                 annotation.setValues('CustomData', JSON.stringify(freeTextAnnotation.customData));
             }
@@ -4727,7 +5286,7 @@ export class AnnotationRenderer {
         let stampFont: PdfFont = null;
         let detailsFont: PdfFont = null;
         let hasUniCode: Boolean = false;
-        const regex: any = /[\u0600-\u06FF]/;
+        const regex: RegExp = /[\u0600-\u06FF]/;
         const flag: Boolean = regex.test(text);
         if (flag) {
             hasUniCode = true;
@@ -4790,7 +5349,7 @@ export class AnnotationRenderer {
         return fontSize - 0.1;
     }
 
-    private calculateBoundsXY(wrapperBounds: any, bounds: Rect, pageNo: number, pdfPageBase: any): Rect {
+    private calculateBoundsXY(wrapperBounds: Rect, bounds: Rect, pageNo: number, pdfPageBase: PdfPage): Rect {
         const boundsXY: Rect = new Rect();
         const pageSize: Size = this.pdfViewer.pdfRendererModule.getPageSize(pageNo);
         if (pdfPageBase.rotation === PdfRotationAngle.angle90) {
@@ -4918,20 +5477,23 @@ export class AnnotationRenderer {
         return textAlignment;
     }
 
-    private drawStampAsPath(resultObjects: string, rubberStampAnnotation: PdfRubberStampAnnotation, textBrush: PdfBrush,
+    private drawStampAsPath(resultObjects: IStampPathCommand[],
+                            rubberStampAnnotation: PdfRubberStampAnnotation, textBrush: PdfBrush,
                             stampBrush: PdfBrush): PdfPath {
         let currentPoint: PointBase = { x: 0, y: 0 };
         const graphicsPath: PdfPath = new PdfPath();
-        const stampObjects: string = resultObjects;
+        const stampObjects: { command: string; x: number; y: number; x1?: number; y1?: number; x2?: number; y2?: number }[] =
+            resultObjects;
         for (let index: number = 0; index < stampObjects.length; index++) {
-            const val: any = stampObjects[parseInt(index.toString(), 10)];
+            const val: { command: string; x: number; y: number; x1?: number; y1?: number; x2?: number; y2?: number } =
+                stampObjects[parseInt(index.toString(), 10)];
             const path: string = val.command.toString();
             if (path === 'M') {
                 graphicsPath.startFigure();
                 currentPoint = { x: val.x, y: val.y };
             }
             if (path === 'L') {
-                const array: any[] = [
+                const array: PointBase[] = [
                     currentPoint, { x: val.x, y: val.y }
                 ];
                 this.transformPoints(array);
@@ -4966,7 +5528,7 @@ export class AnnotationRenderer {
         return graphicsPath;
     }
 
-    private transformPoints(points: any[]): void {
+    private transformPoints(points: PointBase[]): void {
         if (!isNullOrUndefined(points)) {
             for (let i: number = 0; i < points.length; i++) {
                 points[parseInt(i.toString(), 10)] = this.transform(points[parseInt(i.toString(), 10)]);
@@ -4974,13 +5536,14 @@ export class AnnotationRenderer {
         }
     }
 
-    private transform(point: any): any {
+    private transform(point: PointBase): PointBase {
         const x: number = point.x;
         const y: number = point.y;
         return { x, y };
     }
 
-    private getIconName(stampAnnotation: any, subject: string, rubberStampAnnotation: PdfRubberStampAnnotation): boolean {
+    private getIconName(stampAnnotation: IStampAnnotationPayload, subject: string,
+                        rubberStampAnnotation: PdfRubberStampAnnotation): boolean {
         let iconExists: boolean = true;
         switch (subject.trim()) {
         case 'Approved':
@@ -5026,18 +5589,18 @@ export class AnnotationRenderer {
         return iconExists;
     }
 
-    private addCircleMeasurementAnnotation(measureShapeAnnotation: any, page: PdfPage): PdfCircleAnnotation {
-        const bounds: Rect = JSON.parse(measureShapeAnnotation.bounds);
+    private addCircleMeasurementAnnotation(measureShapeAnnotation: IMeasureAnnotationPayload, page: PdfPage): PdfCircleAnnotation {
+        const bounds: Rect = JSON.parse(measureShapeAnnotation.bounds as string);
         const cropValues : PointBase = this.getCropBoxValue(page, false);
         const left: number = this.convertPixelToPoint(bounds.left);
         const top: number = this.convertPixelToPoint(bounds.top);
         const width: number = this.convertPixelToPoint(bounds.width);
         const height: number = this.convertPixelToPoint(bounds.height);
         if (isNullOrUndefined(bounds.left)) {
-            measureShapeAnnotation.bounds.left = 0;
+            (measureShapeAnnotation.bounds as IRendererBoundsPayload).left = 0;
         }
         if (isNullOrUndefined(bounds.top)) {
-            measureShapeAnnotation.bounds.top = 0;
+            (measureShapeAnnotation.bounds as IRendererBoundsPayload).top = 0;
         }
         let cropX : number = 0;
         let cropY : number = 0;
@@ -5060,12 +5623,12 @@ export class AnnotationRenderer {
             circleAnnotation.subject = measureShapeAnnotation.subject.toString();
         }
         if (!isNullOrUndefined(measureShapeAnnotation.strokeColor)) {
-            const strokeColor: any = JSON.parse(measureShapeAnnotation.strokeColor);
+            const strokeColor: { r: number; g: number; b: number } = JSON.parse(measureShapeAnnotation.strokeColor);
             const color: PdfColor = {r: strokeColor.r, g: strokeColor.g, b: strokeColor.b};
             circleAnnotation.color = color;
         }
         if (!isNullOrUndefined(measureShapeAnnotation.fillColor)) {
-            const fillColor: any = JSON.parse(measureShapeAnnotation.fillColor);
+            const fillColor: { r: number; g: number; b: number; a: number } = JSON.parse(measureShapeAnnotation.fillColor);
             if (!this.isTransparentColor(fillColor)){
                 const innerColor: PdfColor = {r: fillColor.r, g: fillColor.g, b: fillColor.b};
                 circleAnnotation.innerColor = innerColor;
@@ -5084,7 +5647,7 @@ export class AnnotationRenderer {
         const lineBorder: PdfAnnotationBorder = new PdfAnnotationBorder();
         lineBorder.width = measureShapeAnnotation.thickness;
         lineBorder.style = this.getBorderStyle(measureShapeAnnotation.borderStyle);
-        lineBorder.dash = measureShapeAnnotation.borderDashArray;
+        lineBorder.dash = measureShapeAnnotation.borderDashArray as number[];
         circleAnnotation.border = lineBorder;
         circleAnnotation.rotationAngle = this.getRotateAngle(measureShapeAnnotation.rotateAngle);
         let dateValue: Date;
@@ -5092,20 +5655,20 @@ export class AnnotationRenderer {
             dateValue = new Date(Date.parse(measureShapeAnnotation.modifiedDate));
             circleAnnotation.modifiedDate = dateValue;
         }
-        const commentsDetails: any = measureShapeAnnotation.comments;
+        const commentsDetails: PdfComment[] = measureShapeAnnotation.comments;
         if (commentsDetails.length > 0) {
             for (let i: number = 0; i < commentsDetails.length; i++) {
                 circleAnnotation.comments.add(this.addCommentsCollection(commentsDetails[parseInt(i.toString(), 10)],
                                                                          circleAnnotation.bounds));
             }
         }
-        const reviewDetails: any = measureShapeAnnotation.review;
+        const reviewDetails: PdfReview = measureShapeAnnotation.review;
         circleAnnotation.reviewHistory.add(this.addReviewCollections(reviewDetails, circleAnnotation.bounds));
         if (!isNullOrUndefined(measureShapeAnnotation.borderStyle) && measureShapeAnnotation.borderStyle === 'Cloud') {
             const borderEffect: PdfBorderEffect = new PdfBorderEffect();
             borderEffect.style = PdfBorderEffectStyle.cloudy; borderEffect.intensity = measureShapeAnnotation.cloudIntensity;
             circleAnnotation.borderEffect = borderEffect;
-            const rectDifferences: string[] = JSON.parse(measureShapeAnnotation.rectangleDifference);
+            const rectDifferences: string[] = JSON.parse(measureShapeAnnotation.rectangleDifference as string);
             if (rectDifferences && rectDifferences.length > 0) {
                 const rd: number[] = this.getRDValues(rectDifferences);
                 circleAnnotation._dictionary.update('RD', rd);
@@ -5114,7 +5677,7 @@ export class AnnotationRenderer {
         circleAnnotation._dictionary.update('IT', _PdfName.get(measureShapeAnnotation.indent.toString()));
         this.preserveIsLockProperty(measureShapeAnnotation, circleAnnotation);
         circleAnnotation.measureType = PdfCircleMeasurementType.radius;
-        const measureDetail: any = JSON.parse(measureShapeAnnotation.calibrate);
+        const measureDetail: IMeasure = JSON.parse(measureShapeAnnotation.calibrate as string);
         if (measureShapeAnnotation.allowedInteractions && measureShapeAnnotation.allowedInteractions != null) {
             circleAnnotation.setValues('AllowedInteractions', JSON.stringify(measureShapeAnnotation.allowedInteractions));
         }
@@ -5134,7 +5697,7 @@ export class AnnotationRenderer {
         return circleAnnotation;
     }
 
-    private setMeasureDictionary(measureDetail: any): _PdfDictionary {
+    private setMeasureDictionary(measureDetail: IMeasure): _PdfDictionary {
         const measureDictionary: _PdfDictionary = new _PdfDictionary();
         measureDictionary.set('Type', 'Measure');
         measureDictionary.set('R', measureDetail.ratio);
@@ -5143,32 +5706,32 @@ export class AnnotationRenderer {
             measureDictionary.set('X', xNumberFormat);
         }
         if (!isNullOrUndefined(measureDetail.distance)) {
-            const dNumberFormat: _PdfDictionary[] = this.createNumberFormat(JSON.parse(measureDetail.distance));
+            const dNumberFormat: _PdfDictionary[] = this.createNumberFormat(JSON.parse(String(measureDetail.distance)));
             measureDictionary.set('D', dNumberFormat);
         }
         if (!isNullOrUndefined(measureDetail.area)) {
-            const aNumberFormat: _PdfDictionary[] = this.createNumberFormat(JSON.parse(measureDetail.area));
+            const aNumberFormat: _PdfDictionary[] = this.createNumberFormat(JSON.parse(String(measureDetail.area)));
             measureDictionary.set('A', aNumberFormat);
         }
         if (!isNullOrUndefined(measureDetail.angle)) {
-            const tNumberFormat: _PdfDictionary[] = this.createNumberFormat(JSON.parse(measureDetail.angle));
+            const tNumberFormat: _PdfDictionary[] = this.createNumberFormat(JSON.parse(String(measureDetail.angle)));
             measureDictionary.set('T', tNumberFormat);
         }
         if (!isNullOrUndefined(measureDetail.volume)) {
-            const vNumberFormat: _PdfDictionary[] = this.createNumberFormat(JSON.parse(measureDetail.volume));
+            const vNumberFormat: _PdfDictionary[] = this.createNumberFormat(JSON.parse(String(measureDetail.volume)));
             measureDictionary.set('V', vNumberFormat);
         }
         return measureDictionary;
     }
 
-    private createNumberFormat(numberFormatList: any): _PdfDictionary[] {
+    private createNumberFormat(numberFormatList: INumberFormat[]): _PdfDictionary[] {
         const numberFormats: _PdfDictionary[] = [];
         if (isNullOrUndefined(numberFormatList) || numberFormatList.length === 0) {
             return undefined;
         }
         for (let index: number = 0; index < numberFormatList.length; index++) {
             const numberFormatDictionary: _PdfDictionary = new _PdfDictionary();
-            const numberFormat: any = numberFormatList[parseInt(index.toString(), 10)];
+            const numberFormat: INumberFormat = numberFormatList[parseInt(index.toString(), 10)];
             numberFormatDictionary.set('Type', 'NumberFormat');
             numberFormatDictionary.set('U', numberFormat.unit);
             numberFormatDictionary.set('F', numberFormat.fractionalType);
@@ -5180,10 +5743,10 @@ export class AnnotationRenderer {
         return numberFormats;
     }
 
-    private checkAnnotationLock(annotation: any): boolean {
+    private checkAnnotationLock(annotation: IAnnotationPayloadBase): boolean {
         let isLock: boolean = false;
         if (!isNullOrUndefined(annotation.annotationSettings)) {
-            const annotationSettings: any = annotation.annotationSettings;
+            const annotationSettings: AnnotationSettingsModel = annotation.annotationSettings as AnnotationSettingsModel;
             if (!isNullOrUndefined(annotationSettings.isLock)){
                 isLock = annotationSettings.isLock;
             }
@@ -5191,7 +5754,7 @@ export class AnnotationRenderer {
         return isLock;
     }
 
-    private getSaveVertexPoints(points: any, page: PdfPage): Point[] {
+    private getSaveVertexPoints(points: PointModel[], page: PdfPage): Point[] {
         const pageHeight: number = page.size.height;
         const pointList: Point[] = [];
         for (let index: number = 0; index < points.length; index++) {
@@ -5253,7 +5816,7 @@ export class AnnotationRenderer {
         return captionType;
     }
 
-    private addReviewCollections(popupAnnotation: any, bounds: any): PdfPopupAnnotation {
+    private addReviewCollections(popupAnnotation: PdfReview, bounds: Rectangle): PdfPopupAnnotation {
         const annotation: PdfPopupAnnotation = new PdfPopupAnnotation(null,
                                                                       {x: bounds.x, y: bounds.y, width: bounds.width,
                                                                           height: bounds.height});
@@ -5264,13 +5827,14 @@ export class AnnotationRenderer {
         return annotation;
     }
 
-    private updateReviewCollections(popupAnnotation: any, annotations: any, bounds: any): PdfPopupAnnotation {
+    private updateReviewCollections(popupAnnotation: PdfAnnotation, annotations: PdfReview,
+                                    bounds: Rectangle): PdfPopupAnnotation {
         let annotation: PdfPopupAnnotation;
         if (popupAnnotation &&
-        popupAnnotation.reviewHistory &&
-        popupAnnotation.reviewHistory._collection &&
-        popupAnnotation.reviewHistory._collection[0]) {
-            annotation = popupAnnotation.reviewHistory._collection[0];
+        popupAnnotation._reviewHistory &&
+        popupAnnotation._reviewHistory._collection &&
+        popupAnnotation._reviewHistory._collection[0]) {
+            annotation = popupAnnotation._reviewHistory._collection[0];
         }
 
         if (annotations['state'] != null && !isNullOrUndefined(annotation)) {
@@ -5281,7 +5845,8 @@ export class AnnotationRenderer {
         return annotation;
     }
 
-    private updateCommentsCollection(popupAnnotation: any, annotations: any, bounds: any): PdfPopupAnnotation {
+    private updateCommentsCollection(popupAnnotation: PdfComment, annotations: PdfPopupAnnotation,
+                                     bounds: Rectangle): PdfPopupAnnotation {
         const annotation: PdfPopupAnnotation = annotations;
         annotation.text = popupAnnotation.note;
         annotation.author = popupAnnotation.author;
@@ -5292,7 +5857,7 @@ export class AnnotationRenderer {
         else {
             annotation._annotFlags = PdfAnnotationFlag.print;
         }
-        const reviewDetails: any = popupAnnotation.review;
+        const reviewDetails: PdfReview = popupAnnotation.review;
         this.updateReviewCollections(annotation, reviewDetails, bounds);
         let dateValue: Date;
         if (!isNullOrUndefined(popupAnnotation.modifiedDate) && !isNaN(Date.parse(popupAnnotation.modifiedDate))) {
@@ -5306,7 +5871,7 @@ export class AnnotationRenderer {
         return annotation;
     }
 
-    private addCommentsCollection(popupAnnotation: any, bounds: any): PdfPopupAnnotation {
+    private addCommentsCollection(popupAnnotation: PdfComment, bounds: Rectangle): PdfPopupAnnotation {
         const annotation: PdfPopupAnnotation = new PdfPopupAnnotation();
         annotation.text = popupAnnotation.note;
         annotation.author = popupAnnotation.author;
@@ -5317,7 +5882,7 @@ export class AnnotationRenderer {
         else {
             annotation._annotFlags = PdfAnnotationFlag.print;
         }
-        const reviewDetails: any = popupAnnotation.review;
+        const reviewDetails: PdfReview = popupAnnotation.review;
         annotation.reviewHistory.add(this.addReviewCollections(reviewDetails, bounds));
         let dateValue: Date;
         if (!isNullOrUndefined(popupAnnotation.modifiedDate) && !isNaN(Date.parse(popupAnnotation.modifiedDate))) {
@@ -5364,7 +5929,7 @@ export class AnnotationRenderer {
         return (value * 96 / 72);
     }
 
-    private isTransparentColor(fillColor: any): boolean {
+    private isTransparentColor(fillColor: { [key: string]: number }): boolean {
         return fillColor && fillColor.a === 0;
     }
 
@@ -5376,7 +5941,7 @@ export class AnnotationRenderer {
         return rectDifference;
     }
 
-    private getRotateAngle(angleString: string): PdfRotationAngle {
+    private getRotateAngle(angleString: string | number): PdfRotationAngle {
         let angle: PdfRotationAngle = PdfRotationAngle.angle0;
         switch (angleString) {
         case 'RotateAngle0':
@@ -5393,6 +5958,40 @@ export class AnnotationRenderer {
             break;
         }
         return angle;
+    }
+
+    /**
+     * Returns the transformed callout annotation points based on the page rotation.
+     *
+     * @param {PointModel[]} points - Collection of callout points to be rotated.
+     * @param {PdfPage} page - The PDF page containing rotation information.
+     * @returns {Point[]} An array of rotated callout points adjusted for the page orientation.
+     * @private
+     */
+    private getRotatedCalloutPoints(points: PointModel[], page: PdfPage): Point[] {
+        const pointList: Point[] = [];
+        const pageRotation: PdfRotationAngle = page.rotation;
+        const pageWidth: number = page.size.width;
+        const pageHeight: number = page.size.height;
+        const cropValues: PointBase = this.getCropBoxValue(page, false);
+        for (let index: number = 0; index < points.length; index++) {
+            const rawX: number = this.convertPixelToPoint(points[parseInt(index.toString(), 10)].x);
+            const rawY: number = this.convertPixelToPoint(points[parseInt(index.toString(), 10)].y);
+            let x: number = rawX;
+            let y: number = rawY;
+            if (pageRotation === PdfRotationAngle.angle90) { // 90°
+                x = rawY;
+                y = pageHeight - rawX;
+            } else if (pageRotation === PdfRotationAngle.angle180) { // 180°
+                x = pageWidth - rawX;
+                y = pageHeight - rawY;
+            } else if (pageRotation === PdfRotationAngle.angle270) { // 270°
+                x = pageWidth - rawY;
+                y = rawX;
+            }
+            pointList.push({ x: x + cropValues.x, y: y + cropValues.y });
+        }
+        return pointList;
     }
 
     /**
@@ -5476,9 +6075,10 @@ export class AnnotationRenderer {
         signature.SignatureName = inkAnnot.name;
         this.ensureUniqueAnnotName(signature);
         signature.templateAppearanceId = (inkAnnot._dictionary.get('NM')) as string;
-        const appearanceEntry: any = this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as any).appearanceCache &&
-            (this.pdfViewer.annotationModule as any).appearanceCache[signature.templateAppearanceId];
-        if (appearanceEntry && appearanceEntry.appearanceImage) {
+        const appearanceEntry: AppearanceCacheEntry | undefined =
+            this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as Annotation).appearanceCache &&
+            (this.pdfViewer.annotationModule as Annotation).appearanceCache[signature.templateAppearanceId];
+        if (appearanceEntry && appearanceEntry.appearanceImage instanceof HTMLImageElement) {
             signature.hasPdfAppearance = true;
             signature.templateAppearanceImage = appearanceEntry.appearanceImage;
         }
@@ -5572,13 +6172,16 @@ export class AnnotationRenderer {
         signature.PageNumber = pageNumber;
         signature.AnnotName = inkAnnot.name;
         this.ensureUniqueAnnotName(signature);
+        if (inkAnnot._dictionary.has('OC') && !isNullOrUndefined(inkAnnot.layer)) {
+            signature.Layer = inkAnnot.layer._layerId;
+        }
         if (inkAnnot._dictionary.has('AllowedInteractions')) {
             const allowedInteractions: string[] = inkAnnot.getValues('AllowedInteractions');
-            const text: any = allowedInteractions[0];
+            const text: string = allowedInteractions[0];
             signature.AllowedInteractions = JSON.parse(text);
         } else if (inkAnnot._dictionary.has('allowedinteractions')) {
             const allowedInteractions: string[] = inkAnnot.getValues('allowedinteractions');
-            const text: any = allowedInteractions[0];
+            const text: string = allowedInteractions[0];
             signature.AllowedInteractions = JSON.parse(text);
         }
         if (signature.IsLocked && this.pdfViewer.annotationSettings.allowedInteractions) {
@@ -5592,7 +6195,7 @@ export class AnnotationRenderer {
         // Drawing.refreshCanvasDiagramLayer (drawing.ts) and reads the
         // subject from uniqueObject.subject on the EJ2 wrapper.
         if (inkAnnot._dictionary.has('IT') && !isNullOrUndefined(inkAnnot._dictionary.get('IT'))) {
-            const itValue: any = inkAnnot._dictionary.get('IT');
+            const itValue: IPdfNameValue = inkAnnot._dictionary.get('IT');
             const itString: string = (itValue && typeof itValue.name === 'string') ? itValue.name :
                 (itValue && typeof itValue.toString === 'function') ? itValue.toString() : '';
             if (itString === 'InkHighlight' || itString === '/InkHighlight') {
@@ -5600,22 +6203,23 @@ export class AnnotationRenderer {
             }
         }
         if (inkAnnot._dictionary.has('CustomData') && !isNullOrUndefined(inkAnnot._dictionary.get('CustomData'))) {
-            const customData: any = inkAnnot._dictionary.get('CustomData');
+            const customData: string = inkAnnot._dictionary.get('CustomData');
             if (customData != null) {
                 signature.ExistingCustomData = customData;
             }
         }
         if ((inkAnnot._dictionary.has('AnnotationSelectorSettings') || inkAnnot._dictionary.has('annotationselectorsettings')) && (!isNullOrUndefined(inkAnnot._dictionary.get('AnnotationSelectorSettings') || !isNullOrUndefined(inkAnnot._dictionary.get('annotationselectorsettings'))))) {
-            const AnnotationSelectorSettings: any = inkAnnot._dictionary.get('AnnotationSelectorSettings') ? inkAnnot._dictionary.get('AnnotationSelectorSettings') : inkAnnot._dictionary.get('annotationselectorsettings');
-            signature.AnnotationSelectorSettings = AnnotationSelectorSettings;
+            const AnnotationSelectorSettings: string = inkAnnot._dictionary.get('AnnotationSelectorSettings') ? inkAnnot._dictionary.get('AnnotationSelectorSettings') : inkAnnot._dictionary.get('annotationselectorsettings');
+            signature.AnnotationSelectorSettings = AnnotationSelectorSettings as AnnotationSelectorSettingsModel;
         }
         if (inkAnnot._dictionary.has('IsPrint')) {
             signature.IsPrint = inkAnnot._dictionary.get('IsPrint');
         }
         signature.templateAppearanceId = (inkAnnot._dictionary.get('NM')) as string;
-        const appearanceEntry: any = this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as any).appearanceCache &&
-            (this.pdfViewer.annotationModule as any).appearanceCache[signature.templateAppearanceId];
-        if (appearanceEntry && appearanceEntry.appearanceImage) {
+        const appearanceEntry: AppearanceCacheEntry | undefined =
+            this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as Annotation).appearanceCache &&
+            (this.pdfViewer.annotationModule as Annotation).appearanceCache[signature.templateAppearanceId];
+        if (appearanceEntry && appearanceEntry.appearanceImage instanceof HTMLImageElement) {
             signature.hasPdfAppearance = true;
             signature.templateAppearanceImage = appearanceEntry.appearanceImage;
         }
@@ -5694,14 +6298,17 @@ export class AnnotationRenderer {
         else {
             shapeAnnotation.RectangleDifference = new Array<string>();
         }
+        if (squareAnnot._dictionary.has('OC') && !isNullOrUndefined(squareAnnot.layer)) {
+            shapeAnnotation.Layer = squareAnnot.layer._layerId;
+        }
         this.updateIsLockProperty(shapeAnnotation, squareAnnot);
         if (squareAnnot._dictionary.has('AllowedInteractions')) {
             const allowedInteractions: string[] = squareAnnot.getValues('AllowedInteractions');
-            const text: any = allowedInteractions[0];
+            const text: string = allowedInteractions[0];
             shapeAnnotation.AllowedInteractions = JSON.parse(text);
         } else if (squareAnnot._dictionary.has('allowedinteractions')) {
             const allowedInteractions: string[] = squareAnnot.getValues('allowedinteractions');
-            const text: any = allowedInteractions[0];
+            const text: string = allowedInteractions[0];
             shapeAnnotation.AllowedInteractions = JSON.parse(text);
         }
         if (shapeAnnotation.IsLocked && this.pdfViewer.annotationSettings.allowedInteractions) {
@@ -5727,22 +6334,23 @@ export class AnnotationRenderer {
             shapeAnnotation.FontSize = modifiedFontSize;
         }
         if (squareAnnot._dictionary.has('CustomData') && !isNullOrUndefined(squareAnnot._dictionary.get('CustomData'))) {
-            const customData: any = squareAnnot._dictionary.get('CustomData');
+            const customData: string = squareAnnot._dictionary.get('CustomData');
             if (customData != null) {
                 shapeAnnotation.ExistingCustomData = customData;
             }
         }
         if ((squareAnnot._dictionary.has('AnnotationSelectorSettings') || squareAnnot._dictionary.has('annotationselectorsettings')) && (!isNullOrUndefined(squareAnnot._dictionary.get('AnnotationSelectorSettings') || !isNullOrUndefined(squareAnnot._dictionary.get('annotationselectorsettings'))))) {
-            const AnnotationSelectorSettings: any = squareAnnot._dictionary.get('AnnotationSelectorSettings') ? squareAnnot._dictionary.get('AnnotationSelectorSettings') : squareAnnot._dictionary.get('annotationselectorsettings');
-            shapeAnnotation.AnnotationSelectorSettings = AnnotationSelectorSettings;
+            const AnnotationSelectorSettings: string = squareAnnot._dictionary.get('AnnotationSelectorSettings') ? squareAnnot._dictionary.get('AnnotationSelectorSettings') : squareAnnot._dictionary.get('annotationselectorsettings');
+            shapeAnnotation.AnnotationSelectorSettings = AnnotationSelectorSettings as AnnotationSelectorSettingsModel;
         }
         if (squareAnnot._dictionary.has('IsPrint')) {
             shapeAnnotation.IsPrint = squareAnnot._dictionary.get('IsPrint');
         }
         shapeAnnotation.templateAppearanceId = (squareAnnot._dictionary.get('NM')) as string;
-        const appearanceEntry: any = this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as any).appearanceCache &&
-            (this.pdfViewer.annotationModule as any).appearanceCache[shapeAnnotation.templateAppearanceId];
-        if (appearanceEntry && appearanceEntry.appearanceImage) {
+        const appearanceEntry: AppearanceCacheEntry | undefined =
+            this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as Annotation).appearanceCache &&
+            (this.pdfViewer.annotationModule as Annotation).appearanceCache[shapeAnnotation.templateAppearanceId];
+        if (appearanceEntry && appearanceEntry.appearanceImage instanceof HTMLImageElement) {
             shapeAnnotation.hasPdfAppearance = true;
             shapeAnnotation.templateAppearanceImage = appearanceEntry.appearanceImage;
         }
@@ -5831,7 +6439,7 @@ export class AnnotationRenderer {
         (!isNullOrUndefined(redactAnnot._dictionary.get('RedactionType')) ||
         !isNullOrUndefined(redactAnnot._dictionary.get('redactiontype'))))
         {
-            const customData: any = redactAnnot._dictionary.get('RedactionType') ?
+            const customData: string = redactAnnot._dictionary.get('RedactionType') ?
                 redactAnnot._dictionary.get('RedactionType') : redactAnnot._dictionary.get('redactiontype');
             if (customData != null && customData === 'TextRedaction')
             {
@@ -5857,14 +6465,14 @@ export class AnnotationRenderer {
             let bounds: AnnotBounds[] = [];
             if (pageRotation === 0) {
                 for (let i: number = 0; i < redactAnnot.boundsCollection.length; i++) {
-                    const boundsObject: any = redactAnnot.boundsCollection[parseInt(i.toString(), 10)];
+                    const boundsObject: Rectangle = redactAnnot.boundsCollection[parseInt(i.toString(), 10)];
                     bounds.push(this.getBounds(boundsObject, height, width, pageRotation));
                 }
             } else {
                 bounds = this.getTextMarkupBounds(quadPoints, height, width, pageRotation, page);
             }
             if (redactAnnot.boundsCollection && redactAnnot.boundsCollection.length === 0 && redactAnnot.bounds) {
-                const boundsObject: any = {
+                const boundsObject: Rectangle = {
                     x: redactAnnot.bounds.x, y: redactAnnot.bounds.y,
                     width: redactAnnot.bounds.width, height: redactAnnot.bounds.height
                 };
@@ -5887,7 +6495,7 @@ export class AnnotationRenderer {
         this.updateIsLockProperty(redactionAnnotation, redactAnnot);
         if (redactAnnot._dictionary.has('AllowedInteractions')) {
             const allowedInteractions: string[] = redactAnnot.getValues('AllowedInteractions');
-            const text: any = allowedInteractions[0];
+            const text: string = allowedInteractions[0];
             redactionAnnotation.AllowedInteractions = JSON.parse(text);
         }
         redactionAnnotation.MarkerBorderColor = !isNullOrUndefined(redactAnnot.borderColor) ? 'rgba(' + redactAnnot.borderColor.r + ',' + redactAnnot.borderColor.g + ',' + redactAnnot.borderColor.b + ',' + this.getTransparentValue(redactAnnot.borderColor) + ')' : 'rgba(0,0,0,1)';
@@ -5902,10 +6510,10 @@ export class AnnotationRenderer {
         redactAnnot.innerColor = redactAnnot.innerColor ? redactAnnot.innerColor : {r: 255, g: 255, b: 255};
         redactAnnot.appearanceFillColor = redactAnnot.appearanceFillColor ? redactAnnot.appearanceFillColor : {r: 255, g: 255, b: 255};
         redactionAnnotation.MarkerFillColor = 'rgba(' + redactAnnot.appearanceFillColor.r + ',' + redactAnnot.appearanceFillColor.g + ',' + redactAnnot.appearanceFillColor.b + ',' + fillOpacity + ')';
+        redactionAnnotation.FillColor = 'rgba(' + redactAnnot.innerColor.r + ',' + redactAnnot.innerColor.g + ',' + redactAnnot.innerColor.b + ',' + 1 + ')';
         if (redactAnnot.textColor) {
             redactionAnnotation.FontColor = 'rgba(' + redactAnnot.textColor.r + ',' + redactAnnot.textColor.g + ',' + redactAnnot.textColor.b + ',' + this.getTransparentValue(redactAnnot.textColor) + ')';
         }
-        redactionAnnotation.FillColor = 'rgba(' + redactAnnot.innerColor.r + ',' + redactAnnot.innerColor.g + ',' + redactAnnot.innerColor.b + ',' + 1 + ')';
         redactionAnnotation.FontSize = redactAnnot.font ? redactAnnot.font.size : 12;
         if (redactAnnot.font) {
             redactionAnnotation.FontFamily = this.getFontFamilyString((redactAnnot.font as PdfStandardFont)._fontFamily);
@@ -5916,7 +6524,7 @@ export class AnnotationRenderer {
         redactionAnnotation.IsRepeat = redactAnnot.repeatText;
         redactionAnnotation.TextAlignment = this.getTextAlignmentString(redactAnnot.textAlignment);
         if (redactAnnot._dictionary.has('CustomData') && !isNullOrUndefined(redactAnnot._dictionary.get('CustomData'))) {
-            const customData: any = redactAnnot._dictionary.get('CustomData');
+            const customData: string = redactAnnot._dictionary.get('CustomData');
             if (customData != null) {
                 redactionAnnotation.ExistingCustomData = customData;
             }
@@ -6005,14 +6613,17 @@ export class AnnotationRenderer {
         } else {
             shapeAnnotation.RectangleDifference = new Array<string>();
         }
+        if (lineAnnot._dictionary.has('OC') && !isNullOrUndefined(lineAnnot.layer)) {
+            shapeAnnotation.Layer = lineAnnot.layer._layerId;
+        }
         this.updateIsLockProperty(shapeAnnotation, lineAnnot);
         if (lineAnnot._dictionary.has('AllowedInteractions')) {
             const allowedInteractions: string[] = lineAnnot.getValues('AllowedInteractions');
-            const text: any = allowedInteractions[0];
+            const text: string = allowedInteractions[0];
             shapeAnnotation.AllowedInteractions = JSON.parse(text);
         } else if (lineAnnot._dictionary.has('allowedinteractions')) {
             const allowedInteractions: string[] = lineAnnot.getValues('allowedinteractions');
-            const text: any = allowedInteractions[0];
+            const text: string = allowedInteractions[0];
             shapeAnnotation.AllowedInteractions = JSON.parse(text);
         }
         if (shapeAnnotation.IsLocked && this.pdfViewer.annotationSettings.allowedInteractions) {
@@ -6028,22 +6639,23 @@ export class AnnotationRenderer {
         lineAnnot.innerColor = lineAnnot.innerColor ? lineAnnot.innerColor : {r: 255, g: 255, b: 255};
         shapeAnnotation.FillColor = 'rgba(' + lineAnnot.innerColor.r + ',' + lineAnnot.innerColor.g + ',' + lineAnnot.innerColor.b + ',' + fillOpacity + ')';
         if (lineAnnot._dictionary.has('CustomData') && !isNullOrUndefined(lineAnnot._dictionary.get('CustomData'))) {
-            const customData: any = lineAnnot._dictionary.get('CustomData');
+            const customData: string = lineAnnot._dictionary.get('CustomData');
             if (customData != null) {
                 shapeAnnotation.ExistingCustomData = customData;
             }
         }
         if ((lineAnnot._dictionary.has('AnnotationSelectorSettings') || lineAnnot._dictionary.has('annotationselectorsettings')) && (!isNullOrUndefined(lineAnnot._dictionary.get('AnnotationSelectorSettings') || !isNullOrUndefined(lineAnnot._dictionary.get('annotationselectorsettings'))))) {
-            const AnnotationSelectorSettings: any = lineAnnot._dictionary.get('AnnotationSelectorSettings') ? lineAnnot._dictionary.get('AnnotationSelectorSettings') : lineAnnot._dictionary.get('annotationselectorsettings');
-            shapeAnnotation.AnnotationSelectorSettings = AnnotationSelectorSettings;
+            const AnnotationSelectorSettings: string = lineAnnot._dictionary.get('AnnotationSelectorSettings') ? lineAnnot._dictionary.get('AnnotationSelectorSettings') : lineAnnot._dictionary.get('annotationselectorsettings');
+            shapeAnnotation.AnnotationSelectorSettings = AnnotationSelectorSettings as AnnotationSelectorSettingsModel;
         }
         if (lineAnnot._dictionary.has('IsPrint')) {
             shapeAnnotation.IsPrint = lineAnnot._dictionary.get('IsPrint');
         }
         shapeAnnotation.templateAppearanceId = (lineAnnot._dictionary.get('NM')) as string;
-        const appearanceEntry: any = this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as any).appearanceCache &&
-            (this.pdfViewer.annotationModule as any).appearanceCache[shapeAnnotation.templateAppearanceId];
-        if (appearanceEntry && appearanceEntry.appearanceImage) {
+        const appearanceEntry: AppearanceCacheEntry | undefined =
+            this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as Annotation).appearanceCache &&
+            (this.pdfViewer.annotationModule as Annotation).appearanceCache[shapeAnnotation.templateAppearanceId];
+        if (appearanceEntry && appearanceEntry.appearanceImage instanceof HTMLImageElement) {
             shapeAnnotation.hasPdfAppearance = true;
             shapeAnnotation.templateAppearanceImage = appearanceEntry.appearanceImage;
         }
@@ -6065,7 +6677,7 @@ export class AnnotationRenderer {
             } else {
                 measureShapeAnnotation.LeaderLineOffset = 0;
             }
-            measureShapeAnnotation.CaptionPosition = lineAnnot.caption.type.toString();
+            measureShapeAnnotation.CaptionPosition = this.getCaptionTypeString(lineAnnot.caption.type);
             if (lineAnnot.flags === PdfAnnotationFlag.readOnly) {
                 measureShapeAnnotation.IsCommentLock = true;
             } else {
@@ -6074,15 +6686,19 @@ export class AnnotationRenderer {
             if (lineAnnot.flags === PdfAnnotationFlag.print) {
                 measureShapeAnnotation.IsPrint = true;
             }
+            if (lineAnnot._dictionary.has('OC') && !isNullOrUndefined(lineAnnot.layer)) {
+                measureShapeAnnotation.Layer = lineAnnot.layer._layerId;
+            }
             if (lineAnnot._dictionary.has('CustomData') && !isNullOrUndefined(lineAnnot._dictionary.get('CustomData'))) {
-                const customData: any = lineAnnot._dictionary.get('CustomData');
+                const customData: string = lineAnnot._dictionary.get('CustomData');
                 if (customData != null) {
                     measureShapeAnnotation.ExistingCustomData = customData;
                 }
             }
             if ((lineAnnot._dictionary.has('AnnotationSelectorSettings') || lineAnnot._dictionary.has('annotationselectorsettings')) && (!isNullOrUndefined(lineAnnot._dictionary.get('AnnotationSelectorSettings') || !isNullOrUndefined(lineAnnot._dictionary.get('annotationselectorsettings'))))) {
-                const AnnotationSelectorSettings: any = lineAnnot._dictionary.get('AnnotationSelectorSettings') ? lineAnnot._dictionary.get('AnnotationSelectorSettings') : lineAnnot._dictionary.get('annotationselectorsettings');
-                measureShapeAnnotation.AnnotationSelectorSettings = AnnotationSelectorSettings;
+                const AnnotationSelectorSettings: string = lineAnnot._dictionary.get('AnnotationSelectorSettings') ? lineAnnot._dictionary.get('AnnotationSelectorSettings') : lineAnnot._dictionary.get('annotationselectorsettings');
+                measureShapeAnnotation.AnnotationSelectorSettings =
+                    AnnotationSelectorSettings as AnnotationSelectorSettingsModel;
             }
             if (lineAnnot._dictionary.has('IsPrint')) {
                 measureShapeAnnotation.IsPrint = lineAnnot._dictionary.get('IsPrint');
@@ -6198,14 +6814,17 @@ export class AnnotationRenderer {
         else {
             shapeAnnotation.RectangleDifference = new Array<string>();
         }
+        if (ellipseAnnot._dictionary.has('OC') && !isNullOrUndefined(ellipseAnnot.layer)) {
+            shapeAnnotation.Layer = ellipseAnnot.layer._layerId;
+        }
         this.updateIsLockProperty(shapeAnnotation, ellipseAnnot);
         if (ellipseAnnot._dictionary.has('AllowedInteractions')) {
             const allowedInteractions: string[] = ellipseAnnot.getValues('AllowedInteractions');
-            const text: any = allowedInteractions[0];
+            const text: string = allowedInteractions[0];
             shapeAnnotation.AllowedInteractions = JSON.parse(text);
         } else if (ellipseAnnot._dictionary.has('allowedinteractions')) {
             const allowedInteractions: string[] = ellipseAnnot.getValues('allowedinteractions');
-            const text: any = allowedInteractions[0];
+            const text: string = allowedInteractions[0];
             shapeAnnotation.AllowedInteractions = JSON.parse(text);
         }
         if (shapeAnnotation.IsLocked && this.pdfViewer.annotationSettings.allowedInteractions) {
@@ -6231,22 +6850,23 @@ export class AnnotationRenderer {
             shapeAnnotation.FontSize = modifiedFontSize;
         }
         if (ellipseAnnot._dictionary.has('CustomData') && !isNullOrUndefined(ellipseAnnot._dictionary.get('CustomData'))) {
-            const customData: any = ellipseAnnot._dictionary.get('CustomData');
+            const customData: string = ellipseAnnot._dictionary.get('CustomData');
             if (customData != null) {
                 shapeAnnotation.ExistingCustomData = customData;
             }
         }
         if ((ellipseAnnot._dictionary.has('AnnotationSelectorSettings') || ellipseAnnot._dictionary.has('annotationselectorsettings')) && (!isNullOrUndefined(ellipseAnnot._dictionary.get('AnnotationSelectorSettings') || !isNullOrUndefined(ellipseAnnot._dictionary.get('annotationselectorsettings'))))) {
-            const AnnotationSelectorSettings: any = ellipseAnnot._dictionary.get('AnnotationSelectorSettings') ? ellipseAnnot._dictionary.get('AnnotationSelectorSettings') : ellipseAnnot._dictionary.get('annotationselectorsettings');
-            shapeAnnotation.AnnotationSelectorSettings = AnnotationSelectorSettings;
+            const AnnotationSelectorSettings: string = ellipseAnnot._dictionary.get('AnnotationSelectorSettings') ? ellipseAnnot._dictionary.get('AnnotationSelectorSettings') : ellipseAnnot._dictionary.get('annotationselectorsettings');
+            shapeAnnotation.AnnotationSelectorSettings = AnnotationSelectorSettings as AnnotationSelectorSettingsModel;
         }
         if (ellipseAnnot._dictionary.has('IsPrint')) {
             shapeAnnotation.IsPrint = ellipseAnnot._dictionary.get('IsPrint');
         }
         shapeAnnotation.templateAppearanceId = (ellipseAnnot._dictionary.get('NM')) as string;
-        const appearanceEntry: any = this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as any).appearanceCache &&
-            (this.pdfViewer.annotationModule as any).appearanceCache[shapeAnnotation.templateAppearanceId];
-        if (appearanceEntry && appearanceEntry.appearanceImage) {
+        const appearanceEntry: AppearanceCacheEntry | undefined =
+            this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as Annotation).appearanceCache &&
+            (this.pdfViewer.annotationModule as Annotation).appearanceCache[shapeAnnotation.templateAppearanceId];
+        if (appearanceEntry && appearanceEntry.appearanceImage instanceof HTMLImageElement) {
             shapeAnnotation.hasPdfAppearance = true;
             shapeAnnotation.templateAppearanceImage = appearanceEntry.appearanceImage;
         }
@@ -6255,7 +6875,7 @@ export class AnnotationRenderer {
             const measureShapeAnnotation: MeasureShapeAnnotationBase = new MeasureShapeAnnotationBase(shapeAnnotation);
             measureShapeAnnotation.Calibrate = this.getMeasureObject(ellipseAnnot as PdfAnnotation);
             if (ellipseAnnot._dictionary.has('IT')) {
-                const entry: any = ellipseAnnot._dictionary.get('IT');
+                const entry: IPdfNameValue = ellipseAnnot._dictionary.get('IT');
                 if (entry instanceof _PdfName) {
                     measureShapeAnnotation.Indent = entry.name;
                 }
@@ -6279,17 +6899,20 @@ export class AnnotationRenderer {
                 measureShapeAnnotation.IsPrint = true;
             }
             if (ellipseAnnot._dictionary.has('CustomData') && !isNullOrUndefined(ellipseAnnot._dictionary.get('CustomData'))) {
-                const customData: any = ellipseAnnot._dictionary.get('CustomData');
+                const customData: string = ellipseAnnot._dictionary.get('CustomData');
                 if (customData != null) {
                     measureShapeAnnotation.ExistingCustomData = customData;
                 }
             }
             if ((ellipseAnnot._dictionary.has('AnnotationSelectorSettings') || ellipseAnnot._dictionary.has('annotationselectorsettings')) && (!isNullOrUndefined(ellipseAnnot._dictionary.get('AnnotationSelectorSettings') || !isNullOrUndefined(ellipseAnnot._dictionary.get('annotationselectorsettings'))))) {
-                const AnnotationSelectorSettings: any = ellipseAnnot._dictionary.get('AnnotationSelectorSettings') ? ellipseAnnot._dictionary.get('AnnotationSelectorSettings') : ellipseAnnot._dictionary.get('annotationselectorsettings');
-                shapeAnnotation.AnnotationSelectorSettings = AnnotationSelectorSettings;
+                const AnnotationSelectorSettings: string = ellipseAnnot._dictionary.get('AnnotationSelectorSettings') ? ellipseAnnot._dictionary.get('AnnotationSelectorSettings') : ellipseAnnot._dictionary.get('annotationselectorsettings');
+                shapeAnnotation.AnnotationSelectorSettings = AnnotationSelectorSettings as AnnotationSelectorSettingsModel;
             }
             if (ellipseAnnot._dictionary.has('IsPrint')) {
                 measureShapeAnnotation.IsPrint = ellipseAnnot._dictionary.get('IsPrint');
+            }
+            if (ellipseAnnot._dictionary.has('OC') && !isNullOrUndefined(ellipseAnnot.layer)) {
+                measureShapeAnnotation.Layer = ellipseAnnot.layer._layerId;
             }
             return measureShapeAnnotation;
         }
@@ -6398,10 +7021,13 @@ export class AnnotationRenderer {
         else{
             shapeAnnotation.RectangleDifference = new Array<string>();
         }
+        if (polygonAnnot._dictionary.has('OC') && !isNullOrUndefined(polygonAnnot.layer)) {
+            shapeAnnotation.Layer = polygonAnnot.layer._layerId;
+        }
         this.updateIsLockProperty(shapeAnnotation, polygonAnnot);
         if (polygonAnnot._dictionary.has('CustomData') && !isNullOrUndefined(polygonAnnot._dictionary.get('CustomData')))
         {
-            const customData: any = polygonAnnot._dictionary.get('CustomData');
+            const customData: string = polygonAnnot._dictionary.get('CustomData');
             if (customData != null)
             {
                 shapeAnnotation.ExistingCustomData = customData;
@@ -6409,34 +7035,47 @@ export class AnnotationRenderer {
         }
         if (polygonAnnot._dictionary.has('AllowedInteractions')) {
             const allowedInteractions: string[] = polygonAnnot.getValues('AllowedInteractions');
-            const text: any = allowedInteractions[0];
+            const text: string = allowedInteractions[0];
             shapeAnnotation.AllowedInteractions = JSON.parse(text);
         } else if (polygonAnnot._dictionary.has('allowedinteractions')) {
             const allowedInteractions: string[] = polygonAnnot.getValues('allowedinteractions');
-            const text: any = allowedInteractions[0];
+            const text: string = allowedInteractions[0];
             shapeAnnotation.AllowedInteractions = JSON.parse(text);
         }
         if (shapeAnnotation.IsLocked && this.pdfViewer.annotationSettings.allowedInteractions) {
             shapeAnnotation.AllowedInteractions = this.updateAllowedInteractionsWithSettings(shapeAnnotation, polygonAnnot);
         }
         if ((polygonAnnot._dictionary.has('AnnotationSelectorSettings') || polygonAnnot._dictionary.has('annotationselectorsettings')) && (!isNullOrUndefined(polygonAnnot._dictionary.get('AnnotationSelectorSettings') || !isNullOrUndefined(polygonAnnot._dictionary.get('annotationselectorsettings'))))) {
-            const AnnotationSelectorSettings: any = polygonAnnot._dictionary.get('AnnotationSelectorSettings') ? polygonAnnot._dictionary.get('AnnotationSelectorSettings') : polygonAnnot._dictionary.get('annotationselectorsettings');
-            shapeAnnotation.AnnotationSelectorSettings = AnnotationSelectorSettings;
+            const AnnotationSelectorSettings: string = polygonAnnot._dictionary.get('AnnotationSelectorSettings') ? polygonAnnot._dictionary.get('AnnotationSelectorSettings') : polygonAnnot._dictionary.get('annotationselectorsettings');
+            shapeAnnotation.AnnotationSelectorSettings = AnnotationSelectorSettings as AnnotationSelectorSettingsModel;
         }
         if (polygonAnnot._dictionary.has('IsPrint')) {
             shapeAnnotation.IsPrint = polygonAnnot._dictionary.get('IsPrint');
         }
         shapeAnnotation.templateAppearanceId = (polygonAnnot._dictionary.get('NM')) as string;
-        const appearanceEntry: any = this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as any).appearanceCache &&
-            (this.pdfViewer.annotationModule as any).appearanceCache[shapeAnnotation.templateAppearanceId];
-        if (appearanceEntry && appearanceEntry.appearanceImage) {
+        const appearanceEntry: AppearanceCacheEntry | undefined =
+            this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as Annotation).appearanceCache &&
+            (this.pdfViewer.annotationModule as Annotation).appearanceCache[shapeAnnotation.templateAppearanceId];
+        if (appearanceEntry && appearanceEntry.appearanceImage instanceof HTMLImageElement) {
             shapeAnnotation.hasPdfAppearance = true;
             shapeAnnotation.templateAppearanceImage = appearanceEntry.appearanceImage;
         }
         if (polygonAnnot._dictionary.has('Measure')) {
             const measureShapeAnnotation: MeasureShapeAnnotationBase = new MeasureShapeAnnotationBase(shapeAnnotation);
             if (polygonAnnot._dictionary.has('IT') && !isNullOrUndefined(polygonAnnot._dictionary.get('IT'))) {
-                measureShapeAnnotation.Indent = polygonAnnot._dictionary.get('IT').name;
+                const indent: string = polygonAnnot._dictionary.get('IT').name;
+                const hasDepth: boolean =
+                    (polygonAnnot._dictionary.has('Depth') &&
+                        !isNullOrUndefined(polygonAnnot._dictionary.get('Depth'))) ||
+                    (polygonAnnot._dictionary.has('depth') &&
+                        !isNullOrUndefined(polygonAnnot._dictionary.get('depth')));
+                if (indent && indent !== 'PolygonCloud') {
+                    measureShapeAnnotation.Indent = indent;
+                } else if (hasDepth) {
+                    measureShapeAnnotation.Indent = 'PolygonVolume';
+                } else {
+                    measureShapeAnnotation.Indent = 'PolygonDimension';
+                }
             } else {
                 measureShapeAnnotation.Indent = 'PolygonDimension';
             }
@@ -6444,8 +7083,21 @@ export class AnnotationRenderer {
             if (isNullOrUndefined(measureShapeAnnotation.Calibrate)) {
                 return shapeAnnotation;
             }
-            if (measureShapeAnnotation.Indent === 'PolygonVolume' && polygonAnnot._dictionary.has('Depth') && (!isNullOrUndefined(polygonAnnot._dictionary.get('Depth')))) {
-                measureShapeAnnotation.Calibrate.Depth = polygonAnnot._dictionary.get('Depth');
+            if (measureShapeAnnotation.Indent === 'PolygonVolume') {
+                let depthKey: 'Depth' | 'depth' | null = null;
+                if (polygonAnnot._dictionary.has('Depth')
+                    && !isNullOrUndefined(polygonAnnot._dictionary.get('Depth'))) {
+                    depthKey = 'Depth';
+                } else if (polygonAnnot._dictionary.has('depth')
+                    && !isNullOrUndefined(polygonAnnot._dictionary.get('depth'))) {
+                    depthKey = 'depth';
+                }
+                if (depthKey) {
+                    measureShapeAnnotation.Calibrate.Depth = polygonAnnot._dictionary.get(depthKey);
+                }
+            }
+            if (polygonAnnot._dictionary.has('OC') && !isNullOrUndefined(polygonAnnot.layer)) {
+                measureShapeAnnotation.Layer = polygonAnnot.layer._layerId;
             }
             measureShapeAnnotation.AnnotationIndex = index;
             measureShapeAnnotation.Caption = false;
@@ -6462,14 +7114,15 @@ export class AnnotationRenderer {
                 measureShapeAnnotation.IsPrint = true;
             }
             if (polygonAnnot._dictionary.has('CustomData') && !isNullOrUndefined(polygonAnnot._dictionary.get('CustomData'))) {
-                const customData: any = polygonAnnot._dictionary.get('CustomData');
+                const customData: string = polygonAnnot._dictionary.get('CustomData');
                 if (!isNullOrUndefined(customData)) {
                     measureShapeAnnotation.ExistingCustomData = customData;
                 }
             }
             if ((polygonAnnot._dictionary.has('AnnotationSelectorSettings') || polygonAnnot._dictionary.has('annotationselectorsettings')) && (!isNullOrUndefined(polygonAnnot._dictionary.get('AnnotationSelectorSettings') || !isNullOrUndefined(polygonAnnot._dictionary.get('annotationselectorsettings'))))) {
-                const AnnotationSelectorSettings: any = polygonAnnot._dictionary.get('AnnotationSelectorSettings') ? polygonAnnot._dictionary.get('AnnotationSelectorSettings') : polygonAnnot._dictionary.get('annotationselectorsettings');
-                measureShapeAnnotation.AnnotationSelectorSettings = AnnotationSelectorSettings;
+                const AnnotationSelectorSettings: string = polygonAnnot._dictionary.get('AnnotationSelectorSettings') ? polygonAnnot._dictionary.get('AnnotationSelectorSettings') : polygonAnnot._dictionary.get('annotationselectorsettings');
+                measureShapeAnnotation.AnnotationSelectorSettings =
+                    AnnotationSelectorSettings as AnnotationSelectorSettingsModel;
             }
             if (polygonAnnot._dictionary.has('IsPrint')) {
                 measureShapeAnnotation.IsPrint = polygonAnnot._dictionary.get('IsPrint');
@@ -6545,6 +7198,8 @@ export class AnnotationRenderer {
         }
         fillOpacity = polyLineAnnot.innerColor ? fillOpacity : 0;
         polyLineAnnot.innerColor = polyLineAnnot.innerColor ? polyLineAnnot.innerColor : {r: 255, g: 255, b: 255};
+        //A polyline created through the viewer is stroke-only, so any inner colour carried by
+        //the PDF is not projected onto its runtime model.
         shapeAnnotation.FillColor = 'rgba(' + polyLineAnnot.innerColor.r + ',' + polyLineAnnot.innerColor.g + ',' + polyLineAnnot.innerColor.b + ',' + fillOpacity + ')';
         shapeAnnotation.LineHeadStart = this.getLineEndingStyleString(polyLineAnnot.beginLineStyle);
         shapeAnnotation.LineHeadEnd = this.getLineEndingStyleString(polyLineAnnot.endLineStyle);
@@ -6579,10 +7234,13 @@ export class AnnotationRenderer {
         else{
             shapeAnnotation.RectangleDifference = new Array<string>();
         }
+        if (polyLineAnnot._dictionary.has('OC') && !isNullOrUndefined(polyLineAnnot.layer)) {
+            shapeAnnotation.Layer = polyLineAnnot.layer._layerId;
+        }
         this.updateIsLockProperty(shapeAnnotation, polyLineAnnot);
         if (polyLineAnnot._dictionary.has('CustomData') && !isNullOrUndefined(polyLineAnnot._dictionary.get('CustomData')))
         {
-            const customData: any = polyLineAnnot._dictionary.get('CustomData');
+            const customData: string = polyLineAnnot._dictionary.get('CustomData');
             if (customData != null)
             {
                 shapeAnnotation.ExistingCustomData = customData;
@@ -6590,29 +7248,31 @@ export class AnnotationRenderer {
         }
         if (polyLineAnnot._dictionary.has('AllowedInteractions')) {
             const allowedInteractions: string[] = polyLineAnnot.getValues('AllowedInteractions');
-            const text: any = allowedInteractions[0];
+            const text: string = allowedInteractions[0];
             shapeAnnotation.AllowedInteractions = JSON.parse(text);
         } else if (polyLineAnnot._dictionary.has('allowedinteractions')) {
             const allowedInteractions: string[] = polyLineAnnot.getValues('allowedinteractions');
-            const text: any = allowedInteractions[0];
+            const text: string = allowedInteractions[0];
             shapeAnnotation.AllowedInteractions = JSON.parse(text);
         }
         if (shapeAnnotation.IsLocked && this.pdfViewer.annotationSettings.allowedInteractions) {
             shapeAnnotation.AllowedInteractions = this.updateAllowedInteractionsWithSettings(shapeAnnotation, polyLineAnnot);
         }
         if ((polyLineAnnot._dictionary.has('AnnotationSelectorSettings') || polyLineAnnot._dictionary.has('annotationselectorsettings')) && (!isNullOrUndefined(polyLineAnnot._dictionary.get('AnnotationSelectorSettings') || !isNullOrUndefined(polyLineAnnot._dictionary.get('annotationselectorsettings'))))) {
-            const AnnotationSelectorSettings: any = polyLineAnnot._dictionary.get('AnnotationSelectorSettings') ? polyLineAnnot._dictionary.get('AnnotationSelectorSettings') : polyLineAnnot._dictionary.get('annotationselectorsettings');
-            shapeAnnotation.AnnotationSelectorSettings = AnnotationSelectorSettings;
+            const AnnotationSelectorSettings: string = polyLineAnnot._dictionary.get('AnnotationSelectorSettings') ? polyLineAnnot._dictionary.get('AnnotationSelectorSettings') : polyLineAnnot._dictionary.get('annotationselectorsettings');
+            shapeAnnotation.AnnotationSelectorSettings = AnnotationSelectorSettings as AnnotationSelectorSettingsModel;
         }
         if (polyLineAnnot._dictionary.has('IsPrint')) {
             shapeAnnotation.IsPrint = polyLineAnnot._dictionary.get('IsPrint');
         }
         shapeAnnotation.templateAppearanceId = (polyLineAnnot._dictionary.get('NM')) as string;
-        const appearanceEntry: any = this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as any).appearanceCache &&
-            (this.pdfViewer.annotationModule as any).appearanceCache[shapeAnnotation.templateAppearanceId];
-        if (appearanceEntry && appearanceEntry.appearanceImage) {
+        const appearanceEntry: AppearanceCacheEntry | undefined =
+            this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as Annotation).appearanceCache &&
+            (this.pdfViewer.annotationModule as Annotation).appearanceCache[shapeAnnotation.templateAppearanceId];
+        if (appearanceEntry && appearanceEntry.appearanceImage instanceof HTMLImageElement) {
             shapeAnnotation.hasPdfAppearance = true;
             shapeAnnotation.templateAppearanceImage = appearanceEntry.appearanceImage;
+
         }
         if (polyLineAnnot._dictionary.has('Measure')) {
             shapeAnnotation.FillColor = 'rgba(' + polyLineAnnot.innerColor.r + ',' + polyLineAnnot.innerColor.g + ',' + polyLineAnnot.innerColor.b + ',' + fillOpacity + ')';
@@ -6640,17 +7300,21 @@ export class AnnotationRenderer {
                 measureShapeAnnotation.IsPrint = true;
             }
             if (polyLineAnnot._dictionary.has('CustomData') && !isNullOrUndefined(polyLineAnnot._dictionary.get('CustomData'))) {
-                const customData: any = polyLineAnnot._dictionary.get('CustomData');
+                const customData: string = polyLineAnnot._dictionary.get('CustomData');
                 if (customData != null) {
                     measureShapeAnnotation.ExistingCustomData = customData;
                 }
             }
             if ((polyLineAnnot._dictionary.has('AnnotationSelectorSettings') || polyLineAnnot._dictionary.has('annotationselectorsettings')) && (!isNullOrUndefined(polyLineAnnot._dictionary.get('AnnotationSelectorSettings') || !isNullOrUndefined(polyLineAnnot._dictionary.get('annotationselectorsettings'))))) {
-                const AnnotationSelectorSettings: any = polyLineAnnot._dictionary.get('AnnotationSelectorSettings') ? polyLineAnnot._dictionary.get('AnnotationSelectorSettings') : polyLineAnnot._dictionary.get('annotationselectorsettings');
-                measureShapeAnnotation.AnnotationSelectorSettings = AnnotationSelectorSettings;
+                const AnnotationSelectorSettings: string = polyLineAnnot._dictionary.get('AnnotationSelectorSettings') ? polyLineAnnot._dictionary.get('AnnotationSelectorSettings') : polyLineAnnot._dictionary.get('annotationselectorsettings');
+                measureShapeAnnotation.AnnotationSelectorSettings =
+                    AnnotationSelectorSettings as AnnotationSelectorSettingsModel;
             }
             if (polyLineAnnot._dictionary.has('IsPrint')) {
                 measureShapeAnnotation.IsPrint = polyLineAnnot._dictionary.get('IsPrint');
+            }
+            if (polyLineAnnot._dictionary.has('OC') && !isNullOrUndefined(polyLineAnnot.layer)) {
+                measureShapeAnnotation.Layer = polyLineAnnot.layer._layerId;
             }
             return measureShapeAnnotation;
         }
@@ -6671,9 +7335,9 @@ export class AnnotationRenderer {
         const formsFields: SignatureAnnotationBase = new SignatureAnnotationBase();
         formsFields.SignatureName = stampAnnotation.name;
         formsFields.AnnotationIndex = index;
-        let dictionary: any = annotation._dictionary.get('AP');
+        let dictionary: _PdfDictionary = annotation._dictionary.get('AP');
         if (dictionary === null) {
-            const pdfReference: any = annotation._dictionary.get('AP');
+            const pdfReference: { Object?: _PdfDictionary; } = annotation._dictionary.get('AP');
             if (pdfReference !== null && pdfReference.Object !== null) {
                 dictionary = pdfReference.Object;
             }
@@ -6737,11 +7401,11 @@ export class AnnotationRenderer {
         return measureObject;
     }
 
-    private getMeasureValues(arrayValues: any[]): NumberFormat[] {
+    private getMeasureValues(arrayValues: _PdfDictionary[]): NumberFormat[] {
         const measureValuesArray: NumberFormat[] = new Array<NumberFormat>();
         if (!isNullOrUndefined(arrayValues)) {
             for (let index: number = 0; index < arrayValues.length; index++) {
-                const measureFormat: any = arrayValues[parseInt(index.toString(), 10)];
+                const measureFormat: _PdfDictionary = arrayValues[parseInt(index.toString(), 10)];
                 const measureValue: NumberFormat = new NumberFormat();
                 if (!isNullOrUndefined(measureFormat)) {
                     if (measureFormat.has('D') && !isNullOrUndefined(measureFormat.get('D'))) {
@@ -6751,7 +7415,7 @@ export class AnnotationRenderer {
                         measureValue.ConversionFactor = measureFormat.get('C');
                     }
                     if (measureFormat.has('F') && !isNullOrUndefined(measureFormat.get('F'))) {
-                        const fObject: any = measureFormat.get('F');
+                        const fObject: _PdfName = measureFormat.get('F');
                         if (typeof fObject === 'object' && !isNullOrUndefined(fObject.name)) {
                             measureValue.FractionalType = fObject.name;
                         }
@@ -6820,6 +7484,15 @@ export class AnnotationRenderer {
             return 'LineArrow';
         case PdfLineIntent.lineDimension:
             return 'LineDimension';
+        }
+    }
+
+    private getCaptionTypeString(captionType: PdfLineCaptionType): string {
+        switch (captionType) {
+        case PdfLineCaptionType.inline:
+            return 'Inline';
+        case PdfLineCaptionType.top:
+            return 'Top';
         }
     }
 
@@ -6914,7 +7587,8 @@ export class AnnotationRenderer {
         return note;
     }
 
-    private getBounds(bounds: any, pageHeight: number, pageWidth: number, pageRotation: number): AnnotBounds {
+    private getBounds(bounds: { x: number; y: number; width: number; height: number }, pageHeight: number,
+                      pageWidth: number, pageRotation: number): AnnotBounds {
         let bound: AnnotBounds;
         if (pageRotation === 0) {
             bound = new AnnotBounds(this.convertPointToPixel(bounds.x), this.convertPointToPixel(bounds.y),
@@ -6938,8 +7612,8 @@ export class AnnotationRenderer {
     }
 
     private getLocation(location: IPoint, pageHeight: number, pageWidth: number, pageRotation: number
-    ): any {
-        let point: any;
+    ): IPointBase {
+        let point: IPointBase;
 
         if (pageRotation === 0) {
             point = {
@@ -6976,7 +7650,7 @@ export class AnnotationRenderer {
      * @param {number} pageRotation - pageRotation
      * @param {index} index - index
      * @param {commentsIndex} commentsIndex - commentsIndex
-     * @param {boolean} isStickyNote - isStickyNote
+     * @param {isStickyNote} isStickyNote - check for sticky note
      * @returns {void}
      */
     public loadPopupAnnotation(popupAnnot: PdfPopupAnnotation, height: number, width: number, pageRotation: number,
@@ -6993,7 +7667,7 @@ export class AnnotationRenderer {
             popupAnnotation.Type = popupAnnot._dictionary.get('Type').name.toString();
         }
         if (popupAnnot._dictionary.has('IRT') && !isNullOrUndefined(popupAnnot._dictionary.get('IRT'))) {
-            const reference: any = popupAnnot._dictionary.get('IRT');
+            const reference: { Reference?: _PdfReference; } = popupAnnot._dictionary.get('IRT');
             if (reference != null) {
                 popupAnnotation.Reference = reference.Reference;
             }
@@ -7028,7 +7702,7 @@ export class AnnotationRenderer {
         }
         popupAnnotation.Comments = new Array<PopupAnnotationBase>();
         if (popupAnnot._dictionary.has('CustomData') && !isNullOrUndefined(popupAnnot._dictionary.get('CustomData'))) {
-            const customData: any = popupAnnot._dictionary.get('CustomData');
+            const customData: string = popupAnnot._dictionary.get('CustomData');
             if (customData != null) {
                 popupAnnotation.ExistingCustomData = customData;
             }
@@ -7042,11 +7716,15 @@ export class AnnotationRenderer {
             }
         }
         popupAnnotation.templateAppearanceId = (popupAnnot._dictionary.get('NM')) as string;
-        const appearanceEntry: any = this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as any).appearanceCache &&
-            (this.pdfViewer.annotationModule as any).appearanceCache[popupAnnotation.templateAppearanceId];
-        if (appearanceEntry && appearanceEntry.appearanceImage) {
+        const appearanceEntry: AppearanceCacheEntry | undefined =
+            this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as Annotation).appearanceCache &&
+            (this.pdfViewer.annotationModule as Annotation).appearanceCache[popupAnnotation.templateAppearanceId];
+        if (appearanceEntry && appearanceEntry.appearanceImage instanceof HTMLImageElement) {
             popupAnnotation.hasPdfAppearance = true;
             popupAnnotation.templateAppearanceImage = appearanceEntry.appearanceImage;
+        }
+        if (popupAnnot._dictionary.has('OC') && !isNullOrUndefined(popupAnnot.layer)) {
+            popupAnnotation.Layer = popupAnnot.layer._layerId;
         }
         return popupAnnotation;
     }
@@ -7098,6 +7776,7 @@ export class AnnotationRenderer {
         if (!isNullOrUndefined(freeTextAnnot._dictionary.get('CL'))) {
             freeTextAnnotation.CalloutLines = this.getVertexPoints(freeTextAnnot._dictionary.get('CL'), width, height, pageRotation, freeTextAnnot._page);
         }
+        freeTextAnnotation.LineEndingStyle = this.getLineEndingStyleString(freeTextAnnot.lineEndingStyle);
         const backgroundColor: PdfColor = freeTextAnnot.color ? freeTextAnnot.color : {r: 0, g: 0, b: 0};
         if (isNullOrUndefined(freeTextAnnot.color)) {
             freeTextAnnotation.IsTransparentSet = true;
@@ -7170,10 +7849,11 @@ export class AnnotationRenderer {
             freeTextAnnotation.Comments.push(childComment);
             this.addChildComments(childComment, freeTextAnnotation.Comments);
         }
-        const actualBounds: any = !isNullOrUndefined(freeTextAnnotation.CalloutLines) ? freeTextAnnot._textBoxBounds : freeTextAnnot.bounds;
+        const actualBounds: Rectangle = !isNullOrUndefined(freeTextAnnotation.CalloutLines) ?
+            freeTextAnnot._textBoxBounds : freeTextAnnot.bounds;
         freeTextAnnotation.Bounds = this.getBounds(actualBounds, height, width, pageRotation);
         if (freeTextAnnotation.Bounds.Y < 0){
-            const cropRect: any = {x: actualBounds.x, y: page.cropBox[1] + actualBounds.y,
+            const cropRect: Rectangle = {x: actualBounds.x, y: page.cropBox[1] + actualBounds.y,
                 width: actualBounds.width, height: actualBounds.height};
             freeTextAnnotation.Bounds = this.getBounds(cropRect, height, width, pageRotation);
         }
@@ -7195,34 +7875,42 @@ export class AnnotationRenderer {
         freeTextAnnotation.PageRotation = pageRotation;
         this.updateIsLockProperty(freeTextAnnotation, freeTextAnnot);
         if (freeTextAnnot._dictionary.has('CustomData') && !isNullOrUndefined(freeTextAnnot._dictionary.get('CustomData'))) {
-            const customData: any = freeTextAnnot._dictionary.get('CustomData');
+            const customData: string = freeTextAnnot._dictionary.get('CustomData');
             if (customData != null) {
                 freeTextAnnotation.ExistingCustomData = customData;
             }
         }
+        if (freeTextAnnot._dictionary.has('OC') && !isNullOrUndefined(freeTextAnnot.layer)) {
+            freeTextAnnotation.Layer = freeTextAnnot.layer._layerId;
+        }
         if (freeTextAnnot._dictionary.has('AllowedInteractions')) {
             const allowedInteractions: string[] = freeTextAnnot.getValues('AllowedInteractions');
-            const text: any = allowedInteractions[0];
+            const text: string = allowedInteractions[0];
             freeTextAnnotation.AllowedInteractions = JSON.parse(text);
         } else if (freeTextAnnot._dictionary.has('allowedinteractions')) {
             const allowedInteractions: string[] = freeTextAnnot.getValues('allowedinteractions');
-            const text: any = allowedInteractions[0];
+            const text: string = allowedInteractions[0];
             freeTextAnnotation.AllowedInteractions = JSON.parse(text);
         }
         if (freeTextAnnotation.IsLocked && this.pdfViewer.annotationSettings.allowedInteractions) {
             freeTextAnnotation.AllowedInteractions = this.updateAllowedInteractionsWithSettings(freeTextAnnotation, freeTextAnnot);
         }
         if ((freeTextAnnot._dictionary.has('AnnotationSelectorSettings') || freeTextAnnot._dictionary.has('annotationselectorsettings')) && (!isNullOrUndefined(freeTextAnnot._dictionary.get('AnnotationSelectorSettings') || !isNullOrUndefined(freeTextAnnot._dictionary.get('annotationselectorsettings'))))) {
-            const AnnotationSelectorSettings: any = freeTextAnnot._dictionary.get('AnnotationSelectorSettings') ? freeTextAnnot._dictionary.get('AnnotationSelectorSettings') : freeTextAnnot._dictionary.get('annotationselectorsettings');
-            freeTextAnnotation.AnnotationSelectorSettings = AnnotationSelectorSettings;
+            const AnnotationSelectorSettings: string = freeTextAnnot._dictionary.get('AnnotationSelectorSettings') ? freeTextAnnot._dictionary.get('AnnotationSelectorSettings') : freeTextAnnot._dictionary.get('annotationselectorsettings');
+            freeTextAnnotation.AnnotationSelectorSettings = AnnotationSelectorSettings as AnnotationSelectorSettingsModel;
         }
         if (freeTextAnnot._dictionary.has('IsPrint')) {
             freeTextAnnotation.IsPrint = freeTextAnnot._dictionary.get('IsPrint');
         }
         freeTextAnnotation.templateAppearanceId = (freeTextAnnot._dictionary.get('NM')) as string;
-        const appearanceEntry: any = this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as any).appearanceCache &&
-            (this.pdfViewer.annotationModule as any).appearanceCache[freeTextAnnotation.templateAppearanceId];
-        if (appearanceEntry && appearanceEntry.appearanceImage) {
+        const annotationIT: string = freeTextAnnot._dictionary.get('IT');
+        if (!freeTextAnnotation.templateAppearanceId) {
+            freeTextAnnotation.templateAppearanceId = Math.abs(index).toString(36);
+        }
+        const appearanceEntry: AppearanceCacheEntry | undefined =
+            this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as Annotation).appearanceCache &&
+            (this.pdfViewer.annotationModule as Annotation).appearanceCache[freeTextAnnotation.templateAppearanceId];
+        if (appearanceEntry && appearanceEntry.appearanceImage instanceof HTMLImageElement) {
             freeTextAnnotation.hasPdfAppearance = true;
             freeTextAnnotation.templateAppearanceImage = appearanceEntry.appearanceImage;
         }
@@ -7412,13 +8100,14 @@ export class AnnotationRenderer {
             (Object.prototype.hasOwnProperty.call(jsonObject, 'isFormFieldAnnotationsExist') &&
                 JSON.parse(jsonObject['isFormFieldAnnotationsExist'] as string))
         ) {
-            const annotationPageList: any = jsonObject.annotationsPageList ? jsonObject.annotationsPageList : [];
+            const annotationPageList: string = jsonObject.annotationsPageList ? jsonObject.annotationsPageList as string : '';
             const formFieldsPageList: string = jsonObject.formFieldsPageList ? jsonObject.formFieldsPageList as string : '[]';
             if (annotationPageList.length !== 0) {
-                const removeAnnotList: any = JSON.parse(annotationPageList);
+                const removeAnnotList: (number | { pageIndex: number; annotationIndex: number | null })[] =
+                    JSON.parse(annotationPageList);
                 if (jsonObject['action'] === 'ExportAnnotations' || jsonObject['action'] === 'ImportAnnotations') {
                     for (let i: number = 0; i < removeAnnotList.length; i++) {
-                        const loadedPageNo: string = removeAnnotList[parseInt(i.toString(), 10)];
+                        const loadedPageNo: string = removeAnnotList[parseInt(i.toString(), 10)].toString();
                         // Removing annotations from the page.
                         const page: PdfPage = loadedDocument.getPage(parseInt(loadedPageNo, 10));
                         const oldPageAnnotations: PdfAnnotationCollection = page.annotations;
@@ -7447,23 +8136,30 @@ export class AnnotationRenderer {
                 }
                 else {
                     // Sort removeAnnotList first by pageIndex (ascending), then by annotationIndex (descending)
-                    removeAnnotList.sort((a: any, b: any) => {
-                        if (a.pageIndex !== b.pageIndex) {
-                            return a.pageIndex - b.pageIndex; // Sort by pageIndex ascending
+                    removeAnnotList.sort((a: number | { pageIndex: number; annotationIndex: number | null },
+                                          b: number | { pageIndex: number; annotationIndex: number | null }) => {
+                        const aEntry: { pageIndex: number; annotationIndex: number | null } =
+                            a as { pageIndex: number; annotationIndex: number | null };
+                        const bEntry: { pageIndex: number; annotationIndex: number | null } =
+                            b as { pageIndex: number; annotationIndex: number | null };
+                        if (aEntry.pageIndex !== bEntry.pageIndex) {
+                            return aEntry.pageIndex - bEntry.pageIndex; // Sort by pageIndex ascending
                         }
-                        return b.annotationIndex - a.annotationIndex; // Sort by annotationIndex descending for same page
+                        return bEntry.annotationIndex! - aEntry.annotationIndex!; // Sort by annotationIndex descending for same page
                     });
                     let lastProcessedLinkPage: number = -1;
                     for (let i: number = 0; i < removeAnnotList.length; i++) { // Iterate in forward order now
-                        const loadedPageNo: string = removeAnnotList[parseInt(i.toString(), 10)].pageIndex;
-                        const annotationIndex: number = removeAnnotList[parseInt(i.toString(), 10)].annotationIndex;
-                        const matchedAnnotation: any =
-                            this.pdfViewerBase.pdfAnnotationList.find((item: any) => item.annotationIndex === annotationIndex &&
+                        const removeAnnotEntry: { pageIndex: number; annotationIndex: number | null } =
+                            removeAnnotList[parseInt(i.toString(), 10)] as { pageIndex: number; annotationIndex: number | null };
+                        const loadedPageNo: number = removeAnnotEntry.pageIndex;
+                        const annotationIndex: number = removeAnnotEntry.annotationIndex!;
+                        const matchedAnnotation: IAnnotationList =
+                            this.pdfViewerBase.pdfAnnotationList.find((item: IAnnotationList) => item.annotationIndex === annotationIndex &&
                             item.pageIndex === loadedPageNo);
                         if (!matchedAnnotation) {
                             continue;
                         }
-                        const pageIndex: number = parseInt(loadedPageNo, 10);
+                        const pageIndex: number = parseInt(loadedPageNo.toString(), 10);
                         const page: PdfPage = loadedDocument.getPage(pageIndex);
                         const annotation: PdfAnnotation = matchedAnnotation.annotation;
                         const isLinkAnnotation: boolean =
@@ -7516,9 +8212,9 @@ export class AnnotationRenderer {
                 }
             }
             if (formFieldsPageList.length !== 0) {
-                const removeAnnotList: any = JSON.parse(formFieldsPageList);
+                const removeAnnotList: number[] = JSON.parse(formFieldsPageList);
                 for (let i: number = 0; i < removeAnnotList.length; i++) {
-                    const loadedPageNo: string = removeAnnotList[parseInt(i.toString(), 10)];
+                    const loadedPageNo: string = removeAnnotList[parseInt(i.toString(), 10)].toString();
                     // Removing formfields from the page.
                     const page: PdfPage = loadedDocument.getPage(parseInt(loadedPageNo, 10) - 1);
                     const oldPageAnnotations: PdfAnnotationCollection = page.annotations;
@@ -7556,11 +8252,11 @@ export class AnnotationRenderer {
 
     /**
      * @private
-     * @param {any} annotation - annotation
-     * @param {any} AnnotFromPDF - AnnotFromPDF
+     * @param {IAnnotationLockHolder} annotation - annotation
+     * @param {PdfAnnotation} AnnotFromPDF - AnnotFromPDF
      * @returns {void}
      */
-    public updateIsLockProperty(annotation: any, AnnotFromPDF: any): void {
+    public updateIsLockProperty(annotation: IAnnotationLockHolder, AnnotFromPDF: PdfAnnotation): void {
         const annotFlags: string = _annotationFlagsToString(AnnotFromPDF.flags);
         if (!isNullOrUndefined(annotFlags) && annotFlags.includes('locked')) {
             annotation.IsLocked = true;
@@ -7580,11 +8276,8 @@ export class AnnotationRenderer {
         }
     }
 
-    private getIsLockedValue(annotation: InkSignatureAnnotation | ShapeAnnotationBase |
-    PopupAnnotationBase | FreeTextAnnotationBase | TextMarkupAnnotationBase,
-                             annotFromPDF: PdfSquareAnnotation | PdfInkAnnotation | PdfLineAnnotation |
-                             PdfEllipseAnnotation | PdfPolygonAnnotation | PdfPolyLineAnnotation |
-                             PdfPopupAnnotation | PdfFreeTextAnnotation | PdfTextMarkupAnnotation,
+    private getIsLockedValue(annotation: IAnnotationLockHolder,
+                             annotFromPDF: PdfAnnotation,
                              type: string): boolean {
         const settings: AnnotationSettingsModel = this.getSettingsForType(annotation, annotFromPDF, type);
         if (settings && settings.isLock === true) {
@@ -7596,11 +8289,8 @@ export class AnnotationRenderer {
         return annotation.IsLocked || false;
     }
 
-    private getSettingsForType(annotation: InkSignatureAnnotation | ShapeAnnotationBase |
-    PopupAnnotationBase | FreeTextAnnotationBase | TextMarkupAnnotationBase ,
-                               annotFromPDF: PdfSquareAnnotation | PdfInkAnnotation | PdfLineAnnotation |
-                               PdfEllipseAnnotation | PdfPolygonAnnotation | PdfPolyLineAnnotation |
-                               PdfPopupAnnotation | PdfFreeTextAnnotation | PdfTextMarkupAnnotation,
+    private getSettingsForType(annotation: IAnnotationLockHolder,
+                               annotFromPDF: PdfAnnotation,
                                type: string): RectangleSettings | CircleSettings | RadiusSettings |
         DistanceSettings | LineSettings | ArrowSettings | PerimeterSettings | VolumeSettings |
         AreaSettings | PolygonSettings | FreeTextSettings | InkAnnotationSettings |
@@ -7653,31 +8343,22 @@ export class AnnotationRenderer {
         return null;
     }
 
-    private updateIsLockPropertyWithSettings(annotation: InkSignatureAnnotation | ShapeAnnotationBase |
-    PopupAnnotationBase | FreeTextAnnotationBase | TextMarkupAnnotationBase ,
-                                             annotFromPDF: PdfSquareAnnotation | PdfInkAnnotation | PdfLineAnnotation |
-                                             PdfEllipseAnnotation | PdfPolygonAnnotation | PdfPolyLineAnnotation |
-                                             PdfPopupAnnotation | PdfFreeTextAnnotation | PdfTextMarkupAnnotation): void {
+    private updateIsLockPropertyWithSettings(annotation: IAnnotationLockHolder,
+                                             annotFromPDF: PdfAnnotation): void {
         const type: string = !isNullOrUndefined((annotation as ShapeAnnotationBase).ShapeAnnotationType) ?
             (annotation as ShapeAnnotationBase).ShapeAnnotationType : annotation.AnnotType;
         annotation.IsLocked = this.getIsLockedValue(annotation, annotFromPDF, type);
     }
 
-    private updateAllowedInteractionsWithSettings(annotation: InkSignatureAnnotation | ShapeAnnotationBase |
-    PopupAnnotationBase | FreeTextAnnotationBase | TextMarkupAnnotationBase ,
-                                                  annotFromPDF: PdfSquareAnnotation | PdfInkAnnotation | PdfLineAnnotation |
-                                                  PdfEllipseAnnotation | PdfPolygonAnnotation | PdfPolyLineAnnotation |
-                                                  PdfPopupAnnotation | PdfFreeTextAnnotation | PdfTextMarkupAnnotation): string[] {
+    private updateAllowedInteractionsWithSettings(annotation: IAnnotationLockHolder,
+                                                  annotFromPDF: PdfAnnotation): string[] {
         const type: string = !isNullOrUndefined((annotation as ShapeAnnotationBase).ShapeAnnotationType) ?
             (annotation as ShapeAnnotationBase).ShapeAnnotationType : annotation.AnnotType;
         return this.getAllowedInteractionsForType(annotation, annotFromPDF, type);
     }
 
-    private getAllowedInteractionsForType(annotation: InkSignatureAnnotation | ShapeAnnotationBase |
-    PopupAnnotationBase | FreeTextAnnotationBase | TextMarkupAnnotationBase ,
-                                          annotFromPDF: PdfSquareAnnotation | PdfInkAnnotation | PdfLineAnnotation |
-                                          PdfEllipseAnnotation | PdfPolygonAnnotation | PdfPolyLineAnnotation |
-                                          PdfPopupAnnotation | PdfFreeTextAnnotation | PdfTextMarkupAnnotation,
+    private getAllowedInteractionsForType(annotation: IAnnotationLockHolder,
+                                          annotFromPDF: PdfAnnotation,
                                           type: string): string[] {
         const settings: AnnotationSettingsModel = this.getSettingsForType(annotation, annotFromPDF, type);
         if (settings && settings.isLock === true && settings.allowedInteractions) {
@@ -7703,11 +8384,11 @@ export class AnnotationRenderer {
      * geometry - when the cached appearance image is stale because the user edited or
      * resized the annotation, or when the annotation never had an appearance template.
      *
-     * @param {any} annotation - The annotation the update path is acting on.
+     * @param {IAnnotationItem} annotation - The annotation the update path is acting on.
      * @private
      * @returns {boolean} True when the appearance stream should be regenerated.
      */
-    private shouldRegenerateAppearance(annotation: any): boolean {
+    private shouldRegenerateAppearance(annotation: IAnnotationItem): boolean {
         if (isNullOrUndefined(annotation)) {
             return true;
         }
@@ -7721,17 +8402,28 @@ export class AnnotationRenderer {
     }
 
     /**
+     * Whether the wrapper geometry should be written back to the /AP appearance stream.
+     *
+     * `setAppearance(true)` regenerates the /AP stream from the current geometry. When the
+     * annotation is still rendered from its original PDF appearance template, that
+     * regeneration replaces the original /AP with a geometry derived one, so the saved PDF,
+     * the print output and the download stop matching what the viewer shows.
+     *
+     * The geometry is written back only when the annotation is actually rendered from that
+     * geometry - when the cached appearance image is stale because the user edited or
+     * resized the annotation, or when the annotation never had an appearance template.
+     *
+     * @param {IAnnotationNameHolder} annotation - The annotation the update path is acting on.
      * @private
-     * @param {any} annotation - annotation
      * @returns {void}
      */
-    public ensureUniqueAnnotName(annotation: any): void {
+    public ensureUniqueAnnotName(annotation: IAnnotationNameHolder): void {
         if (!annotation || !annotation.AnnotName) { return; }
         const original: string = annotation.AnnotName;
         if (this.annotNames.has(original)) {
             annotation.OriginalName = original;
             let suffix: number = 1;
-            let candidate: any = `${original}_${suffix}`;
+            let candidate: string = `${original}_${suffix}`;
             while (this.annotNames.has(candidate)) {
                 suffix++;
                 candidate = `${original}_${suffix}`;
@@ -7780,14 +8472,14 @@ export class AnnotationRenderer {
         let bounds: AnnotBounds[] = [];
         if (pageRotation === 0) {
             for (let i: number = 0; i < textMarkup.boundsCollection.length; i++) {
-                const boundsObject: any = textMarkup.boundsCollection[parseInt(i.toString(), 10)];
+                const boundsObject: Rectangle = textMarkup.boundsCollection[parseInt(i.toString(), 10)];
                 bounds.push(this.getBounds(boundsObject, boundsObject.height, boundsObject.width, pageRotation));
             }
         } else {
             bounds = this.getTextMarkupBounds(quadPoints, height, width, pageRotation, page);
         }
         if (textMarkup.boundsCollection && textMarkup.boundsCollection.length === 0 && textMarkup.bounds) {
-            const boundsObject: any = {
+            const boundsObject: Rectangle = {
                 x: textMarkup.bounds.x, y: textMarkup.bounds.y,
                 width: textMarkup.bounds.width, height: textMarkup.bounds.height
             };
@@ -7816,19 +8508,22 @@ export class AnnotationRenderer {
         this.updateIsLockProperty(markupAnnotation, textMarkup);
         if (textMarkup._dictionary.has('CustomData') && !isNullOrUndefined(textMarkup._dictionary.get('CustomData')))
         {
-            const customData: any = textMarkup._dictionary.get('CustomData');
+            const customData: string = textMarkup._dictionary.get('CustomData');
             if (customData != null)
             {
                 markupAnnotation.ExistingCustomData = customData;
             }
         }
+        if (textMarkup._dictionary.has('OC') && !isNullOrUndefined(textMarkup.layer)) {
+            markupAnnotation.Layer = textMarkup.layer._layerId;
+        }
         if (textMarkup._dictionary.has('AllowedInteractions')) {
             const allowedInteractions: string[] = textMarkup.getValues('AllowedInteractions');
-            const text: any = allowedInteractions[0];
+            const text: string = allowedInteractions[0];
             markupAnnotation.AllowedInteractions = JSON.parse(text);
         } else if (textMarkup._dictionary.has('allowedinteractions')) {
             const allowedInteractions: string[] = textMarkup.getValues('allowedinteractions');
-            const text: any = allowedInteractions[0];
+            const text: string = allowedInteractions[0];
             markupAnnotation.AllowedInteractions = JSON.parse(text);
         }
         if (markupAnnotation.IsLocked && this.pdfViewer.annotationSettings.allowedInteractions) {
@@ -7844,9 +8539,10 @@ export class AnnotationRenderer {
             markupAnnotation.IsPrint = (textMarkup._dictionary.get('IsPrint')) as boolean;
         }
         markupAnnotation.templateAppearanceId = (textMarkup._dictionary.get('NM')) as string;
-        const appearanceEntry: any = this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as any).appearanceCache &&
-            (this.pdfViewer.annotationModule as any).appearanceCache[markupAnnotation.templateAppearanceId];
-        if (appearanceEntry && appearanceEntry.appearanceImage) {
+        const appearanceEntry: AppearanceCacheEntry | undefined =
+            this.pdfViewer.annotationModule && (this.pdfViewer.annotationModule as Annotation).appearanceCache &&
+            (this.pdfViewer.annotationModule as Annotation).appearanceCache[markupAnnotation.templateAppearanceId];
+        if (appearanceEntry && appearanceEntry.appearanceImage instanceof HTMLImageElement) {
             markupAnnotation.hasPdfAppearance = true;
             markupAnnotation.templateAppearanceImage = appearanceEntry.appearanceImage;
         }
@@ -7955,9 +8651,15 @@ export class PointBase {
  * @hidden
  */
 export class FreeTextAnnotationBase {
+    /** Set when the free text annotation was added through `addAnnotation`. */
+    public isAddAnnotationProgramatically?: boolean;
+    /** The callout line ending style carried by an imported callout. */
+    public lineEndingStyle?: LineHeadStyle;
+    /** The client side annotation type, carried once the annotation has been rendered. */
+    public shapeAnnotationType?: string;
     public Author: string;
     public AnnotationIndex: number;
-    public AnnotationSelectorSettings: any = null;
+    public AnnotationSelectorSettings: AnnotationSelectorSettingsModel = null;
     public MarkupText: string;
     public TextMarkupColor: string = null;
     public Color: AnnotColor = null;
@@ -7985,7 +8687,7 @@ export class FreeTextAnnotationBase {
     public Flatten: boolean;
     public FlattenPopups: boolean;
     public InnerColor: string = null;
-    public Layer: PdfLayer = null;
+    public Layer: string = '';
     public Location: string;
     public Page: PdfPage = null;
     public PageTags: string = null;
@@ -8004,8 +8706,8 @@ export class FreeTextAnnotationBase {
     public FreeTextAnnotationType: string;
     public TextAlign: string;
     public Note: string = null;
-    public CustomData: { [key: string]: any } = null;
-    public AnnotationSettings: any = null;
+    public CustomData: { [key: string]: unknown } = null;
+    public AnnotationSettings: AnnotationSettingsModel = null;
     public AllowedInteractions: string[];
     public IsPrint: boolean = true;
     public IsReadonly: boolean = false;
@@ -8017,6 +8719,10 @@ export class FreeTextAnnotationBase {
     public templateAppearanceImage: HTMLImageElement;
     public isAppearanceStale: boolean = false;
     public templateAppearanceId: string = null;
+    public Status: AnnotationStatus;
+    public OriginalName: string;
+    public VertexPoints: AnnotPoint[];
+    public IsLock: boolean;
 }
 
 /**
@@ -8024,10 +8730,10 @@ export class FreeTextAnnotationBase {
  * @hidden
  */
 export class InkSignatureAnnotation {
-    public Bounds: any;
+    public Bounds: IAnnotationBounds;
     public AnnotationIndex: number;
     public AnnotationType: string;
-    public CustomData: { [key: string]: any };
+    public CustomData: { [key: string]: unknown };
     public Opacity: number;
     public StrokeColor: string;
     public Thickness: number;
@@ -8042,17 +8748,25 @@ export class InkSignatureAnnotation {
     public Note: string;
     public State: string;
     public StateModel: string;
-    public AnnotationSelectorSettings: any;
-    public AnnotationSettings: any;
+    public AnnotationSelectorSettings: AnnotationSelectorSettingsModel;
+    public AnnotationSettings: AnnotationSettingsModel;
     public AllowedInteractions: string[];
     public Comments: PopupAnnotationBase[];
     public AnnotType: string;
     public IsPrint: boolean;
     public ExistingCustomData: string;
+    public Layer: string = '';
     public hasPdfAppearance: boolean = false;
     public templateAppearanceImage: HTMLImageElement;
     public isAppearanceStale: boolean = false;
     public templateAppearanceId: string = null;
+    public IsPathData: boolean;
+    public Status: AnnotationStatus;
+    public OriginalName: string;
+    public pageIndex: number;
+    public allowedInteractions: AllowedInteraction[];
+    public ShapeAnnotationType: string;
+    public status: AnnotationStatus;
     /**
      * @hidden
      * Freehand Highlight marker restored from the PDF 'IT' = 'InkHighlight' entry
@@ -8096,7 +8810,7 @@ export class ShapeAnnotationBase {
     public ShapeAnnotationType: string;
     public Author: string;
     public AnnotationIndex: number;
-    public AnnotationSelectorSettings: any;
+    public AnnotationSelectorSettings: AnnotationSelectorSettingsModel;
     public ModifiedDate: string;
     public Subject: string;
     public Note: string;
@@ -8104,7 +8818,7 @@ export class ShapeAnnotationBase {
     public StrokeColor: string;
     public FillColor: string;
     public Opacity: number;
-    public Bounds: any; // Use 'any' for compatibility with System.Drawing.RectangleF or Syncfusion.Drawing.RectangleF
+    public Bounds: IAnnotationBounds;
     public Thickness: number;
     public BorderStyle: string;
     public BorderDashArray: number | number[];
@@ -8112,6 +8826,7 @@ export class ShapeAnnotationBase {
     public IsCloudShape: boolean;
     public CloudIntensity: number;
     public RectangleDifference: string[];
+    public Layer: string = '';
     public VertexPoints: AnnotPoint[]; // for line, polyline, and polygon annotations
     public LineHeadStart: string; // only for line and polyline annotations
     public LineHeadEnd: string; // only for line and polyline annotations
@@ -8128,10 +8843,14 @@ export class ShapeAnnotationBase {
     public FontColor: string;
     public FontSize: number;
     public FontFamily: string;
-    public CustomData: { [key: string]: any };
-    public LabelBounds: AnnotBounds;
-    public LabelSettings: any;
-    public AnnotationSettings: any;
+    public CustomData: { [key: string]: unknown };
+    /**
+     * The label bounds: `AnnotBounds` until the label is laid out, then the
+     * rectangle computed by `calculateLabelBoundsFromLoadedDocument`.
+     */
+    public LabelBounds: AnnotBounds | IRectangleAnnotation;
+    public LabelSettings: ShapeLabelSettingsModel;
+    public AnnotationSettings: AnnotationSettingsModel;
     public AllowedInteractions: string[];
     public IsPrint: boolean;
     public ExistingCustomData: string;
@@ -8166,18 +8885,31 @@ export class ShapeAnnotationBase {
  * @hidden
  */
 export class LinkAnnotationBase {
+    /** The destination of a link that was stored on the client (either casing). */
+    public destinationLocation?: IAnnotationBoundsContract;
+    /** The client side id of a stored link. */
+    public id?: string;
+    /** The status of a stored link. */
+    public status?: AnnotationStatus;
     public ShapeAnnotationType: string;
     public AnnotationIndex: number;
     public Subject: string;
     public StrokeColor: string;
-    public Bounds: any; // Use 'any' for compatibility with System.Drawing.RectangleF or Syncfusion.Drawing.RectangleF
+    public Bounds: IRectangleBoundsShape;
     public Thickness: number;
     public AnnotName: string;
     public AnnotType: string;
     public Url: string;
-    public DestinationLocation: any;
+    public DestinationLocation: {
+        X?: number;
+        Y?: number;
+        x?: number;
+        y?: number;
+    };
     public DestinationPageIndex: number;
     public ZoomValue: number;
+    public CustomData: Object;
+    public IsPrint: boolean;
 }
 
 /**
@@ -8188,12 +8920,12 @@ export class RedactionAnnotationBase {
     public ShapeAnnotationType: string;
     public AnnotationIndex: number;
     public Author: string;
-    public AnnotationSelectorSettings: any;
+    public AnnotationSelectorSettings: AnnotationSelectorSettingsModel;
     public ModifiedDate: string;
     public Subject: string;
     public Note: string;
     public IsCommentLock: boolean;
-    public Bounds: any; // Use 'any' for compatibility with System.Drawing.RectangleF or Syncfusion.Drawing.RectangleF
+    public Bounds: IAnnotationBounds | IAnnotationBounds[];
     public Thickness: number;
     public BorderStyle: string;
     public BorderDashArray: number | number[];
@@ -8210,8 +8942,8 @@ export class RedactionAnnotationBase {
     public State: string;
     public StateModel: string;
     public AnnotType: string;
-    public CustomData: { [key: string]: any };
-    public AnnotationSettings: any;
+    public CustomData: { [key: string]: unknown };
+    public AnnotationSettings: AnnotationSettingsModel;
     public AllowedInteractions: string[];
     public IsPrint: boolean;
     public ExistingCustomData: string;
@@ -8227,6 +8959,27 @@ export class RedactionAnnotationBase {
     public IsRepeat: boolean;
     public OverlayText: string;
     public RedactionType: string;
+    // The redaction payload carries these identity and lifecycle fields in addition to the
+    // ones declared above. They are read by the redaction module while the annotation is
+    // imported, so they are declared here to keep the payload self-describing.
+    public TextAlign: string;
+    public IsReadonly: boolean;
+    public OriginalName: string;
+    public Status: AnnotationStatus;
+    public allowedInteractions: AllowedInteraction[];
+    public annotationAddMode: string;
+    public annotName: string;
+    public id: string;
+    public pageIndex: number;
+    public pageNumber: number;
+    public isPrint: boolean;
+    public fillColor: string;
+    public Id: string;
+    /** The creation date of a redaction created through `addAnnotation`. */
+    public CreatedDate?: string;
+    /** The bounds of an imported redaction (older payloads name the member `Bound`). */
+    public Bound?: AnnotBounds;
+    public status: AnnotationStatus;
     constructor() {
         this.TextAlignment = null;
         this.MarkerOpacity = 1;
@@ -8254,13 +9007,15 @@ export class RedactionAnnotationBase {
  * @hidden
  */
 export class MeasureShapeAnnotationBase{
+    /** The client side status of a stored measure annotation. */
+    public status?: AnnotationStatus;
     /**
      * MeasureShapeAnnotation
      */
     public ShapeAnnotationType: string;
     public Author: string;
     public AnnotationIndex: number;
-    public AnnotationSelectorSettings: any;
+    public AnnotationSelectorSettings: AnnotationSelectorSettingsModel;
     public ModifiedDate: string;
     public Subject: string;
     public Note: string;
@@ -8268,7 +9023,7 @@ export class MeasureShapeAnnotationBase{
     public StrokeColor: string;
     public FillColor: string;
     public Opacity: number;
-    public Bounds: any; // Use 'any' for compatibility with System.Drawing.RectangleF or Syncfusion.Drawing.RectangleF
+    public Bounds: IAnnotationBounds;
     public Thickness: number;
     public BorderStyle: string;
     public BorderDashArray: number | number[];
@@ -8276,6 +9031,7 @@ export class MeasureShapeAnnotationBase{
     public IsCloudShape: boolean;
     public CloudIntensity: number;
     public RectangleDifference: string[];
+    public Layer: string = '';
     public VertexPoints: AnnotPoint[]; // for line, polyline, and polygon annotations
     public LineHeadStart: string; // only for line and polyline annotations
     public LineHeadEnd: string; // only for line and polyline annotations
@@ -8292,10 +9048,14 @@ export class MeasureShapeAnnotationBase{
     public FontColor: string;
     public FontSize: number;
     public FontFamily: string;
-    public CustomData: { [key: string]: any };
-    public LabelBounds: AnnotBounds;
-    public LabelSettings: any;
-    public AnnotationSettings: any;
+    public CustomData: { [key: string]: unknown };
+    /**
+     * The label bounds: `AnnotBounds` until the label is laid out, then the
+     * rectangle computed by `calculateLabelBoundsFromLoadedDocument`.
+     */
+    public LabelBounds: AnnotBounds | IRectangleAnnotation;
+    public LabelSettings: ShapeLabelSettingsModel;
+    public AnnotationSettings: AnnotationSettingsModel;
     public AllowedInteractions: string[];
     public IsPrint: boolean;
     public ExistingCustomData: string;
@@ -8305,6 +9065,28 @@ export class MeasureShapeAnnotationBase{
     public templateAppearanceImage: HTMLImageElement;
     public isAppearanceStale: boolean = false;
     public templateAppearanceId: string = null;
+    public CreatedDate: string;
+    public Status: AnnotationStatus;
+    public Rotate: number;
+    public OriginalName: string;
+    // The shape payload carries these lowercase runtime fields that the shape module
+    // serialises during export (stringifyShapeAnnotation) and during dash-array updates.
+    public borderDashArray: number | number[];
+    public bounds: PdfBoundsModel;
+    public strokeColor: string;
+    public fillColor: string;
+    public vertexPoints: AnnotPoint[] | PointModel[];
+    public rectangleDifference: string[];
+    public enableShapeLabel: boolean;
+    public labelBounds: AnnotBounds | PdfBoundsModel;
+    public labelFillColor: string;
+    public labelBorderColor: string;
+    public labelSettings: ShapeLabelSettingsModel;
+    public fontColor: string;
+    // The shape module resolves these lowercase runtime fields while the imported
+    // annotation is rendered (renderShapeAnnotations / updateShapeAnnotationCollections).
+    public allowedInteractions: AllowedInteraction[];
+    public annotationAddMode: string;
     constructor(shapeAnnotation: ShapeAnnotationBase) {
         this.LabelBounds = new AnnotBounds(0, 0, 0, 0);
         this.LabelContent = null;
@@ -8337,6 +9119,7 @@ export class MeasureShapeAnnotationBase{
         this.Note = shapeAnnotation.Note;
         this.Opacity = shapeAnnotation.Opacity;
         this.RectangleDifference = shapeAnnotation.RectangleDifference;
+        this.Layer = '';
         this.RotateAngle = shapeAnnotation.RotateAngle;
         this.ShapeAnnotationType = shapeAnnotation.ShapeAnnotationType;
         this.StrokeColor = shapeAnnotation.StrokeColor;
@@ -8381,7 +9164,7 @@ export class MeasureShapeAnnotationBase{
  */
 export class SignatureAnnotationBase{
     public AnnotationType: string;
-    public Bounds: any;
+    public Bounds: IRectangleBoundsShape;
     public AnnotationIndex: number;
     public Opacity: number;
     public StrokeColor: string;
@@ -8398,7 +9181,11 @@ export class SignatureAnnotationBase{
     public templateAppearanceId: string = null;
 }
 
-class Measure {
+/**
+ *
+ * @hidden
+ */
+export class Measure {
     public Ratio: string = '';
     public X: NumberFormat[] = [];
     public Distance: NumberFormat[] = [];
@@ -8409,7 +9196,11 @@ class Measure {
     public Depth: number = 0;
 }
 
-class NumberFormat {
+/**
+ *
+ * @hidden
+ */
+export class NumberFormat {
     public Unit: string;
     public ConversionFactor: number;
     public FractionalType: string;
@@ -8431,7 +9222,7 @@ class NumberFormat {
 export class PopupAnnotationBase {
     public Author: string;
     public AnnotationIndex: number;
-    public AnnotationSelectorSettings: any;
+    public AnnotationSelectorSettings: AnnotationSelectorSettingsModel;
     public ModifiedDate: string;
     public Subject: string;
     public IsLock: boolean;
@@ -8449,10 +9240,10 @@ export class PopupAnnotationBase {
     public Opacity: number;
     public StrokeColor: string;
     public Color: AnnotColor;
-    public Reference: any; // Use 'any' for compatibility with Syncfusion.Pdf.Primitives.PdfReference or similar
+    public Reference: _PdfReference;
     public AnnotType: string;
-    public CustomData: { [key: string]: any };
-    public AnnotationSettings: any;
+    public CustomData: { [key: string]: unknown };
+    public AnnotationSettings: AnnotationSettingsModel;
     public IsPrint: boolean;
     public ExistingCustomData: string;
     public Bounds: AnnotBounds;
@@ -8462,6 +9253,7 @@ export class PopupAnnotationBase {
     public templateAppearanceImage: HTMLImageElement;
     public isAppearanceStale: boolean = false;
     public templateAppearanceId: string = null;
+    public Layer: string = '';
     constructor() {
         this.AnnotationFlags = null;
         this.AnnotationSelectorSettings = null;
@@ -8479,7 +9271,7 @@ export class PopupAnnotationBase {
 export class TextMarkupAnnotationBase{
     TextMarkupAnnotationType: string;
     AnnotationIndex: number;
-    AnnotationSelectorSettings: any;
+    AnnotationSelectorSettings: AnnotationSelectorSettingsModel;
     Author: string;
     ModifiedDate: string;
     Subject: string;
@@ -8494,21 +9286,30 @@ export class TextMarkupAnnotationBase{
     State: string;
     StateModel: string;
     AnnotType: string;
-    CustomData: any;
+    CustomData: { [key: string]: unknown };
     ExistingCustomData: string;
     IsMultiSelect: boolean;
     AnnotNameCollection: string[];
     AnnotpageNumbers: number[];
-    AnnotationSettings: any;
+    AnnotationSettings: AnnotationSettingsModel;
     AllowedInteractions: string[];
     IsPrint: boolean;
     IsLocked: boolean;
     TextMarkupContent: string;
     AnnotationRotation: number;
+    Layer: string = '';
     hasPdfAppearance: boolean = false;
     templateAppearanceImage: HTMLImageElement;
     isAppearanceStale: boolean = false;
     templateAppearanceId: string = null;
+    // The text markup payload also carries the rotation, the client-side interaction list and
+    // the annotation identity fields that the redaction module reads while importing.
+    public Rotate: number;
+    public textMarkupContent: string;
+    public allowedInteractions: AllowedInteraction[];
+    public annotationAddMode: string;
+    public annotName: string;
+    public shapeAnnotationType: string;
     constructor() {
         this.AnnotationSelectorSettings = null;
         this.AnnotationSettings = null;

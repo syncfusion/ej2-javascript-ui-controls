@@ -13,218 +13,12 @@ import { AccumulationChart } from '../../accumulation-chart';
 import { StockChart } from '../../stock-chart/stock-chart';
 import { VisibleRangeModel } from '../../common/model/interface';
 import { ChartTheme, LegendShape } from '../../common/utils/enum';
+import { AxisBreakLineType } from '../utils/enum';
 export interface IChartEventArgs {
     /** Defines the name of the event. */
     name: string;
     /** Defines the event's cancellation status. */
     cancel: boolean;
-}
-/**
- * Defines the configuration used to register WebMCP tools.
- */
-export interface WebMcpToolRegistrationArgs {
-    /** Optional prefix applied to each registered WebMCP tool name. */
-    prefix?: string;
-    /** Optional tool-name allowlist or custom WebMCP tool definitions. */
-    tools?: string[] | WebMcpTool[];
-    /** Optional origins or model contexts allowed to access the tools. */
-    exposedTo?: string[];
-}
-/**
- * Defines the event arguments raised before a WebMCP tool executes.
- */
-export interface WebMcpToolExecuteEventArgs {
-    /** Cancels the tool execution when set to true. */
-    cancel?: boolean;
-    /** Name of the WebMCP tool being executed. */
-    toolName?: string;
-    /** Arguments supplied to the WebMCP tool. */
-    toolArgs?: object;
-    /** Requests user confirmation before the tool executes. */
-    showConfirmationDialog?: boolean;
-    /** Custom response returned when execution is cancelled. */
-    cancellationResponse?: string;
-}
-/**
- * Defines a WebMCP tool schema and optional execution callback.
- */
-export interface WebMcpTool {
-    /** Unique WebMCP tool name. */
-    name: string;
-    /** Natural-language tool description. */
-    description: string;
-    /** JSON Schema for tool input. */
-    inputSchema: object;
-    /** JSON Schema for tool output. */
-    outputSchema: object;
-    /** WebMCP tool annotations. */
-    annotations: object;
-    /** Tool execution callback assigned during registration. */
-    execute?: Function;
-}
-/**
- * Defines the standard WebMCP tool response envelope.
- */
-export interface WebMcpToolResponse {
-    /** Text content returned to the model context. */
-    content: {
-        type: string;
-        text: string;
-    }[];
-    /** Indicates that the tool operation failed. */
-    isError?: boolean;
-}
-/**
- * Defines the arguments used to retrieve or populate WebMCP tools.
- */
-export interface WebMcpToolExecutionArgs {
-    /** Optional names of the built-in WebMCP tools to retrieve. */
-    toolNames?: string[];
-    /** WebMCP tool definitions populated for the requested tool names. */
-    tools?: WebMcpTool[];
-}
-/**
- * Defines the arguments used to update supported chart-level properties.
- */
-export interface UpdateChartArgs {
-    /** Supported chart-level properties to apply to the chart. */
-    properties: {
-        [key: string]: any;
-    };
-}
-/**
- * Defines the arguments used to update an existing chart series.
- */
-export interface UpdateChartSeriesArgs {
-    /** Zero-based index of the chart series to update. */
-    seriesIndex: number;
-    /** Supported series properties to apply to the selected series. */
-    properties: {
-        [key: string]: any;
-    };
-}
-/**
- * Defines the arguments used to update an individual chart point.
- */
-export interface UpdateChartPointArgs {
-    /** Zero-based index of the chart series containing the point. */
-    seriesIndex: number;
-    /** Zero-based index of the chart point to update. */
-    pointIndex: number;
-    /** Data-record properties to apply to the selected chart point. */
-    properties: {
-        [key: string]: any;
-    };
-}
-/**
- * Defines the arguments used to append data records to a chart series.
- */
-export interface AppendChartDataArgs {
-    /** Zero-based index of the chart series receiving the data records. */
-    seriesIndex: number;
-    /** Data records to append to the selected chart series. */
-    data: Object[];
-    /** Optional maximum number of data records to retain in the series. */
-    maxPoints?: number;
-}
-/**
- * Defines the arguments used to remove data records from a chart series.
- */
-export interface RemoveChartPointsArgs {
-    /** Zero-based index of the chart series containing the data records. */
-    seriesIndex: number;
-    /** Zero-based index of the first data record to remove. */
-    startIndex: number;
-    /** Number of consecutive data records to remove. */
-    count: number;
-}
-/**
- * Defines the series and point indexes used to identify a chart point.
- */
-export interface ChartPointArgs {
-    /** Zero-based index of the chart series containing the point. */
-    seriesIndex: number;
-    /** Zero-based index of the chart point to retrieve. */
-    pointIndex: number;
-}
-/**
- * Defines chart-local coordinates used to retrieve the nearest chart point.
- */
-export interface ChartPointPositionArgs {
-    /** Chart-local horizontal coordinate. */
-    x: number;
-    /** Chart-local vertical coordinate. */
-    y: number;
-    /** Optional maximum pixel distance allowed from the specified coordinates. */
-    maxDistance?: number;
-}
-/**
- * Defines the arguments used to add chart annotations.
- */
-export interface AddChartAnnotationArgs {
-    /** JSON-serializable chart annotation definitions to add. */
-    annotations: Object[];
-}
-/**
- * Defines the arguments used to remove a chart annotation.
- */
-export interface RemoveChartAnnotationArgs {
-    /** Zero-based index of the chart annotation to remove. */
-    annotationIndex: number;
-}
-/**
- * Defines the arguments used to configure zoom for a chart axis.
- */
-export interface ConfigureChartZoomArgs {
-    /** Selects the x-axis or y-axis orientation. */
-    axis: 'x' | 'y';
-    /** Optional name of a secondary axis to configure. */
-    axisName?: string;
-    /** Visible proportion of the selected chart axis. */
-    zoomFactor: number;
-    /** Starting position of the zoomed range on the selected chart axis. */
-    zoomPosition: number;
-}
-/**
- * Defines the arguments used to reset zoom for a chart axis.
- */
-export interface ResetChartZoomArgs {
-    /** Optional primary axis orientation to reset. */
-    axis?: 'x' | 'y';
-    /** Optional name of a secondary axis to reset. */
-    axisName?: string;
-}
-/**
- * Defines the arguments used to retrieve chart stripline information.
- */
-export interface GetChartStriplinesArgs {
-    /** Optional primary or secondary axis name used to filter the returned striplines. */
-    axisName?: string;
-}
-/**
- * Defines the browser model context used to register WebMCP tools.
- */
-export interface ModelContext {
-    /** Registers a WebMCP tool and its optional registration settings. */
-    registerTool: Function;
-}
-/**
- * Defines the arguments used to remove a secondary chart axis.
- */
-export interface RemoveChartAxisArgs {
-    /** Optional name of the secondary axis to remove. */
-    axisName?: string;
-    /** Optional zero-based index of the secondary axis to remove. */
-    axisIndex?: number;
-    /** Indicates whether affected series bindings should be reset. */
-    resetSeriesBindings?: boolean;
-}
-/**
- * Defines the arguments used to retrieve a localized Chart label.
- */
-export interface GetChartLocalizationArgs {
-    /** Localization resource key to resolve. */
-    key: string;
 }
 export interface IAnimationCompleteEventArgs extends IChartEventArgs {
     /** Defines the series that has completed animation. */
@@ -397,6 +191,26 @@ export interface IAxisLabelRenderEventArgs extends IChartEventArgs {
     value: number;
     /** Defines the font style of the axis label. */
     labelStyle: FontModel;
+}
+export interface IAxisBreakRenderEventArgs extends IChartEventArgs {
+    /** Defines the axis to which the break belongs. */
+    axis: Axis;
+    /** Defines the resolved start of the break. A Date for DateTime axes. */
+    start: Object;
+    /** Defines the resolved end of the break. A Date for DateTime axes. */
+    end: Object;
+    /** Defines the gap, in pixels, between the two segments. */
+    gap: number;
+    /** Defines the shape of the marker lines. */
+    lineType: AxisBreakLineType;
+    /** Defines the fill of the gap area. */
+    fill: string;
+    /** Defines the opacity of the gap fill (default 0.9). */
+    opacity: number;
+    /** Defines the stroke of the marker lines. */
+    border: BorderModel;
+    /** Defines the amplitude, in pixels, of a wave or zigzag. */
+    amplitude: number;
 }
 export interface IAxisLabelClickEventArgs extends IChartEventArgs {
     /** Defines the chart instance where the label was clicked. */

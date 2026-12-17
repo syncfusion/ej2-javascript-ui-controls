@@ -10,13 +10,21 @@ import { RadioButton } from '@syncfusion/ej2-buttons';
 import { NumericTextBox } from '@syncfusion/ej2-inputs';
 import { localize } from '../localization/localization';
 
-/** Zoom choice committed by the dialog. */
+/**
+ * Zoom choice committed by the dialog.
+ *
+ * @private
+ */
 export type ZoomChoice =
     | { kind: 'fit-window' }
     | { kind: 'fit-width' }
     | { kind: 'percent'; percent: number };
 
-/** Host contract for the Zoom dialog. */
+/**
+ * Host contract for the Zoom dialog.
+ *
+ * @private
+ */
 export interface ZoomDialogHost {
     /** Whether the shell is rendered right-to-left. */
     readonly enableRtl?: boolean;
@@ -34,7 +42,11 @@ export interface ZoomDialogHost {
     setZoom(percent: number): void;
 }
 
-/** Preset radio options shown in the dialog, in display order. */
+/**
+ * Preset radio options shown in the dialog, in display order.
+ *
+ * @private
+ */
 export const ZOOM_DIALOG_OPTIONS: { value: string; label: string; }[] = [
     { value: 'fit-window', label: 'Fit to window' },
     { value: 'fit-width', label: 'Fit to width' },
@@ -56,6 +68,7 @@ const MAX_ZOOM: number = 400;
  * @param {string} value - Selected radio value
  * @param {number} custom - Custom percentage input
  * @returns {ZoomChoice|null} Choice, or null when the custom value is invalid
+ * @private
  */
 export function resolveZoomChoice(value: string, custom: number): ZoomChoice | null {
     if (value === 'fit-window') {
@@ -73,7 +86,9 @@ export function resolveZoomChoice(value: string, custom: number): ZoomChoice | n
 
 /**
  * Modal Zoom dialog controller.
+ *
  * @constructor
+ * @private
  */
 export class ZoomDialog {
     private readonly host: ZoomDialogHost;

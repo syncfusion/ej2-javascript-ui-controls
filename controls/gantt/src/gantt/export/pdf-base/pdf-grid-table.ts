@@ -1,7 +1,6 @@
 import { PdfGanttCellStyle, PdfGanttFontStyle } from './../../base/interface';
-import { PdfTreeGrid } from '../pdf-treegrid';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
-import { PdfPaddings } from './index';
+import { PdfPaddings } from './pdf-borders';
 import {
     RectangleF, PdfTextAlignment, PdfBorderOverlapStyle, PointF, PdfDashStyle,
     PdfLineCap, PdfSolidBrush, PdfStandardFont, PdfTrueTypeFont
@@ -10,6 +9,31 @@ import { SizeF, PdfBrush, PdfPen, PdfFontStyle, PdfFont, PdfGraphics, PdfBitmap,
 import { PdfStringFormat, PdfStringLayouter, PdfStringLayoutResult } from '@syncfusion/ej2-pdf-export';
 
 /**@hidden*/
+
+export interface PdfTreeGrid {
+    size: SizeF;
+    columns: {
+        count: number;
+        getColumn(index: number): PdfTreeGridColumn;
+        columns: PdfTreeGridColumn[];
+    };
+    rows: {
+        count: number;
+        getRow(index: number): PdfTreeGridRow;
+        rowCollection: PdfTreeGridRow[];
+    };
+    style: any;
+    rowHeight: number;
+    ganttStyle: any;
+    allowRowBreakAcrossPages: boolean;
+    enableHeader: boolean;
+    isFitToWidth: boolean;
+    measureColumnsWidth(bounds?: RectangleF): void;
+}
+
+function isPdfTreeGrid(value: any): value is PdfTreeGrid {
+    return !!value && typeof value === 'object' && 'size' in value && 'columns' in value && 'rows' in value;
+}
 
 export class PdfTreeGridCell {
     /**
@@ -95,6 +119,12 @@ export class PdfTreeGridCell {
     }
     public set width(value: number) {
         this.cellWidth = value;
+    }
+    public get getCellWidth(): number {
+        if (this.cellWidth === 0) {
+            this.cellWidth = this.measureWidth();
+        }
+        return this.cellWidth;
     }
 
     private measureWidth(): number {
@@ -192,6 +222,9 @@ export class PdfTreeGridCell {
      */
     public draw(graphics: PdfGraphics, bounds: RectangleF, cancelSubsequentSpans: boolean, leftAdjustment: number): PdfStringLayoutResult {
         let result: PdfStringLayoutResult = null; const padding: number = 10;
+        // Keep the wrap width equal to the measured width; inset right-aligned text by shifting x instead of narrowing the width.
+        const isRightAligned: boolean = this.style.format && this.style.format.alignment === PdfTextAlignment.Right;
+        const rightInset: number = (isRightAligned && this.style.padding) ? this.style.padding.right : 0;
         // if (cancelSubsequentSpans) {
         //     // Cancel all subsequent cell spans, if no space exists.
         //     const currentCellIndex: number = this.row.cells.indexOf(this);
@@ -282,7 +315,7 @@ export class PdfTreeGridCell {
             if (this.finishedDrawingCell) {
                 temp = (this.remainingString === '') ? this.remainingString : this.value as string;
                 /* eslint-disable-next-line */
-                graphics.drawString(temp, customisedFont, textPen, customisedBrush, (innerLayoutArea.x + leftAdjustment + (imageBounds.width ? imageBounds.width + 8 : 0)), this.isHeaderCell ? innerLayoutArea.y - 16 : innerLayoutArea.y - this.style.padding.bottom, (innerLayoutArea.width - leftAdjustment - padding), (innerLayoutArea.height - padding), this.style.format);            } else {
+                graphics.drawString(temp, customisedFont, textPen, customisedBrush, (innerLayoutArea.x + leftAdjustment + (imageBounds.width ? imageBounds.width + 8 : 0) - rightInset), this.isHeaderCell ? innerLayoutArea.y - 16 : innerLayoutArea.y - this.style.padding.bottom, (innerLayoutArea.width - leftAdjustment - padding), (innerLayoutArea.height - padding), this.style.format);            } else {
                 /* eslint-disable-next-line */
                 graphics.drawString(this.remainingString, customisedFont, textPen, customisedBrush, (innerLayoutArea.x + leftAdjustment), this.isHeaderCell ? innerLayoutArea.y - 16 : innerLayoutArea.y, this.style.format);
             }
@@ -309,7 +342,7 @@ export class PdfTreeGridCell {
             if (this.finishedDrawingCell) {
                 temp = (this.remainingString === '') ? this.remainingString : this.value as string;
                 /* eslint-disable-next-line */
-                graphics.drawString(temp, customisedFont, textPen, customisedBrush, (innerLayoutArea.x + leftAdjustment), this.isHeaderCell ? innerLayoutArea.y - 16 : (innerLayoutArea.y - this.style.padding.bottom) - 3, (innerLayoutArea.width - leftAdjustment - padding), (innerLayoutArea.height - padding), this.style.format);            } else {
+                graphics.drawString(temp, customisedFont, textPen, customisedBrush, (innerLayoutArea.x + leftAdjustment - rightInset), this.isHeaderCell ? innerLayoutArea.y - 16 : (innerLayoutArea.y - this.style.padding.bottom) - 3, (innerLayoutArea.width - leftAdjustment - padding), (innerLayoutArea.height - padding), this.style.format);            } else {
                 /* eslint-disable-next-line */
                 graphics.drawString(this.remainingString, customisedFont, textPen, customisedBrush, (innerLayoutArea.x + leftAdjustment), this.isHeaderCell ? innerLayoutArea.y - 16 : innerLayoutArea.y, this.style.format);
             }
@@ -370,8 +403,8 @@ export class PdfTreeGridCell {
         //Add Padding value to its Cell Bounds
         const returnBounds: RectangleF = new RectangleF(new PointF(bounds.x, bounds.y), new SizeF(bounds.width, bounds.height));
         const cellPadding: PdfPaddings = this.style.padding;
-        if (this.value instanceof PdfTreeGrid) {
-            const size: SizeF = (this.value as PdfTreeGrid).size;
+        if (isPdfTreeGrid(this.value)) {
+            const size: SizeF = this.value.size;
             if (this.style.format.alignment === PdfTextAlignment.Center) {
                 returnBounds.x += cellPadding.left + (returnBounds.width - size.width) / 2;
                 returnBounds.y += cellPadding.top + (returnBounds.height - size.height) / 2;

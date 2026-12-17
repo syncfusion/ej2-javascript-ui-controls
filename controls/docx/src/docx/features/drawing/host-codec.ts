@@ -23,13 +23,14 @@
 import { BodyBlockParseContext } from '../../core/registry/block-handlers';
 import { parseBodyBlocks, serializeBodyBlocks } from '../document/body-blocks';
 import { BlockContent } from '../document/paragraph';
-import { Emus, emuToPoint, emus } from '../document/length';
+import { Emus, emuToPoint } from '../document/length';
 import { isWml, WML, wmlElement } from '../document/wml';
 import { MARKUP_COMPATIBILITY_NAMESPACE } from '../../core/mc/index';
 import { OpenXmlAttribute, OpenXmlChild, OpenXmlElement } from '../../core/xml/index';
 import { HorizontalAlignment, HorizontalOrigin, TextWrappingStyle, TextWrappingType, VerticalAlignment, VerticalOrigin, isHorizontalAlignmentWire, isVerticalAlignmentWire, isHorizontalOrigin, isVerticalOrigin, isTextWrappingTypeWire, HorizontalAlignment as HorizontalAlignmentType, HorizontalOrigin as HorizontalOriginType, TextWrappingStyle as TextWrappingStyleType, TextWrappingType as TextWrappingTypeType, VerticalAlignment as VerticalAlignmentType, VerticalOrigin as VerticalOriginType } from '../images/layout-types';
-import { buildFillElement, buildLineElement, findSpPrElement, LineCap, LineEndSize, LineEndType, LineDashing } from './sp-pr';
+import { AuthoredFill, AuthoredLine, buildFillElement, buildLineElement, findSpPrElement, LineCap, LineEndSize, LineEndType, LineDashing } from './sp-pr';
 import { NamespaceDeclaration } from '../../core/xml/model';
+
 /**
  * @private
  */
@@ -83,8 +84,10 @@ export const ROTATION_UNITS_PER_DEGREE: number = 60000;
  */
 export type DrawingHostPlacement = 'inline' | 'anchor';
 /**
+ * Author / rebuild input for dual AC shape host.
+ *
  * @private
- * Author / rebuild input for dual AC shape host. */
+ */
 export interface EncodeDrawingShapeInput {
     readonly placement: DrawingHostPlacement;
     readonly widthEmu: Emus;
@@ -180,35 +183,14 @@ export interface EncodeDrawingShapeInput {
      *
      * @private
      */
-    readonly fill?: {
-        readonly kind: 'solid';
-        readonly srgb: string;
-        /** DrawingML `a:alpha/@val` (0…100000). Omitted = opaque. */
-        readonly alpha?: number | undefined;
-    } | {
-        readonly kind: 'none';
-    };
+    readonly fill?: AuthoredFill;
     /**
      * Line MVP for authored/rebuilt spPr. When undefined and a residual `a:ln`
      * exists, the residual line element is preserved.
      *
      * @private
      */
-    readonly line?: {
-        readonly kind: 'solid';
-        readonly widthEmu?: Emus | undefined;
-        readonly srgb: string;
-        readonly dash?: LineDashing | undefined;
-        readonly cap?: LineCap | undefined;
-        readonly beginArrowType?: LineEndType | undefined;
-        readonly beginArrowSize?: LineEndSize | undefined;
-        readonly endArrowType?: LineEndType | undefined;
-        readonly endArrowSize?: LineEndSize | undefined;
-    } | {
-        readonly kind: 'none';
-        readonly widthEmu?: Emus | undefined;
-        readonly cap?: LineCap | undefined;
-    };
+    readonly line?: AuthoredLine;
     /**
      * Original drawing residual for preserving wrap / position / host attrs when
      * rebuild does not dirty modeled layout.
@@ -245,6 +227,12 @@ export interface EncodeDrawingShapeInput {
      * @private
      */
     readonly groupChildElements?: ReadonlyArray<OpenXmlElement> | undefined;
+    /**
+     * A ready `a:graphic` (for example the chart graphic) written instead of a generated shape or group.
+     *
+     * @private
+     */
+    readonly graphic?: OpenXmlElement | undefined;
 }
 /**
  * Author / rebuild input for dual AC wordprocessing group host.
@@ -287,8 +275,10 @@ export interface EncodeGroupInput {
     readonly children: ReadonlyArray<OpenXmlElement>;
 }
 /**
+ * Wrap + distance state read from residual DrawingML host.
+ *
  * @private
- * Wrap + distance state read from residual DrawingML host. */
+ */
 export interface DrawingWrapState {
     readonly placement: DrawingHostPlacement | undefined;
     readonly wrapping: TextWrappingStyleType;
@@ -308,8 +298,10 @@ export interface DrawingWrapState {
     readonly presetGeometry: string | undefined;
 }
 /**
+ * H/V position state read from residual DrawingML host.
+ *
  * @private
- * H/V position state read from residual DrawingML host. */
+ */
 export interface DrawingPositionState {
     readonly horizontalOrigin: HorizontalOriginType | undefined;
     readonly verticalOrigin: VerticalOriginType | undefined;
@@ -323,8 +315,10 @@ export interface DrawingPositionState {
     readonly verticalAlignment: VerticalAlignmentType | undefined;
 }
 /**
+ * Identity fields patched onto residual `wp:docPr`.
+ *
  * @private
- * Identity fields patched onto residual `wp:docPr`. */
+ */
 export interface DrawingDocPrIdentity {
     readonly name: string | undefined;
     readonly title: string | undefined;
@@ -332,8 +326,10 @@ export interface DrawingDocPrIdentity {
     readonly docPrId: number | undefined;
 }
 /**
+ * Layout fields for residual hydrate / layout dirty patch.
+ *
  * @private
- * Layout fields for residual hydrate / layout dirty patch. */
+ */
 export interface DrawingLayoutState {
     readonly widthEmu: Emus | undefined;
     readonly heightEmu: Emus | undefined;
@@ -343,8 +339,10 @@ export interface DrawingLayoutState {
     readonly lockAspectRatio: boolean;
 }
 /**
+ * Layout patch payload (identity optional when only structure-adjacent).
+ *
  * @private
- * Layout patch payload (identity optional when only structure-adjacent). */
+ */
 export interface DrawingLayoutPatch extends DrawingDocPrIdentity {
     readonly widthEmu: Emus;
     readonly heightEmu: Emus;
@@ -772,8 +770,13 @@ export function buildWpgGroup(input: EncodeDrawingShapeInput): OpenXmlElement {
         attributes: xfrmAttrs,
         children: xfrmChildren
     });
+    // The group's own fill, line and effects (`EG_FillProperties`, `a:ln`, effects, `extLst`) live in `wpg:grpSpPr` after
+    // `a:xfrm`; a rebuilt host keeps them as loaded, only the transform is regenerated.
+    const preservedGrpSpPr: OpenXmlElement = input.preservedHost !== undefined ? findFirstElement(input.preservedHost, WPG_NS, 'grpSpPr') : undefined;
+    const keptProperties: OpenXmlElement[] = preservedGrpSpPr === undefined ? [] : elementChildrenOf(preservedGrpSpPr).filter(
+        (c: OpenXmlElement) => !isElement(c, A_NS, 'xfrm'));
     const grpSpPr: OpenXmlElement = xmlElement(WPG_NS, 'wpg', 'grpSpPr', {
-        children: [xfrm]
+        children: [xfrm, ...keptProperties]
     });
     return xmlElement(WPG_NS, 'wpg', 'wgp', {
         namespaceDeclarations: [{ prefix: 'wpg', namespaceUri: WPG_NS }],
@@ -782,8 +785,7 @@ export function buildWpgGroup(input: EncodeDrawingShapeInput): OpenXmlElement {
 }
 /**
  * Build a nested bare `wps:wsp` for group/canvas children.
- * Carries `wps:cNvPr` identity after `wps:cNvSpPr` (fixture / Word order used
- * by tests). No dual AC wrapper — nested children are bare wsp.
+ * Carries `wps:cNvPr` identity before `wps:cNvSpPr` (schema and Word order). No dual AC wrapper — nested children are bare wsp.
  *
  * @param {EncodeDrawingShapeInput} input - The input.
  * @returns {OpenXmlElement} The result.
@@ -799,8 +801,7 @@ export function buildNestedWpsShape(input: EncodeDrawingShapeInput): OpenXmlElem
     const cNvSpPr: OpenXmlElement = xmlElement(WPS_NS, 'wps', 'cNvSpPr', {
         attributes: hasTxbx ? [attr('txBox', '1')] : []
     });
-    // Nested identity: wps:cNvPr (id/name/title/descr). Fixture order is
-    // cNvSpPr then cNvPr (tests assert ChildA / NestedRect via these attrs).
+    // Nested identity: wps:cNvPr (id/name/title/descr), the first child of the shape as the schema requires.
     const cNvPrAttrs: OpenXmlAttribute[] = [
         attr('id', String(input.docPrId)),
         attr('name', input.name)
@@ -817,8 +818,8 @@ export function buildNestedWpsShape(input: EncodeDrawingShapeInput): OpenXmlElem
     const residualStyle: OpenXmlElement = input.preservedHost !== undefined
         ? findFirstElement(input.preservedHost, WPS_NS, 'style')
         : undefined;
-    // Match fixture child order: cNvSpPr, cNvPr, spPr, style?, txbx?, bodyPr.
-    const children: OpenXmlElement[] = [cNvSpPr, cNvPr, spPr];
+    // CT_WordprocessingShape order (wordprocessingShape.xsd): cNvPr?, cNvSpPr, spPr, style?, txbx?, bodyPr.
+    const children: OpenXmlElement[] = [cNvPr, cNvSpPr, spPr];
     if (residualStyle !== undefined) {
         children.push(cloneElement(residualStyle));
     }
@@ -847,6 +848,9 @@ export function buildNestedWpsShape(input: EncodeDrawingShapeInput): OpenXmlElem
     });
 }
 function buildGraphic(input: EncodeDrawingShapeInput): OpenXmlElement {
+    if (input.graphic !== undefined) {
+        return input.graphic;
+    }
     if (input.groupChildElements !== undefined) {
         const graphicData: OpenXmlElement = xmlElement(A_NS, 'a', 'graphicData', {
             attributes: [attr('uri', WPG_NS)],
@@ -879,7 +883,7 @@ export function parseDrawingWrapping(host: OpenXmlElement, placement: DrawingHos
         return TextWrappingStyle.Inline;
     }
     if (findFirstElement(host, WP_NS, 'wrapNone') !== undefined) {
-        return TextWrappingStyle.None;
+        return parseOnOffAttr(host, 'behindDoc') ? TextWrappingStyle.BehindText : TextWrappingStyle.None;
     }
     if (findFirstElement(host, WP_NS, 'wrapSquare') !== undefined) {
         return TextWrappingStyle.Square;
@@ -976,9 +980,28 @@ function rebuildWrapWithWrapText(residualWrap: OpenXmlElement, wrapType: TextWra
 }
 
 /**
+ * Rectangular `wp:wrapPolygon` covering the whole shape (CT_WrapPath, 21600 unit grid),
+ * used when Tight/Through is authored without a residual polygon.
+ *
+ * @returns {OpenXmlElement} The result.
+ */
+function buildDefaultWrapPolygon(): OpenXmlElement {
+    const point: (name: string, x: string, y: string) => OpenXmlElement = (name: string, x: string, y: string): OpenXmlElement =>
+        xmlElement(WP_NS, 'wp', name, { attributes: [attr('x', x), attr('y', y)] });
+    return xmlElement(WP_NS, 'wp', 'wrapPolygon', {
+        attributes: [attr('edited', '0')],
+        children: [
+            point('start', '0', '0'),
+            point('lineTo', '0', '21600'),
+            point('lineTo', '21600', '21600'),
+            point('lineTo', '21600', '0'),
+            point('lineTo', '0', '0')
+        ]
+    });
+}
+/**
  * Build wrap element from modeled style.
- * Tight/through require wrapPolygon; without residual polygon, fall back to wrapNone
- * (library does not invent polygons — images parity).
+ * Tight/through use the residual polygon when present, otherwise a default rectangular one.
  * When residual matches style but modeled wire wrapType differs, rebuild with
  * corrected wrapText and preserve residual children/attrs.
  *
@@ -1026,8 +1049,18 @@ export function buildWrapElement(
     case TextWrappingStyle.TopAndBottom:
         return xmlElement(WP_NS, 'wp', 'wrapTopAndBottom');
     case TextWrappingStyle.Tight:
+        return xmlElement(WP_NS, 'wp', 'wrapTight', {
+            attributes: [attr('wrapText', wireWrapText)],
+            children: [buildDefaultWrapPolygon()]
+        });
     case TextWrappingStyle.Through:
-        // CT_WrapPath requires wrapPolygon; library does not invent vertices.
+        return xmlElement(WP_NS, 'wp', 'wrapThrough', {
+            attributes: [attr('wrapText', wireWrapText)],
+            children: [buildDefaultWrapPolygon()]
+        });
+    case TextWrappingStyle.BehindText:
+    case TextWrappingStyle.InFrontOfText:
+        // Carried by wp:anchor/@behindDoc; the schema still requires a wrap child.
         return xmlElement(WP_NS, 'wp', 'wrapNone');
     case TextWrappingStyle.Inline:
         // Encode path never places Inline wrap on anchor (coerced earlier).
@@ -2288,6 +2321,7 @@ function buildVmlStrokeChild(input: EncodeDrawingShapeInput): OpenXmlElement | u
         strokeAttrs.push(attr('on', 'f'));
     }
     else {
+        // A gradient or patterned line has no VML equivalent here: the fallback keeps stroke geometry only.
         const endcap: string = mapLineCapToVmlEndcap(line.cap);
         if (endcap !== undefined) {
             strokeAttrs.push(attr('endcap', endcap));
@@ -2300,7 +2334,7 @@ function buildVmlStrokeChild(input: EncodeDrawingShapeInput): OpenXmlElement | u
         if (line.widthEmu !== undefined) {
             strokeAttrs.push(attr('weight', emuToPointsString(line.widthEmu)));
         }
-        const color: string = srgbToVmlColor(line.srgb);
+        const color: string = line.srgb === undefined ? undefined : srgbToVmlColor(line.srgb);
         if (color !== undefined) {
             strokeAttrs.push(attr('color', color));
         }
@@ -2358,12 +2392,15 @@ export function buildVmlFallbackStub(input: EncodeDrawingShapeInput): OpenXmlEle
         if (input.fill.kind === 'none') {
             shapeAttrs.push(attr('filled', 'f'));
         }
-        else {
+        else if (input.fill.kind === 'solid') {
             const color: string = srgbToVmlColor(input.fill.srgb);
             if (color !== undefined) {
                 shapeAttrs.push(attr('filled', 't'));
                 shapeAttrs.push(attr('fillcolor', color));
             }
+        }
+        else {
+            shapeAttrs.push(attr('filled', 't'));
         }
     }
     // AG_ShapeAttributes: stroked / strokecolor / strokeweight.
@@ -2373,7 +2410,7 @@ export function buildVmlFallbackStub(input: EncodeDrawingShapeInput): OpenXmlEle
         }
         else {
             shapeAttrs.push(attr('stroked', 't'));
-            const color: string = srgbToVmlColor(input.line.srgb);
+            const color: string = input.line.srgb === undefined ? undefined : srgbToVmlColor(input.line.srgb);
             if (color !== undefined) {
                 shapeAttrs.push(attr('strokecolor', color));
             }
@@ -2385,7 +2422,7 @@ export function buildVmlFallbackStub(input: EncodeDrawingShapeInput): OpenXmlEle
     const children: OpenXmlElement[] = [];
     // v:fill opacity when solid fill has non-opaque transparency (public t = 100 - opacity%).
     if (input.fill !== undefined && input.fill.kind === 'solid') {
-        const solidFill: { readonly kind: 'solid'; readonly srgb: string; readonly alpha?: number; } = input.fill;
+        const solidFill: { readonly kind: 'solid'; readonly srgb: string; readonly alpha?: number | undefined; } = input.fill;
         if (solidFill.alpha !== undefined) {
             const publicTransparency: number = Math.round(100 - solidFill.alpha / 1000);
             if (publicTransparency > 0 && publicTransparency <= 100) {
@@ -2937,8 +2974,12 @@ export function isNestedDrawingResidual(root: OpenXmlElement): boolean {
     }
     return false;
 }
+// A nested group carries its own `wpg:cNvPr` as a direct child; the first descendant match would be a child shape's.
+function directCNvPr(root: OpenXmlElement): OpenXmlElement | undefined {
+    return root.children.find((c: OpenXmlChild): c is OpenXmlElement => c.kind === 'element' && c.localName === 'cNvPr' && (c.namespaceUri === WPS_NS || c.namespaceUri === WPG_NS));
+}
 /**
- * Read nested `cNvPr` identity from bare `wps:wsp` / `wpg:grpSp` residual.
+ * Read nested `cNvPr` identity from a bare nested shape/group residual (own direct child first).
  *
  * @param {OpenXmlElement} root - The root.
  * @returns {DrawingDocPrIdentity} The result.
@@ -2946,7 +2987,7 @@ export function isNestedDrawingResidual(root: OpenXmlElement): boolean {
  */
 export function readCNvPrIdentity(root: OpenXmlElement): DrawingDocPrIdentity {
     let ts3322: any;
-    const cNvPr: OpenXmlElement = ((ts3322 = findFirstElement(root, WPS_NS, 'cNvPr')), ts3322 != null ? ts3322 : findFirstElement(root, WPG_NS, 'cNvPr'));
+    const cNvPr: OpenXmlElement = ((ts3322 = directCNvPr(root)), ts3322 != null ? ts3322 : ((ts3322 = findFirstElement(root, WPS_NS, 'cNvPr')), ts3322 != null ? ts3322 : findFirstElement(root, WPG_NS, 'cNvPr')));
     if (cNvPr === undefined) {
         return { name: undefined, title: undefined, description: undefined, docPrId: undefined };
     }
@@ -2963,6 +3004,67 @@ export function readCNvPrIdentity(root: OpenXmlElement): DrawingDocPrIdentity {
     };
 }
 /**
+ * Finds the element that carries the `hidden` flag: `wp:docPr` of a DrawingML host, or the nested `cNvPr`.
+ *
+ * @param {OpenXmlElement} root - The residual root.
+ * @returns {OpenXmlElement | undefined} The properties element, or undefined when the markup has none.
+ */
+function hiddenCarrier(root: OpenXmlElement): OpenXmlElement | undefined {
+    if (isNestedDrawingResidual(root)) {
+        const nested: OpenXmlElement = directCNvPr(root);
+        if (nested !== undefined) {
+            return nested;
+        }
+        const wps: OpenXmlElement = findFirstElement(root, WPS_NS, 'cNvPr');
+        return wps !== undefined ? wps : findFirstElement(root, WPG_NS, 'cNvPr');
+    }
+    const drawing: OpenXmlElement = preferredDrawingElement(root) != null ? preferredDrawingElement(root) : (isWml(root, 'drawing') ? root : undefined);
+    if (drawing === undefined) {
+        return undefined;
+    }
+    const inline: OpenXmlElement = findFirstElement(drawing, WP_NS, 'inline');
+    const host: OpenXmlElement = inline != null ? inline : findFirstElement(drawing, WP_NS, 'anchor');
+    return host === undefined ? undefined : findFirstElement(host, WP_NS, 'docPr');
+}
+/**
+ * Reads the `hidden` flag of `wp:docPr` / `cNvPr` (.NET `ShapeBase.Visible` is its inverse).
+ *
+ * @param {OpenXmlElement} root - The residual root.
+ * @returns {boolean | undefined} True when hidden, false when shown, undefined when the markup has no carrier.
+ * @private
+ */
+export function readResidualHidden(root: OpenXmlElement): boolean | undefined {
+    const carrier: OpenXmlElement = hiddenCarrier(root);
+    if (carrier === undefined) {
+        return undefined;
+    }
+    const raw: string = attributeValue(carrier, '', 'hidden');
+    return raw === '1' || raw === 'true';
+}
+/**
+ * Deep-clones the residual and sets or clears the `hidden` flag of `wp:docPr` / `cNvPr`.
+ *
+ * @param {OpenXmlElement} residual - The residual.
+ * @param {boolean} hidden - True to write `hidden="1"`; false to remove the attribute.
+ * @returns {OpenXmlElement} The patched copy.
+ * @private
+ */
+export function patchResidualHidden(residual: OpenXmlElement, hidden: boolean): OpenXmlElement {
+    const cloned: OpenXmlElement = cloneElement(residual);
+    const carrier: OpenXmlElement = hiddenCarrier(cloned);
+    if (carrier === undefined) {
+        return cloned;
+    }
+    const kept: OpenXmlAttribute[] = carrier.attributes.filter((a: OpenXmlAttribute) => !(a.namespaceUri === '' && a.localName === 'hidden'));
+    if (hidden) {
+        kept.push(attr('hidden', '1'));
+    }
+    (carrier as {
+        attributes: ReadonlyArray<OpenXmlAttribute>;
+    }).attributes = kept;
+    return cloned;
+}
+/**
  * Deep-clone nested residual and patch `cNvPr` identity attributes only
  * (identity dirty on group/canvas children).
  *
@@ -2974,7 +3076,7 @@ export function readCNvPrIdentity(root: OpenXmlElement): DrawingDocPrIdentity {
 export function patchResidualCNvPr(residual: OpenXmlElement, identity: DrawingDocPrIdentity): OpenXmlElement {
     let ts3323: any;
     const cloned: OpenXmlElement = cloneElement(residual);
-    const cNvPr: OpenXmlElement = ((ts3323 = findFirstElement(cloned, WPS_NS, 'cNvPr')), ts3323 != null ? ts3323 : findFirstElement(cloned, WPG_NS, 'cNvPr'));
+    const cNvPr: OpenXmlElement = ((ts3323 = directCNvPr(cloned)), ts3323 != null ? ts3323 : ((ts3323 = findFirstElement(cloned, WPS_NS, 'cNvPr')), ts3323 != null ? ts3323 : findFirstElement(cloned, WPG_NS, 'cNvPr')));
     if (cNvPr === undefined) {
         return cloned;
     }

@@ -1,6 +1,6 @@
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { Command } from '../../core/commands/types';
-import type { ExtensionDefinition, ExtensionOptions } from '../types';
+import type { ExtensionDefinition } from '../../core/extensions/types';
 import { textStyleExtension } from '../text-style/text-style';
 import { setFontSizeCommand } from './commands/set-font-size';
 import { unsetFontSizeCommand } from './commands/unset-font-size';
@@ -23,7 +23,7 @@ import { unsetFontSizeCommand } from './commands/unset-font-size';
  * - Relative units: em, rem, % (`1.2em`, `0.9rem`, `150%`)
  * - CSS keywords: small, medium, large, x-large (`large`)
  *
- * @type {ExtensionDefinition<ExtensionOptions>}
+ * @type {ExtensionDefinition}
  *
  * @example
  * ```typescript
@@ -45,24 +45,13 @@ import { unsetFontSizeCommand } from './commands/unset-font-size';
  * @see setFontSizeCommand for direct command usage
  * @see textStyleExtension for the shared mark storage
  */
-export const fontSizeExtension: ExtensionDefinition<ExtensionOptions> = defineExtension({
+export const fontSizeExtension: ExtensionDefinition = defineExtension({
     /**
      * Unique extension identifier used to register and reference this extension.
      *
      * @type {string}
      */
     name: 'fontSize',
-
-    /**
-     * Adds options to the fontSizeExtension.
-     *
-     * @returns {ExtensionOptions} The default configuration.
-     */
-    defineOptions(): ExtensionOptions {
-        return {
-            htmlAttributes: {}
-        };
-    },
 
     /**
      * Registers the required dependencies for this extension.

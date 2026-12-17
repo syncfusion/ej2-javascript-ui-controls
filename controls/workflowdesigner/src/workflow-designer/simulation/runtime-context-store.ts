@@ -76,7 +76,9 @@ export class RuntimeContextStore {
      * @private
      */
     public recordStep(id: string, stepType: WorkflowStepType | string, name: string, response: unknown): void {
-        const result: WorkflowStepResult = { id, stepType: String(stepType) as WorkflowStepType, name, response: response as Object };
+        const result: WorkflowStepResult = {
+            id, stepType: String(stepType) as WorkflowStepType, label: name, response: response as Object
+        };
         this.history.push({ ...result });
         if (!this.context.nodes) {
             this.context.nodes = {};

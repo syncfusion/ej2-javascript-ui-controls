@@ -1117,8 +1117,11 @@ export class Filter implements IAction {
             }
             if (e.action === 'altDownArrow' && this.parent.filterSettings.showFilterBarOperator) {
                 const dropDownListInput: Element = closest(target, 'span').querySelector('.e-filterbaroperator');
-                (<EJ2Intance>dropDownListInput).ej2_instances[0].showPopup();
-                (dropDownListInput as HTMLElement).focus();
+                if (dropDownListInput &&
+                    (<EJ2Intance>dropDownListInput).ej2_instances) {
+                    (<EJ2Intance>dropDownListInput).ej2_instances[0].showPopup();
+                    (dropDownListInput as HTMLElement).focus();
+                }
             }
             if ((this.filterSettings.mode === 'Immediate' || (e.keyCode === 13 &&
                 !(e.target as HTMLElement).classList.contains('e-filterbaroperator')))

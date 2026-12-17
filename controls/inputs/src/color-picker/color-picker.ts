@@ -1830,6 +1830,26 @@ export class ColorPicker extends Component<HTMLInputElement> implements INotifyP
     private destroyOtherComp(): void {
         if (this.isPicker()) {
             const popup: HTMLElement = closest(this.hueSlider.element, '.e-color-picker') as HTMLElement;
+            const hexInputColl: NodeListOf<HTMLElement> = popup.querySelectorAll('.e-hex');
+            for (let i: number = 0; i < hexInputColl.length; i++) {
+                const hexEle: HTMLElement = hexInputColl[i as number];
+                Input.destroy(
+                    {
+                        element: hexEle as HTMLInputElement,
+                        floatLabelType: 'Always',
+                        properties: {
+                            placeholder: 'HEX',
+                            enableRtl: this.enableRtl,
+                            enabled: !this.disabled,
+                            readonly: this.isPicker() ? false : true
+                        }
+                    }
+                );
+                const hexParent: Node = hexEle.parentNode;
+                if (hexParent) {
+                    hexParent.removeChild(hexEle);
+                }
+            }
             const numericElemColl: NodeListOf<HTMLElement> = popup.querySelectorAll('.e-numerictextbox');
             for (let i: number = 0; i < numericElemColl.length; i++) {
                 (getInstance(numericElemColl[i as number], NumericTextBox) as NumericTextBox).destroy();

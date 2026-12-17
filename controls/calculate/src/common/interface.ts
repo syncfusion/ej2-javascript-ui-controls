@@ -130,3 +130,10 @@ export interface ICalculateHost {
     /** Calculation mode such as `"Automatic"` or `"Manual"`. */
     calculationMode?: string;
 }
+
+export interface AsyncFormulaCacheEntry {
+    ownerCell: string;
+    nestedFormula: string;
+    value: string | number;
+    evaluationToken: number;
+}

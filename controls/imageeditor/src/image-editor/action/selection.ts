@@ -742,7 +742,6 @@ export class Selection {
         const radius: number = actObj.bottomCenterCircle.radius;
         // A degenerate (zero width or height) shape has a single point per edge, so clamp the middle index.
         const midIndex: (coll: Point[]) => number = (coll: Point[]) => Math.min(Math.round(coll.length / 2), coll.length - 1);
-
         const horTP: Point = actObj.horTopLinePointColl[midIndex(actObj.horTopLinePointColl)];
         const horTP1: Point = actObj.horTopLinePointColl[Math.round(actObj.horTopLinePointColl.length - 1)];
         const verLP: Point = actObj.verLeftLinePointColl[midIndex(actObj.verLeftLinePointColl)];

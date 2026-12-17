@@ -11,6 +11,8 @@ import { SessionStorageMemoryAdapter } from './ai-memory-storage-adapter';
 /**
  * Service for managing AI Agent conversation memory.
  * Handles loading, saving, and trimming conversation history.
+ *
+ * @private
  */
 export class AIMemoryService {
     private readonly workflowId: string;
@@ -26,6 +28,7 @@ export class AIMemoryService {
      * @param {string} nodeId - The AI node identifier
      * @param {AIMemoryConfig} config - Memory configuration
      * @param {MemoryStorageAdapter} [adapter] - Optional custom storage adapter (defaults to sessionStorage)
+     * @private
      */
     public constructor(
         workflowId: string,
@@ -44,6 +47,7 @@ export class AIMemoryService {
      * If not provided in config, generates one from workflowId and nodeId.
      *
      * @returns {string} The resolved session key
+     * @private
      */
     private resolveSessionKey(): string {
         if (this.config.sessionKey) {
@@ -56,6 +60,7 @@ export class AIMemoryService {
      * Loads the conversation history for the current session.
      *
      * @returns {ChatMessage[]} Array of recent messages within the configured context window
+     * @private
      */
     public loadHistory(): ChatMessage[] {
         if (!this.config.enabled) {
@@ -76,6 +81,7 @@ export class AIMemoryService {
      * @param {string} userMessage - The user's input message
      * @param {string} assistantMessage - The AI's response message
      * @returns {void}
+     * @private
      */
     public saveExchange(userMessage: string, assistantMessage: string): void {
         if (!this.config.enabled) {
@@ -117,6 +123,7 @@ export class AIMemoryService {
      *
      * @param {string} userMessage - The user's input message
      * @returns {void}
+     * @private
      */
     public saveUserMessage(userMessage: string): void {
         if (!this.config.enabled) {
@@ -149,6 +156,7 @@ export class AIMemoryService {
      *
      * @param {string} assistantMessage - The AI's response message
      * @returns {void}
+     * @private
      */
     public saveAssistantMessage(assistantMessage: string): void {
         if (!this.config.enabled) {
@@ -179,6 +187,7 @@ export class AIMemoryService {
      * Clears all conversation history for the current session.
      *
      * @returns {void}
+     * @private
      */
     public clearSessionMemory(): void {
         const sessionKey: string = this.resolveSessionKey();
@@ -190,6 +199,7 @@ export class AIMemoryService {
      * Called when the node is deleted or user clears all memory.
      *
      * @returns {void}
+     * @private
      */
     public clearAllMemory(): void {
         this.adapter.clearAll();
@@ -199,6 +209,7 @@ export class AIMemoryService {
      * Returns memory statistics for the current session.
      *
      * @returns {AIMemoryStats} Statistics object
+     * @private
      */
     public getStats(): AIMemoryStats {
         const sessionKey: string = this.resolveSessionKey();
@@ -219,6 +230,7 @@ export class AIMemoryService {
      * @param {ChatMessage[]} messages - All messages to trim
      * @param {number} interactionLimit - Maximum number of interactions to keep
      * @returns {ChatMessage[]} Trimmed array of messages
+     * @private
      */
     private trimMemory(messages: ChatMessage[], interactionLimit: number): ChatMessage[] {
         const messageLimit: number = interactionLimit * 2;
@@ -233,6 +245,7 @@ export class AIMemoryService {
      *
      * @param {ChatMessage[]} messages - The stored conversation messages
      * @returns {boolean} Whether the completed exchange limit has been reached
+     * @private
      */
     private hasReachedHistoryLimit(messages: ChatMessage[]): boolean {
         const interactionLimit: number = this.config.memoryHistorySize || 10;

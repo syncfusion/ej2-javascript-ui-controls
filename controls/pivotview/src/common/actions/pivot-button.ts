@@ -495,15 +495,6 @@ export class PivotButton implements IAction {
             text : (text + ' (' + filterMem + ')') : (this.parent.dataType === 'olap' ?
             text : (!this.parent.dataSourceSettings.showAggregationOnValueField || axis !== 'values' || isCalculatedField || aggregation === 'CalculatedField' ?
                 text : this.parent.localeObj.getConstant(aggregation) + ' ' + this.parent.localeObj.getConstant('of') + ' ' + text));
-        if (axis === 'values' && this.parent.dataType !== 'olap' && this.parent.dataSourceSettings.mode !== 'Server' &&
-            this.parent.dataSourceSettings.showAggregationOnValueField && field[i as number].runningTotalDirection &&
-            (aggregation === 'RunningTotals' || aggregation === 'PercentageOfRunningTotals')) {
-            const key: string = 'runningTotal' + field[i as number].runningTotalDirection +
-                (aggregation === 'PercentageOfRunningTotals' ? 'Percent' : '') + 'Caption';
-            const caption: string = this.parent.localeObj.getConstant(key).replace('{0}', text);
-            buttonText.innerText = caption;
-            buttonText.title = caption;
-        }
         return buttonText;
     }
     private getTypeStatus(field: IFieldOptions[], i: number, buttonElement: HTMLElement): void {
@@ -574,7 +565,6 @@ export class PivotButton implements IAction {
             enableRtl: this.parent.enableRtl,
             locale: this.parent.locale,
             value: dropdownValue,
-            width: this.parent.isAdaptive ? 150 : 200,
             fields: { value: 'value', text: 'text' },
             cssClass: cls.GROUP_CHART_VALUE_DROPDOWN + (this.parent.cssClass ? (' ' + this.parent.cssClass) : ''),
             placeholder: this.parent.localeObj.getConstant('valueAxisPrompt'),
@@ -1122,11 +1112,13 @@ export class PivotButton implements IAction {
     public updateFilterEvents(): void {
         const pivotObj: PivotView | PivotFieldList = (this.parent as PivotFieldList).pivotGridModule ?
             (this.parent as PivotFieldList).pivotGridModule : this.parent;
-        this.parent.pivotCommon.eventBase.updateFiltering((pivotObj as PivotView).mouseEventArgs);
-        const target: HTMLElement = (pivotObj as PivotView).mouseEventArgs.target as HTMLElement;
-        this.fieldName = target.parentElement.getAttribute('data-uid');
-        if (this.parent.pivotCommon.filterDialog.dialogPopUp) {
-            this.bindDialogEvents();
+        if (!this.menuOption.updateBaseItems()) {
+            this.parent.pivotCommon.eventBase.updateFiltering((pivotObj as PivotView).mouseEventArgs);
+            const target: HTMLElement = (pivotObj as PivotView).mouseEventArgs.target as HTMLElement;
+            this.fieldName = target.parentElement.getAttribute('data-uid');
+            if (this.parent.pivotCommon.filterDialog.dialogPopUp) {
+                this.bindDialogEvents();
+            }
         }
         if (pivotObj.getModuleName() === 'pivotfieldlist') {
             hideSpinner(pivotObj.fieldListSpinnerElement as HTMLElement);

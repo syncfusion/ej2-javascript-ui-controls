@@ -1,7 +1,7 @@
 import { _PdfContentStream } from './../base-stream';
 import { _PdfTransformationMatrix } from './pdf-graphics';
 import { _PdfName } from './../pdf-primitives';
-import { _escapePdfName } from './../utils';
+import { _byteArrayToHexString, _escapePdfName, _stringToUnicodeArray } from './../utils';
 import { _PdfColorSpace } from '../enumerator';
 /**
  * Low level PDF content writer that emits PDF operators and operands into
@@ -609,6 +609,18 @@ export class _PdfStreamWriter {
      */
     _endMarkupSequence(): void {
         this._writeOperator('EMC');
+    }
+    /**
+     * Begins a Span marked-content sequence carrying replacement text (ISO 32000-1 14.9.4), written as a UTF-16BE hex
+     * string with byte order mark.
+     *
+     * @private
+     * @param {string} text Source text represented by the content of the sequence.
+     * @returns {void} nothing.
+     */
+    _beginActualTextSequence(text: string): void {
+        this._stream.write('/Span <</ActualText <FEFF' + _byteArrayToHexString(_stringToUnicodeArray(text)) + '> >> ');
+        this._writeOperator('BDC');
     }
     /**
      * Clears the underlying content stream buffer.

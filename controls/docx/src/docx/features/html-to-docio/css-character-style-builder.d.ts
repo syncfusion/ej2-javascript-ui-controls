@@ -7,9 +7,10 @@
  */
 import { WordDocument } from '../document/document';
 /**
- * @private
  * Cache for character styles created from CSS classes.
  * Avoids creating duplicate styles when the same class is used multiple times.
+ *
+ * @private
  */
 export declare class CSSCharacterStyleCache {
     private _document;

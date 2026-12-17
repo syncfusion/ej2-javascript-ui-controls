@@ -14,18 +14,18 @@ import { NavigationPaneSettingsModel } from '../models/navigation-pane-settings-
 import { Uploader } from '@syncfusion/ej2-inputs';
 import { BreadCrumbBar, Virtualization } from '../actions';
 import { PositionModel } from '@syncfusion/ej2-base/src/draggable-model';
-import { WebMcpFileManager } from '../integrations/webmcp-file-manager';
+import { MoveDialog } from '../pop-up/move-dialog';
 
 /**
  * ValueType is a type that can be a number, string, Date, or boolean.
  */
-export declare type ValueType = number | string | Date | boolean;
+export type ValueType = number | string | Date | boolean;
 
 /**
  * SortComparer is a function type that takes two ValueType arguments and returns a number.
  * The function is used for comparing two values for sorting purposes.
  */
-export declare type SortComparer = (x: ValueType, y: ValueType) => number;
+export type SortComparer = (x: ValueType, y: ValueType) => number;
 
 /**
  * Defines the view type of the FileManager.
@@ -39,8 +39,8 @@ export type ViewType = 'LargeIcons' | 'Details';
 /**
  * Defines the files sorting order in FileManager.
  * ```props
- * Ascending :- Indicates that the folders and files are sorted in the descending order.
- * Descending :- Indicates that the folders and files are sorted in the ascending order.
+ * Ascending :- Indicates that the folders and files are sorted in the ascending order.
+ * Descending :- Indicates that the folders and files are sorted in the descending order.
  * None :- Indicates that the folders and files are not sorted.
  * ```
  */
@@ -64,7 +64,7 @@ export type SortOrder = 'Ascending' | 'Descending' | 'None';
  * Details :- Allows you to see additional information about the files and folders, such as the size and date modified.
  * ```
  */
-export type ToolBarItems = 'NewFolder' | 'Upload' | 'Cut' | 'Copy' | 'Paste' | 'Delete' | 'Download' | 'Rename' | 'SortBy' | 'Refresh' | 'Selection' | 'View' | 'Details';
+export type ToolBarItems = 'NewFolder' | 'Upload' | 'Cut' | 'Copy' | 'Paste' | 'Move' | 'Delete' | 'Download' | 'Rename' | 'SortBy' | 'Refresh' | 'Selection' | 'View' | 'Details';
 
 /**
  * ```props
@@ -84,16 +84,30 @@ export type ToolBarItems = 'NewFolder' | 'Upload' | 'Cut' | 'Copy' | 'Paste' | '
  * Open :- Allows you to open the selected file or folder.
  * ```
  */
-export type MenuItems = 'NewFolder' | 'Upload' | 'Cut' | 'Copy' | 'Paste' | 'Delete' | 'Download' | 'Rename' | 'SortBy' | 'Refresh' | 'SelectAll' | 'View' | 'Details' | 'Open';
+export type MenuItems = 'NewFolder' | 'Upload' | 'Cut' | 'Copy' | 'Paste' | 'Move' | 'Delete' | 'Download' | 'Rename' | 'SortBy' | 'Refresh' | 'SelectAll' | 'View' | 'Details' | 'Open';
 
 /**
  * Interfaces for File Manager Toolbar items.
+ * Fields:
+ * - `template`    Optional HTML/selector for a custom item template.
+ * - `tooltipText`  Optional text shown when the user hovers the item.
  */
 export interface IToolBarItems {
     template?: string;
     tooltipText?: string;
 }
-/** @hidden */
+/**
+ * @hidden
+ * Payload used by the FileManager to notify an injected module that a
+ * property of the `FileManagerModel` has changed and that the module should
+ * react (e.g. refresh its UI).
+ * Fields:
+ * - `module`        Name of the target module expected to handle the change.
+ * - `newProp`       Snapshot of the `FileManagerModel` after the change.
+ * - `oldProp`       Snapshot of the `FileManagerModel` before the change.
+ * - `target`        DOM element associated with the change, if any.
+ * - `selectedNode`  Identifier of the currently selected tree node, if any.
+ */
 export interface NotifyArgs {
     module?: string;
     newProp?: FileManagerModel;
@@ -101,7 +115,20 @@ export interface NotifyArgs {
     target?: Element;
     selectedNode?: string;
 }
-/** @hidden */
+/**
+ * @hidden
+ * Payload emitted after a `read` request finishes. Carries the current
+ * working directory, the file list, optional error info, and the
+ * `id` of the request that produced it (so async listeners can correlate
+ * with the original request).
+ * Fields:
+ * - `cwd`                 Current working directory record (key/value).
+ * - `files`               Files and folders returned for `cwd`.
+ * - `error`               Present when the read failed.
+ * - `details`             Optional metadata returned by the server.
+ * - `id`                  Correlation id of the originating request.
+ * - `isFileOpenPrevent`   Set when an `open` should be suppressed after read.
+ */
 export interface ReadArgs {
     cwd?: { [key: string]: Object; };
     files?: { [key: string]: Object; }[];
@@ -110,34 +137,68 @@ export interface ReadArgs {
     id?: string;
     isFileOpenPrevent?: boolean;
 }
-/** Payload for dialogs that take a caller-supplied localized message (e.g. WebMcpConfirm). Separate from ReadArgs / SelectedEventArgs to avoid breaking those. */
-/** @hidden */
-export interface DialogEventArgs {
-    /** Human-readable message for the dialog content. */
-    message?: string;
-}
-/** @hidden */
+
+/**
+ * @hidden
+ * Minimal mouse-event payload. `target` is the DOM element that received the event.
+ */
 export interface MouseArgs {
     target?: Element;
 }
-/** @hidden */
+/**
+ * @hidden
+ * Public type contract for the upload-step result. Not directly consumed
+ * by current call sites (the upload callback uses a looser signature),
+ * but exported so consumers can type their own upload handlers.
+ * Fields:
+ * - `files`    Uploaded file records (server-acknowledged) when successful.
+ * - `error`    Server-returned error; set when the upload failed.
+ * - `details`  Optional metadata returned by the server.
+ */
 export interface UploadArgs {
     files?: { [key: string]: Object; }[];
     error?: Object[];
     details?: Object;
 }
-/** @hidden */
+/**
+ * @hidden
+ * Payload describing a single file that the user has chosen to retry
+ * after a failed upload. Consumed by the retry/replace UI flow.
+ * Fields:
+ * - `action`  Action name to retry (`'upload'` and similar).
+ * - `file`    The `FileInfo` describing the file to retry.
+ */
 export interface RetryArgs {
     action: string;
     file: FileInfo;
 }
-/** @hidden */
+/**
+ * @hidden
+ * Error payload returned by the server for a file operation.
+ * Fields:
+ * - `code`        Optional machine-readable error code.
+ * - `message`     Human-readable error message.
+ * - `fileExists`  When the error is a duplicate-name collision, the list of
+ *                 existing file names that conflicted.
+ */
 export interface ErrorArgs {
     code?: string;
     message?: string;
     fileExists?: string[];
 }
-/** @hidden */
+/**
+ * @hidden
+ * Configuration object for dialogs created via the FileManager dialog
+ * utility. Mirrors the subset of `Dialog` options the FileManager actually
+ * uses.
+ * Fields:
+ * - `dialogName`  Action name of the dialog (e.g. `'Upload'`, `'NewFolder'`). Re-emitted as `popupName` in `BeforePopupOpenCloseEventArgs` / `PopupOpenCloseEventArgs` so consumers can branch on dialog type.
+ * - `header`      Header text.
+ * - `content`     Body content (string or HTML).
+ * - `buttons`     Button definitions.
+ * - `open`        Event fired after the dialog opens.
+ * - `close`       Event fired after the dialog closes.
+ */
 export interface DialogOptions {
     dialogName?: string;
     header?: string;
@@ -146,14 +207,33 @@ export interface DialogOptions {
     open?: EmitType<Object>;
     close?: EmitType<Object>;
 }
-/** @hidden */
+/**
+ * @hidden
+ * Payload emitted after a `search` request finishes.
+ * Fields:
+ * - `files`    Matching files/folders.
+ * - `error`    Server-returned error; set when the search failed.
+ * - `details`  Optional metadata returned by the server.
+ */
 export interface SearchArgs {
     files?: { [key: string]: Object; }[];
     error?: Object[];
     details?: Object;
 }
 /**
- * Interfaces for File details.
+ * Describes a single file or folder entry as the FileManager exposes it
+ * to consumers (e.g. as the payload of selection / drag / open events).
+ *
+ * Fields:
+ * - `created`         ISO date string for the entry's creation time (optional).
+ * - `isFile`          `true` if the entry is a file, `false` if it is a folder.
+ * - `location`        Absolute server path of the entry.
+ * - `modified`        ISO date string for the last modification time.
+ * - `name`            Display name of the entry.
+ * - `size`            Size in bytes (`0` for folders).
+ * - `icon`            Server-supplied icon id; unused in `src/` (icons come from `type`).
+ * - `multipleFiles`   `true` when this entry represents a multi-file selection payload.
+ * - `permission`      Effective access permission for the entry.
  */
 export interface FileDetails {
     created?: string;
@@ -167,7 +247,10 @@ export interface FileDetails {
     permission: Object;
 }
 /**
- * Interfaces for permission.
+ * Describes the access permissions that apply to a file or folder.
+ *
+ * Note: `download` is the only required field; the rest are optional and
+ * default to permissive behaviour when omitted.
  */
 export interface Permission {
     /**
@@ -200,7 +283,9 @@ export interface Permission {
     copy?: boolean;
 }
 /**
- * Interfaces for fileSystemData.
+ * Describes a file-system entry stored in the in-memory `fileSystemData`
+ * array (the local-mode / consumer-supplied fallback used when no
+ * `ajaxSettings.url` is provided — not the server response shape).
  */
 export interface FileData {
     /**
@@ -252,7 +337,15 @@ export interface FileData {
      */
     permission?: object;
 }
-/** @hidden */
+/**
+ * @hidden
+ * Public type contract for the result of a download operation. Exported
+ * so consumers can type their own download handlers.
+ * Fields:
+ * - `files`    Downloaded file records (server-acknowledged) when successful.
+ * - `error`    Server-returned error; set when the download failed.
+ * - `details`  Optional metadata returned by the server.
+ */
 export interface DownloadArgs {
     files?: { [key: string]: Object; }[];
     error?: Object[];
@@ -260,7 +353,9 @@ export interface DownloadArgs {
 }
 
 /**
- * Interface for Drag Event arguments
+ * Payload for the `fileDragStart` / `fileDragging` / `fileDragStop` /
+ * `fileDropped` events. Set `cancel` to `true` from a handler to abort
+ * the drag/drop operation.
  */
 export interface FileDragEventArgs {
     /**
@@ -285,7 +380,8 @@ export interface FileDragEventArgs {
     cancel?: boolean;
 }
 /**
- * Interface for BeforeSend event arguments.
+ * Payload for the `beforeSend` event. Fired before any AJAX request is
+ * sent to the server. Set `cancel` to `true` to suppress the request.
  */
 export interface BeforeSendEventArgs {
     /**
@@ -302,7 +398,8 @@ export interface BeforeSendEventArgs {
     cancel?: boolean;
 }
 /**
- * Interface for BeforeDownload event arguments.
+ * Payload for the `beforeDownload` event. Fired before a file/folder is
+ * downloaded. Set `cancel` to `true` to abort the download.
  */
 export interface BeforeDownloadEventArgs {
     /**
@@ -323,7 +420,9 @@ export interface BeforeDownloadEventArgs {
     useFormPost?: boolean;
 }
 /**
- * Interface for BeforeImageLoad event arguments.
+ * Payload for the `beforeImageLoad` event. Fired before an image
+ * request is sent for an image — either a thumbnail or a
+ * full-size preview. Consumers can switch to a Blob representation via `useImageAsUrl`.
  */
 export interface BeforeImageLoadEventArgs {
     /**
@@ -346,7 +445,10 @@ export interface BeforeImageLoadEventArgs {
     useImageAsUrl?: boolean;
 }
 /**
- * Interface for folder create event arguments.
+ * Payload for the `beforeFolderCreate` and `folderCreate` events. Set
+ * `cancel` to `true` in `beforeFolderCreate` to abort the request.
+ * `parentFolder` is supplied by the FileManager (input to the
+ * operation), not produced by the handler.
  */
 export interface FolderCreateEventArgs {
     /**
@@ -358,7 +460,7 @@ export interface FolderCreateEventArgs {
      */
     folderName?: string;
     /**
-     * Returns the parent folder data where the new folder is created.
+     * The parent folder data where the new folder will be created (input).
      */
     parentFolder?: { [key: string]: Object }[];
     /**
@@ -367,7 +469,9 @@ export interface FolderCreateEventArgs {
     path?: string;
 }
 /**
- * Interface for deleting event arguments.
+ * Payload for the `beforeDelete` and `delete` events. Set `cancel` to
+ * `true` in `beforeDelete` to abort the operation. `itemData` is
+ * supplied by the FileManager.
  */
 export interface DeleteEventArgs {
     /**
@@ -375,7 +479,7 @@ export interface DeleteEventArgs {
      */
     cancel?: boolean;
     /**
-     * Returns the data of the deleted item.
+     * The data of the items selected for deletion (input).
      */
     itemData?: { [key: string]: Object }[];
     /**
@@ -384,7 +488,10 @@ export interface DeleteEventArgs {
     path?: string;
 }
 /**
- * Interface for Rename event arguments.
+ * Payload for the `beforeRename` and `rename` events. Set `cancel` to
+ * `true` in `beforeRename` to abort the operation. `itemData` is
+ * supplied by the FileManager; `newName` is the proposed name (a
+ * handler may override it).
  */
 export interface RenameEventArgs {
     /**
@@ -396,7 +503,7 @@ export interface RenameEventArgs {
      */
     newName?: string;
     /**
-     * Returns the data of the renamed item.
+     * The data of the items to be renamed (input).
      */
     itemData?: { [key: string]: Object }[];
     /**
@@ -405,7 +512,10 @@ export interface RenameEventArgs {
     path?: string;
 }
 /**
- * Interface for Move event arguments.
+ * Payload for the `beforeMove` / `move` events. The same payload is used
+ * for both move and copy operations — `isCopy` distinguishes them.
+ * Set `cancel` to `true` to abort. `itemData` is supplied by the
+ * FileManager; `targetData` describes the destination.
  */
 export interface MoveEventArgs {
     /**
@@ -417,7 +527,7 @@ export interface MoveEventArgs {
      */
     isCopy?: boolean;
     /**
-     * Returns the data of the moved item.
+     * The data of the items to be moved/copied (input).
      */
     itemData?: { [key: string]: Object }[];
     /**
@@ -425,7 +535,7 @@ export interface MoveEventArgs {
      */
     path?: string;
     /**
-     * Returns the data of the target folder to which the file or folder is to be pasted.
+     * The data of the target folder (input).
      */
     targetData?: { [key: string]: Object };
     /**
@@ -434,7 +544,9 @@ export interface MoveEventArgs {
     targetPath?: string;
 }
 /**
- * Interface for Search event arguments.
+ * Payload for the `search` event. Fires after a server-side search
+ * completes; carries the matching entries and the search parameters
+ * that were used.
  */
 export interface SearchEventArgs {
     /**
@@ -463,7 +575,8 @@ export interface SearchEventArgs {
     showHiddenItems?: boolean;
 }
 /**
- * Interface for Success event arguments.
+ * Payload for the `success` event. Fires after any AJAX file operation
+ * completes successfully.
  */
 export interface SuccessEventArgs {
     /**
@@ -476,7 +589,8 @@ export interface SuccessEventArgs {
     result?: Object;
 }
 /**
- * Interface for Failure event arguments.
+ * Payload for the `failure` event. Fires when an AJAX file operation
+ * fails. `error` carries the server's error details.
  */
 export interface FailureEventArgs {
     /**
@@ -489,7 +603,8 @@ export interface FailureEventArgs {
     error?: Object;
 }
 /**
- * Interface for FileLoad event arguments.
+ * Payload for the `fileLoad` event. Fires for each file/folder element
+ * rendered by the current view (`module`).
  */
 export interface FileLoadEventArgs {
     /**
@@ -533,7 +648,9 @@ export enum FileOpenAction {
     DragAndDrop = 'DragAndDrop'
 }
 /**
- * Interface for FileOpen event arguments.
+ * Payload for the `fileOpen` event. Fires when a file or folder is
+ * opened (via double-click, Enter, context menu, or drag-and-drop nav).
+ * Set `cancel` to `true` to abort the open.
  */
 export interface FileOpenEventArgs {
     /**
@@ -559,7 +676,9 @@ export interface FileOpenEventArgs {
     action?: FileOpenAction;
 }
 /**
- * Interface for PopupOpenClose event arguments.
+ * Payload for the `popupOpen` / `popupClose` events. Fires when a
+ * FileManager dialog (alert / confirm / rename / new-folder / upload
+ * / details) is opened or closed.
  */
 export interface PopupOpenCloseEventArgs {
     /**
@@ -576,7 +695,8 @@ export interface PopupOpenCloseEventArgs {
     popupName: string;
 }
 /**
- * Interface for BeforePopupOpenClose event arguments.
+ * Payload for the `beforePopupOpen` / `beforePopupClose` events.
+ * Set `cancel` to `true` to prevent the dialog from opening or closing.
  */
 export interface BeforePopupOpenCloseEventArgs {
     /**
@@ -591,9 +711,14 @@ export interface BeforePopupOpenCloseEventArgs {
      * Prevents the dialog from opening when it is set to true.
      */
     cancel: boolean;
+    /**
+     * Returns the current file path.
+     */
+    currentPath?: string;
 }
 /**
- * Interface for FileSelect event arguments.
+ * Payload for the `fileSelect` event. Fires after a file/folder
+ * selection change in the active view.
  */
 export interface FileSelectEventArgs {
     /**
@@ -610,7 +735,8 @@ export interface FileSelectEventArgs {
     isInteracted?: boolean;
 }
 /**
- * Interface for FileSelection event arguments.
+ * Payload for the `fileSelection` event. Fires while selection is
+ * changing; set `cancel` to `true` to reject the change.
  */
 export interface FileSelectionEventArgs {
     /**
@@ -635,7 +761,8 @@ export interface FileSelectionEventArgs {
     target?: Element;
 }
 /**
- * Interface for ToolbarCreate event arguments.
+ * Payload for the `toolbarCreate` event. Fires while the toolbar is
+ * being constructed; consumers may replace `items` to customise it.
  */
 export interface ToolbarCreateEventArgs {
     /**
@@ -644,7 +771,8 @@ export interface ToolbarCreateEventArgs {
     items: ItemModel[];
 }
 /**
- * Interface for ToolbarClick event arguments.
+ * Payload for the `toolbarClick` event. Fires when a toolbar item is
+ * clicked. Set `cancel` to `true` to suppress the default action.
  */
 export interface ToolbarClickEventArgs {
     /**
@@ -661,7 +789,8 @@ export interface ToolbarClickEventArgs {
     item: ItemModel;
 }
 /**
- * Interface for MenuClick event arguments.
+ * Payload for the `menuClick` event. Fires when a context menu item
+ * is clicked. Set `cancel` to `true` to suppress the default action.
  */
 export interface MenuClickEventArgs {
     /**
@@ -682,7 +811,8 @@ export interface MenuClickEventArgs {
     item?: MenuItemModel;
 }
 /**
- * Interface for MenuOpen event arguments.
+ * Payload for the `menuOpen` event. Fires before a context menu opens.
+ * Consumers can cancel (`cancel = true`) or replace `items`.
  */
 export interface MenuOpenEventArgs {
     /**
@@ -719,7 +849,8 @@ export interface MenuOpenEventArgs {
     menuType?: string;
 }
 /**
- * Interface for MenuClose event arguments.
+ * Payload for the `menuClose` event. Fires when a context menu is
+ * closing. Set `cancel` to `true` to keep it open.
  */
 export interface MenuCloseEventArgs {
     /**
@@ -756,7 +887,8 @@ export interface MenuCloseEventArgs {
     menuType?: string;
 }
 /**
- * Interface for UploadListCreate event arguments.
+ * Payload for the `uploadListCreate` event. Fires for each item as
+ * the upload-list row is created, so consumers can customise the row.
  */
 export interface UploadListCreateArgs {
     /**
@@ -777,7 +909,12 @@ export interface UploadListCreateArgs {
     isPreload: boolean;
 }
 /**
- * Interface for File information.
+ * Describes a single file participating in an upload operation.
+ *
+ * This shape mirrors the Syncfusion Uploader's `FileInfo` (the source of
+ * the payload in `uploadListCreate` / `RetryArgs.file`); both `status`
+ * and `statusCode` are inherited from there and the exact state tokens
+ * are documented per-field below.
  */
 export interface FileInfo {
     /**
@@ -814,7 +951,9 @@ export interface FileInfo {
     fileSource?: string;
 }
 /**
- * Interface for Validation messages.
+ * Validation error messages produced for an upload `FileInfo`.
+ * Each field is populated when the corresponding `UploadSettings`
+ * rule is violated (e.g. file too small / too large).
  */
 export interface ValidationMessages {
     /**
@@ -827,7 +966,20 @@ export interface ValidationMessages {
     maxSize?: string;
 }
 
-/** @hidden */
+/**
+ * @hidden
+ * Internal contract implemented by the main `FileManager` component.
+ *
+ * Exposes the runtime state shared between the base component and the
+ * seven optional feature modules (Toolbar, DetailsView, LargeIconsView,
+ * NavigationPane, ContextMenu, BreadCrumbBar, Virtualization). Modules
+ * are wired up by extending `Component<HTMLElement>` and reading/writing
+ * the fields below.
+ *
+ * Public configuration is declared on
+ * `FileManagerModel` — this interface is the in-memory companion that
+ * adds internal-only state, child-module references, and lifecycle flags.
+ */
 export interface IFileManager extends Component<HTMLElement> {
     hasId: boolean;
     pathNames: string[];
@@ -845,14 +997,14 @@ export interface IFileManager extends Component<HTMLElement> {
     feParent: Object[];
     feFiles: Object[];
     ajaxSettings: AjaxSettingsModel;
-    fileSystemData: { [key: string]: Object }[],
+    fileSystemData: { [key: string]: Object }[];
     toolbarSettings: ToolbarSettingsModel;
     toolbarItems: ToolbarItemModel[];
     detailsViewSettings: DetailsViewSettingsModel;
     dialogObj: Dialog;
     viewerObj: Dialog;
     extDialogObj: Dialog;
-    webMcpConfirmSettle: ((value: boolean) => void) | null;
+    moveDialogObj: MoveDialog;
     splitterObj: Splitter;
     breadCrumbBarNavigation: HTMLElement;
     breadCrumbNavElement: HTMLElement;
@@ -868,7 +1020,6 @@ export interface IFileManager extends Component<HTMLElement> {
     nextPath: string[];
     navigationpaneModule: ITreeView;
     largeiconsviewModule: LargeIconsView;
-    webmcpfilemanagerModule: WebMcpFileManager
     breadcrumbbarModule: BreadCrumbBar;
     virtualizationModule: Virtualization;
     toolbarSelection: boolean;
@@ -907,6 +1058,7 @@ export interface IFileManager extends Component<HTMLElement> {
     isLayoutChange: boolean;
     isSearchCut: boolean;
     isPasteError: boolean;
+    isDuplicateHandlingByMove: boolean;
     isSameAction: boolean;
     currentItemText: string;
     renameText: string;
@@ -962,7 +1114,19 @@ export interface IFileManager extends Component<HTMLElement> {
     uploadSettings: UploadSettingsModel;
 }
 
-/** @hidden */
+
+/**
+ * @hidden
+ * Internal contract implemented by the `NavigationPane` module.
+ * Exposes the folder-tree view plus a small set of operations used by
+ * the rest of the FileManager (node removal, duplicate detection,
+ * opening a file via context menu).
+ *
+ * Note: `Function` is used for callback-typed fields (e.g. `removeNode`,
+ * `duplicateFiles`, `openFileOnContextMenuClick`) where the precise
+ * signature varies by call site. These are kept as `Function` to avoid
+ * breaking implementers; do not change without a coordinated update.
+ */
 export interface ITreeView extends Component<HTMLElement> {
     treeObj: TreeView;
     removeNode: Function;
@@ -970,11 +1134,17 @@ export interface ITreeView extends Component<HTMLElement> {
     duplicateFiles: Function;
     rootID: string;
     activeNode: Element;
-    openFileOnContextMenuClick: Function
+    openFileOnContextMenuClick: Function;
     previousSelected: string[];
 }
 
-/** @hidden */
+/**
+ * @hidden
+ * Internal contract implemented by the `ContextMenu` module.
+ * Exposes the Syncfusion `ContextMenu` instance plus the FileManager's
+ * thin wrapper API (disable / enable / look up items by id or text)
+ * and the `beforeOpen` hook used to filter items per target.
+ */
 export interface IContextMenu extends Component<HTMLElement> {
     disableItem(items: string[]): void;
     enableItems(items: string[], enable?: boolean, isUniqueId?: boolean): void;
@@ -982,105 +1152,4 @@ export interface IContextMenu extends Component<HTMLElement> {
     contextMenu: ContextMenu;
     contextMenuBeforeOpen: Function;
     items: MenuItemModel[];
-}
-
-/**
- * Defines the event arguments for the `beforeWebMcpToolExecute` event.
- * Provides access to the tool name and its input arguments before execution,
- * and allows the application to inspect, modify, or cancel the operation.
- */
-export interface WebMcpToolExecuteEventArgs {
-    /**
-     * Specifies whether the tool execution should be cancelled.
-     * Set to `true` to prevent the tool from executing.
-     */
-    cancel?: boolean;
-    /**
-     * Specifies the unprefixed name of the WebMCP tool being executed.
-     */
-    toolName: string;
-    /**
-     * Built-in tool name, or `'Custom'` for a host-supplied tool.
-     */
-    command: string;
-    /**
-     * Specifies the arguments passed to the tool.
-     * The shape of this object matches the tool's `inputSchema` as defined in the tool registry.
-     */
-    toolArgs?: object;
-    /**
-     * Host-supplied result. When set, the dispatcher returns it and does not run the built-in handler.
-     */
-    result?: unknown;
-    /**
-     * Async host work the dispatcher awaits before continuing.
-     */
-    promise?: Promise<void>;
-    /**
-     * Specifies a custom response message to send back to the AI when tool execution is cancelled.
-     * When not provided, a default cancellation message is sent to the AI.
-     */
-    cancellationResponse?: string;
-    /**
-     * When true, the dispatcher opens the localized File Manager confirmation dialog
-     * before create, rename, delete, upload, and download. A host `approvalHandler`
-     * on `webMcpSettings` is used instead of the dialog when one is assigned.
-     */
-    showConfirmationDialog?: boolean;
-}
-
-/**
- * Defines the structure of a WebMCP tool, including its name, description,
- * and input/output JSON schemas used for tool registration and execution.
- */
-export interface WebMcpTool {
-    /**
-     * The unique identifier name of the WebMCP tool (e.g., 'getSelectedFiles', 'manageFileSystemItems').
-     */
-    name: string;
-    /**
-     * A description of the tool's functionality and purpose.
-     */
-    description: string;
-    /**
-     * Contract mutability. Omitted on older custom tool objects.
-     */
-    mutability?: string;
-    /**
-     * The JSON schema object that defines the expected input parameters for the tool.
-     */
-    inputSchema: object;
-    /**
-     * The JSON schema object that defines the structure of the tool's output response.
-     */
-    outputSchema?: object;
-    /**
-     * Annotations object containing metadata about the tool (e.g., readOnlyHint flag).
-     */
-    annotations?: object;
-    /**
-     * A function that executes the tool's logic when invoked.
-     */
-    execute?: Function;
-    /**
-     * Marks a host-supplied tool. The dispatcher does not run a built-in handler for it.
-     */
-    custom?: boolean;
-}
-
-/**
- * Defines the result returned by a WebMCP tool execution,
- * containing the response content array and an optional error flag.
- *
- * @hidden
- */
-export interface WebMcpToolResponse {
-    /**
-     * The content array containing the response with type and text fields.
-     */
-    content: { type: 'text'; text: string }[];
-    /**
-     * Specifies whether the response represents an error condition.
-     */
-    isError?: boolean;
 }

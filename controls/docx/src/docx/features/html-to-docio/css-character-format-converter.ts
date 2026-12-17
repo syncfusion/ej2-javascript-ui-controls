@@ -64,11 +64,10 @@ export function cssToCharacterFormat(declarations: Record<string, string>): Char
 
     // Process each CSS property
     for (const key in declarations) {
-        if (declarations.hasOwnProperty(key)) {
+        if (Object.prototype.hasOwnProperty.call(declarations, key)) {
             // eslint-disable-next-line security/detect-object-injection
             const value: string = declarations[key];
 
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const setter: (value: string, delta: CharacterFormatDelta) => void = propertySetters[key as keyof typeof propertySetters] as
             | ((value: string, delta: CharacterFormatDelta) => void)
             | undefined;
@@ -78,7 +77,6 @@ export function cssToCharacterFormat(declarations: Record<string, string>): Char
                     setter(value, delta);
                 } catch (error) {
                     // Log error but continue processing other properties
-                    // eslint-disable-next-line no-console
                     console.warn('Failed to apply CSS property "' + key + ': ' + value + '":', error);
                 }
             }
@@ -118,10 +116,8 @@ const propertySetters: Record<string, (value: string, delta: CharacterFormatDelt
     },
 
     fontFamily: (value: string, delta: CharacterFormatDelta): void => {
-        // Remove quotes and sanitize
-        const fontName: string = value.replace(/^["']|["']$/g, '').trim();
-        // Handle font-family lists (take first one)
-        const firstFont: string = fontName.split(',')[0].trim();
+        // Take the first family of the list and strip quotes and stray brackets (for example "tahoma[,arial]")
+        const firstFont: string = value.split(',')[0].replace(/[\[\]{}()<>;]/g, '').replace(/^\s*["']|["']\s*$/g, '').trim();
         if (firstFont) {
             delta.fontName = firstFont;
         }

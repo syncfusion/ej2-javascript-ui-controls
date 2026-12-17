@@ -5127,7 +5127,6 @@ export class PivotEngine {
                 this.aggregatedValueMatrix[pivotIndex[index as string][0]][pivotIndex[index as string][1]] = 0;
             }
             this.updateDirectionalRunningTotals(data);
-            this.updateRunningTotalCaptions(data);
             this.updatePivotValues(true);
         } else if (isAdjacentApplied) {
             this.updatePivotValues(true);
@@ -5143,6 +5142,8 @@ export class PivotEngine {
             const fieldKey: string = this.getValueFieldKey(field);
             const lines: IAxisSet[][] = [];
             const isRow: boolean = field.runningTotalDirection === 'Row';
+            // Nothing to accumulate along when the requested axis has no fields: show the original values.
+            const hasAxisFields: boolean = (isRow ? this.dataSourceSettings.columns : this.dataSourceSettings.rows).length > 0;
             for (let rowIndex: number = 0; rowIndex < data.length; rowIndex++) {
                 for (let colIndex: number = 0; data[rowIndex as number] && colIndex < data[rowIndex as number].length; colIndex++) {
                     const cell: IAxisSet = data[rowIndex as number][colIndex as number] as IAxisSet;
@@ -5157,6 +5158,19 @@ export class PivotEngine {
             }
             for (const line of lines) {
                 if (!line) {
+                    continue;
+                }
+                if (!hasAxisFields) {
+                    for (const cell of line) {
+                        const original: number = this.extractRunningTotalValue(cell);
+                        if (cell.showSubTotals) {
+                            cell.formattedText = this.getFormattedValue(original, fieldKey).formattedText;
+                        }
+                        if (!this.aggregatedValueMatrix[cell.rowIndex]) {
+                            this.aggregatedValueMatrix[cell.rowIndex] = [];
+                        }
+                        this.aggregatedValueMatrix[cell.rowIndex][cell.colIndex] = original;
+                    }
                     continue;
                 }
                 const paths: string[] = line.map((cell: IAxisSet) => (isRow ? cell.columnHeaders : cell.rowHeaders) as string);
@@ -5191,29 +5205,6 @@ export class PivotEngine {
                         this.aggregatedValueMatrix[cell.rowIndex] = [];
                     }
                     this.aggregatedValueMatrix[cell.rowIndex][cell.colIndex] = result.actualValue;
-                }
-            }
-        }
-    }
-
-    private updateRunningTotalCaptions(data: IAxisSet[][]): void {
-        for (const field of this.dataSourceSettings.values) {
-            if (!field.runningTotalDirection ||
-                (field.type !== 'RunningTotals' && field.type !== 'PercentageOfRunningTotals')) {
-                continue;
-            }
-            const key: string = 'runningTotal' + field.runningTotalDirection +
-                (field.type === 'PercentageOfRunningTotals' ? 'Percent' : '') + 'Caption';
-            const caption: string = (this.localeObj ? this.localeObj.getConstant(key) :
-                (field.type === 'PercentageOfRunningTotals' ? '% of ' : '') +
-                'Running Totals of ' + field.runningTotalDirection + ' of {0}').replace('{0}', field.caption || field.name);
-            const fieldKey: string = this.getValueFieldKey(field);
-            for (const row of data) {
-                for (const cell of row || []) {
-                    if (cell && (cell.axis === 'row' || cell.axis === 'column') &&
-                        this.getValueCellKey(cell) === fieldKey) {
-                        cell.formattedText = caption;
-                    }
                 }
             }
         }
@@ -7385,9 +7376,7 @@ export class PivotEngine {
                 instanceIdCounts[valueField.instanceId as string] = 1;
             } else {
                 instanceIdCounts[valueField.instanceId as string]++;
-                PivotUtil.setInstanceIdSilently(
-                    valueField, valueField.instanceId + '_' + instanceIdCounts[valueField.instanceId as string]
-                );
+                PivotUtil.setInstanceIdSilently(valueField, valueField.instanceId + '_' + instanceIdCounts[valueField.instanceId as string]);
             }
         }
         this.refreshValueInstanceFieldList();

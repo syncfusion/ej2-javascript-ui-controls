@@ -7,7 +7,9 @@ import { OpenXmlElement } from '../../core/xml/index';
 export interface FeatureInline {
     toOpenXml(): OpenXmlElement;
     /**
+     * Release nested modeled content when the parent paragraph detaches.
+     *
      * @private
-     * Release nested modeled content when the parent paragraph detaches. */
+     */
     releaseContent?(): void;
 }

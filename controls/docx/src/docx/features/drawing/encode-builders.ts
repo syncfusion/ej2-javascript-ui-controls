@@ -6,37 +6,24 @@
 import { TextWrappingType } from '../images/layout-types';
 import { Emus } from '../document/length';
 import { OpenXmlElement } from '../../core/xml/index';
-import { TextWrappingStyle, HorizontalAlignment as HorizontalAlignmentType, HorizontalOrigin as HorizontalOriginType, TextWrappingStyle as TextWrappingStyleType, VerticalAlignment as VerticalAlignmentType, VerticalOrigin as VerticalOriginType } from '../images/layout-types';
+import {
+    HorizontalAlignment as HorizontalAlignmentType,
+    HorizontalOrigin as HorizontalOriginType,
+    TextWrappingStyle as TextWrappingStyleType,
+    VerticalAlignment as VerticalAlignmentType,
+    VerticalOrigin as VerticalOriginType
+} from '../images/layout-types';
 import { DrawingHostPlacement, EncodeGroupInput, encodeAuthoredDrawingShape } from './host-codec';
-import { LineCap, LineEndSize, LineEndType, LineDashing, ShapeFill, ShapeLine } from './sp-pr';
-import { ANCHOR_DEFAULT_SIDE_DIST_EMU, DrawingEncoding, DrawingPlacement } from './types';
+import { AuthoredFill, AuthoredLine, GradientFillInfo, LineCap, LineDashing, LineEndSize, LineEndType, ShapeFill, ShapeLine, ShapeLineKind } from './sp-pr';
+import { DrawingEncoding } from './types';
 import { DrawingShape, DirtyMode, DrawingShapeInit } from './drawing-shape';
 
-/** Encode-input fill slice (author solid/none only). */
-type EncodeDrawingShapeFill = {
-    readonly kind: 'solid';
-    readonly srgb: string;
-    readonly alpha?: number | undefined;
-} | {
-    readonly kind: 'none';
-};
 
-/** Encode-input line slice (author solid/none only; matches host-codec). */
-type EncodeDrawingShapeLine = {
-    readonly kind: 'solid';
-    readonly widthEmu?: Emus | undefined;
-    readonly srgb: string;
-    readonly dash?: LineDashing | undefined;
-    readonly cap?: LineCap | undefined;
-    readonly beginArrowType?: LineEndType | undefined;
-    readonly beginArrowSize?: LineEndSize | undefined;
-    readonly endArrowType?: LineEndType | undefined;
-    readonly endArrowSize?: LineEndSize | undefined;
-} | {
-    readonly kind: 'none';
-    readonly widthEmu?: Emus | undefined;
-    readonly cap?: LineCap | undefined;
-};
+/** Encode-input fill slice (solid, none, gradient or pattern). */
+type EncodeDrawingShapeFill = AuthoredFill;
+
+/** Encode-input line slice (solid, none, gradient or patterned; matches host-codec). */
+type EncodeDrawingShapeLine = AuthoredLine;
 
 /**
  * Build encode input without writing `undefined` into optional fields
@@ -86,6 +73,7 @@ export function encodeDrawingShapeInput(parts: {
     readonly bodyPr?: OpenXmlElement | undefined;
     readonly fill?: EncodeDrawingShapeFill | undefined;
     readonly line?: EncodeDrawingShapeLine | undefined;
+    readonly graphic?: OpenXmlElement | undefined;
 }): Parameters<typeof encodeAuthoredDrawingShape>[0] {
     // title/description are required keys on EncodeDrawingShapeInput (may be undefined).
     const out: {
@@ -125,6 +113,7 @@ export function encodeDrawingShapeInput(parts: {
         bodyPr?: OpenXmlElement;
         fill?: EncodeDrawingShapeFill;
         line?: EncodeDrawingShapeLine;
+        graphic?: OpenXmlElement;
     } = {
         placement: parts.placement,
         widthEmu: parts.widthEmu,
@@ -203,6 +192,9 @@ export function encodeDrawingShapeInput(parts: {
     }
     if (parts.preservedHost !== undefined) {
         out.preservedHost = parts.preservedHost;
+    }
+    if (parts.graphic !== undefined) {
+        out.graphic = parts.graphic;
     }
     if (parts.layoutDirty !== undefined) {
         out.layoutDirty = parts.layoutDirty;
@@ -576,8 +568,8 @@ export function drawingShapeInit(parts: {
 }
 
 /**
- * Map modeled {@link ShapeFill} to encode input. Only solid/none are serializable;
- * other kinds throw (public setters already reject them).
+ * Map modeled {@link ShapeFill} to encode input: solid, none, gradient and pattern are serializable;
+ * a theme fill has no explicit element and throws (it is never written through the modeled path).
  *
  * @param {ShapeFill | undefined} fill - The fill.
  * @returns {EncodeDrawingShapeFill | undefined} The result.
@@ -600,11 +592,32 @@ export function modeledFillForEncode(fill: ShapeFill | undefined): EncodeDrawing
         }
         return out;
     }
-    throw new RangeError('Fill kind "' + String(fill.kind) + '" cannot be authored; use solid or none');
+    if (fill.kind === 'gradient') {
+        return fill.source !== undefined
+            ? { kind: 'gradient', gradient: fill.gradient, source: fill.source }
+            : { kind: 'gradient', gradient: fill.gradient };
+    }
+    if (fill.kind === 'pattern') {
+        const out: { kind: 'pattern'; preset: string | undefined; foreground?: string; background?: string; source?: OpenXmlElement } = {
+            kind: 'pattern',
+            preset: fill.preset
+        };
+        if (fill.foreground !== undefined) {
+            out.foreground = fill.foreground;
+        }
+        if (fill.background !== undefined) {
+            out.background = fill.background;
+        }
+        if (fill.source !== undefined) {
+            out.source = fill.source;
+        }
+        return out;
+    }
+    throw new RangeError('Fill kind "' + String(fill.kind) + '" cannot be written');
 }
 
 /**
- * Map modeled {@link ShapeLine} to encode input. Only solid/none are serializable.
+ * Map modeled {@link ShapeLine} to encode input: solid, none, gradient and patterned are serializable.
  *
  * TS 3.3: nested conditional object spreads explode the checker (OOM).
  *
@@ -677,5 +690,59 @@ export function modeledLineForEncode(line: ShapeLine | undefined): EncodeDrawing
         }
         return out;
     }
-    throw new RangeError('Line kind "' + String(line.kind) + '" cannot be authored; use solid or none');
+    if (line.kind === ShapeLineKind.Gradient || line.kind === ShapeLineKind.Patterned) {
+        const out: {
+            kind: 'gradient' | 'patterned';
+            widthEmu?: Emus;
+            dash?: LineDashing;
+            cap?: LineCap;
+            beginArrowType?: LineEndType;
+            beginArrowSize?: LineEndSize;
+            endArrowType?: LineEndType;
+            endArrowSize?: LineEndSize;
+            gradient?: GradientFillInfo;
+            pattern?: string;
+            patternForeground?: string;
+            patternBackground?: string;
+            fillSource?: OpenXmlElement;
+        } = { kind: line.kind === ShapeLineKind.Gradient ? 'gradient' : 'patterned' };
+        if (line.widthEmu !== undefined) {
+            out.widthEmu = line.widthEmu;
+        }
+        if (line.dash !== undefined) {
+            out.dash = line.dash;
+        }
+        if (line.cap !== undefined) {
+            out.cap = line.cap;
+        }
+        if (line.beginArrowType !== undefined) {
+            out.beginArrowType = line.beginArrowType;
+        }
+        if (line.beginArrowSize !== undefined) {
+            out.beginArrowSize = line.beginArrowSize;
+        }
+        if (line.endArrowType !== undefined) {
+            out.endArrowType = line.endArrowType;
+        }
+        if (line.endArrowSize !== undefined) {
+            out.endArrowSize = line.endArrowSize;
+        }
+        if (line.gradient !== undefined) {
+            out.gradient = line.gradient;
+        }
+        if (line.pattern !== undefined) {
+            out.pattern = line.pattern;
+        }
+        if (line.patternForeground !== undefined) {
+            out.patternForeground = line.patternForeground;
+        }
+        if (line.patternBackground !== undefined) {
+            out.patternBackground = line.patternBackground;
+        }
+        if (line.fillSource !== undefined) {
+            out.fillSource = line.fillSource;
+        }
+        return out;
+    }
+    throw new RangeError('Line kind "' + String(line.kind) + '" cannot be written');
 }

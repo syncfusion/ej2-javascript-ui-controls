@@ -10,7 +10,8 @@ import { StockChart } from '../stock-chart';
 import { StockSeriesModel } from '../model/base-model';
 import { MarginModel } from '../../common/model/base-model';
 import { getElement } from '../../common/utils/helper';
-import { IRangeChangeEventArgs } from '../model/base';
+import { IRangeChangeEventArgs, StockSeries } from '../model/base';
+import { DataGrouping, IGroupingResult } from '../data-grouping/data-grouping';
 import { Size } from '@syncfusion/ej2-svg-base';
 import { RangeSlider } from '../../range-navigator';
 
@@ -84,7 +85,7 @@ export class RangeSelector {
 
                 if (rangeSlider && rangeSlider.isDrag) {
                     const sliderType: string = String(
-                        rangeSlider.currentSlider || ''
+                        rangeSlider.currentSlider
                     ).toLowerCase();
 
                     this.stockChart.activeSelectionMethod = 'slider';
@@ -157,6 +158,16 @@ export class RangeSelector {
             }
         });
         stockChart.rangeNavigator.stockChart = stockChart;
+        // PERF (REQ-STOCK-INITRENDER-005): the cartesian Chart has
+        // already built per-series `Points[]` arrays for the full
+        // 525,600-point dataset. Pass those references to the Range
+        // Navigator's `chartSeries` so its `dataManagerSuccess` can
+        // skip the 525,600-iteration `processJsonData` pass.
+        if (stockChart.rangeNavigator && stockChart.rangeNavigator.chartSeries &&
+            stockChart._sharedPointsForRangeNavigator) {
+            stockChart.rangeNavigator.chartSeries._sharedPoints =
+                stockChart._sharedPointsForRangeNavigator;
+        }
         stockChart.rangeNavigator.appendTo(stockChart.selectorObject as HTMLElement);
     }
 
@@ -176,7 +187,32 @@ export class RangeSelector {
             chartSeries[i as number].xName = series[i as number].xName;
             chartSeries[i as number].yName = series[i as number].yName;
         }
+        this.applyNavigatorGrouping(series, chartSeries);
         return chartSeries;
+    }
+
+    private applyNavigatorGrouping(series: StockSeriesModel[], chartSeries: RangeNavigatorSeriesModel[]): void {
+        const module: DataGrouping = this.stockChart.dataGroupingModule;
+        if (!module || !module.hasActiveSeries()) {
+            return;
+        }
+        const length: number = this.stockChart.availableSize.width - this.stockChart.margin.left - this.stockChart.margin.right;
+        for (let i: number = 0; i < series.length; i++) {
+            const stockSeries: StockSeries = series[i as number] as StockSeries;
+            const source: Object[] = (stockSeries.liveCompleteData as Object[]) || (stockSeries.dataSource as Object[]) ||
+                (this.stockChart.dataSource as Object[]);
+            const result: IGroupingResult = module.processNavigatorSeries(stockSeries, source, length);
+            if (result && result.data) {
+                // The navigator receives grouped records; its own series copy keeps the stock series untouched.
+                const copy: RangeNavigatorSeriesModel = {
+                    type: chartSeries[i as number].type, xName: stockSeries.xName, yName: stockSeries.yName,
+                    animation: chartSeries[i as number].animation, border: chartSeries[i as number].border,
+                    query: chartSeries[i as number].query, dataSource: result.data
+                };
+                chartSeries[i as number] = copy;
+                this.stockChart._sharedPointsForRangeNavigator = null;
+            }
+        }
     }
 
     private calculateChartSize(): Size {
@@ -191,10 +227,45 @@ export class RangeSelector {
      *
      * @param {number} start slider start value
      * @param {number} end slider end value
+     * @param {boolean} animate - When true, animates the slider thumb
+     *   from the current position to (start, end). When false (the
+     *   default), snaps the slider to (start, end) in a single frame.
+     * @param {boolean} isZoomSync - When true (during wheel zoom), only
+     *   updates slider visuals without triggering events and computing
+     *   selectedData slices (which can be expensive for 500K+ points).
+     *
      * @returns {void}
      */
-    public sliderChange(start: number, end: number): void {
-        this.stockChart.rangeNavigator.rangeSlider.performAnimation(start, end, this.stockChart.rangeNavigator);
+    public sliderChange(start: number, end: number, animate: boolean = false, isZoomSync: boolean = false): void {
+        // PERF: the wheel-zoom path calls this from the cartesian's
+        // `zoomComplete` callback. The prior implementation called
+        // `performAnimation` which runs for ~500ms and fires
+        // `triggerEvent` on every animation frame. Each frame
+        // propagated to the Stock Chart's `changed` callback which
+        // called `cartesianChartRefresh`, triggering a full cartesian
+        // rebuild (`new Chart + appendTo`) per frame. With 500K
+        // points each rebuild is multi-second, so 30 frames of
+        // animation produced a hard page hang after every wheel
+        // zoom. Snapping (animate = false, the default) collapses
+        // the 30-frame cascade to a single cartesian refresh.
+        const slider: RangeSlider = this.stockChart.rangeNavigator.rangeSlider;
+        if (animate) {
+            slider.performAnimation(start, end, this.stockChart.rangeNavigator);
+        } else {
+            // PERF: on wheel zoom the cartesian chart has already applied
+            // the new zoom range. We only need to sync the slider thumb
+            // visuals. Triggering `changed` computes `selectedData` and
+            // can copy a very large slice on every wheel tick, which
+            // stalls zoom interaction for big data. `isZoomSync` makes
+            // wheel-zoom calls non-triggering while manual slider drags
+            // still fire `changed` so the stock chart updates its range.
+            slider.setSlider(
+                start, end,
+                /* trigger */ !isZoomSync,
+                /* showTooltip */ false,
+                /* resize */ false
+            );
+        }
     }
 }
 

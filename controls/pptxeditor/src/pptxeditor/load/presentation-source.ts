@@ -39,7 +39,11 @@ const MESSAGE_KEYS: Record<PresentationLoadErrorCode, string> = {
     Aborted: 'LoadErrorAborted'
 };
 
-/** Byte progress reported while a presentation source is acquired. */
+/**
+ * Byte progress reported while a presentation source is acquired.
+ *
+ * @private
+ */
 export interface PresentationLoadProgress {
     readonly loaded: number;
     readonly total: number | undefined;
@@ -48,7 +52,11 @@ export interface PresentationLoadProgress {
     readonly sourceKind: PresentationSource['kind'];
 }
 
-/** Owned, ZIP-signature-validated bytes and their source metadata. */
+/**
+ * Owned, ZIP-signature-validated bytes and their source metadata.
+ *
+ * @private
+ */
 export interface AcquiredPresentation {
     readonly bytes: ArrayBuffer;
     readonly sourceKind: PresentationSource['kind'];
@@ -56,7 +64,11 @@ export interface AcquiredPresentation {
     readonly sourceUrl: string | undefined;
 }
 
-/** Optional cancellation, size and progress controls for source acquisition. */
+/**
+ * Optional cancellation, size and progress controls for source acquisition.
+ *
+ * @private
+ */
 export interface AcquirePresentationOptions {
     readonly signal?: AbortSignal;
     readonly maxBytes?: number;
@@ -66,10 +78,19 @@ export interface AcquirePresentationOptions {
 
 /** Load failure carrying a stable code and localization key. */
 export class PresentationLoadError extends PptxError<PresentationLoadErrorCode> {
+    /** Localization key for the user-facing message. */
     public readonly messageKey: string;
+    /** HTTP status when the failure came from an HTTP response. */
     public readonly status: number | undefined;
+    /** Underlying error that caused the failure, when known. */
     public readonly cause: unknown;
 
+    /**
+     * Creates a load failure for one error code.
+     *
+     * @param {PresentationLoadErrorCode} code - Stable failure category.
+     * @param {Object} [options] - Optional HTTP status and underlying cause.
+     */
     public constructor(
         code: PresentationLoadErrorCode,
         options?: { readonly status?: number; readonly cause?: unknown }
@@ -84,6 +105,8 @@ export class PresentationLoadError extends PptxError<PresentationLoadErrorCode> 
 
 /**
  * Converts any supported source to one owned, ZIP-signature-validated buffer.
+ *
+ * @private
  * @param {PresentationSource} source - source
  * @param {AcquirePresentationOptions} options - options
  * @returns {Promise} result

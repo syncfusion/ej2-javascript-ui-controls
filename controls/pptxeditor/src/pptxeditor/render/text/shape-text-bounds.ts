@@ -1,3 +1,5 @@
+import { evaluateSpecTextRect } from '../geometry/spec-text-rect';
+
 /**
  * @internal
  */
@@ -90,7 +92,8 @@ export function resolvePresetTextBounds(
                          heightPt - verticalInset);
     }
     if (preset !== 'chevron') {
-        return undefined;
+        // Every other preset has the text rectangle its definition gives (the ones above are the .NET renderer's own rules).
+        return evaluateSpecTextRect(preset, widthPt, heightPt, adjustments);
     }
     const shortestSide: number = Math.min(widthPt, heightPt);
     if (shortestSide <= 0) {

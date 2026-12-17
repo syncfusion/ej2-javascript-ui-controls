@@ -3,7 +3,7 @@ import { getValue, INotifyPropertyChanged, EmitType, Event, NotifyPropertyChange
 import { BasicFormulas } from './../formulas/index';
 import { CalculateModel } from './calculate-model';
 import { CommonErrors, FormulasErrorsStrings } from '../common/enum';
-import { IFormulaCollection, FailureEventArgs, StoredCellInfo, ICalculateHost, CalculateSheetInfo, CalculateDateParseResult } from '../common/interface';
+import { IFormulaCollection, FailureEventArgs, StoredCellInfo, ICalculateHost, CalculateSheetInfo, CalculateDateParseResult, AsyncFormulaCacheEntry } from '../common/interface';
 import { getRangeIndexes, getCellIndexes, getCellAddress, getRangeAddress } from '../common/address';
 import { isDateTime } from '../common/number-date';
 import { getSheetIndexByName } from '../common/sheet-info';
@@ -147,7 +147,8 @@ export class Calculate extends Base<HTMLElement> implements INotifyPropertyChang
     /** @hidden */
     public sortRange: string[] = [];
     private sortCells: string[];
-
+    private asyncFormulaCache: Map<string, AsyncFormulaCacheEntry> = new Map();
+    private asyncFormulaStates: Map<string, number> = new Map();
     /**
      * Parser and engine failure messages indexed by {@link FormulasErrorsStrings}.
      *
@@ -1227,7 +1228,7 @@ export class Calculate extends Base<HTMLElement> implements INotifyPropertyChang
                         }
                         if (nestedFormula && libFormula) {
                             const formulas: string[] = ['IF', 'INDEX', 'SORT', 'T', 'EXACT',
-                                'PROPER', 'DOLLAR', 'DATE', 'TEXT', 'ISNUMBER', 'TRIM', 'LEFT'];
+                                'PROPER', 'DOLLAR', 'DATE', 'TEXT', 'ISNUMBER', 'TRIM', 'LEFT', 'SUBSTITUTE'];
                             if (formulas.some((formula: string): boolean => formula === libFormula)) {
                                 args.push('nestedFormulaTrue');
                             }
@@ -1248,9 +1249,24 @@ export class Calculate extends Base<HTMLElement> implements INotifyPropertyChang
                         }
                         if (isFromComputeExpression && libFormula === 'UNIQUE') { args.push('isComputeExp'); }
                     }
-                    formulatResult = isNullOrUndefined(this.getFunction(libFormula)) ? this.getErrorStrings()[CommonErrors.Name] :
-                        this.getFunction(libFormula)(...args);
+                    const cachedValue: string | number = this.getAsyncFormulaResult( this.cell, sFormula);
+                    if (!isNullOrUndefined(cachedValue)) {
+                        formulatResult = cachedValue;
+                    } else {
+                        formulatResult = isNullOrUndefined(this.getFunction(libFormula)) ? this.getErrorStrings()[CommonErrors.Name] :
+                            this.getFunction(libFormula)(...args);
+                    }
+                    if (formulatResult && typeof (formulatResult as any).then === 'function') {
+                        this.incrementPendingCount(this.cell);
+                        (<{ notify: Function }>this.parentObject).notify('workbookFormulaOperation', {
+                            action: 'registerAsyncFormula', cellRef: this.cell, nestedFormula: sFormula, promise: formulatResult
+                        });
+                        return formulatResult;
+                    }
                     if (nestedFormula) {
+                        if (formulatResult && typeof (formulatResult as any).then === 'function') {
+                            return formulatResult;
+                        }
                         fNested = this.processNestedFormula(parsedText, sFormula, formulatResult);
                         const q: number = this.findLastIndexOfq(fNested);
                         if (q === 0) {
@@ -4593,6 +4609,43 @@ export class Calculate extends Base<HTMLElement> implements INotifyPropertyChang
             }
         }
     }
+
+    public cacheAsyncFormulaResult(ownerCell: string, nestedFormula: string, value: string | number, token: number): void {
+        const key: string = ownerCell + '|' + nestedFormula;
+        this.asyncFormulaCache.set(key, { ownerCell: ownerCell, nestedFormula: nestedFormula, value: value, evaluationToken: token });
+    }
+
+    public getAsyncFormulaResult(ownerCell: string, nestedFormula: string): string | number {
+        const key: string = ownerCell + '|' + nestedFormula;
+        const entry: AsyncFormulaCacheEntry = this.asyncFormulaCache.get(key);
+        return entry && entry.value as string | number;
+    }
+
+    public clearAsyncFormulaResult(ownerCell: string, nestedFormula: string): void {
+        this.asyncFormulaCache.delete(ownerCell + '|' + nestedFormula);
+    }
+
+    public incrementPendingCount(cellRef: string): void {
+        let state: number = this.asyncFormulaStates.get(cellRef);
+        if (!state) {
+            state = 0;
+            this.asyncFormulaStates.set(cellRef, state);
+        }
+        state++;
+    }
+
+    public decrementPendingCount(cellRef: string): number {
+        let state: number = this.asyncFormulaStates.get(cellRef);
+        if (!state) {
+            return 0;
+        }
+        state --;
+        if (state < 0) {
+            state = 0;
+        }
+        return state;
+    }
+
 }
 
 /**

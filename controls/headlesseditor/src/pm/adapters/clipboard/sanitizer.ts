@@ -145,6 +145,50 @@ const jsEvents: string[] = ['onchange',
     'onbeforecut',
     'onbeforeinput'
 ];
+/** Attributes that carry URLs. */
+const URL_ATTRIBUTE_MAP: { [attr: string]: boolean } = {
+    href: true, src: true, action: true, formaction: true, 'xlink:href': true, background: true, dynsrc: true,
+    lowsrc: true, poster: true, data: true, srcset: true
+};
+
+/** Attributes whose URL is fetched/rendered as a resource: the element is removed when unsafe. */
+const RESOURCE_ATTRIBUTES: { [attr: string]: boolean } = { src: true, dynsrc: true, lowsrc: true, data: true, srcset: true, poster: true };
+
+/**
+ * Creates a container element owned by an inert document.
+ *
+ * @returns {HTMLElement} Container element.
+ * @hidden
+ */
+function createInertContainer(): HTMLElement {
+    const inertDocument: Document = document.implementation.createHTMLDocument('');
+    return inertDocument.createElement('div');
+}
+
+/**
+ * Returns `true` when a URL attribute value uses a scheme that can run script
+ * or render an active document.
+ *
+ * @param {string} value - Attribute value.
+ * @param {string} attr - Attribute name.
+ * @returns {boolean} True when unsafe.
+ * @hidden
+ */
+function isUnsafeUrl(value: string, attr: string): boolean {
+    // eslint-disable-next-line no-control-regex
+    const canonical: string = value.replace(/[\u0000-\u0020\u007f-\u009f\u00ad\u200b-\u200f\u2028\u2029\ufeff]+/g, '').toLowerCase();
+    if (/(^|,)(javascript|vbscript|livescript|mocha):/.test(canonical)) {
+        return true;
+    }
+    if (canonical.indexOf('data:') === 0 || canonical.indexOf(',data:') !== -1) {
+        if (attr === 'href' || attr === 'action' || attr === 'formaction' || attr === 'xlink:href' || attr === 'data') {
+            return true;
+        }
+        return /data:(text\/html|image\/svg|application\/(xhtml|xml|javascript)|text\/(javascript|xml))/.test(canonical);
+    }
+    return false;
+}
+
 export class SanitizeHtmlHelper {
     public static removeAttrs: SanitizeRemoveAttrs[];
     public static removeTags: string[];
@@ -157,25 +201,30 @@ export class SanitizeHtmlHelper {
             }
         };
     }
-    public static sanitize(value: string): string {
+    public static sanitize(value: string, preserveEntities: boolean = false): string {
         if (!(value)) { return value; }
         const item: BeforeSanitizeHtml = this.beforeSanitize();
-        const output: string = this.serializeValue(item, value);
+        const output: string = this.serializeValue(item, value, preserveEntities);
         return output;
     }
 
-    public static serializeValue(item: BeforeSanitizeHtml, value: string): string {
+    public static serializeValue(item: BeforeSanitizeHtml, value: string, preserveEntities: boolean = false): string {
         this.removeAttrs = item.selectors.attributes;
         this.removeTags = item.selectors.tags;
-        this.wrapElement = document.createElement('div');
+        // Parse inside an inert document (no browsing context): images, media and
+        // style sheets are never fetched and event handlers can never fire while
+        // the untrusted markup is being cleaned. A `div` of the live document
+        // would start network requests for every `<img>` immediately.
+        this.wrapElement = createInertContainer();
         this.wrapElement.innerHTML = value;
         this.removeXssTags();
-        this.removeJsEvents();
+        // One pass over the elements removes event handlers and unsafe URLs.
+        this.removeJsEventsAndUnsafeUrls();
         this.removeXssAttrs();
         const tempEleValue: string = this.wrapElement.innerHTML;
         this.removeElement();
         this.wrapElement = null;
-        return tempEleValue.replace(/&amp;/g, '&');
+        return preserveEntities ? tempEleValue : tempEleValue.replace(/&amp;/g, '&');
     }
 
     private static removeElement(): void {
@@ -200,18 +249,40 @@ export class SanitizeHtmlHelper {
         }
     }
 
-    private static removeJsEvents(): void {
-        const elements: NodeListOf<HTMLElement> = this.wrapElement.querySelectorAll('[' + jsEvents.join('],[') + ']');
-        if (elements.length > 0) {
-            elements.forEach((element: Element) => {
-                jsEvents.forEach((attr: string) => {
-                    if (element.hasAttribute(attr)) {
-                        element.removeAttribute(attr);
+    /**
+     * Removes every `on*` event-handler attribute and every URL-bearing attribute
+     * whose scheme can execute script, in a single pass. Matching handlers by
+     * prefix (instead of only the documented list) also covers handlers added to
+     * the platform later (`onpointerdown`, `onanimationstart`, `onbeforematch`, ...).
+     * Browsers ignore case, ASCII whitespace and control characters inside a
+     * scheme (`JaVa\tScRiPt:` executes), so URL checks run on a canonical form.
+     * Elements whose resource URL is unsafe are removed entirely.
+     *
+     * @returns {void}
+     * @hidden
+     */
+    private static removeJsEventsAndUnsafeUrls(): void {
+        const elements: NodeListOf<Element> = this.wrapElement.querySelectorAll('*');
+        for (let i: number = elements.length - 1; i >= 0; i--) {
+            const element: Element = elements[i as number];
+            let removeElement: boolean = false;
+            for (let a: number = element.attributes.length - 1; a >= 0; a--) {
+                const attribute: Attr = element.attributes[a as number];
+                const lower: string = attribute.name.toLowerCase();
+                if ((lower.length > 2 && lower.charCodeAt(0) === 111 && lower.charCodeAt(1) === 110) || jsEvents.indexOf(lower) !== -1) {
+                    element.removeAttribute(attribute.name);
+                    continue;
+                }
+                if (URL_ATTRIBUTE_MAP[lower as string] && isUnsafeUrl(attribute.value, lower)) {
+                    if (RESOURCE_ATTRIBUTES[lower as string]) {
+                        removeElement = true;
                     }
-                });
-            });
-        } else {
-            return;
+                    element.removeAttribute(attribute.name);
+                }
+            }
+            if (removeElement && element.parentNode) {
+                element.parentNode.removeChild(element);
+            }
         }
     }
 
@@ -247,13 +318,20 @@ export class SanitizeHtmlHelper {
  * semantic content and raster `data:image/*` URLs that image paste
  * relies on.
  *
+ * By default the output has `&amp;` collapsed back to `&`, which is what the
+ * clipboard path has always produced. That step also turns escaped text such
+ * as `&amp;lt;` into `&lt;`, which the next parse reads as a real `<`. Callers
+ * that must keep escaped text intact (Markdown HTML import) pass
+ * `preserveEntities: true` to skip it.
+ *
  * @param {string} html - Raw clipboard HTML.
+ * @param {boolean} [preserveEntities] - Skip the final `&amp;` to `&` step.
  * @returns {string} Sanitized HTML safe to feed into ProseMirror's parser.
  * @hidden
  */
-export function sanitizeClipboardHTML(html: string): string {
+export function sanitizeClipboardHTML(html: string, preserveEntities: boolean = false): string {
     if (!html) {
         return html;
     }
-    return SanitizeHtmlHelper.sanitize(html);
+    return SanitizeHtmlHelper.sanitize(html, preserveEntities);
 }

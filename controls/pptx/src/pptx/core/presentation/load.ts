@@ -154,13 +154,19 @@ export function loadPresentationModel(pkg: OpcPackage): PresentationModel {
             r.targetPartName !== undefined);
         const layoutPartName: string = (layoutRelEntry == null ? undefined : layoutRelEntry.targetPartName);
         const layoutSlide: LayoutSlide = layoutPartName !== undefined ? layoutsByPartName.get(layoutPartName) : undefined;
+        // The slide inherits from the master of its own layout (first master when the layout is unknown).
+        const slideMaster: MasterSlide = layoutSlide != null && layoutSlide.master != null ? layoutSlide.master : firstMaster;
+        const slideMasterColorMap: ColorMapping = slideMaster !== undefined ? slideMaster.colorMap : masterColorMap;
+        const slideMasterPlaceholders: { shapes: ReadonlyArray<Shape>; txStyles: OoxmlElement; } = slideMaster !== undefined
+            ? { shapes: slideMaster.placeholderShapes, txStyles: slideMaster.txStyles }
+            : masterPlaceholders;
         // Determine effective colour map: prefer layout override when present.
         const slideOverride: SlideColorMapOverride = parseSlideColorMapOverride(slideRoot, slidePartName);
         let baseColorMap: ColorMapping | undefined = undefined;
         if (layoutSlide != null && layoutSlide.colorMapOverride != null) {
             baseColorMap = layoutSlide.colorMapOverride;
         } else {
-            baseColorMap = masterColorMap;
+            baseColorMap = slideMasterColorMap;
         }
         const slideMap: ColorMapping = baseColorMap === undefined ? undefined : effectiveColorMap(baseColorMap, slideOverride);
         // If the slide references a layout not found via master rels, build it lazily.
@@ -191,9 +197,9 @@ export function loadPresentationModel(pkg: OpcPackage): PresentationModel {
             ...(layoutPartName === undefined ? {} : { layoutPartName }),
             ...(slideMap === undefined ? {} : { effectiveColorMap: slideMap })
         });
-        slide.attachPlaceholderIndexes(layoutPlaceholderShapes, (masterPlaceholders == null ? undefined : masterPlaceholders.shapes));
+        slide.attachPlaceholderIndexes(layoutPlaceholderShapes, (slideMasterPlaceholders == null ? undefined : slideMasterPlaceholders.shapes));
         slide.attachInheritanceSources({
-            masterTxStyles: (masterPlaceholders == null ? undefined : masterPlaceholders.txStyles),
+            masterTxStyles: (slideMasterPlaceholders == null ? undefined : slideMasterPlaceholders.txStyles),
             defaultTextStyle
         });
         // Picture blip resolve + insert write surface; never fetch External targets.

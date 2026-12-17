@@ -5,6 +5,7 @@ import { TaskFieldsModel } from '../models/task-fields-model';
 import { addClass, initializeTelemetryFeature } from '@syncfusion/ej2-base';
 import * as cls from '../base/css-constants';
 import { CalendarContext } from '../base/calendar-context';
+import { isAggregateRow } from '../base/utils';
 
 /** @hidden */
 
@@ -149,6 +150,12 @@ export class CriticalPath {
             if (isNullOrUndefined(this.parent.projectEndDate)) {
                 // Find the total project endDate
                 for (let i: number = 1; i < parentRecords.length; i++) {
+                    // Inactive tasks are excluded from critical path analysis: their end dates
+                    // must not raise the project end reference used to mark critical tasks.
+                    if (this.parent.inactiveTaskModule &&
+                        parentRecords[i as number].ganttProperties.isInactive === true) {
+                        continue;
+                    }
                     if (parentRecords[i as number].ganttProperties.endDate >= checkEndDate) {
                         checkEndDate = parentRecords[i as number].ganttProperties.endDate;
                     }
@@ -183,7 +190,8 @@ export class CriticalPath {
                 );
                 totalRecords[j as number].slack = dateDifference + ' ' + totalRecords[j as number].ganttProperties.durationUnit;
                 totalRecords[j as number].ganttProperties.slack = dateDifference + ' ' + totalRecords[j as number].ganttProperties.durationUnit;
-                if (totalRecords[j as number].ganttProperties.endDate >= checkEndDate) {
+                if (totalRecords[j as number].ganttProperties.endDate >= checkEndDate &&
+                    totalRecords[j as number].ganttProperties.isInactive !== true) {
                     checkBeyondEnddate.push(totalRecords[j as number].ganttProperties.taskId);
                 }
                 if (totalRecords[j as number].ganttProperties.predecessor) {
@@ -218,7 +226,7 @@ export class CriticalPath {
                     }
                     else {
                         const currentRecords: IGanttData[] = this.parent.currentViewData.filter((data: IGanttData) => {
-                            return parseInt(data.ganttProperties.taskId, 10) === checkBeyondEnddate[k as number];
+                            return !isAggregateRow(data) && parseInt(data.ganttProperties.taskId, 10) === checkBeyondEnddate[k as number];
                         });
                         for (let i: number = 0; i < currentRecords.length; i++) {
                             if (!currentRecords[i as number].hasChildRecords &&
@@ -227,7 +235,8 @@ export class CriticalPath {
                             }
                         }
                     }
-                    if (totalRecords[predecessorIndex as number].ganttProperties.progress < 100) {
+                    if (totalRecords[predecessorIndex as number].ganttProperties.progress < 100 &&
+                        totalRecords[predecessorIndex as number].ganttProperties.isInactive !== true) {
                         totalRecords[predecessorIndex as number].isCritical = true;
                         totalRecords[predecessorIndex as number].ganttProperties.isCritical = true;
                     }
@@ -763,7 +772,7 @@ export class CriticalPath {
             let durationDiff: number;
             if (record.ganttProperties.endDate && record.ganttProperties.endDate.getTime() >= this.maxEndDate.getTime()) {
                 record.ganttProperties.slack = record.slack = 0 + ' ' + record.ganttProperties.durationUnit;
-                if (record.ganttProperties.progress < 100) {
+                if (record.ganttProperties.progress < 100 && record.ganttProperties.isInactive !== true) {
                     record.isCritical = true;
                     record.ganttProperties.isCritical = true;
                     if (criticalPathIds.indexOf(record.ganttProperties.taskId) === -1) {
@@ -804,8 +813,9 @@ export class CriticalPath {
                 const isValidDuration: boolean = this.parent.updateOffsetOnTaskbarEdit
                     ? durationDiff >= 0
                     : durationDiff <= record.ganttProperties.predecessor[i as number].offset;
-                if ( isValidDuration && this.validatedids.indexOf(parseInt(fromRecord.ganttProperties.taskId, 10)) === -1 &&
-                fromRecord.ganttProperties.taskId !== record.ganttProperties.taskId) {
+                if (isValidDuration && this.validatedids.indexOf(parseInt(fromRecord.ganttProperties.taskId, 10)) === -1 &&
+                fromRecord.ganttProperties.taskId !== record.ganttProperties.taskId &&
+                fromRecord.ganttProperties.isInactive !== true) {
                     fromRecord.ganttProperties.slack = record.ganttProperties.slack;
                     fromRecord.slack = record.slack;
                     fromRecord.isCritical = record.ganttProperties.isCritical;
@@ -831,7 +841,10 @@ export class CriticalPath {
         const childTasks: IGanttData[] = record.childRecords;
         for (let j: number = 0; j < childTasks.length; j++) {
             const child: IGanttData = childTasks[j as number];
-
+            if (isAggregateRow(child as IGanttData)) {
+                // Aggregate rows do not have ganttProperties and should be skipped from scheduling calculations.
+                continue;
+            }
             // Update child slack relative to nearest critical ancestor end
             const dateDiff: number = this.getMemoizedDuration(
                 child.ganttProperties.endDate,
@@ -845,7 +858,8 @@ export class CriticalPath {
             child.ganttProperties.slack = child.slack = dateDiff + ' ' + child.ganttProperties.durationUnit;
             // If aligned and incomplete, mark as critical
             if (dateDiff === 0 && child.ganttProperties.progress < 100 &&
-            this.validatedids.indexOf(parseInt(child.ganttProperties.taskId, 10)) === -1 && record.isCritical) {
+            this.validatedids.indexOf(parseInt(child.ganttProperties.taskId, 10)) === -1 && record.isCritical &&
+            child.ganttProperties.isInactive !== true) {
                 child.isCritical = true;
                 child.ganttProperties.isCritical = true;
                 if (criticalPathIds.indexOf(child.ganttProperties.taskId) === -1) {
@@ -1030,7 +1044,8 @@ export class CriticalPath {
                 ? flatRecords[index as number].ganttProperties.endDate.getTime() >= this.maxEndDate.getTime()
                 : true;
             if (flatRecords[index as number].slack === noSlackValue && isValidCriticalTask) {
-                if (flatRecords[index as number].ganttProperties.progress < 100) {
+                if (flatRecords[index as number].ganttProperties.progress < 100 &&
+                    flatRecords[index as number].ganttProperties.isInactive !== true) {
                     flatRecords[index as number].isCritical = true;
                     flatRecords[index as number].ganttProperties.isCritical = true;
                     if (this.criticalTasks.indexOf(flatRecords[index as number]) === -1) {
@@ -1060,7 +1075,8 @@ export class CriticalPath {
                 else {
                     index = this.getMappedIndex(this.resourceCollectionIdIndexMap, taskBeyondEnddate[i as number].toString());
                 }
-                if (index !== -1 && flatRecords[index as number].ganttProperties.progress < 100) {
+                if (index !== -1 && flatRecords[index as number].ganttProperties.progress < 100 &&
+                    flatRecords[index as number].ganttProperties.isInactive !== true) {
                     if (this.criticalTasks.indexOf(flatRecords[index as number]) === -1){
                         this.criticalTasks.push(flatRecords[index as number]);
                     }
@@ -1098,7 +1114,7 @@ export class CriticalPath {
             const columnFields: TaskFieldsModel = this.parent.taskFields;
             if (criticalData && criticalData.parentItem) {
                 const parentRecord: IGanttData[] = this.parent.currentViewData.filter((data: IGanttData) => {
-                    return criticalData.parentItem.uniqueID === data.uniqueID;
+                    return !isAggregateRow(data) && criticalData.parentItem.uniqueID === data.uniqueID;
                 });
                 const parentIndex: number = this.parent.currentViewData.indexOf(parentRecord[0]);
                 const parentElement: HTMLElement | null = this.parent.getRowByIndex(parentIndex);

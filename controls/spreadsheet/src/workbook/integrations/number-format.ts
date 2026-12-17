@@ -518,6 +518,48 @@ export class WorkbookNumberFormat {
         return formatText;
     }
 
+    private replaceFormatCharacter(format: string, searchChar: string, replaceChar: string): string {
+        let result: string = '';
+        let isQuoted: boolean = false;
+        for (let i: number = 0; i < format.length; i++) {
+            const char: string = format[i as number];
+            if (char === '"' && (i === 0 || format[i - 1] !== '\\')) {
+                isQuoted = !isQuoted;
+                result += char;
+            } else if (!isQuoted && char === searchChar) {
+                result += replaceChar;
+            } else {
+                result += char;
+            }
+        }
+        return result;
+    }
+
+    private convertExcelQuotesToIntlQuotes(format: string): string {
+        let result: string = '';
+        let i: number = 0;
+        while (i < format.length) {
+            if (format[i as number] === '"') {
+                let endIdx: number = i + 1;
+                while (endIdx < format.length && format[endIdx as number] !== '"') {
+                    endIdx++;
+                }
+                if (endIdx < format.length) {
+                    const quotedContent: string = format.substring(i + 1, endIdx);
+                    result += '\'' + quotedContent + '\'';
+                    i = endIdx + 1;
+                } else {
+                    result += format[i as number];
+                    i++;
+                }
+            } else {
+                result += format[i as number];
+                i++;
+            }
+        }
+        return result;
+    }
+
     private processCustomDateTime(args: NumberFormatArgs, cell: CellModel, isDate: boolean, formatSections: string[]): string {
         if (this.localeObj.decimal !== '.' && cell.value && cell.value.toString().includes(this.localeObj.decimal)) {
             const cellVal: string = cell.value.replace(this.localeObj.decimal, '.');
@@ -550,6 +592,7 @@ export class WorkbookNumberFormat {
         let type: string;
         let custFormat: string = formatSections[0];
         const intl: Internationalization = new Internationalization();
+        let formatWithoutLiterals: string;
         const formatDateTime: Function = (checkDate?: boolean): string => {
             let isValidDate: boolean; let dateArgs: { dateObj: Date, type?: string };
             if (isCustomDate) {
@@ -564,7 +607,8 @@ export class WorkbookNumberFormat {
                 }
                 const props: { val: string, format: string, isDateTime?: boolean } = this.checkCustomDateFormat(
                     args.value.toString(), cell, args.isEdit);
-                dateArgs = toDate(cell.value, new Internationalization(), this.parent.locale, custFormat, cell, props.isDateTime);
+                dateArgs = toDate(
+                    cell.value, new Internationalization(), this.parent.locale, formatWithoutLiterals, cell, props.isDateTime);
                 isValidDate = dateArgs.dateObj && dateArgs.dateObj.toString() !== 'Invalid Date';
                 if (isValidDate) {
                     if (dateArgs.dateObj.getFullYear() < 1900) {
@@ -592,20 +636,20 @@ export class WorkbookNumberFormat {
                 }
                 args.formatApplied = true;
                 let result: string;
-                if (custFormat.startsWith('M/d/yyyy ')) { // While auto detect date time value, we will set this format only.
-                    custFormat = custFormat.split(' ').splice(1).join(' ');
+                if (formatWithoutLiterals.startsWith('M/d/yyyy ')) {  // While auto detect date time value, we will set this format only.
+                    const tempFormat: string = formatWithoutLiterals.split(' ').splice(1).join(' ');
                     result = intl.formatDate(dateArgs.dateObj, { type: 'date', skeleton: 'yMd' });
-                    if (custFormat) {
+                    if (tempFormat) {
                         const valArr: string[] = cell.value.toString().split('.');
                         const dateTimeObj: Date = valArr.length === 2 ? intToDate(parseFloat(valArr[0] + 1 + '.' + valArr[1])) :
                             dateArgs.dateObj;
-                        result += ' ' + intl.formatDate(dateTimeObj, { type: type, format: custFormat });
+                        result += ' ' + intl.formatDate(dateTimeObj, { type: type, format: tempFormat });
                     }
                 } else {
-                    if (custFormat.includes(':') && cell.value.toString().includes('.')) {
+                    if (formatWithoutLiterals.includes(':') && cell.value.toString().includes('.')) {
                         if (isDate) {
-                            if (custFormat.includes(' ')) {
-                                const dateTimeFormat: string = custFormat.trim();
+                            if (formatWithoutLiterals.includes(' ')) {
+                                const dateTimeFormat: string = formatWithoutLiterals.trim();
                                 let spaceIdx: number = dateTimeFormat.indexOf(':') - 1;
                                 while (spaceIdx > 0 && dateTimeFormat[spaceIdx as number] !== ' ') {
                                     spaceIdx--;
@@ -636,10 +680,10 @@ export class WorkbookNumberFormat {
                                                 parseFloat(valArr[0] + 1 + '.' + valArr[1])), { type: 'time', format: timeFormat }) + ' ' +
                                                 intl.formatDate(dateArgs.dateObj, { type: 'date', format: dateFormat });
                                         } else {
-                                            result = intl.formatDate(dateArgs.dateObj, { type: type, format: custFormat });
+                                            result = intl.formatDate(dateArgs.dateObj, { type: type, format: formatWithoutLiterals });
                                         }
                                     } else {
-                                        result = intl.formatDate(dateArgs.dateObj, { type: type, format: custFormat });
+                                        result = intl.formatDate(dateArgs.dateObj, { type: type, format: formatWithoutLiterals });
                                     }
                                 } else {
                                     let dateFormat: string = dateTimeFormat.substring(0, spaceIdx);
@@ -653,25 +697,25 @@ export class WorkbookNumberFormat {
                                             intl.formatDate(intToDate(parseFloat(
                                                 valArr[0] + 1 + '.' + valArr[1])), { type: 'time', format: timeFormat });
                                     } else {
-                                        result = intl.formatDate(dateArgs.dateObj, { type: type, format: custFormat });
+                                        result = intl.formatDate(dateArgs.dateObj, { type: type, format: formatWithoutLiterals });
                                     }
                                 }
                             } else {
-                                result = intl.formatDate(dateArgs.dateObj, { type: type, format: custFormat });
+                                result = intl.formatDate(dateArgs.dateObj, { type: type, format: formatWithoutLiterals });
                             }
                         } else {
-                            const colonIdx: number = custFormat.indexOf(':');
-                            if ((custFormat.endsWith(' a') || custFormat.endsWith('ss') || custFormat.startsWith('H')) &&
+                            const colonIdx: number = formatWithoutLiterals.indexOf(':');
+                            if ((formatWithoutLiterals.endsWith(' a') || formatWithoutLiterals.endsWith('ss') || formatWithoutLiterals.startsWith('H')) &&
                                 (colonIdx === 1 || colonIdx === 2)) {
                                 const valArr: string[] = cell.value.toString().split('.');
                                 result = intl.formatDate(
-                                    intToDate(parseFloat(valArr[0] + 1 + '.' + valArr[1])), { type: 'time', format: custFormat });
+                                    intToDate(parseFloat(valArr[0] + 1 + '.' + valArr[1])), { type: 'time', format: formatWithoutLiterals });
                             } else {
-                                result = intl.formatDate(dateArgs.dateObj, { type: type, format: custFormat });
+                                result = intl.formatDate(dateArgs.dateObj, { type: type, format: formatWithoutLiterals });
                             }
                         }
                     } else {
-                        result = intl.formatDate(dateArgs.dateObj, { type: type, format: custFormat });
+                        result = intl.formatDate(dateArgs.dateObj, { type: type, format: formatWithoutLiterals });
                     }
                     custFormat = custFormat.toLowerCase();
                     if (custFormat.startsWith('[h]')) {
@@ -695,7 +739,7 @@ export class WorkbookNumberFormat {
         };
         custFormat = custFormat.split('_(').join(' ').split('_)').join(' ');
         if (cell.format.indexOf('h') > -1) {
-            custFormat = custFormat.split('h').join('H');
+            custFormat = this.replaceFormatCharacter(custFormat, 'h', 'H');
             type = 'time';
         }
         if (cell.format.indexOf('s') > -1) {
@@ -703,7 +747,7 @@ export class WorkbookNumberFormat {
         }
         const isShortMeridian: boolean = cell.format.indexOf('A/P') > -1;
         if (cell.format.indexOf('AM/PM') > -1 || isShortMeridian) {
-            custFormat = custFormat.split('H').join('h');
+            custFormat = this.replaceFormatCharacter(custFormat, 'H', 'h');
             custFormat = custFormat.split('A/P').join('AM/PM').split('AM/PM').join('a');
             type = 'time';
         }
@@ -735,22 +779,24 @@ export class WorkbookNumberFormat {
                 if (cell.format.includes(' ')) {
                     const formatArr: string[] = custFormat.split(' ');
                     if (formatArr[0].includes('d') || formatArr[0].includes('y')) {
-                        formatArr[0] = formatArr[0].split('m').join('M');
+                        formatArr[0] = this.replaceFormatCharacter(formatArr[0], 'm', 'M');
                         custFormat = formatArr.join(' ');
                     }
                 }
             } else {
                 type = 'date';
-                custFormat = custFormat.split('m').join('M');
+                custFormat = this.replaceFormatCharacter(custFormat, 'm', 'M');
                 if (custFormat.includes('MMMMM')) {
                     const prevFormat: string = custFormat;
-                    custFormat = 'MMMM';
+                    formatWithoutLiterals = custFormat = 'MMMM';
                     const monthName: string = formatDateTime()[0];
                     custFormat = prevFormat.split('MMMMM').join('p');
+                    formatWithoutLiterals = this.convertExcelQuotesToIntlQuotes(custFormat);
                     return formatDateTime(args.checkDate).split('p').join(monthName);
                 }
             }
         }
+        formatWithoutLiterals = this.convertExcelQuotesToIntlQuotes(custFormat);
         return formatDateTime(args.checkDate);
     }
 

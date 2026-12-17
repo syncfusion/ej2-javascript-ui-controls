@@ -19,8 +19,9 @@
 import { Paragraph } from '../document/paragraph';
 import { Chart } from './chart';
 import { ChartType } from '@syncfusion/ej2-xlsx';
-import { createChartBackendState, ChartBackendState } from './backend-state';
+import { ChartBackendState } from './backend-state';
 import { createChartWithBackend, isValidChartType } from './backend-adapter';
+
 
 /**
  * Implementation of Paragraph.appendChart().

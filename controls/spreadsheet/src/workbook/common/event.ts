@@ -290,6 +290,16 @@ export const updateSortCollection: string = 'updateSortCollection';
 /** @hidden */
 export const importModelUpdate: string = 'importModelUpdate';
 /** @hidden */
-export const getWebMcpTools: string = 'getWebMcpTools';
+export const shapeTypeChange: string = 'shapeTypeChange';
 /** @hidden */
-export const registerWebMcpTools: string = 'registerWebMcpTools';
+export const shapeStyleChange: string = 'shapeStyleChange';
+/** @hidden */
+export const shapeFillColorChange: string = 'shapeFillColorChange';
+/** @hidden */
+export const shapeOutlineColorChange: string = 'shapeOutlineColorChange';
+/** @hidden */
+export const shapeTextEditModel: string = 'shapeTextEditModel';
+/** @hidden */
+export const setShapeModel: string = 'setShapeModel';
+/** @hidden */
+export const deleteShapeModel: string = 'deleteShapeModel';

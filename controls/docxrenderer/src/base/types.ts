@@ -913,6 +913,22 @@ export type FormatType =
      */
     'Dotx';
 /**
+ * Supported format types of the string input of the `open` API.
+ */
+export type DocumentFormatType =
+    /**
+     * Microsoft Word Open XML Format.
+     */
+    'Docx' |
+    /**
+     * Syncfusion Document Text Format.
+     */
+    'Sfdt' |
+    /**
+     * HyperText Markup Language format (.html)
+     */
+    'Html';
+/**
  * Enum for find option
  */
 export type FindOption =

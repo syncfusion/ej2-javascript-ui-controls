@@ -4,6 +4,8 @@ import { Button } from '@syncfusion/ej2-buttons';
 import { ChoiceBasedFieldRule, FormNode } from '@syncfusion/ej2-form-renderer';
 import { resolveUrlOptions } from './conditional-editor-utils';
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 /** @private */
 export interface ChoiceBasedFieldEditorOptions {
     host: HTMLElement;
@@ -71,7 +73,10 @@ export class ChoiceBasedFieldEditor {
         this.destroyed = false;
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public render(): void {
         if (this.destroyed) { return; }
         this.host.innerHTML = '';
@@ -91,7 +96,10 @@ export class ChoiceBasedFieldEditor {
         }
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc, jsdoc/require-returns
+    /**
+     * @private
+     */
     public getRule(): ChoiceBasedFieldRule | undefined {
         if (!this.primaryFieldId) { return undefined; }
         if (Object.keys(this.choiceMapping).length === 0) { return undefined; }
@@ -102,7 +110,10 @@ export class ChoiceBasedFieldEditor {
         };
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public destroy(): void {
         if (this.destroyed) { return; }
         this.destroyed = true;

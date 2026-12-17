@@ -13,6 +13,10 @@ export class GridExpressions {
     /**
      * Convert a column value to the proper JS type for expression evaluation.
      * Form inputs return strings; numeric/boolean values must be coerced.
+     *
+     * @param {any} value - The raw cell value from the grid.
+     * @param {string} [columnType] - The declared column type used for coercion hints.
+     * @returns {any} The coerced value suitable for expression evaluation.
      */
     public parseColumnValue(value: any, columnType?: string): any {
         // Handle null/undefined/empty
@@ -39,6 +43,10 @@ export class GridExpressions {
     /**
      * Evaluate all expression-bearing columns for a single row.
      * Returns a new row object with calculated values merged in.
+     *
+     * @param {Record<string, any>} row - The source row keyed by field name.
+     * @param {any[]} columns - Column descriptors for the grid; each may carry an `expression`.
+     * @returns {Record<string, any>} A new row object with calculated values merged in.
      */
     public evaluateRowExpressions(
         row: Record<string, any>,
@@ -47,7 +55,7 @@ export class GridExpressions {
         const calculatedRow: Record<string, any> = { ...row };
 
         // Find all columns with expressions
-        const calculatedColumns = columns.filter((col: any) => col.expression && col.expression.toString().trim());
+        const calculatedColumns: any = columns.filter((col: any) => col.expression && col.expression.toString().trim());
 
         for (const column of calculatedColumns) {
             if (!column.expression) { continue; }
@@ -77,6 +85,9 @@ export class GridExpressions {
 
     /**
      * Extract the subset of columns that carry a non-empty `expression`.
+     *
+     * @param {any[]} columns - Column descriptors to filter.
+     * @returns {any[]} The subset of columns whose `expression` is non-empty.
      */
     public extractCalculatedColumns(columns: any[]): any[] {
         return columns.filter((col: any) => col.expression && col.expression.toString().trim());

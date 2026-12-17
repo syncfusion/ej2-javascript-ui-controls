@@ -1,7 +1,7 @@
-import { ContentTypeRecord, ContentTypes, MAIN_DOCUMENT_CONTENT_TYPE } from './content-types';
+import { ContentTypeRecord, MAIN_DOCUMENT_CONTENT_TYPE } from './content-types';
 import { OpcPackage, PackagePart, PartRelationshipSet } from './package';
 import { partNameKey, resolveInternalTarget, PartName } from './part-name';
-import { OpcRelationship, Relationships } from './relationships';
+import { OpcRelationship } from './relationships';
 
 /**
  * Supported Word document package file formats.

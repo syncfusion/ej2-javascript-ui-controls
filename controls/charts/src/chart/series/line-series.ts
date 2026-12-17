@@ -5,6 +5,7 @@ import { Series, Points } from './chart-series';
 import { LineBase } from './line-base';
 import { AnimationModel, LinearGradientModel, RadialGradientModel } from '../../common/model/base-model';
 import { Axis } from '../../chart/axis/axis';
+import { VisibleRangeModel } from '../../common/model/interface';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
 
 /**
@@ -30,23 +31,62 @@ export class LineSeries extends LineBase {
         let direction: string = '';
         let prevPoint: Points = null;
         let startPoint: string = 'M';
+        let prevXY: string = '';
         const isPolar: boolean = (series.chart && series.chart.chartAreaType === 'PolarRadar');
         const isDrop: boolean = (series.emptyPointSettings && series.emptyPointSettings.mode === 'Drop');
         const getCoordinate: Function = isPolar ? TransformToVisible : getPoint;
         const visiblePoints: Points[] = series.category === 'TrendLine' ? series.points : this.enableComplexProperty(series);
         const markerWidth: number = (series.marker && series.marker.width) ? series.marker.width : 0;
         const markerHeight: number = (series.marker && series.marker.height) ? series.marker.height : 0;
+        // PERF: when the axes have no breaks or logarithmic scale and zoom animation is off, the range test and the
+        // coordinate conversion only depend on values that are constant for the whole series, so they are read once.
+        const xRange: VisibleRangeModel = xAxis.visibleRange;
+        const yRange: VisibleRangeModel = yAxis.visibleRange;
+        const fast: boolean = !isPolar && getCoordinate === getPoint && !(xAxis.resolvedBreaks && xAxis.resolvedBreaks.length) &&
+            !(yAxis.resolvedBreaks && yAxis.resolvedBreaks.length) && xAxis.valueType !== 'Logarithmic' &&
+            yAxis.valueType !== 'Logarithmic' && !(series.chart.zoomModule && series.chart.zoomSettings.enableAnimation);
+        const xStart: number = Math.floor(<number>xRange.min);
+        const xEnd: number = Math.ceil(<number>xRange.max);
+        const xInverse: boolean = xAxis.isChart ? xAxis.isAxisInverse : xAxis.isInversed;
+        const yInverse: boolean = yAxis.isChart ? yAxis.isAxisInverse : yAxis.isInversed;
+        const xLength: number = isInverted ? xAxis.rect.height : xAxis.rect.width;
+        const yLength: number = isInverted ? yAxis.rect.width : yAxis.rect.height;
         for (const point of visiblePoints) {
-            if (point.visible && withInRange(visiblePoints[point.index - 1], point, visiblePoints[point.index + 1], series)) {
+            let inRange: boolean = false;
+            if (point.visible) {
+                if (fast) {
+                    const previous: Points = visiblePoints[point.index - 1];
+                    const next: Points = visiblePoints[point.index + 1];
+                    const mX2: number = point.xValue;
+                    const mX1: number = previous ? previous.xValue : mX2;
+                    const mX3: number = next ? next.xValue : mX2;
+                    inRange = ((mX1 >= xStart && mX1 <= xEnd) || (mX2 >= xStart && mX2 <= xEnd) ||
+                        (mX3 >= xStart && mX3 <= xEnd) || (xStart >= mX1 && xStart <= mX3));
+                } else {
+                    inRange = withInRange(visiblePoints[point.index - 1], point, visiblePoints[point.index + 1], series);
+                }
+            }
+            if (inRange) {
+                let location: ChartLocation;
+                if (fast) {
+                    let x: number = xRange.delta === 0 ? 0.5 : (point.xValue - <number>xRange.min) / xRange.delta;
+                    let y: number = yRange.delta === 0 ? 0.5 : (point.yValue - <number>yRange.min) / yRange.delta;
+                    x = xInverse ? (1 - x) : x;
+                    y = yInverse ? (1 - y) : y;
+                    location = new ChartLocation(isInverted ? y * yLength : x * xLength,
+                                                 isInverted ? (1 - x) * xLength : (1 - y) * yLength);
+                } else {
+                    location = getCoordinate(point.xValue, point.yValue, xAxis, yAxis, isInverted, series);
+                }
                 // same result as storePointLocation with the marker size read once per series
-                const location: ChartLocation = getCoordinate(point.xValue, point.yValue, xAxis, yAxis, isInverted, series);
                 point.symbolLocations = [location];
                 point.regions = [new Rect(location.x - markerWidth, location.y - markerHeight, 2 * markerWidth, 2 * markerHeight)];
+                // the previous point's coordinates are already a string, so each point is converted once
+                const currXY: string = location.x + ' ' + location.y;
                 if (prevPoint) {
-                    const loc1: ChartLocation = prevPoint.symbolLocations[0];
-                    const loc2: ChartLocation = point.symbolLocations[0];
-                    direction += startPoint + ' ' + loc1.x + ' ' + loc1.y + ' L ' + loc2.x + ' ' + loc2.y + ' ';
+                    direction += startPoint + ' ' + prevXY + ' L ' + currXY + ' ';
                 }
+                prevXY = currXY;
                 startPoint = prevPoint ? 'L' : startPoint;
                 prevPoint = point;
                 if (direction === '' && visiblePoints.length === 1) {

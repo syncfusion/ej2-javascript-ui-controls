@@ -1,7 +1,8 @@
-import { ISize, PdfViewer, PdfViewerBase } from '../index';
+import { IRectBounds, ISize, PdfViewer, PdfViewerBase } from '../index';
 import { createElement, isNullOrUndefined } from '@syncfusion/ej2-base';
-import { LineTool, PolygonDrawingTool } from '../drawing/tools';
+import { LineTool, PolygonDrawingTool, PolylineDrawingTool } from '../drawing/tools';
 import { findObjectsUnderMouse } from '../drawing/action';
+import { IElement } from '../ej2-drawings/objects/interface/IElement';
 
 /**
  * The `LinkAnnotation` module is used to handle link annotation actions of PDF viewer.
@@ -68,26 +69,27 @@ export class LinkAnnotation {
     /**
      * @param {HTMLElement} eventTarget - It describes about the event target
      * @param {MouseEvent} evt - It describes about the event
-     * @param {any} element - It describes about the element
+     * @param {PdfViewerBase} element - It describes about the element
      * @private
      * @returns {void}
      */
-    public disableHyperlinkNavigationUnderObjects(eventTarget: HTMLElement, evt: MouseEvent | TouchEvent, element: any): void {
-        const objects: any = findObjectsUnderMouse(element, element.pdfViewer, evt as MouseEvent);
+    public disableHyperlinkNavigationUnderObjects(eventTarget: HTMLElement, evt: MouseEvent | TouchEvent, element: PdfViewerBase): void {
+        const objects: IElement[] = findObjectsUnderMouse(element, element.pdfViewer, evt as MouseEvent);
         if (objects.length > 0) {
-            if ((evt.target as any).classList.contains('e-pv-hyperlink')) {
+            if ((evt.target as HTMLElement).classList.contains('e-pv-hyperlink')) {
                 eventTarget.style.cursor = 'move';
                 eventTarget.style.pointerEvents = 'none';
                 eventTarget.title = '';
             }
         } else {
-            const hyperlinkObjects: any = document.getElementsByClassName('e-pv-hyperlink');
+            const hyperlinkObjects: HTMLCollectionOf<Element> = document.getElementsByClassName('e-pv-hyperlink');
             if (hyperlinkObjects && hyperlinkObjects.length > 0) {
                 for (let i: number = 0; i < hyperlinkObjects.length; i++) {
-                    if (hyperlinkObjects[parseInt(i.toString(), 10)].style.pointerEvents === 'none')
-                    {hyperlinkObjects[parseInt(i.toString(), 10)].style.pointerEvents = 'all'; }
-                    if (!hyperlinkObjects[parseInt(i.toString(), 10)].title)
-                    {hyperlinkObjects[parseInt(i.toString(), 10)].title = hyperlinkObjects[parseInt(i.toString(), 10)].href; }
+                    const hyperlinkObject: HTMLElement = hyperlinkObjects[parseInt(i.toString(), 10)] as HTMLElement;
+                    if (hyperlinkObject.style.pointerEvents === 'none')
+                    {hyperlinkObject.style.pointerEvents = 'all'; }
+                    if (!hyperlinkObject.title)
+                    {hyperlinkObject.title = (hyperlinkObject as HTMLAnchorElement).href; }
                 }
             }
         }
@@ -114,7 +116,7 @@ export class LinkAnnotation {
                 continue;
             }
             let aTag: HTMLAnchorElement = createElement('a', { id: prefix + 'weblinkdiv_' + i + '_' + pageIndex }) as HTMLAnchorElement;
-            const rect: any = hyperlinksBounds[parseInt(i.toString(), 10)];
+            const rect: IRectBounds = hyperlinksBounds[parseInt(i.toString(), 10)]  as unknown as IRectBounds;
             aTag = this.setHyperlinkProperties(aTag, rect, pageIndex);
             aTag.title = hyperlinks[parseInt(i.toString(), 10)];
             const href: string = hyperlinks[parseInt(i.toString(), 10)];
@@ -123,13 +125,14 @@ export class LinkAnnotation {
             } else {
                 aTag.setAttribute('href', href);
             }
-            aTag.onclick = async (e: any) => {
+            aTag.onclick = async (e: Event) => {
                 if (isHyperlinkClicked) {
                     isHyperlinkClicked = false;
                     return true;
                 }
                 e.preventDefault();
-                if (proxy.pdfViewerBase.tool instanceof LineTool || proxy.pdfViewerBase.tool instanceof PolygonDrawingTool) {
+                if (proxy.pdfViewerBase.tool instanceof LineTool || proxy.pdfViewerBase.tool instanceof PolygonDrawingTool ||
+                    proxy.pdfViewerBase.tool instanceof PolylineDrawingTool) {
                     return false;
                 }
                 const isCancel: boolean = await proxy.pdfViewer.fireHyperlinkClick(aTag.href, aTag);
@@ -156,7 +159,8 @@ export class LinkAnnotation {
     }
 
     private triggerHyperlinkEvent(aTag: HTMLAnchorElement): boolean {
-        if (this.pdfViewerBase.tool instanceof LineTool || this.pdfViewerBase.tool instanceof PolygonDrawingTool) {
+        if (this.pdfViewerBase.tool instanceof LineTool || this.pdfViewerBase.tool instanceof PolygonDrawingTool ||
+            this.pdfViewerBase.tool instanceof PolylineDrawingTool) {
             return false;
         } else {
             this.pdfViewer.fireHyperlinkHover(aTag);
@@ -191,12 +195,12 @@ export class LinkAnnotation {
                 continue;
             }
             let aTag: HTMLAnchorElement = createElement('a', { id: prefix + 'linkdiv_' + i + '_' + pageIndex }) as HTMLAnchorElement;
-            const rect: any = linkAnnotation[parseInt(i.toString(), 10)];
+            const rect: IRectBounds = linkAnnotation[parseInt(i.toString(), 10)] as unknown as IRectBounds;
             aTag = this.setHyperlinkProperties(aTag, rect, pageIndex);
             aTag.setAttribute('href', 'javascript:void(0)');
             const linkPageNum : number = linkPage[parseInt(i.toString(), 10)];
             if (!isNullOrUndefined(linkPageNum) &&  linkPageNum >= 0) {
-                const pageSize: any = this.pdfViewerBase.pageSize[parseInt(linkPageNum.toString(), 10)];
+                const pageSize: ISize = this.pdfViewerBase.pageSize[parseInt(linkPageNum.toString(), 10)];
                 // Use destination page height (not source page) for correct coordinate conversion
                 const destPageHeight: number = pageSize ? pageSize.height
                     : (this.pdfViewerBase.pageSize[parseInt(pageIndex.toString(), 10)].height);
@@ -237,7 +241,8 @@ export class LinkAnnotation {
                     aTag.dataset.zoomValue = zoom.toString();
                 }
                 aTag.onclick = () => {
-                    if (proxy.pdfViewerBase.tool instanceof LineTool || proxy.pdfViewerBase.tool instanceof PolygonDrawingTool) {
+                    if (proxy.pdfViewerBase.tool instanceof LineTool || proxy.pdfViewerBase.tool instanceof PolygonDrawingTool ||
+                        proxy.pdfViewerBase.tool instanceof PolylineDrawingTool) {
                         return false;
                     } else {
                         if (!aTag.name) {
@@ -268,7 +273,7 @@ export class LinkAnnotation {
                             proxy.pdfViewer.magnificationModule.zoomTo(zoomPercent);
                             // Recompute scroll position using the new zoom factor applied by the module
                             const appliedZoom: number = proxy.pdfViewerBase.getZoomFactor();
-                            const destPS: any = proxy.pdfViewerBase.pageSize[parseInt(linkPageNum.toString(), 10)];
+                            const destPS: ISize = proxy.pdfViewerBase.pageSize[parseInt(linkPageNum.toString(), 10)];
                             if (destPS) {
                                 const recomputedY: number = !isNullOrUndefined(destLocation) && destLocation !== 0
                                     ? destPS.top * appliedZoom + ((destPS.height - destLocation) * appliedZoom)
@@ -309,7 +314,7 @@ export class LinkAnnotation {
             return;
         }
         const aTag: HTMLAnchorElement = createElement('a', { id: linkId }) as HTMLAnchorElement;
-        const rect: any = linkBounds;
+        const rect: IRectBounds = linkBounds as unknown as IRectBounds;
         aTag.className = 'e-pv-hyperlink e-pv-hyperlink-empty';
         aTag.style.background = 'transparent';
         aTag.style.position = 'absolute';
@@ -335,7 +340,7 @@ export class LinkAnnotation {
         }
     }
 
-    private setHyperlinkProperties(aTag: HTMLAnchorElement, rect: any, pageIndex: number): HTMLAnchorElement {
+    private setHyperlinkProperties(aTag: HTMLAnchorElement, rect: IRectBounds, pageIndex: number): HTMLAnchorElement {
         aTag.className = 'e-pv-hyperlink';
         aTag.style.background = 'transparent';
         aTag.style.position = 'absolute';
@@ -404,7 +409,7 @@ export class LinkAnnotation {
         for (let i: number = 0; i < this.pdfViewerBase.pageCount - 1; i++) {
             const pageDiv: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_pageDiv_' + i);
             if (pageDiv) {
-                const aElement: any = pageDiv.getElementsByTagName('a');
+                const aElement: HTMLCollectionOf<HTMLAnchorElement> = pageDiv.getElementsByTagName('a');
                 if (aElement.length !== 0) {
                     for (let index: number = aElement.length - 1; index >= 0; index--) {
                         aElement[parseInt(index.toString(), 10)].parentNode.removeChild(aElement[parseInt(index.toString(), 10)]);

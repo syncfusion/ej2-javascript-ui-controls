@@ -215,4 +215,110 @@ export class TaskFields extends ChildProperty<TaskFields> {
      */
     @Property(null)
     public calendarId: string;
+    /**
+     * To map baseline 1 start date of task from data source.
+     *
+     */
+    @Property(null)
+    public baselineStartDate1: string;
+    /**
+     * To map baseline 1 end date of task from data source.
+     *
+     */
+    @Property(null)
+    public baselineEndDate1: string;
+    /**
+     * To map baseline 1 duration of task from data source.
+     *
+     */
+    @Property(null)
+    public baselineDuration1: string;
+    /**
+     * To map baseline 2 start date of task from data source.
+     *
+     */
+    @Property(null)
+    public baselineStartDate2: string;
+    /**
+     * To map baseline 2 end date of task from data source.
+     *
+     */
+    @Property(null)
+    public baselineEndDate2: string;
+    /**
+     * To map baseline 2 duration of task from data source.
+     *
+     */
+    @Property(null)
+    public baselineDuration2: string;
+    /**
+     * To map baseline 3 start date of task from data source.
+     *
+     */
+    @Property(null)
+    public baselineStartDate3: string;
+    /**
+     * To map baseline 3 end date of task from data source.
+     *
+     */
+    @Property(null)
+    public baselineEndDate3: string;
+    /**
+     * To map baseline 3 duration of task from data source.
+     *
+     */
+    @Property(null)
+    public baselineDuration3: string;
+    /**
+     * To map baseline 4 start date of task from data source.
+     *
+     */
+    @Property(null)
+    public baselineStartDate4: string;
+    /**
+     * To map baseline 4 end date of task from data source.
+     *
+     */
+    @Property(null)
+    public baselineEndDate4: string;
+    /**
+     * To map baseline 4 duration of task from data source.
+     *
+     */
+    @Property(null)
+    public baselineDuration4: string;
+    /**
+     * To map baseline 5 start date of task from data source.
+     *
+     */
+    @Property(null)
+    public baselineStartDate5: string;
+    /**
+     * To map baseline 5 end date of task from data source.
+     *
+     */
+    @Property(null)
+    public baselineEndDate5: string;
+    /**
+     * To map baseline 5 duration of task from data source.
+     *
+     */
+    @Property(null)
+    public baselineDuration5: string;
+    /**
+     * Maps the field that specifies whether a child task should be displayed
+     * as a rollup within its parent row.
+     *
+     * @default null
+     */
+    @Property(null)
+    public isRollup: string;
+    /**
+     * Defines the datasource field that indicates whether a task is inactive.
+     * When enabled, tasks marked as inactive are excluded from scheduling calculations.
+     *
+     * @default null
+     */
+    @Property(null)
+    public inactiveState: string;
 }

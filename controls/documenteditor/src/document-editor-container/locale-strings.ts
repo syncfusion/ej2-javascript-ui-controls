@@ -144,7 +144,7 @@ export const defaultLocaleStrings: Object =  {
     'Find Text': 'Find text in the document (Ctrl+F).',
     'Replace Text': 'Replace text in the document (Ctrl+H).',
     'Toggle between the internal clipboard and system clipboard': 'Toggle between the internal clipboard and system clipboard.</br>' +
-        'Access to system clipboard through script is denied due to browsers security policy. Instead, </br>' +
+        'Access to the system clipboard through scripts is restricted in Firefox and Safari due to browser security policies. Instead, </br>' +
         ' 1. You can enable internal clipboard to cut, copy and paste within the component.</br>' +
         ' 2. You can use the keyboard shortcuts (Ctrl+X, Ctrl+C and Ctrl+V) to cut, copy and paste with system clipboard.',
     'Current Page Number': 'The current page number in the document. Click or tap to navigate specific page.',
@@ -217,6 +217,10 @@ export const defaultLocaleStrings: Object =  {
     'Home': 'Home',
     'Cut': 'Cut',
     'Copy': 'Copy',
+    'Paste': 'Paste',
+    'Keep source formatting': 'Keep source formatting',
+    'Match destination formatting': 'Match destination formatting',
+    'Text only': 'Text only',
     'Replace': 'Replace',
 
     'Clipboard': 'Clipboard',

@@ -358,8 +358,8 @@ export class SimulationLogEntryView {
         const node: WorkflowStepResult | undefined = nodeDescriptor
             ? nodeDescriptor.value as WorkflowStepResult
             : undefined;
-        const stepName: string | undefined = node && node.name
-            ? node.name
+        const stepName: string | undefined = node && node.label
+            ? node.label
             : entry.stepId;
         let output: unknown = node ? node.response : undefined;
         if (output === undefined && entry.error) {

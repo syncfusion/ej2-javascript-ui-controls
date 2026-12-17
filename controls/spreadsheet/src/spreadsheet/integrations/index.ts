@@ -13,7 +13,7 @@ export * from './sort';
 export * from './filter';
 export * from './image';
 export * from './chart';
+export * from './shape';
 export * from './ai-assist';
-export * from './webmcp-adapter';
 export * from './collaborative-editing';
 export * from './form-control';

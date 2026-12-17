@@ -11,6 +11,7 @@ import {
     parseOfficeMathParagraph,
     serializeOfficeMathParagraph
 } from '@syncfusion/ej2-office-common';
+import { EntityType } from '../document/entity-type';
 import { ItemContentRevision, ParagraphItem } from '../document/paragraph-item';
 import { TextRange } from '../document/text-range';
 import { isInsertWrapper, collectTrackedWrappers, flattenTrackedWrappers, hasTrackedWrapper, resolveTrackedWrapper } from './math-tracked';
@@ -28,6 +29,15 @@ const MATH_PREFIX: string = 'm';
  * @public
  */
 export class Math extends ParagraphItem {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.Math;
+    }
     /**
      * Gets the math paragraph.
      */

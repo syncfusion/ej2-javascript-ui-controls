@@ -4,7 +4,7 @@ import { AssistCommandArgs, FillRangeInfo, performAutoFill, applyWrapText, apply
 import { initiateFilterUI, applySort, applyNumberFormat } from '../common/index';
 import { deleteModel, exportDialog, insertModel, replaceAll, setCFRule, setChart } from '../../workbook/common/event';
 import { findAllValues, setMerge } from '../../workbook/common/event';
-import { getFormatFromType, getSheetIndex, SheetModel } from '../../workbook/index';
+import { CellModel, getCell, getFormatFromType, getSheetIndex, getTypeFromFormat, SheetModel } from '../../workbook/index';
 import { ChartTheme, ValidationType, ValidationOperator, CellStyleModel, AutoFillType } from '../../workbook/common/index';
 import { setCellFormat, SetCellFormatArgs, getRangeIndexes, getSwapRange, ChartModel } from '../../workbook/common/index';
 import { getIndexesFromAddress, getColumnHeaderText, CFArgs, ChartType, AutoFillDirection } from '../../workbook/common/index';
@@ -13,7 +13,7 @@ import { isNullOrUndefined } from '@syncfusion/ej2-base';
 /**
  * CommandExecutor — executes AssistCommand objects against the Spreadsheet.
  * This class is UI-agnostic: it returns CommandResult objects that callers
- * (AIAssist panel or WebMCP adapter) map to their respective output format.
+ * (the AIAssist panel) map to their output format.
  *
  * @hidden
  */
@@ -418,37 +418,193 @@ export class CommandExecutor {
 
     private executeFilter(data: AssistCommandArgs): string {
         if (isNullOrUndefined(data)) {
-            return 'Please provide filter details such as column and value.';
+            return 'Please provide filter details such as column, operator, and value.';
         }
         const range: string = this.getTargetRange(data.range);
         const sheetIndex: number = this.parent.activeSheetIndex;
+        const sheet: SheetModel = this.parent.sheets[sheetIndex as number];
         if (data.clearFilter === true) {
-            this.parent.notify(initiateFilterUI, { range: range, sIdx: sheetIndex, predicates: [], isInternal: false });
+            this.parent.notify(initiateFilterUI, {
+                range: range,
+                sIdx: sheetIndex,
+                predicates: [],
+                isInternal: false
+            });
             return `Cleared filter on ${range}.`;
         }
-        if (isNullOrUndefined(data.filterColumn) || data.filterColumn === '') {
-            return 'Please provide a column to filter.';
+        const column: string = this.normalizeFilterColumn(data.filterColumn);
+        if (!column) {
+            return 'Please provide a valid column letter such as "A", "B", or "AA".';
         }
-        const colLetter: string = data.filterColumn.toUpperCase().replace(/[^A-Z]/g, '');
-        const colIndex: number = getIndexesFromAddress(`${colLetter}1`)[1];
-        const field: string = getColumnHeaderText(colIndex + 1);
-        const operator: string = data.filterOperator;
-        const predicates: object[] = [{
-            field: field,
-            operator: operator,
-            value: data.filterValue,
-            matchCase: false,
-            ignoreAccent: false,
-            predicate: 'and',
-            type: 'string'
-        }];
+        const operator: string = this.normalizeFilterOperator(data.filterOperator);
+        if (!operator) {
+            return `Unsupported filter operator "${data.filterOperator}".`;
+        }
+        const columnIndex: number = getIndexesFromAddress(`${column}1`)[1];
+        const rangeAddress: string = range.indexOf('!') > -1
+            ? range.substring(range.lastIndexOf('!') + 1)
+            : range;
+        const rangeIndexes: number[] = getRangeIndexes(rangeAddress);
+        const startColumn: number = Math.min(rangeIndexes[1], rangeIndexes[3]);
+        const endColumn: number = Math.max(rangeIndexes[1], rangeIndexes[3]);
+        if (columnIndex < startColumn || columnIndex > endColumn) {
+            return `Column ${column} is outside the filter range ${range}.`;
+        }
+        const doesNotRequireValue: boolean = operator === 'isempty' || operator === 'isnotempty';
+        if (!doesNotRequireValue && (isNullOrUndefined(data.filterValue) || data.filterValue === '')) {
+            return `Please provide a filter value for the "${operator}" operator.`;
+        }
+        const startRow: number = Math.min(rangeIndexes[0], rangeIndexes[2]) + 1;
+        const endRow: number = Math.max(rangeIndexes[0], rangeIndexes[2]);
+        const type: string = this.getFilterColumnType(sheet, columnIndex, startRow, endRow);
+        const value: string | number | boolean = doesNotRequireValue ? '' : this.parseFilterValue(data.filterValue, type);
+        const field: string = getColumnHeaderText(columnIndex + 1);
         this.parent.notify(initiateFilterUI, {
-            predicates: predicates,
+            predicates: [{
+                field: field,
+                operator: operator,
+                value: value,
+                matchCase: false,
+                ignoreAccent: false,
+                predicate: 'and',
+                type: type
+            }],
             range: range,
             sIdx: sheetIndex,
             isInternal: false
         });
-        return `Applied filter on column ${colLetter}: ${operator} "${data.filterValue}".`;
+        return doesNotRequireValue ? `Applied ${operator} filter on column ${column}.`
+            : `Applied filter on column ${column}: ${operator} "${data.filterValue}".`;
+    }
+
+    private normalizeFilterColumn(column: string): string {
+        if (isNullOrUndefined(column)) {
+            return '';
+        }
+        const normalized: string = column.trim().toUpperCase();
+        return /^[A-Z]+$/.test(normalized) ? normalized : '';
+    }
+
+    private normalizeFilterOperator(operator: string): string {
+        if (isNullOrUndefined(operator) || operator === '') {
+            return '';
+        }
+        const normalized: string = operator.toLowerCase().replace(/[\s_-]/g, '');
+        const operators: { [key: string]: string } = {
+            equal: 'equal',
+            equals: 'equal',
+            equalto: 'equal',
+            notequal: 'notequal',
+            notequals: 'notequal',
+            notequalto: 'notequal',
+            greaterthan: 'greaterthan',
+            greaterthanorequal: 'greaterthanorequal',
+            greaterthanorequalto: 'greaterthanorequal',
+            lessthan: 'lessthan',
+            lessthanorequal: 'lessthanorequal',
+            lessthanorequalto: 'lessthanorequal',
+            contains: 'contains',
+            startswith: 'startswith',
+            endswith: 'endswith',
+            isempty: 'isempty',
+            isnotempty: 'isnotempty'
+        };
+        return operators[normalized as string];
+    }
+
+    private getFilterColumnType(sheet: SheetModel, columnIndex: number, startRow: number, endRow: number): string {
+        let numberCount: number = 0;
+        let stringCount: number = 0;
+        let dateCount: number = 0;
+        let booleanCount: number = 0;
+        const lastRow: number = Math.min(endRow, sheet.usedRange.rowIndex);
+        for (let rowIndex: number = startRow; rowIndex <= lastRow; rowIndex++) {
+            const cell: CellModel = getCell(rowIndex, columnIndex, sheet, false, true);
+            if (isNullOrUndefined(cell) || isNullOrUndefined(cell.value) || cell.value === '') {
+                continue;
+            }
+            if (typeof cell.value === 'boolean') {
+                booleanCount++;
+                continue;
+            }
+            if (cell.format && cell.format !== 'General') {
+                const formatType: string = getTypeFromFormat(cell.format).toLowerCase();
+                switch (formatType) {
+                case 'number':
+                case 'currency':
+                case 'accounting':
+                case 'percentage':
+                case 'time':
+                    numberCount++;
+                    continue;
+                case 'shortdate':
+                case 'longdate':
+                    dateCount++;
+                    continue;
+                case 'text':
+                    stringCount++;
+                    continue;
+                }
+            }
+            if (typeof cell.value === 'number' || this.isNumericFilterValue(cell.value)) {
+                numberCount++;
+            } else {
+                stringCount++;
+            }
+        }
+        const maxCount: number = Math.max(numberCount, stringCount, dateCount, booleanCount);
+        if (maxCount === 0) {
+            return 'string';
+        }
+        if (numberCount === maxCount) {
+            return 'number';
+        }
+        if (dateCount === maxCount) {
+            return 'date';
+        }
+        if (booleanCount === maxCount) {
+            return 'boolean';
+        }
+        return 'string';
+    }
+
+    private isNumericFilterValue(value: string | number): boolean {
+        if (typeof value === 'number') {
+            return Number.isFinite(value);
+        }
+        if (typeof value !== 'string') {
+            return false;
+        }
+        const normalized: string = value.trim().replace(/,/g, '');
+        if (normalized === '') {
+            return false;
+        }
+        const parsedValue: number = Number(normalized);
+        return Number.isFinite(parsedValue);
+    }
+
+    private parseFilterValue(value: string | number | boolean, type: string): string | number | boolean {
+        if (type === 'number') {
+            if (typeof value === 'number') {
+                return value;
+            }
+            const normalized: string = value.toString().trim().replace(/,/g, '');
+            const parsedValue: number = Number(normalized);
+            return Number.isFinite(parsedValue) ? parsedValue : value.toString();
+        }
+        if (type === 'boolean') {
+            if (typeof value === 'boolean') {
+                return value;
+            }
+            const normalized: string = value.toString().trim().toLowerCase();
+            if (normalized === 'true') {
+                return true;
+            }
+            if (normalized === 'false') {
+                return false;
+            }
+        }
+        return value.toString();
     }
 
     private executeSort(data: AssistCommandArgs): string {

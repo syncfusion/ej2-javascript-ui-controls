@@ -20,8 +20,8 @@ import { ProtectSheet } from '../actions/index';
 import { CellRenderEventArgs, IRenderer, IViewport, OpenOptions, MenuSelectEventArgs, click, hideFileMenuItems } from '../common/index';
 import { Dialog, ActionEvents, Overlay } from '../services/index';
 import { ServiceLocator } from '../../workbook/services/index';
-import { SheetModel, getColumnsWidth, getSheetIndex, WorkbookHyperlink, HyperlinkModel, DefineNameModel } from './../../workbook/index';
-import { BeforeHyperlinkArgs, AfterHyperlinkArgs, FindOptions, ValidationModel, getCellAddress, getColumnHeaderText, SortCollectionModel, PrintOptions, getSwapRange, getSheetIndexFromAddress, isReadOnlyCells, updateSortCollection } from './../../workbook/common/index';
+import { SheetModel, getColumnsWidth, getSheetIndex, WorkbookHyperlink, HyperlinkModel, DefineNameModel, WorkbookShape } from './../../workbook/index';
+import { BeforeHyperlinkArgs, AfterHyperlinkArgs, FindOptions, ValidationModel, getCellAddress, getColumnHeaderText, SortCollectionModel, PrintOptions, getSwapRange, getSheetIndexFromAddress, isReadOnlyCells, updateSortCollection, ShapeModel } from './../../workbook/common/index';
 import { BeforeCellFormatArgs, afterHyperlinkCreate, getColIndex, CellStyleModel, setLinkModel } from './../../workbook/index';
 import { BeforeSaveEventArgs, SaveCompleteEventArgs, WorkbookInsert, WorkbookDelete, WorkbookMerge } from './../../workbook/index';
 import { getSheetNameFromAddress, DataBind, CellModel, beforeHyperlinkCreate, DataSourceChangedEventArgs } from './../../workbook/index';
@@ -37,7 +37,7 @@ import { createSpinner, showSpinner, hideSpinner } from '@syncfusion/ej2-popups'
 import { setRowHeight, getRowsHeight, getColumnWidth, getRowHeight, getCell, setColumn, setCell, ColumnModel, RowModel, setRow } from './../../workbook/base/index';
 import { getRangeIndexes, getIndexesFromAddress, getCellIndexes, WorkbookNumberFormat, WorkbookFormula } from '../../workbook/index';
 import { Ribbon, FormulaBar, SheetTabs, Open, ContextMenu, Save, NumberFormat, Formula } from '../integrations/index';
-import { Sort, Filter, SpreadsheetImage, SpreadsheetChart } from '../integrations/index';
+import { Sort, Filter, SpreadsheetImage, SpreadsheetChart, SpreadsheetShape } from '../integrations/index';
 import { getColumn, getRow, WorkbookFilter, refreshInsertDelete, InsertDeleteEventArgs, RangeModel } from '../../workbook/index';
 import { PredicateModel, fltrPrevent } from '@syncfusion/ej2-grids';
 import { RibbonItemModel } from '../../ribbon/index';
@@ -850,7 +850,7 @@ export class Spreadsheet extends Workbook implements INotifyPropertyChanged {
             WorkbookHyperlink, Insert, Delete, WorkbookInsert, WorkbookDelete, DataValidation, WorkbookDataValidation, Print,
             ProtectSheet, WorkbookProtectSheet, FindAndReplace, WorkbookFindAndReplace, Merge, WorkbookMerge, SpreadsheetImage,
             ConditionalFormatting, WorkbookImage, WorkbookConditionalFormat, SpreadsheetChart, WorkbookChart, AutoFill, WorkbookAutoFill,
-            SpreadsheetNote, SpreadsheetComment, SpreadsheetFormControl
+            SpreadsheetNote, SpreadsheetComment, SpreadsheetShape, WorkbookShape, SpreadsheetFormControl
         );
         if (element) {
             this.appendTo(element);
@@ -2523,7 +2523,8 @@ export class Spreadsheet extends Workbook implements INotifyPropertyChanged {
                 } else {
                     alignClass = 'e-right-align';
                 }
-                value = args.result;
+                /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+                value = args.value && typeof (args.value as any).then === 'function' ? '#BUSY!' : args.result;
                 if (!this.allowWrap) {
                     if (value.toString().includes('\n')) {
                         value = value.replace(/\n/g, '');
@@ -3164,7 +3165,19 @@ export class Spreadsheet extends Workbook implements INotifyPropertyChanged {
         this.selectOverlay(id);
     }
 
-    private selectOverlay(id?: string, isChart?: boolean): void {
+    /**
+     * Allows you to select a shape from the active sheet. To select a specific shape from the active sheet,
+     * pass the shape `id`. If you pass an empty argument, the first rendered shape from the active sheet
+     * will be selected.
+     *
+     * @param {string} id - Specifies the shape `id` to be selected.
+     * @returns {void}
+     */
+    public selectShape(id?: string): void {
+        this.selectOverlay(id, false, true);
+    }
+
+    private selectOverlay(id?: string, isChart?: boolean, isShape?: boolean): void {
         const sheet: SheetModel = this.getActiveSheet();
         if (sheet.isProtected || !this.allowEditing) {
             return;
@@ -3175,6 +3188,11 @@ export class Spreadsheet extends Workbook implements INotifyPropertyChanged {
             if (isChart) {
                 if (cell.chart && cell.chart.length) {
                     id = cell.chart[cell.chart.length - 1].id;
+                }
+            } else if (isShape) {
+                const shapes: ShapeModel[] = (sheet as SheetModel).shapes;
+                if (shapes && shapes.length) {
+                    id = shapes[shapes.length - 1].id;
                 }
             } else if (cell.image && cell.image.length) {
                 id = cell.image[cell.image.length - 1].id;
@@ -3187,8 +3205,13 @@ export class Spreadsheet extends Workbook implements INotifyPropertyChanged {
                 overlayEle = overlayEle.parentElement;
             }
         } else {
-            overlayEle = this.element.querySelector(
-                `.e-ss-overlay${isChart ? '.e-datavisualization-chart' : ':not(.e-datavisualization-chart)'}`);
+            if (isChart) {
+                overlayEle = this.element.querySelector('.e-ss-overlay.e-datavisualization-chart') as HTMLElement;
+            } else if (isShape) {
+                overlayEle = this.element.querySelector('.e-ss-overlay.e-ss-shape') as HTMLElement;
+            } else {
+                overlayEle = this.element.querySelector('.e-ss-overlay:not(.e-datavisualization-chart):not(.e-ss-shape)') as HTMLElement;
+            }
         }
         if (overlayEle) {
             let isChartActive: boolean;
@@ -3219,6 +3242,15 @@ export class Spreadsheet extends Workbook implements INotifyPropertyChanged {
      */
     public deselectChart(): void {
         this.notify(refreshOverlayElem, { selector: '.e-datavisualization-chart' });
+    }
+
+    /**
+     * Allows you to remove a selection from the active shape.
+     *
+     * @returns {void}
+     */
+    public deselectShape(): void {
+        this.notify(refreshOverlayElem, { selector: '.e-ss-shape' });
     }
 
     /**
@@ -3455,6 +3487,7 @@ export class Spreadsheet extends Workbook implements INotifyPropertyChanged {
                 break;
             case 'allowImage':
             case 'allowChart':
+            case 'allowShape':
                 this.renderModule.refreshSheet();
                 this.notify(ribbon, { prop: prop, onPropertyChange: true });
                 break;
@@ -3488,6 +3521,9 @@ export class Spreadsheet extends Workbook implements INotifyPropertyChanged {
                 if (newProp.allowAutoFill) {
                     this.notify(positionAutoFillElement, { onPropertyChange: true });
                 }
+                break;
+            case 'enableAIAssist':
+                this.refresh();
                 break;
             }
         }

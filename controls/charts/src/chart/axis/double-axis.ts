@@ -149,6 +149,8 @@ export class Double {
 
         this.applyRangePadding(axis, size);
 
+        axis.resolveBreaks(this.chart);
+
         this.calculateVisibleLabels(axis, this.chart);
     }
 
@@ -171,7 +173,7 @@ export class Double {
                 if (!isNullOrUndefined(series.points)) {
                     axis.maxPointLength = series.points.length;
                 }
-                axis.maxPointLength = series.points.length;
+                axis.maxPointLength = series.isBoosted && series.boostData ? series.boostData.length : series.points.length;
                 if (((series.type.indexOf('Column') > -1 || series.type.indexOf('Histogram') > -1) && axis.orientation === 'Horizontal')
                     || (series.type.indexOf('Bar') > -1 && axis.orientation === 'Vertical')) {
                     if ((series.xAxis.valueType === 'Double' || series.xAxis.valueType === 'DateTime')
@@ -502,7 +504,6 @@ export class Double {
      * @param {string} format - The label format.
      * @returns {number} - The maximum fraction digits.
      */
-
     private getLabelFractionDigits(axis: Axis, format: string): number {
         const text: string = axis.visibleRange.interval + '';
         const digits: number = text.indexOf('.') >= 0 && text.indexOf('e') < 0 ? text.split('.')[1].length : 0;

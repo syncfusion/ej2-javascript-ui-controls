@@ -10,9 +10,9 @@
  * ``__text__`` are already taken by italic and bold).
  */
 
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { MarkDefinition } from '../../core/schema/types/mark-definition';
-import { ExtensionOptions, ExtensionDefinition, ExtensionDOMSpecs, ExtensionScope, DOMOutputDescriptor, InputRuleDefinition } from '../types';
+import { ExtensionOptions, ExtensionDefinition, ExtensionDOMSpecs, ExtensionScope, DOMOutputDescriptor, InputRuleDefinition } from '../../core/extensions/types';
 import { toggleUnderlineCommand } from './commands/toggle-underline';
 import { createMarkRule } from '../inputrules/mark-input-rule';
 import type { Command } from '../../core/commands/types';

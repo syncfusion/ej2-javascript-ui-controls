@@ -1,4 +1,3 @@
-import { PageOrganizer } from '../organize-pdf';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
 import { enableDisableToolbarItems, updateSelectAllCheckbox } from './organize-toolbar';
 import { disableTileDeleteButton, updateTempRotationDetail } from './tile-interaction';
@@ -8,6 +7,7 @@ import { updatePageNumber, updateTotalPageCount } from './organize-initializatio
 import { copyPage, movePages } from './organize-utils';
 import { inputTextboxUpdate } from './organize-extract';
 import { OrganizeDetails } from '../../base/pdfviewer-utlis';
+import { PageOrganizer } from '../organize-pdf';
 
 /**
  * @private

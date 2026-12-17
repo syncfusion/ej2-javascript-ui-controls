@@ -19,8 +19,8 @@ export class CustomUserAgentData {
      *
      * To get the platform name from the user agent string.
      *
-     * @hidden
      * @returns {Platform} - Returns the platform name.
+     * @hidden
      */
     public getPlatform(): Platform {
         if (!this.isTesting && (window.navigator as any).userAgentData) {
@@ -48,8 +48,8 @@ export class CustomUserAgentData {
      *
      * To get the platform name from the user agent string.
      *
-     * @hidden
      * @returns {BrowserList} - Returns the platform name.
+     * @hidden
      */
     public getBrowser(): BrowserList {
         // At 11th February 2025 the userAgentData API is only available in chromium based browsers. Need to update the logic once the api is widely available.
@@ -82,8 +82,8 @@ export class CustomUserAgentData {
     /**
      * To check whether the browser is a mobile device.
      *
-     * @hidden
      * @returns {boolean} - Returns true if the device is a mobile device.
+     * @hidden
      */
     public isMobileDevice(): boolean {
         if (!this.isTesting && (window.navigator as any).userAgentData && ((window.navigator as any).userAgentData as any).platform !== '') {
@@ -95,8 +95,8 @@ export class CustomUserAgentData {
     /**
      * To check whether the browser is a mobile device.
      *
-     * @hidden
      * @returns {boolean} - Returns true if the device is a mobile device.
+     * @hidden
      */
     public isSafari(): boolean {
         const platform: Platform = this.getPlatform();

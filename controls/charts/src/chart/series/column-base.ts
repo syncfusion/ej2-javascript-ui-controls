@@ -1,12 +1,12 @@
 import { Animation, AnimationOptions, animationMode, isNullOrUndefined, remove } from '@syncfusion/ej2-base';
 import { DoubleRange } from '../utils/double-range';
-import { appendChildElement, redrawElement, pathAnimation, valueToCoefficient, getVisiblePoints, colorNameToHex, checkColorFormat, applyZLight, markerAnimate } from '../../common/utils/helper';
-import { getAnimationFunction, getPoint, ChartLocation, getMinPointsDelta } from '../../common/utils/helper';
+import { appendChildElement, redrawElement, pathAnimation, valueToCoefficient, getVisiblePoints, colorNameToHex, checkColorFormat, applyZLight, markerAnimate, getAccessibilityX } from '../../common/utils/helper';
+import { getAnimationFunction, getPoint, ChartLocation, getMinPointsDelta, logBase } from '../../common/utils/helper';
 import { PathOption, Rect } from '@syncfusion/ej2-svg-base';
 import { Chart } from '../chart';
 import { Axis, Column, Row } from '../axis/axis';
-import { VisibleRangeModel } from '../../common/model/interface';
-import { Series, Points } from './chart-series';
+import { ResolvedAxisBreak, VisibleRangeModel } from '../../common/model/interface';
+import { Series, Points, DropSlotMap, DropSlotInfo } from './chart-series';
 import { AnimationModel, BorderModel } from '../../common/model/base-model';
 import { IPointRenderEventArgs } from '../../chart/model/chart-interface';
 import { pointRender } from '../../common/model/constants';
@@ -157,12 +157,14 @@ export class ColumnBase {
         let radius: number;
         const location: number = (position) / rectCount - 0.5;
         let doubleRange: DoubleRange = new DoubleRange(location, location + (1 / rectCount));
+        series.sideBySideScale = width;
         if (!(isNaN(doubleRange.start) || isNaN(doubleRange.end))) {
             if (series.groupName && series.type.indexOf('Stacking') === -1) {
                 let mainColumnWidth: number = 0.7;
                 series.chart.series.filter(function(series: SeriesModel): void {
                     if (series.columnWidth > mainColumnWidth) {mainColumnWidth = series.columnWidth; } });
                 const mainWidth: number = minimumPointDelta * mainColumnWidth;
+                series.sideBySideScale = mainWidth;
                 const mainDoubleRange: DoubleRange = new DoubleRange(doubleRange.start * mainWidth, doubleRange.end * mainWidth);
                 const difference: number = ((mainDoubleRange.delta) - (doubleRange.end * width - doubleRange.start * width)) / 2;
                 doubleRange = new DoubleRange(mainDoubleRange.start + difference, mainDoubleRange.end - difference);
@@ -174,6 +176,159 @@ export class ColumnBase {
         }
         return doubleRange;
     }
+    private clampToBaseSide(value: number, other: number, axis: Axis): number {
+        const compare: number = axis.valueType === 'Logarithmic' ? logBase(value, axis.logBase) : value;
+        const reference: number = axis.valueType === 'Logarithmic' ? logBase(other, axis.logBase) : other;
+        for (const item of axis.resolvedBreaks) {
+            if (compare > item.start && compare < item.end) {
+                const edge: number = reference <= item.start ? item.start : item.end;
+                return axis.valueType === 'Logarithmic' ? Math.pow(axis.logBase, edge) : edge;
+            }
+        }
+        return value;
+    }
+    /**
+     * Gets the side by side range of a point, shifted when a slot at the point's X value is dropped.
+     *
+     * @param {Series} series - The series of the point.
+     * @param {Points} point - The point.
+     * @param {DoubleRange} sideBySideInfo - The series wide side by side range.
+     * @returns {DoubleRange} - The range to use for the point.
+     * @private
+     */
+    protected getPointSideBySideInfo(
+        series: Series,
+        point: Points,
+        sideBySideInfo: DoubleRange
+    ): DoubleRange {
+        if (!series.emptyPointSettings || series.emptyPointSettings.mode !== 'Drop' || series.columnWidthInPixel) {
+            return sideBySideInfo;
+        }
+
+        const slot: DropSlotInfo = this.getDropSlotInfo(series, point);
+
+        if (!slot || slot.activeCount === series.rectCount) {
+            return sideBySideInfo;
+        }
+
+        const activeIndex: number = slot.activeIndexBySlot[series.position];
+
+        if (activeIndex < 0) {
+            return sideBySideInfo;
+        }
+
+        const slotWidth: number = sideBySideInfo.delta;
+        const center: number = (sideBySideInfo.start + sideBySideInfo.end) / 2;
+        const currentGroupCenter: number = center -
+            (series.position - (series.rectCount - 1) / 2) * slotWidth;
+        const start: number = currentGroupCenter -
+            slot.activeCount * slotWidth / 2 +
+            activeIndex * slotWidth;
+
+        return new DoubleRange(start, start + slotWidth);
+    }
+
+    /**
+     * Gets the pixel offset of a point in the column width in pixel mode, relative to the default slot.
+     *
+     * @param {Series} series - The series of the point.
+     * @param {Points} point - The point.
+     * @returns {number} - The pixel offset to add to the x position of a column (subtract it for bar and range column).
+     * @private
+     */
+    protected getPointSlotOffset(series: Series, point: Points): number {
+        const slot: DropSlotInfo = this.getDropSlotInfo(series, point);
+        if (!slot || !series.columnWidthInPixel) {
+            return 0;
+        }
+        return (slot.activeIndexBySlot[series.position] - series.position + (series.rectCount - slot.activeCount) / 2) *
+            series.columnWidthInPixel;
+    }
+
+    private getDropSlotInfo(series: Series, point: Points): DropSlotInfo {
+        const slot: DropSlotInfo = series.dropSlots && series.dropSlots[String(point.xValue)];
+        return (slot && slot.hasVisibleData !== false && slot.activeIndexBySlot[series.position] !== undefined &&
+            slot.activeIndexBySlot[series.position] !== -1) ? slot : null;
+    }
+
+    /**
+     * Builds the active slot map for a series collection that shares the same axes.
+     *
+     * @param {Series[]} collection - The series collection.
+     * @returns {void}
+     */
+    private buildDropSlotMap(collection: Series[]): void {
+        const types: string[] = [
+            'Column', 'Bar', 'RangeColumn', 'StackingColumn', 'StackingBar', 'StackingColumn100', 'StackingBar100'
+        ];
+        const parts: Series[] = collection.filter((item: Series): boolean =>
+            types.indexOf(item.type) !== -1 &&
+            item.category !== 'TrendLine'
+        );
+
+        if (!parts.length || !collection[0].chart.enableSideBySidePlacement ||
+            collection[0].chart.chartAreaType === 'PolarRadar') {
+            return;
+        }
+
+        const slotCount: number = collection[0].rectCount;
+        const categoryKeys: string[] = [];
+        // O(P) pass: per X key, the slots (series positions) that have at least one visible, non-dropped point.
+        const keyIndex: { [key: string]: boolean[] } = {};
+        const visibleKeys: { [key: string]: boolean } = {};
+
+        for (const item of parts) {
+            const isDrop: boolean = !!item.emptyPointSettings && item.emptyPointSettings.mode === 'Drop';
+            for (const current of item.points) {
+                if (isNullOrUndefined(current) || isNullOrUndefined(current.xValue)) {
+                    continue;
+                }
+                const key: string = String(current.xValue);
+                if (!keyIndex[key as string]) {
+                    keyIndex[key as string] = [];
+                    categoryKeys.push(key);
+                }
+                const hasData: boolean = current.visible && !(isDrop && current.isEmpty);
+                if (hasData) {
+                    visibleKeys[key as string] = true;
+                }
+                // A Gap / Zero / Average series keeps its slot even for an invisible point; only Drop frees the slot.
+                if (hasData || !isDrop) {
+                    keyIndex[key as string][item.position] = true;
+                }
+            }
+        }
+
+        const map: DropSlotMap = {};
+
+        for (const key of categoryKeys) {
+            const activeSlots: boolean[] = keyIndex[key as string];
+
+            const activeIndexBySlot: number[] = [];
+            let activeCount: number = 0;
+
+            for (let slot: number = 0; slot < slotCount; slot++) {
+                if (activeSlots[slot as number]) {
+                    activeIndexBySlot[slot as number] = activeCount++;
+                } else {
+                    activeIndexBySlot[slot as number] = -1;
+                }
+            }
+
+            if (activeCount > 0) {
+                map[key as string] = {
+                    activeCount: activeCount,
+                    activeIndexBySlot: activeIndexBySlot,
+                    hasVisibleData: !!visibleKeys[key as string]
+                };
+            }
+        }
+
+        for (const item of collection) {
+            item.dropSlots = map;
+        }
+    }
+
     /**
      * Gets the rectangle bounds based on two points.
      *
@@ -184,7 +339,58 @@ export class ColumnBase {
      * @param {Series} series - The series associated with the rectangle.
      * @returns {Rect} - The rectangle bounds.
      */
+    /**
+     * PERF: renders dense data (far more points than pixels). The points inside one pixel column are reduced to
+     * the point with the highest value and the point with the lowest value, so the outline matches the full data.
+     *
+     * @param {Points[]} points - The points to render.
+     * @param {number} xTolerance - The x range covered by one pixel.
+     * @param {Function} getValue - Returns the value to compare for a point (the top of its bar).
+     * @param {Function} render - Renders a single point.
+     * @returns {void}
+     */
+    /** Set only while dense data is rendered: the x position (axis value) used instead of the point's own x. */
+    protected denseX: number = null;
+    protected renderDensePoints(points: Points[], xTolerance: number, getValue: Function, render: Function,
+                                axisMin: number): void {
+        const len: number = points.length;
+        let i: number = 0;
+        while (i < len) {
+            // buckets are aligned to whole pixels of the axis, so neighbouring columns touch each other
+            const startX: number = axisMin + Math.floor((points[i as number].xValue - axisMin) / xTolerance) * xTolerance;
+            let maxPoint: Points = points[i as number]; let minPoint: Points = maxPoint;
+            let maxValue: number = getValue(maxPoint); let minValue: number = maxValue;
+            points[i as number].symbolLocations = []; points[i as number].regions = [];
+            let j: number = i + 1;
+            while (j < len) {
+                const point: Points = points[j as number];
+                if (!(point.xValue - startX < xTolerance && point.xValue >= startX)) {
+                    break;
+                }
+                point.symbolLocations = []; point.regions = [];
+                const value: number = getValue(point);
+                if (value > maxValue) { maxValue = value; maxPoint = point; }
+                if (value < minValue) { minValue = value; minPoint = point; }
+                j++;
+            }
+            // render at the centre of the pixel bucket so neighbouring buckets are exactly one pixel apart
+            const bucketCenter: number = startX + xTolerance / 2;
+            this.denseX = bucketCenter;
+            render(maxPoint);
+            if (minPoint !== maxPoint && minValue < 0) {
+                render(minPoint);
+            }
+            this.denseX = null;
+            i = j;
+        }
+    }
     protected getRectangle(x1: number, y1: number, x2: number, y2: number, series: Series): Rect {
+        const breaks: ResolvedAxisBreak[] = series.yAxis.resolvedBreaks;
+        if (breaks && breaks.length) {
+            // A value inside a break has no position: the rectangle ends at the break edge that faces its other end.
+            y1 = this.clampToBaseSide(y1, y2, series.yAxis);
+            y2 = this.clampToBaseSide(y2, y1, series.yAxis);
+        }
         const point1: ChartLocation = getPoint(x1, y1, series.xAxis, series.yAxis, series.chart.requireInvertedAxis);
         const point2: ChartLocation = getPoint(x2, y2, series.xAxis, series.yAxis, series.chart.requireInvertedAxis);
         return new Rect(
@@ -432,7 +638,9 @@ export class ColumnBase {
         const chart: Chart = series.chart;
         for (const columnItem of chart.columns) {
             for (const item of chart.rows) {
-                this.findRectPosition(series.findSeriesCollection(<Column>columnItem, <Row>item, false));
+                const collection: Series[] = series.findSeriesCollection(<Column>columnItem, <Row>item, false);
+                this.findRectPosition(collection);
+                this.buildDropSlotMap(collection);
             }
         }
     }
@@ -645,14 +853,18 @@ export class ColumnBase {
         switch (series.seriesType) {
         case 'XY':
             this.element.setAttribute('role', 'img');
-            this.element.setAttribute('aria-label', series.accessibility.accessibilityDescriptionFormat ? series.formatAccessibilityDescription(point, series) : (point.x + ':' + point.yValue + ', ' + series.name));
+            this.element.setAttribute('aria-label', series.accessibility.accessibilityDescriptionFormat ? series.formatAccessibilityDescription(point, series) : (getAccessibilityX(point, series) + ':' + point.yValue + ', ' + series.name));
             break;
         case 'HighLow':
             this.element.setAttribute('role', 'img');
-            this.element.setAttribute('aria-label', series.accessibility.accessibilityDescriptionFormat ? series.formatAccessibilityDescription(point, series) : (point.x + ':' + point.high + ', ' + point.low + ', ' + series.name));
+            this.element.setAttribute('aria-label', series.accessibility.accessibilityDescriptionFormat ? series.formatAccessibilityDescription(point, series) : (getAccessibilityX(point, series) + ':' + point.high + ', ' + point.low + ', ' + series.name));
             break;
         }
-        if (!(series.columnFacet === 'Cylinder' && (chart.redraw || !chart.enableAnimation) && series.seriesElement.querySelector('#' + this.element.id))) {
+        if (!chart.redraw && !chart.enableCanvas && series.removedPointIndex === null && series.columnFacet !== 'Cylinder') {
+            // first render: the series group is new and every point id is unique, so the id lookup in appendChildElement
+            // can never find an existing child; appending directly gives the same DOM without scanning the group per point
+            series.seriesElement.appendChild(this.element);
+        } else if (!(series.columnFacet === 'Cylinder' && (chart.redraw || !chart.enableAnimation) && series.seriesElement.querySelector('#' + this.element.id))) {
             appendChildElement(series.chart.enableCanvas, series.seriesElement, this.element, chart.redraw);
         }
         if (!series.chart.enableCanvas) {
@@ -669,7 +881,7 @@ export class ColumnBase {
     public animate(series: Series): void {
         const rectElements: NodeList = series.seriesElement.childNodes;
         let count: number = series.category === 'Indicator' ? 0 : 1;
-        const visiblePoints: Points[] = getVisiblePoints(series);
+        const visiblePoints: Points[] = getVisiblePoints(series, true);
         for (const point of visiblePoints) {
             if (!point.symbolLocations.length && !(series.type === 'BoxAndWhisker' && point.regions.length)) {
                 continue;

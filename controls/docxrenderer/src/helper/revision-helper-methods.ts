@@ -2,7 +2,7 @@
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
 import { RevisionType } from '../base';
 import { BodyWidget, DocxRenderer, FootnoteElementBox, FootnoteEndnoteMarkerElementBox, LayoutHelperMethods, TextElementBox } from '../index';
-import { WCharacterFormat, WRowFormat } from '../format';
+import { WCharacterFormat, WRowFormat } from '../format/index';
 import { ElementBox, ParagraphWidget } from '../page';
 
 /**

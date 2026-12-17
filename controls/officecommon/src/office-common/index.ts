@@ -11,3 +11,4 @@
 
 export * from './features/mathml/index';
 export * from './encryption/index';
+export * from './protection/index';

@@ -4,14 +4,14 @@
  * This is NOT in typed-surface.d.ts. Public facades (toggle-bold, etc.)
  * delegate to this command with a fixed markType.
  *
- * Uses ProseMirror's `removeWhenPresent: false` ("all" semantics) for
- * range selections: the mark is only removed when EVERY node in the
- * selection already carries it. On a partially formatted ("mixed")
- * selection the command instead applies the mark across the whole
- * range, so toggling Bold over a paragraph that is half bold makes
- * the entire paragraph bold. The default "some" semantics would
- * strip the existing formatting instead — the exact defect this
- * prevents.
+ * Supports the `removeWhenPresent` option from ProseMirror's `toggleMark`:
+ *   - `true` (default, "some" semantics): the mark is removed when ANY
+ *     node in the selection already carries it. This is the ProseMirror
+ *     default and means toggling over a partially formatted range strips
+ *     the mark from the affected span.
+ *   - `false` ("all" semantics): the mark is only removed when EVERY
+ *     node in the selection already carries it. On a mixed selection
+ *     the command instead applies the mark across the whole range.
  *
  * PM boundary: allowed inside src/commands/builtins/.
  */
@@ -23,16 +23,18 @@ import { PMCommand, PMEditorState, PMTransaction, PMMarkType, PMSchema, PMNode, 
 export interface ToggleMarkPayload {
     markType: string;
     attrs?: Record<string, unknown>;
+    /**
+     * When `true` (default), ProseMirror removes the mark if any node in
+     * the selection already carries it. When `false`, the mark is only
+     * removed when every node in the selection already carries it, so
+     * a mixed selection will have the mark applied across the whole
+     * range instead of stripped.
+     */
+    removeWhenPresent?: boolean;
 }
 
-/**
- * Options passed to ProseMirror's toggleMark for every toggle facade.
- * `removeWhenPresent: false` is the "all" toggle described above.
- */
-const TOGGLE_OPTIONS: { removeWhenPresent: false } = { removeWhenPresent: false };
-
 // Matches characters that act as word boundaries: whitespace, separators, control characters, punctuation, and symbols.
-const BOUNDARY_CHAR_REGEX: RegExp = /[\s\p{Z}\p{C}\p{P}\p{S}]/u;
+const BOUNDARY_CHAR_REGEX: RegExp = new RegExp('[\\s\\p{Z}\\p{C}\\p{P}\\p{S}]', 'u');
 
 /**
  * Returns true if the given character is a word boundary.
@@ -163,7 +165,8 @@ export const toggleMarkCommand: PMCommandInternal<ToggleMarkPayload> = {
         const markType: PMMarkType = schema.marks[payload.markType];
         if (!markType) { return false; }
         const markAttrs: Record<string, unknown> | undefined = payload.attrs;
-        const cmd: PMCommand = pmToggleMark(markType, markAttrs, TOGGLE_OPTIONS);
+        const removeWhenPresent: boolean = payload.removeWhenPresent !== false;
+        const cmd: PMCommand = pmToggleMark(markType, markAttrs, { removeWhenPresent });
         return cmd(getCursorSelection(pmState).state);
     },
 
@@ -174,7 +177,8 @@ export const toggleMarkCommand: PMCommandInternal<ToggleMarkPayload> = {
         if (!markType) { return; }
 
         const markAttrs: Record<string, unknown> | undefined = payload.attrs;
-        const cmd: PMCommand = pmToggleMark(markType, markAttrs, TOGGLE_OPTIONS);
+        const removeWhenPresent: boolean = payload.removeWhenPresent !== false;
+        const cmd: PMCommand = pmToggleMark(markType, markAttrs, { removeWhenPresent });
         const cursorSelection: CursorSelection = getCursorSelection(pmState);
         cmd(cursorSelection.state, (tr: PMTransaction) => {
             if (cursorSelection.cursorPosition !== undefined) {

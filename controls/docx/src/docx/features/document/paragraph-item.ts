@@ -1,6 +1,10 @@
 import { OfficeMathRunElement, OfficeRun } from '@syncfusion/ej2-office-common';
+import { EntityType } from './entity-type';
 import { DetachedObjectError } from '../../core/errors/docx-error';
 import { Paragraph } from './paragraph';
+import { isCopyOnAddBody } from './body-item';
+import { Entity, OwnedRevision } from './entity';
+import { WordDocument } from './document';
 import { OpenXmlElement } from '../../core/xml/index';
 
 /**
@@ -10,7 +14,7 @@ import { OpenXmlElement } from '../../core/xml/index';
  * text ranges). Collection mutations go through the paragraph collection; this
  * interface is the mutation gate for item property writes.
  *
- * @public
+ * @private
  */
 export interface ParagraphItemOwner {
     /**
@@ -31,6 +35,10 @@ export interface ParagraphItemOwner {
 export interface ItemContentRevision {
     /** `ins` for an insertion, `del` for a deletion. */
     readonly kind: string;
+    /** Name of the author who made the tracked change. */
+    readonly author?: string;
+    /** Date and time of the tracked change, in ISO 8601 form. */
+    readonly date?: string;
     /**
      * Wraps the serialized runs of the items that carry this revision in the tracked-change element.
      *
@@ -44,6 +52,13 @@ export interface ItemContentRevision {
      * @returns {ItemContentRevision} The copy.
      */
     cloneRevision(): ItemContentRevision;
+    /**
+     * The move range markers (`w:moveFromRangeStart` / `w:moveFromRangeEnd` and the `moveTo` pair) that belong to this
+     * revision, written before and after its wrapper. Only a move revision has them.
+     *
+     * @returns {Object} The elements before and after the wrapper.
+     */
+    moveRangeElements?(): { before: OpenXmlElement[]; after: OpenXmlElement[]; };
     /**
      * Registers an item that carries this revision.
      *
@@ -71,12 +86,21 @@ export interface ItemContentRevision {
  *
  * @public
  */
-export abstract class ParagraphItem implements OfficeRun{
+export abstract class ParagraphItem extends Entity implements OfficeRun {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @private
+     */
+    get entityType(): EntityType {
+        return EntityType.Undefined;
+    }
     /**
      * @private
      */
     private mathRunElementOwner: OfficeMathRunElement | undefined;
-    private ownerValue: ParagraphItemOwner | undefined;
+    protected ownerValue: ParagraphItemOwner | undefined;
     /**
      * Document context for never-attached authoring (`new TextRange(document)`).
      * Cleared only when the item is removed after having been attached.
@@ -90,12 +114,22 @@ export abstract class ParagraphItem implements OfficeRun{
      * @private
      */
     private wasRemovedValue: boolean;
+    private cloneSourceDocument: WordDocument | undefined;
+    private skipDocxItemValue: boolean = false;
+
     /**
-     * Insertion and deletion revisions that apply to this item, in document order.
+     * Gets or sets a value indicating whether the item is skipped when the paragraph is serialized (the item is
+     * written by the item that owns it, such as the field structure of an OLE object). Matches .NET
+     * `ParagraphItem.SkipDocxItem`.
      *
      * @private
      */
-    private revisionInternal: ItemContentRevision[] = [];
+    get skipDocxItem(): boolean {
+        return this.skipDocxItemValue;
+    }
+    set skipDocxItem(value: boolean) {
+        this.skipDocxItemValue = value;
+    }
 
     /**
      * Gets a value indicating whether this item is inserted content in a tracked change.
@@ -110,10 +144,11 @@ export abstract class ParagraphItem implements OfficeRun{
      * }
      * document.save('Output.docx');
      * ```
+     *
      * @public
      */
     get isInsertRevision(): boolean {
-        return this.revisionInternal.some((revision: ItemContentRevision) => revision.kind === 'ins');
+        return this.listRevisionsInternal().some((revision: ItemContentRevision) => revision.kind === 'ins');
     }
 
     /**
@@ -129,55 +164,28 @@ export abstract class ParagraphItem implements OfficeRun{
      * }
      * document.save('Output.docx');
      * ```
+     *
      * @public
      */
     get isDeleteRevision(): boolean {
-        return this.revisionInternal.some((revision: ItemContentRevision) => revision.kind === 'del');
+        return this.listRevisionsInternal().some((revision: ItemContentRevision) => revision.kind === 'del');
     }
 
     /**
-     * @param {ItemContentRevision} revision - The revision.
-     * @returns {void} Nothing is returned.
-     * @private
-     */
-    addRevisionInternal(revision: ItemContentRevision): void {
-        if (this.revisionInternal.indexOf(revision) < 0) {
-            this.revisionInternal.push(revision);
-        }
-    }
-
-    /**
-     * @param {ItemContentRevision} revision - The revision.
-     * @returns {void} Nothing is returned.
-     * @private
-     */
-    removeRevisionInternal(revision: ItemContentRevision): void {
-        const at: number = this.revisionInternal.indexOf(revision);
-        if (at >= 0) {
-            this.revisionInternal.splice(at, 1);
-        }
-    }
-
-    /**
-     * @returns {void} Nothing is returned.
-     * @private
-     */
-    clearRevisionInternal(): void {
-        this.revisionInternal = [];
-    }
-
-    /**
-     * @returns {ReadonlyArray<ItemContentRevision>} The revisions of this item.
+     * @returns {ReadonlyArray<ItemContentRevision>} The tracked-change wrappers in this item's `contentRevisions`, in document order.
      * @private
      */
     listRevisionsInternal(): ReadonlyArray<ItemContentRevision> {
-        return this.revisionInternal;
+        return this.getContentRevisions().filter(
+            (revision: OwnedRevision): revision is ItemContentRevision => typeof (revision as ItemContentRevision).wrap === 'function'
+        );
     }
 
     /**
      * @private
      */
     constructor() {
+        super();
         this.ownerValue = undefined;
         this.documentContextValue = undefined;
         this.wasRemovedValue = false;
@@ -200,7 +208,16 @@ export abstract class ParagraphItem implements OfficeRun{
      * @private
      */
     get owner(): ParagraphItemOwner | undefined {
-        return this.ownerValue;
+        return this.ownerValue !== undefined ? this.ownerValue : this.fallbackOwnerParagraph();
+    }
+    /**
+     * Paragraph that holds a leaf stored through a run wrapper, when this item itself was not attached by a collection.
+     *
+     * @returns {Paragraph | undefined} The paragraph, or `undefined`.
+     * @private
+     */
+    protected fallbackOwnerParagraph(): Paragraph | undefined {
+        return undefined;
     }
 
     /**
@@ -222,7 +239,7 @@ export abstract class ParagraphItem implements OfficeRun{
     get ownerParagraph(): Paragraph | undefined {
         return this.ownerValue instanceof Paragraph
             ? this.ownerValue
-            : undefined;
+            : this.fallbackOwnerParagraph();
     }
 
     /**
@@ -303,6 +320,40 @@ export abstract class ParagraphItem implements OfficeRun{
      * @public
      */
     abstract clone(): ParagraphItem;
+
+    /**
+     * Remembers the document `source` belongs to, so that adding this clone to a paragraph of another
+     * document can apply that document's import options. The clone itself stays a pure DOM copy.
+     *
+     * @param {ParagraphItem} source - The item this one was cloned from.
+     * @returns {void}
+     * @private
+     */
+    recordCloneSource(source: ParagraphItem): void {
+        this.cloneSourceDocument = undefined;
+        const paragraph: Paragraph | undefined = source.ownerParagraph;
+        if (paragraph === undefined || isCopyOnAddBody(paragraph.ownerTextBody)) {
+            // Detached parts are scratch stores: their content is never adapted.
+            return;
+        }
+        try {
+            this.cloneSourceDocument = paragraph.owningDocument();
+        } catch {
+            this.cloneSourceDocument = undefined;
+        }
+    }
+
+    /**
+     * Returns and forgets the document this item was cloned from.
+     *
+     * @returns {WordDocument | undefined} The source document, when this item is a clone from an attached item.
+     * @private
+     */
+    takeCloneSource(): WordDocument | undefined {
+        const source: WordDocument | undefined = this.cloneSourceDocument;
+        this.cloneSourceDocument = undefined;
+        return source;
+    }
 
     /**
      * Ensure this item is still attached and the owner accepts mutation.

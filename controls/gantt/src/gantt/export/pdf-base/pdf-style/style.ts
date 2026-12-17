@@ -2,7 +2,7 @@
  * PdfGridStyleBase.ts class for EJ2-PDF
  */
 import { PdfBrush, PdfPen, PdfFont, PdfBorderOverlapStyle } from '@syncfusion/ej2-pdf-export';
-import { PdfPaddings } from '../index';
+import { PdfPaddings } from '../pdf-borders';
 import { PdfHorizontalOverflowType } from '../../../base/interface';
 /**
  * Base class for the `treegrid style`,

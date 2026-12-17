@@ -81,6 +81,17 @@ export function findSpPr(shapeElement: OoxmlElement): OoxmlElement | undefined {
  * @returns {DirectTransform | undefined} Sparse EMU numbers, or `undefined` when no `xfrm` exists.
  */
 export function readShapeXfrm(shapeElement: OoxmlElement): DirectTransform | undefined {
+    const xfrm: OoxmlElement | undefined = findShapeXfrm(shapeElement);
+    return xfrm === undefined ? undefined : readXfrmElement(xfrm);
+}
+/**
+ * Locates the direct `a:xfrm` (or the graphic frame's `p:xfrm`) of a shape.
+ *
+ * @internal
+ * @param {OoxmlElement} shapeElement - Live shape element.
+ * @returns {OoxmlElement | undefined} The transform element, or undefined when the shape has none of its own.
+ */
+export function findShapeXfrm(shapeElement: OoxmlElement): OoxmlElement | undefined {
     const drawing: string | undefined = getGradientDrawingNamespace(shapeElement.namespaceUri);
     if (drawing === undefined) { return undefined; }
     const frame: boolean = shapeElement.localName === 'graphicFrame';
@@ -88,12 +99,8 @@ export function readShapeXfrm(shapeElement: OoxmlElement): DirectTransform | und
     const spPr: OoxmlElement | undefined = frame ? undefined : findChild(shapeElement, shapeElement.namespaceUri, properties) ||
         findChild(shapeElement, drawing, properties);
     // CT_GraphicalObjectFrame owns p:xfrm directly, with DrawingML off/ext children.
-    const xfrm: OoxmlElement | undefined = frame ? findChild(shapeElement, shapeElement.namespaceUri, 'xfrm') :
+    return frame ? findChild(shapeElement, shapeElement.namespaceUri, 'xfrm') :
         spPr === undefined ? undefined : findChild(spPr, drawing, 'xfrm');
-    if (xfrm === undefined) {
-        return undefined;
-    }
-    return readXfrmElement(xfrm);
 }
 /**
  * Parses `a:off` / `a:ext` children of `a:xfrm`.

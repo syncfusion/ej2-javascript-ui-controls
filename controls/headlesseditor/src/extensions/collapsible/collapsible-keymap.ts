@@ -2,10 +2,10 @@
  * Collapsible Keymap Extension
  */
 
-import { defineExtension } from '../define-extension';
-import { ExtensionDefinition, ExtensionOptions, ExtensionScope } from '../types';
+import { defineExtension } from '../../core/extensions/define-extension';
+import { ExtensionDefinition, ExtensionScope } from '../../core/extensions/types';
 
-export type CollapsibleKeymapExtensionOptions = ExtensionOptions;
+export type CollapsibleKeymapExtensionOptions = Record<string, never>;
 
 export const collapsibleKeymapExtension: ExtensionDefinition<CollapsibleKeymapExtensionOptions> = defineExtension({
     name: 'collapsibleKeymap',

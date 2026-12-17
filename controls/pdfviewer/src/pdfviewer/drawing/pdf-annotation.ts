@@ -2,7 +2,7 @@ import { ChildProperty, Property, Complex } from '@syncfusion/ej2-base';
 import { Container, Size, Point, PointModel, DecoratorShapes } from './../ej2-drawings/index';
 import { PdfBoundsModel, PdfAnnotationBaseModel, PdfFontModel } from './pdf-annotation-model';
 import { PdfAnnotationType, FormFieldAnnotationType } from './enum';
-import { ICommentsCollection, IReviewCollection, AnnotationSelectorSettingsModel, AllowedInteraction, ItemModel, SignatureIndicatorSettingsModel, Visibility, ActionsSettingsModel, RGBA, BarcodeValueFormat, Pdf417ErrorCorrectionLevel, QRErrorCorrectionLevel, BarcodeSymbology } from '../index';
+import { PdfComment, PdfReview, AnnotationSelectorSettingsModel, AllowedInteraction, ItemModel, SignatureIndicatorSettingsModel, Visibility, ActionsSettingsModel, RGBA, BarcodeValueFormat, Pdf417ErrorCorrectionLevel, QRErrorCorrectionLevel, BarcodeSymbology, CustomStampTextModel } from '../index';
 import { AnnotationStatus } from '../base/pdfviewer-utlis';
 
 /**
@@ -511,7 +511,7 @@ export class PdfAnnotationBase extends ChildProperty<PdfAnnotationBase> {
      * @default ''
      */
     @Property({})
-    public review: IReviewCollection;
+    public review: PdfReview;
 
     /**
      * Represents the comments collection of the annotation
@@ -519,7 +519,7 @@ export class PdfAnnotationBase extends ChildProperty<PdfAnnotationBase> {
      * @default []
      */
     @Property([])
-    public comments: ICommentsCollection[];
+    public comments: PdfComment[];
 
     /**
      * Represents the comments collection of the annotation
@@ -594,16 +594,33 @@ export class PdfAnnotationBase extends ChildProperty<PdfAnnotationBase> {
     public labelMaxLength: number;
 
     /**
-     * specifies the custom stamp template of the annotation.
+     * Specifies the custom stamp template of the annotation.
+     *
+     * @deprecated - This API is obsolete. Use `templateModel` instead.
      */
     @Property('')
     public template: any;
 
     /**
-     * specifies the custom stamp template size of the annotation.
+     * Specifies the custom stamp template of the annotation.
+     */
+    @Property({})
+    public templateModel: CustomStampTextModel;
+
+    /**
+     * Specifies the custom stamp template size of the annotation.
+     *
+     * @deprecated - This API is obsolete. Use `templateModelSize` instead.
      */
     @Property('')
     public templateSize: any;
+
+    /**
+     * Specifies the custom stamp template size of the annotation.
+     * The value is a single number, not a width and height pair.
+     */
+    @Property(0)
+    public templateModelSize: number;
 
     /**
      * Represents the opecity value of the annotation
@@ -856,6 +873,14 @@ export class PdfAnnotationBase extends ChildProperty<PdfAnnotationBase> {
      */
     @Property(false)
     public isTransparentSet: boolean;
+
+    /**
+     * Gets or sets the layer associated with the annotation.
+     * @private
+     * @default undefined
+     */
+    @Property('')
+    public layer: string;
     constructor(parent: any, propName: string, defaultValue: Object, isArray?: boolean) {
         super(parent, propName, defaultValue, isArray);
     }
@@ -899,6 +924,26 @@ export class PdfAnnotationBase extends ChildProperty<PdfAnnotationBase> {
     @Property(false)
     public isAppearanceStale: boolean;
 
+    /**
+     * Represents the unique identifier of the annotation.
+     *
+     * @default ''
+     *
+     */
+    @Property('')
+    public annotationId: string;
+
+}
+
+/**
+ *
+ * @hidden
+ */
+export interface PdfFormFieldBoundModel {
+    X: number;
+    Y: number;
+    Width: number;
+    Height: number;
 }
 
 /**
@@ -1008,6 +1053,18 @@ export class PdfFormFieldBase extends ChildProperty<PdfFormFieldBase> {
      */
     @Complex<PdfBoundsModel>({ x: 0, y: 0 }, PdfBounds)
     public bounds: PdfBoundsModel;
+
+    /**
+     * Represents the page-space bounds of a form field.
+     */
+    @Property({ X: 0, Y: 0, Width: 0, Height: 0 })
+    public lineBound: PdfFormFieldBoundModel;
+
+    /**
+     * Represents the bounds of signature content within a form field.
+     */
+    @Complex<PdfBoundsModel>({ x: 0, y: 0 }, PdfBounds)
+    public signatureBound: PdfBoundsModel;
 
     /**
      * Represents the cloud intensity
@@ -1293,6 +1350,7 @@ export class PdfFormFieldBase extends ChildProperty<PdfFormFieldBase> {
      */
     @Property(false)
     public hasPdfAppearance: boolean;
+
     /**
      * Represents the annotation appearance image.
      *
@@ -1301,6 +1359,7 @@ export class PdfFormFieldBase extends ChildProperty<PdfFormFieldBase> {
      */
     @Property(null)
     public templateAppearanceImage: HTMLImageElement | null;
+
     /**
      * Represents the serialized (base64 data URL) form of the annotation appearance
      * image, so that it survives JSON export and session storage.
@@ -1310,6 +1369,7 @@ export class PdfFormFieldBase extends ChildProperty<PdfFormFieldBase> {
      */
     @Property('')
     public templateAppearanceId: string;
+
     /**
      * Represents whether the cached appearance image no longer matches the current
      * annotation state after a user edit. When stale, the renderer falls back to the

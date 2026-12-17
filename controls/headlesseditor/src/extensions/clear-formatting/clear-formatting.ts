@@ -1,36 +1,18 @@
-/**
- * Clear Formatting Extension
- *
- * Provides a single `clearFormatting` command that strips all inline marks
- * from the current selection and resets block nodes (like headings) to
- * paragraphs. Contributes no schema definitions and no DOM rendering —
- * it is a pure command extension.
- *
- * - Single command (no keymap, no input rule, no paste rule)
- * - Stateless: no `defineOptions`, no `domSpecs`
- */
-
-import { defineExtension } from '../define-extension';
-import { ExtensionDefinition } from '../types';
+import { defineExtension } from '../../core/extensions/define-extension';
+import { ExtensionDefinition } from '../../core/extensions/types';
 import { clearFormattingCommand } from './commands/clear-formatting';
 import type { Command } from '../../core/commands/types';
 
 /**
- * Clear formatting extension for the Syncfusion Headless Editor.
+ * Clear Formatting extension.
  *
- * Provides a single `clearFormatting` command that strips all inline marks (bold, italic,
- * underline, strikethrough, code, links, highlights) from the current selection and resets
- * block nodes (like headings and blockquotes) to plain paragraphs. Contributes no schema
- * definitions and no DOM rendering — it is a pure command extension.
+ * Provides a `clearFormatting` command to remove formatting from the current selection.
+ * Marks are cleared by default, and nodes are cleared when `clearNodes` is enabled.
  *
- * **Contributes:**
- * - `clearFormatting` command for removing all inline and block formatting
- * - Keyboard shortcut (Ctrl/Cmd + \\) for quick access
- * - No marks, nodes, or DOM specs (stateless command extension)
- *
- * Removed formatting includes:
- * - Inline marks: bold, italic, underline, strikethrough, inline code, links, highlights
- * - Block attributes: heading levels, blockquote nesting
+ * Features:
+ * - `clearFormatting` command
+ * - Ctrl/Cmd + \ keyboard shortcut
+ * - No schema or DOM rendering
  *
  * @type {ExtensionDefinition}
  *
@@ -45,8 +27,9 @@ import type { Command } from '../../core/commands/types';
  * editor.commands.toggleBold();
  * editor.commands.toggleHeading(2);
  *
- * // Strip all formatting at once
- * editor.commands.clearFormatting();
+ * editor.commands.clearFormatting(); // Clear marks
+ * editor.commands.clearFormatting({ clearNodes: true }); // Clear marks and nodes
+ * editor.commands.clearFormatting({ clearMarks: false, clearNodes: true }); // Clear nodes only
  * // Press Ctrl/Cmd + \ for keyboard access
  * ```
  *
@@ -61,12 +44,9 @@ export const clearFormattingExtension: ExtensionDefinition = defineExtension({
     name: 'clearFormatting',
 
     /**
-     * Contributes the `clearFormatting` command for stripping all formatting.
+     * Contributes the `clearFormatting` command.
      *
-     * The clearFormatting command removes all inline marks from the current selection
-     * and resets block nodes (like headings) to paragraphs.
-     *
-     * @returns {Command[]} Array containing the clearFormatting command definition.
+     * @returns {Command[]} Array containing the `clearFormatting` command.
      */
     commands(): Command[] {
         return [clearFormattingCommand];

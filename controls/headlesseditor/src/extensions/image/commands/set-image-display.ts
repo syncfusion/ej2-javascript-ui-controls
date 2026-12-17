@@ -182,14 +182,16 @@ export const setImageDisplayCommand: PMCommandInternal<SetImageDisplayPayload> =
  * @param {PMNode} currentNode Currently selected image node.
  * @param {*} baseAttributes Existing image attributes.
  * @param {ResolvedPos} resolvedPosition Resolved position of the image node.
+ * @param {string} [blockTypeName] Block node type to create. Defaults to the image type.
  * @returns {number} Position of the converted block image.
  *
  * @hidden
  */
 export function convertToBlock(transaction: PMTransaction, targetPosition: number, currentNode: PMNode,
-                               baseAttributes: Record<string, unknown>, resolvedPosition: ResolvedPos): number {
-    // Get the block image node type.
-    const imageBlockType: PMNodeType = transaction.doc.type.schema.nodes['image'];
+                               baseAttributes: Record<string, unknown>, resolvedPosition: ResolvedPos,
+                               blockTypeName: string = 'image'): number {
+    // Get the block node type (the image type unless another media extension supplies its own).
+    const imageBlockType: PMNodeType = transaction.doc.type.schema.nodes[blockTypeName as string];
     // Create the target block image attributes.
     const targetBlockAttributes: Record<string, unknown> = {
         ...baseAttributes,
@@ -266,12 +268,17 @@ export function convertToBlock(transaction: PMTransaction, targetPosition: numbe
  * @param {*} baseAttributes Existing image attributes.
  * @param {ResolvedPos} resolvedPosition Resolved image position.
  * @param {PMSchema} schema Editor schema.
+ * @param {string} [inlineTypeName] Inline node type to create. Defaults to the image type.
+ * @param {string} [blockTypeName] Block node type of the media being converted. Defaults to the image type.
  * @returns {void}
  */
-function convertToInline(transaction: PMTransaction, targetPosition: number, currentNode: PMNode, baseAttributes: Record<string, unknown>,
-                         resolvedPosition: ResolvedPos, schema: PMSchema): void {
-    // Get the inline image node type.
-    const imageInlineType: PMNodeType = schema.nodes['imageInline'];
+export function convertToInline(transaction: PMTransaction, targetPosition: number, currentNode: PMNode,
+                                baseAttributes: Record<string, unknown>, resolvedPosition: ResolvedPos, schema: PMSchema,
+                                inlineTypeName: string = 'imageInline', blockTypeName: string = 'image'): void {
+    // Get the inline node type (the image type unless another media extension supplies its own).
+    const imageInlineType: PMNodeType = schema.nodes[inlineTypeName as string];
+    const isMediaBlock: (node: PMNode) => boolean = (node: PMNode): boolean =>
+        node.type.name === blockTypeName || node.type.name === inlineTypeName;
     // Create the target inline image attributes.
     const targetInlineAttributes: Record<string, unknown> = {
         ...baseAttributes,
@@ -299,7 +306,7 @@ function convertToInline(transaction: PMTransaction, targetPosition: number, cur
             previousOffset += parent.child(index).nodeSize;
         }
         const currentStart: number = parentStart + previousOffset;
-        if (previousSibling?.isTextblock && !isImageNode(previousSibling)) {
+        if (previousSibling?.isTextblock && !isMediaBlock(previousSibling)) {
             // Prefer appending to a preceding text block when one is available.
             const mergedPrevious: PMNode = previousSibling.copy(
                 previousSibling.content.append(PMFragment.from(targetInlineNode))
@@ -309,7 +316,7 @@ function convertToInline(transaction: PMTransaction, targetPosition: number, cur
                 currentStart + currentNode.nodeSize,
                 mergedPrevious
             );
-        } else if (nextSibling?.isTextblock && !isImageNode(nextSibling)) {
+        } else if (nextSibling?.isTextblock && !isMediaBlock(nextSibling)) {
             // Otherwise prepend to a following text block when possible.
             const nextStart: number = currentStart + currentNode.nodeSize;
             const mergedNext: PMNode = nextSibling.copy(

@@ -21,10 +21,10 @@
  *   chain can be evaluated (canRun) without touching real state.
  */
 import { ExecutionTarget } from './executor';
-import { CommandContext, EditorTransaction } from './types';
+import { CommandContext, EditorRef, EditorTransaction } from './types';
 import { IntegrationManager } from '../../pm/integration/integration-manager';
 import { buildEditorState, unwrapTransaction } from '../../pm/adapters/editor-state-adapter';
-import { PMEditorState, PMTransaction, PMStep } from '../../pm/pm-guard';
+import { Mapping, PMEditorState, PMTransaction, PMStep } from '../../pm/pm-guard';
 import { PMCommandContext } from './internal/pm-command-context';
 import { CommandRegistry } from './registry';
 
@@ -36,6 +36,7 @@ import { CommandRegistry } from './registry';
 export class ChainExecutor implements ExecutionTarget {
     protected readonly integration: IntegrationManager;
     private readonly registry: CommandRegistry | null;
+    private readonly editorRef: EditorRef;
 
     /**
      * The current virtual PM state — starts from live state, advances with each
@@ -53,9 +54,10 @@ export class ChainExecutor implements ExecutionTarget {
     /** Whether at least one step was dispatched (needed for commit guard). */
     private hasSteps: boolean;
 
-    constructor(integration: IntegrationManager, registry?: CommandRegistry) {
+    constructor(integration: IntegrationManager, registry?: CommandRegistry, editor?: EditorRef) {
         this.integration = integration;
         this.registry = registry ?? null;
+        this.editorRef = editor ?? { commandRegistry: this.registry };
         this.virtualState = integration.getState();
         this.accumulatingTransaction = this.virtualState.tr;
         this.hasSteps = false;
@@ -78,7 +80,7 @@ export class ChainExecutor implements ExecutionTarget {
             editorState,
             selection: editorState.selection,
             document: editorState.document,
-            editor: { commandRegistry: this.registry }, // real registry for nested canExecute checks
+            editor: this.editorRef,
             dispatch: (): void => {
                 // Intentionally empty — CommandExecutor wraps this with a recorder.
                 // The recorder captures the transaction; our onDispatched() is called
@@ -99,10 +101,10 @@ export class ChainExecutor implements ExecutionTarget {
      *   4. Advance the virtual state by applying the step's transaction.
      *
      * @param {EditorTransaction} transaction - The dispatched transaction from the step.
-     * @returns {void}
+     * @returns {boolean} Always `true`: the change is applied later, at `commit()`.
      * @hidden
      */
-    public onDispatched(transaction: EditorTransaction): void {
+    public onDispatched(transaction: EditorTransaction): boolean {
         const stepTr: PMTransaction = unwrapTransaction(transaction);
 
         // Replay steps onto the accumulating transaction
@@ -110,8 +112,12 @@ export class ChainExecutor implements ExecutionTarget {
             this.accumulatingTransaction.step(step);
         }
 
-        // Forward selection (chain may include setSelection-only steps)
-        this.accumulatingTransaction.setSelection(stepTr.selection);
+        // Forward selection (chain may include setSelection-only steps).
+        // The step's selection points at the step's own document. Map it through
+        // the steps just appended — the accumulating mapping covers earlier
+        // steps, which this selection has never seen.
+        const replayed: Mapping = new Mapping(stepTr.mapping.maps.map((map: { invert(): unknown }) => map.invert() as never));
+        this.accumulatingTransaction.setSelection(stepTr.selection.map(this.accumulatingTransaction.doc, replayed));
 
         // Forward storedMarks (affects inline formatting in subsequent steps)
         if (stepTr.storedMarks !== null) {
@@ -122,6 +128,7 @@ export class ChainExecutor implements ExecutionTarget {
         this.virtualState = this.virtualState.apply(stepTr);
 
         this.hasSteps = true;
+        return true;
     }
 
     // ── Terminal ──────────────────────────────────────────────────────────────
@@ -130,12 +137,12 @@ export class ChainExecutor implements ExecutionTarget {
      * Dispatches the accumulated transaction exactly once.
      * No-op if no steps were accumulated.
      *
-     * @returns {void}
+     * @returns {boolean} False when there is nothing to commit or the change was rejected.
      * @hidden
      */
-    public commit(): void {
-        if (!this.hasSteps) { return; }
-        this.integration.dispatch(this.accumulatingTransaction);
+    public commit(): boolean {
+        if (!this.hasSteps) { return false; }
+        return this.integration.dispatch(this.accumulatingTransaction);
     }
 
     /**
@@ -173,12 +180,24 @@ export class ChainExecutor implements ExecutionTarget {
  */
 export class DryRunChainExecutor extends ChainExecutor {
     /**
-     * Override: do NOT dispatch — dry-run mode.
+     * Override: marks the context as a dry run so commands that dispatch on
+     * their own (`meta.externalDispatch`) are checked but not executed.
      *
-     * @returns {void}
+     * @returns {CommandContext} The chain context with `dryRun` set.
      * @hidden
      */
-    public commit(): void {
+    public buildContext(): CommandContext {
+        return Object.assign(super.buildContext(), { dryRun: true });
+    }
+
+    /**
+     * Override: do NOT dispatch — dry-run mode.
+     *
+     * @returns {boolean} Always `true`: a dry run never rejects a change.
+     * @hidden
+     */
+    public commit(): boolean {
         // intentional no-op
+        return true;
     }
 }

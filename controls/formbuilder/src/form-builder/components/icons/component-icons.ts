@@ -1,7 +1,7 @@
 /**
  * @private
  */
-export const TextBoxIconSvg = `
+export const TextBoxIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -16,7 +16,7 @@ export const TextBoxIconSvg = `
 /**
  * @private
  */
-export const NumericIconSvg = `
+export const NumericIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -38,7 +38,7 @@ export const NumericIconSvg = `
 /**
  * @private
  */
-export const DateRangeIconSvg = `
+export const DateRangeIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -57,7 +57,7 @@ export const DateRangeIconSvg = `
 /**
  * @private
  */
-export const CheckboxIconSvg = `
+export const CheckboxIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -75,7 +75,7 @@ export const CheckboxIconSvg = `
 /**
  * @private
  */
-export const CheckboxGroupIconSvg = `
+export const CheckboxGroupIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -90,7 +90,7 @@ export const CheckboxGroupIconSvg = `
 /**
  * @private
  */
-export const TextAreaIconSvg = `
+export const TextAreaIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -106,7 +106,7 @@ export const TextAreaIconSvg = `
 /**
  * @private
  */
-export const EmailIconSvg = `
+export const EmailIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -124,7 +124,7 @@ export const EmailIconSvg = `
 /**
  * @private
  */
-export const PasswordIconSvg = `
+export const PasswordIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -142,7 +142,7 @@ export const PasswordIconSvg = `
 /**
  * @private
  */
-export const DropdownIconSvg = `
+export const DropdownIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -160,7 +160,7 @@ export const DropdownIconSvg = `
 /**
  * @private
  */
-export const DatePickerIconSvg = `
+export const DatePickerIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -179,7 +179,7 @@ export const DatePickerIconSvg = `
 /**
  * @private
  */
-export const RadioIconSvg = `
+export const RadioIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -193,7 +193,7 @@ export const RadioIconSvg = `
 /**
  * @private
  */
-export const ButtonIconSvg = `
+export const ButtonIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -215,7 +215,7 @@ export const ButtonIconSvg = `
 /**
  * @private
  */
-export const UrlIconSvg = `
+export const UrlIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -233,7 +233,7 @@ export const UrlIconSvg = `
 /**
  * @private
  */
-export const PhoneIconSvg = `
+export const PhoneIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -247,7 +247,7 @@ export const PhoneIconSvg = `
 /**
  * @private
  */
-export const MultiSelectIconSvg = `
+export const MultiSelectIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -267,7 +267,7 @@ export const MultiSelectIconSvg = `
 /**
  * @private
  */
-export const DateTimePickerIconSvg = `
+export const DateTimePickerIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -285,7 +285,7 @@ export const DateTimePickerIconSvg = `
 /**
  * @private
  */
-export const TimePickerIconSvg = `
+export const TimePickerIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -303,7 +303,7 @@ export const TimePickerIconSvg = `
 /**
  * @private
  */
-export const SwitchIconSvg = `
+export const SwitchIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -317,7 +317,7 @@ export const SwitchIconSvg = `
 /**
  * @private
  */
-export const SignatureIconSvg = `
+export const SignatureIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -335,7 +335,7 @@ export const SignatureIconSvg = `
 /**
  * @private
  */
-export const RatingIconSvg = `
+export const RatingIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -352,7 +352,7 @@ export const RatingIconSvg = `
 /**
  * @private
  */
-export const ImageEditorIconSvg = `
+export const ImageEditorIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -371,7 +371,7 @@ export const ImageEditorIconSvg = `
 /**
  * @private
  */
-export const FileUploadIconSvg = `
+export const FileUploadIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -392,7 +392,7 @@ export const FileUploadIconSvg = `
 /**
  * @private
  */
-export const RangeSliderIconSvg = `
+export const RangeSliderIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -407,7 +407,7 @@ export const RangeSliderIconSvg = `
 /**
  * @private
  */
-export const ColorPickerIconSvg = `
+export const ColorPickerIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -425,7 +425,7 @@ export const ColorPickerIconSvg = `
 /**
  * @private
  */
-export const InputMaskIconSvg = `
+export const InputMaskIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -446,7 +446,7 @@ export const InputMaskIconSvg = `
 /**
  * @private
  */
-export const MessageIconSvg = `
+export const MessageIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -461,7 +461,7 @@ export const MessageIconSvg = `
 /**
  * @private
  */
-export const PanelIconSvg = `
+export const PanelIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -476,7 +476,7 @@ export const PanelIconSvg = `
 /**
  * @private
  */
-export const TableIconSvg = `
+export const TableIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -492,7 +492,7 @@ export const TableIconSvg = `
 /**
  * @private
  */
-export const DataGridIconSvg = `
+export const DataGridIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -509,7 +509,27 @@ export const DataGridIconSvg = `
 /**
  * @private
  */
-export const TabsIconSvg = `
+export const MatrixIconSvg: string = `
+<svg class="palette-item-icon-svg" aria-hidden="true"
+     width="24"
+     height="24"
+     viewBox="0 0 20 20"
+     fill="none"
+     xmlns="http://www.w3.org/2000/svg">
+    <rect x="2" y="3" width="16" height="14" rx="1.5" stroke="currentColor" stroke-width="1.5" fill="none" />
+    <line x1="2" y1="7" x2="18" y2="7" stroke="currentColor" stroke-width="1" />
+    <line x1="2" y1="11" x2="18" y2="11" stroke="currentColor" stroke-width="1" />
+    <line x1="2" y1="15" x2="18" y2="15" stroke="currentColor" stroke-width="1" />
+    <line x1="7" y1="3" x2="7" y2="17" stroke="currentColor" stroke-width="1" />
+    <circle cx="4.5" cy="5" r="1" fill="currentColor" />
+    <circle cx="9.5" cy="9" r="1" fill="currentColor" />
+    <circle cx="14.5" cy="13" r="1" fill="currentColor" />
+</svg>`;
+
+/**
+ * @private
+ */
+export const TabsIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -531,7 +551,7 @@ export const TabsIconSvg = `
 /**
  * @private
  */
-export const TemplateIconSvg = `
+export const TemplateIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -547,7 +567,7 @@ export const TemplateIconSvg = `
 /**
  * @private
  */
-export const CardIconSvg = `
+export const CardIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -563,8 +583,21 @@ export const CardIconSvg = `
 /**
  * @private
  */
-export const SplitButtonIconSvg = `
+export const DynamicPanelIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
+     width="24"
+     height="24"
+     viewBox="0 0 20 20"
+     fill="none"
+     xmlns="http://www.w3.org/2000/svg">
+    <rect x="2" y="2.5" width="13" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5" fill="none" />
+    <rect x="5" y="10.5" width="13" height="7" rx="1.5" stroke="currentColor" stroke-width="1.5" fill="none" />
+</svg>`;
+
+/**
+ * @private
+ */
+export const SplitButtonIconSvg: string = `<svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
      viewBox="0 0 20 20"
@@ -577,7 +610,7 @@ export const SplitButtonIconSvg = `
 /**
  * @private
  */
-export const RichTextEditorIconSvg = `
+export const RichTextEditorIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -598,7 +631,7 @@ export const RichTextEditorIconSvg = `
 /**
  * @private
  */
-export const StaticHtmlIconSvg = `
+export const StaticHtmlIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      class="..."
      xmlns="http://www.w3.org/2000/svg"
@@ -619,7 +652,7 @@ export const StaticHtmlIconSvg = `
 /**
  * @private
  */
-export const LookupIconSvg = `
+export const LookupIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -640,7 +673,7 @@ export const LookupIconSvg = `
 /**
  * @private
  */
-export const OrderNumberIconSvg = `
+export const OrderNumberIconSvg: string = `
 <svg class="palette-item-icon-svg" aria-hidden="true"
      width="24"
      height="24"
@@ -657,7 +690,7 @@ export const OrderNumberIconSvg = `
 /**
  * @private
  */
-export const DarkModeIconSvg = `
+export const DarkModeIconSvg: string = `
 <svg aria-hidden="true"
      xmlns="http://www.w3.org/2000/svg"
      width="15"
@@ -670,7 +703,7 @@ export const DarkModeIconSvg = `
 /**
  * @private
  */
-export const FormDropZoneIconSvg = `
+export const FormDropZoneIconSvg: string = `
 <svg aria-hidden="true"
      xmlns="http://www.w3.org/2000/svg"
      width="96"
@@ -684,4 +717,63 @@ export const FormDropZoneIconSvg = `
     <path d="M20.2812 52.0312L35.3715 67.1215L15.7652 71.6376L20.2812 52.0312Z" fill="#8E8E8E" />
     <path d="M20.2812 52.0312L35.3715 67.1215L25.5683 69.3796L18.0232 61.8344L20.2812 52.0312Z" fill="#D2D2D2" />
     <path d="M25.5 76C55.5 96 54 52.5 85.8438 79.9495" stroke="#8E8E8E" stroke-width="5" stroke-linecap="round" />
+</svg>`;
+
+/**
+ * @private
+ */
+export const MobileDeviceIconSvg: string = `
+<svg aria-hidden="true"
+     xmlns="http://www.w3.org/2000/svg"
+     width="15"
+     height="15"
+     viewBox="0 0 15 15"
+     fill="none"
+     stroke="currentColor"
+     stroke-width="1.25"
+     stroke-linecap="round"
+     stroke-linejoin="round">
+    <rect x="4.5" y="1.5" width="6" height="12" rx="1.25" />
+    <line x1="4.5" y1="3" x2="10.5" y2="3" />
+    <line x1="4.5" y1="12" x2="10.5" y2="12" />
+    <circle cx="7.5" cy="12.4" r="0.35" fill="currentColor" stroke="none" />
+</svg>`;
+
+/**
+ * @private
+ */
+export const TabletDeviceIconSvg: string = `
+<svg aria-hidden="true"
+     xmlns="http://www.w3.org/2000/svg"
+     width="15"
+     height="15"
+     viewBox="0 0 15 15"
+     fill="none"
+     stroke="currentColor"
+     stroke-width="1.25"
+     stroke-linecap="round"
+     stroke-linejoin="round">
+    <rect x="2.5" y="2" width="10" height="11" rx="1.25" />
+    <line x1="2.5" y1="3.5" x2="12.5" y2="3.5" />
+    <line x1="2.5" y1="11.5" x2="12.5" y2="11.5" />
+    <circle cx="7.5" cy="12.05" r="0.35" fill="currentColor" stroke="none" />
+</svg>`;
+
+/**
+ * @private
+ */
+export const DesktopDeviceIconSvg: string = `
+<svg aria-hidden="true"
+     xmlns="http://www.w3.org/2000/svg"
+     width="15"
+     height="15"
+     viewBox="0 0 15 15"
+     fill="none"
+     stroke="currentColor"
+     stroke-width="1.25"
+     stroke-linecap="round"
+     stroke-linejoin="round">
+    <rect x="1.5" y="2.5" width="12" height="8" rx="1" />
+    <line x1="5.5" y1="13" x2="9.5" y2="13" />
+    <line x1="7.5" y1="10.5" x2="7.5" y2="13" />
 </svg>`;

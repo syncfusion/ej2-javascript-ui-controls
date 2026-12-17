@@ -1,6 +1,6 @@
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { Command } from '../../core/commands/types';
-import type { ExtensionDefinition } from '../types';
+import type { ExtensionDefinition } from '../../core/extensions/types';
 import { setTextAlignCommand, unsetTextAlignCommand } from './commands/text-align';
 
 /**
@@ -13,13 +13,6 @@ import { setTextAlignCommand, unsetTextAlignCommand } from './commands/text-alig
  * @interface TextAlignOptions
  */
 export interface TextAlignOptions {
-    /**
-     * HTML attributes applied to the aligned block elements.
-     *
-     * @default {}
-     * @type {Readonly<Record<string, string>>}
-     */
-    readonly htmlAttributes?: Readonly<Record<string, string>>;
     /**
      * The block node types where text alignment is allowed.
      *
@@ -90,8 +83,7 @@ export const textAlignExtension: ExtensionDefinition<TextAlignOptions> = defineE
      */
     defineOptions(): TextAlignOptions {
         return {
-            types: ['paragraph', 'heading', 'listItem', 'taskItem'],
-            htmlAttributes: {}
+            types: ['paragraph', 'heading', 'listItem', 'taskItem']
         };
     },
 

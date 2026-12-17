@@ -1,4 +1,5 @@
 import { ownGet, ownSet } from '../../core/compat/object-compat';
+
 /**
  * XLSX backend adapter for chart integration.
  *
@@ -25,6 +26,7 @@ import { DocxError } from '../../core/errors/docx-error';
 import { ChartBackendState, createChartBackendState } from './backend-state';
 import { Workbook as IWorkbook, Worksheet as IWorksheet, Chart as IChart } from '@syncfusion/ej2-xlsx';
 import { Workbook } from '@syncfusion/ej2-xlsx';
+
 
 /**
  * Runtime import of ej2-xlsx Workbook.

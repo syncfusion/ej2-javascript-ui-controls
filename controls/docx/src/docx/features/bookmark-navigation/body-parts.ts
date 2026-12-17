@@ -3,20 +3,96 @@ import { Body } from '../document/body';
 import { BodyItem } from '../document/body-item';
 import { BodyItemCollection, markCopyOnAddBody } from '../document/body-item-collection';
 import { Section } from '../document/section';
-import { Paragraph } from '../document/paragraph';
+import { BlockContent, Paragraph } from '../document/paragraph';
 import { ParagraphItem } from '../document/paragraph-item';
 import { WordDocument } from '../document/document';
 import { PageSetup } from '../sections/index';
 import { copySectionHeaderFooterParts } from '../headers-footers/index';
+import { stylesFor } from '../styles/index';
 
 /** Source document of each part section, needed to copy its header and footer parts. */
 const sectionSources: WeakMap<Section, WordDocument> = new WeakMap<Section, WordDocument>();
+
+/**
+ * Runs `action` with style import switched off on `document`, then restores the previous setting.
+ *
+ * @param {WordDocument} document - The destination document.
+ * @param {Function} action - The work to run.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+export function withoutStyleImport(document: WordDocument, action: () => void): void {
+    const saved: boolean = document.importStyles;
+    document.importStyles = false;
+    try {
+        action();
+    } finally {
+        document.importStyles = saved;
+    }
+}
+
+/**
+ * Copies a part section around new body content and prepares it for adding to `destination`.
+ *
+ * @param {Section} section - The section of a {@link WordDocumentPart}.
+ * @param {ReadonlyArray<BlockContent>} blocks - The body content of the copy.
+ * @param {WordDocument} destination - The document the copy will be added to.
+ * @returns {Section} The detached copy.
+ * @private
+ */
+export function copyPartSection(section: Section, blocks: ReadonlyArray<BlockContent>, destination: WordDocument): Section {
+    const copy: Section = section.cloneWithBlocks(blocks);
+    const source: WordDocument | undefined = sectionSources.get(section);
+    const setup: unknown = copy.pageSetup;
+    if (source !== undefined && setup instanceof PageSetup && setup.headerFooterReferences.length > 0) {
+        // The copy still names the source package's header and footer relationships.
+        copySectionHeaderFooterParts(source, destination, setup, setup);
+    }
+    return copy;
+}
+
+const partSources: WeakMap<object, WordDocument> = new WeakMap<object, WordDocument>();
+
+/**
+ * Returns the document a text body part was read from, when known.
+ *
+ * @param {object} part - The text body part.
+ * @returns {WordDocument | undefined} The source document.
+ * @private
+ */
+export function partSourceOf(part: object): WordDocument | undefined {
+    return partSources.get(part);
+}
+
+/**
+ * Records the document a text body part was read from.
+ *
+ * @param {object} part - The text body part.
+ * @param {WordDocument} source - The source document.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+export function rememberPartSource(part: object, source: WordDocument): void {
+    partSources.set(part, source);
+}
 
 /**
  * Records the document a part section was copied from.
  *
  * @param {Section} section - The detached section.
  * @param {WordDocument} source - The document it was copied from.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+export function sectionSourceOf(section: Section): WordDocument | undefined {
+    return sectionSources.get(section);
+}
+
+/**
+ * Records the document a part section was copied from.
+ *
+ * @param {Section} section - The detached section.
+ * @param {WordDocument} source - The document the section was copied from.
  * @returns {void} Nothing is returned.
  * @private
  */
@@ -34,6 +110,7 @@ export function rememberSectionSource(section: Section, source: WordDocument): v
  * part.pasteAtEnd(document.sections[0].body);
  * document.save('Result.docx');
  * ```
+ *
  * @public
  */
 export class TextBodyPart {
@@ -78,6 +155,7 @@ export class TextBodyPart {
      * document.sections[0].body.appendParagraph().appendText('Copied items: ' + count);
      * document.save('Result.docx');
      * ```
+     *
      * @public
      */
     get bodyItems(): BodyItemCollection {
@@ -228,6 +306,10 @@ export class TextBodyPart {
         if (body === undefined || body === null) {
             throw new InvalidArgumentError('body is required');
         }
+        withoutStyleImport(body.owningDocument(), (): void => this.pasteAtCore(body, itemIndex, paragraphItemIndex));
+    }
+
+    private pasteAtCore(body: Body, itemIndex: number, paragraphItemIndex?: number): void {
         if (itemIndex < 0 || itemIndex > body.items.length) {
             throw new RangeError(`Body item index ${String(itemIndex)} is out of range`);
         }
@@ -371,6 +453,7 @@ export class TextBodyPart {
  * let result: WordDocument = part.getAsWordDocument();
  * result.save('Result.docx');
  * ```
+ *
  * @public
  */
 export class WordDocumentPart {
@@ -408,6 +491,7 @@ export class WordDocumentPart {
      * document.sections[0].body.appendParagraph().appendText('Sections in part: ' + count);
      * document.save('Result.docx');
      * ```
+     *
      * @public
      */
     get sections(): Section[] {
@@ -479,15 +563,21 @@ export class WordDocumentPart {
     getAsWordDocument(): WordDocument {
         const document: WordDocument = WordDocument.create();
         if (this.list.length > 0) {
+            let defaultsFrom: WordDocument | undefined;
             for (const section of this.list) {
                 const copy: Section = section.clone();
                 const source: WordDocument | undefined = sectionSources.get(section);
-                const setup: unknown = copy.pageSetup;
-                if (source !== undefined && setup instanceof PageSetup && setup.headerFooterReferences.length > 0) {
-                    // The copy still names the source package's header and footer relationships.
-                    copySectionHeaderFooterParts(source, document, setup, setup);
+                if (source !== undefined) {
+                    if (defaultsFrom === undefined) {
+                        defaultsFrom = source;
+                    }
+                    // Adding the copy imports its styles, lists, pictures, hyperlinks, comments and header/footer parts.
+                    copy.setCloneSource(source);
                 }
                 document.sections.add(copy);
+            }
+            if (defaultsFrom !== undefined) {
+                stylesFor(document).replaceDocDefaults(stylesFor(defaultsFrom).docDefaults);
             }
             document.sections.removeAt(0);
         }
@@ -510,6 +600,7 @@ export function copyParagraphItems(paragraph: Paragraph): ParagraphItem[] {
     if (scratchBodyValue === undefined) {
         scratchBodyValue = WordDocument.create().sections[0].body;
         scratchBodyValue.items.clear();
+        markCopyOnAddBody(scratchBodyValue);
     }
     const copy: Paragraph = scratchBodyValue.items.add(paragraph.clone());
     const items: ParagraphItem[] = copy.items.snapshot();

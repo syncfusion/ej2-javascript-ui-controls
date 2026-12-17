@@ -1,4 +1,4 @@
-import { Event, EmitType, INotifyPropertyChanged } from '@syncfusion/ej2-base';import { NotifyPropertyChanges, Property, addClass } from '@syncfusion/ej2-base';import { SignatureBase, SignatureBeforeSaveEventArgs, SignatureChangeEventArgs } from '../common/signature-base';
+import { Event, EmitType, INotifyPropertyChanged } from '@syncfusion/ej2-base';import { NotifyPropertyChanges, Property, addClass } from '@syncfusion/ej2-base';import { SignatureBase, SignatureBeforeSaveEventArgs, SignatureChangeEventArgs } from '../common/signature-base';
 
 /**
  * Interface for a class Signature

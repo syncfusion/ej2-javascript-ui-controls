@@ -4,8 +4,9 @@ import { FeatureId } from '../../core/registry/feature-registry';
 import { FeatureBlock } from './feature-block';
 
 /**
- * @private
  * Feature-block wrapper on the internal body store.
+ *
+ * @private
  */
 export type FeatureBodyBlock = {
     readonly type: 'feature';
@@ -14,8 +15,9 @@ export type FeatureBodyBlock = {
 };
 
 /**
- * @private
  * Maps a feature {@link BlockContent} entry to/from a public body-item instance.
+ *
+ * @private
  */
 export type BodyItemAdapter = {
     /**
@@ -35,10 +37,11 @@ export type BodyItemAdapter = {
 const adapters: BodyItemAdapter[] = [];
 
 /**
+ * Register a feature adapter (tables, block content controls). Idempotent per call site.
+ *
  * @param {BodyItemAdapter} adapter - The adapter.
  * @returns {void} Nothing is returned.
  * @private
- * Register a feature adapter (tables, block content controls). Idempotent per call site.
  */
 export function registerBodyItemAdapter(adapter: BodyItemAdapter): void {
     // Replace existing adapter with the same instance-predicate when re-registered in tests.
@@ -59,11 +62,12 @@ export function resetBodyItemAdaptersForTests(): void {
 }
 
 /**
+ * Project an internal store entry to a public {@link BodyItem}, or `undefined`
+ * when the block is opaque / unregistered feature markup (preserved off the public list).
+ *
  * @param {BlockContent} block - The block.
  * @returns {BodyItem | undefined} The result.
  * @private
- * Project an internal store entry to a public {@link BodyItem}, or `undefined`
- * when the block is opaque / unregistered feature markup (preserved off the public list).
  */
 export function projectBlockToBodyItem(block: BlockContent): BodyItem | undefined {
     if (block.type === 'paragraph') {
@@ -83,16 +87,17 @@ export function projectBlockToBodyItem(block: BlockContent): BodyItem | undefine
 }
 
 /**
+ * Convert a public body item to an internal {@link BlockContent} entry.
+ *
  * @param {BodyItem} item - The item.
  * @returns {BlockContent} The result.
- * @private
- * Convert a public body item to an internal {@link BlockContent} entry.
  *
  * Accepts direct {@link BodyItem} instances. Also unwraps legacy
  * `{ type: 'paragraph', paragraph }` / feature BlockContent-shaped values so
  * older call sites continue to work during the DOM flatten migration.
  *
  * @throws TypeError when `item` is not a supported public body item.
+ * @private
  */
 export function bodyItemToBlock(item: BodyItem): BlockContent {
     if (isParagraphBodyItem(item)) {
@@ -130,10 +135,11 @@ export function bodyItemToBlock(item: BodyItem): BlockContent {
 }
 
 /**
+ * True when `value` is a public body item (paragraph or registered feature instance).
+ *
  * @param {unknown} value - The value.
  * @returns {*} The result.
  * @private
- * True when `value` is a public body item (paragraph or registered feature instance).
  */
 export function isSupportedBodyItem(value: unknown): value is BodyItem {
     if (value instanceof Paragraph) {

@@ -991,7 +991,6 @@ export class LineRouting {
                     }
                 }
             }
-
         }
         if (collection.length > 0) {
             for (let i: number = 0; i < collection.length; i++) {
@@ -1004,7 +1003,6 @@ export class LineRouting {
         }
         this.sorting(this.startArray);
     }
-
     // Validate that setting potentialParent as parent won't create a cycle
     private canSetParent(grid: VirtualBoundaries, potentialParent: VirtualBoundaries): boolean {
         let current: VirtualBoundaries = potentialParent;
@@ -1016,7 +1014,6 @@ export class LineRouting {
         }
         return true;
     }
-
     // sorting the array based on total distance between source and target node
     private sorting(array: VirtualBoundaries[]): VirtualBoundaries[] {
         return array.sort((a: VirtualBoundaries, b: VirtualBoundaries) => b.totalDistance - a.totalDistance);

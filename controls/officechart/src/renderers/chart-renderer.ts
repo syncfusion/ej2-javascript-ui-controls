@@ -16,12 +16,14 @@ import {
     Legend,
     LineSeries,
     PieSeries,
+    FunnelSeries,
     ScatterSeries,
     StackingAreaSeries,
     StackingBarSeries,
     StackingColumnSeries,
     StackingLineSeries,
     BubbleSeries,
+    WaterfallSeries,
     Trendlines,
     ErrorBar,
     Tooltip,
@@ -44,10 +46,10 @@ import { OfficeSeriesModel } from '../integrations/data-provider';
 Chart.Inject(
     ColumnSeries, LineSeries, BarSeries, AreaSeries,
     StackingColumnSeries, StackingLineSeries, StackingBarSeries, StackingAreaSeries,
-    ScatterSeries, BubbleSeries, Trendlines, ErrorBar,
+    ScatterSeries, BubbleSeries, WaterfallSeries, Trendlines, ErrorBar,
     Category, Legend, Tooltip, DataLabel, DateTime
 );
-AccumulationChart.Inject(PieSeries, AccumulationTooltip, AccumulationDataLabel, AccumulationLegend);
+AccumulationChart.Inject(PieSeries, FunnelSeries, AccumulationTooltip, AccumulationDataLabel, AccumulationLegend);
 
 export interface IChartRenderOptions {
     background?: string;
@@ -133,17 +135,18 @@ export class ChartRenderer {
         if (this.chartInstance) {
             this.destroy();
         }
-        const isAccumulation: boolean = model.type === 'Pie' || model.type === 'Doughnut';
+        const isAccumulation: boolean = model.type === 'Pie' || model.type === 'Doughnut' || model.type === 'Funnel';
         const opts: IChartRenderOptions = extraOptions || {};
         const theme: string = model.theme || 'Material';
         const bg: string = opts.background || getThemeBgColor(theme);
-        const titleText: string = (model.title && typeof model.title === 'object') ? (model.title as { text?: string }).text || '' : (model.title || '');
+        const titleText: string = this.getTitleText(model);
         if (isAccumulation) {
+            const accSeries: AccumulationSeriesModel[] = this.normalizeAccumulationSeries(series, model);
             const legendSettings: Object = opts.legendSettings || (model.legendSettings ?
                 { visible: model.legendSettings.visible, position: model.legendSettings.position as ChartLegendPosition } :
                 { visible: true, position: 'Bottom' as ChartLegendPosition });
             this.chartInstance = new AccumulationChart({
-                series: (series.length ? [series[0]] : series) as unknown as AccumulationSeriesModel[],
+                series: accSeries,
                 theme: theme as unknown as AccumulationTheme,
                 title: titleText,
                 legendSettings: legendSettings,
@@ -167,13 +170,16 @@ export class ChartRenderer {
         } else {
             const legendSettings: Object = opts.legendSettings || (model.legendSettings ?
                 { visible: model.legendSettings.visible, position: model.legendSettings.position as ChartLegendPosition } : {});
+            const defaultXAxis: AxisModel = { valueType: 'Category' };
+            const primaryXAxis: AxisModel = (opts.primaryXAxis || model.primaryXAxis || defaultXAxis) as AxisModel;
+            const primaryYAxis: AxisModel = (opts.primaryYAxis || model.primaryYAxis || {}) as AxisModel;
             this.chartInstance = new Chart({
                 series: series as unknown as ChartSeriesModel[],
                 theme: theme as unknown as EJ2ChartTheme,
                 title: titleText,
                 enableCanvas: Boolean(model.enableCanvas || opts.enableCanvas),
-                primaryXAxis: (opts.primaryXAxis || model.primaryXAxis || { valueType: 'Category' }) as AxisModel,
-                primaryYAxis: (opts.primaryYAxis || model.primaryYAxis || {}) as AxisModel,
+                primaryXAxis: primaryXAxis,
+                primaryYAxis: primaryYAxis,
                 legendSettings: legendSettings,
                 background: bg,
                 chartArea: { border: { width: 0 } },
@@ -200,11 +206,35 @@ export class ChartRenderer {
 
     public refresh(series: OfficeSeriesModel[], model?: ChartModel): void {
         if (!this.chartInstance) { return; }
-        (this.chartInstance as Chart).series = series as unknown as ChartSeriesModel[];
-        if (model && model.title) {
-            this.chartInstance.title = model.title;
+        const isAccumulation: boolean = model && (model.type === 'Pie' || model.type === 'Doughnut' || model.type === 'Funnel');
+        if (isAccumulation) {
+            (this.chartInstance as AccumulationChart).series = this.normalizeAccumulationSeries(series, model);
+        } else {
+            (this.chartInstance as Chart).series = series as unknown as ChartSeriesModel[];
+        }
+        if (model && model.title !== undefined) {
+            this.chartInstance.title = this.getTitleText(model);
         }
         this.chartInstance.refresh();
+    }
+
+    private getTitleText(model: ChartModel): string {
+        return (model.title && typeof model.title === 'object') ?
+            (model.title as { text?: string }).text || '' : (model.title || '');
+    }
+
+    private normalizeAccumulationSeries(series: OfficeSeriesModel[], model?: ChartModel): AccumulationSeriesModel[] {
+        const sliced: OfficeSeriesModel[] = series && series.length ? [series[0]] : (series || []);
+        if (model && model.type === 'Doughnut' && sliced.length) {
+            const first: AccumulationSeriesModel = sliced[0] as unknown as AccumulationSeriesModel;
+            first.type = 'Pie';
+            if (!first.innerRadius) {
+                first.innerRadius = '40%';
+            }
+        } else if (model && model.type === 'Funnel' && sliced.length) {
+            (sliced[0] as unknown as AccumulationSeriesModel).type = 'Funnel';
+        }
+        return sliced as unknown as AccumulationSeriesModel[];
     }
 
     public getChartInstance(): Chart | AccumulationChart | null {

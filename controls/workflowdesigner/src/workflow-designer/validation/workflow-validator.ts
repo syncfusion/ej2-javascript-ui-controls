@@ -1,10 +1,13 @@
 import { L10n } from '@syncfusion/ej2-base';
 import { WorkflowConnection } from '../models/workflow-connection';
-import { WorkflowDefinitionModel } from '../models/workflow-definition';
+import { WorkflowDefinition } from '../models/workflow-definition';
 import { WorkflowStepType } from '../models/workflow-enums';
 import { WorkflowStep } from '../models/workflow-step';
 import { WorkflowStickyNote } from '../models/workflow-sticky-note';
+import { WorkflowCustomStepDefinitionModel } from '../models/workflow-custom-step-model';
 import { WorkflowValidationMessage, WorkflowValidationResult } from '../models/workflow-validation';
+import { WorkflowCustomFieldValidator, WorkflowCustomFieldValidationIssue } from './workflow-custom-field-validator';
+import { CustomStepResolver } from '../rendering/custom-step-resolver';
 import { PortResolver } from '../mapping/port-resolver';
 import { ExpressionEvaluator } from '../simulation/expression-evaluator';
 import { ScheduleEvaluator, ScheduleValidationIssue } from '../simulation/schedule-evaluator';
@@ -53,8 +56,8 @@ export class WorkflowValidator {
      *  validators tackled through shared helpers can read it. */
     private skipPropRequired: boolean = false;
 
-    /** `executionSettings.credentialMode`: Inline requires provider and model; Reference requires the server URL. */
-    private credentialMode: 'Inline' | 'Reference';
+    /** `executionSettings.aiConnectionMode`: Inline requires provider and model; Reference requires the server URL. */
+    private aiConnectionMode: 'Direct' | 'Server';
 
     /**
      * Localization instance used to render user-facing validation messages.
@@ -75,13 +78,13 @@ export class WorkflowValidator {
      *   tokens (e.g. `sourcePort`, `valueType`, `maxIterations`) and the
      *   placeholders in message templates (`{0}`, `{1}`) are preserved
      *   verbatim — only the surrounding prose is translated.
-     * @param {string} [credentialMode] - `executionSettings.credentialMode`; decides which AI fields are required.
+     * @param {string} [aiConnectionMode] - `executionSettings.aiConnectionMode`; decides which AI fields are required.
      * @returns {void} Nothing.
      * @private
      */
-    public constructor(l10n?: L10n, credentialMode?: string) {
+    public constructor(l10n?: L10n, aiConnectionMode?: string) {
         this.l10n = l10n;
-        this.credentialMode = credentialMode === 'Inline' ? 'Inline' : 'Reference';
+        this.aiConnectionMode = aiConnectionMode === 'Direct' ? 'Direct' : 'Server';
     }
 
     /**
@@ -108,12 +111,12 @@ export class WorkflowValidator {
     /**
      * Sets the credential mode that decides which AI fields are required.
      *
-     * @param {string} mode - `executionSettings.credentialMode`.
+     * @param {string} mode - `executionSettings.aiConnectionMode`.
      * @returns {void} Nothing.
      * @private
      */
     public setCredentialMode(mode?: string): void {
-        this.credentialMode = mode === 'Inline' ? 'Inline' : 'Reference';
+        this.aiConnectionMode = mode === 'Direct' ? 'Direct' : 'Server';
     }
 
     /**
@@ -123,6 +126,7 @@ export class WorkflowValidator {
      * @param {WorkflowConnectionModel} connections The workflow connections.
      * @param {WorkflowStickyNoteModel} stickyNotes The sticky notes.
      * @param {boolean} validateTriggerPresence Indicates whether validation should verify that a trigger step is present in the workflow. Defaults to true.
+     * @param {WorkflowCustomStepDefinitionModel[]} [customDefinitions] The custom step definitions.
      * @returns {WorkflowValidationResult} The validation result.
      * @private
      */
@@ -130,7 +134,8 @@ export class WorkflowValidator {
         steps: WorkflowStep[],
         connections: WorkflowConnection[],
         stickyNotes?: WorkflowStickyNote[],
-        validateTriggerPresence: boolean = true
+        validateTriggerPresence: boolean = true,
+        customDefinitions: WorkflowCustomStepDefinitionModel[] = []
     ): WorkflowValidationResult {
         // When called from validateStructure(), this.skipPropRequired is
         // already true and `validateStep` reads it to skip per-step
@@ -144,31 +149,34 @@ export class WorkflowValidator {
         }
         this.validateConnections(steps, connections, messages);
         this.validateReachability(steps, connections, messages);
-        steps.forEach((step: WorkflowStep) => this.validateStep(step, messages));
+        steps.forEach((step: WorkflowStep) => this.validateStep(step, messages, customDefinitions));
         connections.forEach((connection: WorkflowConnection) => {
             this.validateConnectionExpressions(connection, messages);
         });
-        const hasError: boolean = messages.some((message: WorkflowValidationMessage) => message.type === 'Error');
+        const hasError: boolean = messages.some((message: WorkflowValidationMessage) => message.severity === 'Error');
         return { isValid: !hasError, messages };
     }
 
     /**
      * Validates the workflow definition.
      *
-     * @param {WorkflowDefinitionModel} definition The workflow definition to validate.
+     * @param {WorkflowDefinition} definition The workflow definition to validate.
      * @param {boolean} validateTriggerPresence Indicates whether validation should verify that a trigger step is present in the workflow. Defaults to true.
+     * @param {WorkflowCustomStepDefinitionModel[]} [customDefinitions] The custom step definitions.
      * @returns {WorkflowValidationResult} The validation result for the workflow definition.
      * @private
      */
     public validateDefinition(
-        definition: WorkflowDefinitionModel,
-        validateTriggerPresence: boolean = true
+        definition: WorkflowDefinition,
+        validateTriggerPresence: boolean = true,
+        customDefinitions: WorkflowCustomStepDefinitionModel[] = []
     ): WorkflowValidationResult {
         return this.validate(
             definition.workflowSteps || [],
             definition.workflowConnections || [],
             definition.stickyNotes || [],
-            validateTriggerPresence
+            validateTriggerPresence,
+            customDefinitions
         );
     }
 
@@ -186,10 +194,10 @@ export class WorkflowValidator {
      * argument, so the public `validate(...)` signature is unchanged.
      *
      * @returns {WorkflowValidationResult} The structural validation result for the workflow definition.
-     * @param {WorkflowDefinitionModel} definition - The workflow definition to validate structurally.
+     * @param {WorkflowDefinition} definition - The workflow definition to validate structurally.
      * @private
      */
-    public validateStructure(definition: WorkflowDefinitionModel): WorkflowValidationResult {
+    public validateStructure(definition: WorkflowDefinition): WorkflowValidationResult {
         this.skipPropRequired = true;
         try {
             return this.validateDefinition(definition, false);
@@ -204,12 +212,16 @@ export class WorkflowValidator {
      *
      * @returns {WorkflowValidationResult} The validation result for the workflow step.
      * @param {WorkflowStep} step - The workflow step whose required properties are validated.
+     * @param {WorkflowCustomStepDefinitionModel[]} [customDefinitions] - The custom step definitions.
      * @private
      */
-    public validateStepProps(step: WorkflowStep): WorkflowValidationResult {
+    public validateStepProps(
+        step: WorkflowStep,
+        customDefinitions: WorkflowCustomStepDefinitionModel[] = []
+    ): WorkflowValidationResult {
         const messages: WorkflowValidationMessage[] = [];
-        this.validateStep(step, messages);
-        const hasError: boolean = messages.some((message: WorkflowValidationMessage) => message.type === 'Error');
+        this.validateStep(step, messages, customDefinitions);
+        const hasError: boolean = messages.some((message: WorkflowValidationMessage) => message.severity === 'Error');
         return { isValid: !hasError, messages };
     }
 
@@ -440,7 +452,11 @@ export class WorkflowValidator {
         });
     }
 
-    private validateStep(step: WorkflowStep, messages: WorkflowValidationMessage[]): void {
+    private validateStep(
+        step: WorkflowStep,
+        messages: WorkflowValidationMessage[],
+        customDefinitions: WorkflowCustomStepDefinitionModel[]
+    ): void {
         const props: Record<string, unknown> = this.asRecord(step.props);
         switch (step.stepType) {
         case 'ScheduledTrigger':
@@ -498,7 +514,7 @@ export class WorkflowValidator {
             if (!this.skipPropRequired) {
                 this.require(step, props, 'prompt', messages);
                 this.require(step, props, 'outputFormat', messages);
-                if (this.credentialMode === 'Inline') {
+                if (this.aiConnectionMode === 'Direct') {
                     this.require(step, props, 'provider', messages);
                     this.require(step, props, 'model', messages);
                 } else {
@@ -521,8 +537,23 @@ export class WorkflowValidator {
             }
             break;
         case 'Custom':
-            if (!this.skipPropRequired && !step.customStepId) {
-                this.require(step, props, 'actionType', messages);
+            if (!this.skipPropRequired) {
+                if (!step.customStepId) {
+                    this.require(step, props, 'actionType', messages);
+                } else {
+                    const definition: WorkflowCustomStepDefinitionModel | undefined = customDefinitions.filter(
+                        (candidate: WorkflowCustomStepDefinitionModel) => candidate && candidate.id === step.customStepId
+                    )[0] || CustomStepResolver.findDefinitionSnapshot(step);
+                    if (definition) {
+                        WorkflowCustomFieldValidator.validateDefinition(definition, props).forEach(
+                            (issue: WorkflowCustomFieldValidationIssue): void => {
+                                messages.push(
+                                    this.error(issue.code, issue.message, step.id, undefined, issue.propertyPath)
+                                );
+                            }
+                        );
+                    }
+                }
             }
             break;
         default:
@@ -753,7 +784,7 @@ export class WorkflowValidator {
                 messages.push(this.error('SET_VARIABLE_VALUE', this.t('validationSetVariableValue'), step.id, undefined, 'props.variables[' + index + '].value'));
             }
             const typeError: string | null = WorkflowValidator.literalTypeError(record.value, record.valueType);
-            // A content problem, not structure: drafts still load (see importWorkflow).
+            // A content problem, not structure: drafts still load (see loadWorkflow).
             if (!record.isMathOperation && typeError && !this.skipPropRequired) {
                 messages.push(this.error('SET_VARIABLE_TYPE', this.t('validationSetVariableType').replace('{0}', String(record.valueType)),
                                          step.id, undefined, 'props.variables[' + index + '].value'));
@@ -881,6 +912,7 @@ export class WorkflowValidator {
             case 'Email':
                 this.require(step, props, 'to', messages);
                 break;
+            case 'Sms':
             case 'SMS':
                 this.require(step, props, 'phoneNumber', messages);
                 break;
@@ -1068,7 +1100,7 @@ export class WorkflowValidator {
         connectionId?: string,
         propertyPath?: string
     ): WorkflowValidationMessage {
-        return { code, type: 'Error', message, stepId, connectionId, propertyPath };
+        return { code, severity: 'Error', message, stepId, connectionId, propertyPath };
     }
 
     private warn(
@@ -1076,7 +1108,7 @@ export class WorkflowValidator {
         message: string,
         stepId?: string
     ): WorkflowValidationMessage {
-        return { code, type: 'Warning', message, stepId };
+        return { code, severity: 'Warning', message, stepId };
     }
 }
 

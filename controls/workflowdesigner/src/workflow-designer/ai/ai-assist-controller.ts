@@ -1,8 +1,8 @@
 import { WorkflowAIAssistSettingsModel } from '../models/workflow-ai-assist-settings-model';
 import { ResolvedAIAssistConfig, WorkflowAIAssistProvider, resolveAIAssistConfig } from '../models/workflow-ai-assist-settings';
 import { L10n } from '@syncfusion/ej2-base';
-import { WorkflowDefinitionModel } from '../models/workflow-definition';
-import { WorkflowExecutionError, WorkflowValidationResult } from '../models/workflow-validation';
+import { WorkflowDefinition } from '../models/workflow-definition';
+import { WorkflowExecutionError, WorkflowValidationMessage } from '../models/workflow-validation';
 import { WorkflowJsonSerializer } from '../persistence/workflow-json-serializer';
 import { WorkflowValidator } from '../validation/workflow-validator';
 import { AiRequestExecutionResult, AiRequestExecutor } from '../simulation/ai-request-executor';
@@ -12,11 +12,23 @@ import { TextBox } from '@syncfusion/ej2-inputs';
 import { DropDownList, ChangeEventArgs as DropDownChangeEventArgs } from '@syncfusion/ej2-dropdowns';
 import { EditorComponents } from '../rendering/editors/editor-components';
 import { ServiceLocator } from '../rendering/service';
-import { createWorkflowAISchema, WorkflowAISchema } from './workflow-ai-schema';
+import { CompactWorkflowSchema, createCompactWorkflowSchema } from './workflow-ai-schema';
+import { layoutWorkflow } from './workflow-ai-layout';
+import { NODE_CARD_SIZE } from '../rendering/node-size';
+import { CustomStepResolver } from '../rendering/custom-step-resolver';
+import { WorkflowCustomFieldDefinitionModel, WorkflowCustomStepDefinitionModel } from '../models/workflow-custom-step-model';
+import { classifyFailure, AIFailureKind, FAILURE_CAPTION_KEYS } from './workflow-ai-errors';
 import { AI_ASSIST_FALLBACKS, aiAssistFormatTemplate } from './ai-assist-fallbacks';
-import { WorkflowConnection } from '../models/workflow-connection';
 import { WorkflowStep } from '../models/workflow-step';
-import { PortResolver } from '../mapping/port-resolver';
+import { AI_WORKFLOW_VERSION } from './workflow-ai-contract';
+import { CandidateIssue, normalizeStepEnums, validateStepPositions, validateStepUsage } from './workflow-ai-candidate';
+import {
+    MAX_FOLLOW_UP_QUESTIONS, normalizeOrchestration, OrchestrationResult, redactSecrets, RequirementMemory
+} from './workflow-ai-conversation';
+import {
+    CorrectionRequest, generateWithRecovery, GenerationExhaustedError, GenerationSupersededError, ProcessHooks,
+    processWorkflowCandidate, RecoveryResult
+} from './workflow-ai-recovery';
 
 // The AI Assist settings dialog now lives in its own module so this
 // file's AIAssistView integration is untouched by the EJ2 migration.
@@ -45,15 +57,10 @@ interface ConversationAnswer {
     manual?: string;
 }
 
-interface WorkflowQuestionPlan {
-    intentClear: boolean;
-    interpretedIntent: string;
-    questions: ConversationQuestion[];
-}
-
 interface WorkflowConversationContext {
     intent: string;
     interpretedIntent: string;
+    assumptions: string[];
     answers: Record<string, ConversationAnswer>;
 }
 
@@ -62,13 +69,13 @@ interface WorkflowConversationContext {
  */
 export interface AIAssistHost {
     /** Apply the AI-generated workflow to the canvas. */
-    apply: (definition: WorkflowDefinitionModel) => void;
+    apply: (definition: WorkflowDefinition) => void;
     /** Snapshot the current workflow JSON so the AI can be invoked with the latest state. */
-    currentJson: () => WorkflowDefinitionModel;
+    currentJson: () => WorkflowDefinition;
     /** Forward a named event to host listeners (e.g. `aiAssistCompleted`, `aiAssistFailed`, `aiAssistSettingsChanged`). */
     trigger: (name: string, args: Record<string, unknown>) => void;
-    /** `executionSettings.credentialMode`; only used to read the deprecated flat `credential` setting. */
-    credentialMode?: () => 'Reference' | 'Inline';
+    /** `executionSettings.aiConnectionMode`; only used to read the deprecated flat `credential` setting. */
+    aiConnectionMode?: () => 'Server' | 'Direct';
     /** Resolves a credential reference through the host's `credentialRequested` handler. */
     resolveCredential?: (reference: string, signal: AbortSignal) => Promise<string>;
     /**
@@ -76,6 +83,8 @@ export interface AIAssistHost {
      * when the host supplied one; rejects when the host cancelled the request.
      */
     interceptRequest?: (request: Record<string, unknown>) => Promise<{ handled: boolean; response?: unknown }>;
+    /** The custom step definitions configured on the designer, so generated custom steps match them. */
+    customDefinitions?: () => WorkflowCustomStepDefinitionModel[];
     /** Applies settings changed in the settings dialog through the component (`setProperties`). */
     updateSettings?: (changes: Record<string, unknown>) => void;
 }
@@ -87,12 +96,15 @@ export interface AIAssistHost {
  */
 export class AIAssistController {
     private static legacyWarned: boolean = false;
+    /** Upper bound for one provider call. */
+    private static readonly REQUEST_TIMEOUT_MS: number = 300000;
     private static l10n: L10n | undefined;
     private static locator: ServiceLocator | undefined;
     private readonly settings: WorkflowAIAssistSettingsModel;
     private readonly host: AIAssistHost;
     private l10n: L10n;
-    private readonly workflowSchema: WorkflowAISchema = createWorkflowAISchema();
+    // Compact, de-duplicated schema view: smaller prompts, same step/port/required-prop information.
+    private readonly workflowSchema: CompactWorkflowSchema = createCompactWorkflowSchema();
     private view: HTMLElement | null = null;
     private assistView: AIAssistView | null = null;
     private floatingButton: Fab | null = null;
@@ -100,12 +112,21 @@ export class AIAssistController {
     private hostObserver: MutationObserver | null = null;
     private settingsDialog: AIAssistSettingsDialog | null = null;
     private settingsButton: HTMLButtonElement | null = null;
+    private popupObserver: MutationObserver | null = null;
     private conversation: WorkflowConversationContext | null = null;
     private questions: ConversationQuestion[] = [];
     private currentQuestionIndex: number = 0;
     private state: AssistState = 'idle';
     private activeController: AbortController | null = null;
+    // Why a request was aborted, so a timeout and a user cancellation are never confused.
+    private readonly abortCauses: WeakMap<AbortController, 'timeout' | 'cancelled'> = new WeakMap<AbortController, 'timeout' | 'cancelled'>();
     private lastPrompt: string = '';
+    // Confirmed requirements and recent turns survive across messages until the chat is cleared.
+    private readonly requirements: RequirementMemory = new RequirementMemory();
+    private history: { role: 'user' | 'assistant'; text: string }[] = [];
+    // Every turn takes a token; a response is applied only while its token is still the latest one.
+    private requestSeq: number = 0;
+    private destroyed: boolean = false;
     // The AI assist controller always treats the active canvas as the
     // proposal source — see `requestQuestionPlan` / `generateAndApply`.
     // Hosts can't toggle the authoring mode; "CreateNew" vs "UpdateCurrent"
@@ -228,15 +249,30 @@ export class AIAssistController {
         return buttonHost;
     }
 
-    public generateWorkflow(prompt: string): Promise<WorkflowDefinitionModel> {
-        return this.generateAndApply('CreateNew', prompt, false);
+    public generateWorkflow(prompt: string): Promise<WorkflowDefinition> {
+        return this.generateAndApply('CreateNew', prompt, this.supersedeActiveWork());
     }
 
-    public updateWorkflowFromPrompt(prompt: string): Promise<WorkflowDefinitionModel> {
-        return this.generateAndApply('UpdateCurrent', prompt, true);
+    public updateWorkflowFromPrompt(prompt: string): Promise<WorkflowDefinition> {
+        return this.generateAndApply('UpdateCurrent', prompt, this.supersedeActiveWork());
+    }
+
+    /**
+     * A direct call replaces any earlier work on purpose: the earlier request is cancelled and can no longer
+     * import, so two concurrent calls never race to apply a workflow.
+     *
+     * @returns {number} The token identifying the new work.
+     */
+    private supersedeActiveWork(): number {
+        this.cancelActiveRequest();
+        return ++this.requestSeq;
     }
 
     public destroy(): void {
+        this.destroyed = true;
+        this.requestSeq++;
+        this.requirements.clear();
+        this.history = [];
         this.cancelActiveRequest();
         if (this.hostObserver) {
             this.hostObserver.disconnect();
@@ -263,6 +299,10 @@ export class AIAssistController {
         }
         this.questionHost = null;
         this.settingsButton = null;
+        if (this.popupObserver) {
+            this.popupObserver.disconnect();
+            this.popupObserver = null;
+        }
         this.resetConversation(false);
     }
 
@@ -280,32 +320,48 @@ export class AIAssistController {
         // (the prompt includes the current workflow JSON).
         const viewHost: HTMLDivElement = document.createElement('div');
         viewHost.className = 'e-workflow-ai-assist-host';
-        viewHost.classList.add(
-            this.settings.position === 'Left'
-                ? 'e-wf-ai-assist-position-left'
-                : 'e-wf-ai-assist-position-right'
-        );
+        viewHost.classList.add('e-wf-ai-assist-position-right');
         viewHost.style.position = 'absolute';
-        viewHost.style.right = this.settings.position === 'Left' ? '' : '16px';
-        viewHost.style.left = this.settings.position === 'Left' ? '16px' : '';
+        viewHost.style.right = '16px';
         viewHost.style.bottom = '72px';
         viewHost.style.zIndex = '1000';
         container.appendChild(viewHost);
 
         this.assistView = new AIAssistView({
             height: 480,
-            width: 380,
+            width: 'min(660px, calc(100vw - 32px))',
+            showHeader: true,
+            allowTemporaryChat: false,
+            allowConversationExport: false,
+            toolbarSettings: {
+                items: [
+                    { iconCss: 'e-icons e-edit', align: 'Right', tooltip: this.resolveCaption('aiAssistStartOver'), cssClass: 'e-wf-ai-header-new-chat' },
+                    { iconCss: 'e-icons e-settings e-wf-ai-header-settings', align: 'Right', tooltip: this.resolveCaption('aiAssistSettingsTitle'), cssClass: 'e-wf-ai-header-settings' },
+                    { iconCss: 'e-icons e-close e-wf-ai-header-close', align: 'Right', tooltip: this.resolveCaption('aiAssistCloseTitle'), cssClass: 'e-wf-ai-header-close' }
+                ],
+                itemClicked: (args: { item?: { cssClass?: string } }) => this.onHeaderItemClicked(args)
+            },
             promptPlaceholder: this.l10n.getConstant('aiPromptPlaceholder') || this.resolveCaption('aiPromptPlaceholder'),
-            promptSuggestionsHeader: this.resolveCaption('aiAssistSuggestionsHeader'),
             promptSuggestions: this.settings.promptSuggestions && this.settings.promptSuggestions.length
                 ? this.settings.promptSuggestions.slice(0, 6)
                 : this.defaultPromptSuggestions(),
-            showClearButton: true,
             promptRequest: (args: PromptRequestEventArgs) => this.handlePromptRequest(args)
         });
         this.assistView.appendTo(viewHost);
         this.view = this.assistView.getRootElement();
-        this.injectSettingsGear(this.view);
+        this.settingsButton = this.view.querySelector('.e-wf-ai-header-settings') as HTMLButtonElement | null;
+        this.refreshSettingsButtonIndicator();
+        this.wirePopupZIndex();
+        const clear: () => void = (): void => {
+            const q: HTMLElement | null = this.questionHost;
+            if (this.conversation || (q && q.childElementCount)) {
+                this.resetConversation(false);
+            }
+        };
+        const av: { addEventListener?: (n: string, h: () => void) => void } = this.assistView as never;
+        if (av.addEventListener) {
+            ['conversationCreated', 'conversationSelected', 'conversationDeleted'].forEach((n: string) => av.addEventListener(n, clear));
+        }
         // Insert the question card into the AIAssistView root. We append it
         // to the stable `.e-view-container` (created once by Syncfusion and
         // never rebuilt). The component-managed `.e-content` and
@@ -345,11 +401,20 @@ export class AIAssistController {
         // responses, and suggestion chips). Inside that column the host
         // stacks vertically below the latest response, full width, instead
         // of being laid out horizontally by `.e-views`.
+        // Newer interactive-chat builds (Agent runtime) render the shell as
+        // `.e-assist-content` with the chat pane in `.e-assist-view-chat`;
+        // older builds used the `.e-content-container` family. Both are
+        // probed so the host attaches on either build.
+        const threadColumn: HTMLElement | null = root.querySelector('.e-assist-thread-column');
+        const spacer: HTMLElement | null = threadColumn ? threadColumn.querySelector('.e-assist-thread-spacer') : null;
         const liveContent: HTMLElement | null =
+            threadColumn ||
             root.querySelector('.e-content-container') ||
             root.querySelector('.e-content') ||
             root.querySelector('.e-view-container') ||
-            root.querySelector('.e-views');
+            root.querySelector('.e-views') ||
+            root.querySelector('.e-assist-content') ||
+            root.querySelector('.e-assist-view-chat');
 
         // Lazily create the host once.
         if (!this.questionHost) {
@@ -357,6 +422,7 @@ export class AIAssistController {
             this.questionHost.className = 'e-wf-ai-conversation-questions';
             this.questionHost.setAttribute('data-wf-ai-host', '1');
             this.questionHost.style.display = 'none';
+            this.questionHost.style.overflow = 'hidden';
         }
 
         // CRITICAL: when no Syncfusion container exists yet — typically
@@ -376,7 +442,13 @@ export class AIAssistController {
             !liveContent.contains(this.questionHost) ||
             this.questionHost.parentElement === root;
 
-        if (needsReattach) {
+        if (threadColumn && spacer) {
+            // Directly after the messages, before the space the view keeps
+            // below the newest prompt, so the card never lands below the input.
+            if (this.questionHost.nextElementSibling !== spacer || this.questionHost.parentElement !== threadColumn) {
+                threadColumn.insertBefore(this.questionHost, spacer);
+            }
+        } else if (needsReattach) {
             liveContent.appendChild(this.questionHost);
         }
 
@@ -478,7 +550,8 @@ export class AIAssistController {
         if (!this.assistView) {
             return;
         }
-        this.assistView.addPromptResponse(response, isFinalUpdate);
+        const safe: string = String(response).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        this.assistView.addPromptResponse(safe, isFinalUpdate);
         this.applySuggestionVisibility(isFinalUpdate);
         this.ensureQuestionHost();
         // Syncfusion's `scrollToBottom` scrolls all the way to the footer of
@@ -509,94 +582,61 @@ export class AIAssistController {
     }
 
     /**
-     * Adds a click-through settings gear inside the Syncfusion AIAssistView
-     * header. We hook onto the view's root toolbar (`.e-toolbar` / header
-     * area) when available, otherwise we append a sticky action bar at the
-     * top of the view.
+     * Starts a fresh conversation. When the installed AIAssistView supports
+     * conversations, a new one is created so the previous chat stays in the
+     * history; otherwise the current chat is reset.
      *
-     * @param {HTMLElement} root - The AIAssistView root element where the gear will be mounted.
      * @returns {void}
      */
-    private injectSettingsGear(root: HTMLElement): void {
-        if (!root) {
+    private startNewChat(): void {
+        this.forgetConversationMemory();
+        const view: { createConversation?: () => void } | null = this.assistView as unknown as { createConversation?: () => void } | null;
+        this.resetConversation(false);
+        if (view && typeof view.createConversation === 'function') {
+            view.createConversation();
             return;
         }
-        const headerCandidates: HTMLElement[] = [
-            root.querySelector('.e-header') as HTMLElement,
-            root.querySelector('.e-toolbar') as HTMLElement,
-            root.querySelector('.e-assistview-header') as HTMLElement,
-            root.querySelector('header') as HTMLElement
-        ].filter((candidate: HTMLElement | null): candidate is HTMLElement => Boolean(candidate));
-        const target: HTMLElement | null = headerCandidates.length ? headerCandidates[0] : null;
-        const gear: HTMLButtonElement = document.createElement('button');
-        gear.className = 'e-wf-ai-assist-settings-gear';
-        gear.setAttribute('aria-label', this.resolveCaption('aiAssistSettingsOpenAria'));
-        gear.setAttribute('title', this.resolveCaption('aiAssistSettingsTitle'));
-        gear.addEventListener('click', (event: MouseEvent) => {
-            event.preventDefault();
-            event.stopPropagation();
-            this.openSettingsDialog();
-        });
-        if (target) {
-            // Pin our icon to the right edge of the toolbar so it doesn't
-            // interfere with the Syncfusion default header controls.
-            gear.classList.add('e-wf-ai-assist-settings-gear--inline');
-            target.appendChild(gear);
-        } else {
-            const wrapper: HTMLDivElement = document.createElement('div');
-            wrapper.className = 'e-wf-ai-assist-settings-gear-wrap';
-            wrapper.appendChild(gear);
-            root.insertBefore(wrapper, root.firstChild);
-        }
-        // Mounted after the host is in the AIAssistView header: an EJ2
-        // component initialised while detached measures zero.
-        new Button({
-            cssClass: 'e-wf-ai-assist-settings-gear e-flat',
-            iconCss: 'e-icons e-settings'
-        }).appendTo(gear);
-        this.settingsButton = gear;
-        this.injectCloseButton(root, target);
+        this.clearChatHistory(false);
     }
 
-    /**
-     * Adds a dedicated close (X) button next to the settings gear in the
-     * AIAssistView header, so the view can be dismissed without using the
-     * FAB toggle.
-     *
-     * @param {HTMLElement} root - The AIAssistView root element.
-     * @param {HTMLElement | null} target - The header element the gear was mounted in.
-     * @returns {void}
-     */
-    private injectCloseButton(root: HTMLElement, target: HTMLElement | null): void {
-        const close: HTMLButtonElement = document.createElement('button');
-        // Reuses the gear's class so the button inherits the same absolute
-        // top-right header placement; .e-wf-ai-assist-close shifts it left
-        // of the gear. Keeps rendering correct even if only the newer CSS
-        // subset (without the close-specific block) is loaded.
-        close.className = 'e-wf-ai-assist-settings-gear e-wf-ai-assist-close';
-        close.setAttribute('aria-label', this.resolveCaption('aiAssistCloseAria'));
-        close.setAttribute('title', this.resolveCaption('aiAssistCloseTitle'));
-        close.addEventListener('click', (event: MouseEvent) => {
-            event.preventDefault();
-            event.stopPropagation();
-            root.style.display = 'none';
+    private onHeaderItemClicked(args: { item?: { cssClass?: string } }): void {
+        const css: string = (args.item && args.item.cssClass) || '';
+        if (css.indexOf('e-wf-ai-header-new-chat') !== -1) {
+            this.startNewChat();
+        } else if (css.indexOf('e-wf-ai-header-settings') !== -1) {
+            this.openSettingsDialog();
+        } else if (css.indexOf('e-wf-ai-header-close') !== -1 && this.view) {
+            this.view.style.display = 'none';
             if (this.floatingButton) {
                 this.floatingButton.element.focus();
             }
-        });
-        if (target) {
-            close.classList.add('e-wf-ai-assist-close--inline');
-            target.appendChild(close);
-        } else {
-            const wrapper: HTMLDivElement = document.createElement('div');
-            wrapper.className = 'e-wf-ai-assist-settings-gear-wrap';
-            wrapper.appendChild(close);
-            root.insertBefore(wrapper, root.firstChild);
         }
-        new Button({
-            cssClass: 'e-wf-ai-assist-settings-gear e-wf-ai-assist-close e-flat',
-            iconCss: 'e-icons e-close'
-        }).appendTo(close);
+    }
+
+    /**
+     * Raises popups appended to the body (history context menu, context
+     * usage popup) above the floating AI Assist panel.
+     *
+     * @returns {void}
+     */
+    private wirePopupZIndex(): void {
+        if (this.popupObserver || typeof MutationObserver === 'undefined') {
+            return;
+        }
+        const lift: (el: HTMLElement) => void = (el: HTMLElement): void => {
+            if (el.nodeType === 1 && el.classList && (el.classList.contains('e-assist-portal') ||
+                el.classList.contains('e-dlg-container') || el.classList.contains('e-contextmenu-wrapper') ||
+                el.classList.contains('e-popup') || el.classList.contains('e-tooltip-wrap'))) {
+                el.style.zIndex = '100000';
+            }
+        };
+        Array.prototype.forEach.call(document.body.children, lift);
+        this.popupObserver = new MutationObserver((records: MutationRecord[]) => {
+            records.forEach((record: MutationRecord) => {
+                record.addedNodes.forEach((node: Node) => lift(node as HTMLElement));
+            });
+        });
+        this.popupObserver.observe(document.body, { childList: true });
     }
 
     private openSettingsDialog(): void {
@@ -614,7 +654,7 @@ export class AIAssistController {
             {
                 onSave: (result: AIAssistSettingsDialogResult) => this.applySettingsResult(result),
                 onCancel: () => this.handleSettingsCancel(),
-                credentialMode: this.host.credentialMode ? this.host.credentialMode() : 'Reference'
+                aiConnectionMode: this.host.aiConnectionMode ? this.host.aiConnectionMode() : 'Server'
             },
             this.l10n
         );
@@ -623,9 +663,9 @@ export class AIAssistController {
     }
 
     private applySettingsResult(result: AIAssistSettingsDialogResult): void {
-        // The dialog's single credential field is a reference name in Reference mode and a raw key
-        // (development only) in Inline mode.
-        const inline: boolean = this.credentialModeValue() === 'Inline';
+        // The dialog's single credential field is a reference name in Server mode and a raw key
+        // (development only) in Direct mode.
+        const inline: boolean = this.credentialModeValue() === 'Direct';
         const credential: string = result.credential || '';
         const changes: Record<string, unknown> = {
             server: { url: result.serverUrl || '' },
@@ -670,7 +710,7 @@ export class AIAssistController {
     }
 
     private credentialModeValue(): string {
-        return this.host.credentialMode ? this.host.credentialMode() : 'Reference';
+        return this.host.aiConnectionMode ? this.host.aiConnectionMode() : 'Server';
     }
 
     /**
@@ -742,83 +782,86 @@ export class AIAssistController {
 
     private async beginConversation(prompt: string): Promise<void> {
         this.resetConversation(false);
+        const token: number = ++this.requestSeq;
         this.lastPrompt = prompt;
         this.state = 'loadingQuestions';
-        this.conversation = { intent: prompt, interpretedIntent: prompt, answers: {} };
+        const safePrompt: string = redactSecrets(prompt);
+        this.conversation = { intent: safePrompt, interpretedIntent: safePrompt, assumptions: [], answers: {} };
+        this.remember('user', prompt);
         this.renderThinking(this.resolveCaption('aiAssistThinkingAnalyze'));
         try {
-            const plan: WorkflowQuestionPlan = await this.requestQuestionPlan(prompt);
-            if (!this.conversation) {
+            const result: OrchestrationResult = await this.requestOrchestration(prompt);
+            if (!this.isCurrent(token) || !this.conversation) {
                 return;
             }
-            this.conversation.interpretedIntent = plan.interpretedIntent || prompt;
-            this.questions = plan.questions.slice(0, 5);
-            if (!this.questions.length) {
+            this.requirements.update(result, prompt);
+            if (result.intent === 'CancelRequest') {
+                this.requirements.clear();
+                this.resetConversation(true);
+                return;
+            }
+            if (result.readiness === 'conversational') {
+                this.resetConversation(false);
+                const reply: string = result.reply || this.resolveCaption('aiAssistConversationalFallback');
+                this.showStatus(reply, true);
+                this.remember('assistant', reply);
+                return;
+            }
+            this.conversation.interpretedIntent = result.interpretedIntent;
+            this.conversation.assumptions = result.assumptions;
+            this.questions = result.questions;
+            if (result.readiness === 'ready') {
                 await this.finishConversation();
                 return;
             }
             this.currentQuestionIndex = 0;
             this.state = 'collectingAnswers';
+            this.remember('assistant', this.questions.map((question: ConversationQuestion) => question.label).join(' '));
             this.renderCurrentQuestion();
         } catch (error) {
-            this.handleFailure(error, 'Unable to prepare workflow questions.');
+            if (this.isCurrent(token)) {
+                this.handleFailure(error, 'Unable to prepare workflow questions.');
+            }
         }
     }
 
-    private async requestQuestionPlan(intent: string): Promise<WorkflowQuestionPlan> {
-        const currentWorkflow: WorkflowDefinitionModel = this.host.currentJson();
-        const raw: unknown = await this.requestAI({
-            phase: 'CollectRequirements',
-            mode: this.mode,
-            prompt: intent,
-            workflowSchema: this.workflowSchema,
-            currentWorkflow: this.mode === 'UpdateCurrent' ? currentWorkflow : undefined,
-            maximumQuestions: 5,
-            instruction: [
-                'Analyze the workflow request. Do not generate workflow JSON in this phase.',
-                'Ask only for essential missing information and never repeat details already supplied.',
-                'If complete, return zero questions. If mostly clear, ask one question. Otherwise ask at most five.',
-                'Prefer select or multi-select questions with useful AI-provided options. Use text only when options are unsuitable.',
-                'Return JSON only in this exact shape:',
-                '{"intentClear":boolean,"interpretedIntent":"string","questions":[{"id":"string","label":"string","kind":"select|multi-select|text","options":["string"],"required":boolean}]}'
-            ].join('\n')
-        }, true);
-        return this.normalizeQuestionPlan(this.parseAIValue(raw), intent);
+    /**
+     * Records a short, secret-free chat turn so follow-up messages keep their context.
+     *
+     * @param {string} role - Who spoke.
+     * @param {string} text - What was said.
+     * @returns {void}
+     */
+    private remember(role: 'user' | 'assistant', text: string): void {
+        this.history.push({ role, text: redactSecrets(text.replace(/\s+/g, ' ').trim()).slice(0, 300) });
+        this.history = this.history.slice(-8);
     }
 
-    private normalizeQuestionPlan(value: unknown, intent: string): WorkflowQuestionPlan {
-        const record: Record<string, unknown> = this.asRecord(value);
-        const rawQuestions: unknown[] = Array.isArray(record.questions) ? record.questions.slice(0, 5) : [];
-        const seen: Record<string, boolean> = {};
-        const questions: ConversationQuestion[] = [];
-        rawQuestions.forEach((item: unknown, index: number) => {
-            const question: Record<string, unknown> = this.asRecord(item);
-            const label: string = typeof question.label === 'string' ? question.label.trim() : '';
-            if (!label) {
-                return;
-            }
-            let id: string = typeof question.id === 'string' ? question.id.trim() : '';
-            id = id || 'question_' + String(index + 1);
-            if (seen[`${id}`]) {
-                id += '_' + String(index + 1);
-            }
-            seen[`${id}`] = true;
-            const options: string[] = Array.isArray(question.options)
-                ? question.options.filter((option: unknown): option is string => typeof option === 'string' && Boolean(option.trim())).map((option: string) => option.trim()).slice(0, 8)
-                : [];
-            let kind: ConversationQuestionKind = question.kind === 'multi-select' ? 'multi-select' : question.kind === 'text' ? 'text' : 'select';
-            if (kind !== 'text' && !options.length) {
-                kind = 'text';
-            }
-            questions.push({ id, label, kind, options, required: question.required !== false });
-        });
-        return {
-            intentClear: record.intentClear === true || questions.length === 0,
-            interpretedIntent: typeof record.interpretedIntent === 'string' && record.interpretedIntent.trim()
-                ? record.interpretedIntent.trim() : intent,
-            questions
-        };
+    private async requestOrchestration(prompt: string): Promise<OrchestrationResult> {
+        const raw: unknown = await this.requestAI({
+            phase: 'AnalyzeRequest',
+            mode: this.mode,
+            prompt: redactSecrets(prompt),
+            recentMessages: this.history.slice(0, -1),
+            confirmedRequirements: this.requirements.snapshot(),
+            supportedStepTypes: Object.keys(this.workflowSchema.steps),
+            currentWorkflow: this.summarizeWorkflow(this.host.currentJson()),
+            maximumQuestions: MAX_FOLLOW_UP_QUESTIONS,
+            instruction: [
+                'You are a conversational workflow copilot. Analyze the latest user message in the context of recentMessages, confirmedRequirements and currentWorkflow. Do not generate workflow JSON in this phase.',
+                'Set "intent" to exactly one of: CreateWorkflow, ModifyWorkflow, AddStep, RemoveStep, ReplaceStep, ConfigureStep, ModifyBranch, ExplainWorkflow, CapabilityQuestion, ProvideInformation, ConfirmInterpretation, RejectInterpretation, CancelRequest, UnsupportedRequest, Unrelated.',
+                '"confirmedRequirements" is the COMPLETE updated list of short requirement statements confirmed so far: keep earlier ones, apply corrections by replacing the earlier instruction, and drop requirements of an unrelated earlier request when a new workflow starts. Never include passwords, API keys, tokens or other secrets.',
+                'Ask a question only when a missing detail would materially change the workflow structure or behaviour (trigger, branch behaviour, approvers, recipients, data sources, API request, loop, switch cases, notification channel, error handling, schedule, authentication, terminal outcomes, destructive actions, data mappings, expressions, retry policy). Ask at most ' + String(MAX_FOLLOW_UP_QUESTIONS) + ' concise questions in plain workflow terms, grouping related details.',
+                'Do not ask about anything already answered, derivable from currentWorkflow, optional, safely defaulted or representable as an editable placeholder; list such defaults in "assumptions". Never guess approvers, recipients, URLs, credentials or branch outcomes.',
+                'Prefer select or multi-select questions whose options come only from supportedStepTypes and the values the workflow steps support; use text only when no options fit.',
+                'For ExplainWorkflow, CapabilityQuestion, UnsupportedRequest, Unrelated and CancelRequest put the user-facing answer in "reply" and ask no questions.',
+                'Return JSON only in this exact shape:',
+                '{"intent":"string","interpretedIntent":"string","confirmedRequirements":["string"],"unresolvedRequirements":["string"],"assumptions":["string"],"reply":"string","questions":[{"id":"string","label":"string","kind":"select|multi-select|text","options":["string"],"required":boolean}]}'
+            ].join('\n')
+        }, true);
+        return normalizeOrchestration(this.parseAIValue(raw), prompt);
     }
+
 
     private renderCurrentQuestion(): void {
         const host: HTMLElement | null = this.ensureQuestionHost();
@@ -1144,20 +1187,21 @@ export class AIAssistController {
             const value: unknown = this.effectiveAnswer(question.id);
             if (value !== undefined) {
                 answers[`${question.id}`] = { question: question.label, answer: value };
+                this.requirements.recordAnswer(question.label, Array.isArray(value) ? value.join(', ') : String(value));
             }
         });
+        const token: number = this.requestSeq;
         this.state = 'generating';
         this.renderThinking(this.resolveCaption('aiAssistThinkingGenerate'));
         const prompt: string = [
             'Original request: ' + context.intent,
             'Interpreted intent: ' + context.interpretedIntent,
-            'Collected answers: ' + JSON.stringify(answers)
+            'Collected answers: ' + redactSecrets(JSON.stringify(answers))
         ].join('\n');
         try {
-            if (this.mode === 'UpdateCurrent') {
-                await this.updateWorkflowFromPrompt(prompt);
-            } else {
-                await this.generateWorkflow(prompt);
+            await this.generateAndApply(this.mode, prompt, token);
+            if (!this.isCurrent(token)) {
+                return;
             }
             // This is the only assistant reply in the success path. Mark it
             // as final so Syncfusion renders the Copy / Like / Dislike
@@ -1165,59 +1209,256 @@ export class AIAssistController {
             // (analyzing, generating, validating, error) are intentionally
             // non-final and therefore have no action icons.
             this.showStatus(this.resolveCaption('aiAssistSuccess'), true);
+            this.remember('assistant', this.resolveCaption('aiAssistSuccess'));
             this.resetConversation(false);
         } catch (error) {
-            this.handleFailure(error, 'Unable to generate or import the workflow.');
+            if (this.isCurrent(token)) {
+                this.handleFailure(error, 'Unable to generate or import the workflow.');
+            }
         }
     }
 
-    private async generateAndApply(mode: 'CreateNew' | 'UpdateCurrent', prompt: string, includeCurrent: boolean): Promise<WorkflowDefinitionModel> {
-        // Always send the current workflow JSON — the AI uses it to decide
-        // between an in-place update of the active workflow and a fresh
-        // workflow that ignores the canvas. The `mode` field on this
-        // helper is internal flag-flow that shapes the prompt copy.
-        const request: Record<string, unknown> = {
-            phase: 'GenerateWorkflow', mode, prompt, workflowSchema: this.workflowSchema,
-            currentWorkflow: this.host.currentJson(),
-            instruction: [
-                'Return one complete WorkflowDefinition JSON object only. Do not use markdown or add explanations.',
-                'You receive the active workflow JSON under currentWorkflow. Read it first.',
-                'If the user request is unrelated to any step, variable, or output in currentWorkflow, generate a brand-new workflow that ignores the canvas contents.',
-                'Otherwise, update the relevant steps in place and keep the rest of currentWorkflow. Include a top-level keep field listing every id preserved verbatim from currentWorkflow.',
-                'Use exact case-sensitive step types, properties, enum values, and ports from workflowSchema.',
-                'Include schemaVersion as 1.1, a name, workflowSteps, workflowConnections, and stickyNotes.',
-                'Every step and connection must have a unique non-empty id. Every connection targetPort must be input.',
-                'CRITICAL FORM FIELD REQUIREMENT: When generating a FormInputTrigger step, the props.fields array MUST contain objects with a non-empty "name" property for EACH field. Every form field entry must have a unique, non-empty name. Do not generate form fields without names or with empty names — the validator will reject them with FORM_FIELD_NAME error. Each field name is case-sensitive and must uniquely identify that form input.',
-                'CRITICAL FORM FIELD TYPE REQUIREMENT: Every FormInputTrigger props.fields entry MUST also carry a "type" chosen exactly from: TextBox, TextArea, Number, Date, Password, Email, DropDown, CheckBoxes, RadioButton. Omitting "type" is rejected with FORM_FIELD_TYPE. For DropDown, CheckBoxes, or RadioButton fields, the entry MUST also include a non-empty "options" string array (e.g. {"name":"category","type":"DropDown","options":["Hardware","Software","Services"]}) — otherwise the validator rejects with FORM_FIELD_OPTIONS.',
-                'CRITICAL EXPRESSION ROOT REQUIREMENT: every {{...}} expression path must start with one of the roots $.input, $.previousStep, $.nodes, $.action, $.ai, $.loop, $.variables, or $.simulation — nothing else. Step outputs are always referenced as {{$.nodes["<stepId>"].response.<fieldName>}}. Never invent roots like $.form, $.trigger, $.steps, $.workflow, or $.context — the validator rejects them with EXPRESSION_SYNTAX (Unknown expression root). To read a FormInputTrigger field, use {{$.input.response.<fieldName>}}.',
-                'CRITICAL APPROVE REQUIREMENT: every Approve step MUST have props.reviewers (non-empty array of {type, value}, where type is one of User, Role, Group, Email — use {type:"Email", value:"cfo@example.com"} for an email reviewer), a non-empty props.requestMessage, and a non-empty props.requestFields array with at least one {label, value} entry giving reviewers context (e.g. {"label":"Amount","value":"{{$.input.response.amount}}"}). Missing reviewers/requestMessage/requestFields are rejected with APPROVE_REVIEWERS / required-prop / APPROVE_REQUEST_FIELDS errors.',
-                'Connection graph rules the workflow validator enforces — your JSON must already satisfy all of these, otherwise it is rejected with FANOUT / MERGE_TOPOLOGY / CYCLE errors: (a) FANOUT — each (sourceStepId, sourcePort) tuple may have at most one outgoing connection; never emit two connections that share both the same source step and the same sourcePort. To run branches in parallel from a multi-output step (Approve, Condition, Switch, Loop), route them through the step\'s distinct output ports — Approve exposes approved and declined, Condition exposes true and false, Switch exposes one port per case, Loop exposes loop and done — so each branch uses a different sourcePort. Never invent parallel branches off a single primary output port. (b) MERGE_TOPOLOGY — the validator only rejects multiple incoming connections on a trigger step (TRIGGER_INCOMING). Every non-trigger step (including Approve, Notify, Condition, Switch, Loop, Formatter, ApiRequest, SetVariable, Filter, Sort, Delay, AI, …) accepts multiple incoming branches — each branch runs independently and the step simply fires once per arriving branch. Triggers (ManualTrigger, ScheduledTrigger, WebhookTrigger, FormInputTrigger) must always have zero incoming. Join and End are special only in that they are the conventional merge targets; no rule requires them, and any non-trigger step works as a merge target. (c) TRIGGER_INCOMING — trigger steps (ManualTrigger, ScheduledTrigger, WebhookTrigger, FormInputTrigger) must have zero incoming connections. (d) CONNECTION_DUPLICATE — duplicate (sourceStepId, sourcePort, targetStepId, targetPort) signatures are not allowed. (e) CONNECTION_SELF — sourceStepId must differ from targetStepId. (f) SOURCE_PORT_INVALID — sourcePort must be one of the output ports actually exposed by the source step per workflowSchema; the default is output. (g) CYCLE — cycles are errors. A cycle is only valid as the component-managed Loop body relationship, never as a hand-drawn edge in workflowConnections. (h) TRIGGER_REQUIRED — the workflow must contain at least one trigger step; otherwise the workflow cannot start. (i) ID format — every id (step, connection, sticky note) is non-empty, matches ^[A-Za-z0-9_-]+$, and is unique across all three collections.',
-                'Include all required and variant-dependent props. Never invent unsupported fields.',
-                'Worked topology example. Suppose the user wants an approval that emails the requester on approval and posts to Slack on decline, then both paths reach End. Correct Approve -> Notify wiring (no FANOUT, no double incoming on iteratee): put email_notify under sourcePort="approved" and slack_notify under sourcePort="declined", and have both notify steps forward to a single End step that is allowed to receive multiple incoming branches. So workflowConnections contains: [{id:"c1", sourceStepId:"step_approve", sourcePort:"approved", targetStepId:"step_notify_email", targetPort:"input"}, {id:"c2", sourceStepId:"step_approve", sourcePort:"declined", targetStepId:"step_notify_slack", targetPort:"input"}, {id:"c3", sourceStepId:"step_notify_email", sourcePort:"output", targetStepId:"step_end", targetPort:"input"}, {id:"c4", sourceStepId:"step_notify_slack", sourcePort:"output", targetStepId:"step_end", targetPort:"input"}]. Even if the user only asked for the approval path, do not collapse both notifies under approved — that produces an invalid workflow where step_approve.approved has two outgoing connections and triggers a FANOUT validation error.',
-                'Never copy the AI Assist credential into generated AI step props. Use an empty credentialRef unless explicitly supplied as workflow content.',
-                'When a property references an earlier step output, always use exactly {{$.nodes["<stepId>"].response.<fieldName>}}. The <stepId> must exactly match the case-sensitive id of an existing earlier workflow step. The <fieldName> must be a real output field produced by that step. For FormInputTrigger, use a field name declared in props.fields. For AI, use a field name declared in props.responseFields. Correct examples: {{$.nodes["step_1"].response.ticket_content}}, {{$.nodes["step_2"].response.urgency}}, and {{$.nodes["step_2"].response.sentiment}}. Incorrect examples: {{step_1.ticket_content}}, {{step_2.sentiment}}, and any expression missing $.nodes, the bracketed step id, or .response. Place the complete expression inside a JSON string property. Return valid JSON with any double quotes inside string values correctly escaped. Before returning the workflow, verify every {{...}} expression follows this exact format and references an existing step id and output field.'
-            ].join('\n')
+    /**
+     * Generates a complete workflow, silently correcting recoverable invalid candidates (at most
+     * `MAX_INTERNAL_CORRECTIONS` extra provider calls, none of them visible in chat) and importing it
+     * only after every validation stage passed.
+     *
+     * @param {string} mode - Whether the prompt creates a new workflow or updates the current one.
+     * @param {string} prompt - The consolidated request.
+     * @param {number} token - Identifies this piece of work; a newer token makes this one stale.
+     * @returns {Promise<WorkflowDefinition>} The imported definition.
+     */
+    private async generateAndApply(mode: 'CreateNew' | 'UpdateCurrent', prompt: string, token: number): Promise<WorkflowDefinition> {
+        const current: WorkflowDefinition = this.host.currentJson();
+        const customs: WorkflowCustomStepDefinitionModel[] = this.customDefinitionsFor(current);
+        const requestText: string = [prompt].concat(this.requirements.snapshot()).join(' ');
+        const base: Record<string, unknown> = {
+            mode, prompt, workflowSchema: this.schemaFor(customs.length > 0), currentWorkflow: this.promptView(current),
+            confirmedRequirements: this.requirements.snapshot(),
+            assumptions: this.conversation ? this.conversation.assumptions : []
         };
-        void includeCurrent;
-        const raw: unknown = await this.requestAI(request, true);
-        const definition: WorkflowDefinitionModel = this.parseWorkflow(raw);
-        this.normalizeGeneratedConnections(definition);
-        if (mode === 'UpdateCurrent') {
-            this.preserveUnchanged(this.host.currentJson(), definition);
+        if (customs.length) {
+            base.customSteps = this.describeCustomSteps(customs);
         }
-        const validation: WorkflowValidationResult =
-            new WorkflowValidator(this.l10n, this.credentialModeValue()).validateDefinition(definition);
-        if (!validation.isValid) {
-            throw new Error(
-                (validation.messages || [])
-                    .filter((m: { type: string }) => m.type === 'Error')
-                    .map((m: { code?: string; message: string }) => (m.code || 'ERROR') + ': ' + m.message)
-                    .join(' ')
-            );
+        const result: RecoveryResult = await generateWithRecovery({
+            generate: () => this.requestAI(Object.assign({ phase: 'GenerateWorkflow', instruction: this.generationInstruction(customs.length > 0) }, base), true),
+            correct: (request: CorrectionRequest) => this.requestAI(Object.assign({}, base, {
+                phase: 'CorrectWorkflow', attempt: request.attempt, invalidWorkflow: request.candidate,
+                validationIssues: request.issues, instruction: this.correctionInstruction()
+            }), true),
+            process: (raw: unknown) => processWorkflowCandidate(raw, this.candidateHooks(current, customs, requestText)),
+            isActive: () => this.isCurrent(token)
+        });
+        if (result.status === 'superseded' || !result.definition) {
+            if (result.status === 'exhausted') {
+                throw new GenerationExhaustedError(result.issues);
+            }
+            throw new GenerationSupersededError();
         }
-        this.host.apply(definition);
-        this.host.trigger('aiAssistCompleted', { workflow: definition });
-        return definition;
+        // The model's positions are used as given. Only when they are still missing or overlapping after the
+        // internal corrections is the deterministic fallback layout applied, so nodes are never stacked.
+        if (validateStepPositions(result.definition).length) {
+            layoutWorkflow(result.definition);
+        }
+        this.importAtomically(result.definition, current);
+        this.host.trigger('aiAssistCompleted', { workflow: result.definition });
+        return result.definition;
+    }
+
+    /**
+     * Prompt view of a workflow: what the model can use. Size, appearance and the custom step schema snapshot
+     * are resolved internally, so they only add tokens here; positions are kept so the model can place new steps.
+     *
+     * @param {WorkflowDefinition} definition - The current workflow.
+     * @returns {object} A trimmed copy.
+     */
+    private promptView(definition: WorkflowDefinition): Record<string, unknown> {
+        return {
+            name: definition.name,
+            workflowSteps: (definition.workflowSteps || []).map((step: WorkflowStep) => ({
+                id: step.id, stepType: step.stepType, label: step.label, props: step.props,
+                customStepId: step.customStepId, position: step.position, errorHandling: step.errorHandling
+            })),
+            workflowConnections: (definition.workflowConnections || []).map((connection: {
+                id?: string;
+                sourceStepId?: string;
+                sourcePort?: string;
+                targetStepId?: string;
+            }) => ({
+                id: connection.id, sourceStepId: connection.sourceStepId, sourcePort: connection.sourcePort,
+                targetStepId: connection.targetStepId, targetPort: 'input'
+            }))
+        };
+    }
+
+    /**
+     * One line per step: enough for intent analysis without the full step properties.
+     *
+     * @param {WorkflowDefinition} definition - The current workflow.
+     * @returns {object} The summary.
+     */
+    private summarizeWorkflow(definition: WorkflowDefinition): Record<string, unknown> {
+        return {
+            name: definition.name,
+            steps: (definition.workflowSteps || []).map((step: WorkflowStep) => step.id + ':' + step.stepType + ':' + (step.label || '')),
+            connections: (definition.workflowConnections || []).length
+        };
+    }
+
+    private candidateHooks(current: WorkflowDefinition, customs: WorkflowCustomStepDefinitionModel[] = [], requestText: string = ''): ProcessHooks {
+        const validator: WorkflowValidator = new WorkflowValidator(this.l10n, this.credentialModeValue());
+        return {
+            current,
+            normalize: (definition: WorkflowDefinition) => this.normalizeGeneratedWorkflow(definition, customs),
+            deserialize: (definition: WorkflowDefinition) => new WorkflowJsonSerializer().deserialize(definition),
+            finalize: (definition: WorkflowDefinition) => this.populateAiStepServerUrl(definition),
+            validate: (definition: WorkflowDefinition) => this.unknownCustomSteps(definition, customs).concat(
+                (validator.validateDefinition(definition, true, customs).messages || [])
+                    .filter((message: WorkflowValidationMessage) => message.severity === 'Error')
+                    .map((message: WorkflowValidationMessage): CandidateIssue => ({
+                        code: message.code || 'ERROR',
+                        path: (message.stepId ? 'workflowSteps[id=' + message.stepId + ']' : message.connectionId ? 'workflowConnections[id=' + message.connectionId + ']' : '$')
+                            + (message.propertyPath ? '.' + message.propertyPath : ''),
+                        description: message.message
+                    }))),
+            // Advisory only: ask once or twice for better step usage and a tidy layout, never block a valid workflow.
+            advise: (definition: WorkflowDefinition) => validateStepUsage(definition, requestText).concat(validateStepPositions(definition))
+        };
+    }
+
+    private unknownCustomSteps(definition: WorkflowDefinition, customs: WorkflowCustomStepDefinitionModel[]): CandidateIssue[] {
+        return (definition.workflowSteps || [])
+            .filter((step: WorkflowStep) => step.stepType === 'Custom' && !customs.some((entry: WorkflowCustomStepDefinitionModel) => entry.id === step.customStepId))
+            .map((step: WorkflowStep): CandidateIssue => ({
+                code: 'CUSTOM_STEP_UNKNOWN', path: 'workflowSteps[id=' + String(step.id) + '].customStepId',
+                description: 'A Custom step must set customStepId to one of the ids listed in customSteps; use another step type when none fits.'
+            }));
+    }
+
+    /**
+     * Custom step definitions available to the model: the ones configured on the designer plus those already
+     * present on the canvas (read from their saved schema snapshot).
+     *
+     * @param {WorkflowDefinition} current - The current workflow.
+     * @returns {WorkflowCustomStepDefinitionModel[]} Unique definitions.
+     */
+    private customDefinitionsFor(
+        current: WorkflowDefinition
+    ): WorkflowCustomStepDefinitionModel[] {
+        const result: WorkflowCustomStepDefinitionModel[] = [];
+        const add: (definition: WorkflowCustomStepDefinitionModel | undefined) => void = (
+            definition: WorkflowCustomStepDefinitionModel | undefined
+        ): void => {
+            if (definition && definition.id && !result.some((entry: WorkflowCustomStepDefinitionModel) => entry.id === definition.id)) {
+                result.push(definition);
+            }
+        };
+        (this.host.customDefinitions ? this.host.customDefinitions() || [] : []).forEach(add);
+        (current.workflowSteps || []).forEach((step: WorkflowStep) => {
+            if (step.stepType === 'Custom') {
+                add(CustomStepResolver.findDefinitionSnapshot(step));
+            }
+        });
+        return result;
+    }
+
+    private schemaFor(withCustom: boolean): CompactWorkflowSchema {
+        if (withCustom) {
+            return this.workflowSchema;
+        }
+        const steps: CompactWorkflowSchema['steps'] = {};
+        Object.keys(this.workflowSchema.steps).filter((type: string) => type !== 'Custom').forEach((type: string) => {
+            steps[`${type}`] = this.workflowSchema.steps[`${type}`];
+        });
+        return { defs: this.workflowSchema.defs, steps };
+    }
+
+    /**
+     * Compact description of the custom steps: what the model needs to fill `props` the way the property panel
+     * expects (field keys, types, allowed option values, limits).
+     *
+     * @param {WorkflowCustomStepDefinitionModel[]} definitions - The available definitions.
+     * @returns {object[]} The description.
+     */
+    private describeCustomSteps(definitions: WorkflowCustomStepDefinitionModel[]): Record<string, unknown>[] {
+        return definitions.map((definition: WorkflowCustomStepDefinitionModel): Record<string, unknown> => ({
+            id: definition.id,
+            label: definition.label,
+            description: definition.description || undefined,
+            fields: CustomStepResolver.getFields(definition).map((field: WorkflowCustomFieldDefinitionModel): Record<string, unknown> => {
+                const validation: Record<string, unknown> = (field.validation || {}) as Record<string, unknown>;
+                const limits: Record<string, unknown> = {};
+                ['minLength', 'maxLength', 'min', 'max', 'regex'].forEach((key: string) => {
+                    const value: unknown = validation[`${key}`];
+                    if (value !== undefined && value !== null && value !== '') {
+                        limits[`${key}`] = value;
+                    }
+                });
+                return {
+                    key: field.key, label: field.label, type: field.type || 'TextBox',
+                    required: field.required ? true : undefined,
+                    // A disabled field always keeps its default value.
+                    fixed: field.disabled ? true : undefined,
+                    default: field.defaultValue === null ? undefined : field.defaultValue,
+                    options: Array.isArray(field.options) && field.options.length
+                        ? field.options.map((option: { value: unknown }) => option.value)
+                        : undefined,
+                    limits: Object.keys(limits).length ? limits : undefined
+                };
+            })
+        }));
+    }
+
+    /**
+     * Applies a validated workflow. If the designer fails part-way, the previous workflow is restored and a
+     * single safe failure is reported.
+     *
+     * @param {WorkflowDefinition} definition - The fully validated candidate.
+     * @param {WorkflowDefinition} previous - Snapshot of the workflow before the import.
+     * @returns {void}
+     */
+    private importAtomically(definition: WorkflowDefinition, previous: WorkflowDefinition): void {
+        try {
+            this.host.apply(definition);
+        } catch (error) {
+            try {
+                this.host.apply(previous);
+            } catch (restoreError) {
+                // The previous snapshot could not be re-applied; the original failure is still the one reported.
+            }
+            throw new GenerationExhaustedError([{ code: 'IMPORT_FAILED', path: '$', description: this.describeError(error) }]);
+        }
+    }
+
+    private generationInstruction(hasCustom: boolean): string {
+        const node: number = NODE_CARD_SIZE;
+        const pitch: number = node + 120;
+        const lane: number = node + 100;
+        const lines: string[] = [
+            'Return ONE complete workflow JSON object only (no markdown, prose, comments or partial patch): schemaVersion "' + AI_WORKFLOW_VERSION + '", name, workflowSteps, workflowConnections, stickyNotes.',
+            'Use the fewest steps that satisfy every requirement. Put closely related work into one step when its properties allow it (for example one SetVariable with several variables, one Notify, one AI step that writes a report) instead of one step per item. No duplicate, empty pass-through or disconnected steps and no unsupported step types. A detailed request still needs every meaningful requirement represented.',
+            'Pick the step type that fits: Condition for a yes/no decision (missing or abnormal values, comparing with a target or threshold), Switch for three or more cases, Approve for any human sign-off, Loop to repeat over a list, Formatter to show details to people. When the request contains a decision, exception, approval or choice, model it as separate branches: every output port gets its own route to its own outcome step (or a shared End); do not produce a straight line.',
+            'Show results with a Formatter (inputSource PreviousStep, format Markdown, Table or Text) directly after the step that produces data people need to read (an API result, a calculation, report text) and before the step that delivers it. One Formatter per displayed result, not one per field.',
+            'currentWorkflow is the active workflow: if the request is unrelated, build a new one; otherwise change only what was asked, keep unaffected steps, connections, ids and positions, and return the complete updated workflow. Honour every confirmedRequirements entry (later entries correct earlier ones); never invent approvers, recipients, URLs, credentials or branch outcomes.',
+            'workflowSchema lists each step type with its output ports (out), required props (req) and prop shapes; use its exact case-sensitive names and enum values. Do not set size, appearance, connector styling, customProps or any other internal property.',
+            'Ids match ^[A-Za-z0-9_-]+$ and are unique across steps and connections. A connection is {id, sourceStepId, sourcePort, targetStepId, targetPort:"input"} and sourcePort must be one of the source step\'s out ports.',
+            'Graph: every non-trigger step is reachable from a trigger; triggers have no incoming and End no outgoing connections; no self, duplicate or dangling connections; each (sourceStepId, sourcePort) has at most one outgoing connection; never merge branches into one chain; cycles only as the Loop body.',
+            'Layout: give every step an integer position {x, y} (node centre). Nodes are ' + node + 'x' + node + '. Put the trigger at x=100,y=200 and every following step on the main path ' + pitch + ' to the right on the same y. A Condition or Approve sends its first outcome (true, approved) along the main y and its second outcome ' + lane + ' below; a Switch spreads its cases ' + lane + ' apart around the main y with default last; a Loop sends loop-body steps along a lane ' + lane + ' below while done continues on the main y. A step that merges branches sits one column after the deepest branch; extra branch lanes go further down in steps of ' + lane + '. Never overlap nodes; keep at least 120 between node edges so connectors stay readable.',
+            'FormInputTrigger fields need a unique name and type (DropDown, CheckBoxes, RadioButton also need options). Approve needs reviewers, requestMessage and requestFields from the confirmed requirements. AI steps: leave credentialRef empty and never copy the AI Assist credential.',
+            'Expressions start with $.input, $.previousStep, $.nodes, $.action, $.ai, $.loop, $.variables or $.simulation; a step output is {{$.nodes["<stepId>"].response.<field>}} with an existing stepId and a declared field; form fields are {{$.input.response.<field>}}.'
+        ];
+        if (hasCustom) {
+            lines.push('Custom steps: use one only when customSteps lists it, as {id, stepType:"Custom", customStepId:<customSteps id>, label, props:{<field key>: value}}. Give each field a value that matches its type, one of its options, and its limits (min, max, minLength, maxLength, regex); fill every required field; fixed fields keep their default. Never write customProps.');
+        }
+        return lines.join('\n');
+    }
+
+    private correctionInstruction(): string {
+        return [
+            'The previous workflow candidate needs changes. Return one complete corrected workflow object only (JSON, no prose, no partial patch).',
+            'Fix every item in validationIssues (errors must be fixed; USAGE_* and POSITION_* items ask for better step usage, branching, a Formatter or a tidier layout), keep everything that is valid, and keep honouring confirmedRequirements. Do not change confirmed behaviour just to pass validation.',
+            'Follow workflowSchema exactly; never add size, appearance, customProps or internal properties.'
+        ].join('\n');
     }
 
     private async requestAI(payload: Record<string, unknown>, jsonOutput: boolean): Promise<unknown> {
@@ -1239,15 +1480,12 @@ export class AIAssistController {
         if (missing) {
             throw new Error(this.resolveCaption('aiAssistMissingSetting', [missing]));
         }
-        this.cancelActiveRequest();
         const controller: AbortController = new AbortController();
         this.activeController = controller;
-        // Standard retry / timeout is owned internally; settings.timeoutMs /
-        // settings.retryPolicy are no longer part of the public surface.
-        // Large schema-bearing question-plan prompts on slower providers
-        // routinely exceed 30s; 120s matches the AI step's unbounded run.
-        const timeoutMs: number = 120000;
-        const timer: ReturnType<typeof setTimeout> = setTimeout(() => controller.abort(), timeoutMs);
+        // The timeout is internal (not a public setting). It bounds one provider call: a detailed workflow
+        // request can legitimately take several minutes on a slow model, and the previous 120 s limit aborted
+        // it with the browser's "signal is aborted without reason".
+        const timer: ReturnType<typeof setTimeout> = setTimeout(() => this.abortRequest(controller, 'timeout'), AIAssistController.REQUEST_TIMEOUT_MS);
         try {
             const config: ResolvedAIAssistConfig = this.config();
             // The host sees the request before any secret is resolved or attached; it can add
@@ -1258,7 +1496,7 @@ export class AIAssistController {
                 model: config.model,
                 systemPrompt: 'You are a workflow designer assistant. Follow the supplied instruction and schema exactly.',
                 prompt: JSON.stringify(payload),
-                outputFormat: jsonOutput ? 'JSON' : 'Text'
+                outputFormat: jsonOutput ? 'Json' : 'Text'
             };
             if (config.mode === 'Server') {
                 request.serverUrl = config.serverUrl;
@@ -1283,6 +1521,19 @@ export class AIAssistController {
             }
             const execution: AiRequestExecutionResult = await AiRequestExecutor.execute(executionProps, controller.signal);
             return execution.content;
+        } catch (error) {
+            if (controller.signal.aborted && !this.destroyed) {
+                // Report why it was aborted instead of the browser's reason-less AbortError.
+                const timedOut: boolean = this.abortCauses.get(controller) === 'timeout';
+                const abortError: Error & { code?: string; type?: string } = new Error(
+                    this.resolveCaption(timedOut ? 'aiAssistErrorTimeout' : 'aiAssistErrorCancelled')
+                );
+                abortError.name = timedOut ? 'TimeoutError' : 'AbortError';
+                abortError.type = 'AI';
+                abortError.code = timedOut ? 'AI_TIMEOUT' : 'AI_CANCELLED';
+                throw abortError;
+            }
+            throw error;
         } finally {
             clearTimeout(timer);
             if (this.activeController === controller) {
@@ -1314,102 +1565,179 @@ export class AIAssistController {
         return config.credentialRef || config.apiKey ? '' : 'credential';
     }
 
-    private parseWorkflow(raw: unknown): WorkflowDefinitionModel {
-        const parsed: unknown = this.parseAIValue(raw);
-        const record: Record<string, unknown> = this.asRecord(parsed);
-        const value: unknown = record.workflow || record.definition || parsed;
-        return new WorkflowJsonSerializer().deserialize(value as WorkflowDefinitionModel | string);
-    }
     /**
-     * Repairs fan-out in AI-generated connections before validation. The
-     * validator allows at most one outgoing connection per (sourceStepId,
-     * sourcePort), but models still emit several actions wired from one
-     * output port despite the instructions. For every duplicated pair the
-     * first connection wins; each extra connection is re-routed — to a
-     * free output port of the same source step when it has multiple ports,
-     * otherwise chained after the previous connection's target so the
-     * follow-up actions run sequentially instead of in parallel.
-     * Endpoints that do not resolve to a step are dropped. Generic over
-     * any prompt that asks for approvals, parallel operations, or multiple
-     * follow-up actions.
+     * In Server mode every AI step requires a `serverUrl`, which generated workflows leave empty.
+     * Fills the empty ones from the AI Assist server URL, which is already configured when generation runs.
      *
-     * @param {WorkflowDefinitionModel} definition - The parsed workflow definition.
+     * @param {WorkflowDefinition} definition - The generated definition, updated in place.
      * @returns {void}
      */
-    private normalizeGeneratedConnections(definition: WorkflowDefinitionModel): void {
-        const connections: WorkflowConnection[] = (definition.workflowConnections || []) as WorkflowConnection[];
-        const steps: WorkflowDefinitionModel['workflowSteps'] = definition.workflowSteps || [];
-        if (!connections.length) {
+    private populateAiStepServerUrl(definition: WorkflowDefinition): void {
+        if (this.credentialModeValue() === 'Direct') {
             return;
         }
-        const stepMap: Record<string, WorkflowStep> = {};
-        steps.forEach((step: WorkflowStep) => {
-            if (step.id) {
-                stepMap[`${step.id}`] = step;
+        const serverUrl: string = String(this.config().serverUrl || '').trim();
+        if (!serverUrl) {
+            return;
+        }
+        (definition.workflowSteps || []).forEach((step: typeof definition.workflowSteps[0]) => {
+            if (step.stepType !== 'AI') {
+                return;
+            }
+            const props: Record<string, unknown> = (step.props || {}) as Record<string, unknown>;
+            if (!String(props.serverUrl || '').trim()) {
+                props.serverUrl = serverUrl;
+                step.props = props as typeof step.props;
             }
         });
-        const portsOf: Record<string, string[]> = {};
-        const used: Record<string, Record<string, string>> = {};
-        const kept: WorkflowConnection[] = [];
-        connections.forEach((connection: WorkflowConnection) => {
-            const source: WorkflowStep | undefined = connection.sourceStepId ? stepMap[`${connection.sourceStepId}`] : undefined;
-            const target: WorkflowStep | undefined = connection.targetStepId ? stepMap[`${connection.targetStepId}`] : undefined;
-            // Drop connections whose endpoints do not resolve or that loop
-            // back to their own source — both are hard validation errors.
-            if (!source || !target || connection.sourceStepId === connection.targetStepId) {
-                return;
-            }
-            if (!portsOf[`${source.id}`]) {
-                portsOf[`${source.id}`] = PortResolver.getOutputPorts(source);
-                used[`${source.id}`] = {};
-            }
-            const ports: string[] = portsOf[`${source.id}`];
-            // Resolve the requested port; invalid names fall back to the
-            // step's first output port (SOURCE_PORT_INVALID repair).
-            const requested: string = connection.sourcePort && ports.indexOf(connection.sourcePort) !== -1
-                ? connection.sourcePort
-                : (ports[0] || 'output');
-            if (!used[`${source.id}`][`${requested}`]) {
-                // Free port: keep as-is after canonicalizing the port name.
-                used[`${source.id}`][`${requested}`] = connection.targetStepId;
-                connection.sourcePort = requested;
-                kept.push(connection);
-                return;
-            }
-            // The (sourceStepId, sourcePort) pair is taken. Prefer another
-            // free port on the same multi-output step (Approve / Condition /
-            // Switch / Loop) so parallel actions still run in parallel.
-            const freePort: string | undefined = ports.find(
-                (candidate: string) => !used[`${source.id}`][`${candidate}`]
-            );
-            if (freePort) {
-                used[`${source.id}`][`${freePort}`] = connection.targetStepId;
-                connection.sourcePort = freePort;
-                kept.push(connection);
-                return;
-            }
-            // Single-output source: chain this action after the step that
-            // already occupies the port so the follow-ups run sequentially.
-            const chainedSourceId: string = used[`${source.id}`][`${requested}`];
-            const chainedStep: WorkflowStep | undefined = stepMap[`${chainedSourceId}`];
-            if (!chainedStep || chainedStep.id === connection.targetStepId) {
-                // No safe re-route available: drop the duplicate rather
-                // than import an invalid graph.
-                return;
-            }
-            const chainedPorts: string[] = portsOf[`${chainedStep.id}`]
-                || (portsOf[`${chainedStep.id}`] = PortResolver.getOutputPorts(chainedStep), used[`${chainedStep.id}`] = {}, portsOf[`${chainedStep.id}`]);
-            if (!chainedPorts.length) {
-                return;
-            }
-            const chainedPort: string = chainedPorts[0];
-            connection.sourceStepId = chainedStep.id;
-            connection.sourcePort = chainedPort;
-            used[`${chainedStep.id}`][`${chainedPort}`] = connection.targetStepId;
-            kept.push(connection);
-        });
-        definition.workflowConnections = kept;
     }
+
+    /**
+     * Safe, non-inventive normalization of a sanitized candidate: a fallback label, enum casing taken from
+     * the public schema, and shape coercion of form fields. Business values (approvers, URLs, conditions,
+     * switch cases, loop collections, schedules) are never invented here; missing ones fail validation and
+     * go through internal correction.
+     *
+     * @param {WorkflowDefinition} definition The sanitized definition, updated in place.
+     * @param {WorkflowCustomStepDefinitionModel[]} customs The available custom step definitions.
+     * @returns {void} Nothing.
+     * @private
+     */
+    private normalizeGeneratedWorkflow(definition: WorkflowDefinition, customs: WorkflowCustomStepDefinitionModel[] = []): void {
+        (definition.workflowSteps || []).forEach((step: WorkflowStep, index: number) => {
+            const stepType: string = String(step.stepType || '');
+            step.props = this.asRecord(step.props);
+            const suppliedLabel: string = typeof step.label === 'string' ? step.label.trim() : '';
+            step.label = suppliedLabel || this.fallbackStepLabel(stepType, index);
+            if (stepType === 'Custom') {
+                this.applyCustomDefinition(step, customs);
+            } else {
+                this.normalizeGeneratedStepProps(step);
+            }
+        });
+    }
+
+    /**
+     * Gives a generated custom step the same shape a palette-inserted one has, so import parses it and the
+     * property panel builds its fields: `props` keyed by field key (defaults filled, fixed fields held at their
+     * default), the field schema snapshot in `customProps`, and the definition's size and appearance.
+     *
+     * @param {WorkflowStep} step - The generated custom step.
+     * @param {WorkflowCustomStepDefinitionModel[]} customs - The available definitions.
+     * @returns {void}
+     */
+    private applyCustomDefinition(step: WorkflowStep, customs: WorkflowCustomStepDefinitionModel[]): void {
+        const definition: WorkflowCustomStepDefinitionModel | undefined = customs.filter(
+            (entry: WorkflowCustomStepDefinitionModel) => entry.id === step.customStepId)[0];
+        if (!definition) {
+            return;
+        }
+        const supplied: Record<string, unknown> = this.asRecord(step.props);
+        const values: Record<string, unknown> = {};
+        CustomStepResolver.getFields(definition).forEach((field: WorkflowCustomFieldDefinitionModel) => {
+            if (field.disabled && field.defaultValue !== undefined && field.defaultValue !== null) {
+                values[field.key] = field.defaultValue;
+            } else if (supplied[field.key] !== undefined) {
+                values[field.key] = this.coerceCustomValue(field, supplied[field.key]);
+            }
+        });
+        step.props = CustomStepResolver.resolveValues(definition, values);
+        step.customProps = CustomStepResolver.attachDefinitionSnapshot({}, definition);
+        if (definition.size && typeof definition.size === 'object') {
+            step.size = CustomStepResolver.clone(definition.size) as WorkflowStep['size'];
+        }
+        if (definition.appearance && typeof definition.appearance === 'object') {
+            step.appearance = CustomStepResolver.clone(definition.appearance) as WorkflowStep['appearance'];
+        }
+    }
+
+    private coerceCustomValue(field: WorkflowCustomFieldDefinitionModel, value: unknown): unknown {
+        if (field.type === 'NumericTextBox' && typeof value === 'string' && value.trim() && isFinite(Number(value))) {
+            return Number(value);
+        }
+        if (field.type === 'CheckBox' && (value === 'true' || value === 'false')) {
+            return value === 'true';
+        }
+        return value;
+    }
+
+    private fallbackStepLabel(stepType: string, index: number): string {
+        const labels: { type: string; label: string }[] = [
+            { type: 'ManualTrigger', label: 'Manual Trigger' },
+            { type: 'ScheduledTrigger', label: 'Scheduled Trigger' },
+            { type: 'WebhookTrigger', label: 'Webhook Trigger' },
+            { type: 'FormInputTrigger', label: 'Form Input' },
+            { type: 'SetVariable', label: 'Set Variable' },
+            { type: 'Filter', label: 'Filter Items' },
+            { type: 'Sort', label: 'Sort Items' },
+            { type: 'ApiRequest', label: 'API Request' },
+            { type: 'Delay', label: 'Delay' },
+            { type: 'Condition', label: 'Condition' },
+            { type: 'Switch', label: 'Switch' },
+            { type: 'Loop', label: 'Loop' },
+            { type: 'Approve', label: 'Approval' },
+            { type: 'Notify', label: 'Notify' },
+            { type: 'AI', label: 'AI Processing' },
+            { type: 'Formatter', label: 'Formatter' },
+            { type: 'Custom', label: 'Custom Step' },
+            { type: 'End', label: 'End' }
+        ];
+        const matchingLabel: { type: string; label: string } | undefined = labels.filter(
+            (entry: { type: string; label: string }) => entry.type === stepType
+        )[0];
+        return matchingLabel ? matchingLabel.label : 'Workflow Step ' + String(index + 1);
+    }
+
+    private normalizeGeneratedStepProps(step: WorkflowStep): void {
+        const props: Record<string, unknown> = normalizeStepEnums(step);
+        if (step.stepType === 'FormInputTrigger' || step.stepType === 'WebhookTrigger') {
+            const fieldKey: string = step.stepType === 'FormInputTrigger' ? 'fields' : 'payloadSchema';
+            if (Array.isArray(props[`${fieldKey}`])) {
+                props[`${fieldKey}`] = (props[`${fieldKey}`] as unknown[]).map((raw: unknown) => {
+                    const field: Record<string, unknown> = this.asRecord(raw);
+                    if (typeof field.name === 'string') {
+                        field.name = field.name.trim();
+                    }
+                    if (['DropDown', 'CheckBoxes', 'RadioButton'].indexOf(String(field.type)) !== -1 && Array.isArray(field.options)) {
+                        field.options = this.normalizeChoiceOptions(field.options);
+                    }
+                    if ((typeof field.label !== 'string' || !field.label.trim()) && typeof field.name === 'string' && field.name) {
+                        field.label = field.name.replace(/[_-]+/g, ' ').replace(/\b\w/g, (letter: string) => letter.toUpperCase());
+                    }
+                    return field;
+                });
+            }
+        }
+        step.props = props;
+    }
+
+    private normalizeChoiceOptions(raw: unknown): { label: string; value: string }[] {
+        const options: { label: string; value: string }[] = [];
+        const seen: Record<string, boolean> = Object.create(null);
+        (Array.isArray(raw) ? raw as unknown[] : []).forEach((item: unknown) => {
+            let label: string = '';
+            let value: string = '';
+            if (typeof item === 'string') {
+                label = item.trim();
+                value = label;
+            } else if (item && typeof item === 'object') {
+                const record: Record<string, unknown> = item as Record<string, unknown>;
+                label = typeof record.label === 'string' ? record.label.trim()
+                    : (typeof record.text === 'string' ? record.text.trim() : '');
+                value = typeof record.value === 'string' ? record.value.trim()
+                    : (typeof record.value === 'number' || typeof record.value === 'boolean'
+                        ? String(record.value) : '');
+            }
+            if (!label) { label = value; }
+            if (!value) { value = label; }
+            if (label && value && !seen[`${label.toLowerCase()}|${value.toLowerCase()}`]) {
+                seen[`${label.toLowerCase()}|${value.toLowerCase()}`] = true;
+                options.push({ label, value });
+            }
+        });
+        return options;
+    }
+
 
     private parseAIValue(raw: unknown): unknown {
         if (typeof raw === 'string') {
@@ -1432,24 +1760,25 @@ export class AIAssistController {
         return raw;
     }
 
-    private preserveUnchanged(current: WorkflowDefinitionModel, next: WorkflowDefinitionModel): void {
-        const currentMap: Record<string, typeof current.workflowSteps[0]> = {};
-        (current.workflowSteps || []).forEach((step: typeof current.workflowSteps[0]) => {
-            if (step.id) {
-                currentMap[`${step.id}`] = step;
-            }
-        });
-        (next.workflowSteps || []).forEach((step: typeof next.workflowSteps[0]) => {
-            const existing: typeof current.workflowSteps[0] | undefined = step.id ? currentMap[`${step.id}`] : undefined;
-            if (existing && existing.stepType === step.stepType && JSON.stringify(existing.props) === JSON.stringify(step.props)) {
-                step.position = step.position || existing.position;
-                step.size = step.size || existing.size;
-                step.customProps = step.customProps || existing.customProps;
-            }
-        });
-    }
-
     private handleFailure(error: unknown, prefix: string): void {
+        const kind: AIFailureKind = classifyFailure(error, this.config().mode);
+        if (this.destroyed || kind === 'superseded') {
+            return;
+        }
+        if (kind !== 'unknown') {
+            // Classified failures get one short, safe message: no raw provider text, headers or codes.
+            const safe: string = this.resolveCaption(FAILURE_CAPTION_KEYS[`${kind}`]);
+            const rawCode: string = error && typeof error === 'object' ? String((error as { code?: unknown }).code || '') : '';
+            const diagnostics: WorkflowExecutionError = { type: 'AI', code: rawCode || (kind === 'import' ? 'AI_WORKFLOW_IMPORT_FAILED' : 'AI_WORKFLOW_INVALID'), message: safe };
+            if (error instanceof GenerationExhaustedError) {
+                // Structured diagnostics for developers, delivered through `aiAssistFailed`.
+                diagnostics.details = error.issues.map((entry: { code: string; path: string }) => ({ code: entry.code, path: entry.path }));
+            }
+            this.state = 'failed';
+            this.host.trigger('aiAssistFailed', { error: diagnostics });
+            this.renderFallback(safe);
+            return;
+        }
         // Executor failures are plain `aiError` envelopes ({ type, code,
         // message }), not Error instances. Nested provider payloads also put
         // the human text on `.error.message` or `.details`. String()-ing any
@@ -1458,7 +1787,7 @@ export class AIAssistController {
         const code: string = (error && typeof error === 'object' && (error as { code?: string }).code)
             ? String((error as { code?: string }).code)
             : '';
-        const hint: string = this.networkHint(code, raw);
+        const hint: string = this.networkHint(code);
         const message: string = hint ? (prefix + ' ' + raw + ' ' + hint) : (prefix + ' ' + raw);
         const failed: WorkflowExecutionError = { type: 'AI', message };
         this.state = 'failed';
@@ -1471,22 +1800,9 @@ export class AIAssistController {
      * user can fix the configuration without digging through network logs.
      *
      * @param {string} code - The AI error code (for example `AI_NETWORK`).
-     * @param {string} raw - The raw error message returned by the provider/executor.
      * @returns {string} A short hint sentence, or empty when no hint applies.
      */
-    private networkHint(code: string, raw: string): string {
-        if (code === 'AI_NETWORK' || /failed to fetch|networkerror|cors/i.test(raw)) {
-            return this.resolveCaption('aiAssistHintCORS');
-        }
-        if (code === 'AI_RESPONSE_READ' || /body stream already read/i.test(raw)) {
-            return this.resolveCaption('aiAssistHintCORSResponse');
-        }
-        if (code === 'AI_HTTP_401' || code === 'AI_HTTP_403') {
-            return this.resolveCaption('aiAssistHintAuth');
-        }
-        if (code === 'AI_HTTP_429') {
-            return this.resolveCaption('aiAssistHintRateLimit');
-        }
+    private networkHint(code: string): string {
         if (code === 'AI_CREDENTIAL_REQUIRED' || code === 'AI_MODEL_REQUIRED') {
             return this.resolveCaption('aiAssistHintConfig');
         }
@@ -1521,6 +1837,7 @@ export class AIAssistController {
         this.createButton(actions, this.resolveCaption('aiAssistRetry'), 'e-wf-ai-question-submit', () => void this.beginConversation(this.lastPrompt));
         this.createButton(actions, this.resolveCaption('aiAssistOpenSettings'), 'e-wf-ai-open-settings', () => this.openSettingsDialog());
         this.createButton(actions, this.resolveCaption('aiAssistStartOver'), 'e-wf-ai-start-over', () => this.clearChatHistory(true));
+        host.scrollIntoView({ block: 'nearest' });
     }
 
     /**
@@ -1540,6 +1857,7 @@ export class AIAssistController {
      * @returns {void}
      */
     private resetConversation(showMessage: boolean): void {
+        this.requestSeq++;
         this.cancelActiveRequest();
         this.conversation = null;
         this.questions = [];
@@ -1578,6 +1896,7 @@ export class AIAssistController {
      * @returns {void}
      */
     private clearChatHistory(showMessage: boolean): void {
+        this.forgetConversationMemory();
         this.resetConversation(showMessage);
         // After the lightweight state reset we wipe the Syncfusion
         // `prompts` collection and re-bind so the message stream returns
@@ -1613,11 +1932,31 @@ export class AIAssistController {
         }
     }
 
+    private forgetConversationMemory(): void {
+        this.requirements.clear();
+        this.history = [];
+    }
+
+    private isCurrent(token: number): boolean {
+        return !this.destroyed && token === this.requestSeq;
+    }
+
     private cancelActiveRequest(): void {
         if (this.activeController) {
-            this.activeController.abort();
+            this.abortRequest(this.activeController, 'cancelled');
             this.activeController = null;
         }
+    }
+
+    private abortRequest(controller: AbortController, cause: 'timeout' | 'cancelled'): void {
+        if (controller.signal && controller.signal.aborted) {
+            return;
+        }
+        this.abortCauses.set(controller, cause);
+        const reason: Error = new Error(cause === 'timeout' ? 'The AI request timed out.' : 'The AI request was cancelled.');
+        reason.name = cause === 'timeout' ? 'TimeoutError' : 'AbortError';
+        // `abort(reason)` keeps the cause on `signal.reason`; older browsers ignore the argument.
+        (controller as unknown as { abort: (reason?: unknown) => void }).abort(reason);
     }
 
     private renderThinking(label: string): void {
@@ -1628,8 +1967,7 @@ export class AIAssistController {
         if (!this.assistView) {
             return;
         }
-        const html: string = '<span class="e-wf-ai-thinking">' + label +
-            '<span class="e-wf-ai-thinking-dots"><i></i><i></i><i></i></span></span>';
+        const html: string = label + '…';
         // Thinking / loading status is a transient in-progress reply, not a
         // final assistant response. Pass `false` so Syncfusion suppresses the
         // per-response Copy / Like / Dislike toolbar until the assistant

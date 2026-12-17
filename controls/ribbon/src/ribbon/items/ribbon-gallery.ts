@@ -530,7 +530,7 @@ export class RibbonGallery {
                 content: content,
                 target: popupContainerEle,
                 enableRtl: this.parent.enableRtl,
-                cssClass: 'e-ribbon-gallery-dropdown',
+                cssClass: constants.GALLERY_DROPDOWN,
                 disabled: item.disabled,
                 beforeOpen: () => {
                     const target: HTMLElement = this.parent.getAppendToElement();
@@ -641,7 +641,25 @@ export class RibbonGallery {
             if (gallerySettings.select) {
                 gallerySettings.select.call(this, selectedEventArgs);
             }
+            this.closeOverflowPopup(itemID);
         }
+    }
+
+    // Closes the Simplified overflow popup hosting this gallery. The app can still cancel it through overflowPopupClose.
+    private closeOverflowPopup(itemID: string): void {
+        const itemProp: itemProps = getItem(this.parent.tabs, itemID);
+        const itemEle: HTMLElement = document.getElementById(itemID);
+        let overflowDDB: DropDownButton = null;
+        if (itemProp && itemProp.group && itemProp.group.enableGroupOverflow) {
+            const groupDDBEle: HTMLElement = document.querySelector('#' + itemProp.group.id + constants.GROUPOF_BUTTON_ID);
+            const groupDDB: DropDownButton = groupDDBEle ? getComponent(groupDDBEle, DropDownButton) : null;
+            overflowDDB = groupDDB && (groupDDB.target as HTMLElement).contains(itemEle) ? groupDDB : null;
+        }
+        if (!overflowDDB) { overflowDDB = this.parent.overflowDDB; }
+        if (!overflowDDB || !overflowDDB.dropDown || !(overflowDDB.target as HTMLElement).contains(itemEle)) {
+            return;
+        }
+        if (overflowDDB.dropDown.element.classList.contains(constants.POPUP_OPEN)) { overflowDDB.toggle(); }
     }
 
     private popupEvents(args: Event, gallerySettings: RibbonGallerySettingsModel, name: string, isOpen: boolean): boolean {
@@ -770,6 +788,12 @@ export class RibbonGallery {
                     this.galleryItemsIndex = galleryPopupEle.length - 1;
                     (galleryPopupEle[this.galleryItemsIndex] as HTMLElement).focus();
                 }
+            }
+            else if (isDropdown && (e.key === 'Enter' || e.code === 'Space')) {
+                const dropdownEle: HTMLElement = document.getElementById(itemID);
+                const dropdown: DropDownButton = dropdownEle && dropdownEle.classList.contains(constants.GALLERY_DROPDOWN) ?
+                    getComponent(dropdownEle, DropDownButton) : null;
+                if (dropdown && dropdown.dropDown.element.classList.contains(constants.POPUP_OPEN)) { dropdown.toggle(); }
             }
             else if ((e.key === 'Enter' || e.code === 'Space') || (e.key === 'Escape' && !isDropdown)) {
                 this.hidePopup(popup, popupEle, e, gallerySettings, itemID);

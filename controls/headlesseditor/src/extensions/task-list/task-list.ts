@@ -7,7 +7,7 @@
  * - `taskItem` — task list item rendered as `<li>` with a `<label>/<input>` checkbox
  */
 
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { NodeDefinition } from '../../core/schema/types/node-definition';
 import type { AttributeDefinition } from '../../core/schema/types/attribute-definition';
 import { NodeContent } from '../../core/schema/types/content-expression';
@@ -21,7 +21,7 @@ import {
     NodeViewConstructor,
     NodeViewDescriptor,
     InputRuleDefinition
-} from '../types';
+} from '../../core/extensions/types';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -107,7 +107,7 @@ const taskItemParseDefaults: readonly BlockFormatDefault[] = [
  *
  * @interface TaskListExtensionOptions
  */
-export interface TaskListExtensionOptions extends ExtensionOptions {
+export interface TaskListExtensionOptions {
     /**
      * HTML attributes applied to the `<ul data-type="taskList">` container element.
      *

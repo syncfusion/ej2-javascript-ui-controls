@@ -6,12 +6,11 @@ import { Touch as EJ2Touch, TapEventArgs, KeyboardEventArgs, initializeTelemetry
 import { getScrollableParent, BeforeOpenEventArgs, BeforeCloseEventArgs } from '@syncfusion/ej2-popups';
 import { RichTextEditorModel } from './rich-text-editor-model';
 import * as events from '../base/constant';
-import { getWebMcpTools, registerWebMcpTools } from '../base/constant';
 import * as EVENTS from './../../common/constant';
 import * as classes from '../base/classes';
 import { Render } from '../renderer/render';
 import { ViewSource } from '../renderer/view-source';
-import { IFormatter, IBaseQuickToolbar, SlashMenuItemSelectArgs, ImageFailedEventArgs, IRenderer, AIAssistantPromptRequestArgs, AIAssistantStopRespondingArgs, BeforePopupOpenCloseEventArgs, AIAssitantToolbarClickEventArgs, WebMcpToolExecuteEventArgs, WebMcpTool } from './interface';
+import { IFormatter, IBaseQuickToolbar, SlashMenuItemSelectArgs, ImageFailedEventArgs, IRenderer, AIAssistantPromptRequestArgs, AIAssistantStopRespondingArgs, BeforePopupOpenCloseEventArgs, AIAssitantToolbarClickEventArgs } from './interface';
 import { executeGroup, ToolbarStatusEventArgs } from './interface';
 import { ChangeEventArgs, AfterImageDeleteEventArgs, AfterMediaDeleteEventArgs, PasteCleanupArgs } from './interface';
 import { ILinkCommandsArgs, ImageDropEventArgs, IImageCommandsArgs, IAudioCommandsArgs, IVideoCommandsArgs, BeforeSanitizeHtmlArgs, ITableCommandsArgs, ExecuteCommandOption, ICodeBlockCommandsArgs, IListCommandArgs, IToolbarItems, MediaDropEventArgs, IToolbarItemModel, NotifyArgs, ToolbarClickEventArgs, ExportingEventArgs, IDropDownItemModel, IToolbarStatus } from '../../common/interface';
@@ -79,8 +78,6 @@ import { PopupUploader } from '../renderer/popup-uploader-renderer';
 import { AutoFormat } from '../actions';
 import { sanitizeHelper } from '../base/util';
 import { ToolbarStatus } from '../../editor-manager/plugin/toolbar-status';
-import { RichTextEditorWebMcpSettings } from '../models/webmcp-settings';
-import { RichTextEditorWebMcpSettingsModel } from '../models/webmcp-settings-model';
 
 /**
  * Represents the Rich Text Editor component.
@@ -1629,47 +1626,6 @@ export class RichTextEditor extends Component<HTMLElement> implements INotifyPro
     @Event()
     public documentExporting: EmitType<ExportingEventArgs>;
 
-    /**
-     * Specifies whether the WebMCP integration is enabled.
-     * When set to `true`, the editor provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the editor context.
-     *
-     * @default false
-     */
-    @Property(false)
-    public enableWebMcp: boolean;
-
-    /**
-     * Triggers before a WebMCP tool execution begins.
-     * Use this event to inspect, modify, or cancel the tool execution before it takes effect.
-     *
-     * @event beforeWebMcpToolExecute
-     */
-    @Event()
-    public beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
-
-    /**
-     * Specifies the WebMCP integration settings for the RichTextEditor.
-     * Use `name`, `tools`, and `exposedTo` to customize registration.
-     *
-     * @default {}
-     */
-    @Complex<RichTextEditorWebMcpSettingsModel>({}, RichTextEditorWebMcpSettings)
-    public webMcpSettings: RichTextEditorWebMcpSettingsModel;
-
-    /**
-     * Returns the WebMCP tool schemas for the given tool names.
-     * When `toolNames` is omitted, schemas for all available tools are returned.
-     *
-     * @param {string[]} toolNames - Optional: filter tool names. Omit to get all tools.
-     * @returns {WebMcpTool[]} - Array of tool schema objects matching the specified names
-     */
-    public getWebMcpTools(toolNames?: string[]): WebMcpTool[] {
-        const args: { toolNames?: string[], tools?: WebMcpTool[] } = { toolNames };
-        this.notify(getWebMcpTools, args);
-        return args.tools || [];
-    }
-
     public keyboardModule: KeyboardEvents;
     public localeObj: L10n;
     public valueContainer: HTMLTextAreaElement;
@@ -1799,9 +1755,6 @@ export class RichTextEditor extends Component<HTMLElement> implements INotifyPro
                 { member: 'resize', args: [this] }
             );
         }
-        if (this.enableWebMcp) {
-            modules.push({ member: 'WebMcpRichTextEditor', args: [this] });
-        }
         return modules;
     }
     private updateEnable(): void {
@@ -1813,6 +1766,9 @@ export class RichTextEditor extends Component<HTMLElement> implements INotifyPro
             } else {
                 this.inputElement.setAttribute('tabindex', '0');
             }
+            if (this.editorMode === 'HTML' && !this.readonly) {
+                this.inputElement.setAttribute('contenteditable', 'true');
+            }
         } else {
             if (this.getToolbar()) {
                 removeClass(this.getToolbar().querySelectorAll('.' + classes.CLS_ACTIVE), classes.CLS_ACTIVE);
@@ -1822,6 +1778,9 @@ export class RichTextEditor extends Component<HTMLElement> implements INotifyPro
             this.element.tabIndex = -1;
             this.element.setAttribute('aria-disabled', 'true');
             this.inputElement.setAttribute('tabindex', '-1');
+            if (this.editorMode === 'HTML') {
+                this.inputElement.setAttribute('contenteditable', 'false');
+            }
         }
     }
     /**
@@ -2351,13 +2310,6 @@ export class RichTextEditor extends Component<HTMLElement> implements INotifyPro
         this.autoResize();
         this.toolbarStatusUpdateOnLoad();
         this.renderComplete();
-        if (this.webMcpSettings && this.webMcpSettings.tools && this.webMcpSettings.tools.length > 0 ) {
-            this.notify(registerWebMcpTools, {
-                prefix: this.webMcpSettings.name || this.element.id,
-                tools: this.webMcpSettings.tools,
-                exposedTo: this.webMcpSettings.exposedTo
-            });
-        }
     }
 
     /**

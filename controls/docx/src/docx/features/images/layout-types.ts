@@ -36,7 +36,11 @@ export enum TextWrappingStyle {
     /** Specifies the through style. */
     Through = 'through',
     /** Specifies the top and bottom style. */
-    TopAndBottom = 'topAndBottom'
+    TopAndBottom = 'topAndBottom',
+    /** Floats the shape behind document text (`wp:wrapNone` with `behindDoc="1"`). */
+    BehindText = 'behindText',
+    /** Floats the shape in front of document text (`wp:wrapNone` with `behindDoc="0"`). */
+    InFrontOfText = 'inFrontOfText'
 }
 /**
  * Specifies the horizontal reference that a shape or picture is positioned against.

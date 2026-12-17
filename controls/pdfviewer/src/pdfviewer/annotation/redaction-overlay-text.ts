@@ -3,6 +3,27 @@ import { PdfViewerBase } from '../base';
 import { PdfAnnotationBaseModel } from '../drawing/pdf-annotation-model';
 import { PdfBoundsModel } from '../drawing/pdf-annotation-model';
 import { PdfViewer } from '../pdfviewer';
+import { IRedactionAnnotation } from './redaction-annotation';
+import { IRectangle } from '../text-selection';
+import { RedactionAnnotationBase } from '../pdf-base';
+
+/**
+ * Extra runtime fields that the overlay module reads from or attaches to a
+ * redaction annotation and that are not declared on `PdfAnnotationBaseModel`.
+ * @hidden
+ */
+interface IRedactionOverlayFields {
+    /** The overlay element rendered for the annotation, kept for updates during resize/drag. */
+    overlayElement?: HTMLDivElement;
+    /** The annotation type carried by annotations loaded from the document (for example `TextRedaction`). */
+    annotType?: string;
+}
+
+/**
+ * A redaction annotation together with its overlay fields.
+ * @hidden
+ */
+type RedactionOverlayAnnotation = PdfAnnotationBaseModel & IRedactionOverlayFields;
 
 /**
  * Redaction Overlay Text Module
@@ -18,10 +39,10 @@ export class RedactionOverlayText {
 
     /**
      * Constructor for RedactionOverlayText
-     * @param {any} pdfViewer - The PDF viewer instance
-     * @param {any} pdfViewerBase - The viewer base instance
+     * @param {PdfViewer} pdfViewer - The PDF viewer instance
+     * @param {PdfViewerBase} pdfViewerBase - The viewer base instance
      */
-    constructor(pdfViewer: any, pdfViewerBase: PdfViewerBase) {
+    constructor(pdfViewer: PdfViewer, pdfViewerBase: PdfViewerBase) {
         this.pdfViewer = pdfViewer;
         this.pdfViewerBase = pdfViewerBase;
     }
@@ -29,11 +50,11 @@ export class RedactionOverlayText {
     /**
      * Renders overlay text on a redaction annotation
      * @param {PdfAnnotationBaseModel} annotation - The redaction annotation
-     * @param {any} currentAnnot - current annotation
+     * @param {IRedactionAnnotation} currentAnnot - current annotation
      * @private
      * @returns {void}
      */
-    public renderRedactionOverlayText(annotation: PdfAnnotationBaseModel, currentAnnot?: any): void {
+    public renderRedactionOverlayText(annotation: PdfAnnotationBaseModel, currentAnnot?: IRedactionAnnotation): void {
 
         if (annotation && annotation.id !== 'diagram_helper' && annotation.overlayText !== '') {
             if (!annotation || !annotation.wrapper) {
@@ -56,9 +77,10 @@ export class RedactionOverlayText {
             }
             // Get the annotation bounds
             const bounds: PdfBoundsModel = annotation.bounds || { x: 0, y: 0, width: 0, height: 0 };
-            const zoomFactor: any = this.pdfViewer.viewerBase.getZoomFactor();
-            if (currentAnnot && currentAnnot.bounds.length) {
-                const combineBounds: any = this.pdfViewer.annotation.redactionAnnotationModule.combineBounds(currentAnnot);
+            const zoomFactor: number = this.pdfViewer.viewerBase.getZoomFactor();
+            if (currentAnnot && (currentAnnot.bounds as IRectangle[]).length) {
+                const combineBounds: PdfBoundsModel[] =
+                    this.pdfViewer.annotation.redactionAnnotationModule.combineBounds(currentAnnot) as PdfBoundsModel[];
                 for (let z: number = 0; z < combineBounds.length; z++) {
                     // Create a container for the overlay text
                     const overlayDiv: HTMLDivElement = document.createElement('div');
@@ -82,7 +104,7 @@ export class RedactionOverlayText {
                     // Add the overlay to the text layer
                     textLayer.appendChild(overlayDiv);
                     // Store this element reference for updating during resize/drag
-                    (annotation as any).overlayElement = overlayDiv;
+                    (annotation as RedactionOverlayAnnotation).overlayElement = overlayDiv;
                     if (isRepeat) {
                         this.renderRepeatedTextHtml(overlayDiv, text, fontSize * zoomFactor, textAlign);
                     } else {
@@ -132,7 +154,7 @@ export class RedactionOverlayText {
                 // Add the overlay to the text layer
                 textLayer.appendChild(overlayDiv);
                 // Store this element reference for updating during resize/drag
-                (annotation as any).overlayElement = overlayDiv;
+                (annotation as RedactionOverlayAnnotation).overlayElement = overlayDiv;
                 if (isRepeat) {
                     this.renderRepeatedTextHtml(overlayDiv, text, fontSize * zoomFactor, textAlign);
                 } else {
@@ -162,7 +184,7 @@ export class RedactionOverlayText {
         }
     }
 
-    private setAttributeHtml(element: HTMLElement, attributes: any): void {
+    private setAttributeHtml(element: HTMLElement, attributes: Record<string, string>): void {
         const keys: string[] = Object.keys(attributes);
         for (let i: number = 0; i < keys.length; i++) {
             if (keys[parseInt(i.toString(), 10)] !== 'style') {
@@ -176,25 +198,26 @@ export class RedactionOverlayText {
     private applyStyleAgainstCsp(svg: SVGElement | HTMLElement, attributes: string): void {
         const keys: string[] = attributes.split(';');
         for (let i: number = 0; i < keys.length; i++) {
-            const attribute: any[] = keys[parseInt(i.toString(), 10)].split(':');
+            const attribute: string[] = keys[parseInt(i.toString(), 10)].split(':');
             if (attribute.length === 2) {
-                svg.style[attribute[0].trim()] = attribute[1].trim();
+                const [property, value] = attribute;
+                svg.style.setProperty(property.trim(), value.trim());
             }
         }
     }
 
     /**
      * Removes overlay text from a redaction annotation
-     * @param {any} annotation - The redaction annotation
+     * @param {PdfAnnotationBaseModel} annotation - The redaction annotation
      * @private
      * @returns {void} - void
      */
-    public removeRedactionOverlayText(annotation: any): void {
+    public removeRedactionOverlayText(annotation: PdfAnnotationBaseModel): void {
         if (!annotation) {
             return;
         }
 
-        if (annotation.annotationAddMode === 'TextRedaction' || annotation.annotType === 'TextRedaction') {
+        if (annotation.annotationAddMode === 'TextRedaction' || (annotation as RedactionOverlayAnnotation).annotType === 'TextRedaction') {
             for (let z: number = 0; z < 5000; z++) {
                 const overlayId: string = this.pdfViewer.element.id + '_redactionOverlay_' + (z + 1) + '_' + annotation.id;
                 const overlayElement: HTMLElement | null = document.getElementById(overlayId);

@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-workflow-designer/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-workflow-designer)
-
 # Syncfusion Workflow Designer (preview)
 
 The Workflow Designer is a UI component for building workflow applications: users draw a workflow on a canvas, configure each step, and test-run it in the browser. Your application stores the workflow as JSON and runs it on your own backend.
@@ -30,7 +28,7 @@ designer.appendTo('#workflow');
 
 // Save whenever the user changes the workflow.
 designer.workflowChanged = () => {
-    saveToServer(designer.exportWorkflow());
+    saveToServer(designer.saveWorkflow());
 };
 ```
 
@@ -48,7 +46,7 @@ designer.workflowChanged = () => {
 
 Workflows store only credential **references** such as `"crm-api"`, never secrets. When a test run needs a credential, the designer raises `credentialRequested` and your app supplies a short-lived token. For production, resolve the reference on your server.
 
-Keys typed directly into the designer (`executionSettings.credentialMode: 'Inline'`) are sent from the browser and are for local development only.
+Keys typed directly into the designer (`executionSettings.aiConnectionMode: 'Direct'`) are sent from the browser and are for local development only.
 
 ## Controlling outgoing requests
 
@@ -78,7 +76,7 @@ aiAssistSettings: {
 }
 ```
 
-`executionSettings.credentialMode` decides how AI steps and AI Assist reach the model. With `Reference` (default) requests go to `server.url` and your backend calls the model with its own key. With `Inline` the browser calls the provider using `direct.provider`, `direct.model` and an API key; this is for development only.
+`executionSettings.aiConnectionMode` decides how AI steps and AI Assist reach the model. With `Server` (default) requests go to `server.url` and your backend calls the model with its own key. With `Direct` the browser calls the provider using `direct.provider`, `direct.model` and an API key; this is for development only.
 
 ## Keyboard
 

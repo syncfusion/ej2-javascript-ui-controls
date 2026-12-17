@@ -24,6 +24,8 @@ import { Margins } from './margins';
 import { PageSize } from './page-size';
 import { breakCodeToWire, SectionBreakCode, SectionMarkWire } from './section-break-code';
 import { ownerDocumentOf } from './section-document-association';
+import { FootEndnoteNumberFormat, FootnoteRestartIndex, EndnoteRestartIndex, FootnotePosition, EndnotePosition } from '../notes/note-types';
+import { requireInitialNoteNumber } from '../settings/note-settings-facades';
 import {
     sectionsError,
     validatePageNumberStyle,
@@ -35,6 +37,8 @@ import {
 } from './section-validation';
 import { Column } from './column';
 import { WordDocument, FeaturePartState } from '../document/document';
+import { registerFootnotePositionSectionBridge } from '../settings/note-settings-facades';
+import { EndnoteProperties, FootnoteProperties, NoteNumberFormat, NoteNumberingRestart } from '../settings/footnote-properties';
 
 // Re-export public contracts consumed alongside the live PageSetup class.
 export {
@@ -222,7 +226,7 @@ export interface PageSetupParsedValues {
 }
 
 const BORDER_STYLE_VALUES: ReadonlySet<string> = new Set<string>([
-    BorderStyle.Nil,
+    BorderStyle.Cleared,
     BorderStyle.None,
     BorderStyle.Single,
     BorderStyle.Thick,
@@ -596,6 +600,39 @@ export class PageBorders implements PageBordersContract {
 }
 
 /**
+ * Value of a document-level note property, or `fallback` when the document (or its settings feature) is unavailable.
+ *
+ * @param {object} pageSetup - The page setup.
+ * @param {string} name - The WordDocument property name.
+ * @param {T} fallback - The default.
+ * @returns {T} The inherited value.
+ */
+function inheritedNoteValue<T>(pageSetup: object, name: string, fallback: T): T {
+    const document: WordDocument | undefined = ownerDocumentOf(pageSetup);
+    if (document === undefined) {
+        return fallback;
+    }
+    // eslint-disable-next-line security/detect-object-injection -- name is one of this module's literal property names
+    const value: T | undefined = (document as unknown as Record<string, T | undefined>)[name];
+    return value === undefined ? fallback : value;
+}
+
+/**
+ * @param {string} name - The property name.
+ * @param {string} value - The assigned value.
+ * @param {object} members - The enum object.
+ * @returns {void} Nothing is returned.
+ * @throws RangeError when the value is not a member.
+ */
+function requireNoteMember(name: string, value: string, members: object): void {
+    // eslint-disable-next-line security/detect-object-injection -- index is bounds-checked by the surrounding loop
+    const allowed: string[] = Object.keys(members).map((key: string) => (members as Record<string, string>)[key]);
+    if (typeof value !== 'string' || allowed.indexOf(value) < 0) {
+        throw new RangeError(name + ' is not a supported value: ' + String(value));
+    }
+}
+
+/**
  * Represents the page setup of a section, such as page size, margins, and orientation.
  *
  * @public
@@ -604,6 +641,8 @@ export class PageSetup implements PageSetupContract, SectionPropertiesModel {
     private attributes: ReadonlyArray<OpenXmlAttribute>;
     private prefix: OpenXmlElement[];
     private suffix: OpenXmlElement[];
+    private footnotePropsNode: FootnoteProperties | undefined;
+    private endnotePropsNode: EndnoteProperties | undefined;
     private headerFooterReferencesValue: HeaderFooterReference[];
 
     private breakCodeValue: SectionBreakCode;
@@ -868,6 +907,281 @@ export class PageSetup implements PageSetupContract, SectionPropertiesModel {
     }
 
     /**
+     * Section-level footnote properties (`w:sectPr/w:footnotePr`, `CT_FtnProps`), or `undefined` when the section
+     * has none. DocIO: `PageSetup.FootnotePosition`, `FootnoteNumberFormat`, `InitialFootnoteNumber`,
+     * `RestartIndexForFootnotes`. Edits write through to the section properties.
+     *
+     * @returns {FootnoteProperties | undefined} The properties.
+     * @private
+     */
+    footnoteProperties(): FootnoteProperties | undefined {
+        if (this.footnotePropsNode !== undefined) {
+            return this.footnotePropsNode;
+        }
+        const element: OpenXmlElement | undefined = this.prefix.find((candidate: OpenXmlElement) => candidate.localName === 'footnotePr');
+        if (element === undefined) {
+            return undefined;
+        }
+        this.footnotePropsNode = FootnoteProperties.fromElement(element, () => this.writeNoteProperties('footnotePr'));
+        return this.footnotePropsNode;
+    }
+
+    /**
+     * Ensure section-level footnote properties exist and return them.
+     *
+     * @returns {FootnoteProperties} The properties.
+     * @private
+     */
+    ensureFootnoteProperties(): FootnoteProperties {
+        const existing: FootnoteProperties | undefined = this.footnoteProperties();
+        if (existing !== undefined) {
+            return existing;
+        }
+        this.footnotePropsNode = FootnoteProperties.create(() => this.writeNoteProperties('footnotePr'));
+        return this.footnotePropsNode;
+    }
+
+    /**
+     * Removes the explicit section footnote settings (`w:sectPr/w:footnotePr`). Afterwards the footnote
+     * properties of this section are inherited from the document. Unrelated and unknown section content is kept.
+     *
+     * @returns {void} Nothing is returned.
+     * @public
+     */
+    clearFootnoteProperties(): void {
+        this.footnotePropsNode = undefined;
+        this.prefix = this.prefix.filter((element: OpenXmlElement) => element.localName !== 'footnotePr');
+    }
+
+    /**
+     * Section-level endnote properties (`w:sectPr/w:endnotePr`, `CT_EdnProps`), or `undefined` when the section
+     * has none. DocIO: `PageSetup.EndnotePosition`-adjacent `EndnoteNumberFormat`, `InitialEndnoteNumber`,
+     * `RestartIndexForEndnote`. Edits write through to the section properties.
+     *
+     * @returns {EndnoteProperties | undefined} The properties.
+     * @private
+     */
+    endnoteProperties(): EndnoteProperties | undefined {
+        if (this.endnotePropsNode !== undefined) {
+            return this.endnotePropsNode;
+        }
+        const element: OpenXmlElement | undefined = this.prefix.find((candidate: OpenXmlElement) => candidate.localName === 'endnotePr');
+        if (element === undefined) {
+            return undefined;
+        }
+        this.endnotePropsNode = EndnoteProperties.fromElement(element, () => this.writeNoteProperties('endnotePr'));
+        return this.endnotePropsNode;
+    }
+
+    /**
+     * Ensure section-level endnote properties exist and return them.
+     *
+     * @returns {EndnoteProperties} The properties.
+     * @private
+     */
+    ensureEndnoteProperties(): EndnoteProperties {
+        const existing: EndnoteProperties | undefined = this.endnoteProperties();
+        if (existing !== undefined) {
+            return existing;
+        }
+        this.endnotePropsNode = EndnoteProperties.create(() => this.writeNoteProperties('endnotePr'));
+        return this.endnotePropsNode;
+    }
+
+    /**
+     * Removes the explicit section endnote settings (`w:sectPr/w:endnotePr`). Afterwards the endnote
+     * properties of this section are inherited from the document. Unrelated and unknown section content is kept.
+     *
+     * @returns {void} Nothing is returned.
+     * @public
+     */
+    clearEndnoteProperties(): void {
+        this.endnotePropsNode = undefined;
+        this.prefix = this.prefix.filter((element: OpenXmlElement) => element.localName !== 'endnotePr');
+    }
+
+    /**
+     * Where footnotes of this section are placed (`w:sectPr/w:footnotePr/w:pos`). Returns the section value, else
+     * the document value, else `PrintAtBottomOfPage`. Reading never creates the node; assigning does.
+     *
+     * @throws RangeError when assigned a value that is not a {@link FootnotePosition}.
+     * @public
+     */
+    get footnotePosition(): FootnotePosition {
+        const node: FootnoteProperties | undefined = this.footnoteProperties();
+        if (node !== undefined && node.position !== undefined) {
+            return node.position as string as FootnotePosition;
+        }
+        return inheritedNoteValue(this, 'footnotePosition', FootnotePosition.PrintAtBottomOfPage);
+    }
+    set footnotePosition(value: FootnotePosition) {
+        requireNoteMember('footnotePosition', value, FootnotePosition);
+        this.ensureFootnoteProperties().position = value as string as 'pageBottom' | 'beneathText';
+    }
+
+    /**
+     * Number format of footnotes in this section (`w:footnotePr/w:numFmt`). Section value, else document value,
+     * else `Arabic`.
+     *
+     * @throws RangeError when assigned a value that is not a {@link FootEndnoteNumberFormat}.
+     * @public
+     */
+    get footnoteNumberFormat(): FootEndnoteNumberFormat {
+        const node: FootnoteProperties | undefined = this.footnoteProperties();
+        if (node !== undefined && node.numberFormat !== undefined) {
+            return node.numberFormat as string as FootEndnoteNumberFormat;
+        }
+        return inheritedNoteValue(this, 'footnoteNumberFormat', FootEndnoteNumberFormat.Arabic);
+    }
+    set footnoteNumberFormat(value: FootEndnoteNumberFormat) {
+        requireNoteMember('footnoteNumberFormat', value, FootEndnoteNumberFormat);
+        this.ensureFootnoteProperties().numberFormat = value as string as NoteNumberFormat;
+    }
+
+    /**
+     * First footnote number in this section (`w:footnotePr/w:numStart`), one-based. Section value, else document
+     * value, else 1.
+     *
+     * @throws RangeError when assigned a value that is not an integer of at least 1.
+     * @public
+     */
+    get initialFootnoteNumber(): number {
+        const node: FootnoteProperties | undefined = this.footnoteProperties();
+        if (node !== undefined && node.initialNoteNumber !== undefined) {
+            return node.initialNoteNumber;
+        }
+        return inheritedNoteValue(this, 'initialFootnoteNumber', 1);
+    }
+    set initialFootnoteNumber(value: number) {
+        requireInitialNoteNumber('initialFootnoteNumber', value);
+        this.ensureFootnoteProperties().initialNoteNumber = value;
+    }
+
+    /**
+     * When footnote numbering restarts in this section (`w:footnotePr/w:numRestart`). Section value, else document
+     * value, else `DoNotRestart`.
+     *
+     * @throws RangeError when assigned a value that is not a {@link FootnoteRestartIndex}.
+     * @public
+     */
+    get restartIndexForFootnotes(): FootnoteRestartIndex {
+        const node: FootnoteProperties | undefined = this.footnoteProperties();
+        if (node !== undefined && node.numberingRestart !== undefined) {
+            return node.numberingRestart as string as FootnoteRestartIndex;
+        }
+        return inheritedNoteValue(this, 'footnoteRestartIndex', FootnoteRestartIndex.DoNotRestart);
+    }
+    set restartIndexForFootnotes(value: FootnoteRestartIndex) {
+        requireNoteMember('restartIndexForFootnotes', value, FootnoteRestartIndex);
+        this.ensureFootnoteProperties().numberingRestart = value as string as NoteNumberingRestart;
+    }
+
+    /**
+     * Where endnotes of this section are placed (`w:sectPr/w:endnotePr/w:pos`). Section value, else document value,
+     * else `DisplayEndOfDocument`.
+     *
+     * @throws RangeError when assigned a value that is not an {@link EndnotePosition}.
+     * @public
+     */
+    get endnotePosition(): EndnotePosition {
+        const node: EndnoteProperties | undefined = this.endnoteProperties();
+        if (node !== undefined && node.position !== undefined) {
+            return node.position as string as EndnotePosition;
+        }
+        return inheritedNoteValue(this, 'endnotePosition', EndnotePosition.DisplayEndOfDocument);
+    }
+    set endnotePosition(value: EndnotePosition) {
+        requireNoteMember('endnotePosition', value, EndnotePosition);
+        this.ensureEndnoteProperties().position = value as string as 'docEnd' | 'sectEnd';
+    }
+
+    /**
+     * Number format of endnotes in this section (`w:endnotePr/w:numFmt`). Section value, else document value, else
+     * `Arabic`.
+     *
+     * @throws RangeError when assigned a value that is not a {@link FootEndnoteNumberFormat}.
+     * @public
+     */
+    get endnoteNumberFormat(): FootEndnoteNumberFormat {
+        const node: EndnoteProperties | undefined = this.endnoteProperties();
+        if (node !== undefined && node.numberFormat !== undefined) {
+            return node.numberFormat as string as FootEndnoteNumberFormat;
+        }
+        return inheritedNoteValue(this, 'endnoteNumberFormat', FootEndnoteNumberFormat.Arabic);
+    }
+    set endnoteNumberFormat(value: FootEndnoteNumberFormat) {
+        requireNoteMember('endnoteNumberFormat', value, FootEndnoteNumberFormat);
+        this.ensureEndnoteProperties().numberFormat = value as string as NoteNumberFormat;
+    }
+
+    /**
+     * First endnote number in this section (`w:endnotePr/w:numStart`), one-based. Section value, else document
+     * value, else 1.
+     *
+     * @throws RangeError when assigned a value that is not an integer of at least 1.
+     * @public
+     */
+    get initialEndnoteNumber(): number {
+        const node: EndnoteProperties | undefined = this.endnoteProperties();
+        if (node !== undefined && node.initialNoteNumber !== undefined) {
+            return node.initialNoteNumber;
+        }
+        return inheritedNoteValue(this, 'initialEndnoteNumber', 1);
+    }
+    set initialEndnoteNumber(value: number) {
+        requireInitialNoteNumber('initialEndnoteNumber', value);
+        this.ensureEndnoteProperties().initialNoteNumber = value;
+    }
+
+    /**
+     * When endnote numbering restarts in this section (`w:endnotePr/w:numRestart`). Section value, else document
+     * value, else `DoNotRestart`. Page restart is not offered for endnotes.
+     *
+     * @throws RangeError when assigned a value that is not an {@link EndnoteRestartIndex}.
+     * @public
+     */
+    get restartIndexForEndnote(): EndnoteRestartIndex {
+        const node: EndnoteProperties | undefined = this.endnoteProperties();
+        if (node !== undefined && node.numberingRestart !== undefined) {
+            return node.numberingRestart as string as EndnoteRestartIndex;
+        }
+        return inheritedNoteValue(this, 'endnoteRestartIndex', EndnoteRestartIndex.DoNotRestart);
+    }
+    set restartIndexForEndnote(value: EndnoteRestartIndex) {
+        requireNoteMember('restartIndexForEndnote', value, EndnoteRestartIndex);
+        this.ensureEndnoteProperties().numberingRestart = value as string as NoteNumberingRestart;
+    }
+
+    /**
+     * Writes the typed footnote/endnote node back into the unmodeled children, keeping
+     * `w:footnotePr` before `w:endnotePr` (EG_SectPrContents order).
+     *
+     * @param {string} localName - `footnotePr` or `endnotePr`.
+     * @returns {void} Nothing is returned.
+     */
+    private writeNoteProperties(localName: 'footnotePr' | 'endnotePr'): void {
+        const node: FootnoteProperties | EndnoteProperties | undefined = localName === 'footnotePr' ? this.footnotePropsNode : this.endnotePropsNode;
+        if (node === undefined) {
+            return;
+        }
+        const element: OpenXmlElement = node.serialize();
+        const at: number = this.prefix.findIndex((candidate: OpenXmlElement) => candidate.localName === localName);
+        const next: OpenXmlElement[] = this.prefix.slice();
+        if (at >= 0) {
+            // eslint-disable-next-line security/detect-object-injection -- at is a findIndex result checked above
+            next[at] = element;
+        }
+        else if (localName === 'footnotePr') {
+            const endnoteAt: number = next.findIndex((candidate: OpenXmlElement) => candidate.localName === 'endnotePr');
+            next.splice(endnoteAt >= 0 ? endnoteAt : next.length, 0, element);
+        }
+        else {
+            next.push(element);
+        }
+        this.prefix = next;
+    }
+
+    /**
      * The tracked section-property change (`w:sectPrChange`) kept with the unmodeled children, if any.
      *
      * @returns {OpenXmlElement | undefined} The change record.
@@ -1089,7 +1403,6 @@ export class PageSetup implements PageSetupContract, SectionPropertiesModel {
      * Gets or sets a value indicating whether odd and even pages use different headers and footers.
      */
     get differentOddAndEvenPages(): boolean {
-        let ts333: any;
         const document: WordDocument = ownerDocumentOf(this);
         if (document === undefined || !isFeatureRegistered(SETTINGS_FEATURE_ID)) {
             return false;
@@ -1099,9 +1412,7 @@ export class PageSetup implements PageSetupContract, SectionPropertiesModel {
             if (settingsPart === undefined) {
                 return false;
             }
-            const evenAndOdd: boolean = ((ts333 = (settingsPart as {
-                evenAndOddHeaders?: () => boolean | undefined;
-            }).evenAndOddHeaders), ts333 == null ? undefined : ts333());
+            const evenAndOdd: boolean | undefined = (settingsPart as { evenAndOddHeaders?: boolean | undefined; }).evenAndOddHeaders;
             return evenAndOdd === true;
         } catch (_err) {
             return false;
@@ -1121,18 +1432,12 @@ export class PageSetup implements PageSetupContract, SectionPropertiesModel {
             );
         }
         const settingsPart: FeaturePartState = document.featurePart(featureId(SETTINGS_FEATURE_ID));
-        if (
-            settingsPart === undefined ||
-            typeof (settingsPart as { setEvenAndOddHeaders?: unknown }).setEvenAndOddHeaders !==
-                'function'
-        ) {
+        if (settingsPart === undefined || !('evenAndOddHeaders' in (settingsPart as object))) {
             throw sectionsError(
                 'settings part was not loaded; register settings before WordDocument.open or ensure settings is imported'
             );
         }
-        (settingsPart as unknown as {
-            setEvenAndOddHeaders: (v: boolean | undefined) => void;
-        }).setEvenAndOddHeaders(value ? true : undefined);
+        (settingsPart as unknown as { evenAndOddHeaders: boolean | undefined; }).evenAndOddHeaders = value ? true : undefined;
     }
 
     /**
@@ -1569,9 +1874,10 @@ export class PageSetup implements PageSetupContract, SectionPropertiesModel {
 }
 
 /**
+ * Default letter section factory (replaces `defaultLetterSection`).
+ *
  * @returns {PageSetup} The result.
  * @private
- * Default letter section factory (replaces `defaultLetterSection`).
  */
 export function defaultLetterPageSetup(): PageSetup {
     return PageSetup.createDefaultLetter();
@@ -1702,7 +2008,7 @@ function serializePageNumbering(
 }
 
 function isActiveBorderStyle(style: BorderStyle): boolean {
-    return style !== BorderStyle.None && style !== BorderStyle.Nil;
+    return style !== BorderStyle.None && style !== BorderStyle.Cleared;
 }
 
 function isActiveBorderEdge(edge: ParsedPageBorder | undefined): boolean {
@@ -1950,3 +2256,34 @@ function borderStyleFromWire(style: string): BorderStyle {
     }
     return BorderStyle.None;
 }
+
+registerFootnotePositionSectionBridge({
+    apply(document: WordDocument, value: FootnotePosition, onlyMissing: boolean): void {
+        const sections: WordDocument['sections'] = document.sections;
+        for (const section of sections) {
+            const setup: unknown = section.pageSetup;
+            if (!(setup instanceof PageSetup)) {
+                continue;
+            }
+            const node: FootnoteProperties | undefined = setup.footnoteProperties();
+            if (onlyMissing && node !== undefined && node.position !== undefined) {
+                continue;
+            }
+            setup.footnotePosition = value;
+        }
+    },
+    firstExplicit(document: WordDocument): FootnotePosition | undefined {
+        const sections: WordDocument['sections'] = document.sections;
+        for (const section of sections) {
+            const setup: unknown = section.pageSetup;
+            if (!(setup instanceof PageSetup)) {
+                continue;
+            }
+            const node: FootnoteProperties | undefined = setup.footnoteProperties();
+            if (node !== undefined && node.position !== undefined) {
+                return node.position as string as FootnotePosition;
+            }
+        }
+        return undefined;
+    }
+});

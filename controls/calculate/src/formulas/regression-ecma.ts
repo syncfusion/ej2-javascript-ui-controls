@@ -15,8 +15,8 @@ export class RegressionEcmaFormulas extends StatisticalSampleBase {
     public formulas: IBasicFormula[] = [
         { formulaName: 'LINEST', category: 'Statistical', description: 'Returns statistics that describe a linear trend.', syntax: 'LINEST(known_y\'s, [known_x\'s], [const], [stats])' },
         { formulaName: 'LOGEST', category: 'Statistical', description: 'Returns statistics that describe an exponential curve.', syntax: 'LOGEST(known_y\'s, [known_x\'s], [const], [stats])' },
-        { formulaName: 'GROWTH', category: 'Statistical', description: 'Returns numbers in an exponential growth trend.', syntax: 'GROWTH(known_y_range, [known_x_range])' },
-        { formulaName: 'TREND', category: 'Statistical', description: 'Returns numbers in a linear trend.', syntax: 'TREND(known_y_range, [known_x_range], [new_x_range])' }
+        { formulaName: 'GROWTH', category: 'Statistical', description: 'Returns numbers in an exponential growth trend.', syntax: 'GROWTH(known_ys, [known_xs], [new_xs])' },
+        { formulaName: 'TREND', category: 'Statistical', description: 'Returns numbers in a linear trend.', syntax: 'TREND(known_ys, [known_xs], [new_xs])' }
     ];
 
     /**

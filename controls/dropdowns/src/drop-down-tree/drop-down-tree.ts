@@ -4359,6 +4359,14 @@ export class DropDownTree extends Component<HTMLElement> implements INotifyPrope
             this.inputWrapper.parentElement.insertBefore(this.element, this.inputWrapper);
         }
         Input.setValue(null, this.inputEle, this.floatLabelType);
+        if (this.inputObj.buttons.length && this.inputObj.buttons[0] && this.inputEle && this.floatLabelType) {
+            Input.destroy({
+                element: this.inputEle,
+                floatLabelType: this.floatLabelType,
+                properties: { placeholder: this.placeholder },
+                buttons: this.inputObj.buttons[0] as any
+            }, this.inputObj.buttons[0] as HTMLElement);
+        }
         detach(this.inputWrapper);
         detach(this.popupDiv);
         detach(this.hiddenElement);

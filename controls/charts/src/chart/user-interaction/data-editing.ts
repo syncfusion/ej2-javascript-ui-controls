@@ -5,7 +5,7 @@ import { PointData, getTransform, firstToLowerCase } from '../../common/utils/he
 import { dragStart, drag, dragEnd } from '../../common/model/constants';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
 import { Rect } from '@syncfusion/ej2-svg-base';
-import { Series } from '../series/chart-series';
+import { Series, Points } from '../series/chart-series';
 import { Axis } from '../axis/axis';
 import { DragSettingsModel } from '../../common/model/base-model';
 
@@ -16,6 +16,7 @@ export class DataEditing {
     private chart: Chart;
     private seriesIndex: number;
     private pointIndex: number;
+    private boostedOldValue: number;
     /**
      * It is used to identify point is dragging for data editing in other modules.
      *
@@ -43,15 +44,17 @@ export class DataEditing {
         const data: ChartData = new ChartData(chart);
         const pointData: PointData = data.getData();
         const isZooming: boolean = chart.zoomSettings.enableSelectionZooming || chart.zoomSettings.enablePinchZooming;
-        if (pointData.point && (data.insideRegion || !pointData.series.isRectSeries)) {
+        if (pointData.point && (data.insideRegion || !pointData.series.isRectSeries || pointData.series.isBoosted)) {
             this.seriesIndex = pointData.series.index;
             this.pointIndex = pointData.point.index;
             series = chart.series[this.seriesIndex];
             if (series.dragSettings.enable && !isZooming) {
+                const boosted: boolean = pointData.series.isBoosted;
+                this.boostedOldValue = boosted ? pointData.point.yValue : undefined;
                 chart.trigger(dragStart, {
                     series: pointData.series, seriesIndex: this.seriesIndex, pointIndex: this.pointIndex, point: pointData.point,
-                    oldValue: chart.visibleSeries[this.seriesIndex].yData[this.pointIndex],
-                    newValue: chart.visibleSeries[this.seriesIndex].points[this.pointIndex].yValue
+                    oldValue: boosted ? this.boostedOldValue : chart.visibleSeries[this.seriesIndex].yData[this.pointIndex],
+                    newValue: boosted ? this.boostedOldValue : chart.visibleSeries[this.seriesIndex].points[this.pointIndex].yValue
                 });
                 chart.isPointMouseDown = true;
                 chart.zoomSettings.enableDeferredZooming = false;
@@ -74,7 +77,8 @@ export class DataEditing {
         }
         const data: ChartData = new ChartData(chart);
         const pointData: PointData = data.getData();
-        if (pointData.series.dragSettings.enable && pointData.point && (data.insideRegion || !pointData.series.isRectSeries)) {
+        if (pointData.series.dragSettings.enable && pointData.point && (data.insideRegion || !pointData.series.isRectSeries ||
+            pointData.series.isBoosted)) {
             this.getCursorStyle(pointData);
         } else {
             (chart.svgObject as SVGElement).style.cursor = 'null';
@@ -136,6 +140,19 @@ export class DataEditing {
         const maxRange: number = yAxis.maximum !== null ? yAxis.visibleRange.max + extra : (isNullOrUndefined(pointDrag.maxY) ?
             (yValue) : pointDrag.maxY);
         if (maxRange >= yValue && minRange <= yValue) {
+            if (series.isBoosted && chart.boostModule) {
+                const value: number = (yAxis.valueType === 'Logarithmic') ? Math.pow(yAxis.logBase, yValue) : parseFloat(yValue.toFixed(2));
+                chart.boostModule.setValue(series, pi, value);
+                chart.dragY = value;
+                this.isPointDragging = true;
+                chart.refreshBound();
+                chart.trigger(drag, {
+                    seriesIndex: si, pointIndex: pi, series: series, point: chart.boostModule.createPoint(series, pi),
+                    oldValue: this.boostedOldValue, newValue: value
+                });
+                chart.zoomRedraw = false;
+                return;
+            }
             series.points[pi as number].yValue = series.points[pi as number].y = chart.dragY = (yAxis.valueType === 'Logarithmic') ?
                 Math.pow(yAxis.logBase, yValue) : parseFloat(yValue.toFixed(2));
             series.points[pi as number].interior = pointDrag.fill;
@@ -163,7 +180,17 @@ export class DataEditing {
     public pointMouseUp(): void {
         const chart: Chart = this.chart;
         if (chart.isPointMouseDown) {
-            if (chart.series[this.seriesIndex].dragSettings.enable) {
+            if (chart.series[this.seriesIndex].dragSettings.enable && chart.visibleSeries[this.seriesIndex].isBoosted) {
+                const boosted: Series = chart.visibleSeries[this.seriesIndex];
+                const point: Points = chart.boostModule.createPoint(boosted, this.pointIndex);
+                chart.trigger(dragEnd, {
+                    series: chart.series[this.seriesIndex], point: point, seriesIndex: this.seriesIndex,
+                    pointIndex: this.pointIndex, oldValue: this.boostedOldValue, newValue: point.yValue
+                });
+                chart.isPointMouseDown = false;
+                this.isPointDragging = false;
+                this.seriesIndex = this.pointIndex = undefined;
+            } else if (chart.series[this.seriesIndex].dragSettings.enable) {
                 chart.trigger(dragEnd, {
                     series: chart.series[this.seriesIndex], point: chart.visibleSeries[this.seriesIndex].points[this.pointIndex],
                     seriesIndex: this.seriesIndex,

@@ -12,3 +12,18 @@ export interface InsertTablePayload {
     columns: number;
     withHeaderRow?: boolean;
 }
+
+/**
+ * Payload of the `setTableProperties` command.
+ *
+ * `attributes` is the map handed to the headless `setTableAttributes` command.
+ * `paddingSteps` lists the cell paddings the cells currently carry. The headless
+ * command keeps a cell's own padding when it differs from the table padding, so
+ * each value is stepped through first to make the final `cellPadding` reach every cell.
+ *
+ * @hidden
+ */
+export interface TablePropertiesPayload {
+    attributes: { [key: string]: string | null };
+    paddingSteps?: string[];
+}

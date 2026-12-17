@@ -1,4 +1,4 @@
-import { Component, ModuleDeclaration, NotifyPropertyChanges, Property, Complex, Collection, detach } from '@syncfusion/ej2-base';import { addClass, classList, removeClass, compile, formatUnit, L10n, Browser, Event, EmitType } from '@syncfusion/ej2-base';import { DataManager, Query } from '@syncfusion/ej2-data';import { createSpinner, hideSpinner, showSpinner } from '@syncfusion/ej2-popups';import { Data } from './data';import { SwimlaneSettings } from '../models/swimlane-settings';import { CardSettings } from '../models/card-settings';import { DialogSettings } from '../models/dialog-settings';import { Columns } from '../models/columns';import { StackedHeaders } from '../models/stacked-headers';import { SortSettings } from '../models/sort-settings';import { CardSettingsModel, ColumnsModel, SwimlaneSettingsModel, StackedHeadersModel, DialogSettingsModel, KanbanWebMcpSettingsModel } from '../models/index';import { SortSettingsModel } from '../models/index';import { ActionEventArgs, CardClickEventArgs, CardRenderedEventArgs, DragEventArgs, ScrollPosition, ColumnDragEventArgs } from './interface';import { KanbanWebMcpSettings } from '../models/kanban-web-mcp-settings';import { QueryCellInfoEventArgs, DialogEventArgs, DataStateChangeEventArgs, DataSourceChangedEventArgs, WebMcpToolExecuteEventArgs, WebMcpTool } from './interface';import { ReturnType, ConstraintType, CurrentAction } from './type';import { pushBasicModules } from '../common/module';import { Action } from '../actions/action';import { Crud } from '../actions/crud';import { DragAndDrop } from '../actions/drag';import { ColumnDragAndDrop } from '../actions/column-drag';import { KanbanDialog } from '../actions/dialog';import { Keyboard } from '../actions/keyboard';import { KanbanTooltip } from '../actions/tooltip';import { KanbanTouch } from '../actions/touch';import { LayoutRender } from './layout-render';import { VirtualLayoutRender } from './virtual-layout-render';import * as events from '../base/constant';import * as cls from './css-constant';
+import { Component, ModuleDeclaration, NotifyPropertyChanges, Property, Complex, Collection, detach } from '@syncfusion/ej2-base';import { addClass, classList, removeClass, compile, formatUnit, L10n, Browser, Event, EmitType, initializeTelemetry } from '@syncfusion/ej2-base';import { DataManager, Query } from '@syncfusion/ej2-data';import { createSpinner, hideSpinner, showSpinner } from '@syncfusion/ej2-popups';import { Data } from './data';import { SwimlaneSettings } from '../models/swimlane-settings';import { CardSettings } from '../models/card-settings';import { DialogSettings } from '../models/dialog-settings';import { Columns } from '../models/columns';import { StackedHeaders } from '../models/stacked-headers';import { SortSettings } from '../models/sort-settings';import { CardSettingsModel, ColumnsModel, SwimlaneSettingsModel, StackedHeadersModel, DialogSettingsModel } from '../models/index';import { SortSettingsModel } from '../models/index';import { ActionEventArgs, CardClickEventArgs, CardRenderedEventArgs, DragEventArgs, ScrollPosition, ColumnDragEventArgs } from './interface';import { QueryCellInfoEventArgs, DialogEventArgs, DataStateChangeEventArgs, DataSourceChangedEventArgs } from './interface';import { ReturnType, ConstraintType, CurrentAction } from './type';import { Action } from '../actions/action';import { Crud } from '../actions/crud';import { DragAndDrop } from '../actions/drag';import { ColumnDragAndDrop } from '../actions/column-drag';import { KanbanDialog } from '../actions/dialog';import { Keyboard } from '../actions/keyboard';import { KanbanTooltip } from '../actions/tooltip';import { KanbanTouch } from '../actions/touch';import { LayoutRender } from './layout-render';import { VirtualLayoutRender } from './virtual-layout-render';import * as events from '../base/constant';import * as cls from './css-constant';
 import {ComponentModel} from '@syncfusion/ej2-base';
 
 /**
@@ -81,22 +81,6 @@ export interface KanbanModel extends ComponentModel{
      * @default null
      */
     keyField?: string;
-
-    /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     * When set to `true`, the component provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the component context.
-     *
-     * @default false
-     */
-    enableWebMcp?: boolean;
-
-    /**
-     * Defines the WebMCP settings for the Kanban component.
-     *
-     * @default {}
-     */
-    webMcpSettings?: KanbanWebMcpSettingsModel;
 
     /**
      * Defines the constraint type used to apply validation based on column or swimlane. The possible values are:
@@ -342,28 +326,6 @@ export interface KanbanModel extends ComponentModel{
      * @event 'columnDrop'
      */
     columnDrop?: EmitType<ColumnDragEventArgs>;
-
-    /**
-     * Triggers before a WebMCP tool execution begins.
-     * Use this event to inspect, modify, or cancel the tool execution before it takes effect.
-     * ```html
-     * <div id='MyKanban'></div>
-     * ```
-     * ```typescript
-     * new Kanban({
-     *     beforeWebMcpToolExecute: (args: WebMcpToolExecuteEventArgs) => {
-     *         // Cancel execution for restricted tools
-     *         if (args.toolName === 'deleteCard' && args.cancel !== true) {
-     *             args.showConfirmationDialog = true;
-     *         }
-     *     }
-     *     ...
-     * }, '#MyKanban');
-     * ```
-     *
-     * @event beforeWebMcpToolExecute
-     */
-    beforeWebMcpToolExecute?: EmitType<WebMcpToolExecuteEventArgs>;
 
     /**
      * Triggers when the grid actions such as Sorting, Paging, Grouping etc., are done.

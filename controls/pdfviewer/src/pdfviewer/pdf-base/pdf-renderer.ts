@@ -1,12 +1,132 @@
-import { PageRenderer, FormFieldsBase, AnnotationRenderer, PdfRenderedFields, SignatureBase, BookmarkStyles, BookmarkDestination, BookmarkBase, AnnotBounds } from './index';
+import { PageRenderer, FormFieldsBase, AnnotationRenderer, PdfRenderedFields, SignatureBase, BookmarkStyles, BookmarkDestination, BookmarkBase, AnnotBounds, ShapeAnnotationBase, PopupAnnotationBase, FreeTextAnnotationBase, MeasureShapeAnnotationBase, TextMarkupAnnotationBase, SignatureAnnotationBase, InkSignatureAnnotation, RedactionAnnotationBase, LinkAnnotationBase, StampAnnotationBase } from './index';
 import { Browser, createElement, isBlazor, isNullOrUndefined, initializeTelemetryFeature } from '@syncfusion/ej2-base';
-import { DataFormat, PdfAnnotationExportSettings, PdfBookmark, PdfBookmarkBase, PdfDocument, PdfPage, PdfRotationAngle, PdfTextStyle, PdfDocumentLinkAnnotation, PdfTextWebLinkAnnotation, PdfUriAnnotation, PdfDestination, PdfPermissionFlag, PdfFormFieldExportSettings, _bytesToString, _encode, PdfPageSettings, PdfSignatureField, PdfForm, PdfPageImportOptions, _decode, PdfAnnotationCollection, PdfAnnotation } from '@syncfusion/ej2-pdf';
+import { DataFormat, PdfAnnotationExportSettings, PdfBookmark, PdfBookmarkBase, PdfDocument, PdfPage, PdfRotationAngle, PdfTextStyle, PdfDocumentLinkAnnotation, PdfTextWebLinkAnnotation, PdfUriAnnotation, PdfDestination, PdfPermissionFlag, PdfFormFieldExportSettings, _bytesToString, _encode, PdfPageSettings, PdfSignatureField, PdfForm, PdfPageImportOptions, _decode, Size as PdfPageSize, PdfAnnotationCollection, PdfAnnotation, PdfPrintState, PdfLayerCollection, PdfLayer, PdfLayerGroup, PdfLayerRadioGroupCollection, PdfLayerRadioGroup } from '@syncfusion/ej2-pdf';
 import { Dialog } from '@syncfusion/ej2-popups';
-import { ExtractTextOption, PdfViewer, PdfViewerBase, SearchResultModel, IOrganizePageAction, ISize } from '../index';
-import { TextDataSettingsModel } from '../pdfviewer-model';
+import { ExtractTextOption, PdfViewer, PdfViewerBase, SearchResultModel, IOrganizePageAction, ISize, IDocumentLoadResult, IDocumentLoadRequest, LayerPrintState, Layer, LayerNode, LayerGroup, LayerView } from '../index';
+import { TextDataSettingsModel, DocumentTextCollectionSettingsModel } from '../pdfviewer-model';
 import { Rect, Size } from './../ej2-drawings/index';
 import { AnnotationStatus, OrganizeDetails, OrganizePageActionType, PdfViewerUtils, TaskPriorityLevel } from '../base/pdfviewer-utlis';
 import { PdfRedactor } from '@syncfusion/ej2-pdf-data-extract';
+import { IAnnotationItem, ITextMarkupAnnotation, IShapeAnnotation, IStampAnnotation,
+    IFreeTextAnnotation, IMeasureShapeAnnotation, ILinkAnnotation, IInkAnnotation, IPopupAnnotation } from '../annotation';
+import { IRedactionAnnotation } from '../annotation/redaction-annotation';
+import { IAnnotationDocumentCollection } from '../annotation/sticky-notes-annotation';
+
+/**
+ * The entry shape held in `pdfViewer.annotationCollection` - the union already used for that
+ * collection in `annotation.ts`. Every member carries the `pageNumber` and `annotationId`
+ * fields that the save/export routing reads.
+ * @hidden
+ */
+type SavedAnnotationEntry = IAnnotationItem & {
+    pageNumber?: number;
+    shapeAnnotationType?: string;
+    annotationId?: string;
+    previousPageNumer?: string | number;
+    annotationIndex?: number;
+};
+
+/**
+ * The character rectangle carried in `event.data.characterBounds` from the text-extraction
+ * worker (`pdfium-runner.ts` RectAngle).
+ * @hidden
+ */
+interface TextExtractionCharacter {
+    Text: string;
+    X: number;
+    Y: number;
+    Width: number;
+    Height: number;
+    Bounds?: { X: number; Y: number; Width: number; Height: number };
+}
+
+/**
+ * The request descriptor of a text extraction (`getDocumentText`); it is
+ * posted to the worker and returned with the extracted text.
+ * @hidden
+ */
+interface TextExtractionRequest {
+    pageStartIndex?: number;
+    pageEndIndex?: number;
+    pageIndex?: number;
+    uniqueId?: string;
+}
+
+/**
+ * A word rectangle of the text-extraction worker (`RectAngle` in
+ * `pdfium-runner.ts`), posted as an entry of `textBounds`.
+ * @hidden
+ */
+interface TextExtractionWordBounds {
+    X: number;
+    Y: number;
+    Width: number;
+    Height: number;
+    Bottom: number;
+    Right: number;
+    Top: number;
+    Left: number;
+    Text: string;
+    Rotation: number;
+}
+
+/**
+ * The `event.data` payload for the `extractText`, `renderThumbnail` and
+ * `renderPreviewTileImage` messages from the text-extraction worker.
+ * @hidden
+ */
+interface TextExtractionMessage {
+    message: string;
+    characterBounds?: TextExtractionCharacter[];
+    isLayout?: boolean;
+    isRenderText?: boolean;
+    isAPI?: boolean;
+    isNeedToRender?: boolean;
+    pageText?: string;
+    pageIndex?: number;
+    textBounds?: TextExtractionWordBounds[];
+    textContent?: string[];
+    rotation?: number;
+    jsonObject?: TextExtractionRequest;
+    requestType?: string;
+    annotationObject?: { [key: string]: string | boolean; };
+    options?: ExtractTextOption;
+}
+
+/**
+ * One page entry of the cached `pdfViewerBase.documentTextCollection`. The runtime payload uses
+ * the server/worker keys (`TextData` / `PageText`), not the client model keys.
+ * @hidden
+ */
+interface CachedPageTextCollection {
+    TextData?: TextExtractionCharacter[];
+    PageText?: string;
+    textData?: TextExtractionCharacter[];
+    pageText?: string;
+}
+
+/**
+ * The `result` shape assembled in `textExtractionOnmessage` and consumed by
+ * `getPageTextDataCollection`. All fields are optional because they are populated
+ * conditionally on `messageData.isRenderText`.
+ * @hidden
+ */
+interface TextExtractionResult {
+    extractedTextDetails?: { textDataCollection: TextData[]; extractedText: string };
+    textBounds?: TextExtractionWordBounds[];
+    textContent?: string[];
+    rotation?: number;
+    pageText?: string;
+    characterBounds?: TextExtractionCharacter[];
+    isRenderText?: boolean;
+    pageIndex?: number;
+    jsonObject?: TextExtractionRequest;
+    requestType?: string;
+    annotationObject?: { [key: string]: string | boolean; };
+    isNeedToRender?: boolean;
+    textDataCollection?: TextData[];
+    extractedText?: string;
+}
 
 /**
  * PdfRenderer
@@ -56,18 +176,18 @@ export class PdfRenderer {
     private zoom: number = 1;
     private id: number = 0;
     private pageIndex: number = 0;
-    private textCollections: any = [];
+    private textCollections: { textData?: TextData[]; pageText?: string; }[] = [];
     private scaleFactor: number = 1.5;
     private static IsLinuxOS: boolean = false;
     private static IsWindowsOS: boolean = false;
     private restrictionList: string[] = [];
     private securityList: string[] = ['Print', 'EditContent', 'CopyContent', 'EditAnnotations', 'FillFields', 'AccessibilityCopyContent', 'AssembleDocument', 'FullQualityPrint'];
-    private _fallbackFontCollection: { [key: string]: any; } = {};
+    private _fallbackFontCollection: { [key: string]: Uint8Array; } = {};
     private document: PdfDocument = null;
     /**
      * @private
      */
-    public searchResults: any = {};
+    public searchResults: Record<string, SearchResultModel[]> = {};
     /**
      * @private
      * @returns {void}
@@ -112,14 +232,14 @@ export class PdfRenderer {
      * @private
      * @returns {void}
      */
-    public get FallbackFontCollection(): { [key: string]: any; } {
+    public get FallbackFontCollection(): { [key: string]: Uint8Array; } {
         return this._fallbackFontCollection;
     }
     /**
      * @private
      * @param {string} v - v
      */
-    public set FallbackFontCollection(v: { [key: string]: any; }) {
+    public set FallbackFontCollection(v: { [key: string]: Uint8Array; }) {
         this._fallbackFontCollection = v;
     }
     private pdfViewer: PdfViewer;
@@ -151,16 +271,20 @@ export class PdfRenderer {
      * @param {string} documentData - documentData
      * @param {string} documentId - documentId
      * @param {string} password - password
-     * @param {any} jsonObject - jsonObject
+     * @param {object} jsonObject - jsonObject
      * @private
      * @returns {void}
      */
-    public load(documentData: any, documentId: string, password: string, jsonObject: any): string {
+    public load(documentData: string | Uint8Array, documentId: string, password: string,
+                jsonObject: Partial<IDocumentLoadRequest> & { isCompletePageSizeNotReceived?: boolean; }): string {
         try {
             if (jsonObject.action !== 'VirtualLoad') {
-                this.loadedDocument = new PdfDocument(documentData, password ? password : '');
+                // PdfDocument normalises a string through _decode() and a Uint8Array as-is.
+                this.loadedDocument = typeof documentData === 'string' ?
+                    new PdfDocument(documentData, password ? password : '') :
+                    new PdfDocument(documentData, password ? password : '');
                 this.loadedDocument._allowDeepParsingFromPages = true;
-                this.loadedByteArray = documentData;
+                this.loadedByteArray = documentData as Uint8Array;
                 this.password = password;
                 this.isCompletePageSizeNotReceieved = true;
             }
@@ -190,15 +314,18 @@ export class PdfRenderer {
      * @param {string} documentData - documentData
      * @param {string} documentId - documentId
      * @param {string} password - password
-     * @param {any} jsonObject - jsonObject
+     * @param {object} jsonObject - jsonObject
      * @private
      * @returns {void}
      */
-    public loadImportDocument(documentData: any, documentId: string, password: string, jsonObject: any): string {
+    public loadImportDocument(documentData: string | Uint8Array, documentId: string, password: string,
+                              jsonObject: { [key: string]: string | boolean }): string {
         try {
             if (jsonObject.action !== 'VirtualLoad') {
-                this.loadImportedDocument = new PdfDocument(documentData, password ? password : '');
-                this.loadImportedBase64String = documentData;
+                this.loadImportedDocument = typeof documentData === 'string' ?
+                    new PdfDocument(documentData, password ? password : '') :
+                    new PdfDocument(documentData, password ? password : '');
+                this.loadImportedBase64String = documentData as string;
                 this.importedDocpassword = password;
             }
         }
@@ -226,11 +353,12 @@ export class PdfRenderer {
      * @param {string} documentData - documentData
      * @param {string} documentId - documentId
      * @param {string} password - password
-     * @param {any} jsonObject - jsonObject
+     * @param {object} jsonObject - jsonObject
      * @private
      * @returns {void}
      */
-    public loadDocument(documentData: string, documentId: string, password: string, jsonObject: any): object {
+    public loadDocument(documentData: string | Uint8Array, documentId: string, password: string,
+                        jsonObject: Partial<IDocumentLoadRequest> & { isCompletePageSizeNotReceived?: boolean; }): IDocumentLoadResult {
         if (Object.prototype.hasOwnProperty.call(jsonObject, 'isCompletePageSizeNotReceived')) {
             this.isCompletePageSizeNotReceieved = !jsonObject.isCompletePageSizeNotReceived;
         }
@@ -246,10 +374,10 @@ export class PdfRenderer {
         }
         if (!isNullOrUndefined(this.loadedDocument)) {
             if (Object.prototype.hasOwnProperty.call(jsonObject, 'hideEmptyDigitalSignatureFields')) {
-                this.formFieldsBase.hideEmptyDigitalSignatureFields = jsonObject['hideEmptyDigitalSignatureFields'];
+                this.formFieldsBase.hideEmptyDigitalSignatureFields = jsonObject['hideEmptyDigitalSignatureFields'] as boolean;
             }
             if (Object.prototype.hasOwnProperty.call(jsonObject, 'showDigitalSignatureAppearance')) {
-                this.formFieldsBase.showDigitalSignatureAppearance = jsonObject['showDigitalSignatureAppearance'];
+                this.formFieldsBase.showDigitalSignatureAppearance = jsonObject['showDigitalSignatureAppearance'] as boolean;
             }
         }
         if (!isNullOrUndefined(this.formFieldsBase) && this.pageSizes && jsonObject.action === 'Load') {
@@ -337,7 +465,7 @@ export class PdfRenderer {
         const pageSizes: { [key: string]: Size } = {};
         for (let i: number = 0; i < pageCount; i++) {
             const page: PdfPage = this.loadedDocument.getPage(i);
-            const size: any = page.size;
+            const size: PdfPageSize = page.size;
             const rotation: PdfRotationAngle = page.rotation % 4;
             this.pageRotationCollection.push(rotation);
             if (rotation === PdfRotationAngle.angle0 || rotation === PdfRotationAngle.angle180) {
@@ -358,7 +486,7 @@ export class PdfRenderer {
         let newSize: Size = new Size();
         if (pageNumber >= 0 && pageNumber < this.loadedDocument.pageCount) {
             const page: PdfPage = this.loadedDocument.getPage(pageNumber);
-            const size: any = page.size;
+            const size: PdfPageSize = page.size;
             const rotation: PdfRotationAngle = page.rotation % 4;
             if (rotation === PdfRotationAngle.angle0 || rotation === PdfRotationAngle.angle180) {
                 newSize = new Size(this.convertPointToPixel(size.width), this.convertPointToPixel(size.height));
@@ -394,6 +522,7 @@ export class PdfRenderer {
         else {
             const annotationRenderer: AnnotationRenderer = new AnnotationRenderer(this.pdfViewer, this.pdfViewerBase);
             const formfields: FormFieldsBase = new FormFieldsBase(this.pdfViewer, this.pdfViewerBase);
+            this.saveLayers();
             // create object for form fields signature
             this.updateAnnotations(jsonObject);
             annotationRenderer.removeSignatureTypeAnnot(jsonObject, this.loadedDocument);
@@ -407,9 +536,9 @@ export class PdfRenderer {
                 }
             }
             if (Object.prototype.hasOwnProperty.call(jsonObject, 'organizePages')) {
-                const savedBase64String: any = this.loadedDocument.save();
+                const savedBase64String: Uint8Array = this.loadedDocument.save();
                 clonedDocument = new PdfDocument(savedBase64String, this.password);
-                const organizePages: any = JSON.parse(jsonObject.organizePages as string);
+                const organizePages: OrganizeDetails[] = JSON.parse(jsonObject.organizePages as string);
                 if (organizePages.length > 0) {
                     initializeTelemetryFeature('Organize Pages', 'PDFViewer');
                     const reorderedPages: number[] = this.rearrangePages(organizePages);
@@ -461,7 +590,7 @@ export class PdfRenderer {
             if (!Object.prototype.hasOwnProperty.call(jsonObject, 'organizePages') && !Object.prototype.hasOwnProperty.call(jsonObject, 'canRedact') && Object.prototype.hasOwnProperty.call(jsonObject, 'canPrint') && JSON.parse(jsonObject.canPrint as string) === false) {
                 initializeTelemetryFeature('Download', 'PDFViewer');
             }
-            const documentSaved: any = this.loadedDocument.save();
+            const documentSaved: Uint8Array = this.loadedDocument.save();
             if (this.document != null) {
                 this.document.destroy();
                 this.document = null;
@@ -470,21 +599,21 @@ export class PdfRenderer {
         }
     }
 
-    private rearrangePages(organizePages: any): number[] {
+    private rearrangePages(organizePages: OrganizeDetails[]): number[] {
         let reorderedPageIndices: number[] = [];
         if (organizePages.length > 0) {
-            const clonedCollection: any = JSON.parse(JSON.stringify(organizePages));
-            const sortedCollection: any = clonedCollection.sort((a: any, b: any) => this.pdfViewer.pageOrganizer.sorting(a['currentPageIndex'], b['currentPageIndex']));
+            const clonedCollection: OrganizeDetails[] = JSON.parse(JSON.stringify(organizePages));
+            const sortedCollection: OrganizeDetails[] = clonedCollection.sort((a: OrganizeDetails, b: OrganizeDetails) => this.pdfViewer.pageOrganizer.sorting(a['currentPageIndex'], b['currentPageIndex']));
             for (let i: number = 0; i < sortedCollection.length; i++) {
-                const currentPageDetails: any = sortedCollection[parseInt(i.toString(), 10)];
+                const currentPageDetails: OrganizeDetails = sortedCollection[parseInt(i.toString(), 10)];
                 if (!currentPageDetails.isInserted && !currentPageDetails.isCopied && !currentPageDetails.isImportedDoc && currentPageDetails['currentPageIndex'] !== null && currentPageDetails['pageIndex'] !== null && parseInt(currentPageDetails['pageIndex'].toString(), 10) >= 0) {
                     reorderedPageIndices.push(parseInt(currentPageDetails['pageIndex'].toString(), 10));
                 }
             }
             // eslint-disable-next-line
-            const deltetedPages: any = sortedCollection.filter(function (item: any) { return item.isDeleted && item['currentPageIndex'] === null; });
+            const deltetedPages: OrganizeDetails[] = sortedCollection.filter(function (item: OrganizeDetails) { return item.isDeleted && item['currentPageIndex'] === null; });
             for (let i: number = 0; i < deltetedPages.length; i++) {
-                const deletedPage: any = deltetedPages[parseInt(i.toString(), 10)];
+                const deletedPage: OrganizeDetails = deltetedPages[parseInt(i.toString(), 10)];
                 reorderedPageIndices = [...reorderedPageIndices.slice(0, deletedPage.pageIndex), deletedPage.pageIndex,
                     ...reorderedPageIndices.slice(deletedPage.pageIndex)];
             }
@@ -495,7 +624,7 @@ export class PdfRenderer {
         return reorderedPageIndices;
     }
 
-    private rotatePages(organizePages: any): void {
+    private rotatePages(organizePages: OrganizeDetails[]): void {
         if (organizePages.length > 0) {
             let importPageCount: number = 0;
             for (let i: number = 0; i < organizePages.length; i++) {
@@ -521,7 +650,7 @@ export class PdfRenderer {
             }
         }
     }
-    private insertPdfPages(organizePages: any): void {
+    private insertPdfPages(organizePages: OrganizeDetails[]): void {
         if (organizePages.length > 0) {
             let copiedPageCount: number = 0;
             for (let i: number = 0; i < organizePages.length; i++) {
@@ -531,7 +660,7 @@ export class PdfRenderer {
                 const isInserted: boolean = organizePages[parseInt(i.toString(), 10)].isInserted;
                 const isCopied: boolean = organizePages[parseInt(i.toString(), 10)].isCopied;
                 const isImportedDoc: boolean = organizePages[parseInt(i.toString(), 10)].isImportedDoc;
-                let pageSize: any;
+                let pageSize: PdfPageSize;
                 if (!isNullOrUndefined(organizePages[parseInt(i.toString(), 10)].pageSize)) {
                     pageSize = {
                         width: this.convertPixelToPoint(organizePages[parseInt(i.toString(), 10)].pageSize.width),
@@ -553,7 +682,7 @@ export class PdfRenderer {
             }
         }
     }
-    private copyPages(organizePages: any, clonedDocument: PdfDocument): void {
+    private copyPages(organizePages: OrganizeDetails[], clonedDocument: PdfDocument): void {
         if (organizePages.length > 0) {
             let importPageCount: number = 0;
             for (let i: number = 0; i < organizePages.length; i++) {
@@ -583,7 +712,7 @@ export class PdfRenderer {
             }
         }
     }
-    private importPages(organizePages: any): void {
+    private importPages(organizePages: OrganizeDetails[]): void {
         if (organizePages.length > 0) {
             for (let i: number = organizePages.length - 1; i >= 0 ; i--) {
                 const pageNumber: number = organizePages[parseInt(i.toString(), 10)].pageIndex;
@@ -592,7 +721,7 @@ export class PdfRenderer {
                 const isInserted: boolean = organizePages[parseInt(i.toString(), 10)].isInserted;
                 const isCopied: boolean = organizePages[parseInt(i.toString(), 10)].isCopied;
                 const isImportedDoc: boolean = organizePages[parseInt(i.toString(), 10)].isImportedDoc;
-                let documentData: any = organizePages[parseInt(i.toString(), 10)].documentData;
+                const documentData: string = organizePages[parseInt(i.toString(), 10)].documentData;
                 const password: string = organizePages[parseInt(i.toString(), 10)].password;
                 if (!isNullOrUndefined(currentPageNumber) && !isDeleted && !isInserted && !isCopied  && isImportedDoc &&
                 pageNumber === -1) {
@@ -602,9 +731,9 @@ export class PdfRenderer {
                             importedDocCountBefore++;
                         }
                     }
-                    documentData = this.pdfViewerBase.convertBase64(documentData);
+                    const importedDocumentData: Uint8Array = this.pdfViewerBase.convertBase64(documentData);
                     this.document = null;
-                    this.document = new PdfDocument(documentData, password);
+                    this.document = new PdfDocument(importedDocumentData, password);
                     const options: PdfPageImportOptions = new PdfPageImportOptions();
                     options.targetIndex = currentPageNumber - importedDocCountBefore;
                     options.groupFormFields = true;
@@ -613,17 +742,17 @@ export class PdfRenderer {
             }
         }
     }
-    private deletePdfPages(organizePages: any, reorderedPages: number[]): void {
+    private deletePdfPages(organizePages: OrganizeDetails[], reorderedPages: number[]): void {
         if (organizePages.length > 0) {
-            const clonedCollection: any = JSON.parse(JSON.stringify(organizePages));
-            const sortedCollection: any = [];
+            const clonedCollection: OrganizeDetails[] = JSON.parse(JSON.stringify(organizePages));
+            const sortedCollection: OrganizeDetails[] = [];
             let deleteCount: number = 0;
             const initialPageCount: number = this.loadedDocument.pageCount;
             for (let i: number = 0; i < clonedCollection.length; i++) {
                 if (clonedCollection.
-                    find((item: any) => { return item.pageIndex === reorderedPages[parseInt(i.toString(), 10)]; })) {
+                    find((item: OrganizeDetails) => { return item.pageIndex === reorderedPages[parseInt(i.toString(), 10)]; })) {
                     sortedCollection[parseInt(i.toString(), 10)] = clonedCollection.
-                        find((item: any) => { return item.pageIndex === reorderedPages[parseInt(i.toString(), 10)]; });
+                        find((item: OrganizeDetails) => { return item.pageIndex === reorderedPages[parseInt(i.toString(), 10)]; });
                 }
             }
             for (let i: number = sortedCollection.length - 1; i >= 0; i--) {
@@ -698,7 +827,7 @@ export class PdfRenderer {
             return [];
         }
         try {
-            const parsed: any = JSON.parse(actions);
+            const parsed: IOrganizePageAction[] = JSON.parse(actions);
             return Array.isArray(parsed) ? parsed : [];
         } catch (e) {
             return [];
@@ -799,15 +928,16 @@ export class PdfRenderer {
      *
      * @param {IOrganizePageAction[]} actions - The modified-only action log.
      * @param {number} pageCount - The number of pages in the source document.
-     * @param {any} pdfViewerBase - The PDF viewer's base context (provides `pageSize`).
+     * @param {PdfViewerBase} pdfViewerBase - The PDF viewer's base context (provides `pageSize`).
      * @returns {OrganizeDetails[]} A full `OrganizeDetails[]` mirror.
      * @private
      */
-    private rebuildOrganizePagesCollection(actions: IOrganizePageAction[], pageCount: number, pdfViewerBase: any): OrganizeDetails[] {
+    private rebuildOrganizePagesCollection(actions: IOrganizePageAction[], pageCount: number,
+                                           pdfViewerBase: PdfViewerBase): OrganizeDetails[] {
         // Seed one passthrough entry per source page; copy pageSize/rotation from the live document.
         const working: OrganizeDetails[] = [];
         for (let i: number = 0; i < pageCount; i++) {
-            const sizeCopy: any = (pdfViewerBase && pdfViewerBase.pageSize &&
+            const sizeCopy: ISize = (pdfViewerBase && pdfViewerBase.pageSize &&
                 pdfViewerBase.pageSize[parseInt(i.toString(), 10)]) ?
                 JSON.parse(JSON.stringify(pdfViewerBase.pageSize[parseInt(i.toString(), 10)])) : null;
             working.push(new OrganizeDetails(
@@ -985,7 +1115,7 @@ export class PdfRenderer {
      * @private
      */
     private applyOrganizeActionsToDocument(actions: IOrganizePageAction[]): void {
-        const pdfViewerBase: any = this.pdfViewerBase;
+        const pdfViewerBase: PdfViewerBase = this.pdfViewerBase;
         const pageCount: number = this.pdfViewer.pageCount;
         if (!pageCount || pageCount < 1) {
             return;
@@ -996,24 +1126,26 @@ export class PdfRenderer {
         this.pdfViewer.pageOrganizer.isDocumentModified = true;
         this.pdfViewer.pageOrganizer.totalCheckedCount = 0;
         pdfViewerBase.isOrganizePageSaveAction = true;
-        this.pdfViewer.saveAsBlob().then((data: any) => {
+        // The organize-save path resolves the document bytes (Uint8Array); the non-organize path resolves a Blob.
+        this.pdfViewer.saveAsBlob().then((data: Blob | Uint8Array) => {
             pdfViewerBase.isOrganizePageSaveAction = false;
-            if (!isNullOrUndefined(data) && data.length > 0) {
-                this.pdfViewer.loadDocInternally(data, null, false);
+            if (!isNullOrUndefined(data) && (data as Uint8Array).length > 0) {
+                this.pdfViewer.loadDocInternally(data as Uint8Array, null, false);
                 this.pdfViewerBase.updateDocumentEditedProperty(true);
             }
         });
     }
 
     /**
-     * @param {any} jsonObject - jsonObject
+     * @param {object} jsonObject - jsonObject
      * @private
-     * @returns {any} - any
+     * @returns {object} - the imported annotation details
      */
-    public importAnnotations(jsonObject: any): any {
+    public importAnnotations(jsonObject: { [key: string]: string | boolean }):
+    { pdfAnnotation: object; uniqueId?: string | boolean; } | string | undefined {
         try {
             const annotationRenderer: AnnotationRenderer = new AnnotationRenderer(this.pdfViewer, this.pdfViewerBase);
-            const annotData: string = jsonObject['importedData'];
+            const annotData: string = jsonObject['importedData'] as string;
             if (this.pdfViewer.annotation.isApplyingRemoteUpdate && this.pdfViewer.annotation.isModifyAction) {
                 // Extract page and annotation name from XFDF modify element
                 const { pageIndex, annotationName } = this.extractModifyElementData(annotData);
@@ -1022,7 +1154,7 @@ export class PdfRenderer {
                     if (page && page.annotations && page.annotations.count > 0) {
                         // Iterate in reverse to safely remove items
                         for (let j: number = page.annotations.count - 1; j >= 0; j--) {
-                            const annotation: any = page.annotations.at(j);
+                            const annotation: PdfAnnotation = page.annotations.at(j);
                             if (annotation && annotation.name === annotationName) {
                                 page.annotations.removeAt(j);
                                 break; // Remove only the matching annotation
@@ -1032,7 +1164,7 @@ export class PdfRenderer {
                 }
             }
             annotationRenderer.removeSignatureTypeAnnot(jsonObject, this.loadedDocument);
-            const annotationDataFormat: any = jsonObject['annotationDataFormat'];
+            const annotationDataFormat: string = jsonObject['annotationDataFormat'] as string;
             if (typeof annotationDataFormat === 'string') {
                 this.loadedDocument._allowImportCustomData = true;
                 switch (annotationDataFormat.toLowerCase()) {
@@ -1070,7 +1202,7 @@ export class PdfRenderer {
                     this.annotationDetailCollection[parseInt(i.toString(), 10)].annotationOrder = renderer.annotationOrder;
                     this.removeAnnotationsFromCollection(renderer);
                 }
-                const returnAnnot: any = JSON.parse(JSON.stringify(this.annotationDetailCollection));
+                const returnAnnot: object = JSON.parse(JSON.stringify(this.annotationDetailCollection));
                 if (Object.prototype.hasOwnProperty.call(jsonObject, 'uniqueId')) {
                     return { pdfAnnotation: returnAnnot, uniqueId: jsonObject['uniqueId'] };
                 }
@@ -1078,6 +1210,8 @@ export class PdfRenderer {
                     return { pdfAnnotation: returnAnnot };
                 }
             }
+            // No supported annotation data format - the import is a no-op.
+            return undefined;
         }
         catch (e) {
             return e.message;
@@ -1197,7 +1331,7 @@ export class PdfRenderer {
         const signatureModule: SignatureBase = new SignatureBase(this.pdfViewer, this.pdfViewerBase);
         if (Object.prototype.hasOwnProperty.call(jsonObject, 'isAnnotationsExist') && jsonObject.isAnnotationsExist) {
             if (Object.prototype.hasOwnProperty.call(jsonObject, 'annotationCollection')) {
-                const annotationDetails: any = JSON.parse(jsonObject.annotationCollection as string);
+                const annotationDetails: SavedAnnotationEntry[] = JSON.parse(jsonObject.annotationCollection as string);
                 if (Object.prototype.hasOwnProperty.call(jsonObject, 'newAnnotations')) {
                     // Extract modifiedLinkPageEntries from jsonObject (computed once in constructJsonDownload)
                     const modifiedLinkPageEntries: { pageIndex: number; annotationIndex: number | null }[] =
@@ -1208,7 +1342,7 @@ export class PdfRenderer {
                     const modifiedPages: Set<number> = new Set<number>(
                         modifiedLinkPageEntries.map((e: { pageIndex: number; annotationIndex: number | null }) => e.pageIndex)
                     );
-                    let newAnnotations: any;
+                    let newAnnotations: SavedAnnotationEntry[];
                     if (jsonObject['action'] === 'ExportAnnotations') {
                         newAnnotations = annotationDetails;
                     }
@@ -1216,7 +1350,7 @@ export class PdfRenderer {
                         newAnnotations = JSON.parse(jsonObject.newAnnotations as string);
                     }
                     for (let details of newAnnotations) {
-                        let annotationType: any = details.shapeAnnotationType;
+                        let annotationType: string = details.shapeAnnotationType;
                         if (Object.prototype.hasOwnProperty.call(details, 'calibrate') && (details['shapeAnnotationType'] === 'Circle' || details['shapeAnnotationType'] === 'Line' || details['shapeAnnotationType'] === 'Polygon' || details['shapeAnnotationType'] === 'Polyline')) {
                             annotationType = 'measureShapes';
                         }
@@ -1226,11 +1360,11 @@ export class PdfRenderer {
                         switch (annotationType) {
                         case 'textMarkup':
                             if (Object.prototype.hasOwnProperty.call(jsonObject, 'textMarkupAnnotations')) {
-                                const textMarkupDetails: any = JSON.parse(jsonObject.textMarkupAnnotations as string);
+                                const textMarkupDetails: { [key: string]: ITextMarkupAnnotation[] } =
+                                    JSON.parse(jsonObject.textMarkupAnnotations as string);
                                 const pageNumber: string = details['pageNumber'].toString();
-                                const annotationCount: { [key: string]: object } = textMarkupDetails[parseInt(pageNumber, 10)];
-                                const pageAnnotations: any = annotationCount;
-                                const textMarkup: any = pageAnnotations.find((obj: any) => obj['annotName'].toString() === details['annotationId'].toString());
+                                const annotationCount: ITextMarkupAnnotation[] = textMarkupDetails[parseInt(pageNumber, 10)];
+                                const textMarkup: ITextMarkupAnnotation = annotationCount.find((obj: ITextMarkupAnnotation) => obj['annotName'].toString() === details['annotationId'].toString());
                                 if (textMarkup) {
                                     details = textMarkup;
                                     annotationRenderer.addTextMarkup(details, this.loadedDocument);
@@ -1239,12 +1373,13 @@ export class PdfRenderer {
                             break;
                         case 'shapeAnnotation':
                             if (Object.prototype.hasOwnProperty.call(jsonObject, 'shapeAnnotations')) {
-                                const shapeDetails: any = JSON.parse(jsonObject.shapeAnnotations as string);
+                                const shapeDetails: { [key: string]: IShapeAnnotation[] } =
+                                    JSON.parse(jsonObject.shapeAnnotations as string);
                                 const pageNumber: string = details['pageNumber'].toString();
-                                const annotationCount: { [key: string]: object } = shapeDetails[parseInt(pageNumber, 10)];
-                                const pageAnnotations: any = annotationCount;
+                                const annotationCount: IShapeAnnotation[] = shapeDetails[parseInt(pageNumber, 10)];
+                                const pageAnnotations: IShapeAnnotation[] = annotationCount;
                                 const page: PdfPage = this.loadedDocument.getPage(parseInt(pageNumber, 10));
-                                const shape: any = this.findAnnotationById(pageAnnotations, details['annotationId']);
+                                const shape: IShapeAnnotation = this.findAnnotationById(pageAnnotations, details['annotationId']);
                                 if (shape) {
                                     details = shape;
                                     annotationRenderer.addShape(details, page);
@@ -1252,18 +1387,16 @@ export class PdfRenderer {
                             }
                             break;
                         case 'Link':
-                            if (jsonObject['action'] !== 'ExportAnnotations' && !isNullOrUndefined(details) &&
-                                !isNullOrUndefined(details.pageNumber) &&
+                            if (jsonObject['action'] !== 'ExportAnnotations' && !isNullOrUndefined(details) && !isNullOrUndefined(details.pageNumber) &&
                                 !modifiedPages.has(parseInt(details.pageNumber.toString(), 10))) {
                                 break;
                             }
                             if (Object.prototype.hasOwnProperty.call(jsonObject, 'linkAnnotations')) {
-                                const linkDetails: any = JSON.parse(jsonObject.linkAnnotations as string);
+                                const linkDetails: { [key: string]: ILinkAnnotation[] } = JSON.parse(jsonObject.linkAnnotations as string);
                                 const pageNumber: string = details['pageNumber'].toString();
-                                const annotationCount: { [key: string]: object } = linkDetails[parseInt(pageNumber, 10)];
-                                const pageAnnotations: any = annotationCount;
+                                const annotationCount: ILinkAnnotation[] = linkDetails[parseInt(pageNumber, 10)];
                                 const page: PdfPage = this.loadedDocument.getPage(parseInt(pageNumber, 10));
-                                const link: any = pageAnnotations.find((obj: any) => obj['annotName'].toString() === details['annotationId'].toString());
+                                const link: ILinkAnnotation = annotationCount.find((obj: ILinkAnnotation) => obj['annotName'].toString() === details['annotationId'].toString());
                                 if (link) {
                                     details = link;
                                     annotationRenderer.addLink(details, page, this.loadedDocument);
@@ -1272,13 +1405,13 @@ export class PdfRenderer {
                             break;
                         case 'Redaction':
                             if (Object.prototype.hasOwnProperty.call(jsonObject, 'redactionAnnotations')) {
-                                const redactionDetails: any = JSON.parse(jsonObject.redactionAnnotations as string);
+                                const redactionDetails: { [key: string]: IRedactionAnnotation[] } =
+                                    JSON.parse(jsonObject.redactionAnnotations as string);
                                 const canRedact: boolean = jsonObject.canRedact ? JSON.parse(jsonObject.canRedact as string) : false;
                                 const pageNumber: string = details['pageNumber'].toString();
-                                const annotationCount: { [key: string]: object } = redactionDetails[parseInt(pageNumber, 10)];
-                                const pageAnnotations: any = annotationCount;
+                                const annotationCount: IRedactionAnnotation[] = redactionDetails[parseInt(pageNumber, 10)];
                                 const page: PdfPage = this.loadedDocument.getPage(parseInt(pageNumber, 10));
-                                const redact: any = pageAnnotations.find((obj: any) => obj['annotName'].toString() === details['annotationId'].toString());
+                                const redact: IRedactionAnnotation = annotationCount.find((obj: IRedactionAnnotation) => obj['annotName'].toString() === details['annotationId'].toString());
                                 if (redact) {
                                     details = redact;
                                     annotationRenderer.addRedact(details, page, canRedact);
@@ -1287,12 +1420,12 @@ export class PdfRenderer {
                             break;
                         case 'stamp':
                             if (Object.prototype.hasOwnProperty.call(jsonObject, 'stampAnnotations')) {
-                                const stampdetails: any = JSON.parse(jsonObject.stampAnnotations as string);
+                                const stampdetails: { [key: string]: IStampAnnotation[] } =
+                                    JSON.parse(jsonObject.stampAnnotations as string);
                                 const pageNumber: string = details['pageNumber'].toString();
-                                const annotationCount: { [key: string]: object } = stampdetails[parseInt(pageNumber, 10)];
-                                const pageAnnotations: any = annotationCount;
+                                const annotationCount: IStampAnnotation[] = stampdetails[parseInt(pageNumber, 10)];
                                 const page: PdfPage = this.loadedDocument.getPage(parseInt(pageNumber, 10));
-                                const stamp: any = pageAnnotations.find((obj: any) => obj['annotName'].toString() === details['annotationId'].toString());
+                                const stamp: IStampAnnotation = annotationCount.find((obj: IStampAnnotation) => obj['annotName'].toString() === details['annotationId'].toString());
                                 if (stamp) {
                                     details = stamp;
                                     annotationRenderer.addCustomStampAnnotation(details, page);
@@ -1301,12 +1434,13 @@ export class PdfRenderer {
                             break;
                         case 'measureShapes':
                             if (Object.prototype.hasOwnProperty.call(jsonObject, 'measureShapeAnnotations')) {
-                                const shapeDetails: any = JSON.parse(jsonObject.measureShapeAnnotations as string);
+                                const shapeDetails: { [key: string]: IMeasureShapeAnnotation[] } =
+                                    JSON.parse(jsonObject.measureShapeAnnotations as string);
                                 const pageNumber: string = details['pageNumber'].toString();
-                                const annotationCount: { [key: string]: object } = shapeDetails[parseInt(pageNumber, 10)];
-                                const pageAnnotations: any = annotationCount;
+                                const annotationCount: IMeasureShapeAnnotation[] = shapeDetails[parseInt(pageNumber, 10)];
+                                const pageAnnotations: IMeasureShapeAnnotation[] = annotationCount;
                                 const page: PdfPage = this.loadedDocument.getPage(parseInt(pageNumber, 10));
-                                const shape: any = this.findAnnotationById(pageAnnotations, details['annotationId']);
+                                const shape: IMeasureShapeAnnotation = this.findAnnotationById(pageAnnotations, details['annotationId']);
                                 if (shape) {
                                     details = shape;
                                     annotationRenderer.addMeasure(details, page);
@@ -1315,12 +1449,13 @@ export class PdfRenderer {
                             break;
                         case 'sticky':
                             if (Object.prototype.hasOwnProperty.call(jsonObject, 'stickyNotesAnnotation')) {
-                                const shapeDetails: any = JSON.parse(jsonObject.stickyNotesAnnotation as string);
+                                const shapeDetails: { [key: string]: IPopupAnnotation[] } =
+                                    JSON.parse(jsonObject.stickyNotesAnnotation as string);
                                 const pageNumber: string = details['pageNumber'].toString();
-                                const annotationCount: { [key: string]: object } = shapeDetails[parseInt(pageNumber, 10)];
-                                const pageAnnotations: any = annotationCount;
+                                const annotationCount: IPopupAnnotation[] = shapeDetails[parseInt(pageNumber, 10)];
+                                const pageAnnotations: IPopupAnnotation[] = annotationCount;
                                 const page: PdfPage = this.loadedDocument.getPage(parseInt(pageNumber, 10));
-                                const shape: any = this.findAnnotationById(pageAnnotations, details['annotationId']);
+                                const shape: IPopupAnnotation = this.findAnnotationById(pageAnnotations, details['annotationId']);
                                 if (shape) {
                                     details = shape;
                                     annotationRenderer.addStickyNotes(details, page);
@@ -1329,12 +1464,12 @@ export class PdfRenderer {
                             break;
                         case 'Ink':
                             if (Object.prototype.hasOwnProperty.call(jsonObject, 'inkSignatureData')) {
-                                const shapeDetails: any = JSON.parse(jsonObject.inkSignatureData as string);
+                                const shapeDetails: { [key: string]: IInkAnnotation[] } = JSON.parse(jsonObject.inkSignatureData as string);
                                 const pageNumber: string = details['pageNumber'].toString();
-                                const annotationCount: { [key: string]: object } = shapeDetails[parseInt(pageNumber, 10)];
-                                const pageAnnotations: any = annotationCount;
+                                const annotationCount: IInkAnnotation[] = shapeDetails[parseInt(pageNumber, 10)];
+                                const pageAnnotations: IInkAnnotation[] = annotationCount;
                                 const page: PdfPage = this.loadedDocument.getPage(parseInt(pageNumber, 10));
-                                const shape: any = this.findAnnotationById(pageAnnotations, details['annotationId']);
+                                const shape: IInkAnnotation = this.findAnnotationById(pageAnnotations, details['annotationId']);
                                 if (shape) {
                                     details = shape;
                                     annotationRenderer.saveInkSignature(details, page);
@@ -1343,18 +1478,18 @@ export class PdfRenderer {
                             break;
                         case 'FreeText':
                             if (Object.prototype.hasOwnProperty.call(jsonObject, 'freeTextAnnotation')) {
-                                const freeTextDetails: any = JSON.parse(jsonObject.freeTextAnnotation as string);
+                                const freeTextDetails: { [key: string]: IFreeTextAnnotation[] } =
+                                    JSON.parse(jsonObject.freeTextAnnotation as string);
                                 const pageNumber: string = details['pageNumber'].toString();
-                                const annotationCount: { [key: string]: object } = freeTextDetails[parseInt(pageNumber, 10)];
-                                const pageAnnotations: any = annotationCount;
+                                const annotationCount: IFreeTextAnnotation[] = freeTextDetails[parseInt(pageNumber, 10)];
                                 const page: PdfPage = this.loadedDocument.getPage(parseInt(pageNumber, 10));
                                 const defaultFonts: string[] = ['Helvetica', 'Times New Roman', 'Courier', 'Symbol', 'ZapfDingbats'];
-                                const freeText: any = pageAnnotations.find((obj: any) => obj['annotName'].toString() === details['annotationId'].toString());
+                                const freeText: IFreeTextAnnotation = annotationCount.find((obj: IFreeTextAnnotation) => obj['annotName'].toString() === details['annotationId'].toString());
                                 if (!isNullOrUndefined(freeText)) {
                                     details = freeText;
                                     if (!isNullOrUndefined(this.FallbackFontCollection) &&
                                         Object.keys(this.FallbackFontCollection).length !== 0 &&
-                                        defaultFonts.indexOf(details.fontFamily) === -1) {
+                                        defaultFonts.indexOf(freeText.fontFamily) === -1) {
                                         annotationRenderer.addFreeText(details, page, this.FallbackFontCollection);
                                     }
                                     else {
@@ -1379,26 +1514,24 @@ export class PdfRenderer {
             }
         }
     }
-
-    private findAnnotationById(pageAnnotations: any[], annotationId: any): any {
+    private findAnnotationById<T extends IAnnotationItem>(pageAnnotations: T[], annotationId: string | number): T {
         if (isNullOrUndefined(pageAnnotations) || isNullOrUndefined(annotationId)) {
             return undefined;
         }
         const id: string = annotationId.toString();
-        return pageAnnotations.find((obj: any) =>
-            !isNullOrUndefined(obj) && !isNullOrUndefined(obj['annotName']) && obj['annotName'].toString() === id);
+        return pageAnnotations.find((obj: T) =>
+            !isNullOrUndefined(obj) && !isNullOrUndefined(obj.annotName) && obj.annotName.toString() === id);
     }
-
     private updateAnnotations(jsonObject: { [key: string]: string | boolean }): void {
         const annotationRenderer: AnnotationRenderer = new AnnotationRenderer(this.pdfViewer, this.pdfViewerBase);
         const signatureModule: SignatureBase = new SignatureBase(this.pdfViewer, this.pdfViewerBase);
         if (Object.prototype.hasOwnProperty.call(jsonObject, 'isAnnotationsExist') && jsonObject.isAnnotationsExist) {
             if (Object.prototype.hasOwnProperty.call(jsonObject, 'annotationCollection')) {
-                const annotationDetails: any = JSON.parse(jsonObject.annotationCollection as string);
+                const annotationDetails: SavedAnnotationEntry[] = JSON.parse(jsonObject.annotationCollection as string);
                 if (Object.prototype.hasOwnProperty.call(jsonObject, 'modifiedAnnotations')) {
-                    const updatedAnnotations: any = JSON.parse(jsonObject.modifiedAnnotations as string);
+                    const updatedAnnotations: SavedAnnotationEntry[] = JSON.parse(jsonObject.modifiedAnnotations as string);
                     for (let details of updatedAnnotations) {
-                        let annotationType: any = details.shapeAnnotationType;
+                        let annotationType: string = details.shapeAnnotationType;
                         if (Object.prototype.hasOwnProperty.call(details, 'calibrate') && (details['shapeAnnotationType'] === 'Circle' || details['shapeAnnotationType'] === 'Line' || details['shapeAnnotationType'] === 'Polygon' || details['shapeAnnotationType'] === 'Polyline')) {
                             annotationType = 'measureShapes';
                         }
@@ -1408,11 +1541,11 @@ export class PdfRenderer {
                         switch (annotationType) {
                         case 'textMarkup':
                             if (Object.prototype.hasOwnProperty.call(jsonObject, 'textMarkupAnnotations')) {
-                                const textMarkupDetails: any = JSON.parse(jsonObject.textMarkupAnnotations as string);
+                                const textMarkupDetails: { [key: string]: ITextMarkupAnnotation[] } =
+                                    JSON.parse(jsonObject.textMarkupAnnotations as string);
                                 const pageNumber: string = details['pageNumber'].toString();
-                                const annotationCount: { [key: string]: object } = textMarkupDetails[parseInt(pageNumber, 10)];
-                                const pageAnnotations: any = annotationCount;
-                                const textMarkup: any = pageAnnotations.find((obj: any) => obj['annotName'].toString() === details['annotationId'].toString());
+                                const annotationCount: ITextMarkupAnnotation[] = textMarkupDetails[parseInt(pageNumber, 10)];
+                                const textMarkup: ITextMarkupAnnotation = annotationCount.find((obj: ITextMarkupAnnotation) => obj['annotName'].toString() === details['annotationId'].toString());
                                 if (textMarkup) {
                                     details = textMarkup;
                                     if (details.status === AnnotationStatus.ExistingModified) {
@@ -1423,13 +1556,14 @@ export class PdfRenderer {
                             break;
                         case 'shapeAnnotation':
                             if (Object.prototype.hasOwnProperty.call(jsonObject, 'shapeAnnotations')) {
-                                const shapeDetails: any = JSON.parse(jsonObject.shapeAnnotations as string);
+                                const shapeDetails: { [key: string]: IShapeAnnotation[] } =
+                                    JSON.parse(jsonObject.shapeAnnotations as string);
                                 const pageNumber: string = details['pageNumber'].toString();
-                                const previousPageNumber: string = details['previousPageNumer']  && details['previousPageNumer'].toString();
-                                const annotationCount: { [key: string]: object } = shapeDetails[parseInt(pageNumber, 10)];
-                                const pageAnnotations: any = annotationCount;
+                                const previousPageNumber: string = !isNullOrUndefined(details['previousPageNumer']) ? details['previousPageNumer'].toString() : undefined;
+                                const annotationCount: IShapeAnnotation[] = shapeDetails[parseInt(pageNumber, 10)];
+                                const pageAnnotations: IShapeAnnotation[] = annotationCount;
                                 const page: PdfPage = this.loadedDocument.getPage(parseInt(pageNumber, 10));
-                                const shape: any = this.findAnnotationById(pageAnnotations, details['annotationId']);
+                                const shape: IShapeAnnotation = this.findAnnotationById(pageAnnotations, details['annotationId']);
                                 if (shape) {
                                     details = shape;
                                     if (details.status === AnnotationStatus.ExistingModified) {
@@ -1463,13 +1597,13 @@ export class PdfRenderer {
                             break;
                         case 'Redaction':
                             if (Object.prototype.hasOwnProperty.call(jsonObject, 'redactionAnnotations')) {
-                                const redactionDetails: any = JSON.parse(jsonObject.redactionAnnotations as string);
+                                const redactionDetails: { [key: string]: IRedactionAnnotation[] } =
+                                    JSON.parse(jsonObject.redactionAnnotations as string);
                                 const canRedact: boolean = jsonObject.canRedact as boolean;
                                 const pageNumber: string = details['pageNumber'].toString();
-                                const annotationCount: { [key: string]: object } = redactionDetails[parseInt(pageNumber, 10)];
-                                const pageAnnotations: any = annotationCount;
+                                const annotationCount: IRedactionAnnotation[] = redactionDetails[parseInt(pageNumber, 10)];
                                 const page: PdfPage = this.loadedDocument.getPage(parseInt(pageNumber, 10));
-                                const redact: any = pageAnnotations.find((obj: any) => obj['annotName'].toString() === details['annotationId'].toString());
+                                const redact: IRedactionAnnotation = annotationCount.find((obj: IRedactionAnnotation) => obj['annotName'].toString() === details['annotationId'].toString());
                                 if (redact) {
                                     details = redact;
                                     if (details.status === AnnotationStatus.ExistingModified) {
@@ -1480,12 +1614,12 @@ export class PdfRenderer {
                             break;
                         case 'stamp':
                             if (Object.prototype.hasOwnProperty.call(jsonObject, 'stampAnnotations')) {
-                                const stampdetails: any = JSON.parse(jsonObject.stampAnnotations as string);
+                                const stampdetails: { [key: string]: IStampAnnotation[] } =
+                                    JSON.parse(jsonObject.stampAnnotations as string);
                                 const pageNumber: string = details['pageNumber'].toString();
-                                const annotationCount: { [key: string]: object } = stampdetails[parseInt(pageNumber, 10)];
-                                const pageAnnotations: any = annotationCount;
+                                const annotationCount: IStampAnnotation[] = stampdetails[parseInt(pageNumber, 10)];
                                 const page: PdfPage = this.loadedDocument.getPage(parseInt(pageNumber, 10));
-                                const stamp: any = pageAnnotations.find((obj: any) => obj['annotName'].toString() === details['annotationId'].toString());
+                                const stamp: IStampAnnotation = annotationCount.find((obj: IStampAnnotation) => obj['annotName'].toString() === details['annotationId'].toString());
                                 if (stamp) {
                                     details = stamp;
                                     if (details.status === AnnotationStatus.ExistingModified) {
@@ -1496,12 +1630,13 @@ export class PdfRenderer {
                             break;
                         case 'measureShapes':
                             if (Object.prototype.hasOwnProperty.call(jsonObject, 'measureShapeAnnotations')) {
-                                const shapeDetails: any = JSON.parse(jsonObject.measureShapeAnnotations as string);
+                                const shapeDetails: { [key: string]: IMeasureShapeAnnotation[] } =
+                                    JSON.parse(jsonObject.measureShapeAnnotations as string);
                                 const pageNumber: string = details['pageNumber'].toString();
-                                const annotationCount: { [key: string]: object } = shapeDetails[parseInt(pageNumber, 10)];
-                                const pageAnnotations: any = annotationCount;
+                                const annotationCount: IMeasureShapeAnnotation[] = shapeDetails[parseInt(pageNumber, 10)];
+                                const pageAnnotations: IMeasureShapeAnnotation[] = annotationCount;
                                 const page: PdfPage = this.loadedDocument.getPage(parseInt(pageNumber, 10));
-                                const shape: any = this.findAnnotationById(pageAnnotations, details['annotationId']);
+                                const shape: IMeasureShapeAnnotation = this.findAnnotationById(pageAnnotations, details['annotationId']);
                                 if (shape) {
                                     details = shape;
                                     if (details.status === AnnotationStatus.ExistingModified) {
@@ -1512,12 +1647,13 @@ export class PdfRenderer {
                             break;
                         case 'sticky':
                             if (Object.prototype.hasOwnProperty.call(jsonObject, 'stickyNotesAnnotation')) {
-                                const shapeDetails: any = JSON.parse(jsonObject.stickyNotesAnnotation as string);
+                                const shapeDetails: { [key: string]: IPopupAnnotation[] } =
+                                    JSON.parse(jsonObject.stickyNotesAnnotation as string);
                                 const pageNumber: string = details['pageNumber'].toString();
-                                const annotationCount: { [key: string]: object } = shapeDetails[parseInt(pageNumber, 10)];
-                                const pageAnnotations: any = annotationCount;
+                                const annotationCount: IPopupAnnotation[] = shapeDetails[parseInt(pageNumber, 10)];
+                                const pageAnnotations: IPopupAnnotation[] = annotationCount;
                                 const page: PdfPage = this.loadedDocument.getPage(parseInt(pageNumber, 10));
-                                const shape: any = this.findAnnotationById(pageAnnotations, details['annotationId']);
+                                const shape: IPopupAnnotation = this.findAnnotationById(pageAnnotations, details['annotationId']);
                                 if (shape) {
                                     details = shape;
                                     if (details.status === AnnotationStatus.ExistingModified) {
@@ -1528,12 +1664,12 @@ export class PdfRenderer {
                             break;
                         case 'Ink':
                             if (Object.prototype.hasOwnProperty.call(jsonObject, 'inkSignatureData')) {
-                                const shapeDetails: any = JSON.parse(jsonObject.inkSignatureData as string);
+                                const shapeDetails: { [key: string]: IInkAnnotation[] } = JSON.parse(jsonObject.inkSignatureData as string);
                                 const pageNumber: string = details['pageNumber'].toString();
-                                const annotationCount: { [key: string]: object } = shapeDetails[parseInt(pageNumber, 10)];
-                                const pageAnnotations: any = annotationCount;
+                                const annotationCount: IInkAnnotation[] = shapeDetails[parseInt(pageNumber, 10)];
+                                const pageAnnotations: IInkAnnotation[] = annotationCount;
                                 const page: PdfPage = this.loadedDocument.getPage(parseInt(pageNumber, 10));
-                                const shape: any = this.findAnnotationById(pageAnnotations, details['annotationId']);
+                                const shape: IInkAnnotation = this.findAnnotationById(pageAnnotations, details['annotationId']);
                                 if (shape) {
                                     details = shape;
                                     if (details.status === AnnotationStatus.ExistingModified) {
@@ -1544,19 +1680,19 @@ export class PdfRenderer {
                             break;
                         case 'FreeText':
                             if (Object.prototype.hasOwnProperty.call(jsonObject, 'freeTextAnnotation')) {
-                                const freeTextDetails: any = JSON.parse(jsonObject.freeTextAnnotation as string);
+                                const freeTextDetails: { [key: string]: IFreeTextAnnotation[] } =
+                                    JSON.parse(jsonObject.freeTextAnnotation as string);
                                 const pageNumber: string = details['pageNumber'].toString();
-                                const annotationCount: { [key: string]: object } = freeTextDetails[parseInt(pageNumber, 10)];
-                                const pageAnnotations: any = annotationCount;
+                                const annotationCount: IFreeTextAnnotation[] = freeTextDetails[parseInt(pageNumber, 10)];
                                 const page: PdfPage = this.loadedDocument.getPage(parseInt(pageNumber, 10));
                                 const defaultFonts: string[] = ['Helvetica', 'Times New Roman', 'Courier', 'Symbol', 'ZapfDingbats'];
-                                const freeText: any = pageAnnotations.find((obj: any) => obj['annotName'].toString() === details['annotationId'].toString());
+                                const freeText: IFreeTextAnnotation = annotationCount.find((obj: IFreeTextAnnotation) => obj['annotName'].toString() === details['annotationId'].toString());
                                 if (!isNullOrUndefined(freeText)) {
                                     details = freeText;
                                     if (details.status === AnnotationStatus.ExistingModified) {
                                         if (!isNullOrUndefined(this.FallbackFontCollection) &&
                                             Object.keys(this.FallbackFontCollection).length !== 0 &&
-                                            defaultFonts.indexOf(details.fontFamily) === -1) {
+                                            defaultFonts.indexOf(freeText.fontFamily) === -1) {
                                             annotationRenderer.updateFreeText(details, page, this.FallbackFontCollection);
                                         }
                                         else {
@@ -1584,15 +1720,18 @@ export class PdfRenderer {
     }
 
     /**
-     * @param {any} jsonObject - jsonObject
+     * @param {object} jsonObject - jsonObject
      * @private
      * @returns {void}
      */
-    public getAnnotationComments(jsonObject: any): any {
+    public getAnnotationComments(jsonObject: { pageStartIndex?: string | number; pageEndIndex?: string | number;
+        uniqueId?: string; }):
+        { uniqueId: string; annotationDetails: IAnnotationDocumentCollection[]; startPageIndex: number;
+            endPageIndex: number; isAnnotationPresent: boolean; } | string {
         try {
             if (Object.prototype.hasOwnProperty.call(jsonObject, 'pageStartIndex') && !isNullOrUndefined(jsonObject.pageStartIndex)) {
-                const pageStartIndex: number = parseInt(jsonObject.pageStartIndex, 10);
-                const pageEndIndex: number = parseInt(jsonObject.pageEndIndex, 10);
+                const pageStartIndex: number = parseInt(jsonObject.pageStartIndex as string, 10);
+                const pageEndIndex: number = parseInt(jsonObject.pageEndIndex as string, 10);
                 const annotationDetails: { [key: string]: object } = {};
                 for (let i: number = pageStartIndex; i < pageEndIndex; i++) {
                     const pageNumber: number = i;
@@ -1600,7 +1739,11 @@ export class PdfRenderer {
                     this.renderer = new PageRenderer(this.pdfViewer, this.pdfViewerBase);
                     annotationDetails[pageNumber.toString()] = this.renderer.exportAnnotationComments(pageNumber, pageSize);
                 }
-                return {uniqueId: jsonObject.uniqueId , annotationDetails: annotationDetails ,
+                // `annotationDetails` is keyed by page index here while the consuming
+                // `IAnnotationCommentsResponse` declares it as a page-indexed array - a
+                // pre-existing cross-module shape difference. The runtime payload is unchanged.
+                return {uniqueId: jsonObject.uniqueId as string ,
+                    annotationDetails: annotationDetails as unknown as IAnnotationDocumentCollection[],
                     startPageIndex: pageStartIndex, endPageIndex: pageEndIndex, isAnnotationPresent: this.renderer.isAnnotationPresent};
             }
             return '';
@@ -1610,11 +1753,594 @@ export class PdfRenderer {
     }
 
     /**
-     * @param {any} jsonObject - jsonObject
+     * Reads the layers of the loaded document in library order.
+     *
+     * @private
+     * @returns {object[]} - Layer details with print state expressed as LayerPrintState.
+     */
+    public getLayers(): LayerNode[] {
+        const layers: LayerNode[] = [];
+        const collection: PdfLayerCollection = this.loadedDocument.layers;
+        if (isNullOrUndefined(collection)) {
+            return layers;
+        }
+        for (let i: number = 0; i < collection.count; i++) {
+            const layerOrGroup: PdfLayer | PdfLayerGroup = collection.at(i);
+            if (layerOrGroup._isGroup) {
+                const groupLayer: LayerGroup = this.getLayerGroup(layerOrGroup as PdfLayerGroup);
+                layers.push(groupLayer);
+            }
+            else {
+                const layer: Layer = this.getLayer(layerOrGroup as PdfLayer);
+                if (isNullOrUndefined(layer.layerId)) {
+                    continue;
+                }
+                layers.push(layer);
+            }
+        }
+        this.applyRadioGroups(layers);
+        return layers;
+    }
+
+    /**
+     * Converts the specified PDF layer object into a Layer instance
+     * and recursively populates its child layers.
+     *
+     * @param {PdfLayer} source - The source PDF layer object.
+     * @returns {Layer} The populated Layer instance.
+     * @private
+     */
+    private getLayer(source: PdfLayer): Layer {
+        const layer: Layer = new Layer();
+        layer.name = source.name;
+        layer.isVisible = source.visible;
+        layer.isLocked = source.locked;
+        layer.printState = this.toLayerPrintState(source.printState);
+        layer.layers = [];
+        layer.layerId = this.getPdfLayerId(source);
+        if (source.layers && source.layers.count > 0) {
+            for (let i: number = 0; i < source.layers.count; i++) {
+                const child: Layer = this.getLayer(source.layers.at(i) as PdfLayer);
+                if (isNullOrUndefined(child.layerId)) {
+                    continue;
+                }
+                layer.layers.push(child);
+            }
+        }
+        return layer;
+    }
+
+    /**
+     * Converts the specified PDF layer group into a LayerGroup instance and
+     * recursively populates its child layers and groups.
+     *
+     * @param {PdfLayerGroupany} source - The source PDF layer group.
+     * @returns {LayerGroup} The populated LayerGroup instance.
+     * @private
+     */
+    private getLayerGroup(source: PdfLayerGroup): LayerGroup {
+        const group: LayerGroup = new LayerGroup();
+        group.name = source.name;
+        group.layers = [];
+        if (source.count > 0) {
+            for (let i: number = 0; i < source.count; i++) {
+                const child: PdfLayerGroup | PdfLayer = source.at(i);
+                if (child._isGroup) {
+                    const childGroup: LayerGroup = this.getLayerGroup(child as PdfLayerGroup);
+                    group.layers.push(childGroup);
+                }
+                else {
+                    const childLayer: Layer = this.getLayer(child as PdfLayer);
+                    if (isNullOrUndefined(childLayer.layerId)) {
+                        continue;
+                    }
+                    group.layers.push(childLayer);
+                }
+            }
+        }
+        return group;
+    }
+
+    /**
+     * Iterates document.layerRadioGroups and stamps radioGroupId onto matching Layer instances.
+     * @param {LayerNode} layers - The layer whose parent is required.
+     * @returns {void}
+     * @private
+     */
+    private applyRadioGroups(layers: LayerNode[]): void {
+        const radioGroups: PdfLayerRadioGroupCollection = this.loadedDocument.layerRadioGroups;
+        if (isNullOrUndefined(radioGroups) || !radioGroups.count) {
+            return;
+        }
+        for (let i: number = 0; i < radioGroups.count; i++) {
+            const radioGroup: PdfLayerRadioGroup = radioGroups.itemAt(i);
+            if (isNullOrUndefined(radioGroup)) {
+                continue;
+            }
+            const groupId: string = 'radio_group_' + i;
+            const count: number = radioGroup.count;
+            for (let j: number = 0; j < count; j++) {
+                const radioLayerGroup: PdfLayer = radioGroup.itemAt(j);
+                if (isNullOrUndefined(radioLayerGroup)) {
+                    continue;
+                }
+                const layerId: string = this.getPdfLayerId(radioLayerGroup);
+                if (!isNullOrUndefined(layerId)) {
+                    const matchedLayer: Layer | null = this.findViewerLayerById(layers, layerId);
+                    if (matchedLayer) {
+                        matchedLayer.radioGroupId = groupId;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Helper to find a Layer by layerId in the viewer-side tree.
+     * @param {LayerNode} nodes - The layer whose parent is required.
+     * @param {string} layerId - The layer whose parent is required.
+     * @returns {Layer} - return the layer
+     * @private
+     */
+    private findViewerLayerById(nodes: LayerNode[], layerId: string): Layer | null {
+        for (const node of nodes) {
+            if (node instanceof Layer) {
+                if (node.layerId === layerId) {
+                    return node;
+                }
+            }
+            if (node.layers && node.layers.length > 0) {
+                const child: Layer | null = this.findViewerLayerById(node.layers, layerId);
+                if (child) {
+                    return child;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Returns the stable identity of the specified PDF layer object.
+     *
+     * @param {PdfLayer} source - The source PDF layer object.
+     * @returns {string} The dictionary object id; `undefined` when not available.
+     * @private
+     */
+    private getPdfLayerId(source: PdfLayer): string | undefined {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return source._layerId ? source._layerId : undefined;
+    }
+
+    /**
+     * Adds a new layer to the document's layer collection.
+     *
+     * @param {string} name - Name of the new layer.
+     * @param {boolean} visible - Visibility of the new layer.
+     * @param {PdfLayer | PdfLayerGroup} parent - Parent layer for a nested layer.
+     * @param {string} layerId - layer id
+     * @private
+     * @returns {string} The dictionary id of the created PdfLayer
+     */
+    public addLayerToDocument(name: string, visible: boolean, parent?: PdfLayer | PdfLayerGroup, layerId?: string): string | undefined {
+        let pdfLayer: PdfLayer;
+        if (!isNullOrUndefined(parent) && parent instanceof PdfLayer && parent.layers) {
+            pdfLayer = parent.layers.add(name, visible);
+        }
+        else if (!isNullOrUndefined(parent) && parent instanceof PdfLayerGroup) {
+            pdfLayer = parent.add(name, visible);
+        }
+        else {
+            pdfLayer = this.loadedDocument.layers.add(name, visible);
+        }
+        if (layerId) {
+            pdfLayer._layerId = layerId;
+        }
+        return this.getPdfLayerId(pdfLayer);
+    }
+
+    /**
+     * Adds a new layer group to the document's layer collection.
+     *
+     * @param {string} name - Name of the new group.
+     * @param {PdfLayer | PdfLayerGroup} parent - Parent layer for a nested group; null for a root group.
+     * @private
+     * @returns {void} The PDF layer instance of the created group.
+     */
+    public addGroupToDocument(name: string, parent?: PdfLayer | PdfLayerGroup): void {
+        if (!isNullOrUndefined(parent) && parent instanceof PdfLayer && parent.layers) {
+            parent.layers.addGroup(name);
+        }
+        else if (!isNullOrUndefined(parent) && parent instanceof PdfLayerGroup) {
+            parent.addGroup(name);
+        }
+        else {
+            this.loadedDocument.layers.addGroup(name);
+        }
+    }
+
+    /**
+     * Saves layer changes, including removed, added, and modified layers,
+     * from the layer view module to the loaded PDF document.
+     * @returns {void} - save the layer
+     * @private
+     */
+    private saveLayers(): void {
+        const layerView: LayerView = this.pdfViewer.layerViewModule;
+        if (isNullOrUndefined(layerView)) {
+            return;
+        }
+        this.saveRemovedLayers(layerView.getRemovedLayers());
+        this.saveAddedLayers(layerView.getAddedLayers());
+        this.saveLayerCollection(layerView.getEditLayers(), this.loadedDocument.layers);
+        // this.syncLayerOrder(layerView.getLayers(), this.loadedDocument.layers)
+    }
+
+    /**
+     * Saves removed layers to the PDF document.
+     *
+     * @param {Layer[]} removedLayers - Collection of removed layers.
+     * @returns {void} - save the removed layer
+     * @private
+     */
+    private saveRemovedLayers(removedLayers: LayerNode[]): void {
+        if (isNullOrUndefined(removedLayers) || removedLayers.length === 0) {
+            return;
+        }
+        const rootCollection: PdfLayerCollection = this.loadedDocument.layers;
+        if (isNullOrUndefined(rootCollection)) {
+            return;
+        }
+        for (const layer of removedLayers) {
+            if (isNullOrUndefined((layer as Layer).layerId)) {
+                continue;
+            }
+            this.removeLayerById(rootCollection, (layer as Layer).layerId);
+        }
+    }
+
+    /**
+     * Recursively locates the layer with the specified dictionary id in the
+     * given collection and removes it.
+     * @param {PdfLayerCollection} collection - The collection to search.
+     * @param {string} targetId - PdfLayer._layerId to match.
      * @private
      * @returns {void}
      */
-    public getBookmarks(jsonObject: any): any {
+    private removeLayerById(collection: PdfLayerCollection, targetId: string): void {
+        if (isNullOrUndefined(collection) || !collection.count) {
+            return;
+        }
+        for (let i: number = 0; i < collection.count; i++) {
+            const layer: PdfLayer | PdfLayerGroup = collection.at(i);
+            if (this.getPdfLayerId(layer as PdfLayer) === targetId) {
+                collection.remove(layer as PdfLayer);
+                return;
+            }
+            else if (layer instanceof PdfLayerGroup && layer._isGroup && layer.count > 0) {
+                const countBefore: number = layer.count;
+                this.removeLayerById(layer, targetId);
+                if (layer.count < countBefore) {
+                    return;
+                }
+            }
+            else {
+                if (layer instanceof PdfLayer && layer.layers && layer.layers.count > 0) {
+                    const countBefore: number = layer.layers.count;
+                    this.removeLayerById(layer.layers, targetId);
+                    if (layer.layers.count < countBefore) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Writes the layers that were added through the panel into the document.
+     *
+     * The document is re-created from the loaded byte array before it is saved,
+     * so a layer added during the session has to be created again here.
+     *
+     * @param {Layer[]} addedLayers - The layers that were added.
+     * @private
+     * @returns {void}
+     */
+    private saveAddedLayers(addedLayers: LayerNode[]): void {
+        if (isNullOrUndefined(addedLayers) || addedLayers.length === 0) {
+            return;
+        }
+        const rootCollection: PdfLayerCollection = this.loadedDocument ? this.loadedDocument.layers : null;
+        if (isNullOrUndefined(rootCollection)) {
+            return;
+        }
+        for (const layer of addedLayers) {
+            if (isNullOrUndefined(layer) || isNullOrUndefined(layer.name)) {
+                continue;
+            }
+            let parentPdfLayer: PdfLayer | PdfLayerGroup = null;
+            if (layer instanceof LayerGroup) {
+                const parent: LayerNode = this.findParentLayer(layer);
+                if (!isNullOrUndefined(parent)) {
+                    parentPdfLayer = this.findPdfLayerByName(rootCollection, parent.name);
+                }
+                this.addGroupToDocument(layer.name, parentPdfLayer);
+            }
+            else if (layer instanceof Layer) {
+                if (!isNullOrUndefined(layer.layerId) && !isNullOrUndefined(this.findPdfLayerById(rootCollection, layer.layerId))) {
+                    continue;
+                }
+                const parent: LayerNode = this.findParentLayer(layer);
+                if (!isNullOrUndefined(parent)) {
+                    parentPdfLayer = this.findPdfLayerByName(rootCollection, parent.name);
+                }
+                this.addLayerToDocument(layer.name, layer.isVisible, parentPdfLayer, layer.layerId);
+            }
+        }
+    }
+
+    /**
+     * Finds the parent layer of the specified layer in the layer collection.
+     *
+     * @param {LayerNode} layer - The layer whose parent is required.
+     * @returns {LayerNode | null} The parent layer; otherwise, null.
+     * @private
+     */
+    private findParentLayer(layer: LayerNode): LayerNode | null {
+        const layerView: LayerView = this.pdfViewer.layerViewModule;
+        const parentInfo: { parent: LayerNode, collection: LayerNode[] } = layerView.findParentLayerInfo(layer);
+        return parentInfo ? parentInfo.parent : null;
+    }
+
+    /**
+     * Finds a layer by its name in the given collection.
+     *
+     * @param {PdfLayerCollection} collection - The collection to search.
+     * @param {string} name - The layer name.
+     * @returns {PdfLayer | PdfLayerGroup | null} The matching layer; null when not found.
+     *
+     * @private
+     */
+    private findPdfLayerByName(collection: PdfLayerCollection, name: string): PdfLayer | PdfLayerGroup | null {
+        if (isNullOrUndefined(collection) || collection.count === 0 || isNullOrUndefined(name)) {
+            return null;
+        }
+        for (let i: number = 0; i < collection.count; i++) {
+            const layer: PdfLayer | PdfLayerGroup = collection.at(i);
+            if (layer && layer.name === name) {
+                return layer;
+            }
+            if (layer instanceof PdfLayerGroup && layer._isGroup && layer.count > 0) {
+                const result: PdfLayer = this.findPdfLayerByName(layer, name) as PdfLayer;
+                if (result) {
+                    return result;
+                }
+            }
+            else if (layer instanceof PdfLayer && layer.layers && layer.layers.count > 0) {
+                const result: PdfLayer = this.findPdfLayerByName(layer.layers, name) as PdfLayer;
+                if (result) {
+                    return result;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Saves the specified layer collection.
+     *
+     * @param {Layer[]} layers - Layer collection.
+     * @param {PdfLayerCollection} collection - PDF layer collection.
+     * @returns {void}
+     * @private
+     */
+    private saveLayerCollection(layers: Layer[], collection: PdfLayerCollection): void {
+        if (isNullOrUndefined(collection)) {
+            return;
+        }
+        for (const layer of layers) {
+            let target: PdfLayer = null;
+            if (!isNullOrUndefined(layer.layerId)) {
+                target = this.findPdfLayerById(collection, layer.layerId) as PdfLayer;
+            }
+            if (!isNullOrUndefined(target)) {
+                target.name = layer.name;
+                target.locked = layer.isLocked;
+                target.printState = this.toPdfPrintState(layer.printState);
+                if (target.visible !== layer.isVisible) {
+                    target.visible = layer.isVisible;
+                }
+            }
+        }
+    }
+
+    /**
+     * Recursively locates the layer with the specified dictionary id.
+     *
+     * @param {PdfLayerCollection} collection - The collection to search.
+     * @param {string} targetId - PdfLayer._layerIdto match.
+     * @returns {PdfLayer | PdfLayerGroup | null} The matching layer; null when not found.
+     * @private
+     */
+    public findPdfLayerById(collection: PdfLayerCollection, targetId: string): PdfLayer | PdfLayerGroup | null {
+        if (isNullOrUndefined(collection) || collection.count === 0) {
+            return null;
+        }
+        for (let i: number = 0; i < collection.count; i++) {
+            const layer: PdfLayer | PdfLayerGroup = collection.at(i);
+            if (this.getPdfLayerId(layer as PdfLayer) === targetId) {
+                return layer;
+            }
+            else if (layer instanceof PdfLayerGroup && layer._isGroup && layer.count > 0) {
+                const groupResult: PdfLayer = this.findPdfLayerById(layer, targetId) as PdfLayer;
+                if (!isNullOrUndefined(groupResult)) {
+                    return groupResult;
+                }
+            }
+            else {
+                if (layer instanceof PdfLayer && layer.layers && layer.layers.count > 0) {
+                    const result: PdfLayer = this.findPdfLayerById(layer.layers, targetId) as PdfLayer;
+                    if (!isNullOrUndefined(result)) {
+                        return result;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Recursively locates the layer with the specified name.
+     *
+     * @param {PdfLayerCollection} collection - The collection to search.
+     * @param {string} targetName - PdfLayer._layerIdto match.
+     * @returns {PdfLayer | PdfLayerGroup | null} The matching layer; null when not found.
+     * @private
+     */
+    public findPdfGroupByName(collection: PdfLayerCollection, targetName: string): PdfLayer | PdfLayerGroup | null {
+        if (isNullOrUndefined(collection) || collection.count === 0) {
+            return null;
+        }
+        for (let i: number = 0; i < collection.count; i++) {
+            const layer: PdfLayer | PdfLayerGroup = collection.at(i);
+            if (layer && layer._isGroup && layer.name === targetName) {
+                return layer;
+            }
+            else {
+                if (layer instanceof PdfLayerGroup && layer._isGroup && layer.count > 0) {
+                    const result: PdfLayerGroup = this.findPdfGroupByName(layer, targetName) as PdfLayerGroup;
+                    if (!isNullOrUndefined(result)) {
+                        return result;
+                    }
+                }
+                else if (layer instanceof PdfLayer && layer.layers.count > 0 && layer.layers) {
+                    const result: PdfLayerGroup = this.findPdfGroupByName(layer.layers, targetName) as PdfLayerGroup;
+                    if (!isNullOrUndefined(result)) {
+                        return result;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Finds the annotation layer associated with the specified identifier.
+     *
+     * @param {string} id - Annotation layer identifier.
+     * @private
+     * @returns {PdfLayer | null} The matching layer; otherwise, null.
+     */
+    public findAnnotationLayerById(id: string): PdfLayer | null {
+        return this.findAnnotationLayer(id, this.loadedDocument.layers);
+    }
+
+    /**
+     * Finds the annotation layer in the specified layer collection.
+     *
+     * @param {string} id - Annotation layer identifier.
+     * @param {PdfLayerCollection} collection - Layer collection to search.
+     * @returns {PdfLayer | null} The matching layer; otherwise, null.
+     * @private
+     */
+    private findAnnotationLayer(id: string, collection: PdfLayerCollection): PdfLayer | null {
+        for (let i: number = 0; i < collection.count; i++) {
+            const layer: PdfLayer | PdfLayerGroup = collection.at(i);
+            if (layer instanceof PdfLayer && layer._layerId === id) {
+                return layer;
+            }
+            if (layer instanceof PdfLayerGroup && layer.count > 0) {
+                const result: PdfLayer | null = this.findAnnotationLayer(
+                    id, layer);
+                if (result) {
+                    return result;
+                }
+            }
+            if (layer instanceof PdfLayer && layer.layers && layer.layers.count > 0) {
+                const result: PdfLayer | null = this.findAnnotationLayer(
+                    id, layer.layers);
+                if (result) {
+                    return result;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Converts a library print state into the viewer print state.
+     *
+     * @param {PdfPrintState} state - The library PdfPrintState value.
+     * @returns {LayerPrintState} The matching LayerPrintState value.
+     * @private
+     */
+    private toLayerPrintState(state: PdfPrintState): LayerPrintState {
+        switch (state) {
+        case PdfPrintState.alwaysPrint:
+            return LayerPrintState.AlwaysPrint;
+        case PdfPrintState.neverPrint:
+            return LayerPrintState.NeverPrint;
+        default:
+            return LayerPrintState.PrintWhenVisible;
+        }
+    }
+
+    /**
+     * Converts a viewer print state into the library print state.
+     *
+     * @param {LayerPrintState} state - The viewer LayerPrintState value.
+     * @returns {PdfPrintState} The matching PdfPrintState value.
+     * @private
+     */
+    private toPdfPrintState(state: LayerPrintState): PdfPrintState {
+        switch (state) {
+        case LayerPrintState.AlwaysPrint:
+            return PdfPrintState.alwaysPrint;
+        case LayerPrintState.NeverPrint:
+            return PdfPrintState.neverPrint;
+        default:
+            return PdfPrintState.printWhenVisible;
+        }
+    }
+
+    /**
+     * Updates the PDF layer collection order to match the viewer layer tree.
+     *
+     * @param {LayerNode[]} viewerNodes - Viewer layer hierarchy.
+     * @param {PdfLayerCollection} pdfCollection - PDF layer collection to reorder.
+     * @returns {void}
+     * @private
+     */
+    private syncLayerOrder(viewerNodes: LayerNode[], pdfCollection: PdfLayerCollection): void {
+        let index: number = 0;
+        for (const viewerNode of viewerNodes) {
+            let pdfNode: PdfLayer | PdfLayerGroup;
+            if (viewerNode instanceof Layer) {
+                pdfNode = this.pdfViewer.pdfRendererModule.findPdfLayerById(
+                    this.pdfViewer.pdfRendererModule.loadedDocument.layers,
+                    viewerNode.layerId
+                );
+            } else {
+                pdfNode = this.pdfViewer.pdfRendererModule.findPdfGroupByName(
+                    this.pdfViewer.pdfRendererModule.loadedDocument.layers,
+                    viewerNode.name
+                );
+            }
+            if (!isNullOrUndefined(pdfNode)) {
+                pdfCollection.move(index, pdfNode);
+            }
+            if (viewerNode instanceof LayerGroup && viewerNode.layers && viewerNode.layers.length > 0) {
+                this.syncLayerOrder(viewerNode.layers, pdfNode as PdfLayerGroup);
+            }
+            index++;
+        }
+    }
+
+    /**
+     * @param {object} jsonObject - jsonObject
+     * @private
+     * @returns {void}
+     */
+    public getBookmarks(jsonObject: { bookmarkStyles?: string; uniqueId?: string; }): object | null | string {
         try {
             const bookmark: PdfBookmarkBase = this.loadedDocument.bookmarks;
             if (!isNullOrUndefined(bookmark) && Object.prototype.hasOwnProperty.call(jsonObject, 'bookmarkStyles')) {
@@ -1643,7 +2369,7 @@ export class PdfRenderer {
                     parentBookmark.Id = ++this.id;
                     parentBookmark.Title = pdfLoadedBookmark.title;
                     parentBookmark.Child = [];
-                    parentBookmark.FileName = !isNullOrUndefined((pdfLoadedBookmark as any).action) ? (pdfLoadedBookmark as any).action.toString() : '';
+                    parentBookmark.FileName = !isNullOrUndefined(pdfLoadedBookmark.action) ? pdfLoadedBookmark.action.toString() : '';
                     if (!isNullOrUndefined(bookmarkDestination) && !isNullOrUndefined(bookmarkDestination.page)) {
                         if (bookmarkDestination.page.rotation === PdfRotationAngle.angle90) {
                             parentBookmarkDestination.Y = this.convertPointToPixel(bookmarkDestination.page.size.width) -
@@ -1747,7 +2473,7 @@ export class PdfRenderer {
                 childrenBookmark.Title = title;
                 childrenBookmark.Id = this.id;
                 childrenBookmark.Child = [];
-                childrenBookmark.FileName = !isNullOrUndefined((child as any).action) ? (child as any).action.toString() : '';
+                childrenBookmark.FileName = !isNullOrUndefined(child.action) ? child.action.toString() : '';
                 const childrenBookmarkDestination: BookmarkDestination = new BookmarkDestination();
                 childrenBookmarkDestination.X = this.x;
                 childrenBookmarkDestination.Y = this.y;
@@ -1808,7 +2534,11 @@ export class PdfRenderer {
      * @private
      * @returns {void}
      */
-    public getHyperlinks(pageIndex: number): any {
+    public getHyperlinks(pageIndex: number): {
+        hyperlinks: string[]; hyperlinkBounds: AnnotBounds[]; linkAnnotations: AnnotBounds[];
+        linkPage: number[]; annotationLocationY: number[]; annotationLocationX: number[];
+        linkPageZoom: number[];
+    } {
         if (isNullOrUndefined(this.renderer)) {
             this.renderer = new PageRenderer(this.pdfViewer, this.pdfViewerBase);
         }
@@ -1932,12 +2662,12 @@ export class PdfRenderer {
     }
 
     /**
-     * @param {any} jsonObject - jsonObject
+     * @param {object} jsonObject - jsonObject
      * @param {boolean} isObjects - isObjects
      * @private
      * @returns {void}
      */
-    public exportFormFields(jsonObject: any, isObjects: boolean): Uint8Array {
+    public exportFormFields(jsonObject: { [key: string]: string | boolean }, isObjects: boolean): Uint8Array {
         const formFields: FormFieldsBase = new FormFieldsBase(this.pdfViewer, this.pdfViewerBase);
         formFields.saveFormFieldsData(jsonObject);
         formFields.saveFormFieldsDesignerData(jsonObject);
@@ -1947,7 +2677,7 @@ export class PdfRenderer {
         this.loadedDocument.form.exportEmptyFields = true;
         let dataFormat: DataFormat = DataFormat.json;
         if (Object.prototype.hasOwnProperty.call(jsonObject, 'formFieldDataFormat')) {
-            dataFormat = this.exportDataFormat(jsonObject['formFieldDataFormat']);
+            dataFormat = this.exportDataFormat(jsonObject['formFieldDataFormat'] as string);
         }
         const settings: PdfFormFieldExportSettings = new PdfFormFieldExportSettings();
         let fileName: string;
@@ -1963,26 +2693,31 @@ export class PdfRenderer {
     }
 
     /**
-     * @param {any} jsonObject - jsonObject
+     * @param {object} jsonObject - jsonObject
      * @private
-     * @returns {any} - any
+     * @returns {object} - the imported form fields
      */
-    public importFormFields(jsonObject: any): any {
+    public importFormFields(jsonObject: { [key: string]: string | boolean | Uint8Array }):
+    { PdfRenderedFormFields: PdfRenderedFields[]; } | null {
         try {
             let formFields: FormFieldsBase = new FormFieldsBase(this.pdfViewer, this.pdfViewerBase);
-            formFields.saveFormFieldsDesignerData(jsonObject);
-            const dataFormat: DataFormat = this.exportDataFormat(jsonObject['formFieldDataFormat']);
-            if (!this.isBase64(jsonObject['data']) && !this.isUint8Array(jsonObject['data'])) {
+            const formDesignerJson: { [key: string]: string | boolean } =
+                jsonObject as { [key: string]: string | boolean };
+            formFields.saveFormFieldsDesignerData(formDesignerJson);
+            const dataFormat: DataFormat = this.exportDataFormat(jsonObject['formFieldDataFormat'] as string);
+            const formFieldData: string | Uint8Array = jsonObject['data'] as string | Uint8Array;
+            if (!this.isBase64(formFieldData as string) && !this.isUint8Array(formFieldData)) {
+                let dataValue: string | object = formFieldData as string;
                 if (jsonObject['formFieldDataFormat'] === 'Json') {
-                    jsonObject['data'] = JSON.parse(jsonObject['data']);
+                    dataValue = JSON.parse(formFieldData as string);
                 }
                 const encoder: TextEncoder = new TextEncoder();
-                const uint8ArrayLike: Uint8Array = encoder.encode(jsonObject['data']);
+                const uint8ArrayLike: Uint8Array = encoder.encode(dataValue as string);
                 jsonObject['data'] = new Uint8Array(uint8ArrayLike);
 
             }
             if (Object.prototype.hasOwnProperty.call(jsonObject, 'formFieldDataFormat')) {
-                this.loadedDocument.importFormData(jsonObject['data'], dataFormat);
+                this.loadedDocument.importFormData(jsonObject['data'] as Uint8Array, dataFormat);
             }
             formFields = new FormFieldsBase(this.pdfViewer, this.pdfViewerBase);
             formFields.GetFormFields();
@@ -1994,7 +2729,7 @@ export class PdfRenderer {
         }
     }
 
-    private isUint8Array(value: any): boolean {
+    private isUint8Array(value: string | Uint8Array): boolean {
         return value instanceof Uint8Array;
     }
 
@@ -2100,7 +2835,7 @@ export class PdfRenderer {
                 const msgTag: string = 'extractImage_' + PdfViewerUtils.createGUID();
                 this.pdfViewerBase.pdfViewerRunner.addTask({ pageIndex: pageIndex, message: msgTag,
                     zoomFactor: this.pdfViewer.magnificationModule.zoomFactor, isTextNeed: false, size: size }, TaskPriorityLevel.Medium);
-                this.pdfViewerBase.pdfViewerRunner.onMessage(msgTag, function (event: any): void {
+                this.pdfViewerBase.pdfViewerRunner.onMessage(msgTag, function (event: MessageEvent): void {
                     if (event.data.message === msgTag) {
                         const canvas: HTMLCanvasElement = document.createElement('canvas');
                         const { value, width, height } = event.data;
@@ -2145,7 +2880,7 @@ export class PdfRenderer {
                         zoomFactor: this.pdfViewer.magnificationModule.zoomFactor, isTextNeed: false,
                         size: size }, TaskPriorityLevel.Medium);
                 }
-                this.pdfViewerBase.pdfViewerRunner.onMessage(msgTag, function (event: any): void {
+                this.pdfViewerBase.pdfViewerRunner.onMessage(msgTag, function (event: MessageEvent): void {
                     if (event.data.message === msgTag) {
                         const canvas: HTMLCanvasElement = document.createElement('canvas');
                         const { value, width, height } = event.data;
@@ -2171,55 +2906,75 @@ export class PdfRenderer {
     }
 
     /**
-     * @param {any} event - event
+     * @param {MessageEvent} event - The message event from the worker carrying the extracted text data.
      * @param {Function} [resolve] - An optional resolve function to complete a Promise when extraction is complete.
      * @param {number} [count] - An optional count of total expected results used for resolving multiple extractions.
-     * @param {any[]} [textCollections] - An optional array for accumulating text data results when processing in bulk.
      * @private
-     * @returns {any} - any
+     * @returns {void}
      */
-    public textExtractionOnmessage(event: any, resolve?: Function, count?: number): any {
+    public textExtractionOnmessage(event: MessageEvent, resolve?: Function, count?: number): void {
         let pageText: string = '';
         const textData: TextData[] = [];
-        if ((event.data.message.indexOf('extractText') !== -1) || event.data.message === 'renderThumbnail' || event.data.message === 'renderPreviewTileImage') {
-            const characterDetails: any = event.data.characterBounds;
+        const messageData: TextExtractionMessage = event.data as TextExtractionMessage;
+        if ((messageData.message.indexOf('extractText') !== -1) || messageData.message === 'renderThumbnail' || messageData.message === 'renderPreviewTileImage') {
+            const characterDetails: TextExtractionCharacter[] = messageData.characterBounds as TextExtractionCharacter[];
             for (let i: number = 0; i < characterDetails.length; i++) {
-                if (!event.data.isLayout && (characterDetails[parseInt(i.toString(), 10)].Text as string).indexOf('\r') !== -1) {
+                if (!messageData.isLayout && characterDetails[parseInt(i.toString(), 10)].Text.indexOf('\r') !== -1) {
                     pageText += '';
                 }
                 else {
                     pageText += characterDetails[parseInt(i.toString(), 10)].Text;
                 }
-                const bound: AnnotBounds = new AnnotBounds(this.convertPixelToPoint(characterDetails[parseInt(i.toString(), 10)].X),
-                                                           this.convertPixelToPoint(characterDetails[parseInt(i.toString(), 10)].Y),
-                                                           this.convertPixelToPoint(characterDetails[parseInt(i.toString(), 10)].Width),
-                                                           this.convertPixelToPoint(characterDetails[parseInt(i.toString(), 10)].Height));
+                let bound: AnnotBounds;
+                const entry: TextExtractionCharacter = characterDetails[parseInt(i.toString(), 10)];
+                if (messageData.message.indexOf('extractText') !== -1) {
+                    bound = new AnnotBounds(entry.X, entry.Y, entry.Width, entry.Height);
+                } else {
+                    bound = new AnnotBounds(
+                        this.convertPixelToPoint(entry.X),
+                        this.convertPixelToPoint(entry.Y),
+                        this.convertPixelToPoint(entry.Width),
+                        this.convertPixelToPoint(entry.Height)
+                    );
+                }
                 textData.push(new TextData(characterDetails[parseInt(i.toString(), 10)].Text, bound));
             }
-            if (!event.data.isAPI) {
-                let result: any = {};
-                if (event.data.isRenderText) {
-                    result.extractedTextDetails = { textDataCollection: textData, extractedText: pageText };
-                    result.textBounds = event.data.textBounds;
-                    result.textContent = event.data.textContent;
-                    result.rotation = event.data.rotation;
-                    result.pageText = event.data.pageText;
-                    result.characterBounds = event.data.characterBounds;
-                    result.isRenderText = event.data.isRenderText;
-                    result.pageIndex = event.data.pageIndex;
-                    result.jsonObject = event.data.jsonObject;
-                    result.requestType = event.data.requestType;
-                    result.annotationObject = event.data.annotationObject;
-                    result.isNeedToRender = event.data.isNeedToRender;
+            if (!messageData.isAPI) {
+                let result: object = {};
+                if (messageData.isRenderText) {
+                    (result as TextExtractionResult).extractedTextDetails = { textDataCollection: textData, extractedText: pageText };
+                    (result as TextExtractionResult).textBounds = messageData.textBounds;
+                    (result as TextExtractionResult).textContent = messageData.textContent;
+                    (result as TextExtractionResult).rotation = messageData.rotation;
+                    (result as TextExtractionResult).pageText = messageData.pageText;
+                    (result as TextExtractionResult).characterBounds = messageData.characterBounds;
+                    (result as TextExtractionResult).isRenderText = messageData.isRenderText;
+                    (result as TextExtractionResult).pageIndex = messageData.pageIndex;
+                    (result as TextExtractionResult).jsonObject = messageData.jsonObject;
+                    (result as TextExtractionResult).requestType = messageData.requestType;
+                    (result as TextExtractionResult).annotationObject = messageData.annotationObject;
+                    (result as TextExtractionResult).isNeedToRender = messageData.isNeedToRender;
                 }
                 else {
                     result = { textDataCollection: textData, extractedText: pageText,
-                        isRenderText: event.data.isRenderText, pageIndex: event.data.pageIndex,
-                        jsonObject: event.data.jsonObject, requestType: event.data.requestType,
-                        annotationObject: event.data.annotationObject, isNeedToRender: event.data.isNeedToRender };
+                        isRenderText: messageData.isRenderText, pageIndex: messageData.pageIndex,
+                        jsonObject: messageData.jsonObject, requestType: messageData.requestType,
+                        annotationObject: messageData.annotationObject, isNeedToRender: messageData.isNeedToRender };
                 }
                 const pageTextDataCollection: {[key: number]: PageTextData} = this.getPageTextDataCollection(result);
-                const documentTextCollection: any = this.getDocumentTextCollection(pageTextDataCollection);
+                // `getPageTextDataCollection` returns the wrapper only when `isRenderText` is set and the
+                // plain page map otherwise - a pre-existing cross-module shape difference.
+                const documentTextCollection: { uniqueId: string; documentTextCollection: { [key: number]: PageTextData }[];
+                    pageStartIndex: number; pageEndIndex: number; textBounds?: TextExtractionWordBounds[]; textContent?: string[];
+                    rotation?: number; characterBounds?: TextExtractionCharacter[]; requestType?: string; pageIndex?: number;
+                    annotationObject?: { [key: string]: string | boolean; }; isNeedToRender?: boolean; } | null =
+                    this.getDocumentTextCollection(
+                        pageTextDataCollection as { pageTextDataCollection: { [key: number]: PageTextData };
+                            jsonObject?: TextExtractionRequest;
+                            textBounds?: TextExtractionWordBounds[]; textContent?: string[]; rotation?: number;
+                            characterBounds?: TextExtractionCharacter[];
+                            requestType?: string; pageIndex?: number;
+                            annotationObject?: { [key: string]: string | boolean; }; isNeedToRender?: boolean; });
                 if (!isNullOrUndefined(documentTextCollection)) {
                     if (documentTextCollection.requestType === 'pageTextRequest') {
                         this.pdfViewerBase.pageTextRequestSuccess(documentTextCollection, documentTextCollection.pageIndex);
@@ -2235,13 +2990,13 @@ export class PdfRenderer {
                     }
                 }
             } else {
-                if ((event.data.message.indexOf('extractText') !== -1)) {
-                    pageText = event.data.pageText;
-                    const result: any = () => {
-                        if (event.data.options === ExtractTextOption.BoundsOnly) {
+                if ((messageData.message.indexOf('extractText') !== -1)) {
+                    pageText = messageData.pageText;
+                    const result: () => { textData?: TextData[]; pageText?: string } = () => {
+                        if (messageData.options === ExtractTextOption.BoundsOnly) {
                             return { textData };
                         }
-                        else if (event.data.options === ExtractTextOption.TextOnly) {
+                        else if (messageData.options === ExtractTextOption.TextOnly) {
                             return { pageText };
                         }
                         else {
@@ -2266,17 +3021,19 @@ export class PdfRenderer {
      * Handles the word text extraction message from the worker for a single page.
      * Extracts word-level data and bounds from worker response.
      *
-     * @param {any} event - The message event from the worker containing word text data.
+     * @param {MessageEvent} event - The message event from the worker containing word text data.
      * @param {Function} resolve - Promise resolve function.
      * @private
-     * @returns {any} - any
+     * @returns {void}
      */
-    public wordTextExtractionOnmessage(event: any, resolve?: Function): any {
+    public wordTextExtractionOnmessage(event: MessageEvent, resolve?: Function): void {
         if ((event.data.message.indexOf('extractText') !== -1)) {
             // Return words and bounds directly without looping
-            const words: string[] = event.data.textContent || [];
-            const wordBounds: any[] = event.data.textBounds || [];
-            const result: any = { words, wordBounds };
+            const data: { textContent?: string[]; textBounds?: TextExtractionWordBounds[]; } =
+                event.data as { textContent?: string[]; textBounds?: TextExtractionWordBounds[]; };
+            const words: string[] = data.textContent || [];
+            const wordBounds: object[] = (data.textBounds as object[]) || [];
+            const result: { words: string[]; wordBounds: object[] } = { words, wordBounds };
             resolve(result);
         }
     }
@@ -2302,8 +3059,10 @@ export class PdfRenderer {
         });
     }
 
-    private extractTextFromCharacterDetails(characterDetails: any[], cropBox: number[], isLayout: boolean, options?: ExtractTextOption,
-                                            documentPageText?: string): any {
+    private extractTextFromCharacterDetails(characterDetails: { Text: string; X?: number; Y?: number; Width?: number; Height?: number;
+        Bounds?: { X: number; Y: number; Width: number; Height: number }; }[], cropBox: number[], isLayout: boolean,
+                                            options?: ExtractTextOption,
+                                            documentPageText?: string): { textData?: TextData[]; pageText?: string } {
         let pageText: string = '';
         const textData: TextData[] = [];
         if (characterDetails.length > 0) {
@@ -2342,7 +3101,8 @@ export class PdfRenderer {
     }
 
     private textExtraction(startIndex: number, endIndex: number, options: ExtractTextOption, isAPI: boolean, isLayout?: boolean,
-                           isRenderText?: boolean, jsonObject?: any, requestType?: string, annotationObject?: any):
+                           isRenderText?: boolean, jsonObject?: TextExtractionRequest, requestType?: string,
+                           annotationObject?: { [key: string]: string | boolean }):
         Promise<{ textData: TextDataSettingsModel[]; pageText: string } | { pageText: string } | { textData: TextDataSettingsModel[] }> {
         // eslint-disable-next-line @typescript-eslint/no-this-alias
         const proxy: PdfRenderer = this;
@@ -2360,13 +3120,13 @@ export class PdfRenderer {
 
             endIndex = Math.min(endIndex, proxy.pdfViewer.pageCount - 1);
             const count: number = endIndex - startIndex + 1;
-            const fetchTextCollection: any = (i: number) =>
+            const fetchTextCollection: (i: number) => CachedPageTextCollection | null = (i: number) =>
                 proxy.pdfViewerBase.documentTextCollection[parseInt(i.toString(), 10)]
                     // eslint-disable-next-line max-len
-                    ? proxy.pdfViewerBase.documentTextCollection[parseInt(i.toString(), 10)][parseInt(i.toString(), 10)]
+                    ? proxy.pdfViewerBase.documentTextCollection[parseInt(i.toString(), 10)][parseInt(i.toString(), 10)] as CachedPageTextCollection
                     : null;
-            const processPage: any = (i: number, msg: string) => {
-                const documentTextCollection: any = fetchTextCollection(i);
+            const processPage: (i: number, msg: string) => void = (i: number, msg: string) => {
+                const documentTextCollection: CachedPageTextCollection = fetchTextCollection(i) as CachedPageTextCollection;
 
                 if (isNullOrUndefined(documentTextCollection) || (!isNullOrUndefined(documentTextCollection) &&
                     (((options === ExtractTextOption.BoundsOnly || options === ExtractTextOption.TextAndBounds) &&
@@ -2388,15 +3148,16 @@ export class PdfRenderer {
                         annotationObject: annotationObject,
                         isAPI: isAPI
                     }, !isAPI ? TaskPriorityLevel.Low : TaskPriorityLevel.Medium);
-                    proxy.pdfViewerBase.pdfViewerRunner.onMessage(msg, (event: any) => {
+                    proxy.pdfViewerBase.pdfViewerRunner.onMessage(msg, (event: MessageEvent) => {
                         if ((event.data.message.indexOf('extractText') !== -1)) {
                             proxy.textExtractionOnmessage(event, resolve, count);
                         }
                     });
                 } else {
-                    const cropBox: any = proxy.loadedDocument.getPage(i).cropBox;
-                    const result: any = proxy.extractTextFromCharacterDetails(documentTextCollection.TextData, cropBox,
-                                                                              isLayout, options, documentTextCollection.PageText);
+                    const cropBox: number[] = proxy.loadedDocument.getPage(i).cropBox;
+                    const result: { textData?: TextData[]; pageText?: string } =
+                        proxy.extractTextFromCharacterDetails(documentTextCollection.TextData, cropBox,
+                                                              isLayout, options, documentTextCollection.PageText);
                     proxy.textCollections.push(result);
                     if (count === 1) {
                         resolve(result);
@@ -2412,7 +3173,8 @@ export class PdfRenderer {
             if (isAPI) {
                 msg = 'extractText_' + PdfViewerUtils.createGUID();
             }
-            if ((!isAPI && proxy.pdfViewer.extractTextOption !== ExtractTextOption.None) || isAPI) {
+            if ((!isAPI && (proxy.pdfViewer.extractTextOption !== ExtractTextOption.None ||
+                requestType === 'pdfTextSearchRequest')) || isAPI) {
                 for (let i: number = startIndex; i <= endIndex; i++) {
                     processPage(i, msg);
                 }
@@ -2450,7 +3212,7 @@ export class PdfRenderer {
                 isLayout: isLayout,
                 isAPI: true
             }, TaskPriorityLevel.Medium);
-            proxy.pdfViewerBase.pdfViewerRunner.onMessage(msg, (event: any) => {
+            proxy.pdfViewerBase.pdfViewerRunner.onMessage(msg, (event: MessageEvent) => {
                 if ((event.data.message.indexOf('extractText') !== -1)) {
                     proxy.wordTextExtractionOnmessage(event, resolve);
                 }
@@ -2458,24 +3220,30 @@ export class PdfRenderer {
         });
     }
 
-    private getCharacterBounds(pageIndex: number): any {
-        const documentIndex: any =
-        this.pdfViewerBase.documentTextCollection[parseInt(pageIndex.toString(), 10)][parseInt(pageIndex.toString(), 10)];
-        return documentIndex.textData || documentIndex.TextData;
+    private getCharacterBounds(pageIndex: number): TextExtractionCharacter[] {
+        const documentIndex: CachedPageTextCollection =
+        this.pdfViewerBase.documentTextCollection[parseInt(pageIndex.toString(), 10)][parseInt(pageIndex.toString(), 10)] as
+            CachedPageTextCollection;
+        return (documentIndex.textData || documentIndex.TextData) as TextExtractionCharacter[];
     }
 
 
     /**
-     * @param {any} textData - It describes about the text data
+     * @param {object} textData - It describes about the text data
      * @private
-     * @returns {any} - any
+     * @returns {object} - the collected page text data
      */
-    public getPageTextDataCollection(textData: any): any {
+    public getPageTextDataCollection(textData: TextExtractionResult):
+    { pageTextDataCollection: { [key: number]: PageTextData }; textBounds?: TextExtractionWordBounds[]; textContent?: string[];
+        rotation?: number; characterBounds?: TextExtractionCharacter[]; jsonObject?: TextExtractionRequest;
+        requestType?: string; pageIndex?: number; annotationObject?: { [key: string]: string | boolean; };
+        isNeedToRender?: boolean; } | { [key: number]: PageTextData } | null {
         const pageTextDataCollection: { [key: number]: PageTextData } = {};
         if (!isNullOrUndefined(textData)) {
-            let textDetails: any = textData;
+            let textDetails: { textDataCollection: TextData[]; extractedText: string; } =
+                textData as { textDataCollection: TextData[]; extractedText: string; };
             if (textData.isRenderText) {
-                textDetails = textData.extractedTextDetails;
+                textDetails = textData.extractedTextDetails as { textDataCollection: TextData[]; extractedText: string; };
                 textDetails.extractedText = textData.pageText;
             }
             pageTextDataCollection[textData.pageIndex] =
@@ -2498,11 +3266,19 @@ export class PdfRenderer {
     }
 
     /**
-     * @param {any} value - It describes about the value
+     * @param {object} value - It describes about the value
      * @private
-     * @returns {any} - any
+     * @returns {object} - the collected document text data
      */
-    public getDocumentTextCollection(value: any): any {
+    public getDocumentTextCollection(value: { pageTextDataCollection: { [key: number]: PageTextData };
+        jsonObject?: TextExtractionRequest;
+        textBounds?: TextExtractionWordBounds[]; textContent?: string[]; rotation?: number; characterBounds?: TextExtractionCharacter[];
+        requestType?: string; pageIndex?: number; annotationObject?: { [key: string]: string | boolean; };
+        isNeedToRender?: boolean; }):
+        { uniqueId: string; documentTextCollection: { [key: number]: PageTextData }[]; pageStartIndex: number;
+            pageEndIndex: number; textBounds?: TextExtractionWordBounds[]; textContent?: string[]; rotation?: number;
+            characterBounds?: TextExtractionCharacter[]; requestType?: string; pageIndex?: number;
+            annotationObject?: { [key: string]: string | boolean; }; isNeedToRender?: boolean; } | null | undefined {
         const pageStartIndex: number = !isNullOrUndefined(value.jsonObject.pageStartIndex) ? value.jsonObject.pageStartIndex :
             value.jsonObject.pageIndex;
         const pageEndIndex: number = !isNullOrUndefined(value.jsonObject.pageEndIndex) ? value.jsonObject.pageEndIndex :
@@ -2510,8 +3286,8 @@ export class PdfRenderer {
         const pageCount: number = this.loadedDocument.pageCount;
         const endNumber: number = !isNullOrUndefined(value.jsonObject.pageStartIndex) ? (pageEndIndex - pageStartIndex) : (pageCount);
         if (!isNullOrUndefined(value)) {
-            const collection: any = value.isNeedToRender ? this.pdfViewer.textSearchModule.findTextDocumentCollection :
-                this.documentTextCollection;
+            const collection: { [key: number]: PageTextData }[] = value.isNeedToRender ?
+                this.pdfViewer.textSearchModule.findTextDocumentCollection : this.documentTextCollection;
             collection.push(value.pageTextDataCollection);
             if (collection.length === endNumber) {
                 return({ uniqueId : value.jsonObject.uniqueId,
@@ -2529,6 +3305,8 @@ export class PdfRenderer {
 
                 });
             }
+            // The page collection is not complete yet - no document collection is produced.
+            return undefined;
         }
         else {
             return (null);
@@ -2546,25 +3324,28 @@ export class PdfRenderer {
         });
     }
 
-    private extractTextDetailsWithPageSize(pageIndex: number, isRenderText?: boolean, jsonObject?: any, requestType?: string,
-                                           annotationObject?: any): void {
+    private extractTextDetailsWithPageSize(pageIndex: number, isRenderText?: boolean,
+                                           jsonObject?: TextExtractionRequest,
+                                           requestType?: string,
+                                           annotationObject?: { [key: string]: string | boolean }): void {
         const pageTextDataCollection: { [key: number]: PageTextData } = {};
         this.textExtraction(pageIndex, pageIndex, null, false, true, isRenderText, jsonObject, requestType, annotationObject);
     }
 
 
     /**
-     * @param {any} jsonObject - jsonObject
+     * @param {object} jsonObject - jsonObject
      * @param {string} requestType - It describes about the request type
-     * @param {any} annotationObject - It describes about the annotation object
+     * @param {object} annotationObject - It describes about the annotation object
      * @private
      * @returns {void}
      */
-    public getDocumentText(jsonObject: any, requestType?: string, annotationObject?: any): void {
+    public getDocumentText(jsonObject: TextExtractionRequest,
+                           requestType?: string, annotationObject?: { [key: string]: string | boolean; }): void {
         const pageStartIndex: number = !isNullOrUndefined(jsonObject.pageStartIndex) ? jsonObject.pageStartIndex : jsonObject.pageIndex;
         const pageEndIndex: number = !isNullOrUndefined(jsonObject.pageEndIndex) ? jsonObject.pageEndIndex : jsonObject.pageIndex + 1;
         const pageCount: number = this.loadedDocument.pageCount;
-        if (this.pdfViewer.extractTextOption !== ExtractTextOption.None) {
+        if (this.pdfViewer.extractTextOption !== ExtractTextOption.None || requestType === 'pdfTextSearchRequest') {
             for (let pageIndex: number = pageStartIndex; pageIndex < pageEndIndex; pageIndex++) {
                 this.extractTextDetailsWithPageSize(pageIndex, true, jsonObject, requestType, annotationObject);
             }
@@ -2614,16 +3395,18 @@ export class SizeBase {
  * @hidden
  */
 export class Annotations {
-    public textMarkupAnnotation: any;
-    public shapeAnnotation: any;
-    public measureShapeAnnotation: any;
-    public stampAnnotations: any;
-    public stickyNotesAnnotation: any;
-    public freeTextAnnotation: any;
-    public signatureAnnotation: any;
-    public signatureInkAnnotation: any;
-    public redactionAnnotation: any;
-    public annotationOrder: any;
+    public textMarkupAnnotation: TextMarkupAnnotationBase[];
+    public shapeAnnotation: ShapeAnnotationBase[];
+    public measureShapeAnnotation: MeasureShapeAnnotationBase[];
+    public stampAnnotations: StampAnnotationBase[];
+    public stickyNotesAnnotation: PopupAnnotationBase[];
+    public freeTextAnnotation: FreeTextAnnotationBase[];
+    public signatureAnnotation: SignatureAnnotationBase[];
+    public signatureInkAnnotation: InkSignatureAnnotation[];
+    public redactionAnnotation: RedactionAnnotationBase[];
+    public annotationOrder: (ShapeAnnotationBase | MeasureShapeAnnotationBase | TextMarkupAnnotationBase |
+    FreeTextAnnotationBase | PopupAnnotationBase | LinkAnnotationBase | RedactionAnnotationBase |
+    SignatureAnnotationBase | InkSignatureAnnotation | StampAnnotationBase)[];
 }
 
 /**

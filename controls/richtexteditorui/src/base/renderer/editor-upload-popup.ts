@@ -3,7 +3,7 @@
 import { addClass, detach, isNullOrUndefined as isNOU } from '@syncfusion/ej2-base';
 import { Popup } from '@syncfusion/ej2-popups';
 import { FileInfo, Uploader } from '@syncfusion/ej2-inputs';
-import { RichTextEditorUI } from '../../richtexteditor-ui';
+import { RichTextEditorUI } from '../../richtexteditor-ui/index';
 import {
     BeforeFileUploadEventArgs,
     FileUploadingEventArgs,
@@ -16,8 +16,10 @@ import {
 /**
  * Type of media the upload popup handles. Kept local so the sub component does
  * not depend on the (still-incomplete) RTE-level enums; mirrors `MediaType`.
+ *
+ * @hidden
  */
-export type MediaUploadType = 'Images';
+export type MediaUploadType = 'Audios' | 'Images' | 'Videos';
 
 /**
  * Options used to configure an `EditorUploadPopup`. This is the `model`
@@ -186,6 +188,12 @@ export class EditorUploadPopup {
         case 'Images':
             addClass([popupElement], ['e-rte-image-upload-popup']);
             break;
+        case 'Videos':
+            addClass([popupElement], ['e-rte-video-upload-popup']);
+            break;
+        case 'Audios':
+            addClass([popupElement], ['e-rte-audio-upload-popup']);
+            break;
         default:
             break;
         }
@@ -231,38 +239,38 @@ export class EditorUploadPopup {
             dropArea: this.model.dropArea,
             enableRtl: this.parent.enableRtl,
             beforeUpload: (args: BeforeFileUploadEventArgs): void => {
-                args.source = this.model.type;
+                args.source = this.eventSource();
                 if (typeof this.model.beforeFileUpload === 'function') {
                     this.model.beforeFileUpload(args);
                 }
             },
             uploading: (args: FileUploadingEventArgs): void => {
-                args.source = this.model.type;
+                args.source = this.eventSource();
                 if (typeof this.model.fileUploading === 'function') {
                     this.model.fileUploading(args);
                 }
             },
             selected: (args: FileSelectedEventArgs): void => {
-                args.source = this.model.type;
+                args.source = this.eventSource();
                 if (typeof this.model.fileSelected === 'function') {
                     this.model.fileSelected(args);
                 }
                 setTimeout(() => this.updateUploadStatusVisibility(), 0);
             },
             success: (args: FileUploadSuccessEventArgs): void => {
-                args.source = this.model.type;
+                args.source = this.eventSource();
                 if (typeof this.model.fileUploadSuccess === 'function') {
                     this.model.fileUploadSuccess(args);
                 }
             },
             failure: (args: FileUploadFailedEventArgs): void => {
-                args.source = this.model.type;
+                args.source = this.eventSource();
                 if (typeof this.model.fileUploadFailed === 'function') {
                     this.model.fileUploadFailed(args);
                 }
             },
             removing: (args: FileRemovingEventArgs): void => {
-                args.source = this.model.type;
+                args.source = this.eventSource();
                 if (typeof this.model.fileRemoving === 'function') {
                     this.model.fileRemoving(args);
                 }
@@ -287,6 +295,16 @@ export class EditorUploadPopup {
      */
     public getInputElement(): HTMLInputElement | null {
         return this.isDestroyed ? null : this.uploadElement;
+    }
+
+    /**
+     * Returns the `source` reported on upload events. The 'Images' upload type
+     * reports 'Image' and the 'Videos' upload type reports 'Video'.
+     *
+     * @returns {string} Event source.
+     */
+    private eventSource(): string {
+        return this.model.type === 'Images' ? 'Image' : (this.model.type === 'Videos' ? 'Video' : (this.model.type === 'Audios' ? 'Audio' : this.model.type));
     }
 
     /** Opens the native file picker for the embedded uploader. */

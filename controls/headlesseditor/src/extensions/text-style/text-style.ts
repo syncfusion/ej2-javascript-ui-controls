@@ -1,7 +1,7 @@
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { AttributeDefinition } from '../../core/schema/types/attribute-definition';
 import type { MarkDefinition } from '../../core/schema/types/mark-definition';
-import { DOMOutputDescriptor, ExtensionDefinition, ExtensionDOMSpecs, ExtensionOptions, ExtensionScope} from '../types';
+import { DOMOutputDescriptor, ExtensionDefinition, ExtensionDOMSpecs, ExtensionOptions, ExtensionScope} from '../../core/extensions/types';
 import type { Command } from '../../core/commands/types';
 
 /** Attribute names on the `textStyle` mark. */

@@ -1,5 +1,5 @@
-import { defineExtension } from '../define-extension';
-import { ExtensionDefinition } from '../types';
+import { defineExtension } from '../../core/extensions/define-extension';
+import { ExtensionDefinition } from '../../core/extensions/types';
 import { NodeDefinition } from '../../core/schema/types/node-definition';
 
 /**

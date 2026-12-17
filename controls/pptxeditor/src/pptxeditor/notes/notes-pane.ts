@@ -12,11 +12,17 @@
 import { L10n } from '@syncfusion/ej2-base';
 import { isKeyDownHandled } from '../base/keyboard';
 import { NotesEvents, NotesEventName } from './notes-events';
-import { NotesLoadResult, NotesLoader, NotesModel, NotesPaneState, NotesSnapshot, notesToPlainText } from './notes-model';
+import { NotesLoadResult, NotesLoader, NotesModel, NotesSnapshot, notesToPlainText } from './notes-model';
+import { NotesPaneState } from './notes-public';
 import { NotesRenderer } from './notes-renderer';
 import { createL10n, formatLocale } from '../localization/localization';
 
-/** Public Notes Pane API exposed as `editor.notes`. * @private
+/**
+ * Notes Pane API exposed as `editor.notes`. Applications use the editor's
+ * `showNotes()` and `hideNotes()` methods instead.
+ *
+ * @internal
+ * @private
  */
 export interface NotesPaneModule {
     /** Shows the pane (expanded). */
@@ -34,7 +40,11 @@ export interface NotesPaneModule {
     getCurrentSlideNotes(): string;
 }
 
-/** Host contract implemented by `PptxEditor`. * @private
+/**
+ * Host contract implemented by `PptxEditor`.
+ *
+ * @internal
+ * @private
  */
 export interface NotesPaneHost {
     /** Editor root element. */
@@ -53,13 +63,29 @@ export interface NotesPaneHost {
     onNotesPaneStateChanged(): void;
     /** Announces a status message. */
     announce(message: string): void;
+    /** The pane was built (pane and body given) or removed (both null): the editing module attaches or detaches here. */
+    onNotesDom?(pane: HTMLElement | null, body: HTMLElement | null): void;
+    /** The notes were painted again (the editing module redraws its caret). */
+    onNotesPainted?(): void;
+    /** True while the notes can be edited (the placeholder then invites a click instead of saying there are none). */
+    readonly notesEditable?: boolean;
 }
 
 const PANE_CLASS: string = 'ej2-pptx-notes-pane';
 
+/** Smallest height of the notes pane (header plus a line or two of text). */
+const MIN_PANE_HEIGHT_PX: number = 64;
+
+/** Height always left to the slide above the pane. */
+const MIN_SLIDE_AREA_PX: number = 160;
+
+/** Pixels one arrow key press on the resize handle moves the pane edge. */
+const KEY_RESIZE_STEP_PX: number = 16;
+
 /**
  * Notes Pane controller.
  *
+ * @internal
  * @private
  */
 export class NotesPane implements NotesPaneModule {
@@ -73,8 +99,12 @@ export class NotesPane implements NotesPaneModule {
     }
     private paneEl: HTMLElement | null = null;
     private bodyEl: HTMLElement | null = null;
-    private titleEl: HTMLElement | null = null;
     private lastSlideIndex: number;
+    private keepScroll: boolean = false;
+    /** Height the user dragged the pane to; kept while the pane is hidden and shown again. */
+    private userHeight: number | undefined;
+    private resizer: HTMLElement | null = null;
+    private resizing: { pointerId: number; startY: number; startHeight: number } | null = null;
 
     private readonly onKeyDown: (e: KeyboardEvent) => void;
 
@@ -143,6 +173,20 @@ export class NotesPane implements NotesPaneModule {
     }
 
     /**
+     * Paints the notes of the active slide again from the document (after an edit or an undo), keeping the scroll position.
+     *
+     * @returns {Promise<void>} Resolves when painted
+     */
+    public reloadCurrent(): Promise<void> {
+        const index: number = this.host.slideIndex;
+        this.model.reset();
+        this.keepScroll = true;
+        return this.refreshNotes(index).then((): void => {
+            this.keepScroll = false;
+        });
+    }
+
+    /**
      * Called by the host when the active slide changes. Raises
      * `currentSlideChanged` and refreshes notes only while the pane is visible.
      *
@@ -174,7 +218,7 @@ export class NotesPane implements NotesPaneModule {
         if (this.model.isVisible()) {
             void this.refreshNotes(this.host.slideIndex);
         } else if (this.bodyEl) {
-            this.renderer.render(this.bodyEl, undefined, this.l10n.getConstant('NoNotes'));
+            this.renderer.render(this.bodyEl, undefined, this.emptyText());
         }
     }
 
@@ -210,8 +254,10 @@ export class NotesPane implements NotesPaneModule {
      * @returns {void}
      */
     private updateTitle(): void {
-        if (this.titleEl) {
-            this.titleEl.textContent = formatLocale(this.l10n.getConstant('NotesTitle'), this.host.slideIndex + 1);
+        // PowerPoint shows no heading above the notes; the slide number stays available to assistive technology as the label of the
+        // notes text (the notes editor replaces it with its own label while the notes can be edited).
+        if (this.bodyEl && !(this.paneEl && this.paneEl.classList.contains(PANE_CLASS + '--editable'))) {
+            this.bodyEl.setAttribute('aria-label', formatLocale(this.l10n.getConstant('NotesTitle'), this.host.slideIndex + 1));
         }
     }
 
@@ -285,12 +331,17 @@ export class NotesPane implements NotesPaneModule {
             const snapshot: NotesSnapshot | undefined = this.model.isLoaded(this.host.slideIndex)
                 ? this.model.getSnapshot() : undefined;
             try {
-                this.renderer.render(this.bodyEl, snapshot, this.l10n.getConstant('NoNotes'));
+                this.renderer.render(this.bodyEl, snapshot, this.emptyText());
             } catch (error) {
                 console.warn('[PptxEditor] Failed to render notes:', error);
-                this.bodyEl.textContent = notesToPlainText(snapshot) || this.l10n.getConstant('NoNotes');
+                this.bodyEl.textContent = notesToPlainText(snapshot) || this.emptyText();
             }
-            this.bodyEl.scrollTop = 0;
+            if (!this.keepScroll) {
+                this.bodyEl.scrollTop = 0;
+            }
+            if (this.host.onNotesPainted) {
+                this.host.onNotesPainted();
+            }
         }
     }
 
@@ -309,30 +360,24 @@ export class NotesPane implements NotesPaneModule {
         pane.setAttribute('role', 'region');
         pane.setAttribute('aria-label', 'Notes pane');
 
-        const header: HTMLElement = document.createElement('div');
-        header.className = PANE_CLASS + '__header';
-        const title: HTMLElement = document.createElement('span');
-        title.className = PANE_CLASS + '__title';
-        title.id = id + '-title';
-        header.appendChild(title);
-
         const body: HTMLElement = document.createElement('div');
         body.className = PANE_CLASS + '__body';
         body.id = id + '-body';
         body.tabIndex = 0;
         body.setAttribute('role', 'document');
-        body.setAttribute('aria-labelledby', id + '-title');
         body.setAttribute('aria-readonly', 'true');
 
-        pane.appendChild(header);
+        pane.appendChild(this.createResizer(pane));
         pane.appendChild(body);
         area.appendChild(pane);
         pane.addEventListener('keydown', this.onKeyDown);
         this.paneEl = pane;
         this.bodyEl = body;
-        this.titleEl = title;
         this.updateTitle();
         this.renderer.invalidate();
+        if (this.host.onNotesDom) {
+            this.host.onNotesDom(pane, body);
+        }
     }
 
     private applyState(): void {
@@ -342,20 +387,112 @@ export class NotesPane implements NotesPaneModule {
         const expanded: boolean = this.model.getState() === 'expanded';
         this.paneEl.classList.toggle(PANE_CLASS + '--expanded', expanded);
         this.paneEl.classList.toggle(PANE_CLASS + '--collapsed', !expanded);
+        if (expanded && this.userHeight !== undefined) {
+            this.setHeight(this.paneEl, this.userHeight);
+        } else if (!expanded) {
+            this.paneEl.style.height = '';
+            this.paneEl.style.maxHeight = '';
+        }
         if (this.bodyEl) {
             this.bodyEl.hidden = !expanded;
         }
     }
 
     private removeDom(): void {
+        if (this.paneEl && this.host.onNotesDom) {
+            this.host.onNotesDom(null, null);
+        }
         if (this.paneEl) {
             this.paneEl.removeEventListener('keydown', this.onKeyDown);
             if (this.paneEl.parentNode) {
                 this.paneEl.parentNode.removeChild(this.paneEl);
             }
         }
-        this.paneEl = this.bodyEl = this.titleEl = null;
+        this.paneEl = this.bodyEl = this.resizer = null;
+        this.resizing = null;
     }
+
+    /**
+     * The text shown when a slide has no notes: an invitation to click while the notes can be edited, a statement otherwise.
+     *
+     * @returns {string} Localized text
+     */
+    private emptyText(): string {
+        return this.l10n.getConstant(this.host.notesEditable === true ? 'NotesPlaceholder' : 'NoNotes');
+    }
+
+    /**
+     * Builds the handle on the top edge of the pane: drag it (mouse, touch, pen) or use Up / Down to change the pane height. The slide
+     * above shrinks or grows with it because the pane is a flex sibling of the slide viewport.
+     *
+     * @param {HTMLElement} pane - Pane root
+     * @returns {HTMLElement} The handle
+     */
+    private createResizer(pane: HTMLElement): HTMLElement {
+        const handle: HTMLElement = document.createElement('div');
+        handle.className = PANE_CLASS + '__resizer';
+        handle.setAttribute('role', 'separator');
+        handle.setAttribute('aria-orientation', 'horizontal');
+        handle.setAttribute('aria-label', this.l10n.getConstant('NotesResize'));
+        handle.tabIndex = 0;
+        handle.addEventListener('pointerdown', (event: PointerEvent): void => {
+            if (event.pointerType === 'mouse' && event.button !== 0) {
+                return;
+            }
+            this.resizing = { pointerId: event.pointerId, startY: event.clientY, startHeight: pane.getBoundingClientRect().height };
+            try {
+                handle.setPointerCapture(event.pointerId);
+            } catch (error) {
+                // capture is an aid only; the pointer events still reach the handle without it
+            }
+            event.preventDefault();
+        });
+        handle.addEventListener('pointermove', (event: PointerEvent): void => {
+            const drag: { pointerId: number; startY: number; startHeight: number } | null = this.resizing;
+            if (drag && drag.pointerId === event.pointerId) {
+                this.setHeight(pane, drag.startHeight + (drag.startY - event.clientY));
+            }
+        });
+        const end: (event: PointerEvent) => void = (event: PointerEvent): void => {
+            if (this.resizing && this.resizing.pointerId === event.pointerId) {
+                this.resizing = null;
+            }
+        };
+        handle.addEventListener('pointerup', end);
+        handle.addEventListener('pointercancel', end);
+        handle.addEventListener('keydown', (event: KeyboardEvent): void => {
+            const current: number = pane.getBoundingClientRect().height;
+            const delta: number = event.key === 'ArrowUp' ? KEY_RESIZE_STEP_PX : event.key === 'ArrowDown' ? -KEY_RESIZE_STEP_PX : 0;
+            if (delta !== 0) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.setHeight(pane, current + delta);
+            }
+        });
+        this.resizer = handle;
+        return handle;
+    }
+
+    /**
+     * Sets the pane height within its limits (never less than a line of notes, never so tall that the slide has no room).
+     *
+     * @param {HTMLElement} pane - Pane root
+     * @param {number} wanted - Wanted height in pixels
+     * @returns {void}
+     */
+    private setHeight(pane: HTMLElement, wanted: number): void {
+        const area: HTMLElement | null = pane.parentElement;
+        const room: number = area ? area.getBoundingClientRect().height - MIN_SLIDE_AREA_PX : wanted;
+        const height: number = Math.round(Math.max(MIN_PANE_HEIGHT_PX, Math.min(wanted, Math.max(MIN_PANE_HEIGHT_PX, room))));
+        this.userHeight = height;
+        pane.style.height = height + 'px';
+        pane.style.maxHeight = 'none';
+        if (this.resizer) {
+            this.resizer.setAttribute('aria-valuenow', String(height));
+            this.resizer.setAttribute('aria-valuemin', String(MIN_PANE_HEIGHT_PX));
+        }
+    }
+
 
     private focusNotesButton(): void {
         const button: HTMLElement | null = this.host.element.querySelector('.ej2-pptx-status-bar__notes');

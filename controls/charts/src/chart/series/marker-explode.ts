@@ -128,12 +128,13 @@ export class MarkerExplode extends ChartData {
                 if (!this.chart.tooltip.showNearestPoint) {
                     this.currentPoints = this.chart.tooltipModule.currentPoints;
                 } else {
+                    const commonXValues: number[] = chart.chartAreaType === 'Cartesian' ? this.commonXValue(this.chart.visibleSeries) : null;
                     for (const chartSeries of chart.visibleSeries) {
                         if (!chartSeries.enableTooltip || chartSeries.category === 'Indicator') {
                             continue;
                         }
                         if (chart.chartAreaType === 'Cartesian' && chartSeries.visible) {
-                            data = this.getClosestX(chart, chartSeries, this.commonXValue(this.chart.visibleSeries));
+                            data = this.getClosestX(chart, chartSeries, commonXValues);
                         } else if (chart.chartAreaType === 'PolarRadar' && chartSeries.visible && pointData.point !== null) {
                             data = new PointData(chartSeries.points[pointData.point.index], chartSeries);
                         }
@@ -270,6 +271,10 @@ export class MarkerExplode extends ChartData {
             return null;
         }
         const element: Element = series.symbolElement || series.seriesElement;
+        if (!element) {
+            // Boosted (WebGL) series have no SVG elements to clone attributes from.
+            return null;
+        }
         let className: string;
         if (this.chart.highlightModule && this.chart.highlightMode !== 'None') {
             className = this.chart.highlightModule.generateStyle(series);
@@ -482,18 +487,27 @@ export class MarkerExplode extends ChartData {
             }
         }
         else {
-            for (const point of series.points) {
-                const elements: HTMLCollectionOf<Element> = document.getElementsByClassName(this.elementId + '_EJ2-Trackball_Series_' + series.index + '_Point_' + point.index);
-                const markerElement: Element = document.getElementById(this.elementId + '_Series_' + series.index + '_Point_' +
-                    point.index + '_Symbol');
-                const tempGroup: Element = document.getElementById(this.chart.element.id + '_Series_' + series.index + '_Point_' + point.index + '_TrackballDataLabel');
-                if (tempGroup) { tempGroup.remove(); }
-                for (let i: number = 0, len: number = elements.length; i < len; i++) {
+            // PERF: querying the DOM for every point is very slow for large data (5 lakh points). Only the
+            // points that actually have trackball elements/labels are processed.
+            const classPrefix: string = this.elementId + '_EJ2-Trackball_Series_' + series.index + '_Point_';
+            const labelPrefix: string = this.chart.element.id + '_Series_' + series.index + '_Point_';
+            const trackballs: NodeListOf<Element> = document.querySelectorAll(`[class*="${classPrefix}"]`);
+            for (let i: number = 0; i < trackballs.length; i++) {
+                const match: RegExpMatchArray = (trackballs[i as number].getAttribute('class') || '')
+                    .split(' ').map((name: string) => name.indexOf(classPrefix) === 0 && /^\d+$/.test(name.substring(classPrefix.length)) ?
+                        name : null).filter((name: string) => name !== null) as RegExpMatchArray;
+                if (match.length > 0) {
+                    const markerElement: Element = document.getElementById(this.elementId + '_Series_' + series.index + '_Point_' +
+                        match[0].substring(classPrefix.length) + '_Symbol');
                     if (!isNullOrUndefined(markerElement)) {
                         markerElement.setAttribute('visibility', 'visible');
                     }
-                    remove(elements[0]);
+                    remove(trackballs[i as number]);
                 }
+            }
+            const labels: NodeListOf<Element> = document.querySelectorAll(`[id^="${labelPrefix}"][id$="_TrackballDataLabel"]`);
+            for (let i: number = 0; i < labels.length; i++) {
+                labels[i as number].remove();
             }
         }
 

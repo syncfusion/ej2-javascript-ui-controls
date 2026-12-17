@@ -121,6 +121,14 @@ export class TechnicalAnalysis extends LineBase {
         }
     }
 
+    // Keeps the stock chart data grouping bounds so the tooltip header can show the grouped range.
+    private copyGroupBounds(point: Points, sourcePoint: Points): void {
+        const bounds: Object = sourcePoint.rawdata ? sourcePoint.rawdata['__dataGroup'] : null;
+        if (bounds) {
+            point.rawdata = { '__dataGroup': bounds };
+        }
+    }
+
     protected getDataPoint(
         x: Object, y: Object, sourcePoint: Points, series: Series, index: number,
         indicator: TechnicalIndicator = null): Points {
@@ -128,6 +136,7 @@ export class TechnicalAnalysis extends LineBase {
         point.x = x;
         point.y = y;
         point.xValue = sourcePoint.xValue;
+        this.copyGroupBounds(point, sourcePoint);
         point.color = series.fill;
         point.index = index;
         point.yValue = <number>y;
@@ -153,6 +162,7 @@ export class TechnicalAnalysis extends LineBase {
         point.high = <number>high;
         point.low = <number>low;
         point.xValue = sourcePoint.xValue;
+        this.copyGroupBounds(point, sourcePoint);
         point.color = series.fill;
         point.index = index;
         point.visible = true;

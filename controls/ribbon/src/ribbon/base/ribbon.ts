@@ -4,22 +4,21 @@ import { Tab, TabAnimationSettings, TabAnimationSettingsModel, TabItemModel, Sel
 import { RibbonTab, RibbonTabModel, RibbonGroupModel, RibbonCollectionModel, RibbonItemModel, FileMenuSettings, FileMenuSettingsModel, BackStageMenu, BackStageMenuModel, RibbonItem, RibbonCollection, RibbonGroup, RibbonContextualTabSettingsModel, RibbonContextualTabSettings } from '../models/index';
 import { RibbonModel } from './ribbon-model';
 import { commonProperties, DisplayMode, ExpandCollapseEventArgs, itemProps, LauncherClickEventArgs, LayoutSwitchedEventArgs, OverflowPopupEventArgs, ribbonItemPropsList, RibbonLayout, ribbonTooltipData, TabSelectedEventArgs, TabSelectingEventArgs } from './interface';
-import { ItemOrientation, RibbonItemSize, RibbonItemType, KeyTipDataType } from './interface';
+import { ItemOrientation, RibbonItemSize, RibbonItemType, KeyTipDataType, RibbonOverflowPriority, overflowPriorityItem, overflowPriorityState } from './interface';
 import { RibbonButton, RibbonComboBox, RibbonCheckBox, RibbonDropDown, RibbonColorPicker, RibbonSplitButton, RibbonGroupButton } from '../items/index';
 import { destroyControl, getCollection, getGroup, getIndex, getItem, getItemElement, updateCommonProperty, updateControlDisabled, isTooltipPresent, getTemplateFunction, createTooltip, destroyTooltip, updateTooltipProp } from './utils';
 import * as constants from './constant';
-import { RibbonWebMcpSettings } from '../models/webmcp-settings';
-import { RibbonWebMcpSettingsModel } from '../models/webmcp-settings-model';
-import { WebMcpToolExecuteEventArgs, WebMcpTool } from '../base/interface';
-import { WebMcpRibbon } from '../integrations/webmcp-ribbon';
 import { RibbonFileMenu, RibbonBackstage, RibbonKeyTip } from '../modules/index';
 import { RibbonTooltipModel } from '../models/ribbon-tooltip-model';
-import { Popup, Dialog } from '@syncfusion/ej2-popups';
+import { Popup } from '@syncfusion/ej2-popups';
 import { BeforeOpenCloseMenuEventArgs, DropDownButton, SplitButton } from '@syncfusion/ej2-splitbuttons';
 import { ColorPicker } from '@syncfusion/ej2-inputs';
 import { CheckBox } from '@syncfusion/ej2-buttons';
 import { RibbonContextualTab } from '../modules/ribbon-contextualtab';
 import { RibbonGallery } from '../items/ribbon-gallery';
+
+// Space kept free between the overflow popup and the viewport edge (shadow and breathing room).
+const OVERFLOW_POPUP_VIEWPORT_GAP: number = 8;
 
 /**
  * The Ribbon Component is a structured layout to manage tools with tabs and groups.
@@ -237,47 +236,7 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
      */
     @Event()
     public overflowPopupClose: EmitType<OverflowPopupEventArgs>;
-    /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     * When set to `true`, the component provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the component context.
-     *
-     * @default false
-     */
-    @Property(false)
-    public enableWebMcp: boolean;
-    /**
-     * Configures WebMCP registration behaviour including the tool-name prefix (`name`), the tool
-     * selection (`tools`) and the cross-origin host allowlist (`exposedTo`) forwarded to every
-     * `modelContext.registerTool(...)` call.
-     *
-     * @default { name: null, tools: null, exposedTo: null }
-     */
-    @Complex<RibbonWebMcpSettingsModel>({}, RibbonWebMcpSettings)
-    public webMcpSettings: RibbonWebMcpSettingsModel;
-    /**
-     * Triggers before a WebMCP tool execution begins.
-     * Use this event to inspect, modify, or cancel the tool execution before it takes effect.
-     * ```html
-     * <div id='MyRibbon'></div>
-     * ```
-     * ```typescript
-     * new Ribbon({
-     *     enableWebMcp: true,
-     *     beforeWebMcpToolExecute: (args: WebMcpToolExecuteEventArgs) => {
-     *         if (args.toolName.endsWith('_deleteData')) {
-     *             args.showConfirmationDialog = true;
-     *         }
-     *     }
-     * }, '#MyRibbon');
-     * ```
-     *
-     * @event beforeWebMcpToolExecute
-     */
-    @Event()
-    public beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
-    /** @hidden */
-    public webmcpRibbonModule: WebMcpRibbon | null;
+
     /**
      * The `ribbonButtonModule` is used to create and manipulate buttons in ribbon item.
      */
@@ -343,13 +302,7 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
     private idIndex: number;
     private isAddRemove: boolean;
     private collapseButton: HTMLElement;
-    // WebMCP specific properties
-    /** @hidden */
-    public isMobile?: boolean;
-    /** @hidden */
-    public enableHtmlSanitizer?: boolean;
-    /** @hidden */
-    public restoreFocus?: () => void;
+
     private ribbonTempEle: HTMLElement;
     private scrollModule: HScroll;
     private currentControlIndex: number;
@@ -358,6 +311,8 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
     private initialPropsData: {[key: string]: object};
     private hiddenElements: {[key: string]: object};
     private hiddenGroups: string[];
+    private overflowPriorityStates: { [key: string]: overflowPriorityState };
+    private isPriorityOverflowReset: boolean;
     private itemsModel: RibbonItemModel[];
     private targetTabs: { [key: string]: number };
     private isUpdateItems: boolean;
@@ -378,10 +333,6 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
     public tooltipData: ribbonTooltipData[];
     /** @hidden */
     public isKeytipOpen: boolean;
-    /** @hidden */
-    public dialogObj: Dialog;
-    /** @hidden */
-    public webMcpConfirmSettle: Function;
 
     /**
      * Constructor for creating the widget.
@@ -390,7 +341,7 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
      * @param  {string|HTMLDivElement} element - Specifies the target element
      */
     constructor(options?: RibbonModel, element?: string | HTMLElement) {
-        Ribbon.Inject(RibbonButton, RibbonCheckBox, RibbonDropDown, RibbonSplitButton, RibbonComboBox, RibbonGroupButton, WebMcpRibbon);
+        Ribbon.Inject(RibbonButton, RibbonCheckBox, RibbonDropDown, RibbonSplitButton, RibbonComboBox, RibbonGroupButton);
         super(options, <string | HTMLElement>element);
     }
 
@@ -412,6 +363,7 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
         this.hiddenElements = {};
         this.keyTipElements = {};
         this.hiddenGroups = [];
+        this.overflowPriorityStates = {};
         this.itemsModel = [];
         this.targetTabs = {};
         this.isAddRemove = false;
@@ -422,25 +374,6 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
             tab: 'tab',
             shiftTab: 'shift+tab'
         };
-        this.warnIfWebMcpMiconfigured();
-    }
-
-    // preRender (last statement): warn once when settings are configured but the feature is off.
-    // The File Manager source spells this method `warnIfWebMcpMiconfigured`; any private name works.
-    private warnIfWebMcpMiconfigured(): void {
-        const s: RibbonWebMcpSettingsModel = this.webMcpSettings;
-        const isConfigured: boolean =
-            (typeof s.name === 'string' && s.name.length > 0)
-            || (Array.isArray(s.tools) && s.tools.length > 0)
-            || (Array.isArray(s.exposedTo) && s.exposedTo.length > 0);
-        if (isConfigured && !this.enableWebMcp) {
-            // why: a one-time developer warning is the intended output of this branch
-            console.warn(
-                '[Ribbon] `webMcpSettings` is configured but `enableWebMcp` ' +
-                'is `false`. WebMCP tools will NOT be registered. Set ' +
-                '`enableWebMcp: true` and inject `WebMcpRibbon` to enable.'
-            );
-        }
     }
 
     /**
@@ -497,13 +430,6 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
         if (this.enableKeyTips) {
             modules.push({ member: 'ribbonKeyTip', args: [this], name: 'RibbonKeyTip' });
         }
-        if (this.enableWebMcp) {
-            modules.push({
-                member: 'webmcpribbon',
-                args: [this],
-                name: 'WebMcpRibbon'
-            });
-        }
         return modules;
     }
 
@@ -524,6 +450,7 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
         addClass([this.element], ['e-rbn', ...(this.cssClass ? this.cssClass.split(constants.SPACE) : [])]);
         if (this.enableRtl) { this.element.classList.add(constants.RTL_CSS); }
         this.element.style.width = formatUnit(this.width);
+
         this.renderTabs();
         if (this.ribbonContextualTabModule) {
             this.ribbonContextualTabModule.addContextualTabs();
@@ -544,39 +471,7 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
     private initializeLocale(): void {
         this.l10n = new L10n('ribbon', {
             groupOverflow: 'More Group Options',
-            overflow: 'More Options',
-            // WebMCP Confirmation Dialog
-            'Header-WebMcp-Confirmation': 'AI Action Request',
-            'Button-Yes': 'Yes',
-            'Button-No': 'No',
-            'Content-WebMcp-Confirmation': 'Are you sure you want to: {0}?',
-            'Content-WebMcp-Confirmation-ListTabs': 'List tabs',
-            'Content-WebMcp-Confirmation-ListGroups': 'List groups',
-            'Content-WebMcp-Confirmation-SelectTab': 'Select tab {0}',
-            'Content-WebMcp-Confirmation-ShowTab': 'Show tab {0}',
-            'Content-WebMcp-Confirmation-HideTab': 'Hide tab {0}',
-            'Content-WebMcp-Confirmation-EnableTab': 'Enable tab {0}',
-            'Content-WebMcp-Confirmation-DisableTab': 'Disable tab {0}',
-            'Content-WebMcp-Confirmation-AddGroup': 'Add group {0}',
-            'Content-WebMcp-Confirmation-RemoveGroup': 'Remove group {0}',
-            'Content-WebMcp-Confirmation-ShowGroup': 'Show group {0}',
-            'Content-WebMcp-Confirmation-HideGroup': 'Hide group {0}',
-            'Content-WebMcp-Confirmation-EnableGroup': 'Enable group {0}',
-            'Content-WebMcp-Confirmation-DisableGroup': 'Disable group {0}',
-            'Content-WebMcp-Confirmation-AddItem': 'Add item {0}',
-            'Content-WebMcp-Confirmation-RemoveItem': 'Remove item {0}',
-            'Content-WebMcp-Confirmation-ShowItem': 'Show item {0}',
-            'Content-WebMcp-Confirmation-HideItem': 'Hide item {0}',
-            'Content-WebMcp-Confirmation-EnableItem': 'Enable item {0}',
-            'Content-WebMcp-Confirmation-DisableItem': 'Disable item {0}',
-            'Content-WebMcp-Confirmation-UpdateItem': 'Update item "{0}"',
-            'Content-WebMcp-Confirmation-ClickItem': 'Click item "{0}"',
-            'Content-WebMcp-Confirmation-SwitchLayout': 'Switch to {0} layout',
-            'Content-WebMcp-Confirmation-ToggleMinimize': '{0} the ribbon',
-            'Content-WebMcp-Confirmation-ShowLauncherIcon': '{0} launcher icon for group "{1}"',
-            'Content-WebMcp-Confirmation-UpdateButton': 'Update button "{0}"',
-            'Content-WebMcp-Confirmation-UpdateDropDown': 'Update dropdown "{0}"',
-            'Content-WebMcp-Confirmation-Generic': 'Perform {0} action'
+            overflow: 'More Options'
         }, this.locale);
         this.l10n.setLocale(this.locale);
     }
@@ -996,15 +891,6 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
 
     private tabCreated(): void {
         if (!this.hideLayoutSwitcher) { this.addExpandCollapse(); }
-        // Manually initialize WebMCP module if enabled (after tab creation to ensure full initialization)
-        // Prevent multiple WebMCP initializations
-        if (this.enableWebMcp && !this.webmcpRibbonModule) {
-            try {
-                this.webmcpRibbonModule = new WebMcpRibbon(this);
-            } catch (error) {
-                console.error('Failed to initialize WebMcpRibbon:', error);
-            }
-        }
         this.renderInitialTab(this.selectedTab);
     }
 
@@ -1187,6 +1073,10 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
     }
 
     private createSimplfiedOverflow(tabContent: HTMLElement, activeContent: HTMLElement, tabIndex: number): void {
+        if (this.isPriorityOverflowTab(tabIndex)) {
+            this.createPriorityOverflow(tabContent, activeContent, tabIndex);
+            return;
+        }
         const orderedGroups: RibbonGroupModel[] = this.getGroupResizeOrder(true, tabIndex);
         let isEmptyCollection: boolean;
         for (let i: number = 0; ((i < orderedGroups.length) && (tabContent.offsetWidth < activeContent.offsetWidth)); i++) {
@@ -1337,6 +1227,10 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
     }
 
     private removeSimplfiedOverflow(tabContent: HTMLElement, activeContent: HTMLElement, tabIndex: number, isClear: boolean = false): void {
+        if (this.isPriorityOverflowTab(tabIndex)) {
+            this.removePriorityOverflow(tabContent, activeContent, tabIndex, isClear);
+            return;
+        }
         const orderedGroups: RibbonGroupModel[] = this.getGroupResizeOrder(false, tabIndex);
         let flag: boolean = true;
         let isEmptyCollection: boolean;
@@ -1445,6 +1339,482 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
                 this.overflowDDB = null;
             }
         }
+    }
+
+    private isPriorityOverflowTab(tabIndex: number): boolean {
+        const tab: RibbonTabModel = this.tabs[parseInt(tabIndex.toString(), 10)];
+        if (!tab || (this.activeLayout !== RibbonLayout.Simplified)) { return false; }
+        for (let i: number = 0; i < tab.groups.length; i++) {
+            if (tab.groups[parseInt(i.toString(), 10)].enableGroupOverflow) { return true; }
+        }
+        return false;
+    }
+
+    private getPriorityOverflowState(tabIndex: number): overflowPriorityState {
+        const tabId: string = this.tabs[parseInt(tabIndex.toString(), 10)].id;
+        if (!this.overflowPriorityStates[`${tabId}`]) {
+            this.overflowPriorityStates[`${tabId}`] = { isSwitched: false, switchWidth: 0, foldedGroups: [] };
+        }
+        return this.overflowPriorityStates[`${tabId}`];
+    }
+
+    private getOverflowPriorityValue(item: RibbonItemModel): number {
+        const value: number = item.overflowPriority;
+        return ((typeof value === 'number') && (value % 1 === 0) && (value >= RibbonOverflowPriority.Critical) &&
+            (value <= RibbonOverflowPriority.OverflowFirst)) ? value : RibbonOverflowPriority.OverflowFirst;
+    }
+
+    // True when no item of the group sets an overflow priority other than the default.
+    private isDefaultPriorityGroup(group: RibbonGroupModel): boolean {
+        for (let j: number = 0; j < group.collections.length; j++) {
+            const items: RibbonItemModel[] = group.collections[parseInt(j.toString(), 10)].items;
+            for (let k: number = 0; k < items.length; k++) {
+                if (this.getOverflowPriorityValue(items[parseInt(k.toString(), 10)]) !== RibbonOverflowPriority.OverflowFirst) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private isLastLineItem(group: RibbonGroupModel, tabContent: HTMLElement): boolean {
+        const lineItems: NodeListOf<Element> = tabContent.querySelector('#' + group.id).querySelectorAll('.' + constants.RIBBON_ITEM);
+        let count: number = 0;
+        for (let i: number = 0; i < lineItems.length; i++) {
+            if (!lineItems[parseInt(i.toString(), 10)].classList.contains('e-hidden')) { count++; }
+        }
+        return count === 1;
+    }
+
+    private isFoldedGroup(tabIndex: number, group: RibbonGroupModel): boolean {
+        return this.getPriorityOverflowState(tabIndex).foldedGroups.indexOf(group.id) !== -1;
+    }
+
+    private isOverflowMovable(item: RibbonItemModel): boolean {
+        return (item.displayOptions === DisplayMode.Auto) || (item.displayOptions === (DisplayMode.Simplified | DisplayMode.Overflow));
+    }
+
+    // Returns the movable items of the tab, in tab order, that are in the line (isInLine) or in an overflow popup.
+    private getPriorityOverflowItems(tabIndex: number, tabContent: HTMLElement, isInLine: boolean): overflowPriorityItem[] {
+        const tab: RibbonTabModel = this.tabs[parseInt(tabIndex.toString(), 10)];
+        const result: overflowPriorityItem[] = [];
+        let order: number = 0;
+        for (let i: number = 0; i < tab.groups.length; i++) {
+            const group: RibbonGroupModel = tab.groups[parseInt(i.toString(), 10)];
+            const groupEle: HTMLElement = tabContent.querySelector('#' + group.id);
+            for (let j: number = 0; j < group.collections.length; j++) {
+                const collection: RibbonCollectionModel = group.collections[parseInt(j.toString(), 10)];
+                const collectionEle: HTMLElement = groupEle ? groupEle.querySelector('#' + collection.id) : null;
+                for (let k: number = 0; k < collection.items.length; k++) {
+                    const item: RibbonItemModel = collection.items[parseInt(k.toString(), 10)];
+                    order++;
+                    if (!collectionEle || !this.isOverflowMovable(item)) { continue; }
+                    const lineItem: HTMLElement = collectionEle.querySelector('#' + item.id + constants.CONTAINER_ID);
+                    if (isInLine) {
+                        if (!lineItem || lineItem.classList.contains('e-hidden') || groupEle.classList.contains('e-hidden') ||
+                            groupEle.classList.contains('e-hide-group')) { continue; }
+                    } else if (lineItem || !this.getOverflowItemContainer(item, group, tabIndex, tabContent)) { continue; }
+                    result.push({ item: item, collection: collection, group: group, order: order,
+                        priority: this.getOverflowPriorityValue(item) });
+                }
+            }
+        }
+        return result;
+    }
+
+    private getOverflowItemContainer(item: RibbonItemModel, group: RibbonGroupModel, tabIndex: number,
+                                     tabContent: HTMLElement): HTMLElement {
+        let itemContainer: HTMLElement = null;
+        const groupOFTarget: HTMLElement = this.getGroupOverflowTarget(group, tabContent);
+        if (groupOFTarget) {
+            itemContainer = groupOFTarget.querySelector('#' + item.id + constants.CONTAINER_ID);
+        }
+        if (!itemContainer && this.overflowDDB) {
+            const ofTabContainer: HTMLElement = (this.overflowDDB.target as HTMLElement).querySelector('#' +
+                this.tabs[parseInt(tabIndex.toString(), 10)].id + constants.OVERFLOW_ID);
+            if (ofTabContainer) {
+                itemContainer = ofTabContainer.querySelector('#' + item.id + constants.CONTAINER_ID);
+            }
+        }
+        return itemContainer;
+    }
+
+    private getGroupOverflowTarget(group: RibbonGroupModel, tabContent: HTMLElement): HTMLElement {
+        const overflowDDBEle: HTMLElement = tabContent.querySelector('#' + group.id + constants.GROUPOF_BUTTON_ID);
+        return overflowDDBEle ? (getInstance(overflowDDBEle, DropDownButton) as DropDownButton).target as HTMLElement : null;
+    }
+
+    // Keeps the item at its original position among the items of its group that share the same parent. In an overflow
+    // popup, moved items stay ahead of the items that are always shown in overflow, as when they are inserted on resize.
+    private placeItemInOrder(itemContainer: HTMLElement, group: RibbonGroupModel, isPopup: boolean): void {
+        const parent: HTMLElement = itemContainer.parentElement;
+        if (!parent) { return; }
+        const laterIds: string[] = [];
+        const fixedIds: string[] = [];
+        let isFound: boolean = false;
+        for (let j: number = 0; j < group.collections.length; j++) {
+            const items: RibbonItemModel[] = group.collections[parseInt(j.toString(), 10)].items;
+            for (let k: number = 0; k < items.length; k++) {
+                const item: RibbonItemModel = items[parseInt(k.toString(), 10)];
+                const containerId: string = item.id + constants.CONTAINER_ID;
+                if (isPopup && !this.isOverflowMovable(item)) { fixedIds.push(containerId); }
+                else if (isFound) { laterIds.push(containerId); }
+                else if (containerId === itemContainer.id) { isFound = true; }
+            }
+        }
+        for (let i: number = 0; i < parent.children.length; i++) {
+            const child: Element = parent.children[parseInt(i.toString(), 10)];
+            if ((child !== itemContainer) && ((laterIds.indexOf(child.id) !== -1) || (fixedIds.indexOf(child.id) !== -1))) {
+                parent.insertBefore(itemContainer, child);
+                return;
+            }
+        }
+        parent.appendChild(itemContainer);
+    }
+
+    private isPopupItemType(item: RibbonItemModel): boolean {
+        return (item.type === RibbonItemType.DropDown) || (item.type === RibbonItemType.SplitButton) ||
+            (item.type === RibbonItemType.GroupButton) || (item.type === RibbonItemType.Gallery);
+    }
+
+    private createPriorityOverflow(tabContent: HTMLElement, activeContent: HTMLElement, tabIndex: number): void {
+        const state: overflowPriorityState = this.getPriorityOverflowState(tabIndex);
+        while (tabContent.offsetWidth < activeContent.offsetWidth) {
+            let candidates: overflowPriorityItem[] = this.getPriorityOverflowItems(tabIndex, tabContent, true);
+            if (!state.isSwitched) {
+                candidates = candidates.filter((e: overflowPriorityItem) => e.priority !== RibbonOverflowPriority.Critical);
+                if (!candidates.length) {
+                    this.switchToCommonOverflow(tabIndex, tabContent, activeContent);
+                    continue;
+                }
+            }
+            if (!candidates.length) { break; }
+            // Highest priority value first; for equal values the rightmost item first.
+            let next: overflowPriorityItem = candidates[0];
+            for (let i: number = 1; i < candidates.length; i++) {
+                const candidate: overflowPriorityItem = candidates[parseInt(i.toString(), 10)];
+                if ((candidate.priority > next.priority) || ((candidate.priority === next.priority) && (candidate.order > next.order))) {
+                    next = candidate;
+                }
+            }
+            const isGroupOF: boolean = next.group.enableGroupOverflow && !state.isSwitched;
+            if (isGroupOF && this.isDefaultPriorityGroup(next.group) && this.isLastLineItem(next.group, tabContent)) {
+                this.foldGroupOverflow(next, tabContent, activeContent, tabIndex);
+            } else {
+                this.moveItemToPriorityOverflow(next, tabContent, activeContent, tabIndex, isGroupOF);
+            }
+        }
+        this.updatePriorityOverflowGroups(tabIndex, tabContent);
+    }
+
+    // A step is taken only while the ribbon is narrower than the content before every earlier step, so the width at which
+    // a step is undone is the smallest of those widths. Group overflow buttons can make the content wider after a step.
+    private getPriorityOverflowThreshold(tabIndex: number, tabContent: HTMLElement, activeContent: HTMLElement): number {
+        const state: overflowPriorityState = this.getPriorityOverflowState(tabIndex);
+        let threshold: number = activeContent.offsetWidth;
+        if (state.isSwitched) { threshold = Math.min(threshold, state.switchWidth); }
+        const movedItems: overflowPriorityItem[] = this.getPriorityOverflowItems(tabIndex, tabContent, false);
+        for (let i: number = 0; i < movedItems.length; i++) {
+            const data: overflowPriorityItem = movedItems[parseInt(i.toString(), 10)];
+            const width: number = parseInt(this.getOverflowItemContainer(data.item, data.group, tabIndex, tabContent)
+                .getAttribute('data-simplified-width'), 10);
+            if (!isNaN(width)) { threshold = Math.min(threshold, width); }
+        }
+        return threshold;
+    }
+
+    private moveItemToPriorityOverflow(data: overflowPriorityItem, tabContent: HTMLElement, activeContent: HTMLElement,
+                                       tabIndex: number, isGroupOF: boolean): void {
+        const item: RibbonItemModel = data.item;
+        const groupEle: HTMLElement = tabContent.querySelector('#' + data.group.id);
+        const groupContainer: HTMLElement = groupEle.querySelector('#' + data.group.id + constants.CONTAINER_ID);
+        const itemContainer: HTMLElement = groupEle.querySelector('#' + data.collection.id).querySelector('#' + item.id +
+            constants.CONTAINER_ID);
+        itemContainer.setAttribute('data-simplified-width', this.getPriorityOverflowThreshold(tabIndex, tabContent,
+                                                                                              activeContent).toString());
+        this.createOverflowPopup(item, tabIndex, isGroupOF, data.group.id, data.group.header, itemContainer, groupContainer, true);
+        this.placeItemInOrder(itemContainer, data.group, true);
+        if (item.activeSize === RibbonItemSize.Small) {
+            (item as RibbonItem).setProperties({ activeSize: RibbonItemSize.Medium }, true);
+            this.setItemSize(itemContainer.querySelector('#' + item.id), item);
+        }
+        if (this.isPopupItemType(item)) {
+            this.updatePopupItems(item, itemContainer, isGroupOF, true);
+        }
+        if (isGroupOF) { this.updateGroupOverflowButton(data.group, tabContent); }
+    }
+
+    // Moves every item from the group overflow popups of the tab into the common overflow popup.
+    private switchToCommonOverflow(tabIndex: number, tabContent: HTMLElement, activeContent: HTMLElement): void {
+        const state: overflowPriorityState = this.getPriorityOverflowState(tabIndex);
+        state.switchWidth = this.getPriorityOverflowThreshold(tabIndex, tabContent, activeContent);
+        state.isSwitched = true;
+        const groups: RibbonGroupModel[] = this.tabs[parseInt(tabIndex.toString(), 10)].groups;
+        for (let i: number = 0; i < groups.length; i++) {
+            this.moveGroupOverflowToCommon(groups[parseInt(i.toString(), 10)], tabIndex, tabContent);
+        }
+    }
+
+    // A group that sets no overflow priority does not keep a group overflow button without items in the line: its last
+    // item and the items of its group overflow popup move into the common overflow popup.
+    private foldGroupOverflow(data: overflowPriorityItem, tabContent: HTMLElement, activeContent: HTMLElement,
+                              tabIndex: number): void {
+        this.moveItemToPriorityOverflow(data, tabContent, activeContent, tabIndex, false);
+        this.moveGroupOverflowToCommon(data.group, tabIndex, tabContent);
+        this.getPriorityOverflowState(tabIndex).foldedGroups.push(data.group.id);
+    }
+
+    // Undoes foldGroupOverflow once an item of the group is back in the line.
+    private unfoldGroupOverflow(group: RibbonGroupModel, tabIndex: number, tabContent: HTMLElement): void {
+        const foldedGroups: string[] = this.getPriorityOverflowState(tabIndex).foldedGroups;
+        const index: number = foldedGroups.indexOf(group.id);
+        if (index === -1) { return; }
+        foldedGroups.splice(index, 1);
+        this.restoreGroupFromCommon(group, tabIndex, tabContent);
+    }
+
+    private moveGroupOverflowToCommon(group: RibbonGroupModel, tabIndex: number, tabContent: HTMLElement): void {
+        const overflowDDBEle: HTMLElement = group.enableGroupOverflow ?
+            tabContent.querySelector('#' + group.id + constants.GROUPOF_BUTTON_ID) : null;
+        if (!overflowDDBEle) { return; }
+        const overflowDDB: DropDownButton = getInstance(overflowDDBEle, DropDownButton) as DropDownButton;
+        const overflowTarget: HTMLElement = overflowDDB.target as HTMLElement;
+        const groupContainer: HTMLElement = tabContent.querySelector('#' + group.id + constants.CONTAINER_ID);
+        for (let j: number = 0; j < group.collections.length; j++) {
+            const items: RibbonItemModel[] = group.collections[parseInt(j.toString(), 10)].items;
+            for (let k: number = 0; k < items.length; k++) {
+                const item: RibbonItemModel = items[parseInt(k.toString(), 10)];
+                const itemContainer: HTMLElement = overflowTarget.querySelector('#' + item.id + constants.CONTAINER_ID);
+                if (!itemContainer) { continue; }
+                this.removeOverflowEvent(item, itemContainer);
+                this.createOverflowPopup(item, tabIndex, false, group.id, group.header, itemContainer, groupContainer, true);
+                this.placeItemInOrder(itemContainer, group, true);
+                if (this.isPopupItemType(item)) {
+                    this.updatePopupItems(item, itemContainer, false, true);
+                }
+            }
+        }
+        this.removeGroupOverflowButton(tabIndex, overflowDDB);
+    }
+
+    // Moves the items of group overflow groups from the common overflow popup back into their group overflow popups.
+    // Folded groups stay in the common overflow popup unless isAll is set.
+    private restoreGroupOverflow(tabIndex: number, tabContent: HTMLElement, isAll?: boolean): void {
+        const state: overflowPriorityState = this.getPriorityOverflowState(tabIndex);
+        state.isSwitched = false;
+        state.switchWidth = 0;
+        if (isAll) { state.foldedGroups = []; }
+        const groups: RibbonGroupModel[] = this.tabs[parseInt(tabIndex.toString(), 10)].groups;
+        for (let i: number = 0; i < groups.length; i++) {
+            const group: RibbonGroupModel = groups[parseInt(i.toString(), 10)];
+            if (group.enableGroupOverflow && !this.isFoldedGroup(tabIndex, group)) {
+                this.restoreGroupFromCommon(group, tabIndex, tabContent);
+            }
+        }
+    }
+
+    private restoreGroupFromCommon(group: RibbonGroupModel, tabIndex: number, tabContent: HTMLElement): void {
+        if (!this.overflowDDB) { return; }
+        const ofTabContainer: HTMLElement = (this.overflowDDB.target as HTMLElement).querySelector('#' +
+            this.tabs[parseInt(tabIndex.toString(), 10)].id + constants.OVERFLOW_ID);
+        const ofGroupContainer: HTMLElement = ofTabContainer ?
+            ofTabContainer.querySelector('#' + group.id + constants.CONTAINER_ID) : null;
+        if (!ofGroupContainer) { return; }
+        const groupEle: HTMLElement = tabContent.querySelector('#' + group.id);
+        const groupContainer: HTMLElement = groupEle.querySelector('#' + group.id + constants.CONTAINER_ID);
+        for (let j: number = 0; j < group.collections.length; j++) {
+            const items: RibbonItemModel[] = group.collections[parseInt(j.toString(), 10)].items;
+            for (let k: number = 0; k < items.length; k++) {
+                const item: RibbonItemModel = items[parseInt(k.toString(), 10)];
+                const itemContainer: HTMLElement = ofGroupContainer.querySelector('#' + item.id + constants.CONTAINER_ID);
+                if (!itemContainer) { continue; }
+                this.removeOverflowEvent(item, itemContainer);
+                this.createOverflowPopup(item, tabIndex, true, group.id, group.header, itemContainer, groupContainer, true);
+                this.placeItemInOrder(itemContainer, group, true);
+                if (this.isPopupItemType(item)) {
+                    this.updatePopupItems(item, itemContainer, true, true);
+                }
+            }
+        }
+        ofGroupContainer.remove();
+        if (!groupEle.classList.contains('e-hide-group')) {
+            groupEle.classList.remove('e-ribbon-emptyCollection');
+        }
+        this.updateGroupOverflowButton(group, tabContent);
+    }
+
+    private removePriorityOverflow(tabContent: HTMLElement, activeContent: HTMLElement, tabIndex: number, isClear: boolean): void {
+        const state: overflowPriorityState = this.getPriorityOverflowState(tabIndex);
+        // Like the existing clear, a clear keeps the items where they are, so the layout continues from this state.
+        if (!isClear) {
+            while (tabContent.offsetWidth > activeContent.offsetWidth) {
+                let candidates: overflowPriorityItem[] = this.getPriorityOverflowItems(tabIndex, tabContent, false);
+                if (state.isSwitched) {
+                    candidates = candidates.filter((e: overflowPriorityItem) => e.priority === RibbonOverflowPriority.Critical);
+                }
+                if (!candidates.length) {
+                    if (state.isSwitched && (tabContent.offsetWidth >= state.switchWidth)) {
+                        this.restoreGroupOverflow(tabIndex, tabContent);
+                        continue;
+                    }
+                    break;
+                }
+                // Exact reverse of the shrink order: lowest priority value first; for equal values the leftmost item first.
+                let next: overflowPriorityItem = candidates[0];
+                for (let i: number = 1; i < candidates.length; i++) {
+                    const candidate: overflowPriorityItem = candidates[parseInt(i.toString(), 10)];
+                    if ((candidate.priority < next.priority) || ((candidate.priority === next.priority)
+                                                                 && (candidate.order < next.order))) {
+                        next = candidate;
+                    }
+                }
+                if (!this.restoreItemFromPriorityOverflow(next, tabContent, tabIndex, false)) { break; }
+                this.unfoldGroupOverflow(next.group, tabIndex, tabContent);
+            }
+        }
+        this.updatePriorityOverflowGroups(tabIndex, tabContent);
+        this.removeEmptyPriorityOverflowButtons(tabIndex, tabContent);
+    }
+
+    // Moves every item of the tab back to the line so that the next layout pass starts from full width.
+    private resetPriorityOverflowTab(tabIndex: number): void {
+        const tabContent: HTMLElement = this.tabObj.items[parseInt(tabIndex.toString(), 10)].content as HTMLElement;
+        const state: overflowPriorityState = this.getPriorityOverflowState(tabIndex);
+        if (state.isSwitched) { this.restoreGroupOverflow(tabIndex, tabContent); }
+        const movedItems: overflowPriorityItem[] = this.getPriorityOverflowItems(tabIndex, tabContent, false);
+        for (let i: number = 0; i < movedItems.length; i++) {
+            this.restoreItemFromPriorityOverflow(movedItems[parseInt(i.toString(), 10)], tabContent, tabIndex, true);
+        }
+        this.updatePriorityOverflowGroups(tabIndex, tabContent);
+        this.removeEmptyPriorityOverflowButtons(tabIndex, tabContent);
+        delete this.overflowPriorityStates[this.tabs[parseInt(tabIndex.toString(), 10)].id];
+    }
+
+    private restoreItemFromPriorityOverflow(data: overflowPriorityItem, tabContent: HTMLElement, tabIndex: number,
+                                            isClear: boolean): boolean {
+        const item: RibbonItemModel = data.item;
+        const itemContainer: HTMLElement = this.getOverflowItemContainer(item, data.group, tabIndex, tabContent);
+        if (!itemContainer) { return false; }
+        const width: number = parseInt(itemContainer.getAttribute('data-simplified-width'), 10);
+        if (!isClear && (tabContent.offsetWidth < width)) { return false; }
+        const groupOFTarget: HTMLElement = this.getGroupOverflowTarget(data.group, tabContent);
+        const isGroupOF: boolean = groupOFTarget ? groupOFTarget.contains(itemContainer) : false;
+        if (this.isPopupItemType(item)) {
+            this.updatePopupItems(item, itemContainer, isGroupOF, false);
+        }
+        const collectionEle: HTMLElement = tabContent.querySelector('#' + data.collection.id);
+        collectionEle.appendChild(itemContainer);
+        this.placeItemInOrder(itemContainer, data.group, false);
+        this.removeOverflowEvent(item, itemContainer);
+        if (item.allowedSizes & RibbonItemSize.Small) {
+            (item as RibbonItem).setProperties({ activeSize: RibbonItemSize.Small }, true);
+            this.setItemSize(itemContainer.querySelector('#' + item.id), item);
+        }
+        const groupElement: HTMLElement = tabContent.querySelector('#' + data.group.id);
+        if (groupElement.classList.contains('e-ribbon-emptyCollection') &&
+            !this.checkEmptyCollection(groupElement.querySelectorAll('.' + constants.RIBBON_ITEM))) {
+            groupElement.classList.remove('e-ribbon-emptyCollection');
+        }
+        if (isGroupOF) { this.updateGroupOverflowButton(data.group, tabContent); }
+        return true;
+    }
+
+    private updatePriorityOverflowGroups(tabIndex: number, tabContent: HTMLElement): void {
+        const state: overflowPriorityState = this.getPriorityOverflowState(tabIndex);
+        const groups: RibbonGroupModel[] = this.tabs[parseInt(tabIndex.toString(), 10)].groups;
+        for (let i: number = 0; i < groups.length; i++) {
+            const group: RibbonGroupModel = groups[parseInt(i.toString(), 10)];
+            const groupEle: HTMLElement = tabContent.querySelector('#' + group.id);
+            if (!groupEle) { continue; }
+            const isGroupOF: boolean = group.enableGroupOverflow && !state.isSwitched && !this.isFoldedGroup(tabIndex, group);
+            if (!isGroupOF && this.checkEmptyCollection(groupEle.querySelectorAll('.' + constants.RIBBON_ITEM))) {
+                groupEle.classList.add('e-ribbon-emptyCollection');
+            }
+            this.checkOverflowHiddenItems(isGroupOF, tabIndex, group.id);
+            if (isGroupOF) { this.updateGroupOverflowButton(group, tabContent); }
+        }
+    }
+
+    // A group that sets an overflow priority and has no visible item left in the line shows its group icon and header on its
+    // overflow button, instead of the overflow icon. Without groupIconCss the overflow icon is kept.
+    private updateGroupOverflowButton(group: RibbonGroupModel, tabContent: HTMLElement): void {
+        const overflowDDBEle: HTMLElement = tabContent.querySelector('#' + group.id + constants.GROUPOF_BUTTON_ID);
+        if (!overflowDDBEle) { return; }
+        const groupEle: HTMLElement = tabContent.querySelector('#' + group.id);
+        const isGroupIcon: boolean = !!group.groupIconCss && !this.isDefaultPriorityGroup(group) &&
+            this.checkEmptyCollection(groupEle.querySelectorAll('.' + constants.RIBBON_ITEM));
+        if (isGroupIcon === overflowDDBEle.classList.contains(constants.RIBBON_GROUP_ICON_OF_BUTTON)) { return; }
+        const overflowDDB: DropDownButton = getInstance(overflowDDBEle, DropDownButton) as DropDownButton;
+        overflowDDB.iconCss = isGroupIcon ? group.groupIconCss : constants.OVERFLOW_ICON;
+        overflowDDB.dataBind();
+        const title: string = (isGroupIcon && group.header) ? group.header : this.l10n.getConstant('groupOverflow');
+        overflowDDBEle.classList[isGroupIcon ? 'add' : 'remove'](constants.RIBBON_GROUP_ICON_OF_BUTTON);
+        overflowDDBEle.classList[isGroupIcon ? 'remove' : 'add'](constants.DROPDOWNBUTTON_HIDE);
+        overflowDDBEle.setAttribute('title', title);
+        overflowDDBEle.setAttribute('aria-label', title);
+        // Keeps the icon and the arrow on one line. Otherwise the button shrinks in the line and the arrow wraps below the
+        // icon, which also hides that the line does not fit.
+        overflowDDBEle.style.whiteSpace = isGroupIcon ? 'nowrap' : '';
+    }
+
+    private removeEmptyPriorityOverflowButtons(tabIndex: number, tabContent: HTMLElement): void {
+        const groups: RibbonGroupModel[] = this.tabs[parseInt(tabIndex.toString(), 10)].groups;
+        for (let i: number = 0; i < groups.length; i++) {
+            const group: RibbonGroupModel = groups[parseInt(i.toString(), 10)];
+            const overflowDDBEle: HTMLElement = group.enableGroupOverflow ?
+                tabContent.querySelector('#' + group.id + constants.GROUPOF_BUTTON_ID) : null;
+            if (!overflowDDBEle) { continue; }
+            const overflowDDB: DropDownButton = getInstance(overflowDDBEle, DropDownButton) as DropDownButton;
+            const overflowTarget: HTMLElement = overflowDDB.target as HTMLElement;
+            if ((overflowTarget.childElementCount === 0) ||
+                ((overflowTarget.childElementCount === 1) && this.isHeaderVisible(overflowTarget, group.id))) {
+                this.removeGroupOverflowButton(tabIndex, overflowDDB);
+            }
+        }
+        if (!this.overflowDDB) { return; }
+        const overflowEle: HTMLElement = this.overflowDDB.target as HTMLElement;
+        const ofTabContainer: HTMLElement = overflowEle.querySelector('#' + this.tabs[parseInt(tabIndex.toString(), 10)].id + constants.OVERFLOW_ID);
+        if (ofTabContainer) {
+            for (let i: number = ofTabContainer.children.length - 1; i >= 0; i--) {
+                const ofGroupContainer: Element = ofTabContainer.children[parseInt(i.toString(), 10)];
+                if (!ofGroupContainer.querySelector('.' + constants.RIBBON_ITEM)) { ofGroupContainer.remove(); }
+            }
+            if (ofTabContainer.childElementCount === 0) {
+                ofTabContainer.remove();
+                this.overflowDDB.element.classList.add(constants.HIDE_CSS);
+            }
+        }
+        if (overflowEle.childElementCount === 0) {
+            this.removeOverflowButton(this.overflowDDB);
+            this.overflowDDB = null;
+        }
+    }
+
+    // Brings back the group overflow popups of switched tabs so that the layout switch can restore their items.
+    // activeLayout is already Classic here, but the items still move between Simplified overflow popups, so
+    // isPriorityOverflowReset lets addOverflowEvents rebuild the gallery overflow dropdown the move removes.
+    private resetPriorityOverflow(): void {
+        this.isPriorityOverflowReset = true;
+        try {
+            for (let i: number = 0; i < this.tabs.length; i++) {
+                const state: overflowPriorityState = this.overflowPriorityStates[this.tabs[parseInt(i.toString(), 10)].id];
+                if (state && (state.isSwitched || state.foldedGroups.length)) {
+                    this.restoreGroupOverflow(i, this.tabObj.items[parseInt(i.toString(), 10)].content as HTMLElement, true);
+                }
+            }
+        } finally {
+            this.isPriorityOverflowReset = false;
+        }
+        this.overflowPriorityStates = {};
+    }
+
+    private removeGroupOverflowButton(tabIndex: number, overflowDDB: DropDownButton): void {
+        const keyTipData: { [key: string]: object } = this.keyTipElements[parseInt(tabIndex.toString(), 10)] as { [key: string]: object };
+        if (keyTipData && keyTipData['grpofbtn']) {
+            keyTipData['grpofbtn'] = (keyTipData['grpofbtn'] as KeyTipDataType[]).filter(
+                (e: KeyTipDataType) => e.id !== overflowDDB.element.id);
+        }
+        this.removeOverflowButton(overflowDDB);
     }
 
     private checkOverflowHiddenItems(isGroupOF: boolean, tabIndex: number, groupId?: string): void {
@@ -1612,7 +1982,7 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
             this.ribbonComboBoxModule.addOverFlowEvents(item, itemEle, overflowButton);
             break;
         case 'Gallery':
-            if (this.activeLayout === 'Simplified') {
+            if (this.activeLayout === 'Simplified' || this.isPriorityOverflowReset) {
                 this.ribbonGalleryModule.addOverFlowEvents(item, itemEle);
             }
             break;
@@ -2411,6 +2781,10 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
                 if (overflowDDB && overflowDDB.dropDown && !target.contains(overflowDDB.dropDown.element)) {
                     target.appendChild(overflowDDB.dropDown.element);
                 }
+                // Scoped to the common overflow popup of the Simplified layout; group overflow popups are not limited.
+                if (!isGroupOF && this.activeLayout === 'Simplified') {
+                    this.limitOverflowPopupHeight(overflowDDB, overflowTarget);
+                }
                 const eventArgs: OverflowPopupEventArgs = { element: args.element, event: args.event, cancel: args.cancel };
                 this.trigger('overflowPopupOpen', eventArgs, (ribbonArgs: OverflowPopupEventArgs) => {
                     if (ribbonArgs.cancel) {
@@ -2421,9 +2795,12 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
             beforeClose: (args: BeforeOpenCloseMenuEventArgs) => {
                 const ele: Element = args.event ? closest(args.event.target as HTMLElement, '.' + constants.RIBBON_POPUP_CONTROL) : null;
                 const groupButtonEle : Element = args.event ? closest(args.event.target as HTMLElement, '.e-ribbon-group-button-overflow-popup') : null;
+                // A gallery dropdown popup is appended outside the overflow popup, so a click in it looks like an outside click.
+                // Keep the overflow popup open here; the gallery closes it after the item is selected.
+                const galleryPopupEle: Element = args.event ? closest(args.event.target as HTMLElement, '.' + constants.GALLERY_DROPDOWN) : null;
                 const eventArgs: OverflowPopupEventArgs = { element: args.element, event: args.event, cancel: args.cancel };
                 this.trigger('overflowPopupClose', eventArgs, (ribbonArgs: OverflowPopupEventArgs) => {
-                    if (ele || ribbonArgs.cancel || groupButtonEle) {
+                    if (ele || ribbonArgs.cancel || groupButtonEle || galleryPopupEle) {
                         args.element = null;
                         args.cancel = true;
                     }
@@ -2440,6 +2817,41 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
         overflowButton.onkeydown = overflowButton.onclick = () => { this.itemIndex = -1; isGroupOf = overflowButton.classList.contains('e-ribbon-overall-of-btn') ? false : true; };
         overflowTarget.onkeydown = (e: KeyboardEventArgs) => (this.upDownKeyHandler(e, overflowTarget, isGroupOf), this);
         return overflowDDB;
+    }
+
+    // Must run before the popup is shown: the popup is positioned using its height, so an unrestricted
+    // popup is flipped or extends beyond the viewport and grows the page. The overflow target element
+    // owns the scrollable content, so the limit and the scrollbar are applied on it.
+    // The popup opens below the button and flips above it only when it does not fit below, so the larger of
+    // the two sides is always a placement the popup can take.
+    private limitOverflowPopupHeight(overflowDDB: DropDownButton, targetEle: HTMLElement): void {
+        const popupEle: HTMLElement = overflowDDB.dropDown ? overflowDDB.dropDown.element : null;
+        if (!targetEle || !popupEle) { return; }
+        targetEle.style.maxHeight = '';
+        targetEle.style.overflowY = '';
+        targetEle.style.position = '';
+        const btnRect: ClientRect = overflowDDB.element.getBoundingClientRect();
+        const spaceBelow: number = window.innerHeight - Math.max(btnRect.bottom, 0);
+        const spaceAbove: number = Math.min(btnRect.top, window.innerHeight);
+        const popupStyle: CSSStyleDeclaration = getComputedStyle(popupEle);
+        const chrome: number = (parseFloat(popupStyle.paddingTop) || 0) + (parseFloat(popupStyle.paddingBottom) || 0) +
+            (parseFloat(popupStyle.borderTopWidth) || 0) + (parseFloat(popupStyle.borderBottomWidth) || 0) +
+            (parseFloat(popupStyle.marginTop) || 0) + (parseFloat(popupStyle.marginBottom) || 0);
+        // max-height is set on the target; with content-box sizing its own padding and border add to the limit.
+        const targetStyle: CSSStyleDeclaration = getComputedStyle(targetEle);
+        const targetChrome: number = targetStyle.boxSizing === 'border-box' ? 0 :
+            (parseFloat(targetStyle.paddingTop) || 0) + (parseFloat(targetStyle.paddingBottom) || 0) +
+            (parseFloat(targetStyle.borderTopWidth) || 0) + (parseFloat(targetStyle.borderBottomWidth) || 0);
+        const available: number = Math.max(spaceBelow, spaceAbove) - chrome - targetChrome - OVERFLOW_POPUP_VIEWPORT_GAP;
+        // When the popup and target padding, border and margin leave no room, any height would be arbitrary, so no
+        // limit is applied and the popup keeps its natural size.
+        if (available > 0) {
+            targetEle.style.maxHeight = available + 'px';
+            targetEle.style.overflowY = 'auto';
+            // Make the target the containing block, otherwise absolutely positioned descendants (for example the
+            // hidden colorpicker inputs) escape its clipping and stretch the page.
+            targetEle.style.position = 'relative';
+        }
     }
 
     private upDownKeyHandler(e: KeyboardEventArgs, target: HTMLElement, isGroupOf: boolean): void {
@@ -2657,6 +3069,7 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
             }
             if (!isNewTab) {
                 this.destroyTabItems(this.tabsInternal);
+                this.overflowPriorityStates = {};
                 this.tabsInternal = this.tabs.slice();
                 this.validateItemSize();
                 const tabItems: TabItemModel[] = this.createTabItems(this.tabs);
@@ -2703,6 +3116,7 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
                         const groupElements: NodeListOf<HTMLElement> = contentEle.querySelectorAll('.e-ribbon-group');
                         // eslint-disable-next-line @typescript-eslint/tslint/config
                         groupElements.forEach(groupEle => { groupEle.remove(); });
+                        delete this.overflowPriorityStates[ribbonTab.id];
                         const elements: HTMLElement[] = this.createGroups(ribbonTab.groups, index);
                         append(elements, contentEle);
                     }
@@ -2722,6 +3136,7 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
     private switchLayout(): void {
         this.currentControlIndex = 0;
         this.destroyScroll();
+        if (this.activeLayout === RibbonLayout.Classic) { this.resetPriorityOverflow(); }
         this.collapseButton.classList.toggle(constants.RIBBON_EXPAND_BUTTON, this.activeLayout === 'Simplified');
         this.element.classList.toggle(constants.RIBBON_SIMPLIFIED_MODE, this.activeLayout === 'Simplified');
         for (let i: number = 0; i <= (this.tabs.length - 1); i++) {
@@ -3014,7 +3429,7 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
 
     private updateGroupProps(key: string, initialProps: {[key: string]: object}, groupEle: HTMLElement): void {
         // eslint-disable-next-line
-        let groupIndex: number = (initialProps[key] as string[]).indexOf(groupEle.id);      
+        let groupIndex: number = (initialProps[key] as string[]).indexOf(groupEle.id);
         if (groupIndex !== -1) {
             if (key === 'hiddenGroups') {
                 groupEle.classList.add('e-hidden');
@@ -3158,7 +3573,9 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
             if (!(item.type === RibbonItemType.Gallery)) {
                 if (this.activeLayout === 'Simplified') {
                     size = ((item.allowedSizes === RibbonItemSize.Large) || (item.allowedSizes & RibbonItemSize.Medium) ||
-                        (item.displayOptions === DisplayMode.Overflow)) ? RibbonItemSize.Medium : RibbonItemSize.Small;
+                        (item.displayOptions === DisplayMode.Overflow) ||
+                        (item.displayOptions === (DisplayMode.Classic | DisplayMode.Overflow)))
+                        ? RibbonItemSize.Medium : RibbonItemSize.Small;
                     (item as RibbonItem).setProperties({ activeSize: size }, true);
                 }
                 if (size & RibbonItemSize.Large) {
@@ -3536,6 +3953,7 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
 
     private clearOverflowResize(): void {
         this.destroyScroll();
+        if (this.isPriorityOverflowTab(this.selectedTab)) { this.resetPriorityOverflowTab(this.selectedTab); }
         this.clearOverflowDropDown(this.selectedTab);
         const tab: RibbonTabModel = this.tabs[this.selectedTab];
         const activeContent: HTMLElement = this.tabObj.element.querySelector('#' + this.tabs[this.selectedTab].id + constants.CONTENT_ID);
@@ -4692,10 +5110,13 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
                         contentEle.querySelector('#' + itemProp.group.id + constants.GROUPOF_BUTTON_ID) : null;
                     dropdown = dropdownElement ? getComponent(dropdownElement, DropDownButton) : this.overflowDDB;
                 }
-                if (this.activeLayout === RibbonLayout.Simplified && itemProp.item.displayOptions === DisplayMode.Overflow) {
+                if (this.activeLayout === RibbonLayout.Simplified &&
+                    (itemProp.item.displayOptions === DisplayMode.Overflow ||
+                    itemProp.item.displayOptions === (DisplayMode.Classic | DisplayMode.Overflow))) {
                     itemContainer = (dropdown.target as HTMLElement).querySelector('#' + itemId + constants.CONTAINER_ID);
                     itemEle = (dropdown.target as HTMLElement).querySelector('#' + itemId);
-                    if (item.displayOptions && item.displayOptions !== DisplayMode.Overflow) {
+                    if (item.displayOptions && item.displayOptions !== DisplayMode.Overflow &&
+                        item.displayOptions !== (DisplayMode.Classic | DisplayMode.Overflow)) {
                         const collectionEle : HTMLElement = groupContainer.querySelector('#' + itemProp.collection.id);
                         if (collectionEle) { collectionEle.appendChild(itemContainer); }
                     }
@@ -4716,7 +5137,9 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
                     if (itemProp.item.type === 'GroupButton' && this.activeLayout === RibbonLayout.Classic) {
                         itemEle = contentEle.querySelector('#' + itemId + constants.RIBBON_GROUP_BUTTON_ID);
                     }
-                    if (this.activeLayout === RibbonLayout.Simplified && item.displayOptions === DisplayMode.Overflow) {
+                    if (this.activeLayout === RibbonLayout.Simplified &&
+                        (item.displayOptions === DisplayMode.Overflow ||
+                        item.displayOptions === (DisplayMode.Classic | DisplayMode.Overflow))) {
                         this.createOverflowPopup(itemProp.item, itemProp.tabIndex, itemProp.group.enableGroupOverflow, itemProp.group.id,
                                                  itemProp.group.header, itemContainer, groupContainer);
                         if ((itemProp.item.type === RibbonItemType.DropDown) || (itemProp.item.type === RibbonItemType.SplitButton) ||
@@ -4746,7 +5169,9 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
                 let size: RibbonItemSize = ribbonItem.activeSize;
                 if (this.activeLayout === 'Simplified') {
                     size = ((ribbonItem.allowedSizes === RibbonItemSize.Large) || (ribbonItem.allowedSizes & RibbonItemSize.Medium) ||
-                        (ribbonItem.displayOptions === DisplayMode.Overflow)) ? RibbonItemSize.Medium : RibbonItemSize.Small;
+                        (ribbonItem.displayOptions === DisplayMode.Overflow) ||
+                        (ribbonItem.displayOptions === (DisplayMode.Classic | DisplayMode.Overflow)))
+                        ? RibbonItemSize.Medium : RibbonItemSize.Small;
                     (ribbonItem as RibbonItem).setProperties({ activeSize: size }, true);
                 }
                 if (size & RibbonItemSize.Large) {
@@ -4910,20 +5335,6 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
         EventHandler.remove(document, 'scroll', this.mouseListener);
     }
 
-    /**
-     * Returns the WebMCP tool schemas for the given tool names.
-     * When `toolNames` is omitted, schemas for all available tools are returned.
-     *
-     * @param {string[]} toolNames - Optional: filter tool names. Omit to get all tools.
-     * @returns {WebMcpTool[]} - Array of tool schema objects matching the specified names
-     */
-    public getWebMcpTools(toolNames?: string[]): WebMcpTool[] {
-        if (this.webmcpRibbonModule) {
-            return this.webmcpRibbonModule.getTools(toolNames);
-        }
-        return [];
-    }
-
     public destroy(): void {
         this.keyboardModuleRibbon.destroy();
         this.keyboardModuleRibbon = null;
@@ -4940,12 +5351,12 @@ export class Ribbon extends Component<HTMLElement> implements INotifyPropertyCha
             remove(this.ribbonTempEle);
             this.ribbonTempEle = null;
         }
-        this.webmcpRibbonModule = null;
         super.destroy();
         this.tabObj.destroy();
         this.tabObj = undefined;
         this.initialPropsData = {};
         this.hiddenGroups = [];
+        this.overflowPriorityStates = {};
         this.hiddenElements = {};
         this.keyTipElements = {};
         this.itemsModel = [];

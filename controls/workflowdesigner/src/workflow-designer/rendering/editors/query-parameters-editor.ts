@@ -1,7 +1,7 @@
 import { L10n } from '@syncfusion/ej2-base';
 import { TextBox } from '@syncfusion/ej2-inputs';
 import { Button } from '@syncfusion/ej2-buttons';
-import { KeyValue } from '../../models/workflow-shared-types';
+import { WorkflowKeyValue } from '../../models/workflow-shared-types';
 import { EditorComponents, EditorExpressionTarget } from './editor-components';
 
 /**
@@ -21,7 +21,7 @@ export class QueryParametersEditor {
      * Render.
      *
      * @param {HTMLElement} host The host.
-     * @param {KeyValue} parameters The parameters.
+     * @param {WorkflowKeyValue} parameters The parameters.
      * @param {Function} onChange The on change.
      * @param {Function} attachExpression The attach expression.
      * @param {QueryParametersCommitHandler} onCommit The on commit.
@@ -31,8 +31,8 @@ export class QueryParametersEditor {
      */
     public static render(
         host: HTMLElement,
-        parameters: KeyValue[],
-        onChange: (parameters: KeyValue[]) => void,
+        parameters: WorkflowKeyValue[],
+        onChange: (parameters: WorkflowKeyValue[]) => void,
         attachExpression?: (input: EditorExpressionTarget) => void,
         onCommit?: QueryParametersCommitHandler,
         l10n?: L10n
@@ -40,8 +40,8 @@ export class QueryParametersEditor {
         const localize: (key: string, fallback: string) => string = (key: string, fallback: string): string =>
             l10n ? (l10n.getConstant(key) || fallback) : fallback;
         EditorComponents.clear(host);
-        const list: KeyValue[] = (Array.isArray(parameters) ? parameters : []).map(
-            (parameter: KeyValue): KeyValue => ({ key: String(parameter.key || ''), value: parameter.value })
+        const list: WorkflowKeyValue[] = (Array.isArray(parameters) ? parameters : []).map(
+            (parameter: WorkflowKeyValue): WorkflowKeyValue => ({ key: String(parameter.key || ''), value: parameter.value })
         );
         const rows: HTMLDivElement = document.createElement('div');
         rows.className = 'e-wf-query-parameters-list';
@@ -50,7 +50,7 @@ export class QueryParametersEditor {
             // Components must be disposed before the rows are discarded;
             // clearing `innerHTML` alone would orphan every instance.
             EditorComponents.clear(rows);
-            list.forEach((parameter: KeyValue, index: number) => {
+            list.forEach((parameter: WorkflowKeyValue, index: number) => {
                 const row: HTMLDivElement = document.createElement('div');
                 row.className = 'e-wf-query-parameter-row';
 
@@ -165,8 +165,8 @@ export class QueryParametersEditor {
         return textBox;
     }
 
-    private static clone(parameters: KeyValue[]): KeyValue[] {
-        return parameters.map((parameter: KeyValue): KeyValue => ({
+    private static clone(parameters: WorkflowKeyValue[]): WorkflowKeyValue[] {
+        return parameters.map((parameter: WorkflowKeyValue): WorkflowKeyValue => ({
             key: parameter.key,
             value: parameter.value
         }));

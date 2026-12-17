@@ -94,6 +94,7 @@ export class ImageElement extends DiagramElement {
 
     /**
      * Arranges the image
+     *
      * @param {Size} desiredSize
      */
     /**

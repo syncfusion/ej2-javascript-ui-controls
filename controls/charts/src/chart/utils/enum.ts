@@ -386,6 +386,20 @@ export type DataLabelIntersectAction =
     'RelocateHorizontally';
 
 /**
+ * Defines the mode for handling data points whose x-value is null or undefined.
+ * * Gap - Reserves the category slot with a blank label and breaks the series at that point.
+ * * Drop - Ignores the point and its category slot while rendering the series.
+ * * Show - Renders the point using its y-value and displays the label specified in `xValueText`.
+ */
+export type EmptyXValueMode =
+    /** Reserves the category slot with a blank label and breaks the series at that point. */
+    'Gap' |
+    /** Ignores the point and its category slot while rendering the series. */
+    'Drop' |
+    /** Renders the point using its y-value and displays the label specified in `xValueText`. */
+    'Show';
+
+/**
  * Defines the position of the axis tick and labels. They are:
  * * Inside - Place the ticks or labels inside to the axis line.
  * * Outside - Place the ticks or labels outside to the axis line.
@@ -600,3 +614,23 @@ export type StepPosition =
     'Right' |
     /** Steps start between the data points.*/
     'Center';
+
+/**
+ * Defines the shape of the marker lines drawn at the edges of an axis break. They are:
+ * * Straight - Two parallel straight lines, perpendicular to the axis.
+ * * Wave - Two parallel sine waves.
+ * * ZigZag - Two parallel zigzag lines.
+ * * Curve - One half-wave per line, the classic torn look.
+ * * None - Gap only, no lines.
+ */
+export type AxisBreakLineType =
+    /** Straight - Two parallel straight lines, perpendicular to the axis. */
+    'Straight' |
+    /** Wave - Two parallel sine waves. */
+    'Wave' |
+    /** ZigZag - Two parallel zigzag lines. */
+    'ZigZag' |
+    /** Curve - One half-wave per line. */
+    'Curve' |
+    /** None - Gap only, no lines. */
+    'None';

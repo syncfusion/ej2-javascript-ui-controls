@@ -14,15 +14,11 @@ import {
     parseTextRangeGroup,
     serializeTextRange
 } from '../document/text-range';
-import { elementChildren, isWml, wmlAttr, wmlElement, wValAttribute } from '../document/wml';
+import { elementChildren, isWml, wmlAttr, wmlElement } from '../document/wml';
 import { featureId, registerFeature, registerFeatureBlockHandler, registerFeatureInlineHandler, visitBlocksInDocumentOrder, visitParagraphsInDocumentOrder } from '../../core/registry/index';
 import { BodyBlockParseContext } from '../../core/registry/block-handlers';
 import { OpenXmlAttribute, OpenXmlChild, OpenXmlElement } from '../../core/xml/index';
 import { FeatureId } from '../../core/registry/feature-registry';
-import { CharacterFormat } from '../document/character-format';
-import { ParagraphFormat } from '../document/paragraph-format';
-import { ParagraphAlignment } from '../document/alignment';
-import { BlockContent } from '../document/paragraph';
 import { Body } from '../document/body';
 import '../document/augmentations';
 import './collection';
@@ -217,6 +213,8 @@ export class RunTrackChange extends ParagraphItem implements FeatureInline, Feat
     private expanded: boolean = false;
     private memberItems: ParagraphItem[] = [];
     private markerItems: ParagraphItem[] = [];
+    private rangeStartMarker: MoveRangeStart | undefined;
+    private rangeEndMarker: MoveRangeEnd | undefined;
     /**
      * @param {TrackChangeKind} kind - The kind.
      * @param {number} changeId - The change id.
@@ -246,6 +244,7 @@ export class RunTrackChange extends ParagraphItem implements FeatureInline, Feat
         this.runOwner = runOwner;
         this.items = items;
         this.preservedXml = preservedXml;
+        this.sourceXml = sourceXml;
     }
     /** Nested runs inside the track-change wrapper. */
     get runs(): ReadonlyArray<TextRange> {
@@ -270,6 +269,49 @@ export class RunTrackChange extends ParagraphItem implements FeatureInline, Feat
      */
     members(): ReadonlyArray<ParagraphItem> {
         return this.memberItems;
+    }
+    /**
+     * Keeps the move range markers that directly surround the wrapper in the change itself (they are written again
+     * around the wrapper) instead of as paragraph items.
+     *
+     * @param {MoveRangeStart | undefined} start - The range start before the wrapper.
+     * @param {MoveRangeEnd | undefined} end - The range end after the wrapper.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    absorbMoveRange(start: MoveRangeStart | undefined, end: MoveRangeEnd | undefined): void {
+        this.rangeStartMarker = start;
+        this.rangeEndMarker = end;
+    }
+    /**
+     * The id of the move range whose start was kept in this change.
+     *
+     * @returns {number | undefined} The range id.
+     * @private
+     */
+    get moveRangeId(): number | undefined {
+        return this.rangeStartMarker === undefined ? undefined : this.rangeStartMarker.markerId;
+    }
+    /**
+     * The name of the move range whose start was kept in this change.
+     *
+     * @returns {string | undefined} The range name.
+     * @private
+     */
+    get moveRangeName(): string | undefined {
+        return this.rangeStartMarker === undefined ? undefined : this.rangeStartMarker.name;
+    }
+    /**
+     * The move range markers written around the wrapper.
+     *
+     * @returns {Object} The elements before and after the wrapper.
+     * @private
+     */
+    moveRangeElements(): { before: OpenXmlElement[]; after: OpenXmlElement[]; } {
+        return {
+            before: this.rangeStartMarker === undefined ? [] : [this.rangeStartMarker.toOpenXml()],
+            after: this.rangeEndMarker === undefined ? [] : [this.rangeEndMarker.toOpenXml()]
+        };
     }
     /**
      * Whether the item is a bookmark or other marker that outlives the content of the change.
@@ -309,7 +351,7 @@ export class RunTrackChange extends ParagraphItem implements FeatureInline, Feat
         this.expanded = true;
         this.memberItems = out;
         for (const item of out) {
-            item.addRevisionInternal(this);
+            item.addContentRevision(this);
         }
         return out;
     }
@@ -349,6 +391,8 @@ export class RunTrackChange extends ParagraphItem implements FeatureInline, Feat
         copy.runOwner.usesDelText = this.runOwner.usesDelText;
         copy.runOwner.usesDelInstrText = this.runOwner.usesDelInstrText;
         copy.expanded = true;
+        copy.rangeStartMarker = this.rangeStartMarker === undefined ? undefined : this.rangeStartMarker.clone();
+        copy.rangeEndMarker = this.rangeEndMarker === undefined ? undefined : this.rangeEndMarker.clone();
         return copy;
     }
     /**
@@ -537,9 +581,10 @@ export function revisionTypeForKind(kind: TrackChangeKind): RevisionType {
 }
 
 /**
- * @private
  * Documents that have touched {@link revisionCollectionFor}. Used to locate a
  * track-change wrapper without iterating a WeakMap (ES5 lib has no WeakMap.forEach).
+ *
+ * @private
  */
 const revisionHosts: WordDocument[] = [];
 
@@ -736,9 +781,10 @@ function moveMarkersInInlines(inlines: ReadonlyArray<ParagraphItem>): MoveRangeM
 }
 let registered: boolean = false;
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetRevisionsFeatureForTests(): void {
     registered = false;
@@ -767,9 +813,10 @@ function registerTrackChangeHandler(kind: TrackChangeKind): void {
     });
 }
 /**
+ * Register track-change and move-range handlers. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register track-change and move-range handlers. Idempotent.
  */
 export function registerRevisionsFeature(): void {
     if (registered) {

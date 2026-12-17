@@ -23,8 +23,10 @@ import { PresentationError } from '../errors';
 import { loadMasterColorMap, parseSlideColorMapOverride, SlideColorMapOverride } from '../theme/load-color-map';
 import { effectiveColorMap } from '../theme/resolve-color';
 import { parseXml, serializeXml, OoxmlAttribute, OoxmlElement } from '../xml/index';
-import { CREATE_LAYOUT_MASTER_REL_ID } from './build-package';
+import { CREATE_LAYOUT_MASTER_REL_ID, defaultLayoutXmlForType } from './build-package';
 import { slideLayoutPartName, slidePartName } from './part-names';
+import { mergeSlide, resolvePasteOption } from './merge-slide';
+import { PasteOption } from './paste-option';
 import { DEFAULT_SLIDE_LAYOUT_TYPE, isSlideLayoutType, SlideLayoutTypeValue } from './slide-layout-type';
 import { applyLayoutPlaceholdersToSlide } from './layout-slide-placeholders';
 import { DEFAULT_SLIDE_LAYOUT_LIST_ID, buildSlideLayoutXml, buildSlideXml } from './templates';
@@ -56,9 +58,64 @@ export interface AddSlideOptions {
      * Citation: ECMA-376-1 §19.7.15; Transitional `pml.xsd` `ST_SlideLayoutType`.
      */
     readonly layout?: SlideLayoutTypeValue;
+    /**
+     * Zero-based position of the new slide in `p:sldIdLst`.
+     *
+     * @remarks
+     * When omitted the slide is appended. `0` inserts before the first slide and `slides.length` appends.
+     * Existing slide ids and part names are never changed. When the presentation has sections the new slide
+     * joins the section of the slide before it (the following one when inserted first).
+     *
+     * @throws {Error} With code `model/out-of-range` when not an integer in `0..slides.length`.
+     */
+    readonly index?: number;
+    /**
+     * Slide master whose layout family the new slide uses (PowerPoint's New Slide gallery shows the layouts of
+     * the master of the current slide).
+     *
+     * @remarks
+     * Pass `slide.layout.master` of the slide the new one follows, or an entry of `presentation.slideMasters`.
+     * The layout of {@link AddSlideOptions.layout} is looked up among the layouts of **this** master only and
+     * created on it when missing. When omitted the first existing layout of that type in any master is reused,
+     * otherwise one is created on the first master (previous behaviour).
+     *
+     * @throws {Error} With code `model/invalid-argument` when the master is not part of this presentation.
+     */
+    readonly master?: MasterSlide;
+    /**
+     * Existing slide to import, usually a copy from {@link Slide.clone} of a slide of another presentation.
+     *
+     * @remarks
+     * When set, the slide, its pictures, charts, notes and hyperlinks are copied into this presentation as a new slide
+     * and {@link AddSlideOptions.layout} is ignored. {@link AddSlideOptions.index} sets the position;
+     * {@link AddSlideOptions.master} only names the master searched first for a matching layout when the paste option is
+     * {@link PasteOption.UseDestinationTheme}. A slide that is already part of this presentation is rejected (clone it
+     * first). `slides.add(slide)` is the same as `slides.add({ slide })`.
+     *
+     * @throws {Error} With code `model/invalid-argument` when the slide is already in this presentation.
+     * @example
+     * ```ts
+     * const copy = source.slides[0].clone();
+     * destination.slides.add({ slide: copy, pasteOption: PasteOption.UseDestinationTheme });
+     * ```
+     */
+    readonly slide?: Slide;
+    /**
+     * Whether an imported {@link AddSlideOptions.slide} takes the destination theme or keeps its source formatting.
+     *
+     * @remarks
+     * Defaults to {@link PasteOption.UseDestinationTheme}. Ignored when `slide` is omitted.
+     *
+     * @throws {Error} With code `model/invalid-argument` when the value is not a {@link PasteOption} member.
+     * @example
+     * ```ts
+     * destination.slides.add({ slide: copy, pasteOption: PasteOption.SourceFormatting });
+     * ```
+     */
+    readonly pasteOption?: PasteOption;
 }
 /**
- * Allocates a new slide at the end of `p:sldIdLst` / model order.
+ * Allocates a new slide at the end of `p:sldIdLst` / model order, or at {@link AddSlideOptions.index}.
  *
  * @throws {Error} When `slideCount` would be exceeded.
  * @throws {Error} When ST_SlideId space is exhausted or the package lacks a usable slide master for layout allocation.
@@ -73,9 +130,15 @@ export interface AddSlideOptions {
  */
 export function addSlideToPresentation(pkg: OpcPackage, model: PresentationModel, options: AddSlideOptions | Slide = {}): Slide {
     if (options instanceof Slide) {
-        return importSlide(pkg, model, options);
+        return mergeSlide(pkg, model, options, {});
+    }
+    if (options.slide !== undefined) {
+        resolvePasteOption(options.pasteOption);
+        return mergeSlide(pkg, model, options.slide, { pasteOption: options.pasteOption, index: options.index, master: options.master });
     }
     const layoutType: SlideLayoutTypeValue = resolveLayoutType(options.layout);
+    const insertIndex: number = resolveInsertIndex(model, options.index);
+    const master: MasterSlide | undefined = resolveMaster(model, options.master);
     const nextCount: number = model.slides.length + 1;
     if (nextCount > pkg.limits.slideCount) {
         throw new PackageLimitError('slideCount', {
@@ -89,7 +152,7 @@ export function addSlideToPresentation(pkg: OpcPackage, model: PresentationModel
         const __rels: Array<PackageRelationship> | undefined = pkg.partRelationships.get(model.presentationPartName);
         return __rels != null ? __rels : [];
     })()));
-    const layoutPartName: string = ensureLayoutPartForType(pkg, model, layoutType);
+    const layoutPartName: string = ensureLayoutPartForType(pkg, model, layoutType, master);
     const slideXml: string = buildSlideXml();
     pkg.contentTypes.overrides.set(partName, SLIDE_CONTENT_TYPE);
     const slideRels: PackageRelationship[] = [
@@ -102,21 +165,8 @@ export function addSlideToPresentation(pkg: OpcPackage, model: PresentationModel
         }
     ];
     pkg.partRelationships.set(partName, slideRels);
-    const existingPresentationRels: PackageRelationship[] = ((function () : PackageRelationship[] {
-        const __rels: Array<PackageRelationship> = pkg.partRelationships.get(model.presentationPartName);
-        return __rels != null ? __rels.slice() : [];
-    })());
-    const newPresentationRel: PackageRelationship = {
-        id: relationshipId,
-        type: SLIDE_REL_TYPE,
-        target: relativeTarget(model.presentationPartName, partName),
-        targetMode: 'Internal',
-        targetPartName: partName
-    };
-    const presentationRels: PackageRelationship[] = existingPresentationRels.concat([newPresentationRel]);
-    pkg.partRelationships.set(model.presentationPartName, presentationRels);
+    addPresentationSlideRelationship(pkg, model, relationshipId, partName);
     const slideRoot: OoxmlElement = parseXml(slideXml, { limits: pkg.limits, partName });
-    const masterColorMap: ColorMapping = loadMasterColorMap(pkg);
     const layoutSlide: LayoutSlide = model.layoutsByPartName.get(layoutPartName);
     const layoutPh: ReadonlyArray<Shape> | undefined = layoutSlide == null
         ? undefined
@@ -130,130 +180,19 @@ export function addSlideToPresentation(pkg: OpcPackage, model: PresentationModel
         contentType: SLIDE_CONTENT_TYPE,
         data: encoder.encode(serializeXml(slideRoot))
     });
-    const layoutOverride: ColorMapping = (layoutSlide == null ? undefined : layoutSlide.colorMapOverride);
-    const slideOverride: SlideColorMapOverride = parseSlideColorMapOverride(slideRoot, partName);
-    const baseMap: ColorMapping = (layoutOverride !== null && layoutOverride !== undefined ? layoutOverride : masterColorMap);
-    const slideMap: ColorMapping = baseMap === undefined ? undefined : effectiveColorMap(baseMap, slideOverride);
-    const masterPlaceholders: MasterPlaceholderData = loadMasterPlaceholderData(pkg);
-    const defaultTextStyle: OoxmlElement = findDefaultTextStyle(model.root);
-    const slide: Slide = new Slide({
-        partName,
-        slideId,
-        relationshipId,
-        root: slideRoot,
-        limits: pkg.limits,
-        layoutPartName,
-        ...(slideMap === undefined ? {} : { effectiveColorMap: slideMap })
-    });
-    slide.attachPlaceholderIndexes(layoutPlaceholderShapes, (masterPlaceholders == null ? undefined : masterPlaceholders.shapes));
-    slide.attachInheritanceSources({
-        masterTxStyles: (masterPlaceholders == null ? undefined : masterPlaceholders.txStyles),
-        defaultTextStyle
-    });
-    slide.attachMediaAccess(createPictureMediaAccess(pkg, partName));
-    slide.attachLayoutMap(model.layoutsByPartName as Map<string, LayoutSlide>);
-    slide.attachPartRelationships(((function (): PackageRelationship[] {
-        const __rels: Array<PackageRelationship> | undefined = pkg.partRelationships.get(partName);
-        return __rels != null ? __rels : [];
-    })()));
-    model.slides.push(slide);
+    const slide: Slide = bindModelSlide(pkg, model, { partName, slideId, relationshipId, slideRoot, layoutPartName }, insertIndex);
+    if (options.index !== undefined) {
+        model.sectionStore.adoptNeighbourSection(slide, model.slides);
+    }
     return slide;
 }
-/**
- * Appends a detached slide copy as a new slide part.
- *
- * @param {OpcPackage} pkg - Destination package.
- * @param {PresentationModel} model - Destination model.
- * @param {Slide} source - Detached slide, such as one from {@link Section.clone}.
- * @returns {Slide} The imported slide.
- */
-function importSlide(pkg: OpcPackage, model: PresentationModel, source: Slide): Slide {
-    if (model.slides.indexOf(source) >= 0) {
-        throw new PresentationError('model/invalid-argument', 'Slide is already in this presentation.');
-    }
-    const nextCount: number = model.slides.length + 1;
-    if (nextCount > pkg.limits.slideCount) {
-        throw new PackageLimitError('slideCount', { partName: model.presentationPartName, actual: nextCount });
-    }
-    const sourceLayout: string | undefined = source.getLayoutPartName();
-    const layoutPartName: string = sourceLayout === undefined
-        ? fallbackLayoutPartName(model)
-        : sourceLayout;
-    if (!model.layoutsByPartName.has(layoutPartName)) {
-        throw new PresentationError('model/invalid-argument', `Layout '${layoutPartName}' is not in this presentation.`);
-    }
-    const slideId: string = allocateNextSlideId(model.slides);
-    const partName: string = allocateNextSlidePartName(pkg);
-    const relationshipId: string = allocateNextRelationshipId(((function (): PackageRelationship[] {
-        const __rels: Array<PackageRelationship> | undefined = pkg.partRelationships.get(model.presentationPartName);
-        return __rels != null ? __rels : [];
-    })()));
-    const slideRoot: OoxmlElement = parseXml(serializeXml(source.getRoot()), { limits: pkg.limits, partName });
-    pkg.contentTypes.overrides.set(partName, SLIDE_CONTENT_TYPE);
-    pkg.partRelationships.set(partName, [{
-        id: 'rId1',
-        type: SLIDE_LAYOUT_REL_TYPE,
-        target: relativeTarget(partName, layoutPartName),
-        targetMode: 'Internal',
-        targetPartName: layoutPartName
-    }]);
-    const existingPresentationRels: PackageRelationship[] = ((function (): PackageRelationship[] {
-        const __rels: Array<PackageRelationship> | undefined = pkg.partRelationships.get(model.presentationPartName);
-        return __rels != null ? __rels.slice() : [];
-    })());
-    pkg.partRelationships.set(model.presentationPartName, existingPresentationRels.concat([{
-        id: relationshipId,
-        type: SLIDE_REL_TYPE,
-        target: relativeTarget(model.presentationPartName, partName),
-        targetMode: 'Internal',
-        targetPartName: partName
-    }]));
-    pkg.parts.set(partName, {
-        name: partName,
-        contentType: SLIDE_CONTENT_TYPE,
-        data: encoder.encode(serializeXml(slideRoot))
-    });
-    const layoutSlide: LayoutSlide = model.layoutsByPartName.get(layoutPartName);
-    const masterColorMap: ColorMapping = loadMasterColorMap(pkg);
-    const layoutOverride: ColorMapping = layoutSlide == null ? undefined : layoutSlide.colorMapOverride;
-    const slideOverride: SlideColorMapOverride = parseSlideColorMapOverride(slideRoot, partName);
-    const baseMap: ColorMapping = (layoutOverride !== null && layoutOverride !== undefined ? layoutOverride : masterColorMap);
-    const slideMap: ColorMapping = baseMap === undefined ? undefined : effectiveColorMap(baseMap, slideOverride);
-    const masterPlaceholders: MasterPlaceholderData = loadMasterPlaceholderData(pkg);
-    const slide: Slide = new Slide({
-        partName,
-        slideId,
-        relationshipId,
-        root: slideRoot,
-        limits: pkg.limits,
-        layoutPartName,
-        ...(slideMap === undefined ? {} : { effectiveColorMap: slideMap })
-    });
-    const layoutPlaceholderShapes: ReadonlyArray<Shape> = layoutSlide == null
-        ? loadLayoutPlaceholderShapes(pkg, layoutPartName)
-        : layoutSlide.placeholderShapes;
-    slide.attachPlaceholderIndexes(layoutPlaceholderShapes, masterPlaceholders == null ? undefined : masterPlaceholders.shapes);
-    slide.attachInheritanceSources({
-        masterTxStyles: masterPlaceholders == null ? undefined : masterPlaceholders.txStyles,
-        defaultTextStyle: findDefaultTextStyle(model.root)
-    });
-    slide.attachMediaAccess(createPictureMediaAccess(pkg, partName));
-    slide.attachLayoutMap(model.layoutsByPartName as Map<string, LayoutSlide>);
-    slide.attachPartRelationships(((function (): PackageRelationship[] {
-        const __rels: Array<PackageRelationship> | undefined = pkg.partRelationships.get(partName);
-        return __rels != null ? __rels : [];
-    })()));
-    model.slides.push(slide);
-    return slide;
-}
-
 /**
  * Layout used when an imported slide has no layout of its own.
  *
  * @param {PresentationModel} model - Destination model.
  * @returns {string} Layout part name.
  */
-function fallbackLayoutPartName(model: PresentationModel): string {
+export function fallbackLayoutPartName(model: PresentationModel): string {
     const first: Slide = arrayAt(model.slides, 0);
     const firstLayout: string | undefined = first === undefined ? undefined : first.getLayoutPartName();
     if (firstLayout !== undefined && model.layoutsByPartName.has(firstLayout)) {
@@ -284,6 +223,121 @@ function resolveLayoutType(layout: string | undefined): SlideLayoutTypeValue {
     return layout;
 }
 /**
+ * Validates {@link AddSlideOptions.index}.
+ *
+ * @param {PresentationModel} model - Live model.
+ * @param {number | undefined} index - Requested position.
+ * @returns {number} Resolved position (`slides.length` when omitted).
+ */
+export function resolveInsertIndex(model: PresentationModel, index: number | undefined): number {
+    if (index === undefined) {
+        return model.slides.length;
+    }
+    if (!Number.isInteger(index) || index < 0 || index > model.slides.length) {
+        throw new PresentationError('model/out-of-range',
+                                    `Slide insert index ${String(index)} is out of range (length ${String(model.slides.length)}).`);
+    }
+    return index;
+}
+
+/**
+ * Validates {@link AddSlideOptions.master}.
+ *
+ * @param {PresentationModel} model - Live model.
+ * @param {MasterSlide | undefined} master - Requested master.
+ * @returns {MasterSlide | undefined} The master, when one was requested.
+ */
+export function resolveMaster(model: PresentationModel, master: MasterSlide | undefined): MasterSlide | undefined {
+    if (master === undefined) {
+        return undefined;
+    }
+    if (model.masters.indexOf(master) < 0) {
+        throw new PresentationError('model/invalid-argument', 'Slide master is not part of this presentation.');
+    }
+    return master;
+}
+
+/**
+ * Appends the presentation to slide relationship row.
+ *
+ * @param {OpcPackage} pkg - Package.
+ * @param {PresentationModel} model - Live model.
+ * @param {string} relationshipId - Relationship id.
+ * @param {string} partName - Slide part name.
+ * @returns {void} Nothing.
+ */
+export function addPresentationSlideRelationship(pkg: OpcPackage, model: PresentationModel, relationshipId: string, partName: string): void {
+    const existing: Array<PackageRelationship> | undefined = pkg.partRelationships.get(model.presentationPartName);
+    const rels: PackageRelationship[] = existing !== undefined ? existing.slice() : [];
+    rels.push({
+        id: relationshipId,
+        type: SLIDE_REL_TYPE,
+        target: relativeTarget(model.presentationPartName, partName),
+        targetMode: 'Internal',
+        targetPartName: partName
+    });
+    pkg.partRelationships.set(model.presentationPartName, rels);
+}
+
+/** Identity of a slide whose package parts are already stored. */
+export interface BoundSlideArgs {
+    readonly partName: string;
+    readonly slideId: string;
+    readonly relationshipId: string;
+    readonly slideRoot: OoxmlElement;
+    readonly layoutPartName: string;
+}
+
+/**
+ * Builds the model {@link Slide} for a slide part that is already in the package and puts it into
+ * `model.slides` at `index`. Colour map, master placeholders and text styles come from the master of the
+ * slide's own layout (the first master when the layout is unknown).
+ *
+ * @param {OpcPackage} pkg - Package.
+ * @param {PresentationModel} model - Live model (slides array is mutated).
+ * @param {BoundSlideArgs} args - Slide identity and parsed root.
+ * @param {number} index - Position in `model.slides`.
+ * @returns {Slide} The new model slide.
+ */
+export function bindModelSlide(pkg: OpcPackage, model: PresentationModel, args: BoundSlideArgs, index: number): Slide {
+    const layoutSlide: LayoutSlide | undefined = model.layoutsByPartName.get(args.layoutPartName);
+    const layoutMaster: MasterSlide | undefined = layoutSlide == null ? undefined : layoutSlide.master;
+    const masterColorMap: ColorMapping = layoutMaster !== undefined ? layoutMaster.colorMap : loadMasterColorMap(pkg);
+    const layoutOverride: ColorMapping = layoutSlide == null ? undefined : layoutSlide.colorMapOverride;
+    const slideOverride: SlideColorMapOverride = parseSlideColorMapOverride(args.slideRoot, args.partName);
+    const baseMap: ColorMapping = (layoutOverride !== null && layoutOverride !== undefined ? layoutOverride : masterColorMap);
+    const slideMap: ColorMapping = baseMap === undefined ? undefined : effectiveColorMap(baseMap, slideOverride);
+    const masterPlaceholders: MasterPlaceholderData | undefined = layoutMaster !== undefined
+        ? { shapes: layoutMaster.placeholderShapes, txStyles: layoutMaster.txStyles }
+        : loadMasterPlaceholderData(pkg);
+    const layoutPlaceholderShapes: ReadonlyArray<Shape> = layoutSlide == null
+        ? loadLayoutPlaceholderShapes(pkg, args.layoutPartName)
+        : layoutSlide.placeholderShapes;
+    const slide: Slide = new Slide({
+        partName: args.partName,
+        slideId: args.slideId,
+        relationshipId: args.relationshipId,
+        root: args.slideRoot,
+        limits: pkg.limits,
+        layoutPartName: args.layoutPartName,
+        ...(slideMap === undefined ? {} : { effectiveColorMap: slideMap })
+    });
+    slide.attachPlaceholderIndexes(layoutPlaceholderShapes, masterPlaceholders == null ? undefined : masterPlaceholders.shapes);
+    slide.attachInheritanceSources({
+        masterTxStyles: masterPlaceholders == null ? undefined : masterPlaceholders.txStyles,
+        defaultTextStyle: findDefaultTextStyle(model.root)
+    });
+    slide.attachMediaAccess(createPictureMediaAccess(pkg, args.partName));
+    slide.attachLayoutMap(model.layoutsByPartName as Map<string, LayoutSlide>);
+    slide.attachPartRelationships(((function (): PackageRelationship[] {
+        const __rels: Array<PackageRelationship> | undefined = pkg.partRelationships.get(args.partName);
+        return __rels != null ? __rels : [];
+    })()));
+    model.slides.splice(index, 0, slide);
+    return slide;
+}
+
+/**
  * Returns the layout part URI for `layoutType`, creating package + model entries
  * on first use.
  *
@@ -292,13 +346,33 @@ function resolveLayoutType(layout: string | undefined): SlideLayoutTypeValue {
  * @param {SlideLayoutTypeValue} layoutType - The layoutType value.
  * @returns {string} The result.
  */
-function ensureLayoutPartForType(pkg: OpcPackage, model: PresentationModel, layoutType: SlideLayoutTypeValue): string {
+function ensureLayoutPartForType(pkg: OpcPackage, model: PresentationModel, layoutType: SlideLayoutTypeValue,
+                                 master?: MasterSlide): string {
     // Create packages ship all eleven layouts from defaultContent.zip; reuse by type.
-    const existing: string | undefined = findLayoutPartByType(model, layoutType);
+    const existing: string | undefined = master === undefined
+        ? findLayoutPartByType(model, layoutType)
+        : findLayoutPartInMaster(master, layoutType);
     if (existing !== undefined) {
         return existing;
     }
-    return allocateAndRegisterLayout(pkg, model, layoutType);
+    return allocateAndRegisterLayout(pkg, model, layoutType, master);
+}
+/**
+ * First layout of `layoutType` among the layouts of one master.
+ *
+ * @param {MasterSlide} master - Slide master.
+ * @param {SlideLayoutTypeValue} layoutType - Layout type token.
+ * @returns {string | undefined} Layout part name.
+ */
+function findLayoutPartInMaster(master: MasterSlide, layoutType: SlideLayoutTypeValue): string | undefined {
+    const layouts: ReadonlyArray<LayoutSlide> = master.layouts;
+    for (let i: number = 0; i < layouts.length; i++) {
+        const layout: LayoutSlide = arrayAt(layouts, i);
+        if (layout.type === layoutType) {
+            return layout.partName;
+        }
+    }
+    return undefined;
 }
 /**
  *
@@ -318,20 +392,39 @@ function findLayoutPartByType(model: PresentationModel, layoutType: SlideLayoutT
     return undefined;
 }
 /**
+ * Markup for a layout that has to be created: a copy of the same-type layout of another master (keeps a template's own
+ * design), else the Office default layout of that type, else the bare footer-only template.
+ *
+ * @param {OpcPackage} pkg - Package.
+ * @param {PresentationModel} model - Live model.
+ * @param {SlideLayoutTypeValue} layoutType - Layout type token.
+ * @returns {string} Layout XML.
+ */
+function layoutMarkupForNewLayout(pkg: OpcPackage, model: PresentationModel, layoutType: SlideLayoutTypeValue): string {
+    const sibling: string | undefined = findLayoutPartByType(model, layoutType);
+    const siblingLayout: LayoutSlide | undefined = sibling === undefined ? undefined : model.layoutsByPartName.get(sibling);
+    if (siblingLayout !== undefined) {
+        return serializeXml(siblingLayout.getRoot());
+    }
+    const bundled: string | undefined = defaultLayoutXmlForType(layoutType, { limits: pkg.limits });
+    return bundled !== undefined ? bundled : buildSlideLayoutXml(layoutType);
+}
+/**
  *
  * @param {OpcPackage} pkg - The pkg value.
  * @param {PresentationModel} model - The model value.
  * @param {SlideLayoutTypeValue} layoutType - The layoutType value.
  * @returns {string} The result.
  */
-function allocateAndRegisterLayout(pkg: OpcPackage, model: PresentationModel, layoutType: SlideLayoutTypeValue): string {
-    const master: MasterSlide = model.masters[0];
+function allocateAndRegisterLayout(pkg: OpcPackage, model: PresentationModel, layoutType: SlideLayoutTypeValue,
+                                   requestedMaster?: MasterSlide): string {
+    const master: MasterSlide = requestedMaster !== undefined ? requestedMaster : model.masters[0];
     if (master === undefined) {
         throw new InvalidPackageError('Cannot allocate slide layout: presentation has no slide master',
                                       { partName: model.presentationPartName });
     }
     const layoutPartName: string = allocateNextLayoutPartName(pkg);
-    const layoutXml: string = buildSlideLayoutXml(layoutType);
+    const layoutXml: string = layoutMarkupForNewLayout(pkg, model, layoutType);
     pkg.parts.set(layoutPartName, {
         name: layoutPartName,
         contentType: SLIDE_LAYOUT_CONTENT_TYPE,
@@ -506,7 +599,7 @@ function appendMasterLayoutIdEntry(pkg: OpcPackage, model: PresentationModel, ma
  * @param {MasterSlide} master - The master value.
  * @returns {LayoutSlide} The result.
  */
-function buildLayoutSlideForCreate(pkg: OpcPackage, layoutPartName: string, master: MasterSlide): LayoutSlide {
+export function buildLayoutSlideForCreate(pkg: OpcPackage, layoutPartName: string, master: MasterSlide): LayoutSlide {
     const part: PackagePart = pkg.parts.get(layoutPartName);
     if (part === undefined) {
         throw new InvalidPackageError(`Relationship target "${layoutPartName}" is not present in the package`,
@@ -587,7 +680,7 @@ export function allocateNextSlideId(slides: ReadonlyArray<Slide>): string {
  * @param {OpcPackage} pkg - The pkg value.
  * @returns {string} The result.
  */
-function allocateNextSlidePartName(pkg: OpcPackage): string {
+export function allocateNextSlidePartName(pkg: OpcPackage): string {
     let n: number = 1;
     for (;;) {
         const name: string = slidePartName(n);

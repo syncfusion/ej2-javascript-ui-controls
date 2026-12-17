@@ -8,10 +8,10 @@ import {
     pmChainCommands,
     pmNewlineInCode,
     pmCreateParagraphNear,
-    pmLiftEmptyBlock,
-    pmSplitBlockKeepMarks
+    pmLiftEmptyBlock
 } from '../pm-guard';
-import type { KeyboardShortcutHandler } from '../../extensions/types';
+import { pmSplitBlockKeepLineHeight } from '../adapters/split-block-line-height';
+import type { KeyboardShortcutHandler } from '../../core/extensions/types';
 
 /**
  * Run each handler in sequence. Returns `true` on the first truthy result.
@@ -77,7 +77,7 @@ export function buildKeymapPlugin(
         pmNewlineInCode,
         pmCreateParagraphNear,
         pmLiftEmptyBlock,
-        pmSplitBlockKeepMarks
+        pmSplitBlockKeepLineHeight
     );
 
     // ── Step 1: Process baseKeymap keys, detecting collisions with extensionShortcuts ──

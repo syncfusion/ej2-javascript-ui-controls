@@ -1,8 +1,8 @@
 import { Spreadsheet, DialogBeforeOpenEventArgs } from '../index';
-import { formulaOperation, keyUp, keyDown, click, refreshFormulaDatasource, formulaBarOperation, keyCodes, isNavigationKey } from '../common/index';
+import { formulaOperation, keyUp, keyDown, click, refreshFormulaDatasource, formulaBarOperation, keyCodes, isNavigationKey, getLocalizedFormulaSyntax } from '../common/index';
 import { editOperation, dialog, locale, focus } from '../common/index';
 import { AutoComplete } from '@syncfusion/ej2-dropdowns';
-import { BeforeOpenEventArgs } from '@syncfusion/ej2-popups';
+import { BeforeOpenEventArgs, Popup } from '@syncfusion/ej2-popups';
 import { PopupEventArgs, SelectEventArgs, AutoCompleteModel } from '@syncfusion/ej2-dropdowns';
 import { KeyboardEventArgs, L10n, detach, isNullOrUndefined, select } from '@syncfusion/ej2-base';
 import { checkIsFormula, getSheet, SheetModel, getSheetName, DefineNameModel, getCellIndexes, isCellReference, isChar } from '../../workbook/index';
@@ -21,6 +21,9 @@ export class Formula {
     private isPopupOpened: boolean = false;
     private isPreventClose: boolean = false;
     private isSubFormula: boolean = false;
+    private isSyntaxPopupShown: boolean = false;
+    private syntaxPopupInstance: Popup | null = null;
+    private currentFormulaName: string = '';
 
     public autocompleteInstance: AutoComplete;
     private acInputElement: HTMLInputElement;
@@ -62,10 +65,15 @@ export class Formula {
                 this.autocompleteInstance.element = null;
             }
         }
+        if (this.syntaxPopupInstance) {
+            this.syntaxPopupInstance.destroy();
+            this.syntaxPopupInstance = null;
+        }
         this.autocompleteInstance = null;
         if (this.acInputElement) { this.acInputElement.remove(); this.acInputElement = null; }
         this.isFormula = null; this.isFormulaBar = null;
         this.isPopupOpened = null; this.isPreventClose = null; this.isSubFormula = null;
+        this.isSyntaxPopupShown = null; this.currentFormulaName = null;
         this.parent = null;
     }
 
@@ -222,6 +230,8 @@ export class Formula {
             }
             this.isPopupOpened = false;
         }
+        this.currentFormulaName = (e.itemData as { value: string }).value;
+        this.showSyntaxPopup();
     }
 
     private onSuggestionComplete(args: { result: string[], cancel: boolean }): void {
@@ -246,15 +256,18 @@ export class Formula {
         if (this.parent.isEdit) {
             let editValue: string = this.getEditingValue();
             this.isFormula = checkIsFormula(editValue, true);
-
             if (this.isFormula || this.isPopupOpened) {
                 if (e.keyCode !== keyCodes.TAB && this.isFormula) {
                     editValue = this.getSuggestionKeyFromFormula(editValue);
                 }
                 this.refreshFormulaSuggestion(e, editValue);
+                this.checkAndShowSyntaxPopup();
             }
         } else if (this.isPopupOpened) {
             this.hidePopUp();
+        }
+        if (!this.parent.isEdit && this.isSyntaxPopupShown) {
+            this.hideSyntaxPopup();
         }
     }
 
@@ -333,6 +346,15 @@ export class Formula {
             }
             this.isPopupOpened = false;
         }
+        if (this.syntaxPopupInstance) {
+            this.hideSyntaxPopup();
+            const syntaxPopupElem: HTMLElement = select('#' + this.parent.element.id + '_formula_syntax_popup');
+            if (syntaxPopupElem) {
+                detach(syntaxPopupElem);
+            }
+            this.syntaxPopupInstance.destroy();
+            this.syntaxPopupInstance = null;
+        }
     }
 
     private hidePopUp(): void {
@@ -388,6 +410,260 @@ export class Formula {
         eventArg['ctrlKey'] = false;
         /* eslint-enable @typescript-eslint/dot-notation */
         autoCompleteElem.dispatchEvent(eventArg);
+    }
+
+    private checkAndShowSyntaxPopup(): void {
+        const editValue: string = this.getEditingValue();
+        if (editValue && editValue.startsWith('=')) {
+            const formulaWithoutEquals: string = editValue.substring(1);
+            const stack: number[] = [];
+            for (let i: number = 0; i < formulaWithoutEquals.length; i++) {
+                const char: string = formulaWithoutEquals[i as number];
+                if (char === '(') {
+                    stack.push(i);
+                } else if (char === ')' && stack.length > 0) {
+                    stack.pop();
+                }
+            }
+            const lastOpeningParenIndex: number = stack.length > 0 ? stack[stack.length - 1] : -1;
+            if (lastOpeningParenIndex > -1) {
+                const formulaBeforeParen: string = formulaWithoutEquals.substring(0, lastOpeningParenIndex);
+                const separators: string[] = ['(', ')', this.parent.listSeparator];
+                const parts: string[] = [''];
+                for (let i: number = 0; i < formulaBeforeParen.length; i++) {
+                    const char: string = formulaBeforeParen[i as number];
+                    if (separators.indexOf(char) > -1) {
+                        parts.push('');
+                    } else {
+                        parts[parts.length - 1] += char;
+                    }
+                }
+                const lastPart: string = parts[parts.length - 1].trim();
+                const operators: string[] = ['+', '-', '*', '/', '<', '>', '!', '='];
+                let hasOperator: boolean = false;
+                for (let i: number = 0; i < operators.length; i++) {
+                    if (lastPart.indexOf(operators[i as number]) > -1) {
+                        hasOperator = true;
+                        break;
+                    }
+                }
+                if (lastPart && !hasOperator && !isCellReference(lastPart.toUpperCase())) {
+                    this.currentFormulaName = lastPart;
+                    if (this.isPopupOpened) {
+                        this.hideSyntaxPopup();
+                    } else {
+                        this.showSyntaxPopup();
+                    }
+                    return;
+                }
+            }
+            if (this.isSyntaxPopupShown) {
+                this.hideSyntaxPopup();
+            }
+        } else if (this.isSyntaxPopupShown) {
+            this.hideSyntaxPopup();
+        }
+    }
+
+    private showSyntaxPopup(): void {
+        if (!this.currentFormulaName) {
+            return;
+        }
+        const eventArgs: { action: string, selectedList: string, description?: string, syntax?: string } = {
+            action: 'getFormulaDescription',
+            selectedList: this.currentFormulaName.toUpperCase()
+        };
+        this.parent.notify(workbookFormulaOperation, eventArgs);
+        if (eventArgs.description || eventArgs.syntax) {
+            const syntax: string = eventArgs.syntax || this.currentFormulaName + '()';
+            const syntaxArgs: { syntax: string; localizedSyntax?: string; } = { syntax: syntax };
+            this.parent.notify(getLocalizedFormulaSyntax, syntaxArgs);
+            const localizedSyntax: string = syntaxArgs.localizedSyntax || syntax;
+            const l10n: L10n = this.parent.serviceLocator.getService(locale) as L10n;
+            const formulaName: string = this.currentFormulaName.toUpperCase() === 'AND' ? 'CalculateAND' :
+                this.currentFormulaName.toUpperCase() === 'OR' ? 'CalculateOR' : this.currentFormulaName.toUpperCase();
+            const localizedDescription: string = l10n.getConstant(formulaName);
+            const description: string = localizedDescription || eventArgs.description || '';
+            const popupContent: HTMLElement = this.createSyntaxPopupContent(localizedSyntax, description, l10n);
+            if (!this.syntaxPopupInstance) {
+                this.createSyntaxPopup(popupContent);
+            } else {
+                this.updateSyntaxPopupContent(popupContent);
+                this.syntaxPopupInstance.show();
+            }
+            this.positionSyntaxPopup();
+            this.isSyntaxPopupShown = true;
+        }
+    }
+
+    private splitArguments(argsString: string): string[] {
+        const args: string[] = [];
+        const listSeparator: string = this.parent.listSeparator || ',';
+        let currentArg: string = '';
+        let inQuotes: boolean = false;
+        let quoteChar: string = '';
+        for (let i: number = 0; i < argsString.length; i++) {
+            const char: string = argsString[i as number];
+            if (char === '"' || char === '\'') {
+                if (!inQuotes) {
+                    inQuotes = true;
+                    quoteChar = char;
+                } else if (char === quoteChar) {
+                    inQuotes = false;
+                }
+                currentArg += char;
+                continue;
+            }
+            if (char === listSeparator && !inQuotes) {
+                args.push(currentArg.trim());
+                currentArg = '';
+                continue;
+            }
+            currentArg += char;
+        }
+        if (currentArg || argsString.endsWith(listSeparator)) {
+            args.push(currentArg.trim());
+        }
+        return args;
+    }
+
+    private createSyntaxPopup(content: HTMLElement): void {
+        const popupElement: HTMLElement = this.parent.createElement('div', {
+            className: 'e-ddl e-popup e-formula-syntax-popup',
+            id: this.parent.element.id + '_formula_syntax_popup'
+        });
+        popupElement.appendChild(content);
+        this.parent.element.appendChild(popupElement);
+        this.syntaxPopupInstance = new Popup(popupElement, {
+            relateTo: this.getRelateToElem(),
+            position: { X: 'left', Y: 'bottom' },
+            collision: { X: 'fit', Y: 'flip' }
+        });
+    }
+    private createSyntaxPopupContent(syntax: string, description: string, l10: L10n): HTMLElement {
+        const editValue: string = this.getEditingValue();
+        const currentArgIndex: number = this.getCurrentArgumentIndex(editValue);
+        const content: HTMLElement = this.parent.createElement('div');
+        const header: HTMLElement = this.parent.createElement('div', { className: 'e-formula-syntax-header' });
+        this.highlightCurrentArgument(header, syntax, currentArgIndex);
+        content.appendChild(header);
+        if (description) {
+            const titleElem: HTMLElement = this.parent.createElement('div', { className: 'e-formula-syntax-title' });
+            titleElem.textContent = l10.getConstant('Description');
+            const descriptionElem: HTMLElement = this.parent.createElement('div', { className: 'e-formula-syntax-description' });
+            descriptionElem.textContent = description;
+            content.appendChild(titleElem);
+            content.appendChild(descriptionElem);
+        }
+        return content;
+    }
+    private highlightCurrentArgument(container: HTMLElement, syntax: string, currentArgIndex: number): void {
+        const parenStart: number = syntax.indexOf('(');
+        const parenEnd: number = syntax.lastIndexOf(')');
+        if (parenStart === -1 || parenEnd === -1 || parenEnd <= parenStart) {
+            container.textContent = syntax;
+            return;
+        }
+        const functionName: string = syntax.substring(0, parenStart);
+        const argsPart: string = syntax.substring(parenStart + 1, parenEnd);
+        const args: string[] = this.splitArguments(argsPart);
+        let highlightIndex: number = currentArgIndex;
+        if (args.length > 1 && args[args.length - 1].trim() === '...') {
+            const repeatStart: number = args.findIndex((arg: string) => arg.indexOf('[') > -1);
+            if (repeatStart > -1 && currentArgIndex >= repeatStart) {
+                for (let i: number = repeatStart - 1; i >= 0; i--) {
+                    if (i < currentArgIndex) { args[i as number] = '...'; }
+                }
+                const repeatGroupSize: number = args.length - repeatStart - 1;
+                const repeatCycle: number = Math.floor((currentArgIndex - repeatStart) / repeatGroupSize);
+                const currentRepeatIndex: number = repeatCycle + 2;
+                const nextRepeatIndex: number = currentRepeatIndex + 1;
+                const repeatArgs: string[] = args.slice(repeatStart, args.length - 1);
+                for (let i: number = 0; i < repeatArgs.length; i++) {
+                    repeatArgs[i as number] = repeatArgs[i as number].replace(/\d+/g, currentRepeatIndex.toString());
+                }
+                const nextRepeatArgs: string[] = repeatArgs.map((arg: string) => arg.replace(/\d+/g, nextRepeatIndex.toString()));
+                args.splice(repeatStart, args.length - repeatStart - 1, ...repeatArgs, ...nextRepeatArgs);
+                highlightIndex = repeatStart + ((currentArgIndex - repeatStart) % repeatGroupSize);
+            }
+        }
+        container.append(functionName + '(');
+        for (let i: number = 0; i < args.length; i++) {
+            if (i > 0) {
+                container.append(this.parent.listSeparator + ' ');
+            }
+            if (i === highlightIndex) {
+                const span: HTMLElement = this.parent.createElement('span', { className: 'e-formula-active-arg' });
+                span.textContent = args[i as number].trim();
+                container.appendChild(span);
+            } else {
+                container.append(args[i as number].trim());
+            }
+        }
+        container.append(')');
+    }
+
+    private getCurrentArgumentIndex(formula: string): number {
+        const stack: number[] = [];
+        for (let i: number = 0; i < formula.length; i++) {
+            const char: string = formula[i as number];
+            if (char === '(') {
+                stack.push(i);
+            } else if (char === ')' && stack.length > 0) {
+                stack.pop();
+            }
+        }
+        const lastOpenParenIndex: number = stack.length > 0 ? stack[stack.length - 1] : -1;
+        if (lastOpenParenIndex === -1) {
+            return -1;
+        }
+        const argsText: string = formula.substring(lastOpenParenIndex + 1);
+        let commaCount: number = 0;
+        let inQuotes: boolean = false;
+        let quoteChar: string = '';
+        let nestedLevel: number = 0;
+        for (let i: number = 0; i < argsText.length; i++) {
+            const char: string = argsText[i as number];
+            if (char === '"' || char === '\'') {
+                if (!inQuotes) {
+                    inQuotes = true;
+                    quoteChar = char;
+                } else if (char === quoteChar) {
+                    inQuotes = false;
+                }
+                continue;
+            }
+            if (inQuotes) { continue; }
+            if (char === '(') {
+                nestedLevel++;
+            } else if (char === ')') {
+                nestedLevel--;
+            } else if (char === this.parent.listSeparator && nestedLevel === 0) {
+                commaCount++;
+            }
+        }
+        return commaCount;
+    }
+
+    private updateSyntaxPopupContent(content: HTMLElement): void {
+        if (this.syntaxPopupInstance && this.syntaxPopupInstance.element) {
+            this.syntaxPopupInstance.element.innerHTML = '';
+            this.syntaxPopupInstance.element.appendChild(content);
+        }
+    }
+
+    private positionSyntaxPopup(): void {
+        if (this.syntaxPopupInstance) {
+            this.syntaxPopupInstance.relateTo = this.getRelateToElem();
+            this.syntaxPopupInstance.refreshPosition();
+        }
+    }
+
+    private hideSyntaxPopup(): void {
+        if (this.syntaxPopupInstance) {
+            this.syntaxPopupInstance.hide();
+            this.isSyntaxPopupShown = false;
+        }
     }
 
     private getNames(sheetName?: string): DefineNameModel[] {

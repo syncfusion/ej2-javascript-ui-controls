@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-popups/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-popups)
-
 # ej2-popups
 
 > **Using this package with an AI coding agent**

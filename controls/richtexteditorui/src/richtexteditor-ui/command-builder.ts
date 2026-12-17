@@ -2,20 +2,41 @@
  * Chainable command builder for executing editor commands with type-safe arguments.
  */
 
+import { EditorController } from '../controller/editor-controller';
+import { CommandExecutedEventArgs, CommandName } from '../common/command-catalog';
 import { ToggleCollapsiblePayload } from '@syncfusion/ej2-headless-editor/src/extensions/collapsible';
-import { IEditorController } from '../controller/interface';
 import {
-    ExecuteOptions,
+    ImageCommand,
+    ImageCommandArgs,
+    ImageInsertCommand,
+    ImageUpdateCommand,
+    AudioCommand,
+    AudioCommandArgs,
+    AudioInsertCommand,
+    AudioUpdateCommand,
+    AudioPlaybackCommand,
+    VideoCommand,
+    VideoCommandArgs,
+    VideoInsertCommand,
+    VideoUpdateCommand,
+    VideoPlaybackCommand,
+    InsertContentCommand,
+    TableCommand,
+    TableCommandArgs
+} from '../controller/interface';
+import {
     LinkCommand,
     ColorCommand,
     FontSizeCommand,
     FontFamilyCommand,
+    LineHeightCommand,
     CodeBlockCommand,
     ListCommand,
     ListStyleTypeCommand,
     AlignmentCommand,
     CalloutCommand
 } from '../controller/interface';
+import { InsertTablePayload } from '../common/table-payload';
 
 /**
  * Base builder for toggle commands (bold, italic, etc.)
@@ -34,8 +55,8 @@ export class ToggleCommandBuilder {
      *
      * @returns {void}
      */
-    public apply(): void {
-        this.executeCommand(this.commandName, undefined);
+    public apply(): Promise<CommandExecutedEventArgs> {
+        return this.executeCommand(this.commandName, undefined);
     }
 
     /**
@@ -43,13 +64,32 @@ export class ToggleCommandBuilder {
      *
      * @param {string} command - The command name
      * @param {any} args - Optional command arguments
+     * @returns {Promise<CommandExecutedEventArgs>} The outcome of the command.
+     */
+    protected executeCommand(command: string, args?: any): Promise<CommandExecutedEventArgs> {
+        const controller: EditorController = (this.editor as any).editorController;
+        return controller.run(this.editor, { command: command as CommandName, value: args, source: 'api' });
+    }
+}
+
+/**
+ * Builder for the copyFormat command.
+ */
+export class CopyFormatCommandBuilder extends ToggleCommandBuilder {
+    private mode: 'once' | 'sticky' | 'none';
+
+    constructor(editor: any, mode: 'once' | 'sticky' | 'none') {
+        super(editor, 'copyFormat');
+        this.mode = mode;
+    }
+
+    /**
+     * Copies the format with the chosen mode.
+     *
      * @returns {void}
      */
-    protected executeCommand(command: string, args?: any): void {
-        const controller: IEditorController = (this.editor as any).editorController;
-        if (controller && controller.execute) {
-            controller.execute(command as any, args);
-        }
+    public apply(): Promise<CommandExecutedEventArgs> {
+        return this.executeCommand('copyFormat', { mode: this.mode });
     }
 }
 
@@ -97,8 +137,8 @@ export class CollapsibleCommandBuilder extends ToggleCommandBuilder {
      *
      * @returns {void}
      */
-    public apply(): void {
-        this.executeCommand('collapsible', this.collapsibleArgs);
+    public apply(): Promise<CommandExecutedEventArgs> {
+        return this.executeCommand('collapsible', this.collapsibleArgs);
     }
 }
 
@@ -212,33 +252,13 @@ export class LinkCommandBuilder extends ToggleCommandBuilder {
     }
 
     /**
-     * Capture the originating event so the action pipeline can forward it
-     * through `EditorController.process`. Optional for callers that only
-     * need a fire-and-forget mutation (e.g. `executeCommand('link', ...)`).
-     *
-     * @param {MouseEvent | KeyboardEvent} event - The source event
-     * @returns {LinkCommandBuilder} - This builder instance for chaining
-     */
-    public source(event: MouseEvent | KeyboardEvent): this {
-        this.sourceEvent = event;
-        return this;
-    }
-
-    /**
      * Execute the link command and dispatch through the action pipeline.
      *
      * @returns {void}
      */
-    public apply(): void {
+    public apply(): Promise<CommandExecutedEventArgs> {
         const value: LinkCommand = this.linkArgs as LinkCommand;
-        const editor: any = this.editor as any;
-        const controller: any = editor && editor.editorController;
-        if (this.sourceEvent && controller && typeof controller.process === 'function') {
-            controller.process(editor, 'link', this.sourceEvent, value);
-            this.sourceEvent = undefined;
-            return;
-        }
-        this.executeCommand('link', value);
+        return this.executeCommand('link', value);
     }
 }
 
@@ -274,8 +294,8 @@ export class ColorCommandBuilder extends ToggleCommandBuilder {
      *
      * @returns {void}
      */
-    public apply(): void {
-        this.executeCommand(this.commandName, this.colorArgs);
+    public apply(): Promise<CommandExecutedEventArgs> {
+        return this.executeCommand(this.commandName, this.colorArgs);
     }
 }
 
@@ -310,8 +330,8 @@ export class FontSizeCommandBuilder extends ToggleCommandBuilder {
      *
      * @returns {void}
      */
-    public apply(): void {
-        this.executeCommand('fontSize', this.sizeArgs);
+    public apply(): Promise<CommandExecutedEventArgs> {
+        return this.executeCommand('setFontSize', this.sizeArgs);
     }
 }
 
@@ -346,8 +366,44 @@ export class FontFamilyCommandBuilder extends ToggleCommandBuilder {
      *
      * @returns {void}
      */
-    public apply(): void {
-        this.executeCommand('fontName', this.fontArgs);
+    public apply(): Promise<CommandExecutedEventArgs> {
+        return this.executeCommand('setFontFamily', this.fontArgs);
+    }
+}
+
+/**
+ * Builder for the line height command.
+ */
+export class LineHeightCommandBuilder extends ToggleCommandBuilder {
+    private heightArgs: LineHeightCommand = { lineHeight: '' };
+
+    /**
+     * Creates a line height command builder.
+     *
+     * @param {any} editor - The editor instance
+     */
+    constructor(editor: any) {
+        super(editor, 'lineHeight');
+    }
+
+    /**
+     * Set the line height multiplier.
+     *
+     * @param {string} value - Unitless multiplier (for example `'1.5'`), or `'Default'` to clear
+     * @returns {LineHeightCommandBuilder} - This builder instance for chaining
+     */
+    public lineHeight(value: string): this {
+        this.heightArgs.lineHeight = value;
+        return this;
+    }
+
+    /**
+     * Execute the line height command with the configured value.
+     *
+     * @returns {void}
+     */
+    public apply(): Promise<CommandExecutedEventArgs> {
+        return this.executeCommand('setLineHeight', this.heightArgs);
     }
 }
 
@@ -382,8 +438,8 @@ export class CodeBlockCommandBuilder extends ToggleCommandBuilder {
      *
      * @returns {void}
      */
-    public apply(): void {
-        this.executeCommand('codeBlock', this.codeArgs);
+    public apply(): Promise<CommandExecutedEventArgs> {
+        return this.executeCommand('codeBlock', this.codeArgs);
     }
 }
 
@@ -419,8 +475,8 @@ export class ListCommandBuilder extends ToggleCommandBuilder {
      *
      * @returns {void}
      */
-    public apply(): void {
-        this.executeCommand(this.commandName, this.listArgs);
+    public apply(): Promise<CommandExecutedEventArgs> {
+        return this.executeCommand(this.commandName, this.listArgs);
     }
 }
 
@@ -455,8 +511,8 @@ export class ListStyleCommandBuilder extends ToggleCommandBuilder {
      *
      * @returns {void}
      */
-    public apply(): void {
-        this.executeCommand('setListStyle', this.styleArgs);
+    public apply(): Promise<CommandExecutedEventArgs> {
+        return this.executeCommand('setListStyle', this.styleArgs);
     }
 }
 /**
@@ -478,8 +534,8 @@ export class ChecklistCommandBuilder extends ToggleCommandBuilder {
      *
      * @returns {void}
      */
-    public apply(): void {
-        this.executeCommand(this.commandName);
+    public apply(): Promise<CommandExecutedEventArgs> {
+        return this.executeCommand(this.commandName);
     }
 }
 
@@ -514,8 +570,8 @@ export class AlignmentCommandBuilder extends ToggleCommandBuilder {
      *
      * @returns {void}
      */
-    public apply(): void {
-        this.executeCommand('setTextAlign', this.alignArgs);
+    public apply(): Promise<CommandExecutedEventArgs> {
+        return this.executeCommand('setTextAlign', this.alignArgs);
     }
 }
 
@@ -546,8 +602,27 @@ export class CalloutCommandBuilder extends ToggleCommandBuilder {
     /** Execute the callout command with set options.
      * @returns {void}
      */
-    public apply(): void {
-        this.executeCommand('callout', this.calloutArgs);
+    public apply(): Promise<CommandExecutedEventArgs> {
+        return this.executeCommand('callout', this.calloutArgs);
+    }
+}
+
+export class InsertContentCommandBuilder extends ToggleCommandBuilder {
+    private contentArgs: InsertContentCommand = { content: '' };
+
+    constructor(editor: any) {
+        super(editor, 'insertContent');
+    }
+
+    // Sets the content to insert.
+    public content(content: string | object): this {
+        this.contentArgs.content = content;
+        return this;
+    }
+
+    // Executes the insert content command.
+    public apply(): Promise<CommandExecutedEventArgs> {
+        return this.executeCommand('insertContent', this.contentArgs);
     }
 }
 
@@ -557,6 +632,610 @@ export class CalloutCommandBuilder extends ToggleCommandBuilder {
 export class HorizontalRuleCommandBuilder extends ToggleCommandBuilder {
     constructor(editor: any) {
         super(editor, 'horizontalRule');
+    }
+}
+
+/**
+ * Chainable builder for table-related editor commands.
+ *
+ * The builder supports table creation, row and column operations, header
+ * toggling, table removal, and table-cell formatting commands.
+ *
+ * Each command is configured through a chainable method and dispatched when
+ * {@link TableCommandBuilder.apply} is called.
+ */
+export class TableCommandBuilder extends ToggleCommandBuilder {
+    private tableCommand: TableCommand = 'insertTable';
+    private tableArgs?: TableCommandArgs;
+
+    /**
+     * Creates a table command builder.
+     *
+     * @param {any} editor - The editor instance used to execute the command.
+     */
+    constructor(editor: any) {
+        super(editor, 'table');
+    }
+
+    /**
+     * Configures the command and its optional arguments.
+     *
+     * @param {TableCommand} command - The table command to execute.
+     * @param {TableCommandArgs} [args] - Optional arguments for the command.
+     * @returns {this} The current builder instance.
+     * @private
+     */
+    private configure(command: TableCommand, args?: TableCommandArgs): this {
+        this.tableCommand = command;
+        this.tableArgs = args;
+        return this;
+    }
+
+    /**
+     * Configures an insert-table command.
+     *
+     * @param {InsertTablePayload} payload - The table creation options.
+     * @returns {this} The current builder instance.
+     */
+    public insertTable(payload: InsertTablePayload): this {
+        return this.configure('insertTable', payload);
+    }
+
+    /**
+     * Configures a command to set the background color of the selected cells.
+     *
+     * @param {string} color - The background color to apply.
+     * @returns {this} The current builder instance.
+     */
+    public cellBackground(color: string): this {
+        return this.configure('tableCellBackground', { color });
+    }
+
+    /**
+     * Configures a command to set the vertical alignment of the selected cells.
+     *
+     * @param {unknown} value - The vertical alignment value.
+     * @returns {this} The current builder instance.
+     */
+    public verticalAlign(value: 'top' | 'middle' | 'bottom'): this {
+        return this.configure(
+            'setTableCellVerticalAlign',
+            { attribute: 'verticalAlign', value }
+        );
+    }
+
+    /**
+     * Configures a command to set the horizontal alignment of the selected cells.
+     *
+     * @param {unknown} value - The horizontal alignment value.
+     * @returns {this} The current builder instance.
+     */
+    public horizontalAlign(
+        value: 'left' | 'center' | 'right' | 'justify'
+    ): this {
+        return this.configure(
+            'setTableCellHorizontalAlign', { attribute: 'align', value }
+        );
+    }
+
+    /**
+     * Configures a command to insert a row before the selected row.
+     *
+     * @returns {this} The current builder instance.
+     */
+    public insertRowBefore(): this {
+        return this.configure('insertRowBefore');
+    }
+
+    /**
+     * Configures a command to insert a row after the selected row.
+     *
+     * @returns {this} The current builder instance.
+     */
+    public insertRowAfter(): this {
+        return this.configure('insertRowAfter');
+    }
+
+    /**
+     * Configures a command to delete the selected row.
+     *
+     * @returns {this} The current builder instance.
+     */
+    public deleteRow(): this {
+        return this.configure('deleteRow');
+    }
+
+    /**
+     * Configures a command to insert a column to the left of the selected column.
+     *
+     * @returns {this} The current builder instance.
+     */
+    public insertColumnLeft(): this {
+        return this.configure('insertColumnBefore');
+    }
+
+    /**
+     * Configures a command to insert a column to the right of the selected column.
+     *
+     * @returns {this} The current builder instance.
+     */
+    public insertColumnRight(): this {
+        return this.configure('insertColumnAfter');
+    }
+
+    /**
+     * Configures a command to delete the selected column.
+     *
+     * @returns {this} The current builder instance.
+     */
+    public deleteColumn(): this {
+        return this.configure('deleteColumn');
+    }
+
+    /**
+     * Configures a command to toggle the header state of the table row.
+     *
+     * @returns {this} The current builder instance.
+     */
+    public toggleHeaderRow(): this {
+        return this.configure('toggleHeaderRow');
+    }
+
+    /**
+     * Configures a command to toggle the header state of the table column.
+     *
+     * @returns {this} The current builder instance.
+     */
+    public toggleHeaderColumn(): this {
+        return this.configure('toggleHeaderColumn');
+    }
+
+    /**
+     * Configures a command to remove the selected table.
+     *
+     * @returns {this} The current builder instance.
+     */
+    public remove(): this {
+        return this.configure('deleteTable');
+    }
+
+    /**
+     * Executes the configured table command.
+     *
+     * If no command-specific arguments were configured, the command is
+     * dispatched without arguments.
+     *
+     * @returns {void}
+     */
+    public apply(): Promise<CommandExecutedEventArgs> {
+        return this.executeCommand(this.tableCommand, this.tableArgs);
+    }
+}
+
+/**
+ * Chainable builder for image-related editor commands.
+ *
+ * The builder dispatches controller-level image commands. The image plugin
+ * translates those commands to the corresponding headless editor command,
+ * such as `insertImage`, `updateImage`, or `setImageAlign`.
+ */
+export class ImageCommandBuilder extends ToggleCommandBuilder {
+    private imageCommand: ImageCommand = 'imageInsert';
+    private imageArgs?: ImageCommandArgs;
+
+    /**
+     * Creates an image command builder.
+     *
+     * @param {any} editor - The editor instance used to execute the command.
+     */
+    constructor(editor: any) {
+        super(editor, 'image');
+    }
+
+    /**
+     * Configures the image command and its optional payload.
+     *
+     * @param {ImageCommand} command - The image command to execute.
+     * @param {ImageCommandArgs} [args] - Optional command payload.
+     * @returns {this} The current builder instance.
+     * @private
+     */
+    private configure(command: ImageCommand, args?: ImageCommandArgs): this {
+        this.imageCommand = command;
+        this.imageArgs = args;
+        return this;
+    }
+
+    /**
+     * Configures an image insertion command.
+     *
+     * @param {ImageInsertCommand} payload - The image insertion details.
+     * @returns {this} The current builder instance.
+     */
+    public insertImage(payload: ImageInsertCommand): this {
+        return this.configure('imageInsert', payload);
+    }
+
+    /**
+     * Configures an image update command.
+     *
+     * @param {ImageUpdateCommand} payload - The image properties to update.
+     * @returns {this} The current builder instance.
+     */
+    public updateImage(payload: ImageUpdateCommand): this {
+        return this.configure('imageUpdate', payload);
+    }
+
+    /**
+     * Configures an alt-text update command.
+     *
+     * @param {string} alt - The alternative text for the selected image.
+     * @returns {this} The current builder instance.
+     */
+    public altText(alt: string): this {
+        return this.configure('altText', { alt });
+    }
+
+    /**
+     * Configures the image caption toggle command.
+     *
+     * @returns {this} The current builder instance.
+     */
+    public caption(): this {
+        return this.configure('caption');
+    }
+
+    /**
+     * Configures an image alignment command.
+     *
+     * @param {'left' | 'center' | 'right' | 'none'} align - The image alignment.
+     * @returns {this} The current builder instance.
+     */
+    public align(align: 'left' | 'center' | 'right' | 'none'): this {
+        return this.configure('alignImage', { value: align });
+    }
+
+    /**
+     * Configures an image display-mode command.
+     *
+     * @param {'block' | 'inline'} mode - The image display mode.
+     * @returns {this} The current builder instance.
+     */
+    public display(mode: 'block' | 'inline'): this {
+        return this.configure('displayImage', { mode });
+    }
+
+    /**
+     * Configures an image wrapping command.
+     *
+     * @param {'left' | 'right' | 'none'} wrap - The image wrapping mode.
+     * @returns {this} The current builder instance.
+     */
+    public wrapText(wrap: 'left' | 'right' | 'none'): this {
+        return this.configure('wrapTextImage', { value: wrap });
+    }
+
+    /**
+     * Configures an image dimension command.
+     *
+     * @param {number | null} [width] - The image width.
+     * @param {number | null} [height] - The image height.
+     * @returns {this} The current builder instance.
+     */
+    public dimension(width?: number | null, height?: number | null): this {
+        return this.configure('dimensionImage', { width, height });
+    }
+
+    /**
+     * Configures an image replacement command.
+     *
+     * @param {string} src - The replacement image source.
+     * @returns {this} The current builder instance.
+     */
+    public replace(src: string): this {
+        return this.configure('replaceImage', { src });
+    }
+
+    /**
+     * Configures an image removal command.
+     *
+     * @returns {this} The current builder instance.
+     */
+    public remove(): this {
+        return this.configure('removeImage');
+    }
+
+    /**
+     * Executes the configured image command.
+     *
+     * @returns {void}
+     */
+    public apply(): Promise<CommandExecutedEventArgs> {
+        return this.executeCommand(this.imageCommand, this.imageArgs);
+    }
+}
+
+/**
+ * Chainable builder for video-related editor commands.
+ *
+ * The builder dispatches controller-level video commands. The video plugin
+ * translates those commands to the headless editor commands, such as
+ * `insertVideo`, `updateVideo`, or `setVideoAlign`.
+ *
+ * @hidden
+ */
+export class VideoCommandBuilder extends ToggleCommandBuilder {
+    private videoCommand: VideoCommand = 'videoInsert';
+    private videoArgs?: VideoCommandArgs;
+
+    /**
+     * Creates a video command builder.
+     *
+     * @param {any} editor - The editor instance used to execute the command.
+     */
+    constructor(editor: any) {
+        super(editor, 'video');
+    }
+
+    private configure(command: VideoCommand, args?: VideoCommandArgs): this {
+        this.videoCommand = command;
+        this.videoArgs = args;
+        return this;
+    }
+
+    /**
+     * Configures a video insertion command.
+     *
+     * @param {VideoInsertCommand} payload - The video insertion details.
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public insertVideo(payload: VideoInsertCommand): this {
+        return this.configure('videoInsert', payload);
+    }
+
+    /**
+     * Configures a video update command.
+     *
+     * @param {VideoUpdateCommand} payload - The video properties to update.
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public updateVideo(payload: VideoUpdateCommand): this {
+        return this.configure('videoUpdate', payload);
+    }
+
+    /**
+     * Configures the video caption toggle command.
+     *
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public caption(): this {
+        return this.configure('captionVideo');
+    }
+
+    /**
+     * Configures a video alignment command.
+     *
+     * @param {'left' | 'center' | 'right' | 'none'} align - The video alignment.
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public align(align: 'left' | 'center' | 'right' | 'none'): this {
+        return this.configure('alignVideo', { value: align });
+    }
+
+    /**
+     * Configures a video display-mode command.
+     *
+     * @param {'block' | 'inline'} mode - The video display mode.
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public display(mode: 'block' | 'inline'): this {
+        return this.configure('displayVideo', { mode });
+    }
+
+    /**
+     * Configures a video wrapping command.
+     *
+     * @param {'left' | 'right' | 'none'} wrap - The video wrapping mode.
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public wrapText(wrap: 'left' | 'right' | 'none'): this {
+        return this.configure('wrapTextVideo', { value: wrap });
+    }
+
+    /**
+     * Configures a video dimension command.
+     *
+     * @param {number | null} [width] - The video width.
+     * @param {number | null} [height] - The video height.
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public dimension(width?: number | null, height?: number | null): this {
+        return this.configure('dimensionVideo', { width, height });
+    }
+
+    /**
+     * Configures a video replacement command. Only the source changes.
+     *
+     * @param {string} src - The replacement video source.
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public replace(src: string): this {
+        return this.configure('replaceVideo', { src });
+    }
+
+    /**
+     * Configures a video playback settings command. All options are applied in one history step.
+     *
+     * @param {VideoPlaybackCommand} options - The playback options to apply.
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public playback(options: VideoPlaybackCommand): this {
+        return this.configure('playbackVideo', options);
+    }
+
+    /**
+     * Configures a video removal command.
+     *
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public remove(): this {
+        return this.configure('removeVideo');
+    }
+
+    /**
+     * Executes the configured video command.
+     *
+     * @returns {void}
+     * @hidden
+     */
+    public apply(): Promise<CommandExecutedEventArgs> {
+        return this.executeCommand(this.videoCommand, this.videoArgs);
+    }
+}
+
+/**
+ * Chainable builder for audio-related editor commands.
+ *
+ * The builder dispatches controller-level audio commands. The audio plugin
+ * translates those commands to the headless editor commands, such as
+ * `insertAudio`, `updateAudio`, or `setAudioAlign`.
+ *
+ * @hidden
+ */
+export class AudioCommandBuilder extends ToggleCommandBuilder {
+    private audioCommand: AudioCommand = 'audioInsert';
+    private audioArgs?: AudioCommandArgs;
+
+    /**
+     * Creates an audio command builder.
+     *
+     * @param {any} editor - The editor instance used to execute the command.
+     */
+    constructor(editor: any) {
+        super(editor, 'audio');
+    }
+
+    private configure(command: AudioCommand, args?: AudioCommandArgs): this {
+        this.audioCommand = command;
+        this.audioArgs = args;
+        return this;
+    }
+
+    /**
+     * Configures an audio insertion command.
+     *
+     * @param {AudioInsertCommand} payload - The audio insertion details.
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public insertAudio(payload: AudioInsertCommand): this {
+        return this.configure('audioInsert', payload);
+    }
+
+    /**
+     * Configures an audio update command.
+     *
+     * @param {AudioUpdateCommand} payload - The audio properties to update.
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public updateAudio(payload: AudioUpdateCommand): this {
+        return this.configure('audioUpdate', payload);
+    }
+
+    /**
+     * Configures the audio caption toggle command.
+     *
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public caption(): this {
+        return this.configure('captionAudio');
+    }
+
+    /**
+     * Configures an audio alignment command.
+     *
+     * @param {'left' | 'center' | 'right' | 'none'} align - The audio alignment.
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public align(align: 'left' | 'center' | 'right' | 'none'): this {
+        return this.configure('alignAudio', { value: align });
+    }
+
+    /**
+     * Configures an audio display-mode command.
+     *
+     * @param {'block' | 'inline'} mode - The audio display mode.
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public display(mode: 'block' | 'inline'): this {
+        return this.configure('displayAudio', { mode });
+    }
+
+    /**
+     * Configures an audio wrapping command.
+     *
+     * @param {'left' | 'right' | 'none'} wrap - The audio wrapping mode.
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public wrapText(wrap: 'left' | 'right' | 'none'): this {
+        return this.configure('wrapTextAudio', { value: wrap });
+    }
+
+    /**
+     * Configures an audio replacement command. Only the source changes.
+     *
+     * @param {string} src - The replacement audio source.
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public replace(src: string): this {
+        return this.configure('replaceAudio', { src });
+    }
+
+    /**
+     * Configures an audio playback settings command. All options are applied in one history step.
+     *
+     * @param {AudioPlaybackCommand} options - The playback options to apply.
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public playback(options: AudioPlaybackCommand): this {
+        return this.configure('playbackAudio', options);
+    }
+
+    /**
+     * Configures an audio removal command.
+     *
+     * @returns {this} The current builder instance.
+     * @hidden
+     */
+    public remove(): this {
+        return this.configure('removeAudio');
+    }
+
+    /**
+     * Executes the configured audio command.
+     *
+     * @returns {void}
+     * @hidden
+     */
+    public apply(): Promise<CommandExecutedEventArgs> {
+        return this.executeCommand(this.audioCommand, this.audioArgs);
     }
 }
 
@@ -764,6 +1443,43 @@ export class CommandExecutor {
     }
 
     /**
+     * Get a builder for the copyFormat command. Copies formatting and arms the painter.
+     *
+     * @param {'once' | 'sticky' | 'none'} mode - Painter mode after copying. Defaults to `once`.
+     * @returns {ToggleCommandBuilder} - The command builder
+     */
+    public copyFormat(mode: 'once' | 'sticky' | 'none' = 'once'): CopyFormatCommandBuilder {
+        return new CopyFormatCommandBuilder(this.editor, mode);
+    }
+
+    /**
+     * Get a builder for the pasteFormat command
+     *
+     * @returns {ToggleCommandBuilder} - The command builder
+     */
+    public pasteFormat(): ToggleCommandBuilder {
+        return new ToggleCommandBuilder(this.editor, 'pasteFormat');
+    }
+
+    /**
+     * Get a builder for the stopFormatPainter command. Keeps the copied format.
+     *
+     * @returns {ToggleCommandBuilder} - The command builder
+     */
+    public stopFormatPainter(): ToggleCommandBuilder {
+        return new ToggleCommandBuilder(this.editor, 'stopFormatPainter');
+    }
+
+    /**
+     * Get a builder for the clearCopiedFormat command. Discards the copied format.
+     *
+     * @returns {ToggleCommandBuilder} - The command builder
+     */
+    public clearCopiedFormat(): ToggleCommandBuilder {
+        return new ToggleCommandBuilder(this.editor, 'clearCopiedFormat');
+    }
+
+    /**
      * Get a builder for the inlineCode command
      *
      * @returns {ToggleCommandBuilder} - The command builder
@@ -815,6 +1531,15 @@ export class CommandExecutor {
      */
     public fontName(): FontFamilyCommandBuilder {
         return new FontFamilyCommandBuilder(this.editor);
+    }
+
+    /**
+     * Get a builder for the line height command.
+     *
+     * @returns {LineHeightCommandBuilder} - The line height command builder
+     */
+    public lineHeight(): LineHeightCommandBuilder {
+        return new LineHeightCommandBuilder(this.editor);
     }
 
     /**
@@ -878,5 +1603,45 @@ export class CommandExecutor {
      */
     public callout(): CalloutCommandBuilder {
         return new CalloutCommandBuilder(this.editor);
+    }
+
+    /**
+     * Gets a builder for table-related commands.
+     *
+     * @returns {TableCommandBuilder} The table command builder.
+     */
+    public table(): TableCommandBuilder {
+        return new TableCommandBuilder(this.editor);
+    }
+
+    /**
+     * Gets a builder for image-related commands.
+     *
+     * @returns {ImageCommandBuilder} The image command builder.
+     */
+    public image(): ImageCommandBuilder {
+        return new ImageCommandBuilder(this.editor);
+    }
+
+    /**
+     * Gets a builder for video-related commands.
+     *
+     * @returns {VideoCommandBuilder} The video command builder.
+     */
+    public video(): VideoCommandBuilder {
+        return new VideoCommandBuilder(this.editor);
+    }
+
+    /**
+     * Gets a builder for audio-related commands.
+     *
+     * @returns {AudioCommandBuilder} The audio command builder.
+     */
+    public audio(): AudioCommandBuilder {
+        return new AudioCommandBuilder(this.editor);
+    }
+
+    public insertContent(): InsertContentCommandBuilder {
+        return new InsertContentCommandBuilder(this.editor);
     }
 }

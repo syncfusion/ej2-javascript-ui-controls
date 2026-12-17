@@ -136,7 +136,9 @@ export class ToolBarSelector {
                 this.selectedSeries = args.item.text;
                 const text: string = this.tickMark(args);
                 this.addedSeries(text);
-                this.stockChart.cartesianChart.initializeChart();
+                if (this.stockChart.cartesianChart) {
+                    this.stockChart.cartesianChart.initializeChart();
+                }
                 if (this.stockChart.stockLegendModule && this.stockChart.stockLegendModule.legendCollections.length
                     && this.stockChart.legendSettings.visible) {
                     const bounds: Rect = this.stockChart.stockLegendModule.legendBounds;
@@ -178,12 +180,16 @@ export class ToolBarSelector {
                             this.stockChart.series[0].trendlines[0].animation.enable = this.stockChart.trendlinetriggered ? true : false;
                         }
                     }
-                    this.stockChart.cartesianChart.initializeChart();
+                    if (this.stockChart.cartesianChart) {
+                        this.stockChart.cartesianChart.initializeChart();
+                    }
                 } else {
                     args.item.text = '&nbsp;&nbsp;&nbsp;' + args.item.text.replace('&#10004&nbsp;', '');
                     this.stockChart.series[0].trendlines[0].width = 0;
                     this.trendline = null;
-                    this.stockChart.cartesianChart.initializeChart();
+                    if (this.stockChart.cartesianChart) {
+                        this.stockChart.cartesianChart.initializeChart();
+                    }
                 }
             }
         });
@@ -235,7 +241,9 @@ export class ToolBarSelector {
                 } else {
                     this.createIndicatorAxes(type, args);
                 }
-                this.stockChart.cartesianChart.initializeChart();
+                if (this.stockChart.cartesianChart) {
+                    this.stockChart.cartesianChart.initializeChart();
+                }
                 const indicatorChangedArgs: IIndicatorChangedEventArgs = {
                     name: 'indicatorChanged', type: type, isAdd: isAdd
                 };
@@ -344,48 +352,57 @@ export class ToolBarSelector {
             enableHtmlSanitizer: false,
             items: this.getDropDownItems(this.stockChart.exportType),
             select: (args: MenuEventArgs) => {
-                const type: ExportType = <ExportType>args.item.text;
-                if (this.stockChart.chart.exportModule) {
-                    const stockChart: StockChart = this.stockChart;
-                    const stockID: string = stockChart.element.id + '_stockChart_';
-                    const svgHeight: ClientRect = stockChart.svgObject.getBoundingClientRect();
-                    this.stockChart.svgObject.insertAdjacentElement('afterbegin', this.addExportSettings(type === 'Print'));
-                    const additionalRect: ClientRect = stockChart.svgObject.firstElementChild.getBoundingClientRect();
-                    const rect: RectOption = new RectOption(
-                        'additionalRect', 'transparent',
-                        { width: 0, color: 'transparent' }, 1,
-                        new Rect(0, 0, this.stockChart.availableSize.width, additionalRect.height)
-                    );
-                    stockChart.svgObject.firstElementChild.insertAdjacentElement('afterbegin', this.stockChart.renderer.drawRectangle(rect) as HTMLElement);
-                    this.stockChart.svgObject.setAttribute('height', (svgHeight.height + additionalRect.height).toString());
-                    (getElement(stockID + 'chart') as HTMLElement).style.transform = 'translateY(' + additionalRect.height + 'px)';
-                    if (stockChart.enableSelector) {
-                        (getElement(stockID + 'rangeSelector') as HTMLElement).setAttribute('transform',
-                                                                                            'translate(' + 0 + ',' + (stockChart.cartesianChart.cartesianChartSize.height + additionalRect.height) + ')');
-                    }
-                    if (this.stockChart.legendSettings.visible && this.stockChart.stockLegendModule) {
-                        (getElement(stockChart.element.id + '_chart_legend_g') as HTMLElement).style.transform = 'translateY(' + additionalRect.height + 'px)';
-                    }
-                    if (type === 'Print') {
-                        this.stockChart.chart.print(this.stockChart.svgObject.id);
-                    }
-                    else {
-                        stockChart.chart.exportModule.export(type, 'StockChart', null, [stockChart], null, stockChart.svgObject.clientHeight);
-                    }
-                    remove(getElement(this.stockChart.element.id + '_additionalExport'));
-                    (getElement(stockID + 'chart') as HTMLElement).style.transform = '';
-                    if (stockChart.enableSelector) {
-                        (getElement(stockID + 'rangeSelector') as HTMLElement).setAttribute('transform',
-                                                                                            'translate(' + 0 + ',' + (stockChart.cartesianChart.cartesianChartSize.height) + ')');
-                    }
-                    if (this.stockChart.legendSettings.visible && this.stockChart.stockLegendModule) {
-                        (getElement(stockChart.element.id + '_chart_legend_g') as HTMLElement).style.transform = 'translateY(0px)';
-                    }
-                    this.stockChart.svgObject.setAttribute('height', (svgHeight.height).toString());
-                }
+                this.exportChart(<ExportType>args.item.text);
             }
         });
         exportChart.appendTo('#' + this.stockChart.element.id + '_export');
+    }
+
+    /**
+     * Exports or prints the Stock Chart using the same layout that the export button applies.
+     *
+     * @param {ExportType} type - The export type, or `Print` to print the chart.
+     * @returns {void}
+     */
+    public exportChart(type: ExportType): void {
+        if (!this.stockChart.chart.exportModule) {
+            return;
+        }
+        const stockChart: StockChart = this.stockChart;
+        const stockID: string = stockChart.element.id + '_stockChart_';
+        const svgHeight: ClientRect = stockChart.svgObject.getBoundingClientRect();
+        this.stockChart.svgObject.insertAdjacentElement('afterbegin', this.addExportSettings(type === 'Print'));
+        const additionalRect: ClientRect = stockChart.svgObject.firstElementChild.getBoundingClientRect();
+        const rect: RectOption = new RectOption(
+            'additionalRect', 'transparent',
+            { width: 0, color: 'transparent' }, 1,
+            new Rect(0, 0, this.stockChart.availableSize.width, additionalRect.height)
+        );
+        stockChart.svgObject.firstElementChild.insertAdjacentElement('afterbegin', this.stockChart.renderer.drawRectangle(rect) as HTMLElement);
+        this.stockChart.svgObject.setAttribute('height', (svgHeight.height + additionalRect.height).toString());
+        (getElement(stockID + 'chart') as HTMLElement).style.transform = 'translateY(' + additionalRect.height + 'px)';
+        if (stockChart.enableSelector) {
+            (getElement(stockID + 'rangeSelector') as HTMLElement).setAttribute('transform',
+                                                                                'translate(' + 0 + ',' + (stockChart.cartesianChart.cartesianChartSize.height + additionalRect.height) + ')');
+        }
+        if (this.stockChart.legendSettings.visible && this.stockChart.stockLegendModule) {
+            (getElement(stockChart.element.id + '_chart_legend_g') as HTMLElement).style.transform = 'translateY(' + additionalRect.height + 'px)';
+        }
+        if (type === 'Print') {
+            this.stockChart.chart.print(this.stockChart.svgObject.id);
+        }
+        else {
+            stockChart.chart.exportModule.export(type, 'StockChart', null, [stockChart], null, stockChart.svgObject.clientHeight);
+        }
+        remove(getElement(this.stockChart.element.id + '_additionalExport'));
+        (getElement(stockID + 'chart') as HTMLElement).style.transform = '';
+        if (stockChart.enableSelector) {
+            (getElement(stockID + 'rangeSelector') as HTMLElement).setAttribute('transform', 'translate(' + 0 + ',' + (stockChart.cartesianChart.cartesianChartSize.height) + ')');
+        }
+        if (this.stockChart.legendSettings.visible && this.stockChart.stockLegendModule) {
+            (getElement(stockChart.element.id + '_chart_legend_g') as HTMLElement).style.transform = 'translateY(0px)';
+        }
+        this.stockChart.svgObject.setAttribute('height', (svgHeight.height).toString());
     }
     public calculateAutoPeriods(): PeriodsModel[] {
         let defaultPeriods: PeriodsModel[] = [];

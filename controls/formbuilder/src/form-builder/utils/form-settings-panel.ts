@@ -1,7 +1,10 @@
 import { L10n, createElement } from '@syncfusion/ej2-base';
 import { PropertyGroupRenderer, PropertyGroupRendererOptions } from './property-group-renderer';
 import { PropertyGroup, PropertyValues } from '../types/component-properties';
+import { PropertyDefinition } from '../model/base';
 import { FormNode } from '@syncfusion/ej2-form-renderer';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
 
 /** @private */
 export interface FormSettingsModel {
@@ -10,6 +13,23 @@ export interface FormSettingsModel {
     hideLabel?: boolean;
     size?: 'Default' | 'Small' | 'Bigger';
     floatLabelType?: 'Never' | 'Always';
+    validationMode?: 'description' | 'tooltip';
+    descriptionPosition?: 'top' | 'bottom';
+    tooltipPosition?: 'TopLeft' | 'TopCenter' | 'TopRight' | 'BottomLeft' | 'BottomCenter' | 'BottomRight' |
+    'LeftTop' | 'LeftCenter' | 'LeftBottom' | 'RightTop' | 'RightCenter' | 'RightBottom';
+    showProgressbar?: boolean;
+    progressbarPosition?: 'Top' | 'Bottom';
+    thankYouPageContent?: string;
+    showThankYouPage?: boolean;
+    showRestartButton?: boolean;
+    restartButton?: Array<{
+        label: string;
+        type?: 'button' | 'submit' | 'reset';
+        style?: 'primary' | 'flat' | 'information' | 'error' | 'success' | 'warning';
+        iconCss?: string;
+        iconPosition?: 'Left' | 'Right';
+        disabled?: boolean;
+    }>;
     [key: string]: any;
 }
 
@@ -50,7 +70,7 @@ export class FormSettingsPanel {
 
     constructor(opts: FormSettingsPanelOptions) {
         this.host = opts.host;
-        this.settings = opts.settings || {};
+        this.settings = Object.assign({ validationMode: 'description' }, opts.settings || {});
         this.formSettingsConfig = opts.formSettingsConfig || { groups: [] };
         this.l10n = opts.l10n;
         this.locale = opts.locale || 'en-US';
@@ -63,9 +83,13 @@ export class FormSettingsPanel {
         this.destroyed = false;
     }
 
+    // eslint-disable-next-line valid-jsdoc
     /** @private */
     public render(): void {
         if (this.destroyed) { return; }
+        const previousSection: HTMLElement | null =
+            this.host.querySelector('.form-properties-section') as HTMLElement;
+        const scrollTop: number = previousSection ? previousSection.scrollTop : 0;
         this.disposeAll();
         this.host.innerHTML = '';
 
@@ -90,8 +114,20 @@ export class FormSettingsPanel {
         });
         body.appendChild(section);
 
-        const groups: PropertyGroup[] = this.formSettingsConfig.groups || [];
+        const groups: PropertyGroup[] = this.getVisibleGroups();
         groups.forEach((group: PropertyGroup, index: number) => {
+            const properties: PropertyDefinition[] = group.properties.filter((property: PropertyDefinition): boolean => {
+                if (property.key === 'progressbarPosition') {
+                    return this.settings.showProgressbar === true;
+                }
+                if (property.key === 'thankYouPageContent') {
+                    return this.settings.showThankYouPage === true;
+                }
+                if (property.key === 'restartButton') {
+                    return this.settings.showRestartButton === true;
+                }
+                return true;
+            });
             const isLast: boolean = index === (groups.length - 1);
             const groupContainer: HTMLElement = createElement('div', {
                 attrs: {
@@ -103,7 +139,7 @@ export class FormSettingsPanel {
                 attrs: { 'id': `settings-group-${index}` },
                 styles: 'margin: 14px 12px 0 12px; font-weight: 600;'
             });
-            groupHeader.textContent = this.l10n.getConstant(group.name.toLowerCase()) || group.name;
+            groupHeader.textContent = group.name ? this.l10n.getConstant(group.name.toLowerCase()) || group.name : '';
             groupContainer.appendChild(groupHeader);
 
             const groupHost: HTMLElement = createElement('div', {
@@ -113,8 +149,8 @@ export class FormSettingsPanel {
             groupContainer.appendChild(groupHost);
 
             const rendererOpts: PropertyGroupRendererOptions = {
-                groupName: group.name,
-                properties: group.properties,
+                groupName: group.name as string,
+                properties: properties,
                 host: groupHost,
                 existingValues: this.settings as PropertyValues,
                 initialValues: this.settings as PropertyValues,
@@ -126,6 +162,11 @@ export class FormSettingsPanel {
                 availableFields: this.availableFields
             };
             const instances: Map<string, any> = PropertyGroupRenderer.render(rendererOpts);
+            const restartButtonGroup: HTMLElement | null =
+                groupHost.querySelector('[data-property-key="restartButton"]') as HTMLElement;
+            if (restartButtonGroup) {
+                restartButtonGroup.classList.add('restart-button-group');
+            }
             this.groups.push({ groupHost, instances });
 
             if (!isLast) {
@@ -138,9 +179,13 @@ export class FormSettingsPanel {
 
             section.appendChild(groupContainer);
         });
+        section.scrollTop = scrollTop;
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public destroy(): void {
         if (this.destroyed) { return; }
         this.destroyed = true;
@@ -151,8 +196,40 @@ export class FormSettingsPanel {
 
     private handlePropertyChange(key: string, value: any): void {
         const newSettings: FormSettingsModel = { ...this.settings, [key]: value };
+        if (key === 'validationMode') {
+            if (value === 'tooltip') {
+                delete newSettings.descriptionPosition;
+                newSettings.tooltipPosition = this.settings.validationMode === 'tooltip'
+                    ? this.settings.tooltipPosition || 'BottomLeft'
+                    : 'BottomLeft';
+            } else {
+                delete newSettings.tooltipPosition;
+                delete newSettings.descriptionPosition;
+            }
+        }
         this.settings = newSettings;
         this.onSave(newSettings, key);
+        if (key === 'validationMode') {
+            setTimeout((): void => this.render(), 0);
+        }
+        if (key === 'showProgressbar' || key === 'showThankYouPage' || key === 'showRestartButton') {
+            this.render();
+        }
+    }
+
+    private getVisibleGroups(): PropertyGroup[] {
+        const positionKey: string = this.settings.validationMode === 'tooltip'
+            ? 'tooltipPosition' : 'descriptionPosition';
+        return (this.formSettingsConfig.groups || []).map((group: PropertyGroup) => {
+            if (group.name !== 'Validation') {
+                return group;
+            }
+            return {
+                ...group,
+                properties: group.properties.filter((property: PropertyDefinition) =>
+                    property.key === 'validationMode' || property.key === positionKey)
+            };
+        });
     }
 
 

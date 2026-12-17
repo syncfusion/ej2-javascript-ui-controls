@@ -11,18 +11,20 @@
 import { ClickEventArgs, Toolbar as EJ2Toolbar, ItemModel } from '@syncfusion/ej2-navigations';
 import { DropDownButton, MenuEventArgs, BeforeOpenCloseMenuEventArgs } from '@syncfusion/ej2-splitbuttons';
 import { SplitButton } from '@syncfusion/ej2-splitbuttons';
-import { ColorPicker, PaletteTileEventArgs } from '@syncfusion/ej2-inputs';
+import { ColorPicker, ColorPickerModel, PaletteTileEventArgs } from '@syncfusion/ej2-inputs';
 import { Tooltip } from '@syncfusion/ej2-popups';
 import { ToolbarItem, ToolbarType, ToolbarPosition } from '../../richtexteditor-ui/model';
 import { NumberFormatListItem, BulletFormatListItem, BulletFormatList, BulletFormatLists, NumberFormatLists, NumberFormatList } from '../../richtexteditor-ui/model/list-settings';
-import { RichTextEditorUI } from '../../richtexteditor-ui';
+import { RichTextEditorUI } from '../../richtexteditor-ui/index';
 import { FontColorModel, BackgroundColorModel } from '../../richtexteditor-ui/model/color-picker-settings-model';
 import { ColorPickerType, DEFAULT_BGCOLOR_PRESETS, DEFAULT_FONTCOLOR_PRESETS } from '../../richtexteditor-ui/model/color-picker.types';
 import { CLS_OVERLAY } from '../classes';
 import { addClass, Browser, createElement, detach } from '@syncfusion/ej2-base';
+import { FormattingState } from './toolbar-status-updater';
 import * as classes from '../classes';
 import { IColorPickerEventArgs } from '../toolbar-interface';
 import { ToolbarItemClickedEventArgs } from '../../richtexteditor-ui/model/toolbar-settings';
+import * as events from '../../common/constant';
 
 
 
@@ -54,12 +56,17 @@ export class ToolbarRenderer {
 
     /** The EJ2 Toolbar instance */
     public ej2Toolbar: EJ2Toolbar | null;
+    /** Items in the toolbar, kept current by addItem and removeItem. */
+    private renderedItems: ToolbarItemModel[] = [];
 
     /** The parent RTE instance */
     public parent: RichTextEditorUI;
 
     /** Whether the toolbar is positioned at the bottom (drives tooltip position) */
     private isBottomToolbar: boolean | null;
+
+    /** Quick toolbar context (null for main toolbar, 'Image'/'Table'/'Link' for quick toolbars) */
+    private toolbarContext: 'Image' | 'Audio' | 'Video' | 'Table' | 'Link' | 'Text' | null;
 
     /** Whether the renderer currently owns a live EJ2 toolbar instance. */
     public isRendered: boolean;
@@ -79,6 +86,7 @@ export class ToolbarRenderer {
         this.ej2Toolbar = null;
         this.actionHandler = null;
         this.popupSync = null;
+        this.toolbarContext = null;
         this.parent = parent;
         this.isBottomToolbar = (position === 'Bottom');
         this.isRendered = false;
@@ -98,22 +106,28 @@ export class ToolbarRenderer {
         items: ToolbarItemModel[],
         actionHandler: IActionHandler,
         type: ToolbarType,
-        popupSync: ToolbarPopupSync | null = null
+        popupSync: ToolbarPopupSync | null = null,
+        toolbarContext: 'Image' | 'Audio' | 'Video' | 'Table' | 'Link' | 'Text' | null = null
     ): void {
         this.hostElement = element;
         this.actionHandler = actionHandler;
         this.popupSync = popupSync;
+        this.toolbarContext = toolbarContext;
+        this.renderedItems = items.slice();
         const toolbarItems: ItemModel[] = this.buildToolbarItems(items, actionHandler);
         this.ej2Toolbar = new EJ2Toolbar({
             items: toolbarItems,
             overflowMode: this.mapToolbarTypeToOverflowMode(type),
             width: '100%',
-            cssClass: classes.CLS_TOOLBAR + ' ' + classes.CLS_RTE_ELEMENTS,
+            enableRtl: this.parent.enableRtl,
+            cssClass: classes.CLS_TOOLBAR + ' ' + classes.CLS_EDITOR_ELEMENTS,
             clicked: (args: ClickEventArgs): void => {
                 if (!args.item) {
                     return;
                 }
-                const clickedItem: ToolbarItemModel | undefined = items.find((item: ToolbarItemModel) => item.id === args.item.id);
+                const clickedItem: ToolbarItemModel | undefined = this.renderedItems.find(
+                    (item: ToolbarItemModel) => item.id === args.item.id
+                );
                 const eventArgs: ToolbarItemClickedEventArgs = {
                     item: clickedItem,
                     event: args.originalEvent
@@ -137,6 +151,16 @@ export class ToolbarRenderer {
     // Refresh Toolbar
     public refreshOverflow(): void {
         this.ej2Toolbar.refreshOverflow();
+    }
+
+    /**
+     * Returns the quick toolbar this renderer belongs to, or null for the main toolbar.
+     *
+     * @returns {'Image' | 'Audio' | 'Video' | 'Table' | 'Link' | 'Text' | null} The owning toolbar context.
+     * @hidden
+     */
+    public getToolbarContext(): 'Image' | 'Audio' | 'Video' | 'Table' | 'Link' | 'Text' | null {
+        return this.toolbarContext;
     }
 
     /*
@@ -229,10 +253,14 @@ export class ToolbarRenderer {
      * @param index - Insertion position (default: end)
      */
     public addItem(item: ToolbarItemModel, index?: number): void {
-        const toolbarItem: ItemModel = item.toolbarItem;
         const parentId: string| undefined = this.hostElement?.parentElement?.id?.replace(/_wrapper$/, '');
-        toolbarItem.id = `${parentId}_${item.id}`;
+        item.id = `${parentId}_${item.id}`;
+        // Same model as the initial render, so the added item gets its click binding and slot.
+        const toolbarItem: ItemModel = this.toToolbarItemModel(item, this.actionHandler);
         const insertIndex: number = (index !== undefined) ? index : -1;
+        if (this.renderedItems) {
+            this.renderedItems.splice(insertIndex >= 0 ? insertIndex : this.renderedItems.length, 0, item);
+        }
         if (this.ej2Toolbar) {
             if (insertIndex >= 0) {
                 this.ej2Toolbar.addItems([toolbarItem], insertIndex);
@@ -254,13 +282,23 @@ export class ToolbarRenderer {
         this.initTooltips();
     }
 
-    /*
+    /**
      * Removes an item from the toolbar, destroying any nested EJ2 instance.
      *
-     * @param itemId - The stable item ID to remove
+     * @param {string} itemId - The stable item ID to remove
+     * @param {number} position - Toolbar position of the item; used for items without an id-derived element (separators)
+     * @returns {void}
+     * @private
      */
-    public removeItem(itemId: string): void {
+    public removeItem(itemId: string, position: number = -1): void {
+        if (this.renderedItems) {
+            this.renderedItems = this.renderedItems.filter((item: ToolbarItemModel) => item.id !== itemId);
+        }
         const el: HTMLElement | undefined = this.itemElements[itemId as string];
+        if (!el && position >= 0 && this.ej2Toolbar) {
+            this.ej2Toolbar.removeItems(position);
+            return;
+        }
         if (el) {
             // Destroy nested instance if present
             const nested: NestedItemInstance = this.nestedItems[itemId as string];
@@ -297,6 +335,83 @@ export class ToolbarRenderer {
 
     public getFontNameDropdownWidth(): string {
         return this.parent.fontFamily.width;
+    }
+
+    /**
+     * Updates the icon and the tooltip of a rendered toolbar item.
+     *
+     * The shared tooltip reads its content from the `data-content` attribute
+     * once the item has been hovered, because the tooltip moves `title` to
+     * `data-content` and clears `title`. Both attributes are therefore kept in
+     * sync, so the tooltip shows the new text whether the item was hovered
+     * before the update or not.
+     *
+     * The tooltip text of a built-in item is the label and the shortcut, as in
+     * `Bold (Ctrl+B)`. The shortcut hint is passed in, because the hint of an
+     * item can differ per state: the item that enters full screen shows the
+     * shortcut that enters it, the item that leaves full screen shows the key
+     * that leaves it.
+     *
+     * @param {string} itemName - The built-in item name or the full item id
+     * @param {string | null} iconCss - The icon classes to apply, or null to keep the current icon
+     * @param {string} tooltipText - The tooltip text and accessible name
+     * @param {string | null} shortcutHint - The shortcut hint to show, or null to keep the hint of the item
+     * @hidden
+     * @returns {void}
+     */
+    public updateItemIconAndTooltip(
+        itemName: string, iconCss: string | null, tooltipText: string, shortcutHint?: string | null): void {
+        const element: HTMLElement | null = this.getItemElement(itemName);
+        if (!element) {
+            return;
+        }
+        if (iconCss) {
+            const iconElement: HTMLElement | null = element.querySelector('.e-btn-icon') as HTMLElement | null;
+            if (iconElement) {
+                const iconClasses: string[] = iconCss.split(/\s+/).filter((name: string): boolean => name.length > 0);
+                iconElement.classList.remove('e-maximize', 'e-minimize');
+                iconClasses.forEach((name: string): void => {
+                    iconElement.classList.add(name);
+                });
+            }
+        }
+        const text: string = this.buildTooltipText(element, tooltipText, shortcutHint);
+        element.setAttribute('title', text);
+        // The tooltip reads `data-content` once it has shown the item, so it has
+        // to be updated as well or the old text stays visible.
+        element.setAttribute('data-content', text);
+        const button: HTMLElement | null = element.querySelector('button') as HTMLElement | null;
+        if (button) {
+            button.setAttribute('aria-label', text);
+        }
+    }
+
+    /*
+     * Builds the tooltip text of an item from its label and its shortcut hint.
+     *
+     * The tooltip of a built-in item is the label followed by the shortcut, as
+     * in `Bold (Ctrl+B)`. The hint is taken from the caller when it is given.
+     * Otherwise the hint that is already part of the rendered tooltip text is
+     * kept, so an update that does not change the shortcut keeps it.
+     *
+     * @param element - The toolbar item element.
+     * @param label - The new label of the item.
+     * @param shortcutHint - The shortcut hint to show, or null to keep the hint of the item.
+     * @returns The tooltip text with the shortcut hint.
+     */
+    private buildTooltipText(element: HTMLElement, label: string, shortcutHint?: string | null): string {
+        if (shortcutHint) {
+            return label + ' (' + shortcutHint + ')';
+        }
+        const current: string | null = element.getAttribute('data-content') || element.getAttribute('title');
+        if (!current) {
+            return label;
+        }
+        const match: RegExpMatchArray | null = current.match(/^(.*)\s\(([^()]*)\)$/);
+        if (!match) {
+            return label;
+        }
+        return label + ' (' + match[2] + ')';
     }
 
     /*
@@ -552,8 +667,51 @@ export class ToolbarRenderer {
         'bulletformatlist': 'Bullet Format List',
         'numberformatlist': 'Number Format List',
         'fontname': 'Font Name',
-        'fontsize': 'Font Size'
+        'fontsize': 'Font Size',
+        'lineheight': 'Line Height'
     };
+
+    /**
+     * Mutates the LineHeight dropdown's items in place so the renderer's
+     * captured items array and the DropDownButton's items reference stay
+     * in sync — required for the `select` event to find the custom
+     * sub-item.
+     *
+     * @returns {void}
+     */
+    public syncLineHeightCustomItem(): void {
+        const lineHeightConfig: { supportAllValues?: boolean; items?: { text?: string; value?: string }[] } | undefined =
+            this.parent.lineHeight;
+        if (!lineHeightConfig || !lineHeightConfig.supportAllValues) {
+            return;
+        }
+        const state: FormattingState = this.parent.formattingStateService.getCurrentState();
+        const current: string | null = state ? state.lineHeight : null;
+        const ddb: DropDownButton = this.getDropDown('LineHeight');
+        const baseItems: ActionItemModel[] = ddb.items as ActionItemModel[];
+        const customId: string = 'CustomLineHeight';
+        // Strip any previously-injected custom row.
+        for (let i: number = baseItems.length - 1; i >= 0; i--) {
+            if (baseItems[i as number].id === customId) {
+                baseItems.splice(i, 1);
+            }
+        }
+        // No active selection, or value matches a configured preset: keep the
+        // dropdown as configured presets only.
+        const needCustom: boolean = !!(current && current !== 'Default' && !lineHeightConfig.items.some(
+            (it: { text?: string; value?: string }): boolean => it.value === current || it.text === current
+        ));
+        if (needCustom && current) {
+            baseItems.push({
+                id: customId,
+                text: 'Custom: {0}'.replace('{0}', current),
+                command: 'setLineHeight',
+                value: { lineHeight: current }
+            });
+        }
+        ddb.setProperties({ items: baseItems });
+    }
+
     private setAriaLabel(dropDownElement: Element, itemName: string, popupElement?: Element): void {
         const displayLabel: string = this.itemNameMap[itemName.toLowerCase()] || itemName;
         if (dropDownElement) {
@@ -585,43 +743,208 @@ export class ToolbarRenderer {
         }
     }
 
+    /**
+     * Replaces the captured items array with the lineHeight dropdown's
+     * configured items when the user has supplied their own list, so the
+     * dropdown shows only the configured presets.
+     *
+     * @param {ActionItemModel[]} capturedItems - The captured items to mutate in place
+     * @returns {void}
+     */
+    private applyLineHeightItems(capturedItems: ActionItemModel[]): void {
+        const configured: ActionItemModel[] = this.getLineHeightItems();
+        capturedItems.length = 0;
+        for (let i: number = 0; i < configured.length; i++) {
+            capturedItems.push(configured[i as number]);
+        }
+    }
+
+    /**
+     * Returns the configured `lineHeight.items` in the shape the select handler runs.
+     *
+     * @returns {ActionItemModel[]} Items.
+     * @private
+     */
+    public getLineHeightItems(): ActionItemModel[] {
+        return (this.parent.lineHeight.items || []).map(
+            (it: { text: string; id?: string; value?: string; command?: string }): ActionItemModel => ({
+                id: it.id || it.value,
+                text: it.text,
+                command: it.command || 'setLineHeight',
+                value: { lineHeight: it.value }
+            })
+        );
+    }
+
+    /**
+     * Returns the dropdown items configured on the editor (`fontSize.items`,
+     * `fontFamily.items`, `format.items`) in the shape the select handler runs,
+     * or `null` for other dropdowns. An item that matches a built-in entry keeps
+     * that entry's localized text and css class.
+     *
+     * @param {string} kind - Toolbar item name: `FontSize`, `FontName` or `Formats`.
+     * @param {ActionItemModel[]} defaults - Built-in entries of the dropdown.
+     * @returns {ActionItemModel[] | null} Items, or null.
+     * @private
+     */
+    public getConfiguredItems(kind: string, defaults: ActionItemModel[]): ActionItemModel[] | null {
+        type ConfiguredItem = { text: string; id?: string; value?: string; command?: string; cssClass?: string };
+        let source: ConfiguredItem[] | undefined;
+        let toValue: (item: ConfiguredItem) => unknown;
+        let command: string;
+        if (kind === 'FontSize') {
+            source = this.parent.fontSize && this.parent.fontSize.items as ConfiguredItem[];
+            command = 'setFontSize';
+            toValue = (it: ConfiguredItem): unknown => ({ size: it.value || it.text });
+        } else if (kind === 'FontName') {
+            source = this.parent.fontFamily && this.parent.fontFamily.items as ConfiguredItem[];
+            command = 'setFontFamily';
+            toValue = (it: ConfiguredItem): unknown => ({ family: it.value || it.text });
+        } else if (kind === 'Formats') {
+            source = this.parent.format && this.parent.format.items as ConfiguredItem[];
+            command = '';
+            toValue = (): unknown => undefined;
+        } else {
+            return null;
+        }
+        if (!source || !Array.isArray(source) || source.length === 0) {
+            return null;
+        }
+        return source.map((it: ConfiguredItem): ActionItemModel => {
+            const value: unknown = toValue(it);
+            const match: ActionItemModel & { cssClass?: string } = (defaults as (ActionItemModel & { cssClass?: string })[]).filter(
+                (d: ActionItemModel) => kind === 'Formats'
+                    ? (it.command ? d.command === it.command : (d.id === it.id || d.id === it.text))
+                    : d.command === (it.command || command) && JSON.stringify(d.value) === JSON.stringify(value))[0];
+            const itemCommand: string = it.command || (match ? match.command : command);
+            // A configured entry that names a built-in entry (same text as its id) shows the localized text.
+            const builtIn: boolean = !!match && it.text === match.id;
+            const mapped: ActionItemModel & { cssClass?: string } = {
+                id: it.id || (match ? match.id : it.text),
+                text: builtIn ? match.text : it.text,
+                command: itemCommand
+            };
+            if (value !== undefined) {
+                mapped.value = value;
+            }
+            const css: string | undefined = it.cssClass || (match ? match.cssClass : undefined);
+            if (css) {
+                mapped.cssClass = css;
+            }
+            return mapped;
+        });
+    }
+
+    /**
+     * Applies the configured `width` of the font size, font family or format
+     * dropdown to its button.
+     *
+     * @param {string} kind - Toolbar item name.
+     * @param {HTMLElement} element - Dropdown button element.
+     * @returns {void}
+     * @private
+     */
+    public applyDropdownWidth(kind: string, element: HTMLElement): void {
+        const model: { width?: string | number } | undefined = kind === 'FontSize' ? this.parent.fontSize
+            : kind === 'FontName' ? this.parent.fontFamily : kind === 'Formats' ? this.parent.format : undefined;
+        if (model && model.width !== undefined && model.width !== null && model.width !== '' && element) {
+            element.style.width = typeof model.width === 'number' ? model.width + 'px' : String(model.width);
+        }
+    }
+
+    /**
+     * Runs before the lineHeight dropdown opens: syncs the custom sub-item
+     * (when `supportAllValues` is enabled and the active selection carries
+     * a non-preset value) into the dropdown's items array.
+     *
+     * @returns {void}
+     */
+    private onLineHeightDropdownBeforeOpen(): void {
+        this.syncLineHeightCustomItem();
+    }
+
     /*
      * Creates and appends a DropDownButton into the given slot element.
      */
     private renderDropDown(item: ToolbarItemModel, slotEl: HTMLElement, actionHandler: IActionHandler): void {
         const btn: HTMLButtonElement = slotEl.querySelector('button');
         btn.classList.add(classes.CLS_DROPDOWN_BTN);
-        const css: string = classes.CLS_DROPDOWN_POPUP + ' ' + classes.CLS_RTE_ELEMENTS;
+        const css: string = classes.CLS_DROPDOWN_POPUP + ' ' + classes.CLS_EDITOR_ELEMENTS;
         const capturedId: string = item.id;
         const captureKind: string = item.source as string;
-        const capturedItems: ActionItemModel[] = item.toolbarItem.items || [];
+        // For LineHeight, the configured `lineHeight.items` overrides the
+        // default items coming from the static config when set. When the
+        // user has not configured items, the static default set is used.
+        const capturedItems: ActionItemModel[] = item.toolbarItem.items.slice();
+        if (captureKind === 'LineHeight') {
+            this.applyLineHeightItems(capturedItems);
+        } else {
+            const configured: ActionItemModel[] | null = this.getConfiguredItems(captureKind, capturedItems);
+            if (configured) {
+                capturedItems.length = 0;
+                for (let i: number = 0; i < configured.length; i++) {
+                    capturedItems.push(configured[i as number]);
+                }
+            }
+        }
         // eslint-disable-next-line @typescript-eslint/no-this-alias
         const selfRenderer: ToolbarRenderer = this;
+        const parent: RichTextEditorUI = this.parent;
         const ddb: DropDownButton = new DropDownButton({
-            content:  capturedItems[0] && item.renderMode !== 'iconContent' ? this.dropdownContent(capturedItems[0].text, item) : '',
+            content: capturedItems[0] && item.renderMode !== 'iconContent' ? this.dropdownContent(capturedItems[0].text, item) : '',
             cssClass: css,
             iconCss:
-                item.toolbarItem?.prefixIcon &&
-                    (item.toolbarItem.prefixIcon.includes('e-table-columns') || item.toolbarItem.prefixIcon.includes('e-table-rows') || item.toolbarItem.prefixIcon.includes('e-display'))
+                item.renderMode === 'iconContent' && item.toolbarItem?.prefixIcon
                     ? item.toolbarItem.prefixIcon
-                    : (capturedItems[0] && item.renderMode === 'iconContent' ? capturedItems[0].iconCss : ''),
-            items: capturedItems,
+                    : (item.toolbarItem?.prefixIcon &&
+                        (item.toolbarItem.prefixIcon.includes('e-table-columns') || item.toolbarItem.prefixIcon.includes('e-table-rows') || item.toolbarItem.prefixIcon.includes('e-display') || item.toolbarItem.prefixIcon.includes('e-lineHeight'))
+                        ? item.toolbarItem.prefixIcon
+                        : (capturedItems[0] && item.renderMode === 'textContent' ? capturedItems[0].iconCss : '')),
+            // EJ2 resolves select (including keyboard/focusout) by UL child index.
+            // Reserve the two children supplied by the table header decorator.
+            items: captureKind === 'Row' || captureKind === 'Column' ?
+                [{ separator: true }, { separator: true }, ...capturedItems] : capturedItems,
             select: function (args: object): void {
-                actionHandler.handleSelect(capturedId, enrichSelectArgs(args, capturedItems));
+                // Read the live items from the DropDownButton so any custom
+                // sub-item added in beforeOpen is visible to enrichSelectArgs.
+                const live: ActionItemModel[] = ddb.items as ActionItemModel[];
+                actionHandler.handleSelect(capturedId, enrichSelectArgs(args, live));
             },
             beforeItemRender: this.beforeDropDownItemRender.bind(this),
             beforeOpen: (e: BeforeOpenCloseMenuEventArgs): void => {
+                if (captureKind === 'LineHeight') {
+                    selfRenderer.onLineHeightDropdownBeforeOpen();
+                }
                 // Read the latest popup sync callback for late-bound status updates.
                 const sync: ToolbarPopupSync | null = selfRenderer.popupSync;
+                const popupElement: HTMLElement = e.element as HTMLElement;
                 if (sync) {
-                    sync(captureKind, e && (e.element as HTMLElement) ? e.element : null);
+                    sync(captureKind, popupElement);
                 }
+                if (actionHandler && parent) {
+                    actionHandler.hideTablePopup(parent, capturedId);
+                    actionHandler.closeAllDialogsAndHideQuickToolbars(parent, selfRenderer.getToolbarContext());
+                }
+                if (captureKind === 'Row' || captureKind === 'Column') {
+                    // Replace the rendered placeholders, not the ItemModels: the
+                    // switch row and separator must retain these two item slots.
+                    popupElement.removeChild(popupElement.children[0]);
+                    popupElement.removeChild(popupElement.children[0]);
+                }
+                // Notify the editor so that feature extensions can decorate the
+                // popup (for example the Table header switches). The DropDownButton
+                // passes the popup list element (`<ul>`) as `e.element`.
+                selfRenderer.parent.notify(events.toolbarDropdownOpen, {
+                    kind: captureKind,
+                    popup: popupElement
+                });
             },
             close: () => {
                 this.parent.baseEditorCore.focusEditorView();
             }
         });
         ddb.appendTo(btn);
+        this.applyDropdownWidth(captureKind, ddb.element);
         const popupElement: HTMLElement = document.getElementById(ddb.element.id + '-popup');
         this.setAriaLabel(ddb.element, item.source as string, popupElement);
         this.nestedItems[item.id] = ddb;
@@ -666,11 +989,15 @@ export class ToolbarRenderer {
         const self: ToolbarRenderer = this;
         const capturedItem: ToolbarItemModel = item;
         const sb: SplitButton = new SplitButton({
-            cssClass: classes.CLS_DROPDOWN_POPUP + ' ' + classes.CLS_DROPDOWN_BTN + ' ' + classes.CLS_RTE_ELEMENTS ,
+            cssClass: classes.CLS_DROPDOWN_POPUP + ' ' + classes.CLS_DROPDOWN_BTN + ' ' + classes.CLS_EDITOR_ELEMENTS ,
             content: capturedItems[0].text && item.renderMode && item.renderMode === 'textContent' ? capturedItems[0].text : '',
             items: capturedItems,
             iconCss: capturedItems[0] && item.renderMode && item.renderMode === 'iconContent' ? item.toolbarItem.prefixIcon : '',
             click: function (e: object): void {
+                if (actionHandler && parent) {
+                    actionHandler.hideTablePopup(parent, capturedId);
+                    actionHandler.closeAllDialogsAndHideQuickToolbars(parent, self.getToolbarContext());
+                }
                 if (self.actionHandler) {
                     self.actionHandler.handleItemClick(capturedId, capturedItem, e as Event, parent);
                 }
@@ -683,6 +1010,10 @@ export class ToolbarRenderer {
                 const sync: ToolbarPopupSync | null = self.popupSync;
                 if (sync) {
                     sync(capturedKind, e && e.element ? e.element : null);
+                }
+                if (actionHandler && parent) {
+                    actionHandler.hideTablePopup(parent, capturedId);
+                    actionHandler.closeAllDialogsAndHideQuickToolbars(parent, self.getToolbarContext());
                 }
             }
         });
@@ -699,29 +1030,15 @@ export class ToolbarRenderer {
     private renderColorPicker(item: ToolbarItemModel, slotEl: HTMLElement, actionHandler: IActionHandler): void {
         const colorPickerTypeName: string = item.editorColorPickerType || 'BackgroundColor';
         const colorPickerType: ColorPickerType = colorPickerTypeName.toLowerCase() === 'fontcolor' ? 'FontColor' : 'BackgroundColor';
-        let cssClass: string = 'e-rte-ui-dropdown e-rte-ui-dropdown-popup';
-        if (colorPickerType === 'FontColor') {
-            cssClass += ' ' + 'e-rte-ui-font-colorpicker';
-        } else {
-            cssClass += ' ' + 'e-rte-ui-background-colorpicker';
-        }
         const capturedId: string = item.id;
-        const capturedType: ColorPickerType = colorPickerType;
-        const rte: RichTextEditorUI = this.parent;
-        // Resolve the user-supplied color config from the editor model
-        const colorConfig: FontColorModel | BackgroundColorModel = this.resolveColorConfig(capturedType, rte);
-        const presetColors: { [key: string]: string[] } = this.flattenPresetColors(colorConfig, capturedType);
+        const editor: RichTextEditorUI = this.parent;
         /* `prefixIcon` is a string of one-or-more CSS classes. Splitting
          * on whitespace yields the class names. */
         const prefixIcon: string = item.toolbarItem.prefixIcon || '';
         const prefixClasses: string[] = prefixIcon.length > 0 ? prefixIcon.split(/\s+/) : [];
         const host: HTMLElement = this.getOrCreateColorPickerHost(slotEl, item.id);
         host.setAttribute('role', 'button');
-        const cp: ColorPicker = new ColorPicker({
-            beforeTileRender: (args: PaletteTileEventArgs): void => {
-                addClass([args.element], ['e-icons', 'e-custom-tile']);
-            },
-            cssClass: cssClass + ' ' + classes.CLS_RTE_ELEMENTS ,
+        const cp: ColorPicker = this.createColorPicker(host, colorPickerType, {
             created: (): void => {
                 const colorPickerDiv: HTMLElement = slotEl.querySelector('.e-colorpicker-wrapper') as HTMLElement;
                 if (!colorPickerDiv) {
@@ -737,28 +1054,57 @@ export class ToolbarRenderer {
                     colorPickerElem.prepend(spanEle);
                 }
             },
-            value: colorConfig.default,
-            mode: colorConfig.mode,
-            columns: colorConfig.columns,
-            presetColors: presetColors,
-            showRecentColors: colorConfig.showRecentColors,
-            modeSwitcher: colorConfig.modeSwitcher,
-            showButtons: false,
-            noColor: true,
             change: (colorPickerArgs: IColorPickerEventArgs) => {
                 const colorpickerValue: string = colorPickerArgs.currentValue.rgba;
                 colorPickerArgs.item = {
                     command : item.command,
                     value: colorpickerValue
                 };
-                actionHandler.handleChange(capturedId, colorPickerArgs );
+                actionHandler.handleChange(capturedId, colorPickerArgs, editor);
+            },
+            beforeOpen: (): void => {
+                if (actionHandler && editor) {
+                    actionHandler.hideTablePopup(editor, capturedId);
+                    actionHandler.closeAllDialogsAndHideQuickToolbars(editor, this.getToolbarContext());
+                }
             }
         });
-        cp.appendTo(host);
         const popupElement: HTMLElement = document.getElementById(cp.element.parentElement?.querySelectorAll('button')[1].id + '-popup');
         this.setAriaLabel(cp.element.parentElement?.querySelectorAll('button')[1] as HTMLElement, item.source as string, popupElement);
         this.setAriaLabel(cp.element.parentElement?.querySelectorAll('button')[0] as HTMLElement, item.source as string);
         this.nestedItems[item.id] = cp;
+    }
+
+    /**
+     * Creates the Font Color / Background Color picker used by the toolbar items and by the
+     * Cell Properties dialog, so every editor color picker shares one configuration.
+     *
+     * @param {HTMLElement} host - Element the picker is rendered into.
+     * @param {ColorPickerType} type - Picker type.
+     * @param {ColorPickerModel} options - Handlers (`created`, `change`, `beforeOpen`) and an optional initial `value`.
+     * @returns {ColorPicker} The rendered picker.
+     * @hidden
+     */
+    public createColorPicker(host: HTMLElement, type: ColorPickerType, options: ColorPickerModel): ColorPicker {
+        const colorConfig: FontColorModel | BackgroundColorModel = this.resolveColorConfig(type, this.parent);
+        const typeClass: string = type === 'FontColor' ? 'e-rte-ui-font-colorpicker' : 'e-rte-ui-background-colorpicker';
+        const cp: ColorPicker = new ColorPicker({
+            beforeTileRender: (args: PaletteTileEventArgs): void => {
+                addClass([args.element], ['e-icons', 'e-custom-tile']);
+            },
+            cssClass: 'e-rte-ui-dropdown e-rte-ui-dropdown-popup ' + typeClass + ' ' + classes.CLS_EDITOR_ELEMENTS,
+            value: colorConfig.default,
+            mode: colorConfig.mode,
+            columns: colorConfig.columns,
+            presetColors: this.flattenPresetColors(colorConfig, type),
+            showRecentColors: colorConfig.showRecentColors,
+            modeSwitcher: colorConfig.modeSwitcher,
+            showButtons: false,
+            noColor: true,
+            ...options
+        });
+        cp.appendTo(host);
+        return cp;
     }
 
     private isQuickPopupNestedControl(controlType: ToolbarItemModel['controlType']): boolean {
@@ -808,11 +1154,11 @@ export class ToolbarRenderer {
      * Returns the color configuration for the specified picker type.
      *
      * @param {ColorPickerType} type - Picker type.
-     * @param {RichTextEditor} rte - Parent editor instance.
+     * @param {RichTextEditor} editor - Parent editor instance.
      * @returns {FontColorModel | BackgroundColorModel} Resolved color settings.
      */
-    private resolveColorConfig(type: ColorPickerType, rte: RichTextEditorUI): FontColorModel | BackgroundColorModel {
-        return (type === 'FontColor' ? rte?.fontColor : rte?.backgroundColor) || {};
+    private resolveColorConfig(type: ColorPickerType, editor: RichTextEditorUI): FontColorModel | BackgroundColorModel {
+        return (type === 'FontColor' ? editor?.fontColor : editor?.backgroundColor) || {};
     }
 
     // eslint-disable-next-line valid-jsdoc
@@ -1015,7 +1361,7 @@ export class ToolbarRenderer {
     }
 
     private beforeDropDownItemRender(args: MenuEventArgs): void {
-        if (this.parent.readonly || !this.parent.enable) {
+        if (this.parent.readOnly || !this.parent.enabled) {
             return;
         }
         const item: any = args.item as any;
@@ -1028,13 +1374,14 @@ export class ToolbarRenderer {
         let renderContent: string = content;
         const ddbContentwidth: string = this.parent.fontFamily.width;
         if (item.renderMode && item.renderMode === 'customContent') {
-            if (item.command.toLowerCase() === 'fontname') {
+            const commandName: string = item.command.toLowerCase();
+            if (commandName === 'fontname') {
                 renderContent = 'Font Name';
             } else {
                 renderContent = 'Font Size';
             }
         }
-        return ('<span class="e-rte-ui-dropdown-btn-text-wrapper" ' + ((item.command === 'fontName') ? 'style="width: ' + ddbContentwidth + '"' : '') + '>' +
+        return ('<span class="e-rte-ui-dropdown-btn-text-wrapper" ' + ((item.command === 'fontName' && ddbContentwidth) ? 'style="width: ' + ddbContentwidth + '"' : '') + '>' +
             '<span class="e-rte-ui-dropdown-btn-text">' + renderContent + '</span></span>');
     }
 
@@ -1132,7 +1479,9 @@ export interface ActionItemModel {
 export interface IActionHandler {
     handleItemClick(itemId: string, item: ToolbarItemModel, event: Event, parent?: RichTextEditorUI): void;
     handleSelect(itemId: string, args: object): void;
-    handleChange(itemId: string, args: IColorPickerEventArgs): void;
+    handleChange(itemId: string, args: IColorPickerEventArgs, parent?: RichTextEditorUI): void;
+    hideTablePopup(parent: RichTextEditorUI, command: string): void;
+    closeAllDialogsAndHideQuickToolbars(parent: RichTextEditorUI, skipQuickToolbarContext?: 'Image' | 'Audio' | 'Video' | 'Table' | 'Link' | 'Text' | null): void;
 }
 
 /**

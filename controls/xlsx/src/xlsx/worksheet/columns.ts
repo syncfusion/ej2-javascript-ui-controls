@@ -137,9 +137,8 @@ export class ColumnsImpl implements Columns {
   /**
    * Highest 1-based column covered by a meaningful `col` record, or `0` when none.
    *
-   * Meaningful: custom or explicit width, hidden, or a style attribute.
-   * A bare `min`/`max` span (Excel sometimes writes `1:16384`) does not
-   * extend the used range. Does not allocate cells.
+   * Meaningful: custom width or hidden. Style-only and default-width spans
+   * (Excel writes `32:16384` with a style) do not extend the used range. Does not allocate cells.
    *
    * Citation: ECMA-376-1 §18.3.1.13 `col` (`min`, `max`, `width`, `customWidth`,
    * `hidden`, `style`).
@@ -740,14 +739,12 @@ function toPublic(e: ColumnEntry): ColumnProperties {
 }
 
 /**
- * A `col` record extends used range only when it carries width, hidden, or style.
- * Bare spans do not (Excel default `min="1" max="16384"`).
+ * A `col` record extends used range only when it is hidden or has a custom width.
+ * Style-only or default-width spans do not (e.g. `min="32" max="16384" style="1"`);
+ * the style is still preserved on import and export.
  */
 function columnEntryExtendsUsedRange(entry: ColumnEntry): boolean {
-  if (entry.width !== undefined || entry.customWidth === true || entry.hidden === true) {
-    return true;
-  }
-  return entry.styleIndex !== undefined;
+  return entry.customWidth === true || entry.hidden === true;
 }
 
 function cloneEntry(e: ColumnEntry): ColumnEntry {

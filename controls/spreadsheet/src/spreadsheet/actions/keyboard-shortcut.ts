@@ -1,6 +1,6 @@
 import { Spreadsheet } from '../base/index';
-import { keyDown, cut, paste, copy, clearCopy, performUndoRedo, initiateHyperlink, editHyperlink, HideShowEventArgs, renderInsertDlg, getRightIdx, getBottomOffset, keyUp, initiateComment } from '../common/index';
-import { findDlg, gotoDlg, initiateFilterUI, getFilterRange, FilterInfoArgs, FillRangeInfo, performAutoFill, focus, addNote, editNote } from '../common/index';
+import { keyDown, cut, paste, copy, clearCopy, performUndoRedo, initiateHyperlink, editHyperlink, HideShowEventArgs, renderInsertDlg, getRightIdx, getBottomOffset, keyUp, initiateComment, selectRange } from '../common/index';
+import { findDlg, gotoDlg, initiateFilterUI, getFilterRange, FilterInfoArgs, FillRangeInfo, performAutoFill, focus, addNote, editNote, isDiscontinuousRange } from '../common/index';
 import { setCellFormat, textDecorationUpdate, FontWeight, getCellIndexes, FontStyle, findToolDlg, getRangeIndexes, InsertDeleteModelArgs, hideShow, applyNumberFormatting, insertModel, getSwapRange, getRangeAddress, beginAction, BeforeCellFormatArgs, isReadOnlyCells } from '../../workbook/common/index';
 import { CellModel, SheetModel, getColumn, isLocked as isCellLocked, exportDialog, getFormatFromType } from '../../workbook/index';
 import { completeAction } from '../../spreadsheet/common/index';
@@ -145,8 +145,9 @@ export class KeyboardShortcut {
             if (!closest(target, '.e-find-dlg') && !isSelectionNone) {
                 if ([79, 83].indexOf(e.keyCode) > -1) {
                     e.preventDefault();
-                } else if (e.keyCode === 65 && !this.parent.isEdit) {
+                } else if (e.keyCode === 65 && !e.shiftKey && !this.parent.isEdit) {
                     e.preventDefault();
+                    this.selectAll();
                 }
             }
             const indexes: number[] = getCellIndexes(sheet.activeCell);
@@ -560,6 +561,168 @@ export class KeyboardShortcut {
         if (target) {
             focus(target);
         }
+    }
+
+    /**
+     * Select the used range around the active cell, or the entire worksheet when the
+     * used range is already selected.
+     *
+     * @returns {void}
+     * @private
+     */
+    private selectAll(): void {
+        const sheet: SheetModel = this.parent.getActiveSheet();
+        const activeCellIndexes: number[] = getCellIndexes(sheet.activeCell);
+        const fullSheetRange: string = getRangeAddress([0, 0, sheet.rowCount - 1, sheet.colCount - 1]);
+
+        if (sheet.selectedRange === fullSheetRange) {
+            return;
+        }
+
+        // A discontinuous selection spans more than one range, so the whole worksheet is selected.
+        if (isDiscontinuousRange(sheet.selectedRange)) {
+            this.selectFullSheet();
+            return;
+        }
+
+        if (activeCellIndexes[0] > sheet.usedRange.rowIndex || activeCellIndexes[1] > sheet.usedRange.colIndex) {
+            this.selectFullSheet();
+            return;
+        }
+
+        const region: number[] = this.getCurrentRegion(activeCellIndexes[0], activeCellIndexes[1], sheet);
+        const regionAddress: string = getRangeAddress(region);
+        const isEmptyCell: boolean = region[0] === region[2] && region[1] === region[3] &&
+            !this.hasData(region[0], region[1], sheet);
+
+        if (isEmptyCell || sheet.selectedRange === regionAddress ||
+            this.isSelectionCrossingRegion(sheet.selectedRange, region)) {
+            this.selectFullSheet();
+            return;
+        }
+
+        this.parent.notify(selectRange, { address: regionAddress });
+    }
+
+    /**
+     * Select the entire worksheet
+     *
+     * @returns {void}
+     * @private
+     */
+    private selectFullSheet(): void {
+        const sheet: SheetModel = this.parent.getActiveSheet();
+        this.parent.notify(selectRange, {
+            address: getRangeAddress([0, 0, sheet.rowCount - 1, sheet.colCount - 1])
+        });
+    }
+
+    /**
+     * Get the current data region around the active cell
+     *
+     * The region grows while an adjacent cell holds data. A merged range is treated as a
+     * single unit, so a merge that bridges two data blocks joins them into one region.
+     *
+     * @param {number} rowIdx - The active cell row index
+     * @param {number} colIdx - The active cell column index
+     * @param {SheetModel} sheet - The active sheet
+     * @returns {number[]} - Range indexes [startRow, startCol, endRow, endCol]
+     * @private
+     */
+    private getCurrentRegion(rowIdx: number, colIdx: number, sheet: SheetModel): number[] {
+        const visited: Map<number, Set<number>> = new Map<number, Set<number>>();
+        const queue: number[][] = [[rowIdx, colIdx]];
+        const usedRowIdx: number = sheet.usedRange.rowIndex;
+        const usedColIdx: number = sheet.usedRange.colIndex;
+        let startRow: number = rowIdx;
+        let startCol: number = colIdx;
+        let endRow: number = rowIdx;
+        let endCol: number = colIdx;
+
+        visited.set(rowIdx, new Set<number>([colIdx]));
+
+        for (const [currentRow, currentCol] of queue) {
+            for (let rowOffset: number = -1; rowOffset <= 1; rowOffset++) {
+                if (currentRow === rowIdx && currentCol === colIdx && rowOffset === -1 &&
+                    !this.hasData(currentRow, currentCol, sheet)) {
+                    continue;
+                }
+                for (let colOffset: number = -1; colOffset <= 1; colOffset++) {
+                    if (rowOffset === 0 && colOffset === 0) {
+                        continue;
+                    }
+
+                    const nextRow: number = currentRow + rowOffset;
+                    const nextCol: number = currentCol + colOffset;
+                    if (nextRow < 0 || nextRow > usedRowIdx || nextCol < 0 || nextCol > usedColIdx) {
+                        continue;
+                    }
+
+                    let rowVisited: Set<number> = visited.get(nextRow);
+                    if (!rowVisited) {
+                        rowVisited = new Set<number>();
+                        visited.set(nextRow, rowVisited);
+                    }
+                    if (rowVisited.has(nextCol) || !this.hasData(nextRow, nextCol, sheet)) {
+                        continue;
+                    }
+
+                    rowVisited.add(nextCol);
+                    queue.push([nextRow, nextCol]);
+                    startRow = Math.min(startRow, nextRow);
+                    startCol = Math.min(startCol, nextCol);
+                    endRow = Math.max(endRow, nextRow);
+                    endCol = Math.max(endCol, nextCol);
+                }
+            }
+        }
+
+        return [startRow, startCol, endRow, endCol];
+    }
+
+    /**
+     * Check whether the cell holds data. A merged range is treated as a single unit,
+     * so the content of its top-left cell decides the result.
+     *
+     * @param {number} rowIdx - The row index
+     * @param {number} colIdx - The column index
+     * @param {SheetModel} sheet - The active sheet
+     * @returns {boolean} - True when the cell holds data
+     * @private
+     */
+    private hasData(rowIdx: number, colIdx: number, sheet: SheetModel): boolean {
+        const cell: CellModel = getCell(rowIdx, colIdx, sheet);
+        if (!cell) {
+            return false;
+        }
+
+        const isMergedCell: boolean = (!!cell.rowSpan && cell.rowSpan !== 1) || (!!cell.colSpan && cell.colSpan !== 1);
+
+        return isMergedCell || (!isNullOrUndefined(cell.value) && cell.value !== '') || (!isNullOrUndefined(cell.formula) && cell.formula !== '');
+    }
+
+    /**
+     * Check whether the selected range overlaps and extends beyond the used range
+     *
+     * @param {string} selectedRange - The selected range address
+     * @param {number[]} dataRegion - The used range indexes [startRow, startCol, endRow, endCol]
+     * @returns {boolean} - True if the selection crosses the used range boundary
+     * @private
+     */
+    private isSelectionCrossingRegion(selectedRange: string, dataRegion: number[]): boolean {
+        return selectedRange.split(' ').some((rangeAddress: string) => {
+            const selectedRangeIndexes: number[] = getSwapRange(getRangeIndexes(rangeAddress));
+
+            const overlapsDataRegion: boolean =
+                selectedRangeIndexes[0] <= dataRegion[2] && selectedRangeIndexes[2] >= dataRegion[0] &&
+                selectedRangeIndexes[1] <= dataRegion[3] && selectedRangeIndexes[3] >= dataRegion[1];
+
+            const extendsBeyondDataRegion: boolean =
+                selectedRangeIndexes[0] < dataRegion[0] || selectedRangeIndexes[1] < dataRegion[1] ||
+                selectedRangeIndexes[2] > dataRegion[2] || selectedRangeIndexes[3] > dataRegion[3];
+
+            return overlapsDataRegion && extendsBeyondDataRegion;
+        });
     }
 
     private getModuleName(): string {

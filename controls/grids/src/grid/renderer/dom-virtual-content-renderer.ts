@@ -1,18 +1,22 @@
 import { createElement, formatUnit, isNullOrUndefined, updateCSSText, closest, extend, Browser } from '@syncfusion/ej2-base';
 import { IFocus, IGrid, IRenderer, NotifyArgs, KeyboardEventArgs, InterSection } from '../base/interface';
 import { ContentRender } from './content-renderer';
+import { HeaderRender } from './header-renderer';
 import { ServiceLocator } from '../services/service-locator';
 import { ColumnWidthService } from '../services/width-controller';
 import * as literals from '../base/string-literals';
-import { getScrollBarWidth, ensureLastRow, ensureFirstRow, parentsUntil, getEditedDataIndex } from '../base/util';
+import { getScrollBarWidth, ensureLastRow, ensureFirstRow, parentsUntil, getEditedDataIndex,
+    addStickyColumnPosition, applyStickyLeftRightPosition } from '../base/util';
 import { Grid } from '../base/grid';
 import * as events from '../base/constant';
-import { dataReady, modelChanged, contentReady } from '../base/constant';
+import { dataReady, modelChanged, contentReady, refreshVirtualHeaders } from '../base/constant';
 import { InterSectionObserver } from '../services/intersection-observer';
 import { SentinelType, Offsets } from '../base/type';
 import { GroupModelGenerator } from '../services/group-model-generator';
 import { Row } from '../models/row';
 import { Column } from '../models/column';
+import { RenderType } from '../base/enum';
+import { RendererFactory } from '../services/renderer-factory';
 
 /**
  * @hidden
@@ -24,6 +28,8 @@ export class DomVirtualElementHandler {
     public table!: HTMLElement;
     public verticalScrollbar!: HTMLElement;
     public verticalScrollerContainer!: HTMLElement;
+    public horizontalScrollbar!: HTMLElement;
+    public horizontalScrollerContainer!: HTMLElement;
     public gridContent!: HTMLElement;
 
     public renderWrapper(height?: number): void {
@@ -41,18 +47,35 @@ export class DomVirtualElementHandler {
 
     public renderVerticalScrollbar(): void {
         this.verticalScrollbar = createElement('div', { className: 'e-virtual-vertical-scrollbar e-dom-virtual-vertical-scrollbar' });
-        this.gridContent.style.position = 'relative';
         this.gridContent.appendChild(this.verticalScrollbar);
         this.verticalScrollerContainer = createElement('div', { className: 'e-virtual-vertical-track e-dom-virtual-vertical-track' });
         this.verticalScrollbar.appendChild(this.verticalScrollerContainer);
     }
 
-    public adjustTable(yValue: number): void {
-        updateCSSText(this.wrapper, `transform: translateY(${yValue}px);`);
+    public renderHorizontalScrollbar(): void {
+        this.horizontalScrollbar = createElement('div', { className: 'e-virtual-horizontal-scrollbar e-dom-virtual-horizontal-scrollbar' });
+        this.gridContent.appendChild(this.horizontalScrollbar);
+        this.horizontalScrollerContainer = createElement('div', { className: 'e-virtual-horizontal-track e-dom-virtual-horizontal-track' });
+        this.horizontalScrollbar.appendChild(this.horizontalScrollerContainer);
+    }
+
+    public adjustTable(yValue?: number, xValue?: number): void {
+        const transforms: string[] = [];
+        if (xValue !== null && xValue !== undefined) {
+            transforms.push(`translateX(${xValue}px)`);
+        }
+        if (yValue !== null && yValue !== undefined) {
+            transforms.push(`translateY(${yValue}px)`);
+        }
+        updateCSSText(this.wrapper, `transform: ${transforms.join(' ')};`);
     }
 
     public setVirtualHeight(height?: number): void {
         updateCSSText(this.placeholder, `height: ${!isNullOrUndefined(height) ? `${height}px` : '0px'};`);
+    }
+
+    public setVirtualWidth(width?: number): void {
+        updateCSSText(this.placeholder, `width: ${!isNullOrUndefined(width) ? `${width}px` : '0px'};`);
     }
 }
 
@@ -77,6 +100,7 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
     private expandedDetailRows: Map<number, number> = new Map<number, number>();
     private pendingSelectIndex: number = -1;
     private storedVirtualHeight: number = 0;
+    private storedVirtualWidth: number = 0;
     private rowHeightCache: Map<number, number> = new Map<number, number>();
     private dynamicHeightSum: number = 0;
     private dynamicRowCount: number = 0;
@@ -104,6 +128,12 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
     private emptyRowData: Object = {};
     private boundActionComplete!: Function;
     private boundActionBegin!: Function;
+    private currentScrollLeft: number = 0;
+    /** @hidden */
+    public currentStartColIndex: number = 0;
+    /** @hidden */
+    public columnOffsets: { [x: number]: number } = {};
+    private header!: DOMVirtualHeaderRenderer;
 
     constructor(parent: IGrid, locator?: ServiceLocator) {
         super(parent, locator);
@@ -112,7 +142,6 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
         if (this.parent.isRowDomVirtualization()) {
             this.parent.on(events.selectVirtualRow, this.selectVirtualRow, this);
             this.parent.on(events.virtaulCellFocus, this.domVirtualCellFocus, this);
-            this.parent.on(events.domVirtualTabFocus, this.domVirtualTabFocus, this);
             this.parent.on(events.resetVirtualFocus, this.resetVirtualFocus, this);
         }
         this.parent.on(events.applyDomVirtualRowHeight, this.onApplyDomVirtualRowHeight, this);
@@ -133,6 +162,9 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
     }
 
     public renderTable(): void {
+        if (this.parent.isColumnDomVirtualization()) {
+            this.header = <DOMVirtualHeaderRenderer>this.locator.getService<RendererFactory>('rendererFactory').getRenderer(RenderType.Header);
+        }
         super.renderTable();
         this.virtualEle.table = <HTMLElement>this.getTable();
         this.virtualEle.gridContent = this.parent.element.querySelector('.' + literals.gridContent) as HTMLElement;
@@ -144,6 +176,13 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
         if (this.parent.isRowDomVirtualization()) {
             this.virtualEle.renderVerticalScrollbar();
             updateCSSText(this.virtualEle.verticalScrollbar, `width: ${getScrollBarWidth() + 1}px; overflow-x: scroll;`);
+        }
+        if (this.parent.isColumnDomVirtualization()) {
+            this.parent.refreshColOffsets();
+            this.virtualEle.renderHorizontalScrollbar();
+            updateCSSText(this.virtualEle.horizontalScrollbar, `height: ${getScrollBarWidth() + 1}px; overflow-y: scroll;`);
+            const visibleIndexes: number[] = this.parent.getVisibleColumnIndexes();
+            this.parent.setColumnIndexesInView(visibleIndexes);
         }
         this.bindScrollEvents();
     }
@@ -160,12 +199,16 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
                 this.dynamicHeightSum = 0;
                 this.dynamicRowCount = 0;
                 this.storedVirtualHeight = 0;
+                this.parent.refreshColOffsets();
             }
             if (this.virtualEle.gridContent && this.virtualEle.gridContent.style.position !== 'relative') {
                 updateCSSText(this.virtualEle.gridContent, 'position: relative;');
             }
             if (this.virtualEle.content && this.virtualEle.content.style.position !== 'relative') {
                 updateCSSText(this.virtualEle.content, 'position: relative;');
+            }
+            if (this.parent.enableInfiniteScrolling) {
+                this.parent.infiniteScrollModule.updateCurrentViewData();
             }
             const isGrouped: boolean = !!(gObj.groupSettings && gObj.groupSettings.columns && gObj.groupSettings.columns.length);
             if (isGrouped) {
@@ -191,8 +234,6 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
                 const pageSize: number = (this.parent.pageSettings as { pageSize: number }).pageSize;
                 const pageOffset: number = (this.parent.pageSettings.currentPage - 1) * pageSize;
                 this.currentStartIndex = Math.max(startIndex, pageOffset);
-            } else {
-                this.currentStartIndex = startIndex;
             }
             const frozenOffset: number = this.parent.frozenRows;
             const isScrollRequest: boolean = (args as { requestType?: string }).requestType === 'dom-virtualscroll';
@@ -201,6 +242,9 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
             this.prevStartIndex = startIndex;
             domVirtualStartIndex = startIndex;
             domVirtualEndIndex = endIndex;
+        }
+        if (this.parent.isColumnDomVirtualization()) {
+            this.setVirtualColumnDimensions();
         }
         if (this.parent.enableVirtualization && !gObj.isInitialLoad && (args as { requestType?: string }).requestType !== 'dom-virtualscroll') {
             const startIndex: number = this.getStartIndex(this.currentScrollTop);
@@ -229,22 +273,23 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
                     this.parent.removeMaskRow();
                 }
             }
-            this.setVirtualDimensions();
-            this.virtualEle.adjustTable(this.getRowTopOffset(this.currentStartIndex));
-            if (this.pendingSelectIndex >= 0) {
-                const targetRow: Element = (this.parent.getRowByIndex as Function)(this.pendingSelectIndex);
-                if (targetRow) {
-                    const indexToSelect: number = this.pendingSelectIndex;
-                    this.pendingSelectIndex = -1;
-                    (this.parent.selectRow as Function)(indexToSelect);
-                }
-            }
-            if (this.parent.selectionModule) {
-                this.parent.selectionModule.restoreCellSelection();
-            }
-            this.focusCell();
-            this.restoreEdit(args);
         }
+        this.setVirtualDimensions();
+        this.setVirtualColumnDimensions();
+        const yOffset: number = this.getRowTopOffset(this.currentStartIndex);
+        const xOffset: number = this.parent.isColumnDomVirtualization() ? this.getColumnTranslateOffset(this.currentStartColIndex) : 0;
+        this.virtualEle.adjustTable(yOffset, xOffset);
+        this.resetFrozenPositions(xOffset);
+        if (this.pendingSelectIndex >= 0) {
+            const targetRow: Element = (this.parent.getRowByIndex as Function)(this.pendingSelectIndex);
+            if (targetRow) {
+                const indexToSelect: number = this.pendingSelectIndex;
+                this.pendingSelectIndex = -1;
+                (this.parent.selectRow as Function)(indexToSelect);
+            }
+        }
+        this.focusCell();
+        this.restoreEdit(args);
     }
 
     public renderEmpty(tbody: HTMLElement): void {
@@ -265,12 +310,20 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
         const scrollThrottle: number = (this.parent.enableVirtualization && this.parent.isRowDomVirtualization())
             ? (userThrottle > browserDefault ? userThrottle : browserDefault)
             : userThrottle;
+        const virtualDomType: string = this.parent.domVirtualizationSettings.virtualDomType;
+        let axes: string[] = ['X', 'Y'];
+        if (virtualDomType === 'Column') {
+            axes = ['X'];
+        } else if (virtualDomType === 'Row') {
+            axes = ['Y'];
+        }
         const opt: InterSection = {
             container: this.content,
             pageHeight: this.content.clientHeight * 2,
             debounceEvent: false,
-            axes: ['Y'],
+            axes: axes,
             verticalScrollbar: this.virtualEle.verticalScrollbar,
+            horizontalScrollbar: this.parent.isColumnDomVirtualization() ? this.virtualEle.horizontalScrollbar : undefined,
             scrollThrottle: scrollThrottle
         };
         this.observer = new InterSectionObserver(this.virtualEle.wrapper, opt);
@@ -290,17 +343,70 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
 
     private domScrollListener(scrollArgs: ScrollArg): void {
         if (this.preventScroll) { return; }
-        if (!this.parent.isRowDomVirtualization() || this.totalRecords === 0) { return; }
-        this.currentScrollTop = scrollArgs.offset.top;
-        this.prevScrollTop = this.currentScrollTop;
-        this.scrollAfterEdit();
-        const startIndex: number = this.getStartIndex(this.currentScrollTop);
-        if (startIndex === this.prevStartIndex) { return; }
-        if (this.parent.enableVirtualization) {
-            this.checkAndFetchCrossPageData(startIndex);
-        } else {
-            this.refreshContentRows({ requestType: 'dom-virtualscroll' });
+        if (scrollArgs.sentinel.axis === 'Y') {
+            this.currentScrollTop = scrollArgs.offset.top;
+            this.prevScrollTop = this.currentScrollTop;
+            this.scrollAfterEdit();
+            const startIndex: number = this.getStartIndex(this.currentScrollTop);
+            if (startIndex === this.currentStartIndex) { return; }
+            this.currentStartIndex = startIndex;
+            if (this.parent.enableVirtualization) {
+                this.checkAndFetchCrossPageData(startIndex);
+            } else {
+                this.refreshContentRows({ requestType: 'dom-virtualscroll' });
+            }
         }
+        if (scrollArgs.sentinel.axis === 'X') {
+            this.currentScrollLeft = Math.abs(scrollArgs.offset.left);
+            const startIndex: number = this.getColumnStartIndex(this.currentScrollLeft);
+            const prevIndexes: number[] = this.parent.getColumnIndexesInView() || [];
+            const visibleIndexes: number[] = this.parent.getVisibleColumnIndexes(this.content);
+            this.parent.setColumnIndexesInView(visibleIndexes);
+            const inViewChanged: boolean = prevIndexes.length !== visibleIndexes.length ||
+                prevIndexes.some((index: number, i: number) => index !== visibleIndexes[parseInt(i.toString(), 10)]);
+            if (startIndex === this.currentStartColIndex && !inViewChanged) { return; }
+            this.currentStartColIndex = startIndex;
+            const xOffset: number = this.parent.isColumnDomVirtualization() ? this.getColumnTranslateOffset(this.currentStartColIndex) : 0;
+            const yOffset: number = 0;
+            this.header.virtualEle.adjustTable(yOffset, xOffset);
+            this.parent.notify(refreshVirtualHeaders, { requestType: 'dom-virtualscroll', virtualInfo: {sentinelInfo: scrollArgs.sentinel, direction: scrollArgs.direction}, focusElement: scrollArgs.focusElement });
+            this.refreshContentRows({ requestType: 'dom-virtualscroll',
+                virtualInfo: { sentinelInfo: scrollArgs.sentinel, direction: scrollArgs.direction } });
+        }
+    }
+
+    public getColumnStartIndex(scrollLeft: number): number {
+        if (!this.parent.columnOffsets || Object.keys(this.parent.columnOffsets).length === 0) {
+            return 0;
+        }
+        const buffer: number = this.parent.domVirtualizationSettings.columnBuffer;
+        const keys: string[] = Object.keys(this.parent.columnOffsets);
+        for (let i: number = 0; i < keys.length; i++) {
+            const colOffset: number = this.parent.columnOffsets[parseInt(keys[parseInt(i.toString(), 10)].toString(), 10)];
+            if (colOffset >= scrollLeft) {
+                return Math.max(0, i - buffer);
+            }
+        }
+        return 0;
+    }
+
+    public getColumnEndIndex(startColIndex: number): number {
+        if (!this.parent.columnOffsets || Object.keys(this.parent.columnOffsets).length === 0) {
+            return 0;
+        }
+        const buffer: number = this.parent.domVirtualizationSettings.columnBuffer;
+        const content: HTMLElement = this.content ? this.content : (<HTMLElement>this.parent.getHeaderContent().querySelector('.' + literals.headerContent));
+        const viewportWidth: number = content.offsetWidth;
+        const scrollLeft: number = Math.abs(content.scrollLeft);
+        const visibleEnd: number = scrollLeft + viewportWidth;
+        const keys: string[] = Object.keys(this.parent.columnOffsets);
+        for (let i: number = startColIndex; i < keys.length; i++) {
+            const colOffset: number = this.parent.columnOffsets[parseInt(keys[parseInt(i.toString(), 10)].toString(), 10)];
+            if (colOffset > visibleEnd) {
+                return Math.min(keys.length, i + buffer);
+            }
+        }
+        return keys.length;
     }
 
     private checkAndFetchCrossPageData(startIndex: number): void {
@@ -346,7 +452,10 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
                     this.parent.showMaskRow();
                 } else {
                     this.refreshContentRows({ requestType: 'dom-virtualscroll' });
-                    this.virtualEle.adjustTable(this.getRowTopOffset(this.currentStartIndex));
+                    const yOffset: number = this.getRowTopOffset(this.currentStartIndex);
+                    const xOffset: number = this.parent.isColumnDomVirtualization() ?
+                        this.getColumnTranslateOffset(this.currentStartColIndex) : 0;
+                    this.virtualEle.adjustTable(yOffset, xOffset);
                 }
             }
         };
@@ -510,6 +619,7 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
     }
 
     private setVirtualDimensions(): void {
+        if (!this.parent.isRowDomVirtualization()) { return; }
         let totalExpandedHeight: number = 0;
         this.expandedDetailRows.forEach((height: number) => { totalExpandedHeight += height; });
         let totalHeight: number;
@@ -561,6 +671,23 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
         updateCSSText(this.virtualEle.verticalScrollbar, `overflow-x: ${overflowX};`);
     }
 
+    private setVirtualColumnDimensions(): void {
+        if (!this.parent.isColumnDomVirtualization()) { return; }
+        const keys: string[] = Object.keys(this.parent.columnOffsets);
+        if (keys.length === 0) {
+            this.storedVirtualWidth = 0;
+        } else {
+            const lastKey: number = Math.max(...keys.map((k: string) => parseInt(k.toString(), 10)));
+            const totalWidth: number = this.parent.columnOffsets[parseInt(lastKey.toString(), 10)];
+            this.storedVirtualWidth = totalWidth;
+            this.virtualEle.setVirtualWidth(totalWidth);
+            this.header.virtualEle.setVirtualWidth(totalWidth);
+            if (this.virtualEle.horizontalScrollerContainer) {
+                updateCSSText(this.virtualEle.horizontalScrollerContainer, `width: ${totalWidth}px;`);
+            }
+        }
+    }
+
     private updateScrollbarOnResize(): void {
         if (this.parent.isRowDomVirtualization() && !isNullOrUndefined(this.virtualEle.verticalScrollbar)
             && !isNullOrUndefined(this.content)) {
@@ -585,6 +712,58 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
             }
         }
         return pixelOffset;
+    }
+
+    public getColumnLeftOffset(dataColIndex: number): number {
+        if (dataColIndex <= 0) { return 0; }
+        if (!this.parent.columnOffsets || Object.keys(this.parent.columnOffsets).length === 0) { return 0; }
+        const keys: string[] = Object.keys(this.parent.columnOffsets);
+        if (dataColIndex < keys.length) {
+            const prevKey: string = keys[dataColIndex - 1];
+            let offset: number = prevKey ? this.parent.columnOffsets[parseInt(prevKey.toString(), 10)] : 0;
+            const columns: Column[] = this.parent.getVisibleColumns();
+            for (let columnIndex: number = 0; columnIndex < dataColIndex; columnIndex++) {
+                const column: Column = columns[parseInt(columnIndex.toString(), 10)];
+                if (column && (column.freeze === 'Left' || column.freeze === 'Right'
+                    || column.freeze === 'Fixed' || column.isFrozen)) {
+                    offset -= parseFloat(column.width.toString()) || 0;
+                }
+            }
+            return Math.max(0, offset);
+        }
+        return 0;
+    }
+
+    private getColumnTranslateOffset(dataColIndex: number): number {
+        const offset: number = this.getColumnLeftOffset(dataColIndex);
+        return this.parent.enableRtl ? -offset : offset;
+    }
+
+    private resetFrozenPositions(offset: number): void {
+        if (!this.parent.isColumnDomVirtualization() || !this.parent.isFrozenGrid()) { return; }
+        const columns: Column[] = this.parent.getColumns();
+        const cells: HTMLElement[] = [].slice.call(this.parent.element.querySelectorAll(
+            '.e-leftfreeze,.e-rightfreeze,.e-fixedfreeze'));
+        const leftProperty: 'left' | 'right' = this.parent.enableRtl ? 'right' : 'left';
+        const rightProperty: 'left' | 'right' = this.parent.enableRtl ? 'left' : 'right';
+        for (const cell of cells) {
+            const mapping: Element = cell.querySelector('[data-mappinguid]');
+            const uid: string = cell.getAttribute('data-mappinguid') || (mapping && mapping.getAttribute('data-mappinguid'));
+            const index: number = parseInt(cell.getAttribute('aria-colindex'), 10) - 1;
+            const column: Column = uid ? this.parent.getColumnByUid(uid) :
+                columns.filter((candidate: Column) => candidate.index === index)[0];
+            if (!column) { continue; }
+            addStickyColumnPosition(this.parent, column, cell);
+            if (column.freeze === 'Left' || column.isFrozen || column.freeze === 'Fixed') {
+                const position: number = parseFloat(cell.style.getPropertyValue(leftProperty)) || 0;
+                applyStickyLeftRightPosition(cell, position - offset, this.parent.enableRtl, 'Left');
+            }
+            if (column.freeze === 'Right' || column.freeze === 'Fixed') {
+                const position: number = parseFloat(cell.style.getPropertyValue(rightProperty)) || 0;
+                applyStickyLeftRightPosition(cell, position + offset, this.parent.enableRtl, 'Right');
+            }
+        }
+        this.parent.translateX = offset;
     }
 
     public updateDetailRowHeight(rowIndex: number, isExpand: boolean, detailRowHeight?: number): void {
@@ -619,6 +798,7 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
 
     private domVirtualCellFocus(e: KeyboardEventArgs): void {
         if (!e || !e.action) { return; }
+        this.activeKey = '';
         if ((e.action === 'enter' || e.action === 'shiftEnter') && this.parent.editSettings &&
             this.parent.editSettings.mode === 'Cell') { return; }
         let element: Element | null = document.activeElement;
@@ -641,7 +821,6 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
                 || (e.action === 'downArrow' && !!nextFocusRowInfo && nextFocusRowInfo.bottom > scrollEleInfo.bottom)
                 || ((e.action === 'upArrow' || e.action === 'shiftEnter')
                     && !!nextFocusRowInfo && nextFocusRowInfo.top < scrollEleInfo.top)) {
-                this.activeKey = e.action;
                 if (this.parent.focusModule) {
                     this.parent.focusModule.virtualSelectionInfo = {
                         isPending: isNullOrUndefined(nextFocusRow), direction: e.action, event: e
@@ -655,13 +834,7 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
                 scrollEleG.scrollTop = e.action === 'downArrow'
                     ? scrollEleG.scrollTop + viewDiff
                     : scrollEleG.scrollTop - viewDiff;
-            } else {
-                this.activeKey = '';
             }
-            return;
-        }
-        if (element && element.classList.contains(literals.rowCell) && (e.action === 'tab' || e.action === 'shiftTab')) {
-            this.scrollForTabFocus(element as HTMLElement, e.action);
             return;
         }
         if (element && element.classList.contains(literals.rowCell)
@@ -706,61 +879,18 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
         }
     }
 
-    private domVirtualTabFocus(args: { action: string, isHandled: boolean }): void {
-        args.isHandled = this.scrollForTabFocus(document.activeElement as HTMLElement, args.action);
-    }
-
-    private scrollForTabFocus(cell: HTMLElement, action: string): boolean {
-        const isGrouped: boolean = this.parent.groupSettings && this.parent.groupSettings.columns.length > 0;
-        if (this.parent.isEdit || isGrouped || !cell || !cell.classList.contains(literals.rowCell)) { return false; }
-        const row: HTMLElement = cell.parentElement as HTMLElement;
-        const isTab: boolean = action === 'tab';
-        const cells: HTMLElement[] = [].slice.call(row.getElementsByClassName(literals.rowCell));
-        const visibleCells: HTMLElement[] = cells.filter((rowCell: HTMLElement) => !rowCell.classList.contains('e-hide'));
-        if (!visibleCells.length || cell !== visibleCells[isTab ? visibleCells.length - 1 : 0]) { return false; }
-        const nextRowIndex: number = parseInt(row.getAttribute(literals.ariaRowIndex) as string, 10) - 1 + (isTab ? 1 : -1);
-        if (isNaN(nextRowIndex) || nextRowIndex < 0 || nextRowIndex >= this.totalRecords) { return false; }
-        const nextRow: Element = (this.parent.getRowByIndex as Function)(nextRowIndex);
-        if (nextRow && !(isTab ? ensureLastRow(nextRow, this.parent)
-            : ensureFirstRow(nextRow, this.parent.getRowHeight() * 2, this.parent))) { return false; }
-        this.rowIndex = nextRowIndex;
-        this.cellIndex = cells.indexOf(visibleCells[isTab ? 0 : visibleCells.length - 1]);
-        this.activeKey = action;
-        const scrollEle: HTMLElement = this.parent.getContent().firstElementChild as HTMLElement;
-        const visibleRowCount: number = Math.floor(scrollEle.offsetHeight / this.parent.getRowHeight()) - 1;
-        scrollEle.scrollTop = isTab ? Math.max(0, this.getRowTopOffset(nextRowIndex - visibleRowCount))
-            : this.getRowTopOffset(nextRowIndex);
-        if (this.virtualEle.verticalScrollbar) {
-            this.virtualEle.verticalScrollbar.scrollTop = scrollEle.scrollTop;
-        }
-        return true;
-    }
-
     private focusCell(): void {
         if (!this.activeKey) { return; }
         const row: Element = (this.parent.getRowByIndex as Function)(this.rowIndex);
         if (!row) { return; }
         const cells: HTMLCollectionOf<Element> = row.getElementsByClassName(literals.rowCell);
         const cell: HTMLElement = cells[parseInt(this.cellIndex.toString(), 10)] as HTMLElement;
-        const isTabKey: boolean = this.activeKey === 'tab' || this.activeKey === 'shiftTab';
         if (cell) {
-            if (isTabKey) {
-                this.parent.focusModule.domVirtualFocusCell = cell;
-            } else {
-                cell.focus({ preventScroll: true });
-            }
+            cell.focus({ preventScroll: true });
         }
-        if (this.parent.selectionSettings && !this.parent.selectionSettings.checkboxOnly && !isTabKey) {
+        if (this.parent.selectionSettings && !this.parent.selectionSettings.checkboxOnly) {
             (this.parent.selectRow as Function)(
                 parseInt(row.getAttribute(literals.ariaRowIndex) as string, 10) - 1);
-        }
-        const mode: string = this.parent.selectionSettings ? this.parent.selectionSettings.mode : '';
-        if (cell && !isTabKey && (mode === 'Cell' || mode === 'Both') && this.parent.selectionModule
-            && !cell.classList.contains('e-cellselectionbackground')) {
-            this.parent.selectionModule.selectCell({
-                rowIndex: parseInt(row.getAttribute(literals.ariaRowIndex) as string, 10) - 1,
-                cellIndex: parseInt(cell.getAttribute(literals.ariaColIndex) as string, 10) - 1
-            }, true);
         }
         this.activeKey = '';
     }
@@ -986,6 +1116,9 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
     }
 
     private actionComplete(args: NotifyArgs): void {
+        if (this.parent.isColumnDomVirtualization() && args.requestType === 'filterAfterOpen') {
+            (this.parent as Grid).resetFilterDlgPosition((args as { columnName?: string }).columnName);
+        }
         if (!this.parent.isRowDomVirtualization()) { return; }
         const editRequestTypes: string[] = ['delete', 'save', 'cancel'];
         const dataActionRequestTypes: string[] = [
@@ -1008,6 +1141,48 @@ export class DomVirtualContentRenderer extends ContentRender implements IRendere
         if (args.cancel && args.requestType === 'beginEdit') {
             this.virtualData = {};
         }
+    }
+}
+
+/**
+ * @hidden
+ * DOMVirtualHeaderRenderer is used for rendering header with DOM column virtualization
+ */
+export class DOMVirtualHeaderRenderer extends HeaderRender implements IRenderer {
+    public virtualEle: DomVirtualElementHandler = new DomVirtualElementHandler();
+    /** @hidden */
+    public movableTbl: Element;
+    private isMovable: boolean = false;
+    private locator: ServiceLocator;
+
+    constructor(parent: IGrid, locator?: ServiceLocator) {
+        super(parent, locator);
+        this.locator = locator as ServiceLocator;
+        this.parent.on(refreshVirtualHeaders, (e?: NotifyArgs) => e.virtualInfo.sentinelInfo.axis === 'X' ? this.refreshUI() : null, this);
+    }
+
+    public renderTable(): void {
+        this.parent.refreshColOffsets();
+        const visibleIndexes: number[] = this.parent.getVisibleColumnIndexes();
+        this.parent.setColumnIndexesInView(visibleIndexes);
+        super.renderTable();
+        this.virtualEle.table = <HTMLElement>this.getTable();
+        this.virtualEle.content = <HTMLElement>this.getPanel().querySelector('.' + literals.headerContent);
+        this.virtualEle.content.style.position = 'relative';
+        this.virtualEle.renderWrapper();
+        this.virtualEle.wrapper.style.position = 'relative';
+        this.virtualEle.renderPlaceHolder();
+    }
+
+    public appendContent(table: Element): void {
+        this.virtualEle.wrapper.appendChild(table);
+    }
+
+    public refreshUI(): void {
+        this.parent.refreshColOffsets();
+        const visibleIndexes: number[] = this.parent.getVisibleColumnIndexes();
+        this.parent.setColumnIndexesInView(visibleIndexes);
+        super.refreshUI();
     }
 }
 

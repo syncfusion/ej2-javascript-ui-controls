@@ -2,6 +2,8 @@ import { L10n, createElement } from '@syncfusion/ej2-base';
 import { CheckBox } from '@syncfusion/ej2-buttons';
 import { TextBox } from '@syncfusion/ej2-inputs';
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 /** @private */
 export interface URLImportEditorOptions {
     host: HTMLElement;
@@ -38,6 +40,7 @@ export class URLImportEditor {
         }
     }
 
+    // eslint-disable-next-line valid-jsdoc
     /** @private */
     public render(): void {
         this.host.innerHTML = '';
@@ -47,16 +50,16 @@ export class URLImportEditor {
         });
         this.host.appendChild(this.containerDiv);
 
-        const checkboxContainer = createElement('div', {
+        const checkboxContainer: HTMLElement = createElement('div', {
             className: 'property-field property-field-checkbox',
             styles: 'margin-bottom: 0.5rem;'
-        });
+        }) as HTMLElement;
         this.containerDiv.appendChild(checkboxContainer);
 
-        const checkboxElement = createElement('input', {
+        const checkboxElement: HTMLInputElement = createElement('input', {
             id: 'url-import-checkbox',
             attrs: { 'type': 'checkbox' }
-        });
+        }) as HTMLInputElement;
         checkboxContainer.appendChild(checkboxElement);
 
         this.checkboxComponent = new CheckBox({
@@ -67,22 +70,22 @@ export class URLImportEditor {
         this.checkboxComponent.appendTo(checkboxElement);
 
         if (this.isEnabled) {
-            const descriptionText = this.l10n.getConstant('urlImportDescription');
+            const descriptionText: string = this.l10n.getConstant('urlImportDescription');
             if (descriptionText) {
-                const description = createElement('p', {
+                const description: HTMLElement = createElement('p', {
                     className: 'property-description property-description-inline'
-                });
+                }) as HTMLElement;
                 description.textContent = descriptionText;
                 this.containerDiv.appendChild(description);
             }
 
-            const textboxDiv = createElement('div');
+            const textboxDiv: HTMLElement = createElement('div') as HTMLElement;
             this.containerDiv.appendChild(textboxDiv);
 
-            const textboxElement = createElement('input', {
+            const textboxElement: HTMLInputElement = createElement('input', {
                 id: 'url-import-textbox',
                 attrs: { 'type': 'text' }
-            });
+            }) as HTMLInputElement;
             textboxDiv.appendChild(textboxElement);
 
             this.textboxComponent = new TextBox({
@@ -117,6 +120,7 @@ export class URLImportEditor {
         });
     }
 
+    // eslint-disable-next-line valid-jsdoc
     /** @private */
     public destroy(): void {
         if (this.checkboxComponent) {

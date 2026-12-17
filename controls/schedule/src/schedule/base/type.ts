@@ -37,6 +37,14 @@ export type View = 'Day' | 'Week' | 'WorkWeek' | 'Month' | 'Year' | 'Agenda' | '
  */
 export type EventPlacement = 'Exact' | 'Slot';
 
+/**
+ * Specifies what a drag can change when resources are grouped.
+ * * None - The event can move in time and across resources.
+ * * Resource - The event can move across resources only; its start and end stay.
+ * * Time - The event can move in time only; it stays in its resource.
+ */
+export type EventDragRestriction = 'None' | 'Resource' | 'Time';
+
 export type TimelineView = 'TimelineDay' | 'TimelineWeek' | 'TimelineWorkWeek' | 'TimelineMonth' | 'TimelineYear';
 
 /**
@@ -164,6 +172,26 @@ export type NavigationDirection = 'Previous' | 'Next' | 'Current';
  * `Schedule.applyZoomPreset`.
  */
 export type ZoomChangeType = 'no-op' | 'layout' | 'range';
+
+/**
+ * Identifies the scrollable region in the Schedule. Used by scroll
+ * position getters/setters and the `scrollChange` event.
+ *
+ * - `Content`: the main scrollable content area.
+ * - `Fixed`: the fixed-rows region in timeline views.
+ * - `AgendaList`: the event list under the month grid in Month Agenda.
+ */
+export type ScrollRegion = 'Content' | 'Fixed' | 'AgendaList';
+
+/**
+ * Cause of a scroll position change.
+ *
+ * - `User`: initiated by mouse, touch, keyboard or other user interaction.
+ * - `Programmatic`: initiated by `setScrollPosition` or `scrollToTarget`.
+ * - `Navigation`: initiated by date navigation or Today button.
+ * - `Layout`: caused by a layout change (e.g. virtual scroll extent change).
+ */
+export type ScrollCause = 'User' | 'Programmatic' | 'Navigation' | 'Layout';
 
 /**
  * An enum that denotes which summary element a summary event refers to.

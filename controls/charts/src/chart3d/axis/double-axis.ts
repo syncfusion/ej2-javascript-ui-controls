@@ -91,18 +91,6 @@ export class Double3D {
     }
 
     /**
-     * Rounds an explicit interval up to a whole number when `allowDecimals` is false on a Double axis.
-     *
-     * @private
-     * @param {Chart3DAxis} axis - The axis whose interval is adjusted.
-     * @param {number} interval - The requested interval.
-     * @returns {number} - The interval to use.
-     */
-    private getIntegerInterval(axis: Chart3DAxis, interval: number): number {
-        return (axis.allowDecimals === false && axis.valueType === 'Double' && interval > 0) ? Math.max(1, Math.ceil(interval)) : interval;
-    }
-
-    /**
      * Range for the axis.
      *
      * @param {Chart3DAxis} axis - Specifies the instance of the axis.
@@ -253,6 +241,18 @@ export class Double3D {
         axis.actualRange.delta = axis.actualRange.max - axis.actualRange.min;
 
         this.calculateVisibleRange(size, axis);
+    }
+
+    /**
+     * Rounds an explicit interval up to a whole number when `allowDecimals` is false on a Double axis.
+     *
+     * @private
+     * @param {Chart3DAxis} axis - The axis whose interval is adjusted.
+     * @param {number} interval - The requested interval.
+     * @returns {number} - The interval to use.
+     */
+    private getIntegerInterval(axis: Chart3DAxis, interval: number): number {
+        return (axis.allowDecimals === false && axis.valueType === 'Double' && interval > 0) ? Math.max(1, Math.ceil(interval)) : interval;
     }
 
     /**

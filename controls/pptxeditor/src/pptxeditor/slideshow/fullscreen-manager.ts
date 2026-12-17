@@ -18,6 +18,7 @@ interface FullscreenDocument extends Document {
  * leaves fullscreen on its own (for example the user pressing Escape).
  * When fullscreen is unavailable or denied the slideshow still works as a
  * viewport-filling overlay.
+ * @private
  */
 export class FullscreenManager {
     private readonly target: HTMLElement;

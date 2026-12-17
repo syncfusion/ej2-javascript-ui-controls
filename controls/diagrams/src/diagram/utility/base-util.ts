@@ -197,6 +197,10 @@ export function cloneObject(obj: Object, additionalProp?: Function | string, key
     const keys: string = 'properties';
     const prop: string = 'propName';
     if (obj) {
+        // Preserve HTML content for Workflow Designer nodes so cloning does not convert it to a string.
+        const workflowShapeContent: HTMLElement | undefined = (obj as any).addInfo && (obj as any).addInfo.isWorkflowNode &&
+            (obj as any).shape && (obj as any).shape.content instanceof HTMLElement ?
+            (obj as any).shape.content.cloneNode(true) as HTMLElement : undefined;
         key = obj[`${prop}`];
         const sourceObject: Object = obj[`${keys}`] || obj;
         let properties: string[] = [];
@@ -250,6 +254,9 @@ export function cloneObject(obj: Object, additionalProp?: Function | string, key
                     }
                 }
             }
+        }
+        if (workflowShapeContent && (newObject as any).shape) {
+            (newObject as any).shape.content = workflowShapeContent;
         }
     }
     return newObject;

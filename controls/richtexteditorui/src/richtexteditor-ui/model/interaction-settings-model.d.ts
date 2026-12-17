@@ -12,6 +12,7 @@ export interface InteractionSettingsModel {
      * beginning of a block is converted into the corresponding editor
      * structure (for example `# `, `## `, `> `, `- `, `1. `, ``` ``` ```).
      *
+     * @type {boolean}
      * @default true
      */
     enableAutoFormat?: boolean;
@@ -29,6 +30,7 @@ export interface InteractionSettingsModel {
      *
      * When `false`, `Tab` and `Shift+Tab` do not trigger editor indentation.
      *
+     * @type {boolean}
      * @default true
      */
     enableTabKeyIndent?: boolean;

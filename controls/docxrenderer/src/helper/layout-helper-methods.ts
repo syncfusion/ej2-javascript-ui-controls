@@ -1,7 +1,7 @@
 import { isNullOrUndefined, NumberFormatOptions, Internationalization, DateFormatOptions, SanitizeHtmlHelper } from '@syncfusion/ej2-base';
 import { ZipArchive, ZipArchiveItem } from '@syncfusion/ej2-compression';
 import { LineWidget, ElementBox, BodyWidget, ParagraphWidget, TextElementBox, TableRowWidget, TableCellWidget, TableWidget, ListTextElementBox, ImageElementBox, Widget, FieldElementBox, CommentCharacterElementBox, CommentElementBox, MentionDataEditInfo, ShapeBase } from '../page';
-import { WCharacterFormat, WCellFormat, WParagraphFormat, WBorder, WBorders } from '../format';
+import { WCharacterFormat, WCellFormat, WParagraphFormat, WBorder, WBorders } from '../format/index';
 import { HighlightColor, TextFormFieldType, CheckBoxSizeType, RevisionType, CollaborativeEditingAction, BaselineAlignment, Underline, Strikethrough, BiDirectionalOverride, BreakClearType, LineStyle, TextAlignment, LineSpacingType, OutlineLevel, VerticalAlignment, FontHintType } from '../base/types';
 import { Dictionary } from '../base/dictionary';
 import { boldProperty, italicProperty, fontSizeProperty, fontFamilyProperty, underlineProperty, underlineColorProperty, fontHintTypeProperty, strikethroughProperty, baselineAlignmentProperty, highlightColorProperty, fontColorProperty, styleNameProperty, bidiProperty, bdoProperty, boldBidiProperty, italicBidiProperty, fontSizeBidiProperty, fontFamilyBidiProperty, allCapsProperty, localeIdBidiProperty, localeIdProperty, complexScriptProperty, fontFamilyAsciiProperty, characterSpacingProperty, scalingProperty, hiddenProperty, fontFamilyFarEastProperty, fontFamilyNonFarEastProperty, bordersProperty, leftIndentProperty, rightIndentProperty, firstLineIndentProperty, textAlignmentProperty, beforeSpacingProperty, afterSpacingProperty, spaceBeforeAutoProperty, spaceAfterAutoProperty, lineSpacingProperty, lineSpacingTypeProperty, outlineLevelProperty, keepLinesTogetherProperty, keepWithNextProperty, contextualSpacingProperty, widowControlProperty, topProperty, leftProperty, rightProperty, bottomProperty, horizontalProperty, verticalProperty, colorProperty, hasNoneStyleProperty, lineStyleProperty, lineWidthProperty, shadowProperty, spaceProperty, inlinesProperty, characterFormatProperty, textProperty, fieldTypeProperty, hasFieldEndProperty, localeIdFarEastProperty, ligatureProperty,  specVanishProperty } from '../base/keywords';
@@ -274,8 +274,9 @@ export class LayoutHelperMethods {
 
     }
     public static parseBoolValue(value: any): boolean {
-        if (value instanceof String) {
-            if (isNullOrUndefined(value) || value === 'f' || value === '0' || value === 'off' || value === 'false') {
+       if (typeof value === 'string' || value instanceof String) {
+            value = value.toString().toLowerCase();
+            if (value === '' || value === 'f' || value === '0' || value === 'off' || value === 'false' || value === 'off') {
                 return false;
             } else {
                 return true;

@@ -4,6 +4,8 @@ import { SlashCommandItems } from '../../common/types';
  * Default locale strings used by the slash command popup.
  */
 export const defaultLocale: { [key: string]: string } = {
+    'slashEmoji': 'Emoji',
+    'slashEmojiDescription': 'Insert an emoji or special character',
     'slashCommandItemHeadingOneText': 'Heading 1',
     'slashCommandItemHeadingOneDescription': 'Large section heading',
     'slashCommandItemHeadingTwoText': 'Heading 2',
@@ -49,7 +51,10 @@ export const defaultLocale: { [key: string]: string } = {
     'slashCommandItemLinkText': 'Link',
     'slashCommandItemLinkDescription': 'Insert a hyperlink',
     'slashCommandItemImageText': 'Image',
-    'slashCommandItemImageDescription': 'Insert an image'
+    'slashCommandItemImageDescription': 'Insert an image',
+    'mentionNoRecords': 'No matching users',
+    'mentionAriaLabel': 'Mention: {0}',
+    'mentionPopupLabel': 'Mention suggestions'
 };
 
 /**

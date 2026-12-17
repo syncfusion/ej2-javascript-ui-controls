@@ -2,9 +2,11 @@ import { isNullOrUndefined } from '@syncfusion/ej2-base';
 import { PdfGanttCellStyle, IGanttStyle } from './../base/interface';
 import {
     PdfTreeGridColumnCollection, PdfTreeGridRow, PdfTreeGridHeaderCollection, PdfTreeGridRowCollection
-} from './pdf-base/index';
-import { PdfTreeGridStyle, PdfBorders, PdfTreeGridLayouter, PdfTreeGridLayoutResult, PdfTreeGridLayoutFormat
-} from './pdf-base/index';
+} from './pdf-base/pdf-grid-table';
+import { PdfTreeGridLayouter, PdfTreeGridLayoutResult, PdfTreeGridLayoutFormat
+} from './pdf-base/treegrid-layouter';
+import { PdfTreeGridStyle } from './pdf-base/pdf-style/style';
+import { PdfBorders } from './pdf-base/pdf-borders';
 import {
     PdfLayoutElement, PdfLayoutParams, RectangleF, PdfLayoutFormat, PdfPage, PointF, PdfLayoutResult,
     SizeF
@@ -31,6 +33,10 @@ export class PdfTreeGrid extends PdfLayoutElement {
     public enableHeader: boolean = true;
     public isFitToWidth: boolean = false;
     public ganttStyle: IGanttStyle;
+    /**
+     * Number of header rows at the top of `rows` (stacked header depth; 1 when flat).
+     */
+    public headerRowCount: number = 1;
 
     constructor() {
         super();

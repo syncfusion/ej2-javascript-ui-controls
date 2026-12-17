@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## 36.1.28 (2026-12-17)
+
+### Kanban
+
+#### Breaking Changes
+
+- The built-in WebMCP integration is removed. The `enableWebMcp` and `webMcpSettings` properties, the `KanbanWebMcpSettings` model, the `beforeWebMcpToolExecute` event, the `WebMcpTool`, `WebMcpToolResponse` and `WebMcpToolExecuteEventArgs` types and the `WebMcpKanban` (`WebMcpAdapter`) module are removed, also from the framework wrapper packages. Use the `KanbanWebMcp` module of the `@syncfusion/ej2-webmcp` package instead: `WebMcp.Inject(KanbanWebMcp)` and `WebMcp.register(kanban, { name: 'kanban' })`. It covers the same 13 tools under new names, and adds permissions, masking and approval for card and column changes.
+- The tools are renamed, their arguments change, and their names carry the registration prefix. For `{ name: 'kanban' }`: `getCardDetails` becomes `kanban_getCardById`, `getColumnData` and `getSwimlaneData` become `kanban_getCards`, and the other tools keep their names with the prefix (`kanban_addCard` and so on). Agents that read the page's tool list need no code change, but update agents, prompts, allowed-tool lists and tests that use the old names or arguments. Replace `webMcpSettings.tools` with the `enabledTools` option of `WebMcp.register`. The `@syncfusion/ej2-webmcp` changelog lists every rename.
+
 ## 33.1.44 (2026-03-16)
 
 ### Kanban

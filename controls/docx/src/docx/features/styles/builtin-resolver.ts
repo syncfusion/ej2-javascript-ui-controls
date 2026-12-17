@@ -17,8 +17,15 @@
  * @private
  */
 import { DocxError } from '../../core/errors/docx-error';
-import { canonicalBuiltinStyleId, getBuiltinStyleTemplate, getBuiltinStyleTemplateByDisplayName, instantiateBuiltinStyle, normalizeStyleName, BuiltinStyleTemplate } from './builtin-catalog';
+import {
+    canonicalBuiltinStyleId,
+    getBuiltinStyleTemplate,
+    getBuiltinStyleTemplateByDisplayName,
+    instantiateBuiltinStyle,
+    BuiltinStyleTemplate
+} from './builtin-catalog';
 import { DocxStyle, DocxStyleType } from './style';
+
 /**
  * Lookup / mutation surface the built-in catalog resolver needs.
  * Implemented by `StylesPart` (transitional DocxStyle projection) and seed bags.

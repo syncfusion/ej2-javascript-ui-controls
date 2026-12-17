@@ -1193,8 +1193,9 @@ function omitSelectedRange(model: SheetViewsModel): SheetViewsModel {
  * Lift a `selection` element that belongs to the topLeft pane.
  *
  * Returns the normalized A1 address, or `undefined` when the element must
- * stay opaque (non-topLeft `pane`, non-empty element content, or an
- * `sqref` this library will not rewrite). Parsers do not repair.
+ * stay opaque (non-topLeft `pane`, non-empty element content, or a
+ * multi-range / invalid `sqref`). `activeCell`, `activeCellId` and extra
+ * attributes do not block the lift; the selection is re-emitted from the range. Parsers do not repair.
  *
  * Citations: ECMA-376-1 §18.3.1.78; transitional sml.xsd `CT_Selection`;
  * `[MS-OI29500]` §2.1.649 (omitted `activeCell` defaults to A1 in Excel).
@@ -1226,32 +1227,6 @@ function tryLiftTopLeftSelection(el: string): string | undefined {
     try {
         address = formatA1Range(parseA1Range(parts[0]));
     } catch (_err) {
-        return undefined;
-    }
-    const activeCell: string | undefined = attrs.get('activeCell');
-    if (activeCell !== undefined) {
-        let active: string;
-        try {
-            const coord: { row: number; col: number } = parseA1(activeCell);
-            active = formatA1(coord.row, coord.col);
-        } catch (_err) {
-            return undefined;
-        }
-        const origin: string = address.indexOf(':') < 0 ? address : address.slice(0, address.indexOf(':'));
-        if (active !== origin) {
-            return undefined;
-        }
-    }
-    const activeCellId: string | undefined = attrs.get('activeCellId');
-    if (activeCellId !== undefined && activeCellId !== '0') {
-        return undefined;
-    }
-    const known: Set<string> = new Set(['pane', 'sqref', 'activeCell', 'activeCellId']);
-    const extras: string = attrsToXmlExcluding(attrs, known);
-    if (extras.trim().length > 0) {
-        return undefined;
-    }
-    if (pane === 'topLeft') {
         return undefined;
     }
     return address;

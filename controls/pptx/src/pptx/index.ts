@@ -11,9 +11,9 @@ export { DEFAULT_SECURITY_LIMITS, EncryptedPackageError, InvalidPackageError, In
 export { MarkupCompatibilityError, MarkupCompatibilityErrorCode } from './core/xml/index';
 export { Presentation, FormatType, getFormatTypeFromContentType, getFormatTypeFromExtension, COMMENT_AUTHORS_CONTENT_TYPE, COMMENT_AUTHORS_REL_TYPE, COMMENTS_CONTENT_TYPE,
     COMMENTS_REL_TYPE, CONTENT_TYPES_PART_NAME, DIGITAL_SIGNATURE_CONTENT_TYPE, DIGITAL_SIGNATURE_ORIGIN_CONTENT_TYPE,
-    DIGITAL_SIGNATURE_ORIGIN_PART_NAME, DIGITAL_SIGNATURE_ORIGIN_REL_TYPE, DIGITAL_SIGNATURE_REL_TYPE, IMAGE_GIF_CONTENT_TYPE, IMAGE_JPEG_CONTENT_TYPE, IMAGE_PNG_CONTENT_TYPE, IMAGE_REL_TYPE, OFFICE_DOCUMENT_REL_TYPE, PACKAGE_RELS_PART_NAME, PRESENTATION_MAIN_CONTENT_TYPES, SLIDE_CONTENT_TYPE, SLIDE_LAYOUT_CONTENT_TYPE, SLIDE_LAYOUT_REL_TYPE, SLIDE_MASTER_CONTENT_TYPE, SLIDE_MASTER_REL_TYPE, SLIDE_REL_TYPE, THEME_CONTENT_TYPE, THEME_REL_TYPE, VBA_PROJECT_CONTENT_TYPE, VBA_PROJECT_REL_TYPE, DEFAULT_SLIDE_LAYOUT_TYPE, SlideLayoutType, isSlideLayoutType, AddSlideOptions, CreatePresentationOptions, HostPartRelationshipAccess, OpenPresentationInput, OpenPresentationOptions, PackagePart, PackagePartAccess, PackageRelationship, RelationshipTargetMode, SlideCollection, SlideLayoutTypeValue } from './core/package/index';
+    DIGITAL_SIGNATURE_ORIGIN_PART_NAME, DIGITAL_SIGNATURE_ORIGIN_REL_TYPE, DIGITAL_SIGNATURE_REL_TYPE, IMAGE_GIF_CONTENT_TYPE, IMAGE_JPEG_CONTENT_TYPE, IMAGE_PNG_CONTENT_TYPE, IMAGE_REL_TYPE, OFFICE_DOCUMENT_REL_TYPE, PACKAGE_RELS_PART_NAME, PRESENTATION_MAIN_CONTENT_TYPES, SLIDE_CONTENT_TYPE, SLIDE_LAYOUT_CONTENT_TYPE, SLIDE_LAYOUT_REL_TYPE, SLIDE_MASTER_CONTENT_TYPE, SLIDE_MASTER_REL_TYPE, SLIDE_REL_TYPE, THEME_CONTENT_TYPE, THEME_REL_TYPE, VBA_PROJECT_CONTENT_TYPE, VBA_PROJECT_REL_TYPE, DEFAULT_SLIDE_LAYOUT_TYPE, SlideLayoutType, isSlideLayoutType, AddSlideOptions, PasteOption, CreatePresentationOptions, HostPartRelationshipAccess, OpenPresentationInput, OpenPresentationOptions, PackagePart, PackagePartAccess, PackageRelationship, RelationshipTargetMode, SlideCollection, SlideLayoutTypeValue } from './core/package/index';
 export { DEFAULT_PICTURE_NAME, DEFAULT_PICTURE_BOUNDS, PICTURE_INSERT_CONTENT_TYPES, Picture, AddPictureOptions,
-    PictureBounds, PictureDataInput, ReplaceImageDataOptions } from './core/pictures/index';
+    PictureBounds, PictureDataInput, ReplaceImageDataOptions, PictureCrop, PictureImageInfo, readImageInfo } from './core/pictures/index';
 export {
     PictureBlipEffectKind, PictureBlipEffectSnapshot, PictureDirectRelationshipSnapshot,
     PictureDirectSnapshot, PictureEffectColorSnapshot, PictureEmbeddedSourceSnapshot,
@@ -25,6 +25,7 @@ export {
 export { BackgroundFill, DirectSlideBackground, DateTimeFormatType, HeaderFooter, HeadersFooters, SlideTransition, TransitionEffect, TransitionEffectOption, TransitionSpeed, HyperlinkView, LayoutSlide, MasterSlide, PictureBackgroundFill, PresentationSection, Section, SectionCollection,
     ResolvedSlideBackground, Slide, OFFICE_REL_ATTR_NS, PML_NS, ShapeType, ST_SLIDE_ID_MAX_EXCLUSIVE,
     ST_SLIDE_ID_MIN } from './core/presentation/index';
+
 export { AutoShapeType, DML_NS, DEFAULT_AUTO_SHAPE_BOUNDS, DEFAULT_TEXT_BOX_BOUNDS, DEFAULT_TEXT_BOX_NAME,
     ST_DRAWING_ELEMENT_ID_MAX, Shape, ShapeNotFoundError, ShapeTextError, ShapeTreeCycleError, autoShapePrst, autoShapeTypeFromPrst, isAutoShapeType, AddShapeOptions, 
     AddTextOptions, AddTextBoxOptions, AutoShapePrst, AutoShapeTypeValue, BlipFill, ConnectorConnection, ConnectorEnds, CustomGeometry,
@@ -32,7 +33,9 @@ export { AutoShapeType, DML_NS, DEFAULT_AUTO_SHAPE_BOUNDS, DEFAULT_TEXT_BOX_BOUN
     DirectFill, DirectGeometry, DirectLine, DirectLineFill, DirectTransform, EmuPoint, EmuSize, GeometryGuide, GeometryKind,
     GradientFill, GroupChildSpace, GroupFill, LineEnd, LineJoin, MissingFill, NoFill, PatternFill, PresetGeometry,
     ResolvedDirectFill, ResolvedFill, ResolvedMissingFill, ResolvedStyleRefFill, ShapeCollection, ShapeElementKind,
-    ShapeStyleRefs, SolidFill, StyleMatrixReference, ShapeBounds, TextBoxBounds } from './core/shapes/index';
+    ShapeStyleRefs, SolidFill, StyleMatrixReference, ShapeBounds, TextBoxBounds, AddFragmentOptions, ShapeFragment,
+    ShapeFragmentKind, ShapeFragmentLink, ShapeFragmentMedia, ShapeFragmentOptions, AddLineOptions, LinePoint, LineConnectorKind, RemoveShapeOptions,
+    BoundsSource, PlaceholderPrompt, ResolvedBounds } from './core/shapes/index';
 export { DEFAULT_PLACEHOLDER_IDX, DEFAULT_PLACEHOLDER_TYPE, PLACEHOLDER_TYPES, isPlaceholderType, PlaceholderInfo,
     PlaceholderMatch, PlaceholderType } from './core/placeholders/index';
 export { ResolvedTextStyle, ResolvedTransform, StyleInheritanceSource } from './core/resolve/index';
@@ -43,13 +46,16 @@ export { COLOR_MAP_KEYS, COLOR_SCHEME_SLOTS, ColorMapping, ColorScheme, SCHEME_C
     UnresolvedColorReason,
     ThemeColorTransform, ThemeEffectStyle, ThemeFillStyle, ThemeFontCollection, ThemeFontScheme, ThemeFormatScheme, ThemeGradientStop,
     ThemeLineStyle, ThemeSupplementalFont, ThemeTypeface } from './core/theme/index';
-export { TextBody, TextRange, TextRangeAnchor, Paragraph, TextPart, Font, TextUnderlineType, TextStrikeType,
+export { TextBody, TextRange, TextRangeAnchor, TextInsertOptions, Paragraph, TextPart, Font, TextUnderlineType, TextStrikeType,
     TextCapsType, isTextUnderlineType,
     isTextStrikeType, isTextCapsType, HorizontalAlignmentType, isHorizontalAlignmentType, TextSpacingType, isTextSpacingType, TextFindMatch, TextSelection,
     TextUnderlineTypeValue, TextStrikeTypeValue, TextCapsTypeValue, HorizontalAlignmentTypeValue, TextSpacingTypeValue, TextSpacingValue,
     TextAutoFit, TextBodyProperties, TextTabStop, TextVerticalAnchor, TextVerticalType, TextWrapping,
     ParagraphCollection, TextPartCollection, ListFormat, ListType, NumberedListStyle, ListTypeValue,
-    NumberedListStyleValue } from './core/text/index';
+    NumberedListStyleValue, TextSpan, TextFont, TEXT_FORMAT_MIXED, TextFormatMixed, TextFormatValue, TextColorSetting,
+    TextColorOther, TextColorState, TextFormattingOptions, TextFormattingState, TextEffectiveColor,
+    TextEffectiveFormattingState, ParagraphRange, ParagraphBullet, ParagraphFormatMixed, ParagraphRangeState,
+    ResolvedBullet, ResolvedParagraphFormat } from './core/text/index';
 export { ensureFeature, isFeatureRegistered, listRegisteredFeatures, registerFeature, FeatureId,
     FeatureModule } from './core/registry/index';
 export {

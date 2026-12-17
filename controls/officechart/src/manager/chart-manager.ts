@@ -92,7 +92,9 @@ export class ChartManager extends Component<HTMLElement> implements INotifyPrope
     public getPersistData(): string { return ''; }
 
     public setOverlayHost(host: IOverlayHost): void { this.overlayHost = host; }
+    private hasOverlayService: boolean = true;
     public setOverlayService(service: OverlayService): void {
+        this.hasOverlayService = false;
         this.overlayService = service;
         if (this.overlayService) {
             this.overlayService.setAdapters(this, this.chartRibbon);
@@ -179,7 +181,7 @@ export class ChartManager extends Component<HTMLElement> implements INotifyPrope
             return false;
         }
         const item: IChartLifecycleItem = this.lifecycleManager.getChart(chartId);
-        const isAcc: boolean = !!(item && item.model && (item.model.type === 'Pie' || item.model.type === 'Doughnut'));
+        const isAcc: boolean = !!(item && item.model && (item.model.type === 'Pie' || item.model.type === 'Doughnut' || item.model.type === 'Funnel'));
         if (isAcc && (actionId.startsWith('PH') || actionId.startsWith('PV') || actionId.startsWith('GL') || actionId.startsWith('Gridlines'))) {
             return false;
         }
@@ -437,6 +439,18 @@ export class ChartManager extends Component<HTMLElement> implements INotifyPrope
         case 'Doughnut':
             chartType = 'Doughnut';
             officeChartType = 'Doughnut';
+            break;
+        case 'funnel':
+        case 'Funnel':
+            chartType = 'Funnel';
+            officeChartType = 'Funnel';
+            markerVisible = false;
+            break;
+        case 'waterfall':
+        case 'Waterfall':
+            chartType = 'Waterfall';
+            officeChartType = 'Waterfall';
+            markerVisible = false;
             break;
         case 'scatter':
         case 'Scatter':
@@ -845,6 +859,10 @@ export class ChartManager extends Component<HTMLElement> implements INotifyPrope
         if (overlayDom) {
             overlayDom.remove();
         }
+        this.unregisterChart(chartId);
+        if (this.getActiveChart() === chartId) {
+            this.setActiveChart(null);
+        }
     }
 
     /**
@@ -919,8 +937,16 @@ export class ChartManager extends Component<HTMLElement> implements INotifyPrope
             };
             return { needRecreate: true };
         }
-        const isFromAccumulation: boolean = type === 'Pie' || type === 'Doughnut';
-        const isToAccumulation: boolean = chartType === 'Pie' || chartType === 'Doughnut';
+        if (type === 'Waterfall' || chartType === 'Waterfall') {
+            chart.type = chartType;
+            return { needRecreate: true };
+        }
+        if (type !== chartType && (type === 'Funnel' || chartType === 'Funnel')) {
+            chart.type = chartType;
+            return { needRecreate: true };
+        }
+        const isFromAccumulation: boolean = type === 'Pie' || type === 'Doughnut' || type === 'Funnel';
+        const isToAccumulation: boolean = chartType === 'Pie' || chartType === 'Doughnut' || chartType === 'Funnel';
         chart.type = chartType;
         if (!isToAccumulation) {
             if (isFromAccumulation) {
@@ -973,26 +999,6 @@ export class ChartManager extends Component<HTMLElement> implements INotifyPrope
                         }
                     }
                     (chartComp as Chart).series = chartSeries;
-                    const is100Stacked: boolean = (chartType && chartType.indexOf('100') !== -1);
-                    const was100Stacked: boolean = (type && type.indexOf('100') !== -1);
-                    if ((chartComp as Chart).primaryYAxis) {
-                        if (is100Stacked) {
-                            if (!(chartComp as Chart).primaryYAxis.interval || (chartComp as Chart).primaryYAxis.interval < 10) {
-                                (chartComp as Chart).primaryYAxis.interval = 10;
-                            }
-                        } else if (was100Stacked && (chartComp as Chart).primaryYAxis.interval === 10) {
-                            delete (chartComp as Chart).primaryYAxis.interval;
-                        }
-                    }
-                    if (chart && chart.primaryYAxis) {
-                        if (is100Stacked) {
-                            if (!chart.primaryYAxis.interval || chart.primaryYAxis.interval < 10) {
-                                chart.primaryYAxis.interval = 10;
-                            }
-                        } else if (was100Stacked && chart.primaryYAxis.interval === 10) {
-                            delete chart.primaryYAxis.interval;
-                        }
-                    }
                     const dataBindableComp: { dataBind?: () => void } = chartComp as { dataBind?: () => void };
                     if (!isNullOrUndefined(dataBindableComp.dataBind)) {
                         dataBindableComp.dataBind();
@@ -1031,6 +1037,9 @@ export class ChartManager extends Component<HTMLElement> implements INotifyPrope
             }
         } else {
             if (isFromAccumulation) {
+                if (type === 'Funnel' || chartType === 'Funnel') {
+                    return { needRecreate: true };
+                }
                 if (chartComp) {
                     const chartSeries: AccumulationSeriesModel[] = (chartComp as AccumulationChart).series as AccumulationSeriesModel[];
                     if (chartSeries && Array.isArray(chartSeries)) {
@@ -1061,7 +1070,7 @@ export class ChartManager extends Component<HTMLElement> implements INotifyPrope
      * @param {boolean} [isAccumulationChart] - Whether target is an AccumulationChart.
      * @param {boolean} [isBarChart] - Whether target is a Bar chart.
      * @param {boolean} [skipBarMapping] - Whether to skip horizontal/vertical axis remapping.
-     * @param {string} [chartId] - Optional chart identifier.
+     * @param {string} [chartId] - Chart element identifier.
      * @returns {void}
      */
     public updateChartElement(
@@ -1076,7 +1085,7 @@ export class ChartManager extends Component<HTMLElement> implements INotifyPrope
         if (isBarChart && !skipBarMapping) {
             value = this.mapBarChartElement(value);
         }
-        // If chart is an AccumulationChart (Pie/Doughnut), ignore Cartesian-only axis and gridline actions to prevent measureAxis null error
+        // If chart is an AccumulationChart (Pie/Doughnut/Funnel), ignore Cartesian-only axis and gridline actions to prevent measureAxis null error
         if (isAccumulationChart &&
                 ['PHAxes', 'PVAxes', 'PHAxisTitle', 'PVAxisTitle', 'GLMajorHorizontal',
                     'GLMajorVertical', 'GLMinorHorizontal', 'GLMinorVertical'].indexOf(value) > -1) {
@@ -1341,7 +1350,7 @@ export class ChartManager extends Component<HTMLElement> implements INotifyPrope
         const chartComponent: Chart | AccumulationChart = item.component;
         const model: ChartModel = item.model;
         const json: Record<string, unknown> = item.json;
-        const isAccumulation: boolean = model ? (model.type === 'Pie' || model.type === 'Doughnut') : false;
+        const isAccumulation: boolean = model ? (model.type === 'Pie' || model.type === 'Doughnut' || model.type === 'Funnel') : false;
         let toRefresh: boolean = false;
         switch (options.action) {
         case 'chartType': {
@@ -1353,7 +1362,7 @@ export class ChartManager extends Component<HTMLElement> implements INotifyPrope
                 const markerVisible: boolean = !isNullOrUndefined(options.markerVisible) ? options.markerVisible : typeInfo.markerVisible;
                 const officeChartType: string = typeInfo.officeChartType || rawType;
                 if (model) {
-                    const isNewAccumulation: boolean = targetType === 'Pie' || targetType === 'Doughnut';
+                    const isNewAccumulation: boolean = targetType === 'Pie' || targetType === 'Doughnut' || targetType === 'Funnel';
                     const isOldAccumulation: boolean = isAccumulation;
                     const switchResult: { needRecreate: boolean } = this.switchChartType(
                         model, targetType, chartComponent, markerVisible
@@ -1683,8 +1692,8 @@ export class ChartManager extends Component<HTMLElement> implements INotifyPrope
             const titleText: string = options.title;
             const axisTitleAction: string = (axisTitleVal === 'PrimaryHorizontal' || axisTitleVal === 'PHAxisTitle') ? 'PHAxisTitle' : 'PVAxisTitle';
             const isBarChart: boolean = !isAccumulation && model && ((model.type || '').includes('Bar'));
-            this.updateChartElement(
-                axisTitleAction, chartComponent, titleText, undefined, undefined, isAccumulation, isBarChart, false, chartId);
+            this.updateChartElement(axisTitleAction, chartComponent, titleText, undefined, undefined, isAccumulation,
+                                    isBarChart, false, chartId);
             break;
         }
         case 'switchRowColumn': {
@@ -2031,7 +2040,9 @@ export class ChartManager extends Component<HTMLElement> implements INotifyPrope
 
     public destroy(): void {
         if (this.overlayService) {
-            this.overlayService.destroy();
+            if (this.hasOverlayService) {
+                this.overlayService.destroy();
+            }
             this.overlayService = null;
         }
         if (this.defaultOverlayHost) {

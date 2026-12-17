@@ -1306,7 +1306,7 @@ export class SpellChecker {
             if (!isDeleteRevision) {
                 let errorDetails: ErrorInfo = this.checktextElementHasErrors(elementBox.text, elementBox, left);
                 if (elementBox.istextCombined) {
-                    if (errorDetails.errorFound && !this.documentHelper.owner.docxRenderer.render.isPrinting) {
+                    if (errorDetails.errorFound && !this.documentHelper.owner.docxRenderer.render.isPrinting && !this.documentHelper.owner.docxRenderer.render.isPdfExporting) {
                         for (let i: number = 0; i < errorDetails.elements.length; i++) {
                             let currentElement: ErrorTextElementBox = errorDetails.elements[i];
                             if (elementBox.ignoreOnceItems.indexOf(currentElement.text) === -1) {
@@ -1315,7 +1315,7 @@ export class SpellChecker {
                             }
                         }
                     }
-                } else if (errorDetails.errorFound && !this.documentHelper.owner.docxRenderer.render.isPrinting) {
+                } else if (errorDetails.errorFound && !this.documentHelper.owner.docxRenderer.render.isPrinting && !this.documentHelper.owner.docxRenderer.render.isPdfExporting) {
                     let color: string = '#FF0000';
                     let backgroundColor: string = (containerWidget instanceof TableCellWidget) ? (containerWidget as TableCellWidget).cellFormat.shading.backgroundColor : this.documentHelper.owner.docxRenderer.backgroundColor;
                     const errors = this.errorWordCollection;
@@ -1456,7 +1456,7 @@ export class SpellChecker {
         }
     }
     public renderWavyLine(elementBox: TextElementBox, left: number, top: number, underlineY: number, color: string, underline: Underline, baselineAlignment: BaselineAlignment, backgroundColor?: string): void {
-        if (this.documentHelper.owner.docxRenderer.render.isPrinting || this.documentHelper.owner.docxRenderer.render.skipRenderWavyLine) {
+        if (this.documentHelper.owner.docxRenderer.render.isPrinting || this.documentHelper.owner.docxRenderer.render.isPdfExporting || this.documentHelper.owner.docxRenderer.render.skipRenderWavyLine) {
             return;
         }
         if (elementBox.text.length > 1) {

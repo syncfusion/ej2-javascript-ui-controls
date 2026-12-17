@@ -1,4 +1,4 @@
-import { Property, Collection, ChildProperty } from '@syncfusion/ej2-base';import { DayWorkingTimeModel } from './day-working-time-model';import { DayWorkingTime } from '../models/day-working-time';
+import { Property, Collection, ChildProperty } from '@syncfusion/ej2-base';import { DayWorkingTimeModel } from './day-working-time-model';import { DayWorkingTime } from '../models/day-working-time';import { RecurrenceModel } from './recurrence-model';
 
 /**
  * Interface for a class CalendarException
@@ -40,5 +40,14 @@ export interface CalendarExceptionModel {
      * @default []
      */
     exceptionWorkingTime?: DayWorkingTimeModel[];
+
+    /**
+     * Defines the recurrence configuration for this exception.
+     *
+     * When omitted or `null`, the exception is a one-time fixed-range rule.
+     *
+     * @default null
+     */
+    recurrence?: RecurrenceModel;
 
 }

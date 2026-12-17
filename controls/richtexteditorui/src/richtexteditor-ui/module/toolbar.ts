@@ -8,7 +8,8 @@
 import { EditorToolbar } from '../../base/renderer/editor-toolbar';
 import { EditorCommandExecutor } from '../../base/renderer/editor-integration';
 import { IToolbar } from '../../base/toolbar-interface';
-import { ToolbarType, ToolbarPosition, ToolbarItemUpdate, DEFAULT_TOOLBAR_ITEMS, ToolbarItem } from '../model/toolbar.types';
+import { ToolbarType, ToolbarPosition, ToolbarItemUpdate, DEFAULT_TOOLBAR_ITEMS, ToolbarItem, BaseToolbarItem } from '../model/toolbar.types';
+import { filterItemsByLoadedExtensions, TOOLBAR_ITEM_EXTENSIONS } from '../../extensions/presets/extension-items';
 import { BaseModule } from './base-module';
 import { RichTextEditorUIModel } from '../richtexteditor-ui-model';
 import { RichTextEditorUI } from '../richtexteditor-ui';
@@ -83,11 +84,10 @@ export class ToolbarModule extends BaseModule implements IToolbar {
         };
         this.mainToolbar.render({
             element: toolbarEl,
-            items: (this.parent.toolbarSettings && this.parent.toolbarSettings.items) ?
-                this.parent.toolbarSettings.items : DEFAULT_TOOLBAR_ITEMS as ToolbarItem[],
+            items: this.getLoadedToolbarItems() as unknown as BaseToolbarItem,
             type: this.parent.toolbarSettings ? this.parent.toolbarSettings.type : 'Auto',
             controller: this.buildCommandExecutor(),
-            rteInstance: this.parent,
+            editorInstance: this.parent,
             localeObj: this.parent.localeObj,
             statusRefresh: refresh,
             shortcuts: this.getToolbarShortcuts()
@@ -116,13 +116,30 @@ export class ToolbarModule extends BaseModule implements IToolbar {
         }
     }
 
+    /**
+     * Toolbar items whose extension is loaded on this editor.
+     *
+     * @returns {ToolbarItem[]} Items the renderer may show.
+     */
+    private getLoadedToolbarItems(): Array<string | Object> {
+        const items: Array<string | Object> = this.parent.toolbarSettings && this.parent.toolbarSettings.items
+            ? this.parent.toolbarSettings.items as Array<string | Object>
+            : DEFAULT_TOOLBAR_ITEMS as unknown as Array<string | Object>;
+        return filterItemsByLoadedExtensions(
+            items,
+            this.parent.getLoadedExtensionNames(),
+            TOOLBAR_ITEM_EXTENSIONS
+        );
+    }
+
     private getToolbarShortcuts(): Readonly<Record<string, string>> {
         const commandNames: Partial<Record<EditorKeyBindingAction, string>> = {
             undo: 'undo', redo: 'redo', bold: 'bold', italic: 'italic', underline: 'underline',
             strikethrough: 'strikethrough', superscript: 'superscript', subscript: 'subscript',
             indents: 'indent', outdents: 'outdent', 'clear-format': 'clearFormat',
             'ordered-list': 'numberedList', 'unordered-list': 'bulletList', inlinecode: 'inlineCode',
-            'code-block': 'codeBlock', link: 'createLink', image: 'image', table: 'table'
+            'code-block': 'codeBlock', link: 'createLink', image: 'image', table: 'table',
+            'full-screen': 'fullScreen'
         };
         const shortcuts: Record<string, string> = {};
         for (const action of Object.keys(commandNames) as EditorKeyBindingAction[]) {
@@ -264,17 +281,19 @@ export class ToolbarModule extends BaseModule implements IToolbar {
             switch (prop) {
             case 'format':
                 if (this.mainToolbar) {
-                    const formatDropDownButton: HTMLElement = this.element.querySelector('#' + this.parent.element.id + '_toolbar_Formats_btn');
+                    const formatDropDownButton: HTMLElement = this.element.querySelector('#' + this.parent.element.id + '_toolbar_Formats');
                     const formatDropDown: DropDownButton = getComponent(formatDropDownButton, 'dropdown-btn');
                     if (formatDropDown && typeof formatDropDown.setProperties === 'function') {
                         for (const format of Object.keys((e.newProp as RichTextEditorUIModel).format)) {
                             switch (format) {
                             case 'width': {
-                                formatDropDown.setProperties({ width: (e.newProp as RichTextEditorUIModel).format.width });
+                                this.mainToolbar.getRenderer().applyDropdownWidth('Formats', formatDropDown.element);
                                 break;
                             }
                             case 'items': {
-                                formatDropDown.setProperties({ items: (e.newProp as RichTextEditorUIModel).format.items });
+                                formatDropDown.setProperties({
+                                    items: this.mainToolbar.getRenderer().getConfiguredItems('Formats', formatDropDown.items as ActionItemModel[]) || formatDropDown.items
+                                });
                                 break;
                             }
                             }
@@ -284,17 +303,35 @@ export class ToolbarModule extends BaseModule implements IToolbar {
                 break;
             case 'fontSize':
                 if (this.mainToolbar) {
-                    const fontSizeDropDownButton: HTMLElement = this.element.querySelector('#' + this.parent.element.id + '_toolbar_FontSize_btn');
+                    const fontSizeDropDownButton: HTMLElement = this.element.querySelector('#' + this.parent.element.id + '_toolbar_FontSize');
                     const fontSizeDropDown: DropDownButton = getComponent(fontSizeDropDownButton, 'dropdown-btn');
                     if (fontSizeDropDown && typeof fontSizeDropDown.setProperties === 'function') {
                         for (const fontSize of Object.keys((e.newProp as RichTextEditorUIModel).fontSize)) {
                             switch (fontSize) {
                             case 'width': {
-                                fontSizeDropDown.setProperties({ width: (e.newProp as RichTextEditorUIModel).fontSize.width });
+                                this.mainToolbar.getRenderer().applyDropdownWidth('FontSize', fontSizeDropDown.element);
                                 break;
                             }
                             case 'items': {
-                                fontSizeDropDown.setProperties({ items: (e.newProp as RichTextEditorUIModel).fontSize.items });
+                                fontSizeDropDown.setProperties({
+                                    items: this.mainToolbar.getRenderer().getConfiguredItems('FontSize', fontSizeDropDown.items as ActionItemModel[]) || fontSizeDropDown.items
+                                });
+                                break;
+                            }
+                            }
+                        }
+                    }
+                }
+                break;
+            case 'lineHeight':
+                if (this.mainToolbar) {
+                    const lineHeightDropDownButton: HTMLElement = this.element.querySelector('#' + this.parent.element.id + '_toolbar_LineHeight');
+                    const lineHeightDropDown: DropDownButton = getComponent(lineHeightDropDownButton, 'dropdown-btn');
+                    if (lineHeightDropDown && typeof lineHeightDropDown.setProperties === 'function') {
+                        for (const lineHeight of Object.keys((e.newProp as RichTextEditorUIModel).lineHeight)) {
+                            switch (lineHeight) {
+                            case 'items': {
+                                lineHeightDropDown.setProperties({ items: this.mainToolbar.getRenderer().getLineHeightItems() });
                                 break;
                             }
                             }
@@ -304,17 +341,19 @@ export class ToolbarModule extends BaseModule implements IToolbar {
                 break;
             case 'fontFamily':
                 if (this.mainToolbar) {
-                    const fontFamilyDropDownButton: HTMLElement = this.element.querySelector('#' + this.parent.element.id + '_toolbar_FontName_btn');
+                    const fontFamilyDropDownButton: HTMLElement = this.element.querySelector('#' + this.parent.element.id + '_toolbar_FontName');
                     const fontFamilyDropDown: DropDownButton = getComponent(fontFamilyDropDownButton, 'dropdown-btn');
                     if (fontFamilyDropDown && typeof fontFamilyDropDown.setProperties === 'function') {
                         for (const fontFamily of Object.keys((e.newProp as RichTextEditorUIModel).fontFamily)) {
                             switch (fontFamily) {
                             case 'width': {
-                                fontFamilyDropDown.setProperties({ width: (e.newProp as RichTextEditorUIModel).fontFamily.width });
+                                this.mainToolbar.getRenderer().applyDropdownWidth('FontName', fontFamilyDropDown.element);
                                 break;
                             }
                             case 'items': {
-                                fontFamilyDropDown.setProperties({ items: (e.newProp as RichTextEditorUIModel).fontFamily.items });
+                                fontFamilyDropDown.setProperties({
+                                    items: this.mainToolbar.getRenderer().getConfiguredItems('FontName', fontFamilyDropDown.items as ActionItemModel[]) || fontFamilyDropDown.items
+                                });
                                 break;
                             }
                             }
@@ -349,8 +388,8 @@ export class ToolbarModule extends BaseModule implements IToolbar {
             case 'listSettings':
                 if (this.mainToolbar) {
                     const listSettings: ListSettingsModel = (e.newProp as RichTextEditorUIModel).listSettings;
-                    const numberButton: HTMLElement = this.element.querySelector('#' + this.parent.element.id + '_toolbar_NumberFormatList_btn');
-                    const bulletButton: HTMLElement = this.element.querySelector('#' + this.parent.element.id + '_toolbar_BulletFormatList_btn');
+                    const numberButton: HTMLElement = this.element.querySelector('#' + this.parent.element.id + '_toolbar_NumberFormatList');
+                    const bulletButton: HTMLElement = this.element.querySelector('#' + this.parent.element.id + '_toolbar_BulletFormatList');
                     const numberSplitButton: SplitButton = getComponent(numberButton, 'split-btn');
                     const bulletSplitButton: SplitButton = getComponent(bulletButton, 'split-btn');
                     if (numberSplitButton && listSettings?.numberFormatListItems) {
@@ -409,8 +448,10 @@ export class ToolbarModule extends BaseModule implements IToolbar {
             const host: HTMLElement = document.createElement('div');
             host.className = CLS_TOOLBAR;
             wrapper.appendChild(host);
-            // Default to insert at top
-            (this.parent.element.firstChild as HTMLElement).prepend(wrapper);
+            if (this.parent.element.firstElementChild) {
+                // Default to insert at top
+                (this.parent.element.firstElementChild as HTMLElement).prepend(wrapper);
+            }
         }
         this.wrapperElement = wrapper;
         const hostEl: HTMLElement = wrapper.querySelector('.' + CLS_TOOLBAR) as HTMLElement;
@@ -462,7 +503,7 @@ export class ToolbarModule extends BaseModule implements IToolbar {
                     event?: MouseEvent | KeyboardEvent,
                     value?: unknown
                 ) => {
-                    controller.process(parent, { action }, event, value);
+                    controller.process(parent, action as EditorCommandName, event, value, { source: 'toolbar' });
                 }
             };
         }

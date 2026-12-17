@@ -91,6 +91,10 @@ export class CheckBoxFilterBase {
     private filterPreventColumns: PredicateModel[];
     private searchClear: boolean = false;
     public lastAppliedFilter: object[] = [];
+    private arrayValueCache: { [key: string]: boolean } = Object.create(null);
+    private arrayFilterResult: { [key: string]: boolean } = Object.create(null);
+    private hasArrayFilterResult: boolean = false;
+    private isArrayFilterExclude: boolean = false;
 
     /**
      * Constructor for checkbox filtering module
@@ -801,6 +805,10 @@ export class CheckBoxFilterBase {
             if (value === '' || isNullOrUndefined(value)) {
                 coll = coll.concat(CheckBoxFilterBase.generateNullValuePredicates(defaults, adaptorName));
             } else {
+                if (this.arrayValueCache[`${value}`]) {
+                    fObj.operator = isNotEqual ? 'doesnotcontain' : 'contains';
+                    fObj.value = [value];
+                }
                 coll.push(fObj);
             }
         }
@@ -1686,6 +1694,28 @@ export class CheckBoxFilterBase {
 
     private updateResult(): void {
         this.result = {};
+        this.arrayFilterResult = Object.create(null);
+        this.hasArrayFilterResult = false;
+        this.isArrayFilterExclude = false;
+        const sourceColumns: PredicateModel[] = this.infiniteRenderMod && this.existingPredicate[this.options.field]
+            ? this.existingPredicate[this.options.field] : this.options.filteredColumns as PredicateModel[];
+        for (const column of sourceColumns) {
+            if (column.field !== this.options.field || (column.operator !== 'contains' && column.operator !== 'doesnotcontain')) {
+                continue;
+            }
+            this.hasArrayFilterResult = true;
+            if (column.operator === 'doesnotcontain') {
+                this.isArrayFilterExclude = true;
+            }
+            const values: (string | number | boolean | Date)[] = Array.isArray(column.value)
+                ? column.value : [column.value];
+
+            for (const value of values) {
+                if (!isNullOrUndefined(value)) {
+                    this.arrayFilterResult[`${value}`] = true;
+                }
+            }
+        }
         const predicate: Predicate = this.infiniteRenderMod && this.existingPredicate[this.options.field] ?
             this.getPredicateFromCols(this.existingPredicate[this.options.field]) :
             this.getPredicateFromCols(this.options.filteredColumns);
@@ -1991,6 +2021,9 @@ export class CheckBoxFilterBase {
         const btn: Button = this.getOkButton(); let disabled: boolean = false;
         let nullCounter: number = -1;
         let key: string = 'ejValue';
+        this.arrayValueCache = Object.create(null);
+        const checkBoxData: Object[] = [];
+        const renderedValues: { [key: string]: boolean } = Object.create(null);
         if (!args1.executeQuery) {
             key = args1.field ;
         }
@@ -1998,6 +2031,25 @@ export class CheckBoxFilterBase {
             const val: string = getValue(key, data[parseInt(i.toString(), 10)]);
             if (val === '' || isNullOrUndefined(val)) {
                 nullCounter = nullCounter + 1;
+            }
+            if (Array.isArray(val)) {
+                for (let j: number = 0; j < val.length; j++) {
+                    const item: string = val[parseInt(j.toString(), 10)];
+                    if (isNullOrUndefined(item) || item === '') {
+                        continue;
+                    }
+                    this.arrayValueCache[`${item}`] = true;
+                    if (!renderedValues[`${item}`]) {
+                        renderedValues[`${item}`] = true;
+                        checkBoxData.push(extend({}, data[parseInt(i.toString(), 10)], { ejValue: item, [this.options.field]: item }));
+                    }
+                }
+            }
+            else {
+                if (!renderedValues[`${val}`]) {
+                    renderedValues[`${val}`] = true;
+                    checkBoxData.push(extend({}, data[parseInt(i.toString(), 10)], { ejValue: val, [this.options.field]: val }));
+                }
             }
             if (moduleName && moduleName() === 'ODataV4Adaptor') {
                 const count: number = getValue('dataObj.groupCount', data[parseInt(i.toString(), 10)]);
@@ -2092,10 +2144,10 @@ export class CheckBoxFilterBase {
                 remove(this.sBox.children[2]);
             }
             let isRndere: boolean;
-            for (let i: number = 0; i < data.length; i++) {
+            for (let i: number = 0; i < checkBoxData.length; i++) {
                 const uid: string = getUid('cbox');
-                this.values[`${uid}`] = getValue(key, data[parseInt(i.toString(), 10)]);
-                let value: string | number | Date = getValue(this.options.field, data[parseInt(i.toString(), 10)]);
+                this.values[`${uid}`] = getValue(key, checkBoxData[parseInt(i.toString(), 10)]);
+                let value: string | number | Date = getValue(this.options.field, checkBoxData[parseInt(i.toString(), 10)]);
                 if (this.options.formatFn) {
                     if (this.options.type === 'dateonly' && !isNullOrUndefined(value)) {
                         const arr: string[] = (value as string).split(/[^0-9.]/);
@@ -2104,7 +2156,7 @@ export class CheckBoxFilterBase {
                     value = this.valueFormatter.toView(value as number, this.options.formatFn) as string;
                 }
                 const args: { value: string | number | Date, column: ColumnModel, data: Object }
-                            = { value: value, column: this.options.column, data: data[parseInt(i.toString(), 10)] };
+                            = { value: value, column: this.options.column, data: checkBoxData[parseInt(i.toString(), 10)] };
                 this.parent.notify(events.filterCboxValue, args);
                 value = args.value;
                 if ((value === '' || isNullOrUndefined(value))) {
@@ -2116,9 +2168,9 @@ export class CheckBoxFilterBase {
                 }
                 const checkbox: Element =
                 this.localInfiniteSelectAllClicked ?
-                    this.createCheckbox(value as string, this.infiniteLocalSelectAll, getValue('dataObj', data[i as number])) :
+                    this.createCheckbox(value as string, this.infiniteLocalSelectAll, getValue('dataObj', checkBoxData[i as number])) :
                     this.createCheckbox(value as string,
-                                        this.getCheckedState(isColFiltered, this.values[`${uid}`]), getValue('dataObj', data[i as number]));
+                                        this.getCheckedState(isColFiltered, this.values[`${uid}`]), getValue('dataObj', checkBoxData[i as number]));
                 cBoxes.appendChild(createCboxWithWrap(uid, checkbox, 'e-ftrchk'));
                 if (this.infiniteRenderMod) {
                     (cBoxes.lastChild as HTMLElement).style.height = getListHeight(this.cBox) + 'px';
@@ -2230,14 +2282,16 @@ export class CheckBoxFilterBase {
     private getCheckedState(isColFiltered: number | boolean, value: string): boolean {
         if (!this.isFiltered || !isColFiltered) {
             return true;
-        } else {
-            const checkState: boolean = this.sInput && this.sInput.value ? true : this.result[`${value}`];
-            if (this.infiniteRenderMod) {
-                return checkState;
-            } else {
-                return this.options.operator === 'notequal' ? !checkState : checkState;
-            }
         }
+        if (this.hasArrayFilterResult && this.arrayValueCache[`${value}`]) {
+            const isListed: boolean = !!this.arrayFilterResult[`${value}`];
+            return this.isArrayFilterExclude ? !isListed : isListed;
+        }
+        const checkState: boolean = this.sInput && this.sInput.value ? true : this.result[`${value}`];
+        if (this.infiniteRenderMod) {
+            return checkState;
+        }
+        return this.options.operator === 'notequal' ? !checkState : checkState;
     }
 
     public static getDistinct(json: Object[], field: string, column?: Column, foreignKeyData?: Object[],

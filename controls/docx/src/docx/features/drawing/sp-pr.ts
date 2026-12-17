@@ -29,7 +29,7 @@ import { enumValues } from '../../core/compat/object-compat';
 import { DocxError } from '../../core/errors/docx-error';
 import { OpenXmlAttribute, OpenXmlElement } from '../../core/xml/index';
 import { isStShapeType } from './shape-types';
-import { A_NS, WPS_NS } from './host-codec';
+import { A_NS, WPG_NS, WPS_NS } from './host-codec';
 import { OpenXmlChild } from '../../core/xml/model';
 /**
  * DrawingML line preset dash (`ST_PresetLineDashVal` / `a:prstDash/@val`).
@@ -232,6 +232,10 @@ export enum ShapeLineKind {
     Solid = 'solid',
     /** Specifies the none kind. */
     None = 'none',
+    /** Specifies the gradient kind (`a:ln/a:gradFill`); .NET `LineFormatType.Gradient`. */
+    Gradient = 'gradient',
+    /** Specifies the patterned kind (`a:ln/a:pattFill`); .NET `LineFormatType.Patterned`. */
+    Patterned = 'patterned',
     /** Specifies the theme kind. */
     Theme = 'theme',
     /** Specifies the unknown kind. */
@@ -299,12 +303,83 @@ export type ShapeFill = {
     readonly kind: 'none';
 } | {
     readonly kind: 'theme';
+    /** Theme color slot of the fill (`a:schemeClr/@val` of the fill or of `wps:style/a:fillRef`), when known. */
+    readonly schemeColor?: string | undefined;
+    /** Colour transforms of the scheme colour (`a:shade`, `a:tint`, `a:lumMod`, `a:lumOff`). */
+    readonly colorMods?: SchemeColorMods | undefined;
 } | {
     readonly kind: 'pattern';
     readonly preset: string | undefined;
+    /** Foreground colour of the pattern (`a:fgClr`) as 6 lowercase hex digits, when it is an sRGB colour. */
+    readonly foreground?: string | undefined;
+    /** Background colour of the pattern (`a:bgClr`) as 6 lowercase hex digits, when it is an sRGB colour. */
+    readonly background?: string | undefined;
+    /**
+     * The `a:pattFill` element as loaded. It is written back verbatim, so scheme colours and colour transforms
+     * survive a round trip; without it the element is built from {@link preset}, {@link foreground} and {@link background}.
+     *
+     * @private
+     */
+    readonly source?: OpenXmlElement | undefined;
+} | {
+    /**
+     * Gradient fill (`a:gradFill`). The loaded element is kept in {@link source} and written back verbatim,
+     * so scheme colors and color transforms survive a round trip.
+     */
+    readonly kind: 'gradient';
+    readonly gradient: GradientFillInfo;
+    /**
+     * The `a:gradFill` element as loaded; written back verbatim. Without it the element is built from {@link gradient}.
+     *
+     * @private
+     */
+    readonly source?: OpenXmlElement | undefined;
 } | {
     readonly kind: 'unknown';
 };
+/**
+ * One stop of a gradient fill (`a:gs`).
+ *
+ * @private
+ */
+export interface GradientStopInfo {
+    /** Position of the stop in percent, 0 to 100 (`a:gs/@pos`, 1000th of a percent on the wire). */
+    readonly position: number;
+    /** sRGB color of the stop as 6 lowercase hex digits, when the stop color is `a:srgbClr`. */
+    readonly srgb: string | undefined;
+    /** Theme color name of the stop (`a:schemeClr/@val`), when the stop color is a scheme color. */
+    readonly schemeColor: string | undefined;
+    /** Opacity percent 0 to 100 (100 = opaque; from `a:alpha`). */
+    readonly opacity: number;
+}
+/**
+ * Gradient fill description (`a:gradFill`).
+ *
+ * @private
+ */
+export interface GradientFillInfo {
+    /** The stops in document order. */
+    readonly stops: ReadonlyArray<GradientStopInfo>;
+    /** Shape of the gradient: `linear` (`a:lin`) or a path gradient (`circle`, `rect`, `shape`; `a:path`). */
+    readonly shade: 'linear' | 'circle' | 'rect' | 'shape' | undefined;
+    /** Linear angle in degrees (`a:lin/@ang`, 60000th of a degree on the wire); 0 when absent. */
+    readonly angle: number;
+    /** Whether the angle scales with the shape (`a:lin/@scaled`). */
+    readonly scaled: boolean;
+    /** Whether the gradient rotates with the shape (`a:gradFill/@rotWithShape`). */
+    readonly rotateWithShape: boolean;
+}
+/**
+ * Colour transforms of a DrawingML scheme colour, in 1/1000 percent (100000 = 100%).
+ *
+ * @private
+ */
+export interface SchemeColorMods {
+    readonly shade?: number | undefined;
+    readonly tint?: number | undefined;
+    readonly lumMod?: number | undefined;
+    readonly lumOff?: number | undefined;
+}
 /**
  * Represents the outline of a shape.
  *
@@ -317,6 +392,19 @@ export interface ShapeLine {
      * Gets the kind of the line, such as solid or none.
      */
     readonly kind: ShapeLineKind;
+    /**
+     * Theme colour slot of the line (`a:ln/a:solidFill/a:schemeClr/@val`, or `wps:style/a:lnRef/a:schemeClr/@val`
+     * when the line takes its colour from the shape style).
+     *
+     * @private
+     */
+    readonly schemeColor?: string | undefined;
+    /**
+     * Colour transforms of {@link schemeColor} (`a:shade`, `a:tint`, `a:lumMod`, `a:lumOff`).
+     *
+     * @private
+     */
+    readonly colorMods?: SchemeColorMods | undefined;
     /**
      * `a:ln/@w` width in EMU (`ST_LineWidth`, 0…20116800).
      *
@@ -358,6 +446,36 @@ export interface ShapeLine {
      */
     readonly endArrowSize: LineEndSize | undefined;
     /**
+     * Gradient of a gradient line (`a:ln/a:gradFill`); set when {@link kind} is `gradient`.
+     *
+     * @private
+     */
+    readonly gradient?: GradientFillInfo | undefined;
+    /**
+     * Preset pattern of a patterned line (`a:ln/a:pattFill/@prst`); set when {@link kind} is `patterned`.
+     *
+     * @private
+     */
+    readonly pattern?: string | undefined;
+    /**
+     * Pattern foreground colour (`a:fgClr`) as 6 lowercase hex digits.
+     *
+     * @private
+     */
+    readonly patternForeground?: string | undefined;
+    /**
+     * Pattern background colour (`a:bgClr`) as 6 lowercase hex digits.
+     *
+     * @private
+     */
+    readonly patternBackground?: string | undefined;
+    /**
+     * The `a:gradFill` / `a:pattFill` element of the line as loaded; written back verbatim.
+     *
+     * @private
+     */
+    readonly fillSource?: OpenXmlElement | undefined;
+    /**
      * True when residual line markup is present (`a:custDash`, unmodeled join, …)
      * and the line is not fully represented by the typed fields.
      *
@@ -366,8 +484,10 @@ export interface ShapeLine {
     readonly residual: boolean;
 }
 /**
+ * Geometry + fill + line state read from `wps:spPr`.
+ *
  * @private
- * Geometry + fill + line state read from `wps:spPr`. */
+ */
 export interface ShapePropertiesState {
     /** `a:prstGeom/@prst` (validated ST_ShapeType); `custGeom` reads `undefined`. */
     readonly presetGeometry: string | undefined;
@@ -509,7 +629,9 @@ export function alphaToTransparency(alpha: number | undefined): number {
  */
 export function readShapePropertiesState(residual: OpenXmlElement): ShapePropertiesState {
     let ts331: any;
-    const spPr: OpenXmlElement = findDeepElement(residual, WPS_NS, 'spPr');
+    // A group carries its own fill and line in `wpg:grpSpPr` (same property groups as `wps:spPr`), which comes
+    // before its children in document order; a shape carries them in `wps:spPr`. Whichever comes first is the host's own.
+    const spPr: OpenXmlElement = findFirstOwnProperties(residual);
     if (spPr === undefined) {
         return {
             presetGeometry: undefined,
@@ -525,9 +647,53 @@ export function readShapePropertiesState(residual: OpenXmlElement): ShapePropert
         ? (((ts331 = prstGeom.attributes.find((a: OpenXmlAttribute) => a.namespaceUri === '' && a.localName === 'prst')), ts331 == null ? undefined : ts331.value))
         : undefined;
     const presetGeometry: string = prstRaw !== undefined && isStShapeType(prstRaw) ? prstRaw : undefined;
-    const fill: ShapeFill = parseFill(spPr);
-    const line: ShapeLine = parseLine(spPr, findSpPrElement(spPr, A_NS, 'ln'));
-    const hasThemeStyle: boolean = findDeepElement(residual, WPS_NS, 'style') !== undefined;
+    let fill: ShapeFill = parseFill(spPr);
+    let line: ShapeLine = parseLine(spPr, findSpPrElement(spPr, A_NS, 'ln'));
+    const styleElement: OpenXmlElement = spPr.namespaceUri === WPG_NS ? undefined : findDeepElement(residual, WPS_NS, 'style');
+    const lnRef: OpenXmlElement = styleElement === undefined ? undefined : findSpPrElement(styleElement, A_NS, 'lnRef');
+    if (lnRef !== undefined && line.kind === ShapeLineKind.Solid && line.widthEmu === undefined) {
+        // Explicit line colour without `a:ln/@w`: the width still comes from `wps:style/a:lnRef@idx`.
+        const refIdx: string = attrOf(lnRef, 'idx');
+        if (refIdx !== undefined && Object.prototype.hasOwnProperty.call(LN_REF_WIDTH_EMU, refIdx)) {
+            line = { ...line, widthEmu: LN_REF_WIDTH_EMU[refIdx as string] as Emus };
+        }
+    }
+    if (lnRef !== undefined && line.kind === ShapeLineKind.Theme && line.srgbColor === undefined && line.schemeColor === undefined) {
+        // No explicit line colour: the line inherits colour and width from `wps:style/a:lnRef` (idx 0 means no line).
+        const idx: string = attrOf(lnRef, 'idx');
+        const refScheme: { name: string; mods: SchemeColorMods | undefined } = readSchemeColor(lnRef);
+        if (idx === '0') {
+            line = { ...line, kind: ShapeLineKind.None };
+        } else if (idx !== undefined) {
+            line = {
+                ...line,
+                schemeColor: refScheme === undefined ? undefined : refScheme.name,
+                colorMods: refScheme === undefined ? undefined : refScheme.mods,
+                widthEmu: line.widthEmu !== undefined ? line.widthEmu : (Object.prototype.hasOwnProperty.call(LN_REF_WIDTH_EMU, idx)
+                    ? (LN_REF_WIDTH_EMU[idx as string] as Emus) : undefined)
+            };
+        }
+    }
+    const hasThemeStyle: boolean = styleElement !== undefined;
+    if (fill === undefined && styleElement !== undefined && findSpPrElement(spPr, A_NS, 'blipFill') === undefined
+        && findSpPrElement(spPr, A_NS, 'grpFill') === undefined) {
+        // No explicit fill: the shape inherits the fill of `wps:style/a:fillRef` (idx 0 means no fill).
+        const fillRef: OpenXmlElement = findSpPrElement(styleElement, A_NS, 'fillRef');
+        if (fillRef !== undefined) {
+            const idx: string = attrOf(fillRef, 'idx');
+            const scheme: OpenXmlElement = findSpPrElement(fillRef, A_NS, 'schemeClr');
+            const srgbRef: string = solidFillSrgb(fillRef);
+            if (idx !== undefined && idx !== '0') {
+                const schemeRef: { name: string; mods: SchemeColorMods | undefined } =
+                    scheme === undefined ? undefined : readSchemeColor(fillRef);
+                fill = srgbRef !== undefined
+                    ? { kind: 'solid', srgb: srgbRef }
+                    : (schemeRef === undefined ? { kind: 'theme' } : { kind: 'theme', schemeColor: schemeRef.name, colorMods: schemeRef.mods });
+            } else if (idx === '0') {
+                fill = { kind: 'none' };
+            }
+        }
+    }
     return {
         presetGeometry,
         useCustomGeometry: prstGeom === undefined && custGeom !== undefined,
@@ -535,6 +701,26 @@ export function readShapePropertiesState(residual: OpenXmlElement): ShapePropert
         line,
         hasThemeStyle
     };
+}
+/**
+ * The shape properties element of the host itself: `wps:spPr` for a shape, `wpg:grpSpPr` for a group. Both precede
+ * the host's children, so the first one in document order is the host's own and never a child's.
+ *
+ * @param {OpenXmlElement} root - The host residual.
+ * @returns {OpenXmlElement | undefined} The properties element.
+ * @private
+ */
+function findFirstOwnProperties(root: OpenXmlElement): OpenXmlElement | undefined {
+    if ((root.namespaceUri === WPS_NS && root.localName === 'spPr') || (root.namespaceUri === WPG_NS && root.localName === 'grpSpPr')) {
+        return root;
+    }
+    for (const child of elementChildren(root)) {
+        const found: OpenXmlElement = findFirstOwnProperties(child);
+        if (found !== undefined) {
+            return found;
+        }
+    }
+    return undefined;
 }
 function parseFill(spPr: OpenXmlElement): ShapeFill | undefined {
     let ts332: any;
@@ -545,7 +731,8 @@ function parseFill(spPr: OpenXmlElement): ShapeFill | undefined {
     if (solid !== undefined) {
         const srgb: string = solidFillSrgb(solid);
         if (srgb === undefined) {
-            return { kind: 'theme' };
+            const schemeFill: { name: string; mods: SchemeColorMods | undefined } = readSchemeColor(solid);
+            return schemeFill === undefined ? { kind: 'theme' } : { kind: 'theme', schemeColor: schemeFill.name, colorMods: schemeFill.mods };
         }
         const alpha: number = solidFillAlpha(solid);
         return alpha !== undefined
@@ -557,10 +744,70 @@ function parseFill(spPr: OpenXmlElement): ShapeFill | undefined {
         const prst: string = patt !== undefined
             ? (((ts332 = patt.attributes.find((a: OpenXmlAttribute) => a.namespaceUri === '' && a.localName === 'prst')), ts332 == null ? undefined : ts332.value))
             : undefined;
-        return { kind: 'pattern', preset: prst };
+        const pattColors: { foreground: string | undefined; background: string | undefined; } = readPatternColors(patt);
+        return { kind: 'pattern', preset: prst, foreground: pattColors.foreground, background: pattColors.background, source: patt };
     }
-    // gradFill / blipFill / grpFill are residual by GO; unmodeled → undefined.
+    const grad: OpenXmlElement = findSpPrElement(spPr, A_NS, 'gradFill');
+    if (grad !== undefined) {
+        return { kind: 'gradient', gradient: parseGradientFill(grad), source: grad };
+    }
+    // blipFill / grpFill are residual by GO; unmodeled → undefined.
     return undefined;
+}
+function attrOf(el: OpenXmlElement, name: string): string | undefined {
+    const found: OpenXmlAttribute = el.attributes.find((a: OpenXmlAttribute) => a.namespaceUri === '' && a.localName === name);
+    return found === undefined ? undefined : found.value;
+}
+function onOffAttr(value: string | undefined): boolean {
+    return value === '1' || value === 'true';
+}
+/**
+ * Parse an `a:gradFill` element.
+ *
+ * @param {OpenXmlElement} grad - The `a:gradFill` element.
+ * @returns {GradientFillInfo} The gradient description.
+ * @private
+ */
+export function parseGradientFill(grad: OpenXmlElement): GradientFillInfo {
+    const stops: GradientStopInfo[] = [];
+    const gsLst: OpenXmlElement = findSpPrElement(grad, A_NS, 'gsLst');
+    if (gsLst !== undefined) {
+        for (const gs of elementChildren(gsLst)) {
+            if (!isElement(gs, A_NS, 'gs')) {
+                continue;
+            }
+            const posRaw: string = attrOf(gs, 'pos');
+            const pos: number = posRaw !== undefined && /^-?\d+$/.test(posRaw) ? Number.parseInt(posRaw, 10) / 1000 : 0;
+            const scheme: OpenXmlElement = findSpPrElement(gs, A_NS, 'schemeClr');
+            const alpha: number = solidFillAlpha(gs);
+            const schemeAlphaEl: OpenXmlElement = scheme === undefined ? undefined : findSpPrElement(scheme, A_NS, 'alpha');
+            const schemeAlphaRaw: string = schemeAlphaEl === undefined ? undefined : attrOf(schemeAlphaEl, 'val');
+            const schemeAlpha: number = schemeAlphaRaw !== undefined && /^\d+$/.test(schemeAlphaRaw)
+                ? Number.parseInt(schemeAlphaRaw, 10) : undefined;
+            const opacityUnits: number = alpha !== undefined ? alpha : schemeAlpha;
+            stops.push({
+                position: Math.max(0, Math.min(100, pos)),
+                srgb: solidFillSrgb(gs),
+                schemeColor: scheme === undefined ? undefined : attrOf(scheme, 'val'),
+                opacity: opacityUnits === undefined ? 100 : Math.max(0, Math.min(100, opacityUnits / 1000))
+            });
+        }
+    }
+    const lin: OpenXmlElement = findSpPrElement(grad, A_NS, 'lin');
+    const path: OpenXmlElement = findSpPrElement(grad, A_NS, 'path');
+    let shade: GradientFillInfo['shade'];
+    let angle: number = 0;
+    let scaled: boolean = false;
+    if (lin !== undefined) {
+        shade = 'linear';
+        const angRaw: string = attrOf(lin, 'ang');
+        angle = angRaw !== undefined && /^-?\d+$/.test(angRaw) ? Number.parseInt(angRaw, 10) / 60000 : 0;
+        scaled = onOffAttr(attrOf(lin, 'scaled'));
+    } else if (path !== undefined) {
+        const pathRaw: string = attrOf(path, 'path');
+        shade = pathRaw === 'circle' || pathRaw === 'rect' || pathRaw === 'shape' ? pathRaw : undefined;
+    }
+    return { stops, shade, angle, scaled, rotateWithShape: onOffAttr(attrOf(grad, 'rotWithShape')) };
 }
 function parseLineEnd(parent: OpenXmlElement, localName: 'headEnd' | 'tailEnd'): {
     readonly type: LineEndType | undefined;
@@ -578,6 +825,86 @@ function parseLineEnd(parent: OpenXmlElement, localName: 'headEnd' | 'tailEnd'):
         size: sizeRaw !== undefined && isLineEndSize(sizeRaw) ? sizeRaw : undefined
     };
 }
+
+/**
+ * Reads the `a:schemeClr` child of a colour parent (`a:solidFill`, `a:lnRef`, `a:fillRef`): its name and transforms.
+ *
+ * @param {OpenXmlElement} parent - The parent.
+ * @returns {{ name: string, mods: SchemeColorMods } | undefined} The scheme colour, when the parent has one.
+ * @private
+ */
+export function readSchemeColor(parent: OpenXmlElement): { name: string; mods: SchemeColorMods | undefined } | undefined {
+    const scheme: OpenXmlElement = findSpPrElement(parent, A_NS, 'schemeClr');
+    const name: string = scheme === undefined ? undefined : attrOf(scheme, 'val');
+    if (name === undefined) {
+        return undefined;
+    }
+    const mods: { [key: string]: number } = {};
+    for (const key of ['shade', 'tint', 'lumMod', 'lumOff']) {
+        const el: OpenXmlElement = findSpPrElement(scheme, A_NS, key);
+        const raw: string = el === undefined ? undefined : attrOf(el, 'val');
+        if (raw !== undefined && /^-?\d+$/.test(raw)) {
+            mods[key as string] = Number.parseInt(raw, 10);
+        }
+    }
+    return { name, mods: Object.keys(mods).length === 0 ? undefined : (mods as SchemeColorMods) };
+}
+function toLinear(channel: number): number {
+    const c: number = channel / 255;
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+function fromLinear(value: number): number {
+    const c: number = value <= 0.0031308 ? value * 12.92 : 1.055 * Math.pow(value, 1 / 2.4) - 0.055;
+    return Math.max(0, Math.min(255, Math.round(c * 255)));
+}
+/**
+ * Applies the `a:shade`, `a:tint`, `a:lumMod` and `a:lumOff` transforms to a 6-digit hex colour.
+ *
+ * @param {string} hex - The colour as 6 hex digits.
+ * @param {SchemeColorMods | undefined} mods - The transforms.
+ * @returns {string} The transformed colour as 6 lowercase hex digits.
+ * @private
+ */
+export function applySchemeColorMods(hex: string, mods: SchemeColorMods | undefined): string {
+    if (mods === undefined || !HEX6.test(hex)) {
+        return hex;
+    }
+    let rgb: number[] = [0, 2, 4].map((i: number) => Number.parseInt(hex.substr(i, 2), 16));
+    if (mods.lumMod !== undefined || mods.lumOff !== undefined) {
+        const r: number = rgb[0] / 255; const g: number = rgb[1] / 255; const b: number = rgb[2] / 255;
+        const max: number = Math.max(r, g, b); const min: number = Math.min(r, g, b);
+        let h: number = 0; let sat: number = 0; let l: number = (max + min) / 2;
+        if (max !== min) {
+            const d: number = max - min;
+            sat = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+            h = max === r ? (g - b) / d + (g < b ? 6 : 0) : (max === g ? (b - r) / d + 2 : (r - g) / d + 4);
+            h /= 6;
+        }
+        const lumMod: number = mods.lumMod === undefined ? 1 : mods.lumMod / 100000;
+        const lumOff: number = mods.lumOff === undefined ? 0 : mods.lumOff / 100000;
+        l = Math.max(0, Math.min(1, l * lumMod + lumOff));
+        const hue: (p: number, q: number, t: number) => number = (p: number, q: number, t: number): number => {
+            const u: number = t < 0 ? t + 1 : (t > 1 ? t - 1 : t);
+            return u < 1 / 6 ? p + (q - p) * 6 * u : (u < 1 / 2 ? q : (u < 2 / 3 ? p + (q - p) * (2 / 3 - u) * 6 : p));
+        };
+        if (sat === 0) {
+            rgb = [l, l, l].map((v: number) => Math.round(v * 255));
+        } else {
+            const q: number = l < 0.5 ? l * (1 + sat) : l + sat - l * sat;
+            const p: number = 2 * l - q;
+            rgb = [hue(p, q, h + 1 / 3), hue(p, q, h), hue(p, q, h - 1 / 3)].map((v: number) => Math.round(v * 255));
+        }
+    }
+    if (mods.shade !== undefined) {
+        rgb = rgb.map((c: number) => fromLinear(toLinear(c) * mods.shade / 100000));
+    }
+    if (mods.tint !== undefined) {
+        rgb = rgb.map((c: number) => fromLinear(1 - (1 - toLinear(c)) * mods.tint / 100000));
+    }
+    return rgb.map((c: number) => ('0' + c.toString(16)).slice(-2)).join('');
+}
+/** Line width in EMU of `wps:style/a:lnRef@idx` in the Office theme (`a:lnStyleLst`) of the Office 2013 and later theme; the theme part does not expose its own widths. */
+const LN_REF_WIDTH_EMU: { [idx: string]: number } = { '1': 6350, '2': 12700, '3': 19050 };
 function parseLine(spPr: OpenXmlElement, lnElement: OpenXmlElement | undefined): ShapeLine {
     let ts335: any; let ts336: any; let ts337: any;
     if (lnElement === undefined) {
@@ -600,7 +927,12 @@ function parseLine(spPr: OpenXmlElement, lnElement: OpenXmlElement | undefined):
     // noFill inside a:ln == no line (EG_LineFillProperties choice).
     const lnNoFill: boolean = findSpPrElement(lnElement, A_NS, 'noFill') !== undefined;
     const lnSolid: OpenXmlElement = findSpPrElement(lnElement, A_NS, 'solidFill');
-    const kind: ShapeLine['kind'] = lnSolid !== undefined ? ShapeLineKind.Solid : ShapeLineKind.Theme;
+    const lnGrad: OpenXmlElement = lnSolid === undefined && !lnNoFill ? findSpPrElement(lnElement, A_NS, 'gradFill') : undefined;
+    const lnPatt: OpenXmlElement = lnSolid === undefined && !lnNoFill && lnGrad === undefined ? findSpPrElement(lnElement, A_NS, 'pattFill') : undefined;
+    const kind: ShapeLine['kind'] = lnSolid !== undefined ? ShapeLineKind.Solid
+        : (lnGrad !== undefined ? ShapeLineKind.Gradient : (lnPatt !== undefined ? ShapeLineKind.Patterned : ShapeLineKind.Theme));
+    const lnPattColors: { foreground: string | undefined; background: string | undefined; } = lnPatt === undefined
+        ? { foreground: undefined, background: undefined } : readPatternColors(lnPatt);
     const widthRaw: string = ((ts335 = lnElement.attributes.find((a: OpenXmlAttribute) => a.namespaceUri === '' && a.localName === 'w')), ts335 == null ? undefined : ts335.value);
     const widthEmu: Emus = widthRaw !== undefined && /^\d+$/.test(widthRaw)
         ? (Number.parseInt(widthRaw, 10) as Emus)
@@ -616,8 +948,12 @@ function parseLine(spPr: OpenXmlElement, lnElement: OpenXmlElement | undefined):
         findSpPrElement(lnElement, A_NS, 'bevel') !== undefined ||
         findSpPrElement(lnElement, A_NS, 'miter') !== undefined ||
         (dashEl !== undefined && dashRaw !== undefined && !isPresetLineDashWire(dashRaw));
+    const lnScheme: { name: string; mods: SchemeColorMods | undefined } = lnSolid !== undefined && solidFillSrgb(lnSolid) === undefined
+        ? readSchemeColor(lnSolid) : undefined;
     return {
         kind: lnNoFill ? ShapeLineKind.None : kind,
+        schemeColor: lnScheme === undefined ? undefined : lnScheme.name,
+        colorMods: lnScheme === undefined ? undefined : lnScheme.mods,
         widthEmu,
         srgbColor: lnSolid !== undefined ? solidFillSrgb(lnSolid) : undefined,
         alpha: lnSolid !== undefined ? solidFillAlpha(lnSolid) : undefined,
@@ -627,7 +963,29 @@ function parseLine(spPr: OpenXmlElement, lnElement: OpenXmlElement | undefined):
         beginArrowSize: head.size,
         endArrowType: tail.type,
         endArrowSize: tail.size,
+        ...(lnGrad !== undefined ? { gradient: parseGradientFill(lnGrad), fillSource: lnGrad } : {}),
+        ...(lnPatt !== undefined ? {
+            pattern: attrOf(lnPatt, 'prst'),
+            patternForeground: lnPattColors.foreground,
+            patternBackground: lnPattColors.background,
+            fillSource: lnPatt
+        } : {}),
         residual
+    };
+}
+/**
+ * Reads the `a:fgClr` / `a:bgClr` sRGB colours of an `a:pattFill`.
+ *
+ * @param {OpenXmlElement} patt - The `a:pattFill` element.
+ * @returns {Object} The foreground and background as 6 lowercase hex digits, when they are sRGB colours.
+ * @private
+ */
+function readPatternColors(patt: OpenXmlElement): { foreground: string | undefined; background: string | undefined; } {
+    const fg: OpenXmlElement = findSpPrElement(patt, A_NS, 'fgClr');
+    const bg: OpenXmlElement = findSpPrElement(patt, A_NS, 'bgClr');
+    return {
+        foreground: fg === undefined ? undefined : solidFillSrgb(fg),
+        background: bg === undefined ? undefined : solidFillSrgb(bg)
     };
 }
 function buildSrgbClr(val: string, alpha?: number | undefined): OpenXmlElement {
@@ -679,22 +1037,147 @@ function buildNoFill(): OpenXmlElement {
         children: []
     };
 }
+function aEl(localName: string, attributes: OpenXmlAttribute[], children: OpenXmlElement[]): OpenXmlElement {
+    return { kind: 'element', namespaceUri: A_NS, localName, prefix: 'a', attributes, namespaceDeclarations: [], children };
+}
+function valAttr(localName: string, value: string): OpenXmlAttribute {
+    return { namespaceUri: '', localName, prefix: '', value };
+}
 /**
- * Build the fill element for modeled fill MVP. Throws on non-solid/none kinds
- * (those go through residual).
+ * Builds an `a:gradFill` from a {@link GradientFillInfo} (used when no loaded element is available).
  *
- * @param {ShapeFill} fill - The fill.
+ * @param {GradientFillInfo} gradient - The gradient description.
+ * @returns {OpenXmlElement} The `a:gradFill` element.
+ * @private
+ */
+export function buildGradientFillElement(gradient: GradientFillInfo): OpenXmlElement {
+    const stops: OpenXmlElement[] = gradient.stops.map((stop: GradientStopInfo): OpenXmlElement => {
+        const alpha: number = Math.round(stop.opacity * 1000);
+        const mods: OpenXmlElement[] = alpha >= 0 && alpha < 100000 ? [aEl('alpha', [valAttr('val', String(alpha))], [])] : [];
+        const color: OpenXmlElement = stop.srgb !== undefined
+            ? aEl('srgbClr', [valAttr('val', stop.srgb.toLowerCase())], mods)
+            : aEl('schemeClr', [valAttr('val', stop.schemeColor === undefined ? 'phClr' : stop.schemeColor)], mods);
+        return aEl('gs', [valAttr('pos', String(Math.round(stop.position * 1000)))], [color]);
+    });
+    const children: OpenXmlElement[] = [aEl('gsLst', [], stops)];
+    if (gradient.shade === 'linear') {
+        const linAttrs: OpenXmlAttribute[] = [valAttr('ang', String(Math.round(gradient.angle * 60000)))];
+        if (gradient.scaled) {
+            linAttrs.push(valAttr('scaled', '1'));
+        }
+        children.push(aEl('lin', linAttrs, []));
+    } else if (gradient.shade !== undefined) {
+        children.push(aEl('path', [valAttr('path', gradient.shade)], []));
+    }
+    return aEl('gradFill', gradient.rotateWithShape ? [valAttr('rotWithShape', '1')] : [], children);
+}
+/**
+ * Builds an `a:pattFill` (used when no loaded element is available).
+ *
+ * @param {string | undefined} preset - The `ST_PresetPatternVal` token.
+ * @param {string | undefined} foreground - The foreground sRGB colour.
+ * @param {string | undefined} background - The background sRGB colour.
+ * @returns {OpenXmlElement} The `a:pattFill` element.
+ * @private
+ */
+export function buildPatternFillElement(
+    preset: string | undefined, foreground: string | undefined, background: string | undefined
+): OpenXmlElement {
+    const children: OpenXmlElement[] = [];
+    if (foreground !== undefined) {
+        children.push(aEl('fgClr', [], [buildSrgbClr(foreground)]));
+    }
+    if (background !== undefined) {
+        children.push(aEl('bgClr', [], [buildSrgbClr(background)]));
+    }
+    return aEl('pattFill', preset === undefined ? [] : [valAttr('prst', preset)], children);
+}
+/**
+ * Fill that can be written to `a:spPr`: solid, none, gradient or pattern.
+ *
+ * @private
+ */
+export type AuthoredFill = {
+    readonly kind: 'solid';
+    readonly srgb: string;
+    readonly alpha?: number | undefined;
+} | {
+    readonly kind: 'none';
+} | {
+    readonly kind: 'gradient';
+    readonly gradient: GradientFillInfo;
+    readonly source?: OpenXmlElement | undefined;
+} | {
+    readonly kind: 'pattern';
+    readonly preset: string | undefined;
+    readonly foreground?: string | undefined;
+    readonly background?: string | undefined;
+    readonly source?: OpenXmlElement | undefined;
+};
+/**
+ * Line that can be written to `a:ln`: solid, none, gradient or patterned.
+ *
+ * @private
+ */
+export type AuthoredLine = {
+    readonly kind: 'solid';
+    readonly widthEmu?: Emus | undefined;
+    readonly srgb: string;
+    readonly alpha?: number | undefined;
+    readonly dash?: LineDashing | undefined;
+    readonly cap?: LineCap | undefined;
+    readonly beginArrowType?: LineEndType | undefined;
+    readonly beginArrowSize?: LineEndSize | undefined;
+    readonly endArrowType?: LineEndType | undefined;
+    readonly endArrowSize?: LineEndSize | undefined;
+} | {
+    readonly kind: 'none';
+    readonly widthEmu?: Emus | undefined;
+    readonly cap?: LineCap | undefined;
+    readonly dash?: LineDashing | undefined;
+    readonly beginArrowType?: LineEndType | undefined;
+    readonly beginArrowSize?: LineEndSize | undefined;
+    readonly endArrowType?: LineEndType | undefined;
+    readonly endArrowSize?: LineEndSize | undefined;
+} | {
+    readonly kind: 'gradient' | 'patterned';
+    readonly widthEmu?: Emus | undefined;
+    readonly srgb?: string | undefined;
+    readonly alpha?: number | undefined;
+    readonly dash?: LineDashing | undefined;
+    readonly cap?: LineCap | undefined;
+    readonly beginArrowType?: LineEndType | undefined;
+    readonly beginArrowSize?: LineEndSize | undefined;
+    readonly endArrowType?: LineEndType | undefined;
+    readonly endArrowSize?: LineEndSize | undefined;
+    readonly gradient?: GradientFillInfo | undefined;
+    readonly pattern?: string | undefined;
+    readonly patternForeground?: string | undefined;
+    readonly patternBackground?: string | undefined;
+    readonly fillSource?: OpenXmlElement | undefined;
+};
+/**
+ * Build the fill element of `a:spPr`. Solid, none, gradient and pattern fills are supported; a loaded
+ * `a:gradFill` / `a:pattFill` is written back as it was read.
+ *
+ * @param {AuthoredFill} fill - The fill.
  * @returns {OpenXmlElement} The result.
  * @private
  */
-export function buildFillElement(fill: ShapeFill): OpenXmlElement {
+export function buildFillElement(fill: AuthoredFill): OpenXmlElement {
     if (fill.kind === 'solid') {
         return buildSolidFill(fill.srgb, fill.alpha);
     }
     if (fill.kind === 'none') {
         return buildNoFill();
     }
-    throw new DocxError('content/invalid-shape', `Only solid or noFill can be authored; kind "${String(fill.kind)}" is residual`);
+    if (fill.kind === 'gradient') {
+        return fill.source !== undefined ? fill.source : buildGradientFillElement(fill.gradient);
+    }
+    if (fill.kind === 'pattern') {
+        return fill.source !== undefined ? fill.source : buildPatternFillElement(fill.preset, fill.foreground, fill.background);
+    }
+    throw new DocxError('content/invalid-shape', `Fill kind "${String((fill as { kind: string }).kind)}" cannot be written`);
 }
 function buildHeadTail(localName: 'headEnd' | 'tailEnd', type: LineEndType | undefined, size: LineEndSize | undefined): OpenXmlElement | undefined {
     if (type === undefined && size === undefined) {
@@ -725,18 +1208,7 @@ function buildHeadTail(localName: 'headEnd' | 'tailEnd', type: LineEndType | und
  * @returns {OpenXmlElement} The result.
  * @private
  */
-export function buildLineElement(line: {
-    readonly kind: 'solid' | 'none';
-    readonly widthEmu?: Emus | undefined;
-    readonly srgb?: string | undefined;
-    readonly alpha?: number | undefined;
-    readonly dash?: LineDashing | undefined;
-    readonly cap?: LineCap | undefined;
-    readonly beginArrowType?: LineEndType | undefined;
-    readonly beginArrowSize?: LineEndSize | undefined;
-    readonly endArrowType?: LineEndType | undefined;
-    readonly endArrowSize?: LineEndSize | undefined;
-}): OpenXmlElement {
+export function buildLineElement(line: AuthoredLine): OpenXmlElement {
     const attributes: OpenXmlAttribute[] = [];
     if (line.widthEmu !== undefined) {
         if (line.widthEmu < 0 || line.widthEmu > LINE_WIDTH_MAX_EMU) {
@@ -758,6 +1230,16 @@ export function buildLineElement(line: {
             throw new DocxError('content/invalid-shape', 'Solid line requires an sRGB color');
         }
         children.push(buildSolidFill(line.srgb, line.alpha));
+    }
+    else if (line.kind === 'gradient') {
+        if (line.fillSource === undefined && line.gradient === undefined) {
+            throw new DocxError('content/invalid-shape', 'Gradient line requires a gradient');
+        }
+        children.push(line.fillSource !== undefined ? line.fillSource : buildGradientFillElement(line.gradient));
+    }
+    else if (line.kind === 'patterned') {
+        children.push(line.fillSource !== undefined ? line.fillSource
+            : buildPatternFillElement(line.pattern, line.patternForeground, line.patternBackground));
     }
     else {
         children.push(buildNoFill());
@@ -825,7 +1307,7 @@ export enum ArrowheadStyle {
 /**
  * Arrowhead size.
  *
- * @public
+ * @private
  */
 export enum ArrowheadSize {
     /** Specifies the small size. */

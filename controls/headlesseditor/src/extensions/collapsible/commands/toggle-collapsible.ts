@@ -13,7 +13,7 @@ import { PMCommandInternal, PMCommandContext } from '../../../core/commands/inte
 import { wrapTransaction } from '../../../pm/adapters/editor-state-adapter';
 import { PMEditorState, PMTransaction, PMNodeType, PMNode, PMSchema, TextSelection, PMSelection, ResolvedPos } from '../../../pm/pm-guard';
 import { isBlockConvertible } from '../../../core/commands/common';
-import { appendTrailingParagraphIfFinal } from '../../common';
+import { appendTrailingParagraphIfFinal } from '../../common/insert-trailing-paragraph';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 

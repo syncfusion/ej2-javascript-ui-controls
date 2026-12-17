@@ -9,30 +9,33 @@ import { WStyles, WStyle } from './format/style';
 import { WBorder } from './format/border';
 import { Layout } from './layout';
 import { L10n, isNullOrUndefined } from '@syncfusion/ej2-base';
-import { Page, Widget, ListTextElementBox, FieldElementBox, ParagraphWidget, HeaderFooterWidget,
-    EditRangeStartElementBox, CommentElementBox, CommentCharacterElementBox, ShapeElementBox,
-    TextFrame, BlockContainer, ContentControl, Footnote, FootnoteElementBox, FootNoteWidget, ShapeBase,
-    ImageElementBox, BodyWidget, LineWidget, TableWidget, TableRowWidget, TableCellWidget,
+import { Page, Widget, FieldElementBox, ParagraphWidget, HeaderFooterWidget, EditRangeStartElementBox,
+    CommentElementBox, CommentCharacterElementBox,
+    TextFrame, BlockContainer, ContentControl, Footnote, FootnoteElementBox, FootNoteWidget,
+    ImageElementBox, BodyWidget, TableWidget, TableRowWidget, TableCellWidget,
     ElementBox, BlockWidget, HeaderFooters, BookmarkElementBox, Rect } from './page';
-import { TextHelper, TextHeightInfo, TextSizeInfo } from './text-helper';
-import { ProtectionType, CompatibilityMode, TextAlignment, LayoutType, LineSpacingType, BaselineAlignment, HighlightColor, Strikethrough, Underline } from './base/types';
+import { TextHelper, TextHeightInfo } from './text-helper';
+import { WordDocument } from '@syncfusion/ej2-docx';
+import { DocumentFormatType, ProtectionType, CompatibilityMode, TextAlignment, LayoutType, BaselineAlignment, HighlightColor, Strikethrough, Underline } from './base/types';
 import { Themes } from './themes/themes';
 import { LayoutHelper, PageLayoutHelper } from './layout-helper';
 import { SfdtReader } from './parser/sfdt-reader';
-import { CharacterFormatProperties, ParagraphFormatProperties, SizeInfo, ExternalFontInfo, WebLayoutHelper, TextElementBox, WRowFormat } from './index';
-import { Optimized, Regular } from './index';
-import { LayoutHelperMethods, Point, BorderRenderInfo, ListCounterInfo } from './index';
+import { CharacterFormatProperties, ParagraphFormatProperties, ExternalFontInfo, PDFCanvasElement, PDFCanvasRenderingContext2D, WebLayoutHelper, TextElementBox, WRowFormat } from './index';
+import { ITextMeasurer, TextMeasurer } from './text-helpers/index';
+import { LayoutHelperMethods, BorderRenderInfo, ListCounterInfo } from './index';
+import { PdfDocument, PdfPageSettings, PdfMargins, PdfPage } from '@syncfusion/ej2-pdf';
 import { Renderer } from './render';
-import { DocumentCanvasRenderingContext2D } from './document-canvas';
 import { RevisionBase, RevisionHelperMethods } from './helper/revision-helper-methods';
-import { SelectionWidgetInfo } from './helper';
 import { EditorProperties } from './helper/document-editor-helper';
 import { DocumentEditorSettingsModel, DocumentSettingsModel, RevisionSettingsModel } from './helper/document-editor-settings';
 import { RendererHooks } from './helper/renderer-hooks';
-
-
+import { FontManager, Save } from '@syncfusion/ej2-file-utils';
+import { DocxParser } from './parser/docx-parser';
+import { DocxRevision } from './helper/revision-helper-methods';
+import { DocxToDomConverter } from './parser/docx-to-dom-converter';
+import { DocxParseResult } from './parser/docx-types';
 /**
- * @private
+ * Represents the class for Word/HTML to PDF conversion.
  */
 export class DocxRenderer {
     // Originated in editor
@@ -204,11 +207,6 @@ export class DocxRenderer {
      */
     public currentPage: Page = undefined;
     /**
-     * Gets the BodyWidget.
-     *
-     * @returns {BodyWidget[]} - Returns document BodyWidgets.
-     */
-    /**
      * @private
      * @returns {BodyWidget[]} BodyWidget[]
      */
@@ -233,11 +231,6 @@ export class DocxRenderer {
     }
 
     /**
-     * Gets the current rendering page.
-     *
-     * @returns {Page} - Returns current rendering page.
-     */
-    /**
      * @private
      * @returns {Page} Page
      */
@@ -260,6 +253,13 @@ export class DocxRenderer {
      * @private
      */
     public parser: SfdtReader;
+    /**
+     * Optional hook that wraps each revision built from a DOCX into the host's own revision type.
+     * Used only by openDocx; independent of the SFDT parser.
+     *
+     * @private
+     */
+    public revisionFactory: (source: DocxRevision) => any = undefined;
     /**
      * @private
      */
@@ -306,6 +306,14 @@ export class DocxRenderer {
      * @private
      */
     public cryptAlgorithmSid: string = '';
+    /**
+     * @private
+     */
+    public cryptProviderType: string = '';
+    /**
+     * @private
+     */
+    public cryptSpinCount: string = '';
     /**
      * @private
      */
@@ -424,6 +432,10 @@ export class DocxRenderer {
     /**
      * @private
      */
+    public hasRtfDefaultCharacterProperties: boolean = false;
+    /**
+     * @private
+     */
     public compatibilityMode: CompatibilityMode = 'Word2013';
     /**
      * @private
@@ -451,12 +463,12 @@ export class DocxRenderer {
     public abstractLists: WAbstractList[] = [];
 
     /**
-     * Holds regular or optimized module based on DocumentEditorSettting `enableOptimizedTextMeasuring` property.
+     * Holds the text measurer supplied by the host.
      */
     /**
      * @private
      */
-    public textMeasureHelper: Regular | Optimized
+    public textMeasureHelper: ITextMeasurer
 
     /**
      * @private
@@ -591,6 +603,7 @@ export class DocxRenderer {
     public currentDocumentLoadId: number = 0;
     /**
      * Shared with the editor when one is present. The editor clears these ids.
+     *
      * @private
      */
     public scheduledTimeouts: { [key: number]: number[] } = {};
@@ -638,12 +651,14 @@ export class DocxRenderer {
     //#endregion
     /**
      * Overrides the global culture and localization value for this component. Default global culture is 'en-US'.
+     *
      * @private
      */
     public locale: string = '';
     /**
      * Default locale strings used when the editor has not assigned its locale object.
      * The editor owns the full map and assigns it in setRendererProperties.
+     *
      * @private
      */
     public defaultLocale: Object = {
@@ -704,6 +719,136 @@ export class DocxRenderer {
     public get selectionContext(): CanvasRenderingContext2D {
         return this.selectionCanvas.getContext('2d');
     }
+
+    /**
+     * Exports the document as a PDF file and downloads it.
+     *
+     * Note:
+     * A document must be loaded using `docxRenderer.open()` before calling this method. Supported document formats are DOCX and HTML.
+     *
+     * @param {string} fileName - Specifies the name of the exported PDF file. The `.pdf` extension is added when it is missing.
+     * @returns {void}
+     */
+    public exportAsPdf(fileName: string): void {
+        this.exportAsPdfBlob().then((blob: Blob): void => {
+            const lowerName: string = fileName.toLowerCase();
+            const name: string = lowerName.length >= 4 && lowerName.lastIndexOf('.pdf') === lowerName.length - 4
+                ? fileName
+                : (fileName + '.pdf');
+            Save.save(name, blob as any);
+        });
+    }
+
+    /**
+     * Exports the document as a PDF Blob.
+     *
+     * Note:
+     * A document must be loaded using `docxRenderer.open()` before calling this method. Supported document formats are DOCX and HTML.
+     *
+     * @returns {Promise<Blob>} Returns a promise that resolves to the generated PDF file as a Blob.
+     */
+    public async exportAsPdfBlob(): Promise<Blob> {
+        const pdfDocument: PdfDocument = await this.exportPdfDocumentInternal();
+
+        try {
+            const data: Uint8Array = pdfDocument.save();
+            return new Blob([data], { type: 'application/pdf' });
+        } finally {
+            pdfDocument.destroy();
+        }
+    }
+
+    /**
+     * Exports the document as a PDF document instance.
+     *
+     * Note:
+     * A document must be loaded using `docxRenderer.open()` before calling this method. Supported document formats are DOCX and HTML.
+     *
+     * @returns {Promise<PdfDocument>} Returns a promise that resolves to the generated PDF document instance.
+     */
+    public async exportAsPdfDocument(): Promise<PdfDocument> {
+        return this.exportPdfDocumentInternal();
+    }
+
+    /**
+     * Generates and renders the document as a PDF document instance.
+     *
+     * @private
+     * @returns {Promise<PdfDocument>} Returns a promise that resolves to the generated PDF document instance.
+     */
+    private async exportPdfDocumentInternal(): Promise<PdfDocument> {
+        if (isNullOrUndefined(this.viewer) ||
+            isNullOrUndefined(this) ||
+            isNullOrUndefined(this.render)) {
+            throw new Error('Invalid operation.');
+        }
+
+        // PDF is page-oriented: always paginate with Page Layout.
+        const wasWebLayout: boolean = this.layoutType === 'Continuous';
+        const pdfDocument: PdfDocument = new PdfDocument();
+        const render: any = this.render;
+        render.isPdfExporting = true;
+        let pdfCanvas: PDFCanvasElement | null = null;
+        try {
+            if (wasWebLayout) {
+                // Swapping the viewer alone keeps the web-layout pages, so lay the document out again as pages.
+                this.viewer.isWebPrinting = true;
+                const sections: BodyWidget[] = this.combineSection();
+                this.viewer = new PageLayoutHelper(this);
+                this.layoutType = 'Pages';
+                await this.layout.layoutItems(sections, false);
+            }
+            const pages: Page[] = this.pages;
+            for (let i: number = 0; i < pages.length; i++) {
+                const page: Page = pages[i as number];
+                const widthPx: number = page.boundingRectangle.width;
+                const heightPx: number = page.boundingRectangle.height;
+                const widthPt: number = PDFCanvasRenderingContext2D.convertPixelToPoint(widthPx);
+                const heightPt: number = PDFCanvasRenderingContext2D.convertPixelToPoint(heightPx);
+                const pageSettings: PdfPageSettings = new PdfPageSettings();
+                pageSettings.size = { width: widthPt, height: heightPt };
+                pageSettings.margins = new PdfMargins(0);
+                const pdfPage: PdfPage = pdfDocument.addPage(pageSettings);
+                pdfCanvas = render.pageCanvas as PDFCanvasElement;
+                pdfCanvas.width = widthPx;
+                pdfCanvas.height = heightPx;
+                pdfCanvas.setDocument(pdfDocument);
+                pdfCanvas.setGraphics(pdfPage.graphics);
+                const context: any = pdfCanvas.getContext('2d');
+                context.fillStyle = '#FFFFFF';
+                context.fillRect(0, 0, widthPx, heightPx);
+                this.render.renderWidgets(page, 0, 0, widthPx, heightPx);
+            }
+            return pdfDocument;
+        } catch (error) {
+            pdfDocument.destroy();
+            throw error;
+        } finally {
+            if (!pdfCanvas) {
+                pdfCanvas = render.pdfExportPageCanvas as PDFCanvasElement;
+            }
+            render.isPdfExporting = false;
+            if (pdfCanvas &&
+                typeof pdfCanvas.getUsedFontKeys === 'function') {
+                const fontKeys: string[] | undefined =
+                    pdfCanvas.getUsedFontKeys();
+                if (fontKeys && Array.isArray(fontKeys)) {
+                    for (let i: number = 0; i < fontKeys.length; i++) {
+                        FontManager.removeFont(fontKeys[i as number]);
+                    }
+                    pdfCanvas.clearUsedFontKeys();
+                }
+            }
+            if (wasWebLayout) {
+                const sections: BodyWidget[] = this.combineSection();
+                this.viewer = new WebLayoutHelper(this);
+                this.layoutType = 'Continuous';
+                await this.layout.layoutItems(sections, false);
+                this.viewer.isWebPrinting = false;
+            }
+        }
+    }
+
     /**
      * @private
      */
@@ -713,6 +858,7 @@ export class DocxRenderer {
         this.documentSettings = new DocumentSettingsModel();
         this.hooks = new RendererHooks();
         this.parser = new SfdtReader(this);
+        this.textMeasureHelper = new TextMeasurer();
         this.pages = [];
         this.lists = [];
         this.abstractLists = [];
@@ -739,7 +885,6 @@ export class DocxRenderer {
         this.endnoteCollection = [];
         this.themes = new Themes();
         this.images = new Dictionary<number, string[]>();
-        this.textMeasureHelper = new Optimized(this);
         this.viewer = new PageLayoutHelper(this);
         this.render = new Renderer(this);
         this.initializeComponents();
@@ -779,57 +924,196 @@ export class DocxRenderer {
         this.preDefinedStyles.add('Footer', '{"type":"Paragraph","name":"Footer","basedOn":"Normal","next":"Footer","paragraphFormat":{"afterSpacing":0,"lineSpacing":1,"lineSpacingType":"Multiple"}}');
     }
     /**
-     * Opens the specified document.
+     * Opens an existing document for conversion.
      *
-     * @private
-     * @param {string | Blob} data - data
-     * @returns {void}
+     * The type of `data` determines how it is processed:
+     * - `WordDocument`: ej2-docx Word document instance.
+     * - `Uint8Array` or `ArrayBuffer`: DOCX document bytes.
+     * - `string` with `{ format: 'Docx' }`: Base64-encoded DOCX document.
+     * - `string` with `{ format: 'Html' }`: HTML content that is converted to a document.
+     * - `string` with `{ format: 'Sfdt' }`: SFDT document content. This is also used when no format is given.
+     * - `Blob` or `File`: DOCX or SFDT document content.
+     *
+     * If `data` is `null` or `undefined`, no action is performed.
+     * The promise resolves after the document is loaded, laid out, and rendered.
+     *
+     * @param {string | Uint8Array | ArrayBuffer | Blob | WordDocument} data - Specifies the document content.
+     * @param {DocumentFormatType} [format] - Specifies the format of a string input. Ignored for other input types.
+     * It is an optional parameter.
+     * @returns {Promise<void>} A promise that resolves when rendering is complete.
      */
-    public open(data: string | Blob ): void {
-        if (isNullOrUndefined(data)) {
+    public async open(data: string | Uint8Array | ArrayBuffer | Blob | WordDocument, format?: DocumentFormatType): Promise<void> {
+        const sections: BodyWidget[] = await this.openInternal(data, format);
+        if (isNullOrUndefined(sections)) {
             return;
         }
-        if (typeof data === 'string' || typeof data === 'object') {
-            if (data instanceof Blob) {
-                // Handle generic Blob objects
-                this.handleBlobOpen(data);
-            }
-            else {
-                const incrementalOps: Record<string, object[]> = {};
-                this.setDefaultDocumentFormat();
-                this.sections = this.parser.convertJsonToDocument(data as string, incrementalOps);
-                // this.layout.layoutItems(this.sections, false);
-                // this.render.renderWidgets(this.pages[0], 0, 0, 816, 1056);
-            }
+        await this.layoutAndRender(sections);
+    }
+
+    private async layoutAndRender(sections: BodyWidget[]): Promise<void> {
+        await this.layout.layoutItems(sections, false);
+        if (typeof document === 'undefined') {
+            // Node.js has no canvas to draw on; pages are drawn only by exportAsPdf.
+            return;
         }
-        return;
+        // for (let i: number = 0; i < this.pages.length; i++) {
+        //     const page: Page = this.pages[i as number];
+        //     this.render.renderWidgets(page, 0, 0, page.boundingRectangle.width, page.boundingRectangle.height);
+        // }
     }
 
     /**
-     * Handles opening of Blob objects
+     * Opens a document from any of the supported inputs and returns its sections without laying them out.
+     * An SFDT string is converted before the call returns. A binary or Blob input is read asynchronously,
+     * so a Promise is returned.
+     * The sections are also stored in `sections`.
      *
      * @private
-     * @param {Blob} blob - blob
-     * @returns {void}
+     * @param {string|Uint8Array|ArrayBuffer|Blob|WordDocument} data Document content.
+     * @param {DocumentFormatType} [format] String input format ('Docx' for Base64, 'Sfdt' or 'Html').
+     * @returns {Array|Promise} The document sections or a promise that resolves to them.
      */
-    private handleBlobOpen(blob: Blob): void {
-        const reader: FileReader = new FileReader();
-        reader.onload = () => {
-            try {
-                const result: string = reader.result as string;
-                // Try to parse as SFDT (JSON)
-                JSON.parse(result);
-                this.open(result);
-            } catch (error) {
-                console.error('Failed to parse blob as SFDT:', error);
-                // Could implement additional format detection here
+    public openInternal(
+        data: string | Uint8Array | ArrayBuffer | Blob | WordDocument,
+        format?: DocumentFormatType
+    ): BodyWidget[] | Promise<BodyWidget[]> {
+        if (isNullOrUndefined(data)) {
+            return undefined;
+        }
+        if (!isNullOrUndefined(this.getSections())) {
+            this.clearDocumentItems();
+        }
+        if (data instanceof WordDocument) {
+            return this.openWordDocument(data);
+        }
+        if (typeof data === 'string') {
+            if (format === 'Docx') {
+                return this.openDocxSections(this.base64ToBytes(data));
             }
-        };
-        reader.onerror = () => {
-            console.error('Failed to read blob');
-        };
-        reader.readAsText(blob);
+            if (format === 'Html') {
+                // UTF-8 bytes of the HTML text; EJ2-Docx converts them to a document.
+                const html: string = unescape(encodeURIComponent(data));
+                const bytes: Uint8Array = new Uint8Array(html.length);
+                for (let i: number = 0; i < html.length; i++) {
+                    bytes[parseInt(i.toString(), 10)] = html.charCodeAt(i);
+                }
+                return this.openDocxSections(bytes);
+            }
+            this.openSfdt(data);
+            return this.sections;
+        }
+        if (data instanceof ArrayBuffer) {
+            return this.openDocxSections(new Uint8Array(data));
+        }
+        if (data instanceof Uint8Array) {
+            return this.openDocxSections(data);
+        }
+        if (typeof Blob !== 'undefined' && data instanceof Blob) {
+            return this.readBlob(data).then((bytes: Uint8Array): BodyWidget[] | Promise<BodyWidget[]> => {
+                const detector: DocxParser = new DocxParser();
+                if (detector.isValidDocxData(bytes) || detector.isHtmlData(bytes)) {
+                    return this.openDocxSections(bytes);
+                }
+                this.openSfdt(this.bytesToText(bytes));
+                return this.sections;
+            });
+        }
+        if (typeof data === 'object') {
+            // An already parsed SFDT object (or a zipped `{ sfdt }` wrapper), as accepted by the SFDT reader.
+            this.openSfdt(data as unknown as string);
+            return this.sections;
+        }
+        throw new Error('Unsupported document data. '
+            + 'Use a WordDocument, Uint8Array, ArrayBuffer, Base64 string, SFDT string or object, Blob or File.');
     }
+
+    private openWordDocument(document: WordDocument): BodyWidget[] {
+        const converter: DocxToDomConverter = new DocxToDomConverter(this);
+        // Let the host (DocumentEditor) wrap revisions into its own revision type.
+        converter.revisionFactory = this.revisionFactory;
+        this.sections = converter.convertDocumentToDom(document);
+        return this.sections;
+    }
+
+    private async openDocxSections(data: Uint8Array): Promise<BodyWidget[]> {
+        await this.openDocx(data);
+        return this.sections;
+    }
+
+    private openSfdt(sfdt: string): void {
+        const incrementalOps: Record<string, object[]> = {};
+        this.setDefaultDocumentFormat();
+        this.sections = this.parser.convertJsonToDocument(sfdt, incrementalOps);
+    }
+
+    private base64ToBytes(base64: string): Uint8Array {
+        // The data URL prefix is optional.
+        const comma: number = base64.indexOf(',');
+        const binary: string = atob((base64.indexOf('data:') === 0 && comma >= 0 ? base64.substring(comma + 1) : base64).replace(/\s/g, ''));
+        const bytes: Uint8Array = new Uint8Array(binary.length);
+        for (let i: number = 0; i < binary.length; i++) {
+            bytes[parseInt(i.toString(), 10)] = binary.charCodeAt(i);
+        }
+        return bytes;
+    }
+
+    private bytesToText(bytes: Uint8Array): string {
+        let text: string = '';
+        const chunk: number = 8192;
+        for (let i: number = 0; i < bytes.length; i += chunk) {
+            text += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk) as unknown as number[]);
+        }
+        // The bytes are UTF-8; decode them to characters.
+        try {
+            return decodeURIComponent(escape(text));
+        } catch (error) {
+            return text;
+        }
+    }
+
+    private readBlob(blob: Blob): Promise<Uint8Array> {
+        if (typeof FileReader === 'undefined') {
+            // Node.js has no FileReader.
+            // The project's TypeScript DOM typings predate Blob.arrayBuffer, so it is typed here.
+            return (blob as Blob & { arrayBuffer(): Promise<ArrayBuffer> }).arrayBuffer().then(
+                (buffer: ArrayBuffer) => new Uint8Array(buffer));
+        }
+        return new Promise((resolve: (value: Uint8Array) => void, reject: (reason?: unknown) => void) => {
+            const reader: FileReader = new FileReader();
+            reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+            reader.onerror = () => reject(new Error('Failed to read file'));
+            reader.readAsArrayBuffer(blob);
+        });
+    }
+
+    /**
+     *
+     * Opens DOCX data by converting it straight to layout-ready widgets (no SFDT step) using EJ2-Docx.
+     * The resulting sections are stored in `sections`.
+     *
+     * @private
+     * @param {Blob | Uint8Array} data - The DOCX file, blob or bytes.
+     * @returns {Promise<void>} Resolves when the sections are built.
+     */
+    public async openDocx(data: Blob | Uint8Array): Promise<void> {
+        let bytes: Uint8Array;
+        if (data instanceof Uint8Array) {
+            bytes = data;
+        } else {
+            bytes = await this.readBlob(data);
+        }
+        const parser: DocxParser = new DocxParser();
+        const result: DocxParseResult = parser.parseDocx(bytes);
+        if (!result.success) {
+            const errMsg: string = result.error || 'Unknown error';
+            throw new Error(errMsg);
+        }
+        const converter: DocxToDomConverter = new DocxToDomConverter(this);
+        // Let the host (DocumentEditor) wrap revisions into its own revision type.
+        converter.revisionFactory = this.revisionFactory;
+        this.sections = converter.convertDocumentToDom(result.document);
+    }
+
     /**
      * Copies the active Format Painter cursor onto a canvas attached after the mode starts.
      *
@@ -850,7 +1134,6 @@ export class DocxRenderer {
      * @returns {void}
      */
     public clearDocumentItems(): void {
-
         this.editRanges.clear();
         this.headersFooters = [];
         this.fields = [];
@@ -1092,6 +1375,7 @@ export class DocxRenderer {
     }
     /**
      * Gets the bookmarks.
+     *
      * @private
      * @param {boolean} includeHidden - includeHidden
      * @returns {string[]} string[]
@@ -1106,9 +1390,28 @@ export class DocxRenderer {
         }
         return bookmarks;
     }
+    /**
+     * Converts the specified image data to a Base64 string with the given dimensions.
+     *
+     * @private
+     * @param {string} base64String - Specifies the source Base64 image string.
+     * @param {number} width - Specifies the width of the image.
+     * @param {number} height - Specifies the height of the image.
+     * @returns {Promise<string>} Returns the processed Base64 image string.
+     */
     public async getBase64(base64String: string, width: number, height: number): Promise<string> {
         void width;
         void height;
+        if (typeof document === 'undefined') {
+            // Node.js: no Image or canvas; the PDF canvas decodes the original bytes, so only download them.
+            const response: Response = await fetch(base64String, { cache: 'no-cache' });
+            const bytes: Uint8Array = new Uint8Array(await response.arrayBuffer());
+            let binary: string = '';
+            for (let i: number = 0; i < bytes.length; i += 8192) {
+                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192) as unknown as number[]);
+            }
+            return 'data:' + (response.headers.get('content-type') || 'image/png') + ';base64,' + btoa(binary);
+        }
         return new Promise<string>((resolve: (value: string) => void, reject: (reason?: unknown) => void) => {
             const drawImage: HTMLImageElement = new Image();
             drawImage.onload = (): void => {
@@ -1143,6 +1446,7 @@ export class DocxRenderer {
     }
     /**
      * Stores the setTimeOut id when asynchronous process.
+     *
      * @private
      * @param {number} loadId - loadId
      * @param {number} timeoutId - timeoutId
@@ -1223,6 +1527,7 @@ export class DocxRenderer {
     /**
      * Removes specified page.
      *
+     * @private
      * @param {Page} page - Specifies page to remove
      * @returns {void}
      */
@@ -1282,6 +1587,7 @@ export class DocxRenderer {
     /**
      * Inserts page in specified index.
      *
+     * @private
      * @param {number} index - Specifes index to insert page
      * @param {Page} page - Page to insert.
      * @returns {void}
@@ -1565,16 +1871,96 @@ export class DocxRenderer {
             return this.layout.getAsLetter(value).toUpperCase();
         case 'LetterLower':
             return this.layout.getAsLetter(value).toLowerCase();
+        case 'Ordinal':
+            return value.toString() + this.getEnglishOrdinalSuffix(value);
+        case 'CardinalText':
+        case 'CardText':
+            return this.getEnglishNumberWords(value, false);
+        case 'OrdinalText':
+        case 'OrdText':
+            return this.getEnglishNumberWords(value, true);
+        case 'NumberInDash':
+            return '- ' + value.toString() + ' -';
+        case 'Chicago':
+            return this.getChicagoSymbol(value);
         default:
             return value.toString();
         }
     }
+    private getEnglishOrdinalSuffix(value: number): string {
+        const lastTwo: number = value % 100;
+        if (lastTwo >= 11 && lastTwo <= 13) {
+            return 'th';
+        }
+        const suffixes: { [key: number]: string } = { 1: 'st', 2: 'nd', 3: 'rd' };
+        return suffixes[value % 10] || 'th';
+    }
+    /**
+     * Chicago style: * † ‡ § then the same symbols doubled, tripled and so on.
+     *
+     * @param {number} value - Footnote number.
+     * @returns {string} The corresponding Chicago-style symbol sequence.
+     */
+    private getChicagoSymbol(value: number): string {
+        const symbols: string[] = ['*', '\u2020', '\u2021', '\u00A7'];
+        if (value < 1) {
+            return value.toString();
+        }
+        const symbol: string = symbols[(value - 1) % symbols.length];
+        let result: string = '';
+        for (let i: number = 0; i <= Math.floor((value - 1) / symbols.length); i++) {
+            result += symbol;
+        }
+        return result;
+    }
+    /**
+     * Writes a number below one million in English words, as the cardinal (one)
+     * or the ordinal (first) form.
+     *
+     * @param {number} value - Number to convert.
+     * @param {boolean} ordinal - Indicates whether to return the ordinal form.
+     * @returns {string} The number written in English words.
+     */
+    private getEnglishNumberWords(value: number, ordinal: boolean): string {
+        if (value < 0 || value >= 1000000) {
+            return value.toString();
+        }
+        const ones: string[] = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven',
+            'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+        const tens: string[] = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+        const words: string[] = [];
+        const rest: number = value % 1000;
+        const thousands: number = Math.floor(value / 1000);
+        if (thousands > 0) {
+            words.push(this.getEnglishNumberWords(thousands, false) + ' thousand');
+        }
+        if (Math.floor(rest / 100) > 0) {
+            words.push(ones[Math.floor(rest / 100)] + ' hundred');
+        }
+        const below: number = rest % 100;
+        if (below > 0 || words.length === 0) {
+            words.push(below < 20 ? ones[below as number] : tens[Math.floor(below / 10)] + (below % 10 ? '-' + ones[below % 10] : ''));
+        }
+        let text: string = words.join(' ');
+        if (ordinal) {
+            const irregular: { [key: string]: string } = {
+                one: 'first', two: 'second', three: 'third', five: 'fifth', eight: 'eighth', nine: 'ninth', twelve: 'twelfth'
+            };
+            const match: RegExpMatchArray | null = text.match(/([a-z]+)$/);
+            const last: string = match ? match[1] : '';
+            if (irregular[last as string]) {
+                text = text.slice(0, text.length - last.length) + irregular[last as string];
+            } else if (/y$/.test(last)) {
+                text = text.slice(0, text.length - 1) + 'ieth';
+            } else {
+                text += 'th';
+            }
+        }
+        return text.charAt(0).toUpperCase() + text.slice(1);
+    }
     /**
      * Get Next paragraph in block
      *
-     * @returns {ParagraphWidget}
-     */
-    /**
      * @private
      * @param {BlockWidget} block - block
      * @returns {ParagraphWidget} ParagraphWidget
@@ -1596,6 +1982,7 @@ export class DocxRenderer {
     }
     /**
      * Get Next paragraph from cell
+     *
      * @private
      * @param {TableCellWidget} cell - cell
      * @returns {ParagraphWidget} ParagraphWidget
@@ -1630,6 +2017,7 @@ export class DocxRenderer {
     }
     /**
      * Get next paragraph in bodyWidget
+     *
      * @private
      * @param {BodyWidget} section - section
      * @returns {ParagraphWidget} ParagraphWidget
@@ -1670,6 +2058,7 @@ export class DocxRenderer {
     }
     /**
      * Get next paragraph for row
+     *
      * @private
      * @param {BlockWidget} row - row
      * @returns {ParagraphWidget} ParagraphWidget
@@ -1709,6 +2098,7 @@ export class DocxRenderer {
 
     /**
      * Destroys the internal objects maintained for control.
+     *
      * @private
      * @returns {void}
      */
@@ -2064,6 +2454,7 @@ export class DocxRenderer {
     }
     /**
      * Get first paragraph in cell
+     *
      * @private
      * @param {TableCellWidget} cell - cell
      * @returns {ParagraphWidget} ParagraphWidget
@@ -2078,6 +2469,7 @@ export class DocxRenderer {
     }
     /**
      * Get first paragraph in first cell
+     *
      * @private
      * @param {TableWidget} table - table
      * @returns {ParagraphWidget} ParagraphWidget
@@ -2093,6 +2485,7 @@ export class DocxRenderer {
     }
     /**
      * Get last paragraph in last cell
+     *
      * @private
      * @param {TableWidget} table - table
      * @returns {ParagraphWidget} ParagraphWidget
@@ -2108,6 +2501,7 @@ export class DocxRenderer {
     }
     /**
      * Get first paragraph in block
+     *
      * @private
      * @param {BlockWidget} block - block
      * @returns {ParagraphWidget} ParagraphWidget
@@ -2153,6 +2547,7 @@ export class DocxRenderer {
     }
     /**
      * Get first paragraph in last row
+     *
      * @private
      * @param {TableWidget} table - table
      * @returns {ParagraphWidget} ParagraphWidget
@@ -2168,6 +2563,7 @@ export class DocxRenderer {
     }
     /**
      * Add the given WStyle Object ot stylesMap Dictionary
+     *
      * @private
      * @param {WStyle} style - style
      * @returns {void}

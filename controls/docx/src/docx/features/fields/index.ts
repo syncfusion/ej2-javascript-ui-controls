@@ -1,4 +1,5 @@
 import { CharacterFormat } from '../document/character-format';
+import { EntityType } from '../document/entity-type';
 import { DetachedObjectError, DocxError } from '../../core/errors/docx-error';
 import { registerAlwaysOnBodyFeatureBootstrap } from '../document/body-always-on';
 import { ParagraphElementType, registerParagraphElementClassifier } from '../document/element-type';
@@ -11,6 +12,8 @@ import {
     ParagraphItem,
     FeatureRunParagraphItem,
     TextRange,
+    parseTextRangeGroup,
+    serializeParagraphItems,
     serializeTextRange
 } from '../document/text-range';
 import { elementChildren, isWml, isWmlNamespace, WML, textContent, wValAttribute, wmlAttr, wmlElement, xmlSpaceIsPreserve, xmlSpacePreserve } from '../document/wml';
@@ -36,10 +39,7 @@ import {
     TextFormField,
     TextFormFieldType,
     TextFormat,
-    DropDownCollection,
-    DropDownItem,
-    FormFieldType,
-    FormFieldsCollection
+    FormFieldType
 } from './paragraph-field';
 export {
     Field,
@@ -62,8 +62,10 @@ export {
 } from './paragraph-field';
 export { FormField } from './paragraph-field';
 import { Picture } from '../images/index';
+import { registerPictureHyperlinkResolver } from '../images/caption-host';
 import { FeatureId } from '../../core/registry/feature-registry';
 import { PartName } from '../../core/opc/part-name';
+
 const FIELDS: FeatureId = featureId('fields');
 const HYPERLINKS: FeatureId = featureId('hyperlinks');
 const SUPPORTED_FIELD_TYPES: ReadonlyMap<string, FieldType> = new Map([
@@ -84,6 +86,7 @@ const SUPPORTED_FIELD_TYPES: ReadonlyMap<string, FieldType> = new Map([
     [FieldType.FieldBarCode, FieldType.FieldBarCode],
     [FieldType.FieldComments, FieldType.FieldComments],
     [FieldType.FieldDocProperty, FieldType.FieldDocProperty],
+    [FieldType.FieldEmbed, FieldType.FieldEmbed],
     [FieldType.FieldCompare, FieldType.FieldCompare],
     [FieldType.FieldCreateDate, FieldType.FieldCreateDate],
     [FieldType.FieldData, FieldType.FieldData],
@@ -221,6 +224,15 @@ type SimpleFieldInlineItem = {
  * @private
  */
 class SimpleField extends ParagraphItem implements FeatureInline {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.Field;
+    }
     private readonly runOwner: SimpleFieldRunOwner;
     private readonly extras: OpenXmlElement[];
     private readonly items: SimpleFieldInlineItem[];
@@ -687,12 +699,16 @@ export class LegacyMergeField extends LegacyField {
     }
 }
 /**
+ * Transitional hyperlink relationship (ECMA-376-4 §9.2.1).
+ *
  * @private
- * Transitional hyperlink relationship (ECMA-376-4 §9.2.1). */
+ */
 export const HYPERLINK_RELATIONSHIP_TYPE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink';
 /**
+ * Strict hyperlink relationship.
+ *
  * @private
- * Strict hyperlink relationship. */
+ */
 const STRICT_HYPERLINK_RELATIONSHIP_TYPE: string = 'http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink';
 const HYPERLINK_RELATIONSHIP_TYPES: string[] = [
     HYPERLINK_RELATIONSHIP_TYPE,
@@ -700,8 +716,8 @@ const HYPERLINK_RELATIONSHIP_TYPES: string[] = [
 ];
 const R_NS: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 type HyperlinkInlineItem = {
-    readonly type: 'textRange';
-    readonly run: TextRange;
+    readonly type: 'content';
+    readonly items: ParagraphItem[];
 } | {
     readonly type: 'opaque';
     readonly xml: OpenXmlElement;
@@ -709,34 +725,33 @@ type HyperlinkInlineItem = {
 interface HyperlinkRelationshipEntry {
     readonly relationshipId: RelationshipId;
     readonly target: string;
+    readonly targetMode?: TargetMode | undefined;
     readonly relationshipType: string;
     pendingRelationship: OpcRelationship | undefined;
 }
 class HyperlinkRunOwner {
-    private runs: TextRange[] = [];
+    private content: ParagraphItem[] = [];
     assertAttachedItem(target: ParagraphItem): void {
-        if (!(target instanceof TextRange) || this.runs.indexOf(target) < 0) {
-            throw new DetachedObjectError('This run is no longer in its hyperlink');
+        if (this.content.indexOf(target) < 0) {
+            throw new DetachedObjectError('This item is no longer in its hyperlink');
         }
     }
-    appendRun(): TextRange {
-        const run: TextRange = new TextRange(this);
-        this.runs = [...this.runs, run];
-        return run;
+    listItems(): ReadonlyArray<ParagraphItem> {
+        return this.content;
     }
     listRuns(): ReadonlyArray<TextRange> {
-        return this.runs;
+        return this.content.filter((item: ParagraphItem): item is TextRange => item instanceof TextRange);
     }
     detachRuns(): void {
-        for (const run of this.runs) {
-            run.detach();
+        for (const item of this.content) {
+            item.detach();
         }
-        this.runs = [];
+        this.content = [];
     }
-    hydrateRuns(runs: TextRange[]): void {
-        this.runs = runs;
-        for (const run of runs) {
-            run.attach(this);
+    hydrateItems(items: ParagraphItem[]): void {
+        this.content = items;
+        for (const item of items) {
+            item.attach(this);
         }
     }
 }
@@ -787,6 +802,15 @@ interface HyperlinkInlineInit {
  * @public
  */
 export class Hyperlink extends ParagraphItem implements FeatureInline {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.Field;
+    }
     private readonly fieldValue: Field | LegacyField | undefined;
     private readonly pictureValue: Picture | undefined;
     private pictureTypeValue: HyperlinkType;
@@ -807,16 +831,22 @@ export class Hyperlink extends ParagraphItem implements FeatureInline {
      */
     readonly tooltip: string | undefined;
     /**
+     * Location in target document (`w:docLocation`); preserved.
+     *
      * @private
-     * Location in target document (`w:docLocation`); preserved. */
+     */
     readonly docLocation: string | undefined;
     /**
+     * Target frame (`w:tgtFrame`); preserved.
+     *
      * @private
-     * Target frame (`w:tgtFrame`); preserved. */
+     */
     readonly tgtFrame: string | undefined;
     /**
+     * Whether the target is added to browser history (`w:history`).
+     *
      * @private
-     * Whether the target is added to browser history (`w:history`). */
+     */
     readonly history: boolean | undefined;
     /**
      * @private
@@ -869,16 +899,16 @@ export class Hyperlink extends ParagraphItem implements FeatureInline {
     clone(): Hyperlink {
         if (this.runOwner !== undefined) {
             const owner: HyperlinkRunOwner = new HyperlinkRunOwner();
-            const runs: TextRange[] = [];
+            const cloned: ParagraphItem[] = [];
             const items: HyperlinkInlineItem[] = this.inlineItems.map((item: HyperlinkInlineItem): HyperlinkInlineItem => {
-                if (item.type === 'textRange') {
-                    const run: TextRange = item.run.clone();
-                    runs.push(run);
-                    return { type: 'textRange', run };
+                if (item.type === 'content') {
+                    const copies: ParagraphItem[] = item.items.map((content: ParagraphItem): ParagraphItem => content.clone());
+                    cloned.push(...copies);
+                    return { type: 'content', items: copies };
                 }
                 return item;
             });
-            owner.hydrateRuns(runs);
+            owner.hydrateItems(cloned);
             return new Hyperlink({
                 runOwner: owner,
                 items,
@@ -908,8 +938,22 @@ export class Hyperlink extends ParagraphItem implements FeatureInline {
         return this.runOwner === undefined ? [] : this.runOwner.listRuns();
     }
     /**
+     * Gets every inline item inside a `w:hyperlink` element, in document order: text ranges, tabs, breaks, fields
+     * (field marks and their instruction text), pictures, symbols and other run content. Items are never flattened to
+     * the display text and never moved to the paragraph; they keep this hyperlink as their owner and are written back
+     * inside `w:hyperlink` (for example `w:hyperlink/w:r/w:tab`). The returned array is a copy.
+     *
+     * @defaultValue `[]`
      * @private
-     * External relationship id (`r:id`) when present. */
+     */
+    get contentItems(): ReadonlyArray<ParagraphItem> {
+        return this.runOwner === undefined ? [] : this.runOwner.listItems().slice();
+    }
+    /**
+     * External relationship id (`r:id`) when present.
+     *
+     * @private
+     */
     get relationshipId(): string | undefined {
         return this.relationshipIdValue;
     }
@@ -968,9 +1012,22 @@ export class Hyperlink extends ParagraphItem implements FeatureInline {
         }
         // Children come from `inlineItems` only (document order); opaque non-run children are stored once there.
         const children: OpenXmlElement[] = [];
+        let pending: ParagraphItem[] = [];
+        const flush: () => void = (): void => {
+            if (pending.length > 0) {
+                children.push(...serializeParagraphItems(pending));
+                pending = [];
+            }
+        };
         for (const item of this.inlineItems) {
-            children.push(item.type === 'textRange' ? serializeTextRange(item.run) : item.xml);
+            if (item.type === 'content') {
+                pending.push(...item.items);
+            } else {
+                flush();
+                children.push(item.xml);
+            }
         }
+        flush();
         return wmlElement('hyperlink', { attributes, children });
     }
     get field(): Field | LegacyField | undefined {
@@ -1226,6 +1283,9 @@ function quoteFieldOperand(value: string): string {
     }
     return value;
 }
+function quoteHyperlinkOperand(value: string): string {
+    return '"' + value.replace(/"/g, '') + '"';
+}
 function unquoteFieldOperand(value: string): string {
     if (value.length >= 2 && value.charAt(0) === '"' && value.charAt(value.length - 1) === '"') {
         return value.substring(1, value.length - 1);
@@ -1322,18 +1382,18 @@ function formatHyperlinkInstruction(parsed: HyperlinkParsed): string {
     let code: string = ' HYPERLINK';
     if (parsed.type === HyperlinkType.Bookmark) {
         if (parsed.target.trim().length > 0) {
-            code += ' ' + quoteFieldOperand(parsed.target);
+            code += ' ' + quoteHyperlinkOperand(parsed.target);
         }
         if (parsed.bookmarkName.trim().length > 0) {
-            code += ' \\l ' + quoteFieldOperand(parsed.bookmarkName);
+            code += ' \\l ' + quoteHyperlinkOperand(parsed.bookmarkName);
         }
     }
     else {
         if (parsed.target.trim().length > 0) {
-            code += ' ' + quoteFieldOperand(parsed.target);
+            code += ' ' + quoteHyperlinkOperand(parsed.target);
         }
         if (parsed.bookmarkName.trim().length > 0) {
-            code += ' \\l ' + quoteFieldOperand(parsed.bookmarkName);
+            code += ' \\l ' + quoteHyperlinkOperand(parsed.bookmarkName);
         }
     }
     for (const sw of parsed.otherSwitches) {
@@ -1606,9 +1666,8 @@ function pairComplexField(flat: ReadonlyArray<FlatFieldItem>, beginIndex: number
 }
 /**
  * Hyperlink relationships on the Main Document part.
- *
- * @private
  * Catalog of hyperlink relationships; not part of the stable public surface.
+ *
  * @private
  */
 export class HyperlinksCatalog implements FeatureMultiPackagePart {
@@ -1695,7 +1754,19 @@ export class HyperlinksCatalog implements FeatureMultiPackagePart {
     }
     /**
      * @param {string} relationshipId - The relationship id.
-     * @returns {string | undefined} The result.
+     * @returns {boolean | undefined} Whether the relationship is external with a non-empty target; undefined when unknown.
+     * @private
+     */
+    isExternalRelationship(relationshipId: string): boolean | undefined {
+        const entry: HyperlinkRelationshipEntry | undefined = this.byRelationshipId.get(relationshipId);
+        if (entry === undefined) {
+            return undefined;
+        }
+        return entry.targetMode === TargetMode.External && entry.target.trim().length > 0;
+    }
+    /**
+     * @param {string} relationshipId - The relationship id.
+     * @returns {string | undefined} The target, when known.
      * @private
      */
     targetForRelationship(relationshipId: string): string | undefined {
@@ -1712,12 +1783,13 @@ export class HyperlinksCatalog implements FeatureMultiPackagePart {
         return entry === undefined ? undefined : entry.relationshipType;
     }
     /**
+     * Register an external hyperlink before relationship allocation.
+     *
      * @param {Hyperlink} hyperlink - The hyperlink.
      * @param {string} target - The target.
      * @param {string} relationshipType - The relationship type.
      * @returns {void} Nothing is returned.
      * @private
-     * Register an external hyperlink before relationship allocation.
      */
     registerPendingExternal(hyperlink: Hyperlink, target: string, relationshipType: string = HYPERLINK_RELATIONSHIP_TYPE): void {
         this.pendingExternal.set(hyperlink, { target, relationshipType });
@@ -1787,6 +1859,7 @@ export class HyperlinksCatalog implements FeatureMultiPackagePart {
         this.byRelationshipId.set(relId, {
             relationshipId: relId,
             target,
+            targetMode: TargetMode.External,
             relationshipType,
             pendingRelationship: pending
         });
@@ -1800,18 +1873,18 @@ function parseHyperlink(element: OpenXmlElement): Hyperlink | undefined {
     }
     const runOwner: HyperlinkRunOwner = new HyperlinkRunOwner();
     const items: HyperlinkInlineItem[] = [];
-    const parsedRuns: TextRange[] = [];
+    const parsedItems: ParagraphItem[] = [];
     for (const child of elementChildren(element)) {
         if (isWml(child, 'r')) {
-            const run: TextRange = TextRange.fromXml(child, runOwner);
-            parsedRuns.push(run);
-            items.push({ type: 'textRange', run });
+            const group: ParagraphItem[] = parseTextRangeGroup(child, runOwner);
+            parsedItems.push(...group);
+            items.push({ type: 'content', items: group });
             continue;
         }
         // Non-run children stay opaque and keep order among runs via `items`.
         items.push({ type: 'opaque', xml: child });
     }
-    runOwner.hydrateRuns(parsedRuns);
+    runOwner.hydrateItems(parsedItems);
     if (items.every((item: HyperlinkInlineItem) => item.type === 'opaque')) {
         return undefined;
     }
@@ -1836,6 +1909,7 @@ function loadCatalog(pkg: OpcPackage, mainPartName: ReturnType<typeof partName>)
         byRelationshipId.set(rel.id, {
             relationshipId: rel.id,
             target: rel.target,
+            targetMode: rel.targetMode,
             relationshipType: rel.type,
             pendingRelationship: undefined
         });
@@ -2001,10 +2075,10 @@ export function isHyperlinkInline(
 let registered: boolean = false;
 
 /**
+ * Post-process a paragraph to expose field markers as proper ParagraphItems.
+ *
  * @param {ParagraphItem[]} items - The items.
  * @returns {void} Nothing is returned.
- * @private
- * Post-process a paragraph to expose field markers as proper ParagraphItems.
  *
  * Called by paragraph parsing after all items have been collected but before hydration.
  * The function converts FeatureRunParagraphItem wrappers to proper ParagraphItems:
@@ -2016,6 +2090,7 @@ let registered: boolean = false;
  * Each field marker remains as a separate ParagraphItem in the array, maintaining
  * the complete DOM structure: Field (begin) → TextRange (code) → FieldMark (separate)
  * → TextRange (result) → FieldMark (end)
+ * @private
  */
 function reconstructFieldStructure(items: ParagraphItem[]): void {
     // First pass: collect field information (begin markers and instruction text)
@@ -2075,6 +2150,13 @@ function reconstructFieldStructure(items: ParagraphItem[]): void {
                 if (converted !== undefined) {
                     // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter or range-checked argument); not a user-controlled property name
                     items[i] = converted;
+                    // The converted item takes over the tracked changes of the field mark it replaces.
+                    for (const revision of item.listRevisionsInternal()) {
+                        converted.addContentRevision(revision);
+                        if (revision.replaceMember !== undefined) {
+                            revision.replaceMember(item, converted);
+                        }
+                    }
                 }
             }
             // Convert InstrText to TextRange
@@ -2083,6 +2165,12 @@ function reconstructFieldStructure(items: ParagraphItem[]): void {
                 textRange.setTextFromParse(value.text, value.xmlSpacePreserve);
                 // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter or range-checked argument); not a user-controlled property name
                 items[i] = textRange;
+                for (const revision of item.listRevisionsInternal()) {
+                    textRange.addContentRevision(revision);
+                    if (revision.replaceMember !== undefined) {
+                        revision.replaceMember(item, textRange);
+                    }
+                }
             }
             continue;
         }
@@ -2248,25 +2336,25 @@ function reconstructFormFieldFromFFData(
  */
 function parseCheckBoxFFDataChildren(checkBoxElement: OpenXmlElement, field: CheckBoxFormField): void {
     let hasExplicitSize: boolean = false;
+    let hasChecked: boolean = false;
+    const isOn: (v: string | undefined) => boolean = (v: string | undefined): boolean =>
+        v !== '0' && v !== 'false' && v !== 'off';
 
     for (const child of elementChildren(checkBoxElement)) {
         if (isWml(child, 'checked')) {
-            // w:checked element - indicates checkbox is checked
-            // w:val attribute is optional; presence means true, absence/false means false
-            const valAttr: string = wValAttribute(child);
-            field.checked = valAttr !== '0' && valAttr !== 'false';
+            // w:checked element - w:val is optional; absence means true
+            field.checked = isOn(wValAttribute(child));
+            hasChecked = true;
         } else if (isWml(child, 'default')) {
             // w:default element - default checkbox state
-            // w:val attribute is optional; presence/true means checked, absence/false means unchecked
-            const valAttr: string = wValAttribute(child);
-            field.defaultCheckBoxValue = valAttr !== '0' && valAttr !== 'false';
+            field.defaultCheckBoxValue = isOn(wValAttribute(child));
         } else if (isWml(child, 'size')) {
-            // w:size element - explicit size in half-points
+            // w:size element - explicit size in half-points; the public API uses points
             const sizeStr: string = wValAttribute(child);
             if (sizeStr !== undefined) {
                 const size: number = parseInt(sizeStr, 10);
                 if (!isNaN(size) && size > 0) {
-                    field.checkBoxSize = size;
+                    field.checkBoxSize = Math.min(1584, Math.max(1, Math.round(size / 2)));
                     field.sizeType = CheckBoxSizeType.Exactly;
                     hasExplicitSize = true;
                 }
@@ -2276,6 +2364,11 @@ function parseCheckBoxFFDataChildren(checkBoxElement: OpenXmlElement, field: Che
             field.sizeType = CheckBoxSizeType.Auto;
             hasExplicitSize = true;
         }
+    }
+
+    // Without w:checked the state is the default value (ECMA-376 17.16.13 checkBox)
+    if (!hasChecked) {
+        field.checked = field.defaultCheckBoxValue;
     }
 
     // If no explicit size element was found, keep default Auto
@@ -2387,18 +2480,19 @@ function parseTextFormFieldFFDataChildren(textInputElement: OpenXmlElement, fiel
 }
 
 /**
+ * Convert a feature-run-leaf FieldMark to a paragraph-item Field, FormField, or FieldMark.
+ *
  * @param {FieldMark} leafMark - The leaf mark.
  * @param {FeatureRunParagraphItem} wrapper - The wrapper.
  * @param {string | undefined} instrText - The instr text.
  * @returns {Field | ParagraphFieldMark | NewFormField | undefined} The result.
- * @private
- * Convert a feature-run-leaf FieldMark to a paragraph-item Field, FormField, or FieldMark.
  *
  * The feature-run-leaf FieldMark is embedded in runs as markers within the OOXML.
  * The paragraph-item Field/FormField/FieldMark appears as a top-level ParagraphItem.
  *
  * For 'begin' markers: Creates a FormField if w:ffData is present, otherwise a Field
  * For 'separate'/'end' markers: Creates a FieldMark ParagraphItem
+ * @private
  */
 function convertFieldMarkToFieldMark(
     leafMark: FieldMark,
@@ -2535,9 +2629,10 @@ function convertSimpleFieldToField(simpleField: SimpleField): Field {
 }
 
 /**
- * @private
  * Attempt to match a complete field structure starting from a begin marker at index `beginIndex`.
  * Returns a reconstructed Field if successful, undefined otherwise.
+ *
+ * @private
  */
 interface ReconstructedField {
     field: ParagraphItem;
@@ -2626,23 +2721,32 @@ function matchAndReconstructField(
 }
 
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetFieldsFeatureForTests(): void {
     registered = false;
 }
 /**
+ * Register field inline and run-leaf handlers. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register field inline and run-leaf handlers. Idempotent.
  */
 export function registerFieldsFeature(): void {
     if (registered) {
         return;
     }
     registered = true;
+    registerPictureHyperlinkResolver((document: WordDocument, relationshipId: string): boolean | undefined => {
+        try {
+            return hyperlinksFor(document).isExternalRelationship(relationshipId);
+        } catch (e) {
+            return undefined;
+        }
+    });
     registerFeature({ id: FIELDS });
     registerFeature({ id: HYPERLINKS });
     registerParagraphElementClassifier((item: ParagraphItem): ParagraphElementType | undefined => {
@@ -3183,6 +3287,8 @@ function defaultInstructionForAppend(fieldName: string, type: FieldType): string
         return name.length > 0 ? ' INCLUDETEXT ' + name + ' ' : ' INCLUDETEXT ';
     case FieldType.FieldInfo:
         return formatMergeformatField('INFO', name);
+    case FieldType.FieldEmbed:
+        return name.length > 0 ? ' EMBED ' + name + ' ' : ' EMBED ';
     case FieldType.FieldLink:
         return name.length > 0 ? ' LINK ' + name + ' ' : ' LINK ';
     case FieldType.FieldListNum:
@@ -3273,6 +3379,7 @@ function defaultCachedResultForAppend(fieldName: string, type: FieldType): strin
     case FieldType.FieldIncludePicture:
     case FieldType.FieldIncludeText:
     case FieldType.FieldIndexEntry:
+    case FieldType.FieldEmbed:
     case FieldType.FieldLink:
     case FieldType.FieldListNum:
     case FieldType.FieldMacroButton:
@@ -3568,14 +3675,14 @@ Paragraph.prototype.appendHyperlink = function (
     const display: string = typeof textOrPicture === 'string' ? textOrPicture : '';
     let instruction: string = ' HYPERLINK ';
     if (linkType === HyperlinkType.Bookmark) {
-        instruction = ' HYPERLINK \\l ' + quoteFieldOperand(target) + ' ';
+        instruction = ' HYPERLINK \\l ' + quoteHyperlinkOperand(target) + ' ';
     }
     else if (linkType === HyperlinkType.EmailLink) {
         const mail: string = /^mailto:/i.test(target) ? target : 'mailto:' + target;
-        instruction = ' HYPERLINK ' + quoteFieldOperand(mail) + ' ';
+        instruction = ' HYPERLINK ' + quoteHyperlinkOperand(mail) + ' ';
     }
     else {
-        instruction = ' HYPERLINK ' + quoteFieldOperand(target) + ' ';
+        instruction = ' HYPERLINK ' + quoteHyperlinkOperand(target) + ' ';
     }
     this.assertMutable();
     const field: Field = new Field(FieldType.Hyperlink, undefined, undefined, []);

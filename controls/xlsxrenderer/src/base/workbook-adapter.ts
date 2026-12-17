@@ -1434,8 +1434,9 @@ export class XlsxWorksheetAdapter implements IWorksheet {
         if (rowEntry && !isNullOrUndefined(rowEntry.height)) {
             return Math.round(((Number(rowEntry.height) * 96) / 72) * 100) / 100;
         }
-        if (this.worksheet.standardHeight) {
-            return Math.round(((this.worksheet.standardHeight * 96) / 72) * 10) / 10;
+        const standardHeight: number | undefined = (this.worksheet as unknown as { standardHeight?: number }).standardHeight;
+        if (standardHeight) {
+            return Math.round(((standardHeight * 96) / 72) * 10) / 10;
         }
         return 20;
     }

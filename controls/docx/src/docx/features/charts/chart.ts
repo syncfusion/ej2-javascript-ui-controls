@@ -10,20 +10,69 @@
  * @public
  */
 
-import { DetachedObjectError } from '../../core/errors/docx-error';
-import { ParagraphItem, ParagraphItemOwner } from '../document/paragraph-item';
+import { DrawingShape } from '../drawing/drawing-shape';
+import { cloneResidualElement } from '../drawing/residual-utils';
 import { EntityType } from '../document/entity-type';
 import { ChartBackendState, createChartBackendState } from './backend-state';
 import {
     Workbook as XlsxWorkbook, Chart as XlsxChart, ChartAxis, ChartFrameFormat, ChartLegend, ChartSeries, ChartTextArea
 } from '@syncfusion/ej2-xlsx';
 
+
 type ScatterStyle = NonNullable<XlsxChart['scatterStyle']>;
 import { ChartData } from './chart-data';
 import { LoadedChartPart } from './chart-merge';
 
-import { buildChartRun } from './chart-drawing';
-import { OpenXmlElement } from '../../core/xml/index';
+
+import { buildChartDrawing, buildChartRun } from './chart-drawing';
+import { createChartWithBackend } from './backend-adapter';
+import { requireDocument } from '../drawing/document-init';
+import { WordDocument } from '../document/document';
+import { ChartType } from '@syncfusion/ej2-xlsx';
+import { OpenXmlAttribute, OpenXmlChild, OpenXmlElement } from '../../core/xml/index';
+import { A_NS, findFirstElement } from '../drawing/host-codec';
+import { pointToCoordinateEmus, pointToEmus } from '../document/length';
+import { wmlElement } from '../document/wml';
+
+
+const WPG_NS: string = 'http://schemas.microsoft.com/office/word/2010/wordprocessingGroup';
+
+/**
+ * Host of a new chart: an inline chart of the default Word size (6 x 3.5 inches).
+ *
+ * @param {WordDocument} document - The owning document.
+ * @returns {OpenXmlElement} The `w:drawing` element.
+ * @private
+ */
+function newChartHost(document: WordDocument): OpenXmlElement {
+    requireDocument(document);
+    return buildChartDrawing('rId1', 432, 252, 0, 'Chart 1');
+}
+
+function withChartRelationship(drawing: OpenXmlElement, relationshipId: string): OpenXmlElement {
+    const copy: OpenXmlElement = cloneResidualElement(drawing);
+    const patch: (el: OpenXmlElement) => boolean = (el: OpenXmlElement): boolean => {
+        if (el.localName === 'chart' && el.namespaceUri.indexOf('drawingml/2006/chart') >= 0 || el.localName === 'chart' && el.namespaceUri.indexOf('drawingml/chart') >= 0) {
+            for (let i: number = 0; i < el.attributes.length; i++) {
+                // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the attribute list length
+                const attribute: OpenXmlAttribute = el.attributes[i];
+                if (attribute.localName === 'id' && attribute.namespaceUri.indexOf('relationships') >= 0) {
+                    // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the attribute list length
+                    (el.attributes as OpenXmlAttribute[])[i] = { ...attribute, value: relationshipId };
+                    return true;
+                }
+            }
+        }
+        for (const child of el.children) {
+            if (child.kind === 'element' && patch(child)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    patch(copy);
+    return copy;
+}
 
 /**
  * Live chart in a paragraph.
@@ -34,13 +83,16 @@ import { OpenXmlElement } from '../../core/xml/index';
  *
  * @public
  */
-export class Chart extends ParagraphItem {
+export class Chart extends DrawingShape {
     /**
-     * Gets the entity type.
+     * Gets the entity type of the item.
      *
+     * @returns {EntityType} The entity type.
      * @public
      */
-    readonly entityType: EntityType.Chart = EntityType.Chart;
+    get entityType(): EntityType {
+        return EntityType.Chart;
+    }
 
     /**
      * Relationship ID linking to the chart part in the owning story.
@@ -50,47 +102,12 @@ export class Chart extends ParagraphItem {
     private relationshipIdValue: string;
 
     /**
-     * Width in points.
-     *
-     * @private
-     */
-    private widthPtValue: number;
-
-    /**
-     * Height in points.
-     *
-     * @private
-     */
-    private heightPtValue: number;
-
-    /**
-     * Chart name (used in drawing properties).
-     *
-     * @private
-     */
-    private nameValue: string;
-
-    /**
-     * Drawing object ID (unique within owning story part).
-     *
-     * @private
-     */
-    private docPrIdValue: number;
-
-    /**
      * Internal XLSX backend state.
      * Encapsulates workbook, worksheet, and chart handle.
      *
      * @private
      */
     private backendStateValue: ChartBackendState;
-
-    /**
-     * Preserved XML host element (for round-trip of unsupported properties).
-     *
-     * @private
-     */
-    private preservedHostValue: any | undefined;
 
     /**
      * Series collection.
@@ -104,6 +121,8 @@ export class Chart extends ParagraphItem {
      * @private
      */
     private chartDataValue: ChartData;
+    private groupLeftValue: number = 0;
+    private groupTopValue: number = 0;
     private packageIndexValue: number | undefined;
     private isClonedValue: boolean = false;
     /**
@@ -136,23 +155,59 @@ export class Chart extends ParagraphItem {
         relationshipId: string,
         widthPt: number,
         heightPt: number,
-        /**
-         * Gets or sets the name.
-         */
         name: string,
         docPrId: number,
         backendState: ChartBackendState,
-        preservedHost?: any
+        preservedHost?: OpenXmlElement
+    );
+    /**
+     * Initializes a new, detached chart that belongs to the document (.NET `WChart(WordDocument)`). The chart is a
+     * clustered column chart with default data and is inline until its wrapping style is changed. It is not part of
+     * a paragraph; add it with `paragraph.items.add(chart)` or {@link GroupShape.add}.
+     *
+     * @param {WordDocument} document - The owning document.
+     * @throws DocxError `argument/invalid` when the document is null or undefined.
+     * @public
+     */
+    constructor(document: WordDocument);
+    /**
+     * @param {string | WordDocument} relationshipIdOrDocument - The relationship id, or the owning document.
+     * @param {number} widthPt - The width pt.
+     * @param {number} heightPt - The height pt.
+     * @param {string} name - The name.
+     * @param {number} docPrId - The doc pr id.
+     * @param {ChartBackendState} backendState - The backend state.
+     * @param {OpenXmlElement} preservedHost - The preserved host.
+     * @private
+     */
+    constructor(
+        relationshipIdOrDocument: string | WordDocument,
+        widthPt?: number,
+        heightPt?: number,
+        name?: string,
+        docPrId?: number,
+        backendState?: ChartBackendState,
+        preservedHost?: OpenXmlElement
     ) {
-        super();
-        this.relationshipIdValue = relationshipId;
-        this.widthPtValue = widthPt;
-        this.heightPtValue = heightPt;
-        this.nameValue = name;
-        this.docPrIdValue = docPrId;
-        this.backendStateValue = backendState;
-        this.preservedHostValue = preservedHost;
-        this.chartDataValue = new ChartData(backendState.worksheet);
+        // The drawing host is the shape's markup, so position, wrapping and size use the DrawingShape members; a chart
+        // read from a document keeps its own host (inline or `wp:anchor`).
+        super('drawingml', typeof relationshipIdOrDocument !== 'string'
+            ? newChartHost(relationshipIdOrDocument)
+            : preservedHost !== undefined
+                ? preservedHost
+                : buildChartDrawing(relationshipIdOrDocument, widthPt as number, heightPt as number, docPrId as number, name as string));
+        if (typeof relationshipIdOrDocument === 'string') {
+            this.relationshipIdValue = relationshipIdOrDocument;
+            this.backendStateValue = backendState as ChartBackendState;
+        } else {
+            this.setDocumentContext(relationshipIdOrDocument);
+            this.relationshipIdValue = 'rId1';
+            this.backendStateValue = createChartWithBackend(ChartType.ColumnClustered);
+            this.autoTitle = true;
+            // Word charts show gridlines on the value axis only; xlsx defaults both axes on.
+            this.backendStateValue.backendChart.primaryCategoryAxis.hasMajorGridLines = false;
+        }
+        this.chartDataValue = new ChartData(this.backendStateValue.worksheet);
     }
 
     // ========================================================================
@@ -196,7 +251,7 @@ export class Chart extends ParagraphItem {
      * @public
      */
     get width(): number {
-        return this.widthPtValue;
+        return this.readWidthValue();
     }
 
     set width(value: number) {
@@ -204,7 +259,7 @@ export class Chart extends ParagraphItem {
         if (value <= 0 || !isFinite(value)) {
             throw new Error('Chart width must be a positive number');
         }
-        this.widthPtValue = value;
+        this.writeWidthValue(value);
     }
 
     /**
@@ -213,7 +268,7 @@ export class Chart extends ParagraphItem {
      * @public
      */
     get height(): number {
-        return this.heightPtValue;
+        return this.readHeightValue();
     }
 
     set height(value: number) {
@@ -221,7 +276,7 @@ export class Chart extends ParagraphItem {
         if (value <= 0 || !isFinite(value)) {
             throw new Error('Chart height must be a positive number');
         }
-        this.heightPtValue = value;
+        this.writeHeightValue(value);
     }
 
     /**
@@ -230,12 +285,12 @@ export class Chart extends ParagraphItem {
      * @public
      */
     get name(): string {
-        return this.nameValue;
+        return this.readNameValue();
     }
 
     set name(value: string) {
         this.mutate();
-        this.nameValue = value;
+        this.writeNameValue(value);
     }
 
     /**
@@ -465,7 +520,7 @@ export class Chart extends ParagraphItem {
      * @private
      */
     get docPrId(): number {
-        return this.docPrIdValue;
+        return this.shapeID;
     }
 
     /**
@@ -475,15 +530,6 @@ export class Chart extends ParagraphItem {
      */
     get backendState(): ChartBackendState {
         return this.backendStateValue;
-    }
-
-    /**
-     * Preserved host XML element.
-     *
-     * @private
-     */
-    get preservedHost(): any | undefined {
-        return this.preservedHostValue;
     }
 
     /**
@@ -508,7 +554,9 @@ export class Chart extends ParagraphItem {
      */
     assignPackageIdentity(relationshipId: string, docPrId: number, packageIndex: number): void {
         this.relationshipIdValue = relationshipId;
-        this.docPrIdValue = docPrId;
+        if (this.shapeID !== docPrId) {
+            this.shapeID = docPrId;
+        }
         this.packageIndexValue = packageIndex;
     }
 
@@ -547,9 +595,11 @@ export class Chart extends ParagraphItem {
         const state: ChartBackendState = createChartBackendState(workbook, workbook.worksheets[0], backendChart);
         state.dataDirty = source.dataDirty;
         state.chartDirty = source.chartDirty;
+        // The copy keeps the position, wrapping and size of this chart (its markup is copied), but not its identifiers.
         const copy: Chart = new Chart(
-            this.relationshipIdValue, this.widthPtValue, this.heightPtValue, this.nameValue, 0, state, this.preservedHostValue
+            this.relationshipIdValue, this.width, this.height, this.name, 0, state, cloneResidualElement(this.toOpenXml())
         );
+        copy.shapeID = 0;
         copy.autoTitle = this.autoTitle;
         copy.loadedPart = this.loadedPart;
         copy.isClonedValue = true;
@@ -575,6 +625,106 @@ export class Chart extends ParagraphItem {
      * @private
      */
     toRunOpenXml(): OpenXmlElement {
-        return buildChartRun(this.relationshipIdValue, this.widthPtValue, this.heightPtValue, this.docPrIdValue, this.nameValue);
+        return wmlElement('r', { children: [this.toOpenXml()] });
+    }
+
+    /**
+     * X position, in points, of the chart in the coordinate space of its parent group.
+     *
+     * @private
+     */
+    get groupLeft(): number {
+        return this.groupLeftValue;
+    }
+
+    set groupLeft(value: number) {
+        if (!isFinite(value)) {
+            throw new RangeError('groupLeft must be a finite number');
+        }
+        this.groupLeftValue = value;
+    }
+
+    /**
+     * Y position, in points, of the chart in the coordinate space of its parent group.
+     *
+     * @private
+     */
+    get groupTop(): number {
+        return this.groupTopValue;
+    }
+
+    set groupTop(value: number) {
+        if (!isFinite(value)) {
+            throw new RangeError('groupTop must be a finite number');
+        }
+        this.groupTopValue = value;
+    }
+
+    /**
+     * A chart that is a child of a group is attached through the group.
+     *
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    assertAttached(): void {
+        if (this.parentGroup !== undefined) {
+            return;
+        }
+        this.mutate();
+    }
+
+    /**
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    protected mutate(): void {
+        if (this.parentGroup !== undefined) {
+            return;
+        }
+        super.mutate();
+    }
+
+    /**
+     * The chart as a child of a `wpg:wgp` group: a `wpg:graphicFrame` with the group-local offset and the same
+     * `a:graphic` (chart relationship) as the hosted chart. It has no `wp:inline` / `wp:anchor` of its own, the group owns
+     * the wrapping.
+     *
+     * @returns {OpenXmlElement} The `wpg:graphicFrame` element.
+     * @private
+     */
+    toNestedOpenXml(): OpenXmlElement {
+        const hosted: OpenXmlElement = this.toOpenXml();
+        const graphic: OpenXmlElement | undefined = findFirstElement(hosted, A_NS, 'graphic');
+        const attribute: (name: string, value: string) => OpenXmlAttribute = (name: string, value: string): OpenXmlAttribute =>
+            ({ namespaceUri: '', localName: name, prefix: '', value });
+        const element: (ns: string, prefix: string, name: string, attributes: OpenXmlAttribute[], children: OpenXmlChild[]) =>
+        OpenXmlElement =
+            (ns: string, prefix: string, name: string, attributes: OpenXmlAttribute[], children: OpenXmlChild[]): OpenXmlElement =>
+                ({ kind: 'element', namespaceUri: ns, localName: name, prefix, attributes, namespaceDeclarations: [], children });
+        // `wpg:CT_GraphicFrame` declares `xfrm` as its own element ([MS-ODRAWXML] 2.16.3.1), so it is `wpg:xfrm`, not `a:xfrm`.
+        const xfrm: OpenXmlElement = element(WPG_NS, 'wpg', 'xfrm', [], [
+            element(A_NS, 'a', 'off', [attribute('x', String(pointToCoordinateEmus(this.groupLeftValue))), attribute('y', String(pointToCoordinateEmus(this.groupTopValue)))], []),
+            element(A_NS, 'a', 'ext', [attribute('cx', String(pointToEmus(this.width))), attribute('cy', String(pointToEmus(this.height)))], [])
+        ]);
+        const frame: OpenXmlElement = element(WPG_NS, 'wpg', 'graphicFrame', [], [
+            element(WPG_NS, 'wpg', 'cNvPr', [attribute('id', String(this.docPrId)), attribute('name', this.name === undefined ? '' : this.name)], []),
+            element(WPG_NS, 'wpg', 'cNvFrPr', [], []),
+            xfrm,
+            ...(graphic === undefined ? [] : [cloneResidualElement(graphic)])
+        ]);
+        return {
+            ...frame,
+            namespaceDeclarations: [{ prefix: 'wpg', namespaceUri: WPG_NS }, { prefix: 'a', namespaceUri: A_NS }]
+        };
+    }
+
+    /**
+     * The `w:drawing` of this chart: inline or anchored, with the chart relationship id of the saved part.
+     *
+     * @returns {OpenXmlElement} The `w:drawing` element.
+     * @private
+     */
+    toOpenXml(): OpenXmlElement {
+        return withChartRelationship(super.toOpenXml(), this.relationshipIdValue);
     }
 }

@@ -13,6 +13,7 @@
  * Citations: `docs/specs/workbook-model.md`, transitional `sml.xsd` CT_Workbook.
  */
 
+import { applyCalculation, CalculationName, CalculationTarget } from '../calculation/calculation-engine';
 import { validateLicense } from '@syncfusion/ej2-base';
 import { Font } from '../cell/rich-text';
 import { decryptPackage, encryptPackage, isEncryptedContainer, MAX_PASSWORD_LENGTH } from '../core/encryption-adapter';
@@ -36,6 +37,9 @@ import {
 } from '../core/package/constants';
 import { OpcPackage } from '../core/package/opc-package';
 import { OpcRelationship } from '../core/package/relationships';
+import { WorkbookSaveOptions, WorksheetSaveOptions } from '../worksheet/csv-export';
+import { resolveSaveFormat, SaveFormat } from '../core/save-format';
+import { readWorkbookFromPath, writeWorkbookToPath } from '../core/node-fs';
 import { decodeUtf8, encodeUtf8 } from '../core/xml/minimal-xml';
 import { SharedStringTable } from '../shared-strings/shared-string-table';
 import { WorkbookStyles } from '../styles/workbook-styles';
@@ -100,6 +104,7 @@ export class Workbook {
   private readonly workbookPartName: string;
   private readonly sheetsCollection: SheetCollection;
   private readonly definedNamesCollection: DefinedNamesImpl;
+  private calculationEnabled = false;
   private readonly sst: SharedStringTable;
   private readonly stylesTable: WorkbookStyles;
   private readonly personsStore: PersonsStore;
@@ -702,20 +707,87 @@ export class Workbook {
    */
   public async save(): Promise<Uint8Array>;
   /**
-   * Save the workbook to a filesystem path (Node.js), applying every change
-   * made to its sheets, tables, styles, names, and properties.
+   * Save the workbook and return the bytes, in the format given by
+   * `options.format`: `'xlsx'` (the default) returns the workbook file bytes,
+   * `'csv'` returns the UTF-8 CSV bytes of the active worksheet
+   * ({@link Workbook.activeSheet}). Nothing touches the file system, so this
+   * works in browsers: create a `Blob` from the bytes to download them.
+   *
+   * ```ts
+   * const bytes = await workbook.save({ format: 'csv', delimiter: ';' });
+   * const blob = new Blob([bytes], { type: 'text/csv;charset=utf-8' });
+   * ```
+   *
+   * CSV keeps only values of one sheet and is never encrypted, even when
+   * {@link Workbook.passwordToOpen} is set. See {@link Worksheet.save} for how
+   * values are written.
+   *
+   * @param options - `format` and, for CSV, `delimiter` (default `,`).
+   * @returns the bytes of the saved file.
+   * @throws InvalidArgumentError when `format` is not `'xlsx'` or `'csv'`, or `delimiter` is given for XLSX
+   * @throws InvalidCsvExportError when the CSV delimiter is invalid or the sheet is too large
+   * @throws InvalidWorksheetError when the format is CSV and the active sheet is not a worksheet
+   */
+  public async save(options: WorkbookSaveOptions): Promise<Uint8Array>;
+  /**
+   * Save the workbook to a filesystem path (Node.js). The file extension picks
+   * the format, case-insensitively:
+   *
+   * - `.csv` saves the active worksheet ({@link Workbook.activeSheet}) as a UTF-8
+   *   CSV file. To save a different worksheet, call {@link Worksheet.save} on it.
+   *   CSV keeps only values (styles, merges, formulas, images, and every other
+   *   sheet are not saved) and is never encrypted, even when
+   *   {@link Workbook.passwordToOpen} is set. See {@link Worksheet.save} for how
+   *   values are written.
+   * - Any other path, including `.xlsx` and a path with no extension, saves the
+   *   workbook file, applying every change made to its sheets, tables, styles,
+   *   names, and properties. When {@link Workbook.passwordToOpen} is set the file
+   *   is encrypted.
    *
    * The parent directory must already exist. Path save requires the Node.js
-   * `fs` module and is not available in browsers — use parameterless
-   * {@link Workbook.save} and write the returned bytes yourself there.
+   * `fs` module and is not available in browsers — there, call
+   * {@link Workbook.save} without a path (`save()` or `save({ format: 'csv' })`)
+   * and write the returned bytes yourself.
    *
    * @param filePath - Absolute or relative destination path (for example
-   * `D:\\Output.xlsx` or `./out/report.xlsx`).
-   * @throws InvalidArgumentError when `filePath` is missing or empty
-   * @throws IoError when the file cannot be written
+   * `D:\\Output.xlsx`, `./out/report.xlsx`, or `./out/active-sheet.csv`).
+   * @param options - `delimiter` (CSV only, default `,`). `format` is optional
+   * and must agree with the extension.
+   * @throws InvalidArgumentError when `filePath` is missing or empty, `format` disagrees with the extension, or `delimiter` is given for an XLSX path
+   * @throws InvalidCsvExportError when the CSV delimiter is invalid or the sheet is too large
+   * @throws InvalidWorksheetError when the active sheet is not a worksheet and the path is `.csv`
+   * @throws IoError when the file cannot be written, or there is no Node.js file system
    */
-  public async save(filePath: string): Promise<void>;
-  public async save(filePath?: string): Promise<Uint8Array | void> {
+  public async save(filePath: string, options?: WorkbookSaveOptions): Promise<void>;
+  public async save(
+    filePathOrOptions?: string | WorkbookSaveOptions, options?: WorkbookSaveOptions,
+  ): Promise<Uint8Array | void> {
+    let filePath: string | undefined;
+    let saveOptions: WorkbookSaveOptions | undefined;
+    if (typeof filePathOrOptions === 'string') {
+      filePath = filePathOrOptions;
+      saveOptions = options;
+    } else {
+      if (options !== undefined) {
+        throw new InvalidArgumentError('save(options) takes a single argument; pass a file path first to give two');
+      }
+      saveOptions = filePathOrOptions;
+    }
+    if (saveOptions !== undefined && (saveOptions === null || typeof saveOptions !== 'object')) {
+      throw new InvalidArgumentError('save options must be an object');
+    }
+    const format: SaveFormat = this.resolveWorkbookSaveFormat(filePath, saveOptions);
+    if (format === 'csv') {
+      const csvOptions: WorksheetSaveOptions = { delimiter: saveOptions === undefined ? undefined : saveOptions.delimiter };
+      if (filePath === undefined) {
+        return this.activeSheet.save(csvOptions);
+      }
+      await this.activeSheet.save(filePath, csvOptions);
+      return;
+    }
+    if (saveOptions !== undefined && saveOptions.delimiter !== undefined) {
+      throw new InvalidArgumentError('save option "delimiter" applies only to CSV');
+    }
     // Same gate as ej2-docx document.save. The applicator is registered by
     // license/license-register (side-effect import) to avoid a value cycle.
     if (!validateLicense('xlsx') && licenseWatermarkApplicator !== undefined) {
@@ -738,6 +810,25 @@ export class Workbook {
       return bytes;
     }
     await writeWorkbookToPath(filePath, bytes);
+  }
+
+  /**
+   * The format a save writes: the path extension when there is a path, else
+   * `options.format`, else XLSX. A `format` that disagrees with the extension throws.
+   */
+  private resolveWorkbookSaveFormat(filePath: string | undefined, options: WorkbookSaveOptions | undefined): SaveFormat {
+    const requested: SaveFormat | undefined = options === undefined ? undefined : options.format;
+    if (requested !== undefined && requested !== 'xlsx' && requested !== 'csv') {
+      throw new InvalidArgumentError('save option "format" must be "xlsx" or "csv"');
+    }
+    if (filePath === undefined) {
+      return requested === undefined ? 'xlsx' : requested;
+    }
+    const fromPath: SaveFormat = resolveSaveFormat(filePath);
+    if (requested !== undefined && requested !== fromPath) {
+      throw new InvalidArgumentError(`save option format "${requested}" does not match the path "${filePath}"`);
+    }
+    return fromPath;
   }
 
   /**
@@ -807,6 +898,7 @@ export class Workbook {
       sharedStrings: () => this.sst,
       persons: () => this.personsStore,
       richData: () => this.richDataStore,
+      calculationScope: () => this.calculationScope(),
       styles: () => this.stylesTable,
       date1904: () => this._date1904,
       markDirty: () => {
@@ -952,6 +1044,52 @@ export class Workbook {
    */
   public get pivotCaches(): PivotCaches {
     return this.pivotStore.caches;
+  }
+
+  private calculationScope(): { sheets: WorksheetImpl[]; names: ReadonlyArray<CalculationName> } {
+    const names: CalculationName[] = [];
+    for (const e of this.definedNamesCollection.toEntries()) {
+      if (e.name.indexOf('_xlnm.') !== 0) {
+        names.push({ name: e.name, content: e.content, sheetIndex: e.sheetIndex });
+      }
+    }
+    return { sheets: this.worksheetImpls(), names };
+  }
+
+  /**
+   * Prepares formula calculation (XlsIO `EnableSheetCalculations`). Calling it
+   * is optional: the calculate methods do the same when needed.
+   */
+  public enableSheetCalculations(): void {
+    this.calculationEnabled = true;
+  }
+
+  /**
+   * Turns calculation off (XlsIO `DisableSheetCalculations`). Calculate
+   * methods still work afterwards and enable it again.
+   */
+  public disableSheetCalculations(): void {
+    this.calculationEnabled = false;
+  }
+
+  /**
+   * Calculates every formula cell in every worksheet with the ej2-calculate
+   * engine and stores each result as the cell's cached value (XlsIO
+   * `CalculateAllValue`). Formulas are kept. Errors become error values and
+   * do not throw.
+   */
+  public calculateAllValues(): void {
+    this.enableSheetCalculations();
+    const sheets = this.worksheetImpls();
+    const scope = this.calculationScope();
+    const targets: CalculationTarget[] = [];
+    for (const sheet of sheets) {
+      sheet.ensureSheetDataLoaded();
+      sheet.forEachFormulaCell((row: number, col: number) => {
+        targets.push({ sheet, row, col });
+      });
+    }
+    applyCalculation(scope.sheets, scope.names, targets);
   }
 
   /** Worksheets that are real worksheet implementations, in workbook order. */
@@ -1359,194 +1497,6 @@ function createHostState(pkg: OpcPackage, workbookPartName: string): HostState {
   return state;
 }
 
-/**
- * Minimal Node `fs` surface used by path open/save.
- * Intentionally structural so we never take a bundler-visible `fs` import.
- */
-interface NodeFsBufferLike {
-  buffer: ArrayBufferLike;
-  byteOffset: number;
-  byteLength: number;
-}
-
-interface NodeFsErrno {
-  message?: string;
-}
-
-interface NodeFsModule {
-  promises?: {
-    readFile?: (path: string) => Promise<NodeFsBufferLike | Uint8Array>;
-    writeFile?: (path: string, data: Uint8Array) => Promise<void>;
-  };
-  readFile?: (
-    path: string,
-    callback: (err: NodeFsErrno | null, data?: NodeFsBufferLike | Uint8Array) => void,
-  ) => void;
-  writeFile?: (
-    path: string,
-    data: Uint8Array,
-    callback: (err: NodeFsErrno | null) => void,
-  ) => void;
-}
-
-interface ProcessWithBuiltinModule {
-  getBuiltinModule?: (id: string) => unknown;
-}
-
-function isNodeFsModule(value: unknown): value is NodeFsModule {
-  return value != null && typeof value === 'object';
-}
-
-function toUint8ArrayFromFsRead(buffer: NodeFsBufferLike | Uint8Array): Uint8Array {
-  if (buffer instanceof Uint8Array) {
-    return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-  }
-  return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-}
-
-/**
- * Load Node `fs` without a bundler-visible module specifier.
- *
- * Static or dynamic `import('fs/promises')` is rewritten by Rollup into an
- * external during `global-scripts` UMD packaging and crashes without browser
- * globals (`TypeError` reading `.length` / `.name` on missing `output.globals`).
- * Uses `process.getBuiltinModule` (no import graph edge). No `eval` fallback is
- * used, so bundlers do not warn; runtimes without it cannot load files by path.
- */
-function loadNodeFs(): NodeFsModule | undefined {
-  try {
-    // Resolve `process` without a compile-time Node ambient (`@types/node` is
-    // intentionally absent from this package's `tsconfig` types list).
-    let proc: ProcessWithBuiltinModule | undefined;
-    try {
-      // @ts-ignore process is Node-only; not present in browser lib types
-      if (typeof process !== 'undefined') {
-        // @ts-ignore
-        proc = process as ProcessWithBuiltinModule;
-      }
-    } catch {
-      proc = undefined;
-    }
-    if (proc != null && typeof proc.getBuiltinModule === 'function') {
-      const builtin = proc.getBuiltinModule('fs');
-      if (isNodeFsModule(builtin)) {
-        return builtin;
-      }
-    }
-  } catch {
-    // continue to require fallback
-  }
-  return undefined;
-}
-
-function nodeFsReadFile(
-  fs: NodeFsModule | undefined,
-): (path: string) => Promise<NodeFsBufferLike | Uint8Array> {
-  if (fs != null && fs.promises != null && typeof fs.promises.readFile === 'function') {
-    const readFile = fs.promises.readFile;
-    return (path: string) => readFile(path);
-  }
-  if (fs != null && typeof fs.readFile === 'function') {
-    const readFile = fs.readFile;
-    return (path: string) =>
-      new Promise((resolve, reject) => {
-        readFile(path, (err: NodeFsErrno | null, data?: NodeFsBufferLike | Uint8Array) => {
-          if (err) {
-            reject(err);
-          } else if (data == null) {
-            reject(new Error('fs.readFile returned no data'));
-          } else {
-            resolve(data);
-          }
-        });
-      });
-  }
-  throw new IoError(
-    'open(filePath) requires the Node.js filesystem and is not available in this environment',
-  );
-}
-
-function nodeFsWriteFile(
-  fs: NodeFsModule | undefined,
-): (path: string, data: Uint8Array) => Promise<void> {
-  if (fs != null && fs.promises != null && typeof fs.promises.writeFile === 'function') {
-    const writeFile = fs.promises.writeFile;
-    return (path: string, data: Uint8Array) => writeFile(path, data);
-  }
-  if (fs != null && typeof fs.writeFile === 'function') {
-    const writeFile = fs.writeFile;
-    return (path: string, data: Uint8Array) =>
-      new Promise((resolve, reject) => {
-        writeFile(path, data, (err: NodeFsErrno | null) => {
-          if (err) {
-            reject(err);
-          } else {
-            resolve();
-          }
-        });
-      });
-  }
-  throw new IoError(
-    'save(filePath) requires the Node.js filesystem and is not available in this environment',
-  );
-}
-
-/**
- * Read package bytes from a local path via Node `fs`.
- * Node `fs` is resolved only at call time and is not a static bundle dependency.
- */
-async function readWorkbookFromPath(filePath: string): Promise<Uint8Array> {
-  if (typeof filePath !== 'string' || filePath.trim().length === 0) {
-    throw new InvalidArgumentError('open(filePath) requires a non-empty file path string');
-  }
-  let readFile: (path: string) => Promise<NodeFsBufferLike | Uint8Array>;
-  try {
-    readFile = nodeFsReadFile(loadNodeFs());
-  } catch (err) {
-    if (err instanceof IoError) {
-      throw err;
-    }
-    throw new IoError(
-      'open(filePath) requires the Node.js filesystem and is not available in this environment',
-      { cause: err },
-    );
-  }
-  try {
-    const buffer = await readFile(filePath);
-    return toUint8ArrayFromFsRead(buffer);
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    throw new IoError(`Failed to read workbook from "${filePath}": ${detail}`, { cause: err });
-  }
-}
-
-/**
- * Write package bytes to a local path via Node `fs`.
- * Node `fs` is resolved only at call time and is not a static bundle dependency.
- */
-async function writeWorkbookToPath(filePath: string, bytes: Uint8Array): Promise<void> {
-  if (typeof filePath !== 'string' || filePath.trim().length === 0) {
-    throw new InvalidArgumentError('save(filePath) requires a non-empty file path string');
-  }
-  let writeFile: (path: string, data: Uint8Array) => Promise<void>;
-  try {
-    writeFile = nodeFsWriteFile(loadNodeFs());
-  } catch (err) {
-    if (err instanceof IoError) {
-      throw err;
-    }
-    throw new IoError(
-      'save(filePath) requires the Node.js filesystem and is not available in this environment',
-      { cause: err },
-    );
-  }
-  try {
-    await writeFile(filePath, bytes);
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    throw new IoError(`Failed to write workbook to "${filePath}": ${detail}`, { cause: err });
-  }
-}
 
 function bindHost(host: HostState, wb: Workbook): void {
   host.workbook = wb;

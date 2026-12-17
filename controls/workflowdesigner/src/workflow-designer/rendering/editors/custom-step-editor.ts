@@ -1,9 +1,11 @@
 import { TextBox, NumericTextBox } from '@syncfusion/ej2-inputs';
-import { DropDownList, MultiSelect } from '@syncfusion/ej2-dropdowns';
+import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import { CheckBox, RadioButton } from '@syncfusion/ej2-buttons';
 import { DatePicker, DateTimePicker } from '@syncfusion/ej2-calendars';
 import { WorkflowCustomFieldDefinitionModel, WorkflowCustomFieldOptionModel } from '../../models/workflow-custom-step-model';
+import { WorkflowCustomFieldType } from '../../models/workflow-enums';
 import { EditorField } from './step-editor-registry';
+import { WorkflowCustomFieldValidator } from '../../validation/workflow-custom-field-validator';
 
 /** The part of a registry `EditorField` that identifies a rendered custom field. */
 type CustomEditorField = Pick<EditorField, 'key' | 'label'>;
@@ -42,31 +44,45 @@ export class CustomStepEditor {
     }
 
     /**
-     * Renders the values of a step whose definition is unavailable as read-only text.
+     * Renders saved values as editable generic fields when the definition is unavailable.
      *
      * @param {HTMLElement} container The panel body.
      * @param {string} message The notice shown above the values.
      * @param {Record<string, unknown>} values The step values.
+     * @param {Function} track Registers a component for disposal.
+     * @param {Function} onChange Receives a changed value.
      * @returns {void}
      */
-    public static renderUnavailable(container: HTMLElement, message: string, values: Record<string, unknown>): void {
+    public static renderUnavailable(
+        container: HTMLElement,
+        message: string,
+        values: Record<string, unknown>,
+        track: <T extends Disposable>(instance: T) => T,
+        onChange: (key: string, value: unknown) => void
+    ): void {
         const notice: HTMLDivElement = document.createElement('div');
         notice.className = 'e-wf-property-field e-wf-custom-step-unavailable';
         notice.setAttribute('role', 'note');
         notice.textContent = message;
         container.appendChild(notice);
-        Object.keys(values).forEach((key: string): void => {
-            const row: HTMLDivElement = document.createElement('div');
-            row.className = 'e-wf-property-field';
-            const caption: HTMLSpanElement = document.createElement('span');
-            caption.className = 'e-wf-property-label';
-            caption.textContent = key;
-            const value: HTMLDivElement = document.createElement('div');
-            const raw: unknown = values[`${key}`];
-            value.textContent = typeof raw === 'string' ? raw : JSON.stringify(raw);
-            row.appendChild(caption);
-            row.appendChild(value);
-            container.appendChild(row);
+        const keys: string[] = Object.keys(values).filter(
+            (key: string): boolean => key !== '__proto__' && key !== 'constructor' && key !== 'prototype'
+        );
+        keys.forEach((key: string): void => {
+            const value: unknown = values[`${key}`];
+            const structured: boolean = value === null || (value !== undefined && typeof value === 'object');
+            const type: WorkflowCustomFieldType = structured || (typeof value === 'string' && value.indexOf('\n') !== -1)
+                ? 'TextArea' : typeof value === 'boolean' ? 'CheckBox' : typeof value === 'number' ? 'NumericTextBox' : 'TextBox';
+            const field: WorkflowCustomFieldDefinitionModel = { key: key, label: key, type: type };
+            const displayValue: unknown = structured ? JSON.stringify(value, null, 2) : value;
+            CustomStepEditor.renderField(
+                container,
+                field,
+                displayValue,
+                track,
+                onChange,
+                structured
+            );
         });
     }
 
@@ -75,7 +91,8 @@ export class CustomStepEditor {
         field: WorkflowCustomFieldDefinitionModel,
         value: unknown,
         track: <T extends Disposable>(instance: T) => T,
-        onChange: (key: string, value: unknown) => void
+        onChange: (key: string, value: unknown) => void,
+        isJsonValue: boolean = false
     ): void {
         const descriptor: CustomEditorField = { key: field.key, label: field.label || field.key };
         const wrap: HTMLDivElement = document.createElement('div');
@@ -88,15 +105,26 @@ export class CustomStepEditor {
         error.className = 'e-wf-property-error';
         error.setAttribute('role', 'alert');
         error.hidden = true;
+        const input: HTMLInputElement = document.createElement('input');
+        input.setAttribute('data-custom-field-key', field.key);
+        input.setAttribute('aria-label', descriptor.label);
         const commit: (next: unknown) => void = (next: unknown): void => {
-            const message: string = CustomStepEditor.validate(field, next);
+            let committed: unknown = next;
+            if (isJsonValue) {
+                try {
+                    committed = JSON.parse(String(next));
+                } catch (e) {
+                    error.textContent = 'Enter valid JSON.';
+                    error.hidden = false;
+                    return;
+                }
+            }
+            const message: string = CustomStepEditor.validate(field, committed);
             error.textContent = message;
             error.hidden = !message;
-            onChange(descriptor.key, next);
+            onChange(descriptor.key, committed);
         };
-        const input: HTMLInputElement = document.createElement('input');
         const disabled: boolean = !!field.disabled;
-        const readOnly: boolean = !!field.readOnly;
         const placeholder: string = field.placeholder || '';
         const options: WorkflowCustomFieldOptionModel[] = (Array.isArray(field.options) ? field.options : [])
             .map((o: WorkflowCustomFieldOptionModel) => ({ text: String(o.text), value: o.value }));
@@ -108,7 +136,7 @@ export class CustomStepEditor {
             container.appendChild(wrap);
             const box: CheckBox = track(new CheckBox({
                 checked: value === true,
-                disabled: disabled || readOnly,
+                disabled: disabled,
                 change: () => commit(box.checked)
             }));
             box.appendTo(input);
@@ -122,6 +150,8 @@ export class CustomStepEditor {
             options.forEach((option: WorkflowCustomFieldOptionModel): void => {
                 const radio: HTMLInputElement = document.createElement('input');
                 radio.type = 'radio';
+                radio.setAttribute('data-custom-field-key', field.key);
+                radio.setAttribute('aria-label', option.text);
                 const row: HTMLDivElement = document.createElement('div');
                 row.appendChild(radio);
                 wrap.appendChild(row);
@@ -130,7 +160,7 @@ export class CustomStepEditor {
                     name: name,
                     value: String(option.value),
                     checked: value === option.value,
-                    disabled: disabled || readOnly,
+                    disabled: disabled,
                     change: () => commit(option.value)
                 }));
                 button.appendTo(radio);
@@ -140,7 +170,7 @@ export class CustomStepEditor {
         default:
             wrap.appendChild(input);
             container.appendChild(wrap);
-            CustomStepEditor.renderInput(field, input, value, track, commit, options, placeholder, disabled, readOnly, label);
+            CustomStepEditor.renderInput(field, input, value, track, commit, options, placeholder, disabled, label);
         }
         if (field.description) {
             const help: HTMLDivElement = document.createElement('div');
@@ -165,7 +195,6 @@ export class CustomStepEditor {
         options: WorkflowCustomFieldOptionModel[],
         placeholder: string,
         disabled: boolean,
-        readOnly: boolean,
         label: string
     ): void {
         const enabled: boolean = !disabled;
@@ -174,10 +203,11 @@ export class CustomStepEditor {
         case 'TextArea': {
             // A multiline TextBox needs a real <textarea> host; on an <input> it edits a detached element.
             const area: HTMLTextAreaElement = document.createElement('textarea');
+            area.setAttribute('data-custom-field-key', field.key);
             (input.parentElement as HTMLElement).replaceChild(area, input);
             const box: TextBox = track(new TextBox({
                 multiline: true, value: value === undefined || value === null ? '' : String(value),
-                placeholder: placeholder, enabled: enabled, readonly: readOnly, cssClass: 'e-wf-property-input'
+                placeholder: placeholder, enabled: enabled, cssClass: 'e-wf-property-input'
             }));
             box.appendTo(area);
             element = box.element;
@@ -188,29 +218,18 @@ export class CustomStepEditor {
             const list: DropDownList = track(new DropDownList({
                 dataSource: options as unknown as { [key: string]: Object }[], fields: { text: 'text', value: 'value' },
                 value: value as string | number | boolean | null | undefined, placeholder: placeholder,
-                enabled: enabled && !readOnly, cssClass: 'e-wf-property-input',
+                enabled: enabled, cssClass: 'e-wf-property-input',
                 change: () => commit(list.value === null ? undefined : list.value)
             }));
             list.appendTo(input);
             element = list.element;
             break;
         }
-        case 'MultiSelect': {
-            const multi: MultiSelect = track(new MultiSelect({
-                dataSource: options as unknown as { [key: string]: Object }[], fields: { text: 'text', value: 'value' },
-                value: Array.isArray(value) ? value.slice() as string[] : [], placeholder: placeholder,
-                enabled: enabled && !readOnly, cssClass: 'e-wf-property-input',
-                change: () => commit(Array.isArray(multi.value) ? multi.value.slice() : [])
-            }));
-            multi.appendTo(input);
-            element = multi.element;
-            break;
-        }
         case 'NumericTextBox': {
             const validation: { min?: number; max?: number } = field.validation || {};
             const numeric: NumericTextBox = track(new NumericTextBox({
                 value: typeof value === 'number' ? value : null, placeholder: placeholder, enabled: enabled,
-                readonly: readOnly, cssClass: 'e-wf-property-input',
+                cssClass: 'e-wf-property-input',
                 min: typeof validation.min === 'number' ? validation.min : undefined,
                 max: typeof validation.max === 'number' ? validation.max : undefined,
                 change: () => commit(numeric.value === null ? undefined : numeric.value)
@@ -222,7 +241,7 @@ export class CustomStepEditor {
         case 'DatePicker': {
             const picker: DatePicker = track(new DatePicker({
                 value: CustomStepEditor.toDate(value), placeholder: placeholder, enabled: enabled,
-                readonly: readOnly, cssClass: 'e-wf-property-input',
+                cssClass: 'e-wf-property-input',
                 change: () => commit(picker.value ? CustomStepEditor.formatDate(picker.value, false) : undefined)
             }));
             picker.appendTo(input);
@@ -232,7 +251,7 @@ export class CustomStepEditor {
         case 'DateTimePicker': {
             const picker: DateTimePicker = track(new DateTimePicker({
                 value: CustomStepEditor.toDate(value), placeholder: placeholder, enabled: enabled,
-                readonly: readOnly, cssClass: 'e-wf-property-input',
+                cssClass: 'e-wf-property-input',
                 change: () => commit(picker.value ? CustomStepEditor.formatDate(picker.value, true) : undefined)
             }));
             picker.appendTo(input);
@@ -242,7 +261,7 @@ export class CustomStepEditor {
         default: {
             const box: TextBox = track(new TextBox({
                 value: value === undefined || value === null ? '' : String(value),
-                placeholder: placeholder, enabled: enabled, readonly: readOnly, cssClass: 'e-wf-property-input'
+                placeholder: placeholder, enabled: enabled, cssClass: 'e-wf-property-input'
             }));
             box.appendTo(input);
             element = box.element;
@@ -263,40 +282,8 @@ export class CustomStepEditor {
      * @returns {string} An error message, or an empty string when the value is valid.
      */
     public static validate(field: WorkflowCustomFieldDefinitionModel, value: unknown): string {
-        const empty: boolean = value === undefined || value === null || value === ''
-            || (Array.isArray(value) && value.length === 0);
-        if (empty) {
-            return field.required ? (field.label || field.key) + ' is required.' : '';
-        }
-        const rules: { minLength?: number; maxLength?: number; min?: number; max?: number; pattern?: string } = field.validation || {};
-        if (typeof value === 'string') {
-            if (typeof rules.minLength === 'number' && value.length < rules.minLength) {
-                return 'Enter at least ' + rules.minLength + ' characters.';
-            }
-            if (typeof rules.maxLength === 'number' && value.length > rules.maxLength) {
-                return 'Enter at most ' + rules.maxLength + ' characters.';
-            }
-            if (rules.pattern && rules.pattern.length <= 200) {
-                try {
-                    // The pattern comes from the application's own field definition and is length-limited.
-                    // eslint-disable-next-line security/detect-non-literal-regexp
-                    if (!new RegExp(rules.pattern).test(value)) {
-                        return 'The value does not match the required format.';
-                    }
-                } catch (e) {
-                    return '';
-                }
-            }
-        }
-        if (typeof value === 'number') {
-            if (typeof rules.min === 'number' && value < rules.min) {
-                return 'Enter a value of at least ' + rules.min + '.';
-            }
-            if (typeof rules.max === 'number' && value > rules.max) {
-                return 'Enter a value of at most ' + rules.max + '.';
-            }
-        }
-        return '';
+        const issue: { code: string; message: string } | null = WorkflowCustomFieldValidator.validateField(field, value);
+        return issue ? issue.message : '';
     }
 
     private static toDate(value: unknown): Date | null {

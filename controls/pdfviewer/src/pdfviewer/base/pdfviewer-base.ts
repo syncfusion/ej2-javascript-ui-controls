@@ -1,11 +1,12 @@
 import { createElement, Browser, isNullOrUndefined, isBlazor, Internationalization, SanitizeHtmlHelper, initializeTelemetryFeature, DomElements } from '@syncfusion/ej2-base';
 import { Dialog } from '@syncfusion/ej2-popups';
-import { PdfViewer, TextLayer, ContextMenu, Signature, AnnotationType, TileRenderingSettingsModel, PdfFormFieldBase, AccessibilityTags, KeyboardCommand, PdfAnnotationBase, PdfRenderedFields , ISignAnnotation, PageOrganizer, AjaxHandler, Toolbar, Annotations, FormDesignerToolbar, AnnotationToolbar, PdfAnnotationType } from '../index';
+import { PdfViewer, TextLayer, ContextMenu, Signature, AnnotationType, TileRenderingSettingsModel, PdfFormFieldBase, AccessibilityTags, KeyboardCommand, PdfAnnotationBase, PdfRenderedFields , PdfSignAnnotation, PageOrganizer, AjaxHandler, Toolbar, Annotations, FormDesignerToolbar, AnnotationToolbar, PdfAnnotationType } from '../index';
 import { NavigationPane } from './navigation-pane';
 import { NumericTextBox } from '@syncfusion/ej2-inputs';
-import { TextMarkupAnnotation, StampAnnotation, IPageAnnotations, Annotation, IPoint, IActionElements, AnnotationsInternal } from '../annotation';
+import { TextMarkupAnnotation, StampAnnotation, IPageAnnotations, Annotation, IPoint, IActionElements, AnnotationsInternal, IAnnotationItem, IAnnotationCanvasMetrics } from '../annotation';
+import { IAnnotationSettingsContract } from '../annotation/annotation-contracts';
 import { IElement, Point, DrawingElement, PointModel, Rect, Matrix, identityMatrix, transformPointByMatrix, contains, Info, rotateMatrix, PathElement, Size } from './../ej2-drawings/index';
-import { ToolBase, Actions, MouseEventArgs, SelectTool, MoveTool, ResizeTool, ConnectTool, NodeDrawingTool, PolygonDrawingTool, LineTool, RotateTool, StampTool, InkDrawingTool, CalloutDrawingTool } from '../drawing/tools';
+import { ToolBase, Actions, MouseEventArgs, SelectTool, MoveTool, ResizeTool, ConnectTool, NodeDrawingTool, PolygonDrawingTool, PolylineDrawingTool, LineTool, RotateTool, StampTool, InkDrawingTool, CalloutDrawingTool } from '../drawing/tools';
 import { Selector } from '../drawing/selector';
 import { ActiveElements, findActiveElement } from '../drawing/action';
 import { PdfAnnotationBaseModel, PdfFormFieldBaseModel } from '../drawing/pdf-annotation-model';
@@ -18,7 +19,7 @@ import { BlazorContextMenu } from './blazor-context-menu';
 import { createSpinner, showSpinner, hideSpinner } from './spinner';
 import { BlazorUiAdaptor } from './blazor-ui-adaptor';
 import { IFormField, IFormFieldBound } from '../form-designer';
-import { ActionModel, ActionsSettingsModel, AnnotationSettingsModel, CommandManagerModel, CustomStampModel, CustomStampTextModel, DocumentTextCollectionSettingsModel, FormFieldModel, JavaScriptActionModel, KeyboardCommandModel, PdfViewerWebMcpSettingsModel } from '../pdfviewer-model';
+import { ActionModel, ActionsSettingsModel, AnnotationSettingsModel, CommandManagerModel, CustomStampModel, CustomStampTextModel, DocumentTextCollectionSettingsModel, FormFieldModel, JavaScriptActionModel, KeyboardCommandModel } from '../pdfviewer-model';
 import { AjaxRequestSuccessEventArgs, FormFieldDoubleClickArgs, LoadEventArgs } from './events-helper';
 import { Print } from '../print';
 import { TextSearch } from '../text-search';
@@ -29,7 +30,7 @@ import { IRectangle, TextSelection } from '../text-selection';
 import { FormFields } from '../form-fields';
 import { PdfiumRunner } from '../pdfium/pdfium-runner';
 import { PageRenderer, PageRotation } from '../index';
-import { PdfAnnotation, PdfDocument, PdfForm, PdfPage, PdfRubberStampAnnotation, PdfSignatureField, Rectangle, _getPageIndex } from '@syncfusion/ej2-pdf';
+import { PdfAnnotation, PdfDocument, PdfForm, PdfLayer, PdfLayerCollection, PdfLayerGroup, PdfPage, PdfRubberStampAnnotation, PdfSignatureField, Rectangle, _getPageIndex } from '@syncfusion/ej2-pdf';
 import { PdfViewerSessionStorage, PdfiumTaskScheduler, TaskPriorityLevel } from './pdfviewer-utlis';
 import { RedactionToolbar } from '../toolbar/redaction-toolbar';
 /**
@@ -104,7 +105,7 @@ export type AnnotationCollectionType = keyof IAnnotationCollection;
  * @hidden
  */
 export interface IFormFieldCollection {
-    FormField: PdfFormFieldBaseModel | IFormField | FormFieldModel | PdfFormFieldBaseModel
+    FormField: PdfFormFieldBaseModel | IFormField | FormFieldModel
     Key: string
 }
 
@@ -166,7 +167,7 @@ export interface IDocument extends Document {
 /**
  * @hidden
  */
-interface ICustomStampItems {
+export interface ICustomStampItems {
     customStampName: string
     customStampImageSource: string
 }
@@ -174,7 +175,7 @@ interface ICustomStampItems {
 /**
  * @hidden
  */
-interface ICustomTextStampItems {
+export interface ICustomTextStampItems {
     customStampName: string;
     customStampText: CustomStampTextModel;
     customStampTitle: string;
@@ -1047,10 +1048,6 @@ export class PdfViewerBase {
             if (this.pdfViewer.enableRtl) {
                 this.viewerContainer.style.direction = 'rtl';
             }
-            if (this.pdfViewer.enableWebMcp) {
-                const settings: PdfViewerWebMcpSettingsModel = this.pdfViewer.webMcpSettings || {};
-                this.pdfViewer.notify('registerWebMcpTools', { prefix: settings.name, tools: settings.tools, exposedTo: settings.exposedTo });
-            }
             element.style.touchAction = 'pan-x pan-y';
             this.setMaximumHeight(element);
             this.mainContainer = isBlazor() ? element.querySelector('.e-pv-main-container') : createElement('div', { id: this.pdfViewer.element.id + '_mainContainer', className: 'e-pv-main-container' });
@@ -1251,7 +1248,9 @@ export class PdfViewerBase {
                 if (this.pdfViewer.pdfRenderer.digitialByteArray) {
                     this.pdfViewerRunner.addTask({ uploadedFile: this.pdfViewer.pdfRenderer.digitialByteArray, message: 'LoadPageCollection', password: this.passwordData, pageIndex: 1, isZoomMode: false, skipOnReload: this.skipOnReload }, TaskPriorityLevel.High);
                 } else {
-                    this.pdfViewerRunner.addTask({ uploadedFile: this.pdfViewer.fileByteArray, message: 'LoadPageCollection', password: this.passwordData, pageIndex: 1, isZoomMode: false, skipOnReload: this.skipOnReload }, TaskPriorityLevel.High);
+                    const prepared: { data: Uint8Array, hiddenLayers: string[] } = this.prepareLayerState(documentData as Uint8Array,
+                                                                                                          proxy.passwordData);
+                    this.pdfViewerRunner.addTask({ uploadedFile: prepared.data, hiddenLayers: prepared.hiddenLayers, message: 'LoadPageCollection', password: proxy.passwordData, pageIndex: 1, isZoomMode: false, skipOnReload: this.skipOnReload }, TaskPriorityLevel.High);
                 }
             }
         }
@@ -1266,6 +1265,58 @@ export class PdfViewerBase {
                 proxy.pdfViewer.pdfRendererModule.renderer.initialPagesRendered(event.data);
             }
         });
+    }
+
+    /**
+     * Prepares the document bytes for the rasterizer so that layer visibility is controlled
+     * only through hiddenLayers.
+     *
+     * @param {Uint8Array} documentData - The original document bytes.
+     * @param {string} password - The document password.
+     * @private
+     * @returns {{ data: Uint8Array, hiddenLayers: string[] }} The bytes for the worker and the initially hidden layer names.
+     */
+    private prepareLayerState(documentData: Uint8Array, password: string): { data: Uint8Array, hiddenLayers: string[] } {
+        const result: { data: Uint8Array, hiddenLayers: string[] } = { data: documentData, hiddenLayers: [] };
+        if (!this.pdfViewer.enableLayerView || !(documentData instanceof Uint8Array)) {
+            return result;
+        }
+        let document: PdfDocument = null;
+        try {
+            document = new PdfDocument(documentData, password ? password : '');
+            const hidden: string[] = [];
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const collect: (collection: PdfLayerCollection) => void = (collection: PdfLayerCollection): void => {
+                for (let i: number = 0; i < collection.count; i++) {
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                    const layer: PdfLayer | PdfLayerGroup = collection.at(i);
+                    if (layer instanceof PdfLayer && !layer.visible) {
+                        hidden.push(layer.name);
+                        layer.visible = true;
+                    }
+                    if (layer instanceof PdfLayerGroup && layer.count > 0) {
+                        collect(layer);
+                    }
+                    if (layer instanceof PdfLayer && layer.layers && layer.layers.count > 0) {
+                        collect(layer.layers);
+                    }
+                }
+            };
+            if (document.layers && document.layers.count > 0) {
+                collect(document.layers);
+            }
+            if (hidden.length > 0) {
+                result.data = document.save() as Uint8Array;
+                result.hiddenLayers = hidden;
+            }
+        } catch (error) {
+            // Keep the original bytes when the copy cannot be prepared.
+        } finally {
+            if (document) {
+                document.destroy();
+            }
+        }
+        return result;
     }
 
     /**
@@ -2333,8 +2384,8 @@ export class PdfViewerBase {
         canvasContext.putImageData(imageData, 0, 0);
         const imageUrl: string = canvas.toDataURL();
         const formFieldBaseName: string = this.removeTrailingNumber(formFieldName);
-        const formField: PdfRenderedFields | undefined = formFieldLists.find((field: PdfRenderedFields) =>
-            field.FieldName === formFieldBaseName);
+        const formField: PdfRenderedFields | undefined =
+            formFieldLists.find((field: PdfRenderedFields) => field.FieldName === formFieldBaseName);
         const { LineBounds } = formField as PdfRenderedFields;
         const padding: number = Math.min(LineBounds.Height / this.signatureModule.paddingDifferenceValue,
                                          LineBounds.Width / this.signatureModule.paddingDifferenceValue);
@@ -2554,7 +2605,7 @@ export class PdfViewerBase {
         if (base64String === undefined || !this.isValidPDFBase64(base64String)) {
             this.isFileName = true;
             this.jsonDocumentId = documentData;
-            if (this.pdfViewer.fileName === null && (documentData.startsWith('http://') || documentData.startsWith('https://') || documentData.startsWith('tauri://') || documentData.endsWith('.pdf'))) {
+            if (this.pdfViewer.fileName === null && (documentData.startsWith('http://') || documentData.startsWith('https://') || documentData.endsWith('.pdf') || documentData.startsWith('tauri://'))) {
                 this.setDocumentName(documentData);
                 base64String = documentData;
             }
@@ -2659,7 +2710,7 @@ export class PdfViewerBase {
                         data.PdfRenderedFormFields.splice(i, 1);
                     }
                 }
-                if (!this.pdfViewer.formFieldsModule.isCollaborativeImport) {
+                if (this.pdfViewer.formFieldsModule && !this.pdfViewer.formFieldsModule.isCollaborativeImport) {
                     this.setItemInSessionStorage(data.PdfRenderedFormFields, '_formfields');
                 }
             }
@@ -2918,6 +2969,7 @@ export class PdfViewerBase {
     public updateScrollTop(pageNumber: number, needToScroll?: boolean): void {
         if (this.pageSize[parseInt(pageNumber.toString(), 10)] != null) {
             this.renderElementsVirtualScroll(pageNumber);
+            this.refreshFreehandHighlightAnnotations(pageNumber);
             if (isNullOrUndefined(needToScroll)) {
                 this.viewerContainer.scrollTop = this.getPageTop(pageNumber);
             }
@@ -2964,6 +3016,20 @@ export class PdfViewerBase {
         }
     }
 
+    private refreshFreehandHighlightAnnotations(pageIndex: number): void {
+        if (!this.pdfViewer.annotation || !this.pdfViewer.drawing) {
+            return;
+        }
+        const pageAnnotations: PdfAnnotationBaseModel[] = this.pdfViewer.drawing.getPageObjects(pageIndex);
+        const hasFreehandHighlight: boolean = pageAnnotations.some((annotation: PdfAnnotationBaseModel) =>
+            annotation.enableInkHighlight === true ||
+            (annotation.shapeAnnotationType === 'Ink' && !isNullOrUndefined(annotation.subject) &&
+             /Free\s*Hand\s*Highlight/i.test(annotation.subject)));
+        if (hasFreehandHighlight) {
+            this.pdfViewer.renderDrawing(null, pageIndex);
+        }
+    }
+
     /**
      * @private
      * @returns {number} - Returns the zoom factor value.
@@ -2986,11 +3052,11 @@ export class PdfViewerBase {
         const pageDiv: HTMLElement = this.getElement('_pageDiv_' + pageIndex);
         const pageHeight: number = parseFloat(pageDiv.style.height);
         const pageWidth: number = parseFloat(pageDiv.style.width);
-        const scrollTop: number = (this.viewerContainer && this.viewerContainer.scrollTop);
-        const scrollLeft: number = this.viewerContainer && this.viewerContainer.scrollLeft;
+        const scrollTop: number = this.viewerContainer.scrollTop;
+        const scrollLeft: number = this.viewerContainer.scrollLeft;
 
-        let viewportHeight: number = this.viewerContainer && this.viewerContainer.clientHeight;
-        let viewportWidth: number = this.viewerContainer && this.viewerContainer.clientWidth;
+        let viewportHeight: number = this.viewerContainer.clientHeight;
+        let viewportWidth: number = this.viewerContainer.clientWidth;
         const viewportTop: number = scrollTop;
         const viewportBottom: number = scrollTop + viewportHeight;
         const viewportLeft: number = scrollLeft;
@@ -3416,8 +3482,8 @@ export class PdfViewerBase {
         proxy.navigationPane.isThumbnail = false;
         proxy.annotationPageList = [];
         proxy.annotationComments = null;
-        pdfViewer.annotationCollection = [];
-        pdfViewer.signatureCollection = [];
+        pdfViewer.annotations = [];
+        pdfViewer.signatures = [];
         pdfViewer.formFieldCollection = [];
         pdfViewer.annotationsCollection.delete(proxy.documentId + '_annotations_textMarkup');
         pdfViewer.customContextMenuItems = [];
@@ -3477,6 +3543,9 @@ export class PdfViewerBase {
         }
         if (bookmarkViewModule) {
             bookmarkViewModule.clear();
+        }
+        if (pdfViewer.layerViewModule) {
+            pdfViewer.layerViewModule.clearLayers();
         }
         if (magnificationModule) {
             magnificationModule.isMagnified = false;
@@ -3562,8 +3631,8 @@ export class PdfViewerBase {
         if ((<any>window).customStampCollection instanceof Map) {
             (<any>window).customStampCollection.clear();
         }
-        if ((<any>window).signatureCollection instanceof Map) {
-            (<any>window).signatureCollection.clear();
+        if ((<any>window).signatures instanceof Map) {
+            (<any>window).signatures.clear();
         }
         this.documentTextCollection = [];
     }
@@ -4395,6 +4464,7 @@ export class PdfViewerBase {
         this.viewerContainer.addEventListener('mouseover', this.viewerContainerOnMouseOver);
         this.viewerContainer.addEventListener('click', this.viewerContainerOnClick);
         this.viewerContainer.addEventListener('dblclick', this.viewerContainerOnClick);
+        this.viewerContainer.addEventListener('contextmenu', this.viewerContainerOnContextMenuClick);
         this.viewerContainer.addEventListener('dragstart', this.viewerContainerOnDragStart);
         this.pdfViewer.element.addEventListener('keydown', this.viewerContainerOnKeyDown);
         window.addEventListener('keydown', this.onWindowKeyDown);
@@ -4998,7 +5068,7 @@ export class PdfViewerBase {
      * @returns {void}
      */
     public showAnnotationPropertiesToolbar(isEnable: boolean): void {
-        if (this.pdfViewer.readOnlySettings.annotations && isEnable) {
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.annotations && isEnable) {
             return;
         }
         if (this.pdfViewer.selectedItems.annotations.length > 0 && this.pdfViewer.toolbar &&
@@ -5012,6 +5082,9 @@ export class PdfViewerBase {
                 this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'SignatureImage' ||
                 this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'SignatureText') {
                 this.pdfViewer.toolbar.annotationToolbarModule.enableAnnotationPropertiesTools(isEnable);
+            } else if (this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'FreeText' &&
+                this.pdfViewer.selectedItems.annotations[0].subject === 'Callout') {
+                this.pdfViewer.toolbar.annotationToolbarModule.enableFreeTextAnnotationPropertiesTools(isEnable, isEnable);
             } else if (this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'FreeText') {
                 this.pdfViewer.toolbar.annotationToolbarModule.enableFreeTextAnnotationPropertiesTools(isEnable);
             } else if (this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'HandWrittenSignature') {
@@ -5119,8 +5192,10 @@ export class PdfViewerBase {
             this.pdfViewer.selectedItems.annotations[0] : null;
         const isCallout: boolean = selectedShape === 'FreeText' && selectedAnnotation &&
             (selectedAnnotation as any).calloutLines && (selectedAnnotation as any).calloutLines.length > 0;
+        const isPolyline: boolean = (selectedShape === 'Line' || selectedShape === 'Polyline') && selectedAnnotation &&
+            (selectedAnnotation as any).subject === 'Polyline';
         if (this.pdfViewer.selectedItems.annotations.length !== 0 && (selectedShape === 'Line' || selectedShape === 'LineWidthArrowHead' ||
-            selectedShape === 'Distance' || isCallout)) {
+            selectedShape === 'Distance' || selectedShape === 'Polyline' || isCallout || isPolyline)) {
             this.pdfViewer.annotation.createPropertiesWindow();
         } else if (this.pdfViewer.selectedItems.annotations.length !== 0 && selectedShape === 'Redaction') {
             this.pdfViewer.toolbarModule.redactionToolbarModule.createPropertiesWindow();
@@ -5548,7 +5623,17 @@ export class PdfViewerBase {
                 }
                 break;
             }
-            case 27:
+            case 27: {
+                const escapeTarget: Node = event.target as Node;
+                if (event.defaultPrevented || (escapeTarget instanceof Node && escapeTarget !== document.body &&
+                    escapeTarget !== document.documentElement && !this.pdfViewer.element.contains(escapeTarget))) {
+                    break;
+                }
+                if (this.clientSideRendering && this.action === 'Polyline' &&
+                    this.tool instanceof PolylineDrawingTool && this.tool.drawingObject) {
+                    event.preventDefault();
+                    this.tool.cancelDrawing();
+                }
                 if (this.pdfViewer.toolbar) {
                     this.pdfViewer.toolbar.addInkAnnotation();
                     this.pdfViewer.toolbar.deSelectCommentAnnotation();
@@ -5575,6 +5660,7 @@ export class PdfViewerBase {
                     }
                 }
                 break;
+            }
             case 13: {
                 const target: HTMLElement = event.target as HTMLElement;
                 if (!isNullOrUndefined(target) &&
@@ -5624,6 +5710,11 @@ export class PdfViewerBase {
                             for (let i: number = 0; i < this.pdfViewer.formFieldCollections.length; i++) {
                                 const formfield: FormFieldModel = this.pdfViewer.formFieldCollections[parseInt(i.toString(), 10)];
                                 if (fieldId === formfield.id && (formfield.type === 'SignatureField' || formfield.type === 'InitialField')) {
+                                    const contentElement: HTMLElement = document.getElementById(formfield.id + '_content_html_element');
+                                    const fieldElement: HTMLElement = document.getElementById(formfield.id) ||
+                                        (contentElement && contentElement.children[0] ?
+                                            contentElement.children[0].children[0] as HTMLElement : null);
+                                    this.currentTarget = fieldElement ? fieldElement : currentTarget;
                                     this.pdfViewer.fireFormFieldClickEvent('formFieldClicked', this.pdfViewer.formFieldCollections[parseInt(i.toString(), 10)]);
                                     event.preventDefault();
                                 }
@@ -6134,7 +6225,7 @@ export class PdfViewerBase {
         const keyCode: number = this.getLegacyKeyCode(event);
         if ((!this.pdfViewer.pageOrganizerModule) ||
             (this.pdfViewer.pageOrganizerModule && (!this.pdfViewer.pageOrganizerModule.isOrganizeWindowOpen
-                || ((event.ctrlKey || event.metaKey) && event.altKey && keyCode === 51 && !event.shiftKey)))) {
+                || ((event.ctrlKey || event.metaKey) && event.altKey && keyCode === 52 && !event.shiftKey)))) {
             if ((this.isFreeTextAnnotationModule() && this.pdfViewer.annotationModule
             && (this.pdfViewer.annotationModule.freeTextAnnotationModule.isInuptBoxInFocus === true
                 || this.pdfViewer.annotationModule.inputElementModule.isInFocus === true))) {
@@ -6347,6 +6438,18 @@ export class PdfViewerBase {
                     break;
                 case 51:
                     {
+                        if (event.altKey && this.clientSideRendering) {
+                            event.preventDefault();
+                            if (!isNullOrUndefined(this.pdfViewer.layerViewModule) && this.pageCount > 0
+                            && this.pdfViewer.enableLayerView) {
+                                this.navigationPane.layerButtonOnClick(event);
+                                this.focusViewerContainer();
+                            }
+                        }
+                    }
+                    break;
+                case 52:
+                    {
                         if (event.altKey) {
                             event.preventDefault();
                             if (!isNullOrUndefined(this.pdfViewer.pageOrganizer) && this.pageCount > 0
@@ -6392,14 +6495,6 @@ export class PdfViewerBase {
         }
     };
 
-    private isClipboardTargetInCommentEditor(event: KeyboardEvent): boolean {
-        const target: EventTarget | null = event.target;
-        if (target instanceof Element) {
-            return target.closest('.e-pv-comment-textbox, .e-pv-new-comments-div, .e-pv-comments-div, .e-pv-reply-div') !== null;
-        }
-        return false;
-    }
-
     private isTextSearchBoxOpen(): boolean{
         let isSearchboxDialogOpen: boolean;
         const searchBoxId: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_search_box');
@@ -6415,6 +6510,14 @@ export class PdfViewerBase {
             (event.target as HTMLElement).className !== 'e-pv-formfield-input e-pv-datetime-text' &&
             (event.target as HTMLElement).className !== 'e-pv-properties-name-edit-input e-input e-lib e-textbox e-control' &&
             (event.target as HTMLElement).className !== 'e-pv-properties-value-input e-input e-lib e-textbox e-control' && (event.target as HTMLElement).id !== this.pdfViewer.element.id + '_search_input' && (event.target as HTMLElement).className !== 'e-input-group e-pv-search-input e-input-focus' && (event.target as HTMLElement).className !== 'e-pdfviewer-formFields';
+    }
+
+    private isClipboardTargetInCommentEditor(event: KeyboardEvent): boolean {
+        const target: EventTarget | null = event.target;
+        if (target instanceof Element) {
+            return target.closest('.e-pv-comment-textbox, .e-pv-new-comments-div, .e-pv-comments-div, .e-pv-reply-div') !== null;
+        }
+        return false;
     }
 
     private DeleteKeyPressed(event: KeyboardEvent): void {
@@ -6467,7 +6570,7 @@ export class PdfViewerBase {
         if (this.action === 'Drag') {
             event.preventDefault();
         }
-        if (this.isViewerMouseDown && !(this.action === 'Perimeter' || this.action === 'Drag' || this.action === 'Polygon' || this.action === 'Callout' || this.action === 'Line' || this.action === 'DrawTool' || this.action === 'Distance')) {
+        if (this.isViewerMouseDown && !(this.action === 'Perimeter' || this.action === 'Drag' || this.action === 'Polygon' || this.action === 'Polyline' || this.action === 'Callout' || this.action === 'Line' || this.action === 'DrawTool' || this.action === 'Distance')) {
             if (this.pdfViewer.textSelectionModule && this.pdfViewer.enableTextSelection &&
                  !this.isTextSelectionDisabled && !this.getPopupNoteVisibleStatus()) {
                 // text selection won't perform if we start the selection from hyperlink content by commenting this line.
@@ -6601,7 +6704,7 @@ export class PdfViewerBase {
      */
     private panOnMouseMove = (event: MouseEvent): void => {
         let isStampMode: boolean = false;
-        if (this.action === 'Ink' || this.action === 'Line' || this.action === 'Perimeter' || this.action === 'Polygon' || this.action === 'DrawTool' || this.action === 'Drag' || this.action.indexOf('Rotate') !== -1 || this.action.indexOf('Resize') !== -1) {
+        if (this.action === 'Ink' || this.action === 'Line' || this.action === 'Perimeter' || this.action === 'Polygon' || this.action === 'Polyline' || this.action === 'DrawTool' || this.action === 'Drag' || this.action.indexOf('Rotate') !== -1 || this.action.indexOf('Resize') !== -1) {
             isStampMode = true;
         }
         if (this.viewerContainer.contains(event.target as HTMLElement) && ((event.target as HTMLElement) !==
@@ -6758,22 +6861,20 @@ export class PdfViewerBase {
             } else if (this.getCurrentTextMarkupAnnotation()) {
                 // this.pdfViewer.annotationModule.showAnnotationPopup(event);
             }
-            if (this.action && (this.action === 'Perimeter' || this.action === 'Polygon') && this.tool) {
+            if (this.action && (this.action === 'Perimeter' || this.action === 'Polygon' || this.action === 'Polyline') && this.tool) {
                 this.eventArgs.position = this.currentPosition;
                 this.getMouseEventArgs(this.currentPosition, this.eventArgs, event, this.eventArgs.source);
                 const ctrlKey: boolean = this.isMetaKey(event);
                 const info: Info = { ctrlKey: event.ctrlKey, shiftKey: event.shiftKey };
                 this.eventArgs.info = info;
                 this.eventArgs.clickCount = event.detail;
-                this.eventArgs.isTouchMode = false;
-                (this.tool as PolygonDrawingTool).mouseUp(this.eventArgs, true);
-
+                this.finishOpenPathDrawing(event);
             }
             if ((this.pdfViewer.selectedItems ||
                 (this.pdfViewer.annotation &&
                      this.pdfViewer.annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation)) &&
                       !this.pdfViewer.annotationSettings.isLock &&
-                          !this.pdfViewer.readOnlySettings.annotations) {
+                          this.pdfViewer.readOnlySettings && !this.pdfViewer.readOnlySettings.annotations) {
                 const currentAnnotation: any = this.pdfViewer.selectedItems.annotations[0];
                 if (this.pdfViewer.selectedItems.annotations.length !== 0 &&
                      !(currentAnnotation.annotationSettings.isLock || currentAnnotation.isLock)) {
@@ -6832,7 +6933,7 @@ export class PdfViewerBase {
                             comments.firstChild.click();
                         }
                         if (!annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation.annotationSettings.isLock &&
-                            !this.pdfViewer.readOnlySettings.annotations) {
+                            this.pdfViewer.readOnlySettings && !this.pdfViewer.readOnlySettings.annotations) {
                             this.pdfViewer.annotationModule.stickyNotesAnnotationModule.
                                 showCommentsPanelForAnnotation(annotation.annotName,
                                                                this.pdfViewer.annotationModule.textMarkupAnnotationModule.
@@ -6953,7 +7054,7 @@ export class PdfViewerBase {
                     this.pdfViewer.annotationModule.addAction(selectedAnnotation.pageIndex, null, originalAnnotation, 'RedactionPropertyChange', null, originalAnnotation, redoElement);
                     // Call editAnnotation to update the annotation
                     if (this.pdfViewer.annotationModule) {
-                        this.pdfViewer.annotationModule.editAnnotation(JSON.parse(JSON.stringify(selectedAnnotation)));
+                        this.pdfViewer.annotationModule.updateAnnotation(JSON.parse(JSON.stringify(selectedAnnotation)));
                     }
                 }
             }
@@ -7027,7 +7128,7 @@ export class PdfViewerBase {
                     }
                 }
             }
-            this.pdfViewer.annotation.addAction(0, null, redactionAnnotations, 'AddRedactPages', '', redactionAnnotations, redactionAnnotations);
+            this.pdfViewer.annotation.addAction(0, null, redactionAnnotations as PdfAnnotationBaseModel, 'AddRedactPages', '', redactionAnnotations as PdfAnnotationBaseModel, redactionAnnotations as PdfAnnotationBaseModel);
             for (let i: number = 0; i < pageNumbers.length; i++) {
                 const pageNumber: number = pageNumbers[i as number];
                 if (pageNumber >= 0 && pageNumber < this.pageCount) {
@@ -7060,7 +7161,22 @@ export class PdfViewerBase {
         }
     };
 
-    private viewerContainerOnContextMenuClick = (event: any): void => {
+    private finishOpenPathDrawing(event: MouseEvent | TouchEvent): void {
+        this.eventArgs.position = this.currentPosition;
+        this.getMouseEventArgs(this.currentPosition, this.eventArgs, event, this.eventArgs.source);
+        const info: Info = { ctrlKey: (event as MouseEvent).ctrlKey, shiftKey: (event as MouseEvent).shiftKey };
+        this.eventArgs.info = info;
+        this.eventArgs.clickCount = (event as MouseEvent).detail;
+        this.eventArgs.isTouchMode = false;
+        (this.tool as PolygonDrawingTool).mouseUp(this.eventArgs, true);
+    }
+
+    private viewerContainerOnContextMenuClick = (event: MouseEvent): void => {
+        if (this.clientSideRendering && this.action === 'Polyline' && this.tool instanceof PolylineDrawingTool &&
+            this.tool.drawingObject) {
+            event.preventDefault();
+            this.finishOpenPathDrawing(event);
+        }
         this.isViewerMouseDown = false;
     };
 
@@ -7277,7 +7393,7 @@ export class PdfViewerBase {
         if (Browser.isDevice && !this.pdfViewer.enableDesktopMode) {
             target.classList.remove('e-enable-text-selection');
         }
-        if (this.action === 'Perimeter' || this.action === 'Distance' || this.action === 'Line' || this.action === 'Polygon' || this.action === 'DrawTool' || this.action === 'Drag' || this.action.indexOf('Rotate') !== -1 || this.action.indexOf('Resize') !== -1) {
+        if (this.action === 'Perimeter' || this.action === 'Distance' || this.action === 'Line' || this.action === 'Polygon' || this.action === 'Polyline' || this.action === 'DrawTool' || this.action === 'Drag' || this.action.indexOf('Rotate') !== -1 || this.action.indexOf('Resize') !== -1 || this.action.indexOf('ConnectorSegmentPoint') !== -1) {
             event.preventDefault();
         }
     };
@@ -7307,7 +7423,7 @@ export class PdfViewerBase {
     private handleTaps(touchPoints: TouchList, event: TouchEvent): void {
         //EJ2CORE-813 - Implemented focus removing logic for iOS devices
         if (this.isDeviceiOS) {
-            const obj: IElement = findActiveElement(event, this, this.pdfViewer);
+            const obj: IElement = findActiveElement(event, this, this.pdfViewer) as IElement;
             const isRemoveFocus: boolean = (!isNullOrUndefined(this.pdfViewer.annotation) && !isNullOrUndefined(this.pdfViewer.annotation.freeTextAnnotationModule) && !this.pdfViewer.annotation.freeTextAnnotationModule.isNewFreeTextAnnot) && (obj && this.pdfViewer.selectedItems.annotations[0] ? (obj as any).id !== this.pdfViewer.selectedItems.annotations[0].id : true) && document.activeElement.classList.contains('free-text-input') && this.isFreeTextAnnotation(this.pdfViewer.selectedItems.annotations);
             if (!this.singleTapTimer) {
                 this.singleTapTimer = setTimeout(
@@ -7328,7 +7444,7 @@ export class PdfViewerBase {
                     }
                     clearTimeout(this.singleTapTimer);
                     this.singleTapTimer = null;
-                    this.onDoubleTap(touchPoints);
+                    this.onDoubleTap(touchPoints, event);
                 }
             }
         }
@@ -7347,7 +7463,7 @@ export class PdfViewerBase {
                     }
                     clearTimeout(this.singleTapTimer);
                     this.singleTapTimer = null;
-                    this.onDoubleTap(touchPoints);
+                    this.onDoubleTap(touchPoints, event);
                 }
             }
         }
@@ -7408,7 +7524,7 @@ export class PdfViewerBase {
                     elmtPosition.y = this.pdfViewer.selectedItems.annotations[0].bounds.y;
                     this.pdfViewer.annotation.inputElementModule.editLabel(elmtPosition, this.pdfViewer.selectedItems.annotations[0]);
                 } else if (this.pdfViewer.enableCommentPanel && this.pdfViewer.annotationModule &&
-                    this.pdfViewer.enableDesktopMode && !this.pdfViewer.readOnlySettings.annotations) {
+                    this.pdfViewer.enableDesktopMode && this.pdfViewer.readOnlySettings && !this.pdfViewer.readOnlySettings.annotations) {
                     this.isDoubleTapInProgress = true;
                     if (typeof this.pdfViewer.annotationModule.showCommentsPanel === 'function') {
                         if (!this.pdfViewer.isAnnotationToolbarVisible) {
@@ -7442,7 +7558,7 @@ export class PdfViewerBase {
             this.pdfViewer.annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation) {
                 this.isDoubleTapInProgress = true;
                 if (this.pdfViewer.enableCommentPanel && this.pdfViewer.annotationModule &&
-                    this.pdfViewer.enableDesktopMode && !this.pdfViewer.readOnlySettings.annotations) {
+                    this.pdfViewer.enableDesktopMode && this.pdfViewer.readOnlySettings && !this.pdfViewer.readOnlySettings.annotations) {
                     if (typeof this.pdfViewer.annotationModule.showCommentsPanel === 'function') {
                         if (!this.pdfViewer.isAnnotationToolbarVisible) {
                             this.pdfViewer.toolbarModule.annotationToolbarModule.
@@ -7532,7 +7648,7 @@ export class PdfViewerBase {
         }
     }
 
-    private onDoubleTap(touches: TouchList): void {
+    private onDoubleTap(touches: TouchList, event: TouchEvent): void {
         const target: HTMLElement = touches[0].target as HTMLElement;
         let isFormfields: boolean = false;
         if (target && (target.classList.contains('e-pdfviewer-formFields')
@@ -7547,7 +7663,18 @@ export class PdfViewerBase {
             if ((this.touchClientX >= parseInt((touches[0].clientX - 10).toString(), 10)) &&
             (this.touchClientX <= touches[0].clientX + 10) &&
                 (this.touchClientY >= touches[0].clientY - 10) && (this.touchClientY <= touches[0].clientY + 30)) {
-                if (this.pdfViewer.magnification && this.pdfViewer.selectedItems.annotations.length !== 1) {
+                // Handle double-tap for drawing tools (Polyline, Polygon, Perimeter, Line)
+                if (this.action && (this.action === 'Perimeter' || this.action === 'Polygon' || this.action === 'Polyline' || this.action === 'Line' || this.action === 'Distance') && this.tool) {
+                    this.currentPosition = this.getMousePosition(event);
+                    this.eventArgs.position = this.currentPosition;
+                    this.getMouseEventArgs(this.currentPosition, this.eventArgs, event, this.eventArgs.source);
+                    const ctrlKey: boolean = this.isMetaKey(event);
+                    const info: Info = { ctrlKey: false, shiftKey: false };
+                    this.eventArgs.info = info;
+                    this.eventArgs.clickCount = 2;
+                    this.eventArgs.isTouchMode = true;
+                    (this.tool as PolygonDrawingTool).mouseUp(this.eventArgs, true);
+                } else if (this.pdfViewer.magnification && this.pdfViewer.selectedItems.annotations.length !== 1) {
                     this.pdfViewer.magnification.onDoubleTapMagnification();
                 }
                 this.viewerContainer.style.height = this.updatePageHeight(this.pdfViewer.element.getBoundingClientRect().height,
@@ -7637,6 +7764,12 @@ export class PdfViewerBase {
         if (this.isToolbarInkClicked) {
             event.preventDefault();
         }
+        // Prevent scrolling when drawing polyline, polygon, or other drawing tools
+        if (this.action === 'Polyline' || this.action === 'Polygon' || this.action === 'Perimeter' ||
+            this.action === 'Line' || this.action === 'Distance' || this.action === 'DrawTool' ||
+            this.action === 'Callout') {
+            event.preventDefault();
+        }
         let touchPoints: TouchList = event.touches;
         if (this.pdfViewer.magnificationModule) {
             this.isTouchScrolled = true;
@@ -7678,7 +7811,9 @@ export class PdfViewerBase {
                 canvas = new Rect(left + 10, top + 10, canvas1.width - 10, canvas1.height - 10);
             }
         }
-        if (canvas && canvas.containsPoint({ x: this.mouseX, y: this.mouseY }) || this.action === 'Ink' || this.action === 'Drag') {
+        if (canvas && canvas.containsPoint({ x: this.mouseX, y: this.mouseY }) || this.action === 'Ink' ||
+            this.action === 'Polyline' || this.action === 'Polygon' || this.action === 'Perimeter' || this.action === 'Drag' ||
+            this.action === 'Line' || this.action === 'Distance' || this.action === 'DrawTool' || this.action === 'Callout') {
             this.diagramMouseMove(event);
             this.annotationEvent = event;
         } else {
@@ -8517,6 +8652,15 @@ export class PdfViewerBase {
                         if (this.pdfViewer.magnificationModule) {
                             this.pdfViewer.magnificationModule.pushImageObjects(canvas);
                         }
+                        const pageAnnotations: PdfAnnotationBaseModel[] = proxy.pdfViewer.drawing ?
+                            proxy.pdfViewer.drawing.getPageObjects(pageIndex) : [];
+                        const hasFreehandHighlight: boolean = pageAnnotations.some((annotation: PdfAnnotationBaseModel) =>
+                            annotation.enableInkHighlight === true ||
+                            (annotation.shapeAnnotationType === 'Ink' && !isNullOrUndefined(annotation.subject) &&
+                             /Free\s*Hand\s*Highlight/i.test(annotation.subject)));
+                        if (hasFreehandHighlight) {
+                            proxy.pdfViewer.renderDrawing(null, pageIndex);
+                        }
                         canvas.setAttribute('alt', 'Page ' + (pageIndex + 1));
                     };
                     canvas.src = imageData;
@@ -8563,8 +8707,8 @@ export class PdfViewerBase {
     private onPageRender(data: any, pageIndex: number, pageDiv: HTMLElement): void {
         const aElement: any = pageDiv && pageDiv.getElementsByTagName('a');
         let isAnnotationRendered: boolean = false;
-        const isNeedToRender: boolean = this.isNeedToRenderAnnotations(this.pdfViewer.annotationCollection, pageIndex);
-        const isSignatureNeedtoRender: boolean = this.isNeedToRenderAnnotations(this.pdfViewer.signatureCollection, pageIndex);
+        const isNeedToRender: boolean = this.isNeedToRenderAnnotations(this.pdfViewer.annotations, pageIndex);
+        const isSignatureNeedtoRender: boolean = this.isNeedToRenderAnnotations(this.pdfViewer.signatures, pageIndex);
         const isFormFieldsNeedtoRender: boolean = this.isFormFieldsNeedtoRender(this.formFieldCollection, pageIndex);
         if (aElement && aElement.length !== 0) {
             for (let index: number = aElement.length - 1; index >= 0; index--) {
@@ -8669,7 +8813,7 @@ export class PdfViewerBase {
                 }
                 if (isAnnotationRendered && ((data.shapeAnnotation.length > 0 || data.measureShapeAnnotation.length > 0 ||
                     data.textMarkupAnnotation.length > 0 || data.redactionAnnotation.length > 0 ||  data.linkAnnotation.length > 0) ||
-                    (this.pdfViewer.signatureCollection.length > 0 && isSignatureNeedtoRender)
+                    (this.pdfViewer.signatures.length > 0 && isSignatureNeedtoRender)
                     || (this.formFieldCollection.length > 0 && isFormFieldsNeedtoRender))) {
                     this.pdfViewer.annotationModule.renderAnnotations(pageIndex, data.shapeAnnotation,
                                                                       data.measureShapeAnnotation, data.textMarkupAnnotation,
@@ -8680,7 +8824,7 @@ export class PdfViewerBase {
                 (!isNullOrUndefined(data.redactionAnnotation) && data.redactionAnnotation.length > 0) ||
                 (!isNullOrUndefined(data.textMarkupAnnotation) && data.textMarkupAnnotation.length > 0) ||
                 (!isNullOrUndefined(data.linkAnnotation) && data.linkAnnotation.length > 0) ||
-                (this.pdfViewer.annotationCollection.length > 0 && isNeedToRender)) {
+                (this.pdfViewer.annotations.length > 0 && isNeedToRender)) {
                     this.pdfViewer.annotationModule.renderAnnotations(pageIndex, data.shapeAnnotation,
                                                                       data.measureShapeAnnotation, data.textMarkupAnnotation, null,
                                                                       null, null, null, null, null, data.redactionAnnotation,
@@ -8758,7 +8902,7 @@ export class PdfViewerBase {
     }
 
     private removeInkFromAnnotCollection(docAnnotations: any): void {
-        const annotationCollections: any[] = this.pdfViewer.annotationCollection;
+        const annotationCollections: any[] = this.pdfViewer.annotations;
         for (let m: number = 0; m < annotationCollections.length; m++) {
             const Bounds: any = docAnnotations.Bounds;
             if (annotationCollections[parseInt(m.toString(), 10)].shapeAnnotationType === 'Ink' ||
@@ -8767,7 +8911,7 @@ export class PdfViewerBase {
                 if (Math.round(Bounds.X) === Math.round(inkBounds.x) && Math.round(Bounds.Y) === Math.round(inkBounds.y) &&
                     Math.round(Bounds.Width) === Math.round(inkBounds.width) &&
                     Math.round(Bounds.Height) === Math.round(inkBounds.height)) {
-                    this.pdfViewer.annotationCollection.splice(m, 1);
+                    this.pdfViewer.annotations.splice(m, 1);
                 }
             }
         }
@@ -9174,6 +9318,9 @@ export class PdfViewerBase {
             }
             this.pdfViewer.annotationModule.stickyNotesAnnotationModule.createRequestForComments();
         }
+        if (this.pdfViewer.layerViewModule) {
+            this.pdfViewer.layerViewModule.loadLayers();
+        }
     }
 
     private orderPageDivElements(pageDiv: HTMLElement, pageIndex: number): void {
@@ -9448,6 +9595,9 @@ export class PdfViewerBase {
             }
         }
         this.renderElementsVirtualScroll(this.currentPageNumber);
+        if (pageIndex !== this.currentPageNumber) {
+            this.refreshFreehandHighlightAnnotations(this.currentPageNumber - 1);
+        }
         if (this.pdfViewer.toolbarModule) {
             if (!isBlazor()) {
                 this.pdfViewer.toolbarModule.updateCurrentPage(this.currentPageNumber);
@@ -10119,7 +10269,7 @@ export class PdfViewerBase {
             if (this.pdfViewer.formFieldsModule) {
                 this.pdfViewer.formFieldsModule.removeExistingFormFields();
             }
-            if (this.pdfViewer.formFieldsModule && this.pdfViewer.formFieldsModule.isCollaborativeImport) {
+            if (this.pdfViewer.formFieldsModule.isCollaborativeImport) {
                 const obj: any = JSON.parse(source);
                 const key: string = Object.keys(obj)[0];
                 const value: string = obj[`${key}`];
@@ -10260,12 +10410,12 @@ export class PdfViewerBase {
                     this.pdfViewer.annotationModule.stickyNotesAnnotationModule.saveStickyAnnotations();
                 jsonObject['stickyNotesAnnotation'] = stickyAnnotationCollection;
             }
-            if (this.pdfViewer.annotationCollection) {
-                jsonObject['annotationCollection'] = JSON.stringify(this.pdfViewer.annotationCollection);
+            if (this.pdfViewer.annotations) {
+                jsonObject['annotationCollection'] = JSON.stringify(this.pdfViewer.annotations);
             }
-            const annotationDetails: any = this.pdfViewer.annotationCollection;
-            const modifiedAnnotations: any[] = [];
-            const newAnnotations: any[] = [];
+            const annotationDetails: IAnnotationItem[] = this.pdfViewer.annotations;
+            const modifiedAnnotations: IAnnotationItem[] = [];
+            const newAnnotations: IAnnotationItem[] = [];
             for (let i: number = 0; i < annotationDetails.length; i++) {
                 const annotation: any = annotationDetails[parseInt(i.toString(), 10)];
                 if (!isNullOrUndefined(annotation)) {
@@ -10405,10 +10555,11 @@ export class PdfViewerBase {
                     v.annotationIndex === value.annotationIndex
                 ) === index
             );
+
             return uniqueList;
         }
         else {
-            const annotCollection: any[] = this.pdfViewer.annotationCollection.map((a: any) => a.pageNumber);
+            const annotCollection: any[] = this.pdfViewer.annotations.map((a: any) => a.pageNumber);
             const annotActionCollection: number[] = this.pdfViewer.annotationModule.actionCollection.filter((value: any) => value.annotation.propName !== 'formFields' && isNullOrUndefined(value.annotation.formFieldAnnotationType)).map((a: any) => a.pageIndex);
             const fullPageList: any[] = annotCollection.concat(annotActionCollection, this.modifiedPageIndex);
             return fullPageList.filter((value: any, index: number, self: any[]) => self.indexOf(value) === index && value !== undefined);
@@ -12445,16 +12596,16 @@ export class PdfViewerBase {
                 this.action === 'ConnectorTargetEnd' || this.action.indexOf('Rotate') !== -1 || this.action.indexOf('Resize') !== -1) {
                 obj = this.pdfViewer.selectedItems as IElement;
                 if (this.action === 'Drag' && obj && this.pdfViewer.selectedItems.annotations.length > 0) {
-                    obj = findActiveElement(evt, this, this.pdfViewer);
+                    obj = findActiveElement(evt, this, this.pdfViewer) as IElement;
                 } else if (this.action === 'Drag' && obj && this.pdfViewer.selectedItems.formFields.length > 0) {
-                    obj = findActiveElement(evt, this, this.pdfViewer);
+                    obj = findActiveElement(evt, this, this.pdfViewer) as IElement;
                 }
             } else {
-                obj = findActiveElement(evt, this, this.pdfViewer);
+                obj = findActiveElement(evt, this, this.pdfViewer) as IElement;
             }
         } else {
             //   objects = this.diagram.findObjectsUnderMouse(this.currentPosition, source);
-            obj = findActiveElement(evt, this, this.pdfViewer);
+            obj = findActiveElement(evt, this, this.pdfViewer)  as IElement;
         }
         let wrapper: DrawingElement;
         if (obj) {
@@ -12486,12 +12637,15 @@ export class PdfViewerBase {
             const selectorBnds: Rect = element.bounds; //let handle: SelectorModel = diagram.selectedItems;
             let paddedBounds: Rect = new Rect(selectorBnds.x, selectorBnds.y, selectorBnds.width, selectorBnds.height);
             if (obj.shapeAnnotationType === 'Line' || obj.shapeAnnotationType === 'LineWidthArrowHead' ||
-                obj.shapeAnnotationType === 'Distance' || obj.shapeAnnotationType === 'Polygon' ||
+                obj.shapeAnnotationType === 'Distance' || obj.shapeAnnotationType === 'Polygon' || obj.shapeAnnotationType === 'Polyline' ||
                 (obj.shapeAnnotationType === 'FreeText' && obj.calloutLinesWrapper)) {
                 const conn: PdfAnnotationBaseModel = this.pdfViewer.selectedItems.annotations[0];
                 if (conn) {
-                    for (let i: number = 0; i < conn.vertexPoints.length; i++) {
-                        if (contains(position, conn.vertexPoints[parseInt(i.toString(), 10)], 10) && conn.leaderHeight !== 0) {
+                    const isCallout: boolean = obj.shapeAnnotationType === 'FreeText' && Boolean(obj.calloutLinesWrapper);
+                    const pointCount: number = isCallout && conn.vertexPoints && conn.vertexPoints.length >= 3 ? 2
+                        : (!isNullOrUndefined(conn.vertexPoints) ? conn.vertexPoints.length : 0);
+                    for (let i: number = 0; i < pointCount; i++) {
+                        if (contains(position, conn.vertexPoints[parseInt(i.toString(), 10)], 10) && (obj.shapeAnnotationType !== 'Distance' || conn.leaderHeight !== 0)) {
                             return 'ConnectorSegmentPoint_' + i;
                         }
                     }
@@ -12704,7 +12858,7 @@ export class PdfViewerBase {
         } else if (this.pdfViewer.formDesignerModule) {
             this.activeElements.activePageID = this.pdfViewer.formDesignerModule.getEventPageNumber(evt);
         }
-        let obj: IElement = findActiveElement(evt as MouseEvent, this, this.pdfViewer);
+        let obj: IElement = findActiveElement(evt as MouseEvent, this, this.pdfViewer)  as IElement;
         if ((this.tool instanceof NodeDrawingTool) || (this.tool instanceof LineTool)) {
             obj = this.pdfViewer.drawingObject as IElement;
         }
@@ -12729,18 +12883,21 @@ export class PdfViewerBase {
                 this.action = this.findToolToActivate(obj, this.currentPosition);
                 if (obj && (obj as any).annotationSettings && (obj as any).annotationSettings.isLock) {
                     if (this.action === 'Select') {
-                        if (!this.pdfViewer.annotationModule.checkAllowedInteractions('Select', obj)) {
+                        if (!this.pdfViewer.annotationModule.checkAllowedInteractions(
+                            'Select', obj as unknown as IAnnotationSettingsContract)) {
                             this.action = '';
                         }
                     }
                     if (this.action === 'Drag') {
-                        if (!this.pdfViewer.annotationModule.checkAllowedInteractions('Move', obj)) {
+                        if (!this.pdfViewer.annotationModule.checkAllowedInteractions(
+                            'Move', obj as unknown as IAnnotationSettingsContract)) {
                             this.action = 'Select';
                         }
                     }
                     if (this.action === 'ResizeSouthEast' || this.action === 'ResizeNorthEast' || this.action === 'ResizeNorthWest' || this.action === 'ResizeSouthWest' ||
                         this.action === 'ResizeNorth' || this.action === 'ResizeWest' || this.action === 'ResizeEast' || this.action === 'ResizeSouth' || this.action.includes('ConnectorSegmentPoint') || this.action.includes('Leader')) {
-                        if (!this.pdfViewer.annotationModule.checkAllowedInteractions('Resize', obj)) {
+                        if (!this.pdfViewer.annotationModule.checkAllowedInteractions(
+                            'Resize', obj as unknown as IAnnotationSettingsContract)) {
                             this.action = 'Select';
                         }
                     }
@@ -12748,7 +12905,6 @@ export class PdfViewerBase {
                 if (!this.pdfViewer.designerMode && ((!isNullOrUndefined(target) &&
                 (!isNullOrUndefined(target.formFieldAnnotationType))) || isFormFieldSign)) {
                     if (this.action === 'ResizeSouthEast' || this.action === 'ResizeNorthEast' || this.action === 'ResizeNorthWest' || this.action === 'ResizeSouthWest' ||
-
                         this.action === 'ResizeNorth' || this.action === 'Drag' || this.action === 'ResizeWest' || this.action === 'ResizeEast' || this.action === 'ResizeSouth' || this.action.includes('ConnectorSegmentPoint') || this.action.includes('Leader')) {
                         this.action = '';
                     }
@@ -12908,7 +13064,7 @@ export class PdfViewerBase {
         if (isNaN(this.activeElements.activePageID) && this.pdfViewer.formDesignerModule) {
             this.activeElements.activePageID = this.pdfViewer.formDesignerModule.getEventPageNumber(evt);
         }
-        const shapeElement: IElement = findActiveElement(evt as MouseEvent, this, this.pdfViewer);
+        const shapeElement: IElement = findActiveElement(evt as MouseEvent, this, this.pdfViewer)  as IElement;
         let mouseMoveforce: boolean = false; let target: PdfAnnotationBaseModel;
         // Reset redaction annotation hover state
         if (this.pdfViewer.annotationModule && this.pdfViewer.annotationModule.redactionAnnotationModule) {
@@ -12990,7 +13146,8 @@ export class PdfViewerBase {
             eventTarget.style.cursor = 'grab';
         }
         else if (this.tool instanceof NodeDrawingTool || this.tool instanceof LineTool ||
-            this.tool instanceof PolygonDrawingTool || this.tool instanceof CalloutDrawingTool ||
+            this.tool instanceof PolygonDrawingTool || this.tool instanceof PolylineDrawingTool ||
+            this.tool instanceof CalloutDrawingTool ||
             (freeTextAnnotModule && freeTextAnnotModule.isNewAddedAnnot) ||
             this.tool instanceof InkDrawingTool) {
             if (this.pdfViewer.toolbarModule && this.pdfViewer.toolbarModule.redactionToolbarModule &&
@@ -13024,7 +13181,7 @@ export class PdfViewerBase {
                 if (this.isViewerMouseDown && event.type === 'mousemove') {
                     eventTarget.style.cursor = 'grabbing';
                 } else {
-                    const obj: IElement = findActiveElement(event as MouseEvent, this, this.pdfViewer);
+                    const obj: IElement = findActiveElement(event as MouseEvent, this, this.pdfViewer) as IElement;
                     if (obj && event.type === 'mousemove') {
                         eventTarget.style.cursor = 'pointer';
                         const currentObject: PdfAnnotationBaseModel | PdfFormFieldBaseModel = obj as PdfAnnotationBaseModel |
@@ -13094,7 +13251,7 @@ export class PdfViewerBase {
                     }
                 }
             } else {
-                const obj: IElement = findActiveElement(event as MouseEvent, this, this.pdfViewer);
+                const obj: IElement = findActiveElement(event as MouseEvent, this, this.pdfViewer)  as IElement;
                 if (obj && this.pdfViewer.selectedItems.annotations.length === 0 && event.type === 'mousemove') {
                     const currentObject: PdfAnnotationBaseModel = obj as PdfAnnotationBaseModel;
                     const annotationObject: PdfAnnotationBaseModel = this.pdfViewer.nameTable[currentObject.id];
@@ -13245,7 +13402,7 @@ export class PdfViewerBase {
                 }
             }
         }
-        const obj: IElement = findActiveElement(event as MouseEvent, this, this.pdfViewer);
+        const obj: IElement = findActiveElement(event as MouseEvent, this, this.pdfViewer)  as IElement;
         if (obj && event.type === 'mousemove') {
             const currentObject: PdfAnnotationBaseModel = obj as PdfAnnotationBaseModel;
             // Handle redaction annotation hover - only on mouse enter
@@ -13359,6 +13516,8 @@ export class PdfViewerBase {
             return new NodeDrawingTool(this.pdfViewer, this, this.pdfViewer.drawingObject);
         case 'Polygon':
             return new PolygonDrawingTool(this.pdfViewer, this, 'Polygon');
+        case 'Polyline':
+            return new PolylineDrawingTool(this.pdfViewer, this, 'Polyline');
         case 'Callout':
             return new CalloutDrawingTool(this.pdfViewer, this);
         case 'Distance':
@@ -13391,18 +13550,20 @@ export class PdfViewerBase {
         let touches: TouchList;
         const isAnnotResized: any = (this.action.toLowerCase().includes('resize') || this.action.toLowerCase().includes('connectorsegmentpoint') ||
             this.action.toLowerCase().includes('leader'));
-        const isAnnotationDrawn: boolean = (this.action === 'Drag' || isAnnotResized) || ((this.tool instanceof NodeDrawingTool || this.tool instanceof LineTool || this.tool instanceof PolygonDrawingTool || this.tool instanceof CalloutDrawingTool) && (this.tool.dragging && this.tool.drawingObject));
+        const isAnnotationDrawn: boolean = (this.action === 'Drag' || isAnnotResized) || ((this.tool instanceof NodeDrawingTool || this.tool instanceof LineTool || this.tool instanceof PolygonDrawingTool || this.tool instanceof PolylineDrawingTool || this.tool instanceof CalloutDrawingTool) && (this.tool.dragging && this.tool.drawingObject));
         if (this.tool) {
             if (!this.inAction && (evt as MouseEvent).button !== 2) {
                 if (this.action === 'Drag') {
                     this.action = 'Select';
-                    const obj: IElement = findActiveElement(evt, this, this.pdfViewer);
+                    const obj: IElement = findActiveElement(evt, this, this.pdfViewer)  as IElement;
                     const isMultipleSelect: boolean = true;
                 }
             }
             let isGroupAction: boolean;
-            if (!(this.tool instanceof PolygonDrawingTool) && !(this.tool instanceof LineTool) && !(this.tool instanceof NodeDrawingTool)
-                && !(this.tool instanceof CalloutDrawingTool)) {
+            const isDrawingTool: boolean = (this.tool instanceof PolygonDrawingTool) ||
+                (this.tool instanceof PolylineDrawingTool) || (this.tool instanceof LineTool) ||
+                (this.tool instanceof NodeDrawingTool) || (this.tool instanceof CalloutDrawingTool);
+            if (!isDrawingTool) {
                 this.inAction = false;
                 this.isMouseDown = false;
             }
@@ -13449,14 +13610,15 @@ export class PdfViewerBase {
                 this.isCalloutResizeAnnotation = false;
                 this.isFormFieldMouseDown = false;
                 if ((this.tool instanceof NodeDrawingTool || this.tool instanceof LineTool ||
-                    this.tool instanceof PolygonDrawingTool || this.tool instanceof CalloutDrawingTool) && !this.tool.dragging) {
+                    this.tool instanceof PolygonDrawingTool || this.tool instanceof PolylineDrawingTool ||
+                    this.tool instanceof CalloutDrawingTool) && !this.tool.dragging) {
                     this.inAction = false;
                     this.isMouseDown = false;
                 }
                 if (isAnnotationDrawn) {
-                    const obj: IElement = findActiveElement(evt, this, this.pdfViewer);
+                    const obj: IElement = findActiveElement(evt, this, this.pdfViewer)  as IElement;
                     if ((this.isShapeAnnotationModule() || this.isCalibrateAnnotationModule())) {
-                        this.pdfViewer.annotation.onShapesMouseup(obj as PdfAnnotationBaseModel, evt);
+                        this.pdfViewer.annotation.onShapesMouseup(obj as PdfAnnotationBaseModel, evt as MouseEvent);
                         if (this.pdfViewer.toolbar && this.pdfViewer.toolbar.redactionToolbarModule &&
                             this.pdfViewer.toolbar.redactionToolbarModule.isTextRedactMode) {
                             this.pdfViewer.annotationModule.redactionAnnotationModule.setAnnotationType('Redaction');
@@ -13582,7 +13744,7 @@ export class PdfViewerBase {
             const currentActivePageID: number = this.pdfViewer.annotation.getEventPageNumber(evt);
             this.activeElements.activePageID = currentActivePageID >= 0 ? currentActivePageID : this.pdfViewer.currentPageNumber - 1;
         }
-        let obj: IElement | PdfAnnotationBaseModel | PdfFormFieldBaseModel = findActiveElement(evt, this, this.pdfViewer);
+        let obj: IElement | PdfAnnotationBaseModel | PdfFormFieldBaseModel = findActiveElement(evt, this, this.pdfViewer)  as IElement;
         if (isNullOrUndefined(obj)) {
             const eventTarget: HTMLElement = evt.target as HTMLElement;
             if (!isNullOrUndefined(eventTarget) && !isNullOrUndefined(eventTarget.id)) {
@@ -13745,12 +13907,14 @@ export class PdfViewerBase {
 
                 if (obj && (obj as any).annotationSettings && (obj as any).annotationSettings.isLock) {
                     if (this.action === 'Select') {
-                        if (!this.pdfViewer.annotationModule.checkAllowedInteractions('Select', obj)) {
+                        if (!this.pdfViewer.annotationModule.checkAllowedInteractions(
+                            'Select', obj as unknown as IAnnotationSettingsContract)) {
                             this.action = '';
                         }
                     }
                     if (this.action === 'Drag') {
-                        if (!this.pdfViewer.annotationModule.checkAllowedInteractions('Move', obj)) {
+                        if (!this.pdfViewer.annotationModule.checkAllowedInteractions(
+                            'Move', obj as unknown as IAnnotationSettingsContract)) {
                             this.action = 'Select';
                         }
                     }
@@ -13760,7 +13924,8 @@ export class PdfViewerBase {
 
                     if (this.action === 'ResizeSouthEast' || this.action === 'ResizeNorthEast' || this.action === 'ResizeNorthWest' || this.action === 'ResizeSouthWest' || this.action === 'ResizeSouth' ||
                         this.action === 'ResizeNorth' || this.action === 'ResizeWest' || this.action === 'ResizeEast' || this.action.includes('ConnectorSegmentPoint') || this.action.includes('Leader')) {
-                        if (!this.pdfViewer.annotationModule.checkAllowedInteractions('Resize', obj)) {
+                        if (!this.pdfViewer.annotationModule.checkAllowedInteractions(
+                            'Resize', obj as unknown as IAnnotationSettingsContract)) {
                             this.action = 'Select';
                         }
                     }
@@ -14562,8 +14727,8 @@ export class PdfViewerBase {
                 proxy.reRenderAnnotations(resultData.pdfAnnotation);
                 proxy.isImportedAnnotation = true;
                 proxy.updateDocumentEditedProperty(true);
-                proxy.isAnnotationImport = false;
                 proxy.pdfViewer.fireImportSuccess(resultData.pdfAnnotation);
+                proxy.isAnnotationImport = false;
                 const keys: string[] = Array.from(this.pdfViewer.annotationsCollection.keys());
                 const renderedKeys: any = Object.keys(proxy.pdfViewer.nameTable);
                 keys.forEach((key: string) => {
@@ -14602,6 +14767,23 @@ export class PdfViewerBase {
         }
     }
 
+    private addAnnotationUndoAction(pageNumber: number, annotName: string): void {
+        const addedAnnot: IAnnotationItem | undefined = this.pdfViewer.annotations.find(
+            (annot: IAnnotationItem) => annot.annotationId === annotName);
+        let annotationBase: PdfAnnotationBase | null = null;
+        const annotationKeys: string[] = Object.keys(this.pdfViewer.nameTable);
+        for (let i: number = 0; i < annotationKeys.length; i++) {
+            const obj: PdfAnnotationBase = this.pdfViewer.nameTable[annotationKeys[parseInt(i.toString(), 10)]] as PdfAnnotationBase;
+            if (obj && addedAnnot && obj.annotName === addedAnnot.annotationId) {
+                annotationBase = obj;
+                break;
+            }
+        }
+        if (annotationBase) {
+            this.pdfViewer.annotation.addAction(pageNumber, null, annotationBase, 'Addition', '', annotationBase, annotationBase);
+        }
+    }
+
     private reRenderAnnotations(annotation: any): void {
         if (annotation) {
             this.isImportAction = true;
@@ -14618,8 +14800,10 @@ export class PdfViewerBase {
                                 annotation[parseInt(pageIdx.toString(), 10)].annotationOrder) {
                                 const annotationOrderCollection: any = annotation[parseInt(pageIdx.toString(), 10)].annotationOrder;
                                 for (let index: number = 0; index < annotationOrderCollection.length; index++) {
-                                    this.preserveCommentPanelPosition(annotationOrderCollection[parseInt(index.toString(), 10)], pageIdx);
-                                }
+                                    if (annotationOrderCollection[parseInt(index.toString(), 10)].ShapeAnnotationType !== 'Link') {
+                                        this.preserveCommentPanelPosition(annotationOrderCollection[parseInt(index.toString(), 10)],
+                                                                          pageIdx);
+                                    }                                }
                             }
                         }
                     }
@@ -14778,16 +14962,29 @@ export class PdfViewerBase {
                                                         parseInt(index.toString(), 10)], i));
                                         }
                                     }
+                                    if (this.isAddAnnotation &&
+                                        annotation[parseInt(i.toString(), 10)].textMarkupAnnotation &&
+                                        annotation[parseInt(i.toString(), 10)].textMarkupAnnotation.length > 0) {
+                                        const annotName: string =
+                                            annotation[parseInt(i.toString(), 10)].textMarkupAnnotation[0].AnnotName;
+                                        this.addAnnotationUndoAction(i, annotName);
+                                    }
                                 }
                                 break;
                             case 'shape':
                                 if (annotation[parseInt(i.toString(), 10)].shapeAnnotation.length !== 0 || annotationData.length !== 0) {
-                                    this.pdfViewer.annotationModule.stickyNotesAnnotationModule.renderAnnotationComments(annotationData, i);
+                                    this.pdfViewer.annotationModule.stickyNotesAnnotationModule
+                                        .renderAnnotationComments(
+                                            annotationData,
+                                            i,
+                                            annotationData[parseInt(i.toString(), 10)] &&
+                                            annotationData[parseInt(i.toString(), 10)].IsCloudShape
+                                        );
                                     const shapeAnnotations: any = annotation[parseInt(i.toString(), 10)].shapeAnnotation[0];
                                     if (annotation[parseInt(i.toString(), 10)].shapeAnnotation.length > 0 &&
                                     shapeAnnotations && shapeAnnotations.AnnotName) {
                                         const annotName: any = annotation[parseInt(i.toString(), 10)].shapeAnnotation[0].AnnotName;
-                                        const addedAnnot: any = this.pdfViewer.annotationCollection.find(
+                                        const addedAnnot: any = this.pdfViewer.annotations.find(
                                             (annot: any) => annot.annotationId === annotName
                                         );
                                         if (addedAnnot && addedAnnot.enableShapeLabel && addedAnnot.labelContent) {
@@ -14801,6 +14998,13 @@ export class PdfViewerBase {
                                                 shapeAnnotationModule.updateShapeAnnotationCollections(annotationOrderCollection[
                                                     parseInt(index.toString(), 10)], i));
                                     }
+                                    if (this.isAddAnnotation &&
+                                        annotation[parseInt(i.toString(), 10)].shapeAnnotation &&
+                                        annotation[parseInt(i.toString(), 10)].shapeAnnotation.length > 0) {
+                                        const annotName: string =
+                                            annotation[parseInt(i.toString(), 10)].shapeAnnotation[0].AnnotName;
+                                        this.addAnnotationUndoAction(i, annotName);
+                                    }
                                 }
                                 break;
                             case 'shape_measure':
@@ -14812,6 +15016,13 @@ export class PdfViewerBase {
                                             stickyNotesAnnotationModule.updateCollections(this.pdfViewer.annotationModule.
                                                 measureAnnotationModule.updateMeasureAnnotationCollections(annotationOrderCollection[
                                                     parseInt(index.toString(), 10)], i));
+                                    }
+                                    if (this.isAddAnnotation &&
+                                        annotation[parseInt(i.toString(), 10)].measureShapeAnnotation &&
+                                        annotation[parseInt(i.toString(), 10)].measureShapeAnnotation.length > 0) {
+                                        const annotName: string =
+                                            annotation[parseInt(i.toString(), 10)].measureShapeAnnotation[0].AnnotName;
+                                        this.addAnnotationUndoAction(i, annotName);
                                     }
                                 }
                                 break;
@@ -14825,6 +15036,13 @@ export class PdfViewerBase {
                                                 redactionAnnotationModule.updateRedactionAnnotationCollections(annotationOrderCollection[
                                                     parseInt(index.toString(), 10)], i));
                                     }
+                                    if (this.isAddAnnotation &&
+                                        annotation[parseInt(i.toString(), 10)].redactionAnnotation &&
+                                        annotation[parseInt(i.toString(), 10)].redactionAnnotation.length > 0) {
+                                        const annotName: string =
+                                            annotation[parseInt(i.toString(), 10)].redactionAnnotation[0].AnnotName;
+                                        this.addAnnotationUndoAction(i, annotName);
+                                    }
                                 }
                                 break;
                             case 'stamp':
@@ -14835,6 +15053,13 @@ export class PdfViewerBase {
                                             stickyNotesAnnotationModule.updateCollections(this.pdfViewer.annotationModule.
                                                 stampAnnotationModule.updateStampAnnotationCollections(annotationOrderCollection[
                                                     parseInt(index.toString(), 10)], i));
+                                    }
+                                    if (this.isAddAnnotation &&
+                                        annotation[parseInt(i.toString(), 10)].stampAnnotations &&
+                                        annotation[parseInt(i.toString(), 10)].stampAnnotations.length > 0) {
+                                        const annotName: string =
+                                            annotation[parseInt(i.toString(), 10)].stampAnnotations[0].AnnotName;
+                                        this.addAnnotationUndoAction(i, annotName);
                                     }
                                 }
                                 break;
@@ -14847,6 +15072,12 @@ export class PdfViewerBase {
                                             stickyNotesAnnotationModule.updateCollections(this.pdfViewer.annotationModule.
                                                 freeTextAnnotationModule.updateFreeTextAnnotationCollections(annotationOrderCollection[
                                                     parseInt(index.toString(), 10)], i));
+                                    }
+                                    if (this.isAddAnnotation &&
+                                        annotation[parseInt(i.toString(), 10)].freeTextAnnotation &&
+                                        annotation[parseInt(i.toString(), 10)].freeTextAnnotation.length > 0) {
+                                        const annotName: string = annotation[parseInt(i.toString(), 10)].freeTextAnnotation[0].AnnotName;
+                                        this.addAnnotationUndoAction(i, annotName);
                                     }
                                 }
                                 break;
@@ -14861,6 +15092,13 @@ export class PdfViewerBase {
                                                 updateStickyNotesAnnotationCollections(annotationOrderCollection[
                                                     parseInt(index.toString(), 10)], i));
                                     }
+                                    if (this.isAddAnnotation &&
+                                        annotation[parseInt(i.toString(), 10)].stickyNotesAnnotation &&
+                                        annotation[parseInt(i.toString(), 10)].stickyNotesAnnotation.length > 0) {
+                                        const annotName: string =
+                                            annotation[parseInt(i.toString(), 10)].stickyNotesAnnotation[0].AnnotName;
+                                        this.addAnnotationUndoAction(i, annotName);
+                                    }
                                 }
                                 break;
                             case 'signature':
@@ -14872,6 +15110,13 @@ export class PdfViewerBase {
                                             updateCollections(this.signatureModule.
                                                 updateSignatureCollections(annotationOrderCollection[
                                                     parseInt(index.toString(), 10)], i), true);
+                                    }
+                                    if (this.isAddAnnotation &&
+                                        annotation[parseInt(i.toString(), 10)].signatureAnnotation &&
+                                        annotation[parseInt(i.toString(), 10)].signatureAnnotation.length > 0) {
+                                        const annotName: string =
+                                            annotation[parseInt(i.toString(), 10)].signatureAnnotation[0].AnnotName;
+                                        this.addAnnotationUndoAction(i, annotName);
                                     }
                                 }
                                 break;
@@ -14886,6 +15131,13 @@ export class PdfViewerBase {
                                             annotationModule.stickyNotesAnnotationModule.
                                             updateCollections(this.pdfViewer.annotationModule.inkAnnotationModule.
                                                 updateInkCollections(annotationOrderCollection[parseInt(index.toString(), 10)], i));
+                                    }
+                                    if (this.isAddAnnotation &&
+                                        annotation[parseInt(i.toString(), 10)].signatureInkAnnotation &&
+                                        annotation[parseInt(i.toString(), 10)].signatureInkAnnotation.length > 0) {
+                                        const annotName: string =
+                                            annotation[parseInt(i.toString(), 10)].signatureInkAnnotation[0].AnnotName;
+                                        this.addAnnotationUndoAction(i, annotName);
                                     }
                                 }
                                 break;
@@ -14916,7 +15168,6 @@ export class PdfViewerBase {
         const annotation: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.documentId + key);
         return annotation ? JSON.parse(JSON.stringify(annotation)) as IPageAnnotations[] : null;
     }
-
     /**
      * @private
      * @param {string} key - The annotation collection key
@@ -15465,7 +15716,7 @@ export class PdfViewerBase {
             );
             for (let i: number = 0; i < this.pageCount; i++) {
                 if (this.documentAnnotationCollections[parseInt(i.toString(), 10)]) {
-                    if (!isExportAction && !modifiedPages.has(i) && this.clientSideRendering) {
+                    if (!isExportAction && !modifiedPages.has(i)) {
                         continue;
                     }
                     let pageCollections: Object = cloneObject(this.documentAnnotationCollections[parseInt(i.toString(), 10)]);
@@ -15894,7 +16145,7 @@ export class PdfViewerBase {
             isSignatureEditable ||
             this.checkExportAnnotations(inkAnnotationObjct) ||
             this.checkExportAnnotations(redactionAnnotationObject) ||
-            this.pdfViewer.annotationCollection.length > 0) {
+            this.pdfViewer.annotations.length > 0) {
             return true;
         } else {
             return false;
@@ -15921,23 +16172,23 @@ export class PdfViewerBase {
         for (let i: number = 0; i < existingCollection.length; i++) {
             for (let j: number = 0; j < newCollection.length; j++) {
                 if (existingCollection[parseInt(i.toString(), 10)].AnnotName === newCollection[parseInt(j.toString(), 10)].AnnotName) {
-                    const len: number = this.pdfViewer.annotationCollection.length;
+                    const len: number = this.pdfViewer.annotations.length;
                     for (let x: number = 0; x < len; x++) {
-                        if (this.pdfViewer.annotationCollection[parseInt(x.toString(), 10)].annotationId ===
+                        if (this.pdfViewer.annotations[parseInt(x.toString(), 10)].annotationId ===
                         newCollection[parseInt(j.toString(), 10)].AnnotName) {
                             // To update the comment panel values in a collections while importing the annotation with the same name. (EJ2-62092)
-                            this.pdfViewer.annotationCollection[parseInt(x.toString(), 10)].comments =
+                            this.pdfViewer.annotations[parseInt(x.toString(), 10)].comments =
                             this.pdfViewer.annotationModule.getAnnotationComments(newCollection[parseInt(j.toString(), 10)].Comments,
                                                                                   newCollection[parseInt(j.toString(), 10)],
                                                                                   newCollection[parseInt(j.toString(), 10)].Author);
-                            this.pdfViewer.annotationCollection[parseInt(x.toString(), 10)].review =
+                            this.pdfViewer.annotations[parseInt(x.toString(), 10)].review =
                             { state: newCollection[parseInt(j.toString(), 10)].State,
                                 stateModel: newCollection[parseInt(j.toString(), 10)].StateModel,
                                 modifiedDate: newCollection[parseInt(j.toString(), 10)].ModifiedDate,
                                 author: newCollection[parseInt(j.toString(), 10)].Author };
-                            this.pdfViewer.annotationCollection[parseInt(x.toString(), 10)].note =
+                            this.pdfViewer.annotations[parseInt(x.toString(), 10)].note =
                             newCollection[parseInt(j.toString(), 10)].Note;
-                            const annot: any = this.pdfViewer.annotationCollection[parseInt(x.toString(), 10)];
+                            const annot: any = this.pdfViewer.annotations[parseInt(x.toString(), 10)];
                             if (existingCollection[parseInt(i.toString(), 10)].AnnotType === 'shape' &&
                             this.pdfViewer.annotationModule.shapeAnnotationModule) {
                                 this.documentAnnotationCollections[parseInt(pageIndex.toString(), 10)].
@@ -16116,15 +16367,15 @@ export class PdfViewerBase {
 
     public deleteAnnotations(): void {
         if (this.pdfViewer.annotationModule) {
-            if (this.pdfViewer.annotationCollection.length >= 1 || this.pdfViewer.signatureCollection.length >= 1) {
+            if (this.pdfViewer.annotations.length >= 1 || this.pdfViewer.signatures.length >= 1) {
                 this.updateAnnotationsUndoRedo();
                 this.updateSignatureUndoRedo();
-                if (!isNullOrUndefined(this.pdfViewer.annotations)) {
-                    this.pdfViewer.annotations.length = 0;
+                if (!isNullOrUndefined(this.pdfViewer.annotationObjects)) {
+                    this.pdfViewer.annotationObjects.length = 0;
                 }
                 this.pdfViewer.zIndexTable = [];
-                this.pdfViewer.annotationCollection = [];
-                this.pdfViewer.signatureCollection = [];
+                this.pdfViewer.annotations = [];
+                this.pdfViewer.signatures = [];
                 const annotationCollection: any = this.createAnnotationsCollection();
                 this.annotationComments = annotationCollection;
                 this.documentAnnotationCollections = annotationCollection;
@@ -16167,13 +16418,13 @@ export class PdfViewerBase {
     }
 
     private updateAnnotationsUndoRedo(): void {
-        for (let j: number = 0; j < this.pdfViewer.annotationCollection.length; j++) {
+        for (let j: number = 0; j < this.pdfViewer.annotations.length; j++) {
             let currentAnnotation: any = null;
             let annotationObject: any;
             // eslint-disable-next-line
             const proxy: any = this;
-            if (proxy.pdfViewer.annotationCollection[parseInt(j.toString(), 10)].shapeAnnotationType === 'textMarkup') {
-                currentAnnotation = proxy.pdfViewer.annotationCollection[parseInt(j.toString(), 10)];
+            if (proxy.pdfViewer.annotations[parseInt(j.toString(), 10)].shapeAnnotationType === 'textMarkup') {
+                currentAnnotation = proxy.pdfViewer.annotations[parseInt(j.toString(), 10)];
                 const pageAnnotations: any = proxy.pdfViewer.annotation.textMarkupAnnotationModule.
                     getAnnotations(currentAnnotation.pageNumber, null);
                 if (pageAnnotations) {
@@ -16197,8 +16448,8 @@ export class PdfViewerBase {
                 else {
                     let undoElement: any = proxy.pdfViewer.annotation.modifyInCollections(currentAnnotation, 'delete');
                     if (isNullOrUndefined(undoElement)) {
-                        undoElement = proxy.pdfViewer.annotationCollection[parseInt(j.toString(), 10)];
-                        undoElement.annotName = proxy.pdfViewer.annotationCollection[parseInt(j.toString(), 10)].annotationId;
+                        undoElement = proxy.pdfViewer.annotations[parseInt(j.toString(), 10)];
+                        undoElement.annotName = proxy.pdfViewer.annotations[parseInt(j.toString(), 10)].annotationId;
                         delete undoElement.annotationId;
                     }
                     proxy.pdfViewer.annotation.undoCommentsElement.push(undoElement);
@@ -16207,13 +16458,13 @@ export class PdfViewerBase {
                 proxy.pdfViewer.annotation.textMarkupAnnotationModule.manageAnnotations(pageAnnotations, currentAnnotation.pageNumber);
             }
             else {
-                currentAnnotation = proxy.pdfViewer.annotations.filter(function (s: { annotName: any; }): boolean
-                { return s.annotName === proxy.pdfViewer.annotationCollection[parseInt(j.toString(), 10)].annotationId; })[0];
+                currentAnnotation = proxy.pdfViewer.annotationObjects.filter(function (s: { annotName: any; }): boolean
+                { return s.annotName === proxy.pdfViewer.annotations[parseInt(j.toString(), 10)].annotationId; })[0];
                 if (isNullOrUndefined(currentAnnotation)) {
-                    currentAnnotation = new PdfAnnotationBase(this.pdfViewer, 'annotations', proxy.pdfViewer.annotationCollection[parseInt(j.toString(), 10)] as PdfAnnotationBase, true);
+                    currentAnnotation = new PdfAnnotationBase(this.pdfViewer, 'annotations', proxy.pdfViewer.annotations[parseInt(j.toString(), 10)] as PdfAnnotationBase, true);
                     currentAnnotation.pageIndex = currentAnnotation.pageNumber || currentAnnotation.pageIndex;
-                    currentAnnotation.id = proxy.pdfViewer.annotationCollection[parseInt(j.toString(), 10)].uniqueId;
-                    currentAnnotation.annotName = proxy.pdfViewer.annotationCollection[parseInt(j.toString(), 10)].annotationId;
+                    currentAnnotation.id = proxy.pdfViewer.annotations[parseInt(j.toString(), 10)].uniqueId;
+                    currentAnnotation.annotName = proxy.pdfViewer.annotations[parseInt(j.toString(), 10)].annotationId;
                     currentAnnotation.annotationId = null;
                 }
                 let undoElement: any;
@@ -16224,8 +16475,8 @@ export class PdfViewerBase {
                     undoElement = proxy.pdfViewer.annotation.modifyInCollections(currentAnnotation, 'delete');
                 }
                 if (isNullOrUndefined(undoElement)) {
-                    undoElement = proxy.pdfViewer.annotationCollection[parseInt(j.toString(), 10)];
-                    undoElement.annotName = proxy.pdfViewer.annotationCollection[parseInt(j.toString(), 10)].annotationId;
+                    undoElement = proxy.pdfViewer.annotations[parseInt(j.toString(), 10)];
+                    undoElement.annotName = proxy.pdfViewer.annotations[parseInt(j.toString(), 10)].annotationId;
                     delete undoElement.annotationId;
                 }
                 proxy.pdfViewer.annotation.undoCommentsElement.push(undoElement);
@@ -16280,13 +16531,13 @@ export class PdfViewerBase {
 
     private updateSignatureUndoRedo(): void
     {
-        for (let i: number = 0; i < this.pdfViewer.signatureCollection.length; i++) {
+        for (let i: number = 0; i < this.pdfViewer.signatures.length; i++) {
             // eslint-disable-next-line
             const proxy: any = this;
             let currentAnnotation: any;
-            if (proxy.pdfViewer.signatureCollection[parseInt(i.toString(), 10)].shapeAnnotationType === 'HandWrittenSignature' || proxy.pdfViewer.signatureCollection[parseInt(i.toString(), 10)].shapeAnnotationType === 'SignatureText' || proxy.pdfViewer.signatureCollection[parseInt(i.toString(), 10)].shapeAnnotationType === 'SignatureImage') {
-                currentAnnotation = proxy.pdfViewer.signatureCollection[parseInt(i.toString(), 10)];
-                const pageAnnotations: ISignAnnotation[] = proxy.signatureModule.getAnnotations(currentAnnotation.pageNumber, null);
+            if (proxy.pdfViewer.signatures[parseInt(i.toString(), 10)].shapeAnnotationType === 'HandWrittenSignature' || proxy.pdfViewer.signatures[parseInt(i.toString(), 10)].shapeAnnotationType === 'SignatureText' || proxy.pdfViewer.signatures[parseInt(i.toString(), 10)].shapeAnnotationType === 'SignatureImage') {
+                currentAnnotation = proxy.pdfViewer.signatures[parseInt(i.toString(), 10)];
+                const pageAnnotations: PdfSignAnnotation[] = proxy.signatureModule.getAnnotations(currentAnnotation.pageNumber, null);
                 for (const annotation of pageAnnotations) {
                     if (annotation.id === currentAnnotation.uniqueKey) {
                         currentAnnotation = annotation;
@@ -16295,8 +16546,8 @@ export class PdfViewerBase {
                 }
                 let undoElement: any = proxy.pdfViewer.annotation.modifyInCollections(currentAnnotation, 'delete');
                 if (isNullOrUndefined(undoElement)) {
-                    undoElement = proxy.pdfViewer.signatureCollection[parseInt(i.toString(), 10)];
-                    undoElement.annotName = proxy.pdfViewer.signatureCollection[parseInt(i.toString(), 10)].annotationId;
+                    undoElement = proxy.pdfViewer.signatures[parseInt(i.toString(), 10)];
+                    undoElement.annotName = proxy.pdfViewer.signatures[parseInt(i.toString(), 10)].annotationId;
                     delete undoElement.annotationId;
                 }
                 proxy.pdfViewer.annotation.undoCommentsElement.push(undoElement);
@@ -16732,6 +16983,7 @@ export class PdfViewerBase {
      * @private
      */
     public readonly maxAnnotationCanvasDimension: number = 8192;
+
     /**
      * Computes annotation canvas backing-store size, CSS size, and renderScale used when
      * the required zoomed size exceeds the browser-safe canvas dimension.
@@ -16741,9 +16993,9 @@ export class PdfViewerBase {
      * @param {number} pageHeight - Un-zoomed page height
      * @param {number} zoom - Optional zoom factor; defaults to current zoom
      * @private
-     * @returns {any} canvas metrics including renderScale (1 when not capped)
+     * @returns {IAnnotationCanvasMetrics} canvas metrics including renderScale (1 when not capped)
      */
-    public getAnnotationCanvasMetrics(pageWidth: number, pageHeight: number, zoom?: number): any {
+    public getAnnotationCanvasMetrics(pageWidth: number, pageHeight: number, zoom?: number): IAnnotationCanvasMetrics {
         const zoomFactor: number = !isNullOrUndefined(zoom) ? zoom : this.getZoomFactor();
         const zoomRatio: number = this.getZoomRatio(zoomFactor);
         let canvasWidth: number = pageWidth * zoomRatio;
@@ -16765,6 +17017,7 @@ export class PdfViewerBase {
             zoomFactor: zoomFactor
         };
     }
+
     /**
      * Returns the scale factor between the actual annotation canvas backing store and the
      * expected (pageSize * zoomRatio) size. Used so drawing still maps page coordinates
@@ -17393,7 +17646,6 @@ export class PdfViewerBase {
         return '';
     }
 
-
     /**
      * Scales the trailing date/time picker button and glyph to the zoomed field height.
      * A fixed 16px icon sits low at 100% and is clipped once the field shrinks below 100%.
@@ -17427,6 +17679,76 @@ export class PdfViewerBase {
             iconSpan.style.setProperty('font-size', iconPx + 'px', 'important');
             iconSpan.style.lineHeight = iconPx + 'px';
             iconSpan.style.verticalAlign = 'middle';
+        }
+    }
+
+    /**
+     * Re-renders the pages whose cached bitmap is stale after a layer-visibility change.
+     *
+     * @private
+     * @returns {void}
+     */
+    public refreshPagesForLayerVisibility(): void {
+        const affected: number[] = [];
+        for (const pageIndex of this.renderedPagesList) {
+            if (affected.indexOf(pageIndex) === -1) {
+                affected.push(pageIndex);
+            }
+        }
+        if (affected.length === 0) {
+            return;
+        }
+        this.invalidatePageCache(affected);
+        for (const pageIndex of affected) {
+            // eslint-disable-next-line security/detect-object-injection
+            if (this.pageSize[pageIndex]) {
+                this.showPageLoadingIndicator(pageIndex, true);
+                this.createRequestForRender(pageIndex);
+            }
+        }
+    }
+
+    /**
+     * Invalidates the cached bitmaps of the affected pages and re-issues their render
+     * requests. Used when the document's optional-content (layer) visibility changes.
+     *
+     * @param {number[]} pageIndexes - Zero-based page indexes whose cached bitmap is stale.
+     * @private
+     * @returns {void}
+     */
+    public invalidatePageCache(pageIndexes: number[]): void {
+        for (const pageIndex of pageIndexes) {
+            const prefix: string = this.documentId + '_' + pageIndex + '_';
+            for (const key in this.pageImageDetails) {
+                if (Object.prototype.hasOwnProperty.call(this.pageImageDetails, key) &&
+                    key.indexOf(prefix) === 0) {
+                    // eslint-disable-next-line security/detect-object-injection
+                    delete this.pageImageDetails[key];
+                }
+            }
+            const zoomKeys: number[] = [1, this.retrieveCurrentZoomFactor()];
+            if (this.isLowQualityZoomRatio !== 0) {
+                zoomKeys.push(this.isLowQualityZoomRatio);
+            }
+            for (let z: number = 0; z < zoomKeys.length; z++) {
+                // eslint-disable-next-line security/detect-object-injection
+                this.sessionStorageManager.removeItem(this.documentId + '_' + pageIndex + '_' + zoomKeys[z]);
+            }
+            const session: Storage = window.sessionStorage;
+            const tilePrefix: string = this.documentId + '_' + pageIndex + '_';
+            for (let s: number = session.length - 1; s >= 0; s--) {
+                const key: string = session.key(s);
+                if (key && key.indexOf(tilePrefix) === 0) {
+                    this.sessionStorageManager.removeItem(key);
+                }
+            }
+            this.pinchZoomStorage = this.pinchZoomStorage.filter(
+                (item: IPinchZoomStorage) => item.index !== pageIndex
+            );
+            this.requestLists = this.requestLists.filter(
+                (entry: string) => entry.indexOf(prefix) !== 0);
+            this.tilerequestLists = this.tilerequestLists.filter(
+                (entry: string) => entry.indexOf(prefix) !== 0);
         }
     }
 }

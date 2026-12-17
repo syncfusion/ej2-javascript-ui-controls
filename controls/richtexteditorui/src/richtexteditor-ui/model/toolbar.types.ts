@@ -35,6 +35,7 @@ export type ToolbarPosition = 'Top' | 'Bottom';
  * A typed union provides compile-time validation and API discoverability.
  */
 export type BuiltInToolbarItem =
+    | 'EmojiPicker'
     | 'Undo'
     | 'Redo'
     | 'Bold'
@@ -48,7 +49,9 @@ export type BuiltInToolbarItem =
     | 'HorizontalLine'
     | 'InlineCode'
     | 'Formats'
+    | 'Collapsible'
     | 'FontSize'
+    | 'LineHeight'
     | 'FontColor'
     | 'BackgroundColor'
     | 'FontName'
@@ -63,8 +66,11 @@ export type BuiltInToolbarItem =
     | 'Callout'
     | 'Link'
     | 'Image'
+    | 'Video'
+    | 'Audio'
     | 'Table'
     | 'ClearFormat'
+    | 'FormatPainter'
     | 'Heading 1'
     | 'Heading 2'
     | 'Heading 3'
@@ -80,7 +86,26 @@ export type BuiltInToolbarItem =
     | 'CalloutSuccess'
     | 'CalloutWarning'
     | 'CalloutError'
-    | 'CalloutNote';
+    | 'CalloutNote'
+    | 'Import'
+    | 'Export'
+    | 'ImportWord'
+    | 'ImportHTML'
+    | 'ImportMarkdown'
+    | 'ExportWord'
+    | 'ExportPDF'
+    | 'ExportHTML'
+    | 'ExportMarkdown'
+    | 'Print'
+    | 'AddComment'
+    | 'ViewComments'
+    | 'TrackChanges'
+    | 'VersionHistory'
+    | 'SourceCode'
+    | 'FindReplace'
+    | 'FullScreen'
+    | 'AIAssist'
+    | 'AIQuickActions';
 
 /**
  * Built-in items exposed by the Link Quick Toolbar.
@@ -105,9 +130,14 @@ export type TableQuickToolbarItem =
     | 'Row'
     | 'Column'
     | 'Header'
+    | 'ColumnHeader'
     | 'CellBackgroundColor'
+    | 'CellProperties'
     | 'VerticalAlign'
     | 'Align'
+    | 'Styles'
+    | 'MergeCells'
+    | 'TableProperties'
     | 'Remove'
     | '|'
     |  CustomToolbarItem;
@@ -126,12 +156,47 @@ export type ImageQuickToolbarItem =
     |  CustomToolbarItem;
 
 /**
+ * Built-in Video Quick Toolbar items and separators (`'|'`).
+ *
+ * @public
+ */
+export type VideoQuickToolbarItem =
+    | 'Caption'
+    | 'Align'
+    | 'Display'
+    | 'WrapText'
+    | 'Dimension'
+    | 'Replace'
+    | 'PlaybackSettings'
+    | 'Remove'
+    | '|'
+    |  CustomToolbarItem;
+
+/**
+ * Built-in Audio Quick Toolbar items and separators (`'|'`).
+ *
+ * @public
+ */
+export type AudioQuickToolbarItem =
+    | 'Caption'
+    | 'Align'
+    | 'Display'
+    | 'WrapText'
+    | 'Replace'
+    | 'PlaybackSettings'
+    | 'Remove'
+    | '|'
+    |  CustomToolbarItem;
+
+/**
  * Union type for all quick toolbar item types.
  * Simplified alias used internally to represent any quick toolbar item.
  *
+ * @hidden
  * @internal
  */
-export type BaseToolbarItem = ToolbarItem[] | ImageQuickToolbarItem[] | LinkQuickToolbarItem[] | TableQuickToolbarItem[];
+export type BaseToolbarItem = ToolbarItem[] | ImageQuickToolbarItem[] | VideoQuickToolbarItem[] |
+AudioQuickToolbarItem[] | LinkQuickToolbarItem[] | TableQuickToolbarItem[];
 
 /**
  * Configuration for a built-in toolbar item.
@@ -184,6 +249,25 @@ export interface FontSizeItem {
  * Typed interface for font family dropdown items.
  * Represents a single font family option with family name and editor command.
  */
+/**
+ * Typed interface for line height dropdown items.
+ * Represents a single line-height option shown in the toolbar dropdown.
+ */
+export interface LineHeightItem {
+    /** Display text for the item (e.g., '1.5') */
+    text: string;
+    /** Unique identifier for the dropdown menu item */
+    id?: string;
+    /** Editor command to execute (must be 'setLineHeight') */
+    command?: string;
+    /** Line-height multiplier (e.g., '1.5'). 'Default' clears formatting. */
+    value?: string;
+}
+
+/**
+ * Typed interface for font family dropdown items.
+ * Represents a single font family option with family name and editor command.
+ */
 export interface FontFamilyItem {
     /** Display text for the item (e.g., 'Arial') */
     text: string;
@@ -213,25 +297,27 @@ export type ToolbarItem = BuiltInToolbarItem | BuiltInToolbarItemConfig | Custom
  * @remarks
  * - Exported as readonly to prevent mutations
  * - Must be cloned per editor instance
- * - Contains 15 items + 3 separators for formatting, alignment, and undo/redo groups
+ * - Lists the toolbar items of the default `basicExtension`: 13 items and 5 separators
  */
 export const DEFAULT_TOOLBAR_ITEMS: readonly ToolbarItem[] = [
+    'Undo',
+    'Redo',
+    '|',
     'Bold',
     'Italic',
     'Underline',
     'Strikethrough',
     '|',
     'Formats',
-    'Alignment',
-    'BulletList',
-    'NumberedList',
+    'Quote',
+    '|',
+    'NumberFormatList',
+    'BulletFormatList',
     '|',
     'Link',
-    'Image',
-    'Table',
     '|',
-    'Undo',
-    'Redo'
+    'HorizontalLine',
+    'InlineCode'
 ];
 
 /**

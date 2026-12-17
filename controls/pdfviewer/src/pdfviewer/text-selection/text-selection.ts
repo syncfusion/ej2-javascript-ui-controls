@@ -62,7 +62,7 @@ export class TextSelection {
     public selectionRangeArray: ISelection[] = [];
     private selectionAnchorTouch: { [key: string]: Object } = null;
     private selectionFocusTouch: { [key: string]: Object } = null;
-    private scrollMoveTimer: number = 0;
+    private scrollMoveTimer: ReturnType<typeof setInterval> = null;
     private isMouseLeaveSelection: boolean = false;
     /**
      * @private

@@ -4,6 +4,8 @@ import { BaseAttributes } from '../barcode/rendering/canvas-interface';
 import { DisplayTextModel } from '../barcode/primitives/displaytext-model';
 import { MarginModel } from '../barcode/primitives/margin-model';
 import { getBaseAttributes } from '../barcode/utility/barcode-util';
+import { BarcodeSizeMode } from '../barcode/enum/enum';
+import { isExplicitSizing } from '../barcode/utility/sizing-util';
 import { createMeasureElements, measureText } from '../barcode/utility/dom-util';
 import { Size } from '../barcode/primitives/size';
 import { encodePDF417, PDF417EncodeResult, PDF417_MIN_ROW_HEIGHT, PDF417_QUIET_ZONE } from './pdf417-encoder';
@@ -40,7 +42,18 @@ export class PDF417 {
     /** @private */
     public rowHeightRatio: number;
     /** @private */
+    public xDimension: number;
+    /** @private */
+    public sizeMode: BarcodeSizeMode;
+    /** @private */
     public result: PDF417EncodeResult;
+
+    /**
+     * The module width selected by the sizing algorithm and used for rendering.\
+     * Retained internally so layout stays consistent and tests can assert it.
+     * @private
+     */
+    public actualXDimension: number;
 
     private textOptions: BaseAttributes;
     private textHeight: number = 0;
@@ -52,6 +65,14 @@ export class PDF417 {
     private rowHeight: number;
     /** Rows and columns of the previous symbol, supplied by the component. */
     public previousLayout: { rows: number, columns: number };
+
+    private isExplicitSizing(): boolean {
+        return isExplicitSizing(this.sizeMode, this.xDimension);
+    }
+
+    private isExplicitXDimensionMode(): boolean {
+        return this.isExplicitSizing() && this.sizeMode === 'XDimension';
+    }
 
     private get scale(): number {
         // Canvas mode renders into a canvas 1.5 times the element size (see the component).
@@ -72,19 +93,43 @@ export class PDF417 {
         const bottom: number = this.margin.bottom * scale;
         const x: number = left;
         let y: number = top;
-        const width: number = Math.max(0, this.width - left - right);
-        let height: number = Math.max(0, this.height - top - bottom);
         this.textHeight = 0;
         this.textOptions = undefined;
-        if (this.displayText.visibility) {
-            this.textOptions = this.measureDisplayText();
-            const textMargin: MarginModel = this.displayText.margin;
-            this.textHeight = this.textOptions.height + (textMargin.top + textMargin.bottom) * scale;
-            height = Math.max(0, height - this.textHeight);
-            if (this.displayText.position === 'Top') {
-                y += this.textHeight;
+        
+        let width: number;
+        let height: number;
+        
+        if (this.isExplicitXDimensionMode()) {
+            // XDimension mode: don't constrain by component width/height
+            // Use a large value to allow barcode to expand as needed
+            width = Number.MAX_SAFE_INTEGER;
+            height = Number.MAX_SAFE_INTEGER;
+            
+            // Display text in XDimension mode (no size constraints)
+            if (this.displayText.visibility) {
+                this.textOptions = this.measureDisplayText();
+                const textMargin: MarginModel = this.displayText.margin;
+                this.textHeight = this.textOptions.height + (textMargin.top + textMargin.bottom) * scale;
+                if (this.displayText.position === 'Top') {
+                    y += this.textHeight;
+                }
+            }
+        } else {
+            // Fit mode and legacy rendering: use component width/height as constraints
+            width = Math.max(0, this.width - left - right);
+            height = Math.max(0, this.height - top - bottom);
+            
+            if (this.displayText.visibility) {
+                this.textOptions = this.measureDisplayText();
+                const textMargin: MarginModel = this.displayText.margin;
+                this.textHeight = this.textOptions.height + (textMargin.top + textMargin.bottom) * scale;
+                height = Math.max(0, height - this.textHeight);
+                if (this.displayText.position === 'Top') {
+                    y += this.textHeight;
+                }
             }
         }
+        
         this.symbolX = x;
         this.symbolY = y;
         this.symbolWidth = width;
@@ -103,8 +148,11 @@ export class PDF417 {
         });
         if (this.result.success) {
             this.calculateModuleSize();
-            // Bars narrower than one pixel cannot be drawn or scanned reliably.
-            if (!(this.moduleWidth >= 1 && this.rowHeight >= 1)) {
+            // Fit requires whole-pixel modules; XDimension accepts any positive module size.
+            const hasValidModuleSize: boolean = this.isExplicitXDimensionMode() ?
+                this.moduleWidth > 0 && this.rowHeight > 0 :
+                this.moduleWidth >= 1 && this.rowHeight >= 1;
+            if (!hasValidModuleSize) {
                 this.result = { success: false, error: 'InsufficientSize' };
             }
         }
@@ -115,12 +163,24 @@ export class PDF417 {
         const result: PDF417EncodeResult = this.result;
         const quiet: number = PDF417_QUIET_ZONE;
         const ratio: number = this.rowHeightRatio || PDF417_MIN_ROW_HEIGHT;
-        // Fit the symbol, including the quiet zone, to the control. Flooring the module
-        // and centering the leftover space makes the barcode jump when width or height
-        // crosses an integer boundary instead of scaling.
-        this.moduleWidth = Math.min(
-            this.symbolWidth / (result.moduleCount + 2 * quiet),
-            this.symbolHeight / (result.rows * ratio + 2 * quiet));
+        if (this.isExplicitXDimensionMode()) {
+            // Always honor the configured xDimension; rows keep xDimension * rowHeightRatio.
+            this.moduleWidth = this.xDimension || 1;
+        } else if (!this.isExplicitSizing()) {
+            // Legacy: fit the symbol, including the quiet zone, to the control.
+            this.moduleWidth = Math.min(
+                this.symbolWidth / (result.moduleCount + 2 * quiet),
+                this.symbolHeight / (result.rows * ratio + 2 * quiet));
+        } else {
+            // Fit the symbol, including the quiet zone, to the control. Flooring the module
+            // and centering the leftover space makes the barcode jump when width or height
+            // crosses an integer boundary instead of scaling.
+            const fitWidth: number = Math.floor(this.symbolWidth / (result.moduleCount + 2 * quiet));
+            const fitHeight: number = Math.floor(this.symbolHeight / (result.rows * ratio + 2 * quiet));
+            const maximumFitting: number = Math.min(fitWidth, fitHeight);
+            this.moduleWidth = Math.min(this.xDimension, maximumFitting);
+        }
+        this.actualXDimension = this.moduleWidth;
         // Keep the requested Y/X ratio. Flooring here drops 3.5 to 3 when the module is
         // one pixel wide, so the ratio would not be applied.
         this.rowHeight = this.moduleWidth * ratio;
@@ -145,13 +205,33 @@ export class PDF417 {
         const quiet: number = PDF417_QUIET_ZONE;
         const drawnWidth: number = result.moduleCount * moduleWidth;
         const drawnHeight: number = rows * rowHeight;
-        // The quiet zone is part of the fitted symbol. Any sub-pixel remainder (the two
-        // constraints rarely divide the area exactly) stays centered, so growing the
-        // control scales the bars instead of sliding them.
-        const offsetX: number = this.symbolX + quiet * moduleWidth +
-            (this.symbolWidth - (result.moduleCount + 2 * quiet) * moduleWidth) / 2;
-        const offsetY: number = this.symbolY + quiet * rowHeight +
-            (this.symbolHeight - (rows * ratio + 2 * quiet) * moduleWidth) / 2;
+
+        if (this.isExplicitXDimensionMode()) {
+            const scale: number = this.scale;
+            const requiredWidth: number = Math.ceil(
+                (this.margin.left + this.margin.right) * scale + (result.moduleCount + 2 * quiet) * moduleWidth);
+            const requiredHeight: number = Math.ceil(
+                (this.margin.top + this.margin.bottom) * scale +
+                (rows * ratio + 2 * quiet) * moduleWidth + this.textHeight);
+            this.getInstance(canvas.id).expandRootElement(canvas, requiredWidth, requiredHeight);
+        }
+        
+        // Position the symbol based on sizing mode.
+        // In XDimension mode, position at symbol start (no centering).
+        // In Fit mode, center within available space (sub-pixel remainder is centered).
+        let offsetX: number;
+        let offsetY: number;
+        if (this.isExplicitXDimensionMode()) {
+            // XDimension mode: no centering, position at start
+            offsetX = this.symbolX + quiet * moduleWidth;
+            offsetY = this.symbolY + quiet * rowHeight;
+        } else {
+            // Fit mode: center any sub-pixel remainder
+            offsetX = this.symbolX + quiet * moduleWidth +
+                (this.symbolWidth - (result.moduleCount + 2 * quiet) * moduleWidth) / 2;
+            offsetY = this.symbolY + quiet * rowHeight +
+                (this.symbolHeight - (rows * ratio + 2 * quiet) * moduleWidth) / 2;
+        }
         const renderer: BarcodeRenderer = this.getInstance(canvas.id);
         for (let r: number = 0; r < rows; r++) {
             const row: number[] = result.matrix[parseInt(r.toString(), 10)];

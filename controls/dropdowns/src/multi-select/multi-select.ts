@@ -33,8 +33,8 @@ const CHIP_CONTENT: string = 'e-chipcontent';
 const CHIP_CLOSE: string = 'e-chips-close';
 const CHIP_SELECTED: string = 'e-chip-selected';
 const SEARCHBOX_WRAPPER: string = 'e-searcher';
-const DELIMITER_VIEW_WRAPPER: string = 'e-delimiter';
 const NULL_CHIP: string = 'e-chip-null';
+const DELIMITER_VIEW_WRAPPER: string = 'e-delimiter';
 const ZERO_SIZE: string = 'e-zero-size';
 const REMAIN_WRAPPER: string = 'e-remain';
 const CLOSEICON_CLASS: string = 'e-chips-close e-close-hooker';
@@ -2414,6 +2414,7 @@ export class MultiSelect extends DropDownBase implements IInput {
             this.tempValues = this.allowObjectBinding ? this.value.slice() : <string[]>this.value.slice();
         }
     }
+
     private updateAriaActiveDescendant(): void {
         const activeItem: HTMLElement | null = !isNullOrUndefined(this.ulElement)
             ? this.ulElement.getElementsByClassName('e-item-focus')[0] as HTMLElement
@@ -2443,7 +2444,6 @@ export class MultiSelect extends DropDownBase implements IInput {
             }
         }
     }
-
     private pageUpSelection(steps: number, isVirtualKeyAction?: boolean): void {
         const collection: NodeListOf<Element> =
             <NodeListOf<HTMLElement>>this.list.querySelectorAll(
@@ -4421,7 +4421,7 @@ export class MultiSelect extends DropDownBase implements IInput {
                                         }
                                     }
                                 }
-                                else if (this.viewPortInfo && this.viewPortInfo.offsets.top) {
+                                else if (this.viewPortInfo && this.viewPortInfo.offsets && this.viewPortInfo.offsets.top) {
                                     this.list.scrollTop = this.viewPortInfo.offsets.top;
                                 }
                             }, 5);
@@ -4715,13 +4715,33 @@ export class MultiSelect extends DropDownBase implements IInput {
         EventHandler.add(document, 'wheel', this.onWheelScroll, this);
         EventHandler.add(document, 'scroll', this.onWheelScroll, this);
     }
+    private isEmoji(data: string): boolean {
+        for (let i: number = 0; i < data.length; i++) {
+            const code: number = data.charCodeAt(i);
+            if (
+                (code >= 0xD83C && code <= 0xDBFF) ||
+                (code >= 0x2600 && code <= 0x27BF)
+            ) {
+                return true;
+            }
+        }
+        return false;
+    }
     private onInput(e: KeyboardEventArgs): void {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const data: string = e && (e as any).data;
+        const isEmojiInput: boolean = !isNullOrUndefined(data) && this.isEmoji(data);
         if (this.keyDownStatus) {
             this.isValidKey = true;
         } else {
             this.isValidKey = false;
         }
         this.keyDownStatus = false;
+        if (isEmojiInput && this.inputElement && !(Browser.isDevice && Browser.info.name === 'mozilla')) {
+            this.expandTextbox();
+            this.showOverAllClear();
+            this.search(e);
+        }
         // For Filtering works in mobile firefox
         if (Browser.isDevice && Browser.info.name === 'mozilla') {
             this.search(e);
@@ -7488,6 +7508,7 @@ export class MultiSelect extends DropDownBase implements IInput {
                     }
                     if (this.resizer) {
                         EventHandler.remove(this.resizer, 'mousedown', this.startResizing);
+                        EventHandler.remove(this.resizer, 'touchstart', this.startResizing);
                         this.resizer.remove();
                     }
                     if (this.enableVirtualization && this.mode === 'CheckBox' && this.value && this.value.length > 0 &&
@@ -8440,6 +8461,16 @@ export class MultiSelect extends DropDownBase implements IInput {
         while (this.searchWrapper && this.searchWrapper.firstChild) {
             this.searchWrapper.removeChild(this.searchWrapper.firstChild);
         }
+        if (this.header) {
+            EventHandler.remove(this.header, 'mousedown', this.onListMouseDown);
+            this.header.remove();
+            this.header = null;
+        }
+        if (this.footer) {
+            EventHandler.remove(this.footer, 'mousedown', this.onListMouseDown);
+            this.footer.remove();
+            this.footer = null;
+        }
         if (this.searchWrapper && this.searchWrapper.parentElement) {
             this.searchWrapper.parentElement.remove();
         }
@@ -8451,6 +8482,14 @@ export class MultiSelect extends DropDownBase implements IInput {
         }
         if (this.delimiterWrapper && this.delimiterWrapper.parentElement) {
             this.delimiterWrapper.parentElement.remove();
+        }
+
+        if (this.chipAnnouncerLiveRegion) {
+            this.chipAnnouncerLiveRegion.textContent = '';
+            if (this.chipAnnouncerLiveRegion.parentElement) {
+                this.chipAnnouncerLiveRegion.parentElement.remove();
+            }
+            this.chipAnnouncerLiveRegion = null;
         }
 
         if (this.hiddenElement) {
@@ -8523,7 +8562,23 @@ export class MultiSelect extends DropDownBase implements IInput {
             }
         }
         if (this.inputElement) {
+            EventHandler.clearEvents(this.inputElement);
             this.inputElement.remove();
+        }
+        if (this.componentWrapper) {
+            EventHandler.clearEvents(this.componentWrapper);
+        }
+        if (this.overAllClear) {
+            EventHandler.clearEvents(this.overAllClear);
+        }
+        if (this.overAllWrapper) {
+            EventHandler.clearEvents(this.overAllWrapper);
+        }
+        if (this.popupWrapper) {
+            EventHandler.clearEvents(this.popupWrapper);
+        }
+        if (this.hiddenElement) {
+            EventHandler.clearEvents(this.hiddenElement);
         }
         this.list = null;
         this.popupObj = null;
@@ -8549,6 +8604,25 @@ export class MultiSelect extends DropDownBase implements IInput {
         this.footer = null;
         this.selectAllEventEle = null;
         this.chipAnnouncerLiveRegion = null;
+        this.resizer = null;
+        this.resizeHandler = null;
+        this.selectAllEventData = [];
+        this.mainListCollection = [];
+        this.uncheckedValues = [];
+        this.tempValues = null;
+        this.selectedListData = null;
+        this.listCurrentOptions = null;
+        this.virtualCustomData = null;
+        this.virtualCustomSelectData = null;
+        this.virtualListInfo = null;
+        this.viewPortInfo = null;
+        this.selectedElementID = null;
+        this.listData = null;
+        this.previousFocusItem = null;
+        this.currentFocuedListElement = null;
+        this.scrollEvent = null;
+        this.targetInputElement = null;
+        this.removeIndex = null;
         super.destroy();
     }
 }

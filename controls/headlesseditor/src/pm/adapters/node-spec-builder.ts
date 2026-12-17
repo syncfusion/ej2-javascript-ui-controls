@@ -1,4 +1,4 @@
-import { NodeSpec, AttributeSpec } from '../pm-guard';
+import { NodeSpec, AttributeSpec, PMNode } from '../pm-guard';
 import { NodeDefinition } from '../../core/schema/types/node-definition';
 import { AttributeDefinition } from '../../core/schema/types/attribute-definition';
 import { NodeContent, ExpressionTree, pruneExpressionTree } from '../../core/schema/types/content-expression';
@@ -79,6 +79,19 @@ export class NodeSpecBuilder {
             spec.content = undefined;
         }
 
+        // Atomic-node metadata. Generic, opt-in flags from the NodeDefinition
+        // (no per-node entries in the sealed NODE_PM_METADATA registry).
+        if (def.atom === true) {
+            spec.atom = true;
+        }
+        if (typeof def.selectable === 'boolean') {
+            spec.selectable = def.selectable;
+        }
+        if (typeof def.leafText === 'function') {
+            const leafText: (attrs: Record<string, unknown>) => string = def.leafText;
+            spec.leafText = (node: PMNode): string => leafText(node.attrs as Record<string, unknown>);
+        }
+
         const pmMetadata: Record<string, any> = getPMNodeMetadata(def.name);
         Object.assign(spec, pmMetadata);
 
@@ -90,6 +103,7 @@ export class NodeSpecBuilder {
         if (def.enablePlaceholderContainer !== undefined) {
             spec.enablePlaceholderContainer = def.enablePlaceholderContainer;
         }
+
         // ── toDOM and parseDOM ────────────────────────────────────────────
         // Delegated to the registry. Throws MissingDOMSpecError if the node
         // type has no registered spec — missing specs are config errors.
@@ -104,9 +118,31 @@ export class NodeSpecBuilder {
     }
 
     private _buildAttrSpec(attr: AttributeDefinition): AttributeSpec {
-        const spec: AttributeSpec = {};
+        const spec: AttributeSpec & { type?: string; values?: string[]; omitWhenNull?: boolean; omitWhenDefault?: boolean } = {};
         if ('default' in attr && attr.default !== undefined) {
             spec.default = attr.default;
+        }
+        // ProseMirror's compiled `AttributeSpec` carries only `default`, so the
+        // declared type and the allowed enum values would be lost. They are
+        // kept on the raw spec so that the command layer can validate the
+        // values it writes (see `table-attribute-validation.ts`).
+        spec.type = attr.type;
+        // A required primitive attribute is type-checked by ProseMirror
+        // (`AttributeSpec.validate`), so a document that supplies the wrong
+        // type is rejected instead of silently stored. Without a default,
+        // a missing required attribute is rejected as well.
+        if (attr.required === true && (attr.type === 'string' || attr.type === 'number' || attr.type === 'boolean')) {
+            (spec as AttributeSpec & { validate?: string }).validate = attr.type;
+        }
+        if (attr.values) {
+            spec.values = attr.values;
+        }
+        // Read by NodeMapper when building the document JSON.
+        if (attr.omitWhenNull) {
+            spec.omitWhenNull = true;
+        }
+        if (attr.omitWhenDefault) {
+            spec.omitWhenDefault = true;
         }
         return spec;
     }

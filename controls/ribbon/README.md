@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-ribbon/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-ribbon)
-
 # Javascript Ribbon Control
 
 > **Using this package with an AI coding agent**

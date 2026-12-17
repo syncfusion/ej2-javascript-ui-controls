@@ -19,7 +19,8 @@
  * injected **and** {@link PptxEditor.enablePrint} is `true` (its default).
  * When not injected, the module code is tree-shaken out of the application
  * bundle and `print()` is a no-op. When injected but disabled at runtime,
- * the print workflow stays inert.
+ * the print workflow stays inert. Applications call `print()` on the editor,
+ * not on this module.
  */
 
 import { PptxEditor } from '../pptxeditor';
@@ -35,6 +36,7 @@ import { localize, escapeLocaleHtml } from '../localization/localization';
  * {@link destroy} during `refresh()` and component destruction.
  *
  * @constructor
+ * @private
  */
 export class Print {
     /** Editor host that owns the print property gate. */
@@ -64,6 +66,7 @@ export class Print {
      * Whether the print feature is currently active on the host editor.
      *
      * @returns {boolean} True while `print()` opens the browser workflow
+     * @private
      */
     public isEnabled(): boolean {
         return this.parent.enablePrint;
@@ -79,6 +82,7 @@ export class Print {
      *
      * @param {Window} printWindow - Optional pre-opened window; a new one is opened when omitted
      * @returns {void}
+     * @private
      */
     public print(printWindow?: Window): void {
         if (!this.parent.enablePrint || !this.parent.hasLoadedPresentation) {

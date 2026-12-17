@@ -62,6 +62,9 @@ export class LookupRefExtraFormulas extends FormulaModuleBase {
         if (!a1Style) {
             return errCollection[CommonErrors.Value];
         }
+        if (this.parent.namedRanges.get(refText.toUpperCase())) {
+            refText = this.parent.parser.checkForNamedRangeAndKeyValue(refText);
+        }
         if (!this.parent.isCellReference(refText.split(':')[0])) {
             return errCollection[CommonErrors.Ref];
         }

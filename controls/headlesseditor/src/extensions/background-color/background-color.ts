@@ -1,6 +1,6 @@
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { Command } from '../../core/commands/types';
-import type { ExtensionDefinition, ExtensionOptions } from '../types';
+import type { ExtensionDefinition } from '../../core/extensions/types';
 import { textStyleExtension } from '../text-style/text-style';
 import { setHighlightCommand } from './commands/set-highlight';
 import { unsetHighlightCommand } from './commands/unset-highlight';
@@ -24,7 +24,7 @@ import { unsetHighlightCommand } from './commands/unset-highlight';
  * - HSL values (`hsl(60, 100%, 50%)`)
  * - Named CSS colors (`yellow`)
  *
- * @type {ExtensionDefinition<ExtensionOptions>}
+ * @type {ExtensionDefinition}
  *
  * @example
  * ```typescript
@@ -43,22 +43,11 @@ import { unsetHighlightCommand } from './commands/unset-highlight';
  * @see setHighlightCommand for direct command usage
  * @see textStyleExtension for the shared mark storage
  */
-export const backgroundColorExtension: ExtensionDefinition<ExtensionOptions> = defineExtension({
+export const backgroundColorExtension: ExtensionDefinition = defineExtension({
     /**
      * Unique extension identifier.
      */
     name: 'backgroundColor',
-
-    /**
-     * Adds options to the backgroundColorExtension.
-     *
-     * @returns {ExtensionOptions} Options added to this extension.
-     */
-    defineOptions(): ExtensionOptions {
-        return {
-            htmlAttributes: {}
-        };
-    },
 
     /**
      * Registers the required dependencies for this extension.

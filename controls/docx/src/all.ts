@@ -70,8 +70,9 @@ import { resetFeatureCreateDefaultHandlers } from './docx/core/registry/create-d
 import { registerTablesFeature, resetTablesFeatureForTests } from './docx/features/tables/index';
 import { registerWatermarkFeature, resetWatermarkFeatureForTests } from './docx/features/watermark/index';
 /**
- * @private
  * Optional feature subpaths (excludes core `.` and this `./all` entry).
+ *
+ * @private
  */
 export const FEATURE_SUBPATHS: string[] = [
     'styles',
@@ -105,9 +106,10 @@ export const FEATURE_SUBPATHS: string[] = [
  */
 export type FeatureSubpath = (typeof FEATURE_SUBPATHS)[number];
 /**
+ * Test hook — clears every registry and per-module registration flag without re-registering.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook — clears every registry and per-module registration flag without re-registering.
  */
 export function clearAllFeaturesForTests(): void {
     resetFeatureBlockHandlers();
@@ -144,9 +146,10 @@ export function clearAllFeaturesForTests(): void {
     resetWatermarkFeatureForTests();
 }
 /**
+ * Test hook — clears per-module registration flags and re-registers handlers.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook — clears per-module registration flags and re-registers handlers.
  */
 export function resetAllFeaturesForTests(): void {
     clearAllFeaturesForTests();

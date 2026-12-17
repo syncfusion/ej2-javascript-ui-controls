@@ -1,6 +1,6 @@
 {
 	"name": "@syncfusion/ej2-documenteditor",
-	"version": "35.1.37",
+	"version": "36.1.1",
 	"description": "Feature-rich document editor control with built-in support for context menu, options pane and dialogs.",
 	"keywords": [
 		"ej2",
@@ -33,8 +33,7 @@
 		"@syncfusion/ej2-office-chart": "*",
 		"@syncfusion/ej2-popups": "*",
 		"@syncfusion/ej2-ribbon": "*",
-		"@syncfusion/ej2-splitbuttons": "*",
-		"markdown-spellcheck": "^1.3.1"
+		"@syncfusion/ej2-splitbuttons": "*"
 	},
 	"scripts": {
 		"build": "gulp build"

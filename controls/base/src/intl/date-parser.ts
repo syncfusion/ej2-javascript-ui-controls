@@ -293,7 +293,7 @@ export class DateParser {
                         }
                     }
                     if (key === 'hour') {
-                        var is12h: boolean = options.hour12;
+                        const is12h: boolean = options.hour12;
                         if (is12h) {
                             if (tValue < 1 || tValue > 12) { return null; }
                         } else {
@@ -400,10 +400,10 @@ export class DateParser {
      * @returns {string} ? - The escaped string with {0} preserved.
      */
     private static escapeRegex(str: string): string {
-        const tempPlaceholder = '__TEMP__';
-        const tempStr = str.replace('{0}', tempPlaceholder);
-        const metaChars = /[.*+?^${}()|[\]\\]/g;
-        const escapedStr = tempStr.replace(metaChars, '\\$&');
+        const tempPlaceholder: string = '__TEMP__';
+        const tempStr: string = str.replace('{0}', tempPlaceholder);
+        const metaChars: RegExp = /[.*+?^${}()|[\]\\]/g;
+        const escapedStr: string = tempStr.replace(metaChars, '\\$&');
         return escapedStr.replace(tempPlaceholder, '{0}');
     }
     /**

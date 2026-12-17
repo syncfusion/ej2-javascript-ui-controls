@@ -17,7 +17,13 @@ function wmlAttribute(element: OpenXmlElement, localName: string): string | unde
     return found == null ? undefined : found.value;
 }
 /** Modeled CT_OnOff local names under `w:compat` (ECMA-376-4 transitional). */
-const MODELED_COMPAT_ON_OFF: Set<string> = new Set(['noColumnBalance']);
+const MODELED_COMPAT_ON_OFF: Set<string> = new Set([
+    'noColumnBalance', 'alignTablesRowByRow', 'doNotUseHTMLParagraphAutoSpacing', 'allowSpaceOfSameStyleInTable', 'doNotShadeFormData'
+]);
+/** `CT_Compat` child sequence of the modeled flags (Transitional `wml.xsd`), used to insert a new flag in schema order. */
+const COMPAT_ON_OFF_ORDER: ReadonlyArray<string> = [
+    'noColumnBalance', 'alignTablesRowByRow', 'doNotUseHTMLParagraphAutoSpacing', 'allowSpaceOfSameStyleInTable', 'doNotShadeFormData'
+];
 /** Word `compatibilityMode` setting URI (Microsoft Office Word). */
 const WORD_COMPAT_URI: string = 'http://schemas.microsoft.com/office/word';
 /**
@@ -138,6 +144,9 @@ class CompatOpaqueChild {
     constructor(element: OpenXmlElement) {
         this.element = element;
     }
+    get localName(): string {
+        return this.element.localName;
+    }
     serialize(): OpenXmlElement {
         return this.element;
     }
@@ -218,19 +227,21 @@ export class CompatSettings {
         return new CompatSettings(children, element.attributes, element.namespaceDeclarations);
     }
     /**
+     * Empty `w:compat` shell used when authors need a first-class OnOff under compat.
+     *
      * @param {Function} onDirty - The on dirty.
      * @returns {CompatSettings} The result.
      * @private
-     * Empty `w:compat` shell used when authors need a first-class OnOff under compat.
      */
     static createEmpty(onDirty?: () => void): CompatSettings {
         return new CompatSettings([], [], [], onDirty);
     }
     /**
+     * Bind dirty callback after SettingsPart wraps the node.
+     *
      * @param {Function} onDirty - The on dirty.
      * @returns {void} Nothing is returned.
      * @private
-     * Bind dirty callback after SettingsPart wraps the node.
      */
     bindDirty(onDirty: () => void): void {
         this.onDirty = onDirty;
@@ -267,10 +278,17 @@ export class CompatSettings {
             }
             return;
         }
-        // Schema order places legacy OnOff flags before `compatSetting` list.
+        // Schema order places legacy OnOff flags before `compatSetting` list, and the modeled flags in
+        // `CT_Compat` sequence order relative to each other.
+        const rank: number = COMPAT_ON_OFF_ORDER.indexOf(localName);
         let insertAt: number = this.children.length;
         for (const [index, child] of this.children.entries()) {
             if (child instanceof CompatSetting) {
+                insertAt = index;
+                break;
+            }
+            const other: number = child instanceof CompatOnOffChild ? COMPAT_ON_OFF_ORDER.indexOf(child.localName) : -1;
+            if (other > rank) {
                 insertAt = index;
                 break;
             }
@@ -342,12 +360,12 @@ export class CompatSettings {
      * @example
      * ```ts
      * const settings = settingsFor(document);
-     * const mode = settings.compat()?.compatibilityMode();
+     * const mode = settings.compat?.compatibilityMode;
      * // "15" for typical Word 2013+ documents
      * ```
      * @public
      */
-    compatibilityMode(): string | undefined {
+    get compatibilityMode(): string | undefined {
         return this.setting('compatibilityMode');
     }
     /**
@@ -360,8 +378,16 @@ export class CompatSettings {
      * @returns {void} Nothing is returned.
      * @private
      */
-    setCompatibilityMode(value: string | CompatibilityMode): void {
-        const wire: string = typeof value === 'string' ? value : value;
+    set compatibilityMode(value: string | undefined) {
+        if (value === undefined) {
+            const index: number = this.children.findIndex((child: CompatChild) => child instanceof CompatSetting && child.name() === 'compatibilityMode');
+            if (index >= 0) {
+                this.children.splice(index, 1);
+                this.markDirty();
+            }
+            return;
+        }
+        const wire: string = value;
         const existingIndex: number = this.children.findIndex((child: CompatChild) => child instanceof CompatSetting && child.name() === 'compatibilityMode');
         const entry: CompatSetting = CompatSetting.create('compatibilityMode', WORD_COMPAT_URI, wire);
         if (existingIndex >= 0) {
@@ -391,15 +417,15 @@ export class CompatSettings {
      *
      * @example
      * ```ts
-     * const compat = settingsFor(document).compat();
-     * if (compat?.noColumnBalance() === true) {
+     * const compat = settingsFor(document).compat;
+     * if (compat?.noColumnBalance === true) {
      *   // sequential column fill requested
      * }
      * ```
      *
      * @private
      */
-    noColumnBalance(): boolean | undefined {
+    get noColumnBalance(): boolean | undefined {
         const child: CompatOnOffChild = this.findOnOff('noColumnBalance');
         return child === undefined ? undefined : child.read();
     }
@@ -416,8 +442,96 @@ export class CompatSettings {
      * @returns {void} Nothing is returned.
      * @private
      */
-    setNoColumnBalance(value: boolean | undefined): void {
+    set noColumnBalance(value: boolean | undefined) {
         this.setOnOff('noColumnBalance', value);
+    }
+    /**
+     * Specifies that the HTML paragraph auto spacing is not used (.NET `CompatibilityOption.DontUseHTMLParagraphAutoSpacing`: "Don't use HTML paragraph auto spacing").
+     *
+     * Returns `undefined` when `w:compat/w:doNotUseHTMLParagraphAutoSpacing` is absent (the Word default, i.e. the option is off).
+     *
+     * @returns {boolean | undefined} `true`/`false` when the element is present; `undefined` when absent.
+     * @public
+     */
+    get doNotUseHTMLParagraphAutoSpacing(): boolean | undefined {
+        const child: CompatOnOffChild = this.findOnOff('doNotUseHTMLParagraphAutoSpacing');
+        return child === undefined ? undefined : child.read();
+    }
+    /**
+     * Set or clear `w:compat/w:doNotUseHTMLParagraphAutoSpacing`: `true` emits the bare element, `false` emits `w:val="0"`, `undefined` removes it.
+     *
+     * @param {boolean | undefined} value - The value.
+     * @returns {void} Nothing is returned.
+     * @public
+     */
+    set doNotUseHTMLParagraphAutoSpacing(value: boolean | undefined) {
+        this.setOnOff('doNotUseHTMLParagraphAutoSpacing', value);
+    }
+    /**
+     * Specifies that table rows are aligned independently (.NET `CompatibilityOption.AlignTablesRowByRow`: "Align table rows independently").
+     *
+     * Returns `undefined` when `w:compat/w:alignTablesRowByRow` is absent (the Word default, i.e. the option is off).
+     *
+     * @returns {boolean | undefined} `true`/`false` when the element is present; `undefined` when absent.
+     * @public
+     */
+    get alignTablesRowByRow(): boolean | undefined {
+        const child: CompatOnOffChild = this.findOnOff('alignTablesRowByRow');
+        return child === undefined ? undefined : child.read();
+    }
+    /**
+     * Set or clear `w:compat/w:alignTablesRowByRow`: `true` emits the bare element, `false` emits `w:val="0"`, `undefined` removes it.
+     *
+     * @param {boolean | undefined} value - The value.
+     * @returns {void} Nothing is returned.
+     * @public
+     */
+    set alignTablesRowByRow(value: boolean | undefined) {
+        this.setOnOff('alignTablesRowByRow', value);
+    }
+    /**
+     * Specifies that space between paragraphs of the same style is allowed in a table (.NET `CompatibilityOption.AllowSpaceOfSameStyleInTable`).
+     *
+     * Returns `undefined` when `w:compat/w:allowSpaceOfSameStyleInTable` is absent (the Word default, i.e. the option is off).
+     *
+     * @returns {boolean | undefined} `true`/`false` when the element is present; `undefined` when absent.
+     * @public
+     */
+    get allowSpaceOfSameStyleInTable(): boolean | undefined {
+        const child: CompatOnOffChild = this.findOnOff('allowSpaceOfSameStyleInTable');
+        return child === undefined ? undefined : child.read();
+    }
+    /**
+     * Set or clear `w:compat/w:allowSpaceOfSameStyleInTable`: `true` emits the bare element, `false` emits `w:val="0"`, `undefined` removes it.
+     *
+     * @param {boolean | undefined} value - The value.
+     * @returns {void} Nothing is returned.
+     * @public
+     */
+    set allowSpaceOfSameStyleInTable(value: boolean | undefined) {
+        this.setOnOff('allowSpaceOfSameStyleInTable', value);
+    }
+    /**
+     * Whether Word must not shade form-field data (`w:compat/w:doNotShadeFormData`, `CT_OnOff`).
+     *
+     * `false` when the element is absent, `true` for a bare element or an "on" value, `false` for an "off" value.
+     * It is unrelated to content-control appearance, editor field-code highlighting, or form-field enabled/locked state.
+     * Setting `true` writes the bare element; setting `false` removes it.
+     *
+     * @example
+     * ```ts
+     * const compat = settingsFor(document).ensureCompat();
+     * compat.doNotShadeFormData = true; // <w:compat><w:doNotShadeFormData/></w:compat>
+     * ```
+     * @default false
+     * @private
+     */
+    get doNotShadeFormData(): boolean {
+        const child: CompatOnOffChild = this.findOnOff('doNotShadeFormData');
+        return child === undefined ? false : child.read();
+    }
+    set doNotShadeFormData(value: boolean) {
+        this.setOnOff('doNotShadeFormData', value === true ? true : undefined);
     }
     /**
      * Creates the default Word-2013 compat settings block.

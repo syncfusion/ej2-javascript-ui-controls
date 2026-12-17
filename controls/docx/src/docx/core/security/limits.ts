@@ -48,6 +48,13 @@ export const DEFAULT_RESOURCE_LIMITS: ResourceLimits = {
  * @public
  */
 export type ResourceLimitOverrides = Partial<ResourceLimits>;
+/**
+ * Resolves partial overrides against the default resource limits.
+ *
+ * @param {ResourceLimitOverrides} overrides - Optional overrides; unspecified fields keep the defaults.
+ * @returns {ResourceLimits} The effective limits.
+ * @private
+ */
 export function resolveResourceLimits(overrides?: ResourceLimitOverrides): ResourceLimits {
     if (overrides === undefined) {
         return DEFAULT_RESOURCE_LIMITS;

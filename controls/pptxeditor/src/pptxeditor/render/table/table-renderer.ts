@@ -6,6 +6,7 @@ import {
     SlideFrameFill, SlideFrameGradientStop, SlideFrameLineStyle, SlideFrameThemeSnapshot
 } from '../../main-slide/slide-frame-model';
 import { RenderColor, resolveRenderColor } from '../background/color';
+import { formatNotesNumber } from '../../notes/notes-renderer';
 import { emuToPoint } from '../units';
 import {
     cellStyleBuckets, resolveTableStyleDefinition, styleBorder, styleFill, styleText, TableStyleColor,
@@ -35,6 +36,12 @@ export interface TableFrameBounds {
     /** Vertical flip. */
     readonly flipVertical: boolean;
 }
+
+/**
+ * Size of table text that no run, paragraph or table style sets: PowerPoint's default text size (18 pt, the presentation's default
+ * text style), so a new table's text is as large as it is in PowerPoint.
+ */
+const TABLE_DEFAULT_FONT_PT: number = 18;
 
 /** Inputs required to build the HTML for one `a:tbl`.  @internal */
 /**
@@ -315,15 +322,23 @@ export class TableRenderer {
         cell: TableCellRenderSnapshot,
         input: TableRenderInput
     ): void {
+        const counters: Map<number, TableNumberCounter> = new Map<number, TableNumberCounter>();
         for (const paragraph of paragraphsOf(cell.textBody)) {
             const block: HTMLParagraphElement = document.createElement('p');
             block.className = 'ej2-pptx-table-paragraph';
             block.style.margin = '0';
             block.style.whiteSpace = 'pre-wrap';
+            // Like PowerPoint, a word wider than the cell breaks at the cell edge instead of being clipped.
+            block.style.setProperty('overflow-wrap', 'anywhere');
             block.style.lineHeight = '1.2';
             const alignment: string | undefined = alignmentCss(paragraph.alignment);
             if (alignment) {
                 block.style.textAlign = alignment;
+            }
+            const marker: string = tableMarkerText(paragraph, counters);
+            applyParagraphIndent(block, paragraph, marker !== '');
+            if (marker) {
+                block.appendChild(buildMarker(marker, paragraph));
             }
             for (const item of contentOf(paragraph)) {
                 if (item.kind === 'break') {
@@ -363,7 +378,7 @@ export class TableRenderer {
             ? styleText(this.style, cellStyleBuckets(input.table, cell)) : undefined;
         span.textContent = String(run.text);
         const size: number = firstNumber(run.fontSizePt, paragraph.defaultFontSizePt,
-                                         defaults ? defaults.fontSizePt : undefined) || 12;
+                                         defaults ? defaults.fontSizePt : undefined) || TABLE_DEFAULT_FONT_PT;
         span.style.fontSize = `${fmt(size)}pt`;
         const family: string | undefined = firstString(run.fontFamily, paragraph.defaultFontFamily,
                                                        defaults ? defaults.fontFamily : undefined,
@@ -405,10 +420,10 @@ function tableCellMinimumHeight(cell: TableCellRenderSnapshot): number {
     const paragraphs: TableRecord[] = paragraphsOf(cell.textBody);
     let textHeight: number = 0;
     if (paragraphs.length === 0) {
-        textHeight = 12 * 1.2;
+        textHeight = TABLE_DEFAULT_FONT_PT * 1.2;
     }
     for (const paragraph of paragraphs) {
-        let fontSize: number = typeof paragraph.defaultFontSizePt === 'number' ? paragraph.defaultFontSizePt : 12;
+        let fontSize: number = typeof paragraph.defaultFontSizePt === 'number' ? paragraph.defaultFontSizePt : TABLE_DEFAULT_FONT_PT;
         let lineCount: number = 1;
         for (const item of contentOf(paragraph)) {
             if (typeof item.fontSizePt === 'number') {
@@ -424,6 +439,101 @@ function tableCellMinimumHeight(cell: TableCellRenderSnapshot): number {
         textHeight += lineCount * fontSize * 1.2;
     }
     return textHeight + emuToPoint(cell.direct.marginTopEmu + cell.direct.marginBottomEmu);
+}
+
+/** Running number of one list level inside a cell. */
+interface TableNumberCounter {
+    readonly scheme: string;
+    value: number;
+}
+
+/** Points to CSS pixels. */
+const POINT_TO_PIXEL: number = 96 / 72;
+
+/** Default left margin of one list level, in points, when the paragraph sets none. */
+const LEVEL_STEP_PT: number = 18;
+
+/**
+ * The bullet or number text of a paragraph, advancing the per-level counters. A paragraph without a numbered bullet restarts
+ * numbering at its level and deeper.
+ *
+ * @param {TableRecord} paragraph - Paragraph record.
+ * @param {Map<number, TableNumberCounter>} counters - Counters of the cell so far.
+ * @returns {string} Marker text, or an empty string for none.
+ */
+function tableMarkerText(paragraph: TableRecord, counters: Map<number, TableNumberCounter>): string {
+    const level: number = typeof paragraph.level === 'number' ? paragraph.level : 0;
+    const bullet: TableJsonValue = paragraph.bullet;
+    Array.from(counters.keys()).forEach((key: number): void => {
+        if (key > level) {
+            counters.delete(key);
+        }
+    });
+    const hasText: boolean = contentOf(paragraph).some((item: TableRecord): boolean =>
+        item.kind === 'break' || (typeof item.text === 'string' && item.text.length > 0));
+    if (!isRecord(bullet) || bullet.kind === 'none' || !hasText) {
+        if (!isRecord(bullet) || bullet.kind === 'none') {
+            counters.delete(level);
+        }
+        return '';
+    }
+    if (bullet.kind === 'character') {
+        counters.delete(level);
+        return typeof bullet.character === 'string' ? bullet.character : '';
+    }
+    if (bullet.kind !== 'numbered') {
+        return '';
+    }
+    const scheme: string = typeof bullet.scheme === 'string' ? bullet.scheme : 'arabicPeriod';
+    const previous: TableNumberCounter | undefined = counters.get(level);
+    const startAt: number = typeof bullet.startAt === 'number' ? bullet.startAt : 1;
+    const counter: TableNumberCounter = previous && previous.scheme === scheme ?
+        { scheme, value: previous.value + 1 } : { scheme, value: startAt };
+    counters.set(level, counter);
+    return formatNotesNumber(counter.value, scheme);
+}
+
+/**
+ * Left margin and first-line indent of a paragraph (the list level indents it when it sets no margin of its own).
+ *
+ * @param {HTMLElement} block - Paragraph element.
+ * @param {TableRecord} paragraph - Paragraph record.
+ * @param {boolean} hasMarker - Whether a bullet or number is shown.
+ * @returns {void}
+ */
+function applyParagraphIndent(block: HTMLElement, paragraph: TableRecord, hasMarker: boolean): void {
+    const level: number = typeof paragraph.level === 'number' ? paragraph.level : 0;
+    const leftPt: number = typeof paragraph.leftMarginPt === 'number' ? paragraph.leftMarginPt :
+        (hasMarker ? LEVEL_STEP_PT * (level + 1) : level * LEVEL_STEP_PT);
+    if (leftPt) {
+        block.style.paddingLeft = String(leftPt * POINT_TO_PIXEL) + 'px';
+    }
+    if (typeof paragraph.indentPt === 'number' && paragraph.indentPt) {
+        block.style.textIndent = String(paragraph.indentPt * POINT_TO_PIXEL) + 'px';
+    }
+}
+
+/**
+ * The bullet or number element. It is `aria-hidden`, so the caret and selection code leaves it out of the text offsets.
+ *
+ * @param {string} marker - Marker text.
+ * @param {TableRecord} paragraph - Paragraph record.
+ * @returns {HTMLElement} The marker.
+ */
+function buildMarker(marker: string, paragraph: TableRecord): HTMLElement {
+    const element: HTMLElement = document.createElement('span');
+    element.className = 'ej2-pptx-table-marker';
+    element.textContent = marker;
+    element.setAttribute('aria-hidden', 'true');
+    element.style.display = 'inline-block';
+    element.style.textIndent = '0';
+    const hanging: number = typeof paragraph.indentPt === 'number' && paragraph.indentPt < 0 ? -paragraph.indentPt : 0;
+    if (hanging > 0) {
+        element.style.minWidth = String(hanging * POINT_TO_PIXEL) + 'px';
+    } else {
+        element.style.marginRight = '0.5em';
+    }
+    return element;
 }
 
 /**

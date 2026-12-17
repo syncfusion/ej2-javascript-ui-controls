@@ -12,22 +12,22 @@ import { AttachedTemplate } from './attached-template';
 import { CompatibilityMode } from './compat-settings';
 import { DocumentViewType } from './settings-children';
 import { ZoomSettings, ZoomType, ZoomTypeWire } from './zoom';
+import { DocumentProtection, DocumentProtectionFlags } from './document-protection';
+import { editFromProtectionType, ProtectionType, protectionTypeFromEdit } from './protection-type';
 
 /** Minimal SettingsPart surface used by public facades. */
 export interface SettingsPartFacadeHost {
-    trackRevisions(): boolean | undefined;
-    setTrackRevisions(value: boolean | undefined): void;
-    defaultTabStop(): number | undefined;
-    setDefaultTabStop(value: number | undefined): void;
+    readonly documentProtectionNode: DocumentProtection | undefined;
+    documentProtection: DocumentProtectionFlags | undefined;
+    markDocumentProtectionChanged(): void;
+    trackRevisions: boolean | undefined;
+    defaultTabStop: number | undefined;
     view(): { asDocumentViewType(): DocumentViewType | undefined } | undefined;
     setView(value: DocumentViewType | string | undefined): void;
-    zoom(): ZoomSettings | undefined;
-    setZoom(value: ZoomSettings | undefined): void;
-    compatibilityMode(): string | undefined;
-    setCompatibilityMode(value: CompatibilityMode | string): void;
-    displayBackgroundShape(): boolean | undefined;
-    setDisplayBackgroundShape(value: boolean | undefined): void;
-    attachedTemplate(): AttachedTemplate | undefined;
+    zoom: ZoomSettings | undefined;
+    compatibilityMode: string | undefined;
+    displayBackgroundShape: boolean | undefined;
+    readonly attachedTemplate: AttachedTemplate | undefined;
 }
 
 /** Default `w:view` when the element is absent (Word print layout). */
@@ -144,19 +144,19 @@ export class ViewSetup {
      * @public
      */
     get zoomType(): ZoomType {
-        const zoom: ZoomSettings = settingsFor(this.document).zoom();
+        const zoom: ZoomSettings = settingsFor(this.document).zoom;
         return zoomTypeFromWire(zoom === undefined ? undefined : zoom.type());
     }
 
     set zoomType(value: ZoomType) {
         const part: SettingsPartFacadeHost = settingsFor(this.document);
-        const existing: ZoomSettings = part.zoom();
+        const existing: ZoomSettings = part.zoom;
         if (existing === undefined) {
-            part.setZoom(ZoomSettings.create(DEFAULT_ZOOM_PERCENT, value));
+            part.zoom = ZoomSettings.create(DEFAULT_ZOOM_PERCENT, value);
             return;
         }
         existing.setType(value);
-        part.setZoom(existing);
+        part.zoom = existing;
     }
 
     /**
@@ -165,7 +165,7 @@ export class ViewSetup {
      * @public
      */
     get zoomPercent(): number {
-        const zoom: ZoomSettings = settingsFor(this.document).zoom();
+        const zoom: ZoomSettings = settingsFor(this.document).zoom;
         if (zoom === undefined) {
             return DEFAULT_ZOOM_PERCENT;
         }
@@ -176,13 +176,13 @@ export class ViewSetup {
     set zoomPercent(value: number) {
         requireFiniteNonNegative('zoomPercent', value);
         const part: SettingsPartFacadeHost = settingsFor(this.document);
-        const existing: ZoomSettings = part.zoom();
+        const existing: ZoomSettings = part.zoom;
         if (existing === undefined) {
-            part.setZoom(ZoomSettings.create(value, ZoomType.None));
+            part.zoom = ZoomSettings.create(value, ZoomType.None);
             return;
         }
         existing.setPercent(value);
-        part.setZoom(existing);
+        part.zoom = existing;
     }
 }
 
@@ -208,11 +208,62 @@ export class DocumentSettings {
      * @public
      */
     get compatibilityMode(): CompatibilityMode {
-        return compatibilityModeFromWire(settingsFor(this.document).compatibilityMode());
+        return compatibilityModeFromWire(settingsFor(this.document).compatibilityMode);
     }
 
     set compatibilityMode(value: CompatibilityMode) {
-        settingsFor(this.document).setCompatibilityMode(value);
+        settingsFor(this.document).compatibilityMode = value;
+    }
+
+    /**
+     * Gets a value indicating whether information about imported list styles is preserved in the document.
+     *
+     * Returns whether imported list style information is currently maintained.
+     *
+     * The default value is `false`.
+     *
+     * @public
+     */
+    get maintainImportedListCache(): boolean {
+        return this.document.maintainImportedListCacheValue;
+    }
+
+    /**
+     * Sets a value indicating whether information about imported list styles is preserved in the document.
+     *
+     * Specifies whether imported list style information should be preserved for future cloning and merge operations.
+     *
+     * This property helps maintain list style information when merging or cloning content from multiple documents.
+     * Preserving this information can help avoid duplicate list styles and maintain list restart behavior.
+     *
+     * When set to `true`, imported list style information is preserved in the document.
+     *
+     * When set to `false`, imported list style information is not maintained.
+     *
+     * ```typescript
+     * let sourceDocument: WordDocument = WordDocument.open(sourceData);
+     * let destinationDocument: WordDocument = WordDocument.open(destinationData);
+     * destinationDocument.settings.maintainImportedListCache = true;
+     * for (let i = 0; i < sourceDocument.sections.count; i++) {
+     *     let section = sourceDocument.sections[i];
+     *     for (let j = 0; j < section.body.items.count; j++) {
+     *         destinationDocument.lastSection.body.items.add(section.body.items[j].clone());
+     *     }
+     * }
+     *
+     * destinationDocument.settings.maintainImportedListCache = false;
+     *
+     * destinationDocument.save('Output.docx');
+     * ```
+     *
+     * @param {boolean} value - `true` to preserve imported list style information; otherwise, `false`.
+     * @public
+     */
+    set maintainImportedListCache(value: boolean) {
+        this.document.maintainImportedListCacheValue = value === true;
+        if (value !== true) {
+            this.document.importedListCache = undefined;
+        }
     }
 
     /**
@@ -222,13 +273,13 @@ export class DocumentSettings {
      * @public
      */
     get displayBackgrounds(): boolean {
-        const value: boolean = settingsFor(this.document).displayBackgroundShape();
+        const value: boolean = settingsFor(this.document).displayBackgroundShape;
         return value === true;
     }
 
     set displayBackgrounds(value: boolean) {
         // Omission represents the default (false); remove the element when false.
-        settingsFor(this.document).setDisplayBackgroundShape(value ? true : undefined);
+        settingsFor(this.document).displayBackgroundShape = value ? true : undefined;
     }
 }
 
@@ -275,6 +326,55 @@ export function documentSettingsFor(document: WordDocument): DocumentSettings {
     return settings;
 }
 
+/**
+ * `restrictFormatting` set before any protection type exists. DocIO keeps the flag on the
+ * document and only serializes it together with a protection type, so it is applied by the
+ * next {@link WordDocument.protect} / `protectionType` assignment.
+ */
+const pendingRestrictFormatting: WeakMap<WordDocument, boolean> = new WeakMap<WordDocument, boolean>();
+
+function protectionTypeOf(document: WordDocument): ProtectionType {
+    const node: DocumentProtection = settingsFor(document).documentProtectionNode;
+    return node === undefined ? ProtectionType.NoProtection : protectionTypeFromEdit(node.flags().edit);
+}
+
+function requireProtectionType(value: ProtectionType): void {
+    if (value !== ProtectionType.AllowOnlyRevisions && value !== ProtectionType.AllowOnlyComments &&
+        value !== ProtectionType.AllowOnlyFormFields && value !== ProtectionType.AllowOnlyReading &&
+        value !== ProtectionType.NoProtection) {
+        throw new InvalidArgumentError('protection type must be a ProtectionType value');
+    }
+}
+
+/**
+ * Applies a protection type the way DocIO's `ProtectionType` setter does: enforcement follows the
+ * type, `AllowOnlyRevisions` turns on track changes, and `NoProtection` removes the element
+ * (DocIO writes no `w:documentProtection` without a type).
+ *
+ * @param {WordDocument} document - The document whose settings are updated.
+ * @param {ProtectionType} type - The protection type to apply.
+ * @returns {void} Nothing is returned.
+ */
+function applyProtectionType(document: WordDocument, type: ProtectionType): void {
+    const settings: SettingsPartFacadeHost = settingsFor(document);
+    if (type === ProtectionType.NoProtection) {
+        settings.documentProtection = undefined;
+        return;
+    }
+    const existing: DocumentProtection = settings.documentProtectionNode;
+    let formatting: boolean | undefined;
+    if (existing !== undefined) {
+        formatting = existing.flags().formatting;
+    } else {
+        formatting = pendingRestrictFormatting.get(document) === true ? true : undefined;
+        pendingRestrictFormatting.delete(document);
+    }
+    settings.documentProtection = { edit: editFromProtectionType(type), formatting: formatting, enforcement: true };
+    if (type === ProtectionType.AllowOnlyRevisions) {
+        document.trackChanges = true;
+    }
+}
+
 let facadesRegistered: boolean = false;
 
 /**
@@ -313,24 +413,79 @@ export function registerDocumentSettingsFacades(): void {
         configurable: true,
         enumerable: false,
         get(this: WordDocument): boolean {
-            return settingsFor(this).trackRevisions() === true;
+            return settingsFor(this).trackRevisions === true;
         },
         set(this: WordDocument, value: boolean): void {
             // Omission represents default off.
-            settingsFor(this).setTrackRevisions(value ? true : undefined);
+            settingsFor(this).trackRevisions = value ? true : undefined;
         }
+    });
+
+    Object.defineProperty(WordDocument.prototype, 'protectionType', {
+        configurable: true,
+        enumerable: false,
+        get(this: WordDocument): ProtectionType {
+            return protectionTypeOf(this);
+        },
+        set(this: WordDocument, value: ProtectionType): void {
+            requireProtectionType(value);
+            applyProtectionType(this, value);
+        }
+    });
+
+    Object.defineProperty(WordDocument.prototype, 'restrictFormatting', {
+        configurable: true,
+        enumerable: false,
+        get(this: WordDocument): boolean {
+            const node: DocumentProtection = settingsFor(this).documentProtectionNode;
+            return node === undefined ? pendingRestrictFormatting.get(this) === true : node.flags().formatting === true;
+        },
+        set(this: WordDocument, value: boolean): void {
+            const settings: SettingsPartFacadeHost = settingsFor(this);
+            const node: DocumentProtection = settings.documentProtectionNode;
+            if (node === undefined) {
+                pendingRestrictFormatting.set(this, value === true);
+                return;
+            }
+            const flags: DocumentProtectionFlags = node.flags();
+            settings.documentProtection = {
+                edit: flags.edit,
+                formatting: value === true ? true : undefined,
+                enforcement: flags.enforcement
+            };
+        }
+    });
+
+    Object.defineProperty(WordDocument.prototype, 'protect', {
+        value(this: WordDocument, type: ProtectionType, password?: string): void {
+            requireProtectionType(type);
+            const settings: SettingsPartFacadeHost = settingsFor(this);
+            const existing: DocumentProtection = settings.documentProtectionNode;
+            // DocIO: changing existing protection that has a stored password requires that password.
+            if (existing !== undefined && protectionTypeOf(this) !== ProtectionType.NoProtection && existing.hasPassword()) {
+                existing.requirePassword(password);
+            }
+            applyProtectionType(this, type);
+            if (type !== ProtectionType.NoProtection) {
+                const node: DocumentProtection = settings.documentProtectionNode;
+                node.setPassword(password);
+                settings.markDocumentProtectionChanged();
+            }
+        },
+        writable: true,
+        configurable: true
     });
 
     Object.defineProperty(WordDocument.prototype, 'defaultTabStop', {
         configurable: true,
         enumerable: false,
         get(this: WordDocument): number {
-            const value: number = settingsFor(this).defaultTabStop();
+            const value: number = settingsFor(this).defaultTabStop;
             return value === undefined ? DEFAULT_TAB_STOP_POINTS : value;
         },
         set(this: WordDocument, value: number): void {
             requireFiniteNonNegative('defaultTabStop', value);
-            settingsFor(this).setDefaultTabStop(value);
+            settingsFor(this).defaultTabStop = value;
         }
     });
 
@@ -338,7 +493,7 @@ export function registerDocumentSettingsFacades(): void {
         configurable: true,
         enumerable: false,
         get(this: WordDocument): AttachedTemplate | undefined {
-            const template: AttachedTemplate = settingsFor(this).attachedTemplate();
+            const template: AttachedTemplate = settingsFor(this).attachedTemplate;
             if (template === undefined) {
                 return undefined;
             }

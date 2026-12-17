@@ -8,7 +8,7 @@
  * - 'callout' node
  * - 'toggleCallout' command
  */
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { NodeDefinition } from '../../core/schema/types/node-definition';
 import type { AttributeDefinition } from '../../core/schema/types/attribute-definition';
 import { NodeContent } from '../../core/schema/types/content-expression';
@@ -22,7 +22,7 @@ import {
     NodeViewConstructor,
     NodeViewDescriptor,
     InputRuleDefinition
-} from '../types';
+} from '../../core/extensions/types';
 import { createWrappingRule } from '../inputrules/wrap-input-rule';
 
 import { toggleCalloutCommand } from './commands/toggle-callout';
@@ -46,7 +46,56 @@ export type CalloutVariant =
     | 'error'
     | 'tip';
 
-export interface CalloutExtensionOptions extends ExtensionOptions {
+/**
+ * The built-in fallback variant used when no valid default is configured.
+ *
+ * @hidden
+ */
+export const CALLOUT_FALLBACK_VARIANT: CalloutVariant = 'info';
+
+/**
+ * Resolves the effective default callout variant for a configured option value.
+ *
+ * Single source of truth for the variant used by newly created callouts. Every
+ * creation path (schema default, `domSpecs`, `nodeViews`, input rules, and the
+ * `toggleCallout` command) resolves through this function. A configured value
+ * is applied only when it is a {@link CalloutVariant}; a missing or unsupported
+ * configuration falls back to the built-in `info` variant.
+ *
+ * @param {string | undefined} configured - The `defaultVariant` option value (may be missing).
+ * @returns {CalloutVariant} The validated default variant (`info` when missing or unsupported).
+ *
+ * @hidden
+ */
+export function resolveDefaultVariant(configured?: string): CalloutVariant {
+    switch (configured) {
+    case 'info':
+    case 'warning':
+    case 'note':
+    case 'success':
+    case 'error':
+    case 'tip':
+        return configured;
+    default:
+        return CALLOUT_FALLBACK_VARIANT;
+    }
+}
+
+/**
+ * Resolves the variant stored on a callout node's attribute map.
+ *
+ * A missing or non-string attribute resolves to the extension's configured
+ * default variant (already validated by {@link resolveDefaultVariant}).
+ *
+ * @param {unknown} variant - The raw `variant` attribute value.
+ * @param {string} defaultVariant - The resolved extension default variant.
+ * @returns {string} The effective variant for rendering.
+ */
+function resolveVariant(variant: unknown, defaultVariant: string): string {
+    return typeof variant === 'string' ? variant : defaultVariant;
+}
+
+export interface CalloutExtensionOptions {
     /**
      * HTML attributes applied to the outer callout element.
      */
@@ -81,15 +130,17 @@ export const calloutExtension: ExtensionDefinition<CalloutExtensionOptions> = de
     defineOptions(): CalloutExtensionOptions {
         return {
             htmlAttributes: {},
-            defaultVariant: 'info'
+            defaultVariant: CALLOUT_FALLBACK_VARIANT
         };
     },
 
     /**
      * Registers the callout node type
+     *
+     * @param {CalloutExtensionOptions} this - Extension scope carrying configured options.
      * @returns {NodeDefinition[]} Array containing the callout node definitions.
      */
-    nodes(): NodeDefinition[] {
+    nodes(this: ExtensionScope<CalloutExtensionOptions>): NodeDefinition[] {
         const calloutNode: NodeDefinition = {
             name: 'callout',
             group: 'block',
@@ -98,7 +149,7 @@ export const calloutExtension: ExtensionDefinition<CalloutExtensionOptions> = de
                 {
                     name: 'variant',
                     type: 'string',
-                    default: 'info'
+                    default: resolveDefaultVariant(this.options?.defaultVariant)
                 } as AttributeDefinition
             ]
         };
@@ -109,11 +160,12 @@ export const calloutExtension: ExtensionDefinition<CalloutExtensionOptions> = de
     /**
      * Registers the callout commands:
      *
-     * @returns {Command[]} Array of collapsible commands.
+     * @param {CalloutExtensionOptions} this - Extension scope carrying configured options.
+     * @returns {Command[]} Array of callout commands.
      */
-    commands(): Command[] {
+    commands(this: ExtensionScope<CalloutExtensionOptions>): Command[] {
         return [
-            toggleCalloutCommand
+            toggleCalloutCommand(this.options)
         ];
     },
 
@@ -122,19 +174,17 @@ export const calloutExtension: ExtensionDefinition<CalloutExtensionOptions> = de
      * schema registration and HTML serialization. NodeView overrides rendering
      * at runtime inside the editor view.
      *
+     * @param {ExtensionScope<CalloutExtensionOptions>} this - Extension scope carrying configured options.
      * @returns {ExtensionDOMSpecs} Minimal DOM spec for schema registration.
      */
-    domSpecs(): ExtensionDOMSpecs {
+    domSpecs(this: ExtensionScope<CalloutExtensionOptions>): ExtensionDOMSpecs {
         const extraAttrs: Readonly<Record<string, string>> = this.options?.htmlAttributes ?? {};
-        const defaultVariant: string = this.options?.defaultVariant ?? 'info';
+        const defaultVariant: string = resolveDefaultVariant(this.options?.defaultVariant);
         return {
             nodes: {
                 callout: {
                     toDOM: (attrs: Record<string, unknown>): DOMOutputDescriptor => {
-                        const variant: string =
-                            typeof attrs['variant'] === 'string'
-                                ? attrs['variant']
-                                : defaultVariant;
+                        const variant: string = resolveVariant(attrs['variant'], defaultVariant);
                         return ['div', { ...extraAttrs, 'data-type': 'callout', 'data-variant': variant }, 0];
                     },
                     parseDOM: [
@@ -160,14 +210,10 @@ export const calloutExtension: ExtensionDefinition<CalloutExtensionOptions> = de
      * @returns {Record<string, NodeViewConstructor>} NodeView constructors keyed by node name.
      */
     nodeViews(this: ExtensionScope<CalloutExtensionOptions>): Record<string, NodeViewConstructor> {
-        const defaultVariant: string =
-            this.options?.defaultVariant ?? 'info';
+        const defaultVariant: string = resolveDefaultVariant(this.options?.defaultVariant);
         return {
             callout: (attrs: Record<string, unknown>): NodeViewDescriptor => {
-                const variant: string =
-                typeof attrs['variant'] === 'string'
-                    ? attrs['variant']
-                    : defaultVariant;
+                const variant: string = resolveVariant(attrs['variant'], defaultVariant);
                 // Outer wrapper
                 const outer: HTMLElement = document.createElement('div');
                 outer.setAttribute('data-type', 'callout');
@@ -190,10 +236,7 @@ export const calloutExtension: ExtensionDefinition<CalloutExtensionOptions> = de
                     dom: outer,
                     contentDOM: contentDiv,
                     update: (updatedAttrs: Record<string, unknown>): boolean => {
-                        const newVariant: string =
-                        typeof updatedAttrs['variant'] === 'string'
-                            ? updatedAttrs['variant']
-                            : defaultVariant;
+                        const newVariant: string = resolveVariant(updatedAttrs['variant'], defaultVariant);
                         outer.setAttribute('data-variant', newVariant);
                         iconBtn.className = 'e-callout-icon';
                         iconBtn.innerHTML = getSvgIcon(newVariant);
@@ -207,16 +250,18 @@ export const calloutExtension: ExtensionDefinition<CalloutExtensionOptions> = de
     /**
      * Contributes input rules.
      *
+     * @param {ExtensionScope<CalloutExtensionOptions>} this - Extension scope carrying configured options.
      * @returns {InputRuleDefinition[]} Wrapping input rules for the callout block.
      */
-    inputRules(): readonly InputRuleDefinition[] {
+    inputRules(this: ExtensionScope<CalloutExtensionOptions>): readonly InputRuleDefinition[] {
+        const defaultVariant: string = resolveDefaultVariant(this.options?.defaultVariant);
         return [
             createWrappingRule({
                 id: 'callout:exclaim',
                 pattern: /^!!! $/,
                 target: 'callout',
                 attributeProvider: () => ({
-                    variant: 'info'
+                    variant: defaultVariant
                 })
             }),
             createWrappingRule({

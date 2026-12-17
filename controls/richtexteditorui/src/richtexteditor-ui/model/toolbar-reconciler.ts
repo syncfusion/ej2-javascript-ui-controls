@@ -29,9 +29,14 @@ function deriveItemId(item: ToolbarItem, position: number): string {
         return item.item;
     }
 
-    if ('id' in item) {
+    if ('id' in item && item.id) {
         // Custom item: { id, actionId, ... }
         return item.id;
+    }
+
+    if ('actionId' in item && item.actionId) {
+        // Custom item without an id is rendered under its actionId.
+        return item.actionId;
     }
 
     // Fallback (should not reach here with valid types)
@@ -64,8 +69,9 @@ function buildIdMap(items: ToolbarItem[]): Map<string, number> {
 /**
  * Reconciles two toolbar item collections.
  *
- * Detects added and removed items and returns
- * the required update operations.
+ * Detects added, removed and reordered items and returns
+ * the required update operations. A reorder removes every item and adds
+ * the new list in order.
  *
  * @param {ToolbarItem[]} newItems - The updated toolbar items
  * @param {ToolbarItem[]} oldItems - The previous toolbar items
@@ -85,16 +91,31 @@ export function reconcileToolbarItems(
     const toRemove: Array<{ id: string; index: number }> = [];
     const toAdd: Array<{ item: ToolbarItem; index: number }> = [];
 
-    // Detect removes (old IDs not in new)
+    // Detect a reorder: the items kept in both lists appear in a different order.
+    const keptInOldOrder: string[] = [];
+    oldIdMap.forEach((_oldIndex: number, id: string) => {
+        if (newIdMap.has(id)) {
+            keptInOldOrder.push(id);
+        }
+    });
+    const keptInNewOrder: string[] = [];
+    newIdMap.forEach((_newIndex: number, id: string) => {
+        if (oldIdMap.has(id)) {
+            keptInNewOrder.push(id);
+        }
+    });
+    const reordered: boolean = keptInOldOrder.join('\u0000') !== keptInNewOrder.join('\u0000');
+
+    // Detect removes (old IDs not in new). A reorder rebuilds every item in the new order.
     oldIdMap.forEach((oldIndex: number, id: string) => {
-        if (!newIdMap.has(id)) {
+        if (reordered || !newIdMap.has(id)) {
             toRemove.push({ id, index: oldIndex });
         }
     });
 
     // Detect adds (new IDs not in old)
     newIdMap.forEach((newIndex: number, id: string) => {
-        if (!oldIdMap.has(id)) {
+        if (reordered || !oldIdMap.has(id)) {
             const item: ToolbarItem = newItems[newIndex as number];
             toAdd.push({ item, index: newIndex });
         }

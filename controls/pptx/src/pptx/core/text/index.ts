@@ -23,4 +23,11 @@ export { TextSelection } from './find/text-selection';
 import * as findTextEngine from './find/index';
 export { findTextEngine };
 
-export { TextRange, TextRangeAnchor } from './text-range';
+export { TextRange, TextRangeAnchor, TextInsertOptions } from './text-range';
+export { TextSpan } from './text-span';
+export { TextFont } from './text-font-format';
+export { TEXT_FORMAT_MIXED, TextFormatMixed, TextFormatValue, TextColorSetting, TextColorOther, TextColorState, TextFormattingOptions,
+    TextFormattingState } from './text-format-types';
+export { TextEffectiveColor, TextEffectiveFormattingState } from './text-format-types';
+export { ParagraphRange } from './paragraph-range';
+export { ParagraphBullet, ParagraphFormatMixed, ParagraphRangeState, ResolvedBullet, ResolvedParagraphFormat } from './paragraph-range-types';

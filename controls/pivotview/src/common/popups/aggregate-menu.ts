@@ -31,6 +31,8 @@ export class AggregateMenu {
     public dateAggregateTypes: AggregateTypes[] = ['Min', 'Max', 'Count', 'DistinctCount'];
     private menuInfo: Menu[] = [];
     private parentElement: HTMLElement;
+    private pendingBaseField: string;
+    private resetBaseItem: boolean;
     private buttonElement: HTMLElement;
     private currentMenu: Element;
     private activeInstanceId: string = '';
@@ -299,23 +301,13 @@ export class AggregateMenu {
         else {
             baseField = (baseField && (baseField.toString() !== 'undefined' && baseField.toString() !== 'null') ? baseField : fieldDataSource[0].value as string);
             const fieldName: string = baseField.toString() !== 'undefined' ? baseField : fieldDataSource[0].value as string;
-            const isDateField: boolean = PivotUtil.isDateField(fieldName as string, this.parent.engineModule as PivotEngine);
-            fieldItemDataSource = (this.parent.engineModule.fieldList[fieldName as string].dateMember).map((item: IAxisSet) =>
-                isDateField ? item.formattedText :
-                    this.parent.engineModule.getFormattedValue(item.actualText, fieldName).formattedText
-            );
+            fieldItemDataSource = this.getFieldMembers(fieldName);
         }
         baseItem = (baseItem.toString() !== 'undefined' ? baseItem : fieldItemDataSource[0]);
-        const getBaseItemDataSource: (members: string[]) => { value: string; text: string }[] = (members: string[]) => {
-            return [
-                { value: ADJACENT_PREVIOUS, text: this.parent.localeObj.getConstant('previousItem') },
-                { value: ADJACENT_NEXT, text: this.parent.localeObj.getConstant('nextItem') }
-            ].concat(members.map((member: string) => ({ value: member, text: member })));
-        };
         const { mainDiv, dropOptionDiv1, dropOptionDiv2, dropOptionDiv3, crossGroupInput, inputField1, directionDiv } =
             this.createFieldOptionElements(buttonElement, summaryType, fieldCaption, baseField, baseItem);
         this.initializeFieldOptions(
-            summaryDataSource, summaryType, baseFieldTypes, baseItemTypes, fieldItemDataSource, getBaseItemDataSource,
+            summaryDataSource, summaryType, baseFieldTypes, baseItemTypes, fieldItemDataSource,
             fieldDataSource, baseField, baseItem, allowCrossGroup, fieldCaption, dropOptionDiv1, dropOptionDiv2,
             dropOptionDiv3, crossGroupInput, inputField1, directionDiv, runningTotalDirection);
         return mainDiv;
@@ -746,12 +738,10 @@ export class AggregateMenu {
     private initializeFieldOptions(
         summaryDataSource: { [key: string]: Object }[], summaryType: string,
         baseFieldTypes: string[], baseItemTypes: string[], fieldItemDataSource: string[],
-        getBaseItemDataSource: (members: string[]) => { value: string; text: string }[],
         fieldDataSource: { [key: string]: Object }[], baseField: string, baseItem: string, allowCrossGroup: boolean,
         fieldCaption: string, dropOptionDiv1: HTMLElement, dropOptionDiv2: HTMLElement, dropOptionDiv3: HTMLElement,
         crossGroupInput: HTMLInputElement, inputField1: HTMLInputElement, directionDiv: HTMLElement,
         runningTotalDirection: string): void {
-        const popupInstance: AggregateMenu = this as AggregateMenu;
         const optionWrapper1: DropDownList = new DropDownList({
             dataSource: summaryDataSource, enableRtl: this.parent.enableRtl, locale: this.parent.locale,
             fields: { value: 'value', text: 'text' },
@@ -761,8 +751,10 @@ export class AggregateMenu {
             change: (args: ChangeEventArgs) => {
                 optionWrapper2.enabled = baseFieldTypes.indexOf(args.value as string) !== -1 ? true : false;
                 optionWrapper3.enabled = baseItemTypes.indexOf(args.value as string) !== -1 ? true : false;
-                if (optionWrapper3.enabled && (optionWrapper3.dataSource as object[]).length === 3) {
-                    optionWrapper3.dataSource = getBaseItemDataSource(fieldItemDataSource);
+                if (optionWrapper3.enabled && this.isMembersMissing(optionWrapper2.value as string)) {
+                    this.loadBaseItems(optionWrapper3, optionWrapper2.value as string, !optionWrapper3.value);
+                } else if (optionWrapper3.enabled && (optionWrapper3.dataSource as object[]).length === 3) {
+                    optionWrapper3.dataSource = this.getBaseItemDataSource(this.getFieldMembers(optionWrapper2.value as string));
                     optionWrapper3.dataBind();
                 }
                 updateCrossGroup();
@@ -780,16 +772,7 @@ export class AggregateMenu {
             enabled: (baseFieldTypes.indexOf(summaryType) !== -1 ? true : false),
             cssClass: cls.VALUE_OPTIONS_CLASS + (this.parent.cssClass ? (' ' + this.parent.cssClass) : ''), width: '100%',
             change: (args: ChangeEventArgs) => {
-                const isDateField: boolean = PivotUtil.isDateField(args.value as string, this.parent.engineModule as PivotEngine);
-                fieldItemDataSource = (popupInstance.parent.engineModule.fieldList[args.value as string].dateMember).map((item: IAxisSet) =>
-                    isDateField ?  item.formattedText :
-                        this.parent.engineModule.getFormattedValue(item.actualText, args.value as string).formattedText
-                );
-                optionWrapper3.dataSource = getBaseItemDataSource(fieldItemDataSource);
-                optionWrapper3.value = fieldItemDataSource[0];
-                optionWrapper3.filterBarPlaceholder = popupInstance.parent.localeObj.getConstant('example') + ' ' + fieldItemDataSource[0];
-                optionWrapper3['itemData'] = null;
-                optionWrapper3.dataBind();
+                this.loadBaseItems(optionWrapper3, args.value as string, true);
             }
         });
         optionWrapper2.isStringTemplate = true;
@@ -829,7 +812,7 @@ export class AggregateMenu {
             crossGroupWrapper.dataBind();
         };
         const optionWrapper3: DropDownList = new DropDownList({
-            dataSource: getBaseItemDataSource(fieldItemDataSource), enableRtl: this.parent.enableRtl, locale: this.parent.locale,
+            dataSource: this.getBaseItemDataSource(fieldItemDataSource), enableRtl: this.parent.enableRtl, locale: this.parent.locale,
             fields: { value: 'value', text: 'text' },
             value: baseItem,
             // popupWidth: 'auto',
@@ -859,6 +842,77 @@ export class AggregateMenu {
         });
         inputObj1.isStringTemplate = true;
         inputObj1.appendTo(inputField1);
+        if (baseItemTypes.indexOf(summaryType) !== -1 && this.isMembersMissing(baseField)) {
+            this.loadBaseItems(optionWrapper3, baseField, !baseItem || baseItem === 'undefined');
+        }
+    }
+
+    private getBaseItemDataSource(members: string[]): { value: string; text: string }[] {
+        const memberItems: { value: string; text: string }[] = members.map((member: string) => ({ value: member, text: member }));
+        if (this.parent.dataSourceSettings.mode === 'Server') {
+            return memberItems;
+        }
+        return [
+            { value: ADJACENT_PREVIOUS, text: this.parent.localeObj.getConstant('previousItem') },
+            { value: ADJACENT_NEXT, text: this.parent.localeObj.getConstant('nextItem') }
+        ].concat(memberItems);
+    }
+
+    private getFieldMembers(fieldName: string): string[] {
+        const isDateField: boolean = PivotUtil.isDateField(fieldName, this.parent.engineModule as PivotEngine);
+        return (this.parent.engineModule.fieldList[fieldName as string].dateMember || []).map((item: IAxisSet) =>
+            isDateField ? item.formattedText : this.parent.engineModule.getFormattedValue(item.actualText, fieldName).formattedText
+        );
+    }
+
+    private isMembersMissing(fieldName: string): boolean {
+        const field: IField = this.parent.engineModule.fieldList[fieldName as string];
+        return this.parent.dataSourceSettings.mode === 'Server' && !!field && !(field.dateMember && field.dateMember.length > 0);
+    }
+
+    private loadBaseItems(baseItem: DropDownList, fieldName: string, resetValue: boolean): void {
+        if (this.isMembersMissing(fieldName)) {
+            this.pendingBaseField = fieldName;
+            this.resetBaseItem = resetValue;
+            this.parent.getEngine('fetchFieldMembers', null, null, null, null, null, fieldName);
+        } else {
+            this.updateBaseItemOptions(baseItem, fieldName, resetValue);
+        }
+    }
+
+    private updateBaseItemOptions(baseItem: DropDownList, fieldName: string, resetValue: boolean): void {
+        const members: string[] = this.getFieldMembers(fieldName);
+        baseItem.dataSource = this.getBaseItemDataSource(members);
+        if (resetValue) {
+            baseItem.value = members[0];
+        }
+        baseItem.filterBarPlaceholder = this.parent.localeObj.getConstant('example') + ' ' + members[0];
+        baseItem['itemData'] = null;
+        baseItem.dataBind();
+    }
+
+    /**
+     * Updates the base item options once the server has returned the members of the requested base field.
+     *
+     * @returns {boolean} - Returns true when a pending base field request was handled.
+     * @hidden
+     */
+    public updateBaseItems(): boolean {
+        const fieldName: string = this.pendingBaseField;
+        if (!fieldName) {
+            return false;
+        }
+        this.pendingBaseField = undefined;
+        const baseItemElement: HTMLElement = select('#' + this.parentElement.id + '_base_item_option');
+        const baseFieldElement: HTMLElement = select('#' + this.parentElement.id + '_base_field_option');
+        if (baseItemElement && baseFieldElement) {
+            const baseItem: DropDownList = getInstance(baseItemElement, DropDownList) as DropDownList;
+            const baseField: DropDownList = getInstance(baseFieldElement, DropDownList) as DropDownList;
+            if (!baseItem.isDestroyed && baseField.value === fieldName) {
+                this.updateBaseItemOptions(baseItem, fieldName, this.resetBaseItem);
+            }
+        }
+        return true;
     }
 
 }

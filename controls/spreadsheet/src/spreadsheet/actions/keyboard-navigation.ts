@@ -109,6 +109,9 @@ export class KeyboardNavigation {
                 return;
             }
         }
+        if (this.parent.isShapeTextEdit) {
+            return;
+        }
         if (closest(target, '.e-ai-assist-panel')) {
             return;
         }

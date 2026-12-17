@@ -81,22 +81,7 @@ export class Toolbar {
             id: this.parent.element.id + 'pivot-toolbar',
             className: cls.GRID_TOOLBAR
         });
-        if (this.parent.showFieldList && select('#' + this.parent.element.id + '_PivotFieldList', this.parent.element)) {
-            this.parent.element.insertBefore(
-                element, select('#' + this.parent.element.id + '_PivotFieldList', this.parent.element));
-        } else if (this.parent.showGroupingBar &&
-            select('#' + this.parent.element.id + ' .' + 'e-pivot-grouping-bar', this.parent.element)) {
-            this.parent.element.insertBefore(
-                element, select('#' + this.parent.element.id + ' .' + 'e-pivot-grouping-bar', this.parent.element));
-        } else {
-            const chartElement: HTMLElement = select('#' + this.parent.element.id + '_chart', this.parent.element);
-            if (chartElement && (this.parent.displayOption.view === 'Chart' || this.parent.displayOption.primary === 'Chart')) {
-                this.parent.element.insertBefore(element, chartElement);
-            } else {
-                this.parent.element.insertBefore(
-                    element, select('#' + this.parent.element.id + '_grid', this.parent.element));
-            }
-        }
+        this.parent.element.insertBefore(element, this.parent.element.firstChild);
         this.toolbar = new tool({
             created: this.create.bind(this),
             enableRtl: this.parent.enableRtl,

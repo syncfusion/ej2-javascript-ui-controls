@@ -3,7 +3,7 @@ import { FontModel, BorderModel } from '../../common/model/base-model';
 import { Font, Border } from '../../common/model/base';
 import { AxisPosition } from '../utils/enum';
 import { EdgeLabelPlacement, ValueType, IntervalType, LabelIntersectAction, Orientation, ChartRangePadding, SkeletonType } from '../../common/utils/enum';
-import { rotateTextSize, firstToLowerCase, valueToCoefficient, inside, isBreakLabel, isZoomSet, getTitle, getElement, appendChildElement, createTemplate, measureElementRect, textTrim } from '../../common/utils/helper';
+import { rotateTextSize, firstToLowerCase, valueToCoefficient, snapOutOfBreak, inside, isBreakLabel, isZoomSet, getTitle, getElement, appendChildElement, createTemplate, measureElementRect, textTrim } from '../../common/utils/helper';
 import { Size, Rect, measureText } from '@syncfusion/ej2-svg-base';
 import { DoubleRange } from '../utils/double-range';
 import { Chart } from '../chart';
@@ -17,14 +17,16 @@ import { DateTimeCategory } from '../axis/date-time-category-axis';
 import { LabelPlacement, TextAlignment } from '../../common/utils/enum';
 import { IAxisRangeCalculatedEventArgs } from '../../chart/model/chart-interface';
 import { axisRangeCalculated } from '../../common/model/constants';
-import { StripLineSettings, MultiLevelLabels, LabelBorder, ScrollbarSettings } from '../model/chart-base';
-import { StripLineSettingsModel, MultiLevelLabelsModel, LabelBorderModel, ScrollbarSettingsModel} from '../model/chart-base-model';
+import { StripLineSettings, MultiLevelLabels, LabelBorder, ScrollbarSettings, AxisBreakSettings } from '../model/chart-base';
+import { StripLineSettingsModel, MultiLevelLabelsModel, LabelBorderModel, ScrollbarSettingsModel, AxisBreakSettingsModel} from '../model/chart-base-model';
 import { textWrap } from '../../common/utils/helper';
 import { ScrollBar } from '../../common/scrollbar/scrollbar';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
-import { VisibleRangeModel } from '../../common/model/interface';
+import { VisibleRangeModel, ResolvedAxisBreak, AxisBreakLayout } from '../../common/model/interface';
 import { CartesianAxisLayoutPanel } from './cartesian-panel';
 import { AccPoints } from '../../accumulation-chart';
+import { AxisBreak } from './axis-break';
+import { RangeNavigator } from '../../range-navigator/range-navigator';
 
 /**
  * Configures the `rows` of the chart to create multiple vertical rows within the chart area.
@@ -398,7 +400,6 @@ export class Axis extends ChildProperty<Axis> {
     @Property(true)
     public allowDecimals: boolean;
 
-
     /**
      * Specifies the skeleton format used for processing date-time values.
      *
@@ -480,6 +481,9 @@ export class Axis extends ChildProperty<Axis> {
 
     @Property(false)
     public isIndexed: boolean;
+
+    /** @private */
+    public isDropFinalized: boolean = false;
 
     /**
      * Specifies the base value for a logarithmic axis.
@@ -994,6 +998,13 @@ export class Axis extends ChildProperty<Axis> {
     public stripLines: StripLineSettingsModel[];
 
     /**
+     * Specifies the collection of breaks for the axis. Each break removes a value range from the axis.
+     * The `AxisBreak` module must be injected to use this property.
+     */
+    @Collection<AxisBreakSettingsModel>([], AxisBreakSettings)
+    public breaks: AxisBreakSettingsModel[];
+
+    /**
      * Multi-level labels are used to display hierarchical or grouped labels on the axis, allowing for a more detailed and structured data representation.
      */
     @Collection<MultiLevelLabelsModel>([], MultiLevelLabels)
@@ -1013,6 +1024,10 @@ export class Axis extends ChildProperty<Axis> {
 
     /** @private */
     public visibleRange: VisibleRangeModel;
+    /** @private */
+    public resolvedBreaks: ResolvedAxisBreak[];
+    /** @private */
+    public breakLayout: AxisBreakLayout;
     /** @private */
     public visibleLabels: VisibleLabels[] = [];
     /** @private */
@@ -1216,6 +1231,9 @@ export class Axis extends ChildProperty<Axis> {
             }
         }
         this.updatedRect = <Rect>extend({}, this.rect, null, true);
+        if (this.crossInAxis.resolvedBreaks && this.crossInAxis.resolvedBreaks.length) {
+            value = snapOutOfBreak(value, this.crossInAxis);
+        }
         if (this.orientation === 'Horizontal') {
             value = this.crossInAxis.rect.height - (valueToCoefficient(value, this.crossInAxis) * this.crossInAxis.rect.height);
             this.updatedRect.y = this.crossInAxis.rect.y + value;
@@ -1233,6 +1251,19 @@ export class Axis extends ChildProperty<Axis> {
             value = crossAxis.isAxisInverse ? crossAxis.visibleRange.max : crossAxis.visibleRange.min;
         }
         return Math.abs(this.crossAt - value);
+    }
+
+    /**
+     * Resolves the axis breaks against the visible range. Does nothing when the AxisBreak module is not injected.
+     *
+     * @param {Chart | RangeNavigator} chart - The chart that owns the axis.
+     * @returns {void}
+     * @private
+     */
+    public resolveBreaks(chart: Chart | RangeNavigator): void {
+        const module: AxisBreak = (chart as Chart).axisBreakModule;
+        this.breakLayout = null;
+        this.resolvedBreaks = module && this.breaks && this.breaks.length ? module.resolve(this) : [];
     }
 
     /**
@@ -1329,6 +1360,17 @@ export class Axis extends ChildProperty<Axis> {
         let isIntersect: boolean = false; let isAxisLabelBreak: boolean;
         this.angle = this.labelRotation; this.maxLabelSize = new Size(0, 0);
         const action: LabelIntersectAction = this.labelIntersectAction; let label: VisibleLabels;
+        if (this.resolvedBreaks && this.resolvedBreaks.length && this.visibleLabels.length > 1) {
+            // Labels on both edges of a break with no gap are drawn at the same pixel: keep the first one.
+            const length: number = this.orientation === 'Horizontal' ? this.rect.width : this.rect.height;
+            let previousPosition: number = NaN;
+            this.visibleLabels = this.visibleLabels.filter((item: VisibleLabels) => {
+                const position: number = valueToCoefficient(item.value, this) * length;
+                const keep: boolean = isNaN(previousPosition) || Math.abs(position - previousPosition) >= 1;
+                previousPosition = keep ? position : previousPosition;
+                return keep;
+            });
+        }
         const isRotateWithTrim: boolean = action === 'Rotate45WithTrim' || action === 'Rotate90WithTrim';
         if (this.labelTemplate && !isNullOrUndefined(this.labelTemplate)) {
             this.getMaxTemplateLabelWidth(chart);

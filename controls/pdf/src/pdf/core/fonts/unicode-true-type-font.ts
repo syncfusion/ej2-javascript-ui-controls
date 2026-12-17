@@ -4,21 +4,14 @@ import { _PdfFontMetrics } from './pdf-font-metrics';
 import { _StandardWidthTable } from './pdf-font-metrics';
 import { _FontDescriptorFlag } from '../enumerator';
 import { _decode } from '../utils';
-import { _TrueTypeGlyph, _TrueTypeMetrics, _TrueTypeReader } from './../fonts/ttf-reader';
 import { _PdfStream } from './../base-stream';
-import { _TrueTypeTableInfo } from './ttf-table';
+import { _ITrueTypeDictionary, _TrueTypeGlyph, _TrueTypeMetrics, _TrueTypeReader, _TrueTypeTableInfo } from '@syncfusion/ej2-file-utils';
 /**
  * Handles embedding and subsetting of unicode truetype fonts for PDF output.
  *
  * @private
  */
 export class _UnicodeTrueTypeFont {
-    /**
-     * Stores the alphabet used to generate random subset font names.
-     *
-     * @private
-     */
-    readonly _nameString: string = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     /**
      * Random subset font name prefix.
      *
@@ -31,12 +24,6 @@ export class _UnicodeTrueTypeFont {
      * @private
      */
     _fontSize: number;
-    /**
-     * Raw TrueType font program bytes.
-     *
-     * @private
-     */
-    _fontData: Uint8Array;
     /**
      * Reader used to parse TrueType tables.
      *
@@ -92,6 +79,12 @@ export class _UnicodeTrueTypeFont {
      */
     _shapedGlyphIds: { [index: number]: number };
     /**
+     * Retains the full source text of each shaped glyph for the ToUnicode map.
+     *
+     * @private
+     */
+    _shapedGlyphText: { [index: number]: string };
+    /**
      * Indicates whether the embedded font program has been written.
      *
      * @private
@@ -139,19 +132,21 @@ export class _UnicodeTrueTypeFont {
      * @private
      */
     _cmapSuffix: string = 'endbfrange\nendcmap\nCMapName currentdict ' + '/CMap defineresource pop\nend end' + '\r\n';
-    constructor(data: string | Uint8Array, size?: number) {
+    constructor(data: string | Uint8Array | _TrueTypeReader, size?: number) {
         if (data === null || typeof data === 'undefined') {
             throw new Error('ArgumentNullException:base64String');
         }
         if (size !== null && typeof size !== 'undefined') {
             this._fontSize = size;
         }
-        if (typeof data === 'string') {
-            this._fontData = _decode(data) as Uint8Array;
+        if (data instanceof _TrueTypeReader) {
+            this._ttfReader = data;
+        } else if (typeof data === 'string') {
+            const convertedData: Uint8Array = _decode(data) as Uint8Array;
+            this._ttfReader = new _TrueTypeReader(convertedData);
         } else {
-            this._fontData = data;
+            this._ttfReader = new _TrueTypeReader(data);
         }
-        this._ttfReader = new _TrueTypeReader(this._fontData);
         this._ttfMetrics = this._ttfReader._metrics;
         if (this._ttfReader._isOpenType) {
             this._validateOpenType();
@@ -166,7 +161,7 @@ export class _UnicodeTrueTypeFont {
      */
     _validateOpenType(): void {
         const reader: _TrueTypeReader = this._ttfReader;
-        const directory: Dictionary<string, _TrueTypeTableInfo> = reader._tableDirectory;
+        const directory: _ITrueTypeDictionary<string, _TrueTypeTableInfo> = reader._tableDirectory;
         const dataLength: number = reader._fontData.length;
         ['head', 'hhea', 'hmtx', 'maxp', 'OS/2', 'name', 'cmap', 'CFF '].forEach((name: string) => {
             if (!directory || !directory.containsKey(name)) {
@@ -241,7 +236,7 @@ export class _UnicodeTrueTypeFont {
         this._cmap = new _PdfStream(data, new _PdfDictionary());
         this._ttfMetrics = this._ttfReader._metrics;
         this._initializeMetrics();
-        this._subsetName = this._getFontName();
+        this._subsetName = this._ttfReader._getFontName();
         this._createDescendantFont(this._ttfReader._isOpenType && this._ttfMetrics._contains);
         this._createFontDictionary();
     }
@@ -268,22 +263,6 @@ export class _UnicodeTrueTypeFont {
         this._metrics._subScriptSizeFactor = ttfMetrics._subScriptSizeFactor;
         this._metrics._superscriptSizeFactor = ttfMetrics._superscriptSizeFactor;
         this._metrics._isBold = ttfMetrics._isBold;
-    }
-    /**
-     * Generates a random subset prefix combined with the postscript font name.
-     *
-     * @private
-     * @returns {string} A random 6 character subset prefix.
-     */
-    _getFontName(): string {
-        let builder: string = '';
-        for (let i: number = 0; i < 6; i++) {
-            const index: number = Math.floor(Math.random() * (25 - 0 + 1)) + 0;
-            builder += this._nameString[<number>index];
-        }
-        builder += '+';
-        builder += this._ttfReader._metrics._postScriptName;
-        return builder.toString();
     }
     /**
      * Creates the cid descendant font dictionary including system info and descriptor.
@@ -365,7 +344,7 @@ export class _UnicodeTrueTypeFont {
      */
     _readShapedFontProgram(): number[] {
         const reader: _TrueTypeReader = this._ttfReader;
-        const glyphChars: Dictionary<number, number> = reader._getGlyphChars(this._usedChars);
+        const glyphChars: _ITrueTypeDictionary<number, number> = reader._getGlyphChars(this._usedChars);
         this._shapedKeys().forEach((key: string) => {
             glyphChars.setValue(Number(key), this._shapedGlyphIds[Number(key)]);
         });
@@ -408,6 +387,10 @@ export class _UnicodeTrueTypeFont {
         }
         if (index > 0 && !(index in this._shapedGlyphIds)) {
             this._shapedGlyphIds[<number>index] = characters.length > 0 ? characters.charCodeAt(0) : 0;
+            if (this._shapedGlyphText === null || typeof this._shapedGlyphText === 'undefined') {
+                this._shapedGlyphText = {};
+            }
+            this._shapedGlyphText[<number>index] = characters;
         }
     }
     /**
@@ -457,6 +440,26 @@ export class _UnicodeTrueTypeFont {
         return '<0000'.substring(0, 5 - s.length) + s + '>';
     }
     /**
+     * Returns the cmap destination of a glyph: its full source text when it is a shaped glyph, otherwise one code.
+     *
+     * @private
+     * @param {number} glyph - Glyph identifier.
+     * @param {number} code - Single character code mapped to the glyph.
+     * @returns {string} Hexadecimal destination wrapped in `<>`.
+     */
+    private _cmapDestination(glyph: number, code: number): string {
+        const text: string = (this._shapedGlyphText === null || typeof this._shapedGlyphText === 'undefined') ?
+            undefined : this._shapedGlyphText[<number>glyph];
+        if (typeof text === 'undefined' || text.length < 2 || text.charCodeAt(0) !== code) {
+            return this._toHexString(code, true);
+        }
+        let hex: string = '<';
+        for (let i: number = 0; i < text.length; i++) {
+            hex += this._toHexString(text.charCodeAt(i), true).slice(1, -1);
+        }
+        return hex + '>';
+    }
+    /**
      * Builds the to unicode cmap stream using subset glyph mappings.
      *
      * @private
@@ -464,14 +467,14 @@ export class _UnicodeTrueTypeFont {
      */
     _generateCmap(): void {
         if (this._usedChars !== null && typeof this._usedChars !== 'undefined' && this._usedChars._size() > 0) {
-            const glyphChars: Dictionary<number, number> = this._ttfReader._getGlyphChars(this._usedChars);
+            const glyphChars: _ITrueTypeDictionary<number, number> = this._ttfReader._getGlyphChars(this._usedChars);
             this._shapedKeys().forEach((key: string) => {
                 if (!glyphChars.containsKey(Number(key))) {
                     glyphChars.setValue(Number(key), this._shapedGlyphIds[Number(key)]);
                 }
             });
             if (glyphChars._size() > 0) {
-                const keys: number[] = glyphChars.keys().sort();
+                const keys: number[] = glyphChars.keys().sort((a: number, b: number) => a - b);
                 const first: number = keys[0];
                 const last: number = keys[keys.length - 1];
                 const middlePart: string = this._toHexString(first, false) + this._toHexString(last, false) + '\r\n';
@@ -492,7 +495,7 @@ export class _UnicodeTrueTypeFont {
                     }
                     nextRange -= 1;
                     builder += this._toHexString(key, true) + this._toHexString(key, true);
-                    builder += this._toHexString(glyphChars.getValue(key), true) + '\n';
+                    builder += this._cmapDestination(key, glyphChars.getValue(key)) + '\n';
                 });
                 builder += this._cmapSuffix;
                 this._cmap._clearStream();

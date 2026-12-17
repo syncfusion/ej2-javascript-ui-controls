@@ -13,17 +13,19 @@ import { IGrid, IAction, NotifyArgs, RowDropEventArgs } from '../base/interface'
 import * as events from '../base/constant';
 import { AriaService } from '../services/aria-service';
 import { FocusStrategy } from '../services/focus-strategy';
-import { GroupModelGenerator } from '../services/group-model-generator';
+import { GroupedData, GroupModelGenerator } from '../services/group-model-generator';
 import { DataUtil, Query, Group as dmGroup, Predicate } from '@syncfusion/ej2-data';
 import { AggregateColumn, AggregateRow } from '../models/aggregate';
 import { Row } from '../models/row';
 import { Cell } from '../models/cell';
 import { Grid } from '../base/grid';
 import { GroupLazyLoadRenderer } from '../renderer/group-lazy-load-renderer';
+import { InfiniteScroll } from './infinite-scroll';
 import * as literals from '../base/string-literals';
 import { AggregateColumnModel } from '../models/aggregate-model';
 import { VirtualContentRenderer } from '../renderer/virtual-content-renderer';
 import { RowRenderer } from '../renderer/row-renderer';
+import { StickyGroupRenderer } from '../renderer/sticky-group-renderer';
 
 // eslint-disable-next-line valid-jsdoc, jsdoc/require-param, jsdoc/require-returns
 /**
@@ -48,6 +50,8 @@ export class Group implements IAction {
     private colName: string;
     private column: Column;
     private isAppliedGroup: boolean = false;
+    /** @hidden */
+    public stickyRenderer: StickyGroupRenderer;
     private isAppliedUnGroup: boolean = false;
     private isAppliedCaptionRowBorder: boolean = false;
     private reorderingColumns: string[] = [];
@@ -266,6 +270,8 @@ export class Group implements IAction {
         this.parent.on(events.sortComplete, this.refreshSortIcons, this);
         this.parent.on(events.keyPressed, this.keyPressHandler, this);
         this.parent.on(events.contentReady, this.initialEnd, this);
+        this.parent.on(events.contentReady, this.stickyContentChanged, this);
+        this.parent.on(events.partialRefresh, this.stickyContentChanged, this);
         this.parent.on(events.onEmpty, this.initialEnd, this);
         this.parent.on(events.initialEnd, this.render, this);
         this.parent.on(events.groupAggregates, this.onGroupAggregates, this);
@@ -295,6 +301,8 @@ export class Group implements IAction {
         this.parent.off(events.keyPressed, this.keyPressHandler);
         this.parent.off(events.groupAggregates, this.onGroupAggregates);
         this.parent.off(events.destroy, this.destroy);
+        this.parent.off(events.contentReady, this.stickyContentChanged);
+        this.parent.off(events.partialRefresh, this.stickyContentChanged);
         this.parent.off('group-expand-collapse', this.updateExpand);
     }
 
@@ -579,15 +587,15 @@ export class Group implements IAction {
             const indent: number = trgt.parentElement.getElementsByClassName('e-indentcell').length;
             const uid: string = trgt.parentElement.getAttribute('data-uid');
             const captionRow: Row<Column> = gObj.getRowObjectFromUID(uid);
+            if (!captionRow) {
+                return;
+            }
             let expand: boolean = false;
             if (trgt.classList.contains('e-recordpluscollapse')) {
                 addClass([trgt], 'e-recordplusexpand'); removeClass([trgt], 'e-recordpluscollapse');
                 trgt.firstElementChild.className = 'e-icons e-gdiagonaldown e-icon-gdownarrow';
                 trgt.firstElementChild.setAttribute('title', this.l10n.getConstant('Expanded'));
                 expand = true; captionRow.isExpand = true;
-                if (isGroupAdaptive(gObj)) {
-                    this.updateVirtualRows(gObj, target, expand, query, dataManager);
-                }
                 if (this.parent.groupSettings.enableLazyLoading) {
                     if ((this.parent.filterSettings.columns.length || this.parent.sortSettings.columns.length ||
                         this.parent.searchSettings.key.length) && this.parent.getContent().firstElementChild.scrollTop === 0) {
@@ -595,22 +603,41 @@ export class Group implements IAction {
                     }
                     (this.parent.enableVirtualization ? this.parent.lazyLoadRender as GroupLazyLoadRenderer :
                         this.parent.contentModule as GroupLazyLoadRenderer).captionExpand(trgt.parentElement as HTMLTableRowElement);
+                } else if (this.ensureDeferredGroupChildren(captionRow)) {
+                    this.aria.setExpand(trgt, expand);
+                    this.refreshStickyGroup();
+                    if (!this.parent.enableInfiniteScrolling) {
+                        this.parent.notify(events.captionActionComplete, { isCollapse: false, parentUid: uid });
+                    }
+                    return;
+                }
+                if (isGroupAdaptive(gObj) && !this.isCollapsedVirtualGrouping()) {
+                    this.updateVirtualRows(gObj, target, expand, query, dataManager);
                 }
             } else {
                 isHide = true; captionRow.isExpand = false;
                 removeClass([trgt], 'e-recordplusexpand'); addClass([trgt], 'e-recordpluscollapse');
                 trgt.firstElementChild.className = 'e-icons e-gnextforward e-icon-grightarrow';
                 trgt.firstElementChild.setAttribute('title', this.l10n.getConstant('Collapsed'));
-                if (isGroupAdaptive(gObj)) {
-                    this.updateVirtualRows(gObj, target, !isHide, query, dataManager);
-                }
                 if (this.parent.groupSettings.enableLazyLoading) {
                     (this.parent.enableVirtualization ? this.parent.lazyLoadRender as GroupLazyLoadRenderer :
                         this.parent.contentModule as GroupLazyLoadRenderer).captionCollapse(trgt.parentElement as HTMLTableRowElement);
+                } else if (this.detachDeferredGroupChildren(captionRow)) {
+                    this.aria.setExpand(trgt, expand);
+                    this.refreshStickyGroup();
+                    if (!this.parent.enableInfiniteScrolling) {
+                        this.parent.notify(events.captionActionComplete, { isCollapse: true, parentUid: uid });
+                    }
+                    return;
+                }
+                if (isGroupAdaptive(gObj) && !this.isCollapsedVirtualGrouping()) {
+                    this.updateVirtualRows(gObj, target, !isHide, query, dataManager);
                 }
             }
             this.aria.setExpand(trgt, expand);
-            if (!isGroupAdaptive(gObj) && !this.parent.groupSettings.enableLazyLoading  && !this.parent.enableDomVirtualization) {
+            // DOM virtualization renders only a window of rows (refreshExpandandCollapse re-renders it from the row
+            // model), so rows cannot be addressed by their index in the model here.
+            if (!isGroupAdaptive(gObj) && !this.parent.groupSettings.enableLazyLoading && !this.parent.enableDomVirtualization) {
                 const rowObjs: Row<Column>[] = gObj.getRowsObject();
                 const startIdx: number = rowObjs.indexOf(captionRow);
                 const rowsState: { [x: string]: boolean } = {};
@@ -666,10 +693,308 @@ export class Group implements IAction {
                 this.parent.notify(events.refreshExpandandCollapse, { rows: this.parent.getRowsObject() });
             }
             if (this.parent.enableDomVirtualization) {
-                this.parent.notify(events.refreshExpandandCollapse, { rows: this.parent.getRowsObject() });
+                // A collapse can leave too few rows to fill the viewport. Rendering the window now would show an empty
+                // content area until the next block arrives, and render it again afterwards. The next block is requested
+                // first, the rows of the collapsed group are hidden in place, and the window is rendered once the
+                // block arrives, with the collapsed group and the next groups together.
+                const infinite: InfiniteScroll = this.parent.infiniteScrollModule as InfiniteScroll;
+                if (isHide && this.parent.enableInfiniteScrolling && infinite && infinite.fillDomVirtualViewport()) {
+                    this.hideCollapsedDomRows(captionRow);
+                } else {
+                    this.parent.notify(events.refreshExpandandCollapse, { rows: this.parent.getRowsObject() });
+                }
             }
             if (!this.parent.enableInfiniteScrolling || !this.parent.groupSettings.enableLazyLoading) {
                 this.parent.notify(events.captionActionComplete, { isCollapse: isHide, parentUid: uid });
+            }
+            this.refreshStickyGroup();
+        }
+    }
+
+    /**
+     * Hides the rendered rows that belong to a collapsed caption without rendering the window again.
+     *
+     * @param {Row<Column>} captionRow - specifies the collapsed caption row
+     * @returns {void}
+     */
+    private hideCollapsedDomRows(captionRow: Row<Column>): void {
+        const hidden: Set<string> = new Set<string>([captionRow.uid]);
+        this.parent.domRowObj.forEach((row: Row<Column>) => {
+            if (hidden.has(row.parentUid)) {
+                hidden.add(row.uid);
+            }
+        });
+        const rows: HTMLElement[] = [].slice.call(this.parent.getContentTable().querySelector(literals.tbody).children);
+        for (let i: number = 0; i < rows.length; i++) {
+            const uid: string = rows[parseInt(i.toString(), 10)].getAttribute('data-uid');
+            if (uid !== captionRow.uid && hidden.has(uid)) {
+                rows[parseInt(i.toString(), 10)].style.display = 'none';
+            }
+        }
+    }
+
+    /**
+     * Renders the children of a caption whose group payload was deferred while collapsed.
+     *
+     * @param {Row<Column>} captionRow - specifies the caption row being expanded
+     * @param {boolean} refresh - specifies whether to refresh the rendered rows
+     * @returns {boolean} returns true when the children were rendered
+     */
+    private ensureDeferredGroupChildren(captionRow: Row<Column>, refresh: boolean = true): boolean {
+        const data: GroupedData = captionRow && captionRow.data as GroupedData;
+        if (!data || !data.items || !(data.items as Object[]).length) {
+            return false;
+        }
+        const located: { rows: Row<Column>[], index: number, block?: number } = this.locateCaption(captionRow);
+        if (!located) {
+            return false;
+        }
+        const rowObjs: Row<Column>[] = located.rows;
+        const rowIndex: number = located.index;
+        const startIdx: number = this.getGroupRowModel().indexOf(captionRow);
+        if (startIdx < 0) {
+            return false;
+        }
+        const next: Row<Column> = rowObjs[rowIndex + 1];
+        if (next && next.parentUid === captionRow.uid) {
+            return false;
+        }
+        const generator: GroupModelGenerator = new GroupModelGenerator(this.parent);
+        const saved: Row<Column>[] = generator['rows'];
+        const savedIndex: number = generator.index;
+        generator['rows'] = [];
+        // Virtual blocks hold only a slice of the rows, so count the earlier blocks from the full row model.
+        const allRows: Row<Column>[] = this.parent.vRows;
+        const fullIndex: number = this.parent.enableVirtualization && allRows ? allRows.indexOf(captionRow) : -1;
+        generator.index = fullIndex > -1 ? this.getDataIndexBefore(allRows, fullIndex)
+            : this.getDataIndexBefore(rowObjs, rowIndex);
+        const captionPath: Array<{ field: string, key: Object }> = [];
+        let ancestor: Row<Column> = captionRow.parentUid ? rowObjs.find((r: Row<Column>) => r.uid === captionRow.parentUid) : null;
+        const ancestorStack: Row<Column>[] = [];
+        while (ancestor) {
+            ancestorStack.unshift(ancestor);
+            ancestor = ancestor.parentUid ? rowObjs.find((r: Row<Column>) => r.uid === ancestor.parentUid) : null;
+        }
+        for (const anc of ancestorStack) {
+            if (anc.isCaptionRow) {
+                const ancData: GroupedData = anc.data as GroupedData;
+                captionPath.push({ field: ancData.field, key: ancData.key });
+            }
+        }
+        captionPath.push({ field: data.field, key: data.key });
+        const savedCollapse: boolean = this.parent.isCollapseStateEnabled();
+        this.parent['isCollapseStateEnabled'] = (): boolean => false;
+        generator['getGroupedRecords'](
+            captionRow.indent + 1, data.items, data.items.level, undefined,
+            captionRow.indent + 1, startIdx + 1, captionRow.uid, captionPath);
+        this.parent['isCollapseStateEnabled'] = (): boolean => savedCollapse;
+        const children: Row<Column>[] = generator['rows'];
+        generator['rows'] = saved;
+        generator.index = savedIndex;
+        if (!children || !children.length) {
+            return false;
+        }
+        for (let i: number = 0; i < children.length; i++) {
+            const child: Row<Column> = children[parseInt(i.toString(), 10)];
+            child.visible = true;
+        }
+        rowObjs.splice(rowIndex + 1, 0, ...children);
+        this.insertGroupedRowElements(captionRow, children);
+        this.syncGroupedRowModel(rowObjs, located.block, captionRow, children);
+        if (refresh) {
+            this.parent.notify(events.refreshExpandandCollapse, { rows: this.parent.getRowsObject() });
+            this.lastCaptionRowBorder();
+        }
+        return true;
+    }
+
+    private getDataIndexBefore(rows: Row<Column>[], captionPos: number): number {
+        let count: number = 0;
+        for (let i: number = 0; i < captionPos; i++) {
+            const row: Row<Column> = rows[parseInt(i.toString(), 10)];
+            if (row.isDataRow) {
+                count++;
+            } else if (row.isCaptionRow) {
+                const next: Row<Column> = rows[i + 1];
+                if (!next || next.parentUid !== row.uid) {
+                    count += (row.data as GroupedData).count || 0;
+                }
+            }
+        }
+        return count;
+    }
+
+    private detachDeferredGroupChildren(captionRow: Row<Column>): boolean {
+        if (!captionRow || this.parent.enableInfiniteScrolling
+            || !(this.parent.enableVirtualization || this.parent.enableDomVirtualization)
+            || (isGroupAdaptive(this.parent) && !this.isCollapsedVirtualGrouping()
+            && !this.isPartiallyExpandedVirtualGrouping())) {
+            return false;
+        }
+        const located: { rows: Row<Column>[], index: number, block?: number } = this.locateCaption(captionRow);
+        if (!located) {
+            return false;
+        }
+        const rowObjs: Row<Column>[] = located.rows;
+        const startIdx: number = located.index;
+        let endIdx: number = startIdx + 1;
+        while (endIdx < rowObjs.length && rowObjs[parseInt(endIdx.toString(), 10)].indent > captionRow.indent) {
+            endIdx++;
+        }
+        if (endIdx === startIdx + 1) {
+            return false;
+        }
+        const removed: Row<Column>[] = rowObjs.splice(startIdx + 1, endIdx - startIdx - 1);
+        const removedUids: { [uid: string]: boolean } = {};
+        for (let i: number = 0; i < removed.length; i++) {
+            removedUids[removed[parseInt(i.toString(), 10)].uid] = true;
+        }
+        const tbody: Element = this.parent.getContentTable().querySelector(literals.tbody);
+        if (tbody) {
+            const nodes: HTMLElement[] = [].slice.call(tbody.children);
+            for (let i: number = nodes.length - 1; i >= 0; i--) {
+                if (removedUids[nodes[parseInt(i.toString(), 10)].getAttribute('data-uid')]) {
+                    remove(nodes[parseInt(i.toString(), 10)]);
+                }
+            }
+        }
+        this.syncGroupedRowModel(rowObjs, located.block, captionRow, removed, true);
+        this.parent.notify(events.refreshExpandandCollapse, { rows: this.parent.getRowsObject() });
+        this.lastCaptionRowBorder();
+        return true;
+    }
+
+    private locateCaption(captionRow: Row<Column>): { rows: Row<Column>[], index: number, block?: number } {
+        if (this.parent.enableVirtualization && !this.parent.enableDomVirtualization) {
+            const content: VirtualContentRenderer = this.parent.contentModule as VirtualContentRenderer;
+            const cache: { [x: number]: Row<Column>[] } = content && content.vgenerator && content.vgenerator.cache;
+            if (cache) {
+                const keys: string[] = Object.keys(cache);
+                for (let i: number = 0; i < keys.length; i++) {
+                    const block: number = Number(keys[parseInt(i.toString(), 10)]);
+                    const rows: Row<Column>[] = cache[parseInt(block.toString(), 10)];
+                    const index: number = rows ? rows.indexOf(captionRow) : -1;
+                    if (index > -1) {
+                        return { rows: rows, index: index, block: block };
+                    }
+                }
+            }
+        }
+        const rows: Row<Column>[] = this.parent.getRowsObject();
+        const index: number = rows.indexOf(captionRow);
+        return index > -1 ? { rows: rows, index: index } : null;
+    }
+
+    private isCollapsedVirtualGrouping(): boolean {
+        const settings: GroupSettingsModel = this.parent.groupSettings;
+        const value: boolean | number = settings.defaultExpanded;
+        return this.parent.enableVirtualization && !this.parent.enableDomVirtualization &&
+            settings.columns.length > 0 && !settings.enableLazyLoading && (value === false || value === 0);
+    }
+
+    private isPartiallyExpandedVirtualGrouping(): boolean {
+        const settings: GroupSettingsModel = this.parent.groupSettings;
+        const value: boolean | number = settings.defaultExpanded;
+        return this.parent.enableVirtualization && !this.parent.enableDomVirtualization &&
+            settings.columns.length > 1 && !settings.enableLazyLoading &&
+            typeof value === 'number' && value > 0 && value < settings.columns.length;
+    }
+
+    private getGroupRowModel(): Row<Column>[] {
+        if (this.parent.enableVirtualization && !this.parent.enableDomVirtualization) {
+            const content: VirtualContentRenderer = this.parent.contentModule as VirtualContentRenderer;
+            const rows: Row<Column>[] = content && content.vgenerator && content.vgenerator.getRows();
+            if (rows && rows.length) {
+                return rows.slice();
+            }
+        }
+        return this.parent.getRowsObject().slice();
+    }
+
+    private insertGroupedRowElements(captionRow: Row<Column>, children: Row<Column>[]): void {
+        const captionElem: Element = this.parent.getRowElementByUID(captionRow.uid);
+        if (!captionElem || !captionElem.parentNode) {
+            return;
+        }
+        const renderer: RowRenderer<Column> = new RowRenderer<Column>(this.parent['serviceLocator'], null, this.parent);
+        const frag: DocumentFragment = document.createDocumentFragment();
+        const columns: Column[] = this.parent.getColumns() as Column[];
+        for (let i: number = 0; i < children.length; i++) {
+            const row: Row<Column> = children[parseInt(i.toString(), 10)];
+            row.visible = true;
+            frag.appendChild(renderer.render(row, columns));
+        }
+        captionElem.parentNode.insertBefore(frag, captionElem.nextSibling);
+    }
+
+    private syncGroupedRowModel(
+        rows: Row<Column>[], block?: number, captionRow?: Row<Column>, changedRows?: Row<Column>[], removeRows?: boolean): void {
+        if (block) {
+            const content: VirtualContentRenderer = this.parent.contentModule as VirtualContentRenderer;
+            if (content && content.vgenerator && content.vgenerator.cache) {
+                content.vgenerator.cache[parseInt(block.toString(), 10)] = rows;
+            }
+        } else {
+            const current: Row<Column>[] = this.parent.getRowsObject();
+            current.splice(0, current.length, ...rows);
+        }
+        if (this.parent.isRowDomVirtualization() && captionRow && changedRows) {
+            const domRows: Row<Column>[] = [];
+            this.parent.domRowObj.forEach((row: Row<Column>) => domRows.push(row));
+            const index: number = domRows.findIndex((row: Row<Column>) => row.uid === captionRow.uid);
+            if (index > -1) {
+                domRows[parseInt(index.toString(), 10)].isExpand = captionRow.isExpand;
+                if (removeRows) {
+                    let endIndex: number = index + 1;
+                    while (endIndex < domRows.length && domRows[parseInt(endIndex.toString(), 10)].indent > captionRow.indent) {
+                        endIndex++;
+                    }
+                    domRows.splice(index + 1, endIndex - index - 1);
+                } else {
+                    domRows.splice(index + 1, 0, ...changedRows);
+                }
+                this.parent.domRowObj.clear();
+                for (let i: number = 0; i < domRows.length; i++) {
+                    this.parent.domRowObj.set(i, domRows[parseInt(i.toString(), 10)]);
+                }
+            }
+        }
+        if (isGroupAdaptive(this.parent) && captionRow && changedRows) {
+            const virtualRows: Row<Column>[] = this.parent.vRows;
+            let index: number = virtualRows.indexOf(captionRow);
+            if (index < 0) {
+                index = virtualRows.findIndex((row: Row<Column>) => row.uid === captionRow.uid);
+                if (index > -1) {
+                    virtualRows[parseInt(index.toString(), 10)].isExpand = captionRow.isExpand;
+                }
+            }
+            if (index > -1 && virtualRows !== rows) {
+                if (removeRows) {
+                    let endIndex: number = index + 1;
+                    while (endIndex < virtualRows.length && virtualRows[parseInt(endIndex.toString(), 10)].indent > captionRow.indent) {
+                        endIndex++;
+                    }
+                    virtualRows.splice(index + 1, endIndex - index - 1);
+                } else {
+                    virtualRows.splice(index + 1, 0, ...changedRows);
+                }
+                if (!this.isCollapsedVirtualGrouping()) {
+                    updatecloneRow(this.parent);
+                    const content: VirtualContentRenderer = this.parent.contentModule as VirtualContentRenderer;
+                    if (content && content.vgenerator) {
+                        const pageSize: number = this.parent.pageSettings.pageSize;
+                        const cache: { [x: number]: Row<Column>[] } = {};
+                        for (let i: number = 0; i < virtualRows.length; i += pageSize) {
+                            cache[(i / pageSize) + 1] = virtualRows.slice(i, i + pageSize);
+                        }
+                        content.vgenerator.cache = cache;
+                        content.refreshOffsets();
+                    }
+                    this.parent.notify(events.refreshVirtualMaxPage, {});
+                    if (content) {
+                        content.setVirtualHeight();
+                    }
+                }
             }
         }
     }
@@ -680,7 +1005,6 @@ export class Group implements IAction {
      * @returns { void }
      * @hidden
      */
-
     public lastCaptionRowBorder(): void {
         const table: Element = this.parent.getContentTable();
         const clientHeight: number = this.parent.getContent().clientHeight;
@@ -738,6 +1062,19 @@ export class Group implements IAction {
         }
         if (!isExpand) {
             this.parent.notify(events.initialCollapse, isExpand);
+        }
+        if (isExpand && !this.parent.groupSettings.enableLazyLoading && !this.parent.enableInfiniteScrolling
+            && !this.parent.enableVirtualization && !this.parent.enableDomVirtualization) {
+            let index: number = 0;
+            while (index < rowObjs.length) {
+                const rowObj: Row<Column> = rowObjs[parseInt(index.toString(), 10)];
+                index++;
+                if (!rowObj.isCaptionRow || rowObj.isExpand) {
+                    continue;
+                }
+                rowObj.isExpand = true;
+                this.ensureDeferredGroupChildren(rowObj, false);
+            }
         }
         const rowNodes: HTMLCollection = this.parent.getContentTable().querySelector( literals.tbody).children;
         let row: Element;
@@ -948,7 +1285,7 @@ export class Group implements IAction {
     }
 
     /**
-     * The function used to update groupSettings
+     * The function used to update groupSeoupSettings
      *
      * @returns {void}
      * @hidden
@@ -1250,6 +1587,12 @@ export class Group implements IAction {
             case 'enableLazyLoading':
                 (this.parent as Grid).freezeRefresh();
                 break;
+            case 'enableSticky':
+                this.refreshStickyGroup();
+                break;
+            case 'defaultExpanded':
+                (this.parent as Grid).refresh();
+                break;
             }
         }
     }
@@ -1275,12 +1618,48 @@ export class Group implements IAction {
     }
 
     /**
+     * Pins the group captions of the rows at the top of the viewport.
+     * The captions are resolved from the row model and drawn in an overlay, so they stay visible after
+     * the original caption rows have been recycled by virtualization.
+     *
+     * @returns {void}
+     * @hidden
+     */
+    public refreshStickyGroup(): void {
+        if (!this.parent.getContent() || (!this.stickyRenderer && !this.parent.groupSettings.enableSticky)) {
+            return;
+        }
+        this.getStickyRenderer().refresh();
+    }
+
+    private stickyContentChanged(): void {
+        if (!this.parent.getContent() || (!this.stickyRenderer && !this.parent.groupSettings.enableSticky)) {
+            return;
+        }
+        this.getStickyRenderer().contentChanged();
+    }
+
+    private getStickyRenderer(): StickyGroupRenderer {
+        if (!this.stickyRenderer) {
+            this.stickyRenderer = new StickyGroupRenderer(
+                this.parent, this.serviceLocator,
+                (icon: Element): void => { this.expandCollapseRows(icon); },
+                (): Row<Column>[] => new GroupModelGenerator(this.parent).getVisibleGroupRows());
+        }
+        return this.stickyRenderer;
+    }
+
+    /**
      * To destroy the reorder
      *
      * @returns {void}
      * @hidden
      */
     public destroy(): void {
+        if (this.stickyRenderer) {
+            this.stickyRenderer.destroy();
+            this.stickyRenderer = null;
+        }
         const gridElement: Element = this.parent.element;
         if (!gridElement || (!gridElement.querySelector('.' + literals.gridHeader) && !gridElement.querySelector( '.' + literals.gridContent))) { return; }
         // eslint-disable-next-line @typescript-eslint/no-explicit-any

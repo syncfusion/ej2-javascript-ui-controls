@@ -99,6 +99,18 @@ export class FileHandler {
     }
 
     /**
+     * Returns `true` when a product upload handler is registered.
+     *
+     * Consumers (for example the image upload plugin) use this to decide whether
+     * a pasted or dropped file can be uploaded, or must be kept as a local preview.
+     *
+     * @returns {boolean} True when `setUploadHandler` was called with a handler.
+     */
+    public hasUploadHandler(): boolean {
+        return this.uploadHandler !== null && this.uploadHandler !== undefined;
+    }
+
+    /**
      * Start uploading a file.
      * Returns uploadId synchronously (no await needed).
      * Actual upload happens asynchronously in background.

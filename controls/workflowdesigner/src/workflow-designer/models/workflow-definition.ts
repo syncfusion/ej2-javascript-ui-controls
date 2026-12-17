@@ -6,22 +6,21 @@ import { WorkflowStickyNote } from './workflow-sticky-note';
 /**
  * @private
  */
-export const WORKFLOW_SCHEMA_VERSIONS: WorkflowSchemaVersion[] = ['1.0', '1.1'];
+export const WORKFLOW_SCHEMA_VERSIONS: WorkflowSchemaVersion[] = ['1.0'];
 /**
  * @private
  */
-export const CURRENT_WORKFLOW_SCHEMA_VERSION: WorkflowSchemaVersion = '1.1';
+export const CURRENT_WORKFLOW_SCHEMA_VERSION: WorkflowSchemaVersion = '1.0';
 
 /**
- * Defines a workflow in its saved JSON form. This is the object returned by `exportWorkflow`,
- * accepted by `importWorkflow`, and passed in the `workflow` argument of the workflow events.
+ * Defines a workflow in its saved JSON form. This is the object returned by `saveWorkflow`,
+ * accepted by `loadWorkflow`, and passed in the `workflow` argument of the workflow events.
  */
-export interface WorkflowDefinitionModel {
+export interface WorkflowDefinition {
     /**
-     * The schema version of the workflow JSON. Workflows with version `'1.0'` or `'1.1'` can be
-     * imported; exported workflows use `'1.1'`.
+     * The schema version of the workflow JSON. Workflows with version `'1.0'` can be
+     * imported, and exported workflows use `'1.0'`.
      *
-     * @private
      */
     schemaVersion?: WorkflowSchemaVersion;
 

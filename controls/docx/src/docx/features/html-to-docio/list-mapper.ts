@@ -9,6 +9,7 @@ import { _HTMLElement, _HTMLGenericElement } from '../html-parser/dom-node';
 import { _ParagraphMapper } from './paragraph-mapper';
 import { numberingFor } from '../numbering/index';
 
+
 // Type aliases for compatibility
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type _Paragraph = any;
@@ -49,7 +50,6 @@ export class _ListMapper {
         document: WordDocument,
         owner?: Body,
         level: number = 0,
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
         parentContext?: ListContext
     ): Paragraph[] {
     // tslint:disable-next-line: no-any
@@ -65,12 +65,13 @@ export class _ListMapper {
                 level: level,
                 startNumber: isOrderedList ? this.getStartNumber(listElement) : undefined,
                 style: this.getListStyle(listElement),
-                listId: undefined
+                // A nested list of the same type keeps the numbering of its parent list and only changes the level
+                listId: parentContext !== undefined && parentContext.listType === (isOrderedList ? 'ol' : 'ul') ? parentContext.listId : undefined
             };
 
             // Track if this is the first item in this list level
             // tslint:disable-next-line: no-any
-            let isFirstItem: boolean = true;
+            let isFirstItem: boolean = context.listId === undefined;
 
             // Process list items
             for (const child of listElement._childNodes) {
@@ -153,7 +154,12 @@ export class _ListMapper {
             let isFirstParagraphInItem: boolean = isFirstInList;
 
             // Create the main list item paragraph with inline + text content ONLY
-            if (inlineAndTextContent.length > 0 || blockContent.length === 0) {
+            // Every <li> yields its own list paragraph, also when it only holds a nested list or is empty; an item whose
+            // content is made of <p> blocks takes its first paragraph from them instead.
+            const hasParagraphBlock: boolean = blockContent.some((b: _HTMLElement) => b.tagName.toLowerCase() === 'p');
+            const hasInlineContent: boolean = inlineAndTextContent.some((c: _HTMLElement) =>
+                c.tagName.toLowerCase() !== '#text' || (c._text !== undefined && c._text.replace(/[ \t\r\n\f]+/g, '').length > 0));
+            if (hasInlineContent || !hasParagraphBlock) {
                 // Create a synthetic wrapper element with only inline content
                 // This prevents nested block elements from being included
                 const inlineWrapper: _Paragraph = this.createInlineOnlyWrapper(inlineAndTextContent, liElement);
@@ -186,7 +192,7 @@ export class _ListMapper {
                         level: nestingLevel,
                         startNumber: blockTag === 'ol' ? this.getStartNumber(blockElement) : undefined,
                         style: this.getListStyle(blockElement),
-                        listId: undefined
+                        listId: context.listType === (blockTag === 'ol' ? 'ol' : 'ul') ? context.listId : undefined
                     };
 
                     const nestedParagraphs: _Paragraph[] = this.mapHTMLList(
@@ -483,6 +489,10 @@ export class _ListMapper {
                     }
                 }
 
+                if (context.listId === undefined && para.listFormat.listId !== undefined) {
+                    context.listId = para.listFormat.listId;
+                }
+
                 // After applying the style, use increaseIndentLevel() to reach the target level
                 // This ensures Word's multi-level list mechanism properly handles nesting
                 if (para.listFormat.increaseIndentLevel) {
@@ -531,9 +541,16 @@ export class _ListMapper {
                         }
                     } catch (defaultStyleError) {
                         // Even applying default style failed - log but don't throw
-                        // eslint-disable-next-line no-console
                         console.error('Failed to apply list style at level ' + context.level + ':', defaultStyleError);
                     }
+                }
+            }
+            // Each nesting level of an <ol> keeps its own numbering type (type="A", list-style-type: lower-roman, ...)
+            if (context.listType === 'ol') {
+                const numbering: any = numberingFor(document);
+                const listId: number | undefined = context.listId !== undefined ? context.listId : para.listFormat.listId;
+                if (numbering && numbering.setHtmlLevelFormat && listId !== undefined) {
+                    numbering.setHtmlLevelFormat(listId, context.level, _ListMapper.htmlNumFmt(context.style));
                 }
             }
         } catch (error) {
@@ -665,7 +682,7 @@ export class _ListMapper {
         // Inline elements that can be directly rendered as text
         const inlineElements: string[] = [
             'span', 'strong', 'em', 'b', 'i', 'u', 'mark', 'code', 'kbd', 'samp',
-            'sub', 'sup', 'small', 's', 'del', 'ins', 'a', 'abbr', 'cite', 'dfn', 'q'
+            'sub', 'sup', 'small', 's', 'del', 'ins', 'a', 'abbr', 'cite', 'dfn', 'q', 'br', 'font', 'big'
         ];
 
         return inlineElements.indexOf(tagName) !== -1;

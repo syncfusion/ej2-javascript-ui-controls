@@ -9,5 +9,6 @@ export * from './commands/set-bullet-list-type';
 export * from './commands/set-ordered-list-type';
 export * from './commands/split-list-item';
 export * from './commands/toggle-bullet-list';
-export * from './commands/toggle-list-type';
+export { toggleListTypeCommand } from './commands/toggle-list-type';
+export type { ToggleListTypePayload } from './commands/toggle-list-type';
 export * from './commands/toggle-ordered-list';

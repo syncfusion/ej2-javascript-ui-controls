@@ -5,7 +5,7 @@ import {
 } from '@syncfusion/ej2-pdf-export';
 import { TimelineDetails, TaskLabel, IIndicator, Image, ILabel, ITemplateDetails, ITaskData, IGanttStyle, ITaskSegmentStyles } from './../base/interface';
 import { Gantt } from '../base/gantt';
-import { pixelToPoint, pointToPixel } from '../base/utils';
+import { pixelToPoint, pointToPixel, IBaselineDescriptor, getBaselineDescriptor, isBaselineVisible } from '../base/utils';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
 
 /**
@@ -21,16 +21,68 @@ export class PdfGanttTaskbarCollection {
     public isAutoSchedule?: boolean;
     /** Defines the task is milestone or not. */
     public isMilestone?: boolean;
-    /** Defines the task baselinestartdate. */
+    /** Defines the row is an aggregate (summary) row whose chart cell stays empty. */
+    public isAggregateRow?: boolean;
+    /** Represents the primary baseline start date. */
     public baselineStartDate?: Date;
-    /** Defines the task baselineenddate. */
+    /** Represents the primary baseline end date. */
     public baselineEndDate?: Date;
-    /** Defines the baseline duration of task. */
+    /** Represents the primary baseline duration. */
     public baselineDuration?: number;
-    /** Defines the task baselineleft. */
+    /** Represents the primary baseline left position. */
     public baselineLeft?: number;
-    /** Defines the task baselinewidth. */
+    /** Represents the primary baseline width. */
     public baselineWidth?: number;
+    /** Represents the start date for baseline 1. */
+    public baselineStartDate1?: Date;
+    /** Represents the end date for baseline 1. */
+    public baselineEndDate1?: Date;
+    /** Represents the computed left position for baseline 1. */
+    public baseline1Left?: number;
+    /** Represents the computed width for baseline 1. */
+    public baseline1Width?: number;
+    /** Represents the duration for baseline 1. */
+    public baselineDuration1?: number;
+    /** Represents the start date for baseline 2. */
+    public baselineStartDate2?: Date;
+    /** Represents the end date for baseline 2. */
+    public baselineEndDate2?: Date;
+    /** Represents the computed left position for baseline 2. */
+    public baseline2Left?: number;
+    /** Represents the computed width for baseline 2. */
+    public baseline2Width?: number;
+    /** Represents the duration for baseline 2. */
+    public baselineDuration2?: number;
+    /** Represents the start date for baseline 3. */
+    public baselineStartDate3?: Date;
+    /** Represents the end date for baseline 3. */
+    public baselineEndDate3?: Date;
+    /** Represents the computed left position for baseline 3. */
+    public baseline3Left?: number;
+    /** Represents the computed width for baseline 3. */
+    public baseline3Width?: number;
+    /** Represents the duration for baseline 3. */
+    public baselineDuration3?: number;
+    /** Represents the start date for baseline 4. */
+    public baselineStartDate4?: Date;
+    /** Represents the end date for baseline 4. */
+    public baselineEndDate4?: Date;
+    /** Represents the computed left position for baseline 4. */
+    public baseline4Left?: number;
+    /** Represents the computed width for baseline 4. */
+    public baseline4Width?: number;
+    /** Represents the duration for baseline 4. */
+    public baselineDuration4?: number;
+    /** Represents the start date for baseline 5. */
+    public baselineStartDate5?: Date;
+    /** Represents the end date for baseline 5. */
+    public baselineEndDate5?: Date;
+    /** Represents the computed left position for baseline 5. */
+    public baseline5Left?: number;
+    /** Represents the computed width for baseline 5. */
+    public baseline5Width?: number;
+    /** Represents the duration for baseline 5. */
+    public baselineDuration5?: number;
     /** Defines the task baselineHeight . */
     public baselineHeight: number = 8;
     /** Defines the left of task.
@@ -76,6 +128,7 @@ export class PdfGanttTaskbarCollection {
     public unscheduleEndDate?: Date;
     public isParentTask?: boolean;
     public isScheduledTask?: boolean;
+    public rollupTaskbars?: PdfRollupTaskbarDescriptor[];
     public height: number;
     public fontFamily: PdfFontFamily;
     public gridLineColor: PdfColor;
@@ -102,10 +155,16 @@ export class PdfGanttTaskbarCollection {
     public parent: Gantt;
     public segment: ITaskData[] = [];
     public isSpliterTask: boolean;
+    public isInactive: boolean;
     public segmentCollection: ITaskData[] = [];
     public isCompleted: boolean;
     public isCompletedAutotask: boolean;
     public isCompletedBaseline: boolean;
+    public isCompletedBaseline1: boolean;
+    public isCompletedBaseline2: boolean;
+    public isCompletedBaseline3: boolean;
+    public isCompletedBaseline4: boolean;
+    public isCompletedBaseline5: boolean;
     public autoWidth?: number;
     public autoLeft?: number;
     public indicators: IIndicator[];
@@ -118,6 +177,8 @@ export class PdfGanttTaskbarCollection {
     public previousWidthofRightImage: number;
     public remainString: string;
     public stringLeft: number;
+    /** Vertical stacking distance between consecutive baseline bars (multiple baseline feature). */
+    public multipleBaselineSpacing: number = 2;
     /**
      * @private
      */
@@ -234,6 +295,272 @@ export class PdfGanttTaskbarCollection {
             });
         }
     }
+    private isBaselineVisible(index: number): boolean {
+        return isBaselineVisible(this.parent.baselineVisibility, index);
+    }
+    /**
+     * Resolves the active baseline descriptors for a task in render order (primary, 1, 2, 3, 4, 5).
+     * Uses the shared baseline field helper so UI and export stay aligned.
+     *
+     * @param {PdfGanttTaskbarCollection} taskbar .
+     * @returns {IBaselineDescriptor[]} .
+     * @private
+     */
+    private getBaselineDescriptors(taskbar: PdfGanttTaskbarCollection): IBaselineDescriptor[] {
+        const descriptors: IBaselineDescriptor[] = [];
+        for (let baselineIndex: number = 0; baselineIndex <= 5; baselineIndex++) {
+            const descriptor: IBaselineDescriptor = getBaselineDescriptor(taskbar as unknown as ITaskData, baselineIndex);
+            if (descriptor.startDate && descriptor.endDate &&
+                this.isBaselineVisible(baselineIndex)) {
+                descriptors.push(descriptor);
+            }
+        }
+        return descriptors;
+    }
+    /**
+     * Gets the offset (in points, from the taskbar top) at which baselines start.
+     * A manual parent taskbar is drawn 10pt below its row top and is 12px high, so its baselines
+     * must start below that bar instead of below `taskbar.height`.
+     *
+     * @param {PdfGanttTaskbarCollection} taskbar .
+     * @returns {number} The baseline start offset in points.
+     * @private
+     */
+    private getBaselineStartOffset(taskbar: PdfGanttTaskbarCollection): number {
+        if (!taskbar.isAutoSchedule && taskbar.isParentTask) {
+            return 10 + pixelToPoint(12 + 3);
+        }
+        return pixelToPoint(taskbar.height + 3);
+    }
+    /**
+     * Computes the vertical layout for one baseline bar slot.
+     *
+     * @param {PdfGanttTaskbarCollection} taskbar .
+     * @param {number} baselines .
+     * @param {number} baselineSlot .
+     * @param {number} adjustHeight .
+     * @returns {Object} The y offset and height for the baseline slot.
+     * @private
+     */
+    private getBaselineVerticalLayout(
+        taskbar: PdfGanttTaskbarCollection, baselines: number, baselineSlot: number, adjustHeight: number
+    ): { yOffset: number; height: number } {
+        const baselineTop: number = pointToPixel(adjustHeight + this.getBaselineStartOffset(taskbar));
+        const availableHeight: number = Math.max(1, this.parent.rowHeight - baselineTop);
+        const baselineHeight: number = Math.min(this.baselineHeight / baselines, availableHeight / baselines);
+        const spacing: number = baselines > 1 ?
+            Math.min(this.multipleBaselineSpacing, Math.max(0, (availableHeight - (baselineHeight * baselines)) / (baselines - 1))) : 0;
+        return {
+            yOffset: pixelToPoint(baselineSlot * (baselineHeight + spacing)),
+            height: pixelToPoint(baselineHeight)
+        };
+    }
+    /**
+     * Draws one baseline bar by reusing the existing single-baseline rendering path.
+     * The descriptor supplies the baseline values; every branch mirrors the original
+     * baseline code including multi-page continuation and completion state.
+     *
+     * @param {PdfGraphics} taskGraphics .
+     * @param {PointF} startPoint .
+     * @param {TimelineDetails} detail .
+     * @param {number} cumulativeWidth .
+     * @param {PdfGanttTaskbarCollection} taskbar .
+     * @param {IBaselineDescriptor} descriptor .
+     * @param {PdfPen} baselinePen .
+     * @param {PdfBrush} baselineBrush .
+     * @param {number} adjustHeight .
+     * @param {number} pageIndex .
+     * @param {number} baselines .
+     * @param {number} baselineSlot .
+     * @returns {void}
+     * @private
+     */
+    private drawBaselineBar(
+        taskGraphics: PdfGraphics, startPoint: PointF, detail: TimelineDetails, cumulativeWidth: number,
+        taskbar: PdfGanttTaskbarCollection, descriptor: IBaselineDescriptor, baselinePen: PdfPen,
+        baselineBrush: PdfBrush, adjustHeight: number, pageIndex: number, baselines: number, baselineSlot: number
+    ): void {
+        const baselineLayout: { yOffset: number; height: number } =
+            this.getBaselineVerticalLayout(taskbar, baselines, baselineSlot, adjustHeight);
+        const baselineTop: number = adjustHeight + this.getBaselineStartOffset(taskbar) + baselineLayout.yOffset;
+        if (detail.startDate <= descriptor.startDate && descriptor.endDate <= detail.endDate) {
+            if (descriptor.index === 0 && !this.isStartPoint) {
+                this.taskStartPoint = Object.assign({}, startPoint);
+                this.isStartPoint = true;
+            }
+            if (this.isAutoFit()) {
+                taskGraphics.drawRectangle(
+                    baselinePen, baselineBrush, startPoint.x + (descriptor.left - cumulativeWidth) + 0.5,
+                    startPoint.y + baselineTop, (descriptor.width), baselineLayout.height);
+            }
+            else {
+                taskGraphics.drawRectangle(
+                    baselinePen, baselineBrush,
+                    startPoint.x + pixelToPoint(descriptor.left - cumulativeWidth) + 0.5,
+                    startPoint.y + baselineTop, pixelToPoint(descriptor.width), baselineLayout.height);
+            }
+            this.setBaselineCompletionState(descriptor, true);
+            if (descriptor.index === 0) {
+                this.startPage = pageIndex;
+                this.endPage = pageIndex;
+            }
+        }
+        else if (detail.startDate <= descriptor.startDate && detail.endDate >= descriptor.startDate &&
+            (descriptor.endDate >= detail.endDate)) {
+            if (descriptor.index === 0 && !this.isStartPoint) {
+                this.taskStartPoint = Object.assign({}, startPoint);
+                this.isStartPoint = true;
+            }
+            const width: number = descriptor.width;
+            let renderWidth: number = 0;
+            renderWidth = (detail.totalWidth - (descriptor.left - cumulativeWidth));
+            if (width < renderWidth) {
+                renderWidth = width;
+            }
+            if (this.isAutoFit()) {
+                taskGraphics.drawRectangle(
+                    baselinePen, baselineBrush,
+                    startPoint.x + (descriptor.left - cumulativeWidth) + 0.5,
+                    startPoint.y + baselineTop, (renderWidth), baselineLayout.height);
+            }
+            else {
+                taskGraphics.drawRectangle(
+                    baselinePen, baselineBrush,
+                    startPoint.x + pixelToPoint(descriptor.left - cumulativeWidth) + 0.5,
+                    startPoint.y + baselineTop, pixelToPoint(renderWidth), baselineLayout.height);
+            }
+            this.subtractBaselineWidth(descriptor, renderWidth);
+            this.resetBaselineLeft(descriptor);
+            this.setBaselineCompletionState(descriptor, false);
+            if (descriptor.index === 0) {
+                this.startPage = pageIndex;
+            }
+        }
+        else if (descriptor.endDate <= detail.endDate && detail.startDate <= descriptor.endDate &&
+            !this.getBaselineCompletionState(descriptor)) {
+            if (this.isAutoFit()) {
+                taskGraphics.drawRectangle(
+                    baselinePen, baselineBrush,
+                    startPoint.x + (descriptor.left + 0.5),
+                    startPoint.y + baselineTop, (descriptor.width), baselineLayout.height);
+            }
+            else {
+                taskGraphics.drawRectangle(
+                    baselinePen, baselineBrush,
+                    startPoint.x + pixelToPoint(descriptor.left + 0.5),
+                    startPoint.y + baselineTop, pixelToPoint(descriptor.width), baselineLayout.height);
+            }
+            this.setBaselineCompletionState(descriptor, true);
+            if (descriptor.index === 0) {
+                this.endPage = pageIndex;
+            }
+        }
+        else if (descriptor.startDate < detail.startDate && descriptor.endDate > detail.endDate) {
+            if (this.isAutoFit()) {
+                taskGraphics.drawRectangle(
+                    baselinePen, baselineBrush,
+                    startPoint.x + (descriptor.left) + 0.5, startPoint.y + baselineTop,
+                    (detail.totalWidth), baselineLayout.height);
+            }
+            else {
+                taskGraphics.drawRectangle(
+                    baselinePen, baselineBrush, startPoint.x + pixelToPoint(descriptor.left) + 0.5,
+                    startPoint.y + baselineTop, pixelToPoint(detail.totalWidth), baselineLayout.height);
+            }
+            this.setBaselineCompletionState(descriptor, false);
+            this.subtractBaselineWidth(descriptor, detail.totalWidth);
+        }
+    }
+    /**
+     * Subtracts the rendered width from the persisted baseline width of the given descriptor.
+     *
+     * @param {IBaselineDescriptor} descriptor .
+     * @param {number} renderWidth .
+     * @returns {void}
+     * @private
+     */
+    private subtractBaselineWidth(descriptor: IBaselineDescriptor, renderWidth: number): void {
+        if (descriptor.index === 0) {
+            this.baselineWidth -= renderWidth;
+        } else if (descriptor.index === 1) {
+            this.baseline1Width -= renderWidth;
+        } else if (descriptor.index === 2) {
+            this.baseline2Width -= renderWidth;
+        } else if (descriptor.index === 3) {
+            this.baseline3Width -= renderWidth;
+        } else if (descriptor.index === 4) {
+            this.baseline4Width -= renderWidth;
+        } else {
+            this.baseline5Width -= renderWidth;
+        }
+    }
+    /**
+     * Resets the persisted baseline left of the given descriptor to zero.
+     *
+     * @param {IBaselineDescriptor} descriptor .
+     * @returns {void}
+     * @private
+     */
+    private resetBaselineLeft(descriptor: IBaselineDescriptor): void {
+        if (descriptor.index === 0) {
+            this.baselineLeft = 0;
+        } else if (descriptor.index === 1) {
+            this.baseline1Left = 0;
+        } else if (descriptor.index === 2) {
+            this.baseline2Left = 0;
+        } else if (descriptor.index === 3) {
+            this.baseline3Left = 0;
+        } else if (descriptor.index === 4) {
+            this.baseline4Left = 0;
+        } else {
+            this.baseline5Left = 0;
+        }
+    }
+    /**
+     * Reads the persisted completion state of the given descriptor.
+     *
+     * @param {IBaselineDescriptor} descriptor .
+     * @returns {boolean} .
+     * @private
+     */
+    private getBaselineCompletionState(descriptor: IBaselineDescriptor): boolean {
+        if (descriptor.index === 0) {
+            return this.isCompletedBaseline;
+        } else if (descriptor.index === 1) {
+            return this.isCompletedBaseline1;
+        } else if (descriptor.index === 2) {
+            return this.isCompletedBaseline2;
+        } else if (descriptor.index === 3) {
+            return this.isCompletedBaseline3;
+        } else if (descriptor.index === 4) {
+            return this.isCompletedBaseline4;
+        } else {
+            return this.isCompletedBaseline5;
+        }
+    }
+    /**
+     * Writes the persisted completion state of the given descriptor.
+     *
+     * @param {IBaselineDescriptor} descriptor .
+     * @param {boolean} value .
+     * @returns {void}
+     * @private
+     */
+    private setBaselineCompletionState(descriptor: IBaselineDescriptor, value: boolean): void {
+        if (descriptor.index === 0) {
+            this.isCompletedBaseline = value;
+        } else if (descriptor.index === 1) {
+            this.isCompletedBaseline1 = value;
+        } else if (descriptor.index === 2) {
+            this.isCompletedBaseline2 = value;
+        } else if (descriptor.index === 3) {
+            this.isCompletedBaseline3 = value;
+        } else if (descriptor.index === 4) {
+            this.isCompletedBaseline4 = value;
+        } else {
+            this.isCompletedBaseline5 = value;
+        }
+    }
     /**
      * Draw the taskbar, chart back ground
      *
@@ -241,6 +568,11 @@ export class PdfGanttTaskbarCollection {
      */
     /* eslint-disable */
     public drawTaskbar(page: PdfPage, startPoint: PointF, detail: TimelineDetails, cumulativeWidth: number, rowHeight: number, taskbar: PdfGanttTaskbarCollection,lineWidth:number,currentPageIndex:number): boolean {
+        // Guard: Skip rendering for aggregate row placeholders
+        // Aggregate rows in the chart are empty (no taskbars) but reserve space for alignment
+        if ((taskbar as any).isAggregateRow === true) {
+            return false;
+        }
         let taskGraphics: PdfGraphics = page.graphics;
         let isNextPage: boolean = false;
         const pageSize: SizeF = page.getClientSize();
@@ -256,7 +588,7 @@ export class PdfGanttTaskbarCollection {
            this.parent.pdfExportModule.gantt.eventMarker.renderHeight = this.parent.pdfExportModule.gantt.layouter.pageHeightCollection[this.parent.pdfExportModule.gantt.currentPage].totalHeight;
             if (this.parent.pdfExportModule.gantt.enableHeader) {
                 this.parent.pdfExportModule.gantt.chartHeader.drawPageTimeline(page, startPoint, detail ,this.parent.pdfExportModule.gantt.currentPage);
-                startPoint.y = pixelToPoint(this.parent.timelineModule.isSingleTier ? 45 : 60);
+                startPoint.y = this.parent.pdfExportModule.gantt.layouter.headerHeight;
             }
             isNextPage = true;
         }
@@ -305,10 +637,10 @@ export class PdfGanttTaskbarCollection {
         else{
             taskLabelFont = font;
         }
-        taskLabelFontBrush = taskbar.labelSettings.taskLabel.fontStyle.fontColor 
-                            ? new PdfSolidBrush(taskbar.labelSettings.taskLabel.fontStyle.fontColor) 
-                            : (ganttStyle && ganttStyle.label && ganttStyle.label.fontColor 
-                                ? new PdfSolidBrush(ganttStyle.label.fontColor) 
+        taskLabelFontBrush = taskbar.labelSettings.taskLabel.fontStyle.fontColor
+                            ? new PdfSolidBrush(taskbar.labelSettings.taskLabel.fontStyle.fontColor)
+                            : (ganttStyle && ganttStyle.label && ganttStyle.label.fontColor
+                                ? new PdfSolidBrush(ganttStyle.label.fontColor)
                                 : fontBrush);
         if(!isNullOrUndefined(ganttStyle) && !isNullOrUndefined(ganttStyle.label) && (!isNullOrUndefined(ganttStyle.label.fontBrush))){
             fontColor = new PdfPen(ganttStyle.label.fontBrush);
@@ -347,28 +679,52 @@ export class PdfGanttTaskbarCollection {
         const template : ITemplateDetails = taskbar.taskbarTemplate;
         let renderedBaseline: boolean = false;
         if (!taskbar.isMilestone) {
-            const taskbarPen: PdfPen = new PdfPen(taskbar.taskBorderColor);
-            const taskBrush: PdfBrush = new PdfSolidBrush(taskbar.taskColor);
-            const manualParentBorderPen = new PdfPen(taskbar.manualParentBorder);
-            const manualChildBorderPen = new PdfPen(taskbar.manualChildBorder)
+            let taskbarPen: PdfPen = new PdfPen(taskbar.taskBorderColor);
+            let taskBrush: PdfBrush = new PdfSolidBrush(taskbar.taskColor);
+            if (this.isInactive) {
+                const base: PdfColor = taskbar.taskColor;
+                const light: PdfColor = new PdfColor(
+                    Math.round((base['redColor'] + 255) / 2),
+                    Math.round((base['greenColor'] + 255) / 2),
+                    Math.round((base['blueColor'] + 255) / 2)
+                );
+                taskbarPen = new PdfPen(taskbar.taskBorderColor);
+                taskBrush = new PdfSolidBrush(light);
+            }
+            const lighten: Function = (color: PdfColor): PdfColor => this.isInactive ? new PdfColor(
+                Math.round((color['redColor'] + 255) / 2),
+                Math.round((color['greenColor'] + 255) / 2),
+                Math.round((color['blueColor'] + 255) / 2)) : color;
+            const manualParentBorderPen = new PdfPen(lighten(taskbar.manualParentBorder));
+            const manualChildBorderPen = new PdfPen(lighten(taskbar.manualChildBorder))
             const manualTaskbarPen: PdfPen = new PdfPen(taskbar.manuallineColor);
-            const manualParentPen: PdfPen = new PdfPen(taskbar.manualParentProgress);
-            const manualline:PdfPen =new PdfPen(taskbar.manuallineColor)  
-            const manuallineBrush : PdfBrush = new PdfSolidBrush(taskbar.manuallineColor);    
+            const manualParentPen: PdfPen = new PdfPen(lighten(taskbar.manualParentProgress));
+            const manualline:PdfPen =new PdfPen(taskbar.manuallineColor)
+            const manuallineBrush : PdfBrush = new PdfSolidBrush(taskbar.manuallineColor);
             const splitline:PdfPen =new PdfPen(taskbar.splitLineBackground);
-            const manualBrush: PdfBrush = new PdfSolidBrush(taskbar.manualParentBackground);
-            const manualChildBrush: PdfBrush = new PdfSolidBrush(taskbar.manualChildBackground);
-            const manualChildProgressBrush: PdfBrush = new PdfSolidBrush(taskbar.manualChildProgress);
-            const manualProgressBrush: PdfBrush = new PdfSolidBrush(taskbar.manualParentProgress);
-            const progressPen: PdfPen = new PdfPen(taskbar.progressColor);
-            const progressBrush: PdfBrush = new PdfSolidBrush(taskbar.progressColor);
+            const manualBrush: PdfBrush = new PdfSolidBrush(lighten(taskbar.manualParentBackground));
+            const manualChildBrush: PdfBrush = new PdfSolidBrush(lighten(taskbar.manualChildBackground));
+            const manualChildProgressBrush: PdfBrush = new PdfSolidBrush(lighten(taskbar.manualChildProgress));
+            const manualProgressBrush: PdfBrush = new PdfSolidBrush(lighten(taskbar.manualParentProgress));
+            let progressPen: PdfPen = new PdfPen(taskbar.progressColor);
+            let progressBrush: PdfBrush = new PdfSolidBrush(taskbar.progressColor);
+            if (this.isInactive) {
+                const pBase: PdfColor = taskbar.progressColor;
+                const pLight: PdfColor = new PdfColor(
+                    Math.round((pBase['redColor'] + 255) / 2),
+                    Math.round((pBase['greenColor'] + 255) / 2),
+                    Math.round((pBase['blueColor'] + 255) / 2)
+                );
+                progressPen = new PdfPen(pLight);
+                progressBrush = new PdfSolidBrush(pLight);
+            }
             const adjustHeightforTaskbar: number = pixelToPoint((this.parent.rowHeight - this.height) / 2.0);
             const adjustHeightforBaseline: number = pixelToPoint((this.parent.rowHeight - this.height) / 4.5);
             const adjustHeight = this.parent.renderBaseline ? adjustHeightforBaseline : adjustHeightforTaskbar;
             pageIndex = page.section.indexOf(page);
             const startDate: Date = isNullOrUndefined(this.unscheduleStarteDate) ? this.startDate : this.unscheduleStarteDate;
             const endDate: Date = isNullOrUndefined(this.unscheduleEndDate) ? this.endDate : this.unscheduleEndDate;
-            const imageSize = 10; 
+            const imageSize = 10;
             //Task start and end date both are in the range of header split up start and end date
             if (detail.startDate <= startDate && endDate <= detail.endDate) {
                 if (!this.isStartPoint) {
@@ -492,7 +848,7 @@ export class PdfGanttTaskbarCollection {
                                     );
                                 }
                             }
-                            else {  
+                            else {
                                 taskGraphics.drawRectangle(segmenttaskbarPen, segmenttaskBrush, startPoint.x + pixelToPoint(this.left + data.left - cumulativeWidth) + 0.5, startPoint.y + adjustHeight, pixelToPoint(data.width), pixelToPoint(taskbar.height));
                                 if (template.image || template.value) {
                                     let imageWidth: number;
@@ -523,7 +879,7 @@ export class PdfGanttTaskbarCollection {
                     else if(!taskbar.isAutoSchedule && taskbar.isParentTask){
                         taskGraphics.save();
                         let path: PdfPath = new PdfPath();
-                        path.addEllipse(0, 0, 5, 5); 
+                        path.addEllipse(0, 0, 5, 5);
                         if(this.isAutoFit()) {
                             taskGraphics.translateTransform(startPoint.x + (this.left - cumulativeWidth) + 0.5,startPoint.y + adjustHeight -2);
                         }
@@ -532,19 +888,19 @@ export class PdfGanttTaskbarCollection {
                         }
                         taskGraphics.drawPath(manualTaskbarPen, manuallineBrush, path);
                         taskGraphics.restore();
-                        
+
                         let path1: PdfPath = new PdfPath();
                         path1.addEllipse(0, 0, 5, 5);
                         taskGraphics.save();
                         if(this.isAutoFit()) {
-                            taskGraphics.translateTransform(startPoint.x + (this.left - cumulativeWidth) + 0.5 +(this.width) ,startPoint.y + adjustHeight -2);              
+                            taskGraphics.translateTransform(startPoint.x + (this.left - cumulativeWidth) + 0.5 +(this.width) ,startPoint.y + adjustHeight -2);
                         }
                         else {
-                            taskGraphics.translateTransform(startPoint.x + pixelToPoint(this.left - cumulativeWidth) + 0.5 +pixelToPoint(this.width) ,startPoint.y + adjustHeight -2);              
+                            taskGraphics.translateTransform(startPoint.x + pixelToPoint(this.left - cumulativeWidth) + 0.5 +pixelToPoint(this.width) ,startPoint.y + adjustHeight -2);
                         }
                         taskGraphics.drawPath(manualTaskbarPen, manuallineBrush, path1);
                         taskGraphics.restore();
-                         manualline.dashStyle = PdfDashStyle.Solid; 
+                         manualline.dashStyle = PdfDashStyle.Solid;
                          if(this.isAutoFit()) {
                             taskGraphics.drawLine(manualline, new PointF(startPoint.x + (this.left - cumulativeWidth) + 0.5, startPoint.y + adjustHeight), new PointF((taskbar.width)+startPoint.x + (this.left - cumulativeWidth) + 0.5, startPoint.y + adjustHeight))
                          }
@@ -652,13 +1008,13 @@ export class PdfGanttTaskbarCollection {
                             const segmentprogressPen: PdfPen = !isNullOrUndefined(this.taskSegmentStyles) ? new PdfPen(this.taskSegmentStyles[index].progressColor) : progressPen;
                             const segmentprogressBrush: PdfBrush = !isNullOrUndefined(this.taskSegmentStyles) ? new PdfSolidBrush(this.taskSegmentStyles[index].progressColor) : progressBrush;
                             if(this.isAutoFit()) {
-                                taskGraphics.drawRectangle(segmentprogressPen, segmentprogressBrush, startPoint.x + (this.left + data.left - cumulativeWidth) + 0.5, startPoint.y + adjustHeight, (data.progressWidth), pixelToPoint(taskbar.height));  
+                                taskGraphics.drawRectangle(segmentprogressPen, segmentprogressBrush, startPoint.x + (this.left + data.left - cumulativeWidth) + 0.5, startPoint.y + adjustHeight, (data.progressWidth), pixelToPoint(taskbar.height));
                             }
                             else {
-                                taskGraphics.drawRectangle(segmentprogressPen, segmentprogressBrush, startPoint.x + pixelToPoint(this.left + data.left - cumulativeWidth) + 0.5, startPoint.y + adjustHeight, pixelToPoint(data.progressWidth), pixelToPoint(taskbar.height));  
+                                taskGraphics.drawRectangle(segmentprogressPen, segmentprogressBrush, startPoint.x + pixelToPoint(this.left + data.left - cumulativeWidth) + 0.5, startPoint.y + adjustHeight, pixelToPoint(data.progressWidth), pixelToPoint(taskbar.height));
                             }
                         })
-                            
+
                     }
                 }
                 this.isCompleted = true;
@@ -765,7 +1121,7 @@ export class PdfGanttTaskbarCollection {
                     }
                     taskGraphics.drawPath(manualTaskbarPen, manuallineBrush, path);
                     taskGraphics.restore();
-                    manualline.dashStyle = PdfDashStyle.Solid; 
+                    manualline.dashStyle = PdfDashStyle.Solid;
                     if (this.isAutoFit()) {
                         taskGraphics.drawLine(manualline, new PointF(startPoint.x + (this.left - cumulativeWidth) + 0.5, startPoint.y + adjustHeight), new PointF((renderWidth)+startPoint.x + (this.left - cumulativeWidth) + 0.5, startPoint.y + adjustHeight))
                     }
@@ -812,13 +1168,13 @@ export class PdfGanttTaskbarCollection {
                         }
                         else {
                             taskGraphics.drawLine(splitline,new PointF(startPoint.x + pixelToPoint(this.left - cumulativeWidth) + 0.5 , startPoint.y + adjustHeight + pixelToPoint(taskbar.height/2) ), new PointF(pixelToPoint(renderWidth) + pixelToPoint(this.left - cumulativeWidth) + startPoint.x, startPoint.y + adjustHeight + pixelToPoint(taskbar.height/2)))
-                        } 
+                        }
                         taskbar.segmentCollection.map((data: any, index: number) => {
                             if (data.startDate < detail.endDate && data.endDate > detail.startDate) {
                                 const segmenttaskbarPen: PdfPen = !isNullOrUndefined(this.taskSegmentStyles) ? new PdfPen(this.taskSegmentStyles[index].taskBorderColor) : taskbarPen;
                                 const segmenttaskBrush: PdfBrush = !isNullOrUndefined(this.taskSegmentStyles) ? new PdfSolidBrush(this.taskSegmentStyles[index].taskColor) : taskBrush;
                                 const segmentprogressPen: PdfPen = !isNullOrUndefined(this.taskSegmentStyles) ? new PdfPen(this.taskSegmentStyles[index].progressColor) : progressPen;
-                                const segmentprogressBrush: PdfBrush = !isNullOrUndefined(this.taskSegmentStyles) ? new PdfSolidBrush(this.taskSegmentStyles[index].progressColor) : progressBrush; 
+                                const segmentprogressBrush: PdfBrush = !isNullOrUndefined(this.taskSegmentStyles) ? new PdfSolidBrush(this.taskSegmentStyles[index].progressColor) : progressBrush;
                                 let currentRenderWidth: number = (renderWidth - data.left);
                                 if (data.width < currentRenderWidth) {
                                     currentRenderWidth = data.width;
@@ -894,7 +1250,7 @@ export class PdfGanttTaskbarCollection {
                                     this.segmentCollection[parseInt(index.toString(), 10)].width = 0;
                                     this.segmentCollection[parseInt(index.toString(), 10)].left = 0;
                                 }
-                                else {                      
+                                else {
                                     if (currentRenderWidth >= (pervwidth - data.width)) {
                                         this.segmentCollection[parseInt(index.toString(), 10)].left = 0;
                                         this.segmentCollection[parseInt(index.toString(), 10)].width = data.width - currentRenderWidth;
@@ -906,7 +1262,7 @@ export class PdfGanttTaskbarCollection {
                                         this.segmentCollection[parseInt(index.toString(), 10)].width = 0;
                                     }
                                 }
-                            }  
+                            }
                         })
                         this.pageDetailedWidth += renderWidth;
                     }
@@ -1052,13 +1408,13 @@ export class PdfGanttTaskbarCollection {
                 else if (!taskbar.isAutoSchedule && taskbar.isParentTask) {
                     let path1: PdfPath = new PdfPath();
                     path1.addEllipse(0, 0, 5, 5); // Circle with radius 5
-                    taskGraphics.save();// Save the current graphics state  
+                    taskGraphics.save();// Save the current graphics state
                     let lineStartX = startPoint.x + pixelToPoint(this.left + 0.5);// Calculate the endpoint of the line
                     let lineEndX = pixelToPoint(taskbar.width) + lineStartX - 5;
                     let lineY = startPoint.y + adjustHeight;
-                    taskGraphics.drawLine(manualline, lineStartX, lineY, lineEndX, lineY);   // Draw the line first     
-                    taskGraphics.translateTransform(lineEndX, lineY - 2); // Now move the origin to the line's end point to draw the circle        
-                    taskGraphics.drawPath(manualTaskbarPen, manuallineBrush, path1); // Draw the circle at the end of the line  
+                    taskGraphics.drawLine(manualline, lineStartX, lineY, lineEndX, lineY);   // Draw the line first
+                    taskGraphics.translateTransform(lineEndX, lineY - 2); // Now move the origin to the line's end point to draw the circle
+                    taskGraphics.drawPath(manualTaskbarPen, manuallineBrush, path1); // Draw the circle at the end of the line
                     taskGraphics.restore(); // Restore the graphics state
                     manualline.dashStyle = PdfDashStyle.Solid;  // Ensure the line has a solid style
                 }
@@ -1251,7 +1607,7 @@ export class PdfGanttTaskbarCollection {
                                     this.segmentCollection[parseInt(index.toString(), 10)].width = data.width - taskRenderWidth;
                                     this.segmentCollection[parseInt(index.toString(), 10)].left = 0;
                                 }
-                            } 
+                            }
                         }
                     })
                     this.pageDetailedWidth += detail.totalWidth;
@@ -1287,86 +1643,24 @@ export class PdfGanttTaskbarCollection {
                 this.isCompleted = false;
                 this.width -= detail.totalWidth;
             }
-            if (this.parent.renderBaseline && taskbar.baselineStartDate && taskbar.baselineEndDate) {
-
-                if (detail.startDate <= taskbar.baselineStartDate && taskbar.baselineEndDate <= detail.endDate) {
-                    if (!this.isStartPoint) {
-                        this.taskStartPoint = Object.assign({}, startPoint);
-                        this.isStartPoint = true;
+            if (this.parent.renderBaseline) {
+                const baselineDescriptors: IBaselineDescriptor[] = this.getBaselineDescriptors(taskbar);
+                for (let i: number = 0; i < baselineDescriptors.length; i++) {
+                    const descriptor: IBaselineDescriptor = baselineDescriptors[i as number];
+                    if (!isNullOrUndefined(descriptor.duration) && descriptor.duration === 0) {
+                        this.drawMilestone(
+                            page, startPoint, detail, cumulativeWidth, taskbar, true, rowHeight, font,
+                            descriptor, baselineDescriptors.length, i, adjustHeight);
+                    } else {
+                        this.drawBaselineBar(
+                            taskGraphics, startPoint, detail, cumulativeWidth, taskbar,
+                            descriptor, baselinePen, baselineBrush, adjustHeight, pageIndex,
+                            baselineDescriptors.length, i);
                     }
-
-                    if (this.parent.renderBaseline && taskbar.baselineStartDate && taskbar.baselineEndDate) {
-                        if (this.isAutoFit()) {
-                            taskGraphics.drawRectangle(baselinePen, baselineBrush, startPoint.x + (taskbar.baselineLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight + pixelToPoint(taskbar.height + 3), (taskbar.baselineWidth), pixelToPoint(this.baselineHeight));
-                        }
-                        else {
-                            taskGraphics.drawRectangle(baselinePen, baselineBrush, startPoint.x + pixelToPoint(taskbar.baselineLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight + pixelToPoint(taskbar.height + 3), pixelToPoint(taskbar.baselineWidth), pixelToPoint(this.baselineHeight));
-                        }
-                    }
-                    this.isCompletedBaseline = true;
-                    this.startPage = pageIndex;
-                    this.endPage = pageIndex;
                 }
-                else if (detail.startDate <= taskbar.baselineStartDate && detail.endDate >= taskbar.baselineStartDate && (taskbar.baselineEndDate >= detail.endDate)) {
-                    if (!this.isStartPoint) {
-                        this.taskStartPoint = Object.assign({}, startPoint);
-                        this.isStartPoint = true;
-                    }
-                    let width = this.baselineWidth;
-                    let renderWidth: number = 0;
-                    renderWidth = (detail.totalWidth - (taskbar.baselineLeft - cumulativeWidth));
-                    if (width < renderWidth) {
-                        renderWidth = width
-                    }
-                    if (this.parent.renderBaseline && taskbar.baselineStartDate && taskbar.baselineEndDate) {
-                        if (this.isAutoFit()) {
-                            taskGraphics.drawRectangle(baselinePen, baselineBrush, startPoint.x + (taskbar.baselineLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight + pixelToPoint(taskbar.height + 3), (renderWidth), pixelToPoint(this.baselineHeight));
-                        }
-                        else {
-                            taskGraphics.drawRectangle(baselinePen, baselineBrush, startPoint.x + pixelToPoint(taskbar.baselineLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight + pixelToPoint(taskbar.height + 3), pixelToPoint(renderWidth), pixelToPoint(this.baselineHeight));
-
-                        }
-                    }
-
-                    taskbar.baselineWidth = taskbar.baselineWidth - renderWidth;
-
-
-                    this.baselineLeft = 0;
-                    this.isCompletedBaseline = false;
-                    this.startPage = pageIndex;
-                }
-                else if (taskbar.baselineEndDate <= detail.endDate && detail.startDate <= taskbar.baselineEndDate && !this.isCompletedBaseline) {
-                    if (this.parent.renderBaseline && taskbar.baselineStartDate && taskbar.baselineEndDate) {
-                        if (this.isAutoFit()) {
-                            taskGraphics.drawRectangle(baselinePen, baselineBrush, startPoint.x + (taskbar.baselineLeft + 0.5), startPoint.y + adjustHeight + pixelToPoint(taskbar.height + 3), (taskbar.baselineWidth), pixelToPoint(this.baselineHeight));
-                        }
-                        else {
-                            taskGraphics.drawRectangle(baselinePen, baselineBrush, startPoint.x + pixelToPoint(taskbar.baselineLeft + 0.5), startPoint.y + adjustHeight + pixelToPoint(taskbar.height + 3), pixelToPoint(taskbar.baselineWidth), pixelToPoint(this.baselineHeight));
-
-                        }
-                    }
-
-                    this.isCompletedBaseline = true;
-                    this.endPage = pageIndex;
-                }
-                else if (taskbar.baselineStartDate < detail.startDate && taskbar.baselineEndDate > detail.endDate) {
-                    if (this.parent.renderBaseline && taskbar.baselineStartDate && taskbar.baselineEndDate) {
-                        if (this.isAutoFit()) {
-                            taskGraphics.drawRectangle(baselinePen, baselineBrush, startPoint.x + (taskbar.baselineLeft) + 0.5, startPoint.y + adjustHeight + pixelToPoint(taskbar.height + 3), (detail.totalWidth), pixelToPoint(taskbar.baselineHeight));
-                        }
-                        else {
-                            taskGraphics.drawRectangle(baselinePen, baselineBrush, startPoint.x + pixelToPoint(taskbar.baselineLeft) + 0.5, startPoint.y + adjustHeight + pixelToPoint(taskbar.height + 3), pixelToPoint(detail.totalWidth), pixelToPoint(taskbar.baselineHeight));
-
-                        }
-                    }
-
-                    this.isCompletedBaseline = false;
-                    this.baselineWidth -= detail.totalWidth;
-                }
-
             }
             if(!this.isAutoSchedule && taskbar.isParentTask){
-                if (detail.startDate <= taskbar.autoStartDate && taskbar.autoEndDate<= detail.endDate) {     
+                if (detail.startDate <= taskbar.autoStartDate && taskbar.autoEndDate<= detail.endDate) {
                     if (!this.isStartPoint) {
                         this.taskStartPoint = Object.assign({}, startPoint);
                         this.isStartPoint = true;
@@ -1417,25 +1711,25 @@ export class PdfGanttTaskbarCollection {
                     progressWidth = (detail.totalWidth - (this.autoLeft - cumulativeWidth))
                  if(!taskbar.isAutoSchedule && taskbar.isParentTask){
                     if (this.isAutoFit()) {
-                        taskGraphics.drawRectangle(manualParentBorderPen, null, startPoint.x + (this.autoLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight +10, (renderWidth), pixelToPoint(12)); 
+                        taskGraphics.drawRectangle(manualParentBorderPen, null, startPoint.x + (this.autoLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight +10, (renderWidth), pixelToPoint(12));
                     }
                     else {
-                        taskGraphics.drawRectangle(manualParentBorderPen, null, startPoint.x + pixelToPoint(this.autoLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight +10, pixelToPoint(renderWidth), pixelToPoint(12)); 
+                        taskGraphics.drawRectangle(manualParentBorderPen, null, startPoint.x + pixelToPoint(this.autoLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight +10, pixelToPoint(renderWidth), pixelToPoint(12));
                     }
                     taskGraphics.save();
                     taskGraphics.setTransparency(0.87);
                     if (this.isAutoFit()) {
-                        taskGraphics.drawRectangle(null, manualBrush, startPoint.x + (this.autoLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight +10, (renderWidth), pixelToPoint(12)); 
+                        taskGraphics.drawRectangle(null, manualBrush, startPoint.x + (this.autoLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight +10, (renderWidth), pixelToPoint(12));
                     }
                     else {
-                        taskGraphics.drawRectangle(null, manualBrush, startPoint.x + pixelToPoint(this.autoLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight +10, pixelToPoint(renderWidth), pixelToPoint(12)); 
+                        taskGraphics.drawRectangle(null, manualBrush, startPoint.x + pixelToPoint(this.autoLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight +10, pixelToPoint(renderWidth), pixelToPoint(12));
                     }
                     taskGraphics.restore();
                     if (this.isAutoFit()) {
-                        taskGraphics.drawRectangle(null, manualProgressBrush, startPoint.x + (this.autoLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight +10, (taskbar.progressWidth), pixelToPoint(12)); 
+                        taskGraphics.drawRectangle(null, manualProgressBrush, startPoint.x + (this.autoLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight +10, (taskbar.progressWidth), pixelToPoint(12));
                     }
                     else {
-                        taskGraphics.drawRectangle(null, manualProgressBrush, startPoint.x + pixelToPoint(this.autoLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight +10, pixelToPoint(progressWidth), pixelToPoint(12)); 
+                        taskGraphics.drawRectangle(null, manualProgressBrush, startPoint.x + pixelToPoint(this.autoLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight +10, pixelToPoint(progressWidth), pixelToPoint(12));
                     }
                     taskbar.autoWidth = taskbar.autoWidth - renderWidth;
                     taskbar.progressWidth = taskbar.progressWidth - progressWidth;
@@ -1521,7 +1815,7 @@ export class PdfGanttTaskbarCollection {
                         }
                         taskGraphics.save();
                         taskGraphics.setTransparency(0.87);
-                        
+
                         if (this.isAutoFit()) {
                             taskGraphics.drawRectangle(null, manualBrush, startPoint.x + (this.autoLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight + 10, (detail.totalWidth), pixelToPoint(12));
                         }
@@ -1529,27 +1823,48 @@ export class PdfGanttTaskbarCollection {
                             taskGraphics.drawRectangle(null, manualBrush, startPoint.x + pixelToPoint(this.autoLeft) + 0.5, startPoint.y + adjustHeight + 10, pixelToPoint(detail.totalWidth), pixelToPoint(12));
                         }
                         taskGraphics.restore();
-                        
+
 
                     }
                     this.isCompletedAutotask = false;
                     this.autoWidth -= detail.totalWidth;
-                }     
+                }
             }
             this.drawIndicators(page, taskGraphics, startPoint, detail, cumulativeWidth, rowHeight, adjustHeight, font, taskbar);
+            this.drawRollupTaskbars(
+                taskGraphics,
+                startPoint,
+                detail,
+                cumulativeWidth,
+                taskbar,
+                adjustHeight
+            );
         } else {
-            if (this.parent.renderBaseline && taskbar.baselineStartDate && taskbar.baselineEndDate) {
-                if (!isNullOrUndefined(taskbar.baselineDuration) && taskbar.baselineDuration == 0) {
-                    this.drawMilestone(page, startPoint, detail, cumulativeWidth, taskbar, true, rowHeight, font);
-                }
-                else {
-                    const taskbarHeight: number = this.parent.chartRowsModule.taskBarHeight;
-                    const adjustHeight: number = pixelToPoint((this.parent.rowHeight - taskbarHeight) / 4.5);
-                    if (this.isAutoFit()) {
-                        taskGraphics.drawRectangle(baselinePen, baselineBrush, startPoint.x + (taskbar.baselineLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight + pixelToPoint(taskbarHeight + 3), (taskbar.baselineWidth), pixelToPoint(this.baselineHeight));
+            if (this.parent.renderBaseline) {
+                const baselineDescriptors: IBaselineDescriptor[] = this.getBaselineDescriptors(taskbar);
+                const taskbarHeight: number = this.parent.chartRowsModule.taskBarHeight;
+                const adjustHeight: number = pixelToPoint((this.parent.rowHeight - taskbarHeight) / 4.5);
+                for (let i: number = 0; i < baselineDescriptors.length; i++) {
+                    const descriptor: IBaselineDescriptor = baselineDescriptors[i as number];
+                    if (!isNullOrUndefined(descriptor.duration) && descriptor.duration == 0) {
+                        this.drawMilestone(
+                            page, startPoint, detail, cumulativeWidth, taskbar, true, rowHeight, font,
+                            descriptor, baselineDescriptors.length, i, adjustHeight);
                     }
                     else {
-                        taskGraphics.drawRectangle(baselinePen, baselineBrush, startPoint.x + pixelToPoint(taskbar.baselineLeft - cumulativeWidth) + 0.5, startPoint.y + adjustHeight + pixelToPoint(taskbarHeight + 3), pixelToPoint(taskbar.baselineWidth), pixelToPoint(this.baselineHeight));
+                        const baselineLayout: { yOffset: number; height: number } =
+                            this.getBaselineVerticalLayout(taskbar, baselineDescriptors.length, i, adjustHeight);
+                        const baselineTop: number = adjustHeight + pixelToPoint(taskbarHeight + 3) + baselineLayout.yOffset;
+                        if (this.isAutoFit()) {
+                            taskGraphics.drawRectangle(
+                                baselinePen, baselineBrush,startPoint.x + (descriptor.left - cumulativeWidth) + 0.5,
+                                startPoint.y + baselineTop, (descriptor.width), baselineLayout.height);
+                        }
+                        else {
+                            taskGraphics.drawRectangle(
+                                baselinePen, baselineBrush, startPoint.x + pixelToPoint(descriptor.left - cumulativeWidth) + 0.5,
+                                startPoint.y + baselineTop, pixelToPoint(descriptor.width), baselineLayout.height);
+                        }
                     }
                 }
             }
@@ -1578,6 +1893,165 @@ export class PdfGanttTaskbarCollection {
             font = new PdfStandardFont(fontFamily, fontSize, fontStyle);
         }
         return font;
+    }
+
+    /**
+     * @param {PdfGraphics} taskGraphics .
+     * @param {PointF} startPoint .
+     * @param {TimelineDetails} detail .
+     * @param {number} cumulativeWidth .
+     * @param {PdfGanttTaskbarCollection} taskbar .
+     * @param {number} adjustHeight .
+     * @returns {void}
+     * Draw the rollup taskbars for a parent task row below the parent taskbar.
+     */
+    private drawRollupTaskbars(
+        taskGraphics: PdfGraphics, startPoint: PointF, detail: TimelineDetails, cumulativeWidth: number,
+        taskbar: PdfGanttTaskbarCollection, adjustHeight: number
+    ): void {
+        const rollupTaskbars: PdfRollupTaskbarDescriptor[] = taskbar.rollupTaskbars;
+
+        if (isNullOrUndefined(rollupTaskbars) || rollupTaskbars.length === 0) {
+            return;
+        }
+
+        const isAutoFit: boolean = this.isAutoFit();
+        let rollupY: number = startPoint.y + adjustHeight + pixelToPoint(taskbar.height + 2);
+        const rollupHeight: number = pixelToPoint(2);
+
+        if (!taskbar.isAutoSchedule && taskbar.isParentTask) {
+            // Added rollup height and 2px padding for manual parent task to avoid overlapping with the manual taskbar
+            rollupY = rollupY + rollupHeight + pixelToPoint(2);
+        }
+
+        rollupTaskbars.forEach((rollup: PdfRollupTaskbarDescriptor) => {
+
+            const childTaskbar: PdfGanttTaskbarCollection = rollup.childTaskbar;
+
+            if (rollup.isMilestone) {
+
+                if (
+                    isNullOrUndefined(rollup.startDate) ||
+                    detail.startDate > rollup.startDate ||
+                    detail.endDate < rollup.startDate
+                ) {
+                    return;
+                }
+
+                const milestoneSize: number = pixelToPoint(5);
+
+                const milestonePen: PdfPen =
+                    new PdfPen(childTaskbar.milestoneColor);
+
+                const milestoneBrush: PdfBrush =
+                    new PdfSolidBrush(childTaskbar.milestoneColor);
+
+                const milestoneCenterX: number =
+                    startPoint.x + (
+                        isAutoFit
+                            ? rollup.left - cumulativeWidth
+                            : pixelToPoint(rollup.left - cumulativeWidth)
+                    );
+
+                const milestoneCenterY: number =
+                    rollupY + pixelToPoint(1);
+
+                taskGraphics.save();
+                taskGraphics.translateTransform(
+                    milestoneCenterX,
+                    milestoneCenterY
+                );
+
+                taskGraphics.rotateTransform(45);
+
+                taskGraphics.drawRectangle(
+                    milestonePen,
+                    milestoneBrush,
+                    -milestoneSize / 2,
+                    -milestoneSize / 2,
+                    milestoneSize,
+                    milestoneSize
+                );
+
+                taskGraphics.restore();
+                return;
+            }
+
+            const rollupLeft: number =
+                Math.max(rollup.left, cumulativeWidth);
+
+            const rollupRight: number =
+                Math.min(
+                    rollup.left + rollup.width,
+                    cumulativeWidth + detail.totalWidth
+                );
+
+            if (rollupRight <= rollupLeft) {
+                return;
+            }
+
+            const x: number =
+                startPoint.x + (
+                    isAutoFit
+                        ? rollupLeft - cumulativeWidth
+                        : pixelToPoint(rollupLeft - cumulativeWidth)
+                );
+
+            const width: number =
+                isAutoFit
+                    ? rollupRight - rollupLeft
+                    : pixelToPoint(rollupRight - rollupLeft);
+
+            const rollupPen: PdfPen =
+                new PdfPen(childTaskbar.taskBorderColor);
+
+            const rollupBrush: PdfBrush =
+                new PdfSolidBrush(childTaskbar.taskColor);
+
+            taskGraphics.drawRectangle(
+                rollupPen,
+                rollupBrush,
+                x,
+                rollupY,
+                width,
+                rollupHeight
+            );
+
+            const progressRight: number = Math.min(
+                rollupRight,
+                rollup.left + rollup.progressWidth
+            );
+
+            if (progressRight > rollupLeft) {
+
+                const progressPen: PdfPen =
+                    new PdfPen(childTaskbar.progressColor);
+
+                const progressBrush: PdfBrush =
+                    new PdfSolidBrush(childTaskbar.progressColor);
+
+                const progressX: number =
+                    startPoint.x + (
+                        isAutoFit
+                            ? rollupLeft - cumulativeWidth
+                            : pixelToPoint(rollupLeft - cumulativeWidth)
+                    );
+
+                const progressWidth: number =
+                    isAutoFit
+                        ? progressRight - rollupLeft
+                        : pixelToPoint(progressRight - rollupLeft);
+
+                taskGraphics.drawRectangle(
+                    progressPen,
+                    progressBrush,
+                    progressX,
+                    rollupY,
+                    progressWidth,
+                    rollupHeight
+                );
+            }
+        });
     }
 
     /* eslint-enable */
@@ -1649,8 +2123,11 @@ export class PdfGanttTaskbarCollection {
                 if (result.actualSize.width > 0) {
                     const fontColor: PdfPen = null;
                     const ganttStyle : IGanttStyle = this.parent.pdfExportModule['helper']['exportProps'].ganttStyle;
-                    const fontBrush: PdfBrush = new PdfSolidBrush((ganttStyle && ganttStyle.label && ganttStyle.label.fontBrush) ?
+                    let fontBrush: PdfBrush = new PdfSolidBrush((ganttStyle && ganttStyle.label && ganttStyle.label.fontBrush) ?
                         ganttStyle.label.fontBrush : this.labelColor);
+                    if (this.isInactive) {
+                        fontBrush = new PdfSolidBrush(new PdfColor(200, 200, 200));
+                    }
                     /* eslint-disable-next-line */
                     let labelBrush :PdfBrush = null;
                     if (!isNullOrUndefined(ganttStyle) && !isNullOrUndefined(ganttStyle.label) &&
@@ -1964,7 +2441,7 @@ export class PdfGanttTaskbarCollection {
                 if (result.actualSize.width > 0) {
                     const fontColor: PdfPen = null;
                     /* eslint-disable-next-line */
-                    const fontBrush: PdfBrush = new PdfSolidBrush((ganttStyle && ganttStyle.label && ganttStyle.label.fontBrush) ?
+                    let fontBrush: PdfBrush = new PdfSolidBrush((ganttStyle && ganttStyle.label && ganttStyle.label.fontBrush) ?
                         ganttStyle.label.fontBrush : this.labelColor);
                     /* eslint-disable-next-line */
                     let labelBrush :PdfBrush = null;
@@ -2312,15 +2789,22 @@ export class PdfGanttTaskbarCollection {
                                        startPoint.y + adjustHeight, pixelToPoint(3), pixelToPoint(this.height));
         }
     }
+
     public getMilestoneCenterOffset(): number {
         const adjustHeight: number = this.parent.renderBaseline ?
             pixelToPoint((this.parent.rowHeight - this.height) / 3.0) :
             pixelToPoint((this.parent.rowHeight - this.height) / 2.0);
         const milestoneSize: number = pixelToPoint(Math.floor(this.parent.chartRowsModule.taskBarHeight * 0.8));
-        return adjustHeight - (this.parent.chartRowsModule.taskBarHeight * 0.7) / 2 + milestoneSize / Math.sqrt(2);
+        return this.getMilestoneVerticalOffset(adjustHeight) + milestoneSize / Math.sqrt(2);
+    }
+
+    private getMilestoneVerticalOffset(adjustHeight: number): number {
+        return adjustHeight - (this.parent.chartRowsModule.taskBarHeight * 0.7) / 2;
     }
 
     /**
+     * Draws milestone taskbar elements, including baseline milestones when requested.
+     *
      * @param {PdfPage} page .
      * @param {PointF} startPoint .
      * @param {TimelineDetails} detail .
@@ -2329,21 +2813,38 @@ export class PdfGanttTaskbarCollection {
      * @param {boolean} isBaseline .
      * @param {number} rowHeight .
      * @param {PdfFont} font .
+     * @param {IBaselineDescriptor} baselineDescriptor .
+     * @param {number} baselines .
+     * @param {number} baselineSlot .
+     * @param {number} baselineAdjustHeight .
      * @returns {void}
     Draw milestone task
      */
     private drawMilestone(page: PdfPage, startPoint: PointF, detail: TimelineDetails,
                           cumulativeWidth: number, taskbar: PdfGanttTaskbarCollection, isBaseline: boolean,
-                          rowHeight: number, font: PdfFont): void {
-        if (detail.startDate <= this.startDate && this.startDate <= detail.endDate) {
+                          rowHeight: number, font: PdfFont, baselineDescriptor?: IBaselineDescriptor, baselines?: number,
+                          baselineSlot?: number, baselineAdjustHeight?: number): void {
+        const milestoneDate: Date = isBaseline ?
+            (!isNullOrUndefined(baselineDescriptor) ? baselineDescriptor.startDate : this.baselineStartDate) : this.startDate;
+        if (!isNullOrUndefined(milestoneDate) && detail.startDate <= milestoneDate && milestoneDate <= detail.endDate) {
             const taskGraphics: PdfGraphics = page.graphics;
             const pageIndex: number = page.section.indexOf(page);
             this.taskStartPoint = Object.assign({}, startPoint);
-            const milestonePen: PdfPen = new PdfPen(this.milestoneColor);
+            let milestonePen: PdfPen = new PdfPen(this.milestoneColor);
+            let milestoneBrush: PdfBrush = new PdfSolidBrush(this.milestoneColor);
+            if (this.isInactive) {
+                const base: PdfColor = this.milestoneColor;
+                const light: PdfColor = new PdfColor(
+                    Math.round((base['redColor'] + 255) / 2),
+                    Math.round((base['greenColor'] + 255) / 2),
+                    Math.round((base['blueColor'] + 255) / 2)
+                );
+                milestonePen = new PdfPen(light);
+                milestoneBrush = new PdfSolidBrush(light);
+            }
             const adjustHeightforBaselineMilesone: number = pixelToPoint(((this.parent.rowHeight - this.height) / 3.0));
             const adjustHeightforMilesone: number = pixelToPoint(((this.parent.rowHeight - this.height) / 2.0));
             const adjustHeight: number = this.parent.renderBaseline ? adjustHeightforBaselineMilesone : adjustHeightforMilesone;
-            const milestoneBrush: PdfBrush = new PdfSolidBrush(this.milestoneColor);
             const baselinePen: PdfPen = new PdfPen(this.baselineBorderColor);
             const baselineBrush: PdfBrush = new PdfSolidBrush(this.baselineColor);
             taskGraphics.save(); //saving graphics state
@@ -2351,26 +2852,42 @@ export class PdfGanttTaskbarCollection {
             if (!isBaseline) {
                 if (this.isAutoFit()) {
                     taskGraphics.translateTransform(startPoint.x + (this.left - cumulativeWidth),
-                                                    startPoint.y + adjustHeight - (this.parent.chartRowsModule.taskBarHeight * 0.7) / 2);
+                                                    startPoint.y + this.getMilestoneVerticalOffset(adjustHeight));
                 }
                 else {
                     taskGraphics.translateTransform(startPoint.x + pixelToPoint(this.left - cumulativeWidth),
-                                                    startPoint.y + adjustHeight - (this.parent.chartRowsModule.taskBarHeight * 0.7) / 2);
+                                                    startPoint.y + this.getMilestoneVerticalOffset(adjustHeight));
                 }
             }
             if (isBaseline) {
+                const baselineLeft: number = !isNullOrUndefined(baselineDescriptor) ?
+                    baselineDescriptor.left : taskbar.baselineLeft;
+                const slot: number = !isNullOrUndefined(baselineSlot) ?
+                    baselineSlot : (!isNullOrUndefined(baselineDescriptor) ? baselineDescriptor.index : 0);
+                const baselineLayout: { yOffset: number; height: number } =
+                    this.getBaselineVerticalLayout(taskbar, baselines || 1, slot, adjustHeight);
+                const baselineTop: number = adjustHeight + this.getBaselineStartOffset(taskbar) + baselineLayout.yOffset;
                 if (this.isAutoFit()) {
-                    taskGraphics.translateTransform(startPoint.x + (taskbar.baselineLeft - cumulativeWidth),
-                                                    startPoint.y + adjustHeight - (this.parent.chartRowsModule.taskBarHeight * 0.7) / 2);
+                    taskGraphics.translateTransform(startPoint.x + (baselineLeft - cumulativeWidth),
+                                                    startPoint.y + baselineTop + (baselineLayout.height / 2));
                 }
                 else {
-                    taskGraphics.translateTransform(startPoint.x + pixelToPoint(taskbar.baselineLeft - cumulativeWidth),
-                                                    startPoint.y + adjustHeight - (this.parent.chartRowsModule.taskBarHeight * 0.7) / 2);
+                    taskGraphics.translateTransform(startPoint.x + pixelToPoint(baselineLeft - cumulativeWidth),
+                                                    startPoint.y + baselineTop + (baselineLayout.height / 2));
                 }
             }
             taskGraphics.rotateTransform(45); //apply rotation
-            if (this.parent.renderBaseline && this.baselineStartDate && this.baselineEndDate && isBaseline) {
-                taskGraphics.drawRectangle(baselinePen, baselineBrush, 2, 2, pixelToPoint(height), pixelToPoint(height));
+            const hasBaselineDates: boolean = !isNullOrUndefined(baselineDescriptor) ?
+                !isNullOrUndefined(baselineDescriptor.startDate) && !isNullOrUndefined(baselineDescriptor.endDate) :
+                !isNullOrUndefined(this.baselineStartDate) && !isNullOrUndefined(this.baselineEndDate);
+            if (this.parent.renderBaseline && hasBaselineDates && isBaseline) {
+                const slot: number = !isNullOrUndefined(baselineSlot) ?
+                    baselineSlot : (!isNullOrUndefined(baselineDescriptor) ? baselineDescriptor.index : 0);
+                const baselineLayout: { yOffset: number; height: number } =
+                    this.getBaselineVerticalLayout(taskbar, baselines || 1, slot, adjustHeight);
+                taskGraphics.drawRectangle(
+                    baselinePen, baselineBrush, -(baselineLayout.height / 2), -(baselineLayout.height / 2),
+                    baselineLayout.height, baselineLayout.height);
             }
             if (!isBaseline) {
                 taskGraphics.drawRectangle(milestonePen, milestoneBrush, 0, 0, pixelToPoint(height), pixelToPoint(height));
@@ -2403,4 +2920,26 @@ export class PdfGanttTaskbarCollection {
             this.endPage = this.startPage = pageIndex;
         }
     }
+}
+/**
+ * @hidden
+ */
+export interface PdfRollupTaskbarDescriptor {
+    /** Child PDF taskbar that supplies the rollup's style and timeline values. */
+    childTaskbar: PdfGanttTaskbarCollection;
+
+    /** Child taskbar position on the PDF timeline. */
+    left: number;
+
+    /** Child taskbar width on the PDF timeline. */
+    width: number;
+
+    /** Child progress width on the PDF timeline. */
+    progressWidth: number;
+
+    /** Whether the child is rendered as a milestone. */
+    isMilestone: boolean;
+
+    /** Child milestone date, used to select the PDF timeline segment. */
+    startDate?: Date;
 }

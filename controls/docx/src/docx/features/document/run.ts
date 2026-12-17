@@ -14,6 +14,7 @@ import { FeatureInline } from './feature-inline';
 import { FeatureRunLeaf } from './feature-run-leaf';
 import { elementChildren, isWml, textContent, wmlAttr, wmlElement, xmlSpaceIsPreserve, xmlSpacePreserve } from './wml';
 
+
 // ---------------------------------------------------------------------------
 // Break leaf — ECMA-376-1 §17.3.3.1–2; CT_Br / ST_BrType / ST_BrClear
 // ---------------------------------------------------------------------------
@@ -305,10 +306,11 @@ class Run implements CharacterFormatHost {
         return this.leaves;
     }
     /**
+     * Replace inner content; used by feature modules.
+     *
      * @param {RunLeaf[]} leaves - The leaves.
      * @returns {void} Nothing is returned.
      * @private
-     * Replace inner content; used by feature modules.
      */
     setLeaves(leaves: RunLeaf[]): void {
         this.mutate();
@@ -348,7 +350,7 @@ class Run implements CharacterFormatHost {
      * @param {BreakClearType} clear - Text-wrapping clear; default {@link BreakClearType.None}.
      *   Only meaningful for Line / TextWrappingBreak.
      * @returns {BreakLeaf} The break leaf view (not `this`).
-     * @throws {@link DocxError} `content/invalid-break` if a non-`None` clear is set on Page or Column.
+     * @throws {DocxError} `content/invalid-break` if a non-`None` clear is set on Page or Column.
      *
      * @example
      * ```ts
@@ -376,7 +378,7 @@ class Run implements CharacterFormatHost {
      *   Only meaningful for Line / TextWrappingBreak.
      * @returns {BreakLeaf} The break leaf view.
      * @throws RangeError if `index` is out of range.
-     * @throws {@link DocxError} `content/invalid-break` if a non-`None` clear is set on Page or Column.
+     * @throws {DocxError} `content/invalid-break` if a non-`None` clear is set on Page or Column.
      *
      * @public
      */
@@ -409,9 +411,10 @@ class Run implements CharacterFormatHost {
         this.leaves = [{ type: 'text', text: value, xmlSpacePreserve: needsXmlSpacePreserve(value) }];
     }
     /**
+     * Advanced hatch: `w:r` tree. Unstable; prefer semantic properties.
+     *
      * @returns {OpenXmlElement} The result.
      * @private
-     * Advanced hatch: `w:r` tree. Unstable; prefer semantic properties.
      */
     toOpenXml(): OpenXmlElement {
         return serializeRun(this);
@@ -452,6 +455,7 @@ class Run implements CharacterFormatHost {
             extraAttributes: this.extraAttributes,
             leaves: this.leaves,
             rPrExtra: cf.rPrExtra,
+            biDirectionalOverrideValue: cf.biDirectionalOverrideValue,
             styleIdValue: cf.styleIdValue,
             boldValue: cf.boldValue,
             italicValue: cf.italicValue,
@@ -464,6 +468,7 @@ class Run implements CharacterFormatHost {
             fontSizeBidiValue: cf.fontSizeBidiValue,
             textColorValue: cf.textColorValue,
             textColorTheme: cf.textColorTheme,
+            textColorThemeTint: cf.textColorThemeTint,
             highlightValue: cf.highlightValue,
             shadingValue: cf.shadingValue,
             underlineStyleValue: cf.underlineStyleValue,
@@ -490,7 +495,17 @@ class Run implements CharacterFormatHost {
             emphasisValue: cf.emphasisValue,
             textEffectValue: cf.textEffectValue,
             specVanishValue: cf.specVanishValue,
-            snapToGridValue: cf.snapToGridValue
+            snapToGridValue: cf.snapToGridValue,
+
+            ligaturesValue: cf.ligaturesValue,
+
+            numberFormValue: cf.numberFormValue,
+
+            numberSpacingValue: cf.numberSpacingValue,
+
+            stylisticSetValue: cf.stylisticSetValue,
+
+            contextualAlternatesValue: cf.contextualAlternatesValue
         };
     }
 }
@@ -526,6 +541,7 @@ function parseRun(el: OpenXmlElement, owner: RunOwner): Run {
             fontSizeBidiValue: characterFormatData.fontSizeBidiValue,
             textColorValue: characterFormatData.textColorValue,
             textColorTheme: characterFormatData.textColorTheme,
+            textColorThemeTint: characterFormatData.textColorThemeTint,
             highlightValue: characterFormatData.highlightValue,
             shadingValue: characterFormatData.shadingValue,
             underlineStyleValue: characterFormatData.underlineStyleValue,
@@ -552,7 +568,17 @@ function parseRun(el: OpenXmlElement, owner: RunOwner): Run {
             emphasisValue: characterFormatData.emphasisValue,
             textEffectValue: characterFormatData.textEffectValue,
             specVanishValue: characterFormatData.specVanishValue,
-            snapToGridValue: characterFormatData.snapToGridValue
+            snapToGridValue: characterFormatData.snapToGridValue,
+
+            ligaturesValue: characterFormatData.ligaturesValue,
+
+            numberFormValue: characterFormatData.numberFormValue,
+
+            numberSpacingValue: characterFormatData.numberSpacingValue,
+
+            stylisticSetValue: characterFormatData.stylisticSetValue,
+
+            contextualAlternatesValue: characterFormatData.contextualAlternatesValue
         });
     }
     else {
@@ -572,6 +598,7 @@ function parseRun(el: OpenXmlElement, owner: RunOwner): Run {
             fontSizeBidiValue: undefined,
             textColorValue: undefined,
             textColorTheme: undefined,
+            textColorThemeTint: undefined,
             highlightValue: undefined,
             shadingValue: undefined,
             underlineStyleValue: undefined,
@@ -598,7 +625,17 @@ function parseRun(el: OpenXmlElement, owner: RunOwner): Run {
             emphasisValue: undefined,
             textEffectValue: undefined,
             specVanishValue: undefined,
-            snapToGridValue: undefined
+            snapToGridValue: undefined,
+
+            ligaturesValue: undefined,
+
+            numberFormValue: undefined,
+
+            numberSpacingValue: undefined,
+
+            stylisticSetValue: undefined,
+
+            contextualAlternatesValue: undefined
         });
     }
     return run;

@@ -24,4 +24,3 @@ export * from './loading-indicator';
 export * from './loading-indicator-model';
 export * from './dom-virtualization-settings';
 export * from './dom-virtualization-settings-model';
-export * from './webmcp-settings';

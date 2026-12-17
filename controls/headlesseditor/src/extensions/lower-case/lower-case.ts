@@ -8,8 +8,8 @@
  * add a CSS `text-transform` style. Use a real CSS mark for that.
  */
 
-import { defineExtension } from '../define-extension';
-import { ExtensionOptions, ExtensionDefinition, ExtensionScope } from '../types';
+import { defineExtension } from '../../core/extensions/define-extension';
+import { ExtensionDefinition } from '../../core/extensions/types';
 import { toLowerCaseCommand } from './commands/lower-case';
 import type { Command } from '../../core/commands/types';
 
@@ -25,7 +25,7 @@ import type { Command } from '../../core/commands/types';
  * This command transforms the literal text characters; it does NOT add a
  * CSS `text-transform` style. Use a real CSS mark for that behavior.
  *
- * @type {ExtensionDefinition<ExtensionOptions>}
+ * @type {ExtensionDefinition}
  *
  * @example
  * ```typescript
@@ -41,24 +41,13 @@ import type { Command } from '../../core/commands/types';
  *
  * @see toLowerCaseCommand for direct command usage
  */
-export const toLowerCaseExtension: ExtensionDefinition<ExtensionOptions> = defineExtension({
+export const toLowerCaseExtension: ExtensionDefinition = defineExtension({
     /**
      * Unique extension identifier used to register and reference this extension.
      *
      * @type {string}
      */
     name: 'toLowerCase',
-
-    /**
-     * Adds options to the To Lower Case extension.
-     *
-     * @returns {ExtensionOptions} The options added to this extension.
-     */
-    defineOptions(): ExtensionOptions {
-        return {
-            htmlAttributes: {}
-        };
-    },
 
     /**
      * Contributes the `toLowerCase` command.

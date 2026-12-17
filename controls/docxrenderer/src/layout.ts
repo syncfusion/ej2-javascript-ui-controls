@@ -5705,10 +5705,13 @@ export class Layout {
         }
     }
 
-    private splitByCharacter(lineWidget: LineWidget, textElement: TextElementBox, text: string, width: number, characterFormat: WCharacterFormat): void {
+    private splitByCharacter(lineWidget: LineWidget, textElement: TextElementBox, text: string, width: number, characterFormat: WCharacterFormat, splitRemainderByWord: boolean = false): void {
         const paragraph: ParagraphWidget = lineWidget.paragraph;
         let atleastSpacing: number = paragraph.paragraphFormat.lineSpacingType === 'AtLeast' ? paragraph.paragraphFormat.afterSpacing : 0;
-        let index: number = this.getTextSplitIndexByCharacter(this.viewer.clientArea.width, this.viewer.clientActiveArea.width, text, width, characterFormat, textElement.scriptType);
+        let index: number = splitRemainderByWord ? this.getSplitIndexIncludingWordEndSpace(text, characterFormat, textElement.scriptType) : -1;
+        if (index < 0) {
+            index = this.getTextSplitIndexByCharacter(this.viewer.clientArea.width, this.viewer.clientActiveArea.width, text, width, characterFormat, textElement.scriptType);
+        }
         // if the index is zero, no need to split text by character. so, we can avoid the empty text element creation.
         if (index === 0 && textElement.previousNode instanceof ImageElementBox && textElement.previousNode.textWrappingType === "Right") {
             return;
@@ -5759,6 +5762,9 @@ export class Layout {
             this.addSplittedLineWidget(lineWidget, indexOf);
             if (textElement.width === 0) {
                 lineWidget.children.splice(indexOf, 1);
+            }
+            if (splitRemainderByWord && splittedElement.line) {
+                this.splitTextElementWordByWord(splittedElement);
             }
         } else {
             //Adds the last text element on inline to line elements collection
@@ -5873,7 +5879,9 @@ export class Layout {
             index = characterUptoWS;
             //Checks whether text not starts with white space. If starts with white space, no need to check previous text blocks.
             if (index > 0) {
-                textWidth = this.documentHelper.textHelper.measureTextExcludingSpaceAtEnd(text.slice(0, index), characterFormat, element.scriptType);
+                textWidth = this.isAfterNonBreakingSpaceAndSpaces(element)
+                    ? this.documentHelper.textHelper.getWidth(text.slice(0, index), characterFormat, element.scriptType)
+                    : this.documentHelper.textHelper.measureTextExcludingSpaceAtEnd(text.slice(0, index), characterFormat, element.scriptType);
             }
             // The cell width is stored with limited precision, so a word that exactly fits the cell can measure wider by a negligible amount.
             // Such a word should not be treated as exceeding the available width, otherwise it is split by character.
@@ -5914,7 +5922,7 @@ export class Layout {
         } else if (this.isRtlNonBreakableNumeric(element, text)) {
             this.addSplittedLineWidget(lineWidget, lineWidget.children.indexOf(element) - 1);
         } else {
-            this.splitByCharacter(lineWidget, element, text, width, characterFormat);
+            this.splitByCharacter(lineWidget, element, text, width, characterFormat, this.isAfterNonBreakingSpaceAndSpaces(element));
         }
     }
 
@@ -7525,6 +7533,98 @@ export class Layout {
         }
     }
 
+    private isAfterNonBreakingSpaceAndSpaces(element: TextElementBox): boolean {
+        let spaceCount: number = 0;
+        let previous: ElementBox = element.previousElement;
+        while (previous instanceof TextElementBox && !(previous instanceof ListTextElementBox)) {
+            const previousText: string = previous.text;
+            for (let i: number = previousText.length - 1; i >= 0; i--) {
+                if (previousText[i] === ' ') {
+                    spaceCount++;
+                } else {
+                    return spaceCount > 1 && previousText.charCodeAt(i) === 160;
+                }
+            }
+            previous = previous.previousElement;
+        }
+        return false;
+    }
+    private isNonBreakingSpacePrecededBySpace(element: TextElementBox): boolean {
+        let spaceCount: number = 0;
+        let previous: ElementBox = element.previousElement;
+        while (previous instanceof TextElementBox && !(previous instanceof ListTextElementBox)) {
+            const previousText: string = previous.text;
+            for (let i: number = previousText.length - 1; i >= 0; i--) {
+                if (previousText[i] === ' ') {
+                    spaceCount++;
+                } else if (spaceCount > 1 && previousText.charCodeAt(i) === 160) {
+                    if (i > 0) {
+                        return previousText[i - 1] === ' ';
+                    }
+                    let before: ElementBox = previous.previousElement;
+                    while (before instanceof TextElementBox && before.text.length === 0) {
+                        before = before.previousElement;
+                    }
+                    return before instanceof TextElementBox && before.text.charAt(before.text.length - 1) === ' ';
+                } else {
+                    return false;
+                }
+            }
+            previous = previous.previousElement;
+        }
+        return false;
+    }
+    private splitBeforeNonBreakingUnit(line: LineWidget, index: number): number {
+        let j: number = index - 1;
+        while (j >= 0 && line.children[j] instanceof TextElementBox && /^[ \u00a0]*$/.test((line.children[j] as TextElementBox).text)) {
+            j--;
+        }
+        if (j < 0 || !(line.children[j] instanceof TextElementBox)) {
+            return -1;
+        }
+        const wordElement: TextElementBox = line.children[j] as TextElementBox;
+        const text: string = wordElement.text;
+        const splitIndex: number = text.replace(/[ \u00a0]+$/, '').lastIndexOf(' ') + 1;
+        if (splitIndex > 0) {
+            const splittedElement: TextElementBox = new TextElementBox();
+            splittedElement.text = text.substr(splitIndex);
+            splittedElement.characterFormat.copyFormat(wordElement.characterFormat);
+            splittedElement.characterRange = wordElement.characterRange;
+            splittedElement.scriptType = wordElement.scriptType;
+            splittedElement.line = line;
+            if (wordElement.revisionLength > 0) {
+                this.updateRevisionForSplittedElement(wordElement, splittedElement, true);
+            }
+            wordElement.text = text.substr(0, splitIndex);
+            this.documentHelper.textHelper.getTextSize(splittedElement, wordElement.characterFormat);
+            wordElement.width -= splittedElement.width;
+            wordElement.trimEndWidth = this.documentHelper.textHelper.getWidth(LayoutHelperMethods.trimEnd(wordElement.text), wordElement.characterFormat, wordElement.scriptType);
+            wordElement.height = splittedElement.height;
+            line.children.splice(j + 1, 0, splittedElement);
+            if (!isNullOrUndefined(line.layoutedElements)) {
+                line.layoutedElements.splice(j + 1, 0, splittedElement);
+            }
+            return j + 1;
+        }
+        if (j > 0) {
+            const before: ElementBox = line.children[j - 1];
+            if (before instanceof TextElementBox && /[ -]$/.test(before.text)) {
+                return j;
+            }
+        }
+        return -1;
+    }
+    private getSplitIndexIncludingWordEndSpace(text: string, characterFormat: WCharacterFormat, scriptType: FontScriptType): number {
+        const wordEnd: number = text.indexOf(' ') + 1;
+        if (wordEnd <= 0 || this.documentHelper.textHelper.getWidth(text.substring(0, wordEnd), characterFormat, scriptType) <= this.viewer.clientActiveArea.width) {
+            return -1;
+        }
+        let index: number = 0;
+        while (index + 2 < wordEnd && this.documentHelper.textHelper.getWidth(text.substring(0, index + 1), characterFormat, scriptType) <= this.viewer.clientActiveArea.width) {
+            index++;
+        }
+        return index;
+    }
     private checkPreviousElement(line: LineWidget, index: number): boolean {
         let paragraph: ParagraphWidget = line.paragraph;
         let isSplitByWord: boolean = false;
@@ -7537,6 +7637,16 @@ export class Layout {
                 lastTextElement = i;
                 if (text.length > 0 && (text[text.length - 1] === ' ' || text[text.length - 1] === '-')) {
                     if (i === index - 1) {
+                        if (line.children[index] instanceof TextElementBox && this.isAfterNonBreakingSpaceAndSpaces(line.children[index] as TextElementBox)) {
+                            const unitStart: number = this.isNonBreakingSpacePrecededBySpace(line.children[index] as TextElementBox)
+                                ? this.splitBeforeNonBreakingUnit(line, index) : -1;
+                            if (unitStart > 0) {
+                                lastTextElement = unitStart - 1;
+                                isSplitByWord = true;
+                                break;
+                            }
+                            return false;
+                        }
                         if (this.isWrapText && this.viewer.clientActiveArea.x + this.viewer.clientActiveArea.width === this.viewer.clientActiveArea.right) {
                             this.isWrapText = false;
                         }

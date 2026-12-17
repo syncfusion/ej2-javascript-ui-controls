@@ -24,6 +24,7 @@ export class CellRenderer implements ICellRenderer<Column> {
     protected localizer: L10n;
     protected formatter: IValueFormatter;
     protected parent: IGrid;
+    private reusedTemplateNode: HTMLElement;
 
     constructor(parent: IGrid, locator?: ServiceLocator) {
         this.localizer = locator.getService<L10n>('localization');
@@ -86,8 +87,27 @@ export class CellRenderer implements ICellRenderer<Column> {
                 (copied as { rowNumber?: number }).rowNumber = rowNumber;
             }
             if (isReactCompiler || isReactChild || isReactPrintGrid) {
-                cell.column.getColumnTemplate()(
-                    extend(copied, dummyData), this.parent, 'columnTemplate', templateID, this.parent[`${str}`], null, node);
+                const index: number = attributes[literals[0]] || (attributes as { index: number }).index;
+                const copied: object = { 'index': index };
+                const columnTemplateID: string = 'columnTemplate_' + index + '_' + cell.column.uid;
+                let existingPortal: { propName: string; containerInfo: HTMLElement } | undefined;
+                if (this.parent.isReactColumnVirtualScroll && this.parent.portals) {
+                    existingPortal = this.parent.portals.filter(
+                        (portal: { propName: string; containerInfo: HTMLElement }) =>
+                            portal.propName === columnTemplateID && portal.containerInfo
+                    )[0];
+                }
+                if (existingPortal) {
+                    this.reusedTemplateNode = existingPortal.containerInfo;
+
+                    if (this.parent.columnTemplateIDs.indexOf(columnTemplateID) === -1) {
+                        this.parent.columnTemplateIDs.push(columnTemplateID);
+                    }
+                }
+                else {
+                    cell.column.getColumnTemplate()(extend(copied, dummyData), this.parent, columnTemplateID, templateID, this.parent[`${str}`], null, node);
+                    this.parent.columnTemplateIDs.push(columnTemplateID);
+                }
             } else if (this.parent.isAngular) {
                 const columnTemplateID: string = 'template_' + attributes[literals[0]] + '_' + cell.column.uid;
                 result = cell.column.getColumnTemplate()(
@@ -103,7 +123,8 @@ export class CellRenderer implements ICellRenderer<Column> {
             this.parent.notify('template-result', { template: result });
             result = null;
             if (cell.column.templateOptions.enableAriaLabel) {
-                node.setAttribute('aria-label', (<HTMLElement>node).innerText + this.localizer.getConstant('TemplateCell') +
+                const templateNode: HTMLElement = this.reusedTemplateNode || <HTMLElement>node;
+                templateNode.setAttribute('aria-label', templateNode.innerText + this.localizer.getConstant('TemplateCell') +
                     this.localizer.getConstant('ColumnHeader') + cell.column.headerText);
             }
             return false;
@@ -206,6 +227,7 @@ export class CellRenderer implements ICellRenderer<Column> {
         const node: Element = this.element.cloneNode() as Element;
         let column: Column = cell.column;
         let fData: Object;
+        this.reusedTemplateNode = null;
         if (cell.isForeignKey) {
             fData = cell.foreignKeyData && cell.foreignKeyData[0] ? cell.foreignKeyData[0] : { [column.foreignKeyValue]: column.format ? null : '' };
         }
@@ -303,6 +325,10 @@ export class CellRenderer implements ICellRenderer<Column> {
         }
         if (this.parent.isFrozenGrid() && (!data || (data && !(<{key?: string}>data).key))) {
             addStickyColumnPosition(this.parent, column, node);
+        }
+        if (this.reusedTemplateNode) {
+            this.cloneAttributes(this.reusedTemplateNode, node);
+            return this.reusedTemplateNode;
         }
 
         return node;

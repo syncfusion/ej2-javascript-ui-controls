@@ -10,6 +10,14 @@ export interface WorkflowStickyNoteStyle {
     fill?: string;
 
     /**
+     * Defines the sticky-note text color. When not set, a readable color is chosen
+     * automatically from the fill color, independent of the theme.
+     *
+     * @default ''
+     */
+    textColor?: string;
+
+    /**
      * Defines the sticky-note border width.
      *
      * @default 1

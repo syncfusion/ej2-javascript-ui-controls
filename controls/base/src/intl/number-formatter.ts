@@ -354,7 +354,7 @@ export class NumberFormat {
      */
 
     private static roundTo(value: number, digits: number): string {
-        const factor = Math.pow(10, digits);
+        const factor: number = Math.pow(10, digits);
         return (Math.round(value * factor) / factor).toFixed(digits);
     }
 

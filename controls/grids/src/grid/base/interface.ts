@@ -7,7 +7,7 @@ import { Column, ColumnModel } from '../models/column';
 import {
     SortSettingsModel, TextWrapSettingsModel, SelectionSettingsModel,
     FilterSettingsModel, SearchSettingsModel, InfiniteScrollSettingsModel, ResizeSettingsModel,
-    DomVirtualizationSettingsModel, AdvancedFilterSettingsModel, FormulaSettingsModel, GridWebMcpSettingsModel
+    DomVirtualizationSettingsModel, AdvancedFilterSettingsModel, FormulaSettingsModel
 } from './grid-model';
 import { HighlightSettingsModel } from '../models/highlight-settings';
 import { PageSettingsModel, AggregateRowModel, ColumnChooserSettingsModel, ToolpanelSettingsModel } from '../models/models';
@@ -30,34 +30,6 @@ import { DropDownListModel, MultiSelectModel, ComboBoxModel } from '@syncfusion/
 import { NumericTextBoxModel, MaskedTextBoxModel, TextBoxModel } from '@syncfusion/ej2-inputs';
 import { FormValidator } from '@syncfusion/ej2-inputs';
 import { Data } from '../actions/data';
-import { DatePickerModel, DateTimePickerModel, TimePickerModel } from '@syncfusion/ej2-calendars';
-import { PdfStandardFont, PdfTrueTypeFont, PdfGridCell, PdfTextWebLink, PdfImage, PdfStringFormat, PdfGridRow, PdfHorizontalOverflowType } from '@syncfusion/ej2-pdf-export';
-import { Matrix, FocusStrategy } from '../services/focus-strategy';
-import { CheckBoxFilterBase } from '../common/checkbox-filter-base';
-import {
-    PdfPageSize, PageOrientation, ContentType, PdfPageNumberType, PdfDashStyle,
-    PdfHAlign, PdfVAlign
-} from './enum';
-import { FlMenuOptrUI } from '../renderer/filter-menu-operator';
-import { Dialog, DialogModel } from '@syncfusion/ej2-popups';
-import { ColumnsModel, QueryBuilder, RuleModel, Validation as QueryBuilderValidation } from '@syncfusion/ej2-querybuilder';
-import { Render } from '../renderer/render';
-import { DetailRow } from '../actions/detail-row';
-import { Print } from '../actions/print';
-import { Clipboard } from '../actions/clipboard';
-import { PdfPaddings } from '@syncfusion/ej2-pdf-export';
-import { AutoCompleteModel } from '@syncfusion/ej2-dropdowns';
-import { Page } from '../actions/page';
-import { Scroll } from '../actions/scroll';
-import { Aggregate } from '../actions/aggregate';
-import { InfiniteScroll } from '../actions/infinite-scroll';
-import { Filter } from '../actions/filter';
-import { AdvancedFilter } from '../actions/advanced-filter';
-import { Reorder } from '../actions/reorder';
-import { ContextMenu } from '../actions/context-menu';
-import { FilterMenuRenderer } from '../renderer/filter-menu-renderer';
-import { ColumnChooser, Search, SideBar } from '../..';
-import { WebMcpGrid } from '../actions/webmcp-adapter';
 
 /**
  * A single occurrence of the Find query in a Grid cell.
@@ -106,6 +78,33 @@ export interface FindNavigateEventArgs {
     /** Active occurrence after navigation. */
     activeMatch: FindMatch;
 }
+import { DatePickerModel, DateTimePickerModel, TimePickerModel } from '@syncfusion/ej2-calendars';
+import { PdfStandardFont, PdfTrueTypeFont, PdfGridCell, PdfTextWebLink, PdfImage, PdfStringFormat, PdfGridRow, PdfHorizontalOverflowType } from '@syncfusion/ej2-pdf-export';
+import { Matrix, FocusStrategy } from '../services/focus-strategy';
+import { CheckBoxFilterBase } from '../common/checkbox-filter-base';
+import {
+    PdfPageSize, PageOrientation, ContentType, PdfPageNumberType, PdfDashStyle,
+    PdfHAlign, PdfVAlign
+} from './enum';
+import { FlMenuOptrUI } from '../renderer/filter-menu-operator';
+import { Dialog, DialogModel } from '@syncfusion/ej2-popups';
+import { ColumnsModel, QueryBuilder, RuleModel, Validation as QueryBuilderValidation } from '@syncfusion/ej2-querybuilder';
+import { Render } from '../renderer/render';
+import { DetailRow } from '../actions/detail-row';
+import { Print } from '../actions/print';
+import { Clipboard } from '../actions/clipboard';
+import { PdfPaddings } from '@syncfusion/ej2-pdf-export';
+import { AutoCompleteModel } from '@syncfusion/ej2-dropdowns';
+import { Page } from '../actions/page';
+import { Scroll } from '../actions/scroll';
+import { Aggregate } from '../actions/aggregate';
+import { InfiniteScroll } from '../actions/infinite-scroll';
+import { Filter } from '../actions/filter';
+import { AdvancedFilter } from '../actions/advanced-filter';
+import { Reorder } from '../actions/reorder';
+import { ContextMenu } from '../actions/context-menu';
+import { FilterMenuRenderer } from '../renderer/filter-menu-renderer';
+import { ColumnChooser, Search, SideBar } from '../..';
 
 /**
  * Specifies grid interfaces.
@@ -117,20 +116,6 @@ export interface IGrid extends Component<HTMLElement> {
     //public properties
     currentViewData?: Object[];
     currentAction?: ActionArgs;
-
-    /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     *
-     * @default false
-     */
-    enableWebMcp?: boolean;
-
-    /**
-     * Specifies the WebMCP settings for handling additional tools and configuration.
-     *
-     * @default {}
-     */
-    webMcpSettings?: GridWebMcpSettingsModel;
 
     /**
      * @hidden
@@ -380,7 +365,7 @@ export interface IGrid extends Component<HTMLElement> {
     allowSelection?: boolean;
 
     /**
-     * If `allowTextSelection` is set to true, enables text selection in rendered data cells using the browser's native text selection.
+     * If `allowTextSelection` is set to true, it allows selection of text in rendered data cells using native browser text selection.
      *
      * @default true
      */
@@ -434,6 +419,13 @@ export interface IGrid extends Component<HTMLElement> {
      * @default null
      */
     allowAdvancedFiltering?: boolean;
+
+    /**
+     * Specifies whether the inline query filtering is enabled or not.
+     *
+     * @default false
+     */
+    allowQueryFilter?: boolean;
 
     /**
      * Specifies the advancedFilterSettings for Grid.
@@ -912,20 +904,12 @@ export interface IGrid extends Component<HTMLElement> {
     reorderModule?: Reorder;
 
     columnChooserModule?: ColumnChooser;
-
     sideBarModule?: SideBar;
-
     toolPanelAggregates?: { field: string, type: string }[];
-
     enableToolPanel?: boolean;
-
     toolPanelSettings?: ToolpanelSettingsModel;
-
     openToolPanel?(id: string): void;
-
     closeToolPanel?(): void;
-
-    webMcpGridModule?: WebMcpGrid;
 
     expandedRows?: { [index: number]: IExpandedRow };
     registeredTemplate?: Object;
@@ -955,6 +939,7 @@ export interface IGrid extends Component<HTMLElement> {
     domVirtualClearActions?: string[];
     columnTemplateIDs?: string[];
     isLastRecordLoaded?: boolean;
+    isReactColumnVirtualScroll?: boolean;
 
     /**
      * @hidden
@@ -962,6 +947,7 @@ export interface IGrid extends Component<HTMLElement> {
      * @default null
      */
     contextMenuModule?: ContextMenu;
+    columnOffsets?: { [x: number]: number };
 
     //public methods
     getHeaderContent?(): Element;
@@ -1011,7 +997,6 @@ export interface IGrid extends Component<HTMLElement> {
     getCellFormula?(primaryKeyValue: string | number, field: string): string;
     setCellFormula?(primaryKeyValue: string | number, field: string, formula: string): void;
     getFormulaValue?(primaryKeyValue: string | number, field: string): FormulaValue | undefined;
-    getWebMcpTools?(toolNames?: string[]): WebMcpTool[];
     refreshFormulas?(): void;
     suspendFormulaRefresh?(): void;
     resumeFormulaRefresh?(): void;
@@ -1090,7 +1075,7 @@ export interface IGrid extends Component<HTMLElement> {
     refreshReactColumnTemplateByUid?(columnUid: string, renderTemplates?: boolean): void;
     refreshReactHeaderTemplateByUid?(columnUid: string): void;
     refreshGroupCaptionFooterTemplate?(): void;
-    refreshRowCellTemplates?(row: Element): void;
+    refreshRowCellTemplates?(row: Element, renderTemplates?: boolean): void;
     getAllDataRows?(includeBatch: boolean): Element[];
     getAllMovableDataRows?(includeBatch: boolean): Element[];
     getAllFrozenDataRows?(includeBatch: boolean): Element[];
@@ -1112,10 +1097,10 @@ export interface IGrid extends Component<HTMLElement> {
     findNext?(): void;
     findPrevious?(): void;
     goToMatch?(matchNumber: number): void;
-    clearActiveMatch?(): void;
+    clearCurrentMatch?(): void;
     clearFind?(): void;
     getTotalMatches?(): number;
-    getActiveMatch?(): FindMatch;
+    getCurrentMatch?(): FindMatch;
     findModule?: { find(searchString: string): void; refreshHighlights?(): void };
     deleteRecord?(fieldname?: string, data?: Object): void;
     deleteRecordAsync?(fieldname?: string, data?: Object): Promise<void>;
@@ -1194,6 +1179,9 @@ export interface IGrid extends Component<HTMLElement> {
     serverPdfExport?(url: string): void;
     getCurrentVisibleColumns?(isColVirtualization?: boolean): Column[];
     isRowDomVirtualization?(): boolean;
+    refreshColOffsets?(): void;
+    getVisibleColumnIndexes?(content?: HTMLElement): number[];
+    isColumnDomVirtualization?(): boolean;
     clearDomVirtualRowCache?(): void;
     recalcIndentWidth?(): void;
     /**
@@ -4047,75 +4035,6 @@ export interface FormulaDefinitionModel {
     field: string;
     formula: string;
     value?: FormulaValue;
-}
-
-/**
- * Defines the structure of a WebMCP tool, including its name, description,
- * and input/output JSON schemas used for tool registration and execution.
- */
-export interface WebMcpTool {
-    /**
-     * The unique identifier name of the WebMCP tool (e.g., 'editCell', 'getCellData').
-     */
-    name: string;
-    /**
-     * A description of the tool's functionality and purpose.
-     */
-    description: string;
-    /**
-     * The JSON schema object that defines the expected input parameters for the tool.
-     */
-    inputSchema: object;
-    /**
-     * The JSON schema object that defines the structure of the tool's output response.
-     */
-    outputSchema: object;
-    /**
-     * A readOnlyHint flag indicating whether the tool performs read-only operations without modifying state.
-     */
-    annotations: object;
-    /**
-     * A function that executes the tool's logic when invoked.
-     */
-    execute?: Function;
-}
-
-/**
- * Defines the result returned by a WebMCP tool execution,
- * containing the response content array and an optional error flag.
- *
- * @hidden
- */
-export interface WebMcpToolResponse {
-    content: { type: string; text: string }[];
-    isError?: boolean;
-}
-
-/**
- * Defines the event arguments for the `beforeWebMcpToolExecute` event.
- */
-export interface WebMcpToolExecuteEventArgs {
-    /**
-     * Specifies whether the tool execution should be cancelled.
-     */
-    cancel?: boolean;
-    /**
-     * Specifies the name of the WebMCP tool being executed (e.g. \`'editCell'\`, \`'getCellData'\`).
-     */
-    toolName?: string;
-    /**
-     * Specifies the arguments passed to the tool.
-     */
-    toolArgs?: object;
-    /**
-     * Set to \`true\` to display a confirmation dialog to the user before the tool executes.
-     */
-    showConfirmationDialog?: boolean;
-    /**
-     * Specifies a custom response message to send back to the AI when tool execution is cancelled,
-     * either by setting \`cancel\` to \`true\` or when the user dismisses the confirmation dialog.
-     */
-    cancellationResponse?: string;
 }
 
 export interface FlashOptions {

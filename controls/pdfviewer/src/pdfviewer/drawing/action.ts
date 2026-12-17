@@ -5,16 +5,24 @@ import { ZOrderPageTable } from './pdf-annotation';
 import { isPointOverConnector } from './connector-util';
 import { LineTool, NodeDrawingTool, StampTool } from './tools';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
+import { IAnnotationHitIdentityContract } from '../annotation/annotation-contracts';
 /**
  * @private
  * @param {MouseEvent | TouchEvent} event - Specified the annotaion event.
  * @param {PdfViewerBase} pdfBase - Specified the pdfviewer base element.
  * @param {PdfViewer} pdfViewer - Specified the pdfviewer element.
  * @param {boolean} isOverlapped - Specified the overlapped element or not.
- * @returns {any} - Returns the active element.
+ * @returns {IElement | IElement[]} - Returns the active element. Resolves to `IElement` when `isOverlapped`
+ *          is falsy and to `IElement[]` when it is truthy. The `any` return type is retained
+ *          deliberately: the runtime values are `PdfAnnotationBaseModel[]`, and the only
+ *          consumer that requests the array form (src/pdfviewer/drawing/tools.ts:537) assigns
+ *          it to `IAnnotationItem[]`, which `PdfAnnotationBaseModel[]` does not satisfy because
+ *          `IAnnotationItem.shapeAnnotationType` is required while the model declares it optional.
+ *          Narrowing this return type surfaces that pre-existing consumer mismatch as a
+ *          compile error in a file outside the scope of this change.
  */
 export function findActiveElement(event: MouseEvent | TouchEvent, pdfBase: PdfViewerBase, pdfViewer: PdfViewer,
-                                  isOverlapped?: boolean): any {
+                                  isOverlapped?: boolean): IElement | IElement[] {
     if (pdfViewer && pdfBase.activeElements.activePageID > -1) {
         const objects: IElement[] = findObjectsUnderMouse(pdfBase, pdfViewer, event as MouseEvent);
         const object: IElement = findObjectUnderMouse(objects, event, pdfBase, pdfViewer);
@@ -45,13 +53,13 @@ export function findObjectsUnderMouse(
 /**
  * @private
  * @param {PdfAnnotationBaseModel[]} objects - Specified the annotaion object model.
- * @param {any} event - Specified the annotaion event.
+ * @param {MouseEvent | TouchEvent} event - Specified the annotaion event.
  * @param {PdfViewerBase} pdfBase - Specified the pdfviewer base element.
  * @param {PdfViewer} pdfViewer - Specified the pdfviewer element.
  * @returns {IElement} - Returns the annotaion element.
  */
 export function findObjectUnderMouse(
-    objects: (PdfAnnotationBaseModel)[], event: any, pdfBase: PdfViewerBase, pdfViewer: PdfViewer
+    objects: (PdfAnnotationBaseModel)[], event: MouseEvent | TouchEvent, pdfBase: PdfViewerBase, pdfViewer: PdfViewer
 ): IElement {
     let actualTarget: PdfAnnotationBaseModel = null;
     let touchArg: TouchEvent;
@@ -70,34 +78,49 @@ export function findObjectUnderMouse(
             }
         }
 
-    } else if (event && event.target &&  (event as any).path && event.target.parentElement && event.target.parentElement.classList.contains('foreign-object')) {
-        const targetParentRect: DOMRect = (event as any).path[4].getBoundingClientRect();
+    } else if (event && event.target &&  (event as MouseEvent & { path?: HTMLElement[] }).path && (event.target as HTMLElement).parentElement && (event.target as HTMLElement).parentElement.classList.contains('foreign-object')) {
+        const eventPath: HTMLElement[] = (event as MouseEvent & { path?: HTMLElement[] }).path as HTMLElement[];
+        const targetParentRect: DOMRect = eventPath[4].getBoundingClientRect() as DOMRect;
         offsetX = (event as PointerEvent).clientX - targetParentRect.left;
         offsetY = (event as PointerEvent).clientY - targetParentRect.top;
     } else if (event.target && (event.target as HTMLElement).parentElement && (event.target as HTMLElement).parentElement.classList.contains('foreign-object')) {
-        const targetParentRect: DOMRect = (event.target as any).offsetParent.offsetParent.offsetParent.getBoundingClientRect();
+        const offsetParentElement: HTMLElement =
+            ((event.target as HTMLElement).offsetParent as HTMLElement).offsetParent as HTMLElement;
+        const targetParentRect: DOMRect = offsetParentElement.offsetParent.getBoundingClientRect() as DOMRect;
         offsetX = (event as PointerEvent).clientX - targetParentRect.left;
         offsetY = (event as PointerEvent).clientY - targetParentRect.top;
     }
     else if (event.target && (event.target as HTMLElement).parentElement && (event.target as HTMLElement).parentElement.parentElement && (event.target as HTMLElement).parentElement.parentElement.classList.contains('foreign-object')) {
         let targetParentRect: DOMRect;
-        if (event.target.offsetParent && event.target.offsetParent.offsetParent &&
-             event.target.offsetParent.offsetParent.offsetParent && event.target.offsetParent.offsetParent.offsetParent.offsetParent){
-            targetParentRect = event.target.offsetParent.offsetParent.offsetParent.offsetParent.getBoundingClientRect();
-            offsetX = event.clientX - targetParentRect.left;
-            offsetY = event.clientY - targetParentRect.top;
+        const targetElement: HTMLElement = event.target as HTMLElement;
+        const offsetParentLevel1: HTMLElement = targetElement.offsetParent as HTMLElement;
+        const offsetParentLevel2: HTMLElement = offsetParentLevel1 ?
+            offsetParentLevel1.offsetParent as HTMLElement : undefined;
+        const offsetParentLevel3: HTMLElement = offsetParentLevel2 ?
+            offsetParentLevel2.offsetParent as HTMLElement : undefined;
+        const offsetParentLevel4: HTMLElement = offsetParentLevel3 ?
+            offsetParentLevel3.offsetParent as HTMLElement : undefined;
+        if (offsetParentLevel1 && offsetParentLevel2 && offsetParentLevel3 && offsetParentLevel4) {
+            targetParentRect = offsetParentLevel4.getBoundingClientRect() as DOMRect;
+            offsetX = (event as MouseEvent).clientX - targetParentRect.left;
+            offsetY = (event as MouseEvent).clientY - targetParentRect.top;
         }
-        else if (event.target.parentElement.offsetParent && event.target.parentElement.offsetParent.offsetParent){
-            targetParentRect = event.target.parentElement.offsetParent.offsetParent.getBoundingClientRect();
-            offsetX = event.clientX - targetParentRect.left;
-            offsetY = event.clientY - targetParentRect.top;
+        else if (targetElement.parentElement.offsetParent &&
+            ((targetElement.parentElement.offsetParent as HTMLElement).offsetParent)) {
+            targetParentRect = ((targetElement.parentElement.offsetParent as HTMLElement)
+                .offsetParent as HTMLElement).getBoundingClientRect() as DOMRect;
+            offsetX = (event as MouseEvent).clientX - targetParentRect.left;
+            offsetY = (event as MouseEvent).clientY - targetParentRect.top;
         }
     }
     else {
-        offsetX = !isNaN(event.offsetX) ? event.offsetX : (event.position ? event.position.x : 0);
-        offsetY = !isNaN(event.offsetY) ? event.offsetY : (event.position ? event.position.y : 0);
-        if ((offsetX < 0 || offsetY < 0) && event.target && event.target.parentElement) {
-            const currentTarget: any = event.target.parentElement;
+        const touchPosition: PointModel = (event as TouchEvent & { position?: PointModel }).position;
+        offsetX = !isNaN((event as MouseEvent).offsetX) ? (event as MouseEvent).offsetX :
+            (touchPosition ? touchPosition.x : 0);
+        offsetY = !isNaN((event as MouseEvent).offsetY) ? (event as MouseEvent).offsetY :
+            (touchPosition ? touchPosition.y : 0);
+        if ((offsetX < 0 || offsetY < 0) && event.target && (event.target as HTMLElement).parentElement) {
+            const currentTarget: HTMLElement = (event.target as HTMLElement).parentElement;
             if (currentTarget) {
                 const targetParentRect: DOMRect = currentTarget.getBoundingClientRect() as DOMRect;
                 offsetX = (event as PointerEvent).clientX - targetParentRect.left;
@@ -155,18 +178,16 @@ export function findObjectUnderMouse(
  * @param {Container} wrapper - Specified the annotaion wrapper container.
  * @param {number} offsetX - Specified the annotaion X offset.
  * @param {number} offsetY - Specified the annotaion Y offset.
- * @param {any} targetValue - Specified the target annotation value.
+ * @param {PdfAnnotationBaseModel} targetValue - Specified the target annotation value.
  * @returns {IElement} - Returns the annotaion element.
  */
 export function findAnnotationUnderMouse(
     objects: (PdfAnnotationBaseModel)[], pdfBase: PdfViewerBase, pdfViewer: PdfViewer, i: number,
-    boundsDiff: number, offsetForSelector: number, wrapper: Container, offsetX: number, offsetY: number, targetValue: any
+    boundsDiff: number, offsetForSelector: number, wrapper: Container, offsetX: number, offsetY: number, targetValue: PdfAnnotationBaseModel
 ): IElement {
     let actualTarget: PdfAnnotationBaseModel = targetValue;
     let bounds: PdfBoundsModel = wrapper.bounds;
-    // let bounds: PdfBoundsModel = objects[parseInt(i.toString(), 10)].wrapper.bounds;
     let target: boolean;
-    // const object: Container = objects[parseInt(i.toString(), 10)].wrapper;
     const object: Container = wrapper;
     if (objects[parseInt(i.toString(), 10)].shapeAnnotationType === 'Polygon' &&
         objects[parseInt(i.toString(), 10)].enableShapeLabel) {
@@ -221,11 +242,11 @@ export function findAnnotationUnderMouse(
 }
 /**
  * @private
- * @param {any} selector - Specified the annotaion selctor.
- * @param {any} currentobject - Specified the current annotaion object.
- * @returns {any} - Returns the leader points.
+ * @param {PdfAnnotationBaseModel} selector - Specified the annotaion selctor.
+ * @param {DrawingElement} currentobject - Specified the current annotaion object.
+ * @returns {PointModel} - Returns the leader points.
  */
-export function CalculateLeaderPoints(selector: any, currentobject: any): any {
+export function CalculateLeaderPoints(selector: PdfAnnotationBaseModel, currentobject: DrawingElement): PointModel {
     const leaderCount: number = 0;
     const sourcePoint: PointModel = selector.sourcePoint;
     const targetPoint: PointModel = selector.targetPoint;
@@ -249,6 +270,7 @@ export function CalculateLeaderPoints(selector: any, currentobject: any): any {
             return rotatedPoint;
         }
     }
+    return undefined;
 }
 /**
  * @private
@@ -262,17 +284,40 @@ export function findElementUnderMouse(obj: IElement, position: PointModel, paddi
 }
 
 /**
+ * The members of `PdfAnnotationBaseModel` that hold a number (`zIndex`,
+ * `pageIndex`, `thickness`, ...). `insertObject` orders a collection by one of
+ * these members, so the key is restricted to them at compile time.
+ *
+ * @hidden
+ */
+export type PdfAnnotationNumericKey = {
+    [K in keyof PdfAnnotationBaseModel]-?: PdfAnnotationBaseModel[K] extends number ? K : never
+}[keyof PdfAnnotationBaseModel];
+
+/**
+ * Reads a numeric member of an annotation model.
+ *
+ * @param {PdfAnnotationBaseModel} model - The annotation model.
+ * @param {PdfAnnotationNumericKey} key - The numeric member to read.
+ * @private
+ * @returns {number} - Returns the value of the member.
+ */
+function getNumericMember(model: PdfAnnotationBaseModel, key: PdfAnnotationNumericKey): number {
+    return model[key as keyof PdfAnnotationBaseModel] as number;
+}
+
+/**
  * @private
  * @param {PdfAnnotationBaseModel} obj - Specified the annotation object model.
- * @param {string} key - Specified the annotation key value.
- * @param {object[]} collection - Specified the annotation collection.
+ * @param {PdfAnnotationNumericKey} key - Specified the numeric annotation member used to order the collection.
+ * @param {PdfAnnotationBaseModel[]} collection - Specified the annotation collection.
  * @returns {void}
  */
-export function insertObject(obj: PdfAnnotationBaseModel, key: string, collection: Object[]): void {
+export function insertObject(obj: PdfAnnotationBaseModel, key: PdfAnnotationNumericKey, collection: PdfAnnotationBaseModel[]): void {
     if (collection.length === 0) {
         collection.push(obj);
     } else if (collection.length === 1) {
-        if ((collection[0] as any)[`${key}`] > (obj as any)[`${key}`]) {
+        if (getNumericMember(collection[0], key) > getNumericMember(obj, key)) {
             collection.splice(0, 0, obj);
         } else {
             collection.push(obj);
@@ -282,19 +327,20 @@ export function insertObject(obj: PdfAnnotationBaseModel, key: string, collectio
         let high: number = collection.length - 1;
         let mid: number = Math.floor((low + high) / 2);
         while (mid !== low) {
-            if ((collection[parseInt(mid.toString(), 10)] as any)[`${key}`] < (obj as any)[`${key}`]) {
+            if (getNumericMember(collection[parseInt(mid.toString(), 10)], key) < getNumericMember(obj, key)) {
                 low = mid;
                 mid = Math.floor((low + high) / 2);
-            } else if ((collection[parseInt(mid.toString(), 10)] as any)[`${key}`] > (obj as any)[`${key}`]) {
+            } else if (getNumericMember(collection[parseInt(mid.toString(), 10)], key) > getNumericMember(obj, key)) {
                 high = mid;
                 mid = Math.floor((low + high) / 2);
             }
         }
-        if ((collection[parseInt(high.toString(), 10)] as any)[`${key}`] < (obj as any)[`${key}`]) {
+        if (getNumericMember(collection[parseInt(high.toString(), 10)], key) < getNumericMember(obj, key)) {
             collection.push(obj);
-        } else if ((collection[parseInt(low.toString(), 10)] as any)[`${key}`] > (obj as any)[`${key}`]) {
+        } else if (getNumericMember(collection[parseInt(low.toString(), 10)], key) > getNumericMember(obj, key)) {
             collection.splice(low, 0, obj);
-        } else if (((collection[parseInt(low.toString(), 10)] as any)[`${key}`] < (obj as any)[`${key}`]) && (collection[parseInt(high.toString(), 10)] as any)[`${key}`] > (obj as any)[`${key}`]) {
+        } else if ((getNumericMember(collection[parseInt(low.toString(), 10)], key) < getNumericMember(obj, key)) &&
+            (getNumericMember(collection[parseInt(high.toString(), 10)], key) > getNumericMember(obj, key))) {
             collection.splice(high, 0, obj);
         }
     }
@@ -312,9 +358,10 @@ export function findTargetShapeElement(container: Container, position: PointMode
         for (let i: number = container.children.length - 1; i >= 0; i--) {
             const shapeElement: DrawingElement = container.children[parseInt(i.toString(), 10)];
             const touchPadding: number = padding;
-            if (!isNullOrUndefined((shapeElement as any).children) && (shapeElement as any).children.length > 0) {
-                for (let j: number = (shapeElement as any).children.length - 1; j >= 0; j--) {
-                    const currentTarget: any = (shapeElement as any).children[parseInt(j.toString(), 10)];
+            const shapeChildren: DrawingElement[] = (shapeElement as Container).children;
+            if (!isNullOrUndefined(shapeChildren) && shapeChildren.length > 0) {
+                for (let j: number = shapeChildren.length - 1; j >= 0; j--) {
+                    const currentTarget: DrawingElement = shapeChildren[parseInt(j.toString(), 10)];
                     if (currentTarget && currentTarget.bounds.containsPoint(position, touchPadding)) {
                         if (currentTarget instanceof Container) {
                             const targetElement: DrawingElement = this.findTargetElement(currentTarget, position);
@@ -378,15 +425,26 @@ export function findObjects(region: PointModel, objCollection: (PdfAnnotationBas
     let hiddenAnnotationIds: string[] = [];
     if (pdfViewer && !isNullOrUndefined(pdfViewer.annotationModule) &&
         !isNullOrUndefined(pdfViewer.annotationModule.getHiddenAnnotationIds)) {
-        const hiddenIds: any = pdfViewer.annotationModule.getHiddenAnnotationIds();
+        const hiddenIds: string[] = pdfViewer.annotationModule.getHiddenAnnotationIds();
         hiddenAnnotationIds = Array.isArray(hiddenIds) ? hiddenIds : [];
+    }
+
+    let hiddenAnnotationLayerIds: string[] = [];
+    if (!isNullOrUndefined(pdfViewer.layerViewModule)) {
+        hiddenAnnotationLayerIds = pdfViewer.layerViewModule.getHiddenAnnotationLayerIds();
     }
 
     for (const obj of objCollection) {
 
         // Skip hidden annotations - they should not be selectable
-        const annotationIdentifier: any = (obj as any).annotationId || (obj as any).annotName || obj.id;
+        const identity: IAnnotationHitIdentityContract = obj;
+        const annotationIdentifier: string = identity.annotationId || identity.annotName || obj.id;
         if (hiddenAnnotationIds.indexOf(annotationIdentifier) > -1) {
+            continue;
+        }
+
+        const annotationLayerIdentifier: string = identity.annotationId || identity.annotName || obj.id;
+        if (hiddenAnnotationLayerIds.indexOf(annotationLayerIdentifier) > -1) {
             continue;
         }
 

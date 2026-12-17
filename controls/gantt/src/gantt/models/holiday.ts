@@ -1,4 +1,5 @@
 import { Property, ChildProperty } from '@syncfusion/ej2-base';
+import { RecurrenceModel } from './recurrence-model';
 /**
  * Defines a holiday in the project calendar.
  *
@@ -43,4 +44,13 @@ export class Holiday extends ChildProperty<Holiday> {
      */
     @Property(null)
     public cssClass: string;
+    /**
+     * Defines the recurrence configuration for this holiday.
+     *
+     * When omitted or `null`, the holiday is a one-time fixed-range rule.
+     *
+     * @default null
+     */
+    @Property(null)
+    public recurrence: RecurrenceModel;
 }

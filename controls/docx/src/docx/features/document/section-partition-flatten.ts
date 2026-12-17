@@ -86,11 +86,12 @@ export function resetSectionPropertiesAttachedForTests(): void {
 }
 
 /**
+ * Notify the sections feature that a live page-setup model is attached to a document.
+ *
  * @param {SectionPropertiesModel | undefined} model - The model.
  * @param {WordDocument} document - The document.
  * @returns {void} Nothing is returned.
  * @private
- * Notify the sections feature that a live page-setup model is attached to a document.
  */
 export function notifySectionPropertiesAttached(
     model: SectionPropertiesModel | undefined,
@@ -103,10 +104,11 @@ export function notifySectionPropertiesAttached(
 }
 
 /**
+ * Materialize XML `w:sectPr` to a live model when the sections feature is registered.
+ *
  * @param {SectionPropertiesModel | OpenXmlElement | undefined} source - The source.
  * @returns {SectionPropertiesModel | OpenXmlElement | undefined} The result.
  * @private
- * Materialize XML `w:sectPr` to a live model when the sections feature is registered.
  */
 export function materializeSectionProperties(
     source: SectionPropertiesModel | OpenXmlElement | undefined

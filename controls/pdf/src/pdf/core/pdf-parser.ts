@@ -702,8 +702,13 @@ export class _PdfParser {
                     if (this.allowStreams === true) {
                         if (arguement1 instanceof _CipherTransform) {
                             cipherTransform = arguement1;
-                        } else if (arguement3 && typeof arguement2 === 'number') {
-                            cipherTransform = this._encryptor._createCipherTransform(arguement1, arguement2);
+                        } else if (this._encryptor && typeof arguement1 === 'number' && typeof arguement2 === 'number') {
+                            const isEmbeddedFile: boolean = this._isEmbeddedFileDictionary(dictionary);
+                            if (arguement3 || isEmbeddedFile) {
+                                cipherTransform = isEmbeddedFile
+                                    ? this._encryptor._createCipherTransform(arguement1, arguement2, true)
+                                    : this._encryptor._createCipherTransform(arguement1, arguement2);
+                            }
                         }
                         if (typeof arguement2 === 'boolean' && arguement2) {
                             return this.makeStream(dictionary, cipherTransform, arguement2);
@@ -1002,6 +1007,7 @@ export class _PdfParser {
         lexicalOperator.skipToNextLine();
         const startPosition: number = stream.position - 1;
         let length: number = dictionary.get('Length');
+        const isEncryptedEmbeddedFile: boolean = this._isEmbeddedFileDictionary(dictionary) && typeof this._encryptor !== 'undefined' && this._encryptor !== null && this._encryptor._encryptOnlyAttachment;
         if (!Number.isInteger(length)) {
             length = 0;
         }
@@ -1034,15 +1040,25 @@ export class _PdfParser {
         this.shift();
         stream = stream.makeSubStream(startPosition, length, dictionary);
         if (!makeFilter) {
-            if (cipherTransform) {
+            const type: any = dictionary.get('Type'); // eslint-disable-line
+            if (cipherTransform && this._encryptor && !this._encryptor._encryptMetaData && type && type.name === 'Metadata') {
+                stream = this.filter(stream, dictionary, length);
+            } else if (cipherTransform) {
                 if (cipherTransform._streamCipher instanceof _AdvancedEncryptionGcmCipher) {
                     const encryptedBytes: Uint8Array = stream.getBytes(length);
                     const decryptedBytes: Uint8Array = cipherTransform._streamCipher._decryptBlock(encryptedBytes, true);
                     stream = new _PdfStream(decryptedBytes);
-                    stream = this.filter(stream, dictionary, decryptedBytes.length);
+                    stream = isEncryptedEmbeddedFile ? this._filterEmbeddedFile(stream, dictionary, decryptedBytes.length)
+                        : this.filter(stream, dictionary, decryptedBytes.length);
                 } else {
                     stream = cipherTransform.createStream(stream, length);
-                    stream = this.filter(stream, dictionary, length);
+                    if (isEncryptedEmbeddedFile) {
+                        const decryptedBytes: Uint8Array = stream.getBytes();
+                        stream = new _PdfStream(decryptedBytes);
+                        stream = this._filterEmbeddedFile(stream, dictionary, decryptedBytes.length);
+                    } else {
+                        stream = this.filter(stream, dictionary, length);
+                    }
                 }
             } else {
                 stream = this.filter(stream, dictionary, length);
@@ -1246,6 +1262,67 @@ export class _PdfParser {
         } else {
             return false;
         }
+    }
+    /**
+     * Determines whether the specified dictionary represents an embedded-file stream.
+     *
+     * @private
+     * @param {_PdfDictionary} dictionary Stream dictionary.
+     * @returns {boolean} true if the stream is an embedded file; otherwise, false.
+     */
+    _isEmbeddedFileDictionary(dictionary: _PdfDictionary): boolean {
+        if (!dictionary || !dictionary.has('Type')) {
+            return false;
+        }
+        const type: _PdfName = dictionary.get('Type');
+        return typeof type !== 'undefined' && type !== null && type.name === 'EmbeddedFile';
+    }
+    /**
+     * Applies the non-crypt decoding filters to an embedded-file stream.
+     *
+     * @private
+     * @param {any} stream - Decrypted embedded-file stream.
+     * @param {_PdfDictionary} dictionary - Embedded-file stream dictionary.
+     * @param {number} length - Original stream length.
+     * @returns {any} Decoded embedded-file stream.
+     */
+    _filterEmbeddedFile(stream: any, dictionary: _PdfDictionary, length: number): any { // eslint-disable-line
+        const filters: any = dictionary.get('F', 'Filter'); // eslint-disable-line
+        const decodeParameters: any = dictionary.get('DP', 'DecodeParms'); // eslint-disable-line
+        if (!Array.isArray(filters)) {
+            return this.filter(stream, dictionary, length);
+        }
+        let maybeLength: number = length;
+        for (let index: number = 0; index < filters.length; index++) {
+            const reference: any = filters[<number>index]; // eslint-disable-line
+            const filter: _PdfName | _PdfCommand = reference instanceof _PdfReference
+                ? this.xref._fetch(reference)
+                : reference;
+            if (!(filter instanceof _PdfName) && !(filter instanceof _PdfCommand)) {
+                throw new FormatError(`Bad filter name '${filter}'`);
+            }
+            const filterName: string = filter instanceof _PdfName
+                ? filter.name
+                : filter.command;
+            let parameters: any = null; // eslint-disable-line
+            if (Array.isArray(decodeParameters) && index in decodeParameters) {
+                const parameterReference: any = decodeParameters[<number>index]; // eslint-disable-line
+                parameters = parameterReference instanceof _PdfReference
+                    ? this.xref._fetch(parameterReference)
+                    : parameterReference;
+            }
+            if (filterName === 'Crypt') {
+                continue;
+            }
+            stream = this.makeFilter(
+                stream,
+                filterName,
+                maybeLength,
+                parameters
+            );
+            maybeLength = null;
+        }
+        return stream;
     }
 }
 /* eslint-disable */

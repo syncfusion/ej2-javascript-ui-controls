@@ -1,16 +1,20 @@
 import { SlideShapeLevels, SlideShapeSnapshot } from './shape-render-model';
 
-/** Slide-content families displayed by the local fidelity demo.  @internal */
 /**
+ * Slide-content families displayed by the local fidelity demo.
+ *
  * @internal
+ * @private
  */
 export type SlideContentType =
   | 'shape' | 'textBox' | 'connector' | 'group' | 'picture'
   | 'table' | 'chart' | 'smartArt' | 'ole' | 'media';
 
-/** Current Stage 1 implementation state for one slide-content family.  @internal */
 /**
+ * Current Stage 1 implementation state for one slide-content family.
+ *
  * @internal
+ * @private
  */
 export interface SlideContentStatus {
     readonly type: SlideContentType;
@@ -19,9 +23,11 @@ export interface SlideContentStatus {
     readonly milestone?: string;
 }
 
-/** One registry entry augmented with the count found on the open slide.  @internal */
 /**
+ * One registry entry augmented with the count found on the open slide.
+ *
  * @internal
+ * @private
  */
 export interface SlideContentSummary extends SlideContentStatus {
     readonly count: number;
@@ -46,6 +52,7 @@ const SLIDE_CONTENT_STATUS: SlideContentStatus[] = [
  * @remarks Each rendering slice updates its owned rows when it lands. This is
  * slide-content status only; it makes no claim about editor UI-shell parity.
  * @internal
+ * @private
  */
 export const SLIDE_CONTENT_STATUS_REGISTRY: ReadonlyArray<SlideContentStatus> = Object.freeze(SLIDE_CONTENT_STATUS);
 
@@ -54,6 +61,7 @@ export const SLIDE_CONTENT_STATUS_REGISTRY: ReadonlyArray<SlideContentStatus> = 
  * @param {SlideShapeLevels} levels - levels
  * @returns {Array.<SlideContentSummary>} result
  * @internal
+ * @private
  */
 export function summarizeSlideContent(levels: SlideShapeLevels): ReadonlyArray<SlideContentSummary> {
     const counts: Record<SlideContentType, number> = {

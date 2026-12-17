@@ -29,14 +29,14 @@ export interface EditDialogFieldSettingsModel {
     /**
      * Specifies the edited column fields to be placed inside the tab.
      *
-     * @default null
+     * @default []
      */
     fields?: string[];
 
     /**
      * Specifies the configuration properties for Grid, Notes editor, or TreeGrid controls within the Gantt edit dialog.
      *
-     * @default null
+     * @default {}
      */
     additionalParams?: TreeGridModel | GridModel | NotesEditorModel | Record<string, unknown>;
 

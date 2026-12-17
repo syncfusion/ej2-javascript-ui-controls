@@ -18,7 +18,7 @@ const DEFAULT_AGG_TYPES: string[] = ['Sum', 'Average', 'Min', 'Max', 'Count', 'T
 interface BuiltInPanel { id: string; type: ToolPanelType; text: string; icon: string }
 
 const BUILT_IN: { [key: string]: BuiltInPanel } = {
-    Columns: { id: 'columns', type: 'Columns', text: 'ToolPanelColumns', icon: 'e-columnchooser-btn' },
+    Columns: { id: 'columns', type: 'Columns', text: 'ToolPanelColumns', icon: 'e-icon-columnchooser' },
     Filters: { id: 'filters', type: 'Filters', text: 'ToolPanelFilters', icon: 'e-icon-filter' },
     Edit: { id: 'edit', type: 'Edit', text: 'ToolPanelEdit', icon: 'e-edit' }
 };

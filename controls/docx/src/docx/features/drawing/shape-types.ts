@@ -204,8 +204,10 @@ export enum StShapeType {
     ChartPlus = 'chartPlus'
 }
 /**
+ * Closed set of `ST_ShapeType` wire tokens.
+ *
  * @private
- * Closed set of `ST_ShapeType` wire tokens. */
+ */
 export const ST_SHAPE_TYPE_VALUES: ReadonlyArray<StShapeType> = enumValues<StShapeType>(StShapeType);
 const ST_SHAPE_TYPE_SET: ReadonlySet<string> = new Set(ST_SHAPE_TYPE_VALUES);
 /**

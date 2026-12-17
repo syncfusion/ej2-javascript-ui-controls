@@ -19,7 +19,7 @@ export class QuickPopupRenderer {
         const baseClass: string  = classes.CLS_QUICK_POP;
         const baseId: string = '_Quick_Popup';
         const popupId: string = getUniqueID(this.parent.element.id + '_' + type + baseId);
-        this.popupElement = this.parent.createElement('div', { className: baseClass  + ' ' + classes.CLS_RTE_ELEMENTS});
+        this.popupElement = this.parent.createElement('div', { className: baseClass  + ' ' + classes.CLS_EDITOR_ELEMENTS});
         this.popupElement.setAttribute('aria-owns', this.parent.element.id);
         this.popupElement.id = popupId;
         const tip: HTMLElement = this.parent.createElement('div', { className: classes.CLS_QUICK_TBAR_TIP_POINTER});
@@ -37,7 +37,7 @@ export class QuickPopupRenderer {
         const popup: Popup = new Popup(element, {
             viewPortElement: this.parent.quickToolbarSettings.enableAppendToBody ? null
                 : this.parent.inputElement,
-            zIndex: this.parent.quickToolbarSettings.enableAppendToBody ? null : 9,
+            zIndex: this.parent.quickToolbarSettings.enableAppendToBody ? null : QUICK_POPUP_Z_INDEX,
             collision: { X: 'fit', Y: 'flip' },
             position: { X: 'left', Y: 'top' },
             actionOnScroll: 'none',
@@ -66,3 +66,6 @@ export interface QuickToolbarEventArgs {
      */
     name?: string
 }
+
+// Above the table column/row grippers (z-index 30, pinned 31) rendered by the headless editor.
+const QUICK_POPUP_Z_INDEX: number = 32;

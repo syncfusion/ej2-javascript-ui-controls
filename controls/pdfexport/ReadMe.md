@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-pdf-export/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-pdf-export)
-
 # Overview
 
 > **Using this package with an AI coding agent**

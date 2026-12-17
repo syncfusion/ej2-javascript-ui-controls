@@ -56,7 +56,7 @@ export function setImmediate(handler: Function): Function {
         }
     };
     window.addEventListener('message', <EventListener>messageHandler, false);
-    const origin = window.location.origin.indexOf('file://') === 0 ? '*' : window.location.origin;
+    const origin: string = window.location.origin.indexOf('file://') === 0 ? '*' : window.location.origin;
     window.postMessage(secret, origin);
     return unbind = () => {
         window.removeEventListener('message', <EventListener>messageHandler);

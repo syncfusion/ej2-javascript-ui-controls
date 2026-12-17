@@ -9,18 +9,19 @@
  */
 import { PMCommandInternal, PMCommandContext } from '../../internal/pm-command-context';
 import { wrapTransaction } from '../../../../pm/adapters/editor-state-adapter';
-import { pmSplitBlockKeepMarks, PMTransaction } from '../../../../pm/pm-guard';
+import { pmSplitBlockKeepLineHeight } from '../../../../pm/adapters/split-block-line-height';
+import { PMTransaction } from '../../../../pm/pm-guard';
 
 export const splitBlockCommand: PMCommandInternal<void> = {
     name: 'splitBlock',
     meta: { label: 'Split Block', category: 'structure' },
 
     canExecute(ctx: PMCommandContext): boolean {
-        return pmSplitBlockKeepMarks(ctx.pmState);
+        return pmSplitBlockKeepLineHeight(ctx.pmState);
     },
 
     execute(ctx: PMCommandContext): void {
-        pmSplitBlockKeepMarks(ctx.pmState, (tr: PMTransaction): void => {
+        pmSplitBlockKeepLineHeight(ctx.pmState, (tr: PMTransaction): void => {
             ctx.dispatch(wrapTransaction(tr));
         });
     }

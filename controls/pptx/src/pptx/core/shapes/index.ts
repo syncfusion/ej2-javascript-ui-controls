@@ -19,7 +19,10 @@ export { BlipFill, DirectFill, DirectLine, DirectLineFill, GradientFill, GroupFi
     StyleMatrixReference } from './fill-line-types';
 export { DirectTransform, EmuPoint, EmuSize, GroupChildSpace } from '../resolve/read-xfrm';
 export { Shape, AddTextOptions, ShapeElementKind, ShapeMaterializer } from './shape'; 
-export { bindShapeCollection, ShapeCollection, ShapeCollectionMutators } from './shape-collection';
+export { bindShapeCollection, RemoveShapeOptions, ShapeCollection, ShapeCollectionMutators } from './shape-collection';
+export { BoundsSource, PlaceholderPrompt, ResolvedBounds } from './placeholder-ops';
+export { AddFragmentOptions, ShapeFragment, ShapeFragmentKind, ShapeFragmentLink, ShapeFragmentMedia, ShapeFragmentOptions } from './shape-fragment';
+export { AddLineOptions, LinePoint, LineConnectorKind } from './add-line';
 export { removeShapeFromSlide, RemoveShapeFromSlideArgs } from './remove-shape';
 export { findParentElement, isDescendantOf, removeDirectChild, walkElements } from './tree-detach';
 export { walkSlideShapeTree } from './walk';

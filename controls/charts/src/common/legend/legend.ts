@@ -1261,6 +1261,10 @@ export class BaseLegend {
             (!this.isChartControl && !this.isSankeyChartControl && chart.getModuleName() !== 'bulletChart' && !this.isStockChartControl && !(chart.getModuleName() === 'accumulationchart' && (legend.layout !== 'Auto' || legend.maximumColumns > 0))
             ) && this.isVertical) ? this.maxWidth - padding + legend.containerPadding.left + legend.containerPadding.right
             : legendBounds.width;
+        if (this.isRtlEnable && this.chart.getModuleName() === 'accumulationchart' && this.isVertical && legend.layout === 'Auto' && !(legend.maximumColumns > 0)) {
+            options.x += padding;
+            options.width = Math.max(0, options.width - padding);
+        }
         options.width = (chart.legendSettings as LegendSettings).titlePosition === 'Right' ? (options.width - this.legendTitleSize.width - padding) : options.width;
         if (!isCanvas) {
             this.clipRect = chart.renderer.drawRectangle(options);

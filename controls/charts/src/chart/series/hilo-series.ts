@@ -20,7 +20,27 @@ export class HiloSeries extends ColumnBase {
 
     public render(series: Series): void {
         this.sideBySideInfo[series.index] = this.getSideBySideInfo(series);
-        for (const point of series.points) {
+        const allPoints: Points[] = series.points as Points[];
+        const len: number = allPoints.length;
+        // PERF: for the stock chart with far more points than available pixels, rendering every point creates
+        // hundreds of thousands of DOM elements. Points that fall into the same pixel column as the previously
+        // rendered point are skipped (same approach as the candle series). Other charts render every point.
+        const width: number = series.clipRect ? series.clipRect.width : 0;
+        if (series.chart.stockChart && !series.chart.requireInvertedAxis && width > 0 && len > width * 2) {
+            const xTolerance: number = Math.abs(series.xAxis.visibleRange.delta / width);
+            let prevXValue: number = -Infinity;
+            for (let i: number = 0; i < len; i++) {
+                const point: Points = allPoints[i as number];
+                if (point.xValue - prevXValue >= xTolerance || prevXValue === -Infinity || point.xValue < prevXValue) {
+                    this.renderPoint(series, point, this.sideBySideInfo[series.index]);
+                    prevXValue = point.xValue;
+                } else {
+                    point.symbolLocations = []; point.regions = [];
+                }
+            }
+            return;
+        }
+        for (const point of allPoints) {
             this.renderPoint(series, point, this.sideBySideInfo[series.index]);
         }
     }

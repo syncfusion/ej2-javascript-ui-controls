@@ -62,13 +62,3 @@ export function createHistoryPlugin(config?: HistoryPluginConfig): PMPlugin {
     const newGroupDelay: number = config?.newGroupDelay ?? 500;
     return pmHistory({ depth, newGroupDelay });
 }
-
-/**
- * Export the default history plugin with standard configuration.
- *
- * This is a convenience export for the common case where default settings are used.
- * For custom configuration, use `createHistoryPlugin({ depth: N, newGroupDelay: M })`.
- *
- * @see createHistoryPlugin
- */
-export const historyPlugin: PMPlugin = createHistoryPlugin();

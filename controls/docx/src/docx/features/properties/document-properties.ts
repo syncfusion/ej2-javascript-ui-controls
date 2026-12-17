@@ -7,6 +7,8 @@ import { OpenXmlChild } from '../../core/xml/model';
 
 /**
  * Data type of a document property value.
+ *
+ * @private
  */
 export enum PropertyValueType {
     /** Specifies a Boolean value. */
@@ -29,6 +31,8 @@ export enum PropertyValueType {
 
 /**
  * Group a property belongs to.
+ *
+ * @private
  */
 export enum PropertyType {
     /** Summary information (core properties). */
@@ -43,6 +47,8 @@ export enum PropertyType {
  * Identifiers of the built-in document properties. Summary information ids
  * follow the OLE property set ids (2-19). Document summary ids are offset by 1000
  * to keep every member unique.
+ *
+ * @private
  */
 export enum BuiltInProperty {
     /** Specifies the title property. */
@@ -584,6 +590,8 @@ export class BuiltinDocumentProperties {
     set docSecurity(value: number) { this.setInt(BuiltInProperty.DocSecurity, value); }
     /**
      * Gets the byte count (read-only; library managed, in memory only).
+     *
+     * @private
      */
     get bytesCount(): number { return this.getInt(BuiltInProperty.ByteCount); }
     /**
@@ -592,10 +600,14 @@ export class BuiltinDocumentProperties {
     get linesCount(): number { return this.getInt(BuiltInProperty.LineCount); }
     /**
      * Gets the paragraph count (read-only; library managed).
+     *
+     * @private
      */
     get paragraphCount(): number { return this.getInt(BuiltInProperty.ParagraphCount); }
     /**
      * Gets the slide count.
+     *
+     * @private
      */
     get slideCount(): number { return this.getInt(BuiltInProperty.SlideCount); }
     /**

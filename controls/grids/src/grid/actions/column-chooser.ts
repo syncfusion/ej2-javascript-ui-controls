@@ -70,8 +70,8 @@ export class ColumnChooser implements IAction {
     private onToolPanelClose: () => void;
     private reorderDraggable: Draggable;
     private draggedListItem: HTMLElement;
-    private dropTargetListItem: HTMLElement;
     private dragCloneElement: HTMLElement;
+    private dropTargetListItem: HTMLElement;
     private dropAfterTarget: boolean = false;
     private isDropAllowed: boolean = false;
     private dropContainer: HTMLElement;
@@ -97,7 +97,7 @@ export class ColumnChooser implements IAction {
 
         this.parent = parent;
         this.serviceLocator = serviceLocator;
-        this.infiniteRenderMode = this.parent.enableColumnVirtualization ? true : false;
+        this.infiniteRenderMode = this.parent.enableColumnVirtualization || this.parent.isColumnDomVirtualization();
         this.addEventListener();
         this.cBoxTrue = createCheckBox(this.parent.createElement, false, { checked: true, label: ' ' });
         this.cBoxFalse = createCheckBox(this.parent.createElement, false, { checked: false, label: ' ' });

@@ -1,12 +1,12 @@
 import { OpenXmlAttribute, OpenXmlChild, OpenXmlElement, serializeXml } from '../../core/xml/index';
 import { visitBlocksInDocumentOrder, visitParagraphsInDocumentOrder } from '../../core/registry/index';
-import { WordDocument, ImportRequest, registerImportContentHandler, registerCloneDocumentHandler } from './document';
+import { WordDocument, ImportRequest, ImportedListCache, registerImportContentHandler, registerCloneDocumentHandler } from './document';
 import { propertiesFor } from '../properties/index';
-import { Watermark } from '../watermark/index';
 import { BlockContent, Paragraph } from './paragraph';
 import { Section } from './section';
+import { normalizeImportOptions } from './import-options';
 import { registerSectionAttachHook } from './sections';
-import { TextRange, Tab } from './text-range';
+import { TextRange, TabCharacter } from './text-range';
 import { CharacterFormat, CharacterFormatSnapshot } from './character-format';
 import { ParagraphFormatSnapshot } from './paragraph-format';
 import { isWml, wmlAttr } from './wml';
@@ -14,17 +14,47 @@ import { stylesFor, styleCollectionFor, Style, ParagraphStyle, StyleCollection, 
 import { numberingFor, NumberingPart, AbstractNumbering, parseAbstractNumbering } from '../numbering/index';
 import { picturesInParagraph } from '../images/index';
 import { remapImportedHyperlinks } from '../fields/index';
+import { remapImportedNotes } from '../notes/index';
+import { remapImportedComments } from '../comments/index';
 import { copySectionHeaderFooterParts } from '../headers-footers/index';
 import { PageSetup, SectionBreakCode } from '../sections/index';
 import { isTableBlock, Table } from '../tables/index';
+import { BodyItem } from './body-item';
+import { bodyItemToBlock } from './body-item-adapters';
+import { registerBodyItemImportHook } from './body-item-collection';
+import { registerParagraphItemImportHook } from './paragraph-item-collection';
+import { ParagraphItem } from './paragraph-item';
+import './alt-chunk-sources';
 
 /** True while importContent clones sections itself and remaps their lists afterwards. */
 let suppressAttachRemap: boolean = false;
+
+/**
+ * Clears the remembered imported list ids of `document`.
+ *
+ * @param {WordDocument} document - The destination document.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+export function clearImportedListCache(document: WordDocument): void {
+    document.importedListCache = undefined;
+}
+
+function listCacheFor(document: WordDocument): ImportedListCache | undefined {
+    if (!document.maintainImportedListCacheValue) {
+        return undefined;
+    }
+    if (document.importedListCache === undefined) {
+        document.importedListCache = { abstractMap: new Map<number, number>(), numMap: new Map<number, number>() };
+    }
+    return document.importedListCache;
+}
 
 type StyleKind = 'paragraph' | 'character' | 'table';
 
 /**
  * Fills every undefined member of `target` from the first base that defines it.
+ *
  * @param {T} target - The object to fill.
  * @param {ReadonlyArray<T>} bases - Fallback objects, in priority order.
  * @returns {T} A filled copy of `target`.
@@ -44,9 +74,58 @@ function fillUndefined<T extends object>(target: T, bases: ReadonlyArray<T>): T 
     return out;
 }
 
+/**
+ * A copy of `target` with every value cleared (arrays emptied, others undefined).
+ * @param {T} target - The snapshot to clear.
+ * @returns {T} The cleared copy.
+ * @private
+ */
+function blankSnapshot<T extends object>(target: T): T {
+    const out: T = { ...target };
+    for (const key of Object.keys(out) as Array<keyof T>) {
+        // eslint-disable-next-line security/detect-object-injection
+        const cleared: unknown = Array.isArray(out[key]) ? [] : undefined;
+        // eslint-disable-next-line security/detect-object-injection
+        out[key] = cleared as T[keyof T];
+    }
+    return out;
+}
+
+/**
+ * Keep Text Only for a cloned paragraph: removes the style and all paragraph, mark and run formatting.
+ * @param {Paragraph} paragraph - The paragraph to make plain.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+function stripFormatting(paragraph: Paragraph): void {
+    paragraph.styleId = undefined;
+    paragraph.paragraphFormat.hydrate(blankSnapshot(paragraph.paragraphFormat.snapshot()));
+    paragraph.breakCharacterFormat.hydrate(blankSnapshot(paragraph.breakCharacterFormat.snapshot()));
+    for (const item of paragraph.items) {
+        if (item instanceof TextRange) {
+            item.characterFormat.hydrate(blankSnapshot(characterSnapshot(item)));
+        }
+    }
+}
+
+/**
+ * The style a paragraph without `w:pStyle` uses (`w:default="1"`, normally Normal).
+ *
+ * @param {StyleCollection} styles - The style collection to search.
+ * @returns {ParagraphStyle | undefined} The default paragraph style, when there is one.
+ */
+function defaultParagraphStyle(styles: StyleCollection): ParagraphStyle | undefined {
+    for (const style of styles) {
+        if (style instanceof ParagraphStyle && style.isDefault === true) {
+            return style;
+        }
+    }
+    return undefined;
+}
+
 function paragraphStyleChain(styles: StyleCollection, styleId: string | undefined): ParagraphStyle[] {
     const chain: ParagraphStyle[] = [];
-    let current: ParagraphStyle | undefined = styleId === undefined ? undefined : styles.getParagraphStyle(styleId);
+    let current: ParagraphStyle | undefined = styleId === undefined ? defaultParagraphStyle(styles) : styles.getParagraphStyle(styleId);
     while (current !== undefined && chain.indexOf(current) === -1) {
         chain.push(current);
         current = current.baseParagraphStyle;
@@ -84,18 +163,6 @@ function visitTree(
             visitBlocksInDocumentOrder([block], onParagraph);
         }
     }
-}
-
-/**
- * Drops revision-save ids, which never affect style formatting.
- * @param {OpenXmlElement} element - The element to filter.
- * @returns {OpenXmlElement} The element without rsid children.
- * @private
- */
-function withoutRsid(element: OpenXmlElement): OpenXmlElement {
-    const children: OpenXmlChild[] = element.children.filter((c: OpenXmlChild): boolean =>
-        !(c.kind === 'element' && isWml(c, 'rsid')));
-    return { ...element, children };
 }
 
 function withStyleIdentity(
@@ -195,6 +262,10 @@ class StyleMapper {
                 return undefined;
             }
             if ((this.request.generateOnConflict || this.request.options.mode === 'source') && !this.sameDefinition(source, match)) {
+                const imported: Style | undefined = this.findImportedCopy(source, name);
+                if (imported !== undefined) {
+                    return imported.styleId;
+                }
                 // One shared suffix keeps the id and the name recognisably paired; a counter would collide
                 // with styles from earlier imports.
                 const suffix: string = '_' + this.uniqueId();
@@ -209,9 +280,45 @@ class StyleMapper {
         return this.copy(source, id, undefined);
     }
 
+    /**
+     * Finds a previously imported copy (`<name>_...`) of the same type that is equivalent to `source`.
+     *
+     * @param {Style} source - The source style.
+     * @param {string} name - The source style name.
+     * @returns {Style | undefined} The equivalent imported copy, when there is one.
+     */
+    private findImportedCopy(source: Style, name: string): Style | undefined {
+        const prefix: string = name + '_';
+        return this.destStyles.stylesInOrder().find((candidate: Style): boolean =>
+            candidate.type === source.type && candidate.name !== undefined && candidate.name.startsWith(prefix) &&
+            this.sameDefinition(source, candidate));
+    }
+
+    /**
+     * Equivalence of a source and destination style: same type, same character format and the same
+     * `basedOn` hierarchy. Only paragraph and character styles are compared; any other type never matches.
+     *
+     * @param {Style} source - The source style.
+     * @param {Style} dest - The destination style.
+     * @returns {boolean} True when the destination style can be reused.
+     */
     private sameDefinition(source: Style, dest: Style): boolean {
-        const a: OpenXmlElement = withStyleIdentity(source.toDocxStyle().serialize(), dest.styleId, undefined, null);
-        return serializeXml(withoutRsid(a)) === serializeXml(withoutRsid(dest.toDocxStyle().serialize()));
+        if (source.type !== dest.type || (source.type !== 'paragraph' && source.type !== 'character')) {
+            return false;
+        }
+        const seen: Set<Style> = new Set<Style>();
+        let a: Style | undefined = source;
+        let b: Style | undefined = dest;
+        while (a !== undefined && b !== undefined) {
+            if (seen.has(a) || a.type !== b.type ||
+                JSON.stringify(a.characterFormat.snapshot()) !== JSON.stringify(b.characterFormat.snapshot())) {
+                return false;
+            }
+            seen.add(a);
+            a = a.baseStyle;
+            b = b.baseStyle;
+        }
+        return a === undefined && b === undefined;
     }
 
     /**
@@ -244,6 +351,7 @@ function characterSnapshot(run: TextRange): CharacterFormatSnapshot {
 
 /**
  * Appends the source style formatting to direct formatting so effective values are unchanged.
+ *
  * @param {Paragraph} paragraph - The paragraph to flatten.
  * @param {StyleCollection} sourceStyles - The source style collection.
  * @param {Function | undefined} keepOnly - Optional character-format filter.
@@ -283,6 +391,7 @@ function flattenParagraph(
 
 /**
  * Merge Formatting keeps only these direct properties (decision D-03).
+ *
  * @param {CharacterFormatSnapshot} s - The snapshot to reduce.
  * @returns {CharacterFormatSnapshot} The reduced snapshot.
  * @private
@@ -304,6 +413,7 @@ const FORM_FIELD_KEYWORDS: ReadonlyArray<string> = ['FORMTEXT', 'FORMCHECKBOX', 
 
 /**
  * Paragraph text for Keep Text Only: like `Paragraph.text`, but legacy form-field codes are kept.
+ *
  * @param {Paragraph} paragraph - The paragraph.
  * @returns {string} The text.
  * @private
@@ -338,7 +448,7 @@ function textOnlyText(paragraph: Paragraph): string {
             } else {
                 top.code += item.text;
             }
-        } else if (item instanceof Tab && (top === undefined || top.inResult)) {
+        } else if (item instanceof TabCharacter && (top === undefined || top.inResult)) {
             parts.push('\t');
         }
     }
@@ -347,6 +457,7 @@ function textOnlyText(paragraph: Paragraph): string {
 
 /**
  * The list label of a numbered paragraph; bullets are written as `*`.
+ *
  * @param {Paragraph} paragraph - The paragraph.
  * @returns {string} The label.
  * @private
@@ -414,11 +525,13 @@ function textOnlyParagraphs(sections: ReadonlyArray<Section>): string[] {
 
 /**
  * Copies source list definitions into the destination and remaps the numbering ids of the paragraphs.
+ *
  * @param {ReadonlyArray<Paragraph>} paragraphs - The imported paragraphs.
  * @param {WordDocument} source - The source document.
  * @param {WordDocument} destination - The destination document.
  * @param {ImportRequest} request - The import request.
  * @param {number | undefined} continueNumId - The numbering id to continue, if any.
+ * @param {ImportedListCache} maps - Remembered list ids shared across calls, when the list cache is on.
  * @returns {void} Nothing is returned.
  * @private
  */
@@ -427,12 +540,13 @@ function remapLists(
     source: WordDocument,
     destination: WordDocument,
     request: ImportRequest,
-    continueNumId: number | undefined
+    continueNumId: number | undefined,
+    maps?: ImportedListCache
 ): void {
     const sourcePart: NumberingPart = numberingFor(source);
     const destPart: NumberingPart = numberingFor(destination);
-    const abstractMap: Map<number, number> = new Map<number, number>();
-    const numMap: Map<number, number> = new Map<number, number>();
+    const abstractMap: Map<number, number> = maps === undefined ? new Map<number, number>() : maps.abstractMap;
+    const numMap: Map<number, number> = maps === undefined ? new Map<number, number>() : maps.numMap;
     for (const paragraph of paragraphs) {
         const srcNumId: number | undefined = paragraph.numId;
         if (srcNumId === undefined || srcNumId < 1) {
@@ -508,7 +622,21 @@ function importContent(destination: WordDocument, source: WordDocument, request:
 
     if (mode === 'textOnly') {
         const lines: string[] = textOnlyParagraphs(source.sections.asArray());
-        const section: Section = destination.sections.add();
+        // The new section takes the source's page setup (not the destination's last section's).
+        const sourceFirst: Section = source.sections[0];
+        const detached: Section = sourceFirst.cloneWithBlocks([]);
+        suppressAttachRemap = true;
+        let section: Section;
+        try {
+            section = destination.sections.add(detached);
+        } finally {
+            suppressAttachRemap = false;
+        }
+        const from: unknown = sourceFirst.pageSetup;
+        const to: unknown = section.pageSetup;
+        if (from instanceof PageSetup && to instanceof PageSetup && from.headerFooterReferences.length > 0) {
+            copySectionHeaderFooterParts(source, destination, from, to);
+        }
         for (const line of lines) {
             if (line === '') {
                 section.body.appendParagraph();
@@ -523,6 +651,7 @@ function importContent(destination: WordDocument, source: WordDocument, request:
         return;
     }
 
+    clearImportedListCache(destination);
     const mapper: StyleMapper = new StyleMapper(source, destination, request);
     // Sections.cloneTo clones every source section (count read once, so self-import is safe)
     // and appends the clones after the destination's existing sections.
@@ -555,10 +684,12 @@ function importContent(destination: WordDocument, source: WordDocument, request:
                 }
                 return;
             }
+            const sourceJc: string | undefined = paragraph.paragraphFormat.snapshot().jcRaw;
             flattenParagraph(paragraph, sourceStyles, mode === 'merge' ? mergeCharacterSubset : undefined);
             if (mode === 'merge') {
                 if (lastParagraphFormat !== undefined) {
-                    paragraph.paragraphFormat.hydrate({ ...lastParagraphFormat });
+                    // Alignment stays as the source defined it (none when not explicit), never the destination's.
+                    paragraph.paragraphFormat.hydrate({ ...lastParagraphFormat, jcRaw: sourceJc });
                 }
                 paragraph.styleId = lastParagraphStyleId;
             } else {
@@ -574,9 +705,12 @@ function importContent(destination: WordDocument, source: WordDocument, request:
         }
     }
     remapImportedHyperlinks(source, destination, imported);
+    remapImportedComments(source, destination, imported);
+    remapImportedNotes(source, destination, imported);
     if (request.options.list !== 'none' || imported.some((p: Paragraph): boolean => p.numId !== undefined && p.numId >= 1)) {
         remapLists(imported, source, destination, request, continueNumId);
     }
+    clearImportedListCache(destination);
 
     if (request.join) {
         // Move the first imported section's content into the destination's previous last section.
@@ -609,28 +743,130 @@ registerSectionAttachHook((section: Section, document: WordDocument): void => {
     if (origin === undefined || origin === document || suppressAttachRemap) {
         return;
     }
+    // The clone still names the source package's header and footer relationships.
+    const setup: unknown = section.pageSetup;
+    if (setup instanceof PageSetup && setup.headerFooterReferences.length > 0) {
+        copySectionHeaderFooterParts(origin, document, setup, setup);
+    }
+    adaptClonedContent(origin, document, paragraphs, tables);
+    // Relationships and package parts the cloned content depends on belong to the origin package.
+    remapImportedHyperlinks(origin, document, paragraphs);
+    remapImportedComments(origin, document, paragraphs);
+});
+
+/**
+ * Applies the destination's import properties (same rules as importContent) to content cloned from
+ * `origin` and now attached to `document`.
+ *
+ * @param {WordDocument} origin - The document the content was cloned from.
+ * @param {WordDocument} document - The destination document.
+ * @param {Paragraph[]} paragraphs - Every cloned paragraph, nested ones included.
+ * @param {Table[]} tables - Every cloned table, nested ones included.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+function adaptClonedContent(origin: WordDocument, document: WordDocument, paragraphs: Paragraph[], tables: Table[]): void {
+    // The destination's import properties decide how the clone is adapted (same rules as importContent).
+    const options: ImportRequest['options'] = normalizeImportOptions(document.importOptions);
     const request: ImportRequest = {
-        addMissingStyles: true,
-        generateOnConflict: true,
-        options: { mode: 'destination', list: 'none' },
+        addMissingStyles: document.importStyles,
+        generateOnConflict: document.importStyles,
+        options,
         join: false
     };
-    // Styles first (so list-bearing paragraph styles exist), then lists.
+    const sourceStyles: StyleCollection = styleCollectionFor(origin);
+    let lastParagraphFormat: ParagraphFormatSnapshot | undefined;
+    let lastParagraphStyleId: string | undefined;
+    if (options.mode === 'merge') {
+        // Surrounding content is the destination's content before this section.
+        let last: Paragraph | undefined;
+        visitParagraphsInDocumentOrder(document, (p: Paragraph): void => {
+            if (paragraphs.indexOf(p) === -1) {
+                last = p;
+            }
+        });
+        if (last !== undefined) {
+            lastParagraphFormat = last.paragraphFormat.snapshot();
+            lastParagraphStyleId = last.styleId;
+        }
+    }
     const mapper: StyleMapper = new StyleMapper(origin, document, request);
     for (const paragraph of paragraphs) {
-        paragraph.styleId = mapper.mapParagraph(paragraph.styleId);
-        for (const item of paragraph.items) {
-            if (item instanceof TextRange && item.characterFormat.characterStyle !== undefined) {
-                item.characterFormat.characterStyle = mapper.map('character', item.characterFormat.characterStyle);
+        if (options.mode === 'destination') {
+            paragraph.styleId = mapper.mapParagraph(paragraph.styleId);
+            for (const item of paragraph.items) {
+                if (item instanceof TextRange && item.characterFormat.characterStyle !== undefined) {
+                    item.characterFormat.characterStyle = mapper.map('character', item.characterFormat.characterStyle);
+                }
             }
+            continue;
+        }
+        if (options.mode === 'textOnly') {
+            stripFormatting(paragraph);
+            continue;
+        }
+        const sourceJc: string | undefined = paragraph.paragraphFormat.snapshot().jcRaw;
+        flattenParagraph(paragraph, sourceStyles, options.mode === 'merge' ? mergeCharacterSubset : undefined);
+        if (options.mode === 'merge') {
+            if (lastParagraphFormat !== undefined) {
+                // Alignment stays as the source defined it (none when not explicit), never the destination's.
+                paragraph.paragraphFormat.hydrate({ ...lastParagraphFormat, jcRaw: sourceJc });
+            }
+            paragraph.styleId = lastParagraphStyleId;
+        } else {
+            paragraph.styleId = undefined;
         }
     }
     for (const table of tables) {
         table.styleId = mapper.map('table', table.styleId);
     }
-    if (paragraphs.some((p: Paragraph): boolean => p.numId !== undefined && p.numId >= 1)) {
-        remapLists(paragraphs, origin, document, request, undefined);
+    remapImportedNotes(origin, document, paragraphs);
+    if (options.list !== 'none' || paragraphs.some((p: Paragraph): boolean => p.numId !== undefined && p.numId >= 1)) {
+        remapLists(paragraphs, origin, document, request, undefined, listCacheFor(document));
     }
+}
+
+// A run cloned from another document and added to a paragraph follows the destination's import properties:
+// its character style is mapped (or flattened / stripped, depending on the import options).
+registerParagraphItemImportHook((item: ParagraphItem, origin: WordDocument, document: WordDocument): void => {
+    if (!(item instanceof TextRange)) {
+        return;
+    }
+    const options: ImportRequest['options'] = normalizeImportOptions(document.importOptions);
+    if (options.mode === 'textOnly') {
+        item.characterFormat.hydrate(blankSnapshot(characterSnapshot(item)));
+        return;
+    }
+    if (options.mode === 'destination') {
+        const request: ImportRequest = {
+            addMissingStyles: document.importStyles, generateOnConflict: document.importStyles, options, join: false
+        };
+        const style: string | undefined = item.characterFormat.characterStyle;
+        if (style !== undefined) {
+            item.characterFormat.characterStyle = new StyleMapper(origin, document, request).map('character', style);
+        }
+        return;
+    }
+    const layers: CharacterFormatSnapshot[] = characterStyleChain(styleCollectionFor(origin), item.characterFormat.characterStyle)
+        .map((s: Style): CharacterFormatSnapshot => s.characterFormat.snapshot());
+    const flat: CharacterFormatSnapshot = { ...fillUndefined(characterSnapshot(item), layers), styleIdValue: undefined };
+    item.characterFormat.hydrate(options.mode === 'merge' ? mergeCharacterSubset(flat) : flat);
+});
+
+registerBodyItemImportHook((item: BodyItem, origin: WordDocument, document: WordDocument): void => {
+    const paragraphs: Paragraph[] = [];
+    const tables: Table[] = [];
+    visitTree([bodyItemToBlock(item)], (paragraph: Paragraph): void => {
+        paragraphs.push(paragraph);
+        for (const picture of picturesInParagraph(paragraph)) {
+            picture.adoptCloneBytes(document);
+        }
+    }, (table: Table): void => {
+        tables.push(table);
+    });
+    adaptClonedContent(origin, document, paragraphs, tables);
+    remapImportedHyperlinks(origin, document, paragraphs);
+    remapImportedComments(origin, document, paragraphs);
 });
 
 /**
@@ -663,11 +899,6 @@ function cloneDocument(source: WordDocument): WordDocument {
     for (let i: number = 0; i < customCopy.count; i++) {
         const property: ReturnType<typeof customCopy.get> = customCopy.get(i);
         to.custom.add(property.name, property.value, property.valueType);
-    }
-    // Watermark: only when the source has one.
-    const watermark: Watermark | undefined = source.watermark;
-    if (watermark !== undefined) {
-        copy.watermark = watermark.clone();
     }
     // Font substitution table: union, source precedence.
     for (const [primary, alternate] of source.fontSubstitutionTable) {

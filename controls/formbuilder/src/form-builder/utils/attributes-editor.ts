@@ -3,6 +3,8 @@ import { Grid } from '@syncfusion/ej2-grids';
 import { TextBox, ChangedEventArgs } from '@syncfusion/ej2-inputs';
 import { Button } from '@syncfusion/ej2-buttons';
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 /** @private */
 export interface AttributeModel {
     key: string;
@@ -64,14 +66,15 @@ export class AttributesEditor {
         this.deleteButtonKeydownListeners = new Map();
     }
 
+    // eslint-disable-next-line valid-jsdoc
     /** @private */
     public render(): void {
         if (this.destroyed) {
             return;
         }
-        
         this.clearListeners();
         this.host.innerHTML = '';
+
 
         const rowTemplateId: string = `row-template-${Date.now()}`;
         this.templateId = rowTemplateId;
@@ -115,7 +118,7 @@ export class AttributesEditor {
                 { field: 'value', headerText: this.l10n.getConstant('attributeValue') || 'Attribute Value', width: '200px' },
                 { headerText: this.l10n.getConstant('action') || 'Action', width: '80', textAlign: 'Right' }
             ],
-            dataBound: () => this.onGridDataBound(rowTemplateId)
+            dataBound: () => this.onGridDataBound()
         });
         this.grid.appendTo(this.gridHost);
 
@@ -127,7 +130,6 @@ export class AttributesEditor {
         addButtonHost.id = 'add-attribute-btn';
         actions.appendChild(addButtonHost);
         this.host.appendChild(actions);
-        
         this.addButton = new Button({
             enableRtl: this.props.enableRtl,
             content: this.l10n.getConstant('addAttribute') || 'Add attribute',
@@ -138,7 +140,7 @@ export class AttributesEditor {
         this.addButton.element.onclick = this.addButtonListener;
     }
 
-    private onGridDataBound(templateId: string): void {
+    private onGridDataBound(): void {
         if (!this.grid) {
             return;
         }
@@ -150,9 +152,8 @@ export class AttributesEditor {
 
         const keyInputs: NodeListOf<Element> = contentTable.querySelectorAll('.key-input');
         keyInputs.forEach((input: Element) => {
-            const inputElement = input as HTMLInputElement;
+            const inputElement: HTMLInputElement = input as HTMLInputElement;
             const id: number = parseInt(inputElement.getAttribute('data-id') || '0', 10);
-            
             const textBox: TextBox = new TextBox({
                 enableRtl: this.props.enableRtl,
                 value: inputElement.value,
@@ -164,8 +165,8 @@ export class AttributesEditor {
             textBox.appendTo(input as HTMLElement);
 
             if (textBox.element) {
-                const keydownHandler = (event: Event) => {
-                    const keyEvent = event as any;
+                const keydownHandler: any = (event: Event) => {
+                    const keyEvent: KeyboardEvent = event as KeyboardEvent;
                     if (keyEvent.ctrlKey && keyEvent.key === 'a') {
                         event.preventDefault();
                         (event.currentTarget as HTMLInputElement).select();
@@ -177,15 +178,15 @@ export class AttributesEditor {
                     handler: keydownHandler
                 });
             }
-            
+
             this.textBoxInstances.set(`key-${id}`, textBox);
         });
 
         const valueInputs: NodeListOf<Element> = contentTable.querySelectorAll('.value-input');
         valueInputs.forEach((input: Element) => {
-            const inputElement = input as HTMLInputElement;
+            const inputElement: HTMLInputElement = input as HTMLInputElement;
             const id: number = parseInt(inputElement.getAttribute('data-id') || '0', 10);
-            
+
             const textBox: TextBox = new TextBox({
                 enableRtl: this.props.enableRtl,
                 value: inputElement.value,
@@ -197,8 +198,8 @@ export class AttributesEditor {
             textBox.appendTo(input as HTMLElement);
 
             if (textBox.element) {
-                const keydownHandler = (event: Event) => {
-                    const keyEvent = event as any;
+                const keydownHandler: any = (event: Event) => {
+                    const keyEvent: any = event as any;
                     if (keyEvent.ctrlKey && keyEvent.key === 'a') {
                         event.preventDefault();
                         (event.currentTarget as HTMLInputElement).select();
@@ -210,16 +211,16 @@ export class AttributesEditor {
                     handler: keydownHandler
                 });
             }
-            
+
             this.textBoxInstances.set(`value-${id}`, textBox);
         });
 
         const deleteButtons: NodeListOf<Element> = contentTable.querySelectorAll('.delete-btn');
         deleteButtons.forEach((button: Element) => {
-            const buttonElement = button as HTMLButtonElement;
+            const buttonElement: HTMLButtonElement = button as HTMLButtonElement;
             const id: number = parseInt(buttonElement.getAttribute('data-id') || '0', 10);
             buttonElement.onclick = () => this.handleDeleteRow(id);
-            const keydownHandler = (event: Event) => {
+            const keydownHandler: any = (event: Event) => {
                 if ((event as any).code === 'Enter') {
                     this.handleDeleteRow(id);
                 }

@@ -225,7 +225,7 @@ export class InsertionController {
         const step: WorkflowStep = {
             id,
             stepType,
-            name: name || stepType,
+            label: name || stepType,
             // Bind registry defaults so the property panel is usable immediately.
             props: props,
             position: shouldUseContextPosition ? { x: context.position.x, y: context.position.y } : undefined
@@ -237,9 +237,6 @@ export class InsertionController {
             }
             if (customDefinition.appearance && typeof customDefinition.appearance === 'object') {
                 step.appearance = CustomStepResolver.clone(customDefinition.appearance) as WorkflowStep['appearance'];
-            }
-            if (customDefinition.iconCss && !(step.appearance && step.appearance.iconCss)) {
-                step.appearance = Object.assign({}, step.appearance, { iconCss: customDefinition.iconCss });
             }
         }
         // Switch height tracks branch/default ports (Condition base + extras).

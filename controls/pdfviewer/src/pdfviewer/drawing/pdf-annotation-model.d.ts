@@ -1,4 +1,5 @@
-import { ChildProperty, Property, Complex } from '@syncfusion/ej2-base';import { Container, Size, Point, PointModel, DecoratorShapes } from './../ej2-drawings/index';import { PdfAnnotationType, FormFieldAnnotationType } from './enum';import { ICommentsCollection, IReviewCollection, AnnotationSelectorSettingsModel, AllowedInteraction, ItemModel, SignatureIndicatorSettingsModel, Visibility, ActionsSettingsModel, RGBA, BarcodeValueFormat, Pdf417ErrorCorrectionLevel, QRErrorCorrectionLevel, BarcodeSymbology } from '../index';import { AnnotationStatus } from '../base/pdfviewer-utlis';
+import { ChildProperty, Property, Complex } from '@syncfusion/ej2-base';import { Container, Size, Point, PointModel, DecoratorShapes } from './../ej2-drawings/index';import { PdfAnnotationType, FormFieldAnnotationType } from './enum';import { PdfComment, PdfReview, AnnotationSelectorSettingsModel, AllowedInteraction, ItemModel, SignatureIndicatorSettingsModel, Visibility, ActionsSettingsModel, RGBA, BarcodeValueFormat, Pdf417ErrorCorrectionLevel, QRErrorCorrectionLevel, BarcodeSymbology, CustomStampTextModel } from '../index';import { AnnotationStatus } from '../base/pdfviewer-utlis';
+import {PdfFormFieldBoundModel} from "./pdf-annotation";
 
 /**
  * Interface for a class PdfBounds
@@ -445,14 +446,14 @@ export interface PdfAnnotationBaseModel {
      *
      * @default ''
      */
-    review?: IReviewCollection;
+    review?: PdfReview;
 
     /**
      * Represents the comments collection of the annotation
      *
      * @default []
      */
-    comments?: ICommentsCollection[];
+    comments?: PdfComment[];
 
     /**
      * Represents the comments collection of the annotation
@@ -518,14 +519,29 @@ export interface PdfAnnotationBaseModel {
     labelMaxLength?: number;
 
     /**
-     * specifies the custom stamp template of the annotation.
+     * Specifies the custom stamp template of the annotation.
+     *
+     * @deprecated - This API is obsolete. Use `templateModel` instead.
      */
     template?: any;
 
     /**
-     * specifies the custom stamp template size of the annotation.
+     * Specifies the custom stamp template of the annotation.
+     */
+    templateModel?: CustomStampTextModel;
+
+    /**
+     * Specifies the custom stamp template size of the annotation.
+     *
+     * @deprecated - This API is obsolete. Use `templateModelSize` instead.
      */
     templateSize?: any;
+
+    /**
+     * Specifies the custom stamp template size of the annotation.
+     * The value is a single number, not a width and height pair.
+     */
+    templateModelSize?: number;
 
     /**
      * Represents the opecity value of the annotation
@@ -749,6 +765,13 @@ export interface PdfAnnotationBaseModel {
     isTransparentSet?: boolean;
 
     /**
+     * Gets or sets the layer associated with the annotation.
+     * @private
+     * @default undefined
+     */
+    layer?: string;
+
+    /**
      * Represents the annotation has appearance.
      *
      * @private
@@ -782,6 +805,14 @@ export interface PdfAnnotationBaseModel {
      *
      */
     isAppearanceStale?: boolean;
+
+    /**
+     * Represents the unique identifier of the annotation.
+     *
+     * @default ''
+     *
+     */
+    annotationId?: string;
 
 }
 
@@ -878,6 +909,16 @@ export interface PdfFormFieldBaseModel {
      * @default new Point(0,0)
      */
     bounds?: PdfBoundsModel;
+
+    /**
+     * Represents the page-space bounds of a form field.
+     */
+    lineBound?: PdfFormFieldBoundModel;
+
+    /**
+     * Represents the bounds of signature content within a form field.
+     */
+    signatureBound?: PdfBoundsModel;
 
     /**
      * Represents the cloud intensity

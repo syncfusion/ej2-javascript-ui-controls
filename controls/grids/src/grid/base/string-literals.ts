@@ -8,10 +8,10 @@ import { FocusKeys } from './enum';
 export const rowCell: string = 'e-rowcell';
 
 /** @hidden */
-export const gridHeader: string = 'e-gridheader';
+export const rowNumberCell: string = 'e-rownumbercell';
 
 /** @hidden */
-export const rowNumberCell: string = 'e-rownumbercell';
+export const gridHeader: string = 'e-gridheader';
 
 /** @hidden */
 export const gridContent: string = 'e-gridcontent';

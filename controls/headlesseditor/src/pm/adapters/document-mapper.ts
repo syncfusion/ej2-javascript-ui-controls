@@ -3,6 +3,13 @@ import { EditorNode, DocumentRoot } from '../../core/model/editor-node';
 import { NodeMapper } from './node-mapper';
 
 /**
+ * `schemaVersion` of every document the editor produces.
+ *
+ * @hidden
+ */
+export const DOCUMENT_SCHEMA_VERSION: number = 1;
+
+/**
  * DocumentMapper — converts DocumentRoot ↔ ProseMirror document.
  *
  * Syncfusion documents do not carry persistent node IDs, so all id-based
@@ -43,7 +50,7 @@ export class DocumentMapper {
 
         return {
             type: 'document',
-            schemaVersion: 1,
+            schemaVersion: DOCUMENT_SCHEMA_VERSION,
             attrs: attrsWithoutIds,
             children,
             marks: []

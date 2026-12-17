@@ -9,6 +9,7 @@ import { Deferred } from '@syncfusion/ej2-data';
 import { Tab } from '@syncfusion/ej2-navigations';
 import { ConstraintType } from '../base/enum';
 import { CalendarContext } from '../base/calendar-context';
+import { isAggregateRow } from '../base/utils';
 /**
  * To handle cell edit action on default columns and custom columns
  */
@@ -48,6 +49,10 @@ export class CellEdit {
     private ensureEditCell(args: CellEditArgs): void | Deferred {
         const data: IGanttData = args.rowData;
         const field: string = args.columnName;
+        if (isAggregateRow(data)) {
+            args.cancel = true;
+            return;
+        }
         this.editedColumn = this.parent.getColumnByField(field, this.parent.ganttColumns);
         const taskSettings: TaskFieldsModel = this.parent.taskFields;
         if (this.parent.readOnly) {
@@ -166,6 +171,56 @@ export class CellEdit {
     //     }
     //     return false;
     // }
+    private isBaselineField(column: ColumnModel): boolean {
+        if (isNullOrUndefined(column)) {
+            return false;
+        }
+
+        const field: string = column.field;
+        const taskFields: TaskFieldsModel = this.parent.taskFields;
+
+        return field === taskFields.baselineStartDate ||
+            field === taskFields.baselineEndDate ||
+            field === taskFields.baselineStartDate1 ||
+            field === taskFields.baselineStartDate2 ||
+            field === taskFields.baselineStartDate3 ||
+            field === taskFields.baselineStartDate4 ||
+            field === taskFields.baselineStartDate5 ||
+            field === taskFields.baselineEndDate1 ||
+            field === taskFields.baselineEndDate2 ||
+            field === taskFields.baselineEndDate3 ||
+            field === taskFields.baselineEndDate4 ||
+            field === taskFields.baselineEndDate5;
+    }
+    /**
+     * To derive the one-based index of the edited multiple baseline field
+     *
+     * @param {string} baselineField - The edited column's mapped data source field name.
+     * @returns {number} - The multiple baseline index (1-3); null for the primary baseline fields.
+     */
+    private getBaselineIndex(baselineField: string): number {
+        const taskFields: TaskFieldsModel = this.parent.taskFields;
+        if (isNullOrUndefined(baselineField) || isNullOrUndefined(taskFields)) {
+            return null;
+        }
+        if (baselineField === taskFields.baselineStartDate1 || baselineField === taskFields.baselineEndDate1 ||
+            baselineField === taskFields.baselineDuration1) {
+            return 1;
+        } else if (baselineField === taskFields.baselineStartDate2 || baselineField === taskFields.baselineEndDate2 ||
+            baselineField === taskFields.baselineDuration2) {
+            return 2;
+        } else if (baselineField === taskFields.baselineStartDate3 || baselineField === taskFields.baselineEndDate3 ||
+            baselineField === taskFields.baselineDuration3) {
+            return 3;
+        } else if (baselineField === taskFields.baselineStartDate4 || baselineField === taskFields.baselineEndDate4 ||
+            baselineField === taskFields.baselineDuration4) {
+            return 4;
+        } else if (baselineField === taskFields.baselineStartDate5 || baselineField === taskFields.baselineEndDate5 ||
+            baselineField === taskFields.baselineDuration5) {
+            return 5;
+        }
+        return null;
+    }
     /**
      * Initiate cell save action on Gantt with arguments from TreeGrid
      *
@@ -203,8 +258,7 @@ export class CellEdit {
         editedArgs.action = 'CellEditing';
         editedArgs.data = this.parent.getTaskByUniqueID(data.uniqueID);
         const editedFieldValue: any = previousValue;
-        const isBaseline: boolean = !isNOU(column) && (this.parent.taskFields.baselineEndDate === column.field ||
-            this.parent.taskFields.baselineStartDate === column.field) ? true : false;
+        const isBaseline: boolean = this.isBaselineField(column);
         const editedValue: object = this.parent.allowUnscheduledTasks && !isBaseline ? data[fieldName as keyof IGanttData] :
             ((isNullOrUndefined(data[fieldName as keyof IGanttData])
                 || data[fieldName as keyof IGanttData] === '') && (this.parent.taskFields.duration === fieldName ||
@@ -247,12 +301,30 @@ export class CellEdit {
                 this.resourceEdited(editedArgs, editedObj, data);
             } else if (fieldName === this.parent.taskFields.progress) {
                 this.progressEdited(editedArgs);
-            } else if (fieldName === this.parent.taskFields.baselineStartDate) {
-                this.startDateEdited(editedArgs, true);
-            } else if (fieldName === this.parent.taskFields.baselineEndDate) {
-                this.endDateEditedforBaseline(editedArgs, editedFieldValue as Date);
-            } else if (fieldName === this.parent.taskFields.baselineDuration) {
-                this.durationEdited(editedArgs, true);
+            } else if (fieldName === this.parent.taskFields.baselineStartDate
+                || fieldName === this.parent.taskFields.baselineStartDate1
+                || fieldName === this.parent.taskFields.baselineStartDate2
+                || fieldName === this.parent.taskFields.baselineStartDate3
+                || fieldName === this.parent.taskFields.baselineStartDate4
+                || fieldName === this.parent.taskFields.baselineStartDate5
+            ) {
+                this.startDateEdited(editedArgs, true, fieldName);
+            } else if (fieldName === this.parent.taskFields.baselineEndDate
+                || fieldName === this.parent.taskFields.baselineEndDate1
+                || fieldName === this.parent.taskFields.baselineEndDate2
+                || fieldName === this.parent.taskFields.baselineEndDate3
+                || fieldName === this.parent.taskFields.baselineEndDate4
+                || fieldName === this.parent.taskFields.baselineEndDate5
+            ) {
+                this.endDateEditedforBaseline(editedArgs, editedFieldValue as Date, fieldName);
+            } else if (fieldName === this.parent.taskFields.baselineDuration
+                || fieldName === this.parent.taskFields.baselineDuration1
+                || fieldName === this.parent.taskFields.baselineDuration2
+                || fieldName === this.parent.taskFields.baselineDuration3
+                || fieldName === this.parent.taskFields.baselineDuration4
+                || fieldName === this.parent.taskFields.baselineDuration5
+            ) {
+                this.durationEdited(editedArgs, true, fieldName);
             } else if (fieldName === this.parent.taskFields.calendarId) {
                 this.calendarEdited(editedArgs);
             }else if (fieldName === this.parent.taskFields.dependency) {
@@ -266,6 +338,11 @@ export class CellEdit {
                 this.typeEdited(editedArgs, editedObj);
             } else if (fieldName === this.parent.taskFields.manual) {
                 this.taskmodeEdited(editedArgs);
+            } else if (fieldName === this.parent.taskFields.isRollup) {
+                this.isRollupEdited(editedArgs);
+            } else if (this.parent.inactiveTaskModule && fieldName === this.parent.taskFields.inactiveState) {
+                this.parent.inactiveTaskModule.changeTaskInactiveState(editedArgs.data,
+                                                                       editedArgs.data[fieldName as keyof IGanttData] === true);
             } else {
                 this.parent.setRecordValue('taskData.' + fieldName, editedArgs.data[fieldName as keyof IGanttData], editedArgs.data);
                 this.parent.editModule.initiateSaveAction(editedArgs);
@@ -293,6 +370,19 @@ export class CellEdit {
     private taskNameEdited(args: ITaskbarEditedEventArgs): void {
         this.parent.setRecordValue('taskData.' + this.parent.taskFields.name, args.data[this.parent.taskFields.name], args.data);
         this.parent.setRecordValue('taskName', args.data[this.parent.taskFields.name], args.data.ganttProperties, true);
+        this.updateEditedRecord(args);
+    }
+    /**
+     * Updates the rollup state during cell editing.
+     *
+     * @param {ITaskbarEditedEventArgs} args - Defines the edit arguments.
+     * @returns {void} .
+     * @private
+     */
+    private isRollupEdited(args: ITaskbarEditedEventArgs): void {
+        const rollupValue: boolean = args.data[this.parent.taskFields.isRollup] === true;
+        this.parent.setRecordValue('taskData.' + this.parent.taskFields.isRollup, rollupValue, args.data);
+        this.parent.setRecordValue('isRollup', rollupValue, args.data.ganttProperties, true);
         this.updateEditedRecord(args);
     }
     /**
@@ -326,13 +416,14 @@ export class CellEdit {
      * @param {ITaskbarEditedEventArgs} args .
      * @param {Date} currentValue .
      * @param {boolean} isBaseline - Indicates whether the calculation is specific to baseline dates.
+     * @param {number|string} [baselineIndex] - Defines baseline index.
      * @returns {void} .
      */
     /* eslint-disable */
-    private updateGanttDataProperties(args: ITaskbarEditedEventArgs, currentValue: Date, isBaseline?: boolean): void {
+    private updateGanttDataProperties(args: ITaskbarEditedEventArgs, currentValue: Date, isBaseline?: boolean, baselineIndex?: number | string): void {
         const ganttData: IGanttData = args.data;
         const taskProperties: ITaskData = ganttData.ganttProperties;
-        const { startdateField, enddateField, durationField } = this.parent.dateValidationModule.getFieldMappings(isBaseline);
+        const { startdateField, enddateField, durationField } = this.parent.dateValidationModule.getFieldMappings(isBaseline, baselineIndex);
         if (isNOU(currentValue)) {
             if (!ganttData.hasChildRecords) {
                 if (!isBaseline) {
@@ -345,8 +436,8 @@ export class CellEdit {
             }
         } else if (taskProperties[enddateField] || !isNOU(taskProperties[durationField])) {
             this.parent.setRecordValue(startdateField, new Date(currentValue.getTime()), taskProperties, true);
-            if (!isBaseline || (isBaseline && !isNullOrUndefined(this.parent.taskFields.baselineDuration))) {
-                this.parent.dateValidationModule.calculateEndDate(ganttData, isBaseline);
+            if (!isBaseline || (isBaseline && !isNullOrUndefined(this.parent.taskFields[durationField]))) {
+                this.parent.dateValidationModule.calculateEndDate(ganttData, isBaseline, baselineIndex);
             }
         } else if (isNOU(taskProperties[enddateField]) && isNOU(taskProperties[durationField])) {
             this.parent.setRecordValue(startdateField, new Date(currentValue.getTime()), taskProperties, true);
@@ -358,6 +449,22 @@ export class CellEdit {
         this.parent.dataOperation.updateMappingData(ganttData, startdateField);
         this.parent.dataOperation.updateMappingData(ganttData, enddateField);
         this.parent.dataOperation.updateMappingData(ganttData, durationField);
+        if (isBaseline) {
+            const baselineIndexValue: number = isNullOrUndefined(baselineIndex) ? 0 : baselineIndex as number;
+            const baselineSuffix: string = baselineIndexValue === 0 ? '' : baselineIndexValue.toString();
+            this.parent.setRecordValue(
+                baselineSuffix ? 'baseline' + baselineSuffix + 'Left' : 'baselineLeft',
+                this.parent.dataOperation.calculateBaselineLeft(taskProperties, baselineIndexValue),
+                taskProperties,
+                true
+            );
+            this.parent.setRecordValue(
+                baselineSuffix ? 'baseline' + baselineSuffix + 'Width' : 'baselineWidth',
+                this.parent.dataOperation.calculateBaselineWidth(taskProperties, baselineIndexValue),
+                taskProperties,
+                true
+            );
+        }
     }
     /* eslint-enable */
     /**
@@ -365,12 +472,13 @@ export class CellEdit {
      *
      * @param {ITaskbarEditedEventArgs} args .
      * @param {boolean} isBaseline - Indicates whether the calculation is specific to baseline dates.
+     * @param {string} baselineField - Defines the baseline field to be updated.
      * @returns {void} .
      */
-    private startDateEdited(args: ITaskbarEditedEventArgs, isBaseline?: boolean): void {
+    private startDateEdited(args: ITaskbarEditedEventArgs, isBaseline?: boolean, baselineField?: string): void {
         const ganttData: IGanttData = args.data;
-        const ganttProb: ITaskData = args.data.ganttProperties;
-        let currentValue: Date = isBaseline ? args.data[this.parent.taskFields.baselineStartDate] :
+        const baselineIndex: number = this.getBaselineIndex(baselineField);
+        let currentValue: Date = isBaseline ? args.data[baselineField as string] :
             args.data[this.parent.taskFields.startDate];
         currentValue = currentValue ? new Date(currentValue.getTime()) : null;
         currentValue = this.parent.dateValidationModule.checkStartDate(
@@ -378,7 +486,7 @@ export class CellEdit {
         if (args.data.ganttProperties.constraintDate) {
             args.data.ganttProperties.constraintDate = currentValue;
         }
-        this.updateGanttDataProperties(args, currentValue, isBaseline);
+        this.updateGanttDataProperties(args, currentValue, isBaseline, baselineIndex);
         this.updateEditedRecord(args);
     }
 
@@ -550,17 +658,20 @@ export class CellEdit {
      *
      * @param {ITaskbarEditedEventArgs} args - Arguments associated with the taskbar edit event.
      * @param {Date} previousValue - The previous baseline end date value before editing.
+     * @param {string} baselineField - Defines the baseline field to be updated.
      * @returns {void} .
      */
-    private endDateEditedforBaseline(args: ITaskbarEditedEventArgs, previousValue: Date): void {
+    private endDateEditedforBaseline(args: ITaskbarEditedEventArgs, previousValue: Date, baselineField: string): void {
         const ganttProb: ITaskData = args.data.ganttProperties;
-        let currentValue: Date = args.data[this.parent.taskFields.baselineEndDate];
+        let currentValue: Date = args.data[baselineField as string];
         currentValue = currentValue ? new Date(currentValue.getTime()) : null;
+        let index: number | string = this.getBaselineIndex(baselineField);
+        index = isNullOrUndefined(index) ? '' : index;
         const calendarContext: CalendarContext = ganttProb.calendarContext;
         if (isNOU(currentValue)) {
-            this.parent.setRecordValue('baselineEndDate', currentValue, ganttProb, true);
-            if (!(ganttProb.baselineStartDate === null && ganttProb.baselineEndDate === null && ganttProb.baselineDuration !== null)) {
-                this.parent.setRecordValue('baselineDuration', null, ganttProb, true);
+            this.parent.setRecordValue('baselineEndDate' + index, currentValue, ganttProb, true);
+            if (!(ganttProb['baselineStartDate' + index] === null && ganttProb['baselineEndDate' + index] === null && ganttProb['baselineDuration' + index] !== null)) {
+                this.parent.setRecordValue('baselineDuration' + index, null, ganttProb, true);
             }
         } else {
             let dayEndTime: number = this.parent['getCurrentDayEndTime'](currentValue, calendarContext);
@@ -569,33 +680,35 @@ export class CellEdit {
                 this.parent.dateValidationModule.setTime(dayEndTime, currentValue);
             }
             currentValue = this.parent.dateValidationModule.checkEndDate(currentValue, ganttProb, ganttProb.isMilestone, true);
-            this.parent.setRecordValue('baselineEndDate', currentValue, ganttProb, true);
-            if (!isNOU(ganttProb.baselineStartDate) && isNOU(ganttProb.baselineDuration)) {
-                if (this.parent.dateValidationModule.compareDates(ganttProb.baselineEndDate, ganttProb.baselineStartDate) === -1) {
-                    this.parent.setRecordValue('baselineEndDate', new Date(ganttProb.baselineStartDate.getTime()), ganttProb, true);
-                    dayEndTime = this.parent['getCurrentDayEndTime'](ganttProb.baselineEndDate, calendarContext);
-                    this.parent.dateValidationModule.setTime(dayEndTime, ganttProb.baselineEndDate);
+            this.parent.setRecordValue('baselineEndDate' + index, currentValue, ganttProb, true);
+            if (!isNOU(ganttProb['baselineStartDate' + index]) && isNOU(ganttProb['baselineDuration' + index])) {
+                if (this.parent.dateValidationModule.compareDates(
+                    ganttProb['baselineEndDate' + index], ganttProb['baselineStartDate' + index]) === -1) {
+                    this.parent.setRecordValue('baselineEndDate' + index, new Date(ganttProb['baselineStartDate' + index].getTime()), ganttProb, true);
+                    dayEndTime = this.parent['getCurrentDayEndTime'](ganttProb['baselineEndDate' + index], calendarContext);
+                    this.parent.dateValidationModule.setTime(dayEndTime, ganttProb['baselineEndDate' + index]);
                 }
-            } else if (!isNOU(ganttProb.baselineDuration) && isNOU(ganttProb.baselineStartDate)) {
+            } else if (!isNOU(ganttProb['baselineDuration' + index]) && isNOU(ganttProb['baselineStartDate' + index])) {
                 this.parent.setRecordValue(
-                    'baselineStartDate',
-                    this.parent.dateValidationModule.getStartDate(ganttProb.baselineEndDate, ganttProb.baselineDuration,
+                    'baselineStartDate' + index,
+                    this.parent.dateValidationModule.getStartDate(ganttProb['baselineEndDate' + index], ganttProb['baselineDuration' + index],
                                                                   ganttProb.durationUnit, ganttProb, true),
                     ganttProb,
                     true
                 );
             }
-            if (this.compareDatesFromRecord(ganttProb, true) <= 0) {
-                this.parent.dateValidationModule.calculateDuration(args.data, true);
+            if (this.compareDatesFromRecord(ganttProb, true, index) <= 0) {
+                this.parent.dateValidationModule.calculateDuration(args.data, true, index);
             } else {
                 this.parent.editModule.revertCellEdit(args);
             }
-            this.updateDatesforBaseline(args);
+            this.updateDatesforBaseline(args, index);
         }
         this.parent.dataOperation.updateWidthLeft(args.data);
-        this.parent.dataOperation.updateMappingData(args.data, 'baselineStartDate');
-        this.parent.dataOperation.updateMappingData(args.data, 'baselineEndDate');
-        this.parent.dataOperation.updateMappingData(args.data, 'baselineDuration');
+        const { startdateField, enddateField, durationField } = this.parent.dateValidationModule.getFieldMappings(true, index);
+        this.parent.dataOperation.updateMappingData(args.data, startdateField);
+        this.parent.dataOperation.updateMappingData(args.data, enddateField);
+        this.parent.dataOperation.updateMappingData(args.data, durationField);
         this.updateEditedRecord(args);
     }
     /**
@@ -603,13 +716,15 @@ export class CellEdit {
      *
      * @param {ITaskbarEditedEventArgs} args .
      * @param {boolean} isBaseline - Indicates whether the calculation is specific to baseline dates.
+     * @param {string} baselineField - Defines the baseline field to be updated.
      * @returns {void} .
      */
     /* eslint-disable */
-    private durationEdited(args: ITaskbarEditedEventArgs, isBaseline?: boolean): void {
+    private durationEdited(args: ITaskbarEditedEventArgs, isBaseline?: boolean, baselineField?: string): void {
         const regex: RegExp = /^[^\d.-]+$/;
-        const duration: string = isBaseline ? 'baselineDuration' : 'duration';
-        if (regex.test(args.data[this.parent.taskFields[duration]])) {
+        const duration: string = isBaseline ? baselineField : 'duration';
+        const isInvalid = isBaseline ? regex.test(args.data[baselineField]) : regex.test(args.data[this.parent.taskFields[duration]]);
+        if (isInvalid) {
             const err: string = `The provided value for the ${this.parent.taskFields[duration]} field is invalid. Please ensure the ${this.parent.taskFields[duration]} field contains only valid numeric values.`;
             this.parent.trigger('actionFailure', { error: err });
         }
@@ -617,17 +732,19 @@ export class CellEdit {
         if (!isBaseline && parseInt(args.data[this.parent.taskFields.duration], 10) < 0) {
             args.data[this.parent.taskFields.duration] = ganttProb.duration;
         }
-        else if (isBaseline && parseInt(args.data[this.parent.taskFields.baselineDuration], 10) < 0) {
-            args.data[this.parent.taskFields.baselineDuration] = ganttProb.baselineDuration;
+        else if (isBaseline && parseInt(args.data[duration], 10) < 0) {
+            args.data[duration] = ganttProb[duration];
         }
-        const durationString: string = args.data[this.parent.taskFields[duration]];
-        this.parent.dataOperation.updateDurationValue(durationString, ganttProb, isBaseline);
+        const durationString: string = isBaseline ? args.data[duration] : args.data[this.parent.taskFields[duration]];
+        this.parent.dataOperation.updateDurationValue(durationString, ganttProb, isBaseline, baselineField);
         if (!isBaseline) {
             this.updateDates(args);
             this.parent.editModule.updateResourceRelatedFields(args.data, 'duration');
         }
         else {
-            this.updateDatesforBaseline(args);
+            let index: number | string = this.getBaselineIndex(baselineField);
+            index = isNullOrUndefined(index) ? '' : index;
+            this.updateDatesforBaseline(args, index);
         }
         this.updateEditedRecord(args);
     }
@@ -690,12 +807,13 @@ export class CellEdit {
      * To update start date, end date based on duration.
      *
      * @param {ITaskbarEditedEventArgs} args - The taskbar edited event arguments containing task data.
+     * @param {number|string} [baselineIndex] - Defines baseline index.
      * @returns {void} .
      */
-    private updateDatesforBaseline(args: ITaskbarEditedEventArgs): void {
+    private updateDatesforBaseline(args: ITaskbarEditedEventArgs, baselineIndex?: number | string): void {
         const ganttProb: ITaskData = args.data.ganttProperties;
-        const endDate: Date = this.parent.dateValidationModule.getDateFromFormat(ganttProb.baselineEndDate);
         const startDate: Date = this.parent.dateValidationModule.getDateFromFormat(ganttProb.baselineStartDate);
+        const endDate: Date = this.parent.dateValidationModule.getDateFromFormat(ganttProb.baselineEndDate);
         const currentDuration: number = ganttProb.baselineDuration;
         if (!isNOU(endDate) && isNOU(startDate)) {
             this.parent.setRecordValue(
@@ -714,11 +832,12 @@ export class CellEdit {
                 true
             );
         }
-        this.parent.dateValidationModule.calculateEndDate(args.data, true);
+        this.parent.dateValidationModule.calculateEndDate(args.data, true, baselineIndex);
         this.parent.dataOperation.updateWidthLeft(args.data);
-        this.parent.dataOperation.updateMappingData(args.data, 'baselineEndDate');
-        this.parent.dataOperation.updateMappingData(args.data, 'baselineStartDate');
-        this.parent.dataOperation.updateMappingData(args.data, 'baselineDuration');
+        const { startdateField, enddateField, durationField } = this.parent.dateValidationModule.getFieldMappings(true, baselineIndex);
+        this.parent.dataOperation.updateMappingData(args.data, startdateField);
+        this.parent.dataOperation.updateMappingData(args.data, enddateField);
+        this.parent.dataOperation.updateMappingData(args.data, durationField);
     }
     /**
      * To update progress cell with new value
@@ -901,11 +1020,14 @@ export class CellEdit {
      *
      * @param {ITaskData} ganttRecord .
      * @param {boolean} isBaseline .
+     * @param {number|string} baselineIndex - Defines baseline index.
      * @returns {number} .
      */
-    private compareDatesFromRecord(ganttRecord: ITaskData, isBaseline?: boolean): number {
-        const sDate: Date = this.parent.dateValidationModule.getValidStartDate(ganttRecord, null, isBaseline);
-        const eDate: Date = this.parent.dateValidationModule.getValidEndDate(ganttRecord, null, isBaseline);
+    private compareDatesFromRecord(ganttRecord: ITaskData, isBaseline?: boolean, baselineIndex?: number | string): number {
+        const { startdateField, enddateField } = this.parent.dateValidationModule.getFieldMappings(isBaseline, baselineIndex);
+        const taskRecord: { [key: string]: Date } = ganttRecord as { [key: string]: Date };
+        const sDate: Date = getValue(startdateField, taskRecord);
+        const eDate: Date = getValue(enddateField, taskRecord);
         return this.parent.dateValidationModule.compareDates(sDate, eDate);
     }
     /**

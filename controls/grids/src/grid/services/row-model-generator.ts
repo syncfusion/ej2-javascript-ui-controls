@@ -77,7 +77,7 @@ export class RowModelGenerator implements IModelGenerator<Column> {
             for (let i: number = startIndex; i < Math.min(endIndex, dataLength); i++) {
                 const dataItem: Object = data[parseInt(i.toString(), 10)];
                 const cached: Row<Column> | undefined = this.parent.domRowObj.get(i);
-                if (cached) {
+                if (cached && !this.parent.isColumnDomVirtualization()) {
                     rows.push(cached);
                 } else {
                     const row: Row<Column> = this.generateRow(dataItem, i);

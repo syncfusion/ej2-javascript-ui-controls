@@ -176,10 +176,11 @@ export class ColumnCollection {
     }
 
     /**
+     * Replace contents from a parsed `w:cols` model (atomic).
+     *
      * @param {Object} options - The options.
      * @returns {void} Nothing is returned.
      * @private
-     * Replace contents from a parsed `w:cols` model (atomic).
      */
     replaceFromParsed(options: {
         readonly equalWidth: boolean;
@@ -233,9 +234,10 @@ export class ColumnCollection {
     }
 
     /**
+     * `true` when serialization may omit `w:cols` (schema default single equal column).
+     *
      * @returns {boolean} The result.
      * @private
-     * `true` when serialization may omit `w:cols` (schema default single equal column).
      */
     isDefault(): boolean {
         return (this.isDefaultTextColumns());

@@ -1,10 +1,12 @@
 import { L10n, Internationalization, createElement } from '@syncfusion/ej2-base';
-import { DropDownList, MultiSelect, DropDownListModel } from '@syncfusion/ej2-dropdowns';
+import { DropDownList, MultiSelect } from '@syncfusion/ej2-dropdowns';
 import { DatePicker, DateTimePicker, TimePicker, DateRangePicker } from '@syncfusion/ej2-calendars';
 import { TextBox, NumericTextBox } from '@syncfusion/ej2-inputs';
 import { CheckBox } from '@syncfusion/ej2-buttons';
 import { FormNode } from '@syncfusion/ej2-form-renderer';
 import { resolveUrlOptions } from './conditional-editor-utils';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
 
 /** @private */
 export interface ValueRendererOptions {
@@ -43,6 +45,7 @@ export class ValueRenderer {
         this.destroyed = false;
     }
 
+    // eslint-disable-next-line valid-jsdoc
     /** @private */
     public render(): void {
         if (this.destroyed) { return; }
@@ -79,6 +82,7 @@ export class ValueRenderer {
         }
     }
 
+    // eslint-disable-next-line valid-jsdoc, jsdoc/require-returns
     /** @private */
     public getValue(): any {
         if (!this.widget) { return this.value; }
@@ -113,6 +117,7 @@ export class ValueRenderer {
         return this.widget.value;
     }
 
+    // eslint-disable-next-line jsdoc/require-param, valid-jsdoc
     /** @private */
     public setValue(v: any): void {
         this.value = v;
@@ -122,6 +127,7 @@ export class ValueRenderer {
         } catch { /* best-effort */ }
     }
 
+    // eslint-disable-next-line valid-jsdoc
     /** @private */
     public destroy(): void {
         if (this.destroyed) { return; }

@@ -8,10 +8,11 @@ export * from './tbl-pr';
 export * from './tc-pr';
 export * from './tr-pr';
 import { DetachedObjectError } from '../../core/errors/docx-error';
-import { Revision } from '../revisions/collection';
+import { EntityType } from '../document/entity-type';
 import { parseBodyBlocks, serializeBodyBlocks, BodyBlockParseContext } from '../document/body-blocks';
-import { BookmarkStart, BookmarkEnd, tryParseBookmarkStart, tryParseBookmarkEnd, deferredBookmarkEnds, firstParagraphOfBlocks, lastParagraphOfBlocks } from '../bookmarks/index';
+import { BookmarkStart, BookmarkEnd, tryParseBookmarkStart, tryParseBookmarkEnd, tryParseBoundaryStart, tryParseBoundaryEnd, BoundaryEnd, deferredBookmarkEnds, deferredBoundaryEnds, firstParagraphOfBlocks, lastParagraphOfBlocks } from '../bookmarks/index';
 import { ParagraphItem } from '../document/paragraph-item';
+import { Entity } from '../document/entity';
 import { WordDocument, Body } from '../document/document';
 import { FeatureBlock } from '../document/feature-block';
 import { Paragraph, BlockContent } from '../document/paragraph';
@@ -21,6 +22,9 @@ import { registerBodyItemAdapter, FeatureBodyBlock } from '../document/body-item
 import { registerTypedCollectionHooks } from '../document/typed-body-collections';
 import { elementChildren, isWml, wmlAttr, wmlElement } from '../document/wml';
 import { OpenXmlElement } from '../../core/xml/index';
+import {
+    BlockContentControl, CellContentControl, RowContentControl, TableControlEntry, parseTableContentControl, wrapEntriesWithParents
+} from '../content-controls/index';
 import {
     featureId,
     registerFeature,
@@ -56,11 +60,6 @@ import {
     writeTablePreferredWidth,
     writeTableRowBandSize,
     writeTableStyle,
-    TableAlignment,
-    TableBorder,
-    TableBorders,
-    TableCellBorders,
-    TableCellMargins,
     TableLayout,
     TableLook,
     TableRowHeight,
@@ -81,9 +80,11 @@ import {
     readRowCnfStyle,
     readRowHeight,
     readRowIsHeader,
+    rowHeightHasExplicitRule,
     writeRowAlignment,
     writeRowCnfStyle,
     writeRowHeight,
+    writeRowHeightImplicitRule,
     writeRowIsHeader
 } from './tr-pr';
 import {
@@ -97,22 +98,9 @@ import {
     writeCellShading,
     writeGridSpan,
     writeVerticalMerge,
-    TableCellTextDirection,
-    TableCellVerticalAlignment,
     VerticalMerge
 } from './tc-pr';
-import {
-    CellMerge,
-    CellFormat,
-    CellFormatHost,
-    TableHorizontalOrigin,
-    RowFormat,
-    RowFormatHost,
-    TableFormat,
-    TableFormatHost,
-    TablePositioning,
-    TableVerticalOrigin
-} from './format';
+import { CellFormat, CellFormatHost, CellMerge, RowFormat, RowFormatHost, TableFormat, TableFormatHost } from './format';
 import {
     TableCellCollection,
     TableCellCollectionHost,
@@ -126,6 +114,7 @@ import { Sections } from '../document/sections';
 import { FeatureId } from '../../core/registry/feature-registry';
 
 
+
 /**
  * Alias for {@link TableRowHeightRule} .
  *
@@ -134,20 +123,16 @@ import { FeatureId } from '../../core/registry/feature-registry';
 export type TableRowHeightType = TableRowHeightRule;
 
 /**
- * AutoFit modes for {@link Table.autoFit}, follows the standard behaviour.
- *
- * - {@link AutoFitType.FitToContent}: auto layout; clear fixed preferred widths.
- * - {@link AutoFitType.FitToWindow}: auto layout; table 100% width; cell % widths.
- * - {@link AutoFitType.FixedColumnWidth}: fixed layout; cell DXA widths from grid.
+ * Specifies the AutoFitType.
  *
  * @public
  */
 export enum AutoFitType {
-    /** Specifies the fit to content type. */
+    /** Fit the contents respect to contents. */
     FitToContent = 'fitToContent',
-    /** Specifies the fit to window type. */
+    /** Fit the contents respect to window/pagewidth. */
     FitToWindow = 'fitToWindow',
-    /** Specifies the fixed column width type. */
+    /** Fit the contents respect to fixed column width. */
     FixedColumnWidth = 'fixedColumnWidth'
 }
 
@@ -222,6 +207,7 @@ export interface MergeCellsRange {
 }
 
 const TABLES: FeatureId = featureId('tables');
+const BLOCK_CONTENT_CONTROLS: FeatureId = featureId('content-controls');
 
 function cellColumnSpan(cell: TableCell): number {
     const span: number = cell.gridSpan;
@@ -272,15 +258,18 @@ function cellHasVisibleText(cell: TableCell): boolean {
  * @public
  */
 export class Table extends BodyItem implements FeatureBlock, TableRowCollectionHost<TableRow>, TableFormatHost {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.Table;
+    }
     private readonly prefixMarkup: OpenXmlElement[];
     private tblPr: OpenXmlElement;
     private tblGrid: OpenXmlElement;
-    /**
-     * Tracked table-grid revisions (`w:tblGridChange`). Kept apart from the table format revisions.
-     *
-     * @private
-     */
-    private trackTblGrid: Revision[] = [];
     private tableRows: TableRow[];
     private documentOwner: WordDocument | undefined;
     private readonly rowsInstance: TableRowCollection<TableRow>;
@@ -863,10 +852,30 @@ export class Table extends BodyItem implements FeatureBlock, TableRowCollectionH
         const applyHBand: boolean = this.applyStyleForBandedRows;
         const applyVBand: boolean = this.applyStyleForBandedColumns;
 
+        // Band sizes: table-level w:tblStyleRow/ColBandSize wins over the style's; the OOXML default is 1.
+        // A size of 0 disables banding (.NET TableStyleTableProperties.RowStripe / ColumnStripe).
+        const rowStripe: number = this.rowBandSize !== undefined ? this.rowBandSize
+            : (tableStyle.tableProperties.rowStripe !== undefined ? tableStyle.tableProperties.rowStripe : 1);
+        const colStripe: number = this.columnBandSize !== undefined ? this.columnBandSize
+            : (tableStyle.tableProperties.columnStripe !== undefined ? tableStyle.tableProperties.columnStripe : 1);
+        const hasFirstRowFormatting: boolean = hasType(ConditionalFormattingType.FirstRow);
+        const hasFirstColumnFormatting: boolean = hasType(ConditionalFormattingType.FirstColumn);
+        const isOddBand: (index: number, stripe: number, hasFirst: boolean, applyFirst: boolean) => boolean =
+            (index: number, stripe: number, hasFirst: boolean, applyFirst: boolean): boolean => {
+                if (stripe <= 0) {
+                    return true;
+                }
+                if (applyFirst && hasFirst) {
+                    return index !== 0 ? (Math.floor((index - 1) / stripe) + 1) % 2 === 1 : false;
+                }
+                return Math.floor((index + 1) / stripe) % 2 === 1;
+            };
+
         for (let r: number = 0; r < rowCount; r += 1) {
             // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter or range-checked argument); not a user-controlled property name
             const row: TableRow = rows[r]!;
             const rowIndex: number = r;
+            const isOddRow: boolean = isOddBand(rowIndex, rowStripe, hasFirstRowFormatting, applyFirstRow);
 
             // Row trPr cnf: row-level flags only (existing band-size-aware path
             // retained for trPr; gated on style conditional types).
@@ -883,7 +892,8 @@ export class Table extends BodyItem implements FeatureBlock, TableRowCollectionH
                 hasType(ConditionalFormattingType.OddRowBand) &&
                 applyHBand &&
                 rowIndex !== rowCount - 1 &&
-                rowIndex % 2 === 1
+                rowStripe > 0 &&
+                isOddRow
             ) {
                 oddHBand = true;
             }
@@ -892,7 +902,7 @@ export class Table extends BodyItem implements FeatureBlock, TableRowCollectionH
                 applyHBand &&
                 rowIndex !== 0 &&
                 rowIndex !== rowCount - 1 &&
-                rowIndex % 2 === 0
+                !isOddRow
             ) {
                 evenHBand = true;
             }
@@ -911,6 +921,7 @@ export class Table extends BodyItem implements FeatureBlock, TableRowCollectionH
                 // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter or range-checked argument); not a user-controlled property name
                 const cell: TableCell = cells[c]!;
                 const cellIndex: number = c;
+                const isOddColumn: boolean = isOddBand(cellIndex, colStripe, hasFirstColumnFormatting, applyFirstCol);
                 const cellState: NormalizedCnfStyle = normalizeCnfStyle({
                     firstColumn:
                         hasType(ConditionalFormattingType.FirstColumn) &&
@@ -924,13 +935,14 @@ export class Table extends BodyItem implements FeatureBlock, TableRowCollectionH
                     oddVBand:
                         hasType(ConditionalFormattingType.OddColumnBand) &&
                         cellIndex !== cellCount - 1 &&
-                        cellIndex % 2 === 1 &&
+                        colStripe > 0 &&
+                        isOddColumn &&
                         applyVBand,
                     evenVBand:
                         hasType(ConditionalFormattingType.EvenColumnBand) &&
                         cellIndex !== 0 &&
                         cellIndex !== cellCount - 1 &&
-                        cellIndex % 2 === 0 &&
+                        !isOddColumn &&
                         applyVBand,
                     firstRowLastColumn:
                         hasType(ConditionalFormattingType.TopRightCell) &&
@@ -1612,17 +1624,26 @@ export class Table extends BodyItem implements FeatureBlock, TableRowCollectionH
         }
         children.push(this.tblPr);
         children.push(this.tblGrid);
+        const entries: TableControlEntry[] = [];
         for (const row of this.tableRows) {
-            children.push(row.toOpenXml());
+            const chain: RowContentControl[] = controlChain<RowContentControl>(row.contentControl);
+            const nodes: OpenXmlElement[] = chain.length > 0 ? chain[0].wrap(row.toOpenXml()) : [row.toOpenXml()];
             const cells: TableCell[] = row.listCells();
             const lastCell: TableCell = cells[cells.length - 1];
             const lastParagraph: Paragraph = lastCell === undefined ? undefined : lastParagraphOfBlocks(lastCell.listBlocks());
             if (lastParagraph !== undefined) {
                 for (const end of deferredBookmarkEnds(lastParagraph, 'row')) {
-                    children.push(end.toOpenXml());
+                    nodes.push(end.toOpenXml());
+                }
+                for (const end of deferredBoundaryEnds(lastParagraph, 'row')) {
+                    if (!(end instanceof BookmarkEnd) && end.isRowSibling === true) {
+                        nodes.push(end.toOpenXml());
+                    }
                 }
             }
+            entries.push({ chain, nodes });
         }
+        children.push(...wrapEntriesWithParents(entries));
         return wmlElement('tbl', { children: children });
     }
 
@@ -1763,10 +1784,11 @@ export class Table extends BodyItem implements FeatureBlock, TableRowCollectionH
     }
 
     /**
+     * Effective cell width in points from the table grid (and cell span).
+     *
      * @param {TableCell} cell - The cell.
      * @returns {number} The result.
      * @private
-     * Effective cell width in points from the table grid (and cell span).
      */
     effectiveCellWidthPoints(cell: TableCell): number {
         const rows: TableRow[] = this.tableRows;
@@ -1812,23 +1834,6 @@ export class Table extends BodyItem implements FeatureBlock, TableRowCollectionH
     }
 
     /**
-     * @returns {Revision[]} A copy of the table-grid revisions.
-     * @private
-     */
-    listTrackTblGridInternal(): Revision[] {
-        return this.trackTblGrid.slice();
-    }
-
-    /**
-     * @param {Revision[]} revisions - The table-grid revisions that replace the stored ones; duplicates are dropped.
-     * @returns {void} Nothing is returned.
-     * @private
-     */
-    replaceTrackTblGridInternal(revisions: Revision[]): void {
-        this.trackTblGrid = revisions.filter((revision: Revision, at: number) => revisions.indexOf(revision) === at);
-    }
-
-    /**
      * Creates the duplicate copy of this table.
      *
      * @returns {Table} Cloned table.
@@ -1857,14 +1862,23 @@ export class Table extends BodyItem implements FeatureBlock, TableRowCollectionH
 
         // Clone all rows
         const clonedRows: TableRow[] = [];
+        const sharedRowControls: Map<RowContentControl, RowContentControl> = new Map<RowContentControl, RowContentControl>();
         for (const row of this.tableRows) {
-            clonedRows.push(row.clone());
+            const clonedRow: TableRow = row.clone();
+            if (row.contentControl !== undefined) {
+                clonedRow.contentControl = cloneControlChain<RowContentControl>(row.contentControl, sharedRowControls);
+            }
+            clonedRows.push(clonedRow);
         }
 
         // Create the cloned table
         const cloned: Table = new Table(clonedPrefixMarkup, clonedTblPr, clonedTblGrid, clonedRows);
+        cloned.recordCloneSource(this);
         cloned.tableFormat.replaceRevisionsInternal(this.tableFormat.listRevisionsInternal());
-        cloned.replaceTrackTblGridInternal(this.trackTblGrid);
+        // The table-grid revisions (`w:tblGridChange`) are the table's own `contentRevisions`.
+        for (const revision of this.getContentRevisions()) {
+            cloned.addContentRevision(revision);
+        }
 
         // Bind the cloned rows and cells to the new table
         for (const row of clonedRows) {
@@ -1876,11 +1890,68 @@ export class Table extends BodyItem implements FeatureBlock, TableRowCollectionH
 }
 
 /**
+ * The control and its enclosing controls, innermost first.
+ *
+ * @param {T | undefined} control - The innermost control.
+ * @returns {T[]} The chain.
+ * @private
+ */
+function controlChain<T extends { parentControl: T | undefined; }>(control: T | undefined): T[] {
+    const chain: T[] = [];
+    for (let current: T | undefined = control; current !== undefined; current = current.parentControl) {
+        chain.push(current);
+    }
+    return chain;
+}
+
+/**
+ * Clones a control chain; an ancestor that is shared by several rows or cells is cloned once per `shared` map.
+ *
+ * @param {T | undefined} source - The innermost control to clone.
+ * @param {Map} shared - Original control to cloned control.
+ * @returns {T | undefined} The clone of `source`, linked to cloned ancestors.
+ * @private
+ */
+function cloneControlChain<T extends { parentControl: T | undefined; clone(): T; }>(
+    source: T | undefined, shared: Map<T, T>
+): T | undefined {
+    if (source === undefined) {
+        return undefined;
+    }
+    const known: T | undefined = shared.get(source);
+    if (known !== undefined) {
+        return known;
+    }
+    const copy: T = source.clone();
+    shared.set(source, copy);
+    copy.parentControl = cloneControlChain<T>(source.parentControl, shared);
+    return copy;
+}
+
+/**
  * One row of a table — ordered cells with row-level formatting.
  *
  * @public
  */
-export class TableRow implements TableCellCollectionHost<TableCell, Table>, RowFormatHost {
+export class TableRow extends Entity implements TableCellCollectionHost<TableCell, Table>, RowFormatHost {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.TableRow;
+    }
+    /**
+     * Gets the table that contains the row; `undefined` when the row is detached.
+     *
+     * @returns {Table | undefined} The containing table.
+     * @public
+     */
+    get owner(): Table | undefined {
+        return this.ownerTableRef;
+    }
     private readonly rowExtras: OpenXmlElement[];
     private trPr: OpenXmlElement | undefined;
     private tableCells: TableCell[];
@@ -1888,6 +1959,7 @@ export class TableRow implements TableCellCollectionHost<TableCell, Table>, RowF
     private ownerTableRef: Table | undefined;
     private readonly cellsInstance: TableCellCollection<TableCell>;
     private readonly rowFormatInstance: RowFormat;
+    private rowContentControl: RowContentControl | undefined;
 
     /**
      * @param {OpenXmlElement[]} extras - The extras.
@@ -1908,6 +1980,7 @@ export class TableRow implements TableCellCollectionHost<TableCell, Table>, RowF
          */
         ownerTable?: Table
     ) {
+        super();
         this.rowExtras = extras;
         this.trPr = trPr;
         this.tableCells = cells;
@@ -1915,6 +1988,7 @@ export class TableRow implements TableCellCollectionHost<TableCell, Table>, RowF
         this.ownerTableRef = ownerTable;
         this.cellsInstance = new TableCellCollection<TableCell>(this);
         this.rowFormatInstance = new RowFormat(this);
+        this.rowContentControl = undefined;
         for (const cellItem9 of cells) {
             cellItem9!.setOwnerRow(this);
         }
@@ -1945,10 +2019,11 @@ export class TableRow implements TableCellCollectionHost<TableCell, Table>, RowF
     }
 
     /**
+     * Replace structural cells in this row (merge/split internal).
+     *
      * @param {TableCell[]} cells - The cells.
      * @returns {void} Nothing is returned.
      * @private
-     * Replace structural cells in this row (merge/split internal).
      */
     replaceCells(cells: TableCell[]): void {
         if (cells.length < 1) {
@@ -2007,12 +2082,53 @@ export class TableRow implements TableCellCollectionHost<TableCell, Table>, RowF
     }
 
     /**
+     * Host probe for {@link TableCellCollection} (nullable; does not throw).
+     *
      * @returns {Table | undefined} The result.
      * @private
-     * Host probe for {@link TableCellCollection} (nullable; does not throw).
      */
     getOwnerTableOrUndefined(): Table | undefined {
         return this.ownerTableRef;
+    }
+
+    /**
+     * Gets the zero-based index of this row in its table; `-1` when the row is not attached to a table.
+     *
+     * ```typescript
+     * let row: TableRow = table.rows.item(1);
+     * let next: TableRow | undefined = table.rows.item(row.getRowIndex() + 1);
+     * ```
+     *
+     * @returns {number} The row index, or `-1` when detached.
+     * @public
+     */
+    getRowIndex(): number {
+        return this.ownerTableRef === undefined ? -1 : this.ownerTableRef.listRows().indexOf(this);
+    }
+
+    /**
+     * Gets the zero-based index of this row in its table; `-1` when the row is not attached to a table.
+     *
+     * @returns {number} The row index, or `-1` when detached.
+     * @private
+     */
+    get index(): number {
+        return this.getRowIndex();
+    }
+
+    /**
+     * Gets the row that follows this row in the table; `undefined` for the last row or a detached row.
+     *
+     * @returns {TableRow | undefined} The next row.
+     * @public
+     */
+    get nextSibling(): TableRow | undefined {
+        if (this.ownerTableRef === undefined) {
+            return undefined;
+        }
+        const rows: TableRow[] = this.ownerTableRef.listRows();
+        const at: number = rows.indexOf(this);
+        return at < 0 ? undefined : rows[at + 1];
     }
 
     /**
@@ -2030,6 +2146,57 @@ export class TableRow implements TableCellCollectionHost<TableCell, Table>, RowF
      */
     writeTrPr(next: OpenXmlElement | undefined): void {
         this.trPr = next;
+    }
+
+    /**
+     * @returns {OpenXmlElement | undefined} The row w:tblPrEx (table property exceptions), if any.
+     * @private
+     */
+    readTblPrEx(): OpenXmlElement | undefined {
+        for (const element of this.rowExtras) {
+            if (isWml(element, 'tblPrEx')) {
+                return element;
+            }
+        }
+        return undefined;
+    }
+
+    /**
+     * @param {OpenXmlElement | undefined} next - The new w:tblPrEx, or undefined to remove it.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    writeTblPrEx(next: OpenXmlElement | undefined): void {
+        for (let i: number = 0; i < this.rowExtras.length; i++) {
+            if (isWml(this.rowExtras[i as number], 'tblPrEx')) {
+                if (next === undefined) {
+                    this.rowExtras.splice(i, 1);
+                } else {
+                    this.rowExtras[i as number] = next;
+                }
+                return;
+            }
+        }
+        if (next !== undefined) {
+            // CT_Row: tblPrEx precedes trPr and every other row child.
+            this.rowExtras.unshift(next);
+        }
+    }
+
+    /**
+     * @returns {OpenXmlElement | undefined} The owning table w:tblPr, if attached.
+     * @private
+     */
+    readOwnerTblPr(): OpenXmlElement | undefined {
+        return this.ownerTableRef !== undefined ? this.ownerTableRef.readTblPr() : undefined;
+    }
+
+    /**
+     * @returns {TableRow} This row, the owner of its row format.
+     * @private
+     */
+    readOwnerRow(): TableRow {
+        return this;
     }
 
     /**
@@ -2071,6 +2238,11 @@ export class TableRow implements TableCellCollectionHost<TableCell, Table>, RowF
             this.trPr = writeRowHeight(this.trPr, undefined);
             return;
         }
+        if (prev !== undefined && rule === TableRowHeightRule.Auto && !rowHeightHasExplicitRule(this.trPr)) {
+            // Missing hRule stays missing (distinct from an explicit hRule="auto").
+            this.trPr = writeRowHeightImplicitRule(this.trPr, value);
+            return;
+        }
         this.trPr = writeRowHeight(this.trPr, { value: value, rule: rule });
     }
 
@@ -2109,10 +2281,11 @@ export class TableRow implements TableCellCollectionHost<TableCell, Table>, RowF
     }
 
     /**
+     * Records the owning document so appended cells bind to it.
+     *
      * @param {WordDocument} document - The document.
      * @returns {void} Nothing is returned.
      * @private
-     * Records the owning document so appended cells bind to it.
      */
     bindDocument(document: WordDocument): void {
         this.boundDocument = document;
@@ -2122,8 +2295,9 @@ export class TableRow implements TableCellCollectionHost<TableCell, Table>, RowF
     }
 
     /**
-     * @private
      * Serializes the row back to its `w:tr` element.
+     *
+     * @private
      */
     /**
      * Gets the table style conditions that apply to the row.
@@ -2147,6 +2321,18 @@ export class TableRow implements TableCellCollectionHost<TableCell, Table>, RowF
     }
 
     /**
+     * Gets/Sets the row content control in this row.
+     *
+     * @public
+     */
+    get contentControl(): RowContentControl | undefined {
+        return this.rowContentControl;
+    }
+    set contentControl(value: RowContentControl | undefined) {
+        this.rowContentControl = value;
+    }
+
+    /**
      * Converts the row to its OpenXML element.
      *
      * @returns {OpenXmlElement} Returns the OpenXML element of the row.
@@ -2161,13 +2347,24 @@ export class TableRow implements TableCellCollectionHost<TableCell, Table>, RowF
         if (this.trPr !== undefined) {
             children.push(this.trPr);
         }
+        const cellEntries: TableControlEntry[] = [];
         for (const cell of this.tableCells) {
-            children.push(cell.toOpenXml());
+            const chain: CellContentControl[] = controlChain<CellContentControl>(cell.contentControl);
+            const nodes: OpenXmlElement[] = chain.length > 0 ? chain[0].wrap(cell.toOpenXml()) : [cell.toOpenXml()];
             const lastParagraph: Paragraph = lastParagraphOfBlocks(cell.listBlocks());
             if (lastParagraph !== undefined) {
                 for (const end of deferredBookmarkEnds(lastParagraph, 'cell')) {
-                    children.push(end.toOpenXml());
+                    nodes.push(end.toOpenXml());
                 }
+            }
+            cellEntries.push({ chain, nodes });
+        }
+        children.push(...wrapEntriesWithParents(cellEntries));
+        const finalCell: TableCell | undefined = this.tableCells[this.tableCells.length - 1];
+        const finalParagraph: Paragraph | undefined = finalCell === undefined ? undefined : lastParagraphOfBlocks(finalCell.listBlocks());
+        if (finalParagraph !== undefined) {
+            for (const end of deferredBoundaryEnds(finalParagraph, 'row').filter((candidate: BoundaryEnd) => !(candidate instanceof BookmarkEnd) && candidate.isRowSibling !== true)) {
+                children.push(end.toOpenXml());
             }
         }
         return wmlElement('tr', { children: children });
@@ -2199,13 +2396,22 @@ export class TableRow implements TableCellCollectionHost<TableCell, Table>, RowF
 
         // Clone all cells
         const clonedCells: TableCell[] = [];
+        const sharedCellControls: Map<CellContentControl, CellContentControl> = new Map<CellContentControl, CellContentControl>();
         for (const cell of this.tableCells) {
-            clonedCells.push(cell.clone());
+            const clonedCell: TableCell = cell.clone();
+            if (cell.contentControl !== undefined) {
+                clonedCell.contentControl = cloneControlChain<CellContentControl>(cell.contentControl, sharedCellControls);
+            }
+            clonedCells.push(clonedCell);
         }
 
         // Create the cloned row
         const cloned: TableRow = new TableRow(clonedExtras, clonedTrPr, clonedCells);
         cloned.rowFormat.replaceRevisionsInternal(this.rowFormat.listRevisionsInternal());
+        if (this.rowContentControl !== undefined) {
+            cloned.rowContentControl = cloneControlChain<RowContentControl>(
+                this.rowContentControl, new Map<RowContentControl, RowContentControl>());
+        }
 
         return cloned;
     }
@@ -2221,9 +2427,28 @@ export class TableRow implements TableCellCollectionHost<TableCell, Table>, RowF
  * @public
  */
 export class TableCell extends Body implements CellFormatHost {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.TableCell;
+    }
+    /**
+     * Gets the row that contains the cell; `undefined` when the cell is detached.
+     *
+     * @returns {TableRow | undefined} The containing row.
+     * @public
+     */
+    get ownerRow(): TableRow | undefined {
+        return this.ownerRowRef;
+    }
     private tcPrValue: OpenXmlElement | undefined;
     private readonly cellFormatInstance: CellFormat;
     private ownerRowRef: TableRow | undefined;
+    private cellContentControl: CellContentControl | undefined;
     /**
      * Marks this body as a table-cell owner for {@link Paragraph.isInCell}.
      *
@@ -2241,6 +2466,7 @@ export class TableCell extends Body implements CellFormatHost {
         this.tcPrValue = undefined;
         this.cellFormatInstance = new CellFormat(this);
         this.ownerRowRef = undefined;
+        this.cellContentControl = undefined;
         this.reattachNestedTables();
     }
 
@@ -2262,13 +2488,103 @@ export class TableCell extends Body implements CellFormatHost {
     }
 
     /**
+     * Gets the body that holds the table this cell belongs to.
+     *
+     * @returns {Body | undefined} The body that holds the table, or `undefined` when the cell is detached.
+     * @private
+     */
+    enclosingBody(): Body | undefined {
+        const table: Table | undefined = this.ownerRowRef === undefined ? undefined : this.ownerRowRef.getOwnerTableOrUndefined();
+        return table === undefined ? undefined : table.ownerTextBody;
+    }
+
+    /**
+     * A table cell is the owner entity of its own content.
+     *
+     * @returns {Body} This cell.
+     * @private
+     */
+    resolveOwnerEntity(): Body {
+        return this;
+    }
+
+    /**
+     * Gets the zero-based index of this cell in its row; `-1` when the cell is not attached to a row.
+     *
+     * ```typescript
+     * let cell: TableCell = row.cells.item(0);
+     * let next: TableCell | undefined = row.cells.item(cell.getCellIndex() + 1);
+     * ```
+     *
+     * @returns {number} The cell index, or `-1` when detached.
+     * @public
+     */
+    getCellIndex(): number {
+        return this.ownerRowRef === undefined ? -1 : this.ownerRowRef.listCells().indexOf(this);
+    }
+
+    /**
+     * Gets the zero-based index of this cell in its row; `-1` when the cell is not attached to a row.
+     *
+     * @returns {number} The cell index, or `-1` when detached.
+     * @private
+     */
+    get index(): number {
+        return this.getCellIndex();
+    }
+
+    /**
+     * Gets the index of the last cell of the horizontal merge that starts at this cell: the cells that follow it and are
+     * marked as a horizontal merge continuation are part of the merge. A cell that is not merged returns its own index.
+     *
+     * @returns {number} The index of the last merged cell.
+     * @private
+     */
+    getHorizontalMergeEndCellIndex(): number {
+        const cellIndex: number = this.getCellIndex();
+        if (cellIndex < 0 || this.ownerRowRef === undefined) {
+            return cellIndex;
+        }
+        const cells: TableCell[] = this.ownerRowRef.listCells();
+        let end: number = cellIndex;
+        while (end + 1 < cells.length && cells[end + 1].cellFormat.horizontalMerge === CellMerge.Continue) {
+            end += 1;
+        }
+        return end;
+    }
+
+    /**
+     * Gets the cell that follows this cell in its row; `undefined` for the last cell or a detached cell.
+     *
+     * @returns {TableCell | undefined} The next cell.
+     * @public
+     */
+    get nextSibling(): TableCell | undefined {
+        if (this.ownerRowRef === undefined) {
+            return undefined;
+        }
+        const cells: TableCell[] = this.ownerRowRef.listCells();
+        const at: number = cells.indexOf(this);
+        return at < 0 ? undefined : cells[at + 1];
+    }
+
+    /**
+     * Apply `w:tcPr` after parse (constructor only takes body blocks).
+     *
      * @param {OpenXmlElement | undefined} tcPr - The tc pr.
      * @returns {void} Nothing is returned.
      * @private
-     * Apply `w:tcPr` after parse (constructor only takes body blocks).
      */
     applyTcPr(tcPr: OpenXmlElement | undefined): void {
         this.tcPrValue = tcPr;
+    }
+
+    /**
+     * @returns {RowFormat | undefined} The row format of the owning row, if attached.
+     * @private
+     */
+    readOwnerRowFormat(): RowFormat | undefined {
+        return this.ownerRowRef !== undefined ? this.ownerRowRef.rowFormat : undefined;
     }
 
     /**
@@ -2297,10 +2613,10 @@ export class TableCell extends Body implements CellFormatHost {
 
     /**
      * Number of grid columns this cell spans (`w:tcPr/w:gridSpan`).
-     *
-     * @private
      * Merge plumbing writes this value; public surface is
      * {@link CellFormat.columnSpan}.
+     *
+     * @private
      */
     get gridSpan(): number | undefined {
         return readGridSpan(this.tcPrValue);
@@ -2318,10 +2634,10 @@ export class TableCell extends Body implements CellFormatHost {
 
     /**
      * Vertical merge wire state (`w:tcPr/w:vMerge`): `'restart'` | `'continue'`.
-     *
-     * @private
      * Merge algorithm uses this; public surface is
      * {@link CellFormat.verticalMerge} ({@link CellMerge}).
+     *
+     * @private
      */
     get verticalMerge(): VerticalMerge | undefined {
         return readVerticalMerge(this.tcPrValue);
@@ -2420,10 +2736,11 @@ export class TableCell extends Body implements CellFormatHost {
     }
 
     /**
+     * Binds the cell (and nested tables) to a document on attachment.
+     *
      * @param {WordDocument} document - The document.
      * @returns {void} Nothing is returned.
      * @private
-     * Binds the cell (and nested tables) to a document on attachment.
      */
     bindDocument(document: WordDocument): void {
         this.setOwningDocument(document);
@@ -2437,9 +2754,10 @@ export class TableCell extends Body implements CellFormatHost {
     }
 
     /**
+     * Re-attach nested table ownership after construction / content moves.
+     *
      * @returns {void} Nothing is returned.
      * @private
-     * Re-attach nested table ownership after construction / content moves.
      */
     private reattachNestedTables(): void {
         let doc: WordDocument | undefined;
@@ -2459,8 +2777,9 @@ export class TableCell extends Body implements CellFormatHost {
     }
 
     /**
-     * @private
      * Serializes the cell back to its `w:tc` element.
+     *
+     * @private
      */
     /**
      * Gets the table style conditions that apply to the cell.
@@ -2484,6 +2803,18 @@ export class TableCell extends Body implements CellFormatHost {
     }
 
     /**
+     * Gets/Sets the cell content control in this cell.
+     *
+     * @public
+     */
+    get contentControl(): CellContentControl | undefined {
+        return this.cellContentControl;
+    }
+    set contentControl(value: CellContentControl | undefined) {
+        this.cellContentControl = value;
+    }
+
+    /**
      * Converts the cell to its OpenXML element.
      *
      * @returns {OpenXmlElement} Returns the OpenXML element of the cell.
@@ -2504,6 +2835,12 @@ export class TableCell extends Body implements CellFormatHost {
             const serialized: OpenXmlElement[] = serializeBodyBlocks(blocks);
             for (const element of serialized) {
                 children.push(element);
+            }
+            const lastParagraph: Paragraph | undefined = lastParagraphOfBlocks(blocks);
+            if (lastParagraph !== undefined) {
+                for (const end of deferredBoundaryEnds(lastParagraph, 'cell').filter((candidate: unknown) => !(candidate instanceof BookmarkEnd))) {
+                    children.push(end.toOpenXml());
+                }
             }
         }
         return wmlElement('tc', { children: children });
@@ -2543,6 +2880,9 @@ export class TableCell extends Body implements CellFormatHost {
                     featureId: TABLES,
                     value: block.value.clone()
                 });
+            } else if (block.type === 'feature' && block.featureId === BLOCK_CONTENT_CONTROLS && block.value instanceof BlockContentControl) {
+                // Block content control (w:tc > w:sdt): deep-clone it with its body so nothing is shared.
+                clonedBlocks.push({ type: 'feature', featureId: BLOCK_CONTENT_CONTROLS, value: block.value.clone() });
             } else {
                 // Preserve feature and opaque blocks as-is for now
                 clonedBlocks.push(block);
@@ -2557,6 +2897,10 @@ export class TableCell extends Body implements CellFormatHost {
             cloned.tcPrValue = clonedTcPr;
         }
         cloned.cellFormat.replaceRevisionsInternal(this.cellFormat.listRevisionsInternal());
+        if (this.cellContentControl !== undefined) {
+            cloned.cellContentControl = cloneControlChain<CellContentControl>(
+                this.cellContentControl, new Map<CellContentControl, CellContentControl>());
+        }
 
         return cloned;
     }
@@ -2692,7 +3036,7 @@ function parseOwningDocument(ctx: BodyBlockParseContext): WordDocument | undefin
 }
 
 
-function insertLeadingMarkers(paragraph: Paragraph, starts: ReadonlyArray<BookmarkStart>): void {
+function insertLeadingMarkers(paragraph: Paragraph, starts: ReadonlyArray<ParagraphItem>): void {
     let at: number = 0;
     for (const start of starts) {
         paragraph.items.insertFromParse(at, start);
@@ -2764,9 +3108,62 @@ function parseTable(element: OpenXmlElement, ctx: BodyBlockParseContext): Table 
     let tblPr: OpenXmlElement | undefined;
     let tblGrid: OpenXmlElement | undefined;
     const rows: TableRow[] = [];
-    const pendingStarts: BookmarkStart[] = [];
+    const pendingStarts: ParagraphItem[] = [];
     const kids: ReadonlyArray<OpenXmlElement> = elementChildren(element);
+    let pendingRangeStart: OpenXmlElement | undefined;
+    let skipRangeEnd: boolean = false;
     for (const child of kids) {
+        if (isRevisionRangeEnd(child) && skipRangeEnd) {
+            skipRangeEnd = false;
+            continue;
+        }
+        skipRangeEnd = false;
+        if (isRevisionRangeStart(child)) {
+            pendingRangeStart = child;
+            continue;
+        }
+        if (isWml(child, 'sdt')) {
+            // Row content control: the first row of the sdt content carries the control (.NET `isSDTcontentFirst`).
+            const next: OpenXmlElement | undefined = kids[kids.indexOf(child) + 1];
+            const rangeEnd: OpenXmlElement | undefined = next !== undefined && isRevisionRangeEnd(next) ? next : undefined;
+            skipRangeEnd = rangeEnd !== undefined;
+            const parsed: { control: RowContentControl | CellContentControl; content: ReadonlyArray<OpenXmlElement>; } =
+                parseTableContentControl(child, pendingRangeStart, rangeEnd, true);
+            pendingRangeStart = undefined;
+            // A repeating section wraps its items in a second `w:sdt`: the first row of each nested control carries the
+            // nested control (.NET gives each `w:sdt` its own `isSDTcontentFirst`), and the outer control is kept as its
+            // `parentControl` so the section is written back around its items.
+            const addSdtRows: (control: RowContentControl, content: ReadonlyArray<OpenXmlElement>) => void =
+                (control: RowContentControl, content: ReadonlyArray<OpenXmlElement>): void => {
+                    let isFirstRow: boolean = true;
+                    for (const inner of content) {
+                        if (isWml(inner, 'sdt')) {
+                            const nested: { control: RowContentControl | CellContentControl; content: ReadonlyArray<OpenXmlElement>; } =
+                                parseTableContentControl(inner, undefined, undefined, true);
+                            (nested.control as RowContentControl).parentControl = control;
+                            addSdtRows(nested.control as RowContentControl, nested.content);
+                            continue;
+                        }
+                        if (!isWml(inner, 'tr')) {
+                            continue;
+                        }
+                        const sdtRow: TableRow = parseRow(inner, ctx);
+                        const firstInRow: Paragraph | undefined = firstParagraphOfRow(sdtRow);
+                        if (firstInRow !== undefined) {
+                            insertLeadingMarkers(firstInRow, pendingStarts);
+                        }
+                        pendingStarts.length = 0;
+                        if (isFirstRow) {
+                            sdtRow.contentControl = control;
+                            isFirstRow = false;
+                        }
+                        rows.push(sdtRow);
+                    }
+                };
+            addSdtRows(parsed.control as RowContentControl, parsed.content);
+            continue;
+        }
+        pendingRangeStart = undefined;
         if (isWml(child, 'tblPr') && tblPr === undefined) {
             tblPr = child;
             continue;
@@ -2785,7 +3182,7 @@ function parseTable(element: OpenXmlElement, ctx: BodyBlockParseContext): Table 
             rows.push(row);
             continue;
         }
-        const boundaryStart: BookmarkStart | undefined = tryParseBookmarkStart(child);
+        const boundaryStart: ParagraphItem | undefined = tryParseBookmarkStart(child) || tryParseBoundaryStart(child);
         if (boundaryStart !== undefined) {
             pendingStarts.push(boundaryStart);
             continue;
@@ -2799,6 +3196,17 @@ function parseTable(element: OpenXmlElement, ctx: BodyBlockParseContext): Table 
                 owner.items.addFromParse(boundaryEnd);
             }
             continue;
+        }
+        const siblingEnd: (ParagraphItem & BoundaryEnd) | undefined = tryParseBoundaryEnd(child);
+        if (siblingEnd !== undefined) {
+            const previousRow: TableRow | undefined = rows[rows.length - 1];
+            const owner: Paragraph | undefined = previousRow === undefined ? undefined : lastParagraphOfRow(previousRow);
+            if (owner !== undefined) {
+                siblingEnd.isAfterRowMark = true;
+                siblingEnd.isRowSibling = true;
+                owner.items.addFromParse(siblingEnd);
+                continue;
+            }
         }
         if (tblPr === undefined) {
             prefix.push(child);
@@ -2844,13 +3252,71 @@ function parseTable(element: OpenXmlElement, ctx: BodyBlockParseContext): Table 
     return table;
 }
 
+// True for `w:customXmlInsRangeStart` / `w:customXmlDelRangeStart`.
+function isRevisionRangeStart(element: OpenXmlElement): boolean {
+    return isWml(element, 'customXmlInsRangeStart') || isWml(element, 'customXmlDelRangeStart');
+}
+// True for `w:customXmlInsRangeEnd` / `w:customXmlDelRangeEnd`.
+function isRevisionRangeEnd(element: OpenXmlElement): boolean {
+    return isWml(element, 'customXmlInsRangeEnd') || isWml(element, 'customXmlDelRangeEnd');
+}
+
 function parseRow(element: OpenXmlElement, ctx: BodyBlockParseContext): TableRow {
     const extras: OpenXmlElement[] = [];
     let trPr: OpenXmlElement | undefined;
     const cells: TableCell[] = [];
-    const pendingStarts: BookmarkStart[] = [];
+    const trailingRowEnds: Array<{ end: ParagraphItem & BoundaryEnd; cellCount: number; xml: OpenXmlElement }> = [];
+    const pendingStarts: ParagraphItem[] = [];
     const kids: ReadonlyArray<OpenXmlElement> = elementChildren(element);
+    let pendingRangeStart: OpenXmlElement | undefined;
+    let skipRangeEnd: boolean = false;
     for (const child of kids) {
+        if (isRevisionRangeEnd(child) && skipRangeEnd) {
+            skipRangeEnd = false;
+            continue;
+        }
+        skipRangeEnd = false;
+        if (isRevisionRangeStart(child)) {
+            pendingRangeStart = child;
+            continue;
+        }
+        if (isWml(child, 'sdt')) {
+            // Cell content control: every cell of the sdt content carries the same control (.NET `ParseSDTCellContent`).
+            const next: OpenXmlElement | undefined = kids[kids.indexOf(child) + 1];
+            const rangeEnd: OpenXmlElement | undefined = next !== undefined && isRevisionRangeEnd(next) ? next : undefined;
+            skipRangeEnd = rangeEnd !== undefined;
+            const parsed: { control: RowContentControl | CellContentControl; content: ReadonlyArray<OpenXmlElement>; } =
+                parseTableContentControl(child, pendingRangeStart, rangeEnd, false);
+            pendingRangeStart = undefined;
+            // A nested `w:sdt` (a repeating section around repeating section items) gives its cells the nested control,
+            // which keeps the outer control as `parentControl`.
+            const addSdtCells: (control: CellContentControl, content: ReadonlyArray<OpenXmlElement>) => void =
+                (control: CellContentControl, content: ReadonlyArray<OpenXmlElement>): void => {
+                    for (const inner of content) {
+                        if (isWml(inner, 'sdt')) {
+                            const nested: { control: RowContentControl | CellContentControl; content: ReadonlyArray<OpenXmlElement>; } =
+                                parseTableContentControl(inner, undefined, undefined, false);
+                            (nested.control as CellContentControl).parentControl = control;
+                            addSdtCells(nested.control as CellContentControl, nested.content);
+                            continue;
+                        }
+                        if (!isWml(inner, 'tc')) {
+                            continue;
+                        }
+                        const sdtCell: TableCell = parseCell(inner, ctx);
+                        const firstInCell: Paragraph | undefined = firstParagraphOfBlocks(sdtCell.listBlocks());
+                        if (firstInCell !== undefined) {
+                            insertLeadingMarkers(firstInCell, pendingStarts);
+                        }
+                        pendingStarts.length = 0;
+                        sdtCell.contentControl = control;
+                        cells.push(sdtCell);
+                    }
+                };
+            addSdtCells(parsed.control as CellContentControl, parsed.content);
+            continue;
+        }
+        pendingRangeStart = undefined;
         if (isWml(child, 'trPr') && trPr === undefined) {
             trPr = child;
             continue;
@@ -2865,7 +3331,7 @@ function parseRow(element: OpenXmlElement, ctx: BodyBlockParseContext): TableRow
             cells.push(cell);
             continue;
         }
-        const cellStart: BookmarkStart | undefined = tryParseBookmarkStart(child);
+        const cellStart: ParagraphItem | undefined = tryParseBookmarkStart(child) || tryParseBoundaryStart(child);
         if (cellStart !== undefined) {
             pendingStarts.push(cellStart);
             continue;
@@ -2880,7 +3346,23 @@ function parseRow(element: OpenXmlElement, ctx: BodyBlockParseContext): TableRow
             }
             continue;
         }
+        const rowEnd: (ParagraphItem & BoundaryEnd) | undefined = tryParseBoundaryEnd(child);
+        if (rowEnd !== undefined) {
+            trailingRowEnds.push({ end: rowEnd, cellCount: cells.length, xml: child });
+            continue;
+        }
         extras.push(child);
+    }
+    for (const entry of trailingRowEnds) {
+        const owner: Paragraph | undefined = entry.cellCount > 0 && entry.cellCount === cells.length
+            ? lastParagraphOfBlocks(cells[cells.length - 1].listBlocks()) : undefined;
+        if (owner === undefined) {
+            // Not after the last cell: keep the element verbatim rather than move it.
+            extras.push(entry.xml);
+        } else {
+            entry.end.isAfterRowMark = true;
+            owner.items.addFromParse(entry.end);
+        }
     }
     if (pendingStarts.length > 0 && cells.length > 0) {
         const owner: Paragraph | undefined = lastParagraphOfBlocks(cells[cells.length - 1].listBlocks());
@@ -2910,7 +3392,7 @@ function parseCell(element: OpenXmlElement, ctx: BodyBlockParseContext): TableCe
         }
         content.push(child);
     }
-    const blocks: BlockContent[] = parseBodyBlocks(content, ctx);
+    const blocks: BlockContent[] = parseBodyBlocks(content, ctx, true);
     const cell: TableCell = new TableCell(parseOwningDocument(ctx), blocks);
     cell.applyTcPr(tcPr);
     return cell;
@@ -2919,9 +3401,10 @@ function parseCell(element: OpenXmlElement, ctx: BodyBlockParseContext): TableCe
 let registered: boolean = false;
 
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetTablesFeatureForTests(): void {
     registered = false;
@@ -2939,9 +3422,10 @@ function visitTableParagraphs(table: Table, visit: (paragraph: Paragraph) => voi
 }
 
 /**
+ * Register the tables feature block handler. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register the tables feature block handler. Idempotent.
  */
 export function registerTablesFeature(): void {
     if (registered) {

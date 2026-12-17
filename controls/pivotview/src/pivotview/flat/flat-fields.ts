@@ -7,7 +7,7 @@ import { TreeView, ContextMenu, DrawNodeEventArgs, DragAndDropEventArgs,
     BeforeOpenCloseMenuEventArgs, MenuEventArgs, NodeSelectEventArgs, NodeClickEventArgs,
     NodeKeyPressEventArgs, NodeCheckEventArgs } from '@syncfusion/ej2-navigations';
 import { DropDownButton, ItemModel, MenuEventArgs as AggregateMenuEventArgs } from '@syncfusion/ej2-splitbuttons';
-import { remove, closest, EventHandler, getUniqueID } from '@syncfusion/ej2-base';
+import { remove, removeClass, closest, EventHandler, getUniqueID } from '@syncfusion/ej2-base';
 import { PivotView } from '../base/pivotview';
 import { FlatSettingsModel } from '../model/flatsettings-model';
 import { cloneFlat, resolveFlatCustomAggregate } from '../../common/base/flat-util';
@@ -192,6 +192,11 @@ export class FlatFields {
             drawNode: (args: DrawNodeEventArgs) => this.row(args),
             nodeChecking: (args: NodeCheckEventArgs) => { args.cancel = args.isInteracted && this.checkingAction; },
             nodeChecked: () => this.checked(),
+            nodeClicked: (args: NodeClickEventArgs) => { removeClass([args.node], ['e-active', 'e-node-focus']); },
+            nodeSelected: (args: NodeSelectEventArgs) => {
+                removeClass([args.node],  ['e-active', 'e-node-focus']);
+                args.cancel = true;
+            },
             nodeDragStart: (args: DragAndDropEventArgs) => {
                 args.cancel = !this.canReorder(this.field(args.draggedNode.getAttribute('data-uid')));
             },
@@ -230,6 +235,7 @@ export class FlatFields {
             header: this.text('flatFieldList'), content: content, isModal: true, visible: true,
             width: closest(this.parent.element, '.e-bigger') ? '490px' : '444px',
             height: closest(this.parent.element, '.e-bigger') ? '546px' : '490px',
+            minHeight: closest(this.parent.element, '.e-bigger') ? '546px' : '490px',
             target: this.parent.element, showCloseIcon: false, closeOnEscape: true, enableRtl: this.parent.enableRtl,
             locale: this.parent.locale, cssClass: ((this.parent.cssClass || '') + ' e-pivot-flat-fields-dialog').trim(), animationSettings: { effect: 'None' },
             buttons: [

@@ -1,6 +1,6 @@
 {
 	"name": "@syncfusion/ej2-spreadsheet",
-	"version": "35.1.37",
+	"version": "36.1.1",
 	"description": "Feature-rich JavaScript Spreadsheet (Excel) control with built-in support for selection, editing, formatting, importing and exporting to Excel",
 	"author": "Syncfusion Inc.",
 	"license": "SEE LICENSE IN license",
@@ -10,12 +10,13 @@
 	"dependencies": {
 		"@syncfusion/ej2-base": "*",
 		"@syncfusion/ej2-calculate": "*",
-		"@syncfusion/ej2-charts": "*",
 		"@syncfusion/ej2-dropdowns": "*",
 		"@syncfusion/ej2-grids": "*",
 		"@syncfusion/ej2-interactive-chat": "*",
 		"@syncfusion/ej2-navigations": "*",
-		"@syncfusion/ej2-xlsx": "*"
+		"@syncfusion/ej2-office-chart": "*",
+		"@syncfusion/ej2-xlsx": "*",
+		"@syncfusion/ej2-xlsx-renderer": "*"
 	},
 	"keywords": [
 		"ej2",

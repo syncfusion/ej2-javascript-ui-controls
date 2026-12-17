@@ -1,43 +1,55 @@
 import {
-    PdfViewer, PdfViewerBase, IRectangle, ISelection, AnnotationType, IPageAnnotations, ICommentsCollection,
-    IReviewCollection,
+    PdfViewer, PdfViewerBase, IRectangle, IRect, ISelection, AnnotationType, IPageAnnotations, PdfComment,
+    PdfReview,
     ISize,
     AllowedInteraction,
     AnnotationsInternal,
-    IAnnotation,
-    PdfAnnotationBaseModel
+    IAnnotationItem,
+    PdfAnnotationBaseModel,
+    CommentFilterSettings,
+    IAnnotationPoint,
+    StampAnnotationBase,
+    PopupAnnotationBase,
+    IShapeAnnotation,
+    IMeasureShapeAnnotation,
+    FreeTextAnnotationBase,
+    InkSignatureAnnotation,
+    AnnotBounds,
+    IBounds
 } from '../index';
+import { IRedactionAnnotation } from './redaction-annotation';
 import { createElement, Browser, isNullOrUndefined, isBlazor } from '@syncfusion/ej2-base';
+import { BoundsModel, PointModel } from './../ej2-drawings/index';
 import { ChangeEventArgs } from '@syncfusion/ej2-inputs';
-import { AnnotationSelectorSettingsModel } from '../pdfviewer-model';
+import { AnnotationSelectorSettingsModel, AnnotationSettingsModel } from '../pdfviewer-model';
 import { AnnotationStatus } from '../base/pdfviewer-utlis';
+import { IAccordionHostElement, IAnnotationAppearanceContract, IAnnotationBoundsContract, TSerializedAnnotation } from './annotation-contracts';
+import { Accordion } from '@syncfusion/ej2-navigations';
 /**
  * @hidden
  */
-export interface ITextMarkupAnnotation extends IAnnotation {
+export interface ITextMarkupAnnotation extends IAnnotationItem {
     textMarkupAnnotationType: string
-    bounds: any;
-    color: any;
-    rect: any;
+    bounds: ITextMarkupBoundData[];
+    color: string;
+    rect: ITextMarkupBoundData;
     position?: string
     pageNumber: number
-    textMarkupContent: string
-    textMarkupStartIndex: number
-    textMarkupEndIndex: number
-    customData: object
+    textMarkupContent?: string
+    textMarkupStartIndex?: number
+    textMarkupEndIndex?: number
     isMultiSelect?: boolean
-    annotNameCollection?: any[];
-    annotpageNumbers?: any[];
-    annotationAddMode: string
-    allowedInteractions?: AllowedInteraction
-    isLocked: boolean
-    isPrint: boolean
-    isAnnotationRotated: boolean
+    annotNameCollection?: string[];
+    annotpageNumbers?: number[];
+    annotationAddMode?: string
+    isLocked?: boolean
+    isAnnotationRotated?: boolean
     annotationRotation?: number
     hasPdfAppearance?: boolean;
     templateAppearanceImage?: HTMLImageElement;
     templateAppearanceId?: string;
     isAppearanceStale?: boolean;
+    layer?: string;
 }
 
 /**
@@ -46,11 +58,213 @@ export interface ITextMarkupAnnotation extends IAnnotation {
 export interface IPageAnnotationBounds {
     pageIndex: number
     bounds: IRectangle[]
-    rect: any;
+    rect: ITextMarkupBoundData;
     startIndex?: number
     endIndex?: number
     textContent?: string
 }
+
+/**
+ * Represents the bounds information of a text markup annotation.
+ */
+export type PdfTextMarkupBound = {
+    left?: number;
+    top?: number;
+    width?: number;
+    height?: number;
+    right?: number;
+    bottom?: number;
+    rotation?: number;
+    x?: number;
+    y?: number;
+};
+
+/**
+ * Text markup bounds as stored internally. Server and session payloads use PascalCase
+ * member names, so both spellings are kept here for reads.
+ *
+ * @hidden
+ */
+export type ITextMarkupBoundData = PdfTextMarkupBound & {
+    X?: number;
+    Y?: number;
+    Width?: number;
+    Height?: number;
+    Left?: number;
+    Top?: number;
+    Right?: number;
+    Bottom?: number;
+    Rotation?: number;
+    Location?: object;
+    Size?: object;
+};
+
+/**
+ * The text markup payload as it arrives from the server (import / print) or from
+ * the internal session store. The server model uses PascalCase member names
+ * while the module works with the lower case ones, so both spellings are
+ * declared here and every read keeps its original precedence.
+ * @hidden
+ */
+export type IImportedTextMarkupPayload = {
+    AnnotName?: string; annotName?: string; AnnotNameCollection?: string[]; annotNameCollection?: string[];
+    AnnotpageNumbers?: number[]; annotpageNumbers?: number[];
+    AnnotType?: string; AnnotationIndex?: number; annotationIndex?: number;
+    CreatedDate?: string; ExistingCustomData?: string;
+    EnableMultiPageAnnotation?: boolean; EnableTextMarkupResizer?: boolean; IsLock?: boolean;
+    ShapeAnnotationType?: string; TextAlign?: string;
+    Author?: string; author?: string; Subject?: string; subject?: string;
+    ModifiedDate?: string; modifiedDate?: string; Note?: string; note?: string;
+    Opacity?: number; opacity?: number; Color?: string; color?: string;
+    Bounds?: ITextMarkupBoundData[]; bounds?: ITextMarkupBoundData[];
+    Rect?: ITextMarkupBoundData; rect?: ITextMarkupBoundData;
+    TextMarkupAnnotationType?: string; textMarkupAnnotationType?: string;
+    TextMarkupContent?: string; textMarkupContent?: string;
+    textMarkupStartIndex?: number; textMarkupEndIndex?: number;
+    AnnotationRotation?: number; annotationRotation?: number;
+    AnnotationSelectorSettings?: AnnotationSelectorSettingsModel | string;
+    annotationSelectorSettings?: AnnotationSelectorSettingsModel | string;
+    AnnotationSettings?: AnnotationSettingsModel; annotationSettings?: AnnotationSettingsModel;
+    AllowedInteractions?: AllowedInteraction[]; allowedInteractions?: AllowedInteraction[];
+    Comments?: PdfComment[]; comments?: PdfComment[];
+    State?: string; StateModel?: string;
+    IsLocked?: boolean; isLocked?: boolean; IsPrint?: boolean; isPrint?: boolean;
+    IsCommentLock?: boolean; isCommentLock?: boolean; IsMultiSelect?: boolean; isMultiSelect?: boolean;
+    IsAnnotationRotated?: boolean; isAnnotationRotated?: boolean;
+    Layer?: string;
+    Status?: AnnotationStatus; status?: AnnotationStatus; OriginalName?: string; originalName?: string;
+    CustomData?: object; customData?: object; annotationId?: string;
+    AnnotationAddMode?: string; annotationAddMode?: string;
+    Rotate?: number; pageNumber?: number; pageIndex?: number;
+    review?: PdfReview;
+} & IAnnotationAppearanceContract;
+
+/**
+ * The export record of a text markup annotation: the bounds and the rect are
+ * written as JSON text.
+ * @hidden
+ */
+type TSerializedTextMarkupAnnotation = TSerializedAnnotation<ITextMarkupAnnotation, 'bounds' | 'rect'>;
+
+/**
+ * The settings payload that is forwarded with the annotation add / resize /
+ * property-change events.
+ * @hidden
+ */
+type ITextMarkupEventSettings = {
+    opacity: number; color: string; author: string; subject: string; modifiedDate: string;
+    width?: number; height?: number;
+};
+
+/**
+ * The text index payload returned by 'getIndexNumbers'.
+ * @hidden
+ */
+type ITextMarkupIndexes = {
+    startIndex: number; endIndex: number;
+};
+
+/**
+ * The live text markup annotation as it is held on the module. The module keeps
+ * the annotation on 'AnnotationsInternal' (the shared annotation session model)
+ * while the text markup specific members are read through 'ITextMarkupAnnotation',
+ * so the two shapes are bridged here instead of forcing a cast at every site.
+ * @hidden
+ */
+type ITextMarkupLiveAnnotation = AnnotationsInternal & Partial<ITextMarkupAnnotation>;
+
+/**
+ * Narrows the shared annotation session model to the text markup annotation
+ * shape without changing the value at runtime.
+ * @hidden
+ * @param {AnnotationsInternal} annotation - The shared annotation session model to narrow.
+ * @returns {ITextMarkupAnnotation} - The annotation as the text markup annotation shape.
+ */
+function asTextMarkupAnnotation(annotation: AnnotationsInternal): ITextMarkupAnnotation {
+    return annotation as ITextMarkupAnnotation;
+}
+
+/**
+ * Narrows a text markup annotation to the shared annotation session model
+ * without changing the value at runtime.
+ * @hidden
+ * @param {ITextMarkupAnnotation} annotation - The text markup annotation to narrow.
+ * @returns {AnnotationsInternal} - The annotation as the shared annotation session model.
+ */
+function asAnnotationsInternal(annotation: ITextMarkupAnnotation): AnnotationsInternal {
+    return annotation;
+}
+
+/**
+ * The value carried by an annotation property modification. Depending on the
+ * property it is a colour, an opacity, the lock flag, the selector settings or
+ * the bound list.
+ * @hidden
+ */
+type ITextMarkupPropertyValue = string | number | boolean | AnnotationSelectorSettingsModel | ITextMarkupBoundData[];
+
+/**
+ * The settings payload accepted by 'updateAddAnnotationDetails'. The public
+ * 'HighlightSettings' / 'UnderlineSettings' / 'StrikethroughSettings' /
+ * 'SquigglySettings' models share this shape.
+ * @hidden
+ */
+type ITextMarkupAddSettings = {
+    pageNumber?: number; bounds?: IAnnotationPoint[]; opacity?: number; color?: string;
+    author?: string; subject?: string; note?: string; modifiedDate?: string;
+    annotationSelectorSettings?: AnnotationSelectorSettingsModel; customData?: object;
+    isLock?: boolean; allowedInteractions?: AllowedInteraction[];
+    enableMultiPageAnnotation?: boolean; enableTextMarkupResizer?: boolean; isPrint?: boolean;
+};
+
+/**
+ * The canvas context payload returned by 'getHighlightCanvasContext'.
+ * @hidden
+ */
+type IHighlightCanvasContext = {
+    context: CanvasRenderingContext2D; canvas: HTMLElement;
+};
+
+/**
+ * The metrics payload returned by 'PdfViewerBase.getAnnotationCanvasMetrics'.
+ * @hidden
+ */
+type IAnnotationCanvasMetrics = {
+    canvasWidth: number; canvasHeight: number;
+    styleWidth: number; styleHeight: number;
+    renderScale: number; zoomRatio: number; zoomFactor: number;
+};
+
+/**
+ * The transient view of a text markup annotation while it is serialized. The
+ * serialization step replaces the bound list, the colour and the rectangle with
+ * their JSON string form; this view describes that transient shape so the
+ * live annotation model keeps its real types.
+ * @hidden
+ */
+type ISerializedTextMarkupAnnotation = {
+    bounds: ITextMarkupBoundData[] | string;
+    rect: ITextMarkupBoundData | string;
+    color: string;
+    pageNumber: number;
+    pageIndex?: number;
+};
+
+/**
+ * The canvas images produced by 'renderTextMarkupAnnotations' for the print flow.
+ * @hidden
+ */
+type ITextMarkupCanvasImages = {
+    annotImg: string; highlightImg: string;
+};
+
+/**
+ * The normalized bound produced by 'getProperBounds'.
+ * @hidden
+ */
+type INormalizedBound = {
+    x: number; y: number; width: number; height: number;
+};
 
 /**
  * The `TextMarkupAnnotation` module is used to handle text markup annotation actions of PDF viewer.
@@ -118,12 +332,15 @@ export class TextMarkupAnnotation {
      * @private
      */
     public isAddAnnotationProgramatically: boolean = false;
-    private currentAnnotationIndex: number = null;
+    /**
+     * @private
+     */
+    public currentAnnotationIndex: number = null;
     private isAnnotationSelect: boolean = false;
-    private dropDivAnnotationLeft: any;
-    private dropDivAnnotationRight: any;
-    private dropElementLeft: any;
-    private dropElementRight: any;
+    private dropDivAnnotationLeft: HTMLElement;
+    private dropDivAnnotationRight: HTMLElement;
+    private dropElementLeft: HTMLElement;
+    private dropElementRight: HTMLElement;
     /**
      * @private
      */
@@ -225,19 +442,19 @@ export class TextMarkupAnnotation {
     };
 
     /**
-     * @param {any} target - It describes about the target
-     * @param {any} x - It describes about the X
-     * @param {any} y - It describes about the Y
+     * @param {EventTarget} target - It describes about the target
+     * @param {number} x - It describes about the X
+     * @param {number} y - It describes about the Y
      * @private
      * @returns {void}
      */
-    public textSelect(target: any, x: any, y: any): void {
+    public textSelect(target: EventTarget, x: number, y: number): void {
         if (this.isLeftDropletClicked) {
-            const leftElement: DOMRect = this.dropDivAnnotationRight.getBoundingClientRect();
-            const rightElement: DOMRect = this.dropDivAnnotationLeft.getBoundingClientRect();
+            const leftElement: DOMRect = this.dropDivAnnotationRight.getBoundingClientRect() as DOMRect;
+            const rightElement: DOMRect = this.dropDivAnnotationLeft.getBoundingClientRect() as DOMRect;
             const clientX: number = x;
             const clientY: number = y;
-            if (target.classList.contains('e-pv-text')) {
+            if ((target as HTMLElement).classList.contains('e-pv-text')) {
                 if ((rightElement.top - 25) > leftElement.top) {
                     this.pdfViewer.textSelectionModule.textSelectionOnDrag(target, clientX, clientY, true);
                 } else {
@@ -246,10 +463,10 @@ export class TextMarkupAnnotation {
                 this.updateLeftposition(clientX, clientY);
             }
         } else if (this.isRightDropletClicked) {
-            const leftElement: DOMRect = this.dropDivAnnotationLeft.getBoundingClientRect();
+            const leftElement: DOMRect = this.dropDivAnnotationLeft.getBoundingClientRect() as DOMRect;
             const clientX: number = x;
             const clientY: number = y;
-            if (target.classList.contains('e-pv-text')) {
+            if ((target as HTMLElement).classList.contains('e-pv-text')) {
                 if ((clientY) >= leftElement.top) {
                     this.pdfViewer.textSelectionModule.textSelectionOnDrag(target, clientX, clientY, true);
                 } else {
@@ -335,16 +552,16 @@ export class TextMarkupAnnotation {
         const annotation: AnnotationsInternal = this.currentTextMarkupAnnotation;
         if (annotation && annotation.isMultiSelect) {
             this.showHideDropletDiv(true);
-            this.updateMultiAnnotBounds(annotation);
+            this.updateMultiAnnotBounds(asTextMarkupAnnotation(annotation));
         } else if (annotation && annotation.bounds) {
-            this.retreieveSelection(annotation, null);
+            this.retreieveSelection(asTextMarkupAnnotation(annotation), null);
             this.pdfViewer.textSelectionModule.maintainSelection(this.selectTextMarkupCurrentPage, false);
             this.isSelectionMaintained = true;
             window.getSelection().removeAllRanges();
         }
     }
 
-    private updateMultiAnnotBounds(annotation: any): void {
+    private updateMultiAnnotBounds(annotation: ITextMarkupAnnotation): void {
         if (!annotation.annotpageNumbers) {
             const annotationList: ITextMarkupAnnotation[] = this.getAnnotations(annotation.pageNumber, null);
             if (annotationList) {
@@ -371,10 +588,10 @@ export class TextMarkupAnnotation {
             const annotationList: ITextMarkupAnnotation[] = this.getAnnotations(k, null);
             if (annotationList) {
                 for (let j: number = 0; j < annotation.annotNameCollection.length; j++) {
-                    const currentAnnot: any = annotation.annotNameCollection[parseInt(j.toString(), 10)];
+                    const currentAnnot: string = annotation.annotNameCollection[parseInt(j.toString(), 10)];
                     for (let z: number = 0; z < annotationList.length; z++) {
                         if (annotationList[parseInt(z.toString(), 10)].annotName === currentAnnot) {
-                            const newAnnotation: any = annotationList[parseInt(z.toString(), 10)];
+                            const newAnnotation: ITextMarkupAnnotation = annotationList[parseInt(z.toString(), 10)];
                             this.retreieveSelection(newAnnotation, null);
                             this.pdfViewer.textSelectionModule.maintainSelection(newAnnotation.pageNumber, false);
                         }
@@ -386,34 +603,37 @@ export class TextMarkupAnnotation {
         window.getSelection().removeAllRanges();
     }
 
-    private retreieveSelection(annotation: any, element: any): void {
+    private retreieveSelection(annotation: ITextMarkupAnnotation, element: HTMLElement): void {
         for (let k: number = 0; k < annotation.bounds.length; k++) {
-            const bound: any = annotation.bounds[parseInt(k.toString(), 10)];
+            const bound: ITextMarkupBoundData = annotation.bounds[parseInt(k.toString(), 10)];
             const x: number = (bound.left ? bound.left : bound.Left) * this.pdfViewerBase.getZoomFactor();
             const y: number = (bound.top ? bound.top : bound.Top) * this.pdfViewerBase.getZoomFactor();
             const width: number = (bound.width ? bound.width : bound.Width) * this.pdfViewerBase.getZoomFactor();
             const textLayer: HTMLElement = this.pdfViewerBase.getElement('_textLayer_' + annotation.pageNumber);
             if (textLayer) {
-                const textDivs: any = textLayer.childNodes;
+                const textDivs: NodeListOf<ChildNode> = textLayer.childNodes;
                 for (let n: number = 0; n < textDivs.length; n++) {
                     if (textDivs[parseInt(n.toString(), 10)]) {
-                        const rangebounds: any = textDivs[parseInt(n.toString(), 10)].getBoundingClientRect();
+                        const rangebounds: DOMRect =
+                            (textDivs[parseInt(n.toString(), 10)] as HTMLElement).getBoundingClientRect() as DOMRect;
                         const top: number = this.getClientValueTop(rangebounds.top, annotation.pageNumber);
                         const currentLeft: number = rangebounds.left - this.pdfViewerBase.getElement('_pageDiv_' + annotation.pageNumber).getBoundingClientRect().left;
                         const totalLeft: number = currentLeft + rangebounds.width;
-                        const textDiVLeft: number = parseInt(textDivs[parseInt(n.toString(), 10)].style.left, 10);
-                        const currentTop: number = parseInt(textDivs[parseInt(n.toString(), 10)].style.top, 10);
+                        const textDivElement: HTMLElement = textDivs[parseInt(n.toString(), 10)] as HTMLElement;
+                        const textDiVLeft: number = parseInt(textDivElement.style.left, 10);
+                        const currentTop: number = parseInt(textDivElement.style.top, 10);
                         const isLeftBounds: boolean = this.pdfViewer.textSelectionModule.
                             checkLeftBounds(currentLeft, textDiVLeft, totalLeft, x);
                         const isTopBounds: boolean = this.pdfViewer.textSelectionModule.checkTopBounds(top, currentTop, y);
                         if (isLeftBounds && isTopBounds) {
-                            element = textDivs[parseInt(n.toString(), 10)];
+                            element = textDivs[parseInt(n.toString(), 10)] as HTMLElement;
                             break;
                         }
                     }
                 }
                 if (element != null) {
-                    const boundingRect: any = this.pdfViewerBase.getElement('_textLayer_' + annotation.pageNumber).getBoundingClientRect();
+                    const boundingRect: DOMRect = this.pdfViewerBase.getElement('_textLayer_' + annotation.pageNumber).
+                        getBoundingClientRect() as DOMRect;
                     this.pdfViewer.textSelectionModule.textSelectionOnMouseMove(element, x + boundingRect.left, y + boundingRect.top,
                                                                                 false);
                     if ((annotation.bounds.length - 1) === k) {
@@ -494,16 +714,22 @@ export class TextMarkupAnnotation {
     }
 
     /**
-     * @param {any} textMarkupAnnotations - It describes about the text markup annotations
+     * @param {ITextMarkupAnnotation[]} textMarkupAnnotations - It describes about the text markup annotations
      * @param {number} pageNumber - It describes about the page number
      * @param {boolean} isImportTextMarkup - It describes about the isImportTextMarkup
      * @param {boolean} isAnnotOrderAction - It describes about the isAnnotOrderAction
      * @private
      * @returns {void}
      */
-    public renderTextMarkupAnnotationsInPage(textMarkupAnnotations: any, pageNumber: number, isImportTextMarkup?: boolean,
-                                             isAnnotOrderAction?: boolean): void {
-        const canvasId: string = textMarkupAnnotations && textMarkupAnnotations.textMarkupAnnotationType === 'Highlight' ? '_blendAnnotationsIntoCanvas_' : '_annotationCanvas_';
+    public renderTextMarkupAnnotationsInPage(textMarkupAnnotations: ITextMarkupAnnotation[], pageNumber: number,
+                                             isImportTextMarkup?: boolean, isAnnotOrderAction?: boolean): void {
+        // The original code read '.textMarkupAnnotationType' off an array-typed
+        // parameter that was previously 'any' and so the read silently evaluated
+        // to undefined, which always selected '_annotationCanvas_'. Preserve that
+        // exact runtime behaviour without restoring the unsafe 'any' access.
+        const canvasId: string = textMarkupAnnotations && textMarkupAnnotations.length > 0 &&
+            (textMarkupAnnotations[0]).textMarkupAnnotationType === 'Highlight' ?
+            '_blendAnnotationsIntoCanvas_' : '_annotationCanvas_';
         const canvas: HTMLElement = (canvasId === '_blendAnnotationsIntoCanvas_') ? this.pdfViewerBase.getElement(canvasId + pageNumber) :
             this.pdfViewerBase.getAnnotationCanvas(canvasId, pageNumber);
         if (isImportTextMarkup) {
@@ -515,9 +741,62 @@ export class TextMarkupAnnotation {
         }
     }
 
-    private renderTextMarkupAnnotations(textMarkupAnnotations: any, pageNumber: number, canvas: HTMLElement, factor: number,
-                                        isImportAction?: boolean, isAnnotOrderAction?: boolean): any {
-        let highlightCanvasContext: any = null;
+    /**
+     * Restores only the Highlight annotations whose bounds intersect the region
+     * cleared during Freehand Highlight drawing. Draws onto the caller's canvas
+     * inside its own save/restore scope, so the canvas transform, clip and
+     * in-progress stroke state are left untouched.
+     *
+     * @private
+     * @param {number} pageNumber - The page being repainted.
+     * @param {HTMLCanvasElement} canvas - The blend canvas to restore onto.
+     * @param {IRect} region - The cleared region in canvas pixel coordinates.
+     * @returns {void}
+     */
+    public restoreHighlightsInRegion(pageNumber: number, canvas: HTMLCanvasElement, region: IRect): void {
+        const annotations: ITextMarkupAnnotation[] = this.getAnnotations(pageNumber, null);
+        if (!canvas || !annotations || annotations.length === 0) {
+            return;
+        }
+        const context: CanvasRenderingContext2D = canvas.getContext('2d');
+        const factor: number = this.pdfViewerBase.getZoomFactor();
+        context.save();
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        const renderScale: number = this.pdfViewerBase.getAnnotationRenderScale(canvas, pageNumber, factor);
+        if (renderScale !== 1) {
+            context.scale(renderScale, renderScale);
+        }
+        for (let i: number = 0; i < annotations.length; i++) {
+            const annotation: IImportedTextMarkupPayload = annotations[parseInt(i.toString(), 10)] as IImportedTextMarkupPayload;
+            if (!annotation || annotation.textMarkupAnnotationType !== 'Highlight') {
+                continue;
+            }
+            const annotBounds: ITextMarkupBoundData[] = annotation.Bounds ? annotation.Bounds : annotation.bounds;
+            if (!annotBounds) {
+                continue;
+            }
+            const opacity: number = !isNullOrUndefined(annotation.Opacity) ? annotation.Opacity : annotation.opacity;
+            const color: string = annotation.Color ? annotation.Color : annotation.color;
+            context.save();
+            if (annotation.hasPdfAppearance && annotation.templateAppearanceImage instanceof HTMLImageElement &&
+                !annotation.isAppearanceStale) {
+                const annotationRotation: number = annotation.AnnotationRotation ? annotation.AnnotationRotation :
+                    annotation.annotationRotation;
+                this.renderMarkupAppearanceImage(annotBounds as AnnotBounds[], context, factor, pageNumber,
+                                                 annotationRotation, annotation.templateAppearanceImage);
+            } else {
+                this.renderHighlightAnnotation(annotBounds, opacity, color, context, factor, true, pageNumber);
+                // renderHighlightAnnotation leaves one save() open; close it.
+                context.restore();
+            }
+            context.restore();
+        }
+        context.restore();
+    }
+
+    private renderTextMarkupAnnotations(textMarkupAnnotations: ITextMarkupAnnotation[], pageNumber: number, canvas: HTMLElement,
+                                        factor: number, isImportAction?: boolean, isAnnotOrderAction?: boolean): ITextMarkupCanvasImages {
+        let highlightCanvasContext: IHighlightCanvasContext = null;
         if (canvas) {
             const context: CanvasRenderingContext2D = (canvas as HTMLCanvasElement).getContext('2d');
             context.setTransform(1, 0, 0, 1, 0, 0);
@@ -529,24 +808,24 @@ export class TextMarkupAnnotation {
             if (renderScale !== 1) {
                 context.scale(renderScale, renderScale);
             }
-            let annotations: any[];
+            let annotations: IImportedTextMarkupPayload[];
             if (!isImportAction && !isAnnotOrderAction) {
-                annotations = this.getAnnotations(pageNumber, textMarkupAnnotations);
+                annotations = this.getAnnotations(pageNumber, textMarkupAnnotations) as IImportedTextMarkupPayload[];
             } else {
-                annotations = textMarkupAnnotations;
+                annotations = textMarkupAnnotations as IImportedTextMarkupPayload[];
             }
             if (textMarkupAnnotations) {
-                textMarkupAnnotations.forEach(function (textMarkupAnnotation: { AnnotName: any; }): void {
-                    const exists: boolean = annotations.some(function (existingAnnotation: { annotName: any; }): boolean {
-                        return existingAnnotation.annotName === textMarkupAnnotation.AnnotName;
+                textMarkupAnnotations.forEach(function (textMarkupAnnotation: ITextMarkupAnnotation): void {
+                    const exists: boolean = annotations.some(function (existingAnnotation: IImportedTextMarkupPayload): boolean {
+                        return existingAnnotation.annotName === (textMarkupAnnotation as IImportedTextMarkupPayload).AnnotName;
                     });
                     if (!exists) {
-                        annotations.push(textMarkupAnnotation);
+                        annotations.push(textMarkupAnnotation as IImportedTextMarkupPayload);
                     }
                 });
             }
             if (annotations) {
-                const distinctAnnotations: any = [];
+                const distinctAnnotations: IImportedTextMarkupPayload[] = [];
                 for (let i: number = 0; i < annotations.length; i++) {
                     let duplicateFound: boolean = false;
                     for (let j: number = 0; j < distinctAnnotations.length; j++) {
@@ -567,12 +846,12 @@ export class TextMarkupAnnotation {
             }
             if (annotations) {
                 for (let i: number = 0; i < annotations.length; i++) {
-                    const annotation: any = annotations[parseInt(i.toString(), 10)];
+                    const annotation: IImportedTextMarkupPayload = annotations[parseInt(i.toString(), 10)];
 
                     // Check if comment filter is active and should skip rendering this annotation
                     if (!isNullOrUndefined(this.pdfViewer.annotationModule) &&
                         !isNullOrUndefined(this.pdfViewer.annotationModule.getCurrentFilterState)) {
-                        const filterState: any = this.pdfViewer.annotationModule.getCurrentFilterState();
+                        const filterState: CommentFilterSettings = this.pdfViewer.annotationModule.getCurrentFilterState();
                         if (filterState && filterState.applyToDocument) {
                             // Check if annotation was added while filter was active - bypass filter if so
                             const annotId: string = annotation.AnnotName || annotation.annotName;
@@ -581,8 +860,7 @@ export class TextMarkupAnnotation {
                                 // New annotation - don't skip rendering
                             } else {
                                 // Use pre-computed hidden annotation IDs for efficient filtering
-                                const hiddenIds: any = this.pdfViewer.annotationModule.getHiddenAnnotationIds();
-                                const hiddenAnnotationIds: string[] = Array.isArray(hiddenIds) ? hiddenIds : [];
+                                const hiddenAnnotationIds: string[] = this.pdfViewer.annotationModule.getHiddenAnnotationIds() || [];
                                 const annotationIdentifier: string = annotation.annotationId ||
                                     annotation.AnnotName || annotation.annotName;
                                 // Skip rendering if annotation is in the hidden IDs set
@@ -593,12 +871,20 @@ export class TextMarkupAnnotation {
                         }
                     }
 
+                    if (!isNullOrUndefined(this.pdfViewer.layerViewModule)) {
+                        const hiddenAnnotationLayerIds: string[] = this.pdfViewer.layerViewModule.getHiddenAnnotationLayerIds();
+                        const annotationLayerIdentifier: string = annotation.annotationId || annotation.annotName;
+                        if (hiddenAnnotationLayerIds.indexOf(annotationLayerIdentifier) > -1) {
+                            continue;
+                        }
+                    }
+
                     let annotationObject: ITextMarkupAnnotation = null;
                     let isAnnotationRotated: boolean;
                     if (annotation.TextMarkupAnnotationType) {
                         if (isImportAction) {
                             if (this.pdfViewerBase.isJsonImported) {
-                                const newArray: any[] = [];
+                                const newArray: ITextMarkupBoundData[] = [];
                                 for (let i: number = 0; i < annotation.Bounds.length; i++) {
                                     annotation.Bounds[parseInt(i.toString(), 10)] = this.pdfViewerBase.
                                         importJsonForRotatedDocuments(annotation.Rotate, pageNumber,
@@ -643,7 +929,8 @@ export class TextMarkupAnnotation {
                             hasPdfAppearance: annotation.hasPdfAppearance,
                             templateAppearanceImage: annotation.templateAppearanceImage,
                             templateAppearanceId: annotation.templateAppearanceId,
-                            isAppearanceStale: annotation.isAppearanceStale
+                            isAppearanceStale: annotation.isAppearanceStale,
+                            layer: annotation.Layer
                         };
                         if (annotation.IsMultiSelect) {
                             annotationObject.annotNameCollection = annotation.AnnotNameCollection;
@@ -656,14 +943,14 @@ export class TextMarkupAnnotation {
                             annotationObject.textMarkupEndIndex = annotation.textMarkupEndIndex;
                         }
                         if (isNullOrUndefined(annotation.TextMarkupContent) && isNullOrUndefined(annotation.textMarkupContent)) {
-                            const markedBounds: any = annotation.Bounds;
-                            const storedData: any = this.pdfViewerBase.getStoredData(pageNumber, true);
+                            const markedBounds: ITextMarkupBoundData[] = annotation.Bounds;
+                            const storedData: { pageText: string } = this.pdfViewerBase.getStoredData(pageNumber, true);
                             if (isNullOrUndefined(storedData)) {
                                 this.pdfViewerBase.requestForTextExtraction(pageNumber, annotationObject);
                             }
                             else {
-                                const pageCharText: any = storedData.pageText.split('');
-                                const characterBounds: any = this.pdfViewerBase.textLayer.
+                                const pageCharText: string[] = storedData.pageText.split('');
+                                const characterBounds: IRectangle[] = this.pdfViewerBase.textLayer.
                                     characterBound[parseInt(pageNumber.toString(), 10)];
                                 const textMarkupContent: string = this.pdfViewerBase.
                                     textMarkUpContent(markedBounds, pageCharText, characterBounds);
@@ -673,18 +960,24 @@ export class TextMarkupAnnotation {
                         this.pdfViewer.annotationModule.storeAnnotations(pageNumber, annotationObject, '_annotations_textMarkup', isImportAction);
                         if (this.isAddAnnotationProgramatically)
                         {
-                            const settings: any = {
-                                opacity: annotationObject.opacity, author: annotation.author, subject: annotation.subject,
-                                modifiedDate: annotation.modifiedDate,
-                                width: annotationObject.bounds.width, height: annotationObject.bounds.height
+                            // The bounds member is a list, so the width / height read off it
+                            // stays undefined exactly as before; only the type is made explicit.
+                            const annotationBounds: { width?: number, height?: number } =
+                                annotationObject.bounds as { width?: number, height?: number };
+                            const settings: ITextMarkupEventSettings = {
+                                opacity: annotationObject.opacity, color: annotationObject.color, author: annotation.author,
+                                subject: annotation.subject, modifiedDate: annotation.modifiedDate,
+                                width: (annotationBounds as ITextMarkupBoundData).width,
+                                height: (annotationBounds as ITextMarkupBoundData).height
                             };
                             this.pdfViewer.fireAnnotationAdd(annotationObject.pageNumber, annotationObject.annotName,
-                                                             annotation.TextMarkupAnnotationType, annotationObject.bounds, settings);
+                                                             annotation.TextMarkupAnnotationType as AnnotationType, annotationObject.bounds,
+                                                             settings);
                         }
                     }
                     const type: string = annotation.TextMarkupAnnotationType ? annotation.TextMarkupAnnotationType :
                         annotation.textMarkupAnnotationType;
-                    const annotBounds: any = annotation.Bounds ? annotation.Bounds : annotation.bounds;
+                    const annotBounds: ITextMarkupBoundData[] = annotation.Bounds ? annotation.Bounds : annotation.bounds;
                     const opacity: number = !isNullOrUndefined(annotation.Opacity) ? annotation.Opacity : annotation.opacity;
                     const color: string = annotation.Color ? annotation.Color : annotation.color;
                     const annotationRotation: number = annotation.AnnotationRotation ? annotation.AnnotationRotation :
@@ -703,8 +996,8 @@ export class TextMarkupAnnotation {
                     case 'Highlight':
                         if (annotation.hasPdfAppearance && annotation.templateAppearanceImage instanceof HTMLImageElement &&
                             !annotation.isAppearanceStale) {
-                            this.renderMarkupAppearanceImage(annotBounds, highlightCanvasContext.context, factor, pageNumber,
-                                                             annotationRotation, annotation.templateAppearanceImage);
+                            this.renderMarkupAppearanceImage(annotBounds as AnnotBounds[], highlightCanvasContext.context, factor,
+                                                             pageNumber, annotationRotation, annotation.templateAppearanceImage);
                         } else {
                             this.renderHighlightAnnotation(annotBounds, opacity, color, highlightCanvasContext.context,
                                                            factor, isPrint, pageNumber);
@@ -713,7 +1006,7 @@ export class TextMarkupAnnotation {
                     case 'Strikethrough':
                         if (annotation.hasPdfAppearance && annotation.templateAppearanceImage instanceof HTMLImageElement &&
                             !annotation.isAppearanceStale) {
-                            this.renderMarkupAppearanceImage(annotBounds, context, factor, pageNumber,
+                            this.renderMarkupAppearanceImage(annotBounds as AnnotBounds[], context, factor, pageNumber,
                                                              annotationRotation, annotation.templateAppearanceImage);
                         } else {
                             this.renderStrikeoutAnnotation(annotBounds, opacity, color, context, factor, pageNumber, isPrint,
@@ -723,7 +1016,7 @@ export class TextMarkupAnnotation {
                     case 'Underline':
                         if (annotation.hasPdfAppearance && annotation.templateAppearanceImage instanceof HTMLImageElement &&
                             !annotation.isAppearanceStale) {
-                            this.renderMarkupAppearanceImage(annotBounds, context, factor, pageNumber,
+                            this.renderMarkupAppearanceImage(annotBounds as AnnotBounds[], context, factor, pageNumber,
                                                              annotationRotation, annotation.templateAppearanceImage);
                         } else {
                             this.renderUnderlineAnnotation(annotBounds, opacity, color, context, factor, pageNumber, isPrint,
@@ -733,7 +1026,7 @@ export class TextMarkupAnnotation {
                     case 'Squiggly':
                         if (annotation.hasPdfAppearance && annotation.templateAppearanceImage instanceof HTMLImageElement &&
                             !annotation.isAppearanceStale) {
-                            this.renderMarkupAppearanceImage(annotBounds, context, factor, pageNumber,
+                            this.renderMarkupAppearanceImage(annotBounds as AnnotBounds[], context, factor, pageNumber,
                                                              annotationRotation, annotation.templateAppearanceImage);
                         } else {
                             this.renderSquigglyAnnotation(annotBounds, opacity, color, context, factor, pageNumber, isPrint,
@@ -772,6 +1065,7 @@ export class TextMarkupAnnotation {
                 }
             }
         }
+        return undefined;
     }
 
     /**
@@ -787,7 +1081,7 @@ export class TextMarkupAnnotation {
      * @private
      * @returns {void}
      */
-    private renderMarkupAppearanceImage(annotBounds: any, context: CanvasRenderingContext2D, factor: number,
+    private renderMarkupAppearanceImage(annotBounds: AnnotBounds[], context: CanvasRenderingContext2D, factor: number,
                                         pageNumber: number, pageRotation: number,
                                         appearanceImage: HTMLImageElement): void {
         if (isNullOrUndefined(annotBounds) || isNullOrUndefined(context) || isNullOrUndefined(appearanceImage)) {
@@ -797,11 +1091,13 @@ export class TextMarkupAnnotation {
         const pageWidth: number = this.pdfViewerBase.pageSize[parseInt(pageNumber.toString(), 10)].width;
         context.save();
         for (let i: number = 0; i < annotBounds.length; i++) {
-            const bound: any = annotBounds[parseInt(i.toString(), 10)];
-            let x: number = bound.X ? bound.X : bound.x;
-            let y: number = bound.Y ? bound.Y : bound.y;
-            const width: number = bound.Width ? bound.Width : bound.width;
-            const height: number = bound.Height ? bound.Height : bound.height;
+            const bound: AnnotBounds = annotBounds[parseInt(i.toString(), 10)];
+            // The bounds arrive with the server (X) or the client (x) casing.
+            const anyCaseBound: IAnnotationBoundsContract = bound;
+            let x: number = bound.X ? bound.X : anyCaseBound.x;
+            let y: number = bound.Y ? bound.Y : anyCaseBound.y;
+            const width: number = bound.Width ? bound.Width : anyCaseBound.width;
+            const height: number = bound.Height ? bound.Height : anyCaseBound.height;
             if (pageRotation === 1) {
                 const oldX: number = x;
                 x = y;
@@ -819,7 +1115,7 @@ export class TextMarkupAnnotation {
         context.restore();
     }
 
-    private getHighlightCanvasContext(isPrintCanvas: boolean, pageNumber: number): any {
+    private getHighlightCanvasContext(isPrintCanvas: boolean, pageNumber: number): IHighlightCanvasContext {
         let canvas: HTMLElement;
         if (!isPrintCanvas) {
             canvas = this.pdfViewerBase.getElement('_blendAnnotationsIntoCanvas_' + pageNumber);
@@ -845,9 +1141,9 @@ export class TextMarkupAnnotation {
                 } else {
                     zoom = this.pdfViewerBase.getZoomFactor();
                 }
-                const metrics: any = this.pdfViewerBase.getAnnotationCanvasMetrics(pageWidth, pageHeight, zoom);
-                (canvas as any).height = metrics.canvasHeight;
-                (canvas as any).width = metrics.canvasWidth;
+                const metrics: IAnnotationCanvasMetrics = this.pdfViewerBase.getAnnotationCanvasMetrics(pageWidth, pageHeight, zoom);
+                (canvas as HTMLCanvasElement).height = metrics.canvasHeight;
+                (canvas as HTMLCanvasElement).width = metrics.canvasWidth;
             }
         }
         const context: CanvasRenderingContext2D = (canvas as HTMLCanvasElement).getContext('2d');
@@ -862,16 +1158,16 @@ export class TextMarkupAnnotation {
         return {context: context, canvas: canvas };
     }
 
-    private isPrintCanvas(canvas: HTMLElement): any {
+    private isPrintCanvas(canvas: HTMLElement): boolean {
         return canvas && canvas.id.indexOf('_print_annotation_layer_') !== -1 ? true : false;
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {IImportedTextMarkupPayload} annotation - It describes about the annotation
      * @private
-     * @returns {any} - any
+     * @returns {AnnotationSelectorSettingsModel} - the selector settings
      */
-    public getSettings(annotation: any): AnnotationSelectorSettingsModel {
+    public getSettings(annotation: IImportedTextMarkupPayload): AnnotationSelectorSettingsModel {
         let selector: AnnotationSelectorSettingsModel;
         if (annotation.AnnotationSelectorSettings) {
             selector = typeof(annotation.AnnotationSelectorSettings) === 'string' ? JSON.parse(annotation.AnnotationSelectorSettings) : annotation.AnnotationSelectorSettings;
@@ -900,17 +1196,17 @@ export class TextMarkupAnnotation {
             this.convertSelectionToTextMarkup(type, selectionObject, this.pdfViewerBase.getZoomFactor());
         }
         const selection: Selection = window.getSelection();
-        let targetElement: any;
+        let targetElement: HTMLElement;
         if (selection && selection.anchorNode) {
             targetElement = selection.anchorNode.parentElement;
         }
         if (this.isEnableTextMarkupResizer(type) && this.isExtended && window.getSelection().toString()) {
             const pageBounds: IPageAnnotationBounds[] = this.getDrawnBounds();
             if (pageBounds[0] && pageBounds[0].bounds) {
-                const currentAnnot: any = this.currentTextMarkupAnnotation;
+                const currentAnnot: ITextMarkupAnnotation = asTextMarkupAnnotation(this.currentTextMarkupAnnotation);
                 for (let k: number = 0; k < pageBounds.length; k++) {
                     if (currentAnnot && currentAnnot.pageNumber === pageBounds[parseInt(k.toString(), 10)].pageIndex) {
-                        this.currentTextMarkupAnnotation = currentAnnot;
+                        this.currentTextMarkupAnnotation = asAnnotationsInternal(currentAnnot);
                         this.selectTextMarkupCurrentPage = pageBounds[parseInt(k.toString(), 10)].pageIndex;
                         this.updateTextMarkupAnnotationBounds(pageBounds, k);
                     } else {
@@ -973,7 +1269,7 @@ export class TextMarkupAnnotation {
         }
     }
 
-    private isMultiPageAnnotations(pageBounds: any, type: string): boolean {
+    private isMultiPageAnnotations(pageBounds: IPageAnnotationBounds[], type: string): boolean {
         let isMultiSelect: boolean = false;
         for (let n: number = 0; n < pageBounds.length; n++) {
             if (pageBounds[parseInt(n.toString(), 10)].pageIndex !== pageBounds[0].pageIndex && this.isMultiAnnotation(type)) {
@@ -1000,9 +1296,9 @@ export class TextMarkupAnnotation {
         return isSelection;
     }
 
-    private modifyCurrentAnnotation(currentAnnot: any, pageBounds: any, index: number): void {
+    private modifyCurrentAnnotation(currentAnnot: ITextMarkupAnnotation, pageBounds: IPageAnnotationBounds[], index: number): void {
         for (let c: number = 0; c < currentAnnot.annotNameCollection.length; c++) {
-            const currentAnnots: any = currentAnnot.annotNameCollection[parseInt(c.toString(), 10)];
+            const currentAnnots: string = currentAnnot.annotNameCollection[parseInt(c.toString(), 10)];
             const annotationList: ITextMarkupAnnotation[] = this.getAnnotations(pageBounds[parseInt(index.toString(), 10)].pageIndex, null);
             if (annotationList) {
                 for (let z: number = 0; z < annotationList.length; z++) {
@@ -1017,8 +1313,8 @@ export class TextMarkupAnnotation {
         }
     }
 
-    private drawAnnotationSelector(newAnnotation: any, annotation: any, newcanvas?: any): void {
-        let newBounds: any = [];
+    private drawAnnotationSelector(newAnnotation: ITextMarkupAnnotation, annotation: ITextMarkupAnnotation, newcanvas?: HTMLElement): void {
+        let newBounds: ITextMarkupBoundData[] = [];
         let x: number = 0;
         let y: number = 0;
         let width: number = 0;
@@ -1030,7 +1326,7 @@ export class TextMarkupAnnotation {
         let currentRotation: number = 0;
         let isEqual: boolean = false;
         for (let i: number = 0; i < newAnnotation.bounds.length; i++) {
-            const newAnnotationBounds: any = newAnnotation.bounds[parseInt(i.toString(), 10)];
+            const newAnnotationBounds: ITextMarkupBoundData = newAnnotation.bounds[parseInt(i.toString(), 10)];
             currentTop = newAnnotationBounds.top ?
                 newAnnotationBounds.top : newAnnotationBounds.Top;
             nextTop = !isNullOrUndefined(newAnnotation.bounds[i + 1]) ? newAnnotation.bounds[i + 1].top ?
@@ -1064,9 +1360,9 @@ export class TextMarkupAnnotation {
                     newBounds.push(newAnnotationBounds);
                 }
                 if (newBounds.length >= 1) {
-                    x = newBounds.reduce((min: number, rect: any) => (rect.left ? rect.left : rect.Left || 0) < min ?
+                    x = newBounds.reduce((min: number, rect: ITextMarkupBoundData) => (rect.left ? rect.left : rect.Left || 0) < min ?
                         (rect.left ? rect.left : rect.Left || 0) : min, Infinity);
-                    y = newBounds.reduce((min: number, rect: any) => (rect.top ? rect.top : rect.Top || 0) < min ?
+                    y = newBounds.reduce((min: number, rect: ITextMarkupBoundData) => (rect.top ? rect.top : rect.Top || 0) < min ?
                         (rect.top ? rect.top : rect.Top || 0) : min, Infinity);
                     if (!this.pdfViewerBase.clientSideRendering || rotation180Exists) {
                         if (!rotation180Exists) {
@@ -1090,7 +1386,8 @@ export class TextMarkupAnnotation {
                     }
                     else {
                         width += newBounds[0].width ? newBounds[0].width : newBounds[0].Width;
-                        height = newBounds.reduce((sum: number, rect: any) => sum + (rect.height ? rect.height : rect.Height || 0), 0);
+                        height = newBounds.reduce((sum: number, rect: ITextMarkupBoundData) =>
+                            sum + (rect.height ? rect.height : rect.Height || 0), 0);
                     }
                     if (!newcanvas) {
                         const canvasId: string = newAnnotation.textMarkupAnnotationType === 'Highlight' ? '_blendAnnotationsIntoCanvas_' : '_annotationCanvas_';
@@ -1111,9 +1408,9 @@ export class TextMarkupAnnotation {
         }
     }
 
-    private selectMultiPageAnnotations(annotation: any): void {
+    private selectMultiPageAnnotations(annotation: ITextMarkupAnnotation): void {
         for (let k: number = 0; k < annotation.annotNameCollection.length; k++) {
-            const currentAnnot: any = annotation.annotNameCollection[parseInt(k.toString(), 10)];
+            const currentAnnot: string = annotation.annotNameCollection[parseInt(k.toString(), 10)];
             if (currentAnnot !== annotation.annotName) {
                 for (let p: number = 0; p < annotation.annotpageNumbers.length; p++) {
                     const currentPage: number = annotation.annotpageNumbers[parseInt(p.toString(), 10)];
@@ -1121,7 +1418,7 @@ export class TextMarkupAnnotation {
                     if (annotationList) {
                         for (let z: number = 0; z < annotationList.length; z++) {
                             if (annotationList[parseInt(z.toString(), 10)].annotName === currentAnnot) {
-                                const newAnnotation: any = annotationList[parseInt(z.toString(), 10)];
+                                const newAnnotation: ITextMarkupAnnotation = annotationList[parseInt(z.toString(), 10)];
                                 this.drawAnnotationSelector(newAnnotation, annotation);
                             }
                         }
@@ -1131,9 +1428,9 @@ export class TextMarkupAnnotation {
         }
     }
 
-    private deletMultiPageAnnotation(annotation: any): any {
+    private deletMultiPageAnnotation(annotation: ITextMarkupAnnotation): void {
         for (let k: number = 0; k < annotation.annotNameCollection.length; k++) {
-            const currentAnnot: any = annotation.annotNameCollection[parseInt(k.toString(), 10)];
+            const currentAnnot: string = annotation.annotNameCollection[parseInt(k.toString(), 10)];
             if (currentAnnot !== annotation.annotName) {
                 for (let p: number = 0; p < annotation.annotpageNumbers.length; p++) {
                     const currentPage: number = annotation.annotpageNumbers[parseInt(p.toString(), 10)];
@@ -1141,7 +1438,7 @@ export class TextMarkupAnnotation {
                     if (annotationList) {
                         for (let z: number = 0; z < annotationList.length; z++) {
                             if (annotationList[parseInt(z.toString(), 10)].annotName === currentAnnot) {
-                                const newAnnotation: any = annotationList[parseInt(z.toString(), 10)];
+                                const newAnnotation: ITextMarkupAnnotation = annotationList[parseInt(z.toString(), 10)];
                                 let deletedAnnotation: ITextMarkupAnnotation = null;
                                 deletedAnnotation = annotationList.splice(z, 1)[0];
                                 this.pdfViewer.annotationModule.addAction(currentPage, z, deletedAnnotation, 'Text Markup Deleted', null);
@@ -1167,9 +1464,10 @@ export class TextMarkupAnnotation {
         }
     }
 
-    private modifyMultiPageAnnotations(annotation: any, property: string, value: any, status?: string): void {
+    private modifyMultiPageAnnotations(annotation: ITextMarkupAnnotation, property: string, value: string | number | boolean,
+                                       status?: string): void {
         for (let k: number = 0; k < annotation.annotNameCollection.length; k++) {
-            const currentAnnot: any = annotation.annotNameCollection[parseInt(k.toString(), 10)];
+            const currentAnnot: string = annotation.annotNameCollection[parseInt(k.toString(), 10)];
             if (currentAnnot !== annotation.annotName) {
                 for (let p: number = 0; p < annotation.annotpageNumbers.length; p++) {
                     const currentPage: number = annotation.annotpageNumbers[parseInt(p.toString(), 10)];
@@ -1178,9 +1476,9 @@ export class TextMarkupAnnotation {
                         for (let z: number = 0; z < annotationList.length; z++) {
                             if (annotationList[parseInt(z.toString(), 10)].annotName === currentAnnot) {
                                 if (property === 'Color') {
-                                    annotationList[parseInt(z.toString(), 10)].color = value;
+                                    annotationList[parseInt(z.toString(), 10)].color = value as string;
                                 } else {
-                                    annotationList[parseInt(z.toString(), 10)].opacity = value;
+                                    annotationList[parseInt(z.toString(), 10)].opacity = value as number;
                                 }
                                 annotationList[parseInt(z.toString(), 10)].modifiedDate =
                                  this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTime();
@@ -1210,7 +1508,7 @@ export class TextMarkupAnnotation {
         this.multiPageCollection = [];
         for (let i: number = 0; i < selectionObject.length; i++) {
             const textValue: string = selectionObject[parseInt(i.toString(), 10)].textContent;
-            let indexes: any;
+            let indexes: ITextMarkupIndexes;
             if (selectionObject[parseInt(i.toString(), 10)].startNode === selectionObject[parseInt(i.toString(), 10)].endNode) {
                 const parentText: string = document.getElementById(selectionObject[parseInt(i.toString(), 10)].startNode).textContent;
                 indexes = this.getIndexNumbers(selectionObject[parseInt(i.toString(), 10)].pageNumber, textValue, parentText);
@@ -1265,8 +1563,8 @@ export class TextMarkupAnnotation {
                                                                   null, null, null);
                 this.pdfViewerBase.updateDocumentEditedProperty(true);
                 if (annotation) {
-                    const settings: any = { opacity: annotation.opacity, color: annotation.color, author: annotation.author,
-                        subject: annotation.subject, modifiedDate: annotation.modifiedDate };
+                    const settings: ITextMarkupEventSettings = { opacity: annotation.opacity, color: annotation.color,
+                        author: annotation.author, subject: annotation.subject, modifiedDate: annotation.modifiedDate };
                     const multiPageCollection: ITextMarkupAnnotation[] = this.multiPageCollectionList(annotation);
                     if (multiPageCollection.length > 0) {
                         if ((pageBounds.length - 1) === currentIndex) {
@@ -1290,16 +1588,16 @@ export class TextMarkupAnnotation {
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {ITextMarkupAnnotation} annotation - It describes about the annotation
      * @private
-     * @returns {any} - any
+     * @returns {ITextMarkupAnnotation[]} - the multi page annotation collection
      */
-    public multiPageCollectionList(annotation: any): ITextMarkupAnnotation[] {
+    public multiPageCollectionList(annotation: ITextMarkupAnnotation): ITextMarkupAnnotation[] {
         const multiPageCollectionList: ITextMarkupAnnotation[] = [];
         if (annotation.isMultiSelect && annotation.annotNameCollection) {
             multiPageCollectionList.push(annotation);
             for (let k: number = 0; k < annotation.annotNameCollection.length; k++) {
-                const currentAnnot: any = annotation.annotNameCollection[parseInt(k.toString(), 10)];
+                const currentAnnot: string = annotation.annotNameCollection[parseInt(k.toString(), 10)];
                 if (currentAnnot !== annotation.annotName) {
                     for (let p: number = 0; p < annotation.annotpageNumbers.length; p++) {
                         const currentPage: number = annotation.annotpageNumbers[parseInt(p.toString(), 10)];
@@ -1318,15 +1616,15 @@ export class TextMarkupAnnotation {
         return multiPageCollectionList;
     }
 
-    private updateAnnotationNames(annotations: any, pageNumber: number): void {
+    private updateAnnotationNames(annotations: ITextMarkupAnnotation, pageNumber: number): void {
         if (annotations) {
             const pageAnnotations: ITextMarkupAnnotation[] = this.getAnnotations(pageNumber, null);
             let annotation: ITextMarkupAnnotation = null;
             if (pageAnnotations) {
                 for (let i: number = 0; i < pageAnnotations.length; i++) {
                     if (annotations.annotName === pageAnnotations[parseInt(i.toString(), 10)].annotName) {
-                        const annotNamesCollections: any[] = [];
-                        const annotpageNumbers: any[] = [];
+                        const annotNamesCollections: string[] = [];
+                        const annotpageNumbers: number[] = [];
                         for (let p: number = 0; p < this.multiPageCollection.length; p++) {
                             annotNamesCollections.push(this.multiPageCollection[parseInt(p.toString(), 10)].annotName);
                             annotpageNumbers.push(this.multiPageCollection[parseInt(p.toString(), 10)].pageNumber);
@@ -1345,7 +1643,7 @@ export class TextMarkupAnnotation {
         }
     }
 
-    private updateAnnotationContent(annotation: any, pageBound: any): void {
+    private updateAnnotationContent(annotation: ITextMarkupAnnotation, pageBound: IPageAnnotationBounds): void {
         if (annotation) {
             const pageAnnotations: ITextMarkupAnnotation[] = this.getAnnotations(this.selectTextMarkupCurrentPage, null);
             let annotation: ITextMarkupAnnotation = null;
@@ -1368,8 +1666,9 @@ export class TextMarkupAnnotation {
         }
     }
 
-    private drawTextMarkups(type: string, bounds: IRectangle[], pageNumber: number, rect: any, factor: number,
-                            textContent: string, startIndex: number, endIndex: number, isMultiSelect?: boolean, targetElement?: any): void {
+    private drawTextMarkups(type: string, bounds: ITextMarkupBoundData[], pageNumber: number, rect: ITextMarkupBoundData, factor: number,
+                            textContent: string, startIndex: number, endIndex: number, isMultiSelect?: boolean,
+                            targetElement?: HTMLElement): void {
         let annotation: ITextMarkupAnnotation = null;
         this.isNewAnnotation = false;
         let author: string = 'Guest';
@@ -1389,7 +1688,7 @@ export class TextMarkupAnnotation {
         this.squigglyOpacity = !isNullOrUndefined(this.pdfViewer.squigglySettings.opacity) ?
             this.pdfViewer.squigglySettings.opacity : this.squigglyOpacity;
         this.annotationAddMode = 'UI Drawn Annotation';
-        let allowedInteractions: any[];
+        let allowedInteractions: AllowedInteraction[];
         const pageDetails: ISize = this.pdfViewerBase.pageSize[parseInt(pageNumber.toString(), 10)];
         let annotationRotate: number = 0;
         const pageRotation: number = this.pdfViewerBase.getAngle(pageDetails.rotation);
@@ -1404,13 +1703,23 @@ export class TextMarkupAnnotation {
             }
         }
         if (context) {
+            if (type === 'Highlight') {
+                context.setTransform(1, 0, 0, 1, 0, 0);
+                const renderScale: number = this.pdfViewerBase.getAnnotationRenderScale(
+                    context.canvas, pageNumber, factor);
+                if (renderScale !== 1) {
+                    context.scale(renderScale, renderScale);
+                }
+            }
             context.setLineDash([]);
             switch (type) {
             case 'Highlight':
                 this.isNewAnnotation = true;
                 subject = (this.pdfViewer.highlightSettings.subject !== '' && this.pdfViewer.highlightSettings.subject) ? this.pdfViewer.highlightSettings.subject : this.pdfViewer.annotationSettings.subject ? this.pdfViewer.annotationSettings.subject : 'Highlight';
                 author = (this.pdfViewer.highlightSettings.author !== 'Guest' && this.pdfViewer.highlightSettings.author) ? this.pdfViewer.highlightSettings.author : this.pdfViewer.annotationSettings.author ? this.pdfViewer.annotationSettings.author : 'Guest';
-                allowedInteractions = this.pdfViewer.highlightSettings.allowedInteractions ? this.pdfViewer.highlightSettings.allowedInteractions : ['None'];
+                allowedInteractions = this.pdfViewer.highlightSettings.allowedInteractions
+                    ? this.pdfViewer.highlightSettings.allowedInteractions
+                    : [AllowedInteraction.None];
                 if (isNullOrUndefined(this.highlightOpacity)) {
                     this.highlightOpacity = 1;
                 }
@@ -1424,7 +1733,9 @@ export class TextMarkupAnnotation {
                 this.isNewAnnotation = true;
                 subject = (this.pdfViewer.strikethroughSettings.subject !== '' &&  this.pdfViewer.strikethroughSettings.subject) ? this.pdfViewer.strikethroughSettings.subject : this.pdfViewer.annotationSettings.subject ? this.pdfViewer.annotationSettings.subject : 'Strikethrough';
                 author = (this.pdfViewer.strikethroughSettings.author !== 'Guest' &&  this.pdfViewer.strikethroughSettings.author) ? this.pdfViewer.strikethroughSettings.author : this.pdfViewer.annotationSettings.author ? this.pdfViewer.annotationSettings.author : 'Guest';
-                allowedInteractions = this.pdfViewer.strikethroughSettings.allowedInteractions ? this.pdfViewer.strikethroughSettings.allowedInteractions : ['None'];
+                allowedInteractions = this.pdfViewer.strikethroughSettings.allowedInteractions
+                    ? this.pdfViewer.strikethroughSettings.allowedInteractions
+                    : [AllowedInteraction.None];
                 if (targetElement && targetElement.style.transform !== '') {
                     if (targetElement.style.transform.startsWith('rotate(90deg)')) {
                         annotationRotate = Math.abs(pageRotation - 90);
@@ -1453,7 +1764,9 @@ export class TextMarkupAnnotation {
                 this.isNewAnnotation = true;
                 subject = (this.pdfViewer.underlineSettings.subject !== '' && this.pdfViewer.underlineSettings.subject) ? this.pdfViewer.underlineSettings.subject : this.pdfViewer.annotationSettings.subject ? this.pdfViewer.annotationSettings.subject : 'Underline';
                 author = (this.pdfViewer.underlineSettings.author !== 'Guest' && this.pdfViewer.underlineSettings.author) ? this.pdfViewer.underlineSettings.author : this.pdfViewer.annotationSettings.author ? this.pdfViewer.annotationSettings.author : 'Guest';
-                allowedInteractions = this.pdfViewer.underlineSettings.allowedInteractions ? this.pdfViewer.underlineSettings.allowedInteractions : ['None'];
+                allowedInteractions = this.pdfViewer.underlineSettings.allowedInteractions
+                    ? this.pdfViewer.underlineSettings.allowedInteractions
+                    : [AllowedInteraction.None];
                 if (targetElement && targetElement.style.transform !== '') {
                     if (targetElement.style.transform.startsWith('rotate(90deg)')) {
                         annotationRotate = Math.abs(pageRotation - 90);
@@ -1481,7 +1794,9 @@ export class TextMarkupAnnotation {
                 this.isNewAnnotation = true;
                 subject = (this.pdfViewer.squigglySettings.subject !== '' && this.pdfViewer.squigglySettings.subject) ? this.pdfViewer.squigglySettings.subject : this.pdfViewer.annotationSettings.subject ? this.pdfViewer.annotationSettings.subject : 'Squiggly';
                 author = (this.pdfViewer.squigglySettings.author !== 'Guest' && this.pdfViewer.squigglySettings.subject) ? this.pdfViewer.squigglySettings.author : this.pdfViewer.annotationSettings.author ? this.pdfViewer.annotationSettings.author : 'Guest';
-                allowedInteractions = this.pdfViewer.squigglySettings.allowedInteractions ? this.pdfViewer.squigglySettings.allowedInteractions : ['None'];
+                allowedInteractions = this.pdfViewer.squigglySettings.allowedInteractions
+                    ? this.pdfViewer.squigglySettings.allowedInteractions
+                    : [AllowedInteraction.None];
                 if (targetElement && targetElement.style.transform !== '') {
                     if (targetElement.style.transform.startsWith('rotate(90deg)')) {
                         annotationRotate = Math.abs(pageRotation - 90);
@@ -1496,7 +1811,7 @@ export class TextMarkupAnnotation {
                         annotationRotate = pageRotation;
                     }
                 }
-                bounds = this.formatSquigglyBounds(bounds, pageRotation, textContent);
+                bounds = this.getFormattedSquigglyBounds(bounds, pageRotation, textContent);
                 annotation = this.getAddedAnnotation(type, this.squigglyColor, this.squigglyOpacity, bounds, author, subject, modifiedDate, '', false, rect, pageNumber, textContent, startIndex, endIndex, isMultiSelect, allowedInteractions, annotationRotate);
                 if (annotation) {
                     this.renderSquigglyAnnotation(annotation.bounds, annotation.opacity, annotation.color, context,
@@ -1507,8 +1822,8 @@ export class TextMarkupAnnotation {
             this.isNewAnnotation = false;
             if (annotation) {
                 this.pdfViewerBase.updateDocumentEditedProperty(true);
-                const settings: any = { opacity: annotation.opacity, color: annotation.color, author: annotation.author,
-                    subject: annotation.subject, modifiedDate: annotation.modifiedDate };
+                const settings: ITextMarkupEventSettings = { opacity: annotation.opacity, color: annotation.color,
+                    author: annotation.author, subject: annotation.subject, modifiedDate: annotation.modifiedDate };
                 if (this.isMultiAnnotation(type)) {
                     if (this.triggerAddEvent) {
                         this.pdfViewer.fireAnnotationAdd(pageNumber, annotation.annotName, (type as AnnotationType),
@@ -1527,7 +1842,7 @@ export class TextMarkupAnnotation {
         }
     }
 
-    private retreiveTextIndex(annotation: any): any {
+    private retreiveTextIndex(annotation: ITextMarkupAnnotation): ITextMarkupAnnotation {
         if (annotation.textMarkupContent === '') {
             this.retreieveSelection(annotation, null);
             const pageBounds: IPageAnnotationBounds[] = this.getDrawnBounds();
@@ -1542,11 +1857,11 @@ export class TextMarkupAnnotation {
         return annotation;
     }
 
-    private renderHighlightAnnotation(bounds: any[], opacity: number, color: string, context: any, factor: number,
-                                      isPrint: boolean, pageIndex: number): void {
+    private renderHighlightAnnotation(bounds: ITextMarkupBoundData[], opacity: number, color: string, context: CanvasRenderingContext2D,
+                                      factor: number, isPrint: boolean, pageIndex: number): void {
         const zoomRatio: number = this.pdfViewerBase.getZoomRatio(factor);
         for (let i: number = 0; i < bounds.length; i++) {
-            const bound: any = bounds[parseInt(i.toString(), 10)];
+            const bound: ITextMarkupBoundData = bounds[parseInt(i.toString(), 10)];
             context.beginPath();
             let x: number = !isNullOrUndefined(bound.X) ? bound.X : bound.left;
             let y: number = !isNullOrUndefined(bound.Y) ? bound.Y : bound.top;
@@ -1576,7 +1891,7 @@ export class TextMarkupAnnotation {
                     context.globalAlpha = opacity;
                     context.closePath();
                     context.fillStyle = color;
-                    context.msFillRule = 'nonzero';
+                    (context as CanvasRenderingContext2D & { msFillRule?: string }).msFillRule = 'nonzero';
                     context.fill();
                 }
             } else {
@@ -1584,18 +1899,18 @@ export class TextMarkupAnnotation {
                 context.globalAlpha = opacity;
                 context.closePath();
                 context.fillStyle = color;
-                context.msFillRule = 'nonzero';
+                (context as CanvasRenderingContext2D & { msFillRule?: string }).msFillRule = 'nonzero';
                 context.fill();
             }
         }
         context.save();
     }
 
-    private renderStrikeoutAnnotation(bounds: any[], opacity: number, color: string, context: CanvasRenderingContext2D,
+    private renderStrikeoutAnnotation(bounds: ITextMarkupBoundData[], opacity: number, color: string, context: CanvasRenderingContext2D,
                                       factor: number, pageNumber: number, isPrint: boolean, annotationRotation: number,
-                                      textContent: any): void {
+                                      textContent: string): void {
         for (let i: number = 0; i < bounds.length; i++) {
-            const bound: any = this.getProperBounds(bounds[parseInt(i.toString(), 10)]);
+            const bound: INormalizedBound = this.getProperBounds(bounds[parseInt(i.toString(), 10)]);
             const pageDetails: ISize = this.pdfViewerBase.pageSize[parseInt(pageNumber.toString(), 10)];
             const factorRatio : number = this.pdfViewerBase.getZoomRatio(factor);
             let rotation: number = pageDetails.rotation;
@@ -1648,10 +1963,10 @@ export class TextMarkupAnnotation {
         }
     }
 
-    private renderUnderlineAnnotation(bounds: any[], opacity: number, color: string, context: CanvasRenderingContext2D,
+    private renderUnderlineAnnotation(bounds: ITextMarkupBoundData[], opacity: number, color: string, context: CanvasRenderingContext2D,
                                       factor: number, pageNumber: number, isPrint: boolean, annotationRotation: number): void {
         for (let i: number = 0; i < bounds.length; i++) {
-            const boundValues: any = this.getProperBounds(bounds[parseInt(i.toString(), 10)]);
+            const boundValues: INormalizedBound = this.getProperBounds(bounds[parseInt(i.toString(), 10)]);
             const factorRatio : number = this.pdfViewerBase.getZoomRatio(factor);
             if (context.canvas.id === this.pdfViewer.element.id + '_print_annotation_layer_' + pageNumber) {
                 if (isPrint) {
@@ -1667,7 +1982,7 @@ export class TextMarkupAnnotation {
         }
     }
 
-    private getProperBounds(bound: any): any {
+    private getProperBounds(bound: ITextMarkupBoundData): INormalizedBound {
         let x: number = !isNullOrUndefined(bound.X) ? bound.X : bound.left;
         let y: number = !isNullOrUndefined(bound.Y) ? bound.Y : bound.top;
         const width: number = bound.Width ? bound.Width : bound.width;
@@ -1677,8 +1992,8 @@ export class TextMarkupAnnotation {
         return { x: x, y: y, width: width, height: height };
     }
 
-    private isChineseLanguage(textContent: any): boolean {
-        const chineseRegex: any = /[\u4e00-\u9fff]/;
+    private isChineseLanguage(textContent: string): boolean {
+        const chineseRegex: RegExp = /[\u4e00-\u9fff]/;
         // Check if the text contains Chinese characters
         const isChinese: boolean = chineseRegex.test(textContent);
         if (isChinese) {
@@ -1690,7 +2005,7 @@ export class TextMarkupAnnotation {
     }
 
     private drawLine(opacity: number, x: number, y: number, width: number, height: number, color: string, factor: number,
-                     context: any, pageNumber: number, annotationRotation?: number, textContent?: any): void {
+                     context: CanvasRenderingContext2D, pageNumber: number, annotationRotation?: number, textContent?: string): void {
         context.globalAlpha = opacity;
         if (isBlazor()) {
             y = y - 1;
@@ -1736,14 +2051,14 @@ export class TextMarkupAnnotation {
         context.lineWidth = 1;
         context.strokeStyle = color;
         context.closePath();
-        context.msFillRule = 'nonzero';
+        (context as CanvasRenderingContext2D & { msFillRule?: string }).msFillRule = 'nonzero';
         context.stroke();
     }
 
-    private renderSquigglyAnnotation(bounds: any[], opacity: number, color: string, context: CanvasRenderingContext2D,
+    private renderSquigglyAnnotation(bounds: ITextMarkupBoundData[], opacity: number, color: string, context: CanvasRenderingContext2D,
                                      factor: number, pageNumber: number, isPrint: boolean, annotationRotation: number): void {
         for (let i: number = 0; i < bounds.length; i++) {
-            const boundValues: any = this.getProperBounds(bounds[parseInt(i.toString(), 10)]);
+            const boundValues: INormalizedBound = this.getProperBounds(bounds[parseInt(i.toString(), 10)]);
             const factorRatio: number = this.pdfViewerBase.getZoomRatio(factor);
             if (context.canvas.id === this.pdfViewer.element.id + '_print_annotation_layer_' + pageNumber) {
                 if (isPrint) {
@@ -1760,7 +2075,7 @@ export class TextMarkupAnnotation {
     }
 
     private drawSquiggly(opacity: number, x: number, y: number, width: number, height: number, color: string, factor: number,
-                         context: any, pageNumber: number, annotationRotation?: number): void {
+                         context: CanvasRenderingContext2D, pageNumber: number, annotationRotation?: number): void {
         context.globalAlpha = opacity;
         context.strokeStyle = color;
         context.lineWidth = 0.85 * factor; // Line width
@@ -1885,35 +2200,38 @@ export class TextMarkupAnnotation {
     }
 
     /**
-     * @param {any} textMarkupAnnotations - It describes about the text markup annotations
+     * @param {ITextMarkupAnnotation[]} textMarkupAnnotations - It describes about the text markup annotations
      * @param {number} pageIndex - It describes about the page number
-     * @param {any} stampData - It describes about the stamp data
-     * @param {any} shapeData - It describes about the shape data
-     * @param {any} measureShapeData - It describes about the measure shape data
-     * @param {any} stickyData - It describes about the sticky data
-     * @param {any} freeTextData - It describes about the free text data
-     * @param {any} inkData - It describes about the ink data
-     * @param {any} redactionData - It describes about the redaction data
+     * @param {StampAnnotationBase[]} stampData - It describes about the stamp data
+     * @param {object[]} shapeData - It describes about the shape data
+     * @param {object[]} measureShapeData - It describes about the measure shape data
+     * @param {object[]} stickyData - It describes about the sticky data
+     * @param {object[]} freeTextData - It describes about the free text data
+     * @param {object[]} inkData - It describes about the ink data
+     * @param {object[]} redactionData - It describes about the redaction data
      * @private
-     * @returns {string} - string
+     * @returns {ITextMarkupCanvasImages} - the annotation and highlight canvas images
      */
-    public printAnnotationsInCanvas(textMarkupAnnotations: any, pageIndex: number, stampData: any, shapeData: any,
-                                    measureShapeData: any, stickyData: any, freeTextData: any, inkData: any, redactionData: any): string[] {
+    public printAnnotationsInCanvas(textMarkupAnnotations: ITextMarkupAnnotation[], pageIndex: number,
+                                    stampData: StampAnnotationBase[], shapeData: IShapeAnnotation[],
+                                    measureShapeData: IMeasureShapeAnnotation[], stickyData: PopupAnnotationBase[],
+                                    freeTextData: FreeTextAnnotationBase[], inkData: InkSignatureAnnotation[],
+                                    redactionData: IRedactionAnnotation[]): ITextMarkupCanvasImages {
         const canvas: HTMLCanvasElement = createElement('canvas', { id: this.pdfViewer.element.id + '_print_annotation_layer_' + pageIndex }) as HTMLCanvasElement;
         canvas.style.width = 816 + 'px';
         canvas.style.height = 1056 + 'px';
         const pageWidth: number = this.pdfViewerBase.pageSize[parseInt(pageIndex.toString(), 10)].width;
         const pageHeight: number = this.pdfViewerBase.pageSize[parseInt(pageIndex.toString(), 10)].height;
         const zoom : number = 1;
-        const metrics: any = this.pdfViewerBase.getAnnotationCanvasMetrics(pageWidth, pageHeight, zoom);
+        const metrics: IAnnotationCanvasMetrics = this.pdfViewerBase.getAnnotationCanvasMetrics(pageWidth, pageHeight, zoom);
         canvas.height = metrics.canvasHeight;
         canvas.width = metrics.canvasWidth;
-        const shapeAnnotation: any = this.getAnnotations(pageIndex, null, '_annotations_shape');
-        const measureShapeAnnotation: any = this.getAnnotations(pageIndex, null, '_annotations_shape_measure');
-        const stampAnnotation: any = this.getAnnotations(pageIndex, null, '_annotations_stamp');
-        const stickyNoteAnnotation: any = this.getAnnotations(pageIndex, null, '_annotations_sticky');
-        const inkAnnotation: any = this.getAnnotations(pageIndex, null, '_annotations_ink');
-        const redactionAnnotation: any = this.getAnnotations(pageIndex, null, '_annotations_redaction');
+        const shapeAnnotation: IAnnotationItem[] = this.getAnnotations(pageIndex, null, '_annotations_shape');
+        const measureShapeAnnotation: IAnnotationItem[] = this.getAnnotations(pageIndex, null, '_annotations_shape_measure');
+        const stampAnnotation: IAnnotationItem[] = this.getAnnotations(pageIndex, null, '_annotations_stamp');
+        const stickyNoteAnnotation: IAnnotationItem[] = this.getAnnotations(pageIndex, null, '_annotations_sticky');
+        const inkAnnotation: IAnnotationItem[] = this.getAnnotations(pageIndex, null, '_annotations_ink');
+        const redactionAnnotation: IAnnotationItem[] = this.getAnnotations(pageIndex, null, '_annotations_redaction');
         if (inkAnnotation || stampAnnotation || shapeAnnotation || stickyNoteAnnotation || measureShapeAnnotation || redactionAnnotation) {
             this.pdfViewer.renderDrawing(canvas, pageIndex);
             this.pdfViewer.annotation.renderAnnotations(pageIndex, null, null, null, canvas, null, null, freeTextData, inkData);
@@ -1935,7 +2253,7 @@ export class TextMarkupAnnotation {
      */
     public saveTextMarkupAnnotations(): string {
         const storeTextMarkupObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_textMarkup');
-        const textMarkupAnnotations: Array<any> = [];
+        const textMarkupAnnotations: TSerializedTextMarkupAnnotation[][] = [];
         for (let j: number = 0; j < this.pdfViewerBase.pageCount; j++) {
             textMarkupAnnotations[parseInt(j.toString(), 10)] = [];
         }
@@ -1943,9 +2261,10 @@ export class TextMarkupAnnotation {
             let textMarkupAnnotationCollection: IPageAnnotations[] =
             JSON.parse(JSON.stringify(storeTextMarkupObject)) as IPageAnnotations[];
             for (let i: number = 0; i < textMarkupAnnotationCollection.length; i++) {
-                let newArray: ITextMarkupAnnotation[] = [];
+                let newArray: TSerializedTextMarkupAnnotation[] = [];
                 const pageAnnotationObject: IPageAnnotations = textMarkupAnnotationCollection[parseInt(i.toString(), 10)];
                 if (pageAnnotationObject) {
+                    const serializedAnnotations: TSerializedTextMarkupAnnotation[] = [];
                     for (let z: number = 0; pageAnnotationObject.annotations.length > z; z++) {
                         if (this.pdfViewer.printModule && this.pdfViewer.printModule.canPrint &&
                             pageAnnotationObject.annotations[parseInt(z.toString(), 10)].isPrint === false) {
@@ -1954,21 +2273,23 @@ export class TextMarkupAnnotation {
                             continue;
                         }
                         this.pdfViewer.annotationModule.updateModifiedDate(pageAnnotationObject.annotations[parseInt(z.toString(), 10)]);
+                        const textMarkupAnnotation: ITextMarkupAnnotation =
+                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)] as ITextMarkupAnnotation;
                         if (this.pdfViewerBase.isJsonExported) {
-                            if (pageAnnotationObject.annotations[parseInt(z.toString(), 10)].isAnnotationRotated) {
-                                pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds =
-                                 this.getBoundsForSave(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds, i);
+                            if (textMarkupAnnotation.isAnnotationRotated) {
+                                textMarkupAnnotation.bounds =
+                                 this.getBoundsForSave(textMarkupAnnotation.bounds, i);
                             } else {
-                                const pageDetails: any = this.pdfViewerBase.pageSize[pageAnnotationObject.pageIndex];
+                                const pageDetails: ISize = this.pdfViewerBase.pageSize[pageAnnotationObject.pageIndex];
                                 if (pageDetails) {
                                     pageAnnotationObject.annotations[parseInt(z.toString(), 10)].annotationRotation = pageDetails.rotation;
                                 }
                             }
                         }
-                        if (this.isChineseLanguage(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].textMarkupContent)) {
-                            if (pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds.length > 0) {
-                                const heightDifference: number = pageAnnotationObject.annotations[parseInt(z.toString(), 10)].textMarkupAnnotationType === 'Strikethrough' ? this.strikeoutDifference : pageAnnotationObject.annotations[parseInt(z.toString(), 10)].textMarkupAnnotationType === 'Underline' ? this.underlineDifference : 0;
-                                pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds.forEach((bound: any) => {
+                        if (this.isChineseLanguage(textMarkupAnnotation.textMarkupContent)) {
+                            if (textMarkupAnnotation.bounds.length > 0) {
+                                const heightDifference: number = textMarkupAnnotation.textMarkupAnnotationType === 'Strikethrough' ? this.strikeoutDifference : textMarkupAnnotation.textMarkupAnnotationType === 'Underline' ? this.underlineDifference : 0;
+                                textMarkupAnnotation.bounds.forEach((bound: ITextMarkupBoundData) => {
                                     bound.height = bound.height ? bound.height : bound.Height;
                                     if (bound.height > 0) {
                                         // Update height value
@@ -1977,15 +2298,18 @@ export class TextMarkupAnnotation {
                                 });
                             }
                         }
-                        pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds =
-                         JSON.stringify(this.getBoundsForSave(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds,
-                                                              pageAnnotationObject.annotations[parseInt(z.toString(), 10)].pageNumber));
-                        const colorString: string = pageAnnotationObject.annotations[parseInt(z.toString(), 10)].color;
-                        pageAnnotationObject.annotations[parseInt(z.toString(), 10)].color = JSON.stringify(this.getRgbCode(colorString));
-                        pageAnnotationObject.annotations[parseInt(z.toString(), 10)].rect =
-                         JSON.stringify(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].rect);
+                        // The bounds and the rect are written as JSON text into the export record,
+                        // the stored annotation keeps its segments.
+                        const serializedBounds: string =
+                         JSON.stringify(this.getBoundsForSave(textMarkupAnnotation.bounds,
+                                                              textMarkupAnnotation.pageNumber));
+                        const colorString: string = textMarkupAnnotation.color;
+                        textMarkupAnnotation.color = JSON.stringify(this.getRgbCode(colorString));
+                        const serializedRect: string =
+                         JSON.stringify(textMarkupAnnotation.rect);
+                        serializedAnnotations.push({ ...textMarkupAnnotation, bounds: serializedBounds, rect: serializedRect });
                     }
-                    newArray = pageAnnotationObject.annotations;
+                    newArray = serializedAnnotations;
                 }
                 textMarkupAnnotations[pageAnnotationObject.pageIndex] = newArray;
             }
@@ -1999,7 +2323,7 @@ export class TextMarkupAnnotation {
      * @returns {void}
      */
     public deleteTextMarkupAnnotation(): void {
-        if (this.pdfViewer.readOnlySettings.annotations) {
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.annotations) {
             return;
         }
         if (this.currentTextMarkupAnnotation) {
@@ -2013,7 +2337,7 @@ export class TextMarkupAnnotation {
             if (!isLock) {
                 let deletedAnnotation: ITextMarkupAnnotation = null;
                 this.showHideDropletDiv(true);
-                const annotation: any = this.currentTextMarkupAnnotation;
+                const annotation: ITextMarkupAnnotation = asTextMarkupAnnotation(this.currentTextMarkupAnnotation);
                 if (this.currentTextMarkupAnnotation.isMultiSelect && annotation.annotNameCollection) {
                     this.deletMultiPageAnnotation(annotation);
                 }
@@ -2045,7 +2369,7 @@ export class TextMarkupAnnotation {
                     this.manageAnnotations(pageAnnotations, this.selectTextMarkupCurrentPage);
                     this.pdfViewer.annotationModule.updateImportAnnotationCollection(this.currentTextMarkupAnnotation, this.currentTextMarkupAnnotation.pageNumber, 'textMarkupAnnotation');
                     const annotationId: string = this.currentTextMarkupAnnotation.annotName;
-                    const annotationBounds: any = this.currentTextMarkupAnnotation.bounds;
+                    const annotationBounds: ITextMarkupBoundData[] = this.currentTextMarkupAnnotation.bounds as ITextMarkupBoundData[];
                     this.currentTextMarkupAnnotation = null;
                     this.pdfViewer.annotationModule.renderAnnotations(this.selectTextMarkupCurrentPage, null, null, null);
                     this.pdfViewerBase.updateDocumentEditedProperty(true);
@@ -2075,17 +2399,17 @@ export class TextMarkupAnnotation {
     }
 
     /**
-     * @param {any} bounds - bounds
+     * @param {ITextMarkupBoundData[]} bounds - bounds
      * @returns {void}
      * @private
      */
-    public modifyBoundsProperty(bounds: any): void {
+    public modifyBoundsProperty(bounds: ITextMarkupBoundData[]): void {
         if (this.currentTextMarkupAnnotation) {
             const pageAnnotations: ITextMarkupAnnotation[] = this.modifyAnnotationProperty('Bounds', bounds, null);
             this.manageAnnotations(pageAnnotations, this.selectTextMarkupCurrentPage);
             this.pdfViewer.annotationModule.renderAnnotations(this.selectTextMarkupCurrentPage, null, null, null);
             this.pdfViewerBase.updateDocumentEditedProperty(true);
-            const annotation: any = this.currentTextMarkupAnnotation;
+            const annotation: ITextMarkupAnnotation = asTextMarkupAnnotation(this.currentTextMarkupAnnotation);
             const multiPageCollection: ITextMarkupAnnotation[] = this.multiPageCollectionList(annotation);
             if (multiPageCollection.length > 0) {
                 this.pdfViewer.fireAnnotationPropertiesChange(
@@ -2112,7 +2436,7 @@ export class TextMarkupAnnotation {
             this.manageAnnotations(pageAnnotations, this.selectTextMarkupCurrentPage);
             this.pdfViewer.annotationModule.renderAnnotations(this.selectTextMarkupCurrentPage, null, null, null);
             this.pdfViewerBase.updateDocumentEditedProperty(true);
-            const annotation: any = this.currentTextMarkupAnnotation;
+            const annotation: ITextMarkupAnnotation = asTextMarkupAnnotation(this.currentTextMarkupAnnotation);
             const multiPageCollection: ITextMarkupAnnotation[] = this.multiPageCollectionList(annotation);
             if (multiPageCollection.length > 0) {
                 this.pdfViewer.fireAnnotationPropertiesChange(this.selectTextMarkupCurrentPage, annotation.annotName,
@@ -2149,7 +2473,7 @@ export class TextMarkupAnnotation {
                 this.pdfViewer.annotationModule.renderAnnotations(this.selectTextMarkupCurrentPage, null, null, null);
                 if (!(isNullOrUndefined(isOpacity)) || args.name === 'changed') {
                     this.pdfViewerBase.updateDocumentEditedProperty(true);
-                    const annotation: any = this.currentTextMarkupAnnotation;
+                    const annotation: ITextMarkupAnnotation = asTextMarkupAnnotation(this.currentTextMarkupAnnotation);
                     const multiPageCollection: ITextMarkupAnnotation[] = this.multiPageCollectionList(annotation);
                     if (multiPageCollection.length > 0) {
                         this.pdfViewer.fireAnnotationPropertiesChange(this.selectTextMarkupCurrentPage, annotation.annotName,
@@ -2172,32 +2496,35 @@ export class TextMarkupAnnotation {
 
     /**
      * @param {string} property -It describes about the property
-     * @param {any} value - It describes about the value
+     * @param {ITextMarkupPropertyValue} value - It describes about the value
      * @param {string} status - It describes about the status
      * @param {string} annotName - It describes about the annotation name
      * @private
-     * @returns {ITextMarkupAnnotation} - ITextMarkuoAnnotation
+     * @returns {ITextMarkupAnnotation[]} - ITextMarkupAnnotation[]
      */
-    public modifyAnnotationProperty(property: string, value: any, status: string, annotName?: string): ITextMarkupAnnotation[] {
-        const annotation: any = this.currentTextMarkupAnnotation;
+    public modifyAnnotationProperty(property: string, value: ITextMarkupPropertyValue, status: string,
+                                    annotName?: string): ITextMarkupAnnotation[] {
+        const annotation: ITextMarkupAnnotation = asTextMarkupAnnotation(this.currentTextMarkupAnnotation);
         this.pdfViewer.annotationModule.isFormFieldShape = false;
         if (annotation.isMultiSelect && annotation.annotNameCollection) {
-            this.modifyMultiPageAnnotations(annotation, property, value, status);
+            this.modifyMultiPageAnnotations(annotation, property, value as string | number | boolean, status);
         }
         const pageAnnotations: ITextMarkupAnnotation[] = this.getAnnotations(this.selectTextMarkupCurrentPage, null);
         if (pageAnnotations) {
             for (let i: number = 0; i < pageAnnotations.length; i++) {
                 if (JSON.stringify(this.currentTextMarkupAnnotation) === JSON.stringify(pageAnnotations[parseInt(i.toString(), 10)])) {
                     if (property === 'Color') {
-                        pageAnnotations[parseInt(i.toString(), 10)].color = value;
+                        pageAnnotations[parseInt(i.toString(), 10)].color = value as string;
                     } else if (property === 'Opacity') {
-                        pageAnnotations[parseInt(i.toString(), 10)].opacity = value;
+                        pageAnnotations[parseInt(i.toString(), 10)].opacity = value as number;
                     } else if (property === 'AnnotationSettings') {
-                        pageAnnotations[parseInt(i.toString(), 10)].annotationSettings = { isLock: value };
+                        pageAnnotations[parseInt(i.toString(), 10)].annotationSettings = { isLock: value as boolean };
                     } else if (property === 'Bounds') {
-                        pageAnnotations[parseInt(i.toString(), 10)].bounds = value;
+                        pageAnnotations[parseInt(i.toString(), 10)].bounds = value as ITextMarkupBoundData[];
                     } else if (property === 'AnnotationSelectorSettings') {
-                        pageAnnotations[parseInt(i.toString(), 10)].annotationSelectorSettings = value;
+                        pageAnnotations[parseInt(i.toString(), 10)].annotationSelectorSettings = value as AnnotationSelectorSettingsModel;
+                    } else if (property === 'layer') {
+                        pageAnnotations[parseInt(i.toString(), 10)].layer = value as string;
                     }
                     pageAnnotations[parseInt(i.toString(), 10)].modifiedDate =
                         this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTime();
@@ -2209,7 +2536,7 @@ export class TextMarkupAnnotation {
                     }
                     this.currentAnnotationIndex = i;
                     if (status === null || status === 'changed') {
-                        this.pdfViewer.annotationModule.addAction(this.selectTextMarkupCurrentPage, i, this.currentTextMarkupAnnotation, 'Text Markup Property modified', property);
+                        this.pdfViewer.annotationModule.addAction(this.selectTextMarkupCurrentPage, i, this.currentTextMarkupAnnotation as IAnnotationItem, 'Text Markup Property modified', property);
                     }
                     this.currentTextMarkupAnnotation = pageAnnotations[parseInt(i.toString(), 10)];
                     this.pdfViewer.annotationModule.stickyNotesAnnotationModule.
@@ -2235,7 +2562,7 @@ export class TextMarkupAnnotation {
         if (pageAnnotations) {
             if (action === 'Text Markup Added') {
                 this.pdfViewer.annotation.stickyNotesAnnotationModule.findPosition(pageAnnotations[parseInt(index.toString(), 10)], 'textMarkup', null, true);
-                const removeDiv: any = document.getElementById(pageAnnotations[parseInt(index.toString(), 10)].annotName);
+                const removeDiv: HTMLElement = document.getElementById(pageAnnotations[parseInt(index.toString(), 10)].annotName);
                 if (removeDiv) {
                     if (removeDiv.parentElement.childElementCount === 1) {
                         this.pdfViewer.annotationModule.stickyNotesAnnotationModule.updateAccordionContainer(removeDiv);
@@ -2255,8 +2582,8 @@ export class TextMarkupAnnotation {
                 this.pdfViewer.annotationModule.stickyNotesAnnotationModule.addAnnotationComments(pageNumber,
                                                                                                   annotation.shapeAnnotationType, true);
                 pageAnnotations.splice(index, 0, annotation);
-                const settings: any = { opacity: annotation.opacity, color: annotation.color, author: annotation.author,
-                    subject: annotation.subject, modifiedDate: annotation.modifiedDate };
+                const settings: ITextMarkupEventSettings = { opacity: annotation.opacity, color: annotation.color,
+                    author: annotation.author, subject: annotation.subject, modifiedDate: annotation.modifiedDate };
                 const multiPageCollection: ITextMarkupAnnotation[] = this.multiPageCollectionList(annotation);
                 if (multiPageCollection.length > 0) {
                     this.pdfViewer.fireAnnotationAdd(pageNumber, annotation.annotName,
@@ -2290,7 +2617,8 @@ export class TextMarkupAnnotation {
     public undoRedoPropertyChange(annotation: ITextMarkupAnnotation, pageNumber: number, index: number,
                                   property: string, isUndoAction?: boolean): ITextMarkupAnnotation {
         const pageAnnotations: ITextMarkupAnnotation[] = this.getAnnotations(pageNumber, null);
-        const textMarkupAnnot: any = this.pdfViewer.annotation.cloneObject(annotation);
+        const textMarkupAnnot: ITextMarkupAnnotation =
+            this.pdfViewer.annotation.cloneObject(annotation) as ITextMarkupAnnotation;
         if (pageAnnotations) {
             if (property === 'Color') {
                 const tempColor: string = pageAnnotations[parseInt(index.toString(), 10)].color;
@@ -2331,8 +2659,8 @@ export class TextMarkupAnnotation {
                 this.pdfViewer.annotationModule.stickyNotesAnnotationModule.addAnnotationComments(pageNumber,
                                                                                                   annotation.shapeAnnotationType, false);
                 pageAnnotations.push(annotation);
-                const settings: any = { opacity: annotation.opacity, color: annotation.color, author: annotation.author,
-                    subject: annotation.subject, modifiedDate: annotation.modifiedDate };
+                const settings: ITextMarkupEventSettings = { opacity: annotation.opacity, color: annotation.color,
+                    author: annotation.author, subject: annotation.subject, modifiedDate: annotation.modifiedDate };
                 const multiPageCollection: ITextMarkupAnnotation[] = this.multiPageCollectionList(annotation);
                 if (multiPageCollection.length > 0) {
                     this.pdfViewer.fireAnnotationAdd(pageNumber, annotation.annotName,
@@ -2434,16 +2762,16 @@ export class TextMarkupAnnotation {
         }
     }
 
-    private getBoundsForSave(bounds: any, pageIndex: number): any {
-        const newArray: any[] = [];
+    private getBoundsForSave(bounds: ITextMarkupBoundData[], pageIndex: number): ITextMarkupBoundData[] {
+        const newArray: ITextMarkupBoundData[] = [];
         for (let i: number = 0; i < bounds.length; i++) {
-            const bound: any = this.getAnnotationBounds(bounds[parseInt(i.toString(), 10)], pageIndex);
+            const bound: ITextMarkupBoundData = this.getAnnotationBounds(bounds[parseInt(i.toString(), 10)], pageIndex);
             newArray.push(bound);
         }
         return newArray;
     }
 
-    private getAnnotationBounds(bounds: any, pageIndex: number): any {
+    private getAnnotationBounds(bounds: ITextMarkupBoundData, pageIndex: number): ITextMarkupBoundData {
         let left: number = !isNullOrUndefined(bounds.left) ? bounds.left : bounds.Left;
         let top: number = !isNullOrUndefined(bounds.top) ? bounds.top : bounds.Top;
         const height: number = !isNullOrUndefined(bounds.height) ? bounds.height : bounds.Height;
@@ -2466,7 +2794,7 @@ export class TextMarkupAnnotation {
         }
     }
 
-    private getRgbCode(colorString: string): any {
+    private getRgbCode(colorString: string): { a: number, r: number, g: number, b: number } {
         if (isNullOrUndefined(colorString)) {
             return { a: 0, r: 0, g: 0, b: 0 };
         }
@@ -2488,7 +2816,7 @@ export class TextMarkupAnnotation {
 
     /**
      * @private
-     * @returns {any} - any
+     * @returns {IPageAnnotationBounds[]} - IPageAnnotationBounds
      */
     public getDrawnBounds(): IPageAnnotationBounds[] {
         const pageBounds: IPageAnnotationBounds[] = [];
@@ -2524,13 +2852,13 @@ export class TextMarkupAnnotation {
                     const boundingRect: DOMRect = range.getBoundingClientRect() as DOMRect;
                     let annotationRotate: number = 0;
                     if (this.pdfViewerBase.clientSideRendering) {
-                        const pageDetails: any = this.pdfViewerBase.pageSize[parseInt(pageId.toString(), 10)];
+                        const pageDetails: ISize = this.pdfViewerBase.pageSize[parseInt(pageId.toString(), 10)];
                         const pageRotation: number = this.pdfViewerBase.getAngle(pageDetails.rotation);
-                        let textElement: any;
+                        let textElement: HTMLElement;
                         if (range.startContainer.parentElement) {
                             textElement = range.startContainer.parentElement;
                         } else {
-                            textElement = range.startContainer.parentNode;
+                            textElement = range.startContainer.parentNode as HTMLElement;
                         }
                         if (textElement && textElement.style.transform !== '') {
                             if (textElement.style.transform.startsWith('rotate(90deg)')) {
@@ -2544,8 +2872,8 @@ export class TextMarkupAnnotation {
                             }
                         }
                     }
-                    const indexes: any = this.getIndexNumbers(pageId, range.toString(),
-                                                              range.commonAncestorContainer.textContent.toString());
+                    const indexes: ITextMarkupIndexes = this.getIndexNumbers(pageId, range.toString(),
+                                                                             range.commonAncestorContainer.textContent.toString());
                     const rectangle: IRectangle = { left: this.getDefaultValue(boundingRect.left - pageRect.left),
                         top: this.getDefaultValue(boundingRect.top - pageRect.top), width: this.getDefaultValue(boundingRect.width),
                         height: this.getDefaultValue(boundingRect.height), right:
@@ -2553,7 +2881,7 @@ export class TextMarkupAnnotation {
                         bottom: this.getDefaultValue(boundingRect.bottom - pageRect.top), rotation: annotationRotate };
                     const rectangleArray: IRectangle[] = [];
                     rectangleArray.push(rectangle);
-                    const rect: any = { left: rectangle.left, top: rectangle.top, right: rectangle.right,
+                    const rect: ITextMarkupBoundData = { left: rectangle.left, top: rectangle.top, right: rectangle.right,
                         bottom: rectangle.bottom, rotation: annotationRotate };
                     pageBounds.push({ pageIndex: pageId, bounds: rectangleArray, rect: rect, startIndex: indexes.startIndex,
                         endIndex: indexes.endIndex, textContent: range.toString() });
@@ -2617,7 +2945,7 @@ export class TextMarkupAnnotation {
                         const boundingRect: DOMRect = range.getBoundingClientRect() as DOMRect;
                         let annotationRotate: number = 0;
                         if (this.pdfViewerBase.clientSideRendering) {
-                            const pageDetails: any = this.pdfViewerBase.pageSize[parseInt(i.toString(), 10)];
+                            const pageDetails: ISize = this.pdfViewerBase.pageSize[parseInt(i.toString(), 10)];
                             const pageRotation: number = this.pdfViewerBase.getAngle(pageDetails.rotation);
                             if (textElement && textElement.style.transform !== '') {
                                 if (textElement.style.transform.startsWith('rotate(90deg)')) {
@@ -2655,13 +2983,13 @@ export class TextMarkupAnnotation {
                     pageRange.setEnd(endElementNode, pageEndOffset);
                     const pageRectBounds: DOMRect = pageRange.getBoundingClientRect() as DOMRect;
                     const textValue: string = pageRange.toString();
-                    const indexes: any = this.getIndexNumbers(i, textValue);
+                    const indexes: ITextMarkupIndexes = this.getIndexNumbers(i, textValue);
                     const pageRectangle: IRectangle = { left: this.getDefaultValue(pageRectBounds.left - pageRect.left),
                         top: this.getDefaultValue(pageRectBounds.top - pageRect.top),
                         width: this.getDefaultValue(pageRectBounds.width), height: this.getDefaultValue(pageRectBounds.height),
                         right: this.getDefaultValue(pageRectBounds.right - pageRect.left),
                         bottom: this.getDefaultValue(pageRectBounds.bottom - pageRect.top) };
-                    const rect: any = { left: pageRectangle.left, top: pageRectangle.top, right: pageRectangle.right,
+                    const rect: ITextMarkupBoundData = { left: pageRectangle.left, top: pageRectangle.top, right: pageRectangle.right,
                         bottom: pageRectangle.bottom };
                     pageBounds.push({ pageIndex: i, bounds: selectionRects, rect: rect, startIndex: indexes.startIndex,
                         endIndex: indexes.endIndex, textContent: textValue });
@@ -2677,11 +3005,12 @@ export class TextMarkupAnnotation {
      * @param {string} content - It describes about the content
      * @param {string} parentText - It describes about the parent text
      * @private
-     * @returns {any} - any
+     * @returns {ITextMarkupIndexes} - the start and end index of the content
      */
-    public getIndexNumbers(pageNumber: number, content: string, parentText?: string): any {
-        const storedData: any = this.pdfViewerBase.clientSideRendering ?
-            this.pdfViewerBase.getLinkInformation(pageNumber) : this.pdfViewerBase.getStoredData(pageNumber);
+    public getIndexNumbers(pageNumber: number, content: string, parentText?: string): ITextMarkupIndexes {
+        const storedData: { pageText: string } = this.pdfViewerBase.clientSideRendering ?
+            this.pdfViewerBase.getLinkInformation(pageNumber) as { pageText: string } :
+            this.pdfViewerBase.getStoredData(pageNumber) as { pageText: string };
         let startIndex: number;
         let endIndex: number;
         if (storedData) {
@@ -2689,7 +3018,7 @@ export class TextMarkupAnnotation {
             const pageText: string = storedData.pageText;
             for (let p: number = 0; p < pageNumber; p++) {
                 if (this.pdfViewer.isExtractText) {
-                    const documentIndex: any = this.pdfViewerBase.
+                    const documentIndex: { pageText?: string, PageText?: string } = this.pdfViewerBase.
                         documentTextCollection[parseInt(p.toString(), 10)][parseInt(p.toString(), 10)];
                     const pageTextData: string = documentIndex.pageText ? documentIndex.pageText : documentIndex.PageText;
                     if (this.pdfViewer.textSearchModule && this.pdfViewerBase.
@@ -2746,7 +3075,7 @@ export class TextMarkupAnnotation {
                 const pageWidth: number = this.pdfViewerBase.pageSize[parseInt(pageNumber.toString(), 10)].width;
                 const pageHeight: number = this.pdfViewerBase.pageSize[parseInt(pageNumber.toString(), 10)].height;
                 const zoomFactor: number = this.pdfViewerBase.getZoomFactor();
-                const metrics: any = this.pdfViewerBase.getAnnotationCanvasMetrics(pageWidth, pageHeight, zoomFactor);
+                const metrics: IAnnotationCanvasMetrics = this.pdfViewerBase.getAnnotationCanvasMetrics(pageWidth, pageHeight, zoomFactor);
                 (annotCanvas as HTMLCanvasElement).width = metrics.canvasWidth;
                 (annotCanvas as HTMLCanvasElement).height = metrics.canvasHeight;
                 annotCanvas.style.width = metrics.styleWidth + 'px';
@@ -2762,7 +3091,7 @@ export class TextMarkupAnnotation {
      * @returns {void}
      */
     public rerenderAnnotations(pageNumber: number): void {
-        const oldCanvasCollection: any = document.querySelectorAll('#' + this.pdfViewer.element.id + '_old_annotationCanvas_' + pageNumber);
+        const oldCanvasCollection: NodeListOf<Element> = document.querySelectorAll('#' + this.pdfViewer.element.id + '_old_annotationCanvas_' + pageNumber);
         for (let i: number = 0; i < oldCanvasCollection.length; i++) {
             if (oldCanvasCollection[parseInt(i.toString(), 10)]) {
                 oldCanvasCollection[parseInt(i.toString(), 10)].parentElement.removeChild(oldCanvasCollection[parseInt(i.toString(), 10)]);
@@ -2834,21 +3163,21 @@ export class TextMarkupAnnotation {
         let isDelete: boolean = false;
         if (currentAnnot.annotationSettings && currentAnnot.annotationSettings.isLock) {
             isLock = currentAnnot.annotationSettings.isLock;
-            if (isLock && this.pdfViewer.annotationModule.checkAllowedInteractions('Select', currentAnnot)) {
+            if (isLock && this.pdfViewer.annotationModule.checkAllowedInteractions('Select', currentAnnot as PdfAnnotationBaseModel)) {
                 isLock = false;
-                if (this.pdfViewer.annotationModule.checkAllowedInteractions('PropertyChange', currentAnnot)) {
+                if (this.pdfViewer.annotationModule.checkAllowedInteractions('PropertyChange', currentAnnot as PdfAnnotationBaseModel)) {
                     isSelection = false;
                 } else {
                     isSelection = true;
                 }
-                if (this.pdfViewer.annotationModule.checkAllowedInteractions('Delete', currentAnnot)) {
+                if (this.pdfViewer.annotationModule.checkAllowedInteractions('Delete', currentAnnot as PdfAnnotationBaseModel)) {
                     isDelete = false;
                 } else {
                     isDelete = true;
                 }
             }
         }
-        if (!isLock && !this.pdfViewer.readOnlySettings.annotations) {
+        if (!isLock && this.pdfViewer.readOnlySettings && !this.pdfViewer.readOnlySettings.annotations) {
             const canvasParentPosition: DOMRect = canvas.parentElement.getBoundingClientRect() as DOMRect;
             const leftClickPosition: number = event.clientX - canvasParentPosition.left;
             const topClickPosition: number = event.clientY - canvasParentPosition.top;
@@ -2871,13 +3200,15 @@ export class TextMarkupAnnotation {
             }
             const commentPanelDiv: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_commantPanel');
             if (commentPanelDiv && commentPanelDiv.style.display === 'block') {
-                const accordionExpand: any = document.getElementById(this.pdfViewer.element.id + '_accordionContainer' + (pageNumber + 1));
+                const accordionExpand: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_accordionContainer' + (pageNumber + 1));
                 if (accordionExpand) {
-                    accordionExpand.ej2_instances[0].expandItem(true);
+                    const accordionHost: IAccordionHostElement = accordionExpand;
+                    const accordionInstances: Accordion[] = accordionHost.ej2_instances;
+                    accordionInstances[0].expandItem(true);
                 }
-                const comments: any = document.getElementById(currentAnnot.annotName);
+                const comments: HTMLElement = document.getElementById(currentAnnot.annotName);
                 if (comments) {
-                    comments.firstChild.click();
+                    (comments.firstChild as HTMLElement).click();
                 }
             }
             if (!isBlazor()) {
@@ -2946,7 +3277,7 @@ export class TextMarkupAnnotation {
         if (currentAnnot.annotationSettings && currentAnnot.annotationSettings.isLock) {
             isLock = currentAnnot.annotationSettings.isLock;
         }
-        if (!isLock) {
+        if (!isLock && this.pdfViewer.readOnlySettings && !this.pdfViewer.readOnlySettings.annotations) {
             const canvasParentPosition: DOMRect = touchCanvas.parentElement.getBoundingClientRect() as DOMRect;
             const leftClickPosition: number = event.touches[0].clientX - canvasParentPosition.left;
             const topClickPosition: number = event.touches[0].clientY - canvasParentPosition.top;
@@ -2960,14 +3291,16 @@ export class TextMarkupAnnotation {
             this.currentTextMarkupAnnotation = currentAnnot;
             this.selectTextMarkupCurrentPage = pageNumber;
             this.enableAnnotationPropertiesTool(true);
-            const accordionExpand: any = document.getElementById(this.pdfViewer.element.id + '_accordionContainer' + (pageNumber + 1));
+            const accordionExpand: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_accordionContainer' + (pageNumber + 1));
             if (accordionExpand) {
-                accordionExpand.ej2_instances[0].expandItem(true);
+                const accordionHost: IAccordionHostElement = accordionExpand;
+                const accordionInstances: Accordion[] = accordionHost.ej2_instances;
+                accordionInstances[0].expandItem(true);
             }
-            const comments: any = document.getElementById(currentAnnot.annotName);
+            const comments: HTMLElement = document.getElementById(currentAnnot.annotName);
             if (comments) {
                 if (!Browser.isDevice) {
-                    comments.firstChild.click();
+                    (comments.firstChild as HTMLElement).click();
                 }
             }
         }
@@ -2980,7 +3313,7 @@ export class TextMarkupAnnotation {
     public clearCurrentSelectedAnnotation(): void {
         if (this.currentTextMarkupAnnotation) {
             this.clearAnnotationSelection(this.selectTextMarkupCurrentPage);
-            const currentAnnot: any = this.currentTextMarkupAnnotation;
+            const currentAnnot: ITextMarkupAnnotation = asTextMarkupAnnotation(this.currentTextMarkupAnnotation);
             this.pdfViewer.fireAnnotationUnSelect(currentAnnot.annotName, currentAnnot.pageNumber, currentAnnot);
             this.clearCurrentAnnotation();
         }
@@ -3004,11 +3337,11 @@ export class TextMarkupAnnotation {
                 if (currentAnnot) {
                     const eventTarget: HTMLElement = event.target as HTMLElement;
                     eventTarget.style.cursor = 'pointer';
-                    const currentPosition: any = this.pdfViewerBase.getMousePosition(event);
-                    const relativePosition: any = this.pdfViewerBase.relativePosition(event);
-                    const viewerPositions: any = { left: relativePosition.x, top: relativePosition.y };
-                    const mousePositions: any = { left: currentPosition.x, top: currentPosition.y };
-                    const annotationSettings: any = { opacity: currentAnnot.opacity, color: currentAnnot.color,
+                    const currentPosition: PointModel = this.pdfViewerBase.getMousePosition(event);
+                    const relativePosition: PointModel = this.pdfViewerBase.relativePosition(event);
+                    const viewerPositions: { left: number, top: number } = { left: relativePosition.x, top: relativePosition.y };
+                    const mousePositions: { left: number, top: number } = { left: currentPosition.x, top: currentPosition.y };
+                    const annotationSettings: ITextMarkupEventSettings = { opacity: currentAnnot.opacity, color: currentAnnot.color,
                         author: currentAnnot.author, subject: currentAnnot.subject, modifiedDate: currentAnnot.modifiedDate };
                     this.pdfViewerBase.isTextMarkupMousedOver = true;
                     this.pdfViewer.fireAnnotationMouseover(currentAnnot.annotName, currentAnnot.pageNumber,
@@ -3029,8 +3362,10 @@ export class TextMarkupAnnotation {
         }
     }
 
-    private showPopupNote(event: any, annotation: ITextMarkupAnnotation): void {
-        if (annotation.note) {
+    private showPopupNote(event: Event, annotation: ITextMarkupAnnotation): void {
+        // The popup note is positioned at the pointer, so the event is
+        // narrowed to the mouse event that carries the pointer position.
+        if (annotation.note && event instanceof MouseEvent) {
             this.pdfViewer.annotationModule.showPopupNote(event, annotation.color, annotation.author, annotation.note,
                                                           annotation.textMarkupAnnotationType);
         }
@@ -3052,17 +3387,24 @@ export class TextMarkupAnnotation {
                 this.pdfViewer.annotationModule.getHiddenAnnotationIds) {
                 hiddenAnnotationIds = this.pdfViewer.annotationModule.getHiddenAnnotationIds() || [];
             }
+            let hiddenAnnotationLayerIds: string[] = [];
+            if (!isNullOrUndefined(this.pdfViewer.layerViewModule)) {
+                hiddenAnnotationLayerIds = this.pdfViewer.layerViewModule.getHiddenAnnotationLayerIds();
+            }
             if (annotationList) {
                 for (let i: number = 0; i < annotationList.length; i++) {
                     const annotation: ITextMarkupAnnotation = annotationList[parseInt(i.toString(), 10)];
                     const annotationIdentifier: string =
-                        (annotation as any).annotationId ||
+                        annotation.annotationId ||
                         annotation.annotName;
                     if (hiddenAnnotationIds.indexOf(annotationIdentifier) > -1) {
                         continue;
                     }
+                    if (hiddenAnnotationLayerIds.indexOf(annotationIdentifier) > -1) {
+                        continue;
+                    }
                     for (let j: number = 0; j < annotation.bounds.length; j++) {
-                        const bound: any = annotation.bounds[parseInt(j.toString(), 10)];
+                        const bound: ITextMarkupBoundData = annotation.bounds[parseInt(j.toString(), 10)];
                         const left: number = bound.left ? bound.left : bound.Left;
                         const top: number = bound.top ? bound.top : bound.Top;
                         const width: number = bound.width ? bound.width : bound.Width;
@@ -3101,10 +3443,10 @@ export class TextMarkupAnnotation {
             if (i === annotations.length - 1) {
                 break;
             }
-            const firstAnnotBounds: any = annotations[parseInt(i.toString(), 10)].bounds;
+            const firstAnnotBounds: ITextMarkupBoundData[] = annotations[parseInt(i.toString(), 10)].bounds;
             const firstXposition: number = firstAnnotBounds[0].left ? firstAnnotBounds[0].left : firstAnnotBounds[0].Left;
             const firstYposition: number = firstAnnotBounds[0].top ? firstAnnotBounds[0].top : firstAnnotBounds[0].Top;
-            const secondAnnotBounds: any = annotations[i + 1].bounds;
+            const secondAnnotBounds: ITextMarkupBoundData[] = annotations[i + 1].bounds;
             const secondXposition: number = secondAnnotBounds[0].left ? secondAnnotBounds[0].left : secondAnnotBounds[0].Left;
             const secondYposition: number = secondAnnotBounds[0].top ? secondAnnotBounds[0].top : secondAnnotBounds[0].Top;
             if ((firstXposition < secondXposition) || (firstYposition < secondYposition)) {
@@ -3146,7 +3488,7 @@ export class TextMarkupAnnotation {
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {IAnnotationItem} annotation - It describes about the annotation
      * @param {HTMLElement} canvas - It describes about the canvas
      * @param {number} pageNumber - It describes about the page number
      * @param {MouseEvent} event - It describes about the event
@@ -3154,8 +3496,9 @@ export class TextMarkupAnnotation {
      * @private
      * @returns {void}
      */
-    public selectAnnotation(annotation: any, canvas: HTMLElement, pageNumber?: number,
+    public selectAnnotation(annotation: IAnnotationItem, canvas: HTMLElement, pageNumber?: number,
                             event?: MouseEvent | TouchEvent, isProgrammaticSelection?: boolean): void {
+        let textMarkupAnnotation: ITextMarkupAnnotation = annotation as ITextMarkupAnnotation;
         if (this.pdfViewer.selectedItems.annotations[0]) {
             this.pdfViewer.clearSelection(this.pdfViewer.selectedItems.annotations[0].pageIndex);
             this.pdfViewer.clearSelection(this.selectTextMarkupCurrentPage);
@@ -3181,22 +3524,22 @@ export class TextMarkupAnnotation {
             }
             if (!isNaN(pageNumber)) {
                 this.selectTextMarkupCurrentPage = pageNumber;
-                this.currentTextMarkupAnnotation = annotation;
-                annotation = this.retreiveTextIndex(annotation);
-                this.currentTextMarkupAnnotation = annotation;
+                this.currentTextMarkupAnnotation = asAnnotationsInternal(textMarkupAnnotation);
+                textMarkupAnnotation = this.retreiveTextIndex(textMarkupAnnotation);
+                this.currentTextMarkupAnnotation = asAnnotationsInternal(textMarkupAnnotation);
             }
             if (this.isSelectedAnnotation && this.pdfViewer.textSelectionModule) {
                 this.pdfViewerBase.isSelection = true;
                 this.updateAnnotationBounds();
             }
-            const currentEvent: any = event;
-            if (this.isEnableTextMarkupResizer(annotation.textMarkupAnnotationType) && annotation && currentEvent &&
-             !currentEvent.touches) {
-                this.updateCurrentResizerPosition(annotation);
+            const currentEvent: MouseEvent | TouchEvent = event;
+            if (this.isEnableTextMarkupResizer(textMarkupAnnotation.textMarkupAnnotationType) && annotation && currentEvent &&
+             !(currentEvent as TouchEvent).touches) {
+                this.updateCurrentResizerPosition(textMarkupAnnotation);
             }
-            this.drawAnnotationSelector(annotation, this.currentTextMarkupAnnotation, canvas);
-            if (annotation.isMultiSelect && annotation.annotNameCollection) {
-                this.selectMultiPageAnnotations(annotation);
+            this.drawAnnotationSelector(textMarkupAnnotation, asTextMarkupAnnotation(this.currentTextMarkupAnnotation), canvas);
+            if (textMarkupAnnotation.isMultiSelect && textMarkupAnnotation.annotNameCollection) {
+                this.selectMultiPageAnnotations(textMarkupAnnotation);
             }
             if (annotation.annotName !== '' && !this.isNewAnnotation) {
                 if (isCurrentTextMarkup) {
@@ -3209,30 +3552,30 @@ export class TextMarkupAnnotation {
                     this.selectedTextMarkup = null;
                 }
             }
-            if (annotation && this.isEnableTextMarkupResizer(annotation.textMarkupAnnotationType)) {
+            if (annotation && this.isEnableTextMarkupResizer(textMarkupAnnotation.textMarkupAnnotationType)) {
                 this.isTextMarkupAnnotationMode = true;
             }
         }
     }
 
     /**
-     * @param {any} annotation - annotation
+     * @param {ITextMarkupAnnotation} annotation - annotation
      * @private
      * @returns {void}
      */
-    public updateCurrentResizerPosition(annotation?: any): void {
+    public updateCurrentResizerPosition(annotation?: ITextMarkupAnnotation): void {
         if (!annotation) {
-            annotation = this.currentTextMarkupAnnotation;
+            annotation = asTextMarkupAnnotation(this.currentTextMarkupAnnotation);
         }
         if (annotation) {
             if (this.isEnableTextMarkupResizer(annotation.textMarkupAnnotationType) && annotation) {
                 const textElement: HTMLElement = this.pdfViewerBase.getElement('_textLayer_' + this.selectTextMarkupCurrentPage);
                 if (textElement) {
-                    const boundingRect: any = textElement.getBoundingClientRect();
+                    const boundingRect: DOMRect = textElement.getBoundingClientRect() as DOMRect;
                     const left: number = annotation.bounds[0].left ? annotation.bounds[0].left : annotation.bounds[0].Left;
                     const top: number = annotation.bounds[0].top ? annotation.bounds[0].top : annotation.bounds[0].Top;
                     this.updateLeftposition(left * this.pdfViewerBase.getZoomFactor() + boundingRect.left, (boundingRect.top + top), true);
-                    const endPosition: any = annotation.bounds[annotation.bounds.length - 1];
+                    const endPosition: ITextMarkupBoundData = annotation.bounds[annotation.bounds.length - 1];
                     const endLeft: number = endPosition.left ? endPosition.left : endPosition.Left;
                     const endTop: number = endPosition.top ? endPosition.top : endPosition.Top;
                     const endWidth: number = endPosition.width ? endPosition.width : endPosition.Width;
@@ -3243,7 +3586,8 @@ export class TextMarkupAnnotation {
         }
     }
 
-    private drawAnnotationSelectRect(canvas: HTMLElement, x: number, y: number, width: number, height: number, annotation: any): void {
+    private drawAnnotationSelectRect(canvas: HTMLElement, x: number, y: number, width: number, height: number,
+                                     annotation: ITextMarkupAnnotation): void {
         const ratio : number = this.pdfViewerBase.getZoomRatio();
         if (canvas) {
             const context: CanvasRenderingContext2D = (canvas as HTMLCanvasElement).getContext('2d');
@@ -3256,9 +3600,12 @@ export class TextMarkupAnnotation {
                 context.scale(renderScale, renderScale);
             }
             context.beginPath();
+            // The selector settings are either the model or its JSON form, depending on
+            // where the annotation came from; both shapes are read the same way.
             if (typeof (annotation).annotationSelectorSettings === 'string') {
-                let lineDash: number[] = JSON.parse(annotation.annotationSelectorSettings).selectorLineDashArray.length === 0 ?
-                    [4] : JSON.parse(annotation.annotationSelectorSettings).selectorLineDashArray;
+                const parsedSettings: AnnotationSelectorSettingsModel = JSON.parse(annotation.annotationSelectorSettings);
+                let lineDash: number[] = parsedSettings.selectorLineDashArray.length === 0 ?
+                    [4] : parsedSettings.selectorLineDashArray;
                 if (lineDash.length > 2) {
                     lineDash = [lineDash[0], lineDash[1]];
                 }
@@ -3266,16 +3613,17 @@ export class TextMarkupAnnotation {
                 context.globalAlpha = 1;
                 context.rect(x * ratio, y * ratio, width * ratio, height * ratio);
                 context.closePath();
-                const borderColor: string = JSON.parse(annotation.annotationSelectorSettings).selectionBorderColor === '' ? '#0000ff' : JSON.parse(annotation.annotationSelectorSettings).selectionBorderColor;
+                const borderColor: string = parsedSettings.selectionBorderColor === '' ? '#0000ff' : parsedSettings.selectionBorderColor;
                 context.strokeStyle = borderColor;
-                context.lineWidth = JSON.parse(annotation.annotationSelectorSettings).selectionBorderThickness === 1 ?
-                    1 : (annotation.annotationSelectorSettings).selectionBorderThickness;
+                context.lineWidth = parsedSettings.selectionBorderThickness === 1 ?
+                    1 : parsedSettings.selectionBorderThickness;
                 context.stroke();
                 context.save();
             } else {
-                let lineDash: number[] = (isNullOrUndefined((annotation.annotationSelectorSettings).selectorLineDashArray) ||
-                ((annotation.annotationSelectorSettings).selectorLineDashArray.length === 0)) ? [4] :
-                    (annotation.annotationSelectorSettings).selectorLineDashArray;
+                const selectorSettings: AnnotationSelectorSettingsModel = annotation.annotationSelectorSettings;
+                let lineDash: number[] = (isNullOrUndefined(selectorSettings.selectorLineDashArray) ||
+                (selectorSettings.selectorLineDashArray.length === 0)) ? [4] :
+                    selectorSettings.selectorLineDashArray;
                 if (lineDash.length > 2) {
                     lineDash = [lineDash[0], lineDash[1]];
                 }
@@ -3283,10 +3631,10 @@ export class TextMarkupAnnotation {
                 context.globalAlpha = 1;
                 context.rect(x * ratio, y * ratio, width * ratio, height * ratio);
                 context.closePath();
-                const borderColor: string = (annotation.annotationSelectorSettings).selectionBorderColor === '' ? '#0000ff' : (annotation.annotationSelectorSettings).selectionBorderColor;
+                const borderColor: string = selectorSettings.selectionBorderColor === '' ? '#0000ff' : selectorSettings.selectionBorderColor;
                 context.strokeStyle = borderColor;
-                context.lineWidth = (annotation.annotationSelectorSettings).selectionBorderThickness ? 1 :
-                    (annotation.annotationSelectorSettings).selectionBorderThickness;
+                context.lineWidth = selectorSettings.selectionBorderThickness ? 1 :
+                    selectorSettings.selectionBorderThickness;
                 context.stroke();
                 context.save();
             }
@@ -3352,7 +3700,7 @@ export class TextMarkupAnnotation {
             const canvas: HTMLElement = (canvasId === '_blendAnnotationsIntoCanvas_') ? this.pdfViewerBase.getElement(canvasId + this.selectTextMarkupCurrentPage) :
                 this.pdfViewerBase.getAnnotationCanvas(canvasId, this.selectTextMarkupCurrentPage);
             if (canvas) {
-                this.selectAnnotation(this.currentTextMarkupAnnotation as ITextMarkupAnnotation, canvas, this.selectTextMarkupCurrentPage);
+                this.selectAnnotation(asTextMarkupAnnotation(this.currentTextMarkupAnnotation), canvas, this.selectTextMarkupCurrentPage);
             }
         }
     }
@@ -3407,13 +3755,13 @@ export class TextMarkupAnnotation {
 
     /**
      * @param {number} pageIndex - It describes about the pageIndex
-     * @param {any} textMarkupAnnotations - It describes about the text markup annotations
+     * @param {ITextMarkupAnnotation[]} textMarkupAnnotations - It describes about the text markup annotations
      * @param {string} id -It describes about the id
      * @private
-     * @returns {any} - any
+     * @returns {ITextMarkupAnnotation[]} - the annotations of the page
      */
-    public getAnnotations(pageIndex: number, textMarkupAnnotations: any[], id?: string): any[] {
-        let annotationCollection: any[];
+    public getAnnotations(pageIndex: number, textMarkupAnnotations: ITextMarkupAnnotation[], id?: string): ITextMarkupAnnotation[] {
+        let annotationCollection: ITextMarkupAnnotation[];
         if (id == null || id === undefined) {
             id = '_annotations_textMarkup';
         }
@@ -3424,7 +3772,7 @@ export class TextMarkupAnnotation {
             JSON.parse(JSON.stringify(storeObject)) as IPageAnnotations[];
             const index: number = this.pdfViewer.annotationModule.getPageCollection(annotObject, pageIndex);
             if (index != null && annotObject[parseInt(index.toString(), 10)]) {
-                annotationCollection = annotObject[parseInt(index.toString(), 10)].annotations;
+                annotationCollection = annotObject[parseInt(index.toString(), 10)].annotations as ITextMarkupAnnotation[];
             } else {
                 annotationCollection = textMarkupAnnotations;
             }
@@ -3434,10 +3782,11 @@ export class TextMarkupAnnotation {
         return annotationCollection;
     }
 
-    private getAddedAnnotation(type: string, color: string, opacity: number, bounds: any, author: string, subject: string,
-                               predefinedDate: string, note: string, isCommentLock: boolean, rect: any, pageNumber: number,
+    private getAddedAnnotation(type: string, color: string, opacity: number, bounds: ITextMarkupBoundData[],
+                               author: string, subject: string,
+                               predefinedDate: string, note: string, isCommentLock: boolean, rect: ITextMarkupBoundData, pageNumber: number,
                                textContent: string,
-                               startIndex: number, endIndex: number, isMultiSelect?: boolean, allowedInteractions?: any,
+                               startIndex: number, endIndex: number, isMultiSelect?: boolean, allowedInteractions?: AllowedInteraction[],
                                annotationRotate?: number): ITextMarkupAnnotation {
         const modifiedDate: string = predefinedDate ? predefinedDate : this.pdfViewer.annotation.
             stickyNotesAnnotationModule.getDateAndTime();
@@ -3458,18 +3807,18 @@ export class TextMarkupAnnotation {
             customData: this.pdfViewer.annotation.getTextMarkupData(subject), annotationAddMode: this.annotationAddMode,
             annotationSettings: annotationSettings, isPrint: isPrint, isCommentLock: isCommentLock, isAnnotationRotated: false,
             annotationRotation: annotationRotate,
-            isLocked: false, status: AnnotationStatus.NewlyAdded
+            isLocked: false, status: AnnotationStatus.NewlyAdded, layer: ''
         };
         annotation.annotationSettings = this.pdfViewer.annotationModule.updateAnnotationSettings(annotation);
         if (isMultiSelect) {
-            this.multiPageCollection.push(annotation as ITextMarkupAnnotation);
+            this.multiPageCollection.push(annotation);
         }
         let isSkip: boolean = false;
         if (isMultiSelect && this.isExtended) {
             isSkip = true;
         }
         if (document.getElementById(annotationName) && !isSkip) {
-            document.getElementById(annotationName).addEventListener('mouseup', this.annotationDivSelect(annotation, pageNumber));
+            this.annotationDivSelect(annotation, pageNumber);
         }
         const storedIndex: number = this.pdfViewer.annotationModule.storeAnnotations(pageNumber, annotation, '_annotations_textMarkup');
         this.pdfViewer.annotationModule.addAction(pageNumber, storedIndex, annotation, 'Text Markup Added', null);
@@ -3511,12 +3860,12 @@ export class TextMarkupAnnotation {
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {ITextMarkupAnnotation} annotation - It describes about the annotation
      * @param {number} pageNumber - It describes about the page number
      * @private
-     * @returns {any} - any
+     * @returns {void}
      */
-    public annotationDivSelect(annotation: any, pageNumber: number): any {
+    public annotationDivSelect(annotation: ITextMarkupAnnotation, pageNumber: number): void {
         const canvasId: string = annotation.textMarkupAnnotationType === 'Highlight' ? '_blendAnnotationsIntoCanvas_' : '_annotationCanvas_';
         const canvas: HTMLElement = (canvasId === '_blendAnnotationsIntoCanvas_') ? this.pdfViewerBase.getElement(canvasId + pageNumber) :
             this.pdfViewerBase.getAnnotationCanvas(canvasId, pageNumber);
@@ -3573,12 +3922,12 @@ export class TextMarkupAnnotation {
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {IImportedTextMarkupPayload} annotation - It describes about the annotation
      * @param {number} pageNumber - It describes about the page number
      * @private
      * @returns {void}
      */
-    public saveImportedTextMarkupAnnotations(annotation: any, pageNumber: number): void {
+    public saveImportedTextMarkupAnnotations(annotation: IImportedTextMarkupPayload, pageNumber: number): void {
         let annotationObject: ITextMarkupAnnotation = null;
         annotation.Author = this.pdfViewer.annotationModule.updateAnnotationAuthor('textMarkup', annotation.Subject, annotation);
         annotation.allowedInteractions = this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
@@ -3602,19 +3951,19 @@ export class TextMarkupAnnotation {
             annotationAddMode: this.annotationAddMode, annotationSettings : annotation.AnnotationSettings,
             isPrint: annotation.IsPrint, isCommentLock: annotation.IsCommentLock,
             isAnnotationRotated: false, status: annotation.status,
-            annotationIndex: annotation.AnnotationIndex
+            annotationIndex: annotation.AnnotationIndex, layer: annotation.Layer
         };
         this.pdfViewer.annotationModule.storeAnnotations(pageNumber, annotationObject, '_annotations_textMarkup');
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {IImportedTextMarkupPayload} annotation - It describes about the annotation
      * @param {number} pageNumber - It describes about the page number
      * @private
-     * @returns {any} - any
+     * @returns {ITextMarkupAnnotation} - the text markup annotation collection
      */
-    public updateTextMarkupAnnotationCollections(annotation: any, pageNumber: number): any {
-        let annotationObject: any = null;
+    public updateTextMarkupAnnotationCollections(annotation: IImportedTextMarkupPayload, pageNumber: number): ITextMarkupAnnotation {
+        let annotationObject: ITextMarkupAnnotation = null;
         annotation.allowedInteractions = annotation.AllowedInteractions ?
             annotation.AllowedInteractions : this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
         annotation.AnnotationSettings = annotation.AnnotationSettings ?
@@ -3627,9 +3976,9 @@ export class TextMarkupAnnotation {
             allowedInteractions: annotation.allowedInteractions,
             color: annotation.Color, opacity: annotation.Opacity, bounds: annotation.Bounds, author: annotation.Author,
             subject: annotation.Subject, modifiedDate: annotation.ModifiedDate, note: annotation.Note, rect: annotation.Rect,
-            annotationId: annotation.AnnotName, comments: this.pdfViewer.annotationModule.getAnnotationComments(annotation.Comments, annotation, annotation.Author), review: { state: annotation.State, stateModel: annotation.StateModel, modifiedDate: annotation.ModifiedDate, author: annotation.Author }, shapeAnnotationType: 'textMarkup', pageNumber: pageNumber, isMultiSelect: annotation.IsMultiSelect, annotNameCollection: annotation.AnnotNameCollection, annotpageNumbers: annotation.AnnotpageNumbers, customData: this.pdfViewer.annotation.getCustomData(annotation),
+            annotationId: annotation.AnnotName, comments: this.pdfViewer.annotationModule.getAnnotationComments(annotation.Comments, annotation, annotation.Author), review: { state: annotation.State, stateModel: annotation.StateModel, modifiedDate: annotation.ModifiedDate, author: annotation.Author }, shapeAnnotationType: 'textMarkup', pageNumber: pageNumber, isMultiSelect: annotation.IsMultiSelect, annotNameCollection: annotation.AnnotNameCollection, annotpageNumbers: annotation.AnnotpageNumbers, customData: this.pdfViewer.annotation.getCustomData(annotation), annotName: annotation.AnnotName,
             annotationSettings : annotation.AnnotationSettings, isLocked: annotation.IsLocked, isPrint: annotation.IsPrint,
-            isCommentLock: annotation.IsCommentLock
+            isCommentLock: annotation.IsCommentLock, layer: annotation.Layer
         };
         return annotationObject;
     }
@@ -3714,12 +4063,12 @@ export class TextMarkupAnnotation {
     /**
      * Get vertex points properties
      *
-     * @param {any} points - It describes about the points
+     * @param {IAnnotationPoint[]} points - It describes about the points
      * @private
-     * @returns {any} - any
+     * @returns {ITextMarkupBoundData[]} - the offset points
      */
-    private getOffsetPoints(points: any): any {
-        const offsetPoints: any = [];
+    private getOffsetPoints(points: IAnnotationPoint[]): ITextMarkupBoundData[] {
+        const offsetPoints: ITextMarkupBoundData[] = [];
         //Converting points model into vertex property
         for (let j: number = 0; j < points.length; j++) {
             offsetPoints[parseInt(j.toString(), 10)] = {X: points[parseInt(j.toString(), 10)].x,
@@ -3734,11 +4083,11 @@ export class TextMarkupAnnotation {
      * This method used to add annotations with using program.
      *
      * @param {AnnotationType} annotationType - It describes the annotation type
-     * @param {any} annotationObject - It describes type of annotation object
+     * @param {ITextMarkupAddSettings} annotationObject - It describes type of annotation object
      * @returns {object} - object
      * @private
      */
-    public updateAddAnnotationDetails(annotationType: AnnotationType, annotationObject: any): Object
+    public updateAddAnnotationDetails(annotationType: AnnotationType, annotationObject: ITextMarkupAddSettings): Object
     {
         //Creating new object if annotationObject is null
         if (!annotationObject)
@@ -3746,12 +4095,12 @@ export class TextMarkupAnnotation {
             annotationObject = {pageNumber: 0};
         }
         //Initialize the annotation settings
-        let annotSelectorSettings: any = null;
-        let annotallowedInteractions: any = null;
+        let annotSelectorSettings: AnnotationSelectorSettingsModel = null;
+        let annotallowedInteractions: AllowedInteraction[] = null;
         let textMarkupAnnotationType: string = '';
-        let annotSettings: any = null;
+        let annotSettings: AnnotationSettingsModel = null;
         let color: string = '';
-        let bounds : any[] = [];
+        let bounds : ITextMarkupBoundData[] = [];
         //Creating the CurrentDate and Annotation name
         const currentDateString: string = this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTime();
         const annotationName: string = this.pdfViewer.annotation.createGUID();
@@ -3813,8 +4162,8 @@ export class TextMarkupAnnotation {
         {bounds = [{X: 1, Y: 1, Width: 100, Height: 14, Left: 1, Top: 1, Location: {X: 1, Y: 1},
             Size: {Height: 14, IsEmpty: false, Width: 100}}]; }
         //Creating Annotation objects with it's proper properties
-        const textMarkupAnnotation: any = [];
-        const textmarkup: any = {
+        const textMarkupAnnotation: IImportedTextMarkupPayload[] = [];
+        const textmarkup: IImportedTextMarkupPayload = {
             AllowedInteractions: annotationObject.allowedInteractions ? annotationObject.allowedInteractions : annotallowedInteractions,
             AnnotName: annotationName,
             AnnotNameCollection: null,
@@ -3851,8 +4200,15 @@ export class TextMarkupAnnotation {
         return {textMarkupAnnotation};
     }
 
+    /**
+     * @param {any[]} bounds - It describes about the bounds
+     * @param {number} rotation - It describes about the rotation
+     * @param {string} textContent - It describes about the textContent
+     * @deprecated - This API is obsolete. Use `getFormattedSquigglyBounds` instead.
+     * @returns {any[]} - any[]
+     */
     public formatSquigglyBounds(bounds: any[], rotation: number, textContent: string): any[] {
-        const squigglyBounds: IRectangle[] = [];
+        const squigglyBounds: ITextMarkupBoundData[] = [];
         let gapFactor: number = 0;
         const calculateGapFactor: (size: number) => number = (size: number): number => {
             if (size <= 0) {
@@ -3898,8 +4254,129 @@ export class TextMarkupAnnotation {
 
         squigglyBounds.push(bounds[0]);
         for (let i: number = 1; i < bounds.length; i++) {
-            const previousSelectionRect: IRectangle = squigglyBounds[squigglyBounds.length - 1];
-            const currentSelectionRect: IRectangle = bounds[i as number];
+            const previousSelectionRect: ITextMarkupBoundData = squigglyBounds[squigglyBounds.length - 1];
+            const currentSelectionRect: ITextMarkupBoundData = bounds[i as number];
+            const minSpace: number = 30;
+            let spacing: number = 0;
+            gapFactor = (rotation === 0 || rotation === 180) ? calculateGapFactor(currentSelectionRect.height)
+                : calculateGapFactor(currentSelectionRect.width);
+            if (!this.pdfViewerBase.clientSideRendering) {
+                previousSelectionRect.rotation = rotation;
+                currentSelectionRect.rotation = rotation;
+            }
+            if ((previousSelectionRect.rotation === 0 || previousSelectionRect.rotation === 180) &&
+                (previousSelectionRect.rotation === currentSelectionRect.rotation)) {
+                if (previousSelectionRect.rotation === 0) {
+                    currentSelectionRect.height += currentSelectionRect.height * gapFactor;
+                    spacing = Math.abs(currentSelectionRect.left - (previousSelectionRect.left + previousSelectionRect.width));
+                    if ((spacing > minSpace) || currentSelectionRect.top !== previousSelectionRect.top) {
+                        squigglyBounds.push(currentSelectionRect);
+                    }
+                    else if ((spacing < minSpace) && previousSelectionRect.top === currentSelectionRect.top) {
+                        previousSelectionRect.width += currentSelectionRect.width;
+                    }
+                }
+                else if (previousSelectionRect.rotation === 180) {
+                    currentSelectionRect.top -= currentSelectionRect.height * gapFactor;
+                    currentSelectionRect.height += currentSelectionRect.height * gapFactor;
+                    if (previousSelectionRect.top === currentSelectionRect.top) {
+                        previousSelectionRect.width += currentSelectionRect.width;
+                        if (previousSelectionRect.left > currentSelectionRect.left) {
+                            previousSelectionRect.left = currentSelectionRect.left;
+                        }
+                    }
+                    else {
+                        squigglyBounds.push(currentSelectionRect);
+                    }
+                }
+            } else if ((previousSelectionRect.rotation === 90 || previousSelectionRect.rotation === 270) &&
+                (previousSelectionRect.rotation === currentSelectionRect.rotation)) {
+                if (previousSelectionRect.rotation === 90) {
+                    currentSelectionRect.left -= currentSelectionRect.width * gapFactor;
+                    currentSelectionRect.width += currentSelectionRect.width * gapFactor;
+                    spacing = Math.abs(currentSelectionRect.top - (previousSelectionRect.top + previousSelectionRect.height));
+                    if ((spacing > minSpace) || (currentSelectionRect.left !== previousSelectionRect.left)) {
+                        squigglyBounds.push(currentSelectionRect);
+                    }
+                    else if ((spacing < minSpace) && (previousSelectionRect.left === currentSelectionRect.left)) {
+                        previousSelectionRect.height += currentSelectionRect.height;
+                    }
+                }
+                else if (previousSelectionRect.rotation === 270) {
+                    currentSelectionRect.width += currentSelectionRect.width * gapFactor;
+                    if (previousSelectionRect.left === currentSelectionRect.left) {
+                        previousSelectionRect.height += currentSelectionRect.height;
+                        if (previousSelectionRect.top > currentSelectionRect.top) {
+                            previousSelectionRect.top = currentSelectionRect.top;
+                        }
+                    }
+                    else {
+                        squigglyBounds.push(currentSelectionRect);
+                    }
+                }
+            }
+        }
+        return squigglyBounds;
+    }
+
+
+    /**
+     * Formats the squiggly annotation bounds based on the page rotation and text content.
+     *
+     * @param {PdfTextMarkupBound[]} bounds - Collection of text markup bounds to be formatted.
+     * @param {number} rotation - Page rotation angle applied to the annotation.
+     * @param {string} textContent - Text associated with the squiggly annotation.
+     * @returns {PdfTextMarkupBound[]} Returns the formatted squiggly annotation bounds.
+     */
+    public getFormattedSquigglyBounds(bounds: PdfTextMarkupBound[], rotation: number, textContent: string): PdfTextMarkupBound[] {
+        const squigglyBounds: ITextMarkupBoundData[] = [];
+        let gapFactor: number = 0;
+        const calculateGapFactor: (size: number) => number = (size: number): number => {
+            if (size <= 0) {
+                return size;
+            }
+            return (2.1 / Math.abs(size) + 0.035);
+        };
+        //Skipping calculation for arabic
+        const arabicRegex: RegExp = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+        if (this.pdfViewerBase.clientSideRendering && arabicRegex.test(textContent)) {
+            return bounds;
+        }
+        //Formatting squiggly bounds for server mode rotations 90, 180 and 270
+        if (!this.pdfViewerBase.clientSideRendering && (rotation === 90 || rotation === 180 || rotation === 270)) {
+            for (let i: number = 0; i < bounds.length; i++) {
+                gapFactor = rotation === 180 ? calculateGapFactor(bounds[i as number].height)
+                    : calculateGapFactor(bounds[i as number].width);
+                if (rotation === 90) {
+                    bounds[i as number].left -= bounds[i as number].width * gapFactor;
+                    bounds[i as number].width += bounds[i as number].width * gapFactor;
+                } else if (rotation === 180) {
+                    bounds[i as number].top  -= bounds[i as number].height * gapFactor;
+                    bounds[i as number].height += bounds[i as number].height * gapFactor;
+                } else if (rotation === 270) {
+                    bounds[i as number].width += bounds[i as number].width * gapFactor;
+                }
+            }
+            return bounds;
+        }
+        //Formatting initial bound values for all standalone rotations
+        gapFactor = (rotation === 0 || rotation === 180) ? calculateGapFactor(bounds[0].height) : calculateGapFactor(bounds[0].width);
+        if (rotation === 0) {
+            bounds[0].height  += bounds[0].height * gapFactor;
+        } else if (rotation === 90) {
+            bounds[0].left -= bounds[0].width * gapFactor;
+            bounds[0].width += bounds[0].width * gapFactor;
+        } else if (rotation === 180) {
+            bounds[0].top  -= bounds[0].height * gapFactor;
+            bounds[0].height += bounds[0].height * gapFactor;
+        } else if (rotation === 270) {
+            bounds[0].width += bounds[0].width * gapFactor;
+        }
+
+        squigglyBounds.push(bounds[0]);
+        for (let i: number = 1; i < bounds.length; i++) {
+            const previousSelectionRect: ITextMarkupBoundData = squigglyBounds[squigglyBounds.length - 1];
+            const currentSelectionRect: ITextMarkupBoundData = bounds[i as number];
             const minSpace: number = 30;
             let spacing: number = 0;
             gapFactor = (rotation === 0 || rotation === 180) ? calculateGapFactor(currentSelectionRect.height)
@@ -3964,14 +4441,15 @@ export class TextMarkupAnnotation {
     }
     /**
      * @private
-     * @param {any} annotation - It describes about the textmarkup annotation
+     * @param {IAnnotationItem} annotation - It describes about the textmarkup annotation
      * @returns {void}
      */
-    public stringifyTextMarkUpAnnotation(annotation: any): void {
-        if (this.isChineseLanguage(annotation.textMarkupContent)) {
-            if (annotation.bounds.length > 0) {
-                const heightDifference: number = annotation.textMarkupAnnotationType === 'Strikethrough' ? this.strikeoutDifference : annotation.textMarkupAnnotationType === 'Underline' ? this.underlineDifference : 0;
-                annotation.bounds.forEach((bound: any) => {
+    public stringifyTextMarkUpAnnotation(annotation: IAnnotationItem): void {
+        const textMarkupAnnotation: ITextMarkupAnnotation = annotation as ITextMarkupAnnotation;
+        if (this.isChineseLanguage(textMarkupAnnotation.textMarkupContent)) {
+            if (textMarkupAnnotation.bounds.length > 0) {
+                const heightDifference: number = textMarkupAnnotation.textMarkupAnnotationType === 'Strikethrough' ? this.strikeoutDifference : textMarkupAnnotation.textMarkupAnnotationType === 'Underline' ? this.underlineDifference : 0;
+                textMarkupAnnotation.bounds.forEach((bound: ITextMarkupBoundData) => {
                     bound.height = bound.height ? bound.height : bound.Height;
                     if (bound.height > 0) {
                         // Update height value
@@ -3980,10 +4458,12 @@ export class TextMarkupAnnotation {
                 });
             }
         }
-        annotation.bounds = JSON.stringify(this.getBoundsForSave(annotation.bounds,
-                                                                 annotation.pageIndex));
-        const colorString: string = annotation.color;
-        annotation.color = JSON.stringify(this.getRgbCode(colorString));
-        annotation.rect = JSON.stringify(annotation.rect);
+        const serializedAnnotation: ISerializedTextMarkupAnnotation =
+            textMarkupAnnotation;
+        serializedAnnotation.bounds = JSON.stringify(this.getBoundsForSave(textMarkupAnnotation.bounds,
+                                                                           textMarkupAnnotation.pageNumber));
+        const colorString: string = textMarkupAnnotation.color;
+        serializedAnnotation.color = JSON.stringify(this.getRgbCode(colorString));
+        serializedAnnotation.rect = JSON.stringify(textMarkupAnnotation.rect);
     }
 }

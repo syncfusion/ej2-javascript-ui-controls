@@ -23,11 +23,11 @@ const substitutionTables: WeakMap<WordDocument, FontSubstitutionTable> = new Wea
  *
  * Same object identity on every access for a given document. Backed by the
  * document’s {@link FontTablePart} (ensured on first access).
+ * Prefer {@link WordDocument.fontSubstitutionTable}.
  *
  * @param {WordDocument} document - The document.
  * @returns {FontSubstitutionTable} The result.
  * @private
- * Prefer {@link WordDocument.fontSubstitutionTable}.
  */
 export function fontSubstitutionTableFor(document: WordDocument): FontSubstitutionTable {
     registerFontTableFeature();

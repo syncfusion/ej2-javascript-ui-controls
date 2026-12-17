@@ -325,20 +325,30 @@ export function createResolvingTextMeasurer(
     fontProvider: FontProvider
 ): TextMeasurer {
     const cache: Map<string, TextMeasureResult> = new Map();
+    // Font resolution of an already seen (font, size, text) is reused for the same provider revision, so
+    // laying out a text box again after a small edit only resolves the pieces that changed.
+    const prepared: Map<string, import('./font-provider').ApplicationFontResolution> = new Map();
     let revision: number = fontProvider.revision;
     return {
         mode: delegate.mode,
         measure: async (requests: ReadonlyArray<TextMeasureRequest>): Promise<ReadonlyArray<TextMeasureResult>> => {
             if (revision !== fontProvider.revision) {
                 cache.clear();
+                prepared.clear();
                 revision = fontProvider.revision;
             }
             const resolved: TextMeasureRequest[] = [];
             const candidateLists: ReadonlyArray<string>[] = [];
             for (const request of requests) {
-                const font: import('./font-provider').ApplicationFontResolution = await fontProvider.prepare(
-                    request.family, request.sizePt, request.text,
-                    request.bold ? '700' : '400', request.italic ? 'italic' : 'normal');
+                const preparedKey: string = JSON.stringify([
+                    request.family, request.sizePt, request.bold, request.italic, request.text]);
+                let font: import('./font-provider').ApplicationFontResolution | undefined = prepared.get(preparedKey);
+                if (!font) {
+                    font = await fontProvider.prepare(
+                        request.family, request.sizePt, request.text,
+                        request.bold ? '700' : '400', request.italic ? 'italic' : 'normal');
+                    prepared.set(preparedKey, font);
+                }
                 resolved.push({ ...request, family: font.resolvedFamily, fontCandidates: font.candidates });
                 candidateLists.push(font.candidates);
             }

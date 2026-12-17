@@ -2,7 +2,7 @@
  * Validation and run result types.
  */
 
-import { WorkflowExecutionErrorType, WorkflowExecutionStatus, WorkflowValidationMessageType } from './workflow-enums';
+import { WorkflowExecutionErrorType, WorkflowExecutionStatus, WorkflowValidationSeverity } from './workflow-enums';
 import { WorkflowStepResult } from './workflow-runtime-context';
 
 /**
@@ -17,7 +17,7 @@ export interface WorkflowValidationMessage {
     /**
      * The severity of the message: `'Error'`, `'Warning'` or `'Info'`. Only errors make the workflow invalid.
      */
-    type: WorkflowValidationMessageType;
+    severity: WorkflowValidationSeverity;
 
     /**
      * A readable description of the issue.
@@ -86,7 +86,7 @@ export interface WorkflowExecutionError {
 }
 
 /**
- * Defines the result returned by `runExecution` and passed to the `executionCompleted` event.
+ * Defines the result returned by `runWorkflow` and passed to the `executionCompleted` event.
  */
 export interface WorkflowExecutionResult {
     /**
@@ -102,7 +102,7 @@ export interface WorkflowExecutionResult {
     /**
      * Specifies the identifiers of the connections that were followed, in order.
      */
-    visitedConnections: string[];
+    visitedConnectionIds: string[];
 
     /**
      * Specifies the result of the last step that ran.

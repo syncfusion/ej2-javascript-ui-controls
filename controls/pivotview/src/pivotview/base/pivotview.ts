@@ -3,21 +3,20 @@ import { ServerEngineResponse, PivotTemplate, CompiledPivotTemplate, PivotModule
 import { RenderedStyleUtil } from '../../base/rendered-style-util';
 import { Property, Browser, Component, ModuleDeclaration, createElement, setStyleAttribute, Fetch, getInstance } from '@syncfusion/ej2-base';
 import { EmitType, EventHandler, Complex, ChildProperty, Collection, isNullOrUndefined, remove, initializeTelemetry } from '@syncfusion/ej2-base';
-import { Internationalization, L10n, NotifyPropertyChanges, INotifyPropertyChanged, compile, formatUnit } from '@syncfusion/ej2-base';
+import { Internationalization, L10n, NotifyPropertyChanges, INotifyPropertyChanged, compile, formatUnit, extend } from '@syncfusion/ej2-base';
 import { removeClass, addClass, Event, KeyboardEventArgs, setValue, getValue, closest, select, SanitizeHtmlHelper } from '@syncfusion/ej2-base';
 import { MouseEventArgs, initializeCSPTemplate  } from '@syncfusion/ej2-base';
-import { PivotEngine, IAxisSet, IDataOptions, IDataSet, FieldItemInfo, INumberIndex, IValueSortSettings } from '../../base/engine';
+import { PivotEngine, IAxisSet, IDataOptions, IDataSet, FieldItemInfo, INumberIndex, IValueSortSettings, IPageSettings } from '../../base/engine';
 import { IGroupSettings, IFieldListOptions } from '../../base/engine';
 import { IDrilledItem, ICustomProperties, ISort, IFilter, IFieldOptions, ICalculatedFields, IDrillOptions } from '../../base/engine';
 import { IConditionalFormatSettings, IStringIndex, IField, IFormatSettings } from '../../base/engine';
-import { PivotViewModel, GroupingBarSettingsModel, CellEditSettingsModel, DisplayOptionModel, PageSettingsModel, PagerSettingsModel, VirtualScrollSettingsModel, PivotViewWebMcpSettingsModel } from './pivotview-model';
+import { PivotViewModel, GroupingBarSettingsModel, CellEditSettingsModel, DisplayOptionModel, PageSettingsModel, PagerSettingsModel, VirtualScrollSettingsModel } from './pivotview-model';
 import { HyperlinkSettingsModel, ConditionalSettingsModel } from './pivotview-model';
 import { Dialog, Popup, Tooltip, TooltipEventArgs, createSpinner, showSpinner, hideSpinner, getZindexPartial } from '@syncfusion/ej2-popups';
 import * as events from '../../common/base/constant';
-import { registerWebMcpTools } from '../../common/base/constant';
 import * as cls from '../../common/base/css-constant';
 import { AxisFields } from '../../common/grouping-bar/axis-field-renderer';
-import { LoadEventArgs, EnginePopulatingEventArgs, DrillThroughEventArgs, MultiLevelLabelRenderEventArgs, EditCompletedEventArgs, ExportPageSize, ExcelExportProperties, PdfExportProperties, WebMcpTool, WebMcpToolExecuteEventArgs } from '../../common/base/interface';
+import { LoadEventArgs, EnginePopulatingEventArgs, DrillThroughEventArgs, MultiLevelLabelRenderEventArgs, EditCompletedEventArgs, ExportPageSize, ExcelExportProperties, PdfExportProperties } from '../../common/base/interface';
 import { BeforeServiceInvokeEventArgs, FetchRawDataArgs, UpdateRawDataArgs, PivotActionBeginEventArgs, PivotActionCompleteEventArgs } from '../../common/base/interface';
 import { MultiLevelLabelClickEventArgs, PivotActionInfo, AfterServiceInvokeEventArgs, PivotColumn, ChartLabelInfo, PivotActionFailureEventArgs } from '../../common/base/interface';
 import { FetchReportArgs, LoadReportArgs, RenameReportArgs, RemoveReportArgs, ToolbarArgs } from '../../common/base/interface';
@@ -81,7 +80,6 @@ import { Workbook } from '@syncfusion/ej2-excel-export';
 import { ExportType as PivotExportType, ImageExportType } from '../../common/base/enum';
 import { FocusStrategy } from '@syncfusion/ej2-grids/src/grid/services/focus-strategy';
 import { IFocus } from '@syncfusion/ej2-grids/src/grid/base/interface';
-import { WebMcpPivotView } from '../actions/webmcp-adapter';
 import { FlatLayout } from '../actions/flat-layout';
 import { cloneFlat, serializeFlatSettings, restoreFlatSettings } from '../../common/base/flat-util';
 import { FlatSettings } from '../model/flatsettings';
@@ -1082,35 +1080,6 @@ export class DisplayOption extends ChildProperty<DisplayOption> {
 }
 
 /**
- * Represents the WebMCP settings for tool registration and execution.
- */
-export class PivotViewWebMcpSettings extends ChildProperty<PivotViewWebMcpSettings> {
-    /**
-     * Specifies the prefix name for WebMCP tool registration.
-     *
-     * @default null
-     */
-    @Property(null)
-    public name: string;
-
-    /**
-     * Specifies the list of tool names or WebMcpTool objects to register.
-     *
-     * @default null
-     */
-    @Property(null)
-    public tools: string[] | WebMcpTool[];
-
-    /**
-     * Specifies the list of origins to expose the tools to.
-     *
-     * @default null
-     */
-    @Property(null)
-    public exposedTo: string[];
-}
-
-/**
  * Represents a class that allows defining values for options relating to the virtual scrolling experience in the pivot table.
  * - Effective only when `enableVirtualization` is `true` on the {@link PivotView}.
  * - `Virtual scrolling` renders a subset of rows/columns based on the current viewport to improve performance with large datasets.
@@ -1271,8 +1240,6 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
     public toolbarModule: Toolbar;
     /** @hidden */
     public pagerModule: Pager;
-    /** @hidden */
-    public webMcpAdapterModule: WebMcpPivotView;
     /** @hidden */
     public pivotChartModule: PivotChart;
     /** @hidden */
@@ -2036,26 +2003,6 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
      */
     @Property(true)
     public exportAllPages: boolean;
-
-    /**
-     * Enables WebMCP tool integration for the PivotView component.
-     * When set to true, the component will expose WebMCP tools that can be used by AI agents.
-     *
-     * @default false
-     */
-    @Property(false)
-    public enableWebMcp: boolean;
-
-    /**
-     * Configures the WebMCP settings for tool registration in the PivotView component.
-     * It allows you to specify the tool name prefix (`name`), the list of tools to register (`tools`),
-     * and the origins to expose the tools to (`exposedTo`).
-     * > To use this option, it requires the property `enableWebMcp` to be **true**.
-     *
-     * @default {}
-     */
-    @Complex<PivotViewWebMcpSettingsModel>({}, PivotViewWebMcpSettings)
-    public webMcpSettings: PivotViewWebMcpSettingsModel;
 
     /**
      * Allows you to show a menu with built-in aggregate options displayed in the pivot button's dropdown icon of field list and groupingBar UI.
@@ -2876,15 +2823,6 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
     public onHeadersSort: EmitType<HeadersSortEventArgs>;
 
     /**
-     * Event triggered before a WebMCP tool is executed.
-     * This event allows you to inspect, modify, or cancel tool execution.
-     *
-     * @event beforeWebMcpToolExecute
-     */
-    @Event()
-    public beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
-
-    /**
      * Constructor for creating the widget
      *
      * @param  {PivotViewModel} options - options.
@@ -2946,9 +2884,6 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
         }
         if (this.enablePaging) {
             modules.push({ args: [this], member: 'pager' });
-        }
-        if (this.enableWebMcp) {
-            modules.push({ args: [this], member: 'WebMcpPivotView' });
         }
         return modules;
     }
@@ -3347,10 +3282,6 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
     public render(): void {
         initializeTelemetry('PivotTable');
         this.loadData();
-        if (this.enableWebMcp) {
-            const settings: PivotViewWebMcpSettingsModel = this.webMcpSettings || {};
-            this.notify(registerWebMcpTools, { prefix: settings.name, tools: settings.tools, exposedTo: settings.exposedTo });
-        }
     }
 
     private loadData(): void {
@@ -4396,11 +4327,20 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
 
     private updatePageSettingsProperty(): void {
         if (!this.enableVirtualization) {
-            this.engineModule.pageSettings = this.pageSettings;
-            if (this.engineModule.fieldList) {
-                this.refreshPageData();
+            if (this.dataType === 'olap') {
+                this.olapEngineModule.pageSettings = this.pageSettings;
+                if (this.olapEngineModule.fieldList && Object.keys(this.olapEngineModule.fieldList).length > 0) {
+                    this.refreshPageData();
+                } else {
+                    this.initialLoad();
+                }
             } else {
-                this.initialLoad();
+                this.engineModule.pageSettings = this.pageSettings;
+                if (this.engineModule.fieldList) {
+                    this.refreshPageData();
+                } else {
+                    this.initialLoad();
+                }
             }
         }
     }
@@ -4458,6 +4398,8 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
                     this.olapEngineModule.isEmptyData = true;
                     this.olapEngineModule.rowCount = 0;
                     this.olapEngineModule.columnCount = 0;
+                    this.olapEngineModule.rowPageCount = 0;
+                    this.olapEngineModule.columnPageCount = 0;
                 }
             }
             this.showWaitingPopup();
@@ -5101,6 +5043,7 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
             enableValueSorting: this.enableValueSorting,
             isDrillThrough: (this.allowDrillThrough || this.editSettings.allowEditing),
             localeObj: this.localeObj,
+            enablePaging: this.enablePaging,
             enableVirtualization: this.enableVirtualization
         };
         if (isCalcChange || isSorted) {
@@ -5139,6 +5082,20 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
                     this.dataSourceSettings, true, false, this.engineModule.headerCollection, true);
             }
             this.setProperties({ pivotValues: this.engineModule.pivotValues }, true);
+            this.enginePopulatedEventMethod('updateDataSource');
+        } else if (this.dataType === 'olap' && this.olapEngineModule) {
+            // Single recount flow (v1.2): every paging operation recomputes the counts,
+            // exactly as the synchronous relational engine does.
+            this.olapEngineModule.pageSettings = this.pageSettings;
+            try {
+                this.olapEngineModule.generateGridData(this.dataSourceSettings);
+            } catch (exception) {
+                this.hideWaitingPopup();
+                this.olapEngineModule.errorInfo = undefined;
+                this.actionFailureMethod(exception instanceof Error ? exception : new Error(String(exception)));
+                return;
+            }
+            this.setProperties({ pivotValues: this.olapEngineModule.pivotValues }, true);
             this.enginePopulatedEventMethod('updateDataSource');
         }
         this.actionObj.actionName = this.getActionCompleteName();
@@ -6796,25 +6753,21 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
     private applyValueSort(engine: PivotEngine | OlapEngine): void {
         this.showWaitingPopup();
         engine.enableValueSorting = true;
-        if (this.enableVirtualization || this.enablePaging) {
+        if (this.dataSourceSettings.mode === 'Server') {
+            this.getEngine('onValueSort', null, null, null, null, null, null);
+        } else if (this.dataType === 'olap') {
+            this.olapEngineModule.onSort(this.dataSourceSettings as IDataOptions, true);
+        } else if (this.enableVirtualization || this.enablePaging) {
             if (this.dataSourceSettings.enableSorting) {
                 for (const key of Object.keys(this.engineModule.fieldList)) {
                     this.engineModule.fieldList[key as string].sort = 'Ascending';
                 }
                 this.setProperties({ dataSourceSettings: { sortSettings: [] } }, true);
             }
-            if (this.dataSourceSettings.mode === 'Server') {
-                this.getEngine('onValueSort', null, null, null, null, null, null);
-            } else {
-                this.engineModule.rMembers = this.engineModule.headerCollection.rowHeaders;
-                this.engineModule.cMembers = this.engineModule.headerCollection.columnHeaders;
-                this.engineModule.applyValueSorting();
-                this.engineModule.updateEngine();
-            }
-        } else if (this.dataSourceSettings.mode === 'Server') {
-            this.getEngine('onValueSort', null, null, null, null, null, null);
-        } else if (this.dataType === 'olap') {
-            this.olapEngineModule.onSort(this.dataSourceSettings as IDataOptions, true);
+            this.engineModule.rMembers = this.engineModule.headerCollection.rowHeaders;
+            this.engineModule.cMembers = this.engineModule.headerCollection.columnHeaders;
+            this.engineModule.applyValueSorting();
+            this.engineModule.updateEngine();
         } else {
             this.engineModule.generateGridData(this.dataSourceSettings as IDataOptions, true);
         }
@@ -8201,7 +8154,7 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
                 if (!sheet) {
                     continue;
                 }
-                const str: string = 'color: ' + format[k as number].style.color + '!important;background-color: ' + format[k as number].style.backgroundColor +
+                const str: string = 'color: ' + format[k as number].style.color + '!important;background: ' + format[k as number].style.backgroundColor +
                     '!important;font-size: ' + format[k as number].style.fontSize + '!important;font-family: ' + format[k as number].style.fontFamily +
                     ' !important;';
                 const formatClass: string = '.format' + this.element.id + k;
@@ -8734,6 +8687,9 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
             }
         }
         this.formatStyleSheets.clear();
+        if (this.olapEngineModule) {
+            this.olapEngineModule.isDestroyed = true;
+        }
         if (this.engineModule) {
             this.engineModule.fieldList = {};
             this.engineModule.rMembers = null;
@@ -9016,17 +8972,5 @@ export class PivotView extends Component<HTMLElement> implements INotifyProperty
             dataSourceSettings.dataSource = [];
             this.clonedReport = this.clonedReport ? this.clonedReport : dataSourceSettings;
         }
-    }
-
-    /**
-     * Returns an array of WebMCP tools available for this component.
-     * Each tool includes its name, description, input schema, and output schema.
-     *
-     * @returns {WebMcpTool[]} An array of WebMCP tool definitions.
-     */
-    public getWebMcpTools(): WebMcpTool[] {
-        const tools: WebMcpTool[] = [];
-        this.notify('getWebMcpTools', { tools: tools });
-        return tools;
     }
 }

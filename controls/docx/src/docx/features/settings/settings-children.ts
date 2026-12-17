@@ -16,8 +16,9 @@ import { DocumentProtection } from './document-protection';
 import { parseDefaultTabStop, serializeDefaultTabStop, parseCharacterSpacingControl, serializeCharacterSpacingControl, CharacterSpacingControl } from './document-settings-values';
 import { EndnoteProperties, FootnoteProperties } from './footnote-properties';
 import { ZoomSettings } from './zoom';
-import { WML_TRANSITIONAL_NAMESPACE } from '../../core/xml/index';
+import { WML_TRANSITIONAL_NAMESPACE, OpenXmlAttribute } from '../../core/xml/index';
 import { wmlAttr, wmlElement } from '../document/wml';
+import { CharacterFormat, CharacterFormatHost, RunLanguage } from '../document/character-format';
 /**
  * `ST_View` wire tokens for `w:view/@w:val` (Transitional `wml.xsd`).
  *
@@ -52,9 +53,10 @@ function isDocumentViewTypeWire(value: string): value is DocumentViewTypeWire {
         value === 'web');
 }
 /**
- * @private
  * `CT_Settings` sequence local names (Transitional `wml.xsd`).
  * Used only for insert order when a child is absent.
+ *
+ * @private
  */
 export const SETTINGS_CHILD_ORDER: ReadonlyArray<string> = [
     'writeProtection',
@@ -156,7 +158,7 @@ export const SETTINGS_CHILD_ORDER: ReadonlyArray<string> = [
     'decimalSymbol',
     'listSeparator'
 ];
-const MODELED_ON_OFF: Set<string> = new Set(['evenAndOddHeaders', 'trackRevisions', 'displayBackgroundShape']);
+const MODELED_ON_OFF: Set<string> = new Set(['evenAndOddHeaders', 'trackRevisions', 'displayBackgroundShape', 'doNotShadeFormData']);
 /**
  * Modeled `w:view` child (`CT_View`, `w:val` required on wire).
  *
@@ -311,6 +313,79 @@ export class SettingsOpaqueChild {
         return this.element;
     }
 }
+/**
+ * Modeled `w:themeFontLang` child. The languages are exposed as a {@link CharacterFormat}
+ * (`localeId` = `@w:val`, `localeIdFarEast` = `@w:eastAsia`, `localeIdBidi` = `@w:bidi`), the same way
+ * .NET exposes `WSettings.ThemeFontLanguages` as a `WCharacterFormat`.
+ *
+ * The loaded element is written back untouched until the format is mutated, so unknown language tags
+ * and attributes round-trip.
+ *
+ * @private
+ */
+export class SettingsThemeFontLangChild {
+    readonly localName: string = 'themeFontLang';
+    private raw: OpenXmlElement | undefined;
+    private formatValue: CharacterFormat | undefined;
+    private onChange: (() => void) | undefined;
+    constructor(raw: OpenXmlElement | undefined) {
+        this.raw = raw;
+    }
+    static tryFromElement(element: OpenXmlElement): SettingsThemeFontLangChild | undefined {
+        return isWml(element, 'themeFontLang') ? new SettingsThemeFontLangChild(element) : undefined;
+    }
+    bindDirty(onChange: () => void): void {
+        this.onChange = onChange;
+    }
+    private attribute(name: string): string | undefined {
+        if (this.raw === undefined) {
+            return undefined;
+        }
+        const found: OpenXmlAttribute = this.raw.attributes.find((a: OpenXmlAttribute) => a.localName === name &&
+            (a.namespaceUri === WML_TRANSITIONAL_NAMESPACE || a.namespaceUri === ''));
+        return found === undefined ? undefined : found.value;
+    }
+    /**
+     * The theme font languages as a character format.
+     *
+     * @returns {CharacterFormat} The result.
+     * @private
+     */
+    format(): CharacterFormat {
+        if (this.formatValue === undefined) {
+            const host: CharacterFormatHost = {
+                notifyCharacterFormatMutation: (): void => {
+                    this.raw = undefined;
+                    if (this.onChange !== undefined) {
+                        this.onChange();
+                    }
+                }
+            };
+            const created: CharacterFormat = new CharacterFormat(host);
+            const lang: RunLanguage = { latin: this.attribute('val'), eastAsia: this.attribute('eastAsia'), bidi: this.attribute('bidi') };
+            created.hydrate({ ...created.snapshot(), languageValue: lang });
+            this.formatValue = created;
+        }
+        return this.formatValue;
+    }
+    serialize(): OpenXmlElement {
+        if (this.raw !== undefined || this.formatValue === undefined) {
+            return this.raw === undefined ? wmlElement('themeFontLang') : this.raw;
+        }
+        const lang: RunLanguage | undefined = this.formatValue.snapshot().languageValue;
+        const attributes: OpenXmlAttribute[] = [];
+        if (lang !== undefined && lang.latin !== undefined) {
+            attributes.push(wmlAttr('val', lang.latin));
+        }
+        if (lang !== undefined && lang.eastAsia !== undefined) {
+            attributes.push(wmlAttr('eastAsia', lang.eastAsia));
+        }
+        if (lang !== undefined && lang.bidi !== undefined) {
+            attributes.push(wmlAttr('bidi', lang.bidi));
+        }
+        return wmlElement('themeFontLang', { attributes });
+    }
+}
 /** Modeled `CT_OnOff` settings child (MVP: evenAndOdd / trackRevisions / displayBackgroundShape). */
 export class SettingsOnOffChild {
     readonly localName: string;
@@ -426,8 +501,13 @@ export type SettingsChild =
     | SettingsCompatChild
     | SettingsFootnotePrChild
     | SettingsEndnotePrChild
+    | SettingsThemeFontLangChild
     | SettingsOpaqueChild;
 export function parseSettingsChild(element: OpenXmlElement): SettingsChild {
+    const themeLang: SettingsThemeFontLangChild = SettingsThemeFontLangChild.tryFromElement(element);
+    if (themeLang !== undefined) {
+        return themeLang;
+    }
     if (isWml(element, 'documentProtection')) {
         return new SettingsDocumentProtectionChild(DocumentProtection.fromElement(element));
     }

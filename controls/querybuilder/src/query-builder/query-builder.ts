@@ -4481,6 +4481,32 @@ export class QueryBuilder extends Component<HTMLDivElement> implements INotifyPr
             }
         }
         classList(this.element, [], ['e-rtl', 'e-responsive', 'e-device']);
+        if (this.timer) {
+            window.clearInterval(this.timer);
+            this.timer = null;
+        }
+        if (this.draggable) {
+            this.draggable.destroy();
+            this.draggable = null;
+        }
+        this.dataColl = [];
+        this.dataManager = null;
+        this.levelColl = {};
+        this.groupConnectorStates = {};
+        this.ruleElem = null;
+        this.groupElem = null;
+        this.selectedColumn = null;
+        this.previousColumn = null;
+        this.actionButton = null;
+        this.target = null;
+        this.ddTree = null;
+        this.prevItemData = null;
+        this.subFieldElem = null;
+        this.dummyDropdownTreeDs = null;
+        this.draggedRule = null;
+        this.dragElement = null;
+        this.lockItems = [];
+        this.parser = [];
         this.isDestroy = false;
         super.destroy();
     }

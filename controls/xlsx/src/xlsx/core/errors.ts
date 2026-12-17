@@ -46,7 +46,8 @@ export type XlsxErrorCode =
     | 'INVALID_PROTECTION'
     | 'INVALID_PASSWORD'
     | 'INVALID_COMMENT'
-    | 'INVALID_ARGUMENT';
+    | 'INVALID_ARGUMENT'
+    | 'INVALID_CSV_EXPORT';
 
 /**
  * Base error for all library failures.
@@ -806,6 +807,28 @@ export class InvalidArgumentError extends XlsxError {
     public constructor(message: string, options?: { readonly cause?: unknown; readonly partName?: string }) {
         super('INVALID_ARGUMENT', message, options);
         this.name = 'InvalidArgumentError';
+    }
+}
+
+/**
+ * A CSV export setting is invalid: the delimiter is not a single allowed
+ * character (not empty, not CR or LF, not the quote character), or the exported
+ * rectangle is larger than the export limit.
+ *
+ * @private
+ */
+export class InvalidCsvExportError extends XlsxError {
+    /**
+     * Creates an instance.
+     *
+     * @param {string} message - The message parameter.
+     * @param {Object} [options] - Optional error metadata.
+     * @param {*} [options.cause] - Optional underlying cause.
+     * @param {string} [options.partName] - Optional OPC part name.
+     */
+    public constructor(message: string, options?: { readonly cause?: unknown; readonly partName?: string }) {
+        super('INVALID_CSV_EXPORT', message, options);
+        this.name = 'InvalidCsvExportError';
     }
 }
 

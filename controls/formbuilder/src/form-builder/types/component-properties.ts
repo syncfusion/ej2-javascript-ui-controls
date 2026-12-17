@@ -1,5 +1,7 @@
 import { PropertyDefinition } from '../model/base';
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 /** @private */
 export interface PropertyGroup {
     name?: string;

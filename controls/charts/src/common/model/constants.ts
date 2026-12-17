@@ -29,6 +29,8 @@ export const seriesRender: string = 'seriesRender';
 /** @private */
 export const axisLabelRender: string  = 'axisLabelRender';
 /** @private */
+export const axisBreakRender: string = 'axisBreakRender';
+/** @private */
 export const axisLabelClick: string = 'axisLabelClick';
 /** @private */
 export const axisRangeCalculated: string  = 'axisRangeCalculated';
@@ -96,9 +98,3 @@ export const afterExport: string  = 'afterExport';
 export const bulletChartMouseClick: string  = 'bulletChartMouseClick';
 /** @private */
 export const onZooming: string = 'onZooming';
-/** @private */
-export const webMcpGetTools: string = 'webMcpGetTools';
-/** @private */
-export const webMcpRegisterTools: string = 'webMcpRegisterTools';
-/** @private */
-export const webMcpBeforeExecute: string = 'beforeWebMcpToolExecute';

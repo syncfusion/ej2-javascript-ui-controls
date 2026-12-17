@@ -1,4 +1,4 @@
-import { IFileManager, ReadArgs, SortOrder, SearchArgs, FileDragEventArgs, BeforeImageLoadEventArgs } from '../base/interface';
+import { IFileManager, ReadArgs, SortOrder, SearchArgs, FileDragEventArgs, BeforeImageLoadEventArgs, FileLoadEventArgs } from '../base/interface';
 import * as CLS from '../base/classes';
 import * as events from '../base/constant';
 import { read, paste, Search, filter, Download, Delete, isFileSystemData } from '../common/operations';
@@ -9,13 +9,40 @@ import { MenuEventArgs } from '@syncfusion/ej2-navigations';
 import { createDialog } from '../pop-up/dialog';
 import { ColumnModel } from '../models';
 
+// =============================================================================
+// Section: Module-level constants
+// =============================================================================
+
+/** File extensions recognised as images by {@link fileType}. */
+const IMAGE_FORMATS: ReadonlyArray<string> = ['bmp', 'dib', 'jpg', 'jpeg', 'jpe', 'jfif', 'gif', 'tif', 'tiff', 'png', 'ico'];
+
+/** File extensions recognised as audio by {@link fileType}. */
+const AUDIO_FORMATS: ReadonlyArray<string> = ['mp3', 'wav', 'aac', 'ogg', 'wma', 'aif', 'fla', 'm4a'];
+
+/** File extensions recognised as video by {@link fileType}. */
+const VIDEO_FORMATS: ReadonlyArray<string> = ['webm', 'mkv', 'flv', 'vob', 'ogv', 'ogg', 'avi', 'wmv', 'mp4', '3gp'];
+
+/** File extensions that resolve to a dedicated icon class by {@link fileType}. */
+const KNOWN_FORMATS: ReadonlyArray<string> = ['css', 'exe', 'html', 'js', 'msi', 'pdf', 'pptx', 'ppt', 'rar', 'zip', 'txt', 'docx', 'doc',
+    'xlsx', 'xls', 'xml', 'rtf', 'php'];
+
+/** Pixel distance from the scroll viewport edge at which auto-scroll engages. */
+const SCROLL_EDGE_THRESHOLD: number = 30;
+
+/** Tree-node auto-expand delay (ms) while a drag hovers over a folder. */
+const TREE_EXPAND_DELAY_MS: number = 800;
+
+// =============================================================================
+// Section: Sorting
+// =============================================================================
+
 /**
- * Utility function to compare two strings in a way similar to Windows Explorer.
- * Files and folders are sorted separately, with folders coming before files.
+ * Compares two strings using a natural-order algorithm similar to Windows Explorer.
+ * Folders sort before files and embedded number runs are compared numerically.
  *
- * @param {string} reference - The first string to compare. This could be a file or folder name.
- * @param {string} comparer - The second string to compare. This could be a file or folder name.
- * @returns {number} - A negative number if `reference` should come before `comparer`, a positive number if `comparer` should come before `reference`, and 0 if they are considered equal.
+ * @param {string} reference - First file or folder name.
+ * @param {string} comparer - Second file or folder name.
+ * @returns {number} Negative if `reference` < `comparer`, positive if `reference` > `comparer`, 0 if equal.
  */
 export function sortComparer(reference: string, comparer:  string): number {
     // Check if reference and comparer are files or folders
@@ -24,10 +51,8 @@ export function sortComparer(reference: string, comparer:  string): number {
     // If one is a file and the other is a folder, the folder should come first
     if (referenceIsFile && !comparerIsFile) {return 1; }
     if (!referenceIsFile && comparerIsFile) {return -1; }
-    const referenceParts: Array<[number, string]> = [];
-    const comparerParts: Array<[number, string]> = [];
-    (reference + '').replace(/(\d+)|(\D+)/g, function(_: string, $1: number, $2: string): string { referenceParts.push([$1 || Infinity, $2 || '']); return ''; });
-    (comparer + '').replace(/(\d+)|(\D+)/g, function(_: string, $1: number, $2: string): string { comparerParts.push([$1 || Infinity, $2 || '']); return ''; });
+    const referenceParts: Array<[number, string]> = tokenizeForSort(reference);
+    const comparerParts: Array<[number, string]> = tokenizeForSort(comparer);
     // Compare each part of reference and comparer
     while (referenceParts.length && comparerParts.length) {
         const referencePart: [number, string] = referenceParts.shift();
@@ -41,12 +66,32 @@ export function sortComparer(reference: string, comparer:  string): number {
     }
     return referenceParts.length - comparerParts.length;
 }
+
 /**
- * Utility file for common actions
+ * Splits `value` into alternating numeric and non-numeric runs for natural-order sorting.
  *
- * @param {HTMLLIElement} node - specifies the node.
- * @param {Object} data - specifies the data.
- * @param {IFileManager} instance - specifies the control instance.
+ * @param {string} value - The value to tokenize.
+ * @returns {Array<[number, string]>} Numeric runs paired with their trailing non-numeric run.
+ * @private
+ */
+function tokenizeForSort(value: string): Array<[number, string]> {
+    const parts: Array<[number, string]> = [];
+    (value + '').replace(/(\d+)|(\D+)/g, (_match: string, digits: number, letters: string): string => {
+        parts.push([digits || Infinity, letters || '']);
+        return '';
+    });
+    return parts;
+}
+// =============================================================================
+// Section: Path / navigation utilities
+// =============================================================================
+
+/**
+ * Updates the FileManager instance path from a navigation tree node selection.
+ *
+ * @param {HTMLLIElement} node - The selected list item element.
+ * @param {Object} data - The data record associated with the node.
+ * @param {IFileManager} instance - The FileManager control instance.
  * @returns {void}
  * @private
  */
@@ -59,13 +104,13 @@ export function updatePath(node: HTMLLIElement, data: Object, instance: IFileMan
     instance.pathNames = getPathNames(node, text, instance);
 }
 /**
- * Functions for get path in FileManager
+ * Builds a slash-delimited path by walking up the parent list items.
  *
- * @param {Element | Node} element - specifies the element.
- * @param {string} text - specifies the text.
- * @param {boolean} hasId - specifies the id.
- * @param {IFileManager} instance - specifies the control instance.
- * @returns {string} returns the path.
+ * @param {Element | Node} element - The starting element (typically a list item).
+ * @param {string} text - The label to seed the path with.
+ * @param {boolean} hasId - Whether to use `data-id` instead of `name`.
+ * @param {IFileManager} instance - The FileManager control instance.
+ * @returns {string} The computed path (e.g. `'/Folder/SubFolder/'`).
  * @private
  */
 export function getPath(element: Element | Node, text: string, hasId: boolean, instance?: IFileManager): string {
@@ -78,49 +123,57 @@ export function getPath(element: Element | Node, text: string, hasId: boolean, i
     return path;
 }
 /**
- * Functions for get path id in FileManager
+ * Walks the tree from `node` up to the root and returns the ordered list of path identifiers.
  *
- * @param {Element} node - specifies the node element.
- * @param {IFileManager} instance - specifies the control instance.
- * @returns {string[]} returns the path ids.
+ * @param {Element} node - The starting element.
+ * @param {IFileManager} instance - The FileManager control instance.
+ * @returns {string[]} The path IDs from root to leaf.
  * @private
  */
 export function getPathId(node: Element, instance?: IFileManager): string[] {
     const matched: string[] = getParents(node, node.getAttribute('data-uid'), true, false, instance);
-    const ids: string[] = [];
-    for (let i: number = matched.length - 1; i >= 0; i--) {
-        ids.push(matched[i as number]);
-    }
-    return ids;
+    return reverseToRoot(matched);
 }
 
 /**
- * Functions for get path names in FileManager
+ * Walks the tree from `element` up to the root and returns the ordered list of path display names.
  *
- * @param {Element} element - specifies the node element.
- * @param {string} text - specifies the text.
- * @param {IFileManager} instance - specifies the control instance.
- * @returns {string[]} returns the path names.
+ * @param {Element} element - The starting element.
+ * @param {string} text - The label to seed the names list with.
+ * @param {IFileManager} instance - The FileManager control instance.
+ * @returns {string[]} The path display names from root to leaf.
  * @private
  */
 export function getPathNames(element: Element, text: string, instance?: IFileManager): string[] {
     const matched: string[] = getParents(element, text, false, false, instance);
-    const names: string[] = [];
-    for (let i: number = matched.length - 1; i >= 0; i--) {
-        names.push(matched[i as number]);
-    }
-    return names;
+    return reverseToRoot(matched);
 }
 
 /**
- * Functions for get path id in FileManager
+ * Reverses a parent-walked list so the root comes first and the leaf comes last.
  *
- * @param {Element} element - specifies the node element.
- * @param {string} text - specifies the text.
- * @param {boolean} isId - specifies the id.
- * @param {boolean} hasId - checks the id exists.
- * @param {IFileManager} instance - specifies the control instance.
- * @returns {string[]} returns parent element.
+ * @param {string[]} matched - The list produced by `getParents` (leaf first).
+ * @returns {string[]} The reversed list (root first).
+ * @private
+ */
+function reverseToRoot(matched: string[]): string[] {
+    const result: string[] = [];
+    for (let i: number = matched.length - 1; i >= 0; i--) {
+        result.push(matched[i as number]);
+    }
+    return result;
+}
+
+/**
+ * Walks up the DOM from `element` collecting the labels of every ancestor list item,
+ * stopping when the tree view container is reached.
+ *
+ * @param {Element} element - The starting element.
+ * @param {string} text - The seed text (usually the starting node's label).
+ * @param {boolean} isId - When true, capture `data-uid` instead of a display label.
+ * @param {boolean} hasId - When true (and `isId` is false), capture `data-id` instead of `name`.
+ * @param {IFileManager} instance - The FileManager control instance used to resolve tree data.
+ * @returns {string[]} The ancestor labels in walk order (leaf first).
  * @private
  */
 export function getParents(element: Element, text: string, isId: boolean, hasId?: boolean, instance?: IFileManager): string[] {
@@ -143,9 +196,9 @@ export function getParents(element: Element, text: string, isId: boolean, hasId?
     return matched;
 }
 /**
- * Functions for generate path
+ * Rebuilds the FileManager `path` from `parent.pathId` using the parent entries stored in `parent.feParent`.
  *
- * @param {IFileManager} parent - specifies the parent element.
+ * @param {IFileManager} parent - The FileManager control instance.
  * @returns {void}
  * @private
  */
@@ -161,28 +214,29 @@ export function generatePath(parent: IFileManager): void {
 }
 
 /**
- * Functions for remove active element
+ * Clears the cut/copy state on the parent if a cut operation is active.
  *
- * @param {IFileManager} parent - specifies the parent element.
+ * @param {IFileManager} parent - The FileManager control instance.
  * @returns {void}
  * @private
  */
 export function removeActive(parent: IFileManager): void {
-    if (parent.isCut) {
-        removeBlur(parent);
-        parent.selectedNodes = [];
-        parent.actionRecords = [];
-        parent.enablePaste = false;
-        parent.notify(events.hidePaste, {});
+    if (!parent.isCut) {
+        return;
     }
+    removeBlur(parent);
+    parent.selectedNodes = [];
+    parent.actionRecords = [];
+    parent.enablePaste = false;
+    parent.notify(events.hidePaste, {});
 }
 
 /**
- * Selects active element in File Manager
+ * Marks the active elements as cut or copied and prepares them for the paste operation.
  *
- * @param {string} action - specifies the action.
- * @param {IFileManager} parent - specifies the parent element.
- * @returns {boolean} - returns active element.
+ * @param {string} action - `'cut'` or `'copy'`.
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @returns {boolean} `true` if there were active elements to act on, otherwise `false`.
  * @private
  */
 export function activeElement(action: string, parent: IFileManager): boolean {
@@ -190,49 +244,54 @@ export function activeElement(action: string, parent: IFileManager): boolean {
     parent.actionRecords = [];
     parent.activeElements = [];
     parent.notify(events.cutCopyInit, {});
-    if (parent.activeElements.length === 0) { return false; }
+    if (parent.activeElements.length === 0) {
+        return false;
+    }
     removeBlur(parent);
     const blurEle: Element[] = parent.activeElements;
-    if (parent.activeModule !== 'navigationpane') {
-        parent.targetPath = parent.path;
-    } else {
-        parent.targetPath = getParentPath(parent.path);
-    }
-    let i: number = 0;
+    parent.targetPath = (parent.activeModule !== 'navigationpane') ? parent.path : getParentPath(parent.path);
     if (blurEle) {
         getModule(parent, blurEle[0]);
         if (action === 'cut') {
-            while (i < blurEle.length) {
-                addBlur(blurEle[i as number]);
-                i++;
-            }
+            blurEle.forEach((el: Element) => addBlur(el));
         }
     }
-    i = 0;
     parent.selectedNodes = [];
     parent.enablePaste = true;
     parent.notify(events.showPaste, {});
-    while (i < parent.activeRecords.length) {
-        parent.actionRecords.push(parent.activeRecords[i as number]);
-        parent.selectedNodes.push(getValue('name', parent.activeRecords[i as number]));
-        i++;
-    }
-    if ((parent.breadcrumbbarModule.searchObj.element.value !== '' || parent.isFiltered) &&
-        parent.activeModule !== 'navigationpane') {
-        parent.selectedNodes = [];
-        parent.isSearchCut = true;
-        let i: number = 0;
-        while (i < parent.selectedItems.length) {
-            parent.selectedNodes.push(parent.selectedItems[i as number]);
-            i++;
-        }
-    }
+    parent.activeRecords.forEach((record: Object) => {
+        parent.actionRecords.push(record);
+        parent.selectedNodes.push(getValue('name', record));
+    });
+    applySearchCutSelection(parent);
     return true;
 }
+
 /**
- * Adds blur to the elements
+ * If the search box is non-empty (or results are filtered) and the active module is not the tree,
+ * synchronises `selectedNodes` with the user's search selections and flags `isSearchCut`.
  *
- * @param {Element} nodes - specifies the nodes.
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @returns {void}
+ * @private
+ */
+function applySearchCutSelection(parent: IFileManager): void {
+    const hasSearchText: boolean = parent.breadcrumbbarModule.searchObj.element.value !== '' || parent.isFiltered;
+    if (!hasSearchText || parent.activeModule === 'navigationpane') {
+        return;
+    }
+    parent.selectedNodes = [];
+    parent.isSearchCut = true;
+    parent.selectedItems.forEach((item: string) => parent.selectedNodes.push(item));
+}
+// =============================================================================
+// Section: Selection / cut / copy helpers
+// =============================================================================
+
+/**
+ * Marks a single element as blurred (cut-affected).
+ *
+ * @param {Element} nodes - The element to mark.
  * @returns {void}
  * @private
  */
@@ -241,49 +300,52 @@ export function addBlur(nodes: Element): void {
 }
 
 /**
- * Removes blur from elements
+ * Clears the blur class (or hover class when `hover` is passed) from all matching elements.
  *
- * @param {IFileManager} parent - specifies the parent element.
- * @param {string} hover - specifies the hover string.
+ * @param {IFileManager} parent - The FileManager control instance whose `element` is searched.
+ * @param {string} [hover] - When truthy, the hover class is cleared instead of the blur class.
  * @returns {void}
  * @private
  */
 export function removeBlur(parent?: IFileManager, hover?: string): void {
-    const blurEle: NodeListOf<Element> = (!hover) ? parent.element.querySelectorAll('.' + CLS.BLUR) :
-        parent.element.querySelectorAll('.' + CLS.HOVER);
-    let i: number = 0;
-    while (i < blurEle.length) {
-        blurEle[i as number].classList.remove((!hover) ? CLS.BLUR : CLS.HOVER);
-        i++;
+    const className: string = hover ? CLS.HOVER : CLS.BLUR;
+    const elements: NodeListOf<Element> = parent.element.querySelectorAll('.' + className);
+    for (let i: number = 0; i < elements.length; i++) {
+        elements[i as number].classList.remove(className);
     }
 }
 
 /**
- * Gets module name
+ * Resolves the active module name from the element's location in the layout.
  *
- * @param {IFileManager} parent - specifies the parent element.
- * @param {Element} element - specifies the element.
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {Element} element - The element to inspect.
  * @returns {void}
  * @private
  */
 export function getModule(parent: IFileManager, element: Element): void {
-    if (element) {
-        if (element.classList.contains(CLS.ROW)) {
-            parent.activeModule = 'detailsview';
-        } else if (closest(element, '.' + CLS.LARGE_ICON)) {
-            parent.activeModule = 'largeiconsview';
-        } else {
-            parent.activeModule = 'navigationpane';
-        }
+    if (!element) {
+        return;
+    }
+    if (element.classList.contains(CLS.ROW)) {
+        parent.activeModule = 'detailsview';
+    } else if (closest(element, '.' + CLS.LARGE_ICON)) {
+        parent.activeModule = 'largeiconsview';
+    } else {
+        parent.activeModule = 'navigationpane';
     }
 }
 
+// =============================================================================
+// Section: File-system search / layout
+// =============================================================================
+
 /**
- * Get all child items
+ * Recursively gathers all descendants of `parentId` from `parent.fileSystemData`.
  *
- * @param {IFileManager} parent - specifies the parent element.
- * @param {string | number} parentId - specifies the parent ID.
- * @returns {Object[]} An array of child items
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {string | number} parentId - The parent entry id whose children are gathered.
+ * @returns {Object[]} Flat array containing `parentId`'s direct children plus all transitive descendants.
  * @private
  */
 export function getAllChildItems(parent: IFileManager, parentId: number | string ): { [key: string]: Object }[] {
@@ -300,72 +362,143 @@ export function getAllChildItems(parent: IFileManager, parentId: number | string
 }
 
 /**
- * Gets module name
+ * Fires the `fileLoad` event for a newly rendered layout row/tile.
  *
- * @param {IFileManager} parent - specifies the parent element.
- * @param {string} value - specifies the value.
- * @param {boolean} isLayoutChange - specifies the layout change.
+ * Centralizes the payload construction that was previously duplicated inside
+ * `DetailsView.onRowDataBound` and `LargeIconsView.onItemCreated`. Pass the
+ * source DOM element, the bound file/folder data, and the view module name
+ * (`'DetailsView'` or `'LargeIconsView'`) so consumers can tell which layout
+ * produced the event.
+ *
+ * @param {IFileManager} parent - Host FileManager that owns the event.
+ * @param {HTMLElement} element - The DOM element representing the row/tile.
+ * @param {Object} fileDetails - The file/folder data bound to the element.
+ * @param {string} module - Originating view module name.
+ * @returns {void}
+ * @private
+ */
+export function notifyFileLoad(
+    parent: IFileManager, element: HTMLElement, fileDetails: Object, module: string
+): void {
+    const eventArgs: FileLoadEventArgs = { element: element, fileDetails: fileDetails, module: module };
+    parent.trigger('fileLoad', eventArgs);
+}
+
+
+/**
+ * Dispatches the search-input handler to the file-system or service-backed branch
+ * and resolves the layout/search event after the search text has been applied.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {string} value - The current search box value.
+ * @param {boolean} isLayoutChange - `true` when triggered by a layout change (vs. a keystroke).
  * @returns {void}
  * @private
  */
 export function searchWordHandler(parent: IFileManager, value: string, isLayoutChange: boolean): void {
-    let searchWord: string;
     if (value.length === 0 && !parent.isFiltered) {
         parent.notify(events.pathColumn, { args: parent });
     }
-
+    const eventName: string = isLayoutChange ? events.layoutChange : events.search;
     if (isFileSystemData(parent)) {
-        if (value === '') {
-            parent.itemData = parent.fileSystemData;
-            read(parent, isLayoutChange ? events.layoutChange : events.search, parent.path);
-        }
-        else {
-            parent.searchSettings.filterType = isNOU(parent.searchSettings.filterType) ? 'contains' : parent.searchSettings.filterType;
-            const currData: { [key: string]: Object } = getValue(parent.pathId[parent.pathId.length - 1], parent.feParent);
-            const parentId: number | string = getValue('id', currData);
-            const filteredData: { [key: string]: Object }[] = getAllChildItems(parent, parentId);
-            const data: Object[] = new DataManager(filteredData).
-                executeLocal(new Query().where('name', parent.searchSettings.filterType, value, parent.searchSettings.ignoreCase));
-            const searchValue: string = parent.searchSettings.ignoreCase ? value.toLowerCase() : value;
-            parent.itemData = data;
-            parent.responseData.error = null;
-            Search(parent, isLayoutChange ? events.layoutChange : events.search, parent.path, searchValue,
-                   parent.showHiddenItems, !parent.searchSettings.ignoreCase);
-        }
+        handleFileSystemSearch(parent, value, eventName);
         return;
     }
-    if (parent.searchSettings.filterType === 'startsWith') {
-        searchWord = value + '*';
-    } else if (parent.searchSettings.filterType === 'endsWith') {
-        searchWord = '*' + value;
-    } else {
-        searchWord = '*' + value + '*';
-    }
-    parent.searchWord = searchWord;
-    parent.itemData = [getPathObject(parent)];
-    if (value.length > 0) {
-        const caseSensitive: boolean = parent.searchSettings.ignoreCase;
-        const hiddenItems: boolean = parent.showHiddenItems;
-        Search(parent, isLayoutChange ? events.layoutChange : events.search, parent.path, searchWord, hiddenItems, !caseSensitive);
-    } else {
-        if (!parent.isFiltered) {
-            if (parent.isSortByClicked) {
-                parent.notify(events.layoutChange, { files: (parent.oldView === 'Details') ? parent.detailsviewModule.gridObj.dataSource : parent.largeiconsviewModule.allItems });
-                parent.isSortByClicked = false;
-            } else {
-                read(parent, isLayoutChange ? events.layoutChange : events.search, parent.path);
-            }
-        } else {
-            filter(parent, events.layoutChange);
-        }
-    }
+    handleServiceSearch(parent, value, eventName);
 }
 
 /**
- * Gets updated layout
+ * Applies the search query when the data source is a local file-system data manager.
  *
- * @param {IFileManager} parent - specifies the parent element.
- * @param {string} view - specifies the view.
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {string} value - The current search box value.
+ * @param {string} eventName - `events.layoutChange` or `events.search`.
+ * @returns {void}
+ * @private
+ */
+function handleFileSystemSearch(parent: IFileManager, value: string, eventName: string): void {
+    if (value === '') {
+        parent.itemData = parent.fileSystemData;
+        read(parent, eventName, parent.path);
+        return;
+    }
+    parent.searchSettings.filterType = isNOU(parent.searchSettings.filterType) ? 'contains' : parent.searchSettings.filterType;
+    const currData: { [key: string]: Object } = getValue(parent.pathId[parent.pathId.length - 1], parent.feParent);
+    const parentId: number | string = getValue('id', currData);
+    const filteredData: { [key: string]: Object }[] = getAllChildItems(parent, parentId);
+    const data: Object[] = new DataManager(filteredData).
+        executeLocal(new Query().where('name', parent.searchSettings.filterType, value, parent.searchSettings.ignoreCase));
+    const searchValue: string = parent.searchSettings.ignoreCase ? value.toLowerCase() : value;
+    parent.itemData = data;
+    parent.responseData.error = null;
+    Search(parent, eventName, parent.path, searchValue, parent.showHiddenItems, !parent.searchSettings.ignoreCase);
+}
+
+/**
+ * Applies the search query when the data source is a remote service.
+ * Wraps the value in the configured glob pattern (`startsWith`, `endsWith`, or `contains`).
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {string} value - The current search box value.
+ * @param {string} eventName - `events.layoutChange` or `events.search`.
+ * @returns {void}
+ * @private
+ */
+function handleServiceSearch(parent: IFileManager, value: string, eventName: string): void {
+    parent.searchWord = buildSearchGlob(value, parent.searchSettings.filterType);
+    parent.itemData = [getPathObject(parent)];
+    if (value.length > 0) {
+        Search(parent, eventName, parent.path, parent.searchWord, parent.showHiddenItems, !parent.searchSettings.ignoreCase);
+        return;
+    }
+    applyEmptySearchState(parent, eventName);
+}
+
+/**
+ * Builds the glob expression sent to the service for the configured `filterType`.
+ *
+ * @param {string} value - The raw search text.
+ * @param {string} filterType - `'startsWith' | 'endsWith' | 'contains' | undefined`.
+ * @returns {string} The glob-style search word.
+ * @private
+ */
+function buildSearchGlob(value: string, filterType: string): string {
+    if (filterType === 'startsWith') {
+        return value + '*';
+    }
+    if (filterType === 'endsWith') {
+        return '*' + value;
+    }
+    return '*' + value + '*';
+}
+
+/**
+ * Decides what to render after the search box has been cleared:
+ * restores the cached sort, re-reads the directory, or applies the current filter.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {string} eventName - `events.layoutChange` or `events.search`.
+ * @returns {void}
+ * @private
+ */
+function applyEmptySearchState(parent: IFileManager, eventName: string): void {
+    if (parent.isFiltered) {
+        filter(parent, events.layoutChange);
+        return;
+    }
+    if (parent.isSortByClicked) {
+        parent.notify(events.layoutChange, { files: (parent.oldView === 'Details') ? parent.detailsviewModule.gridObj.dataSource : parent.largeiconsviewModule.allItems });
+        parent.isSortByClicked = false;
+        return;
+    }
+    read(parent, eventName, parent.path);
+}
+
+/**
+ * Switches the FileManager to a different layout (Details/LargeIcons), preserving search selection when present.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {string} view - The new view name (e.g. `'Details'` or `'LargeIcons'`).
  * @returns {void}
  * @private
  */
@@ -375,20 +508,22 @@ export function updateLayout(parent: IFileManager, view: string): void {
     if (parent.breadcrumbbarModule.searchObj.element.value !== '' || parent.isFiltered) {
         parent.layoutSelectedItems = parent.selectedItems;
     }
-    let searchWord: string = '';
-    if (parent.breadcrumbbarModule.searchObj.element.value) {
-        searchWord = parent.breadcrumbbarModule.searchObj.element.value;
-    }
+    const searchWord: string = parent.breadcrumbbarModule.searchObj.element.value || '';
     parent.isLayoutChange = true;
     searchWordHandler(parent, searchWord, true);
 }
 
+// =============================================================================
+// Section: Layout / module routing
+// =============================================================================
+
 /* istanbul ignore next */
 /**
- * Gets updated layout
+ * Resolves `parent.targetModule` from the class ancestry of `element` (details, large icons,
+ * navigation pane, breadcrumb bar, or empty when no match is found).
  *
- * @param {IFileManager} parent - specifies the parent element.
- * @param {Element} element - specifies the element.
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {Element} element - The element under the drag/tap.
  * @returns {void}
  * @private
  */
@@ -412,9 +547,10 @@ export function getTargetModule(parent: IFileManager, element: Element): void {
 }
 /* istanbul ignore next */
 /**
- * refresh the layout
+ * Refreshes the current directory view. Shows the access-denied dialog if the user lacks
+ * read permission for the current path.
  *
- * @param {IFileManager} parent - specifies the parent element.
+ * @param {IFileManager} parent - The FileManager control instance.
  * @returns {void}
  * @private
  */
@@ -428,9 +564,9 @@ export function refresh(parent: IFileManager): void {
 }
 
 /**
- * open action in the layout
+ * Triggers an `openEnd` re-read of the current path.
  *
- * @param {IFileManager} parent - specifies the parent element.
+ * @param {IFileManager} parent - The FileManager control instance.
  * @returns {void}
  * @private
  */
@@ -439,10 +575,10 @@ export function openAction(parent: IFileManager): void {
 }
 
 /**
- * open action in the layout
+ * Returns the `feParent` entry that corresponds to the current path's leaf id.
  *
- * @param {IFileManager} parent - specifies the parent element.
- * @returns {Object} - returns the path data.
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @returns {Object} The current path's parent data record.
  * @private
  */
 export function getPathObject(parent: IFileManager): Object {
@@ -450,133 +586,162 @@ export function getPathObject(parent: IFileManager): Object {
 }
 
 /**
- * Copy files
+ * Marks the active elements for copy and updates `parent.fileAction` accordingly.
  *
- * @param {IFileManager} parent - specifies the parent element.
+ * @param {IFileManager} parent - The FileManager control instance.
  * @returns {void}
  * @private
  */
 export function copyFiles(parent: IFileManager): void {
-    if (!activeElement('copy', parent)) {
-        return;
-    } else {
+    if (activeElement('copy', parent)) {
         parent.fileAction = 'copy';
     }
 }
 
 /**
- * Cut files
+ * Marks the active elements for cut and updates `parent.fileAction` accordingly.
  *
- * @param {IFileManager} parent - specifies the parent element.
+ * @param {IFileManager} parent - The FileManager control instance.
  * @returns {void}
  * @private
  */
 export function cutFiles(parent: IFileManager): void {
-    if (!activeElement('cut', parent)) {
-        return;
-    } else {
+    if (activeElement('cut', parent)) {
         parent.isCut = true;
         parent.fileAction = 'move';
     }
 }
 
 /**
- * To add class for fileType
+ * Resolves the CSS icon class for a file or folder entry.
  *
- * @param {Object} file - specifies the file.
- * @returns {string} - returns the file type.
+ * @param {Object} file - The file/folder record (reads `isFile` and `type`).
+ * @returns {string} The CSS class name to apply to the entry's icon.
  * @private
  */
 export function fileType(file: Object): string {
-    const isFile: string = getValue('isFile', file);
-    if (!isFile) {
+    if (!getValue('isFile', file)) {
         return CLS.FOLDER;
     }
-    const imageFormat: string[] = ['bmp', 'dib', 'jpg', 'jpeg', 'jpe', 'jfif', 'gif', 'tif', 'tiff', 'png', 'ico'];
-    const audioFormat: string[] = ['mp3', 'wav', 'aac', 'ogg', 'wma', 'aif', 'fla', 'm4a'];
-    const videoFormat: string[] = ['webm', 'mkv', 'flv', 'vob', 'ogv', 'ogg', 'avi', 'wmv', 'mp4', '3gp'];
-    const knownFormat: string[] = ['css', 'exe', 'html', 'js', 'msi', 'pdf', 'pptx', 'ppt', 'rar', 'zip', 'txt', 'docx', 'doc',
-        'xlsx', 'xls', 'xml', 'rtf', 'php'];
-    let filetype: string = getValue('type', file);
-    filetype = filetype.toLowerCase();
-    if (filetype.indexOf('.') !== -1) {
-        filetype = filetype.split('.').join('');
+    const filetype: string = normaliseFileExtension(getValue('type', file));
+    if (IMAGE_FORMATS.indexOf(filetype) !== -1) {
+        return CLS.ICON_IMAGE;
     }
-    let iconType: string;
-    if (imageFormat.indexOf(filetype) !== -1) {
-        iconType = CLS.ICON_IMAGE;
-    } else if (audioFormat.indexOf(filetype) !== -1) {
-        iconType = CLS.ICON_MUSIC;
-    } else if (videoFormat.indexOf(filetype) !== -1) {
-        iconType = CLS.ICON_VIDEO;
-    } else if (knownFormat.indexOf(filetype) !== -1) {
-        iconType = 'e-fe-' + filetype;
-    } else {
-        iconType = 'e-fe-unknown e-fe-' + filetype;
+    if (AUDIO_FORMATS.indexOf(filetype) !== -1) {
+        return CLS.ICON_MUSIC;
     }
-    return iconType;
+    if (VIDEO_FORMATS.indexOf(filetype) !== -1) {
+        return CLS.ICON_VIDEO;
+    }
+    if (KNOWN_FORMATS.indexOf(filetype) !== -1) {
+        return 'e-fe-' + filetype;
+    }
+    return 'e-fe-unknown e-fe-' + filetype;
+}
+
+/**
+ * Lowercases and strips dots from a file extension so it can be matched against icon lists.
+ *
+ * @param {string} rawExtension - The raw extension (e.g. `'PNG'`, `'.png'`, `'archive.tar.gz'`).
+ * @returns {string} The normalised extension (e.g. `'png'`, `'archivetargz'`).
+ * @private
+ */
+function normaliseFileExtension(rawExtension: string): string {
+    const lowered: string = rawExtension.toLowerCase();
+    return lowered.indexOf('.') !== -1 ? lowered.split('.').join('') : lowered;
 }
 /* istanbul ignore next */
 /**
- * To get the image URL
+ * Builds the `beforeImageLoad` event arguments for the requested item.
+ * For file-system data the cached `imageUrl` is reused; for service data the
+ * URL is composed from the configured `ajaxSettings`.
  *
- * @param {IFileManager} parent - specifies the parent element.
- * @param {Object} item - specifies the item.
- * @returns {BeforeImageLoadEventArgs} - returns the eventargs.
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {Object} item - The item whose image URL is being requested.
+ * @returns {BeforeImageLoadEventArgs} The event arguments fired to `beforeImageLoad`.
  * @private
  */
 export function getImageUrl(parent: IFileManager, item: Object): BeforeImageLoadEventArgs {
-    let imgUrl: string = isFileSystemData(parent) ? getValue('imageUrl', item) : '';
     if (isFileSystemData(parent)) {
         const eventArgs: BeforeImageLoadEventArgs = {
             fileDetails: [item],
-            imageUrl: imgUrl,
+            imageUrl: getValue('imageUrl', item),
             useImageAsUrl: true
         };
         parent.trigger('beforeImageLoad', eventArgs);
         return eventArgs;
     }
+    return buildServiceImageEventArgs(parent, item);
+}
+
+/* istanbul ignore next */
+/**
+ * Fires the `beforeImageLoad` event for the service-data branch.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {Object} item - The item whose image URL is being requested.
+ * @returns {BeforeImageLoadEventArgs} The event arguments fired to `beforeImageLoad`.
+ * @private
+ */
+function buildServiceImageEventArgs(parent: IFileManager, item: Object): BeforeImageLoadEventArgs {
     const baseUrl: string = parent.ajaxSettings.getImageUrl ? parent.ajaxSettings.getImageUrl : parent.ajaxSettings.url;
-    const pathUrl: string = (baseUrl.indexOf('?') !== -1) ? '&path=' : '?path=';
+    const pathQuery: string = (baseUrl.indexOf('?') !== -1) ? '&path=' : '?path=';
     const fileName: string = encodeURIComponent(getValue('name', item));
     const fPath: string = getValue('filterPath', item);
-    if (parent.hasId) {
-        const imgId: string = getValue('id', item);
-        imgUrl = baseUrl + pathUrl + parent.path + '&id=' + imgId;
-    } else if (!isNOU(fPath)) {
-        imgUrl = baseUrl + pathUrl + encodeURIComponent(fPath.replace(/\\/g, '/')) + fileName;
-    } else {
-        imgUrl = baseUrl + pathUrl + parent.path + fileName;
-    }
-    imgUrl = imgUrl + '&time=' + (new Date().getTime()).toString();
-    const data: Object = { 'action': 'getImage', 'path': parent.path + fileName, 'id': getValue('id', item) };
+    const cacheBuster: string = '&time=' + (new Date().getTime()).toString();
+    const imageUrl: string = buildServiceImageUrl(parent, item, baseUrl, pathQuery, fileName, fPath) + cacheBuster;
     const ajaxSettings: Object = {
         url: baseUrl,
         type: 'POST',
         contentType: 'application/json',
         responseType: 'blob',
-        data: JSON.stringify(data),
+        data: JSON.stringify({ 'action': 'getImage', 'path': parent.path + fileName, 'id': getValue('id', item) }),
         onSuccess: null,
         onFailure: null,
         beforeSend: null
     };
     const eventArgs: BeforeImageLoadEventArgs = {
         fileDetails: [item],
-        imageUrl: imgUrl,
+        imageUrl: imageUrl,
         useImageAsUrl: true,
         ajaxSettings: ajaxSettings
     };
     parent.trigger('beforeImageLoad', eventArgs);
     return eventArgs;
 }
+
 /* istanbul ignore next */
 /**
- * Gets the full path
+ * Composes the service-side image URL for the requested item.
  *
- * @param {IFileManager} parent - specifies the parent element.
- * @param {Object} data - specifies the data.
- * @param {string} path - specifies the path.
- * @returns {string} - returns the image url.
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {Object} item - The item whose image URL is being requested.
+ * @param {string} baseUrl - The base ajax URL (either `getImageUrl` or `url`).
+ * @param {string} pathQuery - The `'?path='` or `'&path='` query prefix to use.
+ * @param {string} fileName - The URL-encoded file name.
+ * @param {string} fPath - The filter path attached to the item (may be undefined).
+ * @returns {string} The composed image URL without the cache-buster suffix.
+ * @private
+ */
+function buildServiceImageUrl(parent: IFileManager, item: Object, baseUrl: string, pathQuery: string,
+                              fileName: string, fPath: string): string {
+    if (parent.hasId) {
+        const imgId: string = getValue('id', item);
+        return baseUrl + pathQuery + parent.path + '&id=' + imgId;
+    }
+    if (!isNOU(fPath)) {
+        return baseUrl + pathQuery + encodeURIComponent(fPath.replace(/\\/g, '/')) + fileName;
+    }
+    return baseUrl + pathQuery + parent.path + fileName;
+}
+/* istanbul ignore next */
+/**
+ * Composes the full display path for a data entry, honouring the active `hasId` mode.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {Object} data - The data entry.
+ * @param {string} path - The current FileManager path (used when no filter path is set).
+ * @returns {string} The composed full path.
  * @private
  */
 export function getFullPath(parent: IFileManager, data: Object, path: string): string {
@@ -584,16 +749,16 @@ export function getFullPath(parent: IFileManager, data: Object, path: string): s
     const fPath: string = getValue(parent.hasId ? 'filterId' : 'filterPath', data);
     if (!isNOU(fPath)) {
         return fPath.replace(/\\/g, '/').replace(/^.*?(?=\/)/, '') + filePath;
-    } else {
-        return path + filePath;
     }
+    return path + filePath;
 }
+
 /**
- * Gets the name
+ * Returns the display name for a data entry, expanding to its search-context path when applicable.
  *
- * @param {IFileManager} parent - specifies the parent element.
- * @param {Object} data - specifies the data.
- * @returns {string} - returns the name.
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {Object} data - The data entry.
+ * @returns {string} The display name, prefixed by its search-context path when relevant.
  * @private
  */
 export function getName(parent: IFileManager, data: Object): string {
@@ -650,45 +815,82 @@ export function getObject(parent: IFileManager, key: string, value: string): Obj
  * @private
  */
 export function createEmptyElement(parent: IFileManager, element: HTMLElement, args: ReadArgs | SearchArgs): void {
-    let top: number;
     const layoutElement: Element = select('#' + parent.element.id + CLS.LAYOUT_ID, parent.element);
     const addressBarHeight: number = (<HTMLElement>select('#' + parent.element.id + CLS.BREADCRUMBBAR_ID, layoutElement)).offsetHeight;
-    top = (<HTMLElement>layoutElement).offsetHeight - addressBarHeight;
+    let top: number = (<HTMLElement>layoutElement).offsetHeight - addressBarHeight;
     if (parent.view === 'Details') {
         top = top - (<HTMLElement>select('.' + CLS.GRID_HEADER, layoutElement)).offsetHeight;
     }
-    if (isNOU(element.querySelector('.' + CLS.EMPTY))) {
-        const emptyDiv: Element = createElement('div', { className: CLS.EMPTY });
-        const emptyFolder: Element = createElement('div', { className: CLS.LARGE_EMPTY_FOLDER });
-        const emptyEle: Element = createElement('div', { className: CLS.EMPTY_CONTENT });
-        const dragFile: Element = createElement('div', { className: CLS.EMPTY_INNER_CONTENT });
-        if (parent.view === 'Details') {
-            element.querySelector('.' + CLS.GRID_VIEW).appendChild(emptyDiv);
-        } else {
-            element.appendChild(emptyDiv);
-        }
-        emptyDiv.appendChild(emptyFolder);
-        emptyDiv.appendChild(emptyEle);
-        emptyDiv.appendChild(dragFile);
+    ensureEmptyMarkup(parent, element);
+    const emptyDiv: HTMLElement = <HTMLElement>select('.' + CLS.EMPTY, element);
+    if (emptyDiv) {
+        const primaryKey: string = resolveEmptyMessageKey(parent, args);
+        emptyDiv.querySelector('.' + CLS.EMPTY_CONTENT).innerHTML = getLocaleText(parent, primaryKey);
+        const subKey: string = resolveEmptySubMessageKey(parent, primaryKey);
+        emptyDiv.querySelector('.' + CLS.EMPTY_INNER_CONTENT).innerHTML = subKey ? getLocaleText(parent, subKey) : '';
     }
-    if (element.querySelector('.' + CLS.EMPTY)) {
-        if (!isNOU(args.error)) {
-            element.querySelector('.' + CLS.EMPTY_CONTENT).innerHTML = getLocaleText(parent, 'Access-Denied');
-            element.querySelector('.' + CLS.EMPTY_INNER_CONTENT).innerHTML = getLocaleText(parent, 'Access-Details');
-        } else if (parent.isFiltered) {
-            element.querySelector('.' + CLS.EMPTY_CONTENT).innerHTML = getLocaleText(parent, 'Filter-Empty');
-            element.querySelector('.' + CLS.EMPTY_INNER_CONTENT).innerHTML = getLocaleText(parent, 'Filter-Key');
-        } else if (parent.breadcrumbbarModule.searchObj.element.value !== '') {
-            element.querySelector('.' + CLS.EMPTY_CONTENT).innerHTML = getLocaleText(parent, 'Search-Empty');
-            element.querySelector('.' + CLS.EMPTY_INNER_CONTENT).innerHTML = getLocaleText(parent, 'Search-Key');
-        } else {
-            element.querySelector('.' + CLS.EMPTY_CONTENT).innerHTML = getLocaleText(parent, 'Folder-Empty');
-            element.querySelector('.' + CLS.EMPTY_INNER_CONTENT).innerHTML = parent.uploadObj.dropArea == null ? getLocaleText(parent, '') : getLocaleText(parent, 'File-Upload');
-        }
+    top = (top - emptyDiv.offsetHeight) / 2;
+    emptyDiv.style.marginTop = top + 'px';
+}
+
+/**
+ * Builds the empty-state markup once if it isn't already inside `element`.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {HTMLElement} element - The container that should host the empty placeholder.
+ * @returns {void}
+ * @private
+ */
+function ensureEmptyMarkup(parent: IFileManager, element: HTMLElement): void {
+    if (!isNOU(element.querySelector('.' + CLS.EMPTY))) {
+        return;
     }
-    const eDiv: HTMLElement = <HTMLElement>select('.' + CLS.EMPTY, element);
-    top = (top - eDiv.offsetHeight) / 2;
-    eDiv.style.marginTop = top + 'px';
+    const emptyDiv: Element = createElement('div', { className: CLS.EMPTY });
+    emptyDiv.appendChild(createElement('div', { className: CLS.LARGE_EMPTY_FOLDER }));
+    emptyDiv.appendChild(createElement('div', { className: CLS.EMPTY_CONTENT }));
+    emptyDiv.appendChild(createElement('div', { className: CLS.EMPTY_INNER_CONTENT }));
+    const mountPoint: Element = parent.view === 'Details' ? element.querySelector('.' + CLS.GRID_VIEW) : element;
+    mountPoint.appendChild(emptyDiv);
+}
+
+/**
+ * Returns the locale key for the empty-state primary message based on context
+ * (error, filter, search, or default folder state).
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {ReadArgs | SearchArgs} args - The most recent read/search result.
+ * @returns {string} The locale key for the primary message.
+ * @private
+ */
+function resolveEmptyMessageKey(parent: IFileManager, args: ReadArgs | SearchArgs): string {
+    if (!isNOU(args.error)) {
+        return 'Access-Denied';
+    }
+    if (parent.isFiltered) {
+        return 'Filter-Empty';
+    }
+    if (parent.breadcrumbbarModule.searchObj.element.value !== '') {
+        return 'Search-Empty';
+    }
+    return 'Folder-Empty';
+}
+
+/**
+ * Returns the locale key for the empty-state secondary message based on the primary key.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {string} primaryKey - The locale key chosen for the primary message.
+ * @returns {string} The locale key for the secondary message.
+ * @private
+ */
+function resolveEmptySubMessageKey(parent: IFileManager, primaryKey: string): string {
+    switch (primaryKey) {
+    case 'Access-Denied': return 'Access-Details';
+    case 'Filter-Empty': return 'Filter-Key';
+    case 'Search-Empty': return 'Search-Key';
+    case 'Folder-Empty': return parent.uploadObj.dropArea == null ? '' : 'File-Upload';
+    default: return '';
+    }
 }
 
 /**
@@ -933,121 +1135,154 @@ export function openSearchFolder(parent: IFileManager, data: Object): void {
     read(parent, (parent.path !== parent.originalPath) ? events.initialEnd : events.finalizeEnd, parent.path);
 }
 
+// =============================================================================
+// Section: Paste / drag-and-drop helpers
+// =============================================================================
+
 /**
- * Paste handling function
+ * Resolves the paste target path, validates the move/copy against the sub-folder and
+ * same-folder rules, and either dispatches the paste operation or surfaces the matching dialog.
  *
- * @param {IFileManager} parent - specifies the parent element.
+ * @param {IFileManager} parent - The FileManager control instance.
  * @returns {void}
  * @private
  */
 export function pasteHandler(parent: IFileManager): void {
     parent.isDragDrop = false;
-    if (parent.selectedNodes.length !== 0 && parent.enablePaste) {
-        const path: string = (parent.folderPath === '') ? parent.path : parent.folderPath;
-        if (parent.activeModule === 'navigationpane' && !parent.selectedNodes[0].includes('/')) {
-            parent.targetPath = getTargetPath(parent, parent.actionRecords[0]);
-        }
-        const subFolder: boolean = validateSubFolder(parent, <{ [key: string]: Object; }[]>parent.actionRecords, path, parent.path);
-        if (!subFolder) {
-            if ((parent.fileAction === 'move' && parent.targetPath !== path) || parent.fileAction === 'copy') {
-                parent.notify(events.pasteInit, {});
-                paste(
-                    parent, parent.targetPath, parent.selectedNodes, path, parent.fileAction, [], parent.actionRecords);
-            } else {
-                parent.enablePaste = false;
-                parent.notify(events.hidePaste, {});
-                removeBlur(parent);
-                const result: ReadArgs = {
-                    files: null,
-                    error: {
-                        code: '402',
-                        message: getLocaleText(parent, 'Same-Folder-Error'),
-                        fileExists: null
-                    }
-                };
-                createDialog(parent, 'Error', result);
-            }
-        }
+    if (parent.selectedNodes.length === 0 || !parent.enablePaste) {
+        return;
     }
+    const path: string = (parent.folderPath === '') ? parent.path : parent.folderPath;
+    if (parent.activeModule === 'navigationpane' && !parent.selectedNodes[0].includes('/')) {
+        parent.targetPath = getTargetPath(parent, parent.actionRecords[0]);
+    }
+    const isInvalidMove: boolean = validateSubFolder(parent, <{ [key: string]: Object; }[]>parent.actionRecords, path, parent.path);
+    if (isInvalidMove) {
+        return;
+    }
+    if ((parent.fileAction === 'move' && parent.targetPath !== path) || parent.fileAction === 'copy') {
+        parent.notify(events.pasteInit, {});
+        paste(parent, parent.targetPath, parent.selectedNodes, path, parent.fileAction, [], parent.actionRecords);
+        return;
+    }
+    parent.enablePaste = false;
+    parent.notify(events.hidePaste, {});
+    removeBlur(parent);
+    showPasteErrorDialog(parent, 'Same-Folder-Error');
 }
 
 /**
- * Validates the sub folders
+ * Validates that none of the items being moved/copied is a sub-folder of the drop target,
+ * or the same folder as the drop target. Shows the appropriate dialog and returns `true`
+ * if the move should be blocked.
  *
- * @param {IFileManager} parent - specifies the parent element.
- * @param {'{ [key: string]: Object; }[]'} data - specifies the data.
- * @param {string} dropPath - specifies the drop path.
- * @param {string} dragPath - specifies the drag path.
- * @returns {boolean} - returns the validated sub folder.
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {Object[]} data - The records being moved or copied.
+ * @param {string} dropPath - The destination path.
+ * @param {string} dragPath - The source path.
+ * @returns {boolean} `true` if the move/copy is invalid and should be blocked.
  * @private
  */
 export function validateSubFolder(parent: IFileManager, data: { [key: string]: Object; }[], dropPath: string, dragPath: string): boolean {
-    let subFolder: boolean = false;
     for (let i: number = 0; i < data.length; i++) {
-        if (!getValue('isFile', data[i as number])) {
-            const tempTarget: string = getFullPath(parent, data[i as number], dragPath);
-            if (dropPath.indexOf(tempTarget) === 0) {
-                const result: ReadArgs = {
-                    files: null,
-                    error: {
-                        code: '402',
-                        message: getLocaleText(parent, 'Sub-Folder-Error'),
-                        fileExists: null
-                    }
-                };
-                createDialog(parent, 'Error', result);
-                subFolder = true;
-                break;
+        const record: { [key: string]: Object } = data[i as number];
+        if (!getValue('isFile', record)) {
+            if (isFolderDropIntoItself(parent, record, dropPath, dragPath)) {
+                showPasteErrorDialog(parent, 'Sub-Folder-Error');
+                return true;
             }
-        } else {
-            const name: Object = parent.dragData[i as number] ? parent.dragData[i as number].name : null;
-            const srcData: string = isFileSystemData(parent) ? name as string : parent.dragNodes[i as number];
-            let len: number = 0;
-            if (srcData) {
-                len = srcData.lastIndexOf('/');
-            }
-            let path: string = '';
-            if (len > 0) {
-                path = dragPath + srcData.substring(0, len + 1);
-            }
-            if (path === dropPath) {
-                const result: ReadArgs = {
-                    files: null,
-                    error: {
-                        code: '402',
-                        message: getLocaleText(parent, 'Same-Folder-Error'),
-                        fileExists: null
-                    }
-                };
-                createDialog(parent, 'Error', result);
-                subFolder = true;
-                break;
-            }
+            continue;
+        }
+        if (isFileDropIntoSameFolder(parent, i, dropPath, dragPath)) {
+            showPasteErrorDialog(parent, 'Same-Folder-Error');
+            return true;
         }
     }
-    return subFolder;
+    return false;
 }
 
 /**
- * Validates the drop handler
+ * Returns `true` if `record` represents a folder whose full path is a prefix of `dropPath`
+ * (i.e. dropping into one of its own descendants).
  *
- * @param {IFileManager} parent - specifies the parent element.
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {Object} record - The data record being moved.
+ * @param {string} dropPath - The destination path.
+ * @param {string} dragPath - The source path.
+ * @returns {boolean} `true` if the folder is being dropped into its own subtree.
+ * @private
+ */
+function isFolderDropIntoItself(parent: IFileManager, record: { [key: string]: Object }, dropPath: string, dragPath: string): boolean {
+    const tempTarget: string = getFullPath(parent, record, dragPath);
+    return dropPath.indexOf(tempTarget) === 0;
+}
+
+/**
+ * Returns `true` if the file at `index` is being dropped into the same folder it came from.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {number} index - The index of the file within the drag set.
+ * @param {string} dropPath - The destination path.
+ * @param {string} dragPath - The source path.
+ * @returns {boolean} `true` if the source and destination paths resolve to the same folder.
+ * @private
+ */
+function isFileDropIntoSameFolder(parent: IFileManager, index: number, dropPath: string, dragPath: string): boolean {
+    const name: Object = parent.dragData[index as number] ? parent.dragData[index as number].name : null;
+    const srcData: string = isFileSystemData(parent) ? name as string : parent.dragNodes[index as number];
+    if (!srcData) {
+        return false;
+    }
+    const len: number = srcData.lastIndexOf('/');
+    if (len <= 0) {
+        return false;
+    }
+    const sourceParentPath: string = dragPath + srcData.substring(0, len + 1);
+    return sourceParentPath === dropPath;
+}
+
+/**
+ * Shows the standard 402 paste-error dialog using the supplied locale key.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {string} localeKey - The locale key for the error message (e.g. `'Same-Folder-Error'`).
+ * @returns {void}
+ * @private
+ */
+function showPasteErrorDialog(parent: IFileManager, localeKey: string): void {
+    const result: ReadArgs = {
+        files: null,
+        error: {
+            code: '402',
+            message: getLocaleText(parent, localeKey),
+            fileExists: null
+        }
+    };
+    createDialog(parent, 'Error', result);
+}
+
+/**
+ * Handles a drag-drop completion. Normalises paths, validates against the sub-folder rules,
+ * and triggers the paste operation when the drop target is valid and distinct from the source.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
  * @returns {void}
  * @private
  */
 export function dropHandler(parent: IFileManager): void {
     parent.isDragDrop = true;
-    if (parent.dragData.length !== 0) {
-        parent.dragPath = parent.dragPath.replace(/\\/g, '/');
-        parent.dropPath = parent.dropPath.replace(/\\/g, '/');
-        const subFolder: boolean = validateSubFolder(parent, parent.dragData, parent.dropPath, parent.dragPath);
-        if (!subFolder && (parent.dragPath !== parent.dropPath)) {
-            parent.itemData = [parent.dropData];
-            paste(
-                parent, parent.dragPath, parent.dragNodes, parent.dropPath, 'move', [], parent.dragData);
-            parent.notify(events.pasteInit, {});
-        }
+    if (parent.dragData.length === 0) {
+        return;
     }
+    parent.dragPath = parent.dragPath.replace(/\\/g, '/');
+    parent.dropPath = parent.dropPath.replace(/\\/g, '/');
+    const isInvalidMove: boolean = validateSubFolder(parent, parent.dragData, parent.dropPath, parent.dragPath);
+    if (isInvalidMove || parent.dragPath === parent.dropPath) {
+        return;
+    }
+    parent.itemData = [parent.dropData];
+    paste(parent, parent.dragPath, parent.dragNodes, parent.dropPath, 'move', [], parent.dragData);
+    parent.notify(events.pasteInit, {});
 }
 
 /**
@@ -1067,11 +1302,12 @@ export function getParentPath(oldPath: string): string {
 }
 
 /**
- * Gets the directory path
+ * Composes the directory path for a server `cwd` payload, honouring `hasId`/`filterId` and
+ * file-system vs service data sources.
  *
- * @param {IFileManager} parent - specifies the parent.
- * @param {ReadArgs} args - returns the read arguements.
- * @returns {string} - returns the directory path
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {ReadArgs} args - The server response whose `cwd` is being read.
+ * @returns {string} The composed directory path.
  * @private
  */
 export function getDirectoryPath(parent: IFileManager, args: ReadArgs): string {
@@ -1080,62 +1316,96 @@ export function getDirectoryPath(parent: IFileManager, args: ReadArgs): string {
     if (!isNOU(fPath) && isFileSystemData(parent) && fPath !== '' && fPath !== '\\') {
         fPath = '\\' + args.cwd.parentId + '\\';
     }
-    if (!isNOU(fPath)) {
-        if (fPath === '') {
-            return '/';
-        }
-        return fPath.replace(/\\/g, '/').replace(/^.*?(?=\/)/, '') + filePath;
-    } else {
+    if (isNOU(fPath)) {
         return isFileSystemData(parent) ? filePath : parent.path + filePath;
     }
+    if (fPath === '') {
+        return '/';
+    }
+    return fPath.replace(/\\/g, '/').replace(/^.*?(?=\/)/, '') + filePath;
 }
 
 /**
- * Gets the do paste path
+ * Finalises a paste operation: clears duplicates, accumulates paste nodes, fires `success`,
+ * and re-reads the affected directories (drop path, current path, or both).
  *
- * @param {IFileManager} parent - specifies the parent.
- * @param {string} operation - specifies the operations.
- * @param {ReadArgs} result - returns the result.
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {string} operation - `'move'` or `'copy'`.
+ * @param {ReadArgs} result - The paste operation result returned by the service.
  * @returns {void}
  * @private
  */
 export function doPasteUpdate(parent: IFileManager, operation: string, result: ReadArgs): void {
-    if (operation === 'move') {
-        if (!parent.isDragDrop) {
-            parent.enablePaste = false;
-            parent.notify(events.hidePaste, {});
-            parent.notify(events.cutEnd, result);
-        } else {
-            parent.notify(events.dragEnd, result);
-        }
-    }
+    notifyMoveResult(parent, operation, result);
     if (parent.duplicateItems.length === 0) {
         parent.pasteNodes = [];
     }
-    const flag: boolean = false;
-    for (let count: number = 0; (count < result.files.length) && !flag; count++) {
-        parent.pasteNodes.push(<string>result.files[count as number][parent.hasId ? 'id' : 'name']);
-        if (parent.isDragDrop) {
-            parent.droppedObjects.push(result.files[count as number]);
-        }
-    }
+    accumulatePasteNodes(parent, result);
     parent.duplicateItems = [];
     parent.duplicateRecords = [];
-    if (parent.isDragDrop && !parent.isPasteError) {
-        parent.isDropEnd = true;
-    } else {
-        parent.isDropEnd = false;
-    }
+    parent.isDropEnd = parent.isDragDrop && !parent.isPasteError;
     parent.trigger('success', { action: operation, result: result });
+    refreshAfterPaste(parent);
+}
+
+/**
+ * Fires the appropriate cut/drag end event for a move operation.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {string} operation - `'move'` or `'copy'`.
+ * @param {ReadArgs} result - The paste operation result.
+ * @returns {void}
+ * @private
+ */
+function notifyMoveResult(parent: IFileManager, operation: string, result: ReadArgs): void {
+    if (operation !== 'move') {
+        return;
+    }
+    if (!parent.isDragDrop) {
+        parent.enablePaste = false;
+        parent.notify(events.hidePaste, {});
+        parent.notify(events.cutEnd, result);
+        return;
+    }
+    parent.notify(events.dragEnd, result);
+}
+
+/**
+ * Appends each pasted file to `pasteNodes` and, for drag-drops, to `droppedObjects`.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {ReadArgs} result - The paste operation result whose `files` are appended.
+ * @returns {void}
+ * @private
+ */
+function accumulatePasteNodes(parent: IFileManager, result: ReadArgs): void {
+    for (let count: number = 0; count < result.files.length; count++) {
+        const file: Object = result.files[count as number];
+        parent.pasteNodes.push(<string>getValue(parent.hasId ? 'id' : 'name', file));
+        if (parent.isDragDrop) {
+            parent.droppedObjects.push(file);
+        }
+    }
+}
+
+/**
+ * Decides which directories need to be re-read after a paste and triggers the appropriate read.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @returns {void}
+ * @private
+ */
+function refreshAfterPaste(parent: IFileManager): void {
     if (parent.isDragDrop && parent.path !== parent.dropPath) {
         readDropPath(parent);
-    } else if (!parent.isDragDrop || (parent.path === parent.dragPath) || (parent.path === parent.dropPath)
-        || parent.isSearchDrag) {
+        return;
+    }
+    if (!parent.isDragDrop || parent.path === parent.dragPath || parent.path === parent.dropPath || parent.isSearchDrag) {
         parent.isPathDrag = false;
         read(parent, events.pasteEnd, parent.path);
-    } else {
-        readDropPath(parent);
+        return;
     }
+    readDropPath(parent);
 }
 
 /**
@@ -1230,75 +1500,115 @@ export function getDuplicateData(parent: IFileManager, name: string): object {
 }
 
 /**
- * Gets the create the virtual drag element
+ * Builds the visual clone element shown under the cursor while a drag is in progress
+ * and attaches it to `parent.element`.
  *
- * @param {IFileManager} parent - specifies the parent.
+ * @param {IFileManager} parent - The FileManager control instance.
  * @returns {void}
  * @private
  */
 export function createVirtualDragElement(parent: IFileManager): void {
-    parent.isSearchDrag = false;
-    if (parent.breadcrumbbarModule.searchObj.element.value !== '') { parent.isSearchDrag = true; }
+    parent.isSearchDrag = parent.breadcrumbbarModule.searchObj.element.value !== '';
     if (parent.activeModule !== 'navigationpane') {
-        parent.dragNodes = [];
-        let i: number = 0;
-        while (i < parent.selectedItems.length) {
-            parent.dragNodes.push(parent.selectedItems[i as number]);
-            i++;
-        }
-        if (parent.selectedItems.length === 0 && parent.dragData && parent.dragData.length === 1) {
-            parent.dragNodes.push(getItemName(parent, parent.dragData[0]));
-        }
+        populateDragNodes(parent);
     }
+    const clone: HTMLElement = parent.createElement('div', { className: CLS.CLONE });
+    if (isCustomDragTemplate(parent)) {
+        renderTemplateClone(parent, clone);
+    } else {
+        renderDefaultClone(parent, clone);
+    }
+    appendCountBadge(parent, clone);
+    parent.virtualDragElement = clone;
+    parent.element.appendChild(parent.virtualDragElement);
+}
 
-    const ele: HTMLElement = parent.createElement('div', {
-        className: CLS.CLONE
-    });
+/**
+ * Seeds `parent.dragNodes` from the current selection, falling back to the drag origin name
+ * when no item is selected.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @returns {void}
+ * @private
+ */
+function populateDragNodes(parent: IFileManager): void {
+    parent.dragNodes = [];
+    parent.selectedItems.forEach((item: string) => parent.dragNodes.push(item));
+    if (parent.selectedItems.length === 0 && parent.dragData && parent.dragData.length === 1) {
+        parent.dragNodes.push(getItemName(parent, parent.dragData[0]));
+    }
+}
+
+/**
+ * Returns whether the active view uses a custom large-icons or navigation-pane template.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @returns {boolean} `true` if a custom template should be cloned for the drag.
+ * @private
+ */
+function isCustomDragTemplate(parent: IFileManager): boolean {
     const isLargeIconsTemplate: boolean = parent.activeModule === 'largeiconsview' && !isNullOrUndefined(parent.largeIconsTemplate);
     const isNavigationPaneTemplate: boolean = parent.activeModule === 'navigationpane' && !isNullOrUndefined(parent.navigationPaneTemplate);
-    const hasCustomTemplate: boolean = isLargeIconsTemplate || isNavigationPaneTemplate;
+    return isLargeIconsTemplate || isNavigationPaneTemplate;
+}
 
-    if (hasCustomTemplate) {
-        const dragLi: Element = parent.activeElements[0];
-        const rawClone: HTMLElement = dragLi.cloneNode(true) as HTMLElement;
-        const templateClone: HTMLElement = parent.createElement('div');
-        templateClone.innerHTML = rawClone.innerHTML;
-        ele.appendChild(templateClone);
-        ele.classList.add('e-fm-template');
+/**
+ * Clones the source element's HTML into `clone` and tags it for the drag overlay.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {HTMLElement} clone - The clone container being assembled.
+ * @returns {void}
+ * @private
+ */
+function renderTemplateClone(parent: IFileManager, clone: HTMLElement): void {
+    const dragLi: Element = parent.activeElements[0];
+    const rawClone: HTMLElement = dragLi.cloneNode(true) as HTMLElement;
+    const templateClone: HTMLElement = parent.createElement('div');
+    templateClone.innerHTML = rawClone.innerHTML;
+    clone.appendChild(templateClone);
+    clone.classList.add('e-fm-template');
+}
 
-        if (parent.dragNodes.length > 1) {
-            const badge: HTMLElement = parent.createElement('span', {
-                className: 'e-fe-count e-fm-template',
-                innerHTML: (parent.dragNodes.length).toString(10)
-            });
-            ele.appendChild(badge);
-        }
-    } else {
-        const cloneIcon: HTMLElement = parent.createElement('div', {
-            className: 'e-fe-icon ' + fileType(parent.dragData[0])
-        });
-        const cloneName: HTMLElement = parent.createElement('div', {
-            className: 'e-fe-name',
-            innerHTML: <string>parent.dragData[0].name
-        });
-        const virtualEle: HTMLElement = parent.createElement('div', {
-            className: 'e-fe-content'
-        });
-        virtualEle.appendChild(cloneIcon);
-        virtualEle.appendChild(cloneName);
-        ele.appendChild(virtualEle);
+/**
+ * Renders the default icon-and-name drag clone.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {HTMLElement} clone - The clone container being assembled.
+ * @returns {void}
+ * @private
+ */
+function renderDefaultClone(parent: IFileManager, clone: HTMLElement): void {
+    const cloneIcon: HTMLElement = parent.createElement('div', {
+        className: 'e-fe-icon ' + fileType(parent.dragData[0])
+    });
+    const cloneName: HTMLElement = parent.createElement('div', {
+        className: 'e-fe-name',
+        innerHTML: <string>parent.dragData[0].name
+    });
+    const content: HTMLElement = parent.createElement('div', { className: 'e-fe-content' });
+    content.appendChild(cloneIcon);
+    content.appendChild(cloneName);
+    clone.appendChild(content);
+}
 
-        if (parent.dragNodes.length > 1) {
-            const badge: HTMLElement = parent.createElement('span', {
-                className: 'e-fe-count',
-                innerHTML: (parent.dragNodes.length).toString(10)
-            });
-            ele.appendChild(badge);
-        }
+/**
+ * Appends the "N items" badge to the clone when more than one item is being dragged.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {HTMLElement} clone - The clone container being assembled.
+ * @returns {void}
+ * @private
+ */
+function appendCountBadge(parent: IFileManager, clone: HTMLElement): void {
+    if (parent.dragNodes.length <= 1) {
+        return;
     }
-
-    parent.virtualDragElement = ele;
-    parent.element.appendChild(parent.virtualDragElement);
+    const isTemplate: boolean = clone.classList.contains('e-fm-template');
+    const badge: HTMLElement = parent.createElement('span', {
+        className: isTemplate ? 'e-fe-count e-fm-template' : 'e-fe-count',
+        innerHTML: (parent.dragNodes.length).toString(10)
+    });
+    clone.appendChild(badge);
 }
 
 /**
@@ -1421,27 +1731,43 @@ export function removeItemClass(parent: IFileManager, value: string): void {
 }
 
 /**
- * Remove item class handler
+ * Auto-scrolls `scrollParent` vertically when `clientY` is within
+ * {@link SCROLL_EDGE_THRESHOLD} pixels of the parent's top or bottom edge.
+ * The scroll step depends on `parent.targetModule` and the height of one row.
  *
- * @param {Element} scrollParent - specifies the scrolling target.
- * @param {IFileManager} parent - specifies the parent.
- * @param {string} nodeClass - specifies the node class.
- * @param {number} clientY - specifies the vertical (Y) coordinate of the mouse cursor position relative to the target element.
+ * @param {Element} scrollParent - The element that should be scrolled.
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {string} nodeClass - The class used to look up a representative row inside `scrollParent`.
+ * @param {number} clientY - The mouse Y coordinate relative to the viewport.
  * @returns {void}
  * @private
  */
 export function scrollHandler(scrollParent: Element, parent: IFileManager, nodeClass: string, clientY: number): void {
-    let position: number;
-    const elementData: DOMRect | ClientRect = scrollParent.getBoundingClientRect();
     const node: HTMLElement = select('.' + nodeClass, scrollParent);
-    if ((clientY >= (elementData.top + scrollParent.clientHeight - 30)) && !isNullOrUndefined(node)) {
-        position = (parent.targetModule === 'navigationpane' || parent.targetModule === 'detailsview') ? node.offsetHeight / 2.5 : node.offsetHeight / 4.5;
-        scrollParent.scrollBy(0, position);
+    if (isNullOrUndefined(node)) {
+        return;
     }
-    if (!isNullOrUndefined(node) && (clientY <= (elementData.top + 30))) {
-        position = (parent.targetModule === 'navigationpane' || parent.targetModule === 'detailsview') ? node.offsetHeight / 2.5 : node.offsetHeight / 4.5;
-        scrollParent.scrollBy(0, -position);
+    const elementData: DOMRect | ClientRect = scrollParent.getBoundingClientRect();
+    const step: number = computeAutoScrollStep(parent, node);
+    if (clientY >= (elementData.top + scrollParent.clientHeight - SCROLL_EDGE_THRESHOLD)) {
+        scrollParent.scrollBy(0, step);
+    } else if (clientY <= (elementData.top + SCROLL_EDGE_THRESHOLD)) {
+        scrollParent.scrollBy(0, -step);
     }
+}
+
+/**
+ * Computes the vertical scroll step (in pixels) used by {@link scrollHandler},
+ * biased slightly larger for navigation-pane and details-view targets.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {HTMLElement} node - The representative row used to measure `offsetHeight`.
+ * @returns {number} The scroll step (positive number of pixels).
+ * @private
+ */
+function computeAutoScrollStep(parent: IFileManager, node: HTMLElement): number {
+    const isListLikeTarget: boolean = parent.targetModule === 'navigationpane' || parent.targetModule === 'detailsview';
+    return node.offsetHeight / (isListLikeTarget ? 2.5 : 4.5);
 }
 
 /**
@@ -1470,7 +1796,7 @@ export function draggingHandler(parent: IFileManager, args: DragEventArgs): void
         node.classList.add(CLS.HOVER, CLS.DROP_FOLDER);
         canDrop = true;
         /* istanbul ignore next */
-        parent.treeExpandTimer = window.setTimeout(() => { parent.notify(events.dragging, args); }, 800);
+        parent.treeExpandTimer = window.setTimeout(() => { parent.notify(events.dragging, args); }, TREE_EXPAND_DELAY_MS);
         scrollParent = parent.navigationpaneModule.treeObj.element.parentElement;
         scrollHandler(scrollParent, parent, 'e-level-2', args.event.y);
     } else if (parent.targetModule === 'detailsview') {
@@ -1671,64 +1997,86 @@ export function getAccessClass(data: Object): string {
     return !hasReadAccess(data) ? 'e-fe-locked e-fe-hidden' : 'e-fe-locked';
 }
 
+// =============================================================================
+// Section: Permission checks
+// =============================================================================
+
 /**
- * Check read access handler
+ * Returns whether `data` may be read.
+ * When no `permission` object is attached, the entry is treated as fully accessible.
  *
- * @param {Object} data - specifies the data.
- * @returns {boolean} - returns read access.
+ * @param {Object} data - The data record.
+ * @returns {boolean} `true` if no permission is set or `permission.read` is truthy.
  * @private
  */
 export function hasReadAccess(data: Object): boolean {
     const permission: Object = getValue('permission', data);
-    return (permission && !getValue('read', permission)) ? false : true;
+    return !permission || !!getValue('read', permission);
 }
 
 /**
- * Check edit access handler
+ * Returns whether `data` may be edited.
+ * Requires both `permission.read` and `permission.write`; unrestricted when no `permission`.
  *
- * @param {Object} data - specifies the data.
- * @returns {boolean} - returns edit access.
+ * @param {Object} data - The data record.
+ * @returns {boolean} `true` if no permission is set or both read and write are allowed.
  * @private
  */
 export function hasEditAccess(data: Object): boolean {
-    const permission: Object = getValue('permission', data);
-    return permission ? ((getValue('read', permission) && getValue('write', permission))) : true;
+    return hasReadAndFlag(data, 'write');
 }
 
 /**
- * Check content access handler
+ * Returns whether `data` may have its contents written (folder upload/rename of children).
+ * Requires both `permission.read` and `permission.writeContents`; unrestricted when no `permission`.
  *
- * @param {Object} data - specifies the data.
- * @returns {boolean} - returns content access.
+ * @param {Object} data - The data record.
+ * @returns {boolean} `true` if no permission is set or both read and writeContents are allowed.
  * @private
  */
 export function hasContentAccess(data: Object): boolean {
-    const permission: Object = getValue('permission', data);
-    return permission ? ((getValue('read', permission) && getValue('writeContents', permission))) : true;
+    return hasReadAndFlag(data, 'writeContents');
 }
 
 /**
- * Check upload access handler
+ * Returns whether `data` may receive uploads.
+ * Requires both `permission.read` and `permission.upload`; unrestricted when no `permission`.
  *
- * @param {Object} data - specifies the data.
- * @returns {boolean} - returns upload access.
+ * @param {Object} data - The data record.
+ * @returns {boolean} `true` if no permission is set or both read and upload are allowed.
  * @private
  */
 export function hasUploadAccess(data: Object): boolean {
-    const permission: Object = getValue('permission', data);
-    return permission ? ((getValue('read', permission) && getValue('upload', permission))) : true;
+    return hasReadAndFlag(data, 'upload');
 }
 
 /**
- * Check download access handler
+ * Returns whether `data` may be downloaded.
+ * Requires both `permission.read` and `permission.download`; unrestricted when no `permission`.
  *
- * @param {Object} data - specifies the data.
- * @returns {boolean} - returns download access.
+ * @param {Object} data - The data record.
+ * @returns {boolean} `true` if no permission is set or both read and download are allowed.
  * @private
  */
 export function hasDownloadAccess(data: Object): boolean {
+    return hasReadAndFlag(data, 'download');
+}
+
+/**
+ * Common permission predicate: returns `true` when no `permission` is attached,
+ * or when both `permission.read` and `permission[flag]` are truthy.
+ *
+ * @param {Object} data - The data record.
+ * @param {string} flag - The companion permission flag (e.g. `'write'`, `'download'`).
+ * @returns {boolean} `true` if access is permitted under the requested flag.
+ * @private
+ */
+function hasReadAndFlag(data: Object, flag: string): boolean {
     const permission: Object = getValue('permission', data);
-    return permission ? ((getValue('read', permission) && getValue('download', permission))) : true;
+    if (!permission) {
+        return true;
+    }
+    return !!(getValue('read', permission) && getValue(flag, permission));
 }
 
 /**
@@ -1795,52 +2143,79 @@ export function getTargetPath(parent: IFileManager, itemData: Object): string {
     }
 }
 /**
- * Access control handler
+ * Validates access for each item in `itemData` against the requested action. On the first
+ * denial, populates `parent.responseData.error` and returns the access message.
  *
- * @param {IFileManager} parent - specifies the parent.
- * @param {Object[]} itemData - specifies the item elements.
- * @param {string} action - specifies the action.
- * @param {boolean} isPathPermision - specifies the path permission.
- * @returns {string} returns the path.
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {Object[]} itemData - The records being acted upon.
+ * @param {string} action - The action key (e.g. `'copy'`, `'read'`, `'writeContents'`).
+ * @param {boolean} isPathPermision - When `true`, validates against path-level read/writeContents;
+ * when `false`, validates against read + (copy | write) for the requested action.
+ * @returns {string} The empty string when all items have access; otherwise the access denial message.
  * @private
  */
 export function getAccessDetails(parent: IFileManager, itemData: Object[], action: string, isPathPermision: boolean): string {
     let accessMessage: string = '';
-    for (let i: number = 0; i < itemData.length; i++){
-        let permission: object = getValue('permission', itemData[i as number]);
-        if (permission == null) {
-            permission = undefined;
+    for (let i: number = 0; i < itemData.length; i++) {
+        const item: Object = itemData[i as number];
+        const permission: object = getValue('permission', item) || undefined;
+        accessMessage = resolveAccessMessage(parent, item, permission, action, isPathPermision);
+        if (accessMessage === '') {
+            continue;
         }
-        if (isPathPermision) {
-            if (permission && (!getValue('read', permission) || !getValue('writeContents', permission))) {
-                accessMessage = getValue('message', getValue('permission', itemData[i as number]));
-                if (accessMessage === '') {
-                    accessMessage = getLocaleText(parent, 'Access-Message').replace('{0}', getValue('name', itemData[i as number])).replace('{1}', 'writeContents');
-                }
-            }
-        }
-        else {
-            const copyOrMovePermission: boolean = action === 'copy' ? getValue('copy', permission) : getValue('write', permission);
-            if (permission && (!getValue('read', permission) || !copyOrMovePermission)) {
-                accessMessage = getValue('message', getValue('permission', itemData[i as number]));
-                if (accessMessage === '') {
-                    accessMessage = getLocaleText(parent, 'Access-Message').replace('{0}', getValue('name', itemData[i as number])).replace('{1}', action);
-                }
-            }
-        }
-        if (accessMessage !== '') {
-            parent.responseData = {
-                cwd: null,
-                details: null,
-                error: {
-                    code: '401',
-                    message: accessMessage,
-                    fileExists: null
-                },
-                files: null
-            };
-            break;
-        }
+        parent.responseData = buildAccessDeniedResponse(accessMessage);
+        break;
     }
     return accessMessage;
+}
+
+/**
+ * Resolves the access denial message for a single item, or returns `''` when access is granted.
+ *
+ * @param {IFileManager} parent - The FileManager control instance.
+ * @param {Object} item - The data record.
+ * @param {object} permission - The permission object (may be `undefined`).
+ * @param {string} action - The action key.
+ * @param {boolean} isPathPermision - When `true`, validates against path-level permissions.
+ * @returns {string} The empty string when access is granted; otherwise the access denial message.
+ * @private
+ */
+function resolveAccessMessage(parent: IFileManager, item: Object, permission: object, action: string, isPathPermision: boolean): string {
+    if (!permission) {
+        return '';
+    }
+    if (isPathPermision) {
+        if (getValue('read', permission) && getValue('writeContents', permission)) {
+            return '';
+        }
+    } else {
+        const copyOrMovePermission: boolean = action === 'copy' ? getValue('copy', permission) : getValue('write', permission);
+        if (getValue('read', permission) && copyOrMovePermission) {
+            return '';
+        }
+    }
+    const message: string = getValue('message', getValue('permission', item));
+    const fallbackAction: string = isPathPermision ? 'writeContents' : action;
+    return message !== '' ? message
+        : getLocaleText(parent, 'Access-Message').replace('{0}', getValue('name', item)).replace('{1}', fallbackAction);
+}
+
+/**
+ * Builds the standard 401 access-denied response payload.
+ *
+ * @param {string} message - The access denial message.
+ * @returns {Object} The response payload to assign to `parent.responseData`.
+ * @private
+ */
+function buildAccessDeniedResponse(message: string): { [key: string]: Object; } {
+    return {
+        cwd: null,
+        details: null,
+        error: {
+            code: '401',
+            message: message,
+            fileExists: null
+        },
+        files: null
+    };
 }

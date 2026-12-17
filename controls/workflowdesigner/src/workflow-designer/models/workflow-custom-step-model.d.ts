@@ -38,7 +38,7 @@ export interface WorkflowCustomFieldValidationModel {
      *
      * @default ''
      */
-    pattern?: string;
+    regex?: string;
 
 }
 
@@ -112,13 +112,6 @@ export interface WorkflowCustomFieldDefinitionModel {
     disabled?: boolean;
 
     /**
-     * Defines whether the field can be read but not changed.
-     *
-     * @default false
-     */
-    readOnly?: boolean;
-
-    /**
      * Defines the hint displayed in an empty field.
      *
      * @default ''
@@ -133,7 +126,7 @@ export interface WorkflowCustomFieldDefinitionModel {
     description?: string;
 
     /**
-     * Defines the choices of a `DropDownList`, `MultiSelect` or `RadioButton` field.
+     * Defines the choices of a `DropDownList` or `RadioButton` field.
      *
      * @default []
      */
@@ -154,7 +147,7 @@ export interface WorkflowCustomFieldDefinitionModel {
 export interface WorkflowCustomStepDefinitionModel {
 
     /**
-     * Defines the stable identifier of the custom step. It must be unique within `custom` and is
+     * Defines the stable identifier of the custom step. It must be unique within `customSteps` and is
      * stored in the `customStepId` of every step created from it.
      *
      * @default ''
@@ -162,11 +155,11 @@ export interface WorkflowCustomStepDefinitionModel {
     id?: string;
 
     /**
-     * Defines the name displayed in the step collection and used as the name of new steps.
+     * Defines the label displayed in the step collection and used as the label of new steps.
      *
      * @default ''
      */
-    name?: string;
+    label?: string;
 
     /**
      * Defines the description displayed as the tooltip of the step in the step collection.
@@ -174,13 +167,6 @@ export interface WorkflowCustomStepDefinitionModel {
      * @default ''
      */
     description?: string;
-
-    /**
-     * Defines the icon CSS class displayed for the step.
-     *
-     * @default ''
-     */
-    iconCss?: string;
 
     /**
      * Defines the fields displayed in the property panel of the step.
@@ -197,7 +183,7 @@ export interface WorkflowCustomStepDefinitionModel {
     size?: WorkflowSize;
 
     /**
-     * Defines the appearance of new steps.
+     * Defines the appearance of new steps. `appearance.iconCss` sets the icon displayed in the step collection and on new steps.
      *
      * @default {}
      */

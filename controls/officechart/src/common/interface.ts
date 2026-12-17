@@ -7,6 +7,7 @@ import { ChartTheme } from '@syncfusion/ej2-charts';
 import { DEFAULT_LABEL_SIZE, DEFAULT_MAJOR_TICK_WIDTH } from './constant';
 import { IChartRenderOptions } from '../renderers/chart-renderer';
 
+
 export interface MajorTickLinesModel {
     width?: number;
 }

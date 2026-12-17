@@ -3,6 +3,8 @@ import { TextBox } from '@syncfusion/ej2-inputs';
 import { RadioButton } from '@syncfusion/ej2-buttons';
 import { CustomValidationEngine } from '@syncfusion/ej2-form-renderer';
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 /** @private */
 export interface CustomValidationRule {
     condition?: any;
@@ -51,10 +53,10 @@ export class CustomValidationEditor {
         this.logicalOp = 'and';
         this.rules = [];
         this.availableFields = (props.componentFields || [])
-            .filter(function (component: any) {
+            .filter(function (component: any): boolean {
                 return component && component.name !== props.excludeFieldId;
             })
-            .map(function (component: any) {
+            .map(function (component: any): string {
                 return component.name;
             });
         this.rootElement = null;
@@ -65,7 +67,7 @@ export class CustomValidationEditor {
     private initializeExistingRules(): void {
         const existingRules: CustomValidationRule[] = this.props.existingRules || [];
         if (existingRules.length > 0 && existingRules[0].expression) {
-            const parsed = this.validationEngine.parseExpression(existingRules[0].expression);
+            const parsed: any = this.validationEngine.parseExpression(existingRules[0].expression);
             if (parsed) {
                 this.errorMessage = parsed.errorMessage;
                 const condition: string = parsed.condition;
@@ -83,7 +85,7 @@ export class CustomValidationEditor {
                 }
 
                 this.logicalOp = detectedOp;
-                const newRules: ConditionRule[] = splitConditions.map(function (ruleCondition: string, idx: number) {
+                const newRules: ConditionRule[] = splitConditions.map(function (ruleCondition: string, idx: number): ConditionRule {
                     return {
                         id: (idx + 1).toString(),
                         condition: ruleCondition.trim(),
@@ -123,7 +125,7 @@ export class CustomValidationEditor {
             conditions.push(current.trim());
         }
 
-        return conditions.map(function (condition: string) {
+        return conditions.map(function (condition: string): string {
             let normalized: string = condition.trim();
             if (normalized.charAt(0) === '(' && normalized.charAt(normalized.length - 1) === ')') {
                 normalized = normalized.substring(1, normalized.length - 1).trim();
@@ -134,7 +136,7 @@ export class CustomValidationEditor {
 
     private handleConditionChange(id: string, condition: string): void {
         const errors: string[] = this.validationEngine.validateConditionSyntax(condition, this.availableFields);
-        const updatedRules: ConditionRule[] = this.rules.map(function (rule: ConditionRule) {
+        const updatedRules: ConditionRule[] = this.rules.map(function (rule: ConditionRule): ConditionRule {
             if (rule.id === id) {
                 return {
                     id: rule.id,
@@ -172,7 +174,7 @@ export class CustomValidationEditor {
 
     private removeRule(id: string): void {
         if (this.rules.length > 1) {
-            this.rules = this.rules.filter(function (rule: ConditionRule) {
+            this.rules = this.rules.filter(function (rule: ConditionRule): boolean {
                 return rule.id !== id;
             });
             this.notifyParent();
@@ -193,10 +195,10 @@ export class CustomValidationEditor {
 
     private notifyParent(): void {
         const validConditions: string[] = this.rules
-            .filter(function (rule: ConditionRule) {
+            .filter(function (rule: ConditionRule): boolean {
                 return rule.condition.trim() !== '' && rule.errors.length === 0;
             })
-            .map(function (rule: ConditionRule) {
+            .map(function (rule: ConditionRule): string {
                 let condition: string = rule.condition.trim();
                 while (condition.length > 2 && condition.charAt(0) === '(' && condition.charAt(condition.length - 1) === ')') {
                     const inner: string = condition.substring(1, condition.length - 1).trim();
@@ -227,7 +229,7 @@ export class CustomValidationEditor {
 
         if (validConditions.length > 0 && this.errorMessage) {
             const operator: string = this.logicalOp === 'and' ? ' && ' : ' || ';
-            const wrappedConditions: string[] = validConditions.map(function (condition: string) {
+            const wrappedConditions: string[] = validConditions.map(function (condition: string): string {
                 return '(' + condition + ')';
             });
             const combinedCondition: string = wrappedConditions.join(operator);
@@ -237,7 +239,10 @@ export class CustomValidationEditor {
         }
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public render(): void {
         if (!this.element) {
             return;
@@ -550,7 +555,7 @@ export class CustomValidationEditor {
         };
     }
 
-    private createValidationBlurHandler(input: HTMLInputElement): EventListener {
+    private createValidationBlurHandler(): EventListener {
         return (event: Event) => {
             const target: HTMLInputElement = event.target as HTMLInputElement;
             if (target.value === '') {
@@ -562,7 +567,10 @@ export class CustomValidationEditor {
         };
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public destroy(): void {
         if (this.element) {
             this.element.innerHTML = '';

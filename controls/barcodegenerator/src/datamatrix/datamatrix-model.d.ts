@@ -1,4 +1,4 @@
-import { Component, Property, L10n, ModuleDeclaration } from '@syncfusion/ej2-base';import { INotifyPropertyChanged, Complex, Event, EmitType } from '@syncfusion/ej2-base';import { RenderingMode, BarcodeEvent, DataMatrixEncoding, DataMatrixSize, BarcodeExportType } from '../barcode/enum/enum';import { ValidateEvent } from '../barcode/rendering/canvas-interface';import { DisplayTextModel } from '../barcode/primitives/displaytext-model';import { MarginModel } from '../barcode/primitives/margin-model';import { DisplayText } from '../barcode/primitives/displaytext';import { Margin } from '../barcode/primitives/margin';import { BarcodeRenderer } from '../barcode/rendering/renderer';import { removeChildElements, refreshCanvasBarcode, exportAsImage } from '../barcode/utility/barcode-util';import { DataMatrix } from './datamatrix-util';import { Gs1DataMatrix } from './gs1-datamatrix';import { WebMcpBarcode, WebMcpBarcodeSettings } from '../barcode/integrations/webmcp-adapter';import { WebMcpBarcodeSettingsModel } from '../barcode/integrations/webmcp-adapter-model';import { WebMcpToolExecuteEventArgs, WebMcpTool } from '../barcode/rendering/canvas-interface';
+import { Component, Property, L10n } from '@syncfusion/ej2-base';import { INotifyPropertyChanged, Complex, Event, EmitType } from '@syncfusion/ej2-base';import { RenderingMode, BarcodeEvent, DataMatrixEncoding, DataMatrixSize, BarcodeSizeMode, BarcodeExportType } from '../barcode/enum/enum';import { ValidateEvent } from '../barcode/rendering/canvas-interface';import { DisplayTextModel } from '../barcode/primitives/displaytext-model';import { MarginModel } from '../barcode/primitives/margin-model';import { DisplayText } from '../barcode/primitives/displaytext';import { Margin } from '../barcode/primitives/margin';import { BarcodeRenderer } from '../barcode/rendering/renderer';import { removeChildElements, refreshCanvasBarcode, exportAsImage } from '../barcode/utility/barcode-util';import { DataMatrix } from './datamatrix-util';import { Gs1DataMatrix } from './gs1-datamatrix';
 import {ComponentModel} from '@syncfusion/ej2-base';
 
 /**
@@ -87,8 +87,21 @@ export interface DataMatrixGeneratorModel extends ComponentModel{
 
     /**
      * Defines the xDimension of the DataMatrix.
+     * Defaults to 1. Sizing applies only when both `sizeMode` and `xDimension` are explicitly set; otherwise the legacy rendering is used.
      */
     xDimension?: number;
+
+    /**
+     * Defines how the DataMatrix is sized to the component bounds.
+     * * Fit - keeps the symbol inside the available drawing area; the configured
+     *   `xDimension` is used when it fits, otherwise it is reduced to the largest
+     *   whole-pixel value that fits (never enlarged).
+     * * XDimension - always uses the configured `xDimension`; the symbol size
+     *   derives from the module count and may exceed the drawing area.
+     *
+     * Applies only together with an explicit `xDimension`; otherwise the legacy rendering is used.
+     */
+    sizeMode?: BarcodeSizeMode;
 
     /**
      * Specifies whether the value is encoded as a GS1 DataMatrix. When true, the value is
@@ -98,31 +111,5 @@ export interface DataMatrixGeneratorModel extends ComponentModel{
      * @default false
      */
     enableGS1?: boolean;
-
-    /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     * When set to `true`, the component provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the component context.
-     *
-     * @default false
-     */
-    enableWebMcp?: boolean;
-
-    /**
-     * Configures WebMCP tool registration and exposure settings.
-     * When set, tools are automatically registered with the provided configuration.
-     *
-     * @default undefined
-     */
-    webMcpSettings?: WebMcpBarcodeSettingsModel;
-
-    /**
-     * Triggers before a WebMCP tool execution begins.
-     * Set `args.cancel` to `true` to prevent the tool from running, or `args.showConfirmationDialog`
-     * to ask the user for confirmation first.
-     *
-     * @event
-     */
-    beforeWebMcpToolExecute?: EmitType<WebMcpToolExecuteEventArgs>;
 
 }

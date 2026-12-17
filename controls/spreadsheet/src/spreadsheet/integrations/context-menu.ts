@@ -2,12 +2,12 @@ import { Spreadsheet } from '../base/index';
 import { ContextMenu as ContextMenuComponent, BeforeOpenCloseMenuEventArgs, MenuItemModel } from '@syncfusion/ej2-navigations';
 import { MenuEventArgs } from '@syncfusion/ej2-navigations';
 import { closest, extend, detach, L10n, isNullOrUndefined, EventHandler } from '@syncfusion/ej2-base';
-import { MenuSelectEventArgs, removeSheetTab, cMenuBeforeOpen, renameSheetTab, cut, copy, paste, focus, getUpdateUsingRaf, readonlyAlert, getRowIdxFromClientY, getColIdxFromClientX } from '../common/index';
+import { MenuSelectEventArgs, removeSheetTab, cMenuBeforeOpen, renameSheetTab, cut, copy, paste, focus, getUpdateUsingRaf, readonlyAlert, getRowIdxFromClientY, getColIdxFromClientX, deleteShape, editShapeText, showShapePane, showAIAssistPane, ExtendedSpreadsheet, showCommentsPane } from '../common/index';
 import { addContextMenuItems, removeContextMenuItems, enableContextMenuItems, initiateCustomSort, hideSheet } from '../common/index';
 import { openHyperlink, initiateHyperlink, editHyperlink, HideShowEventArgs, addNote, editNote, deleteNote } from '../common/index';
 import { filterByCellValue, reapplyFilter, clearFilter, getFilteredColumn, applySort, locale, removeHyperlink } from '../common/index';
 import { showHideNote, deleteComment, initiateComment, replyToComment } from '../common/index';
-import { getRangeIndexes, getColumnHeaderText, getCellIndexes, InsertDeleteModelArgs, insertModel, SortCollectionModel, getDataRange, isReadOnlyCells, updateSortCollection} from '../../workbook/common/index';
+import { getRangeIndexes, getColumnHeaderText, getCellIndexes, InsertDeleteModelArgs, insertModel, SortCollectionModel, getDataRange, isReadOnlyCells, updateSortCollection } from '../../workbook/common/index';
 import { RowModel, ColumnModel, SheetModel, getSwapRange, getSheetIndex, moveSheet, duplicateSheet, hideShow, getRow, getColumn, getSheet, CellModel, getCell } from '../../workbook/index';
 import { toggleProtect } from '../common/index';
 
@@ -261,6 +261,26 @@ export class ContextMenu {
             case id + '_protect':
                 this.parent.notify(toggleProtect, {});
                 break;
+            case id + '_edit_shape_text':
+            case id + '_delete_shape': {
+                const selectedShape: HTMLElement = this.parent.element.querySelector('.e-ss-overlay-active.e-ss-shape');
+                if (!selectedShape) { break; }
+                if (args.item.id === id + '_edit_shape_text') {
+                    this.parent.notify(editShapeText, { id: selectedShape.id });
+                } else {
+                    this.parent.notify(deleteShape, { id: selectedShape.id, sheet: this.parent.activeSheetIndex });
+                }
+                break;
+            }
+            case id + '_shape_format':
+                if ((this.parent as ExtendedSpreadsheet).aIAssistModule &&
+                    (this.parent as ExtendedSpreadsheet).aIAssistModule.isAIPaneVisible) {
+                    this.parent.notify(showAIAssistPane, { show: false });
+                } else if (this.parent.showCommentsPane) {
+                    this.parent.notify(showCommentsPane, { show: false });
+                }
+                this.parent.notify(showShapePane, { show: true });
+                break;
             }
         }
     }
@@ -285,7 +305,7 @@ export class ContextMenu {
     private beforeOpenHandler(args: BeforeOpenCloseMenuEventArgs): void {
         const trgt: Element = args.event.target as Element; let canOpen: boolean;
         const filter: string[] = ['e-numericcontainer', 'e-active-cell', 'e-selection', 'e-row', 'e-header-row',
-            'e-select-all-cell', 'e-sheet-tabs-items', 'e-spreadsheet-contextmenu'];
+            'e-select-all-cell', 'e-sheet-tabs-items', 'e-spreadsheet-contextmenu', 'e-ss-shape'];
         let target: string; let items: MenuItemModel[];
         for (let i: number = 0, len: number = filter.length; i < len; i++) {
             if (closest(trgt, '.' + filter[i as number])) {
@@ -405,7 +425,9 @@ export class ContextMenu {
      * @returns {string} - To get target area based on right click.
      */
     private getTarget(target: Element): string {
-        if (closest(target, '.e-sheet-content')) {
+        if (closest(target, '.e-ss-shape')) {
+            return 'Shape';
+        } else if (closest(target, '.e-sheet-content')) {
             return 'Content';
         } else if (closest(target, '.e-column-header')) {
             return target.classList.contains('e-header-cell') ? 'ColumnHeader' : 'Content';
@@ -464,6 +486,33 @@ export class ContextMenu {
             if (!targetEle || !targetEle.classList.value.includes('e-hide')) {
                 this.setHideShowItems(items, l10n, 'Column', id, [indexes[1], indexes[3]]);
             }
+        } else if (target === 'Shape') {
+            items.push({
+                text: l10n.getConstant('Cut'),
+                iconCss: 'e-icons e-cut-icon',
+                id: id + '_cut'
+            });
+            items.push({
+                text: l10n.getConstant('Copy'),
+                iconCss: 'e-icons e-copy-icon',
+                id: id + '_copy'
+            });
+            items.push({
+                text: l10n.getConstant('Delete'),
+                iconCss: 'e-icons e-delete',
+                id: id + '_delete_shape'
+            });
+            items.push({ separator: true });
+            items.push({
+                text: l10n.getConstant('EditShapeText'),
+                iconCss: 'e-icons e-edit-shape-text-icon',
+                id: id + '_edit_shape_text'
+            });
+            items.push({
+                text: l10n.getConstant('ShapeFormat'),
+                iconCss: 'e-icons e-shape-format-icon',
+                id: id + '_shape_format'
+            });
         } else if (target === 'SelectAll') {
             this.setClipboardData(items, l10n, id);
             this.setFilterItems(items, id);

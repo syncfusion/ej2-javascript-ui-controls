@@ -58,16 +58,22 @@ export class cyclicValidator {
             return this.leafCache.get(nodeId)!;
         }
         const result: string[] = [];
-        result.push(nodeId);
         const stack: string[] = [nodeId];
+        const visited: Set<string> = new Set<string>();
         while (stack.length) {
             const cur: string = stack.pop()!;
+            if (visited.has(cur)) {
+                continue;
+            }
+            visited.add(cur);
             const children: string[] = this.parentToChildren.get(cur);
             if (!children || children.length === 0) {
                 result.push(cur);
             } else {
                 for (const c of children) {
-                    stack.push(c);
+                    if (!visited.has(c)) {
+                        stack.push(c);
+                    }
                 }
             }
         }

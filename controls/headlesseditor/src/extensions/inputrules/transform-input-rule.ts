@@ -15,7 +15,7 @@
  * ```
  */
 
-import { InputRuleContext, InputRuleDefinition } from '../types';
+import { InputRuleContext, InputRuleDefinition } from '../../core/extensions/types';
 
 /**
  * Defines configuration options for creating a text block transformation input rule.

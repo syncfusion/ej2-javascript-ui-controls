@@ -1,4 +1,4 @@
-import { AnnotationDataFormat, CommentFilterSettings, PdfViewer } from '../index';
+import { AnnotationDataFormat, AnnotationsBase, AnnotationsInternal, CommentFilterSettings, FreeTextAnnotationBase, IAnnotationItem, PdfComment, IFreeTextAnnotation, IMeasureShapeAnnotation, IPopupAnnotation, IShapeAnnotation, ITextMarkupAnnotation, PdfViewer, PopupAnnotationBase, TextMarkupAnnotationBase, IPoint } from '../index';
 import { PdfViewerBase } from '../index';
 import { createElement, Browser, isBlazor, initializeCSPTemplate, isNullOrUndefined, initializeTelemetryFeature } from '@syncfusion/ej2-base';
 import { Toolbar as Tool, ItemModel, ClickEventArgs, MenuItemModel, ContextMenu as Context } from '@syncfusion/ej2-navigations';
@@ -6,6 +6,7 @@ import { Tooltip, TooltipEventArgs, Dialog } from '@syncfusion/ej2-popups';
 import { Toast, ToastCloseArgs } from '@syncfusion/ej2-notifications';
 import { MultiSelect, CheckBoxSelection } from '@syncfusion/ej2-dropdowns';
 import { _decode } from '@syncfusion/ej2-pdf';
+import { IRedactionAnnotation } from '../annotation/redaction-annotation';
 MultiSelect.Inject(CheckBoxSelection);
 
 /**
@@ -24,6 +25,7 @@ export class NavigationPane {
     private thumbnailWidthMin: number = 200;
     private thumbnailButton: HTMLElement;
     private bookmarkButton: HTMLElement;
+    private layerButton: HTMLElement;
     private mainContainerWidth: number;
     private closeDiv: HTMLElement;
     private resizeIcon: HTMLElement;
@@ -107,6 +109,22 @@ export class NavigationPane {
      * @private
      */
     public isThumbnailOpen: boolean = false;
+    /**
+     * @private
+     */
+    public isLayerOpen: boolean = false;
+    /**
+     * @private
+     */
+    public isLayerOpenProgrammatically: boolean = false;
+    /**
+     * The Add Layer icon button at the right of the layer header.
+     */
+    private addLayerIcon: HTMLElement;
+    /**
+     * The Reset / refresh icon button at the right of the layer header.
+     */
+    private resetLayerIcon: HTMLElement;
     /**
      * @private
      */
@@ -717,7 +735,7 @@ export class NavigationPane {
         const uniqueStatuses: Set<string> = new Set();
         const uniqueColors: Set<string> = new Set();
         const uniqueDates: Set<string> = new Set();
-        const annotationCollection: any[] = this.pdfViewer.annotationCollection || [];
+        const annotationCollection: IAnnotationItem[] = this.pdfViewer.annotations || [];
 
         // Helper: Reverse map measurement types to user-friendly names
         const mapMeasurementTypeReverse: (indent: any) => string = (indent: any): string => {
@@ -785,16 +803,20 @@ export class NavigationPane {
                 return freeTextType;
             }
             const shapeType: string = annotation.shapeAnnotationType || annotation.ShapeAnnotationType || '';
-
+            const isCloudShape: boolean = annotation.isCloudShape === true || annotation.IsCloudShape === true;
+            if (shapeType === 'Polygon' && isCloudShape) {
+                return 'Cloud';
+            }
             // Special handling for Arrow annotation: distinguish arrows from lines
             // Arrows have shapeAnnotationType === 'line' but with lineHeadStart/lineHeadEnd !== "none"
             if (shapeType === 'Line' && annotation.lineHeadStart !== 'None' && annotation.lineHeadEnd !== 'None') {
                 return 'Arrow';
             }
-            const subject: string = annotation.subject || annotation.Subject;
-            if (subject === 'Callout') {
+            const calloutLines: IPoint[] = annotation.calloutLines;
+            if (shapeType === 'FreeText' && !isNullOrUndefined(calloutLines) && calloutLines.length > 0) {
                 return 'Callout';
             }
+            const subject: string = annotation.subject || annotation.Subject;
             if (subject === 'Freehand Highlight') {
                 return 'Freehand Highlight';
             }
@@ -804,28 +826,30 @@ export class NavigationPane {
         // Single pass through annotationCollection
         for (const annotation of annotationCollection) {
             // Skip link annotations as they don't have comments
-            const shapeAnnotationType: string | undefined = annotation.shapeAnnotationType || annotation.ShapeAnnotationType;
+            const shapeAnnotationType: string | undefined = annotation.shapeAnnotationType ||
+                (annotation as AnnotationsInternal).ShapeAnnotationType;
             if (shapeAnnotationType === 'Link') {
                 continue;
             }
 
             // Extract author (from annotation)
-            const author: string | undefined = annotation.author || annotation.Author;
+            const author: string | undefined = annotation.author || (annotation as unknown as AnnotationsBase).Author;
             if (author) {
                 uniqueAuthors.add(author);
             }
 
             // Extract authors from comments/replies
-            const comments: any[] = annotation.comments || annotation.Comments;
+            const comments: PdfComment[] = annotation.comments || (annotation as unknown as AnnotationsBase).Comments;
             if (Array.isArray(comments)) {
                 for (const comment of comments) {
-                    const commentAuthor: string | undefined = comment.author || comment.Author;
+                    const commentAuthor: string | undefined = comment.author || (comment as unknown as AnnotationsBase).Author;
                     if (commentAuthor) {
                         uniqueAuthors.add(commentAuthor);
                     }
                     // Extract status from replies
-                    const commentStatus: string | undefined = comment.state || comment.State || comment.stateModel ||
-                        comment.StateModel || (comment.review && comment.review.state);
+                    const commentStatus: string | undefined = comment.state || (comment as unknown as AnnotationsBase).State ||
+                        comment.stateModel ||
+                        (comment as unknown as AnnotationsBase).StateModel || (comment.review && comment.review.state);
                     if (
                         commentStatus &&
                         commentStatus.toString().trim().toLowerCase() !== 'unmarked'
@@ -834,7 +858,8 @@ export class NavigationPane {
                     }
 
                     // Extract date from replies (date only, no time)
-                    const commentModifiedDate: string | undefined = comment.modifiedDate || comment.ModifiedDate;
+                    const commentModifiedDate: string | undefined = comment.modifiedDate ||
+                        (comment as unknown as AnnotationsBase).ModifiedDate;
                     if (commentModifiedDate) {
                         const dateOnly: string = new Date(commentModifiedDate).toLocaleDateString(
                             'en-US', { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
@@ -851,8 +876,10 @@ export class NavigationPane {
             }
 
             // Extract status
-            const status: string | undefined = annotation.state || annotation.State || annotation.stateModel ||
-                annotation.StateModel || annotation.review.state;
+            const status: string | undefined = (annotation as unknown as PdfComment).state ||
+                (annotation as unknown as AnnotationsBase).State ||
+                (annotation as unknown as PdfComment).stateModel ||
+                (annotation as unknown as AnnotationsBase).StateModel || annotation.review.state;
             if (
                 status &&
                 status.toString().trim().toLowerCase() !== 'unmarked'
@@ -860,12 +887,14 @@ export class NavigationPane {
                 uniqueStatuses.add(status);
             }
 
-            const customDataColor: string = (annotation.customData && annotation.customData.backgroundColor)
-                ? annotation.customData.backgroundColor : '';
-            const colorValue: string | undefined = annotation.color || annotation.Color ||
-                annotation.strokeColor || annotation.StrokeColor ||
-                annotation.fillColor || annotation.FillColor ||
-                annotation.fontColor || annotation.FontColor || customDataColor;
+            const customDataColor: string = (annotation.customData && (annotation.customData as {backgroundColor?: string}).backgroundColor)
+                ? (annotation.customData as {backgroundColor?: string}).backgroundColor : '';
+            const colorValue: string | undefined = (annotation as IPopupAnnotation | ITextMarkupAnnotation).color ||
+                ((annotation as unknown as TextMarkupAnnotationBase | PopupAnnotationBase | FreeTextAnnotationBase).Color as string) ||
+                annotation.strokeColor || (annotation as unknown as AnnotationsBase).StrokeColor ||
+                annotation.fillColor || (annotation as unknown as AnnotationsBase).FillColor ||
+                (annotation as IFreeTextAnnotation | IMeasureShapeAnnotation | IShapeAnnotation | IRedactionAnnotation).fontColor ||
+                (annotation as unknown as AnnotationsBase).FontColor || customDataColor;
             if (colorValue) {
                 const normalizedColor: string = normalizeColorToHex(colorValue);
                 if (normalizedColor) {
@@ -874,7 +903,7 @@ export class NavigationPane {
             }
 
             // Extract date (date only, no time)
-            const modifiedDate: string | undefined = annotation.modifiedDate || annotation.ModifiedDate;
+            const modifiedDate: string | undefined = annotation.modifiedDate || (annotation as unknown as AnnotationsBase).ModifiedDate;
             if (modifiedDate) {
                 const dateOnly: string = new Date(modifiedDate).toLocaleDateString('en-US', { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
                 uniqueDates.add(dateOnly);
@@ -1862,13 +1891,22 @@ export class NavigationPane {
             bookMarkTooltip.appendTo(this.bookmarkButton);
             this.sideBarToolbar.appendChild(this.thumbnailButton);
             this.sideBarToolbar.appendChild(this.bookmarkButton);
+            if (this.pdfViewerBase.clientSideRendering) {
+                this.addLayerViewButton(this.pdfViewer.enableLayerView);
+            }
             this.addOrganizePageButton(this.pdfViewer.enablePageOrganizer);
         } else {
             this.thumbnailButton = this.pdfViewer.element.querySelector('.e-pv-thumbnail-view-button');
             this.bookmarkButton = this.pdfViewer.element.querySelector('.e-pv-bookmark-button');
+            if (this.pdfViewerBase.clientSideRendering) {
+                this.layerButton = this.pdfViewer.element.querySelector('.e-pv-layer-view-button');
+            }
         }
         this.thumbnailButton.addEventListener('click', this.sideToolbarOnClick);
         this.bookmarkButton.addEventListener('click', this.bookmarkButtonOnClick);
+        if (this.layerButton) {
+            this.layerButton.addEventListener('click', this.layerButtonOnClick);
+        }
         if (this.organizePageButton) {
             this.organizePageButton.addEventListener('click', this.organizeButtonOnClick);
         }
@@ -1891,7 +1929,7 @@ export class NavigationPane {
             this.organizePageButton.appendChild(organizeButtonSpan);
             const organizeButtonTooltip: Tooltip = new Tooltip({
                 content: initializeCSPTemplate(
-                    function (): string { return this.pdfViewer.localeObj.getConstant('Organize Pages') + (isMac ? ' (⌘+⌥+3)' : ' (Ctrl+Alt+3)'); }, this
+                    function (): string { return this.pdfViewer.localeObj.getConstant('Organize Pages') + (isMac ? ' (⌘+⌥+4)' : ' (Ctrl+Alt+4)'); }, this
                 ), opensOn: 'Hover', beforeOpen: this.onTooltipBeforeOpen.bind(this)
             });
             organizeButtonTooltip.appendTo(this.organizePageButton);
@@ -1900,6 +1938,36 @@ export class NavigationPane {
         }
         else {
             this.organizePageButton = null;
+        }
+    }
+
+    /**
+     * @private
+     * @param {boolean} enableLayerView - indicates whether page organizer is enabled
+     * @returns {void}
+     */
+    public addLayerViewButton(enableLayerView: boolean): void {
+        if (!isNullOrUndefined(this.layerButton)) {
+            this.layerButton.remove();
+        }
+        if (enableLayerView) {
+            const isMac: boolean = /ipad|iphone|ipod|mac/.test(navigator.userAgent.toLowerCase()) ? true : false;
+            this.layerButton = createElement('button', { id: this.pdfViewer.element.id + '_layer-view', attrs: { 'disabled': 'disabled', 'aria-label': 'Layers', 'tabindex': '-1' } });
+            this.layerButton.setAttribute('type', 'button');
+            this.layerButton.className = 'e-pv-tbar-btn e-pv-layer-view-button e-btn';
+            const layerButtonSpan: HTMLElement = createElement('span', { id: this.pdfViewer.element.id + '_layer-view' + '_icon', className: 'e-pv-layer-view-disable-icon e-pv-icon' });
+            this.layerButton.appendChild(layerButtonSpan);
+            const layerTooltip: Tooltip = new Tooltip({
+                content: initializeCSPTemplate(
+                    function (): string { return this.pdfViewer.localeObj.getConstant('Layers') + (isMac ? ' (⌘+⌥+3)' : ' (Ctrl+Alt+3)'); }, this
+                ), opensOn: 'Hover', beforeOpen: this.onTooltipBeforeOpen.bind(this)
+            });
+            layerTooltip.appendTo(this.layerButton);
+            this.sideBarToolbar.appendChild(this.layerButton);
+            this.layerButton.addEventListener('click', this.layerButtonOnClick);
+        }
+        else {
+            this.layerButton = null;
         }
     }
 
@@ -1954,6 +2022,82 @@ export class NavigationPane {
             this.bookmarkButton.children[0].classList.remove('e-pv-bookmark-disable-icon');
             this.bookmarkButton.children[0].classList.add('e-pv-bookmark-icon');
             this.bookmarkButton.setAttribute('tabindex', '0');
+        }
+    }
+
+    /**
+     * @private
+     * @returns {void}
+     */
+    public enableLayerButton(): void {
+        if (this.layerButton) {
+            this.layerButton.removeAttribute('disabled');
+            this.layerButton.children[0].classList.remove('e-pv-layer-view-disable-icon');
+            this.layerButton.children[0].classList.add('e-pv-layer-view-icon');
+            this.layerButton.setAttribute('tabindex', '0');
+        }
+    }
+
+    private createLayerAddIcon(): HTMLElement {
+        const button: HTMLElement = createElement('button', {
+            id: this.pdfViewer.element.id + '_layer_add', attrs: { type: 'button', 'aria-label': 'Add Layer', tabindex: '0' }
+        });
+        button.className = 'e-btn e-pv-tbar-btn ' + 'e-pv-layer-header-action' + ' e-btn';
+        button.title = this.pdfViewer.localeObj.getConstant('Add Layer');
+        button.style.right = '64px';
+        if (this.pdfViewer.enableRtl) {
+            button.style.right = '';
+            button.style.left = '64px';
+        }
+        const icon: HTMLElement = createElement('span', {
+            id: this.pdfViewer.element.id + '_layer_add' + '_icon', className: 'e-pv-icon ' + 'e-pv-layer-add-icon'
+        });
+        button.appendChild(icon);
+        button.addEventListener('click', (): void => {
+            if (this.pdfViewer.layerViewModule) {
+                this.pdfViewer.layerViewModule.addLayerIconClick();
+            }
+        });
+        return button;
+    }
+
+    private createLayerResetIcon(): HTMLElement {
+        const button: HTMLElement = createElement('button', {
+            id: this.pdfViewer.element.id + '_layer_reset', attrs: { type: 'button', 'aria-label': 'Reset', tabindex: '0' }
+        });
+        button.className = 'e-btn e-pv-tbar-btn ' + 'e-pv-layer-header-action' + ' e-btn';
+        button.title = this.pdfViewer.localeObj.getConstant('Reset');
+        button.style.right = '32px';
+        if (this.pdfViewer.enableRtl) {
+            button.style.right = '';
+            button.style.left = '32px';
+        }
+        const icon: HTMLElement = createElement('span', {
+            id: this.pdfViewer.element.id + '_layer_reset' + '_icon', className: 'e-pv-icon ' + 'e-pv-layer-reset-icon'
+        });
+        button.appendChild(icon);
+        button.addEventListener('click', (): void => {
+            if (this.pdfViewer.layerViewModule) {
+                this.pdfViewer.layerViewModule.resetLayerViewClick();
+            }
+        });
+        return button;
+    }
+
+    /**
+     * Removes the layer panel header action icons from the side bar.
+     *
+     * @private
+     * @returns {void}
+     */
+    private removeLayerHeaderIcons(): void {
+        if (!isNullOrUndefined(this.addLayerIcon)) {
+            this.addLayerIcon.remove();
+            this.addLayerIcon = null;
+        }
+        if (!isNullOrUndefined(this.resetLayerIcon)) {
+            this.resetLayerIcon.remove();
+            this.resetLayerIcon = null;
         }
     }
 
@@ -2184,6 +2328,8 @@ export class NavigationPane {
         proxy = this;
         proxy.removeThumbnailSelectionIconTheme();
         proxy.removeBookmarkSelectionIconTheme();
+        proxy.removeLayerSelectionIconTheme();
+        proxy.removeLayerHeaderIcons();
         proxy.updateViewerContainerOnClose();
         proxy.pdfViewerBase.focusViewerContainer();
         proxy.isThumbnailAddedProgrammatically = false;
@@ -2193,6 +2339,8 @@ export class NavigationPane {
         proxy.isThumbnailOpen = false;
         proxy.pdfViewer.isBookmarkPanelOpen = false;
         proxy.pdfViewer.isThumbnailViewOpen = false;
+        proxy.isLayerOpen = false;
+        proxy.isLayerOpenProgrammatically = false;
     };
     /**
      * @private
@@ -2306,15 +2454,21 @@ export class NavigationPane {
         let proxy: NavigationPane = null;
         // eslint-disable-next-line
         proxy = this;
+        proxy.removeLayerHeaderIcons();
         const bookmarkPane: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_bookmark_view');
         if (bookmarkPane) {
             proxy.removeBookmarkSelectionIconTheme();
             bookmarkPane.style.display = 'none';
         }
+        const layerViewPane: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_layer_view');
+        if (layerViewPane) {
+            proxy.removeLayerSelectionIconTheme();
+            layerViewPane.style.display = 'none';
+        }
         document.getElementById(this.pdfViewer.element.id + '_thumbnail_view').style.display = 'flex';
         if (proxy.sideBarContentContainer) {
             if (proxy.sideBarContentContainer.style.display !== 'none') {
-                if (proxy.isBookmarkOpen) {
+                if (proxy.isBookmarkOpen || proxy.isLayerOpen) {
                     proxy.isThumbnailOpen = true;
                     proxy.isThumbnail = true;
                     proxy.setThumbnailSelectionIconTheme();
@@ -2350,6 +2504,7 @@ export class NavigationPane {
             this.pdfViewer.annotationModule.inkAnnotationModule.drawInkAnnotation(currentPageNumber);
         }
         proxy.pdfViewer.isBookmarkPanelOpen = false;
+        proxy.pdfViewer.isLayerPanelOpen = false;
     };
 
     /**
@@ -2366,6 +2521,7 @@ export class NavigationPane {
         let proxy: NavigationPane = null;
         // eslint-disable-next-line
         proxy = this;
+        proxy.removeLayerHeaderIcons();
         const sideBarContent: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_sideBarContent');
         const sideBarContentContainer: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_sideBarContentContainer');
         const viewerContainer: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_viewerContainer');
@@ -2378,6 +2534,11 @@ export class NavigationPane {
         if (bookmarkPane) {
             proxy.removeBookmarkSelectionIconTheme();
             bookmarkPane.style.display = 'none';
+        }
+        const layerViewPane: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_layer_view');
+        if (layerViewPane) {
+            proxy.removeLayerSelectionIconTheme();
+            layerViewPane.style.display = 'none';
         }
         if (sideBarContentContainer  && !this.isThumbnailAddedProgrammatically) {
             if (proxy.isThumbnail) {
@@ -2404,6 +2565,9 @@ export class NavigationPane {
                 proxy.isBookmarkOpenProgrammatically = false;
                 proxy.pdfViewer.isBookmarkPanelOpen = false;
                 proxy.pdfViewer.isThumbnailViewOpen = true;
+                proxy.isLayerOpen = false;
+                proxy.isLayerOpenProgrammatically = false;
+                proxy.pdfViewer.isLayerPanelOpen = false;
             }
         }
         if (this.pdfViewer.annotationModule && this.pdfViewer.annotationModule.inkAnnotationModule) {
@@ -2492,11 +2656,124 @@ export class NavigationPane {
         this.openBookmarkcontentInitially(true);
     };
 
+    /**
+     * @param {MouseEvent} event - The event.
+     * @private
+     * @returns {void}
+     */
+    public layerButtonOnClick = (event: MouseEvent | KeyboardEvent): void => {
+        initializeTelemetryFeature('Layer', 'PDFViewer');
+        this.openLayerContentInitially(true);
+    };
+
+    /**
+     * @private
+     * @param {boolean} isSideToolbarOnClick - indicates whether enabled
+     * @returns {void}
+     */
+    public openLayerContentInitially(isSideToolbarOnClick?: boolean): void {
+        // eslint-disable-next-line
+        const proxy: NavigationPane = this;
+        if (isNullOrUndefined(proxy.pdfViewer.layerViewModule)) {
+            return;
+        }
+        if (!isSideToolbarOnClick && this.isLayerOpen) {
+            return;
+        }
+        if (document.getElementById(proxy.pdfViewer.element.id + '_thumbnail_view')) {
+            document.getElementById(proxy.pdfViewer.element.id + '_thumbnail_view').style.display = 'none';
+        }
+        const bookmarkPane: HTMLElement = document.getElementById(proxy.pdfViewer.element.id + '_bookmark_view');
+        if (bookmarkPane) {
+            proxy.removeBookmarkSelectionIconTheme();
+            bookmarkPane.style.display = 'none';
+        }
+        proxy.removeThumbnailSelectionIconTheme();
+        proxy.removeLayerHeaderIcons();
+        proxy.sideBarTitle.textContent = proxy.pdfViewer.localeObj.getConstant('Layers');
+        proxy.sideBarContent.setAttribute('aria-label', 'Layer View Panel');
+        proxy.sideBarContent.setAttribute('role', 'navigation');
+        proxy.addLayerIcon = this.createLayerAddIcon();
+        proxy.resetLayerIcon = this.createLayerResetIcon();
+        proxy.sideBarTitleContainer.appendChild(proxy.addLayerIcon);
+        proxy.sideBarTitleContainer.appendChild(proxy.resetLayerIcon);
+        proxy.pdfViewer.layerViewModule.renderLayerContent();
+        if (proxy.sideBarContentContainer && (isSideToolbarOnClick || !proxy.isLayerOpenProgrammatically)) {
+            if (proxy.sideBarContentContainer.style.display !== 'none') {
+                if (proxy.isThumbnailOpen || proxy.isBookmarkOpen) {
+                    proxy.pdfViewer.isThumbnailViewOpen = false;
+                    proxy.pdfViewer.isBookmarkPanelOpen = false;
+                    proxy.setLayerSelectionIconTheme();
+                    proxy.isLayerOpen = true;
+                    proxy.updateViewerContainerOnExpand();
+                    proxy.isThumbnail = false;
+                    proxy.isThumbnailAddedProgrammatically = false;
+                    proxy.isBookmarkOpen = false;
+                    proxy.isBookmarkOpenProgrammatically = false;
+                    proxy.isLayerOpenProgrammatically = true;
+                    proxy.pdfViewer.isLayerPanelOpen = true;
+                } else {
+                    proxy.removeLayerSelectionIconTheme();
+                    proxy.isLayerOpen = false;
+                    proxy.updateViewerContainerOnClose();
+                    proxy.isLayerOpenProgrammatically = false;
+                    proxy.pdfViewer.isLayerPanelOpen = false;
+                }
+            } else {
+                proxy.sideBarContent.focus();
+                proxy.setLayerSelectionIconTheme();
+                proxy.isLayerOpen = true;
+                proxy.updateViewerContainerOnExpand();
+                proxy.isLayerOpenProgrammatically = true;
+                proxy.pdfViewer.isThumbnailViewOpen = false;
+                proxy.pdfViewer.isBookmarkPanelOpen = false;
+                proxy.pdfViewer.isLayerPanelOpen = true;
+            }
+        }
+        proxy.isThumbnailOpen = false;
+        proxy.isBookmarkOpen = false;
+        proxy.isBookmarkOpenProgrammatically = false;
+        if (proxy.pdfViewer.annotationModule && proxy.pdfViewer.annotationModule.inkAnnotationModule) {
+            const currentPageNumber: number = parseInt(proxy.pdfViewer.annotationModule.inkAnnotationModule.currentPageNumber, 10);
+            proxy.pdfViewer.annotationModule.inkAnnotationModule.drawInkAnnotation(currentPageNumber);
+        }
+        if (proxy.isLayerOpen) {
+            const layerView: HTMLElement = document.getElementById(proxy.pdfViewer.element.id + '_layer_view');
+            if (layerView) {
+                layerView.focus();
+            }
+        }
+    }
+
     private setBookmarkSelectionIconTheme(): void {
         if (this.bookmarkButton) {
             this.bookmarkButton.children[0].classList.remove('e-pv-bookmark-icon');
             this.bookmarkButton.children[0].classList.add('e-pv-bookmark-selection-icon');
             this.bookmarkButton.classList.add('e-pv-bookmark-button-selection');
+        }
+    }
+
+    /**
+     * @private
+     * @returns {void}
+     */
+    private setLayerSelectionIconTheme(): void {
+        if (this.layerButton) {
+            this.layerButton.children[0].classList.remove('e-pv-layer-view-icon');
+            this.layerButton.children[0].classList.add('e-pv-layer-view-selection-icon');
+            this.layerButton.classList.add('e-pv-layer-view-button-selection');
+        }
+    }
+
+    /**
+     * @private
+     * @returns {void}
+     */
+    public removeLayerSelectionIconTheme(): void {
+        if (this.layerButton && this.layerButton.children[0]) {
+            this.layerButton.children[0].classList.add('e-pv-layer-view-icon');
+            this.layerButton.children[0].classList.remove('e-pv-layer-view-selection-icon');
+            this.layerButton.classList.remove('e-pv-layer-view-button-selection');
         }
     }
 
@@ -2538,10 +2815,19 @@ export class NavigationPane {
         if (!isSideToolbarOnClick && this.isBookmarkOpen) {
             return;
         }
+        proxy.removeLayerHeaderIcons();
         if (document.getElementById(proxy.pdfViewer.element.id + '_thumbnail_view')) {
             document.getElementById(proxy.pdfViewer.element.id + '_thumbnail_view').style.display = 'none';
         }
         proxy.removeThumbnailSelectionIconTheme();
+        const layerViewPane: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_layer_view');
+        if (layerViewPane) {
+            proxy.removeLayerSelectionIconTheme();
+            layerViewPane.style.display = 'none';
+            proxy.isLayerOpen = false;
+            proxy.isLayerOpenProgrammatically = false;
+            proxy.pdfViewer.isLayerPanelOpen = false;
+        }
         proxy.sideBarTitle.textContent = proxy.pdfViewer.localeObj.getConstant('Bookmarks');
         proxy.sideBarContent.setAttribute('aria-label', 'Bookmark View Panel');
         proxy.sideBarContent.setAttribute('role', 'navigation');
@@ -2607,6 +2893,28 @@ export class NavigationPane {
             }
         }
     }
+
+    /**
+     * @private
+     * @param {boolean} isAPI - indicates whether the method is called from closeLayerPane API
+     * @returns {void}
+     */
+    public closeLayerPane = (isAPI?: boolean): void => {
+        // eslint-disable-next-line
+        const proxy: NavigationPane = this;
+        if (proxy.isLayerOpen || proxy.isLayerOpenProgrammatically) {
+            if (Browser.isDevice && !this.pdfViewer.enableDesktopMode) {
+                proxy.goBackToToolbar(isAPI);
+            }
+            else {
+                proxy.removeLayerSelectionIconTheme();
+                proxy.updateViewerContainerOnClose();
+                proxy.isLayerOpen = false;
+                proxy.isLayerOpenProgrammatically = false;
+                proxy.pdfViewer.isLayerPanelOpen = false;
+            }
+        }
+    };
 
     /**
      * @private
@@ -2730,6 +3038,7 @@ export class NavigationPane {
     public clear(): void {
         if (!Browser.isDevice) {
             this.removeBookmarkSelectionIconTheme();
+            this.removeLayerSelectionIconTheme();
             this.removeThumbnailSelectionIconTheme();
             this.closeCommentPanelContainer();
         }
@@ -2788,6 +3097,7 @@ export class NavigationPane {
         let bookmarkButtonInstance: any = this.bookmarkButton;
         let thumbnailButtonInstance: any = this.thumbnailButton;
         let organizeButtonInstance: any = this.organizePageButton;
+        let layerButtonInstance: any = this.layerButton;
         if (bookmarkButtonInstance && bookmarkButtonInstance.ej2_instances && bookmarkButtonInstance.ej2_instances.length > 0) {
             bookmarkButtonInstance.removeEventListener('click', this.bookmarkButtonOnClick);
             bookmarkButtonInstance.ej2_instances[0].destroy();
@@ -2797,6 +3107,13 @@ export class NavigationPane {
             thumbnailButtonInstance.removeEventListener('click', this.sideToolbarOnClick);
             thumbnailButtonInstance.ej2_instances[0].destroy();
             thumbnailButtonInstance = null;
+        }
+        if (layerButtonInstance && layerButtonInstance.ej2_instances && layerButtonInstance.ej2_instances.length > 0) {
+            layerButtonInstance.removeEventListener('click', this.layerButtonOnClick);
+            layerButtonInstance.ej2_instances[0].destroy();
+            layerButtonInstance = null;
+            this.addLayerIcon = null;
+            this.resetLayerIcon = null;
         }
         if (organizeButtonInstance && organizeButtonInstance.ej2_instances && organizeButtonInstance.ej2_instances.length > 0) {
             organizeButtonInstance.removeEventListener('click', this.organizeButtonOnClick);

@@ -3,16 +3,15 @@
  * arguments is never written back to the workflow definition.
  */
 
-import { WorkflowDefinitionModel } from './workflow-definition';
+import { WorkflowDefinition } from './workflow-definition';
 import { WorkflowRuntimeContext, WorkflowStepResult } from './workflow-runtime-context';
-import { WorkflowAIAssistTransportMode } from './workflow-ai-assist-settings';
-import { KeyValue, WorkflowOutputFieldModel } from './workflow-shared-types';
+import { WorkflowKeyValue, WorkflowOutputField } from './workflow-shared-types';
 import { WorkflowStep } from './workflow-step';
 import { WorkflowStickyNote } from './workflow-sticky-note';
 import { WorkflowConnection } from './workflow-connection';
 import { WorkflowExecutionError, WorkflowExecutionResult } from './workflow-validation';
 import {
-    WorkflowAIAssistOutputFormat, WorkflowBodyType, WorkflowHttpMethod, WorkflowNotifyChannel, WorkflowNotifyWebhookMethod
+    WorkflowAIConnectionMode, WorkflowAIOutputFormat, WorkflowBodyType, WorkflowHttpMethod, WorkflowNotifyChannel
 } from './workflow-enums';
 
 /**
@@ -43,7 +42,7 @@ export interface WorkflowPropertyChange {
     /**
      * Specifies the value before the change.
      */
-    previousValue?: Object;
+    oldValue?: Object;
 
     /**
      * Specifies the value after the change.
@@ -59,7 +58,7 @@ export interface WorkflowChangedEventArgs {
     /**
      * Specifies a snapshot of the workflow definition at the time the event was triggered.
      */
-    workflow: WorkflowDefinitionModel;
+    workflow: WorkflowDefinition;
 
     /**
      * Specifies the type of change that occurred. `WorkflowModified` is used when no more specific change applies.
@@ -104,7 +103,7 @@ export interface WorkflowExecutionStartedEventArgs {
     /**
      * Specifies the workflow definition at the time the run started.
      */
-    workflow: WorkflowDefinitionModel;
+    workflow: WorkflowDefinition;
 }
 
 /**
@@ -126,7 +125,7 @@ export interface WorkflowExecutionStepStartedEventArgs {
     /**
      * Specifies the result of the step that ran immediately before this one, if any.
      */
-    previousStep?: WorkflowStepResult;
+    previousStepResult?: WorkflowStepResult;
 
     /**
      * Specifies the connection the run followed to reach this step, if any.
@@ -153,7 +152,7 @@ export interface WorkflowExecutionStepCompletedEventArgs {
     /**
      * Specifies the step's response. Later steps can read it from the runtime context.
      */
-    result: Object;
+    response: Object;
 
     /**
      * Specifies the output port the run continues from. Set for branching steps such as Condition and Switch.
@@ -168,7 +167,7 @@ export interface WorkflowExecutionStepCompletedEventArgs {
     /**
      * Specifies the result of the step that ran immediately before this one, if any.
      */
-    previousStep?: WorkflowStepResult;
+    previousStepResult?: WorkflowStepResult;
 
     /**
      * Specifies the connection the run followed to reach this step, if any.
@@ -176,9 +175,9 @@ export interface WorkflowExecutionStepCompletedEventArgs {
     incomingConnection?: WorkflowConnection;
 
     /**
-     * Specifies the connections the run selected to continue from this step.
+     * Specifies the connection the run selected to continue from this step. It is `undefined` when the step has no connection on the output it completed with, such as an End step.
      */
-    followedConnections?: WorkflowConnection[];
+    followedConnection?: WorkflowConnection;
 }
 
 /**
@@ -205,7 +204,7 @@ export interface WorkflowExecutionStepFailedEventArgs {
     /**
      * Specifies the result of the step that ran immediately before the failed step, if any.
      */
-    previousStep?: WorkflowStepResult;
+    previousStepResult?: WorkflowStepResult;
 
     /**
      * Specifies the connection the run followed to reach the failed step, if any.
@@ -221,7 +220,7 @@ export interface WorkflowExecutionCompletedEventArgs {
     /**
      * Specifies the workflow definition that was executed.
      */
-    workflow: WorkflowDefinitionModel;
+    workflow: WorkflowDefinition;
 
     /**
      * Specifies the result of the run: its final status, the ordered step results, the followed connections,
@@ -261,7 +260,7 @@ export interface WorkflowCompletionController {
  */
 export interface WorkflowNotification {
     /**
-     * Specifies the channel the notification is delivered through, such as `'Email'`, `'SMS'`, `'Push'`,
+     * Specifies the channel the notification is delivered through, such as `'Email'`, `'Sms'`, `'Push'`,
      * `'Teams'`, `'Slack'`, `'Webhook'` or `'Custom'`.
      */
     channel: WorkflowNotifyChannel;
@@ -319,12 +318,12 @@ export interface WorkflowNotification {
     /**
      * Specifies the HTTP method of the webhook call, `'POST'` or `'PUT'`. Used by the Webhook channel.
      */
-    method?: WorkflowNotifyWebhookMethod;
+    method?: WorkflowHttpMethod;
 
     /**
      * Specifies the headers of the webhook call. Used by the Webhook channel.
      */
-    headers?: KeyValue[];
+    headers?: WorkflowKeyValue[];
 
     /**
      * Specifies the body of the webhook call. Used by the Webhook channel.
@@ -338,11 +337,11 @@ export interface WorkflowNotification {
 }
 
 /**
- * Provides the arguments for the `notifyRequested` event.
+ * Provides the arguments for the `notificationRequested` event.
  * Triggered when a Notify step runs, so the host application can deliver the notification.
  * Call `complete` or `fail` to finish the step.
  */
-export interface WorkflowNotifyRequestedEventArgs extends WorkflowCompletionController {
+export interface WorkflowNotificationRequestedEventArgs extends WorkflowCompletionController {
     /**
      * Specifies the Notify step that is requesting notification.
      */
@@ -361,30 +360,20 @@ export interface WorkflowNotifyRequestedEventArgs extends WorkflowCompletionCont
     /**
      * Specifies the result of the step that ran immediately before, if any.
      */
-    previousStep?: WorkflowStepResult;
+    previousStepResult?: WorkflowStepResult;
 }
 
 /**
- * Provides the arguments for the `customExecutionRequested` event.
+ * Provides the arguments for the `customStepRequested` event.
  * Triggered when a Custom step runs, so the host application can perform the step's work.
  * Call `complete` or `fail` to finish the step.
  */
-export interface WorkflowCustomExecutionRequestedEventArgs extends WorkflowCompletionController {
+export interface WorkflowCustomStepRequestedEventArgs extends WorkflowCompletionController {
     /**
-     * Specifies the Custom step requesting execution.
+     * Specifies the Custom step requesting execution. Its `props` hold the values configured on the step, with
+     * any runtime-context expressions already resolved.
      */
     step: WorkflowStep;
-
-    /**
-     * Specifies the action type configured on the Custom step. Use it to decide what work to perform.
-     */
-    actionType?: string;
-
-    /**
-     * Specifies the input configured on the Custom step, with any runtime-context expressions already resolved.
-     * Its shape is defined by the application.
-     */
-    input?: Object;
 
     /**
      * Specifies the results of the steps that ran so far, in run order.
@@ -394,7 +383,7 @@ export interface WorkflowCustomExecutionRequestedEventArgs extends WorkflowCompl
     /**
      * Specifies the result of the step that ran immediately before, if any.
      */
-    previousStep?: WorkflowStepResult;
+    previousStepResult?: WorkflowStepResult;
 }
 
 /**
@@ -405,7 +394,7 @@ export interface WorkflowAIAssistCompletedEventArgs {
     /**
      * Specifies the workflow definition generated by AI Assist and applied to the canvas.
      */
-    workflow: WorkflowDefinitionModel;
+    workflow: WorkflowDefinition;
 }
 
 /**
@@ -417,39 +406,6 @@ export interface WorkflowAIAssistFailedEventArgs {
      * Specifies the error that caused the AI Assist request to fail.
      */
     error: WorkflowExecutionError;
-}
-
-/**
- * Provides the arguments for the `approvalRequested` event.
- * Triggered when an Approval step runs. Call `complete` or `fail` to finish the step.
- *
- * @private
- */
-export interface WorkflowApprovalRequestedEventArgs extends WorkflowCompletionController {
-    /**
-     * The Approval step requesting approval.
-     */
-    step: WorkflowStep;
-
-    /**
-     * Reviewers configured on the step.
-     */
-    reviewers?: unknown;
-
-    /**
-     * Request message with expressions resolved.
-     */
-    requestMessage?: string;
-
-    /**
-     * Request fields with expressions resolved.
-     */
-    requestFields?: unknown;
-
-    /**
-     * The runtime context when the approval was requested.
-     */
-    context: WorkflowRuntimeContext;
 }
 
 /**
@@ -514,12 +470,12 @@ export interface WorkflowApiRequest {
     /**
      * Specifies the headers sent with the request.
      */
-    headers?: KeyValue[];
+    headers?: WorkflowKeyValue[];
 
     /**
      * Specifies the query parameters appended to the URL.
      */
-    queryParams?: KeyValue[];
+    queryParams?: WorkflowKeyValue[];
 
     /**
      * Specifies how `body` is encoded: `'Json'`, `'Text'` or `'Expression'`.
@@ -540,7 +496,7 @@ export interface WorkflowAIRequest {
      * Specifies how the request is sent: `'Direct'` calls the AI provider from the browser,
      * and `'Server'` posts it to `serverUrl`.
      */
-    mode: WorkflowAIAssistTransportMode;
+    mode: WorkflowAIConnectionMode;
 
     /**
      * Specifies the AI provider, such as `'Gemini'`, `'OpenAI'` or `'Claude'`.
@@ -560,7 +516,7 @@ export interface WorkflowAIRequest {
     /**
      * Specifies the headers sent to the server in `'Server'` mode, for example an `Authorization` header.
      */
-    headers?: KeyValue[];
+    headers?: WorkflowKeyValue[];
 
     /**
      * Specifies the system instructions sent with the prompt.
@@ -580,12 +536,12 @@ export interface WorkflowAIRequest {
     /**
      * Specifies the format the response should use: `'Text'`, `'JSON'` or `'Markdown'`.
      */
-    outputFormat?: WorkflowAIAssistOutputFormat;
+    outputFormat?: WorkflowAIOutputFormat;
 
     /**
      * Specifies the fields the response should contain for JSON output. Not set for AI Assist.
      */
-    responseFields?: WorkflowOutputFieldModel[];
+    responseFields?: WorkflowOutputField[];
 }
 
 /**
@@ -635,7 +591,7 @@ export interface WorkflowBeforeRequestSendEventArgs {
     /**
      * Specifies the result of the step that ran immediately before, if any. Not set for `'AIAssist'` requests.
      */
-    previousStep?: WorkflowStepResult;
+    previousStepResult?: WorkflowStepResult;
 }
 
 /**

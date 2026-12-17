@@ -115,6 +115,10 @@ export class WorkbookCellFormat {
                                                    args.modelUpdateOnly, mergeBorderRows, mergeBorderCols);
                             }
                             this.setCellStyle(sheet, i, j, eventArgs.style);
+                            if (eventArgs.style.textAlign === 'justify' && !cell.wrap) {
+                                updateCell(this.parent, sheet, { cell: { wrap: true }, rowIdx: i, colIdx: j, preventEvt: true });
+                                args.refreshRibbon = true;
+                            }
                             if (!activeSheet) {
                                 continue;
                             }

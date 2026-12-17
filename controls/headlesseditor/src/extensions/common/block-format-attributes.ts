@@ -1,6 +1,8 @@
 /**
- * Shared building blocks for block-level format attributes (alignment + indent).
+ * Shared building blocks for block-level format attributes
+ * (alignment, indent, and line height).
  */
+import { normalizeLineHeight } from './line-height-attributes';
 
 /**
  * Schema-aware defaults for the format attributes. Each entry describes one
@@ -8,9 +10,11 @@
  *   - `name`  — node-attribute name (matches `AttributeDefinition.name`)
  *   - `value` — value to use when the DOM element does not declare the
  *               corresponding CSS property (typically the schema default)
+ *
+ * @hidden
  */
 export interface BlockFormatDefault {
-    readonly name: 'align' | 'indent';
+    readonly name: 'align' | 'indent' | 'lineHeight';
     readonly value: unknown;
 }
 
@@ -113,6 +117,30 @@ function resolveAlign(
 }
 
 /**
+ * Resolves the `lineHeight` attribute for a parsed DOM element.
+ *
+ * Only an explicit positive unitless multiplier in the inline `line-height`
+ * property is accepted. Missing, keyword (`normal`), unit-bearing, zero,
+ * negative, and malformed values fall back to the schema default.
+ *
+ * @param {HTMLElement} dom - The parsed DOM element.
+ * @param {ReadonlyArray<BlockFormatDefault>} defaults - Schema defaults.
+ * @returns {any} The resolved lineHeight attribute value.
+ * @hidden
+ */
+function resolveLineHeight(
+    dom: HTMLElement,
+    defaults: readonly BlockFormatDefault[]
+): any {
+    const fallback: any = defaults.find((d: BlockFormatDefault): boolean => d.name === 'lineHeight')?.value ?? null;
+    const styleValue: string | null = readStyleProperty(dom.getAttribute('style') || '', 'line-height');
+    if (!styleValue) {
+        return fallback;
+    }
+    return normalizeLineHeight(styleValue) ?? fallback;
+}
+
+/**
  * Resolves the `indent` attribute for a parsed DOM element.
  *
  * Recognised sources:
@@ -138,7 +166,7 @@ function resolveIndent(
 }
 
 /**
- * Parses block-level format attributes (`align`, `indent`) from a DOM element.
+ * Parses block-level format attributes (`align`, `indent`, `lineHeight`) from a DOM element.
  *
  * Unknown or unparsable values fall back to the matching schema default so
  * the resulting node attrs are always schema-valid.
@@ -158,5 +186,8 @@ export function parseBlockFormat(
     const result: Record<string, any> = {};
     result['align'] = resolveAlign(element, defaults);
     result['indent'] = resolveIndent(element, defaults, stepPx);
+    if (defaults.some((d: BlockFormatDefault): boolean => d.name === 'lineHeight')) {
+        result['lineHeight'] = resolveLineHeight(element, defaults);
+    }
     return result;
 }

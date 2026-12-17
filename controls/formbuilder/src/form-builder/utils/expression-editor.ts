@@ -3,6 +3,8 @@ import { ChangedEventArgs, TextArea } from '@syncfusion/ej2-inputs';
 import { FormNode } from '@syncfusion/ej2-form-renderer';
 import { ExpressionEngine, ExpressionValidator } from '@syncfusion/ej2-form-renderer';
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 /** @private */
 const NO_DEPENDENCIES_MESSAGE: string =
     'Expression must contain at least one field reference';
@@ -27,7 +29,10 @@ export interface ColumnExpressionEditorOptions {
     onExpressionChange: (expression: string) => void;
 }
 
-/** @private */
+// eslint-disable-next-line jsdoc/require-param, valid-jsdoc, jsdoc/require-returns
+/**
+ * @private
+ */
 function computeValidation(
     value: string,
     availableFields: string[] | FormNode[],
@@ -86,7 +91,10 @@ export class ExpressionEditor {
         this.destroyed = false;
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public render(): void {
         if (this.destroyed) { return; }
         this.host.innerHTML = '';
@@ -120,7 +128,10 @@ export class ExpressionEditor {
         this.refresh();
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public destroy(): void {
         if (this.destroyed) { return; }
         this.destroyed = true;
@@ -137,7 +148,10 @@ export class ExpressionEditor {
         this.host.innerHTML = '';
     }
 
-    /** @private */
+    // eslint-disable-next-line jsdoc/require-param, valid-jsdoc
+    /**
+     * @private
+     */
     public setValue(expression: string): void {
         this.expression = expression || '';
         if (this.textarea && this.textarea.value !== this.expression) {
@@ -233,7 +247,10 @@ export class ColumnExpressionEditor {
         this.destroyed = false;
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public render(): void {
         if (this.destroyed) { return; }
         this.host.innerHTML = '';
@@ -305,7 +322,10 @@ export class ColumnExpressionEditor {
         this.host.innerHTML = '';
     }
 
-    /** @private */
+    // eslint-disable-next-line jsdoc/require-param, valid-jsdoc
+    /**
+     * @private
+     */
     public setValue(expression: string): void {
         this.inputValue = expression || '';
         if (this.textarea && this.textarea.value !== this.inputValue) {
@@ -331,6 +351,7 @@ export class ColumnExpressionEditor {
             attrs['aria-describedby'] = 'column-expression-errors';
         }
         if (this.textarea) {
+            // eslint-disable-next-line guard-for-in
             for (const key in attrs) {
                 this.textarea.element.setAttribute(key, attrs[key as string]);
             }

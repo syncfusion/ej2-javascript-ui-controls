@@ -43,17 +43,14 @@ import { NodeSelection, PMEditorState, PMEditorView, PMNode, PMNodeType,
 const BUILT_IN_SPECIAL_BLOCKS: ReadonlyArray<string> = [
     'table',
     'horizontalRule',
-    'callout',
-    'collapsible',
     'image',
     'codeBlock'
 ];
 
 /**
- * Options passed to {@link specialNodeDeletionPlugin}. Consumers who
- * define their own "special block" node types (for example inside a custom
- * extension's `plugins()` capability) can opt those names in without touching
- * the editor's public API surface.
+ * Options passed to {@link specialNodeDeletionPlugin}. The editor builder
+ * fills `nodeNames` from extensions that set `selectNodeOnDelete: true`.
+ * There is no public registration API.
  */
 export interface SpecialNodeDeletionOptions {
     /**

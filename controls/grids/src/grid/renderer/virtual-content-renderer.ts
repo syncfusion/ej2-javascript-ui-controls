@@ -370,7 +370,13 @@ export class VirtualContentRenderer extends ContentRender implements IRenderer {
 
         if (mIdx !== undefined) {
             indexes = indexes.slice(0, mIdx + 1);
-            if (info.block === 0 && indexes.length === 1 && this.vgenerator.isBlockAvailable(indexes[0] - 1)) {
+            const total: number = this.getGroupedTotalBlocks();
+            if (this.collapsedCaptionCount() > 0 && indexes[indexes.length - 1] === total) {
+                indexes = [];
+                for (let block: number = Math.max(1, total - 2); block <= total; block++) {
+                    indexes.push(block);
+                }
+            } else if (info.block === 0 && indexes.length === 1 && this.vgenerator.isBlockAvailable(indexes[0] - 1)) {
                 indexes = [indexes[0] - 1, indexes[0]];
             }
         }
@@ -714,28 +720,31 @@ export class VirtualContentRenderer extends ContentRender implements IRenderer {
     public setVirtualHeight(height?: number): void {
         const width: string = this.parent.enableColumnVirtualization ?
             this.getColumnOffset(this.parent.getVisibleColumns().length + this.parent.groupSettings.columns.length - 1) + 'px' : '100%';
-        let virtualHeight: number = (this.offsets[isGroupAdaptive(this.parent) && this.count !== 0 ? this.getGroupedTotalBlocks() :
-            this.getTotalBlocks()]);
+        const captionCount: number = this.collapsedCaptionCount();
+        let virtualHeight: number = captionCount ? captionCount * this.parent.getRowHeight()
+            : this.offsets[(isGroupAdaptive(this.parent) && this.count !== 0) ? this.getGroupedTotalBlocks() : this.getTotalBlocks()];
         if (!this.parent.enableVirtualization && this.parent.enableColumnVirtualization) {
             virtualHeight = 0;
         }
-        const totalBlocks: number = isGroupAdaptive(this.parent) && this.count !== 0 ? this.getGroupedTotalBlocks()
-            : this.getTotalBlocks();
+        const totalBlocks: number = (isGroupAdaptive(this.parent) && this.count !== 0) || this.collapsedCaptionCount() > 0
+            ? this.getGroupedTotalBlocks() : this.getTotalBlocks();
         const lastPage: number = Math.ceil(totalBlocks / 2);
         const placeHolderBottom: number = Math.round(this.virtualEle.placeholder.getBoundingClientRect().bottom);
         const wrapperBottom: number = Math.round(this.virtualEle.wrapper.getBoundingClientRect().bottom);
-        if ((this.currentInfo.page === lastPage || this.currentInfo.page + 1 === lastPage) && this.currentInfo.direction === 'down' &&
-            placeHolderBottom > wrapperBottom && !this.diff) {
-            this.diff = placeHolderBottom - wrapperBottom;
-        }
-        if (this.diff && (this.currentInfo.page === lastPage) && placeHolderBottom > wrapperBottom &&
-            !(this.isAdd && this.parent.editSettings.newRowPosition === 'Bottom')) {
-            virtualHeight -= this.diff;
-            this.heightChange = true;
-        }
-        else if (this.requestType === 'virtualscroll'  && this.diff && this.heightChange) {
-            virtualHeight -= this.diff;
-            this.heightChange = false;
+        if (!captionCount) {
+            if ((this.currentInfo.page === lastPage || this.currentInfo.page + 1 === lastPage) && this.currentInfo.direction === 'down' &&
+                placeHolderBottom > wrapperBottom && !this.diff) {
+                this.diff = placeHolderBottom - wrapperBottom;
+            }
+            if (this.diff && (this.currentInfo.page === lastPage) && placeHolderBottom > wrapperBottom &&
+                !(this.isAdd && this.parent.editSettings.newRowPosition === 'Bottom')) {
+                virtualHeight -= this.diff;
+                this.heightChange = true;
+            }
+            else if (this.requestType === 'virtualscroll'  && this.diff && this.heightChange) {
+                virtualHeight -= this.diff;
+                this.heightChange = false;
+            }
         }
         this.virtualEle.setVirtualHeight(virtualHeight, width);
         if (this.virtualEle && this.virtualEle.wrapper) {
@@ -1488,9 +1497,18 @@ export class VirtualContentRenderer extends ContentRender implements IRenderer {
         return this.isOddPageSize() ? this.parent.pageSettings.pageSize / 2 : this.getBlockSize();
     }
 
+    private collapsedCaptionCount(): number {
+        return this.parent.groupSettings.columns.length && this.parent.vcRows.length
+            && this.parent.vcRows.every((row: Row<Column>) => row.isCaptionRow) ? this.parent.vcRows.length : 0;
+    }
+
     public getGroupedTotalBlocks(): number {
         const rows: Object[] = this.parent.vcRows;
-        return Math.floor((rows.length / this.getOddBlockSize()) < 1 ? 1 : rows.length / this.getOddBlockSize());
+        const blocks: number = rows.length / this.getOddBlockSize();
+        if (this.collapsedCaptionCount() > 0) {
+            return Math.max(1, Math.ceil(blocks));
+        }
+        return Math.floor(blocks < 1 ? 1 : blocks);
     }
 
     public getTotalBlocks(): number {
@@ -1643,7 +1661,8 @@ export class VirtualContentRenderer extends ContentRender implements IRenderer {
         const gObj: IGrid = this.parent;
         let row: number = 0; const blockSize: number = this.getBlockSize();
         const oddBlockSize: number = this.getOddBlockSize();
-        const total: number = isGroupAdaptive(this.parent) ? this.getGroupedTotalBlocks() : this.getTotalBlocks();
+        const collapsedCaptions: boolean = this.collapsedCaptionCount() > 0;
+        const total: number = isGroupAdaptive(this.parent) || collapsedCaptions ? this.getGroupedTotalBlocks() : this.getTotalBlocks();
         this.prevHeight = this.offsets[parseInt(total.toString(), 10)];
         this.maxBlock = total % 2 === 0 ? total - 2 : total - 1; this.offsets = {};
         //Row offset update
@@ -1651,10 +1670,11 @@ export class VirtualContentRenderer extends ContentRender implements IRenderer {
         const blocks: number[] = Array.apply(null, Array(total)).map(() => ++row);
         for (let i: number = 0; i < blocks.length; i++) {
             const tmp: number = (this.vgenerator.cache[blocks[parseInt(i.toString(), 10)]] || []).length;
-            const rem: number = !isGroupAdaptive(this.parent) ? this.isOddPageSize() ?
+            const rem: number = !isGroupAdaptive(this.parent) && !collapsedCaptions ? this.isOddPageSize() ?
                 Math.ceil(this.count % oddBlockSize) : this.count % blockSize : this.isOddPageSize() ?
                 Math.ceil(gObj.vcRows.length % oddBlockSize) : (gObj.vcRows.length % blockSize);
-            let size: number = !isGroupAdaptive(this.parent) && blocks[parseInt(i.toString(), 10)] in this.vgenerator.cache ?
+            let size: number = !isGroupAdaptive(this.parent) && !collapsedCaptions
+                && blocks[parseInt(i.toString(), 10)] in this.vgenerator.cache ?
                 tmp * this.parent.getRowHeight() : rem && blocks[parseInt(i.toString(), 10)] === total ? rem * this.parent.getRowHeight() :
                     this.getBlockHeight();
             if (this.isOddPageSize() && !(blocks[parseInt(i.toString(), 10)] in this.vgenerator.cache)

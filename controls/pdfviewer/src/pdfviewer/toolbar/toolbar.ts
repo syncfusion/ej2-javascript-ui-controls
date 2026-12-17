@@ -1,8 +1,8 @@
 import { createElement, Browser, isBlazor, isNullOrUndefined, initializeCSPTemplate, initializeTelemetryFeature } from '@syncfusion/ej2-base';
-import { Toolbar as tool, ClickEventArgs, ItemModel as IToolItem } from '@syncfusion/ej2-navigations';
+import { Toolbar as tool, ClickEventArgs, ItemModel as IToolItem, BeforeOpenCloseMenuEventArgs, MenuItemModel } from '@syncfusion/ej2-navigations';
 import { NumericTextBox } from '@syncfusion/ej2-inputs';
 import { ComboBox, ChangeEventArgs, SelectEventArgs } from '@syncfusion/ej2-dropdowns';
-import { PdfViewer, PdfViewerBase, AnnotationToolbar, CustomToolbarItemModel, IActionElements, IDocument } from '../index';
+import { PdfViewer, PdfViewerBase, AnnotationToolbar, CustomToolbarItemModel, IActionElements, IDocument, ICustomStampItems, CustomStampModel } from '../index';
 import { Tooltip, TooltipEventArgs } from '@syncfusion/ej2-popups';
 import { DropDownButton, ItemModel, OpenCloseMenuEventArgs, MenuEventArgs } from '@syncfusion/ej2-splitbuttons';
 import { ToolbarItem, FormFieldDataFormat } from '../base/types';
@@ -246,10 +246,10 @@ export class Toolbar {
                     this.formDesignerToolbarModule.initializeFormDesignerToolbar();
                 }
             }
-            if (this.pdfViewer.readOnlySettings.comments) {
+            if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.comments) {
                 this.enableToolbarItem(['CommentTool'], false);
             }
-            if (this.pdfViewer.readOnlySettings.annotations) {
+            if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.annotations) {
                 this.enableToolbarItem(['AnnotationEditTool'], false);
                 this.enableToolbarItem(['CommentTool'], false);
                 if (this.pdfViewer.isAnnotationToolbarVisible) {
@@ -425,11 +425,11 @@ export class Toolbar {
      * @returns {void}
      */
     public showAnnotationToolbar(enableAnnotationToolbar: boolean): void {
-        if (enableAnnotationToolbar) {
+        if (enableAnnotationToolbar && this.pdfViewer.readOnlySettings && !this.pdfViewer.readOnlySettings.annotations) {
             this.annotationToolbarModule.isToolbarHidden = true;
             this.annotationToolbarModule.showAnnotationToolbar(null, false, true);
         } else {
-            if (this.annotationToolbarModule.toolbarElement.style.display !== 'none') {
+            if (this.annotationToolbarModule.toolbarElement && this.annotationToolbarModule.toolbarElement.style.display !== 'none') {
                 this.annotationToolbarModule.isToolbarHidden = false;
                 this.annotationToolbarModule.showAnnotationToolbar(null, false, false);
             }
@@ -915,7 +915,10 @@ export class Toolbar {
     }
 
     private enableAnnotationEditTool(isEnable: boolean): void {
-        this.enableItems(this.annotationItem.parentElement, isEnable);
+        if (!isNullOrUndefined(this.annotationItem) &&
+        !isNullOrUndefined(this.annotationItem.parentElement)) {
+            this.enableItems(this.annotationItem.parentElement, isEnable);
+        }
     }
 
     private enableRedactionEditTool(isEnable: boolean): void {
@@ -1030,11 +1033,11 @@ export class Toolbar {
                         this.updateInteractionItems();
                         // modify this condition if new annotation types are added.
                         if (this.pdfViewer.annotationModule && this.pdfViewer.enableAnnotation &&
-                            !this.pdfViewer.readOnlySettings.annotations) {
+                            this.pdfViewer.readOnlySettings && !this.pdfViewer.readOnlySettings.annotations) {
                             this.enableItems(this.annotationItem.parentElement, true);
                         }
                         if (this.pdfViewer.formDesignerModule && this.pdfViewer.enableFormDesigner &&
-                            !this.pdfViewer.readOnlySettings.formFields) {
+                            this.pdfViewer.readOnlySettings && !this.pdfViewer.readOnlySettings.formFields) {
                             this.enableItems(this.formDesignerItem.parentElement, true);
                         }
                         if (this.pdfViewer.annotation && this.pdfViewer.annotation.redactionAnnotationModule) {
@@ -1044,7 +1047,7 @@ export class Toolbar {
                             this.enableItems(this.textSearchItem.parentElement, true);
                         }
                         if (this.pdfViewer.annotationModule && this.pdfViewer.enableStickyNotesAnnotation &&
-                            !this.pdfViewer.readOnlySettings.annotations) {
+                            this.pdfViewer.readOnlySettings && !this.pdfViewer.readOnlySettings.annotations) {
                             this.enableItems(this.commentItem.parentElement, true);
                         }
                     }
@@ -1087,7 +1090,7 @@ export class Toolbar {
                 }
                 this.enableItems(this.moreOptionItem.parentElement, true);
                 if (this.pdfViewer.annotationModule && this.pdfViewer.enableAnnotation &&
-                    !this.pdfViewer.readOnlySettings.annotations) {
+                    this.pdfViewer.readOnlySettings && !this.pdfViewer.readOnlySettings.annotations) {
                     this.enableItems(this.annotationItem.parentElement, true);
                 }
                 if (this.pdfViewer.annotation && this.pdfViewer.annotation.redactionAnnotationModule &&
@@ -1200,7 +1203,7 @@ export class Toolbar {
                 } else {
                     if (!isNullOrUndefined(this.undoItem) && !isNullOrUndefined(this.undoItem.parentElement)) {
                         this.enableCollectionAvailable(this.pdfViewer.annotationModule.actionCollection, this.undoItem.parentElement);
-                        if (this.pdfViewer.annotationModule.actionCollection.length > 0) {
+                        if (this.hasAvailableAction(this.pdfViewer.annotationModule.actionCollection)) {
                             this.undoItem.setAttribute('tabindex', '0');
                         }
                         else {
@@ -1209,7 +1212,7 @@ export class Toolbar {
                     }
                     if (!isNullOrUndefined(this.redoItem) && !isNullOrUndefined(this.redoItem.parentElement)) {
                         this.enableCollectionAvailable(this.pdfViewer.annotationModule.redoCollection, this.redoItem.parentElement);
-                        if (this.pdfViewer.annotationModule.redoCollection.length > 0) {
+                        if (this.hasAvailableAction(this.pdfViewer.annotationModule.redoCollection)) {
                             this.redoItem.setAttribute('tabindex', '0');
                         }
                         else {
@@ -1235,8 +1238,13 @@ export class Toolbar {
         }
     }
 
+    private hasAvailableAction(collection: IActionElements[]): boolean {
+        return collection.length > 0 &&
+            !this.pdfViewer.annotationModule.isReadOnlyAction(collection[collection.length - 1]);
+    }
+
     private enableCollectionAvailable(collection: IActionElements[], item: HTMLElement): void {
-        if (collection.length > 0) {
+        if (this.hasAvailableAction(collection)) {
             this.toolbar.enableItems(item, true);
         } else {
             this.toolbar.enableItems(item, false);
@@ -1244,7 +1252,7 @@ export class Toolbar {
     }
 
     private enableCollectionAvailableInBlazor(collection: IActionElements[], item: string): void {
-        if (collection.length > 0) {
+        if (this.hasAvailableAction(collection)) {
             //this.pdfViewer._dotnetInstance.invokeMethodAsync('UpdateUndoRedoButton', item, true);
             this.pdfViewerBase.blazorUIAdaptor.updateUndoRedoButton(item, true);
         } else {
@@ -3515,19 +3523,19 @@ export class Toolbar {
         }
     }
 
-    private stampBeforeOpen(args: any): void {
+    private stampBeforeOpen(args: BeforeOpenCloseMenuEventArgs): void {
         this.annotationToolbarModule.resetFreeTextAnnot();
-        if (args.ParentItem.Text === '' && this.pdfViewer.customStampSettings.isAddToMenu && args.Items.length > 0) {
-            let currentElements: any = null;
-            for (let i: number = 0; i < args.Items.length; i++) {
-                if (args.Items[parseInt(i.toString(), 10)].Text === 'Custom Stamp') {
-                    args.Items[parseInt(i.toString(), 10)].Items = [];
-                    currentElements = args.Items[parseInt(i.toString(), 10)];
+        if (args.parentItem.text === '' && this.pdfViewer.customStampSettings.isAddToMenu && args.items.length > 0) {
+            let currentElements: MenuItemModel = null;
+            for (let i: number = 0; i < args.items.length; i++) {
+                if (args.items[parseInt(i.toString(), 10)].text === 'Custom Stamp') {
+                    args.items[parseInt(i.toString(), 10)].items = [];
+                    currentElements = args.items[parseInt(i.toString(), 10)];
                     break;
                 }
             }
-            const elements: any = this.pdfViewerBase.customStampCollection;
-            const stampElements: any = this.pdfViewer.customStampSettings.customStamps;
+            const elements: ICustomStampItems[] = this.pdfViewerBase.customStampCollection;
+            const stampElements: CustomStampModel[] = this.pdfViewer.customStampSettings.customStamps;
             if (elements.length === 0 && stampElements && stampElements.length > 0) {
                 for (let n: number = 0; n < stampElements.length; n++) {
                     elements.push({ customStampName: stampElements[parseInt(n.toString(), 10)].customStampName,
@@ -3536,14 +3544,14 @@ export class Toolbar {
             }
             for (let m: number = 0; m < elements.length; m++) {
                 if (currentElements != null) {
-                    currentElements.Items.push({ text: elements[parseInt(m.toString(), 10)].customStampName });
+                    currentElements.items.push({ text: elements[parseInt(m.toString(), 10)].customStampName });
                 }
             }
         }
     }
 
-    private stampBeforeClose(args: any, showItemOnClick: boolean): void {
-        if ((args.ParentItem && args.ParentItem.Text !== 'Custom Stamp' && args.ParentItem.Text !== 'Standard Business' && args.ParentItem.Text !== 'Dynamic' && args.ParentItem.Text !== 'Sign Here') || !args.ParentItem) {
+    private stampBeforeClose(args: BeforeOpenCloseMenuEventArgs, showItemOnClick: boolean): void {
+        if ((args.parentItem && args.parentItem.text !== 'Custom Stamp' && args.parentItem.text !== 'Standard Business' && args.parentItem.text !== 'Dynamic' && args.parentItem.text !== 'Sign Here') || !args.parentItem) {
             showItemOnClick = true;
         }
     }
@@ -3566,27 +3574,24 @@ export class Toolbar {
         }
     }
 
-    private stampSelect(args: any, stampParentID: string): void {
+    private stampSelect(args: MenuEventArgs, stampParentID: string): void {
         this.pdfViewerBase.isAlreadyAdded = false;
         this.updateStampItems();
-        if (args.Item.Text === 'Custom Stamp') {
+        if (args.item.text === 'Custom Stamp') {
             this.annotationToolbarModule.checkStampAnnotations();
             this.pdfViewer.annotation.stampAnnotationModule.isStampAddMode = true;
-            const stampImage: HTMLElement = createElement('input', { id: this.pdfViewer.element.id + '_stampElement', attrs: { 'type': 'file' } });
+            const stampImage: HTMLElement = createElement('input', { id: this.pdfViewer.element.id + '_stampElement', styles: 'position:fixed; left:-100em', attrs: { 'type': 'file' } });
             stampImage.setAttribute('accept', '.jpg,.jpeg,.png');
-            stampImage.style.position = 'absolute';
-            stampImage.style.left = '0px';
-            stampImage.style.top = '0px';
             stampImage.style.visibility = 'hidden';
             document.body.appendChild(stampImage);
             stampImage.click();
-            stampImage.addEventListener('change', this.annotationToolbarModule.addStampImage);
+            stampImage.addEventListener('change', this.annotationToolbarModule.addStampImageFromEvent);
             document.body.removeChild(stampImage);
-        } else if (stampParentID === 'Custom Stamp' && args.Item.Text !== '') {
-            const elements: any = this.pdfViewerBase.customStampCollection;
+        } else if (stampParentID === 'Custom Stamp' && args.item.text !== '') {
+            const elements: ICustomStampItems[] = this.pdfViewerBase.customStampCollection;
             for (let n: number = 0; n < elements.length; n++) {
-                if (elements[parseInt(n.toString(), 10)].customStampName === args.Item.Text) {
-                    this.pdfViewer.annotationModule.stampAnnotationModule.customStampName = args.Item.Text;
+                if (elements[parseInt(n.toString(), 10)].customStampName === args.item.text) {
+                    this.pdfViewer.annotationModule.stampAnnotationModule.customStampName = args.item.text;
                     this.annotationToolbarModule.checkStampAnnotations();
                     this.pdfViewer.annotation.stampAnnotationModule.isStampAddMode = true;
                     this.pdfViewer.annotationModule.stampAnnotationModule.isStampAnnotSelected = true;
@@ -3597,17 +3602,17 @@ export class Toolbar {
                     this.pdfViewerBase.stampAdded = false;
                 }
             }
-        } else if (args.Item.Text !== 'Dynamic' && args.Item.Text !== '' && args.Item.Text !== 'Standard Business' && (stampParentID === 'Sign Here' || args.Item.Text !== 'Sign Here')) {
+        } else if (args.item.text !== 'Dynamic' && args.item.text !== '' && args.item.text !== 'Standard Business' && (stampParentID === 'Sign Here' || args.item.text !== 'Sign Here')) {
             this.annotationToolbarModule.checkStampAnnotations();
             this.pdfViewer.annotation.stampAnnotationModule.isStampAddMode = true;
             this.pdfViewer.annotationModule.stampAnnotationModule.isStampAnnotSelected = true;
             this.pdfViewerBase.stampAdded = true;
             if (stampParentID === 'Dynamic') {
                 this.pdfViewerBase.isDynamicStamp = true;
-                this.pdfViewer.annotationModule.stampAnnotationModule.retrieveDynamicStampAnnotation(args.Item.Text);
+                this.pdfViewer.annotationModule.stampAnnotationModule.retrieveDynamicStampAnnotation(args.item.text);
             } else {
                 this.pdfViewerBase.isDynamicStamp = false;
-                this.pdfViewer.annotationModule.stampAnnotationModule.retrievestampAnnotation(args.Item.Text);
+                this.pdfViewer.annotationModule.stampAnnotationModule.retrievestampAnnotation(args.item.text);
             }
         }
     }

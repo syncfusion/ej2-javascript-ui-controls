@@ -138,6 +138,19 @@ export function resolveTextBody(
 }
 
 /**
+ * Whether a shape's style font colour (`p:style/a:fontRef`) wins over the colour the text inheritance found. It does when that
+ * colour only came from the master text styles or the presentation defaults (PowerPoint paints an inserted rectangle's text white
+ * although those defaults say text 1); the shape's own list styles and the layout and master shapes stay stronger.
+ *
+ * @param {string | undefined} source - Tier the inherited colour came from.
+ * @param {unknown} styleColor - The shape's style font colour, if any.
+ * @returns {boolean} True when the style colour is the one to paint.
+ */
+function styleColorOutranks(source: string | undefined, styleColor: unknown): boolean {
+    return styleColor !== undefined && (source === 'txStyles' || source === 'defaultTextStyle' || source === 'theme');
+}
+
+/**
  * Resolves the text-frame transform through the same placeholder chain.
  * @param {SlideShapeSnapshot} shape - shape
  * @param {SlideShapeLevels} levels - levels
@@ -228,7 +241,8 @@ function resolveParagraph(
                 layout: characterFillsAt(layout ? layout.runs : [], index),
                 master: characterFillsAt(master ? master.runs : [], index)
             }),
-            color: run.color || (run.hyperlink ? hyperlinkColor : undefined) || resolved.color || shapeStyleColor,
+            color: run.color || (run.hyperlink ? hyperlinkColor : undefined) ||
+                (styleColorOutranks(resolved.sources.color, shapeStyleColor) ? shapeStyleColor : resolved.color) || shapeStyleColor,
             underline: run.underline || (run.hyperlink ? 'sng' : undefined),
             fontFamily: run.fontFamily
                 ? materializeThemeFont(run.fontFamily, theme, themeFamily) : run.fontFamily,
@@ -241,7 +255,8 @@ function resolveParagraph(
             (item: TextContentSnapshot): TextContentSnapshot => ({
                 ...item,
                 effectiveCharacterFills: contentFills(item),
-                color: item.color || (item.hyperlink ? hyperlinkColor : undefined) || resolved.color || shapeStyleColor,
+                color: item.color || (item.hyperlink ? hyperlinkColor : undefined) ||
+                    (styleColorOutranks(resolved.sources.color, shapeStyleColor) ? shapeStyleColor : resolved.color) || shapeStyleColor,
                 underline: item.underline || (item.hyperlink ? 'sng' : undefined),
                 fontFamily: item.fontFamily
                     ? materializeThemeFont(item.fontFamily, theme, themeFamily) : item.fontFamily,

@@ -1,21 +1,20 @@
 /**
  */
 /* eslint-disable security/detect-object-injection, valid-jsdoc */
-import { ParagraphAlignment } from '../document/alignment';
 import { WordDocument } from '../document/document';
 import { Paragraph } from '../document/paragraph';
 import { Body } from '../document/body';
 import { TextRange, BreakType } from '../document/text-range';
-import { SubSuperScript } from '../document/sub-super-script';
-import { UnderlineStyle } from '../document/underline-style';
 import { HyperlinkType } from '../fields/index';
 import { BuiltInStyle } from '../styles/builtin-catalog';
 import { _HTMLElement, _HTMLParagraphElement, _HTMLHeadingElement } from '../html-parser/dom-node';
 import { _ImageMapper } from './image-mapper';
+import { forcesPageBreak, toBookmarkName } from '../html-parser/dom-cleanup';
 import { CSSStyleCache, applyCharacterDeclarations, applyParagraphDeclarations } from './css-paragraph-style-builder';
 import { CSSCharacterStyleCache } from './css-character-style-builder';
 import { cssToCharacterFormat, CharacterFormatDelta } from './css-character-format-converter';
 import { ParagraphStyle } from '../styles/style-base';
+
 
 /**
  */
@@ -113,7 +112,9 @@ export class _ParagraphMapper {
             owner.items.add(paragraph);
         }
         // Process paragraph content: child nodes with inline formatting
+        const bookmark: string | undefined = this.beginIdBookmark(pElement, paragraph, !!owner);
         const hasContent: boolean = this.processNodeContent(pElement, paragraph, document, !!owner);
+        this.endIdBookmark(bookmark, paragraph);
         // Apply paragraph-level styles (alignment) only if paragraph is attached to an owner
         // Detached paragraphs cannot have styles modified
         if (hasContent && owner) {
@@ -139,7 +140,9 @@ export class _ParagraphMapper {
         owner: Body
     ): boolean {
     // Process paragraph content: split at <br> elements to create multiple paragraphs
+        const bookmark: string | undefined = this.beginIdBookmark(pElement, paragraph, !!owner);
         const hasContent: boolean = this.processNodeContentWithBrHandling(pElement, paragraph, document, !!owner, owner);
+        this.endIdBookmark(bookmark, paragraph);
         // Apply paragraph-level styles (alignment) - paragraph must be attached to owner
         if (hasContent) {
             applyParagraphStyles(paragraph, pElement._styles, pElement);
@@ -171,12 +174,14 @@ export class _ParagraphMapper {
             owner.items.add(paragraph);
         }
         // Process heading content: child nodes with inline formatting
+        const bookmark: string | undefined = this.beginIdBookmark(hElement, paragraph, !!owner);
         const hasContent: boolean = this.processNodeContent(hElement, paragraph, document, !!owner);
+        this.endIdBookmark(bookmark, paragraph);
         // Apply heading style and paragraph-level styles only if paragraph is attached to an owner
         if (hasContent && owner) {
             // Apply the heading style based on level (h1 → Heading1, h2 → Heading2, etc.)
             const level: number = hElement.level;
-            this.applyHeadingStyle(paragraph, level);
+            this.applyHeadingStyle(paragraph, level, document);
             // Also apply any other paragraph-level styles from the element
             applyParagraphStyles(paragraph, hElement._styles, hElement);
         }
@@ -200,12 +205,14 @@ export class _ParagraphMapper {
         owner: Body
     ): boolean {
     // Process heading content: child nodes with inline formatting
+        const bookmark: string | undefined = this.beginIdBookmark(hElement, paragraph, !!owner);
         const hasContent: boolean = this.processNodeContent(hElement, paragraph, document, !!owner);
+        this.endIdBookmark(bookmark, paragraph);
         // Apply heading style and paragraph-level styles - paragraph must be attached to owner
         if (hasContent) {
             // Apply the heading style based on level
             const level: number = hElement.level;
-            this.applyHeadingStyle(paragraph, level);
+            this.applyHeadingStyle(paragraph, level, document);
             // Also apply any other paragraph-level styles from the element
             applyParagraphStyles(paragraph, hElement._styles, hElement);
         }
@@ -220,7 +227,7 @@ export class _ParagraphMapper {
      * @returns {void}
      * @private
      */
-    private static applyHeadingStyle(paragraph: Paragraph, level: number): void {
+    private static applyHeadingStyle(paragraph: Paragraph, level: number, document?: WordDocument): void {
         const headingStyles: Record<number, string> = {
             1: BuiltInStyle.Heading1,
             2: BuiltInStyle.Heading2,
@@ -233,8 +240,23 @@ export class _ParagraphMapper {
         try {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             if (paragraph && (paragraph as any).applyStyle) {
+                // A heading style the document already defines is used unchanged; a
+                // freshly instantiated one gets the HTML heading definition (DocIO).
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                const styles: any = document && (document as any).styles;
+                const existed: boolean = !!styles && styles.hasStyle(styleId);
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 (paragraph as any).applyStyle(styleId);
+                if (styles && !existed) {
+                    applyHtmlHeadingStyleDefinition(styles.getParagraphStyle(styleId), level);
+                }
+                // Headings take the browser's automatic (margin) spacing.
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                const pf: any = (paragraph as any).paragraphFormat;
+                if (pf) {
+                    pf.beforeAutospacing = true;
+                    pf.afterAutospacing = true;
+                }
             }
         } catch (error) {
             console.error(`Error applying heading style ${styleId}:`, error);
@@ -287,6 +309,39 @@ export class _ParagraphMapper {
         return false;
     }
 
+    /**
+     * Writes the start of a bookmark named after the `id` attribute of the element, so `href="#id"` links have a target.
+     *
+     * @param {_HTMLElement} element - The element that may carry an id.
+     * @param {Paragraph} paragraph - The paragraph that receives the bookmark.
+     * @param {boolean} isAttached - Whether the paragraph belongs to a body.
+     * @returns {string | undefined} The bookmark name, when one was started.
+     * @private
+     */
+    private static beginIdBookmark(element: _HTMLElement, paragraph: Paragraph, isAttached: boolean): string | undefined {
+        const id: string | null | undefined = element._attributes && element._attributes.get ? element._attributes.get('id') : undefined;
+        if (!isAttached || !id || id.trim() === '') {
+            return undefined;
+        }
+        const name: string = toBookmarkName(id);
+        try {
+            paragraph.appendBookmarkStart(name);
+            return name;
+        } catch {
+            return undefined;
+        }
+    }
+
+    private static endIdBookmark(name: string | undefined, paragraph: Paragraph): void {
+        if (name !== undefined) {
+            try {
+                paragraph.appendBookmarkEnd(name);
+            } catch {
+                // a bookmark that cannot be closed is left out
+            }
+        }
+    }
+
     private static processNodeContent(
         node: _HTMLElement,
         paragraph: Paragraph,
@@ -312,7 +367,6 @@ export class _ParagraphMapper {
                         ((child as any).textContent || (child as any)._nodeValue || (child as any)._text || '');
 
                     // Get parent tag name to check if we're in a <pre> element
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
                     const parentTagName: string = node.tagName ? node.tagName.toLowerCase() : '';
                     const isPreTag: boolean = parentTagName === 'pre';
 
@@ -345,7 +399,6 @@ export class _ParagraphMapper {
                                     textRange.text = line;
 
                                     // Apply character styles
-                                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
                                     const isBlockElement: boolean = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p'].indexOf(parentTagName) !== -1;
                                     if (isBlockElement) {
                                         applyBlockRunStyles(textRange, node);
@@ -373,7 +426,7 @@ export class _ParagraphMapper {
                                 // Add a line break after each line except the last
                                 if (i < lines.length - 1) {
                                     try {
-                                        paragraph.appendBreak(BreakType.LineBreak);
+                                        appendFormattedBreak(paragraph, BreakType.LineBreak, node);
                                         hasContent = true;
                                     } catch (error) {
                                         console.error('Error adding line break:', error);
@@ -390,7 +443,6 @@ export class _ParagraphMapper {
 
                             // For heading and paragraph elements, don't apply character-level styles from the parent
                             // to text content; only apply inline element styles (b, i, em, strong, etc.)
-                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
                             const isBlockElement: boolean = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p'].indexOf(parentTagName) !== -1;
 
                             // If parent is a block element (heading/paragraph), pass undefined instead of node
@@ -428,7 +480,6 @@ export class _ParagraphMapper {
         // Also process direct text on the node if it has text property (fallback for some cases)
         if (node._text && !isBlankHtmlText(node._text) && (!node._childNodes || node._childNodes.length === 0)) {
             // Get parent tag name to check if we're in a <pre> element
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const parentTagName: string = node.tagName ? node.tagName.toLowerCase() : '';
             const isPreTag: boolean = parentTagName === 'pre';
 
@@ -472,7 +523,7 @@ export class _ParagraphMapper {
                     // Add a line break after each line except the last
                     if (i < lines.length - 1) {
                         try {
-                            paragraph.appendBreak(BreakType.LineBreak);
+                            appendFormattedBreak(paragraph, BreakType.LineBreak, node);
                         } catch (error) {
                             console.error('Error adding line break:', error);
                         }
@@ -532,7 +583,7 @@ export class _ParagraphMapper {
         owner?: Body
     ): boolean {
         let hasContent: boolean = false;
-        let currentParagraph: Paragraph = paragraph;
+        const currentParagraph: Paragraph = paragraph;
 
         // Split children into groups separated by <br>
         if (node._childNodes && Array.isArray(node._childNodes)) {
@@ -549,22 +600,12 @@ export class _ParagraphMapper {
                         hasContent = groupHasContent || hasContent;
                     }
 
-                    // Create a new paragraph for the next group (after <br>)
-                    if (owner) {
-                        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                        currentParagraph = new Paragraph(undefined);
-                        owner.items.add(currentParagraph);
-                        // Copy paragraph styles from original
-                        try {
-                            if (currentParagraph.paragraphFormat && paragraph.paragraphFormat) {
-                                currentParagraph.paragraphFormat.beforeSpacing = paragraph.paragraphFormat.beforeSpacing;
-                                currentParagraph.paragraphFormat.afterSpacing = paragraph.paragraphFormat.afterSpacing;
-                                currentParagraph.paragraphFormat.leftIndent = paragraph.paragraphFormat.leftIndent;
-                                currentParagraph.paragraphFormat.rightIndent = paragraph.paragraphFormat.rightIndent;
-                            }
-                        } catch (error) {
-                            // Ignore errors copying format
-                        }
+                    // The <br> is a line break inside the same paragraph, not a new paragraph
+                    try {
+                        appendFormattedBreak(currentParagraph, forcesPageBreak(child) ? BreakType.PageBreak : BreakType.LineBreak, node);
+                        hasContent = true;
+                    } catch (error) {
+                        console.error('Error adding line break:', error);
                     }
 
                     // Clear the current group
@@ -622,7 +663,6 @@ export class _ParagraphMapper {
                     // eslint-disable-next-line @typescript-eslint/no-explicit-any
                     ((child as any).textContent || (child as any)._nodeValue || (child as any)._text || '');
 
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 const parentTagName: string = parentNode.tagName ? parentNode.tagName.toLowerCase() : '';
                 const isPreTag: boolean = parentTagName === 'pre';
 
@@ -638,7 +678,6 @@ export class _ParagraphMapper {
                                 const textRange: any = new TextRange(document);
                                 textRange.text = line;
 
-                                // eslint-disable-next-line @typescript-eslint/no-explicit-any
                                 const isBlockElement: boolean = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p'].indexOf(parentTagName) !== -1;
 
                                 if (isBlockElement) {
@@ -666,7 +705,7 @@ export class _ParagraphMapper {
                             // Add line break after each line except the last
                             if (i < lines.length - 1) {
                                 try {
-                                    paragraph.appendBreak(BreakType.LineBreak);
+                                    appendFormattedBreak(paragraph, BreakType.LineBreak, parentNode);
                                     hasContent = true;
                                 } catch (error) {
                                     console.error('Error adding line break:', error);
@@ -681,7 +720,6 @@ export class _ParagraphMapper {
                     const normalizedText: string = isPreTag ? text : text.replace(HTML_BLANK_PATTERN, ' ');
                     textRange.text = normalizedText;
 
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
                     const isBlockElement: boolean = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p'].indexOf(parentTagName) !== -1;
 
                     if (isBlockElement) {
@@ -708,7 +746,7 @@ export class _ParagraphMapper {
                 }
             } else if (child.tagName && child.tagName !== '#text') {
                 // Handle element nodes
-                hasContent = this.processInlineElement(child, paragraph, document, isAttached) || hasContent;
+                hasContent = this.processInlineElement(child, paragraph, document, isAttached, parentNode) || hasContent;
             }
         }
 
@@ -738,7 +776,8 @@ export class _ParagraphMapper {
         // Handle self-closing/void elements like <br>
         if (tagName === 'br') {
             try {
-                paragraph.appendBreak(BreakType.LineBreak);
+                appendFormattedBreak(paragraph, forcesPageBreak(element) ? BreakType.PageBreak : BreakType.LineBreak,
+                    element._styles && Object.keys(element._styles).length > 0 ? element : parentNode);
                 return true;
             } catch (error) {
                 console.error('Error adding line break to paragraph:', error);
@@ -767,13 +806,13 @@ export class _ParagraphMapper {
                         // eslint-disable-next-line
             const appendImageMethod: any = (paragraph as any).appendImage;
                         if (appendImageMethod) {
-                            appendImageMethod.call(paragraph, imageData.bytes, {
+                            _ImageMapper.linkPicture(imageData, appendImageMethod.call(paragraph, imageData.bytes, {
                                 width: imageData.width,
                                 height: imageData.height,
                                 name: imageData.name || imageData.alt,
                                 title: imageData.title,
                                 description: imageData.alt
-                            });
+                            }));
                         }
                         return true;
                     } catch (error) {
@@ -817,7 +856,10 @@ export class _ParagraphMapper {
                     // Use appendHyperlink to create a proper hyperlink field
                     // appendHyperlink adds: Field, TextRange (instruction), Separator, TextRange (result), End
                     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                    const hyperlink: any = (paragraph as any).appendHyperlink(href, textContent, HyperlinkType.WebLink);
+                    const isBookmarkLink: boolean = href.charAt(0) === '#' && href.length > 1;
+                    const hyperlink: any = isBookmarkLink
+                        ? (paragraph as any).appendHyperlink(toBookmarkName(href.substring(1)), textContent, HyperlinkType.Bookmark)
+                        : (paragraph as any).appendHyperlink(href, textContent, /^mailto:/i.test(href.trim()) ? HyperlinkType.EmailLink : HyperlinkType.WebLink);
                     // The hyperlink was successfully added. Now apply the hyperlink character style
                     if (hyperlink && hyperlink.field) {
                         // Get the paragraph's items collection
@@ -1022,7 +1064,6 @@ export class _ParagraphMapper {
  * @param {unknown} element - The HTML element being processed
  * @returns {void}
  */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function applyInlineTagFormatting(tagName: string, styles: Record<string, string>, element: any): void {
     switch (tagName) {
     case 'b':
@@ -1449,7 +1490,6 @@ function detectDescendantSelectorStyle(element: _HTMLElement): string | undefine
  * @param {Record<string, string>} styles - The styles to apply
  * @returns {void}
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 /**
  * Apply character-level formatting styles to a TextRange.
  *
@@ -1479,7 +1519,6 @@ const HTML_BLANK_PATTERN: RegExp = /[^\S\u00A0]+/g;
  * non-breaking spaces as content: an nbsp-only string is NOT blank.
  */
 function isBlankHtmlText(text: string): boolean {
-    // eslint-disable-next-line no-irregular-whitespace
     return text.replace(HTML_BLANK_PATTERN, '').length === 0;
 }
 
@@ -1489,6 +1528,31 @@ function isBlankHtmlText(text: string): boolean {
  */
 function isBlockElement(element?: _HTMLElement): boolean {
     return !!element && !!element.tagName && BLOCK_TAGS.indexOf(element.tagName.toLowerCase()) !== -1;
+}
+
+const HTML_HEADING_SIZES: number[] = [24, 18, 13.5, 12, 10, 7.5];
+
+/**
+ * HTML import heading definition (matches DocIO): bold, level font size, no
+ * font family / italic / keep-with-next, and h1 kerning.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function applyHtmlHeadingStyleDefinition(style: any, level: number): void {
+    if (!style) {
+        return;
+    }
+    const cf: any = style.characterFormat; // eslint-disable-line @typescript-eslint/no-explicit-any
+    cf.fontName = undefined;
+    cf.fontNameAscii = undefined;
+    cf.fontNameNonFarEast = undefined;
+    cf.fontNameFarEast = undefined;
+    cf.fontNameBidi = undefined;
+    cf.bold = true;
+    cf.italic = false;
+    cf.fontSize = HTML_HEADING_SIZES[level - 1] || HTML_HEADING_SIZES[0];
+    cf.fontSizeBidi = cf.fontSize;
+    cf.kerning = level === 1 ? 18 : undefined;
+    style.paragraphFormat.keepFollow = false;
 }
 
 /**
@@ -1521,9 +1585,9 @@ function basePStyleOnNormalWeb(paragraph: any, style: any, element: _HTMLElement
     }
     try {
         if (paragraph && paragraph.applyStyle) {
-            paragraph.applyStyle('NormalWeb');
+            paragraph.applyStyle(BuiltInStyle.NormalWeb);
         }
-        style.applyBaseStyle('NormalWeb');
+        style.applyBaseStyle(BuiltInStyle.NormalWeb);
     } catch (error) {
         console.error('Error basing ID style on NormalWeb:', error);
     }
@@ -1571,6 +1635,23 @@ function applyRunDirection(textRange: any, element?: _HTMLElement): void {
     }
 }
 
+/**
+ * Appends a break whose run carries the character formatting of the surrounding element, so a break inherits the
+ * font size, color, font family and other inheritable properties exactly like the text beside it.
+ */
+function appendFormattedBreak(paragraph: Paragraph, type: BreakType, context?: _HTMLElement): void {
+    const item: any = paragraph.appendBreak(type);
+    if (context === undefined || item === undefined || item.characterFormat === undefined) {
+        return;
+    }
+    const tag: string = context.tagName ? context.tagName.toLowerCase() : '';
+    if (['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p'].indexOf(tag) !== -1) {
+        applyBlockRunStyles(item, context);
+    } else {
+        applyCharacterStylesToRange(item, {}, context);
+    }
+}
+
 function hasIdAttribute(element?: _HTMLElement): boolean {
     return !!element && !!element._attributes && !!element._attributes.get('id');
 }
@@ -1583,10 +1664,10 @@ function hasIdAttribute(element?: _HTMLElement): boolean {
 function builtInStyleForIdElement(element: _HTMLElement): string | undefined {
     const tag: string = element.tagName ? element.tagName.toLowerCase() : '';
     if (tag === 'p') {
-        return 'NormalWeb';
+        return BuiltInStyle.NormalWeb;
     }
     if (tag === 'pre' || tag === 'blockquote') {
-        return 'HTMLPreformatted';
+        return BuiltInStyle.HtmlPreformatted;
     }
     return undefined;
 }
@@ -1712,6 +1793,7 @@ function applyCharacterStylesToRange(textRange: any, styles: Record<string, stri
         if (delta.textColorHex !== undefined) {
             snap.textColorValue = delta.textColorHex;
             snap.textColorTheme = undefined;
+            snap.textColorThemeTint = undefined;
         }
         if (delta.textBackgroundHex !== undefined) {
             snap.shadingValue = { pattern: 'clear', fill: delta.textBackgroundHex };

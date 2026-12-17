@@ -11,16 +11,15 @@ export {
     parseVmlStyle,
     vmlAttribute
 } from './detect';
-export * from './logical-store';
 export * from './model';
 export * from './parse';
 export * from './serialize';
 /**
  * Optional watermark feature module (text and picture).
  *
- * Public construction, lazy header VML parse, and
- * dirty header rewrite on save. Logical state is held in a module
- * WeakMap so clean parse never mutates package parts.
+ * Watermarks are owned by headers and footers (`HeaderFooter.watermark`). The document
+ * `watermark` property reads and writes the watermark of the document headers, and the
+ * watermark markup is generated from the watermark on save.
  *
  * OOXML ownership: docs/ooxml-mapping/watermark.md. Requirement:
  * docs/requirements/watermark-basic.md. Spec: the format specification
@@ -31,10 +30,8 @@ import { WordDocument } from '../document/document';
 import { OpcPackage } from '../../core/opc/index';
 import { featureId, registerFeature, registerFeatureMaterializeHandler, registerFeaturePackagePartHandler } from '../../core/registry/index';
 import { isPictureWatermarkShape, isTextWatermarkShape } from './detect';
-import { clearLogicalWatermark, logicalWatermarkOf, setLogicalWatermark } from './logical-store';
-import { ImageType, PictureWatermark, TextWatermark, Watermark, WatermarkLayout, WatermarkType, PictureWatermarkOptions, SemitransparentState, TextWatermarkOptions, WatermarkShapeResidual } from './model';
-import { ensureParsedAndLogical, markWatermarkParseCompleted, resetWatermarkParseStateForTests } from './parse';
-import { loadWatermarkPackageParts, markWatermarkDirty, materializeWatermarks, resetWatermarkSerializeStateForTests, WatermarkPackageParts } from './serialize';
+import { ImageType, PictureWatermark, TextWatermark, Watermark, WatermarkLayout, WatermarkType, PictureWatermarkOptions, SemitransparentState, WatermarkShapeResidual } from './model';
+import { loadWatermarkPackageParts, materializeWatermarks, WatermarkPackageParts } from './serialize';
 import { MaterializableDocument } from '../../core/registry/materialize-handlers';
 import { FeatureId } from '../../core/registry/feature-registry';
 export {
@@ -45,33 +42,28 @@ export {
     WatermarkLayout,
     WatermarkType,
     isPictureWatermarkShape,
-    isTextWatermarkShape,
-    clearLogicalWatermark,
-    logicalWatermarkOf
+    isTextWatermarkShape
 };
-export { PictureWatermarkOptions, SemitransparentState, TextWatermarkOptions, WatermarkShapeResidual };
+export { PictureWatermarkOptions, SemitransparentState, WatermarkShapeResidual };
 const WATERMARK: FeatureId = featureId('watermark');
 let registered: boolean = false;
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetWatermarkFeatureForTests(): void {
     registered = false;
-    resetWatermarkParseStateForTests();
-    resetWatermarkSerializeStateForTests();
 }
 /**
  * Register the watermark feature. Idempotent.
  *
- * Lazy header VML parse runs on first {@link WordDocument.watermark} get
- * Dirty assignment marks the document so save materializes
- * canonical watermark VML into scratch headers. Remove/replace
- * strips recognized watermark leaves, GCs unused header image relationships
- * and unreferenced media, and never deletes header parts. Picture
- * media is applied via a package-level feature part after header multi-part
- * writes.
+ * Header and footer parts are read into `HeaderFooter.watermark` when they are loaded.
+ * On save the watermark VML of each header and footer is generated from its
+ * `watermark`; the image relationship and media part of a removed or replaced
+ * picture watermark are dropped when nothing else uses them. Picture media is
+ * applied via a package-level feature part after header multi-part writes.
  *
  * @returns {void} Nothing is returned.
  * @private
@@ -95,26 +87,4 @@ export function registerWatermarkFeature(): void {
         }
     });
 }
-Object.defineProperty(WordDocument.prototype, 'watermark', {
-    configurable: true,
-    enumerable: false,
-    get(this: WordDocument): Watermark | undefined {
-        ensureParsedAndLogical(this, () => logicalWatermarkOf(this), (value: Watermark) => {
-            setLogicalWatermark(this, value);
-        });
-        return logicalWatermarkOf(this);
-    },
-    set(this: WordDocument, value: Watermark | undefined): void {
-        // Author assignment wins over a later lazy parse ensure.
-        // Assigning `undefined` clears the logical watermark (replaces removeWatermark()).
-        markWatermarkParseCompleted(this);
-        if (value === undefined) {
-            clearLogicalWatermark(this);
-        }
-        else {
-            setLogicalWatermark(this, value);
-        }
-        markWatermarkDirty(this);
-    }
-});
 registerWatermarkFeature();

@@ -1,6 +1,6 @@
 {
 	"name": "@syncfusion/ej2-xlsx",
-	"version": "35.1.37",
+	"version": "36.1.1",
 	"description": "Syncfusion EJ2 XLSX - Programmatic XLSX/OOXML class library for JavaScript and TypeScript",
 	"author": "Syncfusion Inc.",
 	"license": "SEE LICENSE IN license",
@@ -10,6 +10,7 @@
 	"typings": "index.d.ts",
 	"dependencies": {
 		"@syncfusion/ej2-base": "*",
+		"@syncfusion/ej2-calculate": "*",
 		"@syncfusion/ej2-compression": "*",
 		"@syncfusion/ej2-office-common": "*"
 	},

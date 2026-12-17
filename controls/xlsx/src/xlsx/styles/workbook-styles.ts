@@ -942,6 +942,17 @@ export class WorkbookStyles {
     }
 
     /**
+     * Resolve a theme slot (0-11) to `RRGGBB` with the bound theme.
+     *
+     * @private
+     * @param {number} index - Theme color index.
+     * @returns {string | undefined} - RRGGBB, or undefined when the slot is unknown.
+     */
+    public themeColorRgb(index: number): string | undefined {
+        return resolveColorToRgb({ theme: index }, this.colorContext);
+    }
+
+    /**
      * Return a copy of a stored color with {@link Color.rgbColor} filled in.
      * Does not mutate the stored color.
      *

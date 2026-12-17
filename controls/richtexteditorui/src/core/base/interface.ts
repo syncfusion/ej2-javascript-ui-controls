@@ -1,11 +1,12 @@
 import { Observer } from '@syncfusion/ej2-base';
-import { DocumentRoot, HeadlessEditor , ExtensionDefinition } from '@syncfusion/ej2-headless-editor';
+import { DocumentRoot, HeadlessEditor , ExtensionDefinition, ClipboardOptions } from '@syncfusion/ej2-headless-editor';
+import { EditorDocument } from '../../richtexteditor-ui/index';
 import { ValueFormat } from '../../richtexteditor-ui/interface';
 
 export interface IEditorCoreOptions {
     hostElement?: HTMLElement;
     placeholder?: string;
-    value?: string;
+    value?: string | EditorDocument;
     content?: string | null;
     valueFormat?: ValueFormat;
     enableRtl?: boolean
@@ -17,6 +18,8 @@ export interface IEditorCoreOptions {
     observer? : Observer
     editor?: HeadlessEditor
     readonly?: boolean
+    /** Clipboard hooks contributed by UI extensions (paste cleanup). Read once at construction. */
+    clipboard?: ClipboardOptions
 }
 
 export interface UpdateEventArgs{

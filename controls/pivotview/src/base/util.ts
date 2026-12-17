@@ -58,27 +58,6 @@ export class PivotUtil {
     }
 
     /**
-     * Assigns an instance id to a value field without raising a property-change notification.
-     *
-     * @param {IFieldOptions} field - The value field.
-     * @param {string} instanceId - The instance id to assign.
-     * @returns {void}
-     * @hidden
-     */
-    public static setInstanceIdSilently(field: IFieldOptions, instanceId: string): void {
-        if (!field || field.instanceId === instanceId) {
-            return;
-        }
-        const setter: (props: object, muteOnChange?: boolean) => void =
-            (field as IFieldOptions & { setProperties?: (props: object, muteOnChange?: boolean) => void }).setProperties;
-        if (typeof setter === 'function') {
-            setter.call(field, { instanceId: instanceId }, true);
-        } else {
-            field.instanceId = instanceId;
-        }
-    }
-
-    /**
      * @param {Object} dataSourceSettings - The changed data-source settings.
      * @param {Array | Object} dataSourceSettings.values - The changed value-field entries.
      * @returns {boolean} Whether the update contains only generated value instance IDs.
@@ -106,6 +85,27 @@ export class PivotUtil {
             return changedProperties.length === 1 && changedProperties[0] === 'instanceId' &&
                 typeof changedField.instanceId === 'string' && changedField.instanceId !== '';
         });
+    }
+
+    /**
+     * Assigns an instance id to a value field without raising a property-change notification.
+     *
+     * @param {IFieldOptions} field - The value field.
+     * @param {string} instanceId - The instance id to assign.
+     * @returns {void}
+     * @hidden
+     */
+    public static setInstanceIdSilently(field: IFieldOptions, instanceId: string): void {
+        if (!field || field.instanceId === instanceId) {
+            return;
+        }
+        const setter: (props: object, muteOnChange?: boolean) => void =
+            (field as IFieldOptions & { setProperties?: (props: object, muteOnChange?: boolean) => void }).setProperties;
+        if (typeof setter === 'function') {
+            setter.call(field, { instanceId: instanceId }, true);
+        } else {
+            field.instanceId = instanceId;
+        }
     }
 
     public static getClonedData(data: { [key: string]: Object }[]): { [key: string]: Object }[] {

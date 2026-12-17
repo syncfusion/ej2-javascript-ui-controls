@@ -139,6 +139,7 @@ function pushBasicModules(context: Spreadsheet, modules: ModuleDeclaration[]): v
         member: 'textOverflow',
         args: [context]
     });
+
     if (context.allowHyperlink) {
         modules.push({
             member: 'spreadsheetHyperlink',
@@ -193,10 +194,10 @@ function pushBasicModules(context: Spreadsheet, modules: ModuleDeclaration[]): v
     if (context.enableAIAssist) {
         modules.push({ member: 'AIAssist', args: [context] });
     }
-    if (context.enableWebMcp) {
-        modules.push({ member: 'WebMcpSpreadsheet', args: [context] });
-    }
     if (context.enableCollaborativeEditing) {
         modules.push({ member: 'collaborativeEditing', args: [context] });
+    }
+    if (context.allowShape) {
+        modules.push({ member: 'spreadsheetShape', args: [context] });
     }
 }

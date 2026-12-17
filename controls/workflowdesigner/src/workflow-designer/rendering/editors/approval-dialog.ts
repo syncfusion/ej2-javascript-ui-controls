@@ -134,8 +134,8 @@ export class ApprovalDialog {
         const rawMessage: string = String(props.requestMessage || '').trim();
         const requestFields: ApprovalRequestField[] = ApprovalDialog.readRequestFields(props);
         const reviewers: ReviewerRef[] = ApprovalDialog.readReviewers(props);
-        const fallbackTitle: string = step.name
-            ? ApprovalDialog.resolveCaption('approvalDefaultTitle', [step.name])
+        const fallbackTitle: string = step.label
+            ? ApprovalDialog.resolveCaption('approvalDefaultTitle', [step.label])
             : 'Approval';
         const context: unknown = options.context || { input: { response: {} }, nodes: {}, variables: {} };
         const resolvedMessage: string = rawMessage

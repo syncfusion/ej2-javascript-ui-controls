@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-splitbuttons/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-splitbuttons)
-
 # ej2-splitbuttons
 
 > **Using this package with an AI coding agent**

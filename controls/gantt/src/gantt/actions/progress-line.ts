@@ -1,8 +1,9 @@
 import { Gantt } from '../base/gantt';
 import * as cls from '../base/css-constants';
 import { IGanttData } from '../base/interface';
-import { ChartRows } from '../renderer/chart-rows';
+import { ChartRows } from '../renderer/chart-rows/chart-rows';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
+import { isAggregateRow } from '../base/utils';
 
 /**
  * Describes a single segment of the progress line.
@@ -169,7 +170,8 @@ export class ProgressLine {
             return;
         }
         const statusX: number = this.getStatusDateX();
-        const records: IGanttData[] = parent.expandedRecords.slice();
+        const records: IGanttData[] = parent.expandedRecords.filter(
+            (data: IGanttData) => !isAggregateRow(data));
         if (isNullOrUndefined(statusX) || !records || records.length === 0) {
             this.removeContainer();
             return;

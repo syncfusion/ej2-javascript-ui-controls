@@ -61,9 +61,13 @@ export declare class ColumnBuilder {
     private dataSourceKeys;
     private props;
     constructor(opts: ColumnBuilderOptions);
-    /** @private */
+    /**
+     * @private
+     */
     render(): void;
-    /** @private */
+    /**
+     * @private
+     */
     destroy(): void;
     private normalizeRows;
     private mapTypeToEditType;

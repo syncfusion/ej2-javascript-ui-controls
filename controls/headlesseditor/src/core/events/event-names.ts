@@ -25,6 +25,11 @@ export const AFTER_PASTE: string = 'afterPaste';
 export const RESIZE_START: string = 'resizeStart';
 export const RESIZING: string = 'resizing';
 export const RESIZE_STOP: string = 'resizeStop';
+export const BEFORE_COMMAND_EXECUTE: string = 'beforeCommandExecute';
+export const COMMAND_EXECUTED: string = 'commandExecuted';
+export const BEFORE_KEY_ACTION: string = 'beforeKeyAction';
+export const GRIPPER_SELECT: string = 'gripperSelect';
+export const GRIPPER_HOVER: string = 'gripperHover';
 
 // File upload events
 export const BEFORE_FILE_UPLOAD: string = 'beforeFileUpload';

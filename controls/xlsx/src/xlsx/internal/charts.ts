@@ -48,7 +48,11 @@
 
 import {
     Chart,
-    ChartDataSource
+    ChartDataSource,
+    ChartSeries,
+    ChartDataPoint,
+    ChartDataPoints,
+    ChartTrendline
 } from '../worksheet/charts';
 import {
     createOfficeChart,
@@ -98,6 +102,56 @@ export interface ChartHost extends Chart {
      * @private
      */
     dataSource: ChartDataSource;
+    /** True when the first series takes categories from a cell reference. @private */
+    readonly isStringRef: boolean;
+    /** Target of an external data source, if any. @private */
+    readonly externalDataPath: string | undefined;
+    /** One entry per series: category formula or literal categories. @private */
+    readonly categories: ReadonlyArray<string | ReadonlyArray<string | number> | undefined>;
+    /** Theme colour slot 0-11 from the Office default scheme. @private */
+    getThemeColor(index: number): string | undefined;
+}
+
+/**
+ * Series handle with host-only members restored.
+ *
+ * @private
+ */
+export interface ChartSeriesHost extends ChartSeries {
+    readonly parentChart: Chart | undefined;
+    /** Zero-based position in the chart; setting moves the series. */
+    number: number;
+    readonly enteredDirectlyValues: ReadonlyArray<number> | undefined;
+    readonly enteredDirectlyCategoryLabels: ReadonlyArray<string | number> | undefined;
+    readonly enteredDirectlyBubbles: ReadonlyArray<number> | undefined;
+}
+
+/** Data point with the host-only owning series. @private */
+export interface ChartDataPointHost extends ChartDataPoint {
+    readonly parentSeries: ChartSeries | undefined;
+}
+
+/** Trendline with the host-only owning series. @private */
+export interface ChartTrendlineHost extends ChartTrendline {
+    readonly parentSeries: ChartSeries | undefined;
+}
+
+/** Data-point collection with host-only `parentSeries` and `defaultDataPoint` (index `-1`, the series-wide format). @private */
+export interface ChartDataPointsHost extends ChartDataPoints {
+    readonly parentSeries: ChartSeries | undefined;
+    readonly defaultDataPoint: ChartDataPoint | undefined;
+}
+
+/**
+ * Narrow a public {@link ChartSeries} to {@link ChartSeriesHost}.
+ *
+ * @param {ChartSeries} series - Public series handle.
+ * @returns {ChartSeriesHost} Same handle with host members typed.
+ *
+ * @private
+ */
+export function asChartSeriesHost(series: ChartSeries): ChartSeriesHost {
+    return series as ChartSeriesHost;
 }
 
 /**
@@ -143,4 +197,20 @@ export function setChartDataSource(chart: Chart, dataSource: ChartDataSource): v
  */
 export function asChartHost(chart: Chart): ChartHost {
     return chart as ChartHost;
+}
+
+
+/** Narrow a data-point collection to its host view. @private */
+export function asChartDataPointsHost(points: ChartDataPoints): ChartDataPointsHost {
+    return points as ChartDataPointsHost;
+}
+
+/** Narrow a data point to its host view. @private */
+export function asChartDataPointHost(point: ChartDataPoint): ChartDataPointHost {
+    return point as ChartDataPointHost;
+}
+
+/** Narrow a trendline to its host view. @private */
+export function asChartTrendlineHost(trendline: ChartTrendline): ChartTrendlineHost {
+    return trendline as ChartTrendlineHost;
 }

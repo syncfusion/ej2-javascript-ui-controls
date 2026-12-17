@@ -5,6 +5,9 @@ import { _PdfDictionary, _PdfName } from './../../pdf-primitives';
 import { _decode, _getDecoder } from './../../utils';
 import { _PdfColorSpace } from './../../enumerator';
 import { _PngDecoder } from './png-decoder';
+import { _MetafileDecoder } from './metafile-decoder';
+import { _renderMetafile } from './metafile-renderer';
+import { PdfTemplate } from './../pdf-template';
 /**
  * The 'PdfBitmap' contains methods and properties to handle the Bitmap images.
  * ```typescript
@@ -25,6 +28,7 @@ import { _PngDecoder } from './png-decoder';
  * ```
  */
 export class PdfBitmap extends PdfImage {
+    _template: PdfTemplate;
     /**
      * Indicates whether the image is currently valid/usable.
      *
@@ -68,7 +72,7 @@ export class PdfBitmap extends PdfImage {
     /**
      * Create an instance for `PdfBitmap` class.
      *
-     * @param {Uint8Array} encodedString Image data as byte array.
+     * @param {Uint8Array} imageData Image data as byte array.
      * ```typescript
      * // Load an existing PDF document
      * let document: PdfDocument = new PdfDocument(data, password);
@@ -86,10 +90,50 @@ export class PdfBitmap extends PdfImage {
      * document.destroy();
      * ```
      */
-    public constructor(encodedString: Uint8Array)
-    public constructor(encodedString: string | Uint8Array) {
+    public constructor(imageData: Uint8Array)
+    /**
+     * Create an instance for `PdfBitmap` class from multi-frame image data.
+     *
+     * @param {Uint8Array} imageData Image data as byte array.
+     * @param {number} frameIndex Zero based frame to load. Only TIFF data has more than one frame; frame 0 is the default.
+     * ```typescript
+     * // Create a new document
+     * let document: PdfDocument = new PdfDocument();
+     * // Load the second frame of a multi-frame TIFF
+     * let image: PdfImage = new PdfBitmap(tiffBytes, 1);
+     * // Draw the image
+     * document.addPage().graphics.drawImage(image, {x: 10, y: 20, width: 400, height: 400});
+     * // Save and destroy the document
+     * document.save('output.pdf');
+     * document.destroy();
+     * ```
+     */
+    public constructor(imageData: Uint8Array, frameIndex: number)
+    /**
+     * Create an instance for `PdfBitmap` class from multi-frame Base64 image data.
+     *
+     * @param {string} encodedString Image data as a Base64 string.
+     * @param {number} frameIndex Zero based frame to load. Only TIFF data has more than one frame; frame 0 is the default.
+     * ```typescript
+     * // Create a new document
+     * let document: PdfDocument = new PdfDocument();
+     * // Load the second frame of a multi-frame TIFF from Base64 data
+     * let image: PdfImage = new PdfBitmap(tiffBase64, 1);
+     * // Draw the image
+     * document.addPage().graphics.drawImage(image, {x: 10, y: 20, width: 400, height: 400});
+     * // Save and destroy the document
+     * document.save('output.pdf');
+     * document.destroy();
+     * ```
+     */
+    public constructor(encodedString: string, frameIndex: number)
+    public constructor(encodedString: string | Uint8Array, frameIndex?: number) {
         super();
-        this._initializeAsync(encodedString as any); // eslint-disable-line
+        if (typeof frameIndex !== 'undefined') {
+            this._initializeAsync(encodedString as any, frameIndex); // eslint-disable-line
+        } else {
+            this._initializeAsync(encodedString as any); // eslint-disable-line
+        }
     }
     /**
      * Initializes the bitmap by decoding the input Base64 string or byte array,
@@ -98,21 +142,41 @@ export class PdfBitmap extends PdfImage {
      *
      * @private
      * @param {string | Uint8Array} encodedString The image content as a Base64 string or a byte array.
+     * @param {number} frameIndex Zero based frame index (TIFF only).
      * @returns {void}
      */
-    _initializeAsync(encodedString: string): void
-    _initializeAsync(encodedString: Uint8Array): void
-    _initializeAsync(encodedString: string | Uint8Array): void {
+    _initializeAsync(encodedString: string, frameIndex?: number): void
+    _initializeAsync(encodedString: Uint8Array, frameIndex?: number): void
+    _initializeAsync(encodedString: string | Uint8Array, frameIndex?: number): void {
         let byteArray: Uint8Array = new Uint8Array(encodedString.length);
         if (encodedString !== null && typeof encodedString !== 'undefined' && typeof encodedString === 'string') {
             byteArray = _decode(encodedString, false) as Uint8Array;
         } else if (encodedString instanceof Uint8Array) {
             byteArray = encodedString;
         }
-        this._decoder = _getDecoder(byteArray);
+        if (typeof frameIndex !== 'undefined') {
+            this._decoder = _getDecoder(byteArray, frameIndex);
+        } else {
+            this._decoder = _getDecoder(byteArray);
+        }
         this.height = this._decoder._height;
         this.width = this._decoder._width;
         this._bitsPerComponent = this._decoder._bitsPerComponent;
+    }
+    /**
+     * Gets the vector template of a metafile (WMF) image, or `undefined` for raster images.
+     *
+     * @private
+     * @returns {PdfTemplate} The Form XObject template that holds the converted drawing.
+     */
+    _getTemplate(): PdfTemplate {
+        if (!(this._decoder instanceof _MetafileDecoder)) {
+            return undefined;
+        }
+        if (!this._template) {
+            this._template = _renderMetafile(this._decoder);
+        }
+        return this._template;
     }
     /**
      * Finalizes the image for embedding by creating the PDF image stream via the decoder,
@@ -125,6 +189,9 @@ export class PdfBitmap extends PdfImage {
     _save(): void {
         this._imageStatus = true;
         this._imageStream = this._decoder._getImageDictionary();
+        if (this._decoder && !(this._decoder instanceof _PngDecoder)) {
+            this._maskStream = this._decoder._maskStream;
+        }
         if (this._decoder && this._decoder instanceof _PngDecoder) {
             const decoder: _PngDecoder = this._decoder as _PngDecoder;
             this._maskStream = decoder._maskStream;

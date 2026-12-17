@@ -19,12 +19,11 @@
  *
  */
 
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import {
     ExtensionDefinition,
-    ExtensionOptions,
     ExtensionScope
-} from '../types';
+} from '../../core/extensions/types';
 
 /**
  * A list-type configuration: pairs a list-item type name with the names
@@ -40,7 +39,7 @@ export interface ListKeymapTypeEntry {
 /**
  * Options accepted by the List Keymap extension.
  */
-export interface ListKeymapExtensionOptions extends ExtensionOptions {
+export interface ListKeymapExtensionOptions {
     /**
      * List-type configurations. Each entry pairs an item node name with
      * the list wrappers it can live in. The keymap iterates the entries

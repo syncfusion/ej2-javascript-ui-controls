@@ -13,8 +13,10 @@ import { FeaturePackageLevelPart } from '../../features/document/feature-package
 import { FeaturePackagePart } from '../../features/document/feature-package-part';
 import { FeatureId } from './feature-registry';
 /**
+ * Minimal document surface required to attach a create-time default part.
+ *
  * @private
- * Minimal document surface required to attach a create-time default part. */
+ */
 export interface FeatureCreateDefaultsTarget {
     setFeaturePart(id: FeatureId, part: FeaturePackagePart | FeatureMultiPackagePart | FeaturePackageLevelPart): void;
 }
@@ -27,9 +29,10 @@ export interface FeatureCreateDefaultHandler {
 }
 const handlers: FeatureCreateDefaultHandler[] = [];
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetFeatureCreateDefaultHandlers(): void {
     handlers.length = 0;
@@ -43,10 +46,11 @@ export function registerFeatureCreateDefaultHandler(handler: FeatureCreateDefaul
     handlers.push(handler);
 }
 /**
+ * Run every registered feature create-default pass, in registration order.
+ *
  * @param {FeatureCreateDefaultsTarget} document - The document.
  * @returns {void} Nothing is returned.
  * @private
- * Run every registered feature create-default pass, in registration order.
  */
 export function attachFeatureCreateDefaults(document: FeatureCreateDefaultsTarget): void {
     for (const handler of handlers) {

@@ -1,4 +1,4 @@
-import { ChartLocation, ControlPoints } from '../../common/utils/helper';
+import { isNullXShown, ChartLocation, ControlPoints } from '../../common/utils/helper';
 import { extend, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { Chart } from '../chart';
 import { Series, Points } from './chart-series';
@@ -42,7 +42,7 @@ export class SplineBase extends LineBase {
         realPoints = this.filterEmptyPoints(series);
         for (let i: number = 0; i < realPoints.length; i++) {
             point = realPoints[i as number];
-            if (point.x === null || point.x === '') {
+            if ((isNullOrUndefined(point.x) && !isNullXShown(series)) || point.x === '') {
                 continue;
             } else {
                 point.index = pointIndex;
@@ -101,6 +101,22 @@ export class SplineBase extends LineBase {
                 series.drawPoints.push(value);
             }
         }
+    }
+    /**
+     * Gets the control points of the segment between point k and point k + 1 (computed lazily when cached).
+     *
+     * @param {Series} series - The spline series.
+     * @param {number} k - Index of the segment start point.
+     * @returns {ControlPoints} The control points.
+     * @private
+     */
+    public getDrawPoint(series: Series, k: number): ControlPoints {
+        const cache: { points: Points[], coefficients: number[] } = series.splineCache;
+        if (!cache) {
+            return series.drawPoints[k as number];
+        }
+        return this.getControlPoints(cache.points[k as number], cache.points[k + 1], cache.coefficients[k as number],
+                                     cache.coefficients[k + 1], series);
     }
     protected getPreviousIndex(points: Points[], i: number, series: Series): number {
         if (series.emptyPointSettings.mode !== 'Drop') {
@@ -467,3 +483,4 @@ export class SplineBase extends LineBase {
         this.doLinearAnimation(series, option);
     }
 }
+

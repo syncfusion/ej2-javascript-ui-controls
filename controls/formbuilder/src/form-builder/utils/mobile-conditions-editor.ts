@@ -6,6 +6,8 @@ import {
     ConditionAction
 } from './conditions-editor';
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 /** @private */
 export class MobileConditionsEditor extends ConditionsEditor {
 
@@ -100,7 +102,7 @@ export class MobileConditionsEditor extends ConditionsEditor {
             created: () => this.renderTabContents(),
             selected: (args: { selectedIndex?: number }) => {
                 const index: number = typeof args.selectedIndex === 'number' ? args.selectedIndex : 0;
-                editor.activeConditionType = supportedConditions[index] || editor.activeConditionType;
+                editor.activeConditionType = supportedConditions[index as number] || editor.activeConditionType;
                 this.renderMobileTabContent(index);
             }
         });
@@ -120,13 +122,13 @@ export class MobileConditionsEditor extends ConditionsEditor {
         const supportedConditions: ConditionAction[] = editor.supportedConditions;
         const tab: Tab | null = editor.mobileTab;
         const dialogContent: HTMLElement | null = editor.dialogContent;
-        if (!tab || !dialogContent || !supportedConditions[index]) {
+        if (!tab || !dialogContent || !supportedConditions[index as number]) {
             return;
         }
 
         const contentWrapper: HTMLElement | null = dialogContent.querySelector('.e-content');
         const pane: HTMLElement | null = contentWrapper
-            ? contentWrapper.children[index] as HTMLElement
+            ? contentWrapper.children[index as number] as HTMLElement
             : null;
         if (!pane) {
             return;
@@ -140,6 +142,6 @@ export class MobileConditionsEditor extends ConditionsEditor {
         host.style.padding = '15px';
         pane.innerHTML = '';
         pane.appendChild(host);
-        this.renderRightPane(host, supportedConditions[index]);
+        this.renderRightPane(host, supportedConditions[index as number]);
     }
 }

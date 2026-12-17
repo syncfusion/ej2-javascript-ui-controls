@@ -44,6 +44,8 @@ export class DateTimeCategory extends Category {
 
         this.applyRangePadding(axis, size);
 
+        axis.resolveBreaks(this.chart);
+
         this.calculateVisibleLabels(axis);
     }
 

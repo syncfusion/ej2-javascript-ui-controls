@@ -2,6 +2,7 @@ import { BodyItem, isParagraphBodyItem } from './body-item';
 import { isTableBlock } from '../tables/index';
 import { InlineContentControl, isBlockContentControl } from '../content-controls/index';
 import {
+    AbsoluteTab,
     Break,
     CarriageReturn,
     FeatureRunParagraphItem,
@@ -9,7 +10,7 @@ import {
     OpaqueRunItem,
     ParagraphItem,
     Symbol,
-    Tab,
+    TabCharacter,
     TextRange
 } from './text-range';
 import { FeatureId } from '../../core/registry/feature-registry';
@@ -71,12 +72,13 @@ export function elementTypeOf(item: BodyItem): ElementType {
  * registered {@link registerParagraphElementClassifier} handlers or by their
  * known feature id fallbacks — never as a public `'feature'` tag.
  *
- * @public
+ * @private
  */
 export type ParagraphElementType =
     | 'textRange'
     | 'break'
     | 'tab'
+    | 'absoluteTab'
     | 'carriageReturn'
     | 'symbol'
     | 'image'
@@ -145,8 +147,11 @@ export function paragraphElementTypeOf(item: ParagraphItem): ParagraphElementTyp
     if (item instanceof Break) {
         return 'break';
     }
-    if (item instanceof Tab) {
+    if (item instanceof TabCharacter) {
         return 'tab';
+    }
+    if (item instanceof AbsoluteTab) {
+        return 'absoluteTab';
     }
     if (item instanceof CarriageReturn) {
         return 'carriageReturn';

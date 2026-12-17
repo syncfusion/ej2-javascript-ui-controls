@@ -136,6 +136,21 @@ export class ListBox extends DropDownBase {
     private selectAllText: string;
     private unSelectAllText: string;
     private popupWrapper: Element;
+    private virtualMetricsReady: boolean = false;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    private virtualCache: {
+        src: any, key: string, data: any[], eligible: any[],
+        byValue?: { [key: string]: any }, optPos?: { [key: string]: number }, optCount?: number
+    } = null;
+    private disabledValues: { [key: string]: boolean } = {};
+    private prevSelDataIdx: number;
+    private virtualFocusValue: string | number | boolean = null;
+    private virtualFocusActive: boolean = false;
+    private pendingVirtualFocus: boolean = false;
+    private pendingVirtualFocusIndex: number = null;
+    private pendingVirtualKeys: { ctrlKey: boolean, shiftKey: boolean } = null;
+    private isVirtualDragging: boolean = false;
+    private virtualDragAnchor: string = undefined;
     private targetInputElement: HTMLInputElement | string;
     private isValidKey: boolean = false;
     private isBackSpace: boolean = false;
@@ -145,6 +160,7 @@ export class ListBox extends DropDownBase {
     private mainList: HTMLElement;
     private remoteCustomValue: boolean;
     private filterParent: HTMLElement;
+    private filterInputContainer: HTMLElement;
     protected inputString: string;
     protected filterInput: HTMLInputElement;
     protected isCustomFiltering: boolean;
@@ -157,6 +173,7 @@ export class ListBox extends DropDownBase {
     private inputFormName: string;
     private selectedListItemCount : number;
     private boundResizeHandler: () => void;
+    private filterInputObj: InputObject;
     /**
      * Sets the CSS classes to root element of this component, which helps to customize the
      * complete styles.
@@ -165,6 +182,18 @@ export class ListBox extends DropDownBase {
      */
     @Property('')
     public cssClass: string;
+
+    /**
+     * Defines whether to render only the items visible in the list viewport and update them while scrolling.
+     * When `true` and a `height` is set, the list delegates windowing, scrolling and DOM recycling to the virtual scroll engine.
+     *
+     * @default false
+     *
+     * @remarks
+     * - If `true` but no `height` is set, the list renders all items (no virtualization applied).
+     */
+    @Property(false)
+    public enableVirtualization: boolean;
 
     /**
      * Sets the specified item to the selected state or gets the selected item in the ListBox.
@@ -449,10 +478,717 @@ export class ListBox extends DropDownBase {
         this.isCustomFiltering = false;
         this.initialSelectedOptions = this.value;
         this.inputFormName = this.element.getAttribute('name');
+        // VIRTUALIZATION: Enable virtualization early so base class uses virtualization path
+        // Only enable if both enableVirtualization and height are set
+        if (this.enableVirtualization && this.height) {
+            this.isVirtualizationEnabled = true;
+            if (!this.itemCount) {
+                this.itemCount = 30;
+            }
+            this.virtualizedItemsCount = this.itemCount;
+            this.virtualItemStartIndex = 0;
+            this.virtualItemEndIndex = this.itemCount;
+        }
         super.render();
         this.setEnabled();
         this.renderComplete();
     }
+
+    protected getTakeValue(): number {
+        return this.itemCount || 30;
+    }
+    protected updateSelectionList(): void {
+        if (this.isVirtualActive()) {
+            this.applyVirtualState();
+            return;
+        }
+        if (this.value && this.value.length > 0) {
+            this.setSelection(this.value, true, false, false);
+        }
+    }
+
+    private setVirtualizationMetrics(): void {
+        if (this.virtualMetricsReady || !this.isVirtualizationEnabled || !this.height || !this.ulElement) { return; }
+        const firstLi: HTMLElement = this.ulElement.querySelector(
+            '.e-list-item:not(.e-virtual-list):not(.e-list-group-item)') as HTMLElement;
+        if (!firstLi) { return; }
+        this.listItemHeight = firstLi.offsetHeight + (parseInt(getComputedStyle(firstLi).marginBottom, 10) || 0);
+        // The ListBox scroll container is the list wrapper (its height is set by setHeight), not the inner ul.
+        this.virtualListHeight = this.list.clientHeight;
+        this.listContainerHeight = this.virtualListHeight + 'px';
+        if (!this.totalItemCount && this.dataSource instanceof Array) {
+            this.totalItemCount = this.dataSource.length;
+        }
+        this.getSkeletonCount();
+        this.skeletonCount = this.totalItemCount !== 0 && this.totalItemCount < this.itemCount * 2 ? 0 : this.skeletonCount;
+        this.virtualizedItemsCount = this.itemCount;
+        // The viewport covers what was actually fetched; getSkeletonCount may have grown itemCount beyond that.
+        const fetchedCount: number = this.listData ? this.listData.length : this.itemCount;
+        const endIndex: number = Math.min(fetchedCount, this.totalItemCount || fetchedCount);
+        this.viewPortInfo = {
+            currentPageNumber: null, direction: null, sentinelInfo: {}, offsets: {}, startIndex: 0, endIndex: endIndex
+        };
+        this.virtualListInfo = this.viewPortInfo;
+        this.virtualItemStartIndex = 0;
+        this.virtualItemEndIndex = endIndex;
+        this.previousStartIndex = 0;
+        this.scrollPreStartIndex = 0;
+        this.previousEndIndex = endIndex;
+        this.popupContentElement = this.list;
+        this.popupWrapper = this.list;
+        this.updateVirtualizationProperties(this.itemCount, this.allowFiltering, this.selectionSettings.showCheckbox);
+        this.updateVirtualSticky();
+        this.virtualMetricsReady = true;
+        this.notify('bindScrollEvent', { module: 'VirtualScroll', component: 'listbox' });
+        // Render the first virtual block (track element, transform and skeletons) now instead of waiting for a scroll.
+        this.notify('setCurrentViewDataAsync', { module: 'VirtualScroll', component: 'listbox' });
+    }
+
+    /* eslint-disable @typescript-eslint/no-explicit-any */
+    private isVirtualActive(): boolean {
+        return !!(this.isVirtualizationEnabled && this.height);
+    }
+
+    private getVirtualItemValue(item: any): any {
+        return item instanceof Object ? getValue((this.fields.value ? this.fields.value : 'value'), item) : item;
+    }
+
+    private isVirtualItemDisabled(item: any): boolean {
+        if (item instanceof Object) {
+            if (item.isHeader === true) { return true; }
+            if (this.fields.disabled && getValue(this.fields.disabled, item) === true) { return true; }
+        }
+        return !!this.disabledValues[String(this.getVirtualItemValue(item))];
+    }
+
+    private getVirtualItems(): HTMLElement[] {
+        return [].slice.call(this.ulElement.querySelectorAll('.e-list-item:not(.e-virtual-list)'));
+    }
+
+    private valueIndex(arr: any[], val: any): number {
+        const key: string = String(val);
+        for (let i: number = 0; arr && i < arr.length; i++) {
+            if (String(arr[i as number]) === key) { return i; }
+        }
+        return -1;
+    }
+
+    /**
+     * The complete (filtered) data of a virtualized ListBox. `listData` only holds the rendered block.
+     *
+     * @returns {any[]} Full data.
+     */
+    private getAllData(): any[] {
+        if (!this.isVirtualActive()) { return (this.listData as any[]) || []; }
+        const src: any = this.fields.groupBy && this.virtualGroupDataSource ? this.virtualGroupDataSource : this.dataSource;
+        if (src instanceof DataManager) { return this.getLoadedRemoteData(); }
+        if (!(src instanceof Array)) { return (this.listData as any[]) || []; }
+        const key: string = (this.allowFiltering ? (this.inputString || '') : '') + '|' + src.length;
+        if (this.virtualCache && this.virtualCache.src === src && this.virtualCache.key === key) {
+            return this.virtualCache.data;
+        }
+        let data: any[] = src;
+        if (this.allowFiltering && this.inputString) {
+            const q: Query = this.getQuery(null);
+            q.queries = q.queries.filter((x: { fn: string }) => x.fn !== 'onSkip' && x.fn !== 'onTake');
+            q.isCountRequired = false;
+            data = new DataManager(src).executeLocal(q) as any[];
+        }
+        this.virtualCache = { src: src, key: key, data: data, eligible: null };
+        return data;
+    }
+
+    /**
+     * Remote data: the items fetched so far, at their data index (a sparse array of length totalItemCount).
+     *
+     * @returns {any[]} Loaded items.
+     */
+    private getLoadedRemoteData(): any[] {
+        const cache: any = this.generatedDataObject || {};
+        const keys: string[] = Object.keys(cache);
+        const total: number = this.totalItemCount || 0;
+        const key: string = 'remote|' + (this.inputString || '') + '|' + total + '|' + keys.length;
+        if (this.virtualCache && this.virtualCache.src === this.dataSource && this.virtualCache.key === key) {
+            return this.virtualCache.data;
+        }
+        const data: any[] = new Array(total);
+        keys.forEach((k: string) => {
+            const i: number = parseInt(k, 10);
+            const entry: any = cache[k as string];
+            if (i < total && entry && entry[0] !== undefined) { data[i as number] = entry[0]; }
+        });
+        this.virtualCache = { src: this.dataSource, key: key, data: data, eligible: null };
+        return data;
+    }
+
+    private ensureVirtualIndex(): { byValue: { [key: string]: any }, optPos: { [key: string]: number }, optCount: number } {
+        const data: any[] = this.getAllData();
+        const cache: any = this.virtualCache;
+        if (!cache || cache.data !== data) { return null; }
+        if (!cache.byValue) {
+            const byValue: { [key: string]: any } = Object.create(null);
+            const optPos: { [key: string]: number } = Object.create(null);
+            let pos: number = 0;
+            for (let i: number = 0; i < data.length; i++) {
+                const item: any = data[i as number];
+                if (item === undefined || item === null || (item instanceof Object && item.isHeader === true)) { continue; }
+                pos++;
+                const k: string = String(this.getVirtualItemValue(item));
+                byValue[k as string] = item;
+                optPos[k as string] = pos;
+            }
+            cache.byValue = byValue; cache.optPos = optPos; cache.optCount = pos;
+        }
+        return cache;
+    }
+
+    public getDataByValue(value: string | number | boolean | object): { [key: string]: Object } | string | number | boolean {
+        if (this.isVirtualActive()) {
+            const index: { byValue: { [key: string]: any } } = this.ensureVirtualIndex();
+            if (index) {
+                const hit: any = index.byValue[String(value) as string];
+                if (hit !== undefined) { return hit; }
+            }
+        }
+        return super.getDataByValue(value);
+    }
+
+    private getDataIndex(val: any): number {
+        const data: any[] = this.getAllData();
+        const key: string = String(val);
+        for (let i: number = 0; i < data.length; i++) {
+            if (String(this.getVirtualItemValue(data[i as number])) === key) { return i; }
+        }
+        return -1;
+    }
+
+    private getEligibleValues(): any[] {
+        const data: any[] = this.getAllData();
+        if (this.virtualCache && this.virtualCache.data === data && this.virtualCache.eligible) { return this.virtualCache.eligible; }
+        const result: any[] = [];
+        for (let i: number = 0; i < data.length; i++) {
+            if (!this.isVirtualItemDisabled(data[i as number])) { result.push(this.getVirtualItemValue(data[i as number])); }
+        }
+        if (this.virtualCache && this.virtualCache.data === data) { this.virtualCache.eligible = result; }
+        return result;
+    }
+
+    private getValidDataIndex(from: number, dir: number): number {
+        const data: any[] = this.getAllData();
+        let i: number = from + dir;
+        while (i >= 0 && i < data.length) {
+            if (!this.isVirtualItemDisabled(data[i as number])) { return i; }
+            i += dir;
+        }
+        return -1;
+    }
+
+    private getVirtualValueByText(text: string): any {
+        const data: any[] = this.getAllData();
+        const key: string = this.fields.text ? this.fields.text : 'text';
+        for (let i: number = 0; i < data.length; i++) {
+            const item: any = data[i as number];
+            if (item instanceof Object ? (item.isHeader !== true && String(getValue(key, item)) === String(text))
+                : String(item) === String(text)) {
+                return this.getVirtualItemValue(item);
+            }
+        }
+        return undefined;
+    }
+
+    private getVirtualStickyHeight(): number {
+        let height: number = 0;
+        if (!this.list) { return height; }
+        const selectAll: HTMLElement = this.list.querySelector('.e-selectall-parent') as HTMLElement;
+        if (this.allowFiltering && this.filterParent) { height += this.filterParent.offsetHeight; }
+        if (selectAll) { height += selectAll.offsetHeight; }
+        return height;
+    }
+
+    private stickyHeader(el: HTMLElement, top: number): void {
+        el.style.position = 'sticky';
+        el.style.top = top + 'px';
+        el.style.zIndex = '3';
+        el.style.backgroundColor = this.getVirtualOpaqueBackground(el);
+    }
+
+    /**
+     * The sticky filter / Select All rows must hide the list rows that scroll underneath them, so they need an opaque
+     * background. Use their own colour, or the nearest non-transparent ancestor colour.
+     *
+     * @param {HTMLElement} el - The sticky element.
+     * @returns {string} A non-transparent CSS colour.
+     */
+    private getVirtualOpaqueBackground(el: HTMLElement): string {
+        let node: HTMLElement = el;
+        while (node) {
+            const color: string = getComputedStyle(node).backgroundColor;
+            // Any colour with a zero alpha channel (e.g. rgba(255, 255, 255, 0)) is still see-through.
+            const alpha: RegExpMatchArray = color.match(/^rgba\(.*,\s*([\d.]+)\)$/);
+            if (color && color !== 'transparent' && !(alpha && parseFloat(alpha[1]) === 0)) { return color; }
+            node = node.parentElement;
+        }
+        return 'Canvas';
+    }
+
+    private updateVirtualSticky(): void {
+        if (!this.list) { return; }
+        if (this.ulElement) {
+            // The list wrapper is the only scroller in virtual mode. The theme gives the ul a fixed height (with filter / select all).
+            this.ulElement.style.setProperty('height', 'auto', 'important');
+            this.ulElement.style.overflow = 'visible';
+        }
+        const selectAll: HTMLElement = this.list.querySelector('.e-selectall-parent') as HTMLElement;
+        let top: number = 0;
+        if (this.allowFiltering && this.filterParent) {
+            this.stickyHeader(this.filterParent, 0);
+            top = this.filterParent.offsetHeight;
+        }
+        if (selectAll) { this.stickyHeader(selectAll, top); }
+        this.list.style.setProperty('scroll-padding-top', this.getVirtualStickyHeight() + 'px');
+    }
+
+    /**
+     * Skeleton rows sit above the first real row (the content is translated up by their height). At the top of the list
+     * that region is the filter input / Select All, so the rows are hidden there and never intercept pointer events.
+     *
+     * @returns {void}
+     */
+    private toggleLeadingSkeleton(): void {
+        if (!this.list) { return; }
+        const atTop: boolean = !this.viewPortInfo || this.viewPortInfo.startIndex === 0;
+        [].slice.call(this.list.querySelectorAll('.e-virtual-list')).forEach((el: HTMLElement) => {
+            el.style.visibility = atTop ? 'hidden' : '';
+            el.style.pointerEvents = 'none';
+            el.setAttribute('aria-hidden', 'true');
+        });
+    }
+
+    protected renderItems(
+        listData: { [key: string]: Object }[], fields: FieldSettingsModel,
+        isCheckBoxUpdate?: boolean, isClearAll?: boolean): HTMLElement {
+        const keep: HTMLElement = this.isVirtualActive() && this.allowDragAndDrop && this.ulElement
+            && !(this.dataSource instanceof DataManager) && this.ulElement.classList.contains('e-sortable') ? this.ulElement : null;
+        const ul: HTMLElement = super.renderItems(listData, fields, isCheckBoxUpdate, isClearAll);
+        if (!keep || !ul || ul === keep) { return ul; }
+        [].slice.call(keep.children).forEach((child: Element) => {
+            if (!child.classList.contains('e-sortable-placeholder')) { keep.removeChild(child); }
+        });
+        while (ul.firstChild) { keep.appendChild(ul.firstChild); }
+        if (ul.parentElement) { ul.parentElement.replaceChild(keep, ul); }
+        this.ulElement = keep;
+        return keep;
+    }
+
+    protected scrollStop(e?: Event, isDownkey?: boolean): void {
+        // The floating group header reads the first rendered row; a list that was just emptied (move all) has none.
+        if (this.isVirtualActive() && !this.list.querySelector('.e-list-item:not(.e-virtual-list)')) { return; }
+        super.scrollStop(e, isDownkey);
+    }
+
+    protected UpdateSkeleton(isSkeletonCountChange?: boolean, skeletonCount?: number): void {
+        super.UpdateSkeleton(isSkeletonCountChange, skeletonCount);
+        if (this.isVirtualActive()) { this.toggleLeadingSkeleton(); }
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    protected updateDataSource(props?: any, oldProps?: any): void {
+        if (this.isVirtualActive()) {
+            this.virtualGroupDataSource = null;
+            this.resetVirtualForFilter();
+        }
+        super.updateDataSource(props, oldProps);
+    }
+
+    private resetVirtualForFilter(): void {
+        this.virtualCache = null;
+        this.prevSelDataIdx = undefined;
+        this.checkAndResetCache();
+        if (this.list) { this.list.scrollTop = 0; }
+    }
+
+    /**
+     * Re-applies selection / checked / disabled / focus state from `value` to the rendered block.
+     *
+     * @returns {void}
+     */
+    private applyVirtualState(): void {
+        if (!this.isVirtualActive() || !this.ulElement) { return; }
+        this.updateVirtualSticky();
+        if (this.pendingVirtualFocusIndex !== null) {
+            // Keyboard target that was not loaded yet (remote data): resolve it now that its block is rendered.
+            const rendered: HTMLElement[] = this.getVirtualItems();
+            const startIndex: number = (this.viewPortInfo && this.viewPortInfo.startIndex) || 0;
+            const wanted: HTMLElement = rendered[this.pendingVirtualFocusIndex - startIndex];
+            if (wanted) {
+                const keys: { ctrlKey: boolean, shiftKey: boolean } = this.pendingVirtualKeys || { ctrlKey: false, shiftKey: false };
+                this.virtualFocusValue = this.getFormattedValue(wanted.getAttribute('data-value'));
+                this.virtualFocusActive = true;
+                this.pendingVirtualFocusIndex = null;
+                this.pendingVirtualKeys = null;
+                if (!keys.ctrlKey) { this.virtualSelect(this.virtualFocusValue, keys, true); }
+            }
+        }
+        const selected: { [key: string]: boolean } = {};
+        (this.value || []).forEach((v: any) => { selected[String(v)] = true; });
+        const showCheckbox: boolean = this.selectionSettings.showCheckbox;
+        let focusLi: HTMLElement = null;
+        this.getVirtualItems().forEach((li: HTMLElement) => {
+            const v: string = String(this.getFormattedValue(li.getAttribute('data-value')));
+            // eslint-disable-next-line security/detect-object-injection
+            const isSel: boolean = !!selected[v];
+            if (showCheckbox) {
+                const frame: Element = li.getElementsByClassName('e-frame')[0];
+                if (frame) { frame.classList.toggle('e-check', isSel); }
+                li.setAttribute('aria-selected', isSel ? 'true' : 'false');
+            } else {
+                li.classList.toggle(cssClass.selected, isSel);
+                if (isSel) { li.setAttribute('aria-selected', 'true'); } else { li.removeAttribute('aria-selected'); }
+            }
+            if (Object.prototype.hasOwnProperty.call(this.disabledValues, v)) {
+                // eslint-disable-next-line security/detect-object-injection
+                li.classList.toggle(cssClass.disabled, this.disabledValues[v]);
+                // eslint-disable-next-line security/detect-object-injection
+                if (this.disabledValues[v]) {
+                    li.setAttribute('aria-disabled', 'true');
+                } else {
+                    li.removeAttribute('aria-disabled');
+                }
+            }
+            const isFocus: boolean = this.virtualFocusActive && this.virtualFocusValue !== null && String(this.virtualFocusValue) === v;
+            li.classList.toggle('e-focused', isFocus);
+            if (isFocus) { focusLi = li; }
+        });
+        // The engine replaces the rendered rows, which drops the browser focus when the focused row was removed. Give it back
+        // to the same data item, otherwise the next key press never reaches the list (design: focus retention).
+        const active: Element = document.activeElement;
+        const focusLost: boolean = !active || active === document.body;
+        if (focusLi && (this.pendingVirtualFocus || (this.virtualFocusActive && focusLost))) {
+            this.pendingVirtualFocus = false;
+            focusLi.focus({ preventScroll: true });
+        }
+        this.applyVirtualAria();
+        this.restoreVirtualPlaceholder();
+    }
+
+    /**
+     * Accessibility for the rendered block: position / size of every option, deterministic ids and a valid
+     * `aria-activedescendant` (removed when the focused option is not rendered).
+     *
+     * @returns {void}
+     */
+    private applyVirtualAria(): void {
+        const ul: HTMLElement = this.ulElement;
+        if (!ul) { return; }
+        const remote: boolean = this.dataSource instanceof DataManager;
+        const index: { optPos: { [key: string]: number }, optCount: number } = remote ? null : this.ensureVirtualIndex();
+        if (!remote && !index) { return; }
+        const total: number = remote ? (this.totalItemCount || 0) : index.optCount;
+        const start: number = (this.viewPortInfo && this.viewPortInfo.startIndex) || 0;
+        const prefix: string = (this.element.id || 'e-listbox') + '_opt_';
+        let slot: number = 0;
+        let active: HTMLElement = null;
+        [].slice.call(ul.children).forEach((li: HTMLElement) => {
+            if (li.classList.contains('e-virtual-list')) { li.setAttribute('aria-hidden', 'true'); return; }
+            if (li.classList.contains('e-list-item')) {
+                const value: string = String(this.getFormattedValue(li.getAttribute('data-value')));
+                const pos: number = remote ? start + slot + 1 : index.optPos[value as string];
+                if (pos) {
+                    li.setAttribute('aria-posinset', String(pos));
+                    li.setAttribute('aria-setsize', String(total));
+                    li.id = prefix + pos;
+                }
+                if (this.virtualFocusValue !== null && String(this.virtualFocusValue) === value) { active = li; }
+            }
+            slot++;
+        });
+        if (this.virtualFocusValue !== null) {
+            if (active) { this.list.setAttribute('aria-activedescendant', active.id); } else { this.list.removeAttribute('aria-activedescendant'); }
+        }
+    }
+
+    /**
+     * Sortable reports DOM indexes. The skeleton rows are not data, and the first rendered row sits at `startIndex`.
+     *
+     * @param {HTMLElement} ul - The list element.
+     * @param {number} domIndex - Index among the children of `ul`.
+     * @returns {number} The data index.
+     */
+    private getVirtualDataIndexOfDom(ul: HTMLElement, domIndex: number): number {
+        if (isNullOrUndefined(domIndex) || !ul) { return domIndex; }
+        let skeletons: number = 0;
+        for (let i: number = 0; i < domIndex && i < ul.children.length; i++) {
+            if (ul.children[i as number].classList.contains('e-virtual-list')) { skeletons++; }
+        }
+        return ((this.viewPortInfo && this.viewPortInfo.startIndex) || 0) + (domIndex - skeletons);
+    }
+
+    private recordVirtualPlaceholder(): void {
+        const holder: Element = this.ulElement ? this.ulElement.querySelector('.e-sortable-placeholder') : null;
+        if (!holder) { return; }
+        let next: Element = holder.nextElementSibling;
+        while (next && !(next.classList.contains('e-list-item') && !next.classList.contains('e-virtual-list'))) {
+            next = next.nextElementSibling;
+        }
+        this.virtualDragAnchor = next ? next.getAttribute('data-value') : null;
+    }
+
+    private restoreVirtualPlaceholder(): void {
+        if (!this.isVirtualDragging || this.virtualDragAnchor === undefined || !this.ulElement) { return; }
+        const holder: Element = this.ulElement.querySelector('.e-sortable-placeholder');
+        if (!holder) { return; }
+        if (this.virtualDragAnchor === null) {
+            this.ulElement.appendChild(holder);
+        } else {
+            const anchor: HTMLElement = this.findListElement(this.ulElement, 'li', 'data-value', this.virtualDragAnchor);
+            if (anchor) { this.ulElement.insertBefore(holder, anchor); }
+        }
+    }
+
+    private endVirtualDrag(): void {
+        if (!this.isVirtualDragging) { return; }
+        this.isVirtualDragging = false;
+        this.virtualDragAnchor = undefined;
+        EventHandler.remove(document, 'mouseup touchend', this.endVirtualDrag);
+    }
+
+    /**
+     * Keeps the row of a data index inside the viewport, below the sticky filter / Select All rows, with the minimum scroll.
+     *
+     * @param {number} target - Data index of the row.
+     * @returns {void}
+     */
+    private ensureVirtualIndexVisible(target: number): void {
+        const h: number = this.listItemHeight || 0;
+        if (!h || !this.list) { return; }
+        const sticky: number = this.getVirtualStickyHeight();
+        const rowTop: number = sticky + target * h;
+        const top: number = this.list.scrollTop;
+        if (rowTop < top + sticky) {
+            this.list.scrollTop = target * h;
+        } else if (rowTop + h > top + this.list.clientHeight) {
+            this.list.scrollTop = rowTop + h - this.list.clientHeight;
+        }
+    }
+
+    private scrollToVirtualIndex(target: number, forward: boolean): void {
+        const h: number = this.listItemHeight || 0;
+        this.list.scrollTop = forward ?
+            Math.max(0, this.getVirtualStickyHeight() + (target + 1) * h - this.list.clientHeight) : target * h;
+    }
+
+    /**
+     * Re-measures the row height and viewport after a size / theme / direction change and refreshes the track.
+     *
+     * @returns {void}
+     */
+    private refreshVirtualLayout(): void {
+        if (!this.isVirtualActive() || !this.virtualMetricsReady || !this.ulElement) { return; }
+        const first: HTMLElement = this.getVirtualItems()[0];
+        if (first && first.offsetHeight) {
+            this.listItemHeight = first.offsetHeight + (parseInt(getComputedStyle(first).marginBottom, 10) || 0);
+        }
+        this.virtualListHeight = this.list.clientHeight;
+        this.listContainerHeight = this.virtualListHeight + 'px';
+        const track: Element = this.list.querySelector('.e-virtual-ddl');
+        if (track) { track.setAttribute('style', this.GetVirtualTrackHeight()); }
+        const content: Element = this.list.querySelector('.e-virtual-ddl-content');
+        if (content) { content.setAttribute('style', this.getTransformValues()); }
+        this.updateVirtualSticky();
+    }
+
+    private setVirtualValue(next: any[]): void {
+        this.setProperties({ value: next }, true);
+        this.applyVirtualState();
+    }
+
+    private selectItemsVirtual(items: string[], state: boolean, isValue?: boolean): void {
+        const vals: any[] = [];
+        items.forEach((item: string) => {
+            const v: any = isValue ? item : this.getVirtualValueByText(item);
+            if (v !== undefined) { vals.push(v); }
+        });
+        let next: any[] = (this.value || []).slice();
+        if (state && this.selectionSettings.mode === 'Single' && !this.selectionSettings.showCheckbox) {
+            next = vals;
+        } else {
+            vals.forEach((v: any) => {
+                const idx: number = this.valueIndex(next, v);
+                if (state && idx < 0) { next.push(v); } else if (!state && idx > -1) { next.splice(idx, 1); }
+            });
+        }
+        this.setVirtualValue(next);
+        this.updateSelectedOptions();
+        this.triggerChange(this.getSelectedItems(), null);
+    }
+
+    private selectAllVirtualItems(state: boolean, event?: MouseEvent): void {
+        if (this.dataSource instanceof DataManager) {
+            this.selectAllRemote(state, event);
+            return;
+        }
+        this.applySelectAll(this.getEligibleValues(), state, event);
+    }
+
+    private applySelectAll(eligible: any[], state: boolean, event?: MouseEvent): void {
+        let next: any[] = (this.value || []).slice();
+        const have: { [key: string]: boolean } = Object.create(null);
+        next.forEach((v: any) => { have[String(v) as string] = true; });
+        if (state) {
+            for (let i: number = 0; i < eligible.length; i++) {
+                if (this.maximumSelectionLength <= next.length) { break; }
+                const k: string = String(eligible[i as number]);
+                if (!have[k as string]) { have[k as string] = true; next.push(eligible[i as number]); }
+            }
+        } else {
+            const drop: { [key: string]: boolean } = Object.create(null);
+            eligible.forEach((v: any) => { drop[String(v) as string] = true; });
+            next = next.filter((v: any) => !drop[String(v) as string]);
+        }
+        this.setVirtualValue(next);
+        this.updateSelectedOptions();
+        this.checkMaxSelection();
+        this.triggerChange(this.getSelectedItems(), event);
+    }
+
+    /**
+     * Remote data cannot be enumerated on the client, so Select All asks the server for the whole (filtered) result once.
+     *
+     * @param {boolean} state - Select or unselect.
+     * @param {MouseEvent} event - The originating event.
+     * @returns {void}
+     */
+    private selectAllRemote(state: boolean, event?: MouseEvent): void {
+        const query: Query = this.getQuery(null).clone();
+        query.queries = query.queries.filter((x: { fn: string }) => x.fn !== 'onSkip' && x.fn !== 'onTake');
+        (this.dataSource as DataManager).executeQuery(query).then((result: any) => {
+            if (this.isDestroyed) { return; }
+            const eligible: any[] = [];
+            let rows: any = result && result.result;
+            if (rows && !(rows instanceof Array) && rows.result) { rows = rows.result; }
+            ((rows instanceof Array ? rows : []) as any[]).forEach((row: any) => {
+                if (!this.isVirtualItemDisabled(row)) { eligible.push(this.getVirtualItemValue(row)); }
+            });
+            this.applySelectAll(eligible, state, event);
+        });
+    }
+
+    private virtualSelect(
+        val: any, e: { ctrlKey?: boolean, shiftKey?: boolean, metaKey?: boolean }, isKey: boolean,
+        li?: Element, evt?: MouseEvent): void {
+        const showCheckbox: boolean = this.selectionSettings.showCheckbox;
+        const mode: string = this.selectionSettings.mode;
+        this.virtualFocusValue = val;
+        this.virtualFocusActive = isKey;
+        if (isKey && showCheckbox) { return; }
+        const idx: number = this.getDataIndex(val);
+        const additive: boolean = !!(e.ctrlKey || e.metaKey || Browser.isDevice);
+        const current: any[] = (this.value || []).slice();
+        const has: boolean = this.valueIndex(current, val) > -1;
+        let next: any[];
+        let isSelect: boolean = true;
+        let isRange: boolean = false;
+        if (showCheckbox) {
+            isSelect = !has;
+            if (isSelect && !(this.maximumSelectionLength > current.length)) { return; }
+            next = isSelect ? current.concat([val]) : current.filter((v: any) => String(v) !== String(val));
+        } else if (additive && has) {
+            isSelect = false;
+            next = current.filter((v: any) => String(v) !== String(val));
+        } else if (e.shiftKey && mode !== 'Single' && this.prevSelDataIdx !== undefined && idx > -1) {
+            const data: any[] = this.getAllData();
+            const range: any[] = [];
+            for (let i: number = Math.min(idx, this.prevSelDataIdx); i <= Math.max(idx, this.prevSelDataIdx); i++) {
+                if (!this.isVirtualItemDisabled(data[i as number])) { range.push(this.getVirtualItemValue(data[i as number])); }
+            }
+            next = additive && mode === 'Multiple' ? current : [];
+            range.forEach((v: any) => { if (this.valueIndex(next, v) < 0) { next.push(v); } });
+            isRange = true;
+        } else if (additive && mode === 'Multiple') {
+            next = current.concat([val]);
+        } else {
+            next = [val];
+        }
+        if (!isRange) { this.prevSelDataIdx = idx; }
+        this.setVirtualValue(next);
+        if (isSelect && li && li.id) { this.list.setAttribute('aria-activedescendant', li.id); }
+        this.updateSelectedOptions();
+        this.triggerChange(this.getSelectedItems(), evt);
+        this.checkMaxSelection();
+    }
+
+    private focusVirtualValue(val: any, target: number, forward: boolean): void {
+        const li: HTMLElement = this.findListElement(this.ulElement, 'li', 'data-value', val);
+        if (li && !li.classList.contains('e-virtual-list')) {
+            this.applyVirtualState();
+            // The block is positioned with a transform, so the browser's own scroll-into-view would move the list by
+            // the block offset on every key press. Scroll by data index instead.
+            li.focus({ preventScroll: true });
+            // Moving DOM focus fires the wrapper's focusout, which clears e-focused from every row. Put it back on the new one.
+            li.classList.add('e-focused');
+            this.ensureVirtualIndexVisible(target);
+        } else {
+            // The row is not rendered yet: scroll to it; updateSelectionList() focuses it once the block is rendered.
+            this.pendingVirtualFocus = true;
+            this.scrollToVirtualIndex(target, forward);
+        }
+    }
+
+    private virtualUpDownKeyHandler(e: KeyboardEvent): void {
+        const data: any[] = this.getAllData();
+        if (!data.length) { return; }
+        const key: number = e.keyCode;
+        const forward: boolean = key === 40 || key === 36 || key === 34;
+        const dir: number = forward ? 1 : -1;
+        let cur: number = this.virtualFocusValue !== null ? this.getDataIndex(this.virtualFocusValue) : -1;
+        if (cur === -1) {
+            const f: Element = this.ulElement.querySelector('.e-focused') || this.ulElement.querySelector('.' + cssClass.selected);
+            if (f) { cur = this.getDataIndex(this.getFormattedValue(f.getAttribute('data-value'))); }
+        }
+        let target: number;
+        if (key === 36 || key === 35) {
+            target = this.getValidDataIndex(key === 36 ? -1 : data.length, dir);
+        } else if (cur === -1) {
+            target = this.getValidDataIndex(forward ? -1 : data.length, dir);
+        } else if (key === 33 || key === 34) {
+            const step: number = Math.max(1, Math.floor(this.list.clientHeight / (this.listItemHeight || 1)) - 1);
+            const raw: number = Math.min(data.length - 1, Math.max(0, cur + dir * step));
+            target = this.getValidDataIndex(raw - dir, dir);
+            if (target === -1) { target = this.getValidDataIndex(raw + dir, -dir); }
+        } else {
+            target = this.getValidDataIndex(cur, dir);
+        }
+        if (target === -1) { return; }
+        if (data[target as number] === undefined) {
+            this.virtualFocusActive = true;
+            this.pendingVirtualFocus = true;
+            this.pendingVirtualFocusIndex = target;
+            this.pendingVirtualKeys = { ctrlKey: e.ctrlKey, shiftKey: e.shiftKey };
+            this.scrollToVirtualIndex(target, forward);
+            return;
+        }
+        const value: any = this.getVirtualItemValue(data[target as number]);
+        const showCheckbox: boolean = this.selectionSettings.showCheckbox;
+        this.virtualFocusValue = value;
+        this.virtualFocusActive = true;
+        this.focusVirtualValue(value, target, forward);
+        if (showCheckbox && e.ctrlKey && e.shiftKey && (key === 36 || key === 35)) {
+            const from: number = key === 36 ? 0 : Math.max(cur, 0);
+            const to: number = key === 36 ? Math.max(cur, 0) : data.length - 1;
+            const next: any[] = (this.value || []).slice();
+            for (let i: number = from; i <= to; i++) {
+                if (this.isVirtualItemDisabled(data[i as number])) { continue; }
+                const v: any = this.getVirtualItemValue(data[i as number]);
+                const at: number = this.valueIndex(next, v);
+                if (at > -1) { next.splice(at, 1); } else { next.push(v); }
+            }
+            this.setVirtualValue(next);
+            this.updateSelectedOptions();
+            this.triggerChange(this.getSelectedItems(), null);
+        } else if (!e.ctrlKey || (!showCheckbox && e.shiftKey && (key === 36 || key === 35))) {
+            this.virtualSelect(value, { ctrlKey: e.ctrlKey, shiftKey: e.shiftKey }, true);
+        }
+    }
+    /* eslint-enable @typescript-eslint/no-explicit-any */
 
     private initWrapper(): void {
         const hiddenSelect: HTMLElement = this.createElement('select', { className: 'e-hidden-select', attrs: { 'multiple': '' } });
@@ -528,6 +1264,10 @@ export class ListBox extends DropDownBase {
             this.ulElement.id = this.element.id + '_parent';
         }
         if (this.allowDragAndDrop) {
+            if (this.isVirtualActive()) {
+                // Remote data cannot be reordered on the client; the persistent ul already carries its Sortable.
+                if (this.dataSource instanceof DataManager || this.ulElement.classList.contains('e-sortable')) { return; }
+            }
             new Sortable(this.ulElement, {
                 scope: this.scope,
                 itemClass: 'e-list-item',
@@ -540,7 +1280,7 @@ export class ListBox extends DropDownBase {
                     const wrapper: HTMLElement = this.list.cloneNode() as HTMLElement;
                     const ele: HTMLElement = e.sender.cloneNode(true) as HTMLElement;
                     wrapper.appendChild(ele);
-                    const refEle: HTMLElement = this.getItems()[0] as HTMLElement;
+                    const refEle: HTMLElement = (this.isVirtualActive() ? this.getVirtualItems()[0] : this.getItems()[0]) as HTMLElement;
                     wrapper.style.width = refEle.offsetWidth + 'px';
                     wrapper.style.height = refEle.offsetHeight + 'px';
                     if ((this.value && this.value.length) > 1 && this.isSelected(ele)) {
@@ -727,7 +1467,10 @@ export class ListBox extends DropDownBase {
         }
         super.onActionComplete(ulElement, list, e);
         this.initWrapper();
-        if (this.allowFiltering && !isNullOrUndefined(searchEle)) {
+
+
+        if (this.allowFiltering && !isNullOrUndefined(searchEle) &&
+            !(this.isVirtualActive() && this.list.getElementsByClassName('e-filter-parent').length > 0)) {
             this.list.insertBefore(searchEle, this.list.firstElementChild);
             this.filterParent = this.list.getElementsByClassName('e-filter-parent')[0] as HTMLElement;
             this.filterWireEvents(searchEle);
@@ -780,6 +1523,7 @@ export class ListBox extends DropDownBase {
             scopedLB.initToolbar();
         }
         this.initLoad = false;
+        this.setVirtualizationMetrics();
     }
 
     private initToolbarAndStyles(): void {
@@ -791,6 +1535,17 @@ export class ListBox extends DropDownBase {
 
     private triggerDragStart(args: DragEventArgs ): void {
         let badge: Element;
+        if (this.isVirtualActive()) {
+            const grabbed: Element = args.target as Element;
+            if (grabbed && grabbed.closest && grabbed.closest('.e-virtual-list')) {
+                args.cancel = true;
+                return;
+            }
+            this.endVirtualDrag();
+            this.isVirtualDragging = true;
+            this.virtualDragAnchor = undefined;
+            EventHandler.add(document, 'mouseup touchend', this.endVirtualDrag, this);
+        }
         const extendedArgs: any = extend(this.getDragArgs(args), { dragSelected: true }, {cancel: false}) as DragEventArgs;
         if (Browser.isIos) {
             this.list.style.overflow = 'hidden';
@@ -808,6 +1563,7 @@ export class ListBox extends DropDownBase {
     }
 
     private triggerDrag(args: DragEventArgs): void {
+        if (this.isVirtualDragging) { this.recordVirtualPlaceholder(); }
         let scrollParent: HTMLElement; let boundRect: DOMRect; const scrollMoved: number = 36;
         let scrollHeight: number = 10;
         if (this.itemTemplate && args.target) {
@@ -833,7 +1589,7 @@ export class ListBox extends DropDownBase {
             } else {
                 wrapper = args.target as HTMLElement;
             }
-            if (this.allowFiltering) {
+            if (this.allowFiltering && !wrapper.querySelector('.e-virtual-ddl-content')) {
                 scrollParent = wrapper.querySelector('.e-list-parent');
             } else {
                 scrollParent = wrapper;
@@ -870,7 +1626,13 @@ export class ListBox extends DropDownBase {
         this.stopTimer();
         const items: object[] = [];
         this.dragValue = this.getFormattedValue(args.droppedElement.getAttribute('data-value')) as string;
-        if (this.allowDragAll) {
+        if (this.isVirtualActive()) {
+            // Selection lives in `value`, so off-screen selected items are dragged too.
+            const picked: (string | number | boolean)[] = this.allowDragAll && this.value
+                && this.valueIndex(this.value as (string | number | boolean)[], this.dragValue) > -1 ?
+                (this.value as (string | number | boolean)[]).slice() : [this.dragValue];
+            args.items = this.getDataByValues(picked as string[] | number[] | boolean[]);
+        } else if (this.allowDragAll) {
             let selectedValues: (string | number | boolean)[] = [];
             if (this.selectionSettings.showCheckbox && this.allowFiltering) {
                 const visibleSelected: (string | number | boolean)[] = [];
@@ -903,6 +1665,14 @@ export class ListBox extends DropDownBase {
             this.customDraggedItem = args.items;
         }
         extend(items, args.items);
+        if (this.isVirtualActive()) {
+            // previousIndex is an index in this list, currentIndex one in the list the item is dropped on.
+            const destObj: ListBox = this.getComponent(args.target) || this;
+            // After an auto-scroll re-render the dragged element is no longer in the list, so Sortable cannot measure it.
+            args.previousIndex = isNullOrUndefined(args.previousIndex) ? this.getDataIndex(this.dragValue) :
+                this.getVirtualDataIndexOfDom(this.ulElement, args.previousIndex);
+            if (destObj.isVirtualActive()) { args.currentIndex = destObj.getVirtualDataIndexOfDom(destObj.ulElement, args.currentIndex); }
+        }
         this.trigger('beforeDrop', args);
         if (JSON.stringify(args.items) !== JSON.stringify(items)) {
             this.customDraggedItem = args.items;
@@ -926,6 +1696,10 @@ export class ListBox extends DropDownBase {
             this.list.style.overflow = '';
         }
         if (listObj && listObj !== this && !listObj.allowDragAndDrop) {
+            return;
+        }
+        if (this.isVirtualActive() || (listObj && listObj.isVirtualActive())) {
+            this.virtualDragEnd(args, listObj, dragArgs, sourceArgs, destArgs);
             return;
         }
         const targetListObj: ListBox = this.getComponent(args.target);
@@ -1065,6 +1839,286 @@ export class ListBox extends DropDownBase {
         }
     }
 
+    /* eslint-disable @typescript-eslint/no-explicit-any */
+    private getFullItems(): any[] {
+        if (this.isVirtualActive() && this.dataSource instanceof Array) { return this.dataSource as any[]; }
+        return (this.jsonData as any[]) || [];
+    }
+
+    /**
+     * Drag and drop when either list is virtualized. The rendered block is not the whole list, so the move is done on the
+     * data (positioned by the neighbouring item the drop landed next to) and the affected lists are re-rendered.
+     *
+     * @param {DropEventArgs} args - The drop arguments.
+     * @param {ListBox} listObj - The list that now holds the dropped element.
+     * @param {Object} dragArgs - The drop event arguments being built.
+     * @param {Object} sourceArgs - Source list arguments.
+     * @param {Object} destArgs - Destination list arguments.
+     * @returns {void}
+     */
+    private virtualDragEnd(args: DropEventArgs, listObj: ListBox, dragArgs: Object, sourceArgs: Object, destArgs: Object): void {
+        this.endVirtualDrag();
+        const same: boolean = listObj === this;
+        const valueOf: (item: any) => string = (item: any) => String(this.getVirtualItemValue(item));
+        const dropValue: string = String(this.getFormattedValue(args.droppedElement.getAttribute('data-value')));
+        const srcData: any[] = this.getFullItems();
+        const dstData: any[] = same ? srcData : listObj.getFullItems();
+        let values: any[] = [dropValue];
+        if (this.allowDragAll && this.value && this.valueIndex(this.value as any[], dropValue) > -1) {
+            values = (this.value as any[]).slice();
+        }
+        if (!isNullOrUndefined(this.customDraggedItem)) {
+            values = [];
+            this.customDraggedItem.forEach((item: object) => { values.push(this.getVirtualItemValue(item)); });
+        }
+        const moveSet: { [key: string]: boolean } = Object.create(null);
+        values.forEach((v: any) => { moveSet[String(v) as string] = true; });
+        const moved: any[] = [];
+        srcData.forEach((item: any) => {
+            if (moveSet[valueOf(item) as string]) { if (valueOf(item) === dropValue) { moved.unshift(item); } else { moved.push(item); } }
+        });
+        if (!moved.length) { return; }
+        const indexOfValue: (arr: any[], key: string) => number = (arr: any[], key: string) => {
+            for (let i: number = 0; i < arr.length; i++) { if (valueOf(arr[i as number]) === key) { return i; } }
+            return -1;
+        };
+        const isItem: (el: Element) => boolean = (el: Element) => el.classList.contains('e-list-item') && !el.classList.contains('e-virtual-list');
+        const isMoved: (el: Element) => boolean = (el: Element) => !!moveSet[String(this.getFormattedValue(el.getAttribute('data-value'))) as string];
+        let nextValue: string = null; let prevValue: string = null;
+        let sibling: Element = args.droppedElement.nextElementSibling;
+        while (sibling && !(isItem(sibling) && !isMoved(sibling))) { sibling = sibling.nextElementSibling; }
+        if (sibling) {
+            nextValue = sibling.getAttribute('data-value');
+        } else {
+            sibling = args.droppedElement.previousElementSibling;
+            while (sibling && !(isItem(sibling) && !isMoved(sibling))) { sibling = sibling.previousElementSibling; }
+            if (sibling) { prevValue = sibling.getAttribute('data-value'); }
+        }
+        const rest: (arr: any[]) => any[] = (arr: any[]) => arr.filter((item: any) => !moveSet[valueOf(item) as string]);
+        const base: any[] = rest(dstData);
+        let at: number = base.length;
+        if (nextValue !== null) {
+            const n: number = indexOfValue(base, nextValue); at = n < 0 ? base.length : n;
+        } else if (prevValue !== null) {
+            const p: number = indexOfValue(base, prevValue); at = p < 0 ? base.length : p + 1;
+        }
+        const previousIndex: number = indexOfValue(srcData, dropValue);
+        const newDst: any[] = base.slice(0, at).concat(moved, base.slice(at));
+        const newSrc: any[] = same ? newDst : rest(srcData);
+        // Events report data indexes in virtual mode.
+        args.previousIndex = previousIndex; args.currentIndex = at;
+        dragArgs = extend(dragArgs, { previousIndex: previousIndex, currentIndex: at });
+        this.applyFullItems(this, newSrc);
+        if (!same) {
+            this.setProperties({ value: ((this.value as any[]) || []).filter((v: any) => !moveSet[String(v) as string]) }, true);
+            listObj.applyFullItems(listObj, newDst);
+            this.updateSelectTag();
+        }
+        if (same) {
+            dragArgs = extend(dragArgs, { source: extend(sourceArgs, { currentData: newDst }) });
+        } else {
+            dragArgs = extend(dragArgs, {
+                source: extend(sourceArgs, { currentData: newSrc }), destination: extend(destArgs, { currentData: newDst })
+            });
+        }
+        if (!isNullOrUndefined(this.customDraggedItem)) { (dragArgs as DragEventArgs).items = this.customDraggedItem; }
+        this.trigger('drop', dragArgs);
+        const grabbedElems: any = (dragArgs as any).elements;
+        if (grabbedElems && grabbedElems.length) {
+            for (let i: number = 0; i < grabbedElems.length; i++) { grabbedElems[i as number].classList.remove('e-grabbed'); }
+        }
+        if (this.toolbarSettings.items.length > 0) {
+            this.updateToolBarState();
+        } else if (this.tBListBox && this.tBListBox.toolbarSettings.items.length > 0) {
+            this.tBListBox.updateToolBarState();
+        }
+    }
+
+    private applyFullItems(lb: ListBox, items: any[]): void {
+        if (!lb.isVirtualActive()) {
+            lb.dataSource = items as any;
+            lb.dataBind();
+            return;
+        }
+        lb.setProperties({ dataSource: items }, true);
+        lb.jsonData = items.slice();
+        lb.virtualGroupDataSource = null;
+        lb.virtualCache = null;
+        lb.totalItemCount = lb.dataCount = items.length;
+        const size: number = Math.max(1, ((lb.viewPortInfo.endIndex || 0) - (lb.viewPortInfo.startIndex || 0)) || lb.itemCount);
+        const start: number = Math.min(lb.viewPortInfo.startIndex || 0, Math.max(0, items.length - size));
+        const end: number = Math.min(items.length, start + size);
+        lb.checkAndResetCache();
+        lb.viewPortInfo.startIndex = lb.virtualItemStartIndex = start;
+        lb.viewPortInfo.endIndex = lb.virtualItemEndIndex = end;
+        lb.previousStartIndex = lb.scrollPreStartIndex = start;
+        lb.previousEndIndex = end;
+        lb.virtualListInfo = lb.viewPortInfo;
+        // The wrapper is rebuilt by this render, which clamps scrollTop while it is empty. Keep the position, and keep the
+        // engine from treating the resulting scroll events as user scrolling.
+        const top: number = lb.list ? lb.list.scrollTop : 0;
+        lb.isVirtualScrolling = true;
+        try {
+            lb.notify('dataProcessAsync', null);
+        } finally {
+            if (lb.list && top) { lb.list.scrollTop = top; }
+            window.setTimeout(() => { lb.isVirtualScrolling = false; }, 120);
+        }
+    }
+
+    private canVirtualMove(): boolean {
+        return !this.isVirtualActive() || this.dataSource instanceof Array;
+    }
+
+    private syncToolbars(lists: ListBox[]): void {
+        lists.forEach((l: ListBox) => {
+            if (l.toolbarSettings.items.length) {
+                l.updateToolBarState();
+            } else if (l.tBListBox && l.tBListBox.toolbarSettings.items.length) {
+                l.tBListBox.updateToolBarState();
+            }
+        });
+    }
+
+    private virtualSelectionValues(lb: ListBox, elems?: Element[]): any[] {
+        if (elems) { return elems.map((e: Element) => lb.getFormattedValue(e.getAttribute('data-value'))); }
+        return ((lb.value as any[]) || []).slice();
+    }
+
+    private isVirtualEdgeSelected(first: boolean): boolean {
+        const data: any[] = this.getFullItems();
+        const item: any = first ? data[0] : data[data.length - 1];
+        return !isNullOrUndefined(item) && this.valueIndex(this.value as any[], this.getVirtualItemValue(item)) > -1;
+    }
+
+    /**
+     * moveTo / moveFrom while either list is virtualized: the rendered rows are only a slice, so the move runs on the data
+     * of the selected values (including the ones that are not rendered) and both lists are re-rendered.
+     *
+     * @param {ListBox} fListBox - Source list.
+     * @param {ListBox} tListBox - Destination list.
+     * @param {boolean} isKey - Triggered from the keyboard.
+     * @param {Element[]} value - Elements given to the public API.
+     * @param {number} index - Destination index.
+     * @returns {void}
+     */
+    private virtualMoveData(fListBox: ListBox, tListBox: ListBox, isKey?: boolean, value?: Element[], index?: number): void {
+        const keyOf: (item: any) => string = (item: any) => String(fListBox.getVirtualItemValue(item));
+        const picked: any[] = this.virtualSelectionValues(fListBox, value);
+        const pickedKeys: { [key: string]: boolean } = Object.create(null);
+        picked.forEach((v: any) => { pickedKeys[String(v) as string] = true; });
+        const src: any[] = fListBox.getFullItems();
+        const moved: any[] = src.filter((item: any) => pickedKeys[keyOf(item) as string] === true && !fListBox.isVirtualItemDisabled(item));
+        if (!moved.length) {
+            fListBox.setProperties({ value: [] }, true);
+            fListBox.applyVirtualState();
+            fListBox.updateSelectTag();
+            this.syncToolbars([fListBox, tListBox, this]);
+            return;
+        }
+        const args: { [key: string]: Object } = { cancel: false, items: moved, eventName: this.toolbarAction };
+        fListBox.trigger('actionBegin', args);
+        if (args.cancel) { return; }
+        const firstAt: number = src.indexOf(moved[0]);
+        const movedKeys: { [key: string]: boolean } = Object.create(null);
+        moved.forEach((m: any) => { movedKeys[keyOf(m) as string] = true; });
+        const newSrc: any[] = src.filter((item: any) => movedKeys[keyOf(item) as string] !== true);
+        const dst: any[] = tListBox.getFullItems();
+        const at: number = index ? Math.min(index, dst.length) : dst.length;
+        const newDst: any[] = dst.slice(0, at).concat(moved, dst.slice(at));
+        // Same as selectNextList(): a single moved item hands the selection to the item that takes its place.
+        let nextValues: any[] = [];
+        if (moved.length === 1 && newSrc.length && !fListBox.selectionSettings.showCheckbox) {
+            const start: number = Math.min(firstAt, newSrc.length - 1);
+            let n: number = -1;
+            for (let i: number = start; n < 0 && i < newSrc.length; i++) {
+                if (!fListBox.isVirtualItemDisabled(newSrc[i as number])) {
+                    n = i;
+                }
+            }
+            for (let i: number = start - 1; n < 0 && i >= 0; i--) { if (!fListBox.isVirtualItemDisabled(newSrc[i as number])) { n = i; } }
+            if (n > -1) { nextValues = [fListBox.getVirtualItemValue(newSrc[n as number])]; }
+        }
+        fListBox.setProperties({ value: nextValues }, true);
+        fListBox.applyFullItems(fListBox, newSrc);
+        tListBox.applyFullItems(tListBox, newDst);
+        if (!fListBox.isVirtualActive()) { fListBox.setSelection(); }
+        fListBox.updateSelectTag();
+        fListBox.trigger('actionComplete', { items: moved, eventName: this.toolbarAction });
+        if (isKey) { this.list.focus(); }
+        this.syncToolbars([fListBox, tListBox, this]);
+    }
+
+    private virtualMoveAllData(fListBox: ListBox, tListBox: ListBox, isKey?: boolean, index?: number): void {
+        const src: any[] = fListBox.getFullItems();
+        const args: { [key: string]: Object } = { cancel: false, items: src.slice(), eventName: this.toolbarAction };
+        fListBox.trigger('actionBegin', args);
+        if (args.cancel) { return; }
+        const moved: any[] = src.filter((item: any) => !fListBox.isVirtualItemDisabled(item));
+        const kept: any[] = src.filter((item: any) => fListBox.isVirtualItemDisabled(item));
+        const dst: any[] = tListBox.getFullItems();
+        const at: number = index ? Math.min(index, dst.length) : dst.length;
+        const newDst: any[] = dst.slice(0, at).concat(moved, dst.slice(at));
+        fListBox.setProperties({ value: [] }, true);
+        fListBox.applyFullItems(fListBox, kept);
+        tListBox.applyFullItems(tListBox, newDst);
+        fListBox.updateSelectTag();
+        fListBox.trigger('actionComplete', { items: args.items, eventName: this.toolbarAction });
+        if (isKey) { this.list.focus(); }
+        this.syncToolbars([fListBox, tListBox, this]);
+    }
+
+    private virtualMoveUpDown(isUp?: boolean, isKey?: boolean, value?: Element[], isTop?: boolean, isBottom?: boolean): void {
+        const keyOf: (item: any) => string = (item: any) => String(this.getVirtualItemValue(item));
+        const picked: any[] = this.virtualSelectionValues(this, value);
+        if (!picked.length) { return; }
+        const pickedKeys: { [key: string]: boolean } = Object.create(null);
+        picked.forEach((v: any) => { pickedKeys[String(v) as string] = true; });
+        const src: any[] = this.getFullItems().slice();
+        if (!src.length) { return; }
+        const firstItemPicked: boolean = pickedKeys[keyOf(src[0]) as string];
+        const lastItemPicked: boolean = pickedKeys[keyOf(src[src.length - 1]) as string];
+        if (!value && ((isUp && firstItemPicked) || (!isUp && lastItemPicked))) {
+            return;
+        }
+        const items: any[] = src.filter((item: any) => pickedKeys[keyOf(item) as string] === true);
+        const args: { [key: string]: Object } = { cancel: false, items: items, eventName: this.toolbarAction };
+        this.trigger('actionBegin', args);
+        if (args.cancel) { return; }
+        const asc: string[] = items.map((item: any) => keyOf(item));
+        const order: string[] = isUp ? asc : asc.slice().reverse();
+        const indexOfKey: (k: string) => number = (k: string) => {
+            for (let i: number = 0; i < src.length; i++) { if (keyOf(src[i as number]) === k) { return i; } }
+            return -1;
+        };
+        order.forEach((k: string) => {
+            const i: number = indexOfKey(k);
+            if (i < 0) { return; }
+            if (isTop) {
+                src.unshift(src.splice(i, 1)[0]);
+            } else if (isBottom) {
+                src.push(src.splice(i, 1)[0]);
+            } else if (isUp) {
+                if (i > 0) { src.splice(i - 1, 0, src.splice(i, 1)[0]); }
+            } else if (i < src.length - 1) {
+                src.splice(i + 1, 0, src.splice(i, 1)[0]);
+            }
+        });
+        this.applyFullItems(this, src);
+        this.trigger('actionComplete', { items: items, eventName: this.toolbarAction });
+        const focusKey: string = order[0];
+        this.ensureVirtualIndexVisible(indexOfKey(focusKey));
+        if (isKey) {
+            this.virtualFocusValue = focusKey;
+            this.virtualFocusActive = true;
+            this.pendingVirtualFocus = true;
+        } else if (this.toolbarSettings.items.length) {
+            (this.getToolElem().querySelector('[data-value=' + (isUp ? 'moveUp' : 'moveDown') + ']') as HTMLElement).focus();
+        }
+        this.syncToolbars([this]);
+    }
+    /* eslint-enable @typescript-eslint/no-explicit-any */
+
     private updateListItems(sourceElem: HTMLElement, destElem: HTMLElement): void {
         destElem.innerHTML = '';
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1128,6 +2182,15 @@ export class ListBox extends DropDownBase {
                 args: [this]
             });
         }
+        // ISSUE #3 FIX: Only load VirtualScroll module when both enableVirtualization AND height are set
+        // This prevents the VirtualScroll module from interfering with normal ListBox workflow
+        // when height is not specified. Without height, virtualization cannot work properly.
+        if (this.enableVirtualization && this.height) {
+            modules.push({
+                member: 'VirtualScroll',
+                args: [this]
+            });
+        }
         return modules;
     }
 
@@ -1141,6 +2204,13 @@ export class ListBox extends DropDownBase {
      */
     public enableItems(items: string[], enable: boolean = true, isValue?: boolean): void {
         let li: HTMLElement;
+        if (this.isVirtualActive()) {
+            items.forEach((item: string) => {
+                const v: string | number | boolean = isValue ? item : this.getVirtualValueByText(item);
+                if (v !== undefined) { this.disabledValues[String(v)] = !enable; }
+            });
+            this.virtualCache = null;
+        }
         items.forEach((item: string) => {
             const text: string = item;
             li = this.findListElement(this.list, 'li', 'data-value', isValue ? text : this.getValueByText(text));
@@ -1173,6 +2243,10 @@ export class ListBox extends DropDownBase {
      * @returns {void}
      */
     public selectItems(items: string[], state: boolean = true, isValue?: boolean): void {
+        if (this.isVirtualActive()) {
+            this.selectItemsVirtual(items, state, isValue);
+            return;
+        }
         if (state && !this.selectionSettings.showCheckbox && this.selectionSettings.mode === 'Single') {
             this.getSelectedItems().forEach((li: Element) => {
                 li.classList.remove('e-active');
@@ -1352,7 +2426,9 @@ export class ListBox extends DropDownBase {
     public moveTo(value?: string[] | number[] | boolean[], index?: number, targetId?: string): void {
         const elem: Element[] = (value) ? this.getElemByValue(value) : this.getSelectedItems();
         const tlistbox: ListBox = (targetId) ? getComponent(targetId, ListBox) : this.getScopedListBox();
-        this.moveData(this, tlistbox, false, elem, index);
+        if (tlistbox) {
+            this.moveData(this, tlistbox, false, elem, index);
+        }
     }
     /**
      * Moves all the values from one ListBox to the scoped ListBox.
@@ -1365,7 +2441,9 @@ export class ListBox extends DropDownBase {
         this.toolbarAction = 'moveAllTo';
         if (this.listData.length > 0) {
             const tlistbox: ListBox = (targetId) ? getComponent(targetId, ListBox) : this.getScopedListBox();
-            this.moveAllData(this, tlistbox, false, index);
+            if (tlistbox) {
+                this.moveAllData(this, tlistbox, false, index);
+            }
         }
     }
     /* eslint-disable */
@@ -1412,6 +2490,10 @@ export class ListBox extends DropDownBase {
         this.liCollections = tempLi;
     }
     private selectAllItems(state: boolean, event?: MouseEvent): void {
+        if (this.isVirtualActive()) {
+            this.selectAllVirtualItems(state, event);
+            return;
+        }
         [].slice.call(this.getItems()).forEach((li: Element) => {
             if (!li.classList.contains(cssClass.disabled)) {
                 if (this.selectionSettings.showCheckbox) {
@@ -1518,6 +2600,11 @@ export class ListBox extends DropDownBase {
         EventHandler.remove(this.list, 'click', this.clickHandler);
         EventHandler.remove(wrapper, 'keydown', this.keyDownHandler);
         EventHandler.remove(wrapper, 'focusout', this.focusOutHandler);
+        if (this.allowFiltering && this.filterInput) {
+            EventHandler.remove(this.filterInput, 'input', this.onInput);
+            EventHandler.remove(this.filterInput, 'keyup', this.KeyUp);
+            EventHandler.remove(this.filterInput, 'keydown', this.onKeyDown);
+        }
         if (this.allowFiltering && this.clearFilterIconElem) {
             EventHandler.remove(this.clearFilterIconElem, 'click', this.clearText);
         }
@@ -1542,6 +2629,19 @@ export class ListBox extends DropDownBase {
     }
 
     private checkSelectAll(): void {
+        if (this.isVirtualActive()) {
+            const eligible: (string | number | boolean)[] = this.getEligibleValues();
+            let checked: number = 0;
+            for (let i: number = 0; i < eligible.length; i++) {
+                if (this.valueIndex(this.value as (string | number | boolean)[], eligible[i as number]) > -1) { checked++; }
+            }
+            this.selectedListItemCount = checked;
+            if (this.showSelectAll && eligible.length) {
+                this.notify('checkSelectAll', { module: 'CheckBoxSelection',
+                    value: (eligible.length === checked) ? 'check' : (checked === 0) ? 'uncheck' : 'indeterminate'});
+            }
+            return;
+        }
         let searchCount: number = 0;
         const liItems: NodeListOf<Element> = this.list.querySelectorAll('li.' + dropDownBaseClasses.li);
         for (let i: number = 0; i < liItems.length; i++) {
@@ -1574,11 +2674,18 @@ export class ListBox extends DropDownBase {
         } else {
             filterQuery = query ? query : this.query ? this.query : new Query();
         }
+        if (this.isVirtualizationEnabled && this.height) {
+            // Work on a clone so the user's query is never mutated, and replace any skip/take added by the engine.
+            filterQuery = filterQuery.clone();
+            filterQuery.queries = filterQuery.queries.filter((q: { fn: string }) => q.fn !== 'onSkip' && q.fn !== 'onTake');
+            filterQuery.skip(this.virtualItemStartIndex || 0).take(this.getTakeValue());
+            // requiresCount keeps the total record count (not limited by take) for the scroll track height.
+            filterQuery.requiresCount();
+        }
         return filterQuery;
     }
 
     private setFiltering(): InputObject | void {
-        let filterInputObj: InputObject;
         if (this.initLoad || isNullOrUndefined(this.filterParent)) {
             this.filterParent = this.createElement('span', {
                 className: listBoxClasses.filterParent
@@ -1588,7 +2695,7 @@ export class ListBox extends DropDownBase {
                 className: listBoxClasses.filterInput
             });
             this.element.parentNode.insertBefore(this.filterInput, this.element);
-            filterInputObj = Input.createInput(
+            this.filterInputObj = Input.createInput(
                 {
                     element: this.filterInput,
                     buttons: [listBoxClasses.filterBarClearIcon],
@@ -1596,7 +2703,12 @@ export class ListBox extends DropDownBase {
                 },
                 this.createElement
             );
-            append([filterInputObj.container], this.filterParent);
+            this.filterInputContainer = this.filterInputObj.container;
+            append([this.filterInputObj.container], this.filterParent);
+            // Remove the temporary insertion to prevent duplicate references
+            if (this.filterInput.parentElement === this.element.parentNode) {
+                detach(this.filterInput);
+            }
             prepend([this.filterParent], this.list);
             attributes(this.filterInput, {
                 'aria-disabled': 'false',
@@ -1614,7 +2726,7 @@ export class ListBox extends DropDownBase {
             }
             this.inputString = this.filterInput.value;
             this.filterWireEvents();
-            return filterInputObj;
+            return this.filterInputObj;
         }
     }
 
@@ -1640,6 +2752,12 @@ export class ListBox extends DropDownBase {
         let currSelIdx: number;
         const li: Element = closest(e.target as Element, '.' + 'e-list-item');
         let selectedLi: Element[] = [li];
+        if (this.isVirtualActive() && li) {
+            if (!li.classList.contains('e-virtual-list') && !li.classList.contains(cssClass.disabled)) {
+                this.virtualSelect(this.getFormattedValue(li.getAttribute('data-value')), e, !!isKey, li, e as MouseEvent);
+            }
+            return;
+        }
         if (li && li.parentElement) {
             currSelIdx = [].slice.call(li.parentElement.children).indexOf(li);
             if (!this.selectionSettings.showCheckbox) {
@@ -1753,7 +2871,8 @@ export class ListBox extends DropDownBase {
         return null;
     }
     private checkMaxSelection(): InputObject | void {
-        const limit: number = this.list.querySelectorAll('.e-list-item span.e-check').length;
+        const limit: number = this.isVirtualActive() ? (this.value ? this.value.length : 0) :
+            this.list.querySelectorAll('.e-list-item span.e-check').length;
         if (this.selectionSettings.showCheckbox) {
             let index: number = 0;
             const liCollElem: HTMLCollectionOf<HTMLLIElement> = this.list.getElementsByClassName('e-list-item') as HTMLCollectionOf<HTMLLIElement>;
@@ -1804,6 +2923,10 @@ export class ListBox extends DropDownBase {
     }
 
     private moveUpDown(isUp?: boolean, isKey?: boolean, value?: Element[], isTop?: boolean, isBottom?: boolean): void {
+        if (this.isVirtualActive() && this.canVirtualMove()) {
+            this.virtualMoveUpDown(isUp, isKey, value, isTop, isBottom);
+            return;
+        }
         let elems: Element[] = this.getSelectedItems();
         if (value) {
             elems = value;
@@ -1862,6 +2985,10 @@ export class ListBox extends DropDownBase {
      * @private
      */
     private moveData(fListBox: ListBox, tListBox: ListBox, isKey?: boolean, value?: Element[], index?: number): void {
+        if ((fListBox.isVirtualActive() || tListBox.isVirtualActive()) && fListBox.canVirtualMove() && tListBox.canVirtualMove()) {
+            this.virtualMoveData(fListBox, tListBox, isKey, value, index);
+            return;
+        }
         const idx: number[] = []; const dataIdx: number[] = []; const jsonIdx: number[] = []; const sortIdx: number[] = [];
         const listData: dataType[] = [].slice.call(fListBox.listData); const tListData: dataType[] = [].slice.call(tListBox.listData);
         const sortData: dataType[] = [].slice.call(fListBox.sortedData); let tSortData: dataType[] = [].slice.call(tListBox.sortedData);
@@ -2028,6 +3155,10 @@ export class ListBox extends DropDownBase {
     }
 
     private moveAllData(fListBox: ListBox, tListBox: ListBox, isKey?: boolean, index?: number): void {
+        if ((fListBox.isVirtualActive() || tListBox.isVirtualActive()) && fListBox.canVirtualMove() && tListBox.canVirtualMove()) {
+            this.virtualMoveAllData(fListBox, tListBox, isKey, index);
+            return;
+        }
         type sortedType = dataType | { isHeader: boolean };
         let listData: dataType[] = [].slice.call(tListBox.listData);
         const jsonData: {[key: string]: object}[] = [].slice.call(tListBox.jsonData);
@@ -2245,7 +3376,8 @@ export class ListBox extends DropDownBase {
     private keyDownStatus: boolean = false;
 
     private keyDownHandler(e: KeyboardEvent): void {
-        if ([32, 35, 36, 37, 38, 39, 40, 65].indexOf(e.keyCode) > -1 && (!this.allowFiltering ||
+        if (([32, 35, 36, 37, 38, 39, 40, 65].indexOf(e.keyCode) > -1 ||
+            (this.isVirtualActive() && (e.keyCode === 33 || e.keyCode === 34))) && (!this.allowFiltering ||
             (this.allowFiltering && e.target !== this.filterInput))) {
             if (e.target && (e.target as Element).className.indexOf('e-edit-template') > -1) {
                 return;
@@ -2286,6 +3418,10 @@ export class ListBox extends DropDownBase {
     }
 
     private upDownKeyHandler(e: KeyboardEvent): void {
+        if (this.isVirtualActive()) {
+            this.virtualUpDownKeyHandler(e);
+            return;
+        }
         const ul: Element = this.ulElement;
         const defaultIdx: number = (e.keyCode === 40 || e.keyCode === 36) ? 0 : ul.childElementCount - 1;
         let fliIdx: number = defaultIdx;
@@ -2367,7 +3503,7 @@ export class ListBox extends DropDownBase {
                             this.dataUpdater(dataSource, query, fields);
                             this.preventDefActionFilter = false;
                         },
-                        event: e,
+                        baseEventArgs: e,
                         cancel: false
                     };
                     this.trigger('filtering', eventArgsData, (args: FilteringEventArgs) => {
@@ -2378,12 +3514,14 @@ export class ListBox extends DropDownBase {
                         this.preventDefActionFilter = false;
                         if (!args.cancel && !this.isCustomFiltering && !args.preventDefaultAction) {
                             this.inputString = this.filterInput.value;
+                            if (this.isVirtualActive()) { this.resetVirtualForFilter(); }
                             this.filteringAction(this.jsonData, new Query(), this.fields);
                             if (this.toolbarSettings.items.length > 0) { this.updateToolBarState(); }
                         }
-                        if (!this.isFiltered && !this.isCustomFiltering && !args.preventDefaultAction) {
+                        if (!this.isFiltered && !this.isCustomFiltering && !args.preventDefaultAction && !this.isVirtualActive()) {
                             this.dataUpdater(this.jsonData, new Query(), this.fields);
                         }
+                        eventArgsData.baseEventArgs = null;
                     });
                 }
             }
@@ -2407,7 +3545,8 @@ export class ListBox extends DropDownBase {
     private filteringAction(
         dataSource: { [key: string]: Object }[] | DataManager | string[] | number[] | boolean[],
         query?: Query, fields?: FieldSettingsModel): void {
-        this.resetList(dataSource, fields, query);
+        // jsonData only holds the rendered block in virtual mode; the engine pages over the full data source.
+        this.resetList(this.isVirtualActive() && dataSource === this.jsonData ? this.dataSource : dataSource, fields, query);
     }
 
 
@@ -2421,7 +3560,7 @@ export class ListBox extends DropDownBase {
         query?: Query, fields?: FieldSettingsModel): void {
         this.isDataFetched = false;
         const backCommand: boolean = true;
-        if (this.targetElement() && this.targetElement().trim() === '') {
+        if (!this.isVirtualActive() && this.targetElement() && this.targetElement().trim() === '') {
             let list: HTMLElement = this.mainList.cloneNode ? <HTMLElement>this.mainList.cloneNode(true) : this.mainList;
             if (backCommand) {
                 this.remoteCustomValue = false;
@@ -2432,11 +3571,15 @@ export class ListBox extends DropDownBase {
                 this.notify('reOrder', { module: 'CheckBoxSelection', enable: this.selectionSettings.showCheckbox, e: this });
             }
         } else {
-            this.resetList(dataSource, fields, query);
+            this.resetList(this.isVirtualActive() && dataSource === this.jsonData ? this.dataSource : dataSource, fields, query);
         }
     }
 
-    private focusOutHandler(): void {
+    private focusOutHandler(e?: FocusEvent): void {
+        if (this.isVirtualActive() && !this.pendingVirtualFocus && e && e.relatedTarget &&
+            !this.list.contains(e.relatedTarget as Node)) {
+            this.virtualFocusActive = false;
+        }
         const ele: Element = this.list.getElementsByClassName('e-focused')[0];
         if (ele) {
             ele.classList.remove('e-focused');
@@ -2447,7 +3590,11 @@ export class ListBox extends DropDownBase {
     }
 
     private resizeHandler(): void {
-        if (this.list && !(this.cssClass && this.cssClass.indexOf('e-horizontal-listbox') > -1)) {
+        if (this.list && this.isVirtualActive()) {
+            this.refreshVirtualLayout();
+            return;
+        }
+        if (this.list && !this.isVirtualActive() && !(this.cssClass && this.cssClass.indexOf('e-horizontal-listbox') > -1)) {
             if (this.list.getElementsByClassName('e-filter-parent').length > 0 && this.allowFiltering) {
                 this.ulElement.style.setProperty('height', 'calc(100% - ' + (this.filterParent.offsetHeight) + 'px)', 'important');
             }
@@ -2474,6 +3621,15 @@ export class ListBox extends DropDownBase {
     }
 
     private updateSelectedOptions(): void {
+        if (this.isVirtualActive()) {
+            // value is maintained incrementally; the DOM only holds the rendered block.
+            this.updateSelectTag();
+            this.updateToolBarState();
+            if (this.tBListBox) {
+                this.tBListBox.updateToolBarState();
+            }
+            return;
+        }
         const selectedOptions: string[] = [];
         const values: string[] = [];
         extend(values, this.value as string[]);
@@ -2520,6 +3676,23 @@ export class ListBox extends DropDownBase {
     private setSelection(
         // eslint-disable-next-line max-len
         values: (string | boolean | number | object)[] = this.value, isSelect: boolean = true, isText: boolean = false, canFocus: boolean = true): void {
+        if (this.isVirtualActive()) {
+            if (values && values !== this.value) {
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                const next: any[] = (this.value || []).slice();
+                values.forEach((v: string | number | boolean | object) => {
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                    const val: any = isText ? this.getVirtualValueByText(v as string) : v;
+                    if (val === undefined) { return; }
+                    const idx: number = this.valueIndex(next, val);
+                    if (isSelect && idx < 0) { next.push(val); } else if (!isSelect && idx > -1) { next.splice(idx, 1); }
+                });
+                this.setProperties({ value: next }, true);
+            }
+            this.applyVirtualState();
+            this.updateSelectTag();
+            return;
+        }
         let li: Element;
         let liselect: boolean;
         if (values) {
@@ -2585,6 +3758,12 @@ export class ListBox extends DropDownBase {
     }
 
     private checkDisabledState(inst: ListBox): boolean {
+        if (inst.isVirtualActive() && inst.dataSource instanceof Array) {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const all: any[] = inst.getFullItems();
+            for (let i: number = 0; i < all.length; i++) { if (!inst.isVirtualItemDisabled(all[i as number])) { return false; } }
+            return true;
+        }
         if (isNullOrUndefined(inst.ulElement)) {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             if (!isNullOrUndefined(this.dataSource) && isNullOrUndefined((this.dataSource as any).length)) {
@@ -2617,11 +3796,15 @@ export class ListBox extends DropDownBase {
                     btn.disabled = listObj.value && listObj.value.length ? false : true;
                     break;
                 case 'moveUp':
-                    btn.disabled = this.value && this.value.length
+                    btn.disabled = this.isVirtualActive() && this.dataSource instanceof Array ?
+                        !(this.value && this.value.length && !this.isVirtualEdgeSelected(true)) :
+                        this.value && this.value.length
                         && !this.isSelected(this.ulElement.children[0]) ? false : true;
                     break;
                 case 'moveDown':
-                    btn.disabled = this.value && this.value.length
+                    btn.disabled = this.isVirtualActive() && this.dataSource instanceof Array ?
+                        !(this.value && this.value.length && !this.isVirtualEdgeSelected(false)) :
+                        this.value && this.value.length
                         && !this.isSelected(this.ulElement.children[this.ulElement.childElementCount - 1]) ? false : true;
                     break;
                 default:
@@ -2728,7 +3911,15 @@ export class ListBox extends DropDownBase {
     }
 
     public destroy(): void {
+        if (this.isDestroyed) {
+            return;
+        }
         this.unwireEvents();
+        const hiddenSelect: Element = this.getSelectTag();
+        if (hiddenSelect) {
+            hiddenSelect.innerHTML = '';
+            detach(hiddenSelect);
+        }
         if (this.element.tagName === 'EJS-LISTBOX') {
             this.element.innerHTML = '';
         } else {
@@ -2739,9 +3930,55 @@ export class ListBox extends DropDownBase {
             }
             this.list.parentElement.insertBefore(this.element, this.list);
         }
+        // Destroy Sortable instance before super.destroy() to prevent use-after-free
+        if (this.ulElement && this.ulElement.classList.contains('e-sortable')) {
+            const sortableInst: Sortable = getComponent(this.ulElement, 'sortable') as Sortable;
+            if (sortableInst) {
+                sortableInst.destroy();
+            }
+        }
+        // Destroy Input component for filter
+        if (this.filterInputObj && this.filterInputObj.container && this.filterInput) {
+            Input.destroy({
+                element: this.filterInput,
+                floatLabelType: 'Never',
+                properties: {
+                    placeholder: this.filterBarPlaceholder,
+                    showClearButton: true
+                }
+            });
+        }
+        if (this.filterParent && this.filterParent.parentElement) {
+            if (this.filterInputContainer && this.filterInputContainer.innerHTML) {
+                this.filterInputContainer.innerHTML = '';
+            }
+            this.filterParent.innerHTML = '';
+            detach(this.filterParent);
+        }
+        // Clear circular reference (tBListBox holds reference to this)
+        if (this.tBListBox) {
+            this.tBListBox.tBListBox = null;
+            this.tBListBox = null;
+        }
         super.destroy();
         this.enableRtlElements = []; this.liCollections = null; this.list = null; this.ulElement = null;
+        this.endVirtualDrag();
         this.mainList = null; this.spinner = null; this.rippleFun = null;
+        this.filterInput = null; this.clearFilterIconElem = null; this.filterParent = null;
+        this.filterInputContainer = null; this.targetInputElement = null; this.filterInputObj = null;
+        // Destroy checkBoxSelectionModule references after super.destroy() completes
+        if (this.checkBoxSelectionModule) {
+            if (this.checkBoxSelectionModule.onDocumentClick) {
+                this.checkBoxSelectionModule.onDocumentClick = null;
+            }
+            if (this.checkBoxSelectionModule.checkAllParent) {
+                this.checkBoxSelectionModule.checkAllParent = null;
+            }
+            if (this.checkBoxSelectionModule.clearIconElement) {
+                this.checkBoxSelectionModule.clearIconElement = null;
+            }
+            this.checkBoxSelectionModule = null;
+        }
         if (this.itemTemplate) { this.clearTemplate(); }
     }
 
@@ -2773,6 +4010,7 @@ export class ListBox extends DropDownBase {
                 } else {
                     this.list.classList.remove('e-rtl');
                 }
+                this.refreshVirtualLayout();
                 break;
             case 'value':
                 removeClass(this.list.querySelectorAll('.' + cssClass.selected), cssClass.selected);
@@ -2781,6 +4019,7 @@ export class ListBox extends DropDownBase {
                 break;
             case 'height':
                 this.setHeight();
+                this.refreshVirtualLayout();
                 break;
             case 'enabled':
                 this.setEnable();
@@ -2789,8 +4028,11 @@ export class ListBox extends DropDownBase {
                 if (newProp.allowDragAndDrop) {
                     this.initDraggable();
                 } else {
-                    if (this.ulElement.classList.contains('e-sortable')) {
-                        (getComponent(this.ulElement, 'sortable') as Sortable).destroy();
+                    if (this.ulElement && this.ulElement.classList.contains('e-sortable')) {
+                        const sortableInst: Sortable = getComponent(this.ulElement, 'sortable') as Sortable;
+                        if (sortableInst) {
+                            sortableInst.destroy();
+                        }
                     }
                 }
                 break;
@@ -2798,8 +4040,21 @@ export class ListBox extends DropDownBase {
                 if (this.allowFiltering) {
                     this.setFiltering();
                 } else {
-                    this.list.removeChild(this.list.getElementsByClassName('e-filter-parent')[0]);
+                    // Detach filterParent which contains the entire filter UI tree
+                    if (this.filterParent) {
+                        // Clear all listeners from container and input before detaching
+                        if (this.filterInputContainer && this.filterInputContainer.innerHTML) {
+                            this.filterInputContainer.innerHTML = '';
+                        }
+                        this.filterParent.innerHTML = '';
+                        detach(this.filterParent);
+                    }
+                    // Clean up all references
+                    this.filterInput = null;
                     this.filterParent = null;
+                    this.filterInputContainer = null;
+                    this.clearFilterIconElem = null;
+                    this.targetInputElement = null;
                     removeClass([this.list], 'e-filter-list');
                 }
                 break;
@@ -2809,17 +4064,26 @@ export class ListBox extends DropDownBase {
                 }
                 break;
             case 'scope':
-                if (this.allowDragAndDrop) {
-                    (getComponent(this.ulElement, 'sortable') as Sortable).scope = newProp.scope;
+                if (this.allowDragAndDrop && this.ulElement) {
+                    const sortableInst: Sortable = getComponent(this.ulElement, 'sortable') as Sortable;
+                    if (sortableInst) {
+                        sortableInst.scope = newProp.scope;
+                    }
                 }
                 if (this.toolbarSettings.items.length) {
                     if (oldProp.scope) {
-                        (getComponent(document.querySelector(oldProp.scope) as HTMLElement, this.getModuleName()) as ListBox)
-                            .tBListBox = null;
+                        const oldScopeElem: HTMLElement = document.querySelector(oldProp.scope) as HTMLElement;
+                        const oldScopeListBox: ListBox = getComponent(oldScopeElem, this.getModuleName()) as ListBox;
+                        if (oldScopeListBox) {
+                            oldScopeListBox.tBListBox = null;
+                        }
                     }
                     if (newProp.scope) {
-                        (getComponent(document.querySelector(newProp.scope) as HTMLElement, this.getModuleName()) as ListBox)
-                            .tBListBox = this;
+                        const newScopeElem: HTMLElement = document.querySelector(newProp.scope) as HTMLElement;
+                        const newScopeListBox: ListBox = getComponent(newScopeElem, this.getModuleName()) as ListBox;
+                        if (newScopeListBox) {
+                            newScopeListBox.tBListBox = this;
+                        }
                     }
                 }
                 break;

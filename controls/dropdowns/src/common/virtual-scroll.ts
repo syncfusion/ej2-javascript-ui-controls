@@ -68,12 +68,16 @@ export class VirtualScroll {
 
     private observe(callback: Function): void {
         this.containerElementRect = this.parent.popupContentElement.getBoundingClientRect();
-        EventHandler.add(this.parent.popupContentElement, 'wheel mousedown', this.popupScrollHandler, this);
-        this.touchModule = new Touch(this.parent.popupContentElement, {
+        // For ListBox, attach scroll event to popupWrapper (parent container)
+        // For DropDown components, attach to popupContentElement (scrollable area)
+        const scrollElement: HTMLElement = (this.component === 'listbox' && this.parent.popupWrapper) ?
+            this.parent.popupWrapper : this.parent.popupContentElement;
+        EventHandler.add(scrollElement, 'wheel mousedown', this.popupScrollHandler, this);
+        this.touchModule = new Touch(scrollElement, {
             scroll: this.popupScrollHandler.bind(this)
         });
         this.scrollHandler = this.virtualScrollHandler(callback);
-        EventHandler.add(this.parent.popupContentElement, 'scroll', this.scrollHandler, this);
+        EventHandler.add(scrollElement, 'scroll', this.scrollHandler, this);
     }
 
     public getModuleName(): string {
@@ -82,7 +86,8 @@ export class VirtualScroll {
 
 
     private isFilterScrollScenario(): boolean {
-        return this.component === 'dropdownlist' && this.parent.allowFiltering;
+        // ListBox rebuilds its wrapper on every block render, which can clamp scrollTop until the track element is back.
+        return (this.component === 'dropdownlist' && this.parent.allowFiltering) || this.component === 'listbox';
     }
 
     private popupScrollHandler(): void {
@@ -363,7 +368,7 @@ export class VirtualScroll {
             const virualElement: HTMLElement = this.parent.createElement('div', {
                 id: this.parent.element.id + '_popup', className: 'e-virtual-ddl', styles: this.parent.GetVirtualTrackHeight()
             });
-            this.parent.popupWrapper.querySelector('.e-dropdownbase').appendChild(virualElement);
+            (this.parent.popupWrapper.querySelector('.e-dropdownbase') || this.parent.popupWrapper).appendChild(virualElement);
         }
         if (this.component !== 'multiselect' || (this.component === 'multiselect' && ((!(this.parent.dataSource instanceof DataManager))) || (this.parent.dataSource instanceof DataManager && (!isResetListCalled || this.parent.viewPortInfo.startIndex === 0)))) {
             this.parent.UpdateSkeleton();
@@ -508,21 +513,7 @@ export class VirtualScroll {
                     this.parent.pageCount = this.parent.getPageCount();
                     this.parent.isRequesting = false;
                     this.virtualScrollRefreshAsync().then(() => {
-                        if (this.parent.popupObj) {
-                            this.parent.list = this.parent.popupObj.element.querySelector('.' + 'e-content') || select('.' + 'e-content');
-                            this.parent.updateSelectionList();
-                            this.parent.liCollections = <HTMLElement[] & NodeListOf<Element>>this.parent.getItems();
-                        }
-                        if (this.isFilterScrollScenario()) {
-                            const scrollContainer: HTMLElement = this.parent.popupContentElement || this.parent.list;
-                            if (scrollContainer && scrollContainer.scrollTop < savedScrollTop) {
-                                scrollContainer.scrollTop = savedScrollTop;
-                            }
-                            this.previousScrollTop = scrollContainer ? scrollContainer.scrollTop : savedScrollTop;
-                        }
-                        this.parent.isKeyBoardAction = false;
-                        this.parent.isPreventKeyAction = false;
-                        this.parent.isVirtualScrolling = false;
+                        this.whenRemoteSettled(() => this.finishScrollRefresh(savedScrollTop));
                     });
                 }, 5);
             }
@@ -534,6 +525,47 @@ export class VirtualScroll {
             }
             this.parent.previousInfo = this.parent.viewPortInfo;
         }
+    }
+
+    /**
+     * ListBox with remote data: the refresh promise resolves when the request is sent, not when the response is rendered.
+     * The re-entrancy guard must stay on until the response has been rendered, otherwise the render's scroll event
+     * starts a second refresh from a clamped position.
+     *
+     * @param {Function} done - Runs once no request is in flight.
+     * @returns {void}
+     */
+    private whenRemoteSettled(done: Function): void {
+        if (this.component !== 'listbox' || !(this.parent.dataSource instanceof DataManager) || !this.parent.isRequesting) {
+            done();
+            return;
+        }
+        let waited: number = 0;
+        const timer: number = window.setInterval(() => {
+            waited += 25;
+            if (!this.parent.isRequesting || this.parent.isDestroyed || waited >= 8000) {
+                window.clearInterval(timer);
+                done();
+            }
+        }, 25);
+    }
+
+    private finishScrollRefresh(savedScrollTop: number): void {
+        if (this.parent.popupObj) {
+            this.parent.list = this.parent.popupObj.element.querySelector('.' + 'e-content') || select('.' + 'e-content');
+            this.parent.updateSelectionList();
+            this.parent.liCollections = <HTMLElement[] & NodeListOf<Element>>this.parent.getItems();
+        }
+        if (this.isFilterScrollScenario()) {
+            const scrollContainer: HTMLElement = this.parent.popupContentElement || this.parent.list;
+            if (scrollContainer && scrollContainer.scrollTop < savedScrollTop) {
+                scrollContainer.scrollTop = savedScrollTop;
+            }
+            this.previousScrollTop = scrollContainer ? scrollContainer.scrollTop : savedScrollTop;
+        }
+        this.parent.isKeyBoardAction = false;
+        this.parent.isPreventKeyAction = false;
+        this.parent.isVirtualScrolling = false;
     }
 
     private getInfoFromView(direction: string, info: SentinelType, e: Offsets, isscrollAction: boolean): VirtualInfo {

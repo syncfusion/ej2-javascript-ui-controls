@@ -2,8 +2,8 @@
 /// <reference path='../calendar/calendar-model.d.ts'/>
 import { EventHandler, Property, Internationalization, NotifyPropertyChanges, DateFormatOptions } from '@syncfusion/ej2-base';
 import { KeyboardEvents, KeyboardEventArgs, Animation, EmitType, Event, extend, L10n, Browser, formatUnit } from '@syncfusion/ej2-base';
-import { detach, addClass, removeClass, closest, attributes, Touch, SwipeEventArgs } from '@syncfusion/ej2-base';
-import { isNullOrUndefined, setValue, getUniqueID, ModuleDeclaration } from '@syncfusion/ej2-base';
+import { detach, addClass, removeClass, closest, attributes, Touch, SwipeEventArgs, setStyleAttribute } from '@syncfusion/ej2-base';
+import { isNullOrUndefined, setValue, getUniqueID, ModuleDeclaration, BaseEventArgs } from '@syncfusion/ej2-base';
 import { Popup } from '@syncfusion/ej2-popups';
 import { Input, InputObject, IInput, FloatLabelType } from '@syncfusion/ej2-inputs';
 import { ChangedEventArgs, CalendarView, Calendar, BlurEventArgs, FocusEventArgs, ClearedEventArgs } from '../calendar/calendar';
@@ -33,6 +33,11 @@ const OFFSETVALUE: number = 4;
 const SELECTED: string = 'e-selected';
 const FOCUSEDDATE: string = 'e-focused-date';
 const NONEDIT: string = 'e-non-edit';
+const SEARCHPREVIEW: string = 'e-search-preview';
+const SEARCHPREVIEWATTR: string = 'data-search-preview';
+const SEARCHDEFAULTDEBOUNCE: number = 200;
+const SEARCHMAXDEBOUNCE: number = 5000;
+const SEARCHANNOUNCEINTERVAL: number = 500;
 const containerAttr: string[] = ['title', 'class', 'style'];
 export interface FormatObject {
     /**
@@ -99,6 +104,12 @@ export class DatePicker extends Calendar implements IInput {
     private initTimeZone: number;
     private resizeHandler: () => void;
     protected clearButton: HTMLElement;
+    private searchTimer: number = null;
+    private isSearchTyped: boolean = false;
+    private isSearchRendering: boolean = false;
+    private searchLiveRegion: HTMLElement = null;
+    private searchAnnounceTimer: number = null;
+    private lastSearchAnnounce: number = 0;
     /**
      * Specifies the width of the DatePicker component.
      *
@@ -409,6 +420,30 @@ export class DatePicker extends Calendar implements IInput {
     @Property({day: 'day' , month: 'month', year: 'year', hour: 'hour', minute: 'minute', second: 'second', dayOfTheWeek: 'day of the week'})
     public maskPlaceholder: MaskPlaceholderModel;
 
+    /**
+     * Specifies whether the calendar popup navigates to the date typed in the input.
+     * When enabled, typing in the input opens the popup. Once the typed text parses as a valid date
+     * (according to `format`, `min` and `max`), the calendar navigates to that date and highlights it.
+     * The `value` is not changed until the date is committed.
+     *
+     * This feature has no effect when the component is disabled, readonly, has `allowEdit` set to false,
+     * or uses the Islamic calendar mode.
+     *
+     * @default false
+     */
+    @Property(false)
+    public enableSearchNavigation: boolean;
+
+    /**
+     * Specifies the delay, in milliseconds, between the last keystroke and the calendar navigation.
+     * This applies only when `enableSearchNavigation` is true.
+     * Values outside the range 0 to 5000 are clamped to that range.
+     *
+     * @default 200
+     * @aspType int
+     */
+    @Property(200)
+    public searchNavigationDelay: number;
 
     /**
      * Triggers when the popup is opened.
@@ -417,6 +452,23 @@ export class DatePicker extends Calendar implements IInput {
      */
     @Event()
     public open: EmitType<PreventableEventArgs | PopupObjectArgs>;
+
+    /**
+     * Triggers before the calendar navigates to a date typed in the input, when `enableSearchNavigation` is enabled.
+     * Set `cancel` to true in the event arguments to prevent the navigation.
+     *
+     * @event searchNavigating
+     */
+    @Event()
+    public searchNavigating: EmitType<searchNavigatingEventArgs>;
+
+    /**
+     * Triggers after the calendar navigates to a date typed in the input, when `enableSearchNavigation` is enabled.
+     *
+     * @event searchNavigated
+     */
+    @Event()
+    public searchNavigated: EmitType<searchNavigatedEventArgs>;
 
     /**
      * Triggers when datepicker value is cleared using clear button.
@@ -563,7 +615,12 @@ export class DatePicker extends Calendar implements IInput {
             'autocapitalize': 'off', 'spellcheck': 'false', 'aria-invalid': 'false'
         };
         if (this.getModuleName() === 'datepicker') {
-            const l10nLocale: object = { placeholder: this.placeholder, openCalendar: 'Open calendar', clear: 'Clear', popupName: 'Date Picker' };
+            const l10nLocale: object = {
+                placeholder: this.placeholder, openCalendar: 'Open calendar', clear: 'Clear', popupName: 'Date Picker',
+                searchNavigatedTo: 'Navigated to {month} {year}',
+                searchNavigatedDisabled: 'Navigated to {month} {year} (disabled)',
+                searchNavigatedOutOfRange: 'Navigated to {month} {year} (out of range)'
+            };
             this.globalize = new Internationalization(this.locale);
             this.l10n = new L10n('datepicker', l10nLocale, this.locale);
             this.setProperties({ placeholder: this.placeholder || this.l10n.getConstant('placeholder') }, true);
@@ -798,6 +855,7 @@ export class DatePicker extends Calendar implements IInput {
             EventHandler.add(this.inputElement, 'keydown', this.keydownHandler, this);
         }
         this.bindInputEvent();
+        EventHandler.add(this.inputElement, 'input', this.searchInputHandler, this);
         // To prevent the twice triggering.
         EventHandler.add(this.inputElement, 'change', this.inputChangeHandler, this);
         if (this.showClearButton && this.inputWrapper.clearButton) {
@@ -829,7 +887,8 @@ export class DatePicker extends Calendar implements IInput {
         case 'End':
         case 'Backspace':
         case 'Delete':
-            if (this.enableMask && !this.popupObj && !this.readonly)
+            if (this.enableMask && (!this.popupObj || (this.isSearchTyped && (e.code === 'Delete' || e.code === 'Backspace')))
+                && !this.readonly)
             {
                 if (e.code !== 'Delete' && e.code !== 'Backspace')
                 {
@@ -857,6 +916,7 @@ export class DatePicker extends Calendar implements IInput {
         EventHandler.remove(this.inputElement, 'blur', this.inputBlurHandler);
         EventHandler.remove(this.inputElement, 'change', this.inputChangeHandler);
         EventHandler.remove(this.inputElement, 'keyup', this.keyupHandler);
+        EventHandler.remove(this.inputElement, 'input', this.searchInputHandler);
         if (this.enableMask){
             EventHandler.remove(this.inputElement, 'keydown', this.keydownHandler);
         }
@@ -1166,6 +1226,351 @@ export class DatePicker extends Calendar implements IInput {
             }
         }
     }
+    private isSearchNavigationEnabled(): boolean {
+        const moduleName: string = this.getModuleName();
+        return (moduleName === 'datepicker' || moduleName === 'datetimepicker') && this.enableSearchNavigation && this.enabled && !this.readonly
+            && this.allowEdit && this.calendarMode === 'Gregorian' && !isNullOrUndefined(this.inputElement);
+    }
+    private getSearchDebounce(): number {
+        const delay: number = isNullOrUndefined(this.searchNavigationDelay) ? NaN : Number(this.searchNavigationDelay);
+        if (isNaN(delay)) {
+            return SEARCHDEFAULTDEBOUNCE;
+        }
+        return Math.min(Math.max(delay, 0), SEARCHMAXDEBOUNCE);
+    }
+    private clearSearchTimer(): void {
+        if (this.searchTimer !== null) {
+            window.clearTimeout(this.searchTimer);
+            this.searchTimer = null;
+        }
+    }
+    private clearSearchState(): void {
+        this.clearSearchTimer();
+        if (this.searchAnnounceTimer !== null) {
+            window.clearTimeout(this.searchAnnounceTimer);
+            this.searchAnnounceTimer = null;
+        }
+        this.searchLiveRegion = null;
+        this.lastSearchAnnounce = 0;
+        this.isSearchTyped = false;
+    }
+    private searchInputHandler(): void {
+        if (!this.isSearchNavigationEnabled()) {
+            return;
+        }
+        this.isSearchTyped = true;
+        this.clearSearchTimer();
+        if (this.isSearchTextEmpty()) {
+            if (this.isCalendar()) {
+                this.resetSearchView();
+            }
+            return;
+        }
+        if (!this.isCalendar()) {
+            this.isSearchRendering = true;
+            try {
+                this.show();
+            } finally {
+                this.isSearchRendering = false;
+            }
+        }
+        if (!this.isCalendar()) {
+            return;
+        }
+        this.ensureSearchLiveRegion();
+        const delay: number = this.getSearchDebounce();
+        if (delay === 0) {
+            this.searchNavigate();
+        } else {
+            this.searchTimer = window.setTimeout(() => {
+                this.searchTimer = null;
+                this.searchNavigate();
+            }, delay);
+        }
+    }
+    private isSearchTextEmpty(): boolean {
+        const text: string = this.inputElement.value.trim();
+        return text === '' || (this.enableMask && text === this.maskedDateValue);
+    }
+    private getSearchPrimaryFormat(): string {
+        return this.getModuleName() === 'datetimepicker' && isNullOrUndefined(this.formatString) ? this.dateTimeFormat : this.formatString;
+    }
+    private getSearchDatePattern(format: string): string {
+        // The date portion of a date-time format is everything before the first time token (quoted text is skipped).
+        if (isNullOrUndefined(format)) {
+            return null;
+        }
+        let quoted: boolean = false;
+        for (let i: number = 0; i < format.length; i++) {
+            const char: string = format.charAt(i);
+            if (char === '\'') {
+                quoted = !quoted;
+            } else if (!quoted && 'hHmsaftz'.indexOf(char) !== -1) {
+                return format.substring(0, i).trim();
+            }
+        }
+        return format;
+    }
+    private parseSearchWithFormat(text: string, format: string): Date {
+        const formatOptions: DateFormatOptions = { format: format, type: 'dateTime', skeleton: 'yMd' };
+        const date: Date = this.globalize.parseDate(this.getAmPmValue(text), formatOptions);
+        return this.checkDateValue(date) && this.isSearchYearComplete(format, text, date) ? date : null;
+    }
+    private parseSearchDateOnly(text: string): Date {
+        // A date-time format also accepts the date alone, because only the date is needed for the navigation.
+        for (const format of this.getSearchCandidateFormats()) {
+            const datePattern: string = this.getSearchDatePattern(format);
+            if (datePattern && datePattern !== format) {
+                const date: Date = this.parseSearchWithFormat(text, datePattern);
+                if (date) {
+                    return date;
+                }
+            }
+        }
+        return null;
+    }
+    private parseSearchDatePortion(text: string): Date {
+        // A date followed by a time that is still being typed navigates using the date in front of the first space after it.
+        for (let end: number = text.length - 1; end > 0; end--) {
+            if (/\s/.test(text.charAt(end))) {
+                const date: Date = this.parseSearchDateOnly(text.substring(0, end).trim());
+                if (date) {
+                    return date;
+                }
+            }
+        }
+        return null;
+    }
+    private getSearchCandidateFormats(): string[] {
+        const candidates: string[] = [this.getSearchPrimaryFormat()];
+        if (this.inputFormatsString) {
+            for (const format of this.inputFormatsString) {
+                candidates.push(format);
+            }
+        }
+        return candidates;
+    }
+    private parseSearchText(text: string): Date {
+        for (const format of this.getSearchCandidateFormats()) {
+            const date: Date = this.parseSearchWithFormat(text, format);
+            if (date) {
+                return date;
+            }
+        }
+        if (this.getModuleName() === 'datetimepicker') {
+            return this.parseSearchDateOnly(text) || this.parseSearchDatePortion(text);
+        }
+        return null;
+    }
+    private applySearchDateOnlyTime(): void {
+        // A date typed without a time keeps the time of the committed value, because the date-time format rejects the date alone.
+        if (this.getModuleName() !== 'datetimepicker' || !this.isSearchTyped || !this.isSearchNavigationEnabled()) {
+            return;
+        }
+        const text: string = this.inputElement.value.trim();
+        const primary: string = this.getSearchPrimaryFormat();
+        if (text === '' || isNullOrUndefined(primary)) {
+            return;
+        }
+        for (const format of this.getSearchCandidateFormats()) {
+            if (this.parseSearchWithFormat(text, format)) {
+                return;
+            }
+        }
+        const dateOnly: Date = this.parseSearchDateOnly(text);
+        if (!dateOnly) {
+            return;
+        }
+        const time: Date = this.checkDateValue(this.value) ? this.value : new Date(new Date().setHours(0, 0, 0, 0));
+        const merged: Date = new Date(dateOnly.getFullYear(), dateOnly.getMonth(), dateOnly.getDate(),
+                                      time.getHours(), time.getMinutes(), time.getSeconds(), time.getMilliseconds());
+        this.updateInputValue(this.globalize.formatDate(merged, { format: primary, type: 'dateTime', skeleton: 'yMd' }));
+    }
+    private isSearchYearComplete(format: string, text: string, date: Date): boolean {
+        // The parser accepts a partially typed year (for example 20 as 2020), so the parsed year must be typed with four digits for yyyy and y.
+        const pattern: string = format || this.globalize.getDatePattern({ skeleton: 'yMd', type: 'date' });
+        const yearToken: RegExpMatchArray = pattern.match(/y+/);
+        if (isNullOrUndefined(yearToken) || yearToken[0] === 'yy') {
+            return true;
+        }
+        const year: string = ('000' + date.getFullYear()).slice(-4);
+        return text.indexOf(year) !== -1;
+    }
+    private searchNavigate(): void {
+        if (!this.isSearchNavigationEnabled() || !this.isCalendar()) {
+            return;
+        }
+        const text: string = this.inputElement.value.trim();
+        if (this.isSearchTextEmpty()) {
+            this.resetSearchView();
+            return;
+        }
+        const parsedDate: Date = this.parseSearchText(text);
+        if (isNullOrUndefined(parsedDate) || +this.min > +this.max) {
+            return;
+        }
+        const parsedDay: number = new Date(+parsedDate).setHours(0, 0, 0, 0);
+        const targetDate: Date = new Date(+parsedDate);
+        let outOfRange: boolean = false;
+        if (parsedDay < new Date(+this.min).setHours(0, 0, 0, 0)) {
+            outOfRange = true;
+            targetDate.setTime(+this.min);
+        } else if (parsedDay > new Date(+this.max).setHours(0, 0, 0, 0)) {
+            outOfRange = true;
+            targetDate.setTime(+this.max);
+        }
+        const args: searchNavigatingEventArgs = {
+            inputText: text,
+            parsedDate: new Date(+parsedDate),
+            previousViewDate: new Date(+this.currentDate),
+            targetViewDate: new Date(+targetDate),
+            cancel: false
+        };
+        this.trigger('searchNavigating', args, (eventArgs: searchNavigatingEventArgs) => {
+            if (!eventArgs.cancel && this.isCalendar()) {
+                this.completeSearchNavigation(text, parsedDate, targetDate, outOfRange);
+            }
+        });
+    }
+    private completeSearchNavigation(text: string, parsedDate: Date, targetDate: Date, outOfRange: boolean): void {
+        // A searchNavigating handler may resolve after the popup was closed, the feature was turned off or the component was destroyed.
+        if (this.isDestroyed || !this.isCalendar() || !this.isSearchNavigationEnabled()) {
+            return;
+        }
+        this.clearSearchPreview();
+        this.navigateSearchView(targetDate);
+        // For an out of range date the boundary month is shown, so the typed date only has a cell when it is in the same month.
+        const cell: HTMLElement = this.applySearchPreview(outOfRange ? parsedDate : targetDate);
+        const eventArgs: searchNavigatedEventArgs = {
+            inputText: text,
+            navigatedDate: new Date(+targetDate),
+            view: this.currentView()
+        };
+        this.trigger('searchNavigated', eventArgs);
+        this.announceSearchNavigation(targetDate, !isNullOrUndefined(cell) && cell.classList.contains('e-disabled'), outOfRange);
+    }
+    private navigateSearchView(date: Date): void {
+        const view: CalendarView = this.start === 'Decade' ? 'Decade' : (this.start === 'Year' ? 'Year' : 'Month');
+        const previousView: string = this.currentView();
+        const previousDate: Date = new Date(+this.currentDate);
+        // Re-rendering the calendar must not write the committed value over the text that is being typed.
+        this.isSearchRendering = true;
+        try {
+            this.navigateTo(view, new Date(+date));
+        } finally {
+            this.isSearchRendering = false;
+        }
+        const current: Date = this.currentDate;
+        // The navigated event is raised only when the visible period changes.
+        const decadeOf: (d: Date) => number = (d: Date): number => Math.floor(d.getFullYear() / 10);
+        const changed: boolean = view === 'Decade' ? decadeOf(previousDate) !== decadeOf(current) :
+            (previousDate.getFullYear() !== current.getFullYear() || (view === 'Month' && previousDate.getMonth() !== current.getMonth()));
+        if (previousView !== this.currentView() || changed) {
+            this.triggerNavigate(null);
+        }
+    }
+    private findSearchCell(date: Date): HTMLElement {
+        if (isNullOrUndefined(this.tableBodyElement)) {
+            return null;
+        }
+        const view: string = this.currentView();
+        const cells: NodeListOf<HTMLElement> = this.tableBodyElement.querySelectorAll('td[id]');
+        for (let i: number = 0; i < cells.length; i++) {
+            const cell: HTMLElement = cells[i as number];
+            if (cell.classList.contains('e-other-month') || cell.classList.contains('e-other-decade')) {
+                continue;
+            }
+            const cellDate: Date = new Date(parseInt(cell.id, 10));
+            // Month view cells are days, year view cells are months and decade view cells are years.
+            if (cellDate.getFullYear() === date.getFullYear()
+                && (view === 'Decade' || (cellDate.getMonth() === date.getMonth() && (view !== 'Month' || cellDate.getDate() === date.getDate())))) {
+                return cell;
+            }
+        }
+        return null;
+    }
+    private applySearchPreview(date: Date): HTMLElement {
+        const cell: HTMLElement = this.findSearchCell(date);
+        if (cell) {
+            addClass([cell], SEARCHPREVIEW);
+            cell.setAttribute(SEARCHPREVIEWATTR, 'true');
+            attributes(this.inputElement, { 'aria-activedescendant': cell.id });
+        }
+        return cell;
+    }
+    private clearSearchPreview(): boolean {
+        const previews: NodeListOf<HTMLElement> = this.tableBodyElement ?
+            this.tableBodyElement.querySelectorAll('.' + SEARCHPREVIEW) : null;
+        if (!previews || previews.length === 0) {
+            return false;
+        }
+        for (let i: number = 0; i < previews.length; i++) {
+            removeClass([previews[i as number]], SEARCHPREVIEW);
+            previews[i as number].removeAttribute(SEARCHPREVIEWATTR);
+        }
+        this.inputElement.removeAttribute('aria-activedescendant');
+        this.setAriaAttributes();
+        return true;
+    }
+    private resetSearchView(): void {
+        this.clearSearchPreview();
+        if (!this.isCalendar()) {
+            return;
+        }
+        let date: Date = this.checkDateValue(this.value) ? new Date(+this.value) : new Date(new Date().setHours(0, 0, 0, 0));
+        if (+date < +this.min || +date > +this.max) {
+            date = new Date(new Date().setHours(0, 0, 0, 0));
+        }
+        this.navigateSearchView(date);
+    }
+    private revertSearchInput(): void {
+        if (this.checkDateValue(this.value)) {
+            this.updateInputValue(this.globalize.formatDate(this.value, { format: this.getSearchPrimaryFormat(), type: 'dateTime', skeleton: 'yMd' }));
+        } else if (this.enableMask) {
+            this.setMaskedInputValue();
+            this.notify('createMask', { module: 'MaskedDateTime' });
+        } else {
+            this.updateInputValue(this.invalidValueString || '');
+        }
+    }
+    private ensureSearchLiveRegion(): void {
+        if (this.searchLiveRegion || !this.popupWrapper) {
+            return;
+        }
+        this.searchLiveRegion = this.createElement('div', { className: 'e-search-live-region' });
+        attributes(this.searchLiveRegion, { 'role': 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
+        setStyleAttribute(this.searchLiveRegion, {
+            position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap'
+        });
+        this.popupWrapper.appendChild(this.searchLiveRegion);
+    }
+    private announceSearchNavigation(date: Date, disabled: boolean, outOfRange: boolean): void {
+        const key: string = outOfRange ? 'searchNavigatedOutOfRange' : (disabled ? 'searchNavigatedDisabled' : 'searchNavigatedTo');
+        const message: string = this.l10n.getConstant(key)
+            .replace('{month}', this.globalize.formatDate(date, { format: 'MMMM', type: 'date' }))
+            .replace('{year}', this.globalize.formatDate(date, { format: 'y', type: 'date' }));
+        const wait: number = this.lastSearchAnnounce + SEARCHANNOUNCEINTERVAL - Date.now();
+        if (this.searchAnnounceTimer !== null) {
+            window.clearTimeout(this.searchAnnounceTimer);
+            this.searchAnnounceTimer = null;
+        }
+        // Announcements are limited to one per interval; a pending one is replaced so that the latest navigation is always announced.
+        if (wait <= 0) {
+            this.writeSearchAnnouncement(message);
+        } else {
+            this.searchAnnounceTimer = window.setTimeout(() => {
+                this.searchAnnounceTimer = null;
+                this.writeSearchAnnouncement(message);
+            }, wait);
+        }
+    }
+    private writeSearchAnnouncement(message: string): void {
+        this.ensureSearchLiveRegion();
+        if (this.searchLiveRegion) {
+            this.searchLiveRegion.textContent = message;
+            this.lastSearchAnnounce = Date.now();
+        }
+    }
     private inputBlurHandler(e: MouseEvent): void {
         this.updateFloatLabelOverflowWidth();
         if (!this.enabled) {
@@ -1192,6 +1597,7 @@ export class DatePicker extends Calendar implements IInput {
             }
         }
         this.errorClass();
+        this.isSearchTyped = false;
         if (this.isCalendar() && document.activeElement === this.inputElement) {
             this.hide(e);
         }
@@ -1261,10 +1667,23 @@ export class DatePicker extends Calendar implements IInput {
             }
             break;
         case 'escape':
+        {
+            const isSearchEscape: boolean = this.isSearchTyped && this.isCalendar() && this.isSearchNavigationEnabled();
+            if (isSearchEscape) {
+                this.clearSearchTimer();
+                this.revertSearchInput();
+                this.isSearchTyped = false;
+            }
             this.hide(e);
+            if (isSearchEscape && this.isCalendar() && this.preventArgs && this.preventArgs.cancel) {
+                // The close was cancelled, so the popup shows the committed value again instead of the abandoned preview.
+                this.resetSearchView();
+            }
             break;
+        }
         case 'enter':
         {
+            this.applySearchDateOnlyTime();
             const inputUnchanged: boolean = this.inputElement.value === this.previousElementValue;
             const valueUnchanged: boolean = this.value instanceof Date && this.previousDate instanceof Date
                 ? this.value.getTime() === this.previousDate.getTime()
@@ -1283,6 +1702,11 @@ export class DatePicker extends Calendar implements IInput {
             if (this.isCalendar()) {
                 e.preventDefault();
                 e.stopPropagation();
+                if (this.isSearchTyped && this.isSearchNavigationEnabled()) {
+                    // The typed text is committed above; the calendar select action must not replace it with the focused cell.
+                    (e as SearchKeyboardEventArgs).isSearchCommit = true;
+                    this.hide(e);
+                }
             }
             break;
         }
@@ -1328,6 +1752,9 @@ export class DatePicker extends Calendar implements IInput {
             break;
         }
         default:
+            if (e.action === 'select' && (e as SearchKeyboardEventArgs).isSearchCommit) {
+                break;
+            }
             this.defaultAction(e);
             // Fix for close the popup when select the previously selected value.
             if (e.action === 'select' && clickedView === this.depth) {
@@ -1337,6 +1764,19 @@ export class DatePicker extends Calendar implements IInput {
     }
     protected defaultAction(e: KeyboardEventArgs): void {
         this.previousDate = ((!isNullOrUndefined(this.value) && new Date(+this.value)) || null);
+        if (this.isCalendar() && this.isSearchNavigationEnabled()) {
+            if (e.action === 'moveDown' && this.isSearchTyped && this.searchTimer !== null) {
+                // Apply the pending preview first so that the arrow lands on the typed date.
+                this.clearSearchTimer();
+                this.searchNavigate();
+            }
+            if (this.clearSearchPreview() && e.action === 'moveDown') {
+                // Down Arrow hands the previewed cell over to the calendar focus instead of moving past it.
+                e.preventDefault();
+                attributes(this.inputElement, { 'aria-activedescendant': '' + this.setActiveDescendant() });
+                return;
+            }
+        }
         if (this.isCalendar()) {
             super.keyActionHandle(e);
             if (this.isCalendar()) {
@@ -1712,7 +2152,7 @@ export class DatePicker extends Calendar implements IInput {
         }
     }
     protected changeEvent(event?: MouseEvent | KeyboardEvent | Event): void {
-        if (!this.isIconClicked && !(this.isBlur || this.isKeyAction)) {
+        if (!this.isIconClicked && !(this.isBlur || this.isKeyAction || this.isSearchRendering)) {
             this.selectCalendar(event);
         }
         if (((this.previousDate && this.previousDate.valueOf()) !== (this.value && this.value.valueOf()))) {
@@ -1923,6 +2363,10 @@ export class DatePicker extends Calendar implements IInput {
     /* eslint-enable valid-jsdoc, jsdoc/require-param */
     private closeEventCallback(prevent: boolean, eventArgs: PopupObjectArgs): void {
         this.preventArgs = eventArgs;
+        if (!this.isCalendar() || (prevent && !this.preventArgs.cancel)) {
+            // A cancelled close leaves the popup open, so its search state and live region stay as they are.
+            this.clearSearchState();
+        }
         if (this.isCalendar() && (prevent && !this.preventArgs.cancel)) {
             this.popupObj.hide();
             this.isAltKeyPressed = false;
@@ -2014,6 +2458,7 @@ export class DatePicker extends Calendar implements IInput {
      * @returns {void}
      */
     public destroy(): void {
+        this.clearSearchState();
         this.unBindEvents();
         if (this.showClearButton) {
             this.clearButton = document.getElementsByClassName('e-clear-icon')[0] as HTMLElement;
@@ -2378,11 +2823,14 @@ export class DatePicker extends Calendar implements IInput {
         let globalize: string;
         const valueCopy: Date = this.checkDateValue(this.value) ? new Date(+this.value) : new Date(this.checkValue(this.value));
         const previousValCopy: Date = this.previousDate;
+        const isDateTimePicker: boolean = this.getModuleName() === 'datetimepicker';
+        const previousDateTimeCopy: Date = isDateTimePicker ? this.previousDateTime : null;
         //calls the Calendar render method to check the disabled dates through renderDayCell event and update the input value accordingly.
         this.minMaxUpdates();
         if (!isDynamic || (isDynamic && !isNullOrUndefined(this.renderDayCell))) {
             super.render(); }
         this.previousDate = previousValCopy;
+        if (isDateTimePicker) { this.previousDateTime = previousDateTimeCopy; }
         const date: number = valueCopy && +(valueCopy);
         const dateIdString: string = '*[id^="/id"]'.replace('/id', '' + date);
         if (!this.strictMode) {
@@ -2530,6 +2978,18 @@ export class DatePicker extends Calendar implements IInput {
                 break;
             case 'inputFormats':
                 this.checkInputFormats();
+                break;
+            case 'enableSearchNavigation':
+            case 'searchNavigationDelay':
+                // The popup stays in its current state when the search options change at runtime.
+                this.isDynamicValueChanged = true;
+                if (!this.enableSearchNavigation) {
+                    this.clearSearchTimer();
+                    this.isSearchTyped = false;
+                } else if (this.searchTimer !== null) {
+                    this.clearSearchTimer();
+                    this.searchInputHandler();
+                }
                 break;
             case 'allowEdit':
                 this.setAllowEdit();
@@ -2708,4 +3168,30 @@ export interface PreventableEventArgs {
     /** Prevents the default action */
     preventDefault?: Function
 
+}
+
+interface SearchKeyboardEventArgs extends KeyboardEventArgs {
+    isSearchCommit?: boolean
+}
+
+export interface searchNavigatingEventArgs extends BaseEventArgs {
+    /** Specifies the text in the input that was parsed. */
+    inputText: string
+    /** Specifies the date parsed from the input text. */
+    parsedDate: Date
+    /** Specifies the date of the view that is shown before the navigation. */
+    previousViewDate: Date
+    /** Specifies the date of the view the calendar will navigate to. For an out of range date, this is the min or max boundary. */
+    targetViewDate: Date
+    /** Set to true to prevent the navigation. */
+    cancel?: boolean
+}
+
+export interface searchNavigatedEventArgs extends BaseEventArgs {
+    /** Specifies the text in the input that was parsed. */
+    inputText: string
+    /** Specifies the date the calendar navigated to. */
+    navigatedDate: Date
+    /** Specifies the calendar view after the navigation. */
+    view?: string
 }

@@ -20,7 +20,7 @@ import { ResponseFieldsEditor, AiResponseFieldModel } from './editors/response-f
 import { QueryParametersEditor } from './editors/query-parameters-editor';
 import { CustomStepEditor } from './editors/custom-step-editor';
 import { CustomStepResolver } from './custom-step-resolver';
-import { WorkflowStepCollectionSettingsModel } from '../models/workflow-node-collection-settings-model';
+import { WorkflowStepPaletteSettingsModel } from '../models/workflow-node-collection-settings-model';
 import { WorkflowCustomStepDefinitionModel } from '../models/workflow-custom-step-model';
 import { EditorComponents } from './editors/editor-components';
 import { ServiceLocator } from './service';
@@ -30,7 +30,7 @@ import { ExpressionEvaluator } from '../simulation/expression-evaluator';
 import { VariablePickerPopup } from './variable-picker-popup';
 import { WorkflowRuntimeContext } from '../models/workflow-runtime-context';
 import { WorkflowInputFieldModel, ConditionRule } from '../models/workflow-shared-types';
-import { KeyValue } from '../models/workflow-shared-types';
+import { WorkflowKeyValue } from '../models/workflow-shared-types';
 import { BranchRule, WorkflowVariableAssignment } from '../models/workflow-step-props';
 import { LocaleContext } from '../localization/locale-context';
 import { AIMemoryIntegration } from '../ai/ai-memory-integration';
@@ -196,21 +196,21 @@ export class PropertyPanel {
     private lastContext: WorkflowRuntimeContext | null = null;
     /** Container for memory section grouping */
     private memorySectionWrapper: HTMLDivElement | null = null;
-    private customSettings: WorkflowStepCollectionSettingsModel | undefined;
+    private customSettings: WorkflowStepPaletteSettingsModel | undefined;
 
     /**
-     * The designer's credential mode (`Reference` unless the host chose `Inline`).
+     * The designer's credential mode (`Server` unless the host chose `Direct`).
      *
-     * @returns {'Reference' | 'Inline'} The mode.
+     * @returns {'Server' | 'Direct'} The mode.
      */
-    private credentialMode(): 'Reference' | 'Inline' {
+    private aiConnectionMode(): 'Server' | 'Direct' {
         try {
-            const provider: (() => 'Reference' | 'Inline') | undefined = this.serviceLocator
-                ? this.serviceLocator.getService<() => 'Reference' | 'Inline'>('credentialMode')
+            const provider: (() => 'Server' | 'Direct') | undefined = this.serviceLocator
+                ? this.serviceLocator.getService<() => 'Server' | 'Direct'>('aiConnectionMode')
                 : undefined;
-            return typeof provider === 'function' && provider() === 'Inline' ? 'Inline' : 'Reference';
+            return typeof provider === 'function' && provider() === 'Direct' ? 'Direct' : 'Server';
         } catch {
-            return 'Reference';
+            return 'Server';
         }
     }
 
@@ -302,11 +302,11 @@ export class PropertyPanel {
     /**
      * Sets the step collection settings that supply the custom step definitions.
      *
-     * @param {WorkflowStepCollectionSettingsModel} settings The step collection settings.
+     * @param {WorkflowStepPaletteSettingsModel} settings The step collection settings.
      * @returns {void} Nothing.
      * @private
      */
-    public setCustomStepSettings(settings?: WorkflowStepCollectionSettingsModel): void {
+    public setCustomStepSettings(settings?: WorkflowStepPaletteSettingsModel): void {
         this.customSettings = settings;
     }
 
@@ -764,8 +764,8 @@ export class PropertyPanel {
         }
         const stepType: string = String(item.stepType || '');
         this.renderStepType(stepType);
-        this.addText(StepEditorRegistry.resolveCaption('propStepName'), String(item.name || ''), (value: string) => {
-            this.onChange(item.id || '', { name: value });
+        this.addText(StepEditorRegistry.resolveCaption('propStepName'), String(item.label || ''), (value: string) => {
+            this.onChange(item.id || '', { label: value });
             if (this.onCommit) {
                 this.onCommit(item.id || '');
             }
@@ -790,7 +790,7 @@ export class PropertyPanel {
         }
         // Filter fields by current prop values (e.g. scheduleType Once hides cron/interval).
         StepEditorRegistry.get(item.stepType, props).fields.filter(
-            (field: EditorField) => !field.credentialMode || field.credentialMode === this.credentialMode()
+            (field: EditorField) => !field.aiConnectionMode || field.aiConnectionMode === this.aiConnectionMode()
         ).forEach((field: EditorField) => {
             this.addField(field, props[field.key], (value: unknown) => {
                 const next: Record<string, unknown> = {};
@@ -857,8 +857,8 @@ export class PropertyPanel {
     }
 
     /**
-     * Renders a Custom step: the fields of its definition, or a read-only view when the definition
-     * is unavailable (including steps saved before custom definitions existed).
+     * Renders a Custom step from its definition, or edits its saved values with generic controls
+     * when the definition is unavailable.
      *
      * @param {WorkflowStep} item The selected step.
      * @param {Record<string, unknown>} rawProps The step values.
@@ -869,10 +869,34 @@ export class PropertyPanel {
             return;
         }
         const definition: WorkflowCustomStepDefinitionModel | undefined =
-            CustomStepResolver.find(this.customSettings, item.customStepId);
+            CustomStepResolver.findForStep(this.customSettings, item);
         if (!definition) {
             const message: string = this.l10n ? this.l10n.getConstant('customStepUnavailable') : '';
-            CustomStepEditor.renderUnavailable(this.body, message, rawProps);
+            const values: Record<string, unknown> = {};
+            Object.keys(rawProps).forEach((key: string): void => {
+                if (key !== '__proto__' && key !== 'constructor' && key !== 'prototype') {
+                    values[`${key}`] = rawProps[`${key}`];
+                }
+            });
+            const onValueChange: (key: string, value: unknown) => void = (key: string, value: unknown): void => {
+                const next: Record<string, unknown> = {};
+                if (value === undefined) {
+                    delete values[`${key}`];
+                } else {
+                    values[`${key}`] = value;
+                }
+                Object.keys(values).forEach((prop: string): void => { next[`${prop}`] = values[`${prop}`]; });
+                this.onChange(item.id || '', { props: next });
+                if (this.current && this.isStep(this.current) && this.current.id === item.id) {
+                    this.current = Object.assign({}, this.current, { props: next });
+                }
+                if (this.onCommit) {
+                    this.onCommit(item.id || '');
+                }
+            };
+            CustomStepEditor.renderUnavailable(
+                this.body, message, values, <T extends Disposable>(instance: T): T => this.track(instance), onValueChange
+            );
             return;
         }
         // Only missing values come from the definition; values saved on the step are never replaced.
@@ -1640,7 +1664,7 @@ export class PropertyPanel {
             return;
         }
         if (field.type === 'credentialReference') {
-            if (this.credentialMode() !== 'Reference') {
+            if (this.aiConnectionMode() !== 'Server') {
                 return;
             }
             // A reference is a non-secret name, so it is a plain, visible text field.
@@ -1656,7 +1680,7 @@ export class PropertyPanel {
             return;
         }
         if (field.type === 'credentialLink') {
-            if (this.credentialMode() !== 'Inline') {
+            if (this.aiConnectionMode() !== 'Direct') {
                 return;
             }
             const refValue: string = value === undefined || value === null ? '' : String(value);
@@ -1813,8 +1837,8 @@ export class PropertyPanel {
             host.className = 'e-wf-property-list-host';
             QueryParametersEditor.render(
                 host,
-                Array.isArray(value) ? value as KeyValue[] : [],
-                (parameters: KeyValue[]) => onChange(parameters),
+                Array.isArray(value) ? value as WorkflowKeyValue[] : [],
+                (parameters: WorkflowKeyValue[]) => onChange(parameters),
                 field.expression ? (input: ExpressionTarget) => this.attachExpressionPicker(input) : undefined,
                 this.onCommit ? () => this.onCommit!(this.currentStepId()) : undefined,
                 this.l10n

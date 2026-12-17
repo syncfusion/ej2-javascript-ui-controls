@@ -60,15 +60,23 @@ export class HistogramSeries extends ColumnSeries {
         series.histogramValues = {
             yValues: yValues
         };
-        let min: number = Math.min(...series.histogramValues.yValues);
-        const max: number = Math.max(...series.histogramValues.yValues);
+        // Spreading the values into Math.min/max overflows the call stack for large (boosted) data sets.
+        let min: number = Infinity;
+        let max: number = -Infinity;
+        for (let k: number = 0; k < yValues.length; k++) {
+            const value: number = yValues[k as number];
+            if (value < min) { min = value; }
+            if (value > max) { max = value; }
+        }
         this.calculateBinInterval(series.histogramValues.yValues, series);
         const binWidth: number = series.histogramValues.binWidth;
         let yCount: number;
         for (let j: number = 0; j < data.length; ) {
-            yCount = yValues.filter((y: number) => y >= min && y < (min + (binWidth))).length;
-            if ((min + binWidth) === max) {
-                yCount += yValues.filter((y: number) => y >= max).length;
+            const upper: number = min + binWidth;
+            yCount = 0;
+            for (let k: number = 0; k < yValues.length; k++) {
+                const value: number = yValues[k as number];
+                if (value >= min && value < upper) { yCount++; } else if (upper === max && value >= max) { yCount++; }
             }
             updatedData.push({
                 'x': min + binWidth / 2,

@@ -1,5 +1,6 @@
 import { createElement, isNullOrUndefined, Browser } from '@syncfusion/ej2-base';
 import { Chart } from '../../chart/chart';
+import { Boost } from '../../chart/boost/boost';
 import { SvgRenderer, measureText } from '@syncfusion/ej2-svg-base';
 import { AccumulationChart } from '../../accumulation-chart/accumulation';
 import { removeElement, textWrap } from '../utils/helper';
@@ -239,6 +240,18 @@ export class ExportUtils {
             if (control.enableRtl) { svgObject.setAttribute('direction', 'rtl'); }
             const isCanvas: boolean = (control as Chart).enableCanvas;
             const svg: Node = control.svgObject.cloneNode(true);
+            const boostModule: Boost = (control as Chart).boostModule;
+            const snapshot: string = boostModule ? boostModule.getSnapshot() : null;
+            if (snapshot) {
+                const boostImage: Element = document.createElementNS('http://www.w3.org/2000/svg', 'image');
+                boostImage.setAttribute('x', '0');
+                boostImage.setAttribute('y', '0');
+                boostImage.setAttribute('width', control.availableSize.width + '');
+                boostImage.setAttribute('height', control.availableSize.height + '');
+                boostImage.setAttribute('href', snapshot);
+                boostImage.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', snapshot);
+                svg.appendChild(boostImage);
+            }
             const groupEle: Element = control.renderer.createGroup({
                 style: (isNullOrUndefined(isVertical) || isVertical) ? 'transform: translateY(' + height + 'px)' :
                     'transform: translateX(' + width + 'px)'
@@ -321,7 +334,12 @@ export class ExportUtils {
      */
 
     private canvasRender(enableCanvas: boolean, chart: Chart): void {
+        // Setting enableCanvas through the property setter schedules a data bind, which refreshes
+        // the chart and renders it a second time. Suppress the notification so the chart is
+        // rendered exactly once, with the requested renderer.
+        chart['isProtectedOnChange'] = true;
         chart.enableCanvas = enableCanvas;
+        chart['isProtectedOnChange'] = false;
         chart['preRender']();
         chart['render']();
     }

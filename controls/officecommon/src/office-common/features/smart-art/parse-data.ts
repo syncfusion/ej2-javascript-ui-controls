@@ -31,7 +31,7 @@ const POINT_TYPES: Set<string> = new Set<string>(
         return Object.keys(_o).map(function(k: string): string {
             return ownValue<string>(_o, k) as string;
         });
-    })(DiagramPointType)
+    })(DiagramPointType as unknown as { [key: string]: string })
 );
 
 /**

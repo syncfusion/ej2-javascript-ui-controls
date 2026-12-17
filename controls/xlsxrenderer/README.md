@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-xlsx-renderer/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-xlsx-renderer)
-
 # JavaScript Excel to PDF Converter Library
 
 

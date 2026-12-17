@@ -1,29 +1,34 @@
 /**
- * Watermark parse pipeline.
+ * Watermark parse.
  *
- * Walks header parts once, classifies conservative VML watermark shapes,
- * builds {@link TextWatermark} / {@link PictureWatermark} models with residual
- * capture, resolves picture media via header-local relationships, and sets the
- * document logical watermark from the effective default header.
+ * Recognizes conservative VML watermark shapes in a header or footer part, builds
+ * {@link TextWatermark} / {@link PictureWatermark} models with residual capture and
+ * resolves picture media via header-local relationships. The watermark is removed
+ * from the part content; the owning header or footer holds it as `watermark`.
  *
  * @packageDocumentation
  */
-import { WordDocument } from '../document/document';
-import { BlockContent } from '../document/paragraph';
-import { OpaqueParagraphItem, OpaqueRunItem } from '../document/text-range';
 import { elementChildren, isWml } from '../document/wml';
 import { partByName, relationshipsForPart, OpcPackage, PackagePart } from '../../core/opc/package';
-import { partNameKey, resolveInternalTarget, PartName } from '../../core/opc/part-name';
-import { OpenXmlElement } from '../../core/xml/index';
+import { resolveInternalTarget, PartName } from '../../core/opc/part-name';
+import { OpenXmlChild, OpenXmlElement } from '../../core/xml/index';
 import { serializeXml } from '../../core/xml/serialize';
 import { objectEntries, ownSet } from '../../core/compat/object-compat';
-import { defaultHeader, headersFootersFor, HeadersFootersCatalog } from '../headers-footers/index';
 import { IMAGE_RELATIONSHIP_TYPE, JPEG_CONTENT_TYPE, PNG_CONTENT_TYPE, STRICT_IMAGE_RELATIONSHIP_TYPE } from '../images/index';
 import { isPictureWatermarkShape, isTextWatermarkShape, isVml, parseVmlStyle, vmlAttribute, VML_NS } from './detect';
 import { ImageType, PictureWatermark, TextWatermark, WatermarkLayout, SemitransparentState, Watermark, WatermarkShapeResidual } from './model';
+import {
+    applyPlacementStyle,
+    parseCropPercent,
+    parseFontSizePoints,
+    parsePictureRotation,
+    parsedPlacement,
+    parseVmlBoolean,
+    parseVmlPoints,
+    WatermarkPlacement
+} from './placement';
 import { OpenXmlAttribute } from '../../core/xml/model';
 import { OpcRelationship } from '../../core/opc/relationships';
-import { HeaderFooter } from '../document/headers-footers';
 /** Office namespace used by `o:title` / `o:spid` on VML. */
 const OFFICE_NS: string = 'urn:schemas-microsoft-com:office:office';
 /** Office document relationships namespace (`r:id` on `v:imagedata`). */
@@ -53,74 +58,11 @@ const MODELED_STYLE_KEYS: Set<string> = new Set([
     'mso-position-horizontal',
     'mso-position-horizontal-relative',
     'mso-position-vertical',
-    'mso-position-vertical-relative'
+    'mso-position-vertical-relative',
+    'visibility'
 ]);
 /** textpath style keys consumed as fontName / size. */
 const MODELED_TEXTPATH_STYLE_KEYS: Set<string> = new Set(['font-family', 'font-size']);
-/**
- * Per-document parse index: unique physical header parts â†’ first recognized watermark.
- *
- * @private
- */
-export interface WatermarkParseIndex {
-    /** Part-name key â†’ watermark model for that header part. */
-    readonly physicalByPartKey: ReadonlyMap<string, Watermark>;
-    /** Whether ensureParsed has completed for this document. */
-    readonly completed: boolean;
-}
-const parseIndexByDocument: WeakMap<WordDocument, WatermarkParseIndex> = new WeakMap<WordDocument, WatermarkParseIndex>();
-const parseCompleted: WeakSet<WordDocument> = new WeakSet<WordDocument>();
-/**
- * Once set, {@link applyLogicalWatermarkFromDefaultHeader} must not re-seed
- * logical state from the physical index. Covers first successful apply and
- * author setter / {@link WordDocument.removeWatermark} so clear is sticky.
- */
-const logicalSettled: WeakSet<WordDocument> = new WeakSet<WordDocument>();
-/**
- * @param {WordDocument} document - The document.
- * @returns {ReadonlyMap<string, Watermark>} The result.
- * @private
- * Test / serialize hook: physical watermark copies by header part key.
- */
-export function physicalWatermarksOf(document: WordDocument): ReadonlyMap<string, Watermark> {
-    let ts330: any; let ts331: any;
-    return (
-        (ts331 = ((ts330 = parseIndexByDocument.get(document)), ts330 == null ? undefined : ts330.physicalByPartKey)),
-        ts331 != null ? ts331 : new Map()
-    );
-}
-/**
- * Mark parse complete so a later ensure does not overwrite author assignment.
- * Used by the document host setter after logical attach / remove.
- *
- * @param {WordDocument} document - The document.
- * @returns {void} Nothing is returned.
- * @private
- */
-export function markWatermarkParseCompleted(document: WordDocument): void {
-    parseCompleted.add(document);
-    // Author path owns logical state; never re-apply from physical headers.
-    logicalSettled.add(document);
-    if (!parseIndexByDocument.has(document)) {
-        parseIndexByDocument.set(document, {
-            physicalByPartKey: new Map(),
-            completed: true
-        });
-    }
-}
-/**
- * @param {WordDocument} document - The document.
- * @returns {void} Nothing is returned.
- * @private
- * Reset parse bookkeeping for unit tests.
- */
-export function resetWatermarkParseStateForTests(document?: WordDocument): void {
-    if (document !== undefined) {
-        parseIndexByDocument.delete(document);
-        parseCompleted.delete(document);
-        logicalSettled.delete(document);
-    }
-}
 function attributeValue(el: OpenXmlElement, namespaceUri: string, localName: string): string | undefined {
     let ts332: any;
     return (
@@ -161,19 +103,8 @@ function attrKey(attr: {
     return attr.localName;
 }
 function parsePt(raw: string | undefined): number | undefined {
-    if (raw === undefined) {
-        return undefined;
-    }
-    const trimmed: string = raw.trim();
-    const hasPtSuffix: boolean = trimmed.length >= 2 && trimmed.slice(-2).toLowerCase() === 'pt';
-    const numberPart: string = hasPtSuffix ? trimmed.slice(0, -2).replace(/\s+$/, '') : '';
-    const match: RegExpExecArray = hasPtSuffix ? /^([+-]?(?:\d+\.?\d*|\.\d+))$/.exec(numberPart) : null;
-    if (match === null) {
-        const asNum: number = Number.parseFloat(raw);
-        return Number.isFinite(asNum) ? asNum : undefined;
-    }
-    const value: number = Number.parseFloat(match[1] != null ? match[1] : '');
-    return Number.isFinite(value) ? value : undefined;
+    // DocIO `GetPointValue`: pt, mm, px, in, cm, emu (bare), 2 dp.
+    return parseVmlPoints(raw);
 }
 function stripFontFamilyQuotes(raw: string): string {
     let s: string = raw.trim();
@@ -205,7 +136,7 @@ function layoutFromRotation(rotation: number | undefined): {
 }
 /**
  * Opacity tri-state from `v:fill/@opacity` (and only that verified signal).
- * Gray fill alone is not proof. `.5` / values below full â†’ transparent; full â†’ opaque; absent â†’ unknown.
+ * Gray fill alone is not proof. `.5` / values below full -> transparent; full -> opaque; absent -> opaque (DocIO parity); unparsable -> unknown.
  *
  * @param {OpenXmlElement} shape - The shape.
  * @returns {Object} The result.
@@ -214,13 +145,14 @@ function parseSemitransparentState(shape: OpenXmlElement): {
     state: SemitransparentState;
     fillOpacity: string | undefined;
 } {
+    // DocIO: no `v:fill/@opacity` anywhere on the shape -> Semitransparent = false.
     const fill: OpenXmlElement = findVmlChild(shape, 'fill');
     if (fill === undefined) {
-        return { state: 'unknown', fillOpacity: undefined };
+        return { state: 'opaque', fillOpacity: undefined };
     }
     const opacity: string = vmlAttribute(fill, 'opacity');
     if (opacity === undefined || opacity.trim() === '') {
-        return { state: 'unknown', fillOpacity: undefined };
+        return { state: 'opaque', fillOpacity: undefined };
     }
     const normalized: string = opacity.trim().toLowerCase();
     if (normalized === '1' ||
@@ -300,7 +232,7 @@ function buildResidual(
         }
     }
     if (imagedata !== undefined) {
-        const imagedataModeled: Set<string> = new Set(['id', 'gain', 'blacklevel']);
+        const imagedataModeled: Set<string> = new Set(['id', 'gain', 'blacklevel', 'title', 'grayscale', 'bilevel', 'croptop', 'cropbottom', 'cropleft', 'cropright']);
         for (const attr of imagedata.attributes) {
             if (attr.namespaceUri === R_NS && attr.localName === 'id') {
                 continue;
@@ -369,29 +301,6 @@ function buildResidual(
     }
     return residual;
 }
-/**
- * @param {TextWatermark} model - The model.
- * @param {WatermarkShapeResidual} residual - The residual.
- * @param {number | undefined} customRotation - The custom rotation.
- * @returns {void} Nothing is returned.
- * @private
- * Apply residual + custom rotation onto a constructed model.
- */
-export function attachTextParseExtras(model: TextWatermark, residual: WatermarkShapeResidual, customRotation: number | undefined): void {
-    model.setParseResidual(residual);
-    if (customRotation !== undefined) {
-        model.setCustomRotationDegrees(customRotation);
-    }
-}
-/**
- * @param {PictureWatermark} model - The model.
- * @param {WatermarkShapeResidual} residual - The residual.
- * @returns {void} Nothing is returned.
- * @private
- */
-export function attachPictureParseExtras(model: PictureWatermark, residual: WatermarkShapeResidual): void {
-    model.setParseResidual(residual);
-}
 function parseTextWatermark(shape: OpenXmlElement): TextWatermark {
     let ts333: any;
     const style: Map<string, string> = parseVmlStyle(vmlAttribute(shape, 'style'));
@@ -400,40 +309,38 @@ function parseTextWatermark(shape: OpenXmlElement): TextWatermark {
     const text: string = textpath === undefined ? '' : (((ts333 = vmlAttribute(textpath, 'string')), ts333 != null ? ts333 : ''));
     const fontRaw: string = textpathStyle.get('font-family');
     const fontName: string = fontRaw === undefined ? undefined : stripFontFamilyQuotes(fontRaw);
-    const size: number = parsePt(textpathStyle.get('font-size'));
+    const size: number = parseFontSizePoints(textpathStyle.get('font-size'));
     const color: string = vmlAttribute(shape, 'fillcolor');
     const width: number = parsePt(style.get('width'));
     const height: number = parsePt(style.get('height'));
     const rotation: number = parseRotationDegrees(style);
     const { layout, customRotation } = layoutFromRotation(rotation);
     const { state, fillOpacity } = parseSemitransparentState(shape);
-    const options: {
-        fontName?: string;
-        size?: number;
-        color?: string;
-        layout?: WatermarkLayout;
-        width?: number;
-        height?: number;
-    } = { layout };
+    const model: TextWatermark = new TextWatermark(text);
+    model.layout = layout;
     if (fontName !== undefined && fontName.length > 0) {
-        options.fontName = fontName;
+        model.fontName = fontName;
     }
     if (size !== undefined && size > 0) {
-        options.size = size;
+        model.size = size;
     }
     if (color !== undefined) {
-        options.color = color;
+        model.color = color;
     }
     if (width !== undefined && width > 0) {
-        options.width = width;
+        model.width = width;
     }
     if (height !== undefined && height > 0) {
-        options.height = height;
+        model.height = height;
     }
-    const model: TextWatermark = new TextWatermark(text, options);
     model.setSemitransparentState(state);
-    const residual: WatermarkShapeResidual = buildResidual(shape, style, textpath, textpathStyle, fillOpacity, undefined, undefined);
-    attachTextParseExtras(model, residual, customRotation);
+    model.setParseResidual(buildResidual(shape, style, textpath, textpathStyle, fillOpacity, undefined, undefined));
+    if (customRotation !== undefined) {
+        model.setCustomRotationDegrees(customRotation);
+    }
+    const placement: WatermarkPlacement = parsedPlacement(false);
+    applyPlacementStyle(placement, style);
+    model.setPlacement(placement);
     return model;
 }
 function washoutFromImagedata(imagedata: OpenXmlElement): boolean {
@@ -581,193 +488,133 @@ function parsePictureWatermark(shape: OpenXmlElement, pkg: OpcPackage | undefine
         imagedata,
         resolved.unresolvedNote
     );
-    attachPictureParseExtras(model, residual);
+    model.setParseResidual(residual);
+    const placement: WatermarkPlacement = parsedPlacement(true);
+    applyPlacementStyle(placement, style);
+    model.setPlacement(placement);
+    if (imagedata !== undefined) {
+        const effectAttribute: (name: string) => string | undefined = (name: string): string | undefined => {
+            let found: string | undefined = vmlAttribute(imagedata, name);
+            if (found === undefined) {
+                found = attributeValue(imagedata, OFFICE_NS, name);
+            }
+            return found;
+        };
+        const title: string | undefined = attributeValue(imagedata, OFFICE_NS, 'title');
+        model.setEffects({
+            grayscale: parseVmlBoolean(effectAttribute('grayscale')),
+            bilevel: parseVmlBoolean(effectAttribute('bilevel')),
+            title: title === undefined ? '' : title,
+            cropTop: parseCropPercent(effectAttribute('croptop')),
+            cropBottom: parseCropPercent(effectAttribute('cropbottom')),
+            cropLeft: parseCropPercent(effectAttribute('cropleft')),
+            cropRight: parseCropPercent(effectAttribute('cropright')),
+            rotation: parsePictureRotation(style.get('rotation'))
+        });
+    }
     return model;
 }
 function shapesUnderPict(pict: OpenXmlElement): OpenXmlElement[] {
-    const shapes: OpenXmlElement[] = [];
-    for (const child of elementChildren(pict)) {
-        if (isVml(child, 'shape')) {
-            shapes.push(child);
-        }
-    }
-    return shapes;
+    return elementChildren(pict).filter((child: OpenXmlElement) => isVml(child, 'shape'));
 }
-function visitOpenXmlForPict(node: OpenXmlElement, visit: (pict: OpenXmlElement) => void): void {
+/**
+ * Result of {@link extractWatermark}.
+ *
+ * @private
+ */
+export interface WatermarkExtraction {
+    /** The first recognized watermark, when any. */
+    readonly watermark: Watermark | undefined;
+    /** Whether any recognized watermark shape was found (including discarded extras). */
+    readonly found: boolean;
+    /** Header-local image relationship id of the parsed picture watermark, when any. */
+    readonly imageRelationshipId: string | undefined;
+    /** The part content without watermark markup. */
+    readonly children: ReadonlyArray<OpenXmlChild>;
+}
+interface ExtractionState {
+    watermark: Watermark | undefined;
+    found: boolean;
+    imageRelationshipId: string | undefined;
+}
+function isBlankOrFormatOnly(children: ReadonlyArray<OpenXmlChild>, formatName: string): boolean {
+    return children.every((child: OpenXmlChild) => child.kind === 'element' ? isWml(child, formatName) : child.value.trim() === '');
+}
+function stripWatermarks(
+    node: OpenXmlElement,
+    insideCell: boolean,
+    state: ExtractionState,
+    pkg: OpcPackage | undefined,
+    partName: PartName
+): OpenXmlElement | undefined {
     if (isWml(node, 'pict')) {
-        visit(node);
-        return;
-    }
-    for (const child of elementChildren(node)) {
-        visitOpenXmlForPict(child, visit);
-    }
-}
-function collectPictFromBlocks(blocks: ReadonlyArray<BlockContent>, visit: (pict: OpenXmlElement) => void): void {
-    for (const block of blocks) {
-        if (block.type === 'opaque') {
-            visitOpenXmlForPict(block.xml, visit);
-            continue;
-        }
-        if (block.type === 'paragraph') {
-            for (const inline of block.paragraph.items) {
-                if (inline instanceof OpaqueParagraphItem || inline instanceof OpaqueRunItem) {
-                    visitOpenXmlForPict(inline.xml, visit);
+        for (const shape of shapesUnderPict(node)) {
+            const text: boolean = isTextWatermarkShape(shape);
+            if (!text && !isPictureWatermarkShape(shape)) {
+                continue;
+            }
+            state.found = true;
+            if (state.watermark === undefined) {
+                state.watermark = text ? parseTextWatermark(shape) : parsePictureWatermark(shape, pkg, partName);
+                if (state.watermark instanceof PictureWatermark) {
+                    state.imageRelationshipId = state.watermark.getParseResidual().imageRelationshipId;
                 }
             }
+            return undefined;
+        }
+        return node;
+    }
+    const kept: OpenXmlChild[] = [];
+    let changed: boolean = false;
+    for (const child of node.children) {
+        if (child.kind !== 'element') {
+            kept.push(child);
+            continue;
+        }
+        const next: OpenXmlElement | undefined = stripWatermarks(child, insideCell || isWml(node, 'tc'), state, pkg, partName);
+        if (next !== child) {
+            changed = true;
+        }
+        if (next !== undefined) {
+            kept.push(next);
         }
     }
+    if (!changed) {
+        return node;
+    }
+    if (isWml(node, 'r') && isBlankOrFormatOnly(kept, 'rPr')) {
+        return undefined;
+    }
+    if (isWml(node, 'p') && !insideCell && isBlankOrFormatOnly(kept, 'pPr')) {
+        return undefined;
+    }
+    return { ...node, children: kept };
 }
 /**
- * Parse the first recognized watermark shape under header body blocks.
+ * Removes recognized watermark shapes from the content of a header or footer part and
+ * builds the watermark model from the first one. Further watermark shapes are discarded,
+ * and a paragraph or run left without content is dropped.
  *
- * @param {ReadonlyArray<BlockContent>} blocks - The blocks.
- * @param {OpcPackage | undefined} pkg - The pkg.
- * @param {PartName} headerPartName - The header part name.
- * @returns {Watermark | undefined} The result.
+ * @param {ReadonlyArray<OpenXmlChild>} children - The children of the `w:hdr` / `w:ftr` root.
+ * @param {OpcPackage | undefined} pkg - The package used to resolve a picture watermark.
+ * @param {PartName} partName - The header or footer part name.
+ * @returns {WatermarkExtraction} The watermark and the remaining content.
  * @private
  */
-export function parseWatermarkFromHeaderBlocks(
-    blocks: ReadonlyArray<BlockContent>,
+export function extractWatermark(
+    children: ReadonlyArray<OpenXmlChild>,
     pkg: OpcPackage | undefined,
-    headerPartName: PartName
-): Watermark | undefined {
-    let found: Watermark | undefined;
-    collectPictFromBlocks(blocks, (pict: OpenXmlElement) => {
-        if (found !== undefined) {
-            return;
-        }
-        for (const shape of shapesUnderPict(pict)) {
-            if (isTextWatermarkShape(shape)) {
-                found = parseTextWatermark(shape);
-                return;
-            }
-            if (isPictureWatermarkShape(shape)) {
-                found = parsePictureWatermark(shape, pkg, headerPartName);
-                return;
-            }
-        }
-    });
-    return found;
-}
-/**
- * Ensure header watermarks have been scanned once for this document.
- *
- * Builds the physical-by-part index only. Does **not** read or write
- * `document.watermark` (avoids prototype getter re-entry). Logical apply is
- * {@link applyLogicalWatermarkFromDefaultHeader} / {@link ensureParsedAndLogical}.
- *
- * Parse does not dirty header parts or mutate Open XML trees.
- *
- * @param {WordDocument} document - The document.
- * @returns {void} Nothing is returned.
- * @private
- */
-export function ensureWatermarksParsed(document: WordDocument): void {
-    if (parseCompleted.has(document)) {
-        return;
-    }
-    parseCompleted.add(document);
-    const physicalByPartKey: Map<string, Watermark> = new Map<string, Watermark>();
-    let catalog: any;
-    try {
-        catalog = headersFootersFor(document);
-    }
-    catch {
-        parseIndexByDocument.set(document, { physicalByPartKey, completed: true });
-        return;
-    }
-    let pkg: OpcPackage | undefined;
-    try {
-        pkg = document.opcPackage();
-    }
-    catch {
-        pkg = undefined;
-    }
-    const visited: Set<string> = new Set<string>();
-    for (const relId of catalog.relationshipIds('header')) {
-        const entry: ReturnType<HeadersFootersCatalog['entryForRelationship']> = catalog.entryForRelationship(relId);
-        if (entry === undefined) {
-            continue;
-        }
-        const key: string = partNameKey(entry.partName);
-        if (visited.has(key)) {
-            continue;
-        }
-        visited.add(key);
-        const watermark: Watermark = parseWatermarkFromHeaderBlocks(entry.blocks, pkg, entry.partName);
-        if (watermark !== undefined) {
-            physicalByPartKey.set(key, watermark);
-        }
-    }
-    parseIndexByDocument.set(document, { physicalByPartKey, completed: true });
-}
-/**
- * Apply logical watermark from default header after physical index is built.
- * Separated so the document getter can call ensure then read logical without
- * re-entrancy through the prototype getter mid-parse.
- *
- * @param {WordDocument} document - The document.
- * @param {Function} getLogical - The get logical.
- * @param {Function} setLogical - The set logical.
- * @returns {void} Nothing is returned.
- * @private
- */
-export function applyLogicalWatermarkFromDefaultHeader(
-    document: WordDocument,
-    getLogical: () => Watermark | undefined,
-    setLogical: (value: Watermark | undefined) => void
-): void {
-    // Sticky after first apply or author setter/remove â€” never re-seed logical.
-    if (logicalSettled.has(document)) {
-        return;
-    }
-    if (getLogical() !== undefined) {
-        logicalSettled.add(document);
-        return;
-    }
-    const index: WatermarkParseIndex = parseIndexByDocument.get(document);
-    if (index === undefined) {
-        return;
-    }
-    const header: HeaderFooter = defaultHeader(document);
-    if (header === undefined) {
-        // Physical scan finished with no default header; settle so getters stay empty.
-        logicalSettled.add(document);
-        return;
-    }
-    let catalog: any;
-    try {
-        catalog = headersFootersFor(document);
-    }
-    catch {
-        logicalSettled.add(document);
-        return;
-    }
-    const entry: ReturnType<HeadersFootersCatalog['entryForRelationship']> = catalog.entryForRelationship(header.relationshipId);
-    if (entry === undefined) {
-        logicalSettled.add(document);
-        return;
-    }
-    const wm: Watermark = index.physicalByPartKey.get(partNameKey(entry.partName));
-    if (wm !== undefined) {
-        setLogical(wm);
-    }
-    logicalSettled.add(document);
-}
-/**
- * Full ensure + logical apply used by the document host getter.
- *
- * @param {WordDocument} document - The document.
- * @param {Function} getLogical - The get logical.
- * @param {Function} setLogical - The set logical.
- * @returns {void} Nothing is returned.
- * @private
- */
-export function ensureParsedAndLogical(
-    document: WordDocument,
-    getLogical: () => Watermark | undefined,
-    setLogical: (value: Watermark | undefined) => void
-): void {
-    ensureWatermarksParsed(document);
-    applyLogicalWatermarkFromDefaultHeader(document, getLogical, setLogical);
+    partName: PartName
+): WatermarkExtraction {
+    const state: ExtractionState = { watermark: undefined, found: false, imageRelationshipId: undefined };
+    const root: OpenXmlElement = {
+        kind: 'element', namespaceUri: '', localName: '', prefix: '', attributes: [], namespaceDeclarations: [], children
+    };
+    const stripped: OpenXmlElement | undefined = stripWatermarks(root, false, state, pkg, partName);
+    return {
+        watermark: state.watermark,
+        found: state.found,
+        imageRelationshipId: state.imageRelationshipId,
+        children: stripped === undefined ? children : stripped.children
+    };
 }

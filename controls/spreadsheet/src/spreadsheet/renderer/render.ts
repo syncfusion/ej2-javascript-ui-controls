@@ -148,6 +148,9 @@ export class Render {
         if (!isNullOrUndefined(panel.querySelector('.e-review-panel')) && panel.firstChild !== sheet) {
             sheet.classList.add('e-sheet-with-review-panel');
             panel.insertBefore(sheet, panel.firstChild);
+        } else if (!isNullOrUndefined(panel.querySelector('.e-shape-format-panel')) && panel.firstChild !== sheet) {
+            sheet.classList.add('e-sheet-with-shape-format-panel');
+            panel.insertBefore(sheet, panel.firstChild);
         } else if (!isNullOrUndefined(panel.querySelector('.e-ai-assist-panel')) && panel.firstChild !== sheet) {
             sheet.classList.add('e-sheet-with-ai-assist-panel');
             panel.insertBefore(sheet, panel.firstChild);

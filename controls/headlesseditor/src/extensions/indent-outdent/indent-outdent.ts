@@ -1,11 +1,11 @@
 /**
  * Registers indent/outdent commands and Tab/Shift+Tab keyboard handling.
  */
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import { PMSelection } from '../../pm/pm-guard';
 import type { PMNode } from '../../pm/pm-guard';
 import type { Command } from '../../core/commands/types';
-import type { ExtensionDefinition, ExtensionScope } from '../types';
+import type { ExtensionDefinition, ExtensionScope } from '../../core/extensions/types';
 import { indentCommand } from './commands/indent';
 import { outdentCommand } from './commands/outdent';
 
@@ -79,7 +79,7 @@ function isCursorInPlainBlock(editor: ExtensionScope<object>['editor']): boolean
  * @returns {boolean} `true` when the cursor sits inside an active mark.
  */
 function isCursorInsideActiveMark(editor: ExtensionScope<object>['editor']): boolean {
-    return editor.getActiveMarks().size > 0;
+    return editor.getSelectionContext().marks.length > 0;
 }
 
 /**
@@ -137,17 +137,19 @@ function buildCursorContext(editor: ExtensionScope<object>['editor']): TabContex
  *   and structural indent declined mid-text); else fall through.
  *
  * @param {Object} editor - Editor instance.
- * @param {boolean} enableTabKey - Whether plain-block tab insertion is enabled.
+ * @param {function(): boolean} isTabKeyEnabled - Predicate consulted on every keypress so that
+ *   runtime changes to `enableTabKey` (via `editor.setOptions`) take effect immediately.
  * @returns {Function} A keymap handler returning `true` to consume the key.
  */
 function buildTabKeyHandler(
     editor: ExtensionScope<object>['editor'],
-    enableTabKey: boolean
+    isTabKeyEnabled: () => boolean
 ): () => boolean {
     return (): boolean => {
         if (!editor) { return false; }
 
         const ctx: TabContext = buildCursorContext(editor);
+        const enableTabKey: boolean = isTabKeyEnabled();
 
         // Priority 1: List item indentation
         if (ctx.inListItem) {
@@ -169,7 +171,7 @@ function buildTabKeyHandler(
             if (!editor.can().insertRowAfter()) {
                 return false;
             }
-            return editor.commands.insertRowAfter() && editor.commands.moveToNextCell();
+            return editor.commands.insertRowAfter();
         }
 
         // Priority 3: Indentable block structural indent or fallback
@@ -206,12 +208,12 @@ function buildTabKeyHandler(
  *   else fall through.
  *
  * @param {Object} editor - Editor instance.
- * @param {boolean} _enableTabKey - Unused; included for handler signature consistency.
+ * @param {function(): boolean} _isTabKeyEnabled - Unused; included for handler signature consistency.
  * @returns {Function} A keymap handler returning `true` to consume the key.
  */
 function buildShiftTabKeyHandler(
     editor: ExtensionScope<object>['editor'],
-    _enableTabKey: boolean
+    _isTabKeyEnabled: () => boolean
 ): () => boolean {
     return (): boolean => {
         if (!editor) { return false; }
@@ -351,13 +353,17 @@ export const indentOutdentExtension: ExtensionDefinition<object> = defineExtensi
      */
     keyboardShortcuts(this: ExtensionScope<object>): Record<string, () => boolean> {
         const editor: ExtensionScope<object>['editor'] = this.editor;
-        const enableTabKey: boolean = this.editorConfig?.enableTabKey ?? false;
+        // Read the flag on every keypress so runtime changes through
+        // `editor.setOptions({ enableTabKey })` take effect immediately. The
+        // scope's `editorConfig` is the same object the editor mutates.
+        const isTabKeyEnabled: () => boolean = (): boolean =>
+            this.editorConfig?.enableTabKey !== false;
         if (!editor) {
             return {};
         }
         return {
-            'Tab': buildTabKeyHandler(editor, enableTabKey),
-            'Shift-Tab': buildShiftTabKeyHandler(editor, enableTabKey),
+            'Tab': buildTabKeyHandler(editor, isTabKeyEnabled),
+            'Shift-Tab': buildShiftTabKeyHandler(editor, isTabKeyEnabled),
             'Backspace': buildBackspaceKeyHandler(editor)
         };
     }

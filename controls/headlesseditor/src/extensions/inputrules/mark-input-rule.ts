@@ -13,7 +13,7 @@
  * ```
  */
 
-import { InputRuleContext, InputRuleDefinition } from '../types';
+import { InputRuleContext, InputRuleDefinition } from '../../core/extensions/types';
 
 /**
  * Creates a mark (inline format) input rule definition.

@@ -13,22 +13,37 @@ import {
     ItemOrientation,
     DisplayMode
 } from '@syncfusion/ej2-ribbon';
-import {
-    RibbonGroupId,
-    RibbonItemId,
-    RibbonTabId,
-    RibbonHost
-} from './types';
+import { RibbonGroupId, RibbonItemId, RibbonTabId } from './types';
+import { RibbonHost } from './ribbon-host';
 import { localize } from '../localization/localization';
 
 /** Font families offered by the read-only Font group display. */
+/**
+ * @private
+ */
 export const HOME_FONT_FAMILIES: string[] = [
-    'Segoe UI', 'Arial', 'Calibri', 'Cambria', 'Courier New', 'Georgia', 'Times New Roman', 'Verdana'
+    'Algerian', 'Arial', 'Calibri', 'Cambria', 'Cambria Math', 'Candara', 'Courier New', 'Georgia', 'Impact', 'Segoe Print',
+    'Segoe Script', 'Segoe UI', 'Symbol', 'Times New Roman', 'Verdana', 'Wingdings'
 ];
 
+/** Family the Font group shows while no text is selected (PowerPoint's default body font). */
+/**
+ * @private
+ */
+export const DEFAULT_FONT_FAMILY: string = 'Calibri';
+
+/** Size in points the Font group shows while no text is selected (PowerPoint's default body size). */
+/**
+ * @private
+ */
+export const DEFAULT_FONT_SIZE: string = '18';
+
 /** Font sizes offered by the read-only Font group display. */
+/**
+ * @private
+ */
 export const HOME_FONT_SIZES: string[] = [
-    '8', '10', '12', '14', '16', '18', '20', '24', '28', '32', '36', '44', '54', '72'
+    '8', '9', '10', '11', '12', '14', '16', '18', '20', '22', '24', '26', '28', '32', '36', '40', '44', '48', '54', '60', '72', '96'
 ];
 
 /**
@@ -165,6 +180,7 @@ function fontComboItem(
  * @param {string} tooltip - Tooltip / aria label
  * @param {string} cssClass - Format modifier class
  * @param {boolean} pressed - Whether the format is shown as active
+ * @param {boolean} iconOnly - Show the glyph only (compact layouts)
  * @returns {RibbonItemModel} Ribbon item model
  */
 function fontFormatItem(
@@ -201,31 +217,45 @@ function fontFormatItem(
  *
  * @param {RibbonHost} host - Editor ribbon host
  * @returns {RibbonGroupModel} Group model
+ * @private
  */
 export function buildClipboardGroup(host: RibbonHost): RibbonGroupModel {
     const copyDisabled: boolean = host.enableCopy === false;
-    return {
-        id: RibbonGroupId.Clipboard,
-        header: localize(host.locale, 'Clipboard'),
-        isCollapsible: true,
-        ...(isMobileViewport() ? { enableGroupOverflow: true, overflowHeader: localize(host.locale, 'Clipboard') } : {}),
-        collections: [
-            {
-                items: [
-                    homeButtonItem(
-                        RibbonItemId.Copy,
-                        localize(host.locale, 'Copy'),
-                        'e-icons e-copy',
-                        localize(host.locale, 'CopyTooltip'),
-                        (): void => {
-                            host.copySelection();
-                        },
-                        copyDisabled
-                    )
-                ]
-            }
-        ]
-    };
+    const editing: boolean = host.hasEditingModule === true;
+    const copyItem: RibbonItemModel = homeButtonItem(
+        RibbonItemId.Copy,
+        localize(host.locale, 'Copy'),
+        'e-icons e-copy',
+        localize(host.locale, 'CopyTooltip'),
+        (): void => {
+            host.copySelection();
+        },
+        copyDisabled
+    );
+    {
+        // Paste, Cut and Copy always show; Paste and Cut are disabled while editing is off.
+        const pasteItem: RibbonItemModel = homeButtonItem(
+            RibbonItemId.Paste, localize(host.locale, 'Paste'), 'e-icons e-paste', localize(host.locale, 'PasteTooltip'),
+            (): void => { if (editing && host.pasteFromClipboard) { host.pasteFromClipboard(); } },
+            !editing || host.canInsertShapes !== true);
+        const cutItem: RibbonItemModel = homeButtonItem(
+            RibbonItemId.Cut, localize(host.locale, 'Cut'), 'e-icons e-cut', localize(host.locale, 'CutTooltip'),
+            (): void => { if (editing && host.cutSelection) { host.cutSelection(); } }, !editing || host.canCopyEditing !== true);
+        if (editing && copyItem.disabled !== undefined) {
+            copyItem.disabled = host.canCopyEditing !== true;
+        }
+        // As in the reference ribbon: Paste is the large item (icon only on the single line), Cut and Copy are icon-only.
+        pasteItem.allowedSizes = RibbonItemSize.Large | RibbonItemSize.Small;
+        cutItem.allowedSizes = RibbonItemSize.Small;
+        copyItem.allowedSizes = RibbonItemSize.Small;
+        return {
+            id: RibbonGroupId.Clipboard,
+            header: localize(host.locale, 'Clipboard'),
+            isCollapsible: true,
+            ...(isMobileViewport() ? { enableGroupOverflow: true, overflowHeader: localize(host.locale, 'Clipboard') } : {}),
+            collections: [{ items: [pasteItem] }, { items: [cutItem, copyItem] }]
+        };
+    }
 }
 
 /**
@@ -235,6 +265,7 @@ export function buildClipboardGroup(host: RibbonHost): RibbonGroupModel {
  *
  * @param {RibbonHost} [host] - Editor ribbon host (supplies the locale)
  * @returns {RibbonGroupModel} Group model
+ * @private
  */
 export function buildFontGroup(host?: RibbonHost): RibbonGroupModel {
     const locale: string | undefined = host ? host.locale : undefined;
@@ -259,8 +290,8 @@ export function buildFontGroup(host?: RibbonHost): RibbonGroupModel {
         collections: [
             {
                 items: [
-                    fontComboItem(RibbonItemId.FontFamily, HOME_FONT_FAMILIES, '', isMobileViewport() ? '120px' : '150px', 'Font family'),
-                    fontComboItem(RibbonItemId.FontSize, HOME_FONT_SIZES, '', isMobileViewport() ? '56px' : '64px', 'Font size')
+                    fontComboItem(RibbonItemId.FontFamily, HOME_FONT_FAMILIES, DEFAULT_FONT_FAMILY, isMobileViewport() ? '120px' : '150px', 'Font family'),
+                    fontComboItem(RibbonItemId.FontSize, HOME_FONT_SIZES, DEFAULT_FONT_SIZE, isMobileViewport() ? '56px' : '64px', 'Font size')
                 ]
             },
             {
@@ -281,6 +312,7 @@ export function buildFontGroup(host?: RibbonHost): RibbonGroupModel {
  *
  * @param {RibbonHost} host - Editor ribbon host
  * @returns {RibbonTabModel} Tab model
+ * @private
  */
 export function buildHomeTab(host: RibbonHost): RibbonTabModel {
     return applyMobileIconOnly({

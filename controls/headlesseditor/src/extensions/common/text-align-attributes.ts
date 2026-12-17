@@ -21,6 +21,8 @@ import type { AttributeDefinition } from '../../core/schema/types/attribute-defi
  *
  * `as const` keeps the tuple narrow so `TextAlignValue` collapses to the
  * exact union rather than widening to `string`.
+ *
+ * @hidden
  */
 export const TEXT_ALIGN_VALUES: readonly ['left', 'center', 'right', 'justify'] = [
     'left',
@@ -32,6 +34,8 @@ export const TEXT_ALIGN_VALUES: readonly ['left', 'center', 'right', 'justify'] 
 /**
  * The narrow type accepted by the `setTextAlign` command and stored in the
  * `align` node attribute.
+ *
+ * @hidden
  */
 export type TextAlignValue = typeof TEXT_ALIGN_VALUES[number];
 
@@ -44,7 +48,9 @@ export type TextAlignValue = typeof TEXT_ALIGN_VALUES[number];
 export const textAlignAttribute: AttributeDefinition = {
     name: 'align',
     type: 'string',
-    default: null
+    default: null,
+    // Left out of the document JSON while it is `null`.
+    omitWhenDefault: true
 };
 
 /**

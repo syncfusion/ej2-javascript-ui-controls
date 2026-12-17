@@ -4,7 +4,7 @@
  * Provides code block node for displaying code snippets.
  */
 
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import { HeadlessEditor } from '../../headless-editor/index';
 import type { NodeDefinition } from '../../core/schema/types/node-definition';
 import type { AttributeDefinition } from '../../core/schema/types/attribute-definition';
@@ -18,7 +18,7 @@ import {
     InputRuleDefinition,
     NodeViewConstructor,
     NodeViewDescriptor
-} from '../types';
+} from '../../core/extensions/types';
 import { setCodeBlockCommand } from './commands/set-code-block';
 import { toggleCodeBlockCommand } from './commands/toggle-code-block';
 import { setCodeBlockLanguageCommand } from './commands/set-code-block-language';
@@ -26,7 +26,8 @@ import { indentCodeBlockCommand } from './commands/indent-code-block';
 import { outdentCodeBlockCommand } from './commands/outdent-code-block';
 import { clearCodeBlockCommand } from './commands/clear-code-block';
 import { exitCodeCommand } from './commands/exit-code';
-import { PMEditorState, PMResolvedPos } from '../../pm/pm-guard';
+import { PMEditorState, PMResolvedPos, PMSelection } from '../../pm/pm-guard';
+import { findCodeBlockDepth } from './helper';
 import { createNodeRule } from '../inputrules/insert-input-rule';
 
 /**
@@ -196,7 +197,16 @@ export const codeBlockExtension: ExtensionDefinition<CodeBlockOptions> = defineE
                         return ['pre', { ...baseAttrs }, ['code', codeAttrs, 0]];
                     },
                     parseDOM: [
-                        { tag: 'pre', preserveWhitespace: 'full' as const }
+                        {
+                            tag: 'pre',
+                            preserveWhitespace: 'full' as const,
+                            getAttrs: (dom: HTMLElement): { language: string } => {
+                                const codeEl: HTMLElement | null = dom.querySelector('code');
+                                const className: string = codeEl ? codeEl.className : '';
+                                const match: RegExpMatchArray | null = className.match(/(?:^|\s)language-([^\s]+)/);
+                                return { language: match ? match[1] : '' };
+                            }
+                        }
                     ]
                 }
             }
@@ -246,6 +256,7 @@ export const codeBlockExtension: ExtensionDefinition<CodeBlockOptions> = defineE
      *
      * Behavior parity with `@tiptap/extension-code-block`:
      *   - `Mod-Alt-c`     → toggle
+     *   - `Mod-a`         → context-aware select-all (see below)
      *   - `Tab`           → indent (gated by `enableTabIndentation`)
      *   - `Shift-Tab`     → outdent (gated by `enableTabIndentation`)
      *   - `Enter`         → exit on triple-enter (gated by `exitOnTripleEnter`)
@@ -254,6 +265,15 @@ export const codeBlockExtension: ExtensionDefinition<CodeBlockOptions> = defineE
      *   - `Backspace`     → clear/convert block when cursor is at start;
      *                       delete the sole remaining character via a transaction
      *   - `Delete`        → delete the sole remaining character via a transaction
+     *
+     * **Context-aware `Mod-a` (Ctrl/Cmd + A):**
+     *   - Cursor inside a `codeBlock` → the FIRST press selects only the
+     *     active code block's content (TextSelection over the block's inner
+     *     range). Works for partial selections, empty and multi-line blocks.
+     *   - Press again while the whole active code block is selected → the
+     *     second press selects the entire editor content (`selectAll`).
+     *   - Cursor outside a `codeBlock` → the handler returns `false` and the
+     *     base keymap's existing editor-wide behavior is preserved unchanged.
      *
      * Mirrors `list-keymap.ts` exactly:
      *   - Arrow-function handlers dispatch through `this.editor.commands.*`.
@@ -330,6 +350,38 @@ export const codeBlockExtension: ExtensionDefinition<CodeBlockOptions> = defineE
         // DOM outside the NodeView's contentDOM. ProseMirror then marks the
         // whole NodeView NODE_DIRTY, skips NodeView.update() and rebuilds the
         // view (destroying the old one) even though the node is still in the doc.
+        // ── Context-aware Mod-a (Ctrl/Cmd + A) ───────────────────────────
+        //
+        // First press with the cursor inside a code block selects only the
+        // active code block's content. A second press (while the whole
+        // block is already selected) selects the entire editor. Outside a
+        // code block the handler returns `false` so the base keymap keeps
+        // its existing editor-wide behavior.
+        const onSelectAll: () => boolean = (): boolean => {
+            const editor: HeadlessEditor = this.editor;
+            if (!editor) { return false; }
+            const pmState: PMEditorState = editor.integration.getState();
+            const pmSelection: PMSelection = pmState.selection;
+
+            const depth: number = findCodeBlockDepth(pmSelection.$from);
+            if (depth === -1) { return false; }
+
+            const $blockFrom: PMResolvedPos = pmSelection.$from;
+            const blockFrom: number = $blockFrom.start(depth);
+            const blockTo: number = $blockFrom.end(depth);
+
+            // A collapsed cursor can only "cover" the block's content range
+            // when the block is empty (degenerate [from, to] == [start, end]),
+            // so `empty` selections never count as fully-selected. Inside an
+            // empty code block both presses stay scoped to the block.
+            const blockFullySelected: boolean = !pmSelection.empty &&
+                pmSelection.from <= blockFrom && pmSelection.to >= blockTo;
+            if (blockFullySelected) {
+                return editor.commands.selectAll();
+            }
+            return editor.commands.setSelection({ from: blockFrom, to: blockTo });
+        };
+
         const deleteOnlyCharacter: (backwards: boolean) => boolean = (backwards: boolean): boolean => {
             const $from: PMResolvedPos | undefined = getCodeBlockPosition();
             if (!$from || !this.editor.integration.getState().selection.empty) { return false; }
@@ -349,6 +401,7 @@ export const codeBlockExtension: ExtensionDefinition<CodeBlockOptions> = defineE
 
         return {
             'Mod-Alt-c': () => this.editor.commands.toggleCodeBlock(),
+            'Mod-a': onSelectAll,
             'Tab': onTab,
             'Shift-Tab': onShiftTab,
             'Enter': onEnter,

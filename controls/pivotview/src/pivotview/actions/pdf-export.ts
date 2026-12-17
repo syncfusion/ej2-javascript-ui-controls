@@ -581,9 +581,14 @@ export class PDFExport {
             pdfGridRow.cells.getCell(localCnt).style.backgroundBrush =
                 new PdfSolidBrush(new PdfColor(backgroundColor.r, backgroundColor.g, backgroundColor.b));
         }
-        const size: number = Number(pivotCell.style.fontSize.split('px')[0]);
-        const font: PdfFont = new PdfStandardFont(PdfFontFamily.TimesRoman, size, PdfFontStyle.Regular);
-        pdfGridRow.cells.getCell(localCnt).style.font = font;
+        const trueTypeFont: PdfTrueTypeFont = this.getConfiguredTrueTypeFont(pdfGridRow.isHeaderRow);
+        if (trueTypeFont) {
+            pdfGridRow.cells.getCell(localCnt).style.font = trueTypeFont;
+        } else {
+            const size: number = Number(pivotCell.style.fontSize.split('px')[0]);
+            const font: PdfFont = new PdfStandardFont(PdfFontFamily.TimesRoman, size, PdfFontStyle.Regular);
+            pdfGridRow.cells.getCell(localCnt).style.font = font;
+        }
         const textColor: { r: number, g: number, b: number } = PivotUtil.hexToRgb(pivotCell.style.color);
         if (textColor) {
             const brush: PdfSolidBrush = new PdfSolidBrush(new PdfColor(textColor.r, textColor.g, textColor.b));
@@ -592,9 +597,20 @@ export class PDFExport {
         return pdfGridRow;
     }
 
+    private getConfiguredTrueTypeFont(isHeader: boolean): PdfTrueTypeFont {
+        const theme: PdfThemeStyle = !isNullOrUndefined(this.gridStyle) ?
+            (isHeader ? this.gridStyle.header : this.gridStyle.record) : undefined;
+        return (theme && theme.font instanceof PdfTrueTypeFont) ? theme.font : undefined;
+    }
+
     private getFont(theme: PdfCellRenderArgs | PdfQueryCellInfoEventArgs | PdfHeaderQueryCellInfoEventArgs): PdfFont {
         if ((theme.style as PdfHeaderFooterContent).font) {
             return (theme.style as PdfHeaderFooterContent).font;
+        }
+        const configuredFont: PdfTrueTypeFont = this.getConfiguredTrueTypeFont((theme.cell as PdfGridCell).row &&
+            (theme.cell as PdfGridCell).row.isHeaderRow);
+        if (configuredFont) {
+            return configuredFont;
         }
         const fontSize: number = !isNullOrUndefined(theme.style.fontSize) ? (theme.style.fontSize * 0.80) :
             ((theme.cell as PdfGridCell)['cellStyle'].font && (theme.cell as PdfGridCell)['cellStyle'].font.fontSize)

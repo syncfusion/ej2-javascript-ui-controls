@@ -17,6 +17,13 @@ import { PdfForm } from './form/form';
 import { _ImageDecoder } from './graphics/images/image-decoder';
 import { _JpegDecoder } from './graphics/images/jpeg-decoder';
 import { _PngDecoder } from './graphics/images/png-decoder';
+import { _GifDecoder } from './graphics/images/gif-image';
+import { _BmpDecoder } from './graphics/images/bmp-image';
+import { _TiffDecoder } from './graphics/images/tiff-image';
+import { _ExifDecoder } from './graphics/images/exif-image';
+import { _readExifOrientation } from './graphics/images/image-utility';
+import { _IcoDecoder } from './graphics/images/ico-image';
+import { _WmfDecoder } from './graphics/images/wmf-image';
 import { CompressedStreamWriter } from '@syncfusion/ej2-compression';
 import { _CjkWidthTable, _PdfFontMetrics, _StandardWidthTable, _WidthTable } from './fonts/pdf-font-metrics';
 import { _OtfScript } from './enumerator';
@@ -81,18 +88,62 @@ export function _checkType(imageData: Uint8Array, header: number[]): boolean {
     return header.every((value: number, index: number) => value === imageData[<number>index]);
 }
 /**
+ * Checks for a non-placeable WMF header (type 1 or 2, header size 9 words, version 0x100 or 0x300).
+ *
+ * @private
+ * @param {Uint8Array} imageData image data.
+ * @returns {boolean} True when the data starts like a standard WMF.
+ */
+function _isStandardWmf(imageData: Uint8Array): boolean {
+    return imageData.length >= 18 && (imageData[0] === 1 || imageData[0] === 2) && imageData[1] === 0 &&
+        imageData[2] === 9 && imageData[3] === 0 && imageData[5] >= 1 && imageData[5] <= 3 && imageData[4] === 0;
+}
+/**
+ * Checks whether a JPEG carries a non-default EXIF orientation; malformed EXIF is ignored.
+ *
+ * @private
+ * @param {Uint8Array} imageData image data.
+ * @returns {boolean} True when the orientation is 2-8.
+ */
+function _hasExifOrientation(imageData: Uint8Array): boolean {
+    try {
+        return _readExifOrientation(imageData) > 1;
+    } catch (e) {
+        return false;
+    }
+}
+/**
  * Gets the image decoder.
  *
  * @private
  * @param {Uint8Array} imageData image data.
+ * @param {number} frameIndex Zero based frame index (TIFF only; other formats accept 0).
  * @returns {_ImageDecoder} Image decoder.
  */
-export function _getDecoder(imageData: Uint8Array): _ImageDecoder {
+export function _getDecoder(imageData: Uint8Array, frameIndex: number = 0): _ImageDecoder {
     let decoder: _ImageDecoder;
-    if (_checkType(imageData, [255, 216])) {
-        decoder = new _JpegDecoder(imageData);
+    const isTiff: boolean = _checkType(imageData, [73, 73, 42, 0]) || _checkType(imageData, [77, 77, 0, 42]);
+    if (frameIndex !== 0 && !isTiff && imageData && imageData.length > 1) {
+        const known: boolean = _checkType(imageData, [255, 216]) || _checkType(imageData, [137, 80, 78, 71, 13, 10, 26, 10]) ||
+            _checkType(imageData, [71, 73, 70, 56]) || _checkType(imageData, [66, 77]) || _checkType(imageData, [0, 0, 1, 0]);
+        if (known) {
+            throw new Error(`[IMAGE_INVALID_FRAME] Frame index ${frameIndex} is not valid for a single-frame image.`);
+        }
+    }
+    if (isTiff) {
+        decoder = new _TiffDecoder(imageData, frameIndex);
+    } else if (_checkType(imageData, [255, 216])) {
+        decoder = _hasExifOrientation(imageData) ? new _ExifDecoder(imageData) : new _JpegDecoder(imageData);
     } else if (_checkType(imageData, [137, 80, 78, 71, 13, 10, 26, 10])) {
         decoder = new _PngDecoder(imageData);
+    } else if (_checkType(imageData, [71, 73, 70, 56])) {
+        decoder = new _GifDecoder(imageData);
+    } else if (_checkType(imageData, [66, 77])) {
+        decoder = new _BmpDecoder(imageData);
+    } else if (_checkType(imageData, [0, 0, 1, 0])) {
+        decoder = new _IcoDecoder(imageData);
+    } else if (_checkType(imageData, [215, 205, 198, 154]) || _isStandardWmf(imageData)) {
+        decoder = new _WmfDecoder(imageData);
     } else {
         throw new Error('Unsupported image format');
     }
@@ -6533,7 +6584,6 @@ export function _compressBarcodeData(text: string): Uint8Array {
     }
     return result;
 }
-
 /**
  * Detects the significant Unicode script of the supplied text, skipping common, inherited,
  * and unknown characters.
@@ -6609,8 +6659,11 @@ export function _classifyOtfScript(code: number): _OtfScript {
     if (code >= 0x0C80 && code <= 0x0CFF) {
         return _OtfScript.kannada;
     }
-    if (code >= 0x0D00 && code <= 0x0DFF) {
+    if (code >= 0x0D00 && code <= 0x0D7F) {
         return _OtfScript.malayalam;
+    }
+    if (code >= 0x0D80 && code <= 0x0DFF) {
+        return _OtfScript.sinhala;
     }
     if (code >= 0x0E00 && code <= 0x0E7F) {
         return _OtfScript.thai;
@@ -6665,10 +6718,17 @@ export function _getIndicSplitVowel(code: number): number[] {
     case 0x09CB: return [0x09C7, 0x09BE];
     case 0x09CC: return [0x09C7, 0x09D7];
     case 0x0B4B: return [0x0B47, 0x0B3E];
+    case 0x0B48: return [0x0B47, 0x0B56];
     case 0x0B4C: return [0x0B47, 0x0B57];
     case 0x0BCA: return [0x0BC6, 0x0BBE];
     case 0x0BCB: return [0x0BC7, 0x0BBE];
     case 0x0BCC: return [0x0BC6, 0x0BD7];
+    case 0x0C48: return [0x0C46, 0x0C56];
+    case 0x0CC0: return [0x0CBF, 0x0CD5];
+    case 0x0CC7: return [0x0CC6, 0x0CD5];
+    case 0x0CC8: return [0x0CC6, 0x0CD6];
+    case 0x0CCA: return [0x0CC6, 0x0CC2];
+    case 0x0CCB: return [0x0CC6, 0x0CC2, 0x0CD5];
     case 0x0D4A: return [0x0D46, 0x0D3E];
     case 0x0D4B: return [0x0D47, 0x0D3E];
     case 0x0D4C: return [0x0D46, 0x0D57];

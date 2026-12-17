@@ -17,11 +17,13 @@ import { SchemaManager } from '../core/schema/schema-manager';
 import { PMPlugin, PMNode } from '../pm/pm-guard';
 import { DocumentMapper } from '../pm/adapters/document-mapper';
 import { parseHtmlToDocument } from '../core/schema/serialization/html-content-parser';
+import { createMarkdownParser } from '../extensions/markdown/parser/markdown-parser';
+import type { MarkdownRuntime } from '../extensions/markdown/markdown-extension';
 import { IntegrationManager } from '../pm/integration/integration-manager';
 import { EditorConfig } from '../core/model/editor-config';
-import { ExtensionManager } from '../extensions/extension-manager';
-import { CompiledExtensionArtifacts, ExtensionCompiler } from '../extensions/extension-compiler';
-import { ExtensionDefinition } from '../extensions/types';
+import { ExtensionManager } from '../core/extensions/extension-manager';
+import { CompiledExtensionArtifacts, ExtensionCompiler } from '../core/extensions/extension-compiler';
+import { ExtensionDefinition } from '../core/extensions/types';
 import { EventBus } from '../core/events/event-bus';
 import { CommandRegistry } from '../core/commands/registry';
 import { HeadlessEditor } from './headless-editor';
@@ -33,7 +35,9 @@ import { buildKeymapPlugin } from '../pm/plugins/keymap-plugin';
 import { compileInputRulesPlugin } from '../pm/plugins/input-rules-plugin';
 import { specialNodeDeletionPlugin } from '../pm/plugins/special-node-deletion-plugin';
 import { createImageUploadPlugin } from '../extensions/image/plugins/image-upload-plugin';
-import { FlattenedExtension } from '../extensions/types';
+import { ExtensionConfig, ExtensionScope, FlattenedExtension } from '../core/extensions/types';
+import { NodeDefinition } from '../core/schema/types/node-definition';
+import { createExtensionStorage, EditorStorage } from '../core/extensions/extension-storage';
 import { documentExtension, textExtension, listExtension, taskListExtension, listKeymapExtension, indentOutdentExtension, collapsibleKeymapExtension, collapsibleExtension } from '../extensions/index';
 import { DiagnosticsService } from '../core/diagnostics';
 import { UndoRedoOptions } from '../extensions/undo-redo/undo-redo';
@@ -54,6 +58,15 @@ export interface EditorBuilderOptions {
     extensionManager?: ExtensionManager;
     extensionCompiler: ExtensionCompiler;
     commandManager: CommandManager;
+    /** Per-instance extension storage. One entry for every registered extension. */
+    storage: EditorStorage;
+    /**
+     * The merged editor configuration (defaults applied). The Editor instance
+     * receives this exact object, so runtime mutations performed through
+     * `editor.setOptions()` are observable by plugins that captured a reference
+     * to it during initialization.
+     */
+    config: EditorConfig;
 }
 
 /**
@@ -73,6 +86,7 @@ export class EditorBuilder {
     private extensionCompiler: ExtensionCompiler = null;
     private diagnostics: DiagnosticsService = null;
     private commandManager: CommandManager = null;
+    private storage: EditorStorage = Object.freeze({});
     /* @hidden */
     public integration: IntegrationManager = null;
 
@@ -138,7 +152,9 @@ export class EditorBuilder {
             initialDoc: this.initialDoc,
             extensionManager: this.extensionManager,
             extensionCompiler: this.extensionCompiler,
-            commandManager: this.commandManager
+            commandManager: this.commandManager,
+            storage: this.storage,
+            config: this.config
         };
     }
 
@@ -208,6 +224,21 @@ export class EditorBuilder {
         registerInternalCommands(commandRegistry);
 
         this.extensionCompiler = new ExtensionCompiler(this.diagnostics);
+        const registered: FlattenedExtension[] = this.extensionManager.getExtensions() as FlattenedExtension[];
+        try {
+            this.storage = createExtensionStorage(registered, (name: string): ExtensionScope => {
+                const match: FlattenedExtension | undefined = registered.find(
+                    (item: FlattenedExtension): boolean => item.definition.name === name
+                );
+                return this.extensionCompiler.getOrCreateScope(name, match.definition.config);
+            });
+        } catch (error: unknown) {
+            this.storage = Object.freeze({});
+            this.extensionCompiler.clearScopes();
+            throw error;
+        }
+        this.extensionManager.setScopeResolver((name: string) => this.extensionCompiler.getScope(name));
+        this.extensionManager.runRegisterHooks();
         this.compiledArtifacts = this.extensionCompiler.compile(
             this.extensionManager.getExtensions() as FlattenedExtension[],
             commandRegistry,
@@ -253,9 +284,16 @@ export class EditorBuilder {
             return;
         }
 
-        // Try to parse config.content as HTML via schema-driven pipeline
+        // Try to parse config.content using the format named by config.contentFormat
         if (this.config.content) {
-            this.initialDoc = this._parseHtmlContent(this.config.content);
+            const format: string = this.config.contentFormat || 'json';
+            if (format === 'markdown') {
+                this.initialDoc = this._parseMarkdownContent(this.config.content);
+            } else if (format === 'html') {
+                this.initialDoc = this._parseHtmlContent(this.config.content);
+            } else {
+                this.initialDoc = this._parseJsonContent(this.config.content);
+            }
             return;
         }
 
@@ -282,7 +320,7 @@ export class EditorBuilder {
         // Construct IntegrationManager so PM state can be attached.
         this.integration = new IntegrationManager(eventBus);
 
-        this.commandManager = new CommandManager(commandRegistry, this.integration);
+        this.commandManager = new CommandManager(commandRegistry, this.integration, eventBus);
         // Build the plugin list (history, event bridges, extension plugins).
         const plugins: PMPlugin[] = this.buildPlugins(this.compiledArtifacts, eventBus, this.commandManager);
 
@@ -299,7 +337,7 @@ export class EditorBuilder {
      *   3. focusBlurPlugin        — bridges DOM focus/blur events to EventBus
      *   4. specialNodeDeletionPlugin — two-beat selection/deletion for built-in special blocks
      *   5. compileInputRulesPlugin     — text-pattern → command dispatch (NEW)
-     *   6. ...artifacts.plugins        — plugins contributed by extensions (last)
+     *   (extension plugins are appended later through `initializedPlugins()`)
      *
      * **Why History Must Be First:**
      * The history plugin tracks all editor state changes to build the undo/redo stacks.
@@ -339,9 +377,17 @@ export class EditorBuilder {
             createHistoryPlugin(undoRedoConfig),
             selectionSyncPlugin(eventBus),
             focusBlurPlugin(eventBus),
-            specialNodeDeletionPlugin(),
-            ...(this.config.enableInputRules ? [compileInputRulesPlugin(artifacts.inputRules, commandManager)] : []),
-            ...artifacts.plugins
+            specialNodeDeletionPlugin({ nodeNames: this.collectSpecialNodeNames() }),
+            compileInputRulesPlugin(
+                artifacts.inputRules,
+                commandManager,
+                (): boolean => this.config.enableInputRules !== false
+            )
+            // Extension-contributed plugins are intentionally NOT spread here:
+            // `plugins()` contributors only run in `bindEditorAndFinalize`, after
+            // this method, and are appended later via `initializedPlugins()`.
+            // Spreading `artifacts.plugins` would copy an empty array now and
+            // risk double registration if the order ever changed.
         ];
 
         if (!plugins || plugins.length === 0) {
@@ -350,6 +396,58 @@ export class EditorBuilder {
             );
         }
         return plugins;
+    }
+
+    /**
+     * Node names opted into two-step deletion by custom extensions.
+     *
+     * Only `selectNodeOnDelete === true` participates. Each such extension
+     * contributes every non-inline name from `nodes()`. A throw or a non-array
+     * result skips that extension. Built-in names stay in the plugin.
+     *
+     * @returns {string[]} Block node names to pass as `nodeNames`.
+     */
+    private collectSpecialNodeNames(): string[] {
+        const names: string[] = [];
+        const extensions: readonly FlattenedExtension[] = this.extensionManager
+            ? this.extensionManager.getExtensions()
+            : [];
+        for (const extension of extensions) {
+            const config: ExtensionConfig<object> = extension.definition.config;
+            if (config.selectNodeOnDelete !== true || !config.nodes) {
+                continue;
+            }
+            let contributed: NodeDefinition[] | undefined;
+            try {
+                const scope: ExtensionScope<object> | undefined = this.extensionCompiler.getScope(config.name);
+                contributed = config.nodes.call(scope ?? {}) as NodeDefinition[];
+            } catch (_error: unknown) {
+                contributed = undefined;
+            }
+            if (!Array.isArray(contributed)) {
+                continue;
+            }
+            for (const node of contributed) {
+                if (!node || node.inline === true || !node.name) {
+                    continue;
+                }
+                names.push(node.name);
+            }
+        }
+        return names;
+    }
+
+    /**
+     * Returns the extension-contributed plugins produced after
+     * `bindEditorAndFinalize()` has run. The caller is responsible for
+     * appending these to the live EditorState via `integration.addPlugins`,
+     * exactly like `initializedKeymapPlugin()`.
+     *
+     * @returns {PMPlugin[]} The ProseMirror plugins contributed by extensions.
+     * @hidden
+     */
+    public initializedPlugins(): PMPlugin[] {
+        return this.extensionCompiler.getPlugins();
     }
 
     /**
@@ -416,6 +514,100 @@ export class EditorBuilder {
         } catch (error) {
             this.diagnostics.warn(
                 `Failed to parse config.content HTML. Falling back to empty document. Error: ${String(error)}`
+            );
+            return this._buildDefaultDocument();
+        }
+    }
+
+    /**
+     * Parse Markdown content using the Markdown extension's parser:
+     *
+     *     Markdown (string)
+     *         ↓
+     *     createMarkdownParser(pmSchema).parse()
+     *         ↓
+     *     PM Document
+     *         ↓
+     *     DocumentMapper.fromPMDoc()
+     *         ↓
+     *     EditorDocument
+     *
+     * The Markdown extension must be registered — its parser compiles the
+     * token map from the live schema, so unregistered node types are pruned
+     * automatically. When the extension is missing, or parsing fails or
+     * yields no content, falls back to the default empty document with a
+     * diagnostic warning (mirroring the HTML path behavior).
+     *
+     * @param {string} markdown - Markdown string to parse.
+     * @returns {DocumentRoot} Parsed EditorDocument or empty document on failure.
+     * @private
+     */
+    private _parseMarkdownContent(markdown: string): DocumentRoot {
+        const markdownRuntime: Pick<MarkdownRuntime, 'allowHtml'> | undefined =
+            this.extensionCompiler.getSerializers().find(
+                (artifact: unknown): boolean =>
+                    typeof artifact === 'object' && artifact !== null &&
+                    typeof (artifact as { createParser?: unknown }).createParser === 'function'
+            ) as Pick<MarkdownRuntime, 'allowHtml'> | undefined;
+        if (!markdownRuntime) {
+            this.diagnostics.warn(
+                'config.contentFormat \'markdown\' requires the Markdown extension. ' +
+                'Falling back to empty document.'
+            );
+            return this._buildDefaultDocument();
+        }
+        try {
+            const pmDoc: PMNode = createMarkdownParser(this.extensionCompiler.pmSchema, {
+                allowHtml: markdownRuntime.allowHtml
+            }).parse(markdown);
+            if (!pmDoc || pmDoc.childCount === 0) {
+                this.diagnostics.warn('config.content Markdown parsed to an empty document.');
+                return this._buildDefaultDocument();
+            }
+            return DocumentMapper.fromPMDoc(pmDoc);
+        } catch (error) {
+            this.diagnostics.warn(
+                `Failed to parse config.content Markdown. Falling back to empty document. Error: ${String(error)}`
+            );
+            return this._buildDefaultDocument();
+        }
+    }
+
+    /**
+     * Parse JSON content into a `DocumentRoot`:
+     *
+     *     JSON (string)
+     *         ↓
+     *     JSON.parse()
+     *         ↓
+     *     DocumentRoot
+     *
+     * Expects a serialized `DocumentRoot` (a `type: 'document'` node or an
+     * array of `EditorNode`s). When parsing fails, or the result is not a
+     * document-shaped object, falls back to the default empty document with
+     * a diagnostic warning (mirroring the HTML and Markdown paths).
+     *
+     * @param {string} json - Serialized document JSON to parse.
+     * @returns {DocumentRoot} Parsed EditorDocument or empty document on failure.
+     * @private
+     */
+    private _parseJsonContent(json: string): DocumentRoot {
+        try {
+            const parsed: unknown = JSON.parse(json);
+            if (Array.isArray(parsed)) {
+                return { type: 'document', attrs: {}, children: parsed } as DocumentRoot;
+            }
+            if (parsed && typeof parsed === 'object' &&
+                (parsed as { type?: unknown }).type === 'document') {
+                return parsed as DocumentRoot;
+            }
+            this.diagnostics.warn(
+                'config.content JSON is not a document-shaped value. Falling back to empty document.'
+            );
+            return this._buildDefaultDocument();
+        } catch (error) {
+            this.diagnostics.warn(
+                `Failed to parse config.content JSON. Falling back to empty document. Error: ${String(error)}`
             );
             return this._buildDefaultDocument();
         }

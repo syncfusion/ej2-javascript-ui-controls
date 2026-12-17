@@ -102,15 +102,14 @@ export const documentPaste: string = 'document-paste';
 /** @private */
 export const cellMouseDown: string = 'cell-mouse-down';
 
-/**
- * Notification routing keys for WebMcpAdapter pub/sub via Component.notify/on.
- */
 /** @private */
 export const interactionEnd: string = 'interactionEnd';
+
+/**
+ * scrollChange event
+ */
 /** @private */
-export const getWebMcpTools: string = 'getWebMcpTools';
-/** @private */
-export const registerWebMcpTools: string = 'registerWebMcpTools';
+export const scrollChange: string = 'scrollChange';
 /** @private */
 export const renderSummaryCell: string = 'renderSummaryCell';
 /** @private */

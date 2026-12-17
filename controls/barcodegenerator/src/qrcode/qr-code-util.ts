@@ -1,9 +1,11 @@
 import { BaseAttributes } from '../barcode/rendering/canvas-interface';
 import { MarginModel } from '../barcode/primitives/margin-model';
-import { QRInputMode, QRCodeVersion, ErrorCorrectionLevel, QuietZone } from '../barcode/enum/enum';
+import { QRInputMode, QRCodeVersion, ErrorCorrectionLevel, QuietZone, BarcodeSizeMode } from '../barcode/enum/enum';
 import { PdfQRBarcodeValues } from './qr-barcode-values';
 import { ErrorCorrectionCodewords } from './qr-error-correction';
 import { createMeasureElements, measureText } from '../barcode/utility/dom-util';
+import { getActualXDimension2D } from '../barcode/utility/barcode-util';
+import { isExplicitSizing, isValidXDimensionValue } from '../barcode/utility/sizing-util';
 import { Size } from '../barcode/primitives/size';
 import { DisplayTextModel } from '../barcode/primitives/displaytext-model';
 import { BarcodeRenderer } from '../barcode/rendering/renderer';
@@ -68,7 +70,16 @@ export class QRCode {
 
     private isXdimension: boolean = false;
 
-    private mXDimension: number = 1;
+    private mXDimension: number;
+
+    private mSizeMode: BarcodeSizeMode;
+
+    /**
+     * The value selected by the sizing algorithm and used for rendering.\
+     * Retained internally so layout stays consistent and tests can assert it.
+     * @private
+     */
+    public actualXDimension: number;
 
     /**
      * Get or Private set the XDimension values.
@@ -87,6 +98,36 @@ export class QRCode {
      */
     public set XDimension(value: number) {
         this.mXDimension = value;
+    }
+
+    /**
+     * Get or Private set the size mode ('Fit' or 'XDimension').
+     *
+     * @returns {BarcodeSizeMode}Get the size mode.
+     * @private
+     */
+    public get SizeMode(): BarcodeSizeMode {
+        return this.mSizeMode;
+    }
+    /**
+     * Get or Private set the size mode ('Fit' or 'XDimension').
+     *
+     * @param {BarcodeSizeMode} value - The size mode.
+     * @private
+     */
+    public set SizeMode(value: BarcodeSizeMode) {
+        this.mSizeMode = value;
+    }
+
+    /**
+     * Reports whether the configured xDimension is usable.\
+     * A value is required in XDimension mode; when specified, it must be finite and greater than 0.
+     *
+     * @returns {boolean} true when the xDimension is valid.
+     * @private
+     */
+    public isValidXDimension(): boolean {
+        return !isExplicitSizing(this.mSizeMode, this.mXDimension) || isValidXDimensionValue(this.mXDimension);
     }
 
 
@@ -183,6 +224,176 @@ export class QRCode {
      *  @private
      */
     public draw(
+        char: string, canvas: HTMLElement, height: number, width: number,
+        margin?: MarginModel, displayText?: DisplayTextModel, mode?: boolean, foreColor?: string, logo?: QRCodeLogoModel):
+        boolean {
+        if (!isExplicitSizing(this.mSizeMode, this.mXDimension)) {
+            return this.drawLegacy(char, canvas, height, width, margin, displayText, mode, foreColor, logo);
+        }
+        this.isSvgMode = mode;
+        this.generateValues();
+        if (this.validInput && this.isValidXDimension()) {
+            const quietZone: number = QuietZone.All;
+            const moduleCount: number = this.mNoOfModules + 2 * quietZone;
+            let dimension: number = this.XDimension;
+            let x: number;
+            let y: number;
+            let textBounds: BaseAttributes;
+            
+            // Determine dimension based on sizeMode
+            if (this.mSizeMode === 'XDimension') {
+                // XDimension mode: always use the configured xDimension value directly
+                dimension = this.mXDimension;
+                this.actualXDimension = dimension;
+                
+                // Position at margin start
+                x = margin.left;
+                y = margin.top;
+                
+                // For XDimension mode, draw display text at margin with no size constraints
+                textBounds = this.drawDisplayText(
+                    canvas as HTMLCanvasElement, x, y, moduleCount * dimension,
+                    Number.MAX_VALUE, displayText, char, margin, foreColor);
+                
+                // Adjust y position after display text if needed
+                if (displayText.position === 'Top') {
+                    y += textBounds.height;
+                }
+            } else {
+                // Fit mode: fit the symbol within available bounds
+                const actualWidth: number = width - (margin.left + margin.right);
+                let actualHeight: number = height - (margin.top + margin.bottom);
+                let size: number = (actualWidth >= actualHeight) ? actualHeight : actualWidth;
+                
+                // Initial positioning for display text
+                x = (actualWidth >= size) ? (actualWidth - size) / 2 : 0;
+                y = (actualHeight >= size) ? (actualHeight - size) / 2 : 0;
+                y += margin.top;
+                x += margin.left;
+                
+                textBounds = this.drawDisplayText(
+                    canvas as HTMLCanvasElement, x, y, size,
+                    actualHeight, displayText, char, margin, foreColor);
+                actualHeight -= (textBounds.height);
+                
+                if (displayText.margin.bottom > 0) {
+                    if (displayText.position === 'Top') {
+                        y += (displayText.margin.bottom);
+                        actualHeight -= (displayText.margin.bottom);
+                    } else {
+                        actualHeight -= displayText.margin.bottom;
+                    }
+                }
+                if (displayText.margin.top > 0) {
+                    if (displayText.position === 'Top') {
+                        y += (displayText.margin.top);
+                        actualHeight -= (displayText.margin.top);
+                    } else {
+                        actualHeight -= displayText.margin.top;
+                    }
+                }
+                size = (actualWidth >= actualHeight) ? actualHeight : actualWidth;
+                
+                // Get the fitted dimension
+                try {
+                    this.actualXDimension = getActualXDimension2D(
+                        this.mSizeMode, this.mXDimension, actualWidth, actualHeight, moduleCount, moduleCount);
+                } catch (e) {
+                    // No fitting whole-pixel module size >= 1 px: fail without rendering.
+                    this.mModuleValue = undefined;
+                    this.mDataAllocationValues = undefined;
+                    return false;
+                }
+                dimension = this.actualXDimension;
+                
+                // Center the symbol within available space
+                const symbolSize: number = moduleCount * dimension;
+                x = ((actualWidth - symbolSize) / 2) + margin.left;
+                y = ((actualHeight - symbolSize) / 2) + margin.top;
+            }
+
+            // Calculations to place the logo in the center of the QR code.
+            let imageBound: Rect = null;
+            let imageAttributes: BaseAttributes = null;
+            if (logo !== null && logo.imageSource !== '') {
+                const symbolSize: number = moduleCount * dimension;
+                const qrsize: number = symbolSize - (((2 * quietZone) + 1) * dimension);
+                const sizeRatio: number = 0.3;
+                const imgwidth: number = logo.width ? Math.min(logo.width, qrsize * sizeRatio) : qrsize * sizeRatio;
+                const imgheight: number = logo.height ? Math.min(logo.height, qrsize * sizeRatio) : qrsize * sizeRatio;
+                const ximg: number = (x + (quietZone * dimension)) + (qrsize / 2) - (imgwidth / 2);
+                const yimg: number = (y + (quietZone * dimension)) + (qrsize / 2) - (imgheight / 2);
+
+                imageAttributes = {
+                    x: ximg,
+                    y: yimg,
+                    width: imgwidth,
+                    height: imgheight,
+                    color: 'transparent',
+                    imageSource: logo.imageSource
+                };
+
+                imageBound = {
+                    x: imageAttributes.x,
+                    y: imageAttributes.y,
+                    width: imageAttributes.width,
+                    height: imageAttributes.height
+                };
+            }
+
+            this.isXdimension = true;
+            width = (this.mNoOfModules + 2 * quietZone) * dimension;
+            height = (this.mNoOfModules + 2 * quietZone) * dimension;
+            if (this.mSizeMode === 'XDimension') {
+                this.getInstance(canvas.id).expandRootElement(
+                    canvas, x + width + margin.right, y + height + margin.bottom);
+            }
+
+            const w: number = this.mNoOfModules + 2 * quietZone;
+            const h: number = this.mNoOfModules + 2 * quietZone;
+
+            const optionsCollection: BaseAttributes[] = [];
+            const startX: number = x;  // Save starting x position
+
+            for (let i: number = 0; i < w; i++) {
+                for (let j: number = 0; j < h; j++) {
+                    let color: string;
+                    color = (this.mModuleValue[parseInt(i.toString(), 10)][parseInt(j.toString(), 10)].isBlack) ? foreColor : 'white';
+
+                    if (this.mDataAllocationValues[parseInt(j.toString(), 10)][parseInt(i.toString(), 10)].isFilled) {
+                        if (this.mDataAllocationValues[parseInt(j.toString(), 10)][parseInt(i.toString(), 10)].isBlack) {
+                            color = foreColor;
+                        }
+                    }
+                    if (color !== 'white') {
+                        const options: BaseAttributes = this.getBaseAttributes(
+                            dimension, dimension, x,
+                            displayText.position === 'Bottom' ? y : y + textBounds.height / 2, color);
+                        // To exclude options, if it is contained by imageBounds region.
+                        const currentBound: Rect = { x: options.x, y: options.y, width: dimension, height: dimension};
+                        if (imageBound == null || !this.containsRect(imageBound, currentBound)) {
+                            optionsCollection.push(options);
+                        }
+                    }
+                    x = x + dimension;
+                }
+                y = y + dimension;
+                x = startX;  // Reset to starting x for next row
+            }
+            this.drawImage(canvas as HTMLCanvasElement, optionsCollection);
+            if (imageAttributes) {
+                this.drawImage(canvas as HTMLCanvasElement, [imageAttributes] as any);
+            }
+
+            this.mModuleValue = undefined;
+            this.mDataAllocationValues = undefined;
+            return true;
+        } else {
+            return false;
+        }
+    }
+
+    private drawLegacy(
         char: string, canvas: HTMLElement, height: number, width: number,
         margin?: MarginModel, displayText?: DisplayTextModel, mode?: boolean, foreColor?: string, logo?: QRCodeLogoModel):
         boolean {

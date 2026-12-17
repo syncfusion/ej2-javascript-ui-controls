@@ -14,6 +14,7 @@ export interface ResolvedCustomWidget {
     matchKind: CustomWidgetMatchKind;
 }
 
+// eslint-disable-next-line valid-jsdoc, jsdoc/require-param, jsdoc/require-returns
 /**
  * @private
  */

@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-richtexteditor/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-richtexteditor)
-
 # JavaScript Rich Text Editor | JavaScript Markdown Editor
 
 > **Using this package with an AI coding agent**

@@ -10,10 +10,10 @@
  *   the link when no range is selected
  */
 
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { MarkDefinition } from '../../core/schema/types/mark-definition';
 import type { AttributeDefinition } from '../../core/schema/types/attribute-definition';
-import { ExtensionOptions, ExtensionDefinition, ExtensionDOMSpecs, ExtensionScope, DOMOutputDescriptor, InputRuleDefinition } from '../types';
+import { ExtensionOptions, ExtensionDefinition, ExtensionDOMSpecs, ExtensionScope, DOMOutputDescriptor, InputRuleDefinition } from '../../core/extensions/types';
 import { setLinkCommand } from './commands/set-link';
 import { unsetLinkCommand } from './commands/unset-link';
 import type { Command } from '../../core/commands/types';

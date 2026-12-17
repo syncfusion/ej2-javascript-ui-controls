@@ -1,4 +1,4 @@
-import { ChildProperty, Property, Complex, Collection } from '@syncfusion/ej2-base';import { ZIndex, Anchor, BorderType, SizeType } from '../utils/enum';import { Font, Border, Accessibility, Margin, StackLabelsFont } from '../../common/model/base';import { BorderModel, FontModel, AccessibilityModel, MarginModel, StackLabelsFontModel } from '../../common/model/base-model';import { Units, Alignment, Regions, Position, TextOverflow, ScrollbarPosition } from '../../common/utils/enum';
+import { ChildProperty, Property, Complex, Collection } from '@syncfusion/ej2-base';import { ZIndex, Anchor, BorderType, SizeType, AxisBreakLineType } from '../utils/enum';import { Font, Border, Accessibility, Margin, StackLabelsFont } from '../../common/model/base';import { BorderModel, FontModel, AccessibilityModel, MarginModel, StackLabelsFontModel } from '../../common/model/base-model';import { Units, Alignment, Regions, Position, TextOverflow, ScrollbarPosition } from '../../common/utils/enum';
 
 /**
  * Interface for a class ChartAnnotationSettings
@@ -553,7 +553,7 @@ export interface ScrollbarSettingsModel {
      * * `Right`: Places the scrollbar on the right side of the chart. Applicable only for vertical scrollbars.
      * * `PlaceNextToAxisLine`: Places the scrollbar next to the axis line.
      *
-     * @default 'PlaceNextToAxisLine'
+     * @default 'PlaceNextToAxisLine'
      */
     position?: ScrollbarPosition;
 
@@ -685,5 +685,107 @@ export interface StackLabelSettingsModel {
      *
      */
     font?: StackLabelsFontModel;
+
+}
+
+/**
+ * Interface for a class AxisBreakSettings
+ */
+export interface AxisBreakSettingsModel {
+
+    /**
+     * Enables or disables this break. When false, the range stays on the axis.
+     *
+     * @default false
+     */
+    enable?: boolean;
+
+    /**
+     * Start of the hidden range. For a DateTime axis it accepts a Date, an ISO string or a timestamp.
+     *
+     * @default null
+     * @aspType object
+     */
+    start?: Object;
+
+    /**
+     * End of the hidden range. It must be greater than the start.
+     *
+     * @default null
+     * @aspType object
+     */
+    end?: Object;
+
+    /**
+     * Width, in pixels, of the gap between the two segments. 0 joins the segments with only the marker lines.
+     *
+     * @default 10
+     */
+    gap?: number;
+
+    /**
+     * Shape of the two marker lines drawn at the edges of the gap.
+     *
+     * @default 'Wave'
+     */
+    lineType?: AxisBreakLineType;
+
+    /**
+     * Fill of the gap area. When null or transparent, the gap is removed: the series is clipped out of it and the chart background is drawn over labels and markers.
+     * When set, the fill is drawn above the series at the configured `opacity` and the content beneath stays visible.
+     *
+     * @default null
+     */
+    fill?: string;
+
+    /**
+     * Opacity of the gap fill. It applies only when `fill` is set; the content behind the gap stays visible through it.
+     * When `fill` is null or transparent, the gap is fully removed.
+     *
+     * @default 0.9
+     */
+    opacity?: number;
+
+    /**
+     * Stroke of the marker lines. A null color uses the axis line color of the theme.
+     */
+    border?: BorderModel;
+
+    /**
+     * Height, in pixels, of a wave or zigzag. Ignored for Straight, Curve and None.
+     *
+     * @default 4
+     */
+    amplitude?: number;
+
+    /**
+     * Number of waves or zigzag peaks across the plot area. When null, one cycle per 20 px is used.
+     *
+     * @default null
+     */
+    frequency?: number;
+
+    /**
+     * Repeats the break at a fixed interval.
+     *
+     * @default false
+     */
+    isRepeat?: boolean;
+
+    /**
+     * Interval between repeats, in axis units. For a DateTime axis it is in milliseconds.
+     *
+     * @default null
+     * @aspType object
+     */
+    repeatEvery?: Object;
+
+    /**
+     * Last value at which a repeat may start. When null, the break repeats up to the axis maximum.
+     *
+     * @default null
+     * @aspType object
+     */
+    repeatUntil?: Object;
 
 }

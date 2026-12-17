@@ -89,3 +89,26 @@ export function normalizeImportOptions(value: number): NormalizedImportOptions {
     }
     return { mode, list };
 }
+
+/**
+ * The stored flag value for an options value: one formatting flag plus at most one list flag.
+ *
+ * @param {number | NormalizedImportOptions} value - A valid options value or its normalized form.
+ * @returns {ImportOptions} The stored value.
+ * @private
+ */
+export function storedImportOptions(value: number | NormalizedImportOptions): ImportOptions {
+    const n: NormalizedImportOptions = typeof value === 'number' ? normalizeImportOptions(value) : value;
+    const modes: Record<NormalizedImportOptions['mode'], ImportOptions> = {
+        destination: ImportOptions.UseDestinationStyles,
+        merge: ImportOptions.MergeFormatting,
+        textOnly: ImportOptions.KeepTextOnly,
+        source: ImportOptions.KeepSourceFormatting
+    };
+    const lists: Record<NormalizedImportOptions['list'], number> = {
+        none: 0,
+        continue: ImportOptions.ListContinueNumbering,
+        restart: ImportOptions.ListRestartNumbering
+    };
+    return modes[n.mode] | lists[n.list];
+}

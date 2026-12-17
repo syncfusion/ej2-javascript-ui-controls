@@ -16,4 +16,5 @@ export * from './utility/path-util';
 export * from './render';
 export * from './document-canvas';
 export * from './text-helper';
+export * from './pdf-canvas';
 

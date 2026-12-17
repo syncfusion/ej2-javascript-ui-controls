@@ -6,7 +6,7 @@ import { completeAction, BeforeWrapEventArgs, getLines, getExcludedColumnWidth, 
 import { positionAutoFillElement, colWidthChanged, getLineHeight, updateWrapCell, ExtendedSpreadsheet } from '../common/index';
 import { spreadsheetDestroyed } from '../common/index';
 import { SheetModel, getCell, CellModel, wrap as wrapText, wrapEvent, getRow, getRowsHeight, Workbook, ApplyCFArgs, applyCF, RowModel, isReadOnlyCells, RichTextModel } from '../../workbook/index';
-import { getRowHeight, getAddressFromSelectedRange, beginAction, isHiddenRow, isHiddenCol } from '../../workbook/index';
+import { getRowHeight, getAddressFromSelectedRange, beginAction, isHiddenRow, isHiddenCol, getRangeIndexes } from '../../workbook/index';
 
 
 /**
@@ -248,6 +248,19 @@ export class WrapText {
             this.parent.notify(readonlyAlert, null);
             args.cancel = true;
             return;
+        }
+        if (!args.wrap) {
+            const sheet: SheetModel = this.parent.getActiveSheet();
+            const range: number[] = getRangeIndexes(args.range);
+            for (let i: number = range[0]; i <= range[2]; i++) {
+                for (let j: number = range[1]; j <= range[3]; j++) {
+                    const cell: CellModel = getCell(i, j, sheet, false, true);
+                    if (cell && cell.style && cell.style.textAlign === 'justify') {
+                        args.cancel = true;
+                        return;
+                    }
+                }
+            }
         }
         const eventArgs: BeforeWrapEventArgs = { address: args.address, wrap: args.wrap, cancel: false };
         this.parent.notify(beginAction, { action: 'beforeWrap', eventArgs: eventArgs });

@@ -7,7 +7,7 @@ import { CellType, Action } from '../base/enum';
 import { Cell } from '../models/cell';
 import { RowModelGenerator } from '../services/row-model-generator';
 import { GroupSummaryModelGenerator, CaptionSummaryModelGenerator } from '../services/summary-model-generator';
-import { getForeignData, getUid, getCollapsedRowsCount } from '../../grid/base/util';
+import { getForeignData, getUid, isCaptionOpenByDefault } from '../../grid/base/util';
 import * as events from '../base/constant';
 /**
  * GroupModelGenerator is used to generate group caption rows and data rows.
@@ -21,6 +21,7 @@ export class GroupModelGenerator extends RowModelGenerator implements IModelGene
     public index: number = 0;
     private infiniteChildCount: number = 0;
     private isInfiniteScroll: boolean;
+    private lastInfiniteBlock: { length: number };
     private renderInfiniteAgg: boolean = true;
 
     private summaryModelGen: GroupSummaryModelGenerator;
@@ -48,7 +49,7 @@ export class GroupModelGenerator extends RowModelGenerator implements IModelGene
             this.getGroupedRecords(0, data[parseInt(i.toString(), 10)], (<Group>data).level, i, undefined, this.rows.length);
         }
         this.index = 0;
-        if (this.parent.isCollapseStateEnabled()) {
+        if (this.parent.isCollapseStateEnabled() || this.hasPartialExpansion()) {
             this.ensureRowVisibility();
         }
         return this.rows;
@@ -58,25 +59,44 @@ export class GroupModelGenerator extends RowModelGenerator implements IModelGene
         if (requestType && this.parent.domVirtualClearActions.indexOf(requestType) !== -1) {
             this.parent.clearDomVirtualRowCache();
         }
-        if (this.parent.domRowObj.size === 0) {
-            this.isInfiniteScroll = false;
+        // An infinite scroll block is appended to the cached rows. A group that continues from the previous block
+        // reuses its caption (see getPreCaption), so the block's data rows follow the earlier rows of that group.
+        const isInfiniteAppend: boolean = requestType === 'infiniteScroll' && this.parent.enableInfiniteScrolling
+            && this.parent.domRowObj.size > 0;
+        if (isInfiniteAppend && data === this.lastInfiniteBlock) {
+            return;
+        }
+        if (this.parent.domRowObj.size === 0 || isInfiniteAppend) {
+            const cachedRows: Row<Column>[] = isInfiniteAppend ? this.getDomCachedRows() : [];
+            this.isInfiniteScroll = isInfiniteAppend;
             this.rows = [];
-            this.index = this.parent.pinnedTopRowModels.length;
+            this.index = isInfiniteAppend ? cachedRows.filter((row: Row<Column>) => row.isDataRow).length
+                : this.parent.pinnedTopRowModels.length;
             for (let i: number = 0, len: number = data.length; i < len; i++) {
                 this.infiniteChildCount = 0;
                 this.renderInfiniteAgg = true;
                 this.getGroupedRecords(0, data[parseInt(i.toString(), 10)], (<Group>data).level, i, undefined, this.rows.length);
             }
             this.index = 0;
-            if (this.parent.isCollapseStateEnabled()) {
+            if (this.parent.isCollapseStateEnabled() || this.hasPartialExpansion()) {
                 this.ensureRowVisibility();
             }
-            this.parent.domRowObj.clear();
+            const startKey: number = isInfiniteAppend ? cachedRows.length : 0;
+            if (!isInfiniteAppend) {
+                this.parent.domRowObj.clear();
+            }
+            this.lastInfiniteBlock = isInfiniteAppend ? data : undefined;
             this.rows.forEach((row: Row<Column>, idx: number) => {
-                this.parent.domRowObj.set(idx, row);
+                this.parent.domRowObj.set(startKey + idx, row);
                 this.parent.notify(events.applyDomVirtualRowHeight, { row: row });
             });
         }
+    }
+
+    private getDomCachedRows(): Row<Column>[] {
+        const cached: Row<Column>[] = [];
+        this.parent.domRowObj.forEach((row: Row<Column>) => { cached.push(row); });
+        return cached;
     }
 
     private generateDomVirtualGroupRows(
@@ -96,14 +116,37 @@ export class GroupModelGenerator extends RowModelGenerator implements IModelGene
      * @returns {Row<Column>[]} flat list of visible rows
      * @hidden
      */
+    private hasPartialExpansion(): boolean {
+        const settings: { defaultExpanded?: boolean | number, isGroupOpenByDefault?: Function } = this.parent.groupSettings;
+        return !!(settings && (settings.defaultExpanded !== null && settings.defaultExpanded !== undefined
+            || typeof settings.isGroupOpenByDefault === 'function'));
+    }
+
     public getVisibleGroupRows(): Row<Column>[] {
         const totalRows: Row<Column>[] = [];
         const actualRows: Row<Column>[] = [];
-        this.parent.domRowObj.forEach((row: Row<Column>) => { actualRows.push(row); });
+        const byUid: { [key: string]: Row<Column> } = {};
+        this.parent.domRowObj.forEach((row: Row<Column>) => {
+            actualRows.push(row);
+            byUid[row.uid] = row;
+        });
+        const collapsedAncestor: (row: Row<Column>) => boolean = (row: Row<Column>): boolean => {
+            let parent: Row<Column> = row.parentUid ? byUid[row.parentUid] : null;
+            while (parent) {
+                if (parent.isCaptionRow && !parent.isExpand) {
+                    return true;
+                }
+                parent = parent.parentUid ? byUid[parent.parentUid] : null;
+            }
+            return false;
+        };
         for (let i: number = 0; i < actualRows.length; i++) {
-            totalRows.push(actualRows[parseInt(i.toString(), 10)]);
-            if (!actualRows[parseInt(i.toString(), 10)].isExpand && actualRows[parseInt(i.toString(), 10)].isCaptionRow) {
-                i += getCollapsedRowsCount(actualRows[parseInt(i.toString(), 10)], this.parent);
+            const row: Row<Column> = actualRows[parseInt(i.toString(), 10)];
+            if (!collapsedAncestor(row)) {
+                row.visible = true;
+                totalRows.push(row);
+            } else {
+                row.visible = false;
             }
         }
         return totalRows;
@@ -114,7 +157,8 @@ export class GroupModelGenerator extends RowModelGenerator implements IModelGene
     }
 
     private getGroupedRecords(
-        index: number, data: GroupedData, raw?: Object, parentid?: number, childId?: number, tIndex?: number, parentUid?: string): void {
+        index: number, data: GroupedData, raw?: Object, parentid?: number, childId?: number, tIndex?: number,
+        parentUid?: string, path?: Array<{ field: string, key: Object }>): void {
         const level: number = <number>raw;
         if (isNullOrUndefined(data.items)) {
             if (isNullOrUndefined(data.GroupGuid)) {
@@ -127,7 +171,10 @@ export class GroupModelGenerator extends RowModelGenerator implements IModelGene
             }
         } else {
             let preCaption: Row<Column>;
-            const captionRow: Row<Column> = this.generateCaptionRow(data, index, parentid, childId, tIndex, parentUid);
+            const captionPath: Array<{ field: string, key: Object }> =
+                (path || []).concat([{ field: data.field, key: data.key }]);
+            const captionRow: Row<Column> = this.generateCaptionRow(
+                data, index, parentid, childId, tIndex, parentUid, captionPath);
             if (this.isInfiniteScroll) {
                 preCaption = this.getPreCaption(index, (<{ key?: string | Date }>captionRow.data).key);
             }
@@ -136,8 +183,11 @@ export class GroupModelGenerator extends RowModelGenerator implements IModelGene
             } else {
                 captionRow.uid = preCaption.uid;
             }
-            if (data.items && (data.items as Object[]).length) {
-                this.getGroupedRecords(index + 1, data.items, data.items.level, parentid, index + 1, this.rows.length, captionRow.uid);
+            // Collapsed captions keep children out of the row model until expand.
+            // The grouped payload stays on the caption so expand can render those rows later.
+            if (captionRow.isExpand && data.items && (data.items as Object[]).length) {
+                this.getGroupedRecords(
+                    index + 1, data.items, data.items.level, parentid, index + 1, this.rows.length, captionRow.uid, captionPath);
             }
             if (this.parent.aggregates.length && this.isRenderAggregate(captionRow)) {
                 const rowCnt: number = this.rows.length;
@@ -166,7 +216,9 @@ export class GroupModelGenerator extends RowModelGenerator implements IModelGene
     }
 
     private getPreCaption(indent: number, key: string | Date): Row<Column> {
-        const rowObj: Row<Column>[] = [...this.parent.getRowsObject(), ...this.rows];
+        const loadedRows: Row<Column>[] = this.parent.enableDomVirtualization ? this.getDomCachedRows()
+            : this.parent.getRowsObject();
+        const rowObj: Row<Column>[] = [...loadedRows, ...this.rows];
         let preCap: Row<Column>; this.infiniteChildCount = 0;
         let i: number = rowObj.length;
         while (i--) {
@@ -189,7 +241,7 @@ export class GroupModelGenerator extends RowModelGenerator implements IModelGene
     private getCaptionRowCells(field: string, indent: number, data: Object): Cell<Column>[] {
         const cells: Cell<Column>[] = []; let visibles: Cell<Column>[] = [];
         let column: Column = this.parent.getColumnByField(field); const indexes: number[] = this.parent.getColumnIndexesInView();
-        if (this.parent.enableColumnVirtualization) {
+        if (this.parent.enableColumnVirtualization || this.parent.isColumnDomVirtualization()) {
             column = (<Column[]>this.parent.columns).filter((c: Column) => c.field === field)[0];
         }
         const groupedLen: number = this.parent.groupSettings.columns.length; const gObj: IGrid = this.parent;
@@ -242,11 +294,13 @@ export class GroupModelGenerator extends RowModelGenerator implements IModelGene
      * @param {number} childID - specifies the childID
      * @param {number} tIndex - specifies the TIndex
      * @param {string} parentUid - specifies the ParentUid
+     * @param {Object[]} path - specifies the ancestor-to-current group path
      * @returns {Row<Column>} returns the Row object
      * @hidden
      */
     public generateCaptionRow(
-        data: GroupedData, indent: number, parentID?: number, childID?: number, tIndex?: number, parentUid?: string): Row<Column> {
+        data: GroupedData, indent: number, parentID?: number, childID?: number, tIndex?: number,
+        parentUid?: string, path?: Array<{ field: string, key: Object }>): Row<Column> {
         const options: IRow<Column> = {};
         const records: string = 'records';
         const col: Column = this.parent.getColumnByField(data.field);
@@ -255,7 +309,8 @@ export class GroupModelGenerator extends RowModelGenerator implements IModelGene
             (<GroupedData>options.data).field = data.field;
         }
         options.isDataRow = false;
-        options.isExpand = !this.parent.groupSettings.enableLazyLoading && !this.parent.isCollapseStateEnabled();
+        options.isExpand = !this.parent.groupSettings.enableLazyLoading && !this.parent.isCollapseStateEnabled()
+            && isCaptionOpenByDefault(this.parent, indent + 1, data.field, data.key, path || []);
         options.parentGid = parentID;
         options.childGid = childID;
         options.tIndex = tIndex;
@@ -342,14 +397,25 @@ export class GroupModelGenerator extends RowModelGenerator implements IModelGene
     }
 
     public ensureRowVisibility(): void {
+        const byUid: { [key: string]: Row<object> } = {};
         for (let i: number = 0; i < this.rows.length; i++) {
             const row: Row<object> = this.rows[parseInt(i.toString(), 10)];
-            if (!row.isCaptionRow) { continue; }
-            for (let j: number = i + 1; j < this.rows.length; j++) {
-                const childRow: Row<object> = this.rows[parseInt(j.toString(), 10)];
-                if (row.uid === childRow.parentUid) {
-                    this.rows[parseInt(j.toString(), 10)].visible = row.isExpand;
+            byUid[row.uid] = row;
+        }
+        const collapsedAncestor: (row: Row<object>) => boolean = (row: Row<object>): boolean => {
+            let parent: Row<object> = row.parentUid ? byUid[row.parentUid] : null;
+            while (parent) {
+                if (parent.isCaptionRow && !parent.isExpand) {
+                    return true;
                 }
+                parent = parent.parentUid ? byUid[parent.parentUid] : null;
+            }
+            return false;
+        };
+        for (let i: number = 0; i < this.rows.length; i++) {
+            const row: Row<object> = this.rows[parseInt(i.toString(), 10)];
+            if (collapsedAncestor(row)) {
+                row.visible = false;
             }
         }
     }

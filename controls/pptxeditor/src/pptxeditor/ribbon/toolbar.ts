@@ -36,6 +36,7 @@ import { RibbonGroupInfo, RibbonItemInfo, RibbonTabInfo } from './types';
  * {@link destroy} during `refresh()` and component destruction.
  *
  * @constructor
+ * @private
  */
 export class Toolbar {
     /** Editor host that renders the ribbon feature. */
@@ -73,6 +74,7 @@ export class Toolbar {
      *
      * @param {HTMLElement} container - Shell `.ej2-pptx-ribbon` host
      * @returns {void}
+     * @private
      */
     public initialize(container: HTMLElement): void {
         if (!this.parent.enableToolbar) {
@@ -93,6 +95,7 @@ export class Toolbar {
      * Whether the module currently owns a mounted ribbon.
      *
      * @returns {boolean} True when the ribbon DOM is live
+     * @private
      */
     public isMounted(): boolean {
         return this.ribbon !== null;
@@ -103,6 +106,7 @@ export class Toolbar {
      *
      * @param {boolean} rtl - Whether the ribbon renders right-to-left
      * @returns {void}
+     * @private
      */
     public setRtl(rtl: boolean): void {
         if (this.ribbon) {
@@ -114,6 +118,7 @@ export class Toolbar {
      * Re-renders the mounted ribbon after a source or property change.
      *
      * @returns {void}
+     * @private
      */
     public refresh(): void {
         if (this.ribbon) {
@@ -125,6 +130,7 @@ export class Toolbar {
      * Refreshes tab/state info projected onto the ribbon items.
      *
      * @returns {void}
+     * @private
      */
     public refreshInfo(): void {
         if (this.ribbon) {
@@ -136,6 +142,7 @@ export class Toolbar {
      * Refreshes enabled/disabled action state on the ribbon items.
      *
      * @returns {void}
+     * @private
      */
     public refreshActionState(): void {
         if (this.ribbon) {
@@ -148,6 +155,7 @@ export class Toolbar {
      * current slide text selection.
      *
      * @returns {void}
+     * @private
      */
     public refreshSelectionState(): void {
         if (this.ribbon) {
@@ -156,9 +164,43 @@ export class Toolbar {
     }
 
     /**
+     * Opens the device file picker, as File → Open does (Ctrl+O).
+     *
+     * @returns {boolean} True when the picker was requested
+     * @private
+     */
+    public openDevice(): boolean {
+        if (!this.ribbon) {
+            return false;
+        }
+        this.ribbon.openDevice();
+        return true;
+    }
+
+    /**
+     * Steps the font size of the selection one entry up or down, as the Font Grow / Shrink buttons do.
+     *
+     * @param {number} direction - `1` to grow, `-1` to shrink
+     * @returns {boolean} True when a size change was applied
+     * @private
+     */
+    public stepFontSize(direction: number): boolean {
+        if (!this.ribbon || typeof this.parent.applyFont !== 'function' || !this.parent.hasEditingModule) {
+            return false;
+        }
+        const now: ReturnType<PptxEditor['getFormatState']> = this.parent.getFormatState();
+        if (!now) {
+            return false;
+        }
+        this.parent.applyFont({ fontSizeStep: direction > 0 ? 1 : -1 });
+        return true;
+    }
+
+    /**
      * Recomputes the ribbon's responsive group collapse after a host resize.
      *
      * @returns {void}
+     * @private
      */
     public refreshSize(): void {
         if (this.ribbon) {
@@ -170,6 +212,7 @@ export class Toolbar {
      * Refreshes responsive layout mode of the ribbon groups.
      *
      * @returns {void}
+     * @private
      */
     public refreshLayout(): void {
         if (this.ribbon) {
@@ -182,6 +225,7 @@ export class Toolbar {
      *
      * @param {string} tabId - Ribbon tab identifier
      * @returns {void}
+     * @private
      */
     public showTab(tabId: string): void {
         if (this.ribbon) {
@@ -194,6 +238,7 @@ export class Toolbar {
      *
      * @param {string} tabId - Ribbon tab identifier
      * @returns {void}
+     * @private
      */
     public hideTab(tabId: string): void {
         if (this.ribbon) {
@@ -206,6 +251,7 @@ export class Toolbar {
      *
      * @param {string} tabId - Ribbon tab identifier
      * @returns {void}
+     * @private
      */
     public enableTab(tabId: string): void {
         if (this.ribbon) {
@@ -218,6 +264,7 @@ export class Toolbar {
      *
      * @param {string} tabId - Ribbon tab identifier
      * @returns {void}
+     * @private
      */
     public disableTab(tabId: string): void {
         if (this.ribbon) {
@@ -231,6 +278,7 @@ export class Toolbar {
      * @param {RibbonTabInfo} tab - Tab model to add
      * @param {string} targetId - Existing tab id the new tab precedes
      * @returns {void}
+     * @private
      */
     public addTab(tab: RibbonTabInfo, targetId?: string): void {
         if (this.ribbon) {
@@ -243,6 +291,7 @@ export class Toolbar {
      *
      * @param {string} groupId - Ribbon group identifier
      * @returns {void}
+     * @private
      */
     public showGroup(groupId: string): void {
         if (this.ribbon) {
@@ -255,6 +304,7 @@ export class Toolbar {
      *
      * @param {string} groupId - Ribbon group identifier
      * @returns {void}
+     * @private
      */
     public hideGroup(groupId: string): void {
         if (this.ribbon) {
@@ -267,6 +317,7 @@ export class Toolbar {
      *
      * @param {string} groupId - Ribbon group identifier
      * @returns {void}
+     * @private
      */
     public enableGroup(groupId: string): void {
         if (this.ribbon) {
@@ -279,6 +330,7 @@ export class Toolbar {
      *
      * @param {string} groupId - Ribbon group identifier
      * @returns {void}
+     * @private
      */
     public disableGroup(groupId: string): void {
         if (this.ribbon) {
@@ -293,6 +345,7 @@ export class Toolbar {
      * @param {RibbonGroupInfo} group - Group model to add
      * @param {string} targetId - Existing group id the new group precedes
      * @returns {void}
+     * @private
      */
     public addGroup(tabId: string, group: RibbonGroupInfo, targetId?: string): void {
         if (this.ribbon) {
@@ -305,6 +358,7 @@ export class Toolbar {
      *
      * @param {string} itemId - Ribbon item identifier
      * @returns {void}
+     * @private
      */
     public showItem(itemId: string): void {
         if (this.ribbon) {
@@ -317,6 +371,7 @@ export class Toolbar {
      *
      * @param {string} itemId - Ribbon item identifier
      * @returns {void}
+     * @private
      */
     public hideItem(itemId: string): void {
         if (this.ribbon) {
@@ -329,6 +384,7 @@ export class Toolbar {
      *
      * @param {string} itemId - Ribbon item identifier
      * @returns {void}
+     * @private
      */
     public enableItem(itemId: string): void {
         if (this.ribbon) {
@@ -341,6 +397,7 @@ export class Toolbar {
      *
      * @param {string} itemId - Ribbon item identifier
      * @returns {void}
+     * @private
      */
     public disableItem(itemId: string): void {
         if (this.ribbon) {
@@ -355,6 +412,7 @@ export class Toolbar {
      * @param {RibbonItemInfo} item - Item model to add
      * @param {string} targetId - Existing item id the new item precedes
      * @returns {void}
+     * @private
      */
     public addItem(groupId: string, item: RibbonItemInfo, targetId?: string): void {
         if (this.ribbon) {

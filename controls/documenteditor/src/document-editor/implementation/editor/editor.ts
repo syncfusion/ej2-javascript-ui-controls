@@ -41,6 +41,7 @@ import { BaseHistoryInfo, MarkerInfo, ImageInfo, ListInfo} from '../editor-histo
 import { TableResizer } from './table-resizer';
 
 import { DocumentEditor } from '../../document-editor';
+import { AutoCorrectOptionsModel } from '../../document-editor-model';
 import { showSpinner, hideSpinner, Dialog } from '@syncfusion/ej2-popups';
 import { DialogUtility } from '@syncfusion/ej2-popups';
 import { LockedRegionAlert } from './locked-region-alert';
@@ -560,6 +561,11 @@ export class Editor {
     private previousCharFormat: WCharacterFormat = undefined;
     private previousSectionFormat: WSectionFormat = undefined;
     private currentPasteOptions: PasteOptions | TablePasteOptions;
+     /**
+     * Formatting choice for the next system-clipboard paste, set by the ribbon Paste button.
+     * @private
+     */
+    public pasteRequestedOption: PasteOptions;
     private pasteTextPosition: PositionInfo = undefined;
     private capturedOriginalHeaderFooters: any = null;
     private isCurrentWholeDocumentPaste: boolean = false;
@@ -2689,6 +2695,7 @@ export class Editor {
                 this.documentHelper.isCompositionStart = false;
             }
             this.owner.editorModule.onEnter();
+            this.applyAutoCorrect();
         }
         this.selection.checkForCursorVisibility();
     }
@@ -2859,6 +2866,7 @@ export class Editor {
             if (!this.selection.start.paragraph.isInsideTable || !isLimitReached) {
                 this.owner.editorModule.insertText(text);
                 this.inputText = '';
+                this.applyAutoCorrect(text);
             } else {
                 // Buffered input logic
                 const newBufferedText: string = this.inputText + text;
@@ -2888,6 +2896,109 @@ export class Editor {
             }, 600));
         }
         this.selection.checkForCursorVisibility();
+    }
+    /**
+     * Applies the enabled AutoCorrect options after a trigger character or the Enter key. AutoCorrect does not run inside tables.
+     * The word is selected without rendering the selection, and the ChangeCase API does the transformation and records
+     * the history entry, so undo and redo work like any other case change.
+     *
+     * @private
+     * @param {string} typedChar - Specifies the character that was just inserted. Leave it undefined when the trigger is the Enter key.
+     * @returns {void}
+     */
+    public applyAutoCorrect(typedChar?: string): void {
+        const selection: Selection = this.selection;
+        if (selection.start.paragraph.isInsideTable) {
+            return;
+        }
+        const word: SelectionInfo = this.shouldCapitalizeFirstLetter(typedChar);
+        if (!word) {
+            return;
+        }
+        const caret: string = selection.getHierarchicalIndexByPosition(selection.start);
+        selection.isModifyingSelectionInternally = true;
+        selection.selectByHierarchicalIndex(word.start, word.end);
+        this.changeCase('CapitalizeEachWord', caret);
+        selection.isModifyingSelectionInternally = false;
+        // ChangeCase keeps the revision but does not mark it as changed, so mark it to refresh its text in the pane.
+        if (this.owner.enableTrackChanges && this.owner.showRevisions) {
+            for (const line of selection.start.paragraph.childWidgets as LineWidget[]) {
+                for (const element of line.children) {
+                    for (let i: number = 0; i < element.revisionLength; i++) {
+                        element.getRevision(i).hasChanges = true;
+                    }
+                }
+            }
+            this.owner.trackChangesPane.updatePendingChangesToView();
+        }
+        selection.selectByHierarchicalIndex(caret, caret);
+    }
+    /**
+     * Decides whether the sentence-start word before the caret must be capitalized.
+     *
+     * @param {string} typedChar - Specifies the character that was just inserted. It is undefined when the trigger is the Enter key.
+     * @returns {SelectionInfo} Returns the range of the word and its trigger character, or undefined when nothing must change.
+     */
+    private shouldCapitalizeFirstLetter(typedChar?: string): SelectionInfo {
+        const selection: Selection = this.selection;
+        const options: AutoCorrectOptionsModel = this.owner.documentEditorSettings.autoCorrectOptions;
+        const isEnter: boolean = isNullOrUndefined(typedChar);
+        if (!options || !options.capitalizeFirstLetterOfSentences
+            || (!isEnter && !/^[ ,~!#@$%^&*()_+=|[\]{}:;"'.?<>`-]$/.test(typedChar))
+            || !selection.isEmpty || this.owner.isReadOnlyMode || !this.canEditContentControl || selection.isInlineFormFillMode()
+            || selection.isInField || this.documentHelper.isComposingIME
+            || (this.editorHistory && !isNullOrUndefined(this.editorHistory.currentHistoryInfo))) {
+            return undefined;
+        }
+        // Enter is already processed, so its word is at the end of the previous paragraph.
+        const paragraph: ParagraphWidget = (isEnter ? selection.start.paragraph.previousRenderedWidget : selection.start.paragraph) as ParagraphWidget;
+        if (!(paragraph instanceof ParagraphWidget)) {
+            return undefined;
+        }
+        const end: number = isEnter ? selection.getParagraphLength(paragraph) : selection.getParagraphInfo(selection.start).offset;
+        const endPosition: TextPosition = selection.getTextPosBasedOnLogicalIndex(selection.getHierarchicalIndex(paragraph, end.toString()));
+        let text: string = selection.getTextInternal(selection.getTextPosBasedOnLogicalIndex(selection.getHierarchicalIndex(paragraph, '0')), endPosition, true);
+        if (!isEnter) {
+            if (text.charAt(text.length - 1) !== typedChar) {
+                return undefined;
+            }
+            text = text.substring(0, text.length - 1);
+        }
+        // The object character (U+FFFC) stands for images and shapes.
+        const match: RegExpExecArray = /[^\s\uFFFC]+$/.exec(text);
+        if (!match) {
+            return undefined;
+        }
+        const word: string = match[0];
+        // ChangeCase also lowercases the rest of the word and only handles Latin letters, so only lowercase Latin words are changed.
+        const first: string = word.charAt(0);
+        const capital: string = first.toUpperCase();
+        if (!/^[a-z\u00E0-\u024F]/.test(first) || capital === first || capital.length !== 1 || word !== word.toLowerCase()) {
+            return undefined;
+        }
+        // A single character followed by a period or hyphen (for example 'a.' or 'a-') does not trigger immediate capitalization.
+        if (!isEnter && (typedChar === '.' || typedChar === '-') && word.length === 1) {
+            return undefined;
+        }
+        // Sentence start: only blanks or line breaks before the word, or a sentence end followed by a space or a line break.
+        if (!/^[ \t\u00A0\v]*$|[.?!]([ \t\u00A0]+|[ \t\u00A0\v]*\v[ \t\u00A0]*)$/.test(text.substring(0, text.length - word.length))) {
+            return undefined;
+        }
+        // With Track Changes on, only words that are tracked insertions are capitalized.
+        if (this.owner.enableTrackChanges) {
+            const element: ElementBox = endPosition.currentWidget.getInline(endPosition.offset - (isEnter ? 0 : 1), 0).element;
+            let isInsertion: boolean = false;
+            for (let i: number = 0; element && i < element.revisionLength; i++) {
+                isInsertion = isInsertion || element.getRevision(i).revisionType === 'Insertion';
+            }
+            if (!isInsertion) {
+                return undefined;
+            }
+        }
+        return {
+            start: selection.getHierarchicalIndex(paragraph, (end - word.length - (isEnter ? 0 : 1)).toString()),
+            end: selection.getHierarchicalIndex(paragraph, end.toString())
+        };
     }
     /**
      * Copies to format.
@@ -7200,13 +7311,144 @@ export class Editor {
     }
     //Paste Implementation starts
     /**
+     * Reads the system clipboard after a user click and pastes it through the existing Ctrl + V paste path.
+     * Used when local paste is off. A denied or blocked read shows the paste shortcut dialog.
+     * @private
+     * @returns {void}
+     */
+    public pasteFromSystemClipboard(): void {
+        const clipboard: any = (navigator as any).clipboard;
+        if (isNullOrUndefined(clipboard) || typeof clipboard.read !== 'function') {
+            this.openPasteDialog();
+            return;
+        }
+        clipboard.read().then((items: any[]): void => {
+           setTimeout((): void => {
+                this.pasteClipboardItems(items);
+            }, 500);
+        }, (): void => {
+              // Firefox can block a read of content copied from another page even when clipboard.read exists.
+            this.openPasteDialog();
+        });
+    }
+    private pasteClipboardItems(items: any[]): void {
+        let rtf: string = '';
+        let html: string = '';
+        let text: string = '';
+        let image: Blob;
+        const reads: Promise<void>[] = [];
+        const readText: (item: any, type: string, assign: (value: string) => void) => void =
+            (item: any, type: string, assign: (value: string) => void): void => {
+                reads.push(item.getType(type).then((blob: Blob): Promise<void> => {
+                    return new Promise<void>((resolve: () => void): void => {
+                        const reader: FileReader = new FileReader();
+                        reader.onload = (): void => { assign(reader.result as string); resolve(); };
+                        reader.onerror = (): void => { resolve(); };
+                        reader.readAsText(blob);
+                    });
+                }));
+            };
+        for (let i: number = 0; i < items.length; i++) {
+            const item: any = items[i];
+            const types: string[] = item.types || [];
+            for (let j: number = 0; j < types.length; j++) {
+                const type: string = types[j].toLowerCase();
+                if ((type === 'text/rtf' || type === 'application/rtf') && rtf === '') {
+                    readText(item, types[j], (value: string): void => { rtf = value; });
+                } else if (type === 'text/html' && html === '') {
+                     reads.push(
+                        item.getType(types[j]).then((blob: Blob): Promise<void> => {                          
+                            return (blob as any).text().then((value: string): void => {                           
+                                html = value;
+                            });
+                        })
+                    );        
+                } else if (type === 'text/plain' && text === '') {
+                    readText(item, types[j], (value: string): void => { text = value; });
+                } else if ((type === 'image/png' || type === 'image/jpeg' || type === 'image/svg+xml') && isNullOrUndefined(image)) {
+                    reads.push(item.getType(types[j]).then((blob: Blob): void => { image = blob; }));
+                }
+            }
+        }
+        Promise.all(reads).then((): void => {
+            if (rtf === '' && html === '' && text === '' && isNullOrUndefined(image)) {
+                this.showEmptyClipboardAlert();
+                return;
+            }
+            // Same shape as the paste event data, so the existing RTF, HTML, plain text and image handling is reused.
+            const clipboardData: any = {
+                getData: (type: string): string => {
+                    switch (type.toLowerCase()) {
+                    case 'text/rtf': return rtf;
+                    case 'text/html': return html;
+                    case 'text': return text;
+                    default: return '';
+                    }
+                },
+                items: isNullOrUndefined(image) ? [] : [{ type: image.type, kind: 'file', getAsFile: (): Blob => image }]
+            };
+            this.pasteInternal(undefined, { clipboardData: clipboardData });
+        }, (): void => {
+            // A part of the clipboard could not be read. Leave the document unchanged.
+        });
+    }
+     /**
+     * Shows the keyboard-shortcut paste dialog when the browser blocks a system-clipboard read.
+     * @private
+     * @returns {void}
+     */
+    public openPasteDialog(): void {
+        const localObj: L10n = new L10n('documenteditor', this.owner.defaultLocale);
+        localObj.setLocale(this.owner.locale);
+        if (JSON.parse(localStorage.getItem('ej_de_hidePasteAlert') || 'false')) {
+            return;
+        }
+        const shortcut: string = this.documentHelper.isIosDevice ? ' Command + V.' : ' Ctrl + V.';
+        const content: string = localObj.getConstant('Paste Content Dialog') + shortcut
+            + '<div><input type="checkbox" class="e-de-hide-paste-alert"/> '
+            + localObj.getConstant('Paste Content CheckBox') + '</div>';
+        DialogUtility.alert({
+            title: localObj.getConstant('Information'),
+            content: content,
+            okButton: { text: localObj.getConstant('Ok') },
+            showCloseIcon: true,
+            closeOnEscape: true,
+            open: (e: any): void => {
+                if (this.owner.isModalDialog) {
+                    this.documentHelper.owner.moveAlertToCdkOverlay(e);
+                }
+            },
+            close: (): void => {
+                const box: HTMLInputElement = document.querySelector('.e-de-hide-paste-alert') as HTMLInputElement;
+                if (!isNullOrUndefined(box) && box.checked) {
+                    localStorage.setItem('ej_de_hidePasteAlert', 'true');
+                }
+            }
+        });
+    }
+    private showEmptyClipboardAlert(): void {
+        const isAngularModal: boolean = this.owner.isModalDialog;
+        const localObj: L10n = new L10n('documenteditor', this.owner.defaultLocale);
+        localObj.setLocale(this.owner.locale);
+        DialogUtility.alert({
+            title: localObj.getConstant('Information'),
+            open: (e: any) => {
+                if (isAngularModal) {
+                    this.documentHelper.owner.moveAlertToCdkOverlay(e);
+                }
+            },
+            content: localObj.getConstant('Empty Clipboard Message')
+        });
+    }
+    /**
      * Paste copied clipboard content on Paste event
      * @param {ClipboardEvent} event - Specifies the paste event
      * @param {any} pasteWindow - Specifies the paste window
      * @private
      */
     public pasteInternal(event: ClipboardEvent, pasteWindow?: any): void {
-        this.currentPasteOptions = this.owner.defaultPasteOption;
+        this.currentPasteOptions = !isNullOrUndefined(this.pasteRequestedOption) ? this.pasteRequestedOption : this.owner.defaultPasteOption;
+        this.pasteRequestedOption = undefined;
         this.isHtmlPaste = false;
         if (this.documentHelper.owner.enableLocalPaste) {
             this.paste();
@@ -7438,7 +7680,14 @@ export class Editor {
             return;
         }
         if (isNullOrUndefined(sfdt)) {
-            sfdt = this.owner.enableLocalPaste ? this.copiedData : undefined;
+             if (this.owner.enableLocalPaste) {
+                sfdt = this.copiedData;
+            } else {
+                // No content was passed and local paste is off, so read the system clipboard.
+                this.pasteRequestedOption = defaultPasteOption as PasteOptions;
+                this.pasteFromSystemClipboard();
+                return;
+            }
         }
         if (!isNullOrUndefined(defaultPasteOption)) {
             this.currentPasteOptions = defaultPasteOption;
@@ -13755,13 +14004,18 @@ export class Editor {
     /**
      * Change the selected text to uppercase.
      * @private
+     * @param {string} property - Specifies the case to apply.
+     * @param {string} autoCorrectCaret - Specifies the caret position (hierarchical index) that undo and redo restore when AutoCorrect changed the case.
      */
-    public changeCase(property: string): void {
+    public changeCase(property: string, autoCorrectCaret?: string): void {
         if (this.selection.isEmpty || ((this.owner.isReadOnlyMode || this.restrictFormatting) && !this.selection.isInlineFormFillMode())) {
             return;
         }
         // this.selection.characterFormat.allCaps = (property === "Uppercase") ? true : false;
         this.initHistory(property as Action);
+        if (this.editorHistory && this.editorHistory.currentBaseHistoryInfo) {
+            this.editorHistory.currentBaseHistoryInfo.autoCorrectCaret = autoCorrectCaret;
+        }
         this.documentHelper.owner.isShiftingEnabled = true;
         let selection: Selection = this.selection;
         let startPosition: TextPosition = selection.start;

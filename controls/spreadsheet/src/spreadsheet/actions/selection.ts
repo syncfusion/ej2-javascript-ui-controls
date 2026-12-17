@@ -361,6 +361,7 @@ export class Selection {
                 overlayElem.classList.remove('e-ss-overlay-active');
             }
             if (closest(e.target as Element, '.e-datavisualization-chart')) { return; }
+            if (closest(e.target as Element, '.e-ss-shape')) { return; }
             if (sheet.isProtected && !sheet.protectSettings.selectCells && !sheet.protectSettings.selectUnLockedCells) {
                 return;
             }

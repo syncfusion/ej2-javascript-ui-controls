@@ -1,4 +1,7 @@
 import { DetachedObjectError } from '../../core/errors/docx-error';
+import { WordDocument } from './document';
+import { Paragraph } from './paragraph';
+import { isCopyOnAddBody } from './body-item';
 import { ParagraphItem, ParagraphItemOwner } from './paragraph-item';
 import {
     FeatureRunParagraphItem,
@@ -29,6 +32,7 @@ function getFeatureIdForLeaf(leaf: FeatureRunLeaf): FeatureId {
     case EntityType.Chart:
         return 'charts' as FeatureId;
     case EntityType.Shape:
+    case EntityType.TextBox:
     case EntityType.AutoShape:
     case EntityType.GroupShape:
     case EntityType.ChildShape:
@@ -55,7 +59,8 @@ function getFeatureIdForLeaf(leaf: FeatureRunLeaf): FeatureId {
 function isWrappedLeafType(item: ParagraphItem): boolean {
     const type: unknown = (item as { type?: unknown }).type;
     return typeof (item as { toOpenXml?: unknown }).toOpenXml === 'function'
-        && (type === EntityType.Picture || type === EntityType.Shape || type === EntityType.AutoShape
+        && (type === EntityType.Picture || type === EntityType.OleObject
+            || type === EntityType.Shape || type === EntityType.TextBox || type === EntityType.AutoShape
             || type === EntityType.GroupShape || type === EntityType.ChildShape || type === EntityType.ChildGroupShape);
 }
 
@@ -71,6 +76,14 @@ function isWrappedLeafType(item: ParagraphItem): boolean {
 function projectPublicItem(item: ParagraphItem): ParagraphItem {
     if (item instanceof FeatureRunParagraphItem) {
         const value: { type?: unknown; entityType?: unknown; } = item.value as { type?: unknown; entityType?: unknown };
+        type Projector = (wrapper: FeatureRunParagraphItem) => ParagraphItem | undefined;
+        const projector: Projector | undefined = value == null ? undefined : (value as { projectPublic?: Projector }).projectPublic;
+        if (typeof projector === 'function') {
+            const projected: ParagraphItem | undefined = projector.call(value, item);
+            if (projected !== undefined) {
+                return projected;
+            }
+        }
         if (value != null && (typeof value.type === 'number' || typeof value.entityType === 'number')) {
             return value as ParagraphItem;
         }
@@ -96,6 +109,58 @@ function resolveStoredItem(
         }
     }
     return -1;
+}
+
+/**
+ * A leaf that owns companion paragraph items stored next to it (the field code, separator, picture and field end of an
+ * OLE object). The collection keeps the companions together with the leaf: they are inserted after it, removed with it,
+ * and re-linked when the paragraph is cloned.
+ *
+ * @private
+ */
+export interface OwnedItemsLeaf {
+    /** Companion items, in document order (leaf level, so a picture is the picture itself). */
+    ownedItems(): ParagraphItem[];
+    /** Drops the package data the leaf and its companions own (called when the leaf leaves a document). */
+    releaseOwnedItems(document: WordDocument | undefined): void;
+    /** Points the clone at the cloned companions of the cloned paragraph (matched by index in the source paragraph). */
+    relinkClonedOwnedItems(source: ReadonlyArray<ParagraphItem>, clones: ReadonlyArray<ParagraphItem>): void;
+    /** Binds the paragraph that holds the leaf. */
+    bindAnchoringParagraph(paragraph: Paragraph | undefined): void;
+}
+
+/**
+ * @param {ParagraphItem} item - A stored item.
+ * @returns {OwnedItemsLeaf | undefined} The leaf it wraps when that leaf owns companion items.
+ * @private
+ */
+export function ownedItemsLeafOf(item: ParagraphItem): (ParagraphItem & OwnedItemsLeaf) | undefined {
+    const value: unknown = item instanceof FeatureRunParagraphItem ? item.value : item;
+    const candidate: { ownedItems?: unknown } = value as { ownedItems?: unknown };
+    return value !== null && typeof value === 'object' && typeof candidate.ownedItems === 'function'
+        ? value as ParagraphItem & OwnedItemsLeaf
+        : undefined;
+}
+
+/** Applies the destination's import properties to an item cloned from another document. */
+/**
+ * ParagraphItemImportHook.
+ *
+ * @private
+ */
+export type ParagraphItemImportHook = (item: ParagraphItem, origin: WordDocument, document: WordDocument) => void;
+
+let paragraphItemImportHook: ParagraphItemImportHook | undefined;
+
+/**
+ * Registers the hook that adapts items cloned from another document when they are added to a paragraph.
+ *
+ * @param {ParagraphItemImportHook} hook - The hook.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+export function registerParagraphItemImportHook(hook: ParagraphItemImportHook): void {
+    paragraphItemImportHook = hook;
 }
 
 /**
@@ -186,7 +251,9 @@ export class ParagraphItemCollection implements Iterable<ParagraphItem> {
      * @param {ParagraphItem | FeatureRunLeaf} item - The item.
      * @returns {void} Nothing is returned.
      * @throws RangeError if `index` is out of range.
-     * @throws DetachedObjectError if the paragraph is detached or `item` is owned.
+     * @remarks When `item` already belongs to this paragraph it is moved: it is removed from its
+     * current position and reinserted at `index` (clamped to the collection length after removal).
+     * @throws DetachedObjectError if the paragraph is detached or `item` is attached to another owner.
      * @public
      */
     insert(index: number, item: ParagraphItem | FeatureRunLeaf): void {
@@ -198,9 +265,16 @@ export class ParagraphItemCollection implements Iterable<ParagraphItem> {
         // Check if item is a FeatureRunLeaf that needs wrapping
         // FeatureRunLeaf has toOpenXml() but is not a ParagraphItem
         let wrappedItem: ParagraphItem;
+        const referenceLeaf: (() => FeatureRunLeaf) | undefined = (item as { referenceLeaf?: () => FeatureRunLeaf }).referenceLeaf;
         if (item instanceof FeatureRunParagraphItem) {
             // Already wrapped, use as-is
             wrappedItem = item;
+        } else if (typeof referenceLeaf === 'function') {
+            // A note is stored as a reference leaf inside a wrapper
+            const noteWrapper: FeatureRunParagraphItem =
+                new FeatureRunParagraphItem('notes' as FeatureId, referenceLeaf.call(item), new WireRunGroup());
+            (item as unknown as { configureWrapper(wrapper: FeatureRunParagraphItem): void }).configureWrapper(noteWrapper);
+            wrappedItem = noteWrapper;
         } else if (item instanceof ParagraphItem && !isWrappedLeafType(item)) {
             // Already a ParagraphItem, use as-is
             wrappedItem = item as ParagraphItem;
@@ -213,10 +287,56 @@ export class ParagraphItemCollection implements Iterable<ParagraphItem> {
             wrappedItem = item as unknown as ParagraphItem;
         }
 
+        const existingIndex: number = resolveStoredItem(this.items, wrappedItem);
+        if (wrappedItem.owner === this.host && existingIndex !== -1) {
+            // Item already belongs to this paragraph: treat as a move (remove, then reinsert).
+            const [moved] = this.items.splice(existingIndex, 1);
+            const target: number = index > this.items.length ? this.items.length : index;
+            this.items.splice(target, 0, moved!);
+            this.rebuildIndexProperties();
+            return;
+        }
         this.assertNotOwned(wrappedItem);
         this.items.splice(index, 0, wrappedItem);
         wrappedItem.attach(this.host);
+        if (wrappedItem instanceof FeatureRunParagraphItem && this.host instanceof Paragraph) {
+            // A drawing shape resolves its owner paragraph and document through the paragraph that anchors it.
+            const anchored: { bindAnchoringParagraph?: (paragraph: Paragraph) => void } = wrappedItem.value as
+                { bindAnchoringParagraph?: (paragraph: Paragraph) => void };
+            if (typeof anchored.bindAnchoringParagraph === 'function') {
+                anchored.bindAnchoringParagraph(this.host);
+            }
+        }
         this.rebuildIndexProperties();
+        const origin: WordDocument | undefined = wrappedItem.takeCloneSource();
+        if (origin !== undefined && paragraphItemImportHook !== undefined && this.host instanceof Paragraph &&
+            !isCopyOnAddBody(this.host.ownerTextBody)) {
+            const document: WordDocument = this.host.owningDocument();
+            if (origin !== document) {
+                paragraphItemImportHook(wrappedItem, origin, document);
+            }
+        }
+        const ownedLeaf: (ParagraphItem & OwnedItemsLeaf) | undefined = ownedItemsLeafOf(wrappedItem);
+        if (ownedLeaf !== undefined) {
+            // The companions (field structure of an OLE object) follow it, unless they are already in this paragraph.
+            let at: number = resolveStoredItem(this.items, wrappedItem) + 1;
+            for (const companion of ownedLeaf.ownedItems()) {
+                const known: number = resolveStoredItem(this.items, companion);
+                if (known === -1) {
+                    this.insert(at, companion);
+                    at += 1;
+                } else {
+                    at = known + 1;
+                }
+            }
+        }
+        if (wrappedItem instanceof FeatureRunParagraphItem && this.host instanceof Paragraph && !isCopyOnAddBody(this.host.ownerTextBody)) {
+            const leaf: FeatureRunLeaf & { adoptPendingCloneBytes?: (document: WordDocument) => void; } = wrappedItem.value;
+            if (typeof leaf.adoptPendingCloneBytes === 'function') {
+                // A clone that carries its own image bytes gets its image part in the document it now belongs to.
+                leaf.adoptPendingCloneBytes(this.host.owningDocument());
+            }
+        }
     }
 
     /**
@@ -236,6 +356,7 @@ export class ParagraphItemCollection implements Iterable<ParagraphItem> {
         // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter or range-checked argument); not a user-controlled property name
         const raw: ParagraphItem = this.items[at]!;
         this.items.splice(at, 1);
+        this.releaseOwnedItems(raw);
         raw.detach();
         this.rebuildIndexProperties();
     }
@@ -256,6 +377,7 @@ export class ParagraphItemCollection implements Iterable<ParagraphItem> {
         // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter or range-checked argument); not a user-controlled property name
         const item: ParagraphItem = this.items[index]!;
         this.items.splice(index, 1);
+        this.releaseOwnedItems(item);
         item.detach();
         this.rebuildIndexProperties();
     }
@@ -268,6 +390,12 @@ export class ParagraphItemCollection implements Iterable<ParagraphItem> {
      */
     clear(): void {
         this.host.assertMutable();
+        for (const item of this.items) {
+            const leaf: OwnedItemsLeaf | undefined = ownedItemsLeafOf(item);
+            if (leaf !== undefined) {
+                leaf.releaseOwnedItems(this.hostDocument());
+            }
+        }
         this.detachAll();
         this.items.length = 0;
         this.rebuildIndexProperties();
@@ -482,6 +610,7 @@ export class ParagraphItemCollection implements Iterable<ParagraphItem> {
         for (const item of items) {
             this.items.push(item);
             item.attach(this.host);
+            this.bindOwnedLeaf(item);
         }
         this.rebuildIndexProperties();
     }
@@ -496,6 +625,7 @@ export class ParagraphItemCollection implements Iterable<ParagraphItem> {
     addFromParse(item: ParagraphItem): void {
         this.items.push(item);
         item.attach(this.host);
+        this.bindOwnedLeaf(item);
         this.rebuildIndexProperties();
     }
 
@@ -510,6 +640,7 @@ export class ParagraphItemCollection implements Iterable<ParagraphItem> {
     insertFromParse(index: number, item: ParagraphItem): void {
         this.items.splice(index, 0, item);
         item.attach(this.host);
+        this.bindOwnedLeaf(item);
         this.rebuildIndexProperties();
     }
 
@@ -537,11 +668,47 @@ export class ParagraphItemCollection implements Iterable<ParagraphItem> {
         }
     }
 
+    private hostDocument(): WordDocument | undefined {
+        if (!(this.host instanceof Paragraph)) {
+            return undefined;
+        }
+        try {
+            return this.host.owningDocument();
+        } catch (error) {
+            return undefined;
+        }
+    }
+
+    /**
+     * Removes the companion items of a leaf that is leaving this paragraph and drops the package data it owns.
+     *
+     * @param {ParagraphItem} raw - The item that was just removed.
+     * @returns {void} Nothing is returned.
+     */
+    private releaseOwnedItems(raw: ParagraphItem): void {
+        const leaf: (ParagraphItem & OwnedItemsLeaf) | undefined = ownedItemsLeafOf(raw);
+        if (leaf === undefined) {
+            return;
+        }
+        for (const companion of leaf.ownedItems()) {
+            const at: number = resolveStoredItem(this.items, companion);
+            if (at !== -1) {
+                const [removed] = this.items.splice(at, 1);
+                removed!.detach();
+            }
+        }
+        leaf.releaseOwnedItems(this.hostDocument());
+    }
+
+    private bindOwnedLeaf(item: ParagraphItem): void {
+        const leaf: OwnedItemsLeaf | undefined = ownedItemsLeafOf(item);
+        if (leaf !== undefined && this.host instanceof Paragraph) {
+            leaf.bindAnchoringParagraph(this.host);
+        }
+    }
+
     private assertNotOwned(item: ParagraphItem): void {
         if (item.owner !== undefined) {
-            if (item.owner === this.host && this.containsIdentity(item)) {
-                throw new DetachedObjectError('Paragraph item is already in this paragraph');
-            }
             throw new DetachedObjectError('Paragraph item is already attached');
         }
     }
@@ -553,7 +720,7 @@ export class ParagraphItemCollection implements Iterable<ParagraphItem> {
         for (let i: number = 0; i < limit; i += 1) {
             const key: string = String(i);
             if (i < nextLen) {
-                // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter or range-checked argument); not a user-controlled property name
+                // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length
                 const value: ParagraphItem = projectPublicItem(this.items[i]!);
                 Object.defineProperty(this, key, {
                     value: value,

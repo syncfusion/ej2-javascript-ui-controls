@@ -7,6 +7,8 @@ import { EditorCore } from '../../core/base/editor-core';
 import { ToolbarRenderer } from './toolbar-renderer';
 import { DropDownButton, SplitButton } from '@syncfusion/ej2-splitbuttons';
 import { ColorPicker } from '@syncfusion/ej2-inputs';
+import { HeadlessEditor } from '@syncfusion/ej2-headless-editor';
+import { TableStyleEditor, TableStyleState, readTableStyleState } from '../../extensions/table/table-style';
 import { BuiltInToolbarItem } from '../../richtexteditor-ui/model';
 
 /**
@@ -114,9 +116,14 @@ export class ToolbarStatusUpdater {
 
         // Update alignment button icons
         this.updateAlignmentButtonIcons(state.alignLeft, state.alignCenter, state.alignRight, state.alignJustify);
+        this.updateCollapsibleButtonIcon(state.collapsible ? state.collapsibleTrigger || null : null);
 
-        // Undo/Redo buttons (enable/disable with overlay class)
-        this.updateUndoRedoButtons(state.uno, state.redo);
+        // Undo/Redo follow the document history, but the source view does not
+        // edit that history. Keep both disabled until the view closes, matching
+        // the legacy editor, which disables every toolbar item except the toggle.
+        const sourceOpen: boolean = !!(this.renderer.parent && this.renderer.parent.sourceCodeModule
+            && this.renderer.parent.sourceCodeModule.isOpen);
+        this.updateUndoRedoButtons(!sourceOpen && state.uno, !sourceOpen && state.redo);
 
         // Dropdown values
         this.updateFormatsDropdown(state.heading, state.paragraph);
@@ -201,6 +208,24 @@ export class ToolbarStatusUpdater {
         this.updateAlignmentIcon('Alignment', 'e-align-center', alignCenter);
         this.updateAlignmentIcon('Alignment', 'e-align-right', alignRight);
         this.updateAlignmentIcon('Alignment', 'e-justify', alignJustify);
+    }
+
+    /**
+     * Updates the Collapsible dropdown icon to the active trigger, or the default icon outside a collapsible.
+     *
+     * @param {string | null} trigger - The active collapsible trigger, if any.
+     * @returns {void}
+     * @private
+     */
+    private updateCollapsibleButtonIcon(trigger: string | null): void {
+        const iconSpan: HTMLElement | null = this.resolveItem('Collapsible')?.querySelector('.e-btn-icon') as HTMLElement | null;
+        if (!iconSpan) {
+            return;
+        }
+        iconSpan.classList.remove('e-left-indent', 'e-collapsible-paragraph', 'e-collapsible-heading-1',
+                                  'e-collapsible-heading-2', 'e-collapsible-heading-3', 'e-collapsible-heading-4');
+        iconSpan.classList.add(trigger === 'Paragraph' ? 'e-collapsible-paragraph'
+            : /^Heading [1-4]$/.test(trigger || '') ? 'e-collapsible-heading-' + trigger.charAt(8) : 'e-left-indent');
     }
 
     /**
@@ -303,7 +328,7 @@ export class ToolbarStatusUpdater {
             if (itemName === 'FontSize' && content) {
                 displayContent = content.replace(/px$/i, '').trim();
             }
-            ddb.content = '<span class="e-rte-ui-dropdown-btn-text-wrapper"' + ((itemName === 'FontName') ? 'style="width: ' + this.renderer.getFontNameDropdownWidth() + '"' : '') + '>' +
+            ddb.content = '<span class="e-rte-ui-dropdown-btn-text-wrapper"' + ((itemName === 'FontName') ? 'style="width: 72px"' : '') + '>' +
                 '<span class="e-rte-ui-dropdown-btn-text">' + displayContent + '</span></span>';
             ddb.dataBind();
         }
@@ -374,6 +399,15 @@ export class ToolbarStatusUpdater {
             return;
         }
         const items: NodeListOf<HTMLElement> = popup.querySelectorAll('li.e-item');
+        const context: string | null = this.renderer.getToolbarContext();
+        if ((context === 'Video' || context === 'Audio') && (kind === 'Align' || kind === 'Display' || kind === 'WrapText')) {
+            this.updateVideoDropdownItems(kind, items);
+            return;
+        }
+        if (kind === 'Styles' || kind === 'MergeCells') {
+            this.updateTableActionItems(kind, items);
+            return;
+        }
         const matchId: string | null = state ? this.resolveActiveDropdownItemId(kind, state) : null;
         for (let i: number = 0; i < items.length; i++) {
             const li: HTMLElement = items[i as number];
@@ -385,6 +419,77 @@ export class ToolbarStatusUpdater {
                 li.classList.add(ACTIVE_CLASS);
             } else {
                 li.classList.remove(ACTIVE_CLASS);
+            }
+        }
+    }
+
+    /**
+     * Marks the popup item that matches the selected video's or audio's alignment, display mode or wrap.
+     * The values come from the video or audio node in the headless document.
+     *
+     * @param {string} kind - `Align`, `Display` or `WrapText`.
+     * @param {NodeListOf<HTMLElement>} items - The popup list items.
+     * @returns {void}
+     * @private
+     */
+    private updateVideoDropdownItems(kind: string, items: NodeListOf<HTMLElement>): void {
+        const editor: HeadlessEditor = this.editorCore && this.editorCore.editor;
+        const selected: { node: { attrs: Record<string, unknown> } } | null = editor
+            ? editor.getSelectedNode() as unknown as { node: { attrs: Record<string, unknown> } } | null : null;
+        const attrs: Record<string, unknown> = selected && selected.node ? selected.node.attrs : {};
+        const activeIds: { [kind: string]: { [value: string]: string } } = {
+            Align: { left: 'JustifyLeft', center: 'JustifyCenter', right: 'JustifyRight' },
+            Display: { inline: 'Inline', block: 'Break' },
+            WrapText: { left: 'Leftwrap', right: 'Rightwrap' }
+        };
+        const attribute: string = kind === 'Align' ? 'align' : (kind === 'Display' ? 'display' : 'wrap');
+        const activeId: string | undefined = activeIds[kind as string][String(attrs[attribute as string])];
+        for (let i: number = 0; i < items.length; i++) {
+            const li: HTMLElement = items[i as number];
+            const id: string = ((li as unknown as { id?: string }).id || '').replace(/^_/, '');
+            li.classList.toggle(ACTIVE_CLASS, !!activeId && id === activeId);
+        }
+    }
+
+    /**
+     * Reflects the headless editor's table answers on the Styles and Merge Cells popup items:
+     * `e-active` for a style the whole table has, `e-disabled` for an action the editor cannot run.
+     *
+     * @param {string} kind - `Styles` or `MergeCells`.
+     * @param {NodeListOf<HTMLElement>} items - The popup list items.
+     * @returns {void}
+     * @private
+     */
+    private updateTableActionItems(kind: string, items: NodeListOf<HTMLElement>): void {
+        const editor: HeadlessEditor = this.editorCore && this.editorCore.editor;
+        if (!editor) {
+            return;
+        }
+        const styleState: TableStyleState = readTableStyleState(editor as unknown as TableStyleEditor);
+        const multiCell: boolean = kind === 'MergeCells' && editor.getSelectedCells().length > 1;
+        const payloads: { [id: string]: { command: 'mergeCells' | 'splitCell'; payload: Record<string, string> } } = {
+            MergeSelectedCells: { command: 'mergeCells', payload: {} },
+            MergeCellUp: { command: 'mergeCells', payload: { direction: 'top' } },
+            MergeCellRight: { command: 'mergeCells', payload: { direction: 'right' } },
+            MergeCellDown: { command: 'mergeCells', payload: { direction: 'bottom' } },
+            MergeCellLeft: { command: 'mergeCells', payload: { direction: 'left' } },
+            HorizontalSplit: { command: 'splitCell', payload: { direction: 'horizontal' } },
+            VerticalSplit: { command: 'splitCell', payload: { direction: 'vertical' } }
+        };
+        for (let i: number = 0; i < items.length; i++) {
+            const li: HTMLElement = items[i as number];
+            const id: string = ((li as unknown as { id?: string }).id || '').replace(/^_/, '');
+            if (kind === 'Styles') {
+                const active: boolean = ((id === 'DashedBorders' && styleState.dashedBorders) ||
+                    (id === 'AlternateRows' && styleState.alternateRows));
+                li.classList.toggle(ACTIVE_CLASS, active);
+            } else if (Object.prototype.hasOwnProperty.call(payloads, id)) {
+                const action: { command: 'mergeCells' | 'splitCell'; payload: Record<string, string> } = payloads[id as string];
+                const directional: boolean = !!action.payload.direction && action.command === 'mergeCells';
+                const allowed: boolean = !(directional && multiCell) && (action.command === 'mergeCells'
+                    ? editor.can().mergeCells(directional ? action.payload as { direction: 'top' } : undefined)
+                    : editor.can().splitCell(action.payload as { direction: 'horizontal' }));
+                li.classList.toggle('e-disabled', !allowed);
             }
         }
     }
@@ -418,6 +523,24 @@ export class ToolbarStatusUpdater {
             }
             const trimmed: string = size.replace(/px$/i, '').trim();
             return trimmed.length > 0 ? trimmed : null;
+        }
+        case 'LineHeight': {
+            const current: string | null = state.lineHeight;
+            if (!current) {
+                return null;
+            }
+            const lineHeightConfig: { supportAllValues?: boolean; items?: { text?: string; value?: string }[] }
+            | undefined = this.renderer.parent.lineHeight;
+            if (lineHeightConfig.supportAllValues) {
+                const configuredItems: { text?: string; value?: string }[] = lineHeightConfig.items;
+                const isPreset: boolean = configuredItems.some((it: { text?: string; value?: string }): boolean => {
+                    return it.value === current || it.text === current;
+                });
+                if (!isPreset) {
+                    return 'CustomLineHeight';
+                }
+            }
+            return current;
         }
         case 'Alignment':
             if (state.alignLeft) {
@@ -461,6 +584,12 @@ export class ToolbarStatusUpdater {
             default:
                 return null;
             }
+        case 'Collapsible':
+            if (state.collapsible && (state.collapsibleTrigger === 'Paragraph'
+                || /^Heading [1-4]$/.test(state.collapsibleTrigger || ''))) {
+                return 'Collapsible ' + state.collapsibleTrigger;
+            }
+            return null;
         case 'Callout':
             if (state.calloutInfo) {
                 return 'CalloutInfo';
@@ -522,10 +651,12 @@ export type ToolbarItemKind =
     | 'Formats'
     | 'FontName'
     | 'FontSize'
+    | 'LineHeight'
     | 'Alignment'
     | 'NumberFormatList'
     | 'BulletFormatList'
-    | 'Callout';
+    | 'Callout'
+    | 'Collapsible';
 
 /**
  * CSS class applied to a toolbar item button when its format is active
@@ -558,8 +689,11 @@ export interface FormattingState {
     backgroundColor: string | null;
     fontSize: string | null;
     fontFamily: string | null;
+    lineHeight: string | null;
     heading: string | null;
     paragraph: boolean;
+    collapsible?: boolean;
+    collapsibleTrigger?: string | null;
     codeBlock: boolean;
     blockQuote: boolean;
     orderedList: boolean;

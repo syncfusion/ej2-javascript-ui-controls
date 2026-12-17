@@ -1,8 +1,15 @@
 import {
+    IAnnotationItem,
+    IFreeTextAnnotation,
+    IMeasureShapeAnnotation,
+    IRectangleAnnotation,
+    IRectBounds,
+    IShapeAnnotation,
     PdfViewer, PdfViewerBase
 } from '../..';
 import { PointModel } from './../ej2-drawings/index';
 import { PdfAnnotationBaseModel } from '../drawing/pdf-annotation-model';
+import { DomElements } from '@syncfusion/ej2-base';
 
 
 /**
@@ -14,7 +21,7 @@ export class InputElement {
     /**
      * @private
      */
-    public inputBoxElement: any;
+    public inputBoxElement: HTMLInputElement;
     /**
      * @private
      */
@@ -80,7 +87,7 @@ export class InputElement {
                 }
             }
             this.inputBoxElement.maxLength = annotation.labelMaxLength;
-            this.inputBoxElement.fontFamily = annotation.fontFamily;
+            this.inputBoxElement.style.fontFamily = annotation.fontFamily;
             this.inputBoxElement.style.color = annotation.fontColor;
             this.inputBoxElement.style.border = '1px solid #ffffff00';
             this.inputBoxElement.style.padding = '2px';
@@ -109,9 +116,9 @@ export class InputElement {
             // this.pdfViewer.annotation.modifyDynamicTextValue(this.inputBoxElement.value, this.selectedAnnotation.annotName);
             selectedAnnotation.labelContent = this.inputBoxElement.value;
             selectedAnnotation.notes = this.inputBoxElement.value;
-            const previousLabelContent: string = this.pdfViewer.annotationCollection.find((annotation: any) => {
+            const previousLabelContent: string = (this.pdfViewer.annotations.find((annotation: IAnnotationItem) => {
                 return annotation.annotationId === selectedAnnotation.annotName;
-            }).labelContent;
+            }) as IShapeAnnotation).labelContent;
             if (selectedAnnotation.shapeAnnotationType === 'Rectangle' || selectedAnnotation.shapeAnnotationType === 'Ellipse' || selectedAnnotation.shapeAnnotationType === 'Line'
                 || ((selectedAnnotation.shapeAnnotationType === 'LineWidthArrowHead' || selectedAnnotation.shapeAnnotationType === 'Polygon') && selectedAnnotation.measureType === '')) {
                 this.pdfViewer.annotation.shapeAnnotationModule.modifyInCollection('labelContent', pageIndex, selectedAnnotation, previousLabelContent !== selectedAnnotation.labelContent);
@@ -121,28 +128,29 @@ export class InputElement {
             }
             this.pdfViewer.nodePropertyChange(selectedAnnotation, {});
             this.pdfViewer.renderSelector(selectedAnnotation.pageIndex, this.pdfViewer.annotationSelectorSettings);
-            const commentsDiv: any = document.getElementById(this.pdfViewer.selectedItems.annotations[0].annotName);
+            const commentsDiv: HTMLElement = document.getElementById(this.pdfViewer.selectedItems.annotations[0].annotName);
             if (commentsDiv && commentsDiv.childNodes && this.inputBoxElement.value !== 'label') {
-                if (commentsDiv.childNodes[0].ej2_instances) {
-                    commentsDiv.childNodes[0].ej2_instances[0].value = this.inputBoxElement.value;
-                } else if (commentsDiv.childNodes[0].childNodes && commentsDiv.childNodes[0].childNodes[1].ej2_instances) {
-                    commentsDiv.childNodes[0].childNodes[1].ej2_instances[0].value = this.inputBoxElement.value;
+                if ((commentsDiv.childNodes[0] as DomElements).ej2_instances) {
+                    ((commentsDiv.childNodes[0] as DomElements).ej2_instances[0] as { value: string }).value = this.inputBoxElement.value;
+                } else if (commentsDiv.childNodes[0].childNodes && (commentsDiv.childNodes[0].childNodes[1] as DomElements).ej2_instances) {
+                    ((commentsDiv.childNodes[0].childNodes[1] as DomElements).ej2_instances[0] as { value: string }).value =
+                        this.inputBoxElement.value;
                 }
             }
         }
         pageDiv.removeChild(this.inputBoxElement);
         const canvass: HTMLElement = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', pageIndex);
-        this.pdfViewer.renderDrawing(canvass as any, pageIndex);
+        this.pdfViewer.renderDrawing(canvass as HTMLCanvasElement, pageIndex);
     }
 
     /**
-     * @param {any} bounds - It describes about the bounds value
+     * @param {Rect} bounds - It describes about the bounds value
      * @param {number} pageIndex - It describes about the page index value
      * @private
-     * @returns {any} - any
+     * @returns {IRectangleAnnotation} - IRectangleAnnotation
      */
-    public calculateLabelBounds(bounds: any, pageIndex?: number): any {
-        let labelBounds: any = {};
+    public calculateLabelBounds(bounds: IRectangleAnnotation, pageIndex?: number): IRectangleAnnotation {
+        let labelBounds: IRectangleAnnotation;
         if (bounds) {
             let labelTop: number = 0;
             let labelLeft: number = 0;
@@ -190,8 +198,8 @@ export class InputElement {
      * @private
      */
 
-    public calculateLabelBoundsFromLoadedDocument(bounds: any): any {
-        let labelBounds: any = {};
+    public calculateLabelBoundsFromLoadedDocument(bounds: IRectBounds): IRectangleAnnotation {
+        let labelBounds: IRectangleAnnotation;
         if (bounds) {
             let labelTop: number = 0;
             let labelLeft: number = 0;

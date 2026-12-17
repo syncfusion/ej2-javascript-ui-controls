@@ -65,7 +65,8 @@ export const XMLNS_NAMESPACE: string = 'http://www.w3.org/2000/xmlns/';
 export const WML_TRANSITIONAL_NAMESPACE: string =
   'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 /**
- * @private
  * Strict ISO/IEC 29500 WordprocessingML namespace (ECMA-376-1).
+ *
+ * @private
  */
 export const WML_STRICT_NAMESPACE: string = 'http://purl.oclc.org/ooxml/wordprocessingml/main';

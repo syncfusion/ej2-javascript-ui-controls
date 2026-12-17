@@ -15,6 +15,20 @@ export type RenderingMode =
     'Canvas';
 
 /**
+ * Defines how the barcode is sized to the component bounds. They are
+ * * Fit - keeps the symbol inside the available drawing area; the configured
+ *   `xDimension` is used when it fits, otherwise it is reduced to the largest
+ *   whole-pixel value that fits (never enlarged).
+ * * XDimension - always uses the configured `xDimension`; the symbol size
+ *   derives from the module count and may exceed the drawing area.
+ */
+export type BarcodeSizeMode =
+    /** Fit - size the symbol to fit the available drawing area */
+    'Fit' |
+    /** XDimension - always honor the configured xDimension */
+    'XDimension';
+
+/**
  * Defines the event of the barcode
  * * BarcodeEvent - Throws when an invalid input was given.
  */

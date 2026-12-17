@@ -1,4 +1,4 @@
-import { withInRange, sum, appendChildElement, getElement } from '../../common/utils/helper';
+import { withInRange, sum, appendChildElement, getElement, getAccessibilityX } from '../../common/utils/helper';
 import { getSaturationColor, ChartLocation, getPoint } from '../../common/utils/helper';
 import { Size, PathOption, Rect } from '@syncfusion/ej2-svg-base';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
@@ -225,7 +225,7 @@ export class BoxAndWhiskerSeries extends ColumnBase {
         ) as HTMLElement;
         element.setAttribute('role', 'img');
         element.setAttribute('aria-label', series.accessibility.accessibilityDescriptionFormat ? series.formatAccessibilityDescription(point, series) :
-            (point.x.toString() + ':' + point.maximum.toString() + ':' + point.minimum.toString() + ':' + point.lowerQuartile.toString() + ':' + point.upperQuartile.toString()));
+            (String(getAccessibilityX(point, series)) + ':' + point.maximum.toString() + ':' + point.minimum.toString() + ':' + point.lowerQuartile.toString() + ':' + point.upperQuartile.toString()));
         const parentElement: Element = series.chart.renderer.createGroup({
             'id': symbolId
         });

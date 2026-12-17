@@ -8,6 +8,7 @@ import { RichTextEditorUI } from '../../richtexteditor-ui/richtexteditor-ui';
 import { QuickPopupRenderer, QuickToolbarEventArgs } from './quick-popup';
 import * as classes from '../classes';
 import * as events from '../../common/constant';
+import { ICssClassArgs } from '../../common/interface';
 import { EditorCommandExecutor } from './editor-integration';
 import { EditorCommandName, IEditorController } from '../../controller/interface';
 /**
@@ -74,8 +75,8 @@ export class BaseQuickToolbar {
      *
      * @param {IQuickToolbarOptions} args - specifies the arguments
      * @returns {void}
-     * @hidden
      * @deprecated
+     * @hidden
      */
     public render(args: IQuickToolbarOptions): void {
         this.toolbarItems = args.toolbarItems;
@@ -99,10 +100,10 @@ export class BaseQuickToolbar {
             items: items,
             type: 'MultiRow',
             controller: this.buildCommandExecutor(),
-            rteInstance: this.parent,
+            editorInstance: this.parent,
             localeObj: this.parent.localeObj,
             statusRefresh: statusRefresh,
-            toolbarContext: this.type === 'Image' || this.type === 'Table' || this.type === 'Link' ? this.type : null
+            toolbarContext: (this.type === 'Image' || this.type === 'Audio' || this.type === 'Video' || this.type === 'Table' || this.type === 'Link' || this.type === 'Text') ? this.type as 'Image' | 'Audio' | 'Video' | 'Table' | 'Link' | 'Text' : null
         });
     }
 
@@ -125,7 +126,8 @@ export class BaseQuickToolbar {
                     event?: MouseEvent | KeyboardEvent,
                     value?: unknown
                 ) => {
-                    controller.process(parent, { action }, event, value);
+                    // The Text Quick Toolbar inserts a table through the dialog, not the grid popup.
+                    controller.process(parent, action as EditorCommandName, event, value, { source: 'quickToolbar', requestType: this.type });
                 }
             };
         }
@@ -317,8 +319,8 @@ export class BaseQuickToolbar {
      *
      * @function destroy
      * @returns {void}
-     * @hidden
      * @deprecated
+     * @hidden
      */
     public destroy(): void {
         if (this.isDestroyed) { return; }
@@ -345,8 +347,8 @@ export class BaseQuickToolbar {
      * addEventListener method
      *
      * @returns {void}
-     * @hidden
      * @deprecated
+     * @hidden
      */
     public addEventListener(): void {
         if (this.parent.isDestroyed) {
@@ -438,7 +440,7 @@ export class BaseQuickToolbar {
         case 'Table': {
             const availableLeft: number = args.blockRect.left - args.editPanelDomRect.left;
             const availableRight: number = args.editPanelDomRect.right - args.blockRect.right;
-            if (args.blockRect.width > width || (availableLeft > width / 2 && availableRight > width / 2)) {
+            if (args.blockRect.width >= width || (availableLeft >= width / 2 && availableRight >= width / 2)) {
                 finalX = args.blockRect.width / 2 - width / 2;
                 if (this.type === 'Link') {
                     this.currentTipPosition = 'Top-Center';
@@ -515,8 +517,14 @@ export class BaseQuickToolbar {
         }
     }
 
-    private addCSSClass(): void {
-        if (this.popupObj && this.parent.cssClass) {
+    private addCSSClass(args?: ICssClassArgs): void {
+        if (!this.popupObj) {
+            return;
+        }
+        if (args && args.oldCssClass) {
+            removeClass([this.popupObj.element], args.oldCssClass.replace(/\s+/g, ' ').trim().split(' '));
+        }
+        if (this.parent.cssClass) {
             removeClass([this.popupObj.element], this.parent.cssClass.replace(/\s+/g, ' ').trim().split(' '));
             addClass([this.popupObj.element], this.parent.cssClass.replace(/\s+/g, ' ').trim().split(' '));
         }
@@ -602,7 +610,9 @@ export class BaseQuickToolbar {
                     }
                 }
             }
-            this.currentTipPosition = 'None';
+            if (this.type !== 'Table') {
+                this.currentTipPosition = 'None';
+            }
         }
         args = this.applyFloatingVisibilityClamp(args, blockRect, parentRect);
         const newProps: PopupModel = {
@@ -734,6 +744,15 @@ export class BaseQuickToolbar {
                 -(offsetParams.blockRect.top) : (-offsetParams.blockRect.top) + parentRect.top; // When there is no floating Main toolbar wont hide the quick toolbar so no need to add main toolbar height.
             if (isBottomToolbar) {
                 args.positionY = withOutToolbarHeight;
+                // A bottom toolbar does not cover the top of the editor. A block taller than the
+                // viewport starts above the window, so anchoring there leaves the popup off-screen.
+                // offsetY is applied to the block, and the Popup adds its own collision gap, so
+                // place the popup from the measured block and popup heights rather than a constant.
+                const visibleTop: number = Math.max(0, parentRect.top, scrollParentRect.top);
+                const popupTop: number = offsetParams.blockRect.top + args.positionY;
+                if (popupTop < visibleTop) {
+                    args.positionY += visibleTop - popupTop + this.popupHeight + this.tipPointerHeight;
+                }
             } else {
                 if (isFloating) {
                     if (toolbarRect.top < 0) { // When the Toolbar is hidden beyond a viewport inside a scrollable container with overflow auto and static height.

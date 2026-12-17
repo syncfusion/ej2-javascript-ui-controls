@@ -3,7 +3,7 @@ import { _PdfDictionary, _PdfReferenceSet, _isCommand, _PdfReference, _PdfComman
 import { BaseException, FormatError, _escapePdfName, _bytesToString, ParserEndOfFileException, _numberToString, _stringToPdfString, _stringToBigEndianBytes, _getSize, _compressStream, _hasUnicodeCharacters, _stringToBytes, _byteArrayToHexString } from './utils';
 import { _PdfParser, _PdfLexicalOperator } from './pdf-parser';
 import { _PdfBaseStream } from './base-stream';
-import { PdfCrossReferenceType, PdfEncryptionType, PdfPermissionFlag, PdfCertificationFlag } from './enumerator';
+import { PdfCrossReferenceType, PdfEncryptionOptions, PdfEncryptionType, PdfPermissionFlag, PdfCertificationFlag } from './enumerator';
 import { PdfDocument } from './pdf-document';
 import { _PdfEncryptionHelper, _PdfEncryptor } from './security/encryptor';
 import { _PdfSignatureDictionary } from './security/digital-signature/signature/signature-dictionary';
@@ -1061,6 +1061,7 @@ export class _PdfCrossReference {
      */
     _hasNoPendingChanges(): boolean {
         if (!this._document.fileStructure.isIncrementalUpdate || this._isUpdateEncrypt ||
+            this._document.fileStructure._linearizationAssigned ||
             (this._signatureCollection && this._signatureCollection.length > 0)) {
             return false;
         }
@@ -1179,7 +1180,11 @@ export class _PdfCrossReference {
                 if (dictionary && dictionary._updated && (!dictionary.isCatalog || this._allowCatalog) && !dictionary._isProcessed) {
                     let cipher: _CipherTransform;
                     if (this._encrypt) {
-                        cipher = this._encrypt._createCipherTransform(key.objectNumber, key.generationNumber);
+                        if (this._isEmbeddedFileStream(value)) {
+                            cipher = this._encrypt._createCipherTransform(key.objectNumber, key.generationNumber, true);
+                        } else {
+                            cipher = this._encrypt._createCipherTransform(key.objectNumber, key.generationNumber);
+                        }
                     }
                     this._updatedDictionary(currentLength, key, buffer, value, cipher);
                     dictionary._isProcessed = true;
@@ -1620,8 +1625,14 @@ export class _PdfCrossReference {
             } else {
                 value = stream.getString();
             }
-            if (transform) {
-                value = transform.encryptString(value);
+            this._addEmbeddedFileCryptFilter(stream);
+            const type: _PdfName = stream.dictionary && stream.dictionary.has('Type') ? stream.dictionary.get('Type') : undefined;
+            const isMetadata: boolean = typeof type !== 'undefined' && type !== null && type.name === 'Metadata';
+            if (transform && !(isMetadata && this._encrypt && !this._encrypt._encryptMetaData)) {
+                const isEmbeddedFile: boolean = this._isEmbeddedFileStream(stream);
+                const streamTransform: _CipherTransform = isEmbeddedFile ?
+                    new _CipherTransform(transform._streamCipher, transform._streamCipher) : transform;
+                value = streamTransform.encryptString(value);
             }
         } else {
             value = stream.getString();
@@ -1649,7 +1660,10 @@ export class _PdfCrossReference {
             if (value.name.indexOf(' ') !== -1) {
                 value.name = value.name.replace(/ /g,'#20'); // eslint-disable-line
             }
-            const escapedName: string = (key === 'V' || key === 'AS') ? _escapePdfName(value.name) : value.name;
+            let escapedName: string = (key === 'V' || key === 'AS') ? _escapePdfName(value.name) : value.name;
+            if (key === 'Subtype' && escapedName.indexOf('/') !== -1) {
+                escapedName = escapedName.replace(/\//g, '#2F');
+            }
             this._writeString(`/${escapedName}`, buffer);
         } else if (value instanceof _PdfReference) {
             this._writeString(`${value.toString()} R`, buffer);
@@ -1822,6 +1836,7 @@ export class _PdfCrossReference {
         const objectStreamCollection: Map<_PdfReference, _PdfArchievedStream> = new Map<_PdfReference, _PdfArchievedStream>();
         this._indexes = [];
         this._indexes.push(0, 1);
+        this._offsets = [];
         const flushThreshold: number = 512000;
         objectCollection.forEach((value: any, key: _PdfReference) => { // eslint-disable-line
             this._writeObjectToBuffer(key, value, buffer, objectStreamCollection);
@@ -1891,6 +1906,65 @@ export class _PdfCrossReference {
             value._updated = false;
         }
     }
+    /**
+     * Determines whether the specified stream is an embedded file stream.
+     *
+     * @private
+     * @param {_PdfBaseStream} stream - PDF stream to check.
+     * @returns {boolean} true if the stream is an embedded file stream; otherwise, false.
+     */
+    _isEmbeddedFileStream(stream: _PdfBaseStream): boolean {
+        if (!stream || !stream.dictionary || !stream.dictionary.has('Type')) {
+            return false;
+        }
+        const type: _PdfName = stream.dictionary.get('Type');
+        return typeof type !== 'undefined' &&
+            type !== null &&
+            type.name === 'EmbeddedFile';
+    }
+    _addEmbeddedFileCryptFilter(stream: _PdfBaseStream): void {
+        if (!this._isEmbeddedFileStream(stream) ||
+            !this._encrypt ||
+            !this._encrypt._encryptOnlyAttachment) {
+            return;
+        }
+        const dictionary: _PdfDictionary = stream.dictionary;
+        const currentFilter: _PdfName | _PdfName[] = dictionary.has('Filter')
+            ? dictionary.getRaw('Filter')
+            : undefined;
+        if (currentFilter instanceof _PdfName && currentFilter.name === 'Crypt') {
+            return;
+        }
+        if (Array.isArray(currentFilter)) {
+            for (let index: number = 0; index < currentFilter.length; index++) {
+                const filter: _PdfName = currentFilter[index]; // eslint-disable-line
+                if (filter instanceof _PdfName && filter.name === 'Crypt') {
+                    return;
+                }
+            }
+        }
+        const cryptParameters: _PdfDictionary = new _PdfDictionary();
+        cryptParameters.set('Name', _PdfName.get('StdCF'));
+        if (typeof currentFilter === 'undefined') {
+            dictionary.update('Filter', _PdfName.get('Crypt'));
+            dictionary.update('DecodeParms', cryptParameters);
+        } else if (Array.isArray(currentFilter)) {
+            const filters: _PdfName[] = [_PdfName.get('Crypt')];
+            const decodeParameters: Array<_PdfDictionary | null> = [cryptParameters];
+            for (let index: number = 0; index < currentFilter.length; index++) {
+                filters.push(currentFilter[index]); // eslint-disable-line
+                decodeParameters.push(null);
+            }
+            dictionary.update('Filter', filters);
+            dictionary.update('DecodeParms', decodeParameters);
+        } else {
+            const currentDecodeParameters: _PdfDictionary = dictionary.has('DecodeParms')
+                ? dictionary.getRaw('DecodeParms')
+                : null;
+            dictionary.update('Filter', [_PdfName.get('Crypt'), currentFilter]);
+            dictionary.update('DecodeParms', [cryptParameters, currentDecodeParameters]);
+        }
+    }
     _writeObjectToBuffer(key: _PdfReference, value: any, buffer: number[], // eslint-disable-line
                          objectStreamCollection: Map<_PdfReference, _PdfArchievedStream>): void {
         let cipher: _CipherTransform | undefined;
@@ -1919,16 +1993,23 @@ export class _PdfCrossReference {
         } else {
             if (value instanceof _PdfBaseStream) {
                 const dictionary: _PdfDictionary = value.dictionary;
+                const encryptor: _PdfEncryptor = this._newEncrypt || this._encrypt;
+                const isEmbeddedFile: boolean = this._isEmbeddedFileStream(value);
+                if (encryptor && encryptor._encryptOnlyAttachment && isEmbeddedFile) {
+                    cipher = encryptor._createCipherTransform(key.objectNumber, key.generationNumber, true);
+                }
                 if (this._isUpdateEncrypt) {
                     if (dictionary && !dictionary.isCatalog) {
-                        if (this._encrypt) {
-                            cipher = this._encrypt._createCipherTransform(key.objectNumber, key.generationNumber);
+                        if (encryptor && typeof cipher === 'undefined') {
+                            cipher = isEmbeddedFile ? encryptor._createCipherTransform(key.objectNumber, key.generationNumber, true)
+                                : encryptor._createCipherTransform(key.objectNumber, key.generationNumber);
                         }
                         dictionary._updated = false;
                     }
                 } else if (dictionary && dictionary._updated && !dictionary.isCatalog) {
-                    if (this._encrypt) {
-                        cipher = this._encrypt._createCipherTransform(key.objectNumber, key.generationNumber);
+                    if (encryptor && typeof cipher === 'undefined') {
+                        cipher = isEmbeddedFile ? encryptor._createCipherTransform(key.objectNumber, key.generationNumber, true)
+                            : encryptor._createCipherTransform(key.objectNumber, key.generationNumber);
                     }
                     dictionary._updated = false;
                 }
@@ -2047,6 +2128,7 @@ export class _PdfCrossReference {
         const objectStreamCollection: Map<_PdfReference, _PdfArchievedStream> = new Map<_PdfReference, _PdfArchievedStream>();
         this._indexes = [];
         this._indexes.push(0, 1);
+        this._offsets = [];
         const flushThreshold: number = 512000;
         let counter: number = 0;
         objectCollection.forEach(async (value: any, key: _PdfReference) => { // eslint-disable-line
@@ -2108,7 +2190,11 @@ export class _PdfCrossReference {
                 if (dictionary && dictionary._updated && (!dictionary.isCatalog || this._allowCatalog) && !dictionary._isProcessed) {
                     let cipher: _CipherTransform;
                     if (this._encrypt) {
-                        cipher = this._encrypt._createCipherTransform(key.objectNumber, key.generationNumber);
+                        if (this._isEmbeddedFileStream(value)) {
+                            cipher = this._encrypt._createCipherTransform(key.objectNumber, key.generationNumber, true);
+                        } else {
+                            cipher = this._encrypt._createCipherTransform(key.objectNumber, key.generationNumber);
+                        }
                     }
                     this._updatedDictionary(currentLength, key, buffer, value, cipher);
                     dictionary._isProcessed = true;
@@ -2205,13 +2291,21 @@ export class _PdfCrossReference {
             ? this._ids[0]
             : (this._ids = [this._generateDocumentId()])[0];
         const fileIdBytes: Uint8Array = _stringToBytes(fileId, false, true) as Uint8Array;
+        const encryptionOptions: PdfEncryptionOptions = typeof options.encryptionOptions === 'undefined'
+            ? PdfEncryptionOptions.EncryptAll
+            : options.encryptionOptions;
         dict.set('Filter', new _PdfName('Standard'));
         const { version, revision, length } = this._mapEncryptionTypeToVRL(options.encryptionType);
+        if (version < 4 && encryptionOptions !== PdfEncryptionOptions.EncryptAll) {
+            throw new FormatError('The selected encryption option requires AES encryption.');
+        }
         dict.set('V', version);
         dict.set('R', revision);
         dict.set('Length', length);
         const permissions: number = options.permissions | PdfPermissionFlag.default;
         dict.set('P', permissions);
+        const encryptMetadata: boolean = encryptionOptions === PdfEncryptionOptions.EncryptAll;
+        const encryptOnlyAttachments: boolean = encryptionOptions === PdfEncryptionOptions.EncryptAttachmentsOnly;
         if (version >= 4) {
             const cf: _PdfDictionary = new _PdfDictionary();
             const stdcf: _PdfDictionary = new _PdfDictionary();
@@ -2222,11 +2316,16 @@ export class _PdfCrossReference {
                 stdcf.set('CFM', new _PdfName('AESV3'));
                 stdcf.set('Length', 32);
             }
+            if (encryptOnlyAttachments) {
+                stdcf.set('Type', new _PdfName('CryptFilter'));
+            }
+            stdcf.set('AuthEvent', new _PdfName(encryptOnlyAttachments ? 'EFOpen' : 'DocOpen'));
             cf.set('StdCF', stdcf);
             dict.set('CF', cf);
-            stdcf.set('AuthEvent', new _PdfName('DocOpen'));
-            dict.set('StmF', new _PdfName('StdCF'));
-            dict.set('StrF', new _PdfName('StdCF'));
+            dict.set('EncryptMetadata', encryptMetadata);
+            dict.set('StmF', new _PdfName(encryptOnlyAttachments ? 'Identity' : 'StdCF'));
+            dict.set('StrF', new _PdfName(encryptOnlyAttachments ? 'Identity' : 'StdCF'));
+            dict.set('EFF', new _PdfName('StdCF'));
         }
         if (version < 5) {
             const userBytes: Uint8Array = _stringToBytes(userPassword || '', false, true) as Uint8Array;
@@ -2234,7 +2333,7 @@ export class _PdfCrossReference {
             const ownerValue: Uint8Array = helper._computeOwnerPassword(ownerBytes, userBytes, revision, length);
             dict.set('O', _bytesToString(ownerValue));
             const encryptionKey: Uint8Array = helper._generateKey(fileIdBytes, userBytes, ownerValue, permissions, revision, length,
-                                                                  true);
+                                                                  encryptMetadata);
             const userValue: Uint8Array = helper._computeUserPassword(encryptionKey, fileIdBytes, revision);
             dict.set('U', _bytesToString(userValue));
         }
@@ -2273,7 +2372,7 @@ export class _PdfCrossReference {
             dict.set('UE', _bytesToString(ueValue));
             const oeValue: Uint8Array = helper._computeOwnerEncryptionKey(ownerPassword, ownerKeySalt, uValue, encryptionKey, revision);
             dict.set('OE', _bytesToString(oeValue));
-            const permsValue: Uint8Array = helper._computeEncryptedPermissions(permissions, encryptionKey, true);
+            const permsValue: Uint8Array = helper._computeEncryptedPermissions(permissions, encryptionKey, encryptMetadata);
             dict.set('Perms', _bytesToString(permsValue));
         }
         return dict;
@@ -2355,6 +2454,9 @@ export class _PdfCrossReference {
         if (!options.encryptionType && options.encryptionType !== 0) {
             options.encryptionType = PdfEncryptionType.rc4Bit40;
         }
+        if (!options.encryptionOptions && options.encryptionOptions !== 0) {
+            options.encryptionOptions = PdfEncryptionOptions.EncryptAll;
+        }
         if (!options.permissions && options.permissions !== 0) {
             options.permissions = PdfPermissionFlag.default;
         }
@@ -2376,14 +2478,20 @@ export class _PdfCrossReference {
             throw new FormatError('Trailer not initialized');
         }
         const parsedOptions: PdfSecurityOptions = this._document.getSecurity();
-        if (!options.encryptionType) {
-            options.encryptionType = parsedOptions.encryptionType;
+        if (typeof options.encryptionType === 'undefined') {
+            options.encryptionType = typeof parsedOptions.encryptionType === 'undefined' ? PdfEncryptionType.rc4Bit40 : parsedOptions.encryptionType;
         }
-        if (!options.encryptionType && options.encryptionType !== 0) {
-            options.encryptionType = PdfEncryptionType.rc4Bit40;
+        if (typeof options.encryptionOptions === 'undefined') {
+            options.encryptionOptions = typeof parsedOptions.encryptionOptions === 'undefined' ? PdfEncryptionOptions.EncryptAll : parsedOptions.encryptionOptions;
         }
-        if (!options.permissions && options.permissions !== 0) {
-            options.permissions = PdfPermissionFlag.default;
+        if (typeof options.permissions === 'undefined') {
+            options.permissions = typeof parsedOptions.permissions === 'undefined' ? PdfPermissionFlag.default : parsedOptions.permissions;
+        }
+        if (typeof options.userPassword === 'undefined') {
+            options.userPassword = parsedOptions.userPassword || '';
+        }
+        if (typeof options.ownerPassword === 'undefined') {
+            options.ownerPassword = parsedOptions.ownerPassword || options.userPassword || '';
         }
         const userPassword: string = options.userPassword || '';
         const ownerPassword: string = options.ownerPassword || userPassword;

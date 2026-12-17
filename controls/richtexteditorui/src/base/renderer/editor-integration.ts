@@ -49,7 +49,7 @@ export interface EditorCommandExecutor {
     execute(command: EditorCommandName, value?: unknown): void;
 
     /**
-     * Processes a command with full action pipeline including actionBegin/actionComplete events.
+     * Processes a command with full action pipeline including the beforeCommandExecute/commandExecuted events.
      * This is the proper entry point for toolbar item clicks and dropdown selections.
      *
      * @param editorInstance - The editor instance for event triggering

@@ -368,5 +368,3 @@ export interface IThemeStyle {
      */
     tooltipBorderWidth?: number;
 }
-
-

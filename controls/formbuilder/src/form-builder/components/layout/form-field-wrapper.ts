@@ -1,7 +1,10 @@
-import { createElement, enableRtl, isNullOrUndefined, L10n } from '@syncfusion/ej2-base';
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+import { createElement, L10n } from '@syncfusion/ej2-base';
 import { Menu, MenuItemModel } from '@syncfusion/ej2-navigations';
 import { FormNode } from '@syncfusion/ej2-form-renderer';
 import { Tooltip } from '@syncfusion/ej2-popups';
+import { isPageNode } from '../../types/form-schema';
 
 /**
  * @private
@@ -30,11 +33,14 @@ export interface FormFieldWrapperProps {
         parentId: string;
         parentPath: string;
         cellInfo?: { row?: number; col?: number; tabIndex?: number };
+        isResizeTable?: boolean;
     };
     /** @private */
     onEdit: (id: string) => void;
     /** @private */
     onCopy: (field: FormNode) => void;
+    /** @private */
+    onDuplicate?: (field: FormNode) => void;
     /** @private */
     onPaste: (targetId: string) => void;
     /** @private */
@@ -61,6 +67,14 @@ export interface FormFieldWrapperProps {
     ) => void;
     /** @private */
     nestedContainerClass?: 'panel-child-field-draggable' | 'tab-child-field-draggable' | 'table-cell-child-draggable';
+    /** @private */
+    onResizeComplete?: (args: {
+        fieldId: string;
+        startClientX: number;
+        endClientX: number;
+        startWidth: number;
+        containerWidth: number;
+    }) => void;
 }
 
 /**
@@ -83,13 +97,11 @@ const inputTargetTypes: string[] = [
     'fileUpload'
 ];
 
-/**
- * @private
- */
+/** @private */
 interface MenuItemConfig {
-  text: string;
-  data?: string;
-  items?: MenuItemConfig[];
+    text: string;
+    data?: string;
+    items?: MenuItemConfig[];
 }
 
 /**
@@ -123,6 +135,7 @@ const UI_TYPE: { [key: string]: UITypeMapping | null } = {
     colorPicker: { type: 'string', displayText: 'Color Picker' }
 };
 
+// eslint-disable-next-line jsdoc/require-param, jsdoc/require-returns, valid-jsdoc
 /**
  * @private
  */
@@ -133,7 +146,7 @@ function generateWidgetMenuItems(currentWidgetType: string): { items: MenuItemCo
     }
     const currentSemantic: string = currentMapping.type;
     const grouped: { [key: string]: string[] } = {};
-    Object.keys(UI_TYPE).forEach(function (widget: string) {
+    Object.keys(UI_TYPE).forEach((widget: string) => {
         const mapping: UITypeMapping | null = UI_TYPE[widget as string];
         if (mapping && mapping.type) {
             if (!grouped[mapping.type]) {
@@ -156,7 +169,7 @@ function generateWidgetMenuItems(currentWidgetType: string): { items: MenuItemCo
         });
     }
     const otherKeys: string[] = Object.keys(grouped)
-        .filter(function (k: string) { return k !== currentSemantic; })
+        .filter((k: string) => { return k !== currentSemantic; })
         .sort();
     for (let j: number = 0; j < otherKeys.length; j++) {
         const sem: string = otherKeys[j as number];
@@ -198,7 +211,26 @@ export class FormFieldWrapper {
     private keydownHandler: ((e: KeyboardEvent) => void) | null = null;
     private actionHandler: ((e: Event) => void) | null = null;
     private switchMenuObj: Menu | null = null;
+    private resizeHandle: HTMLElement | null = null;
+    private resizePointerId: number | null = null;
+    private resizeStartClientX: number = 0;
+    private resizeStartWidth: number = 0;
+    private resizeContainerWidth: number = 0;
+    private resizePreviewParent: HTMLElement | null = null;
+    private resizePreviewElements: HTMLElement[] = [];
+    private resizePreviewGridColumns: string[] = [];
+    private resizePreviewTargetWidth: string = '';
+    private resizePreviewTargetJustifySelf: string = '';
+    private resizePreviewTableCells: HTMLElement[] = [];
+    private resizePreviewTableCellPreviewWidths: string[] = [];
+    private resizePreviewTableCellStartWidths: number[] = [];
+    private resizePreviewTableTargetIndex: number = -1;
+    private resizePreviewTableRow: HTMLElement | null = null;
+    private resizePreviewTableRowHadClass: boolean = false;
+    private resizeMoveHandler: ((e: PointerEvent) => void) | null = null;
+    private resizeEndHandler: ((e: PointerEvent) => void) | null = null;
 
+    // eslint-disable-next-line jsdoc/require-param, valid-jsdoc
     /**
      * @private
      */
@@ -209,6 +241,7 @@ export class FormFieldWrapper {
         this.render();
     }
 
+    // eslint-disable-next-line jsdoc/require-param, valid-jsdoc
     /**
      * @private
      */
@@ -223,7 +256,8 @@ export class FormFieldWrapper {
         index: number,
         totalCount: number,
         isNested: boolean,
-        nestingContext?: FormFieldWrapperProps['nestingContext']
+        nestingContext?: FormFieldWrapperProps['nestingContext'],
+        nestedContainerClass?: FormFieldWrapperProps['nestedContainerClass']
     ): void {
         this.props = {
             ...this.props,
@@ -232,17 +266,45 @@ export class FormFieldWrapper {
             index,
             totalCount,
             isNested,
-            nestingContext
+            nestingContext,
+            nestedContainerClass
         };
+        const isInternalResizeTable: boolean = this.isInternalResizeTable(component);
+        const isActiveField: boolean = isActive && !isInternalResizeTable;
         if (this.wrapperEl) {
-            this.host.classList.toggle('is-active', isActive);
+            this.host.classList.toggle('is-active', isActiveField);
+            this.host.classList.toggle('e-form-builder-resize-table-wrapper', isInternalResizeTable);
             this.host.setAttribute('aria-label', (component.label || component.name || '') + ' ' + (component.type || ''));
             this.host.setAttribute('role', 'group');
+            this.host.setAttribute('tabindex', isInternalResizeTable ? '-1' : '0');
+            if (isNested) {
+                this.host.setAttribute('data-nested-index', String(index));
+                this.host.setAttribute('data-component-id', component.id || '');
+            } else {
+                this.host.removeAttribute('data-nested-index');
+                this.host.removeAttribute('data-component-id');
+            }
             const field: HTMLElement | null = this.host.querySelector('.form-field');
             if (field) {
+                field.classList.remove(
+                    'form-field-draggable',
+                    'panel-child-field-draggable',
+                    'tab-child-field-draggable',
+                    'table-cell-child-draggable'
+                );
+                field.classList.add(nestedContainerClass || 'form-field-draggable');
                 field.classList.toggle('is-active', isActive);
                 field.classList.toggle(this.activeClass, isActive);
                 field.setAttribute('data-index', String(index));
+                field.classList.remove(
+                    'form-field-draggable',
+                    'panel-child-field-draggable',
+                    'tab-child-field-draggable',
+                    'table-cell-child-draggable'
+                );
+                if (!isInternalResizeTable) {
+                    field.classList.add(this.props.nestedContainerClass || 'form-field-draggable');
+                }
                 if (isNested) {
                     field.setAttribute('data-nested-index', String(index));
                 } else {
@@ -258,13 +320,19 @@ export class FormFieldWrapper {
                 while (actionWrapper.firstChild) {
                     actionWrapper.removeChild(actionWrapper.firstChild);
                 }
-                const actions: HTMLElement = this.buildActions();
-                actionWrapper.appendChild(actions);
-                this.actionsEl = actions;
+                if (isInternalResizeTable) {
+                    this.host.removeChild(actionWrapper);
+                    this.actionsEl = null;
+                } else {
+                    const actions: HTMLElement = this.buildActions();
+                    actionWrapper.appendChild(actions);
+                    this.actionsEl = actions;
+                }
             }
         }
     }
 
+    // eslint-disable-next-line jsdoc/require-param, valid-jsdoc
     /**
      * @private
      */
@@ -278,6 +346,7 @@ export class FormFieldWrapper {
         }
     }
 
+    // eslint-disable-next-line jsdoc/require-param, valid-jsdoc
     /**
      * @private
      */
@@ -300,6 +369,7 @@ export class FormFieldWrapper {
         }
     }
 
+    // eslint-disable-next-line valid-jsdoc
     /**
      * @private
      */
@@ -317,6 +387,7 @@ export class FormFieldWrapper {
         this.keydownHandler = null;
         this.actionHandler = null;
         this.destroySwitchMenu();
+        this.clearResizeInteraction();
         while (this.host.firstChild) {
             this.host.removeChild(this.host.firstChild);
         }
@@ -343,6 +414,7 @@ export class FormFieldWrapper {
         return this.host;
     }
 
+    // eslint-disable-next-line valid-jsdoc, jsdoc/require-returns
     /**
      * @private
      */
@@ -353,6 +425,7 @@ export class FormFieldWrapper {
         return this.fieldHostEl as HTMLElement;
     }
 
+    // eslint-disable-next-line jsdoc/require-param, valid-jsdoc, jsdoc/require-returns
     /**
      * @private
      */
@@ -389,6 +462,7 @@ export class FormFieldWrapper {
         }
 
         this.destroySwitchMenu();
+        this.clearResizeInteraction();
         while (this.host.firstChild) {
             this.host.removeChild(this.host.firstChild);
         }
@@ -397,11 +471,15 @@ export class FormFieldWrapper {
         const labelWidth: string = (component as any).labelWidth != null
             ? (component as any).labelWidth + '%'
             : 'auto';
-        const isLayout: boolean = ['panel', 'table', 'tabs', 'card',
-            'splitButton', 'staticHtml'].indexOf(String(component.type)) >= 0;
-        const hideLabel: boolean = !!component.hideLabel || !!((component as any).formSettings && (component as any).formSettings.hideLabel);
-        const activeSuffix: string = this.props.isActive ? ' is-active' : '';
-        this.host.className = 'form-field-wrapper' + activeSuffix;
+        const isLayout: boolean = ['panel', 'table', 'tabs', 'card', 'page',
+            'splitButton', 'staticHtml', 'dynamicPanel'].indexOf(String(component.type)) >= 0;
+        const isInternalResizeTable: boolean = this.isInternalResizeTable(component);
+        const hideLabel: boolean = !!component.hideLabel || !!((component as any).formSettings &&
+         (component as any).formSettings.hideLabel);
+        const activeSuffix: string = this.props.isActive && !isInternalResizeTable ? ' is-active' : '';
+        this.host.className = 'form-field-wrapper'
+            + (isInternalResizeTable ? ' e-form-builder-resize-table-wrapper' : '')
+            + activeSuffix;
         this.host.setAttribute(
             'aria-label',
             (component.label || component.name || '') + ' ' + (component.type || '')
@@ -410,7 +488,7 @@ export class FormFieldWrapper {
             'role',
             'group'
         );
-        this.host.setAttribute('tabindex', '0');
+        this.host.setAttribute('tabindex', isInternalResizeTable ? '-1' : '0');
         this.host.setAttribute('data-field-id', component.id || '');
         if (component.type === 'rangeSlider') {
             this.host.style.padding = '5px 15px';
@@ -425,9 +503,16 @@ export class FormFieldWrapper {
         }
 
         this.clickHandler = (e: MouseEvent) => {
+            if (isInternalResizeTable) {
+                const target: Element | null = e.target as Element;
+                if (!target || target.closest('.form-field-wrapper') === this.host) {
+                    e.stopPropagation();
+                }
+                return;
+            }
             const target: HTMLElement = e.target as HTMLElement;
-            const isMenuElement = target.classList.contains('e-menu-item') || target.classList.contains('e-menu-icon');
-            if(!isMenuElement) {
+            const isMenuElement: boolean = target.classList.contains('e-menu-item') || target.classList.contains('e-menu-icon');
+            if (!isMenuElement) {
                 e.stopPropagation();
             }
             if (!target) {
@@ -455,11 +540,23 @@ export class FormFieldWrapper {
         this.host.addEventListener('click', this.clickHandler);
 
         this.keydownHandler = (e: KeyboardEvent) => {
+            if (isInternalResizeTable) {
+                const target: Element | null = e.target as Element;
+                if (!target || target.closest('.form-field-wrapper') === this.host) {
+                    e.stopPropagation();
+                }
+                return;
+            }
             if (e.key !== 'Enter') {
                 return;
             }
-            e.stopPropagation();
             const target: HTMLElement = e.target as HTMLElement;
+            // Enter inside an inline-editable node is handled by the
+            // InlineEditingController — do not treat it as "select the field".
+            if (target.closest('[data-inline-editable="true"]')) {
+                return;
+            }
+            e.stopPropagation();
             if (target.closest('.action-buttons')) {
                 return;
             }
@@ -481,22 +578,26 @@ export class FormFieldWrapper {
         };
         this.host.addEventListener('keydown', this.keydownHandler);
 
-        const actionButtonWrapper: HTMLElement = createElement('div', {
-            className: 'action-button-wrapper'
-        });
-        const actionButtons: HTMLElement = this.buildActions();
-        actionButtonWrapper.appendChild(actionButtons);
-        this.actionsEl = actionButtons;
-        this.host.appendChild(actionButtonWrapper);
+        this.actionsEl = null;
+        if (!isInternalResizeTable) {
+            const actionButtonWrapper: HTMLElement = createElement('div', {
+                className: 'action-button-wrapper'
+            });
+            const actionButtons: HTMLElement = this.buildActions();
+            actionButtonWrapper.appendChild(actionButtons);
+            this.actionsEl = actionButtons;
+            this.host.appendChild(actionButtonWrapper);
+        }
 
         const tooltipEl: HTMLElement = createElement('div');
         this.host.appendChild(tooltipEl);
         const nestedClass: string = this.props.nestedContainerClass || '';
         const isNested: boolean = !!nestedClass;
-        const fieldClassName: string = 'form-field '
-            + (isNested
-                ? nestedClass
-                : 'form-field-draggable')
+        const draggableClass: string = isInternalResizeTable
+            ? ''
+            : (isNested ? nestedClass : 'form-field-draggable');
+        const fieldClassName: string = 'form-field'
+            + (draggableClass ? ' ' + draggableClass : '')
             + activeSuffix;
         const fieldAttrs: { 'data-index': string; 'data-component-id': string; 'data-nested-index'?: string } = {
             'data-index': String(this.props.index || 0),
@@ -518,14 +619,20 @@ export class FormFieldWrapper {
             const labelEl: HTMLElement = createElement('label', {
                 className: 'field-label'
             });
-            if(inputTargetTypes.indexOf(component.type) !== -1 || component.type === 'textarea') {
+            if (inputTargetTypes.indexOf(component.type) !== -1 || component.type === 'textarea') {
                 labelEl.setAttribute('for', component.name);
             }
             labelEl.style.display = 'flex';
             labelEl.style.alignItems = 'center';
             labelEl.style.gap = '2px';
             const labelText: HTMLElement = createElement('span', {
-                className: 'field-label-text'
+                className: 'field-label-text',
+                attrs: {
+                    'data-inline-editable': 'false',
+                    'data-inline-key': 'label',
+                    'data-inline-field-id': component.id || '',
+                    'data-placeholder': 'Label'
+                }
             });
             labelText.textContent = component.label || '';
             labelEl.appendChild(labelText);
@@ -555,7 +662,7 @@ export class FormFieldWrapper {
                 labelEl.appendChild(tooltipHost);
                 const tooltip: Tooltip = new Tooltip({ content: component.tooltip,
                     enableRtl: this.props.enableRtl
-                 });
+                });
                 tooltip.appendTo(tooltipHost);
                 if (this.props.registerRenderedInstance) {
                     this.props.registerRenderedInstance(tooltip);
@@ -570,7 +677,9 @@ export class FormFieldWrapper {
         const fieldInput: HTMLElement = createElement('div', {
             className: 'field-input'
         });
-        if (!isLayout) {
+        if (!isLayout && component.type !== 'checkbox' &&
+            component.type !== 'checkboxGroup' && component.type !== 'radio' &&
+            component.type !== 'message') {
             fieldInput.setAttribute('inert', '');
         }
         const targetTag: string = this.resolveFieldHostTag(String(component.type));
@@ -592,14 +701,264 @@ export class FormFieldWrapper {
         fieldEl.appendChild(fieldContent);
         if ((component as any).description) {
             const desc: HTMLElement = createElement('div', {
-                className: 'field-description'
+                className: 'field-description',
+                attrs: {
+                    'data-inline-editable': 'false',
+                    'data-inline-key': 'description',
+                    'data-inline-field-id': component.id || '',
+                    'data-placeholder': 'Description',
+                    'data-multiline': 'true'
+                }
             });
             desc.textContent = (component as any).description;
             this.descriptionEl = desc;
             fieldEl.appendChild(desc);
         }
         this.host.appendChild(fieldEl);
+        if (this.props.onResizeComplete && component.id) {
+            this.host.appendChild(this.buildResizeHandle(component.id));
+        }
         this.wrapperEl = this.host;
+    }
+
+    private isInternalResizeTable(component: FormNode): boolean {
+        return component.type === 'table'
+            && (component.cssClass || '').split(/\s+/).indexOf('e-form-builder-resize-table') >= 0;
+    }
+
+    private buildResizeHandle(fieldId: string): HTMLElement {
+        const handle: HTMLElement = createElement('div', {
+            className: 'e-form-builder-resize-handle',
+            attrs: {
+                'aria-hidden': 'true',
+                'data-field-id': fieldId
+            }
+        });
+        handle.addEventListener('pointerdown', (event: PointerEvent) => {
+            event.preventDefault();
+            event.stopPropagation();
+            const isResizeTableField: boolean = !!(
+                this.props.nestingContext && this.props.nestingContext.isResizeTable
+            );
+            const resizeTableWrapper: HTMLElement | null = isResizeTableField
+                ? this.host.closest('.form-field-wrapper.e-form-builder-resize-table-wrapper') as HTMLElement | null
+                : null;
+            const resizeTableCell: HTMLElement | null = isResizeTableField
+                ? this.host.closest('.table-cell') as HTMLElement | null
+                : null;
+            const resizeTableRow: HTMLElement | null = resizeTableCell
+                ? resizeTableCell.closest('.table-row') as HTMLElement | null
+                : null;
+            const resizeTableCells: HTMLElement[] = resizeTableRow
+                ? (Array.from(resizeTableRow.children).filter(
+                    (element: Element) => element.classList.contains('table-cell')
+                ) as HTMLElement[])
+                : [];
+            const container: HTMLElement | null = resizeTableRow
+                ? resizeTableRow
+                : resizeTableWrapper && resizeTableWrapper.parentElement
+                    ? resizeTableWrapper.parentElement as HTMLElement
+                    : this.host.closest('.draggable-fields-container, .nested-components') as HTMLElement | null;
+            const containerWidth: number = container ? container.getBoundingClientRect().width : 0;
+            const startWidth: number = resizeTableCell
+                ? resizeTableCell.getBoundingClientRect().width
+                : this.host.getBoundingClientRect().width;
+            if (containerWidth <= 0 || startWidth <= 0 || !container) {
+                return;
+            }
+            const previewElements: HTMLElement[] = isResizeTableField ? [] : this.getResizePreviewElements(container);
+            if (!isResizeTableField && previewElements.indexOf(this.host) < 0) {
+                previewElements.push(this.host);
+            }
+            this.resizePointerId = event.pointerId;
+            this.resizeStartClientX = event.clientX;
+            this.resizeStartWidth = startWidth;
+            this.resizeContainerWidth = containerWidth;
+            this.resizePreviewParent = previewElements.length > 0 ? container : null;
+            this.resizePreviewElements = previewElements;
+            this.resizePreviewGridColumns = previewElements.map((element: HTMLElement) => element.style.gridColumn);
+            this.resizePreviewTargetWidth = this.host.style.width;
+            this.resizePreviewTargetJustifySelf = this.host.style.justifySelf;
+            this.resizePreviewTableCells = resizeTableCells;
+            this.resizePreviewTableCellStartWidths = resizeTableCells.map(
+                (cell: HTMLElement) => cell.getBoundingClientRect().width
+            );
+            this.resizePreviewTableCellPreviewWidths = resizeTableCells.map(
+                (cell: HTMLElement) => cell.style.getPropertyValue('--e-form-builder-resize-preview-width')
+            );
+            this.resizePreviewTableTargetIndex = resizeTableCell
+                ? resizeTableCells.indexOf(resizeTableCell)
+                : -1;
+            this.resizePreviewTableRow = resizeTableRow;
+            this.resizePreviewTableRowHadClass = !!(
+                resizeTableRow && resizeTableRow.classList.contains('e-form-builder-resize-table-preview')
+            );
+            if (resizeTableRow) {
+                for (let index: number = 0; index < resizeTableCells.length; index++) {
+                    resizeTableCells[index as number].style.setProperty(
+                        '--e-form-builder-resize-preview-width',
+                        (this.resizePreviewTableCellStartWidths[index as number] / containerWidth) * 100 + '%'
+                    );
+                }
+                resizeTableRow.classList.add('e-form-builder-resize-table-preview');
+            }
+            if (!isResizeTableField && previewElements.length > 0) {
+                this.applyResizePreview(startWidth);
+                container.classList.add('e-form-builder-resize-preview');
+            }
+            this.host.classList.add('e-form-builder-resizing');
+            if (handle.setPointerCapture) {
+                handle.setPointerCapture(event.pointerId);
+            }
+            this.resizeMoveHandler = (moveEvent: PointerEvent): void => {
+                if (moveEvent.pointerId !== this.resizePointerId) {
+                    return;
+                }
+                moveEvent.preventDefault();
+                moveEvent.stopPropagation();
+                if (this.resizePreviewTableTargetIndex >= 0) {
+                    const delta: number = this.props.enableRtl
+                        ? this.resizeStartClientX - moveEvent.clientX
+                        : moveEvent.clientX - this.resizeStartClientX;
+                    this.applyResizeTablePreview(this.resizeStartWidth + delta);
+                    return;
+                }
+                const delta: number = this.props.enableRtl
+                    ? this.resizeStartClientX - moveEvent.clientX
+                    : moveEvent.clientX - this.resizeStartClientX;
+                const width: number = Math.max(
+                    this.resizeContainerWidth / 12,
+                    Math.min(this.resizeContainerWidth, this.resizeStartWidth + delta)
+                );
+                this.applyResizePreview(width);
+            };
+            this.resizeEndHandler = (endEvent: PointerEvent): void => {
+                if (endEvent.pointerId !== this.resizePointerId) {
+                    return;
+                }
+                const cancelled: boolean = endEvent.type === 'pointercancel';
+                const args: {
+                    fieldId: string; startClientX: number; endClientX: number; startWidth: number; containerWidth: number;
+                } = {
+                    fieldId: fieldId,
+                    startClientX: this.resizeStartClientX,
+                    endClientX: endEvent.clientX,
+                    startWidth: this.resizeStartWidth,
+                    containerWidth: this.resizeContainerWidth
+                };
+                this.clearResizeInteraction();
+                if (!cancelled && this.props.onResizeComplete) {
+                    this.props.onResizeComplete(args);
+                }
+            };
+            handle.addEventListener('pointermove', this.resizeMoveHandler);
+            handle.addEventListener('pointerup', this.resizeEndHandler);
+            handle.addEventListener('pointercancel', this.resizeEndHandler);
+        });
+        this.resizeHandle = handle;
+        return handle;
+    }
+
+    private getResizePreviewElements(container: HTMLElement): HTMLElement[] {
+        const elements: HTMLElement[] = Array.from(container.querySelectorAll('.form-field-wrapper')) as HTMLElement[];
+        return elements.filter((element: HTMLElement) => {
+            return element.parentElement === container;
+        });
+    }
+
+    private applyResizePreview(width: number): void {
+        for (let index: number = 0; index < this.resizePreviewElements.length; index++) {
+            const element: HTMLElement = this.resizePreviewElements[index as number];
+            if (element === this.host) {
+                element.style.gridColumn = '1 / -1';
+                element.style.width = width + 'px';
+                element.style.justifySelf = 'start';
+            } else {
+                element.style.gridColumn = 'span 12';
+            }
+        }
+    }
+
+    private applyResizeTablePreview(targetWidth: number): void {
+        const targetIndex: number = this.resizePreviewTableTargetIndex;
+        if (targetIndex < 0 || targetIndex >= this.resizePreviewTableCells.length) {
+            return;
+        }
+        let precedingWidth: number = 0;
+        for (let index: number = 0; index < targetIndex; index++) {
+            precedingWidth += this.resizePreviewTableCellStartWidths[index as number];
+        }
+        const availableWidth: number = Math.max(0, this.resizeContainerWidth - precedingWidth);
+        const minWidth: number = Math.min(this.resizeContainerWidth / 12, availableWidth);
+        const width: number = Math.max(minWidth, Math.min(availableWidth, targetWidth));
+        this.resizePreviewTableCells[targetIndex as number].style.setProperty(
+            '--e-form-builder-resize-preview-width',
+            (width / this.resizeContainerWidth) * 100 + '%'
+        );
+
+        const followingCount: number = this.resizePreviewTableCells.length - targetIndex - 1;
+        if (followingCount > 0) {
+            const followingWidth: number = Math.max(0, availableWidth - width) / followingCount;
+            for (let index: number = targetIndex + 1; index < this.resizePreviewTableCells.length; index++) {
+                this.resizePreviewTableCells[index as number].style.setProperty(
+                    '--e-form-builder-resize-preview-width',
+                    (followingWidth / this.resizeContainerWidth) * 100 + '%'
+                );
+            }
+        }
+    }
+
+    private clearResizeInteraction(): void {
+        if (this.resizeHandle && this.resizeMoveHandler) {
+            this.resizeHandle.removeEventListener('pointermove', this.resizeMoveHandler);
+        }
+        if (this.resizeHandle && this.resizeEndHandler) {
+            this.resizeHandle.removeEventListener('pointerup', this.resizeEndHandler);
+            this.resizeHandle.removeEventListener('pointercancel', this.resizeEndHandler);
+        }
+        if (this.resizeHandle && this.resizePointerId !== null && this.resizeHandle.releasePointerCapture) {
+            try {
+                this.resizeHandle.releasePointerCapture(this.resizePointerId);
+            } catch (e) {
+                // The pointer may already be released.
+            }
+        }
+        this.host.classList.remove('e-form-builder-resizing');
+        if (this.resizePreviewParent) {
+            this.resizePreviewParent.classList.remove('e-form-builder-resize-preview');
+        }
+        for (let index: number = 0; index < this.resizePreviewElements.length; index++) {
+            this.resizePreviewElements[index as number].style.gridColumn = this.resizePreviewGridColumns[index as number];
+        }
+        this.host.style.width = this.resizePreviewTargetWidth;
+        this.host.style.justifySelf = this.resizePreviewTargetJustifySelf;
+        for (let index: number = 0; index < this.resizePreviewTableCells.length; index++) {
+            const cell: HTMLElement = this.resizePreviewTableCells[index as number];
+            const previewWidth: string = this.resizePreviewTableCellPreviewWidths[index as number];
+            if (previewWidth) {
+                cell.style.setProperty('--e-form-builder-resize-preview-width', previewWidth);
+            } else {
+                cell.style.removeProperty('--e-form-builder-resize-preview-width');
+            }
+        }
+        if (this.resizePreviewTableRow && !this.resizePreviewTableRowHadClass) {
+            this.resizePreviewTableRow.classList.remove('e-form-builder-resize-table-preview');
+        }
+        this.resizePreviewParent = null;
+        this.resizePreviewElements = [];
+        this.resizePreviewGridColumns = [];
+        this.resizePreviewTargetWidth = '';
+        this.resizePreviewTargetJustifySelf = '';
+        this.resizePreviewTableCells = [];
+        this.resizePreviewTableCellPreviewWidths = [];
+        this.resizePreviewTableCellStartWidths = [];
+        this.resizePreviewTableTargetIndex = -1;
+        this.resizePreviewTableRow = null;
+        this.resizePreviewTableRowHadClass = false;
+        this.resizeHandle = null;
+        this.resizePointerId = null;
+        this.resizeMoveHandler = null;
+        this.resizeEndHandler = null;
     }
 
     private buildActions(): HTMLElement {
@@ -615,7 +974,7 @@ export class FormFieldWrapper {
             attrs: { role: 'toolbar', 'aria-label': 'Field actions' }
         });
 
-        const addButton = (action: string, title: string, disabled: boolean, iconCss: string, display?: string): HTMLElement => {
+        const addButton: any = (action: string, title: string, disabled: boolean, iconCss: string, display?: string): HTMLElement => {
             const btn: HTMLElement = createElement('button', {
                 className: 'e-control e-btn e-lib e-small e-flat action-btn e-icon-btn',
                 attrs: {
@@ -661,6 +1020,7 @@ export class FormFieldWrapper {
                 });
                 switchMenuEl.id = 'switch-menu-host-' + component.id;
                 actions.appendChild(switchMenuEl);
+                // eslint-disable-next-line @typescript-eslint/no-this-alias
                 const self: FormFieldWrapper = this;
                 this.switchMenuObj = new Menu(
                     {
@@ -677,9 +1037,9 @@ export class FormFieldWrapper {
                             }
                         ],
                         showItemOnClick: true,
-                        select: (args) =>{
+                        select: (args: any) => {
                             const item: any = args && args.item ? args.item : null;
-                            const newType = item.data || item.text || '';
+                            const newType: any = item.data || item.text || '';
                             if (newType && self.props.onSwitchWidget) {
                                 self.props.onSwitchWidget(component.id, newType);
                             }
@@ -689,7 +1049,20 @@ export class FormFieldWrapper {
                 this.switchMenuObj.appendTo(switchMenuEl);
             }
         }
-        actions.appendChild(addButton('copy', this.l10n ? this.l10n.getConstant('copy') || 'Copy field configuration to clipboard' : 'Copy field configuration to clipboard', false, 'e-copy'));
+        if (isPageNode(component)) {
+            const duplicateLabel: string = this.l10n
+                ? (this.l10n.getConstant('duplicate') || 'Duplicate')
+                : 'Duplicate';
+            const duplicateButton: HTMLElement = addButton(
+                'duplicate',
+                duplicateLabel,
+                false,
+                'e-copy'
+            );
+            actions.appendChild(duplicateButton);
+        } else {
+            actions.appendChild(addButton('copy', this.l10n ? this.l10n.getConstant('copy') || 'Copy field configuration to clipboard' : 'Copy field configuration to clipboard', false, 'e-copy'));
+        }
         actions.appendChild(addButton('delete', this.l10n ? this.l10n.getConstant('delete') || 'Delete field' : 'Delete field', false, 'e-trash'));
 
         this.actionHandler = (e: Event) => {
@@ -700,39 +1073,44 @@ export class FormFieldWrapper {
             }
             const action: string = btn.getAttribute('data-action') || '';
             switch (action) {
-                case 'copy':
-                    this.props.onCopy(component);
-                    break;
-                case 'paste':
-                    this.props.onPaste(component.id);
-                    break;
-                case 'delete':
-                    this.props.onDelete(component.id);
-                    break;
-                case 'moveUp':
-                    if (this.props.isNested && this.props.onNestedMoveUp && this.props.nestingContext) {
-                        this.props.onNestedMoveUp(
-                            component.id,
-                            this.props.nestingContext.parentId,
-                            this.props.nestingContext.parentPath,
-                            this.props.nestingContext.cellInfo
-                        );
-                    } else if (!this.props.isNested && this.props.onMoveUp) {
-                        this.props.onMoveUp(component.id);
-                    }
-                    break;
-                case 'moveDown':
-                    if (this.props.isNested && this.props.onNestedMoveDown && this.props.nestingContext) {
-                        this.props.onNestedMoveDown(
-                            component.id,
-                            this.props.nestingContext.parentId,
-                            this.props.nestingContext.parentPath,
-                            this.props.nestingContext.cellInfo
-                        );
-                    } else if (!this.props.isNested && this.props.onMoveDown) {
-                        this.props.onMoveDown(component.id);
-                    }
-                    break;
+            case 'copy':
+                this.props.onCopy(component);
+                break;
+            case 'duplicate':
+                if (this.props.onDuplicate) {
+                    this.props.onDuplicate(component);
+                }
+                break;
+            case 'paste':
+                this.props.onPaste(component.id);
+                break;
+            case 'delete':
+                this.props.onDelete(component.id);
+                break;
+            case 'moveUp':
+                if (this.props.isNested && this.props.onNestedMoveUp && this.props.nestingContext) {
+                    this.props.onNestedMoveUp(
+                        component.id,
+                        this.props.nestingContext.parentId,
+                        this.props.nestingContext.parentPath,
+                        this.props.nestingContext.cellInfo
+                    );
+                } else if (!this.props.isNested && this.props.onMoveUp) {
+                    this.props.onMoveUp(component.id);
+                }
+                break;
+            case 'moveDown':
+                if (this.props.isNested && this.props.onNestedMoveDown && this.props.nestingContext) {
+                    this.props.onNestedMoveDown(
+                        component.id,
+                        this.props.nestingContext.parentId,
+                        this.props.nestingContext.parentPath,
+                        this.props.nestingContext.cellInfo
+                    );
+                } else if (!this.props.isNested && this.props.onMoveDown) {
+                    this.props.onMoveDown(component.id);
+                }
+                break;
             }
             e.stopPropagation();
         };

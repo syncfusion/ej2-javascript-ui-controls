@@ -1,4 +1,5 @@
-import { ChildProperty, Property, Complex, Collection, Browser } from '@syncfusion/ej2-base';import { DataManager, Query} from '@syncfusion/ej2-data';import { MarkerSettings, Series, Trendline, LastValueLabelSettings, SeriesLabelSettings } from '../../chart/series/chart-series';import { MarkerSettingsModel, TrendlineModel, LastValueLabelSettingsModel, SeriesLabelSettingsModel } from '../../chart/series/chart-series-model';import { StockChart } from '../stock-chart';import { ChartSeriesType,  TechnicalIndicators, MacdType, FinancialDataFields,  ChartShape, TooltipPosition, FadeOutMode } from '../../chart/utils/enum';import { Anchor, ZIndex, SizeType, AxisPosition } from '../../chart/utils/enum';import { TrendlineTypes } from '../../chart/utils/enum';import { MajorGridLinesModel, MajorTickLinesModel, CrosshairTooltipModel, AxisLineModel } from '../../chart/axis/axis-model';import { MinorGridLinesModel, MinorTickLinesModel } from '../../chart/axis/axis-model';import { MajorGridLines, MajorTickLines, MinorTickLines, MinorGridLines, CrosshairTooltip, AxisLine } from '../../chart/axis/axis';import { ConnectorType } from '../../accumulation-chart/model/enum';import { TextOverflow, Alignment, Regions, Units, Position, FlagType, LabelPlacement, EmptyPointMode, LegendShape, ChartTheme, ValueType, EdgeLabelPlacement, ChartRangePadding, IntervalType, SkeletonType, LabelIntersectAction } from '../../common/utils/enum';import { AnimationModel, EmptyPointSettingsModel, IChartEventArgs, Font, FontModel, Border, BorderModel, ConnectorModel, CornerRadiusModel, MarginModel, LinearGradientModel, RadialGradientModel } from '../../chart/index';import { stockEventFont } from '../../common/model/theme';
+import { ChildProperty, Property, Complex, Collection, Browser } from '@syncfusion/ej2-base';import { DataManager, Query} from '@syncfusion/ej2-data';import { MarkerSettings, Series, Trendline, LastValueLabelSettings, SeriesLabelSettings } from '../../chart/series/chart-series';import { MarkerSettingsModel, TrendlineModel, LastValueLabelSettingsModel, SeriesLabelSettingsModel } from '../../chart/series/chart-series-model';import { StockChart } from '../stock-chart';import { ChartSeriesType,  TechnicalIndicators, MacdType, FinancialDataFields,  ChartShape, TooltipPosition, FadeOutMode } from '../../chart/utils/enum';import { Anchor, ZIndex, SizeType, AxisPosition } from '../../chart/utils/enum';import { TrendlineTypes } from '../../chart/utils/enum';import { MajorGridLinesModel, MajorTickLinesModel, CrosshairTooltipModel, AxisLineModel } from '../../chart/axis/axis-model';import { MinorGridLinesModel, MinorTickLinesModel } from '../../chart/axis/axis-model';import { MajorGridLines, MajorTickLines, MinorTickLines, MinorGridLines, CrosshairTooltip, AxisLine } from '../../chart/axis/axis';import { ConnectorType } from '../../accumulation-chart/model/enum';import { TextOverflow, Alignment, Regions, Units, Position, FlagType, LabelPlacement, EmptyPointMode, LegendShape, ChartTheme, ValueType, EdgeLabelPlacement, ChartRangePadding, IntervalType, SkeletonType, LabelIntersectAction, DataGroupingApproximation, DataGroupingIntervalType, DataGroupingAnchor, DataGroupingBoundaryAnchor } from '../../common/utils/enum';import { AnimationModel, EmptyPointSettingsModel, IChartEventArgs, Font, FontModel, Border, BorderModel, ConnectorModel, CornerRadiusModel, MarginModel, LinearGradientModel, RadialGradientModel } from '../../chart/index';import { stockEventFont } from '../../common/model/theme';
+import {StockChartDataGroupingUnit} from "./base";
 
 /**
  * Interface for a class StockChartFont
@@ -400,6 +401,76 @@ export interface StockChartConnectorModel {
 }
 
 /**
+ * Interface for a class StockChartDataGroupingSettings
+ */
+export interface StockChartDataGroupingSettingsModel {
+
+    /**
+     * Enables or disables data grouping for the series. The `DataGrouping` module must be injected.
+     *
+     * @default false
+     */
+    enabled?: boolean;
+
+    /**
+     * Groups the data even when the visible points already fit in the plot area.
+     *
+     * @default false
+     */
+    forced?: boolean;
+
+    /**
+     * Groups the complete series first and then crops the grouped result to the visible range.
+     *
+     * @default false
+     */
+    groupAll?: boolean;
+
+    /**
+     * Specifies the target width in pixels of a grouped point. Series specific default when not set.
+     *
+     * @default null
+     */
+    groupPixelWidth?: number;
+
+    /**
+     * Specifies how the points of a group are combined. Series specific default when not set.
+     *
+     * @default null
+     */
+    approximation?: DataGroupingApproximation;
+
+    /**
+     * Specifies the units and multiples that grouping may select. The default table is used when not set.
+     *
+     * @default null
+     */
+    units?: StockChartDataGroupingUnit[];
+
+    /**
+     * Specifies the X-position of the grouped points.
+     *
+     * @default 'Start'
+     */
+    anchor?: DataGroupingAnchor;
+
+    /**
+     * Specifies the X-position of the first grouped point of the complete data set. Inherits `anchor` when not set.
+     *
+     * @default null
+     */
+    firstAnchor?: DataGroupingBoundaryAnchor;
+
+    /**
+     * Specifies the X-position of the last grouped point of the complete data set. Inherits `anchor` when not set.
+     *
+     * @default null
+     */
+    lastAnchor?: DataGroupingBoundaryAnchor;
+
+}
+
+/**
  * Interface for a class StockSeries
  */
 export interface StockSeriesModel {
@@ -724,6 +795,11 @@ export interface StockSeriesModel {
      * @default true
      */
     showNearestTooltip?: boolean;
+
+    /**
+     * Configures the data grouping of the series. Requires the `DataGrouping` module.
+     */
+    dataGrouping?: StockChartDataGroupingSettingsModel;
 
     /**
      * Options for customizing and displaying the last value in the series.

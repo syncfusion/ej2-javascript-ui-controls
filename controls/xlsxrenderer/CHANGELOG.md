@@ -2,9 +2,11 @@
 
 ## [Unreleased]
 
-## 35.2.17 (2026-12-08)
+## 36.1.28 (2026-12-17)
 
 ### XLSX Renderer
+
+#### Features
 
 The Excel to PDF Converter is a client-side library to convert Excel workbooks (`.xlsx`) into PDF documents while preserving workbook structure and formatting.
 

@@ -67,7 +67,7 @@ export function extensionForPictureContentType(contentType: string): string {
  * @returns {string} The result.
  */
 export function detectPictureContentType(data: Uint8Array, partName?: string): string {
-    const detected: string | undefined = tryDetectPictureContentType(data);
+    const detected: string = tryDetectPictureContentType(data);
     if (detected === undefined) {
         throw new InvalidPackageError(`Unrecognized or unsupported image data; allowed signatures: PNG, JPEG,
             GIF (${PICTURE_INSERT_CONTENT_TYPES.join(', ')})`, {

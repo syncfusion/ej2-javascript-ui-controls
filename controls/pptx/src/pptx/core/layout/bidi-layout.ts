@@ -1,4 +1,4 @@
-import { _Bidirectional } from './bidirectional';
+import { resolveBidiLevels, visualOrderOf } from './unicode-bidi';
 import { TextLayoutSegment } from './layout-paragraph';
 import { arrayAt, arraySet } from '../util/es5-compat';
 
@@ -42,8 +42,8 @@ export function applyBidiLayout(
     paragraphRightToLeft: boolean,
     entered?: BidiLayoutEntry
 ): ReadonlyArray<TextLayoutSegment> {
-    // AN invariant: ordinary AL2 lines return the original array by identity.
-    if (!containsStrongRightToLeft(logicalText)) {
+    // AN invariant: ordinary AL2 lines (LTR paragraph, no RTL script) return the original array by identity.
+    if (!paragraphRightToLeft && !containsStrongRightToLeft(logicalText)) {
         return segments;
     }
     if (entered) {
@@ -63,7 +63,7 @@ export function applyBidiLayout(
 function shiftWidgetsForRtlLayouting(
     segments: ReadonlyArray<TextLayoutSegment>, logicalText: string, paragraphRightToLeft: boolean
 ): ReadonlyArray<TextLayoutSegment> {
-    if (!isLineContainsRtl(logicalText) || segments.length === 0) {
+    if (segments.length === 0 || (!paragraphRightToLeft && !isLineContainsRtl(logicalText))) {
         return segments;
     }
     const widgets: ReadonlyArray<VisualWidget> = splitTextPartsByRtl(segments, logicalText, paragraphRightToLeft);
@@ -83,19 +83,51 @@ function shiftWidgetsForRtlLayouting(
 function splitTextPartsByRtl(
     segments: ReadonlyArray<TextLayoutSegment>, logicalText: string, paragraphRightToLeft: boolean
 ): ReadonlyArray<VisualWidget> {
-    if (!containsStrongRightToLeft(logicalText)) {
-        return segments.map((segment: TextLayoutSegment, index: number): VisualWidget => ({ segment, visualIndex: index }));
-    }
-    const bidi: _Bidirectional = new _Bidirectional();
-    bidi._getLogicalToVisualString(logicalText, paragraphRightToLeft);
+    // Levels and visual order follow UAX #9 (see unicode-bidi.ts): numbers and the neutrals around them behave as in
+    // PowerPoint, e.g. `1988-2003` keeps its order and `ב- 1988` keeps the hyphen with the Hebrew word.
+    const levels: number[] = resolveBidiLevels(logicalText, paragraphRightToLeft);
     const visualPositions: number[] = new Array(logicalText.length);
-    bidi._indexes.forEach((logicalIndex: number, visualIndex: number): void => {
+    visualOrderOf(levels).forEach((logicalIndex: number, visualIndex: number): void => {
         arraySet(visualPositions, logicalIndex, visualIndex);
     });
-    return segments.map((segment: TextLayoutSegment): VisualWidget => ({
-        segment,
-        visualIndex: segmentVisualPosition(segment, visualPositions)
-    }));
+    // Segment offsets are paragraph-based; the bidi arrays are line-based.
+    const lineStart: number = segments.reduce((least: number, segment: TextLayoutSegment): number =>
+        Math.min(least, segment.startOffset), Number.POSITIVE_INFINITY);
+    return segments.map((segment: TextLayoutSegment): VisualWidget => {
+        const relative: TextLayoutSegment = {
+            ...segment, startOffset: segment.startOffset - lineStart, endOffset: segment.endOffset - lineStart
+        };
+        return {
+            segment: { ...segment, direction: segmentDirection(relative, logicalText, levels) },
+            visualIndex: segmentVisualPosition(relative, visualPositions)
+        };
+    });
+}
+
+/**
+ * Direction a segment is shown with. A segment with RTL script keeps the browser's own bidi inside it (right-to-left);
+ * a segment of Latin text, digits and neutrals is shown in logical order (left-to-right) unless all its characters
+ * resolved to an odd level, which also mirrors a lone bracket.
+ *
+ * @param {TextLayoutSegment} segment - Segment with line-relative offsets.
+ * @param {string} logicalText - Logical text of the line.
+ * @param {ReadonlyArray<number>} levels - Resolved embedding level per UTF-16 unit of the line.
+ * @returns {'ltr' | 'rtl'} The direction.
+ */
+function segmentDirection(
+    segment: TextLayoutSegment, logicalText: string, levels: ReadonlyArray<number>
+): 'ltr' | 'rtl' {
+    const text: string = logicalText.substring(segment.startOffset, segment.endOffset);
+    if (containsStrongRightToLeft(text)) {
+        return 'rtl';
+    }
+    for (let index: number = segment.startOffset; index < segment.endOffset; index++) {
+        const level: number | undefined = arrayAt(levels, index);
+        if (level === undefined || (level & 1) === 0) {
+            return 'ltr';
+        }
+    }
+    return segment.endOffset > segment.startOffset ? 'rtl' : 'ltr';
 }
 
 /**
@@ -108,9 +140,6 @@ function splitTextPartsByRtl(
 function combineConsecutiveRtl(
     widgets: ReadonlyArray<VisualWidget>, logicalText: string
 ): ReadonlyArray<VisualWidget> {
-    if (!containsStrongRightToLeft(logicalText)) {
-        return widgets;
-    }
     // Formatting spans must remain separate, so combining here means treating
     // adjacent RTL widgets as one sortable visual sequence, not merging text.
     return widgets.slice().sort((left: VisualWidget, right: VisualWidget): number =>
@@ -127,9 +156,6 @@ function combineConsecutiveRtl(
 function reorderWidgets(
     widgets: ReadonlyArray<VisualWidget>, logicalText: string
 ): ReadonlyArray<TextLayoutSegment> {
-    if (!containsStrongRightToLeft(logicalText)) {
-        return widgets.map((widget: VisualWidget): TextLayoutSegment => widget.segment);
-    }
     return widgets.map((widget: VisualWidget): TextLayoutSegment => widget.segment);
 }
 
@@ -148,15 +174,13 @@ function updateBounds(
     logicalText: string,
     paragraphRightToLeft: boolean
 ): ReadonlyArray<TextLayoutSegment> {
-    if (!containsStrongRightToLeft(logicalText)) {
-        return original;
-    }
     let position: number = getStartPosition(original, logicalText, paragraphRightToLeft);
     if (paragraphRightToLeft) {
-        return reordered.map((segment: TextLayoutSegment): TextLayoutSegment => {
+        // `reordered` is in left-to-right visual order, so the last segment sits at the right edge.
+        return reordered.slice().reverse().map((segment: TextLayoutSegment): TextLayoutSegment => {
             position -= segment.widthPt;
             return { ...segment, leftPt: position };
-        });
+        }).reverse();
     }
     return reordered.map((segment: TextLayoutSegment): TextLayoutSegment => {
         const positioned: TextLayoutSegment = { ...segment, leftPt: position };
@@ -176,8 +200,8 @@ function updateBounds(
 function getStartPosition(
     segments: ReadonlyArray<TextLayoutSegment>, logicalText: string, paragraphRightToLeft: boolean
 ): number {
-    if (!containsStrongRightToLeft(logicalText) || segments.length === 0) {
-        return segments.length === 0 ? 0 : segments[0].leftPt;
+    if (segments.length === 0) {
+        return 0;
     }
     if (paragraphRightToLeft) {
         return segments.reduce((right: number, segment: TextLayoutSegment): number =>

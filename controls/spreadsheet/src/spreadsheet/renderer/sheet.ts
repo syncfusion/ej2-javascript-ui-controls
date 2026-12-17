@@ -1,14 +1,13 @@
 import { formatUnit, detach, attributes, isNullOrUndefined, Browser, L10n } from '@syncfusion/ej2-base';
 import { Spreadsheet } from '../base/index';
-import { getCellIndexes, getRangeIndexes, skipHiddenIdx, applyCF, ApplyCFArgs, updateMergeBorder, ExtendedNoteModel } from './../../workbook/common/index';
+import { getCellIndexes, getRangeIndexes, skipHiddenIdx, applyCF, ApplyCFArgs, updateMergeBorder, ExtendedNoteModel, RenderShapesArgs } from './../../workbook/common/index';
 import { getColumnsWidth, getColumnWidth, ConditionalFormat } from '../../workbook/index';
-import { contentLoaded, editOperation, getUpdateUsingRaf, IRowRenderer, removeAllChildren, SheetRenderArgs, showNote } from '../common/index';
+import { contentLoaded, editOperation, getUpdateUsingRaf, IRowRenderer, removeAllChildren, SheetRenderArgs, renderShapes, showNote } from '../common/index';
 import { IRenderer, beforeContentLoaded, getColGroupWidth, virtualContentLoaded, setAriaOptions, dataBound } from '../common/index';
 import { CellRenderArgs, ICellRenderer, created, spreadsheetDestroyed, getDPRValue, spreadsheetCreated } from '../common/index';
 import { checkMerge, forRefSelRender, initiateEdit, chartRangeSelection, rowHeightChanged } from '../common/index';
 import { colWidthChanged, clearUndoRedoCollection, getUpdatedScrollPosition, locale } from '../common/index';
 import { CellModel, SheetModel, ExtendedRange, getCell, getRowsHeight, getRowHeight } from '../../workbook/index';
-import { SpreadsheetWebMcpSettingsModel, registerWebMcpTools } from '../../workbook/index';
 
 /**
  * Sheet module is used to render Sheet
@@ -389,6 +388,9 @@ export class SheetRender implements IRenderer {
             if (sheet.conditionalFormats && sheet.conditionalFormats.length) {
                 this.parent.notify(applyCF, <ApplyCFArgs>{ indexes: args.indexes });
             }
+            if (sheet.shapes && sheet.shapes.length) {
+                this.parent.notify(renderShapes, <RenderShapesArgs>{ indexes: args.indexes, sheet: sheet });
+            }
             if (visibleNotes.length) {
                 setTimeout((): void => {
                     visibleNotes.forEach((notes: ExtendedNoteModel) => {
@@ -467,10 +469,6 @@ export class SheetRender implements IRenderer {
         }
         if (this.parent) {
             this.parent.notify(spreadsheetCreated, null);
-            if (this.parent.enableWebMcp) {
-                const settings: SpreadsheetWebMcpSettingsModel = this.parent.webMcpSettings || {};
-                this.parent.notify(registerWebMcpTools, { prefix: settings.name, tools: settings.tools, exposedTo: settings.exposedTo });
-            }
         }
         this.isInitialRenderCompleted = true;
     }

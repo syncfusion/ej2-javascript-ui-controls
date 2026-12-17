@@ -23,6 +23,15 @@ export interface PaddingsHost {
  * @public
  */
 export class Paddings {
+    /** Specifies the constant value for left key. */
+    static readonly LeftKey: number = 1;
+    /** Specifies the constant value for top key. */
+    static readonly TopKey: number = 2;
+    /** Specifies the constant value for bottom key. */
+    static readonly BottomKey: number = 3;
+    /** Specifies the constant value for right key. */
+    static readonly RightKey: number = 4;
+
     private readonly host: PaddingsHost;
 
     /**
@@ -31,6 +40,93 @@ export class Paddings {
      */
     constructor(host: PaddingsHost) {
         this.host = host;
+    }
+
+    /**
+     * Returns the value indicating whether the key exists in the properties collection, that is whether the
+     * side was set explicitly (an unset side reads as 0, so this tells an unset side from 0).
+     *
+     * @param {number} key - The key: {@link Paddings.LeftKey}, {@link Paddings.TopKey}, {@link Paddings.BottomKey}
+     * or {@link Paddings.RightKey}.
+     * @returns {boolean} `true` if the specified key is present, otherwise `false`.
+     * @public
+     */
+    hasKey(key: number): boolean {
+        const m: TableCellMargins = this.host.read();
+        if (m === undefined) {
+            return false;
+        }
+        switch (key) {
+        case Paddings.LeftKey:
+            return m.left !== undefined;
+        case Paddings.TopKey:
+            return m.top !== undefined;
+        case Paddings.BottomKey:
+            return m.bottom !== undefined;
+        case Paddings.RightKey:
+            return m.right !== undefined;
+        default:
+            return false;
+        }
+    }
+
+    /**
+     * Gets a value indicating whether all the paddings are 0 (or unset).
+     *
+     * @returns {boolean} The result.
+     * @private
+     */
+    get isEmpty(): boolean {
+        return this.left === 0 && this.right === 0 && this.top === 0 && this.bottom === 0;
+    }
+
+    /**
+     * Gets a value indicating whether no side was set explicitly.
+     *
+     * @returns {boolean} The result.
+     * @private
+     */
+    get isDefault(): boolean {
+        return !this.hasKey(Paddings.LeftKey) && !this.hasKey(Paddings.TopKey)
+            && !this.hasKey(Paddings.BottomKey) && !this.hasKey(Paddings.RightKey);
+    }
+
+    /**
+     * Imports the paddings: copies only the sides that are set explicitly in `basePaddings`.
+     *
+     * @param {Paddings} basePaddings - The base paddings.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    importPaddings(basePaddings: Paddings): void {
+        if (basePaddings.hasKey(Paddings.LeftKey)) {
+            this.left = basePaddings.left;
+        }
+        if (basePaddings.hasKey(Paddings.RightKey)) {
+            this.right = basePaddings.right;
+        }
+        if (basePaddings.hasKey(Paddings.TopKey)) {
+            this.top = basePaddings.top;
+        }
+        if (basePaddings.hasKey(Paddings.BottomKey)) {
+            this.bottom = basePaddings.bottom;
+        }
+    }
+
+    /**
+     * Updates the paddings from `padding` (all four sides) unless it is default.
+     *
+     * @param {Paddings} padding - The padding.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    updatePaddings(padding: Paddings): void {
+        if (!padding.isDefault) {
+            this.left = padding.left;
+            this.right = padding.right;
+            this.top = padding.top;
+            this.bottom = padding.bottom;
+        }
     }
 
     /**

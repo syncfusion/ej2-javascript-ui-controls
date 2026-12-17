@@ -1,17 +1,23 @@
 import { DocumentRoot } from '../core/model/editor-node';
-import { DocumentMapper } from '../pm/adapters/document-mapper';
+import { DOCUMENT_SCHEMA_VERSION, DocumentMapper } from '../pm/adapters/document-mapper';
+import { compareDocumentNodes } from '../pm/adapters/document-compare';
+import type { CompareDocumentsOptions, DocumentComparison } from '../core/model/document-comparison';
 import { IntegrationManager } from '../pm/integration/integration-manager';
 import { adaptNodeViews } from '../pm/nodeviews/node-view';
 import type { DirectEditorProps, PMEditorView } from '../pm/pm-guard';
 import type { PMEditorState } from '../pm/pm-guard';
-import { PMDOMSerializer, TextSelection } from '../pm/pm-guard';
-import { PMFragment, PMNode, PMSchema, PMSlice, PMTransaction } from '../pm/pm-guard';
+import { PMDOMParser, PMDOMSerializer, TextSelection } from '../pm/pm-guard';
+import { PMFragment, PMMark, PMNode, PMPlugin, PMSchema, PMSlice, PMTransaction } from '../pm/pm-guard';
 import { parseHtmlToDocument } from '../core/schema/serialization/html-content-parser';
 import { PasteHandler, createPasteHandler } from '../pm/adapters/clipboard/paste-handler';
 import { sanitizeClipboardHTML } from '../pm/adapters/clipboard/sanitizer';
+import { normalizeBlockContainerDom, getSchemaProtectedSelectors } from '../pm/adapters/clipboard/html-normalizer';
+import { transformPastedMarkdown } from '../extensions/markdown/paste/markdown-paste';
+import type { MarkdownRuntime } from '../extensions/markdown/markdown-extension';
+import type { HtmlWithInlineStylesOptions, InlineStylesExportRuntime } from '../extensions/inline-styles-export/inline-styles-export';
 import type { ClipboardOptions, ClipboardTransformContext, ClipboardContent } from '../core/model/editor-config';
 import { EditorBuilder, EditorBuilderOptions } from './editor-builder';
-import { EditorConfig } from '../core/model/editor-config';
+import { EditorConfig, GetHtmlOptions } from '../core/model/editor-config';
 import {
     CONTENT_CHANGED,
     SELECTION_CHANGED,
@@ -24,7 +30,10 @@ import {
     RESIZE_STOP,
     DOCUMENT_CHANGED,
     BEFORE_FILE_UPLOAD,
-    FILE_RECEIVED
+    FILE_RECEIVED,
+    BEFORE_KEY_ACTION,
+    BEFORE_COMMAND_EXECUTE,
+    COMMAND_EXECUTED
 } from '../core/events/event-names';
 import {
     ContentChangedEventArgs,
@@ -37,6 +46,12 @@ import {
     ResizingEventArgs,
     ResizeStopEventArgs
 } from '../core/events/public-events/user-events';
+import {
+    BeforeKeyActionEventArgs,
+    ActionKey,
+    BeforeCommandExecuteEventArgs,
+    CommandExecutedEventArgs
+} from '../core/events/public-events/command-events';
 import { DiagnosticsService } from '../core/diagnostics/diagnostics-service';
 import { EventBus, SubscriberPriority } from '../core/events/event-bus';
 import { ServiceRegistry } from '../core/services/service-registry';
@@ -45,26 +60,29 @@ import { DiagnosticsToken, EventBusToken } from '../core/services/built-in-token
 import { EventAggregator } from '../core/events/public-events/event-aggregator';
 import { EditorEvent, IDisposable } from '../core/events';
 import { EditorLifecycleError } from '../core/errors/editor-lifecycle-error';
+import { DeserializationError } from '../core/errors/deserialization-error';
 import { CommandRegistry } from '../core/commands/registry';
 import { CommandManager } from '../core/commands/manager';
-import { getCodeBlockContent, getCodeBlockLanguage } from '../extensions/code-block/helper';
+import { getCodeBlockContent } from '../extensions/code-block/helper';
 import { createCommandsFacade, createCanFacade, createChainFacade } from '../core/commands/facade';
 import { TypedCommandsFacade, TypedCanFacade, TypedChain } from '../core/commands/typed-surface';
 import { ChainBuilder } from '../core/commands/chain';
 import { SelectionManager } from '../pm/integration/selection-manager';
 import { SelectionAdapter } from '../pm/adapters/selection-adapter';
 import { SelectedNodeResolver } from '../pm/integration/selected-node-resolver';
-import { ActiveMarksResolver } from '../pm/integration/active-marks-resolver';
 import { SelectionContextResolver } from '../pm/integration/selection-context-resolver';
 import type { SelectedNode, SelectedCell, SelectionSnapshot } from '../core/model/selection';
 import type { SelectionContext } from '../core/model/selection-context';
 import { FOCUS_LOST } from '../core/events/event-names';
-import type { ExtensionManager } from '../extensions/extension-manager';
+import type { ExtensionManager } from '../core/extensions/extension-manager';
+import type { EditorStorage } from '../core/extensions/extension-storage';
+import type { ExtensionCompiler } from '../core/extensions/extension-compiler';
 import { FileHandler } from '../core/services/file-handler';
 import { UploadStateRegistry } from '../core/services/upload-state-registry';
 import type { FileUploadHandler } from '../core/model/file-upload-handler';
 import { initializeTelemetry, validateLicense } from '@syncfusion/ej2-base';
 import { BeforeFileUploadEventArgs, FileReceivedEventArgs } from '../core/events/public-events/file-upload-events';
+import { ReadyContext } from '../core/extensions/types';
 
 /**
  * HeadlessEditor — Syncfusion's frameworkless rich text editor with complete command control,
@@ -109,10 +127,11 @@ export class HeadlessEditor {
     private readonly manager: CommandManager;
     private readonly selectionManager: SelectionManager;
     private readonly selectedNodeResolver: SelectedNodeResolver;
-    private readonly activeMarksResolver: ActiveMarksResolver;
     private readonly selectionContextResolver: SelectionContextResolver;
     private blurSubscription: IDisposable | null;
     private readonly extensionManager?: ExtensionManager;
+    private readonly extensionCompiler?: ExtensionCompiler;
+    private extensionStorage: EditorStorage | undefined = Object.freeze({});
 
     /** Typed proxy for immediate command execution: `editor.commands.toggleBold()` */
     public readonly commands: TypedCommandsFacade;
@@ -132,6 +151,20 @@ export class HeadlessEditor {
      * Passed directly to PMEditorView via buildViewProps().
      */
     private adaptedNodeViews: DirectEditorProps['nodeViews'] = {};
+
+    /**
+     * Markdown runtime contributed by the Markdown extension (if loaded).
+     * Set by Editor.create() after the extension compiler has collected
+     * serializer artifacts. Used by getMarkdown()/setMarkdown().
+     */
+    private markdownRuntime: MarkdownRuntime | null = null;
+
+    /**
+     * Inline styles export runtime contributed by the inline styles export extension (if loaded).
+     * Set by Editor.create() after the extension compiler has collected
+     * serializer artifacts. Used by getHtmlWithInlineStyles().
+     */
+    private inlineStylesExportRuntime: InlineStylesExportRuntime | null = null;
 
     /**
      * Paste handler for clipboard operations.
@@ -172,6 +205,8 @@ export class HeadlessEditor {
      * @param {CommandRegistry} commandRegistry - Pre-populated CommandRegistry with all built-in commands.
      * @param {CommandManager} commandManager - Shared CommandManager instance used by the editor and input-rule infrastructure.
      * @param {ExtensionManager} [extensionManager] - Optional ExtensionManager if extensions were loaded.
+     * @param {ExtensionCompiler} [extensionCompiler] - Compiler that owns shared extension scopes.
+     * @param {EditorStorage} [extensionStorage] - Per-instance storage created before plugins and `onReady`.
      */
     constructor(
         config: EditorConfig,
@@ -184,7 +219,9 @@ export class HeadlessEditor {
         aggregator: EventAggregator,
         commandRegistry: CommandRegistry,
         commandManager: CommandManager,
-        extensionManager?: ExtensionManager
+        extensionManager?: ExtensionManager,
+        extensionCompiler?: ExtensionCompiler,
+        extensionStorage?: EditorStorage
     ) {
         this.config = config;
         this.integration = integration;
@@ -196,6 +233,10 @@ export class HeadlessEditor {
         this.aggregator = aggregator;
         this.commandRegistry = commandRegistry;
         this.extensionManager = extensionManager;
+        this.extensionCompiler = extensionCompiler;
+        if (extensionStorage) {
+            this.extensionStorage = extensionStorage;
+        }
         this.blurSubscription = null;
 
         // Construct the SelectionManager wired to the integration's
@@ -212,13 +253,12 @@ export class HeadlessEditor {
         };
 
         this.manager = commandManager;
+        this.manager.bindEditor(this);
         this.commands = createCommandsFacade(this.manager);
 
         // Initialize selected node resolver for context-aware node queries
         this.selectedNodeResolver = new SelectedNodeResolver();
 
-        // Initialize active marks resolver for toolbar state queries
-        this.activeMarksResolver = new ActiveMarksResolver();
         this.selectionContextResolver = new SelectionContextResolver();
 
         // Activate the auto-save-on-blur subscription if requested.
@@ -294,7 +334,7 @@ export class HeadlessEditor {
             () => options.integration.getState().selection as never
         );
         const editor: HeadlessEditor = new HeadlessEditor(
-            config,
+            options.config,
             options.integration,
             options.initialDoc,
             diagnostics,
@@ -304,31 +344,70 @@ export class HeadlessEditor {
             aggregator,
             commandRegistry,
             options.commandManager,
-            options.extensionManager
+            options.extensionManager,
+            options.extensionCompiler,
+            options.storage
         );
 
+        options.commandManager.bindEditor(editor);
         options.extensionCompiler.bindEditorAndFinalize(editor);
 
         // Store adapted NodeViews on the editor so buildViewProps() can use them at mount() time.
         // adaptNodeViews bridges PM-free constructors → real PM NodeView factories.
         editor.adaptedNodeViews = adaptNodeViews(options.extensionCompiler.getNodeViews()) as DirectEditorProps['nodeViews'];
 
-        // 11. Add the keymap plugin to the PM state. The keymap plugin is
+        // Locate the Markdown runtime contributed by the Markdown extension (if loaded)
+        // and bind it to the editor so getMarkdown()/setMarkdown() can use it.
+        const markdownRuntime: unknown = options.extensionCompiler.getSerializers().find(
+            (artifact: unknown): boolean => {
+                return typeof artifact === 'object' && artifact !== null &&
+                    typeof (artifact as { createSerializer?: unknown }).createSerializer === 'function' &&
+                    typeof (artifact as { createParser?: unknown }).createParser === 'function';
+            }
+        );
+        if (markdownRuntime) {
+            editor.markdownRuntime = markdownRuntime as never;
+        }
+
+        // Locate the inline styles export runtime (if the extension is loaded)
+        // and bind it to the editor so getHtmlWithInlineStyles() can use it.
+        const inlineStylesExportRuntime: unknown = options.extensionCompiler.getSerializers().find(
+            (artifact: unknown): boolean => {
+                return typeof artifact === 'object' && artifact !== null &&
+                    typeof (artifact as { getHtmlWithInlineStyles?: unknown }).getHtmlWithInlineStyles === 'function';
+            }
+        );
+        if (inlineStylesExportRuntime) {
+            editor.inlineStylesExportRuntime = inlineStylesExportRuntime as never;
+        }
+
+        // 11. Append the extension-contributed plugins that were deferred
+        //     until `bindEditorAndFinalize()` could bind the editor onto
+        //     each scope. Without this step, `plugins()` contributors never
+        //     run, so the editor would have no extension PM plugins at all.
+        //     Install them before the generic keymap so extension handlers
+        //     can consume events before its fallback handlers.
+        const extensionPlugins: PMPlugin[] = builder.initializedPlugins();
+        if (extensionPlugins.length > 0) {
+            options.integration.addPlugins(extensionPlugins);
+        }
+
+        // 12. Add the keymap plugin to the PM state. The keymap plugin is
         //     built now (post-Editor) so its handlers close over the
         //     fully constructed editor and `editor.commands` facade.
         const keymapPlugin: unknown = builder.initializedKeymapPlugin();
         options.integration.addPlugins([keymapPlugin as never]);
 
-        // 12. Add the image upload plugin if the image extension is registered.
+        // 12. Add the media upload plugin when image, video or audio support is registered.
         //     This plugin needs direct access to the editor instance to subscribe
         //     to file upload events, so it's added after the editor is fully constructed.
         //     Like the keymap plugin, this is built post-Editor to close over the
         //     fully constructed editor.
-        const hasImageExtension: boolean = options.extensionManager?.getExtensions().some(
-            (ext: any) => ext?.definition?.name === 'image'
+        const hasMediaExtension: boolean = options.extensionManager?.getExtensions().some(
+            (ext: any) => ext?.definition?.name === 'image' || ext?.definition?.name === 'video' || ext?.definition?.name === 'audio'
         ) ?? false;
 
-        if (hasImageExtension) {
+        if (hasMediaExtension) {
             const imageUploadPlugin: unknown = builder.initializedImageUploadPlugin(
                 editor,
                 editor.uploadStateRegistry
@@ -339,6 +418,9 @@ export class HeadlessEditor {
         // Wire config-level lifecycle callbacks to their corresponding public events.
         editor.wireConfigCallbacks(config);
 
+        // ready() is idempotent, so the context must be supplied on the first call: extensions such as
+        // collaboration rely on `context.editor` in onReady().
+        options.extensionManager?.ready({ editor });
         editor.aggregator.publishEditorCreated();
         // `created` is invoked directly so it fires synchronously after init,
         // matching the EventBus timing without requiring a subscription.
@@ -385,9 +467,22 @@ export class HeadlessEditor {
     public mount(container: HTMLElement): void {
         this.integration.mount(container, this.buildViewProps());
 
+        // Apply initial editor-level text direction. Defaults to 'ltr' when the
+        // property is omitted; setOptions ignores explicit undefined values, so
+        // config.textDirection always normalises to one of the supported values
+        // by the time we reach this point.
+        this.applyTextDirection(this.config.textDirection ?? 'ltr');
+
         // Handle autofocus after mounting
         if (this.config.autofocus) {
             this.applyAutofocus(this.config.autofocus);
+        }
+
+        // Invoke extension onReady() hooks after the editor is fully mounted
+        // Pass ReadyContext with editor and state for extensions that need them
+        if (this.extensionManager) {
+            const readyContext: ReadyContext = { editor: this };
+            this.extensionManager.ready(readyContext);
         }
     }
 
@@ -452,6 +547,32 @@ export class HeadlessEditor {
     }
 
     /**
+     * Applies the editor-level text direction to the PM view's root element.
+     *
+     * Sets the `dir` attribute on `pmView.dom`. No transaction is dispatched —
+     * direction is a DOM-level concern and does not modify the document,
+     * selection, or undo history.
+     *
+     * @param {('ltr' | 'rtl')} mode - The direction mode to apply.
+     * @returns {void}
+     * @hidden
+     */
+    private applyTextDirection(mode: 'ltr' | 'rtl'): void {
+        try {
+            const pmView: PMEditorView | undefined = this.integration.getView();
+            if (!pmView) {
+                return;
+            }
+            pmView.dom.setAttribute('dir', mode);
+            const editorRoot: HTMLElement | null = pmView.dom.closest('.e-headless-editor');
+            editorRoot?.classList.toggle('e-rtl', mode === 'rtl');
+        } catch (e) {
+            // Editor is destroyed or not mounted; surface it instead of swallowing.
+            this.diagnostics.warn('textDirection view update failed: ' + String(e));
+        }
+    }
+
+    /**
      * Subscribes each provided config-level lifecycle callback to its
      * corresponding public EventBus event.
      *
@@ -512,6 +633,21 @@ export class HeadlessEditor {
             const resizeStop: NonNullable<EditorConfig['resizeStop']> = callbacks.resizeStop;
             this.on<ResizeStopEventArgs>(RESIZE_STOP, (payload: ResizeStopEventArgs): void => { resizeStop(payload); });
         }
+        if (callbacks.beforeCommandExecute) {
+            const beforeCommandExecute: NonNullable<EditorConfig['beforeCommandExecute']> = callbacks.beforeCommandExecute;
+            this.on<BeforeCommandExecuteEventArgs>(BEFORE_COMMAND_EXECUTE, (payload: BeforeCommandExecuteEventArgs): void =>
+            { beforeCommandExecute(payload); });
+        }
+        if (callbacks.commandExecuted) {
+            const commandExecuted: NonNullable<EditorConfig['commandExecuted']> = callbacks.commandExecuted;
+            this.on<CommandExecutedEventArgs>(COMMAND_EXECUTED, (payload: CommandExecutedEventArgs): void =>
+            { commandExecuted(payload); });
+        }
+        if (callbacks.beforeKeyAction) {
+            const beforeKeyAction: NonNullable<EditorConfig['beforeKeyAction']> = callbacks.beforeKeyAction;
+            this.on<BeforeKeyActionEventArgs>(BEFORE_KEY_ACTION, (payload: BeforeKeyActionEventArgs): void =>
+            { beforeKeyAction(payload); });
+        }
     }
 
     /**
@@ -541,6 +677,8 @@ export class HeadlessEditor {
         }
 
         const clipboardOptions: ClipboardOptions | undefined = this.config.clipboard;
+        // Set by `clipboardParser` for HTML that did not come from an editor copy.
+        const pasteState: { foreignHtml: boolean } = { foreignHtml: false };
 
         return {
             editable: () => !(this.config.readOnly ?? false),
@@ -605,7 +743,7 @@ export class HeadlessEditor {
                     && (toHeaderDepth !== -1 || toBodyDepth !== -1)
                     && $from.before(fromCollapsibleDepth) === $to.before(toCollapsibleDepth)
                     && (toHeaderDepth === -1 || $from.before(fromHeaderDepth) === $to.before(toHeaderDepth))
-                    && (toBodyDepth === -1 || $from.before(fromHeaderDepth) < $to.before(toBodyDepth))
+                    && (toBodyDepth === -1 || $from.before(fromHeaderDepth))
                 ) {
                     return new PMSlice(PMFragment.from($from.node(fromCollapsibleDepth)), 0, 0);
                 }
@@ -617,18 +755,41 @@ export class HeadlessEditor {
             // readHTML → DOMParser.fromSchema(schema).parseSlice flow.
             transformPastedHTML: (html: string, _view: PMEditorView): string => {
                 const secured: string = sanitizeClipboardHTML(html);
-                if (clipboardOptions?.transformHTML) {
-                    const context: ClipboardTransformContext = {
+                const transformed: string = clipboardOptions?.transformHTML
+                    ? clipboardOptions.transformHTML(secured, {
                         editor: this,
                         source: secured ? 'html' : 'unknown'
-                    };
-                    return clipboardOptions.transformHTML(secured, context);
-                }
-                return secured;
+                    })
+                    : secured;
+                // Block-container normalization runs on the parsed DOM in
+                // `clipboardParser` below (no extra serialize/parse here).
+                return transformed;
             },
+            // Normalizes the parsed clipboard DOM (block containers, schema
+            // precedence) before the schema parser builds the slice.
+            clipboardParser: createNormalizingClipboardParser((): PMSchema => this.integration.getState().schema as PMSchema, pasteState),
+            // Marks copied HTML with the schema hash (`data-sf-schema`) so a paste
+            // can recognise content copied from an editor with the same schema.
+            clipboardSerializer: createMarkingClipboardSerializer(
+                (): PMSchema => this.integration.getState().schema as PMSchema,
+                (): ReadonlyMap<string, (attrs: Record<string, unknown>) => Record<string, string>> | undefined =>
+                    this.extensionCompiler ? this.extensionCompiler.getClipboardAttributes() : undefined
+            ),
             // Optional post-parse product hook operating on the
             // ProseMirror slice produced by the schema parser.
+            //
+            // This is also the extension point a plugin uses for a paste
+            // decision (the comments extension strips or keeps its own
+            // marks here). `pasteRules` are collected but nothing applies
+            // them, so they are not an extension point.
             transformPasted: (slice: PMSlice, _view: PMEditorView, asText: boolean): PMSlice => {
+                // HTML from outside the editor: keep wrapper blocks (callout, blockquote,
+                // list, collapsible, task list) whole instead of merging their text into
+                // the target paragraph. Editor copies keep their exact open depths.
+                if (!asText && pasteState.foreignHtml) {
+                    slice = closeSliceAtWrappers(slice);
+                }
+                pasteState.foreignHtml = false;
                 if (clipboardOptions?.transformContent) {
                     const context: ClipboardTransformContext = {
                         editor: this,
@@ -641,6 +802,36 @@ export class HeadlessEditor {
             },
             handlePaste: (view: PMEditorView, event: ClipboardEvent, slice: PMSlice): boolean => {
                 if (this.pasteHandler) {
+                    // Markdown paste support: when the clipboard carries
+                    // Markdown as plain text (or as Markdown wrapped in an
+                    // HTML skin), replace PM's default slice with the one
+                    // produced by the Markdown parser before insertion.
+                    // The Markdown extension's `enablePasteConversion` and
+                    // `allowHtml` options decide whether the conversion runs
+                    // and whether raw HTML blocks inside the pasted Markdown
+                    // are imported.
+                    // Defensive: a view without live state (programmatic
+                    // view-props invocation, teardown) skips conversion and
+                    // passes the original slice through untouched.
+                    const viewState: PMEditorState | undefined = view ? view.state : undefined;
+                    const clipboard: DataTransfer | null = event ? (event.clipboardData ?? null) : null;
+                    if (viewState && clipboard) {
+                        const plainText: string | null = clipboard.getData('text/plain');
+                        const htmlText: string | null = clipboard.getData('text/html');
+                        const mdSlice: PMSlice = transformPastedMarkdown(
+                            plainText && plainText.trim() ? plainText : null,
+                            htmlText && htmlText.trim() ? htmlText : null,
+                            viewState.schema,
+                            slice,
+                            this.markdownRuntime
+                                ? {
+                                    enablePasteConversion: this.markdownRuntime.enablePasteConversion,
+                                    allowHtml: this.markdownRuntime.allowHtml
+                                }
+                                : undefined
+                        );
+                        return this.pasteHandler.handlePaste(view, event, mdSlice) as any;
+                    }
                     return this.pasteHandler.handlePaste(view, event, slice) as any;
                 }
                 return false;
@@ -656,9 +847,12 @@ export class HeadlessEditor {
                 return false;
             },
             // Pre-empt the browser's default dragover behavior when at
-            // least one file is being dragged; otherwise the drop event
+            // least one fiing dragged; otherd; otherwise the drop event
             // never fires for us. Text drags fall through untouched.
             handleDOMEvents: {
+                keydown: (_view: PMEditorView, event: Event): boolean => {
+                    return this.handleBeforeKeyAction(event as KeyboardEvent);
+                },
                 dragover: (view: PMEditorView, event: Event): boolean => {
                     const dragEvent: DragEvent = event as DragEvent;
                     if (!dragEvent.dataTransfer) {
@@ -673,6 +867,81 @@ export class HeadlessEditor {
                 }
             }
         };
+    }
+
+    /**
+     * Publishes `beforeKeyAction` once per keydown, before any editor-owned
+     * handler runs for that key.
+     *
+     * The event covers `Enter`, `Backspace` and `Delete` only. A
+     * subscriber that sets `cancel` stops every editor handler for the key and
+     * prevents the browser default, so the key neither moves the cursor nor
+     * changes text.
+     *
+     * @param {KeyboardEvent} event - The DOM keydown event.
+     * @returns {boolean} True when the key was cancelled.
+     * @hidden
+     */
+    private handleBeforeKeyAction(event: KeyboardEvent): boolean {
+        const key: ActionKey | null = this.toCoveredKey(event);
+        if (key === null) {
+            return false;
+        }
+
+        // An IME composition is not an editor key action.
+        if (event.isComposing || event.keyCode === 229) {
+            return false;
+        }
+
+        const keyEvent: EditorEvent<BeforeKeyActionEventArgs> = {
+            type: BEFORE_KEY_ACTION,
+            payload: {
+                key,
+                event,
+                cancel: false
+            }
+        };
+        this.eventBus.publish(keyEvent);
+        if (keyEvent.payload.cancel) {
+            // Stop the browser default and any editor handler that runs later
+            // for the same key.
+            event.preventDefault();
+            event.stopPropagation();
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Maps a DOM keydown to one of the keys covered by `beforeKeyAction`.
+     *
+     * @param {KeyboardEvent} event - The DOM keydown event.
+     * @returns {ActionKey | null} The covered key, or null when the key is out of scope.
+     * @hidden
+     */
+    private toCoveredKey(event: KeyboardEvent): ActionKey | null {
+        if (event.key === 'Enter' || event.key === 'Backspace' || event.key === 'Delete') {
+            return event.key;
+        }
+        return null;
+    }
+
+    /**
+     * Runtime storage for every registered extension.
+     *
+     * The record is readonly. Keys cannot be added, removed, or replaced.
+     * Each value is the mutable object owned by that extension. An extension
+     * that omits `addStorage` stores an empty object. Storage is not part
+     * of the document and is discarded by `destroy()`.
+     *
+     * @returns {EditorStorage} Storage keyed by extension name.
+     * @throws {EditorLifecycleError} Throws if `destroy()` has been called.
+     */
+    public get storage(): EditorStorage {
+        if (this.isDestroyed || this.extensionStorage === undefined) {
+            throw new EditorLifecycleError('Editor has been destroyed');
+        }
+        return this.extensionStorage;
     }
 
     /**
@@ -701,6 +970,13 @@ export class HeadlessEditor {
      * ```
      */
     public destroy(): void {
+        if (this.isDestroyed) {
+            return;
+        }
+        this.extensionManager?.destroy();
+        this.extensionCompiler?.clearScopes();
+        this.extensionStorage = undefined;
+        this.isDestroyed = true;
         this.aggregator.publishEditorDestroyed();
         if (this.config.destroyed) {
             this.config.destroyed();
@@ -806,6 +1082,7 @@ export class HeadlessEditor {
      *   console.log('Document updated');
      * });
      *
+     * // Subscribe     *
      * // Subscribe to focus event
      * editor.on('focus', () => {
      *   console.log('Editor focused');
@@ -821,15 +1098,22 @@ export class HeadlessEditor {
      */
     public on<T>(
         eventName: string,
-        handler: (payload: T) => void
-    ): void {
-        const internalHandler: (event: EditorEvent<T>) => void = (event: EditorEvent<T>): void => { handler(event.payload); };
+        handler: (payload: T, event?: EditorEvent<T>) => void
+    ): IDisposable {
+        const internalHandler: (event: EditorEvent<T>) => void = (event: EditorEvent<T>): void => {
+            handler(event.payload, event);
+        };
         const disposable: IDisposable = this.eventBus.subscribe(
             eventName,
             internalHandler,
             SubscriberPriority.Normal
         );
         this.subscriptions.set(handler, disposable);
+        return {
+            dispose: (): void => {
+                this.off(eventName, handler);
+            }
+        };
     }
 
     /**
@@ -894,6 +1178,9 @@ export class HeadlessEditor {
      * // Execute with payload
      * editor.execute('setHeading', { level: 2 });
      * editor.execute('insertImage', { src: 'image.png', alt: 'Alt text' });
+     *
+     * // Execute a command that takes an attribute map
+     * editor.execute('setCellAttributes', { backgroundColor: '#ffee00' });
      * ```
      */
     public execute(name: string, payload?: unknown): boolean {
@@ -961,36 +1248,8 @@ export class HeadlessEditor {
      * ```
      */
     public chain(): TypedChain {
-        const builder: ChainBuilder = new ChainBuilder(this.commandRegistry, this.integration);
+        const builder: ChainBuilder = new ChainBuilder(this.commandRegistry, this.integration, this.eventBus, this);
         return createChainFacade(builder);
-    }
-
-    /**
-     * Returns the nesting depth of the given list type at the current selection.
-     *
-     * Measures how deeply nested the current selection is within lists of the specified type.
-     * A depth of `0` means the selection is not inside any list of that type. Depths of 1 or higher
-     * represent nesting levels (1 = direct child of list, 2 = nested list within a list, etc.).
-     *
-     * @param {'ordered' | 'bullet'} listType - The list type to measure: `'ordered'` (numbered lists) or `'bullet'` (bulleted lists).
-     *
-     * @returns {number} The nesting depth of the given list type at the current selection. Returns 0 if not in a list of that type.
-     *
-     * @example
-     * ```typescript
-     * // In a single-level bullet list
-     * const depth = editor.getCurrentListDepth('bullet');
-     * console.log(depth); // Output: 1
-     *
-     * // In a nested ordered list (nested within an ordered list)
-     * const nestedDepth = editor.getCurrentListDepth('ordered');
-     * console.log(nestedDepth); // Output: 2
-     * ```
-     *
-     * @hidden
-     */
-    public getCurrentListDepth(listType: 'ordered' | 'bullet'): number {
-        return this.integration.getCurrentListDepth(listType);
     }
 
     // ── Document access ───────────────────────────────────────────────────────
@@ -1197,8 +1456,9 @@ export class HeadlessEditor {
                 (): void => {
                     try {
                         this.saveSelection();
-                    } catch {
-                        // ignore — already destroyed or no selection to save
+                    } catch (saveError) {
+                        // Already destroyed, or there is no selection to save.
+                        this.diagnostics.warn('saveSelection on blur failed: ' + String(saveError));
                     }
                 },
                 SubscriberPriority.Normal
@@ -1263,16 +1523,8 @@ export class HeadlessEditor {
     /**
      * Returns the text content of the code block at the current selection.
      *
-     * Falls back to the first code block in the document when the
-     * cursor is not currently inside one — this is the case when a
-     * NodeView's header UI (Copy button, language dropdown) owns focus
-     * and PM's selection has not yet been re-positioned into the code
-     * block. The fallback mirrors `setCodeBlockLanguage` so both header
-     * surfaces stay consistent.
-     *
      * @returns {string} Plain text of the resolved code block, or '' if none exists / editor destroyed.
      *
-     * @hidden
      */
     public getCodeBlockContent(): string {
         try {
@@ -1281,42 +1533,6 @@ export class HeadlessEditor {
         } catch {
             return '';
         }
-    }
-
-    /**
-     * Returns the language attribute of the code block at the current selection.
-     *
-     * Falls back to the first code block in the document when the
-     * cursor is not currently inside one — mirrors `getCodeBlockContent`
-     * so the NodeView's header UI (language dropdown, Copy button) can
-     * read the language even when Syncfusion's widget wrapper owns focus.
-     *
-     * @returns {string} Language of the resolved code block, or '' if none exists / editor destroyed.
-     *
-     * @hidden
-     */
-    public getCodeBlockLanguage(): string {
-        try {
-            const pmState: PMEditorState = this.integration.getState();
-            return getCodeBlockLanguage(pmState);
-        } catch {
-            return '';
-        }
-    }
-
-    /**
-     * Returns the currently selected image node (for NodeSelection on an image).
-     *
-     * @returns {SelectedNode | null} Info for the selected image, or null.
-     *
-     * @hidden
-     */
-    public getSelectedImage(): SelectedNode | null {
-        const node: SelectedNode = this.getSelectedNode();
-        if (!node) {
-            return null;
-        }
-        return node.node.type === 'image' ? node : null;
     }
 
     /**
@@ -1335,6 +1551,9 @@ export class HeadlessEditor {
             const pmView: PMEditorView = this.integration.getView();
             // Derive the sync doc from the live PM state so cell paths line
             // up with the actual document tree the PM selection lives in.
+            // Using the cached `currentDoc` (the initial doc) was returning
+            // an empty array because cell paths resolved through the
+            // resolver no longer matched any node in the stale tree.
             const syncDoc: DocumentRoot = DocumentMapper.fromPMDoc(pmState.doc);
             return this.selectedNodeResolver.resolveSelectedCells(
                 pmState.selection,
@@ -1373,127 +1592,6 @@ export class HeadlessEditor {
     // ── Active Marks State (Toolbar Synchronization) ─────────────────────────
 
     /**
-     * Get set of active mark type names on current selection.
-     *
-     * Efficiently queries marks at the current cursor position or range.
-     * For ranges, returns only marks present on all selected text (intersection).
-     *
-     * **Performance:** O(inline nodes in selection) using PM's nodesBetween.
-     *
-     * **Use case:** Toolbar state synchronization on selectionChange.
-     *
-     * @returns {Set<string>} Set of active mark names; empty set if no marks or selection destroyed.
-     *
-     * @example
-     * ```typescript
-     * editor.on('selectionChange', () => {
-     *     const activeMarks = editor.getActiveMarks();
-     *     updateToolbar({
-     *         bold: activeMarks.has('bold'),
-     *         italic: activeMarks.has('italic'),
-     *         link: activeMarks.has('link')
-     *     });
-     * });
-     * ```
-     *
-     * @hidden
-     */
-    public getActiveMarks(): Set<string> {
-        try {
-            const pmState: PMEditorState = this.integration.getState();
-            return this.activeMarksResolver.resolveActiveMarks(pmState);
-        } catch {
-            return new Set();
-        }
-    }
-
-    /**
-     * Check if a specific mark is active on current selection.
-     *
-     * If `attrs` is provided, checks that the mark is active AND all attributes match exactly.
-     * For range selections, checks attributes at the anchor (first) position.
-     *
-     * **Use when:** Single mark check in conditional.
-     * **Avoid for:** Multiple sequential checks (call getActiveMarks() instead).
-     *
-     * @param {string} markName - Mark type name (e.g., 'bold', 'italic', 'link')
-     * @param {Record<string, unknown>} [attrs] - Optional attributes to match. If provided, all attributes must match exactly.
-     * @returns {boolean} `true` if mark is active (and attributes match if provided); `false` otherwise
-     *
-     * @example
-     * ```typescript
-     * if (editor.isMarkActive('bold')) {
-     *     boldButton.classList.add('active');
-     * }
-     * if (editor.isMarkActive('link', { href: 'https://example.com' })) {
-     *     linkButton.classList.add('active');
-     * }
-     * ```
-     *
-     * @hidden
-     */
-    public isMarkActive(markName: string, attrs?: Record<string, unknown>): boolean {
-        const activeMarks: Set<string> = this.getActiveMarks();
-
-        if (!activeMarks.has(markName)) {
-            return false;
-        }
-
-        // If no attrs filter, mark is active
-        if (!attrs) {
-            return true;
-        }
-
-        // Check if attrs match exactly
-        const markAttrs: Record<string, unknown> | null = this.getMarkAttributes(markName);
-        if (!markAttrs) {
-            return false;
-        }
-
-        // Compare all provided attrs
-        const attrKeys: string[] = Object.keys(attrs);
-        for (let i: number = 0; i < attrKeys.length; i++) {
-            const key: string = attrKeys[i as number];
-            const value: unknown = attrs[`${key}`];
-            if (markAttrs[`${key}`] !== value) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /**
-     * Get attributes of a specific mark at current selection.
-     *
-     * Returns mark attributes only if the mark is active at current selection.
-     * For range selections, returns the anchor (first position) mark's attributes.
-     *
-     * **Single source of truth:** Delegates to `ActiveMarksResolver.getActiveMarkAttributes()`.
-     *
-     * @param {string} markName - Mark type name (e.g., 'bold', 'italic', 'link', 'font-color')
-     * @returns {Record<string, unknown>} Mark attributes object if mark is active; null if not active, unknown mark, or not a text selection
-     *
-     * @example
-     * ```typescript
-     * const linkAttrs = editor.getMarkAttributes('link');
-     * if (linkAttrs) {
-     *     console.log('Link URL:', linkAttrs.href);
-     * }
-     * ```
-     *
-     * @hidden
-     */
-    public getMarkAttributes(markName: string): Record<string, unknown> | null {
-        try {
-            const pmState: PMEditorState = this.integration.getState();
-            return this.activeMarksResolver.getActiveMarkAttributes(pmState, markName) as Record<string, unknown> | null;
-        } catch {
-            return null;
-        }
-    }
-
-    /**
      * Returns the formatting marks and structural nodes relevant to the current selection.
      *
      * Marks are limited to those present at the selection start. A mark is
@@ -1508,7 +1606,7 @@ export class HeadlessEditor {
             const pmState: PMEditorState = this.integration.getState();
             return this.selectionContextResolver.resolve(pmState);
         } catch {
-            return { marks: [], nodes: [] };
+            return { marks: [], node: null };
         }
     }
 
@@ -1521,19 +1619,25 @@ export class HeadlessEditor {
      * All extension node specs and mark specs contribute to serialization via their
      * `toDOM` specifications.
      *
+     * @param {GetHtmlOptions} [options] - Optional export filters. With no argument the output is unchanged.
      * @returns {string} The HTML representation of the current document. Empty string on error.
      *
      * @example
      * ```typescript
      * const html = editor.getHtml();
      * console.log(html); // "<p>Hello <strong>world</strong></p>"
+     * editor.getHtml({ excludeMarks: ['commentThread'] });
      * ```
      */
-    public getHtml(): string {
+    public getHtml(options?: GetHtmlOptions): string {
+        if (options && options.document !== undefined) {
+            return this.serializeDocumentHtml(options.document, options);
+        }
         try {
             const pmState: PMEditorState = this.integration.getState();
             const serializer: InstanceType<typeof PMDOMSerializer> = PMDOMSerializer.fromSchema(pmState.schema);
-            const domNode: unknown = serializer.serializeFragment(pmState.doc.content);
+            const fragment: PMFragment = this.applyHtmlExclusions(pmState.doc.content, options);
+            const domNode: unknown = serializer.serializeFragment(fragment);
             const container: HTMLElement = document.createElement('div');
             container.appendChild(domNode as Node);
             return container.innerHTML;
@@ -1542,7 +1646,390 @@ export class HeadlessEditor {
         }
     }
 
+    /**
+     * Serializes a supplied `DocumentRoot` with the live schema without touching
+     * the live editor: nothing is dispatched, and no state, selection, history,
+     * plugin state or event changes.
+     *
+     * @param {DocumentRoot} root - Document to serialize.
+     * @param {GetHtmlOptions} options - Export filters.
+     * @returns {string} HTML of `root`.
+     * @throws {EditorLifecycleError} When the editor is destroyed.
+     * @throws {DeserializationError} When `root` is malformed, has no or another schemaVersion, or does not fit the schema.
+     */
+    private serializeDocumentHtml(root: DocumentRoot, options: GetHtmlOptions): string {
+        const pmState: PMEditorState = this.integration.getState(); // throws EditorLifecycleError when destroyed
+        const pmDoc: PMNode = this.toDetachedDoc(root, pmState.schema as PMSchema, 'getHtml({ document })');
+        const serializer: InstanceType<typeof PMDOMSerializer> = PMDOMSerializer.fromSchema(pmState.schema);
+        const fragment: PMFragment = this.applyHtmlExclusions(pmDoc.content, options);
+        const container: HTMLElement = document.createElement('div');
+        container.appendChild(serializer.serializeFragment(fragment) as unknown as Node);
+        return container.innerHTML;
+    }
+
+    /**
+     * Maps a supplied `DocumentRoot` to a detached document of the live schema.
+     *
+     * @param {DocumentRoot} root - Document to map.
+     * @param {PMSchema} schema - Live schema.
+     * @param {string} caller - Name used in error messages.
+     * @returns {PMNode} Detached document.
+     * @throws {DeserializationError} When `root` is malformed, has no or another schemaVersion, or does not fit the schema.
+     */
+    private toDetachedDoc(root: DocumentRoot, schema: PMSchema, caller: string): PMNode {
+        if (root === null || typeof root !== 'object' || root.type !== 'document' || !Array.isArray(root.children)) {
+            throw new DeserializationError(`${caller} expects a DocumentRoot.`);
+        }
+        // `schemaVersion` is required: a root without it cannot be checked, so it is refused rather than guessed.
+        if (typeof root.schemaVersion !== 'number') {
+            throw new DeserializationError(`${caller} expects a DocumentRoot with a numeric schemaVersion.`);
+        }
+        if (root.schemaVersion !== DOCUMENT_SCHEMA_VERSION) {
+            throw new DeserializationError(
+                `${caller} cannot use schemaVersion ${root.schemaVersion}; the editor uses ${DOCUMENT_SCHEMA_VERSION}.`
+            );
+        }
+        try {
+            const pmDoc: PMNode = DocumentMapper.toPMDoc(root, schema);
+            pmDoc.check();
+            return pmDoc;
+        } catch (error) {
+            throw new DeserializationError(
+                `${caller} could not map the document to the editor schema.`,
+                error instanceof Error ? error : new Error(String(error))
+            );
+        }
+    }
+
+    /**
+     * Compares two documents and returns their differences, plus the newer document
+     * rendered as HTML with every change marked.
+     *
+     * Pure: works on detached copies with the live schema. Nothing is dispatched, and
+     * the live state, selection, history, plugin state and events do not change. Either
+     * argument may be a snapshot's `document`, `editor.getDocument()` or any other `DocumentRoot`.
+     *
+     * @param {DocumentRoot} from - Older document.
+     * @param {DocumentRoot} to - Newer document.
+     * @param {CompareDocumentsOptions} [options] - Marks and attributes to ignore.
+     * @returns {DocumentComparison} Ordered changes and annotated HTML.
+     * @throws {EditorLifecycleError} When the editor is destroyed.
+     * @throws {DeserializationError} When either document is malformed, has no or another schemaVersion, or does not fit the schema.
+     *
+     * @example
+     * ```typescript
+     * const result = editor.compareDocuments(oldSnapshot.document, editor.getDocument());
+     * result.changes.forEach(c => console.log(c.kind, c.removedText, '->', c.text));
+     * preview.innerHTML = result.html; // spans with data-vh-change / data-vh-kind
+     * ```
+     */
+    public compareDocuments(from: DocumentRoot, to: DocumentRoot, options?: CompareDocumentsOptions): DocumentComparison {
+        const pmState: PMEditorState = this.integration.getState(); // throws EditorLifecycleError when destroyed
+        const schema: PMSchema = pmState.schema as PMSchema;
+        const before: PMNode = this.toDetachedDoc(from, schema, 'compareDocuments(from)');
+        const after: PMNode = this.toDetachedDoc(to, schema, 'compareDocuments(to)');
+        return compareDocumentNodes(schema, before, after, options);
+    }
+
+    /**
+     * Exports the editor content as HTML with matching CSS declarations applied as inline styles.
+     * The output is wrapped in `.e-headless-editor` and `.ProseMirror` containers.
+     *
+     * Requires `inlineStylesExportExtension`; without it the method warns and resolves an empty string.
+     * Uses the provided `stylesheets` or defaults to the bundled tailwind3 content styles when omitted.
+     * `inlineCss` is applied after every stylesheet and overrides earlier styles.
+     * Each entry may be CSS text or a URL or path to a stylesheet, which is fetched.
+     *
+     * The editor state and live DOM are not modified.
+     *
+     * @param {HtmlWithInlineStylesOptions} [options] - Options for applying CSS styles.
+     * @param {string[]} [options.stylesheets] - Stylesheets as CSS text or URLs, applied in order.
+     * @param {string} [options.inlineCss] - CSS text applied after every stylesheet.
+     * @returns {Promise<string>} HTML with inline styles, or an empty string on invalid arguments, a styling error or when the extension is not registered.
+     * @throws {Error} Rejects when a stylesheet URL cannot be loaded.
+     *
+     * @example
+     * ```typescript
+     * const html = await editor.getHtmlWithInlineStyles({
+     *     stylesheets: ['https://cdn.example.com/content.css'],
+     *     inlineCss: '.e-headless-editor h1 { color: teal }'
+     * });
+     * ```
+     */
+    public getHtmlWithInlineStyles(options?: HtmlWithInlineStylesOptions): Promise<string> {
+        if (!this.inlineStylesExportRuntime) {
+            this.diagnostics.warn('getHtmlWithInlineStyles() ignored: the inline styles export extension is not registered.');
+            return Promise.resolve('');
+        }
+        let html: string;
+        let editorElement: HTMLElement | undefined;
+        try {
+            html = this.getHtml();
+            editorElement = this.integration.isMounted
+                ? this.integration.getView().dom.parentElement || undefined
+                : undefined;
+        } catch {
+            return Promise.resolve('');
+        }
+        return this.inlineStylesExportRuntime.getHtmlWithInlineStyles(html, options, editorElement);
+    }
+
+    /**
+     * Returns a copy of a fragment with the requested marks removed and the
+     * requested attributes reset to their schema defaults. The live document
+     * is never modified. With no options the original fragment is returned.
+     *
+     * @param {PMFragment} fragment - Fragment to copy.
+     * @param {GetHtmlOptions} [options] - Requested exclusions.
+     * @returns {PMFragment} The original fragment, or a filtered copy.
+     */
+    private applyHtmlExclusions(fragment: PMFragment, options?: GetHtmlOptions): PMFragment {
+        const excludeMarks: readonly string[] = options && options.excludeMarks ? options.excludeMarks : [];
+        const excludeAttributes: readonly string[] = options && options.excludeAttributes ? options.excludeAttributes : [];
+        if (excludeMarks.length === 0 && excludeAttributes.length === 0) {
+            return fragment;
+        }
+        const children: PMNode[] = [];
+        fragment.forEach((node: PMNode): void => {
+            let next: PMNode = node;
+            if (excludeAttributes.length > 0 && node.isText === false) {
+                next = this.resetExcludedAttributes(node, excludeAttributes);
+            }
+            if (excludeMarks.length > 0 && next.marks.length > 0) {
+                const kept: PMMark[] = next.marks.filter(
+                    (mark: PMMark): boolean => excludeMarks.indexOf(mark.type.name) === -1
+                );
+                if (kept.length !== next.marks.length) {
+                    next = next.mark(kept);
+                }
+            }
+            if (next.isText === false && next.content.childCount > 0) {
+                const content: PMFragment = this.applyHtmlExclusions(next.content, options);
+                if (content !== next.content) {
+                    next = next.copy(content);
+                }
+            }
+            children.push(next);
+        });
+        return PMFragment.fromArray(children);
+    }
+
+    /**
+     * Returns a copy of a node whose excluded attributes are back at their
+     * schema default. Attributes without a schema default are left alone.
+     *
+     * @param {PMNode} node - Node to copy.
+     * @param {string[]} excludeAttributes - Attribute names to reset.
+     * @returns {PMNode} The original node, or a copy with defaults restored.
+     */
+    private resetExcludedAttributes(node: PMNode, excludeAttributes: readonly string[]): PMNode {
+        const specAttrs: Record<string, { default?: unknown; hasDefault?: boolean }> | undefined = node.type.spec.attrs;
+        if (!specAttrs) {
+            return node;
+        }
+        const attrs: Record<string, unknown> = { ...node.attrs };
+        let changed: boolean = false;
+        for (let index: number = 0; index < excludeAttributes.length; index++) {
+            const attrName: string = excludeAttributes[index as number];
+            const attrSpec: { default?: unknown; hasDefault?: boolean } | undefined = specAttrs[attrName as string];
+            // `hasDefault` exists only on ProseMirror's compiled attributes; the raw spec marks a default with `default`.
+            // Global attributes contributed via `ExtensionConfig.globalAttributes()` keep the original
+            // `GlobalAttributeSpec` shape, so we must check `'default' in attrSpec` to detect a default value.
+            if (attrSpec && 'default' in attrSpec && attrs[attrName as string] !== attrSpec.default) {
+                attrs[attrName as string] = attrSpec.default;
+                changed = true;
+            }
+        }
+        return changed ? node.type.create(attrs, node.content, node.marks) : node;
+    }
+
+    // ── Markdown Serialization ───────────────────────────────────────────────
+
+    /**
+     * Serializes the entire document to a Markdown string.
+     *
+     * Uses the Markderializer` (backed by
+     * `prosemirror-markdown`) to convert the current ProseMirror document
+     * to CommonMark text. Standard nodes (paragraph, heading, blockquote,
+     * lists, code block, horizontal rule, image, hard break, table) and
+     * standard marks (bold, italic, strikethrough, inline code, link) are
+     * serialized natively. Custom Headless Editor nodes without a Markdown
+     * representation (callout, collapsible, task list, inline image) are
+     * preserved as inline HTML blocks so their content is not lost.
+     *
+     * Requires the Markdown extension to be registered on the editor. When
+     * the Markdown extension is not loaded, an empty string is returned and
+     * a diagnostic warning is emitted.
+     *
+     * @returns {string} The Markdown representation of the current document.
+     *          Empty string on error or when the Markdown extension is absent.
+     *
+     * @example
+     * ```typescript
+     * const md = editor.getMarkdown();
+     * console.log(md); // "# Hello\n\n- one\n- two\n"
+     * ```
+     */
+    public getMarkdown(): string {
+        if (!this.markdownRuntime) {
+            this.diagnostics.warn('getMarkdown() ignored: the Markdown extension is not registered.');
+            return '';
+        }
+        try {
+            const pmState: PMEditorState = this.integration.getState();
+            const serializer: { serialize: (node: PMNode, options?: unknown) => string } =
+                this.markdownRuntime.createSerializer(pmState.schema as PMSchema);
+            return serializer.serialize(pmState.doc);
+        } catch (error) {
+            this.diagnostics.warn(`getMarkdown() failed: ${String(error)}`);
+            return '';
+        }
+    }
+
+    /**
+     * Replaces the entire document content with the supplied Markdown.
+     *
+     * The Markdown is parsed directly into a ProseMirror document by the
+     * Markdown extension's `MarkdownParser` (backed by `prosemirror-markdown`)
+     * — it is **not** round-tripped through HTML. Standard Markdown nodes
+     * and marks are parsed into the Headless schema; unrecognised custom
+     * blocks fall back to the schema's `parseDOM` rules where practical.
+     *
+     * Replacement uses the same single-transaction path as
+     * {@link HeadlessEditor.setContent}: the view, plugins, and undo stack
+     * are preserved; NodeViews are swapped by the normal PM view update;
+     * `contentChanged` and `documentChanged` (action `'Replaced'`) fire
+     * once; the replacement is a single undo step; the selection is reset
+     * to the start of the new document.
+     *
+     * Requires the Markdown extension to be registered. When it is absent,
+     * `false` is returned and a diagnostic warning is emitted — the
+     * existing document is left untouched.
+     *
+     * @param {string} markdown - The Markdown source for the new document.
+     *        An empty or whitespace-only string resets the document to a
+     *        single empty paragraph.
+     * @returns {boolean} `true` when the content was replaced; `false` when
+     *          the Markdown could not be parsed, the Markdown extension is
+     *          absent, or the editor is destroyed — the previous content is
+     *          preserved in all failure cases.
+     *
+     * @example
+     * ```typescript
+     * editor.setMarkdown('# Getting Started\n\nThis is **bold** text.\n');
+     * ```
+     */
+    public setMarkdown(markdown: string): boolean {
+        if (!this.markdownRuntime) {
+            this.diagnostics.warn('setMarkdown() ignored: the Markdown extension is not registered.');
+            return false;
+        }
+        const pmState: PMEditorState = this.integration.getState(); // throws if destroyed
+
+        if (typeof markdown !== 'string') {
+            this.diagnostics.warn('setMarkdown() ignored: the markdown argument must be a string.');
+            return false;
+        }
+
+        if (markdown.trim() === '') {
+            return this.setEmptyDocument();
+        }
+
+        try {
+            const parser: { parse: (text: string) => PMNode } =
+                this.markdownRuntime.createParser(pmState.schema as PMSchema, {
+                    // HTML blocks that match no schema node are dropped by
+                    // the parser's fallback; surface the drop instead of
+                    // losing custom-node content silently.
+                    onHtmlFallbackDrop: (html: string): void => {
+                        this.diagnostics.warn(
+                            `setMarkdown(): the HTML block "${html.slice(0, 80)}" matched no ` +
+                            'schema node and was dropped during import.'
+                        );
+                    }
+                });
+            const newPMDoc: PMNode = parser.parse(markdown);
+            return this.replaceDocument(newPMDoc.content);
+        } catch (error) {
+            this.diagnostics.warn(
+                `setMarkdown() failed to parse Markdown. Existing content preserved. Error: ${String(error)}`
+            );
+            return false;
+        }
+
+    }
+
     // ── Document Replacement ──────────────────────────────────────────────────
+
+    /**
+     * Runs the editor's full paste flow with the given content, as if it was pasted:
+     * `transformPastedHTML` (security sanitizer, then the product `clipboard.transformHTML`
+     * hook), block-container normalization, schema parsing with the selection context,
+     * `transformPasted`, `handlePaste` (table cells, Markdown, extension handlers) and one
+     * transaction tagged as a paste. Use it when the product handles the browser paste
+     * event itself and still wants the editor's paste behaviour.
+     *
+     * The `ClipboardEvent` passed to `handlePaste` carries no clipboard data unless
+     * `options.event` is given.
+     *
+     * @param {Object} options - Content to paste.
+     * @param {string} [options.html] - HTML to paste.
+     * @param {string} [options.text] - Plain text to paste (used when `html` is not given).
+     * @param {boolean} [options.plain] - Paste as plain text: `text`, or the text of `html` when `text` is not given.
+     * @param {ClipboardEvent} [options.event] - The original paste event, forwarded to `handlePaste`.
+     * @returns {boolean} `true` when the paste was handled.
+     *
+     * @example
+     * ```typescript
+     * editor.paste({ html: '<div><p>Pasted</p></div>' });
+     * editor.paste({ text: 'a\tb', plain: true });
+     * ```
+     */
+    public paste(options: { html?: string; text?: string; plain?: boolean; event?: ClipboardEvent }): boolean {
+        if (this.isDestroyed || !options || this.config.readOnly || !this.integration.isMounted) {
+            return false;
+        }
+        const pmView: PMEditorView = this.integration.getView();
+        const html: string = typeof options.html === 'string' ? options.html : '';
+        let text: string = typeof options.text === 'string' ? options.text : '';
+        if (!options.plain && html.trim()) {
+            return pmView.pasteHTML(html, options.event);
+        }
+        if (!text && html.trim()) {
+            // Plain paste with only HTML on the clipboard: use its text. DOMParser
+            // documents are inert, so nothing in the HTML loads or runs.
+            text = new DOMParser().parseFromString(html, 'text/html').body.textContent || '';
+        }
+        if (text) {
+            return pmView.pasteText(text, options.event);
+        }
+        return false;
+    }
+
+    /**
+     * Returns the selectors and attributes the schema's parse rules depend on (for
+     * example `div[data-type="callout"]`, `span.e-video-inline`, a custom `div.e-note`).
+     * Paste cleanup layers keep them on matching elements so these nodes survive a paste.
+     *
+     * @returns {Object} `selectors`: attribute- or class-qualified parse-rule selectors;
+     *   `attributes`: per tag (`*` for any tag) the attribute names, including `class`, they use.
+     */
+    public getSchemaProtectedSelectors(): { selectors: string[]; attributes: { [tag: string]: string[] } } {
+        const pmState: PMEditorState = this.integration.getState();
+        return getSchemaProtectedSelectors(pmState.schema as PMSchema);
+    }
+
+    /**
+     * Returns a short hash of the schema (node and mark names with their attributes).
+     * Content copied from an editor carries it as `data-sf-schema`, so a paste can tell
+     * that the clipboard comes from an editor with the same schema.
+     *
+     * @returns {string} The schema hash.
+     */
+    public getSchemaHash(): string {
+        const pmState: PMEditorState = this.integration.getState();
+        return computeSchemaHash(pmState.schema as PMSchema);
+    }
 
     /**
      * Replaces the entire document content with the supplied HTML markup.
@@ -1551,8 +2038,8 @@ export class HeadlessEditor {
      * create-time (`EditorConfig.content`): every `parseDOM` rule contributed
      * by the loaded extensions is applied, then the parsed tree replaces the
      * current document body in **one transaction**.
-     *
-     * Because replacement is a single transaction on the live editor state:
+ n the live editor state:
+     * - Tha single transaction on the live editor state:
      * - The editor instance, PM view, plugins, and undo stack are preserved —
      *   no destroy/re-create, no remount.
      * - NodeViews for the old document are destroyed and NodeViews for the
@@ -1727,8 +2214,7 @@ export class HeadlessEditor {
             // (including empty bodies) — a raw resolve(1) would throw on those.
             tr.setSelection(TextSelection.atStart(tr.doc));
 
-            this.integration.dispatch(tr);
-            return true;
+            return this.integration.dispatch(tr);
         } catch (error) {
             this.diagnostics.warn(
                 `Failed to replace document content. Existing content preserved. Error: ${String(error)}`
@@ -1789,7 +2275,7 @@ export class HeadlessEditor {
      * Returns node attributes only if a single node is selected (NodeSelection).
      * For other selection types (Text, Range, Cell), returns null.
      *
-     * Use {@link getMarkAttributes} to get attributes of active marks.
+     * Use {@link getSelectionContext} to get attributes of active marks.
      *
      * @param {string} nodeName - Node type name to match (e.g., 'image', 'video', 'table')
      * @returns {Record<string, unknown> | null} Node attributes if a node of the specified type is selected; `null` otherwise
@@ -1837,8 +2323,9 @@ export class HeadlessEditor {
     public focusView(): void {
         try {
             this.integration.focusView();
-        } catch {
-            // ignore if editor is destroyed or not mounted
+        } catch (focusError) {
+            // Editor is destroyed or not mounted; surface it instead of swallowing.
+            this.diagnostics.warn('focusView failed: ' + String(focusError));
         }
     }
 
@@ -1855,6 +2342,11 @@ export class HeadlessEditor {
      * - `autofocus` — Update autofocus behavior (applies on next mount if unmounted)
      * - `autoSaveSelectionOnBlur` — Update blur selection auto-save
      * - `enableInputRules` — Update input rules enabled state
+     * - `enableTabKey` — Update Tab / Shift+Tab keyboard behaviour enabled state
+     * - `textDirection` — Update editor-level text direction (`'ltr' | 'rtl'`).
+     *                     Sets the `dir` attribute on the editor's root DOM element.
+     *                     Does not dispatch a ProseMirror transaction and does not
+     *                     modify the document, selection, or undo history.
      *
      * Unsupported properties (structural, require re-init):
      * - `document`, `content`, `extensions`, `schema`
@@ -1872,7 +2364,7 @@ export class HeadlessEditor {
      */
     public setOptions(options: Partial<EditorConfig>): void {
         // Whitelist of updateable properties
-        const allowedKeys: Set<string> = new Set(['readOnly', 'autofocus', 'autoSaveSelectionOnBlur', 'enableInputRules']);
+        const allowedKeys: Set<string> = new Set(['readOnly', 'autofocus', 'autoSaveSelectionOnBlur', 'enableInputRules', 'enableTabKey', 'textDirection']);
 
         // Check for unsupported structural properties
         const unsupportedKeys: string[] = Object.keys(options).filter((key: string) =>
@@ -1893,8 +2385,9 @@ export class HeadlessEditor {
                 const pmState: PMEditorState = this.integration.getState();
                 const pmView: PMEditorView = this.integration.getView();
                 pmView.updateState(pmState);
-            } catch {
-                // ignore if editor is destroyed or not mounted
+            } catch (updateError) {
+                // Editor is destroyed or not mounted; surface it instead of swallowing.
+                this.diagnostics.warn('readOnly view update failed: ' + String(updateError));
             }
         }
 
@@ -1914,5 +2407,175 @@ export class HeadlessEditor {
             // Note: Changing enableInputRules does not require view update as input rules
             // are evaluated during transaction dispatch; the updated config will be used on next input
         }
+
+        // Update enableTabKey
+        if ('enableTabKey' in options && options.enableTabKey !== undefined) {
+            this.config.enableTabKey = !!options.enableTabKey;
+            // Note: Changing enableTabKey does not require view update — the Tab
+            // handler reads this flag on every keypress.
+        }
+
+        // Update textDirection. The supported values are 'ltr' | 'rtl';
+        // an omitted property or explicit `undefined` is ignored, matching the
+        // behaviour of every other option in setOptions. The default 'ltr' is
+        // applied at mount time only.
+        if ('textDirection' in options && options.textDirection !== undefined) {
+            const newMode: 'ltr' | 'rtl' = options.textDirection;
+            this.config.textDirection = newMode;
+            this.applyTextDirection(newMode);
+        }
     }
+}
+
+/**
+ * Returns a ProseMirror clipboard parser that normalizes block containers in the
+ * parsed clipboard DOM before delegating to the schema parser. The schema is read
+ * on every paste, so a schema rebuilt by `setOptions` is used.
+ *
+ * @param {Function} getSchema - Returns the current editor schema.
+ * @param {Object} [state] - Clipboard parsing state.
+ * @param {boolean} [state.foreignHtml] - Indicates whether the source is foreign HTML.
+ * @returns {PMDOMParser} Clipboard parser.
+ * @hidden
+ */
+function createNormalizingClipboardParser(getSchema: () => PMSchema, state?: { foreignHtml: boolean }): PMDOMParser {
+    return {
+        parseSlice: (dom: Node, options?: Parameters<PMDOMParser['parseSlice']>[1]): PMSlice => {
+            const schema: PMSchema = getSchema();
+            if (dom && dom.nodeType === 1) {
+                if (state) {
+                    // ProseMirror marks content copied from an editor with `data-pm-slice`.
+                    state.foreignHtml = !(dom as HTMLElement).querySelector('[data-pm-slice]');
+                }
+                normalizeBlockContainerDom(dom as HTMLElement, schema);
+            }
+            return PMDOMParser.fromSchema(schema).parseSlice(dom, options);
+        }
+    } as unknown as PMDOMParser;
+}
+
+/**
+ * Limits the open depth of a pasted slice to paragraphs and block containers, so a
+ * pasted wrapper (callout, blockquote, list, collapsible, task list) or a heading or
+ * code block is inserted as a whole block instead of being opened and merged into the
+ * target paragraph. Paragraphs stay open, so their text still joins the text around
+ * the cursor. A slice whose open sides are already paragraphs or containers is
+ * returned unchanged.
+ *
+ * @param {PMSlice} slice - Slice parsed from external HTML.
+ * @returns {PMSlice} Slice with wrappers closed.
+ * @hidden
+ */
+export function closeSliceAtWrappers(slice: PMSlice): PMSlice {
+    const allowed: (side: 'firstChild' | 'lastChild', open: number) => number = (side: 'firstChild' | 'lastChild', open: number): number => {
+        let depth: number = 0;
+        let node: PMNode | null = slice.content[`${side}`];
+        while (node && depth < open && (node.type.name === 'paragraph' || node.type.name === 'blockContainer')) {
+            depth++;
+            node = node[`${side}`];
+        }
+        return depth;
+    };
+    const openStart: number = allowed('firstChild', slice.openStart);
+    const openEnd: number = allowed('lastChild', slice.openEnd);
+    if (openStart === slice.openStart && openEnd === slice.openEnd) {
+        return slice;
+    }
+    return new PMSlice(slice.content, openStart, openEnd);
+}
+
+/**
+ * Returns a ProseMirror clipboard serializer that writes the schema hash on the first
+ * copied element (`data-sf-schema`).
+ *
+ * @param {Function} getSchema - Returns the current editor schema.
+ * @param {Function} [getClipboardAttributes] - Returns the clipboard-only attributes contributed per node name.
+ * @returns {PMDOMSerializer} Clipboard serializer.
+ * @hidden
+ */
+function createMarkingClipboardSerializer(
+    getSchema: () => PMSchema,
+    getClipboardAttributes?: () => ReadonlyMap<string, (attrs: Record<string, unknown>) => Record<string, string>> | undefined
+): PMDOMSerializer {
+    return {
+        serializeFragment: (fragment: PMFragment, options?: { document?: Document }, target?: HTMLElement | DocumentFragment):
+        HTMLElement | DocumentFragment => {
+            const schema: PMSchema = getSchema();
+            const result: HTMLElement | DocumentFragment =
+                buildClipboardSerializer(schema, getClipboardAttributes ? getClipboardAttributes() : undefined)
+                    .serializeFragment(fragment, options, target);
+            const first: Node | null = result.firstChild;
+            if (first && first.nodeType === 1) {
+                (first as HTMLElement).setAttribute('data-sf-schema', computeSchemaHash(schema));
+            }
+            return result;
+        }
+    } as unknown as PMDOMSerializer;
+}
+
+/**
+ * Builds the schema serializer, with each node that declares clipboard-only attributes writing them
+ * on top of its normal `toDOM` output.
+ *
+ * @param {PMSchema} schema - Schema.
+ * @param {ReadonlyMap} [extra] - Clipboard-only attribute writers by node name.
+ * @returns {PMDOMSerializer} Serializer for the clipboard.
+ * @hidden
+ */
+function buildClipboardSerializer(
+    schema: PMSchema,
+    extra?: ReadonlyMap<string, (attrs: Record<string, unknown>) => Record<string, string>>
+): PMDOMSerializer {
+    if (!extra || extra.size === 0) {
+        return PMDOMSerializer.fromSchema(schema);
+    }
+    const nodes: Record<string, (node: PMNode) => unknown> =
+        { ...PMDOMSerializer.nodesFromSchema(schema) } as Record<string, (node: PMNode) => unknown>;
+    extra.forEach((write: (attrs: Record<string, unknown>) => Record<string, string>, name: string): void => {
+        const original: ((node: PMNode) => unknown) | undefined = nodes[`${name}`];
+        if (!original) {
+            return;
+        }
+        nodes[`${name}`] = (node: PMNode): unknown => {
+            const spec: unknown = original(node);
+            const added: Record<string, string> = write(node.attrs as Record<string, unknown>);
+            if (!Array.isArray(spec) || Object.keys(added).length === 0) {
+                return spec;
+            }
+            const second: unknown = spec[1];
+            const hasAttrs: boolean = typeof second === 'object' && second !== null && !Array.isArray(second) &&
+                (second as { nodeType?: number }).nodeType === undefined;
+            return hasAttrs
+                ? [spec[0], { ...(second as Record<string, string>), ...added }, ...spec.slice(2)]
+                : [spec[0], added, ...spec.slice(1)];
+        };
+    });
+    return new PMDOMSerializer(nodes as never, PMDOMSerializer.marksFromSchema(schema));
+}
+
+/**
+ * Computes a short, stable hash of a schema's node and mark names and attribute names.
+ *
+ * @param {PMSchema} schema - Schema.
+ * @returns {string} Hash (base 36).
+ * @hidden
+ */
+export function computeSchemaHash(schema: PMSchema): string {
+    const parts: string[] = [];
+    const nodes: string[] = Object.keys(schema.nodes).sort();
+    for (let i: number = 0; i < nodes.length; i++) {
+        parts.push('n:' + nodes[i as number] + '(' + Object.keys(schema.nodes[nodes[i as number]].spec.attrs || {}).sort().join(',') + ')');
+    }
+    const marks: string[] = Object.keys(schema.marks).sort();
+    for (let i: number = 0; i < marks.length; i++) {
+        parts.push('m:' + marks[i as number] + '(' + Object.keys(schema.marks[marks[i as number]].spec.attrs || {}).sort().join(',') + ')');
+    }
+    const text: string = parts.join(';');
+    // FNV-1a (32-bit).
+    let hash: number = 0x811c9dc5;
+    for (let i: number = 0; i < text.length; i++) {
+        hash ^= text.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return hash.toString(36);
 }

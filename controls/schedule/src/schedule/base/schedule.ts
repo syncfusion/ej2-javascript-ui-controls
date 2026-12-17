@@ -10,10 +10,7 @@ import { Scroll } from '../actions/scroll';
 import { ScheduleTouch } from '../actions/touch';
 import { KeyboardInteraction } from '../actions/keyboard';
 import { Data } from '../actions/data';
-import { View, CurrentAction, ReturnType, WeekRule, NavigationDirection } from '../base/type';
-import { WebMcpToolExecuteEventArgs, WebMcpTool } from '../base/interface';
-import { WebMcpScheduler } from '../integrations/webmcp-adapter';
-import { getWebMcpTools, registerWebMcpTools } from '../base/constant';
+import { View, CurrentAction, ReturnType, WeekRule, NavigationDirection, ScrollRegion, EventDragRestriction } from '../base/type';
 import { EventBase } from '../event-renderer/event-base';
 import { InlineEdit } from '../event-renderer/inline-edit';
 import { QuickPopups } from '../popups/quick-popups';
@@ -33,6 +30,7 @@ import { TimelineYear } from '../renderer/timeline-year';
 import { WorkHours } from '../models/work-hours';
 import { CurrentTimeIndicatorSettings } from '../models/current-time-indicator-settings';
 import { EventSpacing } from '../models/event-spacing';
+import { UndoRedoSettings } from '../models/undo-redo-settings';
 import { TimeScale } from '../models/time-scale';
 import { QuickInfoTemplates } from '../models/quick-info-templates';
 import { HeaderRows } from '../models/header-rows';
@@ -41,10 +39,12 @@ import { Resize } from '../actions/resize';
 import { FixedRows } from '../actions/fixed-rows';
 import { DragAndDrop } from '../actions/drag';
 import { VirtualScroll } from '../actions/virtual-scroll';
+import { ScrollTracker } from '../actions/scroll-tracker';
+import { UndoRedo } from '../actions/undo-redo';
 import { WorkCellInteraction } from '../actions/work-cells';
 import { TimelineZoom } from '../actions/timeline-zoom';
-import { WorkHoursModel, ViewsModel, EventSettingsModel, GroupModel, ResourcesModel, TimeScaleModel, ToolbarItemModel, CurrentTimeIndicatorSettingsModel, EventSpacingModel } from '../models/models';
-import { QuickInfoTemplatesModel, HeaderRowsModel, SchedulerWebMcpSettingsModel, SummaryRowModel, SummaryColumnModel, GroupSummaryModel } from '../models/models';
+import { WorkHoursModel, ViewsModel, EventSettingsModel, GroupModel, ResourcesModel, TimeScaleModel, ToolbarItemModel, CurrentTimeIndicatorSettingsModel, EventSpacingModel, UndoRedoSettingsModel } from '../models/models';
+import { QuickInfoTemplatesModel, HeaderRowsModel, SummaryRowModel, SummaryColumnModel, GroupSummaryModel } from '../models/models';
 import { SummaryRow } from '../models/summary-row';
 import { SummaryColumn } from '../models/summary-column';
 import { GroupSummary } from '../models/group-summary';
@@ -53,15 +53,15 @@ import { Summary } from '../summary/summary';
 import { EventSettings } from '../models/event-settings';
 import { Group } from '../models/group';
 import { Resources } from '../models/resources';
-import { SchedulerWebMcpSettings } from '../models/scheduler-webmcp-settings';
 import { ICalendarExport } from '../exports/calendar-export';
 import { ICalendarImport } from '../exports/calendar-import';
 import { ExcelExport } from '../exports/excel-export';
 import { Print } from '../exports/print';
-import { IRenderer, ActionEventArgs, NavigatingEventArgs, CellClickEventArgs, RenderCellEventArgs, RenderSummaryCellEventArgs, SummaryCellClickEventArgs, ScrollCss, TimezoneFields, ExcelExportEventArgs, BeforePasteEventArgs, TooltipOpenEventArgs, ZoomLevel } from '../base/interface';
+import { IRenderer, UndoRedoHistory, ActionEventArgs, NavigatingEventArgs, CellClickEventArgs, RenderCellEventArgs, RenderSummaryCellEventArgs, SummaryCellClickEventArgs, ScrollCss, TimezoneFields, ExcelExportEventArgs, BeforePasteEventArgs, TooltipOpenEventArgs, ZoomLevel } from '../base/interface';
 import { EventClickArgs, EventRenderedArgs, PopupOpenEventArgs, UIStateArgs, DragEventArgs, ResizeEventArgs, EventSpacingValues } from '../base/interface';
 import { EventFieldsMapping, TdData, ResourceDetails, ResizeEdges, StateArgs, ExportOptions, SelectEventArgs } from '../base/interface';
 import { ViewsData, PopupCloseEventArgs, HoverEventArgs, MoreEventsClickArgs, ScrollEventArgs, CallbackFunction, BeforePrintEventArgs } from '../base/interface';
+import { ScrollPosition, SetScrollPositionOptions, ScrollToTargetOptions, ScrollChangeEventArgs } from '../base/interface';
 import { CalendarUtil, Gregorian, Islamic, CalendarType } from '../../common/calendar-util';
 import { ResourceBase } from '../base/resource';
 import { Timezone, timezoneData } from '../timezone/timezone';
@@ -155,8 +155,10 @@ export class Schedule extends Component<HTMLElement> implements INotifyPropertyC
     public dragAndDropModule: DragAndDrop;
     public excelExportModule: ExcelExport;
     public printModule: Print;
-    public webMcpSchedulerModule: WebMcpScheduler;
     public timelineZoomModule: TimelineZoom;
+    public scrollTrackerModule: ScrollTracker;
+    /** @private */
+    public undoRedoModule: UndoRedo;
     public viewOptions: { [key: string]: ViewsData[] };
     public viewCollections: ViewsData[];
     public viewIndex: number;
@@ -183,19 +185,7 @@ export class Schedule extends Component<HTMLElement> implements INotifyPropertyC
     public registeredTemplate: Object;
     public adaptiveGroupIndex: number = 0;
     public activeEventTemplates: string[];
-
-    /**
-     * Resolved active zoom preset, or `null` when Timeline Zoom is
-     * disabled.
-     */
     public activeZoomPreset: ZoomLevel | null;
-
-    /**
-     * Re-entrancy guard for Zoom preset transitions. Set while
-     * `applyZoomPreset` performs a non-recursive `setProperties` write
-     * so the resulting `onPropertyChanged` does not re-enter the
-     * transition path.
-     */
     public isApplyingZoom: boolean = false;
 
     // Schedule Options
@@ -323,25 +313,6 @@ export class Schedule extends Component<HTMLElement> implements INotifyPropertyC
     public overscanCount: number;
 
     /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     * When set to `true`, the component provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the component context.
-     *
-     * @default false
-     */
-    @Property(false)
-    public enableWebMcp: boolean;
-
-    /**
-     * Defines the WebMCP settings for the Scheduler component.
-     * When `enableWebMcp` is set to true, these settings control how WebMCP tools are registered.
-     *
-     * @default {}
-     */
-    @Complex<SchedulerWebMcpSettingsModel>({}, SchedulerWebMcpSettings)
-    public webMcpSettings: SchedulerWebMcpSettingsModel;
-
-    /**
      * To render the custom toolbar items, the `toolbarItems` property can be used. It contains built-in and custom toolbar items.
      * To avail the built-in toolbar items, the below string values are assigned to the `name` property of the `ToolbarItemModel`.
      * * `Previous`: Schedule component navigates to the previous date from the current date.
@@ -392,19 +363,6 @@ export class Schedule extends Component<HTMLElement> implements INotifyPropertyC
      */
     @Property(null)
     public zoomLevel: string | null;
-
-    /**
-     * Returns the WebMCP tool schemas for the given tool names.
-     * When `toolNames` is omitted, schemas for all available tools are returned.
-     *
-     * @param {string[]} toolNames - Optional: filter tool names. Omit to get all tools.
-     * @returns {WebMcpTool[]} - Array of tool schema objects matching the specified names
-     */
-    public getWebMcpTools(toolNames?: string[]): WebMcpTool[] {
-        const args: { toolNames?: string[], tools?: WebMcpTool[] } = { toolNames };
-        this.notify(getWebMcpTools, args);
-        return args.tools || [];
-    }
 
     /**
      * This property holds the views collection and its configurations. It accepts either the array of view names or the array of view
@@ -661,6 +619,16 @@ export class Schedule extends Component<HTMLElement> implements INotifyPropertyC
     public allowKeyboardInteraction: boolean;
 
     /**
+     * Configures the undo and redo support of the Scheduler. The `UndoRedo` module needs to be injected to use this feature.
+     * The `enable` option turns the support on and the `historyLimit` option defines the maximum number of actions maintained
+     * in the history.
+     *
+     * @default { enable: false, historyLimit: 100 }
+     */
+    @Complex<UndoRedoSettingsModel>({}, UndoRedoSettings)
+    public undoRedoSettings: UndoRedoSettingsModel;
+
+    /**
      * When set to `true`, allows the appointments to move over the time slots. When an appointment is dragged, both its start
      * and end time tends to change simultaneously allowing it to reschedule the appointment on some other time.
      *
@@ -668,6 +636,18 @@ export class Schedule extends Component<HTMLElement> implements INotifyPropertyC
      */
     @Property(true)
     public allowDragAndDrop: boolean;
+
+    /**
+     * Limits what a drag can change when the resources are grouped. It has no effect when the resources are not grouped.
+     * * `None` - The appointment can move in time and across resources.
+     * * `Resource` - The appointment can move across resources only; its start and end time stay.
+     * * `Time` - The appointment can move in time only; it stays in its own resource.
+     *
+     * @default 'None'
+     * @aspType EventDragRestriction
+     */
+    @Property('None')
+    public eventDragRestriction: EventDragRestriction;
 
     /**
      * It accepts either the string or HTMLElement as template design content and parse it appropriately before displaying it onto
@@ -1416,13 +1396,14 @@ export class Schedule extends Component<HTMLElement> implements INotifyPropertyC
     public tooltipOpen: EmitType<TooltipOpenEventArgs>;
 
     /**
-     * Triggers before a WebMCP tool execution begins.
-     * Use this event to inspect, modify, or cancel the tool execution.
+     * Triggers when the scroll position of the content area changes.
+     * It is raised at most once per rendered frame while scrolling, and once more
+     * with `isSettled` set to `true` when scrolling stops.
      *
-     * @event 'beforeWebMcpToolExecute'
+     * @event 'scrollChange'
      */
     @Event()
-    public beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
+    public scrollChange: EmitType<ScrollChangeEventArgs>;
 
     /**
      * Constructor for creating the Schedule widget
@@ -1489,12 +1470,6 @@ export class Schedule extends Component<HTMLElement> implements INotifyPropertyC
         this.activeViewOptions = this.getActiveViewOptions();
         this.initializeResources();
         this.wireEvents();
-
-        // Register WebMCP tools if enabled
-        if (this.enableWebMcp) {
-            const settings: SchedulerWebMcpSettingsModel = this.webMcpSettings || {};
-            this.notify(registerWebMcpTools, { prefix: settings.name, tools: settings.tools, exposedTo: settings.exposedTo });
-        }
     }
 
     private renderTableContainer(): void {
@@ -2325,9 +2300,10 @@ export class Schedule extends Component<HTMLElement> implements INotifyPropertyC
         if (this.isFixedRowsRequired()) {
             modules.push({ member: 'fixedRows', args: [this] });
         }
-        if (this.enableWebMcp) {
-            modules.push({ member: 'webMcpScheduler', args: [this] });
+        if (this.undoRedoSettings.enable) {
+            modules.push({ member: 'undoRedo', args: [this] });
         }
+        modules.push({ member: 'scrollTracker', args: [this] });
         modules.push({ member: 'excelExport', args: [this] });
         modules.push({ member: 'iCalendarExport', args: [this] });
         modules.push({ member: 'iCalendarImport', args: [this] });
@@ -3346,6 +3322,7 @@ export class Schedule extends Component<HTMLElement> implements INotifyPropertyC
                 state.isLayout = true;
                 break;
             case 'timezone':
+                this.clearUndoRedoHistory();
                 this.eventBase.timezonePropertyChange(oldProp.timezone);
                 if (this.headerModule) {
                     this.headerModule.setCalendarTimezone();
@@ -3446,6 +3423,11 @@ export class Schedule extends Component<HTMLElement> implements INotifyPropertyC
         case 'eventSettings':
             this.onEventSettingsPropertyChanged(newProp.eventSettings, oldProp.eventSettings, state);
             break;
+        case 'undoRedoSettings':
+            if (this.undoRedoModule) {
+                this.undoRedoModule.onPropertyChanged();
+            }
+            break;
         case 'allowKeyboardInteraction':
         case 'allowClipboard':
             if (this.keyboardInteractionModule) {
@@ -3532,6 +3514,8 @@ export class Schedule extends Component<HTMLElement> implements INotifyPropertyC
                 this.notify(events.scrollUiUpdate, { cssProperties: this.getCssProperties(), module: 'summary' });
             }
             break;
+        case 'eventDragRestriction':
+            break;
         case 'allowDragAndDrop':
         case 'allowResizing':
         case 'eventDragArea':
@@ -3601,6 +3585,7 @@ export class Schedule extends Component<HTMLElement> implements INotifyPropertyC
             case 'query':
             case 'fields':
             case 'includeFiltersInQuery':
+                this.clearUndoRedoHistory();
                 this.initializeDataModule();
                 state.isDataManager = true;
                 break;
@@ -4070,6 +4055,113 @@ export class Schedule extends Component<HTMLElement> implements INotifyPropertyC
     public scrollToResource(resourceId: string | number, groupName?: string): void {
         if (this.resourceBase && this.resourceBase.lastResourceLevel) {
             this.resourceBase.resourceScroll(resourceId, groupName);
+        }
+    }
+
+    /**
+     * Reverts the last add, edit or delete action. Requires the `undoRedoSettings.enable` option and the `UndoRedo` module.
+     *
+     * @function undo
+     * @returns {void}
+     */
+    public undo(): void {
+        if (this.undoRedoModule && this.undoRedoSettings.enable) {
+            this.undoRedoModule.undo();
+        }
+    }
+
+    /**
+     * Re-applies the last reverted action. Requires the `undoRedoSettings.enable` option and the `UndoRedo` module.
+     *
+     * @function redo
+     * @returns {void}
+     */
+    public redo(): void {
+        if (this.undoRedoModule && this.undoRedoSettings.enable) {
+            this.undoRedoModule.redo();
+        }
+    }
+
+    /**
+     * Reverts all the actions available in the undo history.
+     *
+     * @function undoAll
+     * @returns {void}
+     */
+    public undoAll(): void {
+        if (this.undoRedoModule && this.undoRedoSettings.enable) {
+            this.undoRedoModule.undoAll();
+        }
+    }
+
+    /**
+     * Re-applies all the actions available in the redo history.
+     *
+     * @function redoAll
+     * @returns {void}
+     */
+    public redoAll(): void {
+        if (this.undoRedoModule && this.undoRedoSettings.enable) {
+            this.undoRedoModule.redoAll();
+        }
+    }
+
+    /**
+     * Clears the undo and redo history.
+     *
+     * @function clearUndoRedoHistory
+     * @returns {void}
+     */
+    public clearUndoRedoHistory(): void {
+        if (this.undoRedoModule) {
+            this.undoRedoModule.clearHistory();
+        }
+    }
+
+    /**
+     * Returns the undo and redo history. The most recent action is the last item of each stack.
+     *
+     * @function getUndoRedoHistory
+     * @returns {UndoRedoHistory} Returns the undo and redo stacks.
+     */
+    public getUndoRedoHistory(): UndoRedoHistory {
+        return this.undoRedoModule ? this.undoRedoModule.getHistory() : { undoStack: [], redoStack: [] };
+    }
+
+    /**
+     * Returns the current scroll position of the specified region.
+     *
+     * @param {ScrollRegion} region - The region to query. Default `'Content'`.
+     * @returns {ScrollPosition} The current position in CSS pixels.
+     */
+    public getScrollPosition(region: ScrollRegion = 'Content'): ScrollPosition {
+        if (this.scrollTrackerModule) {
+            return this.scrollTrackerModule.getScrollPosition(region);
+        }
+        return { top: 0, left: 0 };
+    }
+
+    /**
+     * Sets the scroll position of the specified region.
+     *
+     * @param {SetScrollPositionOptions} options - The target position and options.
+     * @returns {void}
+     */
+    public setScrollPosition(options: SetScrollPositionOptions): void {
+        if (this.scrollTrackerModule) {
+            this.scrollTrackerModule.setScrollPosition(options);
+        }
+    }
+
+    /**
+     * Scrolls to a target date, resource, or event.
+     *
+     * @param {ScrollToTargetOptions} options - Target options.
+     * @returns {void}
+     */
+    public scrollToTarget(options: ScrollToTargetOptions): void {
+        if (this.scrollTrackerModule) {
+            this.scrollTrackerModule.scrollToTarget(options);
         }
     }
 
@@ -4942,22 +5034,26 @@ export class Schedule extends Component<HTMLElement> implements INotifyPropertyC
             this.dataModule.destroy();
             this.dataModule = null;
         }
-        if (this.webMcpSchedulerModule) {
-            this.webMcpSchedulerModule.destroy();
-            this.webMcpSchedulerModule = null;
-        }
         if (this.timelineZoomModule) {
             this.timelineZoomModule.destroy();
             this.timelineZoomModule = null;
         }
         super.destroy();
+        if (this.undoRedoModule) {
+            this.undoRedoModule.destroy();
+            this.undoRedoModule = null;
+        }
+        if (this.scrollTrackerModule) {
+            this.scrollTrackerModule.destroy();
+            this.scrollTrackerModule = null;
+        }
         const modules: string[] = [
             'dayModule', 'weekModule', 'workWeekModule', 'monthModule', 'monthAgendaModule', 'yearModule', 'agendaModule',
             'timelineViewsModule', 'timelineMonthModule', 'timelineYearModule', 'resizeModule', 'summaryModule', 'fixedRowsModule', 'dragAndDropModule',
             'excelExportModule', 'printModule', 'iCalendarExportModule', 'iCalendarImportModule', 'tzModule', 'eventsData',
             'eventsProcessed', 'blockData', 'blockProcessed', 'uiStateValues', 'viewCollections', 'viewOptions', 'defaultLocale',
             'localeObj', 'selectedElements', 'resourceCollection', 'editorTitles', 'eventFields', 'activeViewOptions',
-            'activeEventData', 'activeCellsData', 'renderModule', 'webMcpSchedulerModule', 'timelineZoomModule'
+            'activeEventData', 'activeCellsData', 'renderModule', 'timelineZoomModule', 'scrollTrackerModule', 'undoRedoModule'
         ];
         for (const module of modules) {
             (this as any)[`${module}`] = null;

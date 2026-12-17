@@ -1,7 +1,7 @@
 /**
  * Horizontal alignment type
  */
-export type TextAlign = 'left' | 'center' | 'right';
+export type TextAlign = 'left' | 'center' | 'right' | 'justify';
 /**
  * Vertical alignment type
  */
@@ -178,7 +178,12 @@ export type ChartType =
 /**  Define the Pie series. */
 'Pie' |
 /**  Define the Doughnut series. */
-'Doughnut';
+'Doughnut' |
+/**  Define the Waterfall series. */
+'Waterfall' |
+/**  Define the Funnel series. */
+'Funnel';
+
 
 /**
  * Chart theme
@@ -328,8 +333,102 @@ export type CalculationMode =
  */
 export type FormControlType = 'CheckBox' | 'RadioButton' | 'DropDown';
 
-
 /**
  * Defines the form control types supported in the spreadsheet.
  */
 export type FormControlState = 'Unchecked' | 'Checked' | 'Mixed';
+
+/**
+ * Defines the supported shape types. They are:
+ * ```props
+ * Basic Shapes:
+ * * Rect :- Defines a rectangle shape.
+ * * RoundRect :- Defines a rounded rectangle shape.
+ * * Snip1Rect :- Defines a rectangle with one snipped corner.
+ * * Snip2SameRect :- Defines a rectangle with two identical snipped corners.
+ * * Snip2DiagRect :- Defines a rectangle with two diagonal snipped corners.
+ * * SnipRoundRect :- Defines a rectangle with snipped and rounded corners.
+ * * Round1Rect :- Defines a rectangle with one rounded corner.
+ * * Round2SameRect :- Defines a rectangle with two identical rounded corners.
+ * * Round2DiagRect :- Defines a rectangle with two diagonal rounded corners.
+ * * Ellipse :- Defines an ellipse shape.
+ * * Parallelogram :- Defines a parallelogram shape.
+ * * Trapezoid :- Defines a trapezoid shape.
+ * * Diamond :- Defines a diamond shape.
+ * * Pentagon :- Defines a pentagon shape.
+ * * Hexagon :- Defines a hexagon shape.
+ * * Heptagon :- Defines a heptagon shape.
+ * * Octagon :- Defines an octagon shape.
+ * * Decagon :- Defines a decagon shape.
+ * * Dodecagon :- Defines a dodecagon shape.
+ * * Pie :- Defines a pie shape.
+ * * Chord :- Defines a chord shape.
+ * * Teardrop :- Defines a teardrop shape.
+ * * Plus :- Defines a plus shape.
+ * * Donut :- Defines a donut shape.
+ * * Heart :- Defines a heart shape.
+ * * Frame :- Defines a frame shape.
+ * * HalfFrame :- Defines a half-frame shape.
+ *
+ * Arrow Shapes:
+ * * LeftArrow :- Defines a left arrow shape.
+ * * RightArrow :- Defines a right arrow shape.
+ * * UpArrow :- Defines an up arrow shape.
+ * * DownArrow :- Defines a down arrow shape.
+ * * LeftRightArrow :- Defines a left-right arrow shape.
+ * * UpDownArrow :- Defines an up-down arrow shape.
+ * * QuadArrow :- Defines a four-direction arrow shape.
+ * * NotchedRightArrow :- Defines a notched right arrow shape.
+ * * StripedRightArrow :- Defines a striped right arrow shape.
+ *
+ * Callout Shapes:
+ * * LeftArrowCallout :- Defines a left arrow callout shape.
+ * * RightArrowCallout :- Defines a right arrow callout shape.
+ * * UpArrowCallout :- Defines an up arrow callout shape.
+ * * DownArrowCallout :- Defines a down arrow callout shape.
+ * * WedgeRectCallout :- Defines a rectangular callout shape.
+ * * WedgeRoundRectCallout :- Defines a rounded rectangular callout shape.
+ *
+ * Other Shapes:
+ * * HomePlate :- Defines a home plate shape.
+ * * Chevron :- Defines a chevron shape.
+ *
+ * Mathematical Shapes:
+ * * MathPlus :- Defines a plus operator shape.
+ * * MathMinus :- Defines a minus operator shape.
+ * * MathMultiply :- Defines a multiplication operator shape.
+ * * MathDivide :- Defines a division operator shape.
+ * * MathEqual :- Defines an equal operator shape.
+ *
+ * Star Shapes:
+ * * Star4 :- Defines a 4-point star shape.
+ * * Star5 :- Defines a 5-point star shape.
+ * * Star6 :- Defines a 6-point star shape.
+ * * Star7 :- Defines a 7-point star shape.
+ * * Star8 :- Defines an 8-point star shape.
+ * * Star10 :- Defines a 10-point star shape.
+ * * Star12 :- Defines a 12-point star shape.
+ * * Star16 :- Defines a 16-point star shape.
+ * * Star24 :- Defines a 24-point star shape.
+ * * Star32 :- Defines a 32-point star shape.
+ *
+ * Flowchart Shapes:
+ * * FlowChartProcess :- Defines a process shape.
+ * * FlowChartAlternateProcess :- Defines an alternate process shape.
+ * * FlowChartDecision :- Defines a decision shape.
+ * * FlowChartInputOutput :- Defines an input/output shape.
+ * * FlowChartTerminator :- Defines a terminator shape.
+ * * FlowChartConnector :- Defines a connector shape.
+ * * FlowChartOffpageConnector :- Defines an off-page connector shape.
+ * * FlowChartDelay :- Defines a delay shape.
+ * ```
+ */
+export type ShapeType = 'Rect' | 'RoundRect' | 'Snip1Rect' | 'Snip2SameRect' | 'Snip2DiagRect' | 'SnipRoundRect' | 'Round1Rect'
+| 'Round2SameRect' | 'Round2DiagRect' | 'TextBox' | 'Ellipse' | 'Parallelogram' | 'Trapezoid' | 'Diamond' | 'Pentagon' | 'Hexagon' | 'Heptagon'
+| 'Octagon' | 'Decagon' | 'Dodecagon' | 'Pie' | 'Chord' | 'Teardrop' | 'Plus' | 'Donut' | 'Heart' | 'Frame' | 'HalfFrame' | 'LeftArrow'
+| 'RightArrow' | 'UpArrow' | 'DownArrow' | 'LeftRightArrow' | 'UpDownArrow' | 'QuadArrow' | 'NotchedRightArrow' | 'StripedRightArrow'
+| 'LeftArrowCallout' | 'RightArrowCallout' | 'UpArrowCallout' | 'DownArrowCallout' | 'HomePlate' | 'Chevron' | 'MathPlus' | 'MathMinus'
+| 'MathMultiply' | 'MathDivide' | 'MathEqual' | 'Star4' | 'Star5' | 'Star6' | 'Star7' | 'Star8' | 'Star10' | 'Star12' | 'Star16'
+| 'Star24' | 'Star32' | 'WedgeRectCallout' | 'WedgeRoundRectCallout' | 'FlowChartProcess' | 'FlowChartAlternateProcess'
+| 'FlowChartDecision' | 'FlowChartInputOutput' | 'FlowChartTerminator' | 'FlowChartConnector' | 'FlowChartOffpageConnector'
+| 'FlowChartDelay';

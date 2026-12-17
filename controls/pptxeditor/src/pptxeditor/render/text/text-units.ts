@@ -1,10 +1,18 @@
 declare const textPointBrand: unique symbol;
 declare const fontDesignUnitBrand: unique symbol;
 
-/** A CSS-compatible typographic point value (72 points per inch). */
+/**
+ * A CSS-compatible typographic point value (72 points per inch).
+ *
+ * @private
+ */
 export type TextPoint = number & { readonly [textPointBrand]: 'TextPoint' };
 
-/** An integer coordinate in a font's em-square design space. */
+/**
+ * An integer coordinate in a font's em-square design space.
+ *
+ * @private
+ */
 export type FontDesignUnit = number & { readonly [fontDesignUnitBrand]: 'FontDesignUnit' };
 
 /**
@@ -12,6 +20,7 @@ export type FontDesignUnit = number & { readonly [fontDesignUnitBrand]: 'FontDes
  *
  * @param {number} value - Value measured in points.
  * @returns {TextPoint} The branded point value.
+ * @private
  */
 export function textPoint(value: number): TextPoint {
     return value as TextPoint;
@@ -22,6 +31,7 @@ export function textPoint(value: number): TextPoint {
  *
  * @param {number} value - Integer value from a font metric table.
  * @returns {FontDesignUnit} The branded font design-unit value.
+ * @private
  */
 export function fontDesignUnit(value: number): FontDesignUnit {
     return value as FontDesignUnit;

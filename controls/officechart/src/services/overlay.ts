@@ -1,9 +1,23 @@
-import { EventHandler, Browser, removeClass, closest, isNullOrUndefined, formatUnit } from '@syncfusion/ej2-base';
+import { EventHandler, Browser, removeClass, closest, isNullOrUndefined, formatUnit, createElement } from '@syncfusion/ej2-base';
 import { IOverlayHost, IOverlayCompleteEventArgs } from '../integrations/overlay-host';
 
-interface IChartManagerActionAdapter {
+/**
+ * Minimal contract of the chart manager used by the overlay service.
+ */
+interface IChartManagerAdapter {
+    setActiveChart?: (id: string) => void;
     onOverlayAction?: (action: string, id: string, bounds: { width?: number; height?: number; top?: number; left?: number }) => void;
 }
+
+const ACTIVE_CLASS: string = 'e-ss-overlay-active';
+/**
+ * Fallback top boundary (px) used while dragging / resizing with frozen panes, when the host cannot give the header height.
+ */
+const DEFAULT_FREEZE_TOP_OFFSET: number = 29;
+/**
+ * Gap (px) kept between the host column header height and the top boundary. (31px header -> 29px boundary.)
+ */
+const FREEZE_TOP_GAP: number = 2;
 
 /**
  * Returns pointerdown or mousedown event string.
@@ -65,6 +79,28 @@ function getClientY(e: MouseEvent & TouchEvent): number {
 }
 
 /**
+ * Gets the page X coordinate from mouse or touch event.
+ *
+ * @param {MouseEvent | TouchEvent} e - Specifies the mouse or touch event.
+ * @returns {number} - Returns the page X position in pixels.
+ * @hidden
+ */
+function getPageX(e: TouchEvent & MouseEvent): number {
+    return (!isNullOrUndefined(e.changedTouches) && e.changedTouches.length > 0) ? e.changedTouches[0].pageX : e.pageX;
+}
+
+/**
+ * Gets the page Y coordinate from mouse or touch event.
+ *
+ * @param {MouseEvent | TouchEvent} e - Specifies the mouse or touch event.
+ * @returns {number} - Returns the page Y position in pixels.
+ * @hidden
+ */
+function getPageY(e: MouseEvent & TouchEvent): number {
+    return (!isNullOrUndefined(e.changedTouches) && e.changedTouches.length > 0) ? e.changedTouches[0].pageY : e.pageY;
+}
+
+/**
  * Service to manage overlay creation, selection, resize handles, dragging, and resizing across Office components.
  */
 export class OverlayService {
@@ -72,14 +108,15 @@ export class OverlayService {
     private host: IOverlayHost;
     private minHeight: string = '300px';
     private minWidth: string = '400px';
+    private isChartManagerActionsEnabled: boolean = true;
     public isOverlayClicked: boolean = false;
     public isResizerClicked: boolean = false;
     private originalMouseX: number;
     private originalMouseY: number;
-    private originalWidth: number;
-    private originalHeight: number;
-    private currentWidth: number = 400;
-    private currenHeight: number = 300;
+    public originalWidth: number;
+    public originalHeight: number;
+    public currentWidth: number = 400;
+    public currenHeight: number = 300;
     private originalResizeLeft: number;
     private originalResizeTop: number;
     private originalReorderLeft: number;
@@ -92,6 +129,8 @@ export class OverlayService {
     private prevX: number;
     private prevY: number;
     private isMouseUpBound: boolean = false;
+    private moveRoot: HTMLElement;
+    private lastMoveEvent: Event;
     private boundClick: (e: TouchEvent & MouseEvent) => void;
     private boundMove: (e: MouseEvent & TouchEvent) => void;
     private boundUp: (e: MouseEvent & TouchEvent) => void;
@@ -139,6 +178,55 @@ export class OverlayService {
     }
 
     /**
+     * Enables or disables the 'resizeProgress', 'resize' and 'move' notifications sent to the chart manager (onOverlayAction).
+     * Disable it when the host already refreshes the chart itself in onOverlayComplete / onOverlayResizeProgress,
+     * otherwise the chart is refreshed twice.
+     *
+     * @param {boolean} enabled - True to notify the chart manager, false to skip it.
+     * @returns {void}
+     */
+    public setChartManagerActions(enabled: boolean): void {
+        this.isChartManagerActionsEnabled = enabled;
+    }
+
+    public getChartManagerActions(): boolean {
+        return this.isChartManagerActionsEnabled;
+    }
+
+    /**
+     * Gets the root element of the host, or the document body when no host is available.
+     *
+     * @returns {HTMLElement} - Root element.
+     */
+    private getRoot(): HTMLElement {
+        return (this.host && this.host.getRootElement()) || document.body;
+    }
+
+    /**
+     * Gets the boundary offsets [topOffset, leftOffset] used while dragging / resizing in frozen panes.
+     * The host returns the raw column header height and row header width, the gap and the fallback are handled here.
+     * [-1, -1] is returned when the host has no frozen panes.
+     *
+     * @returns {number[]} - Boundary offsets.
+     */
+    private getBoundaryOffset(): number[] {
+        const offset: number[] = (this.host && this.host.getCheckOffset) ? this.host.getCheckOffset() : [-1, -1];
+        if (offset[0] === -1) {
+            return [-1, -1];
+        }
+        return [offset[0] > 0 ? offset[0] - FREEZE_TOP_GAP : DEFAULT_FREEZE_TOP_OFFSET, offset[1]];
+    }
+
+    /**
+     * Gets the chart manager adapter.
+     *
+     * @returns {IChartManagerAdapter} - Chart manager adapter.
+     */
+    private getChartManager(): IChartManagerAdapter {
+        return this.chartManager as IChartManagerAdapter;
+    }
+
+    /**
      * Creates or initializes the overlay element container.
      *
      * @param {string} id - Unique ID for overlay element.
@@ -155,31 +243,18 @@ export class OverlayService {
         id: string, active: boolean = true, target?: HTMLElement,
         dimensions?: { width?: string | number, height?: string | number, top?: string | number, left?: string | number }
     ): HTMLElement {
-        const div: HTMLElement = (this.host && this.host.createElement)
-            ? this.host.createElement('div', { id: id, className: 'e-ss-overlay e-office-overlay' })
-            : document.createElement('div');
-        div.id = id;
-        div.className = 'e-ss-overlay e-office-overlay';
+        const div: HTMLElement = createElement('div', { id: id, className: 'e-ss-overlay e-office-overlay' });
         div.style.width = dimensions && !isNullOrUndefined(dimensions.width) ? formatUnit(dimensions.width) : this.minWidth;
         div.style.height = dimensions && !isNullOrUndefined(dimensions.height) ? formatUnit(dimensions.height) : this.minHeight;
         div.style.top = dimensions && !isNullOrUndefined(dimensions.top) ? formatUnit(dimensions.top) : '0px';
         div.style.left = dimensions && !isNullOrUndefined(dimensions.left) ? formatUnit(dimensions.left) : '0px';
-        div.style.position = 'absolute';
-        div.style.boxSizing = 'border-box';
-        div.style.border = '1px dashed #1a73e8';
-        div.style.backgroundColor = 'transparent';
-        div.style.userSelect = 'none';
-        div.style.touchAction = 'none';
-        div.style.cursor = 'move';
         if (active) {
-            const root: HTMLElement = target || (this.host ? this.host.getRootElement() : document.body);
-            const actOverlayElems: HTMLElement[] = Array.from(root.getElementsByClassName('e-ss-overlay-active') as HTMLCollectionOf<HTMLElement>);
+            const root: HTMLElement = this.host ? this.getRoot() : (target || document.body);
+            const actOverlayElems: HTMLElement[] = Array.from(root.getElementsByClassName(ACTIVE_CLASS) as HTMLCollectionOf<HTMLElement>);
             for (let i: number = 0; i < actOverlayElems.length; i++) {
-                removeClass([actOverlayElems[i as number]], 'e-ss-overlay-active');
-                actOverlayElems[i as number].style.border = '1px dashed #1a73e8';
+                removeClass([actOverlayElems[i as number]], ACTIVE_CLASS);
             }
-            div.classList.add('e-ss-overlay-active');
-            div.style.border = '1.5px solid #1a73e8';
+            div.classList.add(ACTIVE_CLASS);
         }
         if (target) {
             target.appendChild(div);
@@ -217,14 +292,16 @@ export class OverlayService {
      * @param {string} [width] - Optional width override.
      * @param {string} [height] - Optional height override.
      * @param {4 | 8} [handleMode] - Optional handle configuration (4 or 8 handles).
+     * @param {boolean} [active=true] - Whether the inserted overlay should be active (false when editing is not allowed).
      * @returns {object} Object containing the element, top, and left coordinates.
      */
     public insertOverlayElement(
-        id: string, top: number, left: number, parentElement?: HTMLElement, width?: string, height?: string, handleMode?: 4 | 8
+        id: string, top: number, left: number, parentElement?: HTMLElement, width?: string, height?: string, handleMode?: 4 | 8,
+        active: boolean = true
     ): { element: HTMLElement, top: number, left: number } {
         const mode: 4 | 8 = handleMode || this.handleMode;
         const target: HTMLElement = parentElement || (this.host ? this.host.getParentElement() : document.body);
-        const div: HTMLElement = this.createOverlayElement(id, true, target, {
+        const div: HTMLElement = this.createOverlayElement(id, active, target, {
             top: top,
             left: left,
             width: width || this.minWidth,
@@ -232,8 +309,9 @@ export class OverlayService {
         });
         this.renderResizeHandler(div, mode);
         this.addEventListener(div);
-        this.originalWidth = parseFloat(div.style.width) || 400;
-        this.originalHeight = parseFloat(div.style.height) || 300;
+        const computedStyle: CSSStyleDeclaration = getComputedStyle(div, null);
+        this.originalWidth = parseFloat(computedStyle.getPropertyValue('width').replace('px', '')) || parseFloat(div.style.width) || 400;
+        this.originalHeight = parseFloat(computedStyle.getPropertyValue('height').replace('px', '')) || parseFloat(div.style.height) || 300;
         return { element: div, top: top, left: left };
     }
 
@@ -258,56 +336,11 @@ export class OverlayService {
         let handleElem: HTMLElement;
         while (idx < handles.length) {
             const handle: string = handles[idx as number];
-            handleElem = (this.host && this.host.createElement)
-                ? this.host.createElement('div')
-                : document.createElement('div');
+            handleElem = createElement('div');
             handleElem.className = handle + ' e-ss-resizer e-office-resizer' + (Browser.isDevice ? ' e-ss-resizer-touch' : '');
-            handleElem.style.position = 'absolute';
-            handleElem.style.boxSizing = 'border-box';
             handleElem.style.width = '8px';
             handleElem.style.height = '8px';
-            handleElem.style.backgroundColor = '#ffffff';
-            handleElem.style.border = '1.5px solid #1a73e8';
             handleElem.style.borderRadius = '4px';
-            handleElem.style.boxShadow = '0 1px 3px rgba(0,0,0,0.2)';
-            handleElem.style.zIndex = '10';
-            if (handle === 'e-ss-overlay-t') {
-                handleElem.style.top = '-4px';
-                handleElem.style.left = '50%';
-                handleElem.style.transform = 'translateX(-50%)';
-                handleElem.style.cursor = 'ns-resize';
-            } else if (handle === 'e-ss-overlay-b') {
-                handleElem.style.bottom = '-4px';
-                handleElem.style.left = '50%';
-                handleElem.style.transform = 'translateX(-50%)';
-                handleElem.style.cursor = 'ns-resize';
-            } else if (handle === 'e-ss-overlay-l') {
-                handleElem.style.left = '-4px';
-                handleElem.style.top = '50%';
-                handleElem.style.transform = 'translateY(-50%)';
-                handleElem.style.cursor = 'ew-resize';
-            } else if (handle === 'e-ss-overlay-r') {
-                handleElem.style.right = '-4px';
-                handleElem.style.top = '50%';
-                handleElem.style.transform = 'translateY(-50%)';
-                handleElem.style.cursor = 'ew-resize';
-            } else if (handle === 'e-ss-overlay-tl') {
-                handleElem.style.top = '-4px';
-                handleElem.style.left = '-4px';
-                handleElem.style.cursor = 'nwse-resize';
-            } else if (handle === 'e-ss-overlay-tr') {
-                handleElem.style.top = '-4px';
-                handleElem.style.right = '-4px';
-                handleElem.style.cursor = 'nesw-resize';
-            } else if (handle === 'e-ss-overlay-br') {
-                handleElem.style.bottom = '-4px';
-                handleElem.style.right = '-4px';
-                handleElem.style.cursor = 'nwse-resize';
-            } else if (handle === 'e-ss-overlay-bl') {
-                handleElem.style.bottom = '-4px';
-                handleElem.style.left = '-4px';
-                handleElem.style.cursor = 'nesw-resize';
-            }
             overlay.appendChild(handleElem);
             idx++;
         }
@@ -322,9 +355,14 @@ export class OverlayService {
     public addEventListener(div: HTMLElement): void {
         const overlayElem: Element = div;
         EventHandler.add(overlayElem, getStartEvent(), this.boundClick);
-        if (this.host && this.host.getRootElement()) {
-            const root: HTMLElement = this.host.getRootElement();
+        EventHandler.add(overlayElem, getMoveEvent(), this.boundMove);
+        const root: HTMLElement = this.getRoot();
+        if (root && this.moveRoot !== root) {
+            if (this.moveRoot) {
+                EventHandler.remove(this.moveRoot, getMoveEvent(), this.boundMove);
+            }
             EventHandler.add(root, getMoveEvent(), this.boundMove);
+            this.moveRoot = root;
         }
         if (!this.isMouseUpBound) {
             EventHandler.add(document, getEndEvent(), this.boundUp);
@@ -335,6 +373,19 @@ export class OverlayService {
     public setOriginalSize(args: { height: number, width: number }): void {
         this.originalHeight = args.height;
         this.originalWidth = args.width;
+    }
+
+    /**
+     * Gets the bound mouse up handler attached to the document.
+     *
+     * @returns {Function} - Bound mouse up handler.
+     */
+    public getMouseUpHandler(): (e: MouseEvent & TouchEvent) => void {
+        return this.boundUp;
+    }
+
+    public getMinDimensions(): { height: string, width: string } {
+        return { height: this.minHeight, width: this.minWidth };
     }
 
     public getOriginalDimensions(): { height: number, width: number } {
@@ -368,6 +419,7 @@ export class OverlayService {
             overlayElem = !isNullOrUndefined(matched) ? matched : target.parentElement;
         }
         if (!overlayElem) {
+            this.isOverlayClicked = false;
             return;
         }
         if (this.host && this.host.onFreezePaneClick) {
@@ -385,35 +437,37 @@ export class OverlayService {
         this.originalMouseY = getClientY(e);
         this.diffX = this.originalMouseX - this.originalReorderLeft;
         this.diffY = this.originalMouseY - this.originalReorderTop;
-        const root: HTMLElement = this.host ? this.host.getRootElement() : document.body;
-        const actOverlayElems: HTMLElement[] = Array.from(root.getElementsByClassName('e-ss-overlay-active') as HTMLCollectionOf<HTMLElement>);
+        const root: HTMLElement = this.getRoot();
+        const actOverlayElems: HTMLElement[] =
+            Array.from(root.getElementsByClassName(ACTIVE_CLASS) as HTMLCollectionOf<HTMLElement>);
         let prevActiveId: string;
         if (actOverlayElems.length > 0) {
             prevActiveId = actOverlayElems[0].id;
         }
         for (let i: number = 0; i < actOverlayElems.length; i++) {
-            removeClass([actOverlayElems[i as number]], 'e-ss-overlay-active');
-            actOverlayElems[i as number].style.border = '1px dashed #1a73e8';
+            removeClass([actOverlayElems[i as number]], ACTIVE_CLASS);
         }
         const activeTarget: HTMLElement = document.getElementById(overlayElem.id) || overlayElem;
         if (activeTarget && activeTarget.classList) {
-            activeTarget.classList.add('e-ss-overlay-active');
-            activeTarget.style.border = '1.5px solid #1a73e8';
+            activeTarget.classList.add(ACTIVE_CLASS);
         }
         if (target.classList.contains('e-ss-resizer') || target.classList.contains('e-office-resizer')) {
-            this.resizer = target.classList[0];
+            const handleClass: string = Array.from(target.classList).find(
+                (c: string) => c.indexOf('e-ss-overlay-') === 0 && c !== 'e-ss-overlay-active');
+            this.resizer = handleClass || target.classList[0];
             this.isResizerClicked = true;
         }
         const isChart: boolean = overlayElem.classList.contains('e-datavisualization-chart');
         if (isChart) {
-            const chartId: string = overlayElem.id.replace(/_overlay$/, '');
-            if (this.chartManager) {
-                const managerAny: { setActiveChart?: (id: string) => void } = this.chartManager as {
-                    setActiveChart?: (id: string) => void;
-                };
-                if (managerAny.setActiveChart) {
-                    managerAny.setActiveChart(chartId);
-                }
+            const chartId: string = overlayElem.id.split('_overlay')[0];
+            const chartManager: IChartManagerAdapter = this.getChartManager();
+            if (chartManager && chartManager.setActiveChart) {
+                chartManager.setActiveChart(chartId);
+            }
+        } else {
+            const chartManager: IChartManagerAdapter = this.getChartManager();
+            if (chartManager && chartManager.setActiveChart) {
+                chartManager.setActiveChart(null);
             }
         }
         if (this.host && this.host.onOverlaySelect) {
@@ -425,13 +479,17 @@ export class OverlayService {
     }
 
     public overlayMouseMoveHandler(e: MouseEvent & TouchEvent): void {
+        if (this.lastMoveEvent === e) {
+            return;
+        }
+        this.lastMoveEvent = e;
         const target: HTMLElement = e.target as HTMLElement;
-        const root: HTMLElement = this.host ? this.host.getRootElement() : document.body;
-        const overlayElem: HTMLElement = root.getElementsByClassName('e-ss-overlay-active')[0] as HTMLElement;
+        const root: HTMLElement = this.getRoot();
+        const overlayElem: HTMLElement = root.getElementsByClassName(ACTIVE_CLASS)[0] as HTMLElement;
         if (!overlayElem) {
             return;
         }
-        const checkOffset: number[] = (this.host && this.host.getCheckOffset) ? this.host.getCheckOffset() : [-1, -1];
+        const checkOffset: number[] = this.getBoundaryOffset();
         let height1: number;
         let top: number;
         let width1: number;
@@ -449,13 +507,13 @@ export class OverlayService {
                 if (height1 > 20 && top > checkOffset[0]) {
                     overlayElem.style.height = height1 + 'px';
                     overlayElem.style.top = top + 'px';
-                    this.resizedReorderTop = top;
+                    this.resizedReorderTop = top; // resized divTop
                     this.currenHeight = height1;
                     this.triggerResizeProgress(overlayElem);
                 }
                 break;
             case 'e-ss-overlay-r':
-                width1 = this.originalWidth + (getClientX(e) - this.originalMouseX);
+                width1 = this.originalWidth + (getPageX(e) - this.originalMouseX);
                 if (width1 > 20) {
                     overlayElem.style.width = width1 + 'px';
                     this.currentWidth = width1;
@@ -463,7 +521,7 @@ export class OverlayService {
                 }
                 break;
             case 'e-ss-overlay-b':
-                height2 = this.originalHeight + (getClientY(e) - this.originalMouseY);
+                height2 = this.originalHeight + (getPageY(e) - this.originalMouseY);
                 if (height2 > 20) {
                     overlayElem.style.height = height2 + 'px';
                     this.currenHeight = height2;
@@ -476,7 +534,7 @@ export class OverlayService {
                 if (width2 > 20 && left > checkOffset[1]) {
                     overlayElem.style.width = width2 + 'px';
                     overlayElem.style.left = left + 'px';
-                    this.resizedReorderLeft = left;
+                    this.resizedReorderLeft = left; // resized divLeft
                     this.currentWidth = width2;
                     this.triggerResizeProgress(overlayElem);
                 }
@@ -503,7 +561,7 @@ export class OverlayService {
             case 'e-ss-overlay-tr':
                 height1 = Math.max(this.originalMouseY - getClientY(e) + this.originalHeight, 20);
                 top = getClientY(e) - (this.originalMouseY - this.originalResizeTop);
-                width1 = this.originalWidth + (getClientX(e) - this.originalMouseX);
+                width1 = this.originalWidth + (getPageX(e) - this.originalMouseX);
                 if (height1 > 20 && top > checkOffset[0]) {
                     overlayElem.style.height = height1 + 'px';
                     overlayElem.style.top = top + 'px';
@@ -517,8 +575,8 @@ export class OverlayService {
                 this.triggerResizeProgress(overlayElem);
                 break;
             case 'e-ss-overlay-br':
-                height2 = this.originalHeight + (getClientY(e) - this.originalMouseY);
-                width1 = this.originalWidth + (getClientX(e) - this.originalMouseX);
+                height2 = this.originalHeight + (getPageY(e) - this.originalMouseY);
+                width1 = this.originalWidth + (getPageX(e) - this.originalMouseX);
                 if (height2 > 20) {
                     overlayElem.style.height = height2 + 'px';
                     this.currenHeight = height2;
@@ -530,7 +588,7 @@ export class OverlayService {
                 this.triggerResizeProgress(overlayElem);
                 break;
             case 'e-ss-overlay-bl':
-                height2 = this.originalHeight + (getClientY(e) - this.originalMouseY);
+                height2 = this.originalHeight + (getPageY(e) - this.originalMouseY);
                 width2 = Math.max(this.originalMouseX - getClientX(e) + this.originalWidth, 20);
                 left = getClientX(e) - (this.originalMouseX - this.originalResizeLeft);
                 if (height2 > 20) {
@@ -552,24 +610,19 @@ export class OverlayService {
             }
             const isInsideContainer: boolean = (this.host && this.host.isValidDragTarget)
                 ? this.host.isValidDragTarget(target)
-                : (root.contains(target) || (target.parentElement && (target.parentElement.classList.contains('e-ss-overlay') || target.parentElement.classList.contains('e-office-overlay'))));
+                : (root.contains(target) || (target.parentElement && (target.parentElement.classList.contains('e-ss-overlay') ||
+                    target.parentElement.classList.contains('e-office-overlay'))));
             if (isInsideContainer) {
                 const aX: number = getClientX(e) - this.diffX;
                 const aY: number = getClientY(e) - this.diffY;
-                const clampX: number = checkOffset[1] >= 0 ? checkOffset[1] : 0;
-                const clampY: number = checkOffset[0] >= 0 ? checkOffset[0] : 0;
-                if (aX > clampX) {
+                if (aX > checkOffset[1]) {
                     overlayElem.style.left = aX + 'px';
-                    this.resizedReorderLeft = aX;
-                } else {
-                    this.resizedReorderLeft = clampX;
                 }
-                if (aY > clampY) {
+                if (aY > checkOffset[0]) {
                     overlayElem.style.top = aY + 'px';
-                    this.resizedReorderTop = aY;
-                } else {
-                    this.resizedReorderTop = clampY;
                 }
+                this.resizedReorderLeft = aX < 0 ? 0 : aX; // resized divLeft
+                this.resizedReorderTop = aY < 0 ? 0 : aY; // resized divTop
             } else {
                 this.overlayMouseUpHandler(e, true);
             }
@@ -577,15 +630,12 @@ export class OverlayService {
     }
 
     private triggerResizeProgress(overlayElem: HTMLElement): void {
-        if (this.chartManager) {
-            const managerAny: IChartManagerActionAdapter =
-                this.chartManager as IChartManagerActionAdapter;
-            if (managerAny.onOverlayAction) {
-                managerAny.onOverlayAction('resizeProgress', overlayElem.id, {
-                    width: parseFloat(overlayElem.style.width),
-                    height: parseFloat(overlayElem.style.height)
-                });
-            }
+        const chartManager: IChartManagerAdapter = this.getChartManager();
+        if (this.isChartManagerActionsEnabled && chartManager && chartManager.onOverlayAction) {
+            chartManager.onOverlayAction('resizeProgress', overlayElem.id, {
+                width: parseFloat(overlayElem.style.width),
+                height: parseFloat(overlayElem.style.height)
+            });
         }
         if (this.host && this.host.onOverlayResizeProgress) {
             this.host.onOverlayResizeProgress(overlayElem.id, overlayElem.style.width, overlayElem.style.height, overlayElem);
@@ -608,7 +658,7 @@ export class OverlayService {
                 return;
             }
         }
-        const root: HTMLElement = this.host ? this.host.getRootElement() : document.body;
+        const root: HTMLElement = this.getRoot();
         const overlayElems: HTMLCollectionOf<Element> =
             root.getElementsByClassName('e-datavisualization-chart e-ss-overlay-active') as HTMLCollectionOf<Element>;
         if (elem && !elem.classList.contains('e-ss-overlay') && !elem.classList.contains('e-office-overlay')) {
@@ -616,15 +666,18 @@ export class OverlayService {
                 closest(e.target as Element, '.e-ss-overlay') || closest(e.target as Element, '.e-office-overlay')) as HTMLElement;
             elem = !isNullOrUndefined(matched) ? matched : elem;
         }
-        const overlayEle: HTMLElement = root.getElementsByClassName('e-ss-overlay-active')[0] as HTMLElement;
+        const overlayEle: HTMLElement = root.getElementsByClassName(ACTIVE_CLASS)[0] as HTMLElement;
         const targetElement: HTMLElement = overlayEle || elem;
         const targetId: string = targetElement ? targetElement.id : '';
-        const isFreezeAvailable: boolean = (this.host && this.host.getCheckOffset && this.host.getCheckOffset()[0] !== -1);
+        const isFreezeAvailable: boolean = this.getBoundaryOffset()[0] !== -1;
+        const isChartOverlay: boolean = !!(overlayElems && overlayElems[0]);
+        const targetTop: number = targetElement ? parseFloat(targetElement.style.top) : this.resizedReorderTop;
+        const targetLeft: number = targetElement ? parseFloat(targetElement.style.left) : this.resizedReorderLeft;
         const eventArgs: IOverlayCompleteEventArgs = {
             prevTop: isFreezeAvailable ? this.prevY : this.originalReorderTop,
             prevLeft: isFreezeAvailable ? this.prevX : this.originalReorderLeft,
-            currentTop: this.resizedReorderTop >= 0 ? parseInt(this.resizedReorderTop.toString(), 10) : this.originalReorderTop,
-            currentLeft: this.resizedReorderLeft >= 0 ? parseInt(this.resizedReorderLeft.toString(), 10) : this.originalReorderLeft,
+            currentTop: !isNaN(targetTop) ? parseInt(targetTop.toString(), 10) : this.originalReorderTop,
+            currentLeft: !isNaN(targetLeft) ? parseInt(targetLeft.toString(), 10) : this.originalReorderLeft,
             id: targetId,
             currentHeight: this.currenHeight,
             currentWidth: this.currentWidth,
@@ -633,11 +686,10 @@ export class OverlayService {
             element: targetElement,
             resizerHandle: usedResizer,
             actionType: 'none',
-            isChart: (overlayElems && overlayElems[0]) ? true :
-                (targetElement && targetElement.classList.contains('e-datavisualization-chart'))
+            isChart: isChartOverlay || !!(targetElement && targetElement.classList.contains('e-datavisualization-chart'))
         };
         if (this.isOverlayClicked || isMouseUp) {
-            if (overlayElems && overlayElems[0] && overlayElems[0].querySelector('.e-control')) {
+            if (isChartOverlay && overlayElems[0].querySelector('.e-control')) {
                 eventArgs.id = overlayElems[0].id;
             }
             const isResize: boolean = !isNullOrUndefined(usedResizer) &&
@@ -646,19 +698,15 @@ export class OverlayService {
                 this.originalReorderLeft !== this.resizedReorderLeft);
             if (isResize) {
                 eventArgs.actionType = 'resize';
-                eventArgs.requestType = (!isNullOrUndefined(overlayElems) &&
-                    !isNullOrUndefined(overlayElems[0])) ? 'chartRefresh' : 'imageRefresh';
-                if (this.chartManager) {
-                    const managerAny: IChartManagerActionAdapter =
-                        this.chartManager as IChartManagerActionAdapter;
-                    if (managerAny.onOverlayAction) {
-                        managerAny.onOverlayAction('resize', eventArgs.id, {
-                            width: eventArgs.currentWidth,
-                            height: eventArgs.currentHeight,
-                            top: eventArgs.currentTop,
-                            left: eventArgs.currentLeft
-                        });
-                    }
+                eventArgs.requestType = isChartOverlay ? 'chartRefresh' : 'imageRefresh';
+                const chartManager: IChartManagerAdapter = this.getChartManager();
+                if (this.isChartManagerActionsEnabled && chartManager && chartManager.onOverlayAction) {
+                    chartManager.onOverlayAction('resize', eventArgs.id, {
+                        width: eventArgs.currentWidth,
+                        height: eventArgs.currentHeight,
+                        top: eventArgs.currentTop,
+                        left: eventArgs.currentLeft
+                    });
                 }
                 if (this.host && this.host.onOverlayComplete) {
                     this.host.onOverlayComplete(eventArgs);
@@ -667,59 +715,58 @@ export class OverlayService {
                 }
                 this.originalHeight = this.currenHeight;
                 this.originalWidth = this.currentWidth;
+                this.originalReorderTop = this.resizedReorderTop;
+                this.originalReorderLeft = this.resizedReorderLeft;
             } else if (isMove) {
                 eventArgs.actionType = 'move';
-                eventArgs.requestType = (!isNullOrUndefined(overlayElems) &&
-                    !isNullOrUndefined(overlayElems[0])) ? 'chartRefresh' : 'imageRefresh';
-                if (this.chartManager) {
-                    const managerAny: IChartManagerActionAdapter =
-                        this.chartManager as IChartManagerActionAdapter;
-                    if (managerAny.onOverlayAction) {
-                        managerAny.onOverlayAction('move', eventArgs.id, {
-                            top: eventArgs.currentTop,
-                            left: eventArgs.currentLeft
-                        });
-                    }
+                const chartManager: IChartManagerAdapter = this.getChartManager();
+                if (this.isChartManagerActionsEnabled && chartManager && chartManager.onOverlayAction) {
+                    chartManager.onOverlayAction('move', eventArgs.id, {
+                        top: eventArgs.currentTop,
+                        left: eventArgs.currentLeft
+                    });
                 }
                 if (this.host && this.host.onOverlayComplete) {
                     this.host.onOverlayComplete(eventArgs);
                 } else if (this.host && this.host.onOverlayMoved) {
                     this.host.onOverlayMoved(eventArgs);
                 }
-                this.resizedReorderTop = this.originalReorderTop;
-                this.resizedReorderLeft = this.originalReorderLeft;
+                this.originalReorderTop = this.resizedReorderTop;
+                this.originalReorderLeft = this.resizedReorderLeft;
+            } else if (this.host && this.host.onOverlayComplete) {
+                this.host.onOverlayComplete(eventArgs);
             }
         }
         this.isOverlayClicked = false;
     }
 
+    /**
+     * Removes the active state from the overlay elements.
+     *
+     * @param {string} [selector] - Optional extra selector appended to the active overlay class.
+     * @returns {void}
+     */
     public refreshOverlayElem(selector?: string): void {
-        const root: HTMLElement = this.host ? this.host.getRootElement() : document.body;
+        const root: HTMLElement = this.getRoot();
         if (selector) {
-            const fullSelector: string = '.e-ss-overlay-active' + selector;
+            const fullSelector: string = '.' + ACTIVE_CLASS + selector;
             const overlayElem: HTMLElement = root.querySelector(fullSelector);
             if (overlayElem) {
-                removeClass([overlayElem], 'e-ss-overlay-active');
-                overlayElem.style.border = '1px dashed #1a73e8';
+                removeClass([overlayElem], ACTIVE_CLASS);
             }
         } else {
             const overlayElems: HTMLElement[] =
-                Array.from(root.getElementsByClassName('e-ss-overlay-active') as HTMLCollectionOf<HTMLElement>);
+                Array.from(root.getElementsByClassName(ACTIVE_CLASS) as HTMLCollectionOf<HTMLElement>);
             for (let i: number = 0; i < overlayElems.length; i++) {
                 const element: HTMLElement = overlayElems[i as number];
                 if (element) {
-                    removeClass([element], 'e-ss-overlay-active');
-                    element.style.border = '1px dashed #1a73e8';
+                    removeClass([element], ACTIVE_CLASS);
                 }
             }
         }
-        if (this.chartManager) {
-            const managerAny: { setActiveChart?: (id: string) => void } = this.chartManager as {
-                setActiveChart?: (id: string) => void;
-            };
-            if (managerAny.setActiveChart) {
-                managerAny.setActiveChart(null);
-            }
+        const chartManager: IChartManagerAdapter = this.getChartManager();
+        if (chartManager && chartManager.setActiveChart) {
+            chartManager.setActiveChart(null);
         }
     }
 
@@ -734,17 +781,18 @@ export class OverlayService {
     }
 
     public removeEventListener(): void {
-        const root: HTMLElement = (this.host && this.host.getRootElement()) || document.body;
-        if (!root) {
-            return;
-        }
-        const overlays: NodeList = root.querySelectorAll('.e-ss-overlay, .e-office-overlay');
-        if (overlays.length) {
+        const root: HTMLElement = this.getRoot();
+        if (root) {
+            const overlays: NodeList = root.querySelectorAll('.e-ss-overlay, .e-office-overlay');
             for (let idx: number = 0; idx < overlays.length; idx++) {
                 EventHandler.remove(<Element>overlays[idx as number], getStartEvent(), this.boundClick);
+                EventHandler.remove(<Element>overlays[idx as number], getMoveEvent(), this.boundMove);
             }
         }
-        EventHandler.remove(root, getMoveEvent(), this.boundMove);
+        if (this.moveRoot) {
+            EventHandler.remove(this.moveRoot, getMoveEvent(), this.boundMove);
+            this.moveRoot = null;
+        }
         if (this.isMouseUpBound) {
             EventHandler.remove(document, getEndEvent(), this.boundUp);
             this.isMouseUpBound = false;
@@ -777,6 +825,7 @@ export class OverlayService {
         this.boundClick = null;
         this.boundMove = null;
         this.boundUp = null;
+        this.lastMoveEvent = null;
         this.host = null;
         this.chartManager = null;
         this.chartRibbon = null;

@@ -5,15 +5,16 @@
  * Contributes the 'paragraph' node and 'setParagraph' command.
  */
 
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { NodeDefinition } from '../../core/schema/types/node-definition';
 import type { AttributeDefinition } from '../../core/schema/types/attribute-definition';
 import { NodeContent } from '../../core/schema/types/content-expression';
 import type { Command } from '../../core/commands/types';
-import { DOMOutputDescriptor, ExtensionDefinition, ExtensionDOMSpecs, ExtensionOptions, ExtensionScope } from '../types';
+import { DOMOutputDescriptor, ExtensionDefinition, ExtensionDOMSpecs, ExtensionOptions, ExtensionScope } from '../../core/extensions/types';
 import { setParagraphCommand } from './commands/set-paragraph';
 import { mergeAlignStyle, textAlignAttribute } from '../common/text-align-attributes';
 import { indentAttribute, mergeIndentStyle } from '../common/indent-attributes';
+import { lineHeightAttribute, mergeLineHeightStyle } from '../common/line-height-attributes';
 import { parseBlockFormat, BlockFormatDefault } from '../common/block-format-attributes';
 
 /**
@@ -23,7 +24,8 @@ import { parseBlockFormat, BlockFormatDefault } from '../common/block-format-att
  */
 const paragraphParseDefaults: readonly BlockFormatDefault[] = [
     { name: 'align', value: textAlignAttribute.default },
-    { name: 'indent', value: indentAttribute.default }
+    { name: 'indent', value: indentAttribute.default },
+    { name: 'lineHeight', value: lineHeightAttribute.default }
 ];
 
 /**
@@ -64,7 +66,7 @@ export const paragraphExtension: ExtensionDefinition = defineExtension({
             name: 'paragraph',
             group: 'block',
             content: NodeContent.inline().zeroOrMore(),
-            attrs: [textAlignAttribute, indentAttribute]
+            attrs: [textAlignAttribute, indentAttribute, lineHeightAttribute]
         };
         return [paragraphNode];
     },
@@ -91,13 +93,14 @@ export const paragraphExtension: ExtensionDefinition = defineExtension({
             nodes: {
                 paragraph: {
                     toDOM: (nodeAttrs: Record<string, unknown>): DOMOutputDescriptor => {
-                        // Compose styles: align first, then indent. `mergeIndentStyle`
-                        // accepts a `Record<string, unknown>` so callers can hand it
-                        // either a strict HTML-attribute bag or a raw PM node-attrs
-                        // payload. The composed bag is what PM's DOM serializer reads.
-                        const mergedAttrs: Record<string, unknown> = mergeIndentStyle(
-                            mergeAlignStyle(attrs, nodeAttrs['align']),
-                            nodeAttrs['indent']
+                        // Compose styles: align, indent, then line height. Each merger
+                        // preserves earlier declarations so the bag stays a single style.
+                        const mergedAttrs: Record<string, unknown> = mergeLineHeightStyle(
+                            mergeIndentStyle(
+                                mergeAlignStyle(attrs, nodeAttrs['align']),
+                                nodeAttrs['indent']
+                            ),
+                            nodeAttrs['lineHeight']
                         );
                         return ['p', mergedAttrs, 0];
                     },

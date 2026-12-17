@@ -1,11 +1,10 @@
 import { ChildProperty, Property, Complex, Collection } from '@syncfusion/ej2-base';
-import { FontFamily, TextAlign, VerticalAlign, FontWeight, FontStyle, TextDecoration, HighlightCell, ChartType, ChartTheme, AutoFillType, FormControlType } from './enum';
+import { FontFamily, TextAlign, VerticalAlign, FontWeight, FontStyle, TextDecoration, HighlightCell, ChartType, ChartTheme, AutoFillType, FormControlType, FormControlState } from './enum';
 import { ValidationType, ValidationOperator, TopBottom, DataBar, ColorScale, IconSet, CFColor } from './enum';
-import { CellStyleModel, FormatModel, LegendSettingsModel, AxisModel, DataLabelSettingsModel, ChartModel, MarkerSettingsModel, BorderModel, ThreadedCommentModel } from './class-model';
+import { CellStyleModel, FormatModel, LegendSettingsModel, AxisModel, DataLabelSettingsModel, ChartModel, MarkerSettingsModel, BorderModel, ThreadedCommentModel, ShapeStyleModel, RichTextModel, ShapeModel } from './class-model';
 import { CellModel } from '../base';
-import { LabelPosition, LegendPosition, ChartShape, FormControlState } from './enum';
+import { LabelPosition, LegendPosition, ChartShape, ShapeType } from './enum';
 import { MajorGridLinesModel, MinorGridLinesModel, CommentReplyModel } from './class-model';
-import { WebMcpTool } from './interface';
 
 /**
  * Represents the cell style.
@@ -15,7 +14,6 @@ export class CellStyle extends ChildProperty<CellStyle> {
      * Specifies font family to the cell.
      *
      * @default 'Calibri'
-     * @hidden
      */
     @Property('Calibri')
     public fontFamily: FontFamily;
@@ -1022,6 +1020,195 @@ export class ThreadedComment extends ChildProperty<ThreadedComment> {
     public replies: CommentReplyModel[];
 }
 
+export class ShapeStyle extends ChildProperty<ShapeStyleModel> {
+
+    /**
+     * Specifies the fill color of the shape.
+     * Accepts any valid CSS color value.
+     *
+     * @default '#ffffff'
+     */
+    @Property('#ffffff')
+    public backgroundColor: string;
+
+    /**
+     * Specifies the outline settings of the shape.
+     *
+     * The value must be specified in the format:
+     * '<width>px <style> <color>'.
+     *
+     * Examples:
+     * '1px solid red'
+     * '2px dashed #000000'
+     * '3px dotted blue'
+     *
+     * @default ''
+     */
+    @Property('')
+    public outline: string;
+
+    /**
+     * Specifies the font color of the shape text.
+     *
+     * @default '#000000'
+     */
+    @Property('#000000')
+    public color: string;
+
+    /**
+     * Specifies the font family of the shape text.
+     *
+     * @default 'Calibri'
+     * @hidden
+     */
+    @Property('Calibri')
+    public fontFamily: FontFamily;
+
+    /**
+     * Specifies the font weight of the shape text.
+     *
+     * @default 'normal'
+     */
+    @Property('normal')
+    public fontWeight: FontWeight;
+
+    /**
+     * Specifies the font style of the shape text.
+     *
+     * @default 'normal'
+     */
+    @Property('normal')
+    public fontStyle: FontStyle;
+
+    /**
+     * Specifies the font size of the shape text.
+     *
+     * @default '11pt'
+     */
+    @Property('11pt')
+    public fontSize: string;
+
+    /**
+     * Specifies the text decoration applied to the shape text.
+     *
+     * Supported values include:
+     * 'none',
+     * 'underline',
+     * 'line-through',
+     * and 'underline line-through'.
+     *
+     * @default 'none'
+     */
+    @Property('none')
+    public textDecoration: TextDecoration;
+}
+
+/**
+ * Represents a workbook shape.
+ */
+export class Shape extends ChildProperty<ShapeModel> {
+    /**
+     * Specifies the unique shape identifier.
+     *
+     * @default ''
+     */
+    @Property('')
+    public id: string;
+
+    /**
+     * Specifies the workbook shape type.
+     *
+     * @default 'Rect'
+     */
+    @Property('Rect')
+    public type: ShapeType;
+
+    /**
+     * Specifies the worksheet location where the shape is anchored.
+     * The value can be provided as:
+     * - A cell reference string (for example, 'C5')
+     * - A zero-based row and column index array (for example, [0, 0])
+     * If the `left` and `top` properties are not specified,
+     * the shape position is automatically calculated from the referenced cell.
+     *
+     * @default null
+     */
+    @Property(null)
+    public address: string | number[];
+
+    /**
+     * Specifies the left position of the shape, in pixels.
+     *
+     * @default 0
+     */
+    @Property(0)
+    public left: number;
+
+    /**
+     * Specifies the top position of the shape, in pixels.
+     *
+     * @default 0
+     */
+    @Property(0)
+    public top: number;
+
+    /**
+     * Specifies the width of the shape, in pixels.
+     *
+     * @default 0
+     */
+    @Property(0)
+    public width: number;
+
+    /**
+     * Specifies the height of the shape, in pixels.
+     *
+     * @default 0
+     */
+    @Property(0)
+    public height: number;
+
+    /**
+     * Specifies the text content of the shape.
+     *
+     * @default ''
+     */
+    @Property('')
+    public text: string;
+
+    /**
+     * Specifies whether the shape is a Text Box type.
+     *
+     * @default false
+     */
+    @Property(false)
+    public isTextBox: boolean;
+
+    /**
+     * Specifies the visual style of the shape.
+     *
+     * @default {}
+     */
+    @Complex<ShapeStyleModel>({}, ShapeStyle)
+    public style: ShapeStyleModel;
+
+    /**
+     * Specifies the rich text segments for shape text.
+     *
+     * @default []
+     */
+    @Collection([], RichText)
+    public richText: RichTextModel[];
+
+    /**
+     * Specifies the shape rotation angle.
+     *
+     * @default 0
+     */
+    @Property(0)
+    public rotation: number;
+}
+
 /**
  * Represents the AutoFillSettings.
  */
@@ -1046,35 +1233,6 @@ export class AutoFillSettings extends ChildProperty<AutoFillSettings> {
      */
     @Property(true)
     public showFillOptions: boolean;
-}
-
-/**
- * Represents the WebMCP settings for tool registration and execution.
- */
-export class SpreadsheetWebMcpSettings extends ChildProperty<SpreadsheetWebMcpSettings> {
-    /**
-     * Specifies the prefix name for WebMCP tool registration.
-     *
-     * @default null
-     */
-    @Property(null)
-    public name: string;
-
-    /**
-     * Specifies the list of tool names or WebMcpTool objects to register.
-     *
-     * @default null
-     */
-    @Property(null)
-    public tools: string[] | WebMcpTool[];
-
-    /**
-     * Specifies the list of origins to expose the tools to.
-     *
-     * @default null
-     */
-    @Property(null)
-    public exposedTo: string[];
 }
 
 /**

@@ -1,42 +1,52 @@
+import { setSerializedMember } from './annotation-contracts';
 
 import { PdfAnnotationBase } from '../drawing/pdf-annotation';
-import { PdfAnnotationBaseModel } from '../drawing/pdf-annotation-model';
-import { PdfViewer, PdfViewerBase, IPageAnnotations, ICommentsCollection, IReviewCollection, AllowedInteraction, IPoint, DynamicStampItem, SignStampItem, StandardBusinessStampItem, IAnnotation } from '../../index';
-import { splitArrayCollection, processPathData } from './../ej2-drawings/index';
-import { AnnotationSelectorSettingsModel, CustomStampTextModel, StampSettingsModel } from '../pdfviewer-model';
+import { PdfAnnotationBaseModel, PdfBoundsModel, PdfFontModel } from '../drawing/pdf-annotation-model';
+import { PdfViewer, PdfViewerBase, IPageAnnotations, PdfComment, PdfReview, AllowedInteraction, IPoint, DynamicStampItem, SignStampItem, StandardBusinessStampItem, IAnnotationItem, IRect, IRectangleAnnotation, IRectBounds, ISize } from '../../index';
+import { splitArrayCollection, processPathData, Rect } from './../ej2-drawings/index';
+import { AnnotationSelectorSettingsModel, AnnotationSettingsModel, CustomStampModel, CustomStampSettingsModel, CustomStampTextModel, StampSettingsModel } from '../pdfviewer-model';
+import { StampAnnotationBase } from '../pdf-base/page-renderer';
+import { PopupAnnotationBase } from '../pdf-base/annotation-renderer';
 import { Browser } from '@syncfusion/ej2-base';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
 import { cloneObject } from '../drawing/drawing-util';
 import { AnnotationStatus } from '../base/pdfviewer-utlis';
+import { IAnnotationSettingsContract } from './annotation-contracts';
 
 /**
  * @hidden
  */
-export interface IStampAnnotation extends IAnnotation {
+export interface IStampAnnotation extends IAnnotationItem {
     stampAnnotationPath: string
     creationDate: string
     bounds: IRectangles
     icon: string
     pageNumber: number
-    rotateAngle: string
+    /**
+     * The rotation of the stamp. The collection stores the rotation as the text
+     * of the imported payload ('0', '90', ...) and as the number of the live
+     * drawing model after a rotate, resize or drag, so both forms are held.
+     */
+    rotateAngle: string | number
     randomId: string
     stampAnnotationType: string
     stampFillcolor: string
     isDynamicStamp: boolean
     dynamicText?: string
     position?: string
-    customData: object
-    allowedInteractions?: AllowedInteraction
-    isPrint: boolean
     isMaskedImage: boolean
     customStampName: string,
-    template: any,
-    templateSize: any
+    template?: CustomStampTextModel,
+    templateSize?: number
     fontSize?: number
     hasPdfAppearance?: boolean;
     templateAppearanceImage?: HTMLImageElement;
     templateAppearanceId?: string;
     isAppearanceStale?: boolean;
+    layer?: string;
+    textFontSize?: number
+    iconFontSize?: number
+    wrapperBounds?: IRectangles | IRect | IRectangleAnnotation
 }
 interface IRectangles {
     height: number
@@ -59,16 +69,136 @@ interface IstampCollection {
     stampStrokeColor: string
     modifiedDate?: string
     fontSize: number,
+    // Carried through from the placed annotation so that external readers of
+    // 'currentStampAnnotation' (pdfviewer-base) see the same members as before.
+    shapeAnnotationType?: string
+    signatureName?: string
+    // Members read off the in-progress stamp while it is being placed.
+    creationDate?: string
+    RotateAngle?: number
+    RotationAngle?: number
+    annotationName?: string
+    data?: string
+    bounds?: PdfBoundsModel
+    author?: string
+    thickness?: number
+    fontFamily?: string
+    font?: PdfFontModel
 }
 /**
  * @hidden
  */
-interface IRectCollection {
+interface PdfRect {
     left: number
     top: number
     width: number
     height: number
 }
+/**
+ * Shape of the stamp position payload. The server sends it in the PascalCase
+ * 'IRectBounds' shape while the drawing pipeline uses the lower case 'IRect' shape.
+ * @hidden
+ */
+type IStampPosition = {
+    x?: number; y?: number; width?: number; height?: number;
+    X?: number; Y?: number; Width?: number; Height?: number;
+};
+
+/**
+ * Members of the imported stamp payload that the server model does not declare.
+ * @hidden
+ */
+type IImportedStampPayload = {
+    AnnotName?: string; Author?: string; Subject?: string; Note?: string;
+    author?: string; subject?: string; modifiedDate?: string; annotName?: string;
+    note?: string; annotationIndex?: number; pageIndex?: number; id?: string;
+    AnnotationSettings?: AnnotationSettingsModel;
+    AnnotationSelectorSettings?: AnnotationSelectorSettingsModel | string;
+    AllowedInteractions?: AllowedInteraction[]; allowedInteractions?: AllowedInteraction[];
+    annotationAddMode?: string; IsLocked?: boolean; IsPrint?: boolean; IsDynamic?: boolean;
+    IsCommentLock?: boolean; IsMaskedImage?: boolean; Status?: AnnotationStatus;
+    CustomStampName?: string; OriginalName?: string; StampType?: string;
+    StampAnnotationtype?: string; StampByteArray?: string; StampFillColor?: string;
+    template?: CustomStampTextModel; templateSize?: number; AnnotationIndex?: number;
+    Comments?: PdfComment[]; State?: string; StateNodel?: string; StateModel?: string;
+    status?: AnnotationStatus;
+    ModifiedDate?: string; CreationDate?: string; StrokeColor?: string; FillColor?: string;
+    Opacity?: number; RotateAngle?: number; IconName?: string; AnnotType?: string;
+    pageNumber?: number; PageNumber?: number; Apperarance?: IStampAppearance[];
+    Rect?: Rect; CustomData?: object; annotationSettings?: AnnotationSettingsModel;
+    annotationSubType?: string; isPrint?: boolean; customTextStamps?: CustomStampTextModel[];
+    customStamps?: CustomStampModel[];
+};
+
+/**
+ * One element of the server appearance payload.
+ * @hidden
+ */
+type IStampAppearance = Record<string, string | number | boolean>;
+
+/**
+ * Shape of the stamp payload built for the server when a stamp is added programmatically.
+ * @hidden
+ */
+type IStampRequestPayload = {
+    AllowedInteractions?: AllowedInteraction[]; AnnotName?: string; AnnotType?: string;
+    AnnotationSelectorSettings?: AnnotationSelectorSettingsModel;
+    AnnotationSettings?: AnnotationSettingsModel; Apperarance?: IStampAppearance[] | null;
+    Author?: string; Comments?: PopupAnnotationBase[] | null; CreatedDate?: string; CustomData?: object;
+    ExistingCustomData?: string; FillColor?: string; Icon?: number; IsCommentLock?: boolean;
+    IsDynamic?: boolean; IsLocked?: boolean; IsPrint?: boolean; ModifiedDate?: string;
+    Name?: string; Note?: string; Opacity?: number; Rect?: Rect; RotateAngle?: number;
+    StampAnnotationtype?: string; State?: string; StateModel?: string; StrokeColor?: string;
+    Status?: AnnotationStatus; IconName?: string; Subject?: string; matrix?: object;
+    CustomStampName?: string; pageNumber?: number;
+    Layer?: string;
+};
+
+/**
+ * The in-progress stamp while it is being placed - the path based stamp collection
+ * together with the session members the module writes back.
+ * @hidden
+ */
+type IStampInProgressAnnotation = IstampCollection & {
+    Opacity?: number; AnnotName?: string; State?: string; StateModel?: string;
+    AnnotationSettings?: AnnotationSettingsModel;
+    AnnotationSelectorSettings?: AnnotationSelectorSettingsModel;
+    ModifiedDate?: string; IsCommentLock?: boolean; Note?: string; Author?: string;
+    Subject?: string; Status?: AnnotationStatus; AnnotationIndex?: number; CustomData?: object;
+    allowedInteractions?: AllowedInteraction[]; isPrint?: boolean; Comments?: PdfComment[];
+    creationDate?: string; modifiedDate?: string; IsMaskedImage?: boolean; OriginalName?: string;
+    template?: CustomStampTextModel; templateSize?: number; iconName?: string; pathdata?: string;
+    opacity?: number; strokeColor?: string; fillColor?: string; stampFillColor?: string;
+    stampStrokeColor?: string; RotateAngle?: number; width?: number; height?: number; fontSize?: number;
+    hasPdfAppearance?: boolean; templateAppearanceImage?: HTMLImageElement; templateAppearanceId?: string;
+    isAppearanceStale?: boolean; Layer?: string;
+};
+
+/**
+ * Members read off the live drawing annotation inside the stamp module.
+ * @hidden
+ */
+type IStampDrawingAnnotation = {
+    id?: string; rotateAngle?: number | string; RotateAngle?: number | string; author?: string;
+    Author?: string; subject?: string; Subject?: string; modifiedDate?: string; ModifiedDate?: string;
+    creationDate?: string; currentDate?: string; annotName?: string; AnnotName?: string;
+    Comments?: PdfComment[]; comments?: PdfComment[]; State?: string;
+    StateModel?: string; Note?: string; note?: string; Opacity?: number; opacity?: number;
+    isPrint?: boolean; isMaskedImage?: boolean; IsMaskedImage?: boolean; status?: AnnotationStatus;
+    stampAnnotationType?: string; stampFillcolor?: string; stampFillColor?: string;
+    stampAnnotationPath?: string; randomId?: string; icon?: string; dynamicText?: string;
+    isDynamicStamp?: boolean; OriginalName?: string; originalName?: string;
+    template?: CustomStampTextModel; templateSize?: number; annotationIndex?: number;
+    allowedInteractions?: AllowedInteraction[]; isCommentLock?: boolean; IsCommentLock?: boolean;
+    pageNumber?: number; pageIndex?: number; data?: string;
+    bounds?: IRect & { right?: number; bottom?: number };
+    annotationName?: string;
+    wrapper?: { children?: { style?: { opacity?: number } }[];
+        actualSize?: { width: number; height: number }; bounds?: { x: number; y: number } };
+    annotations?: IAnnotationItem[];
+    wrapperBounds?: IRectangles | IRect | IRectangleAnnotation;
+};
+
 /**
  * The `StampAnnotation` module is used to handle annotation actions of PDF viewer.
  *
@@ -84,7 +214,7 @@ export class StampAnnotation {
     /**
      * @private
      */
-    public currentStampAnnotation: any;
+    public currentStampAnnotation: PdfAnnotationBaseModel | IstampCollection;
     /**
      * @private
      */
@@ -106,7 +236,7 @@ export class StampAnnotation {
     /**
      * @private
      */
-    public stampPageNumber: any = [];
+    public stampPageNumber: number[] = [];
     /**
      * @private
      */
@@ -122,17 +252,17 @@ export class StampAnnotation {
     }
 
     /**
-     * @param {any} stampAnnotations - It describes about the stamp annotations
+     * @param {StampAnnotationBase[]} stampAnnotations - It describes about the stamp annotations
      * @param {number} pageNumber - It describes about the page number
-     * @param {any} canvass - It describes about the canvas
+     * @param {HTMLCanvasElement} canvass - It describes about the canvas
      * @param {boolean} isImport - It describes about the isImport
      * @param {boolean} isAnnotOrderAction - It describes about the isAnnotOrderAction
      * @private
      * @returns {Promise<void>} - any
      */
-    public renderStampAnnotations(stampAnnotations: any, pageNumber: number, canvass?: any,
+    public renderStampAnnotations(stampAnnotations: StampAnnotationBase[], pageNumber: number, canvass?: HTMLCanvasElement,
                                   isImport?: boolean,  isAnnotOrderAction?: boolean): Promise<void> {
-        return new Promise((resolve: any) => {
+        return new Promise((resolve: () => void) => {
             let isStampAdded: boolean = false;
             if (!isImport) {
                 for (let p: number = 0; p < this.stampPageNumber.length; p++) {
@@ -148,17 +278,22 @@ export class StampAnnotation {
             if (stampAnnotations && (!isStampAdded || isAnnotOrderAction)) {
                 this.stampPageNumber.push(pageNumber);
                 for (let s: number = 0; s < stampAnnotations.length; s++) {
-                    const annotation: any = stampAnnotations[parseInt(s.toString(), 10)];
-                    annotation.annotationAddMode =
-                     this.pdfViewer.annotationModule.findAnnotationMode(annotation, pageNumber, annotation.AnnotType);
-                    const Apperance: any = annotation['Apperarance'];
-                    const position: any = annotation['Rect'];
-                    const opacity: any = annotation['Opacity'];
-                    let pageIndex: any = parseFloat(stampAnnotations[parseInt(s.toString(), 10)]['pageNumber']);
+                    const annotation: StampAnnotationBase = stampAnnotations[parseInt(s.toString(), 10)];
+                    // The server payload carries a few lifecycle members (annotation add mode, the
+                    // custom text stamp template and the PascalCase page fallback) that are not
+                    // declared on 'StampAnnotationBase'; narrow them through the module's own
+                    // session model instead of widening the public payload type.
+                    const stampPayload: IImportedStampPayload = annotation as unknown as IImportedStampPayload;
+                    stampPayload.annotationAddMode =
+                     this.pdfViewer.annotationModule.findAnnotationMode(annotation, pageNumber, annotation.AnnotType as string);
+                    const Apperance: IStampAppearance[] = annotation['Apperarance'];
+                    const position: Rect = annotation['Rect'];
+                    const opacity: number = annotation['Opacity'];
+                    let pageIndex: number = parseFloat(String(stampAnnotations[parseInt(s.toString(), 10)]['pageNumber']));
                     if (isNaN(pageIndex)) {
-                        pageIndex = stampAnnotations[parseInt(s.toString(), 10)]['PageNumber'];
+                        pageIndex = stampPayload['PageNumber'];
                     }
-                    const stampName: any = annotation['IsDynamic'];
+                    const stampName: boolean = annotation['IsDynamic'];
                     annotation.AnnotationSettings = annotation.AnnotationSettings ?
                         annotation.AnnotationSettings :
                         {
@@ -168,25 +303,25 @@ export class StampAnnotation {
                             // eslint-disable-next-line security/detect-object-injection
                             maxWidth: this.pdfViewerBase.pageSize[pageNumber].width,
                             isPrint: true, isLock: false
-                        };
+                        } as AnnotationSettingsModel;
                     if (annotation.IsLocked) {
                         annotation.AnnotationSettings.isLock = annotation.IsLocked;
                     }
                     const isImageStamp : boolean = this.stampImageData(annotation);
-                    if (stampName && annotation['IconName'] && annotation['IconName'] !== 'Draft' && !isImageStamp && (isNullOrUndefined(annotation.template) || annotation.template === '')) {
+                    if (stampName && annotation['IconName'] && annotation['IconName'] !== 'Draft' && !isImageStamp && (isNullOrUndefined(stampPayload.template))) {
                         this.retrieveDynamicStampAnnotation(annotation['IconName']);
                         this.isExistingStamp = true;
-                        const currentLocation: IRectCollection = this.calculateImagePosition(position, true);
+                        const currentLocation: PdfRect = this.calculateImagePosition(position, true);
                         const rotation: number = annotation['RotateAngle'];
                         for (let d: number = 0; d < Apperance.length; d++) {
-                            const stampShapes: any = Apperance[parseInt(d.toString(), 10)];
-                            const stampType: any = stampShapes['type'];
+                            const stampShapes: IStampAppearance = Apperance[parseInt(d.toString(), 10)];
+                            const stampType: string = stampShapes['type'] as string;
                             if (stampType === 'string' && stampShapes['text'] !== undefined) {
-                                let text: any;
-                                if (!isImport && stampShapes['text'].split('(').length > 1) {
-                                    text = stampShapes['text'].split('(')[1].split(')')[0];
+                                let text: string;
+                                if (!isImport && (stampShapes['text'] as string).split('(').length > 1) {
+                                    text = (stampShapes['text'] as string).split('(')[1].split(')')[0];
                                 } else {
-                                    text = stampShapes['text'];
+                                    text = stampShapes['text'] as string;
                                 }
                                 if (text.split('(').length === 2) {
                                     if (text.split('(')[1].split(')')[0].toLowerCase() !== annotation['IconName'].toLowerCase()){
@@ -201,10 +336,10 @@ export class StampAnnotation {
                                          currentLocation.height, pageIndex, opacity, rotation, canvass, annotation, true);
                         resolve();
                     }
-                    else if (annotation['IconName'] && !isImageStamp && (isNullOrUndefined(annotation.template) || annotation.template === '')) {
+                    else if (annotation['IconName'] && !isImageStamp && (isNullOrUndefined(stampPayload.template))) {
                         this.retrievestampAnnotation(annotation['IconName']);
                         this.isExistingStamp = true;
-                        const currentLocation: IRectCollection = this.calculateImagePosition(position, true);
+                        const currentLocation: PdfRect = this.calculateImagePosition(position, true);
                         const rotation: number = annotation['RotateAngle'];
                         this.renderStamp(currentLocation.left, currentLocation.top, currentLocation.width,
                                          currentLocation.height, pageIndex, opacity, rotation, canvass, annotation);
@@ -213,15 +348,15 @@ export class StampAnnotation {
                     } else {
                         if (Apperance) {
                             for (let j: number = 0; j < Apperance.length; j++) {
-                                const stampShapes: any = Apperance[parseInt(j.toString(), 10)];
-                                const imageData: any = stampShapes['imagedata'];
-                                const currentDate: any = stampShapes['CreationDate'];
-                                const modifiedDate: any = stampShapes['ModifiedDate'];
-                                const rotationAngle: any = stampShapes['RotateAngle'];
+                                const stampShapes: IStampAppearance = Apperance[parseInt(j.toString(), 10)];
+                                const imageData: string = stampShapes['imagedata'] as string;
+                                const currentDate: string = stampShapes['CreationDate'] as string;
+                                const modifiedDate: string = stampShapes['ModifiedDate'] as string;
+                                const rotationAngle: number = stampShapes['RotateAngle'] as number;
                                 if (imageData) {
                                     const image: HTMLImageElement = new Image();
                                     // eslint-disable-next-line
-                                    const proxy: any = this;
+                                    const proxy: StampAnnotation = this;
                                     image.onload = (): void => {
                                         // This code is no more required.Since this issue have neen fixed in server side itself.
                                         // refer https://syncfusion.atlassian.net/browse/EJ2-54035
@@ -231,9 +366,10 @@ export class StampAnnotation {
                                         //         position.Y = (proxy.pdfViewerBase.pageSize[pageIndex].height + y) * (72/96);
                                         //     }
                                         // }
-                                        const currentLocation: IRectCollection = proxy.calculateImagePosition(position, true);
+                                        const currentLocation: PdfRect = proxy.calculateImagePosition(position, true);
                                         annotation.AnnotationSettings = annotation.AnnotationSettings ?
-                                            annotation.AnnotationSettings : proxy.pdfViewer.customStampSettings.annotationSettings;
+                                            annotation.AnnotationSettings :
+                                            (proxy.pdfViewer.customStampSettings as IImportedStampPayload).annotationSettings;
                                         proxy.renderCustomImage(currentLocation, pageIndex, image, currentDate, modifiedDate,
                                                                 rotationAngle, opacity, canvass, true, annotation, null, null,
                                                                 null);
@@ -260,9 +396,9 @@ export class StampAnnotation {
     }
 
     /**
-     * @param {any} stampAnnotations - It describes about the stamp annotations
+     * @param {StampAnnotationBase} stampAnnotations - It describes about the stamp annotations
      * @param {number} pageNumber - It describes about the page number
-     * @param {any} canvass - It describes about the canvas
+     * @param {HTMLCanvasElement} canvass - It describes about the canvas
      * @param {boolean} isImport - It describes about the isImport
      * @param {boolean} isAnnotOrderAction - It describes about the isAnnotOrderAction
      * @param {boolean} isNeedToReorderCollection - It ensures whether the need to reorder the collection or not
@@ -270,31 +406,34 @@ export class StampAnnotation {
      * @private
      * @returns {void}
      */
-    public renderStampAnnotImage(stampAnnotations: any, pageNumber: number, canvass?: any, isImport?: boolean,
-                                 isAnnotOrderAction?: boolean, isNeedToReorderCollection?: boolean, orderNumber?: number): void {
-        const Appearance: any = stampAnnotations['Apperarance'];
-        const position: any = stampAnnotations['Rect'];
-        const opacity: any = stampAnnotations['Opacity'];
-        const annotationSelectorSettings: any = stampAnnotations['AnnotationSelectorSettings'];
-        const pageIndex: any = parseFloat(stampAnnotations['pageNumber']);
+    public renderStampAnnotImage(stampAnnotations: StampAnnotationBase, pageNumber: number, canvass?: HTMLCanvasElement,
+                                 isImport?: boolean, isAnnotOrderAction?: boolean, isNeedToReorderCollection?: boolean,
+                                 orderNumber?: number): void {
+        const Appearance: IStampAppearance[] = stampAnnotations['Apperarance'];
+        const position: Rect = stampAnnotations['Rect'];
+        const opacity: number = stampAnnotations['Opacity'];
+        const annotationSelectorSettings: AnnotationSelectorSettingsModel = stampAnnotations['AnnotationSelectorSettings'];
+        const pageIndex: number = parseFloat(String(stampAnnotations['pageNumber']));
         if (Appearance) {
             for (let j: number = 0; j < Appearance.length; j++) {
-                const stampShapes: any = Appearance[parseInt(j.toString(), 10)];
-                const imageData: any = stampShapes['imagedata'];
-                const currentDate: any = stampShapes['CreationDate'];
-                const modifiedDate: any = stampShapes['ModifiedDate'];
-                const rotationAngle: any = stampShapes['RotateAngle'];
+                const stampShapes: IStampAppearance = Appearance[parseInt(j.toString(), 10)];
+                const imageData: string = stampShapes['imagedata'] as string;
+                const currentDate: string = stampShapes['CreationDate'] as string;
+                const modifiedDate: string = stampShapes['ModifiedDate'] as string;
+                const rotationAngle: number = stampShapes['RotateAngle'] as number;
                 if (imageData) {
                     const image: HTMLImageElement = new Image();
                     // eslint-disable-next-line
-                    const proxy: any = this;
+                    const proxy: StampAnnotation = this;
                     image.onload = (): void => {
-                        const currentLocation: IRectCollection = proxy.calculateImagePosition(position, true);
-                        stampAnnotations.AnnotationSettings = stampAnnotations.AnnotationSettings ?
-                            stampAnnotations.AnnotationSettings : proxy.pdfViewer.customStampSettings.annotationSettings;
-                        stampAnnotations.annotationAddMode = proxy.pdfViewer.annotationModule.
+                        const currentLocation: PdfRect = proxy.calculateImagePosition(position, true);
+                        const stampPayload: IImportedStampPayload = stampAnnotations as unknown as IImportedStampPayload;
+                        stampPayload.AnnotationSettings = stampPayload.AnnotationSettings ?
+                            stampPayload.AnnotationSettings :
+                            (proxy.pdfViewer.customStampSettings as { annotationSettings?: AnnotationSettingsModel }).annotationSettings;
+                        stampPayload.annotationAddMode = proxy.pdfViewer.annotationModule.
                             findAnnotationMode(stampAnnotations, pageIndex, stampAnnotations.AnnotType);
-                        if (stampAnnotations.annotationAddMode === 'Imported Annotation') {
+                        if (stampPayload.annotationAddMode === 'Imported Annotation') {
                             isImport = true;
                         }
                         proxy.renderCustomImage(currentLocation, pageIndex, image, currentDate, modifiedDate, rotationAngle,
@@ -321,7 +460,7 @@ export class StampAnnotation {
         const author: string = (!isNullOrUndefined(this.pdfViewer.annotationSettings.author) && this.pdfViewer.annotationSettings.author !== 'Guest') ? this.pdfViewer.annotationSettings.author : this.pdfViewer.stampSettings.author ? this.pdfViewer.stampSettings.author : 'Guest';
         if (this.pdfViewerBase.isDynamicStamp) {
             if (this.pdfViewer.dateTimeFormat) {
-                const dateTime: string = this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTimeFormat();
+                const dateTime: string = this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateTimeFormat();
                 this.dynamicText = 'By ' + author + ' at ' + dateTime + ' ';
             } else {
                 const today: string = (new Date()).toString().split(' ').splice(1, 3).join(' ');
@@ -330,7 +469,10 @@ export class StampAnnotation {
             }
         }
         let annot: PdfAnnotationBaseModel;
-        let annotation: any = this.currentStampAnnotation;
+        // The in-progress stamp is either a placed stamp collection (path based) or the
+        // annotation model of a custom image stamp; both are read below.
+        let annotation: IstampCollection =
+            this.currentStampAnnotation as IstampCollection;
         const subject: string = (this.pdfViewer.annotationSettings.subject !== '' && !isNullOrUndefined(this.pdfViewer.annotationSettings.subject)) ? this.pdfViewer.annotationSettings.subject : this.pdfViewer.stampSettings.subject ? this.pdfViewer.stampSettings.subject : !isNullOrUndefined(annotation) ? annotation.iconName : '';
         const annotationSelectorSettings: AnnotationSelectorSettingsModel = {
             resizerFillColor: this.pdfViewer.annotationSelectorSettings.resizerFillColor,
@@ -347,7 +489,7 @@ export class StampAnnotation {
         if (annotation && annotation.shapeAnnotationType === 'Image') {
             annot = {
                 id: 'stamp' + this.pdfViewerBase.customStampCount, bounds: { x: X, y: Y, width: annotation.bounds.width, height: annotation.bounds.height }, pageIndex: pageIndex, data: annotation.data, modifiedDate: annotation.modifiedDate,
-                shapeAnnotationType: 'Image', opacity: annotation.opacity, rotateAngle: annotation.RotationAngle, annotName: annotation.annotationName, comments: [], review: { state: '', stateModel: '', modifiedDate: '', author: annotation.author }
+                shapeAnnotationType: 'Image', opacity: annotation.opacity, rotateAngle: annotation.RotationAngle as number, annotName: annotation.annotationName, comments: [], review: { state: '', stateModel: '', modifiedDate: '', author: annotation.author }
             };
         } else if (annotation) {
             annot = {
@@ -357,8 +499,9 @@ export class StampAnnotation {
             };
         }
         if (this.pdfViewerBase.currentSignatureAnnot) {
-            annotation = this.pdfViewerBase.currentSignatureAnnot;
-            const annotationSelectorSettings: any = cloneObject(this.pdfViewer.annotationSelectorSettings);
+            annotation = this.pdfViewerBase.currentSignatureAnnot as IstampCollection;
+            const annotationSelectorSettings: AnnotationSelectorSettingsModel =
+                cloneObject(this.pdfViewer.annotationSelectorSettings) as AnnotationSelectorSettingsModel;
             this.pdfViewerBase.updateSelector(annotationSelectorSettings, annotation.shapeAnnotationType);
             if (annotation.shapeAnnotationType === 'SignatureText') {
                 annot = {
@@ -383,16 +526,19 @@ export class StampAnnotation {
         return (annot as PdfAnnotationBase);
     }
 
-    private ConvertPointToPixel(number: any): number {
+    private ConvertPointToPixel(number: number): number {
         return (number * (96 / 72));
     }
 
-    private calculateImagePosition(position: any, flags?: boolean): IRectCollection {
-        let positions: IRectCollection = { width: 0, height: 0, left: 0, top: 0 };
-        const x: number = parseFloat(!isNullOrUndefined(position.x) ? position.x : position.X);
-        const y: number = parseFloat(!isNullOrUndefined(position.y) ? position.y : position.Y);
-        const newWidth: number = parseFloat(position.width ? position.width : position.Width);
-        const newHeight: number = parseFloat(position.height ? position.height : position.Height);
+    private calculateImagePosition(position: IRectBounds | IRect, flags?: boolean): PdfRect {
+        let positions: PdfRect = { width: 0, height: 0, left: 0, top: 0 };
+        // The stamp position arrives either in the PascalCase server shape ('IRectBounds')
+        // or in the lower case shape ('IRect'); both are read here.
+        const stampRect: IStampPosition = position;
+        const x: number = parseFloat(String(!isNullOrUndefined(stampRect.x) ? stampRect.x : stampRect.X));
+        const y: number = parseFloat(String(!isNullOrUndefined(stampRect.y) ? stampRect.y : stampRect.Y));
+        const newWidth: number = parseFloat(String(stampRect.width ? stampRect.width : stampRect.Width));
+        const newHeight: number = parseFloat(String(stampRect.height ? stampRect.height : stampRect.Height));
         if (flags) {
             const width: number = this.ConvertPointToPixel(newWidth);
             const height: number = this.ConvertPointToPixel(newHeight);
@@ -406,19 +552,19 @@ export class StampAnnotation {
     }
 
     /**
-     * @param {any} imageSource - It describes about the image source
+     * @param {string} imageSource - It describes about the image source
      * @param {string} annotName - It describes about the annotation name
      * @private
      * @returns {void}
      */
-    public createCustomStampAnnotation(imageSource: any, annotName?: string): void {
+    public createCustomStampAnnotation(imageSource: string, annotName?: string): void {
         const pageIndex: number = this.pdfViewerBase.currentPageNumber - 1;
         const image: HTMLImageElement = new Image();
         // eslint-disable-next-line
-        const proxy: any = this;
+        const proxy: StampAnnotation = this;
         const isTextStampFlag: boolean = this.pdfViewer.customStampSettings.isTextStamp || false;
         image.onload = (): void => {
-            const stampSettings: any = this.pdfViewer.customStampSettings;
+            const stampSettings: CustomStampSettingsModel = this.pdfViewer.customStampSettings;
             let customStampWidth: number = stampSettings.width > 0 ? stampSettings.width : 0;
             let customStampHeight: number = stampSettings.height > 0 ? stampSettings.height : 0;
             const standardImageRatio: number = 100;
@@ -442,10 +588,10 @@ export class StampAnnotation {
             let customStamptop: number = 0;
             customStampleft = this.pdfViewer.customStampSettings.left;
             customStamptop = this.pdfViewer.customStampSettings.top;
-            const positions: IRectCollection = { width: customStampWidth, height: customStampHeight, left: customStampleft,
+            const positions: PdfRect = { width: customStampWidth, height: customStampHeight, left: customStampleft,
                 top: customStamptop };
-            const currentDate: any = new Date().toLocaleDateString();
-            const modifiedDate: any = this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTime();
+            const currentDate: string = new Date().toLocaleDateString();
+            const modifiedDate: string = this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTime();
             const rotationAngle: number = 0;
             proxy.renderCustomImage(positions, pageIndex, image, currentDate, modifiedDate, rotationAngle, 1, null, null, null, annotName);
         };
@@ -459,22 +605,23 @@ export class StampAnnotation {
      * @param {number} height - It describes about the height
      * @param {number} pageIndex - It describes about the page index
      * @param {number} opacity - It describes about the opacity
-     * @param {any} rotation - It describes about the rotation
-     * @param {any} canvass - It describes about the canvas
-     * @param {any} existingAnnotation - It describes about the existing annatation
-     * @param {any} isDynamic - It describes about the isDynamic
+     * @param {number} rotation - It describes about the rotation
+     * @param {HTMLCanvasElement} canvass - It describes about the canvas
+     * @param {StampAnnotationBase} existingAnnotation - It describes about the existing annatation
+     * @param {boolean} isDynamic - It describes about the isDynamic
      * @private
      * @returns {void}
      */
     public renderStamp(X: number, Y: number, width: number, height: number, pageIndex: number, opacity: number,
-                       rotation: any, canvass: any, existingAnnotation: any, isDynamic?: any): any {
+                       rotation: number, canvass: HTMLCanvasElement, existingAnnotation: StampAnnotationBase,
+                       isDynamic?: boolean): void {
         if (Browser.isDevice) {
             this.pdfViewerBase.customStampCount += 1;
         }
         const author: string = (this.pdfViewer.annotationSettings.author !== 'Guest') ? this.pdfViewer.annotationSettings.author : this.pdfViewer.stampSettings.author ? this.pdfViewer.stampSettings.author : 'Guest';
         if (this.pdfViewerBase.isDynamicStamp) {
             if (this.pdfViewer.dateTimeFormat) {
-                const dateTime: string = this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTimeFormat();
+                const dateTime: string = this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateTimeFormat();
                 this.dynamicText = 'By ' + author + ' at ' + dateTime + ' ';
             } else {
                 const today: string = (new Date()).toString().split(' ').splice(1, 3).join(' ');
@@ -488,54 +635,64 @@ export class StampAnnotation {
         }
         let annot: PdfAnnotationBaseModel;
         let annotationObject: IStampAnnotation = null;
-        const annotation: any = this.currentStampAnnotation;
+        // The imported stamp payload carries a few members that the server model does not
+        // declare ('StateNodel' is a long standing spelling in the payload, and the lower case
+        // 'allowedInteractions' / 'annotationAddMode' are written back by the module).
+        const importedStamp: IImportedStampPayload = existingAnnotation as unknown as IImportedStampPayload;
+        const annotation: IStampInProgressAnnotation =
+            this.currentStampAnnotation as IStampInProgressAnnotation;
         if (annotation) {
             if (width !== null && height !== null) {
                 annotation.width = width;
                 annotation.height = height;
                 annotation.Opacity = opacity;
                 annotation.RotateAngle = rotation;
-                const annotationName: any = existingAnnotation['AnnotName'];
+                const annotationName: string = importedStamp['AnnotName'];
                 annotation.AnnotName = annotationName;
-                const state: any = existingAnnotation['State'];
+                const state: string = importedStamp['State'];
                 annotation.State = state;
-                const annotationSettings: any = existingAnnotation['AnnotationSettings'];
+                const annotationSettings: AnnotationSettingsModel = importedStamp['AnnotationSettings'];
                 annotation.AnnotationSettings = annotationSettings ? annotationSettings :
                     this.pdfViewer.annotationModule.updateAnnotationSettings(annotation);
-                const annotationSelectorSettings: any = typeof(existingAnnotation['AnnotationSelectorSettings']) === 'string' ? JSON.parse(existingAnnotation['AnnotationSelectorSettings']) : existingAnnotation['AnnotationSelectorSettings'];
+                const annotationSelectorSettings: AnnotationSelectorSettingsModel =
+                    typeof(importedStamp['AnnotationSelectorSettings']) === 'string' ?
+                        JSON.parse(importedStamp['AnnotationSelectorSettings']) : importedStamp['AnnotationSelectorSettings'];
                 annotation.AnnotationSelectorSettings = annotationSelectorSettings ?
-                    annotationSelectorSettings : this.pdfViewer.annotationSelectorSettings;
-                const modifiedDate: any = existingAnnotation['ModifiedDate'];
+                    (typeof(annotationSelectorSettings) === 'string' ? JSON.parse(annotationSelectorSettings) :
+                        annotationSelectorSettings) as AnnotationSelectorSettingsModel : this.pdfViewer.annotationSelectorSettings;
+                const modifiedDate: string = importedStamp['ModifiedDate'];
                 annotation.ModifiedDate = modifiedDate;
-                const stateModel: any = existingAnnotation['StateNodel'];
+                const stateModel: string = importedStamp['StateNodel'];
                 annotation.StateModel = stateModel;
-                const lock: any = existingAnnotation['IsCommentLock'];
+                const lock: boolean = importedStamp['IsCommentLock'];
                 annotation.IsCommentLock = lock;
-                const text: any = existingAnnotation['Note'];
+                const text: string = importedStamp['Note'];
                 annotation.Note = text;
-                const author: any = existingAnnotation['Author'];
+                const author: string = importedStamp['Author'];
                 annotation.Author = author;
-                const subject: any = existingAnnotation['Subject'];
+                const subject: string = importedStamp['Subject'];
                 annotation.Subject = subject;
-                const status: any = existingAnnotation['Status'];
+                const status: AnnotationStatus = importedStamp['Status'];
                 annotation.Status = status;
-                const annotationIndex: number = existingAnnotation['AnnotationIndex'];
+                const annotationIndex: number = importedStamp['AnnotationIndex'];
                 annotation.AnnotationIndex = annotationIndex;
                 const customData: object = this.pdfViewer.annotation.getCustomData(existingAnnotation);
-                annotation.allowedInteractions = existingAnnotation['AllowedInteractions'] ? existingAnnotation['AllowedInteractions'] : existingAnnotation['allowedInteractions'] ? existingAnnotation['allowedInteractions'] : ['None'];
+                annotation.allowedInteractions = importedStamp['AllowedInteractions'] ?
+                    importedStamp['AllowedInteractions'] : importedStamp['allowedInteractions'] ?
+                        importedStamp['allowedInteractions'] : ['None' as AllowedInteraction];
                 annotation.CustomData = customData;
                 let isPrint: boolean = true;
                 if (!isNullOrUndefined(existingAnnotation.IsPrint)) {
                     isPrint = existingAnnotation.IsPrint;
                 } else {
                     isPrint = !isNullOrUndefined(existingAnnotation.IsPrint) ?
-                        existingAnnotation.IsPrint : existingAnnotation.AnnotationSettings.isPrint;
+                        existingAnnotation.IsPrint : (existingAnnotation.AnnotationSettings as IStampAnnotation).isPrint;
                 }
                 annotation.isPrint = isPrint;
                 if (annotation.Author === null) {
                     annotation.Author = (this.pdfViewer.annotationSettings.author !== 'Guest') ? this.pdfViewer.annotationSettings.author : this.pdfViewer.stampSettings.author ? this.pdfViewer.stampSettings.author : 'Guest';
                 }
-                const annotationComments: any = existingAnnotation['Comments'];
+                const annotationComments: PdfComment[] = importedStamp['Comments'];
                 annotation.Comments = this.pdfViewer.annotationModule.getAnnotationComments(annotationComments, existingAnnotation, author);
             } else {
                 const annotationName: string = this.pdfViewer.annotation.createGUID();
@@ -560,8 +717,8 @@ export class StampAnnotation {
                 annotation.Status = AnnotationStatus.NewlyAdded;
             }
             const collectionData: Object[] = processPathData(annotation.pathdata);
-            const csData: any = splitArrayCollection(collectionData);
-            const annotationAddMode: any = existingAnnotation ? existingAnnotation.annotationAddMode : 'UI Drawn Annotation';
+            const csData: Object[] = splitArrayCollection(collectionData);
+            const annotationAddMode: string = existingAnnotation ? importedStamp.annotationAddMode : 'UI Drawn Annotation';
             annotation.AnnotationSelectorSettings = annotation.AnnotationSelectorSettings ?
                 annotation.AnnotationSelectorSettings : this.pdfViewer.annotationSelectorSettings;
             annot = {
@@ -573,13 +730,13 @@ export class StampAnnotation {
                 annotationSettings: annotation.AnnotationSettings, fontSize: annotation.fontSize,
                 allowedInteractions: annotation.allowedInteractions,
                 annotationAddMode: annotationAddMode, isPrint: annotation.isPrint,
-                isCommentLock: annotation.IsCommentLock, status: annotation.Status
+                isCommentLock: annotation.IsCommentLock, status: annotation.Status, layer: annotation.Layer
             };
             annotationObject = {
                 stampAnnotationType: 'path', annotationIndex: annotation.AnnotationIndex, author: annotation.Author, modifiedDate: annotation.ModifiedDate, subject: annotation.Subject,
                 note: annotation.Note, strokeColor: annotation.strokeColor, fillColor: annotation.fillColor,
                 opacity: annotation.Opacity, stampFillcolor: annotation.stampFillColor,
-                rotateAngle: annotation.RotateAngle, creationDate: annotation.creationDate, pageNumber: pageIndex, icon: annotation.iconName, stampAnnotationPath: csData, randomId: 'stamp' + this.pdfViewerBase.customStampCount, isDynamicStamp: this.pdfViewerBase.isDynamicStamp, dynamicText: this.dynamicText,
+                rotateAngle: annotation.RotateAngle as unknown as string, creationDate: annotation.creationDate, pageNumber: pageIndex, icon: annotation.iconName, stampAnnotationPath: csData as unknown as string, randomId: 'stamp' + this.pdfViewerBase.customStampCount, isDynamicStamp: this.pdfViewerBase.isDynamicStamp, dynamicText: this.dynamicText,
                 bounds: { left: X, top: Y, width: annotation.width, height: annotation.height }, annotName: annotation.AnnotName, comments: annotation.Comments, review: { state: annotation.State, stateModel: annotation.StateModel, author: annotation.Author, modifiedDate: annotation.ModifiedDate }, shapeAnnotationType: 'stamp',
                 annotationSelectorSettings: this.getSettings(annotation), annotationSettings: annotation.AnnotationSettings,
                 customData: this.pdfViewer.annotation.getCustomData(annotation),
@@ -587,22 +744,22 @@ export class StampAnnotation {
                 isPrint: annotation.isPrint, isCommentLock: annotation.IsCommentLock,
                 isMaskedImage: annotation.IsMaskedImage, customStampName: '', template: annotation ? annotation.template : null, templateSize: annotation ? annotation.templateSize : 0,
                 originalName: annotation.OriginalName ? annotation.OriginalName : null, status: annotation.Status,
-                hasPdfAppearance: (annotation as any).hasPdfAppearance,
-                templateAppearanceImage: (annotation as any).templateAppearanceImage,
-                templateAppearanceId: (annotation as any).templateAppearanceId,
-                isAppearanceStale: (annotation as any).isAppearanceStale
+                hasPdfAppearance: annotation.hasPdfAppearance,
+                templateAppearanceImage: annotation.templateAppearanceImage,
+                templateAppearanceId: annotation.templateAppearanceId,
+                isAppearanceStale: annotation.isAppearanceStale, layer: annotation.Layer
             };
             this.storeStampInSession(pageIndex, annotationObject);
             this.pdfViewer.add(annot as PdfAnnotationBase);
             if (this.isAddAnnotationProgramatically) {
-                this.triggerAnnotationAdd(annot, annotation);
+                this.triggerAnnotationAdd(annot, annotation as unknown as IStampAnnotation);
             }
             if (isNullOrUndefined(canvass)) {
-                canvass = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', pageIndex);
+                canvass = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', pageIndex) as HTMLCanvasElement;
             }
-            this.pdfViewer.renderDrawing(canvass as any, pageIndex);
+            this.pdfViewer.renderDrawing(canvass, pageIndex);
             if (this.pdfViewerBase.stampAdded) {
-                this.triggerAnnotationAdd(annot, annotation);
+                this.triggerAnnotationAdd(annot, annotation as unknown as IStampAnnotation);
                 this.pdfViewerBase.isNewStamp = true;
                 this.pdfViewer.select([annot.id], annot.annotationSelectorSettings);
                 annot = this.pdfViewer.selectedItems.annotations[0];
@@ -619,20 +776,21 @@ export class StampAnnotation {
 
     /**
      * @private
-     * @param {any} annotation - annotation object to get the stamp annotation settings
+     * @param {IStampAnnotation} annotation - annotation object to get the stamp annotation settings
      * @returns {StampSettingsModel} - returns the stamp settings preserving the aspect ratio of individual stamps
      */
-    public getStampSettings(annotation: any): StampSettingsModel {
+    public getStampSettings(annotation: IStampAnnotation | IAnnotationSettingsContract): StampSettingsModel {
         const resultantSettings: StampSettingsModel = cloneObject(this.pdfViewer.stampSettings) as StampSettingsModel;
         if (annotation.shapeAnnotationType === 'Image') {
             return resultantSettings;
         }
-        let stampCollection: any;
-        if (annotation.isDynamicStamp) {
-            stampCollection = this.retrieveDynamicStampAnnotation(annotation.icon);
+        let stampCollection: IstampCollection;
+        const stampIcon: string = (annotation as IStampAnnotation).icon;
+        if ((annotation as IStampAnnotation).isDynamicStamp) {
+            stampCollection = this.retrieveDynamicStampAnnotation(stampIcon);
         }
         else {
-            stampCollection = this.retrievestampAnnotation(annotation.icon);
+            stampCollection = this.retrievestampAnnotation(stampIcon);
         }
         const defaultHeight: number = stampCollection.height;
         const defaultWidth: number = stampCollection.width;
@@ -662,14 +820,16 @@ export class StampAnnotation {
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {StampAnnotationBase} annotation - It describes about the annotation
      * @private
-     * @returns {any} - any
+     * @returns {AnnotationSelectorSettingsModel} - AnnotationSelectorSettingsModel
      */
-    public getSettings(annotation: any): AnnotationSelectorSettingsModel {
+    public getSettings(annotation: StampAnnotationBase | IstampCollection): AnnotationSelectorSettingsModel {
         let selector: AnnotationSelectorSettingsModel = this.pdfViewer.annotationSelectorSettings;
-        if (annotation.AnnotationSelectorSettings) {
-            selector = annotation.AnnotationSelectorSettings;
+        const annotationSelectorSettings: AnnotationSelectorSettingsModel =
+            (annotation as IImportedStampPayload).AnnotationSelectorSettings as AnnotationSelectorSettingsModel;
+        if (annotationSelectorSettings) {
+            selector = annotationSelectorSettings;
         } else if (this.pdfViewer.stampSettings.annotationSelectorSettings) {
             selector = this.pdfViewer.stampSettings.annotationSelectorSettings;
         }
@@ -691,15 +851,18 @@ export class StampAnnotation {
 
     /**
      * @param {number} pageNumber - It describes about the page number
-     * @param {any} annotation - It describes about the annotation
+     * @param {IStampAnnotation} annotation - It describes about the annotation
      * @param {number} opacity - It describes about the opacity
      * @param {string} action - It describes about the action
      * @private
      * @returns {void}
      */
-    public updateDeleteItems(pageNumber: number, annotation: any, opacity?: number, action?: string): void {
+    public updateDeleteItems(pageNumber: number, annotation: PdfAnnotationBaseModel, opacity?: number, action?: string): void {
         this.pdfViewerBase.updateDocumentEditedProperty(true);
         let annotationObject: IStampAnnotation = null;
+        // The live drawing annotation and the stored session annotation use different member
+        // casings; narrow the PascalCase session members that are read here.
+        const sessionAnnot: IStampDrawingAnnotation = annotation as IStampDrawingAnnotation;
         let isStampSaved: boolean = false;
         annotation.modifiedDate = this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTime();
         annotation.author = (this.pdfViewer.annotationSettings.author !== 'Guest') ? this.pdfViewer.annotationSettings.author : this.pdfViewer.stampSettings.author ? this.pdfViewer.stampSettings.author : 'Guest';
@@ -717,53 +880,57 @@ export class StampAnnotation {
                     commentElement.id = annotationName;
                 }
             }
-            annotation.annotName = annotationName;
-            annotation.Comments = [];
-            annotation.State = '';
-            annotation.StateModel = '';
-            annotation.Note = '';
-            annotation.Opacity = 1;
-            annotation.RotateAngle = 0;
+            sessionAnnot.annotName = annotationName;
+            sessionAnnot.Comments = [];
+            sessionAnnot.State = '';
+            sessionAnnot.StateModel = '';
+            sessionAnnot.Note = '';
+            sessionAnnot.Opacity = 1;
+            sessionAnnot.RotateAngle = 0;
         }
         if (annotation.shapeAnnotationType === 'Stamp') {
             annotation.isPrint = this.pdfViewer.stampSettings.isPrint;
         }
-        const annotationSelectorSettings: any = cloneObject(this.pdfViewer.annotationSelectorSettings);
+        const annotationSelectorSettings: AnnotationSelectorSettingsModel =
+            cloneObject(this.pdfViewer.annotationSelectorSettings) as AnnotationSelectorSettingsModel;
         this.pdfViewerBase.updateSelector(annotationSelectorSettings, annotation.shapeAnnotationType);
-        let allowedInteractions: any = this.pdfViewer.stampSettings.allowedInteractions ?
+        let allowedInteractions: AllowedInteraction[] = this.pdfViewer.stampSettings.allowedInteractions ?
             this.pdfViewer.stampSettings.allowedInteractions : this.pdfViewer.annotationSettings.allowedInteractions;
         if (annotation.shapeAnnotationType === 'Image') {
             annotation.author = (this.pdfViewer.annotationSettings.author !== 'Guest') ? this.pdfViewer.annotationSettings.author : this.pdfViewer.customStampSettings.author ? this.pdfViewer.customStampSettings.author : 'Guest';
-            annotation.Subject = (this.pdfViewer.annotationSettings.subject !== '' && !isNullOrUndefined(this.pdfViewer.annotationSettings.subject)) ? this.pdfViewer.annotationSettings.subject : this.pdfViewer.customStampSettings.subject ? this.pdfViewer.customStampSettings.subject : '';
+            sessionAnnot.Subject = (this.pdfViewer.annotationSettings.subject !== '' && !isNullOrUndefined(this.pdfViewer.annotationSettings.subject)) ? this.pdfViewer.annotationSettings.subject : this.pdfViewer.customStampSettings.subject ? this.pdfViewer.customStampSettings.subject : '';
             annotation.isPrint = this.pdfViewer.customStampSettings.isPrint;
             allowedInteractions = this.pdfViewer.customStampSettings.allowedInteractions ?
                 this.pdfViewer.customStampSettings.allowedInteractions : this.pdfViewer.annotationSettings.allowedInteractions;
+            const currentStampName: string = this.currentStampAnnotation ?
+                (this.currentStampAnnotation as PdfAnnotationBaseModel).signatureName : null;
             this.customStampName = this.customStampName ? this.customStampName : (this.currentStampAnnotation &&
-                 this.currentStampAnnotation.signatureName) ? this.currentStampAnnotation.signatureName : annotation.id;
+                 currentStampName) ? currentStampName : annotation.id;
             annotationObject = {
-                stampAnnotationType: 'image', annotationIndex: annotation.annotationIndex, author: annotation.author, modifiedDate: annotation.modifiedDate, subject: annotation.Subject,
+                stampAnnotationType: 'image', annotationIndex: annotation.annotationIndex, author: annotation.author, modifiedDate: annotation.modifiedDate, subject: sessionAnnot.Subject,
                 note: '', strokeColor: '', fillColor: '', opacity: opacity,
-                rotateAngle: '0', creationDate: annotation.currentDate, pageNumber: pageNumber, icon: '', stampAnnotationPath: annotation.data, randomId: annotation.id,
-                bounds: { left: annotation.bounds.x, top: annotation.bounds.y, width: annotation.bounds.width, height: annotation.bounds.height }, stampFillcolor: '', isDynamicStamp: false, annotName: annotation.annotName, comments: [], review: { state: '', stateModel: '', author: annotation.author, modifiedDate: annotation.modifiedDate }, shapeAnnotationType: 'stamp',
+                rotateAngle: '0', creationDate: sessionAnnot.currentDate, pageNumber: pageNumber, icon: '', stampAnnotationPath: annotation.data, randomId: annotation.id,
+                bounds: { left: annotation.bounds.x, top: annotation.bounds.y, width: annotation.bounds.width, height: annotation.bounds.height }, stampFillcolor: '', isDynamicStamp: false, annotName: sessionAnnot.annotName, comments: [], review: { state: '', stateModel: '', author: annotation.author, modifiedDate: annotation.modifiedDate }, shapeAnnotationType: 'stamp',
                 annotationSelectorSettings: annotationSelectorSettings, annotationSettings: this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.customStampSettings), customData: this.pdfViewer.annotationModule.getData('image'), isPrint: annotation.isPrint,
-                allowedInteractions: allowedInteractions, isCommentLock: false, isMaskedImage: annotation.isMaskedImage,
-                customStampName: this.customStampName, template : annotation ? annotation.template : null,
-                templateSize: annotation ? annotation.templateSize : 0, status: AnnotationStatus.NewlyAdded
+                allowedInteractions: allowedInteractions, isCommentLock: false, isMaskedImage: sessionAnnot.isMaskedImage,
+                customStampName: this.customStampName, template : annotation ? sessionAnnot.template : null,
+                templateSize: annotation ? sessionAnnot.templateSize : 0, status: AnnotationStatus.NewlyAdded
             };
-        } else if (annotation.stampAnnotationType) {
+        } else if (sessionAnnot.stampAnnotationType) {
             annotationObject = {
-                stampAnnotationType: annotation.stampAnnotationType, annotationIndex: annotation.annotationIndex,
+                stampAnnotationType: sessionAnnot.stampAnnotationType, annotationIndex: annotation.annotationIndex,
                 author: annotation.author, modifiedDate: annotation.modifiedDate,
-                subject: annotation.Subject, note: annotation.Note, strokeColor: annotation.strokeColor,
-                fillColor: annotation.fillColor, opacity: annotation.opacity, stampFillcolor: annotation.stampFillcolor,
-                rotateAngle: annotation.rotateAngle, creationDate: annotation.creationDate, pageNumber: annotation.pageNumber,
-                icon: annotation.icon, stampAnnotationPath: annotation.stampAnnotationPath, randomId: annotation.randomId,
-                isDynamicStamp: annotation.isDynamicStamp, dynamicText: annotation.dynamicText,
-                bounds: { left: annotation.bounds.left, top: annotation.bounds.top, width: annotation.bounds.width, height: annotation.bounds.height }, annotName: annotation.annotName, comments: annotation.Comments, review: { state: annotation.State, stateModel: annotation.StateModel, author: annotation.author, modifiedDate: annotation.ModifiedDate }, shapeAnnotationType: 'stamp',
+                subject: sessionAnnot.Subject, note: sessionAnnot.Note, strokeColor: annotation.strokeColor,
+                fillColor: annotation.fillColor, opacity: annotation.opacity, stampFillcolor: sessionAnnot.stampFillcolor,
+                rotateAngle: annotation.rotateAngle, creationDate: sessionAnnot.creationDate,
+                pageNumber: sessionAnnot.pageNumber,
+                icon: sessionAnnot.icon, stampAnnotationPath: sessionAnnot.stampAnnotationPath, randomId: sessionAnnot.randomId,
+                isDynamicStamp: sessionAnnot.isDynamicStamp, dynamicText: sessionAnnot.dynamicText,
+                bounds: { left: annotation.bounds.left, top: annotation.bounds.top, width: annotation.bounds.width, height: annotation.bounds.height }, annotName: sessionAnnot.annotName, comments: sessionAnnot.Comments, review: { state: sessionAnnot.State, stateModel: sessionAnnot.StateModel, author: annotation.author, modifiedDate: sessionAnnot.ModifiedDate }, shapeAnnotationType: 'stamp',
                 annotationSelectorSettings: annotationSelectorSettings, annotationSettings:
                  this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.stampSettings),
-                customData: this.pdfViewer.annotationModule.getData(annotation.stampAnnotationType), isPrint: annotation.isPrint,
-                allowedInteractions: allowedInteractions, isCommentLock: annotation.isCommentLock, isMaskedImage: annotation.isMaskedImage, customStampName: '', template : annotation ? annotation.template : null, templateSize: annotation ? annotation.templateSize : 0, status: AnnotationStatus.NewlyAdded
+                customData: this.pdfViewer.annotationModule.getData(sessionAnnot.stampAnnotationType), isPrint: annotation.isPrint,
+                allowedInteractions: allowedInteractions, isCommentLock: sessionAnnot.isCommentLock, isMaskedImage: sessionAnnot.isMaskedImage, customStampName: '', template : annotation ? sessionAnnot.template : null, templateSize: annotation ? sessionAnnot.templateSize : 0, status: AnnotationStatus.NewlyAdded
             };
         } else {
             annotationObject = {
@@ -771,24 +938,24 @@ export class StampAnnotation {
                 modifiedDate: annotation.modifiedDate, subject: annotation.subject,
                 note: annotation.notes, strokeColor: annotation.strokeColor, fillColor: annotation.fillColor,
                 opacity: annotation.opacity, stampFillcolor: annotation.stampFillColor,
-                rotateAngle: annotation.rotateAngle, creationDate: annotation.creationDate, pageNumber: annotation.pageIndex, icon: annotation.icon, stampAnnotationPath: annotation.data, randomId: annotation.id, isDynamicStamp: annotation.isDynamicStamp, dynamicText: annotation.dynamicText, shapeAnnotationType: 'stamp',
+                rotateAngle: annotation.rotateAngle, creationDate: sessionAnnot.creationDate, pageNumber: annotation.pageIndex, icon: sessionAnnot.icon, stampAnnotationPath: annotation.data, randomId: annotation.id, isDynamicStamp: sessionAnnot.isDynamicStamp, dynamicText: sessionAnnot.dynamicText, shapeAnnotationType: 'stamp',
                 bounds: { left: annotation.bounds.x, top: annotation.bounds.y, width: annotation.bounds.width,
-                    height: annotation.bounds.height }, annotName: annotation.annotName,
-                comments: annotation.Comments, review: { state: annotation.State, stateModel: annotation.StateModel,
-                    author: annotation.author, modifiedDate: annotation.ModifiedDate },
+                    height: annotation.bounds.height }, annotName: sessionAnnot.annotName,
+                comments: sessionAnnot.Comments, review: { state: sessionAnnot.State, stateModel: sessionAnnot.StateModel,
+                    author: annotation.author, modifiedDate: sessionAnnot.ModifiedDate },
                 annotationSelectorSettings: annotationSelectorSettings,
                 annotationSettings: this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.stampSettings),
                 customData: this.pdfViewer.annotationModule.getData(annotation.shapeAnnotationType), isPrint: annotation.isPrint,
-                allowedInteractions: allowedInteractions, isCommentLock: annotation.isCommentLock, isMaskedImage: annotation.isMaskedImage, customStampName: '', template : annotation ? annotation.template : null, templateSize: annotation ? annotation.templateSize : 0, status: AnnotationStatus.NewlyAdded
+                allowedInteractions: allowedInteractions, isCommentLock: sessionAnnot.isCommentLock, isMaskedImage: sessionAnnot.isMaskedImage, customStampName: '', template : annotation ? sessionAnnot.template : null, templateSize: annotation ? sessionAnnot.templateSize : 0, status: AnnotationStatus.NewlyAdded
             };
         }
         if (!isNullOrUndefined(opacity)) {
             if (annotation.shapeAnnotationType !== 'Image') {
                 const collectionData: Object[] = processPathData(annotation.data);
-                const csData: any = splitArrayCollection(collectionData);
-                annotationObject.stampAnnotationPath = csData;
+                const csData: Object[] = splitArrayCollection(collectionData);
+                annotationObject.stampAnnotationPath = csData as unknown as string;
             }
-            annotation.creationDate = new Date().toLocaleDateString();
+            sessionAnnot.creationDate = new Date().toLocaleDateString();
             if (!Browser.isDevice && annotation.wrapper) {
                 annotationObject.bounds.width = annotation.wrapper.actualSize.width;
                 annotationObject.bounds.height = annotation.wrapper.actualSize.height;
@@ -799,10 +966,11 @@ export class StampAnnotation {
             if (this.pdfViewerBase.stampAdded) {
                 this.storeStampInSession(pageNumber, annotationObject);
                 isStampSaved = true;
-                const bounds: any = { left: annotationObject.bounds.left, top: annotationObject.bounds.top,
-                    width: annotationObject.bounds.width, height: annotationObject.bounds.height };
+                const bounds: { left: number; top: number; width: number; height: number } =
+                    { left: annotationObject.bounds.left, top: annotationObject.bounds.top,
+                        width: annotationObject.bounds.width, height: annotationObject.bounds.height };
                 this.pdfViewerBase.updateDocumentEditedProperty(true);
-                const settings: any = { opacity: annotationObject.opacity, author: annotationObject.author,
+                const settings: object = { opacity: annotationObject.opacity, author: annotationObject.author,
                     modifiedDate: annotationObject.modifiedDate };
                 if (annotation.shapeAnnotationType === 'Image') {
                     this.pdfViewerBase.stampAdded = false;
@@ -820,16 +988,16 @@ export class StampAnnotation {
     }
 
     /**
-     * @param {any} position - It describes about the position
-     * @param {any} pageIndex - It describes about the page index
-     * @param {any} image - It describes about the image
-     * @param {any} currentDate - It describes about the current date
-     * @param {any} modifiedDate - It describes about the modified date
-     * @param {any} RotationAngle - It describes about the rotation angle
-     * @param {any} opacity - It describes about the opacity
-     * @param {any} canvas - It describes about the canvas
+     * @param {PdfRect} position - It describes about the position
+     * @param {number} pageIndex - It describes about the page index
+     * @param {HTMLImageElement} image - It describes about the image
+     * @param {string} currentDate - It describes about the current date
+     * @param {string} modifiedDate - It describes about the modified date
+     * @param {number} RotationAngle - It describes about the rotation angle
+     * @param {number} opacity - It describes about the opacity
+     * @param {HTMLCanvasElement} canvas - It describes about the canvas
      * @param {boolean} isExistingStamp - It describes about the whether isExistingStamp is true or not
-     * @param {any} annotation - It describes about the annotation
+     * @param {StampAnnotationBase} annotation - It describes about the annotation
      * @param {string} annotName - It describes about the annotation name
      * @param {boolean} isNeedToReorderCollection - It ensures whether the need to reorder the collection or not
      * @param {number} orderNumber - It gets the order number
@@ -838,9 +1006,9 @@ export class StampAnnotation {
      * @private
      * @returns {void}
      */
-    public renderCustomImage(position: any, pageIndex: any, image: any, currentDate: any,
-                             modifiedDate: any, RotationAngle: any, opacity: any, canvas?: any,
-                             isExistingStamp?: boolean, annotation?: any, annotName?: string,
+    public renderCustomImage(position: PdfRect, pageIndex: number, image: HTMLImageElement, currentDate: string,
+                             modifiedDate: string, RotationAngle: number, opacity: number, canvas?: HTMLCanvasElement,
+                             isExistingStamp?: boolean, annotation?: StampAnnotationBase, annotName?: string,
                              isNeedToReorderCollection?: boolean, orderNumber?: number, isNeedToRender?: boolean,
                              isImport?: boolean): void {
         let annotationObject: IStampAnnotation = null;
@@ -848,45 +1016,51 @@ export class StampAnnotation {
         let author: string;
         let subject: string;
         let isCommentsLock: boolean;
+        // The imported stamp payload carries members that the server model does not declare
+        // ('template' / 'templateSize' for custom text stamps, the PascalCase session members
+        // and 'annotationAddMode'); narrow them here.
+        let importedStamp: IImportedStampPayload = annotation as unknown as IImportedStampPayload;
         const isCustomStamp: boolean = this.pdfViewer.customStampSettings.left > 0 &&
             this.pdfViewer.customStampSettings.top > 0 ? true : false;
-        let annotationSettings: any = this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.customStampSettings);
+        let annotationSettings: AnnotationSettingsModel =
+            this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.customStampSettings);
         if (isExistingStamp) {
-            const currentPageSize: any = (this.pdfViewerBase.pageSize && this.pdfViewerBase.pageSize[parseInt(pageIndex.toString(), 10)]) ?
+            const currentPageSize: ISize = (this.pdfViewerBase.pageSize &&
+                this.pdfViewerBase.pageSize[parseInt(pageIndex.toString(), 10)]) ?
                 this.pdfViewerBase.pageSize[parseInt(pageIndex.toString(), 10)] : null;
-            annotation.AnnotationSettings = {
+            importedStamp.AnnotationSettings = {
                 minHeight: 0, minWidth: 0,
                 maxHeight: currentPageSize ? currentPageSize.height : 0,
                 maxWidth: currentPageSize ? currentPageSize.width : 0,
                 isPrint: true, isLock: false
-            };
+            } as AnnotationSettingsModel;
         }
-        let allowedInteractions: any = this.pdfViewer.stampSettings.allowedInteractions ?
+        let allowedInteractions: AllowedInteraction[] = this.pdfViewer.stampSettings.allowedInteractions ?
             this.pdfViewer.stampSettings.allowedInteractions : this.pdfViewer.annotationSettings.allowedInteractions;
-        const isTemplate: boolean = !isNullOrUndefined(annotation) && annotation.template ? true : false;
+        const isTemplate: boolean = !isNullOrUndefined(annotation) && importedStamp.template ? true : false;
         if (Browser.isDevice) {
             this.pdfViewerBase.customStampCount += 1;
         }
         if (isExistingStamp) {
-            annotationName = annotation.AnnotName;
-            author = annotation.Author;
-            subject = annotation.Subject;
-            isCommentsLock = annotation.IsCommentLock;
-            annotationSettings = annotation.AnnotationSettings ? annotation.AnnotationSettings :
+            annotationName = importedStamp.AnnotName;
+            author = importedStamp.Author;
+            subject = importedStamp.Subject;
+            isCommentsLock = importedStamp.IsCommentLock;
+            annotationSettings = importedStamp.AnnotationSettings ? importedStamp.AnnotationSettings :
                 this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.customStampSettings);
-            allowedInteractions = annotation.AllowedInteractions ? annotation.AllowedInteractions :
-                this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
+            allowedInteractions = importedStamp.AllowedInteractions ? importedStamp.AllowedInteractions :
+                this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(importedStamp);
             if (author === null) {
                 author = (this.pdfViewer.annotationSettings.author !== 'Guest') ? this.pdfViewer.annotationSettings.author : this.pdfViewer.customStampSettings.author ? this.pdfViewer.customStampSettings.author : 'Guest';
             }
             if (subject === null) {
                 subject = (this.pdfViewer.annotationSettings.subject !== '' && !isNullOrUndefined(this.pdfViewer.annotationSettings.subject)) ? this.pdfViewer.annotationSettings.subject : this.pdfViewer.customStampSettings.subject ? this.pdfViewer.customStampSettings.subject : '';
             }
-            if (annotation.IsLocked) {
-                if (annotation.AnnotationSettings) {
-                    annotation.AnnotationSettings.isLock = annotation.IsLocked;
+            if (importedStamp.IsLocked) {
+                if (importedStamp.AnnotationSettings) {
+                    importedStamp.AnnotationSettings.isLock = importedStamp.IsLocked;
                 } else {
-                    annotationSettings.isLock = annotation.IsLocked;
+                    annotationSettings.isLock = importedStamp.IsLocked;
                 }
             }
         } else {
@@ -896,24 +1070,24 @@ export class StampAnnotation {
             isCommentsLock = false;
         }
         if (!modifiedDate) {
-            modifiedDate = annotation.ModifiedDate ? annotation.ModifiedDate : new Date().toLocaleString();
+            modifiedDate = importedStamp.ModifiedDate ? importedStamp.ModifiedDate : new Date().toLocaleString();
         }
-        const annotationAddMode: string = annotation ? annotation.annotationAddMode : 'UI Drawn Annotation ';
+        const annotationAddMode: string = annotation ? importedStamp.annotationAddMode : 'UI Drawn Annotation ';
         let isPrint: boolean = true;
         if (!isExistingStamp) {
             isPrint = this.pdfViewer.customStampSettings.isPrint;
         } else {
-            if (annotation.annotationAddMode === 'Imported Annotation') {
-                isPrint = annotation.IsPrint;
-            } else if (annotation.AnnotationSettings) {
-                isPrint = annotation.AnnotationSettings.isPrint;
-            } else if (!isNullOrUndefined(annotation.IsPrint)) {
-                isPrint = annotation.IsPrint;
+            if (importedStamp.annotationAddMode === 'Imported Annotation') {
+                isPrint = importedStamp.IsPrint;
+            } else if (importedStamp.AnnotationSettings) {
+                isPrint = (importedStamp.AnnotationSettings as IImportedStampPayload).isPrint;
+            } else if (!isNullOrUndefined(importedStamp.IsPrint)) {
+                isPrint = importedStamp.IsPrint;
             }
         }
-        let annotationSelectorSettings: any;
-        if (!isNullOrUndefined(annotation) && !isNullOrUndefined(annotation.AnnotationSelectorSettings)) {
-            annotationSelectorSettings = typeof(annotation.AnnotationSelectorSettings) === 'string' ? JSON.parse(annotation.AnnotationSelectorSettings) : annotation.AnnotationSelectorSettings;
+        let annotationSelectorSettings: AnnotationSelectorSettingsModel;
+        if (!isNullOrUndefined(annotation) && !isNullOrUndefined(importedStamp.AnnotationSelectorSettings)) {
+            annotationSelectorSettings = typeof(importedStamp.AnnotationSelectorSettings) === 'string' ? JSON.parse(importedStamp.AnnotationSelectorSettings) : importedStamp.AnnotationSelectorSettings;
         }
         else {
             annotationSelectorSettings = {
@@ -933,22 +1107,24 @@ export class StampAnnotation {
             status = AnnotationStatus.NewlyAdded;
         }
         const annot: PdfAnnotationBaseModel = {
-            id: 'stamp' + this.pdfViewerBase.customStampCount, annotationIndex: annotation ? annotation.AnnotationIndex : null, allowedInteractions: allowedInteractions, bounds: { x: position.left, y: position.top, width: position.width, height: position.height }, pageIndex: pageIndex, data: image.src, modifiedDate: modifiedDate,
+            id: 'stamp' + this.pdfViewerBase.customStampCount, annotationIndex: annotation ? importedStamp.AnnotationIndex : null, allowedInteractions: allowedInteractions, bounds: { x: position.left, y: position.top, width: position.width, height: position.height }, pageIndex: pageIndex, data: image.src, modifiedDate: modifiedDate,
             shapeAnnotationType: 'Image', opacity: opacity, rotateAngle: RotationAngle, annotName: annotationName, comments: [], review: { state: '', stateModel: '', modifiedDate: '', author: author },
             annotationSettings: annotationSettings, annotationSelectorSettings: annotationSelectorSettings,
             annotationAddMode: annotationAddMode, signatureName: annotName, isPrint: isPrint, isCommentLock: isCommentsLock,
-            subject: subject, template: isTemplate ? annotation.template : null,
-            templateSize: annotation ? annotation.templateSize : 0,
-            status: annotation ? (!isNullOrUndefined(annotation.Status) ? annotation.Status : status) : null
+            subject: subject, template: isTemplate ? importedStamp.template : null,
+            templateModel: isTemplate ? importedStamp.template : null,
+            templateSize: annotation ? importedStamp.templateSize : 0, templateModelSize: annotation ? importedStamp.templateSize : 0,
+            status: annotation ? (!isNullOrUndefined(importedStamp.Status) ? importedStamp.Status : status) : null,
+            layer: annotation ? (!isNullOrUndefined(annotation.Layer) ? annotation.Layer : '') : ''
         };
         this.currentStampAnnotation = annot;
         if (isExistingStamp || isCustomStamp) {
             if (!annotation) {
                 this.isStampAnnotSelected = false;
-                annotation = annot;
-                annotation.Note = '';
-                annotation.State = '';
-                annotation.StateModel = '';
+                importedStamp = annot;
+                importedStamp.Note = '';
+                importedStamp.State = '';
+                importedStamp.StateModel = '';
                 const commentsDivid: string = this.pdfViewer.annotation.stickyNotesAnnotationModule.addComments('stamp', pageIndex + 1);
                 if (commentsDivid) {
                     const commentElement: HTMLElement = (this.pdfViewer.element as HTMLElement).querySelector('[id="' + commentsDivid + '"]');
@@ -958,43 +1134,47 @@ export class StampAnnotation {
                 }
             }
             annotationObject = {
-                stampAnnotationType: 'image', annotationIndex: annotation ? annotation.AnnotationIndex : null, author: author, allowedInteractions: allowedInteractions, modifiedDate: modifiedDate, subject: subject,
+                stampAnnotationType: 'image', annotationIndex: annotation ? importedStamp.AnnotationIndex : null, author: author, allowedInteractions: allowedInteractions, modifiedDate: modifiedDate, subject: subject,
                 note: annotation.Note, strokeColor: '', fillColor: '', opacity: opacity,
                 rotateAngle: '0', creationDate: currentDate, pageNumber: pageIndex, icon: '', stampAnnotationPath: image.src, randomId: 'stamp' + this.pdfViewerBase.customStampCount,
                 bounds: { left: position.left, top: position.top, width: position.width, height: position.height }, stampFillcolor: '', isDynamicStamp: false,
-                annotName: annotationName, comments: this.pdfViewer.annotationModule.getAnnotationComments(annotation.Comments, annotation, annotation.Author), review: { state: annotation.State, stateModel: annotation.StateModel, author: author, modifiedDate: modifiedDate }, shapeAnnotationType: 'stamp',
+                annotName: annotationName, comments: this.pdfViewer.annotationModule.getAnnotationComments(importedStamp.Comments, annotation, importedStamp.Author), review: { state: importedStamp.State, stateModel: importedStamp.StateModel, author: author, modifiedDate: modifiedDate }, shapeAnnotationType: 'stamp',
                 annotationSelectorSettings: annotationSelectorSettings, annotationSettings: annotationSettings,
                 customData: this.pdfViewer.annotation.getCustomData(annotation), isPrint: isPrint, isCommentLock: isCommentsLock,
-                isMaskedImage: annotation.IsMaskedImage, customStampName: annotation.CustomStampName,
-                template: isTemplate ? annotation.template : null, templateSize: annotation ? annotation.templateSize : 0,
-                originalName: annotation.OriginalName ? annotation.OriginalName : null,
-                status: annotation ? (!isNullOrUndefined(annotation.Status) ? annotation.Status : status) : null
+                isMaskedImage: importedStamp.IsMaskedImage, customStampName: importedStamp.CustomStampName,
+                template: isTemplate ? importedStamp.template : null, templateSize: annotation ? importedStamp.templateSize : 0,
+                originalName: importedStamp.OriginalName ? importedStamp.OriginalName : null,
+                status: annotation ? (!isNullOrUndefined(importedStamp.Status) ? importedStamp.Status : status) : null,
+                layer: annotation ? (!isNullOrUndefined(annotation.Layer) ? annotation.Layer : '') : ''
             };
             this.storeStampInSession(pageIndex, annotationObject, isNeedToReorderCollection, orderNumber);
-            annot.comments = this.pdfViewer.annotationModule.getAnnotationComments(annotation.Comments, annotation, annotation.Author);
-            annot.review = { state: annotation.State, stateModel: annotation.StateModel, author: author, modifiedDate: modifiedDate };
+            annot.comments = this.pdfViewer.annotationModule.
+                getAnnotationComments(importedStamp.Comments, annotation, importedStamp.Author);
+            annot.review = { state: importedStamp.State, stateModel: importedStamp.StateModel, author: author, modifiedDate: modifiedDate };
             this.pdfViewer.add(annot as PdfAnnotationBase);
             if (!isNullOrUndefined(orderNumber)) {
                 this.adjustZIndexOrder(annot, orderNumber);
             }
             if (this.isAddAnnotationProgramatically) {
-                const settings: any = {
+                const settings: object = {
                     opacity: annot.opacity, borderColor: annot.strokeColor, borderWidth: annot.thickness,
-                    author: annotation.author, subject: annotation.subject, modifiedDate: annotation.modifiedDate,
+                    author: importedStamp.author, subject: importedStamp.subject, modifiedDate: importedStamp.modifiedDate,
                     fillColor: annot.fillColor, fontSize: annot.fontSize, width: annot.bounds.width, height: annot.bounds.height,
                     fontColor: annot.fontColor, fontFamily: annot.fontFamily, defaultText: annot.dynamicText, fontStyle: annot.font,
                     textAlignment: annot.textAlign
                 };
-                this.customStampName = this.customStampName ? this.customStampName : this.currentStampAnnotation.signatureName ?
-                    this.currentStampAnnotation.signatureName : annotation.id;
+                const currentStampName: string = this.currentStampAnnotation ?
+                    (this.currentStampAnnotation as PdfAnnotationBaseModel).signatureName : null;
+                this.customStampName = this.customStampName ? this.customStampName : currentStampName ?
+                    currentStampName : importedStamp.id;
                 this.pdfViewer.fireAnnotationAdd(annot.pageIndex, annot.annotName, 'Image', annot.bounds, settings, null, null, null, null, null, this.customStampName);
                 this.customStampName = null;
             }
             if (isNullOrUndefined(canvas)) {
-                canvas = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', pageIndex);
+                canvas = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', pageIndex) as HTMLCanvasElement;
             }
             if (isNeedToRender || isNullOrUndefined(isNeedToRender)) {
-                this.pdfViewer.renderDrawing(canvas as any, pageIndex);
+                this.pdfViewer.renderDrawing(canvas, pageIndex);
             }
             if (this.pdfViewerBase.stampAdded || this.isAddAnnotationProgramatically) {
                 this.pdfViewer.annotation.addAction(pageIndex, null, annot as PdfAnnotationBase, 'Addition', '', annot as PdfAnnotationBase, annot);
@@ -1006,16 +1186,16 @@ export class StampAnnotation {
     }
 
     /**
-     * @param {any} annot  It describes about the annotation
-     * @param {any} orderNumber  It describes about the annotation order number
+     * @param {PdfAnnotationBaseModel} annot  It describes about the annotation
+     * @param {number} orderNumber  It describes about the annotation order number
      * @private
-     * @returns {void} - any
+     * @returns {void}
      */
-    private adjustZIndexOrder(annot: any, orderNumber: number): void {
+    private adjustZIndexOrder(annot: PdfAnnotationBaseModel, orderNumber: number): void {
         if (!isNullOrUndefined(this.pdfViewer.zIndexTable[annot.pageIndex])) {
-            const objects: any = this.pdfViewer.zIndexTable[annot.pageIndex].objects;
+            const objects: PdfAnnotationBaseModel[] = this.pdfViewer.zIndexTable[annot.pageIndex].objects;
             if (objects && objects.length > 0) {
-                const lastObj: any = objects[objects.length - 1];
+                const lastObj: PdfAnnotationBaseModel = objects[objects.length - 1];
                 objects.splice(objects.length - 1);
                 objects.splice(orderNumber, 0, lastObj);
             }
@@ -1023,11 +1203,11 @@ export class StampAnnotation {
     }
 
     /**
-     * @param {any} icontype  It describes about the icon type
+     * @param {string} icontype  It describes about the icon type
      * @private
-     * @returns {any} - any
+     * @returns {IstampCollection} - the stamp collection for the given dynamic icon
      */
-    public retrieveDynamicStampAnnotation(icontype: any): any {
+    public retrieveDynamicStampAnnotation(icontype: string): IstampCollection {
         let stampCollection: IstampCollection;
         if (icontype) {
             switch (icontype.trim()) {
@@ -1098,14 +1278,16 @@ export class StampAnnotation {
                 return stampCollection;
             }
         }
+        // No icon matched - the previous 'any' return type yielded 'undefined' here.
+        return undefined;
     }
 
     /**
-     * @param {any} icontype - It describes about the icon type
+     * @param {string} icontype - It describes about the icon type
      * @private
-     * @returns {any} - any
+     * @returns {IstampCollection} - the stamp collection for the given standard icon
      */
-    public retrievestampAnnotation(icontype: any): any {
+    public retrievestampAnnotation(icontype: string): IstampCollection {
         if (icontype) {
             let stampCollection: IstampCollection;
             switch (icontype.trim()) {
@@ -1286,15 +1468,17 @@ export class StampAnnotation {
                 return stampCollection;
             }
         }
+        // No icon matched - the previous 'any' return type yielded 'undefined' here.
+        return undefined;
     }
 
     /**
      * @private
-     * @returns {any} - any
+     * @returns {string} - the serialized stamp annotations
      */
     public saveStampAnnotations(): string {
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_stamp');
-        const annotations: Array<any> = [];
+        const annotations: IStampAnnotation[][] = [];
         for (let j: number = 0; j < this.pdfViewerBase.pageCount; j++) {
             annotations[parseInt(j.toString(), 10)] = [];
         }
@@ -1312,36 +1496,35 @@ export class StampAnnotation {
                             continue;
                         }
                         this.pdfViewer.annotationModule.updateModifiedDate(pageAnnotationObject.annotations[parseInt(z.toString(), 10)]);
-                        if ((this.pdfViewer.nameTable as any)[pageAnnotationObject.annotations[parseInt(z.toString(), 10)].randomId]) {
-                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)].wrapperBounds =
-                             (this.pdfViewer.nameTable as any)[pageAnnotationObject.
-                                 annotations[parseInt(z.toString(), 10)].randomId].wrapper.bounds;
+                        const stampAnnot: IStampAnnotation =
+                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)] as IStampAnnotation;
+                        if (this.pdfViewer.nameTable[stampAnnot.randomId]) {
+                            stampAnnot.wrapperBounds =
+                                this.pdfViewer.nameTable[stampAnnot.randomId].wrapper.bounds;
                         }
-                        if (!this.pdfViewerBase.clientSideRendering && pageAnnotationObject.annotations[parseInt(z.toString(), 10)].icon) {
-                            const bounds: any = pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds;
+                        if (!this.pdfViewerBase.clientSideRendering && stampAnnot.icon) {
+                            const bounds: IRect = stampAnnot.bounds as unknown as IRect;
                             let iconSize: number =
-                            this.pdfViewer.annotationModule.calculateFontSize(pageAnnotationObject.
-                                annotations[parseInt(z.toString(), 10)].icon.toUpperCase(), bounds, true);
+                            this.pdfViewer.annotationModule.calculateFontSize(stampAnnot.icon.toUpperCase(), bounds, true);
                             iconSize = Math.max(1, Browser.isDevice && Browser.isAndroid ? iconSize - 2 : iconSize - 2);
-                            if (!pageAnnotationObject.annotations[parseInt(z.toString(), 10)].isDynamicStamp) {
+                            if (!stampAnnot.isDynamicStamp) {
                                 iconSize = Math.max(1, iconSize - 6);
                             }
-                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)].iconFontSize = iconSize;
+                            stampAnnot.iconFontSize = iconSize;
                             let textSize: number = 10;
-                            const dynamicText: string = pageAnnotationObject.annotations[parseInt(z.toString(), 10)].dynamicText;
+                            const dynamicText: string = stampAnnot.dynamicText;
                             if (dynamicText.trim().length !== 0) {
                                 textSize = Math.max(1, this.pdfViewer.annotationModule.calculateFontSize(dynamicText, bounds) - 2);
                             }
-                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)].textFontSize = textSize;
+                            stampAnnot.textFontSize = textSize;
                         }
-                        pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds =
-                         JSON.stringify(this.pdfViewer.annotation.
-                             getBounds(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds,
-                                       pageAnnotationObject.pageIndex));
+                        setSerializedMember(stampAnnot, 'bounds',
+                                            JSON.stringify(this.pdfViewer.annotation. getBounds(
+                                                stampAnnot.bounds, pageAnnotationObject.pageIndex)));
                         const author: string = pageAnnotationObject.annotations[parseInt(z.toString(), 10)].author;
                         pageAnnotationObject.annotations[parseInt(z.toString(), 10)].author = !isNullOrUndefined(author) ? author : 'Guest';
                     }
-                    newArray = pageAnnotationObject.annotations;
+                    newArray = pageAnnotationObject.annotations as IStampAnnotation[];
                 }
                 annotations[pageAnnotationObject.pageIndex] = newArray;
             }
@@ -1357,12 +1540,12 @@ export class StampAnnotation {
      * @param {number} orderNumber - It gets the order number
      * @param {string} action - It describes about the action
      * @private
-     * @returns {any} - any
+     * @returns {number} - the index of the stored annotation within its page collection
      */
     public storeStampInSession(pageNumber: number, annotation: IStampAnnotation, isNeedToReorderCollection?: boolean,
-                               orderNumber?: number, action?: boolean): any {
-        const sessionSize: any = this.pdfViewerBase.sessionStorageManager.getWindowSessionStorageSize();
-        const currentAnnotation: any = Math.round(JSON.stringify(annotation).length / 1024);
+                               orderNumber?: number, action?: boolean): number {
+        const sessionSize: number = this.pdfViewerBase.sessionStorageManager.getWindowSessionStorageSize();
+        const currentAnnotation: number = Math.round(JSON.stringify(annotation).length / 1024);
         this.pdfViewer.annotationModule.isFormFieldShape = false;
         if ((sessionSize + currentAnnotation) > 4500) {
             this.pdfViewerBase.isStorageExceed = true;
@@ -1401,51 +1584,59 @@ export class StampAnnotation {
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
-     * @param {any} id - It describes about the id
+     * @param {IPageAnnotations | PdfAnnotationBaseModel} annotation - It describes about the annotation
+     * @param {string} id - It describes about the id
      * @param {string} type - It describes about the type
      * @private
      * @returns {void}
      */
-    public updateSessionStorage(annotation: any, id: any, type: string): void {
-        if (id != null && annotation.annotations) {
-            for (let p: number = 0; p < annotation.annotations.length; p++) {
-                if (annotation.annotations[parseInt(p.toString(), 10)].id === id) {
-                    annotation = annotation.annotations[parseInt(p.toString(), 10)];
+    public updateSessionStorage(annotation: IPageAnnotations | PdfAnnotationBaseModel, id: string, type: string): void {
+        // The stored annotation is either the page collection that owns the annotation or the
+        // live drawing annotation; both shapes are read below.
+        let storedAnnot: IStampDrawingAnnotation = annotation as IStampDrawingAnnotation;
+        if (id != null && storedAnnot.annotations) {
+            for (let p: number = 0; p < storedAnnot.annotations.length; p++) {
+                if ((storedAnnot.annotations[parseInt(p.toString(), 10)] as PdfAnnotationBaseModel).id === id) {
+                    storedAnnot = storedAnnot.annotations[parseInt(p.toString(), 10)] as typeof storedAnnot;
                     break;
                 }
             }
         }
         if (type === 'Rotate') {
-            annotation = annotation.annotations[0];
+            storedAnnot = storedAnnot.annotations[0] as typeof storedAnnot;
         }
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_stamp');
         if (storeObject) {
-            const bounds: any = annotation.bounds;
+            const liveAnnot: IStampDrawingAnnotation = storedAnnot;
+            const bounds: IRect & { right?: number; bottom?: number } = liveAnnot.bounds;
             for (let k: number = 0; k < storeObject.length; k++) {
-                const currentAnnot: any = storeObject[parseInt(k.toString(), 10)];
+                const currentAnnot: IPageAnnotations = storeObject[parseInt(k.toString(), 10)];
                 for (let j: number = 0; j < currentAnnot.annotations.length; j++) {
-                    if (storeObject[parseInt(k.toString(), 10)].annotations[parseInt(j.toString(), 10)] != null &&
-                     storeObject[parseInt(k.toString(), 10)].annotations[parseInt(j.toString(), 10)].randomId === annotation.id) {
+                    const storedAnnotation: IStampAnnotation =
+                        storeObject[parseInt(k.toString(), 10)].annotations[parseInt(j.toString(), 10)] as IStampAnnotation;
+                    if (storedAnnotation != null &&
+                     storedAnnotation.randomId === liveAnnot.id) {
                         this.pdfViewer.annotationsCollection.delete(this.pdfViewerBase.documentId + '_annotations_stamp');
                         const pageIndex: number = this.pdfViewer.annotationModule.
-                            getPageCollection(storeObject, storeObject[parseInt(k.toString(), 10)].
-                                annotations[parseInt(j.toString(), 10)].pageNumber);
+                            getPageCollection(storeObject, storedAnnotation.pageNumber);
                         if (type !== 'delete') {
                             if (pageIndex != null && storeObject[parseInt(pageIndex.toString(), 10)]) {
                                 //annotObject[k].annotations[j].modifiedDate = new Date().toLocaleString();
-                                if (annotation.wrapper.children[1]) {
-                                    storeObject[parseInt(k.toString(), 10)].annotations[parseInt(j.toString(), 10)].opacity =
-                                     annotation.wrapper.children[1].style.opacity;
+                                if (liveAnnot.wrapper.children[1]) {
+                                    storedAnnotation.opacity =
+                                     liveAnnot.wrapper.children[1].style.opacity;
                                 } else {
-                                    storeObject[parseInt(k.toString(), 10)].annotations[parseInt(j.toString(), 10)].opacity =
-                                     annotation.wrapper.children[0].style.opacity;
+                                    storedAnnotation.opacity =
+                                     liveAnnot.wrapper.children[0].style.opacity;
                                 }
-                                storeObject[parseInt(k.toString(), 10)].annotations[parseInt(j.toString(), 10)].rotateAngle =
-                                 annotation.rotateAngle;
-                                storeObject[parseInt(k.toString(), 10)].annotations[parseInt(j.toString(), 10)].bounds =
-                                 { left: bounds.x, top: bounds.y, width: annotation.wrapper.actualSize.width,
-                                     height: annotation.wrapper.actualSize.height, right: bounds.right, bottom: bounds.bottom };
+                                storedAnnotation.rotateAngle =
+                                    liveAnnot.rotateAngle;
+                                storedAnnotation.bounds = {
+                                    left: bounds.x, top: bounds.y,
+                                    width: liveAnnot.wrapper.actualSize.width,
+                                    height: liveAnnot.wrapper.actualSize.height,
+                                    right: bounds.right, bottom: bounds.bottom
+                                } as IRectangleAnnotation;
                             }
                         } else {
                             storeObject[parseInt(k.toString(), 10)].annotations.splice(j, 1);
@@ -1458,67 +1649,71 @@ export class StampAnnotation {
         }
     }
 
-    private isImageData(Appearance: any): boolean {
+    private isImageData(Appearance: IStampAppearance[]): boolean {
         if (!Array.isArray(Appearance)) { return false; }
-        return Appearance.some((item: any) => (item && item.imagedata));
+        return Appearance.some((item: IStampAppearance) => !!(item && item.imagedata));
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {StampAnnotationBase} annotation - It describes about the annotation
      * @param {number} pageNumber - It describes about the page number
      * @private
      * @returns {void}
      */
-    public saveImportedStampAnnotations(annotation: any, pageNumber: number): void {
+    public saveImportedStampAnnotations(annotation: StampAnnotationBase, pageNumber: number): void {
+        // The imported payload carries members that the server model does not declare
+        // ('StampType' / 'StampByteArray' and the lower case session members).
+        const importedStamp: IImportedStampPayload = annotation as unknown as IImportedStampPayload;
         let annotationObject: IStampAnnotation = null;
         let isDynamic: boolean = false;
-        let stampAnnotation: any;
-        const stampName: any = annotation['IsDynamic'];
-        const stampType: any = annotation.StampType ? annotation.StampType : annotation.StampAnnotationtype;
-        const isImageType: boolean = !!(annotation.StampByteArray && this.isImageData(annotation.Apperarance));
-        annotation.AnnotationSettings = annotation.AnnotationSettings ? annotation.AnnotationSettings :
+        let stampAnnotation: IstampCollection;
+        const stampName: boolean = annotation['IsDynamic'];
+        const stampType: string = importedStamp.StampType ? importedStamp.StampType : importedStamp.StampAnnotationtype;
+        const isImageType: boolean = !!(importedStamp.StampByteArray && this.isImageData(importedStamp.Apperarance));
+        importedStamp.AnnotationSettings = importedStamp.AnnotationSettings ? importedStamp.AnnotationSettings :
             this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.stampSettings);
-        annotation.allowedInteractions = this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
-        if (annotation.IconName && stampName && stampType === 'Stamp' && !isImageType) {
-            stampAnnotation = this.retrieveDynamicStampAnnotation(annotation.IconName);
+        importedStamp.allowedInteractions = this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(importedStamp);
+        if (importedStamp.IconName && stampName && stampType === 'Stamp' && !isImageType) {
+            stampAnnotation = this.retrieveDynamicStampAnnotation(importedStamp.IconName);
             isDynamic = true;
-        } else if (annotation.IconName && stampType === 'Stamp' && !isImageType) {
-            stampAnnotation = this.retrievestampAnnotation(annotation.IconName);
-            if (annotation.IconName === 'Accepted' || annotation.IconName === 'Rejected') {
+        } else if (importedStamp.IconName && stampType === 'Stamp' && !isImageType) {
+            stampAnnotation = this.retrievestampAnnotation(importedStamp.IconName);
+            if (importedStamp.IconName === 'Accepted' || importedStamp.IconName === 'Rejected') {
                 const collectionData: Object[] = processPathData(stampAnnotation.pathdata);
-                stampAnnotation.pathdata = splitArrayCollection(collectionData);
+                stampAnnotation.pathdata = splitArrayCollection(collectionData) as unknown as string;
                 isDynamic = true;
             }
         }
         else {
-            annotation.AnnotationSettings = annotation.AnnotationSettings ? annotation.AnnotationSettings :
+            importedStamp.AnnotationSettings = importedStamp.AnnotationSettings ? importedStamp.AnnotationSettings :
                 this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.customStampSettings);
             annotationObject = {
-                stampAnnotationType: 'image', author: annotation.Author, modifiedDate: annotation.ModifiedDate, subject: annotation.Subject, allowedInteractions: annotation.allowedInteractions,
-                note: annotation.Note, strokeColor: annotation.StrokeColor, fillColor: annotation.FillColor,
-                opacity: annotation.Opacity, stampFillcolor: annotation.FillColor,
-                rotateAngle: annotation.RotateAngle, creationDate: annotation.ModifiedDate, pageNumber: pageNumber, icon: '', stampAnnotationPath: this.findImageData(annotation.Apperarance), randomId: 'image', isDynamicStamp: this.pdfViewerBase.isDynamicStamp, dynamicText: ' ',
-                bounds: this.calculateImagePosition(annotation.Rect, true), annotName: annotation.AnnotName, comments: this.pdfViewer.annotationModule.getAnnotationComments(annotation.Comments, annotation, annotation.Author), review: { state: annotation.State, stateModel: annotation.StateModel, author: annotation.Author, modifiedDate: annotation.ModifiedDate }, shapeAnnotationType: 'stamp',
-                annotationSelectorSettings: this.getSettings(annotation), annotationSettings: annotation.annotationSettings,
-                customData: this.pdfViewer.annotation.getCustomData(annotation), isPrint: annotation.isPrint,
-                isCommentLock: annotation.IsCommentLock, isMaskedImage: annotation.IsMaskedImage,
-                customStampName: annotation.CustomStampName, template : annotation ? annotation.template : null,
-                templateSize: annotation ? annotation.templateSize : 0, status: annotation.status,
-                annotationIndex: annotation.AnnotationIndex
+                stampAnnotationType: 'image', author: importedStamp.Author, modifiedDate: importedStamp.ModifiedDate, subject: importedStamp.Subject, allowedInteractions: importedStamp.allowedInteractions,
+                note: importedStamp.Note, strokeColor: importedStamp.StrokeColor, fillColor: importedStamp.FillColor,
+                opacity: importedStamp.Opacity, stampFillcolor: importedStamp.FillColor,
+                rotateAngle: importedStamp.RotateAngle, creationDate: importedStamp.ModifiedDate, pageNumber: pageNumber, icon: '', stampAnnotationPath: this.findImageData(importedStamp.Apperarance), randomId: 'image', isDynamicStamp: this.pdfViewerBase.isDynamicStamp, dynamicText: ' ',
+                bounds: this.calculateImagePosition(importedStamp.Rect, true), annotName: importedStamp.AnnotName, comments: this.pdfViewer.annotationModule.getAnnotationComments(importedStamp.Comments, annotation, importedStamp.Author), review: { state: importedStamp.State, stateModel: importedStamp.StateModel, author: importedStamp.Author, modifiedDate: importedStamp.ModifiedDate }, shapeAnnotationType: 'stamp',
+                annotationSelectorSettings: this.getSettings(annotation), annotationSettings: importedStamp.annotationSettings,
+                customData: this.pdfViewer.annotation.getCustomData(annotation), isPrint: importedStamp.IsPrint,
+                isCommentLock: importedStamp.IsCommentLock, isMaskedImage: importedStamp.IsMaskedImage,
+                customStampName: importedStamp.CustomStampName, template : annotation ? importedStamp.template : null,
+                templateSize: annotation ? importedStamp.templateSize : 0, status: importedStamp.status,
+                annotationIndex: importedStamp.AnnotationIndex, layer: annotation.Layer
             };
             this.pdfViewer.annotationModule.storeAnnotations(pageNumber, annotationObject, '_annotations_stamp', true);
         }
         if (stampAnnotation) {
             annotationObject = {
-                stampAnnotationType: 'path', author: annotation.Author, modifiedDate: annotation.ModifiedDate, subject: annotation.Subject,
-                note: annotation.Note, strokeColor: stampAnnotation.strokeColor, fillColor: stampAnnotation.fillColor,
-                opacity: annotation.Opacity, stampFillcolor: stampAnnotation.stampFillColor,
-                rotateAngle: annotation.RotateAngle, creationDate: annotation.ModifiedDate, pageNumber: pageNumber, icon: stampAnnotation.iconName, stampAnnotationPath: stampAnnotation.pathdata, randomId: 'stamp', isDynamicStamp: false, dynamicText: this.dynamicText,
-                bounds: this.calculateImagePosition(annotation.Rect, true), annotName: annotation.AnnotName, comments: this.pdfViewer.annotationModule.getAnnotationComments(annotation.Comments, annotation, annotation.Author), review: { state: annotation.State, stateModel: annotation.StateModel, author: annotation.Author, modifiedDate: annotation.ModifiedDate }, shapeAnnotationType: 'stamp',
-                annotationSelectorSettings: this.getSettings(annotation), annotationSettings: annotation.AnnotationSettings, customData: this.pdfViewer.annotation.getCustomData(annotation), isPrint: annotation.isPrint, isCommentLock: annotation.IsCommentLock, isMaskedImage: annotation.IsMaskedImage, customStampName: '', template : annotation ? annotation.template : null, templateSize: annotation ? annotation.templateSize : 0, status: annotation.status, annotationIndex: annotation.AnnotationIndex
+                stampAnnotationType: 'path', author: importedStamp.Author, modifiedDate: importedStamp.ModifiedDate, subject: importedStamp.Subject,
+                note: importedStamp.Note, strokeColor: stampAnnotation.strokeColor, fillColor: stampAnnotation.fillColor,
+                opacity: importedStamp.Opacity, stampFillcolor: stampAnnotation.stampFillColor,
+                rotateAngle: importedStamp.RotateAngle, creationDate: importedStamp.ModifiedDate, pageNumber: pageNumber, icon: stampAnnotation.iconName, stampAnnotationPath: stampAnnotation.pathdata, randomId: 'stamp', isDynamicStamp: false, dynamicText: this.dynamicText,
+                bounds: this.calculateImagePosition(importedStamp.Rect, true), annotName: importedStamp.AnnotName, comments: this.pdfViewer.annotationModule.getAnnotationComments(importedStamp.Comments, annotation, importedStamp.Author), review: { state: importedStamp.State, stateModel: importedStamp.StateModel, author: importedStamp.Author, modifiedDate: importedStamp.ModifiedDate }, shapeAnnotationType: 'stamp',
+                annotationSelectorSettings: this.getSettings(annotation), annotationSettings: importedStamp.AnnotationSettings, customData: this.pdfViewer.annotation.getCustomData(annotation), isPrint: importedStamp.IsPrint, isCommentLock: importedStamp.IsCommentLock, isMaskedImage: importedStamp.IsMaskedImage, customStampName: '', template : annotation ? importedStamp.template : null, templateSize: annotation ? importedStamp.templateSize : 0, status: importedStamp.status, annotationIndex: importedStamp.AnnotationIndex,
+                layer: annotation.Layer
             };
             if (isDynamic) {
-                annotationObject.dynamicText = this.findDynamicText(annotation.Apperarance, annotation.IconName);
+                annotationObject.dynamicText = this.findDynamicText(importedStamp.Apperarance, importedStamp.IconName);
                 if (annotationObject.dynamicText === '') {
                     annotationObject.dynamicText = 'By ' + annotationObject.author + ' at ' + annotationObject.creationDate;
                 }
@@ -1529,24 +1724,26 @@ export class StampAnnotation {
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {StampAnnotationBase} annotation - It describes about the annotation
      * @param {number} pageNumber - It describes about the page number
      * @private
-     * @returns {any} - any
+     * @returns {IStampAnnotation} - the stamp annotation added to the collections
      */
-    public updateStampAnnotationCollections(annotation: any, pageNumber: number): any {
-        let annotationObject: any = null;
-        let stampAnnotation: any;
-        const stampName: any = annotation['IsDynamic'];
-        annotation.allowedInteractions = annotation.AllowedInteractions ? annotation.AllowedInteractions :
-            this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
+    public updateStampAnnotationCollections(annotation: StampAnnotationBase, pageNumber: number): IStampAnnotation | undefined {
+        // The imported payload carries members that the server model does not declare.
+        const importedStamp: IImportedStampPayload = annotation as unknown as IImportedStampPayload;
+        let annotationObject: IStampAnnotation = null;
+        let stampAnnotation: IstampCollection;
+        const stampName: boolean = importedStamp.IsDynamic;
+        importedStamp.allowedInteractions = importedStamp.AllowedInteractions ? importedStamp.AllowedInteractions :
+            this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(importedStamp);
         const isImageStamp : boolean = this.stampImageData(annotation);
-        if (annotation.IconName && stampName && annotation.IconName !== 'Draft' && !isImageStamp) {
-            stampAnnotation = this.retrieveDynamicStampAnnotation(annotation.IconName);
-        } else if (annotation.IconName && !isImageStamp) {
-            stampAnnotation = this.retrievestampAnnotation(annotation.IconName);
+        if (importedStamp.IconName && stampName && importedStamp.IconName !== 'Draft' && !isImageStamp) {
+            stampAnnotation = this.retrieveDynamicStampAnnotation(importedStamp.IconName);
+        } else if (importedStamp.IconName && !isImageStamp) {
+            stampAnnotation = this.retrievestampAnnotation(importedStamp.IconName);
         } else {
-            annotation.AnnotationSettings = annotation.AnnotationSettings ? annotation.AnnotationSettings :
+            importedStamp.AnnotationSettings = importedStamp.AnnotationSettings ? importedStamp.AnnotationSettings :
                 {
                     minWidth: 0, minHeight: 0,
                     // eslint-disable-next-line security/detect-object-injection
@@ -1554,49 +1751,52 @@ export class StampAnnotation {
                     // eslint-disable-next-line security/detect-object-injection
                     maxWidth: this.pdfViewerBase.pageSize[pageNumber].width,
                     isPrint: true, isLock: false
-                };
-            if (annotation.IsLocked) {
-                annotation.AnnotationSettings.isLock = annotation.IsLocked;
+                } as AnnotationSettingsModel;
+            if (importedStamp.IsLocked) {
+                importedStamp.AnnotationSettings.isLock = importedStamp.IsLocked;
             }
             annotationObject = {
-                stampAnnotationType: 'image', annotationIndex: annotation.AnnotationIndex,
-                author: annotation.Author,
-                bounds: { left: annotation.Rect.X, top: annotation.Rect.Y,
-                    width: annotation.Rect.Width, height: annotation.Rect.Height},
-                modifiedDate: annotation.ModifiedDate, allowedInteractions: annotation.allowedInteractions,
-                note: annotation.Note, strokeColor: annotation.StrokeColor, fillColor: annotation.FillColor,
-                opacity: annotation.Opacity, stampFillcolor: annotation.StampFillColor,
-                rotateAngle: annotation.RotateAngle, pageNumber: pageNumber, randomId: 'stamp', isDynamicStamp: this.pdfViewerBase.isDynamicStamp, dynamicText: this.dynamicText,
-                annotationId: annotation.AnnotName, comments: this.pdfViewer.annotationModule.getAnnotationComments(annotation.Comments, annotation, annotation.Author), review: { state: annotation.State, stateModel: annotation.StateModel, author: annotation.Author, modifiedDate: annotation.ModifiedDate }, shapeAnnotationType: 'stamp', annotationSettings: annotation.AnnotationSettings, customData: this.pdfViewer.annotation.getCustomData(annotation),
-                isPrint: annotation.IsPrint, isMaskedImage: annotation.IsMaskedImage, customStampName: annotation.CustomStampName,
-                subject: annotation.Subject, template : annotation ? annotation.template : null,
-                templateSize: annotation ? annotation.templateSize : 0
-            };
+                stampAnnotationType: 'image', annotationIndex: importedStamp.AnnotationIndex,
+                author: importedStamp.Author,
+                bounds: { left: importedStamp.Rect.x, top: importedStamp.Rect.y,
+                    width: importedStamp.Rect.width, height: importedStamp.Rect.height},
+                modifiedDate: importedStamp.ModifiedDate, allowedInteractions: importedStamp.allowedInteractions,
+                note: importedStamp.Note, strokeColor: importedStamp.StrokeColor, fillColor: importedStamp.FillColor,
+                opacity: importedStamp.Opacity, stampFillcolor: importedStamp.StampFillColor,
+                rotateAngle: importedStamp.RotateAngle, pageNumber: pageNumber, randomId: 'stamp', isDynamicStamp: this.pdfViewerBase.isDynamicStamp, dynamicText: this.dynamicText,
+                annotationId: importedStamp.AnnotName, comments: this.pdfViewer.annotationModule.getAnnotationComments(importedStamp.Comments, annotation, importedStamp.Author), review: { state: importedStamp.State, stateModel: importedStamp.StateModel, author: importedStamp.Author, modifiedDate: importedStamp.ModifiedDate }, shapeAnnotationType: 'stamp', annotationSettings: importedStamp.AnnotationSettings, customData: this.pdfViewer.annotation.getCustomData(annotation),
+                isPrint: importedStamp.IsPrint, isMaskedImage: importedStamp.IsMaskedImage, customStampName: importedStamp.CustomStampName,
+                subject: importedStamp.Subject, template : annotation ? importedStamp.template : null,
+                templateSize: annotation ? importedStamp.templateSize : 0, layer: annotation.Layer
+            } as IStampAnnotation;
             return annotationObject;
         }
         if (stampAnnotation) {
-            annotation.AnnotationSettings = annotation.AnnotationSettings ? annotation.AnnotationSettings :
+            importedStamp.AnnotationSettings = importedStamp.AnnotationSettings ? importedStamp.AnnotationSettings :
                 this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.stampSettings);
-            if (annotation.IsLocked) {
-                annotation.AnnotationSettings.isLock = annotation.IsLocked;
+            if (importedStamp.IsLocked) {
+                importedStamp.AnnotationSettings.isLock = importedStamp.IsLocked;
             }
-            annotation.allowedInteractions = annotation.AllowedInteractions ? annotation.AllowedInteractions :
-                this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
+            importedStamp.allowedInteractions = importedStamp.AllowedInteractions ? importedStamp.AllowedInteractions :
+                this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(importedStamp);
             annotationObject = {
-                stampAnnotationType: 'path', annotationIndex: annotation.AnnotationIndex,
-                author: annotation.Author, allowedInteractions: annotation.allowedInteractions,
-                modifiedDate: annotation.ModifiedDate, subject: annotation.Subject,
-                note: annotation.Note, strokeColor: annotation.StrokeColor, fillColor: annotation.FillColor,
-                opacity: annotation.Opacity, stampFillcolor: annotation.StampFillColor,
-                rotateAngle: annotation.RotateAngle, creationDate: stampAnnotation.creationDate, pageNumber: pageNumber, icon: stampAnnotation.iconName, stampAnnotationPath: stampAnnotation.pathdata, randomId: 'stamp', isDynamicStamp: this.pdfViewerBase.isDynamicStamp, dynamicText: this.dynamicText,
-                bounds: { left: annotation.Rect.X, top: annotation.Rect.Y, width: annotation.Rect.Width, height: annotation.Rect.Height }, annotationId: annotation.AnnotName, comments: this.pdfViewer.annotationModule.getAnnotationComments(annotation.Comments, annotation, annotation.Author), review: { state: annotation.State, stateModel: annotation.StateModel, author: annotation.Author, modifiedDate: annotation.ModifiedDate }, shapeAnnotationType: 'stamp', customData: this.pdfViewer.annotation.getCustomData(annotation),
-                isPrint: annotation.IsPrint, isMaskedImage: annotation.IsMaskedImage, customStampName: '', template : annotation ? annotation.template : null, templateSize: annotation ? annotation.templateSize : 0
-            };
+                stampAnnotationType: 'path', annotationIndex: importedStamp.AnnotationIndex,
+                author: importedStamp.Author, allowedInteractions: importedStamp.allowedInteractions,
+                modifiedDate: importedStamp.ModifiedDate, subject: importedStamp.Subject,
+                note: importedStamp.Note, strokeColor: importedStamp.StrokeColor, fillColor: importedStamp.FillColor,
+                opacity: importedStamp.Opacity, stampFillcolor: importedStamp.StampFillColor,
+                rotateAngle: importedStamp.RotateAngle, creationDate: stampAnnotation.creationDate, pageNumber: pageNumber, icon: stampAnnotation.iconName, stampAnnotationPath: stampAnnotation.pathdata, randomId: 'stamp', isDynamicStamp: this.pdfViewerBase.isDynamicStamp, dynamicText: this.dynamicText,
+                bounds: { left: importedStamp.Rect.x, top: importedStamp.Rect.y, width: importedStamp.Rect.width, height: importedStamp.Rect.height }, annotationId: importedStamp.AnnotName, comments: this.pdfViewer.annotationModule.getAnnotationComments(importedStamp.Comments, annotation, importedStamp.Author), review: { state: importedStamp.State, stateModel: importedStamp.StateModel, author: importedStamp.Author, modifiedDate: importedStamp.ModifiedDate }, shapeAnnotationType: 'stamp', customData: this.pdfViewer.annotation.getCustomData(annotation),
+                isPrint: importedStamp.IsPrint, isMaskedImage: importedStamp.IsMaskedImage, customStampName: '', template : annotation ? importedStamp.template : null, templateSize: annotation ? importedStamp.templateSize : 0,
+                layer: annotation.Layer
+            } as IStampAnnotation;
             return annotationObject;
         }
+        // No stamp collection was produced - the previous 'any' return type yielded 'undefined' here.
+        return undefined;
     }
 
-    public stampImageData(annot: any): boolean
+    public stampImageData(annot: StampAnnotationBase): boolean
     {
         let isStampImage: boolean = false;
         if (annot && annot.Apperarance)
@@ -1612,11 +1812,11 @@ export class StampAnnotation {
         return isStampImage;
     }
 
-    private findImageData(Apperance: any): string {
+    private findImageData(Apperance: IStampAppearance[]): string {
         if (Apperance) {
             for (let j: number = 0; j < Apperance.length; j++) {
-                const stampShapes: any = Apperance[parseInt(j.toString(), 10)];
-                const imageData: any = stampShapes['imagedata'];
+                const stampShapes: IStampAppearance = Apperance[parseInt(j.toString(), 10)];
+                const imageData: string = stampShapes['imagedata'] as string;
                 if (imageData) {
                     return imageData;
                 }
@@ -1625,24 +1825,24 @@ export class StampAnnotation {
         return '';
     }
 
-    private findDynamicText(apperance: any, subject: string): string {
+    private findDynamicText(apperance: IStampAppearance[], subject: string): string {
         let dynamicText: string = '';
         if (apperance) {
             for (let d: number = 0; d < apperance.length; d++) {
-                const stampShapes: any = apperance[parseInt(d.toString(), 10)];
-                const stampType: any = stampShapes['type'];
-                const isImport: any = stampShapes['isImport'];
+                const stampShapes: IStampAppearance = apperance[parseInt(d.toString(), 10)];
+                const stampType: string = stampShapes['type'] as string;
+                const isImport: boolean = stampShapes['isImport'] as boolean;
                 if (stampType === 'string' && stampShapes['text'] !== undefined) {
-                    let text: any;
+                    let text: string;
                     if (!isImport) {
-                        const stampText: string = stampShapes['text'].split('(');
+                        const stampText: string[] = (stampShapes['text'] as string).split('(');
                         if (stampText[1]) {
                             text = stampText[1].split(')')[0];
                         } else {
-                            text = stampShapes['text'];
+                            text = stampShapes['text'] as string;
                         }
                     } else {
-                        text = stampShapes['text'];
+                        text = stampShapes['text'] as string;
                     }
                     if (text.toLowerCase() !== subject.toLowerCase()) {
                         dynamicText += text;
@@ -1671,7 +1871,7 @@ export class StampAnnotation {
 
     /**
      * Generates a high-quality canvas element with the text stamp.
-     * @param {any} options - Configuration options for the text stamp.
+     * @param {CustomStampTextModel} options - Configuration options for the text stamp.
      * @param {string} author - The author name displayed in the stamp.
      * @param {Date} currentDate - The date used to generate stamp content.
      * @param {number} [customWidth] - Optional custom width for the canvas.
@@ -1679,7 +1879,7 @@ export class StampAnnotation {
      * @private
      * @returns {HTMLCanvasElement} The generated canvas element containing the text stamp.
      */
-    public generateTextStamp(options: any, author: string, currentDate: Date, customWidth?: number,
+    public generateTextStamp(options: CustomStampTextModel, author: string, currentDate: Date, customWidth?: number,
                              customHeight?: number): HTMLCanvasElement {
         const dpr: number = 2;
         const displayWidth: number = customWidth || 172.5;
@@ -1691,7 +1891,7 @@ export class StampAnnotation {
         canvas.height = canvasHeight;
         canvas.style.width = displayWidth + 'px';
         canvas.style.height = displayHeight + 'px';
-        const context: any = canvas.getContext('2d');
+        const context: CanvasRenderingContext2D = canvas.getContext('2d');
         if (!context) {
             return null;
         }
@@ -1729,7 +1929,7 @@ export class StampAnnotation {
         }
         context.font = titleFont;
         const maxWidth: number = contentWidth - 8;
-        const titleMetrics: any = context.measureText(title);
+        const titleMetrics: TextMetrics = context.measureText(title);
         let adjustedTitleFontSize: number = titleFontSize;
         if (titleMetrics.width > maxWidth) {
             adjustedTitleFontSize = Math.floor(titleFontSize * (maxWidth / titleMetrics.width) * 0.95);
@@ -1749,7 +1949,7 @@ export class StampAnnotation {
             if (resolvedSubtitle) {
                 const subtitleFont: string = subtitleFontSize + 'px ' + fontFamily;
                 context.font = subtitleFont;
-                const subtitleMetrics: any = context.measureText(resolvedSubtitle);
+                const subtitleMetrics: TextMetrics = context.measureText(resolvedSubtitle);
                 let adjustedSubtitleFontSize: number = subtitleFontSize;
                 if (subtitleMetrics.width > maxWidth) {
                     adjustedSubtitleFontSize = Math.floor(subtitleFontSize * (maxWidth / subtitleMetrics.width) * 0.95);
@@ -1771,7 +1971,7 @@ export class StampAnnotation {
                 currentTitleFont = 'italic ' + currentTitleFont;
             }
             context.font = currentTitleFont;
-            const textMetrics: any = context.measureText(title);
+            const textMetrics: TextMetrics = context.measureText(title);
             const textWidth: number = textMetrics.width;
             const underlineY: number = titleY + (adjustedTitleFontSize * 0.5);
             const lineStartX: number = centerX - (textWidth / 2);
@@ -1794,7 +1994,7 @@ export class StampAnnotation {
                 currentTitleFont = 'italic ' + currentTitleFont;
             }
             context.font = currentTitleFont;
-            const textMetrics: any = context.measureText(title);
+            const textMetrics: TextMetrics = context.measureText(title);
             const textWidth: number = textMetrics.width;
             const strikeY: number = titleY;
             const lineStartX: number = centerX - (textWidth / 2);
@@ -1813,7 +2013,7 @@ export class StampAnnotation {
 
     /**
      * Generates a high-quality base64 PNG image from text stamp options.
-     * @param {any} options - Configuration options for the text stamp.
+     * @param {CustomStampTextModel} options - Configuration options for the text stamp.
      * @param {string} author - The author name displayed in the stamp.
      * @param {Date} currentDate - The date used to generate stamp content.
      * @param {number} [customWidth] - Optional custom width for the canvas.
@@ -1821,7 +2021,8 @@ export class StampAnnotation {
      * @private
      * @returns {string} The generated canvas element containing the text stamp.
      */
-    public generateTextStampBase64(options: any, author: string, currentDate: Date, customWidth?: number, customHeight?: number): string {
+    public generateTextStampBase64(options: CustomStampTextModel, author: string, currentDate: Date,
+                                   customWidth?: number, customHeight?: number): string {
         const canvas: HTMLCanvasElement = this.generateTextStamp(
             options, author, currentDate, customWidth, customHeight
         );
@@ -1833,7 +2034,7 @@ export class StampAnnotation {
 
     /**
      * Draws a rounded rectangle on canvas
-     * @param {any} ctx - The canvas rendering context used for drawing.
+     * @param {CanvasRenderingContext2D} ctx - The canvas rendering context used for drawing.
      * @param {number} x - The x-coordinate of the rectangle.
      * @param {number} y - The y-coordinate of the rectangle.
      * @param {number} width - The width of the rectangle.
@@ -1843,7 +2044,7 @@ export class StampAnnotation {
      * @private
      * @returns {void}
      */
-    private drawRoundedRect(ctx: any, x: number, y: number, width: number, height: number,
+    private drawRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number,
                             radius: number, fillColor: string): void {
         ctx.fillStyle = fillColor;
         ctx.beginPath();
@@ -1914,7 +2115,7 @@ export class StampAnnotation {
         if (!format) {
             return '';
         }
-        const pad: any = (n: number): string => {
+        const pad: (n: number) => string = (n: number): string => {
             return n < 10 ? '0' + n : '' + n;
         };
         const months: string[] = ['January', 'February', 'March', 'April', 'May', 'June',
@@ -1963,13 +2164,13 @@ export class StampAnnotation {
         this.dynamicText = null;
     }
 
-    private getAnnotations(pageIndex: number, shapeAnnotations: any[]): any[] {
-        let annotationCollection: any[];
+    private getAnnotations(pageIndex: number, shapeAnnotations: IStampAnnotation[]): IStampAnnotation[] {
+        let annotationCollection: IStampAnnotation[];
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_stamp');
         if (storeObject) {
             const index: number = this.pdfViewer.annotationModule.getPageCollection(storeObject, pageIndex);
             if (index != null && storeObject[parseInt(index.toString(), 10)]) {
-                annotationCollection = storeObject[parseInt(index.toString(), 10)].annotations;
+                annotationCollection = storeObject[parseInt(index.toString(), 10)].annotations as IStampAnnotation[];
             } else {
                 annotationCollection = shapeAnnotations;
             }
@@ -1982,13 +2183,14 @@ export class StampAnnotation {
     /**
      * @param {string} property - It describes about the property
      * @param {number} pageNumber - It describes about the page number
-     * @param {any} annotationBase - It describes about the annotation base
-     * @param {any} toolMoved - It describes about the tool moved
+     * @param {PdfAnnotationBaseModel} annotationBase - It describes about the annotation base
+     * @param {boolean} toolMoved - It describes about the tool moved
      * @private
      * @returns {IStampAnnotation} - IStampAnnotation
      */
-    public modifyInCollection(property: string, pageNumber: number, annotationBase: any, toolMoved?: any): IStampAnnotation {
-        if (!isNullOrUndefined(annotationBase.formFieldAnnotationType) && annotationBase.formFieldAnnotationType !== ''){
+    public modifyInCollection(property: string, pageNumber: number, annotationBase: PdfAnnotationBaseModel,
+                              toolMoved?: boolean): IStampAnnotation {
+        if (!isNullOrUndefined(annotationBase.formFieldAnnotationType as string) && (annotationBase.formFieldAnnotationType as string) !== ''){
             this.pdfViewer.annotationModule.isFormFieldShape = true;
         }
         else{
@@ -2015,12 +2217,12 @@ export class StampAnnotation {
                         }
                         pageAnnotations[parseInt(i.toString(), 10)].modifiedDate =
                             this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTime();
-                    }
-                    if (annotationBase.hasPdfAppearance) {
-                        pageAnnotations[parseInt(i.toString(), 10)].hasPdfAppearance = annotationBase.hasPdfAppearance;
-                        pageAnnotations[parseInt(i.toString(), 10)].isAppearanceStale = annotationBase.isAppearanceStale;
-                        pageAnnotations[parseInt(i.toString(), 10)].templateAppearanceImage = annotationBase.templateAppearanceImage;
-                        pageAnnotations[parseInt(i.toString(), 10)].templateAppearanceId = annotationBase.templateAppearanceId;
+                        if (annotationBase.hasPdfAppearance) {
+                            pageAnnotations[parseInt(i.toString(), 10)].hasPdfAppearance = annotationBase.hasPdfAppearance;
+                            pageAnnotations[parseInt(i.toString(), 10)].isAppearanceStale = annotationBase.isAppearanceStale;
+                            pageAnnotations[parseInt(i.toString(), 10)].templateAppearanceImage = annotationBase.templateAppearanceImage;
+                            pageAnnotations[parseInt(i.toString(), 10)].templateAppearanceId = annotationBase.templateAppearanceId;
+                        }
                     }
                     else if (property === 'delete') {
                         currentAnnotObject = pageAnnotations.splice(i, 1)[0];
@@ -2061,7 +2263,7 @@ export class StampAnnotation {
     /**
      * This method used to add annotations with using programmatically.
      *
-     * @param {any} annotationObject - It describes type of annotation object
+     * @param {CustomStampSettingsModel | StampSettingsModel} annotationObject - It describes type of annotation object
      * @param {IPoint} offset - It describes about the annotation bounds or location
      * @param {number} pageNumber - It describes about the annotation page number
      * @param {DynamicStampItem} dynamicStampItem - It describe which type of dynamic stamp
@@ -2070,14 +2272,14 @@ export class StampAnnotation {
      * @returns {object} - onject
      * @private
      */
-    public updateAddAnnotationDetails(annotationObject: any, offset: IPoint, pageNumber: number ,
+    public updateAddAnnotationDetails(annotationObject: CustomStampSettingsModel | StampSettingsModel, offset: IPoint, pageNumber: number ,
                                       dynamicStampItem?: DynamicStampItem, signStampItem?: SignStampItem,
-                                      standardBusinessStampItem?: StandardBusinessStampItem): Object
-    {
+                                      standardBusinessStampItem?: StandardBusinessStampItem): object {
+        //Creating new object if annotationObject is null
         //Creating new object if annotationObject is null
         if (!annotationObject)
         {
-            annotationObject = {offset: { x: 10, y: 10}, pageNumber: 0, width: undefined, height: undefined};
+            annotationObject = {offset: { x: 10, y: 10}, pageNumber: 0, width: undefined, height: undefined} as CustomStampSettingsModel;
             offset = annotationObject.offset;
         }
         else if (!annotationObject.offset)
@@ -2094,17 +2296,19 @@ export class StampAnnotation {
         const annotationName: string = this.pdfViewer.annotation.createGUID();
         const page: number = pageNumber;
         //Creating annotation settings
-        const stampAnnotations: any = [];
+        const stampAnnotations: StampAnnotationBase[] = [];
         let stampName: string = '';
         let stampAnnotationtype: string = 'Stamp';
-        const apperarance: any = [];
+        const apperarance: IStampAppearance[] = [];
         let isDynamic: boolean = false;
         let author: string =  annotationObject.author ? annotationObject.author : 'Guest';
-        const annotationSelectorSettings: any = this.pdfViewer.annotationSelectorSettings;
+        const annotationSelectorSettings: AnnotationSelectorSettingsModel = this.pdfViewer.annotationSelectorSettings;
         this.updateStampSelectorSettings(annotationSelectorSettings);
-        const annotationSettings: any = this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.stampSettings);
-        author = author ? author : this.pdfViewer.annotationModule.updateAnnotationAuthor('stamp', annotationSettings.annotationSubType);
-        const allowedInteractions: any = this.pdfViewer.stampSettings.allowedInteractions ?
+        const annotationSettings: AnnotationSettingsModel =
+            this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.stampSettings);
+        author = author ? author : this.pdfViewer.annotationModule.updateAnnotationAuthor(
+            'stamp', (annotationSettings as IImportedStampPayload).annotationSubType);
+        const allowedInteractions: AllowedInteraction[] = this.pdfViewer.stampSettings.allowedInteractions ?
             this.pdfViewer.stampSettings.allowedInteractions : this.pdfViewer.annotationSettings.allowedInteractions;
         annotationSettings.isLock = annotationObject.isLock ? annotationObject.isLock : annotationSettings.isLock;
         annotationSettings.minHeight = annotationObject.minHeight ? annotationObject.minHeight : annotationSettings.minHeight;
@@ -2112,18 +2316,20 @@ export class StampAnnotation {
         annotationSettings.maxWidth = annotationObject.maxWidth ? annotationObject.maxWidth : annotationSettings.maxWidth;
         annotationSettings.maxHeight = annotationObject.maxHeight ? annotationObject.maxHeight : annotationSettings.maxHeight;
         //checking the stamp is custom and Updating the string and datetime values for dynamic stamp
-        if (annotationObject.customStamps && annotationObject.customStamps[0].customStampName)
+        const customStamps: CustomStampModel[] = (annotationObject as CustomStampSettingsModel).customStamps;
+        if (customStamps && customStamps[0].customStampName)
         {
             apperarance[0] = {
-                imagedata: annotationObject.customStamps[0].customStampImageSource,
+                imagedata: (annotationObject as CustomStampSettingsModel).customStamps[0].customStampImageSource,
                 isImport: true};
-            this.customStampName = annotationObject.customStamps[0].customStampName;
-            this.pdfViewerBase.customStampCollection.push(annotationObject.customStamps[0]);
+            this.customStampName = (annotationObject as CustomStampSettingsModel).customStamps[0].customStampName;
+            this.pdfViewerBase.customStampCollection.push(customStamps[0] as { customStampName: string; customStampImageSource: string });
             stampAnnotationtype = 'Image';
             annotationObject.width = annotationObject.width ? annotationObject.width : 100;
             annotationObject.height = annotationObject.height ? annotationObject.height : 100;
         }
-        else if (annotationObject.customTextStamps && annotationObject.customTextStamps[0].title)
+        else if ((annotationObject as CustomStampSettingsModel).customTextStamps &&
+            (annotationObject as CustomStampSettingsModel).customTextStamps[0].title)
         {
             const textAuthor: string = annotationObject.author ? annotationObject.author
                 : (this.pdfViewer.annotationSettings && this.pdfViewer.annotationSettings.author ? this.pdfViewer.annotationSettings.author
@@ -2131,7 +2337,7 @@ export class StampAnnotation {
                         ? this.pdfViewer.customStampSettings.author : 'Guest'));
             annotationObject.width = annotationObject.width ? annotationObject.width : 172.5;
             annotationObject.height = annotationObject.height ? annotationObject.height : 56.8845;
-            const userOptions: CustomStampTextModel = annotationObject.customTextStamps[0] || {};
+            const userOptions: CustomStampTextModel = (annotationObject as CustomStampSettingsModel).customTextStamps[0] || {};
             const defaultOptions: CustomStampTextModel = {
                 title: '',
                 fontFamily: 'Calibri',
@@ -2150,34 +2356,35 @@ export class StampAnnotation {
                 annotationObject.width,
                 annotationObject.height
             );
-            annotationObject.customData = mergedOptions;
+            (annotationObject as StampSettingsModel).customData = mergedOptions;
             apperarance[0] = {
                 imagedata: textBase64,
                 isImport: true
             };
             stampAnnotationtype = 'Image';
-            this.customStampName = annotationObject.customTextStamps[0].title;
-            if (this.pdfViewerBase.customTextStampCollection
-                && this.pdfViewer.toolbarModule.annotationToolbarModule.isCustomTextStampInitialized) {
+            this.customStampName = (annotationObject as CustomStampSettingsModel).customTextStamps[0].title;
+            if (this.pdfViewerBase.customTextStampCollection &&
+                this.pdfViewer.toolbarModule.annotationToolbarModule.isCustomTextStampInitialized) {
                 const uniqueCustomStampName: string = this.pdfViewerBase.getCustomTextStampItemId(
-                    annotationObject.customTextStamps[0].title);
+                    (annotationObject as CustomStampSettingsModel).customTextStamps[0].title);
                 this.pdfViewerBase.customTextStampCollection.push({
                     customStampName: uniqueCustomStampName,
-                    customStampText: annotationObject.customTextStamps[0],
-                    customStampTitle: annotationObject.customTextStamps[0].title || ''
+                    customStampText: (annotationObject as CustomStampSettingsModel).customTextStamps[0],
+                    customStampTitle: (annotationObject as CustomStampSettingsModel).customTextStamps[0].title || ''
                 });
             }
             if (!this.pdfViewer.customStampSettings) {
                 this.pdfViewer.customStampSettings = {};
             }
-            if (!(this.pdfViewer.customStampSettings as any).customTextStamps) {
-                (this.pdfViewer.customStampSettings as any).customTextStamps = [];
+            const customStampSettings: IImportedStampPayload = this.pdfViewer.customStampSettings;
+            if (!customStampSettings.customTextStamps) {
+                customStampSettings.customTextStamps = [];
             }
-            (this.pdfViewer.customStampSettings as any).customTextStamps.push(annotationObject.customTextStamps[0]);
+            customStampSettings.customTextStamps.push((annotationObject as CustomStampSettingsModel).customTextStamps[0]);
         }
         else if (dynamicStampItem)
         {
-            let dateTime: any = [];
+            let dateTime: string[] = [];
             dateTime = currentDateString.split(' ');
             stampName = dynamicStampItem.toString();
             apperarance[0] = {baseFontName: 'Helvetica-BoldOblique', currentFontname: '95b303ab-d397-438a-83af-e2ff8a9900f1', fontSize: 10, isImport: true, text: 'By ' + author + ' at ' + dateTime[1] + dateTime[2] + ' , ' + dateTime[0], type: 'string'};
@@ -2256,19 +2463,20 @@ export class StampAnnotation {
             }
         }
         //Creating Annotation objects with it's proper properties
-        const stickyNotes: any = {
+        const stickyNotes: IStampRequestPayload = {
             AllowedInteractions: annotationObject.allowedInteractions ? annotationObject.allowedInteractions : allowedInteractions,
             AnnotName: annotationName,
             AnnotType: 'stamp',
-            AnnotationSelectorSettings: annotationObject.annotationSelectorSettings ?
-                annotationObject.annotationSelectorSettings : annotationSelectorSettings,
+            AnnotationSelectorSettings: (annotationObject as StampSettingsModel).annotationSelectorSettings ?
+                (annotationObject as StampSettingsModel).annotationSelectorSettings : annotationSelectorSettings,
             AnnotationSettings: annotationSettings,
             Apperarance: apperarance ? apperarance : null,
             Author: author,
-            Comments: null,
+            Comments: null as PopupAnnotationBase[],
             CreatedDate: currentDateString,
-            CustomData: annotationObject.customData ? annotationObject.customData : null,
-            ExistingCustomData: null,
+            CustomData: (annotationObject as StampSettingsModel).customData ?
+                (annotationObject as StampSettingsModel).customData : null,
+            ExistingCustomData: null as string,
             FillColor: '#192760',
             Icon: 0,
             IsCommentLock: false,
@@ -2276,12 +2484,12 @@ export class StampAnnotation {
             IsLocked : annotationObject.isLock ? annotationObject.isLock : false,
             IsPrint: !isNullOrUndefined(annotationObject.isPrint) ? annotationObject.isPrint : true,
             ModifiedDate: '',
-            Name: null,
+            Name: null as string,
             Note: '',
             Opacity: !isNullOrUndefined(annotationObject.opacity) ? annotationObject.opacity : 1,
             Rect: {X: offset.x, Y: offset.y, Width: annotationObject.width, Height: annotationObject.height,
                 Left: offset.x, Top: offset.y, Location: {X: offset.x, Y: offset.y},
-                Size: {Height: annotationObject.height, IsEmpty: false, Width: annotationObject.width}},
+                Size: {Height: annotationObject.height, IsEmpty: false, Width: annotationObject.width}} as unknown as Rect,
             RotateAngle: 0,
             StampAnnotationtype: stampAnnotationtype,
             State: '',
@@ -2290,12 +2498,14 @@ export class StampAnnotation {
             Status: AnnotationStatus.NewlyAdded,
             IconName : stampName,
             Subject: annotationObject.subject ? annotationObject.subject : stampName,
-            matrix: null,
+            matrix: null as object,
             CustomStampName: this.customStampName ? this.customStampName : '',
             pageNumber: page};
-
+        if (!isNullOrUndefined(annotationObject.layer) && annotationObject.layer.layerId !== '') {
+            stickyNotes.Layer = annotationObject.layer.layerId;
+        }
         //Adding the annotation object to an array and return it
-        stampAnnotations[0] = stickyNotes;
+        stampAnnotations[0] = stickyNotes as StampAnnotationBase;
         return {stampAnnotations};
     }
 
@@ -2338,13 +2548,13 @@ export class StampAnnotation {
         }
     }
     /**
-     * @param {any} annot - It describes about the annotaion properties
-     * @param {any} annotation - It describes about the annotation
+     * @param {PdfAnnotationBaseModel} annot - It describes about the annotaion properties
+     * @param {IStampAnnotation} annotation - It describes about the annotation
      * @private
      * @returns {void}
      */
-    public triggerAnnotationAdd(annot: any , annotation: any): void {
-        const settings: any = {
+    public triggerAnnotationAdd(annot: PdfAnnotationBaseModel, annotation: IStampAnnotation): void {
+        const settings: object = {
             opacity: annot.opacity, borderColor: annot.strokeColor, borderWidth: annot.thickness, author: annotation.author,
             subject: annotation.subject, modifiedDate: annotation.modifiedDate,
             fillColor: annot.fillColor, fontSize: annot.fontSize, width: annot.bounds.width,
@@ -2354,7 +2564,7 @@ export class StampAnnotation {
         this.pdfViewer.fireAnnotationAdd(annot.pageIndex, annot.annotName, 'Stamp', annot.bounds, settings);
     }
 
-    private updateStampSelectorSettings(annotationSelectorSettings: any): void {
+    private updateStampSelectorSettings(annotationSelectorSettings: AnnotationSelectorSettingsModel): void {
         if (this.pdfViewer.stampSettings.annotationSelectorSettings && this.pdfViewer.stampSettings.annotationSelectorSettings.resizerFillColor !== '#FF4081') {
             annotationSelectorSettings.resizerFillColor = this.pdfViewer.stampSettings.annotationSelectorSettings.resizerFillColor;
         }
@@ -2415,7 +2625,7 @@ export class StampAnnotation {
                 annotationSelectorSettings.selectorLineDashArray : [];
         }
         if (this.pdfViewer.stampSettings.annotationSelectorSettings &&
-            this.pdfViewer.stampSettings.annotationSelectorSettings.resizerLocation !== 3) {
+            (this.pdfViewer.stampSettings.annotationSelectorSettings.resizerLocation as number) !== 3) {
             annotationSelectorSettings.resizerLocation =
                 this.pdfViewer.stampSettings.annotationSelectorSettings.resizerLocation;
         }
@@ -2426,17 +2636,20 @@ export class StampAnnotation {
     }
     /**
      * Prepare stamp annotation for XFDF export by applying save transformations
-     * @param {any} annotation - annotation object
+     * @param {PdfAnnotationBaseModel} annotation - annotation object
      * @private
      * @returns {void}
      */
-    public stringifyStampAnnotation(annotation: any): void {
-        if ((this.pdfViewer.nameTable as any)[annotation.annotationName]) {
-            annotation.wrapperBounds = (this.pdfViewer.nameTable as any)[annotation.annotationName].wrapper.bounds;
+    public stringifyStampAnnotation(annotation: PdfAnnotationBaseModel): void {
+        // The XFDF export payload carries 'annotationName' and the serialised 'wrapperBounds'.
+        const exportAnnot: IStampDrawingAnnotation = annotation as IStampDrawingAnnotation;
+        if (this.pdfViewer.nameTable[exportAnnot.annotationName]) {
+            exportAnnot.wrapperBounds = this.pdfViewer.nameTable[exportAnnot.annotationName].wrapper.bounds;
         }
-        annotation.bounds = JSON.stringify(this.pdfViewer.annotation.getBounds(annotation.bounds, annotation.pageIndex));
-        const author: string = annotation.author;
-        annotation.author = !isNullOrUndefined(author) ? author : 'Guest';
+        setSerializedMember(exportAnnot, 'bounds',
+                            JSON.stringify(this.pdfViewer.annotation. getBounds(exportAnnot.bounds, exportAnnot.pageIndex)));
+        const author: string = exportAnnot.author;
+        exportAnnot.author = !isNullOrUndefined(author) ? author : 'Guest';
     }
 
 }

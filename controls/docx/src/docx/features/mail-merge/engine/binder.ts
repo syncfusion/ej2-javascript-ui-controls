@@ -11,6 +11,11 @@ import { MergeRun, RecordFrame } from './run';
 import { MergeFieldInfo, isBeginPrefix, isEndPrefix } from './scan';
 
 /** Result of looking up a field's value. */
+/**
+ * Lookup.
+ *
+ * @private
+ */
 export interface Lookup {
     /** The column/name exists in the data source. */
     found: boolean;

@@ -4,7 +4,9 @@ import { Bookmark, BookmarkEnd, BookmarkStart } from '../bookmarks/index';
 import { WordDocument } from '../document/document';
 import { Paragraph } from '../document/paragraph';
 import { ParagraphItem } from '../document/paragraph-item';
-import { TextBodyPart, WordDocumentPart, copyParagraphItems, rememberSectionSource } from './body-parts';
+import { TextBodyPart, WordDocumentPart, copyParagraphItems, partSourceOf, rememberPartSource, rememberSectionSource, sectionSourceOf, copyPartSection, withoutStyleImport } from './body-parts';
+import { styleCollectionFor, Style, StyleCollection, parseDocxStyle, DocxStyle } from '../styles/index';
+import { OpenXmlElement, serializeXml } from '../../core/xml/index';
 import { BlockContent } from '../document/paragraph';
 import { bodyItemToBlock } from '../document/body-item-adapters';
 import { Body } from '../document/body';
@@ -21,7 +23,7 @@ import { BreakType, TextRange, WireRunGroup } from '../document/text-range';
 /**
  * Kinds of inline item that {@link BookmarksNavigator.insertParagraphItem} can create.
  *
- * @public
+ * @private
  */
 export enum ParagraphItemType {
     /** An inline drawing shape (rectangle, 100 x 100 points). */
@@ -449,7 +451,6 @@ export class BookmarksNavigator {
      * @param {WordDocumentPart} documentPart - The document part used to replace the bookmark content.
      * @returns {void} Nothing is returned.
      * @throws DocxError `navigation/no-bookmark-selected` when no bookmark is selected.
-     * @throws DocxError `content/unsupported` when the part has more than one section.
      * @public
      */
     replaceContent(documentPart: WordDocumentPart): void {
@@ -457,16 +458,124 @@ export class BookmarksNavigator {
         if (documentPart === undefined || documentPart === null) {
             throw new InvalidArgumentError('documentPart is required');
         }
-        if (documentPart.sections.length > 1) {
-            throw new DocxError('content/unsupported', 'Replacing with several sections is not supported yet');
-        }
-        const part: TextBodyPart = new TextBodyPart();
-        if (documentPart.sections.length === 1) {
-            for (const item of documentPart.sections[0].body.items.toArray()) {
+        const sections: Section[] = documentPart.sections;
+        const parts: TextBodyPart[] = sections.map((section: Section): TextBodyPart => {
+            const part: TextBodyPart = new TextBodyPart();
+            for (const item of section.body.items.toArray()) {
                 part.copy(item, true);
             }
+            return part;
+        });
+        withoutStyleImport(this.document, (): void => {
+            if (parts.length <= 1) {
+                this.replaceBookmarkContent(parts.length === 1 ? parts[0] : new TextBodyPart());
+                return;
+            }
+            this.deleteRange(true, true);
+            parts.forEach((part: TextBodyPart, i: number): void => {
+                this.insertTextBodyPart(part);
+                if (i < parts.length - 1) {
+                    this.startSectionAtBookmarkEnd(sections[i + 1]);
+                }
+            });
+        });
+        const source: WordDocument | undefined = sections.length > 0 ? sectionSourceOf(sections[0]) : undefined;
+        if (source !== undefined) {
+            parts.forEach((part: TextBodyPart): void => this.importStyles(source, part));
         }
-        this.replaceBookmarkContent(part);
+    }
+
+    // Ends the current section at the bookmark end and starts a new one, with the properties of `source`,
+    // holding everything that follows.
+    private startSectionAtBookmarkEnd(source: Section): void {
+        const { paragraph, index }: Cursor = this.cursor();
+        const body: Body = this.bodyOf(paragraph);
+        const sections: Section[] = this.document.sections.asArray().slice();
+        const owner: Section | undefined = sections.find((section: Section): boolean => section.body === body);
+        if (owner === undefined) {
+            throw new DocxError('content/unsupported', 'Replacing content with several sections is only supported in a section body');
+        }
+        const following: BodyItem[] = body.items.toArray().slice(body.items.indexOf(paragraph) + 1);
+        const tail: Paragraph = body.items.insert(body.items.indexOf(paragraph) + 1, new Paragraph(undefined));
+        copyParagraphProps(paragraph, tail);
+        copyListProps(paragraph, tail);
+        let at: number = 0;
+        for (const item of paragraph.items.snapshot().slice(index)) {
+            paragraph.items.remove(item);
+            tail.items.insert(at++, item);
+        }
+        const blocks: BlockContent[] = [tail, ...following].map((item: BodyItem): BlockContent => {
+            body.items.remove(item);
+            return bodyItemToBlock(item);
+        });
+        const created: Section = this.document.sections.add(copyPartSection(source, blocks, this.document));
+        sections.splice(sections.indexOf(owner) + 1, 0, created);
+        this.document.sections.replaceAll(sections);
+    }
+
+    // The pasted content keeps the look it had in its own document: the source definition of every
+    // paragraph style it uses replaces a different definition of the same style in this document.
+    private importStyles(source: WordDocument, part: TextBodyPart): void {
+        const from: StyleCollection = styleCollectionFor(source);
+        const to: StyleCollection = styleCollectionFor(this.document);
+        const ids: Set<string> = new Set<string>();
+        for (const item of part.bodyItems.toArray()) {
+            if (item instanceof Paragraph && item.styleId !== undefined) {
+                ids.add(item.styleId);
+            }
+        }
+        // Replacing a style clears the references other styles hold to it, so they are put back at the end.
+        const refs: Map<string, Array<string | undefined>> = new Map<string, Array<string | undefined>>();
+        const refsOf: (style: Style) => Array<string | undefined> = (style: Style): Array<string | undefined> =>
+            [style.basedOnId, style.nextStyleId, style.linkStyleId];
+        for (const existing of to.stylesInOrder()) {
+            refs.set(existing.styleId, refsOf(existing));
+        }
+        const copy: (id: string | undefined) => void = (id: string | undefined): void => {
+            const style: Style | undefined = id === undefined ? undefined : from.getStyle(id);
+            if (style === undefined || id === undefined) {
+                return;
+            }
+            const element: OpenXmlElement = style.toDocxStyle().serialize();
+            const current: Style | undefined = to.getStyle(id);
+            if (current !== undefined) {
+                if (serializeXml(element) === serializeXml(current.toDocxStyle().serialize())) {
+                    return;
+                }
+                to.remove(id);
+            }
+            const shell: DocxStyle | undefined = parseDocxStyle(element);
+            if (shell !== undefined) {
+                to.addStyle(shell);
+                refs.set(id, refsOf(style));
+            }
+        };
+        for (const id of ids) {
+            const style: Style | undefined = from.getStyle(id);
+            copy(id);
+            if (style !== undefined) {
+                copy(style.basedOnId);
+                copy(style.linkStyleId);
+            }
+        }
+        for (const style of to.stylesInOrder()) {
+            const saved: Array<string | undefined> | undefined = refs.get(style.styleId);
+            if (saved === undefined) {
+                continue;
+            }
+            const base: string | undefined = saved[0];
+            const next: string | undefined = saved[1];
+            const link: string | undefined = saved[2];
+            if (style.basedOnId === undefined && base !== undefined && to.getStyle(base) !== undefined) {
+                style.applyBaseStyle(base);
+            }
+            if (style.nextStyleId === undefined && next !== undefined && to.getStyle(next) !== undefined) {
+                style.nextStyleId = next;
+            }
+            if (style.linkStyleId === undefined && link !== undefined && to.getStyle(link) !== undefined) {
+                style.linkStyleId = link;
+            }
+        }
     }
 
     /**
@@ -537,12 +646,16 @@ export class BookmarksNavigator {
             let at: number = 0;
             if (last instanceof Paragraph) {
                 copyParagraphProps(last, lower);
+                copyListProps(last, lower);
                 for (const item of copyParagraphItems(last)) {
                     lower.items.insert(at++, item);
                 }
             }
             if (tail.some((item: ParagraphItem): boolean => !isMarker(item))) {
                 copyParagraphProps(target, lower);
+                if (target.numId !== undefined) {
+                    copyListProps(target, lower);
+                }
             }
             for (const item of tail) {
                 target.items.remove(item);
@@ -564,6 +677,10 @@ export class BookmarksNavigator {
         for (let i: number = from; i < to; i++) {
             // eslint-disable-next-line security/detect-object-injection -- integer index into a local array, not a user-controlled property name
             body.items.insert(insertAt++, source[i].clone());
+        }
+        const origin: WordDocument | undefined = partSourceOf(bodyPart);
+        if (origin !== undefined && origin !== this.document) {
+            this.importStyles(origin, bodyPart);
         }
     }
 
@@ -801,7 +918,9 @@ export class BookmarksNavigator {
      * @public
      */
     getBookmarkContent(): TextBodyPart {
-        return this.copyRange().part;
+        const part: TextBodyPart = this.copyRange().part;
+        rememberPartSource(part, this.document);
+        return part;
     }
 
     /**
@@ -819,31 +938,71 @@ export class BookmarksNavigator {
      *
      * @returns {WordDocumentPart} The copied content.
      * @throws DocxError `navigation/no-bookmark-selected` when no bookmark is selected.
-     * @throws DocxError `content/unsupported` for ranges that are not inside one section body.
+     * @throws DocxError `content/unsupported` for ranges that are not inside section bodies.
      * @public
      */
     getContent(): WordDocumentPart {
-        const range: RangeCopy = this.copyRange();
-        let owner: Section | undefined;
-        for (let i: number = 0; i < this.document.sections.count; i++) {
-            // eslint-disable-next-line security/detect-object-injection -- integer index into a local array, not a user-controlled property name
-            if (this.document.sections[i].body === range.body) {
+        const bookmark: Bookmark = this.requireSelected();
+        const first: Paragraph | undefined = bookmark.bookmarkStart.ownerParagraph;
+        const last: Paragraph | undefined = this.requireEnd(bookmark).ownerParagraph;
+        const firstBody: Body | undefined = first === undefined ? undefined : first.ownerTextBody;
+        const lastBody: Body | undefined = last === undefined ? undefined : last.ownerTextBody;
+        const sections: Section[] = this.document.sections.asArray().slice();
+        const from: number = sections.findIndex((section: Section): boolean => section.body === firstBody);
+        const to: number = sections.findIndex((section: Section): boolean => section.body === lastBody);
+        const part: WordDocumentPart = new WordDocumentPart();
+        if (first !== undefined && last !== undefined && firstBody !== undefined && from >= 0 && to > from) {
+            for (let k: number = from; k <= to; k++) {
                 // eslint-disable-next-line security/detect-object-injection -- integer index into a local array, not a user-controlled property name
-                owner = this.document.sections[i];
+                const owner: Section = sections[k];
+                const items: TextBodyPart = this.copySectionRange(owner.body, k === from ? first : undefined, k === to ? last : undefined);
+                part.sections.push(this.partSection(owner, items));
             }
+            return part;
         }
+        const range: RangeCopy = this.copyRange();
+        const owner: Section | undefined = sections.find((section: Section): boolean => section.body === range.body);
         if (owner === undefined) {
             throw new DocxError('content/unsupported', 'Reading content outside a section body is not supported yet');
         }
+        part.sections.push(this.partSection(owner, range.part));
+        return part;
+    }
+
+    // Moves the copied items into a detached section that keeps the page setup of `owner`.
+    private partSection(owner: Section, items: TextBodyPart): Section {
         const blocks: BlockContent[] = [];
-        for (const item of range.part.bodyItems.toArray()) {
-            range.part.bodyItems.remove(item);
+        for (const item of items.bodyItems.toArray()) {
+            items.bodyItems.remove(item);
             blocks.push(bodyItemToBlock(item));
         }
         const section: Section = owner.cloneWithBlocks(blocks);
-        const part: WordDocumentPart = new WordDocumentPart();
         rememberSectionSource(section, this.document);
-        part.sections.push(section);
+        return section;
+    }
+
+    // Copies the part of one section body that the bookmark covers: from the start paragraph (after the start
+    // marker) when `first` is given, to the end paragraph (before the end marker) when `last` is given.
+    private copySectionRange(body: Body, first: Paragraph | undefined, last: Paragraph | undefined): TextBodyPart {
+        const bookmark: Bookmark = this.requireSelected();
+        const from: number = first === undefined ? 0 : body.items.indexOf(first);
+        const to: number = last === undefined ? body.items.length - 1 : body.items.indexOf(last);
+        const part: TextBodyPart = new TextBodyPart();
+        for (let i: number = from; i <= to; i++) {
+            // eslint-disable-next-line security/detect-object-injection -- integer index into a local array, not a user-controlled property name
+            const source: BodyItem = body.items[i];
+            const copy: BodyItem = source.clone();
+            part.bodyItems.add(copy);
+            if (copy instanceof Paragraph && source instanceof Paragraph) {
+                const trimStart: number = source === first ? source.items.indexOf(bookmark.bookmarkStart) + 1 : 0;
+                const trimEnd: number = source === last ? source.items.indexOf(this.requireEnd(bookmark)) : source.items.length;
+                for (let k: number = copy.items.length - 1; k >= 0; k--) {
+                    if (k < trimStart || k >= trimEnd) {
+                        copy.items.removeAt(k);
+                    }
+                }
+            }
+        }
         return part;
     }
 
@@ -867,18 +1026,23 @@ export class BookmarksNavigator {
         if (body === undefined || last.ownerTextBody !== body) {
             throw new DocxError('content/unsupported', 'Reading content across bodies is not supported yet');
         }
-        const from: number = body.items.indexOf(first);
-        const to: number = body.items.indexOf(last);
-        const startAt: number = first.items.indexOf(start);
-        const endAt: number = last.items.indexOf(end);
+        const part: TextBodyPart = this.copyItems(body, body.items.indexOf(first), body.items.indexOf(last), start, end);
+        return { body, part };
+    }
+
+    // Clones body items `from..to`; the first and last paragraph are trimmed to the markers when given.
+    private copyItems(body: Body, from: number, to: number, start: BookmarkStart | undefined, end: BookmarkEnd | undefined): TextBodyPart {
         const part: TextBodyPart = new TextBodyPart();
         for (let i: number = from; i <= to; i++) {
             // eslint-disable-next-line security/detect-object-injection -- integer index into a local array, not a user-controlled property name
-            const copy: BodyItem = body.items[i].clone();
+            const original: BodyItem = body.items[i];
+            const copy: BodyItem = original.clone();
             part.bodyItems.add(copy);
-            if (copy instanceof Paragraph) {
-                const trimEnd: number = i === to ? endAt : copy.items.length;
-                const trimStart: number = i === from ? startAt + 1 : 0;
+            if (copy instanceof Paragraph && original instanceof Paragraph) {
+                const trimEnd: number = i === to && end !== undefined && end.ownerParagraph === original ?
+                    original.items.indexOf(end) : copy.items.length;
+                const trimStart: number = i === from && start !== undefined && start.ownerParagraph === original ?
+                    original.items.indexOf(start) + 1 : 0;
                 for (let k: number = copy.items.length - 1; k >= 0; k--) {
                     if (k < trimStart || k >= trimEnd) {
                         copy.items.removeAt(k);
@@ -886,7 +1050,47 @@ export class BookmarksNavigator {
                 }
             }
         }
-        return { body, part };
+        return part;
+    }
+
+    // Copies a range whose markers sit in different sections, one part section per covered section.
+    private copyAcrossSections(): WordDocumentPart | undefined {
+        const bookmark: Bookmark = this.requireSelected();
+        const start: BookmarkStart = bookmark.bookmarkStart;
+        const end: BookmarkEnd = this.requireEnd(bookmark);
+        const first: Paragraph | undefined = start.ownerParagraph;
+        const last: Paragraph | undefined = end.ownerParagraph;
+        if (first === undefined || last === undefined) {
+            return undefined;
+        }
+        const sections: Section[] = [];
+        for (let i: number = 0; i < this.document.sections.count; i++) {
+            // eslint-disable-next-line security/detect-object-injection -- integer index into a local array, not a user-controlled property name
+            sections.push(this.document.sections[i]);
+        }
+        const a: number = sections.findIndex((s: Section): boolean => s.body === first.ownerTextBody);
+        const b: number = sections.findIndex((s: Section): boolean => s.body === last.ownerTextBody);
+        if (a < 0 || b <= a) {
+            return undefined;
+        }
+        const result: WordDocumentPart = new WordDocumentPart();
+        for (let i: number = a; i <= b; i++) {
+            // eslint-disable-next-line security/detect-object-injection -- integer index into a local array, not a user-controlled property name
+            const owner: Section = sections[i];
+            const body: Body = owner.body;
+            const from: number = i === a ? body.items.indexOf(first) : 0;
+            const to: number = i === b ? body.items.indexOf(last) : body.items.length - 1;
+            const part: TextBodyPart = this.copyItems(body, from, to, i === a ? start : undefined, i === b ? end : undefined);
+            const blocks: BlockContent[] = [];
+            for (const item of part.bodyItems.toArray()) {
+                part.bodyItems.remove(item);
+                blocks.push(bodyItemToBlock(item));
+            }
+            const section: Section = owner.cloneWithBlocks(blocks);
+            rememberSectionSource(section, this.document);
+            result.sections.push(section);
+        }
+        return result;
     }
 
     // Copies the covered rectangle when both markers are in cells of one table (PROC-BN-02 step 4).
@@ -920,7 +1124,7 @@ export class BookmarksNavigator {
         }
         const part: TextBodyPart = new TextBodyPart();
         const isOwnMarker: (item: ParagraphItem) => boolean = (item: ParagraphItem): boolean =>
-            (item instanceof BookmarkStart || item instanceof BookmarkEnd) && item.name === bookmark.name;
+            (item instanceof BookmarkStart || item instanceof BookmarkEnd) && (item.name === bookmark.name || item.name === '_GoBack');
         const stripMarkers: (cell: TableCell) => void = (cell: TableCell): void => {
             for (const item of cell.items.toArray()) {
                 if (item instanceof Paragraph) {
@@ -952,18 +1156,37 @@ export class BookmarksNavigator {
         for (let i: number = r1 - 1; i >= 0; i--) {
             copy.rows.removeAt(i);
         }
+        let gridColumns: number = 0;
         for (const row of copy.listRows()) {
-            const count: number = row.listCells().length;
+            const cells: TableCell[] = row.listCells();
+            // Grid columns of the removed leading cells are absorbed by the first kept cell so the row still fills the grid.
+            let leading: number = 0;
+            let covered: number = 0;
+            for (let i: number = 0; i < cells.length && i <= c2; i++) {
+                // eslint-disable-next-line security/detect-object-injection -- integer index into a local array, not a user-controlled property name
+                const span: number = cells[i].gridSpan || 1;
+                covered += span;
+                if (i < c1) {
+                    leading += span;
+                }
+            }
+            gridColumns = Math.max(gridColumns, covered);
+            const count: number = cells.length;
             for (let i: number = count - 1; i >= 0; i--) {
                 if ((i < c1 || i > c2) && row.listCells().length > 1) {
                     row.cells.removeAt(i);
                 }
             }
-            for (const cell of row.listCells()) {
+            const kept: TableCell[] = row.listCells();
+            if (leading > 0 && kept.length > 0) {
+                const first: TableCell = kept[0];
+                first.gridSpan = (first.gridSpan || 1) + leading;
+            }
+            for (const cell of kept) {
                 stripMarkers(cell);
             }
         }
-        copy.truncateGridColumns(c2 - c1 + 1);
+        copy.truncateGridColumns(gridColumns);
         part.bodyItems.add(copy);
         return { body: owner, part };
     }

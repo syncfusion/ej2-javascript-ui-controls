@@ -2,6 +2,53 @@
 
 ## [Unreleased]
 
+## 36.1.28 (2026-12-17)
+
+### RichTextEditorUI
+
+#### Features
+
+- **AI Assistant:** Provides an interactive chat interface with AI-powered writing capabilities, including Copy, Regenerate, Voice, Conversation History, Skills, and Connectors support. The RTE UI also provides custom Insert and Replace actions to apply AI-generated content directly to the editor.
+- **Real-Time Collaboration:** Enable simultaneous editing by multiple users with live state synchronization, shared presence indicators, and remote cursors.
+- **Version History:** Capture, browse, compare, and restore historical document snapshots and revisions.
+- **Track Changes:** Record insertions, deletions, and formatting changes, review modifications in a dedicated Changes panel, and accept or discard individual changes or all changes in bulk.
+- **Comments:** Add, reply to, resolve, and manage contextual comment threads directly within the editor UI.
+- **Find and Replace:** Search for text across the document and replace individual matches or all matching occurrences.
+- **Import & Export:** Import content from Word, HTML, and Markdown formats, and export editor content to Word, HTML, Markdown, and PDF formats.
+- **Mentions:** Trigger inline `@` suggestions from a configurable data source to mention and tag users within document content.
+- **Video & Audio:** Insert, embed, and manage dedicated video and audio blocks within document content.
+- **Paste Cleanup:** Clean content pasted from Word, Excel, Outlook, OneNote, Google Docs, Google Sheets, Apple apps, web pages, IDEs, Markdown, and plain text. Supports keep-format, clean-format, and plain-text modes, an optional paste prompt, `beforePasteCleanup` and `afterPasteCleanup` events, and local image processing with upload progress, retry, and cancel options.
+- **Format Painter:** Copy inline and block-level formatting from a source selection and apply it to target text selections.
+- **Markdown Extension:** Edit, parse, and render Markdown natively within the editor, with support for real-time Markdown shortcuts, live formatting conversion, and bidirectional Markdown input and output.
+- **Table Enhancements:** Easily insert rows and columns, merge and split cells, use table grippers, numbered rows, and frozen headers, toggle header rows and columns, configure default header initialization, and progressively select content from a cell to the entire table using Ctrl+A.
+- **Print:** Trigger the browser's print workflow with content formatted for the active editor.
+- **Word and Character Counter:** Track word and character counts in real time as document content changes.
+- **Full Screen & Resize:** Expand the editor into a distraction-free full-screen mode or dynamically adjust the editing area's dimensions.
+- **Line Height:** Configure and apply custom line-height spacing to text blocks.
+- **Emoji:** Insert emojis and special characters using the emoji popup, accessible from the toolbar, the `Emoji` slash command, or colon-triggered suggestions. Supports search, categories, custom emoji data, and recently used emojis.
+- **Clear Format Settings:** Configure which inline formatting, block-level formatting, and protected marks are removed when clearing formatting.
+- **Source Code View:** Toggle an editable source view using the toolbar or the `Ctrl+Shift+H` shortcut. Displays the document in the format specified by `valueFormat` (JSON, HTML, or Markdown) with beautified indentation. When the view is closed, the source is parsed, sanitized, and validated before being applied. Unsupported content is removed, while invalid JSON or an invalid document keeps the source view open with an inline error, leaving the existing document unchanged.
+- **Extensions:** Load editor features through the `extensions` property to include only the required features and reduce bundle size. Supports creating and registering custom extensions to embed interactive, non-editable components as self-contained blocks within the document.
+- **Code Block Improvements:** Added support for code block headers with an integrated Copy button and a Language Selector dropdown.
+- **Dialog Settings Enhancements:** Added support for configuring `target`, `isModal`, and `zIndex` properties across dialog modules, including Image, Link, and Table dialogs.
+- **Form Validation Support:** Added integration with form validation workflows, enabling validation of editor content within HTML forms.
+
+#### Breaking API changes
+
+1. **Renamed public properties:** Renamed two top-level public properties on `RichTextEditorUI` to state-based camelCase names that follow DOM API conventions:
+   - `enable` → `enabled`
+   - `readonly` → `readOnly`
+2. **Removed `slashCommandSettings.enable`:** Slash commands are now enabled by registering `slashCommandExtension` through the `extensions` property.
+3. **Removed `actionBegin` and `actionComplete` events:** Replace `actionBegin` with `beforeCommandExecute` and `actionComplete` with `commandExecuted` in existing implementations.
+
+| Platform   | Demo                                   |
+| ---------- | ----------------------------------------------- |
+| JavaScript | [View Demo](https://ej2.syncfusion.com/javascript/demos/#/tailwind3/rich-text-editor-ui/full-featured-editing.html) |
+| TypeScript | [View Demo](https://ej2.syncfusion.com/demos/#/tailwind3/rich-text-editor-ui/full-featured-editing.html) |
+| Angular | [View Demo](https://ej2.syncfusion.com/angular/demos/#/tailwind3/rich-text-editor-ui/full-featured-editing) |
+| Vue | [View Demo](https://ej2.syncfusion.com/vue/demos/#/tailwind3/rich-text-editor-ui/full-featured-editing) |
+| React | [View Demo](https://ej2.syncfusion.com/react/demos/#/tailwind3/rich-text-editor-ui/full-featured-editing) |
+
 ## 35.1.43 (2026-11-03)
 
 ### RichTextEditorUI

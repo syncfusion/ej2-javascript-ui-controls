@@ -263,6 +263,8 @@ export const refreshComplete: string = 'refresh-complete';
 /** @hidden */
 export const refreshVirtualBlock: string = 'refresh-virtual-block';
 /** @hidden */
+export const refreshVirtualHeaders: string = 'refresh-virtual-headers';
+/** @hidden */
 export const dblclick: string = 'dblclick';
 /** @hidden */
 export const toolbarRefresh: string = 'toolbar-refresh';
@@ -432,8 +434,6 @@ export const detailIndentCellInfo: string = 'detail-indentcell-info';
 export const virtaulKeyHandler: string = 'virtaul-key-handler';
 /** @hidden */
 export const virtaulCellFocus: string = 'virtaul-cell-focus';
-/** @hidden */
-export const domVirtualTabFocus: string = 'dom-virtual-tab-focus';
 /** @hidden */
 export const virtualScrollEditActionBegin: string = 'virtual-scroll-edit-action-begin';
 /** @hidden */
@@ -628,13 +628,11 @@ export const beforeSetPartialRecords: string = 'beforeSetPartialRecords';
 export const applyDomVirtualRowHeight: string = 'apply-dom-virtual-row-height';
 /** @hidden */
 export const beforeDomVirtualRenderRows: string = 'before-dom-virtual-rows-render';
-/** @hidden */
-export const registerWebMcpTools: string = 'registerWebMcpTools';
-/** @hidden */
-export const getWebMcpTools: string = 'getWebMcpTools';
+
 /** @hidden */
 export const toolPanelPropertyChanged: string = 'tool-panel-property-changed';
 /** @hidden */
 export const toolPanelFilterDialog: string = 'tool-panel-filter-dialog';
+
 /** @hidden */
 export const toolPanelFilterDialogOpen: string = 'tool-panel-filter-dialog-open';

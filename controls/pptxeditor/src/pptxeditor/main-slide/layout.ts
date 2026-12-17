@@ -10,6 +10,7 @@
 /**
  * Points → CSS pixels scale factor (96 CSS px per inch / 72 pt per inch).
  * @internal
+ * @private
  */
 export const PT_TO_PX: number = 96 / 72;
 
@@ -17,12 +18,14 @@ export const PT_TO_PX: number = 96 / 72;
  * Default slide width in points (standard 16:9 widescreen EMU-derived size).
  * Used until presentation slide size is supplied by the document pipeline.
  * @internal
+ * @private
  */
 export const DEFAULT_SLIDE_WIDTH_PT: number = 960;
 
 /**
  * Default slide height in points (standard 16:9 widescreen).
  * @internal
+ * @private
  */
 export const DEFAULT_SLIDE_HEIGHT_PT: number = 540;
 
@@ -30,30 +33,35 @@ export const DEFAULT_SLIDE_HEIGHT_PT: number = 540;
  * Padding (CSS px) applied on each side when computing fit scales so the
  * frame is not flush against the viewport edge.
  * @internal
+ * @private
  */
 export const FIT_PADDING_PX: number = 24;
 
 /**
  * Minimum zoom percentage (matches editor {@link setZoom} clamp).
  * @internal
+ * @private
  */
 export const MIN_ZOOM_PERCENT: number = 10;
 
 /**
  * Maximum zoom percentage (matches editor {@link setZoom} clamp).
  * @internal
+ * @private
  */
 export const MAX_ZOOM_PERCENT: number = 400;
 
 /**
  * How the display scale is derived from viewport and slide geometry.
  * @internal
+ * @private
  */
 export type ZoomMode = 'fit-to-window' | 'fit-width' | 'percent';
 
 /**
  * Result of computing the on-screen slide layout.
  * @internal
+ * @private
  */
 export interface DisplayLayout {
     /** Display scale relative to 1 = 100% of natural pt→px size. */
@@ -76,6 +84,7 @@ export interface DisplayLayout {
  * @param {number} pt - Length in points
  * @returns {number} CSS pixel length
  * @internal
+ * @private
  */
 export function ptToPx(pt: number): number {
     return pt * PT_TO_PX;
@@ -87,6 +96,7 @@ export function ptToPx(pt: number): number {
  * @param {number} percent - Requested zoom percentage
  * @returns {number} Clamped integer zoom percent
  * @internal
+ * @private
  */
 export function clampZoomPercent(percent: number): number {
     if (typeof percent !== 'number' || !Number.isFinite(percent)) {
@@ -108,6 +118,7 @@ export function clampZoomPercent(percent: number): number {
  * @param {number} paddingPx - Padding on each side (default {@link FIT_PADDING_PX})
  * @returns {number} Uniform scale factor (≥ 0; 1 when inputs are non-positive)
  * @internal
+ * @private
  */
 export function computeFitToWindowScale(
     viewportWidthPx: number,
@@ -140,6 +151,7 @@ export function computeFitToWindowScale(
  * @param {number} paddingPx - Padding on each side (default {@link FIT_PADDING_PX})
  * @returns {number} Scale factor (≥ 0; 1 when inputs are non-positive)
  * @internal
+ * @private
  */
 export function computeFitWidthScale(
     viewportWidthPx: number,
@@ -168,6 +180,7 @@ export function computeFitWidthScale(
  * @param {number} paddingPx - Fit padding
  * @returns {DisplayLayout} Display layout metrics
  * @internal
+ * @private
  */
 export function computeDisplayLayout(
     mode: ZoomMode,

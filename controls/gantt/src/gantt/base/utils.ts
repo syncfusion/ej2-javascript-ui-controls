@@ -5,6 +5,7 @@ import { isNullOrUndefined, extend, getValue } from '@syncfusion/ej2-base';
 import { AdaptorOptions, DataManager, UrlAdaptor, WebApiAdaptor, ODataAdaptor } from '@syncfusion/ej2-data';
 import { WebMethodAdaptor, CacheAdaptor, RemoteSaveAdaptor, ODataV4Adaptor } from '@syncfusion/ej2-data';
 import { ITaskData, IGanttData, ITaskAddedEventArgs } from './interface';
+import { TaskFieldsModel } from '../models/models';
 import { Gantt } from './gantt';
 
 /**
@@ -25,6 +26,24 @@ export function parentsUntil(elem: Element, selector: string, isID?: boolean): E
     return parent;
 }
 
+/**
+ * @param {ITaskData} ganttProp .
+ * @returns {boolean} .
+ * @hidden
+ */
+/**
+ * Determines whether the record is an aggregate/summary row produced by the
+ * aggregates configuration. Aggregate records are not task records: they carry
+ * no `ganttProperties` and must be excluded from scheduling, editing,
+ * selection and export processing.
+ *
+ * @param {IGanttData} record .
+ * @returns {boolean} .
+ * @hidden
+ */
+export function isAggregateRow(record: IGanttData): boolean {
+    return !isNullOrUndefined(record) && record.isSummaryRow === true;
+}
 /**
  * @param {ITaskData} ganttProp .
  * @returns {boolean} .
@@ -184,6 +203,85 @@ export function updateDates(record: IGanttData, parent: Gantt): void {
 }
 
 /**
+ * Describes the field names for one baseline slot.
+ *
+ * @hidden
+ */
+export interface IBaselineFieldNames {
+    startDateField: string;
+    endDateField: string;
+    durationField: string;
+    leftField: string;
+    widthField: string;
+}
+
+/**
+ * Describes one baseline slot in task data.
+ *
+ * @hidden
+ */
+export interface IBaselineDescriptor {
+    index: number;
+    startDate?: Date;
+    endDate?: Date;
+    left?: number;
+    width?: number;
+    duration?: number;
+}
+
+/**
+ * Returns the field names for the requested baseline slot.
+ * Baseline index 0 maps to the primary baseline fields.
+ *
+ * @param {number} index - The baseline index.
+ * @returns {IBaselineFieldNames} - The field names for the baseline slot.
+ * @hidden
+ */
+export function getBaselineFieldNames(index: number): IBaselineFieldNames {
+    const suffix: string = index === 0 ? '' : index.toString();
+    return {
+        startDateField: 'baselineStartDate' + suffix,
+        endDateField: 'baselineEndDate' + suffix,
+        durationField: 'baselineDuration' + suffix,
+        leftField: 'baseline' + suffix + 'Left',
+        widthField: 'baseline' + suffix + 'Width'
+    };
+}
+
+/**
+ * Returns whether a numbered baseline should render.
+ *
+ * @param {Object.<string, boolean>} baselineVisibility - The baseline visibility map.
+ * @param {number} index - The baseline index.
+ * @returns {boolean} - True when the baseline is visible.
+ * @hidden
+ */
+export function isBaselineVisible(baselineVisibility: { [key: string]: boolean }, index: number): boolean {
+    return isNullOrUndefined(baselineVisibility) ? true : baselineVisibility['baseline' + index] !== false;
+}
+
+/**
+ * Returns the baseline data for the requested slot.
+ *
+ * @param {ITaskData} data - The task data.
+ * @param {number} index - The baseline index.
+ * @returns {IBaselineDescriptor} - The resolved descriptor.
+ * @hidden
+ */
+export function getBaselineDescriptor(data: ITaskData, index: number): IBaselineDescriptor {
+    const fieldNames: IBaselineFieldNames = getBaselineFieldNames(index);
+    const suffix: string = index === 0 ? '' : index.toString();
+    return {
+        index: index,
+        startDate: data[fieldNames.startDateField],
+        endDate: data[fieldNames.endDateField],
+        left: index === 0 ? data.baselineLeft : data['baseline' + suffix + 'Left'],
+        width: index === 0 ? data.baselineWidth : data['baseline' + suffix + 'Width'],
+        duration: index === 0 ? data.baselineDuration : data['baselineDuration' + suffix]
+    };
+}
+
+/**
  * @param {string} str .
  * @param {string[]} args .
  * @returns {string} .
@@ -257,4 +355,66 @@ export function getRandom(): number {
     const array: Uint32Array = new Uint32Array(1);
     window.crypto.getRandomValues(array);
     return array[0] / (0xFFFFFFFF + 1);
+}
+
+/**
+ * Clone task data for copy/paste and context-menu operations.
+ * Extracts task data, copies edited dates from ganttProperties, clears dependencies/children/parent.
+ *
+ * @param {IGanttData} record - The record to clone.
+ * @param {Gantt} parent - The Gantt instance.
+ * @param {boolean} includeChildren - If true, recursively clone child records to preserve the hierarchy on paste.
+ * @returns {Object} The cloned task data.
+ * @hidden
+ */
+export function cloneTaskData(record: IGanttData, parent: Gantt, includeChildren: boolean = true): Object {
+    const taskfields: TaskFieldsModel = parent.taskFields;
+    const data: Object = extend({}, {}, record.taskData, true);
+
+    // Copy dates from ganttProperties (edited/computed values, not stale source values)
+    if (data[taskfields.startDate]) {
+        parent.setRecordValue(taskfields.startDate, record.ganttProperties.startDate, data, true);
+    }
+    if (record[taskfields.duration]) {
+        parent.setRecordValue(taskfields.duration, record.ganttProperties.duration, data, true);
+    }
+    if (data[taskfields.endDate]) {
+        parent.setRecordValue(taskfields.endDate, record.ganttProperties.endDate, data, true);
+    }
+
+    // Clear dependencies (predecessors are never copied)
+    if (!isNullOrUndefined(taskfields.dependency)) {
+        data[taskfields.dependency] = null;
+    }
+
+    // Preserve and recursively clone children to maintain hierarchy (§FD: hierarchy-aware-copy-paste)
+    // If record has child records and includeChildren is true, recursively clone them to preserve the hierarchy on paste
+    // Context menu operations (Add Above/Below/Child) pass includeChildren=false to copy only the task without children
+    if (includeChildren && record.childRecords && record.childRecords.length > 0) {
+        data[taskfields.child as string] = record.childRecords.map((childRecord: IGanttData) => {
+            return cloneTaskData(childRecord, parent, includeChildren);
+        });
+    } else if (!isNullOrUndefined(taskfields.child) && data[taskfields.child]) {
+        // If data has child field but no actual child records, delete it (flat task)
+        delete data[taskfields.child];
+    }
+
+    // Clear parent ID
+    if (!isNullOrUndefined(taskfields.parentID) && data[taskfields.parentID]) {
+        data[taskfields.parentID] = null;
+    }
+
+    // ResourceView: keep only the resource entry matching the parent resource
+    if (record && parent.viewType === 'ResourceView' && record.parentItem
+        && data[parent.taskFields.resourceInfo as string]) {
+        const parentItem: IGanttData = parent.getParentTask(record.parentItem);
+        const resourceFieldId: string = parent.resourceFields.id;
+        const taskResources: object[] = record.taskData[parent.taskFields.resourceInfo as string];
+        const matchingResource: object = taskResources.find((resource: object) =>
+            resource[resourceFieldId as string] === parentItem.ganttProperties.taskId
+        );
+        data[parent.taskFields.resourceInfo as string] = matchingResource ? [matchingResource] : [];
+    }
+
+    return data;
 }

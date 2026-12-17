@@ -258,6 +258,7 @@ export class ProtectSheet {
         const findBtnId: string[] = [id + '_find'];
         const dataValidationBtnId: string[] = [id + '_datavalidation'];
         const chartBtnId: string[] = [id + '_chart'];
+        const shapesBtnId: string[] = [id + '_shapes'];
         const sheetElement: HTMLElement = document.getElementById(this.parent.element.id + '_sheet_panel');
         if (sheetElement) {
             if (sheet.isProtected) {
@@ -277,7 +278,7 @@ export class ProtectSheet {
             disableHomeBtnId: disableHomeBtnId,
             enableHomeBtnId: enableHomeBtnId, enableFrmlaBtnId: enableFrmlaBtnId, enableInsertBtnId: enableInsertBtnId,
             findBtnId: findBtnId, dataValidationBtnId: dataValidationBtnId, imageBtnId: imageBtnId, chartBtnId: chartBtnId,
-            formControlsBtnId: formControlsBtnId
+            shapesBtnId: shapesBtnId, formControlsBtnId: formControlsBtnId
         });
         this.parent.notify(enableFormulaInput, null);
         if (sheet.isProtected) {

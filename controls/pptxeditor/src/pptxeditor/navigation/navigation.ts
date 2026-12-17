@@ -15,13 +15,14 @@
  * ```
  *
  * The slide-navigation feature (keyboard slide navigation — Arrow /
- * PageUp / PageDown / Home / End — and the `goToSlide` / `nextSlide` /
- * `previousSlide` / `firstSlide` / `lastSlide` behaviour gate) is active only
- * when this module is injected **and**
+ * PageUp / PageDown / Home / End — and the gate for the editor's `goToSlide` /
+ * `nextSlide` / `previousSlide` / `firstSlide` / `lastSlide` methods) is active
+ * only when this module is injected **and**
  * {@link PptxEditor.enableNavigation} is `true` (its default). When not
  * injected, the module code is tree-shaken out of the application bundle and
  * slide navigation is inert. When injected but disabled at runtime, the
- * keyboard navigation keys and navigation APIs are no-ops.
+ * keyboard navigation keys and navigation APIs are no-ops. Applications call
+ * the navigation methods on the editor, not on this module.
  *
  * `goToSlide` remains the single source of truth for slide changes: the
  * editor keeps the state transition, `slideChange` event, thumbnail/status
@@ -41,6 +42,7 @@ import { PptxEditor } from '../pptxeditor';
  * {@link destroy} during `refresh()` and component destruction.
  *
  * @constructor
+ * @private
  */
 export class Navigation {
     /** Editor host that owns the slide state single source of truth. */
@@ -71,6 +73,7 @@ export class Navigation {
      * **and** {@link PptxEditor.enableNavigation} is `true`.
      *
      * @returns {boolean} True when navigation keys and APIs act on the host
+     * @private
      */
     public isEnabled(): boolean {
         return this.parent.enableNavigation;
@@ -87,6 +90,7 @@ export class Navigation {
      *
      * @param {KeyboardEvent} event - Key-down event carrying the navigation key
      * @returns {boolean} True when the event was consumed by navigation
+     * @private
      */
     public handleNavigationKey(event: KeyboardEvent): boolean {
         if (!this.parent.enableNavigation) {
@@ -123,6 +127,7 @@ export class Navigation {
      *
      * @param {number} index - Target slide index
      * @returns {void}
+     * @private
      */
     public goToSlide(index: number): void {
         if (!this.parent.enableNavigation) {

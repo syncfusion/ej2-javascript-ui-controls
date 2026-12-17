@@ -27,6 +27,12 @@ export interface NodeDefinition {
     inline?: boolean;
     /** Whether this node is a leaf with no content (e.g. image, hr). */
     leaf?: boolean;
+    /** Determines whether the node behaves as a single unit that cannot be edited internally, such as a mention. */
+    atom?: boolean;
+    /** Determines whether the node can be selected as a whole using node selection. */
+    selectable?: boolean;
+    /** Returns the text representation of the node for plain-text extraction and copy operations. */
+    leafText?: (attrs: Record<string, unknown>) => string;
     /**
      * Whether this node participates in placeholder-container resolution.
      *

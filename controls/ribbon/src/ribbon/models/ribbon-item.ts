@@ -1,5 +1,5 @@
 import { ChildProperty, Complex, Property } from '@syncfusion/ej2-base';
-import { RibbonItemType, RibbonItemSize, DisplayMode } from '../base/interface';
+import { RibbonItemType, RibbonItemSize, DisplayMode, RibbonOverflowPriority } from '../base/interface';
 import { RibbonButtonSettings } from './ribbon-button-settings';
 import { RibbonButtonSettingsModel } from './ribbon-button-settings-model';
 import { RibbonCheckBoxSettings } from './ribbon-checkbox-settings';
@@ -105,6 +105,16 @@ export class RibbonItem extends ChildProperty<RibbonItem>  {
      */
     @Property(DisplayMode.Auto)
     public displayOptions: DisplayMode;
+
+    /**
+     * Defines the order in which the item moves into overflow in simplified layout.
+     * Applies only to tabs that have at least one group with group overflow enabled.
+     *
+     * @default 'OverflowFirst'
+     * @aspNumberEnum
+     */
+    @Property(RibbonOverflowPriority.OverflowFirst)
+    public overflowPriority: RibbonOverflowPriority;
 
     /**
      * Defines the settings for the tooltip of the item.

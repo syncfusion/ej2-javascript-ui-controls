@@ -124,12 +124,17 @@ export function updateColumnTypeForExportColumns(exportProperties: PdfExportProp
 export function updatecloneRow(grid: IGrid): void {
     const nRows: Row<Column>[] = []; const actualRows: Row<Column>[] = grid.vRows;
     for (let i: number = 0; i < actualRows.length; i++) {
-        if (actualRows[parseInt(i.toString(), 10)].isDataRow) {
-            nRows.push(actualRows[parseInt(i.toString(), 10)]);
-        } else if (!actualRows[parseInt(i.toString(), 10)].isDataRow) {
-            nRows.push(actualRows[parseInt(i.toString(), 10)]);
-            if (!actualRows[parseInt(i.toString(), 10)].isExpand && actualRows[parseInt(i.toString(), 10)].isCaptionRow) {
-                i += getCollapsedRowsCount(actualRows[parseInt(i.toString(), 10)], grid);
+        const row: Row<Column> = actualRows[parseInt(i.toString(), 10)];
+        nRows.push(row);
+        if (!row.isDataRow && !row.isExpand && row.isCaptionRow) {
+            // A collapsed caption hides the rows that follow it. Those rows may already be absent from vRows (their
+            // block is not loaded or they were detached), so the rows to skip are found through their parent
+            // instead of a count, which would swallow the captions that follow.
+            const hidden: { [uid: string]: boolean } = {};
+            hidden[row.uid] = true;
+            while (i + 1 < actualRows.length && hidden[actualRows[i + 1].parentUid]) {
+                i++;
+                hidden[actualRows[parseInt(i.toString(), 10)].uid] = true;
             }
         }
     }
@@ -138,6 +143,47 @@ export function updatecloneRow(grid: IGrid): void {
 
 
 let count: number = 0;
+/**
+ * Resolves the initial expansion state of a newly created group caption.
+ * Callback results take precedence over the depth policy. Invalid depth values collapse.
+ *
+ * @param {IGrid} grid - Grid instance
+ * @param {number} level - One-based caption level
+ * @param {string} field - Caption field
+ * @param {Object} key - Caption key
+ * @param {Object[]} path - Ancestor-to-current path
+ * @returns {boolean} returns whether the caption starts expanded
+ * @hidden
+ */
+export function isCaptionOpenByDefault(
+    grid: IGrid, level: number, field: string, key: Object,
+    path: Object[]): boolean {
+    const settings: { isGroupOpenByDefault?: Function, defaultExpanded?: boolean | number } = grid.groupSettings;
+    const callback: Function = settings && settings.isGroupOpenByDefault as Function;
+    if (typeof callback === 'function') {
+        try {
+            return callback({ field: field, key: key, level: level, path: path }) === true;
+        } catch (e) {
+            return false;
+        }
+    }
+    const value: boolean | number = settings ? settings.defaultExpanded : false;
+    if (value === true) {
+        return true;
+    }
+    // Omitted keeps the historical expand-all caption state. An explicit false or 0 collapses.
+    if (value === null || value === undefined) {
+        return true;
+    }
+    if (value === false || value === 0) {
+        return false;
+    }
+    if (typeof value !== 'number' || !isFinite(value) || Math.floor(value) !== value || value < 0) {
+        return false;
+    }
+    return level <= value;
+}
+
 /**
  * @hidden
  * @param {Row<Column>} val - Defines the value
@@ -965,7 +1011,7 @@ export function toggleFilterUI(
             columnID = 'numberui-' + columnUid;
         } else if (columnType === 'boolean') {
             columnID = 'bool-ui-' + columnUid;
-        } else if (columnType === 'date' || columnType === 'datetime'  || columnType === 'dateonly') {
+        } else if (columnType === 'date' || columnType === 'datetime' || columnType === 'dateonly') {
             columnID = 'dateui-' + columnUid;
         }
         const isMultiSelect: boolean = operator === 'in' || operator === 'notin';
@@ -1188,8 +1234,10 @@ export function getDatePredicate(filterObject: PredicateModel, type?: string): P
  */
 export function isGroupAdaptive(grid: IGrid): boolean {
 
-    return grid.enableVirtualization && grid.groupSettings.columns.length > 0 && grid.isVirtualAdaptive &&
-        !grid.groupSettings.enableLazyLoading;
+    const value: boolean | number = grid.groupSettings.defaultExpanded;
+    const hasCollapsedCaptions: boolean = value === false || value === 0;
+    return grid.enableVirtualization && grid.groupSettings.columns.length > 0 &&
+        (grid.isVirtualAdaptive || hasCollapsedCaptions) && !grid.groupSettings.enableLazyLoading;
 }
 
 /**
@@ -1498,21 +1546,13 @@ export function groupCaptionRowLeftRightPos(tr: Element, gObj: IGrid): void {
                 break;
             }
             idx += parseInt(td.getAttribute('colspan'), 10) || 1;
-        } else if (td.classList.contains('e-groupcaption')) {
-            // The aggregate of the first visible column is written into the caption cell, not a summary cell.
-            // Stop before the caption once the frozen columns are covered so a non-frozen caption does not stick.
-            const captionColspan: number = parseInt(td.getAttribute('colspan'), 10) || 1;
-            if (frozenCount === idx || captionColspan > frozenCount - idx) {
-                break;
-            }
-            idx += captionColspan;
         } else if (frozenCount === idx) {
             break;
         }
-        td.classList.add('e-leftfreeze');
-        if (td.classList.contains('e-summarycell')) {
-            td.classList.remove('e-freezeleftborder');
+        if (td.classList.contains('e-groupcaption') || td.classList.contains('e-summarycell')) {
+            idx += parseInt(td.getAttribute('colspan'), 10);
         }
+        td.classList.add('e-leftfreeze');
         if (td.classList.contains('e-groupcaption') && parseInt(td.getAttribute('colspan'), 10) === 1) {
             td.classList.add('e-freezeleftborder');
         }
@@ -1903,7 +1943,7 @@ export function isMatDialogContainer(gObj: IGrid, dialogObj: Dialog): void {
  * @hidden
  */
 export function isAngularMatContainer(gObj: IGrid): boolean {
-    return gObj && gObj.isAngular && gObj.element && (!isNullOrUndefined(gObj.element.closest('mat-dialog-container')) || !isNullOrUndefined(gObj.element.closest('cdk-dialog-container')));
+    return gObj && gObj.isAngular && gObj.element && !isNullOrUndefined(gObj.element.closest('mat-dialog-container'));
 }
 
 /**
@@ -2224,10 +2264,6 @@ export function getCellsByTableName(gObj: IGrid, col: Column, rowIndex: number):
         return rowCellArgs.elements;
     }
     else {
-        if (gObj.isRowDomVirtualization()) {
-            const domRow: Element = gObj.getRowByIndex(rowIndex);
-            return domRow ? [].slice.call(domRow.getElementsByClassName(literals.rowCell)) : [];
-        }
         return [].slice.call(gObj.getDataRows()[parseInt(rowIndex.toString(), 10)].getElementsByClassName(literals.rowCell));
     }
 }

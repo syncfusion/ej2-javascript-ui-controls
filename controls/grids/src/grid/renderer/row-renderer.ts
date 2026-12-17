@@ -89,11 +89,8 @@ export class RowRenderer<T> implements IRowRenderer<T> {
                 if (col.template) {
                     setTimeout(
                         () => {
-                            if (this.parent.isReact) {
-                                this.parent.refreshReactColumnTemplateByUid(col.uid, true);
-                            }
-                            if (this.parent.isAngular) {
-                                this.parent.refreshRowCellTemplates(node);
+                            if (this.parent.isAngular || this.parent.isReact) {
+                                this.parent.refreshRowCellTemplates(node, true);
                             }
                         },
                         0);

@@ -11,8 +11,8 @@ export * from './axis/logarithmic-axis';
 export * from './axis/date-time-category-axis';
 export * from './axis/axis-helper';
 export * from './axis/strip-line';
+export * from './axis/axis-break';
 export * from '../common/model/base';
-export * from './integrations/webmcp-chart';
 export * from './series/line-series';
 export * from './series/column-series';
 export * from './series/area-series';
@@ -85,3 +85,6 @@ export * from '../common/scrollbar/scrollbar';
 export * from './series/pareto-series';
 export * from './print-export/export';
 
+export * from './boost/boost';
+export * from './boost/boost-settings';
+export * from './boost/boost-interface';

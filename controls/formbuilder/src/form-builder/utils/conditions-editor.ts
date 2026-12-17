@@ -19,6 +19,8 @@ import { ValueRenderer } from './value-renderer';
 import { ChoiceBasedFieldEditor } from './choice-based-field-editor';
 import { ConditionDataEditor } from './condition-data-editor';
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 /** @private */
 export type ConditionAction =
     | 'visibleWhen' | 'readOnlyWhen' | 'disabledWhen'
@@ -102,14 +104,14 @@ export class ConditionsEditor {
 
     constructor(opts: ConditionsEditorOptions) {
         this.host = opts.host;
-        this.enableRtl = opts.enableRtl;
+        this.enableRtl = opts.enableRtl as boolean;
         this.getComponentFields = opts.getComponentFields || (() => []);
         this.componentForEdit = opts.componentForEdit;
         this.excludeFieldId = opts.excludeFieldId;
         this.excludeChildIds = opts.excludeChildIds || [];
         this.existingConditions = opts.existingConditions;
         this.onChange = opts.onChange;
-        this.parentHost = opts.parentHost;
+        this.parentHost = opts.parentHost as HTMLElement;
         this.builderMode = opts.builderMode;
         this.l10n = opts.l10n;
         this.formSchema = opts.formSchema;
@@ -149,7 +151,10 @@ export class ConditionsEditor {
         this.cancelBtn = null;
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public render(): void {
         if (this.destroyed) { return; }
         this.host.innerHTML = '';
@@ -159,7 +164,10 @@ export class ConditionsEditor {
         this.renderTabContent();
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public destroy(): void {
         if (this.destroyed) { return; }
         this.destroyed = true;
@@ -197,7 +205,7 @@ export class ConditionsEditor {
 
         const desc: HTMLElement = createElement('p', { className: 'property-description' });
         desc.textContent = (this.l10n && this.l10n.getConstant('conditionsEditorLabel'))
-            || "Add rules to control this field's behavior.";
+            || 'Add rules to control this field\'s behavior.';
         desc.style.fontSize = '13px';
         desc.style.color = 'rgb(var(--sf-color-on-surface-variant))';
         desc.style.margin = '0 0 12px 0';
@@ -235,7 +243,7 @@ export class ConditionsEditor {
             className: 'property-description'
         });
         desc.textContent = (this.l10n && this.l10n.getConstant('conditionsEditorLabel'))
-            || "Add rules to control this field's behavior.";
+            || 'Add rules to control this field\'s behavior.';
         desc.style.fontSize = '13px';
         desc.style.color = 'rgb(var(--sf-color-on-surface-variant))';
         desc.style.margin = '0 0 12px 0';
@@ -265,7 +273,8 @@ export class ConditionsEditor {
 
         const editLabel: string = (this.l10n && this.l10n.getConstant('edit')) || 'Edit';
         const deleteLabel: string = (this.l10n && this.l10n.getConstant('delete')) || 'Delete';
-        const dataSource: { text: string; id: ConditionAction; editLabel: string; deleteLabel: string }[] = savedKeys.map((k: ConditionAction) => ({
+        const dataSource: { text: string; id: ConditionAction;
+            editLabel: string; deleteLabel: string }[] = savedKeys.map((k: ConditionAction) => ({
             text: this.conditionLabel(k),
             id: k,
             editLabel: editLabel,
@@ -279,20 +288,20 @@ export class ConditionsEditor {
             selectionSettings: { mode: 'Single' },
             value: [],
             change: (e: any) => {
-                const target = e.event.target as HTMLElement | null;
-                const btn = target && target.closest('button[data-action]') as HTMLButtonElement | null;
+                const target: HTMLElement | null = e.event.target as HTMLElement | null;
+                const btn: HTMLButtonElement | null = target && target.closest('button[data-action]') as HTMLButtonElement | null;
                 if (!btn) { return; }
 
                 e.event.preventDefault();
                 e.event.stopPropagation();
 
-                const id = btn.getAttribute('data-id') as ConditionAction;
-                const action = btn.getAttribute('data-action');
+                const id: ConditionAction = btn.getAttribute('data-id') as ConditionAction;
+                const action: string | null = btn.getAttribute('data-action');
 
                 if (action === 'edit') {
                     setTimeout(() => {
                         this.handleEditCondition(id);
-                    })
+                    });
                 } else if (action === 'delete') {
                     this.handleDeleteCondition(id);
                 }
@@ -313,7 +322,7 @@ export class ConditionsEditor {
         this.editingConditionType = editingConditionType || null;
         this.activeConditionType = isNullOrUndefined(editingConditionType)
             ? (this.activeConditionType || 'visibleWhen')
-            : editingConditionType;
+            : (editingConditionType as ConditionAction);
         this.stateBeforeDialog = this.cloneConditions(this.state);
         this.dialogState = this.cloneConditions(this.state);
         if (this.editingConditionType && !this.dialogState[this.editingConditionType]) {
@@ -451,9 +460,11 @@ export class ConditionsEditor {
 
     private setupDataSourceSubscription(): void {
         if (this.dataSourceUnsubscribe) { return; }
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
         const self: ConditionsEditor = this;
         this.dataSourceUnsubscribe = updateQueryBuilderDataSource(
             () => self.getComponentFields(),
+            // eslint-disable-next-line @typescript-eslint/no-unused-vars
             (_fields: any[]) => {
                 if (self.dataSourceUpdateTimer) { try { clearTimeout(self.dataSourceUpdateTimer); } catch { /* */ } }
                 self.dataSourceUpdateTimer = setTimeout(() => {
@@ -528,28 +539,27 @@ export class ConditionsEditor {
         host.setAttribute('aria-label', conditionType);
 
         switch (conditionType) {
-            case 'visibleWhen':
-            case 'readOnlyWhen':
-            case 'disabledWhen':
-            case 'requiredWhen':
-                this.renderQueryBuilderPane(host, conditionType, null);
-                break;
-            case 'setValueWhen':
-                this.renderSetValueWhenPane(host);
-                break;
-            case 'choiceBasedField':
-                this.renderChoiceBasedPane(host);
-                break;
-            case 'conditionalData':
-                this.renderConditionalDataPane(host);
-                break;
+        case 'visibleWhen':
+        case 'readOnlyWhen':
+        case 'disabledWhen':
+        case 'requiredWhen':
+            this.renderQueryBuilderPane(host, conditionType);
+            break;
+        case 'setValueWhen':
+            this.renderSetValueWhenPane(host);
+            break;
+        case 'choiceBasedField':
+            this.renderChoiceBasedPane(host);
+            break;
+        case 'conditionalData':
+            this.renderConditionalDataPane(host);
+            break;
         }
     }
 
     private renderQueryBuilderPane(
         host: HTMLElement,
-        type: ConditionAction,
-        _extra: null
+        type: ConditionAction
     ): void {
         const heading: HTMLElement = createElement('h4');
         heading.textContent = this.conditionLabel(type);
@@ -674,7 +684,7 @@ export class ConditionsEditor {
         this.choiceBasedEditor = new ChoiceBasedFieldEditor({
             host: contentHost,
             enableRtl: this.enableRtl,
-            componentForEdit: this.componentForEdit!,
+            componentForEdit: this.componentForEdit,
             componentFields: this.getComponentFields(),
             existingRule: this.state.choiceBasedField,
             locale: this.locale,

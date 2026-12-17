@@ -1,6 +1,3 @@
-import { CancelableEvent } from '../cancelable-event';
-import { EditorEvent } from '../editor-event';
-
 /**
  * Clipboard content carried by paste events.
  *
@@ -51,6 +48,10 @@ export interface BeforePasteEventArgs {
     content: PasteContent;
     /** The original DOM paste event. */
     event: ClipboardEvent;
+    /**
+     * Set to true to cancel the paste action.
+     */
+    cancel?: boolean;
 }
 
 /**

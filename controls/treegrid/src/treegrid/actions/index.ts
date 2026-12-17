@@ -23,4 +23,3 @@ export * from './column-chooser';
 export * from './logger';
 export * from './infinite-scroll';
 export * from './dom-virtualization';
-export * from './webmcp-treegrid';

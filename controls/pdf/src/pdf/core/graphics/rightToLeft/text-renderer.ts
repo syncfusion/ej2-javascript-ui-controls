@@ -1,11 +1,11 @@
 import { PdfStringFormat } from './../../fonts/pdf-string-format';
 import { PdfTrueTypeFont, _UnicodeLine }  from './../../fonts/pdf-standard-font';
 import { _UnicodeTrueTypeFont } from './../../fonts/unicode-true-type-font';
-import { _TrueTypeReader, _TrueTypeGlyph } from './../../fonts/ttf-reader';
 import { _ArabicShapeRenderer} from './../../graphics/rightToLeft/text-shape';
 import { _Bidirectional} from './../../graphics/rightToLeft/bidirectional';
 import { PdfTextDirection} from './../../enumerator';
 import { _stringToUnicodeArray, _bytesToString } from './../../utils';
+import { _TrueTypeGlyph, _TrueTypeReader } from '@syncfusion/ej2-file-utils';
 /**
  * Renderer for right to left (RTL) scripts that handles BiDi reordering,
  * Arabic shaping, and TrueType glyph encoding needed for PDF text output.

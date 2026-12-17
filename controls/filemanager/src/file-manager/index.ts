@@ -7,4 +7,3 @@ export * from './actions';
 export * from './layout';
 export * from './pop-up';
 export * from './common';
-export * from './integrations';

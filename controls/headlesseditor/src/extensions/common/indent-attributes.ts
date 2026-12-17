@@ -4,16 +4,21 @@
 
 import type { AttributeDefinition } from '../../core/schema/types/attribute-definition';
 
-/** Pixel width of one indent step. Indent value `n` renders as `n * INDENT_STEP_PX`. */
+/**
+ * Pixel width of one indent step. Indent value `n` renders as `n * INDENT_STEP_PX`.
+ *
+ * @hidden
+ */
 export const INDENT_STEP_PX: number = 20;
 
 /**
- * Shared indent attribute.
+ * Shared indent attribute. Left out of the document JSON while it is `0`.
  */
 export const indentAttribute: AttributeDefinition = {
     name: 'indent',
     type: 'number',
-    default: 0
+    default: 0,
+    omitWhenDefault: true
 };
 
 /**

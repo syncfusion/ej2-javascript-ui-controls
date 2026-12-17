@@ -1,5 +1,6 @@
 import { print as printWindow, createElement } from '@syncfusion/ej2-base';
 import { Chart } from '../../chart/chart';
+import { Boost } from '../../chart/boost/boost';
 import { AccumulationChart } from '../../accumulation-chart/accumulation';
 import { getElement } from '../utils/helper';
 import { IPrintEventArgs } from '../../chart/model/chart-interface';
@@ -67,6 +68,18 @@ export class PrintUtils {
             }
         } else {
             div.appendChild(this.control.element.cloneNode(true) as Element);
+        }
+        const boostModule: Boost = (this.control as Chart).boostModule;
+        const boostCanvas: HTMLCanvasElement = div.querySelector ?
+            div.querySelector('canvas[id="' + this.control.element.id + '_boost_canvas"]') : null;
+        if (boostCanvas && boostModule) {
+            const snapshot: string = boostModule.getSnapshot();
+            if (snapshot) {
+                const boostImage: HTMLImageElement = document.createElement('img');
+                boostImage.src = snapshot;
+                boostImage.style.cssText = boostCanvas.style.cssText;
+                boostCanvas.parentNode.replaceChild(boostImage, boostCanvas);
+            }
         }
         for (let index: number = 0; index < div.children.length; index++) {
             const backgroundColor: string = (this.control.theme.indexOf('Dark') > -1 || this.control.theme.indexOf('HighContrast') > -1) ? 'rgba(0, 0, 0, 1)' : 'rgba(255, 255, 255, 1)';

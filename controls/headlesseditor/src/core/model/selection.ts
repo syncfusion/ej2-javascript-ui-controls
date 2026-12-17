@@ -119,6 +119,7 @@ export interface SelectedNode {
 
 /**
  * SelectedCell — Cell-specific info for table interactions.
+ *
  */
 export interface SelectedCell extends SelectedNode {
 

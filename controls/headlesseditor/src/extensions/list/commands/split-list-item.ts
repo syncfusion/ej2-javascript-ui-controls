@@ -7,7 +7,7 @@
  */
 import { PMCommandInternal, PMCommandContext } from '../../../core/commands/internal/pm-command-context';
 import { wrapTransaction } from '../../../pm/adapters/editor-state-adapter';
-import { pmSplitListItem, PMEditorState, PMNodeType, PMTransaction } from '../../../pm/pm-guard';
+import { pmSplitListItem, PMEditorState, PMNode, PMNodeType, PMTransaction } from '../../../pm/pm-guard';
 
 /** Node type names that are treated as list items. */
 const LIST_ITEM_TYPES: readonly string[] = ['listItem', 'taskItem'];
@@ -51,7 +51,13 @@ export const splitListItemCommand: PMCommandInternal<void> = {
         const itemType: PMNodeType | null = getListItemType(pmState);
         if (!itemType) { return; }
 
+        const sourceBlock: PMNode = pmState.selection.$from.parent;
         pmSplitListItem(itemType)(pmState, (tr: PMTransaction): void => {
+            const { $from } = tr.selection;
+            const lineHeight: unknown = sourceBlock.attrs['lineHeight'];
+            if (lineHeight && $from.parent.type === sourceBlock.type && $from.parent.attrs['lineHeight'] !== lineHeight) {
+                tr.setNodeMarkup($from.before(), undefined, { ...$from.parent.attrs, lineHeight });
+            }
             ctx.dispatch(wrapTransaction(tr));
         });
     }

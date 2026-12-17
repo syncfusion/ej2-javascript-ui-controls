@@ -6,3 +6,4 @@ export * from './mark';
 export * from './selection';
 export * from './selection-context';
 export * from './file-upload-handler';
+export * from './document-comparison';

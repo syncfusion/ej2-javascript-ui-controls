@@ -1,4 +1,4 @@
-import { NotifyPropertyChanges, Property, INotifyPropertyChanged, getUniqueID, isNullOrUndefined as isNOU, EventHandler, L10n, remove } from '@syncfusion/ej2-base';import { Internationalization, ChildProperty, Collection, removeClass, Event, EmitType, BaseEventArgs, Complex } from '@syncfusion/ej2-base';import { InterActiveChatBase, ToolbarSettings, ToolbarItemClickedEventArgs, TextState, ToolbarItem } from '../interactive-chat-base/interactive-chat-base';import { ToolbarItemModel, ToolbarSettingsModel } from '../interactive-chat-base/interactive-chat-base-model';import { ClickEventArgs, ItemModel, Toolbar } from '@syncfusion/ej2-navigations';import { createSpinner, showSpinner, hideSpinner } from '@syncfusion/ej2-popups';import { Fab } from '@syncfusion/ej2-buttons';import { DropDownButton, MenuEventArgs } from '@syncfusion/ej2-splitbuttons';import { FieldSettingsModel, Mention, SelectEventArgs } from '@syncfusion/ej2-dropdowns';import { BeforeUploadEventArgs, FailureEventArgs, FileInfo, RemovingEventArgs, SuccessEventArgs, Uploader, UploadingEventArgs } from '@syncfusion/ej2-inputs';import { SanitizeHtmlHelper } from '@syncfusion/ej2-base';
+import { NotifyPropertyChanges, Property, INotifyPropertyChanged, getUniqueID, isNullOrUndefined as isNOU, EventHandler, L10n, remove } from '@syncfusion/ej2-base';import { Internationalization, ChildProperty, Collection, removeClass, Event, EmitType, BaseEventArgs, Complex } from '@syncfusion/ej2-base';import { InterActiveChatBase, ToolbarSettings, ToolbarItemClickedEventArgs, TextState, ToolbarItem } from '../interactive-chat-base/interactive-chat-base';import { ToolbarItemModel, ToolbarSettingsModel } from '../interactive-chat-base/interactive-chat-base-model';import { ClickEventArgs, ItemModel, Toolbar } from '@syncfusion/ej2-navigations';import { createSpinner, showSpinner, hideSpinner } from '@syncfusion/ej2-popups';import { Fab } from '@syncfusion/ej2-buttons';import { DropDownButton, MenuEventArgs } from '@syncfusion/ej2-splitbuttons';import { FieldSettingsModel, Mention, SelectEventArgs } from '@syncfusion/ej2-dropdowns';import { BeforeUploadEventArgs, FailureEventArgs, FileInfo, ProgressEventArgs, RemovingEventArgs, SelectedEventArgs, SuccessEventArgs, Uploader, UploadingEventArgs } from '@syncfusion/ej2-inputs';import { SanitizeHtmlHelper } from '@syncfusion/ej2-base';
 import {MessageToolbarItemClickedEventArgs,SaveFormat,ChatAttachmentClickEventArgs,MessageSendEventArgs,TypingEventArgs,MentionSelectEventArgs} from "./chat-ui";
 import {InterActiveChatBaseModel} from "../interactive-chat-base/interactive-chat-base-model";
 
@@ -342,7 +342,7 @@ export interface FileAttachmentSettingsModel {
     saveFormat?: SaveFormat
 
     /**
-     * Specifies the allowed file types for attachments.
+     * Specifies the allowed file types for attachedFiles.
      * Accepts a comma-separated string (e.g., ".jpg,.png").
      *
      * @type {string}
@@ -351,7 +351,7 @@ export interface FileAttachmentSettingsModel {
     allowedFileTypes?: string;
 
     /**
-     * Specifies the maximum file size (in bytes) for attachments.
+     * Specifies the maximum file size (in bytes) for attachedFiles.
      * Prevents uploading files larger than this size.
      *
      * @type {number}
@@ -360,7 +360,7 @@ export interface FileAttachmentSettingsModel {
     maxFileSize?: number;
 
     /**
-     * Specifies whether drag and drop is enabled for attachments.
+     * Specifies whether drag and drop is enabled for attachedFiles.
      * Allows users to drag files into the upload area.
      *
      * @type {boolean}
@@ -369,7 +369,7 @@ export interface FileAttachmentSettingsModel {
     enableDragAndDrop?: boolean;
 
     /**
-     * Specifies the maximum number of attachments allowed per message.
+     * Specifies the maximum number of attachedFiles allowed per message.
      * Limits the number of files that can be uploaded and attached to a single message.
      * Must be a positive integer.
      *
@@ -392,9 +392,9 @@ export interface FileAttachmentSettingsModel {
     previewTemplate?: string | Function;
 
     /**
-     * Specifies a custom template for rendering attachments in footer.
-     * Accepts a string or function to define the HTML structure or rendering logic for attachments (e.g., thumbnails, icons, file metadata).
-     * If not provided, the default attachments will be rendered.
+     * Specifies a custom template for rendering attachedFiles in footer.
+     * Accepts a string or function to define the HTML structure or rendering logic for attachedFiles (e.g., thumbnails, icons, file metadata).
+     * If not provided, the default attachedFiles will be rendered.
      *
      * @default ''
      * @angularType string | object | HTMLElement
@@ -738,7 +738,7 @@ export interface ChatUIModel extends InterActiveChatBaseModel{
     mentionSelect?: EmitType<MentionSelectEventArgs>;
 
     /**
-     * Specifies whether the attachments is enabled in the Chat UI component.
+     * Specifies whether the attachedFiles is enabled in the Chat UI component.
      *
      * @type {boolean}
      * @default false

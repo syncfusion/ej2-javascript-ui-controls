@@ -1,7 +1,7 @@
 import { ButtonModel } from '@syncfusion/ej2-buttons';
 import { ColorPicker, Slider } from '@syncfusion/ej2-inputs';
 import { RichTextEditor } from '@syncfusion/ej2-richtexteditor';
-import { DateRangePicker, TimePicker, DateRange } from '@syncfusion/ej2-calendars';
+import { DatePicker, DateTimePicker, DateRangePicker, TimePicker, DateRange } from '@syncfusion/ej2-calendars';
 import { AutoComplete, ComboBox, MultiSelect, FieldSettingsModel } from '@syncfusion/ej2-dropdowns';
 import { RenderMode } from './inplace-editor';
 
@@ -11,7 +11,8 @@ import { RenderMode } from './inplace-editor';
  * @hidden
  */
 
-export type Component = AutoComplete | ColorPicker | ComboBox | DateRangePicker | MultiSelect | RichTextEditor | Slider | TimePicker;
+export type Component = AutoComplete | ColorPicker | ComboBox | DatePicker | DateTimePicker |
+DateRangePicker | MultiSelect | RichTextEditor | Slider | TimePicker;
 
 /**
  * Provides information about a Notify.

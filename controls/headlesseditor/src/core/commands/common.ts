@@ -1,6 +1,6 @@
 /**
  * preserve-block-format.ts — Shared helper for `setBlockType` calls that need
- * to preserve the source block's `align` / `indent` attributes while still
+ * to preserve the source block's `align` / `indent` / `lineHeight` attributes while still
  * layering the new attributes on top (e.g. converting a paragraph to a heading
  * must keep its existing `indent: 2` and `align: "right"`).
  *
@@ -11,7 +11,7 @@
 
 import { PMEditorState, PMNode, PMResolvedPos, NodeSelection } from '../../pm/pm-guard';
 
-const PRESERVED_BLOCK_ATTRS: readonly string[] = ['align', 'indent'];
+const PRESERVED_BLOCK_ATTRS: readonly string[] = ['align', 'indent', 'lineHeight'];
 
 /**
  * Returns whether the current selection is contained by one convertible text

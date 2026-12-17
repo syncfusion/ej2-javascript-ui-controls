@@ -21,7 +21,7 @@ export abstract class BaseModule {
     constructor(parent: RichTextEditorUI, locale: L10n) {
         this.parent = parent;
         this.locale = locale;
-        this.isEnabled = parent.enable;
+        this.isEnabled = parent.enabled;
         this.boundOnDestroy = this.onDestroy.bind(this);
         this.boundHandleCssClassChange = this.handleCssClassChange.bind(this);
         this.boundHandleModelChanged = this.handleModelChanged.bind(this);
@@ -50,12 +50,12 @@ export abstract class BaseModule {
     protected onCssClassChange(_args: ICssClassArgs): void { /* no-op */ }
 
     /**
-     * Override to react to `parent.readonly` changes (hide popups, block interaction, etc.).
+     * Override to react to `parent.readOnly` changes (hide popups, block interaction, etc.).
      *
-     * @param {boolean}_readonly - boolean
+     * @param {boolean}_readOnly - boolean
      * @returns {void}
      */
-    protected onReadOnlyChange(_readonly: boolean): void { /* no-op */ }
+    protected onReadOnlyChange(_readOnly: boolean): void { /* no-op */ }
 
     /**
      * Override to react to enable/disable of the module itself.
@@ -94,8 +94,11 @@ export abstract class BaseModule {
         for (const prop of Object.keys(e.newProp)) {
             switch (prop) {
             case 'enabled':
-                this.isEnabled = e.newProp.enable as unknown as boolean;
+                this.isEnabled = e.newProp.enabled as unknown as boolean;
                 this.onEnabledChange(this.isEnabled);
+                break;
+            case 'readOnly':
+                this.onReadOnlyChange(e.newProp.readOnly as unknown as boolean);
                 break;
             default:
                 this.onModelPropertyChanged(prop, e);

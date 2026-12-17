@@ -24,11 +24,11 @@ export interface WorkflowStep {
     stepType?: WorkflowStepType;
 
     /**
-     * Defines the display name of the step.
+     * Defines the display label of the step.
      *
      * @default ''
      */
-    name?: string;
+    label?: string;
 
     /**
      * Defines the settings of the step, such as the URL of an API Request step or the rules of a
@@ -40,18 +40,22 @@ export interface WorkflowStep {
     props?: Record<string, unknown>;
 
     /**
-     * Defines the identifier of the custom step definition (`stepCollectionSettings.custom`) that a
-     * `Custom` step was created from. The values of its fields are stored in `props`.
+     * Defines the identifier of the custom step definition (`stepPaletteSettings.custom`) that a
+     * `Custom` step was created from. The designer sets this when a step is inserted from the palette;
+     * retain it when saving or importing a step so the definition and its fields can be resolved.
+     * The values of the definition's fields are stored in `props`.
      *
      * @default ''
+     * @private
      */
     customStepId?: string;
 
     /**
-     * Defines application-specific JSON-safe values stored with the step. The Workflow Designer saves
-     * these values but does not use them.
+     * Defines optional JSON-safe metadata stored with the step. The Workflow Designer preserves application
+     * metadata here and uses the bag for simulation-only formatter output, which is removed when persisting.
      *
      * @default {}
+     * @private
      */
     customProps?: Record<string, unknown>;
 
@@ -82,10 +86,9 @@ export interface WorkflowStep {
      * Defines appearance overrides for the running, completed and failed states. `appearance` is the base
      * (Idle) appearance; only the values that differ from it need to be set here. A missing value falls
      * back to the resolved base `appearance`. Applies to the built-in step content only; a
-     * `workflowStepTemplate` can read it from `args.step.stateAppearance`.
+     * `stepTemplate` can read it from `args.step.stateAppearance`.
      *
      * @default {}
-     * @private
      */
     stateAppearance?: WorkflowStepStateAppearance;
 

@@ -5,11 +5,20 @@ import { getValue, select } from '@syncfusion/ej2-base';
 import { MenuEventArgs } from '@syncfusion/ej2-splitbuttons';
 import { Download, GetDetails } from './../common/operations';
 import { createDialog } from './dialog';
+import { MoveDialog } from './move-dialog';
 import { cutFiles, copyFiles, refresh, getPathObject, getLocaleText, updateLayout, getFullPath } from './../common/utility';
 import { getCssClass, sortbyClickHandler, pasteHandler } from './../common/utility';
 import { createDeniedDialog, createNewFolder, uploadItem, hasEditAccess, hasDownloadAccess } from './../common/utility';
 import * as events from './../base/constant';
 import * as CLS from '../base/classes';
+
+/**
+ * The subset of the Details view grid object that the context menu actually calls.
+ */
+type GridRowLookup = {
+    getRowObjectFromUID: (value: string) => { data: Object } | null;
+    selectRows: (indexes: number[]) => void;
+} | null;
 
 /**
  * ContextMenu module
@@ -150,7 +159,8 @@ export class ContextMenu {
         /* istanbul ignore next */
         if (target.classList.contains(CLS.TREE_VIEW) || closest(target, 'th') ||
             (closest(target, '#' + this.parent.element.id + CLS.BREADCRUMBBAR_ID)) ||
-            (closest(target, '#' + this.parent.element.id + CLS.TOOLBAR_ID))) {
+            (closest(target, '#' + this.parent.element.id + CLS.TOOLBAR_ID)) ||
+            (closest(target, '#' + this.parent.element.id + CLS.MOVE_TREE_ID))) {
             args.cancel = true;
         } else if (!(this.parent.view === 'LargeIcons') && this.targetElement &&
             this.targetElement.classList.contains('e-emptyrow')) {
@@ -170,10 +180,11 @@ export class ContextMenu {
                 selected = true;
             } else if (!isNOU(closest(target, 'tr.e-row'))) {
                 uid = this.targetElement.getAttribute('data-uid');
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                const gridObj: any = this.parent.detailsviewModule && this.parent.detailsviewModule.gridObj;
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                const rowObj: any = (!isNOU(uid) && !isNOU(gridObj)) ? gridObj.getRowObjectFromUID(uid) : null;
+                const gridObj: GridRowLookup = this.parent.detailsviewModule
+                    ? this.parent.detailsviewModule.gridObj as GridRowLookup
+                    : null;
+                const rowObj: { data: Object } | null =
+                    (!isNOU(uid) && !isNOU(gridObj)) ? gridObj.getRowObjectFromUID(uid) : null;
                 if (!isNOU(rowObj)) {
                     data = rowObj.data as { [key: string]: Object };
                     if (isNOU(this.targetElement.getAttribute('aria-selected'))) {
@@ -211,6 +222,9 @@ export class ContextMenu {
                             i--;
                         }
                     }
+                    if (this.disabledItems.indexOf('Move') === -1) {
+                        this.disabledItems.push('Move');
+                    }
                 }
                 /* istanbul ignore next */
             } else if (view === 'TreeView' || view === 'GridView' || view === 'LargeIcon') {
@@ -220,29 +234,14 @@ export class ContextMenu {
                 args.cancel = true;
             }
         }
-        const pasteEle: Element = select('#' + this.getMenuId('Paste'), this.contextMenu.element);
-        if (!args.cancel && !this.parent.enablePaste &&
-            pasteEle && !pasteEle.classList.contains('e-disabled')) {
-            if (this.disabledItems.indexOf('Paste') === -1) {
-                this.disabledItems.push('Paste');
-            }
-        }
-        else {
-            const pasteIndex: number = this.disabledItems.indexOf('Paste');
-            if (pasteIndex !== -1) {
-                this.disabledItems.splice(pasteIndex, 1);
-            }
-        }
+        this.updatePasteAvailability(args.cancel);
+        this.updateMoveAvailability(args.cancel, treeFolder);
         if (args.cancel) {
             this.menuTarget = this.currentElement = null;
             return;
         }
         this.contextMenu.dataBind();
-        let isSubMenu: boolean = false;
-        if (target.classList.contains(CLS.MENU_ITEM) ||
-            target.classList.contains(CLS.MENU_ICON) || target.classList.contains(CLS.SUBMENU_ICON)) {
-            isSubMenu = true;
-        }
+        const isSubMenu: boolean = this.isSubMenuElement(target);
         this.menuItemData = isSubMenu ? this.menuItemData : this.getMenuItemData();
         const eventArgs: MenuOpenEventArgs = {
             fileDetails: [this.menuItemData],
@@ -267,6 +266,61 @@ export class ContextMenu {
                 this.menuTarget = this.targetNodeElement = this.currentElement = null;
             }
         });
+    }
+
+    /**
+     * Enables or disables the Paste item based on the clipboard state.
+     *
+     * @param {boolean} isCancelled - Whether the menu open was cancelled.
+     * @returns {void}
+     */
+    private updatePasteAvailability(isCancelled: boolean): void {
+        const pasteEle: Element = select('#' + this.getMenuId('Paste'), this.contextMenu.element);
+        if (!isCancelled && !this.parent.enablePaste && pasteEle && !pasteEle.classList.contains('e-disabled')) {
+            if (this.disabledItems.indexOf('Paste') === -1) {
+                this.disabledItems.push('Paste');
+            }
+            return;
+        }
+        const pasteIndex: number = this.disabledItems.indexOf('Paste');
+        if (pasteIndex !== -1) {
+            this.disabledItems.splice(pasteIndex, 1);
+        }
+    }
+
+    /**
+     * Disables the Move item when the selection spans more than one source folder.
+     *
+     * @param {boolean} isCancelled - Whether the menu open was cancelled.
+     * @param {boolean} treeFolder - Whether the target is a node in the navigation pane.
+     * @returns {void}
+     */
+    private updateMoveAvailability(isCancelled: boolean, treeFolder: boolean): void {
+        const moveEle: Element = select('#' + this.getMenuId('Move'), this.contextMenu.element);
+        if (!isCancelled && moveEle && !moveEle.classList.contains('e-disabled') && !treeFolder) {
+            const canMove: boolean = !this.hasMultiSourceParent();
+            if (!canMove) {
+                if (this.disabledItems.indexOf('Move') === -1) {
+                    this.disabledItems.push('Move');
+                }
+            } else {
+                const moveIndex: number = this.disabledItems.indexOf('Move');
+                if (moveIndex !== -1) {
+                    this.disabledItems.splice(moveIndex, 1);
+                }
+            }
+        }
+    }
+
+    /**
+     * Checks whether the target is a menu item, icon or caret, which means a sub-menu is opening.
+     *
+     * @param {Element} target - The element the menu was opened on.
+     * @returns {boolean} True when the target belongs to an open sub-menu.
+     */
+    private isSubMenuElement(target: Element): boolean {
+        return target.classList.contains(CLS.MENU_ITEM) ||
+            target.classList.contains(CLS.MENU_ICON) || target.classList.contains(CLS.SUBMENU_ICON);
     }
 
     private updateActiveModule(): void {
@@ -323,7 +377,8 @@ export class ContextMenu {
 
     private setFolderItem(isTree: boolean): void {
         this.menuType = 'folder';
-        this.contextMenu.items = this.getItemData(this.parent.contextMenuSettings.folder.map((item: string) => item.trim()));
+        const items: string[] = this.parent.contextMenuSettings.folder.map((item: string) => item.trim());
+        this.contextMenu.items = this.getItemData(items);
         this.contextMenu.dataBind();
         if (isTree) {
             const selectedTreeNode: Element = select('[data-uid="' + this.navUid + '"]', this.parent.navigationpaneModule.treeObj.element);
@@ -357,7 +412,8 @@ export class ContextMenu {
 
     private setFileItem(): void {
         this.menuType = 'file';
-        this.contextMenu.items = this.getItemData(this.parent.contextMenuSettings.file.map((item: string) => item.trim()));
+        const items: string[] = this.parent.contextMenuSettings.file.map((item: string) => item.trim());
+        this.contextMenu.items = this.getItemData(items);
         this.contextMenu.dataBind();
         if (this.parent.selectedItems.length === 1) {
             const renameIndex: number = this.disabledItems.indexOf('Rename');
@@ -372,7 +428,8 @@ export class ContextMenu {
 
     private setLayoutItem(target: Element): void {
         this.menuType = 'layout';
-        this.contextMenu.items = this.getItemData(this.parent.contextMenuSettings.layout.map((item: string) => item.trim()));
+        const items: string[] = this.parent.contextMenuSettings.layout.map((item: string) => item.trim());
+        this.contextMenu.items = this.getItemData(items);
         this.contextMenu.dataBind();
         const largeIconsEle: Element = closest(target, '#' + this.parent.element.id + CLS.LARGEICON_ID);
         const detailsViewEle: Element = closest(target, '#' + this.parent.element.id + CLS.GRID_ID);
@@ -419,18 +476,7 @@ export class ContextMenu {
     private onSelect(args: MenuEventArgs): void {
         if (isNOU(args.item) || !args.item.id) { return; }
         const itemText: string = args.item.id.substr((this.parent.element.id + '_cm_').length);
-        let details: Object[];
-        if (itemText === 'refresh' || itemText === 'newfolder' || itemText === 'fileupload' || itemText === 'folderupload') {
-            details = [getPathObject(this.parent)];
-            this.parent.itemData = details;
-        } else {
-            this.parent.notify(events.selectedData, {});
-            if (this.parent.activeModule === 'navigationpane' && itemText === 'open') {
-                details = [this.menuItemData];
-            } else {
-                details = this.parent.itemData;
-            }
-        }
+        const details: Object[] = this.resolveMenuActionDetails(itemText);
         const eventArgs: MenuClickEventArgs = {
             cancel: false,
             element: args.element,
@@ -438,122 +484,158 @@ export class ContextMenu {
             item: args.item
         };
         this.parent.trigger('menuClick', eventArgs, (menuClickArgs: MenuClickEventArgs) => {
-            let sItems: string[];
-            if (!menuClickArgs.cancel) {
-                if (itemText !== 'cut' && itemText !== 'copy') {
-                    this.isMenuItemClicked = true;
-                }
-                switch (itemText) {
-                case 'cut':
-                    cutFiles(this.parent);
-                    break;
-                case 'copy':
-                    copyFiles(this.parent);
-                    break;
-                case 'paste':
-                    if (this.menuType === 'folder') {
-                        if (this.parent.activeModule === 'navigationpane') {
-                            this.parent.navigationpaneModule.openFileOnContextMenuClick(closest(this.targetNodeElement, 'li') as HTMLLIElement);
-                            this.parent.folderPath = this.parent.path;
-                        }
-                        else {
-                            this.parent.folderPath = getFullPath(this.parent, this.menuItemData, this.parent.path);
-                        }
-                    } else {
-                        this.parent.folderPath = '';
-                    }
-                    pasteHandler(this.parent);
-                    break;
-                case 'delete':
-                    for (let j: number = 0; j < details.length; j++) {
-                        if (!hasEditAccess(details[j as number])) {
-                            createDeniedDialog(this.parent, details[j as number], events.permissionEdit);
-                            return;
-                        }
-                    }
-                    createDialog(this.parent, 'Delete');
-                    break;
-                    /* istanbul ignore next */
-                case 'download':
-                    for (let i: number = 0; i < details.length; i++) {
-                        if (!hasDownloadAccess(details[i as number])) {
-                            createDeniedDialog(this.parent, details[i as number], events.permissionDownload);
-                            return;
-                        }
-                    }
-                    if (this.parent.activeModule === 'navigationpane') {
-                        this.parent.notify(events.downloadInit, {});
-                    } else if (this.parent.selectedItems.length > 0) {
-                        Download(this.parent, this.parent.path, this.parent.selectedItems);
-                    }
-                    break;
-                case 'rename':
-                    if (!hasEditAccess(details[0])) {
-                        createDeniedDialog(this.parent, details[0], events.permissionEdit);
-                    } else {
-                        this.parent.notify(events.renameInit, {});
-                        createDialog(this.parent, 'Rename');
-                    }
-                    break;
-                case 'selectall':
-                    /* istanbul ignore next */
-                    this.parent.notify(events.selectAllInit, {});
-                    break;
-                case 'refresh':
-                    refresh(this.parent);
-                    break;
-                case 'open':
-                    if (this.parent.visitedItem && this.parent.activeModule !== 'navigationpane') {
-                        this.parent.notify(events.openInit, { target: this.parent.visitedItem });
-                    } else if (this.parent.activeModule === 'navigationpane') {
-                        if (this.parent.visitedItem){
-                            this.parent.notify(events.openInit, { target: this.parent.visitedItem });
-                        }
-                        this.parent.navigationpaneModule.openFileOnContextMenuClick(closest(this.targetNodeElement, 'li') as HTMLLIElement);
-                    }
-                    break;
-                case 'details':
-                    this.parent.notify(events.detailsInit, {});
-                    sItems = this.parent.selectedItems;
-                    if (this.parent.activeModule === 'navigationpane') {
-                        sItems = [];
-                        this.parent.navigationpaneModule.openFileOnContextMenuClick(closest(this.targetNodeElement, 'li') as HTMLLIElement);
-                    }
-                    GetDetails(this.parent, sItems, this.parent.path, 'details');
-                    break;
-                case 'newfolder':
-                    createNewFolder(this.parent);
-                    break;
-                case 'name':
-                case 'size':
-                case 'date':
-                case 'ascending':
-                case 'descending':
-                /* istanbul ignore next */
-                    sortbyClickHandler(this.parent, args);
-                    break;
-                /* istanbul ignore next */
-                case 'none':
-                /* istanbul ignore next */
-                    sortbyClickHandler(this.parent, args);
-                    break;
-                /* istanbul ignore next */
-                case 'largeiconsview':
-                    updateLayout(this.parent, 'LargeIcons');
-                    break;
-                    /* istanbul ignore next */
-                case 'detailsview':
-                    updateLayout(this.parent, 'Details');
-                    break;
-                case 'fileupload':
-                case 'folderupload':
-                    this.parent.setProperties({ uploadSettings: { directoryUpload: itemText === 'fileupload' ? false : true } });
-                    this.parent.dataBind();
-                    uploadItem(this.parent);
-                    break;
+            if (menuClickArgs.cancel) {
+                return;
+            }
+            if (itemText !== 'cut' && itemText !== 'copy') {
+                this.isMenuItemClicked = true;
+            }
+            this.executeMenuAction(itemText, details, args);
+        });
+    }
+
+    /**
+     * Builds the file details payload that the selected menu item operates on.
+     *
+     * @param {string} itemText - The clicked item id, without the menu id prefix.
+     * @returns {Object[]} The details the action should run against.
+     */
+    private resolveMenuActionDetails(itemText: string): Object[] {
+        if (itemText === 'refresh' || itemText === 'newfolder' || itemText === 'fileupload' || itemText === 'folderupload') {
+            const details: Object[] = [getPathObject(this.parent)];
+            this.parent.itemData = details;
+            return details;
+        }
+
+        this.parent.notify(events.selectedData, {});
+        if (this.parent.activeModule === 'navigationpane' && itemText === 'open') {
+            return [this.menuItemData];
+        }
+        return this.parent.itemData;
+    }
+
+    /**
+     * Runs the operation that belongs to the selected menu item.
+     *
+     * @param {string} itemText - The clicked item id, without the menu id prefix.
+     * @param {Object[]} details - The details the action runs against.
+     * @param {MenuEventArgs} args - The menu event arguments.
+     * @returns {void}
+     */
+    private executeMenuAction(itemText: string, details: Object[], args: MenuEventArgs): void {
+        let sItems: string[];
+        switch (itemText) {
+        case 'cut':
+            cutFiles(this.parent);
+            break;
+        case 'copy':
+            copyFiles(this.parent);
+            break;
+        case 'paste':
+            this.handlePasteAction();
+            pasteHandler(this.parent);
+            break;
+        case 'delete':
+            for (let j: number = 0; j < details.length; j++) {
+                if (!hasEditAccess(details[j as number])) {
+                    createDeniedDialog(this.parent, details[j as number], events.permissionEdit);
+                    return;
                 }
             }
-        });
+            createDialog(this.parent, 'Delete');
+            break;
+        case 'download':
+            for (let i: number = 0; i < details.length; i++) {
+                if (!hasDownloadAccess(details[i as number])) {
+                    createDeniedDialog(this.parent, details[i as number], events.permissionDownload);
+                    return;
+                }
+            }
+            if (this.parent.activeModule === 'navigationpane') {
+                this.parent.notify(events.downloadInit, {});
+            } else if (this.parent.selectedItems.length > 0) {
+                Download(this.parent, this.parent.path, this.parent.selectedItems);
+            }
+            break;
+        case 'rename':
+            if (!hasEditAccess(details[0])) {
+                createDeniedDialog(this.parent, details[0], events.permissionEdit);
+            } else {
+                this.parent.notify(events.renameInit, {});
+                createDialog(this.parent, 'Rename');
+            }
+            break;
+        case 'move':
+            if (isNOU(this.parent.moveDialogObj)) {
+                this.parent.moveDialogObj = new MoveDialog(this.parent);
+            }
+            this.parent.moveDialogObj.open();
+            break;
+        case 'selectall':
+            this.parent.notify(events.selectAllInit, {});
+            break;
+        case 'refresh':
+            refresh(this.parent);
+            break;
+        case 'open':
+            if (this.parent.visitedItem) {
+                this.parent.notify(events.openInit, { target: this.parent.visitedItem });
+            }
+            if (this.parent.activeModule === 'navigationpane') {
+                this.parent.navigationpaneModule.openFileOnContextMenuClick(closest(this.targetNodeElement, 'li') as HTMLLIElement);
+            }
+            break;
+        case 'details':
+            this.parent.notify(events.detailsInit, {});
+            sItems = this.parent.selectedItems;
+            if (this.parent.activeModule === 'navigationpane') {
+                sItems = [];
+                this.parent.navigationpaneModule.openFileOnContextMenuClick(closest(this.targetNodeElement, 'li') as HTMLLIElement);
+            }
+            GetDetails(this.parent, sItems, this.parent.path, 'details');
+            break;
+        case 'newfolder':
+            createNewFolder(this.parent);
+            break;
+        case 'name':
+        case 'size':
+        case 'date':
+        case 'ascending':
+        case 'descending':
+        case 'none':
+            sortbyClickHandler(this.parent, args);
+            break;
+        case 'largeiconsview':
+            updateLayout(this.parent, 'LargeIcons');
+            break;
+        case 'detailsview':
+            updateLayout(this.parent, 'Details');
+            break;
+        case 'fileupload':
+        case 'folderupload':
+            this.parent.setProperties({ uploadSettings: { directoryUpload: itemText === 'folderupload' } });
+            this.parent.dataBind();
+            uploadItem(this.parent);
+            break;
+        }
+    }
+
+    /**
+     * Sets the destination folder path before the paste command runs.
+     *
+     * @returns {void}
+     */
+    private handlePasteAction(): void {
+        if (this.menuType === 'folder') {
+            if (this.parent.activeModule === 'navigationpane') {
+                this.parent.navigationpaneModule.openFileOnContextMenuClick(closest(this.targetNodeElement, 'li') as HTMLLIElement);
+                this.parent.folderPath = this.parent.path;
+            } else {
+                this.parent.folderPath = getFullPath(this.parent, this.menuItemData, this.parent.path);
+            }
+            return;
+        }
+        this.parent.folderPath = '';
     }
 
     private onPropertyChanged(e: NotifyArgs): void {
@@ -650,6 +732,9 @@ export class ContextMenu {
             case 'Paste':
                 item = { id: itemId, text: itemText, iconCss: CLS.ICON_PASTE };
                 break;
+            case 'Move':
+                item = { id: itemId, text: itemText, iconCss: CLS.ICON_MOVE };
+                break;
             case 'Delete':
                 item = { id: itemId, text: itemText, iconCss: CLS.ICON_DELETE }; break;
             case 'Rename':
@@ -728,5 +813,28 @@ export class ContextMenu {
 
     private getMenuId(id: string): string {
         return this.parent.element.id + '_cm_' + id.split(' ').join('').toLowerCase();
+    }
+
+    /**
+     * Check if selected items have multiple source parents
+     * Move is not allowed for multi-source-parent selections
+     *
+     * @returns {boolean} Whether selected items have multiple source parents.
+     */
+    private hasMultiSourceParent(): boolean {
+        if (!this.parent.selectedItems || this.parent.selectedItems.length <= 1) {
+            return false;
+        }
+        const parents: string[] = [];
+        const records: Object[] = this.parent.actionRecords || [];
+        for (const record of records) {
+            if ((record as any).parentID !== undefined) {
+                const parentKey: string = String((record as any).parentID);
+                if (parents.indexOf(parentKey) === -1) {
+                    parents.push(parentKey);
+                }
+            }
+        }
+        return parents.length > 1;
     }
 }

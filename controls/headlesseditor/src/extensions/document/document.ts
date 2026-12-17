@@ -8,10 +8,10 @@
  * Every editor instance requires exactly one document node as its root.
  */
 
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { NodeDefinition } from '../../core/schema/types/node-definition';
 import { NodeContent } from '../../core/schema/types/content-expression';
-import { ExtensionDefinition, ExtensionDOMSpecs } from '../types';
+import { ExtensionDefinition, ExtensionDOMSpecs } from '../../core/extensions/types';
 
 /**
  * Document built-in extension.

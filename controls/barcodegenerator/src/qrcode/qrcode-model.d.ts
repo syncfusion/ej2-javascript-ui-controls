@@ -1,4 +1,4 @@
-import { removeChildElements, refreshCanvasBarcode, exportAsImage } from '../barcode/utility/barcode-util';import { Complex, Property, Component, INotifyPropertyChanged, L10n, Event, EmitType, ModuleDeclaration } from '@syncfusion/ej2-base';import { ErrorCorrectionLevel, QRCodeVersion, RenderingMode, BarcodeEvent, BarcodeExportType } from '../barcode/enum/enum';import { DisplayTextModel } from '../barcode/primitives/displaytext-model';import { MarginModel } from '../barcode/primitives/margin-model';import { DisplayText } from '../barcode/primitives/displaytext';import { Margin } from '../barcode/primitives/margin';import { BarcodeRenderer } from '../barcode/rendering/renderer';import { QRCode } from './qr-code-util';import { Gs1QRCode } from './gs1-qr-code';import { ValidateEvent } from '../barcode';import { QRCodeLogo } from '../barcode/primitives/icon';import { QRCodeLogoModel } from '../barcode/primitives/icon-model';import { WebMcpBarcode, WebMcpBarcodeSettings } from '../barcode/integrations/webmcp-adapter';import { WebMcpBarcodeSettingsModel } from '../barcode/integrations/webmcp-adapter-model';import { WebMcpToolExecuteEventArgs, WebMcpTool } from '../barcode/rendering/canvas-interface';
+import { removeChildElements, refreshCanvasBarcode, exportAsImage } from '../barcode/utility/barcode-util';import { Complex, Property, Component, INotifyPropertyChanged, L10n, Event, EmitType } from '@syncfusion/ej2-base';import { ErrorCorrectionLevel, QRCodeVersion, RenderingMode, BarcodeSizeMode, BarcodeEvent, BarcodeExportType } from '../barcode/enum/enum';import { DisplayTextModel } from '../barcode/primitives/displaytext-model';import { MarginModel } from '../barcode/primitives/margin-model';import { DisplayText } from '../barcode/primitives/displaytext';import { Margin } from '../barcode/primitives/margin';import { BarcodeRenderer } from '../barcode/rendering/renderer';import { QRCode } from './qr-code-util';import { Gs1QRCode } from './gs1-qr-code';import { ValidateEvent } from '../barcode';import { QRCodeLogo } from '../barcode/primitives/icon';import { QRCodeLogoModel } from '../barcode/primitives/icon-model';
 import {ComponentModel} from '@syncfusion/ej2-base';
 
 /**
@@ -39,9 +39,22 @@ export interface QRCodeGeneratorModel extends ComponentModel{
 
     /**
      * Defines the xDimension of the QR code model.
+     * Defaults to 1. Sizing applies only when both `sizeMode` and `xDimension` are explicitly set; otherwise the legacy rendering is used.
      *
      */
     xDimension?: number;
+
+    /**
+     * Defines how the QR code is sized to the component bounds.
+     * * Fit - keeps the symbol inside the available drawing area; the configured
+     *   `xDimension` is used when it fits, otherwise it is reduced to the largest
+     *   whole-pixel value that fits (never enlarged).
+     * * XDimension - always uses the configured `xDimension`; the symbol size
+     *   derives from the module count and may exceed the drawing area.
+     *
+     * Applies only together with an explicit `xDimension`; otherwise the legacy rendering is used.
+     */
+    sizeMode?: BarcodeSizeMode;
 
     /**
      * Defines the error correction level of the QR code.
@@ -110,31 +123,5 @@ export interface QRCodeGeneratorModel extends ComponentModel{
      * @default undefined
      */
     value?: string;
-
-    /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     * When set to `true`, the component provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the component context.
-     *
-     * @default false
-     */
-    enableWebMcp?: boolean;
-
-    /**
-     * Configures WebMCP tool registration and exposure settings.
-     * When set, tools are automatically registered with the provided configuration.
-     *
-     * @default undefined
-     */
-    webMcpSettings?: WebMcpBarcodeSettingsModel;
-
-    /**
-     * Triggers before a WebMCP tool execution begins.
-     * Set `args.cancel` to `true` to prevent the tool from running, or `args.showConfirmationDialog`
-     * to ask the user for confirmation first.
-     *
-     * @event
-     */
-    beforeWebMcpToolExecute?: EmitType<WebMcpToolExecuteEventArgs>;
 
 }

@@ -16,7 +16,7 @@ import { EditorCommandExecutor } from './editor-integration';
 import { ToolbarItemNormalizer, ToolbarInitializationError, ToolbarItemModel } from './toolbar-item-normalizer';
 import { ToolbarRenderer, ToolbarPopupSync } from './toolbar-renderer';
 import { ToolbarActionHandler } from './toolbar-action-handler';
-import { RichTextEditorUI } from '../../richtexteditor-ui';
+import { RichTextEditorUI } from '../../richtexteditor-ui/index';
 import { FontColorModel, BackgroundColorModel } from '../../richtexteditor-ui/model/color-picker-settings-model';
 
 /**
@@ -58,10 +58,10 @@ export class EditorToolbar {
         const normalized: ToolbarItemModel[] = this.itemNormalizer.createAll(options.items, this.shortcuts);
         this.normalizedItems = normalized;
 
-        this.renderer = new ToolbarRenderer(options.rteInstance as RichTextEditorUI);
+        this.renderer = new ToolbarRenderer(options.editorInstance as RichTextEditorUI);
         this.actionHandler = new ToolbarActionHandler(
             options.controller,
-            options.rteInstance,
+            options.editorInstance,
             this.renderer,
             options.statusRefresh
         );
@@ -74,7 +74,8 @@ export class EditorToolbar {
             normalized as unknown as Parameters<ToolbarRenderer['render']>[1],
             this.actionHandler as unknown as Parameters<ToolbarRenderer['render']>[2],
             options.type,
-            options.popupSync || null
+            options.popupSync || null,
+            options.toolbarContext || null
         );
     }
 
@@ -110,14 +111,20 @@ export class EditorToolbar {
         if (!this.renderer) {
             return;
         }
+        let position: number = -1;
         for (let i: number = 0; i < this.normalizedItems.length; i++) {
-            if (this.normalizedItems[i as number].source === itemId) {
+            // Built-in items match by name; separators and custom items match by their id.
+            const id: string = this.normalizedItems[i as number].id;
+            // Rendered ids carry the editor prefix (`<editor>_toolbar_<id>`).
+            if (this.normalizedItems[i as number].source === itemId || id === itemId ||
+                id.slice(-(itemId.length + 1)) === '_' + itemId) {
                 itemId = this.normalizedItems[i as number].id;
                 this.normalizedItems.splice(i, 1);
+                position = i;
                 break;
             }
         }
-        this.renderer.removeItem(itemId);
+        this.renderer.removeItem(itemId, position);
     }
 
     /*
@@ -128,9 +135,22 @@ export class EditorToolbar {
      */
     public updateItems(updates: ToolbarItemUpdate[]): void {
         // Pre-validation: collect IDs of all add operations and check for duplicates
+        // Items removed in the same batch free their ID (a reorder removes and re-adds items).
+        const removedIds: string[] = [];
+        for (let i: number = 0; i < updates.length; i++) {
+            if (updates[i as number].action === 'remove') {
+                removedIds.push((updates[i as number] as RemoveToolbarItem).itemId);
+            }
+        }
         const existingIds: string[] = [];
         for (let i: number = 0; i < this.normalizedItems.length; i++) {
-            existingIds.push(this.normalizedItems[i as number].id);
+            const id: string = this.normalizedItems[i as number].id;
+            const source: string = String(this.normalizedItems[i as number].source);
+            const removed: boolean = removedIds.some((r: string) =>
+                r === id || r === source || id.slice(-(r.length + 1)) === '_' + r);
+            if (!removed) {
+                existingIds.push(id);
+            }
         }
         const addedIds: string[] = [];
         for (let i: number = 0; i < updates.length; i++) {
@@ -138,7 +158,10 @@ export class EditorToolbar {
             if (update.action === 'add') {
                 const addOp: AddToolbarItem = update as AddToolbarItem;
                 const candidateId: string = this.resolveItemId(addOp.item);
-                if (existingIds.indexOf(candidateId) !== -1 || addedIds.indexOf(candidateId) !== -1) {
+                // Rendered ids carry the editor prefix (`<editor>_toolbar_<id>`).
+                const exists: boolean = existingIds.some((id: string) =>
+                    id === candidateId || id.slice(-(candidateId.length + 1)) === '_' + candidateId);
+                if (exists || addedIds.indexOf(candidateId) !== -1) {
                     throw new ToolbarInitializationError(
                         'updateItems batch rejected: duplicate item ID "' + candidateId + '" in add operation.'
                     );
@@ -256,8 +279,8 @@ export class EditorToolbar {
 
 /** Minimal RichTextEditor surface needed by BaseToolbar (avoids circular import) */
 interface IRichTextEditorMinimal {
-    enable: boolean;
-    readonly: boolean;
+    enabled: boolean;
+    readOnly: boolean;
     trigger(eventName: string, args: object): void;
     notify(eventName: string, args: object): void;
     fontColor?: FontColorModel;
@@ -277,7 +300,7 @@ export interface BaseToolbarOptions {
     /** Narrow editor command executor interface — do not pass EditorController directly */
     controller: EditorCommandExecutor;
     /** RTE instance for event delegation */
-    rteInstance: IRichTextEditorMinimal;
+    editorInstance: IRichTextEditorMinimal;
     /** Locale used to resolve built-in toolbar labels. */
     localeObj?: L10n | null;
     /** Optional status refresh callback for toolbar actions. */
@@ -285,7 +308,7 @@ export interface BaseToolbarOptions {
     /** Optional callback invoked before toolbar popups open to sync popup state. */
     popupSync?: ToolbarPopupSync;
     /** Quick-toolbar kind used to resolve duplicate item IDs across registries. */
-    toolbarContext?: 'Image' | 'Table' | 'Link' | null;
+    toolbarContext?: 'Image' | 'Audio' | 'Video' | 'Table' | 'Link' | 'Text' | null;
     /** Resolved editor shortcuts keyed by editor command name. */
     shortcuts?: Readonly<Record<string, string>>;
 }

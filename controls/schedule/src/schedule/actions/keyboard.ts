@@ -62,7 +62,12 @@ export class KeyboardInteraction {
         cut: 'ctrl+x',
         copy: 'ctrl+c',
         cmdCut: 'cmd+x',
-        cmdCopy: 'cmd+c'
+        cmdCopy: 'cmd+c',
+        undo: 'ctrl+z',
+        redo: 'ctrl+y',
+        redoShift: 'ctrl+shift+z',
+        cmdUndo: 'cmd+z',
+        cmdRedo: 'cmd+shift+z'
     };
     private keyboardModule: KeyboardEvents;
     constructor(parent: Schedule) {
@@ -186,6 +191,27 @@ export class KeyboardInteraction {
                 this.processClipboardAction(false, undefined, e);
             }
             break;
+        case 'undo':
+        case 'cmdUndo':
+        case 'redo':
+        case 'redoShift':
+        case 'cmdRedo':
+            this.processUndoRedo(e);
+            break;
+        }
+    }
+
+    private processUndoRedo(e: KeyboardEventArgs): void {
+        const target: HTMLElement = e.target as HTMLElement;
+        if (!this.parent.undoRedoSettings.enable || !this.parent.undoRedoModule ||
+            (target && (['INPUT', 'TEXTAREA', 'SELECT'].indexOf(target.tagName) > -1 || target.isContentEditable))) {
+            return;
+        }
+        e.preventDefault();
+        if (e.action === 'undo' || e.action === 'cmdUndo') {
+            this.parent.undo();
+        } else {
+            this.parent.redo();
         }
     }
 

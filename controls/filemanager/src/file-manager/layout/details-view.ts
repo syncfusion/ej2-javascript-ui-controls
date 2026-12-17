@@ -7,11 +7,11 @@ import { DataManager, Query } from '@syncfusion/ej2-data';
 import { hideSpinner, showSpinner } from '@syncfusion/ej2-popups';
 import * as events from '../base/constant';
 import * as CLS from '../base/classes';
-import { ReadArgs, SearchArgs, FileDetails, NotifyArgs, SortOrder, BeforeImageLoadEventArgs } from '../base/interface';
-import { FileSelectEventArgs, FileLoadEventArgs, FileSelectionEventArgs } from '../base/interface';
-import { FileOpenEventArgs, FileOpenAction } from '../base/interface';
+import { ReadArgs, SearchArgs, FileDetails, NotifyArgs, SortOrder, BeforeImageLoadEventArgs, FileOpenAction } from '../base/interface';
+import { FileSelectEventArgs, FileSelectionEventArgs } from '../base/interface';
+import { FileOpenEventArgs } from '../base/interface';
 import { createDialog, createImageDialog } from '../pop-up/dialog';
-import { removeBlur, openAction, getImageUrl, fileType, getSortedData, getLocaleText, updateLayout } from '../common/utility';
+import { removeBlur, openAction, getImageUrl, fileType, getSortedData, getLocaleText, updateLayout, notifyFileLoad } from '../common/utility';
 import { createEmptyElement } from '../common/utility';
 import { read, Download, GetDetails, Delete } from '../common/operations';
 import { cutFiles, addBlur, openSearchFolder, copyFiles, removeActive, pasteHandler, getPathObject, getName } from '../common/index';
@@ -22,27 +22,48 @@ import { RecordDoubleClickEventArgs, RowDataBoundEventArgs, SortEventArgs, Heade
 import { BeforeDataBoundArgs, ColumnModel, SortDescriptorModel, BeforeCopyEventArgs, RowSelectingEventArgs, RowDeselectingEventArgs  } from '@syncfusion/ej2-grids';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /**
- * DetailsView module
+ * DetailsView module — grid/list layout for the FileManager details view.
+ * Owns Grid lifecycle, selection, sort, keyboard, and open/rename/delete flows for this layout.
  */
+
+/**
+ * Snapshot of Grid state resolved once per keyboard event and passed to the
+ * `keyupHandler` action handlers. Avoids recomputing the same values inside
+ * every `case` branch and gives the action handlers a typed view of the
+ * current Grid context.
+ */
+interface KeyContext {
+    /** Currently visible rows in their effective (sorted / filtered) order. */
+    gridItems: object[];
+    /** Convenience length of `gridItems`. */
+    gridLength: number;
+    /** Row index of the focused row, or `null` if no row is focused. */
+    focIndex: number;
+    /** Currently selected row index on the Grid (`-1` when nothing is selected). */
+    selIndex: number;
+    /** Currently selected row indexes (may be empty). */
+    selRowIndexes: number[];
+}
+
 export class DetailsView {
 
     /* Internal variables */
     public element: HTMLElement;
     private parent: FileManager;
-    private keyboardModule: KeyboardEvents;
-    private keyboardDownModule: KeyboardEvents;
+    private keyboardModule: KeyboardEvents | null = null;
+    private keyboardDownModule: KeyboardEvents | null = null;
     private keyConfigs: { [key: string]: string };
-    private sortItem: boolean;
+    private sortItem: boolean = false;
     private isInteracted: boolean = true;
     private interaction: boolean = true;
     private isPasteOperation: boolean = false;
     private isColumnRefresh: boolean = false;
-    private clickObj: Touch;
-    private sortSelectedNodes: string[];
-    private emptyArgs: ReadArgs | SearchArgs;
-    private dragObj: Draggable = null;
-    private startIndex: number = null;
-    private firstItemIndex: number = null;
+    private clickObj: Touch | null = null;
+    private sortSelectedNodes: string[] = [];
+    private emptyArgs: ReadArgs | SearchArgs | null = null;
+    private dragObj: Draggable | null = null;
+    private startIndex: number | null = null;
+    private firstItemIndex: number | null = null;
     private currentColumnIndex: number = 0;
     private isSelectionUpdate: boolean = false;
     private currentSelectedItem: string[] = [];
@@ -54,22 +75,33 @@ export class DetailsView {
     private isTabKeypressed: boolean = false;
 
     /* public variable */
-    public gridObj: Grid;
+    /** Grid instance for the details layout; assigned during render. */
+    public gridObj!: Grid;
     public pasteOperation: boolean = false;
     public uploadOperation: boolean = false;
 
     /**
-     * Constructor for the GridView module
+     * Creates the Details view module and wires keyboard shortcut configuration.
      *
-     * @param {FileManager} parent - specifies the parent.
+     * @param {FileManager} parent - Host FileManager instance that owns this layout module.
+     * @returns {void} see JSDoc summary for behavior.
      * @hidden
      */
     constructor(parent?: FileManager) {
         Grid.Inject(Resize, ContextMenu, Sort, VirtualScroll);
-        this.parent = parent;
+        this.parent = parent as FileManager;
         this.element = <HTMLElement>select('#' + this.parent.element.id + CLS.GRID_ID, this.parent.element);
         this.addEventListener();
-        this.keyConfigs = {
+        this.keyConfigs = this.buildKeyConfigs();
+    }
+
+    /**
+     * What this method does: Builds the keyboard shortcut map used by the details-view KeyboardEvents modules.
+     *
+     * @returns {void} {{ [key: string]: string }} Shortcut name to key-combination map (Mac-aware cut/copy/paste).
+     */
+    private buildKeyConfigs(): { [key: string]: string } {
+        return {
             altEnter: 'alt+enter',
             esc: 'escape',
             tab: 'tab',
@@ -112,83 +144,137 @@ export class DetailsView {
         };
     }
 
+    /**
+     * What this method does: builds and mounts the details Grid for the current folder or search payload.
+     *
+     * @param {ReadArgs|SearchArgs} args - Read or search response containing the files details to display.
+     * @returns {void} void - Side effects: may scrub persisted Grid sortSettings, shows spinner,
+     */
     /* istanbul ignore next */
     private render(args: ReadArgs | SearchArgs): void {
-        if (this.parent.enablePersistence) {
-            const gridPersistenceValue: string = window.localStorage.getItem('grid' + this.parent.element.id + '_grid');
-            if (!isNOU(gridPersistenceValue)) {
-                const model: GridModel = JSON.parse(gridPersistenceValue);
-                if (!isNOU(model) && Object.keys(model).length > 0 && 'sortSettings' in model) {
-                    delete model.sortSettings;
-                    window.localStorage.setItem('grid' + this.parent.element.id + '_grid', JSON.stringify(model));
-                }
-            }
-        }
+        this.clearPersistedGridSortSettings();
         showSpinner(this.parent.element);
         if (this.parent.view === 'Details') {
             removeClass([this.parent.element], CLS.MULTI_SELECT);
-            const items: Object[] = getSortedData(this.parent, args.files);
+            const items: Object[] = getSortedData(this.parent, args.files || []);
             this.checkNameWidth();
             const columns: ColumnModel[] = this.getColumns();
-            let sortSettings: SortDescriptorModel[];
-            const isValidSortField: boolean = !isNullOrUndefined(columns) &&
-                columns.findIndex((col: ColumnModel) => col.field === this.parent.sortBy) !== -1;
-            if (this.parent.isMobile || !isValidSortField) {
-                sortSettings = [];
-            } else {
-                if (this.parent.sortOrder !== 'None') {
-                    sortSettings = [{ direction: this.parent.sortOrder, field: this.parent.sortBy }];
-                }
-            }
-            this.gridObj = new Grid({
-                dataSource: items,
-                allowSorting: true,
-                rowSelecting: this.onSelection.bind(this, 'select'),
-                rowDeselecting: this.onSelection.bind(this, 'unselect'),
-                rowSelected: this.onSelected.bind(this),
-                rowDeselected: this.onDeSelection.bind(this),
-                allowResizing: this.parent.detailsViewSettings.columnResizing,
-                selectionSettings: {
-                    type: this.parent.allowMultiSelection ? 'Multiple' : 'Single',
-                    checkboxMode: 'ResetOnRowClick'
-                },
-                enableRtl: this.parent.enableRtl,
-                pageSettings: { pageSize: 20 },
-                enableVirtualization: this.parent.enableVirtualization,
-                enablePersistence:  this.parent.enablePersistence,
-                enableVirtualMaskRow: true,
-                sortSettings: { allowUnsort: false, columns: sortSettings },
-                columns: columns,
-                recordDoubleClick: this.DblClickEvents.bind(this),
-                beforeDataBound: this.onBeforeDataBound.bind(this),
-                dataBound: this.onDataBound.bind(this),
-                rowDataBound: this.onRowDataBound.bind(this),
-                actionBegin: this.onActionBegin.bind(this),
-                headerCellInfo: this.onHeaderCellInfo.bind(this),
-                width: '100%',
-                height: (this.parent.enableVirtualization) ? this.getGridHeight() : 'auto',
-                beforeCopy: (args: BeforeCopyEventArgs) => { args.cancel = true; },
-                load: function (): void {
-                    this.focusModule.destroy();
-                },
-                locale: this.parent.locale
-            });
-            if ((this as any).parent.isReact) {
-                (<{ isReact?: boolean }>this.gridObj).isReact = true;
-                (<{ portals?: object[] }>this.gridObj).portals = [];
-                this.gridObj.on('reactTemplateRender', this.reactTemplateRender, this);
-            }
-            this.gridObj.isStringTemplate = true;
-            this.gridObj.appendTo('#' + this.parent.element.id + CLS.GRID_ID);
-            if (this.parent.selectedItems.length !== 0 && this.parent.enableVirtualization && this.parent.enablePersistence) {
-                this.isLoaded = true;
-            }
+            const sortSettings: SortDescriptorModel[] = this.getInitialSortSettings(columns);
+            this.gridObj = this.createDetailsGrid(items, columns, sortSettings);
+            this.mountDetailsGrid();
             this.wireEvents();
             this.adjustHeight();
             this.emptyArgs = args;
         }
     }
 
+    /**
+     * What this method does: Removes persisted Grid sortSettings so FileManager sort state stays authoritative.
+     *
+     * @returns {void} void - Side effects: may rewrite localStorage grid persistence JSON without sortSettings.
+     */
+    private clearPersistedGridSortSettings(): void {
+        if (!this.parent.enablePersistence) {
+            return;
+        }
+        const gridPersistenceValue: string | null =
+            window.localStorage.getItem('grid' + this.parent.element.id + '_grid');
+        if (!isNOU(gridPersistenceValue)) {
+            const model: GridModel = JSON.parse(gridPersistenceValue as string);
+            if (!isNOU(model) && Object.keys(model).length > 0 && 'sortSettings' in model) {
+                delete model.sortSettings;
+                window.localStorage.setItem('grid' + this.parent.element.id + '_grid', JSON.stringify(model));
+            }
+        }
+    }
+
+    /**
+     * What this method does: Resolves the initial Grid sort descriptors from parent sortBy/sortOrder and column fields.
+     *
+     * @param {ColumnModel} columns - Column models used to validate that sortBy exists as a field.
+     * @returns {SortDescriptorModel} Empty when mobile/invalid field/None; otherwise one descriptor.
+     */
+    private getInitialSortSettings(columns: ColumnModel[]): SortDescriptorModel[] {
+        const isValidSortField: boolean = !isNullOrUndefined(columns) &&
+            columns.findIndex((col: ColumnModel) => col.field === this.parent.sortBy) !== -1;
+        if (this.parent.isMobile || !isValidSortField) {
+            return [];
+        }
+        if (this.parent.sortOrder !== 'None') {
+            return [{ direction: this.parent.sortOrder, field: this.parent.sortBy }];
+        }
+        return [];
+    }
+
+    /**
+     * What this method does: Instantiates the details Grid with FileManager selection, sort, and bind handlers.
+     *
+     * @param {Object[]} items - Sorted row data for the Grid dataSource.
+     * @param {ColumnModel[]} columns - Column definitions from getColumns.
+     * @param {SortDescriptorModel[]} sortSettings - Initial sort descriptors from getInitialSortSettings.
+     * @returns {Grid} Configured Grid instance (not yet appended).
+     */
+    private createDetailsGrid(
+        items: Object[], columns: ColumnModel[], sortSettings: SortDescriptorModel[]): Grid {
+        return new Grid({
+            dataSource: items,
+            allowSorting: true,
+            rowSelecting: this.onSelection.bind(this, 'select'),
+            rowDeselecting: this.onSelection.bind(this, 'unselect'),
+            rowSelected: this.onSelected.bind(this),
+            rowDeselected: this.onDeSelection.bind(this),
+            allowResizing: this.parent.detailsViewSettings.columnResizing,
+            selectionSettings: {
+                type: this.parent.allowMultiSelection ? 'Multiple' : 'Single',
+                checkboxMode: 'ResetOnRowClick'
+            },
+            enableRtl: this.parent.enableRtl,
+            pageSettings: { pageSize: 20 },
+            enableVirtualization: this.parent.enableVirtualization,
+            enablePersistence: this.parent.enablePersistence,
+            enableVirtualMaskRow: true,
+            sortSettings: { allowUnsort: false, columns: sortSettings },
+            columns: columns,
+            recordDoubleClick: this.DblClickEvents.bind(this),
+            beforeDataBound: this.onBeforeDataBound.bind(this),
+            dataBound: this.onDataBound.bind(this),
+            rowDataBound: this.onRowDataBound.bind(this),
+            actionBegin: this.onActionBegin.bind(this),
+            headerCellInfo: this.onHeaderCellInfo.bind(this),
+            width: '100%',
+            height: (this.parent.enableVirtualization) ? this.getGridHeight() : 'auto',
+            beforeCopy: (copyArgs: BeforeCopyEventArgs) => { copyArgs.cancel = true; },
+            load: function (this: Grid): void {
+                (this as Grid & { focusModule: { destroy: () => void } }).focusModule.destroy();
+            },
+            locale: this.parent.locale
+        });
+    }
+
+    /**
+     * What this method does: Applies React portal wiring (when needed), appends the Grid, and sets virtualization load flag.
+     *
+     * @returns {void} void - Side effects: mutates gridObj React flags/events, appendTo host, may set isLoaded.
+     */
+    private mountDetailsGrid(): void {
+        if ((this as any).parent.isReact) {
+            (<{ isReact?: boolean }>this.gridObj).isReact = true;
+            (<{ portals?: object[] }>this.gridObj).portals = [];
+            this.gridObj.on('reactTemplateRender', this.reactTemplateRender, this);
+        }
+        this.gridObj.isStringTemplate = true;
+        this.gridObj.appendTo('#' + this.parent.element.id + CLS.GRID_ID);
+        if (this.parent.selectedItems.length !== 0 && this.parent.enableVirtualization && this.parent.enablePersistence) {
+            this.isLoaded = true;
+        }
+    }
+
+    /**
+     * What this method does: Merges React portals from the grid, toolbar, and navigation pane, then triggers React template render.
+     *
+     * @param {object} args - Portal objects emitted by the Grid React template pipeline.
+     * @returns {void} void - Side effects: updates parent portals, notifies renderReactTemplate, and calls renderReactTemplates.
+     */
     private reactTemplateRender(args: Object[]): void {
         (this.parent as any)['portals'] = args;
         if ((this.parent as any).portals && this.parent.toolbarModule && this.parent.toolbarModule.toolbarObj &&
@@ -204,9 +290,9 @@ export class DetailsView {
     }
 
     /**
-     * Gets the grid height.
+     * What this method does: Computes the details Grid body height from the content pane and breadcrumb bar.
      *
-     * @returns {number} - The grid height.
+     * @returns {number} Available height in pixels (pane height minus breadcrumb and a 36px header allowance).
      * @private
      */
     private getGridHeight(): number {
@@ -219,8 +305,13 @@ export class DetailsView {
         return (pane.offsetHeight - bar.offsetHeight - headerMaxHeight);
     }
 
+    /**
+     * What this method does: Detects whether the name column already has an explicit width in detailsViewSettings.
+     *
+     * @returns {void} void - Side effects: sets this.isNameWidth true when the name column defines width; otherwise false.
+     */
     private checkNameWidth(): void {
-        const initialColumn: ColumnModel[] = this.parent.detailsViewSettings.columns;
+        const initialColumn: ColumnModel[] = this.parent.detailsViewSettings.columns || [];
         this.isNameWidth = false;
         for (let i: number = 0; i < initialColumn.length; i++) {
             if (initialColumn[i as number].field === 'name') {
@@ -230,6 +321,13 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: Applies responsive width heuristics to the column matching fieldName.
+     *
+     * @param {ColumnModel} columns - Grid column models mutated in place.
+     * @param {string} fieldName - Column field to adjust (typically 'name' or 'filterPath').
+     * @returns {void} void - Side effects: updates columns[i].width when the field matches and name width is not fixed.
+     */
     private adjustWidth(columns: ColumnModel[], fieldName: string): void {
         if (this.isNameWidth && (fieldName === 'name')) { return; }
         for (let i: number = 0; i < columns.length; i++) {
@@ -245,35 +343,77 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: Builds the final details-view ColumnModel list (icon, optional checkbox, locale headers, templates).
+     *
+     * @returns {ColumnModel} Column definitions ready for Grid binding.
+     */
     private getColumns(): ColumnModel[] {
-        let columns: ColumnModel[];
         const enableHtmlSanitizer: boolean = this.parent.enableHtmlSanitizer;
-        if (this.parent.isMobile) {
-            columns = [
-                {
-                    field: 'name', headerText: getLocaleText(this.parent, 'Name'), width: 'auto', minWidth: 120, headerTextAlign: 'Left',
-                    template: initializeCSPTemplate(function(data: any): string | Function {
-                        const name: string = enableHtmlSanitizer ? SanitizeHtmlHelper.sanitize(data.name) : data.name;
-                        return `<div class="e-fe-text">${name}</div><div class="e-fe-date">${data._fm_modified}</div><span class="e-fe-size">${data.size}</span>`;
-                    }) as string | Function
-                }
-            ];
-        } else {
-            columns = extend([], this.parent.detailsViewSettings.columns, null, true) as ColumnModel[];
-            this.adjustWidth(columns, 'name');
-            for (let i: number = 0, len: number = columns.length; i < len; i++) {
-                columns[i as number].headerText = getLocaleText(this.parent, columns[i as number].headerText);
-                if (columns[i as number].field === 'name' && !isNOU(columns[i as number].template) && !(typeof columns[i as number].template === 'function')) {
-                    const template: string | Function = columns[i as number].template;
-                    columns[i as number].template = initializeCSPTemplate(function (data: any): string | Function {
-                        const name: string = enableHtmlSanitizer ? SanitizeHtmlHelper.sanitize(data.name) : data.name;
-                        return (template as any).replace(/\${name}/g, name);
-                    });
-                }
+        const columns: ColumnModel[] = this.parent.isMobile
+            ? this.getMobileColumns(enableHtmlSanitizer)
+            : this.getDesktopColumns(enableHtmlSanitizer);
+        columns.unshift(this.createIconColumn());
+        this.insertCheckboxColumn(columns);
+        for (let i: number = 0, len: number = columns.length; i < len; i++) {
+            columns[i as number].disableHtmlEncode = !this.parent.enableHtmlSanitizer;
+        }
+        if (this.parent.enableRangeSelection) {
+            columns.push({ field: 'name', visible: false, customAttributes: { class: 'e-drag-text' } });
+        }
+        return columns;
+    }
+
+    /**
+     * What this method does: Builds the single combined name/date/size column used on mobile details view.
+     *
+     * @param {boolean} enableHtmlSanitizer - When true, sanitizes the file name before template render.
+     * @returns {ColumnModel} One-element column array for the mobile layout.
+     */
+    private getMobileColumns(enableHtmlSanitizer: boolean): ColumnModel[] {
+        return [
+            {
+                field: 'name', headerText: getLocaleText(this.parent, 'Name'), width: 'auto', minWidth: 120, headerTextAlign: 'Left',
+                template: initializeCSPTemplate(function(data: any): string | Function {
+                    const name: string = enableHtmlSanitizer ? SanitizeHtmlHelper.sanitize(data.name) : data.name;
+                    return `<div class="e-fe-text">${name}</div><div class="e-fe-date">${data._fm_modified}</div><span class="e-fe-size">${data.size}</span>`;
+                }) as string | Function
+            }
+        ];
+    }
+
+    /**
+     * What this method does: Clones detailsViewSettings columns, applies name width, locale headers, and name template sanitization.
+     *
+     * @param {boolean} enableHtmlSanitizer - When true, sanitizes the file name in string name templates.
+     * @returns {ColumnModel} Desktop column models (without icon/checkbox layers).
+     */
+    private getDesktopColumns(enableHtmlSanitizer: boolean): ColumnModel[] {
+        const columns: ColumnModel[] =
+            extend([], this.parent.detailsViewSettings.columns || [], undefined, true) as ColumnModel[];
+        this.adjustWidth(columns, 'name');
+        for (let i: number = 0, len: number = columns.length; i < len; i++) {
+            columns[i as number].headerText = getLocaleText(this.parent, columns[i as number].headerText || '');
+            if (columns[i as number].field === 'name' && !isNOU(columns[i as number].template) &&
+                !(typeof columns[i as number].template === 'function')) {
+                const template: string | Function = columns[i as number].template as string | Function;
+                columns[i as number].template = initializeCSPTemplate(function (data: any): string | Function {
+                    const name: string = enableHtmlSanitizer ? SanitizeHtmlHelper.sanitize(data.name) : data.name;
+                    return (template as any).replace(/\${name}/g, name);
+                });
             }
         }
+        return columns;
+    }
+
+    /**
+     * What this method does: Creates the leading type/icon column shared by mobile and desktop details grids.
+     *
+     * @returns {ColumnModel} Icon column definition (non-resizable).
+     */
+    private createIconColumn(): ColumnModel {
         const iWidth: string = ((this.parent.isMobile || this.parent.isBigger) ? '70' : '56');
-        const icon: ColumnModel = {
+        return {
             field: 'type', width: iWidth, minWidth: iWidth,
             template: initializeCSPTemplate(function(data: any): string | Function  {
                 return `<span class="e-fe-icon ${data._fm_iconClass}"></span>`;
@@ -282,29 +422,35 @@ export class DetailsView {
                 return '<span class=\'e-fe-icon e-fe-folder\'></span>';
             }) as string | Function
         };
-        columns.unshift(icon);
-        if (this.parent.showItemCheckBoxes) {
-            const cWidth: string = (this.parent.isBigger ? '36' : '26');
-            const cBox: ColumnModel = {
-                type: 'checkbox', width: cWidth, minWidth: cWidth, customAttributes: { class: 'e-fe-checkbox' },
-                allowResizing: false, allowSorting: false
-            };
-            if (this.parent.isMobile) {
-                columns.push(cBox);
-            } else {
-                columns.unshift(cBox);
-            }
-        }
-        for (let i: number = 0, len: number = columns.length; i < len; i++) {
-            columns[i as number].disableHtmlEncode = !this.parent.enableHtmlSanitizer;
-        }
-        if (this.parent.enableRangeSelection) {
-            const HiddenName: ColumnModel = { field: 'name', visible: false, customAttributes: { class: 'e-drag-text' } };
-            columns.push(HiddenName);
-        }
-        return columns;
     }
 
+    /**
+     * What this method does: Inserts the optional checkbox column when showItemCheckBoxes is enabled.
+     *
+     * @param {ColumnModel} columns - Column list mutated in place (push on mobile, unshift on desktop).
+     * @returns {void} void - Side effects: may insert a checkbox ColumnModel into columns.
+     */
+    private insertCheckboxColumn(columns: ColumnModel[]): void {
+        if (!this.parent.showItemCheckBoxes) {
+            return;
+        }
+        const cWidth: string = (this.parent.isBigger ? '36' : '26');
+        const cBox: ColumnModel = {
+            type: 'checkbox', width: cWidth, minWidth: cWidth, customAttributes: { class: 'e-fe-checkbox' },
+            allowResizing: false, allowSorting: false
+        };
+        if (this.parent.isMobile) {
+            columns.push(cBox);
+        } else {
+            columns.unshift(cBox);
+        }
+    }
+
+    /**
+     * What this method does: Recalculates details Grid height from the content pane, breadcrumb, and grid header.
+     *
+     * @returns {void} void - Side effects: sets gridObj.height and calls dataBind when layout elements exist.
+     */
     private adjustHeight(): void {
         if (!this.gridObj) { return; }
         const pane: HTMLElement = <HTMLElement>select('#' + this.parent.element.id + CLS.CONTENT_ID, this.parent.element);
@@ -318,95 +464,178 @@ export class DetailsView {
         this.gridObj.dataBind();
     }
 
+    /**
+     * What this method does: Rebuilds Grid columns (including checkbox column) and refreshes column headers.
+     *
+     * @returns {void} void - Side effects: assigns getColumns result, sets isColumnRefresh, refreshColumns.
+     */
     private renderCheckBox(): void {
         this.gridObj.columns = this.getColumns();
         this.isColumnRefresh = true;
         this.gridObj.refreshColumns();
     }
 
+    /**
+     * What this method does: Decorates a bound details row (title, cut blur, size/date, access, fileLoad).
+     *
+     * @param {RowDataBoundEventArgs} args - Grid rowDataBound payload with row element and file data.
+     * @returns {void} void - Side effects: mutates row DOM and triggers parent fileLoad.
+     */
     private onRowDataBound(args: RowDataBoundEventArgs): void {
-        let td: Element = select('.e-fe-grid-name', args.row);
+        const row: Element | undefined = args.row;
+        const data: Object | undefined = args.data;
+        if (!row || data === undefined) {
+            return;
+        }
+        this.applyNameCellTitle(row, data);
+        this.applyCutItemBlur(row, data);
+        this.stripExtensionFromNameCell(row, data);
+        this.formatSizeCell(row, data);
+        this.formatMobileDateCell(row, data);
+        const checkWrap: Element | null = row.querySelector('.' + CLS.CB_WRAP);
+        if (checkWrap) {
+            checkWrap.classList.add('e-small');
+        }
+        if (!hasEditAccess(data)) {
+            row.className += ' ' + getAccessClass(data);
+        }
+        notifyFileLoad(this.parent, row as HTMLElement, data, 'DetailsView');
+    }
+
+    /**
+     * What this method does: Sets the name cell title attribute from the row's name field.
+     *
+     * @param {Element} row - Bound grid row element.
+     * @param {object} data - File/folder data for the row.
+     * @returns {void} void - Side effects: may set title on the name cell.
+     */
+    private applyNameCellTitle(row: Element, data: Object): void {
+        let td: Element | null = select('.e-fe-grid-name', row);
         if (!td) {
-            const columns: ColumnModel[] = this.parent.detailsViewSettings.columns;
+            const columns: ColumnModel[] = this.parent.detailsViewSettings.columns || [];
             for (let i: number = 0; i < columns.length; i++) {
                 if (columns[i as number].field === 'name') {
-                    td = args.row.children[this.parent.allowMultiSelection ? (i + 2) : (i + 1)];
+                    td = row.children[this.parent.allowMultiSelection ? (i + 2) : (i + 1)] as Element;
                     break;
                 }
             }
         }
         if (td) {
-            td.setAttribute('title', getValue('name', args.data));
+            td.setAttribute('title', getValue('name', data));
         }
+    }
+
+    /**
+     * What this method does: Applies cut/move blur styling when the row is among selectedNodes during layout change.
+     *
+     * @param {Element} row - Bound grid row element.
+     * @param {object} data - File/folder data for the row.
+     * @returns {void} void - Side effects: may call addBlur on the row.
+     */
+    private applyCutItemBlur(row: Element, data: Object): void {
         if (this.parent.isLayoutChange && this.parent.isCut && this.parent.fileAction === 'move' &&
             this.parent.selectedNodes && this.parent.selectedNodes.length !== 0) {
-            if (this.parent.selectedNodes.indexOf(getValue('name', args.data)) !== -1) {
-                addBlur(args.row);
+            if (this.parent.selectedNodes.indexOf(getValue('name', data)) !== -1) {
+                addBlur(row);
             }
         }
-        if (!this.parent.showFileExtension && getValue('isFile', args.data)) {
-            const text: string = getValue('name', args.data);
-            const textEle: Element = args.row.querySelector('[title= "' + text + '"]');
+    }
+
+    /**
+     * What this method does: When extensions are hidden, strips the type suffix from the named title cell text.
+     *
+     * @param {Element} row - Bound grid row element.
+     * @param {object} data - File/folder data for the row.
+     * @returns {void} void - Side effects: may rewrite name cell innerHTML.
+     */
+    private stripExtensionFromNameCell(row: Element, data: Object): void {
+        if (!this.parent.showFileExtension && getValue('isFile', data)) {
+            const text: string = getValue('name', data);
+            const textEle: Element | null = row.querySelector('[title= "' + text + '"]');
             if (textEle) {
-                const name: string = getValue('name', args.data);
-                const type: string = getValue('type', args.data);
+                const name: string = getValue('name', data);
+                const type: string = getValue('type', data);
                 if (name.indexOf(type) !== -1) {
                     textEle.innerHTML = name.substr(0, name.length - type.length);
                 }
             }
         }
-        if (getValue('size', args.data) !== undefined && args.row.querySelector('.e-fe-size')) {
-            const sizeEle: Element = args.row.querySelector('.e-fe-size');
-            let modifiedSize: string;
-            if (!getValue('isFile', args.data)) {
-                modifiedSize = '';
-            } else {
-                const sizeValue: number = getValue('size', args.data);
-                const intl: Internationalization = new Internationalization(this.parent.locale);
-                let sizeFormat: string;
-                const columns: ColumnModel[] = this.parent.detailsViewSettings.columns;
-                for (let i: number = 0; i < columns.length; i++) {
-                    if (columns[i as number].field === 'size') {
-                        sizeFormat = !isNullOrUndefined(columns[i as number].format) ? columns[i as number].format.toString() : 'n';
-                        break;
-                    }
-                }
-                const value: string = intl.formatNumber((sizeValue / 1024), { format: sizeFormat });
-                modifiedSize = value + ' ' + getLocaleText(this.parent, 'KB');
-            }
-            sizeEle.innerHTML = modifiedSize;
-        }
-        if (this.parent.isMobile) {
-            if (getValue('_fm_modified', args.data) !== undefined && args.row.querySelector('.e-fe-date')) {
-                const dateEle: Element = args.row.querySelector('.e-fe-date');
-                const intl: Internationalization = new Internationalization(this.parent.locale);
-                const columns: ColumnModel[] = this.parent.detailsViewSettings.columns;
-                let format: Object;
-                for (let i: number = 0; i < columns.length; i++) {
-                    if (columns[i as number].field === 'dateModified') {
-                        format = columns[i as number].format;
-                        break;
-                    }
-                }
-                const formattedString: string = intl.formatDate(new Date(getValue('_fm_modified', args.data)), format);
-                dateEle.innerHTML = formattedString;
-            }
-        }
-        const checkWrap: Element = args.row.querySelector('.' + CLS.CB_WRAP);
-        if (checkWrap) {
-            checkWrap.classList.add('e-small');
-        }
-        if (!hasEditAccess(args.data)) {
-            args.row.className += ' ' + getAccessClass(args.data);
-        }
-        const eventArgs: FileLoadEventArgs = {
-            element: args.row as HTMLElement,
-            fileDetails: args.data,
-            module: 'DetailsView'
-        };
-        this.parent.trigger('fileLoad', eventArgs);
     }
 
+    /**
+     * What this method does: Formats the mobile/desktop size cell content (folders empty; files as KB locale string).
+     *
+     * @param {Element} row - Bound grid row element.
+     * @param {object} data - File/folder data for the row.
+     * @returns {void} void - Side effects: may set .e-fe-size innerHTML.
+     */
+    private formatSizeCell(row: Element, data: Object): void {
+        if (getValue('size', data) === undefined || !row.querySelector('.e-fe-size')) {
+            return;
+        }
+        const sizeEle: Element | null = row.querySelector('.e-fe-size');
+        if (!sizeEle) {
+            return;
+        }
+        let modifiedSize: string;
+        if (!getValue('isFile', data)) {
+            modifiedSize = '';
+        } else {
+            const sizeValue: number = getValue('size', data);
+            const intl: Internationalization = new Internationalization(this.parent.locale);
+            let sizeFormat: string = 'n';
+            const columns: ColumnModel[] = this.parent.detailsViewSettings.columns || [];
+            for (let i: number = 0; i < columns.length; i++) {
+                if (columns[i as number].field === 'size') {
+                    sizeFormat = !isNullOrUndefined(columns[i as number].format) ?
+                        (columns[i as number].format as Object).toString() : 'n';
+                    break;
+                }
+            }
+            const value: string = intl.formatNumber((sizeValue / 1024), { format: sizeFormat });
+            modifiedSize = value + ' ' + getLocaleText(this.parent, 'KB');
+        }
+        sizeEle.innerHTML = modifiedSize;
+    }
+
+    /**
+     * What this method does: On mobile, formats the .e-fe-date cell from _fm_modified using the dateModified column format.
+     *
+     * @param {Element} row - Bound grid row element.
+     * @param {object} data - File/folder data for the row.
+     * @returns {void} void - Side effects: may set .e-fe-date innerHTML.
+     */
+    private formatMobileDateCell(row: Element, data: Object): void {
+        if (!this.parent.isMobile) {
+            return;
+        }
+        if (getValue('_fm_modified', data) === undefined || !row.querySelector('.e-fe-date')) {
+            return;
+        }
+        const dateEle: Element | null = row.querySelector('.e-fe-date');
+        if (!dateEle) {
+            return;
+        }
+        const intl: Internationalization = new Internationalization(this.parent.locale);
+        const columns: ColumnModel[] = this.parent.detailsViewSettings.columns || [];
+        let format: Object | string | undefined;
+        for (let i: number = 0; i < columns.length; i++) {
+            if (columns[i as number].field === 'dateModified') {
+                format = columns[i as number].format as Object | string | undefined;
+                break;
+            }
+        }
+        const formattedString: string = intl.formatDate(
+            new Date(getValue('_fm_modified', data)), format as Object);
+        dateEle.innerHTML = formattedString;
+    }
+
+    /**
+     * What this method does: Captures current selection keys before a Grid sort so rows can be re-selected after bind.
+     *
+     * @param {SortEventArgs} args - Grid sort actionBegin args (requestType, direction, columnName).
+     * @returns {void} void - Side effects: may update parent sortOrder/sortBy, sortItem, sortSelectedNodes, notify sortByChange.
+     */
     private onActionBegin(args: SortEventArgs): void {
         if (args.requestType === 'sorting') {
             this.parent.setProperties({ sortOrder: args.direction }, true);
@@ -426,29 +655,74 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: Marks the header checkbox wrap as e-small when present.
+     *
+     * @param {HeaderCellInfoEventArgs} args - Grid headerCellInfo args with header node.
+     * @returns {void} void - Side effects: may add e-small on the checkbox wrap.
+     */
     private onHeaderCellInfo(args: HeaderCellInfoEventArgs): void {
-        const checkWrap: Element = args.node.querySelector('.' + CLS.CB_WRAP);
+        const node: Element | undefined = args.node;
+        if (!node) {
+            return;
+        }
+        const checkWrap: Element | null = node.querySelector('.' + CLS.CB_WRAP);
         if (checkWrap) {
             checkWrap.classList.add('e-small');
         }
     }
 
+    /**
+     * What this method does: Re-applies FileManager client sort when the sort column lacks sortComparer or sortOrder is None.
+     *
+     * @param {BeforeDataBoundArgs} args - Grid beforeDataBound args (result mutated in place).
+     * @returns {void} void - Side effects: shows spinner; may replace args.result with getSortedData output.
+     */
     private onBeforeDataBound(args: BeforeDataBoundArgs): void {
         showSpinner(this.parent.element);
-        const nameColumn: ColumnModel =
-        this.parent.detailsViewSettings.columns.find((column: ColumnModel) => column.field === this.parent.sortBy);
+        const columns: ColumnModel[] = this.parent.detailsViewSettings.columns || [];
+        const nameColumn: ColumnModel | undefined =
+            columns.find((column: ColumnModel) => column.field === this.parent.sortBy);
         if (nameColumn && !('sortComparer' in nameColumn) || this.parent.sortOrder === 'None') {
-            const items: Object[] = getSortedData(
-                this.parent, (this.parent.enableVirtualization)
-                    ? args.result
-                    : this.gridObj.dataSource as Object[]
-            );
+            const source: Object[] = (this.parent.enableVirtualization)
+                ? (args.result || [])
+                : (this.gridObj.dataSource as Object[] || []);
+            const items: Object[] = getSortedData(this.parent, source);
             args.result = items;
         }
     }
+
+    /**
+     * What this method does: post-bind orchestration: drag, selection restore, scroll padding, empty state, focus.
+     * Inputs: none.
+     * Output: void - selection, DnD object, spinner hide, empty div, sort icon, focus.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     /* istanbul ignore next */
     private onDataBound(): void {
         this.createDragObj();
+        this.applyPostBindSelections();
+        this.adjustContentScrollPadding();
+        this.isRendered = true;
+        this.parent.isLayoutChange = false;
+        hideSpinner(this.parent.element);
+        const emptyArgs: ReadArgs | SearchArgs | null = this.emptyArgs;
+        if (emptyArgs !== null) {
+            this.checkEmptyDiv(emptyArgs);
+        }
+        this.isInteracted = this.isLoaded ? true : this.isInteracted;
+        this.isLoaded = false;
+        this.clearSortIconWhenNone();
+        this.applyPendingRowFocus();
+    }
+
+    /**
+     * What this method does: Restores multi-source selection state after Grid dataBound (selected, paste, create, rename, upload).
+     *
+     * @returns {void} void - Side effects: selectRecords/addSelection and related flag resets on parent/module.
+     */
+    private applyPostBindSelections(): void {
         if ((this.parent.selectedItems.length !== 0 && !this.parent.enableVirtualization) || this.isLoaded) {
             this.selectRecords(this.parent.selectedItems);
         }
@@ -492,15 +766,28 @@ export class DetailsView {
                 this.parent.uploadItem = [];
             }
         }
-        if (this.gridObj.currentViewData.length * this.gridObj.getRowHeight() < this.gridObj.height) {
+    }
+
+    /**
+     * What this method does: Toggles header padding and content overflow based on whether rows fill the grid height.
+     *
+     * @returns {void} void - Side effects: mutates header/content styles and e-scrollShow class.
+     */
+    private adjustContentScrollPadding(): void {
+        const gridHeight: number = typeof this.gridObj.height === 'number' ?
+            this.gridObj.height : parseFloat(String(this.gridObj.height));
+        if (this.gridObj.currentViewData.length * this.gridObj.getRowHeight() < gridHeight) {
             const hdTable: HTMLElement = <HTMLElement>this.gridObj.getHeaderContent();
             hdTable.style.paddingRight = '';
             hdTable.style.paddingLeft = '';
             const hdContent: HTMLElement = <HTMLElement>select('.e-headercontent', hdTable);
             hdContent.style.borderRightWidth = '0';
-            const cnTable: HTMLElement = <HTMLElement>this.gridObj.getContent().querySelector('.e-content');
-            cnTable.style.overflowY = '';
-            cnTable.classList.add('e-scrollShow');
+            const cnTable: HTMLElement | null =
+                this.gridObj.getContent().querySelector('.e-content') as HTMLElement | null;
+            if (cnTable) {
+                cnTable.style.overflowY = '';
+                cnTable.classList.add('e-scrollShow');
+            }
         } else {
             const hdTable: HTMLElement = <HTMLElement>this.gridObj.getHeaderContent();
             if (!this.parent.enableRtl) {
@@ -508,21 +795,34 @@ export class DetailsView {
             } else {
                 hdTable.style.paddingLeft = '16px';
             }
-            const cnTable: Element = this.gridObj.getContent().querySelector('.e-content');
-            cnTable.classList.remove('e-scrollShow');
+            const cnTable: Element | null = this.gridObj.getContent().querySelector('.e-content');
+            if (cnTable) {
+                cnTable.classList.remove('e-scrollShow');
+            }
         }
-        this.isRendered = true;
-        this.parent.isLayoutChange = false;
-        hideSpinner(this.parent.element);
-        this.checkEmptyDiv(this.emptyArgs);
-        this.isInteracted = this.isLoaded ? true : this.isInteracted;
-        this.isLoaded = false;
+    }
+
+    /**
+     * What this method does: Removes ascending/descending sort icons when parent sortOrder is None.
+     *
+     * @returns {void} void - Side effects: may strip sort icon classes from the grid header.
+     */
+    private clearSortIconWhenNone(): void {
         if (this.parent.sortOrder === 'None' && !isNOU(this.gridObj.element)) {
-            const sortIconElement: HTMLElement = this.gridObj.element.querySelector('.e-ascending, .e-descending');
+            const sortIconElement: HTMLElement | null =
+                this.gridObj.element.querySelector('.e-ascending, .e-descending');
             if (sortIconElement && sortIconElement.classList) {
                 sortIconElement.classList.remove('e-icon-ascending', 'e-ascending', 'e-icon-descending', 'e-descending');
             }
         }
+    }
+
+    /**
+     * What this method does: Applies deferred keyboard focus index after bind when nextFocusIndex is set.
+     *
+     * @returns {void} void - Side effects: may call addFocus and clear nextFocusIndex.
+     */
+    private applyPendingRowFocus(): void {
         if (typeof this.nextFocusIndex === 'number') {
             if (!isNOU(this.gridObj.getRows())) {
                 const rowCount: number = this.gridObj.getRows().length;
@@ -534,6 +834,12 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: Selects Grid rows whose id/name match the given node keys (extension-aware when hidden).
+     *
+     * @param {string} nodes - Item id or name keys to select in the current view.
+     * @returns {void} void - Side effects: grid selectRows and addFocus when matches exist.
+     */
     private selectRecords(nodes: string[]): void {
         const gridRecords: Object[] = this.gridObj.getCurrentViewRecords();
         const sRecords: number[] = [];
@@ -555,6 +861,12 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: Selects the renamed item row by id or by name+filterPath match in the current view.
+     *
+     * @param {object} data - Renamed file/folder data used when matching by name.
+     * @returns {void} void - Side effects: may select a single grid row.
+     */
     private addSelection(data: Object): void {
         const items: Object[] = this.gridObj.getCurrentViewRecords();
         let rData: Object[] = [];
@@ -575,6 +887,11 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: Applies parent sortBy/sortOrder to the Grid or re-sorts the dataSource when sort is None/invalid.
+     *
+     * @returns {void} void - Side effects: sortColumn or dataSource replace; may freezeRefresh when scrolled.
+     */
     private onSortColumn(): void {
         const columns: ColumnModel[] = this.gridObj.columns as ColumnModel[];
         const isValidSortField: boolean = !isNullOrUndefined(columns) &&
@@ -584,17 +901,28 @@ export class DetailsView {
         } else {
             this.gridObj.dataSource = getSortedData(this.parent, this.gridObj.dataSource as Object[]);
         }
-        if (this.element.querySelector('.e-content').scrollTop !== 0) {
+        const content: Element | null = this.element.querySelector('.e-content');
+        if (content && content.scrollTop !== 0) {
             this.gridObj.freezeRefresh();
         }
     }
 
+    /**
+     * What this method does: Handles FileManager property changes that affect the details Grid layout.
+     *
+     * @param {NotifyArgs} e - NotifyArgs with module name and newProp bag.
+     * @returns {void} void - Side effects: DnD, height, columns, selection, read, checkbox, layout, resize.
+     */
     private onPropertyChanged(e: NotifyArgs): void {
         if (e.module !== this.getModuleName() && e.module !== 'common') {
             /* istanbul ignore next */
             return;
         }
-        for (const prop of Object.keys(e.newProp)) {
+        const newProp: NotifyArgs['newProp'] = e.newProp;
+        if (!newProp) {
+            return;
+        }
+        for (const prop of Object.keys(newProp)) {
             switch (prop) {
             case 'allowDragAndDrop':
                 this.createDragObj();
@@ -607,7 +935,7 @@ export class DetailsView {
                     this.checkNameWidth();
                     const columns: ColumnModel[] = this.getColumns();
                     this.gridObj.columns = columns;
-                    this.gridObj.allowResizing = this.parent.detailsViewSettings.columnResizing;
+                    this.gridObj.allowResizing = this.parent.detailsViewSettings.columnResizing === true;
                     this.gridObj.dataBind();
                     this.gridObj.refreshColumns();
                 }
@@ -636,7 +964,7 @@ export class DetailsView {
             case 'allowMultiSelection':
                 if (!isNullOrUndefined(this.gridObj)) {
                     this.currentSelectedItem = this.parent.selectedItems;
-                    this.gridObj.selectionSettings.type = e.newProp.allowMultiSelection ? 'Multiple' : 'Single';
+                    this.gridObj.selectionSettings.type = newProp.allowMultiSelection ? 'Multiple' : 'Single';
                     this.isSelectionUpdate = true;
                     this.renderCheckBox();
                 }
@@ -649,6 +977,15 @@ export class DetailsView {
             }
         }
     }
+    /**
+     * What this method does: handles the pathChanged notification by resetting cut state, reconciling the path column,
+     * clearing the persisted blur, refreshing the Grid dataSource, and computing the next focus row.
+     * Inputs: args - the read response with the new folder files.
+     * Output: void - mutates gridObj.dataSource, emptyArgs, and nextFocusIndex.
+     *
+     * @param {ReadArgs} args - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onPathChanged(args: ReadArgs): void {
         this.parent.isCut = false;
         const pathField: ColumnModel = this.parent.detailsViewSettings.columns.find((column: ColumnModel) => column.field === 'filterPath');
@@ -692,6 +1029,13 @@ export class DetailsView {
         this.emptyArgs = args;
     }
 
+    /**
+     * What this method does: ensures the optional filterPath column is appended when a search/filter is active and the column is not already present.
+     * Inputs: none.
+     * Output: void - may push a new ColumnModel and call refreshColumns when the path column needs to be shown on desktop.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private updatePathColumn(): void {
         const len: number = this.gridObj.columns.length;
         const columnData: ColumnModel[] = JSON.parse(JSON.stringify(this.gridObj.columns));
@@ -707,6 +1051,14 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: shows or removes the empty-state placeholder when the current view contains no items.
+     * Inputs: args - read or search response with files used to derive the item count.
+     * Output: void - may create or remove the empty element under this.element.
+     *
+     * @param {ReadArgs|SearchArgs} args - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private checkEmptyDiv(args: ReadArgs | SearchArgs): void {
         const items: Object[] = getSortedData(this.parent, args.files);
         if (items.length === 0 && !isNOU(this.element.querySelector('.' + CLS.GRID_VIEW))) {
@@ -721,6 +1073,14 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: handles the openInit notification by opening the focused row's content when the
+     * FileManager raises the notification while the details view is the active module.
+     * Inputs: none.
+     * Output: void - calls openContent with the Grid's selected record.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onOpenInit(): void {
         if (this.parent.activeModule === 'detailsview') {
             const data: Object = this.gridObj.getSelectedRecords()[0];
@@ -728,6 +1088,14 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: handler for the Grid's recordDoubleClick event; selects the row at the click index and opens its content.
+     * Inputs: args - Grid recordDoubleClick payload with rowIndex and rowData.
+     * Output: void - mutates the Grid selection and delegates to openContent.
+     *
+     * @param {RecordDoubleClickEventArgs} args - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     public DblClickEvents(args: RecordDoubleClickEventArgs): void {
         this.gridObj.selectRows([args.rowIndex]);
         let data: Object;
@@ -737,6 +1105,18 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: opens a file or folder from the details Grid. Files open through the read/image dialog;
+     * folders navigate via the breadcrumb or open the search folder dialog when filtering is active.
+     * Inputs: data - file or folder record from the Grid (uses name, isFile, _fm_iconClass, _fm_id);
+     *   action - optional FileOpenAction (DoubleClick, KeyboardEnter, ContextMenu, DragAndDrop)
+     *   that is published on the fileOpen event payload so consumers can tell how the open was triggered.
+     * Output: void - fires fileOpen, opens dialogs, mutates parent.path/pathId/pathNames, or navigates via openAction.
+     *
+     * @param {object} data - see JSDoc summary for behavior.
+     * @param {FileOpenAction} action - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     public openContent(data: Object, action?: FileOpenAction): void {
         if (!hasReadAccess(data)) {
             createDeniedDialog(this.parent, data, events.permissionRead);
@@ -780,6 +1160,15 @@ export class DetailsView {
     }
 
     /* istanbul ignore next */
+    /**
+     * What this method does: handles the layoutChange notification by re-rendering the Grid (or applying a path-change
+     * refresh) when the active view switches to Details.
+     * Inputs: args - read response with the files to display.
+     * Output: void - may call render or onPathChanged, refresh the column sort, and notify hideLayout.
+     *
+     * @param {ReadArgs} args - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onLayoutChange(args: ReadArgs): void {
         if (this.parent.view === 'Details') {
             if (this.parent.enableVirtualization) { this.parent.setProperties({ selectedItems: [] }, true); }
@@ -810,6 +1199,15 @@ export class DetailsView {
     }
 
     /* istanbul ignore next */
+    /**
+     * What this method does: handles the search notification by resetting selection, storing search results, and
+     * routing through onPathChanged so the Grid displays the filtered items.
+     * Inputs: args - search (or read) response with matched files.
+     * Output: void - clears selectedItems, searchedItems, layoutSelectedItems, and triggers the path-change refresh.
+     *
+     * @param {SearchArgs|ReadArgs} args - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onSearchFiles(args: SearchArgs | ReadArgs): void {
         if (this.parent.view === 'Details') {
             this.parent.setProperties({ selectedItems: [] }, true);
@@ -823,6 +1221,15 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: removes the appended filterPath column when the search has been cleared and the column
+     * was not part of the original detailsViewSettings.columns.
+     * Inputs: isRefresh - true when called from a column refresh cycle.
+     * Output: void - pops the column, may re-sort the Grid by name, and calls refreshColumns when not in a refresh cycle.
+     *
+     * @param {boolean} isRefresh - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private removePathColumn(isRefresh: boolean): void {
         if (this.gridObj == null) {
             return;
@@ -850,6 +1257,14 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: handles the finalizeEnd notification by rendering the Grid (when missing) or applying a path-change refresh.
+     * Inputs: args - read response used when rendering the Grid.
+     * Output: void - calls render or onPathChanged.
+     *
+     * @param {ReadArgs} args - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onFinalizeEnd(args: ReadArgs): void {
         if (this.parent.view !== 'Details') { return; }
         if (!this.gridObj) {
@@ -859,17 +1274,39 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: handles the createEnd notification by forwarding the read response to onPathChanged so newly created items appear.
+     * Inputs: args - read response with the freshly created item.
+     * Output: void - delegates to onPathChanged.
+     *
+     * @param {ReadArgs} args - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onCreateEnd(args: ReadArgs): void {
         if (this.parent.view !== 'Details') { return; }
         this.onPathChanged(args);
     }
 
+    /**
+     * What this method does: handles the renameInit notification by preparing the rename payload for the single selected row.
+     * Inputs: none.
+     * Output: void - calls updateRenameData when one row is selected and the details view is active.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onRenameInit(): void {
         if (this.parent.activeModule === 'detailsview' && this.parent.selectedItems.length === 1) {
             this.updateRenameData();
         }
     }
 
+    /**
+     * What this method does: handles the selectedData notification by publishing the Grid's selected records to the host FileManager.
+     * Inputs: none.
+     * Output: void - assigns parent.itemData from the Grid selection.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onSelectedData(): void {
         if (this.parent.activeModule === 'detailsview') {
             this.parent.itemData = this.gridObj.getSelectedRecords();
@@ -877,6 +1314,14 @@ export class DetailsView {
     }
 
     private nextFocusIndex: number | null = null;
+    /**
+     * What this method does: handles the deleteInit notification by capturing the selected row index (for focus restoration)
+     * and dispatching the deletion through the shared Delete helper.
+     * Inputs: none.
+     * Output: void - sets nextFocusIndex and triggers Delete.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onDeleteInit(): void {
         if (this.parent.activeModule === 'detailsview') {
             const selectedIndex: number = this.gridObj.selectedRowIndex;
@@ -886,12 +1331,28 @@ export class DetailsView {
     }
 
     /* istanbul ignore next */
+    /**
+     * What this method does: handles the deleteEnd notification by refreshing the Grid through onPathChanged and clearing selection after a delete.
+     * Inputs: args - read response used to refresh the Grid.
+     * Output: void - delegates to onPathChanged and resets selection.
+     *
+     * @param {ReadArgs} args - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onDeleteEnd(args: ReadArgs): void {
         if (this.parent.view !== 'Details') { return; }
         this.onPathChanged(args);
         this.parent.setProperties({ selectedItems: [] }, true);
     }
 
+    /**
+     * What this method does: handles the refreshEnd notification by removing any appended path column and refreshing the Grid dataSource.
+     * Inputs: args - read response with the refreshed files.
+     * Output: void - calls removePathColumn, updates gridObj.dataSource, and assigns emptyArgs.
+     *
+     * @param {ReadArgs} args - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onRefreshEnd(args: ReadArgs): void {
         if (this.parent.view !== 'Details') { return; }
         this.isInteracted = false;
@@ -900,12 +1361,27 @@ export class DetailsView {
         this.emptyArgs = args;
     }
 
+    /**
+     * What this method does: handles the hideLayout notification by adding the display-none class to the Grid element when the active view is no longer Details.
+     * Inputs: none.
+     * Output: void - toggles CLS.DISPLAY_NONE on the Grid element.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onHideLayout(): void {
         if (this.parent.view !== 'Details' && this.gridObj) {
             this.gridObj.element.classList.add(CLS.DISPLAY_NONE);
         }
     }
 
+    /**
+     * What this method does: handles the selectAllInit notification by selecting either the last row (single-select)
+     * or the full row range (multi-select) within the current view.
+     * Inputs: none.
+     * Output: void - invokes Grid selection APIs and toggles interaction flags.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onSelectAllInit(): void {
         if (this.parent.view === 'Details') {
             this.isInteracted = false;
@@ -919,6 +1395,13 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: handles the clearAllInit notification by removing the current selection and re-enabling interaction.
+     * Inputs: none.
+     * Output: void - calls removeSelection and resets interaction.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onClearAllInit(): void {
         if (this.parent.view === 'Details') {
             this.removeSelection();
@@ -927,6 +1410,13 @@ export class DetailsView {
     }
 
     /* istanbul ignore next */
+    /**
+     * What this method does: handles the selectionChanged notification by toggling the header-check class based on whether any rows are selected.
+     * Inputs: none.
+     * Output: void - adds or removes CLS.HEADER_CHECK on the layout element.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onSelectionChanged(): void {
         removeClass([this.element], CLS.HEADER_CHECK);
         if (this.parent.selectedItems.length > 0) {
@@ -934,24 +1424,61 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: handles the layoutRefresh notification by recomputing the Grid height to match the latest container size.
+     * Inputs: none.
+     * Output: void - calls adjustHeight when the Details view is active.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onLayoutRefresh(): void {
         if (this.parent.view !== 'Details') { return; }
         this.adjustHeight();
     }
 
+    /**
+     * What this method does: handles the beforeRequest notification by marking the layout as no longer rendered
+     * (isRendered = false) so keyboard handlers ignore stale state.
+     * Inputs: none.
+     * Output: void - toggles isRendered.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onBeforeRequest(): void {
         this.isRendered = false;
     }
 
+    /**
+     * What this method does: handles the afterRequest notification by re-enabling keyboard handling once the host request cycle completes.
+     * Inputs: none.
+     * Output: void - toggles isRendered back to true.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onAfterRequest(): void {
         this.isRendered = true;
     }
 
+    /**
+     * What this method does: handles the updateSelectionData notification by publishing the Grid's current selection to the host FileManager.
+     * Inputs: none.
+     * Output: void - assigns parent.itemData from the Grid selection.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onUpdateSelectionData(): void {
         if (this.parent.view !== 'Details') { return; }
         this.parent.itemData = this.gridObj.getSelectedRecords();
     }
 
+    /**
+     * What this method does: subscribes the details-view handlers to the host FileManager notifications
+     * (lifecycle, layout, selection, paste, drag, etc.) by binding them to the matching events.* channels.
+     * Inputs: none.
+     * Output: void - registers parent.on listeners for the entire details-view notification surface.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private addEventListener(): void {
         this.parent.on(events.finalizeEnd, this.onFinalizeEnd, this);
         this.parent.on(events.destroy, this.destroy, this);
@@ -992,6 +1519,14 @@ export class DetailsView {
         this.parent.on(events.updateSelectionData, this.onUpdateSelectionData, this);
     }
 
+    /**
+     * What this method does: unsubscribes every detail-view notification from the host FileManager by calling
+     * parent.off with the matching handler pairs registered in addEventListener.
+     * Inputs: none.
+     * Output: void - unregisters all listeners for tear-down.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private removeEventListener(): void {
         this.parent.off(events.finalizeEnd, this.onFinalizeEnd);
         this.parent.off(events.destroy, this.destroy);
@@ -1032,14 +1567,37 @@ export class DetailsView {
         this.parent.off(events.updateSelectionData, this.onUpdateSelectionData);
     }
 
+    /**
+     * What this method does: handles the actionFailure notification by re-enabling user interaction after a failed action.
+     * Inputs: none.
+     * Output: void - sets interaction = true.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onActionFailure(): void { this.interaction = true; }
 
+    /**
+     * What this method does: handles the menuItemData notification by assigning the context-menu targeted row's data to parent.itemData.
+     * Inputs: args - notification payload with the target element of the menu click.
+     * Output: void - mutates parent.itemData.
+     *
+     * @param {object} args - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onMenuItemData(args: { [key: string]: Object; }): void {
         if (this.parent.activeModule === this.getModuleName()) {
             this.parent.itemData = [this.gridObj.getRowInfo(<Element>args.target).rowData];
         }
     }
 
+    /**
+     * What this method does: handles the pasteInit notification by publishing the items to be pasted
+     * (selected rows, or the current folder when nothing is selected) to the host FileManager.
+     * Inputs: none.
+     * Output: void - assigns parent.itemData.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onPasteInit(): void {
         if (this.parent.activeModule === this.getModuleName()) {
             this.parent.itemData = (this.parent.folderPath !== '') ? this.gridObj.getSelectedRecords() :
@@ -1047,6 +1605,14 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: handles the detailsInit notification by publishing the selected rows (or current folder)
+     * as the payload for the details dialog.
+     * Inputs: none.
+     * Output: void - assigns parent.itemData.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onDetailsInit(): void {
         if (this.parent.activeModule === this.getModuleName()) {
             if (this.parent.selectedItems.length !== 0) {
@@ -1057,6 +1623,17 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: builds the visual drag helper for the details Grid by resolving the source row,
+     * populating dragData/dragPath, and creating the virtual drag element.
+     * Inputs: args - drag event payload with `element` (HTMLElement) and `sender` (MouseEvent & TouchEvent).
+     * Output: HTMLElement - virtual drag element appended during drag, or null when no row is found under the pointer.
+     *
+     * @param {object} args - drag event payload containing the source element and originating mouse/touch event.
+     * @param {HTMLElement} args.element - Source element for the drag operation.
+     * @param {Event} args.sender - Event that initiated the drag operation.
+     * @returns {HTMLElement} virtual drag element appended during drag, or null when no row is found under the pointer.
+     */
     public dragHelper(args: { element: HTMLElement, sender: MouseEvent & TouchEvent }): HTMLElement {
         const dragTarget: Element = <Element>args.sender.target;
         const dragLi: Element = dragTarget.closest('tr.e-row');
@@ -1090,6 +1667,13 @@ export class DetailsView {
     }
 
     /* istanbul ignore next */
+    /**
+     * What this method does: resizes the name and filterPath columns based on the current layout width and search/filter state.
+     * Inputs: none.
+     * Output: void - mutates header/content colgroup width styles.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onDetailsResize(): void {
         if (this.parent.view === 'Details' && !this.parent.isMobile && !isNOU(this.gridObj)) {
             const gridHeader: HTMLElement = <HTMLElement>this.gridObj.getHeaderContent().querySelector('.e-headercontent');
@@ -1126,6 +1710,14 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: handles the resizeEnd notification by combining onDetailsResize with adjustHeight so column
+     * widths and overall height are recomputed after a splitter release.
+     * Inputs: none.
+     * Output: void - applies width and height updates to the Grid.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onDetailsResizeHandler(): void {
         this.onDetailsResize();
         if (this.parent.view === 'Details' && !this.parent.isMobile && !isNOU(this.gridObj)) {
@@ -1133,6 +1725,13 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: lazily creates or destroys the Grid Draggable instance based on parent.allowDragAndDrop.
+     * Inputs: none.
+     * Output: void - mutates this.dragObj.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private createDragObj(): void {
         if (this.gridObj) {
             if (this.parent.allowDragAndDrop && isNullOrUndefined(this.dragObj)) {
@@ -1144,7 +1743,9 @@ export class DetailsView {
                     dragTarget: '.' + CLS.ROW,
                     drag: draggingHandler.bind(this, this.parent),
                     dragStart: (args: DragEventArgs) => {
-                        dragStartHandler(this.parent, args, this.dragObj);
+                        if (this.dragObj) {
+                            dragStartHandler(this.parent, args, this.dragObj);
+                        }
                     },
                     dragStop: dragStopHandler.bind(this, this.parent),
                     enableAutoScroll: false,
@@ -1157,6 +1758,15 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: handles the dropInit notification by resolving the target row (or current folder when
+     * no row is hit) into the FileManager drop path and data.
+     * Inputs: args - drag event payload with the drop target element.
+     * Output: void - mutates parent.dropPath and parent.dropData.
+     *
+     * @param {DragEventArgs} args - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onDropInit(args: DragEventArgs): void {
         if (this.parent.targetModule === this.getModuleName()) {
             /* istanbul ignore next */
@@ -1173,6 +1783,13 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: handles the cutCopyInit notification by snapshotting the Grid selection as the active records/elements.
+     * Inputs: none.
+     * Output: void - mutates parent.activeRecords and parent.activeElements.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private oncutCopyInit(): void {
         if (this.parent.activeModule === this.getModuleName()) {
             this.parent.activeRecords = this.gridObj.getSelectedRecords();
@@ -1180,6 +1797,15 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: handles the pasteEnd notification by marking the pending paste and refreshing the Grid path
+     * when the destination matches the current folder.
+     * Inputs: args - read response used to refresh the Grid.
+     * Output: void - sets isPasteOperation and may call onPathChanged.
+     *
+     * @param {ReadArgs} args - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onpasteEnd(args: ReadArgs): void {
         if (this.parent.view === 'Details') {
             this.isPasteOperation = true;
@@ -1190,6 +1816,14 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: handles the dropPath notification by marking the pending paste and refreshing the Grid when the drop completes.
+     * Inputs: args - read response with isFileOpenPrevent flag and files.
+     * Output: void - sets isPasteOperation and may call onPathChanged.
+     *
+     * @param {ReadArgs} args - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onDropPath(args: ReadArgs): void {
         if (this.parent.view === 'Details') {
             this.isPasteOperation = true;
@@ -1200,15 +1834,22 @@ export class DetailsView {
     }
 
     /**
-     * For internal use only - Get the module name.
+     * What this method does: For internal use only - Get the module name.
      *
-     * @returns {string} - returns modules name.
+     * @returns {string} returns modules name.
      * @private
      */
     private getModuleName(): string {
         return 'detailsview';
     }
 
+    /**
+     * What this method does: tears down the DetailsView: removes listeners, destroys the Grid, and unwires keyboard/touch handlers.
+     * Inputs: none.
+     * Output: void - nullifies gridObj (via destroy) and unregisters notifications.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     public destroy(): void {
         if (this.parent.isDestroyed) { return; }
         this.removeEventListener();
@@ -1221,12 +1862,30 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: updates parent.isFile based on whether the supplied Grid row contains the folder icon class.
+     * Inputs: item - Grid row element whose first child is checked.
+     * Output: void - mutates parent.isFile.
+     *
+     * @param {Element} item - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private updateType(item: Element): void {
         const folder: Element = select('.' + CLS.FOLDER, item);
         this.parent.isFile = isNOU(folder) ? true : false;
     }
 
     /* istanbul ignore next */
+    /**
+     * What this method does: handles Grid row selecting/deselecting events. Fires the fileSelection event so consumers
+     * can cancel, then enforces single-selection shift/ctrl shortcuts by re-selecting the matching row.
+     * Inputs: action - 'select' or 'unselect'; args - Grid selecting/deselecting payload.
+     * Output: void - may cancel args; calls selectRow for shift/ctrl single-select.
+     *
+     * @param {string} action - see JSDoc summary for behavior.
+     * @param {RowSelectingEventArgs|RowDeselectingEventArgs} args - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onSelection(action: string, args: RowSelectingEventArgs | RowDeselectingEventArgs ): void {
         const eventArgs: FileSelectionEventArgs = {
             action: action, fileDetails: args.data, isInteracted: this.interaction, cancel: false, target: args.target
@@ -1247,6 +1906,15 @@ export class DetailsView {
     }
 
     /* istanbul ignore next */
+    /**
+     * What this method does: handles Grid row selected events by updating parent selection state, tabindex, focus,
+     * currentItemText, and the multi-select tap-to-open flow on devices.
+     * Inputs: args - Grid rowSelected payload.
+     * Output: void - mutates parent selection state, grid row tabindex, and focus.
+     *
+     * @param {RowSelectEventArgs} args - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onSelected(args: RowSelectEventArgs): void {
         this.parent.activeModule = 'detailsview';
         if (!this.parent.isLayoutChange || this.parent.isFiltered) { this.selectedRecords(); }
@@ -1306,6 +1974,14 @@ export class DetailsView {
         }
     }
     /* istanbul ignore next */
+    /**
+     * What this method does: handles the pathColumn notification by removing the path column when the search input
+     * is empty and no filter is active.
+     * Inputs: none.
+     * Output: void - calls removePathColumn(false) when applicable.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onPathColumn(): void {
         if (this.parent.view === 'Details' && !isNOU(this.gridObj)) {
             if (this.parent.breadcrumbbarModule.searchObj.element.value === '' && !this.parent.isFiltered) {
@@ -1314,6 +1990,13 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: copies the currently selected Grid record names into parent.selectedItems and re-broadcasts the property change.
+     * Inputs: none.
+     * Output: void - mutates parent.selectedItems.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private selectedRecords(): void {
         this.parent.setProperties({ selectedItems: [] }, true);
         const selectedRecords: Object[] = this.gridSelectNodes();
@@ -1327,6 +2010,15 @@ export class DetailsView {
         this.parent.setProperties({ selectedItems: this.parent.selectedItems }, true);
     }
 
+    /**
+     * What this method does: handles Grid row deselected events by updating tabindex, resetting interaction state,
+     * clearing selection-related classes, and firing the fileSelect unselect event.
+     * Inputs: args - Grid rowDeselected payload.
+     * Output: void - mutates grid row tabindex and selection state.
+     *
+     * @param {RowDeselectEventArgs} args - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onDeSelection(args: RowDeselectEventArgs): void {
         /* istanbul ignore next */
         if (!this.parent.allowMultiSelection && isNOU(args.data)) {
@@ -1358,11 +2050,28 @@ export class DetailsView {
         this.parent.visitedItem = null;
     }
 
+    /**
+     * What this method does: fires the fileSelect event with the action and associated file details, then resets
+     * the interaction flag so future selections are reported as user-initiated.
+     * Inputs: action - 'select' or 'unselect'; args - Grid row event args.
+     * Output: void - emits the fileSelect notification.
+     *
+     * @param {string} action - see JSDoc summary for behavior.
+     * @param {RowSelectEventArgs} args - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private triggerSelect(action?: string, args?: RowSelectEventArgs): void {
         const eventArgs: FileSelectEventArgs = { action: action, fileDetails: args.data, isInteracted: this.interaction };
         this.parent.trigger('fileSelect', eventArgs);
         this.interaction = true;
     }
+    /**
+     * What this method does: wires keyboard handlers (keyup/keydown), blur, and focusout listeners onto the Grid and the layout container.
+     * Inputs: none.
+     * Output: void - populates keyboardModule, keyboardDownModule, and EventHandler registrations.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private wireEvents(): void {
         this.wireClickEvent(true);
         this.keyboardModule = new KeyboardEvents(
@@ -1385,14 +2094,34 @@ export class DetailsView {
         EventHandler.add(this.parent.element, 'focusout', this.onBlur, this);
     }
 
+    /**
+     * What this method does: tears down the keyboard and focus listeners registered by wireEvents, destroying the keyboard modules and removing EventHandler bindings.
+     * Inputs: none.
+     * Output: void - nullifies the keyboard modules.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private unWireEvents(): void {
         this.wireClickEvent(false);
-        this.keyboardModule.destroy();
-        this.keyboardDownModule.destroy();
+        if (this.keyboardModule) {
+            this.keyboardModule.destroy();
+        }
+        if (this.keyboardDownModule) {
+            this.keyboardDownModule.destroy();
+        }
         EventHandler.remove(this.gridObj.element, 'blur', this.removeFocus);
         EventHandler.remove(this.parent.element, 'focusout', this.onBlur);
     }
 
+    /**
+     * What this method does: attaches (or detaches) the Grid Touch handler for tap and tap-hold interactions that clear
+     * selection or toggle multi-select on touch devices.
+     * Inputs: toBind - true to install the handler, false to remove it.
+     * Output: void - mutates clickObj.
+     *
+     * @param {boolean} toBind - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private wireClickEvent(toBind: boolean): void {
         if (toBind) {
             const ele: HTMLElement = <HTMLElement>this.gridObj.getContent();
@@ -1426,6 +2155,13 @@ export class DetailsView {
     }
 
     /* istanbul ignore next */
+    /**
+     * What this method does: clears the current Grid selection, resets the multi-select class, and notifies the host FileManager.
+     * Inputs: none.
+     * Output: void - clears Grid selection, resets startIndex, and notifies selectionChanged.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private removeSelection(): void {
         removeClass([this.parent.element], CLS.MULTI_SELECT);
         this.gridObj.clearSelection();
@@ -1437,10 +2173,25 @@ export class DetailsView {
         this.isInteracted = true;
     }
 
+    /**
+     * What this method does: clears Grid focus when the Grid element loses focus.
+     * Inputs: none.
+     * Output: void - delegates to addFocus(null).
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private removeFocus(): void {
         this.addFocus(null);
     }
 
+    /**
+     * What this method does: handles Grid container focusout by clearing focus when focus leaves the Grid (not to another Grid element).
+     * Inputs: e - keyboard event with relatedTarget.
+     * Output: void - clears focus via addFocus(null) when applicable.
+     *
+     * @param {KeyboardEventArgs} e - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onBlur(e: KeyboardEventArgs): void {
         if (((e as any).relatedTarget !== null && closest((e as any).relatedTarget, '.e-grid') !== (e as any).relatedTarget)) {
             return;
@@ -1455,6 +2206,13 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: returns the row index of the currently focused element, whether the focus is on a row cell (parent row) or directly on a row.
+     * Inputs: none.
+     * Output: number - focused row index (0-based) or null when no element is focused.
+     *
+     * @returns {number} see JSDoc summary for behavior.
+     */
     private getFocusedItemIndex(): number {
         const focusedItem: Element = this.getFocusedItem();
         if (isNOU(focusedItem)) { return null; }
@@ -1464,6 +2222,14 @@ export class DetailsView {
         return parseInt(focusedItem.getAttribute('aria-rowindex'), 10) - 1;
     }
 
+    /**
+     * What this method does: returns the parent-row index of a focused cell element, or null when the element does not live inside an e-row.
+     * Inputs: focusedItem - focused DOM element whose row index is requested.
+     * Output: number - 0-based row index, or null if the parent row is missing.
+     *
+     * @param {Element} focusedItem - see JSDoc summary for behavior.
+     * @returns {number} see JSDoc summary for behavior.
+     */
     private getRowIndexFromParent(focusedItem: Element): number {
         const parentRow: HTMLElement = focusedItem.parentElement as HTMLElement;
         if (parentRow && parentRow.classList.contains('e-row')) {
@@ -1473,6 +2239,15 @@ export class DetailsView {
     }
 
     /* istanbul ignore next */
+    /**
+     * What this method does: handles the keydown event by preventing default browser behavior for all FileManager-shortcut keys
+     * (preventDefault is required to stop form submission and scroll on supported keys).
+     * Inputs: e - keyboard event args from the KeyboardEvents module.
+     * Output: void - calls e.preventDefault() for the matching actions.
+     *
+     * @param {KeyboardEventArgs} e - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private keydownHandler(e: KeyboardEventArgs): void {
         if (!this.isRendered) { return; }
         switch (e.action) {
@@ -1518,62 +2293,52 @@ export class DetailsView {
         }
     }
 
-    /* istanbul ignore next */
+    /**
+     * Keyboard event dispatcher for the details view.
+     *
+     * Runs after a key is released while focus is inside the Grid. Resolves
+     * the current keyboard context (rows, focused index, selected indexes)
+     * once, then routes to a single-purpose handler per `e.action`. Each
+     * extracted action handler is responsible for one keyboard interaction
+     * (open, sort-toggle, delete, copy, paste, rename, navigation,
+     * selection, etc.). Behavior — including selection, sorting,
+     * virtualization, keyboard navigation, and accessibility — is preserved
+     * exactly by delegating to the same private helpers used previously.
+     *
+     * Side effects: may mutate `parent.selectedItems`, invoke Grid selection
+     * APIs, open dialogs, dispatch notifications, and scroll the Grid
+     * content. Ignored when the view has not finished rendering
+     * (`!isRendered`).
+     *
+     * @param {KeyboardEventArgs} e - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private keyupHandler(e: KeyboardEventArgs): void {
         if (!this.isRendered) { return; }
         e.preventDefault();
-        const action: string = e.action;
-        const gridItems: object[] = getSortedData(this.parent, this.gridObj.dataSource as Object[]);
-        const gridLength: number = gridItems.length;
-        const focIndex: number = this.getFocusedItemIndex();
-        const selIndex: number = this.gridObj.selectedRowIndex;
-        const selRowIndeces: number[] = this.gridObj.getSelectedRowIndexes();
-        let rowData: object;
-        let firstItem: string[];
-        let lastItem: string[];
-        switch (action) {
+        const ctx: KeyContext = this.resolveKeyContext();
+        switch (e.action) {
         case 'altEnter':
-            this.parent.notify(events.detailsInit, {});
-            GetDetails(this.parent, this.parent.selectedItems, this.parent.path, 'details');
+            this.handleAltEnter();
             break;
         case 'esc':
-            removeActive(this.parent);
+            this.handleEscape();
             break;
         case 'del':
         case 'shiftdel':
-            this.performDelete();
+            this.handleDeleteKey();
             break;
         case 'enter':
-            if (this.gridObj.selectedRowIndex === -1 && this.gridObj.allowSorting === true) {
-                if (!(e.target as HTMLElement).classList.contains('e-fe-grid-icon')) {
-                    const headerDiv: HTMLElement = (e.target as HTMLElement).querySelector('.e-headercelldiv') as HTMLElement;
-                    if (headerDiv) {
-                        const mappingUid: string = headerDiv.getAttribute('data-mappinguid') as string;
-                        const direction: SortOrder = !(e.target as HTMLElement).getElementsByClassName('e-ascending').length ? 'Ascending' : 'Descending';
-                        const currentField: string = this.gridObj.getColumnByUid(mappingUid).field;
-                        this.gridObj.sortColumn(currentField, direction);
-                        if (!isNOU(this.getFocusedItem().nextSibling)) {
-                            (this.getFocusedItem().nextSibling as HTMLElement).setAttribute('tabindex', '0');
-                        }
-                    }
-                }
-                break;
-            }
-            rowData = this.gridObj.getRowsObject()[this.gridObj.selectedRowIndex].data;
-            if (rowData) {
-                const data: object = JSON.parse(JSON.stringify(rowData));
-                this.openContent(data, FileOpenAction.KeyboardEnter);
-            }
+            this.handleEnterKey(e);
             break;
         case 'ctrlC':
-            copyFiles(this.parent);
+            this.handleCopy();
             break;
         case 'ctrlV':
-            this.parent.folderPath = '';
-            pasteHandler(this.parent);
+            this.handlePaste();
             break;
         case 'ctrlX':
-            cutFiles(this.parent);
+            this.handleCut();
             break;
         case 'ctrlD':
             this.doDownload();
@@ -1582,100 +2347,51 @@ export class DetailsView {
             this.performRename();
             break;
         case 'ctrlA':
-            if (!isNOU(gridItems[0]) && this.parent.allowMultiSelection) {
-                const cnTable: HTMLElement = <HTMLElement>this.gridObj.getContent().querySelector('.e-content');
-                const crtSrlPos: number = cnTable.scrollTop;
-                const crtFocusIndex: number = this.gridObj.selectedRowIndex;
-                this.gridObj.selectionModule.selectRowsByRange(0, gridItems.length - 1);
-                cnTable.scrollTop = crtSrlPos;
-                if (crtFocusIndex !== -1) {
-                    this.addFocus(crtFocusIndex);
-                }
-            }
+            this.handleSelectAll(ctx);
             break;
         case 'ctrlHome':
         case 'tab':
         case 'shiftTab':
-            if (!this.parent.allowMultiSelection && e.action === 'ctrlHome') {
-                this.gridObj.selectRow(0);
-            } else if (e.action === 'shiftTab') {
-                this.handleReverseTabNavigation(e);
-            }
-            else if (e.action === 'tab') {
-                this.isTabKeypressed = true;
-                this.addHeaderFocus(e);
-                this.isTabKeypressed = false;
-            } else {
-                this.addHeaderFocus(e);
-            }
+            this.handleCtrlHomeOrTab(e);
             break;
         case 'ctrlEnd':
-            if (!isNOU(gridItems[0])) {
-                if (!this.parent.allowMultiSelection) {
-                    this.gridObj.selectRow(gridLength - 1);
-                }
-                else {
-                    this.addFocus(gridLength - 1);
-                }
-            }
+            this.handleCtrlEnd(ctx);
             break;
         case 'shiftHome':
         case 'shiftEnd':
         case 'csHome':
         case 'csEnd':
-            if (!this.parent.allowMultiSelection) {
-                this.gridObj.selectRow((e.action === 'shiftHome' || e.action === 'csHome') ? 0 : gridItems.length - 1);
-            } else {
-                if (!isNOU(gridItems[0])) {
-                    if (!isNOU(selIndex) && selIndex !== -1) {
-                        this.checkRowsKey(gridItems, selIndex, null, e);
-                    } else {
-                        if (e.action === 'csHome' || e.action === 'shiftHome') {
-                            this.gridObj.selectRow(0);
-                        } else {
-                            this.gridObj.selectionModule.selectRowsByRange(0, gridItems.length - 1);
-                        }
-                    }
-                }
-            }
+            this.handleHomeEndRange(e, ctx);
             break;
         case 'space':
         case 'csSpace':
         case 'shiftSpace':
         case 'ctrlSpace':
-            this.spaceSelection(selRowIndeces, focIndex, selIndex, e);
+            this.spaceSelection(ctx.selRowIndexes, ctx.focIndex, ctx.selIndex, e);
             break;
         case 'csUp':
         case 'csDown':
         case 'shiftUp':
         case 'shiftDown':
-            this.shiftMoveMethod(gridItems, selIndex, focIndex, selRowIndeces, e);
+            this.shiftMoveMethod(ctx.gridItems, ctx.selIndex, ctx.focIndex, ctx.selRowIndexes, e);
             break;
         case 'ctrlUp':
         case 'ctrlDown':
-            if (!this.parent.allowMultiSelection) {
-                this.moveFunction(gridItems, e, selIndex);
-            } else {
-                this.ctrlMoveFunction(gridItems, e, selIndex);
-            }
+            this.handleCtrlArrow(ctx, e);
             break;
         case 'home':
-            firstItem = [getValue(this.parent.hasId ? 'id' : 'name', gridItems[0])];
-            this.parent.setProperties({ selectedItems: firstItem }, true);
-            this.selectRecords(firstItem);
+            this.handleHome(ctx.gridItems);
             break;
         case 'moveUp':
         case 'moveDown':
-            this.moveFunction(gridItems, e, selIndex);
+            this.moveFunction(ctx.gridItems, e, ctx.selIndex);
             break;
         case 'moveLeft':
         case 'moveRight':
             this.moveColumn(e);
             break;
         case 'end':
-            lastItem = [getValue(this.parent.hasId ? 'id' : 'name', gridItems[gridLength - 1])];
-            this.parent.setProperties({ selectedItems: lastItem }, true);
-            this.selectRecords(lastItem);
+            this.handleEnd(ctx.gridItems);
             break;
         case 'back':
             this.parent.traverseBackward();
@@ -1683,10 +2399,318 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: Resolves the current Grid context used by keyboard action handlers.
+     * Centralizes the snapshot that was previously duplicated at the top of
+     * `keyupHandler`, so each handler receives a typed, read-only view of
+     * the rows, indexes, and focused item.
+     *
+     * @returns {KeyContext} A `KeyContext` for this keyboard event.
+     */
+    private resolveKeyContext(): KeyContext {
+        const gridItems: object[] = getSortedData(this.parent, this.gridObj.dataSource as Object[]);
+        return {
+            gridItems: gridItems,
+            gridLength: gridItems.length,
+            focIndex: this.getFocusedItemIndex(),
+            selIndex: this.gridObj.selectedRowIndex,
+            selRowIndexes: this.gridObj.getSelectedRowIndexes()
+        };
+    }
+
+    /**
+     * What this method does: Opens the file-details dialog for the currently selected items.
+     * Fires the `detailsInit` notification so listeners can react, then
+     * requests the details payload for the current selection.
+     *
+     * @returns {void} void
+     */
+    private handleAltEnter(): void {
+        this.parent.notify(events.detailsInit, {});
+        GetDetails(this.parent, this.parent.selectedItems, this.parent.path, 'details');
+    }
+
+    /**
+     * What this method does: Clears the active (cut/copy/paste) state of the FileManager when the.
+     * user presses Escape. Delegates to the shared `removeActive` helper.
+     *
+     * @returns {void} void
+     */
+    private handleEscape(): void {
+        removeActive(this.parent);
+    }
+
+    /**
+     * What this method does: Deletes the currently selected files. Triggered by both `del` and.
+     * `shiftdel` keys.
+     *
+     * @returns {void} void
+     */
+    private handleDeleteKey(): void {
+        this.performDelete();
+    }
+
+    /**
+     * What this method does: Handles the Enter key. When no row is selected and the Grid allows.
+     * sorting, Enter toggles the sort direction of the header the user is
+     * currently on. Otherwise it opens the focused row's content via the
+     * shared `openContent` flow.
+     *
+     * @param {KeyboardEventArgs} e - Original keyboard event args; used to read `e.target` for
+     * @returns {void} void
+     */
+    private handleEnterKey(e: KeyboardEventArgs): void {
+        if (this.gridObj.selectedRowIndex === -1 && this.gridObj.allowSorting === true) {
+            this.toggleSortOnHeader(e);
+            return;
+        }
+        const rowData: object = this.gridObj.getRowsObject()[this.gridObj.selectedRowIndex].data;
+        if (rowData) {
+            const data: object = JSON.parse(JSON.stringify(rowData));
+            this.openContent(data, FileOpenAction.KeyboardEnter);
+        }
+    }
+
+    /**
+     * What this method does: Toggles the sort direction of the column header currently under focus.
+     * Mirrors the sort behavior previously embedded in the `enter` case of
+     * `keyupHandler`. Detects the active column from the focused header cell
+     * and moves focus to the next sibling header so keyboard navigation
+     * remains usable.
+     *
+     * @param {KeyboardEventArgs} e - Keyboard event whose `target` is the focused header cell.
+     * @returns {void} void
+     */
+    private toggleSortOnHeader(e: KeyboardEventArgs): void {
+        const target: HTMLElement = e.target as HTMLElement;
+        if (target.classList.contains('e-fe-grid-icon')) {
+            return;
+        }
+        const headerDiv: HTMLElement = target.querySelector('.e-headercelldiv') as HTMLElement;
+        if (!headerDiv) {
+            return;
+        }
+        const mappingUid: string = headerDiv.getAttribute('data-mappinguid') as string;
+        const direction: SortOrder = !target.getElementsByClassName('e-ascending').length ? 'Ascending' : 'Descending';
+        const currentField: string = this.gridObj.getColumnByUid(mappingUid).field;
+        this.gridObj.sortColumn(currentField, direction);
+        const focusedItem: Element = this.getFocusedItem();
+        if (!isNOU(focusedItem.nextSibling)) {
+            (focusedItem.nextSibling as HTMLElement).setAttribute('tabindex', '0');
+        }
+    }
+
+    /**
+     * What this method does: Copies the current selection to the FileManager clipboard.
+     *
+     * @returns {void} void
+     */
+    private handleCopy(): void {
+        copyFiles(this.parent);
+    }
+
+    /**
+     * What this method does: Pastes the previously copied/cut items. Resets the folder path so the.
+     * paste lands in the currently navigated directory.
+     *
+     * @returns {void} void
+     */
+    private handlePaste(): void {
+        this.parent.folderPath = '';
+        pasteHandler(this.parent);
+    }
+
+    /**
+     * What this method does: Cuts the current selection.
+     *
+     * @returns {void} void
+     */
+    private handleCut(): void {
+        cutFiles(this.parent);
+    }
+
+    /**
+     * What this method does: Implements `ctrlA` (select all rows). Preserves the current scroll.
+     * position and refocuses the row that was selected before the
+     * select-all, so keyboard navigation remains anchored.
+     *
+     * @param {KeyContext} ctx - Current keyboard context; `ctx.gridItems.length` drives
+     * @returns {void} void
+     */
+    private handleSelectAll(ctx: KeyContext): void {
+        if (isNOU(ctx.gridItems[0]) || !this.parent.allowMultiSelection) {
+            return;
+        }
+        const cnTable: HTMLElement = <HTMLElement>this.gridObj.getContent().querySelector('.e-content');
+        const crtSrlPos: number = cnTable.scrollTop;
+        const crtFocusIndex: number = this.gridObj.selectedRowIndex;
+        this.gridObj.selectionModule.selectRowsByRange(0, ctx.gridItems.length - 1);
+        cnTable.scrollTop = crtSrlPos;
+        if (crtFocusIndex !== -1) {
+            this.addFocus(crtFocusIndex);
+        }
+    }
+
+    /**
+     * What this method does: Handles `ctrlHome`, `tab`, and `shiftTab` keys. The three actions share.
+     * this case because they all relate to "first row / header focus":
+     * `ctrlHome` selects the first row in single-selection mode, `tab`
+     * moves focus into the header, and `shiftTab` performs the reverse
+     * navigation. Multi-selection `ctrlHome` falls through to header focus.
+     *
+     * @param {KeyboardEventArgs} e - Keyboard event args.
+     * @returns {void} void
+     */
+    private handleCtrlHomeOrTab(e: KeyboardEventArgs): void {
+        if (!this.parent.allowMultiSelection && e.action === 'ctrlHome') {
+            this.gridObj.selectRow(0);
+            return;
+        }
+        if (e.action === 'shiftTab') {
+            this.handleReverseTabNavigation(e);
+            return;
+        }
+        if (e.action === 'tab') {
+            this.isTabKeypressed = true;
+            this.addHeaderFocus(e);
+            this.isTabKeypressed = false;
+            return;
+        }
+        this.addHeaderFocus(e);
+    }
+
+    /**
+     * What this method does: Implements `ctrlEnd`. Selects the last row (single-selection) or moves.
+     * focus to the last row (multi-selection).
+     *
+     * @param {KeyContext} ctx - Current keyboard context.
+     * @returns {void} void
+     */
+    private handleCtrlEnd(ctx: KeyContext): void {
+        if (isNOU(ctx.gridItems[0])) {
+            return;
+        }
+        if (!this.parent.allowMultiSelection) {
+            this.gridObj.selectRow(ctx.gridLength - 1);
+        } else {
+            this.addFocus(ctx.gridLength - 1);
+        }
+    }
+
+    /**
+     * What this method does: Handles the four range-selection "home"/"end" keys:.
+     * `shiftHome`, `shiftEnd`, `csHome`, `csEnd`. Each selects either the
+     * first or the last row depending on the action; multi-selection
+     * additionally routes through `checkRowsKey` when there is already an
+     * active selection to extend from.
+     *
+     * @param {KeyboardEventArgs} e - Keyboard event args.
+     * @param {KeyContext} ctx - Current keyboard context.
+     * @returns {void} void
+     */
+    private handleHomeEndRange(e: KeyboardEventArgs, ctx: KeyContext): void {
+        if (!this.parent.allowMultiSelection) {
+            this.gridObj.selectRow(this.isHomeAction(e.action) ? 0 : ctx.gridItems.length - 1);
+            return;
+        }
+        if (isNOU(ctx.gridItems[0])) {
+            return;
+        }
+        if (!isNOU(ctx.selIndex) && ctx.selIndex !== -1) {
+            this.checkRowsKey(ctx.gridItems, ctx.selIndex, null, e);
+            return;
+        }
+        if (this.isHomeAction(e.action)) {
+            this.gridObj.selectRow(0);
+        } else {
+            this.gridObj.selectionModule.selectRowsByRange(0, ctx.gridItems.length - 1);
+        }
+    }
+
+    /**
+     * What this method does: Predicate used by {@link handleHomeEndRange} to distinguish.
+     * "home-direction" actions (`shiftHome`, `csHome`) from
+     * "end-direction" actions (`shiftEnd`, `csEnd`).
+     *
+     * @param {string} action - The `KeyboardEventArgs.action` value.
+     * @returns {boolean} `true` when the action targets the first row.
+     */
+    private isHomeAction(action: string): boolean {
+        return action === 'shiftHome' || action === 'csHome';
+    }
+
+    /**
+     * What this method does: Routes `ctrlUp` / `ctrlDown` to either single- or multi-selection.
+     * arrow movement depending on `parent.allowMultiSelection`.
+     *
+     * @param {KeyContext} ctx - Current keyboard context.
+     * @param {KeyboardEventArgs} e - Keyboard event args.
+     * @returns {void} void
+     */
+    private handleCtrlArrow(ctx: KeyContext, e: KeyboardEventArgs): void {
+        if (!this.parent.allowMultiSelection) {
+            this.moveFunction(ctx.gridItems, e, ctx.selIndex);
+        } else {
+            this.ctrlMoveFunction(ctx.gridItems, e, ctx.selIndex);
+        }
+    }
+
+    /**
+     * What this method does: Handles the `home` key by selecting the first row in the current.
+     * sorted/filtered view.
+     *
+     * @param {object} gridItems - Currently visible rows.
+     * @returns {void} void
+     */
+    private handleHome(gridItems: object[]): void {
+        this.selectRowByKey(gridItems, 0);
+    }
+
+    /**
+     * What this method does: Handles the `end` key by selecting the last row in the current.
+     * sorted/filtered view.
+     *
+     * @param {object} gridItems - Currently visible rows.
+     * @returns {void} void
+     */
+    private handleEnd(gridItems: object[]): void {
+        this.selectRowByKey(gridItems, gridItems.length - 1);
+    }
+
+    /**
+     * What this method does: Selects a row at `index` and updates `parent.selectedItems` to match.
+     * Centralizes the `home` / `end` selection idiom that was previously
+     * duplicated across two switch cases.
+     *
+     * @param {object} gridItems - Currently visible rows.
+     * @param {number} index - Row index to select.
+     * @returns {void} void
+     */
+    private selectRowByKey(gridItems: object[], index: number): void {
+        const row: object = gridItems.slice(index, index + 1).pop();
+        const item: string[] = [getValue(this.parent.hasId ? 'id' : 'name', row)];
+        this.parent.setProperties({ selectedItems: item }, true);
+        this.selectRecords(item);
+    }
+
+    /**
+     * What this method does: returns the currently selected Grid records.
+     * Inputs: none.
+     * Output: Object[] - array of selected Grid record objects.
+     *
+     * @returns {object} see JSDoc summary for behavior.
+     */
     public gridSelectNodes(): Object[] {
         return this.gridObj.getSelectedRecords();
     }
 
+    /**
+     * What this method does: triggers the FileManager download for the current selection after validating download access.
+     * Inputs: none.
+     * Output: void - calls Download (or createDeniedDialog on access failure).
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private doDownload(): void {
         if (this.parent.selectedItems.length !== 0) {
             this.parent.itemData = this.gridObj.getSelectedRecords();
@@ -1701,6 +2725,13 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: opens the Delete confirmation dialog after validating edit access for each selected item.
+     * Inputs: none.
+     * Output: void - calls createDialog('Delete') (or createDeniedDialog on failure).
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private performDelete(): void {
         if (this.parent.selectedItems && this.parent.selectedItems.length > 0) {
             this.parent.itemData = this.gridObj.getSelectedRecords();
@@ -1715,6 +2746,13 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: prepares the rename payload for the single selected row and triggers the shared doRename flow.
+     * Inputs: none.
+     * Output: void - early-returns when there is not exactly one selected item.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private performRename(): void {
         if (this.parent.selectedItems.length === 1) {
             this.updateRenameData();
@@ -1722,11 +2760,30 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: copies the first selected row's data into the FileManager's renamingData slot via updateRenamingData.
+     * Inputs: none.
+     * Output: void - mutates parent.renamingData.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private updateRenameData(): void {
         const data: Object = this.gridSelectNodes()[0];
         updateRenamingData(this.parent, data);
     }
 
+    /**
+     * What this method does: dispatches shift/ctrl-shift arrow key actions.
+     * Inputs: gridItems - visible rows; selIndex - current selected row index; focIndex - focused row index; selRowIndeces - selected indexes; e - keyboard event args.
+     * Output: void - calls moveFunction, ctrlMoveFunction, shiftSelectFocusItem, or shiftSelectedItem.
+     *
+     * @param {object} gridItems - see JSDoc summary for behavior.
+     * @param {number} selIndex - see JSDoc summary for behavior.
+     * @param {number} focIndex - see JSDoc summary for behavior.
+     * @param {number} selRowIndeces - see JSDoc summary for behavior.
+     * @param {KeyboardEventArgs} e - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private shiftMoveMethod(gridItems: object[], selIndex: number, focIndex: number, selRowIndeces: number[], e: KeyboardEventArgs): void {
         if (!this.parent.allowMultiSelection) {
             this.moveFunction(gridItems, e, selIndex);
@@ -1742,6 +2799,16 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: handles up/down arrow navigation by selecting the next row.
+     * Inputs: selectedItems - visible rows; e - keyboard event args; rowIndex - currently selected row index.
+     * Output: void - calls gridObj.selectRow for the next row, clamping at the start/end of the view.
+     *
+     * @param {object} selectedItems - see JSDoc summary for behavior.
+     * @param {KeyboardEventArgs} e - see JSDoc summary for behavior.
+     * @param {number} rowIndex - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private moveFunction(selectedItems: object[], e: KeyboardEventArgs, rowIndex: number): void {
         if (!isNOU(this.getFocusedItem()) && this.parent.allowMultiSelection) {
             if (e.action === 'moveDown') {
@@ -1762,6 +2829,17 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: handles the Space key family (space, shiftSpace, ctrlSpace, csSpace).
+     * Inputs: selRowIndeces - selected row indexes; focIndex - focused row index; selIndex - current selected row index; e - keyboard event args.
+     * Output: void - mutates Grid selection through selectRows, selectRowsByRange, or addFocus.
+     *
+     * @param {number} selRowIndeces - see JSDoc summary for behavior.
+     * @param {number} focIndex - see JSDoc summary for behavior.
+     * @param {number} selIndex - see JSDoc summary for behavior.
+     * @param {KeyboardEventArgs} e - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private spaceSelection(selRowIndeces: number[], focIndex: number, selIndex: number, e: KeyboardEventArgs): void {
         if (!this.isSelected(selRowIndeces, focIndex) && selIndex !== -1 && (e.action === 'shiftSpace' || e.action === 'csSpace')) {
             if (focIndex < selIndex) {
@@ -1789,6 +2867,16 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: handles multi-selection arrow navigation (ctrlDown / ctrlUp).
+     * Inputs: items - visible rows; e - keyboard event args; rowIndex - currently selected row index.
+     * Output: void - calls addFocus for the next row.
+     *
+     * @param {object} items - see JSDoc summary for behavior.
+     * @param {KeyboardEventArgs} e - see JSDoc summary for behavior.
+     * @param {number} rowIndex - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private ctrlMoveFunction(items: object[], e: KeyboardEventArgs, rowIndex: number): void {
         let nextItem: number;
         if (!isNOU(this.getFocusedItem())) {
@@ -1806,6 +2894,14 @@ export class DetailsView {
         this.addFocus(nextItem);
     }
 
+    /**
+     * What this method does: handles left/right arrow navigation between header cells or row cells.
+     * Inputs: e - keyboard event args (action moveLeft or moveRight).
+     * Output: void - mutates DOM tabindex, focus, and CSS classes on header/row/cell elements.
+     *
+     * @param {KeyboardEventArgs} e - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private moveColumn(e: KeyboardEventArgs): void {
         const focusedItem: Element = this.getFocusedItem();
         if (isNOU(focusedItem)) { return; }
@@ -1849,6 +2945,14 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: removes focus styling and tabindex from each provided cell element.
+     * Inputs: cells - array of cell elements to clear.
+     * Output: void - mutates DOM attributes and classes.
+     *
+     * @param {HTMLElement} cells - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private clearCellFocus(cells: HTMLElement[]): void {
         for (let i: number = 0; i < cells.length; i++) {
             cells[i as number].setAttribute('tabindex', '-1');
@@ -1856,6 +2960,16 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: returns the next column index when moving left or right, clamped to the valid [0, maxLength - 1] range.
+     * Inputs: currentIndex - current index; maxLength - column count; isRight - true to increment, false to decrement.
+     * Output: number - clamped next index.
+     *
+     * @param {number} currentIndex - see JSDoc summary for behavior.
+     * @param {number} maxLength - see JSDoc summary for behavior.
+     * @param {boolean} isRight - see JSDoc summary for behavior.
+     * @returns {number} see JSDoc summary for behavior.
+     */
     private getNextColumnIndex(currentIndex : number, maxLength: number, isRight: boolean): number {
         if (isRight) {
             return Math.min(currentIndex  + 1, maxLength - 1);
@@ -1863,6 +2977,15 @@ export class DetailsView {
         return Math.max(currentIndex  - 1, 0);
     }
 
+    /**
+     * Extends the multi-selection range when the user presses shift/cs Home/End combinations.
+     *
+     * @param {object[]} items - visible rows.
+     * @param {number} indexValue - current row index.
+     * @param {number | null} focIndex - focused row index (may be null).
+     * @param {KeyboardEventArgs} e - keyboard event args.
+     * @returns {void}
+     */
     private checkRowsKey(items: object[], indexValue: number, focIndex: (null | number), e: KeyboardEventArgs): void {
         if (this.gridObj.checkAllRows === 'Uncheck' || this.gridObj.checkAllRows === 'Intermediate') {
             if (e.action !== 'csHome' && e.action !== 'csEnd') {
@@ -1870,9 +2993,9 @@ export class DetailsView {
                     this.firstItemIndex = indexValue;
                 }
                 if (e.action === 'shiftEnd') {
-                    this.gridObj.selectionModule.selectRowsByRange(this.firstItemIndex, items.length - 1);
+                    this.gridObj.selectionModule.selectRowsByRange(this.firstItemIndex as number, items.length - 1);
                 } else {
-                    this.gridObj.selectionModule.selectRowsByRange(0, this.firstItemIndex);
+                    this.gridObj.selectionModule.selectRowsByRange(0, this.firstItemIndex as number);
                 }
                 this.startIndex = indexValue;
             } else {
@@ -1892,6 +3015,16 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: appends indexes between fItem and lItem to the Grid's current selection array.
+     * Inputs: fItem - first index; lItem - last index; e - keyboard event args.
+     * Output: number[] - updated row index list.
+     *
+     * @param {number} fItem - see JSDoc summary for behavior.
+     * @param {number} lItem - see JSDoc summary for behavior.
+     * @param {KeyboardEventArgs} e - see JSDoc summary for behavior.
+     * @returns {number} see JSDoc summary for behavior.
+     */
     private InnerItems(fItem: number, lItem: number, e: KeyboardEventArgs): number[] {
         const itemArr: number[] = this.gridObj.getSelectedRowIndexes();
         if (e.action === 'csEnd') {
@@ -1906,6 +3039,17 @@ export class DetailsView {
         return itemArr;
     }
 
+    /**
+     * What this method does: applies a contiguous range selection when shift+arrow keys extend the focus.
+     * Inputs: selIndex - current selected row index; fIndex - focused row index; selRowIndexes - selected indexes; e - keyboard event args.
+     * Output: void - mutates startIndex and Grid selection.
+     *
+     * @param {number} selIndex - see JSDoc summary for behavior.
+     * @param {number} fIndex - see JSDoc summary for behavior.
+     * @param {number} selRowIndexes - see JSDoc summary for behavior.
+     * @param {KeyboardEventArgs} e - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private shiftSelectFocusItem(selIndex: number, fIndex: number, selRowIndexes: number[], e: KeyboardEventArgs): void {
         const lItem: number = fIndex + ((e.action === 'shiftDown' || e.action === 'csDown') ? 1 : -1);
         const fItem: number = isNOU(this.startIndex) ? selIndex : selRowIndexes[0];
@@ -1928,11 +3072,10 @@ export class DetailsView {
     }
 
     /**
-     * Adds focus to the specified grid row.
+     * What this method does: Adds focus to the specified grid row.
      *
-     * @param {number | null} item - The row index of the item to focus.
-     * If null or invalid, no focus is applied.
-     * @returns {void}
+     * @param {number|null} item - The row index of the item to focus.
+     * @returns {void} {void}
      * @hidden
      */
     public addFocus(item: number | null): void {
@@ -1970,6 +3113,14 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: moves keyboard focus into the Grid header, picking the best target based on the currently focused row/cell/header.
+     * Inputs: e - keyboard event args from the keyup dispatch.
+     * Output: void - may call tryNavigateToNextCellInRow or focus the header cell directly.
+     *
+     * @param {KeyboardEventArgs} e - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private addHeaderFocus(e: KeyboardEventArgs) : void {
         const treeFocus: HTMLElement = select('.e-row', this.element);
         this.gridObj.element.setAttribute('tabindex', '-1');
@@ -2016,6 +3167,16 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: moves focus to the next cell in the focused row, or to the next row when at the end of the current row.
+     * Inputs: focusedRow - currently focused row element; gridIconCell - icon cell for tab navigation; isHeaderFocused - currently focused header element.
+     * Output: boolean - true when focus was moved and the caller should stop further processing.
+     *
+     * @param {HTMLElement} focusedRow - currently focused row element.
+     * @param {HTMLElement} gridIconCell - icon cell for tab navigation.
+     * @param {Element} isHeaderFocused - currently focused header element.
+     * @returns {boolean} true when focus was moved and the caller should stop further processing.
+     */
     private tryNavigateToNextCellInRow(focusedRow: HTMLElement, gridIconCell: HTMLElement,
                                        isHeaderFocused: Element): boolean {
         if ((!isNOU(focusedRow) || !isNOU(gridIconCell)) && (!isNOU(isHeaderFocused) && !isHeaderFocused.classList.contains('e-headercell'))) {
@@ -2072,6 +3233,14 @@ export class DetailsView {
         return false;
     }
 
+    /**
+     * What this method does: handles the shiftTab key by walking focus back through the focused cell, row, or header.
+     * Inputs: e - keyboard event args.
+     * Output: void - moves focus and updates tabindex/aria styling.
+     *
+     * @param {KeyboardEventArgs} e - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private handleReverseTabNavigation(e: KeyboardEventArgs): void {
         e.preventDefault();
         const focusedItem: Element = this.getFocusedItem();
@@ -2136,6 +3305,14 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: transfers focus to the supplied header element, clearing the previous focus styling.
+     * Inputs: header - header cell element to focus.
+     * Output: void - mutates DOM tabindex and focus.
+     *
+     * @param {HTMLElement} header - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private moveFocusToHeader(header: HTMLElement): void {
         const focusedItem: Element = this.getFocusedItem();
         if (!isNOU(focusedItem)) {
@@ -2147,6 +3324,13 @@ export class DetailsView {
         addClass([header], [CLS.FOCUS, CLS.FOCUSED]);
     }
 
+    /**
+     * What this method does: clears focus from the details view and refocuses the breadcrumb search/last item so keyboard navigation can leave the Grid.
+     * Inputs: none.
+     * Output: void - updates focus and tabindex on the breadcrumb bar.
+     *
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private clearDetailsFocus(): void {
         const focusedItem: Element = this.getFocusedItem();
         if (!isNOU(focusedItem)) {
@@ -2169,10 +3353,26 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: returns the focused element by selecting the element with CLS.FOCUSED class inside the layout.
+     * Inputs: none.
+     * Output: Element - focused element or null.
+     *
+     * @returns {Element} see JSDoc summary for behavior.
+     */
     private getFocusedItem(): Element {
         return select('.' + CLS.FOCUSED, this.element);
     }
 
+    /**
+     * What this method does: checks whether focIndex is present in the provided selected indexes array.
+     * Inputs: selRowIndexes - selected row indexes; focIndex - focused row index.
+     * Output: boolean - true when the row is selected.
+     *
+     * @param {number} selRowIndexes - see JSDoc summary for behavior.
+     * @param {number} focIndex - see JSDoc summary for behavior.
+     * @returns {boolean} see JSDoc summary for behavior.
+     */
     private isSelected(selRowIndexes: number[], focIndex: number): boolean {
         let check: boolean = false;
         for (let i: number = 0; i <= selRowIndexes.length - 1; i++) {
@@ -2184,6 +3384,17 @@ export class DetailsView {
         return check;
     }
 
+    /**
+     * What this method does: applies range adjustments when the user shift-extends or shrinks the current multi-selection.
+     * Inputs: selIndex - selected row index; selRowIndexes - selected indexes; gridItems - visible rows; e - keyboard event args.
+     * Output: void - mutates Grid selection and focus.
+     *
+     * @param {number} selIndex - see JSDoc summary for behavior.
+     * @param {number} selRowIndexes - see JSDoc summary for behavior.
+     * @param {object} gridItems - see JSDoc summary for behavior.
+     * @param {KeyboardEventArgs} e - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private shiftSelectedItem(selIndex: number, selRowIndexes: number[], gridItems: object[], e: KeyboardEventArgs): void {
         if (selIndex === -1) {
             this.gridObj.selectRow(0);
@@ -2221,6 +3432,14 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: dispatches the methodCall notification's action to the matching local handler.
+     * Inputs: e - notification payload with action and any action-specific fields.
+     * Output: void - calls the corresponding action handler.
+     *
+     * @param {object} e - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private onMethodCall(e: Object): void {
         if (this.parent.view !== 'Details') { return; }
         const action: string = getValue('action', e);
@@ -2252,6 +3471,14 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: resolves row records in the current Grid view whose id/name (or filterPath+name when filtered) matches the supplied node keys.
+     * Inputs: nodes - id or name keys to match.
+     * Output: Object[] - matched Grid records.
+     *
+     * @param {string} nodes - see JSDoc summary for behavior.
+     * @returns {object} see JSDoc summary for behavior.
+     */
     private getRecords(nodes: string[]): Object[] {
         const gridRecords: Object[] = this.gridObj.getCurrentViewRecords();
         const records: Object[] = [];
@@ -2274,6 +3501,14 @@ export class DetailsView {
         return records;
     }
 
+    /**
+     * What this method does: handles methodCall deleteFiles by resolving the matching records and triggering doDeleteFiles.
+     * Inputs: ids - ids/names to delete; when null, uses current Grid selection.
+     * Output: void - calls doDeleteFiles.
+     *
+     * @param {string} ids - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private deleteFiles(ids: string[]): void {
         this.parent.activeModule = 'detailsview';
         if (isNOU(ids)) {
@@ -2291,6 +3526,14 @@ export class DetailsView {
         doDeleteFiles(this.parent, data, newIds);
     }
 
+    /**
+     * What this method does: handles methodCall downloadFiles by resolving the matching records and triggering doDownloadFiles.
+     * Inputs: ids - ids/names to download; when null, uses current Grid selection.
+     * Output: void - calls doDownloadFiles.
+     *
+     * @param {string} ids - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private downloadFiles(ids: string[]): void {
         if (isNOU(ids)) {
             this.doDownload();
@@ -2307,6 +3550,14 @@ export class DetailsView {
         doDownloadFiles(this.parent, data, newIds);
     }
 
+    /**
+     * What this method does: handles methodCall openFile by resolving the matching record and opening its content.
+     * Inputs: id - id or name of the file to open; null returns immediately.
+     * Output: void - calls openContent when a record matches.
+     *
+     * @param {string} id - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private openFile(id: string): void {
         if (isNOU(id)) { return; }
         const records: Object[] = this.getRecords([id]);
@@ -2315,6 +3566,15 @@ export class DetailsView {
         }
     }
 
+    /**
+     * What this method does: handles methodCall renameFile by resolving the record, applying edit-access checks, and calling rename or doRename.
+     * Inputs: id - id or name of the file to rename; name - new name (when present).
+     * Output: void - may call rename, doRename, or createDeniedDialog.
+     *
+     * @param {string} id - see JSDoc summary for behavior.
+     * @param {string} name - see JSDoc summary for behavior.
+     * @returns {void} see JSDoc summary for behavior.
+     */
     private renameFile(id: string, name: string): void {
         this.parent.activeModule = 'detailsview';
         if (isNOU(id)) {

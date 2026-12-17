@@ -298,7 +298,8 @@ export class ChartRibbon {
                 'area', 'stackedArea', 'stackedArea100',
                 'line', 'lineMarker', 'stackedLine', 'stackedLineMarker', 'stackedLine100', 'stackedLine100Marker',
                 'pie', 'doughnut',
-                'scatter'
+                'scatter',
+                'waterfall', 'funnel'
             ],
             themes: ChartRibbon.THEMES
         };
@@ -636,6 +637,28 @@ export class ChartRibbon {
             attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' }
         });
         scatterCont.appendChild(defscatter);
+        const waterfall: HTMLElement = this.createElementFn('div', { id: 'waterfall_main', className: 'e-waterfall-main' });
+        const waterfallText: HTMLElement = this.createElementFn('div', { id: 'waterfall_text', className: 'e-waterfall-text' });
+        waterfallText.innerText = getConst('Waterfall');
+        const waterfallCont: HTMLElement = this.createElementFn('div', { id: 'waterfall_cont', className: 'e-waterfall-cont' });
+        waterfall.appendChild(waterfallText);
+        waterfall.appendChild(waterfallCont);
+        const defWaterfall: HTMLElement = this.createElementFn('span', {
+            id: 'waterfall', className: 'e-waterfall e-waterfall-icon e-menu-icon e-icons',
+            attrs: { title: getConst('Waterfall'), 'aria-label': getConst('Waterfall'), tabindex: '-1' }
+        });
+        waterfallCont.appendChild(defWaterfall);
+        const funnel: HTMLElement = this.createElementFn('div', { id: 'funnel_main', className: 'e-funnel-main' });
+        const funnelText: HTMLElement = this.createElementFn('div', { id: 'funnel_text', className: 'e-funnel-text' });
+        funnelText.innerText = getConst('Funnel');
+        const funnelCont: HTMLElement = this.createElementFn('div', { id: 'funnel_cont', className: 'e-funnel-cont' });
+        funnel.appendChild(funnelText);
+        funnel.appendChild(funnelCont);
+        const defFunnel: HTMLElement = this.createElementFn('span', {
+            id: 'funnel', className: 'e-funnel e-funnel-icon e-menu-icon e-icons',
+            attrs: { title: getConst('Funnel'), 'aria-label': getConst('Funnel'), tabindex: '-1' }
+        });
+        funnelCont.appendChild(defFunnel);
         const chartMenu: Menu = new Menu({
             cssClass: cssClass,
             enableRtl: this.enableRtl,
@@ -645,7 +668,9 @@ export class ChartRibbon {
                 { iconCss: 'e-icons e-area', text: getConst('Area'), items: [{ id: 'area_chart' }] },
                 { iconCss: 'e-icons e-pie-doughnut', text: getConst('PieAndDoughnut'), items: [{ id: 'pie_doughnut_chart' }] },
                 { iconCss: 'e-icons e-line', text: getConst('Line'), items: [{ id: 'line_chart' }] },
-                { iconCss: 'e-icons e-scatter', text: getConst('Scatter'), items: [{ id: 'scatter_chart' }] }
+                { iconCss: 'e-icons e-scatter', text: getConst('Scatter'), items: [{ id: 'scatter_chart' }] },
+                { iconCss: 'e-icons e-waterfall', text: getConst('Waterfall'), items: [{ id: 'waterfall_chart' }] },
+                { iconCss: 'e-icons e-funnel', text: getConst('Funnel'), items: [{ id: 'funnel_chart' }] }
             ],
             orientation: 'Vertical',
             beforeOpen: (args: BeforeOpenCloseMenuEventArgs): void => {
@@ -672,6 +697,12 @@ export class ChartRibbon {
                 } else if (parentItem.text === getConst('Scatter')) {
                     args.element.firstChild.appendChild(scatter);
                     wrapperCls = 'e-scatter-chart';
+                } else if (parentItem.text === getConst('Waterfall')) {
+                    args.element.firstChild.appendChild(waterfall);
+                    wrapperCls = 'e-waterfall-chart';
+                } else if (parentItem.text === getConst('Funnel')) {
+                    args.element.firstChild.appendChild(funnel);
+                    wrapperCls = 'e-funnel-chart';
                 }
                 if (wrapperCls) {
                     args.element.parentElement.classList.add(wrapperCls);
@@ -682,15 +713,21 @@ export class ChartRibbon {
             select: (args: MenuEventArgs): void => {
                 const isChart: boolean = !isNullOrUndefined(closest(args.element, '.e-chart-menu'));
                 const eleId: string = args.element.id;
-                if (('column_chart' + 'bar_chart' + 'area_chart' + 'pie_doughnut_chart' +
-                    'line_chart' + 'radar_chart' + 'scatter_chart').includes(eleId)) {
+                const chartMenuIds: string[] = [
+                    'column_chart', 'bar_chart', 'area_chart', 'pie_doughnut_chart',
+                    'line_chart', 'scatter_chart', 'waterfall_chart', 'funnel_chart'
+                ];
+                if (chartMenuIds.indexOf(eleId) !== -1) {
                     if (args.item && (!(args.item as MenuItemModel).items || !(args.item as MenuItemModel).items.length) && chartDdb) {
                         chartDdb.toggle();
                     }
                     const target: HTMLElement = args.event.target as HTMLElement;
                     const iconEl: HTMLElement = target.classList.contains('e-menu-icon')
                         ? target : target.querySelector('.e-menu-icon') as HTMLElement;
-                    const targetId: string = iconEl ? iconEl.id : (target.id || (eleId === 'scatter_chart' ? 'scatter' : ''));
+                    const fallbackId: string = eleId === 'scatter_chart' ? 'scatter'
+                        : eleId === 'waterfall_chart' ? 'waterfall'
+                            : eleId === 'funnel_chart' ? 'funnel' : '';
+                    const targetId: string = iconEl ? iconEl.id : (target.id || fallbackId);
                     if (this.actions.onChartTypeSelect) {
                         this.actions.onChartTypeSelect(targetId, isChart, eleId);
                     } else if (this.chartManager && !isChart) {
@@ -1028,7 +1065,8 @@ export class ChartRibbon {
                 if (focusCallback) { focusCallback(); }
             },
             beforeOpen: (args: BeforeOpenCloseMenuEventArgs): void => {
-                addChartMenu = this.createAddChartMenu(ul, l10n);
+                const host: { element?: HTMLElement } = this.hostInstance as { element?: HTMLElement };
+                addChartMenu = this.createAddChartMenu(ul, l10n, host && host.element);
                 const chartLabel: string = this.getLocaleText('Chart', l10n);
                 this.tBarDdbBeforeOpen(args.element, addChartMenu.items, chartLabel);
                 EventHandler.add(ul, 'keydown', this.closeDropdownPopup, [this, this.addChartDdb]);
@@ -1056,6 +1094,28 @@ export class ChartRibbon {
     }
 
     /**
+     * Checks whether the currently active chart is an accumulation chart (Pie, Doughnut, or Funnel).
+     *
+     * @param {HTMLElement} [rootContainer] - Optional root container element.
+     * @returns {boolean} True if the active chart is an accumulation chart.
+     */
+    private isAccumulationChart(rootContainer?: HTMLElement): boolean {
+        const root: HTMLElement = rootContainer || document.body;
+        const activeOverlay: HTMLElement = root.querySelector('.e-datavisualization-chart.e-ss-overlay-active') as HTMLElement;
+        if (activeOverlay) {
+            return !activeOverlay.querySelector('.e-chart');
+        }
+        if (this.chartManager) {
+            const mgr: { getActiveChart?: () => string; getChartModel?: (id: string) => ChartModel } =
+                this.chartManager as { getActiveChart?: () => string; getChartModel?: (id: string) => ChartModel };
+            const activeId: string = mgr.getActiveChart ? mgr.getActiveChart() : null;
+            const model: ChartModel = activeId && mgr.getChartModel ? mgr.getChartModel(activeId) : null;
+            return !!(model && (model.type === 'Pie' || model.type === 'Doughnut' || model.type === 'Funnel'));
+        }
+        return false;
+    }
+
+    /**
      * Creates the nested Menu inside AddChartElement dropdown matching Spreadsheet verbatim.
      *
      * @param {HTMLElement} ul - The unordered list element to host the menu.
@@ -1065,27 +1125,8 @@ export class ChartRibbon {
      */
     public createAddChartMenu(ul: HTMLElement, l10n?: L10n, rootContainer?: HTMLElement): Menu {
         const getConst: (key: string) => string = (key: string): string => this.getLocaleText(key, l10n);
-        let items: MenuItemModel[] = [];
         const root: HTMLElement = rootContainer || document.body;
-        const overlayElem: HTMLElement = root.querySelector('.e-datavisualization-chart.e-ss-overlay-active') as HTMLElement;
-        let isAccumulation: boolean = false;
-        if (overlayElem) {
-            const chartObj: HTMLElement = overlayElem.querySelector('.e-chart');
-            if (!chartObj) {
-                isAccumulation = true;
-            }
-        } else if (this.chartManager) {
-            const activeId: string = (this.chartManager as { getActiveChart?: () => string }).getActiveChart
-                ? (this.chartManager as { getActiveChart: () => string }).getActiveChart() : null;
-            if (activeId) {
-                const model: ChartModel = (this.chartManager as { getChartModel?: (id: string) => ChartModel }).getChartModel
-                    ? (this.chartManager as { getChartModel: (id: string) => ChartModel }).getChartModel(activeId) : null;
-                if (model && (model.type === 'Pie' || model.type === 'Doughnut')) {
-                    isAccumulation = true;
-                }
-            }
-        }
-        items = this.getAddChartMenuItems(isAccumulation, l10n);
+        const items: MenuItemModel[] = this.getAddChartMenuItems(this.isAccumulationChart(root), l10n);
         const addChartMenu: Menu = new Menu({
             cssClass: 'e-addchart-menu',
             title: getConst('AddChartElement'),
@@ -1093,7 +1134,7 @@ export class ChartRibbon {
             enableRtl: this.enableRtl,
             select: (args: MenuEventArgs): void => {
                 const eleId: string = args.element.id;
-                if (isAccumulation && (eleId.startsWith('PH') || eleId.startsWith('PV') || eleId.startsWith('GL'))) {
+                if (this.isAccumulationChart(root) && (eleId.startsWith('PH') || eleId.startsWith('PV') || eleId.startsWith('GL'))) {
                     return;
                 }
                 const opensTitleDialog: boolean = eleId === 'ChartTitleAbove' || eleId === 'AboveChart' ||
@@ -1117,23 +1158,8 @@ export class ChartRibbon {
             items: items,
             beforeOpen: (args: BeforeOpenCloseMenuEventArgs): void => {
                 const parentItem: MenuItemModel = (args as { parentItem?: MenuItemModel }).parentItem;
-                if (!parentItem) {
-                    const activeId: string = this.chartManager && (this.chartManager as { getActiveChart?: () => string }).getActiveChart
-                        ? (this.chartManager as { getActiveChart: () => string }).getActiveChart() : null;
-                    let activeType: string = '';
-                    const mgrObj: { getChartModel?: (id: string) => ChartModel } = this.chartManager as {
-                        getChartModel?: (id: string) => ChartModel;
-                    };
-                    if (activeId && this.chartManager && mgrObj.getChartModel) {
-                        const model: ChartModel = mgrObj.getChartModel(activeId);
-                        if (model && model.type) {
-                            activeType = model.type;
-                        }
-                    }
-                    const isAccNow: boolean = activeType === 'Pie' || activeType === 'Doughnut';
-                    if (addChartMenu) {
-                        addChartMenu.items = this.getAddChartMenuItems(isAccNow, l10n);
-                    }
+                if (!parentItem && addChartMenu) {
+                    addChartMenu.items = this.getAddChartMenuItems(this.isAccumulationChart(rootContainer), l10n);
                 }
                 if (parentItem && parentItem.id && parentItem.id.includes('data-labels')) {
                     const overlay: HTMLElement = (rootContainer || document.body).querySelector('.e-ss-overlay-active');
@@ -1181,7 +1207,7 @@ export class ChartRibbon {
     /**
      * Gets the Add Chart Element menu items based on whether the active chart is Cartesian or Accumulation.
      *
-     * @param {boolean} isAccumulation - Whether the chart is Pie or Doughnut.
+     * @param {boolean} isAccumulation - Whether the chart is Pie, Doughnut, or Funnel.
      * @param {L10n} [l10n] - Localization instance.
      * @returns {MenuItemModel[]} Menu items array.
      */
@@ -1378,7 +1404,7 @@ export class ChartRibbon {
         } else if (chartTypeOrModel && (chartTypeOrModel as ChartModel).type) {
             chartType = (chartTypeOrModel as ChartModel).type;
         }
-        const isCircular: boolean = chartType === 'Pie' || chartType === 'Doughnut';
+        const isCircular: boolean = chartType === 'Pie' || chartType === 'Doughnut' || chartType === 'Funnel';
         const prefix: string = host && host.element ? host.element.id : '';
         // Dynamically update Add Chart Element menu items when active chart type changes
         const addChartUl: HTMLElement = (prefix ? root.querySelector('#' + prefix + '_add_chart_menu') as HTMLElement : null) ||
@@ -1666,8 +1692,10 @@ export class ChartRibbon {
      */
     public removeDesignTabElements(): void {
         const classNames: string[] = ['e-addchart-ddb', 'e-chart-type-ddb', 'e-charttheme-ddb'];
+        const host: { element?: HTMLElement } = this.hostInstance as { element?: HTMLElement };
+        const root: HTMLElement | Document = (host && host.element) ? host.element : document;
         classNames.forEach((cls: string): void => {
-            const elements: HTMLCollectionOf<Element> = document.getElementsByClassName(cls);
+            const elements: HTMLCollectionOf<Element> = root.getElementsByClassName(cls);
             while (elements.length > 0) {
                 elements[0].remove();
             }

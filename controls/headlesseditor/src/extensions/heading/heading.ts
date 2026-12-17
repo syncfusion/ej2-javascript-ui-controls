@@ -5,16 +5,17 @@
  * Contributes the 'heading' node with level attribute (1-6) and 'setHeading' command.
  */
 
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { NodeDefinition } from '../../core/schema/types/node-definition';
 import type { AttributeDefinition } from '../../core/schema/types/attribute-definition';
 import { NodeContent } from '../../core/schema/types/content-expression';
 import type { Command } from '../../core/commands/types';
-import { DOMOutputDescriptor, ExtensionDefinition, ExtensionDOMSpecs, ExtensionOptions, ExtensionScope, InputRuleDefinition } from '../types';
+import { DOMOutputDescriptor, ExtensionDefinition, ExtensionDOMSpecs, ExtensionOptions, ExtensionScope, InputRuleDefinition } from '../../core/extensions/types';
 import { createTextBlockRule } from '../inputrules/transform-input-rule';
 import { setHeadingCommand } from './commands/set-heading';
 import { mergeAlignStyle, textAlignAttribute } from '../common/text-align-attributes';
 import { indentAttribute, mergeIndentStyle } from '../common/indent-attributes';
+import { lineHeightAttribute, mergeLineHeightStyle } from '../common/line-height-attributes';
 import { parseBlockFormat, BlockFormatDefault } from '../common/block-format-attributes';
 
 /**
@@ -24,7 +25,8 @@ import { parseBlockFormat, BlockFormatDefault } from '../common/block-format-att
  */
 const headingParseDefaults: readonly BlockFormatDefault[] = [
     { name: 'align', value: textAlignAttribute.default },
-    { name: 'indent', value: indentAttribute.default }
+    { name: 'indent', value: indentAttribute.default },
+    { name: 'lineHeight', value: lineHeightAttribute.default }
 ];
 
 /**
@@ -81,7 +83,8 @@ export const headingExtension: ExtensionDefinition<ExtensionOptions> = defineExt
                     default: 1
                 } as AttributeDefinition,
                 textAlignAttribute,
-                indentAttribute
+                indentAttribute,
+                lineHeightAttribute
             ]
         };
         return [headingNode];
@@ -110,10 +113,13 @@ export const headingExtension: ExtensionDefinition<ExtensionOptions> = defineExt
                     toDOM: (nodeAttrs: Record<string, unknown>) => {
                         const level: number = (nodeAttrs['level'] as number) ?? 1;
                         const tag: string = `h${Math.max(HEADING_MIN_LEVEL, Math.min(HEADING_MAX_LEVEL, level))}`;
-                        // Compose align + indent so both render together on the heading.
-                        const mergedAttrs: Record<string, unknown> = mergeIndentStyle(
-                            mergeAlignStyle(attrs, nodeAttrs['align']),
-                            nodeAttrs['indent']
+                        // Compose align, indent, and line height so all three render together.
+                        const mergedAttrs: Record<string, unknown> = mergeLineHeightStyle(
+                            mergeIndentStyle(
+                                mergeAlignStyle(attrs, nodeAttrs['align']),
+                                nodeAttrs['indent']
+                            ),
+                            nodeAttrs['lineHeight']
                         );
                         return [tag, mergedAttrs, 0] as DOMOutputDescriptor;
                     },

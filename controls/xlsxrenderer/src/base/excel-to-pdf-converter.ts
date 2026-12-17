@@ -22,6 +22,18 @@ import { XlsxWorkbookAdapter } from './workbook-adapter';
 import { PdfDocument } from '@syncfusion/ej2-pdf';
 
 /**
+ * Opens a workbook, passing the password only when the installed ej2-xlsx accepts it.
+ *
+ * @param {Uint8Array | ArrayBuffer} data - Workbook bytes.
+ * @param {string} password - Optional open password.
+ * @returns {Promise<Workbook>} The opened workbook.
+ */
+function openWorkbook(data: Uint8Array | ArrayBuffer, password?: string): Promise<Workbook> {
+    const open: (...args: unknown[]) => Promise<Workbook> = Workbook.open as unknown as (...args: unknown[]) => Promise<Workbook>;
+    return open.call(Workbook, data, password);
+}
+
+/**
  * Main conversion engine orchestrating validation, layout, pagination, rendering, and PDF output.
  */
 export class ExcelToPdfConverter extends EventEmitter {
@@ -93,9 +105,9 @@ export class ExcelToPdfConverter extends EventEmitter {
                         reader.readAsArrayBuffer(xlsxInput);
                     }
                 );
-                workbook = await Workbook.open(new Uint8Array(buffer), opts.password);
+                workbook = await openWorkbook(new Uint8Array(buffer), opts.password);
             } else if (xlsxInput instanceof Uint8Array || xlsxInput instanceof ArrayBuffer) {
-                workbook = await Workbook.open(xlsxInput, opts.password);
+                workbook = await openWorkbook(xlsxInput, opts.password);
             } else {
                 throw new ConversionError('INVALID_INPUT', 'Unsupported workbook input type');
             }

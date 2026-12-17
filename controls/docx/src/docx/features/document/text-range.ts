@@ -1,11 +1,11 @@
-import { DetachedObjectError, DocxError, SecurityError } from '../../core/errors/docx-error';
+import { DocxError, SecurityError } from '../../core/errors/docx-error';
 import { Math } from '../math/math';
-import { BookmarkStart, BookmarkEnd } from '../bookmarks/index';
 import { FeatureId } from '../../core/registry/feature-registry';
 import { serializeFeatureRunLeaf, tryParseFeatureRunLeaf, FeatureRunLeafContent } from '../../core/registry/run-leaf-handlers';
 import { DEFAULT_RESOURCE_LIMITS } from '../../core/security/limits';
 import { OpenXmlAttribute, OpenXmlElement } from '../../core/xml/index';
 import {
+    BiDirectionalOverride,
     CharacterFormat,
     CharacterFormatDelta,
     CharacterFormatHost,
@@ -15,10 +15,12 @@ import {
 import { FeatureInline } from './feature-inline';
 import { FeatureRunLeaf } from './feature-run-leaf';
 import { ItemContentRevision, ParagraphItem, ParagraphItemOwner } from './paragraph-item';
+
 export { ParagraphItem, ParagraphItemOwner } from './paragraph-item';
 import { EntityType } from './entity-type';
+import { TabLeader } from './paragraph-format';
 import { elementChildren, isWml, textContent, wmlAttr, wmlElement, xmlSpaceIsPreserve, xmlSpacePreserve } from './wml';
-import { Field, FieldMark } from '../fields/paragraph-field';
+
 
 // ---------------------------------------------------------------------------
 // Break leaf — ECMA-376-1 §17.3.3.1–2; CT_Br / ST_BrType / ST_BrClear
@@ -66,13 +68,15 @@ export enum BreakClearType {
 // Wire group — private shared w:r character format + attributes
 // ---------------------------------------------------------------------------
 /**
- * @private
  * Shared identity for paragraph items that serialize inside one physical `w:r`.
  * Owns `w:rPr` ({@link CharacterFormat}) and unmodeled `w:r` attributes.
+ *
+ * @private
  */
 export class WireRunGroup implements CharacterFormatHost {
     private characterFormatField: CharacterFormat | undefined;
     private extraAttributesValue: ReadonlyArray<OpenXmlAttribute>;
+    private memberItem: ParagraphItem | undefined;
     constructor(extraAttributes?: ReadonlyArray<OpenXmlAttribute>) {
         this.extraAttributesValue = extraAttributes != null ? extraAttributes : [];
     }
@@ -84,6 +88,37 @@ export class WireRunGroup implements CharacterFormatHost {
     }
     get extraAttributes(): ReadonlyArray<OpenXmlAttribute> {
         return this.extraAttributesValue;
+    }
+    /**
+     * Records an item of this group so the run format can reach the owning paragraph for style inheritance.
+     *
+     * @param {ParagraphItem} item - A member of the group.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    bindMember(item: ParagraphItem): void {
+        this.memberItem = item;
+    }
+    /**
+     * The paragraph that holds the member item, or `undefined` when detached.
+     *
+     * @returns {Paragraph | undefined} The paragraph.
+     * @private
+     */
+    get ownerParagraph(): ParagraphItem['ownerParagraph'] {
+        return this.memberItem !== undefined ? this.memberItem.ownerParagraph : undefined;
+    }
+    /**
+     * Optional inheritance probe used by `hasValueWithParent`: character style, paragraph style chain, document defaults.
+     * Overwritten by the styles feature; mirrors the .NET run format whose base format is the paragraph style character
+     * format. The run getters stay authored-only, so this is not wired into them.
+     *
+     * @param {string} _key - The property name.
+     * @returns {unknown} The inherited value, or undefined.
+     * @private
+     */
+    resolveInheritedCharacterValue?(_key: string): unknown {
+        return undefined;
     }
     setExtraAttributes(attrs: ReadonlyArray<OpenXmlAttribute>): void {
         this.extraAttributesValue = attrs;
@@ -100,8 +135,9 @@ export class WireRunGroup implements CharacterFormatHost {
 }
 
 /**
- * @private
  * Marker on every run-level paragraph item that shares a {@link WireRunGroup}.
+ *
+ * @private
  */
 export interface WireRunMember {
     /**
@@ -120,6 +156,7 @@ abstract class WireRunParagraphItem extends ParagraphItem implements CharacterFo
     constructor(wireGroup?: WireRunGroup) {
         super();
         this.wireGroupValue = wireGroup != null ? wireGroup : new WireRunGroup();
+        this.wireGroupValue.bindMember(this);
     }
     /**
      * @private
@@ -143,6 +180,17 @@ abstract class WireRunParagraphItem extends ParagraphItem implements CharacterFo
         this.mutate();
     }
     /**
+     * Makes this item a member of an existing wire group (used when a clone keeps the run structure of its source).
+     *
+     * @param {WireRunGroup} group - The group to join.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    adoptWireGroup(group: WireRunGroup): void {
+        this.wireGroupValue = group;
+        group.bindMember(this);
+    }
+    /**
      * Independent wire group carrying a copy of this item's `w:rPr` and run attributes.
      *
      * @returns {WireRunGroup} The copied group.
@@ -160,17 +208,26 @@ abstract class WireRunParagraphItem extends ParagraphItem implements CharacterFo
 // ---------------------------------------------------------------------------
 
 /**
- * Tab stop character in a paragraph.
+ * Tab character in a paragraph (`w:tab` run child).
  *
  * @public
  */
-export class Tab extends WireRunParagraphItem {
+export class TabCharacter extends WireRunParagraphItem {
     /**
-     * Gets the entity type of the item. Always {@link EntityType.AbsoluteTab}.
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.TextRange;
+    }
+    /**
+     * Gets the entity type of the item. Always {@link EntityType.TextRange}, as in .NET where a tab character is a text range.
      *
      * @public
      */
-    readonly type: EntityType.AbsoluteTab = EntityType.AbsoluteTab;
+    readonly type: EntityType.TextRange = EntityType.TextRange;
     /**
      *  @private
      *
@@ -182,14 +239,14 @@ export class Tab extends WireRunParagraphItem {
     /**
      * Creates a detached copy of this tab.
      *
-     * @returns {Tab} The copy.
+     * @returns {TabCharacter} The copy.
      *
      * ```typescript
      * let document: WordDocument = WordDocument.open(data);
      * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
      * for (let i = paragraph.items.count - 1; i >= 0; i--) {
      *     let item = paragraph.items[i];
-     *     if (item instanceof Tab) {
+     *     if (item instanceof TabCharacter) {
      *         paragraph.items.add(item.clone());
      *     }
      * }
@@ -197,9 +254,222 @@ export class Tab extends WireRunParagraphItem {
      * ```
      * @public
      */
-    clone(): Tab {
-        return new Tab(this.cloneWireGroup());
+    clone(): TabCharacter {
+        const cloned: TabCharacter = new TabCharacter(this.cloneWireGroup());
+        cloned.recordCloneSource(this);
+        return cloned;
     }
+}
+
+/**
+ * Specifies the position a positional tab (`w:ptab`) is measured from.
+ *
+ * @private
+ */
+export enum AbsoluteTabRelation {
+    /** Relative to the margin. */
+    Margin = 0,
+    /** Relative to the indent. */
+    Indent = 1
+}
+
+/**
+ * Specifies the alignment of a positional tab (`w:ptab`).
+ *
+ * @private
+ */
+export enum AbsoluteTabAlignment {
+    /** Left alignment. */
+    Left = 0,
+    /** Center alignment. */
+    Center = 1,
+    /** Right alignment. */
+    Right = 2
+}
+
+/**
+ * Positional (absolute) tab in a paragraph (`w:r/w:ptab`).
+ *
+ * @public
+ */
+export class AbsoluteTab extends WireRunParagraphItem {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.AbsoluteTab;
+    }
+    /**
+     * Gets the entity type of the item. Always {@link EntityType.AbsoluteTab}.
+     *
+     * @public
+     */
+    readonly type: EntityType.AbsoluteTab = EntityType.AbsoluteTab;
+    private alignmentValue: AbsoluteTabAlignment;
+    private relationValue: AbsoluteTabRelation;
+    private tabLeaderValue: TabLeader;
+    /**
+     * Initializes a new instance of the positional tab. Defaults match .NET: margin, left, no leader.
+     *
+     * @param {WireRunGroup} wireGroup - The wire group.
+     * @private
+     */
+    constructor(wireGroup?: WireRunGroup) {
+        super(wireGroup);
+        this.alignmentValue = AbsoluteTabAlignment.Left;
+        this.relationValue = AbsoluteTabRelation.Margin;
+        this.tabLeaderValue = TabLeader.NoLeader;
+    }
+    /**
+     * Gets or sets the alignment of the positional tab. The default is {@link AbsoluteTabAlignment.Left}.
+     *
+     * @public
+     */
+    get alignment(): AbsoluteTabAlignment {
+        return this.alignmentValue;
+    }
+    set alignment(value: AbsoluteTabAlignment) {
+        this.mutate();
+        this.alignmentValue = value;
+    }
+    /**
+     * Gets or sets what the positional tab is measured from. The default is {@link AbsoluteTabRelation.Margin}.
+     *
+     * @public
+     */
+    get relation(): AbsoluteTabRelation {
+        return this.relationValue;
+    }
+    set relation(value: AbsoluteTabRelation) {
+        this.mutate();
+        this.relationValue = value;
+    }
+    /**
+     * Gets or sets the leader of the positional tab. The default is {@link TabLeader.NoLeader}.
+     *
+     * @public
+     */
+    get tabLeader(): TabLeader {
+        return this.tabLeaderValue;
+    }
+    set tabLeader(value: TabLeader) {
+        this.mutate();
+        this.tabLeaderValue = value;
+    }
+    /**
+     * Sets all three properties without the attachment check (parse and clone only).
+     *
+     * @param {AbsoluteTabRelation} relation - The relation.
+     * @param {AbsoluteTabAlignment} alignment - The alignment.
+     * @param {TabLeader} tabLeader - The leader.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    initialize(relation: AbsoluteTabRelation, alignment: AbsoluteTabAlignment, tabLeader: TabLeader): void {
+        this.relationValue = relation;
+        this.alignmentValue = alignment;
+        this.tabLeaderValue = tabLeader;
+    }
+    /**
+     * Creates a detached copy of this positional tab.
+     *
+     * @returns {AbsoluteTab} The copy.
+     * @public
+     */
+    clone(): AbsoluteTab {
+        const copy: AbsoluteTab = new AbsoluteTab(this.cloneWireGroup());
+        copy.initialize(this.relationValue, this.alignmentValue, this.tabLeaderValue);
+        return copy;
+    }
+}
+
+/**
+ * Parses `w:ptab` the way .NET does: attribute values are matched case-insensitively and a missing
+ * or unknown value keeps the default (margin, left, no leader).
+ *
+ * @param {OpenXmlElement} child - The ptab element.
+ * @param {WireRunGroup} group - The wire group.
+ * @returns {AbsoluteTab} The positional tab.
+ */
+function parseAbsoluteTab(child: OpenXmlElement, group: WireRunGroup): AbsoluteTab {
+    let relation: AbsoluteTabRelation = AbsoluteTabRelation.Margin;
+    let alignmentValue: AbsoluteTabAlignment = AbsoluteTabAlignment.Left;
+    let tabLeader: TabLeader = TabLeader.NoLeader;
+    const relativeTo: string | undefined = wmlAttrValLocal(child, 'relativeTo');
+    const alignment: string | undefined = wmlAttrValLocal(child, 'alignment');
+    const leader: string | undefined = wmlAttrValLocal(child, 'leader');
+    switch (relativeTo === undefined ? '' : relativeTo.toLowerCase()) {
+    case 'margin':
+        relation = AbsoluteTabRelation.Margin;
+        break;
+    case 'indent':
+        relation = AbsoluteTabRelation.Indent;
+        break;
+    }
+    switch (alignment === undefined ? '' : alignment.toLowerCase()) {
+    case 'left':
+        alignmentValue = AbsoluteTabAlignment.Left;
+        break;
+    case 'right':
+        alignmentValue = AbsoluteTabAlignment.Right;
+        break;
+    case 'center':
+        alignmentValue = AbsoluteTabAlignment.Center;
+        break;
+    }
+    // .NET compares the leader case-sensitively; anything unknown is no leader.
+    switch (leader) {
+    case 'dot':
+        tabLeader = TabLeader.Dot;
+        break;
+    case 'hyphen':
+        tabLeader = TabLeader.Hyphen;
+        break;
+    case 'underscore':
+        tabLeader = TabLeader.Single;
+        break;
+    case 'heavy':
+        tabLeader = TabLeader.Heavy;
+        break;
+    default:
+        tabLeader = TabLeader.NoLeader;
+        break;
+    }
+    const tab: AbsoluteTab = new AbsoluteTab(group);
+    tab.initialize(relation, alignmentValue, tabLeader);
+    return tab;
+}
+
+function serializeAbsoluteTab(item: AbsoluteTab): OpenXmlElement {
+    // .NET always writes relativeTo, alignment and leader, in that order.
+    let leader: string = 'none';
+    switch (item.tabLeader) {
+    case TabLeader.Dot:
+        leader = 'dot';
+        break;
+    case TabLeader.Hyphen:
+        leader = 'hyphen';
+        break;
+    case TabLeader.Single:
+        leader = 'underscore';
+        break;
+    case TabLeader.Heavy:
+        leader = 'heavy';
+        break;
+    }
+    const alignment: string = item.alignment === AbsoluteTabAlignment.Right
+        ? 'right'
+        : item.alignment === AbsoluteTabAlignment.Center ? 'center' : 'left';
+    return wmlElement('ptab', {
+        attributes: [
+            wmlAttr('relativeTo', item.relation === AbsoluteTabRelation.Indent ? 'indent' : 'margin'),
+            wmlAttr('alignment', alignment),
+            wmlAttr('leader', leader)
+        ]
+    });
 }
 
 /**
@@ -208,6 +478,15 @@ export class Tab extends WireRunParagraphItem {
  * @private
  */
 export class CarriageReturn extends WireRunParagraphItem {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.Break;
+    }
     /**
      * Discriminant for {@link Paragraph.items} / {@link paragraphElementTypeOf}.
      *
@@ -229,7 +508,9 @@ export class CarriageReturn extends WireRunParagraphItem {
      * @private
      */
     clone(): CarriageReturn {
-        return new CarriageReturn(this.cloneWireGroup());
+        const cloned: CarriageReturn = new CarriageReturn(this.cloneWireGroup());
+        cloned.recordCloneSource(this);
+        return cloned;
     }
 }
 
@@ -239,6 +520,15 @@ export class CarriageReturn extends WireRunParagraphItem {
  * @private
  */
 export class Symbol extends WireRunParagraphItem {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.Symbol;
+    }
     /**
      * Discriminant for {@link Paragraph.items} / {@link paragraphElementTypeOf}.
      *
@@ -297,8 +587,11 @@ export class Symbol extends WireRunParagraphItem {
      * ```
      * @public
      */
+    // eslint-disable-next-line @typescript-eslint/ban-types
     clone(): Symbol {
-        return new Symbol(this.fontValue, this.charValue, this.cloneWireGroup());
+        const cloned: Symbol = new Symbol(this.fontValue, this.charValue, this.cloneWireGroup());
+        cloned.recordCloneSource(this);
+        return cloned;
     }
 }
 
@@ -308,6 +601,15 @@ export class Symbol extends WireRunParagraphItem {
  * @public
  */
 export class Break extends WireRunParagraphItem {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.Break;
+    }
     /**
      * Gets the entity type of the item. Always {@link EntityType.Break}.
      *
@@ -327,6 +629,7 @@ export class Break extends WireRunParagraphItem {
      * @private
      */
     private extrasValue: ReadonlyArray<OpenXmlAttribute>;
+    private lineBreakText: TextRange | undefined;
     /**
      * @param {BreakType} breakType - The break type.
      * @param {BreakClearType} clear - The clear.
@@ -365,6 +668,27 @@ export class Break extends WireRunParagraphItem {
         this.breakTypeValue = value;
     }
     /**
+     * Gets or sets the text range of a line break (a vertical tab character for a line break read from a document).
+     * Mirrors .NET Break.TextRange: the range is created on first access with empty text and shares the
+     * character format of the break, so the break's characterFormat and textRange.characterFormat are the same format.
+     * Setting a range makes the break use that range's character format.
+     *
+     * @private
+     */
+    get textRange(): TextRange {
+        if (this.lineBreakText === undefined) {
+            this.lineBreakText = new TextRange(undefined, this.wireGroup);
+        }
+        return this.lineBreakText;
+    }
+    set textRange(value: TextRange) {
+        this.mutate();
+        this.lineBreakText = value;
+        if (value !== undefined) {
+            this.adoptWireGroup(value.wireGroup);
+        }
+    }
+    /**
      * @private
      */
     get clear(): Exclude<BreakClearType, typeof BreakClearType.None> | undefined {
@@ -392,7 +716,12 @@ export class Break extends WireRunParagraphItem {
      * @public
      */
     clone(): Break {
-        return new Break(this.breakTypeValue, this.clearValue, this.extrasValue.slice(), this.cloneWireGroup());
+        const cloned: Break = new Break(this.breakTypeValue, this.clearValue, this.extrasValue.slice(), this.cloneWireGroup());
+        if (this.lineBreakText !== undefined) {
+            cloned.textRange.setTextFromParse(this.lineBreakText.text, this.lineBreakText.xmlSpacePreserve);
+        }
+        cloned.recordCloneSource(this);
+        return cloned;
     }
 }
 
@@ -419,6 +748,9 @@ export class FeatureRunParagraphItem extends WireRunParagraphItem {
         this.type = 'featureRun';
         this.featureId = featureId;
         this.value = value;
+        if (typeof value.bindRunGroup === 'function') {
+            value.bindRunGroup(this.wireGroup);
+        }
     }
     /**
      * Creates a detached copy; the wrapped leaf is cloned when it supports cloning.
@@ -428,7 +760,12 @@ export class FeatureRunParagraphItem extends WireRunParagraphItem {
      */
     clone(): FeatureRunParagraphItem {
         const leaf: FeatureRunLeaf & { clone?: () => FeatureRunLeaf } = this.value;
-        return new FeatureRunParagraphItem(this.featureId, typeof leaf.clone === 'function' ? leaf.clone() : leaf, this.cloneWireGroup());
+        const copy: FeatureRunLeaf & { adoptContextFrom?: (source: FeatureRunParagraphItem) => void } =
+            typeof leaf.clone === 'function' ? leaf.clone() : leaf;
+        if (copy !== leaf && typeof copy.adoptContextFrom === 'function') {
+            copy.adoptContextFrom(this);
+        }
+        return new FeatureRunParagraphItem(this.featureId, copy, this.cloneWireGroup());
     }
 }
 
@@ -515,6 +852,40 @@ export function needsXmlSpacePreserve(text: string): boolean {
 }
 
 /**
+ * Kind of a special character stored in a {@link TextRange} whose public text is {@link SPECIAL_CHARACTER_TEXT}.
+ * The kind, not the text, selects the OOXML run child that is written.
+ *
+ * @private
+ */
+export enum SpecialCharacterType {
+    /** `w:separator`. */
+    Separator = 'separator',
+    /** `w:continuationSeparator`. */
+    ContinuationSeparator = 'continuationSeparator',
+    /** `w:continuationNotice`. */
+    ContinuationNotice = 'continuationNotice',
+    /** `w:footnoteRef`. */
+    FootnoteReference = 'footnoteRef',
+    /** `w:endnoteRef`. */
+    EndnoteReference = 'endnoteRef'
+}
+
+/**
+ * Text of a {@link TextRange} that stands for a special character.
+ *
+ * @private
+ */
+export const SPECIAL_CHARACTER_TEXT: string = '\u0003';
+
+const SPECIAL_CHARACTER_TYPES: ReadonlyArray<SpecialCharacterType> = [
+    SpecialCharacterType.Separator,
+    SpecialCharacterType.ContinuationSeparator,
+    SpecialCharacterType.ContinuationNotice,
+    SpecialCharacterType.FootnoteReference,
+    SpecialCharacterType.EndnoteReference
+];
+
+/**
  * Snapshot / hydrate bag for a text range: text content, wire-group linkage, and
  * character-format fields (merged from {@link CharacterFormat.snapshot}).
  *
@@ -524,6 +895,7 @@ interface TextRangeHydrateData extends CharacterFormatSnapshot {
     extraAttributes: ReadonlyArray<OpenXmlAttribute>;
     text: string;
     xmlSpacePreserve: boolean;
+    specialCharacter?: SpecialCharacterType;
 }
 
 /**
@@ -535,6 +907,15 @@ interface TextRangeHydrateData extends CharacterFormatSnapshot {
  */
 export class TextRange extends WireRunParagraphItem {
     /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.TextRange;
+    }
+    /**
      * Discriminant for {@link Paragraph.items} / {@link paragraphElementTypeOf}.
      * Widened so field subclasses (which expose their own `type`) can override it.
      *
@@ -543,6 +924,7 @@ export class TextRange extends WireRunParagraphItem {
     readonly type: EntityType | string = EntityType.TextRange;
     private textValue: string;
     private xmlSpacePreserveValue: boolean;
+    private specialCharacterValue: SpecialCharacterType | undefined;
     /**
      * Initializes a new instance of the TextRange class.
      *
@@ -581,6 +963,30 @@ export class TextRange extends WireRunParagraphItem {
         }
         this.textValue = value;
         this.xmlSpacePreserveValue = needsXmlSpacePreserve(value);
+        if (value !== SPECIAL_CHARACTER_TEXT) {
+            // Ordinary text replaces the special character.
+            this.specialCharacterValue = undefined;
+        }
+    }
+    /**
+     * Special character this range stands for (`w:separator`, `w:footnoteRef`, ...), or `undefined` for ordinary text.
+     *
+     * @private
+     */
+    get specialCharacter(): SpecialCharacterType | undefined {
+        return this.specialCharacterValue;
+    }
+    /**
+     * Turns this range into the special character `type`: the text becomes {@link SPECIAL_CHARACTER_TEXT}.
+     *
+     * @param {SpecialCharacterType} type - The kind.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    setSpecialCharacter(type: SpecialCharacterType): void {
+        this.textValue = SPECIAL_CHARACTER_TEXT;
+        this.xmlSpacePreserveValue = false;
+        this.specialCharacterValue = type;
     }
     /**
      * Apply character formatting onto this range.
@@ -618,9 +1024,10 @@ export class TextRange extends WireRunParagraphItem {
         this.xmlSpacePreserveValue = preserveSpace;
     }
     /**
+     * Advanced hatch: `w:r` tree for a lone text range. Unstable; prefer semantic properties.
+     *
      * @returns {OpenXmlElement} The result.
      * @private
-     * Advanced hatch: `w:r` tree for a lone text range. Unstable; prefer semantic properties.
      */
     toOpenXml(): OpenXmlElement {
         return serializeTextRange(this);
@@ -660,12 +1067,15 @@ export class TextRange extends WireRunParagraphItem {
         this.wireGroup.setExtraAttributes(data.extraAttributes);
         this.textValue = data.text;
         this.xmlSpacePreserveValue = data.xmlSpacePreserve;
+        this.specialCharacterValue = data.specialCharacter;
         const {
             extraAttributes: _extraAttributes,
             text: _text,
             xmlSpacePreserve: _xmlSpacePreserve,
+            specialCharacter: _specialCharacter,
             ...characterFormatData
         } = data;
+        void _specialCharacter;
         void _extraAttributes;
         void _text;
         void _xmlSpacePreserve;
@@ -681,7 +1091,9 @@ export class TextRange extends WireRunParagraphItem {
             extraAttributes: this.wireGroup.extraAttributes,
             text: this.textValue,
             xmlSpacePreserve: this.xmlSpacePreserveValue,
+            specialCharacter: this.specialCharacterValue,
             rPrExtra: cf.rPrExtra,
+            biDirectionalOverrideValue: cf.biDirectionalOverrideValue,
             styleIdValue: cf.styleIdValue,
             boldValue: cf.boldValue,
             italicValue: cf.italicValue,
@@ -694,6 +1106,7 @@ export class TextRange extends WireRunParagraphItem {
             fontSizeBidiValue: cf.fontSizeBidiValue,
             textColorValue: cf.textColorValue,
             textColorTheme: cf.textColorTheme,
+            textColorThemeTint: cf.textColorThemeTint,
             highlightValue: cf.highlightValue,
             shadingValue: cf.shadingValue,
             underlineStyleValue: cf.underlineStyleValue,
@@ -720,7 +1133,17 @@ export class TextRange extends WireRunParagraphItem {
             emphasisValue: cf.emphasisValue,
             textEffectValue: cf.textEffectValue,
             specVanishValue: cf.specVanishValue,
-            snapToGridValue: cf.snapToGridValue
+            snapToGridValue: cf.snapToGridValue,
+
+            ligaturesValue: cf.ligaturesValue,
+
+            numberFormValue: cf.numberFormValue,
+
+            numberSpacingValue: cf.numberSpacingValue,
+
+            stylisticSetValue: cf.stylisticSetValue,
+
+            contextualAlternatesValue: cf.contextualAlternatesValue
         };
     }
 
@@ -742,6 +1165,7 @@ export class TextRange extends WireRunParagraphItem {
     clone(): TextRange {
         const cloned: TextRange = new TextRange();
         cloned.hydrate(this.snapshot());
+        cloned.recordCloneSource(this);
         return cloned;
     }
 }
@@ -790,21 +1214,21 @@ export function createStandaloneSymbolItem(font: string, char: string): Symbol {
     return new Symbol(font, char, new WireRunGroup());
 }
 /**
- * @returns {Tab} The result.
+ * @returns {TabCharacter} The result.
  *  Author a tab item under a new wire group.
  *
  * @private
  */
-export function createStandaloneTabItem(): Tab {
-    return new Tab(new WireRunGroup());
+export function createStandaloneTabItem(): TabCharacter {
+    return new TabCharacter(new WireRunGroup());
 }
 
 /**
- * Split plain text on U+0009 into {@link TextRange} and {@link Tab} items that
+ * Split plain text on U+0009 into {@link TextRange} and {@link TabCharacter} items that
  * share one {@link WireRunGroup} (one physical `w:r` with interleaved `w:t` /
  * `w:tab`). Empty segments around tabs are omitted. Text with no tab characters
  * yields a single {@link TextRange} (possibly empty). Tab-only text yields only
- * {@link Tab} items.
+ * {@link TabCharacter} items.
  *
  * Citation: ECMA-376-1 `EG_RunInnerContent` / `w:tab` (run-level tab character).
  *
@@ -827,7 +1251,7 @@ export function createTextAndTabItems(text: string, wireGroup?: WireRunGroup): P
             items.push(createDetachedTextRange(part, group));
         }
         if (i < parts.length - 1) {
-            items.push(new Tab(group));
+            items.push(new TabCharacter(group));
         }
     }
     return items;
@@ -904,10 +1328,13 @@ function appendSerializedTextLeaves(
  *
  * @param {OpenXmlElement} el - The el.
  * @param {ParagraphItemOwner | undefined} owner - The owner.
+ * @param {boolean} keepEmptyGroup - When `false`, a group without any child is kept as an opaque run instead of a shape.
  * @returns {ParagraphItem[]} The result.
  * @private
  */
-export function parseTextRangeGroup(el: OpenXmlElement, owner: ParagraphItemOwner | undefined): ParagraphItem[] {
+export function parseTextRangeGroup(
+    el: OpenXmlElement, owner: ParagraphItemOwner | undefined, keepEmptyGroup: boolean = true
+): ParagraphItem[] {
     const group: WireRunGroup = new WireRunGroup(el.attributes);
     const items: ParagraphItem[] = [];
     let characterFormatData: CharacterFormatSnapshot | undefined;
@@ -916,7 +1343,24 @@ export function parseTextRangeGroup(el: OpenXmlElement, owner: ParagraphItemOwne
             characterFormatData = parseCharacterFormat(child);
             continue;
         }
-        items.push(parseRunChildToItem(child, group, owner));
+        let parsed: ParagraphItem = parseRunChildToItem(child, group, owner);
+        // A group without any child (what Word leaves after its content was deleted) is not a shape of the DOM: the
+        // run is kept as it is and written back unchanged.
+        if (!keepEmptyGroup && parsed instanceof FeatureRunParagraphItem) {
+            const leaf: { isEmptyLoadedGroup?: () => boolean } = parsed.value as { isEmptyLoadedGroup?: () => boolean };
+            if (leaf.isEmptyLoadedGroup !== undefined && leaf.isEmptyLoadedGroup()) {
+                parsed = new OpaqueRunItem(child, group);
+            }
+        }
+        items.push(parsed);
+        if (parsed instanceof FeatureRunParagraphItem) {
+            // A leaf that owns companion items (the field structure of an OLE object) adds them after itself.
+            const companions: { createCompanionItems?: () => ParagraphItem[] } =
+                parsed.value as { createCompanionItems?: () => ParagraphItem[] };
+            if (typeof companions.createCompanionItems === 'function') {
+                items.push(...companions.createCompanionItems());
+            }
+        }
     }
     if (characterFormatData !== undefined) {
         group.hydrateCharacterFormat(characterFormatData);
@@ -939,7 +1383,10 @@ export function parseRunChildToItem(
         return tr;
     }
     if (isWml(child, 'tab')) {
-        return new Tab(group);
+        return new TabCharacter(group);
+    }
+    if (isWml(child, 'ptab')) {
+        return parseAbsoluteTab(child, group);
     }
     if (isWml(child, 'br')) {
         return parseBreakItem(child, group);
@@ -950,11 +1397,27 @@ export function parseRunChildToItem(
     if (isWml(child, 'sym')) {
         return parseSymItem(child, group);
     }
+    const special: SpecialCharacterType | undefined = specialCharacterOf(child);
+    if (special !== undefined) {
+        const mark: TextRange = new TextRange(owner, group);
+        mark.setSpecialCharacter(special);
+        return mark;
+    }
     const feature: FeatureRunLeafContent = tryParseFeatureRunLeaf(child);
     if (feature !== undefined) {
         return new FeatureRunParagraphItem(feature.featureId, feature.value, group);
     }
     return new OpaqueRunItem(child, group);
+}
+/**
+ * @param {OpenXmlElement} child - A run child.
+ * @returns {SpecialCharacterType | undefined} The kind when the child is a childless special-character element.
+ */
+function specialCharacterOf(child: OpenXmlElement): SpecialCharacterType | undefined {
+    if (child.attributes.length > 0 || child.children.length > 0) {
+        return undefined;
+    }
+    return SPECIAL_CHARACTER_TYPES.find((type: SpecialCharacterType) => isWml(child, type));
 }
 /**
  * Parse `w:br` (`CT_Br`: optional `w:type`, `w:clear`).
@@ -1025,7 +1488,12 @@ function parseBreakItem(child: OpenXmlElement, group: WireRunGroup): Break {
         }
         extras.push(attr);
     }
-    return new Break(breakType, clear, extras, group);
+    const parsed: Break = new Break(breakType, clear, extras, group);
+    if (breakType === BreakType.LineBreak || breakType === BreakType.TextWrappingBreak) {
+        // .NET DocxElementParser sets the text range of a line break to the line break character.
+        parsed.textRange.setTextFromParse('\u000B', false);
+    }
+    return parsed;
 }
 function serializeBreakItem(leaf: Break): OpenXmlElement {
     const attributes: OpenXmlAttribute[] = [];
@@ -1081,6 +1549,9 @@ export function serializeRunLevelItem(item: ParagraphItem, isFieldInstruction: b
         return (item as { toOpenXml(): OpenXmlElement }).toOpenXml();
     }
     if (item instanceof TextRange) {
+        if (item.specialCharacter !== undefined && !isFieldInstruction && item.text === SPECIAL_CHARACTER_TEXT) {
+            return wmlElement(item.specialCharacter);
+        }
         // Prefer appendSerializedTextLeaves via serializeWireGroupItems for tab expansion.
         // Single-leaf path (no U+0009, or field instruction): one w:t / w:instrText.
         if (!isFieldInstruction && item.text.indexOf('\t') >= 0) {
@@ -1099,8 +1570,11 @@ export function serializeRunLevelItem(item: ParagraphItem, isFieldInstruction: b
             children: [{ kind: 'text', value: item.text }]
         });
     }
-    if (item instanceof Tab) {
+    if (item instanceof TabCharacter) {
         return wmlElement('tab');
+    }
+    if (item instanceof AbsoluteTab) {
+        return serializeAbsoluteTab(item);
     }
     if (item instanceof Break) {
         return serializeBreakItem(item);
@@ -1142,7 +1616,7 @@ function wmlAttrValLocal(el: OpenXmlElement, localName: string): string | undefi
 function hasRunOpenXml(item: ParagraphItem): item is ParagraphItem & { toRunOpenXml(): OpenXmlElement } {
     return typeof item === 'object' && item !== null && 'toRunOpenXml' in item;
 }
-function isWireRunMember(item: ParagraphItem): item is ParagraphItem & WireRunMember {
+export function isWireRunMember(item: ParagraphItem): item is ParagraphItem & WireRunMember {
     if (item instanceof WireRunParagraphItem) {
         return true;
     }
@@ -1250,17 +1724,74 @@ function isSelfSerializingInline(item: ParagraphItem): item is ParagraphItem & F
 }
 
 /**
+ * Whether an item is written by the item that owns it (see {@link ParagraphItem.skipDocxItem}), so the paragraph
+ * serializer leaves it out. A stored feature wrapper is skipped when the leaf it wraps is.
+ *
+ * @param {ParagraphItem} item - The stored item.
+ * @returns {boolean} True when the item is not serialized on its own.
+ * @private
+ */
+export function isSkippedParagraphItem(item: ParagraphItem): boolean {
+    if (item.skipDocxItem) {
+        return true;
+    }
+    if (item instanceof FeatureRunParagraphItem) {
+        const leaf: { skipDocxItem?: unknown } = item.value as { skipDocxItem?: unknown };
+        return leaf.skipDocxItem === true;
+    }
+    return false;
+}
+
+/**
  * Serialize flattened paragraph items, regrouping consecutive wire-run members
  * that share the same {@link WireRunGroup} into physical `w:r` elements.
  * Field and FieldMark items serialize directly.
  * TextRange items in field instruction regions serialize as w:instrText.
  *
- * @param {ReadonlyArray<ParagraphItem>} items - The items.
+ * @param {ReadonlyArray<ParagraphItem>} allItems - The items.
  * @returns {OpenXmlElement[]} The result.
  * @private
  */
-export function serializeParagraphItems(items: ReadonlyArray<ParagraphItem>): OpenXmlElement[] {
+export function serializeParagraphItems(allItems: ReadonlyArray<ParagraphItem>): OpenXmlElement[] {
+    const items: ReadonlyArray<ParagraphItem> = allItems.some(isSkippedParagraphItem)
+        ? allItems.filter((item: ParagraphItem): boolean => !isSkippedParagraphItem(item))
+        : allItems;
     const instructionMap: Map<ParagraphItem, boolean> = buildFieldInstructionMap(items);
+    // Port of DocxParagraphSerializer.SerializeParagraphItems: a w:bdo opens at the first item whose
+    // character format has a directional override and stays open (with that first item's direction)
+    // until an item without an override is reached.
+    const out: OpenXmlElement[] = [];
+    let at: number = 0;
+    while (at < items.length) {
+        const direction: BiDirectionalOverride = itemDirectionalOverride(items[at as number]);
+        let end: number = at + 1;
+        if (direction === BiDirectionalOverride.None) {
+            while (end < items.length && itemDirectionalOverride(items[end as number]) === BiDirectionalOverride.None) {
+                end += 1;
+            }
+            out.push(...serializeRevisionSegments(items.slice(at, end), instructionMap));
+        }
+        else {
+            while (end < items.length && itemDirectionalOverride(items[end as number]) !== BiDirectionalOverride.None) {
+                end += 1;
+            }
+            out.push(wmlElement('bdo', {
+                attributes: [wmlAttr('val', direction)],
+                children: serializeRevisionSegments(items.slice(at, end), instructionMap)
+            }));
+        }
+        at = end;
+    }
+    return out;
+}
+// Directional override carried by the character format of a run-level item (None for other items).
+function itemDirectionalOverride(item: ParagraphItem | undefined): BiDirectionalOverride {
+    if (item !== undefined && isWireRunMember(item)) {
+        return item.wireGroup.characterFormat.biDirectionalOverride;
+    }
+    return BiDirectionalOverride.None;
+}
+function serializeRevisionSegments(items: ReadonlyArray<ParagraphItem>, instructionMap: Map<ParagraphItem, boolean>): OpenXmlElement[] {
     const out: OpenXmlElement[] = [];
     let at: number = 0;
     while (at < items.length) {
@@ -1283,7 +1814,15 @@ export function serializeParagraphItems(items: ReadonlyArray<ParagraphItem>): Op
             out.push(...serialized);
         }
         else {
+            const range: { before: OpenXmlElement[]; after: OpenXmlElement[]; } | undefined =
+                revision.moveRangeElements === undefined ? undefined : revision.moveRangeElements();
+            if (range !== undefined) {
+                out.push(...range.before);
+            }
             out.push(revision.wrap(serialized));
+            if (range !== undefined) {
+                out.push(...range.after);
+            }
         }
         at = end;
     }
@@ -1363,10 +1902,10 @@ export interface BreakLeaf {
  */
 export type BreakItem = Break;
 /**
- * @deprecated Prefer {@link Tab}.
+ * @deprecated Prefer {@link TabCharacter}.
  * @private
  */
-export type TabItem = Tab;
+export type TabItem = TabCharacter;
 /**
  * @deprecated Prefer {@link CarriageReturn}.
  * @private

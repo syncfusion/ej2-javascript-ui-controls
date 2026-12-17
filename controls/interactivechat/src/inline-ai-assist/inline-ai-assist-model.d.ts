@@ -328,7 +328,7 @@ export interface InlineAIAssistModel extends AIAssistBaseModel{
      *  Specifies helper text to guide the user on what to ask or generate.
      *
      * @type {string}
-     * @default 'Ask or generate AI content..'
+     * @default 'Ask or generate AI content...'
      */
     placeholder?: string;
 

@@ -369,7 +369,6 @@ export class _TableMapper {
                     blockContent.push(child);
                 } else if (childTag === '#text') {
                     // Text node - include if not just whitespace
-                    // eslint-disable-next-line no-irregular-whitespace
                     if (child._text && child._text.replace(/[^\S\u00A0]+/g, '').length > 0) {
                         inlineAndTextContent.push(child);
                     }
@@ -408,8 +407,17 @@ export class _TableMapper {
                         _ParagraphMapper.mapHTMLParagraphContent(inlineWrapper as any, defaultPara, document, cell);
                     }
                 }
-                // If there IS block content, the inline content will be ignored (HTML semantics)
-                // because block elements imply structure
+                // Text before a nested table or block stays in its own paragraph in front of it
+                if (blockContent.length > 0) {
+                    const leading: _HTMLElement[] = inlineAndTextContent.filter((n: _HTMLElement) => n.tagName.toLowerCase() !== 'img');
+                    if (leading.length > 0) {
+                        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                        const leadPara: any = cell.paragraphs[0] || cell.paragraphs.add();
+                        const leadWrapper: _Paragraph = this.createInlineOnlyWrapper(leading, cellElement);
+                        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                        _ParagraphMapper.mapHTMLParagraphContent(leadWrapper as any, leadPara, document, cell);
+                    }
+                }
             }
 
             // Process block-level content
@@ -447,6 +455,11 @@ export class _TableMapper {
                     this.mapImageInTableCell(cell, blockElement, document);
                 }
                 // Skip other block elements for now
+            }
+
+            // A cell must end with a paragraph: Word treats a cell that ends with a table as corrupt
+            if (blockContent.length > 0 && blockContent[blockContent.length - 1].tagName.toLowerCase() === 'table') {
+                cell.paragraphs.add();
             }
 
             // If NO content was added at all, cell should still have default empty paragraph
@@ -578,8 +591,6 @@ export class _TableMapper {
     ): void {
         try {
             // Import list mapper dynamically to avoid circular dependencies
-            // eslint-disable-next-line @typescript-eslint/no-var-requires
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const listMapper: any = _ListMapper; // eslint-disable-line
             if (listMapper && listMapper.mapListInTableCell) {
                 listMapper.mapListInTableCell(cell, listElement, document);
@@ -608,13 +619,10 @@ export class _TableMapper {
     private static mapImageInTableCell(
         cell: TableCell,
         imgElement: _HTMLElement,
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
         document: WordDocument
     ): void {
         try {
             // Import image mapper dynamically
-            // eslint-disable-next-line @typescript-eslint/no-var-requires
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const imageMapper: any = _ImageMapper; // eslint-disable-line
             if (imageMapper) {
                 // Create a paragraph to hold the image
@@ -633,13 +641,13 @@ export class _TableMapper {
                         // eslint-disable-next-line @typescript-eslint/no-explicit-any
                         const appendImageMethod: any = (imagePara as any).appendImage;
                         if (appendImageMethod) {
-                            appendImageMethod.call(imagePara, imageData.bytes, {
+                            _ImageMapper.linkPicture(imageData, appendImageMethod.call(imagePara, imageData.bytes, {
                                 width: imageData.width,
                                 height: imageData.height,
                                 name: imageData.name || imageData.alt,
                                 title: imageData.title,
                                 description: imageData.alt
-                            });
+                            }));
                         }
                     } else {
                         const altText: string | null = imgElement.getAttribute('alt');
@@ -700,7 +708,8 @@ export class _TableMapper {
             if (border) {
                 const borderWidth: number = parseInt(border, 10);
                 if (borderWidth > 0) {
-                    table.tableFormat.borders.lineWidth = borderWidth;
+                    // The border attribute is a width in CSS pixels (1px = 0.75pt)
+                    table.tableFormat.borders.lineWidth = borderWidth * 0.75;
                 }
             }
 
@@ -1054,6 +1063,46 @@ export class _TableMapper {
     }
 
     /**
+     * Picks the value for one side out of a one to four value CSS box list (top right bottom left).
+     */
+    private static boxValue(list: string | undefined, index: number): string | undefined {
+        if (!list) {
+            return undefined;
+        }
+        const parts: string[] = list.trim().split(/\s+(?![^(]*\))/);
+        const map: number[][] = [[0, 0, 0, 0], [0, 1, 0, 1], [0, 1, 2, 1], [0, 1, 2, 3]];
+        // eslint-disable-next-line security/detect-object-injection
+        return parts[map[Math.min(parts.length, 4) - 1][index]];
+    }
+
+    /**
+     * Resolves the border declaration of one cell side as a shorthand string: the side shorthand, the `border` shorthand,
+     * or the longhands (`border-style`, `border-width`, `border-color` and their per-side forms). A style without a
+     * width or color gets the shorthand defaults (thin, black), so the edge is visible.
+     */
+    private static edgeBorderValue(st: Record<string, string>, side: string, index: number): string | undefined {
+        // eslint-disable-next-line security/detect-object-injection
+        const direct: string | undefined = st['border' + side] || st.border;
+        // eslint-disable-next-line security/detect-object-injection
+        const style: string | undefined = st['border' + side + 'Style'] || this.boxValue(st.borderStyle, index);
+        // eslint-disable-next-line security/detect-object-injection
+        const width: string | undefined = st['border' + side + 'Width'] || this.boxValue(st.borderWidth, index);
+        // eslint-disable-next-line security/detect-object-injection
+        const color: string | undefined = st['border' + side + 'Color'] || this.boxValue(st.borderColor, index);
+        if (style === undefined && width === undefined && color === undefined) {
+            return direct;
+        }
+        if (style === undefined && !direct) {
+            return undefined; // a width or color alone does not draw a border (border-style defaults to none)
+        }
+        const base: string[] = direct ? [direct] : [];
+        const longhand: string[] = [style === undefined ? '' : style, width === undefined ? '' : width,
+            color === undefined ? '' : color].filter((p: string) => p !== '');
+        // Longhands override what the shorthand declared, so they come last
+        return base.concat(longhand).join(' ');
+    }
+
+    /**
      * Parses a CSS border shorthand ("1px solid #ccc") into width (pt), style and hex color.
      */
     private static parseBorderShorthand(value: string): { width: number; style: BorderStyle; color: string } | undefined {
@@ -1087,7 +1136,7 @@ export class _TableMapper {
     private static applyTableCss(table: Table, tableElement: _HTMLTableElement): void {
         try {
             const st: Record<string, string> = tableElement._styles;
-            const width: string = st.width ? st.width.trim() : '';
+            const width: string = (st.width ? st.width : (tableElement.getAttribute('width') || '')).trim();
             if (width.endsWith('%')) {
                 const pct: number = parseFloat(width);
                 if (pct > 0) {
@@ -1192,8 +1241,8 @@ export class _TableMapper {
         try {
             const st: Record<string, string> = cellElement._styles;
             const edges: Array<['top' | 'right' | 'bottom' | 'left', string | undefined]> = [
-                ['top', st.borderTop || st.border], ['right', st.borderRight || st.border],
-                ['bottom', st.borderBottom || st.border], ['left', st.borderLeft || st.border]
+                ['top', this.edgeBorderValue(st, 'Top', 0)], ['right', this.edgeBorderValue(st, 'Right', 1)],
+                ['bottom', this.edgeBorderValue(st, 'Bottom', 2)], ['left', this.edgeBorderValue(st, 'Left', 3)]
             ];
             for (const [edge, value] of edges) {
                 const parsed: { width: number; style: BorderStyle; color: string; } = value ? this.parseBorderShorthand(value) : undefined;
@@ -1233,6 +1282,7 @@ export class _TableMapper {
                     if (hex && !snap.textColorValue) {
                         snap.textColorValue = hex;
                         snap.textColorTheme = undefined;
+                        snap.textColorThemeTint = undefined;
                         fmt.hydrate(snap);
                     }
                     if (font) { fmt.fontName = font; }
@@ -1432,6 +1482,9 @@ export class _TableMapper {
             } else if (widthStr.endsWith('px')) {
                 numValue = parseFloat(widthStr);
                 unit = 'px';
+            } else if (widthStr.endsWith('mm')) {
+                numValue = parseFloat(widthStr);
+                unit = 'mm';
             } else if (widthStr.endsWith('cm')) {
                 numValue = parseFloat(widthStr);
                 unit = 'cm';
@@ -1456,6 +1509,8 @@ export class _TableMapper {
             if (unit === 'px') {
                 // 1px ≈ 0.75pt
                 points = numValue * 0.75;
+            } else if (unit === 'mm') {
+                points = numValue * 2.835;
             } else if (unit === 'cm') {
                 // 1cm = 28.35pt
                 points = numValue * 28.35;
@@ -1466,10 +1521,10 @@ export class _TableMapper {
                 // For percentage, set as percentage type
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 const cellFormat: any = cell.cellFormat as any;
-                if (cellFormat && cellFormat.preferredWidth !== undefined) {
+                if (cellFormat) {
                     cellFormat.preferredWidth = {
                         type: 'pct',
-                        value: numValue * 50 // OOXML uses fiftieths of a percent
+                        value: numValue * 50 / 20 // stored through the twips bridge as fiftieths of a percent
                     };
                 }
                 return;
@@ -1478,10 +1533,10 @@ export class _TableMapper {
             // Set preferred width in dxa (twips)
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const cellFormat: any = cell.cellFormat as any;
-            if (cellFormat && cellFormat.preferredWidth !== undefined) {
+            if (cellFormat) {
                 cellFormat.preferredWidth = {
                     type: 'dxa',
-                    value: Math.round(points) // Store as points, OOXML will convert to twips
+                    value: points // points; serialized as twips (w:tcW)
                 };
             }
         } catch (error) {

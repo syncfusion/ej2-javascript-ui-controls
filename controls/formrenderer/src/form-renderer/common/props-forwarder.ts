@@ -5,6 +5,7 @@
 /**
  * @private
  */
+
 export const RESERVED_RENDERER_KEYS: ReadonlyArray<string> = [
     'id',               // renderer-supplied id (component.name becomes id)
     'type',             // drives the renderFormField switch
@@ -50,6 +51,7 @@ export const EJ2_LIFECYCLE_KEYS: ReadonlyArray<string> = [
     'onPropertyChanged'
 ];
 
+// eslint-disable-next-line jsdoc/require-param, jsdoc/require-returns, valid-jsdoc
 /**
  * @private
  */
@@ -60,20 +62,20 @@ export function pickUnmappedSchemaProps(
     const comp: { [k: string]: unknown } = component || {};
     const explicit: { [k: string]: boolean } = {};
     for (let exIdx: number = 0; exIdx < explicitKeys.length; exIdx++) {
-        explicit[explicitKeys[exIdx]] = true;
+        explicit[explicitKeys[exIdx as number]] = true;
     }
     for (let rIdx: number = 0; rIdx < RESERVED_RENDERER_KEYS.length; rIdx++) {
-        explicit[RESERVED_RENDERER_KEYS[rIdx]] = true;
+        explicit[RESERVED_RENDERER_KEYS[rIdx as number]] = true;
     }
     for (let lIdx: number = 0; lIdx < EJ2_LIFECYCLE_KEYS.length; lIdx++) {
-        explicit[EJ2_LIFECYCLE_KEYS[lIdx]] = true;
+        explicit[EJ2_LIFECYCLE_KEYS[lIdx as number]] = true;
     }
 
     const keys: string[] = [];
     for (const k in comp) {
         if (
             Object.prototype.hasOwnProperty.call(comp, k) &&
-            !explicit[k] &&
+            !explicit[k as string] &&
             k !== '__proto__' &&
             k !== 'constructor'
         ) {
@@ -84,12 +86,13 @@ export function pickUnmappedSchemaProps(
 
     const out: { [k: string]: unknown } = {};
     for (let outIdx: number = 0; outIdx < keys.length; outIdx++) {
-        const key: string = keys[outIdx];
-        out[key] = comp[key];
+        const key: string = keys[outIdx as number];
+        out[key as string] = comp[key as string];
     }
     return out;
 }
 
+// eslint-disable-next-line jsdoc/require-param, jsdoc/require-returns, valid-jsdoc
 /**
  * @private
  */
@@ -98,19 +101,19 @@ export function applyExtraProps(control: any, extra: { [key: string]: unknown })
     const keys: string[] = Object.keys(extra);
     let applied: number = 0;
     for (let kIdx: number = 0; kIdx < keys.length; kIdx++) {
-        const k: string = keys[kIdx];
+        const k: string = keys[kIdx as number];
         try {
-            (control as any)[k] = extra[k];
+            (control as any)[k as string] = extra[k as string];
             applied++;
         } catch (e) {
             const ctor: string = (control && control.constructor && control.constructor.name) || '<unknown>';
-            // eslint-disable-next-line no-console
             console.warn(`[form-renderer] cannot forward schema property "${k}" to control of type ${ctor}:`, e);
         }
     }
     return applied;
 }
 
+// eslint-disable-next-line jsdoc/require-param, jsdoc/require-returns, valid-jsdoc
 /**
  * @private
  */
@@ -123,13 +126,13 @@ export function forwardExtras(
     const picked: { [k: string]: unknown } = pickUnmappedSchemaProps(component, explicitKeys);
     if (extras && extras.length) {
         for (let exIdx: number = 0; exIdx < extras.length; exIdx++) {
-            const item: { key: string; value: unknown } = extras[exIdx];
+            const item: { key: string; value: unknown } = extras[exIdx as number];
             picked[item.key] = item.value;
         }
         // Re-sort with the injected extras deterministically.
         const sorted: { [k: string]: unknown } = {};
         Object.keys(picked).sort().forEach((k: string): void => {
-            sorted[k] = picked[k];
+            sorted[k as string] = picked[k as string];
         });
         return applyExtraProps(control, sorted);
     }

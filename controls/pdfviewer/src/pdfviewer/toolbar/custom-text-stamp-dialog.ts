@@ -1,9 +1,10 @@
-import { Browser, createElement, isNullOrUndefined } from '@syncfusion/ej2-base';
+import { Browser, createElement, DomElements, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { Dialog } from '@syncfusion/ej2-popups';
-import { CustomStampTextModel, PdfViewer, PdfViewerBase } from '../../index';
+import { CustomStampTextModel, PdfViewer, PdfViewerBase, StampAnnotation } from '../../index';
 import { TextBox, ColorPicker, ColorPickerEventArgs, InputEventArgs } from '@syncfusion/ej2-inputs';
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import { ChangeEventArgs, CheckBox, ChangeEventArgs as CheckBoxChangeEventArgs } from '@syncfusion/ej2-buttons';
+import { ChangeEventArgs as dropdownChangeEventArgs} from '@syncfusion/ej2-dropdowns';
 
 /**
  * CustomTextStampDialog - UI dialog for creating custom text stamps.
@@ -149,7 +150,7 @@ export class CustomTextStampDialog {
             value: this.stampOptions.title || this.defaultStampOptions.title || 'Draft',
             floatLabelType: 'Never',
             cssClass: 'e-pv-custom-text-stamp-textbox',
-            input: (args: any): void => {
+            input: (args: InputEventArgs): void => {
                 this.stampOptions.title = args.value;
                 this.updatePreview();
             }
@@ -382,7 +383,7 @@ export class CustomTextStampDialog {
             dataSource: this.getDateFormatOptions(),
             value: 'DD/MM/YYYY h:mm A',
             popupHeight: '220px',
-            change: (args: any): void => this.onDateFormatChange(args)
+            change: (args: dropdownChangeEventArgs): void => this.onDateFormatChange(args)
         });
         this.dateFormatDropDown.appendTo(inputElement);
         section.appendChild(dateFormatContainer);
@@ -432,11 +433,11 @@ export class CustomTextStampDialog {
     /**
      * Handles Date Format dropdown change.
      * Updates the subtitle token's date format portion and refreshes the preview.
-     * @param {any} args Contains the selected date format value and related dropdown change event details.
+     * @param {dropdownChangeEventArgs} args Contains the selected date format value and related dropdown change event details.
      * @returns {void}
      */
-    private onDateFormatChange(args: any): void {
-        const format: string = args.value;
+    private onDateFormatChange(args: dropdownChangeEventArgs): void {
+        const format: string = args.value as string;
         if (!format) { return; }
         const includeUser: boolean = this.userNameCheckBox ? this.userNameCheckBox.checked : false;
         const includeDate: boolean = this.dateCheckBox ? this.dateCheckBox.checked : false;
@@ -456,7 +457,7 @@ export class CustomTextStampDialog {
         this.previewContainer.innerHTML = '';
         if (!this.pdfViewer.annotation || !this.pdfViewer.annotation.stampAnnotationModule) { return; }
 
-        const stampModule: any = this.pdfViewer.annotation.stampAnnotationModule;
+        const stampModule: StampAnnotation = this.pdfViewer.annotation.stampAnnotationModule;
         const author: string = (this.pdfViewer.annotationSettings && this.pdfViewer.annotationSettings.author)
             ? this.pdfViewer.annotationSettings.author
             : (this.pdfViewer.customStampSettings && this.pdfViewer.customStampSettings.author)
@@ -502,8 +503,8 @@ export class CustomTextStampDialog {
             dataSource: fontFamilies,
             value: fontFamilies[0],
             popupHeight: '200px',
-            change: (args: any): void => {
-                this.stampOptions.fontFamily = args.value;
+            change: (args: dropdownChangeEventArgs): void => {
+                this.stampOptions.fontFamily = args.value as string;
                 this.updatePreview();
             }
         });
@@ -769,7 +770,8 @@ export class CustomTextStampDialog {
      * @returns {HTMLElement} Returns the color picker item element.
      * @private
      */
-    private createMobileColorPickerItem(labelText: string, colorValue: string, changeHandler: Function): HTMLElement {
+    private createMobileColorPickerItem(labelText: string, colorValue: string, changeHandler: (args: ColorPickerEventArgs)
+    => void): HTMLElement {
         const colorItem: HTMLElement = createElement('div', {
             className: 'e-pv-custom-text-stamp-mobile-color-item'
         });
@@ -789,7 +791,7 @@ export class CustomTextStampDialog {
             value: colorValue,
             showButtons: false,
             modeSwitcher: false,
-            change: changeHandler as any,
+            change: changeHandler,
             enableRtl: this.pdfViewer.enableRtl
         });
         colorPicker.appendTo(inputElement);
@@ -887,7 +889,7 @@ export class CustomTextStampDialog {
             dataSource: fontFamilies,
             value: fontFamilies[0],
             popupHeight: '150px',
-            change: (args: any) => {
+            change: (args: dropdownChangeEventArgs) => {
                 this.stampOptions.fontFamily = args.value as string;
                 this.updatePreview();
             }
@@ -1005,7 +1007,7 @@ export class CustomTextStampDialog {
             dataSource: this.getDateFormatOptions(),
             value: 'DD/MM/YYYY h:mm A',
             popupHeight: '220px',
-            change: (args: ChangeEventArgs): void => {
+            change: (args: dropdownChangeEventArgs): void => {
                 this.onDateFormatChange(args);
             }
         });
@@ -1077,16 +1079,16 @@ export class CustomTextStampDialog {
             }
             this.pdfViewer.customStampSettings.isTextStamp = true;
             this.pdfViewer.customStampSettings.pageNumber = this.pdfViewer.currentPageNumber;
-            if (typeof (this.pdfViewer as any).renderCustomerStamp === 'function') {
+            if (typeof this.pdfViewer.renderCustomerStamp === 'function') {
                 this.pdfViewer.stampSettings.customData = { ...this.stampOptions };
-                (this.pdfViewer as any).renderCustomerStamp(this.pdfViewer.customStamp[0]);
+                this.pdfViewer.renderCustomerStamp(this.pdfViewer.customStamp[0]);
             }
             const stampName: string = this.stampOptions.title;
             const uniqueCustomStampName: string = this.pdfViewerBase.getCustomTextStampItemId(stampName);
             if (!this.pdfViewer.customStampSettings.customTextStamps) {
-                (this.pdfViewer.customStampSettings as any).customTextStamps = [];
+                this.pdfViewer.customStampSettings.customTextStamps = [];
             }
-            (this.pdfViewer.customStampSettings as any).customTextStamps.push({ ...this.stampOptions });
+            this.pdfViewer.customStampSettings.customTextStamps.push({ ...this.stampOptions });
             if (this.pdfViewerBase.customTextStampCollection) {
                 this.pdfViewerBase.customTextStampCollection.push({
                     customStampName: uniqueCustomStampName,
@@ -1120,9 +1122,9 @@ export class CustomTextStampDialog {
                 this.customTextStampContainer.querySelectorAll(
                     '.e-pv-custom-text-stamp-mobile-color-picker input');
             wrappers.forEach((input: HTMLElement) => {
-                const inst: any = (input as any).ej2_instances && (input as any).ej2_instances[0];
-                if (inst && typeof inst.destroy === 'function') {
-                    inst.destroy();
+                const inst: Object = (input as DomElements).ej2_instances && (input as DomElements).ej2_instances[0];
+                if (inst && typeof (inst as { destroy: () => void }).destroy === 'function') {
+                    (inst as { destroy: () => void }).destroy();
                 }
             });
         }

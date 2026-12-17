@@ -18,7 +18,7 @@ import { partByName, relationshipsForPart, OpcPackage, PackagePart } from '../..
 import { partName, partNameKey, resolveInternalTarget, PartName } from '../../core/opc/part-name';
 import { featureId, isFeatureRegistered, registerFeature, registerFeatureMultiPartHandler, replaceOrAddPackagePart, visitBlocksInDocumentOrder, usedMainDocumentRelationshipIds } from '../../core/registry/index';
 import { FeatureMultiPartLoadContext } from '../../core/registry/multi-part-handlers';
-import { parseXml, serializeXml, closePartNamespaces, WML_TRANSITIONAL_NAMESPACE, OpenXmlElement } from '../../core/xml/index';
+import { parseXml, serializeXml, closePartNamespaces, learnNamespaceDeclarations, WML_TRANSITIONAL_NAMESPACE, OpenXmlChild, OpenXmlElement } from '../../core/xml/index';
 import {
     defaultLetterPageSetup,
     finalSection,
@@ -44,16 +44,35 @@ import {
     resetHeadersFootersLinkToPreviousHandlersForTests
 } from '../document/headers-footers';
 import { Sections } from '../document/sections';
-import { picturesInParagraph, Picture } from '../images/index';
+import { picturesInParagraph } from '../images/index';
+import { extractWatermark, WatermarkExtraction } from '../watermark/parse';
+import { Watermark } from '../watermark/model';
 import { FeatureId } from '../../core/registry/feature-registry';
-/** @public Compat alias — prefer HeaderFooter. */
+
+/**
+ * Compat alias — prefer HeaderFooter.
+ *
+ * @public
+ */
 export type Header = HeaderFooter;
-/** @public Compat alias — prefer HeaderFooter. */
+/**
+ * Compat alias — prefer HeaderFooter.
+ *
+ * @public
+ */
 export type Footer = HeaderFooter;
-/** @public Compat value alias for instanceof / legacy callers. */
+/**
+ * Compat value alias for instanceof / legacy callers.
+ *
+ * @public
+ */
 // eslint-disable-next-line no-redeclare -- intentional type+value alias pair for legacy instanceof/type callers
 export const Header: typeof HeaderFooter = HeaderFooter;
-/** @public Compat value alias for instanceof / legacy callers. */
+/**
+ * Compat value alias for instanceof / legacy callers.
+ *
+ * @public
+ */
 // eslint-disable-next-line no-redeclare -- intentional type+value alias pair for legacy instanceof/type callers
 export const Footer: typeof HeaderFooter = HeaderFooter;
 export { HeaderFooter, HeaderFooterKind };
@@ -69,28 +88,40 @@ const HEADERS_FOOTERS: FeatureId = featureId('headers-footers');
 const HEADERS_FOOTERS_CATALOG_BRAND: unique symbol = Symbol.for('@syncfusion/ej2-docx.HeadersFootersCatalog');
 
 /**
+ * Transitional header relationship (ECMA-376-4 §9.2.8).
+ *
  * @private
- * Transitional header relationship (ECMA-376-4 §9.2.8). */
+ */
 export const HEADER_RELATIONSHIP_TYPE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/header';
 /**
+ * Transitional footer relationship (ECMA-376-4 §9.2.7).
+ *
  * @private
- * Transitional footer relationship (ECMA-376-4 §9.2.7). */
+ */
 export const FOOTER_RELATIONSHIP_TYPE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer';
 /**
+ * Strict header relationship (ECMA-376-1 §11.3.6).
+ *
  * @private
- * Strict header relationship (ECMA-376-1 §11.3.6). */
+ */
 export const STRICT_HEADER_RELATIONSHIP_TYPE: string = 'http://purl.oclc.org/ooxml/officeDocument/relationships/header';
 /**
+ * Strict footer relationship (ECMA-376-1 §11.3.9).
+ *
  * @private
- * Strict footer relationship (ECMA-376-1 §11.3.9). */
+ */
 export const STRICT_FOOTER_RELATIONSHIP_TYPE: string = 'http://purl.oclc.org/ooxml/officeDocument/relationships/footer';
 /**
+ * ECMA-376-1 §11.3.6 Header part content type.
+ *
  * @private
- * ECMA-376-1 §11.3.6 Header part content type. */
+ */
 export const HEADER_CONTENT_TYPE: string = 'application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml';
 /**
+ * ECMA-376-1 §11.3.9 Footer part content type.
+ *
  * @private
- * ECMA-376-1 §11.3.9 Footer part content type. */
+ */
 export const FOOTER_CONTENT_TYPE: string = 'application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml';
 const HEADER_RELATIONSHIP_TYPES: string[] = [HEADER_RELATIONSHIP_TYPE, STRICT_HEADER_RELATIONSHIP_TYPE];
 const FOOTER_RELATIONSHIP_TYPES: string[] = [FOOTER_RELATIONSHIP_TYPE, STRICT_FOOTER_RELATIONSHIP_TYPE];
@@ -109,6 +140,14 @@ interface LoadedPart {
     blocks: BlockContent[];
     dirty: boolean;
     pendingRelationship: OpcRelationship | undefined;
+    /** Watermark held by the header or footer of this part. */
+    watermark: Watermark | undefined;
+    /** Whether the part carried a watermark when it was loaded. */
+    hadWatermark: boolean;
+    /** Header-local image relationship id of the watermark picture the part was loaded with. */
+    loadedWatermarkImageRelId: string | undefined;
+    /** Watermark markup written into the part on save (generated from `watermark`). */
+    watermarkPict: OpenXmlElement | undefined;
 }
 function kindForRelationshipType(type: string): HeaderFooterType | undefined {
     if (HEADER_RELATIONSHIP_TYPES.indexOf(type as (typeof HEADER_RELATIONSHIP_TYPES)[number]) !== -1) {
@@ -249,13 +288,16 @@ function detachEntryBlocks(blocks: ReadonlyArray<BlockContent>): void {
         }
     }
 }
-function parseHeaderFooterPart(part: PackagePart, relationship: OpcRelationship, kind: HeaderFooterType): LoadedPart | undefined {
+function parseHeaderFooterPart(
+    part: PackagePart, relationship: OpcRelationship, kind: HeaderFooterType, pkg: OpcPackage
+): LoadedPart | undefined {
     const root: OpenXmlElement = parseXml(utf8Decoder.decode(part.data));
     const localName: string = rootLocalName(kind);
     if (!isWml(root, localName)) {
         return undefined;
     }
-    const blocks: BlockContent[] = parseBodyBlocks(root.children, detachedBodyBlockParseContext());
+    const extraction: WatermarkExtraction = extractWatermark(root.children, pkg, part.name);
+    const blocks: BlockContent[] = parseBodyBlocks(extraction.children, detachedBodyBlockParseContext());
     return {
         partName: part.name,
         relationshipId: relationship.id,
@@ -263,13 +305,17 @@ function parseHeaderFooterPart(part: PackagePart, relationship: OpcRelationship,
         kind,
         rootExtra: {
             attributes: root.attributes,
-            namespaceDeclarations: root.namespaceDeclarations.length > 0
+            namespaceDeclarations: learnNamespaceDeclarations(root.namespaceDeclarations).length > 0
                 ? root.namespaceDeclarations
                 : [{ prefix: 'w', namespaceUri: WML_TRANSITIONAL_NAMESPACE }]
         },
         blocks,
         dirty: false,
-        pendingRelationship: undefined
+        pendingRelationship: undefined,
+        watermark: extraction.watermark,
+        hadWatermark: extraction.found,
+        loadedWatermarkImageRelId: extraction.imageRelationshipId,
+        watermarkPict: undefined
     };
 }
 /**
@@ -391,7 +437,7 @@ export class HeadersFootersCatalog implements FeatureMultiPackagePart {
             }
             if (bound !== undefined && !entry.dirty) {
                 // Pick up in-place edits made through the materialized HeaderFooter. Catalog-level
-                // changes (entry.dirty, e.g. a watermark strip) are authoritative and kept as-is.
+                // changes (entry.dirty) are authoritative and kept as-is.
                 entry.blocks = bound.rawBlocks().slice();
             }
             const xml: Uint8Array = serializeHeaderFooterPart(entry);
@@ -498,7 +544,11 @@ export class HeadersFootersCatalog implements FeatureMultiPackagePart {
                 target: relativeTarget(partNameValue),
                 extraAttributes: [],
                 children: []
-            }
+            },
+            watermark: undefined,
+            hadWatermark: false,
+            loadedWatermarkImageRelId: undefined,
+            watermarkPict: undefined
         };
         this.entries.set(partNameValue, entry);
         this.byRelationshipId.set(relId, entry);
@@ -506,10 +556,11 @@ export class HeadersFootersCatalog implements FeatureMultiPackagePart {
         return { entry, relationshipId: relId };
     }
     /**
+     * Whether a header or footer relationship id is loaded in this catalog.
+     *
      * @param {string} relationshipId - The relationship id.
      * @returns {boolean} The result.
      * @private
-     * Whether a header or footer relationship id is loaded in this catalog.
      */
     hasRelationship(relationshipId: string): boolean {
         return this.byRelationshipId.has(relationshipId);
@@ -525,6 +576,15 @@ export class HeadersFootersCatalog implements FeatureMultiPackagePart {
         blocks: ReadonlyArray<BlockContent>;
     }> {
         return [...this.entries.values()].map((entry: LoadedPart) => ({ partName: entry.partName, blocks: entry.blocks }));
+    }
+    /**
+     * Parts that hold or held a watermark, in catalog order.
+     *
+     * @returns {ReadonlyArray<LoadedPart>} The result.
+     * @private
+     */
+    watermarkParts(): ReadonlyArray<LoadedPart> {
+        return [...this.entries.values()].filter((entry: LoadedPart) => entry.watermark !== undefined || entry.hadWatermark);
     }
     /**
      * Relationship ids for loaded parts of the given kind, in catalog order.
@@ -990,6 +1050,7 @@ function loadCatalogBlocksIntoHeaderFooter(
     entry: LoadedPart,
     hf: HeaderFooter
 ): void {
+    hf.bindWatermark(entry.watermark);
     // Prefer Body as paragraph owner when bound; keeps assertAttached on Body.
     for (const block of entry.blocks) {
         if (block.type === 'paragraph') {
@@ -1022,6 +1083,7 @@ function syncHeaderFooterToCatalog(document: WordDocument, relationshipId: strin
     }
     // Do not detach: paragraphs remain owned by the HeaderFooter Body.
     entry.blocks = hf.rawBlocks().slice();
+    entry.watermark = hf.watermark;
     entry.dirty = true;
 }
 
@@ -1053,6 +1115,18 @@ function createHeaderFooterForRelationship(
     const hf: HeaderFooter = new HeaderFooter(section, kind, refType, blocks, document, relationshipId);
     if (entry !== undefined) {
         loadCatalogBlocksIntoHeaderFooter(document, entry, hf);
+        const pictureBytes: Array<Uint8Array | undefined> = headerFooterPictureBytes(document, catalog, relationshipId, hf);
+        let pictureIndex: number = 0;
+        visitBlocksInDocumentOrder(hf.listBlocks(), (paragraph: Paragraph): void => {
+            for (const picture of picturesInParagraph(paragraph)) {
+                // eslint-disable-next-line security/detect-object-injection
+                const bytes: Uint8Array | undefined = pictureBytes[pictureIndex];
+                pictureIndex += 1;
+                if (bytes !== undefined) {
+                    picture.setLoadedPartBytes(bytes);
+                }
+            }
+        });
     }
     hf.bindLifecycleHandlers(
         () => {
@@ -1420,8 +1494,24 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
     return true;
 }
 
+function withWatermark(children: OpenXmlElement[], entry: LoadedPart): OpenXmlElement[] {
+    if (entry.watermarkPict === undefined) {
+        // A part left without content still needs one block-level element.
+        return children.length === 0 && entry.hadWatermark ? [wmlElement('p')] : children;
+    }
+    const run: OpenXmlElement = wmlElement('r', { children: [entry.watermarkPict] });
+    const first: OpenXmlElement | undefined = children[0];
+    if (first === undefined || !isWml(first, 'p')) {
+        return [wmlElement('p', { children: [run] }), ...children];
+    }
+    const firstChild: OpenXmlChild | undefined = first.children[0];
+    const hasProperties: boolean = firstChild !== undefined && firstChild.kind === 'element' && isWml(firstChild, 'pPr');
+    const content: OpenXmlChild[] = first.children.slice();
+    content.splice(hasProperties ? 1 : 0, 0, run);
+    return [{ ...first, children: content }, ...children.slice(1)];
+}
 function serializeHeaderFooterPart(entry: LoadedPart): Uint8Array {
-    const children: OpenXmlElement[] = serializeBodyBlocks(entry.blocks);
+    const children: OpenXmlElement[] = withWatermark(serializeBodyBlocks(entry.blocks), entry);
     const root: OpenXmlElement = wmlElement(rootLocalName(entry.kind), {
         attributes: entry.rootExtra.attributes,
         namespaceDeclarations: closePartNamespaces(entry.rootExtra.namespaceDeclarations, children, entry.rootExtra.attributes),
@@ -1450,7 +1540,7 @@ function loadCatalog(pkg: OpcPackage, mainPartName: PartName): HeadersFootersCat
         if (part === undefined) {
             continue;
         }
-        const loaded: LoadedPart = parseHeaderFooterPart(part, rel, kind);
+        const loaded: LoadedPart = parseHeaderFooterPart(part, rel, kind, pkg);
         if (loaded !== undefined) {
             entries.set(loaded.partName, loaded);
         }
@@ -1483,9 +1573,10 @@ function sectionForWrite(document: WordDocument): PageSetup {
 }
 let registered: boolean = false;
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetHeadersFootersFeatureForTests(): void {
     registered = false;
@@ -1493,9 +1584,10 @@ export function resetHeadersFootersFeatureForTests(): void {
     resetHeadersFootersLinkToPreviousHandlersForTests();
 }
 /**
+ * Register the headers/footers multi-part handler. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register the headers/footers multi-part handler. Idempotent.
  */
 export function registerHeadersFootersFeature(): void {
     if (registered) {
@@ -1736,6 +1828,7 @@ export function copySectionHeaderFooterParts(
         const sourceBytes: Array<Uint8Array | undefined> = headerFooterPictureBytes(source, sourceCatalog, ref.relationshipId, live);
         const cloned: Body = live.clone();
         entry.blocks = cloned.listBlocks().slice();
+        entry.watermark = live.watermark === undefined ? undefined : live.watermark.clone();
         let pictureIndex: number = 0;
         visitBlocksInDocumentOrder(entry.blocks, (paragraph: Paragraph): void => {
             for (const picture of picturesInParagraph(paragraph)) {
@@ -1791,11 +1884,11 @@ export function linkSectionFooter(document: WordDocument, section: PageSetup, re
     section.setHeaderFooterReference('footer', refType, relationshipId);
 }
 /**
- *  @private
  * Require section properties associated with a document (section.pageSetup / document.sections).
  *
  * @param {PageSetup} section - The section.
  * @returns {WordDocument} The result.
+ * @private
  */
 function requireAssociatedSectionDocument(section: PageSetup): WordDocument {
     const document: WordDocument = ownerDocumentOf(section);
@@ -1805,17 +1898,16 @@ function requireAssociatedSectionDocument(section: PageSetup): WordDocument {
     return document;
 }
 /**
- *  @private
  * Resolve ref type; default slot when omitted.
  *
  * @param {HeaderFooterReferenceType} refType - The ref type.
  * @returns {HeaderFooterReferenceType} The result.
+ * @private
  */
 function resolveRefType(refType?: HeaderFooterReferenceType): HeaderFooterReferenceType {
     return refType === undefined ? 'default' : refType;
 }
 /**
- *  @private
  * Ensure a header part + sectPr reference without wiping body text.
  * Unlike {@link setSectionHeader}, does not call setSimpleText.
  *
@@ -1823,6 +1915,7 @@ function resolveRefType(refType?: HeaderFooterReferenceType): HeaderFooterRefere
  * @param {PageSetup} section - The section.
  * @param {HeaderFooterReferenceType} refType - The ref type.
  * @returns {HeaderFooter} The result.
+ * @private
  */
 function getOrCreateSectionHeader(document: WordDocument, section: PageSetup, refType: HeaderFooterReferenceType): HeaderFooter {
     const catalog: HeadersFootersCatalog = headersFootersFor(document);
@@ -1831,7 +1924,6 @@ function getOrCreateSectionHeader(document: WordDocument, section: PageSetup, re
     return createHeaderFooterForRelationship(document, ensured.relationshipId, 'header', refType);
 }
 /**
- *  @private
  * Ensure a footer part + sectPr reference without wiping body text.
  * Unlike {@link setSectionFooter}, does not call setSimpleText.
  *
@@ -1839,6 +1931,7 @@ function getOrCreateSectionHeader(document: WordDocument, section: PageSetup, re
  * @param {PageSetup} section - The section.
  * @param {HeaderFooterReferenceType} refType - The ref type.
  * @returns {HeaderFooter} The result.
+ * @private
  */
 function getOrCreateSectionFooter(document: WordDocument, section: PageSetup, refType: HeaderFooterReferenceType): HeaderFooter {
     const catalog: HeadersFootersCatalog = headersFootersFor(document);
@@ -2055,7 +2148,7 @@ declare module '../sections/index' {
          * Requires document association (`section.pageSetup` on a document section).
          *
          * @param refType - Header slot (`default` | `first` | `even`). Defaults to `default`.
-         * @returns {@link HeaderFooter} view, or `undefined` when no reference or part is missing.
+         * @returns {HeaderFooter} The view, or `undefined` when no reference or part is missing.
          *
          * @deprecated Prefer {@link PageSetup.oddHeader}, {@link PageSetup.firstPageHeader},
          * or {@link PageSetup.evenHeader}.
@@ -2067,7 +2160,7 @@ declare module '../sections/index' {
          * Requires document association (`section.pageSetup` on a document section).
          *
          * @param refType - Footer slot (`default` | `first` | `even`). Defaults to `default`.
-         * @returns {@link HeaderFooter} view, or `undefined` when no reference or part is missing.
+         * @returns {HeaderFooter} The view, or `undefined` when no reference or part is missing.
          *
          * @deprecated Prefer {@link PageSetup.oddFooter}, {@link PageSetup.firstPageFooter},
          * or {@link PageSetup.evenFooter}.

@@ -21,7 +21,7 @@ const CONNECTION_KEYS: string[] = [
 ];
 
 /**
- * Resolves `stepDefaults` / `connectionDefaults` onto workflow items.
+ * Resolves `getStepDefaults` / `getConnectionDefaults` onto workflow items.
  *
  * Defaults are written into the item so the exported JSON carries the resolved values. The values written
  * by a defaults callback are remembered per item (never serialized), so a later re-evaluation can tell
@@ -31,17 +31,17 @@ const CONNECTION_KEYS: string[] = [
  * @private
  */
 export class DefaultsResolver {
-    public stepDefaults: StepDefaultsCallback | null = null;
-    public connectionDefaults: ConnectionDefaultsCallback | null = null;
+    public getStepDefaults: StepDefaultsCallback | null = null;
+    public getConnectionDefaults: ConnectionDefaultsCallback | null = null;
     private applied: WeakMap<object, FlatValues> = new WeakMap<object, FlatValues>();
     private busy: boolean = false;
 
     public applyStep(step: WorkflowStep): void {
-        this.apply(step, this.stepDefaults, STEP_KEYS, ['size', 'appearance', 'stateAppearance']);
+        this.apply(step, this.getStepDefaults, STEP_KEYS, ['size', 'appearance', 'stateAppearance']);
     }
 
     public applyConnection(connection: WorkflowConnection): void {
-        this.apply(connection, this.connectionDefaults, CONNECTION_KEYS, ['style', 'successStyle']);
+        this.apply(connection, this.getConnectionDefaults, CONNECTION_KEYS, ['style', 'successStyle']);
     }
 
     private apply(

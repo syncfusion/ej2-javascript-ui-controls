@@ -102,7 +102,8 @@ export class TreeClipboard extends GridClipboard {
             const treeLevel: number = currentRecords[parseInt(selectedIndex.toString(), 10)][`${parentItem}`][`${level}`];
             for (let i: number = 0; i < treeLevel + 1; i++) {
                 for (let j: number = 0; j < currentRecords.length; j++) {
-                    if (!isNullOrUndefined(currentRecords[parseInt(selectedIndex.toString(), 10)][`${parentItem}`]) &&
+                    if (!isNullOrUndefined(currentRecords[parseInt(j.toString(), 10)]) &&
+                        !isNullOrUndefined(currentRecords[parseInt(selectedIndex.toString(), 10)][`${parentItem}`]) &&
                         currentRecords[parseInt(j.toString(), 10)][`${uniqueID}`] === currentRecords[parseInt(selectedIndex.toString(), 10)][`${parentItem}`][`${uniqueID}`]) {
                         selectedIndex = j;
                         const rowIndex: number = this.getRowElementIndex(rows, selectedIndex);
@@ -202,7 +203,8 @@ export class TreeClipboard extends GridClipboard {
             const childData: Object[] = currentRecords[parseInt(selectedIndex.toString(), 10)][`${childRecords}`];
             for (let i: number = 0; i < childData.length; i++ ) {
                 for (let j: number = 0; j < currentRecords.length; j++) {
-                    if (!isNullOrUndefined(childData[parseInt(i.toString(), 10)][`${uniqueID}`]) && currentRecords[parseInt(j.toString(), 10)][`${uniqueID}`] === childData[parseInt(i.toString(), 10)][`${uniqueID}`]) {
+                    if (!isNullOrUndefined(currentRecords[parseInt(j.toString(), 10)]) &&
+                        !isNullOrUndefined(childData[parseInt(i.toString(), 10)][`${uniqueID}`]) && currentRecords[parseInt(j.toString(), 10)][`${uniqueID}`] === childData[parseInt(i.toString(), 10)][`${uniqueID}`]) {
                         const childIndex: number = this.getRowElementIndex(rows, j);
                         if ((!isNullOrUndefined(rows[childIndex as number])) && !rows[childIndex as number].classList.contains('e-summaryrow')) {
                             const cells: HTMLElement[] = [].slice.call(rows[childIndex as number].querySelectorAll('.e-rowcell'));

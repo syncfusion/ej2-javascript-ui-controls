@@ -4,6 +4,8 @@ import { DatePicker, TimePicker } from '@syncfusion/ej2-calendars';
 import { CheckBox, Button } from '@syncfusion/ej2-buttons';
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 /** @private */
 export interface MinMaxRangeData {
     enabled: boolean;
@@ -64,7 +66,10 @@ export class MinMaxValueEditor {
         this.intl = new Internationalization();
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public render(): void {
         this.destroyControls();
         this.host.innerHTML = '';
@@ -107,7 +112,7 @@ export class MinMaxValueEditor {
             row.appendChild(this.buildMinMaxValueGroup('max'));
             root.appendChild(row);
         } else {
-            for (let index = 0; index < this.state.ranges.length; index++) {
+            for (let index: number = 0; index < this.state.ranges.length; index++) {
                 const rangeRow: HTMLElement = createElement('div', {
                     className: 'minmax-inputs-row',
                     attrs: { style: 'margin-bottom: 0.75rem;' }
@@ -205,7 +210,10 @@ export class MinMaxValueEditor {
         this.host.appendChild(root);
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public destroy(): void {
         this.destroyControls();
         this.host.innerHTML = '';
@@ -268,14 +276,14 @@ export class MinMaxValueEditor {
         } else if (this.editorMode === 'date') {
             control = new DatePicker({
                 enableRtl: this.props.enableRtl,
-                value: this.toDateValue(value),
+                value: this.toDateValue(value) as Date,
                 width: '118px',
                 format: 'MM/dd/yyyy',
                 locale: this.locale,
                 cssClass: 'minmax-date',
                 change: (e: any) => {
                     if (e.value) {
-                        const formatted = this.intl.getDateFormat({ format: 'MM/dd/yyyy', type: 'date' })(e.value);
+                        const formatted: string = this.intl.getDateFormat({ format: 'MM/dd/yyyy', type: 'date' })(e.value);
                         this.handleMinMaxValueChange(kind, formatted);
                     }
                 },
@@ -287,14 +295,14 @@ export class MinMaxValueEditor {
         } else {
             control = new TimePicker({
                 enableRtl: this.props.enableRtl,
-                value: this.toDateValue(value),
+                value: this.toDateValue(value) as Date,
                 width: '118px',
                 format: 'hh:mm a',
                 locale: this.locale,
                 cssClass: 'minmax-date',
                 change: (e: any) => {
                     if (e.value) {
-                        const formatted = this.intl.getDateFormat({ format: 'hh:mm a', type: 'time' })(e.value);
+                        const formatted: string = this.intl.getDateFormat({ format: 'hh:mm a', type: 'time' })(e.value);
                         this.handleMinMaxValueChange(kind, formatted);
                     }
                 },
@@ -313,7 +321,7 @@ export class MinMaxValueEditor {
     }
 
     private handleToggle(checked: boolean): void {
-        const nextState = {
+        const nextState: { useFieldMode: boolean; ranges: MinMaxRangeData[] } = {
             useFieldMode: checked,
             ranges: checked ? [{ enabled: true }] : [{ enabled: false }]
         };
@@ -323,7 +331,7 @@ export class MinMaxValueEditor {
     }
 
     private handleMinMaxValueChange(kind: 'min' | 'max', value: any): void {
-        const updated = this.state.ranges.slice(0);
+        const updated: MinMaxRangeData[] = this.state.ranges.slice(0);
         const firstRange: MinMaxRangeData = updated[0] || { enabled: true };
         const normalized: MinMaxRangeData = { ...firstRange };
         if (kind === 'min') {
@@ -337,7 +345,7 @@ export class MinMaxValueEditor {
     }
 
     private handleMinFieldChange(index: number, fieldId: string): void {
-        const updated = this.state.ranges.slice(0);
+        const updated: MinMaxRangeData[] = this.state.ranges.slice(0);
         updated[index as number] = { ...updated[index as number], minValue: { field: fieldId } };
         this.state = { ...this.state, ranges: updated };
         this.notifyChange();
@@ -345,7 +353,7 @@ export class MinMaxValueEditor {
     }
 
     private handleMaxFieldChange(index: number, fieldId: string): void {
-        const updated = this.state.ranges.slice(0);
+        const updated: MinMaxRangeData[] = this.state.ranges.slice(0);
         updated[index as number] = { ...updated[index as number], maxValue: { field: fieldId } };
         this.state = { ...this.state, ranges: updated };
         this.notifyChange();
@@ -353,14 +361,14 @@ export class MinMaxValueEditor {
     }
 
     private handleDelete(index: number): void {
-        const updated = this.state.ranges.filter((value: MinMaxRangeData, idx: number) => idx !== index);
+        const updated: MinMaxRangeData[] = this.state.ranges.filter((value: MinMaxRangeData, idx: number) => idx !== index);
         this.state = { ...this.state, ranges: updated.length > 0 ? updated : [{ enabled: false }] };
         this.notifyChange();
         this.render();
     }
 
     private handleAddRange(): void {
-        const updated = this.state.ranges.concat([{ enabled: true }]);
+        const updated: MinMaxRangeData[] = this.state.ranges.concat([{ enabled: true }]);
         this.state = { ...this.state, ranges: updated };
         this.notifyChange();
         this.render();
@@ -384,7 +392,7 @@ export class MinMaxValueEditor {
 
     private getValue(kind: 'min' | 'max'): any {
         const range: MinMaxRangeData = this.state.ranges[0] || { enabled: false };
-        const value = kind === 'min' ? range.minValue : range.maxValue;
+        const value: number | string | { field: string } | undefined = kind === 'min' ? range.minValue : range.maxValue;
         if (value && typeof value === 'object' && (value as any).field) {
             return '';
         }
@@ -455,7 +463,7 @@ export class MinMaxValueEditor {
 
     private destroyControls(): void {
         if (this.controls && this.controls.length) {
-            for (let i = 0; i < this.controls.length; i++) {
+            for (let i: number = 0; i < this.controls.length; i++) {
                 const instance: any = this.controls[i as number];
                 if (instance && typeof instance.destroy === 'function') {
                     try {

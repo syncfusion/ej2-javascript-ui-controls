@@ -101,4 +101,3 @@ export interface IDropdownlist extends Component<HTMLElement> {
     targetElement(): string;
     checkMaxSelection(): void
 }
-

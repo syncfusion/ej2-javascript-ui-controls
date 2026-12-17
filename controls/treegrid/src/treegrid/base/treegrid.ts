@@ -28,7 +28,6 @@ import { ColumnMenu } from '../actions/column-menu';
 import { DetailRow } from '../actions/detail-row';
 import { Freeze } from '../actions/freeze-column';
 import { Print } from '../actions/print';
-import { WebMcpTreegrid } from '../actions/webmcp-treegrid';
 import * as events from '../base/constant';
 import {TreeGridModel} from './treegrid-model';
 import { FilterSettingsModel } from '../models/filter-settings-model';
@@ -56,7 +55,7 @@ import { VirtualTreeContentRenderer } from '../renderer/virtual-tree-content-ren
 import { DataManipulation } from './data';
 import { RowDD } from '../actions/rowdragdrop';
 import { Sort } from '../actions/sort';
-import { ITreeData, RowExpandedEventArgs, RowCollapsedEventArgs, RowCollapsingEventArgs, TreeGridExcelExportProperties, ActionEventArgs, WebMcpTool, WebMcpToolExecuteEventArgs } from './interface';
+import { ITreeData, RowExpandedEventArgs, RowCollapsedEventArgs, RowCollapsingEventArgs, TreeGridExcelExportProperties, ActionEventArgs } from './interface';
 import { DataStateChangeEventArgs, RowExpandingEventArgs, TreeGridPdfExportProperties } from './interface';
 import { iterateArrayOrObject, GridLine } from '@syncfusion/ej2-grids';
 import { DataSourceChangedEventArgs, RecordDoubleClickEventArgs, ResizeArgs } from '@syncfusion/ej2-grids';
@@ -86,8 +85,6 @@ import { ColumnChooserSettings } from '../models/column-chooser-settings';
 import { ColumnChooserSettingsModel } from '../models/column-chooser-settings-model';
 import { DomVirtualizationSettings } from '../models/dom-virtualization-settings';
 import { DomVirtualizationSettingsModel } from '../models/dom-virtualization-settings-model';
-import { TreegridWebMcpSettings } from '../models/webmcp-settings';
-import { TreegridWebMcpSettingsModel } from './interface';
 
 
 /**
@@ -470,9 +467,8 @@ export class TreeGrid extends Component<HTMLElement> implements INotifyPropertyC
      * * `self`: Only the targeted row is selected; children and parent are not affected.
      * * `hierarchy`: Selecting a row cascades to all its descendants (children, grandchildren, etc.)
      *   and adjusts the parent state.
-     * * `filteredHierarchy`: Behaves like `hierarchy`, but applies the cascade only to the records
-     *   that match the current filter/search. Hidden (filtered-out) descendants are excluded from the
-     *   cascade.
+     * * `filteredHierarchy`: Selecting a parent row will select all of its children that match the filter. Its ancestor row
+     *   will become indeterminate, unless all of its filtered descendants are selected.
      *
      * @default 'self'
      */
@@ -966,34 +962,6 @@ export class TreeGrid extends Component<HTMLElement> implements INotifyPropertyC
      */
     @Property(false)
     public enableRowSpan: boolean;
-
-    /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     * When set to `true`, the component provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the component context.
-     *
-     * @default false
-     */
-    @Property(false)
-    public enableWebMcp: boolean;
-
-
-    /**
-     * Specifies the WebMCP settings configuration for the TreeGrid.
-     * Controls tool registration, availability, and execution.
-     *
-     * @default { name: null, tools: null, exposedTo: null }
-     */
-    @Complex<TreegridWebMcpSettingsModel>({}, TreegridWebMcpSettings)
-    public webMcpSettings: TreegridWebMcpSettingsModel;
-    /**
-     * Triggers before a WebMCP tool execution begins.
-     * Use this event to inspect, modify, or cancel the tool execution before it takes effect.
-     *
-     * @event beforeWebMcpToolExecute
-     */
-    @Event()
-    public beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
 
     /**
      * Triggers when the component is created.
@@ -2157,14 +2125,6 @@ export class TreeGrid extends Component<HTMLElement> implements INotifyPropertyC
             });
         }
         this.extendRequiredModules(modules);
-        // Register WebMCP adapter if enabled
-        if (this.enableWebMcp) {
-            modules.push({
-                member: 'WebMcpTreegrid',
-                args: [this],
-                name: 'WebMcpTreegrid'
-            });
-        }
         return modules;
     }
 
@@ -2359,10 +2319,6 @@ export class TreeGrid extends Component<HTMLElement> implements INotifyPropertyC
         this.updateColumnModel();
         this.wireEvents();
         this.renderComplete();
-        if (this.enableWebMcp) {
-            const settings: TreegridWebMcpSettingsModel = this.webMcpSettings || {};
-            this.notify(events.registerWebMcpTools, { prefix: settings.name, tools: settings.tools, exposedTo: settings.exposedTo });
-        }
         const destroyTemplate: string = 'destroyTemplate';
         const destroyTemplateFn: Function = this.grid[`${destroyTemplate}`] as Function;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -2803,12 +2759,8 @@ export class TreeGrid extends Component<HTMLElement> implements INotifyPropertyC
         this.grid.beforeDataBound =  function (args: BeforeDataBoundArgs): void | Deferred  {
             const dataSource: string = 'dataSource'; const requestType: string = getObject('action', args);
             if (((isRemoteData(treeGrid) && !isOffline(treeGrid)) || isCountRequired(this)) && requestType !== 'edit') {
-                if (this.enableDomVirtualization && requestType === 'collapse' && !this.enableVirtualization) {
-                    args.result = args.result.slice();
-                } else {
-                    treeGrid.notify('updateRemoteLevel', args);
-                    args = <BeforeDataBoundArgs>(treeGrid.dataResults);
-                }
+                treeGrid.notify('updateRemoteLevel', args);
+                args = <BeforeDataBoundArgs>(treeGrid.dataResults);
             } else if (treeGrid.flatData.length === 0 && isOffline(treeGrid) && treeGrid.dataSource instanceof DataManager) {
                 const dm: DataManager = <DataManager>treeGrid.dataSource;
                 treeGrid.dataModule.convertToFlatData(dm.dataSource.json);
@@ -3670,21 +3622,6 @@ export class TreeGrid extends Component<HTMLElement> implements INotifyPropertyC
      * @method destroy
      * @returns {void}
      */
-
-    /**
-     * Returns the WebMCP tool schemas for the given tool names.
-     * When `toolNames` is omitted, schemas for all available tools are returned.
-     *
-     * @param {string[]} toolNames - Optional: filter tool names. Omit to get all tools.
-     * @returns {WebMcpTool[]} - Array of tool schema objects matching the specified names
-     * @hidden
-     */
-    public getWebMcpTools(toolNames?: string[]): WebMcpTool[] {
-        const args: { toolNames?: string[], tools?: WebMcpTool[] } = { toolNames };
-        this.notify(events.getWebMcpTools, args);
-        return args.tools || [];
-    }
-
     public destroy(): void {
         this.isComponentRefresh = true;
         const treeGridElement: Element = this.element;
@@ -4227,6 +4164,11 @@ export class TreeGrid extends Component<HTMLElement> implements INotifyPropertyC
         rowData.parentUniqueID = record.parentUniqueID;
         rowData.expanded = record.expanded;
         this.grid.setRowData(key, rowData);
+        const flatDataIndex: number = this.flatData.findIndex((value: ITreeData) => value[`${primaryKey}`] === key);
+        if (this['isGantt'] && this.aggregates.length && flatDataIndex !== -1) {
+            this.flatData.splice(flatDataIndex, 1, rowData);
+            this.grid.refresh();
+        }
         const visibleRecords: ITreeData[] = this.getVisibleRecords();
         if (visibleRecords.length > 0 && key === (visibleRecords[visibleRecords.length - 1])[`${primaryKey}`]) {
             const table: Element = this.getContentTable();
@@ -4630,14 +4572,18 @@ export class TreeGrid extends Component<HTMLElement> implements INotifyPropertyC
     /**
      * Retrieves the current set of records that are visible in the TreeGrid view.
      *
-     * This method excludes any summary rows to focus on the main data set
-     * currently being viewed by the user.
+     * When the TreeGrid is hosted inside a Gantt component, this method returns the raw
+     * current view data without filtering. Otherwise, it excludes any summary rows to
+     * focus on the main data set currently being viewed by the user.
      *
      * @returns {Object[]} - Returns an array of the current view records.
      * @isGenericType true
      */
     public getCurrentViewRecords(): Object[] {
         const isSummaryRow: string = 'isSummaryRow';
+        if (this.isGantt) {
+            return this.grid.currentViewData;
+        }
         return this.grid.currentViewData.filter((e: Object) => isNullOrUndefined(e[`${isSummaryRow}`]));
     }
     /**
@@ -4947,7 +4893,7 @@ export class TreeGrid extends Component<HTMLElement> implements INotifyPropertyC
         if (!isNullOrUndefined(row) && row.cells && row.cells[0].classList.contains('e-lastrowcell')) {
             this.lastRowBorder(row, false);
         }
-        if (this.isExpandAll && !isRemoteData(this)) {
+        if (this.isExpandAll && !isRemoteData(this) && !isCountRequired(this)) {
             const args: RowExpandingEventArgs = { data: parentRec, row: row, cancel: false };
             let pagerValuePresent: boolean = false;
             if (this.grid.pagerModule && !isNullOrUndefined(this.grid.pagerModule.pagerObj.pagerdropdownModule)) {
@@ -4970,7 +4916,7 @@ export class TreeGrid extends Component<HTMLElement> implements INotifyPropertyC
             }
             this.isExpandingEventTriggered = true;
         }
-        else if (!this.isExpandAll || (this.isExpandAll && isRemoteData(this))) {
+        else if (!this.isExpandAll || (this.isExpandAll && (isRemoteData(this) || isCountRequired(this)))) {
             const args: RowExpandingEventArgs = { data: record, row: row, cancel: false };
             this.trigger(events.expanding, args, (expandingArgs: RowExpandingEventArgs) => {
                 if (!expandingArgs.cancel) {
@@ -5023,7 +4969,7 @@ export class TreeGrid extends Component<HTMLElement> implements INotifyPropertyC
 
     private getCollapseExpandRecords(row?: HTMLTableRowElement, record?: Object): Object {
         if (this.allowPaging && this.pageSettings.pageSizeMode === 'All' && this.isExpandAll && isNullOrUndefined(record) &&
-      !isRemoteData(this)) {
+      !isRemoteData(this) && !isCountRequired(this)) {
             record = this.flatData.filter((e: ITreeData) => {
                 return e.hasChildRecords;
             });
@@ -5078,7 +5024,7 @@ export class TreeGrid extends Component<HTMLElement> implements INotifyPropertyC
         if (isNullOrUndefined(row) && isNullOrUndefined(record)) {
             return;
         }
-        if (this.isCollapseAll && !isRemoteData(this)) {
+        if (this.isCollapseAll && !isRemoteData(this) && !isCountRequired(this)) {
             const args: RowCollapsingEventArgs = { data: parentRec, row: row, cancel: false };
             if (!this.isCollapsingEventTriggered) {
                 this.trigger(events.collapsing, args, (collapsingArgs: RowCollapsingEventArgs) => {
@@ -5096,7 +5042,7 @@ export class TreeGrid extends Component<HTMLElement> implements INotifyPropertyC
             }
             this.isCollapsingEventTriggered = true;
         }
-        else if (!this.isCollapseAll || (this.isCollapseAll && isRemoteData(this))) {
+        else if (!this.isCollapseAll || (this.isCollapseAll && (isRemoteData(this) || isCountRequired(this)))) {
             const args: RowCollapsingEventArgs = { data: record, row: row, cancel: false };
             this.trigger(events.collapsing, args, (collapsingArgs: RowCollapsingEventArgs) => {
                 if (!collapsingArgs.cancel) {
@@ -5926,7 +5872,6 @@ export class TreeGrid extends Component<HTMLElement> implements INotifyPropertyC
                 }
             }
         }
-        this.grid.pageSettings.totalRecordsCount -= rows.length;
     }
 
     /**
@@ -6539,8 +6484,4 @@ export class TreeGrid extends Component<HTMLElement> implements INotifyPropertyC
      * The `pagerModule` is used to manipulate paging in the TreeGrid.
      */
     public pagerModule: Page;
-    /**
-     * The `WebMcpTreegrid` module is used to expose TreeGrid APIs as Web Model Context Protocol tools.
-     */
-    public WebMcpTreegrid: WebMcpTreegrid;
 }

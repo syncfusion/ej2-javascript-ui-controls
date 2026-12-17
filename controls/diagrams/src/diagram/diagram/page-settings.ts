@@ -348,8 +348,19 @@ export class ScrollSettings extends ChildProperty<ScrollSettings> {
     @Property(0.2)
     public zoomFactor: number;
 
-}
+    /**
+     * Defines the distance, in viewport pixels, applied by qualifying mouse-wheel scrolling.
+     * The same value is used for vertical and horizontal wheel scrolling and is independent
+     * of the current zoom level.
+     * A finite value greater than zero is effective. Otherwise, the default value is used
+     * for the current wheel event.
+     *
+     * @default 10
+     */
+    @Property(10)
+    public mouseWheelScrollStep: number;
 
+}
 
 
 

@@ -189,3 +189,29 @@ function sourcePartFromRelsName(relsName: string): string {
     const file: string = fileWithRels.slice(0, -'.rels'.length);
     return dir.length === 0 ? `/${file}` : `${dir}/${file}`;
 }
+
+/**
+ * Layout markup of one `ST_SlideLayoutType` from the embedded default content (the eleven Office default layouts).
+ *
+ * @internal
+ * @param {string} type - Layout type token such as `twoObj`.
+ * @param {BuildCreatePackageOptions} options - Optional security limits.
+ * @returns {string | undefined} The layout XML, or `undefined` when the default content has no layout of that type.
+ */
+export function defaultLayoutXmlForType(type: string, options: BuildCreatePackageOptions = {}): string | undefined {
+    const decoded: Uint8Array | Array<number> = _decode(DEFAULT_CONTENT_BASE64, false);
+    const bytes: Uint8Array = decoded instanceof Uint8Array ? decoded : new Uint8Array(decoded);
+    const rawParts: Map<string, Uint8Array> = readStoredZipEntries(bytes, resolveLimits(options.limits));
+    for (let n: number = 1; n <= 11; n++) {
+        const data: Uint8Array | undefined = rawParts.get(`/ppt/slideLayouts/slideLayout${String(n)}.xml`);
+        if (data === undefined) {
+            continue;
+        }
+        const xml: string = new TextDecoder('utf-8').decode(data);
+        const head: string = xml.slice(0, xml.indexOf('>', xml.indexOf('<p:sldLayout')));
+        if (head.indexOf(` type="${type}"`) >= 0) {
+            return xml;
+        }
+    }
+    return undefined;
+}

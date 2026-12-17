@@ -1,4 +1,4 @@
-import { ChildProperty, Complex, Property } from '@syncfusion/ej2-base';
+import { ChildProperty, Complex, Property } from '@syncfusion/ej2-base';import { WorkflowAIConnectionMode } from './workflow-enums';
 import {WorkflowAIAssistProvider} from "./workflow-ai-assist-settings";
 
 /**
@@ -66,13 +66,6 @@ export interface WorkflowAIAssistSettingsModel {
      * @default false
      */
     enabled?: boolean;
-
-    /**
-     * Defines the side of the property panel area that AI Assist is displayed on.
-     *
-     * @default 'Right'
-     */
-    position?: 'Left' | 'Right';
 
     /**
      * Defines the suggested prompts displayed in the AI Assist panel.

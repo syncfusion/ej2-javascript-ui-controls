@@ -7,6 +7,7 @@ import { HtmlExportProperties, ImageExportProperties } from '../../common/base/i
 import { ImageExportType } from '../../common/base/enum';
 import { createElement, initializeTelemetryFeature } from '@syncfusion/ej2-base';
 import * as events from '../../common/base/constant';
+import { AXIS_ROW_CLASS } from '../../common/base/css-constant';
 
 /** @hidden */
 export class HtmlExport {
@@ -34,6 +35,7 @@ export class HtmlExport {
             return Promise.reject(new Error('Export module has been destroyed.'));
         }
         const content: HTMLElement = this.composition();
+        this.fitOverflowingColumns(content);
         if (properties && properties.includeStyles === false) {
             content.querySelectorAll('[style]').forEach((node: Element) => node.removeAttribute('style'));
         }
@@ -232,7 +234,7 @@ export class HtmlExport {
                 const snapshot: HTMLElement = RenderedStyleUtil.table(table);
                 const header: HTMLElement = this.parent.element.querySelector('.e-gridheader table');
                 if (header) {
-                    const safeHeader: HTMLElement = RenderedStyleUtil.table(header);
+                    const safeHeader: HTMLElement = RenderedStyleUtil.table(header, '.' + AXIS_ROW_CLASS);
                     const heading: HTMLElement = document.createElement('thead');
                     safeHeader.querySelectorAll('thead > tr').forEach((row: Element) => heading.appendChild(row));
                     snapshot.insertBefore(heading, snapshot.firstChild);
@@ -270,6 +272,65 @@ export class HtmlExport {
             if (chart) { content.appendChild(this.safeChart(chart)); }
         }
         return content;
+    }
+
+    /**
+     * Widens only the columns holding cells whose text overflows, so no text spills into neighbours.
+     *
+     * @param {HTMLElement} content - Detached export composition.
+     * @returns {void} Nothing.
+     */
+    private fitOverflowingColumns(content: HTMLElement): void {
+        const table: HTMLTableElement = content.querySelector('table');
+        if (!table) { return; }
+        content.style.position = 'fixed';
+        content.style.left = '-10000px';
+        content.style.top = '0';
+        document.body.appendChild(content);
+        try {
+            const cols: HTMLElement[] = Array.from(table.querySelectorAll('colgroup col'));
+            const columns: HTMLTableCellElement[][] = [];
+            const extra: number[] = [];
+            const taken: boolean[][] = [];
+            Array.from(table.rows).forEach((row: HTMLTableRowElement, r: number) => {
+                let c: number = 0;
+                Array.from(row.cells).forEach((cell: HTMLTableCellElement) => {
+                    while (taken[r as number] && taken[r as number][c as number]) { c++; }
+                    for (let i: number = r; i < r + cell.rowSpan; i++) {
+                        for (let j: number = c; j < c + cell.colSpan; j++) {
+                            taken[i as number] = taken[i as number] || [];
+                            taken[i as number][j as number] = true;
+                        }
+                    }
+                    if (cell.colSpan === 1) {
+                        columns[c as number] = columns[c as number] || [];
+                        columns[c as number].push(cell);
+                        const overflow: number = cell.scrollWidth - cell.clientWidth;
+                        if (overflow > 0) { extra[c as number] = Math.max(extra[c as number] || 0, overflow); }
+                    }
+                    c += cell.colSpan;
+                });
+            });
+            let total: number = 0;
+            extra.forEach((overflow: number, index: number) => {
+                if (!overflow) { return; }
+                total += overflow;
+                const first: HTMLElement = columns[index as number][0];
+                const width: string = (first.getBoundingClientRect().width + overflow) + 'px';
+                if (cols[index as number]) { cols[index as number].style.width = width; }
+                columns[index as number].forEach((cell: HTMLTableCellElement) => {
+                    if (!cols.length) { cell.style.width = width; }
+                });
+            });
+            if (total) {
+                table.style.width = (table.getBoundingClientRect().width + total) + 'px';
+            }
+        } finally {
+            content.remove();
+            content.style.position = '';
+            content.style.left = '';
+            content.style.top = '';
+        }
     }
 
     private chartVisual(content: HTMLElement, svg: SVGSVGElement): void {

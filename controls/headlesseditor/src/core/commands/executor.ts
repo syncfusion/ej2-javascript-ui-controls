@@ -22,8 +22,11 @@ import { DispatchRecorder } from './internal/dispatch-recorder';
 export interface ExecutionTarget {
     /** Provide the `CommandContext` for the next command invocation. */
     buildContext(): CommandContext;
-    /** Called exactly once when a command successfully calls `ctx.dispatch(tr)`. */
-    onDispatched(transaction: EditorTransaction): void;
+    /**
+     * Called exactly once when a command successfully calls `ctx.dispatch(tr)`.
+     * Returns false when the dispatched change was rejected and did not land.
+     */
+    onDispatched(transaction: EditorTransaction): boolean;
 }
 
 // ── CommandExecutor ───────────────────────────────────────────────────────────
@@ -55,13 +58,12 @@ export class CommandExecutor {
         // Dispatch-tracking: use DispatchRecorder to enforce exactly-one-dispatch invariant
         const recorder: DispatchRecorder = new DispatchRecorder();
 
-        const trackedContext: CommandContext = {
-            ...baseContext,
+        const trackedContext: CommandContext = Object.assign({}, baseContext, {
             dispatch: (transaction: EditorTransaction): void => {
                 // Record only — do NOT commit here. onDispatched() is the single commit gate.
                 recorder.record(transaction, command.name);
             }
-        };
+        });
 
         // Step 3: guard check
         if (command.canExecute !== undefined) {
@@ -71,18 +73,20 @@ export class CommandExecutor {
             }
         }
 
+        // Dry run of a command that applies its change outside ctx.dispatch: execute() would
+        // mutate state for real, so the canExecute result is the answer.
+        if (trackedContext.dryRun === true && command.meta?.externalDispatch === true) {
+            return true;
+        }
+
         // Step 4: execute
         command.execute(trackedContext, payload);
 
         // Step 5: notify target if dispatch occurred — target.onDispatched() is the commit gate
-        if (recorder.hasDispatched) {
-            const dispatched: EditorTransaction | undefined = recorder.recorded;
-            if (dispatched !== undefined) {
-                target.onDispatched(dispatched);
-            }
-            return true;
+        if (recorder.hasDispatched && recorder.recorded !== undefined) {
+            return target.onDispatched(recorder.recorded);
         }
 
-        return false;
+        return command.meta?.reportsExecuted === true;
     }
 }

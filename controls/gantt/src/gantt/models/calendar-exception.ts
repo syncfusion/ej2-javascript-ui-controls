@@ -1,6 +1,7 @@
 import { Property, Collection, ChildProperty } from '@syncfusion/ej2-base';
 import { DayWorkingTimeModel } from './day-working-time-model';
 import { DayWorkingTime } from '../models/day-working-time';
+import { RecurrenceModel } from './recurrence-model';
 /**
  * Represents a calendar exception that overrides default working time or marks non-working periods.
  *
@@ -34,7 +35,6 @@ export class CalendarException extends ChildProperty<CalendarException> {
      */
     @Property(null)
     public label: string;
-
     /**
      * Overrides the default working time for the specified date range.
      *
@@ -44,4 +44,13 @@ export class CalendarException extends ChildProperty<CalendarException> {
      */
     @Collection<DayWorkingTimeModel>([], DayWorkingTime)
     public exceptionWorkingTime: DayWorkingTimeModel[];
+    /**
+     * Defines the recurrence configuration for this exception.
+     *
+     * When omitted or `null`, the exception is a one-time fixed-range rule.
+     *
+     * @default null
+     */
+    @Property(null)
+    public recurrence: RecurrenceModel;
 }

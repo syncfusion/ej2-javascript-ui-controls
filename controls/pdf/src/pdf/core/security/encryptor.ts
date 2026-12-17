@@ -8,6 +8,7 @@ import { _CipherTransform } from './encryptors/cipher-tranform';
 import { _AdvancedEncryption128Cipher, _AdvancedEncryption256Cipher } from './encryptors/advance-cipher';
 import { _AdvancedEncryptionGcmCipher } from './encryptors/advanced-encryption-gcm-cipher';
 import { _Sha256 } from './encryptors/secureHash-algorithm256';
+import { PdfEncryptionOptions } from '../enumerator';
 export class _PdfEncryptor {
     _filterName: string;
     _dictionary: _PdfDictionary;
@@ -22,6 +23,7 @@ export class _PdfEncryptor {
     _hasUserPasswordOnly: boolean = false;
     _encryptOnlyAttachment: boolean = false;
     _encryptMetaData: boolean = true;
+    _encryptionOptions: PdfEncryptionOptions = PdfEncryptionOptions.EncryptAll;
     _decodePassword: Uint8Array;
     _defaultPasswordBytes: Uint8Array = new Uint8Array([0x28, 0xbf, 0x4e, 0x5e, 0x4e, 0x75, 0x8a, 0x41, 0x64, 0x00, 0x4e, 0x56, 0xff,
         0xfa, 0x01, 0x08, 0x2e, 0x2e, 0x00, 0xb6, 0xd0, 0x68, 0x3e, 0x80, 0x2f, 0x0c, 0xa9, 0xfe, 0x64, 0x53, 0x69, 0x7a]);
@@ -70,7 +72,7 @@ export class _PdfEncryptor {
         const userPassword: Uint8Array = (_stringToBytes(dictionary.get('U'), false, true) as Uint8Array).subarray(0, 32);
         const flag: number = dictionary.get('P');
         const revision: number = dictionary.get('R');
-        this._encryptMetaData = (algorithm === 4 || algorithm === 5) && dictionary.get('EncryptMetadata') !== false;
+        this._encryptMetaData = dictionary.get('EncryptMetadata') !== false;
         const fileIdBytes: Uint8Array = (_stringToBytes(id, false, true) as Uint8Array);
         let passwordBytes: Uint8Array;
         if (password) {
@@ -186,6 +188,16 @@ export class _PdfEncryptor {
             this._stream = dictionary.get('StmF') || _PdfName.get('Identity');
             this._string = dictionary.get('StrF') || _PdfName.get('Identity');
             this._eff = dictionary.get('EFF') || this._stream;
+            if (this._string.name === 'Identity' && this._stream.name === 'Identity' && this._eff.name !== 'Identity') {
+                this._encryptionOptions = PdfEncryptionOptions.EncryptAttachmentsOnly;
+            } else if (!this._encryptMetaData) {
+                this._encryptionOptions = PdfEncryptionOptions.EncryptAllExceptMetadata;
+            } else {
+                this._encryptionOptions = PdfEncryptionOptions.EncryptAll;
+            }
+        }
+        else {
+            this._encryptionOptions = PdfEncryptionOptions.EncryptAll;
         }
         if (!encryptionKey && !this._encryptOnlyAttachment) {
             throw new Error('Cannot open an encrypted document. The password is invalid.');
@@ -323,18 +335,22 @@ export class _PdfEncryptor {
         }
         return userPassword;
     }
-    _createCipherTransform(objectNumber: number, generationNumber: number): _CipherTransform {
+    _createCipherTransform(objectNumber: number, generationNumber: number, isEmbeddedFile: boolean = false): _CipherTransform {
         if (this._algorithm === 4 || this._algorithm === 5 || this._algorithm === 6) {
             const stringCipher: _Cipher = this._buildCipherConstructor(this._cipherDictionary,
                                                                        this._string,
                                                                        objectNumber,
                                                                        generationNumber,
                                                                        this._encryptionKey);
+            const streamFilter: _PdfName = isEmbeddedFile ? this._eff : this._stream;
             const streamCipher: _Cipher = this._buildCipherConstructor(this._cipherDictionary,
-                                                                       this._stream,
+                                                                       streamFilter,
                                                                        objectNumber,
                                                                        generationNumber,
                                                                        this._encryptionKey);
+            if (isEmbeddedFile && this._encryptOnlyAttachment && streamCipher instanceof _AdvancedEncryption128Cipher) {
+                return new _CipherTransform(stringCipher, new _AdvancedEncryption128Cipher(this._encryptionKey));
+            }
             return new _CipherTransform(stringCipher, streamCipher);
         }
         const key: Uint8Array = this._buildObjectKey(objectNumber, generationNumber, this._encryptionKey, false);

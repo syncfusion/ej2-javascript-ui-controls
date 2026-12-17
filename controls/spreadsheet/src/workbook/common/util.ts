@@ -1188,10 +1188,11 @@ export function isReadOnly(cell: CellModel, column: ColumnModel, row: RowModel):
 export function isReadOnlyCells(parent: Workbook, rangeIndexes?: number[], throwAlert?: boolean): boolean {
     const sheet: SheetModel = parent.getActiveSheet();
     const address: number[] = !isNullOrUndefined(rangeIndexes) ? rangeIndexes : getSwapRange(getRangeIndexes(sheet.selectedRange));
+    let rowModel: RowModel;
     for (let row: number = address[0]; row <= address[2]; row++) {
+        rowModel = getRow(sheet, row);
         for (let col: number = address[1]; col <= address[3]; col++) {
-            const cell: CellModel = getCell(row, col, sheet);
-            if (isReadOnly(cell, getColumn(sheet, col), getRow(sheet, row))) {
+            if (isReadOnly(getCell(row, col, sheet), getColumn(sheet, col), rowModel)) {
                 if (throwAlert) {
                     parent.notify(workbookReadonlyAlert, null);
                 }

@@ -1,5 +1,5 @@
 /**
- * Uploader modules
+ * TextArea modules
  */
 export * from './textarea';
 export * from './textarea-model';

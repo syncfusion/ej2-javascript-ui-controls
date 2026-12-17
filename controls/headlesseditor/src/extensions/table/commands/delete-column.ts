@@ -5,7 +5,7 @@
  */
 import { PMCommandInternal, PMCommandContext } from '../../../core/commands/internal/pm-command-context';
 import { wrapTransaction } from '../../../pm/adapters/editor-state-adapter';
-import { deleteColumn, isCursorInTable } from '../../../pm/adapters/table';
+import { deleteColumn, isCursorInTable } from '../adapters';
 import { PMEditorState, PMTransaction } from '../../../pm/pm-guard';
 import { TABLE_COMMAND_META_KEY } from '../table-constants';
 

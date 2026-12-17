@@ -1,20 +1,33 @@
-import { UniversalJsonParser, ValidationResult } from '@syncfusion/ej2-form-renderer';
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 import {
     splitSchema,
     mergeSchema,
     mergeWithIDRemapping,
     convertComponentsToDataSchema,
-    UISchema, FormSchema, UIField
+    UniversalJsonParser,
+    UISchema, FormSchema, UIField,
+    ParseResult,
+    DataSchema,
+    UnifiedSchema
 } from '@syncfusion/ej2-form-renderer';
 
 /** @private */
-export const validateSplitSchemas = (
-    dataSchemaInput: string,
-    _uiSchemaInput: string
+export interface ValidationResult {
+    valid: boolean;
+    errors?: string[];
+}
+
+// eslint-disable-next-line jsdoc/require-param, jsdoc/require-returns, valid-jsdoc
+/**
+ * @private
+ */
+export const validateSplitSchemas: any = (
+    dataSchemaInput: string
 ): ValidationResult => {
     const errors: string[] = [];
 
-    const trimmedDataInput = dataSchemaInput.trim();
+    const trimmedDataInput: string = dataSchemaInput.trim();
 
     if (!trimmedDataInput) {
         return {
@@ -24,98 +37,55 @@ export const validateSplitSchemas = (
     }
 
     try {
-        const testParse = JSON.parse(trimmedDataInput);
+        const testParse: any = JSON.parse(trimmedDataInput);
+
+        if (testParse === null || typeof testParse !== 'object') {
+            errors.push('Invalid schema: expected a JSON object');
+            return { valid: false, errors: errors };
+        }
 
         // Check if it's unified schema (has properties and layout)
-        const isUnifiedSchema =
+        const isUnifiedSchema: boolean =
             testParse.properties &&
             Array.isArray(testParse.layout);
 
         if (isUnifiedSchema) {
             // Validate unified schema structure
             if (typeof testParse.properties !== 'object') {
-                errors.push(
-                    'Invalid schema: "properties" must be an object'
-                );
+                errors.push('Invalid schema: "properties" must be an object');
                 return { valid: false, errors: errors };
             }
-
-            return { valid: true };
+            return { valid: true, errors: [] };
         }
 
         // Legacy format validation
-        const parser = new UniversalJsonParser();
-        const parseResult = parser.parse(trimmedDataInput);
+        const parser: UniversalJsonParser = new UniversalJsonParser();
+        const parseResult: any = parser.parse(trimmedDataInput);
 
         if (!parseResult.success) {
             errors.push(
                 'Failed to parse schema: ' +
                 parseResult.errors.join(', ')
             );
-
-            return {
-                valid: false,
-                errors: errors
-            };
+            return { valid: false, errors: errors };
         }
 
-        return { valid: true };
+        return { valid: true, errors: [] };
     } catch (e) {
-        errors.push(
-            'Invalid JSON: ' +
-            (e && e.message ? e.message : String(e))
-        );
-
-        return {
-            valid: false,
-            errors: errors
-        };
+        const message: string = e && (e as Error).message ? (e as Error).message : String(e);
+        errors.push('Invalid JSON: ' + message);
+        return { valid: false, errors: errors };
     }
 };
 
+// eslint-disable-next-line jsdoc/require-param, jsdoc/require-returns, valid-jsdoc
 /** @private */
-export const validateFullSchema = (
-    input: string
-): ValidationResult => {
-    const trimmedInput = input.trim();
-
-    if (!trimmedInput || trimmedInput.length === 0) {
-        return {
-            valid: false,
-            errors: ['Please paste a full form schema JSON']
-        };
-    }
-
-    const parser = new UniversalJsonParser();
-    const parseResult = parser.parse(trimmedInput);
-
-    return {
-        valid: parseResult && parseResult.success
-            ? true
-            : false,
-
-        errors:
-            parseResult &&
-            parseResult.errors &&
-            parseResult.errors.length > 0
-                ? parseResult.errors
-                : undefined,
-
-        warnings:
-            parseResult &&
-            parseResult.warnings &&
-            parseResult.warnings.length > 0
-                ? parseResult.warnings
-                : undefined
-    };
-};
-
-/** @private */
-export const importSplitSchemas = (
+export const importSplitSchemas: any = (
     dataSchemaInput: string,
-    currentFormSchema: FormSchema
+    currentFormSchema: FormSchema,
+    isJsonViewer: boolean = false
 ): FormSchema => {
-    const trimmedDataInput = dataSchemaInput.trim();
+    const trimmedDataInput: string = dataSchemaInput.trim();
 
     if (!trimmedDataInput) {
         throw new Error('Please provide a schema');
@@ -123,9 +93,9 @@ export const importSplitSchemas = (
 
     let mergedSchema: any;
 
-    const testParse = JSON.parse(trimmedDataInput);
+    const testParse: any = JSON.parse(trimmedDataInput);
 
-    const isUnifiedSchema =
+    const isUnifiedSchema: boolean =
         testParse.properties &&
         Array.isArray(testParse.layout);
 
@@ -134,8 +104,8 @@ export const importSplitSchemas = (
         mergedSchema = mergeSchema(testParse);
     } else {
         // Legacy schema path
-        const parser = new UniversalJsonParser();
-        const parseResult = parser.parse(trimmedDataInput);
+        const parser: UniversalJsonParser = new UniversalJsonParser();
+        const parseResult: ParseResult = parser.parse(trimmedDataInput);
 
         if (!parseResult.success || !parseResult.schema) {
             throw new Error(
@@ -144,11 +114,15 @@ export const importSplitSchemas = (
             );
         }
 
-        const dataSchema = convertComponentsToDataSchema(
+        if (isJsonViewer) {
+            return parseResult.schema;
+        }
+
+        const dataSchema: DataSchema = convertComponentsToDataSchema(
             parseResult.schema.components
         );
 
-        const currentUnified = splitSchema(currentFormSchema as any);
+        const currentUnified: UnifiedSchema = splitSchema(currentFormSchema as any);
 
         const currentUISchema: UISchema = {
             properties: currentUnified.properties as Record<string, UIField>,
@@ -162,28 +136,4 @@ export const importSplitSchemas = (
     }
 
     return mergedSchema;
-};
-
-/** @private */
-export const importFullSchema = (
-    input: string
-): FormSchema => {
-    const trimmedInput = input.trim();
-
-    if (!trimmedInput || trimmedInput.length === 0) {
-        throw new Error('Please paste JSON content');
-    }
-
-    const parser = new UniversalJsonParser();
-    const parseResult = parser.parse(trimmedInput);
-
-    if (parseResult && parseResult.success && parseResult.schema) {
-        return parseResult.schema;
-    }
-
-    throw new Error(
-        parseResult && parseResult.errors
-            ? parseResult.errors.join(', ')
-            : 'Failed to parse schema'
-    );
 };

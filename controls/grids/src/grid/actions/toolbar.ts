@@ -523,7 +523,7 @@ export class Toolbar {
         const isBatchMode: boolean = edit.mode === 'Batch';
         const batchChanges: BatchChanges = isBatchMode && !isNullOrUndefined(gObj.editModule) ?
             gObj.editModule.getBatchChanges() as BatchChanges : {};
-        const isUndoingLastAction: boolean =  gObj.editModule && gObj.editModule.editModule && gObj.editModule.editModule['isUndoAction'] &&
+        const isUndoingLastAction: boolean = isBatchMode && edit.enableUndoRedo && gObj.editModule && gObj.editModule.editModule &&
             gObj.editModule.editModule.undoStack.length <= 0;
         const hasRecords: Function = (key: string): boolean => !isNullOrUndefined(batchChanges[`${key}`]) && batchChanges[`${key}`].length > 0;
         const hasAddedRecords: boolean = hasRecords(literals.addedRecords);
@@ -601,6 +601,9 @@ export class Toolbar {
         } else {
             disableItems.push(this.gridID + '_undo');
             disableItems.push(this.gridID + '_redo');
+        }
+        if (gObj.allowQueryFilter) {
+            disableItems.push(this.gridID + '_advancedfilter');
         }
         this.enableItems(enableItems, true);
         this.enableItems(disableItems, false);
@@ -989,6 +992,7 @@ export class Toolbar {
             this.searchBoxObj.wireEvent();
         }
         EventHandler.add(this.element, 'mousedown', this.mouseDownHandler, this);
+        EventHandler.add(this.element, 'keydown', this.findControlKeyDown, this);
         EventHandler.add(this.element, 'focusin', this.onFocusIn, this);
         EventHandler.add(this.element, 'focusout', this.onFocusOut, this);
     }
@@ -1001,8 +1005,23 @@ export class Toolbar {
             this.searchBoxObj.unWireEvent();
         }
         EventHandler.remove(this.element, 'mousedown', this.mouseDownHandler);
+        EventHandler.remove(this.element, 'keydown', this.findControlKeyDown);
         EventHandler.remove(this.element, 'focusin', this.onFocusIn);
         EventHandler.remove(this.element, 'focusout', this.onFocusOut);
+    }
+
+    private findControlKeyDown(e: KeyboardEvent): void {
+        if (e.key !== 'Enter') {
+            return;
+        }
+        const findControl: HTMLElement = (e.target as HTMLElement).closest('.e-find-wrapper [role="button"]') as HTMLElement;
+        if (findControl && this.isFindControlEnabled(findControl)) {
+            e.preventDefault();
+            findControl.click();
+            if (findControl.classList.contains('e-find-clear') && this.findElement) {
+                this.findElement.focus();
+            }
+        }
     }
 
     private onFocusIn(e: FocusEvent): void {
@@ -1068,7 +1087,8 @@ export class Toolbar {
         }
         const filterIcon: HTMLElement | null = filterButton.querySelector('.e-btn-icon.e-icon-advanced-filter.e-icon-filter') as HTMLElement | null;
         if (filterIcon) {
-            filterIcon.classList.toggle('e-filtered', active);
+            const isAdvancedFilterToolbarDisabled: boolean = this.parent.allowQueryFilter;
+            filterIcon.classList.toggle('e-filtered', active && !isAdvancedFilterToolbarDisabled);
         }
     }
 

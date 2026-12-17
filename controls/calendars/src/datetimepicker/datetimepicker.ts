@@ -8,7 +8,7 @@ import { ModuleDeclaration, extend, Touch, SwipeEventArgs } from '@syncfusion/ej
 import { Popup } from '@syncfusion/ej2-popups';
 import { Input } from '@syncfusion/ej2-inputs';
 import { BlurEventArgs, ClearedEventArgs, CalendarType, CalendarView, DayHeaderFormats } from '../calendar/calendar';
-import { DatePicker, PopupObjectArgs } from '../datepicker/datepicker';
+import { DatePicker, PopupObjectArgs, searchNavigatingEventArgs, searchNavigatedEventArgs } from '../datepicker/datepicker';
 import { TimePickerBase } from '../timepicker/timepicker';
 import { DateTimePickerModel } from './datetimepicker-model';
 import {MaskPlaceholderModel} from '../common/maskplaceholder-model';
@@ -518,12 +518,54 @@ export class DateTimePicker extends DatePicker {
     public maskPlaceholder: MaskPlaceholderModel;
 
     /**
+     * Specifies whether the calendar popup navigates to the date typed in the input.
+     * When enabled, typing in the input opens the popup. Once the typed text parses as a valid date
+     * (according to `format`, `min` and `max`), the calendar navigates to that date and highlights it.
+     * The `value` is not changed until the date is committed.
+     *
+     * This feature has no effect when the component is disabled, readonly, has `allowEdit` set to false,
+     * or uses the Islamic calendar mode.
+     *
+     * @default false
+     */
+    @Property(false)
+    public enableSearchNavigation: boolean;
+
+    /**
+     * Specifies the delay, in milliseconds, between the last keystroke and the calendar navigation.
+     * This applies only when `enableSearchNavigation` is true.
+     * Values outside the range 0 to 5000 are clamped to that range.
+     *
+     * @default 200
+     * @aspType int
+     */
+    @Property(200)
+    public searchNavigationDelay: number;
+
+    /**
      * Triggers when popup is opened.
      *
      * @event open
      */
     @Event()
     public open: EmitType<Object>;
+
+    /**
+     * Triggers before the calendar navigates to a date typed in the input, when `enableSearchNavigation` is enabled.
+     * Set `cancel` to true in the event arguments to prevent the navigation.
+     *
+     * @event searchNavigating
+     */
+    @Event()
+    public searchNavigating: EmitType<searchNavigatingEventArgs>;
+
+    /**
+     * Triggers after the calendar navigates to a date typed in the input, when `enableSearchNavigation` is enabled.
+     *
+     * @event searchNavigated
+     */
+    @Event()
+    public searchNavigated: EmitType<searchNavigatedEventArgs>;
     /**
      * Triggers when popup is closed.
      *
@@ -725,7 +767,13 @@ export class DateTimePicker extends DatePicker {
         }
         super.updateHtmlAttributeToElement();
         this.checkAttributes(false);
-        const localeText: { placeholder: string; popupName: string; openCalendar: string; clear: string } = { placeholder: this.placeholder, popupName: 'DateTime Picker', openCalendar: 'Open calendar', clear: 'Clear' };
+        const localeText: { placeholder: string; popupName: string; openCalendar: string; clear: string;
+            searchNavigatedTo: string; searchNavigatedDisabled: string; searchNavigatedOutOfRange: string } = {
+            placeholder: this.placeholder, popupName: 'DateTime Picker', openCalendar: 'Open calendar', clear: 'Clear',
+            searchNavigatedTo: 'Navigated to {month} {year}',
+            searchNavigatedDisabled: 'Navigated to {month} {year} (disabled)',
+            searchNavigatedOutOfRange: 'Navigated to {month} {year} (out of range)'
+        };
         this.l10n = new L10n('datetimepicker', localeText, this.locale);
         this.setProperties({ placeholder: this.placeholder || this.l10n.getConstant('placeholder') }, true);
         super.render();

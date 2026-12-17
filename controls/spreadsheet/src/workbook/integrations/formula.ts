@@ -36,6 +36,13 @@ export class WorkbookFormula {
     private uniqueLTOperator: string = String.fromCharCode(142);
     private calculateInstance: Calculate;
     private sheetInfo: { visibleName: string, sheet: string, index: number }[] = [];
+    private asyncFunctionRegistry: Set<string> = new Set();
+    /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+    private pendingAsyncCells: Map<string, { promise: Promise<any>, timeout: number, evaluationToken: number, nestedFormula: string,
+        abortController?: AbortController }> = new Map();
+    private cellEvaluationTokens: Map<string, number> = new Map();
+    private calculateNowPromise: Promise<object> | null = null;
+    private calculateNowDeferred: Deferred | null = null;
     /**
      * Constructor for formula module in Workbook.
      *
@@ -293,6 +300,10 @@ export class WorkbookFormula {
             this.calculateInstance.getDependentCells().clear();
             this.calculateInstance.getFormulaInfoTable().clear();
             break;
+        case 'registerAsyncFormula':
+            /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+            this.registerAsyncFormula( <string>args.cellRef, <string>args.nestedFormula, <Promise<any>>args.promise);
+            break;
         }
     }
     private initFormulaOnImport(): void {
@@ -319,6 +330,10 @@ export class WorkbookFormula {
     }
     private addCustomFunction(functionHandler: string | Function, functionName: string, formulaDescription: string,
                               category: string, syntax?: string): void {
+        if (typeof functionHandler === 'function' && this.isAsyncFunction(functionHandler)) {
+            this.asyncFunctionRegistry.add(functionName);
+            functionHandler = this.createAsyncWrapper(functionHandler);
+        }
         this.calculateInstance.defineFunction(functionName, functionHandler, formulaDescription, category, syntax);
     }
     private updateSheetInfo(): void {
@@ -689,6 +704,12 @@ export class WorkbookFormula {
             this.refreshRandomFormula();
         }
         const updatedCell: CellModel = getCell(args.rowIndex, args.colIndex, sheet);
+        if (updatedCell) {
+            /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+            if ((updatedCell.value as any) instanceof Promise) {
+                updatedCell.value = '#BUSY!';
+            }
+        }
         if (updatedCell && formula && !args.isDependentRefresh) {
             formula = formula.toUpperCase();
             let formulaStr: string;
@@ -1082,8 +1103,13 @@ export class WorkbookFormula {
     private calculateNow(args: { sheets: SheetModel[], promise: Promise<object>, scope?: string }): void {
         const deferred: Deferred = new Deferred();
         args.promise = deferred.promise;
+        this.calculateNowPromise = deferred.promise;
+        this.calculateNowDeferred = deferred;
         let dependentCells: { [key: string]: boolean };
         const isSuspended: boolean = (this.parent as Spreadsheet).paintSuspendCount > 0;
+        const checkAsyncCompletion: () => void = (): void => {
+            this.resolveCalculateNowIfComplete();
+        };
         const initCalculate: () => void = (): void => {
             let family: CalcSheetFamilyItem; let token: string; let sheetId: string; let cellRef: string;
             const options: FormulaCalculateArgs = { isRefreshing: true, action: 'calculate' };
@@ -1111,8 +1137,7 @@ export class WorkbookFormula {
                     }
                 });
             });
-            deferred.resolve();
-            this.calculateInstance.cell = '';
+            checkAsyncCompletion();
         };
         let totalLoadCount: number = args.sheets.length;
         const loadCompleteHandler: () => void = (): void => {
@@ -1446,7 +1471,6 @@ export class WorkbookFormula {
                         sheetId: (formulaSheet || args.sheet).id, row: row, col: col, formula: prevFormula
                     });
                 }
-
                 const isManualInsertOrDelete: boolean = this.parent.calculationMode === 'Manual' && (args.isInsert || args.isDelete);
                 const formulaStr: string = (cell.formula || '').toUpperCase();
                 if (!isManualInsertOrDelete &&
@@ -1709,5 +1733,168 @@ export class WorkbookFormula {
         const refreshArgs: DefinedNameEventArgs = { name: definedName.name, scope: definedName.scope, comment: definedName.comment,
             refersTo: definedName.refersTo, cancel: false };
         this.parent.notify('actionComplete', { eventArgs: refreshArgs, action: 'refreshNamedRange' });
+    }
+
+    private isAsyncFunction(handler: Function): boolean {
+        if (typeof handler !== 'function') {
+            return false;
+        }
+        try {
+            const fnStr: string = Function.prototype.toString.call(handler);
+            if (handler.constructor && handler.constructor.name === 'AsyncFunction') {
+                return true;
+            }
+            const trimmedFn: string = fnStr.replace(/^\s+/, '');
+            if (fnStr.indexOf('__awaiter') !== -1 || fnStr.indexOf('__generator') !== -1 || trimmedFn.indexOf('async ') === 0 ||
+                trimmedFn.indexOf('async(') === 0 || fnStr.indexOf('new Promise') !== -1 || fnStr.indexOf('Promise.resolve') !== -1 ||
+                fnStr.indexOf('Promise.reject') !== -1) {
+                return true;
+            }
+            return false;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    private createAsyncWrapper(handler: Function): Function {
+        /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+        return function wrappedAsyncHandler(...args: any[]): any {
+            try {
+                /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+                const result: any = handler.apply(this, args);
+                if (result instanceof Promise) {
+                    return result;
+                }
+                return result;
+            } catch (error) {
+                return '#VALUE!';
+            }
+        };
+    }
+
+    /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+    private onAsyncResolved(cellRef: string, value: any, token: number): void {
+        /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+        const pendingEntry: { promise: Promise<any>, timeout: number, evaluationToken: number, nestedFormula: string,
+            abortController?: AbortController } | undefined = this.pendingAsyncCells.get(cellRef);
+        if (pendingEntry && pendingEntry.evaluationToken !== token) {
+            return;
+        }
+        if (pendingEntry) {
+            clearTimeout(pendingEntry.timeout);
+        }
+        const sheetIndex: number = cellRef.charAt(0) === '!' ? parseInt(cellRef.substring(1, cellRef.indexOf('!', 1)), 10) :
+            this.parent.getActiveSheet().id;
+        const sheet: SheetModel = getSheet(this.parent, sheetIndex);
+        let cellAddress: string;
+        if (cellRef.charAt(0) === '!') {
+            cellAddress = getSheetName(this.parent, sheetIndex) + '!' + cellRef.substring(cellRef.indexOf('!', 1) + 1);
+        } else {
+            cellAddress = cellRef;
+        }
+        const cellIndexes: number[] = getRangeIndexes(cellAddress);
+        const cell: CellModel = getCell(cellIndexes[0], cellIndexes[1], sheet);
+        this.pendingAsyncCells.delete(cellRef);
+        if (pendingEntry && pendingEntry.nestedFormula) {
+            this.calculateInstance.cacheAsyncFormulaResult(cellRef, pendingEntry.nestedFormula, value, token);
+            this.parent.notify(workbookFormulaOperation, {
+                action: 'refreshCalculate', value: cell.formula, rowIndex: cellIndexes[0],
+                colIndex: cellIndexes[1], sheetIndex: sheetIndex, isFormula: true,
+                isDependentRefresh: this.parent.calculationMode !== 'Manual'
+            });
+        }
+        else {
+            if (!this.pendingAsyncCells.has(cellRef)) {
+                cell.value = value;
+                this.parent.updateCellDetails(cell, cellAddress);
+                this.calculateInstance.refreshDependentCells(cellRef);
+            }
+        }
+        if (this.calculateInstance.decrementPendingCount(cellRef) === 0) {
+            this.parent.notify(workbookFormulaOperation, {
+                action: 'refreshCalculate', value: cell.formula, rowIndex: cellIndexes[0],
+                colIndex: cellIndexes[1], sheetIndex: sheetIndex, isFormula: true,
+                isDependentRefresh: this.parent.calculationMode !== 'Manual'
+            });
+        }
+    }
+
+    private onAsyncRejected(cellRef: string, error: Error, token: number): void {
+        /* eslint-disable */
+        const pendingEntry: { promise: Promise<any>, timeout: number, evaluationToken: number, nestedFormula: string,
+            abortController?: AbortController } | undefined = this.pendingAsyncCells.get(cellRef);
+        if (pendingEntry && pendingEntry.evaluationToken !== token) {
+            return;
+        }
+        if (pendingEntry) {
+            clearTimeout(pendingEntry.timeout);
+        }
+        const sheetIndex: number = cellRef.charAt(0) === '!' ? parseInt(cellRef.substring(1, cellRef.indexOf('!', 1)), 10) : 
+        this.parent.getActiveSheet().id;
+        const sheet: SheetModel = getSheet(this.parent, sheetIndex);
+        let cellAddress: string;
+        if (cellRef.charAt(0) === '!') {
+            cellAddress = getSheetName(this.parent, sheetIndex) + "!" + cellRef.substring(cellRef.indexOf('!', 1) + 1);
+        } else {
+            cellAddress = cellRef;
+        }
+        const cellIndexes: number[] = getRangeIndexes(cellAddress);
+        const cell: CellModel = getCell(cellIndexes[0], cellIndexes[1], sheet);
+        let errorCode: string = '#VALUE!';
+        if (error && error.message && error.message.includes('Timeout')) {
+            errorCode = '#TIMEOUT!';
+        }
+        if (cell) {
+            cell.value = errorCode;
+            this.parent.updateCellDetails( cell, cellAddress);
+            this.calculateInstance.refreshDependentCells(cellRef);
+        }
+        this.pendingAsyncCells.delete(cellRef);
+    }
+
+    /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+    private registerAsyncFormula(cellRef: string, nestedFormula: string, promise: Promise<any>): void {
+        /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+        if (!promise || typeof (promise as any).then !== 'function') {
+            return;
+        }
+        /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+        const previousEntry: {
+            promise: Promise<any>; timeout: number; evaluationToken: number; nestedFormula: string;
+            abortController?: AbortController;
+        } = this.pendingAsyncCells.get(cellRef);
+        if (previousEntry) {
+            clearTimeout(previousEntry.timeout);
+            if (previousEntry.abortController) {
+                previousEntry.abortController.abort();
+            }
+        }
+        const token: number = (this.cellEvaluationTokens.get(cellRef) || 0) + 1;
+        this.cellEvaluationTokens.set(cellRef, token);
+        const timeout: number = window.setTimeout((): void => {
+            const currentEntry = this.pendingAsyncCells.get(cellRef);
+            if (currentEntry && currentEntry.evaluationToken === token) {
+                this.onAsyncRejected(cellRef, new Error('Timeout'), token);
+            }
+            if (this.pendingAsyncCells.has(cellRef)) {
+                this.pendingAsyncCells.delete(cellRef);
+            }
+        }, 30000);
+        this.pendingAsyncCells.set(cellRef, { promise: promise, timeout: timeout, evaluationToken: token, nestedFormula: nestedFormula });
+        /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+        promise.then((value: any): void => {
+            this.onAsyncResolved(cellRef, value, token);
+        }).catch((error: Error): void => {
+            this.onAsyncRejected(cellRef, error, token);
+        });
+    }
+
+    private resolveCalculateNowIfComplete(): void {
+        if (this.calculateNowDeferred && this.pendingAsyncCells.size === 0) {
+            this.calculateNowDeferred.resolve();
+            this.calculateNowDeferred = null;
+            this.calculateNowPromise = null;
+            this.calculateInstance.cell = '';
+        }
     }
 }

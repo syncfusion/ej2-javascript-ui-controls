@@ -1,4 +1,4 @@
-import { RectOption, ChartLocation, appendChildElement, getElement, appendClipElement, withInBounds, logBase  } from '../../common/utils/helper';
+import { RectOption, ChartLocation, appendChildElement, getElement, appendClipElement, withInBounds, logBase, getAccessibilityX } from '../../common/utils/helper';
 import { findlElement, drawSymbol, markerAnimate, CircleOption } from '../../common/utils/helper';
 import { PathOption, Rect, Size, SvgRenderer, BaseAttibutes, CanvasRenderer } from '@syncfusion/ej2-svg-base';
 import { Chart } from '../chart';
@@ -9,7 +9,7 @@ import { Series, Points } from './chart-series';
 import { IPointRenderEventArgs } from '../../chart/model/chart-interface';
 import { pointRender } from '../../common/model/constants';
 import { MarkerExplode } from './marker-explode';
-import { getSaturationColor } from '../../common/utils/helper';
+import { getSaturationColor, isPointInBreak } from '../../common/utils/helper';
 import { ChartShape } from '../utils/enum';
 import { Axis } from '../axis/axis';
 import { VisibleRangeModel } from '../../common/model/interface';
@@ -43,7 +43,7 @@ export class Marker extends MarkerExplode {
         const redraw: boolean = series.chart.redraw;
         this.createElement(series, redraw);
         for (const point of series.points) {
-            if (point.visible && point.symbolLocations && point.symbolLocations.length) {
+            if (point.visible && point.symbolLocations && point.symbolLocations.length && !isPointInBreak(point, series)) {
                 point.symbolLocations.map((location: ChartLocation, index: number) => {
                     if (series.chart.chartAreaType === 'Cartesian' && (!series.isRectSeries || series.type.indexOf('Column') > -1) && series.type.indexOf('100') === -1 && series.type.indexOf('Range') === -1) {
                         const isVisibleOnAnyYAxis: boolean = series.chart.axisCollections
@@ -155,7 +155,7 @@ export class Marker extends MarkerExplode {
                     location, markerShape,
                     new Size(markerWidth, markerHeight),
                     imageURL, shapeOption,
-                    point.x.toString() + ':' + y.toString(), this.chart.renderer, series.clipRect
+                    String(point.x) + ':' + y.toString(), this.chart.renderer, series.clipRect
                 );
                 if (markerElement) {
                     markerElement.setAttribute('role', 'img');
@@ -163,7 +163,7 @@ export class Marker extends MarkerExplode {
                         markerElement.setAttribute('tabindex', '0');
                         markerElement.setAttribute('class', 'e-chart-focused');
                     }
-                    markerElement.setAttribute('aria-label', series.accessibility.accessibilityDescriptionFormat ? series.formatAccessibilityDescription(point, series) : (point.x + ': ' + point.y + ', ' + series.name));
+                    markerElement.setAttribute('aria-label', series.accessibility.accessibilityDescriptionFormat ? series.formatAccessibilityDescription(point, series) : (getAccessibilityX(point, series) + ': ' + point.y + ', ' + series.name));
                 }
                 appendChildElement(
                     this.chart.enableCanvas, parentElement, markerElement, redraw, true, circlePath + 'x', circlePath + 'y',

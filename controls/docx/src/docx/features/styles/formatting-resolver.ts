@@ -18,7 +18,11 @@ export type ResolvedRunFormatting = {
     readonly asciiFont: string | undefined;
     readonly hAnsiFont: string | undefined;
 };
-/** @public Style data required to resolve run formatting. */
+/**
+ * Style data required to resolve run formatting.
+ *
+ * @public
+ */
 export interface StyleFormatAccess {
     docDefaultsRunProperties(): ModeledRunProperties;
     styleRunProperties(styleId: string): ModeledRunProperties | undefined;

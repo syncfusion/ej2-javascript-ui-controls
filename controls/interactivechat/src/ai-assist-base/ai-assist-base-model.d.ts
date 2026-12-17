@@ -7,29 +7,37 @@ import {InterActiveChatBaseModel} from "../interactive-chat-base/interactive-cha
 export interface SpeechToTextSettingsModel {
 
     /**
-     * Specifies whether speech-to-text functionality is enabled.
+     * Specifies whether speech-to-text functionality is enabled in the AI AssistView component.
+     * When set to `true`, the behavior is enabled. When set to `false`, it is disabled.
      *
+     * @type {boolean}
      * @default false
      */
     enable?: boolean;
 
     /**
-     * Specifies whether interim results should be captured during speech recognition.
+     * Specifies whether interim results should be captured during speech recognition in the AI AssistView component.
+     * When set to `true`, the behavior is enabled. When set to `false`, it is disabled.
      *
+     * @type {boolean}
      * @default true
      */
     allowInterimResults?: boolean;
 
     /**
-     * Specifies the language for speech recognition using ISO language codes.
+     * Specifies the language for speech recognition using ISO language codes in the AI AssistView component.
+     * Accepts a string value.
      *
+     * @type {string}
      * @default 'en-US'
      */
     lang?: string;
 
     /**
-     * Specifies whether the speech-to-text control is disabled.
+     * Specifies whether the speech-to-text control is disabled in the AI AssistView component.
+     * When set to `true`, the behavior is enabled. When set to `false`, it is disabled.
      *
+     * @type {boolean}
      * @default false
      */
     disabled?: boolean;
@@ -44,8 +52,10 @@ export interface SpeechToTextSettingsModel {
     buttonSettings?: ButtonSettingsModel;
 
     /**
-     * Specifies whether to show tooltip for the mic button.
+     * Specifies whether to show tooltip for the mic button in the AI AssistView component.
+     * When set to `true`, the behavior is enabled. When set to `false`, it is disabled.
      *
+     * @type {boolean}
      * @default true
      */
     showTooltip?: boolean;
@@ -60,7 +70,8 @@ export interface SpeechToTextSettingsModel {
     tooltipSettings?: TooltipSettingsModel;
 
     /**
-     * Applies custom CSS classes to the speech-to-text component.
+     * Specifies applies custom CSS classes to the speech-to-text component.
+     * Accepts a string. An empty string clears the value.
      *
      * @type {string}
      * @default ''
@@ -68,8 +79,8 @@ export interface SpeechToTextSettingsModel {
     cssClass?: string;
 
     /**
-     * Stores the recognized speech transcript.
-     * This property is read-only and updated when speech recognition results are received.
+     * Specifies stores the recognized speech transcript. This property is read-only and updated when speech recognition results are received in the AI AssistView component.
+     * Accepts a string. An empty string clears the value.
      *
      * @type {string}
      * @default ''
@@ -77,31 +88,33 @@ export interface SpeechToTextSettingsModel {
     transcript?: string;
 
     /**
-     * Indicates whether the component is currently listening.
+     * Specifies indicates whether the component is currently listening.
+     * Accepts a `listeningState` value.
      *
+     * @type {SpeechToTextState}
      * @default 'Inactive'
      */
     listeningState?: SpeechToTextState;
 
     /**
-     * Event raised when speech recognition starts.
-     * Triggered when the user clicks the mic button and begins speaking.
+     * Event raised when speech recognition starts. Triggered when the user clicks the mic button and begins speaking.
+     * The handler receives the event arguments for this action.
      *
      * @event onStart
      */
     onStart?: EmitType<StartListeningEventArgs>;
 
     /**
-     * Event raised when speech recognition stops.
-     * Triggered when the user stops speaking and clicks the mic button.
+     * Event raised when speech recognition stops. Triggered when the user stops speaking and clicks the mic button.
+     * The handler receives the event arguments for this action.
      *
      * @event onStop
      */
     onStop?: EmitType<StopListeningEventArgs>;
 
     /**
-     * Event raised when the transcript changes during speech recognition.
-     * Triggered for both interim results (if enabled) and final results.
+     * Event raised when the transcript changes during speech recognition. Triggered for both interim results (if enabled) and final results.
+     * The handler receives the event arguments for this action.
      *
      * @event transcriptChanged
      */
@@ -109,6 +122,7 @@ export interface SpeechToTextSettingsModel {
 
     /**
      * Event raised when an error occurs during speech recognition.
+     * The handler receives the event arguments for this action.
      *
      * @event onError
      */
@@ -122,8 +136,8 @@ export interface SpeechToTextSettingsModel {
 export interface AIAssistBaseModel extends InterActiveChatBaseModel{
 
     /**
-     * Specifies whether the prompt response need to be added through streaming in the component.
-     * By default the response is not streamed and default value is false
+     * Specifies whether the prompt response need to be added through streaming in the component. By default the response is not streamed and default value is false.
+     * When set to `true`, the behavior is enabled. When set to `false`, it is disabled.
      *
      * @type {boolean}
      * @default false

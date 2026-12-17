@@ -6028,9 +6028,17 @@ export class TableCommand {
     public afterKeyDown(): void {
         if (this.curTable) {
             this.resizeIconPositionTime = setTimeout(() => {
+                if (!this.curTable) {
+                    return;
+                }
                 if (isNOU(this.curTable.parentElement)) {
                     this.parent.nodeSelection.restore();
-                    this.curTable = closest(this.parent.nodeSelection.range.startContainer.parentElement, 'table') as HTMLTableElement;
+                    const range: Range = this.parent.nodeSelection.range;
+                    const startParent: HTMLElement = range && range.startContainer ? range.startContainer.parentElement : null;
+                    this.curTable = startParent ? closest(startParent, 'table') as HTMLTableElement : null;
+                    if (!this.curTable) {
+                        return;
+                    }
                 }
                 this.updateResizeIconPosition();
                 if (this.tableModel.tableSelectionFeature) {

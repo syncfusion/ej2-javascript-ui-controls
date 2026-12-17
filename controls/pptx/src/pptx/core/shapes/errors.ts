@@ -67,6 +67,27 @@ export class ShapeTextError extends Error {
     }
 }
 /**
+ * Raised when a shape position or size cannot be written.
+ *
+ * @internal
+ */
+export class ShapeTransformError extends Error {
+    /** Offending part name when applicable. */
+    readonly partName: string | undefined;
+    /**
+     * @param {string} message - Human-readable description.
+     * @param {object} options - Optional part name.
+     * @param {*} options.partName - The options.partName value.
+     */
+    constructor(message: string, options: {
+        readonly partName?: string;
+    } = {}) {
+        super(message);
+        this.name = 'ShapeTransformError';
+        this.partName = options.partName;
+    }
+}
+/**
  * Raised when shape-tree walk detects a cyclic group structure.
  *
  * @remarks

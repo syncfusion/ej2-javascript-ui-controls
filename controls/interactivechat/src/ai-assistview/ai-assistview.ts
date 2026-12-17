@@ -1,143 +1,88 @@
-// eslint-disable-next-line @typescript-eslint/triple-slash-reference
-///<reference path='../ai-assist-base/ai-assist-base-model.d.ts'/>
-import { EventHandler, INotifyPropertyChanged, Property, NotifyPropertyChanges, Collection, EmitType, Event, remove, L10n, SanitizeHtmlHelper, ModuleDeclaration, isNullOrUndefined } from '@syncfusion/ej2-base';
-import { ChildProperty, getUniqueID, isNullOrUndefined as isNOU, BaseEventArgs, Complex, removeClass, addClass } from '@syncfusion/ej2-base';
-import { AIAssistViewModel, PromptModel, ResponseToolbarSettingsModel, PromptToolbarSettingsModel, AssistViewModel, AttachmentSettingsModel, FooterToolbarSettingsModel, TextToSpeechSettingsModel, MentionSettingsModel, TelemetrySettingsModel } from './ai-assistview-model';
+import { Component, INotifyPropertyChanged, NotifyPropertyChanges, Property, Complex, Collection, Event, EmitType } from '@syncfusion/ej2-base';
+import { ChildProperty, BaseEventArgs, L10n, compile, isNullOrUndefined as isNOU, getUniqueID, formatUnit, SanitizeHtmlHelper, addClass, removeClass } from '@syncfusion/ej2-base';
+import { Tooltip } from '@syncfusion/ej2-popups';
+import { BeforeUploadEventArgs, FileInfo, RemovingEventArgs } from '@syncfusion/ej2-inputs';
+import { AIAssistViewModel, PromptModel, ConversationModel, AssistUserModel, AttachmentSettingsModel } from './ai-assistview-model';
+import { TextToSpeechSettingsModel, PromptToolbarSettingsModel, ResponseToolbarSettingsModel } from './ai-assistview-model';
 import { SpeechToTextSettingsModel } from '../ai-assist-base/ai-assist-base-model';
-import { ItemModel, Toolbar, ClickEventArgs } from '@syncfusion/ej2-navigations';
-import { Mention, SelectEventArgs, FilterType, FieldSettingsModel, MentionChangeEventArgs, FieldSettings } from '@syncfusion/ej2-dropdowns';
-import { ToolbarSettings, ToolbarItem, ToolbarItemClickedEventArgs, TextState } from '../interactive-chat-base/interactive-chat-base';
+import { MentionSelectEventArgs } from '../chat-ui/chat-ui';
+import { FieldSettingsModel } from '@syncfusion/ej2-dropdowns';
+import { ToolbarItem, ToolbarSettings, ToolbarItemClickedEventArgs } from '../interactive-chat-base/interactive-chat-base';
 import { ToolbarItemModel, ToolbarSettingsModel } from '../interactive-chat-base/interactive-chat-base-model';
-import { FileInfo, Uploader, BeforeUploadEventArgs, UploadingEventArgs, RemovingEventArgs, StartListeningEventArgs, ErrorEventArgs, TranscriptChangedEventArgs, SpeechToText, StopListeningEventArgs, SpeechToTextState } from '@syncfusion/ej2-inputs';
-import { MarkdownConverter } from '@syncfusion/ej2-markdown-converter';
-import { ButtonSettings, ButtonSettingsModel, TooltipSettings, TooltipSettingsModel } from '@syncfusion/ej2-inputs';
-import { DataManager, Query } from '@syncfusion/ej2-data';
-import { Fab } from '@syncfusion/ej2-buttons';
-import { AIAssistBase, ToolbarPosition, SpeechToTextSettings } from '../ai-assist-base/ai-assist-base';
-import { ResponseBlock, TextBlock, ToolBlock, ThinkingContextItem, ThinkingBlock, ThinkingStage } from './interface';
-import { AssistThinking } from '../ai-assist-base/index';
-import { createSpinner, hideSpinner, showSpinner, Tooltip } from '@syncfusion/ej2-popups';
-
-const ASSISTHEADER: string = 'e-aiassist-header-text e-assist-view-header';
-const TELEMETRY_TOOLBAR_ITEM_CSS_CLASS: string = 'e-assist-telemetry-item';
-/* eslint-disable @typescript-eslint/no-misused-new, no-redeclare */
-interface ClipboardItem {
-    new (items: { [mimeType: string]: Blob }): ClipboardItem;
-}
-
-declare let ClipboardItem: any;
-/* eslint-enable @typescript-eslint/no-misused-new, no-redeclare */
-
-/**
- * Configures which telemetry metrics are included in generated reports.
- * Accepts one or more values from the TelemetryMetric type.
- *
- * @default []
- */
-
-export type TelemetryMetric =
-    | 'status'
-    | 'toolCalls'
-    | 'duration'
-    | 'streamingChunks'
-    | 'model'
-    | 'inputTokens'
-    | 'outputTokens'
-    | 'totalTokens'
-    | 'reasoningTokens'
-    | 'cachedInputTokens';
-
-export class TelemetrySettings extends ChildProperty<TelemetrySettings> {
-    /**
-     * Enables telemetry reporting for AI interactions.
-     * Accepts true to capture reports or false to disable telemetry.
-     *
-     * @default false
-     */
-    @Property(false)
-    public enable: boolean;
-
-    /**
-     * Specifies which telemetry metrics are included in reports.
-     * Accepts one or more values from the TelemetryMetric type.
-     *
-     * @default []
-     */
-    @Property([])
-    public metrics: TelemetryMetric[];
-
-    /**
-     * Invoked before a telemetry report is delivered.
-     * Return a report, null to suppress, or void to keep unchanged.
-     *
-     * @default null
-     */
-    @Event()
-    public beforeReport: (report: TelemetryReport) => TelemetryReport | null | void;
-}
+import { SpeechToTextSettings, ToolbarPosition } from '../ai-assist-base/ai-assist-base';
+import { renderAssistMarkdown } from '../ai-assist-base/assist-content';
+import { FooterToolbarSettingsModel } from './ai-assistview-model';
+import { AssistToolbarItemModel, AssistViewModel, VoiceSettingsModel, BudgetSettingsModel } from './ai-assistview-model';
+import { AgentModeSettingsModel, CustomAgentItemModel } from './ai-assistview-model';
+import { ContextWindowSettingsModel } from './ai-assistview-model';
+import { Runtime, ActionHandler, ActionOptions } from './core/runtime';
+import { Transport, AaspTransport, CallbackTransport, RunSink, SubAgentSink, ApprovalResult } from './core/transport';
+import { QuestionRequest, PlanRequest, PlanDecision, UiSubmission, Request } from './core/transport';
+import { VoiceAdapter, speechLang } from './dom/voice';
+import { PersistenceAdapter, MemoryPersistence, LocalPersistence } from './core/persistence';
+import { formatMessage } from './core/i18n';
+import { AGENT_DEFAULT_STRINGS } from './core/strings';
+import { createThread, addMessage, activePath, messageText, segmentsText, titleFromText, MAX_SUGGESTIONS } from './core/thread';
+import { uid, formatSize, parseFileTypes, hash } from './core/format';
+import { Config, RuntimeState, ThreadState, MessageNode, Segment, Source, ToolPart } from './core/types';
+import { RunRequest, StarterPrompt, Usage, Timing, Skill, ModelInfo, Connector, ComposerTool } from './core/types';
+import { Attachment, ConnectorTool } from './core/types';
+import { Info, BudgetOptions, BranchInfo, QueuedMessage, ConversationUsage, QuestionAnswer, PlanItemStatus, CustomAgent } from './core/types';
+import { RuntimeInteractionMode as RuntimeInteractionMode, RunSettings } from './core/types';
+import { ProviderTool, ProviderAgent, ProviderText, AGENT_RUN_SETTING_KEYS, buildToolConnectors, providerText } from './providers/base';
+import { ToolContext, displayResult } from './providers/base';
+import { McpServer, buildOpenAIBuiltInConnectors } from './providers/openai';
+import { CompositeTransport, ProviderEntry } from './providers/composite';
+import { UiSpec, UiPart, DiffPart, MessagePart, CheckpointPart, ReasoningPart, FilePart } from './core/types';
+import { ContextUsage, CONTEXT_DEFAULTS } from './core/usage';
+import { MarkdownHydrator, Loaders } from './dom/hydrate';
+import { h, icon, iconButton, assistantMark, copyText, isTouch, FocusScope } from './dom/util';
+import { Context, ViewOptions, CanvasRequest, CustomItem, ToastAction } from './views/context';
+import { Menu } from './views/menu';
+import { ThreadView } from './views/thread';
+import { ShellView, ShellNavItem, openExportMenu } from './views/shell';
+import { exportAgentThread, canExportAgentThread } from './core/export';
+import { ConnectorsView } from './views/connectors-view';
+import { Announcer, Toaster, Dialogs, Drawers, Popovers, createTooltips, dropOverlay } from './views/overlays';
+import { PromptChangedEventArgs, AttachmentRequestHeader } from './ai-assistview-interfaces';
+import { BeforeAttachmentUploadEventArgs, AttachmentRemovingEventArgs } from './ai-assistview-interfaces';
+import { AttachmentClickEventArgs, PromptRequestEventArgs, PromptFile } from './ai-assistview-interfaces';
+import { ResponseWriter, CustomConnectorAddEventArgs, AssistMessageSendEventArgs } from './ai-assistview-interfaces';
+import { AssistEventArgs, ResponseEventArgs, StopRespondingEventArgs, ConversationAction } from './ai-assistview-interfaces';
+import { ConversationEventArgs, ViewChangeEventArgs, UiActionEventArgs } from './ai-assistview-interfaces';
+import { CheckpointRestoreEventArgs, SteerRequestEventArgs, ConversationData } from './ai-assistview-interfaces';
+import { ResponseDetails, ConversationStorage, ToolUIConfig } from './ai-assistview-interfaces';
+export * from './ai-assistview-interfaces';
 
 /**
- * Provides optional telemetry metadata for a response.
- * Accepts model information, token usage details, and custom attributes.
- */
-export interface TelemetryData {
-    model?: string;
-    inputTokens?: number;
-    outputTokens?: number;
-    reasoningTokens?: number;
-    cachedInputTokens?: number;
-    customAttributes?: Record<string, string | number | boolean | null>;
-}
-
-/**
- * Represents telemetry details collected for a request.
- */
-export interface TelemetryReport {
-    status: 'completed' | 'cancelled';
-    toolCalls?: number;
-    duration?: number;
-    streamingChunks?: number;
-    model?: string;
-    inputTokens?: number;
-    outputTokens?: number;
-    totalTokens?: number;
-    reasoningTokens?: number;
-    cachedInputTokens?: number;
-    customAttributes?: Record<string, string | number | boolean | null>;
-}
-/**
- * The prompts property maps the list of the prompts and binds the data to the suggestions.
+ * One prompt/response pair used to seed a thread (EJ-COMPAT-02).
  */
 export class Prompt extends ChildProperty<Prompt> {
     /**
      * Specifies the prompt text.
-     * Represents the text used for prompting user input.
      *
-     * @type {string}
      * @default null
      */
     @Property(null)
     public prompt: string;
 
     /**
-     * Specifies the response associated with the prompt.
-     * Represents the text that provides the response to the prompt.
+     * Specifies the Markdown response.
      *
-     * @type {string}
      * @default ''
      */
     @Property('')
     public response: string;
 
     /**
-     * Indicates if the response is considered helpful.
-     * Represents the state of whether the generated response is useful or not.
+     * Specifies earlier responses for the same prompt; each becomes a sibling branch. An entry is the Markdown response, or an
+     * object with its own `reasoning`, `sources`, `suggestions`, rating and metrics (the values of this prompt apply to `response` only).
      *
-     * @type {boolean | null}
      * @default null
+     * @aspType List<RegeneratedResponse>
      */
     @Property(null)
-    public isResponseHelpful: boolean;
+    public regeneratedResponses: (string | RegeneratedResponse)[];
 
     /**
      * Specifies the list of files attached within the AI assist view.
@@ -151,216 +96,297 @@ export class Prompt extends ChildProperty<Prompt> {
     public attachedFiles: FileInfo[];
 
     /**
-     * Optional list of regenerated responses.
-     * When provided, response navigation will be enabled.
+     * Specifies follow-up suggestions of the response.
+     *
+     * @default []
      */
-    @Property(null)
-    public regeneratedResponses: string[];
+    @Property([])
+    public suggestions: string[];
 
     /**
-     * Specifies the list of block responses within the AI assist view.
-     * This property accepts an array of `ResponseBlock` objects that represent the response to be added.
-     * By providing these blocks, the response will be rendered as tool, text or thinking block.
+     * Specifies the sources cited by the response.
      *
-     * @type {ResponseBlock}
      * @default null
      */
     @Property(null)
-    public blocks: ResponseBlock[];
+    public sources: Source[];
 
     /**
-     * Specifies the collection of mention configurations available in the prompt.
-     * Accepts an array of mention items with trigger characters and associated data.
+     * Specifies whether the response was rated helpful (true), unhelpful (false) or not rated (null).
      *
-     * @type {MentionItems}
      * @default null
      */
     @Property(null)
-    public mentions: MentionItems[];
-
-}
-
-/**
- * Specifies the type of assist view.
- */
-export enum AssistViewType {
-    /**
-     * Represents the default assist view type.
-     */
-    Assist = 'Assist',
-    /**
-     * Represents a custom assist view type.
-     */
-    Custom = 'Custom'
-}
-
-/**
- * Configuration for registering a custom tool UI in AIAssistView.
- * Allows to define how a tool UI should be rendered and interactive.
- */
-export interface ToolUIConfig {
-    /**
-     * The unique name of the tool.
-     */
-    toolName: string;
+    public isResponseHelpful: boolean;
 
     /**
-     * Template function that returns HTML string for rendering the tool.
-     * Receives the tool UI arguments (props) and should return an HTML string.
+     * Specifies the reasons of an unhelpful rating: `notFactual`, `didntFollow`, `wrongTool`, `tooLong`, `formatting`.
      *
-     * @angularType string | object
-     * @reactType string | function | JSX.Element
-     * @vueType string | function
-     * @aspType string
+     * @default null
      */
-    template: string | Function;
+    @Property(null)
+    public feedbackReasons: string[];
 
     /**
-     * Optional callback invoked after the tool UI is rendered into the DOM.
-     * Use this to attach event listeners or perform post-render setup.
+     * Specifies the comment of an unhelpful rating.
      *
-     * @param container - The DOM element containing the rendered tool
-     * @param args - The tool UI arguments (props) passed from AI
+     * @default null
      */
-    handler?: (container: HTMLElement, args: Object) => void;
+    @Property(null)
+    public feedbackComment: string;
+
+    /**
+     * Specifies the reasoning summary (Markdown) shown above the response.
+     *
+     * @default null
+     */
+    @Property(null)
+    public reasoning: string;
+
+    /**
+     * Specifies how long the model reasoned, in milliseconds (the reasoning reads "Thought" when it is not set).
+     *
+     * @default null
+     */
+    @Property(null)
+    public reasoningDuration: number;
+
+    /**
+     * Specifies the token usage of the response, shown in the response details.
+     *
+     * @default null
+     */
+    @Property(null)
+    public usage: Usage;
+
+    /**
+     * Specifies the timing of the response (`durationMs`, `ttftMs`, `streamMs`), shown in the response details.
+     *
+     * @default null
+     */
+    @Property(null)
+    public timing: Timing;
+
+    /**
+     * Specifies the model that wrote the response (model id).
+     *
+     * @default null
+     */
+    @Property(null)
+    public model: string;
 }
 
-/**
- * Mention item configuration for context selection using trigger characters.
- * Defines the trigger character and its associated item data.
- */
-export interface MentionItems {
+/** An earlier version of a seeded response (`Prompt.regeneratedResponses`) with its own details. */
+export interface RegeneratedResponse {
     /**
-     * Specifies the data mapping configuration associated with the mention.
-     * Accepts field settings used to resolve and display mention items.
-     */
-    itemData: FieldSettingsModel;
-
-    /**
-     * Specifies the character that activates the mention suggestions.
-     * Accepts a single trigger character such as '@', '#', or '/'.
-     */
-    mentionChar: string;
-}
-
-/**
- * The assistView property maps the customized AiAssistView.
- */
-export class AssistView extends ChildProperty<AssistView> {
-    /**
-     * Specifies the type of the assist view.
-     *
-     * @isenumeration true
-     * @default AssistViewType.Assist
-     * @asptype AssistViewType
-     */
-    @Property('Assist')
-    public type: string | AssistViewType;
-
-    /**
-     * Specifies the name of the assist view.
-     * Represents the name displayed in the assist view.
+     * Specifies the Markdown text of this response version.
+     * This is the answer shown when the version is selected.
      *
      * @type {string}
+     */
+    response: string;
+
+    /**
+     * Sanitized HTML of `response` when it was already converted. Not stored.
+     *
+     * @hidden
+     */
+    html?: string;
+
+    /**
+     * Specifies the reasoning summary for this response version.
+     * Accepts Markdown. When omitted, no reasoning is stored.
+     *
+     * @type {string}
+     */
+    reasoning?: string;
+
+    /**
+     * Specifies how long the model reasoned, in milliseconds.
+     * When omitted, no duration is stored for this version.
+     *
+     * @type {number}
+     */
+    reasoningDuration?: number;
+
+    /**
+     * Specifies the sources cited by this response version.
+     * Each item is a `Source` shown with the answer.
+     *
+     * @type {Source[]}
+     */
+    sources?: Source[];
+
+    /**
+     * Specifies the follow-up suggestions for this response version.
+     * Each item is the text of one suggestion.
+     *
+     * @type {string[]}
+     */
+    suggestions?: string[];
+
+    /**
+     * Specifies whether the user marked this response version as helpful.
+     * `true` when helpful, `false` when not, omitted when not rated.
+     *
+     * @type {boolean}
+     */
+    isResponseHelpful?: boolean;
+
+    /**
+     * Specifies the reasons the user selected for the feedback.
+     * Each item is one selected reason.
+     *
+     * @type {string[]}
+     */
+    feedbackReasons?: string[];
+
+    /**
+     * Specifies the free-text feedback comment for this response version.
+     * When omitted, no comment is stored.
+     *
+     * @type {string}
+     */
+    feedbackComment?: string;
+
+    /**
+     * Specifies the token usage recorded for this response version.
+     * Holds the `Usage` counts reported with the answer.
+     *
+     * @type {Usage}
+     */
+    usage?: Usage;
+
+    /**
+     * Specifies the timing recorded for this response version.
+     * Holds the `Timing` values reported with the answer.
+     *
+     * @type {Timing}
+     */
+    timing?: Timing;
+
+    /**
+     * Specifies the model id that produced this response version.
+     * When omitted, no model is stored.
+     *
+     * @type {string}
+     */
+    model?: string;
+}
+
+/** One prompt of a stored conversation (`ConversationData.prompts`), in the shape of `Prompt`. */
+export interface ConversationPromptData extends RegeneratedResponse {
+    /**
+     * Specifies the prompt text of this stored turn.
+     * The open answer is `response`; earlier versions are `regeneratedResponses`.
+     *
+     * @type {string}
+     */
+    prompt: string;
+    /** The other versions of the response, oldest first (the open one is `response`). */
+    regeneratedResponses?: (string | RegeneratedResponse)[];
+    /** The files shown with this prompt (`FileInfo[]`); they are displayed only and never uploaded. */
+    attachedFiles?: FileInfo[];
+}
+
+/**
+ * A saved conversation used to seed the thread list (EJ-COMPAT-02).
+ */
+export class Conversation extends ChildProperty<Conversation> {
+    /**
+     * Specifies the conversation id.
+     *
      * @default ''
      */
     @Property('')
-    public name: string;
+    public id: string;
 
     /**
-     * Specifies the icon CSS for the assist view.
-     * Represents the CSS class for the icon of the assist view.
+     * Specifies the title.
      *
-     * @type {string}
-     * @default null
+     * @default ''
      */
-    @Property()
+    @Property('')
+    public title: string;
+
+    /**
+     * Specifies the last activity time (ISO string or timestamp).
+     *
+     * @default ''
+     */
+    @Property('')
+    public time: string;
+
+    /**
+     * Specifies whether the conversation is pinned.
+     *
+     * @default false
+     */
+    @Property(false)
+    public isPinned: boolean;
+
+    /**
+     * Specifies whether the conversation is archived.
+     *
+     * @default false
+     */
+    @Property(false)
+    public isArchived: boolean;
+
+    /**
+     * Specifies the prompts of the conversation.
+     *
+     * @default []
+     */
+    @Collection<PromptModel>([], Prompt)
+    public prompts: PromptModel[];
+}
+
+/**
+ * The signed-in user.
+ */
+export class AssistUser extends ChildProperty<AssistUser> {
+    /**
+     * Specifies the display name used in the greeting and user menu.
+     *
+     * @default ''
+     */
+    @Property('')
+    public userName: string;
+
+    /**
+     * Specifies the avatar initials.
+     *
+     * @default ''
+     */
+    @Property('')
+    public initials: string;
+
+    /**
+     * Specifies the subtitle under the name (organization, plan).
+     *
+     * @default ''
+     */
+    @Property('')
+    public organization: string;
+
+    /**
+     * Specifies the user's mark in the sidebar: an image URL (http(s), `data:image/`, `blob:` or a path such as
+     * `./me.png`) or icon CSS classes such as `e-icons e-assist-user`. When empty, the initials are shown.
+     *
+     * @default ''
+     */
+    @Property('')
     public iconCss: string;
-
-    /**
-     * Specifies the template for the view of the assist view.
-     * Represents the template for rendering the view, which can be a string or a function.
-     *
-     * @default ''
-     * @angularType string | object
-     * @reactType string | function | JSX.Element
-     * @vueType string | function
-     * @aspType string
-     */
-    @Property()
-    public viewTemplate: string | Function;
 }
 
 /**
- * Configuration settings for rendering Text-to-Speech in the AssistView.
- * This property holds the settings required to control speech synthesis behavior.
- *
- */
-export class TextToSpeechSettings extends ChildProperty<TextToSpeechSettings> {
-
-    /**
-     * Specifies the language used for text-to-speech synthesis.
-     * Accepts valid ISO language codes such as 'en-US', 'fr-FR', or 'de-DE'.
-     *
-     * @default 'en-US'
-     */
-    @Property('en-US')
-    public language: string;
-
-    /**
-     * Specifies the pitch of the synthesized voice.
-     * Accepts numeric values typically between 0 (low) and 2 (high).
-     *
-     * @default 1
-     */
-    @Property(1)
-    public speechPitch: number;
-
-    /**
-     * Specifies the speaking rate of the synthesized voice.
-     * Accepts numeric values typically between 0.1 (slow) and 10 (fast).
-     *
-     * @default 1
-     */
-    @Property(1)
-    public speechRate: number;
-
-    /**
-     * Specifies the text content to be converted into speech.
-     * Accepts plain string input for synthesis.
-     *
-     * @default ''
-     */
-    @Property('')
-    public inputText: string;
-
-    /**
-     * Specifies the voice used for speech synthesis.
-     * Must be a valid SpeechSynthesisVoice from speechSynthesis.getVoices().
-     *
-     * @default null
-     */
-    @Property(null)
-    public voice: SpeechSynthesisVoice;
-
-    /**
-     * Specifies the volume level of the synthesized voice.
-     * Accepts numeric values between 0 (mute) and 1 (maximum).
-     *
-     * @default 1
-     */
-    @Property(1)
-    public volume: number;
-}
-
-/**
- * Represents settings for managing file attachments in the AI Assist View.
- * Includes configuration for URLs, file types, and size limitations.
+ * Attachment settings (AV-CMP-02).
  */
 export class AttachmentSettings extends ChildProperty<AttachmentSettings> {
-
     /**
-     * Specifies the URL to save the uploaded files.
+     * Specifies the EJ2 Uploader-compatible URL for multipart POST uploads (field `UploadFiles`).
+     * A JSON response may provide `fileId`, `fileName`, or `FileName`; otherwise the filename is used.
      *
      * @type {string}
      * @default ''
@@ -369,7 +395,8 @@ export class AttachmentSettings extends ChildProperty<AttachmentSettings> {
     public saveUrl: string;
 
     /**
-     * Specifies the URL to remove the files from the server.
+     * Specifies the EJ2 Uploader-compatible URL called with a multipart POST when a file is removed.
+     * The `UploadFiles` field contains the raw file when available, otherwise its stored identifier or filename.
      *
      * @type {string}
      * @default ''
@@ -378,7 +405,8 @@ export class AttachmentSettings extends ChildProperty<AttachmentSettings> {
     public removeUrl: string;
 
     /**
-     * Specifies the allowed file types for attachments.
+     * Specifies the allowed file types as a comma-separated list of extensions, MIME types, or patterns.
+     * Use `*` to allow any type. An empty value uses the built-in list. The file picker uses the same value for `accept`, and a rejected file's message lists the allowed types.
      *
      * @type {string}
      * @default ''
@@ -387,29 +415,44 @@ export class AttachmentSettings extends ChildProperty<AttachmentSettings> {
     public allowedFileTypes: string;
 
     /**
-     * Specifies the maximum file size allowed for attachments in bytes.
+     * Specifies the maximum size of one file in bytes. Values that are not positive use the default.
      *
-     * @type {number}
-     * @default 2000000
+     * @default 20971520
      */
-    @Property(2000000)
+    @Property(20971520)
     public maxFileSize: number;
 
     /**
-     * Specifies the maximum number of attachments allowed per prompt.
-     * Limits the number of files that can be uploaded and attached to a single prompt.
-     * Must be a positive integer.
+     * Specifies the maximum number of files per message (failed uploads do not count). Values that are not positive use the default.
      *
-     * @type {number}
-     * @default 10
+     * @default 5
      */
-    @Property(10)
+    @Property(5)
     public maximumCount: number;
 
     /**
-     * Specifies a custom template for rendering attachments in footer and assistview.
-     * Accepts a string or function to define the HTML structure or rendering logic for attachments (e.g., thumbnails, icons, file metadata).
-     * If not provided, the default attachments will be rendered.
+     * Specifies the largest image (bytes) that gets a preview thumbnail in the prompt input before it is uploaded. 0 shows no
+     * local previews (a thumbnail returned by the upload is still shown).
+     *
+     * @default 4194304
+     */
+    @Property(4194304)
+    public thumbnailMaxFileSize: number;
+
+    /**
+     * Fires when the user clicks an attachment in the composer or a sent message.
+     * The callback receives the file and originating click event.
+     *
+     * @param {AttachmentClickEventArgs} args - Contains the clicked file and originating click event.
+     * @event attachmentClick
+     */
+    @Event()
+    public attachmentClick: EmitType<AttachmentClickEventArgs>;
+
+    /**
+     * Specifies a custom template for rendering attachments in the footer and in sent messages.
+     * Accepts a string or a function. An empty value renders the default attachment.
+     * The template context is `{ selectedFile }`, an `Attachment` with `name`, `size`, `type`, `status`, `fileId`, `thumbnailUrl`, and `error`.
      *
      * @default ''
      * @angularType string | object | HTMLElement
@@ -418,20 +461,373 @@ export class AttachmentSettings extends ChildProperty<AttachmentSettings> {
      * @aspType string
      */
     @Property('')
-    public attachmentTemplate : string | Function;
-
-    /**
-     * Event raised when a attachment item is clicked in the assistview component either before sending or after the attachment is sent.
-     *
-     * @event attachmentClick
-     */
-    @Event()
-    public attachmentClick: EmitType<AttachmentClickEventArgs>;
+    public attachmentTemplate: string | Function;
 }
 
+/**
+ * Context window indicator settings (AV-CMP-05).
+ */
+export class ContextWindowSettings extends ChildProperty<ContextWindowSettings> {
+    /**
+     * Specifies whether the prompt input shows how much of the model's context window the conversation uses.
+     * When set to `true`, the behavior is enabled. When set to `false`, it is disabled.
+     *
+     * @type {boolean}
+     * @default true
+     */
+    @Property(true)
+    public enable: boolean;
+
+    /**
+     * Specifies the share of the context window (0–1) from which the indicator warns that the chat is getting long.
+     *
+     * @default 0.7
+     */
+    @Property(0.7)
+    public warningThreshold: number;
+
+    /**
+     * Specifies the share of the context window (0–1) from which the chat counts as almost full.
+     *
+     * @default 0.9
+     */
+    @Property(0.9)
+    public nearFullThreshold: number;
+
+    /**
+     * Specifies the context window (tokens) used for models without `contextWindow`.
+     *
+     * @default 128000
+     */
+    @Property(128000)
+    public defaultContextWindow: number;
+}
 
 /**
- * The promptToolbarSettings property maps the list of the promptToolbarSettings and binds the data to the prompt.
+ * Read-aloud settings (AV-CONV-08).
+ */
+export class TextToSpeechSettings extends ChildProperty<TextToSpeechSettings> {
+    /**
+     * Specifies the speech language.
+     *
+     * @default 'en-US'
+     */
+    @Property('en-US')
+    public language: string;
+
+    /**
+     * Specifies the pitch (0–2).
+     *
+     * @default 1
+     */
+    @Property(1)
+    public speechPitch: number;
+
+    /**
+     * Specifies the rate (0.1–10).
+     *
+     * @default 1
+     */
+    @Property(1)
+    public speechRate: number;
+
+    /**
+     * Specifies the text content to be converted into speech. Accepts plain string input for synthesis.
+     *
+     * @default ''
+     */
+    @Property('')
+    public inputText: string;
+
+    /**
+     * Specifies the volume (0–1).
+     *
+     * @default 1
+     */
+    @Property(1)
+    public volume: number;
+
+    /**
+     * Specifies the voice.
+     *
+     * @default null
+     */
+    @Property(null)
+    public voice: SpeechSynthesisVoice;
+}
+
+/**
+ * One custom agent offered in the composer mode menu.
+ */
+export class CustomAgentItem extends ChildProperty<CustomAgentItem> {
+    /**
+     * Specifies the agent id.
+     *
+     * @default ''
+     */
+    @Property('')
+    public id: string;
+
+    /**
+     * Specifies the name shown in the mode menu.
+     *
+     * @default ''
+     */
+    @Property('')
+    public name: string;
+
+    /**
+     * Specifies the description shown under the name.
+     *
+     * @default ''
+     */
+    @Property('')
+    public description: string;
+
+    /**
+     * Specifies CSS classes for the agent's icon. The Agent mode icon is used when empty.
+     *
+     * @default ''
+     */
+    @Property('')
+    public iconCss: string;
+
+    /**
+     * Specifies tool ids this agent may call. Empty means no tools.
+     *
+     * @default []
+     */
+    @Property([])
+    public tools: string[];
+
+    /**
+     * Specifies system instructions of the agent.
+     *
+     * @default ''
+     */
+    @Property('')
+    public instructions: string;
+}
+
+/**
+ * Built-in agent interaction modes. A custom agent name may also be assigned to `selectedMode`.
+ */
+export enum InteractionMode {
+    /**
+     * Answers questions without editing files or running commands.
+     */
+    Ask = 'Ask',
+    /**
+     * Executes tasks, edits files, and runs commands.
+     */
+    Agent = 'Agent',
+    /**
+     * Researches and designs an approach before making changes.
+     */
+    Plan = 'Plan'
+}
+
+/**
+ * Agent mode settings: whether the mode button is shown, which mode is selected, and the custom agents in the menu.
+ */
+export class AgentModeSettings extends ChildProperty<AgentModeSettings> {
+    /**
+     * Specifies whether the agent mode button is shown and mode selection works. When false, the assistant stays in the
+     * default agent behavior. The plan function stays available in Agent and Plan.
+     *
+     * @default false
+     */
+    @Property(false)
+    public enable: boolean;
+
+    /**
+     * Specifies custom agents offered in the mode menu. Each item has `id`, `name`, `description`, `iconCss`,
+     * `tools` and `instructions`. A name of Agent, Ask or Plan replaces that built-in item.
+     *
+     * @default []
+     */
+    @Collection<CustomAgentItemModel>([], CustomAgentItem)
+    public customAgents: CustomAgentItemModel[];
+
+    /**
+     * Specifies the selected mode: `InteractionMode`, or the name of a custom agent. A custom agent name matches
+     * without regard to case. Ids are not accepted.
+     *
+     * @isenumeration true
+     * @default InteractionMode.Agent
+     * @aspDefaultValue InteractionMode.Agent
+     * @aspType InteractionMode
+     */
+    @Property(InteractionMode.Agent)
+    public selectedMode: InteractionMode | string;
+}
+
+/**
+ * Voice mode settings (live voice conversation).
+ */
+export class VoiceSettings extends ChildProperty<VoiceSettings> {
+    /**
+     * Specifies whether the prompt input offers voice mode: a live voice conversation that listens,
+     * answers aloud and listens again.
+     *
+     * @default false
+     */
+    @Property(false)
+    public enable: boolean;
+
+    /**
+     * Specifies the language of recognition and speech (BCP 47). Empty uses the browser language,
+     * so Tamil, English, or any other language the browser reports is accepted. `en-US` is only
+     * the last fallback when the browser reports no language.
+     *
+     * @default ''
+     */
+    @Property('')
+    public language: string;
+
+    /**
+     * Specifies the speech rate (0.1–10).
+     *
+     * @default 1
+     */
+    @Property(1)
+    public speechRate: number;
+
+    /**
+     * Specifies the speech pitch (0–2).
+     *
+     * @default 1
+     */
+    @Property(1)
+    public speechPitch: number;
+
+    /**
+     * Specifies the name of the `speechSynthesis` voice. Empty uses the default voice of the language.
+     *
+     * @default ''
+     */
+    @Property('')
+    public voiceName: string;
+
+    /**
+     * Specifies the pause, in milliseconds, after which what the user said is sent.
+     *
+     * @default 1200
+     */
+    @Property(1200)
+    public silenceTimeout: number;
+
+    /**
+     * Specifies whether speaking while the assistant talks interrupts it. Use with headphones; speakers can trigger it.
+     *
+     * @default false
+     */
+    @Property(false)
+    public allowBargeIn: boolean;
+
+    /**
+     * Specifies a custom speech adapter (`VoiceAdapter`: `supported`, `listen`, `stopListening`, `speak`, `stopSpeaking`),
+     * for example for a realtime speech service. When null, the browser's Web Speech API is used.
+     *
+     * @default null
+     */
+    @Property(null)
+    public adapter: VoiceAdapter;
+}
+
+/**
+ * Token and cost limits. A limit of 0 is not enforced. Costs need `pricing` on the models.
+ */
+export class BudgetSettings extends ChildProperty<BudgetSettings> {
+    /**
+     * Specifies the output tokens of one response; the response stops when it reaches them.
+     *
+     * @default 0
+     */
+    @Property(0)
+    public maxResponseTokens: number;
+
+    /**
+     * Specifies the cost of one response; the response stops when it reaches it.
+     *
+     * @default 0
+     */
+    @Property(0)
+    public maxResponseCost: number;
+
+    /**
+     * Specifies the tokens of a conversation; sending is blocked when it reaches them.
+     *
+     * @default 0
+     */
+    @Property(0)
+    public maxConversationTokens: number;
+
+    /**
+     * Specifies the cost of a conversation; sending is blocked when it reaches it.
+     *
+     * @default 0
+     */
+    @Property(0)
+    public maxConversationCost: number;
+
+    /**
+     * Specifies the share (0–1) of a limit at which a warning shows.
+     *
+     * @default 0.8
+     */
+    @Property(0.8)
+    public warnAt: number;
+
+    /**
+     * Specifies the currency symbol shown with costs.
+     *
+     * @default '$'
+     */
+    @Property('$')
+    public currency: string;
+}
+
+/**
+ * A custom action-bar button.
+ */
+export class AssistToolbarItem extends ChildProperty<AssistToolbarItem> {
+    /**
+     * Specifies the item id passed to `itemClicked`.
+     *
+     * @default ''
+     */
+    @Property('')
+    public id: string;
+
+    /**
+     * Specifies the icon CSS classes of the toolbar item.
+     * Classes that match a default item (`e-icons e-assist-copy`, `e-icons e-assist-audio` and the like) keep that item's action.
+     *
+     * @default ''
+     */
+    @Property('')
+    public iconCss: string;
+
+    /**
+     * Specifies the tooltip and accessible name.
+     *
+     * @default ''
+     */
+    @Property('')
+    public tooltip: string;
+
+    /**
+     * Specifies extra CSS classes.
+     *
+     * @default ''
+     */
+    @Property('')
+    public cssClass: string;
+}
+
+/**
+ * The promptToolbarSettings property maps the list of the prompt toolbar items and binds the data to the prompt.
  */
 export class PromptToolbarSettings extends ChildProperty<PromptToolbarSettings> {
     /**
@@ -449,11 +845,10 @@ export class PromptToolbarSettings extends ChildProperty<PromptToolbarSettings> 
      * Specifies the collection of toolbar items in the prompt toolbar of the AIAssistView component.
      * Represents the list of items to be displayed in the toolbar.
      *
-     * @type {ToolbarItemModel[]}
-     * @default null
+     * @default []
      */
-    @Collection<ToolbarItemModel>([], ToolbarItem)
-    public items: ToolbarItemModel[];
+    @Collection<AssistToolbarItemModel>([], AssistToolbarItem)
+    public items: AssistToolbarItemModel[];
 
     /**
      * Event raised when a toolbar item is clicked in the prompt toolbar of the AIAssistView component.
@@ -465,7 +860,41 @@ export class PromptToolbarSettings extends ChildProperty<PromptToolbarSettings> 
 }
 
 /**
- * The responseToolbarSettings property maps the list of the responseToolbarSettings and binds the data to the output items.
+ * The footerToolbarSettings property renders the prompt footer controls in a toolbar and adds custom items to it.
+ */
+export class FooterToolbarSettings extends ChildProperty<FooterToolbarSettings> {
+    /**
+     * Specifies the position of the footer toolbar.
+     * `Bottom` keeps the multiline input on its own row with the toolbar below it. `Inline` uses one row (input between
+     * the left and right items) until attachments, a quote, tool pills, a narrow width, a line break or overflowing text expand it.
+     *
+     * @isenumeration true
+     * @default ToolbarPosition.Bottom
+     * @asptype ToolbarPosition
+     */
+    @Property('Bottom')
+    public toolbarPosition: ToolbarPosition | string;
+
+    /**
+     * Specifies the custom footer toolbar items. Items with `align` Left are placed after the add button; the others
+     * before the built-in right controls.
+     *
+     * @default []
+     */
+    @Collection<ToolbarItemModel>([], ToolbarItem)
+    public items: ToolbarItemModel[];
+
+    /**
+     * Event raised when a footer toolbar item (custom or built-in) is clicked. Set `cancel` to stop the built-in action.
+     *
+     * @event itemClick
+     */
+    @Event()
+    public itemClick: EmitType<ToolbarItemClickedEventArgs>;
+}
+
+/**
+ * The responseToolbarSettings property maps the list of the response toolbar items and binds the data to the output items.
  */
 export class ResponseToolbarSettings extends ChildProperty<ResponseToolbarSettings> {
     /**
@@ -483,11 +912,10 @@ export class ResponseToolbarSettings extends ChildProperty<ResponseToolbarSettin
      * Specifies the collection of toolbar items in the response toolbar of the AIAssistView component.
      * Represents an array of items that are rendered in the toolbar, allowing for customization and interaction within the response section.
      *
-     * @type {ToolbarItemModel[]}
-     * @default null
+     * @default []
      */
-    @Collection<ToolbarItemModel>([], ToolbarItem)
-    public items: ToolbarItemModel[];
+    @Collection<AssistToolbarItemModel>([], AssistToolbarItem)
+    public items: AssistToolbarItemModel[];
 
     /**
      * Event raised when a toolbar item is clicked in the response toolbar of the AIAssistView component.
@@ -499,708 +927,619 @@ export class ResponseToolbarSettings extends ChildProperty<ResponseToolbarSettin
 }
 
 /**
- * Represents a toolbar item model in the AIAssistview component.
+ * Specifies the type of assist view.
  */
-export class FooterToolbarSettings extends ChildProperty<FooterToolbarSettings> {
-
+export enum AssistViewType {
     /**
-     * Specifies the position of the footer toolbar in the editor.
-     * This property determines whether the toolbar is rendered inline with the content or at the bottom of the edit area.
-     *
-     * @isenumeration true
-     * @default ToolbarPosition.Inline
-     * @asptype ToolbarPosition
+     * Represents the default assist view type.
      */
-    @Property('Inline')
-    public toolbarPosition: ToolbarPosition | string;
-
+    Assist = 'Assist',
     /**
-     * Specifies the collection of toolbar items in the footer toolbar of the AIAssistView component.
-     * Represents the list of items to be displayed in the toolbar.
-     *
-     * @type {ToolbarItemModel[]}
-     * @default null
+     * Represents a custom assist view type.
      */
-    @Collection<ToolbarItemModel>([], ToolbarItem)
-    public items: ToolbarItemModel[];
-
-    /**
-     * Event raised when a toolbar item is clicked in the footer toolbar of the AIAssistView component.
-     *
-     * @event itemClick
-     */
-    @Event()
-    public itemClick: EmitType<ToolbarItemClickedEventArgs>;
+    Custom = 'Custom'
 }
 
 /**
- * Configuration settings for rendering mention in the AssistView.
- * Specifies the data source, filtering options, popup settings, and templates for mention interactions.
+ * A custom view shown from the sidebar navigation (EJ-VIEW-01).
  */
-export class MentionSettings extends ChildProperty<MentionSettings> {
+export class AssistView extends ChildProperty<AssistView> {
     /**
-     * Specifies the character used to trigger mention suggestions.
-     * Accepts a single character such as '@', '#', or '/'.
+     * Specifies the type of the assist view.
      *
-     * @type {string}
+     * @isenumeration true
+     * @default AssistViewType.Assist
+     * @aspType AssistViewType
+     */
+    @Property('Assist')
+    public type: string | AssistViewType;
+
+    /**
+     * Specifies the navigation label.
+     *
      * @default ''
      */
     @Property('')
-    public mentionChar: string;
+    public name: string;
 
     /**
-     * Specifies the data source used to populate mention suggestions.
-     * Accepts local collections, DataManager instances, or remote data sources.
+     * Specifies a built-in icon name or icon CSS classes.
      *
-     * @default []
+     * @default ''
      */
-    @Property([])
-    public dataSource: string[] | DataManager | { [key: string]: Object }[] | number[] | boolean[];
+    @Property('')
+    public iconCss: string;
 
     /**
-     * Specifies the field mappings for the mention data source.
-     * Maps data fields used for displaying and identifying mention items.
+     * Specifies the content template.
      *
-     * @type {FieldSettingsModel}
-     * @default { text: 'text', value: 'id' }
-     */
-    @Complex<FieldSettingsModel>({ text: 'text', value: 'id' }, FieldSettings)
-    public fields: FieldSettingsModel;
-
-    /**
-     * Specifies the query used to retrieve and filter mention data.
-     * Applies additional data operations to the configured data source.
-     *
-     * @type {Query}
-     * @default null
-     */
-    @Property(null)
-    public query: Query;
-
-    /**
-     * Specifies the filtering type used for matching suggestion items.
-     * Accepts filtering options such as Contains, StartsWith, or EndsWith.
-     *
-     * @type {FilterType}
-     * @default 'Contains'
-     */
-    @Property('Contains')
-    public filterType: FilterType;
-
-    /**
-     * Specifies whether matching characters are highlighted in mention suggestions.
-     * When enabled, matched text is visually emphasized in the popup list.
-     *
-     * @type {boolean}
-     * @default false
-     */
-    @Property(false)
-    public highlight: boolean;
-
-    /**
-     * Specifies whether the mention character is displayed in the rendered mention item.
-     * When set to false, the mention character is omitted from the selected mention display.
-     *
-     * @type {boolean}
-     * @default true
-     */
-    @Property(true)
-    public showMentionChar: boolean;
-
-    /**
-     * Specifies the width of the mention suggestion popup.
-     * Accepts CSS width values such as '400px' or '50%', or numeric pixel dimensions.
-     *
-     * @type {string | number}
-     * @default 'auto'
-     */
-    @Property('auto')
-    public popupWidth: string | number;
-
-    /**
-     * Specifies the height of the mention suggestion popup.
-     * Accepts CSS height values such as '300px' or '50%', or numeric pixel dimensions.
-     *
-     * @type {string | number}
-     * @default '300px'
-     */
-    @Property('300px')
-    public popupHeight: string | number;
-
-    /**
-     * Specifies the template used to display selected mention items.
-     * Accepts a string template or a framework-specific template function.
-     *
+     * @default ''
      * @angularType string | object
      * @reactType string | function | JSX.Element
      * @vueType string | function
      * @aspType string
-     * @default ''
      */
     @Property('')
-    public displayTemplate: string | Function;
-
-    /**
-     * Specifies the template used to render suggestion list items.
-     * Accepts a template string to customize the appearance of suggestion items.
-     *
-     * @angularType string
-     * @reactType string
-     * @vueType string
-     * @aspType string
-     * @default ''
-     */
-    @Property('')
-    public itemTemplate: string;
-
-    /**
-     * Specifies the template displayed when no matching suggestions are found.
-     * Accepts a string value to customize the empty state content shown in the suggestion popup.
-     *
-     * @angularType string
-     * @reactType string
-     * @vueType string
-     * @aspType string
-     * @default 'No records found'
-     */
-    @Property('No records found')
-    public noRecordsTemplate: string;
-}
-
-export interface PromptRequestEventArgs extends BaseEventArgs {
-    /**
-     * Specifies whether the prompt request should be cancelled.
-     * Determines if the prompt request should be stopped, giving control over whether the prompt processing continues or is aborted.
-     *
-     * @type {boolean}
-     * @default false
-     *
-     */
-    cancel?: boolean
-    /**
-     * Specifies the toolbar items for the output view in the AIAssistView component.
-     * Represents the collection of toolbar items that are displayed alongside the output view, allowing for additional interactions.
-     *
-     * @type {ToolbarItemModel[]}
-     * @default null
-     *
-     */
-    responseToolbarItems?: ToolbarItemModel[]
-    /**
-     * Specifies the text of the prompt request.
-     *
-     * @type {string}
-     * @default null
-     *
-     */
-    prompt?: string
-    /**
-     * Specifies the list of prompt suggestions.
-     * Represents an array of suggested prompts that can assist the user.
-     *
-     * @type {string[]}
-     * @default null
-     *
-     */
-    promptSuggestions?: string[]
-
-    /**
-     * Specifies the files attached with the prompt request.
-     * Represents an array of file information objects for files attached during the prompt request.
-     *
-     * @type {FileInfo[]}
-     * @default []
-     *
-     */
-    attachedFiles?: FileInfo[];
-
-    /**
-     * Specifies the mention items associated with the prompt request.
-     * Contains the mention details inserted into the prompt through configured mention settings.
-     *
-     * @type { MentionItems[]}
-     * @default []
-     *
-     */
-    mentions?: MentionItems[];
-}
-
-export interface PromptChangedEventArgs extends BaseEventArgs {
-    /**
-     * Specifies the current value of the prompt.
-     * Represents the updated text or data of the prompt after the change has occurred.
-     *
-     * @type {string}
-     * @default null
-     *
-     */
-    value?: string
-    /**
-     * Specifies the previous value of the prompt before the change.
-     *
-     * @type {string}
-     * @default null
-     *
-     */
-    previousValue?: string
-    /**
-     * Specifies the event object associated with the prompt change.
-     * Represents the underlying event that triggered the prompt change, useful for additional event details or handling.
-     *
-     * @type {Event}
-     */
-    event?: Event
-    /**
-     * Specifies the HTML element of the text area container.
-     * Represents the DOM element that contains the text area, allowing for direct manipulation or reference.
-     *
-     * @type {HTMLElement}
-     */
-    element?: HTMLElement
-}
-
-export interface StopRespondingEventArgs extends BaseEventArgs {
-    /**
-     * Specifies the event object associated with the stop responding action.
-     * Represents the underlying event that triggered the action.
-     *
-     * @type {Event}
-     * @default null
-     */
-    event?: Event
-    /**
-     * Specifies the prompt text associated with the request.
-     * Represents the input prompt for which the response was being generated.
-     *
-     * @type {string}
-     * @default ''
-     *
-     */
-    prompt?: string
-    /**
-     * Specifies the index of the prompt in the prompt list.
-     * Represents the position of the prompt in the stored collection.
-     *
-     * @type {number}
-     * @default -1
-     */
-    dataIndex?: number
-}
-
-export interface AttachmentClickEventArgs extends BaseEventArgs {
-    /**
-     * Specifies the event object associated with the click event args.
-     * Represents the underlying event that triggered the action, providing details about the event.
-     *
-     * @type {Event}
-     * @default null
-     *
-     */
-    event?: Event
-
-    /**
-     * Represents the file that is intended to be previewed.
-     * This property holds a `file` object containing all relevant details of the file. It can be canceled or previewed before the message is sent.
-     *
-     * @type {FileInfo}
-     * @default null
-     *
-     */
-    file?: FileInfo
-}
-
-export interface EditableContextClickedEventArgs extends BaseEventArgs {
-    /**
-     * Specifies the event object associated with context item click.
-     * Represents underlying browser event triggered when clicking context item.
-     *
-     * @type {Event}
-     * @default null
-     */
-    event?: Event
-
-    /**
-     * Specifies the context item that was clicked.
-     * Contains all properties of thinking context item.
-     *
-     * @type {ThinkingContextItem}
-     * @default null
-     */
-    contextItem?: ThinkingContextItem
-}
-
-export interface AssistMentionSelectEventArgs extends BaseEventArgs {
-    /**
-     * Specifies whether the mention selection should be canceled.
-     * Set to true to prevent the default selection action.
-     *
-     * @type {boolean}
-     * @default false
-     */
-    cancel?: boolean;
-
-    /**
-     * Specifies the original event that triggered the mention selection.
-     * Provides access to the underlying browser event details.
-     *
-     * @type {Event}
-     * @default null
-     */
-    event?: Event;
-
-    /**
-     * Specifies whether the selection was initiated through user interaction.
-     * Returns true when the action is performed directly by the user.
-     *
-     * @type {boolean}
-     * @default false
-     */
-    isInteracted?: boolean;
-
-    /**
-     * Specifies the data associated with the selected mention item.
-     * Contains the field settings information for the selected mention.
-     *
-     * @type {FieldSettingsModel}
-     * @default null
-     */
-    itemData?: FieldSettingsModel;
+    public viewTemplate: string | Function;
 }
 
 /**
- * The `AIAssistView` component is designed to enhance user interaction by integrating AI driven assistance features.
- * It provides a seamless interface for incorporating suggestions & AI responses.
+ * Tab-title signal shared by every AIAssistView of the page, so the prefixes of several controls never stack:
+ * `base` is the page's own title, `written` the prefixed title last written, `kind` the signal shown, `owners` the controls
+ * that signalled and `kinds` the last signal of each of them ("input" of one control wins over "ready" of another).
+ */
+const TITLE_SIGNAL: { base: string; written: string; kind: string; owners: string[]; kinds: { [owner: string]: string } } =
+    { base: '', written: '', kind: '', owners: [], kinds: {} };
+
+/**
+ * Prefixes the tab title. The title the page shows now is the base unless it is still the one written here, so a
+ * title the application set in the meantime is kept (and prefixed) instead of being overwritten later.
  *
+ * @param {string} owner - Control id.
+ * @param {string} kind - `ready` or `input`.
+ * @param {string} prefix - Localized prefix of that kind.
+ * @returns {void}
+ * @private
+ */
+function setTitleSignal(owner: string, kind: 'ready' | 'input', prefix: string): void {
+    const state: typeof TITLE_SIGNAL = TITLE_SIGNAL;
+    if (!state.written || document.title !== state.written) {
+        state.base = document.title;
+        state.kind = '';
+        state.owners = [];
+        state.kinds = {};
+    }
+    if (state.owners.indexOf(owner) < 0) {
+        state.owners.push(owner);
+    }
+    // A response that finished replaces its own control's "input needed" (the input was given), but not another's.
+    state.kinds[owner as string] = kind;
+    const waiting: boolean = state.owners.some((o: string): boolean => o !== owner && state.kinds[o as string] === 'input');
+    if (kind === 'ready' && waiting) {
+        return;
+    }
+    state.kind = kind;
+    state.written = prefix + state.base;
+    document.title = state.written;
+}
+
+/**
+ * Removes the tab-title prefix: when the page becomes visible (no owner), or when a control is destroyed and no other
+ * control still signals. The title is restored only when it still is the one written here.
+ *
+ * @param {string} owner - Control id, or omitted when the page became visible.
+ * @returns {void}
+ * @private
+ */
+function clearTitleSignal(owner?: string): void {
+    const state2: typeof TITLE_SIGNAL = TITLE_SIGNAL;
+    if (owner) {
+        const at: number = state2.owners.indexOf(owner);
+        if (at < 0) {
+            return;
+        }
+        state2.owners.splice(at, 1);
+        delete state2.kinds[owner as string];
+        if (state2.owners.length) {
+            return;
+        }
+    }
+    if (state2.written && document.title === state2.written) {
+        document.title = state2.base;
+    }
+    state2.base = '';
+    state2.written = '';
+    state2.kind = '';
+    state2.owners = [];
+    state2.kinds = {};
+}
+
+/** State of one host-driven response (see `PromptRequestEventArgs.responseWriter`). */
+interface HostRun {
+    sink: RunSink;
+    /** Agent runs of the response, by id. */
+    agentSinks: { [agentRunId: string]: SubAgentSink };
+    /** Sources already added (JSON by index), so repeated details add nothing. */
+    sources: { [index: number]: string };
+}
+
+/**
+ * Deep copy of plain data (seed data from properties, never class instances).
+ *
+ * @param {*} v - Value.
+ * @returns {*} Copy, or undefined.
+ */
+function plainCopy<T>(v: T): T {
+    return v === null || v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+}
+
+/**
+ * Plain data of a `Prompt` (seeding and its change detection).
+ *
+ * @param {PromptModel} p - Prompt.
+ * @returns {ConversationPromptData} Data.
+ */
+function promptData(p: PromptModel): ConversationPromptData {
+    const x: { [key: string]: unknown } = (p || {}) as {} as { [key: string]: unknown };
+    const out: ConversationPromptData = { prompt: String(x.prompt || ''), response: String(x.response || '') };
+    const keys: string[] = ['regeneratedResponses', 'attachedFiles', 'reasoning', 'reasoningDuration', 'sources', 'suggestions', 'isResponseHelpful', 'feedbackReasons',
+        'feedbackComment', 'usage', 'timing', 'model'];
+    for (const key2 of keys) {
+        if (x[key2 as string] !== null && x[key2 as string] !== undefined) {
+            (out as {} as { [key: string]: unknown })[key2 as string] = plainCopy(x[key2 as string]);
+        }
+    }
+    return out;
+}
+
+/**
+ * Assistant message of a seeded (or host-added) response with its own reasoning, sources, suggestions, rating and metrics.
+ *
+ * @param {RegeneratedResponse} v - Response data.
+ * @param {string} parentId - Prompt id.
+ * @param {number} createdAt - Time stamp.
+ * @returns {MessageNode} Message.
+ */
+function seededResponse(v: RegeneratedResponse, parentId: string, createdAt: number): MessageNode {
+    const parts: MessagePart[] = [];
+    if (v.reasoning) {
+        const result: ReasoningPart = { type: 'reasoning', text: String(v.reasoning), done: true };
+        if (typeof v.reasoningDuration === 'number' && v.reasoningDuration > 0) {
+            result.durationMs = v.reasoningDuration;
+        }
+        parts.push(result);
+    }
+    if (v.response) {
+        parts.push({ type: 'text', text: String(v.response), html: v.html || renderAssistMarkdown(String(v.response)) });
+    }
+    const negative: boolean = v.isResponseHelpful === false;
+    const messageNode: MessageNode = {
+        id: uid(), role: 'assistant', parentId: parentId, childIds: [], createdAt: createdAt, parts: parts, status: 'complete',
+        sources: (plainCopy(v.sources) || []).filter((s: Source): boolean => !!s),
+        suggestions: (plainCopy(v.suggestions) || []).slice(0, MAX_SUGGESTIONS),
+        feedback: v.isResponseHelpful === true ? 'positive' : negative ? 'negative' : null
+    };
+    if (negative && v.feedbackReasons && v.feedbackReasons.length) {
+        messageNode.feedbackReasons = v.feedbackReasons.slice();
+    }
+    if (negative && v.feedbackComment) {
+        messageNode.feedbackComment = String(v.feedbackComment);
+    }
+    if (v.usage) {
+        messageNode.usage = plainCopy(v.usage);
+    }
+    if (v.timing) {
+        messageNode.timing = plainCopy(v.timing);
+    }
+    if (v.model) {
+        messageNode.model = String(v.model);
+    }
+    return messageNode;
+}
+
+/**
+ * Stored shape of an answer (`ConversationData`): its text and only the details it has.
+ *
+ * @param {MessageNode} m - Assistant message.
+ * @returns {RegeneratedResponse} Data.
+ */
+/**
+ * Response text and reasoning of a regenerated answer.
+ *
+ * @param {MessageNode} m - Assistant message.
+ * @returns {RegeneratedResponse} Response payload.
+ */
+function responseData(m: MessageNode): RegeneratedResponse {
+    const out: RegeneratedResponse = { response: messageText(m) };
+    const reasoning: ReasoningPart[] = (m.parts || []).filter((p: MessagePart): boolean => p.type === 'reasoning') as ReasoningPart[];
+    if (reasoning.length) {
+        out.reasoning = reasoning.map((p: ReasoningPart): string => p.text).join('\n\n');
+        const ms: number = reasoning.reduce((sum: number, p: ReasoningPart): number => sum + (p.durationMs || 0), 0);
+        if (ms > 0) {
+            out.reasoningDuration = ms;
+        }
+    }
+    const sources: Source[] = (m.sources || []).filter((s: Source): boolean => !!s);
+    if (sources.length) {
+        out.sources = sources;
+    }
+    if (m.suggestions && m.suggestions.length) {
+        out.suggestions = m.suggestions.slice();
+    }
+    if (m.feedback) {
+        out.isResponseHelpful = m.feedback === 'positive';
+    }
+    if (m.feedback === 'negative' && m.feedbackReasons && m.feedbackReasons.length) {
+        out.feedbackReasons = m.feedbackReasons.slice();
+    }
+    if (m.feedback === 'negative' && m.feedbackComment) {
+        out.feedbackComment = m.feedbackComment;
+    }
+    if (m.usage) {
+        out.usage = m.usage;
+    }
+    if (m.timing) {
+        out.timing = m.timing;
+    }
+    if (m.model) {
+        out.model = m.model;
+    }
+    return out;
+}
+
+/**
+ * AIAssistView: an AI chat control with threads, branches, streaming Markdown, tools with approvals, sources,
+ * attachedFiles, dictation and four themes (docs/ai-assistview/).
  * ```html
- *  <div id='defaultAIAssistView'></div>
+ * <div id="assistView"></div>
  * ```
  * ```typescript
- *  let aiAssistObj: AIAssistView = new AIAssistView();
- *  aiAssistObj.appendTo('#defaultAIAssistView');
+ * let view: AIAssistView = new AIAssistView({ provider: new OpenAIProvider({ url: '/ai/openai/responses' }) });
+ * view.appendTo('#assistView');
  * ```
  */
-
-/**
- * Main AI AssistView component.
- * Renders prompts, responses, tools, telemetry, and footer interactions.
- */
 @NotifyPropertyChanges
-export class AIAssistView extends AIAssistBase implements INotifyPropertyChanged {
-
+export class AIAssistView extends Component<HTMLElement> implements INotifyPropertyChanged {
     /**
-     * @hidden
-     */
-    private assistThinkingModule: AssistThinking;
-
-    /**
-     * Specifies the text input prompt for the AIAssistView component.
+     * Specifies the base URL of an AIAssistView Stream Protocol (AASP) server. Used when `provider` is not set; when both are empty, prompts raise `promptRequest`.
      *
-     * @type {string}
      * @default ''
      */
     @Property('')
-    public prompt: string;
+    public serverUrl: string;
 
     /**
-     * Specifies the placeholder text for the prompt input text area in the AIAssistView component.
+     * Specifies the AI provider that answers prompts, for example `new OpenAIProvider({ url })`, or a custom `CallbackTransport`. Ignored when
+     * `providers` is not empty.
      *
-     * @type {string}
-     * @default 'Type prompt for assistance...'
+     * @default null
      */
-    @Property('Type prompt for assistance...')
-    public promptPlaceholder: string;
+    @Property(null)
+    public provider: Transport;
 
     /**
-     * Specifies the collection of prompts and their responses in the AIAssistView component.
+     * Specifies several providers, each with an `id` (`{ id: 'openai', provider: new OpenAIProvider({ url }) }`). When not
+     * empty, `provider` and `serverUrl` are ignored: the model picker lists the models of every provider (in this order,
+     * unless `models` is set) and each request goes to the provider of the selected model: the model's `providerId`, else
+     * the first provider that lists the model, else the first provider. A model id listed by two providers is offered once,
+     * for the first of them (an error is written to the console). Changing it rebuilds the control.
      *
-     * {% codeBlock src='ai-assistview/prompts/index.md' %}{% endcodeBlock %}
+     * @default []
+     */
+    @Property([])
+    public providers: ProviderEntry[];
+
+    /**
+     * Specifies the system instructions sent to the model. Same as the provider option `instructions`, which it overrides
+     * when set. Formatting guidance for the view is added automatically. Empty uses the provider option.
      *
-     * @type {PromptModel[]}
+     * @default ''
+     */
+    @Property('')
+    public instructions: string;
+
+    /**
+     * Specifies the functions the model can call; they run in the browser (`{ name, description, parameters, connector,
+     * effect, permission, execute }`). Same as the provider option `tools`, which it replaces when set (lists are not merged).
+     * Tools without a connector are listed in the Tools connector of the Skills & connectors view.
+     *
+     * @default []
+     */
+    @Property([])
+    public tools: ProviderTool[];
+
+    /**
+     * Specifies the agents the model can delegate tasks to (built-in `delegate_to_agent` function). Same as the provider
+     * option `subAgents`, which it replaces when set. Their names and badges are added to `agents` for display.
+     *
+     * @default []
+     */
+    @Property([])
+    public subAgents: ProviderAgent[];
+
+    /**
+     * Specifies the remote MCP servers the model can use (`{ id, name, url, description, authorization, headers }`). Same as
+     * the provider option `mcpServers`, which it replaces when set. Used by providers that support MCP servers (OpenAI).
+     *
+     * @default []
+     */
+    @Property([])
+    public mcpServers: McpServer[];
+
+    /**
+     * Specifies whether the model can ask the user a clarifying question (built-in `ask_user` function). Same as the provider
+     * option `askUser`, which it overrides when set. Null uses the provider option.
+     *
+     * @default null
+     */
+    @Property(null)
+    public askUser: boolean;
+
+    /**
+     * Specifies whether the model keeps a plan for multi-step work (built-in `update_plan` function); `{ approval: true }`
+     * waits for the user to approve the first plan. Same as the provider option `planning`, which it overrides when set.
+     * Null uses the provider option.
+     *
+     * @default null
+     * @aspType object
+     */
+    @Property(null)
+    public planning: boolean | { approval?: boolean };
+
+    /**
+     * Specifies whether the model can show cards, forms and buttons (built-in `show_ui` function). Same as the provider
+     * option `generativeUi`, which it overrides when set. Null uses the provider option.
+     *
+     * @default null
+     */
+    @Property(null)
+    public generativeUi: boolean;
+
+    /**
+     * Specifies whether messages sent while a response runs join it at the next model turn. Same as the provider option
+     * `steering`, which it overrides when set. Null uses the provider option (on by default). `allowMessageQueue` decides
+     * whether messages that do not join a response wait in the queue.
+     *
+     * @default null
+     */
+    @Property(null)
+    public steering: boolean;
+
+    /**
+     * Specifies the maximum number of tool-call rounds per answer. Same as the provider option `maxToolRounds`, which it
+     * overrides when set. Null uses the provider option (default 6).
+     *
+     * @default null
+     */
+    @Property(null)
+    public maxToolRounds: number;
+
+    /**
+     * Specifies the sampling temperature sent to the model. Same as the provider option `temperature`, which it overrides
+     * when set. Null uses the provider option.
+     *
+     * @default null
+     */
+    @Property(null)
+    public temperature: number;
+
+    /**
+     * Specifies the maximum number of output tokens sent to the model. Same as the provider option `maxTokens`, which it
+     * overrides when set. Null uses the provider option. `budgetSettings.maxResponseTokens` is a separate budget limit.
+     *
+     * @default null
+     */
+    @Property(null)
+    public maxTokens: number;
+
+    /**
+     * Specifies whether the model thinks before answering: `true` or a token budget. Same as the provider option
+     * `reasoning`, which it overrides when set. Null uses the provider option.
+     *
+     * @default null
+     * @aspType object
+     */
+    @Property(null)
+    public reasoning: boolean | number;
+
+    /**
+     * Specifies the top-K sampling value. Used by the Chrome AI provider only. Same as its option `topK`, which it
+     * overrides when set. Null uses the provider option.
+     *
+     * @default null
+     */
+    @Property(null)
+    public topK: number;
+
+    /**
+     * Specifies the reasoning effort of reasoning models: `minimal`, `low`, `medium` or `high`. Same as the OpenAI provider
+     * option `reasoningEffort`, which it overrides when set. Null uses the provider option.
+     *
+     * @default null
+     */
+    @Property(null)
+    public reasoningEffort: string;
+
+    /**
+     * Specifies whether the model can search the web (OpenAI built-in tool); answers cite their sources. Same as the
+     * provider option `webSearch`, which it overrides when set. When true, the Web search connector is listed.
+     * Null uses the provider option.
+     *
+     * @default null
+     */
+    @Property(null)
+    public webSearch: boolean;
+
+    /**
+     * Specifies whether the model can create images (OpenAI built-in tool). An object is sent as the tool's own settings,
+     * for example `{ quality: 'high' }`. Same as the provider option `imageGeneration`, which it overrides when set.
+     * Null uses the provider option.
+     *
+     * @default null
+     * @aspType object
+     */
+    @Property(null)
+    public imageGeneration: boolean | { [setting: string]: unknown };
+
+    /**
+     * Specifies whether the model is asked for three follow-up questions after each answer (one extra, small request).
+     * Same as the OpenAI provider option `followUpSuggestions`, which it overrides when set. Null uses the provider option.
+     * `showFollowUpSuggestions` controls whether suggestions are shown.
+     *
+     * @default null
+     */
+    @Property(null)
+    public followUpSuggestions: boolean;
+
+    /**
+     * Specifies a callback that returns a bearer token before every request. A change applies to the next request.
+     *
+     * @default null
+     */
+    @Property(null)
+    public getAuthToken: () => Promise<string>;
+
+    /**
+     * Specifies a callback that resolves true when the assistant service can be reached. After a response loses its
+     * connection, the view goes offline and calls it with backoff (2 s up to 30 s); when it resolves true, the view is back
+     * online and sends the prompts written meanwhile. When null, the provider's or `serverUrl`'s own check is used
+     * (`serverUrl`: `GET /config`); without one, only the browser's online and offline events change the state.
+     *
+     * @default null
+     */
+    @Property(null)
+    public connectivityCheck: () => Promise<boolean>;
+
+    /**
+     * Specifies where conversations are kept.
+     * `Memory` is cleared on reload. `LocalStorage` keeps them in this browser. `Auto` uses `LocalStorage`.
+     *
+     * @isenumeration true
+     * @default ConversationStorage.Auto
+     * @aspType ConversationStorage
+     */
+    @Property('Auto')
+    public conversationStorage: ConversationStorage | string;
+
+    /**
+     * Specifies your own storage for conversations, drafts and preferences (for example IndexedDB or your server),
+     * as an object with the `PersistenceAdapter` methods `loadThreads`, `saveThread`, `deleteThread`, `deleteAll`,
+     * `loadPreferences`, `savePreferences`, `loadDraft` and `saveDraft`. When set, `conversationStorage` is ignored.
+     * Temporary chats are never passed to it.
+     *
+     * @default null
+     */
+    @Property(null)
+    public persistenceAdapter: PersistenceAdapter;
+
+    /**
+     * Specifies the models offered in the model picker of the prompt input (`{ id, name, description, reasoning, contextWindow }`).
+     * When empty, the provider's models are used.
+     *
+     * @default []
+     */
+    @Property([])
+    public models: ModelInfo[];
+
+    /**
+     * Specifies the connectors (tool groups) the assistant can use. They appear in the `@` menu and in the
+     * Skills & connectors view, where users enable them and set tool permissions. When empty, the provider's connectors are used.
+     *
+     * @default []
+     */
+    @Property([])
+    public connectors: Connector[];
+
+    /**
+     * Specifies the skills offered with `/` in the prompt input (`{ id, name, description, instructions }`).
+     *
+     * @default []
+     */
+    @Property([])
+    public skills: Skill[];
+
+    /**
+     * Specifies the toggles of the prompt input + menu (`{ id, name, icon, description }`). Selected tool ids are sent with the prompt.
+     *
+     * @default []
+     */
+    @Property([])
+    public composerTools: ComposerTool[];
+
+    /**
+     * Specifies whether users can add their own remote MCP servers in the Skills & connectors view
+     * (the provider must support MCP, as `OpenAIProvider` does).
+     *
+     * @default false
+     */
+    @Property(false)
+    public allowCustomConnectors: boolean;
+
+    /**
+     * Specifies whether the three-mode permission button (`Auto`, `Manual`, `Plan`) is shown at the right end of the
+     * disclaimer row.
+     *
+     * @default false
+     */
+    @Property(false)
+    public enablePermissionMode: boolean;
+
+    /**
+     * Specifies domains whose links open without the external-link confirmation.
+     *
+     * @default []
+     */
+    @Property([])
+    public trustedLinkDomains: string[];
+
+    /**
+     * Specifies prompt/response pairs that load the open conversation.
+     *
      * @default []
      */
     @Collection<PromptModel>([], Prompt)
     public prompts: PromptModel[];
 
     /**
-     * Specifies the list of prompt suggestions in the AIAssistView component.
-     * Contains suggestions that can be used as prompts.
+     * Specifies earlier conversations shown in the conversation history panel.
      *
-     * {% codeBlock src='ai-assistview/promptSuggestions/index.md' %}{% endcodeBlock %}
-     *
-     * @type {string[]}
-     * @default null
+     * @default []
      */
-    @Property([])
-    public promptSuggestions: string[];
+    @Collection<ConversationModel>([], Conversation)
+    public conversationHistory: ConversationModel[];
 
     /**
-     * Specifies the header text for the prompt suggestions in the AIAssistView component. Provides a header for the list of suggestions.
+     * Specifies the id of the open conversation (updated when the user opens another).
      *
-     * @type {string}
+     * @default ''
+     */
+    @Property('')
+    public activeConversationId: string;
+
+    /**
+     * Specifies the prompt suggestions shown under the prompt input when a conversation is empty (up to five).
+     * Items are strings or `{ label, prompt, icon }`.
+     *
+     * @default null
+     * @aspType List<StarterPrompt>
+     */
+    @Property(null)
+    public promptSuggestions: (string | StarterPrompt)[];
+
+    /**
+     * Specifies the heading shown above the prompt suggestions. Rendered only when suggestions are shown
+     * and this value is a non-empty string.
+     *
      * @default ''
      */
     @Property('')
     public promptSuggestionsHeader: string;
 
     /**
-     * Specifies whether the header is displayed in the AIAssistView component.
-     *
-     * @type {boolean}
-     * @default true
-     */
-    @Property(true)
-    public showHeader: boolean;
-
-    /**
-     * Specifies the toolbar settings for the AIAssistView component.
-     * Represents the configuration for toolbar items and actions within the component.
-     *
-     * {% codeBlock src='ai-assistview/toolbarSettings/index.md' %}{% endcodeBlock %}
-     *
-     * @default []
-     */
-    @Complex<ToolbarSettingsModel>({ items: [] }, ToolbarSettings)
-    public toolbarSettings: ToolbarSettingsModel;
-
-    /**
-     * Specifies the index of the active view in the AIAssistView component.
-     * Determines the currently active and visible view.
-     *
-     * @type {number}
-     * @default 0
-     * @aspType int
-     */
-    @Property(0)
-    public activeView : number;
-
-    /**
-     * Specifies the CSS class for the prompter avatar in the AIAssistView component. Allows custom styling for the prompt avatar.
-     *
-     * @type {string}
-     * @default null
-     */
-    @Property(null)
-    public promptIconCss: string;
-
-    /**
-     * Specifies the CSS class for the responder avatar in the AIAssistView component. Allows custom styling for the responder avatar.
-     *
-     * @type {string}
-     * @default null
-     */
-    @Property(null)
-    public responseIconCss: string;
-
-    /**
-     * Specifies the width of the AIAssistView component.
-     *
-     * @type {string | number}
-     * @default '100%'
-     * @aspType string
-     */
-    @Property('100%')
-    public width: string | number;
-
-    /**
-     * Specifies the height of the AIAssistView component.
-     *
-     * @type {string | number}
-     * @default '100%'
-     * @aspType string
-     */
-    @Property('100%')
-    public height: string | number;
-
-    /**
-     * Specifies custom CSS classes for the AIAssistView component. Allows for additional custom styling.
-     *
-     * @type {string}
-     * @default ''
-     */
-    @Property('')
-    public cssClass: string;
-
-    /**
-     * Specifies the collection of assist view models in the AIAssistView component.
-     * Represents the views available in the assist view.
-     *
-     * {% codeBlock src='ai-assistview/views/index.md' %}{% endcodeBlock %}
-     *
-     * @type {AssistViewModel[]}
-     * @default null
-     */
-    @Collection<AssistViewModel>([], AssistView)
-    public views: AssistViewModel[] ;
-
-    /**
-     * Specifies the settings for the prompt toolbar in the AIAssistView component.
-     * Represents the configuration for the toolbar associated with prompt items.
-     *
-     * {% codeBlock src='ai-assistview/promptToolbarSettings/index.md' %}{% endcodeBlock %}
-     *
-     * @default null
-     */
-    @Complex<PromptToolbarSettingsModel>({ width: null, items: [] }, PromptToolbarSettings)
-    public promptToolbarSettings: PromptToolbarSettingsModel;
-
-    /**
-     * Specifies the settings for the response toolbar in the AIAssistView component.
-     * Represents the configuration for the toolbar associated with response items.
-     *
-     * {% codeBlock src='ai-assistview/responseToolbarSettings/index.md' %}{% endcodeBlock %}
-     *
-     * @default []
-     */
-    @Complex<ResponseToolbarSettingsModel>({width: null, items: [] }, ResponseToolbarSettings)
-    public responseToolbarSettings: ResponseToolbarSettingsModel;
-
-    /**
-     * Configuration object for rendering a Syncfusion Toolbar in the footer.
-     * This property holds the settings required to initialize and display a custom Syncfusion Toolbar in the input field.
-     *
-     * @type {FooterToolbarSettingsModel | null}
-     * @default null
-     */
-    @Complex<FooterToolbarSettingsModel>({toolbarPosition: 'Inline', items: [] }, FooterToolbarSettings)
-    public footerToolbarSettings: FooterToolbarSettingsModel;
-
-    /**
-     * Configuration object for rendering Speech-to-Text in the AssistView footer.
-     * This property holds the settings required to initialize and display the Speech-to-Text component.
-     *
-     * @type {SpeechToTextSettingsModel}
-     * @default { enable: false }
-     */
-    @Complex<SpeechToTextSettingsModel>({ enable: false }, SpeechToTextSettings)
-    public speechToTextSettings: SpeechToTextSettingsModel;
-
-    /**
-     * Configuration object for rendering Text-to-Speech in the AssistView.
-     * This property holds the settings required to control speech synthesis behavior.
-     *
-     * @type {TextToSpeechSettingsModel}
-     * @default {}
-     */
-    @Complex<TextToSpeechSettingsModel>({}, TextToSpeechSettings)
-    public textToSpeechSettings: TextToSpeechSettingsModel;
-
-    /**
-     * Configures telemetry reporting behavior for the AIAssistView component.
-     * Accepts a TelemetrySettingsModel object to enable reporting and customize metrics and callbacks.
-     *
-     * {% codeBlock src='ai-assistview/telemetrySettings/index.md' %}{% endcodeBlock %}
-     *
-     * @type {TelemetrySettingsModel}
-     * @default { enable: false }
-     */
-    @Complex<TelemetrySettingsModel>({ enable: false }, TelemetrySettings)
-    public telemetrySettings: TelemetrySettingsModel;
-
-    /**
-     * Specifies whether the attachments is enabled in the AIAssistView component.
-     *
-     * @type {boolean}
-     * @default false
-     */
-    @Property(false)
-    public enableAttachments: boolean;
-
-    /**
-     * Specifies the settings for the attachments in the AIAssistView component.
-     * Represents the configuration for the uploader associated with footer.
-     *
-     *
-     * @default null
-     */
-    @Complex<AttachmentSettingsModel>({saveUrl: '', removeUrl: '', maxFileSize: 2000000, allowedFileTypes: '', maximumCount: 10, attachmentTemplate: ''}, AttachmentSettings)
-    public attachmentSettings: AttachmentSettingsModel;
-
-    /**
-     * Specifies the collection of mention configurations available in the AssistView.
-     * Each mention setting defines a mention character and the behavior of its suggestion popup.
-     *
-     * @type {MentionSettingsModel[]}
-     * @default []
-     */
-    @Collection<MentionSettingsModel>([], MentionSettings)
-    public mentions: MentionSettingsModel[];
-
-    /**
-     * Specifies whether the clear button of text area is displayed in the AIAssistView component.
-     * Determines if a button for clearing the prompt text area is shown or hidden.
-     *
-     * @type {boolean}
-     * @default false
-     */
-    @Property(false)
-    public showClearButton: boolean;
-
-    /**
-     * Specifies whether to show a scroll-to-bottom indicator (typically a floating icon/button) when the user has scrolled up away from the latest message in the AI AssistView.
-     *
-     * By default, when enabled (`true`), the button appears automatically when the scroll position is not at the bottom. Clicking on it scrolls smoothly to the bottom and hides the button.
-     *
-     * When disabled(`false`), the users must manually scroll back down to see the latest messages/responses.
-     *
-     * @type {boolean}
-     * @default true
-     */
-    @Property(true)
-    public enableScrollToBottom: boolean;
-
-    /**
-     * Specifies the template for the footer in the AIAssistView component.
-     * Defines the content or layout used to render the footer. Can be a string or a function.
-     *
-     * {% codeBlock src='ai-assistview/footerTemplate/index.md' %}{% endcodeBlock %}
-     *
-     * @default ''
-     * @angularType string | object
-     * @reactType string | function | JSX.Element
-     * @vueType string | function
-     * @aspType string
-     */
-    @Property('')
-    public footerTemplate: string | Function;
-
-    /**
-     * Specifies the template for rendering prompt items in the AIAssistView component.
-     * Defines the content or layout used to render prompt items, and can be either a string or a function.
-     * The template context includes prompt text and toolbar items.
-     *
-     * {% codeBlock src='ai-assistview/promptItemTemplate/index.md' %}{% endcodeBlock %}
-     *
-     * @default ''
-     * @angularType string | object
-     * @reactType string | function | JSX.Element
-     * @vueType string | function
-     * @aspType string
-     */
-    @Property('')
-    public promptItemTemplate: string | Function;
-
-    /**
-     * Specifies the template for rendering response items in the AIAssistView component.
-     * Defines the content or layout used to render response items, and can be either a string or a function.
-     * The template context includes the prompt text, response text, and toolbar items.
-     *
-     * {% codeBlock src='ai-assistview/responseItemTemplate/index.md' %}{% endcodeBlock %}
-     *
-     * @default ''
-     * @angularType string | object
-     * @reactType string | function | JSX.Element
-     * @vueType string | function
-     * @aspType string
-     */
-    @Property('')
-    public responseItemTemplate: string | Function;
-
-    /**
-     * Specifies the template for rendering prompt suggestion items in the AIAssistView component.
-     * Defines the content or layout used to render prompt suggestion items, and can be either a string or a function.
-     * The template context includes the index and suggestion text.
-     *
-     * {% codeBlock src='ai-assistview/suggestionItemTemplate/index.md' %}{% endcodeBlock %}
+     * Specifies the template for each prompt suggestion shown when the conversation is empty.
+     * A string (element id or markup) or a function. The template context is `{ index, promptSuggestion }`,
+     * where `promptSuggestion` is the suggestion text (an object's `label`, or the string item).
+     * When set, it replaces the built-in suggestion button content; choosing an item still sends that suggestion.
      *
      * @default ''
      * @angularType string | object
@@ -1212,10 +1551,413 @@ export class AIAssistView extends AIAssistBase implements INotifyPropertyChanged
     public promptSuggestionItemTemplate: string | Function;
 
     /**
-     * Specifies the template for the banner in the AIAssistView component.
-     * Represents the content or layout used to render the banner. Can be a string or a function.
+     * Specifies the signed-in user.
      *
-     * {% codeBlock src='ai-assistview/bannerTemplate/index.md' %}{% endcodeBlock %}
+     * @default null
+     */
+    @Complex<AssistUserModel>({}, AssistUser)
+    public user: AssistUserModel;
+
+    /**
+     * Specifies the assistant name.
+     *
+     * @default 'Assistant'
+     */
+    @Property('Assistant')
+    public assistantName: string;
+
+    /**
+     * Specifies the assistant's icon in the sidebar, popup header, response avatars and Skills & connectors view:
+     * an image URL (http(s), `data:image/`, `blob:` or a path such as `./logo.svg`) or icon CSS classes such as
+     * `e-icons e-assist-ai-chat`. When empty, the default icon is shown.
+     *
+     * @default ''
+     */
+    @Property('')
+    public assistantIcon: string;
+
+    /**
+     * Specifies the id of the selected model (updated when the user picks another model).
+     *
+     * @default ''
+     */
+    @Property('')
+    public selectedModel: string;
+
+    /**
+     * Specifies the layout: 'Full' (conversation panel, header and conversation), 'Embedded' (conversation only) or 'Modal' (launcher button and popup).
+     *
+     * @default 'Full'
+     */
+    @Property('Full')
+    public layout: string;
+
+    /**
+     * Specifies the color scheme: 'Light', 'Dark' or 'System'. An ancestor `.e-dark-mode` also selects dark.
+     *
+     * @default 'Light'
+     */
+    @Property('Light')
+    public colorScheme: string;
+
+    /**
+     * Specifies the width.
+     *
+     * @type {string | number}
+     * @default '100%'
+     * @aspType string
+     */
+    @Property('100%')
+    public width: string | number;
+
+    /**
+     * Specifies the height.
+     *
+     * @type {string | number}
+     * @default '100%'
+     * @aspType string
+     */
+    @Property('100%')
+    public height: string | number;
+
+    /**
+     * Specifies extra CSS classes on the root element.
+     *
+     * @default ''
+     */
+    @Property('')
+    public cssClass: string;
+
+    /**
+     * Specifies the current text of the prompt input.
+     * A value set before render, or assigned later, is written into the input with the caret at the end.
+     * Typing updates this property, and sending the prompt clears it.
+     *
+     * @default ''
+     */
+    @Property('')
+    public prompt: string;
+
+    /**
+     * Specifies the placeholder of the prompt input. Empty shows the localized default (`composer.placeholder`, "Ask anything...").
+     *
+     * @default 'Ask anything...'
+     */
+    @Property('Ask anything...')
+    public promptPlaceholder: string;
+
+    /**
+     * Specifies whether a button that clears the prompt input is shown beside Send.
+     * It appears only while the prompt has text, and hides again when the prompt is empty.
+     * Hidden when `footerTemplate` replaces the composer.
+     *
+     * @default false
+     */
+    @Property(false)
+    public showClearButton: boolean;
+
+    /**
+     * Specifies the template that replaces the prompt composer (the input, toolbar and send button).
+     * A string (element id or markup) or a function. The template context is empty.
+     * The host reads and sends the prompt itself (for example with `executePrompt`).
+     *
+     * @default ''
+     * @angularType string | object
+     * @reactType string | function | JSX.Element
+     * @vueType string | function
+     * @aspType string
+     */
+    @Property('')
+    public footerTemplate: string | Function;
+
+    /**
+     * Specifies the longest prompt (characters) that can be sent. Longer text shows a message and Send stays disabled.
+     * 0 uses the server's limit (`limits.promptMaxChars`), or 32000.
+     *
+     * @default 0
+     */
+    @Property(0)
+    public promptMaxLength: number;
+
+    /**
+     * Specifies whether the conversation history panel (new chat, search and the list of conversations) is shown.
+     *
+     * @default false
+     */
+    @Property(false)
+    public showConversationHistory: boolean;
+
+    /**
+     * Specifies whether the header with the conversation title and actions is shown.
+     * The title opens the Pin, Rename, Archive and Delete menu only when `showConversationHistory` is enabled and the
+     * layout is `Full`; otherwise it is plain text.
+     *
+     * @default true
+     */
+    @Property(true)
+    public showHeader: boolean;
+
+    /**
+     * Specifies whether the assistant avatar is shown next to responses.
+     *
+     * @default true
+     */
+    @Property(true)
+    public showResponseAvatar: boolean;
+
+    /**
+     * Specifies whether the model's reasoning summary is shown above the answer.
+     *
+     * @default true
+     */
+    @Property(true)
+    public showReasoning: boolean;
+
+    /**
+     * Specifies whether tool calls (web search, functions) are shown as cards in the response.
+     *
+     * @default true
+     */
+    @Property(true)
+    public showToolCalls: boolean;
+
+    /**
+     * Specifies whether `[n]` source references in responses render as citation chips.
+     *
+     * @default true
+     */
+    @Property(true)
+    public showCitations: boolean;
+
+    /**
+     * Specifies whether follow-up suggestions are shown after a response.
+     *
+     * @default true
+     */
+    @Property(true)
+    public showFollowUpSuggestions: boolean;
+
+    /**
+     * Specifies whether the response duration and token usage details are shown under each response.
+     *
+     * @default true
+     */
+    @Property(true)
+    public showResponseMetrics: boolean;
+
+    /**
+     * Specifies whether the prompt input shows how much of the model's context window the conversation uses
+     * (`enable`, default `true`), and the thresholds of that indicator.
+     *
+     * @default {}
+     */
+    @Complex<ContextWindowSettingsModel>({}, ContextWindowSettings)
+    public contextWindowSettings: ContextWindowSettingsModel;
+
+    /**
+     * Specifies whether the browser tab title signals a response that completes while the page is hidden.
+     *
+     * @default true
+     */
+    @Property(true)
+    public notifyOnBackgroundCompletion: boolean;
+
+    /**
+     * Specifies whether users can rate responses (good / bad, with reasons).
+     *
+     * @default true
+     */
+    @Property(true)
+    public enableFeedback: boolean;
+
+    /**
+     * Specifies whether the disclaimer is shown under the prompt input.
+     *
+     * @default true
+     */
+    @Property(true)
+    public showDisclaimer: boolean;
+
+
+    /**
+     * Specifies whether a conversation can be exported as Markdown or JSON from the header.
+     *
+     * @default true
+     */
+    @Property(true)
+    public allowConversationExport: boolean;
+
+    /**
+     * Specifies whether users can start a temporary conversation that is not saved.
+     *
+     * @default true
+     */
+    @Property(true)
+    public allowTemporaryChat: boolean;
+
+    /**
+     * Specifies the CSS class for the prompter avatar in the AIAssistView component. Allows custom styling for the prompt avatar.
+     *
+     * @type {string}
+     * @default null
+     */
+    @Property(null)
+    public promptIconCss: string;
+
+    /**
+     * Specifies whether responses render while they stream. When false, a response appears when it completes.
+     *
+     * @default true
+     */
+    @Property(true)
+    public enableStreaming: boolean;
+
+    /**
+     * Specifies whether the toolbars of earlier messages stay hidden until hovered or focused.
+     *
+     * @default true
+     */
+    @Property(true)
+    public autoHideMessageToolbar: boolean;
+
+    /**
+     * Specifies whether card numbers, keys and secrets in prompts are redacted before sending.
+     *
+     * @default true
+     */
+    @Property(true)
+    public redactSensitiveData: boolean;
+
+    /**
+     * Specifies whether opening a link to another site asks for confirmation.
+     *
+     * @default true
+     */
+    @Property(true)
+    public confirmExternalLinks: boolean;
+
+    /**
+     * Specifies whether files can be attached to prompts (button, paste or drop).
+     *
+     * @default true
+     */
+    @Property(true)
+    public enableAttachments: boolean;
+
+    /**
+     * Specifies whether to show a scroll-to-bottom indicator (typically a floating icon/button) when the user has scrolled up away from the latest message in the AI AssistView.
+     *
+     * By default, when enabled (`true`), the button appears automatically when the scroll position is not at the bottom. Clicking on it scrolls smoothly to the bottom and hides the button.
+     *
+     * When disabled (`false`), the users must manually scroll back down to see the latest messages/responses.
+     *
+     * @type {boolean}
+     * @default true
+     */
+    @Property(true)
+    public enableScrollToBottom: boolean;
+
+    /**
+     * Specifies the disclaimer text. Empty uses the default string.
+     *
+     * @default ''
+     */
+    @Property('')
+    public disclaimerContent: string;
+
+    /**
+     * Specifies attachment settings.
+     *
+     * @default {}
+     */
+    @Complex<AttachmentSettingsModel>({}, AttachmentSettings)
+    public attachmentSettings: AttachmentSettingsModel;
+
+    /**
+     * Specifies speech-to-text (dictation) settings. `enable` shows the composer microphone.
+     *
+     * @default { enable: true }
+     */
+    @Complex<SpeechToTextSettingsModel>({ enable: true }, SpeechToTextSettings)
+    public speechToTextSettings: SpeechToTextSettingsModel;
+
+    /**
+     * Specifies read-aloud (text-to-speech) settings.
+     *
+     * @default {}
+     */
+    @Complex<TextToSpeechSettingsModel>({}, TextToSpeechSettings)
+    public textToSpeechSettings: TextToSpeechSettingsModel;
+
+    /**
+     * Specifies the settings of the prompt footer toolbar: its position, custom items and click event.
+     *
+     * @type {FooterToolbarSettingsModel}
+     * @default { toolbarPosition: 'Bottom', items: [] }
+     */
+    @Complex<FooterToolbarSettingsModel>({ toolbarPosition: 'Bottom', items: [] }, FooterToolbarSettings)
+    public footerToolbarSettings: FooterToolbarSettingsModel;
+
+    /**
+     * Specifies the settings for the response toolbar in the AIAssistView component.
+     * Represents the configuration for the toolbar associated with response items.
+     * Omit `items` to keep the default response actions. An `items` collection, including an empty one,
+     * renders only those items. A custom item whose `iconCss` matches a default icon (`e-icons e-assist-copy`,
+     * `e-icons e-assist-audio`) keeps that default action. `itemClicked` can set `cancel` to stop it.
+     *
+     * {% codeBlock src='ai-assistview/responseToolbarSettings/index.md' %}{% endcodeBlock %}
+     *
+     * @default []
+     */
+    @Complex<ResponseToolbarSettingsModel>({width: null, items: [] }, ResponseToolbarSettings)
+    public responseToolbarSettings: ResponseToolbarSettingsModel;
+
+    /**
+     * Specifies the settings for the prompt toolbar in the AIAssistView component.
+     * Represents the configuration for the toolbar associated with prompt items.
+     * Omit `items` to keep the default prompt actions. An `items` collection, including an empty one,
+     * renders only those items. A custom item whose `iconCss` matches a default icon (`e-icons e-assist-copy`,
+     * `e-icons e-assist-edit`) keeps that default action. `itemClicked` can set `cancel` to stop it.
+     *
+     * {% codeBlock src='ai-assistview/promptToolbarSettings/index.md' %}{% endcodeBlock %}
+     *
+     * @default null
+     */
+    @Complex<PromptToolbarSettingsModel>({ width: null, items: [] }, PromptToolbarSettings)
+    public promptToolbarSettings: PromptToolbarSettingsModel;
+
+    /**
+     * Specifies the toolbar items and the click handler.
+     * Omit `items` to keep the default header actions, including when only
+     * `itemClicked` is set. An `items` collection, including an empty one, renders only those items.
+     * A custom item whose `iconCss` matches a default icon (`e-icons e-export`,
+     * `e-icons e-expand`) keeps that default action. The same default icon is rendered once.
+     *
+     * @default {}
+     */
+    @Complex<ToolbarSettingsModel>({}, ToolbarSettings)
+    public toolbarSettings: ToolbarSettingsModel;
+
+    /**
+     * Specifies custom views listed in the conversation history panel.
+     *
+     * @default []
+     */
+    @Collection<AssistViewModel>([], AssistView)
+    public views: AssistViewModel[];
+
+    /**
+     * Specifies the active view: 0 is the conversation, 1… are `views`.
+     *
+     * @type {number}
+     * @aspType int
+     * @default 0
+     */
+    @Property(0)
+    public activeView : number;
+
+    /**
+     * Specifies the welcome template shown in an empty conversation (replaces the greeting and hint).
      *
      * @default ''
      * @angularType string | object
@@ -1227,8 +1969,7 @@ export class AIAssistView extends AIAssistBase implements INotifyPropertyChanged
     public bannerTemplate: string | Function;
 
     /**
-     * Specifies the content template for rendering the thinking block item.
-     * Can be a string or function template to customize the block's HTML structure.
+     * Specifies the prompt bubble template. Context: `{ message, prompt }`.
      *
      * @default ''
      * @angularType string | object
@@ -1237,11 +1978,10 @@ export class AIAssistView extends AIAssistBase implements INotifyPropertyChanged
      * @aspType string
      */
     @Property('')
-    public blockTemplate: string | Function;
+    public promptItemTemplate: string | Function;
 
     /**
-     * Specifies the content template for rendering the stage item.
-     * Can be a string or function template to customize the stage display.
+     * Specifies the response body template. Context: `{ message, response, running }`.
      *
      * @default ''
      * @angularType string | object
@@ -1250,29 +1990,140 @@ export class AIAssistView extends AIAssistBase implements INotifyPropertyChanged
      * @aspType string
      */
     @Property('')
-    public itemTemplate: string | Function;
+    public responseItemTemplate: string | Function;
 
     /**
-     * Specifies a custom template for rendering the response animation (skeleton/loading) state
-     * while a response is being generated in the AIAssistView component.
-     * Accepts a string or function to define the HTML structure or rendering logic for the loading
-     * experience (e.g., shimmer placeholders, typing indicators, custom structured blocks).
-     * The template context includes the loading state, the current thinking-step index (if applicable),
-     * and any partial/streamed content available at the time of rendering.
-     * If not provided, the component falls back to its default skeleton animation.
+     * Specifies the waiting template shown before the first part of a running response.
+     * Context: `{ message, running: true }`. When empty, or when the template returns no nodes or throws,
+     * the built-in pulse indicator is shown. While waiting, this template is shown even if `responseItemTemplate` is set.
+     * After the first part, `responseItemTemplate` replaces the body.
      *
      * @default ''
-     * @angularType string | object
-     * @reactType string | function | JSX.Element
-     * @vueType string | function
      * @aspType string
      */
     @Property('')
     public responseAnimationTemplate: string | Function;
 
     /**
-     * Event triggered when a prompt request is made in the AIAssistView component.
-     * Provides details about the prompt request, including whether it should be cancelled, the prompt text, output, and toolbar items.
+     * Specifies custom renderers for tool results, keyed by `connector.tool` (for example `weather.get_weather`). Context: `{ part, message, result }`.
+     *
+     * @default null
+     */
+    @Property(null)
+    public toolResultTemplates: { [serverTool: string]: string | Function };
+
+    /**
+     * Specifies how KaTeX and Mermaid are loaded (defaults: AMD `require` or globals).
+     *
+     * @default null
+     */
+    @Property(null)
+    public libraryLoaders: Loaders;
+
+    /**
+     * Specifies functions the server can ask the browser to run (frontend actions).
+     *
+     * @default null
+     */
+    @Property(null)
+    public clientActions: { [name: string]: ActionHandler };
+
+    /**
+     * Specifies the agents of multi-agent responses (`{ id, name, description, glyph, color }`): agent runs and handoffs show
+     * their name and badge.
+     *
+     * @default []
+     */
+    @Property([])
+    public agents: Info[];
+
+    /**
+     * Specifies agent mode: `enable` shows the mode button, `customAgents` fills the menu, and `selectedMode` is
+     * `InteractionMode` or a custom agent name. When `enable` is false the button is hidden. Plan and Agent still
+     * offer the plan function.
+     *
+     * @default { enable: false, customAgents: [], selectedMode: InteractionMode.Agent }
+     */
+    @Complex<AgentModeSettingsModel>({ enable: false, selectedMode: InteractionMode.Agent }, AgentModeSettings)
+    public agentModeSettings: AgentModeSettingsModel;
+
+    /**
+     * Specifies whether messages sent while a response runs wait in a queue and are sent when it completes. When false,
+     * sending waits until the response finishes.
+     *
+     * @default true
+     */
+    @Property(true)
+    public allowMessageQueue: boolean;
+
+    /**
+     * Specifies whether users can edit the arguments of a tool call before they approve it.
+     *
+     * @default true
+     */
+    @Property(true)
+    public allowToolArgumentEditing: boolean;
+
+    /**
+     * Specifies whether users can branch a conversation into a new one (Branch in new chat) and list its branches.
+     *
+     * @default true
+     */
+    @Property(true)
+    public allowConversationBranching: boolean;
+
+    /**
+     * Specifies voice mode settings. `enable` shows the voice mode button in the prompt input.
+     *
+     * @default {}
+     */
+    @Complex<VoiceSettingsModel>({}, VoiceSettings)
+    public voiceSettings: VoiceSettingsModel;
+
+    /**
+     * Specifies token and cost limits per response and per conversation.
+     *
+     * @default {}
+     */
+    @Complex<BudgetSettingsModel>({}, BudgetSettings)
+    public budgetSettings: BudgetSettingsModel;
+
+    /**
+     * Specifies whether the progress of the current plan stays visible above the prompt input.
+     *
+     * @default true
+     */
+    @Property(true)
+    public showPlanProgress: boolean;
+
+    /**
+     * Specifies whether checkpoints are shown in responses with Restore.
+     *
+     * @default false
+     */
+    @Property(false)
+    public showCheckpoints: boolean;
+
+    /**
+     * Specifies renderers for generated interfaces of your own types, keyed by `UiSpec.type`. Context: `{ part, message, spec, data }`.
+     * Buttons in the template with `data-assist-action="ui-action"` and `data-action="<id>"` answer the interface.
+     *
+     * @default null
+     */
+    @Property(null)
+    public uiTemplates: { [type: string]: string | Function };
+
+    /**
+     * Specifies whether a system notification is shown when a response completes or needs input while the page is hidden
+     * (the browser asks for permission on the first prompt).
+     *
+     * @default false
+     */
+    @Property(false)
+    public enableSystemNotifications: boolean;
+
+    /**
+     * Fires when a prompt is sent and neither `provider` nor `serverUrl` is set; answer with `addPromptResponse`.
      *
      * @event promptRequest
      */
@@ -1280,16 +2131,92 @@ export class AIAssistView extends AIAssistBase implements INotifyPropertyChanged
     public promptRequest: EmitType<PromptRequestEventArgs>;
 
     /**
-     * Event triggered when the prompt text changed in the AIAssistView component.
+     * Fires when the user changes the prompt input text.
      *
-     * @event 'promptChanged'
+     * @event promptChanged
      */
     @Event()
     public promptChanged: EmitType<PromptChangedEventArgs>;
 
     /**
-     * Triggers when the 'Stop Responding' button is clicked while a prompt request is in progress.
-     * This event allows users to handle stopping the response generation and update the UI accordingly.
+     * Fires before the component sends a file to `attachmentSettings.saveUrl`.
+     * Cancel the event to stop the upload or add custom headers and form data.
+     *
+     * @param {BeforeAttachmentUploadEventArgs} args - Contains the file and mutable upload options.
+     * @event beforeAttachmentUpload
+     */
+    @Event()
+    public beforeAttachmentUpload: EmitType<BeforeAttachmentUploadEventArgs>;
+
+    /**
+     * Fires after an attachment is uploaded successfully to `attachmentSettings.saveUrl`.
+     * The arguments contain `file`, `operation`, `statusText` (`'File uploaded successfully'`), `fileId`, `e`, and `response`.
+     * The `response` contains `statusCode`, `headers`, `readyState`, `statusText`, `withCredentials`, and `response`.
+     *
+     * @param {Object} args - Contains the uploaded file, the response event, and the operation result.
+     * @event attachmentUploadSuccess
+     */
+    @Event()
+    public attachmentUploadSuccess: EmitType<object>;
+
+    /**
+     * Fires when an upload to `attachmentSettings.saveUrl` fails.
+     * The arguments contain `file`, `operation`, `statusText` (`'File failed to upload'`), `error`, `e`, and `response`.
+     * The `response` contains `statusCode`, `headers`, `readyState`, `statusText`, `withCredentials`, and `response`.
+     *
+     * @param {Object} args - Contains the failed file, the response event, and the error details.
+     * @event attachmentUploadFailure
+     */
+    @Event()
+    public attachmentUploadFailure: EmitType<object>;
+
+    /**
+     * Fires before the component removes an attachment from the composer.
+     * Cancel the event to keep it or add custom headers and form data to the removal request.
+     *
+     * @param {AttachmentRemovingEventArgs} args - Contains the attachment and mutable removal options.
+     * @event attachmentRemoving
+     */
+    @Event()
+    public attachmentRemoving: EmitType<AttachmentRemovingEventArgs>;
+
+    /**
+     * Fires after the configured `attachmentSettings.removeUrl` request completes, whether it succeeds or fails.
+     * The arguments contain `file`, `fileId`, `operation`, `statusText` (`'File removed successfully'` or `'Unable to remove file'`), `e`, `event`, and `response`.
+     * The `response` contains `statusCode`, `headers`, `readyState`, `statusText`, `withCredentials`, and `response`.
+     *
+     * @param {Object} args - Contains the removed file, the response event, and the operation result.
+     * @event attachmentRemoved
+     */
+    @Event()
+    public attachmentRemoved: EmitType<object>;
+
+    /**
+     * Fires when the user sends a message.
+     *
+     * @event messageSend
+     */
+    @Event()
+    public messageSend: EmitType<AssistMessageSendEventArgs>;
+
+    /**
+     * Fires when a response starts.
+     *
+     * @event responseStart
+     */
+    @Event()
+    public responseStart: EmitType<ResponseEventArgs>;
+
+    /**
+     * Fires when a response completes.
+     *
+     * @event responseComplete
+     */
+    @Event()
+    public responseComplete: EmitType<ResponseEventArgs>;
+
+    /**
+     * Fires when the user stops a response.
      *
      * @event stopRespondingClick
      */
@@ -1297,3810 +2224,1417 @@ export class AIAssistView extends AIAssistBase implements INotifyPropertyChanged
     public stopRespondingClick: EmitType<StopRespondingEventArgs>;
 
     /**
-     * Event triggered before an attachment upload is initiated.
-     * Provides details about the file to be uploaded.
+     * Fires when a response fails.
      *
-     * @event beforeAttachmentUpload
+     * @event responseError
      */
     @Event()
-    public beforeAttachmentUpload: EmitType<BeforeUploadEventArgs>;
+    public responseError: EmitType<ResponseEventArgs>;
 
     /**
-     * Event triggered on successful attachment upload.
-     * Provides details about the uploaded file.
+     * Fires for tool approval decisions.
      *
-     * @event attachmentUploadSuccess
+     * @event toolApproval
      */
     @Event()
-    public attachmentUploadSuccess: EmitType<object>;
+    public toolApproval: EmitType<AssistEventArgs>;
 
     /**
-     * Event triggered on attachment upload failure.
-     * Provides details about the failed file and error message.
+     * Fires when the user rates a response.
      *
-     * @event attachmentUploadFailure
+     * @event responseFeedback
      */
     @Event()
-    public attachmentUploadFailure: EmitType<object>;
+    public responseFeedback: EmitType<AssistEventArgs>;
 
     /**
-     * Event triggered when an attachment is removed.
-     * Provides details about the removed file.
+     * Fires when a conversation is created, opened, deleted, renamed, pinned or archived
+     * (`args.action`: `created`, `selected`, `deleted`, `renamed`, `pinned`, `archived`).
+     * Pin and archive also set `args.isPinned` and `args.isArchived`. Saving and clearing all
+     * conversations are not included; use `conversationSave` and `conversationsCleared`.
      *
-     * @event attachmentRemoved
+     * @event conversationChanged
      */
     @Event()
-    public attachmentRemoved: EmitType<object>;
+    public conversationChanged: EmitType<ConversationEventArgs>;
 
     /**
-     * Triggers when an uploaded file is being removed.
-     * Provides details about the file removal operation.
+     * Fires when a conversation is stored: after each prompt and answer, a rename, pin, archive or undo of a delete.
+     * `args.conversation` is the conversation in the `conversationHistory` shape, ready to save to your database.
      *
-     * @event attachmentRemoving
+     * @event conversationSave
      */
     @Event()
-    public attachmentRemoving: EmitType<RemovingEventArgs>;
+    public conversationSave: EmitType<ConversationEventArgs>;
 
     /**
-     * Event triggered when clickable thinking context item is clicked.
-     * Provides context item details and event information for custom handling.
+     * Fires when the user deletes all conversations.
      *
-     * @event editableContextClicked
+     * @event conversationsCleared
      */
     @Event()
-    public editableContextClicked: EmitType<EditableContextClickedEventArgs>;
+    public conversationsCleared: EmitType<Object>;
 
     /**
-     * Event triggered when a mention item is selected from the mention popup.
-     * Provides details about the selected mention item and allows the selection action to be canceled.
+     * Fires when the model changes.
+     *
+     * @event modelChange
+     */
+    @Event()
+    public modelChange: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires when the user selects a built-in mode or a custom agent (`payload`: `threadId`, `agentMode`, `agentId`).
+     * Built-in ids are `agent`, `ask` and `plan`.
+     *
+     * @event agentModeChange
+     */
+    @Event()
+    public agentModeChange: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires when the user answers or skips a clarifying question (`payload`: `questionId`, `selected`, `labels`, `text`, `skipped`).
+     *
+     * @event questionAnswered
+     */
+    @Event()
+    public questionAnswered: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires when a plan is created, updated, approved, edited or rejected (`eventName`: `planUpdated` or `planDecision`).
+     *
+     * @event planChanged
+     */
+    @Event()
+    public planChanged: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires when an agent run starts or ends, or the conversation is handed off
+     * (`eventName`: `agentStarted`, `agentCompleted` or `agentHandoff`).
+     *
+     * @event agentActivity
+     */
+    @Event()
+    public agentActivity: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires when the user chooses an action of a generated card or form. Set `cancel` to handle it yourself.
+     *
+     * @event uiAction
+     */
+    @Event()
+    public uiAction: EmitType<UiActionEventArgs>;
+
+    /**
+     * Fires when the user accepts or rejects a proposed change (`payload`: `messageId`, `diffId`, `accepted`, `path`).
+     *
+     * @event diffDecision
+     */
+    @Event()
+    public diffDecision: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires before a checkpoint is restored. Undo your changes here (or in `provider.restoreCheckpoint`); set `cancel` to keep them.
+     *
+     * @event checkpointRestore
+     */
+    @Event()
+    public checkpointRestore: EmitType<CheckpointRestoreEventArgs>;
+
+    /**
+     * Fires when a conversation is branched into a new one.
+     *
+     * @event conversationForked
+     */
+    @Event()
+    public conversationForked: EmitType<ConversationEventArgs>;
+
+    /**
+     * Fires when a message is queued while a response runs (`payload`: `queueId`, `text`, `position`).
+     *
+     * @event messageQueued
+     */
+    @Event()
+    public messageQueued: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires when the user sends a message to the running response (your own backend only; without a handler such messages are queued).
+     *
+     * @event steerRequest
+     */
+    @Event()
+    public steerRequest: EmitType<SteerRequestEventArgs>;
+
+    /**
+     * Fires when a token or cost limit is reached (`payload`: `scope` `response` or `conversation`, `kind`, `used`, `limit`).
+     *
+     * @event budgetExceeded
+     */
+    @Event()
+    public budgetExceeded: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires when voice mode starts or ends (`payload.active`).
+     *
+     * @event voiceModeChange
+     */
+    @Event()
+    public voiceModeChange: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires when another view is shown: the conversation, Skills & connectors or a custom view (from the
+     * conversation history panel, a new chat, a selected conversation or `activeView`). `activeView` is already updated.
+     *
+     * @event viewChange
+     */
+    @Event()
+    public viewChange: EmitType<ViewChangeEventArgs>;
+
+
+    /**
+     * Fires when the user adds a remote MCP server (`allowCustomConnectors`) and the provider has no `connect` method (no
+     * provider, or one without MCP sign-in). The connector is listed with `args.status` unless `args.cancel` is set.
+     *
+     * @event customConnectorAdd
+     */
+    @Event()
+    public customConnectorAdd: EmitType<CustomConnectorAddEventArgs>;
+
+    /**
+     * Fires for every runtime event.
+     *
+     * @event assistEvent
+     */
+    @Event()
+    public assistEvent: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires after the control renders.
+     *
+     * @event created
+     */
+    @Event()
+    public created: EmitType<Event>;
+
+    /**
+     * Triggers when a skill, tool or connector mention is selected. Set `cancel` to `true` to stop the selection.
      *
      * @event mentionSelect
      */
     @Event()
-    public mentionSelect: EmitType<AssistMentionSelectEventArgs>;
+    public mentionSelect: EmitType<MentionSelectEventArgs>;
 
-    /* Private variables */
+    private runtime: Runtime;
+    /** Nested `agentModeSettings` value seen by `onPropertyChanged` before the parent setter writes it. */
+    private pendingMode: AgentModeSettingsModel;
+    private ctx: Context;
     private l10n: L10n;
-    private viewWrapper: HTMLElement;
-    private outputElement: HTMLElement;
-    private skeletonContainer: HTMLElement;
-    private aiAssistViewRendered: boolean;
-    private outputSuggestionEle : HTMLElement;
-    private contentFooterEle: HTMLElement;
-    private contentWrapper: HTMLElement;
-    private responseToolbarEle: Toolbar;
-    private assistViewTemplateIndex: number;
-    private toolbarHeader: HTMLElement;
-    private assistCustomSection: HTMLElement;
-    private toolbarItems: ItemModel[] = [];
-    private toolbar: Toolbar;
-    private displayContents: HTMLElement[] = [];
-    private previousElement: HTMLElement;
-    private isOutputRenderingStop: boolean;
-    private promptToolbarEle: Toolbar;
-    private isAssistView: boolean;
-    private outputContentBodyEle: HTMLElement;
-    private preTagElements: { preTag: HTMLPreElement; handler: Function }[] = [];
-    private isResponseRequested : boolean;
-    private lastStreamPrompt: string;
-    private uploadedFiles: FileInfo[] = [];
-    private uploaderObj: Uploader;
-    private isAttachmentRemovalCancelled: boolean = false;
-    private speechToTextObj: SpeechToText;
-    private dropArea: HTMLElement;
-    private footerToolbarEle: Toolbar;
-    private footerLeftToolbarEle: Toolbar;
-    private sendToolbarItem: ItemModel = null;
-    private clearToolbarItem: ItemModel = null;
-    private attachmentToolbarItem: ItemModel = null;
-    private speechToTextToolbarItem: ItemModel = null;
-    private latestResponseMinHeight: number | null = null;
-    private downArrowIcon: Fab;
-    private currentUtterance: SpeechSynthesisUtterance | null = null;
-    private mentionModels: Mention[] = [];
-    private regeneratedResponses: Map<number, string[]> = new Map();
-    private regeneratedBlocks: Map<number, ResponseBlock[][]> = new Map();
-    private currentRegeneratedIndex: Map<number, number> = new Map();
-    private originalResponses: Map<number, string> = new Map();
-    private originalBlocks: Map<number, ResponseBlock[]> = new Map();
-    private isRegenerating: boolean = false;
-    private regeneratingPromptIndex: number = -1;
-    private blockIndex: number = 0;
-    private lastRenderedBlockCount: number = 0;
-    private isToolResponse: boolean;
+    private portal: HTMLElement;
+    private menu: Menu;
+    private shell: ShellView;
+    private threadView: ThreadView;
+    /** Thread views by thread id. The focused one is also threadView. */
+    private panes: { [threadId: string]: ThreadView } = {};
+    private paneGrid: HTMLElement;
+    private singlePaneThreadId: string = null;
+    private connectorsView: ConnectorsView;
+    private customViews: { [index: number]: HTMLElement } = {};
+    private viewName: string = 'chat';
+    private chatSection: HTMLElement;
+    private hydrator: MarkdownHydrator;
+    private announcer: Announcer;
+    /** Pending approval already announced, so a re-render does not repeat the interrupt. */
+    private announcedApprovalId: string = '';
+    private toaster: Toaster;
+    private tooltips: Tooltip[] = [];
     private registeredTools: Map<string, ToolUIConfig> = new Map();
-    private selectedMentions: {itemData: FieldSettingsModel, mentionChar: string, element: HTMLElement}[] = [];
-    private mentionCounter: number = 0;
-    private activeTurnStartTs: number;
-    private activeTurnChunkCount: number;
-    private activeTurnToolCalls: number;
+    private dialogs: Dialogs;
+    private drawers: Drawers;
+    private popovers: Popovers;
+    private dropEl: HTMLElement;
+    private modalPanel: HTMLElement;
+    /** Temporary-chat toggle of the Modal header. */
+    private modalTempBtn: HTMLElement;
+    private launcher: HTMLElement;
+    /** Keeps Tab inside the open Modal panel. */
+    private modalScope: FocusScope;
+    private unsubs: (() => void)[] = [];
+    private globalHandlers: { target: EventTarget; type: string; fn: EventListener; capture?: boolean }[] = [];
+    private renderPending: boolean = false;
+    /** Pane ids rendered into the split view, so a pane change renders before the caller continues. */
+    private renderedPanes: string = '';
+    private hostSink: RunSink = null;
+    /** State of the latest host-driven response: its sink, agent runs and the sources already added. */
+    private hostRun: HostRun = { sink: null, agentSinks: {}, sources: {} };
+    private hostTransport: CallbackTransport;
+    /** Transport in use (`resolveTransport`). */
+    private activeTransport: Transport;
+    private dragDepth: number = 0;
+    private themeState: { colorScheme: string } = { colorScheme: 'light' };
+    private mqDark: MediaQueryList;
+    /** Watches ancestors for `e-dark-mode` (see `observeDarkHost`). */
+    private darkObserver: MutationObserver;
 
     /**
-     * Telemetry reports keyed by prompt index.
-     * Powers the per-response toolbar tooltip and is cleared during destroy().
-     */
-    private telemetryReportsByPrompt: Map<number, TelemetryReport> = new Map();
-
-    /**
-     * Syncfusion `Tooltip` instances keyed by prompt index.
-     * Lets each telemetry button update on hover without losing focus or state.
-     */
-    private telemetryTooltipsByPrompt: Map<number, Tooltip> = new Map();
-
-    /**
-     * Enhanced setup: Enforce viewport on .e-content + dynamic min-height on latest .e-output-container.
-     * Preserves structure; only inline styles on existing elements. Scrolls to prompt top.
-     * Also applies during loading by sizing the skeleton container when the final response item
-     * isn't rendered yet.
+     * Constructor for creating the component.
      *
-     * @private
-     * @returns {void}
+     * @param {AIAssistViewModel} options - Component options.
+     * @param {string | HTMLElement} element - Element or selector.
      */
-    private setupViewportFilling(): void {
-        if (!this.contentWrapper || this.prompts.length === 0) {return; }
-        const lastIndex: number = this.prompts.length - 1;
-        const allResponseItems: HTMLElement[] = Array.from(this.contentWrapper.querySelectorAll('.e-output-container[id^="e-response-item_"]')) as HTMLElement[];
-
-        // Set auto for all previous .e-output-container (as in example)
-        for (let i: number = 0; i < allResponseItems.length; i++) {
-            const index: number = parseInt(allResponseItems[i as number].id.split('_')[1], 10);
-            if (index < lastIndex) {
-                allResponseItems[i as number].style.minHeight = 'auto';
-
-                const footerEle: HTMLElement = allResponseItems[i as number].querySelector('.e-content-footer');
-                if (footerEle) {
-                    footerEle.classList.remove('e-assist-toolbar-active');
-                }
-            }
-        }
-        // Compute dynamic min-height based on viewport and fixed chrome (header/footer/paddings)
-        const contentWrapperHeight: number = this.contentWrapper.clientHeight;
-        const promptEle: HTMLElement = this.contentWrapper.querySelector(`#e-prompt-item_${lastIndex}`) as HTMLElement | null;
-        const promptHeight: number = promptEle ? promptEle.offsetHeight : 0;
-
-        // Get the actual height of uploaded files if they exist
-        const promptFilesEle: HTMLElement = promptEle ? promptEle.querySelector('.e-prompt-uploaded-files') as HTMLElement : null;
-        const promptFilesHeight: number = promptFilesEle ? promptFilesEle.offsetHeight : 0;
-
-        // Get the actual height of prompt toolbar if it exists
-        const promptToolbarEle: HTMLElement = promptEle ? promptEle.querySelector('.e-prompt-toolbar') as HTMLElement : null;
-        const promptToolbarHeight: number = promptToolbarEle ? promptToolbarEle.offsetHeight : 0;
-
-        // Get the actual height of response toolbar if it exists
-        const lastResponseEle: HTMLElement = this.contentWrapper.querySelector(`#e-response-item_${lastIndex}`) as HTMLElement | null;
-        const responseToolbarEle: HTMLElement = lastResponseEle ? lastResponseEle.querySelector('.e-response-toolbar') as HTMLElement : null;
-        const responseToolbarHeight: number = responseToolbarEle ? responseToolbarEle.offsetHeight : 0;
-
-        // Check if suggestions are visible - if so, reserve space for them
-        const suggestionsHeight: number = (this.suggestionsElement && !this.suggestionsElement.hidden) ?
-            this.suggestionsElement.offsetHeight : 0;
-
-        let scrollToBottomBtnHeight: number = 0;
-        if (this.downArrowIcon.element) {
-            scrollToBottomBtnHeight = this.downArrowIcon.element.offsetHeight;
-        }
-
-        // Calculate minHeight to fill the content wrapper viewport completely
-        const dynamicMinHeight: number =
-        Math.max(160, contentWrapperHeight - promptHeight - promptFilesHeight - promptToolbarHeight -
-            responseToolbarHeight - suggestionsHeight - scrollToBottomBtnHeight);
-        this.latestResponseMinHeight = dynamicMinHeight;
-
-        // Apply to the actual latest response container if available; otherwise apply to loading skeleton
-        if (lastResponseEle) {
-            lastResponseEle.style.minHeight = `${dynamicMinHeight}px`;
-        } else if (this.skeletonContainer) {
-            // Ensure the loader occupies the viewport so previous chats don't remain visible while loading
-            this.skeletonContainer.style.minHeight = `${dynamicMinHeight}px`;
-        }
-    }
-
-    private renderContentElement(): void {
-        if (this.enableScrollToBottom) {
-            const scrollDownButton: HTMLButtonElement = this.createElement('button', { id: `${this.element.id}-scrollDownButton`, className: 'e-scroll-down-btn' });
-            this.downArrowIcon = new Fab({
-                iconCss: 'e-icons e-assist-scroll-down',
-                position: 'BottomCenter',
-                target: this.outputElement.parentElement,
-                isPrimary: false,
-                visible: false
-            });
-            this.downArrowIcon.appendTo(scrollDownButton);
-        }
-    }
-
-    private handleScroll(): void {
-        const atBottom: boolean = this.checkScrollAtBottom(this.contentWrapper, 50);
-        this.toggleScrollIcon(atBottom);
-    }
-
-    // Toggle button visibility (show if not at bottom and enableScrollToBottom=true)
-    private toggleScrollIcon(atBottom: boolean): void {
-        if (this.isResponseRequested || !this.enableScrollToBottom || !this.downArrowIcon) { return; }
-        this.downArrowIcon.visible = !atBottom;
-        this.downArrowIcon.dataBind();
-    }
-
-    // Click handler to scroll to bottom
-    private scrollBtnClick(): void {
-        if (this.enableScrollToBottom) {
-            this.scrollToBottom();
-        }
-    }
-
-    private hasSkeletonEle(): boolean {
-        return this.skeletonContainer && this.outputElement.contains(this.skeletonContainer);
-    }
-
-    /**
-     * Constructor for creating the component
-     *
-     * @param {AIAssistViewModel} options - Specifies the AIAssistViewModel model.
-     * @param {string | HTMLElement} element - Specifies the element to render as component.
-     * @private
-     */
-    public constructor(options?: AIAssistViewModel, element?: string | HTMLElement) {
+    constructor(options?: AIAssistViewModel, element?: string | HTMLElement) {
         super(options, element);
+        const initial: { items?: ToolbarItemModel[] } = options && options.toolbarSettings;
+        this.headerItemsSet = !!(initial && Object.prototype.hasOwnProperty.call(initial, 'items'));
     }
-    /**
-     * Initialize the event handler
-     *
-     * @private
-     * @returns {void}
-     */
-    protected preRender(): void {
-        if (!this.element.id) { this.element.id = getUniqueID('e-' + this.getModuleName()); }
+
+    protected getModuleName(): string {
+        return 'aiassistview';
+    }
+
+    protected getPersistData(): string {
+        return this.addOnPersist(['selectedModel', 'colorScheme']);
     }
 
     protected getDirective(): string {
         return 'EJS-AIASSISTVIEW';
     }
 
-    /**
-     * To get component name.
-     *
-     * @returns {string} - It returns the current module name.
-     * @private
-     */
-    public getModuleName(): string {
-        return 'aiassistview';
+    protected preRender(): void {
+        if (!this.element.id) {
+            this.element.id = getUniqueID('e-aiassistview');
+        }
+        this.l10n = new L10n('aiassistview', AGENT_DEFAULT_STRINGS, this.locale);
     }
 
     /**
-     * Get the properties to be maintained in the persisted state.
+     * Translates a string key.
      *
-     * @private
-     * @returns {string} - It returns the persisted data.
+     * @param {string} key - String key.
+     * @param {Object} args - Placeholder values.
+     * @returns {string} Localized text, or the key when no string exists.
      */
-    protected getPersistData(): string {
-        return this.addOnPersist([]);
+    private t(key: string, args?: { [key: string]: string | number }): string {
+        let text: string = this.l10n ? this.l10n.getConstant(key) : '';
+        if (!text) {
+            text = AGENT_DEFAULT_STRINGS[key as string] || key;
+        }
+        return formatMessage(text, args, this.locale || (typeof navigator !== 'undefined' ? navigator.language : 'en'));
     }
 
     protected render(): void {
-        this.initializeLocale();
-        this.renderPromptView();
-    }
-
-    private renderPromptView(): void {
-        this.setDimension(this.element, this.width, this.height);
-        this.renderViews();
-        this.renderToolbar();
-        this.updateFooterElementClass();
-        this.wireEvents();
-    }
-
-    private renderToolbar(): void {
-        this.updateHeaderToolbar();
-        if (this.assistViewTemplateIndex < 0) { this.displayContents.unshift(this.contentWrapper); }
-        else { this.displayContents.unshift(this.assistCustomSection); }
-        this.previousElement = this.displayContents[this.activeView];
-        this.renderHeaderToolbar();
-        this.viewWrapper = this.element.querySelector('.e-view-content');
-        this.updateActiveView();
-        this.addCssClass(this.element, this.cssClass);
-        this.updateHeader(this.showHeader, this.toolbarHeader, this.viewWrapper);
-        this.aiAssistViewRendered = true;
-        this.addRtlClass(this.element, this.enableRtl);
-    }
-
-    private renderViews(): void {
-        this.assistViewTemplateIndex = -1;
-        this.aiAssistViewRendered = false;
-        this.isAssistView = false;
-        this.isOutputRenderingStop = false;
-        this.isResponseRequested = false;
-        this.renderViewSections(this.element, 'e-view-header', 'e-view-content');
-        let isAssistViewAssigned: boolean = false;
-        let assistView: ItemModel;
-        let customViewTemplate: HTMLElement;
-        let customViewCount: number = 1;
-        if (this.views.length > 0) {
-            for (let index: number = 0; index < this.views.length; index++) {
-                if (this.views[parseInt(index.toString(), 10)].type.toLocaleLowerCase() === 'assist' && !isAssistViewAssigned) {
-                    assistView = {
-                        text: this.views[parseInt(index.toString(), 10)].name || 'AI Assist',
-                        prefixIcon: this.views[parseInt(index.toString(), 10)].iconCss || 'e-icons e-assistview-icon',
-                        cssClass: ASSISTHEADER,
-                        htmlAttributes: { 'data-index': this.element.id + '_view_0' }
-                    };
-                    this.toolbarItems.unshift(assistView);
-                    if (this.views[parseInt(index.toString(), 10)].viewTemplate) { this.assistViewTemplateIndex = index; }
-                    isAssistViewAssigned = true;
-                    this.isAssistView = true;
-                }
-                else if (this.views[parseInt(index.toString(), 10)].type.toLocaleLowerCase() === 'custom') {
-                    customViewTemplate = this.createElement('div', { className: 'e-customview-content-section-' + customViewCount + ' e-custom-view' });
-                    this.getContextObject('customViewTemplate', customViewTemplate, -1, index);
-                    this.displayContents.push(customViewTemplate);
-                    this.toolbarItems.push({
-                        text: this.views[parseInt(index.toString(), 10)].name || '',
-                        prefixIcon : this.views[parseInt(index.toString(), 10)].iconCss || '',
-                        cssClass: 'e-aiassist-header-text e-custom-view-header',
-                        htmlAttributes: { 'data-index': this.element.id + '_view_' + customViewCount.toString() }
-                    });
-                    customViewCount++;
-                }
-            }
-        }
-        if (this.views.length === 0 || !isAssistViewAssigned) {
-            assistView = {
-                text: 'AI Assist',
-                prefixIcon: 'e-icons e-assistview-icon',
-                cssClass: ASSISTHEADER,
-                htmlAttributes: { 'data-index': this.element.id + '_view_0' }
-            };
-            this.toolbarItems.unshift(assistView);
-            isAssistViewAssigned = true;
-        }
-        if (this.assistViewTemplateIndex >= 0 && this.views[this.assistViewTemplateIndex].viewTemplate) {
-            this.assistCustomSection = this.createElement('div', { attrs: { class: 'e-assistview-content-section', 'data-index': this.element.id + '_view_0' } });
-            this.getContextObject('assistViewTemplate', this.assistCustomSection, -1, this.assistViewTemplateIndex);
-        } else {
-            this.renderDefaultView();
-        }
-    }
-
-    private renderHeaderToolbar(): void {
-        this.toolbar = new Toolbar({
-            items: this.toolbarItems,
-            height: '100%',
-            enableRtl: this.enableRtl,
-            clicked: (args: ClickEventArgs) => {
-                const eventItemArgs: ToolbarItemModel = {
-                    type: args.item.type,
-                    text: args.item.text,
-                    iconCss: args.item.prefixIcon,
-                    cssClass: args.item.cssClass,
-                    tooltip: args.item.tooltipText,
-                    template: args.item.template as string | Function,
-                    disabled: args.item.disabled,
-                    visible: args.item.visible,
-                    align: args.item.align,
-                    tabIndex: args.item.tabIndex
-                };
-                const eventArgs: ToolbarItemClickedEventArgs = {
-                    item: eventItemArgs,
-                    event: args.originalEvent,
-                    cancel: false
-                };
-                if (this.toolbarSettings.itemClicked) {
-                    this.toolbarSettings.itemClicked.call(this, eventArgs);
-                }
-                if (!eventArgs.cancel) {
-                    if (args.item.htmlAttributes) {
-                        const currentIndex: number = parseInt(args.item.htmlAttributes['data-index'].split(this.element.id + '_view_')[1], 10);
-                        if (currentIndex !== this.activeView) {
-                            const prevOnChange: boolean = this.isProtectedOnChange;
-                            this.isProtectedOnChange = true;
-                            const previousIndex: number = this.getIndex(this.activeView);
-                            this.activeView = parseInt(args.item.htmlAttributes['data-index'].split(this.element.id + '_view_')[1], 10);
-                            this.updateActiveView(previousIndex);
-                            this.isProtectedOnChange = prevOnChange;
-                        }
-                    }
-                }
-            }
-        });
-        this.toolbarHeader = this.element.querySelector('.e-view-header');
-        const toolbarEle: HTMLElement = this.createElement('div');
-        this.toolbar.appendTo(toolbarEle);
-        this.toolbar.element.setAttribute('aria-label', 'assist-view-toolbar-header');
-        this.toolbarHeader.appendChild(toolbarEle);
-    }
-
-    private updateHeaderToolbar(): void {
-        if (this.toolbarSettings.items.length > 0) {
-            /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
-            const pushToolbar: ItemModel[] = this.toolbarSettings.items.map((item: any) => ({
-                type: item.type,
-                template: item.template,
-                disabled: item.disabled,
-                cssClass: item.cssClass,
-                visible: item.visible,
-                tooltipText: item.tooltip,
-                prefixIcon: item.iconCss,
-                text: item.text,
-                align: item.align,
-                tabIndex: item.tabIndex
-            }));
-            this.toolbarItems = [...this.toolbarItems, ...pushToolbar];
-        }
-    }
-
-    private getIndex(currentIndex: number): number {
-        return (((currentIndex) > (this.views.length - (this.isAssistView ? 1 : 0))) || (currentIndex < 0)) ?
-            0 : currentIndex;
-    }
-
-    private updateActiveView(previousIndex?: number): void {
-        const activeViewIndex: number = this.getIndex(this.activeView);
-        if (!this.aiAssistViewRendered) {
-            this.appendView(activeViewIndex);
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            if ((this.toolbar as any).tbarEle[parseInt(activeViewIndex.toString(), 10)]) {
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                (this.toolbar as any).tbarEle[parseInt(activeViewIndex.toString(), 10)].classList.add('e-active');
-            }
-        }
-        else if (previousIndex !== activeViewIndex) {
-            this.removePreviousView(previousIndex, activeViewIndex);
-            this.appendView(activeViewIndex);
-        }
-        this.previousElement = this.displayContents[parseInt(activeViewIndex.toString(), 10)];
-    }
-
-    private appendView(activeViewIndex: number): void {
-        //updating the new view section according to the activeView property
-        if (activeViewIndex === 0 && this.assistViewTemplateIndex < 0) {
-            this.viewWrapper.append(this.contentWrapper, this.footer);
-        }
-        else if (activeViewIndex === 0 && this.assistViewTemplateIndex >= 0) {
-            this.viewWrapper.append(this.assistCustomSection);
-        }
-        else {
-            this.viewWrapper.append(this.displayContents[parseInt(activeViewIndex.toString(), 10)]);
-        }
-    }
-
-    private removePreviousView(previousIndex: number, activeViewIndex: number): void {
-        // removing the previously binded element
-        this.viewWrapper.removeChild(this.previousElement);
-        if (previousIndex === 0 && this.assistViewTemplateIndex < 0) {
-            this.viewWrapper.removeChild(this.footer);
-        }
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        if ((this.toolbar as any).tbarEle[parseInt(activeViewIndex.toString(), 10)]) {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            (this.toolbar as any).tbarEle[parseInt(activeViewIndex.toString(), 10)].classList.add('e-active');
-        }
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        if (previousIndex >= 0 && (this.toolbar as any).tbarEle[parseInt(previousIndex.toString(), 10)]) {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            (this.toolbar as any).tbarEle[parseInt(previousIndex.toString(), 10)].classList.remove('e-active');
-        }
-    }
-
-    private renderDefaultView(): void {
-        const viewWrapper: HTMLElement = this.element.querySelector('.e-view-content');
-        this.createViewComponents(viewWrapper);
-        this.contentWrapper = this.element.querySelector('.e-views');
-        this.contentWrapper.setAttribute('data-index', this.element.id + '_view_0');
-        const contentContainer: HTMLElement = this.element.querySelector('.e-view-container');
-        this.content = this.getElement('contentContainer');
-        this.getFooter();
-        this.updateFooterClass(this.footerTemplate);
-        this.renderContent();
-        this.renderAssistViewFooter();
-        this.updateBannerView(contentContainer);
-        contentContainer.append(this.content);
-        this.checkIsScrollable();
-    }
-    private checkIsScrollable(): void {
-        if (this.enableScrollToBottom) {
-            this.downArrowIcon.visible = this.contentWrapper.scrollHeight > this.contentWrapper.clientHeight;
-        }
-    }
-
-    private initializeLocale(): void {
-        this.l10n = new L10n('aiassistview', {
-            stopResponseText: 'Stop Responding',
-            fileSizeFailure: 'Upload failed: {0} files exceeded the maximum size',
-            fileCountFailure: 'Upload limit reached: Maximum {0} files allowed. Remove extra files to proceed uploading',
-            send: 'Send',
-            attachments: 'Attach File',
-            clear: 'Clear',
-            readAloud: 'Read Aloud',
-            stopAudio: 'Stop',
-            previousResponse: 'Previous',
-            nextResponse: 'Next',
-            noRecordsTemplate: 'No records found',
-            status: 'Status',
-            toolCalls: 'Tool Calls',
-            duration: 'Duration',
-            streamingChunks: 'Streaming chunks',
-            model: 'Model',
-            inputTokens: 'Input tokens',
-            outputTokens: 'Output tokens',
-            totalTokens: 'Total tokens',
-            reasoningTokens: 'Reasoning tokens',
-            cachedInputTokens: 'Cached input tokens'
-        }, this.locale);
-        this.l10n.setLocale(this.locale);
-    }
-
-    private toggleStopRespondingButton(show: boolean): void {
-        const sendIconClass: string = 'e-assist-send';
-        const stopIconClass: string = 'e-assist-stop';
-        const stopTooltip: string = this.l10n.getConstant('stopResponseText');
-        if (!this.footerTemplate) {
-            const currentIconClass: string = show ? sendIconClass : stopIconClass;
-            const newIconClass: string = show ? stopIconClass : sendIconClass;
-            const currentItem: ItemModel = this.footerToolbarEle.items.find((item: ItemModel) => item.prefixIcon === `e-icons ${currentIconClass}`);
-            const itemIndex: number = this.footerToolbarEle.items.indexOf(currentItem);
-            const currentToolbarItemElement: HTMLElement = this.footerToolbarEle.element.querySelector(`.e-tbar-btn .${currentIconClass}`) ?
-                this.footerToolbarEle.element.querySelector(`.e-tbar-btn .${currentIconClass}`).closest('.e-toolbar-item') as HTMLElement : null;
-            if (itemIndex !== -1 && currentItem && currentToolbarItemElement) {
-                const newItem: ItemModel = {
-                    prefixIcon: `e-icons ${newIconClass}`,
-                    align: 'Right',
-                    tooltipText: show ? stopTooltip : undefined
-                };
-                this.footerToolbarEle.addItems([newItem], itemIndex);
-                this.footerToolbarEle.removeItems(currentToolbarItemElement);
-            }
-            this.refreshTextareaUI();
-        } else {
-            const currentIcon: HTMLElement = this.footer.querySelector(`.${show ? sendIconClass : stopIconClass}`) as HTMLElement;
-            if (currentIcon) {
-                currentIcon.classList.replace(show ? sendIconClass : stopIconClass, show ? stopIconClass : sendIconClass);
-                if (show) {
-                    currentIcon.title = stopTooltip;
-                    EventHandler.add(currentIcon, 'click', this.respondingStopper, this);
-                } else {
-                    currentIcon.removeAttribute('title');
-                    EventHandler.remove(currentIcon, 'click', this.respondingStopper);
-                }
-            }
-        }
-    }
-
-    private hasStopResponseButton(): boolean {
-        if (!this.footerToolbarEle && this.footerTemplate) {
-            return this.footer.querySelector('.e-assist-stop') ? true : false;
-        }
-        else if (this.footerToolbarEle) {
-            return this.footerToolbarEle.element.querySelector('.e-assist-stop') ? true : false;
-        }
-        return false;
-    }
-
-    private finalizeIncompleteThinkingBlocks(): void {
-        const prevOnChange: boolean = this.isProtectedOnChange;
-        this.isProtectedOnChange = true;
-        // Step 1: Get last prompt index
-        const lastPromptIndex: number = this.prompts.length - 1;
-        if (lastPromptIndex < 0) { return; } // No prompts yet
-
-        const lastPrompt: PromptModel = this.prompts[parseInt(lastPromptIndex.toString(), 10)];
-        if (!lastPrompt.blocks || lastPrompt.blocks.length === 0) { return; } // No blocks
-
-        // Step 2: Single-pass transform + check for incomplete thinking blocks
-        let hasIncompleteThinking: boolean = false;
-        const finalizedBlocks: ResponseBlock[] = lastPrompt.blocks.map((block: ResponseBlock) => {
-            if (block.blockType === 'thinking') {
-                const thinkingBlock: ThinkingBlock = block as ThinkingBlock;
-                // Track if this block is incomplete
-                if (thinkingBlock.isActive ||
-                    (thinkingBlock.stages && thinkingBlock.stages.some((s: ThinkingStage) => s.status === 'inprogress'))) {
-                    hasIncompleteThinking = true;
-                }
-                // Transform block
-                return {
-                    ...thinkingBlock,
-                    isActive: false,  // Stop showing spinner
-                    stages: (thinkingBlock.stages || []).map((stage: ThinkingStage) => ({
-                        ...stage,
-                        // Only change inProgress → failed; keep others
-                        status: stage.status.toLowerCase() === 'inprogress' ? 'failed' : stage.status,
-                        iconCss: stage.status.toLowerCase() === 'inprogress'
-                            ? 'e-icons e-close'  // Error icon instead of progress
-                            : stage.iconCss
-                    }))
-                };
-            }
-            // Non-thinking blocks pass through unchanged
-            return block;
-        });
-
-        if (!hasIncompleteThinking) {
-            this.isProtectedOnChange = prevOnChange;
-            return;  // Nothing to finalize
-        }
-
-        // Step 3: Replace blocks in last prompt (immutable update)
-        lastPrompt.blocks = finalizedBlocks;
-        this.isProtectedOnChange = prevOnChange;
-
-        // Refresh tool call count from the FINALIZED blocks so the upcoming incomplete
-        // report reflects the failure state.
-        this.activeTurnToolCalls = this.deriveToolCalls(finalizedBlocks) || 0;
-
-        // Step 4: Re-render existing response without adding new response
-        // This updates the existing response with finalized blocks
-        this.addPromptResponse( { blocks: finalizedBlocks});
-    }
-
-    private renderContent(): void {
-        this.renderOutputContent();
-        this.renderSuggestions(this.promptSuggestions, this.promptSuggestionsHeader, this.promptSuggestionItemTemplate,
-                               'promptSuggestion', 'promptSuggestionItemTemplate', this.onSuggestionClick);
-        this.renderContentElement();
-        if (this.outputElement) { this.renderSkeleton(); }
-    }
-
-    private renderOutputContent(isMethodCall?: boolean): void {
-        this.outputElement = this.getElement('outputElement');
-        if (this.responseToolbarSettings.items.length === 0) {
-            const prevOnChange: boolean = this.isProtectedOnChange;
-            this.isProtectedOnChange = true;
-            this.responseToolbarSettings.items = [
-                { iconCss: 'e-icons e-assist-copy', tooltip: 'Copy', cssClass: 'check' },
-                { iconCss: 'e-icons e-assist-like', tooltip: 'Like' },
-                { iconCss: 'e-icons e-assist-dislike', tooltip: 'Dislike' }
-            ];
-            this.isProtectedOnChange = prevOnChange;
-        }
-        if (this.prompts) {
-            this.prompts.forEach((prompt: PromptModel, i: number) => {
-                if (!this.originalResponses.has(i)) {
-                    this.originalResponses.set(i, prompt.response || '');
-                    this.originalBlocks.set(i, prompt.blocks || []);
-                }
-                if (prompt.regeneratedResponses && prompt.regeneratedResponses.length > 0) {
-                    const responseStack: string[] = [this.originalResponses.get(i)!, ...prompt.regeneratedResponses];
-                    this.regeneratedResponses.set(i, responseStack);
-                    const blocksStack: ResponseBlock[][] = [this.originalBlocks.get(i) || []];
-                    for (let j: number = 0; j < prompt.regeneratedResponses.length; j++) {
-                        blocksStack.push([]);
-                    }
-                    this.regeneratedBlocks.set(i, blocksStack);
-                    this.currentRegeneratedIndex.set(i, responseStack.length - 1);
-                    const prevOnChange: boolean = this.isProtectedOnChange;
-                    this.isProtectedOnChange = true;
-                    prompt.response = responseStack[responseStack.length - 1];
-                    prompt.blocks = [];
-                    this.isProtectedOnChange = prevOnChange;
-                }
-                this.renderOutputContainer(SanitizeHtmlHelper.sanitize(prompt.prompt)
-                    , SanitizeHtmlHelper.sanitize(prompt.response), prompt.attachedFiles, i, undefined, true, prompt.blocks);
-            });
-        }
-        if (this.suggestionsElement && this.content.contains(this.suggestionsElement)) {
-            this.content.insertBefore(this.outputElement, this.suggestionsElement);
-        }
-        else { this.content.appendChild(this.outputElement); }
-        if (isMethodCall) { this.aiAssistViewRendered = true; }
-    }
-
-    private updateBannerView(contentContainer: HTMLElement): void {
-        if (this.prompts.length === 0) {
-            this.renderBannerView(this.bannerTemplate, contentContainer, 'bannerTemplate');
-        }
-    }
-
-    private renderAssistViewFooter(): void {
-        const textareaAndIconsWrapper: HTMLElement = this.createElement('div', { attrs: { class: 'e-textarea-icons-wrapper' } });
-        if (this.footerTemplate) {
-            this.updateContent(this.footerTemplate, this.footer, {}, 'footerTemplate');
-        } else {
-            this.editableTextarea = this.createElement('div', {
-                attrs: {
-                    class: 'e-assist-textarea',
-                    contenteditable: 'true',
-                    placeholder: this.promptPlaceholder,
-                    role: 'textbox',
-                    'aria-multiline': 'true'
-                },
-                innerHTML: this.prompt
-            });
-            const hiddenTextarea: HTMLTextAreaElement = this.createElement('textarea', {
-                attrs: {
-                    class: 'e-hidden-textarea',
-                    name: 'userPrompt',
-                    value: this.prompt
-                }
-            });
-            this.appendChildren(textareaAndIconsWrapper, this.editableTextarea, hiddenTextarea);
-            this.footer.append(textareaAndIconsWrapper);
-        }
-        if (!this.footerTemplate) {
-            const footerIconsWrapper: HTMLDivElement = this.createElement('div', { attrs: { class: 'e-footer-icons-wrapper e-footer-right-items'}});
-            this.renderFooterToolbar(footerIconsWrapper);
-            textareaAndIconsWrapper.appendChild(footerIconsWrapper);
-            this.footer.appendChild(textareaAndIconsWrapper);
-            this.footer.classList.add('e-footer-focus-wave-effect');
-            this.refreshTextareaUI();
-            this.pushToUndoStack(this.prompt);
-            this.initializeMentions();
-        }
-    }
-
-    private getUploaderElement(): HTMLElement {
-        let uploaderElement: HTMLElement = null;
-
-        if (this.footerLeftToolbarEle) {
-            uploaderElement = this.footerLeftToolbarEle.element.querySelector('.e-assist-file-upload') as HTMLElement;
-        }
-
-        if (!uploaderElement && this.footerToolbarEle) {
-            uploaderElement = this.footerToolbarEle.element.querySelector('.e-assist-file-upload') as HTMLElement;
-        }
-
-        return uploaderElement;
-    }
-
-    private renderFooterToolbar(container: HTMLElement): void {
-        const customItems: ToolbarItemModel[] = this.footerToolbarSettings.items || [];
-        const isInlineMode: boolean = (this.footerToolbarSettings.toolbarPosition || '').toLowerCase() !== 'bottom';
-        const rightItems: ItemModel[] = [];
-        const leftItems: ItemModel[] = [];
-
-        for (const customItem of customItems) {
-            const isSttToolbarItem: boolean = customItem.iconCss.indexOf('e-assist-speech-to-text') !== -1;
-            const mappedItem: ItemModel = {
-                type: customItem.type,
-                template: isSttToolbarItem && isNOU(customItem.template) ? '<button class="e-assistview-speech-to-text e-tbar-btn"></button>' : customItem.template,
-                disabled: customItem.disabled,
-                cssClass: customItem.cssClass,
-                visible: customItem.visible,
-                tooltipText: customItem.tooltip,
-                prefixIcon: customItem.iconCss,
-                text: customItem.text,
-                align: customItem.align,
-                tabIndex: customItem.disabled ? -1 : (customItem.tabIndex >= 0 ? customItem.tabIndex : 0)
-
-            };
-            if (isInlineMode && customItem.align === 'Left') {
-                leftItems.push(mappedItem);
-            } else {
-                rightItems.push(mappedItem);
-            }
-        }
-
-        if (this.enableAttachments && !this.isDuplicatedItem('e-icons e-assist-attachment-icon', rightItems.concat(leftItems))) {
-            this.attachmentToolbarItem = {
-                prefixIcon: 'e-icons e-assist-attachment-icon',
-                tooltipText: this.l10n.getConstant('attachments'),
-                align: 'Right'
-            };
-            rightItems.push(this.attachmentToolbarItem);
-        }
-
-        if (this.speechToTextSettings.enable && !this.isDuplicatedItem('e-icons e-assist-speech-to-text', rightItems.concat(leftItems))) {
-            this.speechToTextToolbarItem = {
-                id: this.element.id + '_speechtotext',
-                template: '<button class="e-assistview-speech-to-text e-tbar-btn"></button>',
-                prefixIcon: 'e-icons e-assist-speech-to-text',
-                align: 'Right'
-            };
-            rightItems.push(this.speechToTextToolbarItem);
-        }
-
-        if (this.showClearButton && !this.isDuplicatedItem('e-icons e-assist-clear-icon', rightItems.concat(leftItems))) {
-            this.clearToolbarItem = {
-                prefixIcon: 'e-icons e-assist-clear-icon',
-                tooltipText: this.l10n.getConstant('clear'),
-                align: 'Right'
-            };
-            rightItems.push(this.clearToolbarItem);
-        }
-
-        if (!this.isDuplicatedItem('e-icons e-assist-send', rightItems.concat(leftItems))) {
-            this.sendToolbarItem = {
-                prefixIcon: 'e-icons e-assist-send',
-                align: 'Right'
-            };
-            rightItems.push(this.sendToolbarItem);
-        }
-
-        const toolbarClickHandler: (args: ClickEventArgs) => void = (args: ClickEventArgs): void => {
-            const eventItemArgs: ToolbarItemModel = {
-                type: args.item.type,
-                text: args.item.text,
-                iconCss: args.item.prefixIcon,
-                cssClass: args.item.cssClass,
-                tooltip: args.item.tooltipText,
-                template: args.item.template as string | Function,
-                disabled: args.item.disabled,
-                visible: args.item.visible,
-                align: args.item.align,
-                tabIndex: args.item.tabIndex
-            };
-            const eventArgs: ToolbarItemClickedEventArgs = {
-                item: eventItemArgs,
-                event: args.originalEvent,
-                cancel: false
-            };
-            if (this.footerToolbarSettings.itemClick) {
-                this.footerToolbarSettings.itemClick.call(this, eventArgs);
-            }
-            if (!eventArgs.cancel) {
-                switch (args.item.prefixIcon) {
-                case 'e-icons e-assist-send':
-                    if (!this.isResponseRequested && !args.item.disabled) {
-                        this.onSendIconClick();
-                    }
-                    break;
-                case 'e-icons e-assist-stop':
-                    this.respondingStopper(args.originalEvent as MouseEvent);
-                    break;
-                case 'e-icons e-assist-clear-icon':
-                    this.clearIconHandler();
-                    break;
-                case 'e-icons e-assist-attachment-icon':
-                    if (this.uploaderObj && this.attachmentToolbarItem) {
-                        let uploaderElement: HTMLElement = this.getUploaderElement();
-                        if (!uploaderElement) {
-                            this.updateAttachmentElement();
-                            uploaderElement = this.getUploaderElement();
-                        }
-                        if (uploaderElement) {
-                            uploaderElement.click();
-                        }
-                    }
-                    break;
-                }
+        this.element.classList.add('e-assist-root');
+        this.setRootAttributes();
+        this.portal = h('div', 'e-aiassistview e-assist-root e-assist-portal');
+        document.body.appendChild(this.portal);
+        this.syncPortal();
+        this.announcer = new Announcer(this.element);
+        this.hydrator = new MarkdownHydrator((k: string, a?: { [key: string]: string | number }): string => this.t(k, a),
+                                             this.libraryLoaders, (): string => this.themeKey(), (): HTMLElement => this.element);
+        // A math or diagram library that cannot be loaded is reported once (`assistEvent` `renderError`).
+        this.hydrator.onLoadError = (lib: 'katex' | 'mermaid'): void => {
+            if (this.runtime) {
+                this.runtime.emit('renderError', { partType: lib === 'katex' ? 'math' : 'diagram', library: lib, reason: 'load' });
             }
         };
-
-        this.footerToolbarEle = new Toolbar({
-            items: rightItems,
-            enableRtl: this.enableRtl,
-            width: '100%',
-            clicked: toolbarClickHandler
+        this.createRuntime();
+        this.ctx = this.createContext();
+        this.menu = new Menu(this.portal);
+        this.toaster = new Toaster(this.portal, this.announcer, (el: HTMLElement): void => this.decorate(el));
+        this.dialogs = new Dialogs(this.ctx, (): void => this.newChat());
+        this.drawers = new Drawers(this.ctx);
+        this.popovers = new Popovers(this.ctx, (): ContextUsage => this.threadView ? this.threadView.composer.usage() : null);
+        this.renderDropOverlay();
+        this.renderLayout();
+        this.tooltips.push(createTooltips(this.element, (el: HTMLElement): void => this.decorate(el)));
+        this.tooltips.push(createTooltips(this.portal, (el: HTMLElement): void => this.decorate(el)));
+        this.bindGlobal();
+        this.observeDarkHost();
+        this.seed();
+        this.runtime.init().then((): void => {
+            if (this.shell && this.runtime) {
+                // The docked sidebar opens collapsed or expanded as the user left it.
+                this.shell.restoreSidebar(this.runtime.preferences().sidebar);
+            }
+            this.scheduleUpdate();
         });
-
-        const toolbarContainer: HTMLElement = this.createElement('div');
-        this.footerToolbarEle.appendTo(toolbarContainer);
-        this.footerToolbarEle.element.setAttribute('aria-label', 'assist-footer-toolbar');
-        container.appendChild(toolbarContainer);
-
-        if (isInlineMode && leftItems.length > 0) {
-            this.footerLeftToolbarEle = new Toolbar({
-                items: leftItems,
-                enableRtl: this.enableRtl,
-                width: '100%',
-                clicked: toolbarClickHandler
-            });
-            const leftToolbarContainer: HTMLElement = this.createElement('div');
-            this.footerLeftToolbarEle.appendTo(leftToolbarContainer);
-            this.footerLeftToolbarEle.element.setAttribute('aria-label', 'assist-footer-left-toolbar');
-            const leftItemsContainer: HTMLElement = this.createElement('div', {
-                attrs: { class: 'e-footer-left-items' }
-            });
-            leftItemsContainer.appendChild(leftToolbarContainer);
-            this.insertLeftItems(leftItemsContainer);
-        }
-
-        this.updateAttachmentElement();
-        this.renderSpeechToText();
+        this.renderComplete();
+        this.trigger('created');
     }
 
-    private insertLeftItems(leftItems: HTMLElement): void {
-        const textareaAndIconsWrapper: HTMLElement = this.footer.querySelector('.e-textarea-icons-wrapper') as HTMLElement;
-        if (!textareaAndIconsWrapper) { return; }
-        const textarea: HTMLElement = textareaAndIconsWrapper.querySelector('.e-assist-textarea') as HTMLElement;
-        if (textarea) {
-            textareaAndIconsWrapper.insertBefore(leftItems, textarea);
-        } else {
-            textareaAndIconsWrapper.appendChild(leftItems);
-        }
-    }
+    // ------------------------------------------------------------------ setup
 
-    private isDuplicatedItem(iconCss: string, toolbarItems: ItemModel[]): boolean {
-        for (const item of toolbarItems) {
-            if ((item.prefixIcon || '') === iconCss) {
-                switch (iconCss) {
-                case 'e-icons e-assist-send':
-                    this.sendToolbarItem = item;
-                    break;
-                case 'e-icons e-assist-clear-icon':
-                    this.clearToolbarItem = item;
-                    break;
-                case 'e-icons e-assist-attachment-icon':
-                    this.attachmentToolbarItem = item;
-                    break;
+    private setRootAttributes(): void {
+        const el: HTMLElement = this.element;
+        el.style.width = formatUnit(this.width);
+        el.style.height = formatUnit(this.height);
+        const scheme: string = (this.colorScheme || 'Light').toLowerCase();
+        el.setAttribute('data-assist-color-scheme', scheme);
+        el.setAttribute('data-assist-layout', this.layoutMode().toLowerCase());
+        el.setAttribute('data-assist-avatars', this.showResponseAvatar ? 'on' : 'off');
+        el.setAttribute('data-assist-auto-hide', this.autoHideMessageToolbar ? 'on' : 'off');
+        el.setAttribute('dir', this.enableRtl ? 'rtl' : 'ltr');
+        if (this.cssClass) {
+            for (const child of this.cssClass.split(' ')) {
+                if (child) {
+                    el.classList.add(child);
                 }
-                return true;
             }
         }
-        return false;
+        this.themeState.colorScheme = scheme;
     }
 
-    private updateAttachmentElement(): void {
-        if (this.enableAttachments && this.attachmentToolbarItem) {
-            this.renderAttachmentIcon();
-        }
-        else {
-            if (this.uploaderObj) {
-                this.uploaderObj.destroy();
-                this.dropArea.innerHTML = '';
-                remove(this.dropArea);
-            }
-        }
-    }
-
-    private renderSpeechToText(): void {
-        if (this.speechToTextObj) {
-            this.speechToTextObj.destroy();
-            this.speechToTextObj = null;
-        }
-        if (this.speechToTextSettings.enable) {
-            this.speechToTextObj = new SpeechToText({
-                allowInterimResults: this.speechToTextSettings.allowInterimResults,
-                transcript: this.speechToTextSettings.transcript,
-                lang: this.speechToTextSettings.lang,
-                listeningState: this.speechToTextSettings.listeningState,
-                disabled: this.speechToTextSettings.disabled,
-                buttonSettings: this.speechToTextSettings.buttonSettings,
-                showTooltip: this.speechToTextSettings.showTooltip,
-                tooltipSettings: this.speechToTextSettings.tooltipSettings,
-                cssClass: this.speechToTextSettings.cssClass,
-                onStart: (args: StartListeningEventArgs) => {
-                    if (this.speechToTextSettings.onStart) {
-                        this.speechToTextSettings.onStart.call(this, args);
-                    }
-                },
-                onStop: (args: StopListeningEventArgs) => {
-                    if (this.speechToTextSettings.onStop) {
-                        this.speechToTextSettings.onStop.call(this, args);
-                    }
-                },
-                transcriptChanged: (args: TranscriptChangedEventArgs) => {
-                    const prevOnChange: boolean = this.isProtectedOnChange;
-                    this.isProtectedOnChange = true;
-                    const value: string = this.prompt.length > 0 ? this.prompt + ' ' : '';
-                    if (args.isInterimResult) {
-                        this.editableTextarea.innerHTML = value + SanitizeHtmlHelper.sanitize(args.transcript);
-                        this.editableTextarea.focus();
-                        this.setFocusAtEnd(this.editableTextarea);
-                    }
-                    else {
-                        const prevPrompt: string = this.prompt;
-                        this.prompt = value + SanitizeHtmlHelper.sanitize(args.transcript);
-                        this.editableTextarea.innerHTML = this.prompt;
-                        this.speechToTextObj.transcript = '';
-                        this.editableTextarea.focus();
-                        this.setFocusAtEnd(this.editableTextarea);
-                        this.triggerPromptChanged(event, prevPrompt);
-                    }
-                    this.refreshTextareaUI();
-                    // Debounced push to undo stack
-                    this.scheduleUndoPush();
-                    this.redoStack = [];
-                    this.speechToTextSettings.transcript = args.transcript;
-                    if (this.speechToTextSettings.transcriptChanged) {
-                        this.speechToTextSettings.transcriptChanged.call(this, args);
-                    }
-                    this.isProtectedOnChange = prevOnChange;
-                },
-                onError: (args: ErrorEventArgs) => {
-                    if (this.speechToTextSettings.onError) {
-                        this.speechToTextSettings.onError.call(this, args);
-                    }
-                }
-            });
-            let speechToTextButton: HTMLElement = null;
-            if (this.footerLeftToolbarEle) {
-                speechToTextButton = this.footerLeftToolbarEle.element.querySelector('.e-assistview-speech-to-text') as HTMLElement;
-            }
-
-            if (!speechToTextButton && this.footerToolbarEle) {
-                speechToTextButton = this.footerToolbarEle.element.querySelector('.e-assistview-speech-to-text') as HTMLElement;
-            }
-            if (speechToTextButton) {
-                this.speechToTextObj.appendTo(speechToTextButton);
-            }
-        }
-    }
-
-    private initializeMentions(): void {
-        if (!this.mentions || this.mentions.length === 0 || !this.editableTextarea) {
+    private syncPortal(): void {
+        if (!this.portal) {
             return;
         }
-        const prevOnChange: boolean = this.isProtectedOnChange;
-        this.isProtectedOnChange = true;
-        for (const settings of this.mentions) {
-            if (!settings.mentionChar) {
-                continue; // Skip entries with empty mentionChar
-            }
-
-            const displayTemplate: string | Function = settings.displayTemplate || this.getMentionElement(settings);
-            const noRecordsTemplate: string = settings.noRecordsTemplate || this.l10n.getConstant('noRecordsTemplate');
-
-            const mentionInstance: Mention = new Mention({
-                mentionChar: settings.mentionChar,
-                dataSource: settings.dataSource,
-                fields: settings.fields,
-                query: settings.query,
-                filterType: settings.filterType,
-                highlight: settings.highlight,
-                popupWidth: settings.popupWidth,
-                popupHeight: settings.popupHeight,
-                cssClass: this.enableRtl ? 'e-assist-mention e-rtl' : 'e-assist-mention',
-                requireLeadingSpace: false,
-                suffixText: '&nbsp;',
-                allowSpaces: true,
-                displayTemplate: displayTemplate,
-                itemTemplate: settings.itemTemplate,
-                noRecordsTemplate: noRecordsTemplate,
-                change: this.onMentionUpdated.bind(this, settings.mentionChar),
-                select: this.onMentionSelect.bind(this)
-            }, this.editableTextarea);
-
-            this.mentionModels.push(mentionInstance);
-        }
-        this.isProtectedOnChange = prevOnChange;
-    }
-
-    private getMentionElement(mentionItem: MentionSettingsModel, itemData?: FieldSettingsModel): string {
-        const iconCssFieldName: string = mentionItem.fields.iconCss;
-        let hasIconCss: boolean = false;
-        let iconCssValue: string = '';
-        if (itemData) {
-            // eslint-disable-next-line security/detect-object-injection
-            iconCssValue = (itemData as any)[iconCssFieldName] || itemData.iconCss || '';
-            hasIconCss = !isNOU(iconCssValue) && typeof iconCssValue === 'string' && iconCssValue.trim() !== '';
-        } else if (mentionItem.dataSource && (mentionItem.dataSource as any[]).length > 0) {
-            const firstItem: any = (mentionItem.dataSource as any)[0];
-            // eslint-disable-next-line security/detect-object-injection
-            const iconValue: string = firstItem[iconCssFieldName] as string;
-            hasIconCss = !isNOU(iconValue) && typeof iconValue === 'string' && iconValue.trim() !== '';
-        }
-        const shouldShowMentionChar: boolean = !hasIconCss && (!isNOU(mentionItem.showMentionChar) ? mentionItem.showMentionChar : true);
-        let textContent: string = '';
-        if (itemData) {
-            const textFieldName: string = mentionItem.fields.text;
-            // eslint-disable-next-line security/detect-object-injection
-            const textValue: any = (itemData as any)[textFieldName] || itemData.text;
-            textContent = !isNOU(textValue) ? String(textValue) : '';
-        } else {
-            textContent = '${' + mentionItem.fields.text + '}';
-        }
-        const mentionHTMLContent: string =
-            (hasIconCss ? (itemData
-                ? `<span class="${iconCssValue}"></span>`
-                : `<span class="\${${mentionItem.fields.iconCss}}"></span>`)
-                : '') +
-            (shouldShowMentionChar ? `<span class="e-mention-char">${mentionItem.mentionChar}</span>` : '') +
-            '<span class="e-aiassist-mention-item-chip">' +
-                textContent +
-            '</span>';
-        return mentionHTMLContent;
-    }
-
-    private renderAttachmentIcon(): void {
-        this.dropArea = this.createElement('div', { attrs: { class: 'e-assist-drop-area' } });
-        this.footer.prepend(this.dropArea);
-        let attachmentIcon: HTMLElement = null;
-        if (this.footerLeftToolbarEle) {
-            attachmentIcon = this.footerLeftToolbarEle.element.querySelector('.e-assist-attachment-icon') as HTMLElement;
-        }
-        if (!attachmentIcon && this.footerToolbarEle) {
-            attachmentIcon = this.footerToolbarEle.element.querySelector('.e-assist-attachment-icon') as HTMLElement;
-        }
-        const uploaderElement: HTMLElement = this.createElement('input', { attrs: { class: 'e-assist-file-upload', type: 'file', name: 'UploadFiles', id: 'fileUpload'} });
-        attachmentIcon.appendChild(uploaderElement);
-        this.uploaderObj = new Uploader({
-            asyncSettings: {
-                saveUrl: this.attachmentSettings.saveUrl,
-                removeUrl: this.attachmentSettings.removeUrl
-            },
-            maxFileSize: this.attachmentSettings.maxFileSize,
-            allowedExtensions: this.attachmentSettings.allowedFileTypes,
-            progress: this.onUploadProgress.bind(this),
-            success: this.onUploadSuccess.bind(this),
-            failure: this.onUploadFailure.bind(this),
-            uploading: this.onUploadStart.bind(this),
-            removing: this.onAttachmentRemoving.bind(this),
-            multiple: true,
-            dropArea: this.footer,
-            selected: (args: any) => {
-                const oversized: FileInfo[] = args.filesData.filter((file: FileInfo) =>
-                    file.status === (this.uploaderObj as any).l10n.getConstant('invalidMaxFileSize') && file.statusCode === '0');
-                if (oversized.length) {
-                    this.showFailureAlert('fileSizeFailure', oversized.length, 'e-size-failure');
-                    (uploaderElement as any).value = '';
-                }
-                const totalSelected: number = args.filesData.length + this.uploadedFiles.length;
-                if (totalSelected > this.attachmentSettings.maximumCount) {
-                    args.cancel = true;
-                    this.showFailureAlert('fileCountFailure', this.attachmentSettings.maximumCount, 'e-count-failure');
-                    (uploaderElement as any).value = '';
-                    return;
-                }
-            }
-        });
-        this.uploaderObj.appendTo(uploaderElement);
-    }
-
-    private showFailureAlert(localeConstantKey: string, fileCount: number, failureType: string): void {
-        let failureMessage: string = this.l10n.getConstant(localeConstantKey).replace('{0}', fileCount.toString());
-        if (fileCount === 1) {
-            failureMessage = failureMessage.replace('files', 'file');
-        }
-        this.createFailureAlert(failureMessage, failureType);
-    }
-
-    private createFailureAlert(failureMessage: string, failureType: string): void {
-        const failureAlert: HTMLElement = this.renderFailureAlert(this.viewWrapper, failureMessage, failureType, 'e-assist-circle-close', 'e-assist-clear-icon');
-        if (this.viewWrapper.contains(this.footer)) {
-            this.viewWrapper.insertBefore(failureAlert, this.footer);
-        }
-        failureAlert.classList.add('e-show');
-        setTimeout(() => {
-            this.handleFailureAlertRemove(this.viewWrapper, failureAlert);
-        }, 3000);
-    }
-
-    private onUploadStart(args: UploadingEventArgs): void {
-        this.trigger('beforeAttachmentUpload', args);
-        this.uploadedFiles.push(args.fileData);
-        const fileItem: HTMLElement = this.createFileItem(args.fileData, true);
-        this.dropArea.appendChild(fileItem);
-    }
-
-    private onUploadProgress(args: any): void {
-        const uploadProgress: number = args.e.loaded / args.e.total * 100;
-        const progressFill: HTMLElement = this.footer.querySelector(`#e-assist-progress-${CSS.escape(args.file.name)}`) as HTMLElement;
-        if (progressFill) {
-            progressFill.style.width = `${uploadProgress}%`;
-        }
-    }
-
-    private onMentionUpdated(mentionChar: string, args: MentionChangeEventArgs): void {
-        const mentionId: string = (++this.mentionCounter).toString();
-        const mentionElements: NodeListOf<HTMLElement> = this.editableTextarea.querySelectorAll('.e-mention-chip');
-        const mentionElement: HTMLElement = mentionElements[mentionElements.length - 1] as HTMLElement;
-        if (mentionElement) {
-            mentionElement.setAttribute('data-mention-id', mentionId);
-            this.selectedMentions.push({
-                itemData: args.itemData,
-                element: mentionElement,
-                mentionChar: mentionChar
-            });
-        }
-    }
-
-    private onMentionSelect(args: SelectEventArgs): void {
-        const eventArgs: AssistMentionSelectEventArgs = {
-            cancel: false,
-            event: args.e,
-            isInteracted: args.isInteracted,
-            itemData: args.itemData
-        };
-        this.trigger('mentionSelect', eventArgs);
-
-        // If the event handler cancelled the selection, propagate it to the Mention control
-        if (eventArgs.cancel) {
-            args.cancel = true;
-        }
-    }
-
-    private restoreMentionsFromPrompt(promptIndex: number): void {
-        // Reset the selectedMentions and counter
-        this.selectedMentions = [];
-        this.mentionCounter = 0;
-
-        // Get the stored mentions from the prompt data
-        const storedMentions: MentionItems[] = this.prompts[parseInt(promptIndex.toString(), 10)].mentions;
-        if (!storedMentions || storedMentions.length === 0 || !this.editableTextarea) {
-            return;
-        }
-
-        // Get the rendered chips from the textarea
-        const mentionElements: NodeListOf<HTMLElement> = this.editableTextarea.querySelectorAll('.e-mention-chip') as NodeListOf<HTMLElement>;
-
-        // Rebuild selectedMentions array by matching stored mentions to rendered chips
-        for (let i: number = 0; i < mentionElements.length; i++) {
-            const mentionElement: HTMLElement = mentionElements[parseInt(i.toString(), 10)];
-            const mentionId: string = (++this.mentionCounter).toString();
-            mentionElement.setAttribute('data-mention-id', mentionId);
-
-            // Match the chip with the corresponding stored mention
-            if (i < storedMentions.length) {
-                const storedMention: MentionItems = storedMentions[parseInt(i.toString(), 10)];
-                this.selectedMentions.push({
-                    itemData: storedMention.itemData,
-                    element: mentionElement,
-                    mentionChar: storedMention.mentionChar
-                });
-            }
-        }
-    }
-
-    private onUploadSuccess(args: any): void {
-        if (args.operation === 'upload') {
-            this.trigger('attachmentUploadSuccess', args);
-            const progressFill: HTMLElement = this.footer.querySelector(`#e-assist-progress-${CSS.escape(args.file.name)}`) as HTMLElement;
-            if (progressFill) {
-                progressFill.style.width = '100%';
-                this.cleanupFileItem(args.file.name);
-            }
-            const progressBar: HTMLElement = this.footer.querySelector('.e-assist-progress-fill');
-            if (!progressBar) {
-                this.checkAndActivateSendIcon();
-            }
-        }
-        else if (args.operation === 'remove') {
-            this.trigger('attachmentRemoved', args);
-        }
-    }
-
-    private cleanupFileItem(fileName: string): void {
-        const fileItem: HTMLElement = this.footer.querySelector(`#e-assist-progress-${CSS.escape(fileName)}`) as HTMLElement;
-        if (fileItem) {
-            fileItem.parentElement.remove();
+        this.portal.setAttribute('data-assist-color-scheme', this.element.getAttribute('data-assist-color-scheme'));
+        this.portal.setAttribute('dir', this.element.getAttribute('dir'));
+        this.portal.setAttribute('data-assist-avatars', this.element.getAttribute('data-assist-avatars'));
+        const dark: boolean = !!this.element.closest('.e-dark-mode');
+        this.portal.classList[dark ? 'add' : 'remove']('e-assist-dark-host');
+        // Overlays rendered outside the portal (dialogs, toasts, tooltips) follow the portal.
+        const owned: HTMLElement[] = Array.prototype.slice.call(document.querySelectorAll('[data-assist-owner="' + this.element.id + '"]'));
+        for (const el of owned) {
+            el.setAttribute('data-assist-color-scheme', this.portal.getAttribute('data-assist-color-scheme'));
+            el.classList[dark ? 'add' : 'remove']('e-assist-dark-host');
         }
     }
 
     /**
-     * Handles the internal Uploader's `removing` event and forwards it to the public
-     * `attachmentRemoving` event. The same args object reference is passed through, so any
-     * changes made by the consumer (`args.cancel`, `args.customFormData`, `args.postRawFile`)
-     * are honored by the Uploader before the remove request is dispatched.
+     * Watches the control and its ancestors for an `e-dark-mode` class added or removed after render (an app that
+     * switches the Syncfusion dark mode on `body`), so the portal, the overlays and the diagrams follow it.
      *
-     * @param {RemovingEventArgs} args - Specifies the removing event arguments from the Uploader.
      * @returns {void}
      */
-    private onAttachmentRemoving(args: RemovingEventArgs): void {
-        this.trigger('attachmentRemoving', args);
-        this.isAttachmentRemovalCancelled = !!args.cancel;
-    }
-
-    private onUploadFailure(args: any): void {
-        if (args.operation === 'remove') {
-            this.trigger('attachmentRemoved', args);
+    private observeDarkHost(): void {
+        // The observer of the element's own window: a control rendered into an iframe has nodes of that document.
+        const win: Window = this.element.ownerDocument && this.element.ownerDocument.defaultView || (typeof window !== 'undefined' ? window : null);
+        const MO: typeof MutationObserver = win ? (win as { MutationObserver?: typeof MutationObserver }).MutationObserver : null;
+        if (!MO) {
+            return;
         }
-        else {
-            this.trigger('attachmentUploadFailure', args);
-            this.uploaderObj.remove(args.file);
-            this.uploadedFiles = this.uploadedFiles.filter((file: FileInfo) => file.name !== args.file.name);
-            const progressFill: HTMLElement = this.footer.querySelector(`#e-assist-progress-${CSS.escape(args.file.name)}`) as HTMLElement;
-            if (progressFill) {
-                progressFill.style.width = '100%';
-                progressFill.classList.add('e-assist-upload-failed');
-            }
-        }
-    }
-
-    private createFileItem(fileData: FileInfo, isForFooter: boolean): HTMLElement {
-        const fileItem: HTMLElement = this.createElement('div', { className: 'e-assist-uploaded-file-item' });
-        if (this.attachmentSettings.attachmentTemplate) {
-            const introContainer: HTMLElement = this.createElement('div', { className: 'e-attachment-template' });
-            fileItem.appendChild(introContainer);
-            this.getContextObject('attachmenttemplate', introContainer, -1 , -1, fileData);
-        }
-        else {
-            const fileIcon: HTMLElement = this.createElement('div', {
-                className: 'e-assist-file-icon-svg'
-            });
-            fileIcon.appendChild(this.createFileTypeIcon(fileData.name));
-            const fileDetails: HTMLElement = this.createElement('div', { className: 'e-assist-file-details' });
-            const fileName: HTMLElement = this.createElement('span', { className: 'e-assist-file-name', innerHTML: fileData.name });
-            const fileSize: HTMLElement = this.createElement('span', { className: 'e-assist-file-size', innerHTML: `${(fileData.size / 1024).toFixed(2)} KB` });
-            fileDetails.append(fileName, fileSize);
-            fileItem.append(fileIcon, fileDetails);
-        }
-        const progressBar: HTMLElement = this.createElement('div', { className: 'e-assist-progress-bar' });
-        const progressFill: HTMLElement = this.createElement('div', { id: `e-assist-progress-${fileData.name}`, className: 'e-assist-progress-fill' });
-
-        progressBar.appendChild(progressFill);
-        let closeButton: HTMLElement;
-        if (isForFooter) {
-            closeButton = this.createElement('span', { attrs: { class: 'e-icons e-assist-clear-icon', role: 'button', 'aria-label': 'Clear file', tabindex: '-1' } });
-            EventHandler.add(closeButton, 'click', () => this.handleRemoveUploadedFile(closeButton, fileData, fileItem));
-            fileItem.append(closeButton);
-        }
-        fileItem.append(progressBar);
-        EventHandler.add(fileItem, 'click', (event: MouseEvent) => {
-            if (closeButton && (event.target === closeButton || (event.target as HTMLElement).classList.contains('e-assist-clear-icon'))) {
+        let dark: boolean = !!this.element.closest('.e-dark-mode');
+        this.darkObserver = new MO((): void => {
+            const now: boolean = !!this.element.closest('.e-dark-mode');
+            if (now === dark || !this.portal) {
                 return;
             }
-            this.handleAttachmentPreview(fileData);
+            dark = now;
+            this.syncPortal();
+            this.retheme();
         });
-        return fileItem;
-    }
-
-    private handleAttachmentPreview(file: FileInfo): void {
-        const eventArgs: AttachmentClickEventArgs = {};
-        if (this.attachmentSettings.attachmentClick) {
-            this.attachmentSettings.attachmentClick.call(this, eventArgs);
+        for (let element2: HTMLElement = this.element; element2; element2 = element2.parentElement) {
+            this.darkObserver.observe(element2, { attributes: true, attributeFilter: ['class'] });
         }
     }
-
-    private handleRemoveUploadedFile(closeButton: HTMLElement, fileData: FileInfo, fileItem: HTMLElement): void {
-        this.uploaderObj.remove(fileData);
-        if (this.isAttachmentRemovalCancelled) {
-            return;
-        }
-        this.uploadedFiles = this.uploadedFiles.filter((file: FileInfo) => file.name !== fileData.name);
-        EventHandler.remove(closeButton, 'click', this.handleRemoveUploadedFile);
-        fileItem.remove();
-        this.checkAndActivateSendIcon();
-    }
-
-    private applyPromptChange(newState: TextState, oldState: TextState, event: KeyboardEvent): void {
-        const prevOnChange: boolean = this.isProtectedOnChange;
-        this.isProtectedOnChange = true;
-        this.prompt = this.editableTextarea.innerHTML = newState.content;
-        this.isProtectedOnChange = prevOnChange;
-        this.refreshTextareaUI();
-        this.setCursorPosition(newState.selectionStart, newState.selectionEnd);
-        this.triggerPromptChanged(event, oldState.content);
-    }
-    private handleInput(event: Event): void {
-        const textareaEle: HTMLDivElement = event.target as HTMLDivElement;
-        const isEmpty: boolean = textareaEle.innerHTML === '<br>';
-        if (isEmpty) {
-            this.clearBreakTags(textareaEle);
-        }
-        const textContent: string = textareaEle.innerHTML;
-        const prevOnChange: boolean = this.isProtectedOnChange;
-        this.isProtectedOnChange = true;
-        const prevPrompt: string = this.prompt;
-        if (this.selectedMentions.length > 0)
-        {
-            this.prompt = this.getPromptTextWithPlaceholders();
-        } else {
-            this.prompt = SanitizeHtmlHelper.sanitize(textContent);
-        }
-        this.isProtectedOnChange = prevOnChange;
-        this.refreshTextareaUI();
-        this.editableTextarea.focus();
-        // Debounced push to undo stack
-        this.scheduleUndoPush();
-        this.redoStack = [];
-        this.triggerPromptChanged(event, prevPrompt);
-    }
-    private triggerPromptChanged(event: Event, prevPrompt: string): void {
-        const eventArgs: PromptChangedEventArgs = {
-            value: this.prompt,
-            previousValue: prevPrompt,
-            event: event,
-            element: (event && event.currentTarget as HTMLElement) || this.editableTextarea
-        };
-        this.trigger('promptChanged', eventArgs);
-    }
-
-    private footerKeyHandler(e: KeyboardEvent): void {
-        const targetElement: HTMLElement = e.target as HTMLElement;
-        if (targetElement.classList.contains('e-tbar-btn') && targetElement.querySelector('.e-assist-attachment-icon')) {
-            return;
-        }
-        this.keyHandler(e, 'footer');
-    }
-
-    private bindScroll(): void {
-        if (this.contentWrapper) {
-            EventHandler.add(this.contentWrapper, 'scroll', this.handleScroll, this);
-        }
-        if (this.enableScrollToBottom && this.downArrowIcon && this.downArrowIcon.element) {
-            EventHandler.add(this.downArrowIcon.element, 'click', this.scrollBtnClick, this);
-        }
-    }
-    private unBindScroll(): void {
-        if (this.contentWrapper) {
-            EventHandler.remove(this.contentWrapper, 'scroll', this.handleScroll);
-        }
-        if (this.enableScrollToBottom && this.downArrowIcon && this.downArrowIcon.element) {
-            EventHandler.remove(this.downArrowIcon.element, 'click', this.scrollBtnClick);
-        }
-    }
-
-    private attachFooterIconHandlersTo(container: HTMLElement): void {
-        EventHandler.add(container, 'pointerdown', this.onFooterIconsPointerDown, this);
-        EventHandler.add(container, 'click', this.onFooterIconsClick, this);
-        EventHandler.add(container, 'focusout', this.onFooterIconsFocusOut, this);
-    }
-
-    private removeFooterIconHandlersFrom(container: HTMLElement): void {
-        EventHandler.remove(container, 'pointerdown', this.onFooterIconsPointerDown);
-        EventHandler.remove(container, 'click', this.onFooterIconsClick);
-        EventHandler.remove(container, 'focusout', this.onFooterIconsFocusOut);
-    }
-
-    private wireEvents(): void {
-        this.wireFooterEvents(this.footerTemplate);
-
-        if (this.editableTextarea) {
-            const footerIconsWrapper: HTMLElement = this.footer.querySelector('.e-footer-icons-wrapper') as HTMLElement;
-            if (footerIconsWrapper) {
-                this.attachFooterIconHandlersTo(footerIconsWrapper);
-            }
-            const footerLeftItems: HTMLElement = this.footer.querySelector('.e-footer-left-items') as HTMLElement;
-            if (footerLeftItems) {
-                this.attachFooterIconHandlersTo(footerLeftItems);
-            }
-        }
-        if (this.enableScrollToBottom) {
-            this.bindScroll();
-        }
-    }
-
-    /*
-     * Telemetry — helper methods.
-     * Maps onPropertyChanged / addPromptResponse activity into a TelemetryReport,
-     * delivers it through the configured hooks, and renders the hover tooltip UI.
-     */
 
     /**
-     * Wipes the in-flight telemetry accumulators for the current turn.
-     * Re-zeroes the start timestamp, chunk count, and tool call list so the next
-     * turn starts clean.
+     * Copies the theme attributes to an element rendered outside the control.
      *
+     * @param {HTMLElement} el - Element.
      * @returns {void}
      */
-    private resetActiveTurn(): void {
-        this.activeTurnStartTs = 0;
-        this.activeTurnChunkCount = 0;
-        this.activeTurnToolCalls = 0;
-    }
-
-    /**
-     * Counts the tool invocations across the given response blocks. Each `tool`
-     * block contributes one count, mirroring the prior `TelemetryToolCall[]` shape
-     * but as a scalar so the telemetry payload stays small and the public
-     * `TelemetryReport.toolCalls` field is a plain `number`.
-     *
-     * @param {ResponseBlock[]} blocks - The accumulated response blocks for the current turn.
-     * @returns {number | undefined} The tool call count, or `undefined` when `blocks`
-     * is missing/empty.
-     */
-    private deriveToolCalls(blocks: ResponseBlock[]): number | undefined {
-        if (!blocks || blocks.length === 0) {
-            return undefined;
-        }
-        let count: number = 0;
-        for (const block of blocks) {
-            if (block && block.blockType === 'tool') {
-                count++;
-            }
-        }
-        return count;
-    }
-
-    /**
-     * Renders a millisecond duration for the toolbar label and the tooltip `Duration`
-     * row, returning `"—"` for missing values and switching to a two-decimal `s` once
-     * the value reaches 1 s so the toolbar and tooltip stay visually identical.
-     *
-     * @param {number | undefined | null} durationMs - Measured turn duration in milliseconds.
-     * @returns {string} `"—"` when missing/non-positive, `ms` value when below 1 s,
-     * otherwise the formatted two-decimal `s` value.
-     */
-    private formatDuration(durationMs: number | undefined | null): string {
-        if (typeof durationMs !== 'number' || durationMs <= 0) {
-            return '\u2014';
-        }
-        return durationMs >= 1000
-            ? (durationMs / 1000).toFixed(2) + ' s'
-            : durationMs + ' ms';
-    }
-
-    /**
-     * Creates a telemetry report for the current AI interaction.
-     * Accepts the turn status and optional telemetry enrichment data.
-     *
-     * @param {('completed' | 'cancelled')} status - Specifies the completion status of the turn.
-     * @param {TelemetryData} [telemetryData] - Provides optional model, token, and custom telemetry data.
-     * @returns {TelemetryReport} Returns the generated telemetry report.
-     */
-    private buildReport(
-        status: 'completed' | 'cancelled',
-        telemetryData?: TelemetryData
-    ): TelemetryReport {
-        const report: TelemetryReport = {
-            status: status,
-            toolCalls: this.activeTurnToolCalls,
-            duration: this.activeTurnStartTs
-                ? Math.round(performance.now() - this.activeTurnStartTs)
-                : undefined,
-            streamingChunks: this.activeTurnChunkCount
-        };
-        if (telemetryData) {
-            if (!isNullOrUndefined(telemetryData.model)) { report.model = telemetryData.model; }
-            if (!isNullOrUndefined(telemetryData.inputTokens)) { report.inputTokens = telemetryData.inputTokens; }
-            if (!isNullOrUndefined(telemetryData.outputTokens)) { report.outputTokens = telemetryData.outputTokens; }
-            if (!isNullOrUndefined(telemetryData.reasoningTokens)) { report.reasoningTokens = telemetryData.reasoningTokens; }
-            if (!isNullOrUndefined(telemetryData.cachedInputTokens)) { report.cachedInputTokens = telemetryData.cachedInputTokens; }
-            if (!isNullOrUndefined(telemetryData.customAttributes)) { report.customAttributes = telemetryData.customAttributes; }
-        }
-        if (!isNullOrUndefined(report.inputTokens) || !isNullOrUndefined(report.outputTokens)) {
-            const inputTokens: number = typeof report.inputTokens === 'number' ? report.inputTokens : 0;
-            const outputTokens: number = typeof report.outputTokens === 'number' ? report.outputTokens : 0;
-            report.totalTokens = inputTokens + outputTokens;
-        }
-        return report;
-    }
-
-    /**
-     * Processes a telemetry report before delivery.
-     * Return a modified report, null to suppress delivery, or void to keep it unchanged.
-     *
-     * @param {TelemetryReport} report - Specifies the telemetry report to process.
-     * @returns {TelemetryReport | null} Returns the processed report or null to suppress delivery.
-     */
-    private applyBeforeReport(report: TelemetryReport): TelemetryReport | null {
-        if (!this.telemetrySettings || typeof this.telemetrySettings.beforeReport !== 'function') {
-            return report;
-        }
-        const result: TelemetryReport | null | void = this.telemetrySettings.beforeReport(report);
-        if (result === null) { return null; }
-        if (result === undefined) { return report; }
-        return result as TelemetryReport;
-    }
-
-    /**
-     * Filters a telemetry report based on the configured metrics list.
-     * Returns the full report when no metric filter is specified.
-     *
-     * @param {TelemetryReport} report - Specifies the telemetry report to filter.
-     * @returns {TelemetryReport} Returns the filtered telemetry report.
-     */
-    private applyMetricsFilter(report: TelemetryReport): TelemetryReport {
-        if (!this.telemetrySettings || !this.telemetrySettings.metrics || this.telemetrySettings.metrics.length === 0) {
-            return report;
-        }
-        const allow: Set<string> = new Set(this.telemetrySettings.metrics);
-        const filtered: TelemetryReport = {
-            status: report.status,
-            duration: report.duration
-        };
-        if (allow.has('toolCalls')) { filtered.toolCalls = report.toolCalls; }
-        if (allow.has('streamingChunks')) { filtered.streamingChunks = report.streamingChunks; }
-        if (allow.has('model')) { filtered.model = report.model; }
-        if (allow.has('inputTokens')) { filtered.inputTokens = report.inputTokens; }
-        if (allow.has('outputTokens')) { filtered.outputTokens = report.outputTokens; }
-        if (allow.has('totalTokens')) { filtered.totalTokens = report.totalTokens; }
-        if (allow.has('reasoningTokens')) { filtered.reasoningTokens = report.reasoningTokens; }
-        if (allow.has('cachedInputTokens')) { filtered.cachedInputTokens = report.cachedInputTokens; }
-        if (!isNullOrUndefined(report.customAttributes)) { filtered.customAttributes = report.customAttributes; }
-        return filtered;
-    }
-
-    /**
-     * Generates, processes, and dispatches a telemetry report for the current turn.
-     * Accepts the turn status and optional telemetry enrichment data.
-     *
-     * @param {('completed' | 'cancelled')} status - Specifies the completion status of the turn.
-     * @param {TelemetryData} [telemetryData] - Provides optional model, token, and custom telemetry data.
-     * @returns {void}
-     */
-    private emitTelemetryReport(
-        status: 'completed' | 'cancelled',
-        telemetryData?: TelemetryData
-    ): void {
-        const settings: TelemetrySettingsModel = this.telemetrySettings;
-        if (!settings || settings.enable !== true) {
-            this.resetActiveTurn();
+    private decorate(el: HTMLElement): void {
+        if (!el || !this.portal) {
             return;
         }
-        const before: TelemetryReport = this.buildReport(status, telemetryData);
-        const filtered: TelemetryReport | null = this.applyBeforeReport(before);
-        if (filtered === null) {
-            this.resetActiveTurn();
-            return;
+        el.classList.add('e-assist-root');
+        el.setAttribute('data-assist-owner', this.element.id);
+        el.setAttribute('data-assist-color-scheme', this.portal.getAttribute('data-assist-color-scheme'));
+        el.classList[this.element.closest('.e-dark-mode') ? 'add' : 'remove']('e-assist-dark-host');
+        if (this.enableRtl) {
+            el.setAttribute('dir', 'rtl');
         }
-        const finalReport: TelemetryReport = this.applyMetricsFilter(filtered);
-        if (finalReport && this.prompts && this.prompts.length > 0) {
-            const lastPromptIndex: number = this.prompts.length - 1;
-            this.telemetryReportsByPrompt.set(lastPromptIndex, finalReport);
-            // If the toolbar item was skipped at render time (no prior report), inject it now.
-            this.ensureTelemetryToolbarItem(lastPromptIndex, finalReport);
-            this.updateTelemetryToolbarItem(lastPromptIndex, finalReport);
-        }
-        this.resetActiveTurn();
     }
 
-    /**
-     * Creates the content displayed in the telemetry tooltip.
-     * Shows available telemetry metrics in the configured display order.
-     *
-     * @param {TelemetryReport} report - Specifies the telemetry report to render.
-     * @returns {HTMLElement} Returns the populated tooltip content element.
-     */
-    private formatTelemetryTooltip(report: TelemetryReport): HTMLElement {
-        const wrap: HTMLElement = this.createElement('div', { className: 'e-assist-telemetry-tooltip-body' });
-        const durationValue: string = this.formatDuration(report.duration);
-
-        const allFields: Record<TelemetryMetric, { label: string; value: any }> = {
-            status: { label: this.l10n.getConstant('status'), value: report.status },
-            toolCalls: { label: this.l10n.getConstant('toolCalls'), value: typeof report.toolCalls === 'number' ? report.toolCalls : 0 },
-            duration: { label: this.l10n.getConstant('duration'), value: durationValue },
-            streamingChunks: { label: this.l10n.getConstant('streamingChunks'), value: report.streamingChunks },
-            model: { label: this.l10n.getConstant('model'), value: report.model },
-            inputTokens: { label: this.l10n.getConstant('inputTokens'), value: report.inputTokens },
-            outputTokens: { label: this.l10n.getConstant('outputTokens'), value: report.outputTokens },
-            totalTokens: { label: this.l10n.getConstant('totalTokens'), value: report.totalTokens },
-            reasoningTokens: { label: this.l10n.getConstant('reasoningTokens'), value: report.reasoningTokens },
-            cachedInputTokens: { label: this.l10n.getConstant('cachedInputTokens'), value: report.cachedInputTokens }
-        };
-        // Use typed status mappings and fall back for unexpected values.
-        const statusLabels: Partial<Record<'completed' | 'cancelled', string>> = {
-            completed: 'Completed',
-            cancelled: 'Cancelled'
-        };
-        const defaultOrder: TelemetryMetric[] = [
-            'duration', 'toolCalls', 'model', 'inputTokens',
-            'outputTokens', 'totalTokens'
-        ];
-        const requested: TelemetryMetric[] = this.telemetrySettings.metrics as TelemetryMetric[];
-        const order: TelemetryMetric[] = (requested && requested.length > 0) ? requested : defaultOrder;
-        // Show count-based metrics only when value is greater than zero.
-        const countMetrics: Set<TelemetryMetric> = new Set<TelemetryMetric>([
-            'toolCalls',
-            'inputTokens',
-            'outputTokens',
-            'totalTokens',
-            'reasoningTokens',
-            'cachedInputTokens',
-            'streamingChunks'
-        ]);
-        const fields: Array<{ label: string; value: any }> = [];
-
-        for (let i: number = 0; i < order.length; i++) {
-            const metric: TelemetryMetric = order[parseInt(i.toString(), 10)];
-            // eslint-disable-next-line security/detect-object-injection
-            const field: { label: string; value: any } = allFields[metric];
-            if (!field) { continue; }
-            let hasDataValue: boolean = false;
-            if (metric === 'status') {
-                hasDataValue = (!isNullOrUndefined(field.value));
-            } else if (countMetrics.has(metric)) {
-                // Strict-positive check: hides the row when the metric is absent,
-                // null, or explicitly reported as 0 / NaN / negative.
-                hasDataValue = (typeof field.value === 'number' && isFinite(field.value) && field.value > 0);
-            } else {
-                hasDataValue = (!isNullOrUndefined(field.value) && String(field.value).length > 0);
-            }
-            if (hasDataValue) {
-                fields.push(field);
-            }
-        }
-
-        // Render collected fields
-        for (let i: number = 0; i < fields.length; i++) {
-            // eslint-disable-next-line security/detect-object-injection
-            const field: { label: string; value: any } = fields[i];
-            const row: HTMLElement = this.createElement('div', { className: 'e-assist-telemetry-row' });
-            const label: HTMLElement = this.createElement('span', { className: 'e-assist-telemetry-label' });
-            label.textContent = field.label;
-            const value: HTMLElement = this.createElement('span', { className: 'e-assist-telemetry-value' });
-
-            if (field.label === 'Status') {
-                const rawStatus: string = String(field.value);
-                // eslint-disable-next-line security/detect-object-injection
-                const statusText: string = (statusLabels as Record<string, string | undefined>)[rawStatus] || rawStatus;
-                value.textContent = statusText;
-            } else if (field.label === this.l10n.getConstant('model')) {
-                const modelValue: string = String(field.value);
-                value.textContent = modelValue;
-                value.setAttribute('title', modelValue);
-            } else {
-                value.textContent = String(field.value);
-            }
-            row.appendChild(label);
-            row.appendChild(value);
-            wrap.appendChild(row);
-        }
-        if (!isNullOrUndefined(report.customAttributes)) {
-            const customKeys: string[] = Object.keys(report.customAttributes);
-            for (let i: number = 0; i < customKeys.length; i++) {
-                const customKey: string = customKeys[parseInt(i.toString(), 10)];
-                // eslint-disable-next-line security/detect-object-injection
-                const customValue: string | number | boolean | null = report.customAttributes[customKey];
-                if (isNullOrUndefined(customValue)) { continue; }
-                const row: HTMLElement = this.createElement('div', { className: 'e-assist-telemetry-row' });
-                const label: HTMLElement = this.createElement('span', { className: 'e-assist-telemetry-label' });
-                label.textContent = customKey;
-                const value: HTMLElement = this.createElement('span', { className: 'e-assist-telemetry-value' });
-                value.textContent = String(customValue);
-                row.appendChild(label);
-                row.appendChild(value);
-                wrap.appendChild(row);
-            }
-        }
-        return wrap;
+    private themeKey(): string {
+        const scheme: string = this.themeState.colorScheme;
+        const dark: boolean = scheme === 'dark' || (scheme !== 'light' && (!!this.element.closest('.e-dark-mode') ||
+            (scheme === 'system' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)));
+        // The primary color identifies the loaded theme, so diagrams re-render after the app swaps the theme CSS.
+        const primary: string = getComputedStyle(this.element).getPropertyValue('--e-assist-primary-color').trim();
+        return primary + ':' + (dark ? 'dark' : 'light');
     }
 
+    /** Last `conversationSave` payload per conversation (skips saves without changes). */
+    private lastSaved: { [id: string]: string } = {};
+    /** Word-by-word reveal started by `addPromptResponse` while `enableStreaming` is on (not used by a provider run). */
+    private hostStreamTimer: number = 0;
+    /** True after a partial `addPromptResponse` (`isFinalUpdate: false`): the caller owns the chunks, so the final call is not revealed again. */
+    private hostChunked: boolean = false;
+    /** Final host answer to type into the view after it was stored. Null once the typing starts. */
+    private pendingHostReveal: { sink: RunSink; run: HostRun; text: string; details?: ResponseDetails } = null;
+
+    /** Conversation the `prompts` property is seeded into when `activeConversationId` is not set. */
+    private seededPromptsId: string = null;
+    /** Conversations seeded from the current `conversationHistory` value. */
+    private seededHistoryIds: string[] = [];
+
     /**
-     * Creates the telemetry summary button displayed in the response toolbar.
-     * Shows the recorded duration when available or a placeholder when no report exists.
+     * A conversation in the `conversationHistory` shape (open version of each prompt).
      *
-     * @param {TelemetryReport} [report] - Specifies the telemetry report used to populate the button label.
-     * @returns {ToolbarItemModel} Returns the telemetry summary toolbar item configuration.
+     * @param {ThreadState} t - Thread.
+     * @returns {ConversationData} Conversation.
      */
-    private buildTelemetryToolbarItem(report?: TelemetryReport): ToolbarItemModel {
-        const cssClass: string = TELEMETRY_TOOLBAR_ITEM_CSS_CLASS;
-        if (report) {
-            return {
-                type: 'Button',
-                text: this.formatDuration(report.duration),
-                cssClass: cssClass,
-                align: 'Left'
-            } as ToolbarItemModel;
+    private conversationData(t: ThreadState): ConversationData {
+        const prompts: ConversationPromptData[] = [];
+        const path: MessageNode[] = activePath(t);
+        for (const count of path) {
+            if (count.role === 'user' && !(count as MessageNode & { promptless?: boolean }).promptless) {
+                const prompt: string = (count.segments || [])
+                    .map((s: Segment): string => s.text || (s.label ? (s.kind === 'skill' ? '/' : '@') + s.label : '')).join('');
+                const entry: ConversationPromptData = { prompt: prompt, response: '' };
+                // The other versions of the answer (regenerated), oldest first; the open one is `response`.
+                const others: (string | RegeneratedResponse)[] = count.childIds
+                    .map((id: string): MessageNode => t.messages[id as string])
+                    .filter((m: MessageNode): boolean => !!m && m.role === 'assistant' && path.indexOf(m) < 0)
+                    .map((m: MessageNode): string | RegeneratedResponse => {
+                        const value: RegeneratedResponse = responseData(m);
+                        return Object.keys(value).length === 1 ? value.response : value;
+                    });
+                if (others.length) {
+                    entry.regeneratedResponses = others;
+                }
+                prompts.push(entry);
+            } else if ((prompts.length && count.parentId && t.messages[count.parentId] && t.messages[count.parentId].role === 'assistant') ||
+                (count.parentId && t.messages[count.parentId] &&
+                    (t.messages[count.parentId] as MessageNode & { promptless?: boolean }).promptless)) {
+                // An extra answer added after an answer (addPromptResponse outside a request) is an entry without a prompt.
+                prompts.push(Object.assign({ prompt: '' }, responseData(count)));
+            } else if (prompts.length) {
+                const last: ConversationPromptData = prompts[prompts.length - 1];
+                prompts[prompts.length - 1] = Object.assign({ prompt: last.prompt }, responseData(count), last.regeneratedResponses ?
+                    { regeneratedResponses: last.regeneratedResponses } : {});
+            }
         }
         return {
-            type: 'Button',
-            text: '\u2014 ms',
-            cssClass: cssClass,
-            align: 'Left',
-            disabled: true
-        } as ToolbarItemModel;
-    }
-
-    /**
-     * Adds the telemetry summary button to the response toolbar when applicable.
-     * Accepts a prompt index and telemetry report used to configure the button.
-     *
-     * @param {number} promptIndex - Specifies the prompt index associated with the toolbar.
-     * @param {TelemetryReport} report - Specifies the telemetry report used to populate the button.
-     * @returns {void}
-     */
-    private ensureTelemetryToolbarItem(promptIndex: number, report: TelemetryReport): void {
-        if (!this.element || !this.responseToolbarEle) { return; }
-        const container: HTMLElement | null = this.element.querySelector(
-            '#e-response-item_' + promptIndex + ' .e-toolbar-items, #e-response-item_' + promptIndex + ' .e-toolbar'
-        ) as HTMLElement | null;
-        if (!container) { return; }
-        if (container.querySelector('.' + TELEMETRY_TOOLBAR_ITEM_CSS_CLASS)) { return; }
-        const telemetryItem: ToolbarItemModel = this.buildTelemetryToolbarItem(report);
-        const telemetryEJItem: ItemModel = {
-            type: telemetryItem.type,
-            visible: telemetryItem.visible,
-            disabled: telemetryItem.disabled,
-            tooltipText: telemetryItem.tooltip,
-            template: telemetryItem.template,
-            prefixIcon: telemetryItem.iconCss,
-            text: telemetryItem.text,
-            cssClass: telemetryItem.cssClass,
-            align: telemetryItem.align || 'Left',
-            width: this.responseToolbarSettings.width,
-            tabIndex: telemetryItem.tabIndex
+            id: t.id, title: this.runtime ? this.runtime.threadTitle(t) : t.title, time: new Date(t.updatedAt || Date.now()).toISOString(),
+            isPinned: !!t.pinned, isArchived: !!t.archived,
+            prompts: prompts
         };
-        this.responseToolbarEle.addItems([telemetryEJItem], this.responseToolbarEle.items.length);
+    }
+
+    private resolvePersistence(): PersistenceAdapter {
+        if (this.persistenceAdapter) {
+            return this.persistenceAdapter;
+        }
+        const text2: string = String(this.conversationStorage || ConversationStorage.Auto).toLowerCase();
+        if (text2 === 'memory') {
+            return new MemoryPersistence();
+        }
+        return new LocalPersistence((this.user && this.user.userName ? this.user.userName : 'anonymous') + ':' + this.element.id);
+    }
+
+    private resolveTransport(): Transport {
+        let transport: Transport;
+        this.hostTransport = null;
+        const entries: ProviderEntry[] = this.providerEntries();
+        if (entries.length) {
+            // Several providers: routed by the selected model.
+            transport = new CompositeTransport(entries, {
+                selectedModel: (): string => this.runtime ? this.runtime.getState().model : this.selectedModel || '',
+                models: (): ModelInfo[] => this.runtime ? this.runtime.getState().config.models || [] : this.models || []
+            });
+        } else if (this.provider) {
+            transport = this.provider;
+        } else if (this.serverUrl) {
+            transport = new AaspTransport({
+                endpoint: this.serverUrl,
+                getAuthToken: (): Promise<string> => this.getAuthToken ? this.getAuthToken() : Promise.resolve('')
+            });
+        } else {
+            this.hostTransport = new CallbackTransport((req: RunRequest, sink: RunSink): void => this.onHostRun(req, sink));
+            transport = this.hostTransport;
+        }
+        // Connector names and tool results written by the provider follow the control's locale.
+        if (transport.setLocalizer) {
+            transport.setLocalizer((key: string, args?: { [key: string]: string | number }): string => this.t(key, args));
+        }
+        // Settings set on the view replace the provider options in what the provider lists (connectors, agents).
+        if (transport.setSettings) {
+            transport.setSettings(this.providerSettings() || null);
+        }
+        this.activeTransport = transport;
+        return transport;
     }
 
     /**
-     * Updates the telemetry button and tooltip content for a response toolbar.
-     * Accepts a prompt index and telemetry report containing the latest display data.
+     * Entries of `providers` that have a provider.
      *
-     * @param {number} promptIndex - Specifies the prompt index associated with the toolbar item.
-     * @param {TelemetryReport} report - Specifies the telemetry report used to refresh the button and tooltip.
-     * @returns {void}
+     * @returns {ProviderEntry[]} Entries.
      */
-    private updateTelemetryToolbarItem(promptIndex: number, report: TelemetryReport): void {
-        const responseContainer: HTMLElement = this.element.querySelector(
-            '#e-response-item_' + promptIndex + ' .e-toolbar-items, #e-response-item_' + promptIndex + ' .e-toolbar'
-        ) as HTMLElement;
-        if (!responseContainer) { return; }
-        const wrapper: HTMLElement = responseContainer.querySelector('.' + TELEMETRY_TOOLBAR_ITEM_CSS_CLASS) as HTMLElement;
-        if (!wrapper) { return; }
-        const btn: HTMLElement = wrapper.querySelector('button') as HTMLElement;
-        if (!btn) { return; }
-        const tooltip: HTMLElement = this.formatTelemetryTooltip(report);
-        const textSpan: HTMLElement = btn.querySelector('.e-tbar-btn-text') as HTMLElement;
-        if (textSpan) {
-            textSpan.textContent = this.formatDuration(report.duration);
-        }
-        btn.setAttribute('aria-label', 'Telemetry data');
-        wrapper.classList.remove('e-overlay');
-        btn.removeAttribute('aria-disabled');
-        btn.removeAttribute('disabled');
-        this.refreshTelemetryTooltip(promptIndex, btn, tooltip);
+    private providerEntries(): ProviderEntry[] {
+        return (this.providers || []).filter((e: ProviderEntry): boolean => !!(e && e.provider));
     }
 
     /**
-     * Creates and attaches a tooltip to a telemetry summary button.
-     * Accepts a prompt index, target button element, and tooltip content.
+     * Shows a connector listed by the transport unless it is marked with a capability (`Connector.capability`: Web
+     * search, Image generation, MCP servers) that the provider of the selected model does not support. Unmarked connectors
+     * and transports without `supportedCapabilities` show every connector.
      *
-     * @param {number} promptIndex - Specifies the prompt index associated with the tooltip.
-     * @param {HTMLElement} btn - Specifies the telemetry button that hosts the tooltip.
-     * @param {string | HTMLElement} content - Specifies the content displayed inside the tooltip.
-     * @returns {void}
+     * @param {Connector} c - Connector.
+     * @returns {boolean} Shown.
      */
-    private attachTelemetryTooltip(promptIndex: number, btn: HTMLElement, content: string | HTMLElement): void {
-        const existing: Tooltip = this.telemetryTooltipsByPrompt.get(promptIndex) as Tooltip;
-        if (existing) {
-            existing.destroy();
+    private connectorVisible(c: Connector): boolean {
+        const transport: Transport = this.activeTransport;
+        if (!transport || !transport.supportedCapabilities || !c || c.custom || !c.capability) {
+            return true;
         }
-        if (!btn.id) {
-            btn.id = 'e-assist-telemetry-btn-' + promptIndex + '-' + getUniqueID('x');
+        return (transport.supportedCapabilities() || []).indexOf(c.capability) > -1;
+    }
+
+    /**
+     * Provider settings set on the view: the view properties that override the provider options of the same name, with
+     * only the set values (not null, undefined, '' or an empty list).
+     *
+     * @returns {RunSettings} Set values, or undefined when none is set.
+     */
+    private providerSettings(): RunSettings {
+        const out: { [key: string]: unknown } = {};
+        for (const key of AGENT_RUN_SETTING_KEYS) {
+            const value: unknown = (this as unknown as { [key: string]: unknown })[key as string];
+            if (value === null || value === undefined || value === '' || (Array.isArray(value) && !value.length)) {
+                continue;
+            }
+            out[key as string] = value;
         }
-        const tip: Tooltip = new Tooltip({
-            content: content,
-            target: '#' + btn.id,
-            position: 'RightCenter',
-            opensOn: 'Hover',
-            cssClass: 'e-assist-telemetry-tooltip',
-            width: 'auto',
-            height: 'auto'
+        return Object.keys(out).length ? out as RunSettings : undefined;
+    }
+
+    /**
+     * True when the view itself lists the connectors of its settings: on the host path and with a custom transport that has
+     * no `setSettings` (built-in providers list them from the settings pushed to them; a `serverUrl` server lists its own).
+     *
+     * @returns {boolean} The view lists them.
+     */
+    private viewListsSettingsConnectors(): boolean {
+        const entries: ProviderEntry[] = this.providerEntries();
+        if (entries.length) {
+            return !entries.some((e: ProviderEntry): boolean => !!e.provider.setSettings);
+        }
+        if (this.provider) {
+            return !this.provider.setSettings;
+        }
+        return !this.serverUrl;
+    }
+
+    /**
+     * The view's connectors with the connectors of its settings (`webSearch`, `imageGeneration`, `mcpServers`, `tools`) when
+     * the view lists them (`viewListsSettingsConnectors`): the same entries the providers list for these options. A tool
+     * whose `connector` names one of `connectors` is added to that connector's tools (a copy; the property is not changed);
+     * a tool whose `connector` names no connector is not listed, as with the providers.
+     *
+     * @param {Connector[]} base - Connectors of the `connectors` property.
+     * @param {RunSettings} settings - Set values of the view.
+     * @returns {Connector[]} Connectors.
+     */
+    private withSettingsConnectors(base: Connector[], settings: RunSettings): Connector[] {
+        if (!settings || !this.viewListsSettingsConnectors()) {
+            return base;
+        }
+        const localizer: (key: string, args?: { [key: string]: string | number }) => string =
+            (key: string, args?: { [key: string]: string | number }): string => this.t(key, args);
+        const text: ProviderText = (key: string, args?: { [key: string]: string | number }): string =>
+            providerText(localizer, key, args);
+        const tools: ProviderTool[] = settings.tools || [];
+        const list: Connector[] = (base || []).map((c: Connector): Connector => {
+            // The tools grouped under this connector, built as the providers build a connector group.
+            const own: ConnectorTool[] = tools.length && c && c.id ?
+                buildToolConnectors(tools, [{ id: c.id, name: c.name || c.id }], text)[0].tools : [];
+            const extra: ConnectorTool[] = own.filter((t: ConnectorTool): boolean =>
+                !(c.tools || []).some((x: ConnectorTool): boolean => x.id === t.id));
+            return extra.length ? Object.assign({}, c, { tools: (c.tools || []).concat(extra) }) : c;
         });
-        tip.appendTo(document.body);
-        this.telemetryTooltipsByPrompt.set(promptIndex, tip);
+        const added: Connector[] = buildOpenAIBuiltInConnectors(!!settings.webSearch, settings.imageGeneration,
+                                                                settings.mcpServers, text)
+            .concat(buildToolConnectors(tools, [], text))
+            .filter((c: Connector): boolean => !list.some((x: Connector): boolean => x.id === c.id));
+        return list.concat(added);
     }
 
-    /**
-     * Updates the content of an existing telemetry tooltip.
-     * Accepts a prompt index, target button element, and tooltip content to display.
-     *
-     * @param {number} promptIndex - Specifies the prompt index associated with the tooltip.
-     * @param {HTMLElement} btn - Specifies the telemetry button that hosts the tooltip.
-     * @param {string | HTMLElement} content - Specifies the content displayed inside the tooltip.
-     * @returns {void}
-     */
-    private refreshTelemetryTooltip(promptIndex: number, btn: HTMLElement, content: string | HTMLElement): void {
-        const existing: Tooltip = this.telemetryTooltipsByPrompt.get(promptIndex) as Tooltip;
-        if (existing) {
-            existing.content = content;
-            existing.dataBind();
-            return;
+    private hostConfig(): Config {
+        const cfg: Config = {};
+        if (this.models && this.models.length) {
+            cfg.models = this.models;
         }
-        this.attachTelemetryTooltip(promptIndex, btn, content);
-    }
-
-    /**
-     * Adds telemetry buttons and tooltips to rendered responses with available reports.
-     * Only responses that have cached telemetry data are updated.
-     *
-     * @returns {void}
-     */
-    private addTelemetryToolbarForAllResponses(): void {
-        const indices: number[] = Array.from(this.telemetryReportsByPrompt.keys());
-        for (let i: number = 0; i < indices.length; i++) {
-            const promptIndex: number = indices[parseInt(i.toString(), 10)];
-            const cached: TelemetryReport = this.telemetryReportsByPrompt.get(promptIndex) as TelemetryReport;
-            if (!cached) { continue; }
-            this.ensureTelemetryToolbarItem(promptIndex, cached);
-            this.updateTelemetryToolbarItem(promptIndex, cached);
+        if (this.connectors && this.connectors.length) {
+            cfg.connectors = this.connectors;
         }
-    }
-
-    /**
-     * Removes all telemetry UI elements and clears cached telemetry data.
-     * Destroys associated tooltips, removes toolbar buttons, and resets telemetry state.
-     *
-     * @returns {void}
-     */
-    private removeTelemetryToolbarForAllResponses(): void {
-        this.telemetryTooltipsByPrompt.forEach((tip: Tooltip) => {
-            if (!tip) { return; }
-            tip.destroy();
-        });
-        this.telemetryTooltipsByPrompt.clear();
-        this.telemetryReportsByPrompt.clear();
-
-        const wrappers: NodeListOf<HTMLElement> = this.element.querySelectorAll(
-            '.e-output-container[id^="e-response-item_"] .e-response-toolbar-wrapper .' +
-            TELEMETRY_TOOLBAR_ITEM_CSS_CLASS
-        );
-
-        if (this.responseToolbarEle && typeof this.responseToolbarEle.removeItems === 'function') {
-            for (let i: number = 0; i < wrappers.length; i++) {
-                const wrapper: HTMLElement = wrappers[parseInt(i.toString(), 10)];
-                this.responseToolbarEle.removeItems(wrapper);
-            }
-            this.responseToolbarEle.dataBind();
+        const settings: RunSettings = this.providerSettings();
+        if (settings) {
+            cfg.settings = settings;
         }
-    }
-
-    private unWireEvents(): void {
-        this.unWireFooterEvents(this.footerTemplate);
-        if (this.editableTextarea) {
-            const footerIconsWrapper: HTMLElement = this.footer.querySelector('.e-footer-icons-wrapper') as HTMLElement;
-            if (footerIconsWrapper) {
-                this.removeFooterIconHandlersFrom(footerIconsWrapper);
-            }
-            const footerLeftItems: HTMLElement = this.footer.querySelector('.e-footer-left-items') as HTMLElement;
-            if (footerLeftItems) {
-                this.removeFooterIconHandlersFrom(footerLeftItems);
-            }
+        // On the host path (or a custom transport without `setSettings`), the view lists the connectors of its own settings
+        // after its `connectors`.
+        const listed: Connector[] = this.withSettingsConnectors(cfg.connectors || [], settings);
+        if (listed.length) {
+            cfg.connectors = listed;
         }
-        this.detachCodeCopyEventHandler();
-        this.unBindScroll();
-    }
-    private onFocusEditableTextarea(): void {
-        if (this.footer) {
-            this.footer.classList.add('e-footer-focused');
+        if (this.skills && this.skills.length) {
+            cfg.skills = this.skills;
         }
-        this.toggleClearIcon();
-    }
-
-    private onBlurEditableTextarea(e: FocusEvent): void {
-        const relatedTargetEle: HTMLElement = e.relatedTarget as HTMLElement;
-
-        if (relatedTargetEle && relatedTargetEle.closest('.e-toolbar')) {
-            return;
+        if (this.composerTools && this.composerTools.length) {
+            cfg.composerTools = this.composerTools;
         }
-
-        if (!relatedTargetEle) {
-            if (this.footer) {
-                this.footer.classList.remove('e-footer-focused');
-            }
-            if (this.clearToolbarItem) {
-                this.toggleClearIcon();
-            }
+        if (this.trustedLinkDomains && this.trustedLinkDomains.length) {
+            cfg.trustedDomains = this.trustedLinkDomains;
         }
-        else {
-            if (this.clearToolbarItem) {
-                if (relatedTargetEle && !(relatedTargetEle.querySelector('.e-assist-clear-icon'))) {
-                    this.toggleClearIcon();
+        cfg.assistant = Object.assign({ name: this.assistantName }, cfg.assistant || {});
+        if (this.user && (this.user.userName || this.user.initials || this.user.iconCss)) {
+            cfg.user = Object.assign({}, cfg.user || {}, {
+                name: this.user.userName, initials: this.user.initials, organization: this.user.organization,
+                avatarUrl: this.user.iconCss || ''
+            });
+        }
+        // Starter prompts of the host replace the provider's or server's only when the host gives some.
+        if (this.promptSuggestions && this.promptSuggestions.length) {
+            cfg.starterPrompts = this.promptSuggestions.map((s: string | StarterPrompt): StarterPrompt =>
+                typeof s === 'string' ? { label: s, prompt: s } : s);
+        }
+        const att: { maxBytes: number; maxFiles: number; thumbBytes: number; allowed: string[] } = this.attachmentOptions();
+        // "*" allows every type (an empty list); an empty property keeps the built-in list.
+        cfg.attachedFiles = Object.assign({}, cfg.attachedFiles || {},
+                                          { maxBytes: att.maxBytes, maxFiles: att.maxFiles, thumbnailMaxBytes: att.thumbBytes },
+                                          att.allowed.length ? { allowedExtensions: att.allowed.indexOf('*') > -1 ? [] : att.allowed } : {});
+        if (this.promptMaxLength > 0) {
+            cfg.limits = Object.assign({}, cfg.limits || {}, { promptMaxChars: Math.floor(this.promptMaxLength) });
+        }
+        if (this.selectedModel) {
+            cfg.defaultModel = this.selectedModel;
+        }
+        const modeSettings: AgentModeSettingsModel = this.agentModeSettings || {};
+        const builtIn: RuntimeInteractionMode = this.builtInMode(modeSettings.selectedMode);
+        if (modeSettings.enable && builtIn) {
+            cfg.defaultInteractionMode = builtIn;
+        }
+        if (this.subAgents && this.subAgents.length) {
+            // Names and badges of the sub-agents are shown like `agents`; `agents` stays display-only.
+            const list: Info[] = (this.agents || []).slice();
+            for (const item of this.subAgents) {
+                if (!list.some((x: Info): boolean => x.id === item.id)) {
+                    list.push({ id: item.id, name: item.name, description: item.description, color: item.color, glyph: item.glyph });
                 }
             }
-            if (this.footer) {
-                this.footer.classList.remove('e-footer-focused');
+            cfg.agents = list;
+        } else if (this.agents && this.agents.length) {
+            cfg.agents = this.agents;
+        }
+        const custom: CustomAgent[] = this.agentList();
+        if (custom.length) {
+            cfg.customAgents = custom;
+        }
+        const entry: BudgetSettingsModel = this.budgetSettings || {};
+        if (entry.maxResponseTokens || entry.maxResponseCost || entry.maxConversationTokens || entry.maxConversationCost) {
+            const budget: BudgetOptions = { warnAt: isNOU(entry.warnAt) ? 0.8 : entry.warnAt, currency: entry.currency || '$' };
+            for (const key2 of ['maxResponseTokens', 'maxResponseCost', 'maxConversationTokens', 'maxConversationCost']) {
+                const index: number = (entry as { [key: string]: number })[key2 as string];
+                if (index > 0) {
+                    (budget as { [key: string]: number })[key2 as string] = index;
+                }
+            }
+            cfg.budget = budget;
+        }
+        return cfg;
+    }
+
+    /**
+     * Attachment settings with invalid values replaced by the defaults.
+     *
+     * @returns {Object} Limits and allowed types.
+     */
+    private attachmentOptions(): { maxBytes: number; maxFiles: number; thumbBytes: number; allowed: string[] } {
+        const att: AttachmentSettingsModel = this.attachmentSettings || {};
+        const pos: (v: number, d: number) => number = (v: number, d: number): number => typeof v === 'number' && v > 0 ? Math.floor(v) : d;
+        const thumb: number = att.thumbnailMaxFileSize;
+        return {
+            maxBytes: pos(att.maxFileSize, 20971520), maxFiles: pos(att.maximumCount, 5),
+            thumbBytes: typeof thumb === 'number' && thumb >= 0 ? Math.floor(thumb) : 4194304, allowed: parseFileTypes(att.allowedFileTypes || '')
+        };
+    }
+
+    /**
+     * Headers of requests to `saveUrl` and `removeUrl`: event-provided headers plus the bearer token of `getAuthToken`.
+     *
+     * @param {AttachmentRequestHeader[]} customHeaders - Headers supplied by the attachment event.
+     * @param {Object[]} currentRequestHeaders - Header maps supplied by the attachment event.
+     * @returns {Promise<Object>} Headers.
+     */
+    private uploadHeaders(
+        customHeaders: AttachmentRequestHeader[] = [],
+        currentRequestHeaders: { [key: string]: string }[] = []
+    ): Promise<{ [key: string]: string }> {
+        const headers: { [key: string]: string } = {};
+        for (const currentRequestHeader of currentRequestHeaders) {
+            const entry: { [key: string]: string } = currentRequestHeader || {};
+            for (const name of Object.keys(entry)) {
+                headers[`${name}`] = entry[`${name}`];
             }
         }
-    }
-
-    private detachCodeCopyEventHandler(): void {
-        this.preTagElements.forEach(({preTag, handler}: { preTag: HTMLPreElement, handler: Function }) => {
-            const copyIcon: HTMLSpanElement = preTag.querySelector('.e-code-copy');
-            EventHandler.remove(copyIcon, 'click', handler);
+        for (const header of customHeaders) {
+            headers[header.name] = header.value;
+        }
+        if (!this.getAuthToken) {
+            return Promise.resolve(headers);
+        }
+        return Promise.resolve(this.getAuthToken()).then((token: string): { [key: string]: string } => {
+            if (token) {
+                headers['Authorization'] = 'Bearer ' + token;
+            }
+            return headers;
         });
-        this.preTagElements = [];
     }
 
-    private keyHandler(event: KeyboardEvent, value: string): void {
-        if (event.key === 'Enter' && !event.shiftKey) {
-            const mentionPopup: HTMLElement = document.querySelector('.e-assist-mention.e-mention');
-            if (mentionPopup && mentionPopup.classList.contains('e-popup-open')) {
+    private attachmentFileInfo(attachment: Attachment, rawFile: File | string = ''): FileInfo {
+        return {
+            name: attachment.name, rawFile: rawFile, size: attachment.size, type: attachment.type || '',
+            status: attachment.status, validationMessages: {}, statusCode: attachment.status, id: attachment.localId
+        };
+    }
+
+    private uploader(): (file: File) => Promise<{ fileId: string }> {
+        if (!(this.attachmentSettings && this.attachmentSettings.saveUrl)) {
+            return null;
+        }
+        return (file: File): Promise<{ fileId: string }> => {
+            // The URL in effect now (it may change after the control was created).
+            const url: string = this.attachmentSettings && this.attachmentSettings.saveUrl;
+            const fileData: FileInfo = this.attachmentFileInfo({
+                localId: uid(), name: file.name, size: file.size, type: file.type, status: 'uploading'
+            }, file);
+            const args: BeforeAttachmentUploadEventArgs = {
+                cancel: false, customFormData: [], currentRequest: [], file: file, fileData: fileData, customHeaders: []
+            };
+            this.trigger('beforeAttachmentUpload', args);
+            if (args.cancel) {
+                return Promise.reject(new Error('Attachment upload canceled.'));
+            }
+            const body: FormData = new FormData();
+            body.append('UploadFiles', file, file.name);
+            for (const fields of args.customFormData || []) {
+                for (const name of Object.keys(fields || {})) {
+                    const value: Object = fields[name as string];
+                    if (value instanceof Blob) {
+                        body.append(name, value);
+                    } else {
+                        body.append(name, String(value));
+                    }
+                }
+            }
+            return this.uploadHeaders(args.customHeaders, args.currentRequest).then(
+                (headers: { [key: string]: string }): Promise<{ fileId: string; response: Response; failed?: boolean }> =>
+                    this.postAttachment(url, body, headers, file)
+            ).then((result: { fileId: string; response: Response; failed?: boolean }): { fileId: string } => {
+                if (result.failed) {
+                    const failedFile: FileInfo = this.attachmentFileInfo({
+                        localId: fileData.id, name: file.name, size: file.size, type: file.type, status: 'error'
+                    }, file);
+                    failedFile.status = failedFile.statusCode = 'File failed to upload';
+                    const message: string = String(result.response.status);
+                    this.trigger('attachmentUploadFailure', {
+                        file: failedFile, operation: 'upload', statusText: 'File failed to upload', error: message,
+                        e: result.response, response: this.attachmentResponse(result.response)
+                    });
+                    throw new Error(message);
+                }
+                const uploadedFile: FileInfo = this.attachmentFileInfo({
+                    localId: fileData.id, name: file.name, size: file.size, type: file.type, status: 'ready',
+                    fileId: result.fileId
+                }, file);
+                uploadedFile.status = uploadedFile.statusCode = 'File uploaded successfully';
+                const responseArgs: {
+                    statusCode: number; headers: string; readyState: number; statusText: string;
+                    withCredentials: boolean; response: Response;
+                } = this.attachmentResponse(result.response);
+                this.trigger('attachmentUploadSuccess', {
+                    file: uploadedFile, operation: 'upload', statusText: 'File uploaded successfully', fileId: result.fileId,
+                    e: result.response, response: responseArgs
+                });
+                return { fileId: result.fileId };
+            });
+        };
+    }
+
+    /**
+     * Posts one attachment and reads the stored file id.
+     *
+     * @param {string} url - The save URL.
+     * @param {FormData} body - Multipart body.
+     * @param {Object} headers - Request headers.
+     * @param {File} file - The file being uploaded.
+     * @returns {Promise<Object>} File id and the fetch result.
+     */
+    private postAttachment(
+        url: string, body: FormData, headers: { [key: string]: string }, file: File
+    ): Promise<{ fileId: string; response: Response; failed?: boolean }> {
+        return fetch(url, { method: 'POST', body: body, headers: headers }).then(
+            (r: Response): Promise<{ fileId: string; response: Response; failed?: boolean }> => {
+                if (!r.ok) {
+                    return Promise.resolve({ fileId: '', response: r, failed: true });
+                }
+                const fallback: { fileId: string; response: Response } = { fileId: file.name, response: r };
+                return r.clone().json().then(
+                    (result: { fileId?: string; fileName?: string; FileName?: string }): { fileId: string; response: Response } => ({
+                        fileId: result && (result.fileId || result.fileName || result.FileName) || file.name,
+                        response: r
+                    }), (): { fileId: string; response: Response } => fallback);
+            });
+    }
+
+    /**
+     * Uploader-compatible response details for an attachment request.
+     *
+     * @param {Response} response - Fetch result.
+     * @returns {Object} Status, header text, and the response.
+     */
+    private attachmentResponse(response: Response): {
+        statusCode: number; headers: string; readyState: number; statusText: string; withCredentials: boolean; response: Response;
+    } {
+        const lines: string[] = [];
+        if (response && response.headers) {
+            response.headers.forEach((value: string, name: string): void => {
+                lines.push(name + ': ' + value);
+            });
+        }
+        return {
+            statusCode: response ? response.status : 0, headers: lines.join('\n'), readyState: 4,
+            statusText: response && response.statusText ? response.statusText : '', withCredentials: false, response: response
+        };
+    }
+
+    /**
+     * Removes a file stored through `saveUrl` using an EJ2 Uploader-compatible multipart POST to `removeUrl`.
+     *
+     * @returns {Function} Remover, or null without `removeUrl`.
+     */
+    private remover(): (
+        fileId: string, customHeaders?: AttachmentRequestHeader[],
+        customFormData?: { [key: string]: Object }[], rawFile?: File, postRawFile?: boolean
+    ) => void {
+        return (
+            fileId: string, customHeaders?: AttachmentRequestHeader[],
+            customFormData?: { [key: string]: Object }[], rawFile?: File, postRawFile: boolean = false
+        ): void => {
+            const url: string = this.attachmentSettings && this.attachmentSettings.removeUrl;
+            if (!url || !fileId) {
                 return;
             }
-            switch (value) {
-            case 'footer':
-                this.pushToUndoStack(this.editableTextarea.innerText);
-                event.preventDefault();
-                if (!this.isResponseRequested) {
-                    this.onSendIconClick();
-                }
-                else if (this.isResponseRequested && this.hasStopResponseButton()) {
-                    this.respondingStopper(event);
-                }
-                break;
+            const body: FormData = new FormData();
+            if (postRawFile && rawFile) {
+                body.append('UploadFiles', rawFile, rawFile.name);
+            } else {
+                body.append('UploadFiles', fileId);
             }
-        }
-        else if (event.key === 'Backspace' || event.key === 'Delete') {
-            if (this.speechToTextObj) {
-                this.speechToTextObj.transcript = '';
-            }
-        }
-        else {
-            this.handleUndoRedo(event);
-        }
-    }
-
-    private clearIconHandler(): void {
-        const prevOnChange: boolean = this.isProtectedOnChange;
-        this.isProtectedOnChange = true;
-        this.editableTextarea.innerText = this.prompt = '';
-        if (this.speechToTextObj) {
-            this.speechToTextObj.transcript = '';
-        }
-        this.isProtectedOnChange = prevOnChange;
-        this.refreshTextareaUI();
-        this.editableTextarea.focus();
-        this.pushToUndoStack(this.prompt);
-        this.checkAndActivateSendIcon();
-    }
-    private respondingStopper(event: KeyboardEvent | MouseEvent): void {
-        // Finalize incomplete thinking blocks to error state before stopping output
-        const prevOnChange: boolean = this.isProtectedOnChange;
-        this.isProtectedOnChange = true;
-        this.finalizeIncompleteThinkingBlocks();
-        this.isProtectedOnChange = prevOnChange;
-        // Emit cancel telemetry before resetting UI.
-        this.emitTelemetryReport('cancelled');
-        this.isOutputRenderingStop = true;
-        this.isResponseRequested = false;
-        this.lastStreamPrompt = '';
-        if (this.outputElement.hasChildNodes) {
-            if (this.skeletonContainer && (this.skeletonContainer.parentNode === this.outputElement)) {
-                this.outputElement.removeChild(this.skeletonContainer);
-            }
-        }
-        this.toggleStopRespondingButton(false);
-        const promptIndex: number = this.prompts ? this.prompts.length - 1 : -1;
-        const eventArgs: StopRespondingEventArgs = {
-            event: event,
-            prompt: promptIndex >= 0 ? this.prompts[parseInt(promptIndex.toString(), 10)].prompt : '',
-            dataIndex: this.prompts ? this.prompts.length - 1 : -1
-        };
-        this.trigger('stopRespondingClick', eventArgs);
-        const outputContainer: HTMLDivElement = this.element.querySelector(`#e-response-item_${promptIndex}`);
-        if (outputContainer) {
-            const outputContentBodyEle: HTMLDivElement = this.element.querySelector(`#e-response-item_${this.prompts.length - 1}`).querySelector('.e-content-body');
-            if (outputContentBodyEle) {
-                this.renderPreTag(outputContentBodyEle);
-            }
-        }
-    }
-
-    private onSuggestionClick(e: Event, suggestion?: string): void {
-        this.suggestionsElement.hidden = true;
-        const prevOnChange: boolean = this.isProtectedOnChange;
-        this.isProtectedOnChange = true;
-        // Prefer the passed-in canonical suggestion; fall back to event target text if absent
-        this.prompt = !isNOU(suggestion) ? suggestion : (e.target as HTMLElement).innerText;
-        this.isProtectedOnChange = prevOnChange;
-        this.onSendIconClick();
-    }
-
-    private onSendIconClick(): void {
-        if (this.isResponseRequested || !(this.prompt.trim() || this.uploadedFiles.length)) {
-            return;
-        }
-        if (!isNOU(this.speechToTextObj)) {
-            this.speechToTextObj.stopListening();
-        }
-        this.isResponseRequested = true;
-        this.lastStreamPrompt = '';
-        // Telemetry — start of a new turn
-        this.resetActiveTurn();
-        this.activeTurnStartTs = performance.now();
-        if (this.suggestionsElement) { this.suggestionsElement.hidden = true; }
-        this.isOutputRenderingStop = false;
-        this.toggleStopRespondingButton(true);
-        this.addPrompt();
-        if (this.prompts.length === 1) {
-            this.updateBannerTemplate('');
-        }
-        this.createOutputElement();
-        const mentionChips: MentionItems[] = this.getMentionItems();
-        const eventArgs: PromptRequestEventArgs = {
-            cancel: false,
-            responseToolbarItems: this.responseToolbarSettings.items,
-            prompt: this.prompt,
-            promptSuggestions: this.promptSuggestions,
-            attachedFiles: [...this.uploadedFiles],
-            mentions: mentionChips
-        };
-        this.clearUploadedFiles();
-        this.selectedMentions = [];
-        this.mentionCounter = 0;
-        if (!this.footerTemplate) {
-            const prevOnChange: boolean = this.isProtectedOnChange;
-            this.isProtectedOnChange = true;
-            this.prompt = this.editableTextarea.innerText = '';
-            this.isProtectedOnChange = prevOnChange;
-            this.refreshTextareaUI();
-            this.pushToUndoStack(this.prompt);
-        }
-        this.setupViewportFilling();
-        this.trigger('promptRequest', eventArgs);
-        if (this.contentWrapper) { this.scrollToBottom(); }
-    }
-
-    private clearUploadedFiles(): void {
-        this.uploadedFiles = [];
-        if (this.dropArea) {
-            this.dropArea.innerHTML = '';
-        }
-    }
-
-    private getMentionItems(): MentionItems[] {
-        const mentions: MentionItems[] = [];
-
-        if (!this.editableTextarea || this.mentions.length === 0) {
-            return mentions;
-        }
-        // Remove deleted mentions
-        const currentEditorChips: NodeListOf<HTMLElement> = this.editableTextarea.querySelectorAll('.e-mention-chip') as NodeListOf<HTMLElement>;
-        for (let i: number = 0; i < currentEditorChips.length; i++) {
-            const mentionElement: HTMLElement = currentEditorChips[parseInt(i.toString(), 10)];
-            const mention: { itemData: FieldSettingsModel; mentionChar: string; element: HTMLElement; } = this.selectedMentions.find((item: { itemData: FieldSettingsModel; mentionChar: string; element: HTMLElement; }) => item.element.getAttribute('data-mention-id') === mentionElement.getAttribute('data-mention-id'));
-            if (mention) {
-                mentions.push({ itemData: mention.itemData, mentionChar: mention.mentionChar });
-            }
-        }
-        return mentions;
-    }
-
-    private getPromptText(promptText: string, promptIndex: number, isCopyAction?: boolean): string {
-        let mentions: MentionItems[] = [];
-        if (this.prompts[parseInt(promptIndex.toString(), 10)].mentions &&
-         this.prompts[parseInt(promptIndex.toString(), 10)].mentions.length > 0) {
-            mentions = this.prompts[parseInt(promptIndex.toString(), 10)].mentions;
-        }
-        if (!mentions || mentions.length === 0) {
-            return SanitizeHtmlHelper.sanitize(promptText);
-        }
-
-        const placeholderRegex: RegExp = /\{(-?\d+)\}/g;
-        let renderedText: string = this.prompts[parseInt(promptIndex.toString(), 10)].prompt || promptText;
-        let match: RegExpExecArray | null = placeholderRegex.exec(renderedText);
-        const placeholders: Array<{ fullMatch: string; index: number }> = [];
-        while (match !== null) {
-            placeholders.push({
-                fullMatch: match[0],
-                index: parseInt(match[1], 10)
-            });
-            match = placeholderRegex.exec(renderedText);
-        }
-        for (const placeholder of placeholders) {
-            const mentionIndex: number = placeholder.index;
-            if (mentionIndex >= 0 && mentionIndex < mentions.length) {
-                const mention: MentionItems = mentions[parseInt(mentionIndex.toString(), 10)];
-                if (mention) {
-                    renderedText = renderedText.replace(placeholder.fullMatch, this.renderMentionChipSimple(mention, isCopyAction));
-                }
-            }
-        }
-        return SanitizeHtmlHelper.sanitize(renderedText);
-    }
-
-    private renderMentionChipSimple(mention: MentionItems, isCopyAction?: boolean): string {
-        const settings: MentionSettingsModel = this.mentions.find(
-            (m: MentionSettingsModel) => m.mentionChar === mention.mentionChar
-        );
-        if (isNOU(settings) || !mention.itemData)
-        {
-            return '';
-        }
-        const textFieldName: string = settings.fields.text;
-        // eslint-disable-next-line security/detect-object-injection
-        const textValue: any = (mention.itemData as any)[textFieldName] || mention.itemData.text;
-        const textContent: string = !isNOU(textValue) ? String(textValue) : '';
-        if (isCopyAction) {
-            return SanitizeHtmlHelper.sanitize(textContent);
-        }
-        const displayTemplate: string | Function = settings.displayTemplate;
-        if (!isNOU(displayTemplate) && !(typeof displayTemplate === 'string' && displayTemplate === '')) {
-            const tempContainer: HTMLElement = this.createElement('div');
-            this.updateContent(displayTemplate, tempContainer, mention.itemData, 'mentionDisplayTemplate');
-            let mentionContent: string = tempContainer.innerHTML;
-            // Interpolate ${field} placeholders with data values
-            for (const key in mention.itemData) {
-                if (Object.prototype.hasOwnProperty.call(mention.itemData, key)) {
-                    // eslint-disable-next-line security/detect-object-injection
-                    const value: any = (mention as any).itemData[key];
-                    const escapeKey: string = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                    const pattern: string = '\\$\\{' + escapeKey + '\\}';
-                    // eslint-disable-next-line security/detect-non-literal-regexp
-                    mentionContent = mentionContent.replace( new RegExp(pattern, 'g'), !isNOU(value) ? String(value) : '');
-                }
-            }
-            return '<span class="e-mention-chip">' + SanitizeHtmlHelper.sanitize(mentionContent) + '</span>';
-        }
-        const mentionElement: string =
-            '<span class="e-mention-chip">' +
-                this.getMentionElement(settings, mention.itemData) +
-            '</span>';
-        return SanitizeHtmlHelper.sanitize(mentionElement);
-    }
-
-    private getPromptTextWithPlaceholders(): string {
-        if (!this.editableTextarea) {
-            return this.prompt;
-        }
-
-        const contentClone: HTMLElement = this.editableTextarea.cloneNode(true) as HTMLElement;
-        let placeholderIndex: number = 0;
-
-        const mentionElements: NodeListOf<HTMLElement> = contentClone.querySelectorAll('.e-mention-chip');
-        for (const mentionElement of Array.from(mentionElements)) {
-            const placeholder: Text = document.createTextNode(`{${placeholderIndex}}`);
-            mentionElement.replaceWith(placeholder);
-            placeholderIndex++;
-        }
-
-        return SanitizeHtmlHelper.sanitize(contentClone.innerHTML);
-    }
-
-    private addPrompt(): void {
-        const prevOnChange: boolean = this.isProtectedOnChange;
-        this.isProtectedOnChange = true;
-        const mentionChips: MentionItems[] = this.getMentionItems();
-        const promptTextWithPlaceholders: string = mentionChips.length > 0 ? this.getPromptTextWithPlaceholders() : this.prompt;
-        this.prompts = [...this.prompts, { prompt: promptTextWithPlaceholders, response: '', isResponseHelpful: null, attachedFiles: this.uploadedFiles, blocks: null, mentions: mentionChips }];
-        this.isProtectedOnChange = prevOnChange;
-    }
-
-    private getContextObject(templateName: string, contentElement: HTMLElement, index?: number, arrayPosition?: number,
-                             file?: FileInfo): void {
-        let template: string | Function;
-        let context: object = { };
-        const contextIndex: number = index >= 0 ? index : -1;
-        const contextPrompt: string = index >= 0 ? this.prompts[parseInt(contextIndex.toString(), 10)].prompt : '';
-        const contextOutput: string = index >= 0 ? this.prompts[parseInt(contextIndex.toString(), 10)].response : '';
-        switch (templateName.toLowerCase()) {
-        case 'promptitemtemplate': {
-            template = this.promptItemTemplate;
-            context = {
-                prompt: contextPrompt,
-                toolbarItems: this.promptToolbarSettings.items,
-                index: contextIndex,
-                attachedFiles: this.uploadedFiles,
-                mentions: index >= 0 ? this.prompts[parseInt(contextIndex.toString(), 10)].mentions : null
-            };
-            break;
-        }
-        case 'responseitemtemplate': {
-            template = this.responseItemTemplate;
-            context = {
-                prompt: contextPrompt,
-                response: contextOutput,
-                index: contextIndex,
-                toolbarItems: this.responseToolbarSettings.items,
-                blocks: index >= 0 ? this.prompts[parseInt(contextIndex.toString(), 10)].blocks : null
-            };
-            break;
-        }
-        case 'customviewtemplate':
-        case 'assistviewtemplate': {
-            template = this.views[parseInt(arrayPosition.toString(), 10)].viewTemplate || '';
-            break;
-        }
-        case 'attachmenttemplate': {
-            template = this.attachmentSettings.attachmentTemplate;
-            context = { selectedFile: file};
-            break;
-        }
-        }
-        this.updateContent(template, contentElement, context, templateName);
-    }
-
-    private createOutputElement(): void {
-        this.outputSuggestionEle = this.createElement('div', { attrs: { id: `e-prompt-item_${this.prompts.length - 1}`, class: `e-prompt-container ${this.promptItemTemplate ? 'e-prompt-item-template' : ''}` } });
-        this.renderPrompt(this.prompt, this.prompts.length - 1, this.uploadedFiles);
-        this.outputElement.append(this.outputSuggestionEle, this.skeletonContainer);
-        this.skeletonContainer.hidden = false;
-    }
-
-    private renderOutputContainer(
-        promptText?: string,
-        outputText?: string,
-        attachedFiles?: FileInfo[],
-        index?: number,
-        isMethodCall?: boolean,
-        isFinalUpdate?: boolean,
-        blocks?: ResponseBlock[]
-    ): void {
-        const outputContainer: HTMLElement = this.createElement('div', { attrs: { id: `e-response-item_${index}`, class: `e-output-container ${this.responseItemTemplate ? 'e-response-item-template' : ''}`, ...(this.latestResponseMinHeight != null ?
-            {style: `min-height:${this.latestResponseMinHeight}px`} : {}) } });
-        this.renderOutput(outputContainer, promptText, outputText, attachedFiles, isMethodCall, index, isFinalUpdate, blocks);
-        if (promptText) {
-            this.outputElement.append(this.outputSuggestionEle);
-        }
-        this.outputElement.append(outputContainer);
-        if (this.hasStopResponseButton() && isFinalUpdate && !this.isToolResponse) { this.toggleStopRespondingButton(false); }
-        if (!this.isOutputRenderingStop && !this.content.contains(this.suggestionsElement) && this.suggestionsElement) {
-            this.content.append(this.suggestionsElement);
-        }
-    }
-
-    protected requiredModules(): ModuleDeclaration[] {
-        const modules: ModuleDeclaration[] = [];
-        modules.push(
-            { member: 'assistThinking', args: [this] }
-        );
-        return modules;
-    }
-
-    private renderOutput(outputContainer: HTMLElement, promptText?: string, outputText?: string, attachedFiles?: FileInfo[],
-                         isMethodCall?: boolean, index?: number, isFinalUpdate?: boolean, blocks?: ResponseBlock[]): void {
-        const promptIcon: HTMLElement = this.createElement('span', {
-            className: 'e-output-icon e-icons ' + (this.responseIconCss || (this.isAssistView && this.views[0].iconCss) || 'e-assistview-icon' ) });
-        const aiOutputEle: HTMLElement = this.createElement('div', { className: 'e-output' });
-        if (!this.aiAssistViewRendered || isMethodCall) {
-            if (!isNOU(promptText) || (attachedFiles && attachedFiles.length > 0)) {
-                this.outputSuggestionEle = this.createElement('div', { attrs: { id: `e-prompt-item_${index}`, class: `e-prompt-container ${this.promptItemTemplate ? 'e-prompt-item-template' : ''}` } });
-                this.renderPrompt(promptText, index, attachedFiles);
-            }
-        }
-        const lastPrompt: PromptModel = { prompt: promptText, response: outputText, blocks: blocks };
-        const hasToolBlocks: boolean = Array.isArray(lastPrompt.blocks) && lastPrompt.blocks.length > 0;
-        if (lastPrompt.response || hasToolBlocks) {
-            if (this.responseItemTemplate) {
-                this.getContextObject('responseItemTemplate', aiOutputEle, index);
-                if (this.hasSkeletonEle() || this.outputElement.querySelector('.e-skeleton')) {
-                    this.outputElement.removeChild(this.skeletonContainer);
-                }
-                if (this.contentFooterEle) { this.contentFooterEle.classList.remove('e-assist-toolbar-active'); }
-                if (isFinalUpdate && this.hasStopResponseButton()) {
-                    this.toggleStopRespondingButton(false);
-                }
-                this.renderOutputToolbarItems(index, isFinalUpdate);
-                aiOutputEle.append(this.contentFooterEle);
-                outputContainer.append(aiOutputEle);
-            }
-            else {
-                this.renderOutputTextContainer(lastPrompt.response, aiOutputEle, index, false, isFinalUpdate, lastPrompt.blocks);
-                outputContainer.append(promptIcon, aiOutputEle);
-            }
-        }
-        else if (this.aiAssistViewRendered) {
-            if (this.outputElement.querySelector('.e-skeleton')) {
-                this.outputElement.removeChild(this.skeletonContainer);
-            }
-            if (this.suggestionsElement) { this.suggestionsElement.hidden = false; }
-        }
-    }
-
-    private renderResponseSegments( outputEle: HTMLElement, blocks: ResponseBlock[] , isFinalUpdate?: boolean ): void {
-        if (blocks.length === 0) {
-            return;
-        }
-        if (!this.lastRenderedBlockCount) {
-            this.lastRenderedBlockCount = 0;
-        }
-        if (blocks.length > this.lastRenderedBlockCount) {
-            // NEW BLOCKS: Update already-rendered blocks state, then render new blocks
-            this.updateExistingBlocksState(blocks, this.lastRenderedBlockCount);
-            this.blockIndex = this.lastRenderedBlockCount;
-            this.renderNextSegment(outputEle, blocks, isFinalUpdate);
-            this.lastRenderedBlockCount = blocks.length;
-        } else if (blocks.length === this.lastRenderedBlockCount) {
-            // SAME COUNT: Update state of all already-rendered blocks
-            this.updateExistingBlocksState(blocks, this.lastRenderedBlockCount);
-            if (blocks[this.lastRenderedBlockCount - 1].blockType === 'text') {
-                const block: TextBlock = blocks[this.lastRenderedBlockCount - 1] as TextBlock;
-                const responseItem: HTMLDivElement = this.element.querySelector(`#e-response-item_${this.prompts.length - 1}`);
-                this.updateResponse('', this.prompts.length - 1, isFinalUpdate, responseItem, block);
-            }
-            this.updateLastThinkingBlock(blocks);
-        }
-        if (isFinalUpdate) {
-            if (this.blockIndex >= blocks.length && this.hasStopResponseButton()) {
-                this.toggleStopRespondingButton(false);
-                this.isResponseRequested = false;
-            }
-        }
-    }
-
-    private updateExistingBlocksState(blocks: ResponseBlock[], renderedCount: number): void {
-        const responseItem: HTMLDivElement = this.element.querySelector(`#e-response-item_${this.prompts.length - 1}`);
-        if (responseItem) {
-            // Check and update only the blocks that were already rendered (0 to renderedCount-1)
-            for (let index: number = 0; index < renderedCount; index++) {
-                const block: ResponseBlock = blocks[parseInt(index.toString(), 10)];
-                // Only thinking blocks have state that can change (isActive, stages status)
-                if (block.blockType === 'thinking') {
-                    const thinkingBlock: ThinkingBlock = block as ThinkingBlock;
-                    const blockWrapper: HTMLElement = responseItem.querySelector(`.e-response-block-item-${index}`);
-                    if (blockWrapper) {
-                        // Update isActive state (spinner/check icon)
-                        const isActiveChanged: boolean = thinkingBlock.isActive !== (blockWrapper.classList.contains('e-thinking-active'));
-                        if (isActiveChanged) {
-                            if (thinkingBlock.isActive) {
-                                // Block becoming active: replace check icon with spinner
-                                blockWrapper.classList.add('e-thinking-active');
-                                blockWrapper.classList.remove('e-thinking-finished');
-
-                                // Find the check icon span and replace with spinner span
-                                const headerButton: HTMLElement = blockWrapper.querySelector('.e-aiassist-thinking-toggle');
-                                if (headerButton) {
-                                    const checkIconSpan: HTMLElement = headerButton.querySelector('.e-icons.e-check');
-                                    if (checkIconSpan) {
-                                        // Create new spinner span
-                                        const spinnerSpan: HTMLElement = this.createElement('span', {
-                                            attrs: { class: 'e-active-spinner' }
-                                        });
-                                        // Create and show spinner
-                                        createSpinner({ target: spinnerSpan, type: 'Bootstrap' });
-                                        // Replace check icon with spinner
-                                        checkIconSpan.replaceWith(spinnerSpan);
-                                        showSpinner(spinnerSpan);
-                                    }
-                                }
-                            } else {
-                                // Block becoming inactive: replace spinner with check icon
-                                blockWrapper.classList.remove('e-thinking-active');
-                                blockWrapper.classList.add('e-thinking-finished');
-                                // Find the spinner span and replace with check icon span
-                                const headerButton: HTMLElement = blockWrapper.querySelector('.e-aiassist-thinking-toggle');
-                                if (headerButton) {
-                                    const spinnerSpan: HTMLElement = headerButton.querySelector('.e-active-spinner');
-                                    if (spinnerSpan) {
-                                        // Hide and destroy spinner
-                                        hideSpinner(spinnerSpan);
-                                        // Create new check icon span
-                                        const checkIconSpan: HTMLElement = this.createElement('span', {
-                                            attrs: { class: 'e-icons e-check' }
-                                        });
-                                        // Replace spinner with check icon
-                                        spinnerSpan.replaceWith(checkIconSpan);
-                                    }
-                                }
-                            }
-                        }
-                        // Update stages if they changed
-                        if (thinkingBlock.stages && thinkingBlock.stages.length > 0) {
-                            // Determine if this is single stage or timeline rendering
-                            const isSingleStage: boolean = thinkingBlock.stages.length === 1;
-
-                            if (isSingleStage) {
-                                // Single stage rendering uses .e-single-stage-container
-                                const stage: ThinkingStage = thinkingBlock.stages[0];
-                                const stageElement: HTMLElement = blockWrapper.querySelector('.e-single-stage-container');
-                                if (stageElement) {
-                                    // Get current stage status from DOM
-                                    const statusMatch: RegExpMatchArray = stageElement.className.match(/e-stage-(\w+)/);
-                                    const currentStatus: string = statusMatch ? statusMatch[1] : '';
-                                    const statusChanged: boolean = stage.status !== currentStatus;
-                                    if (statusChanged) {
-                                        // Update stage status class (replace old status with new)
-                                        stageElement.className = stageElement.className.replace(/e-stage-\w+/g, `e-stage-${stage.status}`);
-                                        // Update stage status icon when status changes
-                                        const stageIconElement: HTMLElement = stageElement.querySelector('.e-stage-icon');
-                                        if (stageIconElement && stage.iconCss) {
-                                            // Replace all icon classes with new one
-                                            const iconClassList: string[] = stageIconElement.className.split(' ').filter((c: string) => {
-                                                return !c.includes('e-') || c === 'e-icons' || c === 'e-stage-icon';
-                                            });
-                                            stageIconElement.className = `${iconClassList.join(' ')} ${stage.iconCss}`.trim();
-                                        }
-                                        // Add visual indicator when transitioning to completed
-                                        if (stage.status === 'completed') {
-                                            stageElement.classList.add('e-stage-completed');
-                                            // Hide any spinners in this stage
-                                            const stageSpinners: NodeListOf<Element> = stageElement.querySelectorAll('.e-active-spinner');
-                                            stageSpinners.forEach((spinner: HTMLElement) => {
-                                                hideSpinner(spinner);
-                                            });
-                                        }
-                                        // Remove completed indicator and show spinners if status reverts to inprogress
-                                        else if (stage.status === 'inprogress') {
-                                            stageElement.classList.remove('e-stage-completed');
-                                            // Show spinners when transitioning back to inprogress
-                                            const stageSpinners: NodeListOf<Element> = stageElement.querySelectorAll('.e-active-spinner');
-                                            stageSpinners.forEach((spinner: HTMLElement) => {
-                                                spinner.style.display = '';  // Restore display
-                                                showSpinner(spinner);
-                                            });
-                                        }
-                                    }
-                                }
-                            } else {
-                                // Multiple stages: Timeline rendering uses .e-timeline-wrapper with Timeline component
-                                const timelineWrapper: HTMLElement = blockWrapper.querySelector('.e-timeline-wrapper');
-                                if (timelineWrapper) {
-                                    // Query timeline item elements and update their states
-                                    const timelineItems: NodeListOf<Element> = timelineWrapper.querySelectorAll('.e-timeline-item');
-                                    for (let stageIndex: number = 0; stageIndex < thinkingBlock.stages.length; stageIndex++) {
-                                        const stage: ThinkingStage = thinkingBlock.stages[parseInt(stageIndex.toString(), 10)];
-                                        const timelineItem: HTMLElement = timelineItems[parseInt(stageIndex.toString(), 10)] as HTMLElement;
-                                        if (timelineItem) {
-                                            // Get current stage status from DOM
-                                            const statusMatch: RegExpMatchArray = timelineItem.className.match(/e-stage-(\w+)/);
-                                            const currentStatus: string = statusMatch ? statusMatch[1] : '';
-                                            const statusChanged: boolean = stage.status !== currentStatus;
-                                            if (statusChanged) {
-                                                // Update timeline item status class (replace old status with new)
-                                                timelineItem.className = timelineItem.className.replace(/e-stage-\w+/g, `e-stage-${stage.status}`);
-                                                // Update stage status icon when status changes
-                                                const dotElement: HTMLElement = timelineItem.querySelector('.e-timeline-dot');
-                                                if (dotElement && stage.iconCss) {
-                                                    // Update dot CSS (for status icon)
-                                                    dotElement.className = `e-timeline-dot ${stage.iconCss}`;
-                                                }
-                                                // Add visual indicator when transitioning to completed
-                                                if (stage.status === 'completed') {
-                                                    timelineItem.classList.add('e-stage-completed');
-                                                    // Hide any spinners in this timeline item
-                                                    const stageSpinners: NodeListOf<Element> = timelineItem.querySelectorAll('.e-stage-spinner');
-                                                    stageSpinners.forEach((spinner: HTMLElement) => {
-                                                        hideSpinner(spinner);
-                                                    });
-                                                }
-                                                // Remove completed indicator and show spinners if status reverts to inprogress
-                                                else if (stage.status === 'inprogress') {
-                                                    timelineItem.classList.remove('e-stage-completed');
-                                                    // Show spinners when transitioning back to inprogress
-                                                    const stageSpinners: NodeListOf<Element> = timelineItem.querySelectorAll('.e-stage-spinner');
-                                                    stageSpinners.forEach((spinner: HTMLElement) => {
-                                                        spinner.style.display = '';  // Restore display
-                                                        showSpinner(spinner);
-                                                    });
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            for (const fields of customFormData || []) {
+                for (const name of Object.keys(fields || {})) {
+                    const value: Object = fields[name as string];
+                    if (value instanceof Blob) {
+                        body.append(name, value);
+                    } else {
+                        body.append(name, String(value));
                     }
                 }
             }
-        }
-    }
-
-    private updateLastThinkingBlock(blocks: ResponseBlock[]): void {
-        const responseItem: HTMLDivElement = this.element.querySelector(`#e-response-item_${this.prompts.length - 1}`);
-        if (responseItem) {
-            for (let index: number = 0; index < blocks.length; index++) {
-                if (blocks[parseInt(index.toString(), 10)].blockType === 'thinking') {
-                    const thinkingBlock: ThinkingBlock = blocks[parseInt(index.toString(), 10)] as ThinkingBlock;
-                    let existingThinkingWrapper: HTMLElement = responseItem.querySelector('.e-response-block-item-' + (index));
-                    if (existingThinkingWrapper) {
-                        // Clear spinnerInstances Map for this block
-                        const oldSpinners: NodeListOf<Element> = existingThinkingWrapper.querySelectorAll('.e-active-spinner');
-                        oldSpinners.forEach((spinner: HTMLElement) => {
-                            hideSpinner(spinner);
+            const removedFile: FileInfo = this.attachmentFileInfo({
+                localId: fileId, name: rawFile ? rawFile.name : fileId, size: rawFile ? rawFile.size : 0,
+                type: rawFile ? rawFile.type : '', status: 'ready', fileId: fileId
+            }, rawFile || '');
+            removedFile.status = removedFile.statusCode = 'File removed successfully';
+            this.uploadHeaders(customHeaders).then((headers: { [key: string]: string }): Promise<Response> =>
+                fetch(url, { method: 'POST', headers: headers, body: body }))
+                .then((r: Response): void => {
+                    const responseArgs: {
+                        statusCode: number; headers: string; readyState: number; statusText: string;
+                        withCredentials: boolean; response: Response;
+                    } = this.attachmentResponse(r);
+                    if (!r.ok) {
+                        removedFile.status = removedFile.statusCode = 'Unable to remove file';
+                        if (this.runtime) {
+                            this.runtime.emit('transportError', { method: 'removeUpload', message: String(r.status) });
+                        }
+                        this.trigger('attachmentRemoved', {
+                            fileId: fileId, operation: 'remove', statusText: 'Unable to remove file', file: removedFile,
+                            e: r, event: r, response: responseArgs
                         });
-                        // Clear existing thinking content and re-render with new block data
-                        existingThinkingWrapper.innerHTML = '';
+                    } else {
+                        this.trigger('attachmentRemoved', {
+                            fileId: fileId, operation: 'remove', statusText: 'File removed successfully', file: removedFile,
+                            e: r, event: r, response: responseArgs
+                        });
                     }
-                    else {
-                        const outputContentBodyEle: HTMLElement = responseItem.querySelector('.e-content-body');
-                        existingThinkingWrapper = this.createElement('div', { attrs: { class: `e-response e-response-block-item-${index}` } });
-                        outputContentBodyEle.append(existingThinkingWrapper);
+                }, (e: Error): void => {
+                    if (this.runtime) {
+                        this.runtime.emit('transportError', { method: 'removeUpload', message: e && e.message ? e.message : String(e) });
                     }
-                    this.assistThinkingModule.createThinkingWrapper(thinkingBlock, existingThinkingWrapper,
-                                                                    this.lastRenderedBlockCount - 1);
-                }
-            }
-        }
-    }
-
-    private renderNextSegment( outputEle: HTMLElement, blocks: ResponseBlock[], isFinalUpdate?: boolean ): void {
-        if (this.blockIndex >= blocks.length) {
-            if (this.enableStreaming) {
-                isFinalUpdate = true;
-            }
-            if (isFinalUpdate) {
-                if (this.hasStopResponseButton()) {
-                    this.toggleStopRespondingButton(false);
-                }
-                const responseIndex: number = this.prompts.length - 1;
-                const responseItem: HTMLElement = this.element.querySelector('#e-response-item_' + (responseIndex));
-                if (!this.responseItemTemplate && responseItem) {
-                    const outputContainer: HTMLElement = responseItem.querySelector('.e-output') as HTMLElement;
-                    if (isFinalUpdate && this.suggestionsElement) {
-                        this.suggestionsElement.hidden = false;
-                    }
-                    if (isFinalUpdate && outputContainer.querySelector('.e-content-footer') === null) {
-                        this.renderOutputToolbarItems(responseIndex, isFinalUpdate);
-                        this.appendChildren(outputContainer, this.contentFooterEle);
-                    }
-                }
-                this.isResponseRequested = false;
-            }
-            return;
-        }
-        const responseBlock: ResponseBlock = blocks[parseInt(this.blockIndex.toString(), 10)];
-        const responseWrapper: HTMLElement = this.createElement('div', { attrs: { class: `e-response e-response-block-item-${this.blockIndex}` } });
-        this.blockIndex++;
-        // TEXT SEGMENT
-        if (responseBlock.blockType === 'text') {
-            const responseText: HTMLElement = this.createElement('div', {
-                attrs: { class: 'e-text' }
-            });
-            responseWrapper.append(responseText);
-            outputEle.appendChild(responseWrapper);
-            const htmlResponse: string | Promise<string> = MarkdownConverter.toHtml(responseBlock.content);
-            if (this.enableStreaming && !isFinalUpdate) {
-                this.streamToolResponse(htmlResponse as string, responseText, () => {
-                    if (isFinalUpdate) {
-                        this.renderPreTag(responseText);
-                    }
-                    this.renderNextSegment(outputEle, blocks, isFinalUpdate);
-                });
-            } else {
-                responseText.innerHTML = htmlResponse as string;
-                this.renderNextSegment(outputEle, blocks, isFinalUpdate);
-            }
-            return;
-        }
-        // TOOL SEGMENT
-        if (responseBlock.blockType === 'tool') {
-            const tool: ToolUIConfig = this.registeredTools.get(responseBlock.toolName.toLowerCase());
-            if (tool) {
-                const toolContainer: HTMLElement = this.createElement('div', {
-                    attrs: {
-                        class: 'e-assist-tool'
-                    }
-                });
-                responseWrapper.append(toolContainer);
-                outputEle.appendChild(responseWrapper);
-                this.renderToolUI(responseBlock, tool, toolContainer);
-            }
-            this.renderNextSegment(outputEle, blocks, isFinalUpdate);
-            return;
-        }
-
-        //Thinking SEGMENT
-        if (responseBlock.blockType === 'thinking') {
-            this.assistThinkingModule.createThinkingWrapper(responseBlock, responseWrapper, this.blockIndex - 1);
-            outputEle.appendChild(responseWrapper);
-            this.renderNextSegment(outputEle, blocks, isFinalUpdate);
-            return;
-        }
-    }
-
-    private renderToolUI( toolBlock: ToolBlock, tool: ToolUIConfig, container: HTMLElement ): void {
-        const toolArgs: any = toolBlock.props || {};
-        try {
-            this.updateContent(tool.template, container, toolArgs, 'toolTemplate');
-            if (tool.handler) {
-                tool.handler(container, toolArgs);
-            }
-        } catch (error) {
-            //error statement
-        }
-    }
-
-    private renderOutputTextContainer(
-        response: string,
-        aiOutputEle: HTMLElement,
-        index?: number,
-        isMethodCall?: boolean,
-        isFinalUpdate?: boolean,
-        blocks?: ResponseBlock[]
-    ): void {
-        if (this.contentFooterEle) { this.contentFooterEle.classList.remove('e-assist-toolbar-active'); }
-        this.outputContentBodyEle = this.createElement('div', { attrs: { class: 'e-content-body', tabindex: '0' } });
-        if (!isMethodCall && blocks && blocks.length > 0) {
-            this.lastRenderedBlockCount = 0;
-            this.renderResponseSegments(this.outputContentBodyEle, blocks, isFinalUpdate);
-        }
-        if (!isMethodCall && !isNOU(response) && response !== '') {
-            this.updateDynamicResponse(this.outputContentBodyEle, isFinalUpdate, response, isNOU(blocks) ? 0 : blocks.length);
-        }
-        if (this.hasSkeletonEle() || this.outputElement.querySelector('.e-skeleton')) {
-            this.outputElement.removeChild(this.skeletonContainer);
-        }
-        this.appendChildren(aiOutputEle, this.outputContentBodyEle);
-        if (isFinalUpdate){
-            this.renderOutputToolbarItems(index, isFinalUpdate);
-            this.appendChildren(aiOutputEle, this.contentFooterEle);
-        }
-    }
-
-    private updateDynamicResponse(outputContentBodyEle: HTMLElement, isFinalUpdate: boolean, response: string, blocksLength: number): void {
-        // Method used for updating the response value from prompt collection
-        let responseWrapper: HTMLElement = outputContentBodyEle.querySelector(`.e-response.e-response-block-item-${blocksLength}`);
-        const existingResponseWrapper: boolean = responseWrapper === null;
-        if (existingResponseWrapper) {
-            responseWrapper = this.createElement('div', { attrs: { class: `e-response e-response-block-item-${blocksLength}` } });
-        }
-        if (!this.enableStreaming || isFinalUpdate) {
-            const htmlResponse: string | Promise<string> = MarkdownConverter.toHtml(response);
-            responseWrapper.innerHTML = htmlResponse as string;
-        } else {
-            responseWrapper.innerHTML = response;
-        }
-        if (isFinalUpdate) { this.renderPreTag(responseWrapper); }
-        if (existingResponseWrapper) {
-            outputContentBodyEle.append(responseWrapper);
-        }
-    }
-
-    private renderPreTag (outputContentEle: HTMLElement): void {
-        const preTags: HTMLPreElement[] = Array.from(outputContentEle.querySelectorAll('pre'));
-        preTags.forEach((preTag: HTMLPreElement) => {
-            const copyIcon: HTMLSpanElement = document.createElement('span');
-            copyIcon.className = 'e-icons e-code-copy e-assist-copy';
-            preTag.insertBefore(copyIcon, preTag.firstChild);
-            this.preTagElements.push({ preTag, handler: this.getCopyHandler(preTag) });
-            EventHandler.add(copyIcon, 'click', this.preTagElements[this.preTagElements.length - 1].handler);
-        });
-    }
-
-    private getCopyHandler (preTag: HTMLPreElement): Function {
-        return function(): void {
-            const preText: string = preTag.innerText;
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            if ((window as any).navigator.clipboard && typeof (window as any).navigator.clipboard.writeText === 'function') {
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                (window as any).navigator.clipboard.writeText(preText);
-            }
-            const copyIcon: HTMLSpanElement = preTag.querySelector('.e-code-copy');
-            copyIcon.className = 'e-icons e-code-copy e-assist-check';
-            setTimeout(() => {
-                copyIcon.className = 'e-icons e-code-copy e-assist-copy';
-            }, 1000);
-        };
-    }
-
-    private renderOutputToolbarItems(index?: number, isFinalUpdate?: boolean): void {
-        this.contentFooterEle = this.createElement('div', {
-            className: 'e-content-footer e-assist-toolbar-active'
-        });
-        if (this.aiAssistViewRendered) {
-            if (this.outputElement.querySelector('.e-skeleton')) { this.outputElement.removeChild(this.skeletonContainer); }
-            if (isFinalUpdate && this.suggestionsElement) { this.suggestionsElement.hidden = false; }
-        }
-        const navigationUI: HTMLElement = this.renderResponseNavigation(index);
-        if (navigationUI) {
-            this.contentFooterEle.appendChild(navigationUI);
-        }
-        this.renderResponseToolbar(index);
-        const toolbarContainer: HTMLElement = this.createElement('div', {
-            attrs: { class: 'e-response-toolbar-wrapper' }
-        });
-        this.responseToolbarEle.appendTo(toolbarContainer);
-        this.responseToolbarEle.element.setAttribute('aria-label', `response-toolbar-${index}`);
-        this.contentFooterEle.appendChild(toolbarContainer);
-        if (this.telemetrySettings && this.telemetrySettings.enable === true) {
-            const promptIndex: number = parseInt((index || 0).toString(), 10);
-            const cached: TelemetryReport = this.telemetryReportsByPrompt.get(promptIndex) as TelemetryReport;
-            const wrapper: HTMLElement = toolbarContainer.querySelector(
-                '.' + TELEMETRY_TOOLBAR_ITEM_CSS_CLASS
-            ) as HTMLElement;
-            const btn: HTMLElement | null = wrapper ? wrapper.querySelector('button') : null;
-            if (btn) {
-                const content: string | HTMLElement = cached
-                    ? this.formatTelemetryTooltip(cached)
-                    : 'Telemetry: awaiting first response.';
-                this.attachTelemetryTooltip(promptIndex, btn, content);
-            }
-        }
-    }
-
-    private renderResponseNavigation(promptIndex: number): HTMLElement {
-        const regeneratedResponses: string[] = this.regeneratedResponses.get(promptIndex);
-        if (!regeneratedResponses || regeneratedResponses.length <= 1) {
-            return this.createElement('div', {});
-        }
-        const navigationContainer: HTMLElement = this.createElement('div', {
-            attrs: { class: 'e-response-navigation-container' }
-        });
-        const currentIndex: number = this.currentRegeneratedIndex.get(promptIndex) || 0;
-        const totalCount: number = regeneratedResponses.length;
-        const prevButtonAttrs: { [key: string]: string } = {
-            class: 'e-btn e-icons e-assist-previous',
-            'aria-label': this.l10n.getConstant('previousResponse'),
-            title: this.l10n.getConstant('previousResponse')
-        };
-        if (currentIndex === 0) {
-            prevButtonAttrs['class'] += ' e-disabled';
-        }
-        const prevButton: HTMLElement = this.createElement('button', { attrs: prevButtonAttrs });
-        const indexIndicator: HTMLElement = this.createElement('span', {
-            attrs: { class: 'e-response-index-indicator' },
-            innerHTML: `${currentIndex + 1} / ${totalCount}`
-        });
-        const nextButtonAttrs: { [key: string]: string } = {
-            class: 'e-btn e-icons e-assist-next',
-            'aria-label': this.l10n.getConstant('nextResponse'),
-            title: this.l10n.getConstant('nextResponse')
-        };
-        if (currentIndex === totalCount - 1) {
-            nextButtonAttrs['class'] += ' e-disabled';
-        }
-        const nextButton: HTMLElement = this.createElement('button', { attrs: nextButtonAttrs });
-        if (prevButton.classList.contains('e-disabled')) { prevButton.tabIndex = -1; } else { prevButton.tabIndex = 0; }
-        if (nextButton.classList.contains('e-disabled')) { nextButton.tabIndex = -1; } else { nextButton.tabIndex = 0; }
-        navigationContainer.appendChild(prevButton);
-        navigationContainer.appendChild(indexIndicator);
-        navigationContainer.appendChild(nextButton);
-        EventHandler.add(prevButton, 'click', () => {
-            if (prevButton.classList.contains('e-disabled')) { return; }
-            this.navigateRegeneratedResponse(promptIndex, -1);
-        });
-        EventHandler.add(nextButton, 'click', () => {
-            if (nextButton.classList.contains('e-disabled')) { return; }
-            this.navigateRegeneratedResponse(promptIndex, 1);
-        });
-        return navigationContainer;
-    }
-
-    private navigateRegeneratedResponse(promptIndex: number, direction: number): void {
-        const regeneratedResponses: string[] = this.regeneratedResponses.get(promptIndex);
-        const regeneratedBlocksArr: ResponseBlock[][] = this.regeneratedBlocks.get(promptIndex);
-        const currentIndex: number = this.currentRegeneratedIndex.get(promptIndex) || 0;
-        const newIndex: number = currentIndex + direction;
-        if (newIndex < 0 || newIndex >= regeneratedResponses.length) {
-            return;
-        }
-        this.currentRegeneratedIndex.set(promptIndex, newIndex);
-        const prevOnChange: boolean = this.isProtectedOnChange;
-        this.isProtectedOnChange = true;
-        // eslint-disable-next-line security/detect-object-injection
-        this.prompts[promptIndex].response = regeneratedResponses[newIndex];
-        const blocksAtIndex: ResponseBlock[] = regeneratedBlocksArr && newIndex < regeneratedBlocksArr.length
-            ? regeneratedBlocksArr[newIndex as number] : [];
-        this.prompts[promptIndex as number].blocks = blocksAtIndex;
-        this.isProtectedOnChange = prevOnChange;
-        const responseContainer: HTMLElement = this.element.querySelector(`#e-response-item_${promptIndex}`) as HTMLElement;
-        if (responseContainer) {
-            if (this.responseItemTemplate) {
-                // For custom template: preserve footer during navigation
-                const outputEle: HTMLDivElement = responseContainer.querySelector('.e-output') as HTMLDivElement;
-                const footer: HTMLElement = responseContainer.querySelector('.e-content-footer') as HTMLDivElement;
-                if (outputEle && footer) {
-                    const childrenToRemove: Element[] = Array.from(outputEle.children).filter((child: Element) => child !== footer);
-                    childrenToRemove.forEach((child: Element) => {
-                        outputEle.removeChild(child);
+                    removedFile.status = removedFile.statusCode = 'Unable to remove file';
+                    this.trigger('attachmentRemoved', {
+                        fileId: fileId, operation: 'remove', statusText: 'Unable to remove file',
+                        file: removedFile, e: e, event: e, response: this.attachmentResponse(undefined)
                     });
-                    this.getContextObject('responseItemTemplate', outputEle, promptIndex);
-                    outputEle.appendChild(footer);
-                }
-            } else {
-                const contentBody: HTMLElement = responseContainer.querySelector('.e-content-body') as HTMLElement;
-                if (contentBody) {
-                    contentBody.innerHTML = '';
-                    this.lastRenderedBlockCount = 0;
-                    this.blockIndex = 0;
-                    if (blocksAtIndex && blocksAtIndex.length > 0) {
-                        this.renderResponseSegments(contentBody, blocksAtIndex, true);
-                    }
-
-                    const responseText: string = regeneratedResponses[newIndex as number];
-                    if (!isNOU(responseText) && responseText !== '') {
-                        this.updateDynamicResponse(contentBody, true, responseText, blocksAtIndex ? blocksAtIndex.length : 0);
-                    }
-
-                    if ((!blocksAtIndex || blocksAtIndex.length === 0) && (isNOU(responseText) || responseText === '')) {
-                        const newResponse: string | Promise<string> = MarkdownConverter.toHtml(regeneratedResponses[newIndex as number]);
-                        contentBody.innerHTML = newResponse as string;
-                        this.renderPreTag(contentBody);
-                    }
-                }
-            }
-            const existingNav: HTMLElement = responseContainer.querySelector('.e-response-navigation-container') as HTMLElement;
-            if (existingNav) {
-                this.updateNavigationUI(promptIndex, existingNav);
-            }
-        }
-    }
-
-    private updateNavigationUI(promptIndex: number, existingNav: HTMLElement): void {
-        const regeneratedResponses: string[] = this.regeneratedResponses.get(promptIndex);
-        const currentIndex: number = this.currentRegeneratedIndex.get(promptIndex) || 0;
-        const totalCount: number = regeneratedResponses.length;
-        const prevButton: HTMLElement = existingNav.querySelector('.e-assist-previous') as HTMLElement;
-        const nextButton: HTMLElement = existingNav.querySelector('.e-assist-next') as HTMLElement;
-        const indexIndicator: HTMLElement = existingNav.querySelector('.e-response-index-indicator') as HTMLElement;
-        if (prevButton) {
-            if (currentIndex === 0) {
-                addClass([prevButton], 'e-disabled');
-                prevButton.tabIndex = -1;
-            } else {
-                removeClass([prevButton], 'e-disabled');
-                prevButton.tabIndex = 0;
-            }
-        }
-        if (nextButton) {
-            if (currentIndex === totalCount - 1) {
-                addClass([nextButton], 'e-disabled');
-                nextButton.tabIndex = -1;
-            } else {
-                removeClass([nextButton], 'e-disabled');
-                nextButton.tabIndex = 0;
-            }
-        }
-        if (indexIndicator) {
-            indexIndicator.innerHTML = `${currentIndex + 1} / ${totalCount}`;
-        }
-    }
-
-    private renderResponseToolbar(index?: number): void {
-        const pushToolbar: ItemModel[] = this.responseToolbarSettings.items.map((item: ToolbarItemModel) => {
-            const toolbarItem: ItemModel = {
-                type: item.type,
-                visible: item.visible,
-                disabled: item.disabled,
-                tooltipText: item.tooltip,
-                template: item.template,
-                prefixIcon: item.iconCss,
-                text: item.text,
-                cssClass: item.cssClass,
-                align: item.align,
-                width: this.responseToolbarSettings.width,
-                tabIndex: item.tabIndex
-            };
-            if (toolbarItem.prefixIcon === 'e-icons e-assist-like' && this.prompts[parseInt(index.toString(), 10)].isResponseHelpful) {
-                toolbarItem.prefixIcon = 'e-icons e-assist-like-filled';
-            } else if (toolbarItem.prefixIcon === 'e-icons e-assist-dislike' && this.prompts[parseInt(index.toString(), 10)].isResponseHelpful === false) {
-                toolbarItem.prefixIcon = 'e-icons e-assist-dislike-filled';
-            }
-            return toolbarItem;
-        });
-        if (this.telemetrySettings && this.telemetrySettings.enable === true) {
-            const promptIndex: number = parseInt((index || 0).toString(), 10);
-            const cachedReport: TelemetryReport = this.telemetryReportsByPrompt.get(promptIndex) as TelemetryReport;
-            if (cachedReport) {
-                const telemetryItem: ToolbarItemModel = this.buildTelemetryToolbarItem(cachedReport);
-                const telemetryEJItem: ItemModel = {
-                    type: telemetryItem.type,
-                    visible: telemetryItem.visible,
-                    disabled: telemetryItem.disabled,
-                    tooltipText: telemetryItem.tooltip,
-                    template: telemetryItem.template,
-                    prefixIcon: telemetryItem.iconCss,
-                    text: telemetryItem.text,
-                    cssClass: telemetryItem.cssClass,
-                    align: telemetryItem.align || 'Left',
-                    width: this.responseToolbarSettings.width,
-                    tabIndex: telemetryItem.tabIndex
-                };
-                pushToolbar.push(telemetryEJItem);
-            }
-        }
-        this.responseToolbarEle = new Toolbar({
-            items: pushToolbar,
-            clicked: (args: ClickEventArgs) => {
-                const eventItemArgs: ToolbarItemModel = {
-                    type: args.item.type,
-                    text: args.item.text,
-                    iconCss: args.item.prefixIcon,
-                    cssClass: args.item.cssClass,
-                    tooltip: args.item.tooltipText,
-                    template: args.item.template as string | Function,
-                    disabled: args.item.disabled,
-                    visible: args.item.visible,
-                    align: args.item.align,
-                    tabIndex: args.item.tabIndex
-                };
-                const eventArgs: ToolbarItemClickedEventArgs = {
-                    item: eventItemArgs,
-                    event: args.originalEvent,
-                    cancel: false,
-                    dataIndex: index
-                };
-                if (this.responseToolbarSettings.itemClicked) {
-                    this.responseToolbarSettings.itemClicked.call(this, eventArgs);
-                }
-                if (!eventArgs.cancel) {
-                    this.handleItemClick(args, index);
-                }
-            }
-        });
-    }
-
-    private extractResponseText(output: any): string {
-        if (typeof output === 'string') {
-            return output;
-        }
-        if (typeof output === 'object') {
-            return output.response;
-        }
-        return '';
-    }
-
-    private handleRegenerateClick(promptIndex: number): void {
-        // eslint-disable-next-line security/detect-object-injection
-        const currentResponse: string = this.prompts[promptIndex].response;
-        // eslint-disable-next-line security/detect-object-injection
-        const currentBlocks: ResponseBlock[] = this.prompts[promptIndex].blocks;
-        if (!this.regeneratedResponses.has(promptIndex)) {
-            this.regeneratedResponses.set(promptIndex, [currentResponse]);
-            this.regeneratedBlocks.set(promptIndex, [currentBlocks || []]);
-            this.currentRegeneratedIndex.set(promptIndex, 0);
-        }
-        this.isRegenerating = true;
-        this.regeneratingPromptIndex = promptIndex;
-        this.isResponseRequested = true;
-        this.isOutputRenderingStop = false;
-        this.toggleStopRespondingButton(true);
-        this.resetResponse(promptIndex);
-        // eslint-disable-next-line security/detect-object-injection
-        const promptText: string = this.prompts[promptIndex].prompt;
-        const eventArgs: PromptRequestEventArgs = {
-            cancel: false,
-            prompt: promptText,
-            // eslint-disable-next-line security/detect-object-injection
-            attachedFiles: this.prompts[promptIndex].attachedFiles || [],
-            mentions: this.prompts[parseInt(promptIndex.toString(), 10)].mentions || []
+                });
         };
-        this.trigger('promptRequest', eventArgs);
     }
 
-    private resetResponse(promptIndex: number): void {
-        const responseContainer: HTMLElement = this.element.querySelector(`#e-response-item_${promptIndex}`) as HTMLElement;
-        let loadingIndicatorElement: HTMLElement;
-        if (this.responseAnimationTemplate) {
-            loadingIndicatorElement = this.skeletonContainer;
-        } else {
-            loadingIndicatorElement  = this.skeletonContainer.querySelector('.e-loading-body') as HTMLElement;
+    /**
+     * Drop overlay with the current attachment limits (rebuilt when `attachmentSettings` changes).
+     *
+     * @returns {void}
+     */
+    private renderDropOverlay(): void {
+        const hidden: boolean = this.dropEl ? this.dropEl.hidden : true;
+        if (this.dropEl && this.dropEl.parentNode) {
+            this.dropEl.parentNode.removeChild(this.dropEl);
         }
-        if (this.responseItemTemplate) {
-            const outputEle: HTMLElement = responseContainer.querySelector('.e-output') as HTMLElement;
-            const footer: HTMLElement = outputEle.querySelector('.e-content-footer') as HTMLElement;
-            const childrenToRemove: Element[] = Array.from(outputEle.children).filter((child: Element) => child !== footer);
-            childrenToRemove.forEach((child: Element) => {
-                outputEle.removeChild(child);
-            });
-            outputEle.insertBefore(loadingIndicatorElement, footer);
-            this.hideResponseToolbar(responseContainer);
-        } else {
-            const contentBody: HTMLElement = responseContainer.querySelector('.e-content-body') as HTMLElement;
-            contentBody.innerHTML = '';
-            contentBody.appendChild(loadingIndicatorElement);
-            this.hideResponseToolbar(responseContainer);
-        }
-        this.renderSkeleton();
+        const att: { maxBytes: number; maxFiles: number } = this.attachmentOptions();
+        this.dropEl = dropOverlay(this.ctx, att.maxFiles, formatSize(att.maxBytes, this.ctx, true));
+        this.dropEl.hidden = hidden;
     }
 
-    private hideResponseToolbar(responseContainer: HTMLElement): void {
-        const navigationContainer: HTMLElement = responseContainer.querySelector('.e-response-navigation-container') as HTMLElement;
-        if (navigationContainer) {
-            navigationContainer.classList.add('e-response-hidden');
+    /**
+     * Custom agents from `agentModeSettings`, dropping items with no id.
+     *
+     * @returns {CustomAgent[]} Agents.
+     */
+    private agentList(): CustomAgent[] {
+        const list: CustomAgentItemModel[] = (this.agentModeSettings && this.agentModeSettings.customAgents) || [];
+        return list.filter((a: CustomAgentItemModel): boolean => !!(a && a.id))
+            .map((a: CustomAgentItemModel): CustomAgent => ({
+                id: a.id, name: a.name, description: a.description, iconCss: a.iconCss, tools: a.tools, instructions: a.instructions
+            }));
+    }
+
+    /**
+     * Applies `selectedMode`: a custom agent name, or Ask, Plan, or Agent.
+     *
+     * @param {boolean} initial - True during creation, so the default does not raise `agentModeChange`.
+     * @returns {void}
+     */
+    private applySelectedMode(initial: boolean): void {
+        const settings: AgentModeSettingsModel = this.pendingMode || this.agentModeSettings || {};
+        this.pendingMode = null;
+        if (!settings.enable) {
+            if (this.runtime.getState().interactionMode !== 'agent' || this.runtime.getState().selectedAgentId) {
+                this.runtime.interaction.setMode('agent');
+            }
+            return;
         }
-        const toolbarWrapper: HTMLElement = responseContainer.querySelector('.e-response-toolbar-wrapper') as HTMLElement;
-        if (toolbarWrapper) {
-            toolbarWrapper.classList.add('e-response-hidden');
+        const selected: string = String(settings.selectedMode || InteractionMode.Agent);
+        const builtInMode: RuntimeInteractionMode = this.builtInMode(selected);
+        if (builtInMode && !this.findCustomAgent(settings, selected)) {
+            if (initial && builtInMode === 'agent' && !this.runtime.getState().selectedAgentId) {
+                return;
+            }
+            this.runtime.interaction.setMode(builtInMode);
+            return;
+        }
+        const agent: CustomAgentItemModel = this.findCustomAgent(settings, selected);
+        if ((!agent || !this.runtime.interaction.setAgent(agent.id)) && !initial) {
+            return;
         }
     }
 
-    private handleItemClick(args: ClickEventArgs, index: number): void {
-        if (args.item.prefixIcon === 'e-icons e-assist-copy') {
-            const currentPrompt: PromptModel = this.prompts[parseInt(index.toString(), 10)];
-            let contentToCopy: string = currentPrompt.response;
-            if (!contentToCopy && currentPrompt.blocks && currentPrompt.blocks.length > 0) {
-                const blocks: ResponseBlock[] = currentPrompt.blocks;
-                for (let i: number = blocks.length - 1; i >= 0; i--) {
-                    if (blocks[parseInt(i.toString(), 10)].blockType === 'text') {
-                        contentToCopy = (blocks[parseInt(i.toString(), 10)] as TextBlock).content;
+    /**
+     * Built-in mode from an enum value or name. A custom agent name is not a built-in mode.
+     *
+     * @param {string} value - Selected mode.
+     * @returns {RuntimeInteractionMode} Mode, or null.
+     */
+    private builtInMode(value: string): RuntimeInteractionMode {
+        const key: string = String(value || '').trim().toLowerCase();
+        if (key === 'ask') {
+            return 'ask';
+        }
+        if (key === 'plan') {
+            return 'plan';
+        }
+        if (key === 'agent') {
+            return 'agent';
+        }
+        return null;
+    }
+
+    /**
+     * Custom agent matched by name, ignoring case. Ids are not used.
+     *
+     * @param {AgentModeSettingsModel} settings - Agent mode settings.
+     * @param {string} value - Agent name.
+     * @returns {CustomAgentItemModel} Agent, or null.
+     */
+    private findCustomAgent(settings: AgentModeSettingsModel, value: string): CustomAgentItemModel {
+        const agents: CustomAgentItemModel[] = (settings && settings.customAgents) || [];
+        const key: string = String(value || '').trim().toLowerCase();
+        return agents.filter((a: CustomAgentItemModel): boolean => !!(a && a.name && a.name.trim().toLowerCase() === key))[0] || null;
+    }
+
+    private createRuntime(): void {
+        const transport: Transport = this.resolveTransport();
+        this.runtime = new Runtime({
+            transport: transport, persistence: this.resolvePersistence(), config: this.hostConfig(),
+            redactSensitiveData: this.redactSensitiveData, defaultAttachmentPrompt: this.t('composer.defaultAttachmentPrompt'),
+            upload: this.uploader(), removeUpload: this.remover(),
+            beforeRemoveAttachment: (
+                attachment: Attachment, event: MouseEvent, rawFile?: File
+            ): {
+                cancel: boolean; customHeaders: AttachmentRequestHeader[];
+                customFormData: { [key: string]: Object }[];
+                postRawFile: boolean; rawFile?: File
+            } => {
+                const held: File | string = rawFile ||
+                    this.runtime.heldFile(attachment.fileId || attachment.localId) || '';
+                const args: AttachmentRemovingEventArgs = {
+                    cancel: false, customFormData: [], event: event,
+                    filesData: [this.attachmentFileInfo(attachment, held)],
+                    postRawFile: !!rawFile, attachment: attachment, customHeaders: []
+                };
+                this.trigger('attachmentRemoving', args);
+                const fileData: FileInfo = args.filesData[0];
+                return {
+                    cancel: args.cancel, customHeaders: args.customHeaders, customFormData: args.customFormData,
+                    postRawFile: args.postRawFile, rawFile: fileData && fileData.rawFile instanceof File ? fileData.rawFile : rawFile
+                };
+            },
+            actions: this.clientActions || {}, allowQueue: this.allowMessageQueue,
+            confirm: (name: string, payload: { [key: string]: unknown }): boolean => this.confirmAction(name, payload),
+            t: (key: string, args?: { [key: string]: string | number }): string => this.t(key, args),
+            locale: this.locale || (typeof navigator !== 'undefined' ? navigator.language : 'en'),
+            enablePermissionMode: this.enablePermissionMode,
+            initialPrompt: this.prompt || '',
+            checkConnection: this.connectivityCheck ? (): Promise<boolean> => this.connectivityCheck() : undefined,
+            // Capability connectors are hidden only by a transport that says what it supports (built-in providers, `providers`).
+            connectorVisible: transport.supportedCapabilities ? (c: Connector): boolean => this.connectorVisible(c) : undefined,
+            // Files with no upload route stay readable by the host (`PromptRequestEventArgs.files`) only on the host path.
+            holdFiles: !!this.hostTransport && transport === this.hostTransport,
+            customConnectorAdd: (c: { name: string; url: string; headers: { [name: string]: string } },
+                                 done: (r: CustomConnectorAddEventArgs) => void): void => {
+                const args: CustomConnectorAddEventArgs = {
+                    connectorName: c.name, url: c.url, headers: c.headers, status: 'connected', cancel: false
+                };
+                this.trigger('customConnectorAdd', args, done);
+            }
+        });
+        if (this.selectedModel && !this.runtime.model.set(this.selectedModel)) {
+            // Not in the model list: the property shows the model in use.
+            this.setProperties({ selectedModel: this.runtime.getState().model || '' }, true);
+        }
+        this.applySelectedMode(true);
+        this.unsubs.push(this.runtime.subscribe((): void => this.scheduleUpdate()));
+        this.unsubs.push(this.runtime.on('*', (name: string, payload: { [key: string]: unknown }): void => this.onRuntimeEvent(name, payload)));
+        // The input is created empty; write a prompt already set (including one applied before this view existed).
+        const initial: string = this.prompt || segmentsText(this.runtime.getState().composer.segments, true);
+        if (initial) {
+            this.applyPrompt(initial, false);
+        }
+    }
+
+    /**
+     * Footer toolbar position. Anything other than inline stays on the bottom default.
+     *
+     * @returns {'Inline' | 'Bottom'} Position.
+     */
+    private toolbarPositionMode(): 'Inline' | 'Bottom' {
+        const s: FooterToolbarSettingsModel = this.footerToolbarSettings;
+        return String((s && s.toolbarPosition) || '').trim().toLowerCase() === 'inline' ? 'Inline' : 'Bottom';
+    }
+
+    /**
+     * The layout, whatever the case of the `layout` value ('full', 'MODAL' …). Unknown values give 'Full'.
+     *
+     * @returns {string} 'Full', 'Embedded' or 'Modal'.
+     */
+    private layoutMode(): ViewOptions['layout'] {
+        const text: string = String(this.layout || '').trim().toLowerCase();
+        return text === 'modal' ? 'Modal' : text === 'embedded' ? 'Embedded' : 'Full';
+    }
+
+    /**
+     * Custom disclaimer text with `{assistant}` replaced by the assistant name; '' uses the default string.
+     *
+     * @returns {string} Text.
+     */
+    private disclaimerText(): string {
+        const runtimeState: RuntimeState = this.runtime.getState();
+        const name: string = (runtimeState.config.assistant && runtimeState.config.assistant.name) || this.assistantName || '';
+        return (this.disclaimerContent || '').split('{assistant}').join(name);
+    }
+
+    /**
+     * Header tabs when the sidebar is absent and `views` has entries. The first Assist item
+     * (the default type) is the original chat tab. Each Custom item is an extra tab.
+     * Empty otherwise, so the history-on sidebar stays the only navigator.
+     *
+     * @returns {Object[]} View tabs with `id`, `label` and `icon`, or [] when none apply.
+     */
+    private headerViewItems(): { id: string; label: string; icon: string }[] {
+        if (this.showConversationHistory || this.layoutMode() === 'Modal' || !(this.views || []).length) {
+            return [];
+        }
+        const tabs: { id: string; label: string; icon: string }[] = [];
+        let assistTaken: boolean = false;
+        (this.views || []).forEach((viewItem: AssistViewModel, index: number): void => {
+            const kind: string = String(viewItem.type || 'Assist').toLowerCase();
+            if (kind === 'assist') {
+                if (assistTaken) {
+                    return;
+                }
+                assistTaken = true;
+                tabs.unshift({
+                    id: 'chat',
+                    label: viewItem.name || this.t('views.assist'),
+                    icon: viewItem.iconCss || 'e-assist-ai-chat'
+                });
+            } else if (kind === 'custom') {
+                tabs.push({
+                    id: 'custom-' + (index + 1),
+                    label: viewItem.name || '',
+                    icon: viewItem.iconCss || ''
+                });
+            }
+        });
+        if (!assistTaken) {
+            tabs.unshift({ id: 'chat', label: this.t('views.assist'), icon: 'e-assist-ai-chat' });
+        }
+        return tabs;
+    }
+
+    /** Set only when the consumer assigns `toolbarSettings.items`, including `[]`. */
+    private headerItemsSet: boolean;
+
+    private view(): ViewOptions {
+        const st: RuntimeState = this.runtime.getState();
+        const userNode: Config['user'] = st.config.user || {};
+        return {
+            layout: this.layoutMode(),
+            assistantName: (st.config.assistant && st.config.assistant.name) || this.assistantName,
+            assistantIcon: this.assistantIcon || '',
+            userName: userNode.name || '', userInitials: userNode.initials || '', userSubtitle: userNode.organization || '',
+            userIcon: userNode.avatarUrl || '',
+            promptIconCss: (this.promptIconCss || '').trim(),
+            showAvatars: this.showResponseAvatar, showReasoning: this.showReasoning, showToolCalls: this.showToolCalls,
+            showInlineCitations: this.showCitations, showSuggestions: this.showFollowUpSuggestions,
+            suggestionsHeader: (this.promptSuggestionsHeader || '').trim(),
+            suggestionItemTemplate: !!this.promptSuggestionItemTemplate,
+            suggestionTemplateStamp: typeof this.promptSuggestionItemTemplate === 'function' ?
+                'fn' : String(this.promptSuggestionItemTemplate || ''),
+            showResponseDetails: this.showResponseMetrics,
+            showContextUsage: !this.contextWindowSettings || this.contextWindowSettings.enable !== false,
+            showFeedback: this.enableFeedback, showDisclaimer: this.showDisclaimer, showSidebar: this.showConversationHistory,
+            showHeader: this.showHeader, showExportMenu: this.allowConversationExport, showTemporaryChat: this.allowTemporaryChat,
+            autoHideActionBar: this.autoHideMessageToolbar, redactSensitiveData: this.redactSensitiveData,
+            confirmExternalLinks: this.confirmExternalLinks, enableAttachments: this.enableAttachments,
+            enableScrollToBottom: this.enableScrollToBottom,
+            allowCustomConnectors: this.allowCustomConnectors,
+            enableDictation: !!(this.speechToTextSettings && this.speechToTextSettings.enable),
+            speechToText: this.speechToTextOptions(),
+            placeholder: this.promptPlaceholder, toolbarPosition: this.toolbarPositionMode(),
+            showClearButton: !!this.showClearButton, footerTemplate: !!this.footerTemplate,
+            disclaimer: this.disclaimerText(), compact: this.layoutMode() === 'Modal', trustedDomains: st.config.trustedDomains || [],
+            dictationLang: this.speechToTextSettings && this.speechToTextSettings.lang || 'en-US',
+            allowQueue: this.allowMessageQueue, allowArgumentEditing: this.allowToolArgumentEditing,
+            allowBranching: this.allowConversationBranching,
+            enableVoiceMode: !!(this.voiceSettings && this.voiceSettings.enable),
+            showPlanProgress: this.showPlanProgress, showCheckpoints: this.showCheckpoints,
+            enablePermissionMode: this.enablePermissionMode,
+            toolbarSettings: this.toolbarSettings ? {
+                items: this.headerItemsSet ? this.toolbarSettings.items : undefined,
+                itemClicked: this.toolbarSettings.itemClicked
+            } : undefined,
+            headerViews: this.headerViewItems(),
+            enableAgentMode: !!(this.agentModeSettings && this.agentModeSettings.enable),
+            customAgents: this.agentList(),
+            voice: this.voiceOptions(),
+            contextWindow: this.contextWindowSettings ? {
+                warningThreshold: this.contextWindowSettings.warningThreshold,
+                nearFullThreshold: this.contextWindowSettings.nearFullThreshold,
+                defaultContextWindow: this.contextWindowSettings.defaultContextWindow
+            } : CONTEXT_DEFAULTS
+        };
+    }
+
+    /**
+     * Speech-to-text settings the composer applies to the microphone.
+     *
+     * @returns {Object} Settings, or undefined when speech-to-text is unset.
+     */
+    private speechToTextOptions(): ViewOptions['speechToText'] {
+        const settings: SpeechToTextSettingsModel = this.speechToTextSettings;
+        if (!settings) {
+            return undefined;
+        }
+        const buttonSettings: SpeechToTextSettingsModel['buttonSettings'] = settings.buttonSettings || {};
+        const tooltipSettings: SpeechToTextSettingsModel['tooltipSettings'] = settings.tooltipSettings || {};
+        return {
+            allowInterimResults: settings.allowInterimResults !== false,
+            disabled: !!settings.disabled,
+            showTooltip: settings.showTooltip !== false,
+            cssClass: settings.cssClass || '',
+            buttonSettings: {
+                content: buttonSettings.content, stopContent: buttonSettings.stopContent,
+                iconCss: buttonSettings.iconCss, stopIconCss: buttonSettings.stopIconCss,
+                iconPosition: buttonSettings.iconPosition,
+                isPrimary: buttonSettings.isPrimary
+            },
+            tooltipSettings: {
+                content: tooltipSettings.content, stopContent: tooltipSettings.stopContent, position: tooltipSettings.position
+            }
+        };
+    }
+
+    private voiceOptions(): ViewOptions['voice'] {
+        const v: VoiceSettingsModel = this.voiceSettings || {};
+        return {
+            lang: speechLang(v.language || (this.speechToTextSettings && this.speechToTextSettings.lang)),
+            rate: isNOU(v.speechRate) ? 1 : v.speechRate,
+            pitch: isNOU(v.speechPitch) ? 1 : v.speechPitch, voiceName: v.voiceName || '', silenceTimeout: v.silenceTimeout || 1200,
+            bargeIn: !!v.allowBargeIn, adapter: v.adapter || undefined
+        };
+    }
+
+    /**
+     * Raises the cancellable event of a user action with effects outside the conversation.
+     *
+     * @param {string} name - `uiAction` or `checkpointRestore`.
+     * @param {Object} payload - Event data.
+     * @returns {boolean} False when a handler cancelled it.
+     */
+    private confirmAction(name: string, payload: { [key: string]: unknown }): boolean {
+        const args: { cancel?: boolean } = Object.assign({ cancel: false }, payload);
+        this.trigger(name, args);
+        return !args.cancel;
+    }
+
+    private createContext(): Context {
+        return {
+            runtime: this.runtime,
+            owner: this,
+            t: (k: string, a?: { [key: string]: string | number }): string => this.t(k, a),
+            locale: this.locale || (typeof navigator !== 'undefined' ? navigator.language : 'en'),
+            root: this.element, portal: this.portal, hydrator: this.hydrator,
+            view: (): ViewOptions => this.view(),
+            scrollToBottomEnabled: (): boolean => this.enableScrollToBottom !== false,
+            attachmentClick: (attachment: Attachment, event: Event): void => {
+                const settings: AttachmentSettings = this.attachmentSettings as AttachmentSettings;
+                const clickArgs: AttachmentClickEventArgs = {
+                    event: event,
+                    file: this.attachmentFileInfo(attachment, this.runtime.heldFile(attachment.fileId || attachment.localId) || '')
+                };
+                this.trigger('attachmentClick', clickArgs);
+                if (settings && settings.attachmentClick) {
+                    settings.attachmentClick.call(this, clickArgs);
+                }
+            },
+            attachmentTemplate: (data: Object, target: HTMLElement): boolean => {
+                const settings: AttachmentSettings = this.attachmentSettings as AttachmentSettings;
+                const tpl: string | Function = settings && settings.attachmentTemplate;
+                return !!tpl && this.applyTemplate(tpl, data, target, 'attachmentTemplate');
+            },
+            promptChanged: (value: string, previousValue: string, event?: Event, element?: HTMLElement): void => {
+                this.trigger('promptChanged', { value: value, previousValue: previousValue, event: event, element: element });
+            },
+            rtl: (): boolean => !!this.enableRtl,
+            mentionSelect: (itemData: Object, event?: Event): boolean => {
+                const mentionArgs: MentionSelectEventArgs = {
+                    cancel: false,
+                    event: event as MouseEvent | KeyboardEvent | TouchEvent,
+                    isInteracted: !!event,
+                    itemData: itemData as FieldSettingsModel
+                };
+                this.trigger('mentionSelect', mentionArgs);
+                return !!mentionArgs.cancel;
+            },
+            toast: (m: string, kind?: 'ok' | 'err' | '', action?: ToastAction): void => this.toaster.show(m, kind || '', action),
+            announce: (text: string, alert?: boolean): void => this.announcer.say(text, alert),
+            copy: (text: string, toastText?: string): Promise<boolean> => copyText(text).then((ok: boolean): boolean => {
+                if (!ok) {
+                    this.toaster.show(this.t('toast.clipboardBlocked'), 'err');
+                } else if (toastText) {
+                    this.toaster.show(toastText, 'ok');
+                }
+                return ok;
+            }),
+            openLink: (url: string): void => this.dialogs.openLink(url),
+            openSources: (m: MessageNode, hl?: number): void => this.drawers.openSources(m, hl),
+            openCanvas: (r: CanvasRequest): void => this.drawers.openCanvas(r),
+            openImage: (src: string, alt: string): void => this.dialogs.openImage(src, alt),
+            openFilePreview: (file: FilePart): void => this.drawers.openFilePreview(file),
+            closeFilePreview: (): void => { this.drawers.closeAll(); },
+            openSearch: (): void => this.dialogs.openSearch(),
+            openShortcuts: (): void => this.dialogs.openShortcuts(),
+            confirmDeleteAll: (): void => this.dialogs.confirmDeleteAll((): void => this.runtime.threads.deleteAll()),
+            setView: (v: string): void => this.setView(v),
+            canShowView: (v: string): boolean => this.canShowView(v),
+            speak: (m: MessageNode): void => this.speak(m),
+            showCitation: (b: HTMLElement, s: Source): void => this.popovers.showCitation(b, s),
+            hideCitation: (): void => this.popovers.hideCitation(),
+            showStat: (a: HTMLElement, kind: 'usage' | 'context', id?: string, pin?: boolean): void => this.popovers.showStat(a, kind, id, !!pin),
+            hideStat: (): void => this.popovers.hideStat(),
+            customItems: (role: 'user' | 'assistant'): CustomItem[] => {
+                const state: PromptToolbarSettingsModel | ResponseToolbarSettingsModel = role === 'user' ? this.promptToolbarSettings :
+                    this.responseToolbarSettings;
+                return ((state && state.items) || []).map((it: AssistToolbarItemModel, i: number): CustomItem =>
+                    ({ id: it.id || 'e-assist-item-' + i, iconCss: it.iconCss, tooltip: it.tooltip, cssClass: it.cssClass }));
+            },
+            toolbarWidth: (role: 'user' | 'assistant'): string | number => {
+                const state2: PromptToolbarSettingsModel | ResponseToolbarSettingsModel = role === 'user' ? this.promptToolbarSettings :
+                    this.responseToolbarSettings;
+                return state2 && state2.width != null ? state2.width : '100%';
+            },
+            footerItems: (): ToolbarItemModel[] => (this.footerToolbarSettings && this.footerToolbarSettings.items) || [],
+            footerItemClick: (args: ToolbarItemClickedEventArgs): void => {
+                const s: FooterToolbarSettingsModel = this.footerToolbarSettings;
+                if (s && s.itemClick) {
+                    (s.itemClick as Function).call(this, args);
+                }
+            },
+            customItemClick: (role: 'user' | 'assistant', id: string, m: MessageNode, e: Event): boolean => {
+                const s: PromptToolbarSettingsModel | ResponseToolbarSettingsModel = role === 'user' ? this.promptToolbarSettings :
+                    this.responseToolbarSettings;
+                const item: AssistToolbarItemModel = ((s && s.items) || []).filter((x: AssistToolbarItemModel, i: number): boolean =>
+                    (x.id || 'e-assist-item-' + i) === id)[0];
+                const builtIn: { [action: string]: string } = { copy: 'e-assist-copy', edit: 'e-assist-edit', reload: 'e-assist-regenerate',
+                    speak: 'e-assist-audio', 'feedback-positive': 'e-assist-like', 'feedback-negative': 'e-assist-dislike' };
+                // A built-in button with no configured item raises itemClicked with an item describing the button.
+                const raised: ToolbarItemModel = item ? item as ToolbarItemModel :
+                    builtIn[id as string] ? { id: id, iconCss: 'e-icons ' + builtIn[id as string] } as ToolbarItemModel : undefined;
+                const path: MessageNode[] = this.runtime.path();
+                let dataIndex: number = -1;
+                for (let index: number = 0; index < path.length; index++) {
+                    if (path[index as number].role === 'user') {
+                        dataIndex++;
+                    }
+                    if (path[index as number].id === m.id) {
                         break;
                     }
                 }
-            }
-            this.getClipBoardContent(SanitizeHtmlHelper.sanitize(contentToCopy));
-            args.item.prefixIcon = 'e-icons e-assist-check';
-            this.responseToolbarEle.dataBind();
-            setTimeout(() => {
-                args.item.prefixIcon = 'e-icons e-assist-copy';
-                this.responseToolbarEle.dataBind();
-            }, 1000);
-        }
-        const icon: string = args.item.prefixIcon;
-        const isLikeInteracted: boolean = icon === 'e-icons e-assist-like-filled' || icon === 'e-icons e-assist-like';
-        const isDislikeInteracted: boolean = icon === 'e-icons e-assist-dislike-filled' || icon === 'e-icons e-assist-dislike';
-        if (isLikeInteracted || isDislikeInteracted) {
-            let isHelpful: boolean | null = null;
-            if (isLikeInteracted) {
-                isHelpful = this.prompts[parseInt(index.toString(), 10)].isResponseHelpful === true ? null : true;
-            } else if (isDislikeInteracted) {
-                isHelpful = this.prompts[parseInt(index.toString(), 10)].isResponseHelpful === false ? null : false;
-            }
-            const prevOnChange: boolean = this.isProtectedOnChange;
-            this.isProtectedOnChange = true;
-            this.prompts[parseInt(index.toString(), 10)].isResponseHelpful = isHelpful;
-            const promptItem: PromptModel = this.prompts[parseInt(index.toString(), 10)];
-            // eslint-disable-next-line  @typescript-eslint/no-explicit-any
-            const controlParentItems: ItemModel[] = (args.item as any).controlParent.items;
-            const likeIndex: number = controlParentItems.findIndex((it: ItemModel) =>
-                it.prefixIcon === 'e-icons e-assist-like' || it.prefixIcon === 'e-icons e-assist-like-filled'
-            );
-            const dislikeIndex: number = controlParentItems.findIndex((it: ItemModel) =>
-                it.prefixIcon === 'e-icons e-assist-dislike' || it.prefixIcon === 'e-icons e-assist-dislike-filled'
-            );
-            if (isLikeInteracted) {
-                if (promptItem.isResponseHelpful === true) {
-                    args.item.prefixIcon = 'e-icons e-assist-like-filled';
-                    if (controlParentItems && controlParentItems.length > 2) {
-                        controlParentItems[parseInt(dislikeIndex.toString(), 10)].prefixIcon = 'e-icons e-assist-dislike';
-                    }
-                }
-                else {
-                    args.item.prefixIcon = 'e-icons e-assist-like';
-                }
-            }
-            else if (isDislikeInteracted) {
-                if (promptItem.isResponseHelpful === false) {
-                    args.item.prefixIcon = 'e-icons e-assist-dislike-filled';
-                    if (controlParentItems && controlParentItems.length > 1) {
-                        controlParentItems[parseInt(likeIndex.toString(), 10)].prefixIcon = 'e-icons e-assist-like';
-                    }
-                }
-                else {
-                    args.item.prefixIcon = 'e-icons e-assist-dislike';
-                }
-            }
-            this.responseToolbarEle.dataBind();
-            this.isProtectedOnChange = prevOnChange;
-        }
-        // Built-in Text-to-Speech
-        if (args.item.prefixIcon === 'e-icons e-assist-audio' ||
-            args.item.prefixIcon === 'e-icons e-assist-stop') {
-            if (this.currentUtterance) {
-                speechSynthesis.cancel();
-                this.currentUtterance = null;
-                args.item.prefixIcon = 'e-icons e-assist-audio';
-                args.item.tooltipText = this.l10n.getConstant('readAloud');
-            } else {
-                const contentBody: HTMLElement | null = this.element.querySelector(`#e-response-item_${index} .e-content-body`) as HTMLElement | null;
-                const cleanText: string = (contentBody && contentBody.innerText) ? contentBody.innerText.trim() : '';
-                this.speakText(cleanText, args.item);
-            }
-            this.responseToolbarEle.dataBind();
-        }
-
-        // Built-in Regenerate Support
-        if (args.item.prefixIcon === 'e-icons e-assist-regenerate') {
-            this.handleRegenerateClick(index);
-        }
-
-    }
-
-    private speakText(cleanText: string, item: ItemModel): void {
-        if (!cleanText) { return; }
-        const utterance: SpeechSynthesisUtterance = new SpeechSynthesisUtterance(cleanText);
-        utterance.lang = this.textToSpeechSettings.language;
-        utterance.pitch = this.textToSpeechSettings.speechPitch;
-        utterance.rate = this.textToSpeechSettings.speechRate;
-        utterance.volume = this.textToSpeechSettings.volume;
-        if (this.textToSpeechSettings.voice) {
-            utterance.voice = this.textToSpeechSettings.voice;
-        }
-        utterance.onend = () => {
-            this.currentUtterance = null;
-            item.prefixIcon = 'e-icons e-assist-audio';
-            item.tooltipText = this.l10n.getConstant('readAloud');
-            if (this.responseToolbarEle) { this.responseToolbarEle.dataBind(); }
-        };
-        speechSynthesis.speak(utterance);
-        this.currentUtterance = utterance;
-        item.prefixIcon = 'e-icons e-assist-stop';
-        item.tooltipText = this.l10n.getConstant('stopAudio');
-    }
-
-    private renderPrompt(promptText?: string, promptIndex?: number, attachedFiles?: FileInfo[]): void {
-        const outputPrompt: HTMLElement = this.createElement('div', { attrs: { class: 'e-prompt-text', tabindex: '0' } });
-        const promptFiles: HTMLElement = this.createElement('div', { attrs: { class: 'e-prompt-uploaded-files' } });
-        const promptContent: HTMLElement = this.createElement('div', { className: 'e-prompt-content' });
-        const promptDetails: HTMLElement = this.createElement('div', { className: 'e-prompt-details' });
-        const promptToolbarContainer: HTMLElement = this.createElement('div', { className: 'e-prompt-toolbar' });
-        const promptToolbar: HTMLElement = this.createElement('div');
-        const userIcon: HTMLElement = this.createElement('span', { className: this.promptIconCss ? 'e-prompt-icon e-icons '
-        + this.promptIconCss : '' });
-        if (this.promptItemTemplate) {
-            this.getContextObject('promptItemTemplate', this.outputSuggestionEle, promptIndex);
-        }
-        else {
-            // Use getPromptText to render mention chips if mentions are available
-            outputPrompt.innerHTML = this.getPromptText(promptText, promptIndex);
-            const uploadedFiles: FileInfo[] = attachedFiles || this.uploadedFiles;
-            if (uploadedFiles.length > 0)
-            {
-                uploadedFiles.forEach((file: FileInfo) => {
-                    promptFiles.appendChild(this.createFileItem(file, false));
-                });
-                promptDetails.appendChild(promptFiles);
-            }
-            if (promptText.length > 0) {
-                promptDetails.appendChild(outputPrompt);
-            }
-            promptContent.appendChild(promptDetails);
-            if (this.promptIconCss) {
-                promptContent.appendChild(userIcon);
-            }
-            this.outputSuggestionEle.append(promptContent);
-        }
-        this.renderPromptToolbar(promptToolbar, promptIndex);
-        promptToolbarContainer.append(promptToolbar);
-        this.appendChildren(this.outputSuggestionEle, promptToolbarContainer);
-    }
-
-    private renderPromptToolbar(element: HTMLElement, promptIndex?: number): void {
-        let pushToolbar: ItemModel[] = [];
-        if (this.promptToolbarSettings.items.length === 0) {
-            pushToolbar = [
-                { prefixIcon: 'e-icons e-assist-edit', tooltipText: 'Edit' },
-                { prefixIcon: 'e-icons e-assist-copy', tooltipText: 'Copy' }
-            ];
-            const prevOnChange: boolean = this.isProtectedOnChange;
-            this.isProtectedOnChange = true;
-            this.promptToolbarSettings.items = [
-                { iconCss: 'e-icons e-assist-edit', tooltip: 'Edit' },
-                { iconCss: 'e-icons e-assist-copy', tooltip: 'Copy' }
-            ];
-            this.isProtectedOnChange = prevOnChange;
-        }
-        else {
-            pushToolbar = this.promptToolbarSettings.items.map((item: ToolbarItemModel) => ({
-                type: item.type,
-                template: item.template,
-                disabled: item.disabled,
-                cssClass: item.cssClass,
-                visible: item.visible,
-                tooltipText: item.tooltip,
-                prefixIcon: item.iconCss,
-                text: item.text,
-                align: item.align,
-                width: this.promptToolbarSettings.width,
-                tabIndex: item.tabIndex
-            }));
-        }
-        this.promptToolbarEle = new Toolbar({
-            items: pushToolbar,
-            clicked: (args: ClickEventArgs) => {
-                const eventItemArgs: ToolbarItemModel = {
-                    type: args.item.type,
-                    text: args.item.text,
-                    iconCss: args.item.prefixIcon,
-                    cssClass: args.item.cssClass,
-                    tooltip: args.item.tooltipText,
-                    template: args.item.template as string | Function,
-                    disabled: args.item.disabled,
-                    visible: args.item.visible,
-                    align: args.item.align,
-                    tabIndex: args.item.tabIndex
+                const args: ToolbarItemClickedEventArgs = {
+                    item: raised, messageId: m.id, role: role, event: e, cancel: false, dataIndex: dataIndex
                 };
-                const eventArgs: ToolbarItemClickedEventArgs = {
-                    item: eventItemArgs,
-                    event: args.originalEvent,
-                    cancel: false,
-                    dataIndex: promptIndex
-                };
-                if (this.promptToolbarSettings.itemClicked) {
-                    this.promptToolbarSettings.itemClicked.call(this, eventArgs);
+                if (s && s.itemClicked) {
+                    (s.itemClicked as Function).call(this, args);
                 }
-                if (!eventArgs.cancel) {
-                    if (args.item.prefixIcon === 'e-icons e-assist-edit') {
-                        this.onEditIconClick(promptIndex as number, args.originalEvent);
-                    }
-                    if (args.item.prefixIcon === 'e-icons e-assist-copy') {
-                        this.getClipBoardContent(this.getPromptText(this.prompts[parseInt(promptIndex.toString(), 10)].prompt,
-                                                                    promptIndex, true));
-                        args.item.prefixIcon = 'e-icons e-assist-check';
-                        this.promptToolbarEle.dataBind();
-                        setTimeout(() => {
-                            args.item.prefixIcon = 'e-icons e-assist-copy';
-                            this.promptToolbarEle.dataBind();
-                        }, 1000);
-                    }
-                }
-            }
-        });
-        this.promptToolbarEle.appendTo(element);
-        this.promptToolbarEle.element.setAttribute('aria-label', `prompt-toolbar-${promptIndex}`);
-    }
-
-    private renderSkeleton(): void {
-        this.skeletonContainer = this.createElement('div', { className: 'e-output-container' });
-        if (this.responseAnimationTemplate) {
-            this.skeletonContainer.classList.add('e-response-animation-template');
-            this.updateContent(this.responseAnimationTemplate, this.skeletonContainer, {}, 'responseAnimationTemplate');
-        } else {
-            const outputViewWrapper: HTMLElement = this.createElement('div', {  className: 'e-output', styles : 'width: 70%;'});
-            const skeletonIconEle: HTMLElement = this.createElement('span', { className: 'e-output-icon e-skeleton e-skeleton-text e-shimmer-wave' });
-            const skeletonBodyEle: HTMLElement = this.createElement('div', { className: 'e-loading-body' });
-            const skeletonFooterEle: HTMLElement = this.createElement('div', { className: 'e-loading-footer' });
-            const [skeletonLine1, skeletonLine2, skeletonLine3] = [
-                this.createElement('div', { className: 'e-skeleton e-skeleton-text e-shimmer-wave' , styles: 'width: 100%; height: 15px;' }),
-                this.createElement('div', { className: 'e-skeleton e-skeleton-text e-shimmer-wave' , styles: 'width: 75%; height: 15px;' }),
-                this.createElement('div', { className: 'e-skeleton e-skeleton-text e-shimmer-wave' , styles: 'width: 50%; height: 15px;' })
-            ];
-            const [footerSkeleton] = [
-                this.createElement('div', { className: 'e-skeleton e-skeleton-text e-shimmer-wave', styles: 'width: 100%; height: 30px;' })
-            ];
-            this.appendChildren(skeletonBodyEle, skeletonLine1, skeletonLine2, skeletonLine3);
-            skeletonFooterEle.append(footerSkeleton);
-            this.appendChildren(outputViewWrapper, skeletonBodyEle, skeletonFooterEle);
-            this.appendChildren(this.skeletonContainer, skeletonIconEle, outputViewWrapper);
-        }
-    }
-
-    private onEditIconClick(promptIndex: number, event?: Event): void {
-        if (this.editableTextarea) {
-            if (this.suggestionsElement ) { this.suggestionsElement.hidden = true; }
-            const prevOnChange: boolean = this.isProtectedOnChange;
-            this.isProtectedOnChange = true;
-            const prevPrompt: string = this.prompt;
-            this.editableTextarea.innerHTML = this.prompt =
-this.getPromptText(this.prompts[parseInt(promptIndex.toString(), 10)].prompt, promptIndex);
-            this.isProtectedOnChange = prevOnChange;
-            // Restore selectedMentions array from stored prompt data
-            this.restoreMentionsFromPrompt(promptIndex);
-            this.refreshTextareaUI();
-            this.editableTextarea.focus();
-            this.setFocusAtEnd(this.editableTextarea);
-            this.pushToUndoStack(this.prompt);
-            this.redoStack = [];
-            this.triggerPromptChanged(event as Event, prevPrompt);
-        }
-    }
-    private refreshTextareaUI(): void {
-        this.updateHiddenTextarea(this.prompt);
-        this.checkAndActivateSendIcon();
-        this.updateFooterElementClass();
-        this.updateFooterType(this.footerToolbarSettings.toolbarPosition);
-        this.toggleClearIcon();
-    }
-
-    private checkAndActivateSendIcon(): void {
-        if (!this.footerToolbarEle) { return; }
-        const length: number = this.prompt.length > 0 ? this.prompt.length : this.uploadedFiles.length;
-        if (this.sendToolbarItem.prefixIcon === 'e-icons e-assist-send') {
-            const sendItem: HTMLElement = this.footerToolbarEle.element.querySelector('.e-assist-send') as HTMLElement;
-            if (sendItem) {
-                if (length > 0) {
-                    removeClass([sendItem], 'disabled');
-                    sendItem.setAttribute('title', this.l10n.getConstant('send'));
-                } else {
-                    addClass([sendItem], 'disabled');
-                }
-            }
-        }
-    }
-
-    private toggleClearIcon(): void {
-        if (this.clearToolbarItem && this.footerToolbarEle) {
-            const isFocused: boolean = document.activeElement === this.editableTextarea;
-            const hasContent: boolean = this.editableTextarea.textContent.length > 0;
-            const clearItemElement: HTMLElement = this.footerToolbarEle.element.querySelector('.e-toolbar-item .e-icons.e-assist-clear-icon')
-                .closest('.e-toolbar-item') as HTMLElement;
-            if (clearItemElement) {
-                if (isFocused && hasContent) {
-                    this.footerToolbarEle.hideItem(clearItemElement, false);
-                } else {
-                    this.footerToolbarEle.hideItem(clearItemElement, true);
-                }
-            }
-        }
-    }
-
-    private updateIcons(newCss: string, isPromptIconCss: boolean = false): void {
-        let elements: NodeListOf<Element>;
-        if (this.outputElement) {
-            if (isPromptIconCss) {
-                newCss = 'e-prompt-icon e-icons ' + newCss;
-                elements = this.outputElement.querySelectorAll('.e-prompt-icon');
-            }
-            else {
-                newCss = ' e-output-icon e-icons ' + newCss;
-                elements = this.outputElement.querySelectorAll('.e-output-icon');
-            }
-        }
-        for (let index: number = 0; index < (elements && elements.length); index++) {
-            removeClass([elements[parseInt(index.toString(), 10)]], elements[parseInt(index.toString(), 10)].classList.toString().trim().split(' '));
-            addClass([elements[parseInt(index.toString(), 10)]], newCss.trim().split(' '));
-        }
-    }
-
-    private updateToolbarSettings(previousToolbar: ToolbarSettingsModel): void {
-        const previousToolbarIndex: number = 0;
-        for (let index: number = this.views.length; index < this.toolbarItems.length; index++) {
-            if (previousToolbar.items[parseInt(previousToolbarIndex.toString(), 10)] === this.toolbarItems[parseInt(index.toString(), 10)])
-            {
-                this.toolbarItems.splice(index, 1);
-            }
-        }
-        this.updateHeaderToolbar();
-        this.toolbar.items = this.toolbarItems;
-    }
-
-    private updateAttachmentToolbarItemInSettings(): void {
-        const prevOnChange: boolean = this.isProtectedOnChange;
-        this.isProtectedOnChange = true;
-
-        const items: ToolbarItemModel[] = this.footerToolbarSettings.items;
-        const attachmentItemIndex: number = items.findIndex((item: ToolbarItemModel) => item.iconCss === 'e-icons e-assist-attachment-icon');
-
-        if (this.enableAttachments && attachmentItemIndex === -1) {
-            const attachmentItem: ToolbarItemModel = {
-                iconCss: 'e-icons e-assist-attachment-icon',
-                tooltip: this.l10n.getConstant('attachments'),
-                align: 'Right'
-            };
-            const sendItemIndex: number = items.findIndex((item: ToolbarItemModel) => item.iconCss === 'e-icons e-assist-send');
-            items.splice(sendItemIndex !== -1 ? sendItemIndex : items.length, 0, attachmentItem);
-
-        } else if (!this.enableAttachments && attachmentItemIndex !== -1) {
-            items.splice(attachmentItemIndex, 1);
-        }
-
-        this.isProtectedOnChange = prevOnChange;
-    }
-
-    private updateClearToolbarItemInSettings(): void {
-        const prevOnChange: boolean = this.isProtectedOnChange;
-        this.isProtectedOnChange = true;
-
-        const items: ToolbarItemModel[] = this.footerToolbarSettings.items;
-        const clearItemIndex: number = items.findIndex((item: ToolbarItemModel) => item.iconCss === 'e-icons e-assist-clear-icon');
-
-        if (this.showClearButton && clearItemIndex === -1) {
-            const clearItem: ToolbarItemModel = {
-                iconCss: 'e-icons e-assist-clear-icon',
-                tooltip: this.l10n.getConstant('clear'),
-                align: 'Right'
-            };
-            const sendItemIndex: number = items.findIndex((item: ToolbarItemModel) => item.iconCss === 'e-icons e-assist-send');
-            items.splice(sendItemIndex !== -1 ? sendItemIndex : items.length, 0, clearItem);
-        } else if (!this.showClearButton && clearItemIndex !== -1) {
-            items.splice(clearItemIndex, 1);
-        }
-
-        this.isProtectedOnChange = prevOnChange;
-    }
-
-    private updateFooterToolbar(): void {
-        const footerIconsWrapper: HTMLElement = this.footer.querySelector('.e-footer-icons-wrapper') as HTMLElement;
-        if (footerIconsWrapper) {
-            const leftItems: HTMLElement = this.footer.querySelector('.e-footer-left-items') as HTMLElement;
-            if (leftItems) {
-                this.destroyAndNullify(this.footerLeftToolbarEle);
-                remove(leftItems);
-            }
-            footerIconsWrapper.innerHTML = '';
-            this.footerToolbarEle = null;
-            this.sendToolbarItem = null;
-            this.clearToolbarItem = null;
-            this.attachmentToolbarItem = null;
-            this.renderFooterToolbar(footerIconsWrapper);
-            this.refreshTextareaUI();
-        }
-    }
-
-    private updateResponse(response: string, index: number, isFinalUpdate: boolean, responseItem: HTMLDivElement | null,
-                           block?: TextBlock, blocksLength?: number): void {
-        if (!this.responseItemTemplate && responseItem) {
-            const outputEle: HTMLDivElement | null = responseItem.querySelector('.e-output');
-            const outputContentBodyEle: HTMLDivElement = responseItem.querySelector('.e-content-body');
-            if (response && !this.isToolResponse) {
-                if (outputContentBodyEle) {
-                    //outputContentBodyEle.innerHTML = response;
-                    this.updateDynamicResponse(outputContentBodyEle, isFinalUpdate, response, blocksLength);
-                }
-            } else if (this.isToolResponse) {
-                const textContainers: NodeListOf<HTMLElement> = outputContentBodyEle.querySelectorAll('.e-text');
-                const textContainer: HTMLElement = textContainers[textContainers.length - 1] as HTMLElement;
-                if (textContainer) {
-                    textContainer.innerHTML = block.content;
-                }
-            }
-            if (isFinalUpdate && this.suggestionsElement) {
-                this.suggestionsElement.hidden = false;
-            }
-            if (isFinalUpdate) { this.renderPreTag(outputContentBodyEle); }
-            if (isFinalUpdate && outputEle.querySelector('.e-content-footer') === null){
-                this.renderOutputToolbarItems(index, isFinalUpdate);
-                this.appendChildren(outputEle, this.contentFooterEle);
-            }
-        }
-        else if (this.responseItemTemplate && responseItem) {
-            // Template is configured AND container exists: update it instead of creating duplicate
-            const prevOnChange: boolean = this.isProtectedOnChange;
-            this.isProtectedOnChange = true;
-            // Update the prompt model with accumulated response
-            if (index < this.prompts.length) {
-                this.prompts[parseInt(index.toString(), 10)].response = response;
-            }
-            this.isProtectedOnChange = prevOnChange;
-            // Re-render template with updated data
-            const outputEle: HTMLDivElement | null = responseItem.querySelector('.e-output');
-            if (outputEle) {
-                outputEle.innerHTML = '';
-                this.getContextObject('responseItemTemplate', outputEle, index);
-                // Remove skeleton if present
-                if (this.hasSkeletonEle() || this.outputElement.querySelector('.e-skeleton')) {
-                    this.outputElement.removeChild(this.skeletonContainer);
-                }
-                // Handle final update: toolbar and suggestions
-                if (isFinalUpdate) {
-                    if (this.suggestionsElement) {
-                        this.suggestionsElement.hidden = false;
-                    }
-                    if (this.contentFooterEle) {
-                        this.contentFooterEle.classList.remove('e-assist-toolbar-active');
-                    }
-                    if (this.hasStopResponseButton()) {
-                        this.toggleStopRespondingButton(false);
-                    }
-                    this.renderOutputToolbarItems(index, isFinalUpdate);
-                    this.appendChildren(outputEle, this.contentFooterEle);
-                }
-            }
-        }
-        else {
-            // Template is configured BUT container doesn't exist yet: create it
-            this.renderOutputContainer(undefined, response, undefined, index, false, isFinalUpdate);
-        }
-    }
-
-    private streamText(
-        text: string,
-        onUpdate: (accumulated: string, isComplete: boolean) => void,
-        onComplete?: () => void,
-        countTelemetry: boolean = true
-    ): void {
-        if (!text || !text.trim()) {
-            if (onComplete) { onComplete(); }
-            return;
-        }
-        let i: number = 0;
-        const words: string[] = text.split(' ');
-        let lastResponse: string = '';
-        const streamingText: () => void = (): void => {
-            if (this.isOutputRenderingStop || !this.contentWrapper) {
-                if (onComplete) { onComplete(); }
-                return;
-            }
-            if (i < words.length) {
-                lastResponse += (i === 0 ? '' : ' ') + words[i++];
-                if (countTelemetry) {
-                    // collecting streamingChunks count here
-                    this.activeTurnChunkCount++;
-                }
-                onUpdate(lastResponse, false);
-                if (!this.isRegenerating) {
-                    this.scrollToBottom();
-                }
-                setTimeout(streamingText, 15);
-            } else {
-                onUpdate(lastResponse, true);
-                if (onComplete) { onComplete(); }
-            }
+                return !args.cancel;
+            },
+            renderTemplate: (name: string, data: Object, target: HTMLElement): boolean => this.renderTemplate(name, data, target),
+            toolTemplate: (part: ToolPart, m: MessageNode, target: HTMLElement): boolean => {
+                const tpl: string | Function = this.toolResultTemplates && this.toolResultTemplates[part.server + '.' + part.tool];
+                return !!tpl && this.applyTemplate(tpl, { part: part, message: m, result: part.result }, target, 'toolTemplates');
+            },
+            uiTemplate: (part: UiPart, m: MessageNode, target: HTMLElement): boolean => {
+                const tpl: string | Function = this.uiTemplates && part.spec && this.uiTemplates[part.spec.type];
+                return !!tpl && this.applyTemplate(tpl, { part: part, message: m, spec: part.spec, data: part.spec.data }, target, 'uiTemplates');
+            },
+            agent: (id: string): Info =>
+                (this.runtime.getState().config.agents || []).filter((a: Info): boolean => a.id === id)[0] || { id: id, name: id },
+            fork: (messageId: string): void => {
+                this.forkConversation(messageId);
+            },
+            now: (): number => Date.now(),
+            beginFork: (messageId: string): boolean => this.runtime.threads.beginFork(messageId),
+            cancelFork: (): void => this.runtime.threads.cancelFork(),
+            openBranches: (): void => this.dialogs.openBranches(),
+            startVoice: (): void => this.startVoiceMode(),
+            trigger: (name: string, args: Object): void => this.runtime.emit(name, args as { [key: string]: unknown }),
+            panelHost: (): HTMLElement => this.modalPanel || this.element,
+            decorate: (el: HTMLElement): void => this.decorate(el)
         };
-        streamingText();
-    }
-
-    private resetRegeneratingState(): void {
-        this.isRegenerating = false;
-        this.regeneratingPromptIndex = -1;
-    }
-
-    private streamResponse(response: string, index: number, blocksLength: number, onStreamingComplete?: () => void): void {
-        const prevOnChange: boolean = this.isProtectedOnChange;
-        this.isProtectedOnChange = true;
-        this.streamText( response, (lastResponse: string, isComplete: boolean) => {
-            if (index >= this.prompts.length) {
-                this.isResponseRequested = false;
-                return;
-            }
-            const responseItem: HTMLDivElement = this.element.querySelector(`#e-response-item_${index}`);
-            if (this.isRegenerating) {
-                if (responseItem) {
-                    const contentBody: HTMLElement = responseItem.querySelector('.e-content-body') as HTMLElement;
-                    if (contentBody && contentBody.firstChild && contentBody.children.length === 1
-                        && (contentBody.querySelector('.e-skeleton') || contentBody.querySelector('.e-output-container .e-response-animation-template'))) {
-                        contentBody.removeChild(contentBody.firstChild);
-                    }
-                }
-            } else if (this.hasSkeletonEle() || this.outputElement.querySelector('.e-skeleton')) {
-                this.outputElement.removeChild(this.skeletonContainer);
-            }
-            this.updateResponse(lastResponse, index, isComplete, responseItem, null, blocksLength);
-            this.setupViewportFilling();
-            if (isComplete) {
-                if (this.hasStopResponseButton()) {
-                    this.toggleStopRespondingButton(false);
-                }
-                this.isResponseRequested = false;
-                if (this.isRegenerating) {
-                    this.resetRegeneratingState();
-                }
-            }
-        }, onStreamingComplete);
-        this.isProtectedOnChange = prevOnChange;
-    }
-
-    private streamToolResponse(response: string, element: HTMLElement, streamingCompleted: () => void): void {
-        const prevOnChange: boolean = this.isProtectedOnChange;
-        this.isProtectedOnChange = true;
-        this.streamText( response, (lastResponse: string) => {
-            element.innerHTML = lastResponse;
-        }, streamingCompleted, false );
-        this.isProtectedOnChange = prevOnChange;
-    }
-
-    private updateBannerTemplate(newTemplate: string | Function): void {
-        if (!isNOU(newTemplate)) {
-            const contentContainer: HTMLElement = this.element.querySelector('.e-view-container');
-            const existingTemplate: HTMLElement = contentContainer.querySelector('.e-banner-view');
-            if (existingTemplate) {
-                existingTemplate.remove();
-            }
-            this.updateBannerView(contentContainer);
-        }
-    }
-
-    private updateResponseAnimationTemplate(newTemplate: string | Function): void {
-        const prevSkeleton: HTMLElement = this.skeletonContainer;
-        this.renderSkeleton();
-        if (prevSkeleton && prevSkeleton.parentElement) {
-            prevSkeleton.parentElement.replaceChild(this.skeletonContainer, prevSkeleton);
-        }
-    }
-
-    private updatePromptSuggestionTemplate(): void {
-        if (this.suggestionsElement) { this.suggestionsElement.remove(); }
-        if (!this.isOutputRenderingStop) {
-            this.renderSuggestions(this.promptSuggestions, this.promptSuggestionsHeader, this.promptSuggestionItemTemplate,
-                                   'promptSuggestion', 'promptSuggestionItemTemplate', this.onSuggestionClick);
-        }
-    }
-
-    private updateFooterTemplate(): void {
-        this.footer.innerHTML = '';
-        this.updateFooterClass(this.footerTemplate);
-        this.unWireFooterEvents(this.footerTemplate);
-        this.renderAssistViewFooter();
-        if (!this.footerTemplate) {
-            this.wireFooterEvents(this.footerTemplate);
-        }
-    }
-
-    private updateAttachmentSettings(newAttachment: AttachmentSettingsModel): void {
-        if (!isNOU(newAttachment.allowedFileTypes)) {
-            this.uploaderObj.allowedExtensions = newAttachment.allowedFileTypes;
-        }
-        if (!isNOU(newAttachment.maxFileSize)) {
-            this.uploaderObj.maxFileSize = newAttachment.maxFileSize;
-        }
-        this.uploaderObj.asyncSettings = {
-            saveUrl: !isNOU(newAttachment.saveUrl) ?  newAttachment.saveUrl : this.uploaderObj.asyncSettings.saveUrl,
-            removeUrl: !isNOU(newAttachment.removeUrl) ?  newAttachment.removeUrl : this.uploaderObj.asyncSettings.removeUrl
-        };
-    }
-
-    private handleSTTDynamicChange(newProp: SpeechToTextSettingsModel, oldProp: SpeechToTextSettingsModel): void {
-        if (oldProp.enable !== newProp.enable) {
-            this.updateFooterToolbar();
-            this.updateSpeechToTextSettings(newProp);
-        }
-        if (isNOU(this.speechToTextObj)) { return; }
-        if (oldProp.allowInterimResults !== newProp.allowInterimResults) {
-            this.speechToTextObj.allowInterimResults = newProp.allowInterimResults;
-        }
-        if (oldProp.buttonSettings !== newProp.buttonSettings) {
-            this.speechToTextObj.buttonSettings = newProp.buttonSettings;
-        }
-        if (oldProp.tooltipSettings !== newProp.tooltipSettings) {
-            this.speechToTextObj.tooltipSettings = newProp.tooltipSettings;
-        }
-        if (oldProp.showTooltip !== newProp.showTooltip) {
-            this.speechToTextObj.showTooltip = newProp.showTooltip;
-        }
-        if (oldProp.cssClass !== newProp.cssClass) {
-            this.speechToTextObj.cssClass = newProp.cssClass;
-        }
-        if (oldProp.disabled !== newProp.disabled) {
-            this.speechToTextObj.disabled = newProp.disabled;
-        }
-        if (oldProp.lang !== newProp.lang) {
-            this.speechToTextObj.lang = newProp.lang;
-        }
-        if (oldProp.listeningState !== newProp.listeningState) {
-            this.speechToTextObj.listeningState = newProp.listeningState;
-        }
-        this.speechToTextObj.dataBind();
-    }
-
-    private updateSpeechToTextSettings(newProps: SpeechToTextSettingsModel): void {
-        this.renderSpeechToText();
-        if (this.speechToTextObj == null) { return; }
-        this.speechToTextObj.allowInterimResults = newProps.allowInterimResults;
-        this.speechToTextObj.transcript = newProps.transcript;
-        this.speechToTextObj.lang = newProps.lang || 'en-US';
-        this.speechToTextObj.disabled = newProps.disabled;
-        this.speechToTextObj.buttonSettings = newProps.buttonSettings;
-        this.speechToTextObj.showTooltip = newProps.showTooltip;
-        this.speechToTextObj.tooltipSettings = newProps.tooltipSettings;
-        this.speechToTextObj.cssClass = newProps.cssClass;
-    }
-
-    private updateLocale(): void {
-        // Update file upload failure locale
-        this.l10n.setLocale(this.locale);
-        const failureElement: HTMLElement = this.viewWrapper.querySelector('.e-upload-failure-alert') as HTMLElement;
-        if (failureElement) {
-            const failureMessageEle: HTMLElement = failureElement.querySelector('.e-failure-message') as HTMLElement;
-            if (failureMessageEle.classList.contains('e-size-failure')) {
-                failureMessageEle.textContent = this.l10n.getConstant('fileSizeFailure');
-            }
-            else {
-                let failureText: string = this.l10n.getConstant('fileCountFailure');
-                failureText = failureText.replace('{0}', this.attachmentSettings.maximumCount.toString());
-                if (this.attachmentSettings.maximumCount === 1) {
-                    failureText = failureText.replace('files', 'file');
-                }
-                failureMessageEle.textContent = failureText;
-            }
-        }
-
-        // Update mention popups with localized noRecordsTemplate
-        if (this.mentionModels && this.mentionModels.length > 0) {
-            for (const mention of this.mentionModels) {
-                if (mention) {
-                    mention.noRecordsTemplate = this.l10n.getConstant('noRecordsTemplate');
-                }
-            }
-        }
-    }
-
-    public destroy(): void {
-        if (this.currentUtterance) {
-            speechSynthesis.cancel();
-            this.currentUtterance = null;
-        }
-        // Telemetry — reset scratch state (no work if telemetry is off, but be defensive)
-        this.resetActiveTurn();
-        super.destroy();
-        this.unWireEvents();
-        this.destroyAndNullify(this.responseToolbarEle);
-        this.destroyAndNullify(this.promptToolbarEle);
-        this.destroyAndNullify(this.footerToolbarEle);
-        this.destroyAndNullify(this.footerLeftToolbarEle);
-        this.destroyAndNullify(this.downArrowIcon);
-        this.destroyAndNullify(this.toolbar);
-        this.destroyAndNullify(this.speechToTextObj);
-        this.destroyAssistView();
-        //private html elements nullify
-        remove(this.viewWrapper); this.viewWrapper = null;
-
-        this.aiAssistViewRendered = null;
-        this.assistViewTemplateIndex = null;
-        this.toolbarItems = [];
-        this.displayContents = [];
-        this.isOutputRenderingStop = false;
-        this.isResponseRequested = null;
-        this.suggestionHeader = null;
-        this.previousElement = null;
-        this.assistCustomSection = null;
-        this.speechToTextToolbarItem = null;
-        this.preTagElements = [];
-        this.regeneratedResponses.clear();
-        this.regeneratedBlocks.clear();
-        this.currentRegeneratedIndex.clear();
-        this.originalBlocks.clear();
-        this.isRegenerating = false;
-        this.regeneratingPromptIndex = -1;
-        this.registeredTools.clear();
-        this.mentionModels = [];
-        this.selectedMentions = [];
-        this.mentionCounter = 0;
-        this.telemetryReportsByPrompt.clear();
-        this.telemetryTooltipsByPrompt.forEach((tip: Tooltip) => {
-            if (tip) {
-                tip.destroy();
-            }
-        });
-        this.telemetryTooltipsByPrompt.clear();
-
-        // properties nullify
-        this.toolbarSettings = this.promptToolbarSettings = this.responseToolbarSettings = {};
-        if (this.cssClass) { removeClass([this.element], this.cssClass.split(' ')); }
-        this.element.classList.remove('e-rtl');
-    }
-
-    private destroyAssistView(): void {
-        const properties: string [] = [
-            'toolbarHeader',
-            'sendIcon',
-            'clearIcon',
-            'suggestions',
-            'skeletonContainer',
-            'outputElement',
-            'outputSuggestionEle',
-            'contentFooterEle',
-            'editableTextarea',
-            'footer',
-            'speechToTextToolbarItem',
-            'assistCustomSection',
-            'content',
-            'stopResponding',
-            'contentWrapper'
-        ];
-
-        for (const prop of properties) {
-            const element: keyof AIAssistView = prop as keyof AIAssistView;
-            this.removeAndNullify(this[element as keyof AIAssistView]);
-            (this[element as keyof AIAssistView] as HTMLElement) = null;
-        }
-    }
-
-    /**
-     * Executes the specified prompt in the AIAssistView component. The method accepts a string representing the prompt.
-     *
-     * @param {string} prompt - The prompt text to be executed. It must be a non-empty string.
-     *
-     * @returns {void}
-     */
-    public executePrompt(prompt: string): void {
-        if (!isNOU(prompt) && prompt.trim().length > 0) {
-            const prevOnChange: boolean = this.isProtectedOnChange;
-            this.isProtectedOnChange = true;
-            this.prompt = prompt;
-            this.isProtectedOnChange = prevOnChange;
-            this.onSendIconClick();
-        }
     }
 
     /**
@@ -5118,479 +3652,3123 @@ this.getPromptText(this.prompts[parseInt(promptIndex.toString(), 10)].prompt, pr
         }
     }
 
-    /**
-     * Adds or updates a response in the AIAssistView component.
-     * Accepts response content, update state, and optional telemetry enrichment data.
-     *
-     * @param {string | Object} outputResponse - Specifies the response content or prompt-response object to add or update.
-     * @param {boolean} isFinalUpdate - Indicates whether the response update is complete.
-     * @param {TelemetryData} [telemetryData] - Provides optional model, token, and custom telemetry data.
-     * @returns {void}
-     */
-    public addPromptResponse(outputResponse: string | Object, isFinalUpdate: boolean = true, telemetryData?: TelemetryData
-    ): void {
-        const prevOnChange: boolean = this.isProtectedOnChange;
-        this.isProtectedOnChange = true;
-        if (!outputResponse) {
-            this.isResponseRequested = false;
-            this.isProtectedOnChange = prevOnChange;
+    private applyTemplate(tpl: string | Function, data: Object, target: HTMLElement, propName: string): boolean {
+        try {
+            // A function may return elements or an HTML string. compile() parses the string into nodes.
+            const callback: (data: Object, component?: Object, propName?: string) => NodeList = compile(tpl as string);
+            const nodes: NodeList = callback(data, this, propName);
+            const list: Node[] = nodes ? Array.prototype.slice.call(nodes) : [];
+            if (!list.length) {
+                return false;
+            }
+            for (const count of list) {
+                if (count) {
+                    target.appendChild(count);
+                }
+            }
+            // Function templates often return an HTML string, which compile() parses into elements. Sanitize either form.
+            target.innerHTML = SanitizeHtmlHelper.sanitize(target.innerHTML);
+            this.renderReactTemplates();
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    private renderTemplate(name: string, data: Object, target: HTMLElement): boolean {
+        const tpl: string | Function = (this as unknown as { [k: string]: string | Function })[name as string];
+        return !!tpl && this.applyTemplate(tpl, data, target, name);
+    }
+
+    private renderLayout(): void {
+        const layout: string = this.layoutMode();
+        this.threadView = new ThreadView(this.ctx, this.menu);
+        this.panes = {};
+        this.panes[this.runtime.getState().activeThreadId] = this.threadView;
+        this.singlePaneThreadId = this.runtime.getState().activeThreadId;
+        // One conversation keeps the plain chat DOM. The split grid appears only when a second pane opens.
+        this.paneGrid = null;
+        if (layout === 'Modal') {
+            this.renderModal();
             return;
         }
-        if (this.isRegenerating && this.regeneratingPromptIndex >= 0 && this.regeneratingPromptIndex < this.prompts.length) {
-            const regenerateIndex: number = this.regeneratingPromptIndex;
-            const responseText: string = this.extractResponseText(outputResponse);
-            const blocks: ResponseBlock[] = typeof outputResponse === 'object' && outputResponse !== null && !isNOU((<{blocks: ResponseBlock[] }>outputResponse).blocks)
-                ? ((<{blocks: ResponseBlock[] }>outputResponse).blocks as ResponseBlock[])
-                : [];
-            // eslint-disable-next-line security/detect-object-injection
-            const responseHistory: string[] = this.regeneratedResponses.get(regenerateIndex) || [this.prompts[regenerateIndex].response];
-            responseHistory.push(responseText);
-            this.regeneratedResponses.set(regenerateIndex, responseHistory);
-            // Store corresponding blocks
-            const blocksHistory: ResponseBlock[][] = this.regeneratedBlocks.get(regenerateIndex) ||
-                [this.prompts[regenerateIndex as number].blocks || []];
-            blocksHistory.push(blocks);
-            this.regeneratedBlocks.set(regenerateIndex, blocksHistory);
-            this.currentRegeneratedIndex.set(regenerateIndex, responseHistory.length - 1);
-            // eslint-disable-next-line security/detect-object-injection
-            this.prompts[regenerateIndex].response = responseText;
-            this.prompts[regenerateIndex as number].blocks = blocks;
-            const responseContainer: HTMLElement = this.element.querySelector(`#e-response-item_${regenerateIndex}`) as HTMLElement;
-            if (responseContainer) {
-                if (this.responseItemTemplate) {
-                    this.updateResponse(responseText, regenerateIndex, isFinalUpdate, responseContainer as HTMLDivElement);
-                } else {
-                    const contentBody: HTMLElement = responseContainer.querySelector('.e-content-body') as HTMLElement;
-                    if (contentBody) {
-                        if (this.enableStreaming) {
-                            const blocksLength: number =
-                                typeof outputResponse === 'object' && outputResponse !== null && !isNOU((<{blocks: ResponseBlock[] }>outputResponse).blocks)
-                                    ? ((<{blocks: ResponseBlock[] }>outputResponse).blocks as ResponseBlock[]).length
-                                    : 0;
-                            this.streamResponse(responseText, regenerateIndex, blocksLength);
-                        } else {
-                            const htmlResponse: string | Promise<string> = MarkdownConverter.toHtml(responseText);
-                            contentBody.innerHTML = htmlResponse as string;
-                            this.renderPreTag(contentBody);
-                        }
-                        const navigationContainer: HTMLElement = responseContainer.querySelector('.e-response-navigation-container') as HTMLElement;
-                        if (navigationContainer) {
-                            navigationContainer.classList.remove('e-response-hidden');
-                        }
-                    }
-                }
-                const toolbarWrapper: HTMLElement = responseContainer.querySelector('.e-response-toolbar-wrapper') as HTMLElement;
-                if (toolbarWrapper) {
-                    toolbarWrapper.classList.remove('e-response-hidden');
-                }
-                const oldNav: HTMLElement = responseContainer.querySelector('.e-response-navigation-container') as HTMLElement;
-                const footer: HTMLElement = responseContainer.querySelector('.e-content-footer') as HTMLElement;
-                if (oldNav) {
-                    this.updateNavigationUI(regenerateIndex, oldNav);
-                } else if (responseHistory.length >= 2 && footer) {
-                    const newNav: HTMLElement = this.renderResponseNavigation(regenerateIndex);
-                    if (newNav && newNav.children.length > 0) {
-                        footer.insertBefore(newNav, footer.firstChild);
-                    }
-                }
-            }
-            if (isFinalUpdate) {
-                if (!this.enableStreaming) {
-                    this.resetRegeneratingState();
-                    if (this.hasStopResponseButton()) {
-                        this.toggleStopRespondingButton(false);
-                    }
-                }
-            }
-            this.isResponseRequested = false;
-            this.isProtectedOnChange = prevOnChange;
-            if (this.enableScrollToBottom && this.downArrowIcon && this.outputContentBodyEle && this.contentWrapper) {
-                this.downArrowIcon.visible = this.outputContentBodyEle.scrollHeight > this.contentWrapper.clientHeight;
-            }
-            return;
+        const nav: ShellNavItem[] = [];
+        // Shown by the shell once there are connectors or skills (the provider's list loads asynchronously).
+        nav.push({ id: 'connectors', label: this.t('app.skillsAndConnectors'), icon: 'connector' });
+        (this.views || []).forEach((v: AssistViewModel, i: number): void => {
+            nav.push({ id: 'custom-' + (i + 1), label: v.name || this.t('views.untitled', { index: i + 1 }), icon: v.iconCss || 'grid' });
+        });
+        this.shell = new ShellView(this.ctx, this.menu, nav, (): void => this.newChat(), this);
+        this.chatSection = h('div', 'e-assist-view-chat', { 'data-view': 'chat' }, [this.threadView.element]);
+        this.bindSplitDrop(this.chatSection);
+        this.shell.content.appendChild(this.chatSection);
+        this.element.appendChild(this.shell.element);
+        this.shell.mount();
+        if (this.activeView) {
+            this.setView(this.viewForActiveIndex(this.activeView));
         }
-        if (!this.isOutputRenderingStop) {
-            const responseItem: HTMLDivElement = this.element.querySelector(`#e-response-item_${this.prompts.length - 1}`);
-            let lastPrompt: PromptModel = this.prompts[this.prompts.length - 1];
-            if (!lastPrompt) {
-                this.prompts = [...this.prompts, {
-                    prompt: null,
-                    response: null,
-                    isResponseHelpful: null,
-                    attachedFiles: null,
-                    blocks: []
-                }];
-                lastPrompt = this.prompts[this.prompts.length - 1];
-                this.lastRenderedBlockCount = 0;
-            }
+    }
 
-            const terminalUpdate: boolean = isFinalUpdate;
-
-            const processResponse: (rawResponse: string, blocks?: ResponseBlock[]) => void = (rawResponse: string,
-                                                                                              blocks?: ResponseBlock[]): void => {
-                if (this.enableStreaming && !this.isToolResponse) {
-                    if (this.prompts.length === 0) {
-                        this.isResponseRequested = false;
-                        return;
-                    }
-                    isFinalUpdate = false;
-                    const htmlResponse: string | Promise<string> = MarkdownConverter.toHtml(rawResponse);
-                    lastPrompt.response = htmlResponse as string;
-                    this.streamResponse(
-                        lastPrompt.response, this.prompts.length - 1, isNOU(blocks) ? 0 : blocks.length,
-                        () => this.emitTelemetryReport('completed', telemetryData)
-                    );
-                } else {
-                    if (this.prompts.length === 0) {
-                        this.isResponseRequested = false;
-                        return;
-                    }
-                    lastPrompt.response =  rawResponse ? MarkdownConverter.toHtml(rawResponse) as string : rawResponse;
-                    if (!this.isToolResponse) {
-                        this.updateResponse(
-                            lastPrompt.response, this.prompts.length - 1, isFinalUpdate, responseItem,
-                            null, isNOU(blocks) ? 0 : blocks.length
-                        );
-                    } else {
-                        if (!blocks) {
-                            return;
-                        }
-                        blocks.forEach((block: ResponseBlock) => {
-                            if (block.blockType === 'text') {
-                                this.updateResponse(lastPrompt.response, this.prompts.length - 1, isFinalUpdate, responseItem, block);
-                            }
-                        });
-                        this.updateLastThinkingBlock(blocks);
-                        if (rawResponse) {
-                            this.isToolResponse = false;
-                            if (this.enableStreaming) {
-                                this.streamResponse(
-                                    lastPrompt.response, this.prompts.length - 1, isNOU(blocks) ? 0 : blocks.length,
-                                    () => this.emitTelemetryReport('completed', telemetryData)
-                                );
-                            } else {
-                                this.updateResponse(
-                                    lastPrompt.response, this.prompts.length - 1, isFinalUpdate,
-                                    responseItem, null, isNOU(blocks) ? 0 : blocks.length
-                                );
-                            }
-                        }
-                    }
-                }
-            };
-            if (typeof outputResponse === 'string') {
-                if (!this.isResponseRequested) {
-                    this.prompts = [...this.prompts, { prompt: null, response: null, isResponseHelpful: null, attachedFiles: null,
-                        blocks: [] }];
-                    lastPrompt = this.prompts[this.prompts.length - 1];
-                    this.lastRenderedBlockCount = 0;
-                }
-                this.isToolResponse = false;
-                processResponse(outputResponse);
-            }
-            // Tracks whether the streaming blocks-only path already emitted
-            let telemetryHandledByStreamingBlocks: boolean = false;
-            if (typeof outputResponse === 'object') {
-                if (this.enableStreaming) {
-                    isFinalUpdate = false;
-                }
-                const tPrompt: PromptModel = {
-                    prompt: (<{ prompt: string }>outputResponse).prompt,
-                    attachedFiles: (<{ attachedFiles: FileInfo[] }>outputResponse).attachedFiles,
-                    response: (<{ response: string }>outputResponse).response,
-                    isResponseHelpful: isNOU((<{ isResponseHelpful: boolean }>outputResponse).isResponseHelpful) ? null :
-                        (<{ isResponseHelpful: boolean }>outputResponse).isResponseHelpful,
-                    blocks: (<{blocks: ResponseBlock[] }>outputResponse).blocks
-                };
-                this.isToolResponse = tPrompt.blocks ?  tPrompt.blocks.length > 0 ? true : false : false;
-                if (this.prompt === tPrompt.prompt || this.lastStreamPrompt === tPrompt.prompt) {
-                    lastPrompt.attachedFiles = tPrompt.attachedFiles;
-                    lastPrompt.isResponseHelpful = tPrompt.isResponseHelpful;
-                    lastPrompt.blocks = tPrompt.blocks;
-                    const hasBlocksOnly: boolean = Array.isArray(tPrompt.blocks) && tPrompt.blocks.length > 0 && (isNOU(tPrompt.response) || tPrompt.response === '');
-                    // Check if this is a newly created prompt (when blocks-only called with no existing prompts)
-                    const isNewlyCreatedPrompt: boolean = lastPrompt.prompt === null && lastPrompt.response === null;
-                    // Render blocks only if: hasBlocksOnly AND responseItem exists AND (existing prompt OR template exists for new prompt)
-                    if (hasBlocksOnly && responseItem && !this.responseItemTemplate && !isNewlyCreatedPrompt) {
-                        const outputEle: HTMLElement = responseItem.querySelector('.e-output') as HTMLElement;
-                        let outputContentBodyEle: HTMLDivElement = responseItem.querySelector('.e-content-body') as HTMLDivElement;
-                        if (!outputContentBodyEle) {
-                            outputContentBodyEle = this.createElement('div', { attrs: { class: 'e-content-body', tabindex: '0' } });
-                            if (outputEle) {
-                                outputEle.appendChild(outputContentBodyEle);
-                            }
-                        }
-                        this.renderResponseSegments(outputContentBodyEle, tPrompt.blocks, isFinalUpdate);
-                        if (this.outputElement.querySelector('.e-skeleton')) {
-                            this.outputElement.removeChild(this.skeletonContainer);
-                        }
-                        if (this.enableStreaming && terminalUpdate) {
-                            this.renderOutputToolbarItems(this.prompts.length - 1, true);
-                            telemetryHandledByStreamingBlocks = true;
-                        }
-                    } else {
-                        processResponse(tPrompt.response, tPrompt.blocks);
-                    }
-                } else {
-                    if (!this.isResponseRequested) {
-                        this.prompts = [...this.prompts, tPrompt];
-                        lastPrompt = this.prompts[this.prompts.length - 1];
-                    }
-                    lastPrompt.blocks = tPrompt.blocks;
-                    this.lastRenderedBlockCount = 0;
-                    this.renderOutputContainer(tPrompt.prompt, tPrompt.response, tPrompt.attachedFiles,
-                                               this.prompts.length - 1, true, isFinalUpdate, tPrompt.blocks);
-                    const isStreamingBlocksOnly: boolean =
-                        this.enableStreaming && terminalUpdate && !isFinalUpdate &&
-                        Array.isArray(tPrompt.blocks) && tPrompt.blocks.length > 0 &&
-                        (isNOU(tPrompt.response) || tPrompt.response === '');
-                    if (isStreamingBlocksOnly) {
-                        this.renderOutputToolbarItems(this.prompts.length - 1, true);
-                        telemetryHandledByStreamingBlocks = true;
-                    }
-                }
-                if (!isFinalUpdate) {
-                    this.lastStreamPrompt = tPrompt.prompt;
-                }
-            }
-            if (isFinalUpdate) {
-                this.setupViewportFilling();
-            }
-            if (!this.enableStreaming && !this.isToolResponse) {
-                if (isFinalUpdate && this.hasStopResponseButton()) {
-                    this.toggleStopRespondingButton(false);
-                }
-                this.isResponseRequested = !isFinalUpdate;
-            }
-            if (this.prompts && this.prompts.length > 0) {
-                const lastBlocks: ResponseBlock[] = this.prompts[this.prompts.length - 1].blocks || [];
-                this.activeTurnToolCalls = this.deriveToolCalls(lastBlocks) || 0;
-            }
-            // Emit telemetry here for streaming blocks-only flows; text streaming reports elsewhere.
-            if (terminalUpdate && telemetryHandledByStreamingBlocks) {
-                this.emitTelemetryReport('completed', telemetryData);
-            }
-            if (terminalUpdate) {
-                if (!this.enableStreaming) {
-                    this.emitTelemetryReport('completed', telemetryData);
-                }
-            }
+    private renderModal(): void {
+        const t: (k: string) => string = (k: string): string => this.t(k);
+        this.launcher = h('button', 'e-assist-modal-launcher', { type: 'button', 'aria-label': t('modal.open'), 'aria-expanded': 'false' }, [icon('chat', 'lg')]);
+        const close: HTMLElement = iconButton('close', t('modal.close'), { 'data-assist-action': 'close-modal' }, 'e-assist-icon-sm');
+        // The popup has no conversation header, so its export menu sits next to the close button.
+        const exportBtn: HTMLElement = this.allowConversationExport ?
+            iconButton('export', t('app.export'), { 'data-assist-action': 'export', 'aria-haspopup': 'menu', 'aria-expanded': 'false' },
+                       'e-assist-icon-sm') : null;
+        // Same toggle as the Full header: a conversation that is not saved.
+        this.modalTempBtn = this.allowTemporaryChat ? iconButton('temporary-chat', t('app.temporaryChat'),
+                                                                 { 'data-assist-action': 'temporary', 'aria-pressed': 'false' }, 'e-assist-icon-sm') : null;
+        this.modalPanel = h('div', 'e-assist-modal-panel', {
+            role: 'dialog', 'aria-modal': 'true', 'aria-label': this.view().assistantName, hidden: true
+        }, [
+            h('div', 'e-assist-modal-header', null, [assistantMark(this.assistantIcon, 'e-assist-mark'), h('span', 'e-assist-grow', null, [this.view().assistantName]),
+                this.modalTempBtn, exportBtn, close]),
+            this.threadView.element
+        ]);
+        this.element.appendChild(h('div', 'e-assist-modal', { 'data-state': 'closed' }, [this.launcher, this.modalPanel]));
+        this.modalScope = new FocusScope(this.modalPanel);
+        this.launcher.addEventListener('click', (): void => this.openModal());
+        close.addEventListener('click', (): void => this.closeModal());
+        if (exportBtn) {
+            exportBtn.addEventListener('click', (): void => openExportMenu(this.ctx, this.menu, exportBtn));
         }
-        this.isProtectedOnChange = prevOnChange;
-        if (this.enableScrollToBottom && this.downArrowIcon && this.outputContentBodyEle && this.contentWrapper) {
-            this.downArrowIcon.visible = this.outputContentBodyEle.scrollHeight > this.contentWrapper.clientHeight;
+        if (this.modalTempBtn) {
+            this.modalTempBtn.addEventListener('click', (): void => {
+                this.drawers.closeAll();
+                this.runtime.threads.setTemporary(!this.runtime.getState().temporary);
+            });
         }
     }
 
     /**
-     * Scrolls the view to the bottom to display the most recent response in the AIAssistView component.
+     * Opens the assistant modal (layout 'Modal').
      *
-     * This method programmatically scrolls the view to the bottom,
-     * typically used when new responses are added or to refocus on the latest response.
+     * @returns {void}
+     */
+    public openModal(): void {
+        if (!this.modalPanel) {
+            return;
+        }
+        this.modalPanel.hidden = false;
+        this.launcher.hidden = true;
+        this.launcher.setAttribute('aria-expanded', 'true');
+        (this.modalPanel.parentElement as HTMLElement).setAttribute('data-state', 'open');
+        // Tab and Shift+Tab stay in the panel until it closes (focus then returns to the launcher).
+        this.modalScope.activate(this.launcher);
+        this.threadView.refresh();
+        this.threadView.composer.focus();
+        this.runtime.emit('modalOpened', {});
+    }
+
+    /**
+     * Closes the assistant modal.
+     *
+     * @returns {void}
+     */
+    public closeModal(): void {
+        if (!this.modalPanel || this.modalPanel.hidden) {
+            return;
+        }
+        this.modalPanel.hidden = true;
+        this.launcher.hidden = false;
+        this.launcher.setAttribute('aria-expanded', 'false');
+        (this.modalPanel.parentElement as HTMLElement).setAttribute('data-state', 'closed');
+        this.modalScope.release(false);
+        this.launcher.focus();
+        this.runtime.emit('modalClosed', {});
+    }
+
+    /**
+     * True when `setView` can show the view: every view with the conversation panel; in the Modal layout the chat and the
+     * Skills & connectors view (a sub-page of the popup).
+     *
+     * @param {string} v - View.
+     * @returns {boolean} Can show.
+     */
+    private canShowView(v: string): boolean {
+        return !!this.shell || (!!this.modalPanel && (v === 'chat' || v === 'connectors'));
+    }
+
+    /**
+     * Modal layout: shows the Skills & connectors view in place of the conversation inside the popup, with Back to chat.
+     *
+     * @param {string} v - `chat` or `connectors`.
+     * @returns {void}
+     */
+    private setModalView(v: string): void {
+        if (v === 'connectors' && !this.connectorsView) {
+            this.connectorsView = new ConnectorsView(this.ctx, (s: Skill): void => {
+                this.setModalView('chat');
+                this.runtime.threads.create();
+                this.runtime.composer.setSegments([{ type: 'mention', kind: 'skill', id: s.id, label: s.name }, { type: 'text', text: ' ' + (s.sample || '') }]);
+                this.runtime.emit('composerSet', {});
+                this.threadView.composer.focus();
+            }, (): void => {
+                this.setModalView('chat');
+                this.threadView.composer.focus();
+            });
+            this.connectorsView.element.classList.add('e-assist-modal-view');
+            this.modalPanel.appendChild(this.connectorsView.element);
+        }
+        const previous: string = this.viewName || 'chat';
+        this.viewName = v;
+        this.threadView.element.hidden = v === 'connectors';
+        if (this.connectorsView) {
+            this.connectorsView.element.hidden = v !== 'connectors';
+        }
+        if (v === 'connectors') {
+            this.connectorsView.render();
+            this.connectorsView.focusHeading();
+        }
+        if (v !== previous) {
+            this.runtime.emit('viewChanged', { view: v, previousView: previous });
+        }
+    }
+
+    private setView(v: string): void {
+        if (!this.shell) {
+            if (this.canShowView(v)) {
+                this.setModalView(v);
+            }
+            return;
+        }
+        // A view number without a view (out of range or not a whole number) or an unknown name shows the conversation.
+        if (v !== 'connectors' && !this.viewIndex(v)) {
+            v = 'chat';
+        }
+        const previous: string = this.viewName;
+        this.viewName = v;
+        this.shell.activeView = v;
+        this.chatSection.hidden = v !== 'chat';
+        if (v === 'connectors') {
+            if (!this.connectorsView) {
+                this.connectorsView = new ConnectorsView(this.ctx, (s: Skill): void => {
+                    this.newChat();
+                    this.runtime.composer.setSegments([{ type: 'mention', kind: 'skill', id: s.id, label: s.name }, { type: 'text', text: ' ' + (s.sample || '') }]);
+                    this.runtime.emit('composerSet', {});
+                    this.threadView.composer.focus();
+                });
+                this.shell.content.appendChild(this.connectorsView.element);
+            }
+            this.connectorsView.render();
+        }
+        if (this.connectorsView) {
+            this.connectorsView.element.hidden = v !== 'connectors';
+        }
+        const custom: number = this.viewIndex(v);
+        for (const key of Object.keys(this.customViews)) {
+            this.customViews[+key].hidden = +key !== custom;
+        }
+        if (custom && !this.customViews[custom as number]) {
+            const def: AssistViewModel = (this.views || [])[custom - 1];
+            if (def) {
+                const element: HTMLElement = h('section', 'e-assist-view', { 'data-view': 'custom',
+                    'aria-label': def.name || this.t('views.untitled', { index: custom }) });
+                this.applyTemplate(def.viewTemplate, { view: def }, element, 'views');
+                this.customViews[custom as number] = element;
+                this.shell.content.appendChild(element);
+            }
+        }
+        this.setProperties({ activeView: this.activeIndexFor(v) }, true);
+        this.shell.update(this.runtime.getState());
+        if (v !== previous) {
+            // Raised as `viewChange` and `assistEvent`; nothing is raised when the view stays the same.
+            this.runtime.emit('viewChanged', { view: v, previousView: previous });
+        }
+    }
+
+    /**
+     * `activeView` number of a view name: n for `custom-n` when that view exists, else 0.
+     *
+     * @param {string} v - View name (`chat`, `connectors` or `custom-n`).
+     * @returns {number} View number.
+     */
+    /**
+     * The view name for an `activeView` number. With header tabs, the number counts the tabs
+     * (0 = chat). Without them, the number is the `views` index, as before.
+     *
+     * @param {number} index - Value of `activeView`.
+     * @returns {string} View name, such as `chat` or `custom-1`.
+     */
+    private viewForActiveIndex(index: number): string {
+        const tabs: { id: string }[] = this.headerViewItems();
+        if (tabs.length) {
+            return index >= 0 && index < tabs.length ? tabs[index as number].id : 'chat';
+        }
+        return index ? 'custom-' + index : 'chat';
+    }
+
+    /**
+     * The `activeView` number for a view name. Inverse of `viewForActiveIndex`.
+     *
+     * @param {string} v - View name.
+     * @returns {number} Tab index with header tabs, otherwise the `views` index.
+     */
+    private activeIndexFor(v: string): number {
+        const tabs: { id: string }[] = this.headerViewItems();
+        if (tabs.length) {
+            const tabIndex: number = tabs.findIndex((tab: { id: string }): boolean => tab.id === v);
+            return tabIndex < 0 ? 0 : tabIndex;
+        }
+        return this.viewIndex(v);
+    }
+
+    private viewIndex(v: string): number {
+        const index2: number = v && v.indexOf('custom-') === 0 ? Number(v.slice(7)) : 0;
+        return index2 >= 1 && index2 <= (this.views || []).length && Math.floor(index2) === index2 ? index2 : 0;
+    }
+
+    private newChat(): void {
+        if (this.drawers) {
+            this.drawers.closeAll();
+        }
+        this.setView('chat');
+        this.runtime.threads.create();
+        if (!isTouch()) {
+            this.threadView.composer.focus();
+        }
+    }
+
+    // ----------------------------------------------------------------- seeding
+
+    /**
+     * Seeds conversations from `conversationHistory` and `prompts`.
+     *
+     * @param {string} changed - Property that changed (none on the first seeding).
+     * @returns {void}
+     */
+    private seed(changed?: string): void {
+        const threads: ThreadState[] = [];
+        const toThread: (id: string, title: string, prompts: ConversationPromptData[], time: number) => ThreadState =
+            (id: string, title: string, prompts: ConversationPromptData[], time: number): ThreadState => {
+                // An untitled conversation (or one saved with the "New chat" placeholder) shows the localized placeholder.
+                const untitled: boolean = !title || title === 'New chat' || title === this.t('app.newChat');
+                const threadState: ThreadState = createThread(id || uid(), untitled ? '' : title);
+                let parent: string = null;
+                let stamp: number = time || Date.now();
+                for (const part of prompts || []) {
+                    if (!(part.prompt || '').trim() && parent && threadState.messages[parent as string].role === 'assistant') {
+                        // An entry without a prompt after an answer is an extra answer to it (as conversationSave writes it).
+                        const extra: MessageNode = seededResponse(part, parent, stamp);
+                        addMessage(threadState, extra);
+                        parent = extra.id;
+                        stamp += 2;
+                        continue;
+                    }
+                    const messageNode: MessageNode = {
+                        id: uid(), role: 'user', parentId: parent, childIds: [], createdAt: stamp,
+                        segments: this.runtime.parseMentions(part.prompt || '')
+                    };
+                    const files: Attachment[] = (Array.isArray(part.attachedFiles) ? part.attachedFiles : [])
+                        .filter((f: FileInfo): boolean => !!f && !!f.name)
+                        .map((f: FileInfo): Attachment => ({
+                            localId: f.id ? String(f.id) : uid(), name: String(f.name), size: Number(f.size) || 0,
+                            type: f.type || '', status: 'ready'
+                        }));
+                    if (files.length) {
+                        messageNode.attachedFiles = files;
+                    }
+                    addMessage(threadState, messageNode);
+                    // Earlier versions carry only their own details; a version given as text keeps the prompt's sources so its
+                    // citations still resolve, but not the rating or the suggestions of the open response.
+                    const versions: RegeneratedResponse[] = (part.regeneratedResponses || [])
+                        .map((v: string | RegeneratedResponse): RegeneratedResponse =>
+                            typeof v === 'string' ? { response: v, sources: part.sources } : v || { response: '' });
+                    versions.push(part);
+                    let last: MessageNode = null;
+                    for (const value of versions) {
+                        last = seededResponse(value, messageNode.id, stamp + 1);
+                        addMessage(threadState, last);
+                    }
+                    parent = last ? last.id : messageNode.id;
+                    stamp += 2;
+                }
+                if (untitled) {
+                    // Same rule as the title of a new conversation: at most 40 characters, cut at a word, with an ellipsis when cut.
+                    threadState.title = prompts && prompts[0] && prompts[0].prompt ? titleFromText(prompts[0].prompt) : '';
+                }
+                threadState.updatedAt = time || Date.now();
+                return threadState;
+            };
+        const historyIds: string[] = [];
+        const history: ConversationModel[] = this.conversationHistory || [];
+        for (let hi: number = 0; hi < history.length; hi++) {
+            const c: ConversationModel = history[hi as number];
+            const time: number = c.time
+                ? (isNaN(+c.time) ? Date.parse(c.time) : +c.time)
+                : Date.now();
+            const data: ConversationPromptData[] = (c.prompts || []).map(
+                (p: PromptModel): ConversationPromptData => promptData(p));
+            const t: ThreadState = toThread(c.id, c.title, data, time);
+            t.pinned = !!c.isPinned;
+            t.archived = !!c.isArchived;
+            t.seedHash = hash(JSON.stringify({ id: c.id || '', title: c.title || '', time: c.time || '', isPinned: !!c.isPinned, isArchived: !!c.isArchived,
+                prompts: data }));
+            historyIds.push(t.id);
+            threads.push(t);
+        }
+        if (this.prompts && this.prompts.length) {
+            // Without `activeConversationId` the prompts go to one stable conversation, so seeding again (a new `prompts` value
+            // or a page reload) replaces it instead of adding another one.
+            // The first seeding uses `activeConversationId` when the host set it; later values of `prompts` go to the same
+            // conversation (`activeConversationId` follows the open conversation
+            // afterwards).
+            const id: string = this.seededPromptsId || (!changed && this.activeConversationId) || 'prompts-' + (this.element.id || 'assist');
+            this.seededPromptsId = id;
+            const data: ConversationPromptData[] = this.prompts.map(
+                (p: PromptModel): ConversationPromptData => promptData(p));
+            const threadState: ThreadState = toThread(id, null, data, Date.now());
+            threadState.seedHash = hash(JSON.stringify({ id: id, prompts: data }));
+            threads.push(threadState);
+        }
+        // Conversations seeded from an earlier `conversationHistory` value that the new value no longer has are removed.
+        const drop: string[] = this.seededHistoryIds.filter((id: string): boolean => historyIds.indexOf(id) < 0);
+        this.seededHistoryIds = historyIds;
+        if (threads.length || drop.length) {
+            // The first seeding opens `activeConversationId` (else the prompts); new `prompts` open their conversation; a new
+            // `conversationHistory` keeps the open conversation.
+            const active: string = changed === 'conversationHistory' ? null : changed === 'prompts' ? this.seededPromptsId :
+                this.activeConversationId || (this.prompts && this.prompts.length ? this.seededPromptsId : null);
+            // Seeding stores the conversations; the host already has this data, so no `conversationSave` is raised for it.
+            for (const t of threads) {
+                this.lastSaved[t.id] = JSON.stringify(this.conversationData(t));
+            }
+            this.runtime.seed(threads, active, drop);
+            // The bound value names the conversation that is open after seeding (no event: seeding is not a user choice).
+            this.setProperties({ activeConversationId: this.runtime.getState().activeThreadId }, true);
+        }
+    }
+
+    // ------------------------------------------------------------- host runs
+
+    private onHostRun(req: RunRequest, sink: RunSink): void {
+        this.hostSink = sink;
+        const run: HostRun = { sink: sink, agentSinks: {}, sources: {} };
+        this.hostRun = run;
+        if (this.steerRequest) {
+            // Messages sent during the response go to `steerRequest` instead of the queue.
+            sink.onSteer((text: string): void => {
+                this.trigger('steerRequest', { text: text, messageId: req.assistantMessageId } as SteerRequestEventArgs);
+            });
+        }
+        // The prompt being answered: the new one (send, edit) or the one answered again (regenerate, retry, continue).
+        const threadState: ThreadState = this.runtime.getState().threads[req.threadId];
+        const answer: MessageNode = threadState ? threadState.messages[req.assistantMessageId] : null;
+        const user: MessageNode = threadState && answer && answer.parentId ? threadState.messages[answer.parentId] : null;
+        const segs: Segment[] = req.userMessage ? req.userMessage.segments : (user && user.segments) || [];
+        const files: string[] = req.userMessage ? req.userMessage.attachedFiles : ((user && user.attachedFiles) || [])
+            .filter((a: { fileId?: string }): boolean => !!a.fileId).map((a: { fileId?: string }): string => a.fileId);
+        const args: PromptRequestEventArgs = {
+            prompt: segmentsText(segs, true), segments: segs,
+            mentions: segs.filter((s: Segment): boolean => s.type === 'mention').map((s: Segment): string => s.id),
+            tools: req.userMessage ? req.userMessage.tools : (req.tools || []), attachedFiles: files,
+            quote: req.userMessage ? req.userMessage.quote : (user && user.quote) || null, messages: req.history || [], model: req.model,
+            mode: req.mode, conversationId: req.threadId, messageId: req.assistantMessageId, cancel: false,
+            interactionMode: req.interactionMode, selectedAgentId: req.selectedAgentId || null,
+            activeSkills: req.activeSkills || [],
+            enabledConnectors: (req.connectors || []).filter((c: Connector): boolean => c.enabled !== false)
+                .map((c: Connector): string => c.id),
+            settings: req.settings ? Object.assign({}, req.settings) : {},
+            files: this.promptFiles(files, user), responseWriter: this.responseWriter(run),
+            responseToolbarItems: this.responseToolbarSettings.items, promptSuggestions: this.promptSuggestions
+        };
+        if (req.mode === 'continue') {
+            args.partialResponse = req.partialResponse || '';
+        }
+        this.trigger('promptRequest', args, (a: PromptRequestEventArgs): void => {
+            if (a.cancel && !sink.cancelled && this.runtime && this.runtime.isRunning(req.threadId) &&
+                this.runtime.getState().run.messageId === req.assistantMessageId) {
+                // No answer: the response ends as stopped, like Stop (stopRespondingClick, reason `host`).
+                this.runtime.thread.cancelRun('host');
+            }
+            // A synchronous handler stores its reveal and returns; start it only after the handler, so a cancel in the
+            // same call is seen first. An awaited handler calls addPromptResponse later, and that call starts its own reveal.
+            if (this.pendingHostReveal) {
+                this.hostStreamTimer = window.requestAnimationFrame((): void => this.startPendingHostReveal());
+            }
+        });
+    }
+
+    /**
+     * Starts the stored word-by-word reveal on the next frame, unless one is already waiting.
+     *
+     * @returns {void}
+     */
+    private scheduleHostReveal(): void {
+        if (!this.pendingHostReveal || this.hostStreamTimer) {
+            return;
+        }
+        this.hostStreamTimer = window.requestAnimationFrame((): void => this.startPendingHostReveal());
+    }
+
+    /**
+     * Attached files of the prompt being answered, with the original `File` while the runtime holds it.
+     *
+     * @param {string[]} ids - File ids, in attachment order.
+     * @param {MessageNode} user - The prompt message (names, types and sizes of its attachments).
+     * @returns {PromptFile[]} Files.
+     */
+    private promptFiles(ids: string[], user: MessageNode): PromptFile[] {
+        const records: Attachment[] = (user && user.attachedFiles) || [];
+        return (ids || []).map((id: string): PromptFile => {
+            const attachment: Attachment = records.filter((x: Attachment): boolean => x.fileId === id)[0];
+            const file: File = this.runtime.heldFile(id);
+            return {
+                id: id, name: attachment ? attachment.name : (file ? file.name : ''), type: (attachment && attachment.type) || (file ? file.type : '') || '',
+                size: attachment ? attachment.size : (file ? file.size : 0), file: file
+            };
+        });
+    }
+
+    /**
+     * Writer of one host-driven response: the host methods bound to that response's sink.
+     *
+     * @param {HostRun} run - The response.
+     * @returns {ResponseWriter} Writer.
+     */
+    private responseWriter(run: HostRun): ResponseWriter {
+        const live: () => RunSink = (): RunSink => run.sink.isOpen() ? run.sink : null;
+        return {
+            addPromptResponse: (response: string | Object, isFinalUpdate: boolean = true,
+                                details?: ResponseDetails): void => {
+                const runSink: RunSink = live();
+                if (runSink) {
+                    this.writeResponse(runSink, run, response, isFinalUpdate, details);
+                }
+            },
+            appendResponseText: (delta: string): void => this.writeText(live(), delta),
+            addToolCall: (part: { toolCallId?: string; server: string; tool: string; args?: unknown; untrusted?: boolean },
+                          needsApproval?: boolean): Promise<string> => this.writeToolCall(live(), part, needsApproval),
+            updateToolCall: (toolCallId: string, patch: { status: string; result?: unknown; error?: string; durationMs?: number }): void =>
+                this.writeToolResult(live(), toolCallId, patch),
+            requestToolApproval: (part: { toolCallId?: string; server: string; tool: string; args?: unknown }):
+            Promise<ApprovalResult> => this.writeApproval(live(), part),
+            askQuestion: (question: QuestionRequest): Promise<QuestionAnswer | null> => {
+                const runSink2: RunSink = live();
+                return runSink2 ? runSink2.askQuestion(question) : Promise.resolve(null);
+            },
+            updatePlan: (plan: PlanRequest): string => {
+                const runSink3: RunSink = live();
+                return runSink3 ? runSink3.updatePlan(plan) : null;
+            },
+            updatePlanItem: (planId: string, itemId: string, status: PlanItemStatus, detail?: string): void => {
+                const runSink4: RunSink = live();
+                if (runSink4) {
+                    runSink4.planItem(planId, itemId, status, detail);
+                }
+            },
+            proposePlan: (plan: PlanRequest): Promise<PlanDecision> => {
+                const runSink5: RunSink = live();
+                return runSink5 ? runSink5.proposePlan(plan) : Promise.resolve({ approved: false } as PlanDecision);
+            },
+            startAgentRun: (agent: Request): string => this.writeAgentStart(live(), run, agent),
+            appendAgentText: (agentRunId: string, delta: string): void => this.writeAgentText(live(), run, agentRunId, delta),
+            addAgentToolCall: (agentRunId: string, part: { toolCallId?: string; server: string; tool: string; args?: unknown }): string =>
+                this.writeAgentToolCall(live(), run, agentRunId, part),
+            completeAgentRun: (agentRunId: string, status?: 'complete' | 'error' | 'cancelled', summary?: string): void =>
+                this.writeAgentEnd(live(), run, agentRunId, status, summary),
+            handoffTo: (agentId: string, reason?: string): void => {
+                const runSink6: RunSink = live();
+                if (runSink6) {
+                    runSink6.handoff(agentId, reason);
+                }
+            },
+            setResponseAgent: (agentId: string): void => {
+                const runSink7: RunSink = live();
+                if (runSink7) {
+                    runSink7.setSpeaker(agentId);
+                }
+            },
+            showUi: (spec: UiSpec, blocking?: boolean): Promise<UiSubmission | null> => {
+                const runSink: RunSink = live();
+                return runSink ? runSink.ui(spec, blocking) : Promise.resolve(null);
+            },
+            addDiff: (diff: Partial<DiffPart>): string => {
+                const runSink8: RunSink = live();
+                return runSink8 ? runSink8.diff(diff) : null;
+            },
+            addCheckpoint: (label?: string, checkpointId?: string): string => {
+                const runSink9: RunSink = live();
+                return runSink9 ? runSink9.checkpoint(label, checkpointId) : null;
+            },
+            completeResponse: (details?: ResponseDetails): void => this.writeComplete(live(), details),
+            failResponse: (message: string): void => this.writeFailure(live(), message),
+            executeTool: (name: string, args?: { [key: string]: unknown }): Promise<unknown> => this.runHostTool(live(), name, args)
+        };
+    }
+
+    private sink(): RunSink {
+        const runSink10: RunSink = this.hostSink;
+        return runSink10 && !runSink10.cancelled ? runSink10 : null;
+    }
+
+    /**
+     * Your own backend: sets the answer of the running prompt. `response` is the full text so far; `isFinalUpdate` completes it.
+     * An object may be `{ response }` or `{ prompt, response }` (35.1.37). `prompt` in the object is the prompt that is stored:
+     * it replaces the prompt typed in the input when they differ. With no `prompt`, the typed prompt is kept.
+     *
+     * @param {string | Object} response - Markdown text, `{ response }`, or `{ prompt, response }`.
+     * @param {boolean} isFinalUpdate - Completes the response when
+     * true.
+     * @param {ResponseDetails} details - Optional reasoning, sources, suggestions, usage and timing.
+     * @returns {void}
+     */
+    public addPromptResponse(response: string | Object, isFinalUpdate: boolean = true,
+                             details?: ResponseDetails): void {
+        const runSink2: RunSink = this.sink();
+        if (!runSink2) {
+            // Late calls of a response the user stopped (or the handler cancelled) are ignored. Otherwise, with no response
+            // running, the text is added as an answer to the last prompt (a host message outside a prompt).
+            if (!(this.hostSink && this.hostSink.cancelled) && !this.runtime.isRunning()) {
+                const text: string = typeof response === 'string' ? response :
+                    (response && (response as { response?: string }).response) || '';
+                this.appendStandaloneResponse(text, details, this.responsePrompt(response));
+                this.syncPromptsArray();
+            }
+            return;
+        }
+        this.applyResponsePrompt(response);
+        // A provider run streams through its own events. A single final `addPromptResponse` (the 35.1.37 host sample) reveals
+        // that full text word by word. Calls that already pass `isFinalUpdate: false` are the caller's own chunks: they replace
+        // the text so far and stay immediate, so a later final call is not revealed again.
+        if (!isFinalUpdate) {
+            this.hostChunked = true;
+        }
+        this.stopHostReveal();
+        const text: string = typeof response === 'string' ? response :
+            (response && (response as { response?: string }).response) || '';
+        // The answer is stored at once, so a handler that reads it or cancels the run in the same call sees the finished
+        // text. When streaming is on and this is the one final call (the 35.1.37 sample), the view then types it word by word.
+        // The view only repaints a running response, so a single final call stays running while its text is typed and
+        // finishes on the last word. The stored `prompts` answer is the full text from the first word.
+        const typing: boolean = this.enableStreaming && isFinalUpdate && !this.hostChunked && !!text;
+        this.writeResponse(runSink2, this.hostRun, typing ? '' : response, isFinalUpdate && !typing, details);
+        this.syncPromptsArray();
+        if (typing) {
+            this.pendingHostReveal = { sink: runSink2, run: this.hostRun, text: text, details: details };
+            // promptRequest's callback starts the reveal when the handler returns. An awaited handler calls this after
+            // that callback, so the same word-by-word reveal has to start here or the answer stays blank.
+            this.scheduleHostReveal();
+        }
+    }
+
+    /**
+     * Types the stored host answer into the view, unless a later call already replaced it or the response was stopped.
+     *
+     * @returns {void}
+     */
+    private startPendingHostReveal(): void {
+        const pending: { sink: RunSink; run: HostRun; text: string; details?: ResponseDetails } = this.pendingHostReveal;
+        this.pendingHostReveal = null;
+        this.hostStreamTimer = 0;
+        if (pending && this.enableStreaming && !this.hostChunked) {
+            this.revealHostResponse(pending.sink, pending.run, pending.text, pending.details);
+        }
+    }
+
+    /**
+     * Prompt carried by an `addPromptResponse` object, or null when the argument has none (the typed prompt is kept).
+     *
+     * @param {string | Object} response - Method argument.
+     * @returns {string | null} Prompt text, or null.
+     */
+    private responsePrompt(response: string | Object): string | null {
+        if (!response || typeof response !== 'object' || !Object.prototype.hasOwnProperty.call(response, 'prompt')) {
+            return null;
+        }
+        const prompt: string = (response as { prompt?: string }).prompt;
+        return prompt == null ? '' : String(prompt);
+    }
+
+    /**
+     * Replaces the prompt being answered when the object prompt differs from the prompt typed in the input.
+     * The object prompt wins; the `prompts` value follows the conversation.
+     *
+     * @param {string | Object} response - Method argument.
+     * @returns {void}
+     */
+    private applyResponsePrompt(response: string | Object): void {
+        const prompt: string = this.responsePrompt(response);
+        if (prompt === null) {
+            return;
+        }
+        const threadState: ThreadState = this.runtime.activeThread();
+        const run: { messageId?: string } = this.runtime.paneState(threadState && threadState.id).run;
+        const answer: MessageNode = threadState && run && threadState.messages[run.messageId];
+        const user: MessageNode = answer && answer.parentId ? threadState.messages[answer.parentId] : null;
+        if (!user || user.role !== 'user' || segmentsText(user.segments, true) === prompt) {
+            return;
+        }
+        // The argument prompt replaces the prompt typed in the input. Written on the message already shown so the
+        // streaming answer is not rebuilt. `syncPromptsArray` stores it in `prompts`.
+        user.segments = this.runtime.parseMentions(prompt);
+    }
+
+    /**
+     * Writes the open conversation into `prompts`: each prompt and its answer (host `addPromptResponse` and provider runs).
+     *
+     * @returns {void}
+     */
+    private syncPromptsArray(): void {
+        const threadState: ThreadState = this.runtime.activeThread();
+        if (!threadState) {
+            return;
+        }
+        const data: ConversationData = this.conversationData(threadState);
+        const current: PromptModel[] = this.prompts || [];
+        const next: PromptModel[] = (data.prompts || []).map((item: ConversationPromptData, i: number): PromptModel => {
+            const previous: PromptModel = current[i as number] || {};
+            return Object.assign({}, previous, item);
+        });
+        this.setProperties({ prompts: next }, true);
+    }
+
+    /**
+     * Types a stored host answer one word at a time (35.1.37 `streamText`). The text is already the response, so each
+     * step only replaces what the view shows; the last step does not finish the response again. A later `addPromptResponse`
+     * replaces it. Stop ends it. Provider runs never call this.
+     *
+     * @param {RunSink} s - Sink of the response.
+     * @param {HostRun} run - The response.
+     * @param {string} text - Full answer.
+     * @param {ResponseDetails} details - Optional details, written when the reveal finishes.
+     * @returns {void}
+     */
+    private revealHostResponse(s: RunSink, run: HostRun, text: string, details?: ResponseDetails): void {
+        this.stopHostReveal();
+        // Convert once before streaming. Tags and spaces are separate tokens, so no step shows half a tag.
+        const tokens: string[] = text ? (renderAssistMarkdown(text).match(/<[^>]*>|\s+|[^<\s]+/g) || []) : [];
+        let index: number = 0;
+        let shown: string = '';
+        const step: () => void = (): void => {
+            this.hostStreamTimer = 0;
+            if (!s.isOpen() || s.cancelled) {
+                return;
+            }
+            // 35.1.37 typed one word every 15ms; one word per frame is the same pace a browser paints.
+            if (index < tokens.length) {
+                // Take tags and spaces up to and including the next word.
+                let added: boolean = false;
+                while (index < tokens.length && !added) {
+                    const token: string = tokens[index as number];
+                    shown += token;
+                    added = token.charAt(0) !== '<' && /\S/.test(token);
+                    index++;
+                }
+                const last: boolean = index >= tokens.length;
+                if (last) {
+                    this.writeResponse(s, run, text, true, details, false);
+                } else {
+                    // The stored prompt keeps the response as the user gave it; only the view gets the converted HTML.
+                    s.emit('text.set', { text: text, html: shown });
+                }
+                this.syncPromptsArray();
+                if (!last) {
+                    this.hostStreamTimer = window.requestAnimationFrame(step);
+                }
+            }
+        };
+        this.hostStreamTimer = window.requestAnimationFrame(step);
+    }
+
+    /**
+     * Stops a host word-by-word reveal without completing the response.
+     *
+     * @returns {void}
+     */
+    private stopHostReveal(): void {
+        if (this.hostStreamTimer) {
+            window.cancelAnimationFrame(this.hostStreamTimer);
+            this.hostStreamTimer = 0;
+        }
+    }
+
+    /**
+     * Writes the answer text (and details) of a host-driven response.
+     *
+     * @param {RunSink} s - Sink of the response.
+     * @param {HostRun} run - The response.
+     * @param {string | Object} response - Markdown text, or `{ response }`.
+     * @param {boolean} isFinalUpdate - Completes the response.
+     * @param {ResponseDetails} details - Optional details.
+     * @param {boolean} source - When false, store rendered HTML with the Markdown source.
+     * @returns {void}
+     */
+    private writeResponse(s: RunSink, run: HostRun, response: string | Object, isFinalUpdate: boolean,
+                          details?: ResponseDetails, source?: boolean): void {
+        const text: string = typeof response === 'string' ? response :
+            (response && (response as { response?: string }).response) || '';
+        if (details && details.reasoning) {
+            // The reasoning so far (repeated calls replace it); it is done once the answer text starts or at the end.
+            const ms: number = (details as ResponseDetails & { reasoningDurationMs?: number }).reasoningDurationMs;
+            const data: { [key: string]: unknown } = { text: details.reasoning, done: !!text || isFinalUpdate };
+            if (typeof ms === 'number') {
+                data.durationMs = ms;
+            }
+            s.emit('reasoning.set', data);
+        }
+        if (details && details.sources) {
+            details.sources.forEach((src: Source, i: number): void => {
+                const json: string = JSON.stringify(src);
+                if (run.sources[i + 1] !== json) {
+                    run.sources[i + 1] = json;
+                    s.source(Object.assign({ index: i + 1 }, src));
+                }
+            });
+        }
+        if (this.enableStreaming || isFinalUpdate) {
+            const hasMathOrDiagram: boolean = /\$\$|\\\[|\\\(|```mermaid/i.test(text);
+            s.emit('text.set', source || hasMathOrDiagram ? { text: text } : { text: text, html: renderAssistMarkdown(text) });
+        }
+        if (isFinalUpdate) {
+            this.writeComplete(s, details);
+        }
+    }
+
+    /**
+     * Appends a response when no run is active (seeding helpers, legacy calls).
+     *
+     * @param {string} text - Response text.
+     * @param {ResponseDetails} details - Optional sources and suggestions.
+     * @param {string} prompt - Prompt from a `{ prompt, response }` argument. Null keeps the last prompt.
+     * @returns {void}
+     */
+    private appendStandaloneResponse(text: string, details?: ResponseDetails, prompt?: string): void {
+        const threadState: ThreadState = this.runtime.activeThread();
+        if (!threadState) {
+            return;
+        }
+        const path: MessageNode[] = activePath(threadState);
+        const last: MessageNode = path[path.length - 1];
+        // A `{ prompt, response }` call stores that prompt under the last message (or as a root in an empty chat).
+        // A string call does not invent a prompt. On an empty chat the answer is a root. A later string call hangs
+        // off the previous answer, so it stays on the path and no empty prompt bubble is shown.
+        const promptText: string = prompt == null ? '' : String(prompt);
+        let parentId: string = last ? last.id : null;
+        if (promptText) {
+            const user: MessageNode = {
+                id: uid(), role: 'user', parentId: parentId, childIds: [], createdAt: Date.now(),
+                segments: this.runtime.parseMentions(promptText), status: 'complete'
+            };
+            this.runtime.addResponse(threadState.id, user);
+            parentId = user.id;
+        } else if (!parentId) {
+            // An empty chat has no message to hang the answer on. The empty parent is only a path anchor and is not shown.
+            const anchor: MessageNode = {
+                id: uid(), role: 'user', parentId: null, childIds: [], createdAt: Date.now(), segments: [], status: 'complete'
+            };
+            (anchor as MessageNode & { promptless?: boolean }).promptless = true;
+            this.runtime.addResponse(threadState.id, anchor);
+            parentId = anchor.id;
+        }
+        // The answer keeps every detail given (reasoning, sources, suggestions, usage, timing) and is stored like any answer.
+        const data2: ResponseDetails = details || {};
+        const messageNode: MessageNode = seededResponse({
+            response: text, html: renderAssistMarkdown(text), reasoning: data2.reasoning,
+            reasoningDuration: data2.reasoningDurationMs, sources: data2.sources,
+            suggestions: data2.suggestions,
+            usage: data2.usage, timing: data2.timing
+        }, parentId, Date.now());
+        // A prompt-less answer is a root. Give each call its own id, or a second call replaces the first root.
+        if (!parentId) {
+            messageNode.id = uid();
+        }
+        if (data2.status === 'stopped' || data2.status === 'error') {
+            messageNode.status = data2.status;
+        }
+        this.runtime.addResponse(threadState.id, messageNode);
+    }
+
+    /**
+     * Sets the connection state when your app detects it itself (the view also follows the browser's online and offline
+     * events and `connectivityCheck`). Back online, the prompts written offline are sent in order.
+     *
+     * @param {boolean} online - True when the assistant service can be reached.
+     * @returns {void}
+     */
+    public setOnline(online: boolean): void {
+        if (this.runtime) {
+            this.runtime.setOnline(!!online);
+        }
+    }
+
+    /**
+     * Appends a text delta to the running response.
+     *
+     * @param {string} delta - Text.
+     * @returns {void}
+     */
+    private appendResponseText(delta: string): void {
+        this.writeText(this.sink(), delta);
+    }
+
+    private writeText(s: RunSink, delta: string): void {
+        if (s) {
+            s.text(delta);
+        }
+    }
+
+    /**
+     * Adds a generated file to the running response.
+     *
+     * @param {Partial<FilePart>} file - Name, size, and url.
+     * @returns {void}
+     */
+    public addResponseFile(file: Partial<FilePart>): void {
+        const s: RunSink = this.sink();
+        if (s && file) {
+            s.file(file);
+        }
+    }
+
+    /**
+     * Adds a tool call to the running response.
+     *
+     * @param {Object} part - Tool call.
+     * @param {string} [part.toolCallId] - Tool call id (generated when omitted).
+     * @param {string} part.server - Server name.
+     * @param {string} part.tool - Tool name.
+     * @param {*} [part.args] - Tool arguments.
+     * @param {boolean} [part.untrusted] - Marks the tool output as untrusted.
+     * @param {boolean} needsApproval - Pause for a human decision.
+     * @returns {Promise<string>} The decision ('allow_once', 'always_allow', 'deny') or 'allow_once' when no approval is needed.
+     */
+    private addToolCall(part: { toolCallId?: string; server: string; tool: string; args?: unknown; untrusted?: boolean },
+                        needsApproval?: boolean): Promise<string> {
+        return this.writeToolCall(this.sink(), part, needsApproval);
+    }
+
+    private writeToolCall(s: RunSink, part: { toolCallId?: string; server: string; tool: string; args?: unknown; untrusted?: boolean },
+                          needsApproval?: boolean): Promise<string> {
+        if (!s) {
+            return Promise.resolve('deny');
+        }
+        const id: string = part.toolCallId || uid();
+        s.toolCall(Object.assign({}, part, { toolCallId: id }));
+        return needsApproval ? s.requestApproval(id) : Promise.resolve('allow_once');
+    }
+
+    /**
+     * Completes a tool call of the running response.
+     *
+     * @param {string} toolCallId - Tool call id.
+     * @param {Object} patch - Tool result.
+     * @param {string} patch.status - Status.
+     * @param {*} [patch.result] - Result value.
+     * @param {string} [patch.error] - Error message.
+     * @param {number} [patch.durationMs] - Duration in milliseconds.
+     * @returns {void}
+     */
+    private updateToolCall(toolCallId: string, patch: { status: string; result?: unknown; error?: string; durationMs?: number }): void {
+        this.writeToolResult(this.sink(), toolCallId, patch);
+    }
+
+    private writeToolResult(s: RunSink, toolCallId: string,
+                            patch: { status: string; result?: unknown; error?: string; durationMs?: number }): void {
+        if (s) {
+            s.toolResult(Object.assign({ toolCallId: toolCallId }, patch));
+        }
+    }
+
+    /**
+     * Completes the running response.
+     *
+     * @param {ResponseDetails} details - Optional suggestions, usage, timing, status.
+     * @returns {void}
+     */
+    private completeResponse(details?: ResponseDetails): void {
+        this.writeComplete(this.sink(), details);
+    }
+
+    private writeComplete(s: RunSink, details?: ResponseDetails): void {
+        if (!s) {
+            return;
+        }
+        if (details && details.suggestions) {
+            s.suggestions(details.suggestions);
+        }
+        if (details && details.usage) {
+            s.usage(details.usage);
+        }
+        if (details && details.timing) {
+            s.timing(details.timing);
+        }
+        this.stopHostReveal();
+        this.hostChunked = false;
+        s.finish((details && details.status) || 'complete', false);
+        if (this.hostSink === s) {
+            this.hostSink = null;
+        }
+    }
+
+    /**
+     * Fails the running response with a user-facing message.
+     *
+     * @param {string} message - Message.
+     * @returns {void}
+     */
+    public failResponse(message: string): void {
+        this.writeFailure(this.sink(), message);
+    }
+
+    private writeFailure(s: RunSink, message: string): void {
+        if (s) {
+            this.stopHostReveal();
+            s.error(message);
+            s.finish('error');
+            if (this.hostSink === s) {
+                this.hostSink = null;
+            }
+        }
+    }
+
+    /**
+     * Your own backend: adds a tool call that waits for approval; the result carries arguments edited by the user and the reason
+     * of a denial.
+     *
+     * @param {Object} part - Tool call (`server`, `tool`, `args`, optional `toolCallId`).
+     * @param {string} part.server - Connector id.
+     * @param {string} part.tool - Tool name.
+     * @param {*} [part.args] - Arguments.
+     * @param {string} [part.toolCallId] - Tool call id (generated when omitted).
+     * @returns {Promise<ApprovalResult>} `{ decision, args?, reason? }`; `deny` when no response is running.
+     */
+    private requestToolApproval(part: { toolCallId?: string; server: string; tool: string; args?: unknown }): Promise<ApprovalResult> {
+        return this.writeApproval(this.sink(), part);
+    }
+
+    private writeApproval(s: RunSink,
+                          part: { toolCallId?: string; server: string; tool: string; args?: unknown }): Promise<ApprovalResult> {
+        if (!s) {
+            return Promise.resolve({ decision: 'deny' } as ApprovalResult);
+        }
+        const id: string = part.toolCallId || uid();
+        s.toolCall(Object.assign({}, part, { toolCallId: id }));
+        return s.requestApprovalDetails(id);
+    }
+
+    /**
+     * Your own backend: runs a function of the `tools` property in the running response. The tool card shows the call, and
+     * the tool's current permission in the Skills & connectors view (the user's choice, else the tool's `permission`, else
+     * `allow`) applies: `allow` runs `execute`, `ask` shows the approval card and runs it only when approved (with the
+     * arguments the user edited), `block` does not run it. `execute` gets the same context as with a provider (`signal`,
+     * `cancelled`, `askQuestion`, `showUi`, `proposeChange`, `showChange`, `checkpoint`).
+     *
+     * @param {string} name - Tool name (`ProviderTool.name`).
+     * @param {Object} args - Arguments for `execute`.
+     * @returns {Promise<*>} The result of `execute`, or `{ error: 'denied' }`, `{ error: 'blocked' }` or `{ error: message }`
+     * when `execute` threw. Rejects when no host-driven response is running, a `provider` or `providers` is set, or no
+     * tool has that name.
+     */
+    public executeTool(name: string, args?: { [key: string]: unknown }): Promise<unknown> {
+        const runSink: RunSink = this.sink();
+        return this.runHostTool(runSink && runSink.isOpen() ? runSink : null, name, args);
+    }
+
+    private runHostTool(s: RunSink, name: string, args?: { [key: string]: unknown }): Promise<unknown> {
+        if (this.provider || (this.providers && this.providers.length)) {
+            return Promise.reject(new Error('executeTool runs on the host path only; a provider runs the tools itself.'));
+        }
+        if (!s) {
+            return Promise.reject(new Error('executeTool needs a running host-driven response (call it from promptRequest).'));
+        }
+        const tool: ProviderTool = (this.tools || []).filter((t: ProviderTool): boolean => t && t.name === name)[0];
+        if (!tool) {
+            return Promise.reject(new Error('No tool named "' + name + '" in tools.'));
+        }
+        const server: string = tool.connector || 'tools';
+        const id: string = uid();
+        let input: { [key: string]: unknown } = args || {};
+        s.toolCall({ toolCallId: id, server: server, tool: name, args: input });
+        const permission: string = this.toolPermission(tool);
+        if (permission === 'block') {
+            s.toolResult({ toolCallId: id, status: 'denied' });
+            return Promise.resolve({ error: 'blocked' });
+        }
+        const decided: Promise<ApprovalResult> = permission === 'ask' ? s.requestApprovalDetails(id) : Promise.resolve(null);
+        return decided.then((r: ApprovalResult): unknown => {
+            if (r && r.decision === 'deny') {
+                s.toolResult({ toolCallId: id, status: 'denied' });
+                return { error: 'denied' };
+            }
+            if (r && r.args && typeof r.args === 'object') {
+                input = r.args as { [key: string]: unknown };
+            }
+            const started: number = Date.now();
+            const run: Promise<unknown> = Promise.resolve().then((): unknown => tool.execute(input, this.hostToolContext(s, id)));
+            return run.then((value: unknown): unknown => {
+                s.toolResult({ toolCallId: id, status: 'complete', durationMs: Date.now() - started, result: displayResult(value) });
+                return value;
+            }, (e: Error): unknown => {
+                const message: string = e && e.message ? e.message : String(e);
+                s.toolResult({ toolCallId: id, status: 'error', durationMs: Date.now() - started, error: message });
+                return { error: message };
+            });
+        });
+    }
+
+    /**
+     * Current permission of a page tool: the user's choice in the Skills & connectors view, else its `permission`, else `allow`.
+     *
+     * @param {ProviderTool} tool - Tool.
+     * @returns {string} `allow`, `ask` or `block`.
+     */
+    private toolPermission(tool: ProviderTool): string {
+        const id: string = tool.connector || 'tools';
+        const connector2: Connector = (this.runtime.getState().config.connectors || []).filter((x: Connector): boolean => x.id === id)[0];
+        const t: ConnectorTool = connector2
+            ? (connector2.tools || []).filter((x: ConnectorTool): boolean => x.id === tool.name)[0]
+            : null;
+        return (t && t.permission) || tool.permission || 'allow';
+    }
+
+    /**
+     * Context passed to `execute` by `executeTool` (same shape as with a provider).
+     *
+     * @param {RunSink} s - Sink of the response.
+     * @param {string} toolCallId - Tool call id.
+     * @returns {ToolContext} Context.
+     */
+    private hostToolContext(s: RunSink, toolCallId: string): ToolContext {
+        const controller: AbortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        s.onCancel((): void => {
+            if (controller) {
+                controller.abort();
+            }
+        });
+        return {
+            toolCallId: toolCallId,
+            signal: controller ? controller.signal : null,
+            cancelled: (): boolean => s.cancelled,
+            proposeChange: (d: Partial<DiffPart>): Promise<boolean> => s.proposeDiff(d),
+            showChange: (d: Partial<DiffPart>): void => {
+                s.diff(Object.assign({}, d, { actionable: false }));
+            },
+            checkpoint: (label?: string, cid?: string): string => s.checkpoint(label, cid),
+            askQuestion: (q: QuestionRequest): Promise<QuestionAnswer | null> => s.askQuestion(q),
+            showUi: (spec: UiSpec, blocking?: boolean): Promise<UiSubmission | null> => s.ui(spec, blocking)
+        };
+    }
+
+    /**
+     * Your own backend: asks the user a clarifying question; the response waits for the answer.
+     *
+     * @param {QuestionRequest} question - `prompt`, `options` (strings or `{ id, label, description }`), `multiSelect`, `allowText`, `header`.
+     * @returns {Promise<QuestionAnswer>} `{ selected, text }`, or null when skipped or stopped.
+     */
+    private askQuestion(question: QuestionRequest): Promise<QuestionAnswer | null> {
+        const runSink: RunSink = this.sink();
+        return runSink ? runSink.askQuestion(question) : Promise.resolve(null);
+    }
+
+    /**
+     * Your own backend: shows or replaces the plan (todo list) of the running response.
+     *
+     * @param {PlanRequest} plan - `title`, `items` (strings or `{ id, text, status, detail }`), optional `planId`.
+     * @returns {string} Plan id.
+     */
+    private updatePlan(plan: PlanRequest): string {
+        const runSink2: RunSink = this.sink();
+        return runSink2 ? runSink2.updatePlan(plan) : null;
+    }
+
+    /**
+     * Your own backend: sets the status of one step of a plan.
+     *
+     * @param {string} planId - Plan id.
+     * @param {string} itemId - Step id.
+     * @param {PlanItemStatus} status - `pending`, `in_progress`, `complete`, `failed`, `skipped` or `cancelled`.
+     * @param {string} detail - Note under the step.
+     * @returns {void}
+     */
+    private updatePlanItem(planId: string, itemId: string, status: PlanItemStatus, detail?: string): void {
+        const runSink3: RunSink = this.sink();
+        if (runSink3) {
+            runSink3.planItem(planId, itemId, status, detail);
+        }
+    }
+
+    /**
+     * Your own backend: proposes a plan and waits until the user approves, edits or rejects it.
+     *
+     * @param {PlanRequest} plan - Plan.
+     * @returns {Promise<PlanDecision>} `{ approved, items, feedback }`.
+     */
+    private proposePlan(plan: PlanRequest): Promise<PlanDecision> {
+        const runSink4: RunSink = this.sink();
+        return runSink4 ? runSink4.proposePlan(plan) : Promise.resolve({ approved: false } as PlanDecision);
+    }
+
+    /**
+     * Your own backend: starts an agent run; its output renders in its own card.
+     *
+     * @param {Request} agent - `agentId` (from `agents`), `task`, optional `agentRunId`.
+     * @returns {string} Agent run id.
+     */
+    private startAgentRun(agent: Request): string {
+        return this.writeAgentStart(this.sink(), this.hostRun, agent);
+    }
+
+    private writeAgentStart(s: RunSink, run: HostRun, agent: Request): string {
+        if (!s) {
+            return null;
+        }
+        const item: SubAgentSink = s.startAgent(agent);
+        run.agentSinks[item.agentRunId] = item;
+        return item.agentRunId;
+    }
+
+    /**
+     * Your own backend: appends text to an agent run.
+     *
+     * @param {string} agentRunId - Agent run id.
+     * @param {string} delta - Text.
+     * @returns {void}
+     */
+    private appendAgentText(agentRunId: string, delta: string): void {
+        this.writeAgentText(this.sink(), this.hostRun, agentRunId, delta);
+    }
+
+    private writeAgentText(s: RunSink, run: HostRun, agentRunId: string, delta: string): void {
+        const item2: SubAgentSink = s ? run.agentSinks[agentRunId as string] : null;
+        if (item2) {
+            item2.text(delta);
+        }
+    }
+
+    /**
+     * Your own backend: adds a tool call to an agent run.
+     *
+     * @param {string} agentRunId - Agent run id.
+     * @param {Object} part - Tool call (`server`, `tool`, `args`, optional `toolCallId`).
+     * @param {string} part.server - Connector id.
+     * @param {string} part.tool - Tool name.
+     * @param {*} [part.args] - Arguments.
+     * @param {string} [part.toolCallId] - Tool call id.
+     * @returns {string} Tool call id (complete it with `updateToolCall`).
+     */
+    private addAgentToolCall(agentRunId: string, part: { toolCallId?: string; server: string; tool: string; args?: unknown }): string {
+        return this.writeAgentToolCall(this.sink(), this.hostRun, agentRunId, part);
+    }
+
+    private writeAgentToolCall(s: RunSink, run: HostRun, agentRunId: string,
+                               part: { toolCallId?: string; server: string; tool: string; args?: unknown }): string {
+        const item3: SubAgentSink = s ? run.agentSinks[agentRunId as string] : null;
+        if (!item3) {
+            return null;
+        }
+        const id: string = part.toolCallId || uid();
+        item3.toolCall(Object.assign({}, part, { toolCallId: id }));
+        return id;
+    }
+
+    /**
+     * Your own backend: ends an agent run.
+     *
+     * @param {string} agentRunId - Agent run id.
+     * @param {string} status - `complete` (default), `error` or `cancelled`.
+     * @param {string} summary - Result summary shown on the card.
+     * @returns {void}
+     */
+    private completeAgentRun(agentRunId: string, status?: 'complete' | 'error' | 'cancelled', summary?: string): void {
+        this.writeAgentEnd(this.sink(), this.hostRun, agentRunId, status, summary);
+    }
+
+    private writeAgentEnd(s: RunSink, run: HostRun, agentRunId: string, status?: 'complete' | 'error' | 'cancelled',
+                          summary?: string): void {
+        const item4: SubAgentSink = s ? run.agentSinks[agentRunId as string] : null;
+        if (item4) {
+            item4.end(status, summary);
+            delete run.agentSinks[agentRunId as string];
+        }
+    }
+
+    /**
+     * Your own backend: hands the response over to another agent (it becomes the speaker).
+     *
+     * @param {string} agentId - Agent id.
+     * @param {string} reason - Why.
+     * @returns {void}
+     */
+    private handoffTo(agentId: string, reason?: string): void {
+        const runSink: RunSink = this.sink();
+        if (runSink) {
+            runSink.handoff(agentId, reason);
+        }
+    }
+
+    /**
+     * Your own backend: sets the agent that answers the running response, without a handoff note.
+     *
+     * @param {string} agentId - Agent id.
+     * @returns {void}
+     */
+    private setResponseAgent(agentId: string): void {
+        const runSink2: RunSink = this.sink();
+        if (runSink2) {
+            runSink2.setSpeaker(agentId);
+        }
+    }
+
+    /**
+     * Your own backend: shows a card, form or buttons. A blocking interface pauses the response until the user answers.
+     *
+     * @param {UiSpec} spec - Interface.
+     * @param {boolean} blocking - Wait for the user's choice.
+     * @returns {Promise<UiSubmission>} The choice (blocking), or null.
+     */
+    private showUi(spec: UiSpec, blocking?: boolean): Promise<UiSubmission | null> {
+        const runSink3: RunSink = this.sink();
+        return runSink3 ? runSink3.ui(spec, blocking) : Promise.resolve(null);
+    }
+
+    /**
+     * Your own backend: shows a proposed or applied change as a diff.
+     *
+     * @param {Object} diff - `before` / `after` or `patch`, `path`, `title`, `language`, `actionable` (Accept / Reject).
+     * @returns {string} Diff id.
+     */
+    private addDiff(diff: Partial<DiffPart>): string {
+        const runSink4: RunSink = this.sink();
+        return runSink4 ? runSink4.diff(diff) : null;
+    }
+
+    /**
+     * Your own backend: records a checkpoint (restore point) in the running response.
+     *
+     * @param {string} label - What the checkpoint protects.
+     * @param {string} checkpointId - Id passed to `checkpointRestore` (generated when omitted).
+     * @returns {string} Checkpoint id.
+     */
+    private addCheckpoint(label?: string, checkpointId?: string): string {
+        const runSink5: RunSink = this.sink();
+        return runSink5 ? runSink5.checkpoint(label, checkpointId) : null;
+    }
+
+    // ------------------------------------------------------------ public API
+
+    /**
+     * Sends a prompt (mentions in `@Name` / `/skill` form are parsed).
+     *
+     * @param {string} prompt - Prompt text or segments.
+     * @returns {void}
+     */
+    public executePrompt(prompt: string | Segment[]): void {
+        this.setView('chat');
+        const text: string = typeof prompt === 'string' ? prompt : segmentsText(prompt || [], true);
+        const current: string = segmentsText(this.runtime.getState().composer.segments, true);
+        this.runtime.thread.append(prompt, { tools: this.runtime.getState().composer.tools });
+        // Sending the text that is in the prompt input clears that input and the bound property.
+        if (text && text === current) {
+            this.runtime.composer.clear();
+            this.syncPromptProperty('');
+        }
+    }
+
+    /**
+     * Stops the running response.
+     *
+     * @returns {void}
+     */
+    public stopResponse(): void {
+        this.runtime.thread.cancelRun();
+    }
+
+    /**
+     * Regenerates a response (default: the latest).
+     *
+     * @param {string} messageId - Assistant message id.
+     * @returns {void}
+     */
+    public regenerateResponse(messageId?: string): void {
+        this.runtime.thread.reload(messageId);
+    }
+
+    /**
+     * Starts a new conversation.
+     *
+     * @returns {string} Thread id.
+     */
+    public createConversation(): string {
+        this.newChat();
+        return this.runtime.getState().activeThreadId;
+    }
+
+    /**
+     * Opens a conversation.
+     *
+     * @param {string} id - Thread id.
+     * @returns {void}
+     */
+    public selectConversation(id: string): void {
+        if (this.drawers) {
+            this.drawers.closeAll();
+        }
+        this.setView('chat');
+        this.runtime.threads.switchTo(id);
+    }
+
+    /**
+     * Deletes a conversation without asking (raises `conversationChanged` with `action` `deleted`). Deleting the open conversation opens a new one.
+     *
+     * @param {string} id - Thread id.
+     * @returns {boolean} True when the conversation existed.
+     */
+    public deleteConversation(id: string): boolean {
+        return !!this.runtime.threads.delete(id);
+    }
+
+    /**
+     * Deletes every conversation and its draft without asking (raises `conversationsCleared`) and opens a new conversation.
+     * The conversation history panel offers the same with a confirmation in its user menu.
+     *
+     * @returns {void}
+     */
+    public deleteAllConversations(): void {
+        this.runtime.threads.deleteAll();
+    }
+
+    /**
+     * Sets the text of the prompt input.
+     *
+     * @param {string} text - Text (mentions parsed).
+     * @returns {void}
+     */
+    public setPromptText(text: string): void {
+        this.applyPrompt(text, true);
+    }
+
+    /**
+     * Writes `prompt` into the prompt input and keeps the bound property in step.
+     * Dynamic updates place the caret at the end of the text.
+     *
+     * @param {string} text - Prompt text.
+     * @param {boolean} focus - Focus the input with the caret at the end.
+     * @returns {void}
+     */
+    private applyPrompt(text: string, focus: boolean): void {
+        const value: string = text || '';
+        if (this.prompt !== value) {
+            this.setProperties({ prompt: value }, true);
+        }
+        if (!this.runtime) {
+            return;
+        }
+        const current: string = segmentsText(this.runtime.getState().composer.segments, true);
+        if (current !== value) {
+            this.runtime.composer.setText(value);
+        } else if (focus && this.threadView) {
+            this.threadView.composer.focus();
+        }
+    }
+
+    /**
+     * Stores the prompt input text on the `prompt` property without raising `onPropertyChanged`.
+     *
+     * @param {string} text - Current input text.
+     * @returns {void}
+     */
+    private syncPromptProperty(text: string): void {
+        const value: string = text || '';
+        if (this.prompt !== value) {
+            this.setProperties({ prompt: value }, true);
+        }
+    }
+
+    /**
+     * Focuses the prompt input.
+     *
+     * @returns {void}
+     */
+    public focusPromptInput(): void {
+        this.threadView.composer.focus();
+    }
+
+    /**
+     * Sets or clears the quote in reply. Quotes longer than 800 characters are shortened (ending with "…").
+     *
+     * @param {string} text - Quote or null.
+     * @param {string} sourceMessageId - Id of the answer the quote comes from (the quote then links back to it).
+     * @returns {void}
+     */
+    public setQuotedText(text: string | null, sourceMessageId?: string): void {
+        const threadState: ThreadState = this.runtime.activeThread();
+        const source: string = sourceMessageId && threadState && threadState.messages[sourceMessageId as string]
+            ? sourceMessageId : undefined;
+        this.runtime.composer.setQuote(text, source);
+    }
+
+    /**
+     * Attaches files to the next prompt (ignored when `enableAttachments` is false).
+     *
+     * @param {File[]} files - Files.
+     * @returns {void}
+     */
+    public addAttachments(files: File[] | FileList): void {
+        if (!this.enableAttachments) {
+            return;
+        }
+        this.runtime.composer.addAttachments(files);
+    }
+
+    /**
+     * Scrolls to the latest message.
      *
      * @returns {void}
      */
     public scrollToBottom(): void {
-        if (this.contentWrapper) {
-            this.updateScroll(this.contentWrapper);
-        }
+        this.threadView.scroll.jump();
     }
 
-    private updateMentionObjs(): void {
-        if (this.editableTextarea) {
-            this.destroyAndNullifyMentions();
-            this.initializeMentions();
-        }
+    /**
+     * Messages on the active path.
+     *
+     * @returns {Object[]} `{ id, role, content, status, model }`.
+     */
+    public getMessages(): { id: string; role: string; content: string; status: string; model: string }[] {
+        return this.runtime.thread.messages();
     }
 
-    private destroyAndNullifyMentions(): void {
-        if (this.mentionModels && this.mentionModels.length > 0) {
-            for (const mention of this.mentionModels) {
-                if (mention && mention.destroy) {
-                    mention.destroy();
-                }
-            }
-            this.mentionModels = [];
-            this.selectedMentions = [];
-            this.mentionCounter = 0;
+    /**
+     * Exports the open conversation as Markdown (`md`: the open version, with localized labels) or JSON (`json`: the
+     * whole message tree, including every version), in every layout. Returns an empty string while nothing was sent.
+     *
+     * @param {string} format - 'md' or 'json'.
+     * @returns {string} Export text, or '' for an empty conversation.
+     */
+    public exportConversation(format: string): string {
+        const th: ThreadState = this.runtime.activeThread();
+        if (!canExportAgentThread(th)) {
+            return '';
+        }
+        return exportAgentThread(th, format === 'md' ? 'md' : 'json', { t: (k: string, a?: { [key: string]: string | number }): string => this.t(k, a),
+            title: this.runtime.threadTitle(th), assistantName: this.view().assistantName });
+    }
+
+    /**
+     * Registers a function the server can ask the browser to run (frontend action).
+     *
+     * @param {string} name - Action name.
+     * @param {ActionHandler} handler - Handler.
+     * @param {ActionOptions} options - `requireApproval` asks the user before the action runs; `description` explains it.
+     * @returns {Function} Unregister function.
+     */
+    public registerClientAction(name: string, handler: ActionHandler, options?: ActionOptions): () => void {
+        return this.runtime.registerAction(name, handler, options);
+    }
+
+    /**
+     * The headless runtime (advanced composition, tests).
+     *
+     * @returns {Runtime} Runtime.
+     */
+    public getRuntime(): Runtime {
+        return this.runtime;
+    }
+
+    /**
+     * Shows a toast inside the control's theme.
+     *
+     * @param {string} message - Text.
+     * @param {string} kind - 'ok' | 'err' | ''.
+     * @returns {void}
+     */
+    private showToast(message: string, kind?: 'ok' | 'err' | ''): void {
+        this.toaster.show(message, kind || '');
+    }
+
+    /**
+     * Copies the open conversation up to a message (default: the latest) into a new conversation and opens it.
+     *
+     * @param {string} messageId - Last message of the branch.
+     * @returns {string} Id of the new conversation, or null when it could not be branched.
+     */
+    public forkConversation(messageId?: string): string {
+        const title: string = this.runtime.threadTitle();
+        const id: string = this.runtime.threads.fork(messageId, this.t('branch.title', { title: title }));
+        if (id) {
+            this.setView('chat');
+            this.toaster.show(this.t('branch.forkedFrom', { title: title }), 'ok');
+        }
+        return id;
+    }
+
+    /**
+     * Branches (versions created by Regenerate and Edit) of the open conversation.
+     *
+     * @returns {BranchInfo[]} `{ leafId, prompt, preview, length, updatedAt, active }` per branch.
+     */
+    public getBranches(): BranchInfo[] {
+        return this.runtime.thread.branches();
+    }
+
+    /**
+     * Shows the branch that contains a message.
+     *
+     * @param {string} messageId - Message id (a `leafId` of `getBranches`).
+     * @returns {void}
+     */
+    private showBranch(messageId: string): void {
+        this.setView('chat');
+        this.runtime.thread.showMessage(messageId);
+    }
+
+    /**
+     * Opens the list of branches of the open conversation.
+     *
+     * @returns {void}
+     */
+    public openBranchList(): void {
+        this.dialogs.openBranches();
+    }
+
+    /**
+     * Starts voice mode (needs `voiceSettings.enable`).
+     *
+     * @returns {void}
+     */
+    public startVoiceMode(): void {
+        if (this.threadView && this.voiceSettings && this.voiceSettings.enable) {
+            this.setView('chat');
+            this.threadView.composer.startVoice();
         }
     }
 
     /**
-     * Called if any of the property value is changed.
+     * Ends voice mode.
      *
-     * @param  {AIAssistViewModel} newProp - Specifies new properties
-     * @param  {AIAssistViewModel} oldProp - Specifies old properties
+     * @returns {void}
+     */
+    public stopVoiceMode(): void {
+        if (this.threadView) {
+            this.threadView.composer.stopVoice();
+        }
+    }
+
+    /**
+     * Messages of the open conversation waiting for the running response.
+     *
+     * @returns {QueuedMessage[]} Queued messages.
+     */
+    private getQueuedMessages(): QueuedMessage[] {
+        return this.runtime.queue.list();
+    }
+
+    /**
+     * Removes the queued messages of the open conversation.
+     *
+     * @returns {void}
+     */
+    public clearQueue(): void {
+        this.runtime.queue.clear();
+    }
+
+    /**
+     * Tokens and cost of the open conversation.
+     *
+     * @returns {ConversationUsage} `{ inputTokens, outputTokens, totalTokens, cost, responses }`.
+     */
+    public getConversationUsage(): ConversationUsage {
+        return this.runtime.conversationUsage();
+    }
+
+    /**
+     * Restores a checkpoint of the open conversation (raises `checkpointRestore`).
+     *
+     * @param {string} checkpointId - Checkpoint id.
+     * @returns {Promise<boolean>} True when restored.
+     */
+    public restoreCheckpoint(checkpointId: string): Promise<boolean> {
+        const threadState: ThreadState = this.runtime.activeThread();
+        for (const id of Object.keys(threadState.messages)) {
+            const has: boolean = (threadState.messages[id as string].parts || []).some((p: MessagePart): boolean =>
+                p.type === 'checkpoint' && (p as CheckpointPart).checkpointId === checkpointId);
+            if (has) {
+                return this.runtime.thread.restoreCheckpoint(id, checkpointId);
+            }
+        }
+        return Promise.resolve(false);
+    }
+
+    /**
+     * Answers the clarifying question the running response waits for.
+     *
+     * @param {string} questionId - Question id.
+     * @param {QuestionAnswer} answer - `{ selected, text }`, or null to skip.
+     * @returns {void}
+     */
+    private answerQuestion(questionId: string, answer: QuestionAnswer | null): void {
+        this.runtime.thread.answer(questionId, answer);
+    }
+
+    // ------------------------------------------------------------- behaviour
+
+    private retheme(): void {
+        if (this.threadView) {
+            this.threadView.retheme();
+        }
+        if (this.connectorsView) {
+            this.hydrator.retheme(this.connectorsView.element);
+        }
+    }
+
+    private speak(m: MessageNode): void {
+        const ss: SpeechSynthesis = window.speechSynthesis;
+        if (!ss) {
+            this.toaster.show(this.t('toast.readAloudUnavailable'));
+            return;
+        }
+        const runtimeState: RuntimeState = this.runtime.getState();
+        ss.cancel();
+        if (runtimeState.speakingId === m.id) {
+            this.runtime.setSpeaking(null);
+            return;
+        }
+        const tts: TextToSpeechSettingsModel = this.textToSpeechSettings || {};
+        // Citation markers ([1]) are not read.
+        const plain: string = tts.inputText ? tts.inputText : messageText(m).replace(/[ \t]*\[\d+\]/g, '').replace(/```[\s\S]*?```/g, ' ' + this.t('message.spokenCodeBlock') + ' ')
+            .replace(/\$\$[\s\S]*?\$\$/g, ' ' + this.t('message.spokenEquation') + ' ')
+            .replace(/[#*>`|_$\\[\]]/g, ' ').slice(0, 3000);
+        const userNode: SpeechSynthesisUtterance = new SpeechSynthesisUtterance(plain);
+        userNode.lang = tts.language || 'en-US';
+        userNode.pitch = isNOU(tts.speechPitch) ? 1 : tts.speechPitch;
+        userNode.rate = isNOU(tts.speechRate) ? 1 : tts.speechRate;
+        userNode.volume = isNOU(tts.volume) ? 1 : tts.volume;
+        if (tts.voice) {
+            userNode.voice = tts.voice;
+        }
+        userNode.onend = userNode.onerror = (): void => {
+            if (this.runtime && this.runtime.getState().speakingId === m.id) {
+                this.runtime.setSpeaking(null);
+            }
+        };
+        this.runtime.setSpeaking(m.id);
+        try {
+            ss.speak(userNode);
+            this.runtime.emit('speak', {});
+        } catch (e) {
+            this.runtime.setSpeaking(null);
+        }
+    }
+
+    /**
+     * Announces one interrupt when an active run pauses for a tool, plan, or action approval.
+     *
+     * @param {string} kind - tool, plan, or action.
+     * @param {string} name - Tool, plan title, or action name.
+     * @param {string} id - Pending id. The same id is not announced twice.
+     * @param {string} fromPhase - Phase before the pause. Empty when the view attaches to an existing wait.
+     * @returns {void}
+     */
+    private announceInterrupt(kind: string, name: string, id: string, fromPhase: string): void {
+        const active: boolean = fromPhase === 'streaming' || fromPhase === 'requesting' || fromPhase === '';
+        if (!active || (id && id === this.announcedApprovalId)) {
+            return;
+        }
+        this.announcedApprovalId = id;
+        this.announcer.say(this.t('a11y.approvalInterrupt', {
+            kind: this.t('a11y.kind.' + kind), name: name
+        }), true);
+    }
+
+    private onRuntimeEvent(name: string, payload: { [key: string]: unknown }): void {
+        const p: { [key: string]: unknown } = payload || {};
+        switch (name) {
+        case 'blocked':
+            this.toaster.show(this.t(String(p.reason), p.args as { [key: string]: string | number }), /tooMany|fileTooLarge|fileType|removeSensitive|restoreFailed|uploadFailed|removeFailedUploads|promptTooLong/
+                .test(String(p.reason)) ? 'err' : '');
+            break;
+        case 'redacted':
+            this.toaster.show(this.t('toast.redacted', { count: Number(p.count) }), 'ok');
+            break;
+        case 'composerSet':
+            this.syncPromptProperty(segmentsText(this.runtime.getState().composer.segments, true));
+            break;
+        case 'send':
+        case 'edit':
+        case 'reload':
+        case 'resend': {
+            if (name === 'send') {
+                this.syncPromptProperty('');
+            }
+            // A prompt goes to the assistant: a new one, an edited one, one answered again or one written offline.
+            const modes: { [runtimeEvent: string]: string } = { send: 'send', edit: 'edit', reload: 'regenerate', resend: 'resend' };
+            this.trigger('messageSend', {
+                text: p.text, mentions: p.mentions || [], tools: p.tools || [], attachedFiles: p.attachedFiles || 0,
+                mode: modes[name as string],
+                messageId: String(p.messageId || ''), conversationId: String(p.threadId || '')
+            } as AssistMessageSendEventArgs);
+            if (name !== 'send') {
+                break;
+            }
+            // Ask for the notification permission on a user action (the first prompt).
+            if (this.enableSystemNotifications && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+                try {
+                    const asked: Promise<NotificationPermission> = Notification.requestPermission() as Promise<NotificationPermission>;
+                    if (asked && asked.catch) {
+                        asked.catch((): void => undefined);
+                    }
+                } catch (e) {
+                    // Older browsers take a callback only; notifications stay off.
+                }
+            }
+            break;
+        }
+        case 'questionAsked':
+            this.announcer.say(this.t('a11y.questionAsked', { assistant: this.view().assistantName, prompt: String(p.prompt || '') }), true);
+            this.notifyHidden('input');
+            break;
+        case 'questionAnswered':
+            this.trigger('questionAnswered', { eventName: name, payload: p } as AssistEventArgs);
+            break;
+        case 'planUpdated':
+        case 'planDecision':
+            if (p.proposed) {
+                this.announceInterrupt('plan', String(p.title || this.t('plan.title')), String(p.planId || ''), String(p.fromPhase || ''));
+                this.notifyHidden('input');
+            }
+            this.trigger('planChanged', { eventName: name, payload: p } as AssistEventArgs);
+            break;
+        case 'agentStarted':
+        case 'agentCompleted':
+        case 'agentHandoff':
+            this.trigger('agentActivity', { eventName: name, payload: p } as AssistEventArgs);
+            break;
+        case 'uiRendered':
+            if (p.blocking) {
+                this.announcer.say(this.t('a11y.inputNeeded', { assistant: this.view().assistantName }), true);
+                this.notifyHidden('input');
+            }
+            break;
+        case 'actionRequested':
+            if (p.needsApproval) {
+                // A request that interrupted a running response gets the interrupt announcement; one raised with no
+                // active run (or after it already paused) keeps the action prompt the view announced before.
+                if (p.fromPhase === 'streaming' || p.fromPhase === 'requesting') {
+                    this.announceInterrupt('action', String(p.name || ''), String(p.actionCallId || p.name || ''), String(p.fromPhase || ''));
+                } else {
+                    this.announcer.say(this.t('action.approvalPrompt', { assistant: this.view().assistantName, action: String(p.name || '') }), true);
+                }
+                this.notifyHidden('input');
+            }
+            break;
+        case 'uiLink':
+            this.dialogs.openLink(String(p.url));
+            break;
+        case 'diffDecision':
+            this.trigger('diffDecision', { eventName: name, payload: p } as AssistEventArgs);
+            break;
+        case 'threadForked': {
+            const args: ConversationEventArgs = { conversationId: String(p.threadId), title: String(p.title || ''),
+                sourceConversationId: String(p.sourceThreadId || ''), messageId: String(p.messageId || '') };
+            this.trigger('conversationForked', args);
+            this.setProperties({ activeConversationId: this.runtime.getState().activeThreadId }, true);
+            break;
+        }
+        case 'messageQueued':
+            this.trigger('messageQueued', { eventName: name, payload: p } as AssistEventArgs);
+            break;
+        case 'budgetExceeded':
+            this.trigger('budgetExceeded', { eventName: name, payload: p } as AssistEventArgs);
+            break;
+        case 'temporaryChat':
+            if (p.on === false && p.discarded) {
+                // A temporary chat is throwaway: no confirmation and no Undo, only a note that it is gone.
+                this.toaster.show(this.t('app.temporaryChatDiscarded'));
+            }
+            break;
+        case 'voiceModeChange':
+            this.trigger('voiceModeChange', { eventName: name, payload: p } as AssistEventArgs);
+            break;
+        case 'voiceError':
+            if (p.code === 'not-allowed') {
+                this.toaster.show(this.t('toast.voiceMicBlocked'), 'err');
+            }
+            break;
+        case 'runStart':
+        case 'runComplete':
+        case 'runCancelled':
+        case 'runError': {
+            let eventName: string = '';
+            if (name === 'runStart') {
+                eventName = 'responseStart';
+            } else if (name === 'runComplete') {
+                eventName = 'responseComplete';
+            } else if (name === 'runCancelled') {
+                eventName = 'stopRespondingClick';
+            } else {
+                eventName = 'responseError';
+            }
+            if (name === 'runCancelled') {
+                const threadId: string = String(p.threadId || '');
+                const path: MessageNode[] = this.runtime.path(threadId) || [];
+                let promptIndex: number = -1;
+                let promptText: string = '';
+                const assistantId: string = String(p.messageId || '');
+                for (let index: number = 0; index < path.length; index++) {
+                    if (path[index as number].role === 'user') {
+                        promptIndex++;
+                        promptText = messageText(path[index as number]);
+                    }
+                    if (path[index as number].id === assistantId && path[index as number].role !== 'user') {
+                        break;
+                    }
+                }
+                if (promptIndex < 0 && path.length) {
+                    const users: MessageNode[] = path.filter((item: MessageNode): boolean => item.role === 'user');
+                    promptIndex = users.length ? users.length - 1 : -1;
+                    promptText = promptIndex >= 0 ? messageText(users[promptIndex as number]) : '';
+                }
+                const stopArgs: StopRespondingEventArgs = {
+                    messageId: assistantId,
+                    conversationId: threadId,
+                    payload: p,
+                    prompt: promptText,
+                    dataIndex: promptIndex
+                };
+                const stopEvent: Event = p.event as Event;
+                if (stopEvent) {
+                    stopArgs.event = stopEvent;
+                }
+                this.trigger(eventName, stopArgs);
+            } else {
+                this.trigger(eventName, { messageId: String(p.messageId || ''), conversationId: String(p.threadId || ''), payload: p } as ResponseEventArgs);
+            }
+            if (name === 'runComplete') {
+                this.notifyHidden('ready');
+                // Provider and host responses both land in `prompts` once the answer is finished.
+                this.syncPromptsArray();
+            }
+            break;
+        }
+        case 'approvalRequested':
+            this.announceInterrupt('tool', String(p.toolName || p.tool || ''), String(p.toolCallId || ''), String(p.fromPhase || ''));
+            this.notifyHidden('input');
+            if (p.destructive) {
+                const id: string = String(p.toolCallId || '');
+                this.dialogs.openApproval(id, String(p.toolName || p.tool || ''), String(p.connector || ''), (decision: string): void => {
+                    if (this.threadView) {
+                        this.threadView.decideApproval(id, decision, true);
+                    }
+                });
+            }
+            break;
+        case 'toolApproval':
+            this.trigger('toolApproval', { eventName: name, payload: p } as AssistEventArgs);
+            break;
+        case 'feedback':
+            this.trigger('responseFeedback', { eventName: name, payload: p } as AssistEventArgs);
+            break;
+        case 'threadCreated':
+        case 'threadSwitched':
+        case 'threadDeleted':
+        case 'threadRenamed':
+        case 'threadPinned':
+        case 'threadArchived':
+        case 'threadUnarchived':
+        case 'threadRestored':
+        case 'threadSaved': {
+            const actions: { [runtimeEvent: string]: ConversationAction } = { threadCreated: 'created', threadSwitched: 'selected',
+                threadDeleted: 'deleted', threadRenamed: 'renamed', threadPinned: 'pinned', threadArchived: 'archived',
+                threadUnarchived: 'archived' };
+            const eventName: string = actions[name as string] ? 'conversationChanged' : 'conversationSave';
+            const th: ThreadState = this.runtime.getState().threads[String(p.threadId)];
+            const args: ConversationEventArgs = { conversationId: String(p.threadId || ''), title: String(p.title || (th && th.title) || '') };
+            if (actions[name as string]) {
+                args.action = actions[name as string];
+            }
+            if (name === 'threadPinned') {
+                args.isPinned = !!p.pinned;
+            } else if (name === 'threadArchived' || name === 'threadUnarchived') {
+                args.isArchived = name === 'threadArchived';
+            } else if (eventName === 'conversationSave' && th) {
+                args.conversation = this.conversationData(th);
+            }
+            if (name === 'threadSaved' && this.lastSaved[th ? th.id : ''] === JSON.stringify(args.conversation)) {
+                break;
+            }
+            if (name === 'threadSaved' && th) {
+                this.lastSaved[th.id] = JSON.stringify(args.conversation);
+            }
+            // Updated before the event, so handlers read the conversation that is open now.
+            this.setProperties({ activeConversationId: this.runtime.getState().activeThreadId }, true);
+            this.trigger(eventName, args);
+            if (name === 'threadSwitched') {
+                this.popovers.hideStat(true);
+                this.announcer.say(this.t('a11y.paneFocused', { title: args.title }));
+            }
+            break;
+        }
+        case 'paneClosed':
+            this.announcer.say(this.t('a11y.paneClosed', { title: String(p.title || '') }));
+            break;
+        case 'threadsCleared':
+            this.lastSaved = {};
+            this.setProperties({ activeConversationId: this.runtime.getState().activeThreadId }, true);
+            this.trigger('conversationsCleared', {});
+            break;
+        case 'viewChanged':
+            this.trigger('viewChange', {
+                view: String(p.view || 'chat'), previousView: String(p.previousView || 'chat'),
+                activeView: this.activeIndexFor(String(p.view || '')), previousActiveView: this.activeIndexFor(String(p.previousView || ''))
+            } as ViewChangeEventArgs);
+            break;
+        case 'modelChanged':
+            this.setProperties({ selectedModel: String(p.modelId || '') }, true);
+            // Connectors of capabilities the provider of the new model does not support are hidden (several providers).
+            this.runtime.refreshConnectors();
+            this.trigger('modelChange', { eventName: name, payload: p } as AssistEventArgs);
+            break;
+        case 'interactionModeChanged': {
+            this.setProperties({ agentModeSettings: Object.assign({}, this.agentModeSettings, {
+                selectedMode: (p.agentId as string) || (p.mode as string) || 'agent'
+            }) }, true);
+            const builtIn: { [key: string]: { name: string; iconCss: string; description: string } } = {
+                agent: { name: 'Agent', iconCss: 'e-icons e-assist-agent-icon', description: 'Execute tasks, edit files, and run commands to build, test, and ship.' },
+                ask: { name: 'Ask', iconCss: 'e-icons e-assist-circle-info', description: 'Understand code, troubleshoot issues, explore concepts, and answer questions.' },
+                plan: { name: 'Plan', iconCss: 'e-icons e-assist-checklist', description: 'Research and design an approach before making changes.' }
+            };
+            const modeId: string = String(p.mode || p.agentId || 'agent');
+            const known: { name: string; iconCss: string; description: string } = builtIn[modeId as string];
+            this.trigger('agentModeChange', { eventName: name, payload: {
+                agentId: p.agentId || modeId,
+                iconCss: p.iconCss || (known ? known.iconCss : ''),
+                agentMode: p.agentMode || (known ? known.name : modeId),
+                description: p.description || (known ? known.description : ''),
+                instructions: p.instructions || ''
+            } } as AssistEventArgs);
+            break;
+        }
+        case 'modelRejected':
+            // An id that is not in the model list: the property goes back to the model in use.
+            this.setProperties({ selectedModel: this.runtime.getState().model || '' }, true);
+            break;
+        case 'configError':
+            this.toaster.show(this.t('app.configError'), 'err');
+            break;
+        case 'authRequired':
+            this.toaster.show(this.t('app.authRequired'), 'err');
+            break;
+        case 'offline':
+            this.announcer.say(this.t('a11y.offline'));
+            break;
+        case 'online': {
+            // Mentions sending only when prompts written offline (or a cut-off answer) go out now.
+            const index: number = Number(p.resending || 0);
+            this.toaster.show(index ? this.t('toast.backOnlineSending', { count: index }) : this.t('toast.backOnline'), 'ok');
+            break;
+        }
+        default:
+            break;
+        }
+        this.trigger('assistEvent', { eventName: name, payload: p } as AssistEventArgs);
+    }
+
+    /**
+     * Signals, while the page is hidden, that a response is ready or needs input: tab title prefix and, with
+     * `enableSystemNotifications`, a system notification.
+     *
+     * @param {string} kind - `ready` or `input`.
+     * @returns {void}
+     */
+    private notifyHidden(kind: 'ready' | 'input'): void {
+        if (!this.notifyOnBackgroundCompletion || typeof document === 'undefined' || !document.hidden) {
+            return;
+        }
+        setTitleSignal(this.element.id, kind, this.t(kind === 'ready' ? 'notify.titleReady' : 'notify.titleInput'));
+        if (this.enableSystemNotifications && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            try {
+                const count2: Notification = new Notification(kind === 'ready' ? this.t('notify.ready') :
+                    this.t('notify.inputNeeded', { assistant: this.view().assistantName }), {
+                    body: this.runtime.threadTitle(), tag: this.element.id
+                });
+                count2.onclick = (): void => {
+                    window.focus();
+                    count2.close();
+                };
+            } catch (e) {
+                // Some browsers allow notifications only from a service worker.
+            }
+        }
+        this.runtime.emit('backgroundNotified', { kind: kind });
+    }
+
+    private scheduleUpdate(): void {
+        // Pane changes render now, so the split view matches the state before the caller continues.
+        const panes: string[] = this.runtime ? (this.runtime.getState().panes || []) : [];
+        if (this.renderedPanes !== panes.join('\u0001')) {
+            this.renderedPanes = panes.join('\u0001');
+            this.syncPanes(this.runtime.getState());
+        }
+        if (this.renderPending) {
+            return;
+        }
+        this.renderPending = true;
+        requestAnimationFrame((): void => {
+            this.renderPending = false;
+            if (!this.runtime) {
+                return;
+            }
+            const st: RuntimeState = this.runtime.getState();
+            this.syncPanes(st);
+            this.syncPaneHeaders(st);
+            if (this.paneGrid) {
+                // Every pane, including the original one, renders from its own thread id.
+                const ids: string[] = Object.keys(this.panes);
+                let pi: number = 0;
+                for (pi = 0; pi < ids.length; pi++) {
+                    this.panes[ids[pi as number] as string].update(st);
+                }
+            } else if (this.threadView) {
+                this.threadView.update(st);
+            }
+            if (this.shell) {
+                this.shell.update(st);
+            }
+            if (this.modalTempBtn) {
+                this.modalTempBtn.setAttribute('aria-pressed', String(st.temporary));
+            }
+            if (this.connectorsView && this.viewName === 'connectors') {
+                // Re-renders only when connectors or skills changed; focus inside the view is kept.
+                this.connectorsView.update(st);
+            }
+        });
+    }
+
+    private listen(target: EventTarget, type: string, fn: EventListener, capture?: boolean): void {
+        target.addEventListener(type, fn, capture);
+        this.globalHandlers.push({ target: target, type: type, fn: fn, capture: capture });
+    }
+
+    private focusInside(): boolean {
+        const a: Element = document.activeElement;
+        return !a || a === document.body || a === document.documentElement || this.element.contains(a) || this.portal.contains(a);
+    }
+
+    private bindGlobal(): void {
+        this.listen(window, 'online', (): void => this.runtime.setOnline(true));
+        this.listen(window, 'offline', (): void => this.runtime.setOnline(false));
+        this.listen(document, 'visibilitychange', (): void => {
+            if (!document.hidden) {
+                clearTitleSignal();
+            }
+        });
+        if (window.matchMedia) {
+            this.mqDark = window.matchMedia('(prefers-color-scheme: dark)');
+            const fn: () => void = (): void => {
+                if (this.themeState.colorScheme === 'system') {
+                    this.retheme();
+                }
+            };
+            if (this.mqDark.addEventListener) {
+                this.mqDark.addEventListener('change', fn);
+                this.globalHandlers.push({ target: this.mqDark as unknown as EventTarget, type: 'change', fn: fn });
+            }
+        }
+        this.listen(document, 'keydown', (e: Event): void => this.onKeydown(e as KeyboardEvent));
+        this.listen(document, 'keydown', (e: Event): void => {
+            if ((e as KeyboardEvent).key === 'Escape' && this.popovers.statAnchor) {
+                const element2: HTMLElement = this.popovers.statAnchor;
+                const active: Element = document.activeElement;
+                const inside: boolean = this.popovers.contains(active);
+                const nowhere: boolean = !active || active === document.body || active === document.documentElement;
+                this.popovers.hideStat(true);
+                // Focus goes back to the anchor when it was in the popover or nowhere (a popover opened by hover leaves focus
+                // on another control where it is); the mark tells the anchor's focus handlers not to reopen the popover.
+                if (inside || nowhere) {
+                    element2.setAttribute('data-assist-refocus', 'true');
+                    element2.focus();
+                    element2.removeAttribute('data-assist-refocus');
+                }
+                e.stopImmediatePropagation();
+            }
+        }, true);
+        this.listen(document, 'mousedown', (e: Event): void => {
+            if (this.popovers.statAnchor && !this.popovers.contains(e.target as Node) &&
+                !this.popovers.statAnchor.contains(e.target as Node)) {
+                this.popovers.hideStat(true);
+            }
+        }, true);
+        this.listen(window, 'resize', (): void => this.menu.close(false));
+        this.listen(document, 'mousedown', (): void => {
+            for (const tip of this.tooltips) {
+                tip.close();
+            }
+        }, true);
+        const hasFiles: (e: DragEvent) => boolean = (e: DragEvent): boolean => {
+            const types: string[] = e.dataTransfer ? Array.prototype.slice.call(e.dataTransfer.types || []) : [];
+            return types.indexOf('Files') > -1 && this.enableAttachments && this.dropActive();
+        };
+        this.listen(window, 'dragenter', (e: Event): void => {
+            if (!hasFiles(e as DragEvent)) {
+                return;
+            }
+            e.preventDefault();
+            this.dragDepth++;
+            this.dropEl.hidden = false;
+            this.threadView.composer.element.setAttribute('data-dragging', 'true');
+        });
+        this.listen(window, 'dragover', (e: Event): void => {
+            if (hasFiles(e as DragEvent)) {
+                e.preventDefault();
+            }
+        });
+        this.listen(window, 'dragleave', (): void => {
+            if (--this.dragDepth <= 0) {
+                this.dragDepth = 0;
+                this.dropEl.hidden = true;
+                this.threadView.composer.element.removeAttribute('data-dragging');
+            }
+        });
+        this.listen(window, 'drop', (e: Event): void => {
+            const de: DragEvent = e as DragEvent;
+            if (!de.dataTransfer || !de.dataTransfer.files || !de.dataTransfer.files.length || !this.dropActive()) {
+                return;
+            }
+            e.preventDefault();
+            this.dragDepth = 0;
+            this.dropEl.hidden = true;
+            this.threadView.composer.element.removeAttribute('data-dragging');
+            this.runtime.composer.addAttachments(de.dataTransfer.files);
+            this.threadView.composer.focus();
+        });
+    }
+
+    private dropActive(): boolean {
+        if (this.modalPanel) {
+            return !this.modalPanel.hidden && this.viewName !== 'connectors';
+        }
+        return this.viewName === 'chat' && this.element.offsetParent !== null;
+    }
+
+    /**
+     * Approval shortcuts. Active only while an approval is pending and focus is not in a text field.
+     *
+     * @param {KeyboardEvent} e - Key event.
+     * @param {boolean} mod - Ctrl or Meta.
+     * @param {string} k - Lower-case key.
+     * @returns {boolean} True when the key was consumed.
+     */
+    private applyApprovalShortcut(e: KeyboardEvent, mod: boolean, k: string): boolean {
+        const pending: { kind: string; id: string; destructive: boolean } = this.pendingApproval();
+        if (!pending || !this.threadView) {
+            return false;
+        }
+        if (mod && e.shiftKey && k === 'a') {
+            e.preventDefault();
+            if (pending.destructive && this.dialogs.isOpen('approval')) {
+                const deny: HTMLElement = this.element.querySelector('.e-dialog [data-decision="deny"]') as HTMLElement;
+                if (deny) {
+                    deny.focus();
+                }
+            } else {
+                this.threadView.focusApproval(pending.id);
+            }
+            return true;
+        }
+        if (mod || e.altKey) {
+            return false;
+        }
+        if (k === 'a' && !e.shiftKey) {
+            e.preventDefault();
+            if (pending.kind === 'tool') {
+                this.threadView.decideApproval(pending.id, 'allow_once', pending.destructive && this.dialogs.isOpen('approval'));
+            } else if (pending.kind === 'plan') {
+                this.runtime.thread.decidePlan(pending.id, { approved: true });
+            }
+            return true;
+        }
+        if (k === 'a' && e.shiftKey) {
+            e.preventDefault();
+            if (pending.kind === 'tool') {
+                this.threadView.decideApproval(pending.id, 'always_allow', pending.destructive && this.dialogs.isOpen('approval'));
+            }
+            return true;
+        }
+        if (k === 'd') {
+            e.preventDefault();
+            if (pending.kind === 'tool') {
+                this.threadView.decideApproval(pending.id, 'deny', true);
+            } else if (pending.kind === 'plan') {
+                const reject: HTMLElement = this.threadView.element.querySelector('[data-assist-action="plan-reject"][data-id="' + pending.id + '"]') as HTMLElement;
+                if (reject) {
+                    reject.click();
+                }
+            }
+            return true;
+        }
+        if (k === 'e' && pending.kind === 'tool' && !pending.destructive) {
+            e.preventDefault();
+            const edit: HTMLElement = this.threadView.element.querySelector('[data-assist-action="edit-args"][data-id="' + pending.id + '"]') as HTMLElement;
+            if (edit) {
+                edit.click();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private pendingApproval(): { kind: string; id: string; destructive: boolean } {
+        const run: { phase?: string; pendingApprovalToolCallId?: string; pendingInputId?: string } = this.runtime.getState().run;
+        if (!run) {
+            return null;
+        }
+        if (run.phase === 'awaiting_approval' && run.pendingApprovalToolCallId) {
+            const id: string = run.pendingApprovalToolCallId;
+            const card: HTMLElement = this.threadView ? this.threadView.element.querySelector('.e-assist-tool[data-tool-call-id="' + id + '"]') as HTMLElement : null;
+            return { kind: 'tool', id: id, destructive: !!(card && card.getAttribute('data-destructive') === 'true') };
+        }
+        if (run.phase === 'awaiting_plan' && run.pendingInputId) {
+            return { kind: 'plan', id: run.pendingInputId, destructive: false };
+        }
+        return null;
+    }
+
+    private onKeydown(e: KeyboardEvent): void {
+        if (!this.focusInside() || (this.modalPanel && this.modalPanel.hidden && e.key !== 'Escape')) {
+            return;
+        }
+        const mod: boolean = e.ctrlKey || e.metaKey;
+        const text: string = (e.key || '').toLowerCase();
+        const target: HTMLElement = e.target as HTMLElement;
+        const typing: boolean = !!(target && target.closest && target.closest('input, textarea, [contenteditable="true"]'));
+        const rt: Runtime = this.runtime;
+        if (mod && e.shiftKey && text === 'o') {
+            e.preventDefault();
+            this.newChat();
+        } else if (mod && !e.shiftKey && text === 'k' && this.shell) {
+            e.preventDefault();
+            this.dialogs.openSearch();
+        } else if (mod && e.shiftKey && text === 's' && this.shell) {
+            e.preventDefault();
+            // Same breakpoint as the layout: the control's width decides between the docked sidebar and the drawer.
+            if (this.shell.isDocked) {
+                this.shell.toggleSidebar();
+            } else {
+                this.shell.openDrawer();
+            }
+        } else if (mod && e.shiftKey && text === 'c') {
+            const path: MessageNode[] = rt.path();
+            for (let index: number = path.length - 1; index >= 0; index--) {
+                if (path[index as number].role === 'assistant') {
+                    e.preventDefault();
+                    this.ctx.copy(messageText(path[index as number]), this.t('code.copied'));
+                    return;
+                }
+            }
+            e.preventDefault();
+            this.toaster.show(this.t('toast.nothingToCopy'));
+        } else if (mod && e.key === 'ArrowDown') {
+            e.preventDefault();
+            this.threadView.scroll.jump();
+        } else if (e.shiftKey && e.key === 'Escape') {
+            e.preventDefault();
+            this.threadView.composer.focus();
+        } else if (e.key === 'Escape') {
+            if (this.menu.isOpen || e.defaultPrevented) {
+                return;
+            }
+            if (this.drawers.closeAll()) {
+                return;
+            }
+            if (this.shell && this.shell.closeDrawer()) {
+                return;
+            }
+            if (this.modalPanel && !this.modalPanel.hidden && !typing) {
+                this.closeModal();
+                return;
+            }
+            // A destructive approval dialog consumes Escape without a decision and without stopping the run.
+            if (this.dialogs && this.dialogs.isOpen('approval')) {
+                return;
+            }
+            // Only a response of the open conversation (one running in another conversation is stopped there).
+            if (rt.isRunning() && !typing && rt.getState().run.threadId === rt.getState().activeThreadId) {
+                rt.thread.cancelRun();
+            }
+        } else if (!typing && this.applyApprovalShortcut(e, mod, text)) {
+            return;
+        } else if (e.key === '?' && !typing && this.shell) {
+            e.preventDefault();
+            this.dialogs.openShortcuts();
+        }
+    }
+
+    /**
+     * Handles property changes.
+     *
+     * @param {AIAssistViewModel} newProp - New properties.
+     * @param {AIAssistViewModel} oldProp - Old properties.
      * @returns {void}
      * @private
      */
+    /**
+     * Updates existing prompt avatars when `promptIconCss` changes, matching hotfix `updateIcons`.
+     *
+     * @param {string} newCss - New prompt icon classes.
+     * @returns {void}
+     */
+    private updatePromptIcons(newCss: string): void {
+        if (!this.element) {
+            return;
+        }
+        const elements: NodeListOf<Element> = this.element.querySelectorAll('.e-prompt-icon');
+        const classes: string = ('e-prompt-icon e-icons ' + (newCss || '')).trim();
+        for (let index: number = 0; index < elements.length; index++) {
+            const iconElement: Element = elements[index as number];
+            removeClass([iconElement], iconElement.classList.toString().trim().split(' '));
+            addClass([iconElement], classes.split(' '));
+        }
+    }
+
     public onPropertyChanged(newProp: AIAssistViewModel, oldProp?: AIAssistViewModel): void {
+        let rebuild: boolean = false;
+        let refresh: boolean = false;
+        let settingsChanged: boolean = false;
+        let listedChanged: boolean = false;
         for (const prop of Object.keys(newProp)) {
             switch (prop) {
-            case 'width':
-            case 'height':
-                this.setDimension(this.element, this.width, this.height);
+            case 'serverUrl':
+            case 'provider':
+            case 'providers':
+            case 'conversationStorage':
+            case 'persistenceAdapter':
+            case 'layout':
+            case 'views':
+            case 'enableRtl':
+                rebuild = true;
                 break;
-            case 'cssClass':
-                this.updateCssClass(this.element, newProp.cssClass, oldProp.cssClass);
+            case 'locale':
+                this.l10n = new L10n('aiassistview', AGENT_DEFAULT_STRINGS, this.locale);
+                rebuild = true;
                 break;
-            case 'promptIconCss':
-                this.updateIcons(newProp.promptIconCss, true);
+            case 'assistantIcon':
+                // The icon is drawn in the shell, the popup header and every response: rebuild.
+                rebuild = true;
                 break;
-            case 'responseIconCss':
-                this.updateIcons(newProp.responseIconCss);
+            case 'user':
+                // The sidebar's user button is part of the shell: rebuild with the new user.
+                this.runtime.update(this.hostConfig());
+                rebuild = true;
                 break;
-            case 'showHeader':
-                this.updateHeader(this.showHeader, this.toolbarHeader, this.viewWrapper);
-                break;
+            case 'models':
+            case 'connectors':
+            case 'skills':
+            case 'composerTools':
+            case 'trustedLinkDomains':
+            case 'allowCustomConnectors':
+            case 'assistantName':
             case 'promptSuggestions':
-                this.updatePromptSuggestionTemplate();
+            case 'promptSuggestionsHeader':
+            case 'promptSuggestionItemTemplate':
+            case 'agents':
+            case 'budgetSettings':
+                this.runtime.update(this.hostConfig());
+                refresh = true;
                 break;
-            case 'showClearButton':
-                if (this.footerTemplate) { return; }
-                else {
-                    this.updateClearToolbarItemInSettings();
-                    this.updateFooterToolbar();
+            case 'instructions':
+            case 'tools':
+            case 'subAgents':
+            case 'mcpServers':
+            case 'askUser':
+            case 'planning':
+            case 'generativeUi':
+            case 'steering':
+            case 'maxToolRounds':
+            case 'temperature':
+            case 'maxTokens':
+            case 'reasoning':
+            case 'topK':
+            case 'reasoningEffort':
+            case 'webSearch':
+            case 'imageGeneration':
+            case 'followUpSuggestions':
+                // The next request carries the new values; no rebuild. Connectors and agents of the provider follow them.
+                settingsChanged = true;
+                listedChanged = listedChanged || ['tools', 'subAgents', 'mcpServers', 'webSearch', 'imageGeneration'].indexOf(prop) > -1;
+                refresh = true;
+                break;
+            case 'enablePermissionMode':
+                this.runtime.setPermissionModeEnabled(this.enablePermissionMode);
+                if (this.threadView) {
+                    this.threadView.refresh();
+                }
+                refresh = true;
+                break;
+            case 'allowMessageQueue':
+                this.runtime.setOptions({ allowQueue: this.allowMessageQueue });
+                refresh = true;
+                break;
+            case 'attachmentSettings':
+            case 'promptMaxLength':
+                // Validation, the upload URL, the file picker and the drop overlay follow the new settings.
+                this.runtime.update(this.hostConfig());
+                this.runtime.setOptions({ upload: this.uploader() });
+                this.renderDropOverlay();
+                refresh = true;
+                break;
+            case 'contextWindowSettings':
+                refresh = true;
+                break;
+            case 'voiceSettings':
+                // The voice button and session are created with the prompt input.
+                rebuild = true;
+                break;
+            case 'enableSystemNotifications':
+                break;
+            case 'getAuthToken':
+                // Read before every request (`resolveTransport` or an attachment request).
+                break;
+            case 'connectivityCheck':
+                this.runtime.setOptions({
+                    checkConnection: this.connectivityCheck ?
+                        (): Promise<boolean> => this.connectivityCheck() : undefined
+                });
+                break;
+            case 'agentModeSettings': {
+                const child: { properties: AgentModeSettingsModel } =
+                    this.agentModeSettings as unknown as { properties: AgentModeSettingsModel };
+                const stored: AgentModeSettingsModel = child.properties || {};
+                const incoming: AgentModeSettingsModel = Object.assign({}, newProp.agentModeSettings || {}, stored);
+                this.pendingMode = Object.assign({}, this.agentModeSettings, incoming);
+                (this.agentModeSettings as { properties: AgentModeSettingsModel }).properties =
+                    Object.assign({}, (this.agentModeSettings as { properties: AgentModeSettingsModel }).properties, this.pendingMode);
+                this.runtime.update(this.hostConfig());
+                // The runtime raises agentModeChange when the mode changes, and the composer repaints the mode button
+                // from the runtime state on refresh.
+                this.applySelectedMode(false);
+                if (this.threadView) {
+                    this.threadView.refresh();
+                }
+                refresh = true;
+                break;
+            }
+            case 'selectedModel':
+                // Unknown ids are refused (the property goes back); during a response the model applies when it ends.
+                if (this.selectedModel && this.selectedModel !== this.runtime.getState().model) {
+                    this.runtime.model.set(this.selectedModel);
                 }
                 break;
-            case 'promptPlaceholder':
-                this.updatePlaceholder(this.promptPlaceholder);
+            case 'prompts':
+            case 'conversationHistory':
+                this.seed(prop);
+                refresh = true;
                 break;
-            case 'promptSuggestionsHeader': {
-                this.suggestionHeader.innerHTML = this.promptSuggestionsHeader;
-                const suggestionHeaderElem: HTMLElement = this.element.querySelector('.e-suggestions .e-suggestion-header');
-                if (!suggestionHeaderElem) { this.suggestionsElement.append(this.suggestionHeader); }
+            case 'activeConversationId':
+                if (this.activeConversationId && this.activeConversationId !== this.runtime.getState().activeThreadId) {
+                    if (this.drawers) {
+                        this.drawers.closeAll();
+                    }
+                    this.runtime.threads.switchTo(this.activeConversationId);
+                }
                 break;
-            }
-            case 'activeView': {
-                const previousViewIndex: number = this.getIndex(oldProp.activeView);
-                this.updateActiveView(previousViewIndex);
+            case 'activeView':
+                this.setView(this.viewForActiveIndex(this.activeView));
                 break;
-            }
-            case 'enableRtl':
-                this.element.classList[this.enableRtl ? 'add' : 'remove']('e-rtl');
-                if (!isNOU(this.toolbar)) {
-                    this.toolbar.enableRtl = this.enableRtl;
-                    this.toolbar.dataBind();
+            case 'redactSensitiveData':
+                this.runtime.setOptions({ redactSensitiveData: this.redactSensitiveData });
+                refresh = true;
+                break;
+            case 'clientActions':
+                this.runtime.setOptions({ actions: this.clientActions || {} });
+                break;
+            case 'libraryLoaders':
+                rebuild = true;
+                break;
+            case 'colorScheme':
+            case 'width':
+            case 'height':
+            case 'cssClass':
+            case 'showResponseAvatar':
+            case 'autoHideMessageToolbar':
+                if (prop === 'cssClass' && oldProp && oldProp.cssClass) {
+                    for (const child2 of oldProp.cssClass.split(' ')) {
+                        if (child2) {
+                            this.element.classList.remove(child2);
+                        }
+                    }
+                }
+                this.setRootAttributes();
+                this.syncPortal();
+                if (prop === 'colorScheme') {
+                    this.retheme();
                 }
                 break;
             case 'toolbarSettings':
-                this.updateToolbarSettings(oldProp.toolbarSettings);
+                if (newProp.toolbarSettings && Object.prototype.hasOwnProperty.call(newProp.toolbarSettings, 'items')) {
+                    this.headerItemsSet = true;
+                }
+                rebuild = true;
                 break;
+            case 'showConversationHistory':
+            case 'showHeader':
+            case 'allowConversationExport':
+            case 'allowTemporaryChat':
+            case 'enableAttachments':
+            case 'speechToTextSettings':
+                rebuild = true;
+                break;
+            case 'promptPlaceholder':
             case 'footerToolbarSettings':
-                if (newProp.footerToolbarSettings.items || newProp.footerToolbarSettings.toolbarPosition) {
-                    this.updateFooterToolbar();
-                }
-                if (newProp.footerToolbarSettings.toolbarPosition) {
-                    this.updateFooterType(newProp.footerToolbarSettings.toolbarPosition);
-                }
+            case 'showClearButton':
+            case 'footerTemplate':
+                rebuild = true;
                 break;
-            case 'promptToolbarSettings':
-            case 'responseToolbarSettings':
-            case 'prompts':
-                this.isOutputRenderingStop = false;
-                if (this.outputElement) { remove(this.outputElement); }
-                if (this.hasStopResponseButton()) { this.toggleStopRespondingButton(false); }
-                this.aiAssistViewRendered = false;
-                this.latestResponseMinHeight = null;
-                this.regeneratedResponses.clear();
-                this.regeneratedBlocks.clear();
-                this.currentRegeneratedIndex.clear();
-                this.originalResponses.clear();
-                this.originalBlocks.clear();
-                this.isRegenerating = false;
-                this.regeneratingPromptIndex = -1;
-                this.telemetryTooltipsByPrompt.forEach((tip: Tooltip) => {
-                    if (tip) {
-                        tip.destroy();
-                    }
-                });
-                this.telemetryTooltipsByPrompt.clear();
-                this.telemetryReportsByPrompt.clear();
-                this.renderOutputContent(true);
-                this.detachCodeCopyEventHandler();
-                if (this.bannerTemplate) {
-                    this.updateBannerTemplate(this.bannerTemplate);
+            case 'enableScrollToBottom':
+                Object.keys(this.panes).forEach((id: string): void => { this.panes[id as string].scroll.updateIndicator(true); });
+                break;
+            case 'promptIconCss':
+                this.updatePromptIcons(newProp.promptIconCss);
+                if (this.threadView) {
+                    this.threadView.refresh();
                 }
-                this.checkIsScrollable();
-                this.setupViewportFilling();
                 break;
             case 'prompt':
-                if (!this.footerTemplate) {
-                    this.editableTextarea.innerText = this.prompt;
-                    this.refreshTextareaUI();
-                    this.pushToUndoStack(this.prompt);
-                }
-                break;
-            case 'locale':
-                this.updateLocale();
-                break;
-            case 'bannerTemplate': {
-                this.updateBannerTemplate(newProp.bannerTemplate);
-                break;
-            }
-            case 'promptSuggestionItemTemplate': {
-                if (!isNOU(newProp.promptSuggestionItemTemplate)) {
-                    this.updatePromptSuggestionTemplate();
-                }
-                break;
-            }
-            case 'footerTemplate': {
-                this.updateFooterTemplate();
-                break;
-            }
-            case 'enableStreaming': {
-                this.enableStreaming = newProp.enableStreaming;
-                break;
-            }
-            case 'enableAttachments': {
-                if (!this.footerTemplate) {
-                    this.updateAttachmentToolbarItemInSettings();
-                    this.updateFooterToolbar();
-                }
-                break;
-            }
-            case 'responseAnimationTemplate': {
-                this.updateResponseAnimationTemplate(newProp.responseAnimationTemplate);
-                break;
-            }
-            case 'enableScrollToBottom': {
-                if (this.enableScrollToBottom) {
-                    this.bindScroll();
-                }
-                else {
-                    this.unBindScroll();
-                }
-                break;
-            }
-            case 'attachmentSettings':
-                this.updateAttachmentSettings(newProp.attachmentSettings);
-                break;
-            case 'speechToTextSettings':
-                this.handleSTTDynamicChange(newProp.speechToTextSettings, oldProp.speechToTextSettings);
-                break;
-            case 'telemetrySettings': {
-                const next: TelemetrySettingsModel = newProp.telemetrySettings;
-                let prev: TelemetrySettingsModel = null;
-                if (!isNullOrUndefined(oldProp) && !isNullOrUndefined(oldProp.telemetrySettings)) {
-                    prev = oldProp.telemetrySettings;
-                }
-                const nextEnabled: boolean = !!(next && next.enable === true);
-                const prevEnabled: boolean = !!(prev && prev.enable === true);
-
-                if (nextEnabled !== prevEnabled) {
-                    if (nextEnabled) {
-                        this.addTelemetryToolbarForAllResponses();
+                this.applyPrompt(this.prompt, true);
+                // onPropertyChanged runs before the browser paints the new input, so focus on the next frame.
+                if (this.threadView && this.threadView.composer) {
+                    const focusInput: () => void = (): void => {
+                        if (this.threadView && this.threadView.composer) {
+                            this.threadView.composer.focus();
+                        }
+                    };
+                    if (typeof requestAnimationFrame === 'function') {
+                        requestAnimationFrame(focusInput);
                     } else {
-                        this.removeTelemetryToolbarForAllResponses();
+                        setTimeout(focusInput, 0);
                     }
                 }
                 break;
-            }
-            case 'mentions':
-                this.updateMentionObjs();
+            default:
+                refresh = true;
                 break;
             }
         }
+        if (rebuild) {
+            this.teardown(false);
+            this.render();
+            return;
+        }
+        if (settingsChanged) {
+            this.applyProviderSettings(listedChanged);
+        }
+        if (refresh && this.threadView) {
+            this.threadView.refresh();
+            if (this.shell) {
+                this.shell.update(this.runtime.getState());
+            }
+        }
+    }
+
+    /**
+     * Applies a change of the provider settings set on the view: the transport lists its connectors and agents with them,
+     * and the next request carries them.
+     *
+     * @param {boolean} reload - A setting that the provider lists (tools, sub-agents, MCP servers, built-in tools) changed.
+     * @returns {void}
+     */
+    private applyProviderSettings(reload: boolean): void {
+        const tr: Transport = this.activeTransport;
+        if (tr && tr.setSettings) {
+            tr.setSettings(this.providerSettings() || null);
+        }
+        if (!this.runtime) {
+            return;
+        }
+        this.runtime.update(this.hostConfig());
+        if (reload && tr && tr.setSettings) {
+            // Connectors and agents of the provider depend on the settings: ask for its configuration again.
+            this.runtime.reloadConfig();
+        }
+    }
+
+    private teardown(full: boolean): void {
+        // A running response stops while the events are still connected, so `stopRespondingClick` fires (reason `rebuild` or
+        // `destroy`) and the partial answer is saved.
+        if (this.runtime && this.runtime.isRunning()) {
+            this.runtime.thread.cancelRun(full ? 'destroy' : 'rebuild');
+        }
+        for (const userNode of this.unsubs) {
+            userNode();
+        }
+        this.unsubs = [];
+        for (const group of this.globalHandlers) {
+            group.target.removeEventListener(group.type, group.fn, group.capture);
+        }
+        this.globalHandlers = [];
+        if (this.darkObserver) {
+            this.darkObserver.disconnect();
+            this.darkObserver = null;
+        }
+        if (window.speechSynthesis && this.runtime && this.runtime.getState().speakingId) {
+            window.speechSynthesis.cancel();
+        }
+        if (this.runtime) {
+            this.runtime.dispose();
+            this.runtime = null;
+        }
+        // The transport belongs to the runtime just disposed (a rebuild resolves a new one); drop files the composite keeps.
+        if (this.activeTransport instanceof CompositeTransport) {
+            this.activeTransport.dispose();
+        }
+        this.activeTransport = null;
+        this.hostTransport = null;
+        for (const tip of this.tooltips) {
+            tip.destroy();
+        }
+        this.tooltips = [];
+        const parts: { destroy: () => void }[] = [];
+        for (const id of Object.keys(this.panes)) {
+            parts.push(this.panes[id as string]);
+        }
+        if (this.threadView && parts.indexOf(this.threadView) < 0) {
+            parts.push(this.threadView);
+        }
+        parts.push(this.shell, this.connectorsView, this.menu, this.toaster, this.dialogs, this.drawers, this.popovers, this.hydrator);
+        for (const part of parts) {
+            if (part) {
+                part.destroy();
+            }
+        }
+        this.panes = {};
+        this.paneGrid = null;
+        this.threadView = null;
+        this.shell = null;
+        this.connectorsView = null;
+        this.customViews = {};
+        this.viewName = 'chat';
+        this.modalPanel = null;
+        this.modalTempBtn = null;
+        this.launcher = null;
+        if (this.portal && this.portal.parentNode) {
+            this.portal.parentNode.removeChild(this.portal);
+        }
+        this.portal = null;
+        clearTitleSignal(this.element.id);
+        this.clearTemplate();
+        this.element.innerHTML = '';
+        if (full) {
+            this.element.classList.remove('e-assist-root');
+            for (const a of ['data-assist-color-scheme', 'data-assist-layout', 'data-assist-avatars', 'data-assist-auto-hide', 'dir', 'style']) {
+                this.element.removeAttribute(a);
+            }
+        }
+    }
+
+    /**
+     * Destroys the component: aborts the active run, removes listeners and child controls.
+     *
+     * @returns {void}
+     */
+    /**
+     * Shows one thread view per open pane. One pane keeps the plain chat DOM; a second pane builds the split grid.
+     *
+     * @param {RuntimeState} st - Current state.
+     * @returns {void}
+     */
+    private syncPanes(st: RuntimeState): void {
+        if (!this.chatSection) {
+            return;
+        }
+        const ids: string[] = st.panes && st.panes.length ? st.panes : [st.activeThreadId];
+        if (ids.length < 2) {
+            this.singlePaneThreadId = ids[0];
+            this.collapseSplit(ids[0]);
+            return;
+        }
+        if (!this.paneGrid && this.threadView) {
+            // The open conversation becomes the first pane. Its thread view stays the same node.
+            const previousView: ThreadView = this.threadView;
+            const firstId: string = this.singlePaneThreadId || previousView.threadId || ids[0];
+            previousView.threadId = firstId;
+            this.panes = {};
+            this.panes[firstId as string] = previousView;
+            this.threadView = null;
+        }
+        if (this.shell) {
+            this.shell.setSplitView(true);
+        }
+        this.ensureSplit(ids);
+        this.singlePaneThreadId = null;
+        const known: { [id: string]: boolean } = {};
+        let index: number = 0;
+        for (index = 0; index < ids.length; index++) {
+            const id: string = ids[index as number];
+            known[id as string] = true;
+            if (!this.panes[id as string]) {
+                this.panes[id as string] = this.paneView(id);
+            }
+        }
+        const open: string[] = Object.keys(this.panes);
+        for (index = 0; index < open.length; index++) {
+            const id: string = open[index as number];
+            if (!known[id as string]) {
+                const view: ThreadView = this.panes[id as string];
+                const pane: HTMLElement = view.element.parentElement;
+                view.destroy();
+                if (view.element.parentElement) {
+                    view.element.parentElement.removeChild(view.element);
+                }
+                if (pane && pane.parentElement === this.paneGrid) {
+                    pane.parentElement.removeChild(pane);
+                }
+                delete this.panes[id as string];
+            }
+        }
+        this.threadView = this.panes[st.activeThreadId as string] || this.threadView;
+        this.paneGrid.setAttribute('data-panes', String(ids.length));
+        for (index = 0; index < ids.length; index++) {
+            const view: ThreadView = this.panes[ids[index as number] as string];
+            view.threadId = ids[index as number];
+            const pane: HTMLElement = view.element.parentElement;
+            const hasPaneCard: boolean = !!pane && pane.parentElement === this.paneGrid &&
+                pane.classList.contains('e-assist-split-pane') &&
+                pane.getAttribute('data-pane') === ids[index as number] &&
+                !!pane.querySelector('.e-assist-header .e-assist-header-title') &&
+                !!pane.querySelector('.e-assist-header [data-assist-action="close-pane"]');
+            if (!hasPaneCard) {
+                if (pane && pane.parentElement === this.paneGrid && pane.classList.contains('e-assist-split-pane')) {
+                    this.paneGrid.removeChild(pane);
+                }
+                this.paneGrid.appendChild(this.paneCard(ids[index as number], view));
+            }
+            const currentPane: HTMLElement = view.element.parentElement;
+            currentPane.hidden = false;
+            currentPane.setAttribute('data-split-focus', ids[index as number] === st.activeThreadId ? 'true' : 'false');
+            const current: HTMLElement = this.paneGrid.children[index as number] as HTMLElement;
+            if (current !== currentPane) {
+                this.paneGrid.insertBefore(currentPane, current || null);
+            }
+        }
+        this.syncPaneHeaders(st);
+    }
+
+    /**
+     * Builds the split grid the first time a second pane opens, creating each pane fresh.
+     *
+     * @param {string[]} ids - Open pane ids.
+     * @returns {void}
+     */
+    private ensureSplit(ids: string[]): void {
+        if (this.paneGrid) {
+            return;
+        }
+        this.paneGrid = h('div', 'e-assist-split', { 'data-panes': String(ids.length) });
+        this.chatSection.appendChild(this.paneGrid);
+        let index2: number = 0;
+        for (index2 = 0; index2 < ids.length; index2++) {
+            const id: string = ids[index2 as number];
+            if (!this.panes[id as string]) {
+                this.panes[id as string] = this.paneView(id);
+            }
+            const view: ThreadView = this.panes[id as string];
+            const pane: HTMLElement = view.element.parentElement;
+            if (!pane || !pane.classList.contains('e-assist-split-pane') || pane.getAttribute('data-pane') !== id) {
+                this.paneGrid.appendChild(this.paneCard(id, view));
+            }
+        }
+    }
+
+    /**
+     * Returns to the plain chat DOM when the last extra pane closes.
+     *
+     * @param {string} id - The conversation that stays open.
+     * @returns {void}
+     */
+    private collapseSplit(id: string): void {
+        const keep: ThreadView = (id && this.panes[id as string]) || this.threadView;
+        const gone: string[] = Object.keys(this.panes);
+        let index3: number = 0;
+        for (index3 = 0; index3 < gone.length; index3++) {
+            const pid: string = gone[index3 as number];
+            if (this.panes[pid as string] !== keep) {
+                const view: ThreadView = this.panes[pid as string];
+                view.destroy();
+                if (view.element.parentElement) {
+                    view.element.parentElement.removeChild(view.element);
+                }
+            }
+        }
+        const nextPanes: { [paneId: string]: ThreadView } = {};
+        if (keep) {
+            keep.threadId = null;
+            nextPanes[id as string] = keep;
+            this.threadView = keep;
+        }
+        this.panes = nextPanes;
+        if (this.paneGrid && this.paneGrid.parentElement) {
+            this.paneGrid.parentElement.removeChild(this.paneGrid);
+        }
+        this.paneGrid = null;
+        if (keep && this.chatSection && keep.element.parentElement !== this.chatSection) {
+            this.chatSection.appendChild(keep.element);
+        }
+        if (this.shell) {
+            this.shell.setSplitView(false);
+        }
+    }
+
+    /**
+     * A thread view bound to one conversation.
+     *
+     * @param {string} id - Conversation id.
+     * @returns {ThreadView} The view.
+     */
+    private paneView(id: string): ThreadView {
+        const view: ThreadView = new ThreadView(this.ctx, this.menu);
+        view.threadId = id;
+        view.update(this.runtime.getState(), true);
+        return view;
+    }
+
+    /**
+     * Pane card: the same header as the main chat (title menu, toolbar) plus the conversation.
+     *
+     * @param {string} id - Conversation id.
+     * @param {ThreadView} view - The conversation.
+     * @returns {HTMLElement} Pane element.
+     */
+    private paneCard(id: string, view: ThreadView): HTMLElement {
+        const pane: HTMLElement = h('div', 'e-assist-split-pane', { 'data-pane': id });
+        if (this.paneGrid && this.paneGrid.childElementCount) {
+            pane.setAttribute('data-entering', 'true');
+            requestAnimationFrame((): void => {
+                requestAnimationFrame((): void => pane.removeAttribute('data-entering'));
+            });
+        }
+        const st: RuntimeState = this.runtime.getState();
+        const th: ThreadState = st.threads[id as string];
+        const title: HTMLElement = h('span', 'e-assist-header-title-text', null, [th ? this.runtime.threadTitle(th) : '']);
+        const titleBtn: HTMLElement = h('button', 'e-assist-header-title', {
+            type: 'button', 'data-assist-action': 'title-menu', 'aria-haspopup': 'menu', 'aria-expanded': 'false'
+        }, [title, icon('chevron-down', 'sm')]);
+        const openThisPane: () => void = (): void => {
+            if (this.runtime.getState().activeThreadId !== id) {
+                this.runtime.focusPane(id);
+            }
+        };
+        titleBtn.addEventListener('click', (ev: MouseEvent): void => {
+            ev.stopPropagation();
+            openThisPane();
+            this.shell.openThreadMenu(titleBtn, id);
+        });
+        const close: HTMLElement = iconButton('close', this.t('threadList.closePane'), { 'data-assist-action': 'close-pane' });
+        close.addEventListener('pointerdown', (ev: PointerEvent): void => {
+            ev.preventDefault();
+            ev.stopPropagation();
+        });
+        close.addEventListener('click', (ev: MouseEvent): void => {
+            ev.stopPropagation();
+            this.runtime.closePane(id);
+        });
+        const tools: HTMLElement[] = [h('span', 'e-assist-grow')];
+        if (this.view().showTemporaryChat) {
+            const temp: HTMLElement = iconButton('temporary-chat', this.t('app.temporaryChat'), { 'data-assist-action': 'temporary', 'aria-pressed': 'false' });
+            temp.addEventListener('click', (ev: MouseEvent): void => {
+                ev.stopPropagation();
+                openThisPane();
+                this.drawers.closeAll();
+                this.runtime.threads.setTemporary(!this.runtime.getState().temporary);
+            });
+            tools.push(temp);
+        }
+        if (this.view().showExportMenu) {
+            const exp: HTMLElement = iconButton('export', this.t('app.export'), { 'data-assist-action': 'export', 'aria-haspopup': 'menu', 'aria-expanded': 'false' });
+            exp.addEventListener('click', (ev: MouseEvent): void => {
+                ev.stopPropagation();
+                openThisPane();
+                openExportMenu(this.ctx, this.menu, exp);
+            });
+            tools.push(exp);
+        }
+        tools.push(close);
+        const header: HTMLElement = h('header', 'e-assist-header', null, [titleBtn].concat(tools));
+        pane.addEventListener('pointerdown', (ev: PointerEvent): void => {
+            if (!(ev.target as HTMLElement).closest('button, a, input, textarea, [data-assist-action]')) {
+                openThisPane();
+            }
+        });
+        pane.addEventListener('focusin', (): void => openThisPane());
+        pane.appendChild(header);
+        pane.appendChild(view.element);
+        return pane;
+    }
+
+    /**
+     * Refreshes the title of every pane card from its conversation.
+     *
+     * @param {RuntimeState} st - Current state.
+     * @returns {void}
+     */
+    private syncPaneHeaders(st: RuntimeState): void {
+        if (!this.paneGrid) {
+            return;
+        }
+        const cards: HTMLElement[] = Array.prototype.slice.call(this.paneGrid.querySelectorAll('.e-assist-split-pane'));
+        let index: number = 0;
+        for (index = 0; index < cards.length; index++) {
+            const card: HTMLElement = cards[index as number];
+            const paneId: string = card.getAttribute('data-pane');
+            const th: ThreadState = paneId ? st.threads[paneId as string] : null;
+            const header: HTMLElement = card.firstElementChild as HTMLElement;
+            const text: HTMLElement = header ? header.querySelector('.e-assist-header-title-text') as HTMLElement : null;
+            const title: string = th ? this.runtime.threadTitle(th) : '';
+            if (text && text.textContent !== title) {
+                text.textContent = title;
+            }
+        }
+    }
+
+    /**
+     * Opens a history-list chat beside the pane where its row is dropped.
+     *
+     * @param {HTMLElement} grid - Pane grid, or the single chat before a split exists.
+     * @returns {void}
+     */
+    private bindSplitDrop(grid: HTMLElement): void {
+        const highlight: HTMLElement = h('div', 'e-assist-split-drop', { 'data-edge': '', 'aria-hidden': 'true', hidden: true }, [
+            h('span', 'e-assist-split-drop-label', null, [this.t('threadList.splitView')])
+        ]);
+        const surface: () => HTMLElement = (): HTMLElement => this.chatSection;
+        const over: { edge: 'left' | 'right' | 'bottom'; before: string; place: 'before' | 'after' } = {
+            edge: 'right', before: null, place: 'after'
+        };
+        const hide: () => void = (): void => {
+            highlight.hidden = true;
+            over.edge = 'right';
+            over.before = null;
+            over.place = 'after';
+        };
+        grid.addEventListener('dragover', (e: DragEvent): void => {
+            const transfer: DataTransfer = e.dataTransfer;
+            if (!transfer || !transfer.types || transfer.types.indexOf('text/plain') < 0) {
+                return;
+            }
+            e.preventDefault();
+            const dropSurface: HTMLElement = surface();
+            if (highlight.parentElement !== dropSurface) {
+                dropSurface.appendChild(highlight);
+            }
+            const surfaceBox: ClientRect = dropSurface.getBoundingClientRect();
+            const paneIds: string[] = (this.runtime.getState().panes || [this.runtime.getState().activeThreadId]).slice();
+            if (this.paneGrid && paneIds.length >= 3) {
+                const gridBox: ClientRect = this.paneGrid.getBoundingClientRect();
+                const bottomHeight: number = gridBox.height / 2;
+                if (paneIds.length === 3 || e.clientY >= gridBox.bottom - bottomHeight) {
+                    over.edge = 'bottom';
+                    over.before = null;
+                    over.place = 'after';
+                    highlight.hidden = false;
+                    highlight.setAttribute('data-edge', over.edge);
+                    highlight.style.left = (gridBox.left - surfaceBox.left) + 'px';
+                    highlight.style.top = (gridBox.bottom - surfaceBox.top - bottomHeight) + 'px';
+                    highlight.style.width = gridBox.width + 'px';
+                    highlight.style.height = bottomHeight + 'px';
+                    return;
+                }
+            }
+            let targetBox: ClientRect = surfaceBox;
+            let rowIds: string[] = paneIds;
+            if (this.paneGrid && this.paneGrid.childElementCount) {
+                const cards: HTMLElement[] = Array.prototype.slice.call(this.paneGrid.querySelectorAll('.e-assist-split-pane'));
+                const rows: { top: number; bottom: number; left: number; right: number; items: { id: string; left: number }[] }[] = [];
+                let index: number;
+                for (index = 0; index < cards.length; index++) {
+                    const card: HTMLElement = cards[index as number];
+                    const rect: ClientRect = card.getBoundingClientRect();
+                    let row: { top: number; bottom: number; left: number; right: number; items: { id: string; left: number }[] } = null;
+                    let index2: number;
+                    for (index2 = 0; index2 < rows.length; index2++) {
+                        if (Math.abs(rows[index2 as number].top - rect.top) < 1) {
+                            row = rows[index2 as number];
+                            break;
+                        }
+                    }
+                    if (!row) {
+                        row = { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, items: [] };
+                        rows.push(row);
+                    }
+                    row.top = Math.min(row.top, rect.top);
+                    row.bottom = Math.max(row.bottom, rect.bottom);
+                    row.left = Math.min(row.left, rect.left);
+                    row.right = Math.max(row.right, rect.right);
+                    row.items.push({ id: card.getAttribute('data-pane'), left: rect.left });
+                }
+                if (rows.length) {
+                    const target: HTMLElement = e.target as HTMLElement;
+                    const pane: HTMLElement = target && target.closest ? target.closest('.e-assist-split-pane') as HTMLElement : null;
+                    let selected: typeof rows[0] = null;
+                    if (pane && this.paneGrid.contains(pane)) {
+                        const paneTop: number = pane.getBoundingClientRect().top;
+                        for (index = 0; index < rows.length; index++) {
+                            if (Math.abs(rows[index as number].top - paneTop) < 1) {
+                                selected = rows[index as number];
+                                break;
+                            }
+                        }
+                    }
+                    if (!selected) {
+                        let distance: number = Number.MAX_VALUE;
+                        for (index = 0; index < rows.length; index++) {
+                            const candidate: typeof rows[0] = rows[index as number];
+                            const nextDistance: number = e.clientY < candidate.top ? candidate.top - e.clientY :
+                                e.clientY > candidate.bottom ? e.clientY - candidate.bottom : 0;
+                            if (nextDistance < distance) {
+                                selected = candidate;
+                                distance = nextDistance;
+                            }
+                        }
+                    }
+                    selected.items.sort((a: { id: string; left: number }, b: { id: string; left: number }): number => a.left - b.left);
+                    targetBox = {
+                        left: selected.left, top: selected.top, right: selected.right, bottom: selected.bottom,
+                        width: selected.right - selected.left, height: selected.bottom - selected.top
+                    } as ClientRect;
+                    rowIds = selected.items.map((item: { id: string; left: number }): string => item.id);
+                }
+            }
+            const x: number = (e.clientX - targetBox.left) / (targetBox.width || 1);
+            over.edge = x < 0.5 ? 'left' : 'right';
+            over.before = over.edge === 'left' ? rowIds[0] : rowIds[rowIds.length - 1];
+            over.place = over.edge === 'left' ? 'before' : 'after';
+            highlight.hidden = false;
+            highlight.setAttribute('data-edge', over.edge);
+            highlight.style.left = (targetBox.left - surfaceBox.left + (over.edge === 'right' ? targetBox.width / 2 : 0)) + 'px';
+            highlight.style.top = (targetBox.top - surfaceBox.top) + 'px';
+            highlight.style.width = (targetBox.width / 2) + 'px';
+            highlight.style.height = targetBox.height + 'px';
+        });
+        grid.addEventListener('dragleave', (e: DragEvent): void => {
+            if (!surface().contains(e.relatedTarget as Node)) {
+                hide();
+            }
+        });
+        grid.addEventListener('drop', (e: DragEvent): void => {
+            const transfer: DataTransfer = e.dataTransfer;
+            const id: string = transfer ? transfer.getData('text/plain') : '';
+            const state: RuntimeState = this.runtime.getState();
+            const existingId: string = state.panes && state.panes.length ? state.panes[0] :
+                this.singlePaneThreadId || state.activeThreadId;
+            const panes: string[] = state.panes && state.panes.length ? state.panes : (existingId ? [existingId] : []);
+            const edge: 'left' | 'right' | 'bottom' = over.edge;
+            const beside: string = edge === 'bottom' ? undefined : over.before && panes.indexOf(over.before) >= 0 ? over.before :
+                edge === 'left' ? panes[0] : panes[panes.length - 1];
+            const place: 'before' | 'after' = over.place;
+            hide();
+            if (id && this.runtime.getState().threads[id as string]) {
+                e.preventDefault();
+                if (!this.runtime.openPane(id, beside, place)) {
+                    this.toaster.show(this.t('threadList.splitViewFull'));
+                }
+            }
+        });
+    }
+
+    public destroy(): void {
+        this.registeredTools.clear();
+        this.teardown(true);
+        super.destroy();
     }
 }

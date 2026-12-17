@@ -1,18 +1,20 @@
-import { compile, createElement, DragEventArgs, enableRtl, getComponent, L10n, SanitizeHtmlHelper } from '@syncfusion/ej2-base';
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { compile, createElement, DragEventArgs, getComponent, L10n, SanitizeHtmlHelper } from '@syncfusion/ej2-base';
 import { Droppable, DropEventArgs, Draggable } from '@syncfusion/ej2-base';
 import { Tab, TabItemModel, SelectEventArgs, Toolbar } from '@syncfusion/ej2-navigations';
 import { Message } from '@syncfusion/ej2-notifications';
-import { PaletteComponent } from '../../types/form-schema';
+import { isPageNode, PaletteComponent } from '../../types/form-schema';
 import { CustomFormTemplate, ToolboxCategory } from '../../model/base';
+import { DesignToolbarSettings } from '../../model/design-toolbar-settings';
 import { FormFieldWrapper, FormFieldWrapperProps } from './form-field-wrapper';
 import { FormBuilder } from '../../form-builder';
-import { renderFormField } from '@syncfusion/ej2-form-renderer';
+import { FieldDataType, renderFormField } from '@syncfusion/ej2-form-renderer';
 import { defaultFormSchema, isDefaultFormSchema } from '../../context/default-form-schema';
-import { EditorToolbar } from './editor-toolbar';
+import { EditorPageNavigationItem, EditorToolbar } from './editor-toolbar';
 import { ListBoxPane, ListBoxPaneOwners } from './listbox-pane';
 import { JsonViewer, JsonViewerOwners } from './json-viewer';
 import { PreviewPane, PreviewPaneOwners } from './preview-pane';
-import { Button } from '@syncfusion/ej2-buttons';
+import { Button, RadioButton } from '@syncfusion/ej2-buttons';
 import { Dialog } from '@syncfusion/ej2-popups';
 import { FormRenderer, FormSchema } from '@syncfusion/ej2-form-renderer';
 import { Grid } from '@syncfusion/ej2-grids';
@@ -25,7 +27,12 @@ import { generateId, generateName, splitSchema, inferTypeFromWidget } from '@syn
 import { splitWidths, FormNode, StaticHtmlRenderer } from '@syncfusion/ej2-form-renderer';
 import { FormDropZoneIconSvg } from '../icons/component-icons';
 import { importSplitSchemas } from '../../import/schema-import-utils';
+import { INLINE_TEXT_SELECTORS, InlineTextSelectorRule } from '../../utils/inline-editing-selectors';
+import { InlineEditingHost } from '../../inline-editing';
+import { CanvasOptionsEditor } from '../../utils/canvas-options-editor';
 import { RichTextEditor } from '@syncfusion/ej2-richtexteditor';
+import { AIAssistantSettingsModel } from '../../model/base-model';
+import { DesignToolbarSettingsModel } from '../../model/design-toolbar-settings-model';
 
 
 /** @private */
@@ -33,6 +40,13 @@ type NestedChildContainer = 'panel' | 'table' | 'tabs';
 
 /** @private */
 type NestedChildClass = 'panel-child-field-draggable' | 'table-cell-child-draggable' | 'tab-child-field-draggable';
+
+/** @private */
+type PageRenderNode = FormNode & {
+    pageTitle?: string;
+    pageSubtitle?: string;
+    parentPath?: string;
+};
 
 /** @private */
 export interface MainSectionProps {
@@ -44,6 +58,7 @@ export interface MainSectionProps {
     locale?: string;
     enablePreview?: boolean;
     hasClipboardData?: boolean;
+    designToolbarSettings?: DesignToolbarSettings;
     onDrop: (
         component: FormNode,
         dropTargetIndex?: number | null,
@@ -64,9 +79,20 @@ export interface MainSectionProps {
         newChildren: FormNode[],
         cellInfo?: { row?: number; col?: number; tabIndex?: number }
     ) => void;
+    onCrossContainerMove?: (
+        component: FormNode,
+        fromLocation: { parentId: string | null; cellInfo?: { row?: number; col?: number; tabIndex?: number }; index: number },
+        toLocation: {
+            parentId: string | null;
+            cellInfo?: { row?: number; col?: number; tabIndex?: number };
+            index: number | null;
+            dropPosition?: 'before' | 'after' | null;
+        }
+    ) => void;
     onDelete: (fieldId: string, isReordering?: boolean) => void;
     onEdit: (fieldId: string) => void;
     onCopy: (field: FormNode) => void;
+    onDuplicate?: (field: FormNode) => void;
     onPaste: (targetFieldId: string) => void;
     onSwitchWidget?: (fieldId: string, newWidgetType: string) => void;
     onMoveUp?: (fieldId: string) => void;
@@ -90,6 +116,25 @@ export interface MainSectionProps {
     onDropBatchEnd?: () => void;
     onReset?: () => void;
     onCopySchema: () => void;
+    onApplySchema?: (jsonText: string) => void;
+    onAddPage?: () => void;
+    onPreviewStateChanged?: (isOpen: boolean) => void;
+    onUndo?: () => void;
+    onRedo?: () => void;
+    onResizeComplete?: (args: {
+        fieldId: string;
+        startClientX: number;
+        endClientX: number;
+        startWidth: number;
+        containerWidth: number;
+    }) => void;
+    canUndo?: boolean;
+    canRedo?: boolean;
+    aiAssistanceInjected?: boolean;
+    aiAssistantSettings?: AIAssistantSettingsModel;
+    aiAssistanceLabel?: string;
+    aiAssistantOpen?: boolean;
+    onToggleAiAssistant?: () => void;
     /**
      * The owning `FormBuilder` instance. The `FormFieldWrapper` consults
      * this to resolve the matching `ToolboxItemSettings` for the field
@@ -158,6 +203,7 @@ export class MainSection {
         gridRefs: Map<string, any>;
         preservedNodes: PreservedNode[];
     };
+    private pageToggleButtons: Button[];
     private dropTargetIndex: number | null;
     private dropPosition: 'before' | 'after' | null;
     private draggedComponentInfo: { id: string; containerId: string } | null;
@@ -172,6 +218,7 @@ export class MainSection {
     private nestedDropTargetIndex: number | null;
     private nestedDropPosition: 'before' | 'after' | null;
     private activeTabIndices: Map<string, number>;
+    private collapsedPageIds: Set<string>;
     private initialDragY: number | null;
     private currentDragY: number | null;
     private isDraggingFromPalette: boolean;
@@ -188,8 +235,10 @@ export class MainSection {
     private toolbarHost: HTMLElement | null;
     private editorToolbar: EditorToolbar | null;
     private showSplitView: boolean;
-    private isPreviewOpen: boolean;
+    /** @private */
+    public isPreviewOpen: boolean;
     private isListBoxPaneOpen: boolean;
+    private activePageListBoxPaneId: string | null;
     private addFieldMessageWrapper: HTMLElement | null;
     private addFieldMessage: Message | null;
     private listboxPane: ListBoxPane | null;
@@ -204,10 +253,11 @@ export class MainSection {
     private handlers: {
         handleDrop: (args: DropEventArgs) => void;
         handleDragOver: (e: Event) => void;
-        handleDragLeave: (e: Event) => void;
-        handleNestedDrop: (parentId: string, cellInfo: { row: number; col: number; tabIndex?: number } | undefined, parentPath?: string) => void;
+        handleDragLeave: () => void;
+        handleNestedDrop: (parentId: string, cellInfo: { row: number; col: number; tabIndex?: number }
+        | undefined, parentPath?: string) => void;
         handleNestedDragOver: (e: Event, panelId: string) => void;
-        handleNestedDragLeave: (e: Event) => void;
+        handleNestedDragLeave: () => void;
         openListBoxPane: () => void;
         closeListBoxPane: () => void;
         onListBoxSelect: (component: PaletteComponent) => void;
@@ -222,8 +272,10 @@ export class MainSection {
         nestedDragStop: (args: any, containerClass: string) => void;
         handleMoveUp: (fieldId: string) => void;
         handleMoveDown: (fieldId: string) => void;
-        handleNestedMoveUp: (fieldId: string, parentId: string, parentPath: string, cellInfo?: { row?: number; col?: number; tabIndex?: number }) => void;
-        handleNestedMoveDown: (fieldId: string, parentId: string, parentPath: string, cellInfo?: { row?: number; col?: number; tabIndex?: number }) => void;
+        handleNestedMoveUp: (fieldId: string, parentId: string, parentPath: string,
+            cellInfo?: { row?: number; col?: number; tabIndex?: number }) => void;
+        handleNestedMoveDown: (fieldId: string, parentId: string, parentPath: string,
+            cellInfo?: { row?: number; col?: number; tabIndex?: number }) => void;
         findComponentById: (id: string) => FormNode | null;
         isIdInSubtree: (root: FormNode, id: string) => boolean;
         findDropTarget: (cursorY: number, selector: string, container?: Element | null) => DropTargetResult;
@@ -238,12 +290,13 @@ export class MainSection {
     constructor(host: HTMLElement, props: MainSectionProps, l10n: L10n) {
         this.host = host;
         this.props = props;
-        this.parent = props.parent;
+        this.parent = props.parent as Element;
         this.l10n = l10n;
         this.rootEl = null;
         this.formAreaEl = null;
         this.cachedFields = new Map<string, CachedField>();
         this.renderedInstances = [];
+        this.pageToggleButtons = [];
         this.owners = {
             droppables: [],
             draggables: [],
@@ -277,6 +330,7 @@ export class MainSection {
         this.nestedDropTargetIndex = null;
         this.nestedDropPosition = null;
         this.activeTabIndices = new Map<string, number>();
+        this.collapsedPageIds = new Set<string>();
         this.addFieldMessageWrapper = null;
         this.addFieldMessage = null;
         this.listboxPane = null;
@@ -304,6 +358,7 @@ export class MainSection {
         this.editorToolbar = null;
         this.showSplitView = false;
         this.isPreviewOpen = false;
+        this.activePageListBoxPaneId = null;
         this.handlers = {
             handleDrop: this.handleDrop.bind(this),
             handleDragOver: this.handleDragOver.bind(this),
@@ -352,7 +407,7 @@ export class MainSection {
         this.cacheFields(changedFieldId, refreshCachedFields);
         this.disposeChildren();
         this.renderedInstances = [];
-        if (this.props.formBuilder.isReact && this.props.formBuilder.portals) {
+        if (this.props.formBuilder && this.props.formBuilder.isReact && this.props.formBuilder.portals) {
             (this.props.formBuilder as any).renderReactTemplates();
         }
         if (!this.formAreaEl) {
@@ -388,8 +443,11 @@ export class MainSection {
         this.notifyFormIdInvalidation(safe);
         this.disposeCachedFields();
         (this.currentSchema.components || []).forEach((component: FormNode) => {
-            this.refreshRenderedComponent(component, this.rootEl);
+            this.refreshRenderedComponent(component, this.rootEl as HTMLElement);
         });
+        if (this.props.formBuilder && this.props.formBuilder.enableInlineEditing) {
+            this.bindInlineEditableNodes();
+        }
         if (this.rootEl) {
             this.rootEl.scrollTop = scrollTop;
             this.rootEl.scrollLeft = scrollLeft;
@@ -399,7 +457,11 @@ export class MainSection {
     private refreshRenderedComponent(component: FormNode, rendered: HTMLElement): void {
         let componentRoot: HTMLElement = rendered;
         if (component.type === 'tabs') {
-            componentRoot = rendered.querySelector(`#${component.id}.e-control.e-tab`) as HTMLElement || rendered;
+            componentRoot = rendered.querySelector('.e-control.e-tab') as HTMLElement || rendered;
+            const tabInstance: Tab = getComponent(componentRoot, 'tab') as Tab;
+            if (tabInstance) {
+                tabInstance.refreshOverflow();
+            }
         } else {
             componentRoot = rendered.querySelector(`[data-field-id="${component.id}"]`) as HTMLElement || rendered;
         }
@@ -426,7 +488,7 @@ export class MainSection {
             });
         }
         if (component.tabItems) {
-            component.tabItems.forEach((tab) => {
+            component.tabItems.forEach((tab: any) => {
                 if (tab.content) {
                     tab.content.forEach((child: FormNode) => this.refreshRenderedComponent(child, rendered));
                 }
@@ -454,16 +516,16 @@ export class MainSection {
             if (hostElement && hostElement.parentNode) {
                 try {
                     hostElement.parentNode.removeChild(hostElement);
-                } catch (e) {
-                }
+                } catch (e) { /*swollow*/ }
             }
         }
     }
 
+    // eslint-disable-next-line valid-jsdoc
     /** @private */
     public destroy(): void {
         this.disposeCachedFields();
-        if (this.props.formBuilder.isReact || this.props.formBuilder.isAngular) {
+        if (this.props.formBuilder && (this.props.formBuilder.isReact || this.props.formBuilder.isAngular)) {
             (this.props.formBuilder as any).clearTemplate();
         }
         this.renderedInstances.forEach((inst: any) => {
@@ -485,6 +547,7 @@ export class MainSection {
         this.rootEl = null;
         this.formAreaEl = null;
         this.activeTabIndices.clear();
+        this.collapsedPageIds.clear();
         if (this.rootCloneHost) {
             this.rootCloneHost.style.display = 'none';
             this.rootCloneHost.style.opacity = '0';
@@ -526,7 +589,7 @@ export class MainSection {
             } catch (e) {
                 /* ignore */
             }
-            var msgIdx: number = this.owners.messages.indexOf(this.addFieldMessage);
+            const msgIdx: number = this.owners.messages.indexOf(this.addFieldMessage);
             if (msgIdx >= 0) {
                 this.owners.messages.splice(msgIdx, 1);
             }
@@ -593,6 +656,7 @@ export class MainSection {
         this.clearAllDragVisuals();
     }
 
+    // eslint-disable-next-line jsdoc/require-param, jsdoc/require-returns, valid-jsdoc
     /** @private */
     public static isDefaultFormSchema(schema: FormSchema | null | undefined): boolean {
         return isDefaultFormSchema(schema);
@@ -604,6 +668,7 @@ export class MainSection {
             return '500px';
         }
         const widthValue: string = String(width).trim();
+        // eslint-disable-next-line security/detect-unsafe-regex
         const percentage: RegExpMatchArray | null = widthValue.match(/^([0-9]+(?:\.[0-9]+)?)%$/);
         return percentage && parseFloat(percentage[1]) > 100 ? '100%' : widthValue;
     }
@@ -675,27 +740,56 @@ export class MainSection {
         }
     }
 
-    private renderToolbar(schema: FormSchema): void {
+    // eslint-disable-next-line jsdoc/require-param, valid-jsdoc
+    /** @private */
+    public renderToolbar(schema: FormSchema): void {
         if (!this.toolbarHost) {
             return;
         }
-        const toolbarOptions = {
+        const toolbarSettings: DesignToolbarSettingsModel = this.props.designToolbarSettings || {};
+        const toolbarOptions: any = {
             enablePreview: this.props.enablePreview,
             isDefaultSchema: MainSection.isDefaultFormSchema(schema),
             enableRtl: this.props.enableRtl,
             showSplitView: this.showSplitView,
             isPreviewOpen: this.isPreviewOpen,
+            orientation: toolbarSettings.orientation || 'Horizontal',
+            position: toolbarSettings.position || 'BottomCenter',
+            isPageMode: this.isPageMode(),
+            allPagesCollapsed: this.areAllPagesCollapsed(),
+            pages: this.getPageNavigationItems(),
+            onNavigateToPage: this.scrollToPage.bind(this),
+            onToggleAllPages: this.handleToggleAllPages.bind(this),
             onCopySchema: this.handleCopySchema.bind(this),
             onReset: this.handleReset.bind(this),
             onShowBuild: this.handleShowBuild.bind(this),
             onShowJson: this.handleShowJson.bind(this),
-            onShowPreview: this.handleShowPreview.bind(this)
+            onShowPreview: this.handleShowPreview.bind(this),
+            onAddPage: this.props.onAddPage,
+            onUndo: this.props.onUndo,
+            onRedo: this.props.onRedo,
+            canUndo: this.props.canUndo,
+            canRedo: this.props.canRedo,
+            aiAssistanceInjected: !!this.props.aiAssistanceInjected,
+            aiAssistantSettings: this.props.aiAssistantSettings,
+            aiAssistanceLabel: this.props.aiAssistanceLabel || 'AI Assistance',
+            aiAssistantOpen: !!this.props.aiAssistantOpen,
+            onToggleAiAssistant: this.props.onToggleAiAssistant || (() => undefined)
         };
         if (!this.editorToolbar) {
             this.editorToolbar = new EditorToolbar(this.toolbarHost, toolbarOptions, this.l10n, this.owners);
-            return;
         }
-        this.editorToolbar.render(toolbarOptions);
+        else {
+            this.editorToolbar.render(toolbarOptions);
+        }
+        this.requestToolbarReposition();
+    }
+
+    private requestToolbarReposition(): void {
+        const fb: any = this.props && this.props.formBuilder;
+        if (fb && typeof fb.repositionToolbar === 'function') {
+            fb.repositionToolbar();
+        }
     }
 
     private handleReset(): void {
@@ -717,12 +811,18 @@ export class MainSection {
     private handleShowBuild(): void {
         this.showSplitView = false;
         this.isPreviewOpen = false;
+        if (this.props.onPreviewStateChanged) {
+            this.props.onPreviewStateChanged(false);
+        }
         this.render(this.currentSchema);
     }
 
     private handleShowJson(): void {
         this.showSplitView = true;
         this.isPreviewOpen = false;
+        if (this.props.onPreviewStateChanged) {
+            this.props.onPreviewStateChanged(false);
+        }
         this.renderedInstances.forEach((inst: any) => {
             this.destroyRenderedInstance(inst);
         });
@@ -732,6 +832,9 @@ export class MainSection {
 
     private handleShowPreview(): void {
         this.isPreviewOpen = true;
+        if (this.props.onPreviewStateChanged) {
+            this.props.onPreviewStateChanged(true);
+        }
         this.renderedInstances.forEach((inst: any) => {
             this.destroyRenderedInstance(inst);
         });
@@ -739,13 +842,62 @@ export class MainSection {
         this.render(this.currentSchema);
     }
 
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
+    public openEditForm(): void {
+        this.handleShowBuild();
+    }
+
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
+    public openCodeView(): void {
+        this.handleShowJson();
+    }
+
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
+    public openPreview(): void {
+        if (isDefaultFormSchema(this.currentSchema)) {
+            return;
+        }
+        this.handleShowPreview();
+    }
+
+    // eslint-disable-next-line valid-jsdoc
     /** @private */
     public closePreview(): void {
         if (!this.isPreviewOpen) {
             return;
         }
         this.isPreviewOpen = false;
+        if (this.props.onPreviewStateChanged) {
+            this.props.onPreviewStateChanged(false);
+        }
         this.render(this.currentSchema);
+    }
+
+    // eslint-disable-next-line jsdoc/require-param, valid-jsdoc
+    /**
+     * @private
+     */
+    public updateUndoRedoButtonState(canUndo: boolean, canRedo: boolean): void {
+        this.props.canUndo = !!canUndo;
+        this.props.canRedo = !!canRedo;
+        if (this.editorToolbar && this.currentSchema) {
+            this.renderToolbar(this.currentSchema);
+        }
+    }
+
+    // eslint-disable-next-line valid-jsdoc
+    /** @private */
+    public expandAllPages(): void {
+        this.collapsedPageIds.clear();
     }
 
     private renderPreview(schema: FormSchema): void {
@@ -780,7 +932,8 @@ export class MainSection {
             locale: this.props.locale || 'en-US',
             owners: this.getPreviewPaneOwners(),
             toolboxItems: this.getToolboxItems(),
-            formBuilder: this.props.formBuilder
+            formBuilder: this.props.formBuilder,
+            l10n: this.l10n
         });
         this.notifyFormIdInvalidation(safe);
     }
@@ -805,12 +958,13 @@ export class MainSection {
                 locale: this.props.locale || 'en-US',
                 owners: this.getPreviewPaneOwners(),
                 toolboxItems: this.getToolboxItems(),
-                formBuilder: this.props.formBuilder
+                formBuilder: this.props.formBuilder,
+                l10n: this.l10n
             }
         );
         this.owners.previewPane = this.previewPane;
     }
-
+    // eslint-disable-next-line valid-jsdoc, jsdoc/require-returns
     /**
      * Returns the owning `FormBuilder.toolboxItems` entries so the preview
      * `FormRenderer` receives them as its `customWidgetSettings` — each
@@ -829,6 +983,8 @@ export class MainSection {
     private getPreviewPaneOwners(): PreviewPaneOwners {
         return {
             buttons: this.owners.buttons,
+            toolbars: this.owners.toolbars,
+            tooltips: this.owners.tooltips,
             dialogs: this.owners.dialogs,
             grids: this.owners.grids,
             formRenderers: this.owners.formRenderers,
@@ -861,10 +1017,43 @@ export class MainSection {
      * @private
      * @param  {string} fieldName - The field's `name` (the schema property's `name`).
      * @param  {any} value - The new value to set.
-     * @returns void
+     * @returns {void}
      */
     public setFieldValue(fieldName: string, value: any): void {
-        this.previewPane.setFieldValue(fieldName, value);
+        if (this.previewPane) {
+            this.previewPane.setFieldValue(fieldName, value);
+        }
+    }
+
+    /**
+     * Programmatically sets the form values in the preview pane.
+     *
+     * @param  {Record<string, FieldDataType>} data - The data to be set to the form.
+     * @returns {void}
+     */
+    public setPreviewFormData(data: Record<string, FieldDataType>): void {
+        if (this.previewPane) {
+            this.previewPane.setFormData(data);
+        }
+    }
+
+    /**
+     * Programmatically validates the form values in the preview pane.
+     *
+     * @returns {void}
+     */
+    public validatePreviewForm(): boolean {
+        return this.previewPane ? this.previewPane.validate() : false;
+    }
+
+    /**
+     * Programmatically validates the form field value in the preview pane.
+     *
+     * @param  {string} fieldName - The field's `name` (the schema property's `name`).
+     * @returns {void}
+     */
+    public validatePreviewFormField(fieldName: string): boolean {
+        return this.previewPane ? this.previewPane.validateField(fieldName) : false;
     }
 
     private renderJsonView(schema: FormSchema): void {
@@ -881,12 +1070,29 @@ export class MainSection {
             };
             this.jsonViewer = new JsonViewer(
                 this.rootEl,
-                { formSchema: schema, l10n: this.l10n, force: true, copySchema: this.handleCopySchema.bind(this) },
+                {
+                    formSchema: schema, l10n: this.l10n, force: true, copySchema: this.handleCopySchema.bind(this),
+                    applySchema: this.handleApplySchema.bind(this),
+                    resetSchema: this.handleReset.bind(this)
+                },
                 owners
             );
         } else {
-            this.jsonViewer.render({ formSchema: schema, l10n: this.l10n });
+            this.jsonViewer.render({
+                formSchema: schema,
+                l10n: this.l10n,
+                applySchema: this.handleApplySchema.bind(this),
+                resetSchema: this.handleReset.bind(this)
+            });
         }
+        this.requestToolbarReposition();
+    }
+
+    private handleApplySchema(jsonText: string): void {
+        if (!this.props.onApplySchema) {
+            return;
+        }
+        this.props.onApplySchema(jsonText);
     }
 
     public refreshJsonViewer(schema: FormSchema): void {
@@ -900,6 +1106,203 @@ export class MainSection {
 
     public updateJsonViewer(schema: FormSchema): void {
         this.refreshJsonViewer(schema);
+    }
+
+    // eslint-disable-next-line valid-jsdoc, jsdoc/require-param
+    /** @private */
+    public updateFieldText(fieldId: string, key: string, value: string, optionIndex?: number): void {
+        const host: HTMLElement | null = this.rootEl
+            ? this.rootEl.querySelector('[data-field-id="' + fieldId + '"]')
+            : null;
+        if (!host) { return; }
+
+        const rule: InlineTextSelectorRule | undefined = INLINE_TEXT_SELECTORS[key as any];
+        if (!rule) { return; }
+
+        const nodes: NodeListOf<Element> = host.querySelectorAll(rule.selector);
+        let node: HTMLElement | null = optionIndex !== undefined
+            ? (nodes[optionIndex as number] as HTMLElement || null)
+            : (host.querySelector(rule.selector) as HTMLElement | null);
+
+        // Optional node creation — e.g. a description that did not exist yet.
+        // The class name is derived from the selector so the markup stays
+        // identical to what a full render would produce.
+        if (!node && rule.create && value) {
+            const parent: HTMLElement | null = rule.parent
+                ? host.querySelector(rule.parent)
+                : null;
+            if (!parent) { return; }
+            node = document.createElement('div');
+            node.className = rule.selector.replace(/^\./, '');
+            parent.appendChild(node);
+        }
+        if (!node) { return; }
+
+        node.textContent = value;
+        node.setAttribute('data-empty', value ? 'false' : 'true');
+        // The patch path is orthogonal to whether the element is currently bound,
+        // so we leave `data-inline-editable` untouched — it continues to reflect
+        // the injection state set by render or by `bindInlineEditableNodes`.
+        node.setAttribute('data-inline-key', key);
+        node.setAttribute('data-inline-field-id', fieldId);
+    }
+
+    // eslint-disable-next-line valid-jsdoc
+    /** @private */
+    private bindInlineEditableNodes(): void {
+        const builder: FormBuilder | undefined = this.props.formBuilder;
+        if (!builder || !this.rootEl) {
+            return;
+        }
+        // The inline-editing behaviour is present only when the `InlineEditing`
+        // module has been injected. When it is, every queried area is bound
+        // and `data-inline-editable` is set to "true". When it is not, every
+        // queried area is marked `data-inline-editable="false"` so the
+        // attribute is **always** present in the DOM and reflects injection
+        // state — including on areas rendered by EJ2 widgets (Message,
+        // RadioButton, CheckBox, Tab), which do not carry the attribute
+        // otherwise.
+        const host: InlineEditingHost | null = builder.getInlineEditing();
+        const controller: InlineEditingHost | null = host;
+
+        // eslint-disable-next-line jsdoc/require-param
+        /** @private */
+        // eslint-disable-next-line @typescript-eslint/tslint/config
+        const bindOrMark = (
+            node: HTMLElement,
+            key: string,
+            fieldId: string,
+            opts: { placeholder?: string; multiline?: boolean; optionIndex?: number; tabIndex?: number }
+        ): void => {
+            if (controller) {
+                // The host exists: bind the element so it is editable. The
+                // controller's `bind()` sets data-inline-editable="true".
+                controller.bind(node, {
+                    key: key,
+                    fieldId: fieldId,
+                    placeholder: opts.placeholder,
+                    multiline: opts.multiline,
+                    optionIndex: opts.optionIndex,
+                    tabIndex: opts.tabIndex
+                });
+                return;
+            }
+            // The host is not present. Do NOT overwrite data-inline-editable:
+            // the static emission already gave us "false", and overwriting a
+            // previously-bound element (whose attribute was flipped to "true"
+            // by an earlier bind pass) would be incorrect. Just no-op.
+        };
+        const labelNodes: NodeListOf<Element> = this.rootEl.querySelectorAll('.field-label-text');
+        for (let i: number = 0; i < labelNodes.length; i++) {
+            const node: HTMLElement = labelNodes[i as number] as HTMLElement;
+            const fieldId: string = node.getAttribute('data-inline-field-id') || '';
+            bindOrMark(node, 'label', fieldId, { placeholder: 'Label' });
+        }
+        const messageWrappers: NodeListOf<Element> = this.rootEl.querySelectorAll(
+            '.form-field-wrapper[data-component-type="message"]'
+        );
+        for (let i: number = 0; i < messageWrappers.length; i++) {
+            const wrapper: HTMLElement = messageWrappers[i as number] as HTMLElement;
+            const content: HTMLElement | null = wrapper.querySelector('.e-msg-content');
+            if (content) {
+                const fieldId: string = wrapper.getAttribute('data-field-id') || '';
+                bindOrMark(content, 'content', fieldId, { placeholder: 'Message' });
+            }
+        }
+        const checkboxLabelNodes: NodeListOf<Element> = this.rootEl.querySelectorAll(
+            '.form-field-wrapper[data-component-type="checkbox"] .e-checkbox-wrapper .e-label'
+        );
+        for (let i: number = 0; i < checkboxLabelNodes.length; i++) {
+            const node: HTMLElement = checkboxLabelNodes[i as number] as HTMLElement;
+            const wrapper: HTMLElement | null = node.closest('.form-field-wrapper') as HTMLElement | null;
+            const fieldId: string = wrapper ? wrapper.getAttribute('data-field-id') || '' : '';
+            bindOrMark(node, 'label', fieldId, { placeholder: 'Label' });
+        }
+        const radioWrappers: NodeListOf<Element> = this.rootEl.querySelectorAll(
+            '.form-field-wrapper[data-component-type="radio"]'
+        );
+        for (let i: number = 0; i < radioWrappers.length; i++) {
+            const wrapper: HTMLElement = radioWrappers[i as number] as HTMLElement;
+            const fieldId: string = wrapper.getAttribute('data-field-id') || '';
+            const optionLabels: NodeListOf<Element> =
+                wrapper.querySelectorAll('.e-radio-group .e-radio-wrapper .e-label');
+            for (let optionIndex: number = 0; optionIndex < optionLabels.length; optionIndex++) {
+                const optionNode: HTMLElement = optionLabels[optionIndex as number] as HTMLElement;
+                bindOrMark(optionNode, 'options', fieldId, {
+                    placeholder: 'Option',
+                    optionIndex: optionIndex
+                });
+            }
+        }
+        const checkboxGroupWrappers: NodeListOf<Element> = this.rootEl.querySelectorAll(
+            '.form-field-wrapper[data-component-type="checkboxGroup"]'
+        );
+        for (let i: number = 0; i < checkboxGroupWrappers.length; i++) {
+            const wrapper: HTMLElement = checkboxGroupWrappers[i as number] as HTMLElement;
+            const fieldId: string = wrapper.getAttribute('data-field-id') || '';
+            const optionLabels: NodeListOf<Element> =
+                wrapper.querySelectorAll('.checkbox-group .e-checkbox-wrapper .e-label');
+            for (let optionIndex: number = 0; optionIndex < optionLabels.length; optionIndex++) {
+                const optionNode: HTMLElement = optionLabels[optionIndex as number] as HTMLElement;
+                bindOrMark(optionNode, 'options', fieldId, {
+                    placeholder: 'Option',
+                    optionIndex: optionIndex
+                });
+            }
+        }
+        const tabWrappers: NodeListOf<Element> = this.rootEl.querySelectorAll(
+            '.form-field-wrapper[data-component-type="tabs"]'
+        );
+        for (let i: number = 0; i < tabWrappers.length; i++) {
+            const wrapper: HTMLElement = tabWrappers[i as number] as HTMLElement;
+            const fieldId: string = wrapper.getAttribute('data-field-id') || '';
+            const tabHeaders: NodeListOf<Element> = wrapper.querySelectorAll('.e-tab-header .e-tab-text');
+            for (let tabIndex: number = 0; tabIndex < tabHeaders.length; tabIndex++) {
+                const headerNode: HTMLElement = tabHeaders[tabIndex as number] as HTMLElement;
+                bindOrMark(headerNode, 'tabOptions', fieldId, {
+                    placeholder: 'Tab',
+                    tabIndex: tabIndex
+                });
+            }
+        }
+        const descNodes: NodeListOf<Element> = this.rootEl.querySelectorAll('.field-description');
+        for (let i: number = 0; i < descNodes.length; i++) {
+            const node: HTMLElement = descNodes[i as number] as HTMLElement;
+            const fieldId: string = node.getAttribute('data-inline-field-id') || '';
+            bindOrMark(node, 'description', fieldId, { placeholder: 'Description', multiline: true });
+        }
+        const panelLabelNodes: NodeListOf<Element> = this.rootEl.querySelectorAll('.panel-legend');
+        for (let i: number = 0; i < panelLabelNodes.length; i++) {
+            const node: HTMLElement = panelLabelNodes[i as number] as HTMLElement;
+            const fieldId: string = node.getAttribute('data-inline-field-id') || '';
+            bindOrMark(node, 'label', fieldId, { placeholder: 'Label' });
+        }
+        const cardTitleNodes: NodeListOf<Element> = this.rootEl.querySelectorAll('.e-card-title');
+        for (let i: number = 0; i < cardTitleNodes.length; i++) {
+            const node: HTMLElement = cardTitleNodes[i as number] as HTMLElement;
+            const fieldId: string = node.getAttribute('data-inline-field-id') || '';
+            const key: string = node.getAttribute('data-inline-key') || 'cardTitle';
+            const placeholder: string = node.getAttribute('data-placeholder') || 'Card Title';
+            bindOrMark(node, key, fieldId, { placeholder: placeholder });
+        }
+        const cardSubtitleNodes: NodeListOf<Element> = this.rootEl.querySelectorAll('.e-card-sub-title');
+        for (let i: number = 0; i < cardSubtitleNodes.length; i++) {
+            const node: HTMLElement = cardSubtitleNodes[i as number] as HTMLElement;
+            const fieldId: string = node.getAttribute('data-inline-field-id') || '';
+            bindOrMark(node, 'cardSubtitle', fieldId, { placeholder: 'Card Subtitle' });
+        }
+        const pageTitleNodes: NodeListOf<Element> = this.rootEl.querySelectorAll('.e-page-title');
+        for (let i: number = 0; i < pageTitleNodes.length; i++) {
+            const node: HTMLElement = pageTitleNodes[i as number] as HTMLElement;
+            const fieldId: string = node.getAttribute('data-inline-field-id') || '';
+            bindOrMark(node, 'pageTitle', fieldId, { placeholder: 'Page Title' });
+        }
+        const pageSubtitleNodes: NodeListOf<Element> = this.rootEl.querySelectorAll('.e-page-subtitle');
+        for (let i: number = 0; i < pageSubtitleNodes.length; i++) {
+            const node: HTMLElement = pageSubtitleNodes[i as number] as HTMLElement;
+            const fieldId: string = node.getAttribute('data-inline-field-id') || '';
+            bindOrMark(node, 'pageSubtitle', fieldId, { placeholder: 'Page Subtitle' });
+        }
     }
 
     private notifyFormIdInvalidation(schema: FormSchema): void {
@@ -926,6 +1329,10 @@ export class MainSection {
     }
 
     private disposeChildren(): void {
+        for (let b: number = 0; b < this.pageToggleButtons.length; b++) {
+            this.pageToggleButtons[b as number].destroy();
+        }
+        this.pageToggleButtons = [];
         for (let i: number = 0; i < this.owners.droppables.length; i++) {
             try {
                 this.owners.droppables[i as number].destroy();
@@ -954,6 +1361,7 @@ export class MainSection {
             }
         }
         this.owners.fieldWrappers = [];
+        this.activePageListBoxPaneId = null;
         for (let k: number = 0; k < this.owners.tabs.length; k++) {
             try {
                 this.owners.tabs[k as number].destroy();
@@ -1027,7 +1435,6 @@ export class MainSection {
             className: 'dropzone-hint'
         });
 
-        const useDropState: boolean = false;
         title.textContent = this.l10n ? (this.l10n.getConstant('startBuildingForm') || 'Start building your form') : 'Start building your form';
         hint.textContent = this.l10n ? (this.l10n.getConstant('dragFieldsHint') || 'Drag fields from the left panel and drop them here to create your form.') : 'Drag fields from the left panel and drop them here to create your form.';
 
@@ -1042,10 +1449,10 @@ export class MainSection {
     }
 
     private renderAddFieldMessage(parent: HTMLElement): void {
-        var ariaLabel: string = this.l10n
+        const ariaLabel: string = this.l10n
             ? (this.l10n.getConstant('addNewField') || 'Add new field')
             : 'Add new field';
-        var wrapper: HTMLElement = createElement('div', {
+        const wrapper: HTMLElement = createElement('div', {
             className: 'add-field-message-wrapper',
             attrs: {
                 tabindex: '0',
@@ -1053,7 +1460,7 @@ export class MainSection {
                 'aria-label': ariaLabel
             }
         });
-        var messageHost: HTMLElement = createElement('div', {
+        const messageHost: HTMLElement = createElement('div', {
             className: 'add-field-message'
         });
         wrapper.appendChild(messageHost);
@@ -1066,14 +1473,14 @@ export class MainSection {
             handler: this.handlers.onAddFieldMessageKeyDown as EventListener
         });
 
-        var hint: string = this.l10n
+        const hint: string = this.l10n
             ? (this.l10n.getConstant('dragAnyFieldHere') || 'Drag any field here or click to add new field')
             : 'Drag any field here or click to add new field';
-        var contentHtml: string = '<span class="add-field-message-body">'
+        const contentHtml: string = '<span class="add-field-message-body">'
             + '<span class="e-icons e-plus" aria-hidden="true"></span>'
             + this.escapeHtml(hint)
             + '</span>';
-        var message: Message = new Message({
+        const message: Message = new Message({
             content: contentHtml,
             cssClass: 'add-field-message',
             showIcon: false,
@@ -1095,16 +1502,16 @@ export class MainSection {
         if (this.listboxPane || this.listboxPaneHost) {
             return;
         }
-        var host: HTMLElement = createElement('div', {
+        const host: HTMLElement = createElement('div', {
             className: 'listbox-pane-host',
             attrs: { 'aria-hidden': 'true' }
         });
-        var mount: HTMLElement | null = parent || this.rootEl || this.host || null;
+        const mount: HTMLElement | null = parent || this.rootEl || this.host || null;
         if (mount) {
             mount.appendChild(host);
         }
         this.listboxPaneHost = host;
-        var owners: ListBoxPaneOwners = {
+        const owners: ListBoxPaneOwners = {
             listboxes: this.owners.listboxes,
             docListeners: this.owners.docListeners,
             timers: this.owners.pendingTimers
@@ -1125,9 +1532,7 @@ export class MainSection {
     }
 
     public openListBoxPane(): void {
-        if (this.isListBoxPaneOpen) {
-            return;
-        }
+        this.activePageListBoxPaneId = null;
         this.isListBoxPaneOpen = true;
         if (this.listboxPane) {
             this.listboxPane.render({
@@ -1151,6 +1556,7 @@ export class MainSection {
             return;
         }
         this.isListBoxPaneOpen = false;
+        this.activePageListBoxPaneId = null;
         if (this.listboxPane) {
             this.listboxPane.render({
                 isOpen: false,
@@ -1179,10 +1585,17 @@ export class MainSection {
     }
 
     private onListBoxSelect(palette: PaletteComponent): void {
+        if (this.activePageListBoxPaneId) {
+            this.onPageListBoxSelect(this.activePageListBoxPaneId, palette);
+            return;
+        }
+        if (this.isPageMode()) {
+            return;
+        }
         if (!palette || !palette.type) {
             return;
         }
-        var newComponent: FormNode = {
+        const newComponent: FormNode = {
             id: generateId(palette.type as any),
             type: palette.type as any,
             label: palette.label || '',
@@ -1213,6 +1626,7 @@ export class MainSection {
         const components: FormNode[] = (schema.components || []).slice();
         this.currentComponents = components;
         const total: number = components.length;
+        const hasPages: boolean = components.some((component: FormNode): boolean => isPageNode(component));
 
         const previewShell: HTMLElement = createElement('div', {
             attrs: {
@@ -1220,12 +1634,12 @@ export class MainSection {
             }
         });
         const formEl: HTMLElement = createElement('form', {
-            className: 'sf-control form-components',
+            className: 'sf-control form-components' + (hasPages ? ' e-page-mode' : ''),
             attrs: {
                 'novalidate': '',
                 'aria-label': 'Form Builder Preview',
                 'autocomplete': 'off',
-                'style': 'min-width: ' + formWidth + '; overflow-x: auto;'+ 'width: ' + formWidth + ';'
+                'style': 'min-width: ' + formWidth + '; overflow-x: auto;' + 'width: ' + formWidth + ';'
             }
         });
         const draggableContainer: HTMLElement = createElement('div', {
@@ -1255,7 +1669,9 @@ export class MainSection {
             this.owners.fieldWrappers.push(wrapper);
         }
 
-        this.renderAddFieldMessage(innerDraggable);
+        if (!hasPages) {
+            this.renderAddFieldMessage(innerDraggable);
+        }
 
         this.renderListBoxPaneHost(previewShell);
 
@@ -1287,6 +1703,7 @@ export class MainSection {
             parentId: string;
             parentPath: string;
             cellInfo?: { row?: number; col?: number; tabIndex?: number };
+            isResizeTable?: boolean;
         }
     ): FormFieldWrapper {
         const fieldId: string = component.id || '';
@@ -1297,20 +1714,14 @@ export class MainSection {
                 existingHost.parentNode.insertBefore(cached.host, existingHost);
                 existingHost.parentNode.removeChild(existingHost);
             }
-            const field: HTMLElement | null = cached.host.querySelector('.form-field');
-            if (field) {
-                field.setAttribute('data-index', String(index));
-                if (nestedContainerClass) {
-                    field.setAttribute('data-nested-index', String(index));
-                }
-            }
             cached.wrapper.updatePreserved(
                 component,
                 MainSection.activeFieldId === fieldId,
                 index,
                 total,
                 !!nestedContainerClass,
-                nestingContext
+                nestingContext,
+                nestedContainerClass
             );
             return cached.wrapper;
         }
@@ -1323,6 +1734,8 @@ export class MainSection {
         }
 
         const isActive: boolean = MainSection.activeFieldId === component.id;
+        const isResizeTable: boolean = component.type === 'table'
+            && (component.cssClass || '').split(/\s+/).indexOf('e-form-builder-resize-table') >= 0;
         const wrapperProps: FormFieldWrapperProps = {
             component: component,
             isActive: isActive,
@@ -1336,6 +1749,7 @@ export class MainSection {
             nestingContext: nestingContext,
             onEdit: (id: string) => this.props.onEdit(id),
             onCopy: (field: FormNode) => this.props.onCopy(field),
+            onDuplicate: this.props.onDuplicate,
             onPaste: (targetId: string) => this.props.onPaste(targetId),
             onDelete: (id: string) => this.props.onDelete(id),
             onSwitchWidget: this.props.onSwitchWidget,
@@ -1343,7 +1757,10 @@ export class MainSection {
             onMoveDown: this.props.onMoveDown,
             onNestedMoveUp: this.props.onNestedMoveUp,
             onNestedMoveDown: this.props.onNestedMoveDown,
-            nestedContainerClass: nestedContainerClass
+            nestedContainerClass: nestedContainerClass,
+            onResizeComplete: component.type !== 'page' && !isResizeTable
+                ? this.props.onResizeComplete
+                : undefined
         };
         const wrapper: FormFieldWrapper = new FormFieldWrapper(wrapperHost, wrapperProps, this.l10n);
         const fieldHost: HTMLElement = wrapper.getFieldHost();
@@ -1372,9 +1789,8 @@ export class MainSection {
                     }) as FormNode;
                     const renderedOut: any = compiled({
                         fieldData: swappedComponent,
-                        value: (component as any).defaultValue,
-                    },
-                    this.props.formBuilder);
+                        value: (component as any).defaultValue
+                    }, this.props.formBuilder);
                     let outList: any[];
                     if (renderedOut == null) {
                         outList = [];
@@ -1389,7 +1805,7 @@ export class MainSection {
                         const snapshot: any[] = [];
                         const list: any = renderedOut;
                         for (let i: number = 0; i < list.length; i++) {
-                            snapshot.push(list[i]);
+                            snapshot.push(list[i as number]);
                         }
                         outList = snapshot;
                     } else {
@@ -1432,10 +1848,25 @@ export class MainSection {
                     component: component as any,
                     target: fieldHost,
                     locale: this.props.locale || 'en-US',
+                    l10n: this.l10n,
                     onChange: (): void => { /* wires this */ },
                     ref: (): void => { /* wires this */ },
                     formState: { values: {} }
                 });
+                if (component.type === 'checkbox') {
+                    this.preventCheckboxSelection(instance);
+                } else if (component.type === 'checkboxGroup') {
+                    this.preventCheckboxGroupSelection(instance);
+                } else if (component.type === 'radio') {
+                    this.preventRadioSelection(fieldHost);
+                }
+                // Both editors are present only when the InlineEditing module
+                // has been injected.
+                const builder: FormBuilder | undefined = this.props.formBuilder || undefined;
+                if (builder && builder.getInlineEditing()) {
+                    this.mountChoiceOptionActions(component, fieldHost, skipDefault);
+                    this.mountCanvasOptionsEditor(component, wrapper, skipDefault);
+                }
                 if (Array.isArray(instance)) {
                     instance.forEach((entry: any) => {
                         if (entry && typeof entry.destroy === 'function') {
@@ -1452,13 +1883,197 @@ export class MainSection {
         return wrapper;
     }
 
-    /**
-     * Resolves the matching `ToolboxItemSettings` entry from the owning
-     * `FormBuilder.toolboxItems` for the component being rendered, the
-     * same flow the `FormRenderer` uses for its `customWidgetSettings`.
-     *
-     * @private
-     */
+    private mountChoiceOptionActions(
+        component: FormNode,
+        fieldHost: HTMLElement,
+        skipDefault: boolean
+    ): void {
+        const type: string = String(component.type);
+        if (skipDefault || ['checkboxGroup', 'radio'].indexOf(type) === -1) {
+            return;
+        }
+        const componentOptions: any = (component as any).options;
+        const options: any = (componentOptions === undefined || componentOptions === null)
+            ? ['Option 1']
+            : componentOptions;
+        if ((type === 'checkboxGroup' && this.hasRemoteOptionSource(component)) ||
+            !Array.isArray(options) || !options.every((option: any) => typeof option === 'string')) {
+            return;
+        }
+        const builder: FormBuilder | undefined = this.props.formBuilder || undefined;
+        const fieldId: string = component.id || '';
+        const group: HTMLElement | null = fieldHost.querySelector(
+            type === 'radio' ? '.e-radio-group' : '.checkbox-group'
+        );
+        if (!builder || !fieldId || !group) {
+            return;
+        }
+        // Capture the host once at mount time. Click handlers must check
+        // it for null every time, because the host may be destroyed (for
+        // example during a re-render) while the buttons are still in the DOM.
+        const inlineEditingHost: InlineEditingHost | null = builder.getInlineEditing();
+        if (!inlineEditingHost) {
+            return;
+        }
+        const optionWrappers: NodeListOf<Element> = group.querySelectorAll(
+            type === 'radio' ? '.e-radio-wrapper' : '.checkbox-group-items .e-checkbox-wrapper'
+        );
+        for (let index: number = 0; index < optionWrappers.length && index < options.length; index++) {
+            const optionWrapper: HTMLElement = optionWrappers[index as number] as HTMLElement;
+            const optionParent: HTMLElement | null = optionWrapper.parentElement;
+            if (!optionParent) {
+                continue;
+            }
+            let optionRow: HTMLElement;
+            if (type === 'radio') {
+                optionRow = optionParent;
+            } else {
+                optionRow = createElement('div', {
+                    className: 'canvas-choice-option-row'
+                });
+                optionParent.insertBefore(optionRow, optionWrapper);
+                optionRow.appendChild(optionWrapper);
+            }
+            optionRow.classList.add('canvas-choice-option-row');
+            const removeLabel: string = 'Remove';
+            const existingChildren: number = optionRow.children.length;
+            this.appendCanvasOptionButton(
+                optionRow,
+                'e-minus',
+                removeLabel,
+                'canvas-option-button canvas-option-remove-button canvas-choice-option-button e-warning e-outline',
+                (event: MouseEvent): void => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    inlineEditingHost.updateOptions(fieldId, (currentOptions: string[]): string[] => {
+                        currentOptions.splice(index, 1);
+                        return currentOptions;
+                    });
+                }
+            );
+            const removeButton: Element | null = optionRow.lastElementChild;
+            if (removeButton && existingChildren > 0) {
+                optionRow.insertBefore(removeButton, optionRow.firstElementChild);
+            }
+        }
+
+        const addRow: HTMLElement = createElement('div', {
+            className: 'canvas-choice-add-row'
+        });
+        const addRowHost: HTMLElement = type === 'checkboxGroup'
+            ? group.querySelector('.checkbox-group-items') as HTMLElement
+            : group;
+        if (!addRowHost) {
+            return;
+        }
+        addRowHost.appendChild(addRow);
+        this.appendCanvasOptionButton(
+            addRow,
+            'e-plus',
+            'Add',
+            'canvas-option-button canvas-option-add-button canvas-choice-option-button e-success e-outline',
+            (event: MouseEvent): void => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (inlineEditingHost) {
+                    inlineEditingHost.updateOptions(fieldId, (updatedOptions: string[]): string[] => {
+                        let nextIndex: number = updatedOptions.length + 1;
+                        let newOption: string = 'Option ' + nextIndex;
+                        while (updatedOptions.indexOf(newOption) !== -1) {
+                            nextIndex++;
+                            newOption = 'Option ' + nextIndex;
+                        }
+                        updatedOptions.push(newOption);
+                        return updatedOptions;
+                    });
+                }
+            }
+        );
+    }
+
+    private appendCanvasOptionButton(
+        parent: HTMLElement,
+        icon: string,
+        label: string,
+        buttonClass: string,
+        onClick: (event: MouseEvent) => void
+    ): void {
+        const element: HTMLButtonElement = createElement('button', {
+            attrs: {
+                type: 'button',
+                title: label,
+                'aria-label': label
+            }
+        }) as HTMLButtonElement;
+        parent.appendChild(element);
+        const button: Button = new Button({
+            enableRtl: this.props.enableRtl,
+            cssClass: 'e-small e-flat e-icon-btn ' + buttonClass,
+            iconCss: 'e-icons ' + icon
+        });
+        button.appendTo(element);
+        button.element.onclick = onClick;
+        this.renderedInstances.push(button);
+    }
+
+    private mountCanvasOptionsEditor(
+        component: FormNode,
+        wrapper: FormFieldWrapper,
+        skipDefault: boolean
+    ): void {
+        const supportedTypes: string[] = ['dropdown', 'multiselect', 'splitButton'];
+        const options: any = (component as any).options;
+        if (skipDefault || supportedTypes.indexOf(String(component.type)) === -1 ||
+            (['dropdown', 'multiselect'].indexOf(String(component.type)) !== -1 &&
+                this.hasRemoteOptionSource(component)) ||
+            !Array.isArray(options) || !options.every((option: any) => typeof option === 'string')) {
+            return;
+        }
+        const builder: FormBuilder | undefined = this.props.formBuilder || undefined;
+        const fieldId: string = component.id || '';
+        const fieldContent: HTMLElement | null = wrapper.getHost().querySelector('.field-content');
+        const field: HTMLElement | null = fieldContent ? fieldContent.parentElement : null;
+        if (!builder || !fieldId || !fieldContent || !field) {
+            return;
+        }
+        // Capture the host once at mount time. The onChange callback must
+        // null-check it, because the editor can outlive the host (e.g. during
+        // a re-render that destroys the InlineEditing module).
+        const inlineEditingHost: InlineEditingHost | null = builder.getInlineEditing();
+        if (!inlineEditingHost) {
+            return;
+        }
+        const host: HTMLElement = createElement('div', {
+            className: 'canvas-options-editor-host'
+        });
+        const description: HTMLElement | null = field.querySelector(':scope > .field-description');
+        if (description) {
+            field.insertBefore(host, description);
+        } else {
+            field.appendChild(host);
+        }
+        const editor: CanvasOptionsEditor = new CanvasOptionsEditor({
+            host: host,
+            options: options,
+            l10n: this.l10n,
+            enableRtl: this.props.enableRtl,
+            onChange: (updatedOptions: string[]): void => {
+                if (inlineEditingHost) {
+                    inlineEditingHost.setOptions(fieldId, updatedOptions);
+                }
+            }
+        });
+        this.renderedInstances.push(editor);
+    }
+
+    private hasRemoteOptionSource(component: FormNode): boolean {
+        const sources: any[] = [(component as any).options, (component as any).dataSource];
+        return sources.some((source: any) => source && typeof source === 'object' && !Array.isArray(source) &&
+            ['url', 'remote_url'].indexOf(String(source.type).toLowerCase()) !== -1);
+    }
+
+    // eslint-disable-next-line valid-jsdoc, jsdoc/require-param, jsdoc/require-returns
+    /** @private */
     private resolveCustomWidget(component: FormNode): { template: HTMLElement | Function | null; templateId: string } | null {
         const fb: any = this.props && this.props.formBuilder;
         if (!fb) {
@@ -1470,7 +2085,7 @@ export class MainSection {
         }
         const items: any[] = (fb.toolboxItems as any[]) || [];
         for (let i: number = 0; i < items.length; i++) {
-            const entry: any = items[i];
+            const entry: any = items[i as number];
             if (entry && entry.type === type) {
                 const template: HTMLElement | Function | null =
                     (entry.template as HTMLElement | Function | null) || null;
@@ -1486,9 +2101,8 @@ export class MainSection {
         return null;
     }
 
-    /**
-     * @private
-     */
+    // eslint-disable-next-line valid-jsdoc, jsdoc/require-returns, jsdoc/require-param
+    /** @private */
     private getTemplateFunction(template: string | HTMLElement | Function): any {
         let templateFn: any = null;
         try {
@@ -1507,18 +2121,17 @@ export class MainSection {
         return templateFn;
     }
 
-    /**
-     * @private
-     */
+    // eslint-disable-next-line valid-jsdoc, jsdoc/require-returns, jsdoc/require-param
+    /** @private */
     private sanitizeTemplateValue(value: string): string {
-        if (this.props.formBuilder.enableHtmlSanitizer && typeof value === 'string') {
+        if (this.props.formBuilder && this.props.formBuilder.enableHtmlSanitizer && typeof value === 'string') {
             try { return SanitizeHtmlHelper.sanitize(value); } catch (e) { /* swallow */ }
         }
         return value;
     }
 
     private isCachedFieldType(type: string): boolean {
-        return ['textbox', 'textarea', 'number', 'checkbox', 'checkboxGroup', 'radio', 'dropdown', 'multiselect', 'button', 'date', 'dateTime', 'time', 'dateRange', 'switch', 'signature', 'rating', 'imageEditor', 'fileUpload', 'rangeSlider', 'colorPicker', 'inputMask', 'message', 'dataGrid','splitButton', 'richTextEditor' ].indexOf(type) !== -1;
+        return ['textbox', 'textarea', 'number', 'checkbox', 'checkboxGroup', 'radio', 'dropdown', 'multiselect', 'button', 'date', 'dateTime', 'time', 'dateRange', 'switch', 'signature', 'rating', 'imageEditor', 'fileUpload', 'rangeSlider', 'colorPicker', 'inputMask', 'message', 'dataGrid', 'splitButton', 'richTextEditor', 'matrix' ].indexOf(type) !== -1;
     }
 
     private cacheFields(changedFieldId?: string, refreshCachedFields: boolean = false): void {
@@ -1561,36 +2174,103 @@ export class MainSection {
     private renderFormComponent(component: FormNode, host: HTMLElement): void {
         const type: string = String(component.type);
         switch (type) {
-            case 'panel':
-                this.renderPanel(component, host);
-                return;
-            case 'card':
-                this.renderCard(component, host);
-                return;
-            case 'table':
-                this.renderTable(component, host);
-                return;
-            case 'tabs':
-                this.renderTabs(component, host);
-                return;
-            case 'staticHtml':
-                const htmlRenderer: StaticHtmlRenderer = new StaticHtmlRenderer({
-                    content: component.defaultValue as string || '<p>HTML content</p>',
-                    id: component.id,
-                    enableHtmlSanitizer: component.enableHtmlSanitizer,
-                    target: host
-                });
-                host.appendChild(htmlRenderer.render());
-                return;
-            default:
-                renderFormField({
-                    component: component as any,
-                    target: host,
-                    locale: this.props.locale || 'en-US',
-                    onChange: (): void => { /* Phase 12 */ },
-                    ref: (): void => { /* Phase 13 */ }
-                });
-                return;
+        case 'panel':
+            this.renderPanel(component, host);
+            return;
+        case 'card':
+            this.renderCard(component, host);
+            return;
+        case 'dynamicPanel':
+            this.renderCard(component, host);
+            return;
+        case 'page':
+            this.renderPage(component, host);
+            return;
+        case 'table':
+            this.renderTable(component, host);
+            return;
+        case 'tabs':
+            this.renderTabs(component, host);
+            return;
+        case 'staticHtml':
+            // eslint-disable-next-line no-case-declarations
+            const htmlRenderer: StaticHtmlRenderer = new StaticHtmlRenderer({
+                content: component.defaultValue as string || '<p>HTML content</p>',
+                id: component.id,
+                enableHtmlSanitizer: component.enableHtmlSanitizer,
+                target: host
+            });
+            host.appendChild(htmlRenderer.render());
+            return;
+        default:
+            // eslint-disable-next-line no-case-declarations
+            const instance: any = renderFormField({
+                component: component as any,
+                target: host,
+                locale: this.props.locale || 'en-US',
+                onChange: (): void => { /* Phase 12 */ },
+                ref: (): void => { /* Phase 13 */ }
+            });
+            if (component.type === 'checkbox') {
+                this.preventCheckboxSelection(instance);
+            } else if (component.type === 'checkboxGroup') {
+                this.preventCheckboxGroupSelection(instance);
+            } else if (component.type === 'radio') {
+                this.preventRadioSelection(host);
+            }
+            return;
+        }
+    }
+
+    private preventCheckboxSelection(instance: any): void {
+        if (!instance || typeof instance.dataBind !== 'function') {
+            return;
+        }
+        const initialChecked: boolean = !!instance.checked;
+        instance.change = (): void => {
+            instance.checked = initialChecked;
+            instance.dataBind();
+        };
+    }
+
+    private preventCheckboxGroupSelection(instance: any): void {
+        if (!instance || typeof instance.refreshSelection !== 'function') {
+            return;
+        }
+        instance.handleCheckboxChange = (): void => {
+            instance.refreshSelection();
+        };
+    }
+
+    private preventRadioSelection(host: HTMLElement): void {
+        const inputs: HTMLInputElement[] = Array.prototype.slice.call(
+            host.querySelectorAll('input[type="radio"]')
+        );
+        const initialStates: boolean[] = inputs.map((input: HTMLInputElement) => input.checked);
+        for (let i: number = 0; i < inputs.length; i++) {
+            const input: HTMLInputElement = inputs[i as number];
+            const existingClick: ((this: GlobalEventHandlers, ev: MouseEvent) => any) | null = input.onclick;
+            input.onclick = (event: MouseEvent): void => {
+                if (existingClick) {
+                    existingClick.call(input, event);
+                }
+                event.preventDefault();
+                window.setTimeout((): void => {
+                    for (let index: number = 0; index < inputs.length; index++) {
+                        const radioOrCheckbox: HTMLInputElement = inputs[index as number];
+                        const instance: any = getComponent(
+                            radioOrCheckbox,
+                            RadioButton
+                        );
+                        if (instance) {
+                            instance.checked = initialStates[index as number];
+                            instance.dataBind();
+                        } else {
+                            radioOrCheckbox.checked = initialStates[index as number];
+                        }
+                    }
+                }, 0);
+            };
         }
     }
 
@@ -1610,7 +2290,13 @@ export class MainSection {
 
         if (!component.hideLabel && component.label) {
             const legend: HTMLElement = createElement('legend', {
-                className: 'panel-legend'
+                className: 'panel-legend',
+                attrs: {
+                    'data-inline-editable': 'false',
+                    'data-inline-key': 'label',
+                    'data-inline-field-id': component.id || '',
+                    'data-placeholder': 'Label'
+                }
             });
             legend.textContent = component.label || '';
             fieldset.appendChild(legend);
@@ -1646,6 +2332,7 @@ export class MainSection {
         parentPath: string,
         canReorderNested: boolean
     ): HTMLElement {
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
         const self: MainSection = this;
 
         const host: HTMLElement = createElement('div', {
@@ -1697,7 +2384,12 @@ export class MainSection {
                 clone: true,
                 enableTailMode: true,
                 isPreventSelect: true,
-                helper: (args: any) => self.handlers.nestedHelper({...args, children: children, parentId: component.id, cellInfo: this.nestedCellInfo}, 'panel-child-field-draggable'),
+                helper: (args: any) => self.handlers.nestedHelper({
+                    ...args,
+                    children: children,
+                    parentId: component.id,
+                    cellInfo: undefined
+                }, 'panel-child-field-draggable'),
                 dragStart: self.handlers.nestedDragStart,
                 drag: self.handlers.nestedDrag,
                 dragStop: (args: any) => self.handlers.nestedDragStop(args, 'panel-child-field-draggable')
@@ -1715,8 +2407,8 @@ export class MainSection {
     ): { slot: HTMLElement; klass: NestedChildClass } {
         const klass: NestedChildClass =
             container === 'table' ? 'table-cell-child-draggable'
-            : container === 'tabs' ? 'tab-child-field-draggable'
-            : 'panel-child-field-draggable';
+                : container === 'tabs' ? 'tab-child-field-draggable'
+                    : 'panel-child-field-draggable';
         const slot: HTMLElement = createElement('div', {
             className: 'nested-field',
             attrs: {
@@ -1735,8 +2427,10 @@ export class MainSection {
         parentPath: string,
         cellInfo: { row?: number; col?: number; tabIndex?: number } | undefined,
         activeContainerId: string,
-        containerClass: string
+        containerClass: string,
+        isResizeTable: boolean = false
     ): void {
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
         const self: MainSection = this;
         if (self.isNestedReordering && self.activeNestedContainer === activeContainerId) {
             host.classList.add('is-nested-reordering');
@@ -1759,7 +2453,8 @@ export class MainSection {
                 {
                     parentId: parentId,
                     parentPath: parentPath,
-                    cellInfo: cellInfo
+                    cellInfo: cellInfo,
+                    isResizeTable: isResizeTable
                 }
             );
             Array.prototype.push.apply(self.owners.fieldWrappers, [wrapper]);
@@ -1774,7 +2469,8 @@ export class MainSection {
                 clone: true,
                 enableTailMode: true,
                 isPreventSelect: true,
-                helper: (args: any) => self.handlers.nestedHelper({...args, children: children, parentId: parentId, cellInfo: cellInfo}, containerClass),
+                helper: (args: any) => self.handlers.nestedHelper({...args, children: children,
+                    parentId: parentId, cellInfo: cellInfo}, containerClass),
                 dragStart: self.handlers.nestedDragStart,
                 drag: self.handlers.nestedDrag,
                 dragStop: (args: any) => self.handlers.nestedDragStop(args, containerClass)
@@ -1789,23 +2485,49 @@ export class MainSection {
             : (component.id || '');
         const cardChildren: FormNode[] = component.children || [];
         const canReorderCard: boolean = cardChildren.length > 0;
+        const isDynamicPanel: boolean = String(component.type) === 'dynamicPanel';
 
         const card: HTMLElement = createElement('fieldset', {
-            className: 'e-card form-card' + (component.cssClass ? ' ' + component.cssClass : ''),
-            attrs: { 'data-component-id': component.id || '', 'data-card-id': component.id || '' },
+            className: 'e-card form-card'
+                + (isDynamicPanel ? ' e-form-dynamic-panel' : '')
+                + (component.cssClass ? ' ' + component.cssClass : ''),
+            attrs: {
+                'data-component-id': component.id || '',
+                'data-card-id': component.id || '',
+                'data-panel-id': isDynamicPanel ? component.id || '' : '',
+                'data-dynamic-panel-id': isDynamicPanel ? component.id || '' : ''
+            },
             styles: 'padding: 0; min-inline-size: unset;'
         });
 
         const header: HTMLElement = createElement('div', { className: 'e-card-header' });
         const caption: HTMLElement = createElement('div', { className: 'e-card-header-caption' });
-        const title: HTMLElement = createElement('div', { className: 'e-card-title' });
+        const title: HTMLElement = createElement('div', {
+            className: 'e-card-title',
+            attrs: {
+                'data-inline-editable': 'false',
+                'data-inline-key': isDynamicPanel ? 'label' : 'cardTitle',
+                'data-inline-field-id': component.id || '',
+                'data-placeholder': isDynamicPanel ? 'Label' : 'Card Title'
+            }
+        });
         const constant: string = this.l10n ? (this.l10n.getConstant('cardTitle') || '') : '';
-        title.textContent = component.cardTitle || constant || 'Card';
+        title.textContent = isDynamicPanel
+            ? (component.label || this.l10n.getConstant('dynamicPanel') || 'Dynamic Panel')
+            : (component.cardTitle || constant || 'Card');
         caption.appendChild(title);
-        if (component.cardSubtitle) {
-            const sub: HTMLElement = createElement('div', { className: 'e-card-sub-title' });
-            sub.textContent = String(component.cardSubtitle);
-            caption.appendChild(sub);
+        if (!isDynamicPanel) {
+            const subtitle: HTMLElement = createElement('div', {
+                className: 'e-card-sub-title',
+                attrs: {
+                    'data-inline-editable': 'false',
+                    'data-inline-key': 'cardSubtitle',
+                    'data-inline-field-id': component.id || '',
+                    'data-placeholder': 'Card Subtitle'
+                }
+            });
+            subtitle.textContent = String(component.cardSubtitle || '');
+            caption.appendChild(subtitle);
         }
         header.appendChild(caption);
         card.appendChild(header);
@@ -1834,7 +2556,241 @@ export class MainSection {
         this.attachNestedDroppable(dropZone, component, parentPath);
     }
 
+    private renderPage(component: FormNode, host: HTMLElement): void {
+        const page: PageRenderNode = component as PageRenderNode;
+        const parentPath: string = page.parentPath
+            ? (page.parentPath + '.' + component.id)
+            : (component.id || '');
+        const pageChildren: FormNode[] = component.children || [];
+
+        const pageElement: HTMLElement = createElement('section', {
+            className: 'e-page' + (component.cssClass ? ' ' + component.cssClass : ''),
+            attrs: {
+                'data-component-id': component.id || '',
+                'data-page-id': component.id || '',
+                'aria-label': page.pageTitle || 'Page'
+            }
+        });
+        const header: HTMLElement = createElement('div', {
+            className: 'e-page-header'
+        });
+        const caption: HTMLElement = createElement('div', {
+            className: 'e-page-header-caption'
+        });
+        const title: HTMLElement = createElement('div', {
+            className: 'e-page-title',
+            attrs: {
+                'data-inline-editable': 'false',
+                'data-inline-key': 'pageTitle',
+                'data-inline-field-id': component.id || '',
+                'data-placeholder': 'Page Title'
+            }
+        });
+        title.textContent = page.pageTitle || 'Page';
+        caption.appendChild(title);
+        const subtitle: HTMLElement = createElement('div', {
+            className: 'e-page-subtitle',
+            attrs: {
+                'data-inline-editable': 'false',
+                'data-inline-key': 'pageSubtitle',
+                'data-inline-field-id': component.id || '',
+                'data-placeholder': 'Page Subtitle'
+            }
+        });
+        subtitle.textContent = String(page.pageSubtitle || '');
+        caption.appendChild(subtitle);
+        header.appendChild(caption);
+        const pageId: string = component.id || '';
+        const isCollapsed: boolean = this.collapsedPageIds.has(pageId);
+        const toggleLabel: string = isCollapsed
+            ? (this.l10n.getConstant('expandPage') || 'Expand page')
+            : (this.l10n.getConstant('collapsePage') || 'Collapse page');
+        const toggleHost: HTMLButtonElement = createElement('button', {
+            attrs: {
+                type: 'button',
+                'aria-label': toggleLabel,
+                title: toggleLabel,
+                'aria-expanded': String(!isCollapsed),
+                'aria-controls': (component.id || 'page') + '-content'
+            }
+        }) as HTMLButtonElement;
+        const toggleButton: Button = new Button({
+            cssClass: 'e-flat e-icon-btn e-page-toggle',
+            iconCss: 'e-icons ' + (isCollapsed ? 'e-chevron-down' : 'e-chevron-up'),
+            enableRtl: this.props.enableRtl
+        });
+        toggleButton.appendTo(toggleHost);
+        const toggleIcon: HTMLElement = toggleHost.querySelector('.e-btn-icon') as HTMLElement;
+        toggleIcon.style.fontSize = '18px';
+        toggleButton.element.onclick = (): void => {
+            const collapsed: boolean = this.handleTogglePageCollapse(pageId);
+            const label: string = collapsed
+                ? (this.l10n.getConstant('expandPage') || 'Expand page')
+                : (this.l10n.getConstant('collapsePage') || 'Collapse page');
+            toggleHost.setAttribute('aria-label', label);
+            toggleHost.setAttribute('title', label);
+            toggleHost.setAttribute('aria-expanded', String(!collapsed));
+            toggleButton.iconCss = 'e-icons ' + (collapsed ? 'e-chevron-down' : 'e-chevron-up');
+            toggleButton.dataBind();
+            const updatedToggleIcon: HTMLElement = toggleHost.querySelector('.e-btn-icon') as HTMLElement;
+            updatedToggleIcon.style.fontSize = '18px';
+            this.renderToolbar(this.currentSchema);
+        };
+        this.pageToggleButtons.push(toggleButton);
+        header.appendChild(toggleHost);
+        const content: HTMLElement = createElement('div', {
+            className: 'e-page-content',
+            attrs: { id: (component.id || 'page') + '-content' }
+        });
+        content.hidden = isCollapsed;
+        pageElement.classList.toggle('e-page-collapsed', isCollapsed);
+        pageElement.appendChild(header);
+        const dropZone: HTMLElement = createElement('div', {
+            className: 'panel-drop-zone' + (pageChildren.length === 0 ? ' empty' : ''),
+            attrs: {
+                'data-panel-id': component.id || '',
+                'data-page-id': component.id || '',
+                'aria-label': 'Drop Zone'
+            }
+        });
+        if (pageChildren.length === 0) {
+            const emptyPageContent: HTMLElement = createElement('div', {
+                className: 'form-page-empty-content',
+                styles: 'width: 100%; text-align: center; display: flex; flex-direction: column; align-items: center;'
+            });
+            this.renderPageEmptyState(emptyPageContent);
+            this.renderPageAddFieldMessage(emptyPageContent, component);
+            dropZone.appendChild(emptyPageContent);
+        } else {
+            const nestedHost: HTMLElement = this.renderNestedChildren(
+                component,
+                pageChildren,
+                parentPath,
+                true
+            );
+            dropZone.appendChild(nestedHost);
+            this.renderPageAddFieldMessage(dropZone, component);
+        }
+        content.appendChild(dropZone);
+        pageElement.appendChild(content);
+        host.appendChild(pageElement);
+        this.attachNestedDroppable(dropZone, component, parentPath);
+    }
+
+    private renderPageEmptyState(parent: HTMLElement): void {
+        const hint: HTMLElement = createElement('span', {
+            className: 'drop-zone-text'
+        });
+        hint.textContent = this.l10n.getConstant('emptyFieldSetState') || 'Drop Form Fields Here';
+        parent.appendChild(hint);
+    }
+
+    private renderPageAddFieldMessage(parent: HTMLElement, page: FormNode): void {
+        const pageId: string = page.id || '';
+        const ariaLabel: string = this.l10n.getConstant('addNewField') || 'Add new field';
+        const wrapper: HTMLElement = createElement('div', {
+            className: 'add-field-message-wrapper form-page-add-field-message',
+            attrs: {
+                tabindex: '0',
+                role: 'button',
+                'aria-label': ariaLabel,
+                'data-page-id': pageId
+            }
+        });
+        const messageHost: HTMLElement = createElement('div', {
+            className: 'add-field-message'
+        });
+        wrapper.appendChild(messageHost);
+        parent.appendChild(wrapper);
+
+        const hint: string = this.l10n.getConstant('dragAnyFieldHere')
+            || 'Drag any field here or click to add new field';
+        const message: Message = new Message({
+            content: '<span class="add-field-message-body">'
+                + '<span class="e-icons e-plus" aria-hidden="true"></span>'
+                + this.escapeHtml(hint)
+                + '</span>',
+            cssClass: 'add-field-message',
+            showIcon: false,
+            showCloseIcon: false
+        } as any);
+        message.appendTo(messageHost);
+        this.owners.messages.push(message);
+
+        const openPane: EventListener = (): void => this.openPageListBoxPane(pageId);
+        wrapper.addEventListener('click', openPane);
+        const keyHandler: EventListener = (event: Event): void => {
+            const keyEvent: KeyboardEvent = event as KeyboardEvent;
+            if (keyEvent.code === 'Enter' || keyEvent.code === 'Space'
+                || keyEvent.key === 'Enter' || keyEvent.key === ' ') {
+                this.openPageListBoxPane(pageId);
+                keyEvent.preventDefault();
+            }
+        };
+        wrapper.addEventListener('keydown', keyHandler);
+    }
+
+    private openPageListBoxPane(pageId: string): void {
+        if (!this.listboxPane) {
+            return;
+        }
+        this.activePageListBoxPaneId = pageId;
+        this.isListBoxPaneOpen = true;
+        this.listboxPane.render({
+            isOpen: true,
+            onClose: this.handlers.closeListBoxPane,
+            onSelect: this.handlers.onListBoxSelect,
+            paletteConfig: (this.props as any).paletteConfig,
+            mode: this.props.mode,
+            l10n: this.l10n,
+            owners: {
+                listboxes: this.owners.listboxes,
+                docListeners: this.owners.docListeners,
+                timers: this.owners.pendingTimers
+            }
+        });
+    }
+
+    private handleTogglePageCollapse(pageId: string): boolean {
+        if (this.collapsedPageIds.has(pageId)) {
+            this.collapsedPageIds.delete(pageId);
+        } else {
+            this.collapsedPageIds.add(pageId);
+        }
+        const collapsed: boolean = this.collapsedPageIds.has(pageId);
+        if (this.rootEl) {
+            const pages: NodeListOf<Element> = this.rootEl.querySelectorAll('.e-page[data-page-id]');
+            for (let i: number = 0; i < pages.length; i++) {
+                const page: HTMLElement = pages[i as number] as HTMLElement;
+                if (page.getAttribute('data-page-id') !== pageId) {
+                    continue;
+                }
+                const content: HTMLElement | null = page.querySelector('.e-page-content');
+                if (content) {
+                    content.hidden = collapsed;
+                }
+                page.classList.toggle('e-page-collapsed', collapsed);
+                break;
+            }
+        }
+        return collapsed;
+    }
+
+    private onPageListBoxSelect(pageId: string, palette: PaletteComponent): void {
+        if (!palette || !palette.type || !this.props.onNestedDrop) {
+            return;
+        }
+        const component: FormNode = {
+            id: generateId(palette.type as any),
+            type: palette.type as any,
+            label: palette.label || '',
+            name: generateName(palette.type as any)
+        };
+        this.props.onNestedDrop(pageId, component, undefined, pageId, null, null);
+    }
+
     private renderTable(component: FormNode, host: HTMLElement): void {
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
         const self: MainSection = this;
         const tableRows: number = component.rows || 2;
         const tableCols: number = component.columns || 2;
@@ -1862,7 +2818,7 @@ export class MainSection {
 
         for (let r: number = 0; r < tableRows; r++) {
             const rowEl: HTMLElement = createElement('div', {
-                className: 'row table-row',
+                className: 'e-fb-row table-row',
                 attrs: { 'data-table-row': String(r) }
             });
 
@@ -1874,7 +2830,6 @@ export class MainSection {
                 const cellSpan: number = defaultColSpan;
                 const isDraggingOver: boolean =
                     self.draggingOverPanel === cellId;
-                const canReorderCell: boolean = cellComponents.length > 0;
 
                 const colWidthValue: number | undefined =
                     (splittedWidths.length > c) ? splittedWidths[c as number] : undefined;
@@ -1933,7 +2888,8 @@ export class MainSection {
                         cellPath,
                         { row: r, col: c },
                         cellId,
-                        'table-cell-child-draggable'
+                        'table-cell-child-draggable',
+                        (component.cssClass || '').split(/\s+/).indexOf('e-form-builder-resize-table') >= 0
                     );
                     cell.appendChild(nestedComponents);
                 }
@@ -1962,15 +2918,15 @@ export class MainSection {
     }
 
     private renderTabs(component: FormNode, host: HTMLElement): void {
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
         const self: MainSection = this;
         const tabs: Array<{ header: string; content?: FormNode[] }> =
-            (component.tabItems || [{header:'Tab1'}]).slice();
+            (component.tabItems || [{header: 'Tab1'}]).slice();
         if (tabs.length === 0) {
             const placeholder: HTMLElement = createElement('div', {
                 className: 'form-tabs form-tabs-empty',
                 attrs: { 'data-component-id': component.id || '' }
             });
-            
             host.appendChild(placeholder);
             self.attachNestedDroppable(placeholder, component, component.id || '');
             return;
@@ -1983,7 +2939,7 @@ export class MainSection {
 
         const renderedTabs: Array<{ header: string; content?: FormNode[] }> = [];
         for (let i: number = 0; i < tabs.length; i++) {
-            const t = tabs[i as number];
+            const t: { header: string; content?: FormNode[] } = tabs[i as number];
             const header: string = (isDefaultOptions && i === 0)
                 ? (self.l10n
                     ? (self.l10n.getConstant('defaultTabValue') || 'Tab 1')
@@ -2052,11 +3008,11 @@ export class MainSection {
         tabsPath: string,
         tabIndex: number
     ): HTMLElement {
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
         const self: MainSection = this;
         const tabId: string = (component.id || '') + '-tab-' + tabIndex;
         const tabContent: FormNode[] = tab.content || [];
         const isDraggingOver: boolean = self.draggingOverPanel === tabId;
-        const canReorderTab: boolean = tabContent.length > 0;
 
         const dropZone: HTMLElement = createElement('div', {
             className: 'tab-drop-zone'
@@ -2106,7 +3062,126 @@ export class MainSection {
     }
 
     private isLayout(type: string): boolean {
-        return ['panel', 'card', 'table', 'tabs', 'staticHtml'].indexOf(String(type)) >= 0;
+        return ['panel', 'card', 'page', 'table', 'tabs', 'staticHtml', 'dynamicPanel'].indexOf(String(type)) >= 0;
+    }
+
+    private isPageMode(): boolean {
+        const components: FormNode[] = (this.currentSchema && this.currentSchema.components)
+            ? this.currentSchema.components
+            : this.currentComponents;
+        return components.some((component: FormNode): boolean => isPageNode(component));
+    }
+
+    private getPageNavigationItems(): EditorPageNavigationItem[] {
+        const components: FormNode[] = (this.currentSchema && this.currentSchema.components)
+            ? this.currentSchema.components
+            : this.currentComponents;
+        const pages: FormNode[] = components.filter((component: FormNode): boolean => isPageNode(component));
+        return pages.map((page: FormNode, index: number): EditorPageNavigationItem => {
+            const pageWithTitle: FormNode & { pageTitle?: string } = page as FormNode & { pageTitle?: string };
+            const title: string = (pageWithTitle.pageTitle || page.label || page.name || '').trim();
+            return {
+                id: page.id || '',
+                text: title || ('Page ' + (index + 1))
+            };
+        });
+    }
+
+    // eslint-disable-next-line jsdoc/require-param, valid-jsdoc
+    /** @private */
+    public scrollToPageById(pageId: string): void {
+        this.scrollToPage(pageId);
+    }
+
+    // eslint-disable-next-line jsdoc/require-param, valid-jsdoc
+    /** @private */
+    public scrollToFieldById(fieldId: string): void {
+        if (!fieldId || !this.rootEl) {
+            return;
+        }
+        const field: HTMLElement | null = this.rootEl.querySelector(
+            '[data-field-id="' + fieldId + '"]'
+        ) as HTMLElement | null;
+        if (!field) {
+            return;
+        }
+        const canvasRect: ClientRect = this.rootEl.getBoundingClientRect();
+        const fieldRect: ClientRect = field.getBoundingClientRect();
+        this.rootEl.scrollTop = this.rootEl.scrollTop + fieldRect.top - canvasRect.top - 12;
+    }
+
+    private scrollToPage(pageId: string): void {
+        if (!pageId || !this.rootEl) {
+            return;
+        }
+        const pages: NodeListOf<HTMLElement> = this.rootEl.querySelectorAll('.e-page[data-page-id]');
+        for (let i: number = 0; i < pages.length; i++) {
+            const page: HTMLElement = pages[i as number];
+            if (page.getAttribute('data-page-id') === pageId) {
+                const canvasRect: ClientRect = this.rootEl.getBoundingClientRect();
+                const pageRect: ClientRect = page.getBoundingClientRect();
+                this.rootEl.scrollTop = this.rootEl.scrollTop + pageRect.top - canvasRect.top - 12;
+                return;
+            }
+        }
+    }
+
+    private areAllPagesCollapsed(): boolean {
+        const components: FormNode[] = (this.currentSchema && this.currentSchema.components)
+            ? this.currentSchema.components
+            : this.currentComponents;
+        const pages: FormNode[] = components.filter((component: FormNode): boolean => isPageNode(component));
+        return pages.length > 0 && pages.every((page: FormNode): boolean => this.collapsedPageIds.has(page.id || ''));
+    }
+
+    private handleToggleAllPages(): void {
+        const collapse: boolean = !this.areAllPagesCollapsed();
+        const components: FormNode[] = (this.currentSchema && this.currentSchema.components)
+            ? this.currentSchema.components
+            : this.currentComponents;
+        const pages: FormNode[] = components.filter((component: FormNode): boolean => isPageNode(component));
+        pages.forEach((page: FormNode): void => {
+            const pageId: string = page.id || '';
+            if (collapse) {
+                this.collapsedPageIds.add(pageId);
+            } else {
+                this.collapsedPageIds.delete(pageId);
+            }
+        });
+
+        if (this.rootEl) {
+            const pageElements: NodeListOf<Element> = this.rootEl.querySelectorAll('.e-page[data-page-id]');
+            for (let i: number = 0; i < pageElements.length; i++) {
+                const page: HTMLElement = pageElements[i as number] as HTMLElement;
+                const pageId: string = page.getAttribute('data-page-id') || '';
+                const collapsed: boolean = collapse || this.collapsedPageIds.has(pageId);
+                const content: HTMLElement | null = page.querySelector('.e-page-content');
+                if (content) {
+                    content.hidden = collapsed;
+                }
+                page.classList.toggle('e-page-collapsed', collapsed);
+                const toggleHost: HTMLElement | null = page.querySelector('.e-page-toggle');
+                if (toggleHost) {
+                    const label: string = collapsed
+                        ? (this.l10n.getConstant('expandPage') || 'Expand page')
+                        : (this.l10n.getConstant('collapsePage') || 'Collapse page');
+                    toggleHost.setAttribute('aria-label', label);
+                    toggleHost.setAttribute('title', label);
+                    toggleHost.setAttribute('aria-expanded', String(!collapsed));
+                    const toggleButton: Button | undefined = this.pageToggleButtons[i as number];
+                    if (toggleButton) {
+                        toggleButton.iconCss = 'e-icons ' + (collapsed ? 'e-chevron-down' : 'e-chevron-up');
+                        toggleButton.dataBind();
+                    }
+                    const icon: HTMLElement | null = toggleHost.querySelector('.e-btn-icon');
+                    if (icon) {
+                        icon.className = 'e-btn-icon e-icons ' + (collapsed ? 'e-chevron-down' : 'e-chevron-up');
+                        icon.style.fontSize = '18px';
+                    }
+                }
+            }
+        }
+        this.renderToolbar(this.currentSchema);
     }
 
     private registerRootDroppable(
@@ -2123,6 +3198,7 @@ export class MainSection {
     }
 
     private installGlobalPointerTracker(host: HTMLElement): void {
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
         const self: MainSection = this;
         const handler: (e: Event) => void = function onRootPointerMove(e: Event): void {
             if (!self.isPaletteDrag()) {
@@ -2165,7 +3241,7 @@ export class MainSection {
                 tabDropZone = null;
             }
 
-            let containerSelector: string = '.form-field-draggable';
+            let containerSelector: string = '.draggable-fields-container > .form-field-wrapper';
             let isNested: boolean = false;
             if (tableCell) {
                 containerSelector = '.table-cell-child-draggable';
@@ -2179,8 +3255,19 @@ export class MainSection {
             }
             const container: Element | null = tableCell || tabDropZone || panelDropZone || null;
 
-            const result: DropTargetResult | null =
-                self.findDropTarget(point.y, containerSelector, container);
+            if (self.isPageMode() && !isNested) {
+                self.dropTargetIndex = null;
+                self.dropPosition = null;
+                self.nestedDropTargetIndex = null;
+                self.nestedDropPosition = null;
+                self.clearDropTargetVisuals();
+                self.clearNestedDropTargetVisuals();
+                return;
+            }
+
+            const result: DropTargetResult | null = isNested
+                ? self.findNestedDropTarget(point.y, containerSelector, container)
+                : self.findDropTarget(point.y, containerSelector, container);
 
             if (result) {
                 if (isNested) {
@@ -2224,6 +3311,7 @@ export class MainSection {
     }
 
     private disposeGlobalPointerTracker(): void {
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
         const self: MainSection = this;
         const host: HTMLElement | null = self.pointerTrackerHost;
         const handler: EventListener | null = self.pointerTrackerHandler;
@@ -2243,6 +3331,7 @@ export class MainSection {
     }
 
     private makeEmptyStateDrop(): (args: DropEventArgs) => void {
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
         const self: MainSection = this;
         return function emptyStateDrop(args: DropEventArgs): void {
             const components: FormNode[] = self.extractComponentsFromDrop(args);
@@ -2287,6 +3376,7 @@ export class MainSection {
         cellInfo?: { row: number; col: number; tabIndex?: number }
     ): void {
         const body: HTMLElement = host;
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
         const self: MainSection = this;
         const path: string = parentPath || (parent && parent.id) || '';
         const cell: { row: number; col: number; tabIndex?: number } | undefined = cellInfo;
@@ -2300,7 +3390,7 @@ export class MainSection {
             return parent && parent.id ? parent.id : '';
         })();
 
-        const drop: (args: DropEventArgs) => void = function nestedPaletteDrop(args: DropEventArgs): void {
+        const drop: () => void = function nestedPaletteDrop(): void {
             self.draggingOverPanel = null;
             body.classList.remove('dragging-over');
             self.handlers.handleNestedDrop(
@@ -2311,6 +3401,10 @@ export class MainSection {
         };
 
         const over: (e: Event) => void = function nestedPaletteOver(e: Event): void {
+            if (self.isPageDrag()) {
+                self.clearAllDragVisuals();
+                return;
+            }
             self.draggingOverPanel = containerId;
             body.classList.add('dragging-over');
             self.handlers.handleNestedDragOver(e, containerId);
@@ -2319,12 +3413,12 @@ export class MainSection {
             }
         };
 
-        const out: (e: Event) => void = function nestedPaletteOut(_e: Event): void {
+        const out: () => void = function nestedPaletteOut(): void {
             if (self.draggingOverPanel === containerId) {
                 self.draggingOverPanel = null;
             }
             body.classList.remove('dragging-over');
-            self.handlers.handleNestedDragLeave(_e);
+            self.handlers.handleNestedDragLeave();
         };
 
         const droppable: Droppable = new Droppable(body, {
@@ -2398,9 +3492,8 @@ export class MainSection {
         return node as FormNode;
     }
 
-    /**
-     * @private
-     */
+    // eslint-disable-next-line valid-jsdoc, jsdoc/require-returns, jsdoc/require-param
+    /** @private */
     public getToolboxEntry(type: string): any | null {
         const fb: any = this.props && this.props.formBuilder;
         if (!fb || !type) {
@@ -2408,7 +3501,7 @@ export class MainSection {
         }
         const items: any[] = (fb.toolboxItems as any[]) || [];
         for (let i: number = 0; i < items.length; i++) {
-            const entry: any = items[i];
+            const entry: any = items[i as number];
             if (entry && entry.type === type) {
                 return entry;
             }
@@ -2417,9 +3510,18 @@ export class MainSection {
     }
 
     private handleDragOver(e: DragEventArgs): void {
-         const paletteClone: HTMLElement | null = this.parent.querySelector(
+        const paletteClone: HTMLElement | null = this.parent.querySelector(
             '.palette-item-clone'
         ) as HTMLElement | null;
+        if (paletteClone && this.isPageMode()) {
+            if (this.formAreaEl) {
+                this.formAreaEl.classList.remove('dragging-over');
+            }
+            this.dropTargetIndex = null;
+            this.dropPosition = null;
+            this.clearDropTargetVisuals();
+            return;
+        }
         if (paletteClone && this.formAreaEl) {
             this.formAreaEl.classList.add('dragging-over');
             this.isDraggingFromPalette = true;
@@ -2428,10 +3530,10 @@ export class MainSection {
             this.props.onFieldDraggingOver({ isNested: false });
         }
         if (paletteClone) {
-            const y: number = this.getClientY((e as DragEventArgs).event);
+            const y: number | null = this.getClientY((e as DragEventArgs).event);
             if (y !== null) {
                 const result: DropTargetResult | null =
-                    this.findDropTarget(y, '.form-field-draggable');
+                    this.findDropTarget(y, '.draggable-fields-container > .form-field-wrapper');
                 if (result) {
                     this.dropTargetIndex = result.index;
                     this.dropPosition = result.position;
@@ -2445,7 +3547,7 @@ export class MainSection {
         }
     }
 
-    private handleDragLeave(_e: Event): void {
+    private handleDragLeave(): void {
         this.isDraggingFromPalette = false;
         this.clearAllDragVisuals();
     }
@@ -2456,6 +3558,10 @@ export class MainSection {
             || this.isNestedReordering;
         if (wasReorder) {
             this.isDraggingFromPalette = false;
+            this.clearAllDragVisuals();
+            return;
+        }
+        if (this.isPageMode()) {
             this.clearAllDragVisuals();
             return;
         }
@@ -2515,7 +3621,19 @@ export class MainSection {
         cellInfo: { row: number; col: number; tabIndex?: number } | undefined,
         parentPath?: string
     ): void {
+        this.clearDropTargetVisuals();
         this.clearNestedDropTargetVisuals();
+        if (this.formAreaEl) {
+            this.formAreaEl.classList.remove('dragging-over');
+        }
+        this.isDraggingFromPalette = false;
+        this.trackTimeout(() => {
+            this.clearAllDragVisuals();
+        }, 20);
+        if (this.isPageDrag()) {
+            this.clearAllDragVisuals();
+            return;
+        }
 
         if (!parentId) {
             return;
@@ -2538,15 +3656,34 @@ export class MainSection {
                 if (this.isIdInSubtree(component, parentId)) {
                     return;
                 }
-                if (this.props.onNestedDrop) {
-                    this.props.onNestedDrop(
-                        parentId,
+                if (this.props.onCrossContainerMove) {
+                    this.props.onCrossContainerMove(
                         component,
-                        cellInfo,
-                        parentPath || parentId,
-                        this.nestedDropTargetIndex,
-                        this.nestedDropPosition
+                        {
+                            parentId: moveInfo.containerId,
+                            cellInfo: this.nestedCellInfo,
+                            index: typeof this.nestedDraggedIndex === 'number' ? this.nestedDraggedIndex : 0
+                        },
+                        {
+                            parentId: parentId,
+                            cellInfo: cellInfo,
+                            index: typeof this.nestedDropTargetIndex === 'number'
+                                ? this.nestedDropTargetIndex
+                                : null,
+                            dropPosition: this.nestedDropPosition
+                        }
                     );
+                } else {
+                    if (this.props.onNestedDrop) {
+                        this.props.onNestedDrop(
+                            parentId,
+                            component,
+                            cellInfo,
+                            parentPath || parentId,
+                            this.nestedDropTargetIndex,
+                            this.nestedDropPosition
+                        );
+                    }
                 }
                 if (this.props.onFieldDropped) {
                     this.props.onFieldDropped({
@@ -2571,6 +3708,8 @@ export class MainSection {
         if (isTemplateDrop && this.props.onDropBatchStart) {
             this.props.onDropBatchStart();
         }
+        let nextIndex: number | null = this.nestedDropTargetIndex;
+        let nextPosition: 'before' | 'after' | null = this.nestedDropPosition;
         try {
             droppedComponents.forEach((comp: FormNode) => {
                 if (this.props.onNestedDrop) {
@@ -2579,8 +3718,8 @@ export class MainSection {
                         comp,
                         cellInfo,
                         parentPath || parentId,
-                        this.nestedDropTargetIndex,
-                        this.nestedDropPosition
+                        nextIndex,
+                        nextPosition
                     );
                 }
                 if (this.props.onFieldDropped) {
@@ -2591,6 +3730,10 @@ export class MainSection {
                         sourceContainerId: 'palette',
                         targetContainerId: parentId
                     });
+                }
+                if (nextIndex !== null && nextPosition) {
+                    nextIndex = nextIndex + 1;
+                    nextPosition = 'before';
                 }
             });
         } finally {
@@ -2604,8 +3747,22 @@ export class MainSection {
         return !!this.parent.querySelector('.palette-item-clone[data-template-json]');
     }
 
+    private isPageDrag(): boolean {
+        if (this.draggedComponentInfo) {
+            const dragged: FormNode | null = this.findComponentById(this.draggedComponentInfo.id);
+            if (dragged && isPageNode(dragged)) { return true; }
+        }
+        const clone: HTMLElement | null = this.parent.querySelector('.palette-item-clone[data-component-json]');
+        try { return !!clone && isPageNode(JSON.parse(clone.getAttribute('data-component-json') || '{}')); }
+        catch { return false; }
+    }
+
     private handleNestedDragOver(e: DragEventArgs, panelId: string): void {
-        if(this.draggedComponentInfo && this.draggedComponentInfo.id === panelId) {
+        if (this.isPageDrag()) {
+            this.clearAllDragVisuals();
+            return;
+        }
+        if (this.draggedComponentInfo && this.draggedComponentInfo.id === panelId) {
             return;
         }
         this.draggingOverPanel = panelId;
@@ -2614,6 +3771,9 @@ export class MainSection {
         ) as HTMLElement | null;
         if (paletteClone) {
             this.isDraggingFromPalette = true;
+            if (this.formAreaEl) {
+                this.formAreaEl.classList.add('dragging-over');
+            }
         }
 
         const point: { x: number; y: number } | null = this.getEventPoint(e.event);
@@ -2663,11 +3823,8 @@ export class MainSection {
             }
 
             const container: Element | null = tableCell || tabDropZone || panelDropZone || null;
-            const result: DropTargetResult | null = this.findDropTarget(
-                point.y,
-                containerSelector,
-                container
-            );
+            const result: DropTargetResult | null =
+                this.findNestedDropTarget(point.y, containerSelector, container);
 
             if (result) {
                 this.nestedDropTargetIndex = result.index;
@@ -2685,9 +3842,12 @@ export class MainSection {
         }
     }
 
-    private handleNestedDragLeave(_e: Event): void {
+    private handleNestedDragLeave(): void {
         this.draggingOverPanel = null;
         this.isDraggingFromPalette = false;
+        if (this.formAreaEl) {
+            this.formAreaEl.classList.remove('dragging-over');
+        }
         this.nestedDropTargetIndex = null;
         this.nestedDropPosition = null;
         this.clearDropTargetVisuals();
@@ -2721,9 +3881,13 @@ export class MainSection {
         }
         const content: HTMLElement | null = host.querySelector('.clone-content');
         const component: FormNode | undefined = (index !== null) ? source[index as number] : undefined;
+        // eslint-disable-next-line no-extra-boolean-cast
         const label: string = !!component
-            ? (component.label || component.legend || component.cardTitle || component.name ||
+            ? (isPageNode(component)
+                ? (component.pageTitle || component.label || component.name || component.type || '')
+                : (component.label || component.legend || component.cardTitle || component.name ||
                 component.type || '')
+            )
             : '';
         if (content) {
             content.textContent = label;
@@ -2737,7 +3901,7 @@ export class MainSection {
         const paletteClone: HTMLElement | null = this.parent.querySelector(
             '.palette-item-clone'
         ) as HTMLElement | null;
-        if (paletteClone && this.formAreaEl) {
+        if (paletteClone && this.formAreaEl && !this.isPageMode() && !this.isPageDrag()) {
             this.formAreaEl.classList.add('dragging-over');
             this.isDraggingFromPalette = true;
         }
@@ -2856,6 +4020,22 @@ export class MainSection {
         if (draggedEl) {
             draggedEl.classList.remove('is-being-dragged');
         }
+        if (this.isPageMode() && !isPageNode(component)) {
+            this.draggedItemIndex = null;
+            this.draggedComponentInfo = null;
+            this.clearDropTargetVisuals();
+            this.clearNestedDropTargetVisuals();
+            return;
+        }
+        if (this.isPageMode() && isPageNode(component)
+            && target && target.closest
+            && target.closest('.panel-drop-zone, .tab-drop-zone, .table-cell')) {
+            this.draggedItemIndex = null;
+            this.draggedComponentInfo = null;
+            this.clearDropTargetVisuals();
+            this.clearNestedDropTargetVisuals();
+            return;
+        }
 
         // Cross-container move — panel.
         const panelDropZone: HTMLElement | null = target && target.closest
@@ -2873,16 +4053,26 @@ export class MainSection {
                 }
                 const idx: number | null = this.nestedDropTargetIndex;
                 const pos: 'before' | 'after' | null = this.nestedDropPosition;
-                if (this.props.onDelete) {
+                if (this.props.onCrossContainerMove) {
+                    this.props.onCrossContainerMove(
+                        component,
+                        { parentId: 'root', index: this.draggedItemIndex },
+                        {
+                            parentId: panelId,
+                            index: idx,
+                            dropPosition: pos
+                        }
+                    );
+                } else if (this.props.onDelete) {
                     this.props.onDelete(component.id || '', true);
+                    this.trackTimeout(() => {
+                        if (this.props.onNestedDrop) {
+                            this.props.onNestedDrop(
+                                panelId, component, undefined, panelId, idx, pos
+                            );
+                        }
+                    }, 0);
                 }
-                this.trackTimeout(() => {
-                    if (this.props.onNestedDrop) {
-                        this.props.onNestedDrop(
-                            panelId, component, undefined, panelId, idx, pos
-                        );
-                    }
-                }, 0);
                 this.isDraggingFromPalette = false;
                 this.clearNestedDropTargetVisuals();
                 this.draggedItemIndex = null;
@@ -2916,21 +4106,32 @@ export class MainSection {
                 }
                 const idx: number | null = this.nestedDropTargetIndex;
                 const pos: 'before' | 'after' | null = this.nestedDropPosition;
-                if (this.props.onDelete) {
+                if (this.props.onCrossContainerMove) {
+                    this.props.onCrossContainerMove(
+                        component,
+                        { parentId: 'root', index: this.draggedItemIndex },
+                        {
+                            parentId: tabContainerId,
+                            cellInfo: { row: 0, col: 0, tabIndex: tabIndex },
+                            index: idx,
+                            dropPosition: pos
+                        }
+                    );
+                } else if (this.props.onDelete) {
                     this.props.onDelete(component.id || '', true);
+                    this.trackTimeout(() => {
+                        if (this.props.onNestedDrop) {
+                            this.props.onNestedDrop(
+                                tabContainerId,
+                                component,
+                                { row: 0, col: 0, tabIndex: tabIndex },
+                                tabContainerId,
+                                idx,
+                                pos
+                            );
+                        }
+                    }, 0);
                 }
-                this.trackTimeout(() => {
-                    if (this.props.onNestedDrop) {
-                        this.props.onNestedDrop(
-                            tabContainerId,
-                            component,
-                            { row: 0, col: 0, tabIndex: tabIndex },
-                            tabContainerId,
-                            idx,
-                            pos
-                        );
-                    }
-                }, 0);
                 this.isDraggingFromPalette = false;
                 this.clearNestedDropTargetVisuals();
                 this.draggedItemIndex = null;
@@ -2965,21 +4166,32 @@ export class MainSection {
                 }
                 const idx: number | null = this.nestedDropTargetIndex;
                 const pos: 'before' | 'after' | null = this.nestedDropPosition;
-                if (this.props.onDelete) {
+                if (this.props.onCrossContainerMove) {
+                    this.props.onCrossContainerMove(
+                        component,
+                        { parentId: 'root', index: this.draggedItemIndex },
+                        {
+                            parentId: cellContainerId,
+                            cellInfo: { row: cellRow, col: cellCol },
+                            index: idx,
+                            dropPosition: pos
+                        }
+                    );
+                } else if (this.props.onDelete) {
                     this.props.onDelete(component.id || '', true);
+                    this.trackTimeout(() => {
+                        if (this.props.onNestedDrop) {
+                            this.props.onNestedDrop(
+                                cellContainerId,
+                                component,
+                                { row: cellRow, col: cellCol },
+                                cellContainerId,
+                                idx,
+                                pos
+                            );
+                        }
+                    }, 0);
                 }
-                this.trackTimeout(() => {
-                    if (this.props.onNestedDrop) {
-                        this.props.onNestedDrop(
-                            cellContainerId,
-                            component,
-                            { row: cellRow, col: cellCol },
-                            cellContainerId,
-                            idx,
-                            pos
-                        );
-                    }
-                }, 0);
                 this.isDraggingFromPalette = false;
                 this.clearNestedDropTargetVisuals();
                 this.draggedItemIndex = null;
@@ -3029,7 +4241,7 @@ export class MainSection {
     }
 
     private nestedHelper(args: any, containerClass: string): HTMLElement | null {
-        if(args.children) {
+        if (args.children) {
             this.nestedComponents = args.children;
             this.nestedContainerId = args.parentId;
             this.nestedCellInfo = args.cellInfo;
@@ -3075,7 +4287,7 @@ export class MainSection {
         const paletteClone: HTMLElement | null = this.parent.querySelector(
             '.palette-item-clone'
         ) as HTMLElement | null;
-        if (paletteClone && this.formAreaEl) {
+        if (paletteClone && this.formAreaEl && !this.isPageMode() && !this.isPageDrag()) {
             this.formAreaEl.classList.add('dragging-over');
             this.isDraggingFromPalette = true;
         }
@@ -3083,7 +4295,7 @@ export class MainSection {
             ? (e.target.closest('.panel-drop-zone, .tab-drop-zone, .table-cell') as HTMLElement | null)
             : null;
         if (closestDropZone) {
-           closestDropZone.classList.add('dragging-over');
+            closestDropZone.classList.add('dragging-over');
         }
         if (e && e.event) {
             const ev: any = e.event;
@@ -3213,7 +4425,7 @@ export class MainSection {
             ? (target.closest('.panel-drop-zone, .tab-drop-zone, .table-cell') as HTMLElement | null)
             : null;
         if (closestDropZone) {
-           closestDropZone.classList.remove('dragging-over');
+            closestDropZone.classList.remove('dragging-over');
         }
         const closestDropZoneId: string | null = closestDropZone
             ? (closestDropZone.getAttribute('data-panel-id')
@@ -3238,17 +4450,39 @@ export class MainSection {
                     && this.nestedCellInfo.tabIndex === targetTabIndex)
                 : (sourceContainerId === closestDropZoneId);
 
+        if (formPreviewArea && !isOverAnyNested && this.isPageMode()) {
+            this.nestedDraggedIndex = null;
+            this.draggedComponentInfo = null;
+            this.clearDropTargetVisuals();
+            this.clearNestedDropTargetVisuals();
+            return;
+        }
+
         if (formPreviewArea && !isOverAnyNested) {
-             const idx: number | null = this.dropTargetIndex;
+            const idx: number | null = this.dropTargetIndex;
             const pos: 'before' | 'after' | null = this.dropPosition;
-            if (this.props.onDelete) {
+            if (this.props.onCrossContainerMove) {
+                this.props.onCrossContainerMove(
+                    component,
+                    {
+                        parentId: sourceContainerId,
+                        cellInfo: this.nestedCellInfo,
+                        index: this.nestedDraggedIndex
+                    },
+                    {
+                        parentId: null,
+                        index: idx,
+                        dropPosition: pos
+                    }
+                );
+            } else if (this.props.onDelete) {
                 this.props.onDelete(component.id || '', true);
+                this.trackTimeout(() => {
+                    if (this.props.onDrop) {
+                        this.props.onDrop(component, idx, pos);
+                    }
+                }, 10);
             }
-            this.trackTimeout(() => {
-                if (this.props.onDrop) {
-                    this.props.onDrop(component, idx, pos);
-                }
-            }, 10);
             this.isDraggingFromPalette = false;
             this.clearDropTargetVisuals();
             this.nestedDraggedIndex = null;
@@ -3278,23 +4512,33 @@ export class MainSection {
                     this.clearNestedDropTargetVisuals();
                     return;
                 }
-                const isPanelSource: boolean = !!(sourceContainerId
-                    && (sourceContainerId.indexOf('panel') >= 0
-                        || sourceContainerId.indexOf('card') >= 0));
-                const isPanelDest: boolean = !!(closestDropZoneId
-                    && (closestDropZoneId.indexOf('panel') >= 0
-                        || closestDropZoneId.indexOf('card') >= 0));
+                const isPanelSource: boolean = this.isPanelLikeContainer(sourceContainerId);
+                const isPanelDest: boolean = this.isPanelLikeContainer(closestDropZoneId);
                 if (targetPanelId !== sourceContainerId && (isPanelSource || isPanelDest)) {
                     const idx: number | null = this.nestedDropTargetIndex;
                     const pos: 'before' | 'after' | null = this.nestedDropPosition;
-                    if (this.props.onDelete) {
+                    if (this.props.onCrossContainerMove) {
+                        this.props.onCrossContainerMove(
+                            component,
+                            {
+                                parentId: sourceContainerId,
+                                cellInfo: this.nestedCellInfo,
+                                index: typeof this.nestedDraggedIndex === 'number' ? this.nestedDraggedIndex : 0
+                            },
+                            {
+                                parentId: targetPanelId,
+                                index: idx,
+                                dropPosition: pos
+                            }
+                        );
+                    } else if (this.props.onDelete) {
                         this.props.onDelete(component.id || '', true);
+                        this.trackTimeout(() => {
+                            if (this.props.onNestedDrop) {
+                                this.props.onNestedDrop(targetPanelId, component, undefined, targetPanelId, idx, pos);
+                            }
+                        }, 0);
                     }
-                    this.trackTimeout(() => {
-                        if (this.props.onNestedDrop) {
-                            this.props.onNestedDrop(targetPanelId, component, undefined, targetPanelId, idx, pos);
-                        }
-                    }, 0);
                     this.isDraggingFromPalette = false;
                     this.clearNestedDropTargetVisuals();
                     this.nestedDraggedIndex = null;
@@ -3327,33 +4571,52 @@ export class MainSection {
                     this.clearNestedDropTargetVisuals();
                     return;
                 }
-                const isSameTabContainer: boolean = targetTabContainerId === sourceContainerId
+                const isSameTabContainer: boolean | undefined = targetTabContainerId === sourceContainerId
                     && this.nestedCellInfo
                     && this.nestedCellInfo.tabIndex === tgtTabIndex;
-                const isTabsSource: boolean = !!(sourceContainerId
-                    && (sourceContainerId.indexOf('tabs') >= 0
-                        || sourceContainerId.indexOf('card') >= 0));
-                const isTabsDest: boolean = !!(closestDropZoneId
-                    && (closestDropZoneId.indexOf('tabs') >= 0
-                        || closestDropZoneId.indexOf('card') >= 0));
+                // Compare in lower case so that container ids such as
+                // "dynamicPanel_123" are recognised as tab containers.
+                const tabsSourceKey: string = sourceContainerId ? sourceContainerId.toLowerCase() : '';
+                const tabsDestKey: string = closestDropZoneId ? closestDropZoneId.toLowerCase() : '';
+                const isTabsSource: boolean = !!(tabsSourceKey
+                    && (tabsSourceKey.indexOf('tabs') >= 0
+                        || tabsSourceKey.indexOf('card') >= 0));
+                const isTabsDest: boolean = !!(tabsDestKey
+                    && (tabsDestKey.indexOf('tabs') >= 0
+                        || tabsDestKey.indexOf('card') >= 0));
                 if (!isSameTabContainer && (isTabsSource || isTabsDest)) {
                     const idx: number | null = this.nestedDropTargetIndex;
                     const pos: 'before' | 'after' | null = this.nestedDropPosition;
-                    if (this.props.onDelete) {
+                    if (this.props.onCrossContainerMove) {
+                        this.props.onCrossContainerMove(
+                            component,
+                            {
+                                parentId: sourceContainerId,
+                                cellInfo: this.nestedCellInfo,
+                                index: typeof this.nestedDraggedIndex === 'number' ? this.nestedDraggedIndex : 0
+                            },
+                            {
+                                parentId: targetTabContainerId,
+                                cellInfo: { row: 0, col: 0, tabIndex: tgtTabIndex },
+                                index: idx,
+                                dropPosition: pos
+                            }
+                        );
+                    } else if (this.props.onDelete) {
                         this.props.onDelete(component.id || '', true);
+                        this.trackTimeout(() => {
+                            if (this.props.onNestedDrop) {
+                                this.props.onNestedDrop(
+                                    targetTabContainerId,
+                                    component,
+                                    { row: 0, col: 0, tabIndex: tgtTabIndex },
+                                    targetTabContainerId,
+                                    idx,
+                                    pos
+                                );
+                            }
+                        }, 0);
                     }
-                    this.trackTimeout(() => {
-                        if (this.props.onNestedDrop) {
-                            this.props.onNestedDrop(
-                                targetTabContainerId,
-                                component,
-                                { row: 0, col: 0, tabIndex: tgtTabIndex },
-                                targetTabContainerId,
-                                idx,
-                                pos
-                            );
-                        }
-                    }, 0);
                     this.isDraggingFromPalette = false;
                     this.clearNestedDropTargetVisuals();
                     this.nestedDraggedIndex = null;
@@ -3387,28 +4650,43 @@ export class MainSection {
                     this.clearNestedDropTargetVisuals();
                     return;
                 }
-                const isSameCell: boolean = targetCellContainerId === sourceContainerId
+                const isSameCell: boolean | undefined = targetCellContainerId === sourceContainerId
                     && this.nestedCellInfo
                     && this.nestedCellInfo.row === tgtCellRow
                     && this.nestedCellInfo.col === tgtCellCol;
                 if (!isSameCell) {
                     const idx: number | null = this.nestedDropTargetIndex;
                     const pos: 'before' | 'after' | null = this.nestedDropPosition;
-                    if (this.props.onDelete) {
+                    if (this.props.onCrossContainerMove) {
+                        this.props.onCrossContainerMove(
+                            component,
+                            {
+                                parentId: sourceContainerId,
+                                cellInfo: this.nestedCellInfo,
+                                index: typeof this.nestedDraggedIndex === 'number' ? this.nestedDraggedIndex : 0
+                            },
+                            {
+                                parentId: targetCellContainerId,
+                                cellInfo: { row: tgtCellRow, col: tgtCellCol },
+                                index: idx,
+                                dropPosition: pos
+                            }
+                        );
+                    } else if (this.props.onDelete) {
                         this.props.onDelete(component.id || '', true);
+                        this.trackTimeout(() => {
+                            if (this.props.onNestedDrop) {
+                                this.props.onNestedDrop(
+                                    targetCellContainerId,
+                                    component,
+                                    { row: tgtCellRow, col: tgtCellCol },
+                                    targetCellContainerId,
+                                    idx,
+                                    pos
+                                );
+                            }
+                        }, 0);
                     }
-                    this.trackTimeout(() => {
-                        if (this.props.onNestedDrop) {
-                            this.props.onNestedDrop(
-                                targetCellContainerId,
-                                component,
-                                { row: tgtCellRow, col: tgtCellCol },
-                                targetCellContainerId,
-                                idx,
-                                pos
-                            );
-                        }
-                    }, 0);
                     this.isDraggingFromPalette = false;
                     this.clearNestedDropTargetVisuals();
                     this.nestedDraggedIndex = null;
@@ -3557,6 +4835,15 @@ export class MainSection {
             return (cell as FormNode[]).slice();
         }
         return (parent.children || []).slice();
+    }
+
+    private isPanelLikeContainer(componentId: string | null): boolean {
+        if (!componentId) {
+            return false;
+        }
+        const component: FormNode | null = this.findComponentById(componentId);
+        return !!component
+            && ['panel', 'card', 'page', 'dynamicPanel'].indexOf(String(component.type)) >= 0;
     }
 
     private findComponentById(componentId: string): FormNode | null {
@@ -3721,17 +5008,33 @@ export class MainSection {
     }
 
     private updateDropTargetVisuals(target: DropTargetResult): void {
-        const fields: NodeListOf<Element> = this.parent.querySelectorAll('.form-field-draggable');
-        for (let i: number = 0; i < fields.length; i++) {
-            const el: HTMLElement = fields[i as number] as HTMLElement;
-            el.classList.remove('drop-target-before', 'drop-target-after');
+        const wrappers: NodeListOf<Element> = this.parent.querySelectorAll(
+            '.draggable-fields-container > .form-field-wrapper'
+        );
+        for (let i: number = 0; i < wrappers.length; i++) {
+            const wrapper: HTMLElement = wrappers[i as number] as HTMLElement;
+            wrapper.classList.remove('drop-target-before', 'drop-target-after');
+            const field: HTMLElement | null = wrapper.querySelector('.form-field-draggable') as HTMLElement | null;
+            if (field) {
+                field.classList.remove('drop-target-before', 'drop-target-after');
+            }
             if (i === target.index) {
-                el.classList.add('drop-target-' + target.position);
+                if (wrapper.classList.contains('e-form-builder-resize-table-wrapper')) {
+                    wrapper.classList.add('drop-target-' + target.position);
+                } else if (field) {
+                    field.classList.add('drop-target-' + target.position);
+                }
             }
         }
     }
 
     private clearDropTargetVisuals(): void {
+        const wrappers: NodeListOf<Element> = this.parent.querySelectorAll(
+            '.draggable-fields-container > .form-field-wrapper'
+        );
+        for (let i: number = 0; i < wrappers.length; i++) {
+            (wrappers[i as number] as HTMLElement).classList.remove('drop-target-before', 'drop-target-after');
+        }
         const fields: NodeListOf<Element> = this.parent.querySelectorAll('.form-field-draggable');
         for (let i: number = 0; i < fields.length; i++) {
             (fields[i as number] as HTMLElement).classList.remove('drop-target-before', 'drop-target-after');
@@ -3743,15 +5046,60 @@ export class MainSection {
         containerSelector: string,
         container?: Element | null
     ): void {
-        const scope: ParentNode = container || this.parent;
-        const fields: NodeListOf<Element> = scope.querySelectorAll(containerSelector);
-        for (let i: number = 0; i < fields.length; i++) {
-            const el: HTMLElement = fields[i as number] as HTMLElement;
-            el.classList.remove('drop-target-before', 'drop-target-after');
+        const sequenceHost: HTMLElement | null =
+            this.getNestedDropSequenceHost(containerSelector, container);
+        if (!sequenceHost) {
+            return;
+        }
+        const wrappers: NodeListOf<Element> = sequenceHost.querySelectorAll(':scope > .form-field-wrapper');
+        for (let i: number = 0; i < wrappers.length; i++) {
+            const wrapper: HTMLElement = wrappers[i as number] as HTMLElement;
+            wrapper.classList.remove('drop-target-before', 'drop-target-after');
+            const field: HTMLElement | null = wrapper.querySelector(containerSelector) as HTMLElement | null;
+            if (field) {
+                field.classList.remove('drop-target-before', 'drop-target-after');
+            }
             if (i === target.index) {
-                el.classList.add('drop-target-' + target.position);
+                if (wrapper.classList.contains('e-form-builder-resize-table-wrapper')) {
+                    wrapper.classList.add('drop-target-' + target.position);
+                } else if (field) {
+                    field.classList.add('drop-target-' + target.position);
+                }
             }
         }
+    }
+
+    private findNestedDropTarget(
+        cursorY: number,
+        containerSelector: string,
+        container?: Element | null
+    ): DropTargetResult | null {
+        const sequenceHost: HTMLElement | null =
+            this.getNestedDropSequenceHost(containerSelector, container);
+        return sequenceHost
+            ? this.findDropTarget(cursorY, ':scope > .form-field-wrapper', sequenceHost)
+            : null;
+    }
+
+    private getNestedDropSequenceHost(
+        containerSelector: string,
+        container?: Element | null
+    ): HTMLElement | null {
+        if (!container) {
+            return null;
+        }
+        const hostClass: string = containerSelector === '.panel-child-field-draggable'
+            ? 'panel-children'
+            : containerSelector === '.tab-child-field-draggable'
+                ? 'tab-children'
+                : 'nested-components';
+        for (let index: number = 0; index < container.children.length; index++) {
+            const child: HTMLElement = container.children[index as number] as HTMLElement;
+            if (child.classList.contains(hostClass)) {
+                return child;
+            }
+        }
+        return null;
     }
 
     private clearNestedDropTargetVisuals(): void {
@@ -3769,14 +5117,23 @@ export class MainSection {
                 );
             }
         }
+        const resizeTableWrappers: NodeListOf<Element> = this.parent.querySelectorAll(
+            '.form-field-wrapper.e-form-builder-resize-table-wrapper'
+        );
+        for (let i: number = 0; i < resizeTableWrappers.length; i++) {
+            (resizeTableWrappers[i as number] as HTMLElement).classList.remove(
+                'drop-target-before',
+                'drop-target-after'
+            );
+        }
     }
 
     private isPaletteDrag(): boolean {
-        const paletteClone = this.parent.querySelector('.palette-item-clone');
-        if(paletteClone && (paletteClone as HTMLDivElement).style.display !== 'none') {
+        const paletteClone: Element | null = this.parent.querySelector('.palette-item-clone');
+        if (paletteClone && (paletteClone as HTMLDivElement).style.display !== 'none') {
             return true;
         }
-        if(this.isDraggingFromPalette) {
+        if (this.isDraggingFromPalette) {
             return true;
         }
         return false;
@@ -3871,7 +5228,7 @@ export class MainSection {
         this.owners.pendingTimers.push(handle);
         return handle;
     }
-
+    // eslint-disable-next-line jsdoc/require-returns, valid-jsdoc
     /** @private */
     public __audit(): {
         droppables: number;
@@ -3904,6 +5261,7 @@ export class MainSection {
     }
 }
 
+// eslint-disable-next-line jsdoc/require-returns, valid-jsdoc, jsdoc/require-param
 /** @private */
 export function extractTemplateComponents(template: CustomFormTemplate): FormNode[] {
     try {

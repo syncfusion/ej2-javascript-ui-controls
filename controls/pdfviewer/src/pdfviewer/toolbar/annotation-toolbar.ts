@@ -1,21 +1,23 @@
-import { createElement, Browser, isBlazor, isNullOrUndefined, closest, initializeCSPTemplate } from '@syncfusion/ej2-base';
+import { createElement, Browser, isBlazor, isNullOrUndefined, closest, initializeCSPTemplate, DomElements } from '@syncfusion/ej2-base';
 import {
-    Toolbar as Tool, ClickEventArgs, MenuItemModel, Menu, MenuModel,
-    BeforeOpenCloseMenuEventArgs as Menuopen, MenuEventArgs
+    Toolbar as Tool, ClickEventArgs, MenuItemModel, Menu, MenuModel, ItemModel as ToolbarItemModel,
+    BeforeOpenCloseMenuEventArgs as Menuopen, MenuEventArgs,
+    ItemAlign,
+    ItemType
 } from '@syncfusion/ej2-navigations';
-import { PdfViewer, PdfViewerBase, Toolbar, MeasureAnnotation, PolygonDrawingTool, MouseEventArgs, InkAnnotationSettingsModel } from '../index';
-
+import { PdfViewer, PdfViewerBase, Toolbar, MeasureAnnotation, PolygonDrawingTool, MouseEventArgs, ICustomStampItems, CustomStampTextModel, ICustomTextStampItems, CustomStampModel, CustomToolbarItemModel, AnnotationSettingsModel, ISignatureCollection, InkAnnotationSettingsModel } from '../index';
 import { DropDownButton, SplitButton, BeforeOpenCloseMenuEventArgs, OpenCloseMenuEventArgs, ItemModel, DropDownButtonModel } from '@syncfusion/ej2-splitbuttons';
-import { ColorPicker, Slider, ChangeEventArgs } from '@syncfusion/ej2-inputs';
+import { ColorPicker, Slider, ChangeEventArgs, ColorPickerEventArgs } from '@syncfusion/ej2-inputs';
 import { PdfAnnotationBaseModel, PdfFontModel } from '../drawing/pdf-annotation-model';
-import { Annotation, ShapeAnnotation, InkAnnotation } from '../annotation';
+import { Annotation, AnnotationsInternal, IAnnotationItem, ShapeAnnotation, InkAnnotation } from '../annotation';
 import { cloneObject } from '../drawing/drawing-util';
-import { FreeTextAnnotation } from '../annotation/free-text-annotation';
-import { ComboBox, DropDownList, PopupEventArgs } from '@syncfusion/ej2-dropdowns';
-import { Query } from '@syncfusion/ej2-data';
-import { AnnotationType, BorderStyle, DynamicStampItem, SignStampItem, StandardBusinessStampItem } from '../base/types';
+import { FreeTextAnnotation, IFreeTextAnnotation } from '../annotation/free-text-annotation';
+import { ComboBox, DropDownList, PopupEventArgs, ChangeEventArgs as dropdownChangeEventArgs  } from '@syncfusion/ej2-dropdowns';
+import { DataManager, Query } from '@syncfusion/ej2-data';
+import { AnnotationToolbarItem, AnnotationType, BorderStyle, DynamicStampItem, SignatureItem, SignStampItem, StandardBusinessStampItem, TextAlignment, ToolbarItem } from '../base/types';
 import { CustomTextStampDialog } from './custom-text-stamp-dialog';
 import { DecoratorShapes } from '../ej2-drawings';
+import { AnnotationStatus } from '../base/pdfviewer-utlis';
 
 export interface IBorderStyleItem {
     text: string;
@@ -25,11 +27,93 @@ export interface IBorderStyleItem {
     svgData: string;
 }
 
+/**
+ * A border style item as bound to the border style drop-down. It has the members of
+ * `IBorderStyleItem`; as an object type alias it is assignable to the drop-down's
+ * `{ [key: string]: Object }[]` data source.
+ *
+ * @private
+ */
+type TBorderStyleData = {
+    text: string;
+    type: 'Solid' | 'Dashed' | 'Cloud';
+    dashArray?: number[];
+    radius?: number;
+    svgData: string;
+};
+
+type AnnotationEJ2Instance = {
+    getModuleName(): string;
+    enableRtl: boolean;
+    dataBind(): void;
+    refresh(): void;
+};
+
+/**
+ * @private
+ */
+interface IItemModel {
+    id?: string;
+    className?: string;
+    prefixIcon?: string;
+    align?: ItemAlign;
+    attr?: object;
+    template?: string;
+    type?: ItemType;
+    tabIndex?: number;
+    cssClass?: string;
+    tooltipText?: string;
+    click?: (args?: Event | ClickEventArgs) => void;
+    text?: string;
+    value?: string;
+}
+
+/**
+ * A rendered toolbar item, as read back from `Toolbar.items`. The item
+ * definitions of this toolbar carry the container class name (`className`),
+ * which the toolbar keeps on the item.
+ *
+ * @private
+ */
+interface IToolbarItemLookup extends ToolbarItemModel {
+    className?: string;
+}
+
+interface IFreehandHighlightSettings {
+    thickness: number | null;
+    opacity: number | null;
+    strokeColor: string | null;
+}
+
+/**
+ * Returns the rendered items of a toolbar.
+ *
+ * @param {Tool} toolbar - The toolbar.
+ * @returns {IToolbarItemLookup[]} - The items of the toolbar.
+ * @private
+ */
+function toolbarItems(toolbar: Tool): IToolbarItemLookup[] {
+    return toolbar.items;
+}
+
+/**
+ * Returns the toolbar items when the condition holds, otherwise no items. It
+ * keeps the item literals contextually typed as `IItemModel`.
+ *
+ * @param {boolean} condition - Whether the items are included.
+ * @param {IItemModel[]} items - The items.
+ * @returns {IItemModel[]} - The items, or an empty list.
+ * @private
+ */
+function itemsWhen(condition: boolean, items: IItemModel[]): IItemModel[] {
+    return condition ? items : [];
+}
+
 /* eslint-disable valid-jsdoc */
 /**
  * @param {string} args - args
- * @param {any} buttonElement - button element
- * @param {any} colorElement - color element
+ * @param {HTMLElement} buttonElement - button element
+ * @param {HTMLElement} colorElement - color element
  * @returns {void}
  * @hidden
  */
@@ -104,12 +188,12 @@ export class AnnotationToolbar {
     private closeItem: HTMLElement;
     private opacityIndicator: HTMLElement;
     private thicknessIndicator: HTMLElement;
-    private HighlightElement: any;
-    private UnderlineElement: any;
-    private StrikethroughElement: any;
-    private SquigglyElement: any;
-    private InkAnnotationElement: any;
-    private FreeTextElement: any;
+    private HighlightElement: HTMLElement;
+    private UnderlineElement: HTMLElement;
+    private StrikethroughElement: HTMLElement;
+    private SquigglyElement: HTMLElement;
+    private InkAnnotationElement: HTMLElement;
+    private FreeTextElement: HTMLElement;
     /**
      * @private
      */
@@ -133,6 +217,11 @@ export class AnnotationToolbar {
     private strokeColorPicker: ColorPicker;
     private opacitySlider: Slider;
     private thicknessSlider: Slider;
+    private lastFreehandHighlightSettings: IFreehandHighlightSettings = {
+        thickness: null,
+        opacity: null,
+        strokeColor: null
+    };
     private toolbarBorderHeight: number = 1;
     /**
      * @private
@@ -173,7 +262,10 @@ export class AnnotationToolbar {
     private isCommentPanelBtnVisible: boolean = false;
     private isFreeTextBtnVisible: boolean = false;
     private isCalloutBtnVisible: boolean = false;
-    private isMobileCalloutEnabled: boolean = false;
+    /**
+     * @private
+     */
+    public isMobileCalloutEnabled: boolean = false;
     private isFreehandHighlightVisible: boolean = false;
     private isLinkBtnVisible: boolean = false;
     private isCalibrateBtnVisible: boolean = false;
@@ -183,7 +275,7 @@ export class AnnotationToolbar {
     /**
      * @private
      */
-    public menuItems: any;
+    public menuItems: Menu;
     private fontSize: ComboBox;
     private borderStyle: DropDownList;
     private startArrowDropDown: DropDownList;
@@ -204,6 +296,7 @@ export class AnnotationToolbar {
     private rectangleElement: HTMLElement;
     private circleElement: HTMLElement;
     private polygonElement: HTMLElement;
+    private polylineElement: HTMLElement;
     private calibrateDistance: HTMLElement;
     private calibratePerimeter: HTMLElement;
     private calibrateArea: HTMLElement;
@@ -220,7 +313,7 @@ export class AnnotationToolbar {
     private fontColorDropDown: DropDownButton;
     private textAlignDropDown: DropDownButton;
     private textPropertiesDropDown: DropDownButton;
-    private fontStyleItem: any;
+    private fontStyleItem: number[];
     /**
      * @private
      */
@@ -349,22 +442,22 @@ export class AnnotationToolbar {
         const colorContainer: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_annotation_color');
         const stampContainer: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_annotation_stamp');
 
-        const sign: any = (((signContainer as any).ej2_instances || []) as any[])
-            .find((i: any) => i && i.getModuleName() === 'dropdown-btn');
+        const sign: AnnotationEJ2Instance = (((signContainer as DomElements).ej2_instances || []) as AnnotationEJ2Instance[])
+            .find((i: AnnotationEJ2Instance) => i && i.getModuleName() === 'dropdown-btn');
         if (sign) {
             sign.enableRtl = this.pdfViewer.enableRtl ? true : false;
             sign.dataBind();
             sign.refresh();
         }
-        const calibrate: any = (((calibrateContainer as any).ej2_instances || []) as any[])
-            .find((i: any) => i && i.getModuleName() === 'dropdown-btn');
+        const calibrate: AnnotationEJ2Instance = (((calibrateContainer as DomElements).ej2_instances || []) as AnnotationEJ2Instance[])
+            .find((i: AnnotationEJ2Instance) => i && i.getModuleName() === 'dropdown-btn');
         if (calibrate) {
             calibrate.enableRtl = this.pdfViewer.enableRtl ? true : false;
             calibrate.dataBind();
             calibrate.refresh();
         }
-        const shape: any = (((shapeContainer as any).ej2_instances || []) as any[])
-            .find((i: any) => i && i.getModuleName() === 'dropdown-btn');
+        const shape: AnnotationEJ2Instance = (((shapeContainer as DomElements).ej2_instances || []) as AnnotationEJ2Instance[])
+            .find((i: AnnotationEJ2Instance) => i && i.getModuleName() === 'dropdown-btn');
         if (shape) {
             shape.enableRtl = this.pdfViewer.enableRtl ? true : false;
             shape.dataBind();
@@ -373,29 +466,29 @@ export class AnnotationToolbar {
         if (stampContainer) {
             this.menuItems.enableRtl = this.pdfViewer.enableRtl ? true : false;
         }
-        const opacity: any = (((opacityContainer as any).ej2_instances || []) as any[])
-            .find((i: any) => i && i.getModuleName() === 'dropdown-btn');
+        const opacity: AnnotationEJ2Instance = (((opacityContainer as DomElements).ej2_instances || []) as AnnotationEJ2Instance[])
+            .find((i: AnnotationEJ2Instance) => i && i.getModuleName() === 'dropdown-btn');
         if (opacity) {
             opacity.enableRtl = this.pdfViewer.enableRtl ? true : false;
             opacity.dataBind();
             opacity.refresh();
         }
-        const thickness: any = (((thicknessContainer as any).ej2_instances || []) as any[])
-            .find((i: any) => i && i.getModuleName() === 'dropdown-btn');
+        const thickness: AnnotationEJ2Instance = (((thicknessContainer as DomElements).ej2_instances || []) as AnnotationEJ2Instance[])
+            .find((i: AnnotationEJ2Instance) => i && i.getModuleName() === 'dropdown-btn');
         if (thickness) {
             thickness.enableRtl = this.pdfViewer.enableRtl ? true : false;
             thickness.dataBind();
             thickness.refresh();
         }
-        const stroke: any = (((strokeContainer as any).ej2_instances || []) as any[])
-            .find((i: any) => i && i.getModuleName() === 'dropdown-btn');
+        const stroke: AnnotationEJ2Instance = (((strokeContainer as DomElements).ej2_instances || []) as AnnotationEJ2Instance[])
+            .find((i: AnnotationEJ2Instance) => i && i.getModuleName() === 'dropdown-btn');
         if (stroke) {
             stroke.enableRtl = this.pdfViewer.enableRtl ? true : false;
             stroke.dataBind();
             stroke.refresh();
         }
-        const color: any = (((colorContainer as any).ej2_instances || []) as any[])
-            .find((i: any) => i && i.getModuleName() === 'dropdown-btn');
+        const color: AnnotationEJ2Instance = (((colorContainer as DomElements).ej2_instances || []) as AnnotationEJ2Instance[])
+            .find((i: AnnotationEJ2Instance) => i && i.getModuleName() === 'dropdown-btn');
         if (color) {
             color.enableRtl = this.pdfViewer.enableRtl ? true : false;
             color.dataBind();
@@ -493,11 +586,11 @@ export class AnnotationToolbar {
         const textPropertiesTemplate: string = this.getTemplate('span', '_annotation_textproperties', 'e-pv-annotation-textprop-container');
         const borderStyleTemplate: string = this.getTemplate('button', '_annotation_borderstyle', 'e-pv-annotation-border-style-container');
         const startArrowTemplate: string = this.getTemplate('button', '_annotation_startarrow', 'e-pv-annotation-start-arrow-container');
-        const items: any[] = [
+        const items: IItemModel[] = [
             { prefixIcon: 'e-pv-backward-icon e-pv-icon', tooltipText: this.pdfViewer.localeObj.getConstant('Go Back'), id: this.pdfViewer.element.id + '_backward', click: this.goBackToToolbar.bind(this) },
             { type: 'Separator', align: 'Left', cssClass: 'e-pv-hightlight-separator-container' },
-            ...(this.pdfViewerBase.clientSideRendering ? [{ template: borderStyleTemplate }] : []),
-            ...((this.pdfViewerBase.clientSideRendering && isCallout) ? [{ template: startArrowTemplate }] : []),
+            ...itemsWhen(this.pdfViewerBase.clientSideRendering, [{ template: borderStyleTemplate }]),
+            ...itemsWhen(this.pdfViewerBase.clientSideRendering && isCallout, [{ template: startArrowTemplate }]),
             { template: fontFamilyTemplate },
             { template: fontSizeTemplate },
             { template: textColorTemplate },
@@ -510,7 +603,7 @@ export class AnnotationToolbar {
         ];
         this.toolbar = new Tool({
             items: items, width: '', height: '', overflowMode: 'Scrollable', created: () => {
-                this.pdfViewer.toolbarModule.annotationToolbarModule.mobileColorpicker(this.pdfViewer.element.id + '_annotation_freeTextEdit');
+                this.pdfViewer.toolbarModule.annotationToolbarModule.mobileColorpicker(this.pdfViewer.element.id + '_annotation_freeTextEdit', isCallout);
             }
         });
         this.toolbar.appendTo(this.freetextToolbarElement);
@@ -539,7 +632,7 @@ export class AnnotationToolbar {
             this.pdfViewerBase.viewerMainContainer.appendChild(shapeToolbarElement);
             let id: string;
             const propertyToolbar: Tool = new Tool({
-                items: this.createPropertyToolbarForMobile(shapeType, isCalloutEnabled), width: '', height: '', overflowMode: 'Scrollable',
+                items: this.createPropertyToolbarForMobile(shapeType, isCalloutEnabled) as ItemModel[], width: '', height: '', overflowMode: 'Scrollable',
                 created: () => {
                     if (!isNullOrUndefined(this.pdfViewer.annotationModule.textMarkupAnnotationModule) &&
                         this.pdfViewer.annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation) {
@@ -574,8 +667,12 @@ export class AnnotationToolbar {
             propertyToolbar.isStringTemplate = true;
             propertyToolbar.appendTo(shapeToolbarElement);
             if (!isNullOrUndefined(this.pdfViewer.annotationModule.textMarkupAnnotationModule) &&
-                !this.pdfViewer.annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation) {
+                !this.pdfViewer.annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation &&
+                !isNullOrUndefined(this.pdfViewer.selectedItems.annotations[0])) {
                 if (this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'Line' && (this.pdfViewer.lineSettings.lineHeadStartStyle === 'None' || this.pdfViewer.lineSettings.lineHeadEndStyle === 'None')) {
+                    this.enableItems(this.colorDropDownElement.parentElement, false);
+                }
+                if (this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'Polyline' && (this.pdfViewer.polylineSettings.lineHeadStartStyle === 'None' || this.pdfViewer.polylineSettings.lineHeadEndStyle === 'None')) {
                     this.enableItems(this.colorDropDownElement.parentElement, false);
                 }
                 if (this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'HandWrittenSignature') {
@@ -595,15 +692,16 @@ export class AnnotationToolbar {
         this.applyProperiesToolSettings(id);
         //this.propertyToolbar.element.style.display = 'block';
         if (this.pdfViewer.selectedItems.annotations[0]) {
-            const selectedAnnotation: any = this.pdfViewer.selectedItems.annotations[0];
+            const selectedAnnotation: PdfAnnotationBaseModel = this.pdfViewer.selectedItems.annotations[0];
             if (selectedAnnotation.shapeAnnotationType !== 'SignatureText' && selectedAnnotation.shapeAnnotationType !== 'HandWrittenSignature' && selectedAnnotation.shapeAnnotationType !== 'Stamp' && selectedAnnotation.shapeAnnotationType !== 'Image' && selectedAnnotation.shapeAnnotationType !== 'Ink' && selectedAnnotation.shapeAnnotationType !== 'Path' && selectedAnnotation.shapeAnnotationType !== 'StickyNotes') {
                 this.updateColorInIcon(this.colorDropDownElement, this.pdfViewer.selectedItems.annotations[0].fillColor);
                 this.updateColorInIcon(this.strokeDropDownElement, this.pdfViewer.selectedItems.annotations[0].strokeColor);
                 if (this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'FreeText') {
-                    const fontFamily: any = this.fontFamilyElement;
-                    fontFamily.ej2_instances[0].value = this.pdfViewer.selectedItems.annotations[0].fontFamily;
-                    const fontColor: any = this.fontColorElement;
-                    fontColor.children[0].style.borderBottomColor = this.pdfViewer.selectedItems.annotations[0].fontColor;
+                    const fontFamily: HTMLElement = this.fontFamilyElement;
+                    ((fontFamily as DomElements).ej2_instances[0] as {value?: string}).value =
+                        this.pdfViewer.selectedItems.annotations[0].fontFamily;
+                    const fontColor: HTMLElement = this.fontColorElement;
+                    (fontColor.children[0] as HTMLElement).style.borderBottomColor = this.pdfViewer.selectedItems.annotations[0].fontColor;
                     this.pdfViewer.annotation.modifyTextAlignment(this.pdfViewer.selectedItems.annotations[0].textAlign);
                     this.updateTextAlignInIcon(this.pdfViewer.selectedItems.annotations[0].textAlign);
                 }
@@ -667,6 +765,9 @@ export class AnnotationToolbar {
         });
         this.toolbar.isStringTemplate = true;
         this.propertyToolbar.appendTo(this.shapeToolbarElement);
+        this.pdfViewer.toolbarModule.annotationToolbarModule.mobileColorpicker(
+            this.pdfViewer.element.id + '_annotation_shapesIcon'
+        );
         this.afterShapeToolbarCreationForMobile();
         this.showShapeTool();
     }
@@ -702,6 +803,9 @@ export class AnnotationToolbar {
         });
         this.toolbar.isStringTemplate = true;
         this.propertyToolbar.appendTo(this.calibrateToolbarElement);
+        this.pdfViewer.toolbarModule.annotationToolbarModule.mobileColorpicker(
+            this.pdfViewer.element.id + '_annotation_calibrateIcon'
+        );
         this.afterCalibrateToolbarCreationForMobile();
         this.showShapeTool();
     }
@@ -715,11 +819,11 @@ export class AnnotationToolbar {
         this.pdfViewerBase.viewerMainContainer.appendChild(this.textMarkupToolbarElement);
         const colorTemplate: string = this.pdfViewer.toolbarModule.annotationToolbarModule.getTemplate('span', '_annotation_color', 'e-pv-annotation-color-container');
         const opacityTemplate: string = this.getTemplate('span', '_annotation_opacity', 'e-pv-annotation-opacity-container');
-        const items: any[] = [
+        const items: IItemModel[] = [
             { prefixIcon: 'e-pv-backward-icon e-pv-icon', tooltipText: this.pdfViewer.localeObj.getConstant('Go Back'), id: this.pdfViewer.element.id + '_backward', click: this.goBackToToolbar.bind(this) },
             { type: 'Separator', align: 'Left', cssClass: 'e-pv-hightlight-separator-container' },
-            { template: colorTemplate, align: 'left' },
-            { template: opacityTemplate, align: 'left' }
+            { template: colorTemplate, align: 'left' as ItemAlign },
+            { template: opacityTemplate, align: 'left' as ItemAlign }
         ];
         this.propertyToolbar = new Tool({
             items: items, width: '', height: '', overflowMode: 'Scrollable',
@@ -733,7 +837,7 @@ export class AnnotationToolbar {
     }
 
     private showShapeTool(): void {
-        const annotationToolbarItems: any = this.pdfViewer.toolbarSettings.annotationToolbarItems;
+        const annotationToolbarItems: AnnotationToolbarItem[] = this.pdfViewer.toolbarSettings.annotationToolbarItems;
         if (annotationToolbarItems) {
             if (annotationToolbarItems.indexOf('ColorEditTool') !== -1) {
                 const colorIndex: number = this.findToolbarItemByClass('e-pv-annotation-color-container');
@@ -776,11 +880,11 @@ export class AnnotationToolbar {
         const opacityTemplate: string = this.getTemplate('span', '_annotation_opacity', 'e-pv-annotation-opacity-container');
         const strokeTemplate: string = this.pdfViewer.toolbarModule.annotationToolbarModule.getTemplate('span', '_annotation_stroke', 'e-pv-annotation-stroke-container');
         const thicknessTemplate: string = this.getTemplate('span', '_annotation_thickness', 'e-pv-annotation-thickness-container');
-        const items: any[] = [
+        const items: IItemModel[] = [
             { prefixIcon: 'e-pv-backward-icon e-pv-icon', tooltipText: this.pdfViewer.localeObj.getConstant('Go Back'), id: this.pdfViewer.element.id + '_backward', click: this.goBackToToolbar.bind(this) },
-            { template: opacityTemplate, align: 'left' },
-            { template: strokeTemplate, aign: 'left' },
-            { template: thicknessTemplate, align: 'left' }
+            { template: opacityTemplate, align: 'left' as ItemAlign },
+            { template: strokeTemplate, align: 'left' as ItemAlign },
+            { template: thicknessTemplate, align: 'left' as ItemAlign }
         ];
         this.toolbar = new Tool({
             items: items, width: '', height: '', overflowMode: 'Scrollable',
@@ -832,7 +936,7 @@ export class AnnotationToolbar {
     }
 
     private showImagePropertyTool(): void {
-        const annotationToolbarItems: any = this.pdfViewer.toolbarSettings.annotationToolbarItems;
+        const annotationToolbarItems: AnnotationToolbarItem[] = this.pdfViewer.toolbarSettings.annotationToolbarItems;
         if (annotationToolbarItems) {
             if (annotationToolbarItems.indexOf('OpacityEditTool') !== -1) {
                 const opacityIndex: number = this.findPropertyItemByClass('e-pv-annotation-opacity-container');
@@ -862,7 +966,7 @@ export class AnnotationToolbar {
     }
 
     private showFreeTextPropertiesTool(): void {
-        const annotationToolbarItems: any = this.pdfViewer.toolbarSettings.annotationToolbarItems;
+        const annotationToolbarItems: AnnotationToolbarItem[] = this.pdfViewer.toolbarSettings.annotationToolbarItems;
         if (annotationToolbarItems) {
             if (annotationToolbarItems.indexOf('FontFamilyAnnotationTool') !== -1) {
                 const fontFamilyIndex: number = this.findToolbarItemByClass('e-pv-annotation-fontname-container');
@@ -960,10 +1064,12 @@ export class AnnotationToolbar {
     }
 
     private shapePropertiesTool(): void {
-        const annotationToolbarItems: any = this.pdfViewer.toolbarSettings.annotationToolbarItems;
+        const annotationToolbarItems: AnnotationToolbarItem[] = this.pdfViewer.toolbarSettings.annotationToolbarItems;
         if (annotationToolbarItems) {
             if (annotationToolbarItems.indexOf('ColorEditTool') !== -1) {
-                if (!(this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'Line' && (this.pdfViewer.lineSettings.lineHeadStartStyle === 'None' || this.pdfViewer.lineSettings.lineHeadEndStyle === 'None'))) {
+                const isLineWithoutArrows: boolean = this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'Line' && (this.pdfViewer.lineSettings.lineHeadStartStyle === 'None' || this.pdfViewer.lineSettings.lineHeadEndStyle === 'None');
+                const isPolylineWithoutArrows: boolean = this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'Polyline' && (this.pdfViewer.polylineSettings.lineHeadStartStyle === 'None' || this.pdfViewer.polylineSettings.lineHeadEndStyle === 'None');
+                if (!(isLineWithoutArrows || isPolylineWithoutArrows)) {
                     const colorIndex: number = this.findPropertyItemByClass('e-pv-annotation-color-container');
                     this.showColorEditTool(true, colorIndex, colorIndex);
                 } else {
@@ -1022,7 +1128,7 @@ export class AnnotationToolbar {
     }
 
     private showStampPropertiesTool(): void {
-        const annotationToolbarItems: any = this.pdfViewer.toolbarSettings.annotationToolbarItems;
+        const annotationToolbarItems: AnnotationToolbarItem[] = this.pdfViewer.toolbarSettings.annotationToolbarItems;
         if (annotationToolbarItems) {
             if (annotationToolbarItems.indexOf('OpacityEditTool') !== -1) {
                 const opacityIndex: number = this.findToolbarItemByClass('e-pv-annotation-opacity-container');
@@ -1058,7 +1164,7 @@ export class AnnotationToolbar {
     }
 
     private showTextMarkupPropertiesTool(): void {
-        const annotationToolbarItems: any = this.pdfViewer.toolbarSettings.annotationToolbarItems;
+        const annotationToolbarItems: AnnotationToolbarItem[] = this.pdfViewer.toolbarSettings.annotationToolbarItems;
         if (annotationToolbarItems) {
             if (annotationToolbarItems.indexOf('ColorEditTool') !== -1) {
                 const colorIndex: number = this.findPropertyItemByClass('e-pv-annotation-color-container');
@@ -1088,7 +1194,7 @@ export class AnnotationToolbar {
                 const annotationDeleteIndex: number = this.getPropertyIndexByClassName('e-pv-annotation-delete-container');
                 this.showAnnotationDeleteTool(false, annotationDeleteIndex, annotationDeleteIndex);
             }
-            if (annotationToolbarItems.includes('HighlightTool') || annotationToolbarItems.includes('UnderlineTool') || annotationToolbarItems.includes('StrikethroughTool') || annotationToolbarItems.includes('SquigglyTool')) {
+            if (annotationToolbarItems.indexOf('HighlightTool') !== -1 || annotationToolbarItems.indexOf('UnderlineTool') !== -1 || annotationToolbarItems.indexOf('StrikethroughTool') !== -1 || annotationToolbarItems.indexOf('SquigglyTool') !== -1) {
                 const backwardIndex: number = this.getToolbarIndexByPrefixIcon('e-pv-backward-icon e-pv-icon');
                 this.applyHideToToolbar(true, backwardIndex, backwardIndex);
             }
@@ -1101,7 +1207,7 @@ export class AnnotationToolbar {
     }
 
     private showInkPropertiesTool(): void {
-        const annotationToolbarItems: any = this.pdfViewer.toolbarSettings.annotationToolbarItems;
+        const annotationToolbarItems: AnnotationToolbarItem[] = this.pdfViewer.toolbarSettings.annotationToolbarItems;
         if (annotationToolbarItems) {
             if (annotationToolbarItems.indexOf('StrokeColorEditTool') !== -1) {
                 const strokeIndex: number = this.findPropertyItemByClass('e-pv-annotation-stroke-container');
@@ -1160,9 +1266,9 @@ export class AnnotationToolbar {
     /**
      * @param {string} id - It describes about the id value
      * @private
-     * @returns {any} - any
+     * @returns {IItemModel[]} - IItemModel[]
      */
-    public createAnnotationToolbarForMobile(id?: string): any[] {
+    public createAnnotationToolbarForMobile(id?: string): IItemModel[] {
         let hideToolbar: boolean;
         if (id) {
             const editIcon: HTMLElement = document.getElementById(id);
@@ -1204,7 +1310,7 @@ export class AnnotationToolbar {
             const stampTemplate: string = this.getTemplate('span', '_annotation_stamp', 'e-pv-annotation-stamp-container');
             const signTemplate: string = this.getTemplate('span', '_annotation_signature', 'e-pv-annotation-handwritten-container');
             const eraserTemplate: string = this.getTemplate('button', '_annotation_eraser', 'e-pv-annotation-eraser-container');
-            const items: any[] = [
+            const items: IItemModel[] = [
                 { prefixIcon: 'e-pv-comment-icon e-pv-icon', className: 'e-pv-comment-container', id: this.pdfViewer.element.id + '_comment' },
                 { type: 'Separator', align: 'Left' },
                 { prefixIcon: 'e-pv-highlight-icon e-pv-icon', className: 'e-pv-highlight-container', id: this.pdfViewer.element.id + '_highlight' },
@@ -1217,34 +1323,34 @@ export class AnnotationToolbar {
                 { prefixIcon: 'e-pv-annotation-calibrate-icon e-pv-icon', className: 'e-pv-annotation-calibrate-container', id: this.pdfViewer.element.id + '_annotation_calibrate' },
                 { type: 'Separator', align: 'Left' },
                 { prefixIcon: 'e-pv-freetext-icon e-pv-icon', className: 'e-pv-annotation-freetextedit-container', id: this.pdfViewer.element.id + '_annotation_freeTextEdit' },
-                ...(this.pdfViewerBase.clientSideRendering ? [
+                ...itemsWhen(this.pdfViewerBase.clientSideRendering, [
                     {
                         prefixIcon: 'e-pv-text-callout-icon e-pv-icon',
                         className: 'e-pv-annotation-callout-container',
                         id: this.pdfViewer.element.id + '_annotation_callout'
                     }
-                ] : []),
+                ]),
                 { type: 'Separator', align: 'Left' },
                 { template: stampTemplate },
                 { type: 'Separator', align: 'Left' },
-                ...(this.pdfViewerBase.clientSideRendering ? [
+                ...itemsWhen(this.pdfViewerBase.clientSideRendering, [
                     {
                         prefixIcon: 'e-pv-link-icon e-pv-icon',
                         className: 'e-pv-annotation-link-container',
                         id: this.pdfViewer.element.id + '_annotation_link'
                     },
                     { type: 'Separator', align: 'Left' }
-                ] : []),
+                ]),
                 { template: signTemplate, align: 'Left' },
                 { type: 'Separator', align: 'Left' },
                 { prefixIcon: 'e-pv-inkannotation-icon e-pv-icon', className: 'e-pv-annotation-ink-container', id: this.pdfViewer.element.id + '_annotation_ink', align: 'Left' },
-                ...(this.pdfViewerBase.clientSideRendering ? [
+                ...itemsWhen(this.pdfViewerBase.clientSideRendering, [
                     {
                         prefixIcon: 'e-pv-freehand-highlight-icon e-pv-icon',
                         className: 'e-pv-annotation-freehand-highlight-container',
                         id: this.pdfViewer.element.id + '_annotation_freehandHighlight', align: 'Left'
                     }
-                ] : []),
+                ]),
                 { template: eraserTemplate, align: 'Left', cssClass: 'e-pv-eraser-template-container' },
                 { type: 'Separator', align: 'Left' },
                 { prefixIcon: 'e-pv-comment-panel-icon e-pv-icon', className: 'e-pv-comment-panel-icon-container', id: this.pdfViewer.element.id + '_annotation_commentPanel', align: 'Right' }
@@ -1386,17 +1492,17 @@ export class AnnotationToolbar {
         }
     }
 
-    private createMobileToolbarItems(isPath: boolean): any[] {
+    private createMobileToolbarItems(isPath: boolean): IItemModel[] {
         const colorTemplate: string = this.getTemplate('span', '_annotation_color', 'e-pv-annotation-color-container');
         const opacityTemplate: string = this.getTemplate('span', '_annotation_opacity', 'e-pv-annotation-opacity-container');
-        const items: any[] = [];
+        const items: IItemModel[] = [];
         items.push({ prefixIcon: 'e-pv-backward-icon e-pv-icon', tooltipText: this.pdfViewer.localeObj.getConstant('Go Back'), id: this.pdfViewer.element.id + '_backward', click: this.goBackToToolbar.bind(this) });
         if (!isPath) {
-            items.push({ template: colorTemplate, align: 'right' });
-            items.push({ template: opacityTemplate, align: 'right' });
-            items.push({ type: 'Separator', align: 'right' });
+            items.push({ template: colorTemplate, align: 'right' as ItemAlign });
+            items.push({ template: opacityTemplate, align: 'right' as ItemAlign });
+            items.push({ type: 'Separator', align: 'right' as ItemAlign });
         }
-        items.push({ prefixIcon: 'e-pv-annotation-delete-icon e-pv-icon', className: 'e-pv-annotation-delete-container', id: this.pdfViewer.element.id + '_annotation_delete', align: 'right' });
+        items.push({ prefixIcon: 'e-pv-annotation-delete-icon e-pv-icon', className: 'e-pv-annotation-delete-container', id: this.pdfViewer.element.id + '_annotation_delete', align: 'right' as ItemAlign });
         return items;
     }
 
@@ -1434,7 +1540,7 @@ export class AnnotationToolbar {
         else {
             this.toolbarCreated = false;
             this.propertyToolbar.destroy();
-            const annotation: any = this.pdfViewer.selectedItems.annotations[0];
+            const annotation: PdfAnnotationBaseModel = this.pdfViewer.selectedItems.annotations[0];
             if (annotation.measureType === 'Distance' || annotation.measureType === 'Perimeter' || annotation.measureType === 'Area' || annotation.measureType === 'Radius' || annotation.measureType === 'Volume') {
                 this.calibrateToolbarMobile(args);
             }
@@ -1442,14 +1548,14 @@ export class AnnotationToolbar {
                 this.shapeToolbarMobile(args);
             }
         }
-        const page: any = this.pdfViewerBase.getSelectTextMarkupCurrentPage();
+        const page: number = this.pdfViewerBase.getSelectTextMarkupCurrentPage();
         if (page && this.pdfViewer.annotationModule && this.pdfViewer.annotationModule.textMarkupAnnotationModule) {
             this.pdfViewer.annotationModule.textMarkupAnnotationModule.selectTextMarkupCurrentPage = null;
             this.pdfViewer.annotationModule.textMarkupAnnotationModule.clearAnnotationSelection(page);
         }
     }
 
-    private createToolbarItems(): any[] {
+    private createToolbarItems(): IItemModel[] {
         const colorTemplate: string = this.getTemplate('button', '_annotation_color', 'e-pv-annotation-color-container');
         const strokeTemplate: string = this.getTemplate('button', '_annotation_stroke', 'e-pv-annotation-stroke-container');
         const thicknessTemplate: string = this.getTemplate('button', '_annotation_thickness', 'e-pv-annotation-thickness-container');
@@ -1466,7 +1572,7 @@ export class AnnotationToolbar {
         const borderStyleTemplate: string = this.getTemplate('button', '_annotation_borderstyle', 'e-pv-annotation-border-style-container');
         const startArrowTemplate: string = this.getTemplate('button', '_annotation_startarrow', 'e-pv-annotation-start-arrow-container');
         const signTemplate: string = this.getTemplate('button', '_annotation_signature', 'e-pv-annotation-handwritten-container');
-        const items: any[] = [];
+        const items: IItemModel[] = [];
         items.push({ prefixIcon: 'e-pv-highlight-icon e-pv-icon', className: 'e-pv-highlight-container', id: this.pdfViewer.element.id + '_highlight', align: 'Left' });
         items.push({ prefixIcon: 'e-pv-underline-icon e-pv-icon', className: 'e-pv-underline-container', id: this.pdfViewer.element.id + '_underline', align: 'Left' });
         items.push({ prefixIcon: 'e-pv-strikethrough-icon e-pv-icon', className: 'e-pv-strikethrough-container', id: this.pdfViewer.element.id + '_strikethrough', align: 'Left' });
@@ -1517,11 +1623,10 @@ export class AnnotationToolbar {
     private createSignContainer(): void {
         this.handWrittenSignatureItem = this.pdfViewerBase.getElement('_annotation_signature');
         this.primaryToolbar.createTooltip(this.pdfViewerBase.getElement('_annotation_signature'), this.pdfViewer.localeObj.getConstant('SignatureFieldDialogHeaderText'));
-        this.handWrittenSignatureItem.setAttribute('aria-label', this.pdfViewer.localeObj.getConstant('SignatureFieldDialogHeaderText'));
         // eslint-disable-next-line
-        const proxy: any = this;
+        const proxy: AnnotationToolbar = this;
         let items: ItemModel[] = [];
-        const signatureItem: any[] = (this.pdfViewer.handWrittenSignatureSettings &&
+        const signatureItem: SignatureItem[] = (this.pdfViewer.handWrittenSignatureSettings &&
             Array.isArray(this.pdfViewer.handWrittenSignatureSettings.signatureItem)) ?
             this.pdfViewer.handWrittenSignatureSettings.signatureItem : [];
         if (signatureItem.length === 0 || signatureItem.length === 2) {
@@ -1582,8 +1687,9 @@ export class AnnotationToolbar {
                         if (this.saveSignatureCount < this.pdfViewerBase.signatureModule.
                             getSaveLimit(this.pdfViewer.handWrittenSignatureSettings.saveSignatureLimit)) {
                             args.element.style.display = 'block';
-                            const signatureCollection: any = this.pdfViewerBase.signatureModule.signaturecollection[collection - 1];
-                            const collectionKey: any = signatureCollection.image[0].imageData;
+                            const signatureCollection: ISignatureCollection =
+                                this.pdfViewerBase.signatureModule.signaturecollection[collection - 1];
+                            const collectionKey: string = signatureCollection.image[0].imageData;
                             const signatureID: string = signatureCollection.image[0].id.split('_')[1];
                             if (!signatureCollection.isInitial && collectionKey !== '') {
                                 const signatureContainer: HTMLElement = createElement('div');
@@ -1593,7 +1699,7 @@ export class AnnotationToolbar {
                                 const signatureSpan: HTMLElement = createElement('span');
                                 signatureSpan.id = 'sign_border_' + signatureID;
                                 signatureSpan.classList.add('e-pv-align-border');
-                                let signatureImage: any;
+                                let signatureImage: HTMLElement;
                                 if (signatureCollection.image[0].signatureType === 'SignatureText') {
                                     signatureImage = createElement('div');
                                     signatureImage.classList.add('e-pv-align-border-div');
@@ -1612,9 +1718,9 @@ export class AnnotationToolbar {
                                 } else {
                                     signatureImage = createElement('img') as HTMLImageElement;
                                     signatureImage.id = 'sign_' + signatureID;
-                                    signatureImage.src = collectionKey;
-                                    signatureImage.width = 80;
-                                    signatureImage.height = 32;
+                                    (signatureImage as HTMLImageElement).src = collectionKey;
+                                    (signatureImage as HTMLImageElement).width = 80;
+                                    (signatureImage as HTMLImageElement).height = 32;
                                     signatureImage.classList.add('e-pv-signatureimage');
                                     (signatureImage as HTMLImageElement).style.paddingLeft = '20px';
                                     (signatureImage as HTMLImageElement).style.paddingRight = '18px';
@@ -1669,8 +1775,9 @@ export class AnnotationToolbar {
                         collection > 0; collection--) {
                         if (this.saveInitialCount < this.pdfViewerBase.signatureModule.
                             getSaveLimit(this.pdfViewer.handWrittenSignatureSettings.saveInitialLimit)) {
-                            const signatureCollection: any = this.pdfViewerBase.signatureModule.signaturecollection[collection - 1];
-                            const collectionKey: any = signatureCollection.image[0].imageData;
+                            const signatureCollection: ISignatureCollection =
+                                this.pdfViewerBase.signatureModule.signaturecollection[collection - 1];
+                            const collectionKey: string = signatureCollection.image[0].imageData;
                             const signatureID: string = signatureCollection.image[0].id.split('_')[1];
                             if (signatureCollection.isInitial && collectionKey !== '') {
                                 const signatureContainer: HTMLElement = createElement('div');
@@ -1680,7 +1787,7 @@ export class AnnotationToolbar {
                                 const signatureSpan: HTMLElement = createElement('span');
                                 signatureSpan.id = 'sign_border_' + signatureID;
                                 signatureSpan.classList.add('e-pv-align-border');
-                                let signatureImage: any;
+                                let signatureImage: HTMLElement;
                                 if (signatureCollection.image[0].signatureType === 'SignatureText') {
                                     signatureImage = createElement('div');
                                     signatureImage.classList.add('e-pv-align-border-div');
@@ -1699,9 +1806,9 @@ export class AnnotationToolbar {
                                 } else {
                                     signatureImage = createElement('img') as HTMLImageElement;
                                     signatureImage.id = 'sign_' + signatureID;
-                                    signatureImage.src = collectionKey;
-                                    signatureImage.width = 80;
-                                    signatureImage.height = 32;
+                                    (signatureImage as HTMLImageElement).src = collectionKey;
+                                    (signatureImage as HTMLImageElement).width = 80;
+                                    (signatureImage as HTMLImageElement).height = 32;
                                     signatureImage.classList.add('e-pv-signatureimage');
                                     (signatureImage as HTMLImageElement).style.paddingLeft = '20px';
                                     (signatureImage as HTMLImageElement).style.paddingRight = '18px';
@@ -1713,8 +1820,8 @@ export class AnnotationToolbar {
                                 signatureImage.addEventListener('mouseover', this.hoverSignatureImage.bind(this));
                                 signatureImage.addEventListener('mouseleave', this.leaveSignatureImage.bind(this));
                                 signatureImage.addEventListener('click', this.addSavedSignature.bind(this));
-                                signatureImage.width = 80;
-                                signatureImage.height = 32;
+                                (signatureImage as HTMLImageElement).width = 80;
+                                (signatureImage as HTMLImageElement).height = 32;
                                 const signatureDeleteSpan: HTMLElement = createElement('span');
                                 signatureDeleteSpan.id = 'delete_' + signatureID;
                                 signatureDeleteSpan.classList.add('e-pv-delete');
@@ -1763,14 +1870,15 @@ export class AnnotationToolbar {
             drpDownBtn.enableRtl = this.pdfViewer.enableRtl;
         }
         drpDownBtn.appendTo(this.handWrittenSignatureItem);
+        this.handWrittenSignatureItem.setAttribute('aria-label', this.pdfViewer.localeObj.getConstant('Annotation Signature'));
     }
 
     private updateSignatureCount(): void {
         let count: number = 0;
         this.openSignaturePopup = false;
-        const signatureCollection: any = this.pdfViewerBase.signatureModule.signaturecollection;
+        const signatureCollection: ISignatureCollection[] = this.pdfViewerBase.signatureModule.signaturecollection;
         for (let collection: number = 0; collection < signatureCollection.length; collection++) {
-            const colletionList: any = signatureCollection[parseInt(collection.toString(), 10)];
+            const colletionList: ISignatureCollection = signatureCollection[parseInt(collection.toString(), 10)];
             if (colletionList.image[0].imageData === '') {
                 count++;
             }
@@ -1783,7 +1891,7 @@ export class AnnotationToolbar {
         for (let collection: number = this.pdfViewerBase.signatureModule.signaturecollection.length; collection > 0; collection--) {
             if (this.saveSignatureCount < this.pdfViewerBase.signatureModule.
                 getSaveLimit(this.pdfViewer.handWrittenSignatureSettings.saveSignatureLimit)) {
-                const signatureCollection: any = this.pdfViewerBase.signatureModule.signaturecollection[collection - 1];
+                const signatureCollection: ISignatureCollection = this.pdfViewerBase.signatureModule.signaturecollection[collection - 1];
                 if (signatureCollection.image[0].imageData !== '') {
                     if (!signatureCollection.isInitial) {
                         this.saveSignatureCount++;
@@ -1791,7 +1899,7 @@ export class AnnotationToolbar {
                         const deleteSignature: HTMLElement = document.getElementById('delete_' + signatureCollection.image[0].id.split('_')[1] + '');
                         deleteSignature.style.backgroundClip = 'content-box';
                         addedSignature.addEventListener('click', this.renderAddedSignature.bind(this));
-                        deleteSignature.addEventListener('click', this.deleteSavedSign.bind(this));
+                        deleteSignature.addEventListener('click', this.deleteSavedSignature.bind(this));
                         deleteSignature.addEventListener('mouseover', this.hoverSignatureDelete.bind(this));
                         deleteSignature.addEventListener('mouseleave', this.leaveSignatureDelete.bind(this));
                         addedSignature.addEventListener('mouseover', this.hoverSignatureDelete.bind(this));
@@ -1803,7 +1911,7 @@ export class AnnotationToolbar {
         for (let collection: number = this.pdfViewerBase.signatureModule.signaturecollection.length; collection > 0; collection--) {
             if (this.saveInitialCount < this.pdfViewerBase.signatureModule.
                 getSaveLimit(this.pdfViewer.handWrittenSignatureSettings.saveInitialLimit)) {
-                const signatureCollection: any = this.pdfViewerBase.signatureModule.signaturecollection[collection - 1];
+                const signatureCollection: ISignatureCollection = this.pdfViewerBase.signatureModule.signaturecollection[collection - 1];
                 if (signatureCollection.image[0].imageData !== '') {
                     if (signatureCollection.isInitial) {
                         this.saveInitialCount++;
@@ -1811,7 +1919,7 @@ export class AnnotationToolbar {
                         const deleteSignature: HTMLElement = document.getElementById('delete_' + signatureCollection.image[0].id.split('_')[1] + '');
                         deleteSignature.style.backgroundClip = 'content-box';
                         addedSignature.addEventListener('click', this.renderAddedSignature.bind(this));
-                        deleteSignature.addEventListener('click', this.deleteSavedSign.bind(this));
+                        deleteSignature.addEventListener('click', this.deleteSavedSignature.bind(this));
                         deleteSignature.addEventListener('mouseover', this.hoverSignatureDelete.bind(this));
                         deleteSignature.addEventListener('mouseleave', this.leaveSignatureDelete.bind(this));
                         addedSignature.addEventListener('mouseover', this.hoverSignatureDelete.bind(this));
@@ -1830,13 +1938,15 @@ export class AnnotationToolbar {
         }
     }
 
-    private hoverInitialBtn(event: any): void {
+    private hoverInitialBtn(event: MouseEvent): void {
         const eventTarget: HTMLElement = event.target as HTMLElement;
         let currentFieldID: string = '';
         if (navigator.userAgent.indexOf('MSIE') !== -1 || navigator.userAgent.indexOf('Trident') !== -1) {
             currentFieldID = eventTarget.id;
         } else {
-            currentFieldID = isNullOrUndefined(event.path) ? event.composedPath()[0].id : event.path[0].id;
+            const eventPath: EventTarget[] = (event as {path?: EventTarget[]; }).path;
+            currentFieldID = isNullOrUndefined(eventPath) ?
+                (event.composedPath()[0] as HTMLElement).id : (eventPath[0] as HTMLElement).id;
         }
         if (currentFieldID !== 'sign_' + currentFieldID.split('_')[1] && currentFieldID !== 'delete_' + currentFieldID.split('_')[1]) {
             let liElement: HTMLElement = document.getElementById(eventTarget.id);
@@ -1913,18 +2023,43 @@ export class AnnotationToolbar {
         this.pdfViewerBase.signatureModule.RenderSavedSignature(event);
     }
 
+    /**
+     * @param {any} event - It describes about the deleteSavedSign event
+     * @deprecated - This API is obsolete. Use `deleteSavedSignature` instead.
+     * @returns {void}
+     */
     public deleteSavedSign(event: any): void {
         event.stopPropagation();
-        const signaturecollection: any = this.pdfViewerBase.signatureModule.signaturecollection;
+        const signaturecollection: ISignatureCollection[] = this.pdfViewerBase.signatureModule.signaturecollection;
         for (let collection: number = signaturecollection.length; collection > 0; collection--) {
-            if (event.target.parentElement.children[0].id === 'sign_' + signaturecollection[collection - 1].image[0].id.split('_')[1]) {
-                const RemoveSignature: any = signaturecollection[collection - 1];
+            if ((event.target as HTMLElement).parentElement.children[0].id === 'sign_' + signaturecollection[collection - 1].image[0].id.split('_')[1]) {
+                const RemoveSignature: ISignatureCollection = signaturecollection[collection - 1];
                 RemoveSignature.image[0].imageData = '';
                 this.pdfViewerBase.signatureModule.signaturecollection.splice(collection - 1, 1);
                 break;
             }
         }
-        event.target.parentElement.remove();
+        (event.target as HTMLElement).parentElement.remove();
+    }
+
+    /**
+     * Deletes the saved signature whose delete button raised the event.
+     *
+     * @param {MouseEvent} event - The click event of the saved signature delete button.
+     * @returns {void}
+     */
+    public deleteSavedSignature(event: MouseEvent): void {
+        event.stopPropagation();
+        const signaturecollection: ISignatureCollection[] = this.pdfViewerBase.signatureModule.signaturecollection;
+        for (let collection: number = signaturecollection.length; collection > 0; collection--) {
+            if ((event.target as HTMLElement).parentElement.children[0].id === 'sign_' + signaturecollection[collection - 1].image[0].id.split('_')[1]) {
+                const RemoveSignature: ISignatureCollection = signaturecollection[collection - 1];
+                RemoveSignature.image[0].imageData = '';
+                this.pdfViewerBase.signatureModule.signaturecollection.splice(collection - 1, 1);
+                break;
+            }
+        }
+        (event.target as HTMLElement).parentElement.remove();
     }
 
     private getTemplate(elementName: string, id: string, className: string): string {
@@ -2039,16 +2174,16 @@ export class AnnotationToolbar {
                     ]
                 });
             }
-            this.pdfViewerBase.customStampCollection = (this.pdfViewer.customStampSettings.customStamps as any) ?
-                this.pdfViewer.customStampSettings.customStamps as any : [];
+            this.pdfViewerBase.customStampCollection = (this.pdfViewer.customStampSettings.customStamps) ?
+                this.pdfViewer.customStampSettings.customStamps as ICustomStampItems[] : [];
             if (!this.pdfViewerBase.customTextStampCollection) {
                 this.pdfViewerBase.customTextStampCollection = [];
             }
             if (!this.isCustomTextStampInitialized && this.pdfViewer.customStampSettings.customTextStamps &&
                 this.pdfViewer.customStampSettings.customTextStamps.length > 0) {
-                const configuredTextStamps: any = (this.pdfViewer.customStampSettings as any).customTextStamps;
+                const configuredTextStamps: CustomStampTextModel[] = (this.pdfViewer.customStampSettings).customTextStamps;
                 for (let n: number = 0; n < configuredTextStamps.length; n++) {
-                    const entry: any = configuredTextStamps[parseInt(n.toString(), 10)];
+                    const entry: CustomStampTextModel = configuredTextStamps[parseInt(n.toString(), 10)];
                     const uniqueCustomStampName: string = this.pdfViewerBase.getCustomTextStampItemId(entry.title);
                     this.pdfViewerBase.customTextStampCollection.push({
                         customStampName: uniqueCustomStampName,
@@ -2073,7 +2208,7 @@ export class AnnotationToolbar {
             enableScrolling: true,
             beforeItemRender: (args: MenuEventArgs): void => {
                 if (args.item.id === 'AddImageStamp' || args.item.id === 'CreateTextStamp') {
-                    const icon: any = document.createElement('span');
+                    const icon: HTMLElement = document.createElement('span');
                     icon.className = 'e-menu-icon e-pv-custom-text-stamp-close-pv-plus-icon e-pv-icon';
                     args.element.insertBefore(icon, args.element.firstChild);
                 }
@@ -2109,8 +2244,8 @@ export class AnnotationToolbar {
                     args.element.style.height = 'auto';
                     args.element.style.alignItems = 'center';
                     const tID: string = args.item.id;
-                    const matchedStamp: any = this.pdfViewerBase.customTextStampCollection.find(
-                        (s: any) => s.customStampName === tID
+                    const matchedStamp: ICustomTextStampItems = this.pdfViewerBase.customTextStampCollection.find(
+                        (s: ICustomTextStampItems) => s.customStampName === tID
                     );
                     args.element.textContent = '';
                     const wrapper: HTMLElement = document.createElement('span');
@@ -2164,7 +2299,7 @@ export class AnnotationToolbar {
                 this.resetFreeTextAnnot();
                 this.deselectAllItems();
                 if (args.parentItem.text === '' && this.pdfViewer.customStampSettings.isAddToMenu && args.items.length > 0) {
-                    let imageStampGroup: any = null;
+                    let imageStampGroup: MenuItemModel = null;
                     for (let i: number = 0; i < args.items.length; i++) {
                         if (args.items[parseInt(i.toString(), 10)].text === this.pdfViewer.localeObj.getConstant('Image Stamp')) {
                             args.items[parseInt(i.toString(), 10)].items = [
@@ -2174,8 +2309,8 @@ export class AnnotationToolbar {
                             break;
                         }
                     }
-                    const elements: any = this.pdfViewerBase.customStampCollection;
-                    const stampElements: any = this.pdfViewer.customStampSettings.customStamps;
+                    const elements: ICustomStampItems[] = this.pdfViewerBase.customStampCollection;
+                    const stampElements: CustomStampModel[] = this.pdfViewer.customStampSettings.customStamps;
                     if (elements.length === 0 && stampElements && stampElements.length > 0) {
                         for (let n: number = 0; n < stampElements.length; n++) {
                             elements.push({ customStampName: stampElements[parseInt(n.toString(), 10)].customStampName,
@@ -2189,7 +2324,7 @@ export class AnnotationToolbar {
                         for (let m: number = 0; m < elements.length; m++) {
                             const sName: string = elements[parseInt(m.toString(), 10)].customStampName || '';
                             const displaySName: string = sName.length > 20 ? sName.substring(0, 20) + '...' : sName;
-                            const sItem: any = { text: displaySName, id: 'imgstamp_' + sName };
+                            const sItem: { text: string, id: string } = { text: displaySName, id: 'imgstamp_' + sName };
                             imageStampGroup.items.push(sItem);
                         }
                         for (let i: number = 0; i < args.items.length; i++) {
@@ -2207,7 +2342,7 @@ export class AnnotationToolbar {
                     }
                 }
                 if (args.parentItem.text === '' && this.pdfViewer.customStampSettings.isAddToMenu && args.items.length > 0) {
-                    let textStampGroup: any = null;
+                    let textStampGroup: MenuItemModel = null;
                     for (let i: number = 0; i < args.items.length; i++) {
                         if (args.items[parseInt(i.toString(), 10)].text === this.pdfViewer.localeObj.getConstant('Text Stamp')) {
                             args.items[parseInt(i.toString(), 10)].items = [
@@ -2217,7 +2352,7 @@ export class AnnotationToolbar {
                             break;
                         }
                     }
-                    const textElements: any = this.pdfViewerBase.customTextStampCollection;
+                    const textElements: ICustomTextStampItems[] = this.pdfViewerBase.customTextStampCollection;
                     if (textStampGroup != null) {
                         if (textElements.length > 0) {
                             textStampGroup.items.push({ separator: true });
@@ -2242,13 +2377,13 @@ export class AnnotationToolbar {
                     }
                 }
                 if (args.parentItem.text === this.pdfViewer.localeObj.getConstant('Image Stamp')) {
-                    const allElements: any = this.pdfViewerBase.customStampCollection;
+                    const allElements: ICustomStampItems[] = this.pdfViewerBase.customStampCollection;
                     if (allElements && allElements.length > 8) {
                         (closest(args.element, '.e-menu-wrapper') as HTMLElement).style.height = '350px';
                     }
                 }
                 if (args.parentItem.text === this.pdfViewer.localeObj.getConstant('Text Stamp')) {
-                    const textElements: any = this.pdfViewerBase.customTextStampCollection;
+                    const textElements: ICustomTextStampItems[] = this.pdfViewerBase.customTextStampCollection;
                     if (textElements && textElements.length > 8) {
                         (closest(args.element, '.e-menu-wrapper') as HTMLElement).style.height = '350px';
                     }
@@ -2274,8 +2409,8 @@ export class AnnotationToolbar {
                                 '[aria-label="' + args.parentItem.text + '"]'
                             ) as HTMLElement;
                             const submenuPopup: HTMLElement = args.element.parentElement as HTMLElement;
-                            const parentRect: any = parentItemEl.getBoundingClientRect();
-                            const submenuHeight: any = submenuPopup.getBoundingClientRect().height;
+                            const parentRect: DOMRect = parentItemEl.getBoundingClientRect() as DOMRect;
+                            const submenuHeight: number = submenuPopup.getBoundingClientRect().height;
                             submenuPopup.style.top = (parentRect.bottom + window.scrollY - submenuHeight) + 'px';
                             submenuPopup.style.visibility = 'visible';
                         }, 200);
@@ -2293,8 +2428,8 @@ export class AnnotationToolbar {
                             const submenuPopup: HTMLElement = document.querySelector(
                                 '[aria-label="' + args.parentItem.text + '-menu-popup"]'
                             ) as HTMLElement;
-                            const parentRect: any = parentItemEl.getBoundingClientRect();
-                            const submenuHeight: any = submenuPopup.getBoundingClientRect().height;
+                            const parentRect: DOMRect = parentItemEl.getBoundingClientRect() as DOMRect;
+                            const submenuHeight: number = submenuPopup.getBoundingClientRect().height;
                             if (submenuHeight <= 58) {
                                 submenuPopup.style.top = (parentRect.bottom + window.scrollY - submenuHeight) + 'px';
                             }
@@ -2329,7 +2464,7 @@ export class AnnotationToolbar {
                     this.pdfViewer.annotation.triggerSignatureUnselectEvent();
                     this.openCustomTextStampDialog();
                 } else if (this.stampParentID === this.pdfViewer.localeObj.getConstant('Image Stamp') && args.item.text !== '') {
-                    const elements: any = this.pdfViewerBase.customStampCollection;
+                    const elements: ICustomStampItems[] = this.pdfViewerBase.customStampCollection;
                     const selectedStampName: string = args.item.id ?
                         args.item.id.replace('imgstamp_', '') : args.item.text;
                     for (let n: number = 0; n < elements.length; n++) {
@@ -2347,7 +2482,7 @@ export class AnnotationToolbar {
                     }
                 } else if ((args.item.id && args.item.id.indexOf('customStamp_') === 0) || this.stampParentID === this.pdfViewer.localeObj.getConstant('Text Stamp')) {
                     const tID: string = args.item.id;
-                    const textElements: any = this.pdfViewerBase.customTextStampCollection;
+                    const textElements: ICustomTextStampItems[] = this.pdfViewerBase.customTextStampCollection;
                     for (let n: number = 0; n < textElements.length; n++) {
                         if (textElements[parseInt(n.toString(), 10)].customStampName === tID) {
                             this.updateInteractionTools();
@@ -2387,10 +2522,12 @@ export class AnnotationToolbar {
                     this.pdfViewer.annotation.triggerSignatureUnselectEvent();
                     if (this.stampParentID === this.pdfViewer.localeObj.getConstant('Dynamic')) {
                         this.pdfViewerBase.isDynamicStamp = true;
-                        this.pdfViewer.annotationModule.stampAnnotationModule.retrieveDynamicStampAnnotation((args.item as any).label);
+                        this.pdfViewer.annotationModule.stampAnnotationModule
+                            .retrieveDynamicStampAnnotation((args.item as {label?: string}).label);
                     } else {
                         this.pdfViewerBase.isDynamicStamp = false;
-                        this.pdfViewer.annotationModule.stampAnnotationModule.retrievestampAnnotation((args.item as any).label);
+                        this.pdfViewer.annotationModule.stampAnnotationModule
+                            .retrievestampAnnotation((args.item as {label?: string}).label);
                     }
                     if (Browser.isDevice && !this.pdfViewer.enableDesktopMode) {
                         this.stampToolMobileForMobile(this.pdfViewer.element.id + '_annotation_stamp');
@@ -2411,8 +2548,8 @@ export class AnnotationToolbar {
      */
     public updateStampList(stampGroup: string): void {
         if (!isNullOrUndefined(this.menuItems)) {
-            const stampListGroup: any = this.menuItems.items[0].items.find(
-                (grp: any) => grp.label === stampGroup
+            const stampListGroup: MenuItemModel = (this.menuItems.items[0].items as MenuItemModel[]).find(
+                (grp: MenuItemModel) => (grp as {label?: string}).label === stampGroup
             );
             if (stampListGroup) {
                 stampListGroup.items = [];
@@ -2431,12 +2568,12 @@ export class AnnotationToolbar {
         const selectedStampName: string = stampName.replace('imgstamp_', '');
         this.pdfViewerBase.customStampCollection =
             this.pdfViewerBase.customStampCollection.filter(
-                (stamp: any) => stamp.customStampName !== selectedStampName
+                (stamp: ICustomStampItems) => stamp.customStampName !== selectedStampName
             );
         if (this.pdfViewer.customStampSettings.customStamps) {
             this.pdfViewer.customStampSettings.customStamps =
                 this.pdfViewer.customStampSettings.customStamps.filter(
-                    (stamp: any) => stamp.customStampName !== selectedStampName
+                    (stamp: ICustomStampItems) => stamp.customStampName !== selectedStampName
                 );
         }
         this.menuItems.close();
@@ -2445,7 +2582,7 @@ export class AnnotationToolbar {
     private deleteTextStamp(stampName: string): void {
         this.pdfViewerBase.customTextStampCollection =
             this.pdfViewerBase.customTextStampCollection.filter(
-                (stamp: any) => stamp.customStampName !== stampName
+                (stamp: ICustomTextStampItems) => stamp.customStampName !== stampName
             );
         this.menuItems.close();
     }
@@ -2455,28 +2592,30 @@ export class AnnotationToolbar {
      * @returns {void}
      */
     public createCustomStampElement(): void {
-        const stampImage: HTMLElement = createElement('input', { id: this.pdfViewer.element.id + '_stampElement', attrs: { 'type': 'file' } });
+        const stampImage: HTMLElement = createElement('input', { id: this.pdfViewer.element.id + '_stampElement', styles: 'position:fixed; left:-100em', attrs: { 'type': 'file' } });
         stampImage.setAttribute('accept', '.jpg,.jpeg,.png');
-        stampImage.style.position = 'absolute';
-        stampImage.style.left = '0px';
-        stampImage.style.top = '0px';
         stampImage.style.visibility = 'hidden';
         stampImage.setAttribute('aria-label', 'Upload stamp image');
         document.body.appendChild(stampImage);
-        stampImage.addEventListener('change', this.addStampImage);
+        stampImage.addEventListener('change', this.addStampImageFromEvent);
     }
 
+    /**
+     * @param {any} args - It describes about the addStampImage event
+     * @deprecated - This API is obsolete. Use `addStampImageFromEvent` instead.
+     * @returns {void}
+     */
     public addStampImage = (args: any): void => {
         // eslint-disable-next-line
-        const proxy: any = this;
-        const upoadedFiles: any = args.target.files;
-        if (args.target.files[0] !== null) {
+        const proxy: AnnotationToolbar = this;
+        const upoadedFiles: FileList = (args.target as HTMLInputElement).files;
+        if ((args.target as HTMLInputElement).files[0] !== null) {
             const uploadedFile: File = upoadedFiles[0];
             this.pdfViewer.annotationModule.stampAnnotationModule.customStampName = uploadedFile.name.split('.')[0];
             if (uploadedFile.type.split('/')[0] === 'image') {
                 const reader: FileReader = new FileReader();
-                reader.onload = (e: any): void => {
-                    const uploadedFileUrl: string = e.currentTarget.result;
+                reader.onload = (e: ProgressEvent): void => {
+                    const uploadedFileUrl: string = (e.currentTarget as FileReader).result as string;
                     proxy.pdfViewer.annotation.stampAnnotationModule.isStampAddMode = true;
                     proxy.pdfViewer.annotationModule.stampAnnotationModule.isStampAnnotSelected = true;
                     proxy.pdfViewerBase.stampAdded = true;
@@ -2486,16 +2625,46 @@ export class AnnotationToolbar {
                 reader.readAsDataURL(uploadedFile);
             }
         }
-        args.target.value = '';
-        args.currentTarget.value = '';
+        (args.target as HTMLInputElement).value = '';
+        (args.currentTarget as HTMLInputElement).value = '';
+    };
+
+    /**
+     * Adds a custom stamp from the image file chosen in a file input.
+     *
+     * @param {Event} args - The change event of the file input.
+     * @returns {void}
+     */
+    public addStampImageFromEvent = (args: Event): void => {
+        // eslint-disable-next-line
+        const proxy: AnnotationToolbar = this;
+        const upoadedFiles: FileList = (args.target as HTMLInputElement).files;
+        if ((args.target as HTMLInputElement).files[0] !== null) {
+            const uploadedFile: File = upoadedFiles[0];
+            this.pdfViewer.annotationModule.stampAnnotationModule.customStampName = uploadedFile.name.split('.')[0];
+            if (uploadedFile.type.split('/')[0] === 'image') {
+                const reader: FileReader = new FileReader();
+                reader.onload = (e: ProgressEvent): void => {
+                    const uploadedFileUrl: string = (e.currentTarget as FileReader).result as string;
+                    proxy.pdfViewer.annotation.stampAnnotationModule.isStampAddMode = true;
+                    proxy.pdfViewer.annotationModule.stampAnnotationModule.isStampAnnotSelected = true;
+                    proxy.pdfViewerBase.stampAdded = true;
+                    this.pdfViewer.annotationModule.stampAnnotationModule.createCustomStampAnnotation(uploadedFileUrl);
+                    proxy.pdfViewerBase.stampAdded = false;
+                };
+                reader.readAsDataURL(uploadedFile);
+            }
+        }
+        (args.target as HTMLInputElement).value = '';
+        (args.currentTarget as HTMLInputElement).value = '';
     };
 
     public checkStampAnnotations(): void {
         if (this.pdfViewer.annotation.stampAnnotationModule.isStampAddMode && this.pdfViewer.selectedItems &&
             this.pdfViewer.selectedItems.annotations) {
             for (let i: number = 0; i < this.pdfViewer.selectedItems.annotations.length; i++) {
-                const annotation: any = this.pdfViewer.selectedItems.annotations[parseInt(i.toString(), 10)];
-                if (annotation && !annotation.annotName && !annotation.author && (annotation.shapeAnnotationType !== 'Shape' || annotation.shapeAnnotationType !== 'Image')) {
+                const annotation: PdfAnnotationBaseModel = this.pdfViewer.selectedItems.annotations[parseInt(i.toString(), 10)];
+                if (annotation && !annotation.annotName && !annotation.author && ((annotation as IAnnotationItem).shapeAnnotationType !== 'Shape' || annotation.shapeAnnotationType !== 'Image')) {
                     this.pdfViewer.remove(annotation);
                     this.pdfViewer.annotation.renderAnnotations(annotation.pageIndex, null, null, null);
                     this.pdfViewer.clearSelection(annotation.pageIndex);
@@ -2600,7 +2769,7 @@ export class AnnotationToolbar {
         }
     }
 
-    private mobileColorpicker(id: string): void {
+    private mobileColorpicker(id: string, isCallout?: boolean): void {
         this.opacityDropDownElement = this.pdfViewerBase.getElement('_annotation_opacity');
         const sliderContainer: HTMLElement = this.createSlider(this.opacityDropDownElement.id);
         this.opacityDropDown = this.createDropDownButton(this.opacityDropDownElement, 'e-pv-annotation-opacity-icon', sliderContainer, this.pdfViewer.localeObj.getConstant('Opacity edit'));
@@ -2627,10 +2796,16 @@ export class AnnotationToolbar {
             id === this.pdfViewer.element.id + '_highlightIcon' || id === this.pdfViewer.element.id + '_underlineIcon' || id === this.pdfViewer.element.id + '_strikethroughIcon' || id === this.pdfViewer.element.id + '_squigglyIcon' || id === this.pdfViewer.element.id + '_annotation_inkIcon' || id === this.pdfViewer.element.id + '_annotation_handwrittenSign') {
             if (id !== this.pdfViewer.element.id + '_annotation_handwrittenSign' && id !== this.pdfViewer.element.id + '_annotation_inkIcon') {
                 this.colorDropDownElement = this.pdfViewerBase.getElement('_annotation_color');
-                this.colorPalette = this.createColorPicker(this.colorDropDownElement.id);
-                this.colorPalette.change = this.onColorPickerChange.bind(this);
-                if (!(this.pdfViewer.selectedItems.annotations[0] && (this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'Line')) || (!(this.pdfViewer.lineSettings.lineHeadStartStyle === 'None' || this.pdfViewer.lineSettings.lineHeadEndStyle === 'None'))) {
-                    this.colorDropDown = this.createDropDownButton(this.colorDropDownElement, 'e-pv-annotation-color-icon', this.colorPalette.element.parentElement, this.pdfViewer.localeObj.getConstant('Color edit'));
+                if (!this.colorPalette || this.colorPalette.isDestroyed) {
+                    this.colorPalette = this.createColorPicker(this.colorDropDownElement.id);
+                    this.colorPalette.change = this.onColorPickerChange.bind(this);
+                }
+                const isLineWithoutArrows: boolean = this.pdfViewer.selectedItems.annotations[0] && (this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'Line') && (this.pdfViewer.lineSettings.lineHeadStartStyle === 'None' || this.pdfViewer.lineSettings.lineHeadEndStyle === 'None');
+                const isPolylineWithoutArrows: boolean = this.pdfViewer.selectedItems.annotations[0] && (this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'Polyline') && (this.pdfViewer.polylineSettings.lineHeadStartStyle === 'None' || this.pdfViewer.polylineSettings.lineHeadEndStyle === 'None');
+                if (!(isLineWithoutArrows || isPolylineWithoutArrows)) {
+                    if (!this.colorDropDown || this.colorDropDown.isDestroyed) {
+                        this.colorDropDown = this.createDropDownButton(this.colorDropDownElement, 'e-pv-annotation-color-icon', this.colorPalette.element.parentElement, this.pdfViewer.localeObj.getConstant('Color edit'));
+                    }
                     this.colorDropDown.beforeOpen = this.colorDropDownBeforeOpen.bind(this);
                     this.colorDropDown.open = this.colorDropDownOpen.bind(this);
                     this.pdfViewerBase.getElement('_annotation_color-popup').addEventListener('click', this.onColorPickerCancelClick.bind(this));
@@ -2665,7 +2840,7 @@ export class AnnotationToolbar {
                     this.borderStyleElement = this.pdfViewerBase.getElement('_annotation_borderstyle');
                     this.createDropDownListForBorderStye(this.borderStyleElement);
                 }
-                if (id === this.pdfViewer.element.id + '_annotation_freeTextEdit') {
+                if (isCallout && id === this.pdfViewer.element.id + '_annotation_freeTextEdit') {
                     this.startArrowElement = this.pdfViewerBase.getElement('_annotation_startarrow');
                     this.createDropDownListForStartArrow(this.startArrowElement);
                 }
@@ -2797,7 +2972,7 @@ export class AnnotationToolbar {
         }
     }
 
-    private colorDropDownOpen(args: any): void {
+    private colorDropDownOpen(args: OpenCloseMenuEventArgs): void {
         if (Browser.isDevice && !this.pdfViewer.enableDesktopMode) {
             args.element.parentElement.style.top = this.getMobileToolbarPopupTop(document.getElementById(this.pdfViewer.element.id + '_annotation_color-popup'));
         }
@@ -2818,11 +2993,21 @@ export class AnnotationToolbar {
         }
     }
 
+    private startArrowDropDownBeforeOpen(args: PopupEventArgs): void {
+        if (Browser.isDevice && !this.pdfViewer.enableDesktopMode) {
+            const element: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_annotation_startarrow_popup');
+            if (Browser.isDevice && !this.pdfViewer.enableDesktopMode && element) {
+                setTimeout(() => {
+                    element.style.top = this.getMobileToolbarPopupTop(document.getElementById(this.pdfViewer.element.id + '_annotation_startarrow_popup'));
+                });
+            }
+        }
+    }
+
     private getMobileToolbarPopupTop(popupElement: HTMLElement): string {
         const toolbar: Element | undefined = Array.from(
             document.querySelectorAll('.e-pv-mobile-annotation-toolbar')
         ).find((el: Element) => el.classList.contains('e-toolbar'));
-
         if (toolbar && popupElement) {
             return (
                 toolbar.getBoundingClientRect().top +
@@ -2831,7 +3016,6 @@ export class AnnotationToolbar {
                 'px'
             );
         }
-
         return '0px';
     }
 
@@ -2873,7 +3057,7 @@ export class AnnotationToolbar {
         }
     }
 
-    private strokeDropDownOpen(args: any): void {
+    private strokeDropDownOpen(args: OpenCloseMenuEventArgs): void {
         if (Browser.isDevice && !this.pdfViewer.enableDesktopMode) {
             args.element.parentElement.style.top = this.getMobileToolbarPopupTop(document.getElementById(this.pdfViewer.element.id + '_annotation_stroke-popup'));
         }
@@ -2883,7 +3067,7 @@ export class AnnotationToolbar {
         if (palette) { palette.focus(); }
     }
 
-    private textColorDropDownOpen(args: any): void {
+    private textColorDropDownOpen(args: OpenCloseMenuEventArgs): void {
         const fontBtn: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_annotation_textcolor');
         if (Browser.isDevice && !this.pdfViewer.enableDesktopMode) {
             args.element.parentElement.style.top = this.getMobileToolbarPopupTop(document.getElementById(this.pdfViewer.element.id + '_annotation_textcolor-popup'));
@@ -2893,7 +3077,7 @@ export class AnnotationToolbar {
         if (palette) { palette.focus(); }
     }
 
-    private textAlignDropDownOpen(args: any): void {
+    private textAlignDropDownOpen(args: OpenCloseMenuEventArgs): void {
         if (Browser.isDevice && !this.pdfViewer.enableDesktopMode) {
             args.element.parentElement.style.left = '0px';
             args.element.parentElement.style.top = this.getMobileToolbarPopupTop(document.getElementById(this.pdfViewer.element.id + '_annotation_textalign-popup'));
@@ -2904,23 +3088,23 @@ export class AnnotationToolbar {
             textAlign.focus();
         }
     }
-    private textPropertiesDropDownOpen(args: any): void {
+    private textPropertiesDropDownOpen(args: OpenCloseMenuEventArgs): void {
         if (Browser.isDevice && !this.pdfViewer.enableDesktopMode) {
             args.element.parentElement.style.left = '0px';
             args.element.parentElement.style.top = this.getMobileToolbarPopupTop(document.getElementById(this.pdfViewer.element.id + '_annotation_textproperties-popup'));
         }
         const ele: HTMLElement = this.propertiesToolbar.element;
-        const btn: any = ele.querySelectorAll('.e-tbar-btn');
+        const btn: NodeListOf<Element> = ele.querySelectorAll('.e-tbar-btn');
         if (btn.length > 0) {
-            btn[0].focus();
+            (btn[0] as HTMLElement).focus();
         }
     }
 
-    private popupPosition: any = function (colorElement: any, buttonElement: any): void {
+    private popupPosition = (colorElement: { element?: HTMLElement }, buttonElement: HTMLElement): void => {
         if (colorElement && colorElement.element) {
-            const buttonBounds: any = buttonElement.getBoundingClientRect();
-            const elements: any = colorElement.element.getElementsByClassName('e-container e-color-palette')[0].getElementsByClassName('e-palette')[0].getBoundingClientRect();
-            const mainContainerBounds: any = this.pdfViewerBase.mainContainer.getBoundingClientRect();
+            const buttonBounds: DOMRect = buttonElement.getBoundingClientRect() as DOMRect;
+            const elements: DOMRect = colorElement.element.getElementsByClassName('e-container e-color-palette')[0].getElementsByClassName('e-palette')[0].getBoundingClientRect() as DOMRect;
+            const mainContainerBounds: DOMRect = this.pdfViewerBase.mainContainer.getBoundingClientRect() as DOMRect;
             if (elements.left + elements.width > mainContainerBounds.width) {
                 colorElement.element.parentElement.style.left = (elements.left - elements.width) + buttonBounds.width + 'px';
             }
@@ -2930,12 +3114,15 @@ export class AnnotationToolbar {
         }
     };
 
-    private onFontColorChange(args: any): void {
-        let currentColor: any;
+    private onFontColorChange(eventArgs: ColorPickerEventArgs | string[]): void {
+        // Blazor raises the change with the [current, previous] colors.
+        const args: ColorPickerEventArgs = eventArgs as ColorPickerEventArgs;
+        const blazorColors: string[] = eventArgs as string[];
+        let currentColor: string;
         if (!isBlazor()) {
             currentColor = (args.currentValue.hex === '') ? '#ffffff00' : args.currentValue.hex;
         } else {
-            currentColor = args[0];
+            currentColor = blazorColors[0];
         }
         if (this.pdfViewer.selectedItems.annotations.length === 1) {
             this.pdfViewer.annotation.modifyFontColor(currentColor);
@@ -2952,14 +3139,16 @@ export class AnnotationToolbar {
         }
     }
 
-    private onFontFamilyChange(args: any, isInteracted: boolean): void {
+    private onFontFamilyChange(source: AnnotationToolbar | string, isInteracted: boolean): void {
+        // The change handler passes this toolbar (its font family combo box holds the value); Blazor passes the value.
         let currentValue: string;
         if (!isBlazor()) {
-            currentValue = (args && args.fontFamily && args.fontFamily.value) ? args.fontFamily.value : '';
+            const toolbar: AnnotationToolbar = source as AnnotationToolbar;
+            currentValue = (toolbar && toolbar.fontFamily && toolbar.fontFamily.value) ? toolbar.fontFamily.value as string : '';
         } else {
-            currentValue = args;
+            currentValue = source as string;
         }
-        const selectedAnnotation: any = this.pdfViewer.selectedItems.annotations[0];
+        const selectedAnnotation: PdfAnnotationBaseModel = this.pdfViewer.selectedItems.annotations[0];
         if (selectedAnnotation && currentValue && selectedAnnotation.fontFamily !== currentValue) {
             this.pdfViewer.annotation.modifyFontFamily(currentValue);
         } else if (isInteracted) {
@@ -2968,22 +3157,27 @@ export class AnnotationToolbar {
         }
     }
 
-    private onFontSizeChange(args: any, isInteracted: boolean): void {
+    private onFontSizeChange(source: AnnotationToolbar | string, isInteracted: boolean): void {
+        // The change handler passes this toolbar (its font size combo box holds the value); Blazor passes the value.
         let currentValue: string;
+        const toolbar: AnnotationToolbar = source as AnnotationToolbar;
         if (!isBlazor()) {
-            currentValue = (args && args.fontSize && args.fontSize.value) ? args.fontSize.value : '';
+            currentValue = (toolbar && toolbar.fontSize && toolbar.fontSize.value) ? toolbar.fontSize.value as string : '';
         } else {
-            currentValue = args;
+            currentValue = source as string;
         }
         const fontSize: number = parseFloat(currentValue);
         if (this.pdfViewer.selectedItems.annotations.length === 1 && currentValue) {
             const selectedAnnotationId: string = this.pdfViewer.selectedItems.annotations[0].id;
-            const selectedAnnotation: any = this.pdfViewer.annotationCollection.filter(
-                (annotation: any) => annotation.uniqueKey === selectedAnnotationId
+            const selectedAnnotation: IAnnotationItem = this.pdfViewer.annotations.filter(
+                (annotation: IAnnotationItem) => annotation.uniqueKey === selectedAnnotationId
             )[0];
-            const previousItemData: string = (args && args.fontSize && args.fontSize.previousItemData) ? args.fontSize.previousItemData : '';
-            if ((selectedAnnotation && selectedAnnotation.fontSize !== fontSize) || (this.pdfViewer.annotation.isFreeTextFontsizeChanged &&
-                selectedAnnotation.fontSize !== parseFloat(previousItemData))) {
+            // `previousItemData` is a protected member of the combo box.
+            const previousItemData: string | number | boolean | object = (toolbar && toolbar.fontSize && toolbar.fontSize['previousItemData']) ?
+                toolbar.fontSize['previousItemData'] : '';
+            if ((selectedAnnotation && (selectedAnnotation as IFreeTextAnnotation).fontSize !== fontSize) ||
+                (this.pdfViewer.annotation.isFreeTextFontsizeChanged &&
+                    (selectedAnnotation as IFreeTextAnnotation).fontSize !== parseFloat(String(previousItemData)))) {
                 this.pdfViewer.annotation.modifyFontSize(fontSize, isInteracted);
             }
         } else if (isInteracted) {
@@ -2995,8 +3189,8 @@ export class AnnotationToolbar {
     private textAlignDropDownBeforeOpen(args: BeforeOpenCloseMenuEventArgs): void {
         if (this.pdfViewer.selectedItems.annotations.length === 1) {
             if (args.element.getElementsByTagName('button') && args.element.getElementsByTagName('button').length > 0) {
-                const dropDownOptions: any = args.element.getElementsByTagName('button');
-                const selectedAnnotation: any = this.pdfViewer.selectedItems.annotations[0];
+                const dropDownOptions: HTMLCollectionOf<HTMLButtonElement> = args.element.getElementsByTagName('button');
+                const selectedAnnotation: PdfAnnotationBaseModel = this.pdfViewer.selectedItems.annotations[0];
                 for (let n: number = 0; n < dropDownOptions.length; n++) {
                     if (dropDownOptions[parseInt(n.toString(), 10)]) {
                         dropDownOptions[parseInt(n.toString(), 10)].classList.remove('textprop-option-active');
@@ -3021,8 +3215,8 @@ export class AnnotationToolbar {
     private textPropertiesDropDownBeforeOpen(args: BeforeOpenCloseMenuEventArgs): void {
         if (this.pdfViewer.selectedItems.annotations.length === 1) {
             if (args.element.getElementsByTagName('button') && args.element.getElementsByTagName('button').length > 0) {
-                const dropDownOptions: any = args.element.getElementsByTagName('button');
-                const selectedAnnotation: any = this.pdfViewer.selectedItems.annotations[0];
+                const dropDownOptions: HTMLCollectionOf<HTMLButtonElement> = args.element.getElementsByTagName('button');
+                const selectedAnnotation: PdfAnnotationBaseModel = this.pdfViewer.selectedItems.annotations[0];
                 for (let n: number = 0; n < dropDownOptions.length; n++) {
                     if (dropDownOptions[parseInt(n.toString(), 10)]) {
                         dropDownOptions[parseInt(n.toString(), 10)].classList.remove('textprop-option-active');
@@ -3044,28 +3238,34 @@ export class AnnotationToolbar {
         }
     }
 
-    private onClickTextAlignment(args: any): void {
+    private onClickTextAlignment(eventArgs: ClickEventArgs | string[]): void {
+        // Blazor raises the click with the [value] of the item.
+        const args: ClickEventArgs = eventArgs as ClickEventArgs;
+        const blazorValues: string[] = eventArgs as string[];
         let currentValue: string;
         if (isBlazor()) {
-            currentValue = args[0];
+            currentValue = blazorValues[0];
         } else {
-            currentValue = (args && args.item && args.item.value) ? args.item.value : '';
+            currentValue = (args && args.item && (args.item as {value: string; }).value) ? (args.item as {value: string; }).value : '';
         }
         if (this.pdfViewer.selectedItems.annotations.length === 1 && currentValue) {
             this.pdfViewer.annotation.modifyTextAlignment(currentValue);
         } else {
-            this.pdfViewer.freeTextSettings.textAlignment = args.item.value;
+            this.pdfViewer.freeTextSettings.textAlignment = (args.item as {value: TextAlignment; }).value;
             this.pdfViewer.annotationModule.freeTextAnnotationModule.updateTextProperties();
         }
         this.updateTextAlignInIcon(currentValue);
     }
 
-    private onClickTextProperties(args: any): void {
+    private onClickTextProperties(eventArgs: ClickEventArgs | string[]): void {
+        // Blazor raises the click with the [value] of the item.
+        const args: ClickEventArgs = eventArgs as ClickEventArgs;
+        const blazorValues: string[] = eventArgs as string[];
         let currentValue: string;
         if (isBlazor()) {
-            currentValue = args[0];
+            currentValue = blazorValues[0];
         } else {
-            currentValue = (args && args.item && args.item.value) ? args.item.value : '';
+            currentValue = (args && args.item && (args.item as {value: string; }).value) ? (args.item as {value: string; }).value : '';
         }
         if (this.pdfViewer.selectedItems.annotations.length === 1 && currentValue) {
             const fontInfo: PdfFontModel = { isBold: undefined, isItalic: undefined, isStrikeout: undefined, isUnderline: undefined };
@@ -3126,15 +3326,15 @@ export class AnnotationToolbar {
         this.updateTextPropertySelection(currentValue);
     }
 
-    private opacityChange(args: any): void {
+    private opacityChange(args: ChangeEventArgs): void {
         if (args && args.name === 'change') {
             this.pdfViewerBase.isPropertySliderChanging = true;
         } else if (args && args.name === 'changed') {
             this.pdfViewerBase.isPropertySliderChanging = false;
         }
         let opacityValue: number = 1;
-        if (args && args.length === 1) {
-            opacityValue = (args[0] as number);
+        if (args && (args as number[]).length === 1) {
+            opacityValue = (args as number[])[0];
         } else {
             opacityValue = args.value;
         }
@@ -3167,7 +3367,7 @@ export class AnnotationToolbar {
             }
         }
         if (this.pdfViewer.selectedItems.annotations.length === 1) {
-            const currentAnnotations: any = this.pdfViewer.selectedItems.annotations[0];
+            const currentAnnotations: PdfAnnotationBaseModel = this.pdfViewer.selectedItems.annotations[0];
             if (currentAnnotations != null && (currentAnnotations.shapeAnnotationType === 'Stamp' || currentAnnotations.shapeAnnotationType === 'Image')) {
                 const newOpacity: number = opacityValue / 100;
                 if (args && args.name === 'changed' && currentAnnotations.opacity !== newOpacity) {
@@ -3177,11 +3377,11 @@ export class AnnotationToolbar {
                     this.pdfViewer.nodePropertyChange(currentAnnotations, { opacity: newOpacity });
                     this.pdfViewer.annotation.triggerAnnotationPropChange(currentAnnotations, false, false, false, true);
                     this.pdfViewer.annotation.addAction(this.pdfViewer.selectedItems.annotations[0].pageIndex, null, this.pdfViewer.selectedItems.annotations[0], 'stampOpacity', '', clonedObject, redoClonedObject);
-                    const matchedAnnotation: any = this.pdfViewer.annotationCollection.find(
-                        (a: any) => a.annotationId ===  this.pdfViewer.selectedItems.annotations[0].annotName
+                    const matchedAnnotation: IAnnotationItem = this.pdfViewer.annotations.find(
+                        (a: IAnnotationItem) => a.annotationId ===  this.pdfViewer.selectedItems.annotations[0].annotName
                     );
                     if (matchedAnnotation && matchedAnnotation.status !== 'NewlyAdded') {
-                        matchedAnnotation.status = 'ExistingModified';
+                        matchedAnnotation.status = AnnotationStatus.ExistingModified;
                     }
                     this.pdfViewer.annotation.stampAnnotationModule.updateSessionStorage(this.pdfViewer.selectedItems.annotations[0], null, 'opacity');
                 }
@@ -3214,6 +3414,9 @@ export class AnnotationToolbar {
                 case 'Polygon':
                     this.pdfViewer.annotation.shapeAnnotationModule.polygonOpacity = opacityValue / 100;
                     break;
+                case 'Polyline':
+                    this.pdfViewer.annotation.shapeAnnotationModule.polylineOpacity = opacityValue / 100;
+                    break;
                 case 'Cloud':
                     this.pdfViewer.annotation.shapeAnnotationModule.polygonOpacity = opacityValue / 100;
                     break;
@@ -3222,6 +3425,9 @@ export class AnnotationToolbar {
             const annotationModule: Annotation = this.pdfViewer.annotation;
             if (annotationModule && annotationModule.inkAnnotationModule && this.inkAnnotationSelected) {
                 this.pdfViewer.inkAnnotationSettings.opacity = opacityValue / 100;
+                if (this.pdfViewer.inkAnnotationSettings.enableInkHighlight) {
+                    this.lastFreehandHighlightSettings.opacity = this.pdfViewer.inkAnnotationSettings.opacity;
+                }
             }
             if (this.pdfViewer.drawingObject) {
                 this.pdfViewer.drawingObject.opacity = opacityValue / 100;
@@ -3278,6 +3484,9 @@ export class AnnotationToolbar {
                 case 'Polygon':
                     this.opacitySlider.value = this.pdfViewer.annotation.shapeAnnotationModule.polygonOpacity * 100;
                     break;
+                case 'Polyline':
+                    this.opacitySlider.value = this.pdfViewer.annotation.shapeAnnotationModule.polylineOpacity * 100;
+                    break;
                 }
             }
             if (this.inkAnnotationSelected) {
@@ -3311,6 +3520,9 @@ export class AnnotationToolbar {
                 case 'Polygon':
                     this.thicknessSlider.value = this.pdfViewer.annotation.shapeAnnotationModule.polygonThickness;
                     break;
+                case 'Polyline':
+                    this.thicknessSlider.value = this.pdfViewer.annotation.shapeAnnotationModule.polylineThickness;
+                    break;
                 }
             }
             if (this.inkAnnotationSelected) {
@@ -3342,11 +3554,11 @@ export class AnnotationToolbar {
         }
     }
 
-    private thicknessChangeInBlazor(args: any): void {
+    private thicknessChangeInBlazor(args: ChangeEventArgs): void {
         if (this.pdfViewer.selectedItems.annotations.length === 1) {
-            this.pdfViewer.annotation.modifyThickness(args[0] as number);
+            this.pdfViewer.annotation.modifyThickness((args as number[])[0] as number);
         } else {
-            this.ShapeThickness(args[0]);
+            this.ShapeThickness((args as number[])[0] as ChangeEventArgs);
         }
     }
 
@@ -3364,7 +3576,7 @@ export class AnnotationToolbar {
                 }
             }
         } else {
-            this.ShapeThickness(args.value);
+            this.ShapeThickness(args.value as ChangeEventArgs);
         }
     }
 
@@ -3381,7 +3593,7 @@ export class AnnotationToolbar {
         this.pdfViewer.tool = 'Ink';
         this.pdfViewerBase.isToolbarInkClicked = true;
         this.updateInteractionTools();
-        const selectedItems: any = this.pdfViewer.selectedItems.annotations;
+        const selectedItems: PdfAnnotationBaseModel[] = this.pdfViewer.selectedItems.annotations;
         if (selectedItems && selectedItems.length > 0) {
             const pageIndex: number = selectedItems[0].pageIndex;
             this.pdfViewerBase.isToolbarInkClicked = true;
@@ -3407,26 +3619,29 @@ export class AnnotationToolbar {
         }
     }
 
-    private ShapeThickness(args: any): void {
+    private ShapeThickness(args: ChangeEventArgs): void {
         if (this.pdfViewer.annotation.shapeAnnotationModule) {
             switch (this.pdfViewer.annotation.shapeAnnotationModule.currentAnnotationMode) {
             case 'Line':
-                this.pdfViewer.annotation.shapeAnnotationModule.lineThickness = args;
+                this.pdfViewer.annotation.shapeAnnotationModule.lineThickness = args as number;
                 break;
             case 'Arrow':
-                this.pdfViewer.annotation.shapeAnnotationModule.arrowThickness = args;
+                this.pdfViewer.annotation.shapeAnnotationModule.arrowThickness = args as number;
                 break;
             case 'Rectangle':
-                this.pdfViewer.annotation.shapeAnnotationModule.rectangleThickness = args;
+                this.pdfViewer.annotation.shapeAnnotationModule.rectangleThickness = args as number;
                 break;
             case 'Circle':
-                this.pdfViewer.annotation.shapeAnnotationModule.circleThickness = args;
+                this.pdfViewer.annotation.shapeAnnotationModule.circleThickness = args as number;
                 break;
             case 'Polygon':
-                this.pdfViewer.annotation.shapeAnnotationModule.polygonThickness = args;
+                this.pdfViewer.annotation.shapeAnnotationModule.polygonThickness = args as number;
+                break;
+            case 'Polyline':
+                this.pdfViewer.annotation.shapeAnnotationModule.polylineThickness = args as number;
                 break;
             case 'Cloud':
-                this.pdfViewer.annotation.shapeAnnotationModule.polygonThickness = args;
+                this.pdfViewer.annotation.shapeAnnotationModule.polygonThickness = args as number;
                 break;
             }
             const annotationModule: Annotation = this.pdfViewer.annotation;
@@ -3442,13 +3657,16 @@ export class AnnotationToolbar {
         }
         const annotationModule: Annotation = this.pdfViewer.annotation;
         if (annotationModule && annotationModule.inkAnnotationModule) {
-            this.pdfViewer.inkAnnotationSettings.thickness = args;
+            this.pdfViewer.inkAnnotationSettings.thickness = args as number;
+            if (this.pdfViewer.inkAnnotationSettings.enableInkHighlight) {
+                this.lastFreehandHighlightSettings.thickness = this.pdfViewer.inkAnnotationSettings.thickness;
+            }
         }
         if (this.pdfViewer.drawingObject) {
-            this.pdfViewer.drawingObject.thickness = args;
+            this.pdfViewer.drawingObject.thickness = args as number;
         }
         if (this.pdfViewer.drawingObject && this.pdfViewer.drawingObject.shapeAnnotationType === 'FreeText') {
-            this.pdfViewer.annotation.freeTextAnnotationModule.borderWidth = args;
+            this.pdfViewer.annotation.freeTextAnnotationModule.borderWidth = args as number;
         }
         if (!isBlazor()) {
             this.updateThicknessIndicator();
@@ -3500,7 +3718,7 @@ export class AnnotationToolbar {
         return toolbar;
     }
 
-    private createPropertyToolbarForMobile(shapeType: any, isCalloutToolEnable?: boolean): any[] {
+    private createPropertyToolbarForMobile(shapeType: string, isCalloutToolEnable?: boolean): IItemModel[] {
         const colorTemplate: string = this.pdfViewer.toolbarModule.annotationToolbarModule.getTemplate('span', '_annotation_color', 'e-pv-annotation-color-container');
         const strokeTemplate: string = this.pdfViewer.toolbarModule.annotationToolbarModule.getTemplate('span', '_annotation_stroke', 'e-pv-annotation-stroke-container');
         const thicknessTemplate: string = this.getTemplate('span', '_annotation_thickness', 'e-pv-annotation-thickness-container');
@@ -3513,8 +3731,8 @@ export class AnnotationToolbar {
         const textPropertiesTemplate: string = this.getTemplate('span', '_annotation_textproperties', 'e-pv-annotation-textprop-container');
         const borderStyleTemplate: string = this.getTemplate('button', '_annotation_borderstyle', 'e-pv-annotation-border-style-container');
         const startArrowTemplate: string = this.getTemplate('button', '_annotation_startarrow', 'e-pv-annotation-start-arrow-container');
-        const items: any[] = [];
-        if (shapeType === 'Polygon' || shapeType === 'Rectangle' || shapeType === 'Ellipse' || shapeType === 'Line' || shapeType === 'LineWidthArrowHead' || shapeType === 'Distance' || shapeType === 'Perimeter' || shapeType === 'Radius' || shapeType === 'FreeText' || shapeType === 'Cloud') {
+        const items: IItemModel[] = [];
+        if (shapeType === 'Polygon' || shapeType === 'Polyline' || shapeType === 'Rectangle' || shapeType === 'Ellipse' || shapeType === 'Line' || shapeType === 'LineWidthArrowHead' || shapeType === 'Distance' || shapeType === 'Perimeter' || shapeType === 'Radius' || shapeType === 'FreeText' || shapeType === 'Cloud') {
             if (shapeType !== 'FreeText') {
                 items.push({ prefixIcon: 'e-pv-backward-icon e-pv-icon', tooltipText: this.pdfViewer.localeObj.getConstant('Go Back'), id: this.pdfViewer.element.id + '_backward', click: this.goBackToShapeToolbar.bind(this) });
             }
@@ -3570,22 +3788,22 @@ export class AnnotationToolbar {
         return items;
     }
 
-    private createStampToolbarItemsForMobile(): any[] {
+    private createStampToolbarItemsForMobile(): IItemModel[] {
         const opacityTemplate: string = this.getTemplate('span', '_annotation_opacity', 'e-pv-annotation-opacity-container');
-        const items: any[] = [];
+        const items: IItemModel[] = [];
         items.push({ prefixIcon: 'e-pv-backward-icon e-pv-icon', tooltipText: this.pdfViewer.localeObj.getConstant('Go Back'), id: this.pdfViewer.element.id + '_backward', click: this.goBackToToolbar.bind(this) });
         items.push({ type: 'Separator', align: 'Left' });
         items.push({ template: opacityTemplate });
         return items;
     }
 
-    private createShapeToolbarItemsForMobile(): any[] {
+    private createShapeToolbarItemsForMobile(): IItemModel[] {
         const borderStyleTemplate: string = this.getTemplate('button', '_annotation_borderstyle', 'e-pv-annotation-border-style-container');
         const colorTemplate: string = this.pdfViewer.toolbarModule.annotationToolbarModule.getTemplate('span', '_annotation_color', 'e-pv-annotation-color-container');
         const strokeTemplate: string = this.pdfViewer.toolbarModule.annotationToolbarModule.getTemplate('span', '_annotation_stroke', 'e-pv-annotation-stroke-container');
         const thicknessTemplate: string = this.getTemplate('span', '_annotation_thickness', 'e-pv-annotation-thickness-container');
         const opacityTemplate: string = this.getTemplate('span', '_annotation_opacity', 'e-pv-annotation-opacity-container');
-        const items: any[] = [];
+        const items: IItemModel[] = [];
         items.push({ prefixIcon: 'e-pv-backward-icon e-pv-icon', tooltipText: this.pdfViewer.localeObj.getConstant('Go Back'), id: this.pdfViewer.element.id + '_backward', click: this.goBackToToolbar.bind(this) });
         items.push({ prefixIcon: 'e-pv-shape-line-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_shape_line', text: this.pdfViewer.localeObj.getConstant('Line Shape'), align: 'Left' });
         items.push({ prefixIcon: 'e-pv-shape-arrow-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_shape_arrow', text: this.pdfViewer.localeObj.getConstant('Arrow Shape'), align: 'Left' });
@@ -3593,6 +3811,7 @@ export class AnnotationToolbar {
         items.push({ prefixIcon: 'e-pv-shape-circle-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_shape_circle', text: this.pdfViewer.localeObj.getConstant('Circle Shape'), align: 'Left' });
         items.push({ prefixIcon: 'e-pv-shape-pentagon-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_shape_pentagon', text: this.pdfViewer.localeObj.getConstant('Pentagon Shape'), align: 'Left' });
         if (this.pdfViewerBase.clientSideRendering) {
+            items.push({ prefixIcon: 'e-pv-shape-polyline-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_shape_polyline', text: this.pdfViewer.localeObj.getConstant('Polyline Shape'), align: 'Left' });
             items.push({ prefixIcon: 'e-pv-shape-cloud-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_shape_cloud', text: this.pdfViewer.localeObj.getConstant('Cloud Shape'), align: 'Left' });
         }
         items.push({ type: 'Separator', align: 'Left' });
@@ -3604,13 +3823,13 @@ export class AnnotationToolbar {
         return items;
     }
 
-    private createCalibrateToolbarItemsForMobile(): any[] {
+    private createCalibrateToolbarItemsForMobile(): IItemModel[] {
         const colorTemplate: string = this.pdfViewer.toolbarModule.annotationToolbarModule.getTemplate('span', '_annotation_color', 'e-pv-annotation-color-container');
         const strokeTemplate: string = this.pdfViewer.toolbarModule.annotationToolbarModule.getTemplate('span', '_annotation_stroke', 'e-pv-annotation-stroke-container');
         const thicknessTemplate: string = this.getTemplate('span', '_annotation_thickness', 'e-pv-annotation-thickness-container');
         const opacityTemplate: string = this.getTemplate('span', '_annotation_opacity', 'e-pv-annotation-opacity-container');
         const borderStyleTemplate: string = this.getTemplate('button', '_annotation_borderstyle', 'e-pv-annotation-border-style-container');
-        const items: any[] = [];
+        const items: IItemModel[] = [];
         items.push({ prefixIcon: 'e-pv-backward-icon e-pv-icon', tooltipText: this.pdfViewer.localeObj.getConstant('Go Back'), id: this.pdfViewer.element.id + '_backward', click: this.goBackToToolbar.bind(this) });
         items.push({ prefixIcon: 'e-pv-calibrate-distance-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_calibrate_distance', text: this.pdfViewer.localeObj.getConstant(''), align: 'Left' });
         items.push({ prefixIcon: 'e-pv-calibrate-perimeter-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_calibrate_perimeter', text: this.pdfViewer.localeObj.getConstant(''), align: 'Left' });
@@ -3628,7 +3847,7 @@ export class AnnotationToolbar {
 
     private handleShapeTool(type: string): void {
         if (!isBlazor() && Browser.isDevice) {
-            const selectedItems: any = document.querySelectorAll('.e-pv-select');
+            const selectedItems: NodeListOf<Element> = document.querySelectorAll('.e-pv-select');
             for (let i: number = 0; i < selectedItems.length; i++) {
                 if (selectedItems[parseInt(i.toString(), 10)].id !== type && selectedItems[parseInt(i.toString(), 10)].id !== this.pdfViewer.element.id + '_annotation') {
                     selectedItems[parseInt(i.toString(), 10)].classList.remove('e-pv-select');
@@ -3648,8 +3867,8 @@ export class AnnotationToolbar {
         return dropDownButton;
     }
 
-    private textAlignmentToolbarItems(): any[] {
-        const items: any[] = [];
+    private textAlignmentToolbarItems(): IItemModel[] {
+        const items: IItemModel[] = [];
         items.push({ prefixIcon: 'e-pv-left-align-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_left_align', align: 'Left', value: 'Left', click: this.onClickTextAlignment.bind(this) });
         items.push({ prefixIcon: 'e-pv-center-align-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_center_align', align: 'Left', value: 'Center', click: this.onClickTextAlignment.bind(this) });
         items.push({ prefixIcon: 'e-pv-right-align-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_right_align', align: 'Left', value: 'Right', click: this.onClickTextAlignment.bind(this) });
@@ -3672,10 +3891,11 @@ export class AnnotationToolbar {
     }
 
     private getDashSvg(dashArray: string): string {
-        const width: number = Browser.isDevice && !this.pdfViewer.enableDesktopMode ? 75 : 100;
+        const width: number = Browser.isDevice && !this.pdfViewer.enableDesktopMode ? 75 : 50;
         return `
                 <svg width="${width}" height="20">
                     <line
+                        class="e-pv-annotation-border-style-path"
                         x1="5"
                         y1="10"
                         x2="95"
@@ -3688,7 +3908,7 @@ export class AnnotationToolbar {
     }
 
     private getCloudSvg(radius: number): string {
-        const width: number = 100;
+        const width: number = Browser.isDevice && !this.pdfViewer.enableDesktopMode ? 70 : 50;
         const startX: number = 0;
         const arcWidth: number = radius * 2;
         let path: string = '';
@@ -3704,6 +3924,7 @@ export class AnnotationToolbar {
         return `
                 <svg width="${width}" height="25">
                     <path
+                        class="e-pv-annotation-border-style-path"
                         d="${path}"
                         fill="none"
                         stroke="black"
@@ -3780,8 +4001,9 @@ export class AnnotationToolbar {
             }
         }
         const borderStyles: IBorderStyleItem[] = this.getBorderStyles(shapeType);
+        const borderStyleData: TBorderStyleData[] = borderStyles;
         this.borderStyle = new DropDownList({
-            dataSource: borderStyles as any[],
+            dataSource: borderStyleData,
             itemTemplate: initializeCSPTemplate(function (data: IBorderStyleItem): string {
                 return data.svgData;
             }),
@@ -3809,7 +4031,7 @@ export class AnnotationToolbar {
             this.primaryToolbar.createTooltip(toolTipElement, this.pdfViewer.localeObj.getConstant('Border Style'));
             borderStyleElement.setAttribute('aria-label', this.pdfViewer.localeObj.getConstant('Border Style'));
         }
-        this.borderStyle.addEventListener('change', function (args: any): void {
+        this.borderStyle.addEventListener('change', function (args: dropdownChangeEventArgs): void {
             const isUserInteracted: boolean = args.isInteracted;
             if (isUserInteracted) {
                 proxy.onBorderStyleChange(proxy, isUserInteracted);
@@ -3843,6 +4065,11 @@ export class AnnotationToolbar {
             popupHeight: '200px'
         });
         this.startArrowDropDown.value = 'None';
+        const annotation: PdfAnnotationBaseModel = this.pdfViewer.selectedItems.annotations && this.pdfViewer.selectedItems.annotations[0];
+        if (Browser.isDevice && !this.pdfViewer.enableDesktopMode) {
+            this.updateStartArrowInIcon(annotation);
+        }
+        this.startArrowDropDown.open = this.startArrowDropDownBeforeOpen.bind(this);
         if (!isNullOrUndefined(startArrowElement)) {
             this.startArrowDropDown.appendTo(startArrowElement);
             if (startArrowElement.parentElement) {
@@ -3853,7 +4080,7 @@ export class AnnotationToolbar {
             this.primaryToolbar.createTooltip(toolTipElement, this.pdfViewer.localeObj.getConstant('Start Arrow'));
             startArrowElement.setAttribute('aria-label', this.pdfViewer.localeObj.getConstant('Start Arrow'));
         }
-        this.startArrowDropDown.addEventListener('change', function (args: any): void {
+        this.startArrowDropDown.addEventListener('change', function (args: dropdownChangeEventArgs): void {
             const isUserInteracted: boolean = args.isInteracted;
             if (isUserInteracted) {
                 proxy.onStartArrowChange(proxy, isUserInteracted);
@@ -3866,17 +4093,23 @@ export class AnnotationToolbar {
      * Mirrors the Properties dialog's `onStartArrowHeadStyleSelect` apply path.
      * @private
      */
-    private onStartArrowChange(args: any, isInteracted: boolean): void {
+    private onStartArrowChange(source: AnnotationToolbar, isInteracted: boolean): void {
         if (!this.startArrowDropDown) { return; }
-        if (this.pdfViewer.selectedItems.annotations.length === 0) { return; }
-        const currentAnnotation: PdfAnnotationBaseModel = this.pdfViewer.selectedItems.annotations[0];
-        if (!currentAnnotation || currentAnnotation.shapeAnnotationType !== 'FreeText' ||
-            !(currentAnnotation as any).calloutLinesWrapper ||
-            !(currentAnnotation as any).calloutLines || (currentAnnotation as any).calloutLines.length === 0) {
-            return;
-        }
         const newArrow: DecoratorShapes = this.startArrowDropDown.value as DecoratorShapes;
-        this.pdfViewer.annotation.modifyCalloutStartArrow(newArrow);
+        if (this.pdfViewer.selectedItems.annotations.length === 1) {
+            const currentAnnotation: PdfAnnotationBaseModel = this.pdfViewer.selectedItems.annotations[0];
+            if (currentAnnotation && currentAnnotation.shapeAnnotationType === 'FreeText' &&
+                currentAnnotation.calloutLinesWrapper &&
+                currentAnnotation.calloutLines && currentAnnotation.calloutLines.length > 0) {
+                this.pdfViewer.annotation.modifyCalloutStartArrow(newArrow);
+            }
+        }
+        else {
+            if ((this.pdfViewer.drawingObject)) {
+                this.pdfViewer.drawingObject.sourceDecoraterShapes = newArrow;
+            }
+        }
+        this.startArrowDropDown.focusOut();
     }
 
     /**
@@ -3885,18 +4118,28 @@ export class AnnotationToolbar {
      * annotation so the dropdown reads back the persisted model state.
      * @private
      */
-    public updateStartArrowInIcon(annotation: PdfAnnotationBaseModel): void {
-        if (!this.startArrowDropDown || !annotation) { return; }
-        const arrow: DecoratorShapes = annotation.sourceDecoraterShapes as DecoratorShapes;
-        if (arrow) {
-            this.startArrowDropDown.value = arrow;
-            this.startArrowDropDown.dataBind();
+    public updateStartArrowInIcon(annotation: PdfAnnotationBaseModel, resetOption: boolean = false): void {
+        if (!this.startArrowDropDown) { return; }
+        let arrowValue: DecoratorShapes;
+        if (!isNullOrUndefined(annotation) && !resetOption) {
+            arrowValue = annotation.sourceDecoraterShapes as DecoratorShapes;
         }
+        else {
+            arrowValue = 'OpenArrow';
+        }
+        const startArrowItems: { [key: string]: Object }[] = this.startArrowDropDown.dataSource as { [key: string]: Object }[];
+        const matchingArrowIndex: number = startArrowItems.findIndex((item: { [key: string]: Object }) => item.value === arrowValue);
+        this.startArrowDropDown.value = arrowValue;
+        this.startArrowDropDown.index = matchingArrowIndex >= 0 ? matchingArrowIndex : null;
+        this.startArrowDropDown.dataBind();
     }
 
-    private onBorderStyleChange(args: any, isInteracted: boolean): void {
-        const currentValue: string = (args && args.borderStyle && args.borderStyle.value) ? args.borderStyle.value : '';
-        const selectedObj : IBorderStyleItem = args.borderStyle.dataSource[args.borderStyle.index];
+    private onBorderStyleChange(source: AnnotationToolbar, isInteracted: boolean): void {
+        // The change handler passes this toolbar; its border style drop-down holds the selection.
+        const borderStyleList: DropDownList = source.borderStyle;
+        const currentValue: string = (source && borderStyleList && borderStyleList.value) ? borderStyleList.value as string : '';
+        // The drop-down is bound to the border style items (see `createBorderStyleDropDown`).
+        const selectedObj : IBorderStyleItem = (borderStyleList.dataSource as TBorderStyleData[])[borderStyleList.index];
         const borderStyle: string = selectedObj.type;
         const borderDashArray: number[] = borderStyle === 'Dashed' ? this.pdfViewer.annotation.getBorderDashArray(selectedObj.dashArray) : [];
         const cloudIntensity: number = (selectedObj.type === 'Cloud' && selectedObj.radius) ? this.pdfViewer.annotation.getCloudIntensity(parseInt(selectedObj.radius.toString(), 10)) : 1;
@@ -3909,11 +4152,12 @@ export class AnnotationToolbar {
                 this.pdfViewer.drawingObject.cloudIntensity = cloudIntensity;
             }
         }
+        borderStyleList.focusOut();
     }
 
     private createDropDownListForSize(fontSelectElement: HTMLElement): void {
         // eslint-disable-next-line
-        const proxy: any = this;
+        const proxy: AnnotationToolbar = this;
         const fontSize: string[] = ['8px', '9px', '10px', '11px', '12px', '14px', '16px', '18px', '20px', '22px', '24px', '26px', '28px', '36px', '48px', '72px', '96px'];
         if (!this.pdfViewer.enableRtl) {
             this.fontSize = new ComboBox({
@@ -3942,7 +4186,7 @@ export class AnnotationToolbar {
             this.primaryToolbar.createTooltip(toolTipElement, this.pdfViewer.localeObj.getConstant('Font size'));
             fontSelectElement.setAttribute('aria-label', this.pdfViewer.localeObj.getConstant('Font size'));
         }
-        this.fontSize.addEventListener('change', function (args: any): void {
+        this.fontSize.addEventListener('change', function (args: dropdownChangeEventArgs): void {
             const isUserInteracted: boolean = args.isInteracted;
             proxy.onFontSizeChange(proxy, isUserInteracted);
         });
@@ -3958,7 +4202,7 @@ export class AnnotationToolbar {
                 fields: { text: 'FontName', value: 'FontName' },
                 cssClass: 'e-pv-prop-dropdown',
                 itemTemplate: initializeCSPTemplate(
-                    function (data: any): string { return `<span data-font="${data.FontName}">${data.FontName}</span>`; }
+                    function (data: typeof fontStyle[number]): string { return `<span data-font="${data.FontName}">${data.FontName}</span>`; }
                 ),
                 allowCustom: true,
                 showClearButton: false,
@@ -3972,7 +4216,7 @@ export class AnnotationToolbar {
                 fields: { text: 'FontName', value: 'FontName' },
                 cssClass: 'e-pv-prop-dropdown-rtl',
                 itemTemplate: initializeCSPTemplate(
-                    function (data: any): string { return `<span data-font="${data.FontName}">${data.FontName}</span>`; }
+                    function (data: typeof fontStyle[number]): string { return `<span data-font="${data.FontName}">${data.FontName}</span>`; }
                 ),
                 allowCustom: true,
                 showClearButton: false,
@@ -3989,14 +4233,14 @@ export class AnnotationToolbar {
             this.primaryToolbar.createTooltip(toolTipElement, this.pdfViewer.localeObj.getConstant('Font family'));
             fontSelectElement.setAttribute('aria-label', this.pdfViewer.localeObj.getConstant('Font family'));
         }
-        this.fontFamily.addEventListener('change', (args: any): void => {
+        this.fontFamily.addEventListener('change', (args: dropdownChangeEventArgs): void => {
             const isUserInteracted: boolean = args.isInteracted;
             this.onFontFamilyChange(this, isUserInteracted);
         });
     }
 
-    private textPropertiesToolbarItems(): any[] {
-        const items: any[] = [];
+    private textPropertiesToolbarItems(): IItemModel[] {
+        const items: IItemModel[] = [];
         items.push({ prefixIcon: 'e-pv-bold-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_bold', align: 'Left', value: 'bold', click: this.onClickTextProperties.bind(this) });
         items.push({ prefixIcon: 'e-pv-italic-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_italic', align: 'Left', value: 'italic', click: this.onClickTextProperties.bind(this) });
         items.push({ prefixIcon: 'e-pv-strikeout-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_strikeout', align: 'Left', value: 'strikeout', click: this.onClickTextProperties.bind(this) });
@@ -4004,21 +4248,22 @@ export class AnnotationToolbar {
         return items;
     }
 
-    private createShapeToolbarItems(): any[] {
-        const items: any[] = [];
+    private createShapeToolbarItems(): IItemModel[] {
+        const items: IItemModel[] = [];
         items.push({ prefixIcon: 'e-pv-shape-line-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_shape_line', text: this.pdfViewer.localeObj.getConstant('Line Shape'), align: 'Left' });
         items.push({ prefixIcon: 'e-pv-shape-arrow-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_shape_arrow', text: this.pdfViewer.localeObj.getConstant('Arrow Shape'), align: 'Left' });
         items.push({ prefixIcon: 'e-pv-shape-rectangle-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_shape_rectangle', text: this.pdfViewer.localeObj.getConstant('Rectangle Shape'), align: 'Left' });
         items.push({ prefixIcon: 'e-pv-shape-circle-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_shape_circle', text: this.pdfViewer.localeObj.getConstant('Circle Shape'), align: 'Left' });
         items.push({ prefixIcon: 'e-pv-shape-pentagon-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_shape_pentagon', text: this.pdfViewer.localeObj.getConstant('Pentagon Shape'), align: 'Left' });
         if (this.pdfViewerBase.clientSideRendering) {
+            items.push({ prefixIcon: 'e-pv-shape-polyline-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_shape_polyline', text: this.pdfViewer.localeObj.getConstant('Polyline Shape'), align: 'Left' });
             items.push({ prefixIcon: 'e-pv-shape-cloud-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_shape_cloud', text: this.pdfViewer.localeObj.getConstant(''), align: 'Left' });
         }
         return items;
     }
 
-    private createCalibrateToolbarItems(): any[] {
-        const items: any[] = [];
+    private createCalibrateToolbarItems(): IItemModel[] {
+        const items: IItemModel[] = [];
         items.push({ prefixIcon: 'e-pv-calibrate-distance-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_calibrate_distance', text: this.pdfViewer.localeObj.getConstant(''), align: 'Left' });
         items.push({ prefixIcon: 'e-pv-calibrate-perimeter-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_calibrate_perimeter', text: this.pdfViewer.localeObj.getConstant(''), align: 'Left' });
         items.push({ prefixIcon: 'e-pv-calibrate-area-icon e-pv-icon', cssClass: '', id: this.pdfViewer.element.id + '_calibrate_area', text: this.pdfViewer.localeObj.getConstant(''), align: 'Left' });
@@ -4041,8 +4286,8 @@ export class AnnotationToolbar {
             this.deselectAllItems();
             this.resetFreeTextAnnot();
         } else {
-            const element: any = args.originalEvent.target;
-            this.pdfViewer.toolbarModule.selectItem(element.parentElement);
+            const element: EventTarget = args.originalEvent.target;
+            this.pdfViewer.toolbarModule.selectItem((element as HTMLElement).parentElement);
             this.deselectAllItemsForMobile();
         }
         switch ((args.originalEvent.target as HTMLElement).id) {
@@ -4137,6 +4382,27 @@ export class AnnotationToolbar {
             this.updateBorderStyleInIcon('Polygon', null, this.pdfViewer.polygonSettings);
             this.handleShapeTool(elementId + '_shape_pentagon');
             break;
+        case elementId + '_shape_polyline':
+        case elementId + '_shape_polylineIcon':
+            this.currentAnnotType = 'polyline';
+            isPropertyChange = this.getAnnotationSettings('polyline');
+            shapeAnnotationModule.setAnnotationType('Polyline');
+            this.onShapeDrawSelection(true);
+            if (isPropertyChange) {
+                if (this.pdfViewer.enableShapeLabel) {
+                    this.showPropertiesTools('shapeLabel');
+                } else {
+                    //'shapeLine' is the stroke-only toolbar branch: no Fill Color control is shown.
+                    this.showPropertiesTools('shapeLine');
+                }
+            }
+            this.isPolygonClicked = true;
+            //A polyline is stroke-only: the fill colour control is left untouched and only
+            //the stroke colour icon reflects the polyline settings.
+            this.updateColorInIcon(this.strokeDropDownElement, shapeAnnotationModule.polylineStrokeColor);
+            this.updateBorderStyleInIcon('Polyline', null, this.pdfViewer.polylineSettings);
+            this.handleShapeTool(elementId + '_shape_polyline');
+            break;
         case elementId + '_shape_cloud':
         case elementId + '_shape_cloudIcon':
             this.currentAnnotType = 'cloud';
@@ -4171,8 +4437,8 @@ export class AnnotationToolbar {
         this.deselectAllItemsForMobile();
         this.resetFreeTextAnnot();
         if (Browser.isDevice && !isBlazor()) {
-            const element: any = args.originalEvent.target;
-            this.pdfViewer.toolbarModule.selectItem(element.parentElement);
+            const element: EventTarget = args.originalEvent.target;
+            this.pdfViewer.toolbarModule.selectItem((element as HTMLElement).parentElement);
         }
         switch ((args.originalEvent.target as HTMLElement).id) {
         case elementId + '_calibrate_distance':
@@ -4350,6 +4616,7 @@ export class AnnotationToolbar {
         this.primaryToolbar.addClassToolbarItem('_shape_circle', 'e-pv-shape-circle', this.pdfViewer.localeObj.getConstant('Add circle'));
         this.primaryToolbar.addClassToolbarItem('_shape_pentagon', 'e-pv-shape-pentagon', this.pdfViewer.localeObj.getConstant('Add polygon'));
         if (this.pdfViewerBase.clientSideRendering) {
+            this.primaryToolbar.addClassToolbarItem('_shape_polyline', 'e-pv-shape-polyline', this.pdfViewer.localeObj.getConstant('Add polyline'));
             this.primaryToolbar.addClassToolbarItem('_shape_cloud', 'e-pv-shape-cloud', this.pdfViewer.localeObj.getConstant('Add cloud'));
         }
     }
@@ -4361,6 +4628,7 @@ export class AnnotationToolbar {
         this.circleElement = this.primaryToolbar.addClassToolbarItem('_shape_circle', 'e-pv-shape-circle', this.pdfViewer.localeObj.getConstant('Add circle'));
         this.polygonElement = this.primaryToolbar.addClassToolbarItem('_shape_pentagon', 'e-pv-shape-pentagon', this.pdfViewer.localeObj.getConstant('Add polygon'));
         if (this.pdfViewerBase.clientSideRendering) {
+            this.polylineElement = this.primaryToolbar.addClassToolbarItem('_shape_polyline', 'e-pv-shape-polyline', this.pdfViewer.localeObj.getConstant('Add polyline'));
             this.primaryToolbar.addClassToolbarItem('_shape_cloud', 'e-pv-shape-cloud', this.pdfViewer.localeObj.getConstant('Add cloud'));
         }
     }
@@ -4420,12 +4688,15 @@ export class AnnotationToolbar {
         return colorPicker;
     }
 
-    private onColorPickerChange(args: any): void {
-        let currentColor: any;
+    private onColorPickerChange(eventArgs: ColorPickerEventArgs | string[]): void {
+        // Blazor raises the change with the [current, previous] colors.
+        const args: ColorPickerEventArgs = eventArgs as ColorPickerEventArgs;
+        const blazorColors: string[] = eventArgs as string[];
+        let currentColor: string;
         if (!isBlazor()) {
             currentColor = (args.currentValue.hex === '') ? '#ffffff00' : args.currentValue.hex;
         } else {
-            currentColor = args[0];
+            currentColor = blazorColors[0];
         }
         if (this.pdfViewer.annotationModule.textMarkupAnnotationModule) {
             if (this.pdfViewer.annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation) {
@@ -4449,7 +4720,7 @@ export class AnnotationToolbar {
         }
         if (this.pdfViewer.selectedItems.annotations.length === 1) {
             if (isBlazor()) {
-                if (args[0] !== args[1]) {
+                if (blazorColors[0] !== blazorColors[1]) {
                     this.pdfViewer.annotation.modifyFillColor(currentColor);
                 }
             } else {
@@ -4494,16 +4765,19 @@ export class AnnotationToolbar {
         }
     }
 
-    private onStrokePickerChange(args: any): void {
-        let currentColor: any;
+    private onStrokePickerChange(eventArgs: ColorPickerEventArgs | string[]): void {
+        // Blazor raises the change with the [current, previous] colors.
+        const args: ColorPickerEventArgs = eventArgs as ColorPickerEventArgs;
+        const blazorColors: string[] = eventArgs as string[];
+        let currentColor: string;
         if (!isBlazor()) {
             currentColor = (args.currentValue.hex === '') ? '#ffffff00' : args.currentValue.hex;
         } else {
-            currentColor = args[0];
+            currentColor = blazorColors[0];
         }
         if (this.pdfViewer.selectedItems.annotations.length === 1) {
             if (isBlazor()) {
-                if (args[0] !== args[1]) {
+                if (blazorColors[0] !== blazorColors[1]) {
                     this.pdfViewer.annotation.modifyStrokeColor(currentColor);
                 }
             } else {
@@ -4529,11 +4803,17 @@ export class AnnotationToolbar {
                 case 'Polygon':
                     this.pdfViewer.annotation.shapeAnnotationModule.polygonStrokeColor = currentColor;
                     break;
+                case 'Polyline':
+                    this.pdfViewer.annotation.shapeAnnotationModule.polylineStrokeColor = currentColor;
+                    break;
                 }
             }
             const annotationModule: Annotation = this.pdfViewer.annotation;
             if (annotationModule && annotationModule.inkAnnotationModule) {
                 this.pdfViewer.inkAnnotationSettings.strokeColor = currentColor;
+                if (this.pdfViewer.inkAnnotationSettings.enableInkHighlight) {
+                    this.lastFreehandHighlightSettings.strokeColor = currentColor;
+                }
             }
             if (this.pdfViewer.drawingObject) {
                 this.pdfViewer.drawingObject.strokeColor = currentColor;
@@ -4598,36 +4878,37 @@ export class AnnotationToolbar {
     }
 
     /**
-     * @param {any} annotationType - It describes about the annotation type
-     * @param {any} annotation - It describes about the annotation data
-     * @param {any} settings - It describes about the annotation settings
+     * @param {AnnotationType} annotationType - It describes about the annotation type
+     * @param {PdfAnnotationBaseModel} annotation - It describes about the annotation data
+     * @param {AnnotationSettingsModel} settings - It describes about the annotation settings
      * @private
      * @returns {void} - void
      */
-    public updateBorderStyleInIcon(annotationType: AnnotationType, annotation?: any, settings?: any): void {
+    public updateBorderStyleInIcon(annotationType: AnnotationType, annotation?: PdfAnnotationBaseModel,
+                                   settings?: AnnotationSettingsModel): void {
         if (!this.borderStyle) {
             return;
         }
-        const obj: any = annotation ? annotation : settings;
+        const obj: PdfAnnotationBaseModel | AnnotationSettingsModel = annotation ? annotation : settings;
         let borderStyleValue: string = 'None';
         let cloudIntensity: number = 0;
         let borderDashArray: number[] = [];
         let borderStyle: BorderStyle = BorderStyle.Solid;
-        if (obj.borderStyle === 'Solid') {
+        if ((obj as PdfAnnotationBaseModel).borderStyle === 'Solid') {
             borderStyleValue = 'None';
         }
-        else if (obj.borderStyle === 'Cloud') {
-            cloudIntensity = this.pdfViewer.annotation.getCloudIntensity(obj.cloudIntensity);
+        else if ((obj as PdfAnnotationBaseModel).borderStyle === 'Cloud') {
+            cloudIntensity = this.pdfViewer.annotation.getCloudIntensity((obj as PdfAnnotationBaseModel).cloudIntensity);
             borderStyleValue = `Cloud (R=${cloudIntensity})`;
             borderStyle = BorderStyle.Cloud;
         }
-        else if (obj.borderStyle === 'Dashed') {
-            borderDashArray = this.pdfViewer.annotation.getBorderDashArray(obj.borderDashArray);
+        else if ((obj as PdfAnnotationBaseModel).borderStyle === 'Dashed') {
+            borderDashArray = this.pdfViewer.annotation.getBorderDashArray((obj as PdfAnnotationBaseModel).borderDashArray);
             borderStyleValue = borderDashArray.toString();
             borderStyleValue = borderStyleValue.split(',').join(', ');
             borderStyle = BorderStyle.Dashed;
         }
-        annotationType = (annotationType as any === 'Ellipse') ? 'Circle' : annotationType;
+        annotationType = (annotationType as string === 'Ellipse') ? 'Circle' : annotationType;
         const dataSource: IBorderStyleItem[] = this.getBorderStyles(annotationType);
         const currentData: IBorderStyleItem[] = dataSource.filter((data: IBorderStyleItem) => data.text === borderStyleValue);
         if (borderStyleValue !== 'Solid' && currentData && currentData.length === 0) {
@@ -4648,14 +4929,16 @@ export class AnnotationToolbar {
                 });
             }
         }
-        this.borderStyle.dataSource = dataSource as any;
+        const borderStyleData: TBorderStyleData[] = dataSource;
+        this.borderStyle.dataSource = borderStyleData;
         this.borderStyle.value = borderStyleValue;
         this.borderStyle.dataBind();
-        const settingsMap: any = {
+        const settingsMap: Record<string, AnnotationSettingsModel> = {
             Line: this.pdfViewer.lineSettings,
             Arrow: this.pdfViewer.arrowSettings,
             Rectangle: this.pdfViewer.rectangleSettings,
             Polygon: this.pdfViewer.polygonSettings,
+            Polyline: this.pdfViewer.polylineSettings,
             Circle: this.pdfViewer.circleSettings,
             Radius: this.pdfViewer.radiusSettings,
             Area: this.pdfViewer.areaSettings,
@@ -4663,16 +4946,16 @@ export class AnnotationToolbar {
             Volume: this.pdfViewer.volumeSettings,
             FreeText: this.pdfViewer.freeTextSettings
         };
-        const annotSettings: any = settingsMap[annotationType.toString()];
+        const annotSettings: AnnotationSettingsModel = settingsMap[annotationType.toString()];
         if (annotSettings) {
-            if (isNullOrUndefined(annotSettings.borderDashArray)) {
-                annotSettings.borderDashArray = borderDashArray;
+            if (isNullOrUndefined((annotSettings as PdfAnnotationBaseModel).borderDashArray)) {
+                (annotSettings as PdfAnnotationBaseModel).borderDashArray = borderDashArray;
             }
-            if (isNullOrUndefined(annotSettings.borderStyle)) {
-                annotSettings.borderStyle = borderStyle;
+            if (isNullOrUndefined((annotSettings as PdfAnnotationBaseModel).borderStyle)) {
+                (annotSettings as PdfAnnotationBaseModel).borderStyle = borderStyle;
             }
-            if (isNullOrUndefined(annotSettings.cloudIntensity)) {
-                annotSettings.cloudIntensity = cloudIntensity;
+            if (isNullOrUndefined((annotSettings as PdfAnnotationBaseModel).cloudIntensity)) {
+                (annotSettings as PdfAnnotationBaseModel).cloudIntensity = cloudIntensity;
             }
         }
     }
@@ -4842,7 +5125,7 @@ export class AnnotationToolbar {
             this.pdfViewer.tool = '';
         }
         this.updateInteractionTools();
-        const selectedItems: any = this.pdfViewer.selectedItems.annotations;
+        const selectedItems: PdfAnnotationBaseModel[] = this.pdfViewer.selectedItems.annotations;
         if (selectedItems && selectedItems.length > 0) {
             const pageIndex: number = selectedItems[0].pageIndex;
             this.pdfViewerBase.isToolbarInkClicked = true;
@@ -4882,26 +5165,26 @@ export class AnnotationToolbar {
     }
 
     private onToolbarClicked(args: ClickEventArgs): void {
-        const annotation: any = this.pdfViewer.selectedItems.annotations[0];
+        const annotation: PdfAnnotationBaseModel = this.pdfViewer.selectedItems.annotations[0];
         let isPropertyChange: boolean = true;
         if ((args.originalEvent.target as HTMLElement).id) {
             this.pdfViewer.toolbarModule.updateStampItems();
         }
-        const isKeyBoardEvent: boolean = args.originalEvent && (args.originalEvent as any).pointerType !== 'mouse' && (args.originalEvent as any).pointerType !== 'touch';
+        const isKeyBoardEvent: boolean = args.originalEvent && (args.originalEvent as PointerEvent).pointerType !== 'mouse' && (args.originalEvent as PointerEvent).pointerType !== 'touch';
         this.pdfViewer.toolbarModule.deSelectCommentAnnotation();
         const eraserElement: HTMLElement = this.pdfViewerBase.getElement('_annotation_eraser');
         if (eraserElement && !eraserElement.contains(args.originalEvent.target as HTMLElement)) {
             this.primaryToolbar.deSelectItem(this.eraserItem);
         }
-        const target: any = args.originalEvent.target;
+        const target: HTMLElement = args.originalEvent.target as HTMLElement;
         // Prevent popup from closing when interacting with ComboBox elements (especially in overflow mode at minimum width)
         if (target && (target.classList.contains('e-combobox') || target.classList.contains('e-pv-prop-dropdown') ||
             closest(target, '.e-combobox') || closest(target, '.e-pv-prop-dropdown'))) {
             args.cancel = true;
         }
-        const toolbarBtn: any = target.closest('button');
+        const toolbarBtn: HTMLButtonElement = target.closest('button');
         if (toolbarBtn) {
-            const toolbarBtnId: any = toolbarBtn.id;
+            const toolbarBtnId: string = toolbarBtn.id;
             switch (toolbarBtnId) {
             case this.pdfViewer.element.id + '_highlight':
             case this.pdfViewer.element.id + '_highlightIcon':
@@ -5181,26 +5464,35 @@ export class AnnotationToolbar {
                 if (this.pdfViewer.inkAnnotationSettings) {
                     this.pdfViewer.inkAnnotationSettings.enableInkHighlight = false;
                 }
-                this.isToolItemClicked = true;
-                this.currentAnnotType = 'callout';
-                isPropertyChange = this.getAnnotationSettings('callout');
-                if (!Browser.isDevice || this.pdfViewer.enableDesktopMode) {
-                    this.resetFreeTextAnnot();
-                    if (isPropertyChange) {
-                        this.showPropertiesTools('freeText');
+                if (this.calloutEditItem && this.calloutEditItem.classList.contains('e-pv-select')) {
+                    this.primaryToolbar.deSelectItem(this.calloutEditItem);
+                    this.enableFreeTextAnnotationPropertiesTools(false, false);
+                    if (this.startArrowElement && this.startArrowElement.parentElement) {
+                        this.enableItems(this.startArrowElement.parentElement, false);
                     }
-                    this.handleCalloutEditor();
+                    this.pdfViewer.annotationModule.setAnnotationMode('None');
                 } else {
-                    this.pdfViewer.annotationModule.setAnnotationMode('Callout');
-                    this.FreeTextForMobile(true);
-                    this.isMobileCalloutEnabled = true;
-                    this.primaryToolbar.deSelectItem(this.freeTextEditItem);
-                    if (this.calloutEditItem) {
-                        this.primaryToolbar.selectItem(this.calloutEditItem);
+                    this.isToolItemClicked = true;
+                    this.currentAnnotType = 'callout';
+                    isPropertyChange = this.getAnnotationSettings('callout');
+                    if (!Browser.isDevice || this.pdfViewer.enableDesktopMode) {
+                        this.resetFreeTextAnnot();
+                        if (isPropertyChange) {
+                            this.showPropertiesTools('freeText');
+                        }
+                        this.handleCalloutEditor();
+                    } else {
+                        this.pdfViewer.annotationModule.setAnnotationMode('Callout');
+                        this.FreeTextForMobile(true);
+                        this.isMobileCalloutEnabled = true;
+                        this.primaryToolbar.deSelectItem(this.freeTextEditItem);
+                        if (this.calloutEditItem) {
+                            this.primaryToolbar.selectItem(this.calloutEditItem);
+                        }
                     }
-                }
-                if (this.pdfViewer.annotationModule && this.pdfViewer.annotation.freeTextAnnotationModule) {
-                    this.pdfViewer.annotation.freeTextAnnotationModule.previousText = this.pdfViewer.calloutSettings.defaultText;
+                    if (this.pdfViewer.annotationModule && this.pdfViewer.annotation.freeTextAnnotationModule) {
+                        this.pdfViewer.annotation.freeTextAnnotationModule.previousText = this.pdfViewer.calloutSettings.defaultText;
+                    }
                 }
                 break;
             case this.pdfViewer.element.id + '_annotation_signature':
@@ -5345,16 +5637,20 @@ export class AnnotationToolbar {
                     }
                     // R-3: FH runtime defaults — unchanged.
                     this.pdfViewer.inkAnnotationSettings.enableInkHighlight = true;
-                    this.pdfViewer.inkAnnotationSettings.thickness   = 12;
-                    this.pdfViewer.inkAnnotationSettings.opacity     = 1;
-                    this.pdfViewer.inkAnnotationSettings.strokeColor = this.pdfViewer.highlightSettings.color;
+                    this.pdfViewer.inkAnnotationSettings.thickness = this.lastFreehandHighlightSettings.thickness !== null ?
+                        this.lastFreehandHighlightSettings.thickness : 12;
+                    this.pdfViewer.inkAnnotationSettings.opacity = this.lastFreehandHighlightSettings.opacity !== null ?
+                        this.lastFreehandHighlightSettings.opacity : 1;
+                    this.pdfViewer.inkAnnotationSettings.strokeColor =
+                        this.lastFreehandHighlightSettings.strokeColor !== null ?
+                            this.lastFreehandHighlightSettings.strokeColor : this.pdfViewer.highlightSettings.color;
                     this.pdfViewer.inkAnnotationSettings.subject     = 'Freehand Highlight';
                 }
                 if (annotation) {
                     this.pdfViewer.annotation.triggerAnnotationUnselectEvent();
                     this.pdfViewer.annotation.triggerSignatureUnselectEvent();
+                    this.pdfViewer.clearSelection(this.pdfViewer.currentPageNumber - 1);
                 }
-                this.pdfViewer.clearSelection(this.pdfViewer.currentPageNumber - 1);
                 if (this.pdfViewer.annotationModule.inkAnnotationModule) {
                     if (!Browser.isDevice || this.pdfViewer.enableDesktopMode) {
                         this.updateInteractionTools();
@@ -5526,12 +5822,12 @@ export class AnnotationToolbar {
 
     private updateInkannotationItems(): void {
         if (this.pdfViewer.annotationModule && this.pdfViewer.annotationModule.inkAnnotationModule && this.inkAnnotationSelected) {
-            const currentPageNumber: any = this.pdfViewer.annotationModule.inkAnnotationModule.currentPageNumber;
+            const currentPageNumber: string = this.pdfViewer.annotationModule.inkAnnotationModule.currentPageNumber;
             if (currentPageNumber && currentPageNumber !== '') {
                 this.pdfViewer.annotationModule.inkAnnotationModule.drawInkAnnotation(parseInt(currentPageNumber, 10));
                 this.pdfViewerBase.isToolbarInkClicked = true;
                 this.pdfViewer.tool = 'Ink';
-                this.pdfViewer.clearSelection(currentPageNumber);
+                this.pdfViewer.clearSelection(parseInt(currentPageNumber, 10));
             }
         }
     }
@@ -5542,7 +5838,7 @@ export class AnnotationToolbar {
     }
 
     private handleFreeTextEditor(): void {
-        const annotation: any = this.pdfViewer.selectedItems.annotations[0];
+        const annotation: PdfAnnotationBaseModel = this.pdfViewer.selectedItems.annotations[0];
         this.enableFreeTextAnnotationPropertiesTools(true);
         if (annotation) {
             this.pdfViewer.fireAnnotationUnSelect(annotation.annotName, annotation.pageIndex, annotation);
@@ -5588,7 +5884,7 @@ export class AnnotationToolbar {
      * @returns {void}
      */
     public handleCalloutEditor(): void {
-        const annotation: any = this.pdfViewer.selectedItems.annotations[0];
+        const annotation: PdfAnnotationBaseModel = this.pdfViewer.selectedItems.annotations[0];
         this.enableFreeTextAnnotationPropertiesTools(true, true);
         if (annotation) {
             this.pdfViewer.fireAnnotationUnSelect(annotation.annotName, annotation.pageIndex, annotation);
@@ -5608,22 +5904,26 @@ export class AnnotationToolbar {
         const freeTextAnnotationModule: FreeTextAnnotation = this.pdfViewer.annotation.freeTextAnnotationModule;
         freeTextAnnotationModule.setAnnotationType('FreeText');
         freeTextAnnotationModule.updateTextProperties();
+        this.updateBorderStyleInIcon('FreeText', null, this.pdfViewer.calloutSettings);
+        this.updateStartArrowInIcon(annotation, true);
         const modifiedDate: string = this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTime();
         const author: string = (this.pdfViewer.annotationSettings.author !== 'Guest')
             ? this.pdfViewer.annotationSettings.author
             : (this.pdfViewer.calloutSettings.author ? this.pdfViewer.calloutSettings.author : 'Guest');
         this.pdfViewer.drawingObject = {
-            shapeAnnotationType: 'Line' as any,
+            shapeAnnotationType: 'FreeText',
             fillColor: freeTextAnnotationModule.fillColor,
             strokeColor: freeTextAnnotationModule.borderColor,
             opacity: freeTextAnnotationModule.opacity != null ? freeTextAnnotationModule.opacity : 1,
             thickness: freeTextAnnotationModule.borderWidth || 1,
-            borderDashArray: '0',
+            borderDashArray: freeTextAnnotationModule.borderDashArray || '0',
+            borderStyle: freeTextAnnotationModule.borderStyle || 'Solid',
             notes: '',
             author: author,
             subject: this.pdfViewer.calloutSettings.subject || 'Callout',
             modifiedDate: modifiedDate,
-            isCommentLock: false
+            isCommentLock: false,
+            sourceDecoraterShapes: 'OpenArrow'
         };
         // Setting tool = 'Callout' causes getTool() to return CalloutDrawingTool,
         // which implements the 3-click PolygonDrawingTool-style drawing flow.
@@ -5691,7 +5991,7 @@ export class AnnotationToolbar {
     public showAnnotationToolbar(element?: HTMLElement, isInitialLoading?: boolean, isShow?: boolean): void {
         if (!Browser.isDevice || this.pdfViewer.enableDesktopMode) {
             if (!this.isToolbarHidden) {
-                const annotationModule: any = this.pdfViewer.annotationModule;
+                const annotationModule: Annotation = this.pdfViewer.annotationModule;
                 if (element) {
                     this.primaryToolbar.deSelectItem(element);
                 } else {
@@ -5780,7 +6080,7 @@ export class AnnotationToolbar {
         }
     }
 
-    private enablePropertiesTool(annotationModule: any): void {
+    private enablePropertiesTool(annotationModule: Annotation): void {
         this.isHighlightEnabled = false;
         this.isUnderlineEnabled = false;
         this.isStrikethroughEnabled = false;
@@ -5796,34 +6096,37 @@ export class AnnotationToolbar {
     }
 
     private getIndexByClassName(className: string): number {
-        return this.toolbar.items.findIndex((item: any): boolean => item.className === className);
+        return toolbarItems(this.toolbar).findIndex((item: IToolbarItemLookup): boolean => item.className === className);
     }
 
     private getIndexByCssClass(cssClass: string): number {
-        return this.toolbar.items.findIndex((item: any): boolean => item.cssClass === cssClass);
+        return toolbarItems(this.toolbar).findIndex((item: IToolbarItemLookup): boolean => item.cssClass === cssClass);
     }
 
     private findToolbarItemByClass(className: string): number {
-        return this.toolbar.items.findIndex((item: any): boolean => item.template.includes(`class="${className}"`));
+        return toolbarItems(this.toolbar).findIndex((item: IToolbarItemLookup): boolean => (item.template as string).includes(`class="${className}"`));
     }
 
     private getToolbarIndexByPrefixIcon(prefixIcon: string): number {
         if (this.toolbar) {
-            return this.toolbar.items.findIndex((item: any): boolean => item.prefixIcon === prefixIcon);
+            return toolbarItems(this.toolbar).findIndex((item: IToolbarItemLookup): boolean => item.prefixIcon === prefixIcon);
         }
         return -1;
     }
 
     private getPropertyIndexByClassName(className: string): number {
-        return this.propertyToolbar.items.findIndex((item: any): boolean => item.className === className);
+        return toolbarItems(this.propertyToolbar).findIndex(
+            (item: IToolbarItemLookup): boolean => item.className === className);
     }
 
     private findPropertyItemByClass(className: string): number {
-        return this.propertyToolbar.items.findIndex((item: any): boolean => item.template.includes(`class="${className}"`));
+        return toolbarItems(this.propertyToolbar).findIndex(
+            (item: IToolbarItemLookup): boolean => (item.template as string).includes(`class="${className}"`));
     }
 
     private getPropertyIndexByPrefixIcon(prefixIcon: string): number {
-        return this.propertyToolbar.items.findIndex((item: any): boolean => item.prefixIcon === prefixIcon);
+        return toolbarItems(this.propertyToolbar).findIndex(
+            (item: IToolbarItemLookup): boolean => item.prefixIcon === prefixIcon);
     }
 
     /**
@@ -5831,7 +6134,7 @@ export class AnnotationToolbar {
      * @returns {void}
      */
     public applyAnnotationToolbarSettings(): void {
-        const annotationToolbarItems: any = this.pdfViewer.toolbarSettings.annotationToolbarItems;
+        const annotationToolbarItems: AnnotationToolbarItem[] = this.pdfViewer.toolbarSettings.annotationToolbarItems;
         if (annotationToolbarItems && this.toolbar && this.toolbar.items) {
             if (annotationToolbarItems.indexOf('HighlightTool') !== -1) {
                 const highlightIndex: number = this.getIndexByClassName('e-pv-highlight-container');
@@ -6038,7 +6341,7 @@ export class AnnotationToolbar {
      * @returns {void}
      */
     public applyMobileAnnotationToolbarSettings(): void {
-        const annotationToolbarItems: any = this.pdfViewer.toolbarSettings.annotationToolbarItems;
+        const annotationToolbarItems: AnnotationToolbarItem[] = this.pdfViewer.toolbarSettings.annotationToolbarItems;
         const eraserIndex: number = this.findToolbarItemByClass('e-pv-annotation-eraser-container');
         if (annotationToolbarItems && this.toolbar && this.toolbar.items) {
             if (annotationToolbarItems.indexOf('HighlightTool') !== -1) {
@@ -6083,7 +6386,7 @@ export class AnnotationToolbar {
                 const calibrateIndex: number = this.getIndexByClassName('e-pv-annotation-calibrate-container');
                 this.showCalibrateAnnotationTool(false, calibrateIndex, calibrateIndex);
             }
-            const toolbarItems: any = this.pdfViewer.toolbarSettings.toolbarItems;
+            const toolbarItems: (CustomToolbarItemModel | ToolbarItem)[] = this.pdfViewer.toolbarSettings.toolbarItems;
             if (toolbarItems && toolbarItems.indexOf('CommentTool') !== -1 && this.pdfViewer.enableStickyNotesAnnotation) {
                 this.showStickyNoteToolInMobile(true);
             } else {
@@ -6334,7 +6637,7 @@ export class AnnotationToolbar {
     }
 
     private isshowTextMarkUpSeparator(): boolean {
-        const items: any = this.pdfViewer.toolbarSettings.annotationToolbarItems as string[];
+        const items: AnnotationToolbarItem[] = this.pdfViewer.toolbarSettings.annotationToolbarItems;
         // FIX: always compare indexOf(...) !== -1
         return this.hasAny(items, [
             'ShapeTool',
@@ -6351,7 +6654,7 @@ export class AnnotationToolbar {
     }
 
     private isshowShapeSeparator(): boolean {
-        const items: any = this.pdfViewer.toolbarSettings.annotationToolbarItems as string[];
+        const items: AnnotationToolbarItem[] = this.pdfViewer.toolbarSettings.annotationToolbarItems;
         return this.hasAny(items, [
             'CalibrateTool',
             'FreeTextAnnotationTool',
@@ -6366,7 +6669,7 @@ export class AnnotationToolbar {
     }
 
     private isshowCalibrateSeparator(): boolean {
-        const items: any = this.pdfViewer.toolbarSettings.annotationToolbarItems as string[];
+        const items: AnnotationToolbarItem[] = this.pdfViewer.toolbarSettings.annotationToolbarItems;
         return this.hasAny(items, [
             'FreeTextAnnotationTool',
             'CalloutAnnotationTool',
@@ -6380,7 +6683,7 @@ export class AnnotationToolbar {
     }
 
     private isshowFreeTextSeparator(): boolean {
-        const items: any = this.pdfViewer.toolbarSettings.annotationToolbarItems as string[];
+        const items: AnnotationToolbarItem[] = this.pdfViewer.toolbarSettings.annotationToolbarItems;
         return this.hasAny(items, [
             'CalloutAnnotationTool',
             'StampAnnotationTool',
@@ -6393,7 +6696,7 @@ export class AnnotationToolbar {
     }
 
     private isshowStampSeparator(): boolean {
-        const items: any = this.pdfViewer.toolbarSettings.annotationToolbarItems as string[];
+        const items: AnnotationToolbarItem[] = this.pdfViewer.toolbarSettings.annotationToolbarItems;
         return this.hasAny(items, [
             'LinkTool',
             'HandWrittenSignatureTool',
@@ -6402,13 +6705,13 @@ export class AnnotationToolbar {
     }
 
     private isshowHandWrittenSeparator(): boolean {
-        const items: any = this.pdfViewer.toolbarSettings.annotationToolbarItems as string[];
+        const items: AnnotationToolbarItem[] = this.pdfViewer.toolbarSettings.annotationToolbarItems;
         return this.hasAny(items, [
             'InkAnnotationTool', 'FreehandHighlightTool', 'AnnotationDeleteTool'
         ]);
     }
     private isshowInkSeparator(): boolean {
-        const items: any = this.pdfViewer.toolbarSettings.annotationToolbarItems as string[];
+        const items: AnnotationToolbarItem[] = this.pdfViewer.toolbarSettings.annotationToolbarItems;
         return this.hasAny(items, [
             'FreehandHighlightTool', 'AnnotationDeleteTool'
         ]);
@@ -6458,7 +6761,6 @@ export class AnnotationToolbar {
         this.isFreehandHighlightVisible = isShow;
         this.applyHideToToolbar(isShow, startIndex, endIndex);
     }
-
     private showLinkAnnotationTool(isShow: boolean, startIndex: number, endIndex: number): void {
         this.isLinkBtnVisible = isShow;
         this.applyHideToToolbar(isShow, startIndex, endIndex);
@@ -6555,9 +6857,9 @@ export class AnnotationToolbar {
         const isHide: boolean = !show;
         for (let index: number = startIndex; index <= endIndex; index++) {
             let toolbar: Tool;
-            const propertyToolbarElement: any = (this.propertyToolbar && this.propertyToolbar.element) ?
+            const propertyToolbarElement: HTMLElement = (this.propertyToolbar && this.propertyToolbar.element) ?
                 this.propertyToolbar.element : null;
-            const toolbarElement: any = (this.toolbar && this.toolbar.element) ? this.toolbar.element : null;
+            const toolbarElement: HTMLElement = (this.toolbar && this.toolbar.element) ? this.toolbar.element : null;
             if (toolbarElement && toolbarElement.children && toolbarElement.children.length > 0) {
                 toolbar = this.toolbar;
             } else if (Browser.isDevice && propertyToolbarElement && propertyToolbarElement.children &&
@@ -7013,10 +7315,11 @@ export class AnnotationToolbar {
         if (!isBlazor() && (!Browser.isDevice || this.pdfViewer.enableDesktopMode)) {
             if (this.toolbar) {
                 if (isEnable) {
-                    const annotation: any = this.pdfViewer.annotationModule.findCurrentAnnotation();
+                    const annotation: AnnotationsInternal | PdfAnnotationBaseModel =
+                        this.pdfViewer.annotationModule.findCurrentAnnotation();
                     if (annotation && annotation.shapeAnnotationType !== 'Redaction') {
-                        if (annotation.annotationSettings && annotation.annotationSettings.isLock) {
-                            if (this.pdfViewer.annotationModule.checkAllowedInteractions('Delete', annotation)) {
+                        if (annotation.annotationSettings && (annotation.annotationSettings as AnnotationSettingsModel).isLock) {
+                            if (this.pdfViewer.annotationModule.checkAllowedInteractions('Delete', annotation as PdfAnnotationBaseModel)) {
                                 this.enableItems(this.deleteItem.parentElement, isEnable);
                             } else {
                                 this.enableItems(this.deleteItem.parentElement, false);
@@ -7032,10 +7335,11 @@ export class AnnotationToolbar {
         } else {
             if (!Browser.isDevice || this.pdfViewer.enableDesktopMode) {
                 if (isEnable) {
-                    const annotation: any = this.pdfViewer.annotationModule.findCurrentAnnotation();
+                    const annotation: AnnotationsInternal | PdfAnnotationBaseModel =
+                        this.pdfViewer.annotationModule.findCurrentAnnotation();
                     if (annotation) {
-                        if (annotation.annotationSettings && annotation.annotationSettings.isLock) {
-                            if (this.pdfViewer.annotationModule.checkAllowedInteractions('Delete', annotation)) {
+                        if (annotation.annotationSettings && (annotation.annotationSettings as AnnotationSettingsModel).isLock) {
+                            if (this.pdfViewer.annotationModule.checkAllowedInteractions('Delete', annotation as PdfAnnotationBaseModel)) {
                                 this.pdfViewerBase.blazorUIAdaptor.EnableDeleteOption(isEnable);
                             } else {
                                 this.pdfViewerBase.blazorUIAdaptor.EnableDeleteOption(false);
@@ -7085,11 +7389,11 @@ export class AnnotationToolbar {
     }
 
     private hasAnnoItem(itemKey: string): boolean {
-        const items: any = this.pdfViewer.toolbarSettings && this.pdfViewer.toolbarSettings.annotationToolbarItems;
+        const items: AnnotationToolbarItem[] = this.pdfViewer.toolbarSettings && this.pdfViewer.toolbarSettings.annotationToolbarItems;
         if (!items || !Array.isArray(items) || items.length === 0) {
             return true;
         }
-        const normalized: string[] = items.map((x: any) => String(x));
+        const normalized: string[] = items.map((x: AnnotationToolbarItem) => String(x));
         return normalized.indexOf(itemKey) !== -1;
     }
 
@@ -7188,10 +7492,10 @@ export class AnnotationToolbar {
                 visibleToolbarItems = Array.from(toolbarContainer.children)
                     .filter((item: Element) => !item.classList.contains('e-hidden'));
             }
-            if (annotProperty === 'line' && (this.pdfViewer.lineSettings.lineHeadStartStyle === 'None' || this.pdfViewer.lineSettings.lineHeadEndStyle === 'None') && !(this.pdfViewer.annotation && this.pdfViewer.annotation.isLineAnnotationFillColorEnabled())) {
+            if ((annotProperty === 'line' || annotProperty === 'polyline') && (annotProperty === 'line' ? (this.pdfViewer.lineSettings.lineHeadStartStyle === 'None' || this.pdfViewer.lineSettings.lineHeadEndStyle === 'None') : (this.pdfViewer.polylineSettings.lineHeadStartStyle === 'None' || this.pdfViewer.polylineSettings.lineHeadEndStyle === 'None')) && !(this.pdfViewer.annotation && this.pdfViewer.annotation.isLineAnnotationFillColorEnabled())) {
                 enableColorTool = false;
             }
-            const applyGroups: any = (propsVisible: boolean, textVisible: boolean) => {
+            const applyGroups: (propsVisible: boolean, textVisible: boolean) => void = (propsVisible: boolean, textVisible: boolean) => {
                 this.applyHideToToolbar(propsVisible, propertiesSeparator, propertiesSeparator);
                 this.applyHideToToolbar(textVisible, textSeparator, textSeparator);
             };
@@ -7427,10 +7731,10 @@ export class AnnotationToolbar {
             const startArrowIndex: number = this.getIndexByCssClass('e-pv-start-arrow-container');
             const textSeparator: number = this.getIndexByCssClass('e-pv-text-separator-container');
             const propertiesSeparator: number = this.getIndexByCssClass('e-pv-opacity-separator-container');
-            const items: any = (this.pdfViewer.toolbarSettings &&
+            const items: AnnotationToolbarItem[] = (this.pdfViewer.toolbarSettings &&
                 Array.isArray(this.pdfViewer.toolbarSettings.annotationToolbarItems))
                 ? this.pdfViewer.toolbarSettings.annotationToolbarItems
-                : this.getDefaultAnnotationToolbarItems();
+                : this.getDefaultAnnotationToolbarItems() as AnnotationToolbarItem[];
             const elementId: string = this.pdfViewer.element.id;
             let toolbarContainer: Element = document.getElementById(elementId + '_annotation_toolbar');
             let visibleToolbarItems: Element[];
@@ -7462,8 +7766,11 @@ export class AnnotationToolbar {
                     this.applyHideToToolbar(true, propertiesSeparator, propertiesSeparator);
                 }
             } else if (idString === 'shapeLabel') {
-                if (((this.pdfViewer.tool === 'Line' || this.pdfViewer.tool === 'Perimeter') &&
-                    (this.pdfViewer.lineSettings.lineHeadStartStyle === 'None' || this.pdfViewer.lineSettings.lineHeadEndStyle === 'None'))
+                const isLineWithoutArrows: boolean = (this.pdfViewer.tool === 'Line' || this.pdfViewer.tool === 'Perimeter') &&
+                    (this.pdfViewer.lineSettings.lineHeadStartStyle === 'None' || this.pdfViewer.lineSettings.lineHeadEndStyle === 'None');
+                const isPolylineWithoutArrows: boolean = this.pdfViewer.tool === 'Polyline' &&
+                    (this.pdfViewer.polylineSettings.lineHeadStartStyle === 'None' || this.pdfViewer.polylineSettings.lineHeadEndStyle === 'None');
+                if ((isLineWithoutArrows || isPolylineWithoutArrows)
                     && items.indexOf('ColorEditTool') !== -1) {
                     this.showColorEditTool(true, colorIndex, colorIndex);
                 }
@@ -7607,12 +7914,12 @@ export class AnnotationToolbar {
     }
 
     private checkAnnotationPropertiesChange(): boolean {
-        const annotation: any = this.pdfViewer.selectedItems.annotations[0];
+        const annotation: PdfAnnotationBaseModel = this.pdfViewer.selectedItems.annotations[0];
         if (this.isToolItemClicked && this.currentAnnotType !== '') {
             return this.getAnnotationSettings(this.currentAnnotType);
         }
         if (annotation && annotation.annotationSettings) {
-            const isLock: boolean = annotation.annotationSettings.isLock;
+            const isLock: boolean = (annotation.annotationSettings as AnnotationSettingsModel).isLock;
             if (isLock) {
                 if (this.pdfViewer.annotationModule.checkAllowedInteractions('PropertyChange', annotation)) {
                     return true;
@@ -7624,7 +7931,7 @@ export class AnnotationToolbar {
         return true;
     }
 
-    private checkLockedInteractions(settings: any): boolean {
+    private checkLockedInteractions(settings: AnnotationSettingsModel): boolean {
         if (!settings) {
             return true;
         }
@@ -7636,21 +7943,22 @@ export class AnnotationToolbar {
         return true;
     }
 
-    private getAnnotationSettings(type: any): boolean {
+    private getAnnotationSettings(type: string): boolean {
         if (!type) { return true; }
         const defaultLock: boolean = false;
         const defaultInteraction: string[] = ['None'];
-        const hasCustomLockOrInteractions: (settings: any) => boolean = (settings: any): boolean => {
-            if (!settings) { return false; }
-            const isLockCustom: boolean = typeof settings.isLock === 'boolean' && settings.isLock !== defaultLock;
-            const isInteractionsCustom: boolean = Array.isArray(settings.allowedInteractions) &&
-                (
-                    settings.allowedInteractions.length !== defaultInteraction.length ||
-                    (settings.allowedInteractions.length === 1 && settings.allowedInteractions[0] !== defaultInteraction[0])
-                );
-            return isLockCustom || isInteractionsCustom;
-        };
-        const settingsMap: Record<string, any> = {
+        const hasCustomLockOrInteractions: (settings: AnnotationSettingsModel) => boolean =
+            (settings: AnnotationSettingsModel): boolean => {
+                if (!settings) { return false; }
+                const isLockCustom: boolean = typeof settings.isLock === 'boolean' && settings.isLock !== defaultLock;
+                const isInteractionsCustom: boolean = Array.isArray(settings.allowedInteractions) &&
+                    (
+                        settings.allowedInteractions.length !== defaultInteraction.length ||
+                        (settings.allowedInteractions.length === 1 && settings.allowedInteractions[0] !== defaultInteraction[0])
+                    );
+                return isLockCustom || isInteractionsCustom;
+            };
+        const settingsMap: Record<string, AnnotationSettingsModel> = {
             highlight: this.pdfViewer.highlightSettings,
             underline: this.pdfViewer.underlineSettings,
             strikethrough: this.pdfViewer.strikethroughSettings,
@@ -7660,6 +7968,7 @@ export class AnnotationToolbar {
             rectangle: this.pdfViewer.rectangleSettings,
             circle: this.pdfViewer.circleSettings,
             polygon: this.pdfViewer.polygonSettings,
+            polyline: this.pdfViewer.polylineSettings,
             distance: this.pdfViewer.distanceSettings,
             perimeter: this.pdfViewer.perimeterSettings,
             area: this.pdfViewer.areaSettings,
@@ -7668,8 +7977,8 @@ export class AnnotationToolbar {
             freeText: this.pdfViewer.freeTextSettings,
             ink: this.pdfViewer.inkAnnotationSettings
         };
-        const settings: any = settingsMap[type as string];
-        const commonSettings: any = this.pdfViewer.annotationSettings;
+        const settings: AnnotationSettingsModel = settingsMap[type as string];
+        const commonSettings: AnnotationSettingsModel = this.pdfViewer.annotationSettings;
         if (hasCustomLockOrInteractions(settings)) {
             return this.checkLockedInteractions(settings);
         } else if (hasCustomLockOrInteractions(commonSettings)) {
@@ -7703,8 +8012,11 @@ export class AnnotationToolbar {
                     this.enableItems(this.strokeDropDownElement.parentElement, isEnable);
                     this.enableItems(this.thicknessElement.parentElement, isEnable);
                     this.enableItems(this.borderStyleElement.parentElement, isEnable);
-                    if ((this.pdfViewer.tool === 'Line' || this.pdfViewer.tool === 'Perimeter') &&
-                        (this.pdfViewer.lineSettings.lineHeadStartStyle === 'None' || this.pdfViewer.lineSettings.lineHeadEndStyle === 'None')) {
+                    const isLineWithoutArrows: boolean = (this.pdfViewer.tool === 'Line' || this.pdfViewer.tool === 'Perimeter') &&
+                        (this.pdfViewer.lineSettings.lineHeadStartStyle === 'None' || this.pdfViewer.lineSettings.lineHeadEndStyle === 'None');
+                    const isPolylineWithoutArrows: boolean = this.pdfViewer.tool === 'Polyline' &&
+                        (this.pdfViewer.polylineSettings.lineHeadStartStyle === 'None' || this.pdfViewer.polylineSettings.lineHeadEndStyle === 'None');
+                    if (isLineWithoutArrows || isPolylineWithoutArrows) {
                         this.hidePropertiesTools(isEnable, 'line');
                     } else {
                         if (this.pdfViewer.selectedItems.annotations[0] &&
@@ -7754,8 +8066,8 @@ export class AnnotationToolbar {
                     this.enableItems(this.fontFamilyElement.parentElement, false);
                     this.enableItems(this.fontSizeElement.parentElement, false);
                     this.enableItems(this.fontColorElement.parentElement, false);
-                    const selected: any = this.pdfViewer.selectedItems.annotations;
-                    let shapeType: any = '';
+                    const selected: PdfAnnotationBaseModel[] = this.pdfViewer.selectedItems.annotations;
+                    let shapeType: string = '';
                     if (selected && selected.length > 0) {
                         shapeType = selected[0].shapeAnnotationType;
                     }
@@ -8003,7 +8315,7 @@ export class AnnotationToolbar {
                     this.pdfViewer.toolbar.annotationToolbarModule.
                         updateTextAlignInIcon(this.pdfViewer.selectedItems.annotations[0].textAlign);
                 }
-                const selectedAnnotation: any = this.pdfViewer.selectedItems.annotations[0];
+                const selectedAnnotation: PdfAnnotationBaseModel = this.pdfViewer.selectedItems.annotations[0];
                 if (selectedAnnotation.shapeAnnotationType === 'FreeText' &&
                     selectedAnnotation.calloutLines &&
                     selectedAnnotation.calloutLines.length > 0) {
@@ -8180,7 +8492,8 @@ export class AnnotationToolbar {
         this.borderDataSource = [];
         const componentElement: HTMLElement[] = [this.highlightItem, this.underlineItem, this.strikethroughItem,
             this.squigglyItem, this.lineElement, this.arrowElement,
-            this.rectangleElement, this.circleElement, this.polygonElement, this.calibrateDistance, this.calibrateArea,
+            this.rectangleElement, this.circleElement, this.polygonElement, this.polylineElement,
+            this.calibrateDistance, this.calibrateArea,
             this.calibrateRadius,
             this.calibrateVolume, this.calibratePerimeter, this.freeTextEditItem, this.stampElement,
             this.handWrittenSignatureItem, this.inkAnnotationItem, this.linkAnnotationItem,
@@ -8205,10 +8518,10 @@ export class AnnotationToolbar {
         }
     }
 
-    private destroyDependentComponent(component: any): void {
-        if (component.ej2_instances) {
-            for (let i: number = component.ej2_instances.length - 1; i >= 0; i--) {
-                component.ej2_instances[parseInt(i.toString(), 10)].destroy();
+    private destroyDependentComponent(component: HTMLElement): void {
+        if ((component as DomElements).ej2_instances) {
+            for (let i: number = (component as DomElements).ej2_instances.length - 1; i >= 0; i--) {
+                ((component as DomElements).ej2_instances[parseInt(i.toString(), 10)] as { destroy(): void }).destroy();
             }
         }
     }
@@ -8234,18 +8547,18 @@ export class AnnotationToolbar {
      * @returns {void}
      */
     public afterAnnotationToolbarCreationInBlazor(): void {
-        this.HighlightElement = document.getElementById(this.pdfViewer.element.id + '_highLight').children[0];
-        this.UnderlineElement = document.getElementById(this.pdfViewer.element.id + '_underline').children[0];
-        this.StrikethroughElement = document.getElementById(this.pdfViewer.element.id + '_strikethrough').children[0];
-        this.InkAnnotationElement = document.getElementById(this.pdfViewer.element.id + '_annotation_ink').children[0];
+        this.HighlightElement = document.getElementById(this.pdfViewer.element.id + '_highLight').children[0] as HTMLElement;
+        this.UnderlineElement = document.getElementById(this.pdfViewer.element.id + '_underline').children[0] as HTMLElement;
+        this.StrikethroughElement = document.getElementById(this.pdfViewer.element.id + '_strikethrough').children[0] as HTMLElement;
+        this.InkAnnotationElement = document.getElementById(this.pdfViewer.element.id + '_annotation_ink').children[0] as HTMLElement;
         this.InkAnnotationElement.classList.add('e-pv-tbar-btn');
-        this.FreeTextElement = document.getElementById(this.pdfViewer.element.id + '_annotation_freeTextEdit').children[0];
+        this.FreeTextElement = document.getElementById(this.pdfViewer.element.id + '_annotation_freeTextEdit').children[0] as HTMLElement;
         this.HighlightElement = this.addClassToToolbarInBlazor(this.HighlightElement, 'e-pv-highlight', '_highLight');
         this.UnderlineElement = this.addClassToToolbarInBlazor(this.UnderlineElement, 'e-pv-underline', '_underline');
         this.StrikethroughElement = this.addClassToToolbarInBlazor(this.StrikethroughElement, 'e-pv-strikethrough', '_strikethrough');
     }
 
-    private addClassToToolbarInBlazor(element: any, className: string, idString: string): void {
+    private addClassToToolbarInBlazor(element: HTMLElement, className: string, idString: string): HTMLElement {
         element.classList.add(className);
         element.classList.add('e-pv-tbar-btn');
         if (element.childNodes.length > 0) {
@@ -8315,9 +8628,9 @@ export class AnnotationToolbar {
         }
     }
 
-    private DropDownOpened(colorElement: any): void {
+    private DropDownOpened(colorElement: Array<{ element: HTMLElement }>): void {
         if (colorElement && colorElement[0].element) {
-            const colorElementBounds: any = colorElement[0].element.getBoundingClientRect();
+            const colorElementBounds: DOMRect = colorElement[0].element.getBoundingClientRect() as DOMRect;
             const sidebarElement: HTMLElement = this.pdfViewerBase.navigationPane.sideBarToolbar;
             const sideBarElementWidth: number = (sidebarElement) ? sidebarElement.getBoundingClientRect().width : 0;
             if (colorElementBounds.left > this.pdfViewerBase.viewerContainer.clientWidth + colorElementBounds.width + sideBarElementWidth) {

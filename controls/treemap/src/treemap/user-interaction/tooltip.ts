@@ -2,7 +2,7 @@ import { TreeMap } from '../treemap';
 import { Tooltip, TooltipTheme } from '@syncfusion/ej2-svg-base';
 import { Browser, createElement, isNullOrUndefined, SanitizeHtmlHelper } from '@syncfusion/ej2-base';
 import { Location, getMousePosition, textFormatter, formatValue, removeElement } from '../utils/helper';
-import { BorderModel, TooltipSettingsModel, FontModel  } from '../model/base-model';
+import { BorderModel, TooltipSettingsModel, FontModel } from '../model/base-model';
 import { ITreeMapTooltipRenderEventArgs, ITreeMapTooltipArgs } from '../model/interface';
 import { tooltipRendering } from '../model/constants';
 /**

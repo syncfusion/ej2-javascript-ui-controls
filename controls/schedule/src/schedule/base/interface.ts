@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { BaseEventArgs } from '@syncfusion/ej2-base';
 import { ItemModel } from '@syncfusion/ej2-navigations';
-import { PopupType, ExcelFormat, View, NavigationDirection, TimelineView, SummaryRenderType, SummaryRenderMode } from './type';
+import { PopupType, ExcelFormat, View, NavigationDirection, TimelineView, SummaryRenderType, SummaryRenderMode, ScrollRegion, ScrollCause } from './type';
 import { ResourcesModel, ViewsModel } from '../models/models';
 import { Worksheets } from '@syncfusion/ej2-excel-export';
 
@@ -924,81 +924,6 @@ export interface CallbackFunction extends Function {
     bind<T, A0, A1, A2, A3, A extends any[], R>(this: (this: T, args0: A0, args1: A1, args2: A2, args3: A3, ...args: A[]) => R, thisArgs: T, args0: A0, args1: A1, args2: A2, args3: A3): (...args: A[]) => R;
 }
 
-/**
- * Defines the event arguments for the `beforeWebMcpToolExecute` event.
- * Provides access to the tool name and its input arguments before execution,
- * and allows the application to inspect, modify, or cancel the operation.
- */
-export interface WebMcpToolExecuteEventArgs {
-    /**
-     * Specifies whether the tool execution should be cancelled.
-     * Set to `true` to prevent the tool from executing.
-     */
-    cancel?: boolean;
-    /**
-     * Specifies the name of the WebMCP tool being executed (e.g. `'editCell'`, `'getCellData'`).
-     */
-    toolName?: string;
-    /**
-     * Specifies the arguments passed to the tool.
-     * The shape of this object matches the tool's `inputSchema` as defined in the tool registry.
-     */
-    toolArgs?: object;
-    /**
-     * Set to `true` to display a confirmation dialog to the user before the tool executes.
-     * Execution proceeds only if the user confirms.
-     */
-    showConfirmationDialog?: boolean;
-    /**
-     * Specifies a custom response message to send back to the AI when tool execution is cancelled,
-     * either by setting `cancel` to `true` or when the user dismisses the confirmation dialog.
-     * When not provided, a default cancellation message is sent to the AI.
-     */
-    cancellationResponse?: string;
-}
-
-/**
- * Defines the structure of a WebMCP tool, including its name, description,
- * and input/output JSON schemas used for tool registration and execution.
- */
-export interface WebMcpTool {
-    /**
-     * The unique identifier name of the WebMCP tool (e.g., 'editCell', 'getCellData').
-     */
-    name: string;
-    /**
-     * A description of the tool's functionality and purpose.
-     */
-    description: string;
-    /**
-     * The JSON schema object that defines the expected input parameters for the tool.
-     */
-    inputSchema: object;
-    /**
-     * The JSON schema object that defines the structure of the tool's output response.
-     */
-    outputSchema: object;
-    /**
-     * A readOnlyHint flag indicating whether the tool performs read-only operations without modifying state.
-     */
-    annotations: object;
-    /**
-     * A function that executes the tool's logic when invoked.
-     */
-    execute?: Function;
-}
-
-/**
- * Defines the result returned by a WebMCP tool execution,
- * containing the response content array and an optional error flag.
- *
- * @hidden
- */
-export interface WebMcpToolResponse {
-    content: { type: string; text: string }[];
-    isError?: boolean;
-}
-
 /** @private */
 export interface EventSpacingValues {
     gap: number | null;
@@ -1048,4 +973,81 @@ export interface StackLayout {
     visible: number;
     indicatorTop: number | null;
     height: number;
+}
+
+// --- Synchronized Scroll and Scroll-to-Target (ScrollTracker module) ---
+
+/**
+ * Represents the scroll offset of a region in CSS pixels.
+ * Offsets are always measured from the start edge (logical), also in RTL.
+ */
+export interface ScrollPosition {
+    /** Vertical offset in CSS pixels. */
+    top: number;
+    /** Horizontal offset in CSS pixels. */
+    left: number;
+}
+
+/**
+ * Options for `Schedule.setScrollPosition`.
+ */
+export interface SetScrollPositionOptions {
+    /** Vertical offset in CSS pixels. Omit to keep the current offset. */
+    top?: number;
+    /** Horizontal offset in CSS pixels. Omit to keep the current offset. */
+    left?: number;
+    /** Target region. Default `'Content'`. */
+    region?: ScrollRegion;
+}
+
+/**
+ * Options for `Schedule.scrollToTarget`.
+ */
+export interface ScrollToTargetOptions {
+    /** Scroll to the column/row containing this date. */
+    date?: Date;
+    /** Scroll to the resource with this id. */
+    resourceId?: string | number;
+    /** The group name of the resource (optional). */
+    groupName?: string;
+    /** Scroll to the event with this id. */
+    eventId?: string | number;
+    /** Helps locate an event that is not yet loaded. */
+    eventStart?: Date;
+    /** When `true` (default), navigate to the date if it is outside the current range. */
+    navigate?: boolean;
+}
+
+/**
+ * Argument interface for the `scrollChange` event.
+ */
+export interface ScrollChangeEventArgs extends BaseEventArgs {
+    /** Current scroll position in CSS pixels (logical, start-edge based). */
+    position: ScrollPosition;
+    /** Previous scroll position. */
+    previousPosition: ScrollPosition;
+    /** The scrollable region that changed. */
+    region: ScrollRegion;
+    /** `true` when the position has stopped changing. */
+    isSettled: boolean;
+    /** What caused the scroll change. */
+    cause: ScrollCause;
+}
+
+/** An interface that holds the records of a single undo or redo step. */
+export interface UndoRedoTransaction {
+    /** Returns the records which were added by the action. */
+    addedRecords: Record<string, any>[];
+    /** Returns the records which were changed by the action, along with their state before and after the action. */
+    changedRecords: { before: Record<string, any>; after: Record<string, any> }[];
+    /** Returns the records which were deleted by the action. */
+    deletedRecords: Record<string, any>[];
+}
+
+/** An interface that holds the undo and redo history of the Schedule. */
+export interface UndoRedoHistory {
+    /** Returns the actions that can be undone. The most recent action is the last item. */
+    undoStack: UndoRedoTransaction[];
+    /** Returns the actions that can be redone. The next action to redo is the last item. */
+    redoStack: UndoRedoTransaction[];
 }

@@ -1,6 +1,6 @@
 import { Ajax, Fetch, createElement, select, extend } from '@syncfusion/ej2-base';
 import { isNullOrUndefined as isNOU, setValue, getValue } from '@syncfusion/ej2-base';
-import { IFileManager, ReadArgs, FileOpenEventArgs, BeforeSendEventArgs, BeforeDownloadEventArgs, FileOpenAction } from '../base/interface';
+import { IFileManager, ReadArgs, FileOpenEventArgs, BeforeSendEventArgs, BeforeDownloadEventArgs, FileOpenAction, FileData } from '../base/interface';
 import * as events from '../base/constant';
 import { createDialog, createExtDialog } from '../pop-up/dialog';
 import { FileDetails, FileDragEventArgs, FailureEventArgs, SuccessEventArgs, FolderCreateEventArgs, DeleteEventArgs, RenameEventArgs, MoveEventArgs, SearchEventArgs } from '../../index';
@@ -25,6 +25,191 @@ export function read(parent: IFileManager, event: string, path: string): void {
     }
     const data: Object = { action: 'read', path: path, showHiddenItems: parent.showHiddenItems, data: itemData };
     createAjax(parent, data, readSuccess, event);
+}
+
+/**
+ * Returns current-folder items or reads direct items from `path`.
+ *
+ * @param {IFileManager} parent - The File Manager instance.
+ * @param {string} [path] - Full folder path relative to the configured root.
+ * @returns {FileData[]} The folder's direct items.
+ * @throws {Error} If the path is invalid or a provider request fails.
+ */
+export function getAllFilesOperation(parent: IFileManager, path?: string): FileData[] {
+    if (path === undefined) {
+        return getCurrentFolderItems(parent);
+    }
+    const normalizedPath: string = validateAndNormalizeTraversalPath(path);
+    return readFolderContents(parent, normalizedPath);
+}
+
+/**
+ * Returns readable items from the current-folder cache.
+ *
+ * @param {IFileManager} parent - The File Manager instance.
+ * @returns {FileData[]} Defensive copies of the current folder's cached items.
+ */
+function getCurrentFolderItems(parent: IFileManager): FileData[] {
+    const currentKey: string = parent.pathId && parent.pathId.length > 0 ? parent.pathId[parent.pathId.length - 1] : 'fe_tree';
+    const cached: Object[] = getValue(currentKey, parent.feFiles);
+    if (isNOU(cached)) {
+        return [];
+    }
+    return cached.filter((item: Object) => canRead(item)).map((item: Object) => Object.assign({}, item) as FileData);
+}
+
+/**
+ * Validates and normalizes a root-relative folder path.
+ *
+ * @param {string | undefined} path - The input path.
+ * @returns {string} The normalized path.
+ * @throws {Error} If the path is empty, malformed, or outside the root.
+ */
+function validateAndNormalizeTraversalPath(path: string | undefined): string {
+    if (isNOU(path) || path === '') {
+        throw new Error('Path must be a non-empty string that resolves inside the configured root.');
+    }
+    const trimmed: string = String(path).trim();
+    if (trimmed === '') {
+        throw new Error('Path must be a non-empty string that resolves inside the configured root.');
+    }
+    if (/^[a-zA-Z]:/.test(trimmed) || /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
+        throw new Error('Path must not include a drive letter or URL scheme.');
+    }
+    if (!trimmed.startsWith('/')) {
+        throw new Error('Path must be a full path that starts with "/".');
+    }
+    if (trimmed.indexOf('//') !== -1) {
+        throw new Error('Path contains duplicate separators.');
+    }
+    if (trimmed.indexOf('\\') !== -1) {
+        throw new Error('Path must use forward slashes only.');
+    }
+    const segments: string[] = trimmed.split('/').filter((segment: string) => segment !== '');
+    if (segments.some((segment: string) => segment === '.' || segment === '..')) {
+        throw new Error('Path must not traverse outside the configured root.');
+    }
+    return segments.length === 0 ? '/' : '/' + segments.join('/');
+}
+
+/**
+ * Performs a blocking provider read and returns its parsed response.
+ *
+ * @param {IFileManager} parent - The File Manager instance.
+ * @param {string} path - The provider path to read.
+ * @param {Object[]} data - The folder context sent to the provider.
+ * @returns {ReadArgs} The parsed provider response.
+ * @throws {Error} If the provider request or response fails.
+ */
+function readFolderContentsSync(parent: IFileManager, path: string, data: Object[]): ReadArgs {
+    const payload: Object[] = (data || []).map((item: Object): Object => {
+        if (isNOU(getValue('hasChild', item))) { setValue('hasChild', false, item); }
+        return item;
+    });
+    const ajaxSettings: Object = {
+        url: parent.ajaxSettings.url,
+        type: 'POST',
+        mode: true,
+        dataType: 'json',
+        contentType: 'application/json',
+        data: JSON.stringify({
+            action: 'read',
+            path: path,
+            showHiddenItems: parent.showHiddenItems,
+            data: payload
+        })
+    };
+
+    const http: XMLHttpRequest = new XMLHttpRequest();
+    http.open(getValue('type', ajaxSettings) as string, getValue('url', ajaxSettings) as string, false);
+    http.setRequestHeader('Content-Type', getValue('contentType', ajaxSettings) as string);
+    http.send(getValue('data', ajaxSettings) as string);
+    const isFailedStatus: boolean = !(http.status >= 200 && http.status <= 299) && http.status !== 304;
+    if (isFailedStatus) {
+        const message: string = getLocaleText(parent, 'Network-Error') + ' ' + parent.ajaxSettings.url;
+        throw new Error('FileManager.getAllFiles: ' + message);
+    }
+    const response: string = http.responseText;
+    if (isNOU(response) || response === '') {
+        const message: string = getLocaleText(parent, 'Server-Error') + ' ' + parent.ajaxSettings.url;
+        throw new Error('FileManager.getAllFiles: ' + message);
+    }
+    let result: ReadArgs;
+    try {
+        result = JSON.parse(response);
+    } catch (e) {
+        const message: string = getLocaleText(parent, 'Server-Error') + ' ' + parent.ajaxSettings.url;
+        throw new Error('FileManager.getAllFiles: ' + message);
+    }
+    return result || { files: [], error: { code: '406', message: 'Empty response', fileExists: null } };
+}
+
+/**
+ * Checks whether an item permits read access.
+ *
+ * @param {Object} item - The item to check.
+ * @returns {boolean} Whether the item is readable.
+ */
+function canRead(item: Object): boolean {
+    const permission: Object = getValue('permission', item);
+    return isNOU(permission) || getValue('read', permission) !== false;
+}
+
+/**
+ * Reads direct children for a normalized path.
+ *
+ * @param {IFileManager} parent - The File Manager instance.
+ * @param {string} normalizedPath - The normalized absolute path.
+ * @returns {FileData[]} Readable direct children.
+ */
+function readFolderContents(parent: IFileManager, normalizedPath: string): FileData[] {
+    let files: Object[] = [];
+    if (isFileSystemData(parent)) {
+        const tree: Object[] = parent.fileSystemData || [];
+        if (tree.length === 0) {
+            return [];
+        }
+        let folder: Object | undefined;
+        for (let i: number = 0; i < tree.length; i++) {
+            if (isNOU(getValue('parentId', tree[i as number]))) {
+                folder = tree[i as number];
+                break;
+            }
+        }
+        if (isNOU(folder)) {
+            return [];
+        }
+
+        if (normalizedPath !== '/') {
+            const segments: string[] = normalizedPath.split('/').filter((segment: string) => segment !== '');
+            for (let i: number = 0; i < segments.length; i++) {
+                const folderId: string = String(getValue('id', folder));
+                let nextFolder: Object | undefined;
+                for (let j: number = 0; j < tree.length; j++) {
+                    const node: Object = tree[j as number];
+                    if (!getValue('isFile', node) && String(getValue('parentId', node)) === folderId && getValue('name', node) === segments[i as number]) {
+                        nextFolder = node;
+                        break;
+                    }
+                }
+                if (isNOU(nextFolder)) {
+                    return [];
+                }
+                folder = nextFolder;
+            }
+        }
+
+        const folderId: string = String(getValue('id', folder));
+        files = tree.filter((node: Object) => String(getValue('parentId', node)) === folderId);
+    } else {
+        const providerPath: string = normalizedPath === '/' ? '/' : normalizedPath.replace(/\/?$/, '/');
+        const result: ReadArgs = readFolderContentsSync(parent, providerPath, parent.itemData || []);
+        files = result.error ? [] : ((result && result.files) ? result.files : []);
+    }
+
+    return files
+        .filter((item: Object) => canRead(item))
+        .map((item: Object) => Object.assign({}, item) as FileData);
 }
 
 /**
@@ -414,6 +599,45 @@ function updateChildrenFilterPath(parent: IFileManager, parentId: string | numbe
 }
 
 /**
+ * Resolves a non-colliding name for a duplicate-handling move/copy by appending
+ * an incrementing `(n)` suffix before the file extension (for example
+ * `report(1).txt`). Each attempt re-reads the live target folder contents via
+ * `refreshClaimedNames` so names claimed earlier in the same batch are also
+ * respected. On success the chosen name is marked as claimed.
+ *
+ * @param {IFileManager} parent - The file manager instance that owns `fileSystemData`.
+ * @param {string} name - The original (colliding) item name.
+ * @param {Record<string, boolean>} claimedNames - Map of names already claimed in this batch.
+ * @param {Function} refreshClaimedNames - Callback that repopulates `claimedNames` from the target folder.
+ * @returns {Object} An object with the unique `name` that was chosen and the
+ * `attempt` counter value reached while searching for it.
+ * @private
+ */
+function resolveUniqueRename(
+    parent: IFileManager, name: string, claimedNames: { [key: string]: boolean },
+    refreshClaimedNames: () => void): { name: string; attempt: number } {
+    const names: string[] = name.split('.');
+    const hasExt: boolean = name.includes('.');
+    const baseExt: string = hasExt ? ('.' + names[names.length - 1]) : '';
+    const baseNoExt: string[] = hasExt ? names.slice(0, names.length - 1) : names;
+    let attempt: number = 1;
+    let candidate: string = name;
+    let isUnique: boolean = false;
+    while (!isUnique) {
+        candidate = baseNoExt.join('.') + '(' + attempt + ')' + baseExt;
+        refreshClaimedNames();
+        // eslint-disable-next-line security/detect-object-injection
+        if (!claimedNames[candidate]) {
+            isUnique = true;
+        }
+        attempt++;
+    }
+    // eslint-disable-next-line security/detect-object-injection
+    claimedNames[candidate] = true;
+    return { name: candidate, attempt: attempt };
+}
+
+/**
  * Function to trigger move or copy operation.
  *
  * @param {IFileManager} parent - specifies the parent element.
@@ -467,8 +691,16 @@ function triggerMoveOrCopyOperation(parent: IFileManager, data: Object, eventArg
                     }
                     return;
                 }
-                let target: { [key: string]: any; } = args.targetData;
+                const target: { [key: string]: any; } = args.targetData;
                 const getTargetFiles: Object[] = filterByParent(parent, target.id);
+                const claimedNames: { [key: string]: boolean } = {};
+                const refreshClaimedNames: () => void = () => {
+                    const current: Object[] = filterByParent(parent, target.id);
+                    for (let ck: number = 0; ck < current.length; ck++) {
+                        claimedNames[String(getValue('name', current[ck as number]))] = true;
+                    }
+                };
+                refreshClaimedNames();
                 for (let i: number = 0; i < args.itemData.length; i++) {
                     const currItem: { [key: string]: any; } = args.itemData[i as number];
                     if (!isItemExistsInDirectory(getTargetFiles, currItem.name, currItem.isFile) || getValue('renameFiles', data).length > 0) {
@@ -489,15 +721,16 @@ function triggerMoveOrCopyOperation(parent: IFileManager, data: Object, eventArg
                         }
                         const fileData: any = filterById(parent, currItem.id);
                         if (getValue('renameFiles', data).length > 0) {
-                            const names: string[] = currItem.name.split('.');
-                            currItem.name = currItem.name.includes('.') ? names[0] + '(' + parent.existingFileCount + ').' + names[1] : names[0] + '(' + parent.existingFileCount + ')';
-                            fileData.name = currItem.name;
+                            const renamed: { name: string; attempt: number } =
+                                resolveUniqueRename(parent, currItem.name, claimedNames, refreshClaimedNames);
+                            currItem.name = renamed.name;
+                            fileData.name = renamed.name;
                             parent.responseData.error = null;
-                            parent.existingFileCount++;
+                            if (parent.existingFileCount < renamed.attempt) {
+                                parent.existingFileCount = renamed.attempt;
+                            }
                             parent.dropData = target;
                             parent.dropPath = args.path;
-                            const pathArray: string[] = args.targetPath.replace(/^\/|\/$/g, '').split('/');
-                            target = filterById(parent, pathArray[pathArray.length - 1]);
                         }
                         fileData.parentId = target.id;
                         fileData.filterPath = target.id === 0 ? '\\' : target.filterPath + target.name + '\\';
@@ -581,6 +814,208 @@ function triggerClientEvents(parent: IFileManager, data: Object, eventArgs: Befo
     }
 }
 /**
+ * Builds the default AJAX settings object used by every server request issued
+ * by the file manager. The shape mirrors the option list expected by the
+ * Syncfusion `Ajax` helper.
+ *
+ * @param {IFileManager} parent - The file manager instance whose `ajaxSettings.url` is used.
+ * @param {Object} data - The request payload that will be JSON-stringified.
+ * @returns {Object} The fully formed AJAX settings object with `onSuccess`,
+ * `onFailure`, and `beforeSend` left as `null` so callers can replace them.
+ * @private
+ */
+function buildAjaxSettings(parent: IFileManager, data: Object): Object {
+    return {
+        url: parent.ajaxSettings.url,
+        type: 'POST',
+        mode: true,
+        dataType: 'json',
+        contentType: 'application/json',
+        data: JSON.stringify(data),
+        onSuccess: null,
+        onFailure: null,
+        beforeSend: null
+    };
+}
+
+/**
+ * Builds a minimal `ReadArgs` payload that represents a server-side failure
+ * (`files: null` plus an error envelope). Used by the AJAX `onSuccess`/`onFailure`
+ * paths so the rest of the pipeline can treat the failure like any other
+ * server response.
+ *
+ * @param {string} message - The localized error message surfaced to the user.
+ * @param {string} code - The HTTP-style error code (`'404'`, `'406'`, ...).
+ * @returns {ReadArgs} A response object whose `files` is `null` and whose
+ * `error.fileExists` is `null`.
+ * @private
+ */
+function createServerErrorResult(message: string, code: string): ReadArgs {
+    return {
+        files: null,
+        error: {
+            code: code,
+            message: message,
+            fileExists: null
+        }
+    };
+}
+
+/**
+ * Returns the id of the file-system root item, or `0` when no root exists.
+ * A root is identified as the first item whose `parentId` is `null`/`undefined`.
+ *
+ * @param {IFileManager} parent - The file manager instance that owns `fileSystemData`.
+ * @returns {number | string} The root id, or `0` when no root item is present.
+ * @private
+ */
+function getRootId(parent: IFileManager): number | string {
+    const rootItems: { [key: string]: Object }[] = parent.fileSystemData
+        .filter((item: { [key: string]: Object; }) => isNOU(item.parentId));
+    return rootItems.length > 0 ? rootItems[0].id as number | string : 0;
+}
+
+/**
+ * Resolves the item id whose contents should populate `responseData.cwd` and
+ * `responseData.files` for `read`, `create`, and `rename-end` actions. When the
+ * current path is the root (`/`) and we are not expanding a tree node or
+ * refreshing a renamed parent, the root id is preferred; otherwise the
+ * appropriate id is taken from the request `data` or from the trailing path
+ * segment.
+ *
+ * @param {IFileManager} parent - The file manager instance.
+ * @param {Object} data - The outgoing request payload.
+ * @param {string} event - The originating event (`read`, `node-expand`, ...).
+ * @returns {number | string} The id to use for cwd/files lookups.
+ * @private
+ */
+function getReadTargetId(parent: IFileManager, data: Object, event: string): number | string {
+    if (parent.path === '/' && event !== 'node-expand' && event !== 'rename-end-parent') {
+        return getRootId(parent);
+    }
+    if (event === 'rename-end-parent'
+        || (event === 'path-changed' && getValue('data', data).length !== 0 && isNOU(parent.renamedItem))) {
+        return getValue('data', data)[0].id;
+    }
+    const filePath: string = event === 'node-expand' || event === 'finalize-end' || event === 'rename-end-parent'
+        ? getValue('path', data) : parent.path;
+    const pathArray: string[] = filePath.replace(/^\/|\/$/g, '').split('/');
+    return pathArray[pathArray.length - 1];
+}
+
+/**
+ * Builds the `responseData` payload for `read`, `create`, and `rename-end`
+ * actions when the component is running against an in-memory `fileSystemData`.
+ * Looks up `cwd` and `files` from `fileSystemData` and falls back to an error
+ * object when no cwd can be resolved.
+ *
+ * @param {IFileManager} parent - The file manager instance.
+ * @param {Object} data - The outgoing request payload.
+ * @param {string} event - The originating event that drove the request.
+ * @returns {void}
+ * @private
+ */
+function setResponseDataForRead(parent: IFileManager, data: Object, event: string): void {
+    const targetId: number | string = getReadTargetId(parent, data, event);
+    parent.responseData = {
+        cwd: filterById(parent, targetId),
+        details: null,
+        error: null,
+        files: filterByParent(parent, targetId)
+    };
+    if (isNOU(parent.responseData.cwd)) {
+        createErrorObject(parent, 'Cannot load empty data within the File Manager.', '400', null);
+    }
+}
+
+/**
+ * Builds the `responseData` payload for file-system actions that operate on a
+ * pre-existing item (`move`, `rename`, `copy`, `delete`, `search`). The `files`
+ * field carries the affected item records; cwd and details are reset to `null`.
+ *
+ * @param {IFileManager} parent - The file manager instance.
+ * @param {Object} data - The outgoing request payload.
+ * @param {string} action - The action name as it appears in `data.action`.
+ * @returns {void}
+ * @private
+ */
+function setResponseDataForFileOperation(parent: IFileManager, data: Object, action: string): void {
+    let itemData: Object[] = (action === 'search' || action === 'delete') ? getValue('data', data) : [];
+    if (itemData.length === 0) {
+        if (action === 'copy') {
+            itemData = parent.pasteNodes.map((item: number | string) => filterById(parent, item));
+        } else {
+            itemData = getValue('data', data).map((item: any) => filterById(parent, item.id));
+        }
+    }
+    parent.responseData = {
+        cwd: null,
+        details: null,
+        error: null,
+        files: itemData
+    };
+}
+
+/**
+ * Builds the `responseData.details` payload for the `details` action: aggregate
+ * size, joined names, and location path. When a single file is requested its
+ * `dateCreated`/`dateModified`/`isFile`/`permission` are also included.
+ *
+ * @param {IFileManager} parent - The file manager instance.
+ * @param {Object} data - The outgoing request payload (uses `data` to resolve names/sizes).
+ * @returns {void}
+ * @private
+ */
+function setResponseDataForDetails(parent: IFileManager, data: Object): void {
+    const itemData: { [key: string]: any } = getValue('data', data);
+    const details: { [key: string]: any } = itemData[0];
+    const isMultipleFiles: boolean = itemData.length > 1;
+    const itemNames: string[] = itemData.map((item: { [key: string]: any }) => item.name);
+    const totalSize: string = isMultipleFiles
+        ? getSize(itemData.reduce(
+            (accumulator: number, currentObject: any) => accumulator + (currentObject.size || 0), 0))
+        : getSize(details.size);
+    const locationPath: string | string[] = ((parent.pathNames as any).includes(details.name) || isMultipleFiles
+        ? parent.pathNames.join('/')
+        : parent.pathNames.join('/') + '/' + details.name);
+    parent.responseData.details = Object.assign({
+        location: locationPath,
+        multipleFiles: isMultipleFiles,
+        name: itemNames.join(', '),
+        size: totalSize
+    }, isMultipleFiles ? {} : {
+        created: details.dateCreated,
+        isFile: details.isFile,
+        modified: details.dateModified,
+        permission: details.permission
+    });
+}
+
+/**
+ * Dispatches to the appropriate `responseData` builder based on the request
+ * action. Centralizes the file-system branch of `createAjax` so the action
+ * matrix lives in one place.
+ *
+ * @param {IFileManager} parent - The file manager instance.
+ * @param {Object} data - The outgoing request payload.
+ * @param {string} event - The originating event that drove the request.
+ * @returns {void}
+ * @private
+ */
+function buildFileSystemResponse(parent: IFileManager, data: Object, event: string): void {
+    const action: string = getValue('action', data);
+    const isFileOperation: boolean = (action === 'move' || action === 'rename' || action === 'copy' ||
+        action === 'delete' || action === 'search') && event !== 'rename-end';
+    if (action === 'read' || action === 'create' || event === 'rename-end') {
+        setResponseDataForRead(parent, data, event);
+    } else if (isFileOperation && parent.responseData.error === null) {
+        setResponseDataForFileOperation(parent, data, action);
+    } else if (action === 'details') {
+        setResponseDataForDetails(parent, data);
+    }
+}
+
+/**
  * Creates an AJAX request for the file manager.
  *
  * @param {IFileManager} parent - The parent file manager instance.
@@ -595,85 +1030,14 @@ function triggerClientEvents(parent: IFileManager, data: Object, eventArgs: Befo
 function createAjax(
     parent: IFileManager, data: Object, fn: Function, event?: string,
     operation?: string, targetPath?: string): void {
-    const ajaxSettings: Object = {
-        url: parent.ajaxSettings.url,
-        type: 'POST',
-        mode: true,
-        dataType: 'json',
-        contentType: 'application/json',
-        data: JSON.stringify(data),
-        onSuccess: null,
-        onFailure: null,
-        beforeSend: null
-    };
+    const ajaxSettings: Object = buildAjaxSettings(parent, data);
     const eventArgs: BeforeSendEventArgs = { action: getValue('action', data), ajaxSettings: ajaxSettings, cancel: false };
     triggerClientEvents(parent, data, eventArgs);
     parent.trigger('beforeSend', eventArgs, (beforeSendArgs: BeforeSendEventArgs) => {
         if (!beforeSendArgs.cancel) {
             parent.notify(events.beforeRequest, {});
             if (isFileSystemData(parent)) {
-                const filePath: string = event === 'node-expand' || event === 'finalize-end' || event === 'rename-end-parent'
-                    ? getValue('path', data) : parent.path;
-                const pathArray: string[] = filePath.replace(/^\/|\/$/g, '').split('/');
-                const idValue: string = event === 'rename-end-parent' || (event === 'path-changed' && getValue('data', data).length !== 0 && isNOU(parent.renamedItem))
-                    ? getValue('data', data)[0].id : pathArray[pathArray.length - 1];
-                const action: string = getValue('action', data);
-                const isFileOperation: boolean = (action === 'move' || action === 'rename' || action === 'copy' || action === 'delete' || action === 'search') && event !== 'rename-end';
-                if (action === 'read' || action === 'create' || event === 'rename-end') {
-                    const rootId: number | string = parent.fileSystemData
-                        .filter((item: { [key: string]: Object; }) => isNOU(item.parentId))
-                        .length > 0
-                        ? parent.fileSystemData
-                            .filter((item: { [key: string]: Object; }) => isNOU(item.parentId))[0].id as number | string
-                        : 0;
-                    parent.responseData = {
-                        cwd: filterById(parent, parent.path === '/' && event !== 'node-expand' && event !== 'rename-end-parent' ? rootId : idValue),
-                        details: null,
-                        error: null,
-                        files: filterByParent(parent, parent.path === '/' && event !== 'node-expand' && event !== 'rename-end-parent' ? rootId : idValue)
-                    };
-                    if (isNOU(parent.responseData.cwd)) {
-                        const message: string = 'Cannot load empty data within the File Manager.';
-                        createErrorObject(parent, message, '400', null);
-                    }
-                }
-                else if (isFileOperation && parent.responseData.error === null) {
-                    let itemData: Object[] =  action === 'search' || action === 'delete' ? getValue('data', data) : [];
-                    if (itemData.length === 0) {
-                        if (action === 'copy') {
-                            itemData = parent.pasteNodes.map((item: number | string) => filterById(parent, item));
-                        }
-                        else {
-                            itemData = getValue('data', data).map((item: any) => filterById(parent, item.id));
-                        }
-                    }
-                    parent.responseData = {
-                        cwd: null,
-                        details: null,
-                        error: null,
-                        files: itemData
-                    };
-                }
-                else if (getValue('action', data) === 'details') {
-                    const itemData: { [key: string]: any } = getValue('data', data);
-                    const details: { [key: string]: any } = itemData[0];
-                    const isMultipleFiles: boolean = itemData.length > 1;
-                    const itemNames: string[] = itemData.map((item: { [key: string]: any }) => item.name);
-                    const totalSize: string = isMultipleFiles ? getSize(itemData.reduce(
-                        (accumulator: number, currentObject: any) => accumulator + (currentObject.size || 0), 0)) : getSize(details.size);
-                    const path: string | string[] = ((parent.pathNames as any).includes(details.name) || isMultipleFiles ? parent.pathNames.join('/') : parent.pathNames.join('/') + '/' + details.name);
-                    parent.responseData.details = Object.assign({
-                        location: path,
-                        multipleFiles: isMultipleFiles,
-                        name: itemNames.join(', '),
-                        size: totalSize
-                    }, isMultipleFiles ? {} : {
-                        created: details.dateCreated,
-                        isFile: details.isFile,
-                        modified: details.dateModified,
-                        permission: details.permission
-                    });
-                }
+                buildFileSystemResponse(parent, data, event);
                 performReadOperation(parent, parent.responseData, fn, data, event, operation, targetPath, beforeSendArgs);
                 return;
             }
@@ -687,15 +1051,15 @@ function createAjax(
                 beforeSend: getValue('beforeSend', beforeSendArgs.ajaxSettings),
                 onSuccess: (result: ReadArgs) => {
                     if (isNOU(result)) {
-                        const result: ReadArgs = {
-                            error: {
-                                fileExists: null,
-                                message: getLocaleText(parent, 'Server-Error') + ' ' + parent.ajaxSettings.url,
-                                code: '406'
-                            },
-                            files: null
-                        };
-                        triggerAjaxFailure(parent, beforeSendArgs, fn, result, event, operation, targetPath);
+                        triggerAjaxFailure(
+                            parent,
+                            beforeSendArgs,
+                            fn,
+                            createServerErrorResult(getLocaleText(parent, 'Server-Error') + ' ' + parent.ajaxSettings.url, '406'),
+                            event,
+                            operation,
+                            targetPath
+                        );
                         return;
                     }
                     if (typeof (result) === 'string') {
@@ -704,15 +1068,15 @@ function createAjax(
                     performReadOperation(parent, result, fn, data, event, operation, targetPath, beforeSendArgs);
                 },
                 onFailure: () => {
-                    const result: ReadArgs = {
-                        files: null,
-                        error: {
-                            code: '404',
-                            message: getLocaleText(parent, 'Network-Error') + ' ' + parent.ajaxSettings.url,
-                            fileExists: null
-                        }
-                    };
-                    triggerAjaxFailure(parent, beforeSendArgs, fn, result, event, operation, targetPath);
+                    triggerAjaxFailure(
+                        parent,
+                        beforeSendArgs,
+                        fn,
+                        createServerErrorResult(getLocaleText(parent, 'Network-Error') + ' ' + parent.ajaxSettings.url, '404'),
+                        event,
+                        operation,
+                        targetPath
+                    );
                 }
             });
             ajax.send();
@@ -734,6 +1098,42 @@ function getSize(size: number): string {
     else if (size < 1024 * 1024 * 1024) {hz = (size / 1024 / 1024).toFixed(2) + ' MB'; }
     else {hz = (size / 1024 / 1024 / 1024).toFixed(2) + ' GB'; }
     return hz;
+}
+
+/**
+ * Rewrites the `location` field of a `details` response so its leading path
+ * segment is replaced by the root alias name. This keeps displayed detail paths
+ * consistent with the configured root alias (`rootAliasName`).
+ *
+ * When the request targets the root path (`/`) or a single-segment path on an
+ * id-based file system, the root name also replaces the `name` field (only when
+ * no explicit `names` filter was supplied). The slash delimiter is normalized
+ * to a backslash before substitution.
+ *
+ * @param {IFileManager} parent - The file manager instance (supplies `rootAliasName`, `hasId`).
+ * @param {Object} details - The mutable `details` payload whose `location`/`name` are patched.
+ * @param {Object} data - The outgoing request payload (supplies `path` and `names`).
+ * @returns {void}
+ * @private
+ */
+function applyRootAliasToDetails(parent: IFileManager, details: Object, data: Object): void {
+    const rootName: string = parent.rootAliasName || getValue('name', details);
+    let location: string = getValue('location', details).replace(new RegExp('/', 'g'), '\\');
+    const isRootOrTopLevel: boolean = (getValue('path', data) === '/') ||
+        (parent.hasId && getValue('path', data).match(/[/]/g).length === 1);
+    if (isRootOrTopLevel) {
+        if (getValue('names', data).length === 0) {
+            setValue('name', rootName, details);
+        }
+        if (location.indexOf('\\') === -1) {
+            location = rootName;
+        } else {
+            location = location.replace(location.substring(0, location.indexOf('\\')), rootName);
+        }
+    } else {
+        location = location.replace(location.substring(0, location.indexOf('\\')), rootName);
+    }
+    setValue('location', location, details);
 }
 
 /**
@@ -782,25 +1182,11 @@ function performReadOperation(
         }
     }
     if (!isNOU(result.details) && !isNOU(parent.rootAliasName)) {
-        const rootName: string = parent.rootAliasName || getValue('name', result.details);
-        let location: string = getValue('location', result.details).replace(new RegExp('/', 'g'), '\\');
-        if ((getValue('path', data) === '/') || (parent.hasId && getValue('path', data).match(/[/]/g).length === 1)) {
-            if (getValue('names', data).length === 0) {
-                setValue('name', rootName, result.details);
-            }
-            if (location.indexOf('\\') === -1) {
-                location = rootName;
-            }
-            else {
-                location = location.replace(location.substring(0, location.indexOf('\\')), rootName);
-            }
-        } else {
-            location = location.replace(location.substring(0, location.indexOf('\\')), rootName);
-        }
-        setValue('location', location, result.details);
+        applyRootAliasToDetails(parent, result.details, data);
     }
     fn(parent, result, event, operation, targetPath);
-    if (!isNOU(result.files) && (event === 'path-changed' || event === 'finalize-end' || event === 'open-end' || event === 'drop-path' || event === 'delete-end') && !result.isFileOpenPrevent) {
+    if (!isNOU(result.files) && (event === 'path-changed' || event === 'finalize-end' || event === 'open-end'
+        || event === 'drop-path' || event === 'delete-end' || event === 'paste-end') && !result.isFileOpenPrevent) {
         parent.notify(events.searchTextChange, result);
     }
     if (typeof getValue('onSuccess', beforeSendArgs.ajaxSettings) === 'function') {
@@ -1119,11 +1505,14 @@ function pasteSuccess(
         parent.trigger('move', moveorcopyEventArgs);
         if (result.error && result.error.fileExists) {
             parent.fileLength = 0;
+            parent.replaceItems = result.error.fileExists;
             if (!isNOU(result.files)) {
                 parent.isPasteError = true;
                 doPasteUpdate(parent, operation, result);
             }
-            createExtDialog(parent, 'DuplicateItems', result.error.fileExists);
+            if (!parent.isDuplicateHandlingByMove) {
+                createExtDialog(parent, 'DuplicateItems', result.error.fileExists);
+            }
             if (result.error.code === '404') {
                 createDialog(parent, 'Error', result);
             }

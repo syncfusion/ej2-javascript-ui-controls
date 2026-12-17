@@ -8,6 +8,8 @@ import { CustomValidationEditor } from './custom-validation-editor';
 import { ColumnExpressionEditor } from './expression-editor';
 import { OptionFetcher, resolveOptions } from '@syncfusion/ej2-form-renderer';
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 /** @private */
 export interface ColumnValidation {
     required?: boolean;
@@ -103,11 +105,14 @@ export class ColumnBuilder {
         this.controls = [];
         this.destroyed = false;
         this.formSchema = opts.formSchema;
-        this.name = opts.name;
+        this.name = opts.name || '';
         this.fieldSuggestions = (opts.fieldSuggestions || []).filter((value: string | undefined) => !!value);
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public render(): void {
         if (this.destroyed) {
             return;
@@ -116,16 +121,16 @@ export class ColumnBuilder {
         const previousAccordionOpen: boolean = this.accordion ? this.accordion.getIsOpen() : this.accordionOpen;
         this.destroyControls();
         this.host.innerHTML = '';
-        const componentForEdit = this.formSchema.components.find((comp: any) => comp.name === this.name);
+        const componentForEdit: any = this.formSchema.components.find((comp: any) => comp.name === this.name);
         if (componentForEdit && componentForEdit.dataSource) {
             OptionFetcher.fetch(
                 componentForEdit.dataSource,
                 componentForEdit.id,
                 {},
                 this.formSchema.components
-            ).then((res) => {
+            ).then((res: any) => {
                 if (res.id === componentForEdit.id && res.options.length > 0) {
-                    const newDataSource = resolveOptions(
+                    const newDataSource: any = resolveOptions(
                         componentForEdit.dataSource,
                         res.options
                     );
@@ -288,7 +293,10 @@ export class ColumnBuilder {
         }
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public destroy(): void {
         if (this.destroyed) {
             return;
@@ -330,14 +338,14 @@ export class ColumnBuilder {
 
     private mapTypeToEditType(type: string): string {
         switch (type) {
-            case 'number':
-                return 'numericedit';
-            case 'date':
-                return 'datepickeredit';
-            case 'boolean':
-                return 'booleanedit';
-            default:
-                return 'textbox';
+        case 'number':
+            return 'numericedit';
+        case 'date':
+            return 'datepickeredit';
+        case 'boolean':
+            return 'booleanedit';
+        default:
+            return 'textbox';
         }
     }
 
@@ -375,7 +383,9 @@ export class ColumnBuilder {
         fieldWrap.appendChild(fieldHost);
 
         let fieldInput: TextBox | AutoComplete;
-        const fieldSuggestions: any = this.dataSourceKeys && this.dataSourceKeys.length > 0 ? this.dataSourceKeys.map(key => ({ text: key, value: key })) : undefined;
+        const fieldSuggestions: any = this.dataSourceKeys && this.dataSourceKeys.length > 0
+            ? this.dataSourceKeys.map((key: string) => ({ text: key, value: key }))
+            : undefined;
         if (fieldSuggestions && fieldSuggestions.length > 0) {
             fieldInput = new AutoComplete({
                 enableRtl: this.props.enableRtl,

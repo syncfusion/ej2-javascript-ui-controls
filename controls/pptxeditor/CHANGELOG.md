@@ -2,7 +2,26 @@
 
 ## [Unreleased]
 
-## 35.2.17 (2026-12-08)
+## 36.1.28 (2026-12-17)
+
+### PPTX Editor
+
+#### Features
+
+The **Web PPTX Editor** now includes PowerPoint editing capabilities, enabling users to create and modify presentations directly in the browser. It supports presentation content such as text boxes, shapes, images, tables, and charts, and includes slide navigation, slideshow mode, and print and export options. The following editing features are now supported:
+ 
+**Key Features**
+- **Browser-based editing and viewing** - Create, edit, and view PowerPoint presentations directly in modern web browsers without Microsoft PowerPoint.
+- **Slide management**- Add, delete, and reorder slides using predefined layout options.
+- **Text editing** - Add, edit, resize, move, and format text boxes and placeholders.
+- **Shape and image editing** - Add, edit, resize, move, and delete shapes and images.
+- **Table editing** - Create and modify tables, including editing cell content and managing rows and columns.
+- **Rich formatting support** - Apply font and paragraph formatting, including font family, font size, bold, italic, underline, strikethrough, text color, alignment, indentation, bullets, and numbering.
+- **Clipboard support** - Cut, copy, and paste presentation content.
+- **Undo and redo** - Easily reverse or reapply recent changes.
+- **Speaker notes editing** - Add and edit speaker notes for slides.
+
+## 35.2.15 (2026-12-01)
 
 ### PPTX Editor
 

@@ -35,6 +35,7 @@ import { ThumbnailPanel } from './thumbnail-panel';
  * calls {@link destroy} during `refresh()` and component destruction.
  *
  * @constructor
+ * @private
  */
 export class ThumbnailView {
     /** Editor host that renders the thumbnail feature. */
@@ -70,6 +71,7 @@ export class ThumbnailView {
      *
      * @param {HTMLElement} container - Shell `.ej2-pptx-slide-panel` host
      * @returns {void}
+     * @private
      */
     public initialize(container: HTMLElement): void {
         if (!this.parent.enableThumbnail) {
@@ -90,6 +92,7 @@ export class ThumbnailView {
      * Whether the module currently owns a mounted panel.
      *
      * @returns {boolean} True when the panel DOM is live
+     * @private
      */
     public isMounted(): boolean {
         return this.panel !== null;
@@ -99,6 +102,7 @@ export class ThumbnailView {
      * Pass-through refresh used after source geometry changes.
      *
      * @returns {void}
+     * @private
      */
     public refresh(): void {
         if (this.panel) {
@@ -107,9 +111,35 @@ export class ThumbnailView {
     }
 
     /**
+     * Cancels an active thumbnail drag without reordering.
+     *
+     * @returns {void}
+     * @private
+     */
+    public cancelDrag(): void {
+        if (this.panel) {
+            this.panel.cancelDrag();
+        }
+    }
+
+    /**
+     * Repaints one slide's thumbnail without touching the others or flashing.
+     *
+     * @param {number} index - Zero-based slide index
+     * @returns {void}
+     * @private
+     */
+    public refreshSlide(index: number): void {
+        if (this.panel) {
+            this.panel.refreshSlide(index);
+        }
+    }
+
+    /**
      * Syncs active highlight and scroll when the host `slideIndex` changes.
      *
      * @returns {void}
+     * @private
      */
     public onSlideIndexChanged(): void {
         if (this.panel) {
@@ -122,6 +152,7 @@ export class ThumbnailView {
      *
      * @param {boolean} visible - True to expand
      * @returns {void}
+     * @private
      */
     public applyVisibilityFromHost(visible: boolean): void {
         if (this.panel) {
@@ -134,6 +165,7 @@ export class ThumbnailView {
      *
      * @param {number} widthPx - Width in CSS px
      * @returns {void}
+     * @private
      */
     public applyWidthFromHost(widthPx: number): void {
         if (this.panel) {
@@ -145,6 +177,7 @@ export class ThumbnailView {
      * Re-evaluates the responsive default after the host element was resized.
      *
      * @returns {void}
+     * @private
      */
     public onHostResized(): void {
         if (this.panel) {
@@ -156,6 +189,7 @@ export class ThumbnailView {
      * Marks that the user explicitly toggled visibility.
      *
      * @returns {void}
+     * @private
      */
     public markUserVisibilityOverride(): void {
         if (this.panel) {
@@ -167,6 +201,7 @@ export class ThumbnailView {
      * Whether the owned panel is currently expanded.
      *
      * @returns {boolean} True when expanded
+     * @private
      */
     public isExpanded(): boolean {
         return this.panel ? this.panel.isExpanded() : false;

@@ -10,9 +10,17 @@ export interface SelectionContext {
     marks: SelectionMark[];
 
     /**
-     * Gets the relevant structural nodes associated with the current selection.
+     * Gets the focused structural node associated with the current selection.
+     *
+     * The node's `parent` chain represents its relevant structural ancestors,
+     * walking outward from the focused node. Wrapper implementation nodes
+     * (such as `listItem`, `taskItem`, `tableCell`, `tableRow`,
+     * `collapsibleHeader`, and `collapsibleBody`) are skipped.
+     *
+     * `null` when the selection does not focus a structural node (for example,
+     * an `AllSelection` or a destroyed editor).
      */
-    nodes: SelectionNode[];
+    node: SelectionNode | null;
 }
 
 /**
@@ -47,4 +55,30 @@ export interface SelectionNode {
      * Gets the attributes associated with the structural node.
      */
     attrs: Record<string, unknown>;
+    /**
+     * Gets the selection state relative to the focused node.
+     *
+     * `active` indicates the selection is contained within the focused node
+     * (a cursor, an intra-block selection, or a node selection on this node).
+     * `mixed` indicates the selection begins in the focused node and ends in a
+     * different structural node.
+     */
+    state: 'active' | 'mixed';
+    /**
+     * Nesting depth of this list node within other lists of the same shape.
+     *
+     * Present only for list-shaped node types: `bulletList`, `orderedList`,
+     * and `taskList`. The value is the zero-based nesting index: `0` means
+     * the list is a top-level (outermost) list; `1` means it is nested
+     * directly inside another list; and so on.
+     */
+    listDepth?: number;
+    /**
+     * Reference to the nearest ancestor emission in the same context.
+     *
+     * The chain formed by `parent` skips filtered wrapper nodes such as
+     * `listItem`, `taskItem`, `tableCell`, `tableRow`, `collapsibleHeader`,
+     * and `collapsibleBody`
+     */
+    parent?: SelectionNode;
 }

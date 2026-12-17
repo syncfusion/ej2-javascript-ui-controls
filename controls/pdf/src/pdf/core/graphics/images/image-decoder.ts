@@ -69,6 +69,17 @@ export abstract class _ImageDecoder {
      */
     _noOfComponents: number = -1;
     /**
+     * Optional hook: returns a content-stream matrix used instead of the default image placement.
+     *
+     * @private
+     * @param {number} width Drawn box width.
+     * @param {number} height Drawn box height.
+     * @param {number} x Horizontal origin.
+     * @param {number} y Vertical origin.
+     * @returns {number[]} Matrix elements.
+     */
+    _getDrawMatrix?(width: number, height: number, x: number, y: number): number[];
+    /**
      * Resets the stream read position to the beginning.
      *
      * @private
@@ -186,6 +197,22 @@ export abstract class _ImageDecoder {
         const i3: number = this._getBuffer(offset + 1);
         const i4: number = this._getBuffer(offset);
         return i1 | (i2 << 8) | (i3 << 16) | (i4 << 24);
+    }
+    /**
+     * Creates an error carrying a stable tag and the original cause.
+     *
+     * @private
+     * @param {string} tag The error tag, for example `IMAGE_DECODE_FAILED`.
+     * @param {string} message The error description.
+     * @param {any} cause The original error, preserved on the `cause` property.
+     * @returns {Error} The error instance.
+     */
+    _createError(tag: string, message: string, cause?: any): Error { // eslint-disable-line
+        const error: any = new Error(`[${tag}] ${message}`); // eslint-disable-line
+        if (cause) {
+            error.cause = cause;
+        }
+        return error as Error;
     }
     /**
      * Gets the image stream/dictionary that represents the decoded image data and metadata.

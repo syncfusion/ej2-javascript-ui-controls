@@ -81,6 +81,22 @@ export function ensureNotes(slide: Slide, access: PackagePartAccess, options: No
         contentType: NOTES_CREATE_CONTENT_TYPE,
         data: templateBytes
     });
+    associateNotesPart(slide, access, notesPartName, relationshipId);
+    return new NotesSlide(notesPartName, access, capturedOptions, (): number => slide.slideNumberValue(),
+                          (): Presentation | undefined => slide.getPresentation());
+}
+
+/**
+ * Wires an already stored notes slide part to its slide: content-type Override, slide to notes
+ * relationship, notes master, and notes to slide back relationship.
+ *
+ * @param slide - Host slide.
+ * @param access - Live package access.
+ * @param notesPartName - Notes slide part that is already in the package.
+ * @param relationshipId - Id for the slide to notes relationship.
+ */
+function associateNotesPart(slide: Slide, access: PackagePartAccess, notesPartName: string, relationshipId: string): void {
+    const existingRels: ReadonlyArray<PackageRelationship> = access.getRelationships(slide.partName);
     access.ensureContentTypeOverride(notesPartName, NOTES_SLIDE_CONTENT_TYPE);
     const newRel: PackageRelationship = {
         id: relationshipId,
@@ -100,8 +116,32 @@ export function ensureNotes(slide: Slide, access: PackagePartAccess, options: No
         targetMode: 'Internal',
         targetPartName: slide.partName
     }]);
-    return new NotesSlide(notesPartName, access, capturedOptions, (): number => slide.slideNumberValue(),
-                          (): Presentation | undefined => slide.getPresentation());
+}
+
+/**
+ * Stores a notes slide part under a known name and relationship id and associates it with `slide`
+ * (editor undo/redo: the same part name and rId come back).
+ *
+ * @internal
+ * @param slide - Host slide that has no notes slide relationship.
+ * @param access - Live package access.
+ * @param notesPartName - Absolute part name to store the notes under (must be free).
+ * @param xml - Serialized `p:notes` document.
+ * @param preferredRelationshipId - Relationship id to reuse when it is free on the slide.
+ */
+export function storeNotesSlidePart(slide: Slide, access: PackagePartAccess, notesPartName: string, xml: string,
+                                    preferredRelationshipId: string | undefined): void {
+    const data: Uint8Array = new TextEncoder().encode(xml);
+    if (data.byteLength > access.limits.singlePartUncompressedBytes) {
+        throw new PackageLimitError('singlePartUncompressedBytes', { partName: notesPartName, actual: data.byteLength });
+    }
+    const existingRels: ReadonlyArray<PackageRelationship> = access.getRelationships(slide.partName);
+    let relationshipId: string = preferredRelationshipId === undefined ? '' : preferredRelationshipId;
+    if (relationshipId === '' || existingRels.some((rel: PackageRelationship): boolean => rel.id === relationshipId)) {
+        relationshipId = allocateNextRelationshipId(existingRels);
+    }
+    access.setPart({ name: notesPartName, contentType: NOTES_CREATE_CONTENT_TYPE, data });
+    associateNotesPart(slide, access, notesPartName, relationshipId);
 }
 
 /**

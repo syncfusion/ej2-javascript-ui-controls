@@ -5,6 +5,22 @@ import { Shape } from './shape';
 import { AddTextBoxOptions, ShapeBounds } from './add-text-box';
 import { AddShapeOptions } from './add-shape';
 import { AutoShapeTypeValue } from './auto-shape-type';
+import { AddFragmentOptions, ShapeFragment } from './shape-fragment';
+import { AddLineOptions, LinePoint } from './add-line';
+
+/** Options for {@link ShapeCollection.remove}. */
+export interface RemoveShapeOptions {
+    /** Allow removing a placeholder shape (PowerPoint's second Delete on an empty placeholder). @defaultValue false */
+    readonly allowPlaceholder?: boolean;
+    /**
+     * Keep the picture relationships and media parts of a removed picture (editor-only). The editor's undo restores slide XML
+     * only, so the media must stay until {@link Presentation.pruneUnusedMedia} runs at export.
+     *
+     * @internal
+     * @defaultValue false
+     */
+    readonly keepMedia?: boolean;
+}
 import { AddPictureOptions } from '../pictures/add-picture';
 import { Picture } from '../pictures/picture';
 import { AddChartOptions } from '../../features/charts/add-chart';
@@ -189,7 +205,53 @@ export type ShapeCollection = ReadonlyArray<Shape> & {
      *
      * Citation: `docs/specs/040-generic-shape-remove.md`; TASK-1093 lock.
      */
-    remove(shape: Shape): void;
+    remove(shape: Shape, options?: RemoveShapeOptions): void;
+    /**
+     * PowerPoint's first Delete on a filled placeholder: replaces it with a fresh empty placeholder.
+     *
+     * @param shape - A placeholder on this slide (text, picture or table).
+     * @returns The new empty placeholder: same `p:ph`, new id and name, top of the z-order, no direct transform or formatting.
+     *
+     * @throws {Error} When the shape is not a placeholder, is not directly on the slide, or an animation targets it.
+     *
+     * @remarks
+     * The rule the editor applies on Delete: a placeholder with content is cleared with this method; an empty one
+     * ({@link Shape.isEmptyPlaceholder}) is removed with `remove(shape, { allowPlaceholder: true })`. Behaviour verified
+     * against PowerPoint for text placeholders; picture and table placeholders are replaced the same way (not verified).
+     * See ADR 2026-11-27-placeholder-transform-reset-delete.
+     */
+    clearPlaceholder(shape: Shape): Shape;
+    /**
+     * Adds the shape held by a {@link ShapeFragment} (paste) and returns it.
+     *
+     * @param fragment - Value from {@link Shape.toFragment}, possibly round-tripped through JSON, from this or another presentation.
+     * @param options - Optional offset in points.
+     * @returns The new {@link Shape}; it keeps the copied name and gets fresh drawing ids.
+     *
+     * @throws {Error} When the fragment is invalid, a limit would be exceeded or write access is missing.
+     *
+     * @remarks
+     * Allocates a fresh unique `cNvPr/@id` for the shape (and every shape inside a group) and never renumbers existing
+     * ids. Image bytes are deduplicated against existing media parts; relationships are reused or added. Connector
+     * attachments that point outside the pasted shapes are dropped. Slides only (layouts, masters and notes throw).
+     * See ADR 2026-11-27-shape-fragment-import.
+     */
+    addFragment(fragment: ShapeFragment, options?: AddFragmentOptions): Shape;
+    /**
+     * Appends a straight line drawn as a connector (`p:cxnSp`, preset `line`) from `start` to `end`.
+     *
+     * @param start - Start point in points.
+     * @param end - End point in points; may be above or left of the start.
+     * @param options - Optional name and arrowheads.
+     * @returns The created {@link Shape} (`elementKind` `cxnSp`).
+     *
+     * @remarks
+     * The box is the bounding box of the two points; `flipH` / `flipV` on `a:xfrm` record that the end lies left of or
+     * above the start, as PowerPoint writes. Read the ends back with {@link Shape.lineStart} / {@link Shape.lineEnd}.
+     * Defaults match PowerPoint's Insert > Shapes > Line (theme `p:style`, no direct line). An arrow line has
+     * `a:tailEnd type="triangle"`. Slides only.
+     */
+    addLine(start: LinePoint, end: LinePoint, options?: AddLineOptions): Shape;
 };
 /**
  * Implementations bound into a {@link ShapeCollection} proxy.
@@ -203,7 +265,10 @@ export interface ShapeCollectionMutators {
     readonly addChart: (options: AddChartOptions) => Chart;
     readonly addTable: (options: AddTableOptions) => Table;
     readonly removePicture: (picture: Picture) => void;
-    readonly remove: (shape: Shape) => void;
+    readonly remove: (shape: Shape, options?: RemoveShapeOptions) => void;
+    readonly clearPlaceholder?: (shape: Shape) => Shape;
+    readonly addFragment?: (fragment: ShapeFragment, options?: AddFragmentOptions) => Shape;
+    readonly addLine?: (start: LinePoint, end: LinePoint, options?: AddLineOptions) => Shape;
 }
 /**
  * Binds a live {@link ShapeCollection} over a shape walk + add implementations.
@@ -242,7 +307,28 @@ export function bindShapeCollection(getShapes: () => ReadonlyArray<Shape>, mutat
     const addChart: (options: AddChartOptions) => Chart = (options: AddChartOptions): Chart => mutators.addChart(options);
     const addTable: (options: AddTableOptions) => Table = (options: AddTableOptions): Table => mutators.addTable(options);
     const removePicture: (picture: Picture) => void = (picture: Picture): void => mutators.removePicture(picture);
-    const remove: (shape: Shape) => void = (shape: Shape): void => mutators.remove(shape);
+    const remove: (shape: Shape, options?: RemoveShapeOptions) => void = (shape: Shape, options?: RemoveShapeOptions): void =>
+        mutators.remove(shape, options);
+    const clearPlaceholder: (shape: Shape) => Shape = (shape: Shape): Shape => {
+        if (mutators.clearPlaceholder === undefined) {
+            throw new Error('This shape collection does not support clearPlaceholder; use a slide');
+        }
+        return mutators.clearPlaceholder(shape);
+    };
+    const addLine: (start: LinePoint, end: LinePoint, options?: AddLineOptions) => Shape = (start: LinePoint, end: LinePoint,
+                                                                                         options?: AddLineOptions): Shape => {
+        if (mutators.addLine === undefined) {
+            throw new Error('This shape collection does not support addLine; use a slide');
+        }
+        return mutators.addLine(start, end, options);
+    };
+    const addFragment: (fragment: ShapeFragment, options?: AddFragmentOptions) => Shape = (fragment: ShapeFragment,
+                                                                                         options?: AddFragmentOptions): Shape => {
+        if (mutators.addFragment === undefined) {
+            throw new Error('This shape collection does not support addFragment; use a slide');
+        }
+        return mutators.addFragment(fragment, options);
+    };
     const target: Shape[] = [];
     return new Proxy(target as unknown as ShapeCollection, {
         /**
@@ -276,6 +362,15 @@ export function bindShapeCollection(getShapes: () => ReadonlyArray<Shape>, mutat
             if (prop === 'remove') {
                 return remove;
             }
+            if (prop === 'addFragment') {
+                return addFragment;
+            }
+            if (prop === 'addLine') {
+                return addLine;
+            }
+            if (prop === 'clearPlaceholder') {
+                return clearPlaceholder;
+            }
             const shapes: ReadonlyArray<Shape> = getShapes();
             const value: unknown = Reflect.get(shapes, prop, shapes);
             if (typeof value === 'function') {
@@ -308,6 +403,9 @@ export function bindShapeCollection(getShapes: () => ReadonlyArray<Shape>, mutat
                 prop === 'addChart' ||
                 prop === 'addTable' ||
                 prop === 'removePicture' ||
+                prop === 'addFragment' ||
+                prop === 'addLine' ||
+                prop === 'clearPlaceholder' ||
                 prop === 'remove') {
                 return true;
             }
@@ -348,6 +446,15 @@ export function bindShapeCollection(getShapes: () => ReadonlyArray<Shape>, mutat
             }
             if (!arrayIncludes(keys, 'remove')) {
                 extra.push('remove');
+            }
+            if (!arrayIncludes(keys, 'addFragment')) {
+                extra.push('addFragment');
+            }
+            if (!arrayIncludes(keys, 'addLine')) {
+                extra.push('addLine');
+            }
+            if (!arrayIncludes(keys, 'clearPlaceholder')) {
+                extra.push('clearPlaceholder');
             }
             return extra.length === 0 ? keys : keys.concat(extra);
         },
@@ -416,6 +523,15 @@ export function bindShapeCollection(getShapes: () => ReadonlyArray<Shape>, mutat
                     writable: false,
                     value: remove
                 };
+            }
+            if (prop === 'addFragment') {
+                return { configurable: true, enumerable: false, writable: false, value: addFragment };
+            }
+            if (prop === 'addLine') {
+                return { configurable: true, enumerable: false, writable: false, value: addLine };
+            }
+            if (prop === 'clearPlaceholder') {
+                return { configurable: true, enumerable: false, writable: false, value: clearPlaceholder };
             }
             return Reflect.getOwnPropertyDescriptor(getShapes(), prop);
         },

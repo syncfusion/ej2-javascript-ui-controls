@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { Component, Property, NotifyPropertyChanges, INotifyPropertyChanged, Event, EmitType, ChildProperty } from '@syncfusion/ej2-base';
-import { closest, EventHandler, getUniqueID, isNullOrUndefined } from '@syncfusion/ej2-base';
+import { closest, getUniqueID, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { Collection, Complex } from '@syncfusion/ej2-base';
 import { Tab, Toolbar, ItemModel, SelectingEventArgs, MenuItemModel, ClickEventArgs, TabItemModel } from '@syncfusion/ej2-navigations';
 import { Menu, MenuEventArgs, BeforeOpenCloseMenuEventArgs, Item, MenuItem } from '@syncfusion/ej2-navigations';
@@ -114,10 +114,15 @@ export class Ribbon extends Component<HTMLDivElement> implements INotifyProperty
     public tabObj: Tab;
     public fileMenuObj: Menu;
     public expandCollapseHandler: EventListener;
+    private tabClickHandler: EventListener;
     /**
      * @hidden
      */
     public aiBtn: HTMLElement;
+    /**
+     * @hidden
+     */
+    public enableCollaborativeEditing: boolean;
     /**
      * Defines class/multiple classes separated by a space in the Spreadsheet element.
      *
@@ -284,6 +289,9 @@ export class Ribbon extends Component<HTMLDivElement> implements INotifyProperty
         if (expandCollapseElem && this.expandCollapseHandler) {
             expandCollapseElem.removeEventListener('click', this.expandCollapseHandler);
         }
+        if (this.tabObj && this.tabClickHandler) {
+            this.tabObj.element.removeEventListener('click', this.tabClickHandler);
+        }
         if (this.fileMenuObj) {
             this.fileMenuObj.setProperties({ animationSettings: { effect: 'None' } }, true);
             this.fileMenuObj.destroy();
@@ -292,6 +300,7 @@ export class Ribbon extends Component<HTMLDivElement> implements INotifyProperty
         if (this.tabObj) { this.tabObj.destroy(); }
         this.element.innerHTML = '';
         this.toolbarObj = null; this.tabObj = null; this.fileMenuObj = null; this.expandCollapseHandler = null;
+        this.tabClickHandler = null;
         super.destroy();
     }
 
@@ -388,9 +397,6 @@ export class Ribbon extends Component<HTMLDivElement> implements INotifyProperty
                     this.updateToolbar(this.getIndex(args.selectingIndex, true));
                     this.toolbarObj.dataBind();
                     this.refreshTemplateItems(this.toolbarObj); // To refresh template items in the toolbar.
-                    if (this.element.classList.contains('e-collapsed')) {
-                        EventHandler.remove(args.selectedItem, 'click', this.ribbonExpandCollapse);
-                    }
                     let eventArgs: SelectingEventArgs;
                     if (this.menuItems.length) {
                         eventArgs = { ...{}, ...args };
@@ -409,6 +415,7 @@ export class Ribbon extends Component<HTMLDivElement> implements INotifyProperty
                 this.setProperties({ 'selectedTab': this.getIndex(args.selectedIndex, true) }, true);
                 if (this.element.classList.contains('e-collapsed')) {
                     this.element.classList.remove('e-collapsed');
+                    this.tabObj.element.removeEventListener('click', this.tabClickHandler);
                     this.trigger('expandCollapse', { element: this.toolbarObj.element, expanded: true });
                 }
             },
@@ -428,10 +435,20 @@ export class Ribbon extends Component<HTMLDivElement> implements INotifyProperty
             actionBtnWrapper.appendChild(this.aiBtn);
             actionBtnWrapper.appendChild(collapseBtn);
             this.element.appendChild(actionBtnWrapper);
-        } else {
+        } else if (this.enableCollaborativeEditing) {
             const actionBtnWrapper: HTMLElement = this.createElement('div', { className: 'e-ribbon-action' });
+            actionBtnWrapper.appendChild(collapseBtn);
             this.element.appendChild(actionBtnWrapper);
+        } else {
             this.element.appendChild(collapseBtn);
+        }
+    }
+
+    private activeTabClickHandler(e: MouseEvent): void {
+        const item: Element = (e.target as Element).closest('.e-tab-header .e-toolbar-item');
+        if (item && this.element.classList.contains('e-collapsed') &&
+            item === this.tabObj.element.querySelector('.e-tab-header').getElementsByClassName('e-toolbar-item')[this.tabObj.selectedItem]) {
+            this.ribbonExpandCollapse(e);
         }
     }
 
@@ -443,13 +460,14 @@ export class Ribbon extends Component<HTMLDivElement> implements INotifyProperty
                 'e-toolbar-item')[this.tabObj.selectedItem];
             this.element.classList.remove('e-collapsed');
             activeTab.classList.add('e-active');
-            EventHandler.remove(activeTab, 'click', this.ribbonExpandCollapse);
+            this.tabObj.element.removeEventListener('click', this.tabClickHandler);
             this.trigger('expandCollapse', eventArgs);
         } else {
             activeTab = this.tabObj.element.querySelector('.e-tab-header .e-toolbar-item.e-active');
             this.element.classList.add('e-collapsed'); eventArgs.expanded = false;
             activeTab.classList.remove('e-active');
-            EventHandler.add(activeTab, 'click', this.ribbonExpandCollapse, this);
+            if (!this.tabClickHandler) { this.tabClickHandler = this.activeTabClickHandler.bind(this); }
+            this.tabObj.element.addEventListener('click', this.tabClickHandler);
             this.trigger('expandCollapse', eventArgs);
         }
     }

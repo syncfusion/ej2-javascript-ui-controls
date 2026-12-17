@@ -11,16 +11,22 @@ import { FeatureId } from '../../core/registry/feature-registry';
 import { OpenXmlAttribute } from '../../core/xml/model';
 const WEB_SETTINGS: FeatureId = featureId('web-settings');
 /**
+ * Transitional web settings relationship (ECMA-376-4 §9.2.13).
+ *
  * @private
- * Transitional web settings relationship (ECMA-376-4 §9.2.13). */
+ */
 export const WEB_SETTINGS_RELATIONSHIP_TYPE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/webSettings';
 /**
+ * Strict web settings relationship (ECMA-376-1 §11.3.13).
+ *
  * @private
- * Strict web settings relationship (ECMA-376-1 §11.3.13). */
+ */
 export const STRICT_WEB_SETTINGS_RELATIONSHIP_TYPE: string = 'http://purl.oclc.org/ooxml/officeDocument/relationships/webSettings';
 /**
+ * ECMA-376-1 §11.3.13 Web Settings content type.
+ *
  * @private
- * ECMA-376-1 §11.3.13 Web Settings content type. */
+ */
 export const WEB_SETTINGS_CONTENT_TYPE: string = 'application/vnd.openxmlformats-officedocument.wordprocessingml.webSettings+xml';
 /**
  * @private
@@ -164,17 +170,19 @@ function loadWebSettingsPart(part: PackagePart | undefined): WebSettingsPart {
 }
 let webSettingsRegistered: boolean = false;
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetWebSettingsFeatureForTests(): void {
     webSettingsRegistered = false;
 }
 /**
+ * Register the web settings package-part handler. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register the web settings package-part handler. Idempotent.
  */
 export function registerWebSettingsFeature(): void {
     if (webSettingsRegistered) {

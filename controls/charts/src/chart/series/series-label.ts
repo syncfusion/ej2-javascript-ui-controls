@@ -38,7 +38,8 @@ export class SeriesLabel {
         if (!series.visible || !seriesLabel.visible) { return; }
 
         const group: HTMLElement = chart.seriesLabelElements as HTMLElement;
-        const visiblePoints: Points[] = this.getZoomVisiblePoints(series);
+        const visiblePoints: Points[] = series.isBoosted && chart.boostModule ? chart.boostModule.labelPoints(series)
+            : this.getZoomVisiblePoints(series);
         if (visiblePoints.length < 1) { return; }
 
         this.renderSeriesLabel(series, visiblePoints, group, seriesLabel);

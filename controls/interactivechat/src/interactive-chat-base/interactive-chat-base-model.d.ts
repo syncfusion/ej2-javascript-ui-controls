@@ -1,4 +1,4 @@
-import { Component, select, compile, INotifyPropertyChanged, NotifyPropertyChanges, isNullOrUndefined as isNOU, formatUnit, Event, EmitType, append, addClass, removeClass, Property, ChildProperty, Collection, BaseEventArgs } from '@syncfusion/ej2-base';import { attributes, EventHandler, remove } from '@syncfusion/ej2-base';import { TextArea } from '@syncfusion/ej2-inputs';import { ItemType, ItemAlign } from '@syncfusion/ej2-navigations';
+import { Component, select, compile, INotifyPropertyChanged, NotifyPropertyChanges, isNullOrUndefined as isNOU, formatUnit, Event, EmitType, append, addClass, removeClass, Property, ChildProperty, Collection, BaseEventArgs } from '@syncfusion/ej2-base';import { attributes, EventHandler, remove, SanitizeHtmlHelper } from '@syncfusion/ej2-base';import { TextArea } from '@syncfusion/ej2-inputs';import { ItemType, ItemAlign } from '@syncfusion/ej2-navigations';
 import {ToolbarItemClickedEventArgs} from "./interactive-chat-base";
 import {ComponentModel} from '@syncfusion/ej2-base';
 

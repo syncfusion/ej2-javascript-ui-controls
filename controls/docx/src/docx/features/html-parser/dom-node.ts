@@ -50,7 +50,6 @@ export abstract class _HTMLElement {
      * @private
      */
     get outerHTML(): string {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const attrs: string = Array.from(this._attributes.entries())
             .map(([key, value]: [string, string]) => `${key}="${value}"`)
             .join(' ');
@@ -290,6 +289,8 @@ export class _HTMLImageElement extends _HTMLElement {
      * @private
      */
     _resolvedImageBytes: Uint8Array | undefined;
+    /** `true` when the image was requested during an asynchronous import and could not be loaded. */
+    _downloadFailed: boolean | undefined;
 
     // Alignment and layout properties
 

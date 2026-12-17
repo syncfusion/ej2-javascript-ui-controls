@@ -1,4 +1,4 @@
-import { BaseEventArgs, ChildProperty, EmitType, Event, Property } from '@syncfusion/ej2-base';import { ToolbarItem, ToolbarType, ToolbarPosition, FontSizeItem, FontFamilyItem } from './toolbar.types';import { ToolbarSubItem } from '../../base/renderer/toolbar-item-config';import { ToolbarItemModel } from '../../base/renderer/toolbar-item-normalizer';import { UpdatedToolbarStatusEventArgs } from '../interface';
+import { BaseEventArgs, ChildProperty, EmitType, Event, Property } from '@syncfusion/ej2-base';import { ToolbarItem, ToolbarType, ToolbarPosition, FontSizeItem, FontFamilyItem, LineHeightItem } from './toolbar.types';import { ToolbarSubItem } from '../../base/renderer/toolbar-item-config';import { ToolbarItemModel } from '../../base/renderer/toolbar-item-normalizer';import { UpdatedToolbarStatusEventArgs } from '../interface';
 import {ToolbarItemClickedEventArgs} from "./toolbar-settings";
 
 /**
@@ -9,6 +9,7 @@ export interface ToolbarSettingsModel {
     /**
      * Specifies whether to render the Toolbar in the Editor.
      *
+     * @type {boolean}
      * @default true
      */
     enable?: boolean;
@@ -16,13 +17,15 @@ export interface ToolbarSettingsModel {
     /**
      * Defines the items displayed in the toolbar.
      *
-     * @default ['Bold', 'Italic', 'Underline', 'Strikethrough', '|', 'Formats', 'Alignment', 'BulletList', 'NumberedList', '|', 'Link', 'Image', 'Table', '|', 'Undo', 'Redo']
+     * @type {ToolbarItem[]}
+     * @default ['Undo', 'Redo', '|', 'Bold', 'Italic', 'Underline', 'Strikethrough', '|', 'Formats', 'Quote', '|', 'NumberFormatList', 'BulletFormatList', '|', 'Link', '|', 'HorizontalLine', 'InlineCode']
      */
     items?: ToolbarItem[];
 
     /**
      * Defines the toolbar overflow and layout behavior.
      *
+     * @type {ToolbarType}
      * @default 'Auto'
      */
     type?: ToolbarType;
@@ -30,6 +33,7 @@ export interface ToolbarSettingsModel {
     /**
      * Defines whether the toolbar is rendered above or below the editor.
      *
+     * @type {ToolbarPosition}
      * @default 'Top'
      */
     position?: ToolbarPosition;
@@ -37,6 +41,7 @@ export interface ToolbarSettingsModel {
     /**
      * Whether the toolbar remains visible while its scroll owner is scrolled.
      *
+     * @type {boolean}
      * @default true
      */
     enableFloating?: boolean;
@@ -44,6 +49,7 @@ export interface ToolbarSettingsModel {
     /**
      * Non-negative vertical offset, in pixels, applied while floating.
      *
+     * @type {number}
      * @default 0
      */
     floatingOffset?: number;
@@ -74,7 +80,8 @@ export interface FontSizeModel {
     /**
      * Specifies the width of the dropdown content area.
      *
-     * @default '60px'
+     * @type {string}
+     * @default null
      */
     width?: string;
 
@@ -82,9 +89,39 @@ export interface FontSizeModel {
      * Specifies the default font size items for the dropdown.
      * Each item includes id, text, command, and typed value payload.
      *
+     * @type {FontSizeItem[]}
      * @default DEFAULT_FONT_SIZE_ITEMS
      */
     items?: FontSizeItem[];
+
+}
+
+/**
+ * Interface for a class LineHeight
+ */
+export interface LineHeightModel {
+
+    /**
+     * Retains line-height values found in pasted or imported content even when
+     * they are not present in the configured `items` collection.
+     *
+     * When enabled, a non-configured value is shown in the toolbar dropdown
+     * as `Custom: {value}`. The headless editor still only persists its closed
+     * preset set (`1`, `1.15`, `1.5`, `2`, `2.5`, `3`).
+     *
+     * @type {boolean}
+     * @default false
+     */
+    supportAllValues?: boolean;
+
+    /**
+     * Specifies the line height items displayed in the dropdown.
+     * Each item includes text, command, and a unitless value payload.
+     *
+     * @type {LineHeightItem[]}
+     * @default DEFAULT_LINE_HEIGHT_ITEMS
+     */
+    items?: LineHeightItem[];
 
 }
 
@@ -96,7 +133,8 @@ export interface FontFamilyModel {
     /**
      * Specifies the width of the dropdown content area.
      *
-     * @default '72px'
+     * @type {string}
+     * @default null
      */
     width?: string;
 
@@ -104,6 +142,7 @@ export interface FontFamilyModel {
      * Specifies the default font family items for the dropdown.
      * Each item includes id, text, command, and typed value payload.
      *
+     * @type {FontFamilyItem[]}
      * @default DEFAULT_FONT_FAMILY_ITEMS
      */
     items?: FontFamilyItem[];
@@ -118,13 +157,15 @@ export interface FormatModel {
     /**
      * Specifies the width of the Format dropdown.
      *
-     * @default '75px'
+     * @type {string}
+     * @default null
      */
     width?: string;
 
     /**
      * Specifies the items displayed in the Format dropdown.
      *
+     * @type {ToolbarSubItem[]}
      * @default DEFAULT_FORMAT_ITEMS
      */
     items?: ToolbarSubItem[];

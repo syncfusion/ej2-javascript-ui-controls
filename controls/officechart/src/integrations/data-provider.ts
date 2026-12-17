@@ -18,6 +18,11 @@ export interface OfficeSeriesModel {
     nameAddress?: string;
     category?: string;
     range?: string;
+    sumIndexes?: number[];
+    intermediateSumIndexes?: number[];
+    negativeFillColor?: string;
+    summaryFillColor?: string;
+    connector?: object;
 }
 
 export interface IDataProvider {

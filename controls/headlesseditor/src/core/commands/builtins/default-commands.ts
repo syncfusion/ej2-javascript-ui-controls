@@ -1,5 +1,5 @@
 import { Command } from '../types';
-import { insertNodeCommand, deleteNodeCommand, moveNodeCommand, insertTextCommand, deleteTextCommand, replaceTextCommand, deleteRangeCommand } from './content/index';
+import { insertNodeCommand, deleteNodeCommand, moveNodeCommand, insertTextCommand, deleteTextCommand, replaceTextCommand, deleteRangeCommand, insertContentCommand, insertContentAtCommand } from './content/index';
 
 import { inputRuleMarkCommand, removeMarkCommand, toggleMarkCommand, setMarkCommand } from './formatting/index';
 import { clearSelectionCommand, selectAllCommand, setSelectionCommand } from './selection';
@@ -15,6 +15,8 @@ export const defaultInjectableCommands: readonly Command[] = [
     duplicateNodeCommand,
     insertNodeCommand,
     insertTextCommand,
+    insertContentCommand,
+    insertContentAtCommand,
     moveNodeCommand,
     replaceTextCommand,
     deleteRangeCommand,

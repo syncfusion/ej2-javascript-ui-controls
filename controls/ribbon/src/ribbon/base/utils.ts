@@ -199,10 +199,17 @@ export function getItemElement(parent: Ribbon, id: string, itemProp?: itemProps)
             contentEle.querySelector('#' + itemProp.item.id) : null;
         // element will be null for "Popup" and if the item is moved to overflow in "Auto" mode
         if (!ele){
-            const dropdown: DropDownButton = itemProp.group.enableGroupOverflow ?
-                getComponent(contentEle.querySelector('#' + itemProp.group.id + constants.GROUPOF_BUTTON_ID) as HTMLElement, DropDownButton)
-                : parent.overflowDDB;
-            ele = (dropdown.target as HTMLElement).querySelector('#' + itemProp.item.id);
+            // enableGroupOverflow can stay true after the group overflow button is removed and the
+            // item has moved to the common overflow. Resize does not leave that button up once the item
+            // is in the common overflow.
+            const groupOverflowEle: HTMLElement = itemProp.group.enableGroupOverflow ?
+                contentEle.querySelector('#' + itemProp.group.id + constants.GROUPOF_BUTTON_ID) : null;
+            const groupDropdown: DropDownButton = groupOverflowEle ? getComponent(groupOverflowEle, DropDownButton) : null;
+            const groupTarget: HTMLElement = groupDropdown ? groupDropdown.target as HTMLElement : null;
+            ele = groupTarget ? groupTarget.querySelector('#' + itemProp.item.id) : null;
+            if (!ele && parent.overflowDDB && parent.overflowDDB.target) {
+                ele = (parent.overflowDDB.target as HTMLElement).querySelector('#' + itemProp.item.id);
+            }
         }
         return ele;
     }
@@ -276,6 +283,7 @@ export function createTooltip(element: HTMLElement, ribbon: Ribbon): void {
         target: '.' + constants.RIBBON_TOOLTIP_TARGET,
         beforeRender: beforeTooltipRender.bind(this),
         beforeOpen: beforeTooltipOpen.bind(this),
+        opensOn: 'Hover',
         windowCollision: true
     });
     ribbonTooltip.appendTo(element);
@@ -349,6 +357,19 @@ export function setCustomAttributes(element: HTMLElement, attributes: { [key: st
 }
 
 /**
+ * Gets the localized text for the given key.
+ *
+ * @param {Ribbon} parent - The ribbon component instance.
+ * @param {string} text - The localization key.
+ * @returns {string} - The localized text.
+ * @hidden
+ */
+export function getLocaleText(parent: Ribbon, text: string): string {
+    const locale: string = parent.l10n.getConstant(text);
+    return (locale === '') ? text : locale;
+}
+
+/**
  * Minimal contract of the browser `ResizeObserver`, which is not part of the ES5 lib typings.
  *
  * @hidden
@@ -394,17 +415,4 @@ export function observeElementSize(element: HTMLElement, callback: () => void): 
     const observer: SizeObserver = new observerCtor(callback);
     observer.observe(element);
     return observer;
-}
-
-/**
- * Gets the localized text for the given key.
- *
- * @param {Ribbon} parent - The ribbon component instance.
- * @param {string} text - The localization key.
- * @returns {string} - The localized text.
- * @hidden
- */
-export function getLocaleText(parent: Ribbon, text: string): string {
-    const locale: string = parent.l10n.getConstant(text);
-    return (locale === '') ? text : locale;
 }

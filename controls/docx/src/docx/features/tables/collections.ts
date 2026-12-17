@@ -437,10 +437,11 @@ export class TableCellCollection<TCell = unknown> {
     }
 }
 /**
+ * Create a cell with a single empty paragraph (construction helper).
+ *
  * @param {Function} CellCtor - The cell ctor.
  * @returns {TCell} The result.
  * @private
- * Create a cell with a single empty paragraph (construction helper).
  */
 export function createEmptyParagraphCellFactory<TCell>(
     CellCtor: new (

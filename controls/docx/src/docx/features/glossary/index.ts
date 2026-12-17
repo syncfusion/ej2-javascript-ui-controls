@@ -11,16 +11,22 @@ import { FeatureId } from '../../core/registry/feature-registry';
 import { OpenXmlAttribute } from '../../core/xml/model';
 const GLOSSARY: FeatureId = featureId('glossary');
 /**
+ * Transitional glossary document relationship (ECMA-376-4 §9.2.8).
+ *
  * @private
- * Transitional glossary document relationship (ECMA-376-4 §9.2.8). */
+ */
 export const GLOSSARY_DOCUMENT_RELATIONSHIP_TYPE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/glossaryDocument';
 /**
+ * Strict glossary document relationship (ECMA-376-1 §11.3.8).
+ *
  * @private
- * Strict glossary document relationship (ECMA-376-1 §11.3.8). */
+ */
 export const STRICT_GLOSSARY_DOCUMENT_RELATIONSHIP_TYPE: string = 'http://purl.oclc.org/ooxml/officeDocument/relationships/glossaryDocument';
 /**
+ * ECMA-376-1 §11.3.8 Glossary WordDocument content type.
+ *
  * @private
- * ECMA-376-1 §11.3.8 Glossary WordDocument content type. */
+ */
 export const GLOSSARY_DOCUMENT_CONTENT_TYPE: string = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.glossary+xml';
 /**
  * @private
@@ -213,17 +219,19 @@ function loadGlossaryDocumentPart(part: PackagePart | undefined): GlossaryDocume
 }
 let registered: boolean = false;
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetGlossaryFeatureForTests(): void {
     registered = false;
 }
 /**
+ * Register the glossary document package-part handler. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register the glossary document package-part handler. Idempotent.
  */
 export function registerGlossaryFeature(): void {
     if (registered) {

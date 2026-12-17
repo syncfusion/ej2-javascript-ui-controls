@@ -10,7 +10,7 @@ import { assertEnumMember, HORIZONTAL_ALIGNMENT_SET, HORIZONTAL_ORIGIN_SET, TEXT
 import { encodeAuthoredDrawingShape, encodeAuthoredGroup, DrawingHostPlacement } from './host-codec';
 import { isPresetAutoShapeType, AutoShapeType } from './shape-types';
 import { ANCHOR_DEFAULT_SIDE_DIST_EMU, DRAWING, GroupOptions } from './types';
-import { GroupShape, Shape } from './drawing-shape';
+import { DrawingShapeInit, GroupShape, Shape, TextBox } from './drawing-shape';
 import { drawingShapeInit, encodeDrawingShapeInput, encodeGroupInput, modeledFillForEncode, modeledLineForEncode } from './encode-builders';
 import { defaultAuthoredShapeFill } from './fill-format';
 import { defaultAuthoredShapeLine } from './line-format';
@@ -31,6 +31,7 @@ const ANCHOR_DEFAULT_SIDE_DIST_POINTS: number = emuToPoint(ANCHOR_DEFAULT_SIDE_D
  * @param {AutoShapeType} autoShapeType - The auto shape type.
  * @param {number} width - The width.
  * @param {number} height - The height.
+ * @param {boolean} textBox - Whether to create a text box leaf.
  * @returns {Shape} The result.
  * @throws DocxError `content/invalid-shape` when geometry or size is invalid.
  *
@@ -40,7 +41,8 @@ export function appendShapeToParagraph(
     paragraph: Paragraph,
     autoShapeType: AutoShapeType,
     width: number,
-    height: number
+    height: number,
+    textBox: boolean = false
 ): Shape {
     if (!isPresetAutoShapeType(autoShapeType)) {
         throw new DocxError(
@@ -115,7 +117,10 @@ export function appendShapeToParagraph(
         line: encodeLine
     }));
 
-    const shape: Shape = new Shape(drawingShapeInit({
+    const createShape: (init: DrawingShapeInit) => Shape = textBox
+        ? (init: DrawingShapeInit): Shape => new TextBox(init)
+        : (init: DrawingShapeInit): Shape => new Shape(init);
+    const shape: Shape = createShape(drawingShapeInit({
         encoding: 'drawingml',
         residual,
         dirty: 'structure',
@@ -147,6 +152,28 @@ export function appendShapeToParagraph(
     }));
     paragraph.appendFeatureRunItem(DRAWING, shape);
     shape.bindAnchoringParagraph(paragraph);
+    return shape;
+}
+
+/**
+ * Append an empty text box as a dual MC run leaf (Choice `wps` with `wps:txbx` + Fallback VML
+ * stub). The text box body starts with no items; default placement is `wp:anchor`.
+ *
+ * @param {Paragraph} paragraph - The paragraph.
+ * @param {number} width - The width, in points.
+ * @param {number} height - The height, in points.
+ * @returns {TextBox} The appended text box.
+ * @throws DocxError `content/invalid-shape` when the size is invalid.
+ *
+ * @private
+ */
+export function appendTextBoxToParagraph(paragraph: Paragraph, width: number, height: number): TextBox {
+    const shape: Shape = appendShapeToParagraph(paragraph, AutoShapeType.Rectangle, width, height, true);
+    if (!(shape instanceof TextBox)) {
+        throw new DocxError('content/invalid-shape', 'Text box authoring did not produce a TextBox leaf.');
+    }
+    // First body access promotes the leaf to a wps:txbx host.
+    void shape.body;
     return shape;
 }
 

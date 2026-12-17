@@ -3,6 +3,8 @@ import { Grid, Page } from '@syncfusion/ej2-grids';
 import { TextBox, ChangedEventArgs } from '@syncfusion/ej2-inputs';
 import { Button } from '@syncfusion/ej2-buttons';
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 Grid.Inject(Page);
 
 /** @private */
@@ -63,7 +65,10 @@ export class OptionsEditor {
         this.deleteButtonKeydownListeners = new Map();
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public render(): void {
         if (this.destroyed) {
             return;
@@ -80,7 +85,7 @@ export class OptionsEditor {
         (templateElement as any).type = 'text/x-template';
         templateElement.innerHTML = `<tr>
             <td class="e-rowcell e-templatecell">
-                <input type="text" class="e-input label-input" data-id="\${id}" value="\${label}" placeholder="${this.type === 'tabs' ? 'Enter tab label' : 'Enter option label'}" />
+                <input type="text" class="e-input label-input" data-id="\${id}" value="\${label}" placeholder="${this.type === 'tabs' ? 'Enter tab label' : this.type === 'matrixColumns' ? 'Enter column label' : this.type === 'matrixRows' ? 'Enter row label' : 'Enter option label'}" />
             </td>
             <td class="e-rowcell e-templatecell">
                 <button type="button" class="e-btn e-flat delete-btn" data-id="\${id}" title="Delete this option" aria-label="Delete this option">
@@ -106,10 +111,10 @@ export class OptionsEditor {
             allowSelection: false,
             rowTemplate: `#${rowTemplateId}`,
             columns: [
-                { field: 'label', headerText: this.type === 'tabs' ? (this.l10n.getConstant('tabLabel') || 'Tab Label') : (this.l10n.getConstant('optionLabel') || 'Option Label'), width: 'auto', allowSorting: false },
+                { field: 'label', headerText: this.type === 'tabs' ? (this.l10n.getConstant('tabLabel') || 'Tab Label') : this.type === 'matrixColumns' ? 'Column Label' : this.type === 'matrixRows' ? 'Row Label' : (this.l10n.getConstant('optionLabel') || 'Option Label'), width: 'auto', allowSorting: false },
                 { headerText: this.l10n.getConstant('action') || 'Action', width: '80', textAlign: 'Center', allowSorting: false }
             ],
-            dataBound: () => this.onGridDataBound(rowTemplateId)
+            dataBound: () => this.onGridDataBound()
         });
         this.grid.appendTo(this.gridHost);
 
@@ -126,7 +131,11 @@ export class OptionsEditor {
             enableRtl: this.props.enableRtl,
             content: this.type === 'tabs'
                 ? (this.l10n.getConstant('addNewTab') || '+ Add New Tab')
-                : (this.l10n.getConstant('addNewOption') || '+ Add New Option'),
+                : this.type === 'matrixColumns'
+                    ? '+ Add New Column'
+                    : this.type === 'matrixRows'
+                        ? '+ Add New Row'
+                        : (this.l10n.getConstant('addNewOption') || '+ Add New Option'),
             cssClass: 'e-outlined'
         });
         this.addButton.appendTo(addButtonHost);
@@ -134,7 +143,29 @@ export class OptionsEditor {
         this.addButton.element.onclick = this.addButtonListener;
     }
 
-    private onGridDataBound(templateId: string): void {
+    // eslint-disable-next-line valid-jsdoc, jsdoc/require-param
+    /** @private */
+    public setOptions(options: string[]): void {
+        if (this.destroyed) {
+            return;
+        }
+        const values: string[] = Array.isArray(options) ? options.slice() : [];
+        const rows: OptionRow[] = this.normalizeRows(values);
+        this.rows = rows.map((row: OptionRow, index: number) => ({
+            ...row,
+            id: this.rows[index as number] ? this.rows[index as number].id : this.nextId++
+        }));
+        this.options = values;
+        if (this.grid) {
+            this.clearGridWidgets();
+            this.grid.dataSource = this.rows.slice();
+            this.grid.height = this.rows.length >= 3 ? 167 : this.rows.length === 2 ? 112 : this.rows.length <= 1 ? 56 : 167;
+            this.grid.cssClass = this.rows.length > 3 ? 'options-grid' : 'options-grid no-scroll';
+            this.grid.dataBind();
+        }
+    }
+
+    private onGridDataBound(): void {
         if (!this.grid) {
             return;
         }
@@ -146,7 +177,7 @@ export class OptionsEditor {
 
         const labelInputs: NodeListOf<Element> = contentTable.querySelectorAll('.label-input');
         labelInputs.forEach((input: Element) => {
-            const inputElement = input as HTMLInputElement;
+            const inputElement: HTMLInputElement = input as HTMLInputElement;
             const id: number = parseInt(inputElement.getAttribute('data-id') || '0', 10);
             const textBox: TextBox = new TextBox({
                 enableRtl: this.props.enableRtl,
@@ -159,8 +190,8 @@ export class OptionsEditor {
             textBox.appendTo(input as HTMLElement);
 
             if (textBox.element) {
-                const keydownHandler = (event: Event) => {
-                    const keyEvent = event as any;
+                const keydownHandler: any = (event: Event) => {
+                    const keyEvent: any = event as any;
                     if (keyEvent.ctrlKey && keyEvent.key === 'a') {
                         event.preventDefault();
                         (event.currentTarget as HTMLInputElement).select();
@@ -178,10 +209,10 @@ export class OptionsEditor {
 
         const deleteButtons: NodeListOf<Element> = contentTable.querySelectorAll('.delete-btn');
         deleteButtons.forEach((button: Element) => {
-            const buttonElement = button as HTMLButtonElement;
+            const buttonElement: HTMLButtonElement = button as HTMLButtonElement;
             const id: number = parseInt(buttonElement.getAttribute('data-id') || '0', 10);
             buttonElement.onclick = () => this.handleDeleteRow(id);
-            const keydownHandler = (event: Event) => {
+            const keydownHandler: any = (event: Event) => {
                 if ((event as any).code === 'Enter') {
                     this.handleDeleteRow(id);
                 }
@@ -194,7 +225,10 @@ export class OptionsEditor {
         });
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public destroy(): void {
         if (this.destroyed) {
             return;
@@ -285,7 +319,11 @@ export class OptionsEditor {
         const newIndex: number = this.rows.length + 1;
         const defaultLabel: string = this.type === 'tabs'
             ? `${this.l10n.getConstant('tab') || 'Tab'} ${newIndex}`
-            : `${this.l10n.getConstant('option') || 'Option'} ${newIndex}`;
+            : this.type === 'matrixColumns'
+                ? `Column ${newIndex}`
+                : this.type === 'matrixRows'
+                    ? `Row ${newIndex}`
+                    : `${this.l10n.getConstant('option') || 'Option'} ${newIndex}`;
         const newRow: OptionRow = {
             id: newId,
             index: newIndex,

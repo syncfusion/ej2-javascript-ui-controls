@@ -154,21 +154,14 @@ export class FlatGrid {
             parent.grid.destroy();
             if (previous.parentElement) { remove(previous); }
         }
-        if (!flat.columns.length && !this.settings.showColumnChooser && !(this.settings.toolbar || []).length) {
-            parent.grid = undefined;
-            const empty: HTMLElement = parent.createElement('div', { className: 'e-pivot-flat-empty', attrs: { role: 'status' } });
-            empty.textContent = parent.localeObj.getConstant('flatNoFields');
-            parent.element.appendChild(empty);
-            flat.dataBound();
-            return;
-        }
         Grid.Inject(Selection, Sort, Filter, Page, VirtualScroll, Resize, Reorder, Freeze, ColumnMenu,
                     AdvancedFilter, Clipboard, Aggregate, Toolbar, ColumnChooser, ExcelExport, PdfExport);
         const pageSize: number = this.settings.pageSettings && this.settings.pageSettings.pageSize || 12;
         const page: number = this.settings.allowPaging ? Math.min(this.settings.pageSettings.currentPage || 1,
                                                                   Math.max(1, Math.ceil(flat.query.ordinals.length / pageSize))) : 1;
         parent.setProperties({ flatSettings: { pageSettings: { currentPage: page } } }, true);
-        const virtual: boolean = this.settings.enableVirtualization && (!this.settings.allowPaging || pageSize > 40);
+        const virtual: boolean = this.settings.enableVirtualization && flat.columns.length > 0 &&
+            (!this.settings.allowPaging || pageSize > 40);
         const count: number = flat.query.ordinals.length;
         const take: number = this.settings.allowPaging ? pageSize : virtual ? Math.max(40, pageSize) : count;
         const columns: ColumnModel[] = this.columns.map((column: ColumnModel, index: number) => ({
@@ -196,11 +189,15 @@ export class FlatGrid {
         let completed: boolean = false;
         const empty: HTMLElement = parent.createElement('div', { className: 'e-pivot-flat-empty', attrs: { role: 'status' } });
         empty.textContent = parent.localeObj.getConstant('flatNoFields');
+        const gridColumns: ColumnModel[] = columns.length ? columns :
+            [{ field: 'flatEmpty', headerText: '', width: 1 }];
         parent.grid = new Grid({
-            dataSource: { result: flat.columns.length ? this.frame((page - 1) * pageSize, take) : [],
-                count: flat.columns.length ? count : 0, aggregates: this.aggregateValues() }, columns: columns,
+            dataSource: flat.columns.length ?
+                { result: this.frame((page - 1) * pageSize, take), count: count, aggregates: this.aggregateValues() } : [],
+            columns: gridColumns,
             emptyRecordTemplate: flat.columns.length ? undefined : empty.outerHTML,
-            width: parent.width, height: parent.height === 'auto' ? virtual ? 400 : 'auto' : parent.height,
+            width: parent.width,
+            height: !flat.columns.length ? 'auto' : parent.height === 'auto' ? virtual ? 400 : 'auto' : parent.height,
             locale: parent.locale, enableRtl: parent.enableRtl, cssClass: parent.cssClass,
             enableHtmlSanitizer: parent.enableHtmlSanitizer,
             allowSelection: this.settings.allowSelection, selectionSettings: this.settings.selectionSettings,
@@ -227,7 +224,7 @@ export class FlatGrid {
             allowPaging: this.settings.allowPaging, pageSettings: Object.assign(
                 {}, this.settings.pageSettings,
                 { pageSize: virtual ? Math.max(40, pageSize) : pageSize, currentPage: page }),
-            enableVirtualization: virtual, enableColumnVirtualization: this.settings.enableColumnVirtualization,
+            enableVirtualization: virtual, enableColumnVirtualization: this.settings.enableColumnVirtualization && flat.columns.length > 0,
             frozenColumns: 0, showColumnMenu: this.settings.showColumnMenu,
             columnMenuItems: this.menuItems() as ColumnMenuItemModel[],
             aggregates: this.nativeSummaries(),
@@ -627,12 +624,7 @@ export class FlatGrid {
             Object.prototype.hasOwnProperty.call(values, aggregate.field)).map((aggregate: AggregateColumnModel) => ({
             field: this.encoded(aggregate.field), type: aggregate.type, format: aggregate.format,
             customAggregate: aggregate.type === 'Custom' ? () => values[aggregate.field] : undefined,
-            footerTemplate: (data: { [key: string]: FlatValue }) => {
-                const span: HTMLElement = this.parent.createElement('span');
-                const value: FlatValue = data[aggregate.type as string];
-                span.textContent = value === undefined || value === null ? '' : String(value);
-                return [span];
-            }
+            footerTemplate: aggregate.type === 'Custom' ? '${' + aggregate.type + '}' : undefined
         }));
         return columns.length ? [{ columns: columns }] : [];
     }

@@ -222,10 +222,8 @@ export declare type CopyHierarchyType =
  * * `self`: Only the targeted row is selected; children and parent are not affected.
  * * `hierarchy`: Selecting a row cascades to all its descendants (children, grandchildren, etc.)
  *   and adjusts the parent state.
- * * `filteredHierarchy`: Behaves like `hierarchy`, but applies the cascade only to the records
- *   that match the current filter/search. Hidden (filtered-out) descendants are excluded from the
- *   cascade.
- *
+ * * `filteredHierarchy`: Selecting a parent row will select all of its children that match the filter. Its ancestor rows
+ *   will become indeterminate, unless all of its filtered children are selected.
  */
 export type HierarchyCheckboxMode =
     'self' |

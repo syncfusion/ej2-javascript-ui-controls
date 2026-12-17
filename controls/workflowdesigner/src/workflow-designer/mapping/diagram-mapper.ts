@@ -254,7 +254,7 @@ export class DiagramMapper {
         // uncaught TypeError that disconnects the test run.
         const liveDiagram: Diagram | null = this.diagram;
         setTimeout(() => {
-            if (!liveDiagram) {
+            if (!liveDiagram || liveDiagram.isDestroyed) {
                 return;
             }
             this.stickyNoteRenderer.setStickyNoteZIndex(node, liveDiagram);
@@ -311,7 +311,7 @@ export class DiagramMapper {
             const liveDiagram: Diagram | null = this.diagram;
             if (node && liveDiagram) {
                 setTimeout(() => {
-                    if (!liveDiagram) {
+                    if (!liveDiagram || liveDiagram.isDestroyed) {
                         return;
                     }
                     this.stickyNoteRenderer.setStickyNoteZIndex(node, liveDiagram);
@@ -349,6 +349,7 @@ export class DiagramMapper {
         if (this.diagram && typeof this.diagram.dataBind === 'function') {
             this.diagram.dataBind();
         }
+        this.stickyNoteRenderer.refreshTextStyle(node);
         this.mark(id);
     }
 
@@ -1081,7 +1082,17 @@ export class DiagramMapper {
      * @private
      */
     public dispose(): void {
-        this.clear();
+        // The Diagram is destroyed right after, and its host may already be detached from the
+        // DOM (for example when the page navigates away). Removing objects one by one would
+        // make the Diagram look up its layers in a missing element and throw, so only drop
+        // the references.
+        this.stepNodes.clear();
+        this.nodeSteps.clear();
+        this.connectionConnectors.clear();
+        this.connectorConnections.clear();
+        this.connectionModels.clear();
+        this.stickyNoteNodes.clear();
+        this.nodeStickyNotes.clear();
         this.diagram = null;
     }
 

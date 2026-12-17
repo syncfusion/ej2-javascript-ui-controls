@@ -14,26 +14,66 @@
  * @packageDocumentation
  */
 
-/** @internal EMU per inch (DrawingML). */
+/**
+ * EMU per inch (DrawingML).
+ *
+ * @internal
+ */
 const EMU_PER_INCH: number = 914400;
-/** @internal EMU per point. */
+/**
+ * EMU per point.
+ *
+ * @internal
+ */
 const EMU_PER_PT: number = 12700;
-/** @internal EMU per twip. */
+/**
+ * EMU per twip.
+ *
+ * @internal
+ */
 const EMU_PER_TWIP: number = 635;
-/** @internal EMU per half-point. */
+/**
+ * EMU per half-point.
+ *
+ * @internal
+ */
 const EMU_PER_HALF_POINT: number = 6350;
-/** @internal EMU per centimeter. */
+/**
+ * EMU per centimeter.
+ *
+ * @internal
+ */
 const EMU_PER_CM: number = 360000;
-/** @internal EMU per millimeter. */
+/**
+ * EMU per millimeter.
+ *
+ * @internal
+ */
 const EMU_PER_MM: number = 36000;
-/** @internal EMU per CSS px at 96 DPI. */
+/**
+ * EMU per CSS px at 96 DPI.
+ *
+ * @internal
+ */
 const EMU_PER_PX_96DPI: number = 9525;
 
-/** @internal Twips per point. */
+/**
+ * Twips per point.
+ *
+ * @internal
+ */
 const TWIPS_PER_PT: number = 20;
-/** @internal Half-points per point. */
+/**
+ * Half-points per point.
+ *
+ * @internal
+ */
 const HALF_POINTS_PER_PT: number = 2;
-/** @internal Points per inch. */
+/**
+ * Points per inch.
+ *
+ * @internal
+ */
 const PT_PER_INCH: number = 72;
 
 /**
@@ -61,9 +101,11 @@ function assertFinite(name: string, value: number): void {
 }
 
 /**
+ * Convert points → integer EMUs for DrawingML extents.
+ *
  * @param {number} points - The points.
  * @returns {Emus} The result.
- * @internal Convert points → integer EMUs for DrawingML extents.
+ * @internal
  */
 export function pointToEmus(points: number): Emus {
     assertFinite('points', points);
@@ -75,12 +117,14 @@ export function pointToEmus(points: number): Emus {
 }
 
 /**
- * @param {number} points - The points.
- * @returns {Emus} The result.
- * @internal Points → integer EMUs for DrawingML coordinates that allow 0 / negative
+ * Points → integer EMUs for DrawingML coordinates that allow 0 / negative
  * (`dist*`, `wp:posOffset`, `wp:simplePos`). Prefer {@link pointToEmus} for extents.
  *
+ * @param {number} points - The points.
+ * @returns {Emus} The result.
+ *
  * Brands as {@link Emus} without the positive-only guard in {@link emus}.
+ * @internal
  */
 export function pointToCoordinateEmus(points: number): Emus {
     assertFinite('points', points);
@@ -88,9 +132,11 @@ export function pointToCoordinateEmus(points: number): Emus {
 }
 
 /**
+ * Convert points → half-points for `w:sz`, clamped to Word range.
+ *
  * @param {number} points - The points.
  * @returns {HalfPoints} The result.
- * @internal Convert points → half-points for `w:sz`, clamped to Word range.
+ * @internal
  */
 export function pointToHalfPoints(points: number): HalfPoints {
     assertFinite('points', points);
@@ -103,9 +149,11 @@ export function pointToHalfPoints(points: number): HalfPoints {
 }
 
 /**
+ * Points → signed half-points (no clamp; allows negative `w:position` / `w:kern`).
+ *
  * @param {number} points - The points.
  * @returns {number} The result.
- * @internal Points → signed half-points (no clamp; allows negative `w:position` / `w:kern`).
+ * @internal
  */
 export function pointToSignedHalfPoints(points: number): number {
     assertFinite('points', points);
@@ -113,9 +161,11 @@ export function pointToSignedHalfPoints(points: number): number {
 }
 
 /**
+ * Convert points → integer twips (half-away-from-zero).
+ *
  * @param {number} points - The points.
  * @returns {number} The result.
- * @internal Convert points → integer twips (half-away-from-zero).
+ * @internal
  */
 export function pointToTwips(points: number): number {
     assertFinite('points', points);
@@ -123,9 +173,11 @@ export function pointToTwips(points: number): number {
 }
 
 /**
+ * Twips → points (signed values allowed).
+ *
  * @param {number} twips - The twips.
  * @returns {number} The result.
- * @internal Twips → points (signed values allowed).
+ * @internal
  */
 export function twipsToPoint(twips: number): number {
     assertFinite('twips', twips);
@@ -133,9 +185,11 @@ export function twipsToPoint(twips: number): number {
 }
 
 /**
+ * Raw EMU integer → points.
+ *
  * @param {number} emu - The emu.
  * @returns {number} The result.
- * @internal Raw EMU integer → points.
+ * @internal
  */
 export function emuToPoint(emu: number): number {
     assertFinite('emu', emu);
@@ -143,9 +197,11 @@ export function emuToPoint(emu: number): number {
 }
 
 /**
+ * Half-points → points (signed values allowed for position).
+ *
  * @param {number} halfPointsValue - The half points value.
  * @returns {number} The result.
- * @internal Half-points → points (signed values allowed for position).
+ * @internal
  */
 export function halfPointsToPoint(halfPointsValue: number): number {
     assertFinite('halfPoints', halfPointsValue);
@@ -153,10 +209,12 @@ export function halfPointsToPoint(halfPointsValue: number): number {
 }
 
 /**
+ * Add two point measures.
+ *
  * @param {number} a - The a.
  * @param {number} b - The b.
  * @returns {number} The result.
- * @internal Add two point measures.
+ * @internal
  */
 export function addPoints(a: number, b: number): number {
     assertFinite('a', a);
@@ -165,10 +223,12 @@ export function addPoints(a: number, b: number): number {
 }
 
 /**
+ * Scale a point measure by a finite factor.
+ *
  * @param {number} points - The points.
  * @param {number} factor - The factor.
  * @returns {number} The result.
- * @internal Scale a point measure by a finite factor.
+ * @internal
  */
 export function scalePoint(points: number, factor: number): number {
     assertFinite('points', points);
@@ -177,9 +237,11 @@ export function scalePoint(points: number, factor: number): number {
 }
 
 /**
+ * Inches → points (package-private authoring helper).
+ *
  * @param {number} value - The value.
  * @returns {number} The result.
- * @internal Inches → points (package-private authoring helper).
+ * @internal
  */
 export function inchesToPoint(value: number): number {
     assertFinite('inches', value);
@@ -187,9 +249,11 @@ export function inchesToPoint(value: number): number {
 }
 
 /**
+ * Centimeters → points.
+ *
  * @param {number} value - The value.
  * @returns {number} The result.
- * @internal Centimeters → points.
+ * @internal
  */
 export function cmToPoint(value: number): number {
     assertFinite('cm', value);
@@ -197,9 +261,11 @@ export function cmToPoint(value: number): number {
 }
 
 /**
+ * Millimeters → points.
+ *
  * @param {number} value - The value.
  * @returns {number} The result.
- * @internal Millimeters → points.
+ * @internal
  */
 export function mmToPoint(value: number): number {
     assertFinite('mm', value);
@@ -207,9 +273,11 @@ export function mmToPoint(value: number): number {
 }
 
 /**
+ * CSS pixels at 96 DPI → points.
+ *
  * @param {number} value - The value.
  * @returns {number} The result.
- * @internal CSS pixels at 96 DPI → points.
+ * @internal
  */
 export function pxToPoint(value: number): number {
     assertFinite('px', value);
@@ -217,9 +285,11 @@ export function pxToPoint(value: number): number {
 }
 
 /**
+ * Half-points brand for run storage.
+ *
  * @param {number} value - The value.
  * @returns {HalfPoints} The result.
- * @internal Half-points brand for run storage.
+ * @internal
  */
 export function halfPoints(value: number): HalfPoints {
     if (!Number.isInteger(value) || value < 0) {
@@ -229,9 +299,11 @@ export function halfPoints(value: number): HalfPoints {
 }
 
 /**
+ * Positive EMU brand for DrawingML storage.
+ *
  * @param {number} value - The value.
  * @returns {Emus} The result.
- * @internal Positive EMU brand for DrawingML storage.
+ * @internal
  */
 export function emus(value: number): Emus {
     if (!Number.isInteger(value) || value <= 0) {
@@ -241,26 +313,34 @@ export function emus(value: number): Emus {
 }
 
 /**
+ * @deprecated Prefer {@link pointToEmus}.
+ * Residual alias — do not use in new code.
+ *
  * @param {number} points - The points.
  * @returns {Emus} The result.
- * @internal @deprecated Prefer {@link pointToEmus}.
- * Residual alias — do not use in new code.
+ * @internal
  */
 export function lengthToEmus(points: number): Emus {
     return pointToEmus(points);
 }
 
 /**
+ * @deprecated Prefer {@link pointToHalfPoints}.
+ * Residual alias — do not use in new code.
+ *
  * @param {number} points - The points.
  * @returns {HalfPoints} The result.
- * @internal @deprecated Prefer {@link pointToHalfPoints}.
- * Residual alias — do not use in new code.
+ * @internal
  */
 export function lengthToHalfPoints(points: number): HalfPoints {
     return pointToHalfPoints(points);
 }
 
-/** @internal Conversion constants for tests and bridges. */
+/**
+ * Conversion constants for tests and bridges.
+ *
+ * @internal
+ */
 export const LengthUnits: {
     EMU_PER_INCH: number;
     EMU_PER_PT: number;
@@ -289,17 +369,26 @@ export const LengthUnits: {
 // Package-private aliases (not public barrel). Prefer plain point numbers.
 // ---------------------------------------------------------------------------
 
-/** @internal @deprecated Use plain point `number`. */
+/**
+ * @deprecated Use plain point `number`.
+ *
+ * @internal
+ */
 export type Length = number;
 
-/** @internal @deprecated Use plain point `number`. */
+/**
+ * @deprecated Use plain point `number`.
+ *
+ * @internal
+ */
 export type PointValue = number;
 
 /**
- *  @internal @deprecated Pass point numbers directly.
+ * @deprecated Pass point numbers directly.
  *
  * @param {number} value - The value.
  * @returns {number} The result.
+ * @internal
  */
 export function Pt(value: number): number {
     assertFinite('Pt', value);
@@ -307,60 +396,66 @@ export function Pt(value: number): number {
 }
 
 /**
- *  @internal @deprecated Use {@link inchesToPoint}.
+ * @deprecated Use {@link inchesToPoint}.
  *
  * @param {number} value - The value.
  * @returns {number} The result.
+ * @internal
  */
 export function Inches(value: number): number {
     return inchesToPoint(value);
 }
 
 /**
- *  @internal @deprecated Use {@link cmToPoint}.
+ * @deprecated Use {@link cmToPoint}.
  *
  * @param {number} value - The value.
  * @returns {number} The result.
+ * @internal
  */
 export function Cm(value: number): number {
     return cmToPoint(value);
 }
 
 /**
- *  @internal @deprecated Use {@link mmToPoint}.
+ * @deprecated Use {@link mmToPoint}.
  *
  * @param {number} value - The value.
  * @returns {number} The result.
+ * @internal
  */
 export function Mm(value: number): number {
     return mmToPoint(value);
 }
 
 /**
- *  @internal @deprecated Use {@link pxToPoint}.
+ * @deprecated Use {@link pxToPoint}.
  *
  * @param {number} value - The value.
  * @returns {number} The result.
+ * @internal
  */
 export function Px(value: number): number {
     return pxToPoint(value);
 }
 
 /**
- *  @internal @deprecated Use {@link twipsToPoint}.
+ * @deprecated Use {@link twipsToPoint}.
  *
  * @param {number} value - The value.
  * @returns {number} The result.
+ * @internal
  */
 export function Twips(value: number): number {
     return twipsToPoint(value);
 }
 
 /**
- *  @internal @deprecated Use {@link emuToPoint}.
+ * @deprecated Use {@link emuToPoint}.
  *
  * @param {number} value - The value.
  * @returns {number} The result.
+ * @internal
  */
 export function Emu(value: number): number {
     if (!Number.isInteger(value)) {
@@ -370,32 +465,36 @@ export function Emu(value: number): number {
 }
 
 /**
- *  @internal @deprecated Use {@link addPoints}.
+ * @deprecated Use {@link addPoints}.
  *
  * @param {number} a - The a.
  * @param {number} b - The b.
  * @returns {number} The result.
+ * @internal
  */
 export function add(a: number, b: number): number {
     return addPoints(a, b);
 }
 
 /**
- *  @internal @deprecated Use {@link scalePoint}.
+ * @deprecated Use {@link scalePoint}.
  *
  * @param {number} points - The points.
  * @param {number} factor - The factor.
  * @returns {number} The result.
+ * @internal
  */
 export function scale(points: number, factor: number): number {
     return scalePoint(points, factor);
 }
 
 /**
+ * @deprecated Public API uses plain point numbers — do not call.
+ * Identity helper retained only so residual dual-gap call sites compile during migration.
+ *
  * @param {number} value - The value.
  * @returns {number} The result.
- * @internal @deprecated Public API uses plain point numbers — do not call.
- * Identity helper retained only so residual dual-gap call sites compile during migration.
+ * @internal
  */
 export function Point(value: number): number {
     assertFinite('points', value);

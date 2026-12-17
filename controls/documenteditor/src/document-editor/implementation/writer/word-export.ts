@@ -3395,17 +3395,17 @@ export class WordExport {
         writer.writeEndElement(); //end of c:txPr.
         if (HelperMethods.parseBoolValue(dataLabels[isLegendKeyProperty[this.keywordIndex]])) {
             isLegendKey = 1;
-        } else if (HelperMethods.parseBoolValue(dataLabels[isBubbleSizeProperty[this.keywordIndex]])) {
+        } if (HelperMethods.parseBoolValue(dataLabels[isBubbleSizeProperty[this.keywordIndex]])) {
             isBubbleSize = 1;
-        } else if (HelperMethods.parseBoolValue(dataLabels[isCategoryNameProperty[this.keywordIndex]])) {
+        } if (HelperMethods.parseBoolValue(dataLabels[isCategoryNameProperty[this.keywordIndex]])) {
             isCategoryName = 1;
-        } else if (HelperMethods.parseBoolValue(dataLabels[isSeriesNameProperty[this.keywordIndex]])) {
+        } if (HelperMethods.parseBoolValue(dataLabels[isSeriesNameProperty[this.keywordIndex]])) {
             isSeriesName = 1;
-        } else if (HelperMethods.parseBoolValue(dataLabels[isValueProperty[this.keywordIndex]])) {
+        } if (HelperMethods.parseBoolValue(dataLabels[isValueProperty[this.keywordIndex]])) {
             isValue = 1;
-        } else if (HelperMethods.parseBoolValue(dataLabels[isPercentageProperty[this.keywordIndex]])) {
+        } if (HelperMethods.parseBoolValue(dataLabels[isPercentageProperty[this.keywordIndex]])) {
             isPercentage = 1;
-        } else if (HelperMethods.parseBoolValue(dataLabels[isLeaderLinesProperty[this.keywordIndex]])) {
+        } if (HelperMethods.parseBoolValue(dataLabels[isLeaderLinesProperty[this.keywordIndex]])) {
             isLeaderLines = 1;
         }
         if (position !== 'Automatic') {

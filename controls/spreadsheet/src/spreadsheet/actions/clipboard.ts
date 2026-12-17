@@ -1,11 +1,11 @@
-import { detach, EventHandler, Browser, L10n, isNullOrUndefined, extend, isUndefined } from '@syncfusion/ej2-base';
+import { detach, EventHandler, Browser, L10n, isNullOrUndefined, extend, isUndefined, getUniqueID } from '@syncfusion/ej2-base';
 import { ClickEventArgs } from '@syncfusion/ej2-navigations';
 import { Spreadsheet } from '../base/index';
-import { SheetModel, getRangeIndexes, getCell, getSheet, CellModel, getSwapRange, inRange, Workbook, isReadOnlyCells, setCell, ValidationModel, checkColumnValidation, getRowHeight, getColumnWidth, RichTextModel } from '../../workbook/index';
+import { SheetModel, getRangeIndexes, getCell, getSheet, CellModel, getSwapRange, inRange, Workbook, isReadOnlyCells, setCell, ValidationModel, checkColumnValidation, getRowHeight, getColumnWidth, RichTextModel, ShapeModel } from '../../workbook/index';
 import { CellStyleModel, getRangeAddress, getSheetIndexFromId, getSheetName, NumberFormatArgs } from '../../workbook/index';
 import { RowModel, getFormattedCellObject, workbookFormulaOperation, checkIsFormula, Sheet, mergedRange } from '../../workbook/index';
 import { ExtendedSheet, Cell, setMerge, MergeArgs, getCellIndexes, ChartModel, FontFamily } from '../../workbook/index';
-import { ribbonClick, ICellRenderer, copy, paste, PasteSpecialType, initiateFilterUI, setPosition, isLockedCells, focus, readonlyAlert, BeforeActionData, isValidUrl, refreshCommentsPane } from '../common/index';
+import { ribbonClick, ICellRenderer, copy, paste, PasteSpecialType, initiateFilterUI, setPosition, isLockedCells, focus, readonlyAlert, BeforeActionData, isValidUrl, refreshCommentsPane, setShape, deleteShape } from '../common/index';
 import { BeforePasteEventArgs, hasTemplate, getTextHeightWithBorder, getLines, getExcludedColumnWidth, editAlert, getDefaultHeight } from '../common/index';
 import { enableToolbarItems, rowHeightChanged, completeAction, DialogBeforeOpenEventArgs, insertImage } from '../common/index';
 import { clearCopy, selectRange, dialog, contentLoaded, tabSwitch, cMenuBeforeOpen, createImageElement, setMaxHgt } from '../common/index';
@@ -29,7 +29,7 @@ export class Clipboard {
     private copiedInfo: { range: number[], sId: number, isCut: boolean };
     private copiedShapeInfo: {
         pictureElem: HTMLElement, sId: number, sheetIdx: number, isCut: boolean,
-        copiedRange: string, height: number, width: number, chartInfo: ChartModel
+        copiedRange: string, height: number, width: number, chartInfo?: ChartModel, shapeInfo?: ShapeModel
     };
     constructor(parent: Spreadsheet) {
         this.parent = parent;
@@ -204,6 +204,7 @@ export class Clipboard {
             const cSIdx: number = args && args.sIdx > -1 ? args.sIdx : this.parent.activeSheetIndex;
             const curSheet: SheetModel = getSheet(this.parent, cSIdx);
             let selIdx: number[] = getSwapRange(args && args.range || getRangeIndexes(curSheet.selectedRange));
+            const isSingleCellDest: boolean = selIdx[0] === selIdx[2] && selIdx[1] === selIdx[3];
             let pasteModelArgs: PasteModelArgs | { internal: boolean } | { file: File }; let rows: RowModel[];
             if (isExternal) {
                 pasteModelArgs = this.getExternalCells(args);
@@ -348,6 +349,22 @@ export class Clipboard {
                         dataSheetIdx: this.copiedShapeInfo.sheetIdx, isCut: this.copiedShapeInfo.isCut, sheetId: curSheet.id,
                         range: args.range || `${curSheet.name}!${curSheet.selectedRange}`
                     });
+                } else if (this.copiedShapeInfo.shapeInfo && !this.parent.isShapeTextEdit) {
+                    const newShapeModel: ShapeModel = extend({}, this.copiedShapeInfo.shapeInfo, null, true) as ShapeModel;
+                    newShapeModel.id = getUniqueID('e_spreadsheet_shape_');
+                    const targetRowIdx: number = selIdx[0];
+                    const targetColIdx: number = selIdx[1];
+                    let topPos: number = 0;
+                    let leftPos: number = 0;
+                    for (let i: number = 0; i < targetRowIdx; i++) {
+                        topPos += getRowHeight(curSheet, i, true);
+                    }
+                    for (let j: number = 0; j < targetColIdx; j++) {
+                        leftPos += getColumnWidth(curSheet, j, true);
+                    }
+                    newShapeModel.left = leftPos;
+                    newShapeModel.top = topPos;
+                    this.parent.notify(setShape, { options: [newShapeModel], sheet: this.parent.activeSheetIndex });
                 } else {
                     this.parent.notify(createImageElement, {
                         options: {
@@ -374,6 +391,7 @@ export class Clipboard {
                 const isInRange: boolean = this.isInRange(cIdx, selIdx, copiedIdx);
                 let isFullRowMerge: boolean = false;
                 let isFullColMerge: boolean = false; let hiddenCount: number = 0;
+                let hasUpdatedCell: boolean = false;
                 const cf: ConditionalFormatModel[] = [];
                 let cfRule: ConditionalFormatModel[]; let cancel: boolean; let formulaBackup: string;
                 if (!isRepeative && pasteType !== 'Values') {
@@ -391,6 +409,23 @@ export class Clipboard {
                 const prevSheetMergeCollection: { range: number[], rowSpan: number, colSpan: number }[] = [];
                 const colValidationCollection: number[] = [];
                 const pasteMergeCollection: number[][] = [];
+                const visibleDestRows: number[] = [];
+                let isVisibleRepeat: boolean = isRepeative && !isSingleCellDest && !isExternal && !copyInfo.isCut;
+                if (isVisibleRepeat) {
+                    for (let r: number = cIdx[0]; r <= cIdx[2]; r++) {
+                        if (isFilterHidden(prevSheet, r)) {
+                            isVisibleRepeat = false;
+                            break;
+                        }
+                    }
+                }
+                if (isVisibleRepeat) {
+                    for (let r: number = selIdx[0]; r <= selIdx[2]; r++) {
+                        if (!isFilterHidden(curSheet, r)) {
+                            visibleDestRows.push(r);
+                        }
+                    }
+                }
                 for (let i: number = cIdx[0], l: number = 0; i <= cIdx[2]; i++, l++) {
                     if (!isExternal && !copyInfo.isCut && isFilterHidden(prevSheet, i)) {
                         l--; hiddenCount++; continue;
@@ -487,8 +522,11 @@ export class Clipboard {
                             return;
                         }
                         if (isRepeative) {
-                            for (let x: number = selIdx[0]; x <= selIdx[2]; x += (cIdx[2] - cIdx[0]) + 1) {
-                                if (!copyInfo.isCut && !hiddenCount && isFilterHidden(curSheet, x + l)) {
+                            const repeatStart: number = isVisibleRepeat ? l : selIdx[0];
+                            const repeatEnd: number = isVisibleRepeat ? visibleDestRows.length - 1 : selIdx[2];
+                            for (let n: number = repeatStart; n <= repeatEnd; n += (cIdx[2] - cIdx[0]) + 1) {
+                                const x: number = isVisibleRepeat ? visibleDestRows[n as number] - l : n;
+                                if (!copyInfo.isCut && !hiddenCount && !isSingleCellDest && isFilterHidden(curSheet, x + l)) {
                                     continue;
                                 }
                                 for (let y: number = selIdx[1]; y <= selIdx[3]; y += (cIdx[3] - cIdx[1] + 1)) {
@@ -586,6 +624,7 @@ export class Clipboard {
                                     if (cancel) {
                                         continue;
                                     }
+                                    hasUpdatedCell = true;
                                     if (cell.formula && this.copiedInfo && this.copiedInfo.isCut) {
                                         this.parent.notify(clearFormulaDependentCells, { cellRef: getRangeAddress([i, j, i, j]) });
                                     }
@@ -598,10 +637,14 @@ export class Clipboard {
                                     isLastCell = j + (cell.colSpan - 1) >= cIdx[3];
                                 }
                                 if (notRemoveMerge) {
-                                    pasteSetCell(rowIdx, selIdx[1] + k, { value: cell.value }, isLastCell, true);
+                                    cancel = pasteSetCell(rowIdx, selIdx[1] + k, { value: cell.value }, isLastCell, true);
                                 } else {
-                                    pasteSetCell(rowIdx, selIdx[1] + k, cell, isLastCell, isExtend);
+                                    cancel = pasteSetCell(rowIdx, selIdx[1] + k, cell, isLastCell, isExtend);
                                 }
+                                if (cancel) {
+                                    continue;
+                                }
+                                hasUpdatedCell = true;
                             }
                         }
                         if (!isExternal && this.copiedInfo.isCut && !(inRange(selIdx, i, j) &&
@@ -765,6 +808,9 @@ export class Clipboard {
                         const defaultHeight: number = getDefaultHeight(copySheet);
                         setRowEleHeight(this.parent, copySheet, defaultHeight, cIdx[0]);
                     }
+                }
+                if (!hasUpdatedCell) {
+                    return;
                 }
                 if (args.isAction && !isModelOnly) {
                     const eventArgs: Object = {
@@ -997,7 +1043,7 @@ export class Clipboard {
     }
 
     private setCopiedInfo(args?: ClipboardInfo & ClipboardEvent & { isFromUpdateAction?: boolean }, isCut?: boolean): void {
-        if (this.parent.isEdit) { return; }
+        if (this.parent.isEdit || this.parent.isShapeTextEdit) { return; }
         const isModelOnly: boolean = !!(args && args.modelUpdateOnly);
         const deferred: Deferred = new Deferred();
         args.promise = deferred.promise;
@@ -1048,28 +1094,60 @@ export class Clipboard {
                     isImage: true
                 };
                 this.parent.notify(getColIdxFromClientX, imgColIdx);
-                this.copiedShapeInfo = {
-                    sId: (args && args.sId) ? args.sId : sheet.id, sheetIdx: sheet.index, isCut: isCut, pictureElem:
-                        pictureElements[0] as HTMLElement, copiedRange: getRangeAddress([imgRowIdx.clientY, imgColIdx.clientX,
-                        imgRowIdx.clientY, imgColIdx.clientX]), height: (pictureElements[0] as HTMLElement).offsetHeight,
-                    width: (pictureElements[0] as HTMLElement).offsetWidth,
-                    chartInfo: this.getChartElemInfo(pictureElements[0] as HTMLElement)
-                };
-                if (!pictureElements[0].classList.contains('e-datavisualization-chart')) {
-                    const imgURL: string = window.getComputedStyle(pictureElements[0]).backgroundImage.slice(5, -2);
-                    this.addImgToClipboard(imgURL, this.copiedShapeInfo.height, this.copiedShapeInfo.width);
-                }
-                if (!isModelOnly) {
-                    this.hidePaste(true);
-                }
-                if (isCut) {
-                    if (pictureElements[0].classList.contains('e-datavisualization-chart')) {
-                        this.parent.deleteChart(this.copiedShapeInfo.chartInfo.id);
-                    } else {
-                        this.parent.notify(deleteImage, {
-                            id: this.copiedShapeInfo.pictureElem.id, sheetIdx: this.copiedShapeInfo.sId,
-                            range: this.copiedShapeInfo.copiedRange
-                        });
+                if (pictureElements[0].classList.contains('e-ss-shape') && !this.parent.isShapeTextEdit) {
+                    const shapeId: string = pictureElements[0].id;
+                    const shapes: ShapeModel[] = sheet.shapes || [];
+                    let shapeModel: ShapeModel = null;
+                    for (let i: number = 0; i < shapes.length; i++) {
+                        if (shapes[i as number].id === shapeId) {
+                            shapeModel = extend({}, shapes[i as number], null, true) as ShapeModel;
+                            break;
+                        }
+                    }
+                    if (shapeModel) {
+                        this.copiedShapeInfo = {
+                            sId: (args && args.sId) ? args.sId : sheet.id,
+                            sheetIdx: sheet.index,
+                            isCut: isCut,
+                            pictureElem: pictureElements[0] as HTMLElement,
+                            copiedRange: getRangeAddress([imgRowIdx.clientY, imgColIdx.clientX, imgRowIdx.clientY, imgColIdx.clientX]),
+                            height: (pictureElements[0] as HTMLElement).offsetHeight,
+                            width: (pictureElements[0] as HTMLElement).offsetWidth,
+                            shapeInfo: shapeModel
+                        };
+                        if (!isModelOnly) {
+                            this.hidePaste(true);
+                        }
+                        if (isCut) {
+                            if (!this.parent.isShapeTextEdit) {
+                                this.parent.notify(deleteShape, { id: shapeId, sheet: this.parent.activeSheetIndex });
+                            }
+                        }
+                    }
+                } else {
+                    this.copiedShapeInfo = {
+                        sId: (args && args.sId) ? args.sId : sheet.id, sheetIdx: sheet.index, isCut: isCut, pictureElem:
+                            pictureElements[0] as HTMLElement, copiedRange: getRangeAddress([imgRowIdx.clientY, imgColIdx.clientX,
+                            imgRowIdx.clientY, imgColIdx.clientX]), height: (pictureElements[0] as HTMLElement).offsetHeight,
+                        width: (pictureElements[0] as HTMLElement).offsetWidth,
+                        chartInfo: this.getChartElemInfo(pictureElements[0] as HTMLElement)
+                    };
+                    if (!pictureElements[0].classList.contains('e-datavisualization-chart')) {
+                        const imgURL: string = window.getComputedStyle(pictureElements[0]).backgroundImage.slice(5, -2);
+                        this.addImgToClipboard(imgURL, this.copiedShapeInfo.height, this.copiedShapeInfo.width);
+                    }
+                    if (!isModelOnly) {
+                        this.hidePaste(true);
+                    }
+                    if (isCut) {
+                        if (pictureElements[0].classList.contains('e-datavisualization-chart')) {
+                            this.parent.deleteChart(this.copiedShapeInfo.chartInfo.id);
+                        } else {
+                            this.parent.notify(deleteImage, {
+                                id: this.copiedShapeInfo.pictureElem.id, sheetIdx: this.copiedShapeInfo.sId,
+                                range: this.copiedShapeInfo.copiedRange
+                            });
+                        }
                     }
                 }
             } else if (!(args && args.clipboardData)) {

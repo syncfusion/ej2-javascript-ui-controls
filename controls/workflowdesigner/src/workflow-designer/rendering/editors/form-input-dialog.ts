@@ -4,7 +4,7 @@
  * Dialog. Field name is the label. Submit returns an object keyed by field name.
  */
 
-import { L10n } from '@syncfusion/ej2-base';
+import { getUniqueID, L10n } from '@syncfusion/ej2-base';
 import { Dialog } from '@syncfusion/ej2-popups';
 import { TextBox, NumericTextBox } from '@syncfusion/ej2-inputs';
 import { DatePicker } from '@syncfusion/ej2-calendars';
@@ -142,7 +142,7 @@ export class FormInputDialog {
         const fields: WorkflowInputFieldModel[] = FormInputDialog.readFields(props);
         const formTitle: string = typeof props.formTitle === 'string' && props.formTitle
             ? props.formTitle
-            : FormInputDialog.resolveCaption('formDialogDefaultTitle', [step.name || step.id || '']);
+            : FormInputDialog.resolveCaption('formDialogDefaultTitle', [step.label || step.id || '']);
 
         return new Promise<unknown>((resolve: (value: unknown) => void) => {
             const target: HTMLDivElement = document.createElement('div');
@@ -162,7 +162,9 @@ export class FormInputDialog {
                 fields.forEach((field: WorkflowInputFieldModel) => {
                     const block: HTMLDivElement = document.createElement('div');
                     block.className = 'e-wf-form-input-field';
-                    const label: HTMLLabelElement = document.createElement('label');
+                    const control: FormControl = FormInputDialog.createControl(field);
+                    const isChoiceGroup: boolean = field.type === 'CheckBoxes' || field.type === 'RadioButton';
+                    const label: HTMLElement = document.createElement(isChoiceGroup ? 'div' : 'label');
                     label.className = 'e-wf-form-input-field-label';
                     const caption: HTMLSpanElement = document.createElement('span');
                     const displayName: string = String(
@@ -171,9 +173,13 @@ export class FormInputDialog {
                             : (field.name || 'Field')
                     ).trim() || 'Field';
                     caption.textContent = displayName + (field.required ? ' *' : '');
+                    if (isChoiceGroup) {
+                        caption.id = getUniqueID('e-wf-form-input-field-label');
+                        control.element.setAttribute('role', 'group');
+                        control.element.setAttribute('aria-labelledby', caption.id);
+                    }
                     label.appendChild(caption);
 
-                    const control: FormControl = FormInputDialog.createControl(field);
                     label.appendChild(control.element);
                     block.appendChild(label);
                     const error: HTMLDivElement = document.createElement('div');
@@ -494,7 +500,7 @@ export class FormInputDialog {
             // carries its own host and component, so nothing is looked up by
             // index and no computed member access is needed.
             const entries: ChoiceEntry[] = options.map((opt: WorkflowChoiceOption): ChoiceEntry => {
-                const item: HTMLLabelElement = document.createElement('label');
+                const item: HTMLDivElement = document.createElement('div');
                 item.className = 'e-wf-form-input-choice-checkbox-item';
                 const input: HTMLInputElement = document.createElement('input');
                 input.type = 'checkbox';
@@ -539,7 +545,7 @@ export class FormInputDialog {
             const name: string = 'e-wf-form-radio-' + String(field.name || Math.random()).replace(/\W/g, '_');
             const options: WorkflowChoiceOption[] = FormInputDialog.optionsOf(field);
             const entries: ChoiceEntry[] = options.map((opt: WorkflowChoiceOption): ChoiceEntry => {
-                const item: HTMLLabelElement = document.createElement('label');
+                const item: HTMLDivElement = document.createElement('div');
                 item.className = 'e-wf-form-input-choice-item';
                 const input: HTMLInputElement = document.createElement('input');
                 input.type = 'radio';

@@ -206,7 +206,7 @@ export class ShowHide {
                 !this.parent.selectionSettings.persistSelection) {
                 this.parent.clearSelection();
             }
-            if (this.parent.enableColumnVirtualization) {
+            if (this.parent.enableColumnVirtualization || this.parent.isColumnDomVirtualization()) {
                 this.parent.notify(events.refreshFrozenPosition, { isModeChg: true });
             } else {
                 if ((this.parent.isFrozenGrid() || this.parent.enableColumnSpan) && columns.length) {

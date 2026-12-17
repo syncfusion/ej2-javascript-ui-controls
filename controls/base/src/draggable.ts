@@ -1002,7 +1002,7 @@ export class Draggable extends Base<HTMLElement> implements INotifyPropertyChang
         this.setGlobalDroppables(true);
         document.body.classList.remove('e-prevent-select');
     }
-      /**
+    /**
      * Handles ESC key press during active drag to cancel the drag operation.
      * Restores element to original position and delegates to intDragStop for cleanup.
      * @param {KeyboardEvent} evt - The keyboard event from ESC key press
@@ -1028,7 +1028,7 @@ export class Draggable extends Base<HTMLElement> implements INotifyPropertyChang
                     });
                 }
             }
-            
+
             // Create synthetic mouse event to satisfy intDragStop signature
             // intDragStop expects MouseEvent & TouchEvent with specific properties
             // Add isCancelled flag to prevent drop operation

@@ -6,5 +6,5 @@
 /**
  * @private
  */
-export { DetachedObjectError, DocxError, InvalidArgumentError, IoError, MarkupCompatibilityError, PackageError, SecurityError, UnsupportedContentError, XmlError } from './docx-error';
+export { DetachedObjectError, DocxError, InvalidArgumentError, InvalidPasswordError, IoError, MarkupCompatibilityError, PackageError, SecurityError, UnsupportedContentError, XmlError } from './docx-error';
 export { DocxErrorCode } from './error-codes';

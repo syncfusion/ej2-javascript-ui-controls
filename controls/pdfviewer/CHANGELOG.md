@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+## 36.1.28 (2026-12-17)
+
+### PDF Viewer
+
+#### Features
+
+- `#I254523`, `#I530035` - PDF Layer Support - Added support for PDF Layers (Optional Content Groups), enabling users to view, organize, and manage layers through a dedicated Layer View panel. Users can control layer visibility, modify layer properties, configure print settings, and perform layer operations such as add, remove, rename, and reorder. The feature supports hierarchical layer groups, annotation to layer assignment, layer events, and programmatic layer management APIs. Layer state information, including visibility, order, lock state, and print settings, is preserved during save and reload operations. Layer rendering is maintained through `PDFium` based rendering, ensuring consistent behavior across viewing, editing, printing, saving, and export workflows.
+- Dropdown Field Format Actions Support - Added support for Adobe `AcroForm` dropdown field format actions, including Number, Percentage, Special, and Arbitrary Mask formats. Dropdown values are now validated and formatted according to the configured action settings, with support for loading, saving, and processing Adobe Form Helper scripts. The implementation uses a typed action model and preserves document security by restricting arbitrary JavaScript execution
+- `Polyline` Annotation Support - Added support for `Polyline` annotations, enabling users to create and edit open path annotations consisting of multiple connected line segments. The feature includes vertex editing, annotation movement, customizable line ending styles, stroke color, fill color, thickness, opacity, and dash patterns. `Polyline` annotations are fully integrated with the annotation toolbar, undo and redo operations, comment panel, JSON and XFDF `import/export`, and save and reload workflows.
+
+#### Bug Fixes
+
+- `#I894083` - Resolved an issue where FreeText annotations did not resize properly when `enableAutoFit` was enabled.
+- `#I894790` - Fixed an issue where text search did not work properly to find occurrences when `extractTextOption` was set to `None`.
+- `#I895441` - Resolved an issue where pressing the Escape key outside the PDF Viewer incorrectly focused the viewer container.
+- `#I895452` - Resolved an issue where hidden Signature and Stamp file input elements caused horizontal scrolling on narrow viewports.
+- `#I896153` - Resolved an issue where a read-only PDF Viewer disabled form fields in other PDF Viewer instances on the same page.
+- `#I896156` - Resolved an issue where a script error occurred when clicking `Create` after opening a Signature field dialog using the Enter key.
+- `#I896158` - Fixed an issue where the PDF Viewer annotation toolbar Signature button had an incorrect accessible name.
+- `#I897410` - Resolved an issue where a script error occurred when saving an initial in Type Only mode.
+
+#### Breaking Changes
+
+- The built-in `WebMCP` support is removed from the PDF Viewer. The `enableWebMcp` and `webMcpSettings` properties, the `beforeWebMcpToolExecute` event, the `getWebMcpTools` method, the `WebMcpPdfViewer` and `PdfViewerWebMcpSettings` classes, and the `WebMcpTool` and `WebMcpToolExecuteEventArgs` interfaces no longer supported. Applications requiring `WebMCP` functionality should migrate to the `@syncfusion/ej2-webmcp` package.
+
 ## 35.2.17 (2026-12-08)
 
 ### PDF Viewer
@@ -97,8 +122,8 @@
 
 #### Features
 
-- `I339110`, `I377237`, `I422287`, `I586838`, `I864515` - Cloud Border and Dashed Border Support – Introduced Cloud Border and Dashed Border support for shape, measurement, and Free Text annotations in the PDF Viewer, enabling users to create and customize annotations with advanced border styles. This feature supports both UI-based and programmatic creation and modification of cloud and dashed borders through APIs, while preserving the configured border appearance during import, export, save, download, and reload operations.
-- `I243864`, `I359436` - Free Text `Callout` Annotation Support – Introduced Free Text `Callout` Annotation support in the PDF Viewer, allowing users to create annotations where text is displayed within a text box and connected to a specific location in the document using a `callout` line. This feature supports annotation creation, editing, movement, resizing, and deletion, while ensuring consistent rendering and persistence across zooming, page rotation, save/load, download, and import/export operations.
+- `I339110`, `I377237`, `I422287`, `I586838`, `I864515` - Cloud Border and Dashed Border Support - Introduced Cloud Border and Dashed Border support for shape, measurement, and Free Text annotations in the PDF Viewer, enabling users to create and customize annotations with advanced border styles. This feature supports both UI-based and programmatic creation and modification of cloud and dashed borders through APIs, while preserving the configured border appearance during import, export, save, download, and reload operations.
+- `I243864`, `I359436` - Free Text `Callout` Annotation Support - Introduced Free Text `Callout` Annotation support in the PDF Viewer, allowing users to create annotations where text is displayed within a text box and connected to a specific location in the document using a `callout` line. This feature supports annotation creation, editing, movement, resizing, and deletion, while ensuring consistent rendering and persistence across zooming, page rotation, save/load, download, and import/export operations.
 
 #### Bug Fixes
 
@@ -166,10 +191,6 @@
 - `#I869149` - Resolved an issue where the modified comments were not updated properly after importing annotations.
 
 ## 34.2.6 (2026-09-01)
-
-### PDF Viewer
-
-#### Bug Fixes
 
 - `#I866090` - Fixed an issue where the saved signature was not displayed in the signature toolbar after clearing the signature from the signature dialog.
 

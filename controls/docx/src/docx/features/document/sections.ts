@@ -4,22 +4,25 @@ import { DetachedObjectError } from '../../core/errors/docx-error';
 import { WordDocument } from './document';
 
 /**
- * @private
  * Optional clone hook installed by the sections feature for {@link Sections.add}.
+ *
+ * @private
  */
 export type SectionPageSetupClone = (source: SectionPropertiesModel) => SectionPropertiesModel;
 
 /**
- * @private
  * Optional default page-setup factory (sections feature) so new sections always
  * receive a live {@link SectionPropertiesModel} while the feature is on.
+ *
+ * @private
  */
 export type SectionPageSetupSeed = () => SectionPropertiesModel;
 
 /**
- * @private
  * Hook run when a section is attached to a document through {@link Sections.add}, so features
  * (images) can re-register content cloned from another document.
+ *
+ * @private
  */
 export type SectionAttachHook = (section: Section, document: WordDocument) => void;
 
@@ -176,6 +179,27 @@ export class Sections implements Iterable<Section> {
     }
 
     /**
+     * Inserts a detached section (for example a clone) at `index`, applying the same attach rules as {@link Sections.add}.
+     *
+     * @param {number} index - Insert-before index; `count` appends.
+     * @param {Section} section - The detached section.
+     * @returns {Section} The inserted section.
+     * @private
+     */
+    insertExisting(index: number, section: Section): Section {
+        if (index < 0 || index > this.list.length) {
+            throw new RangeError(`Section index ${String(index)} is out of range`);
+        }
+        this.list.splice(index, 0, section);
+        section.bindDocument(this.document);
+        if (sectionAttachHook !== undefined) {
+            sectionAttachHook(section, this.document);
+        }
+        this.rebuildIndexProperties();
+        return section;
+    }
+
+    /**
      * Clones every section of this collection, in order, into `destination`.
      * Source sections are never added to the destination.
      *
@@ -274,10 +298,11 @@ export class Sections implements Iterable<Section> {
     }
 
     /**
+     * Replace section list after load partition (single-section bridge today).
+     *
      * @param {ReadonlyArray<Section>} sections - The sections.
      * @returns {void} Nothing is returned.
      * @private
-     * Replace section list after load partition (single-section bridge today).
      */
     replaceAll(sections: ReadonlyArray<Section>): void {
         if (sections.length < 1) {

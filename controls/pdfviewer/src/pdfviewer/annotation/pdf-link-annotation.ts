@@ -1,14 +1,23 @@
+import { IAnnotationBoundsContract } from './annotation-contracts';
+import { setSerializedMember } from './annotation-contracts';
 import {
     PdfViewer, PdfViewerBase, IRectangle, IPageAnnotations, IPoint,
-    AnnotationType, IAnnotation,
+    AnnotationType, IAnnotationItem,
     PdfAnnotationBaseModel,
-    PdfAnnotationBase
+    PdfAnnotationBase,
+    DocumentLinkSettings,
+    WebLinkSettings,
+    LinkAnnotationBase,
+    IPopupAnnotation,
+    ISize,
+    AnnotBoundsBase,
+    AnnotationsSettings
 } from '../../index';
 import { isNullOrUndefined, createElement, Browser, isBlazor } from '@syncfusion/ej2-base';
 import { cloneObject } from '../drawing/drawing-util';
 import { LinkAnnotation } from './link-annotation';
 import { Dialog } from '@syncfusion/ej2-popups';
-import { ColorPicker, Slider } from '@syncfusion/ej2-inputs';
+import { ChangeEventArgs, ColorPicker, ColorPickerEventArgs, Slider } from '@syncfusion/ej2-inputs';
 import { Button, RadioButton } from '@syncfusion/ej2-buttons';
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import { AnnotationStatus } from '../base/pdfviewer-utlis';
@@ -17,7 +26,7 @@ import { AnnotationStatus } from '../base/pdfviewer-utlis';
  * @hidden
  * Interface for Link Annotation - Matches the storage structure used by annotation system
  */
-export interface ILinkAnnotation extends IAnnotation {
+export interface ILinkAnnotation extends IAnnotationItem {
     id: string;
     annotationType?: 'Link';
     pageNumber: number;
@@ -89,6 +98,18 @@ export class PdfLinkAnnotation {
     private linkDialogEditAnnotName: string = null;
     private linkDialogEditPageIndex: number = -1;
     private linkDialogEditIsUrl: boolean = true;
+    /**
+     * Tracks whether the page-number input in the Insert/Edit Link dialog currently
+     * holds a valid destination page. Used to short-circuit the Insert/Update action
+     * before any annotation is primed/updated with an out-of-range page index.
+     * @private
+     */
+    private isLinkDialogPageValid: boolean = true;
+    /**
+     * Stable id used to remove the inline error label rendered beneath the page input.
+     * @private
+     */
+    private linkDialogPageErrorId: string = 'linkDialogPageRangeError';
     private linkDialogEditUrl: string = '';
     private linkDialogEditPageNumber: number;
     private linkDialogEditX: number;
@@ -128,23 +149,33 @@ export class PdfLinkAnnotation {
     }
 
     /**
-     * @param {any} options - It describes about the annotation
+     * @param {DocumentLinkSettings | WebLinkSettings} options - It describes about the annotation
      * @param {IPoint} offset - It describes about the offset value of annotation
      * @private
      * @returns {Object} - Object
      */
-    public updateAddAnnotationDetails(options: any, offset: IPoint): Object {
+    public updateAddAnnotationDetails(options: DocumentLinkSettings | WebLinkSettings, offset: IPoint): Object {
         if (!options) {
-            options = { offset: { x: 10, y: 10 }, pageNumber: 0, width: undefined, height: undefined };
+            options = { offset: { x: 10, y: 10 }, pageNumber: 0, width: undefined, height: undefined } as
+                DocumentLinkSettings | WebLinkSettings;
             offset = options.offset;
         }
         else if (!options.offset) { offset = { x: 10, y: 10 }; }
         else { offset = options.offset; }
+        // Validate destination page index for programmatic document links
+        if (!isNullOrUndefined((options as DocumentLinkSettings).destinationPageIndex)) {
+            const sourcePageIndex: number = (options.pageNumber ? options.pageNumber : 1) - 1;
+
+            if ((options as DocumentLinkSettings).destinationPageIndex < 0 ||
+                (options as DocumentLinkSettings).destinationPageIndex >= this.pdfViewer.pageCount) {
+                (options as DocumentLinkSettings).destinationPageIndex = sourcePageIndex;
+            }
+        }
         const annotationName: string = this.pdfViewer.annotation.createGUID();
         options.width = options.width ? options.width : 150;
         options.height = options.height ? options.height : 75;
-        const linkAnnotation: any = [];
-        const annotation: any = {
+        const linkAnnotation: Object[] = [];
+        const annotation: Object = {
             AnnotName: annotationName,
             AnnotType: 'link',
             Bounds: {
@@ -155,13 +186,15 @@ export class PdfLinkAnnotation {
                     IsEmpty: false, Width: options.width
                 }
             },
-            DestinationPageIndex: options.destinationPageIndex,
+            DestinationPageIndex: (options as DocumentLinkSettings).destinationPageIndex,
             DestinationLocation: {
-                X: !isNullOrUndefined(options.destinationLocation) ? options.destinationLocation.x : null,
-                Y: !isNullOrUndefined(options.destinationLocation) ? options.destinationLocation.y : null
+                X: !isNullOrUndefined((options as DocumentLinkSettings).destinationLocation) ?
+                    (options as DocumentLinkSettings).destinationLocation.x : null,
+                Y: !isNullOrUndefined((options as DocumentLinkSettings).destinationLocation) ?
+                    (options as DocumentLinkSettings).destinationLocation.y : null
             },
-            ZoomValue: options.zoomValue,
-            Url: options.url,
+            ZoomValue: (options as DocumentLinkSettings).zoomValue,
+            Url: (options as WebLinkSettings).url,
             StrokeColor: options.strokeColor ? options.strokeColor : '#0A7EE4',
             Thickness: options.thickness ? options.thickness : 1,
             Subject: options.subject ? options.subject : 'Link',
@@ -172,28 +205,29 @@ export class PdfLinkAnnotation {
     }
 
     /**
-     * @param {any} linkAnnotations - It describes about the link annotation
+     * @param {ILinkAnnotation[]} linkAnnotations - It describes about the link annotation
      * @param {number} pageNumber - It describes about the page number
      * @param {boolean} isImportAcion - It describes about import action
      * @param {boolean} isAnnotOrderAction - It describes about the isAnnotOrderAction
      * @private
      * @returns {void} - void
      */
-    public renderLinkAnnotations(linkAnnotations: any, pageNumber: number, isImportAcion?: boolean, isAnnotOrderAction?: boolean): void {
+    public renderLinkAnnotations(linkAnnotations: ILinkAnnotation[] | PdfAnnotationBaseModel[], pageNumber: number,
+                                 isImportAcion?: boolean, isAnnotOrderAction?: boolean): void {
         if (linkAnnotations) {
             if (linkAnnotations.length >= 1) {
                 if (!this.pdfViewerBase.clientSideRendering) {
                     return;
                 }
-                const linkAnnots: any[] = this.pdfViewer.annotation.getStoredAnnotations(
+                const linkAnnots: ILinkAnnotation[] = this.pdfViewer.annotation.getStoredAnnotations(
                     pageNumber,
                     linkAnnotations,
                     '_annotations_link'
-                );
+                ) as ILinkAnnotation[];
                 if (!linkAnnots || isAnnotOrderAction || isImportAcion) {
                     for (let i: number = 0; i < linkAnnotations.length; i++) {
-                        const annotation: any = linkAnnotations[parseInt(i.toString(), 10)];
-                        const annotId: string = annotation.id || annotation.Id || ('link' + (++this.linkAnnotationCount));
+                        const annotation: LinkAnnotationBase = linkAnnotations[parseInt(i.toString(), 10)] as LinkAnnotationBase;
+                        const annotId: string = (annotation as {id?: string}).id || (annotation as {Id?: string}).Id || ('link' + (++this.linkAnnotationCount));
 
                         // Extract bounds values
                         let boundLeft: number = 0;
@@ -201,11 +235,11 @@ export class PdfLinkAnnotation {
                         let boundWidth: number = 100;
                         let boundHeight: number = 50;
 
-                        if (annotation.bounds) {
-                            boundLeft = annotation.bounds.left || 0;
-                            boundTop = annotation.bounds.top || 0;
-                            boundWidth = annotation.bounds.width || 100;
-                            boundHeight = annotation.bounds.height || 50;
+                        if ((annotation as PdfAnnotationBaseModel).bounds) {
+                            boundLeft = (annotation as PdfAnnotationBaseModel).bounds.left || 0;
+                            boundTop = (annotation as PdfAnnotationBaseModel).bounds.top || 0;
+                            boundWidth = (annotation as PdfAnnotationBaseModel).bounds.width || 100;
+                            boundHeight = (annotation as PdfAnnotationBaseModel).bounds.height || 50;
                         } else if (annotation.Bounds) {
                             boundLeft = annotation.Bounds.X || annotation.Bounds.x || 0;
                             boundTop = annotation.Bounds.Y || annotation.Bounds.y || 0;
@@ -247,7 +281,10 @@ export class PdfLinkAnnotation {
                             strokeColor: this.pdfViewer.annotation.rgbaToHex(annotation.StrokeColor),
                             thickness: annotation.Thickness,
                             subject: annotation.Subject,
-                            status: !isNullOrUndefined(annotation.Status) ? annotation.Status : status
+                            status: !isNullOrUndefined((annotation as {Status?: AnnotationStatus}).Status) ?
+                                (annotation as {Status?: AnnotationStatus}).Status : status,
+                            customData: (annotation as {CustomData?: Object}).CustomData,
+                            isPrint: (annotation as {IsPrint?: boolean}).IsPrint
                         };
                         const annot: PdfAnnotationBaseModel = {
                             id: annotId, annotationIndex: annotation.AnnotationIndex, shapeAnnotationType: 'Link', annotName: linkAnnotation.annotName,
@@ -263,29 +300,31 @@ export class PdfLinkAnnotation {
                             zoomValue: linkAnnotation.zoomValue,
                             url: linkAnnotation.url,
                             pageIndex: linkAnnotation.pageNumber,
-                            status: !isNullOrUndefined(annotation.Status) ? annotation.Status : status
+                            status: !isNullOrUndefined((annotation as {Status?: AnnotationStatus}).Status) ?
+                                (annotation as {Status?: AnnotationStatus}).Status : status
                         };
                         const addedAnnot: PdfAnnotationBaseModel = this.pdfViewer.add(annot as PdfAnnotationBase);
                         // Store annotation in the annotation collection
                         this.pdfViewer.annotation.storeAnnotations(pageNumber, linkAnnotation, '_annotations_link', isImportAcion);
                         this.renderLinkElement(linkAnnotation, pageNumber, annotId);
                         if (this.isAddAnnotationProgramatically) {
-                            const settings: any = {
+                            const settings: AnnotationsSettings = {
                                 opacity: annot.opacity, strokeColor: annot.strokeColor, thickness: annot.thickness,
                                 width: annot.bounds.width, height: annot.bounds.height
                             };
                             this.pdfViewer.annotation.addAction(annot.pageIndex, null , annot as PdfAnnotationBase, 'Addition', '', annot as PdfAnnotationBase, annot);
-                            this.pdfViewer.fireAnnotationAdd(annot.pageIndex, annot.annotName, annotation.ShapeAnnotationType,
+                            this.pdfViewer.fireAnnotationAdd(annot.pageIndex, annot.annotName,
+                                                             annotation.ShapeAnnotationType as AnnotationType,
                                                              annot.bounds, settings);
                         }
                     }
                 }
             }
-            else if (linkAnnotations.shapeAnnotationType) {
-                const annotationObject: ILinkAnnotation = this.createAnnotationObject(linkAnnotations);
+            else if ((linkAnnotations as PdfAnnotationBaseModel).shapeAnnotationType) {
+                const annotationObject: ILinkAnnotation = this.createAnnotationObject(linkAnnotations as PdfAnnotationBaseModel);
                 this.pdfViewer.annotationModule.storeAnnotations(pageNumber, annotationObject, '_annotations_link', isImportAcion);
                 this.renderLinkElement(annotationObject, pageNumber, annotationObject.id);
-                this.pdfViewer.annotationModule.triggerAnnotationAdd(linkAnnotations);
+                this.pdfViewer.annotationModule.triggerAnnotationAdd(linkAnnotations  as PdfAnnotationBaseModel);
             }
         }
     }
@@ -319,7 +358,8 @@ export class PdfLinkAnnotation {
             destinationLocation: destinationBounds as IPoint, zoomValue: annotationModel.zoomValue,
             strokeColor: annotationModel.strokeColor, annotName: annotationName, url: annotationModel.url,
             thickness: annotationModel.thickness, pageNumber: annotationModel.pageIndex,
-            bounds: bound, status: AnnotationStatus.NewlyAdded
+            bounds: bound, status: AnnotationStatus.NewlyAdded, customData: annotationModel.customData,
+            isPrint: annotationModel.isPrint
         };
     }
 
@@ -337,8 +377,8 @@ export class PdfLinkAnnotation {
         }
 
         if (!isNullOrUndefined(linkAnnotation.url) && linkAnnotation.url.trim() !== '') {
-            const rect: any = linkAnnotation.bounds;
-            const hyperlinksBounds: any = {
+            const rect: IRectangle = linkAnnotation.bounds;
+            const hyperlinksBounds: PdfLinkBounds = {
                 Left: rect.left,
                 Top: rect.top,
                 Width: rect.width,
@@ -346,20 +386,20 @@ export class PdfLinkAnnotation {
             };
             linkAnnotationModule.renderWebLink(
                 [linkAnnotation.url],
-                [hyperlinksBounds],
+                [hyperlinksBounds] as unknown as number[],
                 pageNumber,
                 idPrefix
             );
         } else if (!isNullOrUndefined(linkAnnotation.destinationPageIndex)) {
-            const rect: any = linkAnnotation.bounds;
-            const linkAnnotationBounds: any = {
+            const rect: IRectangle = linkAnnotation.bounds;
+            const linkAnnotationBounds: PdfLinkBounds = {
                 Left: rect.left,
                 Top: rect.top,
                 Width: rect.width,
                 Height: rect.height
             };
             const destPageIndex: number = linkAnnotation.destinationPageIndex;
-            const destPageSize: any = this.pdfViewerBase.pageSize[parseInt(destPageIndex.toString(), 10)];
+            const destPageSize: ISize = this.pdfViewerBase.pageSize[parseInt(destPageIndex.toString(), 10)];
             const destPageHeight: number = destPageSize ? destPageSize.height : 0;
             const topDownY: number = linkAnnotation.destinationLocation && linkAnnotation.destinationLocation.y !== undefined ?
                 linkAnnotation.destinationLocation.y : 0;
@@ -367,7 +407,7 @@ export class PdfLinkAnnotation {
             const annotationX: number = linkAnnotation.destinationLocation && linkAnnotation.destinationLocation.x !== undefined ?
                 linkAnnotation.destinationLocation.x : 0;
             linkAnnotationModule.renderDocumentLink(
-                [linkAnnotationBounds],
+                [linkAnnotationBounds] as unknown as number[],
                 [destPageIndex],
                 [annotationY],
                 pageNumber,
@@ -376,15 +416,15 @@ export class PdfLinkAnnotation {
                 idPrefix
             );
         } else {
-            const rect: any = linkAnnotation.bounds;
-            const placeholderBounds: any = {
+            const rect: IRectangle = linkAnnotation.bounds;
+            const placeholderBounds: PdfLinkBounds = {
                 Left: rect.left,
                 Top: rect.top,
                 Width: rect.width,
                 Height: rect.height
             };
             linkAnnotationModule.renderEmptyLink(
-                placeholderBounds,
+                placeholderBounds as unknown as number[],
                 pageNumber,
                 idPrefix
             );
@@ -392,19 +432,21 @@ export class PdfLinkAnnotation {
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {LinkAnnotationBase} annotation - It describes about the annotation
      * @param {number} pageNumber - It describes about the page number
      * @private
-     * @returns {any} - any
+     * @returns {void} - void
      */
-    public saveImportedlinkAnnotations(annotation: any, pageNumber: number): any {
+    public saveImportedlinkAnnotations(annotation: LinkAnnotationBase, pageNumber: number): void {
         let annotationObject: ILinkAnnotation = null;
-        const left: number = !isNullOrUndefined(annotation.destinationLocation) ?
-            (!isNullOrUndefined(annotation.destinationLocation.X) ? annotation.destinationLocation.X :
-                annotation.destinationLocation.x) : undefined;
-        const top: number = !isNullOrUndefined(annotation.destinationLocation) ?
-            (!isNullOrUndefined(annotation.destinationLocation.Y) ? annotation.destinationLocation.Y :
-                annotation.destinationLocation.y) : undefined;
+        const linkAnnotation: LinkAnnotationBase = annotation;
+        const destinationLocation: IAnnotationBoundsContract = linkAnnotation.destinationLocation;
+        const left: number = !isNullOrUndefined(linkAnnotation.destinationLocation) ?
+            (!isNullOrUndefined(destinationLocation.X) ? destinationLocation.X :
+                linkAnnotation.destinationLocation.x) : undefined;
+        const top: number = !isNullOrUndefined(linkAnnotation.destinationLocation) ?
+            (!isNullOrUndefined(destinationLocation.Y) ? destinationLocation.Y :
+                linkAnnotation.destinationLocation.y) : undefined;
         annotationObject = {
             id: 'link', shapeAnnotationType: annotation.ShapeAnnotationType, subject: annotation.Subject, pageNumber: pageNumber, strokeColor: annotation.StrokeColor, thickness: annotation.Thickness,
             bounds: {
@@ -417,7 +459,8 @@ export class PdfLinkAnnotation {
             },
             zoomValue: annotation.ZoomValue,
             url: annotation.Url, status: annotation.status,
-            annotationIndex: annotation.AnnotationIndex
+            annotationIndex: annotation.AnnotationIndex,
+            customData: annotation.CustomData, isPrint: annotation.IsPrint
         };
         this.pdfViewer.annotationModule.storeAnnotations(pageNumber, annotationObject, '_annotations_link', true);
     }
@@ -428,7 +471,8 @@ export class PdfLinkAnnotation {
      */
     public saveLinkAnnotations(): string {
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_link');
-        const annotations: Array<any> = [];
+        // One list of link annotations per page.
+        const annotations: ILinkAnnotation[][] = [];
         for (let j: number = 0; j < this.pdfViewerBase.pageCount; j++) {
             annotations[parseInt(j.toString(), 10)] = [];
         }
@@ -439,7 +483,9 @@ export class PdfLinkAnnotation {
                 const pageAnnotationObject: IPageAnnotations = annotationCollection[parseInt(i.toString(), 10)];
                 if (pageAnnotationObject) {
                     for (let z: number = 0; pageAnnotationObject.annotations.length > z; z++) {
-                        if (!this.pdfViewerBase.checkFormFieldCollection(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].id)) {
+                        const linkAnnotation: ILinkAnnotation =
+                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)] as ILinkAnnotation;
+                        if (!this.pdfViewerBase.checkFormFieldCollection(linkAnnotation.id)) {
                             if (this.pdfViewer.printModule && this.pdfViewer.printModule.canPrint &&
                                 pageAnnotationObject.annotations[parseInt(z.toString(), 10)].isPrint === false) {
                                 pageAnnotationObject.annotations.splice(parseInt(z.toString(), 10), 1);
@@ -447,31 +493,31 @@ export class PdfLinkAnnotation {
                                 continue;
                             }
                             if (this.pdfViewerBase.isJsonExported) {
-                                const pageDetails: any = this.pdfViewerBase.pageSize[pageAnnotationObject.pageIndex];
+                                const pageDetails: ISize = this.pdfViewerBase.pageSize[pageAnnotationObject.pageIndex];
                                 if (pageDetails) {
                                     pageAnnotationObject.annotations[parseInt(z.toString(), 10)].annotationRotation =
                                         pageDetails.rotation;
                                 }
                             }
-                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds =
-                                JSON.stringify(this.pdfViewer.annotation.getBounds(pageAnnotationObject.
-                                    annotations[parseInt(z.toString(), 10)].bounds, pageAnnotationObject.pageIndex));
-                            if (!isNullOrUndefined(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].destinationLocation) &&
-                                !isNullOrUndefined(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].destinationPageIndex)) {
-                                pageAnnotationObject.annotations[parseInt(z.toString(), 10)].destinationLocation =
-                                    JSON.stringify(this.pdfViewer.annotation.getLocation(pageAnnotationObject.
-                                        annotations[parseInt(z.toString(), 10)].destinationLocation, pageAnnotationObject.
-                                        annotations[parseInt(z.toString(), 10)].destinationPageIndex));
+                            setSerializedMember(linkAnnotation, 'bounds',
+                                                JSON.stringify(this.pdfViewer.annotation.getBounds(
+                                                    linkAnnotation.bounds, pageAnnotationObject.pageIndex)));
+                            if (!isNullOrUndefined(linkAnnotation.destinationLocation) &&
+                                !isNullOrUndefined(linkAnnotation.destinationPageIndex)) {
+                                setSerializedMember(linkAnnotation, 'destinationLocation',
+                                                    JSON.stringify(this.pdfViewer.annotation.getLocation(
+                                                        linkAnnotation.destinationLocation, linkAnnotation.destinationPageIndex)));
                             }
                             const strokeColorString: string = pageAnnotationObject.annotations[parseInt(z.toString(), 10)].strokeColor;
                             pageAnnotationObject.annotations[parseInt(z.toString(), 10)].strokeColor =
                                 JSON.stringify(this.getRgbCode(strokeColorString));
                         } else {
-                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)] = '';
+                            // Marks the entry for removal by the filter below.
+                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)] = null;
                         }
                     }
-                    pageAnnotationObject.annotations = pageAnnotationObject.annotations.filter((item: any) => item);
-                    newArray = pageAnnotationObject.annotations;
+                    pageAnnotationObject.annotations = pageAnnotationObject.annotations.filter((item: IAnnotationItem) => item);
+                    newArray = pageAnnotationObject.annotations as ILinkAnnotation[];
                 }
                 annotations[pageAnnotationObject.pageIndex] = newArray;
             }
@@ -480,7 +526,7 @@ export class PdfLinkAnnotation {
         return JSON.stringify(annotations);
     }
 
-    private getRgbCode(colorString: string): any {
+    private getRgbCode(colorString: string): Object {
         // eslint-disable-next-line
         if (!colorString.match(/#([a-z0-9]+)/gi) && !colorString.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*(\d+(?:\.\d+)?))?\)$/)) {
             colorString = this.pdfViewer.annotationModule.nameToHash(colorString);
@@ -601,7 +647,7 @@ export class PdfLinkAnnotation {
         if (isNullOrUndefined(index) || !storeObject[parseInt(index.toString(), 10)]) {
             return null;
         }
-        const annotations: ILinkAnnotation[] = storeObject[parseInt(index.toString(), 10)].annotations;
+        const annotations: IAnnotationItem[] = storeObject[parseInt(index.toString(), 10)].annotations;
         if (!annotations || annotations.length === 0) {
             return null;
         }
@@ -610,9 +656,9 @@ export class PdfLinkAnnotation {
         // used by getAnnotations() in this module.
         const targetAnnotName: string = annotation.annotName || annotation.annotationId || annotation.id;
         for (let i: number = 0; i < annotations.length; i++) {
-            const stored: ILinkAnnotation = annotations[parseInt(i.toString(), 10)];
-            if (stored && ((stored as any).annotName === targetAnnotName || stored.id === targetAnnotName)) {
-                return stored;
+            const stored: IAnnotationItem = annotations[parseInt(i.toString(), 10)];
+            if (stored && (stored.annotName === targetAnnotName || stored.id === targetAnnotName)) {
+                return stored as ILinkAnnotation;
             }
         }
         return null;
@@ -639,7 +685,7 @@ export class PdfLinkAnnotation {
         if (isNullOrUndefined(index) || !storeObject[parseInt(index.toString(), 10)]) {
             return;
         }
-        const annotations: ILinkAnnotation[] = storeObject[parseInt(index.toString(), 10)].annotations;
+        const annotations: ILinkAnnotation[] = storeObject[parseInt(index.toString(), 10)].annotations as ILinkAnnotation[];
         if (!annotations || annotations.length === 0) {
             return;
         }
@@ -654,28 +700,28 @@ export class PdfLinkAnnotation {
      * Delete a link annotation from the store and the DOM by its annotName (annotation ID).
      * Removes the entry from _annotations_link, clears the <a> elements for the page,
      * and re-renders remaining link annotations.
-     * @param {any} annotation - annotation
+     * @param {PdfAnnotationBaseModel} annotation - annotation
      * @returns {void} - true if a matching annotation was found and deleted, false otherwise.
      * @private
      */
-    public deleteLinkAnnotationById(annotation: any): void {
-        const pageAnnotations: any = this.getAnnotations(annotation.pageIndex, null);
+    public deleteLinkAnnotationById(annotation: PdfAnnotationBaseModel): void {
+        const pageAnnotations: IAnnotationItem[] = this.getAnnotations(annotation.pageIndex, null) as IAnnotationItem[];
         if (pageAnnotations !== null) {
             for (let i: number = 0; i < pageAnnotations.length; i++) {
                 if (pageAnnotations[parseInt(i.toString(), 10)].annotName === annotation.annotName) {
-                    this.pdfViewer.annotation.undoCommentsElement.push(pageAnnotations[parseInt(i.toString(), 10)]);
+                    this.pdfViewer.annotation.undoCommentsElement.push(pageAnnotations[parseInt(i.toString(), 10)] as IPopupAnnotation);
                 }
             }
         }
         this.pdfViewer.annotationModule.updateImportAnnotationCollection(annotation, annotation.pageIndex, 'linkAnnotation');
-        const undoElement: any = this.modifyInCollection(annotation, 'delete');
+        const undoElement: ILinkAnnotation = this.modifyInCollection(annotation, 'delete');
         this.pdfViewer.annotation.addAction(annotation.pageIndex, null, annotation, 'Link Delete', '', undoElement, annotation);
         this.pdfViewer.annotationModule.updateAnnotationCollection(annotation);
         this.pdfViewer.remove(annotation);
         this.pdfViewer.renderDrawing();
         this.pdfViewer.clearSelection(annotation.pageIndex);
         this.pdfViewerBase.updateDocumentEditedProperty(true);
-        this.pdfViewer.fireAnnotationRemove(annotation.pageIndex, annotation.annotationId, 'Link', annotation.bounds);
+        this.pdfViewer.fireAnnotationRemove(annotation.pageIndex, (annotation as IAnnotationItem).annotationId, 'Link', annotation.bounds);
         if (this.pdfViewer.toolbarModule) {
             this.pdfViewer.toolbarModule.updateUndoRedoButtons();
         }
@@ -692,18 +738,18 @@ export class PdfLinkAnnotation {
      * @param {string} property - property
      * @param {number} pageNumber - pageNumber
      * @private
-     * @returns {any} - any
+     * @returns {ILinkAnnotation} - ILinkAnnotation
      */
-    public modifyInCollection(annotation: PdfAnnotationBaseModel, property: string, pageNumber?: number): any {
+    public modifyInCollection(annotation: PdfAnnotationBaseModel, property: string, pageNumber?: number): ILinkAnnotation {
         let currentAnnotObject: ILinkAnnotation = null;
         const pageIndex: number = !isNullOrUndefined(pageNumber) ? pageNumber : annotation.pageIndex;
-        const pageAnnotations: ILinkAnnotation[] = this.getAnnotations(pageIndex, null);
+        const pageAnnotations: ILinkAnnotation[] = this.getAnnotations(pageIndex, null) as ILinkAnnotation[];
         if (pageAnnotations != null && annotation) {
             for (let i: number = 0; i < pageAnnotations.length; i++) {
                 const storedAnnot: ILinkAnnotation = pageAnnotations[parseInt(i.toString(), 10)];
                 if (annotation.id === storedAnnot.id ||
                     (annotation.annotName && (annotation.annotName === storedAnnot.annotName ||
-                        annotation.annotName === (storedAnnot as any).annotationId))) {
+                        annotation.annotName === (storedAnnot as IAnnotationItem).annotationId))) {
                     if (property === 'bounds') {
                         this.pdfViewerBase.isBounds =
                             this.pdfViewerBase.boundsCalculation(pageAnnotations[parseInt(i.toString(), 10)].bounds,
@@ -759,8 +805,8 @@ export class PdfLinkAnnotation {
         return currentAnnotObject;
     }
 
-    private getAnnotations(pageIndex: number, linkAnnotations: any[]): any[] {
-        let annotationCollection: any[];
+    private getAnnotations(pageIndex: number, linkAnnotations: PdfAnnotationBaseModel[]): IAnnotationItem[] | PdfAnnotationBaseModel[] {
+        let annotationCollection: IAnnotationItem[] | PdfAnnotationBaseModel[];
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_link');
         if (storeObject) {
             const index: number = this.pdfViewer.annotationModule.getPageCollection(storeObject, pageIndex);
@@ -793,7 +839,7 @@ export class PdfLinkAnnotation {
      * @returns {void}
      */
     public addInCollection(pageNumber: number, annotationBase: ILinkAnnotation): void {
-        const pageAnnotations: ILinkAnnotation[] = this.getAnnotations(pageNumber, null);
+        const pageAnnotations: ILinkAnnotation[] = this.getAnnotations(pageNumber, null) as ILinkAnnotation[];
         if (pageAnnotations) {
             pageAnnotations.push(annotationBase);
         }
@@ -801,27 +847,28 @@ export class PdfLinkAnnotation {
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {LinkAnnotationBase} annotation - It describes about the annotation
      * @param {number} pageNumber - It describes about the page number
      * @private
-     * @returns {any} - any
+     * @returns {ILinkAnnotation} - ILinkAnnotation
      */
-    public updateLinkAnnotationCollections(annotation: any, pageNumber: number): any {
-        let annotationObject: any = null;
+    public updateLinkAnnotationCollections(annotation: LinkAnnotationBase, pageNumber: number): ILinkAnnotation {
+        let annotationObject: ILinkAnnotation = null;
         annotationObject = {
             id: 'link', shapeAnnotationType: annotation.ShapeAnnotationType, annotationIndex: annotation.AnnotationIndex,
             subject: annotation.Subject, strokeColor: annotation.StrokeColor,
-            thickness: annotation.Thickness, annotationId: annotation.AnnotName,
+            thickness: annotation.Thickness, annotationId: annotation.AnnotName, annotName: annotation.AnnotName,
             bounds: {
                 left: annotation.Bounds.X, top: annotation.Bounds.Y, width: annotation.Bounds.Width,
                 height: annotation.Bounds.Height, right: annotation.Bounds.Right, bottom: annotation.Bounds.Bottom
             },
             pageNumber: pageNumber, destinationLocation: {
                 x: !isNullOrUndefined(annotation.destinationLocation) ?
-                    annotation.destinationLocation.X : null, y: !isNullOrUndefined(annotation.destinationLocation) ?
+                    annotation.destinationLocation.X : null,
+                y: !isNullOrUndefined(annotation.destinationLocation) ?
                     annotation.destinationLocation.Y : null
             }, destinationPageIndex: annotation.DestinationPageIndex,
-            url: annotation.Url, zoomValue: annotation.ZoomValue
+            url: annotation.Url, zoomValue: annotation.ZoomValue, customData: annotation.CustomData, isPrint: annotation.IsPrint
         };
         return annotationObject;
     }
@@ -1134,6 +1181,13 @@ export class PdfLinkAnnotation {
         pageLabel.textContent = this.pdfViewer.localeObj.getConstant('Enter the Page number');
         this.linkDialogContentArea.appendChild(pageLabel);
 
+        // Dedicated row around the page input so the inline error label is
+        // anchored immediately below the input (not pushed past the
+        // Properties section). The validator appends the error label to
+        // `linkDialogPageInput.parentElement`, which is now this wrapper.
+        const pageRow: HTMLElement = createElement('div', {
+            className: 'e-pv-link-dialog-page-row'
+        });
         const pageInputEl: HTMLInputElement = createElement('input', {
             id: elementID + '_link_page_input',
             attrs: { type: 'text', placeholder: '1' }
@@ -1143,7 +1197,8 @@ export class PdfLinkAnnotation {
             (!isNullOrUndefined(this.linkDialogEditPageNumber) ?
                 String(this.linkDialogEditPageNumber) : '') : '';
         pageInputEl.addEventListener('input', this.onLinkDialogPageInputInput.bind(this));
-        this.linkDialogContentArea.appendChild(pageInputEl);
+        pageRow.appendChild(pageInputEl);
+        this.linkDialogContentArea.appendChild(pageRow);
         this.linkDialogPageInput = pageInputEl;
         // Properties heading
         const propertiesHeading: HTMLElement = createElement('div', {
@@ -1243,6 +1298,13 @@ export class PdfLinkAnnotation {
         pageLabel.textContent = this.pdfViewer.localeObj.getConstant('Enter the Page number');
         this.linkDialogContentArea.appendChild(pageLabel);
 
+        // Dedicated row around the page input so the inline error label is
+        // anchored immediately below the input (not pushed past the
+        // Properties section). The validator appends the error label to
+        // `linkDialogPageInput.parentElement`, which is now this wrapper.
+        const pageRow: HTMLElement = createElement('div', {
+            className: 'e-pv-link-dialog-page-row'
+        });
         const pageInputEl: HTMLInputElement = createElement('input', {
             id: elementID + '_link_page_input',
             attrs: { type: 'text', placeholder: '1' }
@@ -1252,7 +1314,8 @@ export class PdfLinkAnnotation {
             (!isNullOrUndefined(this.linkDialogEditPageNumber) ?
                 String(this.linkDialogEditPageNumber) : '') : '';
         pageInputEl.addEventListener('input', this.onLinkDialogPageInputInput.bind(this));
-        this.linkDialogContentArea.appendChild(pageInputEl);
+        pageRow.appendChild(pageInputEl);
+        this.linkDialogContentArea.appendChild(pageRow);
         this.linkDialogPageInput = pageInputEl;
         // Properties heading
         const propertiesHeading: HTMLElement = createElement('div', {
@@ -1493,13 +1556,13 @@ export class PdfLinkAnnotation {
         }
     }
 
-    private onLinkDialogStrokeColorChange(args: any): void {
+    private onLinkDialogStrokeColorChange(args: ColorPickerEventArgs): void {
         if (args && args.currentValue && args.currentValue.hex) {
             this.linkDialogStrokeColor = args.currentValue.hex;
         }
     }
 
-    private onLinkDialogThicknessChange(args: any): void {
+    private onLinkDialogThicknessChange(args: ChangeEventArgs): void {
         if (args && !isNullOrUndefined(args.value)) {
             this.linkDialogThickness = args.value as number;
         }
@@ -1513,6 +1576,56 @@ export class PdfLinkAnnotation {
         const sanitized: string = target.value.replace(/[^0-9]/g, '');
         if (sanitized !== target.value) {
             target.value = sanitized;
+        }
+        this.validateLinkDialogPageInput();
+    }
+
+    /**
+     * Validates the page-number input on the Insert/Edit Link dialog against the
+     * current document page count. Updates `isLinkDialogPageValid` and renders
+     * (or removes) the inline error label so the Insert/Update button can short-circuit
+     * when the user enters an out-of-range page.
+     *
+     * Mirrors the visual pattern used by the Redaction page-range dialog.
+     * @private
+     * @returns {void}
+     */
+    private validateLinkDialogPageInput(): void {
+        if (!this.linkDialogPageInput) {
+            return;
+        }
+        const rawValue: string = this.linkDialogPageInput.value.trim();
+        const pageCount: number = this.pdfViewer.pageCount;
+        const parsed: number = parseInt(rawValue, 10);
+        // Empty / non-numeric / out-of-range pages are all invalid.
+        const isValid: boolean = rawValue !== '' &&
+            !isNaN(parsed) &&
+            parsed >= 1 &&
+            parsed <= pageCount;
+        this.isLinkDialogPageValid = isValid;
+        const inputGroupWrapper: HTMLElement | null = this.linkDialogPageInput.closest('.e-input-group') as HTMLElement;
+        if (!isValid) {
+            this.linkDialogPageInput.classList.add('e-error');
+            if (inputGroupWrapper) {
+                inputGroupWrapper.classList.add('e-error');
+            }
+            if (!document.getElementById(this.linkDialogPageErrorId)) {
+                const errorLabel: HTMLElement = createElement('label', {
+                    className: 'e-error',
+                    id: this.linkDialogPageErrorId
+                });
+                errorLabel.textContent = this.pdfViewer.localeObj.getConstant('Invalid page range');
+                this.linkDialogPageInput.parentElement.appendChild(errorLabel);
+            }
+        } else {
+            this.linkDialogPageInput.classList.remove('e-error');
+            if (inputGroupWrapper) {
+                inputGroupWrapper.classList.remove('e-error');
+            }
+            const existingError: HTMLElement = document.getElementById(this.linkDialogPageErrorId);
+            if (existingError) {
+                existingError.remove();
+            }
         }
     }
 
@@ -1528,6 +1641,15 @@ export class PdfLinkAnnotation {
 
     private onLinkDialogInsertClick(): void {
         const isUrlMode: boolean = !!(this.linkDialogUrlRadio && this.linkDialogUrlRadio.checked);
+
+        // Block submit when DocumentLink mode has an out-of-range destination page,
+        // mirroring the Redaction page-range validation pattern.
+        if (!isUrlMode) {
+            this.validateLinkDialogPageInput();
+            if (!this.isLinkDialogPageValid) {
+                return;
+            }
+        }
 
         if (this.linkDialogEditMode) {
             // ── Edit existing link — update in-place, no draw tool ───────
@@ -1680,7 +1802,7 @@ export class PdfLinkAnnotation {
         strokeColor?: string,
         thickness?: number
     ): void {
-        const link: PdfAnnotationBase = (this.pdfViewer.nameTable as any)[`${annotName}`];
+        const link: PdfAnnotationBaseModel = (this.pdfViewer.nameTable)[`${annotName}`];
         if (!link) {
             return;
         }
@@ -1802,7 +1924,8 @@ export class PdfLinkAnnotation {
         if (isNullOrUndefined(annotName) || pageIndex < 0) {
             return;
         }
-        const annotation: any = this.pdfViewer.annotationCollection.find((annotation: any) => annotation.uniqueKey === annotName);
+        const annotation: IAnnotationItem = this.pdfViewer.annotations.find(
+            (annotation: IAnnotationItem) => annotation.uniqueKey === annotName);
         const annotationId: string = annotation ? annotation.annotationId : undefined;
         if (annotationId && this.pdfViewer.annotationModule) {
             this.pdfViewer.annotationModule.deleteAnnotationById(annotationId);
@@ -1866,8 +1989,8 @@ export class PdfLinkAnnotation {
         if (isNullOrUndefined(annotName) || pageIndex < 0) {
             return;
         }
-        const link: any = this.pdfViewer.annotationCollection.find(
-            (annotation: any) => annotation.uniqueKey === annotName
+        const link: IAnnotationItem = this.pdfViewer.annotations.find(
+            (annotation: IAnnotationItem) => annotation.uniqueKey === annotName
         );
         if (link && this.pdfViewer.annotationModule) {
             this.pdfViewer.annotationModule.selectAnnotation(link);
@@ -1900,7 +2023,8 @@ export class PdfLinkAnnotation {
     }
 
     private openLinkDialogForEdit(annotName: string, pageIndex: number): void {
-        const link: ILinkAnnotation = this.pdfViewer.annotationCollection.find((annotation: any) => annotation.uniqueKey === annotName);
+        const link: ILinkAnnotation = this.pdfViewer.annotations.find(
+            (annotation: ILinkAnnotation) => annotation.uniqueKey === annotName) as ILinkAnnotation;
         if (!link) {
             this.linkDialogEditMode = false;
             return;
@@ -2004,4 +2128,14 @@ export class PdfLinkAnnotation {
     public isLinkAnnotation(annotationType: string): boolean {
         return annotationType === 'Link';
     }
+}
+
+/**
+ * @hidden
+ */
+interface PdfLinkBounds {
+    Left: number;
+    Top: number;
+    Width: number;
+    Height: number;
 }

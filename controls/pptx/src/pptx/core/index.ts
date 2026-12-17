@@ -84,7 +84,10 @@ export {
     AddPictureOptions,
     PictureBounds,
     PictureDataInput,
-    ReplaceImageDataOptions
+    ReplaceImageDataOptions,
+    PictureCrop,
+    PictureImageInfo,
+    readImageInfo
 } from './pictures/index';
 export {
     DateTimeFormatType,
@@ -151,6 +154,19 @@ export {
     SolidFill,
     StyleMatrixReference,
     ShapeBounds,
+    AddFragmentOptions,
+    ShapeFragment,
+    ShapeFragmentKind,
+    ShapeFragmentLink,
+    ShapeFragmentMedia,
+    ShapeFragmentOptions,
+    AddLineOptions,
+    LineConnectorKind,
+    RemoveShapeOptions,
+    BoundsSource,
+    PlaceholderPrompt,
+    ResolvedBounds,
+    LinePoint,
     TextBoxBounds
 } from './shapes/index';
 export {

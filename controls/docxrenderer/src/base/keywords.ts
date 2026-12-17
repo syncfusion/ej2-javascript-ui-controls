@@ -24,6 +24,7 @@ export const cryptSpinCountProperty: string[] = ['cryptSpinCount', 'csc'];
 export const doNotUseHTMLParagraphAutoSpacingProperty: string[] = ['dontUseHTMLParagraphAutoSpacing', 'dhtml'];
 export const alignTablesRowByRowProperty: string[] = ['alignTablesRowByRow', 'atrr'];
 export const formFieldShadingProperty: string[] = ['formFieldShading', 'ffs'];
+export const hasRtfDefaultCharacterPropertiesProperty: string[] = ['hasRtfDefaultCharacterProperties', 'hrdcp'];
 export const lastParagraphMarkCopiedProperty: string[] = ['lastParagraphMarkCopied', 'lpmc'];
 export const footnotesProperty: string[] = ['footnotes', 'fn'];
 export const endnotesProperty: string[] = ['endnotes', 'en'];

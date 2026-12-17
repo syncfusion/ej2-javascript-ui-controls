@@ -341,6 +341,9 @@ export class FlatLayout {
             this.parent.isTabular = this.previousLayout === 'Tabular';
             this.parent.actionObj.actionName = events.layoutChange;
             this.parent.actionObj.actionInfo = { flatInfo: args.flatInfo };
+            if (this.parent.showFieldList && this.parent.fieldListModule && !this.parent.pivotFieldListModule) {
+                this.parent.notify(events.initSubComponent, {});
+            }
             this.parent.notify(events.initialLoad, {});
             this.parent.notify(events.initToolbar, {});
             return true;

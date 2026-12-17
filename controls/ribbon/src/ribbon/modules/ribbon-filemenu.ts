@@ -70,7 +70,6 @@ export class RibbonFileMenu {
         this.addFileMenuKeytip();
         this.sizeObserver = observeElementSize(this.ddbElement, () => { this.refreshWidth(); });
     }
-
     /**
      * Re-measures the file menu button and publishes it as `--fileMenuWidth` when it has a real size.
      *

@@ -128,6 +128,10 @@ export interface IMoveBlocksInteraction {
     isInteracted?: boolean;
     isUndoRedoAction?: boolean;
     isMovedUp?: boolean;
+    /**
+     * Explicit move direction. When omitted, direction is derived from layout.
+     */
+    isMovingUp?: boolean;
 }
 
 export interface ITransformBlockInteraction {

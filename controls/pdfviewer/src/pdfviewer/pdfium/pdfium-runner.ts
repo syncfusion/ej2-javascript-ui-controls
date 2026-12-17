@@ -10,6 +10,10 @@ export function PdfiumRunner(): void {
     let moduleLoaded: boolean = false;
     const FPDF: any = {};
     let readBlockPtr: any;
+    // Layer (optional content) support: names of hidden layers and per-page cache of layer object paths.
+    let hiddenLayers: string[] = [];
+    let layerObjectCache: any = {};
+    let layerScratch: any = null;
     // eslint-disable-next-line
     var pdfiumWindow: any = pdfiumWindow ? pdfiumWindow : {};
     let documentDetails: DocumentInfo;
@@ -110,6 +114,15 @@ export function PdfiumRunner(): void {
         (FPDF as any).GenerateContent = PDFiumModule.cwrap('FPDFPage_GenerateContent', 'number', ['number']);
         (FPDF as any).GetCropBox = PDFiumModule.cwrap('FPDFPage_GetCropBox', 'number', ['number', 'number', 'number', 'number', 'number']);
         (FPDF as any).GetMediaBox = PDFiumModule.cwrap('FPDFPage_GetMediaBox', 'number', ['number', 'number', 'number', 'number', 'number']);
+        // Layer (optional content) support
+        (FPDF as any).GetObjectType = PDFiumModule.cwrap('FPDFPageObj_GetType', 'number', ['number']);
+        (FPDF as any).CountMarks = PDFiumModule.cwrap('FPDFPageObj_CountMarks', 'number', ['number']);
+        (FPDF as any).GetMark = PDFiumModule.cwrap('FPDFPageObj_GetMark', 'number', ['number', 'number']);
+        (FPDF as any).MarkGetName = PDFiumModule.cwrap('FPDFPageObjMark_GetName', 'number', ['number', 'number', 'number', 'number']);
+        (FPDF as any).MarkGetParamString = PDFiumModule.cwrap('FPDFPageObjMark_GetParamStringValue', 'number', ['number', 'number', 'number', 'number', 'number']);
+        (FPDF as any).SetObjectActive = PDFiumModule.cwrap('FPDFPageObj_SetIsActive', 'number', ['number', 'number']);
+        (FPDF as any).FormCountObjects = PDFiumModule.cwrap('FPDFFormObj_CountObjects', 'number', ['number']);
+        (FPDF as any).FormGetObject = PDFiumModule.cwrap('FPDFFormObj_GetObject', 'number', ['number', 'number']);
         (pdfiumWindow as any).heap = (J: any, s: number) => {
             let E: any;
             switch (J) {
@@ -201,6 +214,8 @@ export function PdfiumRunner(): void {
             (this as any)['PDFiumModule'](PDFiumModule);
         }
         else if (event.data.message === 'LoadPageCollection') {
+            hiddenLayers = Array.isArray(event.data.hiddenLayers) ? event.data.hiddenLayers.slice() : [];
+            layerObjectCache = {};
             if (documentDetails && event.data.skipOnReload) {
                 const freeFunction: any = PDFiumModule.asm && PDFiumModule.asm.free
                     ? PDFiumModule.asm.free
@@ -533,6 +548,23 @@ export function PdfiumRunner(): void {
                 (data as any).message = 'renderTileImageSearch';
                 ctx.postMessage(data);
             }
+            else if (event.data.message === 'getLayers') {
+                ctx.postMessage(getDocumentLayers(event.data.startIndex, event.data.endIndex, event.data.requestId));
+            }
+            else if (event.data.message === 'setLayerVisibility') {
+                hiddenLayers = Array.isArray(event.data.hiddenLayers) ? event.data.hiddenLayers.slice() : [];
+                ctx.postMessage({ message: 'layerVisibilityChanged', hiddenLayers: hiddenLayers, requestId: event.data.requestId });
+            }
+            else if (event.data.message === 'renderAnnotationImage') {
+                const data: any = documentDetails.processor.renderAnnotationImage(event.data.pageIndex, event.data.annotName,
+                                                                                  event.data.annotIndex, event.data.zoomFactor);
+                data.requestId = event.data.requestId;
+                if (data.value) {
+                    ctx.postMessage(data, [data.value.buffer]);
+                } else {
+                    ctx.postMessage(data);
+                }
+            }
             else if (event.data.message === 'unloadFPDF') {
                 if (documentDetails) {
                     const freeFunction: any = PDFiumModule.asm && PDFiumModule.asm.free
@@ -552,6 +584,203 @@ export function PdfiumRunner(): void {
             ctx.postMessage({ message: '' });
         }
     };
+
+    /**
+     * Allocates (once) the scratch memory used while reading marked-content names.
+     *
+     * @returns {any} - pointers to a UTF-16 buffer, an out-length slot and the ASCII key "Name".
+     */
+    function getLayerScratch(): any {
+        if (!layerScratch) {
+            const mallocFunction: any = PDFiumModule.asm && PDFiumModule.asm.malloc ? PDFiumModule.asm.malloc : PDFiumModule._malloc;
+            const bufferSize: number = 1024;
+            layerScratch = {
+                buffer: mallocFunction(bufferSize), size: bufferSize, outLength: mallocFunction(4),
+                nameKey: mallocFunction(8)
+            };
+            const key: string = 'Name';
+            for (let i: number = 0; i < key.length; i++) {
+                PDFiumModule.HEAPU8[layerScratch.nameKey + i] = key.charCodeAt(i);
+            }
+            PDFiumModule.HEAPU8[layerScratch.nameKey + key.length] = 0;
+        }
+        return layerScratch;
+    }
+
+    /**
+     * @param {number} pointer - address of a UTF-16LE string.
+     * @param {number} byteLength - length in bytes including the 2-byte terminator.
+     * @returns {string} - decoded string.
+     */
+    function readUtf16(pointer: number, byteLength: number): string {
+        let text: string = '';
+        const start: number = pointer / 2;
+        const end: number = start + (byteLength / 2) - 1;
+        for (let i: number = start; i < end; i++) {
+            text += String.fromCharCode(PDFiumModule.HEAPU16[parseInt(i.toString(), 10)]);
+        }
+        return text;
+    }
+
+    /**
+     * Returns the layer (OCG) name of a page object, from its /OC marked-content tag, or null when it is not in a layer.
+     *
+     * @param {any} pageObject - page object handle.
+     * @returns {string} - layer name or null.
+     */
+    function getObjectLayerName(pageObject: any): string {
+        const markCount: number = FPDF.CountMarks(pageObject);
+        if (markCount <= 0) {
+            return null;
+        }
+        const scratch: any = getLayerScratch();
+        for (let m: number = 0; m < markCount; m++) {
+            const mark: any = FPDF.GetMark(pageObject, m);
+            // Mark name must be "OC": UTF-16LE 'O','C',0 => 6 bytes.
+            if (!mark || !FPDF.MarkGetName(mark, scratch.buffer, scratch.size, scratch.outLength) ||
+                PDFiumModule.HEAP32[scratch.outLength / 4] !== 6 || PDFiumModule.HEAPU16[scratch.buffer / 2] !== 79 ||
+                PDFiumModule.HEAPU16[(scratch.buffer / 2) + 1] !== 67) {
+                continue;
+            }
+            // For an OCG the mark parameters are the OCG dictionary itself (/Type /OCG, /Name (...)).
+            if (FPDF.MarkGetParamString(mark, scratch.nameKey, scratch.buffer, scratch.size, scratch.outLength)) {
+                return readUtf16(scratch.buffer, PDFiumModule.HEAP32[scratch.outLength / 4]);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Scans a page (including objects inside Form XObjects) and groups object paths by layer name.
+     * A path is the object index on the page, or an array of indices for objects nested inside form objects.
+     *
+     * @param {any} page - page handle.
+     * @returns {any} - { layers: { [name]: path[] }, order: string[] }
+     */
+    function scanPageLayers(page: any): any {
+        const layers: any = {};
+        const order: string[] = [];
+        const visit: any = (count: number, getObject: (index: number) => any, parentPath: number[]): void => {
+            for (let i: number = 0; i < count; i++) {
+                const pageObject: any = getObject(i);
+                if (!pageObject) {
+                    continue;
+                }
+                const name: string = getObjectLayerName(pageObject);
+                if (name !== null) {
+                    if (!layers[`${name}`]) {
+                        layers[`${name}`] = [];
+                        order.push(name);
+                    }
+                    layers[`${name}`].push(parentPath.length === 0 ? i : parentPath.concat(i));
+                }
+                if (FPDF.GetObjectType(pageObject) === 5) { // FPDF_PAGEOBJ_FORM: layers can be nested inside forms
+                    visit(FPDF.FormCountObjects(pageObject), (j: number) => FPDF.FormGetObject(pageObject, j), parentPath.concat(i));
+                }
+            }
+        };
+        visit(FPDF.CountObjects(page), (i: number) => FPDF.GetObject(page, i), []);
+        return { layers: layers, order: order };
+    }
+
+    /**
+     * @param {any} page - page handle.
+     * @param {number} pageIndex - page index (cache key).
+     * @returns {any} - cached scan result for the page.
+     */
+    function getPageLayers(page: any, pageIndex: number): any {
+        let entry: any = layerObjectCache[parseInt(pageIndex.toString(), 10)];
+        if (!entry) {
+            entry = scanPageLayers(page);
+            layerObjectCache[parseInt(pageIndex.toString(), 10)] = entry;
+        }
+        return entry;
+    }
+
+    /**
+     * Loads a page for rendering and deactivates every object that belongs to a hidden layer.
+     * Deactivated objects are skipped by the renderer; the document itself is not modified
+     * (the next FPDF_LoadPage parses the page again with all objects active).
+     *
+     * @param {any} documentHandle - document handle.
+     * @param {number} pageIndex - page index.
+     * @returns {any} - page handle; close it with FPDF.ClosePage.
+     */
+    function loadPageForRendering(documentHandle: any, pageIndex: number): any {
+        const page: any = FPDF.LoadPage(documentHandle, pageIndex);
+        if (!page || hiddenLayers.length === 0 || !documentDetails || documentHandle !== documentDetails.processor.wasmData.wasm) {
+            return page;
+        }
+        if (typeof FPDF.SetObjectActive !== 'function') {
+            hiddenLayers = [];
+            return page;
+        }
+        const entry: any = getPageLayers(page, pageIndex);
+        for (let h: number = 0; h < hiddenLayers.length; h++) {
+            const paths: any[] = entry.layers[hiddenLayers[parseInt(h.toString(), 10)]];
+            if (!paths) {
+                continue;
+            }
+            for (let p: number = 0; p < paths.length; p++) {
+                const path: any = paths[parseInt(p.toString(), 10)];
+                let pageObject: any;
+                if (typeof path === 'number') {
+                    pageObject = FPDF.GetObject(page, path);
+                } else {
+                    pageObject = FPDF.GetObject(page, path[0]);
+                    for (let k: number = 1; k < path.length && pageObject; k++) {
+                        pageObject = FPDF.FormGetObject(pageObject, path[parseInt(k.toString(), 10)]);
+                    }
+                }
+                if (pageObject) {
+                    FPDF.SetObjectActive(pageObject, 0);
+                }
+            }
+        }
+        return page;
+    }
+
+    /**
+     * Lists the layers used by the pages in [startIndex, endIndex).
+     *
+     * @param {number} startIndex - first page (default 0).
+     * @param {number} endIndex - page after the last one (default page count).
+     * @param {any} requestId - echoed back.
+     * @returns {any} - layersLoaded message.
+     */
+    function getDocumentLayers(startIndex: number, endIndex: number, requestId: any): any {
+        const documentHandle: any = documentDetails.processor.wasmData.wasm;
+        const pageCount: number = FPDF.GetPageCount(documentHandle);
+        const start: number = Math.max(0, startIndex ? startIndex : 0);
+        const end: number = Math.min(pageCount, (endIndex !== undefined && endIndex !== null) ? endIndex : pageCount);
+        const layerMap: any = {};
+        const layers: any[] = [];
+        const pages: any[] = [];
+        for (let pageIndex: number = start; pageIndex < end; pageIndex++) {
+            const page: any = FPDF.LoadPage(documentHandle, pageIndex);
+            if (!page) {
+                continue;
+            }
+            const entry: any = getPageLayers(page, pageIndex);
+            const pageLayers: any[] = [];
+            for (let i: number = 0; i < entry.order.length; i++) {
+                const name: string = entry.order[parseInt(i.toString(), 10)];
+                const objectCount: number = entry.layers[`${name}`].length;
+                pageLayers.push({ name: name, objectCount: objectCount });
+                if (!layerMap[`${name}`]) {
+                    layerMap[`${name}`] = { name: name, objectCount: 0, pages: [], visible: hiddenLayers.indexOf(name) === -1 };
+                    layers.push(layerMap[`${name}`]);
+                }
+                layerMap[`${name}`].objectCount += objectCount;
+                layerMap[`${name}`].pages.push(pageIndex);
+            }
+            const pageSize: number[] = documentDetails.processor.getPageSize(pageIndex);
+            pages.push({ pageIndex: pageIndex, width: pageSize[0], height: pageSize[1], layers: pageLayers });
+            FPDF.ClosePage(page);
+        }
+        return { message: 'layersLoaded', requestId: requestId, pageCount: pageCount, startIndex: start, endIndex: end,
+            layers: layers, pages: pages, hiddenLayers: hiddenLayers };
+    }
 
     /**
      * @param {any} data - jsonObject
@@ -758,13 +987,16 @@ export function PdfiumRunner(): void {
                         continue;
                     }
                     const annotName: string = this.getAnnotationString(annot, 'NM');
+                    const annotationIT: string = this.getAnnotationString(annot, 'IT');
                     FPDF.CloseAnnot(annot);
-                    if (annotName && annotName !== '') {
-                        const imageData: any = this.renderAnnotationImage(pageIndex, annotName, i, zoomFactor);
-                        if (imageData && imageData.value) {
-                            imageData.cacheKey = annotName;
-                            appearances.push(imageData);
-                        }
+                    let cacheKey: string = annotName;
+                    if ((!cacheKey || cacheKey === '') && annotationIT) {
+                        cacheKey = Math.abs(i).toString(36);
+                    }
+                    const imageData: any = this.renderAnnotationImage(pageIndex, annotName, i, zoomFactor);
+                    if (imageData && imageData.value) {
+                        imageData.cacheKey = cacheKey;
+                        appearances.push(imageData);
                     }
                 }
                 return appearances;
@@ -772,7 +1004,6 @@ export function PdfiumRunner(): void {
                 FPDF.ClosePage(page);
             }
         }
-
         private findAnnotationIndex(page: any, annotName: string, annotIndex: number): number {
             const count: number = (FPDF as any).GetAnnotCount(page);
             if (annotName) {
@@ -838,7 +1069,7 @@ export function PdfiumRunner(): void {
             const heap: any = mallocFunction(w * h * 4);
             PDFiumModule.HEAPU8.fill(0, heap, heap + (w * h * 4));
             const bmap: any = (FPDF as any).Bitmap_CreateEx(w, h, (FPDF as any).Bitmap_BGRA, heap, w * 4);
-            const page: any = (FPDF as any).LoadPage(this.wasmData.wasm, i);
+            const page: any = loadPageForRendering(this.wasmData.wasm, i);
             (FPDF as any).Bitmap_FillRect(bmap, 0, 0, w, h, isTransparent ? 0x00FFFFFF : 0xFFFFFFFF);
             (FPDF as any).RenderPageBitmap(bmap, page, 0, 0, w, h, 0, flag);
             (FPDF as any).Bitmap_Destroy(bmap);
@@ -855,7 +1086,7 @@ export function PdfiumRunner(): void {
                 ? PDFiumModule.asm.free
                 : PDFiumModule._free;
 
-            const page: any = FPDF.LoadPage(this.wasmData.wasm, pageIndex);
+            const page: any = loadPageForRendering(this.wasmData.wasm, pageIndex);
             // Viewport coordinates
             const viewportWidth: number = viewerPortBounds.width;
             const viewportHeight: number = viewerPortBounds.height;
@@ -1755,7 +1986,7 @@ export function PdfiumRunner(): void {
             const heap: any = mallocFunction(w1 * h1 * 4);
             PDFiumModule.HEAPU8.fill(0, heap, heap + (w1 * h1 * 4));
             const bmap: any = FPDF.Bitmap_CreateEx(w1, h1, 4, heap, w1 * 4);
-            const page: any = FPDF.LoadPage(this.wasmData.wasm, n);
+            const page: any = loadPageForRendering(this.wasmData.wasm, n);
             FPDF.Bitmap_FillRect(bmap, 0, 0, w1, h1, 0xFFFFFFFF);
             FPDF.RenderPageBitmap(bmap, page, -tileX * w1, -tileY * h1, newWidth, newHeight, 0, flag);
             FPDF.Bitmap_Destroy(bmap);

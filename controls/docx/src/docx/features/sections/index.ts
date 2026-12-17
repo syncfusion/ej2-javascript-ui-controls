@@ -26,14 +26,7 @@ import {
     resetSectionPageSetupCloneForTests,
     resetSectionPageSetupSeedForTests
 } from '../document/sections';
-import {
-    elementChildren,
-    isWml,
-    wmlAttr,
-    wmlElement,
-    wValAttribute,
-    WML
-} from '../document/wml';
+import { elementChildren, isWml, wValAttribute, WML } from '../document/wml';
 import {
     featureId,
     isFeatureRegistered,
@@ -41,60 +34,35 @@ import {
 } from '../../core/registry/index';
 import { OpenXmlAttribute, OpenXmlElement } from '../../core/xml/index';
 import { Column } from './column';
-import {
-    ColumnCollection,
-    equalWidthColumns,
-    parseTextColumns
-} from './column-collection';
+import { ColumnCollection, parseTextColumns } from './column-collection';
 import { installedSectionHeaderFooterTextWriter, SectionHeaderFooterTextWriter } from './header-footer-text-writer';
-import { Margins } from './margins';
 import { PageOrientation } from './page-orientation';
 import {
     PageNumberStyle,
     pageNumberStyleFromWire
 } from './page-number-style';
 import {
-    BorderStyle,
     ChapterNumbering,
     defaultLetterPageSetup,
     HeaderFooterReference,
     HeaderFooterReferenceType,
     HeaderFooterTarget,
     LineNumbering,
-    LineNumberingMode,
     LineNumberRestart,
-    PageBorder,
-    PageBorderOffsetFrom,
-    PageBorders,
-    PageBordersApplyType,
     PageBorderStyle,
     PageSetup,
     PaperSource,
     ParsedPageBorder,
     ParsedPageBorders,
-    PrinterPaperTray,
-    SectionVerticalAlignment,
-    VerticalAlignment
+    SectionVerticalAlignment
 } from './page-setup';
-import { PageSize, SizeF } from './page-size';
-import {
-    breakCodeToWire,
-    SectionBreakCode,
-    SectionMarkWire,
-    wireToBreakCode
-} from './section-break-code';
-import {
-    associatePageSetupDocument,
-    associateSectionPropertiesDocument,
-    ownerDocumentOf
-} from './section-document-association';
-import {
-    DEFAULT_COLUMN_SPACE,
-    TEXT_COLUMNS_MAX,
-    TWIPS_MAX
-} from './section-validation';
+import { PageSize } from './page-size';
+import { SectionBreakCode, SectionMarkWire, wireToBreakCode } from './section-break-code';
+import { associatePageSetupDocument, ownerDocumentOf } from './section-document-association';
+import { DEFAULT_COLUMN_SPACE, TWIPS_MAX } from './section-validation';
 import { SectionPropertiesModel } from '../document/section-properties-model';
 import { FeatureId } from '../../core/registry/feature-registry';
+
 
 const SECTIONS: FeatureId = featureId('sections');
 const HEADERS_FOOTERS_FEATURE_ID: string = 'headers-footers';
@@ -267,8 +235,17 @@ function parseSectionMarkWire(element: OpenXmlElement): SectionMarkWire | undefi
 function parsePageSizeFields(
     element: OpenXmlElement
 ): { width: number; height: number; orientation?: PageOrientation } | undefined {
-    const wRaw: number = parseTwips(wmlAttribute(element, 'w'));
-    const hRaw: number = parseTwips(wmlAttribute(element, 'h'));
+    // Both sizes are optional: an absent width is 12240 twips (612 pt), an absent height is 15840 twips (792 pt)
+    // and a blank value is 0. A value that is present but not a valid number keeps the element unmodeled.
+    const readSize: (name: string, fallback: number) => number = (name: string, fallback: number): number => {
+        const text: string | undefined = wmlAttribute(element, name);
+        if (text === undefined) {
+            return fallback;
+        }
+        return text.trim() === '' ? 0 : parseTwips(text);
+    };
+    const wRaw: number = readSize('w', 12240);
+    const hRaw: number = readSize('h', 15840);
     if (wRaw === undefined || hRaw === undefined) {
         return undefined;
     }
@@ -299,13 +276,26 @@ function parsePageMarginFields(
         gutter: number;
     }
     | undefined {
-    const topRaw: number = parseTwips(wmlAttribute(element, 'top'));
-    const rightRaw: number = parseTwips(wmlAttribute(element, 'right'));
-    const bottomRaw: number = parseTwips(wmlAttribute(element, 'bottom'));
-    const leftRaw: number = parseTwips(wmlAttribute(element, 'left'));
-    const headerRaw: number = parseTwips(wmlAttribute(element, 'header'));
-    const footerRaw: number = parseTwips(wmlAttribute(element, 'footer'));
-    const gutterRaw: number = parseTwips(wmlAttribute(element, 'gutter'));
+    // Every attribute is optional: an absent margin is 1440 twips (72 pt), an absent header or footer distance is
+    // 720 twips (36 pt) and an absent gutter is 0. A blank value is 0. A value that is present but not a valid
+    // number keeps the element unmodeled, so it is written back as it was.
+    const read: (name: string, fallback: number) => number = (name: string, fallback: number): number => {
+        const text: string | undefined = wmlAttribute(element, name);
+        if (text === undefined) {
+            return fallback;
+        }
+        if (text.trim() === '') {
+            return 0;
+        }
+        return parseTwips(text);
+    };
+    const topRaw: number = read('top', 1440);
+    const rightRaw: number = read('right', 1440);
+    const bottomRaw: number = read('bottom', 1440);
+    const leftRaw: number = read('left', 1440);
+    const headerRaw: number = read('header', 720);
+    const footerRaw: number = read('footer', 720);
+    const gutterRaw: number = read('gutter', 0);
     if (
         topRaw === undefined ||
         rightRaw === undefined ||
@@ -1051,9 +1041,10 @@ function installSectionPageSetupAccessors(): void {
 }
 
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetSectionsFeatureForTests(): void {
     registered = false;
@@ -1093,9 +1084,10 @@ function installParagraphSectionBreakFacade(): void {
 }
 
 /**
+ * Register the sections feature. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register the sections feature. Idempotent.
  */
 export function registerSectionsFeature(): void {
     if (registered) {

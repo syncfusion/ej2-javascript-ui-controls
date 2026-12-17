@@ -31,7 +31,7 @@ import {
 import { L10n } from '@syncfusion/ej2-base';
 import { ServiceLocator } from './service';
 import { WorkflowConnection } from '../models/workflow-connection';
-import { WorkflowSettingsModel } from '../models/workflow-settings-model';
+import { WorkflowCanvasSettingsModel } from '../models/workflow-settings-model';
 import { WorkflowStep } from '../models/workflow-step';
 import { WorkflowStickyNote } from '../models/workflow-sticky-note';
 import { DiagramMapper } from '../mapping/diagram-mapper';
@@ -79,7 +79,7 @@ function userHandleButton(iconCss: string, label: string): string {
  */
 export class CanvasRenderer {
     private readonly host: HTMLElement;
-    private settings: WorkflowSettingsModel;
+    private settings: WorkflowCanvasSettingsModel;
     private enableRtl: boolean;
     private canvasElement: HTMLDivElement | null = null;
     private diagram: Diagram | null = null;
@@ -124,7 +124,7 @@ export class CanvasRenderer {
      * Creates a canvas renderer.
      *
      * @param {HTMLElement} host The component host.
-     * @param {WorkflowSettingsModel} settings The public workflow settings.
+     * @param {WorkflowCanvasSettingsModel} settings The public workflow settings.
      * @param {boolean} enableRtl Whether RTL is enabled.
      * @param {ServiceLocator} serviceLocator Shared service registry; resolves L10n.
      * @param {HandleActions} handleActions Optional handle action callbacks; when supplied, the
@@ -144,7 +144,7 @@ export class CanvasRenderer {
      */
     public constructor(
         host: HTMLElement,
-        settings: WorkflowSettingsModel,
+        settings: WorkflowCanvasSettingsModel,
         enableRtl: boolean = false,
         serviceLocator: ServiceLocator,
         handleActions?: HandleActions,
@@ -294,10 +294,12 @@ export class CanvasRenderer {
             snapSettings: {
                 constraints: this.settings.showGridLines === false ? SnapConstraints.None : SnapConstraints.ShowLines,
                 gridType: 'Dots', horizontalGridlines: { lineColor: '#bbbaba' }, verticalGridlines: { lineColor: '#bbbaba' }
-            },
-            layout: { type: 'ComplexHierarchicalTree', orientation: 'LeftToRight', horizontalSpacing: 130, verticalSpacing: 10 }
+            }
         };
         this.diagram = new Diagram(diagramModel);
+        this.diagram.protectPropertyChange(true);
+        this.diagram.layout = { type: 'ComplexHierarchicalTree', orientation: 'LeftToRight', horizontalSpacing: 130, verticalSpacing: 10 };
+        this.diagram.protectPropertyChange(false);
         this.diagram.appendTo(this.canvasElement);
         if (this.diagram.historyManager) {
             this.diagram.historyManager.canLog = function (entry: HistoryEntry): HistoryEntry {
@@ -616,14 +618,15 @@ export class CanvasRenderer {
      *
      * @param {WorkflowStep[]} steps Workflow steps to lay out.
      * @param {Function} notify Optional layout completion callback.
+     * @param {boolean} doLayout Whether to arrange the diagram automatically.
      * @returns {boolean} Whether layout ran successfully.
      * @private
      */
-    public runLayout(steps: WorkflowStep[], notify?: () => void): boolean {
+    public runLayout(steps: WorkflowStep[], notify?: () => void, doLayout: boolean = true): boolean {
         if (!this.diagram || !this.mapper) {
             return false;
         }
-        return new ComplexHierarchicalTreeLayout(this.diagram, this.mapper).run(steps, this.settings, notify);
+        return new ComplexHierarchicalTreeLayout(this.diagram, this.mapper).run(steps, this.settings, notify, doLayout);
     }
 
     /**
@@ -654,12 +657,12 @@ export class CanvasRenderer {
      * Applies changed canvas settings (tool, zoom limits, grid lines, read-only) and the
      * right-to-left flag to the live Diagram without rebuilding it.
      *
-     * @param {WorkflowSettingsModel} settings - The current canvas settings.
+     * @param {WorkflowCanvasSettingsModel} settings - The current canvas settings.
      * @param {boolean} enableRtl - Whether right-to-left rendering is enabled.
      * @returns {void}
      * @private
      */
-    public applySettings(settings: WorkflowSettingsModel, enableRtl: boolean): void {
+    public applySettings(settings: WorkflowCanvasSettingsModel, enableRtl: boolean): void {
         this.settings = {
             tool: settings && settings.tool !== undefined ? settings.tool : this.settings.tool,
             minZoom: settings && settings.minZoom !== undefined ? settings.minZoom : this.settings.minZoom,
@@ -689,9 +692,9 @@ export class CanvasRenderer {
         this.diagram.dataBind();
     }
 
-    private getDiagramTool(tool: WorkflowSettingsModel['tool']): DiagramTools {
+    private getDiagramTool(tool: WorkflowCanvasSettingsModel['tool']): DiagramTools {
         switch (tool) {
-        case 'MultiSelection':
+        case 'MultipleSelect':
             return DiagramTools.MultipleSelect;
         case 'ZoomPan':
             return DiagramTools.ZoomPan;
@@ -1088,6 +1091,9 @@ export class CanvasRenderer {
             return;
         }
         setTimeout(() => {
+            if (diagram.isDestroyed) {
+                return;
+            }
             const live: ConnectorModel = diagram.connectors
                 ? diagram.connectors.find((item: ConnectorModel): boolean =>
                     String(item.id || '') === connectorId)
@@ -1239,7 +1245,7 @@ export class CanvasRenderer {
             root.classList.add('e-wf-selection-state-sticky-note');
             return;
         }
-        const state: unknown = addInfo.visualState;
+        const state: string = String(addInfo.visualState).toLowerCase();
         if (state === 'running' || state === 'completed' || state === 'failed') {
             root.classList.add('e-wf-selection-state-' + state);
         }

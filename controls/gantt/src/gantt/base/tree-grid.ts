@@ -1,19 +1,21 @@
 import { Gantt } from './gantt';
+import * as cls from './css-constants';
 import { TreeGrid, ColumnModel } from '@syncfusion/ej2-treegrid';
-import { createElement, isNullOrUndefined, getValue, extend, EventHandler, deleteObject, remove, initializeCSPTemplate } from '@syncfusion/ej2-base';
+import { createElement, isNullOrUndefined, getValue, extend, EventHandler, deleteObject, remove, initializeCSPTemplate, addClass } from '@syncfusion/ej2-base';
 import { FilterEventArgs, SortEventArgs, FailureEventArgs, Grid, ColumnMenuItem, ColumnMenuItemModel, IFilterCreate, IFilterWrite, BeforeDataBoundArgs } from '@syncfusion/ej2-grids';
 import { setValue} from '@syncfusion/ej2-base';
 import { Deferred, Query} from '@syncfusion/ej2-data';
-import { TaskFieldsModel, TaskCalendarModel } from '../models/models';
+import { TaskFieldsModel, TaskCalendarModel, TaskFields } from '../models/models';
 import { ColumnModel as GanttColumnModel, Column as GanttColumn } from '../models/column';
 import { ITaskData, IGanttData, IPredecessor } from './interface';
 import { DataStateChangeEventArgs } from '@syncfusion/ej2-treegrid';
 import { QueryCellInfoEventArgs, HeaderCellInfoEventArgs, RowDataBoundEventArgs, DataSourceChangedEventArgs } from '@syncfusion/ej2-grids';
 import { ColumnMenuOpenEventArgs, ColumnMenuClickEventArgs } from '@syncfusion/ej2-grids';
-import { isCountRequired, isEmptyObject } from './utils';
+import { isCountRequired, isEmptyObject, isAggregateRow } from './utils';
 import { AutoComplete } from '@syncfusion/ej2-dropdowns';
 import { ConstraintType } from './enum';
 import {CellSaveArgs} from '@syncfusion/ej2-grids';
+import { CheckBox, ChangeEventArgs } from '@syncfusion/ej2-buttons';
 
 /** @hidden */
 
@@ -235,13 +237,14 @@ export class GanttTreeGrid {
         this.parent.treeGrid.beforeDataBound = this.beforeDataBound.bind(this);
         this.parent.treeGrid.dataStateChange = this.dataStateChange.bind(this);
         this.parent.treeGrid.dataSourceChanged = this.dataSourceChanged.bind(this);
-        if (this.parent.queryCellInfo != null)
+        if (this.parent.queryCellInfo != null || this.parent.taskFields.isRollup || this.parent.taskFields.inactiveState)
         {
             this.parent.treeGrid.queryCellInfo = this.queryCellInfo.bind(this);
         }
     }
 
     private beforeDataBound(args: BeforeDataBoundArgs): void {
+        this.parent.renderedMultiBaseline = this.parent['isMultipleBaseline']();
         if (this.parent.enableHover) {
             const columnHeader: HTMLElement = this.treeGridElement.querySelector('.e-columnheader');
             columnHeader.classList.add('e-headercell-hover');
@@ -602,12 +605,68 @@ export class GanttTreeGrid {
         this.parent.trigger('actionFailure', args);
     }
     private queryCellInfo = (args: QueryCellInfoEventArgs) => {
+        if (args && args.column && args.data && args.cell &&
+            args.column.field === this.parent.taskFields.isRollup) {
+
+            const cell: HTMLElement = args.cell as HTMLElement;
+
+            const input: HTMLInputElement =
+                cell.querySelector('.e-gantt-rollup-checkbox') as HTMLInputElement;
+
+            if (!input) {
+                return;
+            }
+
+            const checkBox: CheckBox = new CheckBox({
+                checked: !!args.data[this.parent.taskFields.isRollup],
+                change: (e: ChangeEventArgs) => {
+                    if (e.event) {
+                        e.event.preventDefault();
+                    }
+                    const record: IGanttData = args.data;
+
+                    this.parent.updateRollup([
+                        {
+                            taskId: record.ganttProperties.taskId,
+                            isRollup: e.checked
+                        }
+                    ]);
+                }
+            });
+
+            checkBox.appendTo(input);
+        }
+        if (args && args.column && args.data && args.cell && this.parent.inactiveTaskModule &&
+                args.column.field === this.parent.taskFields.inactiveState) {
+            const cell: HTMLElement = args.cell as HTMLElement;
+            const input: HTMLInputElement = cell.querySelector('.e-gantt-inactive-checkbox') as HTMLInputElement;
+            if (!input) {
+                return;
+            }
+            const checkBox: CheckBox = new CheckBox({
+                checked: !!args.data[this.parent.taskFields.inactiveState],
+                change: (e: ChangeEventArgs) => {
+                    if (e.event) {
+                        e.event.preventDefault();
+                    }
+                    this.onCheckboxClick(e, args.data);
+                }
+            });
+            checkBox.appendTo(input);
+        }
         this.parent.trigger('queryCellInfo', args);
+    }
+    private onCheckboxClick(e: ChangeEventArgs, record: IGanttData): void {
+        this.parent.inactiveTaskModule.changeTaskInactiveState(record, e.checked);
     }
     private headerCellInfo = (args: HeaderCellInfoEventArgs) => {
         this.parent.trigger('headerCellInfo', args);
     }
     private rowDataBound = (args: RowDataBoundEventArgs) => {
+        if (this.parent.inactiveTaskModule && args.data && (args.data as IGanttData).ganttProperties &&
+            (args.data as IGanttData).ganttProperties.isInactive === true) {
+            addClass([args.row as HTMLElement], cls.inactiveRow);
+        }
         this.parent.trigger('rowDataBound', args);
     }
     private columnMenuOpen = (args: ColumnMenuOpenEventArgs) => {
@@ -742,8 +801,9 @@ export class GanttTreeGrid {
                 record['action'] = 'ColumnReorder';
                 record['fromIndex'] = extend([], [], [args['fromIndex']], true)[0];
                 record['toIndex'] = extend([], [], [args['toIndex']], true)[0];
-                record['toColumn'] = extend([], [], [this.parent.treeGrid.columns[args['toIndex']]['field']], true)[0];
-                record['fromColumn'] = extend([], [], [this.parent.treeGrid.columns[args['fromIndex']]['field']], true)[0];
+                const columnModel: ColumnModel[] = (this.parent.treeGrid as any).columnModel as ColumnModel[];
+                record['toColumn'] = extend([], [], [columnModel[args['toIndex']]['field']], true)[0];
+                record['fromColumn'] = extend([], [], [columnModel[args['fromIndex']]['field']], true)[0];
                 (this.parent.undoRedoModule['getUndoCollection'][this.parent.undoRedoModule['getUndoCollection'].length - 1] as Object) = record;
             }
             let treeField: string = null;
@@ -1058,63 +1118,13 @@ export class GanttTreeGrid {
         this.parent.customColumns = [];
         this.parent.ganttColumns = [];
         const tasksMapping: string[] = ['id', 'name', 'startDate', 'endDate', 'duration', 'dependency',
-            'progress', 'baselineStartDate', 'baselineEndDate', 'baselineDuration', 'resourceInfo', 'notes', 'work', 'manual', 'type', 'milestone', 'segments', 'constraintType', 'constraintDate', 'calendarId'];
+            'progress', 'baselineStartDate', 'baselineEndDate', 'baselineDuration', 'baselineStartDate1', 'baselineEndDate1',
+            'baselineDuration1', 'baselineStartDate2', 'baselineEndDate2', 'baselineDuration2', 'baselineStartDate3',
+            'baselineEndDate3', 'baselineDuration3', 'baselineStartDate4', 'baselineEndDate4', 'baselineDuration4',
+            'baselineStartDate5', 'baselineEndDate5', 'baselineDuration5', 'resourceInfo', 'notes', 'work', 'manual', 'type', 'milestone',
+            'segments', 'constraintType', 'constraintDate', 'calendarId', 'isRollup', 'inactiveState'];
         for (let i: number = 0; i < length; i++) {
-            let column: GanttColumnModel = {};
-            if (typeof ganttObj.columns[i as number] === 'string') {
-                column.field = ganttObj.columns[i as number] as string;
-            } else {
-                column = <GanttColumnModel>ganttObj.columns[i as number];
-            }
-            column.isFrozen = column.isFrozen ? column.isFrozen : undefined;
-            column.freeze = column.freeze ? column.freeze : undefined;
-            let columnName: string[] = [];
-            if (tasksMapping.length > 0) {
-                columnName = tasksMapping.filter((name: string) => {
-                    return column.field === tasks[name as string];
-                });
-            }
-            if (columnName.length === 0) {
-                if (column.field === this.parent.resourceFields.group) {
-                    continue;
-                }
-                if (column.field !== 'WBSCode' && column.field !== 'WBSPredecessor' && column.field !== 'SerialNumber') {
-                    this.parent.customColumns.push(column.field);
-                }
-                column.headerText = !isNullOrUndefined(column.headerText) ? column.headerText : column.field;
-                column.width = column.width ? column.width : 150;
-                if (column.field === 'WBSCode' || column.field === 'SerialNumber') {
-                    column.allowEditing = false;
-                }
-                else {
-                    column.allowEditing = !isNullOrUndefined(column.allowEditing) ? column.allowEditing : true;
-                }
-                if (column.field === 'WBSCode' || column.field === 'WBSPredecessor' || column.field === 'SerialNumber') {
-                    column.clipMode = 'EllipsisWithTooltip';
-                }
-                if (column.editType === undefined) {
-                    if (column.type === 'date') {
-                        column.editType = 'datepickeredit';
-                    } else if (column.type === 'datetime') {
-                        column.editType = 'datetimepickeredit';
-                    } else {
-                        column.editType = 'stringedit';
-                    }
-                }
-                column.type = column.type ? column.type : 'string';
-                if (column.type === 'checkbox') {
-                    this.parent.setProperties({selectionSettings: {
-                        type: 'Multiple'
-                    }}, true );
-                }
-                this.bindTreeGridColumnProperties(column, true);
-                continue;
-            } else {
-                const index: number = tasksMapping.indexOf(columnName[0]);
-                tasksMapping.splice(index, 1);
-                this.createTreeGridColumn(column, true);
-                this.parent.columnMapping[columnName[0]] = column.field;
-            }
+            this.composeColumn(ganttObj.columns[i as number], tasks, tasksMapping, true);
         }
 
         /** Create default columns with task settings property */
@@ -1132,17 +1142,192 @@ export class GanttTreeGrid {
             this.createTreeGridColumn(column, true);
         }
     }
+    /**
+     * Compose a Gantt column, including nested stacked-header children.
+     * A column with a non-empty `columns` array is a header group: it is not a data field,
+     * and only its leaves are registered in columnByField, customColumns, and ganttColumns.
+     *
+     * @param {GanttColumnModel | string} source .
+     * @param {TaskFieldsModel} tasks .
+     * @param {string[]} tasksMapping .
+     * @param {boolean} isDefined .
+     * @returns {ColumnModel} .
+     */
+    private composeColumn(
+        source: GanttColumnModel | string,
+        tasks: TaskFieldsModel,
+        tasksMapping: string[],
+        isDefined?: boolean
+    ): ColumnModel {
+        const column: GanttColumnModel = typeof source === 'string' ? { field: source } : source;
+        column.isFrozen = column.isFrozen ? column.isFrozen : undefined;
+        column.freeze = column.freeze ? column.freeze : undefined;
+        const children: (GanttColumnModel | string)[] = column.columns as (GanttColumnModel | string)[];
+        if (children && children.length > 0) {
+            const composedChildren: ColumnModel[] = [];
+            for (let i: number = 0; i < children.length; i++) {
+                const child: GanttColumnModel | string = children[i as number];
+                const childColumn: GanttColumnModel = typeof child === 'string' ? { field: child } : child;
+                const composedChild: ColumnModel = this.composeColumn(childColumn, tasks, tasksMapping, false);
+                if (!isNullOrUndefined(composedChild)) {
+                    composedChildren.push(composedChild);
+                }
+            }
+            column.columns = composedChildren as GanttColumnModel[];
+            const treeGridColumn: ColumnModel = {};
+            for (const prop of Object.keys(column)) {
+                treeGridColumn[prop as string] = column[prop as string];
+            }
+            treeGridColumn.columns = composedChildren;
+            if (isDefined) {
+                this.treeGridColumns.push(treeGridColumn);
+            }
+            return treeGridColumn;
+        }
+        let columnName: string[] = [];
+        if (tasksMapping.length > 0 && !isNullOrUndefined(column.field)) {
+            columnName = tasksMapping.filter((name: string) => {
+                return column.field === tasks[name as string];
+            });
+        }
+        if (columnName.length === 0) {
+            if (column.field === this.parent.resourceFields.group) {
+                return null;
+            }
+            if (column.field !== 'WBSCode' && column.field !== 'WBSPredecessor' && column.field !== 'SerialNumber' &&
+                !isNullOrUndefined(column.field)) {
+                this.parent.customColumns.push(column.field);
+            }
+            column.headerText = !isNullOrUndefined(column.headerText) ? column.headerText : column.field;
+            column.width = column.width ? column.width : 150;
+            if (column.field === 'WBSCode' || column.field === 'SerialNumber') {
+                column.allowEditing = false;
+            }
+            else {
+                column.allowEditing = !isNullOrUndefined(column.allowEditing) ? column.allowEditing : true;
+            }
+            if (column.field === 'WBSCode' || column.field === 'WBSPredecessor' || column.field === 'SerialNumber') {
+                column.clipMode = 'EllipsisWithTooltip';
+            }
+            if (column.editType === undefined) {
+                if (column.type === 'date') {
+                    column.editType = 'datepickeredit';
+                } else if (column.type === 'datetime') {
+                    column.editType = 'datetimepickeredit';
+                } else {
+                    column.editType = 'stringedit';
+                }
+            }
+            column.type = column.type ? column.type : 'string';
+            if (column.type === 'checkbox') {
+                this.parent.setProperties({ selectionSettings: {
+                    type: 'Multiple'
+                } }, true);
+            }
+            return this.bindTreeGridColumnProperties(column, isDefined);
+        }
+        const index: number = tasksMapping.indexOf(columnName[0]);
+        tasksMapping.splice(index, 1);
+        const composed: ColumnModel = this.createTreeGridColumn(column, isDefined);
+        this.parent.columnMapping[columnName[0]] = column.field;
+        return composed;
+    }
+
     private getLocalizedConstraintTypeText(type: string): string {
         return this.parent.localeObj.getConstant(`constraintType${type}`);
     }
 
+    private updateBaselineDateFields(column: GanttColumnModel, previousColumn: GanttColumnModel): void {
+        const taskSettings: TaskFieldsModel = this.parent.taskFields;
+        const baselineFields: { start: string; end: string; suffix: string }[] = [
+            { start: taskSettings.baselineStartDate, end: taskSettings.baselineEndDate, suffix: '' },
+            { start: taskSettings.baselineStartDate1, end: taskSettings.baselineEndDate1, suffix: '1' },
+            { start: taskSettings.baselineStartDate2, end: taskSettings.baselineEndDate2, suffix: '2' },
+            { start: taskSettings.baselineStartDate3, end: taskSettings.baselineEndDate3, suffix: '3' },
+            { start: taskSettings.baselineStartDate4, end: taskSettings.baselineEndDate4, suffix: '4' },
+            { start: taskSettings.baselineStartDate5, end: taskSettings.baselineEndDate5, suffix: '5' }
+        ];
+
+        let baselineField: { start: string; end: string; suffix: string };
+        for (let i: number = 0; i < baselineFields.length; i++) {
+            const item: { start: string; end: string; suffix: string } = baselineFields[i as number];
+            if (item.start === column.field || item.end === column.field) {
+                baselineField = item;
+                break;
+            }
+        }
+
+        if (baselineField) {
+            const isEndDate: boolean = baselineField.end === column.field;
+            const colName: string = isEndDate
+                ? `baselineEndDate${baselineField.suffix}`
+                : `baselineStartDate${baselineField.suffix}`;
+
+            const dateFormat: string = this.parent.getDateFormat();
+
+            column.width = column.width ? column.width : 150;
+            column.headerText = this.parent.isLocaleChanged && previousColumn
+                ? (!isNullOrUndefined(previousColumn.headerText)
+                    ? previousColumn.headerText
+                    : this.parent.localeObj.getConstant(colName))
+                : (!isNullOrUndefined(column.headerText)
+                    ? column.headerText
+                    : this.parent.localeObj.getConstant(colName));
+
+            column.format = column.format ? column.format : { type: 'date', format: dateFormat };
+            column.editType = column.editType ? column.editType : dateFormat.toLowerCase().includes('hh')
+                ? 'datetimepickeredit'
+                : 'datepickeredit';
+        }
+    }
+
+    private updateBaselineDurationColumn(
+        column: ColumnModel,
+        previousColumn: ColumnModel,
+        fieldName: string
+    ): void {
+        column.width = column.width ? column.width : 150;
+        const taskFields: TaskFieldsModel = this.parent.taskFields;
+        const baselineDurationFields: string[] = [
+            taskFields.baselineDuration,
+            taskFields.baselineDuration1,
+            taskFields.baselineDuration2,
+            taskFields.baselineDuration3,
+            taskFields.baselineDuration4,
+            taskFields.baselineDuration5
+        ];
+        const baselineDurationIndex: number = baselineDurationFields.indexOf(fieldName);
+        const localeKey: string = 'baselineDuration' +
+            (baselineDurationIndex > 0 ? baselineDurationIndex : '');
+        const localeHeaderText: string = this.parent.localeObj.getConstant(localeKey);
+        const isAutoGeneratedColumn: boolean = this.parent.columns.length === 0;
+
+        if (this.parent.isLocaleChanged && previousColumn) {
+            column.headerText = !isNullOrUndefined(previousColumn.headerText) &&
+                (!isAutoGeneratedColumn || (previousColumn.headerText !== '' && previousColumn.headerText !== fieldName))
+                ? previousColumn.headerText : localeHeaderText;
+        } else {
+            column.headerText = !isNullOrUndefined(column.headerText) &&
+                (!isAutoGeneratedColumn || (column.headerText !== '' && column.headerText !== fieldName))
+                ? column.headerText : localeHeaderText;
+        }
+
+        column.valueAccessor = column.valueAccessor
+            ? column.valueAccessor
+            : (!isNullOrUndefined(column.edit) && !isNullOrUndefined(column.edit.read)
+                ? null
+                : this.baselineDurationValueAccessor.bind(this));
+
+        column.editType = column.editType ? column.editType : 'stringedit';
+        column.type = column.type ? column.type : 'string';
+    }
     /**
      *
      * @param {GanttColumnModel} column .
      * @param {boolean} isDefined .
-     * @returns {void} .
+     * @returns {ColumnModel} .
      */
-    private createTreeGridColumn(column: GanttColumnModel, isDefined?: boolean): void {
+    private createTreeGridColumn(column: GanttColumnModel, isDefined?: boolean): ColumnModel {
         const taskSettings: TaskFieldsModel = this.parent.taskFields;
         const previousColumn: GanttColumnModel = this.parent.previousGanttColumns.filter((prevcolumn: GanttColumnModel) => {
             return column.field === prevcolumn.field;
@@ -1189,23 +1374,15 @@ export class GanttTreeGrid {
                     column.edit = { params: { renderDayCell: this.parent.renderWorkingDayCell.bind(this.parent) } };
                 }
             }
-        } else if (taskSettings.baselineStartDate === column.field ||
-            taskSettings.baselineEndDate === column.field) {
-            const colName: string = (taskSettings.baselineEndDate === column.field) ? 'baselineEndDate' :
-                'baselineStartDate';
-            column.width = column.width ? column.width : 150;
-            if (this.parent.isLocaleChanged && previousColumn) {
-                column.headerText = !isNullOrUndefined(previousColumn.headerText)
-                    ? previousColumn.headerText
-                    : this.parent.localeObj.getConstant(colName);
-            }
-            else {
-                column.headerText = !isNullOrUndefined(column.headerText) ? column.headerText : this.parent.localeObj.getConstant(colName);
-            }
-            column.format = column.format ? column.format : { type: 'date', format: this.parent.getDateFormat() };
-            column.editType = column.editType ? column.editType :
-                this.parent.getDateFormat().toLowerCase().indexOf('hh') !== -1 ? 'datetimepickeredit' : 'datepickeredit';
-        } else if (taskSettings.endDate === column.field) {
+        } else if (((taskSettings.baselineStartDate === column.field || taskSettings.baselineStartDate1 === column.field
+            || taskSettings.baselineStartDate2 === column.field || taskSettings.baselineStartDate3 === column.field ||
+            taskSettings.baselineStartDate4 === column.field || taskSettings.baselineStartDate5 === column.field)) ||
+            ((taskSettings.baselineEndDate === column.field || taskSettings.baselineEndDate1 === column.field ||
+                taskSettings.baselineEndDate2 === column.field || taskSettings.baselineEndDate3 === column.field ||
+                taskSettings.baselineEndDate4 === column.field || taskSettings.baselineEndDate5 === column.field))) {
+            this.updateBaselineDateFields(column, previousColumn);
+        }
+        else if (taskSettings.endDate === column.field) {
             if (this.parent.isLocaleChanged && previousColumn) {
                 column.headerText = !isNullOrUndefined(previousColumn.headerText) ? previousColumn.headerText : this.parent.localeObj.getConstant('endDate');
             }
@@ -1319,19 +1496,10 @@ export class GanttTreeGrid {
                 }
             }
         }
-        else if (taskSettings.baselineDuration === column.field) {
-            column.width = column.width ? column.width : 150;
-            if (this.parent.isLocaleChanged && previousColumn) {
-                column.headerText = !isNullOrUndefined(previousColumn.headerText) ? previousColumn.headerText : this.parent.localeObj.getConstant('baselineDuration');
-            }
-            else {
-                column.headerText = !isNullOrUndefined(column.headerText) ? column.headerText : this.parent.localeObj.getConstant('baselineDuration');
-            }
-            column.valueAccessor = column.valueAccessor ?
-                column.valueAccessor : !isNullOrUndefined(column.edit) && !isNullOrUndefined(column.edit.read) ? null :
-                    this.baselineDurationValueAccessor.bind(this);
-            column.editType = column.editType ? column.editType : 'stringedit';
-            column.type = column.type ? column.type : 'string';
+        else if (taskSettings.baselineDuration === column.field || taskSettings.baselineDuration1 === column.field ||
+            taskSettings.baselineDuration2 === column.field || taskSettings.baselineDuration3 === column.field ||
+            taskSettings.baselineDuration4 === column.field || taskSettings.baselineDuration5 === column.field) {
+            this.updateBaselineDurationColumn(column, previousColumn, column.field);
         }
         else if (taskSettings.work === column.field) {
             if (previousColumn && this.parent.isLocaleChanged) {
@@ -1372,6 +1540,64 @@ export class GanttTreeGrid {
                     dataSource: [
                         { id: 1, text: this.parent.localeObj.getConstant('manual'), value: true },
                         { id: 2, text: this.parent.localeObj.getConstant('auto'), value: false }
+                    ],
+                    fields: { text: 'text', value: 'value'}
+                }
+            };
+        } else if (taskSettings.isRollup === column.field) {
+            /** Rollup column — dropdown editor over the isRollup task field (same pattern as Manual) */
+            if (previousColumn && this.parent.isLocaleChanged) {
+                column.headerText = !isNullOrUndefined(previousColumn.headerText) ? previousColumn.headerText : this.parent.localeObj.getConstant('rollup');
+            }
+            else {
+                column.headerText = !isNullOrUndefined(column.headerText) ? column.headerText : this.parent.localeObj.getConstant('rollup');
+            }
+            column.width = column.width ? column.width : 120;
+            column.editType = column.editType ? column.editType : 'dropdownedit';
+            column.type = column.type ? column.type : 'boolean';
+            column.allowEditing = false;
+            const checkboxTemplate: Function = (data: IGanttData) => {
+                const checked: string =
+                    data && data[column.field] ? 'checked' : '';
+
+                return `<input class="e-gantt-rollup-checkbox" type="checkbox" ${checked} />`;
+            };
+            column.template = initializeCSPTemplate(checkboxTemplate);
+            column.edit = {
+                params:
+                {
+                    query: new Query(),
+                    dataSource: [
+                        { id: 1, text: 'true', value: true },
+                        { id: 2, text: 'false', value: false }
+                    ],
+                    fields: { text: 'text', value: 'value'}
+                }
+            };
+        } else if (taskSettings.inactiveState && taskSettings.inactiveState === column.field) {
+            if (previousColumn && this.parent.isLocaleChanged) {
+                column.headerText = !isNullOrUndefined(previousColumn.headerText) ? previousColumn.headerText :
+                    this.parent.localeObj.getConstant('inactive');
+            } else {
+                column.headerText = !isNullOrUndefined(column.headerText) ? column.headerText :
+                    this.parent.localeObj.getConstant('inactive');
+            }
+            column.width = column.width ? column.width : 120;
+            column.allowEditing = false;
+            column.type = 'boolean';
+            column.editType = 'dropdownedit';
+            const checkboxTemplate: Function = (data: IGanttData) => {
+                const checked: string = data && data[column.field] ? 'checked' : '';
+                return `<input class="e-gantt-inactive-checkbox" type="checkbox" ${checked} />`;
+            };
+            column.template = initializeCSPTemplate(checkboxTemplate);
+            column.edit = {
+                params:
+                {
+                    query: new Query(),
+                    dataSource: [
+                        { id: 1, text: 'true', value: true },
+                        { id: 2, text: 'false', value: false }
                     ],
                     fields: { text: 'text', value: 'value'}
                 }
@@ -1424,7 +1650,7 @@ export class GanttTreeGrid {
                 }
             };
         }
-        this.bindTreeGridColumnProperties(column, isDefined);
+        return this.bindTreeGridColumnProperties(column, isDefined);
     }
     public changeLocale(data: any): any[] {
         const filter: any = [];
@@ -1595,14 +1821,15 @@ export class GanttTreeGrid {
         }
         column.width = column.width ? column.width : 150;
         column.editType = column.editType ? column.editType : 'numericedit';
+        column.type = column.type ? column.type : 'number';
     }
 
     /**
      * @param {GanttColumnModel} newGanttColumn .
      * @param {boolean} isDefined .
-     * @returns {void} .
+     * @returns {ColumnModel} .
      */
-    private bindTreeGridColumnProperties(newGanttColumn: GanttColumnModel, isDefined?: boolean): void {
+    private bindTreeGridColumnProperties(newGanttColumn: GanttColumnModel, isDefined?: boolean): ColumnModel {
         const treeGridColumn: ColumnModel = {}; const ganttColumn: GanttColumnModel = {};
         for (const prop of Object.keys(newGanttColumn)) {
             treeGridColumn[prop as string] = ganttColumn[prop as string] = newGanttColumn[prop as string];
@@ -1630,13 +1857,21 @@ export class GanttTreeGrid {
                 treeGridColumn.type = ganttColumn.type;
             }
         }
-        this.parent.columnByField[ganttColumn.field] = ganttColumn;
+        if (!isNullOrUndefined(ganttColumn.field)) {
+            this.parent.columnByField[ganttColumn.field] = ganttColumn;
+        }
         this.parent.ganttColumns.push(new GanttColumn(ganttColumn));
         if (isDefined) {
             this.treeGridColumns.push(treeGridColumn);
         }
+        return treeGridColumn;
     }// eslint-disable-next-line
     private validateExcelData(data: IGanttData): IGanttData {
+        if (isAggregateRow(data)) {
+            // Aggregate rows are supplied by TreeGrid's native aggregate export
+            // pipeline — do not resolve them against task records.
+            return data;
+        }
         if (!isNullOrUndefined(this.parent.treeGrid.excelExportModule)
             && !isNullOrUndefined(this.parent.treeGrid.excelExportModule['dataResults']['data'])
             && isNullOrUndefined(data.ganttProperties)) {
@@ -1647,6 +1882,9 @@ export class GanttTreeGrid {
         return data;
     }
     private durationValueAccessor(field: string, data: IGanttData, column: GanttColumnModel): string {
+        if (isAggregateRow(data)) {
+            return isNullOrUndefined(data[field as string]) ? '' : data[field as string];
+        }
         data = this.validateExcelData(data);
         if (!isNullOrUndefined(data) && !isNullOrUndefined(data.ganttProperties))  {
             const ganttProp: ITaskData = data.ganttProperties;
@@ -1734,18 +1972,28 @@ export class GanttTreeGrid {
      *
      */
     private baselineDurationValueAccessor(field: string, data: IGanttData, column: GanttColumnModel): string {
-        if (!isNullOrUndefined(data) && !isNullOrUndefined(data.ganttProperties))  {
-            const ganttProp: ITaskData = data.ganttProperties;
-            return this.parent.dataOperation.getDurationString(ganttProp.baselineDuration, ganttProp.durationUnit);
-        }
-        else if (this.parent.loadChildOnDemand && this.parent.taskFields.hasChildMapping) {
-            return this.parent.dataOperation.getDurationString(parseInt(data[this.parent.taskFields.baselineDuration], 10),
-                                                               this.parent.durationUnit);
+        const tf: TaskFieldsModel = this.parent.taskFields;
+        const suffix: string = field === tf.baselineDuration1 ? '1'
+            : field === tf.baselineDuration2 ? '2'
+                : field === tf.baselineDuration3 ? '3'
+                    : field === tf.baselineDuration4 ? '4'
+                        : field === tf.baselineDuration5 ? '5' : '';
+        const durationField: string = suffix ? tf['baselineDuration' + suffix] : tf.baselineDuration;
+        if (!isNullOrUndefined(data) && !isNullOrUndefined(data.ganttProperties)) {
+            return this.parent.dataOperation.getDurationString(
+                data.ganttProperties['baselineDuration' + suffix], data.ganttProperties.durationUnit);
+        } else if (this.parent.loadChildOnDemand && this.parent.taskFields.hasChildMapping && durationField) {
+            return this.parent.dataOperation.getDurationString(
+                parseInt(data[durationField as string], 10), this.parent.durationUnit);
         }
         return '';
     }
 
     private idValueAccessor(field: string, data: IGanttData, column: GanttColumnModel): string {   // eslint-disable-line
+        // Aggregate rows are UI-only rows and do not have ganttProperties
+        if (isAggregateRow(data)) {
+            return '';
+        }
         return data.level === 0 ? 'R-' + data.ganttProperties.taskId : 'T-' + data.ganttProperties.taskId;
     }
 

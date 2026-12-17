@@ -1,21 +1,40 @@
-import { AllowedInteraction, AnnotationSelectorSettingsModel, RedactionSettingsModel, AnnotationType, ICommentsCollection, IPageAnnotations, IPoint, IRectangle, IReviewCollection, PdfAnnotationBase, PdfAnnotationBaseModel, PdfBoundsModel, PdfViewer, PdfViewerBase, updateColorWithOpacity, ITextMarkupAnnotation, ISize, IAnnotation } from '../../index';
+import { IAccordionHostElement, IAnnotationBoundsContract, IAnnotationParentContract, ILegacyCanvasRenderingContext2D } from './annotation-contracts';
+import { setSerializedMember } from './annotation-contracts';
+import { AllowedInteraction, AnnotationSelectorSettingsModel, RedactionSettingsModel, AnnotationType, PdfComment, IPageAnnotations, IPoint, IRectangle, PdfReview, PdfAnnotationBase, PdfAnnotationBaseModel, PdfBoundsModel, PdfViewer, PdfViewerBase, updateColorWithOpacity, ITextMarkupAnnotation, ISize, IAnnotationItem } from '../../index';
 import { Browser, isBlazor, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { PdfAnnotationType } from '../drawing/enum';
 import { Container } from './../ej2-drawings/index';
 import { AnnotationStatus } from '../base/pdfviewer-utlis';
+import { AnnotationBaseSettings, AnnotBoundsRect, IRect, IRectangleAnnotation } from './annotation';
+import { AnnotBounds, PopupAnnotationBase, RedactionAnnotationBase, TextMarkupAnnotationBase } from '../pdf-base/annotation-renderer';
+import { ITextMarkupBoundData, TextMarkupAnnotation } from './text-markup-annotation';
+import { TSerializedAnnotation } from './annotation-contracts';
+
+/**
+ * The bounds of a redaction annotation.
+ *
+ * A redaction annotation is described by a single rectangle. The rectangle is
+ * written with the `left` / `top` spelling and it is read back with both the
+ * `left` / `top` and the `x` / `y` spelling, so every member is declared here
+ * and the readers pick whichever spelling is present.
+ * @hidden
+ */
+export interface IRedactionBounds extends IRectangle {
+    x?: number;
+    y?: number;
+}
 
 /**
  * Interface for Redaction Annotation
  *
  * @hidden
  */
-export interface IRedactionAnnotation extends IAnnotation {
-    bounds: any;
+export interface IRedactionAnnotation extends IAnnotationItem {
+    bounds: IRectangle | IRectangle[];
     rotateAngle: string;
     isLocked: boolean;
     pageNumber: number;
     annotationId: string;
-    customData: object;
     overlayText: string;
     isRepeat: boolean;
     fontColor: string;
@@ -25,13 +44,34 @@ export interface IRedactionAnnotation extends IAnnotation {
     markerFillColor: string;
     markerBorderColor: string;
     markerOpacity: number;
-    isPrint: boolean;
     id?: string;
-    allowedInteractions?: any;
+    pageIndex?: number;
     isReadonly?: boolean;
     redactionContent?: string;
     annotationAddMode?: string;
+    isLock?: boolean;
+    useOverlayText?: boolean;
 }
+
+/**
+ * The redaction appearance members (marker, overlay text and font) that the
+ * redaction service reads from and writes to an annotation. They are read from
+ * the client side `IRedactionAnnotation`, the drawing model
+ * (`PdfAnnotationBaseModel`) and the imported `RedactionAnnotationBase`; the
+ * latter carries them with the server casing, so the camel case members are
+ * optional.
+ *
+ * @hidden
+ */
+type IRedactionAppearanceContract = Partial<Pick<IRedactionAnnotation, 'annotName' | 'fillColor' | 'fontColor' | 'isRepeat' |
+'overlayText' | 'fontSize' | 'fontFamily' | 'textAlign' | 'markerFillColor' | 'markerBorderColor' | 'markerOpacity'>>;
+
+/**
+ * The export record of a redaction annotation: the bounds are written as JSON text.
+ *
+ * @hidden
+ */
+type TSerializedRedaction = TSerializedAnnotation<IRedactionAnnotation, 'bounds'>;
 
 /**
  * RedactionAnnotation class to handle redaction annotations
@@ -49,7 +89,7 @@ export class Redaction {
     /**
      * @private
      */
-    public redactionPageNumbers: any = [];
+    public redactionPageNumbers: number[] = [];
     /**
      * @private
      */
@@ -125,10 +165,10 @@ export class Redaction {
      * Update annotation details for programmatic addition
      * @param {RedactionSettingsModel} options - The redaction settings
      * @param {IPoint} offset - The offset point
-     * @returns {any} The redaction annotation object
+     * @returns {Object} The redaction annotation object
      * @private
      */
-    public updateAddAnnotationDetails(options: RedactionSettingsModel, offset: IPoint): any {
+    public updateAddAnnotationDetails(options: RedactionSettingsModel, offset: IPoint): Object {
         if (!options) {
             offset = options.bound || { x: 10, y: 10 };
         } else {
@@ -136,11 +176,11 @@ export class Redaction {
             offset.y = options.bound && !isNullOrUndefined(options.bound.y) ? options.bound.y : 10;
         }
         // Initialize the annotation settings
-        const annotationSelectorSettings: any = options.annotationSelectorSettings ||
+        const annotationSelectorSettings: AnnotationSelectorSettingsModel = options.annotationSelectorSettings ||
             (this.pdfViewer.redactionSettings && this.pdfViewer.redactionSettings.annotationSelectorSettings) ||
             this.pdfViewer.annotationSelectorSettings;
-        const annotationSettings: any = this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.redactionSettings);
-        const allowedInteractions: any = options.allowedInteractions ||
+        const annotationSettings: RedactionSettingsModel = this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.redactionSettings);
+        const allowedInteractions: AllowedInteraction[] = options.allowedInteractions ||
             (this.pdfViewer.redactionSettings && this.pdfViewer.redactionSettings.allowedInteractions) ||
             this.pdfViewer.annotationSettings.allowedInteractions;
         // Creating the CurrentDate and Annotation name
@@ -152,17 +192,17 @@ export class Redaction {
             (this.pdfViewer.redactionSettings && this.pdfViewer.redactionSettings.author) ||
             this.pdfViewer.annotationSettings.author ||
             'Guest';
-        const markerFillColor: string = this.pdfViewer.annotationModule.hexToRgba((options as any).markerFillColor ||
+        const markerFillColor: string = this.pdfViewer.annotationModule.hexToRgba((options as AnnotationBaseSettings).markerFillColor ||
             (this.pdfViewer.redactionSettings && this.pdfViewer.redactionSettings.markerFillColor) ||
             'rgba(255, 255, 255, 1)');
         const fillColor: string = this.pdfViewer.annotationModule.hexToRgba(options.fillColor ||
             (this.pdfViewer.redactionSettings && this.pdfViewer.redactionSettings.fillColor) ||
             'rgba(0, 0, 0, 0)');
         const markerBorderColor: string = this.pdfViewer.annotationModule.
-            hexToRgba((options as any).markerBorderColor ||
+            hexToRgba((options as AnnotationBaseSettings).markerBorderColor ||
                 (this.pdfViewer.redactionSettings && this.pdfViewer.redactionSettings.markerBorderColor) ||
                 'rgba(255, 0, 0, 1)');
-        const markerOpacity: number = (options as any).markerOpacity ||
+        const markerOpacity: number = (options as AnnotationBaseSettings).markerOpacity ||
             (this.pdfViewer.redactionSettings && this.pdfViewer.redactionSettings.markerOpacity) ||
             1;
         const isPrint: boolean = !isNullOrUndefined(options.isPrint) ?
@@ -175,7 +215,7 @@ export class Redaction {
             (this.pdfViewer.redactionSettings && !isNullOrUndefined(this.pdfViewer.redactionSettings.isLock)) ?
                 !!this.pdfViewer.redactionSettings.isLock :
                 false;
-        const overlayText: string = (options as any).overlayText ||
+        const overlayText: string = (options as AnnotationBaseSettings).overlayText ||
             (this.pdfViewer.redactionSettings && this.pdfViewer.redactionSettings.overlayText) ||
             '';
         const fontColor: string = this.pdfViewer.annotationModule.hexToRgba(options.fontColor ||
@@ -202,8 +242,10 @@ export class Redaction {
         annotationSettings.maxWidth = options.maxWidth || 0;
         annotationSettings.maxHeight = options.maxHeight || 0;
         // Creating Redaction Annotation object with its proper properties
-        const redactionAnnotation: any = [];
-        const redaction: any = {
+        const redactionAnnotation: RedactionAnnotationBase[] = [];
+        // The literal carries the members of the new redaction; the remaining members of
+        // 'RedactionAnnotationBase' are filled in when the annotation is rendered.
+        const redactionLiteral: RedactionAnnotationBase = {
             Id: ('redaction' + this.redactionCount++) || 'redaction_' + this.pdfViewer.annotation.createGUID(),
             AllowedInteractions: options.allowedInteractions || allowedInteractions,
             AnnotName: annotationName,
@@ -220,10 +262,10 @@ export class Redaction {
                 Location: { X: offset.x, Y: offset.y },
                 Size: { Height: height, IsEmpty: false, Width: width }
             },
-            Comments: [],
+            Comments: [] as PopupAnnotationBase[],
             CustomData: options.customData || null,
             CreatedDate: currentDateString,
-            ExistingCustomData: null,
+            ExistingCustomData: null as string,
             FillColor: fillColor,
             FontColor: fontColor,
             FontSize: fontSize,
@@ -237,7 +279,7 @@ export class Redaction {
             ModifiedDate: currentDateString,
             Note: '',
             OverlayText: overlayText,
-            IsRepeat: (options as any).isRepeat || false,
+            IsRepeat: (options as AnnotationBaseSettings).isRepeat || false,
             RotateAngle: 'RotateAngle0',
             ShapeAnnotationType: 'Redaction',
             State: '',
@@ -245,7 +287,8 @@ export class Redaction {
             Status: AnnotationStatus.NewlyAdded,
             Subject: 'Redaction',
             TextAlign: textAlign
-        };
+        } as RedactionAnnotationBase;
+        const redaction: RedactionAnnotationBase = redactionLiteral;
         // Adding the annotation object to an array
         redactionAnnotation[0] = redaction;
         // Create the annotation collection for the page if it doesn't exist
@@ -277,7 +320,7 @@ export class Redaction {
             annotationSelectorSettings: annotationSelectorSettings,
             customData: options.customData || {},
             overlayText: overlayText,
-            isRepeat: (options as any).isRepeat || false,
+            isRepeat: (options as AnnotationBaseSettings).isRepeat || false,
             fontColor: fontColor,
             fillColor: fillColor,
             fontSize: fontSize,
@@ -287,9 +330,9 @@ export class Redaction {
             markerBorderColor: markerBorderColor,
             markerOpacity: markerOpacity,
             isPrint: isPrint,
-            id: redactionAnnotation[0].Id,
+            id: redactionLiteral.Id,
             comments: [],
-            review: {} as IReviewCollection,
+            review: {} as PdfReview,
             isCommentLock: false,
             isReadonly: false,
             annotationSettings: annotationSettings,
@@ -306,7 +349,7 @@ export class Redaction {
         } else {
             annotObject[index as number].annotations.push(annotationObject);
         }
-        redactionAnnotation[0].Id = annotationObject.id;
+        redactionLiteral.Id = annotationObject.id;
         // Return the annotation in the correct format for the pdfAnnotation object
         return { redactionAnnotation };
     }
@@ -315,11 +358,11 @@ export class Redaction {
      * Handle redaction annotation hover
      * @param {PdfAnnotationBaseModel} annotation - The annotation being hovered
      * @param {number} pageIndex - The page index
-     * @param {any} currentAnnot - currentAnnot
+     * @param {IRedactionAnnotation} currentAnnot - currentAnnot
      * @returns {void}
      * @private
      */
-    public handleRedactionHover(annotation: PdfAnnotationBaseModel, pageIndex: number, currentAnnot?: any): void {
+    public handleRedactionHover(annotation: PdfAnnotationBaseModel, pageIndex: number, currentAnnot?: IRedactionAnnotation): void {
         const currentAnnotationId: string = (annotation.id as string) || '';
         this.previousTool = this.pdfViewer.tool;
         this.hoveredRedactionAnnotName = annotation.annotName;
@@ -354,9 +397,9 @@ export class Redaction {
                 }
                 this.isAnnotationHoverd = true;
                 // Re-render the annotation with the new color
-                const canvasElement: any = document.getElementById(this.pdfViewer.element.id + '_annotationCanvas_' + pageIndex);
+                const canvasElement: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_annotationCanvas_' + pageIndex);
                 if (canvasElement) {
-                    this.pdfViewer.renderDrawing(canvasElement, pageIndex);
+                    this.pdfViewer.renderDrawing(canvasElement as HTMLCanvasElement, pageIndex);
                 }
                 this.isAnnotationHoverd = false;
                 // Set flag to prevent re-rendering on every mouse move
@@ -399,9 +442,9 @@ export class Redaction {
                             delete annotation.originalFillColor;
                         }
                         // Re-render the annotation with the original color
-                        const canvasElement: any = document.getElementById(this.pdfViewer.element.id + '_annotationCanvas_' + annotation.pageIndex);
+                        const canvasElement: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_annotationCanvas_' + annotation.pageIndex);
                         if (canvasElement) {
-                            this.pdfViewer.renderDrawing(canvasElement, annotation.pageIndex);
+                            this.pdfViewer.renderDrawing(canvasElement as HTMLCanvasElement, annotation.pageIndex);
                         }
                     }
                 }
@@ -409,8 +452,8 @@ export class Redaction {
             // Also check in nameTable
             if (this.pdfViewer.nameTable) {
                 // If we have a specific hovered redaction ID, only reset that one
-                if (this.hoveredRedactionId && (this.pdfViewer.nameTable as any)[this.hoveredRedactionId]) {
-                    const annotation: any = (this.pdfViewer.nameTable as any)[this.hoveredRedactionId];
+                if (this.hoveredRedactionId && this.pdfViewer.nameTable[this.hoveredRedactionId]) {
+                    const annotation: PdfAnnotationBaseModel = this.pdfViewer.nameTable[this.hoveredRedactionId];
                     if (annotation && annotation.shapeAnnotationType === 'Redaction') {
                         // Remove overlay text
                         if (annotation.overlayText) {
@@ -429,16 +472,16 @@ export class Redaction {
                             delete annotation.originalFillColor;
                         }
                         // Re-render the annotation with the original color
-                        const canvasElement: any = document.getElementById(this.pdfViewer.element.id + '_annotationCanvas_' + annotation.pageIndex);
+                        const canvasElement: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_annotationCanvas_' + annotation.pageIndex);
                         if (canvasElement) {
-                            this.pdfViewer.renderDrawing(canvasElement, annotation.pageIndex);
+                            this.pdfViewer.renderDrawing(canvasElement as HTMLCanvasElement, annotation.pageIndex);
                         }
                     }
                 } else {
                     // Otherwise check all annotations in the nameTable
                     for (const key in this.pdfViewer.nameTable) {
                         if (Object.prototype.hasOwnProperty.call(this.pdfViewer.nameTable, key)) {
-                            const annotation: any = (this.pdfViewer.nameTable as any)[key as string];
+                            const annotation: PdfAnnotationBaseModel = this.pdfViewer.nameTable[key as string];
                             if (annotation && annotation.shapeAnnotationType === 'Redaction') {
                                 // Remove overlay text
                                 if (annotation.overlayText) {
@@ -458,9 +501,9 @@ export class Redaction {
                                     delete annotation.originalFillColor;
                                 }
                                 // Re-render the annotation with the original color
-                                const canvasElement: any = document.getElementById(this.pdfViewer.element.id + '_annotationCanvas_' + annotation.pageIndex);
+                                const canvasElement: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_annotationCanvas_' + annotation.pageIndex);
                                 if (canvasElement) {
-                                    this.pdfViewer.renderDrawing(canvasElement, annotation.pageIndex);
+                                    this.pdfViewer.renderDrawing(canvasElement as HTMLCanvasElement, annotation.pageIndex);
                                 }
                             }
                         }
@@ -506,30 +549,37 @@ export class Redaction {
 
     /**
      * Render redaction annotations on the page
-     * @param {any} redactionAnnotations - The redaction annotations to render
+     * @param {RedactionAnnotationBase[]} redactionAnnotations - The redaction annotations to render
      * @param {number} pageNumber - The page number to render on
      * @param {boolean} isImportAction - Whether this is an import action
-     * @param {any} isAnnotOrderAction - Whether this is an isAnnotOrderAction
+     * @param {boolean} isAnnotOrderAction - Whether this is an isAnnotOrderAction
      * @returns {void}
      * @private
      */
-    public renderRedactionAnnotations(redactionAnnotations: any, pageNumber: number, isImportAction?: boolean,
-                                      isAnnotOrderAction?: boolean): void {
+    public renderRedactionAnnotations(redactionAnnotations: RedactionAnnotationBase[] | IRedactionAnnotation[] | PdfAnnotationBaseModel,
+                                      pageNumber: number, isImportAction?: boolean, isAnnotOrderAction?: boolean): void {
         let isAdded: boolean = false;
+        // The caller passes either the imported payload list or a single client annotation model.
+        // Split the two shapes up front so that each branch works with one concrete type.
+        const importedAnnotations: RedactionAnnotationBase[] = Array.isArray(redactionAnnotations) ?
+            redactionAnnotations as RedactionAnnotationBase[] : [];
+        const singleAnnotation: PdfAnnotationBaseModel = Array.isArray(redactionAnnotations) ?
+            null : redactionAnnotations as PdfAnnotationBaseModel;
         if (!isImportAction) {
             for (let p: number = 0; p < this.redactionPageNumbers.length; p++) {
                 if (this.redactionPageNumbers[parseInt(p.toString(), 10)] === pageNumber) {
-                    const pageAnnotations: any = this.getAnnotations(pageNumber, null);
+                    const pageAnnotations: IRedactionAnnotation[] = this.getAnnotations(pageNumber, null);
                     // Check if annotation already exists
                     if (pageAnnotations !== null && redactionAnnotations) {
                         for (let k: number = 0; k < pageAnnotations.length; k++) {
                             for (let l: number = 0; l < pageAnnotations.length; l++) {
-                                const redactAnnot: any = redactionAnnotations[l as number] ? redactionAnnotations[l as number] :
-                                    redactionAnnotations;
+                                const redactAnnot: RedactionAnnotationBase = importedAnnotations[l as number] ?
+                                    importedAnnotations[l as number] : singleAnnotation as RedactionAnnotationBase;
                                 const annotationName: string = redactAnnot.annotName ?
                                     redactAnnot.annotName : redactAnnot.AnnotName;
-                                const pageAnnotationName: string = pageAnnotations[k as number].annotName ?
-                                    pageAnnotations[k as number].annotName : pageAnnotations[k as number].AnnotName;
+                                const pageAnnotation: IAnnotationParentContract = pageAnnotations[k as number];
+                                const pageAnnotationName: string = pageAnnotation.annotName ?
+                                    pageAnnotation.annotName : pageAnnotation.AnnotName;
                                 if (pageAnnotationName && annotationName && pageAnnotationName === annotationName) {
                                     isAdded = true;
                                     break;
@@ -545,15 +595,16 @@ export class Redaction {
             }
         }
         if (redactionAnnotations && (!isAdded || isAnnotOrderAction)) {
-            if (redactionAnnotations.length > 0) {
+            if (importedAnnotations.length > 0) {
                 this.redactionPageNumbers.push(pageNumber);
-                for (let i: number = 0; i < redactionAnnotations.length; i++) {
-                    const annotation: any = redactionAnnotations[i as number];
+                for (let i: number = 0; i < importedAnnotations.length; i++) {
+                    const annotation: RedactionAnnotationBase = importedAnnotations[i as number];
                     annotation.annotationAddMode =
                         this.pdfViewer.annotationModule.findAnnotationMode(annotation, pageNumber, annotation.AnnotType);
 
                     let annotationObject: IRedactionAnnotation = {} as IRedactionAnnotation;
-                    const position: any = annotation.Bound ? annotation.Bound : annotation.Bounds;
+                    const position: AnnotBounds = annotation.Bound ?
+                        annotation.Bound : annotation.Bounds as AnnotBounds;
                     const author: string = annotation.Author || '';
 
                     annotation.AnnotationSettings = annotation.AnnotationSettings ?
@@ -569,14 +620,15 @@ export class Redaction {
                     }
 
                     annotation.allowedInteractions = annotation.AllowedInteractions ?
-                        annotation.AllowedInteractions :
+                        annotation.AllowedInteractions as AllowedInteraction[] :
                         this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
 
                     let isPrint: boolean = true;
                     if (!isNullOrUndefined(annotation.IsPrint)) {
                         isPrint = annotation.IsPrint;
                     } else {
-                        isPrint = !isNullOrUndefined(annotation.isPrint) ? annotation.isPrint : annotation.AnnotationSettings.isPrint;
+                        isPrint = !isNullOrUndefined(annotation.isPrint) ?
+                            annotation.isPrint : annotation.AnnotationSettings.isPrint;
                     }
 
                     if (annotation.IsLocked) {
@@ -624,22 +676,25 @@ export class Redaction {
                         allowedInteractions: annotation.allowedInteractions,
                         isPrint: isPrint,
                         annotationId: annotation.AnnotName || '',
-                        id: (annotation.Id || ('redaction' + this.redactionCount++) || this.pdfViewer.annotationModule.createGUID() || 'redaction_id') as string,
+                        id: (annotation.Id || ('redaction' + this.redactionCount++) ||
+                            this.pdfViewer.annotationModule.createGUID() || 'redaction_id') as string,
                         comments: this.pdfViewer.annotationModule.getAnnotationComments(
                             annotation.Comments, annotation, annotation.Author),
                         review: {
                             state: annotation.State, stateModel: annotation.StateModel,
                             modifiedDate: annotation.ModifiedDate, author: annotation.Author
-                        } as IReviewCollection,
+                        } as PdfReview,
                         isCommentLock: false,
                         isReadonly: annotation.IsReadonly || false,
                         annotationIndex: annotation.AnnotationIndex,
-                        originalName: annotation.OriginalName ? annotation.OriginalName : null,
-                        status: !isNullOrUndefined(annotation.Status) ? annotation.Status : status
+                        originalName: annotation.OriginalName ?
+                            annotation.OriginalName : null,
+                        status: !isNullOrUndefined(annotation.Status) ?
+                            annotation.Status : status
                     };
 
                     // Create PdfAnnotationBaseModel for redaction
-                    const annot: any = {
+                    const annot: PdfAnnotationBaseModel = {
                         author: author,
                         annotationIndex: annotation.AnnotationIndex,
                         modifiedDate: annotationObject.modifiedDate,
@@ -665,19 +720,20 @@ export class Redaction {
                         annotationSettings: annotationObject.annotationSettings,
                         annotationAddMode: annotation.annotationAddMode,
                         allowedInteractions: annotation.allowedInteractions,
-                        isLocked: annotation.isLocked,
+                        isLocked: annotation.IsLocked,
                         isPrint: isPrint,
                         overlayText: annotationObject.overlayText,
                         isRepeat: annotationObject.isRepeat,
                         markerFillColor: annotationObject.markerFillColor,
                         markerBorderColor: annotationObject.markerBorderColor || 'rgba(255, 0, 0, 1)',
                         markerOpacity: !isNullOrUndefined(annotation.MarkerOpacity) ? annotation.MarkerOpacity : 1,
+                        opacity: annotationObject.opacity,
                         fontColor: annotationObject.fontColor,
                         fontSize: annotationObject.fontSize,
                         fontFamily: annotationObject.fontFamily,
                         textAlign: annotationObject.textAlign,
                         status: annotationObject.status
-                    };
+                    } as PdfAnnotationBaseModel;
 
                     // Add the annotation to the viewer
                     this.pdfViewer.add(annot as PdfAnnotationBase);
@@ -690,7 +746,9 @@ export class Redaction {
 
                     // Fire annotation add event if needed
                     if (this.isAddAnnotationProgramatically) {
-                        const settings: any = {
+                        const settings: { shapeAnnotationType: string; markerBorderColor: string; markerFillColor: string;
+                            opacity: number; overlayText: string; fontColor: string; fontSize: number; fontFamily: string;
+                            textAlign: string; author: string; subject: string; modifiedDate: string; } = {
                             shapeAnnotationType: annotationObject.shapeAnnotationType,
                             markerBorderColor: annot.strokeColor,
                             markerFillColor: annotationObject.markerFillColor,
@@ -711,10 +769,13 @@ export class Redaction {
                     this.pdfViewer.toolbarModule.redactionToolbarModule.showHideRedactIcon(true);
                 }
             }
-            else if (redactionAnnotations.shapeAnnotationType && redactionAnnotations.shapeAnnotationType === 'Redaction') {
-                const annotation: IRedactionAnnotation = this.createAnnotationObject(redactionAnnotations);
-                if (!isNullOrUndefined(redactionAnnotations.formFieldAnnotationType) &&
-                redactionAnnotations.formFieldAnnotationType !== '') {
+            else if (singleAnnotation && singleAnnotation.shapeAnnotationType &&
+                singleAnnotation.shapeAnnotationType === 'Redaction') {
+                const annotation: IRedactionAnnotation = this.createAnnotationObject(singleAnnotation);
+                // The runtime value carries an empty string for annotations that are not form fields,
+                // which is outside the declared `FormFieldAnnotationType` union.
+                const formFieldAnnotationType: string = singleAnnotation.formFieldAnnotationType as string;
+                if (!isNullOrUndefined(formFieldAnnotationType) && formFieldAnnotationType !== '') {
                     this.pdfViewer.annotationModule.isFormFieldShape = true;
                 }
                 else {
@@ -722,12 +783,12 @@ export class Redaction {
                 }
                 if (annotation) {
                     this.pdfViewer.annotationModule.storeAnnotations(pageNumber, annotation, '_annotations_redaction', isImportAction);
-                    this.pdfViewer.annotationModule.triggerAnnotationAdd(redactionAnnotations);
+                    this.pdfViewer.annotationModule.triggerAnnotationAdd(singleAnnotation);
                 }
             }
         }
     }
-    private createAnnotationObject(annotation: any): IRedactionAnnotation {
+    private createAnnotationObject(annotation: PdfAnnotationBaseModel): IRedactionAnnotation {
         let bounds: IRectangle;
         const annotationName: string = this.pdfViewer.annotation.createGUID();
         if (!annotation.formFieldAnnotationType) {
@@ -741,7 +802,7 @@ export class Redaction {
             }
         }
         if (annotation.id) {
-            const obj: any = (this.pdfViewer.nameTable as any)[annotation.id];
+            const obj: PdfAnnotationBaseModel = this.pdfViewer.nameTable[annotation.id] as PdfAnnotationBaseModel;
             this.updateRedactionProperties(obj);
         }
         annotation.annotName = annotationName;
@@ -762,10 +823,10 @@ export class Redaction {
             author: annotation.author,
             modifiedDate: annotation.modifiedDate || new Date().toLocaleString(),
             subject: annotation.subject || '',
-            note: annotation.note || '',
+            note: annotation.notes || '',
             bounds: bounds,
-            rotateAngle: annotation.rotateAngle || '0',
-            isLocked: annotation.isLocked || false,
+            rotateAngle: (annotation.rotateAngle || '0').toString(),
+            isLocked: annotation.isLock || false,
             annotName: annotation.annotName,
             pageNumber: annotation.pageIndex,
             annotationSelectorSettings: annotation.annotationSelectorSettings || this.pdfViewer.annotationSelectorSettings,
@@ -781,7 +842,7 @@ export class Redaction {
             markerBorderColor: annotation.markerBorderColor || 'rgba(255, 0, 0, 1)',
             markerOpacity: annotation.markerOpacity || 1,
             annotationSettings: annotation.annotationSettings,
-            allowedInteractions: this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation),
+            allowedInteractions: this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation) as AllowedInteraction[],
             isPrint: annotation.isPrint,
             annotationId: annotation.annotName || '',
             id: annotation.id || '',
@@ -793,13 +854,13 @@ export class Redaction {
                 stateModel: '' ,
                 modifiedDate: this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTime(),
                 author: annotation.author
-            } as IReviewCollection
+            } as PdfReview
         };
         this.updateRedactionProperties(annotationObject);
         return annotationObject;
     }
 
-    private updateRedactionProperties(annotation: any): void {
+    private updateRedactionProperties(annotation: IRedactionAppearanceContract): void {
         if (!this.pdfViewer.redactionSettings) {
             return;
         }
@@ -818,38 +879,35 @@ export class Redaction {
         annotation.markerOpacity = !isNullOrUndefined(rs.markerOpacity) ? rs.markerOpacity :
             !isNullOrUndefined(annotation.markerOpacity) ? annotation.markerOpacity : 1;
     }
-    private drawRedactionAnnotation(pageNumber: number, annotation: any, canvas?: any): void {
-        const bounds: any = annotation.bounds;
+    private drawRedactionAnnotation(pageNumber: number, annotation: PdfAnnotationBaseModel, canvas?: HTMLCanvasElement): void {
         if (canvas) {
             this.pdfViewer.renderDrawing(canvas, pageNumber);
         } else {
-            const canvasElement: any = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', pageNumber);
+            const canvasElement: HTMLElement = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', pageNumber);
             if (canvasElement) {
-                this.pdfViewer.renderDrawing(canvasElement, pageNumber);
+                this.pdfViewer.renderDrawing(canvasElement as HTMLCanvasElement, pageNumber);
             }
         }
     }
 
     /**
      * Get annotation settings specific to redaction
-     * @param {any} annotation - The annotation to get settings for
-     * @returns {any} The annotation settings
+     * @param {IRedactionAppearanceContract} annotation - The annotation to get settings for
+     * @returns {AnnotationBaseSettings} The annotation settings
      * @private
      */
-    public getSettings(annotation: any): any {
-        const settings: any = {};
-        settings.pageNumber = annotation.pageNumber;
-        settings.bounds = annotation.bounds;
-        settings.annotationSelectorSettings = this.getSelector('Redaction', annotation.subject);
-        settings.markerFillColor = annotation.markerFillColor || this.redactionFillColor;
-        settings.markerBorderColor = annotation.markerBorderColor || this.redactionBorderColor;
-        settings.markerOpacity = annotation.markerOpacity || this.redactionOutlineOpacity;
-        // settings.opacity = annotation.opacity || this.redactionOpacity;
-        settings.overlayText = annotation.overlayText || '';
-        settings.fontColor = annotation.fontColor || 'rgba(255, 0, 0, 1)';
-        settings.fontSize = annotation.fontSize || 14;
-        settings.fontFamily = annotation.fontFamily || 'Helvetica';
-        settings.textAlign = annotation.textAlign || 'center';
+    public getSettings(annotation: IRedactionAppearanceContract): AnnotationBaseSettings {
+        const settings: AnnotationBaseSettings = {
+            bounds: new AnnotBoundsRect(),
+            markerFillColor: annotation.markerFillColor || this.redactionFillColor,
+            markerBorderColor: annotation.markerBorderColor || this.redactionBorderColor,
+            markerOpacity: annotation.markerOpacity || this.redactionOutlineOpacity,
+            overlayText: annotation.overlayText || '',
+            fontColor: annotation.fontColor || 'rgba(255, 0, 0, 1)',
+            fontSize: annotation.fontSize || 14,
+            fontFamily: annotation.fontFamily || 'Helvetica',
+            textAlignment: annotation.textAlign || 'center'
+        };
         return settings;
     }
 
@@ -899,22 +957,23 @@ export class Redaction {
 
     /**
      * Update redaction annotation collections
-     * @param {any} annotation - The annotation to update
+     * @param {RedactionAnnotationBase} annotation - The annotation to update
      * @param {number} pageNumber - The page number
      * @returns {IRedactionAnnotation | null} The updated annotation object
      * @private
      */
-    public updateRedactionAnnotationCollections(annotation: any, pageNumber: number): IRedactionAnnotation | null {
+    public updateRedactionAnnotationCollections(annotation: RedactionAnnotationBase, pageNumber: number): IRedactionAnnotation | null {
         let currentAnnotObject: IRedactionAnnotation | null = null;
         if (annotation) {
             let isLock: boolean = false;
             if (annotation.IsLocked) {
                 isLock = annotation.IsLocked;
             }
-            const author: any = annotation.Author || '';
-            const allowedInteractions: any = annotation.AllowedInteractions ||
+            const author: string = annotation.Author || '';
+            const allowedInteractions: AllowedInteraction[] = (annotation.AllowedInteractions as AllowedInteraction[]) ||
                 this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
-            if (annotation.Bound) {
+            const annotationBound: AnnotBounds = annotation.Bound;
+            if (annotationBound) {
                 const annotationObject: IRedactionAnnotation = {
                     id: 'redaction' + this.redactionCount++,
                     shapeAnnotationType: 'Redaction',
@@ -934,12 +993,12 @@ export class Redaction {
                     fillColor: annotation.fillColor || 'rgba(0, 0, 0, 1)',
                     isRepeat: annotation.IsRepeat || false,
                     bounds: {
-                        left: annotation.Bound.X,
-                        top: annotation.Bound.Y,
-                        width: annotation.Bound.Width,
-                        height: annotation.Bound.Height,
-                        right: annotation.Bound.Right,
-                        bottom: annotation.Bound.Bottom
+                        left: annotationBound.X,
+                        top: annotationBound.Y,
+                        width: annotationBound.Width,
+                        height: annotationBound.Height,
+                        right: annotationBound.Right,
+                        bottom: annotationBound.Bottom
                     },
                     rotateAngle: annotation.RotateAngle || '0',
                     isLocked: isLock,
@@ -980,13 +1039,15 @@ export class Redaction {
      * Modify redaction annotation in collection
      * @param {string} property - The property to modify
      * @param {number} pageNumber - The page number
-     * @param {any} annotationBase - The annotation to modify
+     * @param {PdfAnnotationBaseModel} annotationBase - The annotation to modify
      * @returns {IRedactionAnnotation | null} The modified annotation
      * @private
      */
-    public modifyInCollection(property: string, pageNumber: number, annotationBase: any): IRedactionAnnotation | null {
-        if (!isNullOrUndefined(annotationBase.formFieldAnnotationType) &&
-        annotationBase.formFieldAnnotationType !== '') {
+    public modifyInCollection(property: string, pageNumber: number, annotationBase: PdfAnnotationBaseModel): IRedactionAnnotation | null {
+        // The runtime value carries an empty string for annotations that are not form fields,
+        // which is outside the declared `FormFieldAnnotationType` union.
+        const formFieldAnnotationType: string = annotationBase.formFieldAnnotationType as string;
+        if (!isNullOrUndefined(formFieldAnnotationType) && formFieldAnnotationType !== '') {
             this.pdfViewer.annotationModule.isFormFieldShape = true;
         } else {
             this.pdfViewer.annotationModule.isFormFieldShape = false;
@@ -999,7 +1060,7 @@ export class Redaction {
                 this.pdfViewer.annotationModule.stickyNotesAnnotationModule.updateAnnotationModifiedDate(annotationBase, true);
             }
         }
-        const pageAnnotations: any[] = this.getAnnotations(pageNumber, null);
+        const pageAnnotations: IRedactionAnnotation[] = this.getAnnotations(pageNumber, null);
         if (pageAnnotations != null && annotationBase) {
             for (let i: number = 0; i < pageAnnotations.length; i++) {
                 if (annotationBase.id === pageAnnotations[i as number].id ||
@@ -1106,12 +1167,12 @@ export class Redaction {
 
     /**
      * Save imported redaction annotations
-     * @param {any} annotation - The annotation to save
+     * @param {RedactionAnnotationBase} annotation - The annotation to save
      * @param {number} pageIndex - The page index
      * @returns {void} - void
      * @private
      */
-    public saveImportedRedactionAnnotations(annotation: any, pageIndex: number): void {
+    public saveImportedRedactionAnnotations(annotation: RedactionAnnotationBase, pageIndex: number): void {
         if (annotation) {
             const annotationObject: IRedactionAnnotation = {
                 shapeAnnotationType: 'Redaction',
@@ -1124,12 +1185,12 @@ export class Redaction {
                 bounds: {
                     // x: annotation.Bounds.X,
                     // y: annotation.Bounds.Y,
-                    left: annotation.Bounds.X,
-                    top: annotation.Bounds.Y,
-                    width: annotation.Bounds.Width,
-                    height: annotation.Bounds.Height,
-                    right: annotation.Bounds.X + annotation.Bounds.Width,
-                    bottom: annotation.Bounds.Y + annotation.Bounds.Height
+                    left: (annotation.Bounds as AnnotBounds).X,
+                    top: (annotation.Bounds as AnnotBounds).Y,
+                    width: (annotation.Bounds as AnnotBounds).Width,
+                    height: (annotation.Bounds as AnnotBounds).Height,
+                    right: (annotation.Bounds as AnnotBounds).X + (annotation.Bounds as AnnotBounds).Width,
+                    bottom: (annotation.Bounds as AnnotBounds).Y + (annotation.Bounds as AnnotBounds).Height
                 },
                 rotateAngle: annotation.RotateAngle || '0',
                 isLocked: annotation.IsLocked || false,
@@ -1149,7 +1210,8 @@ export class Redaction {
                 markerBorderColor: annotation.MarkerBorderColor || 'rgba(255, 0, 0, 1)',
                 markerOpacity: annotation.MarkerOpacity || 1,
                 isPrint: annotation.IsPrint !== undefined ? annotation.IsPrint : true,
-                id: (annotation.Id || this.pdfViewer.annotationModule.createGUID() || 'redaction_id') as string,
+                id: (annotation.Id ||
+                    this.pdfViewer.annotationModule.createGUID() || 'redaction_id') as string,
                 comments: this.pdfViewer.annotationModule.getAnnotationComments(annotation.Comments, annotation, annotation.Author),
                 review: {
                     state: annotation.State,
@@ -1160,22 +1222,22 @@ export class Redaction {
                 isCommentLock: annotation.IsCommentLock || false,
                 isReadonly: annotation.IsReadonly || false,
                 annotationSettings: annotation.AnnotationSettings || this.pdfViewer.annotationModule.updateAnnotationSettings(annotation),
-                allowedInteractions: annotation.AllowedInteractions ||
+                allowedInteractions: (annotation.AllowedInteractions as AllowedInteraction[]) ||
                     this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation)
             };
 
             // Create PdfAnnotationBaseModel for redaction
-            const annot: any = {
+            const annot: PdfAnnotationBaseModel = {
                 author: annotationObject.author,
                 annotationIndex: annotationObject.annotationIndex,
                 modifiedDate: annotationObject.modifiedDate,
                 annotName: annotationObject.annotName,
                 pageIndex: pageIndex,
                 bounds: {
-                    left: annotationObject.bounds.left,
-                    top: annotationObject.bounds.top,
-                    width: annotationObject.bounds.width,
-                    height: annotationObject.bounds.height
+                    left: (annotationObject.bounds as IRectangle).left,
+                    top: (annotationObject.bounds as IRectangle).top,
+                    width: (annotationObject.bounds as IRectangle).width,
+                    height: (annotationObject.bounds as IRectangle).height
                 },
                 strokeColor: annotationObject.markerBorderColor,
                 fillColor: annotationObject.fillColor,
@@ -1200,7 +1262,7 @@ export class Redaction {
                 fontSize: annotationObject.fontSize,
                 fontFamily: annotationObject.fontFamily,
                 textAlign: annotationObject.textAlign
-            };
+            } as PdfAnnotationBaseModel;
 
             // Add the annotation to the viewer
             this.pdfViewer.add(annot as PdfAnnotationBase);
@@ -1234,16 +1296,17 @@ export class Redaction {
      */
     public saveRedactionAnnotations(): string {
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_redaction');
-        const annotations: Array<any> = [];
+        const annotations: TSerializedRedaction[][] = [];
         for (let j: number = 0; j < this.pdfViewerBase.pageCount; j++) {
             annotations[j as number] = [];
         }
         if (storeObject && !this.pdfViewer.annotationSettings.skipDownload) {
             const annotationCollection: IPageAnnotations[] = JSON.parse(JSON.stringify(storeObject)) as IPageAnnotations[];
             for (let i: number = 0; i < annotationCollection.length; i++) {
-                let newArray: IRedactionAnnotation[] = [];
+                let newArray: TSerializedRedaction[] = [];
                 const pageAnnotationObject: IPageAnnotations = annotationCollection[i as number];
                 if (pageAnnotationObject) {
+                    const serializedAnnotations: TSerializedRedaction[] = [];
                     for (let z: number = 0; pageAnnotationObject.annotations.length > z; z++) {
                         if (this.pdfViewer.printModule && this.pdfViewer.printModule.canPrint &&
                             pageAnnotationObject.annotations[parseInt(z.toString(), 10)].isPrint === false) {
@@ -1252,39 +1315,44 @@ export class Redaction {
                             continue;
                         }
                         this.pdfViewer.annotationModule.updateModifiedDate(pageAnnotationObject.annotations[z as number]);
-                        let bounds: PdfBoundsModel = pageAnnotationObject.annotations[z as number].bounds;
-                        if (pageAnnotationObject.annotations[z as number].bounds.length > 1) {
-                            bounds = this.combineBounds(pageAnnotationObject.annotations[z as number], true);
+                        let bounds: PdfBoundsModel =
+                            (pageAnnotationObject.annotations[z as number] as IRedactionAnnotation).bounds as PdfBoundsModel;
+                        if (((pageAnnotationObject.annotations[z as number] as IRedactionAnnotation).bounds as IRectangle[]).length > 1) {
+                            bounds = (this.combineBounds(pageAnnotationObject.annotations[z as number] as IRedactionAnnotation,
+                                                         true)) as PdfBoundsModel;
                         }
-                        // Convert properties to the expected format
-                        pageAnnotationObject.annotations[z as number].bounds = JSON.stringify(this.pdfViewer.annotation
-                            .getBounds(bounds, pageAnnotationObject.pageIndex));
-                        const markerFillColorString: string = pageAnnotationObject.annotations[z as number].markerFillColor || '';
-                        pageAnnotationObject.annotations[z as number].markerFillColor =
+                        const redactionAnnotation: IRedactionAnnotation =
+                            pageAnnotationObject.annotations[z as number] as IRedactionAnnotation;
+                        // Convert properties to the expected format. The bounds are written as
+                        // JSON text into the export record, the stored annotation keeps its rectangle.
+                        const serializedBounds: string = JSON.stringify(this.pdfViewer.annotation
+                            .getBounds(bounds as IRectangle, pageAnnotationObject.pageIndex));
+                        const markerFillColorString: string = redactionAnnotation.markerFillColor || '';
+                        redactionAnnotation.markerFillColor =
                             JSON.stringify(this.getRgbCode(markerFillColorString));
 
-                        const markerBorderColorString: string = pageAnnotationObject.annotations[z as number].markerBorderColor || '';
-                        pageAnnotationObject.annotations[z as number].markerBorderColor =
+                        const markerBorderColorString: string = redactionAnnotation.markerBorderColor || '';
+                        redactionAnnotation.markerBorderColor =
                             JSON.stringify(this.getRgbCode(markerBorderColorString));
 
                         const fillColorString: string = pageAnnotationObject.annotations[z as number].fillColor || '';
                         pageAnnotationObject.annotations[z as number].fillColor = JSON.stringify(this.getRgbCode(fillColorString));
 
-                        const opacity: number = pageAnnotationObject.annotations[z as number].markerOpacity > 1 ?
-                            pageAnnotationObject.annotations[z as number].markerOpacity / 100 :
-                            pageAnnotationObject.annotations[z as number].markerOpacity;
-                        pageAnnotationObject.annotations[z as number].markerOpacity = opacity;
+                        const opacity: number = redactionAnnotation.markerOpacity > 1 ?
+                            redactionAnnotation.markerOpacity / 100 :
+                            redactionAnnotation.markerOpacity;
+                        redactionAnnotation.markerOpacity = opacity;
 
-                        if (pageAnnotationObject.annotations[z as number].fontColor) {
-                            const fontColorString: string = pageAnnotationObject.annotations[z as number].fontColor || '';
-                            pageAnnotationObject.annotations[z as number].fontColor = JSON.stringify(this.getRgbCode(fontColorString));
+                        if (redactionAnnotation.fontColor) {
+                            const fontColorString: string = redactionAnnotation.fontColor || '';
+                            redactionAnnotation.fontColor = JSON.stringify(this.getRgbCode(fontColorString));
                         }
                         if (isNullOrUndefined(pageAnnotationObject.annotations[z as number].status) && this.pdfViewerBase.canRedact) {
                             pageAnnotationObject.annotations[z as number].status = AnnotationStatus.ExistingModified;
                         }
+                        serializedAnnotations.push({ ...redactionAnnotation, bounds: serializedBounds });
                     }
-                    pageAnnotationObject.annotations = pageAnnotationObject.annotations.filter((item: any) => item);
-                    newArray = pageAnnotationObject.annotations;
+                    newArray = serializedAnnotations;
                 }
                 annotations[pageAnnotationObject.pageIndex] = newArray;
             }
@@ -1295,14 +1363,14 @@ export class Redaction {
 
     /**
      * Save redaction annotations to JSON format for export
-     * @param {any} newAnnotation - new annotation
+     * @param {IRedactionAnnotation} newAnnotation - new annotation
      * @param {boolean} canSaved - can saved
      * @private
-     * @returns {any} - JSON string of redaction annotations
+     * @returns {PdfBoundsModel[]} - JSON string of redaction annotations
      */
-    public combineBounds(newAnnotation: any, canSaved?: boolean): any {
-        const combineBounds: any = [];
-        let newBounds: any = [];
+    public combineBounds(newAnnotation: IRedactionAnnotation, canSaved?: boolean): PdfBoundsModel[] {
+        const combineBounds: PdfBoundsModel[] = [];
+        let newBounds: IAnnotationBoundsContract[] = [];
         let x: number = 0;
         let y: number = 0;
         let width: number = 0;
@@ -1313,46 +1381,51 @@ export class Redaction {
         let nextLeft: number = 0;
         let currentRotation: number = 0;
         let isEqual: boolean = false;
-        for (let i: number = 0; i < newAnnotation.bounds.length; i++) {
-            const newAnnotationBounds: any = newAnnotation.bounds[parseInt(i.toString(), 10)];
+        for (let i: number = 0; i < (newAnnotation.bounds as IRectangle[]).length; i++) {
+            const newAnnotationBounds: IAnnotationBoundsContract = (newAnnotation.bounds as IRectangle[])[parseInt(i.toString(), 10)];
+            const nextAnnotationBounds: IAnnotationBoundsContract = (newAnnotation.bounds as IRectangle[])[i + 1];
             currentTop = newAnnotationBounds.top ?
                 newAnnotationBounds.top : newAnnotationBounds.Top;
-            nextTop = !isNullOrUndefined(newAnnotation.bounds[i + 1]) ? newAnnotation.bounds[i + 1].top ?
-                newAnnotation.bounds[i + 1].top : newAnnotation.bounds[i + 1].Top : 0;
+            nextTop = !isNullOrUndefined(nextAnnotationBounds) ? nextAnnotationBounds.top ?
+                nextAnnotationBounds.top : nextAnnotationBounds.Top : 0;
             currentLeft = newAnnotationBounds.left ?
                 newAnnotationBounds.left : newAnnotationBounds.Left;
-            nextLeft = !isNullOrUndefined(newAnnotation.bounds[i + 1]) ? newAnnotation.bounds[i + 1].left ?
-                newAnnotation.bounds[i + 1].left : newAnnotation.bounds[i + 1].Left : 0;
-            const pageIndex: number = newAnnotation.pageNumber ? newAnnotation.pageNumber : newAnnotation.pageIndex;
+            nextLeft = !isNullOrUndefined(nextAnnotationBounds) ? nextAnnotationBounds.left ?
+                nextAnnotationBounds.left : nextAnnotationBounds.Left : 0;
+            const pageIndex: number = newAnnotation.pageNumber ? newAnnotation.pageNumber : newAnnotation.pageIndex as number;
             // eslint-disable-next-line security/detect-object-injection
-            const pageRotate: number = this.pdfViewerBase.pageSize[pageIndex].rotation;
-            currentRotation = !isNullOrUndefined(newAnnotationBounds.rotation) ? newAnnotationBounds.rotation : pageRotate ? pageRotate : 0;
+            const pageRotate: number = this.pdfViewerBase.pageSize[pageIndex].rotation as number;
+            currentRotation = !isNullOrUndefined(newAnnotationBounds.rotation) ? newAnnotationBounds.rotation as number :
+                pageRotate ? pageRotate : 0;
             const rotation180Exists: boolean = (currentRotation === 0) || (currentRotation === 2) || (currentRotation === 180);
             if (rotation180Exists) {
                 const currentRight: number = newAnnotationBounds.right ?
                     newAnnotationBounds.right : newAnnotationBounds.Right;
-                const nextRight: number = !isNullOrUndefined(newAnnotation.bounds[i + 1]) ?
-                    newAnnotation.bounds[i + 1].right ? newAnnotation.bounds[i + 1].right : newAnnotation.bounds[i + 1].Right : 0;
+                const nextRight: number = !isNullOrUndefined(nextAnnotationBounds) ?
+                    nextAnnotationBounds.right ? nextAnnotationBounds.right : nextAnnotationBounds.Right : 0;
                 isEqual = ((nextRight === 0 || Math.abs(currentLeft - nextRight) < 0.5) ||
                     (nextLeft === 0 || Math.abs(currentRight - nextLeft) < 0.5));
             }
             else {
-                const currentBottom: number = newAnnotationBounds.bottom ? newAnnotationBounds.bottom : newAnnotationBounds.Bottom;
-                const nextBottom: number = !isNullOrUndefined(newAnnotation.bounds[i + 1]) ? newAnnotation.bounds[i + 1].bottom ?
-                    newAnnotation.bounds[i + 1].bottom : newAnnotation.bounds[i + 1].Bottom : 0;
+                const currentBottom: number = newAnnotationBounds.bottom ? newAnnotationBounds.bottom :
+                    newAnnotationBounds.Bottom;
+                const nextBottom: number = !isNullOrUndefined(nextAnnotationBounds) ? nextAnnotationBounds.bottom ?
+                    nextAnnotationBounds.bottom : nextAnnotationBounds.Bottom : 0;
                 isEqual = (nextBottom === 0 || (Math.abs(nextBottom - currentTop) < 0.5) || Math.abs(nextTop - currentBottom) < 0.5);
             }
-            if (newAnnotation.bounds.length > 1 && i < newAnnotation.bounds.length - 1 && (currentTop === nextTop ||
-                currentLeft === nextLeft) && isEqual) {
+            if ((newAnnotation.bounds as IRectangle[]).length > 1 && i < (newAnnotation.bounds as IRectangle[]).length - 1 &&
+                (currentTop === nextTop || currentLeft === nextLeft) && isEqual) {
                 newBounds.push(newAnnotationBounds);
             } else {
-                if (i === newAnnotation.bounds.length - 1 || newAnnotation.bounds.length >= 1) {
+                if (i === (newAnnotation.bounds as IRectangle[]).length - 1 || (newAnnotation.bounds as IRectangle[]).length >= 1) {
                     newBounds.push(newAnnotationBounds);
                 }
                 if (newBounds.length >= 1) {
-                    x = newBounds.reduce((min: number, rect: any) => (rect.left ? rect.left : rect.Left || 0) < min ?
+                    x = newBounds.reduce((min: number, rect: IAnnotationBoundsContract) => (rect.left ? rect.left :
+                        rect.Left || 0) < min ?
                         (rect.left ? rect.left : rect.Left || 0) : min, Infinity);
-                    y = newBounds.reduce((min: number, rect: any) => (rect.top ? rect.top : rect.Top || 0) < min ?
+                    y = newBounds.reduce((min: number, rect: IAnnotationBoundsContract) => (rect.top ? rect.top :
+                        rect.Top || 0) < min ?
                         (rect.top ? rect.top : rect.Top || 0) : min, Infinity);
                     if (!this.pdfViewerBase.clientSideRendering || rotation180Exists) {
                         if (!rotation180Exists) {
@@ -1362,26 +1435,28 @@ export class Redaction {
                             height = newBounds[0].height ? newBounds[0].height : newBounds[0].Height;
                         }
                         for (let j: number = 0; j < newBounds.length; j++) {
+                            const currentBounds: IAnnotationBoundsContract = newBounds[parseInt(j.toString(), 10)];
                             if (!rotation180Exists) {
-                                height += newBounds[parseInt(j.toString(), 10)].height ?
-                                    newBounds[parseInt(j.toString(), 10)].height : newBounds[parseInt(j.toString(), 10)].Height;
+                                height += currentBounds.height ?
+                                    currentBounds.height : currentBounds.Height;
                             }
-                            else if ((!isNaN(newBounds[parseInt(j.toString(), 10)].width) &&
-                                newBounds[parseInt(j.toString(), 10)].width > 0) || (!isNaN(newBounds[parseInt(j.toString(), 10)].Width) &&
-                                newBounds[parseInt(j.toString(), 10)].Width > 0)) {
-                                width += newBounds[parseInt(j.toString(), 10)].width ?
-                                    newBounds[parseInt(j.toString(), 10)].width : newBounds[parseInt(j.toString(), 10)].Width;
+                            else if ((!isNaN(currentBounds.width) && currentBounds.width > 0) ||
+                                (!isNaN(currentBounds.Width) &&
+                                currentBounds.Width > 0)) {
+                                width += currentBounds.width ?
+                                    currentBounds.width : currentBounds.Width;
                             }
                         }
                     }
                     else {
                         width += newBounds[0].width ? newBounds[0].width : newBounds[0].Width;
-                        height = newBounds.reduce((sum: number, rect: any) => sum + (rect.height ? rect.height : rect.Height || 0), 0);
+                        height = newBounds.reduce((sum: number, rect: IAnnotationBoundsContract) => sum + (rect.height ? rect.height :
+                            rect.Height || 0), 0);
                     }
                     if (width !== 0 && height !== 0) {
-                        const zoomFactor: any = this.pdfViewerBase.getZoomFactor();
-                        const factor: any = canSaved ? 1 : zoomFactor;
-                        const bounds: any = {
+                        const zoomFactor: number = this.pdfViewerBase.getZoomFactor();
+                        const factor: number = canSaved ? 1 : zoomFactor;
+                        const bounds: PdfBoundsModel = {
                             x: this.getMagnifiedValue(x - 0.5, factor),
                             y: this.getMagnifiedValue(y - 0.5, factor),
                             width: this.getMagnifiedValue(width + 0.5, factor),
@@ -1405,13 +1480,13 @@ export class Redaction {
      * @returns {void}
      */
     public deleteTextRedactAnnotation(): void {
-        if (this.pdfViewer.readOnlySettings.annotations) {
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.annotations) {
             return;
         }
         if (this.pdfViewer.toolbarModule && this.pdfViewer.toolbarModule.redactionToolbarModule) {
             this.pdfViewer.toolbarModule.redactionToolbarModule.clear();
         }
-        const textMarkUpModule: any = this.pdfViewer.annotationModule.textMarkupAnnotationModule;
+        const textMarkUpModule: TextMarkupAnnotation = this.pdfViewer.annotationModule.textMarkupAnnotationModule;
         if (textMarkUpModule.currentTextMarkupAnnotation) {
             let isLock: boolean = false;
             if (textMarkUpModule.currentTextMarkupAnnotation.annotationSettings) {
@@ -1423,8 +1498,8 @@ export class Redaction {
             if (!isLock) {
                 let deletedAnnotation: IRedactionAnnotation = null;
                 textMarkUpModule.showHideDropletDiv(true);
-                const annotation: any = textMarkUpModule.currentTextMarkupAnnotation;
-                const pageAnnotations: IRedactionAnnotation[] = this.getAnnotations(textMarkUpModule.selectTextMarkupCurrentPage, null);
+                const pageAnnotations: IRedactionAnnotation[] =
+                    this.getAnnotations(textMarkUpModule.selectTextMarkupCurrentPage, null);
                 if (pageAnnotations) {
                     for (let i: number = 0; i < pageAnnotations.length; i++) {
                         if (textMarkUpModule.currentTextMarkupAnnotation.annotName ===
@@ -1447,7 +1522,8 @@ export class Redaction {
                     this.manageAnnotations(pageAnnotations, textMarkUpModule.selectTextMarkupCurrentPage);
                     this.pdfViewer.annotationModule.updateImportAnnotationCollection(textMarkUpModule.currentTextMarkupAnnotation, textMarkUpModule.currentTextMarkupAnnotation.pageNumber, 'Redaction');
                     const annotationId: string = textMarkUpModule.currentTextMarkupAnnotation.annotName;
-                    const annotationBounds: any = textMarkUpModule.currentTextMarkupAnnotation.bounds;
+                    const annotationBounds: IRedactionAnnotation['bounds'] =
+                        textMarkUpModule.currentTextMarkupAnnotation.bounds as IRedactionAnnotation['bounds'];
                     textMarkUpModule.currentTextMarkupAnnotation = null;
                     this.pdfViewer.annotationModule.renderAnnotations(textMarkUpModule.selectTextMarkupCurrentPage, null, null, null);
                     this.pdfViewerBase.updateDocumentEditedProperty(true);
@@ -1475,16 +1551,16 @@ export class Redaction {
             const canvas: HTMLElement = this.pdfViewerBase.getElement('_annotationCanvas_' + pageIndex);
             const currentAnnot: IRedactionAnnotation = this.getCurrentMarkupAnnotation(event.clientX, event.clientY, pageIndex, canvas);
             if (currentAnnot) {
-                let annotObject: any;
+                let annotObject: PdfAnnotationBaseModel;
                 const annotationKeys: string[] = Object.keys(this.pdfViewer.nameTable);
                 for (let i: number = 0; i < annotationKeys.length; i++) {
-                    annotObject = (this.pdfViewer.nameTable as any)[annotationKeys[parseInt(i.toString(), 10)]];
+                    annotObject = this.pdfViewer.nameTable[annotationKeys[parseInt(i.toString(), 10)]];
                     if (!isNullOrUndefined(annotObject) && currentAnnot.annotationId === annotObject.annotName){
-                        annotObject = (this.pdfViewer.nameTable as any)[annotationKeys[parseInt(i.toString(), 10)]];
+                        annotObject = this.pdfViewer.nameTable[annotationKeys[parseInt(i.toString(), 10)]];
                         break;
                     }
                 }
-                this.handleRedactionHover(annotObject, annotObject.pageNumber, currentAnnot);
+                this.handleRedactionHover(annotObject, (annotObject as { pageNumber: number }).pageNumber, currentAnnot);
                 this.pdfViewerBase.isRedactionMousedOver = true;
             }
             else {
@@ -1528,14 +1604,15 @@ export class Redaction {
         if (!isLock) {
             this.pdfViewer.annotationModule.textMarkupAnnotationModule.selectAnnotation(currentAnnot, touchCanvas, pageNumber, event);
             this.pdfViewer.annotationModule.textMarkupAnnotationModule.selectTextMarkupCurrentPage = pageNumber;
-            const accordionExpand: any = document.getElementById(this.pdfViewer.element.id + '_accordionContainer' + (pageNumber + 1));
+            const accordionExpand: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_accordionContainer' + (pageNumber + 1));
             if (accordionExpand) {
-                accordionExpand.ej2_instances[0].expandItem(true);
+                const accordionHost: IAccordionHostElement = accordionExpand;
+                accordionHost.ej2_instances[0].expandItem(true);
             }
-            const comments: any = document.getElementById(currentAnnot.annotName);
+            const comments: HTMLElement = document.getElementById(currentAnnot.annotName);
             if (comments) {
                 if (!Browser.isDevice) {
-                    comments.firstChild.click();
+                    (comments.firstChild as HTMLElement).click();
                 }
             }
         }
@@ -1602,8 +1679,8 @@ export class Redaction {
             if (annotationList) {
                 for (let i: number = 0; i < annotationList.length; i++) {
                     const annotation: IRedactionAnnotation = annotationList[parseInt(i.toString(), 10)];
-                    for (let j: number = 0; j < annotation.bounds.length; j++) {
-                        const bound: any = annotation.bounds[parseInt(j.toString(), 10)];
+                    for (let j: number = 0; j < (annotation.bounds as IRectangle[]).length; j++) {
+                        const bound: IAnnotationBoundsContract = (annotation.bounds as IRectangle[])[parseInt(j.toString(), 10)];
                         const left: number = bound.left ? bound.left : bound.Left;
                         const top: number = bound.top ? bound.top : bound.Top;
                         const width: number = bound.width ? bound.width : bound.Width;
@@ -1642,12 +1719,17 @@ export class Redaction {
             if (i === annotations.length - 1) {
                 break;
             }
-            const firstAnnotBounds: any = annotations[parseInt(i.toString(), 10)].bounds;
-            const firstXposition: number = firstAnnotBounds[0].left ? firstAnnotBounds[0].left : firstAnnotBounds[0].Left;
-            const firstYposition: number = firstAnnotBounds[0].top ? firstAnnotBounds[0].top : firstAnnotBounds[0].Top;
-            const secondAnnotBounds: any = annotations[i + 1].bounds;
-            const secondXposition: number = secondAnnotBounds[0].left ? secondAnnotBounds[0].left : secondAnnotBounds[0].Left;
-            const secondYposition: number = secondAnnotBounds[0].top ? secondAnnotBounds[0].top : secondAnnotBounds[0].Top;
+            const firstAnnotBounds: IAnnotationBoundsContract[] =
+                annotations[parseInt(i.toString(), 10)].bounds as IAnnotationBoundsContract[];
+            const firstXposition: number = firstAnnotBounds[0].left ? firstAnnotBounds[0].left :
+                firstAnnotBounds[0].Left;
+            const firstYposition: number = firstAnnotBounds[0].top ? firstAnnotBounds[0].top :
+                firstAnnotBounds[0].Top;
+            const secondAnnotBounds: IAnnotationBoundsContract[] = annotations[i + 1].bounds as IAnnotationBoundsContract[];
+            const secondXposition: number = secondAnnotBounds[0].left ? secondAnnotBounds[0].left :
+                secondAnnotBounds[0].Left;
+            const secondYposition: number = secondAnnotBounds[0].top ? secondAnnotBounds[0].top :
+                secondAnnotBounds[0].Top;
             if ((firstXposition < secondXposition) || (firstYposition < secondYposition)) {
                 previousX = secondXposition;
                 currentAnnotation = annotations[i + 1];
@@ -1689,13 +1771,14 @@ export class Redaction {
             this.pdfViewer.toolbarModule.redactionToolbarModule.showHideDeleteIcon(true);
             const commentPanelDiv: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_commantPanel');
             if (commentPanelDiv && commentPanelDiv.style.display === 'block') {
-                const accordionExpand: any = document.getElementById(this.pdfViewer.element.id + '_accordionContainer' + (pageNumber + 1));
+                const accordionExpand: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_accordionContainer' + (pageNumber + 1));
                 if (accordionExpand) {
-                    accordionExpand.ej2_instances[0].expandItem(true);
+                    const accordionHost: IAccordionHostElement = accordionExpand;
+                    accordionHost.ej2_instances[0].expandItem(true);
                 }
-                const comments: any = document.getElementById(currentAnnot.annotName);
+                const comments: HTMLElement = document.getElementById(currentAnnot.annotName);
                 if (comments) {
-                    comments.firstChild.click();
+                    (comments.firstChild as HTMLElement).click();
                 }
             }
             if (!isBlazor()) {
@@ -1705,12 +1788,12 @@ export class Redaction {
                         showRedactionToolbar(this.pdfViewer.toolbarModule.redactionItem);
                 }
                 if (currentAnnot) {
-                    let annotObject: any;
+                    let annotObject: PdfAnnotationBaseModel;
                     const annotationKeys: string[] = Object.keys(this.pdfViewer.nameTable);
                     for (let i: number = 0; i < annotationKeys.length; i++) {
-                        annotObject = (this.pdfViewer.nameTable as any)[annotationKeys[parseInt(i.toString(), 10)]];
+                        annotObject = this.pdfViewer.nameTable[annotationKeys[parseInt(i.toString(), 10)]];
                         if (!isNullOrUndefined(annotObject) && currentAnnot.annotationId === annotObject.annotName){
-                            annotObject = (this.pdfViewer.nameTable as any)[annotationKeys[parseInt(i.toString(), 10)]];
+                            annotObject = this.pdfViewer.nameTable[annotationKeys[parseInt(i.toString(), 10)]];
                             break;
                         }
                     }
@@ -1720,15 +1803,15 @@ export class Redaction {
     }
 
     /**
-     * @param {any} textRedactAnnotations - It describes about the text markup annotations
+     * @param {RedactionAnnotationBase[]} textRedactAnnotations - It describes about the text markup annotations
      * @param {number} pageNumber - It describes about the page number
      * @param {boolean} isImportTextMarkup - It describes about the isImportTextMarkup
      * @param {boolean} isAnnotOrderAction - It describes about the isAnnotOrderAction
      * @private
      * @returns {void}
      */
-    public renderTextRedactAnnotationsInPage(textRedactAnnotations: any, pageNumber: number, isImportTextMarkup?: boolean,
-                                             isAnnotOrderAction?: boolean): void {
+    public renderTextRedactAnnotationsInPage(textRedactAnnotations: RedactionAnnotationBase[] | IRedactionAnnotation[], pageNumber: number,
+                                             isImportTextMarkup?: boolean, isAnnotOrderAction?: boolean): void {
         const canvasId: string = '_annotationCanvas_';
         const canvas: HTMLElement = this.pdfViewerBase.getAnnotationCanvas(canvasId, pageNumber);
         if (isImportTextMarkup) {
@@ -1746,17 +1829,19 @@ export class Redaction {
 
     // eslint-disable-next-line jsdoc/require-returns-check
     /**
-     * @param {any} textRedactAnnotations - It describes about the text markup annotations
+     * @param {RedactionAnnotationBase[]} textRedactAnnotations - It describes about the text markup annotations
      * @param {number} pageNumber - It describes about the page number
      * @param {HTMLElement} canvas - It describe the canvas.
      * @param {number} factor - It describe the zoom factor.
      * @param {boolean} isImportAction - It describes about the isImportTextMarkup
      * @param {boolean} isAnnotOrderAction - It describes about the isAnnotOrderAction
      * @private
-     * @returns {any} - redaction annotation
+     * @returns {PdfAnnotationBaseModel} - redaction annotation
      */
-    public renderTextRedactAnnotations(textRedactAnnotations: any, pageNumber: number, canvas: HTMLElement, factor: number,
-                                       isImportAction?: boolean, isAnnotOrderAction?: boolean): any {
+    public renderTextRedactAnnotations(textRedactAnnotations: RedactionAnnotationBase[] | IRedactionAnnotation[],
+                                       pageNumber: number, canvas: HTMLElement,
+                                       factor: number, isImportAction?: boolean,
+                                       isAnnotOrderAction?: boolean): PdfAnnotationBaseModel | null {
         if (canvas) {
             const context: CanvasRenderingContext2D = (canvas as HTMLCanvasElement).getContext('2d');
             context.setTransform(1, 0, 0, 1, 0, 0);
@@ -1767,32 +1852,45 @@ export class Redaction {
             if (renderScale !== 1) {
                 context.scale(renderScale, renderScale);
             }
-            let annotations: any[];
+            // The text redaction annotations arrive either as the runtime
+            // models or as the stored annotation payloads, so the collection
+            // holds both shapes and the annotation name is read from whichever
+            // spelling is present.
+            let annotations: (RedactionAnnotationBase | IRedactionAnnotation)[];
             if (!isImportAction && !isAnnotOrderAction) {
-                annotations = this.getAnnotations(pageNumber, textRedactAnnotations);
+                annotations = this.getAnnotations<RedactionAnnotationBase | IRedactionAnnotation>(pageNumber, textRedactAnnotations);
             } else {
                 annotations = textRedactAnnotations;
             }
             if (textRedactAnnotations) {
-                textRedactAnnotations.forEach(function (textMarkupAnnotation: { AnnotName: any; }): void {
-                    const exists: boolean = annotations.some(function (existingAnnotation: { annotName: any; }): boolean {
-                        return existingAnnotation.annotName === textMarkupAnnotation.AnnotName;
-                    });
+                textRedactAnnotations.forEach((textMarkupAnnotation: RedactionAnnotationBase | IRedactionAnnotation): void => {
+                    const exists: boolean = annotations.some(
+                        (existingAnnotation: RedactionAnnotationBase | IRedactionAnnotation): boolean => {
+                            const existingName: string = (existingAnnotation as RedactionAnnotationBase).annotName ?
+                                (existingAnnotation as RedactionAnnotationBase).annotName :
+                                (existingAnnotation as RedactionAnnotationBase).AnnotName;
+                            const annotationName: string = (textMarkupAnnotation as RedactionAnnotationBase).annotName ?
+                                (textMarkupAnnotation as RedactionAnnotationBase).annotName :
+                                (textMarkupAnnotation as RedactionAnnotationBase).AnnotName;
+                            return existingName === annotationName;
+                        });
                     if (!exists) {
                         annotations.push(textMarkupAnnotation);
                     }
                 });
             }
             if (annotations) {
-                const distinctAnnotations: any = [];
+                const distinctAnnotations: (RedactionAnnotationBase | IRedactionAnnotation)[] = [];
                 for (let i: number = 0; i < annotations.length; i++) {
                     let duplicateFound: boolean = false;
+                    const currentName: string = (annotations[parseInt(i.toString(), 10)] as RedactionAnnotationBase).annotName ?
+                        (annotations[parseInt(i.toString(), 10)] as RedactionAnnotationBase).annotName :
+                        (annotations[parseInt(i.toString(), 10)] as RedactionAnnotationBase).AnnotName;
                     for (let j: number = 0; j < distinctAnnotations.length; j++) {
-                        if (
-                            annotations[parseInt(i.toString(), 10)].AnnotName ===
-                                distinctAnnotations[parseInt(j.toString(), 10)].AnnotName &&
-                            annotations[parseInt(i.toString(), 10)].annotName === distinctAnnotations[parseInt(j.toString(), 10)].annotName
-                        ) {
+                        const distinctEntry: RedactionAnnotationBase =
+                            distinctAnnotations[parseInt(j.toString(), 10)] as RedactionAnnotationBase;
+                        const distinctName: string = distinctEntry.annotName ? distinctEntry.annotName : distinctEntry.AnnotName;
+                        if (currentName === distinctName) {
                             duplicateFound = true;
                             break;
                         }
@@ -1805,41 +1903,51 @@ export class Redaction {
             }
             if (annotations) {
                 for (let i: number = 0; i < annotations.length; i++) {
-                    const annotation: any = annotations[parseInt(i.toString(), 10)];
-                    if (annotation.annotName === this.hoveredRedactionAnnotName) {
+                    // The text-redact payload carries both `RedactionAnnotationBase` fields
+                    // (AllowedInteractions, IsLocked, MarkerOpacity, ...) and the
+                    // `TextMarkupAnnotationBase` fields (TextMarkupAnnotationType, Rotate,
+                    // TextMarkupContent, ...) that the renderer reads, so type each item as the
+                    // intersection.
+                    const annotation: RedactionAnnotationBase & TextMarkupAnnotationBase =
+                        annotations[parseInt(i.toString(), 10)] as RedactionAnnotationBase & TextMarkupAnnotationBase;
+                    if ((annotation).annotName === this.hoveredRedactionAnnotName) {
                         if (!this.isRedactionHovered && this.isAnnotationHoverd) {
-                            const fillColor: string = updateColorWithOpacity(annotation.fillColor, 1);
-                            annotation.markerFillColor = fillColor;
-                            annotation.markerBorderColor = fillColor;
-                            annotation.markerOpacity = 1;
+                            const fillColor: string = updateColorWithOpacity(
+                                (annotation).fillColor, 1);
+                            annotation.MarkerFillColor = fillColor;
+                            annotation.MarkerBorderColor = fillColor;
+                            annotation.MarkerOpacity = 1;
                             this.isAnnotationHoverd = false;
                         } else {
                             if (this.orginalFillColor) {
-                                const fillColor: string = updateColorWithOpacity(this.orginalFillColor, annotation.markerOpacity as number);
-                                annotation.markerFillColor = fillColor;
-                                annotation.markerBorderColor = this.orginalBorderColor;
-                                annotation.markerOpacity = this.orginalOpacity;
+                                const fillColor: string = updateColorWithOpacity(this.orginalFillColor, annotation.MarkerOpacity as number);
+                                annotation.MarkerFillColor = fillColor;
+                                annotation.MarkerBorderColor = this.orginalBorderColor;
+                                annotation.MarkerOpacity = this.orginalOpacity;
                                 // Remove overlay text
-                                if (annotation.overlayText) {
+                                if (annotation.OverlayText) {
                                     this.pdfViewer.annotation.redactionOverlayTextModule.removeRedactionOverlayText(annotation);
                                 }
                             }
                         }
                     }
-                    let annotationObject: any = null;
+                    let annotationObject: IRedactionAnnotation = null;
                     let isAnnotationRotated: boolean;
-                    if (annotation.RedactionType === 'textRedact' || annotation.TextMarkupAnnotationType) {
+                    if (annotation.RedactionType === 'textRedact' ||
+                        annotation.TextMarkupAnnotationType) {
                         if (isImportAction) {
                             if (this.pdfViewerBase.isJsonImported) {
-                                const newArray: any[] = [];
-                                for (let i: number = 0; i < annotation.Bounds.length; i++) {
-                                    annotation.Bounds[parseInt(i.toString(), 10)] =  this.pdfViewerBase.
+                                const newArray: AnnotBounds[] = [];
+                                for (let i: number = 0; i < (annotation.Bounds as AnnotBounds[]).length; i++) {
+                                    (annotation.Bounds as AnnotBounds[])[parseInt(i.toString(), 10)] =  this.pdfViewerBase.
                                         importJsonForRotatedDocuments(annotation.Rotate, pageNumber,
-                                                                      annotation.Bounds[parseInt(i.toString(), 10)],
+                                                                      (annotation.Bounds as AnnotBounds[])[parseInt(i.toString(), 10)],
                                                                       annotation.AnnotationRotation);
-                                    annotation.Bounds[parseInt(i.toString(), 10)].left = annotation.Bounds[parseInt(i.toString(), 10)].X;
-                                    annotation.Bounds[parseInt(i.toString(), 10)].top = annotation.Bounds[parseInt(i.toString(), 10)].Y;
-                                    newArray.push(annotation.Bounds[parseInt(i.toString(), 10)]);
+                                    (annotation.Bounds as AnnotBounds[])[parseInt(i.toString(), 10)].Left =
+                                        (annotation.Bounds as AnnotBounds[])[parseInt(i.toString(), 10)].X;
+                                    (annotation.Bounds as AnnotBounds[])[parseInt(i.toString(), 10)].Top =
+                                        (annotation.Bounds as AnnotBounds[])[parseInt(i.toString(), 10)].Y;
+                                    newArray.push((annotation.Bounds as AnnotBounds[])[parseInt(i.toString(), 10)]);
                                 }
                                 annotation.Bounds = newArray;
                                 isAnnotationRotated = this.pdfViewerBase.isPageRotated;
@@ -1847,7 +1955,8 @@ export class Redaction {
                         }
                         annotation.annotationAddMode = this.pdfViewer.annotationModule.
                             findAnnotationMode(annotation, pageNumber, annotation.AnnotType);
-                        annotation.allowedInteractions = annotation.AllowedInteractions ? annotation.AllowedInteractions :
+                        annotation.allowedInteractions = annotation.AllowedInteractions ?
+                            annotation.AllowedInteractions as AllowedInteraction[] :
                             this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
                         annotation.AnnotationSettings = annotation.AnnotationSettings ? annotation.AnnotationSettings :
                             this.pdfViewer.annotationModule.updateAnnotationSettings(annotation);
@@ -1855,9 +1964,11 @@ export class Redaction {
                             annotation.AnnotationSettings.isLock = annotation.IsLocked;
                         }
                         annotationObject = {
-                            shapeAnnotationType: 'Redaction', annotationIndex: annotation.AnnotationIndex, annotType: 'TextRedaction', fillColor: annotation.FillColor,
-                            allowedInteractions: annotation.allowedInteractions, markerOpacity: annotation.MarkerOpacity,
-                            bounds: annotation.Bounds, author: annotation.Author, subject: annotation.Subject,
+                            shapeAnnotationType: 'Redaction', annotationIndex: annotation.AnnotationIndex, annotType: 'TextRedaction',
+                            fillColor: annotation.FillColor,
+                            allowedInteractions: annotation.allowedInteractions,
+                            markerOpacity: annotation.MarkerOpacity,
+                            bounds: annotation.Bounds as unknown as IRectangle[], author: annotation.Author, subject: annotation.Subject,
                             modifiedDate: annotation.ModifiedDate, note: annotation.Note, annotationId: annotation.AnnotName,
                             annotName: annotation.AnnotName, id: annotation.AnnotName, comments:
                             this.pdfViewer.annotationModule.getAnnotationComments(annotation.Comments, annotation, annotation.Author),
@@ -1866,7 +1977,8 @@ export class Redaction {
                             pageIndex: pageNumber, redactionContent: annotation.TextMarkupContent,
                             annotationSelectorSettings: this.getSettings(annotation),
                             customData: this.pdfViewer.annotation.getCustomData(annotation), annotationAddMode:
-                                annotation.annotationAddMode, annotationSettings: annotation.AnnotationSettings,
+                                annotation.annotationAddMode,
+                            annotationSettings: annotation.AnnotationSettings,
                             isLocked: annotation.IsLocked, isPrint: annotation.IsPrint, isCommentLock: annotation.IsCommentLock,
                             rotateAngle: annotation.AnnotationRotation,
                             markerBorderColor: annotation.MarkerBorderColor,
@@ -1877,16 +1989,17 @@ export class Redaction {
                             fontColor: annotation.FontColor,
                             isRepeat: annotation.IsRepeat,
                             overlayText: annotation.OverlayText
-                        };
-                        if (isNullOrUndefined(annotation.TextMarkupContent) && isNullOrUndefined(annotation.textMarkupContent)) {
-                            const markedBounds: any = annotation.Bounds;
-                            const storedData: any = this.pdfViewerBase.getStoredData(pageNumber, true);
+                        } as unknown as IRedactionAnnotation;
+                        if (isNullOrUndefined(annotation.TextMarkupContent) &&
+                            isNullOrUndefined(annotation.textMarkupContent)) {
+                            const markedBounds: AnnotBounds[] = annotation.Bounds as AnnotBounds[];
+                            const storedData: { pageText: string } = this.pdfViewerBase.getStoredData(pageNumber, true);
                             if (isNullOrUndefined(storedData)) {
                                 this.pdfViewerBase.requestForTextExtraction(pageNumber, annotationObject);
                             }
                             else {
-                                const pageCharText: any = storedData.pageText.split('');
-                                const characterBounds: any = this.pdfViewerBase.textLayer.
+                                const pageCharText: string[] = storedData.pageText.split('');
+                                const characterBounds: IRectangleAnnotation[] = this.pdfViewerBase.textLayer.
                                     characterBound[parseInt(pageNumber.toString(), 10)];
                                 const textMarkupContent: string = this.pdfViewerBase.
                                     textMarkUpContent(markedBounds, pageCharText, characterBounds);
@@ -1894,42 +2007,45 @@ export class Redaction {
                             }
                         }
                         if (annotation.annotName !== this.hoveredRedactionAnnotName) {
-                            this.pdfViewer.add(annotationObject as PdfAnnotationBase);
+                            this.pdfViewer.add(annotationObject as unknown as PdfAnnotationBase);
                             this.pdfViewer.annotationModule.storeAnnotations(pageNumber, annotationObject, '_annotations_redaction');
                         }
                         if (this.isAddAnnotationProgramatically) {
-                            const settings: any = {
+                            const settings: { shapeAnnotationType: string; markerBorderColor: string; markerFillColor: string;
+                                opacity: number; overlayText: string; fontColor: string; fontSize: number; fontFamily: string;
+                                textAlign: string; author: string; subject: string; modifiedDate: string; } = {
                                 shapeAnnotationType: annotation.shapeAnnotationType,
-                                markerBorderColor: annotation.markerBorderColor,
-                                markerFillColor: annotation.markerFillColor,
-                                opacity: annotation.markerOpacity,
-                                overlayText: annotation.overlayText || '',
-                                fontColor: annotation.fontColor,
-                                fontSize: annotation.fontSize || 14,
-                                fontFamily: annotation.fontFamily,
-                                textAlign: annotation.textAlign,
-                                author: annotation.author,
-                                subject: annotation.subject,
-                                modifiedDate: annotation.modifiedDate
+                                markerBorderColor: annotation.MarkerBorderColor,
+                                markerFillColor: annotation.MarkerFillColor,
+                                opacity: annotation.MarkerOpacity,
+                                overlayText: annotation.OverlayText || '',
+                                fontColor: annotation.FontColor,
+                                fontSize: annotation.FontSize || 14,
+                                fontFamily: annotation.FontFamily,
+                                textAlign: annotation.TextAlignment,
+                                author: annotation.Author,
+                                subject: annotation.Subject,
+                                modifiedDate: annotation.ModifiedDate
                             };
                             this.pdfViewer.fireAnnotationAdd(annotationObject.pageNumber, annotationObject.annotName,
                                                              'Redaction', annotationObject.bounds, settings);
                         }
                     }
                     if (annotation.RedactionType !== 'redaction') {
-                        annotationObject = annotationObject ? annotationObject : annotation;
+                        annotationObject = annotationObject ? annotationObject : annotation as unknown as IRedactionAnnotation;
                     }
                     this.drawTextRedactAnnotation(annotationObject, factor, pageNumber, context);
                 }
             }
         }
+        return null;
     }
 
 
-    private getAddedAnnotation(type: string, color: string, opacity: number, bounds: any, author: string, subject: string,
-                               predefinedDate: string, note: string, isCommentLock: boolean, rect: any, pageNumber: number,
+    private getAddedAnnotation(type: string, color: string, opacity: number, bounds: IRectangle[], author: string, subject: string,
+                               predefinedDate: string, note: string, isCommentLock: boolean, rect: ITextMarkupBoundData, pageNumber: number,
                                textContent: string,
-                               startIndex: number, endIndex: number, isMultiSelect?: boolean, allowedInteractions?: any,
+                               startIndex: number, endIndex: number, isMultiSelect?: boolean, allowedInteractions?: AllowedInteraction[],
                                annotationRotate?: number): IRedactionAnnotation {
         const modifiedDate: string = predefinedDate ? predefinedDate : this.pdfViewer.annotation.
             stickyNotesAnnotationModule.getDateAndTime();
@@ -1943,7 +2059,7 @@ export class Redaction {
         }
         const annotationSettings: object =   this.pdfViewer.annotationSettings;
         const isPrint: boolean = true;
-        const annotation: any = {
+        const annotation: IRedactionAnnotation = {
             shapeAnnotationType: type, status: AnnotationStatus.NewlyAdded, fillColor: this.pdfViewer.redactionSettings.fillColor,
             markerOpacity: opacity,
             bounds: bounds, author: author, annotType: 'TextRedaction',
@@ -1961,11 +2077,11 @@ export class Redaction {
             isRepeat: this.pdfViewer.redactionSettings.isRepeat,
             overlayText: this.pdfViewer.redactionSettings.overlayText,
             isLocked: false
-        };
+        } as IRedactionAnnotation;
         annotation.annotationSettings = this.pdfViewer.annotationModule.updateAnnotationSettings(annotation);
         const isSkip: boolean = false;
         // Add the annotation to the viewer
-        this.pdfViewer.add(annotation as PdfAnnotationBase);
+        this.pdfViewer.add(annotation as unknown as PdfAnnotationBase);
         const storedIndex: number = this.pdfViewer.annotationModule.storeAnnotations(pageNumber, annotation, '_annotations_redaction');
         this.pdfViewer.annotationModule.addAction(pageNumber, storedIndex, annotation, 'Addition', null);
         return annotation;
@@ -1989,9 +2105,10 @@ export class Redaction {
         return value * factor;
     }
 
-    private drawTextRedactAnnotation(newAnnotation: any, zoomFactor: number, pageNumber: number, newcanvas?: any): void {
-        if (newAnnotation && newAnnotation.bounds && !isNullOrUndefined(newAnnotation.bounds.length)) {
-            let newBounds: any = [];
+    private drawTextRedactAnnotation(newAnnotation: IRedactionAnnotation, zoomFactor: number, pageNumber: number,
+                                     newcanvas?: CanvasRenderingContext2D): void {
+        if (newAnnotation && newAnnotation.bounds && !isNullOrUndefined((newAnnotation.bounds as IRectangle[]).length)) {
+            let newBounds: IAnnotationBoundsContract[] = [];
             let x: number = 0;
             let y: number = 0;
             let width: number = 0;
@@ -2002,16 +2119,18 @@ export class Redaction {
             let nextLeft: number = 0;
             let currentRotation: number = 0;
             let isEqual: boolean = false;
-            for (let i: number = 0; i < newAnnotation.bounds.length; i++) {
-                const newAnnotationBounds: any = newAnnotation.bounds[parseInt(i.toString(), 10)];
+            const annotationBounds: IAnnotationBoundsContract[] = newAnnotation.bounds as IAnnotationBoundsContract[];
+            for (let i: number = 0; i < annotationBounds.length; i++) {
+                const newAnnotationBounds: IAnnotationBoundsContract = annotationBounds[parseInt(i.toString(), 10)];
+                const nextAnnotationBounds: IAnnotationBoundsContract = annotationBounds[i + 1];
                 currentTop = newAnnotationBounds.top ?
                     newAnnotationBounds.top : newAnnotationBounds.Top;
-                nextTop = !isNullOrUndefined(newAnnotation.bounds[i + 1]) ? newAnnotation.bounds[i + 1].top ?
-                    newAnnotation.bounds[i + 1].top : newAnnotation.bounds[i + 1].Top : 0;
+                nextTop = !isNullOrUndefined(nextAnnotationBounds) ? nextAnnotationBounds.top ?
+                    nextAnnotationBounds.top : nextAnnotationBounds.Top : 0;
                 currentLeft = newAnnotationBounds.left ?
                     newAnnotationBounds.left : newAnnotationBounds.Left;
-                nextLeft = !isNullOrUndefined(newAnnotation.bounds[i + 1]) ? newAnnotation.bounds[i + 1].left ?
-                    newAnnotation.bounds[i + 1].left : newAnnotation.bounds[i + 1].Left : 0;
+                nextLeft = !isNullOrUndefined(nextAnnotationBounds) ? nextAnnotationBounds.left ?
+                    nextAnnotationBounds.left : nextAnnotationBounds.Left : 0;
                 const pageRotate: number = this.pdfViewerBase.pageSize[newAnnotation.pageNumber].rotation;
                 currentRotation = !isNullOrUndefined(newAnnotationBounds.rotation) ?
                     newAnnotationBounds.rotation : pageRotate ? pageRotate : 0;
@@ -2019,28 +2138,32 @@ export class Redaction {
                 if (rotation180Exists) {
                     const currentRight: number = newAnnotationBounds.right ?
                         newAnnotationBounds.right : newAnnotationBounds.Right;
-                    const nextRight: number = !isNullOrUndefined(newAnnotation.bounds[i + 1]) ?
-                        newAnnotation.bounds[i + 1].right ? newAnnotation.bounds[i + 1].right : newAnnotation.bounds[i + 1].Right : 0;
+                    const nextRight: number = !isNullOrUndefined(nextAnnotationBounds) ?
+                        nextAnnotationBounds.right ? nextAnnotationBounds.right : nextAnnotationBounds.Right
+                        : 0;
                     isEqual = ((nextRight === 0 || Math.abs(currentLeft - nextRight) < 0.5) ||
                         (nextLeft === 0 || Math.abs(currentRight - nextLeft) < 0.5));
                 }
                 else {
-                    const currentBottom: number = newAnnotationBounds.bottom ? newAnnotationBounds.bottom : newAnnotationBounds.Bottom;
-                    const nextBottom: number = !isNullOrUndefined(newAnnotation.bounds[i + 1]) ? newAnnotation.bounds[i + 1].bottom ?
-                        newAnnotation.bounds[i + 1].bottom : newAnnotation.bounds[i + 1].Bottom : 0;
+                    const currentBottom: number = newAnnotationBounds.bottom ? newAnnotationBounds.bottom :
+                        newAnnotationBounds.Bottom;
+                    const nextBottom: number = !isNullOrUndefined(nextAnnotationBounds) ? nextAnnotationBounds.bottom ?
+                        nextAnnotationBounds.bottom : nextAnnotationBounds.Bottom : 0;
                     isEqual = (nextBottom === 0 || (Math.abs(nextBottom - currentTop) < 0.5) || Math.abs(nextTop - currentBottom) < 0.5);
                 }
-                if (newAnnotation.bounds.length > 1 && i < newAnnotation.bounds.length - 1 && (currentTop === nextTop ||
+                if (annotationBounds.length > 1 && i < annotationBounds.length - 1 && (currentTop === nextTop ||
                     currentLeft === nextLeft) && isEqual) {
                     newBounds.push(newAnnotationBounds);
                 } else {
-                    if (i === newAnnotation.bounds.length - 1 || newAnnotation.bounds.length >= 1) {
+                    if (i === annotationBounds.length - 1 || annotationBounds.length >= 1) {
                         newBounds.push(newAnnotationBounds);
                     }
                     if (newBounds.length >= 1) {
-                        x = newBounds.reduce((min: number, rect: any) => (rect.left ? rect.left : rect.Left || 0) < min ?
+                        x = newBounds.reduce((min: number, rect: IAnnotationBoundsContract) => (rect.left ? rect.left :
+                            rect.Left || 0) < min ?
                             (rect.left ? rect.left : rect.Left || 0) : min, Infinity);
-                        y = newBounds.reduce((min: number, rect: any) => (rect.top ? rect.top : rect.Top || 0) < min ?
+                        y = newBounds.reduce((min: number, rect: IAnnotationBoundsContract) => (rect.top ? rect.top :
+                            rect.Top || 0) < min ?
                             (rect.top ? rect.top : rect.Top || 0) : min, Infinity);
                         if (!this.pdfViewerBase.clientSideRendering || rotation180Exists) {
                             if (!rotation180Exists) {
@@ -2050,22 +2173,23 @@ export class Redaction {
                                 height = newBounds[0].height ? newBounds[0].height : newBounds[0].Height;
                             }
                             for (let j: number = 0; j < newBounds.length; j++) {
+                                const currentBounds: IAnnotationBoundsContract = newBounds[parseInt(j.toString(), 10)];
                                 if (!rotation180Exists) {
-                                    height += newBounds[parseInt(j.toString(), 10)].height ?
-                                        newBounds[parseInt(j.toString(), 10)].height : newBounds[parseInt(j.toString(), 10)].Height;
+                                    height += currentBounds.height ?
+                                        currentBounds.height : currentBounds.Height;
                                 }
-                                else if ((!isNaN(newBounds[parseInt(j.toString(), 10)].width) &&
-                                    newBounds[parseInt(j.toString(), 10)].width > 0) ||
-                                    (!isNaN(newBounds[parseInt(j.toString(), 10)].Width) &&
-                                    newBounds[parseInt(j.toString(), 10)].Width > 0)) {
-                                    width += newBounds[parseInt(j.toString(), 10)].width ?
-                                        newBounds[parseInt(j.toString(), 10)].width : newBounds[parseInt(j.toString(), 10)].Width;
+                                else if ((!isNaN(currentBounds.width) && currentBounds.width > 0) ||
+                                    (!isNaN(currentBounds.Width) &&
+                                    currentBounds.Width > 0)) {
+                                    width += currentBounds.width ?
+                                        currentBounds.width : currentBounds.Width;
                                 }
                             }
                         }
                         else {
                             width += newBounds[0].width ? newBounds[0].width : newBounds[0].Width;
-                            height = newBounds.reduce((sum: number, rect: any) => sum + (rect.height ? rect.height : rect.Height || 0), 0);
+                            height = newBounds.reduce((sum: number, rect: IAnnotationBoundsContract) => sum + (rect.height ? rect.height :
+                                rect.Height || 0), 0);
                         }
                         if (width !== 0 && height !== 0) {
                             this.renderTextRedactAnnotation(newcanvas, this.getMagnifiedValue(x - 0.5, zoomFactor),
@@ -2084,8 +2208,8 @@ export class Redaction {
         }
     }
 
-    private renderTextRedactAnnotation(context: any, x: number, y: number, width: number, height: number, opacity: number,
-                                       color: string, borderColor: string, zoomFactor: number, pageIndex: number): void {
+    private renderTextRedactAnnotation(context: CanvasRenderingContext2D, x: number, y: number, width: number, height: number,
+                                       opacity: number, color: string, borderColor: string, zoomFactor: number, pageIndex: number): void {
         let ratio : number;
         if (context.canvas.id === this.pdfViewer.element.id + '_print_annotation_layer_' + pageIndex) {
             ratio = this.pdfViewerBase.getZoomRatio(zoomFactor);
@@ -2100,7 +2224,8 @@ export class Redaction {
             context.fillStyle = color;
             context.strokeStyle = borderColor;
             context.lineWidth = 1;
-            context.msFillRule = 'nonzero';
+            const legacyContext: ILegacyCanvasRenderingContext2D = context;
+            legacyContext.msFillRule = 'nonzero';
             context.fill();
             context.stroke();
             context.save();
@@ -2115,7 +2240,7 @@ export class Redaction {
      * @param {string} type - The annotation type (e.g., 'Redaction')
      * @param {IRectangle[]} bounds - The bounding rectangles defining the redaction area(s) on the page
      * @param {number} pageNumber - The page number where the redaction should be applied
-     * @param {any} rect - Deprecated/unused parameter retained for backward compatibility
+     * @param {ITextMarkupBoundData} rect - Deprecated/unused parameter retained for backward compatibility
      * @param {number} factor - The current zoom factor for magnifying annotation dimensions
      * @param {string} textContent - The sensitive text content being redacted
      * @param {number} startIndex - The starting character index of the redacted text in the document
@@ -2126,14 +2251,15 @@ export class Redaction {
      *
      * @returns {void}
      */
-    public drawTextRedact(type: string, bounds: IRectangle[], pageNumber: number, rect: any, factor: number,
-                          textContent: string, startIndex: number, endIndex: number, isMultiSelect?: boolean, targetElement?: any): void {
+    public drawTextRedact(type: string, bounds: IRectangle[], pageNumber: number, rect: ITextMarkupBoundData, factor: number,
+                          textContent: string, startIndex: number, endIndex: number, isMultiSelect?: boolean,
+                          targetElement?: HTMLElement): void {
         let annotation: IRedactionAnnotation = null;
         let author: string = 'Guest';
         let subject: string;
         let context: CanvasRenderingContext2D =  this.getPageContext(pageNumber, '_annotationCanvas_');
         const modifiedDate: string = this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTime();
-        let allowedInteractions: any[];
+        let allowedInteractions: AllowedInteraction[];
         const pageDetails: ISize = this.pdfViewerBase.pageSize[parseInt(pageNumber.toString(), 10)];
         const annotationRotate: number = 0;
         const pageRotation: number = this.pdfViewerBase.getAngle(pageDetails.rotation);
@@ -2151,7 +2277,9 @@ export class Redaction {
             context.setLineDash([]);
             subject = (this.pdfViewer.highlightSettings.subject !== '' && this.pdfViewer.highlightSettings.subject) ? this.pdfViewer.highlightSettings.subject : this.pdfViewer.annotationSettings.subject ? this.pdfViewer.annotationSettings.subject : 'Highlight';
             author = (this.pdfViewer.highlightSettings.author !== 'Guest' && this.pdfViewer.highlightSettings.author) ? this.pdfViewer.highlightSettings.author : this.pdfViewer.annotationSettings.author ? this.pdfViewer.annotationSettings.author : 'Guest';
-            allowedInteractions = this.pdfViewer.highlightSettings.allowedInteractions ? this.pdfViewer.highlightSettings.allowedInteractions : ['None'];
+            allowedInteractions = this.pdfViewer.highlightSettings.allowedInteractions ?
+                this.pdfViewer.highlightSettings.allowedInteractions as AllowedInteraction[] :
+                [AllowedInteraction.None];
             const opacity: number = this.pdfViewer.redactionSettings.markerOpacity ? (this.pdfViewer.redactionSettings.markerOpacity > 1 ?
                 (this.pdfViewer.redactionSettings.markerOpacity / 100) : this.pdfViewer.redactionSettings.markerOpacity) : 1;
             annotation = this.getAddedAnnotation(type, this.pdfViewer.redactionSettings.markerFillColor, opacity, bounds, author, subject, modifiedDate, '', false, rect, pageNumber, textContent, startIndex, endIndex, isMultiSelect, allowedInteractions, annotationRotate);
@@ -2160,7 +2288,9 @@ export class Redaction {
             }
             if (annotation) {
                 this.pdfViewerBase.updateDocumentEditedProperty(true);
-                const settings: any = {
+                const settings: { shapeAnnotationType: string; markerBorderColor: string; markerFillColor: string;
+                    opacity: number; overlayText: string; fontColor: string; fontSize: number; fontFamily: string;
+                    textAlign: string; author: string; subject: string; modifiedDate: string; } = {
                     shapeAnnotationType: annotation.shapeAnnotationType,
                     markerBorderColor: annotation.markerBorderColor,
                     markerFillColor: annotation.markerFillColor,
@@ -2180,7 +2310,7 @@ export class Redaction {
         }
     }
 
-    private getRgbCode(colorString: string): any {
+    private getRgbCode(colorString: string): { r: number; g: number; b: number; a: number; } {
         // eslint-disable-next-line
         if (!colorString.match(/#([a-z0-9]+)/gi) && !colorString.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*(\d+(?:\.\d+)?))?\)$/)) {
             colorString = this.pdfViewer.annotationModule.nameToHash(colorString);
@@ -2204,19 +2334,21 @@ export class Redaction {
      * annotations (from session/local storage) and programmatically provided ones.
      *
      * @param {number} pageIndex - The page index to retrieve annotations for
-     * @param {any[] | null} redactionAnnotations - Optional default annotations to use if no stored annotations exist
+     * @param {T[] | null} redactionAnnotations - Optional default annotations to use if no stored annotations exist
      * @private
      *
-     * @returns {any[]} The array of redaction annotations for the specified page
+     * @returns {(T | IRedactionAnnotation)[]} The array of redaction annotations for the specified page
      */
-    public getAnnotations(pageIndex: number, redactionAnnotations: any[] | null): any[] {
-        let annotationCollection: any[] = [];
-        const storeObject: any = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_redaction');
+    public getAnnotations<T extends object = IRedactionAnnotation>(pageIndex: number, redactionAnnotations: T[] | null):
+    (T | IRedactionAnnotation)[] {
+        let annotationCollection: (T | IRedactionAnnotation)[] = [];
+        const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_redaction');
         if (storeObject) {
             const annotObject: IPageAnnotations[] = JSON.parse(JSON.stringify(storeObject)) as IPageAnnotations[];
             const index: number = this.pdfViewer.annotationModule.getPageCollection(annotObject, pageIndex);
             if (index != null && annotObject[parseInt(index.toString(), 10)]) {
-                annotationCollection = annotObject[parseInt(index.toString(), 10)].annotations;
+                // The '_annotations_redaction' store only holds redaction annotations.
+                annotationCollection = annotObject[parseInt(index.toString(), 10)].annotations as IRedactionAnnotation[];
             } else {
                 annotationCollection = redactionAnnotations;
             }
@@ -2243,18 +2375,18 @@ export class Redaction {
 
     /**
      * Prepare redaction annotation for XFDF export by applying save transformations
-     * @param {any} annotation - annotation object
+     * @param {IRedactionAnnotation} annotation - annotation object
      * @private
      * @returns {void}
      */
-    public stringifyRedactionAnnotation(annotation: any): void {
-        let bounds: PdfBoundsModel = annotation.bounds;
-        if (annotation.bounds.length > 1) {
-            bounds = this.combineBounds(annotation, true);
+    public stringifyRedactionAnnotation(annotation: IRedactionAnnotation): void {
+        let bounds: PdfBoundsModel = annotation.bounds as PdfBoundsModel;
+        if ((annotation.bounds as IRectangle[]).length > 1) {
+            bounds = this.combineBounds(annotation, true) as PdfBoundsModel;
         }
         // Convert properties to the expected format
-        annotation.bounds = JSON.stringify(this.pdfViewer.annotation
-            .getBounds(bounds, annotation.pageIndex));
+        setSerializedMember(annotation, 'bounds',
+                            JSON.stringify(this.pdfViewer.annotation .getBounds(bounds as IRectangle, (annotation).pageIndex as number)));
         const markerFillColorString: string = annotation.markerFillColor || '';
         annotation.markerFillColor =
             JSON.stringify(this.getRgbCode(markerFillColorString));

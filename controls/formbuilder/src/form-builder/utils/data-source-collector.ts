@@ -5,6 +5,8 @@ import { Button, RadioButton, Switch } from '@syncfusion/ej2-buttons';
 import { AccordionWrapper } from './custom-accordion';
 import { OptionsEditor } from './options-editor';
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 /** @private */
 export interface DataSourceModel {
     type?: 'url' | 'raw' | 'lookup' | 'options';
@@ -114,7 +116,10 @@ export class DataSourceCollector {
         this.syncStateFromValue();
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public render(): void {
         if (this.destroyed) {
             return;
@@ -139,7 +144,10 @@ export class DataSourceCollector {
         }
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public destroy(): void {
         if (this.destroyed) {
             return;
@@ -151,6 +159,26 @@ export class DataSourceCollector {
         }
         this.destroyControls();
         this.host.innerHTML = '';
+    }
+
+    // eslint-disable-next-line valid-jsdoc, jsdoc/require-param
+    /** @private */
+    public setOptions(options: string[]): void {
+        if (this.destroyed) {
+            return;
+        }
+        const values: string[] = Array.isArray(options) ? options.slice() : [];
+        this.value = values;
+        this.optionData = values.slice();
+        this.rawJsonData = JSON.stringify(values);
+        this.controls.forEach((control: any) => {
+            if (this.dataSourceType === 'options' && control instanceof OptionsEditor) {
+                control.setOptions(values);
+            } else if (this.dataSourceType === 'raw_data' && control instanceof TextArea) {
+                control.value = this.rawJsonData;
+                control.dataBind();
+            }
+        });
     }
 
     private createContent(): HTMLElement {
@@ -322,7 +350,7 @@ export class DataSourceCollector {
                 enableRtl: this.props.enableRtl,
                 content: this.l10n.getConstant('addHeader') || 'Add Header',
                 cssClass: 'e-flat',
-                iconCss: 'e-icons e-plus',
+                iconCss: 'e-icons e-plus'
             });
             addHeaderButton.appendTo(addHeaderButtonHost);
             addHeaderButton.element.onclick = this.handleAddHeader.bind(this);
@@ -362,7 +390,7 @@ export class DataSourceCollector {
                 const removeButton: Button = new Button({
                     enableRtl: this.props.enableRtl,
                     iconCss: 'e-icons e-trash',
-                    cssClass: 'e-flat',
+                    cssClass: 'e-flat'
                 });
                 removeButton.appendTo(removeHost);
                 removeButton.element.onclick = () => this.handleRemoveHeader(i);
@@ -410,7 +438,7 @@ export class DataSourceCollector {
             const saveButton: Button = new Button({
                 enableRtl: this.props.enableRtl,
                 content: this.l10n.getConstant('save') || 'Save',
-                cssClass: 'e-primary',
+                cssClass: 'e-primary'
             });
             saveButton.appendTo(saveButtonHost);
             saveButton.element.onclick = this.handleSaveUrl.bind(this);
@@ -693,7 +721,7 @@ export class DataSourceCollector {
             enableRtl: this.props.enableRtl,
             iconCss: 'e-icons e-plus',
             cssClass: 'e-flat',
-            content: this.l10n.getConstant('addHeader') || 'Add',
+            content: this.l10n.getConstant('addHeader') || 'Add'
         });
         addFilterButton.appendTo(addFilterHost);
         addFilterButton.element.onclick = () => {
@@ -770,7 +798,7 @@ export class DataSourceCollector {
             const deleteButton: Button = new Button({
                 enableRtl: this.props.enableRtl,
                 iconCss: 'e-icons e-trash',
-                cssClass: 'e-flat',
+                cssClass: 'e-flat'
             });
             deleteButton.appendTo(deleteHost);
             deleteButton.element.onclick = () => this.handleRemoveFilter(i);
@@ -847,7 +875,7 @@ export class DataSourceCollector {
         this.rawJsonData = value;
         this.errorMessage = '';
         try {
-            const parsed = JSON.parse(value);
+            const parsed: any = JSON.parse(value);
             if (Array.isArray(parsed)) {
                 this.onChange(parsed);
             }
@@ -864,19 +892,21 @@ export class DataSourceCollector {
     }
 
     private handleRemoveHeader(index: number): void {
-        const updated = this.headers.filter((item: { key: string; value: string }, itemIndex: number) => itemIndex !== index);
+        const updated: Array<{ key: string; value: string }> = this.headers.filter(
+            (item: { key: string; value: string }, itemIndex: number) => itemIndex !== index
+        );
         this.headers = updated;
         this.render();
     }
 
     private handleHeaderKeyChange(index: number, value: string): void {
-        const updated = this.headers.slice();
+        const updated: Array<{ key: string; value: string }> = this.headers.slice();
         updated[index as number] = { ...updated[index as number], key: value };
         this.headers = updated;
     }
 
     private handleHeaderValueChange(index: number, value: string): void {
-        const updated = this.headers.slice();
+        const updated: Array<{ key: string; value: string }> = this.headers.slice();
         updated[index as number] = { ...updated[index as number], value: value };
         this.headers = updated;
     }
@@ -920,7 +950,7 @@ export class DataSourceCollector {
     }
 
     private updateFilterValue(index: number, key: string, value: string): void {
-        const updated = this.filters.slice();
+        const updated: any[] = this.filters.slice();
         updated[index as number] = { ...updated[index as number], [key]: value };
         this.filters = updated;
     }
@@ -934,8 +964,8 @@ export class DataSourceCollector {
         if (!this.value || typeof this.value !== 'object' || Array.isArray(this.value)) {
             if (Array.isArray(this.value)) {
                 this.rawJsonData = this.value && Array.isArray(this.value) && this.value.length === 1 && this.value[0] === 'defaultOptionValue'
-            ? JSON.stringify(this.value.map((item: string) => item === 'defaultOptionValue' ? this.l10n.getConstant('defaultOptionValue') : item))
-            : JSON.stringify(this.value);
+                    ? JSON.stringify(this.value.map((item: string) => item === 'defaultOptionValue' ? this.l10n.getConstant('defaultOptionValue') : item))
+                    : JSON.stringify(this.value);
             }
             return;
         }
@@ -954,8 +984,8 @@ export class DataSourceCollector {
         } else if (this.value.type === 'raw') {
             this.dataSourceType = 'raw_data';
             this.rawJsonData = this.value && Array.isArray(this.value) && this.value.length === 1 && this.value[0] === 'defaultOptionValue'
-            ? JSON.stringify(this.value.map((item: string) => item === 'defaultOptionValue' ? this.l10n.getConstant('defaultOptionValue') : item))
-            : JSON.stringify(this.value.data || this.value);
+                ? JSON.stringify(this.value.map((item: string) => item === 'defaultOptionValue' ? this.l10n.getConstant('defaultOptionValue') : item))
+                : JSON.stringify(this.value.data || this.value);
         } else if (this.value.type === 'lookup' && this.value.formName) {
             this.dataSourceType = 'lookup';
             this.selectedFormName = this.value.formName;

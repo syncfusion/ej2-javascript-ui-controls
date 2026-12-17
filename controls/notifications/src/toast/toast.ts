@@ -876,6 +876,9 @@ export class Toast extends Component<HTMLElement> implements INotifyPropertyChan
                     this.toastTemplate = clo;
                 }
             }
+            else if (typeof value === 'string' && prob !== 'template') {
+                templateFn = templateCompiler(initializeCSPTemplate( function(): string { return value as string; }));
+            }
             else {
                 templateFn = templateCompiler(value);
             }

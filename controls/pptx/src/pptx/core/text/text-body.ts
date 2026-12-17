@@ -1,7 +1,12 @@
 import { readTextBodyDirectProperties } from './read-text-body-properties';
 import { TextRange, TextRangeAnchor } from './text-range';
 import { readTextRangeContent } from './text-range-content';
+import { mergeParagraphs, splitParagraph } from './text-edit-operations';
 import { ownerNamespace } from '../xml/office-dialect';
+import { TextSpan, listParagraphElements } from './text-span';
+import { TextFont, TextFormatHost, TextFormatSegment, readSegmentsState } from './text-font-format';
+import { TextFormattingState } from './text-format-types';
+import { ParagraphRange } from './paragraph-range';
 /**
  * Shape text body (`txBody` / `CT_TextBody`) — direct paragraphs and text parts.
  */
@@ -38,6 +43,7 @@ export class TextBody {
     private readonly media: PictureMediaAccess | undefined;
     /** Cached {@link ParagraphCollection} proxy bound to this text body. */
     private paragraphsCollection: ParagraphCollection | undefined;
+    private fontInstance: TextFont | undefined;
     /**
      * @internal
      * @param {OoxmlElement} txBody - Live `p:txBody` or `a:txBody` element.
@@ -70,6 +76,58 @@ export class TextBody {
      */
     getOnMutate(): (() => void) | undefined {
         return this.onMutate;
+    }
+    /**
+     * Sets the shrink amounts of an existing "shrink text on overflow" (`a:normAutofit`) body. A scale of 100 and a
+     * reduction of 0 remove the attributes (the schema defaults). Throws when the body does not use normal autofit.
+     *
+     * @internal Editor-only: the editor recomputes the fit while the user types; documents are never re-fitted on open.
+     * @param {number} fontScalePercent - Font scale, 1 to 100.
+     * @param {number} lineSpacingReductionPercent - Line spacing reduction, 0 to 100.
+     * @param {boolean} createIfMissing - When the autofit is inherited (a placeholder), write a direct `a:normAutofit` first.
+     * @returns {void}
+     */
+    setNormalAutofitScale(fontScalePercent: number, lineSpacingReductionPercent: number, createIfMissing: boolean = false): void {
+        const bodyPr: OoxmlElement = findChild(this.txBody, DML_NS, 'bodyPr');
+        let normal: OoxmlElement = bodyPr === undefined ? undefined : findChild(bodyPr, DML_NS, 'normAutofit');
+        if (normal === undefined && createIfMissing && bodyPr !== undefined) {
+            // The choice is written in schema order: after prstTxWarp, in place of any other autofit element.
+            const children: Array<OoxmlElement | OoxmlText> = (bodyPr.children as Array<OoxmlElement | OoxmlText>).filter(
+                (c: OoxmlElement | OoxmlText): boolean => !(c.kind === 'element' && c.namespaceUri === DML_NS &&
+                    (c.localName === 'noAutofit' || c.localName === 'spAutoFit')));
+            let at: number = 0;
+            children.forEach((c: OoxmlElement | OoxmlText, index: number): void => {
+                if (c.kind === 'element' && c.namespaceUri === DML_NS && c.localName === 'prstTxWarp') {
+                    at = index + 1;
+                }
+            });
+            normal = { kind: 'element', namespaceUri: DML_NS, localName: 'normAutofit', attributes: [], children: [], prefixHint: 'a' };
+            children.splice(at, 0, normal);
+            asMutable(bodyPr).children = children;
+        }
+        if (normal === undefined) {
+            throw new ShapeTextError('The text body does not use shrink-on-overflow autofit', partNameOptions(this.partName));
+        }
+        if (!Number.isFinite(fontScalePercent) || fontScalePercent < 1 || fontScalePercent > 100 ||
+            !Number.isFinite(lineSpacingReductionPercent) || lineSpacingReductionPercent < 0 || lineSpacingReductionPercent > 100) {
+            throw new ShapeTextError('Autofit scale values are out of range', partNameOptions(this.partName));
+        }
+        const kept: OoxmlAttribute[] = normal.attributes.filter(
+            (a: OoxmlAttribute): boolean => !(a.namespaceUri === '' && (a.localName === 'fontScale' || a.localName === 'lnSpcReduction')));
+        if (fontScalePercent !== 100) {
+            kept.push({ namespaceUri: '', prefix: '', localName: 'fontScale', value: String(Math.round(fontScalePercent * 1000)) });
+        }
+        if (lineSpacingReductionPercent !== 0) {
+            kept.push({ namespaceUri: '', prefix: '', localName: 'lnSpcReduction', value: String(Math.round(lineSpacingReductionPercent * 1000)) });
+        }
+        const before: string = normal.attributes.map((a: OoxmlAttribute): string => a.localName + '=' + a.value).join(';');
+        const after: string = kept.map((a: OoxmlAttribute): string => a.localName + '=' + a.value).join(';');
+        if (before !== after) {
+            asMutable(normal).attributes = kept;
+            if (this.onMutate !== undefined) {
+                this.onMutate();
+            }
+        }
     }
     /**
      * Direct, unresolved `a:bodyPr` layout values.
@@ -126,6 +184,94 @@ export class TextBody {
             this.txBody.children.some((child: OoxmlElement | OoxmlText): boolean => child === element);
         return new TextRange(element, startOffset, end, this.partName, attached, affinity, this.onMutate, breakOffset,
                              this.limits, this.txBody);
+    }
+    /**
+     * Selects text across paragraphs, for formatting through {@link TextSpan.font}.
+     *
+     * @param {number} startParagraphIndex - Zero-based first paragraph.
+     * @param {number} startOffset - Inclusive UTF-16 glyph offset in the first paragraph.
+     * @param {number} endParagraphIndex - Zero-based last paragraph.
+     * @param {number} endOffset - Exclusive glyph offset in the last paragraph.
+     * @returns {TextSpan} Live span; does not create or mutate XML.
+     * @throws {ShapeTextError} Invalid paragraph indices or offsets.
+     */
+    getTextSpan(startParagraphIndex: number, startOffset: number, endParagraphIndex: number, endOffset: number): TextSpan {
+        return new TextSpan(this.txBody, startParagraphIndex, startOffset, endParagraphIndex, endOffset, this.partName, this.onMutate);
+    }
+    /**
+     * Direct character formatting of the whole body: every run, field and break of every paragraph, plus each
+     * paragraph's end-of-paragraph run properties. Assign a property to format everything, `undefined` to clear it.
+     *
+     * @remarks One mutation notification per assignment, none when nothing changes. Direct values only; list styles,
+     * placeholders and the theme are not touched.
+     * @returns {TextFont} Live facade; see {@link TextFont}.
+     */
+    get font(): TextFont {
+        if (this.fontInstance === undefined) { this.fontInstance = new TextFont(this.fontHost()); }
+        return this.fontInstance;
+    }
+    /**
+     * Direct character formatting of the whole body with a `mixed` marker per property.
+     *
+     * @returns {TextFormattingState} Snapshot at call time.
+     */
+    get formatting(): TextFormattingState { return readSegmentsState(this.fontHost()); }
+    private fontHost(): TextFormatHost {
+        return { partName: this.partName, onMutate: this.onMutate, segments: (): ReadonlyArray<TextFormatSegment> =>
+            listParagraphElements(this.txBody).map((paragraph: OoxmlElement): TextFormatSegment =>
+                ({ paragraph, start: 0, end: readTextRangeContent(paragraph).text.length, whole: true })) };
+    }
+    /**
+     * Selects paragraphs `firstIndex` to `lastIndex` for alignment, bullet, numbering and indent-level operations.
+     *
+     * @remarks Decisions that depend on inherited list styles (bullet on/off margins) see only direct values here; use
+     * {@link Slide.getParagraphRange} for the inheritance-aware variant.
+     * @param {number} firstIndex - Zero-based first paragraph.
+     * @param {number} lastIndex - Zero-based last paragraph, inclusive; defaults to `firstIndex`.
+     * @returns {ParagraphRange} Live range; does not create or mutate XML.
+     * @throws {ShapeTextError} Invalid indices.
+     */
+    getParagraphRange(firstIndex: number, lastIndex: number = firstIndex): ParagraphRange {
+        return new ParagraphRange(this.txBody, firstIndex, lastIndex, this.partName, this.onMutate, undefined, this.limits);
+    }
+    /**
+     * Splits a paragraph in two at a glyph offset, as when the user presses Enter.
+     *
+     * @remarks Both paragraphs keep the paragraph properties (bullets, alignment, indent) and
+     * end-of-paragraph run properties of the original. A run cut by the offset becomes two runs with the
+     * same properties. Content that starts at the offset, including a hard break, moves to the new
+     * paragraph. A field cut by the offset is rejected. Earlier handles for this paragraph are stale.
+     * @param {number} paragraphIndex - Zero-based paragraph to split.
+     * @param {number} offset - UTF-16 glyph offset; zero puts all text in the new paragraph, the text length adds an empty one.
+     * @returns {void} Commits one atomic change; the new paragraph has index `paragraphIndex + 1`.
+     * @throws {ShapeTextError} Invalid paragraph or offset, or an offset inside a field; nothing is changed.
+     */
+    insertParagraphBreakAt(paragraphIndex: number, offset: number): void {
+        const paragraph: Paragraph | undefined = arrayAt(this.paragraphs, paragraphIndex);
+        if (!Number.isSafeInteger(paragraphIndex) || paragraphIndex < 0 || !paragraph) {
+            throw new ShapeTextError('Invalid paragraph index', partNameOptions(this.partName));
+        }
+        const element: OoxmlElement = paragraph.getElement();
+        splitParagraph(this.txBody, element, readTextRangeContent(element), offset, this.limits, this.partName);
+        if (this.onMutate) { this.onMutate(); }
+    }
+    /**
+     * Joins a paragraph with the next one, as when the user presses Backspace at the start of the later paragraph.
+     *
+     * @remarks The merged paragraph keeps the first paragraph's properties; the later paragraph's runs
+     * follow the first paragraph's. Earlier handles for both paragraphs are stale.
+     * @param {number} paragraphIndex - Zero-based index of the first of the two paragraphs.
+     * @returns {void} Commits one atomic change; the caret belongs at the first paragraph's former text length.
+     * @throws {ShapeTextError} Invalid index or no following paragraph; nothing is changed.
+     */
+    removeParagraphBreakAt(paragraphIndex: number): void {
+        const first: Paragraph | undefined = arrayAt(this.paragraphs, paragraphIndex);
+        const second: Paragraph | undefined = arrayAt(this.paragraphs, paragraphIndex + 1);
+        if (!Number.isSafeInteger(paragraphIndex) || paragraphIndex < 0 || !first || !second) {
+            throw new ShapeTextError('There is no paragraph break at this index', partNameOptions(this.partName));
+        }
+        mergeParagraphs(this.txBody, first.getElement(), second.getElement(), this.limits, this.partName);
+        if (this.onMutate) { this.onMutate(); }
     }
     /**
      * Rebinds a captured range after supported formatting-only run changes or clone/reopen.

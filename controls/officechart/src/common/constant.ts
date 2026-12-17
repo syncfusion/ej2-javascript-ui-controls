@@ -98,6 +98,8 @@ export const sizeProperty: string[] = ['size', 'sz'];
 export const seriesFormatProperty: string[] = ['seriesFormat', 'sf'];
 export const idProperty: string[] = ['id', 'i'];
 export const isAutoMajorProperty: string[] = ['isAutoMajor', 'iam'];
+export const gapWidthProperty: string[] = ['gapWidth', 'gw'];
+export const overlapProperty: string[] = ['overlap', 'ol'];
 
 /**
  * Default English localization dictionary for Chart Ribbon items.
@@ -133,6 +135,8 @@ export const defaultChartRibbonLocale: { [key: string]: string } = {
     'StackedLineMarker': 'Stacked Line with Markers',
     'StackedLine100Marker': '100% Stacked Line with Markers',
     'Doughnut': 'Doughnut',
+    'Funnel': 'Funnel',
+    'Waterfall': 'Waterfall',
     'Axes': 'Axes',
     'AxisTitle': 'Axis Title',
     'ChartTitle': 'Chart Title',

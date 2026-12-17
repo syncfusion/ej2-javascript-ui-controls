@@ -1,9 +1,9 @@
-import { DrawingElement, TextElement, Matrix, transformPointByMatrix, rotateMatrix, identityMatrix, Rect, rotatePoint, IElement, PointModel, randomId, Point, TextAlign } from './../ej2-drawings/index';
+import { Container, DrawingElement, TextElement, Matrix, transformPointByMatrix, rotateMatrix, identityMatrix, Rect, rotatePoint, IElement, PointModel, randomId, Point, TextAlign } from './../ej2-drawings/index';
 import { SelectorModel } from './selector-model';
 import { Selector } from './selector';
 import { findActiveElement } from './action';
-import { PdfViewer, PdfViewerBase, MeasureAnnotation, AnnotationSelectorSettingsModel, AnnotationDrawingOptions, EditAction, FreeTextAnnotation, CalloutSettings, PdfAnnotationType, InkAnnotation, IPageAnnotations, RGBA } from '../index';
-import { PdfAnnotationBaseModel, PdfFormFieldBaseModel } from './pdf-annotation-model';
+import { PdfViewer, PdfViewerBase, MeasureAnnotation, AnnotationSelectorSettingsModel, AnnotationDrawingOptions, EditAction, FreeTextAnnotation, CalloutSettings, PdfAnnotationType, InkAnnotation, IPageAnnotations, RGBA, IInkAnnotation, IAnnotationItem } from '../index';
+import { PdfAnnotationBaseModel, PdfFormFieldBaseModel, PdfBoundsModel } from './pdf-annotation-model';
 import { PdfAnnotationBase, PdfBounds } from './pdf-annotation';
 import { cloneObject, isLineShapes, updateColorWithOpacity } from './drawing-util';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
@@ -11,11 +11,23 @@ import { updatePerimeterLabel } from './connector-util';
 import { Browser } from '@syncfusion/ej2-base';
 import { DiagramHtmlElement } from './html-element';
 import { IFormField, IFormFieldBound } from '../form-designer';
-import { AnnotationDrawingOptionsModel, AnnotationSettingsModel, FormFieldModel } from '../pdfviewer-model';
-import { BarcodeSymbology, BarcodeValueFormat, FontStyle, FormFieldType, ISize, Pdf417ErrorCorrectionLevel, QRErrorCorrectionLevel, SignatureType } from '../base';
-import { AnnotationStatus } from '../base/pdfviewer-utlis';
+import { AnnotationDrawingOptionsModel, AnnotationSettingsModel, CalloutSettingsModel, FormFieldModel } from '../pdfviewer-model';
+import { BarcodeSymbology, BarcodeValueFormat, FontStyle, FormFieldType, ISize, Pdf417ErrorCorrectionLevel, QRErrorCorrectionLevel, SignatureType, AnnotationResizerLocation, LineHeadStyle } from '../base';
 import { Rectangle } from '@syncfusion/ej2-pdf';
+import { AnnotationStatus } from '../base/pdfviewer-utlis';
 import { ensureCollaborationId } from '../collaboration/collaborative-editing-handler';
+
+/**
+ * The ej2 `ChildProperty` value store (`properties`) behind a drawing element
+ * that is an annotation (`PdfAnnotationBase`). `wrapper` is shared with
+ * `IElement`.
+ *
+ * @hidden
+ */
+interface IElementPropertyStore {
+    wrapper?: Container;
+    properties?: { shapeAnnotationType?: PdfAnnotationType };
+}
 
 /**
  * Defines the interactive tools
@@ -36,6 +48,13 @@ export class ToolBase {
     }
     /**   @private  */
     public prevPageId: number;
+
+    /**
+     * The page index the undo actions of a tool are recorded against. No tool
+     * assigns it, so it is `undefined` at runtime; it is declared (without an
+     * initializer, so nothing is emitted) to type the existing reads.
+     */
+    protected pageIndex: number;
 
     /**
      * Command that is corresponding to the current action
@@ -535,9 +554,10 @@ export class SelectTool extends ToolBase {
         if (this.commandHandler && this.commandHandler.annotationModule) {
 
             this.commandHandler.annotationModule.overlappedCollections =
-             findActiveElement(args as MouseEvent, this.pdfViewerBase, this.commandHandler, true);
+             findActiveElement(args as MouseEvent, this.pdfViewerBase, this.commandHandler, true) as PdfAnnotationBaseModel[];
         }
-        const object: PdfAnnotationBaseModel = findActiveElement(args as MouseEvent, this.pdfViewerBase, this.commandHandler);
+        const object: PdfAnnotationBaseModel = findActiveElement(args as MouseEvent, this.pdfViewerBase,
+                                                                 this.commandHandler) as PdfAnnotationBaseModel;
         if (object && object.shapeAnnotationType === 'Link' &&
             this.isCompleteLinkAnnotation(object)) {
             if (this.commandHandler && this.commandHandler.selectedItems &&
@@ -552,6 +572,14 @@ export class SelectTool extends ToolBase {
         let isLock: boolean = false;
         if (object && object.shapeAnnotationType === 'StickyNotes') {
             if (object.annotationSettings && (object.annotationSettings as AnnotationSettingsModel).isLock) {
+                if (this.commandHandler.selectedItems &&
+                    this.commandHandler.selectedItems.annotations &&
+                    this.commandHandler.selectedItems.annotations[0] !== object) {
+                    this.commandHandler.clearSelection(
+                        this.pdfViewerBase.activeElements.activePageID
+                    );
+                    this.commandHandler.select([object.id], null);
+                }
                 if (this.commandHandler.annotationModule.checkAllowedInteractions('Select', object)) {
                     isLock = false;
                 } else {
@@ -597,7 +625,7 @@ export class SelectTool extends ToolBase {
                             this.commandHandler.toolbar.redactionToolbarModule.showHideDeleteIcon(false);
                         }
                     }
-                    if (selectedObject.annotations.length === 0 && annotation && (annotation.shapeAnnotationType === 'HandWrittenSignature' || annotation.shapeAnnotationType === 'SignatureText' || annotation.shapeAnnotationType === 'SignatureImage' || annotation.shapeAnnotationType === 'Path' || (annotation as any).signatureType)) {
+                    if (selectedObject.annotations.length === 0 && annotation && (annotation.shapeAnnotationType === 'HandWrittenSignature' || annotation.shapeAnnotationType === 'SignatureText' || annotation.shapeAnnotationType === 'SignatureImage' || annotation.shapeAnnotationType === 'Path' || (annotation as PdfFormFieldBaseModel).signatureType)) {
                         this.commandHandler.fireSignatureUnselect(annotation.signatureName, annotation.pageIndex, annotation);
                     }
                     if (selectedObject.formFields.length === 0 && this.commandHandler.formDesignerModule &&
@@ -610,7 +638,9 @@ export class SelectTool extends ToolBase {
                             alignment: (formField as PdfFormFieldBaseModel).alignment, isReadonly: formField.isReadonly,
                             visibility: formField.visibility,
                             maxLength: formField.maxLength,  isRequired: formField.isRequired,
-                            isPrint: formField.isPrint, rotation: (formField as any).rotation, tooltip: formField.tooltip,
+                            isPrint: formField.isPrint,
+                            rotation: (formField as PdfFormFieldBaseModel & { rotation?: number }).rotation,
+                            tooltip: formField.tooltip,
                             options: formField.options, isChecked: formField.isChecked,
                             isSelected: formField.isSelected,
                             customData : formField.customData, lineBound: formField.bounds as IFormFieldBound,
@@ -637,12 +667,13 @@ export class SelectTool extends ToolBase {
                                     isSelected: formField.isSelected, id: formField.id, name: formField.name
                                 };
                                 if (!object) {
-                                    this.commandHandler.fireFocusOutFormField((field as any), formField.pageIndex.toString());
+                                    this.commandHandler.fireFocusOutFormField((field as unknown as string), formField.pageIndex.toString());
                                     this.pdfViewerBase.currentTarget = null;
                                 }
                                 else {
-                                    if ((this.pdfViewerBase.currentTarget as HTMLElement).id !== (event.target as any).id && (event.target as any).className !== 'e-pv-text-layer') {
-                                        this.commandHandler.fireFocusOutFormField((field as any), formField.pageIndex.toString());
+                                    if ((this.pdfViewerBase.currentTarget as HTMLElement).id !== (event.target as HTMLElement).id && (event.target as HTMLElement).className !== 'e-pv-text-layer') {
+                                        this.commandHandler.fireFocusOutFormField((field as unknown as string),
+                                                                                  formField.pageIndex.toString());
                                         this.pdfViewerBase.currentTarget = null;
                                     }
                                 }
@@ -742,6 +773,7 @@ export class MoveTool extends ToolBase {
     public mouseDown(args: MouseEventArgs): void {
         super.mouseDown(args);
         this.offset = { x: args.source.wrapper.offsetX, y: args.source.wrapper.offsetY };
+        this.startPosition = args.position;
         // Record the page the annotation is on when the drag begins
         this.dragStartPageIndex = (args.source as PdfAnnotationBaseModel).pageIndex;
         // Form fields (and signatures rendered inside a form field) must never
@@ -750,7 +782,6 @@ export class MoveTool extends ToolBase {
         this.isFormFieldDrag = !isNullOrUndefined((args.source as PdfFormFieldBaseModel).formFieldAnnotationType) ||
             (args.source as PdfAnnotationBaseModel).annotName === 'SignatureField' ||
             (args.source as PdfAnnotationBaseModel).annotName === 'InitialField';
-        this.startPosition = args.position;
         const nodeMouseDown: PdfAnnotationBaseModel = cloneObject(args.source);
         this.redoElement = {
             bounds: {
@@ -762,7 +793,7 @@ export class MoveTool extends ToolBase {
             this.redoElement.vertexPoints = (nodeMouseDown as PdfAnnotationBaseModel).vertexPoints;
             this.redoElement.leaderHeight = (nodeMouseDown as PdfAnnotationBaseModel).leaderHeight;
         } else if (nodeMouseDown.shapeAnnotationType === 'FreeText'
-                && !isNullOrUndefined((nodeMouseDown as any).calloutLinesWrapper)) {
+                && !isNullOrUndefined((nodeMouseDown as PdfAnnotationBaseModel).calloutLinesWrapper)) {
             this.redoElement.vertexPoints = (nodeMouseDown as PdfAnnotationBaseModel).vertexPoints;
         }
         this.inAction = true;
@@ -770,7 +801,7 @@ export class MoveTool extends ToolBase {
 
     /**
      * @private
-     * @param {any} args - Specified the mouse event arguments.
+     * @param {MouseEventArgs} args - Specified the mouse event arguments.
      * @returns {void}
      */
     public mouseUp(args: MouseEventArgs): void {
@@ -802,6 +833,10 @@ export class MoveTool extends ToolBase {
                 }
                 (args.source as PdfAnnotationBaseModel).pageIndex = this.dragStartPageIndex;
                 (args.source as any).pageNumber = this.dragStartPageIndex;
+                // The drag ghost carries the translated callout leader. Copy it onto
+                // the real annotation before the ghost is discarded, then rebuild the
+                // leader container so the destination page paints line and arrow.
+                this.applyCalloutGeometryFromHelper(args.source as PdfAnnotationBaseModel);
             }
             this.commandHandler.clearSelection(
                 isCrossPageDrop ? this.dragStartPageIndex : this.pdfViewerBase.activeElements.activePageID);
@@ -811,7 +846,7 @@ export class MoveTool extends ToolBase {
             if (!isCrossPageDrop && this.pdfViewerBase.activeElements.activePageID === (args.source as PdfAnnotationBaseModel).pageIndex && this.pdfViewerBase.action === 'Drag') {
                 this.commandHandler.dragSelectedObjects(this.calculateMouseActionXDiff(args),
                                                         this.calculateMouseActionYDiff(args),
-                                                        this.pdfViewerBase.activeElements.activePageID, currentSelctor , null);
+                                                        this.pdfViewerBase.activeElements.activePageID, currentSelctor, null);
             }
             if (args.source && ((args.source as PdfFormFieldBaseModel).formFieldAnnotationType === 'Textbox' || (args.source as PdfFormFieldBaseModel).formFieldAnnotationType === 'Checkbox'
             || (args.source as PdfFormFieldBaseModel).formFieldAnnotationType === 'RadioButton' || (args.source as PdfFormFieldBaseModel).formFieldAnnotationType === 'ListBox'
@@ -824,89 +859,91 @@ export class MoveTool extends ToolBase {
             }
             this.commandHandler.viewerBase.isAnnotationMouseMove = false;
             this.commandHandler.viewerBase.isFormFieldMouseMove = false;
-            const newShapeObject: any = {
-                bounds: {
-                    x: args.source.wrapper.offsetX, y: args.source.wrapper.offsetY,
-                    width: args.source.wrapper.actualSize.width, height: args.source.wrapper.actualSize.height
-                }, modifiedDate: (args.source as PdfAnnotationBaseModel).modifiedDate
-            };
-            if (isLineShapes(args.source)) {
-                newShapeObject.vertexPoints = (args.source as PdfAnnotationBaseModel).vertexPoints;
-                newShapeObject.leaderHeight = (args.source as PdfAnnotationBaseModel).leaderHeight;
-            } else if ((args.source as PdfAnnotationBaseModel).shapeAnnotationType === 'FreeText'
-                && !isNullOrUndefined((args.source as any).calloutLinesWrapper)) {
-                newShapeObject.vertexPoints = (args.source as PdfAnnotationBaseModel).vertexPoints;
-            }
-            if (args.target && (args.target as PdfAnnotationBaseModel).formFieldAnnotationType) {
-                const node: PdfAnnotationBaseModel = args.target;
-                const field: IFormField = {
-                    value: (node as PdfFormFieldBaseModel).value, fontFamily: node.fontFamily, fontSize: node.fontSize,
-                    fontStyle: node.fontStyle,
-                    color: (node as PdfFormFieldBaseModel).color,
-                    backgroundColor: (node as PdfFormFieldBaseModel).backgroundColor as RGBA,
-                    borderColor: (node as PdfFormFieldBaseModel).borderColor as RGBA,
-                    thickness: (node as PdfFormFieldBaseModel).thickness,
-                    alignment: (node as PdfFormFieldBaseModel).alignment,
-                    isReadonly: node.isReadonly,
-                    visibility: (node as PdfFormFieldBaseModel).visibility,
-                    maxLength: (node as PdfFormFieldBaseModel).maxLength,
-                    isRequired: (node as PdfFormFieldBaseModel).isRequired,
-                    isPrint: node.isPrint,
-                    rotation: (node as PdfFormFieldBaseModel).rotateAngle,
-                    tooltip: (node as PdfFormFieldBaseModel).tooltip,
-                    options: (node as PdfFormFieldBaseModel).options,
-                    isChecked: (node as PdfFormFieldBaseModel).isChecked,
-                    isSelected: (node as PdfFormFieldBaseModel).isSelected,
-                    id: args.source ? (args.source as PdfFormFieldBaseModel).id : '',
-                    name: (node as PdfFormFieldBaseModel).name,
-                    customData: (node as PdfFormFieldBaseModel).customData,
-                    lineBound: (node as PdfFormFieldBaseModel).bounds as IFormFieldBound,
-                    pageNumber: node.pageIndex,
-                    insertSpaces: (node as PdfFormFieldBaseModel).insertSpaces,
-                    formFieldAnnotationType: node.formFieldAnnotationType,
-                    isTransparent: (node as PdfFormFieldBaseModel).isTransparent
+            if (args.source.wrapper) {
+                const newShapeObject: PdfAnnotationBaseModel = {
+                    bounds: {
+                        x: args.source.wrapper.offsetX, y: args.source.wrapper.offsetY,
+                        width: args.source.wrapper.actualSize.width, height: args.source.wrapper.actualSize.height
+                    }, modifiedDate: (args.source as PdfAnnotationBaseModel).modifiedDate
                 };
-                const actualWidth: number = args.source.wrapper.actualSize.width;
-                const actualHeight: number = args.source.wrapper.actualSize.height;
-                const currentPosition: IFormFieldBound = { X: args.source.wrapper.offsetX - actualWidth / 2,
-                    Y: args.source.wrapper.offsetY - actualHeight / 2,
-                    Width: actualWidth, Height: actualHeight };
-                const previousPosition: IFormFieldBound = { X: this.offset.x - actualWidth / 2, Y: this.offset.y - actualHeight / 2,
-                    Width: args.source.wrapper.actualSize.width, Height: args.source.wrapper.actualSize.height };
-                this.commandHandler.fireFormFieldMoveEvent('formFieldMove', field, node.pageIndex, previousPosition, currentPosition);
-                if (this.commandHandler.formFieldsModule && !this.commandHandler.formFieldsModule.isCollaborativeImport) {
-                    const fields: FormFieldModel = field as unknown as FormFieldModel;
-                    fields.pageNumber = node.pageIndex + 1;
-                    fields.bounds = node.bounds as IFormFieldBound;
-                    fields.selectedIndex = (node as PdfFormFieldBaseModel).selectedIndex;
-                    this.commandHandler.fireFormFieldChangedEvent(EditAction.Modify, fields);
+                if (isLineShapes(args.source)) {
+                    newShapeObject.vertexPoints = (args.source as PdfAnnotationBaseModel).vertexPoints;
+                    newShapeObject.leaderHeight = (args.source as PdfAnnotationBaseModel).leaderHeight;
+                } else if ((args.source as PdfAnnotationBaseModel).shapeAnnotationType === 'FreeText'
+                    && !isNullOrUndefined((args.source as PdfAnnotationBaseModel).calloutLinesWrapper)) {
+                    newShapeObject.vertexPoints = (args.source as PdfAnnotationBaseModel).vertexPoints;
                 }
-            }
-            if (!isNullOrUndefined(this.redoElement) && (this.redoElement.bounds.height !== newShapeObject.bounds.height ||
-                 this.redoElement.bounds.width !== newShapeObject.bounds.width || this.redoElement.bounds.x !==
-                  newShapeObject.bounds.x || this.redoElement.bounds.y !== newShapeObject.bounds.y)){
-                isDragged = true;
-            }
-            // ── Cross-page drop finalisation ───────────────────────────────────────
-            if (isCrossPageDrop && this.commandHandler.annotation) {
-                const annotModule: any = this.commandHandler.annotation;
-                // moveAnnotationAcrossPages uses currentAnnotation.pageIndex as source
-                // (already restored to dragStartPageIndex above) and annotDescriptor.pageNumber
-                // as the destination. After it runs, nameTable[id].pageIndex = dropPageIndex.
-                if (typeof annotModule.moveAnnotationAcrossPages === 'function' && args.target) {
-                    (args.target as any).pageNumber = dropPageIndex;
-                    annotModule.moveAnnotationAcrossPages(args.source, args.target, true, true);
+                if (args.target && (args.target as PdfAnnotationBaseModel).formFieldAnnotationType) {
+                    const node: PdfAnnotationBaseModel = args.target;
+                    const field: IFormField = {
+                        value: (node as PdfFormFieldBaseModel).value, fontFamily: node.fontFamily, fontSize: node.fontSize,
+                        fontStyle: node.fontStyle,
+                        color: (node as PdfFormFieldBaseModel).color,
+                        backgroundColor: (node as PdfFormFieldBaseModel).backgroundColor as RGBA,
+                        borderColor: (node as PdfFormFieldBaseModel).borderColor as RGBA,
+                        thickness: (node as PdfFormFieldBaseModel).thickness,
+                        alignment: (node as PdfFormFieldBaseModel).alignment,
+                        isReadonly: node.isReadonly,
+                        visibility: (node as PdfFormFieldBaseModel).visibility,
+                        maxLength: (node as PdfFormFieldBaseModel).maxLength,
+                        isRequired: (node as PdfFormFieldBaseModel).isRequired,
+                        isPrint: node.isPrint,
+                        rotation: (node as PdfFormFieldBaseModel).rotateAngle,
+                        tooltip: (node as PdfFormFieldBaseModel).tooltip,
+                        options: (node as PdfFormFieldBaseModel).options,
+                        isChecked: (node as PdfFormFieldBaseModel).isChecked,
+                        isSelected: (node as PdfFormFieldBaseModel).isSelected,
+                        id: args.source ? (args.source as PdfFormFieldBaseModel).id : '',
+                        name: (node as PdfFormFieldBaseModel).name,
+                        customData: (node as PdfFormFieldBaseModel).customData,
+                        lineBound: (node as PdfFormFieldBaseModel).bounds as IFormFieldBound,
+                        pageNumber: node.pageIndex,
+                        insertSpaces: (node as PdfFormFieldBaseModel).insertSpaces,
+                        formFieldAnnotationType: node.formFieldAnnotationType,
+                        isTransparent: (node as PdfFormFieldBaseModel).isTransparent
+                    };
+                    const actualWidth: number = args.source.wrapper.actualSize.width;
+                    const actualHeight: number = args.source.wrapper.actualSize.height;
+                    const currentPosition: IFormFieldBound = { X: args.source.wrapper.offsetX - actualWidth / 2,
+                        Y: args.source.wrapper.offsetY - actualHeight / 2,
+                        Width: actualWidth, Height: actualHeight };
+                    const previousPosition: IFormFieldBound = { X: this.offset.x - actualWidth / 2, Y: this.offset.y - actualHeight / 2,
+                        Width: args.source.wrapper.actualSize.width, Height: args.source.wrapper.actualSize.height };
+                    this.commandHandler.fireFormFieldMoveEvent('formFieldMove', field, node.pageIndex, previousPosition, currentPosition);
+                    if (this.commandHandler.formFieldsModule && !this.commandHandler.formFieldsModule.isCollaborativeImport) {
+                        const fields: FormFieldModel = field as unknown as FormFieldModel;
+                        fields.pageNumber = node.pageIndex + 1;
+                        fields.bounds = node.bounds as IFormFieldBound;
+                        fields.selectedIndex = (node as PdfFormFieldBaseModel).selectedIndex;
+                        this.commandHandler.fireFormFieldChangedEvent(EditAction.Modify, fields);
+                    }
                 }
-                // After moveAnnotationAcrossPages sets nameTable[id].pageIndex = dropPageIndex,
-                // select() populates selectedItems.annotations and builds selectorModel.wrapper,
-                // which renderSelector requires to draw the handles.
-                this.commandHandler.select([(args.source as PdfAnnotationBaseModel).id], currentSelctor);
-                // Re-render the selector on the destination page with updated pageIndex.
-                //this.commandHandler.renderSelector(dropPageIndex, currentSelctor);
-            } else if (this.commandHandler.annotation && isDragged) {
-                this.commandHandler.annotation.addAction((this as any).pageIndex, null, args.source, 'Drag', '', this.redoElement, newShapeObject);
-                this.commandHandler.annotation.stampAnnotationModule.updateSessionStorage(args.source, null, 'Drag');
-                this.commandHandler.annotation.stickyNotesAnnotationModule.updateStickyNotes(args.source, null);
+                if (!isNullOrUndefined(this.redoElement) && (this.redoElement.bounds.height !== newShapeObject.bounds.height ||
+                    this.redoElement.bounds.width !== newShapeObject.bounds.width || this.redoElement.bounds.x !==
+                    newShapeObject.bounds.x || this.redoElement.bounds.y !== newShapeObject.bounds.y)) {
+                    isDragged = true;
+                }
+                // ── Cross-page drop finalisation ───────────────────────────────────────
+                if (isCrossPageDrop && this.commandHandler.annotation) {
+                    const annotModule: any = this.commandHandler.annotation;
+                    // moveAnnotationAcrossPages uses currentAnnotation.pageIndex as source
+                    // (already restored to dragStartPageIndex above) and annotDescriptor.pageNumber
+                    // as the destination. After it runs, nameTable[id].pageIndex = dropPageIndex.
+                    if (typeof annotModule.moveAnnotationAcrossPages === 'function' && args.target) {
+                        (args.target as any).pageNumber = dropPageIndex;
+                        annotModule.moveAnnotationAcrossPages(args.source, args.target, true, true);
+                    }
+                    // After moveAnnotationAcrossPages sets nameTable[id].pageIndex = dropPageIndex,
+                    // select() populates selectedItems.annotations and builds selectorModel.wrapper,
+                    // which renderSelector requires to draw the handles.
+                    this.commandHandler.select([(args.source as PdfAnnotationBaseModel).id], currentSelctor);
+                    // Re-render the selector on the destination page with updated pageIndex.
+                    //this.commandHandler.renderSelector(dropPageIndex, currentSelctor);
+                } else if (this.commandHandler.annotation && isDragged) {
+                    this.commandHandler.annotation.addAction(this.pageIndex, null, args.source, 'Drag', '', this.redoElement, newShapeObject);
+                    this.commandHandler.annotation.stampAnnotationModule.updateSessionStorage(args.source, null, 'Drag');
+                    this.commandHandler.annotation.stickyNotesAnnotationModule.updateStickyNote(args.source, null);
+                }
             }
             // Reset cross-page tracking state
             this.dragStartPageIndex = -1;
@@ -924,6 +961,47 @@ export class MoveTool extends ToolBase {
         else if (this.commandHandler && this.commandHandler.selectedItems && this.commandHandler.selectedItems.formFields &&
              this.commandHandler.selectedItems.formFields.length > 0) {
             super.mouseUp(args);
+        }
+    }
+
+    /**
+     * Copies translated callout leader points from the drag ghost onto the real
+     * annotation and rebuilds the leader container. No-op for non-callout shapes.
+     *
+     * @param {PdfAnnotationBaseModel} source - Annotation to receive the updated callout geometry.
+     * @returns {void}
+     */
+    private applyCalloutGeometryFromHelper(source: PdfAnnotationBaseModel): void {
+        const helper: any = this.helper;
+        if (!helper || !source || source.shapeAnnotationType !== 'FreeText') {
+            return;
+        }
+        const lines: any[] = helper.calloutLines;
+        const vertices: any[] = helper.vertexPoints;
+        if (!lines || !lines.length || !vertices || vertices.length < 3) {
+            return;
+        }
+        const copyPoint: (point: any) => { x: number; y: number } = (point: any): { x: number; y: number } => {
+            return { x: point.x, y: point.y };
+        };
+        (source as any).calloutLines = lines.map(copyPoint);
+        source.vertexPoints = vertices.map(copyPoint);
+        if (source.wrapper && helper.wrapper) {
+            const width: number = helper.wrapper.actualSize
+                ? helper.wrapper.actualSize.width : source.wrapper.actualSize.width;
+            const height: number = helper.wrapper.actualSize
+                ? helper.wrapper.actualSize.height : source.wrapper.actualSize.height;
+            source.wrapper.offsetX = helper.wrapper.offsetX;
+            source.wrapper.offsetY = helper.wrapper.offsetY;
+            source.bounds = {
+                x: helper.wrapper.offsetX - width / 2,
+                y: helper.wrapper.offsetY - height / 2,
+                width: width,
+                height: height
+            } as any;
+        }
+        if (this.commandHandler.drawing && typeof this.commandHandler.drawing.rebuildCalloutLines === 'function') {
+            this.commandHandler.drawing.rebuildCalloutLines(source);
         }
     }
 
@@ -1017,6 +1095,11 @@ export class MoveTool extends ToolBase {
                     cobject.thickness = 1;
                     cobject.opacity = 1;
                     cobject.dynamicText = '';
+                    // Callout leader is not a wrapper child. Keep the points so initNode
+                    // rebuilds calloutLinesWrapper; drop the source-page container.
+                    if ((cobject as any).calloutLines && (cobject as any).calloutLines.length) {
+                        (cobject as any).calloutLinesWrapper = undefined;
+                    }
                 } else if (cobject.shapeAnnotationType === 'SignatureText') {
                     cobject.strokeColor = 'red';
                     cobject.borderDashArray = '5,5';
@@ -1152,32 +1235,48 @@ export class MoveTool extends ToolBase {
                     const clampedY: number =
                         Math.max(1 + halfH, Math.min(targetPageH - 3 - halfH, requiredY));
 
-                    if (isLineShapes(newCobject)) {
-                        // For line/distance/arrow/polygon annotations, the rendered shape
-                        // is driven by vertexPoints (not bounds).  Drawing.initLine() uses
-                        // vertexPoints to compute sourcePoint, targetPoint and the path,
-                        // so we must translate every vertex by the delta between the old
-                        // helper centre and the clamped target centre.
-                        const vtxDeltaX: number = clampedX - helperCenterX;
-                        const vtxDeltaY: number = clampedY - helperCenterY;
+                    const isCalloutHelper: boolean = newCobject.shapeAnnotationType === 'FreeText'
+                        && (newCobject as any).calloutLines && (newCobject as any).calloutLines.length > 0;
+                    if (isLineShapes(newCobject) || isCalloutHelper) {
+                        // Line/distance/arrow/polygon and Callout are driven by vertexPoints
+                        // (Callout also stores the same points on calloutLines). initLine /
+                        // initNode build the path from those points, so translate every vertex
+                        // by the delta between the old helper centre and the target centre.
+                        // Callout must not be clamped to the text-box size: the leader extends
+                        // outside the box, and clamping here pins the drag near the page edge.
+                        const vtxDeltaX: number = (isCalloutHelper ? requiredX : clampedX) - helperCenterX;
+                        const vtxDeltaY: number = (isCalloutHelper ? requiredY : clampedY) - helperCenterY;
                         const vpts: any[] = (newCobject as any).vertexPoints;
                         if (vpts && vpts.length) {
                             for (const pt of vpts) {
                                 pt.x += vtxDeltaX;
                                 pt.y += vtxDeltaY;
                             }
-                            // Keep sourcePoint / targetPoint in sync so initLine()
-                            // does not pick up stale endpoint references.
-                            (newCobject as any).sourcePoint = { x: vpts[0].x, y: vpts[0].y };
-                            (newCobject as any).targetPoint = {
-                                x: vpts[vpts.length - 1].x,
-                                y: vpts[vpts.length - 1].y
-                            };
+                            if (isLineShapes(newCobject)) {
+                                // Keep sourcePoint / targetPoint in sync so initLine()
+                                // does not pick up stale endpoint references.
+                                (newCobject as any).sourcePoint = { x: vpts[0].x, y: vpts[0].y };
+                                (newCobject as any).targetPoint = {
+                                    x: vpts[vpts.length - 1].x,
+                                    y: vpts[vpts.length - 1].y
+                                };
+                            }
                         }
+                        const calloutPts: any[] = (newCobject as any).calloutLines;
+                        if (isCalloutHelper && calloutPts && calloutPts.length) {
+                            for (const pt of calloutPts) {
+                                pt.x += vtxDeltaX;
+                                pt.y += vtxDeltaY;
+                            }
+                            // Source-page container cannot be reused on the target page.
+                            (newCobject as any).calloutLinesWrapper = undefined;
+                        }
+                        const placedX: number = isCalloutHelper ? requiredX : clampedX;
+                        const placedY: number = isCalloutHelper ? requiredY : clampedY;
                         // Update bounds to match so the bounding-box queries stay correct.
                         (newCobject as any).bounds = {
-                            x: clampedX - halfW,
-                            y: clampedY - halfH,
+                            x: placedX - halfW,
+                            y: placedY - halfH,
                             width: helperWidth,
                             height: helperHeight
                         };
@@ -1378,7 +1477,7 @@ export class StampTool extends MoveTool {
                 }
             }
             newObject = this.commandHandler.add(nodeElement as PdfAnnotationBase);
-            args.source = this.commandHandler.annotations[this.commandHandler.annotations.length - 1] as IElement;
+            args.source = this.commandHandler.annotationObjects[this.commandHandler.annotationObjects.length - 1] as IElement;
             args.sourceWrapper = args.source.wrapper; this.inAction = true;
             const currentSource: PdfAnnotationBaseModel = args.source;
             if (currentSource && (currentSource.shapeAnnotationType === 'HandWrittenSignature' || currentSource.shapeAnnotationType === 'SignatureText' || currentSource.shapeAnnotationType === 'SignatureImage')) {
@@ -1501,11 +1600,12 @@ export class InkDrawingTool extends ToolBase {
                 if (storeObject) {
                     const pageCollection: number = this.commandHandler.annotationModule.getPageCollection(storeObject, pageIndex);
                     if (pageCollection != null && storeObject[parseInt(pageCollection.toString(), 10)]) {
-                        const pageAnnotations: any[] = storeObject[parseInt(pageCollection.toString(), 10)].annotations;
+                        const pageAnnotations: IInkAnnotation[] =
+                            storeObject[parseInt(pageCollection.toString(), 10)].annotations as IInkAnnotation[];
                         if (pageAnnotations && pageAnnotations.length > 0) {
                             for (const annotation of pageAnnotations) {
                                 if (this.eraserIntersectsBounds(eraserPath, annotation.bounds)) {
-                                    const oldBounds: any = annotation.bounds;
+                                    const oldBounds: PdfBoundsModel = annotation.bounds;
                                     const inkModule: InkAnnotation = this.commandHandler.annotation.inkAnnotationModule;
                                     let oldPathData: string = annotation.data;
                                     const currentZoom: number = this.commandHandler.viewerBase.getZoomFactor();
@@ -1539,7 +1639,7 @@ export class InkDrawingTool extends ToolBase {
                                             this.calculateBoundsFromPath(pathData);
                                         annotation.bounds = newBounds;
                                         annotation.data = pathData;
-                                        this.commandHandler.add(annotation);
+                                        this.commandHandler.add(annotation as PdfAnnotationBase);
                                         annotation.modifiedDate = this.commandHandler.annotation.stickyNotesAnnotationModule.
                                             getDateAndTime();
                                         if (annotation.status !== 'NewlyAdded') {
@@ -1618,11 +1718,11 @@ export class InkDrawingTool extends ToolBase {
      * Convert SVG path coordinates to be relative to a bounding box.
      * Maps original path points to new coordinates within the specified bounds.
      * @param {string} pathStr - The SVG path data string.
-     * @param {any} bounds - The bounding box containing x, y, width, and height.
+     * @param {PdfBoundsModel} bounds - The bounding box containing x, y, width, and height.
      * @returns {string} - The converted path data string with coordinates relative to bounds.
      * @private
      */
-    private convertPathToBoundsRelative(pathStr: string, bounds: any): string {
+    private convertPathToBoundsRelative(pathStr: string, bounds: PdfBoundsModel): string {
         const tokens: string[] = pathStr.match(/[ML]|-?\d*\.?\d+/g) || [];
         const points: PointModel[] = [];
         const commands: string[] = [];
@@ -1683,11 +1783,11 @@ export class InkDrawingTool extends ToolBase {
      * Quick bounding box check for eraser-annotation intersection
      * Checks whether the eraser path intersects with the annotation bounds.
      * @param {PointModel[]} eraserPath - Array of eraser path points.
-     * @param {any} bounds - The annotation bounds to check intersection against.
+     * @param {PdfBoundsModel} bounds - The annotation bounds to check intersection against.
      * @returns {boolean} - Returns true if the eraser intersects the bounds, otherwise false.
      * @private
      */
-    private eraserIntersectsBounds(eraserPath: PointModel[], bounds: any): boolean {
+    private eraserIntersectsBounds(eraserPath: PointModel[], bounds: PdfBoundsModel): boolean {
         const zoom: number = this.commandHandler.viewerBase.getZoomFactor();
         const scaledBounds: Rectangle = {
             x: bounds.x * zoom,
@@ -1816,7 +1916,7 @@ export class ConnectTool extends ToolBase {
                 this.redoElement.notes = (nodeElement as PdfAnnotationBaseModel).notes;
             }
         } else if (nodeElement.shapeAnnotationType === 'FreeText'
-                && !isNullOrUndefined((nodeElement as any).calloutLinesWrapper)) {
+                && !isNullOrUndefined((nodeElement as PdfAnnotationBaseModel).calloutLinesWrapper)) {
             this.redoElement.vertexPoints = (nodeElement as PdfAnnotationBaseModel).vertexPoints;
         }
         this.currentPosition = args.position;
@@ -1845,7 +1945,8 @@ export class ConnectTool extends ToolBase {
                     annotationMinWidth = annotationSettings.minWidth ? annotationSettings.minWidth : 0;
                 }
                 if (node.vertexPoints.length > 3) {
-                    const sizeObject: any = this.commandHandler.viewerBase.checkAnnotationWidth(node.vertexPoints);
+                    const sizeObject: { width: number; height: number } =
+                        this.commandHandler.viewerBase.checkAnnotationWidth(node.vertexPoints) as { width: number; height: number };
                     const width: number = sizeObject.width;
                     const height: number = sizeObject.height;
                     if (annotationMinHeight || annotationMinWidth || annotationMaxHeight || annotationMaxWidth) {
@@ -1892,7 +1993,7 @@ export class ConnectTool extends ToolBase {
                 this.commandHandler.clearSelection(this.pdfViewerBase.activeElements.activePageID);
                 this.commandHandler.select([this.prevSource.id], currentSelctor);
                 this.commandHandler.renderSelector(this.pdfViewerBase.activeElements.activePageID, currentSelctor);
-                const newShapeElementObject: any = {
+                const newShapeElementObject: PdfAnnotationBaseModel = {
                     bounds: {
                         x: args.source.wrapper.offsetX, y: args.source.wrapper.offsetY,
                         width: args.source.wrapper.actualSize.width, height: args.source.wrapper.actualSize.height
@@ -1907,7 +2008,7 @@ export class ConnectTool extends ToolBase {
                     newShapeElementObject.vertexPoints = (args.source as PdfAnnotationBaseModel).vertexPoints;
                     newShapeElementObject.leaderHeight = (args.source as PdfAnnotationBaseModel).leaderHeight;
                 } else if ((args.source as PdfAnnotationBaseModel).shapeAnnotationType === 'FreeText'
-                        && !isNullOrUndefined((args.source as any).calloutLinesWrapper)) {
+                        && !isNullOrUndefined((args.source as PdfAnnotationBaseModel).calloutLinesWrapper)) {
                     newShapeElementObject.vertexPoints = (args.source as PdfAnnotationBaseModel).vertexPoints;
                 }
                 if (this.redoElement.bounds.height !== newShapeElementObject.bounds.height ||
@@ -1917,7 +2018,7 @@ export class ConnectTool extends ToolBase {
                     isResized = true;
                 }
                 if (!isResized && (args.source as PdfAnnotationBaseModel).shapeAnnotationType === 'FreeText'
-                    && !isNullOrUndefined((args.source as any).calloutLinesWrapper)
+                    && !isNullOrUndefined((args.source as PdfAnnotationBaseModel).calloutLinesWrapper)
                     && !isNullOrUndefined(newShapeElementObject.vertexPoints)
                     && !isNullOrUndefined(this.redoElement.vertexPoints)) {
                     const beforePts: PointModel[] = this.redoElement.vertexPoints;
@@ -1938,8 +2039,9 @@ export class ConnectTool extends ToolBase {
                 }
                 if (isResized)
                 {
+
                     this.commandHandler.annotationModule.invalidateAppearanceImage(this.prevSource);
-                    this.commandHandler.annotation.addAction((this as any).pageIndex, null, this.prevSource, 'Resize', '', this.redoElement, newShapeElementObject);
+                    this.commandHandler.annotation.addAction(this.pageIndex, null, this.prevSource, 'Resize', '', this.redoElement, newShapeElementObject);
                 }
             }
         }
@@ -1959,17 +2061,18 @@ export class ConnectTool extends ToolBase {
             const diffX: number = this.currentPosition.x - this.prevPosition.x;
             const diffY: number = this.currentPosition.y - this.prevPosition.y;
             const drawingOptions: AnnotationDrawingOptionsModel = this.pdfViewerBase.pdfViewer.annotationDrawingOptions;
+            const sourceStore: IElementPropertyStore = args.source;
 
             if (!isNullOrUndefined(drawingOptions) && (drawingOptions.enableLineAngleConstraints || args.info.shiftKey) &&
                 Number.isInteger(drawingOptions.restrictLineAngleTo) &&
                 drawingOptions.restrictLineAngleTo > 0 && drawingOptions.restrictLineAngleTo <= 360 &&
-                ((args.source as any).properties.shapeAnnotationType === 'Line' ||
-                    (args.source as any).properties.shapeAnnotationType === 'LineWidthArrowHead')) {
-                let startingPoint: any;
+                (sourceStore.properties.shapeAnnotationType === 'Line' ||
+                    sourceStore.properties.shapeAnnotationType === 'LineWidthArrowHead')) {
+                let startingPoint: PointModel;
                 if (this.endPoint === 'ConnectorSegmentPoint_0') {
-                    startingPoint = (args.source as any).vertexPoints[1];
+                    startingPoint = (args.source as PdfAnnotationBaseModel).vertexPoints[1];
                 } else if (this.endPoint === 'ConnectorSegmentPoint_1') {
-                    startingPoint = (args.source as any).vertexPoints[0];
+                    startingPoint = (args.source as PdfAnnotationBaseModel).vertexPoints[0];
                 }
                 const restrictAngle: number = drawingOptions.restrictLineAngleTo;
 
@@ -2103,12 +2206,12 @@ export class ResizeTool extends ToolBase {
                 width: node.wrapper.actualSize.width, height: node.wrapper.actualSize.height
             },
             isAppearanceStale: node.isAppearanceStale
-        } as any;
+        } as PdfAnnotationBaseModel;
         if (isLineShapes(node)) {
             this.redoElement.vertexPoints = (node as PdfAnnotationBaseModel).vertexPoints;
             this.redoElement.leaderHeight = (node as PdfAnnotationBaseModel).leaderHeight;
         } else if (node.shapeAnnotationType === 'FreeText'
-                && !isNullOrUndefined((node as any).calloutLinesWrapper)) {
+                && !isNullOrUndefined((node as PdfAnnotationBaseModel).calloutLinesWrapper)) {
             this.redoElement.vertexPoints = (node as PdfAnnotationBaseModel).vertexPoints;
         }
         if (node.measureType === 'Radius') {
@@ -2177,7 +2280,7 @@ export class ResizeTool extends ToolBase {
      */
     public mouseUp(args: MouseEventArgs, isPreventHistory?: boolean): boolean {
         const object: PdfAnnotationBaseModel | SelectorModel = args.source as PdfAnnotationBaseModel | Selector;
-        const oldObject: any = cloneObject(args.source);
+        const oldObject: PdfAnnotationBaseModel = cloneObject(args.source) as PdfAnnotationBaseModel;
         let isResized: boolean = false;
         if (this.commandHandler && this.prevSource) {
             this.commandHandler.clearSelection(this.pdfViewerBase.activeElements.activePageID);
@@ -2216,7 +2319,7 @@ export class ResizeTool extends ToolBase {
                     if (wrapper) {
                         this.commandHandler.formDesignerModule.updateTextboxProperties(resizedFormField, wrapper, false);
                         const dateTimeComposite: HTMLElement = wrapper.querySelector('.e-pv-datetime-composite') as HTMLElement;
-                        const contentNode: any = resizedFormField.wrapper && resizedFormField.wrapper.children ?
+                        const contentNode: DrawingElement = resizedFormField.wrapper && resizedFormField.wrapper.children ?
                             resizedFormField.wrapper.children[0] : null;
                         const zoomValue: number = this.commandHandler.viewerBase.getZoomFactor();
                         const fieldHeightPx: number = contentNode && contentNode.actualSize ?
@@ -2229,7 +2332,7 @@ export class ResizeTool extends ToolBase {
             }
             this.commandHandler.renderSelector(this.prevPageId, this.prevSource.annotationSelectorSettings);
             if (this.commandHandler.annotation && args.source.wrapper) {
-                const newObject: any = {
+                const newObject: PdfAnnotationBaseModel = {
                     bounds: {
                         x: args.source.wrapper.offsetX, y: args.source.wrapper.offsetY,
                         width: args.source.wrapper.actualSize.width, height: args.source.wrapper.actualSize.height
@@ -2239,7 +2342,7 @@ export class ResizeTool extends ToolBase {
                     newObject.vertexPoints = (args.source as PdfAnnotationBaseModel).vertexPoints;
                     newObject.leaderHeight = (args.source as PdfAnnotationBaseModel).leaderHeight;
                 } else if ((args.source as PdfAnnotationBaseModel).shapeAnnotationType === 'FreeText'
-                        && !isNullOrUndefined((args.source as any).calloutLinesWrapper)) {
+                        && !isNullOrUndefined((args.source as PdfAnnotationBaseModel).calloutLinesWrapper)) {
                     newObject.vertexPoints = (args.source as PdfAnnotationBaseModel).vertexPoints;
                 }
                 if (this.redoElement.bounds.height !== newObject.bounds.height ||
@@ -2253,16 +2356,18 @@ export class ResizeTool extends ToolBase {
                     this.commandHandler.annotation.updateCalibrateValues(this.prevSource);
                 }
                 if (this.prevSource.shapeAnnotationType === 'SignatureText') {
-                    const oldObjectWidth: number = (oldObject.bounds && oldObject.bounds.width) ? oldObject.bounds.width : oldObject.width;
+                    const oldObjectWidth: number = (oldObject.bounds && oldObject.bounds.width) ? oldObject.bounds.width :
+                        (oldObject as PdfAnnotationBaseModel & { width?: number }).width;
                     const boundsRatio: number = newObject.bounds.width / oldObjectWidth;
-                    newObject.fontSize = (this.prevSource as any).wrapper.children[1].style.fontSize * boundsRatio;
+                    newObject.fontSize = (this.prevSource.wrapper.children[1] as TextElement).style.fontSize * boundsRatio;
                     if (args.target != null) {
                         (args.target as PdfAnnotationBaseModel).fontSize = newObject.fontSize;
-                        ((args.target as PdfAnnotationBaseModel).wrapper.children[1] as any).style.fontSize = newObject.fontSize;
+                        ((args.target as PdfAnnotationBaseModel).wrapper.children[1] as TextElement).style.fontSize = newObject.fontSize;
                         (args.target as PdfAnnotationBaseModel).wrapper.children[1].horizontalAlignment = 'Center';
                         (args.target as PdfAnnotationBaseModel).wrapper.children[1].verticalAlignment = 'Center';
                         (args.target as PdfAnnotationBaseModel).wrapper.children[1].setOffsetWithRespectToBounds(0, 0, 'Absolute');
-                        (this.commandHandler.selectedItems.annotations[0].wrapper.children[1] as any).style.fontSize = newObject.fontSize;
+                        (this.commandHandler.selectedItems.annotations[0].wrapper.children[1] as TextElement).style.fontSize =
+                            newObject.fontSize;
                         this.commandHandler.selectedItems.annotations[0].wrapper.children[1].horizontalAlignment = 'Center';
                         this.commandHandler.selectedItems.annotations[0].wrapper.children[1].verticalAlignment = 'Center';
                         this.commandHandler.selectedItems.annotations[0].wrapper.children[1].setOffsetWithRespectToBounds(0, 0, 'Absolute');
@@ -2277,7 +2382,7 @@ export class ResizeTool extends ToolBase {
                 if (isResized)
                 {
                     this.commandHandler.annotationModule.invalidateAppearanceImage(this.prevSource);
-                    this.commandHandler.annotation.addAction((this as any).pageIndex, null, this.prevSource, 'Resize', '', this.redoElement as any, newObject);
+                    this.commandHandler.annotation.addAction(this.pageIndex, null, this.prevSource, 'Resize', '', this.redoElement, newObject);
                 }
             }
             const formField: PdfFormFieldBaseModel = this.commandHandler.selectedItems.annotations.length > 0 ?
@@ -2346,11 +2451,12 @@ export class ResizeTool extends ToolBase {
         let y: number = this.currentPosition.y - this.startPosition.y;
         x = x / this.commandHandler.viewerBase.getZoomFactor();
         y = y / this.commandHandler.viewerBase.getZoomFactor();
-        const annotationElement : any = args.source;
+        const annotationElement: SelectorModel & { width?: number; height?: number } =
+            args.source as SelectorModel & { width?: number; height?: number };
         const size: PointModel = this.getPoints(x, y);
         const width: number = annotationElement.width + size.x;
         const height: number = annotationElement.height + size.y;
-        let obj: any = object;
+        let obj: PdfAnnotationBaseModel = object as PdfAnnotationBaseModel;
         if (object && (object as SelectorModel | Selector).annotations) {
             obj = (object as SelectorModel).annotations[0];
         }
@@ -2507,7 +2613,8 @@ export class ResizeTool extends ToolBase {
         deltaWidth: number, deltaHeight: number, corner: string, startPoint: PointModel, endPoint: PointModel,
         source?: SelectorModel | PdfAnnotationBaseModel, isCtrlKeyPressed?: boolean)
         : boolean {
-        const resizerLoc: any = this.commandHandler.viewerBase.getResizerLocationFrom.call(this, source);
+        const resizerLoc: AnnotationResizerLocation = this.commandHandler.viewerBase.getResizerLocationFrom.call(this, source) as
+            AnnotationResizerLocation;
         if (resizerLoc === 1 && this.commandHandler.viewerBase.isEdgeHandle(corner)) {
             this.blocked = true;
             return true;
@@ -2629,7 +2736,8 @@ export class NodeDrawingTool extends ToolBase {
      * @returns {void}
      */
     public mouseDown(args: MouseEventArgs): void {
-        if (this.commandHandler.readOnlySettings.formFields && this.sourceObject && this.sourceObject.formFieldAnnotationType) {
+        if (this.commandHandler.readOnlySettings && this.commandHandler.readOnlySettings.formFields && this.sourceObject &&
+            this.sourceObject.formFieldAnnotationType) {
             return;
         }
         if (!isNaN(this.pdfViewerBase.activeElements.activePageID) && (event.target as HTMLElement).className !== 'e-pv-page-container') {
@@ -2646,7 +2754,7 @@ export class NodeDrawingTool extends ToolBase {
                 formFieldElement.remove();
             }
             this.commandHandler.drawingObject = this.drawingObject =
-             this.commandHandler.add(this.sourceObject || node as any) as PdfAnnotationBaseModel;
+             this.commandHandler.add((this.sourceObject || node) as PdfAnnotationBase) as PdfAnnotationBaseModel;
             if (this.drawingObject.formFieldAnnotationType === 'Textbox' || this.drawingObject.formFieldAnnotationType === 'SignatureField' || this.drawingObject.formFieldAnnotationType === 'InitialField' ||
                 this.drawingObject.formFieldAnnotationType === 'Checkbox' || this.drawingObject.formFieldAnnotationType === 'ListBox' || this.drawingObject.formFieldAnnotationType === 'RadioButton' ||
                 this.drawingObject.formFieldAnnotationType === 'DropdownList' || this.drawingObject.formFieldAnnotationType === 'PasswordField' ||
@@ -2661,9 +2769,10 @@ export class NodeDrawingTool extends ToolBase {
                 const pageHeight: number = page.clientHeight - bounds.height;
                 const left: number = page.offsetLeft;
                 let offsetX: number;
-                if (this.currentPosition.y >= pageHeight && event.target && (event.target as HTMLElement).parentElement && (event.target as HTMLElement).parentElement.classList.contains('foreign-object') && (event as any).path) {
-                    const targetParentRect: DOMRect = (event as any).path[3].getBoundingClientRect();
-                    offsetX = (event as any).clientX - targetParentRect.left;
+                if (this.currentPosition.y >= pageHeight && event.target && (event.target as HTMLElement).parentElement && (event.target as HTMLElement).parentElement.classList.contains('foreign-object') && (event as {path?: EventTarget[]}).path) {
+                    const targetParentRect: DOMRect = ((event as {path?: EventTarget[]}).path[3] as HTMLElement)
+                        .getBoundingClientRect() as DOMRect;
+                    offsetX = (event as PointerEvent).clientX - targetParentRect.left;
                 } else {
                     offsetX = this.currentPosition.x;
                 }
@@ -2847,7 +2956,7 @@ export class NodeDrawingTool extends ToolBase {
                 if (this.commandHandler && !this.isFormDesign) {
 
                     this.commandHandler.annotation.addAction(
-                        (this as any).pageIndex, null, this.drawingObject, 'Addition', '', this.drawingObject, this.drawingObject);
+                        this.pageIndex, null, this.drawingObject, 'Addition', '', this.drawingObject, this.drawingObject);
                     if (this.drawingObject && this.drawingObject.shapeAnnotationType === 'Redaction' &&
                         this.commandHandler.toolbar && this.commandHandler.toolbar.redactionToolbarModule) {
                         this.commandHandler.toolbar.redactionToolbarModule.showHideDeleteIcon(true);
@@ -2995,8 +3104,8 @@ export class PolygonDrawingTool extends ToolBase {
                 modifiedDate: this.commandHandler.drawingObject.modifiedDate, borderStyle: this.commandHandler.drawingObject.borderStyle,
                 measureType: this.commandHandler.drawingObject.measureType, enableShapeLabel: this.commandHandler.enableShapeLabel,
                 opacity: this.commandHandler.drawingObject.opacity, annotationSelectorSettings: annotationSelectorSettings,
-                cloudIntensity: this.commandHandler.drawingObject.cloudIntensity,
-                isCloudShape: this.commandHandler.drawingObject.isCloudShape
+                cloudIntensity: this.commandHandler.drawingObject.cloudIntensity, isCloudShape:
+                this.commandHandler.drawingObject.isCloudShape
             };
             this.pdfViewerBase.updateFreeTextProperties(nodeAnnotElement);
             this.drawingObject = this.commandHandler.add(nodeAnnotElement as PdfAnnotationBase);
@@ -3084,10 +3193,11 @@ export class PolygonDrawingTool extends ToolBase {
             this.endAction();
         }
         if (this.drawingObject && !needToDrawPolygon) {
-            const bounds: Rect = new Rect(this.drawingObject.vertexPoints[this.drawingObject.vertexPoints.length - 1].x - 20,
-                                          this.drawingObject.vertexPoints[this.drawingObject.vertexPoints.length - 1].y - 20, 40, 40);
+            const bounds: Rect = new Rect(
+                this.drawingObject.vertexPoints[this.drawingObject.vertexPoints.length - 1].x - 20,
+                this.drawingObject.vertexPoints[this.drawingObject.vertexPoints.length - 1].y - 20, 40, 40);
             const point: PointModel = { x: this.drawingObject.vertexPoints[0].x, y: this.drawingObject.vertexPoints[0].y };
-            if ((bounds.containsPoint(point) || isDoubleClineck) && this.dragging) {
+            if (isDoubleClineck || (bounds.containsPoint(point) && this.dragging)) {
                 if (this.inAction) {
                     this.inAction = false;
                     if (this.drawingObject) {
@@ -3140,7 +3250,7 @@ export class PolygonDrawingTool extends ToolBase {
                                                                                    notes: drawingObject.notes });
                                     }
                                     this.commandHandler.annotation.measureAnnotationModule.
-                                        renderMeasureShapeAnnotations(drawingObject, drawingObject.pageIndex);
+                                        renderMeasureShapeAnnotations(drawingObject as PdfAnnotationBaseModel[], drawingObject.pageIndex);
                                 }
                             }
                         } else {
@@ -3168,11 +3278,12 @@ export class PolygonDrawingTool extends ToolBase {
                                 this.commandHandler.annotation.stickyNotesAnnotationModule.
                                     addTextToComments(this.drawingObject.annotName, this.drawingObject.notes);
                                 this.commandHandler.annotation.measureAnnotationModule.
-                                    renderMeasureShapeAnnotations(this.drawingObject, this.drawingObject.pageIndex);
+                                    renderMeasureShapeAnnotations(this.drawingObject as PdfAnnotationBaseModel[],
+                                                                  this.drawingObject.pageIndex);
                             }
                         }
                         const annotationObject: PdfAnnotationBaseModel = this.commandHandler.selectedItems.annotations[0];
-                        this.commandHandler.annotation.addAction((this as any).pageIndex, null, annotationObject, 'Addition', '', annotationObject, annotationObject);
+                        this.commandHandler.annotation.addAction(this.pageIndex, null, annotationObject, 'Addition', '', annotationObject, annotationObject);
                         this.drawingObject = null;
                     }
                 }
@@ -3210,6 +3321,241 @@ export class PolygonDrawingTool extends ToolBase {
         this.inAction = false;
         this.drawingObject = null;
         this.commandHandler.tool = '';
+    }
+}
+
+/**
+ * Implements the click-by-click drawing flow for Polyline annotations.
+ *
+ * A polyline is an open path: every click commits one more vertex and a preview
+ * segment is drawn towards the cursor. The path is finalised with a double click and
+ * the last vertex is never joined back to the first one, so no closure point is added
+ * (unlike `PolygonDrawingTool`, which closes its path on finalisation).
+ *
+ * @hidden
+ */
+export class PolylineDrawingTool extends ToolBase {
+    /** @private */
+    public drawingObject: PdfAnnotationBaseModel;
+    /** @private */
+    public startPoint: PointModel;
+    /** @private */
+    public dragging: boolean;
+    /** @private */
+    public action: string;
+    constructor(commandHandler: PdfViewer, base: PdfViewerBase, action: string) {
+        super(commandHandler, base);
+        this.action = action;
+    }
+
+    /**
+     * @private
+     * @param {MouseEventArgs} args - Specified the mouse event arguments.
+     * @returns {void}
+     */
+    public mouseDown(args: MouseEventArgs): void {
+        super.mouseDown(args);
+        this.inAction = true;
+        const annotationSelectorSettings: AnnotationSelectorSettingsModel = cloneObject(this.commandHandler.annotationSelectorSettings);
+        const shapeType: string = 'Polyline';
+        const subject: string = (args.source as PdfAnnotationBaseModel) && (args.source as PdfAnnotationBaseModel).subject;
+        this.pdfViewerBase.updateSelector(annotationSelectorSettings, shapeType, null, subject);
+        if (!this.drawingObject) {
+            this.startPoint = { x: this.startPosition.x, y: this.startPosition.y };
+            const nodeAnnotElement: PdfAnnotationBaseModel = {
+                bounds: { x: this.currentPosition.x, y: this.currentPosition.y, width: 5, height: 5},
+                vertexPoints: [{ x: this.startPoint.x / this.pdfViewerBase.getZoomFactor(),
+                    y: this.startPoint.y / this.pdfViewerBase.getZoomFactor() },
+                { x: this.currentPosition.x / this.pdfViewerBase.getZoomFactor(),
+                    y: this.currentPosition.y / this.pdfViewerBase.getZoomFactor() }],
+                shapeAnnotationType: 'Polyline', strokeColor: this.commandHandler.drawingObject.strokeColor,
+                pageIndex: this.pdfViewerBase.activeElements.activePageID,
+                notes: this.commandHandler.drawingObject.notes, thickness: this.commandHandler.drawingObject.thickness,
+                author: this.commandHandler.drawingObject.author,
+                subject: this.commandHandler.drawingObject.subject, borderDashArray: this.commandHandler.drawingObject.borderDashArray,
+                modifiedDate: this.commandHandler.drawingObject.modifiedDate, borderStyle: this.commandHandler.drawingObject.borderStyle,
+                enableShapeLabel: this.commandHandler.enableShapeLabel,
+                opacity: this.commandHandler.drawingObject.opacity, annotationSelectorSettings: annotationSelectorSettings,
+                sourceDecoraterShapes: this.commandHandler.drawingObject.sourceDecoraterShapes,
+                taregetDecoraterShapes: this.commandHandler.drawingObject.taregetDecoraterShapes
+            };
+            this.pdfViewerBase.updateFreeTextProperties(nodeAnnotElement);
+            this.drawingObject = this.commandHandler.add(nodeAnnotElement as PdfAnnotationBase);
+        } else {
+            const obj: PdfAnnotationBaseModel = (this.drawingObject);
+            const pt: PointModel = obj.vertexPoints[obj.vertexPoints.length - 1];
+            obj.vertexPoints.push({ x: pt.x, y: pt.y });
+            this.commandHandler.nodePropertyChange(obj, { vertexPoints: obj.vertexPoints, annotationSelectorSettings });
+        }
+    }
+
+    /**
+     * @private
+     * @param {MouseEventArgs} args - Specified the mouse event arguments.
+     * @returns {boolean} - Returns true or false.
+     */
+    public mouseMove(args: MouseEventArgs): boolean {
+        super.mouseMove(args);
+        if (this.inAction && Point.equals(this.currentPosition, this.prevPosition) === false) {
+            this.dragging = true;
+            const obj: PdfAnnotationBaseModel = (this.drawingObject);
+            const annotationSelectorSettings: AnnotationSelectorSettingsModel =
+                cloneObject(this.commandHandler.annotationSelectorSettings);
+            const shapeType: string = (args.source as PdfAnnotationBaseModel) &&
+                (args.source as PdfAnnotationBaseModel).shapeAnnotationType;
+            const subject: string = (args.source as PdfAnnotationBaseModel) &&
+                (args.source as PdfAnnotationBaseModel).subject;
+            this.pdfViewerBase.updateSelector(annotationSelectorSettings, shapeType, null, subject);
+            if (this.drawingObject && this.currentPosition) {
+                obj.vertexPoints[obj.vertexPoints.length - 1].x = this.currentPosition.x / this.pdfViewerBase.getZoomFactor();
+                obj.vertexPoints[obj.vertexPoints.length - 1].y = this.currentPosition.y / this.pdfViewerBase.getZoomFactor();
+                this.commandHandler.nodePropertyChange(obj, { vertexPoints: obj.vertexPoints });
+            }
+        }
+        return true;
+    }
+
+    /**
+     * @private
+     * @param {MouseEventArgs} args - Specified the mouse event arguments.
+     * @param {boolean} isDoubleClineck - Specified the double click event or not.
+     * @param {boolean} isMouseLeave - Specified the mouse leave event or not.
+     * @returns {void}
+     */
+    public mouseUp(args: MouseEventArgs, isDoubleClineck?: boolean, isMouseLeave?: boolean): void {
+        super.mouseMove(args);
+        const annotationSelectorSettings: AnnotationSelectorSettingsModel = cloneObject(this.commandHandler.annotationSelectorSettings);
+        const shapeType: string = (args.source as PdfAnnotationBaseModel) && (args.source as PdfAnnotationBaseModel).shapeAnnotationType;
+        const subject: string = (args.source as PdfAnnotationBaseModel) && (args.source as PdfAnnotationBaseModel).subject;
+        this.pdfViewerBase.updateSelector(annotationSelectorSettings, shapeType, null, subject);
+        if (this.drawingObject) {
+            const bounds: Rect = new Rect(
+                this.drawingObject.vertexPoints[this.drawingObject.vertexPoints.length - 1].x - 20,
+                this.drawingObject.vertexPoints[this.drawingObject.vertexPoints.length - 1].y - 20, 40, 40);
+            const point: PointModel = { x: this.drawingObject.vertexPoints[0].x, y: this.drawingObject.vertexPoints[0].y };
+            const shouldFinishDrawing: boolean = (bounds.containsPoint(point) || isDoubleClineck) &&
+                (this.dragging || (isDoubleClineck && this.drawingObject.vertexPoints.length >= 3));
+            if (shouldFinishDrawing) {
+                if (this.inAction) {
+                    this.inAction = false;
+                    if (this.drawingObject) {
+                        if (!isMouseLeave && isDoubleClineck) {
+                            if (this.drawingObject.vertexPoints.length > 2) {
+                                this.drawingObject.vertexPoints.splice(this.drawingObject.vertexPoints.length - 1, 1);
+                                const vertices: PointModel[] = this.drawingObject.vertexPoints;
+                                const lastVertex: PointModel = vertices[vertices.length - 1];
+                                const previousVertex: PointModel = vertices[vertices.length - 2];
+                                if (lastVertex.x === previousVertex.x && lastVertex.y === previousVertex.y) {
+                                    vertices.splice(vertices.length - 1, 1);
+                                }
+                            }
+                        }
+                        //An open path needs at least three committed vertices; anything less is
+                        //discarded without raising an annotation.
+                        if (this.drawingObject.vertexPoints.length < 2) {
+                            this.commandHandler.remove(this.drawingObject);
+                            this.drawingObject = null;
+                            this.endAction();
+                            return;
+                        }
+                        this.commandHandler.nodePropertyChange(this.drawingObject, {
+                            vertexPoints: this.drawingObject.vertexPoints,
+                            annotationSelectorSettings: annotationSelectorSettings,
+                            shapeAnnotationType: 'Polyline',
+                            subject: 'Polyline'
+                        });
+                        const cobject: PdfAnnotationBase = cloneObject(this.drawingObject) as PdfAnnotationBase;
+                        cobject.shapeAnnotationType = 'Polyline';
+                        cobject.subject = 'Polyline';
+                        // Calculate proper bounds from vertex points instead of wrapper size
+                        if (cobject.vertexPoints && cobject.vertexPoints.length > 0) {
+                            let minX: number = cobject.vertexPoints[0].x;
+                            let minY: number = cobject.vertexPoints[0].y;
+                            let maxX: number = cobject.vertexPoints[0].x;
+                            let maxY: number = cobject.vertexPoints[0].y;
+                            const vPoints: PointModel[] = cobject.vertexPoints;
+                            vPoints.slice(1).forEach((pt: PointModel) => {
+                                if (pt.x < minX) {
+                                    minX = pt.x;
+                                }
+                                if (pt.y < minY) {
+                                    minY = pt.y;
+                                }
+                                if (pt.x > maxX) {
+                                    maxX = pt.x;
+                                }
+                                if (pt.y > maxY) {
+                                    maxY = pt.y;
+                                }
+                            });
+                            cobject.bounds.x = minX;
+                            cobject.bounds.y = minY;
+                            cobject.bounds.width = Math.max(maxX - minX, 1);
+                            cobject.bounds.height = Math.max(maxY - minY, 1);
+                        }
+                        this.commandHandler.remove(this.drawingObject);
+                        this.commandHandler.add(cobject);
+                        this.commandHandler.select([cobject.id], annotationSelectorSettings);
+                        const drawingObject: PdfAnnotationBaseModel = this.commandHandler.selectedItems.annotations[0];
+                        if (drawingObject && this.commandHandler.enableShapeAnnotation) {
+                            this.commandHandler.annotation.shapeAnnotationModule.
+                                renderShapeAnnotations(drawingObject, drawingObject.pageIndex);
+                            this.commandHandler.renderDrawing(null, drawingObject.pageIndex);
+                        }
+                        const annotationObject: PdfAnnotationBaseModel = this.commandHandler.selectedItems.annotations[0];
+                        this.commandHandler.annotation.addAction(
+                            (this as any).pageIndex, null, annotationObject,
+                            'Addition', '', annotationObject, annotationObject);
+                        this.drawingObject = null;
+                    }
+                }
+                this.endAction();
+            } else if (this.inAction && !this.dragging) {
+                this.commandHandler.remove(this.drawingObject);
+            }
+        }
+    }
+
+    /**
+     * @private
+     * @param {MouseEventArgs} args - Specified the mouse event arguments.
+     * @returns {void}
+     */
+    public mouseLeave(args: MouseEventArgs): void {
+        this.mouseUp(args, true, true);
+    }
+
+    /**
+     * @private
+     * @param {MouseEventArgs} args - Specified the mouse event arguments.
+     * @returns {void}
+     */
+    public mouseWheel(args: MouseEventArgs): void {
+        super.mouseWheel(args);
+        this.mouseMove(args as MouseEventArgs);
+    }
+
+    /**
+     * @private
+     * @returns {void}
+     */
+    public endAction(): void {
+        this.inAction = false;
+        this.drawingObject = null;
+        this.commandHandler.tool = '';
+    }
+
+    /**
+     * Discards the in-progress polyline without committing it.
+     *
+     * @returns {void}
+     */
+    public cancelDrawing(): void {
+        if (this.drawingObject) {
+            this.commandHandler.remove(this.drawingObject);
+            this.drawingObject = null;
+        }
+        this.endAction();
     }
 }
 
@@ -3440,7 +3786,7 @@ export class LineTool extends ToolBase {
             }
             if (this.endPoint && this.endPoint.indexOf('ConnectorSegmentPoint') > -1 && this.dragging) {
                 this.commandHandler.annotation.updateCalibrateValues(this.drawingObject);
-                this.commandHandler.annotation.addAction((this as any).pageIndex, null, this.drawingObject, 'Addition', '', this.drawingObject, this.drawingObject);
+                this.commandHandler.annotation.addAction(this.pageIndex, null, this.drawingObject, 'Addition', '', this.drawingObject, this.drawingObject);
                 this.drawingObject = null;
                 this.dragging = false;
                 super.mouseUp(args);
@@ -3595,9 +3941,9 @@ export class RotateTool extends ToolBase {
                 }, rotateAngle: args.source.wrapper.rotateAngle
             } as SelectorModel;
         }
-        this.commandHandler.annotation.addAction((this as any).pageIndex, null, (args.source as Selector).annotations[0], 'Rotate', '', this.undoElement, newShapeObject);
+        this.commandHandler.annotation.addAction(this.pageIndex, null, (args.source as Selector).annotations[0], 'Rotate', '', this.undoElement, newShapeObject);
         this.commandHandler.annotation.stampAnnotationModule.updateSessionStorage(args.source, null, 'Rotate');
-        this.commandHandler.annotation.stickyNotesAnnotationModule.updateStickyNotes(args.source, null);
+        this.commandHandler.annotation.stickyNotesAnnotationModule.updateStickyNote(args.source, null);
         super.mouseUp(args);
     }
 
@@ -3685,7 +4031,8 @@ export class CalloutDrawingTool extends ToolBase {
      * @returns {PdfAnnotationBaseModel} the un-initialised node element
      */
     private buildInitialNodeElement(): PdfAnnotationBaseModel {
-        const annotationSelectorSettings: any = cloneObject(this.commandHandler.annotationSelectorSettings);
+        const annotationSelectorSettings: AnnotationSelectorSettingsModel =
+            cloneObject(this.commandHandler.annotationSelectorSettings) as AnnotationSelectorSettingsModel;
         return {
             bounds: { x: this.currentPosition.x, y: this.currentPosition.y, width: 5, height: 5 },
             vertexPoints: [
@@ -3695,7 +4042,7 @@ export class CalloutDrawingTool extends ToolBase {
                     y: this.currentPosition.y / this.pdfViewerBase.getZoomFactor() }
             ],
             shapeAnnotationType: 'Line',
-            fillColor: this.commandHandler.drawingObject.fillColor,
+            fillColor: 'transparent',
             strokeColor: this.commandHandler.drawingObject.strokeColor,
             pageIndex: this.pdfViewerBase.activeElements.activePageID,
             notes: this.commandHandler.drawingObject.notes,
@@ -3706,7 +4053,7 @@ export class CalloutDrawingTool extends ToolBase {
             modifiedDate: this.commandHandler.drawingObject.modifiedDate,
             opacity: this.commandHandler.drawingObject.opacity,
             annotationSelectorSettings: annotationSelectorSettings,
-            sourceDecoraterShapes: (this.commandHandler.drawingObject as any).sourceDecoraterShapes || 'OpenArrow',
+            sourceDecoraterShapes: this.commandHandler.drawingObject.sourceDecoraterShapes || 'OpenArrow',
             taregetDecoraterShapes: 'None'
         };
     }
@@ -3724,12 +4071,9 @@ export class CalloutDrawingTool extends ToolBase {
             this.drawingObject = null;
             this.clickCount = 1;
         } else if (this.clickCount === 1) {
-            if (!this.drawingObject) {
-                this.drawingObject = this.commandHandler.add(this.buildInitialNodeElement() as any);
-            }
-            // Second click: lock vertex[1] at the current cursor; add vertex[2].
             const obj: PdfAnnotationBaseModel = this.drawingObject;
-            const annotationSelectorSettings: any = cloneObject(this.commandHandler.annotationSelectorSettings);
+            const annotationSelectorSettings: AnnotationSelectorSettingsModel =
+                cloneObject(this.commandHandler.annotationSelectorSettings) as AnnotationSelectorSettingsModel;
             const pt: PointModel = {
                 x: this.currentPosition.x / this.pdfViewerBase.getZoomFactor(),
                 y: this.currentPosition.y / this.pdfViewerBase.getZoomFactor()
@@ -3767,28 +4111,41 @@ export class CalloutDrawingTool extends ToolBase {
             this.clickCount = 0;
             this.inAction = false;
             this.dragging = false;
+            const freeTextAnnotationModule: FreeTextAnnotation = (this.commandHandler as PdfViewer).annotation.freeTextAnnotationModule;
+            const calloutSettings: CalloutSettingsModel = (this.commandHandler as PdfViewer).calloutSettings as CalloutSettingsModel;
             const annotData: CalloutSettings = {
                 offset: { x: boxBounds.x, y: boxBounds.y },
-                fontSize: 16,
-                fontFamily: 'Helvetica',
+                fontSize: freeTextAnnotationModule.fontSize || 16,
+                fontFamily: freeTextAnnotationModule.fontFamily || 'Helvetica',
+                textAlignment: freeTextAnnotationModule.textAlign || 'Left',
                 pageNumber: pageIndex + 1,
                 width: boxBounds.width,
                 height: boxBounds.height,
-                borderColor: '#000000',
-                borderWidth: 1,
+                borderColor: freeTextAnnotationModule.borderColor || '#000000',
+                borderWidth: freeTextAnnotationModule.borderWidth || 1,
+                borderStyle: this.commandHandler.drawingObject.borderStyle || 'Solid',
+                borderDashArray: this.commandHandler.drawingObject.borderDashArray || [],
+                fillColor: freeTextAnnotationModule.fillColor || '#ffffff00',
+                opacity: freeTextAnnotationModule.opacity != null ? freeTextAnnotationModule.opacity : 1,
+                fontColor: freeTextAnnotationModule.fontColor || '#000000',
                 isLock: false,
                 calloutLines: calloutLines,
-                lineEndingStyle: 'Open',
+                lineEndingStyle: (this.commandHandler.drawingObject && this.commandHandler.drawingObject.sourceDecoraterShapes)
+                    ? (this.commandHandler.drawingObject.sourceDecoraterShapes as LineHeadStyle)
+                    : 'Open',
                 defaultText: 'Type Here'
             } as CalloutSettings;
+            if (this.commandHandler.drawingObject.sourceDecoraterShapes === 'Arrow') {
+                annotData.lineEndingStyle = 'Closed';
+            }
             this.commandHandler.annotation.isAddedFromUI = true;
             this.commandHandler.annotation.addAnnotation('Callout', annotData);
             this.commandHandler.annotation.isAddedFromUI = false;
             const createdCallout: PdfAnnotationBaseModel =
                 (this.commandHandler.selectedItems.annotations && this.commandHandler.selectedItems.annotations.length > 0)
                     ? this.commandHandler.selectedItems.annotations[0]
-                    : (this.commandHandler.annotations.length > 0
-                        ? this.commandHandler.annotations[this.commandHandler.annotations.length - 1]
+                    : (this.commandHandler.annotationObjects.length > 0
+                        ? this.commandHandler.annotationObjects[this.commandHandler.annotationObjects.length - 1]
                         : undefined);
             if (createdCallout) {
                 this.commandHandler.annotation.addAction(
@@ -3800,6 +4157,7 @@ export class CalloutDrawingTool extends ToolBase {
             }
             this.commandHandler.toolbarModule.annotationToolbarModule.primaryToolbar
                 .deSelectItem(this.commandHandler.toolbarModule.annotationToolbarModule.calloutEditItem);
+            this.commandHandler.toolbarModule.annotationToolbarModule.isMobileCalloutEnabled = false;
             this.endAction();
         }
     }
@@ -3814,7 +4172,7 @@ export class CalloutDrawingTool extends ToolBase {
         if (this.inAction && Point.equals(this.currentPosition, this.prevPosition) === false) {
             this.dragging = true;
             if (!this.drawingObject && this.clickCount === 1) {
-                this.drawingObject = this.commandHandler.add(this.buildInitialNodeElement() as any);
+                this.drawingObject = this.commandHandler.add(this.buildInitialNodeElement() as PdfAnnotationBase);
             }
             if (this.drawingObject && this.clickCount === 2) {
                 const obj: PdfAnnotationBaseModel = this.drawingObject;

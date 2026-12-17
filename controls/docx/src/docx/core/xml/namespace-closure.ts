@@ -21,22 +21,55 @@ const PART_PREFIX_NAMESPACE: Readonly<Record<string, string>> = {
     w16du: 'http://schemas.microsoft.com/office/word/2023/wordml/word16du'
 };
 
+/**
+ * Bindings read from the roots of loaded parts. A prefix that content uses but that the destination root does not
+ * declare (content copied from another document, for example) is resolved through these bindings, so the
+ * declarations the content relied on are written again instead of being lost.
+ */
+const learnedBindings: Map<string, string> = new Map<string, string>();
+const MAX_LEARNED_BINDINGS: number = 256;
+
+/**
+ * Remembers the prefix bindings declared on a loaded part root.
+ *
+ * @param {ReadonlyArray<NamespaceDeclaration>} declarations - Declarations of the root.
+ * @returns {ReadonlyArray<NamespaceDeclaration>} The same declarations.
+ * @private
+ */
+export function learnNamespaceDeclarations(declarations: ReadonlyArray<NamespaceDeclaration>): ReadonlyArray<NamespaceDeclaration> {
+    for (const decl of declarations) {
+        if (decl.prefix !== '' && decl.namespaceUri !== '' && (learnedBindings.has(decl.prefix) || learnedBindings.size < MAX_LEARNED_BINDINGS)) {
+            learnedBindings.set(decl.prefix, decl.namespaceUri);
+        }
+    }
+    return declarations;
+}
+
 const MC_NAMESPACE: string = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
 
-function collectUsedPrefixes(node: OpenXmlChild, into: Set<string>): void {
+function collectUsedPrefixes(node: OpenXmlChild, into: Set<string>, bound: ReadonlySet<string> = new Set<string>()): void {
     if (node.kind !== 'element') {
         return;
     }
-    if (node.prefix !== '') {
+    // A prefix that an element declares itself is bound in its subtree and needs no declaration on the root.
+    let scope: ReadonlySet<string> = bound;
+    if (node.namespaceDeclarations.length > 0) {
+        const extended: Set<string> = new Set<string>(bound);
+        for (const decl of node.namespaceDeclarations) {
+            extended.add(decl.prefix);
+        }
+        scope = extended;
+    }
+    if (node.prefix !== '' && !scope.has(node.prefix)) {
         into.add(node.prefix);
     }
     for (const attr of node.attributes) {
-        if (attr.prefix !== '' && attr.namespaceUri !== XML_NAMESPACE) {
+        if (attr.prefix !== '' && attr.namespaceUri !== XML_NAMESPACE && !scope.has(attr.prefix)) {
             into.add(attr.prefix);
         }
     }
     for (const child of node.children) {
-        collectUsedPrefixes(child, into);
+        collectUsedPrefixes(child, into, scope);
     }
 }
 
@@ -96,7 +129,8 @@ export function closePartNamespaces(
     unbound.sort();
     for (const prefix of unbound) {
         // eslint-disable-next-line security/detect-object-injection -- key/index is internal (bounded loop index or fixed lookup table), not user-controlled property path
-        const uri: string | undefined = PART_PREFIX_NAMESPACE[prefix];
+        const known: string | undefined = PART_PREFIX_NAMESPACE[prefix];
+        const uri: string | undefined = known !== undefined ? known : learnedBindings.get(prefix);
         if (uri === undefined) {
             continue;
         }

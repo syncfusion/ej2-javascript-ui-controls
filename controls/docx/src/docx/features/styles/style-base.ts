@@ -29,6 +29,7 @@ import {
 } from './style-format-bridge';
 import { DocxStyle, DocxStyleType, parseDocxStyle } from './style';
 
+
 // ---------------------------------------------------------------------------
 // Owner surface (StylesPart / StyleCollection)
 // ---------------------------------------------------------------------------
@@ -930,6 +931,7 @@ export abstract class Style implements CharacterFormatHost {
  */
 export class ParagraphStyle extends Style implements ParagraphFormatHost {
     private readonly paragraphFormatValue: ParagraphFormat;
+    private listFormatValue: StyleListFormat | undefined;
 
     /**
      * @param {string} styleId - The style id.
@@ -956,6 +958,38 @@ export class ParagraphStyle extends Style implements ParagraphFormatHost {
      */
     get paragraphFormat(): ParagraphFormat {
         return this.paragraphFormatValue;
+    }
+
+    /**
+     * Gets the list formatting (`w:pPr/w:numPr`) of the style. Matches .NET `WParagraphStyle.ListFormat`.
+     * Values missing on this style are inherited from the base style chain; assignments are stored on this style.
+     *
+     * @public
+     */
+    get listFormat(): StyleListFormat {
+        if (this.listFormatValue === undefined) {
+            this.listFormatValue = new StyleListFormat(this);
+        }
+        return this.listFormatValue;
+    }
+
+    /**
+     * @returns {OpenXmlElement | undefined} The style's own `w:numPr`.
+     * @private
+     */
+    readStyleNumPr(): OpenXmlElement | undefined {
+        return this.styleNumPr;
+    }
+
+    /**
+     * @param {OpenXmlElement | undefined} value - The new `w:numPr` (undefined removes it).
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    writeStyleNumPr(value: OpenXmlElement | undefined): void {
+        this.ensureAttached();
+        this.styleNumPr = value;
+        this.markDirty();
     }
 
     /**
@@ -1054,6 +1088,118 @@ export class ParagraphStyle extends Style implements ParagraphFormatHost {
         const style: ParagraphStyle = new ParagraphStyle(source.styleId, source.default, source.customStyle);
         style.hydrateFromDocxStyle(source);
         return style;
+    }
+}
+
+/**
+ * List formatting of a {@link ParagraphStyle} (`w:numPr` in the style's `w:pPr`).
+ *
+ * Reads walk the base style chain (a value missing on the style is inherited); writes always target the style.
+ *
+ * @public
+ */
+export class StyleListFormat {
+    private readonly owner: ParagraphStyle;
+
+    /**
+     * @param {ParagraphStyle} owner - The owning style.
+     * @private
+     */
+    constructor(owner: ParagraphStyle) {
+        this.owner = owner;
+    }
+
+    private static readValue(style: ParagraphStyle, localName: string): number | undefined {
+        const numPr: OpenXmlElement = style.readStyleNumPr();
+        if (numPr === undefined) {
+            return undefined;
+        }
+        const child: OpenXmlElement = firstWmlChild(elementChildren(numPr), localName);
+        if (child === undefined) {
+            return undefined;
+        }
+        const raw: string = wValAttribute(child);
+        const parsed: number = raw === undefined ? NaN : parseInt(raw, 10);
+        return Number.isFinite(parsed) ? parsed : undefined;
+    }
+
+    private inherited(localName: string): number | undefined {
+        const seen: Set<ParagraphStyle> = new Set<ParagraphStyle>();
+        let style: ParagraphStyle | undefined = this.owner;
+        while (style !== undefined && !seen.has(style)) {
+            seen.add(style);
+            const value: number = StyleListFormat.readValue(style, localName);
+            if (value !== undefined) {
+                return value;
+            }
+            style = style.baseParagraphStyle;
+        }
+        return undefined;
+    }
+
+    private write(numId: number | undefined, ilvl: number | undefined): void {
+        if (numId === undefined && ilvl === undefined) {
+            this.owner.writeStyleNumPr(undefined);
+            return;
+        }
+        const children: OpenXmlElement[] = [];
+        if (ilvl !== undefined) {
+            children.push(wmlElement('ilvl', { attributes: [wmlAttr('val', String(ilvl))] }));
+        }
+        if (numId !== undefined) {
+            children.push(wmlElement('numId', { attributes: [wmlAttr('val', String(numId))] }));
+        }
+        this.owner.writeStyleNumPr(wmlElement('numPr', { children }));
+    }
+
+    /**
+     * Gets or sets the numbering instance id (`w:numId`) of the style; `undefined` means no list. Inherited from
+     * the base style chain when this style does not set it. `0` (Word's "no list") reads as no list.
+     *
+     * @throws RangeError when the value is not a non-negative integer.
+     */
+    get listId(): number | undefined {
+        const value: number = this.inherited('numId');
+        return value === undefined || value === 0 ? undefined : value;
+    }
+    set listId(value: number | undefined) {
+        if (value !== undefined && (!Number.isInteger(value) || value < 0)) {
+            throw new RangeError('listId must be a non-negative integer or undefined');
+        }
+        this.write(value, StyleListFormat.readValue(this.owner, 'ilvl'));
+    }
+
+    /**
+     * Gets or sets the zero-based list level (`w:ilvl`) of the style. Inherited from the base style chain; the
+     * default level is 0 when the style is in a list.
+     *
+     * @throws RangeError when the value is not an integer from 0 through 8.
+     */
+    get listLevelNumber(): number {
+        const value: number = this.inherited('ilvl');
+        return value === undefined ? 0 : value;
+    }
+    set listLevelNumber(value: number) {
+        if (!Number.isInteger(value) || value < 0 || value > 8) {
+            throw new RangeError('listLevelNumber must be an integer from 0 through 8');
+        }
+        this.write(StyleListFormat.readValue(this.owner, 'numId'), value);
+    }
+
+    /**
+     * Gets a value indicating whether the style (or a base style) is part of a list.
+     */
+    get isList(): boolean {
+        return this.listId !== undefined;
+    }
+
+    /**
+     * Removes the list link of this style (`w:numPr`).
+     *
+     * @returns {void} Nothing is returned.
+     */
+    removeList(): void {
+        this.write(undefined, undefined);
     }
 }
 

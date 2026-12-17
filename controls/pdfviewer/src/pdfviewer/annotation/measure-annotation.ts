@@ -1,19 +1,33 @@
+import { setSerializedMember } from './annotation-contracts';
 import { PdfViewer, PdfViewerBase, IRectangle, IPageAnnotations, IPoint, AnnotationType as AnnotType,
     ShapeLabelSettingsModel,
     AnnotationType,
     IPointBase,
-    IAnnotation} from '../../index';
+    IAnnotationItem,
+    MeasureShapeAnnotationBase,
+    NumberFormat,
+    AnnotationsSettings,
+    Measure,
+    AnnotBounds,
+    AnnotPoint,
+    DistanceSettings,
+    VolumeSettings,
+    RadiusSettings,
+    AreaSettings,
+    PerimeterSettings,
+    PopupAnnotationBase} from '../../index';
 import { NumericTextBox } from '@syncfusion/ej2-inputs';
 import { PdfAnnotationBase } from '../drawing/pdf-annotation';
-import { PdfAnnotationBaseModel } from '../drawing/pdf-annotation-model';
-import { PdfAnnotationType } from '../drawing/enum';
+import { PdfAnnotationBaseModel, PdfBoundsModel, PdfFormFieldBaseModel } from '../drawing/pdf-annotation-model';
+import { DecoratorShapes, PdfAnnotationType } from '../drawing/enum';
 import { createElement, Browser, isNullOrUndefined, isBlazor } from '@syncfusion/ej2-base';
 import { Dialog } from '@syncfusion/ej2-popups';
 import { DropDownButton, MenuEventArgs } from '@syncfusion/ej2-splitbuttons';
-import { PointModel, Point } from './../ej2-drawings/index';
-import { ICommentsCollection, IReviewCollection } from './sticky-notes-annotation';
-import { LineHeadStyle, CalibrationUnit, AllowedInteraction } from '../base';
-import { AnnotationSelectorSettingsModel, MeasurementSettingsModel, RadiusSettingsModel } from '../pdfviewer-model';
+import { PointModel, Point, Rect } from './../ej2-drawings/index';
+import { PdfComment, PdfReview } from './sticky-notes-annotation';
+import { LineHeadStyle, CalibrationUnit, AllowedInteraction, ISize, BorderStyle } from '../base';
+import { AnnotationSelectorSettingsModel, MeasurementSettingsModel, RadiusSettingsModel,
+    AnnotationSettingsModel } from '../pdfviewer-model';
 import { ItemModel } from '@syncfusion/ej2-navigations';
 import { cloneObject } from '../drawing/drawing-util';
 import { resolveAppearanceImage } from './appearance-util';
@@ -22,7 +36,7 @@ import { AnnotationStatus } from '../base/pdfviewer-utlis';
 /**
  * @hidden
  */
-export interface IMeasureShapeAnnotation extends IAnnotation {
+export interface IMeasureShapeAnnotation extends IAnnotationItem {
     bounds: IRectangle
     thickness: number
     borderStyle: string
@@ -41,7 +55,7 @@ export interface IMeasureShapeAnnotation extends IAnnotation {
     leaderLength: number
     leaderLineOffset: number
     indent: string
-    calibrate: any;
+    calibrate: IMeasure;
     id: string
     enableShapeLabel: boolean
     labelContent: string
@@ -51,22 +65,26 @@ export interface IMeasureShapeAnnotation extends IAnnotation {
     fontSize: number
     labelBounds: IRectangle
     labelSettings?: ShapeLabelSettingsModel
-    customData: object
-    allowedInteractions?: AllowedInteraction
-    isPrint: boolean
     isAnnotationRotated: boolean
     pageNumber?: number
+    layer?: string;
     hasPdfAppearance?: boolean;
     templateAppearanceImage?: HTMLImageElement;
     templateAppearanceId?: string;
     isAppearanceStale?: boolean;
+    lineHeadStartStyle?: DecoratorShapes
+    lineHeadEndStyle?: DecoratorShapes
+    subType?: string
+    label?: CalibrationUnit;
+    width?: number;
+    height?: number;
 }
 
 /**
  * @hidden
  */
 export interface IMeasure {
-    ratio: string
+    ratio: string | string[]
     x?: INumberFormat[]
     distance?: INumberFormat[]
     area?: INumberFormat[]
@@ -89,7 +107,7 @@ export class MeasurementScaleRatio {
     srcValue: number
     volumeDepth: number
     depthValue: number
-    ratioString?: string
+    ratioString?: string | string[]
 }
 
 /**
@@ -102,6 +120,78 @@ export interface INumberFormat {
     denominator: number
     formatDenominator: boolean
 }
+
+/**
+ * @hidden
+ */
+export interface ICurrentValues {
+    ratio: number
+    unit: CalibrationUnit
+    factor: number
+    depth: number
+}
+
+/**
+ * @hidden
+ */
+export interface ILabelSettings {
+    borderColor: string
+    fillColor: string
+    fontColor: string
+    fontSize: number
+    labelContent: string
+    labelHeight: number
+    labelWidth: number
+    opacity: number
+    labelMaxWidth?: number
+    labelOpacity?: number
+}
+
+/**
+ * @hidden
+ */
+export interface IShapeLabelSettingsView extends ShapeLabelSettingsModel {
+    labelHeight: number
+    labelMaxWidth: number
+    labelWidth: number
+    labelOpacity: number
+}
+
+/**
+ * The options of a measure annotation added through `addAnnotation`: one of
+ * the measure settings (`DistanceSettings`, `PerimeterSettings`,
+ * `AreaSettings`, `RadiusSettings`, `VolumeSettings`) or a plain annotation
+ * settings object. It declares every member the measure service reads; each
+ * settings class declares a subset, and callers may pass `vertexPoints` and
+ * the volume `depth`.
+ *
+ * @hidden
+ */
+interface IMeasureAddAnnotationOptions extends AnnotationSettingsModel {
+    offset?: IPoint;
+    pageNumber?: number;
+    width?: number;
+    height?: number;
+    opacity?: number;
+    fillColor?: string;
+    strokeColor?: string;
+    thickness?: number;
+    lineHeadStartStyle?: LineHeadStyle;
+    lineHeadEndStyle?: LineHeadStyle;
+    borderDashArray?: number[];
+    borderStyle?: BorderStyle;
+    cloudIntensity?: number;
+    leaderLength?: number;
+    isPrint?: boolean;
+    depth?: number;
+    vertexPoints?: PointModel[];
+    annotationSelectorSettings?: AnnotationSelectorSettingsModel;
+}
+
+/**
+ * @hidden
+ */
+type TMeasureShapeAnnotationArray = IMeasureShapeAnnotation[] | PdfAnnotationBaseModel[] | MeasureShapeAnnotationBase[];
 
 /**
  * @hidden
@@ -243,7 +333,7 @@ export class MeasureAnnotation {
     private srcValue: number;
     private destValue: number;
     private depthValue: number;
-    private currentScaleRatio: any;
+    private currentScaleRatio: MeasurementScaleRatio;
     private scaleRatioString: string;
     private scaleRatioDialog: Dialog;
     private sourceTextBox: NumericTextBox;
@@ -255,8 +345,8 @@ export class MeasureAnnotation {
     /**
      * @private
      */
-    public scaleRatioCollection: any = [];
-    private scaleRatioAddCollection: any = [];
+    public scaleRatioCollection: MeasurementScaleRatio[] = [];
+    private scaleRatioAddCollection: MeasurementScaleRatio[] = [];
     constructor(pdfviewer: PdfViewer, pdfViewerBase: PdfViewerBase) {
         this.pdfViewer = pdfviewer;
         this.pdfViewerBase = pdfViewerBase;
@@ -271,31 +361,33 @@ export class MeasureAnnotation {
     }
 
     /**
-     * @param {any} shapeAnnotations - It describes about the shape annotations
+     * @param {IMeasureShapeAnnotation[] | PdfAnnotationBaseModel[] | MeasureShapeAnnotationBase[]} shapeAnnotations - It describes about the shape annotations
      * @param {number} pageNumber - It describes about the page number
      * @param {boolean} isImportAction - It describes about whether the isImportAction is true or not
      * @param {boolean} isAnnotOrderAction - It describes about whether the isAnnotOrderAction is true or not
      * @private
      * @returns {void}
      */
-    public renderMeasureShapeAnnotations(shapeAnnotations: any, pageNumber: number,
-                                         isImportAction?: boolean,  isAnnotOrderAction?: boolean): void {
+    public renderMeasureShapeAnnotations(shapeAnnotations: TMeasureShapeAnnotationArray,
+                                         pageNumber: number, isImportAction?: boolean,  isAnnotOrderAction?: boolean): void {
         if (shapeAnnotations) {
             if (shapeAnnotations.length >= 1) {
-                const measureAnnots: any[] = this.pdfViewer.annotation.getStoredAnnotations(pageNumber, shapeAnnotations, '_annotations_shape_measure');
+                const measureAnnots: IAnnotationItem[] = this.pdfViewer.annotation.getStoredAnnotations(pageNumber, shapeAnnotations as IAnnotationItem[], '_annotations_shape_measure');
                 if (!measureAnnots || isImportAction || isAnnotOrderAction) {
                     for (let i: number = 0; i < shapeAnnotations.length; i++) {
-                        const annotation: any = shapeAnnotations[parseInt(i.toString(), 10)];
+                        const annotation: MeasureShapeAnnotationBase =
+                            shapeAnnotations[parseInt(i.toString(), 10)] as MeasureShapeAnnotationBase;
                         let annotationObject: IMeasureShapeAnnotation = null;
                         this.measureShapeCount = this.measureShapeCount + 1;
-                        annotation.annotationAddMode = this.pdfViewer.annotationModule.
+                        (annotation as PdfAnnotationBaseModel).annotationAddMode = this.pdfViewer.annotationModule.
                             findAnnotationMode(annotation, pageNumber, annotation.AnnotType);
                         let isAnnotationRotated: boolean;
                         if (annotation.ShapeAnnotationType) {
                             if (isImportAction) {
                                 if (this.pdfViewerBase.isJsonImported) {
                                     annotation.Bounds =  this.pdfViewerBase.
-                                        importJsonForRotatedDocuments(annotation.Rotate, pageNumber, annotation.Bounds,
+                                        importJsonForRotatedDocuments((annotation).Rotate,
+                                                                      pageNumber, annotation.Bounds,
                                                                       annotation.AnnotationRotation);
                                     isAnnotationRotated = this.pdfViewerBase.isPageRotated;
                                 }
@@ -311,10 +403,10 @@ export class MeasureAnnotation {
                                     for (let j: number = 0; j < annotation.VertexPoints.length; j++) {
                                         const x: number = !isNullOrUndefined(annotation.VertexPoints[parseInt(j.toString(), 10)].X) ?
                                             annotation.VertexPoints[parseInt(j.toString(), 10)].X :
-                                            annotation.VertexPoints[parseInt(j.toString(), 10)].x;
+                                            (annotation.VertexPoints[parseInt(j.toString(), 10)] as PdfBoundsModel).x;
                                         const y: number = !isNullOrUndefined(annotation.VertexPoints[parseInt(j.toString(), 10)].Y) ?
                                             annotation.VertexPoints[parseInt(j.toString(), 10)].Y :
-                                            annotation.VertexPoints[parseInt(j.toString(), 10)].y;
+                                            (annotation.VertexPoints[parseInt(j.toString(), 10)]  as PdfBoundsModel).y;
                                         const point: IPoint = { x: x, y: y };
                                         vertexPoints.push(point);
                                     }
@@ -345,8 +437,10 @@ export class MeasureAnnotation {
                             if (annotation.IsLocked) {
                                 annotation.AnnotationSettings.isLock = annotation.IsLocked;
                             }
-                            annotation.allowedInteractions = annotation.AllowedInteractions ? annotation.AllowedInteractions :
-                                this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
+                            (annotation as PdfAnnotationBaseModel).allowedInteractions = annotation.AllowedInteractions ?
+                                annotation.AllowedInteractions as AllowedInteraction[] :
+                                this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation as
+                                    PdfAnnotationBaseModel) as AllowedInteraction[];
                             const isPrint: boolean = annotation.IsPrint;
                             const measureObject: IMeasure = {
                                 ratio: annotation.Calibrate.Ratio, x: this.getNumberFormatArray(annotation.Calibrate.X),
@@ -368,7 +462,7 @@ export class MeasureAnnotation {
                                 status = AnnotationStatus.NewlyAdded;
                             }
                             annotationObject = {
-                                id: 'measure' + this.measureShapeCount, annotationIndex: annotation.AnnotationIndex, shapeAnnotationType: annotation.ShapeAnnotationType, author: annotation.Author, allowedInteractions: annotation.allowedInteractions, modifiedDate: annotation.ModifiedDate, subject: annotation.Subject,
+                                id: 'measure' + this.measureShapeCount, annotationIndex: annotation.AnnotationIndex, shapeAnnotationType: annotation.ShapeAnnotationType, author: annotation.Author, allowedInteractions: (annotation as PdfAnnotationBaseModel).allowedInteractions, modifiedDate: annotation.ModifiedDate, subject: annotation.Subject,
                                 note: annotation.Note, strokeColor: this.pdfViewer.annotation.rgbaToHex(annotation.StrokeColor),
                                 fillColor: this.pdfViewer.annotation.rgbaToHex(annotation.FillColor),
                                 opacity: annotation.Opacity, thickness: annotation.Thickness,
@@ -385,37 +479,40 @@ export class MeasureAnnotation {
                                 leaderLength: annotation.LeaderLength, leaderLineExtension: annotation.LeaderLineExtension,
                                 leaderLineOffset: annotation.LeaderLineOffset, indent: annotation.Indent,
                                 annotName: annotation.AnnotName, comments: this.pdfViewer.annotationModule.
-                                    getAnnotationComments(annotation.Comments, annotation, annotation.Author),
+                                    getAnnotationComments(annotation.Comments, annotation,
+                                                          annotation.Author),
                                 review: {state: annotation.State, stateModel: annotation.StateModel,
                                     modifiedDate: annotation.ModifiedDate, author: annotation.Author },
                                 labelContent: annotation.LabelContent, enableShapeLabel: annotation.EnableShapeLabel,
                                 labelFillColor: annotation.LabelFillColor,
                                 fontColor: annotation.FontColor, labelBorderColor: annotation.LabelBorderColor,
                                 fontSize: annotation.FontSize,
-                                labelBounds: annotation.LabelBounds, annotationSelectorSettings: this.getSettings(annotation),
+                                labelBounds: annotation.LabelBounds as IRectangle,
+                                annotationSelectorSettings: this.getSettings(annotation),
                                 labelSettings: annotation.LabelSettings, annotationSettings: annotation.AnnotationSettings,
                                 customData: this.pdfViewer.annotation.getCustomData(annotation),
                                 isPrint: annotation.IsPrint, isCommentLock: annotation.IsCommentLock,
                                 isAnnotationRotated: isAnnotationRotated,
                                 originalName: annotation.OriginalName ? annotation.OriginalName : null,
-                                status: !isNullOrUndefined(annotation.Status) ? annotation.Status : status
+                                status: !isNullOrUndefined(annotation.Status) ? annotation.Status : status,
+                                layer: annotation.Layer
                             };
                             let vPoints: PointModel[] = annotationObject.vertexPoints;
                             if (vertexPoints == null) {
                                 vPoints = [];
                             }
-                            const annotationSelectorSettings: any = typeof (annotation.AnnotationSelectorSettings) === 'string' ? JSON.parse(annotation.AnnotationSelectorSettings) : annotation.AnnotationSelectorSettings;
+                            const annotationSelectorSettings: AnnotationSelectorSettingsModel = typeof (annotation.AnnotationSelectorSettings) === 'string' ? JSON.parse(annotation.AnnotationSelectorSettings) : annotation.AnnotationSelectorSettings;
                             if (isNullOrUndefined(annotation.AnnotationSelectorSettings)) {
                                 this.pdfViewerBase.annotationSelectorSettingLoad(annotation);
                             }
                             else {
                                 annotation.AnnotationSelectorSettings = annotationSelectorSettings;
                             }
-                            annotation.allowedInteractions = annotation.AllowedInteractions ?
-                                annotation.AllowedInteractions : this.pdfViewer.annotationModule.
-                                    updateAnnotationAllowedInteractions(annotation);
+                            (annotation as PdfAnnotationBaseModel).allowedInteractions = annotation.AllowedInteractions ?
+                                annotation.AllowedInteractions as AllowedInteraction[] : this.pdfViewer.annotationModule.
+                                    updateAnnotationAllowedInteractions(annotation as PdfAnnotationBaseModel) as AllowedInteraction[];
                             const annot: PdfAnnotationBaseModel = {
-                                id: 'measure' + this.measureShapeCount, annotationIndex: annotation.AnnotationIndex, shapeAnnotationType: this.getShapeType(annotationObject), author: annotationObject.author, allowedInteractions: annotation.allowedInteractions, modifiedDate: annotationObject.modifiedDate,
+                                id: 'measure' + this.measureShapeCount, annotationIndex: annotation.AnnotationIndex, shapeAnnotationType: this.getShapeType(annotationObject), author: annotationObject.author, allowedInteractions: (annotation as PdfAnnotationBaseModel).allowedInteractions, modifiedDate: annotationObject.modifiedDate,
                                 subject: annotationObject.subject, notes: annotationObject.note, fillColor: annotationObject.fillColor,
                                 strokeColor: annotationObject.strokeColor, opacity: annotationObject.opacity,
                                 thickness: annotationObject.thickness, borderStyle: annotationObject.borderStyle, borderDashArray: this.pdfViewer.annotation.getBorderDashArray(annotationObject.borderDashArray), rotateAngle: parseFloat(annotationObject.rotateAngle.split('Angle')[1]),
@@ -432,25 +529,27 @@ export class MeasureAnnotation {
                                 labelFillColor: annotation.LabelFillColor,
                                 fontColor: annotation.FontColor, labelBorderColor: annotation.LabelBorderColor,
                                 fontSize: annotation.FontSize,
-                                labelBounds: annotation.LabelBounds, annotationSelectorSettings: annotation.AnnotationSelectorSettings,
-                                annotationSettings: annotationObject.annotationSettings, annotationAddMode: annotation.annotationAddMode,
+                                labelBounds: annotation.LabelBounds as PdfBoundsModel,
+                                annotationSelectorSettings: annotation.AnnotationSelectorSettings,
+                                annotationSettings: annotationObject.annotationSettings,
+                                annotationAddMode: (annotation as PdfAnnotationBaseModel).annotationAddMode,
                                 isPrint: isPrint, isCommentLock: annotationObject.isCommentLock, customData: annotationObject.customData,
-                                status: !isNullOrUndefined(annotation.Status) ? annotation.Status : status,
+                                status: !isNullOrUndefined(annotation.Status) ? annotation.Status : status, layer: annotationObject.layer,
                                 hasPdfAppearance: annotation.hasPdfAppearance,
                                 templateAppearanceImage: annotation.templateAppearanceImage,
                                 templateAppearanceId: annotation.templateAppearanceId,
                                 isAppearanceStale: annotation.isAppearanceStale
                             };
                             if (this.scaleRatioCollection) {
-                                const matchedScaleRatio: any = this.scaleRatioCollection.find(
-                                    (item: any) => item.annotName === annot.annotName
+                                const matchedScaleRatio: MeasurementScaleRatio = this.scaleRatioCollection.find(
+                                    (item: MeasurementScaleRatio) => item.annotName === annot.annotName
                                 );
                                 if (matchedScaleRatio && matchedScaleRatio.id === undefined) {
                                     matchedScaleRatio.id = annot.id;
                                 }
                             }
                             this.pdfViewer.annotation.storeAnnotations(pageNumber, annotationObject, '_annotations_shape_measure', isImportAction);
-                            const previousAnnot: any = (this.pdfViewer.nameTable as any)[annot.id];
+                            const previousAnnot: PdfAnnotationBaseModel = (this.pdfViewer.nameTable)[annot.id];
                             const addedAnnot: PdfAnnotationBaseModel = this.pdfViewer.add(annot as PdfAnnotationBase);
                             if (isImportAction) {
                                 this.pdfViewer.annotationModule.skipAppearanceForImport(annotationObject.annotName);
@@ -473,12 +572,12 @@ export class MeasureAnnotation {
                                     annotationObject.hasPdfAppearance = true;
                                 }
                             }
-                            const nameTableAnnot: any = (this.pdfViewer.nameTable as any)[annot.id];
+                            const nameTableAnnot: PdfAnnotationBaseModel = this.pdfViewer.nameTable[annot.id] as PdfAnnotationBaseModel;
                             if (nameTableAnnot && nameTableAnnot.wrapper && nameTableAnnot.wrapper.bounds &&
                                 (annot.measureType === 'Distance' || annot.measureType === 'Perimeter' ||
                                     annot.measureType === 'Area' || annot.measureType === 'Volume')) {
                                 let collectionIndex: number = -1;
-                                const collection: any[] = this.pdfViewer.annotationCollection as any[];
+                                const collection: IAnnotationItem[] = this.pdfViewer.annotations;
                                 for (let j: number = 0; j < collection.length; j++) {
                                     if (collection[j as number].uniqueKey === annot.id) {
                                         collectionIndex = j;
@@ -486,34 +585,36 @@ export class MeasureAnnotation {
                                     }
                                 }
                                 if (collectionIndex !== -1) {
-                                    const existingAnnot: any = collection[collectionIndex as number];
-                                    const wrapperBounds: any = nameTableAnnot.wrapper.bounds;
-                                    existingAnnot.bounds.left = wrapperBounds.x;
-                                    existingAnnot.bounds.top = wrapperBounds.y;
-                                    existingAnnot.bounds.width = wrapperBounds.width;
-                                    existingAnnot.bounds.height = wrapperBounds.height;
-                                    existingAnnot.bounds.right = wrapperBounds.right;
-                                    existingAnnot.bounds.bottom = wrapperBounds.bottom;
+                                    const existingAnnot: IAnnotationItem = collection[collectionIndex as number];
+                                    const wrapperBounds: Rect = nameTableAnnot.wrapper.bounds;
+                                    (existingAnnot as IMeasureShapeAnnotation).bounds.left = wrapperBounds.x;
+                                    (existingAnnot as IMeasureShapeAnnotation).bounds.top = wrapperBounds.y;
+                                    (existingAnnot as IMeasureShapeAnnotation).bounds.width = wrapperBounds.width;
+                                    (existingAnnot as IMeasureShapeAnnotation).bounds.height = wrapperBounds.height;
+                                    (existingAnnot as IMeasureShapeAnnotation).bounds.right = wrapperBounds.right;
+                                    (existingAnnot as IMeasureShapeAnnotation).bounds.bottom = wrapperBounds.bottom;
                                 }
                             }
                             if (this.isAddAnnotationProgramatically) {
-                                const settings: any = {
+                                const settings: AnnotationsSettings = {
                                     opacity: annot.opacity, strokeColor: annot.strokeColor, thickness: annot.thickness,
                                     modifiedDate: annot.modifiedDate,
                                     width: annot.bounds.width, height: annot.bounds.height
                                 };
-                                this.pdfViewer.fireAnnotationAdd(annot.pageIndex, annot.annotName, annotation.ShapeAnnotationType,
+                                this.pdfViewer.fireAnnotationAdd(annot.pageIndex, annot.annotName,
+                                                                 (annotation as MeasureShapeAnnotationBase).ShapeAnnotationType as
+                                                                     AnnotationType,
                                                                  annot.bounds, settings);
                             }
                         }
                     }
                 }
-            } else if (shapeAnnotations.shapeAnnotationType) {
-                const annotationObject: IMeasureShapeAnnotation = this.createAnnotationObject(shapeAnnotations);
+            } else if ((shapeAnnotations as PdfAnnotationBaseModel).shapeAnnotationType) {
+                const annotationObject: IMeasureShapeAnnotation = this.createAnnotationObject(shapeAnnotations as PdfAnnotationBaseModel);
                 this.updateScaleRatioCollection();
                 const measureSettings: MeasurementSettingsModel = this.pdfViewer.measurementSettings;
                 if (measureSettings.conversionUnit !== 'in' || measureSettings.displayUnit !== 'in' || measureSettings.scaleRatio !== 1) {
-                    const ratioString: any = annotationObject.calibrate.ratio.split('=').map((ratioString: any) => ratioString.trim());
+                    const ratioString: string[] = (annotationObject.calibrate.ratio as string).split('=').map((ratioString: string) => ratioString.trim());
                     const [srcValueStr, unit] = ratioString[0].split(' ');
                     const [destValueStr, displayUnit] = ratioString[1].split(' ');
                     const destValue: number = parseFloat(destValueStr);
@@ -521,8 +622,8 @@ export class MeasureAnnotation {
                     const srcValue: number = parseFloat(srcValueStr);
                     const scaleRatio: MeasurementScaleRatio = {
                         annotName: annotationObject.annotName,
-                        displayUnit: displayUnit,
-                        unit: unit,
+                        displayUnit: displayUnit as CalibrationUnit,
+                        unit: unit as CalibrationUnit,
                         ratio: destValue / srcValue,
                         destValue: destValue,
                         srcValue: srcValue,
@@ -555,19 +656,19 @@ export class MeasureAnnotation {
                 this.pdfViewer.annotationModule.storeAnnotations(pageNumber, annotationObject, '_annotations_shape_measure', isImportAction);
                 if (shapeAnnotations)
                 {
-                    shapeAnnotations.customData = annotationObject.customData;
+                    (shapeAnnotations as PdfAnnotationBaseModel).customData = annotationObject.customData;
                 }
-                this.pdfViewer.annotationModule.triggerAnnotationAdd(shapeAnnotations);
+                this.pdfViewer.annotationModule.triggerAnnotationAdd(shapeAnnotations as PdfAnnotationBaseModel);
             }
         }
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {MeasureShapeAnnotationBase} annotation - It describes about the annotation
      * @private
-     * @returns {any} - any
+     * @returns {AnnotationSelectorSettingsModel} - AnnotationSelectorSettingsModel
      */
-    public getSettings(annotation : any) : any {
+    public getSettings(annotation : MeasureShapeAnnotationBase) : AnnotationSelectorSettingsModel {
         let selector: AnnotationSelectorSettingsModel = this.pdfViewer.annotationSelectorSettings;
         if (annotation.AnnotationSelectorSettings) {
 
@@ -722,7 +823,7 @@ export class MeasureAnnotation {
         this.volumeStrokeColor = this.pdfViewer.volumeSettings.strokeColor ? this.pdfViewer.volumeSettings.strokeColor : '#ff0000';
         this.volumeOpacity = !isNullOrUndefined(this.pdfViewer.volumeSettings.opacity) ? this.pdfViewer.volumeSettings.opacity : 1;
         this.volumeThickness = this.pdfViewer.volumeSettings.thickness ? this.pdfViewer.volumeSettings.thickness : 1;
-        const scaleRatioObject: any = this.scaleRatioAddCollection[this.scaleRatioAddCollection.length - 1];
+        const scaleRatioObject: MeasurementScaleRatio = this.scaleRatioAddCollection[this.scaleRatioAddCollection.length - 1];
         if (this.currentScaleRatio && this.currentScaleRatio.unit !== this.pdfViewer.measurementSettings.conversionUnit.toLowerCase()) {
             this.unit = this.currentScaleRatio.unit;
         } else if (this.pdfViewer.measurementSettings.conversionUnit.toLowerCase() !== 'in') {
@@ -796,11 +897,12 @@ export class MeasureAnnotation {
         if (annotationModel.measureType === 'Volume') {
             measure.depth = this.volumeDepth;
         }
-        const annotationSettings: any = this.pdfViewer.annotationModule.findAnnotationSettings(annotationModel, true);
-        const allowedInteractions: any = this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotationModel);
-        annotationModel.isPrint = annotationSettings.isPrint;
-        const setting: any = this.pdfViewer.shapeLabelSettings;
-        const labelSettings: any = { borderColor: annotationModel.labelBorderColor, fillColor: annotationModel.labelFillColor,
+        const annotationSettings: AnnotationSettingsModel = this.pdfViewer.annotationModule.findAnnotationSettings(annotationModel, true);
+        const allowedInteractions: AllowedInteraction[] =
+            this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotationModel) as AllowedInteraction[];
+        annotationModel.isPrint = (annotationSettings as IMeasureShapeAnnotation).isPrint;
+        const setting: IShapeLabelSettingsView = this.pdfViewer.shapeLabelSettings as IShapeLabelSettingsView;
+        const labelSettings: ILabelSettings = { borderColor: annotationModel.labelBorderColor, fillColor: annotationModel.labelFillColor,
             fontColor: setting.fontColor, fontSize: setting.fontSize, labelContent: annotationModel.labelContent,
             labelHeight: setting.labelHeight, labelWidth: setting.labelMaxWidth, opacity: setting.labelOpacity
         };
@@ -826,7 +928,8 @@ export class MeasureAnnotation {
             labelSettings: labelSettings, annotationSettings: annotationSettings,
             customData: this.pdfViewer.annotation.getMeasureData(annotationModel.subject), isPrint: annotationModel.isPrint,
             isCommentLock: annotationModel.isCommentLock, isAnnotationRotated: false,
-            pageNumber: annotationModel.pageIndex, status: AnnotationStatus.NewlyAdded
+            pageNumber: annotationModel.pageIndex, status: AnnotationStatus.NewlyAdded,
+            layer: annotationModel.layer
         };
     }
 
@@ -916,8 +1019,8 @@ export class MeasureAnnotation {
     }
 
 
-    private getNumberFormatArray(list: any[]): INumberFormat[] {
-        const numberFormatArray: Array<any> = [];
+    private getNumberFormatArray(list: NumberFormat[]): INumberFormat[] {
+        const numberFormatArray: INumberFormat[] = [];
         if (list) {
             for (let i: number = 0; i < list.length; i++) {
                 numberFormatArray[parseInt(i.toString(), 10)] = { unit: list[parseInt(i.toString(), 10)].Unit,
@@ -949,7 +1052,7 @@ export class MeasureAnnotation {
      */
     public saveMeasureShapeAnnotations(): string {
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_shape_measure');
-        const annotations: Array<any> = [];
+        const annotations: IMeasureShapeAnnotation[][] = [];
         for (let j: number = 0; j < this.pdfViewerBase.pageCount; j++) {
             annotations[parseInt(j.toString(), 10)] = [];
         }
@@ -967,25 +1070,24 @@ export class MeasureAnnotation {
                             continue;
                         }
                         this.pdfViewer.annotationModule.updateModifiedDate(pageAnnotationObject.annotations[parseInt(z.toString(), 10)]);
+                        const measureAnnotation: IMeasureShapeAnnotation =
+                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)] as IMeasureShapeAnnotation;
                         if (this.pdfViewerBase.isJsonExported) {
-                            if (pageAnnotationObject.annotations[parseInt(z.toString(), 10)].isAnnotationRotated) {
-                                pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds =
-                                 this.pdfViewer.annotation.getBounds(pageAnnotationObject.
-                                     annotations[parseInt(z.toString(), 10)].bounds, pageAnnotationObject.pageIndex);
-                                pageAnnotationObject.annotations[parseInt(z.toString(), 10)].vertexPoints =
-                                 this.pdfViewer.annotation.getVertexPoints(pageAnnotationObject.
-                                     annotations[parseInt(z.toString(), 10)].vertexPoints, pageAnnotationObject.pageIndex);
+                            if (measureAnnotation.isAnnotationRotated) {
+                                measureAnnotation.bounds =
+                                 this.pdfViewer.annotation.getBounds(measureAnnotation.bounds, pageAnnotationObject.pageIndex);
+                                measureAnnotation.vertexPoints =
+                                 this.pdfViewer.annotation.getVertexPoints(measureAnnotation.vertexPoints, pageAnnotationObject.pageIndex);
                             } else {
-                                const pageDetails: any = this.pdfViewerBase.pageSize[pageAnnotationObject.pageIndex];
+                                const pageDetails: ISize = this.pdfViewerBase.pageSize[pageAnnotationObject.pageIndex];
                                 if (pageDetails) {
                                     pageAnnotationObject.annotations[parseInt(z.toString(), 10)].annotationRotation = pageDetails.rotation;
                                 }
                             }
                         }
-                        pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds =
-                         JSON.stringify(this.pdfViewer.annotation.
-                             getBounds(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds,
-                                       pageAnnotationObject.pageIndex));
+                        setSerializedMember(measureAnnotation, 'bounds',
+                                            JSON.stringify(this.pdfViewer.annotation. getBounds(
+                                                measureAnnotation.bounds, pageAnnotationObject.pageIndex)));
                         const strokeColorString: string = pageAnnotationObject.annotations[parseInt(z.toString(), 10)].strokeColor;
                         pageAnnotationObject.annotations[parseInt(z.toString(), 10)].strokeColor =
                          JSON.stringify(this.getRgbCode(strokeColorString));
@@ -993,37 +1095,35 @@ export class MeasureAnnotation {
                         pageAnnotationObject.annotations[parseInt(z.toString(), 10)].fillColor =
                          JSON.stringify(this.getRgbCode(fillColorString));
 
-                        pageAnnotationObject.annotations[parseInt(z.toString(), 10)].vertexPoints =
-                         JSON.stringify(this.pdfViewer.annotation.
-                             getVertexPoints(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].vertexPoints,
-                                             pageAnnotationObject.pageIndex));
-                        if (pageAnnotationObject.annotations[parseInt(z.toString(), 10)].rectangleDifference !== null) {
+                        setSerializedMember(measureAnnotation, 'vertexPoints',
+                                            JSON.stringify(this.pdfViewer.annotation. getVertexPoints(
+                                                measureAnnotation.vertexPoints, pageAnnotationObject.pageIndex)));
+                        if (measureAnnotation.rectangleDifference !== null) {
 
-                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)].rectangleDifference =
-                             JSON.stringify(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].rectangleDifference);
+                            setSerializedMember(measureAnnotation, 'rectangleDifference',
+                                                JSON.stringify(measureAnnotation.rectangleDifference));
                         }
-                        pageAnnotationObject.annotations[parseInt(z.toString(), 10)].calibrate =
-                         this.getStringifiedMeasure(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].calibrate);
-                        if (pageAnnotationObject.annotations[parseInt(z.toString(), 10)].enableShapeLabel === true) {
-                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)].labelBounds =
-                             JSON.stringify(this.pdfViewer.annotationModule.inputElementModule.calculateLabelBounds(JSON.parse(
-                                 pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds), pageAnnotationObject.pageIndex));
+                        setSerializedMember(measureAnnotation, 'calibrate', this.getStringifiedMeasure(measureAnnotation.calibrate));
+                        if (measureAnnotation.enableShapeLabel === true) {
+                            setSerializedMember(measureAnnotation, 'labelBounds',
+                                                JSON.stringify(this.pdfViewer.annotationModule.inputElementModule.calculateLabelBounds(
+                                                    JSON.parse( String(measureAnnotation.bounds)), pageAnnotationObject.pageIndex)));
                             const labelFillColorString: string =
-                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)].labelFillColor;
-                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)].labelFillColor =
+                            measureAnnotation.labelFillColor;
+                            measureAnnotation.labelFillColor =
                              JSON.stringify(this.getRgbCode(labelFillColorString));
                             const labelBorderColorString: string =
-                             pageAnnotationObject.annotations[parseInt(z.toString(), 10)].labelBorderColor;
-                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)].labelBorderColor =
+                             measureAnnotation.labelBorderColor;
+                            measureAnnotation.labelBorderColor =
                              JSON.stringify(this.getRgbCode(labelBorderColorString));
-                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)].labelSettings.fillColor = labelFillColorString;
+                            measureAnnotation.labelSettings.fillColor = labelFillColorString;
                             const fontColorString: string =
-                             pageAnnotationObject.annotations[parseInt(z.toString(), 10)].labelSettings.fontColor;
-                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)].fontColor =
+                             measureAnnotation.labelSettings.fontColor;
+                            measureAnnotation.fontColor =
                              JSON.stringify(this.getRgbCode(fontColorString));
                         }
                     }
-                    newArray = pageAnnotationObject.annotations;
+                    newArray = pageAnnotationObject.annotations as IMeasureShapeAnnotation[];
                 }
                 annotations[pageAnnotationObject.pageIndex] = newArray;
             }
@@ -1071,7 +1171,7 @@ export class MeasureAnnotation {
             this.scaleRatioDialog.appendTo(dialogDiv);
             this.updateScaleRatioCollection();
             if (this.scaleRatioCollection.length === 1) {
-                const existing: any = this.scaleRatioCollection[0];
+                const existing: MeasurementScaleRatio = this.scaleRatioCollection[0];
                 if (
                     Object.keys(existing).length === 2 &&
                     Object.prototype.hasOwnProperty.call(existing, 'id') &&
@@ -1100,13 +1200,13 @@ export class MeasureAnnotation {
                 this.depthTextBox.value = 96;
                 this.sourceTextBox.value = 1;
             } else if (this.pdfViewer.selectedItems.annotations[0]) {
-                let unit: any;
-                let displayUnit: any;
+                let unit: string;
+                let displayUnit: string;
                 if (this.scaleRatioCollection.length > 0) {
                     for (let i: number = 0; i < this.scaleRatioCollection.length; i++) {
                         if (this.scaleRatioCollection[parseInt(i.toString(), 10)].annotName ===
                             this.pdfViewer.selectedItems.annotations[0].annotName) {
-                            const measureRatioObject: any = this.scaleRatioCollection[parseInt(i.toString(), 10)];
+                            const measureRatioObject: MeasurementScaleRatio = this.scaleRatioCollection[parseInt(i.toString(), 10)];
                             unit = measureRatioObject.unit;
                             displayUnit = measureRatioObject.displayUnit;
                             this.convertUnit.content = this.createContent(this.pdfViewer.localeObj.getConstant(unit)).outerHTML;
@@ -1143,18 +1243,19 @@ export class MeasureAnnotation {
 
     private updateScaleRatioCollection(): void {
         if (this.scaleRatioCollection.length === 0) {
-            for (let i: number = 0; i < this.pdfViewer.annotationCollection.length; i++) {
-                const annotation: any = this.pdfViewer.annotationCollection[parseInt(i.toString(), 10)];
+            for (let i: number = 0; i < this.pdfViewer.annotations.length; i++) {
+                const annotation: IMeasureShapeAnnotation =
+                    this.pdfViewer.annotations[parseInt(i.toString(), 10)] as IMeasureShapeAnnotation;
                 if (annotation.subject === 'Distance calculation' || annotation.subject  === 'Perimeter calculation' || annotation.subject === 'Area calculation' || annotation.subject === 'Radius calculation' || annotation.subject === 'Volume calculation') {
-                    const ratioString: any = annotation.calibrate.ratio.split('=').map((ratioString: any) => ratioString.trim());
+                    const ratioString: string[] = (annotation.calibrate.ratio as string).split('=').map((ratioString: string) => ratioString.trim());
                     const [srcValueStr, unit] = ratioString[0].split(' ');
                     const [destValueStr, displayUnit] = ratioString[1].split(' ');
                     const destValue: number = parseFloat(destValueStr);
                     let depthValue: number;
                     const srcValue: number = parseFloat(srcValueStr);
-                    if (this.pdfViewer.annotationCollection[parseInt(i.toString(), 10)].subject === 'Volume calculation') {
+                    if (this.pdfViewer.annotations[parseInt(i.toString(), 10)].subject === 'Volume calculation') {
                         depthValue =
-                            this.pdfViewer.annotationCollection[parseInt(i.toString(), 10)].calibrate.depth;
+                            (this.pdfViewer.annotations[parseInt(i.toString(), 10)] as IMeasureShapeAnnotation).calibrate.depth;
                     } else {
                         depthValue = 96;
                     }
@@ -1164,8 +1265,8 @@ export class MeasureAnnotation {
                     const scaleRatio: MeasurementScaleRatio = {
                         id: annotation.uniqueKey,
                         annotName: annotation.annotationId,
-                        displayUnit: displayUnit,
-                        unit: unit,
+                        displayUnit: displayUnit as CalibrationUnit,
+                        unit: unit as CalibrationUnit,
                         ratio: destValue / srcValue,
                         destValue: destValue,
                         srcValue: srcValue,
@@ -1261,14 +1362,14 @@ export class MeasureAnnotation {
         const unit: CalibrationUnit =  this.getContent(this.convertUnit.content) as CalibrationUnit;
         const displayUnit: CalibrationUnit = this.getContent(this.dispUnit.content) as CalibrationUnit;
         if (isBlazor()) {
-            const unitElement: any = document.querySelector('#' + this.pdfViewer.element.id + '_src_unit');
-            const displayElement: any = document.querySelector('#' + this.pdfViewer.element.id + '_dest_unit');
-            const sourceTextBox: any = document.querySelector('#' + this.pdfViewer.element.id + '_ratio_input');
-            const destTextBox: any = document.querySelector('#' + this.pdfViewer.element.id + '_dest_input');
-            const depthTextBox: any = document.querySelector('#' + this.pdfViewer.element.id + '_depth_input');
+            const unitElement: HTMLElement = document.querySelector('#' + this.pdfViewer.element.id + '_src_unit');
+            const displayElement: HTMLElement = document.querySelector('#' + this.pdfViewer.element.id + '_dest_unit');
+            const sourceTextBox: HTMLInputElement = document.querySelector('#' + this.pdfViewer.element.id + '_ratio_input');
+            const destTextBox: HTMLInputElement = document.querySelector('#' + this.pdfViewer.element.id + '_dest_input');
+            const depthTextBox: HTMLInputElement = document.querySelector('#' + this.pdfViewer.element.id + '_depth_input');
             if (unitElement && displayElement && sourceTextBox && destTextBox && depthTextBox) {
-                this.unit = unitElement.value;
-                this.displayUnit = displayElement.value;
+                this.unit = (unitElement as HTMLInputElement).value as CalibrationUnit;
+                this.displayUnit = (displayElement as HTMLInputElement).value as CalibrationUnit;
                 this.ratio = parseInt(destTextBox.value, 10) / parseInt(sourceTextBox.value, 10);
                 this.volumeDepth = parseInt(depthTextBox.value, 10);
             }
@@ -1283,15 +1384,15 @@ export class MeasureAnnotation {
                     this.scaleRatioCollection[parseInt(i.toString(), 10)].destValue === this.destTextBox.value &&
                     this.scaleRatioCollection[parseInt(i.toString(), 10)].srcValue === this.sourceTextBox.value &&
                     this.scaleRatioCollection[parseInt(i.toString(), 10)].volumeDepth === this.depthTextBox.value) {
-                    const measureRatioObject: any = this.scaleRatioCollection[parseInt(i.toString(), 10)];
+                    const measureRatioObject: MeasurementScaleRatio = this.scaleRatioCollection[parseInt(i.toString(), 10)];
                     this.updateRatioValues(measureRatioObject.unit, measureRatioObject.displayUnit, measureRatioObject.ratio,
                                            measureRatioObject.volumeDepth, measureRatioObject.srcValue, measureRatioObject.destValue);
                 } else if (this.scaleRatioCollection[parseInt(i.toString(), 10)].annotName ===
                 this.pdfViewer.selectedItems.annotations[0].annotName) {
-                    const measureRatioObject: any = this.scaleRatioCollection[parseInt(i.toString(), 10)];
+                    const measureRatioObject: MeasurementScaleRatio = this.scaleRatioCollection[parseInt(i.toString(), 10)];
                     measureRatioObject.ratio = this.destTextBox.value / this.sourceTextBox.value;
-                    measureRatioObject.unit = this.getContent(this.convertUnit.content);
-                    measureRatioObject.displayUnit = this.getContent(this.dispUnit.content);
+                    measureRatioObject.unit = this.getContent(this.convertUnit.content) as CalibrationUnit;
+                    measureRatioObject.displayUnit = this.getContent(this.dispUnit.content) as CalibrationUnit;
                     measureRatioObject.destValue = this.destTextBox.value;
                     measureRatioObject.srcValue = this.sourceTextBox.value;
                     measureRatioObject.volumeDepth = this.depthTextBox.value;
@@ -1345,7 +1446,7 @@ export class MeasureAnnotation {
         for (let i: number = 0; i < dropdownObject.items.length; i++) {
             const convertUnitItem: ItemModel = dropdownObject.items[parseInt(i.toString(), 10)];
             if (currentUnit === convertUnitItem.text) {
-                calibUnit = (convertUnitItem as any).label;
+                calibUnit = (convertUnitItem as IMeasureShapeAnnotation).label;
             }
         }
         return calibUnit;
@@ -1424,7 +1525,8 @@ export class MeasureAnnotation {
                     pageAnnotations = this.getAnnotations(i, null);
                     if (this.pdfViewer.selectedItems.annotations[0] && this.pdfViewer.selectedItems.annotations[0].id) {
                         const measureObject: IMeasureShapeAnnotation = pageAnnotations[parseInt(j.toString(), 10)];
-                        const matchedRatio: any = this.scaleRatioCollection.find((item: any) => item.annotName === measureObject.annotName);
+                        const matchedRatio: MeasurementScaleRatio = this.scaleRatioCollection.find(
+                            (item: MeasurementScaleRatio) => item.annotName === measureObject.annotName);
                         if (pageAnnotations[parseInt(j.toString(), 10)].annotName ===
                             this.pdfViewer.selectedItems.annotations[0].annotName) {
                             if (!measureObject.annotationSettings.isLock && matchedRatio) {
@@ -1454,9 +1556,9 @@ export class MeasureAnnotation {
 
     private getAnnotationBaseModel(id: string): PdfAnnotationBaseModel {
         let annotationBase: PdfAnnotationBaseModel = null;
-        for (let i: number = 0; i < this.pdfViewer.annotations.length; i++) {
-            if (id === this.pdfViewer.annotations[parseInt(i.toString(), 10)].id) {
-                annotationBase = this.pdfViewer.annotations[parseInt(i.toString(), 10)];
+        for (let i: number = 0; i < this.pdfViewer.annotationObjects.length; i++) {
+            if (id === this.pdfViewer.annotationObjects[parseInt(i.toString(), 10)].id) {
+                annotationBase = this.pdfViewer.annotationObjects[parseInt(i.toString(), 10)];
                 break;
             }
         }
@@ -1469,16 +1571,17 @@ export class MeasureAnnotation {
 
     /**
      * @param value
-     * @param currentAnnot
+     * @param {PdfAnnotationBaseModel | IMeasureShapeAnnotation} currentAnnot
      * @private
      */
 
-    public setConversion(value: number, currentAnnot: any): string {
-        let values: any;
+    public setConversion(value: number, currentAnnot: PdfAnnotationBaseModel | IMeasureShapeAnnotation): string {
+        let values: ICurrentValues;
         if (currentAnnot) {
-            let pageIndex: number = currentAnnot.pageIndex;
+            let pageIndex: number = (currentAnnot as PdfAnnotationBaseModel).pageIndex;
             if (currentAnnot.id === 'diagram_helper') {
-                pageIndex = currentAnnot.pageIndex ? currentAnnot.pageIndex : this.pdfViewerBase.activeElements.activePageID;
+                pageIndex = (currentAnnot as PdfAnnotationBaseModel).pageIndex ? (currentAnnot as PdfAnnotationBaseModel).pageIndex :
+                    this.pdfViewerBase.activeElements.activePageID;
                 currentAnnot = this.getCurrentObject(pageIndex, null, currentAnnot.annotName);
             }
             if (currentAnnot) {
@@ -1498,15 +1601,18 @@ export class MeasureAnnotation {
     }
 
     /**
+    /**
      * @param {string} property - It describes about the property
      * @param {number} pageNumber - It describes about the page number
-     * @param {any} annotationBase - It describes about the annotation base
+     * @param {PdfAnnotationBaseModel} annotationBase - It describes about the annotation base
      * @param {boolean} isNewlyAdded - It describes about whether the isNewlyAdded is true or not
      * @private
      * @returns {IMeasureShapeAnnotation} - IMeasureShapeAnnotation
      */
-    public modifyInCollection(property: string, pageNumber: number, annotationBase: any, isNewlyAdded?: boolean): IMeasureShapeAnnotation {
-        if (!isNullOrUndefined(annotationBase.formFieldAnnotationType) && annotationBase.formFieldAnnotationType !== ''){
+    public modifyInCollection(property: string, pageNumber: number,
+                              annotationBase: PdfAnnotationBaseModel, isNewlyAdded?: boolean): IMeasureShapeAnnotation {
+        const formFieldType: string = annotationBase.formFieldAnnotationType;
+        if (!isNullOrUndefined(formFieldType) && formFieldType !== ''){
             this.pdfViewer.annotationModule.isFormFieldShape = true;
         }
         else{
@@ -1561,7 +1667,7 @@ export class MeasureAnnotation {
                             pageAnnotations[parseInt(i.toString(), 10)].templateAppearanceId = annotationBase.templateAppearanceId;
                         }
                     } else if (property === 'fill') {
-                        if (annotationBase.measureType === 'Perimeter') {
+                        if (annotationBase.measureType === 'Perimeter' || annotationBase.shapeAnnotationType === 'Polyline') {
                             pageAnnotations[i as number].fillColor = annotationBase.fillColor;
                             if (this.pdfViewer.enableShapeLabel) {
                                 pageAnnotations[i as number].labelFillColor = annotationBase.fillColor;
@@ -1579,7 +1685,7 @@ export class MeasureAnnotation {
                     } else if (property === 'thickness') {
                         pageAnnotations[parseInt(i.toString(), 10)].thickness = annotationBase.wrapper.children[0].style.strokeWidth;
                     } else if (property === 'dashArray') {
-                        pageAnnotations[parseInt(i.toString(), 10)].borderDashArray = annotationBase.borderDashArray;
+                        pageAnnotations[parseInt(i.toString(), 10)].borderDashArray = annotationBase.borderDashArray as number[];
                     } else if (property === 'borderStyle') {
                         pageAnnotations[parseInt(i.toString(), 10)].borderStyle = annotationBase.borderStyle;
                     } else if (property === 'cloudIntensity') {
@@ -1619,12 +1725,13 @@ export class MeasureAnnotation {
                         this.pdfViewer.annotationModule.invalidateAppearanceImage(annotationBase);
                         this.pdfViewer.annotationModule.invalidateAppearanceImage(pageAnnotations[parseInt(i.toString(), 10)]);
                         this.pdfViewer.drawing.refreshCanvasDiagramLayer(null, pageNumber);
-                        const drawingObject: any = this.pdfViewer.nameTable[annotationBase.id];
+                        const drawingObject: PdfAnnotationBaseModel = this.pdfViewer.nameTable[annotationBase.id];
                         if (drawingObject) {
                             drawingObject.isAppearanceStale = true;
                             drawingObject.templateAppearanceImage = null;
                         }
                     }
+
                     if (this.pdfViewerBase.isBounds) {
                         pageAnnotations[parseInt(i.toString(), 10)].modifiedDate =
                             this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTime();
@@ -1675,13 +1782,13 @@ export class MeasureAnnotation {
         }
     }
 
-    private getAnnotations(pageIndex: number, shapeAnnotations: any[]): any[] {
-        let annotationCollection: any[];
+    private getAnnotations(pageIndex: number, shapeAnnotations: IMeasureShapeAnnotation[]): IMeasureShapeAnnotation[] {
+        let annotationCollection: IMeasureShapeAnnotation[];
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_shape_measure');
         if (storeObject) {
             const index: number = this.pdfViewer.annotationModule.getPageCollection(storeObject, pageIndex);
             if (index != null && storeObject[parseInt(index.toString(), 10)]) {
-                annotationCollection = storeObject[parseInt(index.toString(), 10)].annotations;
+                annotationCollection = storeObject[parseInt(index.toString(), 10)].annotations as IMeasureShapeAnnotation[];
             } else {
                 annotationCollection = shapeAnnotations;
             }
@@ -1712,7 +1819,7 @@ export class MeasureAnnotation {
         return currentAnnotObject;
     }
 
-    private getCurrentValues(id?: string, pageNumber?: number): any {
+    private getCurrentValues(id?: string, pageNumber?: number): ICurrentValues {
         let ratio: number;
         let unit: CalibrationUnit;
         let factor: number;
@@ -1720,8 +1827,8 @@ export class MeasureAnnotation {
         if (id && !isNaN(pageNumber)) {
             const currentAnnotObject: IMeasureShapeAnnotation = this.getCurrentObject(pageNumber, id);
             if (currentAnnotObject) {
-                ratio = this.getCurrentRatio(currentAnnotObject.calibrate.ratio);
-                unit = currentAnnotObject.calibrate.x[0].unit;
+                ratio = this.getCurrentRatio(currentAnnotObject.calibrate.ratio as string);
+                unit = currentAnnotObject.calibrate.x[0].unit as CalibrationUnit;
                 factor = currentAnnotObject.calibrate.x[0].conversionFactor;
                 depth = currentAnnotObject.calibrate.depth;
             } else {
@@ -1756,18 +1863,18 @@ export class MeasureAnnotation {
      * @returns {string} - string
      */
     public calculateArea(points: PointModel[], id?: string, pageNumber?: number): string {
-        const values: any = this.getCurrentValues(id, pageNumber);
+        const values: ICurrentValues = this.getCurrentValues(id, pageNumber);
         const area: number = this.getArea(points, values.factor, values.unit) * values.ratio;
         if (values.unit === 'ft_in') {
-            let calculateValue: any = Math.round(area * 100) / 100;
+            let calculateValue: number | string | string[] = Math.round(area * 100) / 100;
             if (calculateValue >= 12) {
                 calculateValue = (Math.round(calculateValue / 12 * 100) / 100).toString();
                 calculateValue =  calculateValue.split('.');
                 if (calculateValue[1]) {
-                    let inchValue: any = 0;
+                    let inchValue: number | string = 0;
                     if (calculateValue[1].charAt(1)) {
                         inchValue = parseInt(calculateValue[1].charAt(0), 10) + '.' + parseInt(calculateValue[1].charAt(1), 10);
-                        inchValue = Math.round(inchValue);
+                        inchValue = Math.round(Number(inchValue));
                     } else {
                         inchValue = calculateValue[1];
                     }
@@ -1814,20 +1921,20 @@ export class MeasureAnnotation {
      * @returns {string} - string
      */
     public calculateVolume(points: PointModel[], id?: string, pageNumber?: number): string {
-        const values: any = this.getCurrentValues(id, pageNumber);
+        const values: ICurrentValues = this.getCurrentValues(id, pageNumber);
         const depth: number = values.depth ? values.depth : this.volumeDepth;
         const area: number = this.getArea(points, values.factor, values.unit);
         const volume: number = area * ((depth * this.convertUnitToPoint(values.unit)) * values.factor) * values.ratio;
         if (values.unit === 'ft_in') {
-            let calculateValue: any = Math.round(volume * 100) / 100;
+            let calculateValue: number | string | string[] = Math.round(volume * 100) / 100;
             if (calculateValue >= 12) {
                 calculateValue = (Math.round(calculateValue / 12 * 100) / 100).toString();
                 calculateValue = calculateValue.split('.');
                 if (calculateValue[1]) {
-                    let inchValue: any = 0;
+                    let inchValue: number | string = 0;
                     if (calculateValue[1].charAt(1)) {
                         inchValue = parseInt(calculateValue[1].charAt(0), 10) + '.' + parseInt(calculateValue[1].charAt(1), 10);
-                        inchValue = Math.round(inchValue);
+                        inchValue = Math.round(Number(inchValue));
                     } else {
                         inchValue = calculateValue[1];
                     }
@@ -1890,15 +1997,15 @@ export class MeasureAnnotation {
     private convertPointToUnits(factor: number, value: number, unit: CalibrationUnit): string {
         let convertedValue: string;
         if (unit === 'ft_in') {
-            let calculateValue: any = Math.round((value * factor) * 100) / 100;
+            let calculateValue: number | string | string[] = Math.round((value * factor) * 100) / 100;
             if (calculateValue >= 12) {
                 calculateValue = (Math.round(calculateValue / 12 * 100) / 100).toString();
                 calculateValue = calculateValue.split('.');
                 if (calculateValue[1]) {
-                    let inchValue: any = 0;
+                    let inchValue: number | string = 0;
                     if (calculateValue[1].charAt(1)) {
                         inchValue = parseInt(calculateValue[1].charAt(0), 10) + '.' + parseInt(calculateValue[1].charAt(1), 10);
-                        inchValue = Math.round(inchValue);
+                        inchValue = Math.round(Number(inchValue));
                     } else {
                         inchValue = calculateValue[1];
                     }
@@ -1950,17 +2057,17 @@ export class MeasureAnnotation {
         return factor;
     }
 
-    private getStringifiedMeasure(measure: any): string {
+    private getStringifiedMeasure(measure: IMeasure): string {
         if (!isNullOrUndefined(measure)) {
-            measure.angle = JSON.stringify(measure.angle);
-            measure.area = JSON.stringify(measure.area);
-            measure.distance = JSON.stringify(measure.distance);
-            measure.volume = JSON.stringify(measure.volume);
+            setSerializedMember(measure, 'angle', JSON.stringify(measure.angle));
+            setSerializedMember(measure, 'area', JSON.stringify(measure.area));
+            setSerializedMember(measure, 'distance', JSON.stringify(measure.distance));
+            setSerializedMember(measure, 'volume', JSON.stringify(measure.volume));
         }
         return JSON.stringify(measure);
     }
 
-    private getRgbCode(colorString: string): any {
+    private getRgbCode(colorString: string): Object {
         // eslint-disable-next-line
         if (!colorString.match(/#([a-z0-9]+)/gi) && !colorString.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*(\d+(?:\.\d+)?))?\)$/)) {
             colorString = this.pdfViewer.annotationModule.nameToHash(colorString);
@@ -1978,12 +2085,12 @@ export class MeasureAnnotation {
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {MeasureShapeAnnotationBase} annotation - It describes about the annotation
      * @param {number} pageNumber - It describes about the page number
      * @private
-     * @returns {any} - any
+     * @returns {void} - void
      */
-    public saveImportedMeasureAnnotations(annotation: any, pageNumber: number): any {
+    public saveImportedMeasureAnnotations(annotation: MeasureShapeAnnotationBase, pageNumber: number): void {
         let annotationObject: IMeasureShapeAnnotation = null;
         let vertexPoints: IPoint[] = null;
         if (annotation.VertexPoints) {
@@ -2007,23 +2114,26 @@ export class MeasureAnnotation {
         }
         if (annotation.Bounds && annotation.EnableShapeLabel === true) {
             annotation.LabelBounds =
-             this.pdfViewer.annotationModule.inputElementModule.calculateLabelBoundsFromLoadedDocument(annotation.Bounds);
+             this.pdfViewer.annotationModule.inputElementModule.
+                 calculateLabelBoundsFromLoadedDocument(annotation.Bounds);
             annotation.LabelBorderColor = annotation.LabelBorderColor ? annotation.LabelBorderColor : annotation.StrokeColor;
             annotation.FontColor = annotation.FontColor ? annotation.FontColor : annotation.StrokeColor;
             annotation.LabelFillColor = annotation.LabelFillColor ? annotation.LabelFillColor : annotation.FillColor;
             annotation.FontSize = annotation.FontSize ? annotation.FontSize : 16;
             annotation.LabelSettings = annotation.LabelSettings ? annotation.LabelSettings : this.pdfViewer.shapeLabelSettings;
         }
-        annotation.allowedInteractions = annotation.AllowedInteractions ?
-            annotation.AllowedInteractions : this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
+        (annotation).allowedInteractions = annotation.AllowedInteractions ?
+            annotation.AllowedInteractions as AllowedInteraction[] :
+            this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation as
+                PdfAnnotationBaseModel) as AllowedInteraction[];
         annotation.AnnotationSettings = annotation.AnnotationSettings ?
             annotation.AnnotationSettings : this.pdfViewer.annotationModule.updateAnnotationSettings(annotation);
         annotation.Author = this.pdfViewer.annotationModule.updateAnnotationAuthor('measure', annotation.Subject, annotation);
         annotationObject = {
-            id: 'measure', shapeAnnotationType: annotation.ShapeAnnotationType, author: annotation.Author, allowedInteractions: annotation.allowedInteractions, modifiedDate: annotation.ModifiedDate, subject: annotation.Subject,
+            id: 'measure', shapeAnnotationType: annotation.ShapeAnnotationType, author: annotation.Author, allowedInteractions: (annotation).allowedInteractions, modifiedDate: annotation.ModifiedDate, subject: annotation.Subject,
             note: annotation.Note, strokeColor: annotation.StrokeColor, fillColor: annotation.FillColor,
             opacity: annotation.Opacity, thickness: annotation.Thickness, rectangleDifference: annotation.RectangleDifference,
-            borderStyle: annotation.BorderStyle, borderDashArray: annotation.BorderDashArray,
+            borderStyle: annotation.BorderStyle, borderDashArray: annotation.BorderDashArray as number[],
             rotateAngle: annotation.RotateAngle, isCloudShape: annotation.IsCloudShape,
             cloudIntensity: annotation.CloudIntensity, vertexPoints: vertexPoints,
             lineHeadStart: annotation.LineHeadStart, lineHeadEnd: annotation.LineHeadEnd, isLocked: annotation.IsLocked,
@@ -2032,28 +2142,31 @@ export class MeasureAnnotation {
             caption: annotation.Caption, captionPosition: annotation.CaptionPosition, calibrate: measureObject,
             leaderLength: annotation.LeaderLength, leaderLineExtension: annotation.LeaderLineExtension,
             leaderLineOffset: annotation.LeaderLineOffset, indent: annotation.Indent, annotName: annotation.AnnotName,
-            comments: this.pdfViewer.annotationModule.getAnnotationComments(annotation.Comments, annotation, annotation.Author),
+            comments: this.pdfViewer.annotationModule.getAnnotationComments(
+                annotation.Comments, annotation, annotation.Author),
             review: {state: annotation.State, stateModel: annotation.StateModel, modifiedDate: annotation.ModifiedDate,
                 author: annotation.Author},
             labelContent: annotation.LabelContent, enableShapeLabel: annotation.EnableShapeLabel, labelFillColor: annotation.LabelFillColor,
             labelBorderColor: annotation.LabelBorderColor, fontColor: annotation.FontColor, fontSize: annotation.FontSize,
-            labelBounds: annotation.LabelBounds, annotationSelectorSettings: this.getSettings(annotation),
+            labelBounds: annotation.LabelBounds as IRectangle, annotationSelectorSettings: this.getSettings(annotation),
             labelSettings: annotation.LabelSettings, annotationSettings: annotation.AnnotationSettings,
             customData: this.pdfViewer.annotation.getCustomData(annotation), isPrint: annotation.IsPrint,
-            isCommentLock: annotation.IsCommentLock, isAnnotationRotated: false, status: annotation.status,
-            annotationIndex: annotation.AnnotationIndex
+            isCommentLock: annotation.IsCommentLock, isAnnotationRotated: false,
+            status: annotation.status,
+            annotationIndex: annotation.AnnotationIndex,
+            layer: annotation.Layer
         };
         this.pdfViewer.annotationModule.storeAnnotations(pageNumber, annotationObject, '_annotations_shape_measure');
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {MeasureShapeAnnotationBase} annotation - It describes about the annotation
      * @param {number} pageNumber - It describes about the page number value
      * @private
-     * @returns {any} - any
+     * @returns {IMeasureShapeAnnotation} - IMeasureShapeAnnotation
      */
-    public updateMeasureAnnotationCollections(annotation: any, pageNumber: number): any {
-        let annotationObject: any = null;
+    public updateMeasureAnnotationCollections(annotation: MeasureShapeAnnotationBase, pageNumber: number): IMeasureShapeAnnotation {
+        let annotationObject: IMeasureShapeAnnotation = null;
         let vertexPoints: IPoint[] = null;
         if (annotation.VertexPoints) {
             vertexPoints = [];
@@ -2075,24 +2188,30 @@ export class MeasureAnnotation {
         }
         if (annotation.Bounds && annotation.EnableShapeLabel === true) {
             annotation.LabelBounds =
-             this.pdfViewer.annotationModule.inputElementModule.calculateLabelBoundsFromLoadedDocument(annotation.Bounds);
+             this.pdfViewer.annotationModule.inputElementModule.
+                 calculateLabelBoundsFromLoadedDocument(annotation.Bounds);
             annotation.LabelBorderColor = annotation.LabelBorderColor ? annotation.LabelBorderColor : annotation.StrokeColor;
             annotation.FontColor = annotation.FontColor ? annotation.FontColor : annotation.StrokeColor;
             annotation.LabelFillColor = annotation.LabelFillColor ? annotation.LabelFillColor : annotation.FillColor;
             annotation.FontSize = annotation.FontSize ? annotation.FontSize : 16;
-            const settings: any = this.pdfViewer.shapeLabelSettings;
-            const labelSettings: any =
+            const settings: IShapeLabelSettingsView = this.pdfViewer.shapeLabelSettings as IShapeLabelSettingsView;
+            const labelSettings: ILabelSettings =
              { borderColor: annotation.StrokeColor, fillColor: annotation.FillColor, fontColor: annotation.FontColor,
                  fontSize: annotation.FontSize, labelContent: annotation.LabelContent, labelHeight: settings.labelHeight,
                  labelWidth: settings.labelWidth, opacity: annotation.Opacity
              };
             annotation.LabelSettings = annotation.LabelSettings ? annotation.LabelSettings : labelSettings;
         }
-        annotation.allowedInteractions = annotation.AllowedInteractions ?
-            annotation.AllowedInteractions : this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
-        annotation.AnnotationSelectorSettings =
-        annotation.AnnotationSelectorSettings ? annotation.AnnotationSelectorSettings :
+        (annotation).allowedInteractions = annotation.AllowedInteractions ?
+            annotation.AllowedInteractions as AllowedInteraction[] :
+            this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation as
+                PdfAnnotationBaseModel) as AllowedInteraction[];
+        if (!annotation.AnnotationSelectorSettings) {
+            // `annotationSelectorSettingLoad` updates the viewer's selector settings and returns nothing,
+            // so a missing value stays unset.
             this.pdfViewerBase.annotationSelectorSettingLoad(annotation);
+            annotation.AnnotationSelectorSettings = undefined;
+        }
         annotation.AnnotationSettings = annotation.AnnotationSettings ?
             annotation.AnnotationSettings : { minWidth: 0, minHeight: 0,
                 // eslint-disable-next-line security/detect-object-injection
@@ -2104,7 +2223,7 @@ export class MeasureAnnotation {
         }
         annotationObject = {
             id: 'measure', shapeAnnotationType: annotation.ShapeAnnotationType, annotationIndex: annotation.AnnotationIndex,
-            author: annotation.Author, allowedInteractions: annotation.allowedInteractions,
+            author: annotation.Author, allowedInteractions: (annotation).allowedInteractions,
             modifiedDate: annotation.ModifiedDate, subject: annotation.Subject,
             note: annotation.Note, strokeColor: annotation.StrokeColor, fillColor: annotation.FillColor,
             opacity: annotation.Opacity, thickness: annotation.Thickness, rectangleDifference: annotation.RectangleDifference,
@@ -2117,16 +2236,18 @@ export class MeasureAnnotation {
             caption: annotation.Caption, captionPosition: annotation.CaptionPosition, calibrate: measureObject,
             leaderLength: annotation.LeaderLength, leaderLineExtension: annotation.LeaderLineExtension,
             leaderLineOffset: annotation.LeaderLineOffset, indent: annotation.Indent, annotationId: annotation.AnnotName,
-            comments: this.pdfViewer.annotationModule.getAnnotationComments(annotation.Comments, annotation, annotation.Author),
+            comments: this.pdfViewer.annotationModule.getAnnotationComments(
+                annotation.Comments, annotation, annotation.Author),
             review: {state: annotation.State, stateModel: annotation.StateModel, modifiedDate: annotation.ModifiedDate,
                 author: annotation.Author},
             labelContent: annotation.LabelContent, enableShapeLabel: annotation.EnableShapeLabel, labelFillColor: annotation.LabelFillColor,
             labelBorderColor: annotation.LabelBorderColor, fontColor: annotation.FontColor, fontSize: annotation.FontSize,
             labelBounds: annotation.LabelBounds, pageNumber: pageNumber, annotationSelectorSettings: annotation.AnnotationSelectorSettings,
-            labelSettings: annotation.labelSettings, annotationSettings: annotation.AnnotationSettings,
+            labelSettings: (annotation).labelSettings,
+            annotationSettings: annotation.AnnotationSettings,
             customData: this.pdfViewer.annotation.getCustomData(annotation), isPrint: annotation.IsPrint,
             isCommentLock: annotation.IsCommentLock
-        };
+        } as IMeasureShapeAnnotation;
         return annotationObject;
     }
 
@@ -2134,17 +2255,19 @@ export class MeasureAnnotation {
      * This method used to add annotations with using program.
      *
      * @param {AnnotationType} annotationType - It describes the annotation type
-     * @param {any} annotationObject - It describes type of annotation object
+     * @param {DistanceSettings} annotationObject - It describes type of annotation object
      * @param {IPoint} offset - It describes about the annotation bounds or location
      * @returns {object} - object
      * @private
      */
-    public updateAddAnnotationDetails(annotationType: AnnotationType, annotationObject: any, offset: IPoint): Object
+    public updateAddAnnotationDetails(annotationType: AnnotationType, annotationObject: IMeasureAddAnnotationOptions,
+                                      offset: IPoint): Object
     {
         //Creating new object if annotationObject is null
         if (!annotationObject)
         {
-            annotationObject = { offset: { x: 10, y: 10}, pageNumber: 0, width: undefined, height: undefined};
+            annotationObject = { offset: { x: 10, y: 10}, pageNumber: 0, width: undefined,
+                height: undefined};
             offset = annotationObject.offset;
         }
         else if (!annotationObject.offset)
@@ -2152,14 +2275,14 @@ export class MeasureAnnotation {
         else
         {offset = annotationObject.offset; }
         //Initialize the annotation settings
-        let annotationSelectorSettings: any = null;
-        let allowedInteractions: any = null;
-        let annotationSettings: any = null;
+        let annotationSelectorSettings: AnnotationSelectorSettingsModel = null;
+        let allowedInteractions: AllowedInteraction[] = null;
+        let annotationSettings: AnnotationSettingsModel = null;
         let measureAnnotationType: string = '';
         let shapeAnnotationType: string = '';
         let subject: string = '';
         let isArrow: boolean = false;
-        let vertexPoints: any = [];
+        let vertexPoints: IPoint[] = [];
         //Creating the CurrentDate and Annotation name
         const currentDateString: string = this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTime();
         const annotationName: string = this.pdfViewer.annotation.createGUID();
@@ -2178,9 +2301,9 @@ export class MeasureAnnotation {
             isArrow = true;
             if (annotationObject.vertexPoints)
             {
-                vertexPoints = annotationObject.vertexPoints;
+                vertexPoints = annotationObject.vertexPoints as IPoint[];
                 if (vertexPoints.length === 1) {
-                    const createVertexPoint: any = {
+                    const createVertexPoint: IPoint = {
                         x: vertexPoints[0].x + 100,
                         y: vertexPoints[0].y
                     };
@@ -2189,8 +2312,12 @@ export class MeasureAnnotation {
             }
             else
             {vertexPoints = [{x: offset.x, y: offset.y}, {x: offset.x + 100, y: offset.y}]; }
-            annotationObject.width = annotationObject.width ? annotationObject.width : 1;
-            annotationObject.height = annotationObject.height ? annotationObject.height : 1;
+            annotationObject.width =
+                annotationObject.width ?
+                    annotationObject.width : 1;
+            annotationObject.height =
+                annotationObject.height ?
+                    annotationObject.height : 1;
         }
         else if (annotationType === 'Perimeter')
         {
@@ -2207,9 +2334,9 @@ export class MeasureAnnotation {
             isArrow = true;
             if (annotationObject.vertexPoints)
             {
-                vertexPoints = annotationObject.vertexPoints;
+                vertexPoints = annotationObject.vertexPoints as IPoint[];
                 if (vertexPoints.length === 1) {
-                    let createVertexPoint: any = {
+                    let createVertexPoint: IPoint = {
                         x: vertexPoints[0].x + 85,
                         y: vertexPoints[0].y
                     };
@@ -2225,8 +2352,12 @@ export class MeasureAnnotation {
             {vertexPoints = [{ x: offset.x, y: offset.y},
                 { x: offset.x + 85, y: offset.y},
                 { x: offset.x + 86, y: offset.y + 62}]; }
-            annotationObject.width = annotationObject.width ? annotationObject.width : 1;
-            annotationObject.height = annotationObject.height ? annotationObject.height : 1;
+            annotationObject.width =
+                annotationObject.width ?
+                    annotationObject.width : 1;
+            annotationObject.height =
+                annotationObject.height ?
+                    annotationObject.height : 1;
         }
         else if (annotationType === 'Area')
         {
@@ -2242,9 +2373,9 @@ export class MeasureAnnotation {
             subject = this.pdfViewer.rectangleSettings.subject !== '' ? this.pdfViewer.rectangleSettings.subject : this.pdfViewer.annotationSettings.subject !== '' ? this.pdfViewer.annotationSettings.subject : 'Area calculation';
             if (annotationObject.vertexPoints)
             {
-                vertexPoints = annotationObject.vertexPoints;
+                vertexPoints = annotationObject.vertexPoints as IPoint[];
                 if (vertexPoints.length === 1) {
-                    let createVertexPoint: any = {
+                    let createVertexPoint: IPoint = {
                         x: vertexPoints[0].x + 88,
                         y: vertexPoints[0].y - 1
                     };
@@ -2262,8 +2393,12 @@ export class MeasureAnnotation {
                 { x: offset.x + 88, y: offset.y - 1},
                 { x: offset.x + 89, y: offset.y + 53},
                 { x: offset.x, y: offset.y}]; }
-            annotationObject.width = annotationObject.width ? annotationObject.width : 1;
-            annotationObject.height = annotationObject.height ? annotationObject.height : 1;
+            annotationObject.width =
+                annotationObject.width ?
+                    annotationObject.width : 1;
+            annotationObject.height =
+                annotationObject.height ?
+                    annotationObject.height : 1;
         }
         else if (annotationType === 'Radius')
         {
@@ -2277,8 +2412,12 @@ export class MeasureAnnotation {
             measureAnnotationType = 'PolygonRadius';
             shapeAnnotationType = 'Circle';
             subject = this.pdfViewer.circleSettings.subject !== '' ? this.pdfViewer.circleSettings.subject : this.pdfViewer.annotationSettings.subject !== '' ? this.pdfViewer.annotationSettings.subject : 'Radius calculation';
-            annotationObject.width = annotationObject.width ? annotationObject.width : 100;
-            annotationObject.height = annotationObject.height ? annotationObject.height : 100;
+            annotationObject.width =
+                annotationObject.width ?
+                    annotationObject.width : 100;
+            annotationObject.height =
+                annotationObject.height ?
+                    annotationObject.height : 100;
             vertexPoints = null;
         }
         else if (annotationType === 'Volume')
@@ -2295,9 +2434,9 @@ export class MeasureAnnotation {
             subject =  this.pdfViewer.polygonSettings.subject !== '' ? this.pdfViewer.polygonSettings.subject : this.pdfViewer.annotationSettings.subject !== '' ? this.pdfViewer.annotationSettings.subject : 'Volume calculation';
             if (annotationObject.vertexPoints)
             {
-                vertexPoints = annotationObject.vertexPoints;
+                vertexPoints = annotationObject.vertexPoints as IPoint[];
                 if (vertexPoints.length === 1) {
-                    let createVertexPoint: any = {
+                    let createVertexPoint: IPoint = {
                         x: vertexPoints[0].x,
                         y: vertexPoints[0].y + 109
                     };
@@ -2322,8 +2461,12 @@ export class MeasureAnnotation {
                 { x: offset.x + 120, y: offset.y + 109},
                 { x: offset.x + 120, y: offset.y - 1},
                 { x: offset.x, y: offset.y}]; }
-            annotationObject.width = annotationObject.width ? annotationObject.width : 1;
-            annotationObject.height = annotationObject.height ? annotationObject.height : 1;
+            annotationObject.width =
+                annotationObject.width ?
+                    annotationObject.width : 1;
+            annotationObject.height =
+                annotationObject.height ?
+                    annotationObject.height : 1;
         }
         annotationSettings.isLock = annotationObject.isLock ? annotationObject.isLock : annotationSettings.isLock;
         annotationSettings.minHeight = annotationObject.minHeight ? annotationObject.minHeight : annotationSettings.minHeight;
@@ -2338,13 +2481,16 @@ export class MeasureAnnotation {
             this.pdfViewer.measurementSettings.displayUnit.toLowerCase() : 'in';
         const scaleRatioVal: number = this.pdfViewer.measurementSettings.scaleRatio ?
             this.pdfViewer.measurementSettings.scaleRatio : 1;
-        const depthVal: number = annotationObject.depth ? annotationObject.depth : this.pdfViewer.measurementSettings.depth
-            ? this.pdfViewer.measurementSettings.depth : 96;
-        const values: any = {
+        const measureAnnotationObject: IMeasureAddAnnotationOptions = annotationObject;
+        const measureAnnotation: IMeasureAddAnnotationOptions = annotationObject;
+        const depthVal: number = measureAnnotation.depth ? measureAnnotation.depth :
+            this.pdfViewer.measurementSettings.depth
+                ? this.pdfViewer.measurementSettings.depth : 96;
+        const values: ICurrentValues = {
             depth: depthVal,
             factor: this.getFactor(convUnit),
             ratio: scaleRatioVal,
-            unit: dispUnit
+            unit: dispUnit as CalibrationUnit
         };
         let notes: string = '';
         if (vertexPoints || annotationType === 'Radius' || annotationType === 'Volume')
@@ -2389,10 +2535,14 @@ export class MeasureAnnotation {
             }
         }
         //Converting points model into vertex property
-        if (vertexPoints)
-        {vertexPoints = this.pdfViewer.annotation.getVertexPointsXY(vertexPoints); }
+        // The annotation model stores the vertex points with the server casing (X, Y); null when there are none.
+        let annotationVertexPoints: AnnotPoint[] = null;
+        if (vertexPoints) {
+            const convertedVertexPoints: IPointBase[] = this.pdfViewer.annotation.getVertexPointsXY(vertexPoints);
+            annotationVertexPoints = convertedVertexPoints;
+        }
         //Creating Annotation objects with it's proper properties
-        const measureShapeAnnotation: any = [];
+        const measureShapeAnnotation: MeasureShapeAnnotationBase[] = [];
         let borderDashArray: number[] = [];
         if (this.pdfViewer.annotation.isBorderStyleSupported(annotationType)) {
             borderDashArray = this.pdfViewer.annotation.getBorderDashArray(annotationObject.borderDashArray);
@@ -2413,7 +2563,7 @@ export class MeasureAnnotation {
         ) {
             borderStyle = 'Solid';
         }
-        const shape: any = {
+        const shape: MeasureShapeAnnotationBase = {
             AllowedInteractions: annotationObject.allowedInteractions ? annotationObject.allowedInteractions : allowedInteractions,
             AnnotName: annotationName,
             AnnotType: 'shape_measure',
@@ -2423,9 +2573,9 @@ export class MeasureAnnotation {
             Author: annotationObject.author ? annotationObject.author : 'Guest',
             BorderDashArray: borderDashArray ? borderDashArray : [],
             BorderStyle: borderStyle,
-            Bounds: {X: offset.x, Y: offset.y, Width: annotationObject.width, Height: annotationObject.height,
+            Bounds: {X: offset.x, Y: offset.y, Width: measureAnnotationObject.width, Height: measureAnnotationObject.height,
                 Left: offset.x, Top: offset.y, Location: {X: offset.x, Y: offset.y},
-                Size: {Height: annotationObject.height, IsEmpty: false, Width: annotationObject.width}},
+                Size: {Height: measureAnnotationObject.height, IsEmpty: false, Width: measureAnnotationObject.width}},
             Calibrate: {
                 Area: [{ConversionFactor: 1, Denominator: 100, FormatDenominator: false, FractionalType: 'D', Unit: 'sq ' + dispUnit}],
                 Depth: depthVal,
@@ -2434,12 +2584,12 @@ export class MeasureAnnotation {
                 TargetUnitConversion: 0,
                 Volume: null,
                 X : [{ConversionFactor: this.getFactor(convUnit), Denominator: 100, FormatDenominator: false, FractionalType: 'D', Unit: dispUnit}]
-            },
+            } as Measure,
             Caption: true,
             CaptionPosition: 'Top',
-            CloudIntensity: this.pdfViewer.annotation.getCloudIntensity(annotationObject.cloudIntensity),
+            CloudIntensity: this.pdfViewer.annotation.getCloudIntensity(measureAnnotationObject.cloudIntensity),
             Comments: null,
-            CustomData: annotationObject.customData ? annotationObject.customData : null,
+            CustomData: measureAnnotationObject.customData ? measureAnnotationObject.customData : null,
             CreatedDate: currentDateString,
             EnableShapeLabel: false,
             ExistingCustomData: null,
@@ -2452,15 +2602,15 @@ export class MeasureAnnotation {
             IsLocked : annotationObject.isLock ? annotationObject.isLock : false,
             IsPrint: !isNullOrUndefined(annotationObject.isPrint) ? annotationObject.isPrint : true,
             LabelBorderColor: null,
-            LabelBounds: {X: 0, Y: 0, Width: 0, Height: 0},
+            LabelBounds: {X: 0, Y: 0, Width: 0, Height: 0} as AnnotBounds,
             LabelContent: null,
             LabelFillColor: null,
             LabelSettings: null,
-            LeaderLength: !isNullOrUndefined(annotationObject.leaderLength) ? annotationObject.leaderLength : 40,
+            LeaderLength: !isNullOrUndefined(measureAnnotationObject.leaderLength) ? measureAnnotationObject.leaderLength : 40,
             LeaderLineExtension: 0,
             LeaderLineOffset : 0,
-            LineHeadStart: annotationObject.lineHeadStartStyle ? annotationObject.lineHeadStartStyle : isArrow ? 'ClosedArrow' : 'None',
-            LineHeadEnd: annotationObject.lineHeadEndStyle ? annotationObject.lineHeadEndStyle : isArrow ? 'ClosedArrow' : 'None',
+            LineHeadStart: measureAnnotationObject.lineHeadStartStyle ? measureAnnotationObject.lineHeadStartStyle : isArrow ? 'ClosedArrow' : 'None',
+            LineHeadEnd: measureAnnotationObject.lineHeadEndStyle ? measureAnnotationObject.lineHeadEndStyle : isArrow ? 'ClosedArrow' : 'None',
             ModifiedDate: '',
             Note: notes,
             Opacity: !isNullOrUndefined(annotationObject.opacity) ? annotationObject.opacity : 1,
@@ -2473,10 +2623,10 @@ export class MeasureAnnotation {
             StrokeColor: annotationObject.strokeColor ? annotationObject.strokeColor : '#ff0000',
             Subject: annotationObject.subject ? annotationObject.subject : subject,
             Thickness: annotationObject.thickness ? annotationObject.thickness : 1,
-            VertexPoints : vertexPoints
-        };
+            VertexPoints : annotationVertexPoints
+        } as MeasureShapeAnnotationBase;
         //Adding the annotation object to an array and return it
-        const ratioString: any = shape.Calibrate.Ratio.split('=').map((ratioString: any) => ratioString.trim());
+        const ratioString: string[] = shape.Calibrate.Ratio.split('=').map((ratioString: string) => ratioString.trim());
         const [srcValueStr, unit] = ratioString[0].split(' ');
         const [destValueStr, displayUnit] = ratioString[1].split(' ');
         const destValue: number = parseFloat(destValueStr);
@@ -2484,8 +2634,8 @@ export class MeasureAnnotation {
         const srcValue: number = parseFloat(srcValueStr);
         const scaleRatio: MeasurementScaleRatio = {
             annotName: shape.AnnotName,
-            displayUnit: displayUnit,
-            unit: unit,
+            displayUnit: displayUnit as CalibrationUnit,
+            unit: unit as CalibrationUnit,
             ratio: destValue / srcValue,
             destValue: destValue,
             srcValue: srcValue,
@@ -2514,24 +2664,29 @@ export class MeasureAnnotation {
     }
     /**
      * Prepare measure annotation for XFDF export by applying save transformations
-     * @param {any} annotation - annotation object
+     * @param {IMeasureShapeAnnotation} annotation - annotation object
      * @private
      * @returns {void}
      */
-    public stringifyMeasureAnnotation(annotation: any): void {
-        annotation.bounds = JSON.stringify(this.pdfViewer.annotation.getBounds(annotation.bounds, annotation.pageIndex));
+    public stringifyMeasureAnnotation(annotation: IMeasureShapeAnnotation): void {
+        // The stored measure annotation carries the page index of its drawing object.
+        const pageLocated: { annotName?: string; pageIndex?: number } = annotation;
+        const pageIndex: number = pageLocated.pageIndex;
+        setSerializedMember(annotation, 'bounds', JSON.stringify(this.pdfViewer.annotation.getBounds(annotation.bounds, pageIndex)));
         const strokeColorString: string = annotation.strokeColor;
         annotation.strokeColor = JSON.stringify(this.getRgbCode(strokeColorString));
         const fillColorString: string = annotation.fillColor;
         annotation.fillColor = JSON.stringify(this.getRgbCode(fillColorString));
-        annotation.vertexPoints = JSON.stringify(this.pdfViewer.annotation.getVertexPoints(annotation.vertexPoints, annotation.pageIndex));
+        setSerializedMember(annotation, 'vertexPoints',
+                            JSON.stringify(this.pdfViewer.annotation. getVertexPoints(annotation.vertexPoints, pageIndex)));
         if (annotation.rectangleDifference !== null) {
-            annotation.rectangleDifference = JSON.stringify(annotation.rectangleDifference);
+            setSerializedMember(annotation, 'rectangleDifference', JSON.stringify(annotation.rectangleDifference));
         }
-        annotation.calibrate = this.getStringifiedMeasure(annotation.calibrate);
+        setSerializedMember(annotation, 'calibrate', this.getStringifiedMeasure(annotation.calibrate));
         if (annotation.enableShapeLabel === true) {
-            annotation.labelBounds = JSON.stringify(this.pdfViewer.annotationModule.inputElementModule.calculateLabelBounds(
-                JSON.parse(annotation.bounds), annotation.pageIndex));
+            setSerializedMember(annotation, 'labelBounds',
+                                JSON.stringify(this.pdfViewer.annotationModule.inputElementModule. calculateLabelBounds(
+                                    JSON.parse(String(annotation.bounds)), pageIndex)));
             const labelFillColorString: string = annotation.labelFillColor;
             annotation.labelFillColor = JSON.stringify(this.getRgbCode(labelFillColorString));
             const labelBorderColorString: string = annotation.labelBorderColor;

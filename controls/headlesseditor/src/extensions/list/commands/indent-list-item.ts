@@ -43,6 +43,7 @@ export const indentListItemCommand: PMCommandInternal<void> = {
         if (!itemType) { return false; }
         return pmSinkListItem(itemType)(pmState);
     },
+
     execute(ctx: PMCommandContext): void {
         const pmState: PMEditorState = ctx.pmState;
         const itemType: PMNodeType | null = getListItemType(pmState);

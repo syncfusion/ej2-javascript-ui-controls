@@ -11,12 +11,16 @@ import { FeatureId } from '../../core/registry/feature-registry';
 import { OpenXmlAttribute } from '../../core/xml/model';
 const STYLES_WITH_EFFECTS: FeatureId = featureId('styles-with-effects');
 /**
+ * `[MS-DOCX]` §2.1.1 stylesWithEffects relationship.
+ *
  * @private
- * `[MS-DOCX]` §2.1.1 stylesWithEffects relationship. */
+ */
 export const STYLES_WITH_EFFECTS_RELATIONSHIP_TYPE: string = 'http://schemas.microsoft.com/office/2007/relationships/stylesWithEffects';
 /**
+ * `[MS-DOCX]` stylesWithEffects content type (ooxmlsdk StylesWithEffectsPart).
+ *
  * @private
- * `[MS-DOCX]` stylesWithEffects content type (ooxmlsdk StylesWithEffectsPart). */
+ */
 export const STYLES_WITH_EFFECTS_CONTENT_TYPE: string = 'application/vnd.ms-word.stylesWithEffects+xml';
 /**
  * @private
@@ -130,17 +134,19 @@ function loadStylesWithEffectsPart(part: PackagePart | undefined): StylesWithEff
 }
 let stylesWithEffectsRegistered: boolean = false;
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetStylesWithEffectsFeatureForTests(): void {
     stylesWithEffectsRegistered = false;
 }
 /**
+ * Register the stylesWithEffects package-part handler. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register the stylesWithEffects package-part handler. Idempotent.
  */
 export function registerStylesWithEffectsFeature(): void {
     if (stylesWithEffectsRegistered) {

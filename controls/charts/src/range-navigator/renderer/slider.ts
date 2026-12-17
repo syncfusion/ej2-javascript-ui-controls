@@ -46,7 +46,19 @@ export class RangeSlider {
     public sliderY: number;
     /** @private */
     public isIOS: boolean;
-
+    // PERF: cache the (points, start, end) → selectedData slice.
+    // The slider's triggerEvent is called on every mouse-move during
+    // a drag (60+ times per second). The cached array reference is
+    // returned in O(1) on a hit; a miss is O(log N + K) via the
+    // in-place binary-search slice. Reference-equality of `points`
+    // is sufficient because `points` is only reassigned when the
+    // underlying dataSource changes (initial bind, addPoint,
+    // setData), and those paths already invalidate the cache by
+    // reassigning `this.points`.
+    private _lastSelectedPoints: DataPoint[] | null = null;
+    private _lastSelectedStart: number | null = null;
+    private _lastSelectedEnd: number | null = null;
+    private _lastSelectedData: DataPoint[] | null = null;
     constructor(range: RangeNavigator) {
         this.control = range;
         this.points = [];
@@ -265,21 +277,131 @@ export class RangeSlider {
      */
     public triggerEvent(range: VisibleRangeModel): void {
         const xAxis: Axis = this.control.chartSeries.xAxis;
+        // Always use the axis valueType, not the control's valueType
         const valueType: RangeValueType = xAxis.valueType as RangeValueType;
+        // Use currentStart/currentEnd if available, otherwise use component's startValue/endValue
+        const start: number = isFinite(this.currentStart) ? this.currentStart : this.control.startValue;
+        const end: number = isFinite(this.currentEnd) ? this.currentEnd : this.control.endValue;
         const argsData: IChangedEventArgs = {
             cancel: false,
-            start: valueType === 'DateTime' ? new Date(this.currentStart) : valueType === 'DateTimeCategory' ? this.currentStart :
-                (valueType === 'Logarithmic' ? Math.pow(xAxis.logBase, this.currentStart) : this.currentStart),
-            end: valueType === 'DateTime' ? new Date(this.currentEnd) :  valueType === 'DateTimeCategory' ? this.currentEnd :
-                (valueType === 'Logarithmic' ? Math.pow(xAxis.logBase, this.currentEnd) : this.currentEnd),
+            start: valueType === 'DateTime' ? new Date(start) : valueType === 'DateTimeCategory' ? start :
+                (valueType === 'Logarithmic' ? Math.pow(xAxis.logBase, start) : start),
+            end: valueType === 'DateTime' ? new Date(end) :  valueType === 'DateTimeCategory' ? end :
+                (valueType === 'Logarithmic' ? Math.pow(xAxis.logBase, end) : end),
             name: 'changed',
-            selectedData: getExactData(this.points, this.currentStart, this.currentEnd),
+            selectedData: this.getSelectedDataSlice(this.currentStart, this.currentEnd),
             zoomPosition: (this.control.enableRtl ? range.max - this.currentEnd :
                 this.currentStart - range.min) / range.delta,
             zoomFactor: (this.currentEnd - this.currentStart) / range.delta,
             selectedPeriod: this.selectedPeriod ? this.selectedPeriod : ''
         };
         this.control.trigger('changed', argsData);
+    }
+
+    /**
+     * Returns the sub-range of `this.points` whose xValue is in
+     * [start, end]. Caches the result on the slider instance so
+     * that repeated calls with the same (points, start, end) tuple
+     * are answered in O(1) instead of paying an O(N) filter on
+     * every slider mouse-move event.
+     *
+     * The `this.points` array is sorted ascending by `xValue` (the
+     * Range Navigator's `dataManagerSuccess` path sorts it once),
+     * so the slice bounds are located with two binary searches
+     * instead of a linear walk. The returned array is the
+     * positional slice of the existing `DataPoint` references, so
+     * consumers that read `point.x` / `point.y` see the same
+     * values as the prior `getExactData` helper.
+     *
+     * @param {number} start - Inclusive lower bound on xValue.
+     * @param {number} end - Inclusive upper bound on xValue.
+     * @returns {DataPoint[]} - The slice, possibly empty.
+     * @private
+     */
+    private getSelectedDataSlice(start: number, end: number): DataPoint[] {
+        // PERF: cache hit short-circuit. Mouse-move-driven drag
+        // events fire triggerEvent many times per second with the
+        // same (points, start, end) until the next pointer position
+        // is processed. Returning the prior slice avoids the
+        // O(N) filter on every event.
+        if (this._lastSelectedPoints === this.points
+            && this._lastSelectedStart === start
+            && this._lastSelectedEnd === end
+            && this._lastSelectedData) {
+            return this._lastSelectedData;
+        }
+        const points: DataPoint[] = this.points || [];
+        const len: number = points.length;
+        // Empty / out-of-order fallback: match the original
+        // getExactData helper's behaviour (linear walk) for any
+        // case where the binary search precondition (sorted by
+        // xValue) does not hold, e.g. consumer-supplied data
+        // without a pre-sort. With 0/1 points there is nothing to
+        // search anyway.
+        if (len <= 1) {
+            const fallback: DataPoint[] = getExactData(points, start, end);
+            this._lastSelectedPoints = points;
+            this._lastSelectedStart = start;
+            this._lastSelectedEnd = end;
+            this._lastSelectedData = fallback;
+            return fallback;
+        }
+        // Verify the sort precondition cheaply: compare the first
+        // and last xValue. If the array is not sorted ascending,
+        // fall back to the linear walk to preserve correctness.
+        const first: number = points[0].xValue as number;
+        const last: number = points[len - 1].xValue as number;
+        if (first > last) {
+            const fallback: DataPoint[] = getExactData(points, start, end);
+            this._lastSelectedPoints = points;
+            this._lastSelectedStart = start;
+            this._lastSelectedEnd = end;
+            this._lastSelectedData = fallback;
+            return fallback;
+        }
+        // Binary-search lower bound: first index `lo` such that
+        // points[lo].xValue >= start.
+        let lo: number = 0;
+        let hi: number = len;
+        while (lo < hi) {
+            const mid: number = (lo + hi) >> 1;
+            if ((points[mid as number].xValue as number) < start) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        const loIdx: number = lo;
+        if (loIdx >= len) {
+            // No row has xValue >= start. The result is an empty
+            // slice; the original getExactData returns []. Cache
+            // and return it.
+            this._lastSelectedPoints = points;
+            this._lastSelectedStart = start;
+            this._lastSelectedEnd = end;
+            this._lastSelectedData = [];
+            return [];
+        }
+        // Binary-search upper bound within [loIdx, len) for the
+        // first index with xValue > end.
+        hi = len;
+        while (lo < hi) {
+            const mid: number = (lo + hi) >> 1;
+            if ((points[mid as number].xValue as number) > end) {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        // `hi` is the first index with xValue > end, so the
+        // inclusive last in-range index is hi - 1. The slice
+        // [loIdx, hi) is the correct contiguous sub-range.
+        const slice: DataPoint[] = points.slice(loIdx, hi);
+        this._lastSelectedPoints = points;
+        this._lastSelectedStart = start;
+        this._lastSelectedEnd = end;
+        this._lastSelectedData = slice;
+        return slice;
     }
 
     /**
@@ -402,6 +524,19 @@ export class RangeSlider {
         this.previousMoveX = this.control.mouseDownX;
     }
     /**
+     * Sets the thumb fill, skipping sliders whose thumb is not rendered.
+     *
+     * @param {Element} slider - The slider group.
+     * @param {string} color - The fill color.
+     * @returns {void}
+     */
+    private setThumbFill(slider: Element, color: string): void {
+        const thumb: Element = slider && (slider.childNodes[2] as Element);
+        if (thumb) {
+            thumb.setAttribute('fill', color);
+        }
+    }
+    /**
      * To get the current slider element.
      *
      * @param {string} id - The id of the slider element.
@@ -410,16 +545,16 @@ export class RangeSlider {
     private getCurrentSlider(id: string): string | null {
         const hoverColor: string = this.control.themeStyle.thumbHoverColor;
         if (id.indexOf(this.elementId + '_LeftSlider') > -1) {
-            (this.leftSlider.childNodes[2] as Element).setAttribute('fill', hoverColor);
+            this.setThumbFill(this.leftSlider, hoverColor);
             return 'Left';
         } else if (id.indexOf(this.elementId + '_RightSlider') > -1) {
-            (this.rightSlider.childNodes[2] as Element).setAttribute('fill', hoverColor);
+            this.setThumbFill(this.rightSlider, hoverColor);
             return 'Right';
         } else if (id.indexOf(this.elementId + '_SelectedArea') > -1) {
             return 'Middle';
         } else if (id.indexOf('UnSelectedArea') > -1) {
-            (this.leftSlider.childNodes[2] as Element).setAttribute('fill', this.thumbColor);
-            (this.rightSlider.childNodes[2] as Element).setAttribute('fill', this.thumbColor);
+            this.setThumbFill(this.leftSlider, this.thumbColor);
+            this.setThumbFill(this.rightSlider, this.thumbColor);
             return 'UnSelectedArea';
         } else if (id.indexOf(this.elementId + '_AxisLabel_') > -1 && (this.control.valueType === 'DateTime' || this.control.valueType === 'DateTimeCategory')) {
             this.labelIndex = +id.substring(id.lastIndexOf('_') + 1 , id.length);
@@ -428,8 +563,8 @@ export class RangeSlider {
             this.labelIndex = +id.substring(id.lastIndexOf('_') + 1 , id.length);
             return 'secondLevelLabels';
         } else {
-            (this.leftSlider.childNodes[2] as Element).setAttribute('fill', this.thumbColor);
-            (this.rightSlider.childNodes[2] as Element).setAttribute('fill', this.thumbColor);
+            this.setThumbFill(this.leftSlider, this.thumbColor);
+            this.setThumbFill(this.rightSlider, this.thumbColor);
             if (this.control.periodSelectorModule) {
                 this.control.periodSelectorModule.triggerChange = true;
             }

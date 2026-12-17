@@ -1,10 +1,20 @@
-import { Component, Property, INotifyPropertyChanged, NotifyPropertyChanges, Event, Observer, ModuleDeclaration, ChildProperty, classList, Complex, formatUnit, updateCSSText } from '@syncfusion/ej2-base';import { isNullOrUndefined, L10n, EmitType, Browser, initializeTelemetry, initializeTelemetryFeature } from '@syncfusion/ej2-base';import { Save } from '@syncfusion/ej2-file-utils';import { DocumentChangeEventArgs, ViewChangeEventArgs, ZoomFactorChangeEventArgs, StyleType, BeforePaneSwitchEventArgs, LayoutType, FormFieldFillEventArgs, FormFieldData, WebMcpTool, WebMcpToolExecuteEventArgs } from './index';import { SelectionChangeEventArgs, RequestNavigateEventArgs, ContentChangeEventArgs, DocumentEditorKeyDownEventArgs, CustomContentMenuEventArgs, BeforeOpenCloseCustomContentMenuEventArgs, CommentDeleteEventArgs, RevisionActionEventArgs, BeforeFileOpenArgs, CommentActionEventArgs, XmlHttpRequestEventArgs, XmlHttpRequestHandler } from './index';import { Dictionary, WStyle, DocumentCanvasElement, SelectionWidgetInfo, Widget, BlockWidget } from '@syncfusion/ej2-docx-renderer';import { LayoutViewer, PageLayoutViewer, WebLayoutViewer } from './index';import { Print, SearchResultsChangeEventArgs, BulletsAndNumberingDialog  } from './index';import { BodyWidget, CheckBoxFormField, CommentCharacterElementBox, CommentElementBox, ContentControl, DocxRenderer, DropDownFormField, ElementBox, FieldElementBox, FootNoteWidget, HeaderFooterWidget, HeaderFooters, IWidget, ImageElementBox, LineWidget, Page, PageLayoutHelper, ParagraphWidget, SfdtReader, TextElementBox, TextFormField, WebLayoutHelper } from '@syncfusion/ej2-docx-renderer';import { WSectionFormat, WParagraphFormat, WCharacterFormat, BookmarkElementBox } from '@syncfusion/ej2-docx-renderer';import { Selection } from './index';import { TextPosition, CollaborativeEditingEventArgs, ContextElementInfo } from './index';import { Editor, EditorHistory } from './index';import { WStyles, TextFormFieldInfo, CheckBoxFormFieldInfo, DropDownFormFieldInfo, WParagraphStyle, WList, WCharacterStyle, ExternalFontInfo} from '@syncfusion/ej2-docx-renderer';import { Search } from './index';import { OptionsPane } from './index';import { XmlPane } from './index';import { WordExport } from './index';import { TextExport } from './index';import { FormatType, PageFitType, DialogType, FormattingExceptions, CheckboxSymbolOptions, CompatibilityMode } from './index';import { ContextMenu } from './index';import { ImageResizer } from './index';import { SfdtExport } from './index';import { HyperlinkDialog, TableDialog, BookmarkDialog, StylesDialog, TableOfContentsDialog } from './index';import { PageSetupDialog, ParagraphDialog, ListDialog, StyleDialog, FontDialog } from './index';import { TablePropertiesDialog, BordersAndShadingDialog, CellOptionsDialog, TableOptionsDialog, NotesDialog } from './index';import { SpellChecker } from './implementation/spell-check/spell-checker';import { SpellCheckDialog } from './implementation/dialogs/spellCheck-dialog';import { SectionFormatProperties, DocumentHelper, listsProperty, abstractListsProperty } from './index';import { PasteOptions } from './index';import { CommentReviewPane, CheckBoxFormFieldDialog, CollaborativeEditing, Operation, ProtectionInfo, BaseHistoryInfo, CollaborativeEditingHandler, ActionInfo, CommentPane, CommentView, HelperMethods } from './implementation/index';import { TextFormFieldDialog } from './implementation/dialogs/form-field-text-dialog';import { DropDownFormFieldDialog } from './implementation/dialogs/form-field-drop-down-dialog';import { FormFillingMode, TrackChangeEventArgs, ServiceFailureArgs, ImageFormat, ProtectionType, ContentControlInfo, ServerActionType, CommentInfo, CommentProperties, BaselineAlignment, contentChangeEvent, trackChanges, documentChangeEvent, selectionChangeEvent, internalZoomFactorChange, zoomFactorChangeEvent, internalOptionPaneChange, beforeFieldFillEvent, afterFieldFillEvent, beforecontentControlFillEvent, viewChangeEvent, internalviewChangeEvent, customContextMenuSelectEvent, customContextMenuBeforeOpenEvent, beforeXmlHttpRequestSend, internalDocumentEditorSettingsChange, aftercontentControlFillEvent, serviceFailureEvent, documentLoadFailedEvent } from './base/index';import { TrackChangesPane } from './implementation/track-changes/track-changes-pane';import { Revision, RevisionCollection } from './implementation/track-changes/track-changes';import { DocxRevision, RevisionBase, WRowFormat } from '@syncfusion/ej2-docx-renderer';import { Optimized, Regular, CharacterFormatProperties, ParagraphFormatProperties} from '@syncfusion/ej2-docx-renderer';import { ColumnsDialog } from './implementation/dialogs/columns-dialog';import { ZipArchiveItem, ZipArchive } from '@syncfusion/ej2-compression';import { Ruler } from './implementation/ruler/index';import { TabDialog } from './implementation/dialogs/tab-dialog';import { RulerHelper } from './implementation/utility/dom-util';import { ColorPickerModel } from '@syncfusion/ej2-inputs';import { MentionModel } from '@syncfusion/ej2-dropdowns';import { DatePickerDialog } from './implementation/dialogs/datepicker-dialog';import { ContentControlPropertiesDialog } from './implementation/dialogs/content-control-properties-dialog';import { PicContentControlDialog } from './implementation/dialogs/pic-contentControl-dialog';import { DialogUtility, hideSpinner, showSpinner, OpenEventArgs } from '@syncfusion/ej2-popups';import { BeforePasteEventArgs, Comment, ContentControlFillEventArgs, DocumentLoadFailedEventArgs, registerWebMcpTools, UnsupportedBorderStyleClickEventArgs } from './base/events-helper';import { TextBoxDialog } from './implementation/dialogs/text-box-dialog';
+import { Component, Property, INotifyPropertyChanged, NotifyPropertyChanges, Event, Observer, ModuleDeclaration, ChildProperty, classList, Complex, formatUnit, updateCSSText } from '@syncfusion/ej2-base';import { isNullOrUndefined, L10n, EmitType, Browser, initializeTelemetry, initializeTelemetryFeature } from '@syncfusion/ej2-base';import { Save } from '@syncfusion/ej2-file-utils';import { DocumentChangeEventArgs, ViewChangeEventArgs, ZoomFactorChangeEventArgs, StyleType, BeforePaneSwitchEventArgs, LayoutType, FormFieldFillEventArgs, FormFieldData } from './index';import { SelectionChangeEventArgs, RequestNavigateEventArgs, ContentChangeEventArgs, DocumentEditorKeyDownEventArgs, CustomContentMenuEventArgs, BeforeOpenCloseCustomContentMenuEventArgs, CommentDeleteEventArgs, RevisionActionEventArgs, BeforeFileOpenArgs, CommentActionEventArgs, XmlHttpRequestEventArgs, XmlHttpRequestHandler } from './index';import { Dictionary, WStyle, DocumentCanvasElement, SelectionWidgetInfo, Widget, BlockWidget } from '@syncfusion/ej2-docx-renderer';import { LayoutViewer, PageLayoutViewer, WebLayoutViewer } from './index';import { Print, SearchResultsChangeEventArgs, BulletsAndNumberingDialog  } from './index';import { BodyWidget, CheckBoxFormField, CommentCharacterElementBox, CommentElementBox, ContentControl, DocxRenderer, DropDownFormField, ElementBox, FieldElementBox, FootNoteWidget, HeaderFooterWidget, HeaderFooters, IWidget, ImageElementBox, LineWidget, Page, PageLayoutHelper, ParagraphWidget, SfdtReader, TextElementBox, TextFormField, WebLayoutHelper } from '@syncfusion/ej2-docx-renderer';import { WSectionFormat, WParagraphFormat, WCharacterFormat, BookmarkElementBox } from '@syncfusion/ej2-docx-renderer';import { Selection } from './index';import { TextPosition, CollaborativeEditingEventArgs, ContextElementInfo } from './index';import { Editor, EditorHistory } from './index';import { WStyles, TextFormFieldInfo, CheckBoxFormFieldInfo, DropDownFormFieldInfo, WParagraphStyle, WList, WCharacterStyle, ExternalFontInfo} from '@syncfusion/ej2-docx-renderer';import { Search } from './index';import { OptionsPane } from './index';import { XmlPane } from './index';import { WordExport } from './index';import { TextExport } from './index';import { FormatType, PageFitType, DialogType, FormattingExceptions, CheckboxSymbolOptions, CompatibilityMode } from './index';import { ContextMenu } from './index';import { ImageResizer } from './index';import { SfdtExport } from './index';import { HyperlinkDialog, TableDialog, BookmarkDialog, StylesDialog, TableOfContentsDialog } from './index';import { PageSetupDialog, ParagraphDialog, ListDialog, StyleDialog, FontDialog } from './index';import { TablePropertiesDialog, BordersAndShadingDialog, CellOptionsDialog, TableOptionsDialog, NotesDialog } from './index';import { SpellChecker } from './implementation/spell-check/spell-checker';import { SpellCheckDialog } from './implementation/dialogs/spellCheck-dialog';import { SectionFormatProperties, DocumentHelper, listsProperty, abstractListsProperty } from './index';import { PasteOptions } from './index';import { CommentReviewPane, CheckBoxFormFieldDialog, CollaborativeEditing, Operation, ProtectionInfo, BaseHistoryInfo, CollaborativeEditingHandler, ActionInfo, CommentPane, CommentView, HelperMethods } from './implementation/index';import { TextFormFieldDialog } from './implementation/dialogs/form-field-text-dialog';import { DropDownFormFieldDialog } from './implementation/dialogs/form-field-drop-down-dialog';import { FormFillingMode, TrackChangeEventArgs, ServiceFailureArgs, ImageFormat, ProtectionType, ContentControlInfo, ServerActionType, CommentInfo, CommentProperties, BaselineAlignment, contentChangeEvent, trackChanges, documentChangeEvent, selectionChangeEvent, internalZoomFactorChange, zoomFactorChangeEvent, internalOptionPaneChange, beforeFieldFillEvent, afterFieldFillEvent, beforecontentControlFillEvent, viewChangeEvent, internalviewChangeEvent, customContextMenuSelectEvent, customContextMenuBeforeOpenEvent, beforeXmlHttpRequestSend, internalDocumentEditorSettingsChange, aftercontentControlFillEvent, serviceFailureEvent, documentLoadFailedEvent } from './base/index';import { TrackChangesPane } from './implementation/track-changes/track-changes-pane';import { Revision, RevisionCollection } from './implementation/track-changes/track-changes';import { DocxRevision, RevisionBase, WRowFormat } from '@syncfusion/ej2-docx-renderer';import { CharacterFormatProperties, ParagraphFormatProperties, ITextMeasurer } from '@syncfusion/ej2-docx-renderer';import { Optimized, Regular } from './implementation/text-helpers/index';import { ColumnsDialog } from './implementation/dialogs/columns-dialog';import { ZipArchiveItem, ZipArchive } from '@syncfusion/ej2-compression';import { Ruler } from './implementation/ruler/index';import { TabDialog } from './implementation/dialogs/tab-dialog';import { RulerHelper } from './implementation/utility/dom-util';import { ColorPickerModel } from '@syncfusion/ej2-inputs';import { MentionModel } from '@syncfusion/ej2-dropdowns';import { DatePickerDialog } from './implementation/dialogs/datepicker-dialog';import { ContentControlPropertiesDialog } from './implementation/dialogs/content-control-properties-dialog';import { PicContentControlDialog } from './implementation/dialogs/pic-contentControl-dialog';import { DialogUtility, hideSpinner, showSpinner, OpenEventArgs } from '@syncfusion/ej2-popups';import { BeforePasteEventArgs, Comment, ContentControlFillEventArgs, DocumentLoadFailedEventArgs, UnsupportedBorderStyleClickEventArgs } from './base/events-helper';import { TextBoxDialog } from './implementation/dialogs/text-box-dialog';
 import {ComponentModel} from '@syncfusion/ej2-base';
 
 /**
  * Interface for a class DocumentEditorSettings
  */
 export interface DocumentEditorSettingsModel {
+
+    /**
+     * Specifies whether DOCX and HTML documents are imported on the client side.
+     * When set to true, the document loading operation will be performed in client-side. Otherwise, the document loading operation is performed using the Web service.
+     * > Note: By default, this property is `false`. Once client-side document parsing is fully aligned with server-side parsing, the default value will be changed to `true`.
+     *
+     * @default false
+     * @aspType bool
+     */
+    useClientSideImport?: boolean;
 
     /**
      * Gets or sets a value indicating where to append the pop up element
@@ -113,6 +123,11 @@ export interface DocumentEditorSettingsModel {
      * @default false
      */
     showBookmarks?: boolean;
+
+    /**
+     * Gets or sets the AutoCorrect options of the Document Editor.
+     */
+    autoCorrectOptions?: AutoCorrectOptionsModel;
 
     /**
      * Gets or sets a value indicating whether to highlight the editable ranges in the document where the current user can edit.
@@ -227,34 +242,6 @@ export interface CommentSettingsModel {
      * @aspType bool
      */
     highlightCommentsByAuthor?: boolean;
-
-}
-
-/**
- * Interface for a class DocumentEditorWebMcpSettings
- */
-export interface DocumentEditorWebMcpSettingsModel {
-
-    /**
-     * Specifies the prefix name for WebMCP tool registration.
-     *
-     * @default null
-     */
-    name?: string;
-
-    /**
-     * Specifies the list of tool names or WebMcpTool objects to register.
-     *
-     * @default null
-     */
-    tools?: string[] | WebMcpTool[];
-
-    /**
-     * Specifies the list of origins to expose the tools to.
-     *
-     * @default null
-     */
-    exposedTo?: string[];
 
 }
 
@@ -800,15 +787,6 @@ export interface DocumentEditorModel extends ComponentModel{
     enableLayout?: boolean;
 
     /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     * When set to `true`, the component provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the component context.
-     *
-     * @default false
-     */
-    enableWebMcp?: boolean;
-
-    /**
      * Defines the settings for DocumentEditor customization.
      *
      * @default {}
@@ -821,14 +799,6 @@ export interface DocumentEditorModel extends ComponentModel{
      * @default {}
      */
     documentSettings?: DocumentSettingsModel;
-
-    /**
-     * Specifies the WebMCP integration settings for the DocumentEditor.
-     * Use `name`, `tools`, and `exposedTo` to customize registration.
-     *
-     * @default {}
-     */
-    webMcpSettings?: DocumentEditorWebMcpSettingsModel;
 
     /**
      * Defines the settings of the DocumentEditor services
@@ -1068,28 +1038,6 @@ export interface DocumentEditorModel extends ComponentModel{
      */
     documentLoadFailed?: EmitType<DocumentLoadFailedEventArgs>;
 
-    /**
-     * Triggers before a WebMCP tool execution begins.
-     * Use this event to inspect, modify, or cancel the tool execution before it takes effect.
-     * ```html
-     * <div id='DocumentEditor'></div>
-     * ```
-     * ```typescript
-     * new DocumentEditor({
-     *     beforeWebMcpToolExecute: (args: WebMcpToolExecuteEventArgs) => {
-     *         // Cancel execution for restricted tools
-     *         if (args.toolName === 'deleteDocument' && args.cancel !== true) {
-     *             args.showConfirmationDialog = true;
-     *         }
-     *     }
-     *     ...
-     * }, '#DocumentEditor');
-     * ```
-     *
-     * @event beforeWebMcpToolExecute
-     */
-    beforeWebMcpToolExecute?: EmitType<WebMcpToolExecuteEventArgs>;
-
 }
 
 /**
@@ -1181,6 +1129,26 @@ export interface FormFieldSettingsModel {
      * @default []
      */
     formattingExceptions?: FormattingExceptions[];
+
+}
+
+/**
+ * Interface for a class AutoCorrectOptions
+ */
+export interface AutoCorrectOptionsModel {
+
+    /**
+     * Gets or sets a value indicating whether the Document Editor automatically capitalizes the first letter of a sentence
+     * when the user types a space or a supported punctuation character, or presses Enter, after the sentence-start word.
+     * A sentence-start word is the first word of a paragraph, the first word after a line break, or the first word
+     * following a sentence-ending punctuation mark (`.`, `?`, `!`) and a space.
+     * It does not apply inside tables.
+     *
+     * @default false
+     * @aspType bool
+     * @returns {boolean} Returns `true` if automatic sentence capitalization is enabled. Otherwise `false`.
+     */
+    capitalizeFirstLetterOfSentences?: boolean;
 
 }
 

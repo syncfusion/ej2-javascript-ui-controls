@@ -1,7 +1,27 @@
 /* eslint-disable security/detect-object-injection, security/detect-unsafe-regex, valid-jsdoc */
 import { _HTMLElement, _HTMLImageElement } from '../html-parser/dom-node';
+import { ImageNodeVisitedEventArgs, ImageNodeVisitedEventHandler } from '../document/image-node-visited';
 export class _ImageMapper {
     private static resolvedImages: Record<string, Uint8Array> | undefined;
+    private static imageNodeVisited: ImageNodeVisitedEventHandler | undefined;
+    /**
+     * Registers the handler of the image node visited event for the import in progress. Pass `undefined` to clear.
+     *
+     * @param {ImageNodeVisitedEventHandler | undefined} handler - The handler.
+     * @private
+     */
+    static setImageNodeVisited(handler: ImageNodeVisitedEventHandler | undefined): void {
+        _ImageMapper.imageNodeVisited = handler;
+    }
+    /**
+     * Gets a value indicating whether a handler of the image node visited event is registered.
+     *
+     * @returns {boolean} True when a handler is registered.
+     * @private
+     */
+    static isImageNodeVisitedSubscribed(): boolean {
+        return _ImageMapper.imageNodeVisited !== undefined;
+    }
     /**
      * Register image bytes (keyed by the exact `src` value) that were resolved by the caller
      * or downloaded before conversion. Pass `undefined` to clear.
@@ -12,6 +32,38 @@ export class _ImageMapper {
     static setResolvedImages(images: Record<string, Uint8Array> | undefined): void {
         _ImageMapper.resolvedImages = images;
     }
+    /**
+     * A transparent one-pixel PNG.
+     *
+     * @returns {Uint8Array} The PNG bytes.
+     * @private
+     */
+    static placeholderPng(): Uint8Array {
+        const base64: string = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+        const text: string = atob(base64);
+        const bytes: Uint8Array = new Uint8Array(text.length);
+        for (let i: number = 0; i < text.length; i++) {
+            bytes[i as number] = text.charCodeAt(i);
+        }
+        return bytes;
+    }
+
+    /**
+     * Keeps the web address of a linked image on the picture that was just written.
+     *
+     * @param {ImageData} imageData - The image data.
+     * @param {unknown} picture - The picture returned by appendImage.
+     * @returns {unknown} The same picture.
+     * @private
+     */
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    static linkPicture(imageData: ImageData, picture: any): any {
+        if (picture && imageData.externalLink) {
+            picture.externalLink = imageData.externalLink;
+        }
+        return picture;
+    }
+
     /**
      * Get the currently registered image bytes keyed by the exact `src` value
      * (supplied by the caller via `LoadOptions.images`).
@@ -57,12 +109,25 @@ export class _ImageMapper {
             // Check if image was pre-resolved during parsing (HTML parser level).
             // parseAsync() sets _resolvedImageBytes only when download succeeds; on
             // failure it stays undefined and the converter falls back to alt text.
+            const eventBytes: Uint8Array | undefined = _ImageMapper.readImageFromEvent(src);
             const parserResolved: Uint8Array | undefined = (imgElement as any)._resolvedImageBytes;
-            if (parserResolved) {
+            if (eventBytes) {
+                imageData.bytes = eventBytes;
+            } else if (parserResolved) {
                 imageData.bytes = parserResolved;
             } else {
                 // Fallback: Extract image data from src (legacy path for sync parse)
                 imageData.bytes = this.extractImageBytes(src);
+            }
+            if (/^https?:\/\//i.test(src.trim())) {
+                // A web image stays linked from the document; without downloaded bytes a transparent
+                // one-pixel image is embedded so the picture is still written, with its size and alt text.
+                imageData.externalLink = src.trim();
+                const attempted: boolean = (imgElement as _HTMLImageElement)._downloadFailed === true ||
+                    _ImageMapper.isImageNodeVisitedSubscribed();
+                if (!imageData.bytes && !attempted) {
+                    imageData.bytes = _ImageMapper.placeholderPng();
+                }
             }
             if (!imageData.bytes) {
                 // No bytes available anywhere (sync path without resolution).
@@ -205,6 +270,23 @@ export class _ImageMapper {
         element.customData = imageData.customData;
     }
     /**
+     * Reads the image from the handler of the image node visited event.
+     *
+     * @param {string} src - The image address.
+     * @returns {Uint8Array | undefined} The bytes the handler supplied, or undefined.
+     * @private
+     */
+    private static readImageFromEvent(src: string): Uint8Array | undefined {
+        const handler: ImageNodeVisitedEventHandler | undefined = _ImageMapper.imageNodeVisited;
+        if (handler === undefined) {
+            return undefined;
+        }
+        const args: ImageNodeVisitedEventArgs = new ImageNodeVisitedEventArgs(undefined, src);
+        handler(_ImageMapper, args);
+        const bytes: Uint8Array | undefined = args.imageStream;
+        return bytes !== undefined && bytes !== null && bytes.length > 0 ? bytes : undefined;
+    }
+    /**
      * Extract image bytes from src attribute.
      *
      * Supports:
@@ -253,7 +335,6 @@ export class _ImageMapper {
         try {
             // Parse data URI
             // Format: data:[<mediatype>][;base64],<data>
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const match: RegExpMatchArray | null = dataUri.match(/^data:[^;]*(;base64)?,(.*)$/);
             if (!match) {
                 console.warn('Invalid data URI format');
@@ -361,7 +442,6 @@ export class _ImageMapper {
             return null;
         }
         // Extract numeric value
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const match: RegExpMatchArray | null = sizeStr.match(/(\d+(?:\.\d+)?)/);
         if (match) {
             return parseFloat(match[1]);
@@ -376,13 +456,11 @@ export class _ImageMapper {
      */
     static getImageFormat(src: string): string {
     // Data URI: data:image/png;base64,...
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const dataUriMatch: RegExpMatchArray | null = src.match(/^data:image\/([^;]+)/);
         if (dataUriMatch) {
             return dataUriMatch[1].toLowerCase();
         }
         // File extension: image.png, image.jpg, etc.
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const extMatch: RegExpMatchArray | null = src.match(/\.([a-z]+)(?:\?|#|$)/i);
         if (extMatch) {
             return extMatch[1].toLowerCase();
@@ -446,7 +524,6 @@ export class _ImageMapper {
         // Parse rotation and flips from transform
         if (styles.transform) {
             // Parse rotate() from transform
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const rotateMatch: RegExpMatchArray | null = styles.transform.match(/rotate\(([0-9.-]+)deg\)/);
             if (rotateMatch) {
                 imageData.rotation = parseFloat(rotateMatch[1]);
@@ -463,7 +540,6 @@ export class _ImageMapper {
         // Parse border
         if (styles.border || styles.borderWidth) {
             const borderStr: string = styles.border || styles.borderWidth;
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const borderMatch: RegExpMatchArray | null = (borderStr as string).match(/(\d+)px/);
             if (borderMatch) {
                 imageData.border = parseInt(borderMatch[1], 10);
@@ -545,6 +621,8 @@ export class _ImageMapper {
  */
 export interface ImageData {
     bytes: Uint8Array | null;
+    /** Web address of an image that stays linked from the document (`a:blip/@r:link`). */
+    externalLink?: string;
     width?: number;
     height?: number;
     alt?: string;

@@ -96,6 +96,16 @@ export class InvalidArgumentError extends DocxError {
     }
 }
 /**
+ * A document-protection password did not match the stored password hash.
+ *
+ * @private
+ */
+export class InvalidPasswordError extends DocxError {
+    constructor(message: string, options?: ErrorOptions) {
+        super('protection/invalid-password', message, options);
+    }
+}
+/**
  * Underlying filesystem or byte I/O failure wrapped for consumers.
  *
  * @private

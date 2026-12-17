@@ -1,8 +1,12 @@
-import { EmitType } from '@syncfusion/ej2-base';
-import { ToolbarSettingsModel, FontSizeModel, FontFamilyModel, FormatModel } from './model/toolbar-settings-model';
+import { EmojiPickerItemModel } from '@syncfusion/ej2-emoji-picker';
+import { BaseEventArgs, EmitType } from '@syncfusion/ej2-base';
+import { ToolbarSettingsModel, FontSizeModel, FontFamilyModel, FormatModel, LineHeightModel } from './model/toolbar-settings-model';
 import { ToolbarItem } from './model/toolbar.types';
-import { ActionBeginEventArgs, ActionCompleteEventArgs } from '../controller/interface';
+import { BeforeCommandExecuteEventArgs, CommandExecutedEventArgs, BeforeKeyActionEventArgs } from '../common/command-catalog';
 import { DocumentChangeAction, EditorNode, Selection } from '@syncfusion/ej2-headless-editor';
+import {
+    CommentAction, CommentChange, CommentDeleteReason, CommentSyncReason, CommentSyncStatus, CommentThread, StoredThread
+} from '@syncfusion/ej2-headless-editor';
 import { EditorDocument } from './types/editor-document';
 import { FontColorModel, BackgroundColorModel } from './model/color-picker-settings-model';
 import {
@@ -15,10 +19,12 @@ import {
     FileSelectedEventArgs,
     FileUploadSuccessEventArgs,
     FileUploadFailedEventArgs,
-    FileRemovingEventArgs
+    FileRemovingEventArgs,
+    ExportingEventArgs
 } from '../common/interface';
 import { ListSettingsModel } from './model/list-settings-model';
-import { SlashCommandSettingsModel } from './model';
+import { ImportExportSettingsModel } from './model/import-export-settings-model';
+import { SlashCommandSettingsModel, ClearFormatSettingsModel } from './model';
 
 /**
  * Interface for the RichTextEditor wrapper component.
@@ -42,8 +48,28 @@ export interface IRichTextEditorUIModel {
     listSettings?: ListSettingsModel;
     format?: FormatModel;
     slashCommandSettings?: SlashCommandSettingsModel;
-    enable?: boolean;
-    readonly?: boolean;
+    /**
+     * Configures the import/export settings used by the Import / Export
+     * toolbar actions.
+     */
+    importExportSettings?: ImportExportSettingsModel;
+
+    /**
+     * Configures the Clear Format behavior of the editor. The Clear Format
+     * command reads these settings every time it fires, the editor's
+     * `extensions` must include `clearFormatExtension` for the flags to take
+     * effect.
+     *
+     * @default
+     * {
+     *   clearInlineFormat: true,
+     *   clearBlockFormat: false,
+     *   clearProtectedFormat: false
+     * }
+     */
+    clearFormatSettings?: ClearFormatSettingsModel;
+    enabled?: boolean;
+    readOnly?: boolean;
     width?: string | number;
     height?: string | number;
     placeholder?: string;
@@ -65,7 +91,6 @@ export interface IRichTextEditorUIModel {
      * @default 'json'
      */
     valueFormat?: ValueFormat;
-    enableAutoSave?: boolean;
     saveInterval?: number;
     cssClass?: string;
     locale?: string;
@@ -79,8 +104,11 @@ export interface IRichTextEditorUIModel {
     focus?: EmitType<FocusEventArgs>;
     blur?: EmitType<BlurEventArgs>;
     change?: EmitType<ChangeEventArgs>;
-    actionBegin?: EmitType<ActionBeginEventArgs>;
-    actionComplete?: EmitType<ActionCompleteEventArgs>;
+    /** Raised for live selection updates, including selection-only transactions. */
+    selectionChanged?: EmitType<SelectionChangedEventArgs>;
+    beforeCommandExecute?: EmitType<BeforeCommandExecuteEventArgs>;
+    commandExecuted?: EmitType<CommandExecutedEventArgs>;
+    beforeKeyAction?: EmitType<BeforeKeyActionEventArgs>;
     /**
      * Configures the font color picker (color palette, default color, mode, columns,
      * mode switcher, and recent-colors visibility).
@@ -108,6 +136,8 @@ export interface IRichTextEditorUIModel {
     fileUploadSuccess?: EmitType<FileUploadSuccessEventArgs>;
     fileUploadFailed?: EmitType<FileUploadFailedEventArgs>;
     fileRemoving?: EmitType<FileRemovingEventArgs>;
+    wordImporting?: EmitType<FileUploadingEventArgs>;
+    documentExporting?: EmitType<ExportingEventArgs>;
     getCssClass(isSpace?: boolean): string
     rootElement: HTMLElement
 }
@@ -134,6 +164,21 @@ export interface DestroyedEventArgs {
     readonly name: 'destroyed';
 }
 
+export interface FormatPainterStateChangeEventArgs {
+    readonly name: 'formatPainterStateChange';
+    readonly previousMode: 'idle' | 'once' | 'sticky';
+    readonly mode: 'idle' | 'once' | 'sticky';
+    readonly hasCopiedFormat: boolean;
+}
+
+export interface FormatPaintedEventArgs {
+    readonly name: 'formatPainted';
+    readonly ranges: Array<{ from: number; to: number }>;
+    readonly marks: string[];
+    readonly blockApplied: boolean;
+    readonly mode: 'idle' | 'once' | 'sticky';
+}
+
 export interface FocusEventArgs {
     readonly name: 'focus';
     readonly isInteracted: boolean;
@@ -148,12 +193,31 @@ export interface BlurEventArgs {
     readonly source:  'Event' | 'Method'
 }
 
+/**
+ * Live selection notification forwarded from the headless editor.
+ * @public
+ */
+export interface SelectionChangedEventArgs {
+    /** Event identifier. */
+    readonly name: 'selectionChanged';
+    /** Start in flat document offsets; meaningful for text selections. */
+    readonly from: number;
+    /** End in flat document offsets; meaningful for text selections. */
+    readonly to: number;
+    /** Whether the range is collapsed. */
+    readonly empty: boolean;
+    /** Selected text, or an empty string for a collapsed selection. */
+    readonly text: string;
+    /** Model selection; inspect type for node, cell, block and all selections. */
+    readonly selection: Selection;
+    /** Whether the same transaction also changed the document. */
+    readonly docChanged: boolean;
+}
+
 export interface ChangeEventArgs {
     readonly name: 'change';
-    /** The document state after the change. */
-    document: EditorDocument;
-    /** The selection state after the change. */
-    selection: Selection;
+    /** Current value in the configured format, identical to editor.value at notification time. */
+    readonly value: string | EditorDocument;
     /**
      * Semantic action describing the nature of the change.
      * - `'Insertion'`: Content was added (typing, paste, insert command)
@@ -161,7 +225,7 @@ export interface ChangeEventArgs {
      * - `'Moved'`: Content was relocated (drag-drop, reorder, move command)
      * - `'Replaced'`: Content was swapped (find-replace, transform)
      * - `'Update'`: Attributes or formatting changed without structural change (heading level, text color)
-     * - `'Unknown'`: Transaction too complex to categorize; examine `affectedNodes` for details
+     * - `'Unknown'`: Transaction too complex to categorize, examine `affectedNodes` for details
      */
     action: DocumentChangeAction;
     /**
@@ -219,6 +283,7 @@ export interface UpdatedToolbarStatusEventArgs {
         backgroundColor: string | null;
         fontSize: string | null;
         fontFamily: string | null;
+        lineHeight: string | null;
     };
 }
 /**
@@ -247,6 +312,98 @@ export interface CustomFormatListItem {
  * Allowed value formats.
  *  - `'html'`: value is an HTML string.
  *  - `'json'`: value is an `EditorDocument` object.
+ *  - `'markdown'`: value is a Markdown string. Requires the
+ *    `markdownExtension`.
  */
-export type ValueFormat = 'html' | 'json';
+export type ValueFormat = 'html' | 'json' | 'markdown';
 
+
+/**
+ * Event arguments of `commentChange`. Raised once per editor change that changed comment state,
+ * for local and provider changes.
+ */
+export interface CommentChangeEventArgs {
+    /** What changed, such as `threadCreated`, `replyCreated` or `threadResolved`. */
+    action: CommentAction;
+    /** Thread the change applies to. */
+    threadId?: string;
+    /** Message the change applies to, for reply changes. */
+    messageId?: string;
+    /** Every visible thread after the change, newest first. */
+    threads: readonly StoredThread[];
+    /** Thread selected after the change, or `null`. */
+    activeThreadId: string | null;
+    /** Every change in the same editor update. */
+    changes: readonly CommentChange[];
+    /** Name of the event. */
+    name?: string;
+}
+
+/**
+ * Event arguments of `beforeCommentDelete`. Set `cancel` to `true` to keep the thread.
+ */
+export interface BeforeCommentDeleteEventArgs {
+    /** Thread about to be deleted. */
+    threadId: string;
+    /** Thread record, when it is still in the store. */
+    thread?: CommentThread;
+    /** `'user'` for a delete action, `'orphanPolicy'` when `orphanPolicy` is `'delete'`. */
+    deleteReason: CommentDeleteReason;
+    /** Set to `true` to keep the thread. */
+    cancel: boolean;
+    /** Name of the event. */
+    name?: string;
+}
+
+/**
+ * Event arguments of `commentSyncStateChange`. Raised when the provider starts or finishes
+ * loading, or when a provider call fails or recovers.
+ */
+export interface CommentSyncStateChangeEventArgs {
+    /** Current sync status. */
+    status: CommentSyncStatus;
+    /** Status before the change. */
+    previousState: CommentSyncStatus;
+    /** Status after the change. */
+    currentState: CommentSyncStatus;
+    /** Why the status changed. */
+    reason: CommentSyncReason;
+    /** Thread involved, when the change came from one thread. */
+    threadId?: string;
+    /** Error message, when a provider call failed. */
+    error?: string;
+    /** Name of the event. */
+    name?: string;
+}
+
+/**
+ * FullScreenMode - the layout used by the editor while it is in full-screen mode.
+ *
+ *  - `'fullView'`: the editor occupies the whole viewport and the content uses
+ *    the full available width.
+ *  - `'document'`: the editor occupies the whole viewport and the content is
+ *    shown as a centred document surface.
+ *
+ * @public
+ */
+export type FullScreenMode = 'fullView' | 'document';
+
+
+/**
+ * Defines an emoji or special character row.
+ *
+ * @public
+ */
+export type EmojiItemModel = EmojiPickerItemModel;
+
+/**
+ * Arguments raised before inserting an emoji or special character.
+ *
+ * @public
+ */
+export interface EmojiItemSelectEventArgs extends BaseEventArgs {
+    /** Selected data item. */
+    item: EmojiItemModel;
+    /** Set to true to prevent insertion and Recent updates. */
+    cancel: boolean;
+}

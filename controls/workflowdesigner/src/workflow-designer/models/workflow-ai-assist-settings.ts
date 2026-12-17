@@ -1,4 +1,5 @@
 import { ChildProperty, Complex, Property } from '@syncfusion/ej2-base';
+import { WorkflowAIConnectionMode } from './workflow-enums';
 import { WorkflowAIAssistDirectSettingsModel, WorkflowAIAssistServerSettingsModel } from './workflow-ai-assist-settings-model';
 
 
@@ -6,12 +7,6 @@ import { WorkflowAIAssistDirectSettingsModel, WorkflowAIAssistServerSettingsMode
  * Defines the AI provider that AI Assist calls in `'Direct'` mode: `'Gemini'`, `'OpenAI'` or `'Claude'`.
  */
 export type WorkflowAIAssistProvider = 'Gemini' | 'OpenAI' | 'Claude';
-
-/**
- * Defines how AI Assist sends requests: `'Direct'` calls the AI provider from the browser, and
- * `'Server'` sends the request to your own backend.
- */
-export type WorkflowAIAssistTransportMode = 'Direct' | 'Server';
 
 /**
  * Built-in Gemini model presets surfaced in the AI Assist settings dialog. Free text is also allowed.
@@ -55,7 +50,7 @@ export const AI_ASSIST_DEFAULT_PROVIDER: WorkflowAIAssistProvider = 'Gemini';
  *
  * @private
  */
-export const AI_ASSIST_DEFAULT_TRANSPORT_MODE: WorkflowAIAssistTransportMode = 'Server';
+export const AI_ASSIST_DEFAULT_TRANSPORT_MODE: WorkflowAIConnectionMode = 'Server';
 
 /**
  * Returns the model presets for a given provider. Used by the AI Assist settings
@@ -155,14 +150,6 @@ export class WorkflowAIAssistSettings extends ChildProperty<WorkflowAIAssistSett
     public enabled: boolean;
 
     /**
-     * Defines the side of the property panel area that AI Assist is displayed on.
-     *
-     * @default 'Right'
-     */
-    @Property('Right')
-    public position: 'Left' | 'Right';
-
-    /**
      * Defines the suggested prompts displayed in the AI Assist panel.
      *
      * @default null
@@ -233,7 +220,7 @@ export class WorkflowAIAssistSettings extends ChildProperty<WorkflowAIAssistSett
  * @private
  */
 export interface ResolvedAIAssistConfig {
-    mode: WorkflowAIAssistTransportMode;
+    mode: WorkflowAIConnectionMode;
     serverUrl: string;
     provider: string;
     model: string;
@@ -245,10 +232,10 @@ export interface ResolvedAIAssistConfig {
 
 /**
  * Reads AI Assist settings, preferring `server` and `direct` and falling back to the deprecated flat
- * `serverUrl`, `provider`, `model` and `credential` (whose meaning follows `credentialMode`).
+ * `serverUrl`, `provider`, `model` and `credential` (whose meaning follows `aiConnectionMode`).
  *
  * @param {object} settings - The AI Assist settings.
- * @param {string} [credentialMode] - `executionSettings.credentialMode`, for the deprecated `credential`.
+ * @param {string} [aiConnectionMode] - `executionSettings.aiConnectionMode`, for the deprecated `credential`.
  * @returns {ResolvedAIAssistConfig} The resolved configuration.
  * @private
  */
@@ -257,16 +244,16 @@ export function resolveAIAssistConfig(
         server?: { url?: string }; direct?: { provider?: string; model?: string; credentialRef?: string; apiKey?: string };
         provider?: string; model?: string; credential?: string; serverUrl?: string;
     } | undefined,
-    credentialMode?: string
+    aiConnectionMode?: string
 ): ResolvedAIAssistConfig {
     const s: typeof settings = settings || {};
     const server: { url?: string } = s.server || {};
     const direct: { provider?: string; model?: string; credentialRef?: string; apiKey?: string } = s.direct || {};
     const text: (value: unknown) => string = (value: unknown): string => (value === undefined || value === null ? '' : String(value).trim());
     const legacyCredential: string = text(s.credential);
-    const inline: boolean = credentialMode === 'Inline';
+    const inline: boolean = aiConnectionMode === 'Direct';
     const config: ResolvedAIAssistConfig = {
-        // The execution `credentialMode` decides the transport: Inline calls the provider, Reference uses the server URL.
+        // The execution `aiConnectionMode` decides the transport: Inline calls the provider, Reference uses the server URL.
         mode: inline ? 'Direct' : 'Server',
         serverUrl: text(server.url) || text(s.serverUrl),
         provider: text(direct.provider) || text(s.provider),

@@ -19,10 +19,13 @@
  * each merge. {@link Worksheet.mergedCells} does not move or clear covered cells.
  */
 
-import { formatA1, formatA1Range, MAX_ROW, parseA1, parseA1Range } from '../address/cell-address';
+import { ActiveXControl } from '../worksheet/activex-controls';
+import { CellRange, formatA1, formatA1Range, MAX_ROW, parseA1, parseA1Range } from '../address/cell-address';
+import { applyCalculation, calculateTargets, CalculationName, CalculationTarget } from '../calculation/calculation-engine';
 import { Cell } from '../cell/cell';
-import { DEFAULT_DATE_TIME_FORMAT } from '../cell/excel-date';
-import { CellModel, cellModelHasResidue } from '../cell/cell-model';
+import { isDateNumberFormat } from '../cell/number-format-text';
+import { CellValue } from '../cell/types';
+import { CellModel, cellModelHasResidue, modelToCellValue } from '../cell/cell-model';
 import {
   InvalidAddressError,
   InvalidArgumentError,
@@ -80,6 +83,8 @@ import {
 import {
   createRangeFromRef, Range,
 } from '../worksheet/range';
+import { CsvExportHost, saveCsvBytes, WorksheetSaveOptions, writeCsvFile } from '../worksheet/csv-export';
+import { resolveSaveFormat } from '../core/save-format';
 import { PivotTablesImpl } from '../pivot/pivot-table';
 import { PivotCachesImpl } from '../pivot/pivot-cache';
 import { PivotTables } from '../pivot/pivot-types';
@@ -646,6 +651,47 @@ export interface Worksheet {
    */
   getCell(address: string): Cell;
   /**
+   * Saves this worksheet as UTF-8 CSV and returns the bytes. This form needs no
+   * file system, so it works in browsers: create a `Blob` from the bytes to
+   * download them. To save the workbook's active worksheet, use
+   * {@link Workbook.save} with `{ format: 'csv' }`.
+   *
+   * Each number is written as its number format displays it (en-US conventions,
+   * `True`/`False` for booleans), formulas export their saved result and are never
+   * recalculated, hidden rows and columns are included, and records end with CRLF.
+   * CSV keeps only values: styles, merges, formulas, images, and every other sheet
+   * are not saved, and it is not encrypted. The workbook is not changed. An
+   * unlicensed (trial) export adds a notice line before and after the data.
+   *
+   * Text is written as stored. Text that starts with `=`, `+`, `-` or `@` is not
+   * altered, so a spreadsheet application may treat it as a formula when the file
+   * is opened; hidden rows and columns are written like any others.
+   *
+   * @param options - CSV settings; `delimiter` defaults to `,`.
+   * @returns the CSV file bytes.
+   * @throws InvalidCsvExportError when the delimiter is invalid or the sheet is too large
+   * @throws InvalidWorksheetError when the sheet is not a worksheet
+   */
+  save(options?: WorksheetSaveOptions): Promise<Uint8Array>;
+  /**
+   * Saves this worksheet to a UTF-8 CSV file (Node.js). Use this to export a
+   * specific worksheet; to export the workbook's active worksheet, call
+   * {@link Workbook.save} with a `.csv` path. Values are written as described on
+   * {@link Worksheet.save} without a path.
+   *
+   * Only `.csv` paths are supported (case-insensitive). The parent directory must
+   * already exist. Path save requires the Node.js `fs` module and is not available
+   * in browsers: there, call `save()` without a path to get the bytes.
+   *
+   * @param filePath - Destination path ending in `.csv`, such as `./out/sales.csv`.
+   * @param options - CSV settings; `delimiter` defaults to `,`.
+   * @throws InvalidArgumentError when `filePath` is empty or does not end in `.csv`
+   * @throws InvalidCsvExportError when the delimiter is invalid or the sheet is too large
+   * @throws InvalidWorksheetError when the sheet is not a worksheet
+   * @throws IoError when the file cannot be written, or there is no Node.js file system
+   */
+  save(filePath: string, options?: WorksheetSaveOptions): Promise<void>;
+  /**
    * Get a rectangular area of cells — `sheet.range('A1:C3')` — for
    * reading or merging.
    *
@@ -653,6 +699,12 @@ export interface Worksheet {
    * @throws InvalidWorksheetError when the sheet is not a worksheet
    */
   range(ref: string): Range;
+  /**
+   * Calculates every formula cell on this sheet with the ej2-calculate
+   * engine and stores each result as the cell's cached value. Formulas are
+   * kept. Cells on other sheets are not changed, but may be read.
+   */
+  calculate(): void;
   /**
    * The merged areas on this sheet.
    * @deprecated Prefer {@link merges}. Kept as a compatibility alias.
@@ -1307,6 +1359,8 @@ export interface WorksheetCellHost {
   pivotCaches(): PivotCachesImpl;
   /** Workbook metadata and rich-value store (Picture in Cell). */
   richData(): RichDataStore;
+  /** All worksheets and global defined names, for formula calculation. */
+  calculationScope(): { sheets: WorksheetImpl[]; names: ReadonlyArray<CalculationName> };
 }
 
 /**
@@ -1512,6 +1566,13 @@ export class WorksheetImpl implements Worksheet {
       sheetName: this._name,
       getRowHeightPt: (row: number) => this._rowProperties.getRowHeight(row),
       getColumnWidthChars: (column: number) => this._columns.getColumnWidth(column),
+      getThemeColor: (index: number) => {
+        try {
+          return this.requireCellHost().styles().themeColorRgb(index);
+        } catch {
+          return undefined;
+        }
+      },
     });
     this._formControls.bindHost({
       markDirty: () => {
@@ -1615,6 +1676,13 @@ export class WorksheetImpl implements Worksheet {
       sheetName: this._name,
       getRowHeightPt: (row: number) => this._rowProperties.getRowHeight(row),
       getColumnWidthChars: (column: number) => this._columns.getColumnWidth(column),
+      getThemeColor: (index: number) => {
+        try {
+          return this.requireCellHost().styles().themeColorRgb(index);
+        } catch {
+          return undefined;
+        }
+      },
     });
     this._formControls.bindHost({
       markDirty: () => {
@@ -2606,6 +2674,22 @@ export class WorksheetImpl implements Worksheet {
     }
     this.ensureSheetDataLoaded();
     return this._formControls.listCheckBoxes();
+  }
+
+  /**
+   * ActiveX (OCX) controls on this worksheet: CommandButton, ComboBox, OptionButton, etc.
+   * Read-only snapshot; the original VML/anchor/part data is preserved unchanged on save.
+   *
+   * @internal Spreadsheet-team use only.
+   */
+  public get activeXControls(): ReadonlyArray<ActiveXControl> {
+    if (this._kind !== 'worksheet') {
+      throw new InvalidWorksheetError(
+        `Sheet "${this._name}" is not a worksheet and does not support form controls`,
+      );
+    }
+    this.ensureSheetDataLoaded();
+    return this._formControls.listActiveXControls();
   }
 
   /**
@@ -3867,6 +3951,84 @@ export class WorksheetImpl implements Worksheet {
     return new Cell(this, row, col);
   }
 
+  /** {@inheritDoc Worksheet.save} */
+  public async save(options?: WorksheetSaveOptions): Promise<Uint8Array>;
+  /** {@inheritDoc Worksheet.save} */
+  public async save(filePath: string, options?: WorksheetSaveOptions): Promise<void>;
+  public async save(
+    filePathOrOptions?: string | WorksheetSaveOptions, options?: WorksheetSaveOptions,
+  ): Promise<Uint8Array | void> {
+    if (typeof filePathOrOptions !== 'string') {
+      if (options !== undefined) {
+        throw new InvalidArgumentError('save(options) takes a single argument; pass a file path first to give two');
+      }
+      return saveCsvBytes(this.createCsvHost(), filePathOrOptions);
+    }
+    if (filePathOrOptions.trim().length === 0) {
+      throw new InvalidArgumentError('save(filePath) requires a non-empty file path string');
+    }
+    if (resolveSaveFormat(filePathOrOptions) !== 'csv') {
+      throw new InvalidArgumentError(
+        `Worksheet.save supports only .csv files; "${filePathOrOptions}" is not a .csv path. Use Workbook.save for .xlsx.`,
+      );
+    }
+    await writeCsvFile(this.createCsvHost(), filePathOrOptions, options);
+  }
+
+  /** Read-only worksheet view for the CSV exporter. Never creates cells. */
+  private createCsvHost(): CsvExportHost {
+    if (this._kind !== 'worksheet') {
+      throw new InvalidWorksheetError(
+        `Sheet "${this._name}" is not a worksheet and does not support CSV export`,
+      );
+    }
+    this.ensureSheetDataLoaded();
+    const hasValue = (model: CellModel): boolean => model.kind !== 'empty' || model.formula !== undefined;
+    return {
+      cellBounds: () => {
+        let bounds: { startRow: number; startCol: number; endRow: number; endCol: number } | undefined;
+        this.cellRows.forEach((rowMap, row) => {
+          rowMap.forEach((model, col) => {
+            if (!hasValue(model)) {
+              return;
+            }
+            bounds = bounds === undefined
+              ? { startRow: row, startCol: col, endRow: row, endCol: col }
+              : {
+                startRow: Math.min(bounds.startRow, row),
+                startCol: Math.min(bounds.startCol, col),
+                endRow: Math.max(bounds.endRow, row),
+                endCol: Math.max(bounds.endCol, col),
+              };
+          });
+        });
+        return bounds;
+      },
+      hasRowCells: (row) => {
+        const rowMap = this.cellRows.get(row);
+        if (rowMap === undefined) {
+          return false;
+        }
+        let found = false;
+        rowMap.forEach((model) => {
+          found = found || hasValue(model);
+        });
+        return found;
+      },
+      readCell: (row, col) => {
+        const model = this.getCellModel(row, col);
+        if (model === undefined || !hasValue(model)) {
+          return undefined;
+        }
+        return {
+          value: modelToCellValue(model, (index) => this.resolveSharedString(index)),
+          numberFormat: new Cell(this, row, col).numberFormat,
+        };
+      },
+      date1904: () => this.date1904(),
+    };
+  }
+
   /**
    * Range view over an A1 ref (`A1` or `A1:B2`).
    */
@@ -3887,6 +4049,11 @@ export class WorksheetImpl implements Worksheet {
    */
   public getCell(address: string): Cell {
     return this.cell(address);
+  }
+
+  /** @inheritDoc */
+  public calculate(): void {
+    this.calculateCells();
   }
 
   /** @private */
@@ -4023,6 +4190,89 @@ export class WorksheetImpl implements Worksheet {
     if (rowMap.size === 0) {
       this.cellRows.delete(row);
     }
+  }
+
+  /**
+   * Calculate formula cells of this sheet (all, or those inside `bounds`) and
+   * store results as cached values. Formulas are kept.
+   * @private
+   */
+  public calculateCells(bounds?: CellRange): void {
+    this.ensureSheetDataLoaded();
+    const scope = this.requireCellHost().calculationScope();
+    const targets: CalculationTarget[] = [];
+    for (const [row, rowMap] of this.cellRows) {
+      for (const [col, model] of rowMap) {
+        if (model.formula === undefined) {
+          continue;
+        }
+        if (bounds !== undefined && (row < bounds.startRow || row > bounds.endRow ||
+          col < bounds.startCol || col > bounds.endCol)) {
+          continue;
+        }
+        targets.push({ sheet: this, row, col });
+      }
+    }
+    applyCalculation(scope.sheets, scope.names, targets);
+  }
+
+  /** @private */
+  public forEachFormulaCell(fn: (row: number, col: number) => void): void {
+    for (const [row, rowMap] of this.cellRows) {
+      for (const [col, model] of rowMap) {
+        if (model.formula !== undefined) {
+          fn(row, col);
+        }
+      }
+    }
+  }
+
+  /**
+   * Evaluate one cell's formula without storing the result.
+   * @private
+   */
+  public evaluateCell(row: number, col: number): CellValue {
+    const model = this.getCellModel(row, col);
+    if (model === undefined || model.formula === undefined) {
+      return modelToCellValue(model, (index) => this.resolveSharedString(index));
+    }
+    const scope = this.requireCellHost().calculationScope();
+    const results = calculateTargets(scope.sheets, scope.names, [{ sheet: this, row, col }]);
+    return results.length > 0 ? results[0].value : modelToCellValue(model, (index) => this.resolveSharedString(index));
+  }
+
+  /**
+   * Store a calculated result on a formula cell, keeping its formula.
+   * @private
+   */
+  public storeCalculatedValue(row: number, col: number, v: CellValue): void {
+    const model = this.getCellModel(row, col);
+    if (model === undefined || model.formula === undefined) {
+      return;
+    }
+    if (model.kind === 'sharedString') {
+      this.addSharedStringReferences(-1);
+    }
+    model.inlineIsXml = undefined;
+    model.inlinePlain = undefined;
+    if (typeof v === 'number') {
+      model.kind = 'number';
+      model.raw = v;
+    } else if (typeof v === 'boolean') {
+      model.kind = 'boolean';
+      model.raw = v;
+    } else if (typeof v === 'string') {
+      model.kind = 'str';
+      model.raw = v;
+    } else if (v === null) {
+      model.kind = 'str';
+      model.raw = '';
+    } else {
+      model.kind = 'error';
+      model.raw = v.code;
+    }
+    model.dirty = true;
+    this.markCellsDirty();
   }
 
   /** @private */
@@ -4890,43 +5140,5 @@ function selectionRef(value: string | Range): string {
     );
   }
   return value.address;
-}
-
-/**
- * True when a number format code displays a date or time. Quoted text and
- * escaped characters are ignored; a remaining `y`, `d`, `h`, or `s` marks a
- * date. A bare `m` is a minute unless it is the whole code.
- */
-function isDateNumberFormat(formatCode: string): boolean {
-  if (formatCode === DEFAULT_DATE_TIME_FORMAT) {
-    return true;
-  }
-  let code = '';
-  for (let i = 0; i < formatCode.length; i += 1) {
-    const ch = formatCode.charAt(i);
-    if (ch === '"') {
-      i += 1;
-      while (i < formatCode.length && formatCode.charAt(i) !== '"') {
-        i += 1;
-      }
-      continue;
-    }
-    if (ch === '\\' || ch === '_') {
-      i += 1;
-      continue;
-    }
-    code += ch.toLowerCase();
-  }
-  const sections = code.split(';');
-  for (const section of sections) {
-    if (section.indexOf('y') >= 0 || section.indexOf('d') >= 0 ||
-      section.indexOf('h') >= 0 || section.indexOf('s') >= 0) {
-      return true;
-    }
-    if (/^m+$/.test(section.trim())) {
-      return true;
-    }
-  }
-  return false;
 }
 

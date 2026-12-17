@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-spreadsheet/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-spreadsheet)
-
 # JavaScript Spreadsheet Control
 
 > **Using this package with an AI coding agent**

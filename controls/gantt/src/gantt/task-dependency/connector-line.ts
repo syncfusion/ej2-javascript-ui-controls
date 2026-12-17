@@ -163,8 +163,21 @@ export class ConnectorLine {
         connectorObj.parentIndexInCurrentView = currentData.indexOf(parentGanttData);
         connectorObj.childIndexInCurrentView = currentData.indexOf(childGanttData);
         const isVirtualScroll: boolean = this.parent.virtualScrollModule && this.parent.enableVirtualization;
+        const currentViewData: IGanttData[] = this.parent.currentViewData;
+        let shouldConnectorBeRendered: boolean = false;
+        // In virtual scrolling, render the connector line even when both tasks are out of view, if the parent is above/below and the child is above/below the visible range.
+        if (isVirtualScroll && connectorObj.parentIndexInCurrentView === -1 && connectorObj.childIndexInCurrentView === -1) {
+            const sourceTaskIndex: number = this.parent.flatData.indexOf(parentGanttData);
+            const targetTaskIndex: number = this.parent.flatData.indexOf(childGanttData);
+            const firstVisibleIndex: number = this.parent.flatData.indexOf(currentViewData[0]);
+            const lastVisibleIndex: number = firstVisibleIndex + currentViewData.length - 1;
+            if ((sourceTaskIndex < firstVisibleIndex && targetTaskIndex > lastVisibleIndex)
+                || (sourceTaskIndex > lastVisibleIndex && targetTaskIndex < firstVisibleIndex)) {
+                shouldConnectorBeRendered = true;
+            }
+        }
         if ((!isVirtualScroll && (connectorObj.parentIndexInCurrentView === -1 || connectorObj.childIndexInCurrentView === -1)) ||
-            connectorObj.parentIndexInCurrentView === -1 && connectorObj.childIndexInCurrentView === -1) {
+            connectorObj.parentIndexInCurrentView === -1 && connectorObj.childIndexInCurrentView === -1 && !shouldConnectorBeRendered) {
             return null;
         } else {
             connectorObj.parentLeft = parentGanttRecord.isMilestone ?
@@ -704,12 +717,16 @@ export class ConnectorLine {
                 d: this.arrowPath,
                 class: cls.connectorLineArrow
             });
+            const isChildIndex: boolean = data.childIndexInCurrentView !== -1;
             const outlineColor: string = (this.lineColor) && !(this.parent.enableCriticalPath) ? this.lineColor : '';
             (this.connectorPath as HTMLElement).style.stroke = outlineColor;
             (this.arrowlinePath as HTMLElement).style.fill = outlineColor;
             // Append the path element to the group element
             this.groupObject.appendChild(this.connectorPath);
-            this.groupObject.appendChild(this.arrowlinePath);
+            // Render arrow only when virtualization is disabled or the child task is available in the current virtualized view
+            if (!this.parent.enableVirtualization || isChildIndex) {
+                this.groupObject.appendChild(this.arrowlinePath);
+            }
             const adjustedValue: number = this.shouldAdjustForBaseline(data, predType);
             if (predType === 'FSType1') {
                 this.taskLineValue = data.milestoneChild ? 1 : 0;
@@ -984,22 +1001,22 @@ export class ConnectorLine {
         const isParentIndex: boolean = data.parentIndexInCurrentView !== -1;
         const isChildIndex: boolean = data.childIndexInCurrentView !== -1;
         if (type === 'SSType1' || type === 'SSType2' || type === 'FFType1' || type === 'FFType2' || type === 'SFType2') {
-            topPosition = isParentIndex ? (this.parentRowIndexHeight) + midPointParent : 0;
+            topPosition = isParentIndex ? (this.parentRowIndexHeight) + midPointParent : this.parent.enableVirtualization ? -1 : 0;
             lineHeight = (isParentIndex && isChildIndex) ? heightValue : isChildIndex ?
                 (this.childRowIndexHeight) + midPointParent : (this.lastRowIndexHeight) + midPointParent;
         } else if (type === 'SSType3' || type === 'SSType4' || type === 'FSType4' || type === 'FFType3' ||
             type === 'FFType4' || type === 'SFType4' || type === 'SFType3') {
-            topPosition = isChildIndex ? (this.childRowIndexHeight) + midPoint : 0;
+            topPosition = isChildIndex ? (this.childRowIndexHeight) + midPoint : this.parent.enableVirtualization ? -1 : 0;
             lineHeight = (isParentIndex && isChildIndex) ? heightValue : isParentIndex ?
                 (this.parentRowIndexHeight) + midPoint :
                 (this.lastRowIndexHeight) + midPoint;
         } else if (type === 'FSType3') {
-            topPosition = isChildIndex ? (this.childRowIndexHeight) + midPointParent : 0;
+            topPosition = isChildIndex ? (this.childRowIndexHeight) + midPointParent : this.parent.enableVirtualization ? -1 : 0;
             lineHeight = (isParentIndex && isChildIndex) ? heightValue : isParentIndex ?
                 (this.parentRowIndexHeight) + midPoint :
                 (this.lastRowIndexHeight) + midPointParent;
         } else if (type === 'SFType1' || type === 'FSType1' || type === 'FSType2') {
-            topPosition = isParentIndex ? (this.parentRowIndexHeight) + midPoint : 0;
+            topPosition = isParentIndex ? (this.parentRowIndexHeight) + midPoint : this.parent.enableVirtualization ? -1 : 0;
             lineHeight = (isParentIndex && isChildIndex) ? heightValue : isChildIndex ?
                 (this.childRowIndexHeight) + midPoint :
                 (this.lastRowIndexHeight) + midPoint;

@@ -14,8 +14,28 @@ import { IColorPickerEventArgs } from '../toolbar-interface';
 import { EditorCommandExecutor } from './editor-integration';
 import { ToolbarRenderer } from './toolbar-renderer';
 import { ColorCommand } from '../../controller/interface';
-import { RichTextEditorUI } from '../../richtexteditor-ui';
+import { RichTextEditorUI } from '../../richtexteditor-ui/index';
+import { DialogType } from '../../common/enum';
 import * as events from '../../common/constant';
+
+/** Track Changes menu commands handled by the Track Changes module. */
+const TRACK_CHANGES_TOOLBAR_COMMANDS: readonly string[] = [
+    'trackChanges', 'acceptAllTrackedChanges', 'rejectAllTrackedChanges', 'acceptSelectedTrackedChanges',
+    'rejectSelectedTrackedChanges', 'viewTrackedChanges'
+];
+/** Version History split button commands handled by the Version History module. */
+const VERSION_HISTORY_TOOLBAR_COMMANDS: readonly string[] = ['versionHistory', 'saveVersion', 'openVersionHistory'];
+const VIDEO_QUICK_TOOLBAR_COMMANDS: readonly string[] = [
+    'captionVideo', 'alignVideo', 'setAlignVideo',
+    'displayVideo', 'inlineVideo', 'breakVideo', 'wrapTextVideo',
+    'setWrapTextVideo', 'dimensionVideo', 'replaceVideo', 'playbackVideo', 'removeVideo'
+];
+
+const AUDIO_QUICK_TOOLBAR_COMMANDS: readonly string[] = [
+    'captionAudio', 'alignAudio', 'setAlignAudio',
+    'displayAudio', 'inlineAudio', 'breakAudio', 'wrapTextAudio',
+    'setWrapTextAudio', 'replaceAudio', 'playbackAudio', 'removeAudio'
+];
 
 const IMAGE_QUICK_TOOLBAR_COMMANDS: readonly string[] = [
     'altText', 'caption', 'alignImage', 'setAlignImage',
@@ -44,7 +64,7 @@ export class ToolbarActionHandler {
     private controller: EditorCommandExecutor;
 
     /** RTE instance for raising events */
-    private rteInstance: IRichTextEditorMinimal;
+    private editorInstance: IRichTextEditorMinimal;
 
     /** Renderer for applying visual state changes */
     private renderer: ToolbarRenderer;
@@ -54,12 +74,12 @@ export class ToolbarActionHandler {
 
     constructor(
         controller: EditorCommandExecutor,
-        rteInstance: IRichTextEditorMinimal,
+        editorInstance: IRichTextEditorMinimal,
         renderer: ToolbarRenderer,
         statusRefresh?: ToolbarStatusRefresh
     ) {
         this.controller = controller;
-        this.rteInstance = rteInstance;
+        this.editorInstance = editorInstance;
         this.renderer = renderer;
         this.handlers = {};
         this.statusRefresh = statusRefresh || null;
@@ -86,15 +106,106 @@ export class ToolbarActionHandler {
      * @param originalEvent - Source event
      */
     public handleItemClick(itemId: string, item: ItemRef, originalEvent: Event, parent?: RichTextEditorUI): void {
-        const rte: IRichTextEditorMinimal | null | undefined = parent || this.rteInstance;
+        const rte: IRichTextEditorMinimal | null | undefined = parent;
         if (!rte || !item || !item.command) {
             return;
         }
-        if (rte.enable === false || rte.readonly) {
+        if (item.command === 'print') {
+            if (rte.enabled !== false) {
+                parent.ui.print();
+            }
+            this.requestStatusRefresh();
             return;
         }
+        if (item.command === 'openCommentComposer' || item.command === 'viewComments') {
+            // Viewing comments stays available in a read-only editor; the module refuses changes itself.
+            if (parent) {
+                parent.notify(events.commentToolbarAction, { member: item.id, command: item.command, args: originalEvent });
+            }
+            this.requestStatusRefresh();
+            return;
+        }
+        if (VERSION_HISTORY_TOOLBAR_COMMANDS.indexOf(item.command) !== -1) {
+            // The History panel opens in a read-only editor too; the module refuses changes itself.
+            parent.notify(events.versionHistoryToolbarAction, { member: item.id, command: item.command, args: originalEvent });
+            this.requestStatusRefresh();
+            return;
+        }
+        if (item.command === 'emojiPicker') {
+            const event: Event = (originalEvent as Event & { originalEvent?: Event }).originalEvent || originalEvent;
+            parent.notify(events.showEmojiPicker, { event: event });
+            return;
+        }
+        if (item.command === 'findReplace') {
+            // The dialog opens in a read-only editor too; it disables Replace itself.
+            parent.notify(events.findReplaceOpen, { member: item.id, args: originalEvent });
+            return;
+        }
+        if (item.command === 'aiAssist') {
+            // Opening the AI Chat sidebar stays available in a read-only editor; inserting a response is refused there.
+            parent.notify(events.aiAssistToolbarAction, { member: item.id, command: item.command, args: originalEvent });
+            this.requestStatusRefresh();
+            return;
+        }
+        if (item.command === 'sourceCode') {
+            parent.notify(events.sourceCodeToggle, {
+                operation: 'toggle',
+                isInteracted: true
+            });
+            this.requestStatusRefresh();
+            return;
+        }
+        if (rte.enabled === false || rte.readOnly) {
+            return;
+        }
+        const clickTarget: HTMLElement | null = originalEvent && originalEvent.target
+            ? originalEvent.target as HTMLElement
+            : null;
+        const insideOpenDialog: boolean = !!clickTarget && !!clickTarget.closest('.e-popup-open.e-dialog');
+        if (parent) {
+            this.hideTablePopup(parent, item.command);
+        }
+        const closedDialogs: { link: boolean; image: boolean; video: boolean; audio: boolean; table: boolean } = parent && !insideOpenDialog
+            ? this.closeAllDialogsAndHideQuickToolbars(parent, this.renderer.getToolbarContext())
+            : { link: false, image: false, video: false, audio: false, table: false };
+        if ((item.command === 'createLink' || item.command === 'editLink') && closedDialogs.link) {
+            this.requestStatusRefresh();
+            return;
+        }
+        if (item.command === 'image' && closedDialogs.image) {
+            this.requestStatusRefresh();
+            return;
+        }
+        if (item.command === 'video' && closedDialogs.video) {
+            this.requestStatusRefresh();
+            return;
+        }
+        if (item.command === 'audio' && closedDialogs.audio) {
+            this.requestStatusRefresh();
+            return;
+        }
+        if (item.command === 'audio') {
+            const audioOpener: (() => void) | null | undefined = (this.editorInstance as unknown as {
+                openAudioDialog?: (() => void) | null | undefined;
+            }).openAudioDialog;
+            if (typeof audioOpener === 'function') {
+                audioOpener();
+                this.requestStatusRefresh();
+                return;
+            }
+        }
+        if (item.command === 'video') {
+            const videoOpener: (() => void) | null | undefined = (this.editorInstance as unknown as {
+                openVideoDialog?: (() => void) | null | undefined;
+            }).openVideoDialog;
+            if (typeof videoOpener === 'function') {
+                videoOpener();
+                this.requestStatusRefresh();
+                return;
+            }
+        }
         if (item.command === 'image') {
-            const opener: (() => void) | null | undefined = (this.rteInstance as unknown as {
+            const opener: (() => void) | null | undefined = (this.editorInstance as unknown as {
                 openImageDialog?: (() => void) | null | undefined;
             }).openImageDialog;
             if (typeof opener === 'function') {
@@ -131,6 +242,36 @@ export class ToolbarActionHandler {
             this.requestStatusRefresh();
             return;
         }
+        if (item.command === 'tableCellProperties') {
+            parent.notify(events.tableCellProperties, {});
+            this.requestStatusRefresh();
+            return;
+        }
+        if (item.command === 'tableProperties') {
+            parent.notify(events.openTableProperties, {});
+            this.requestStatusRefresh();
+            return;
+        }
+        if (item.command && AUDIO_QUICK_TOOLBAR_COMMANDS.indexOf(item.command) !== -1) {
+            parent.notify(events.audioOperations, {
+                member: 'audio',
+                item: item,
+                originalEvent: originalEvent,
+                selection: selection
+            });
+            this.requestStatusRefresh();
+            return;
+        }
+        if (item.command && VIDEO_QUICK_TOOLBAR_COMMANDS.indexOf(item.command) !== -1) {
+            parent.notify(events.videoOperations, {
+                member: 'video',
+                item: item,
+                originalEvent: originalEvent,
+                selection: selection
+            });
+            this.requestStatusRefresh();
+            return;
+        }
         if (item.command && IMAGE_QUICK_TOOLBAR_COMMANDS.indexOf(item.command) !== -1) {
             parent.notify(events.imageOperations, {
                 member: 'image',
@@ -141,32 +282,97 @@ export class ToolbarActionHandler {
             this.requestStatusRefresh();
             return;
         }
+        if (item.command === 'importWord' || item.command === 'importHTML' || item.command === 'importMarkdown') {
+            if (parent) {
+                parent.notify(events.onImport, {
+                    member: item.id,
+                    command: item.command,
+                    args: originalEvent
+                });
+            }
+            this.requestStatusRefresh();
+            return;
+        }
+        if (item.command === 'exportWord' || item.command === 'exportPdf' ||
+                item.command === 'exportHTML' || item.command === 'exportMarkdown') {
+            if (parent) {
+                parent.notify(events.onExport, {
+                    member: item.id,
+                    command: item.command,
+                    args: originalEvent
+                });
+            }
+            this.requestStatusRefresh();
+            return;
+        }
+        if (item.command === 'fullScreen') {
+            if (parent) {
+                parent.notify(events.toggleFullScreen, { member: item.id, args: originalEvent });
+            }
+            this.requestStatusRefresh();
+            return;
+        }
         if (this.controller && this.controller.process) {
             const mouseEvent: MouseEvent = originalEvent as MouseEvent;
-            this.controller.process(this.rteInstance, item.command, mouseEvent);
+            this.controller.process(this.editorInstance, item.command, mouseEvent);
         }
         this.requestStatusRefresh();
     }
 
-    /*
+    /**
      * Handles dropdown and split-button selections.
      *
      * Executes the selected command and refreshes toolbar status.
      *
-     * @param itemId - Parent item ID
-     * @param args - Selection arguments (command / value)
+     * @param {string} itemId - Parent item ID
+     * @param {Object} args - Selection arguments (command / value)
+     * @param {string} args.command - The command to execute
+     * @param {unknown} args.value - The command value
+     * @returns {void}
+     * @hidden
      */
     public handleSelect(itemId: string, args: { command?: string; value?: unknown }): void {
         const command: string = args && typeof args.command === 'string' ? args.command : '';
         if (!command) {
             return;
         }
-        if (!this.rteInstance || this.rteInstance.enable === false || this.rteInstance.readonly) {
+        const value: unknown = (args && typeof args !== 'undefined' && 'value' in args) ? args.value : undefined;
+        if (command === 'openCommentComposer' || command === 'viewComments') {
+            this.editorInstance.notify(events.commentToolbarAction, { member: itemId, command: command, args: undefined });
+            this.requestStatusRefresh();
             return;
         }
-        const value: unknown = (args && typeof args !== 'undefined' && 'value' in args) ? args.value : undefined;
+        if (TRACK_CHANGES_TOOLBAR_COMMANDS.indexOf(command) !== -1) {
+            // The module runs the checks (read-only, canResolve, changeResolving); viewing changes stays available read-only.
+            this.editorInstance.notify(events.trackChangesToolbarAction, { member: itemId, command: command, args: undefined });
+            this.requestStatusRefresh();
+            return;
+        }
+        if (VERSION_HISTORY_TOOLBAR_COMMANDS.indexOf(command) !== -1) {
+            this.editorInstance.notify(events.versionHistoryToolbarAction, { member: itemId, command: command, args: undefined });
+            this.requestStatusRefresh();
+            return;
+        }
+        if (AUDIO_QUICK_TOOLBAR_COMMANDS.indexOf(command) !== -1) {
+            this.editorInstance.notify(events.audioOperations, {
+                member: 'audio',
+                item: { id: itemId, command: command },
+                value: value
+            });
+            this.requestStatusRefresh();
+            return;
+        }
+        if (VIDEO_QUICK_TOOLBAR_COMMANDS.indexOf(command) !== -1) {
+            this.editorInstance.notify(events.videoOperations, {
+                member: 'video',
+                item: { id: itemId, command: command },
+                value: value
+            });
+            this.requestStatusRefresh();
+            return;
+        }
         if (IMAGE_QUICK_TOOLBAR_COMMANDS.indexOf(command) !== -1) {
-            this.rteInstance.notify(events.imageOperations, {
+            this.editorInstance.notify(events.imageOperations, {
                 member: 'image',
                 item: { id: itemId, command: command },
                 value: value
@@ -174,10 +380,115 @@ export class ToolbarActionHandler {
             this.requestStatusRefresh();
             return;
         }
+        if (command === 'importWord' || command === 'importHTML' || command === 'importMarkdown') {
+            this.editorInstance.notify(events.onImport, {
+                member: itemId,
+                command: command,
+                args: undefined
+            });
+            this.requestStatusRefresh();
+            return;
+        }
+        if (command === 'exportWord' || command === 'exportPdf' ||
+                command === 'exportHTML' || command === 'exportMarkdown') {
+            this.editorInstance.notify(events.onExport, {
+                member: itemId,
+                command: command,
+                args: undefined
+            });
+            this.requestStatusRefresh();
+            return;
+        }
         if (this.controller.process) {
-            this.controller.process(this.rteInstance, command, undefined, value);
+            this.controller.process(this.editorInstance, command, undefined, value);
         }
         this.requestStatusRefresh();
+    }
+
+    /**
+     * Closes open dialogs and hides quick toolbars that this interaction does not own.
+     *
+     * @param {RichTextEditorUI} parent - The parent editor instance.
+     * @param {'Image' | 'Audio' | 'Video' | 'Table' | 'Link' | 'Text' | null} skipQuickToolbarContext - Quick toolbar to leave open.
+     * @returns {Object} Dialogs that were open and are now closed.
+     * @hidden
+     */
+    public closeAllDialogsAndHideQuickToolbars(
+        parent: RichTextEditorUI,
+        skipQuickToolbarContext?: 'Image' | 'Audio' | 'Video' | 'Table' | 'Link' | 'Text' | null
+    ): { link: boolean; image: boolean; video: boolean; audio: boolean; table: boolean } {
+        const closed: { link: boolean; image: boolean; video: boolean; audio: boolean; table: boolean } =
+            { link: false, image: false, video: false, audio: false, table: false };
+        if (!parent) {
+            return closed;
+        }
+        // Hide quick toolbars (skip the one matching the provided context if it's from quick toolbar)
+        if (parent.quickToolbarModule) {
+            if (skipQuickToolbarContext) {
+                // If called from quick toolbar, hide all except the current one
+                const toolbarModule: unknown = parent.quickToolbarModule;
+                const cast: { quickToolbars?: { [key: string]: unknown } } =
+                    toolbarModule as { quickToolbars?: { [key: string]: unknown } };
+                const quickToolbars: { [key: string]: unknown } = cast.quickToolbars;
+                if (quickToolbars) {
+                    for (const type of Object.keys(quickToolbars)) {
+                        if (type !== skipQuickToolbarContext) {
+                            const toolbar: unknown = quickToolbars[type as string];
+                            if (toolbar && (toolbar as { hidePopup?: () => void }).hidePopup) {
+                                (toolbar as { hidePopup: () => void }).hidePopup();
+                            }
+                        }
+                    }
+                }
+            } else {
+                parent.quickToolbarModule.hideQuickToolbars();
+            }
+        }
+        // Close dialogs by type
+        if (parent.linkModule && (parent.linkModule as unknown as { dialogModel?: unknown }).dialogModel) {
+            parent.closeDialog(DialogType.InsertLink);
+            closed.link = true;
+        }
+        if (parent.imageModule && (parent.imageModule as unknown as { dialog?: unknown }).dialog) {
+            parent.closeDialog(DialogType.InsertImage);
+            closed.image = true;
+        }
+        if (parent.videoModule && (parent.videoModule as unknown as { hasOpenDialog?: () => boolean }).hasOpenDialog()) {
+            parent.closeDialog(DialogType.InsertVideo);
+            closed.video = true;
+        }
+        if (parent.audioModule && (parent.audioModule as unknown as { hasOpenDialog?: () => boolean }).hasOpenDialog()) {
+            parent.closeDialog(DialogType.InsertAudio);
+            closed.audio = true;
+        }
+        if (parent.tableModule && ((parent.tableModule as unknown as { tableDialog?: unknown }).tableDialog ||
+            parent.tableModule.isPropertiesDialogOpen())) {
+            parent.closeDialog(DialogType.InsertTable);
+            closed.table = true;
+        }
+        if (parent.tableModule && (parent.tableModule as unknown as { cellPropertiesDialog?: unknown }).cellPropertiesDialog) {
+            parent.notify(events.closeCellPropertiesDialog, {});
+        }
+        return closed;
+    }
+
+    /**
+     * Closes the table grid popup when another toolbar item is used. The Table button passes `'table'`
+     * and is left alone so its own click toggles the grid.
+     *
+     * @param {RichTextEditorUI} parent - The parent RichTextEditorUI instance.
+     * @param {string} command - The command or item id of the toolbar item that was used.
+     * @returns {void}
+     * @hidden
+     */
+    public hideTablePopup(parent: RichTextEditorUI, command: string): void {
+        const tablePopup: { isVisible?: () => boolean; hide?: () => void } | null =
+            parent.tableModule
+                ? (parent.tableModule as unknown as { tablePopup?: { isVisible?: () => boolean; hide?: () => void } }).tablePopup
+                : null;
+        if (tablePopup && tablePopup.isVisible && tablePopup.isVisible() && tablePopup.hide && command !== 'table') {
+            tablePopup.hide();
+        }
     }
 
     /*
@@ -195,24 +506,31 @@ export class ToolbarActionHandler {
             }
         }
     }
-    /*
+    /**
      * Handles a colorPicker value change.
      *
-     * @param itemId - The stable item ID of the colorPicker
-     * @param args - The (renderer-enriched) change event arguments
+     * Executes the color command and refreshes toolbar status.
+     * Closes open dialogs and hides quick toolbars when a color is chosen.
+     *
+     * @param {string} itemId - The stable item ID of the colorPicker
+     * @param {IColorPickerEventArgs} args - The (renderer-enriched) change event arguments
+     * @param {RichTextEditorUI} parent - The parent RichTextEditorUI instance
+     * @returns {void}
+     * @hidden
      */
-    public handleChange(itemId: string, args: IColorPickerEventArgs): void {
+    public handleChange(itemId: string, args: IColorPickerEventArgs, parent?: RichTextEditorUI): void {
         const command: string = args && typeof args.item.command === 'string' ? args.item.command : '';
         if (!command) {
             return;
         }
-        if (!this.rteInstance || this.rteInstance.enable === false || this.rteInstance.readonly) {
-            return;
+        if (parent) {
+            this.hideTablePopup(parent, itemId);
+            this.closeAllDialogsAndHideQuickToolbars(parent, this.renderer.getToolbarContext());
         }
         if (this.controller.process) {
             const pickedColor: string = !isNullOrUndefined(args) && !isNullOrUndefined(args.item) ? args.item.value : undefined;
             const colorCommand: ColorCommand = { color: pickedColor };
-            this.controller.process(this.rteInstance, command, args.event as MouseEvent | KeyboardEvent, colorCommand);
+            this.controller.process(this.editorInstance, command, args.event as MouseEvent | KeyboardEvent, colorCommand);
         }
     }
 
@@ -234,8 +552,8 @@ export class ToolbarActionHandler {
 
 /** Minimal RichTextEditor surface needed by the action handler */
 interface IRichTextEditorMinimal {
-    enable: boolean;
-    readonly: boolean;
+    enabled: boolean;
+    readOnly: boolean;
     trigger(eventName: string, args: object): void;
     notify(eventName: string, args: object): void;
 }
@@ -259,24 +577,8 @@ export interface ToolbarItemHandler {
     destroy?(): void;
 }
 
-/** Internal normalized item shape (mirrors ToolbarItemModel, avoids cross-import) */
-interface ItemRef {
+/** Normalized toolbar item shape (mirrors ToolbarItemModel, avoids cross-import) */
+export interface ItemRef {
     id: string;
     command?: string;
-}
-
-export interface LinkEventArgs {
-    itemId: string
-    item: ItemRef
-    originalEvent: MouseEvent | KeyboardEvent
-    selection?: Selection
-    element?: HTMLElement
-}
-
-export interface ImageEventArgs {
-    itemId?: string
-    item: ItemRef
-    originalEvent?: MouseEvent | KeyboardEvent
-    selection?: Selection
-    value?: unknown
 }

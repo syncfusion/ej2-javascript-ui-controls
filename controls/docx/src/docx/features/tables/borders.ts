@@ -20,11 +20,11 @@ export type BorderBagHost = {
 };
 
 /**
- * Keys for outer and inside edges (no diagonals on the public surface).
+ * Keys for outer, inside and diagonal edges (`diagonalDown` is `w:tl2br`, `diagonalUp` is `w:tr2bl`).
  *
  * @private
  */
-export type BorderEdgeKey = 'top' | 'bottom' | 'left' | 'right' | 'insideH' | 'insideV';
+export type BorderEdgeKey = 'top' | 'bottom' | 'left' | 'right' | 'insideH' | 'insideV' | 'diagonalDown' | 'diagonalUp';
 
 /**
  * Mutable edge record used while rewriting a border bag.
@@ -38,6 +38,8 @@ export interface MutableBorderEdges {
     right?: TableBorder;
     insideH?: TableBorder;
     insideV?: TableBorder;
+    tl2br?: TableBorder;
+    tr2bl?: TableBorder;
 }
 
 /**
@@ -60,6 +62,10 @@ export function readBorderEdge(bag: TableBorders, key: BorderEdgeKey): TableBord
         return bag.right;
     case 'insideH':
         return bag.insideH;
+    case 'diagonalDown':
+        return bag.tl2br;
+    case 'diagonalUp':
+        return bag.tr2bl;
     default:
         return bag.insideV;
     }
@@ -91,6 +97,12 @@ export function writeBorderEdge(bag: MutableBorderEdges, key: BorderEdgeKey, edg
     case 'insideH':
         if (edge === undefined) { delete bag.insideH; } else { bag.insideH = edge; }
         break;
+    case 'diagonalDown':
+        if (edge === undefined) { delete bag.tl2br; } else { bag.tl2br = edge; }
+        break;
+    case 'diagonalUp':
+        if (edge === undefined) { delete bag.tr2bl; } else { bag.tr2bl = edge; }
+        break;
     default:
         if (edge === undefined) { delete bag.insideV; } else { bag.insideV = edge; }
         break;
@@ -105,6 +117,62 @@ const DEFAULT_COLOR: string = 'auto';
 const DEFAULT_LINE_WIDTH: number = 0;
 const DEFAULT_SPACE: number = 0;
 const DEFAULT_SHADOW: boolean = false;
+
+/**
+ * Line number (index 0) and style priority (index 1) of each border style, as in .NET `Border.GetLineNumber` and
+ * `Border.GetStylePriority`. The .NET `Dot`, `DashLargeGap`, `DashDotStroker`, `Emboss3D` and `Engrave3D` styles are
+ * `Dotted`, `Dashed`, `DashDotStroked`, `ThreeDEmboss` and `ThreeDEngrave` here; the .NET `ThinThinSmallGap` and
+ * `ThickThickThinMediumGap` are the `ThickThinSmallGap` and `ThinThickThinMediumGap` wire styles.
+ * A style that is not listed has line number 0 and priority 0.
+ */
+const BORDER_STYLE_RANK: { [style: string]: [number, number] } = {
+    dotted: [0, 1],
+    dashed: [0, 2],
+    single: [1, 3],
+    thick: [2, 4],
+    double: [3, 5],
+    dotDash: [8, 6],
+    dotDotDash: [9, 7],
+    triple: [10, 8],
+    thinThickSmallGap: [11, 9],
+    thickThinSmallGap: [12, 10],
+    thinThickThinSmallGap: [13, 11],
+    thinThickMediumGap: [14, 12],
+    thickThinMediumGap: [15, 13],
+    thinThickThinMediumGap: [16, 14],
+    thinThickLargeGap: [17, 15],
+    thickThinLargeGap: [18, 16],
+    thinThickThinLargeGap: [19, 17],
+    wave: [20, 18],
+    doubleWave: [21, 19],
+    dashSmallGap: [22, 20],
+    dashDotStroked: [23, 21],
+    threeDEmboss: [24, 22],
+    threeDEngrave: [25, 23],
+    outset: [26, 24],
+    inset: [27, 25]
+};
+
+function borderStyleRank(style: BorderStyle): [number, number] {
+    const rank: [number, number] = Object.prototype.hasOwnProperty.call(BORDER_STYLE_RANK, style)
+        ? BORDER_STYLE_RANK[style as string]
+        : undefined;
+    return rank !== undefined ? rank : [0, 0];
+}
+
+/**
+ * Red, green and blue components of a border color; `auto` and unknown tokens are the empty color (0, 0, 0).
+ *
+ * @param {string | Color} value - The border color.
+ * @returns {number[]} The red, green and blue components.
+ */
+function borderColorRgb(value: string | Color): [number, number, number] {
+    const hex: string = typeof value === 'number' ? colorToHexWire(value) : normalizeColorHex(value);
+    if (hex === undefined || hex.length !== 6) {
+        return [0, 0, 0];
+    }
+    return [parseInt(hex.substring(0, 2), 16), parseInt(hex.substring(2, 4), 16), parseInt(hex.substring(4, 6), 16)];
+}
 
 function requireFiniteNonNegative(value: number, label: string): void {
     if (typeof value !== 'number' || !isFinite(value) || value < 0) {
@@ -231,6 +299,82 @@ export class Border {
     }
 
     /**
+     * Gets a value indicating whether border is defined.
+     *
+     * `false` when the edge has no line style at all. An edge that is explicitly {@link BorderStyle.None}
+     * (`w:val="none"`) or {@link BorderStyle.Cleared} (`w:val="nil"`) is defined, so an undefined border
+     * can be told apart from both (`borderType` reports {@link BorderStyle.None} for an undefined edge).
+     *
+     * @returns {boolean} `true` if border is defined; otherwise, `false`.
+     * @private
+     */
+    get isBorderDefined(): boolean {
+        return this.current().style !== undefined;
+    }
+
+    /**
+     * Gets a value indicating whether none of the border properties is set explicitly. Mirrors .NET `FormatBase.IsDefault`.
+     *
+     * @returns {boolean} `true` if the border has no explicitly set property; otherwise, `false`.
+     * @private
+     */
+    get isDefault(): boolean {
+        return this.host.readEdge(this.key) === undefined;
+    }
+
+    /**
+     * Determines which of the two borders is skipped when they meet (for example the adjacent edges of two cells).
+     * Mirrors .NET `Border.IsSkipBorder`: the border with the higher weight is displayed, then the one with the
+     * higher style priority, then the one with the larger brightness value (`R + B + 2G`, then `B + 2G`, then `G`);
+     * `isFirstRead` decides when all of these are equal.
+     *
+     * @param {Border} value1 - The first border.
+     * @param {Border} value2 - The second border.
+     * @param {boolean} isFirstRead - The result when the two borders are equal.
+     * @returns {boolean} `true` if `value1` is skipped; otherwise, `false`.
+     * @private
+     */
+    static isSkipBorder(value1: Border, value2: Border, isFirstRead: boolean): boolean {
+        const weight1: number = value1.lineWeight();
+        const weight2: number = value2.lineWeight();
+        if (weight1 !== weight2) {
+            return weight1 < weight2;
+        }
+        const priority1: number = borderStyleRank(value1.borderType)[1];
+        const priority2: number = borderStyleRank(value2.borderType)[1];
+        if (priority1 !== priority2) {
+            return priority1 < priority2;
+        }
+        const first: [number, number, number] = borderColorRgb(value1.color);
+        const second: [number, number, number] = borderColorRgb(value2.color);
+        const brightness1: number = first[0] + first[2] + 2 * first[1];
+        const brightness2: number = second[0] + second[2] + 2 * second[1];
+        if (brightness1 !== brightness2) {
+            return brightness1 > brightness2;
+        }
+        const blueGreen1: number = first[2] + 2 * first[1];
+        const blueGreen2: number = second[2] + 2 * second[1];
+        if (blueGreen1 !== blueGreen2) {
+            return blueGreen1 > blueGreen2;
+        }
+        if (first[1] === second[1]) {
+            return isFirstRead;
+        }
+        return first[1] > second[1];
+    }
+
+    /**
+     * Mirrors .NET `Border.GetLineWeight`.
+     *
+     * @returns {number} The line weight.
+     */
+    private lineWeight(): number {
+        const style: BorderStyle = this.borderType;
+        const lineNumber: number = borderStyleRank(style)[0];
+        return lineNumber === 0 ? 1 : this.lineWidth * lineNumber;
+    }
+
+    /**
      * Gets or sets the border color as a hexadecimal RGB string, 'auto', or a {@link Color} value.
      *
      * Setting the color on a border that has no border type applies a single line style.
@@ -294,9 +438,10 @@ export class Border {
     }
 
     /**
+     * Internal edge space (points) used by Borders.space.
+     *
      * @returns {number} The result.
      * @private
-     * Internal edge space (points) used by Borders.space.
      */
     readSpacePoints(): number {
         const s: number = this.current().space;
@@ -322,7 +467,7 @@ export class Border {
 }
 
 /**
- * Aggregate borders for a table or cell (no public diagonals).
+ * Aggregate borders for a table or cell.
  *
  * @public
  */
@@ -334,6 +479,8 @@ export class Borders {
     private readonly rightBorder: Border;
     private readonly horizontalBorder: Border;
     private readonly verticalBorder: Border;
+    private readonly diagonalDownBorder: Border;
+    private readonly diagonalUpBorder: Border;
     private readonly includeInside: boolean;
 
     /**
@@ -350,6 +497,8 @@ export class Borders {
         this.rightBorder = new Border(host, 'right');
         this.horizontalBorder = new Border(host, 'insideH');
         this.verticalBorder = new Border(host, 'insideV');
+        this.diagonalDownBorder = new Border(host, 'diagonalDown');
+        this.diagonalUpBorder = new Border(host, 'diagonalUp');
     }
 
     /**
@@ -387,6 +536,20 @@ export class Borders {
      */
     get vertical(): Border {
         return this.verticalBorder;
+    }
+    /**
+     * Gets the diagonal border from the top-left to the bottom-right corner (`w:tl2br`). It is not part of the
+     * aggregate {@link Borders.borderType}, {@link Borders.color} and similar members.
+     */
+    get diagonalDown(): Border {
+        return this.diagonalDownBorder;
+    }
+    /**
+     * Gets the diagonal border from the top-right to the bottom-left corner (`w:tr2bl`). It is not part of the
+     * aggregate {@link Borders.borderType}, {@link Borders.color} and similar members.
+     */
+    get diagonalUp(): Border {
+        return this.diagonalUpBorder;
     }
 
     private aggregateKeys(): BorderEdgeKey[] {
@@ -563,7 +726,9 @@ export function createTableBordersHost(
                 next.left !== undefined ||
                 next.right !== undefined ||
                 next.insideH !== undefined ||
-                next.insideV !== undefined;
+                next.insideV !== undefined ||
+                next.tl2br !== undefined ||
+                next.tr2bl !== undefined;
             write(has ? next : undefined);
         }
     };

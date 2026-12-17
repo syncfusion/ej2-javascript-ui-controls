@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-pdf/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-pdf)
-
 # JavaScript PDF Library
 
 > **Using this package with an AI coding agent**

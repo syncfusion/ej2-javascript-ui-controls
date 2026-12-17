@@ -1,20 +1,21 @@
 import { L10n, createElement } from '@syncfusion/ej2-base';
-import { PropertyGroup, PropertyValues } from '../types/component-properties';
+import { PropertyValues } from '../types/component-properties';
 import { PropertyDefinition } from '../model/base';
 import { PropertyRenderer, RenderedProperty } from './property-renderer';
 import { OptionsEditor } from './options-editor';
 import { AttributesEditor } from './attributes-editor';
+import { MatrixRowsEditor, MatrixRow } from './matrix-rows-editor';
 import { ColumnBuilder } from './column-builder';
 import { ButtonGroupEditor } from './button-group-editor';
 import { ColumnSpanEditor } from './column-span-editor';
 import { MinMaxValueEditor } from './min-max-value-editor';
 import { ExpressionEditor } from './expression-editor';
-import { LookupConfig } from './lookup-config';
 import { CustomValidationEditor } from './custom-validation-editor';
 import { URLImportEditor } from './url-import-editor';
 import { FormNode } from '@syncfusion/ej2-form-renderer';
 import { DataSourceCollector } from './data-source-collector';
-import { AsyncSettings } from '@syncfusion/ej2-inputs';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
 
 /** @private */
 export interface PropertyGroupRendererOptions {
@@ -44,13 +45,17 @@ const SPECIALISED_TYPES: { [key: string]: boolean } = {
     'lookupconfig': true,
     'customValidation': true,
     'URLImport': true,
-    'json': true
+    'json': true,
+    'matrixRows': true
 };
 
 /** @private */
 export class PropertyGroupRenderer {
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc, jsdoc/require-param, jsdoc/require-returns
+    /**
+     * @private
+     */
     public static render(opts: PropertyGroupRendererOptions): Map<string, RenderedProperty | { id: string; instance: any }> {
         const instances: Map<string, RenderedProperty | { id: string; instance: any }> = new Map();
         const propertyRenderer: PropertyRenderer = new PropertyRenderer();
@@ -114,7 +119,10 @@ export class PropertyGroupRenderer {
         return instances;
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc, jsdoc/require-param
+    /**
+     * @private
+     */
     public static destroy(instances: Map<string, any>): void {
         instances.forEach((entry: any) => {
             if (entry && entry.instance) {
@@ -170,180 +178,194 @@ export class PropertyGroupRenderer {
         propHost.appendChild(fieldShell);
 
         switch (prop.type) {
-            case 'options': {
-                const componentType: string = prop.componentType || 'options';
-                const useDataSourceCollector: boolean = mode !== 'Simple' && ['fromurl'].indexOf(componentType.toLowerCase()) !== -1;
+        case 'options': {
+            const componentType: string = prop.componentType || 'options';
+            const useDataSourceCollector: boolean = mode !== 'Simple' && ['fromurl'].indexOf(componentType.toLowerCase()) !== -1;
 
-                if (useDataSourceCollector) {
-                    const editor: any = new DataSourceCollector({
-                        enableRtl: enableRtl,
-                        host: contentHost,
-                        datakey: 'data',
-                        value: value ||  [],
-                        onChange: boundOnChange,
-                        type: componentType,
-                        isAccordion: false,
-                        l10n: l10n
-                    });
-                    editor.render();
-                    return editor;
-                } else {
-                    const editor: OptionsEditor = new OptionsEditor({
-                        enableRtl: enableRtl,
-                        host: contentHost,
-                        options: Array.isArray(value) ? value : [l10n.getConstant('defaultOptionValue')],
-                        type: componentType,
-                        l10n: l10n,
-                        onChange: boundOnChange
-                    });
-                    editor.render();
-                    return editor;
-                }
-            }
-
-            case 'attributes': {
-                const editor: AttributesEditor = new AttributesEditor({
-                    enableRtl: enableRtl,
-                    host: contentHost,
-                    attributes: Array.isArray(value) ? value : [],
-                    l10n: l10n,
-                    onChange: boundOnChange
-                });
-                editor.render();
-                return editor;
-            }
-
-            case 'datagridcolumns': {
-                const columnFieldSuggestions: string[] = (availableFields || [])
-                    .map((field: any) => field && field.name ? field.name : '')
-                    .filter((fieldName: string) => !!fieldName);
-                const editor: ColumnBuilder = new ColumnBuilder({
-                    enableRtl: enableRtl,
-                    host: contentHost,
-                    columns: Array.isArray(value) ? value : [],
-                    l10n: l10n,
-                    onChange: boundOnChange,
-                    fieldSuggestions: columnFieldSuggestions,
-                    formSchema: formSchema,
-                    name: existingValues.name
-                });
-                editor.render();
-                return editor;
-            }
-
-            case 'buttonGroup': {
-                const editor: ButtonGroupEditor = new ButtonGroupEditor({
-                    enableRtl: enableRtl,
-                    host: contentHost,
-                    buttons: Array.isArray(value) ? value : (prop.default || []),
-                    l10n: l10n,
-                    onChange: boundOnChange
-                });
-                editor.render();
-                return editor;
-            }
-
-            case 'columnspaneditor': {
-                var columnCount: number = (existingValues && (existingValues as any).columns) ? (existingValues as any).columns : 2;
-                var initialWidths: (number | null)[] | undefined = value && (value as any).widths ? (value as any).widths : undefined;
-                var wrappedOnChange: (widths: (number | null)[]) => void = (widths: (number | null)[]) => {
-                    boundOnChange({ widths: widths });
-                };
-                const editor: ColumnSpanEditor = new ColumnSpanEditor({
-                    enableRtl: enableRtl,
-                    host: contentHost,
-                    columnCount: columnCount,
-                    initialWidths: initialWidths,
-                    l10n: l10n,
-                    onChange: wrappedOnChange
-                });
-                editor.render();
-                return editor;
-            }
-
-            case 'minMaxEditor': {
-                const editor: MinMaxValueEditor = new MinMaxValueEditor({
-                    enableRtl: enableRtl,
-                    host: contentHost,
-                    label: l10n.getConstant(prop.label as any) || prop.label,
-                    initialValue: Array.isArray(value) ? value : (prop.default || []),
-                    editorMode: prop.editorMode || 'number',
-                    l10n: l10n,
-                    locale: locale,
-                    onChange: boundOnChange,
-                    disabled: false,
-                    currentFieldId: existingValues && (existingValues as any).name ? (existingValues as any).name : undefined,
-                    builderMode: mode,
-                    availableFields: (availableFields || []) as any
-                });
-                editor.render();
-                return editor;
-            }
-
-            case 'expression': {
-                const editor: ExpressionEditor = new ExpressionEditor({
-                    host: contentHost,
-                    expression: value || prop.default || '',
-                    availableFields: (availableFields || []) as any,
-                    l10n: l10n,
-                    onExpressionChange: boundOnChange
-                });
-                editor.render();
-                return editor;
-            }
-
-            // case 'lookupconfig': {
-            //     const editor: LookupConfig = new LookupConfig({
-            //         host: contentHost,
-            //         value: value,
-            //         l10n: l10n,
-            //         onChange: boundOnChange
-            //     });
-            //     editor.render();
-            //     return editor;
-            // }
-
-            case 'customValidation': {
-                const editor: CustomValidationEditor = new CustomValidationEditor(contentHost,{
-                    enableRtl: enableRtl,
-                    componentFields: availableFields || [],
-                    excludeFieldId: existingValues ? existingValues['name'] : undefined,
-                    values: prop,
-                    existingRules: existingValues ? existingValues['customValidation'] : undefined,
-                    l10n: l10n,
-                    onChange: boundOnChange
-                });
-                return editor;
-            }
-
-            case 'json': {
+            if (useDataSourceCollector) {
                 const editor: any = new DataSourceCollector({
                     enableRtl: enableRtl,
                     host: contentHost,
                     datakey: 'data',
-                    value: value !== undefined ? value : (prop.default || '[]'),
+                    value: value ||  [],
                     onChange: boundOnChange,
-                    type: 'grid',
-                    isAccordion: true,
+                    type: componentType,
+                    isAccordion: false,
                     l10n: l10n
                 });
                 editor.render();
                 return editor;
-            }
-
-            case 'URLImport': {
-                const editor: URLImportEditor = new URLImportEditor({
+            } else {
+                const editor: OptionsEditor = new OptionsEditor({
+                    enableRtl: enableRtl,
                     host: contentHost,
-                    value: value,
+                    options: Array.isArray(value) ? value : [l10n.getConstant('defaultOptionValue')],
+                    type: componentType,
                     l10n: l10n,
                     onChange: boundOnChange
                 });
                 editor.render();
                 return editor;
             }
+        }
 
-            default:
-                return null;
+        case 'attributes': {
+            const editor: AttributesEditor = new AttributesEditor({
+                enableRtl: enableRtl,
+                host: contentHost,
+                attributes: Array.isArray(value) ? value : [],
+                l10n: l10n,
+                onChange: boundOnChange
+            });
+            editor.render();
+            return editor;
+        }
+
+        case 'datagridcolumns': {
+            const columnFieldSuggestions: string[] = (availableFields || [])
+                .map((field: any) => field && field.name ? field.name : '')
+                .filter((fieldName: string) => !!fieldName);
+            const editor: ColumnBuilder = new ColumnBuilder({
+                enableRtl: enableRtl,
+                host: contentHost,
+                columns: Array.isArray(value) ? value : [],
+                l10n: l10n,
+                onChange: boundOnChange,
+                fieldSuggestions: columnFieldSuggestions,
+                formSchema: formSchema,
+                name: existingValues.name
+            });
+            editor.render();
+            return editor;
+        }
+
+        case 'matrixRows': {
+            const editor: MatrixRowsEditor = new MatrixRowsEditor({
+                host: contentHost,
+                rows: Array.isArray(value) ? value as MatrixRow[] : [],
+                l10n: l10n,
+                onChange: boundOnChange
+            });
+            editor.render();
+            return editor;
+        }
+
+        case 'buttonGroup': {
+            const editor: ButtonGroupEditor = new ButtonGroupEditor({
+                enableRtl: enableRtl,
+                host: contentHost,
+                buttons: Array.isArray(value) ? value : (prop.default || []),
+                l10n: l10n,
+                allowAdd: prop.allowAdd,
+                showButtonType: prop.showButtonType,
+                showActionColumn: prop.showActionColumn,
+                onChange: boundOnChange
+            });
+            editor.render();
+            return editor;
+        }
+
+        case 'columnspaneditor': {
+            const columnCount: number = (existingValues && (existingValues as any).columns) ? (existingValues as any).columns : 2;
+            const initialWidths: (number | null)[] | undefined = value && (value as any).widths ? (value as any).widths : undefined;
+            const wrappedOnChange: (widths: (number | null)[]) => void = (widths: (number | null)[]) => {
+                boundOnChange({ widths: widths });
+            };
+            const editor: ColumnSpanEditor = new ColumnSpanEditor({
+                enableRtl: enableRtl,
+                host: contentHost,
+                columnCount: columnCount,
+                initialWidths: initialWidths,
+                l10n: l10n,
+                onChange: wrappedOnChange
+            });
+            editor.render();
+            return editor;
+        }
+
+        case 'minMaxEditor': {
+            const editor: MinMaxValueEditor = new MinMaxValueEditor({
+                enableRtl: enableRtl,
+                host: contentHost,
+                label: l10n.getConstant(prop.label as any) || prop.label,
+                initialValue: Array.isArray(value) ? value : (prop.default || []),
+                editorMode: prop.editorMode || 'number',
+                l10n: l10n,
+                locale: locale,
+                onChange: boundOnChange,
+                disabled: false,
+                currentFieldId: existingValues && (existingValues as any).name ? (existingValues as any).name : undefined,
+                builderMode: mode,
+                availableFields: (availableFields || []) as any
+            });
+            editor.render();
+            return editor;
+        }
+
+        case 'expression': {
+            const editor: ExpressionEditor = new ExpressionEditor({
+                host: contentHost,
+                expression: value || prop.default || '',
+                availableFields: (availableFields || []) as any,
+                l10n: l10n,
+                onExpressionChange: boundOnChange
+            });
+            editor.render();
+            return editor;
+        }
+
+        // case 'lookupconfig': {
+        //     const editor: LookupConfig = new LookupConfig({
+        //         host: contentHost,
+        //         value: value,
+        //         l10n: l10n,
+        //         onChange: boundOnChange
+        //     });
+        //     editor.render();
+        //     return editor;
+        // }
+
+        case 'customValidation': {
+            const editor: CustomValidationEditor = new CustomValidationEditor(contentHost, {
+                enableRtl: enableRtl,
+                componentFields: availableFields || [],
+                excludeFieldId: existingValues ? existingValues['name'] : undefined,
+                values: prop,
+                existingRules: existingValues ? existingValues['customValidation'] : undefined,
+                l10n: l10n,
+                onChange: boundOnChange
+            });
+            return editor;
+        }
+
+        case 'json': {
+            const editor: any = new DataSourceCollector({
+                enableRtl: enableRtl,
+                host: contentHost,
+                datakey: 'data',
+                value: value !== undefined ? value : (prop.default || '[]'),
+                onChange: boundOnChange,
+                type: 'grid',
+                isAccordion: true,
+                l10n: l10n
+            });
+            editor.render();
+            return editor;
+        }
+
+        case 'URLImport': {
+            const editor: URLImportEditor = new URLImportEditor({
+                host: contentHost,
+                value: value,
+                l10n: l10n,
+                onChange: boundOnChange
+            });
+            editor.render();
+            return editor;
+        }
+
+        default:
+            return null;
         }
     }
 }

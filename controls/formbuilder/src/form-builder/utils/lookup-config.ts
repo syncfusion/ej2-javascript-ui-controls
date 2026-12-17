@@ -2,6 +2,8 @@ import { L10n, createElement } from '@syncfusion/ej2-base';
 import { TextBox, NumericTextBox } from '@syncfusion/ej2-inputs';
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 /** @private */
 export interface LookupConfigModel {
     dataSource?: string;
@@ -49,7 +51,10 @@ export class LookupConfig {
         this.previewEl = null;
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public render(): void {
         if (this.destroyed) { return; }
         this.host.innerHTML = '';
@@ -76,7 +81,10 @@ export class LookupConfig {
         this.host.appendChild(this.previewEl);
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public destroy(): void {
         if (this.destroyed) { return; }
         this.destroyed = true;

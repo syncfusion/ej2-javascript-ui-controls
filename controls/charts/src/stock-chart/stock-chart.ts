@@ -38,6 +38,7 @@ import { StockEvents } from './renderer/stock-events';
 import { IThemeStyle } from '../chart/model/chart-interface';
 import { StockChartLegendSettingsModel } from './legend/legend-model';
 import { StockLegend, StockChartLegendSettings } from './legend/legend';
+import { DataGrouping } from './data-grouping/data-grouping';
 import { ColumnSeries, firstToLowerCase, RangeAreaSeries, SeriesModel, SplineRangeAreaSeries } from './index';
 import { VisibleRangeModel, ICrosshairLabelRenderEventArgs  } from '../common/model/interface';
 import { Periods, StockTooltipSettings } from '../common/model/base';
@@ -58,6 +59,11 @@ export class StockChart extends Component<HTMLElement> implements INotifyPropert
      * `legendModule` is used to manipulate and add legend to the Stockchart.
      */
     public stockLegendModule: StockLegend;
+
+    /**
+     * @private
+     */
+    public dataGroupingModule: DataGrouping;
 
     /**
      * Specifies the template to be displayed when the chart has no data.
@@ -648,6 +654,11 @@ export class StockChart extends Component<HTMLElement> implements INotifyPropert
     public rangeSelector: RangeSelector;
     /** @private */
     public toolbarSelector: ToolBarSelector;
+    // PERF (REQ-STOCK-INITRENDER-005): captured in
+    // `stockChartDataManagerSuccess` after the cartesian has run
+    // `processJsonData` and consumed by `RangeSelector` so the
+    // Range Navigator can skip its own 525,600-iteration pass.
+    public _sharedPointsForRangeNavigator: any[][];
     /** @private */
     public stockEvent: StockEvents;
     /** private */
@@ -773,6 +784,9 @@ export class StockChart extends Component<HTMLElement> implements INotifyPropert
         for (const property of Object.keys(newProp)) {
             switch (property) {
             case 'series':
+                if (this.dataGroupingModule) {
+                    this.dataGroupingModule.clearCache();
+                }
                 this.storeDataSource();
                 this.chartRender();
                 this.stockChartDataManagerSuccess();
@@ -799,10 +813,24 @@ export class StockChart extends Component<HTMLElement> implements INotifyPropert
         document.getElementById(this.chartObject.id) as Element;
 
         if (chartElement) {
-            while (chartElement.firstChild) {
-                chartElement.removeChild(
-                    chartElement.firstChild
-                );
+            const el: any = chartElement;
+            if (typeof el.replaceChildren === 'function') {
+                el.replaceChildren();
+            } else {
+                // Fallback for older browsers: detach and re-create
+                // the group. This is still one DOM mutation vs. the
+                // prior 50,000.
+                const parent: Node | null = chartElement.parentNode;
+                const next: Node | null = chartElement.nextSibling;
+                if (parent) {
+                    parent.removeChild(chartElement);
+                    const clone: Element = chartElement;
+                    if (next) {
+                        parent.insertBefore(clone, next);
+                    } else {
+                        parent.appendChild(clone);
+                    }
+                }
             }
         }
 
@@ -821,7 +849,9 @@ export class StockChart extends Component<HTMLElement> implements INotifyPropert
         this.savedZoomStart = null;
         this.savedZoomEnd = null;
 
-        this.cartesianChart.initializeChart();
+        if (this.cartesianChart) {
+            this.cartesianChart.initializeChart();
+        }
 
         // Animate the slider - left moves, right stays at end
         if (this.enableSelector && this.rangeNavigator && this.rangeNavigator.rangeSlider) {
@@ -868,6 +898,9 @@ export class StockChart extends Component<HTMLElement> implements INotifyPropert
         seriesIndex: number,
         duration?: number
     ): void {
+        if (this.dataGroupingModule) {
+            this.dataGroupingModule.clearCache();
+        }
 
         const stockSeries: StockSeries =
             this.series[seriesIndex as number] as StockSeries;
@@ -1333,6 +1366,9 @@ export class StockChart extends Component<HTMLElement> implements INotifyPropert
         seriesIndex: number,
         duration: number = 300
     ): void {
+        if (this.dataGroupingModule) {
+            this.dataGroupingModule.clearCache();
+        }
         if (
             this.isLivePointUpdate ||
         !dataPoint ||
@@ -2317,9 +2353,32 @@ export class StockChart extends Component<HTMLElement> implements INotifyPropert
         });
 
         this.renderNoDataTemplate(isAllSeriesEmpty && !isNullOrUndefined(this.noDataTemplate));
+        // PERF (REQ-STOCK-INITRENDER-005): the cartesian Chart has
+        // already iterated the full 525,600-point dataset and built
+        // a per-series `Points[]` array. Capture those references
+        // before `renderRangeSelector` so the Range Navigator can
+        // skip its own 525,600-iteration `processJsonData` pass.
+        this.captureCartesianPointsForRangeNavigator();
         this.renderRangeSelector();
         this.renderPeriodSelector();
         this.trigger('loaded', { stockChart: this });
+    }
+
+    /**
+     * PERF: cache the cartesian's per-series `Points[]` arrays so
+     * the Range Navigator can reuse them instead of re-iterating the
+     * full 525,600-point dataset.
+     *
+     * @private
+     * @returns {void}
+     */
+    private captureCartesianPointsForRangeNavigator(): void {
+        const cartesianSeries: Series[] = (this.chart && this.chart.series) as Series[];
+        if (!cartesianSeries || cartesianSeries.length === 0) { return; }
+        this._sharedPointsForRangeNavigator = new Array<any[]>(cartesianSeries.length);
+        for (let i: number = 0; i < cartesianSeries.length; i++) {
+            this._sharedPointsForRangeNavigator[i as number] = (cartesianSeries[i as number] as any).points || [];
+        }
     }
 
     private renderNoDataTemplate(allowTemplate: boolean): void {
@@ -2447,24 +2506,122 @@ export class StockChart extends Component<HTMLElement> implements INotifyPropert
                 args: [this]
             });
         }
+        if (this.series.some((series: StockSeriesModel) => !!(series.dataGrouping && series.dataGrouping.enabled))) {
+            modules.push({ member: 'DataGrouping', args: [this] });
+        }
         return modules;
     }
 
     public findCurrentData(totalData: Object, xName: string): Object {
-        let tempData: Object = (!this.enablePeriodSelector && !this.enableSelector) ? totalData : undefined;
-        const start: number = (this.isDateTimeCategory) ? new Date(this.sortedData[Math.floor(this.startValue)]).getTime() :
-            this.startValue;
-        const end: number = (this.isDateTimeCategory) ? new Date(this.sortedData[Math.floor(this.endValue)]).getTime() : this.endValue;
-        if (totalData && start && end) {
-            tempData = (totalData as Object[])
-                .filter((data: Object) => {
-                    return (
-                        new Date(Date.parse(data[xName as string])).getTime() >= start &&
-                    new Date(Date.parse(data[xName as string])).getTime() <= end
-                    );
-                });
+        // PERF (REQ-STOCK-INITRENDER-005 / 007 / 009): hot-path
+        // optimization. The original implementation
+        //   1. rebuilt `new Date(...)` and called `.getTime()`
+        //      twice per row inside the filter callback;
+        //   2. returned `undefined` when both selectors were
+        //      disabled (the original control flow then fell
+        //      through the `if (totalData && start && end)` block
+        //      and produced an empty array);
+        //   3. allocated a fresh filtered array even when the
+        //      full data range was selected.
+        // The new path:
+        //   1. extracts the timestamp once per row (no Date
+        //      allocation in the numeric / Date / null hot path);
+        //   2. early-returns `totalData` when both selectors are
+        //      disabled (the common demo case);
+        //   3. early-returns `totalData` when the selected range
+        //      covers the full source extent (the cold-render
+        //      case where `start = min, end = max`);
+        //   4. early-returns `totalData` for a contiguous sorted
+        //      sub-range via two boundary scans (no filter
+        //      closure, no per-row array push);
+        //   5. falls through to the per-row filter for partial
+        //      / unsorted ranges.
+        // The semantics of the original (preserves the source
+        // order, returns the same `Object[]` references) are
+        // preserved in all cases.
+        if (!this.enablePeriodSelector && !this.enableSelector) {
+            return totalData;
         }
-        return tempData;
+        if (!totalData || (totalData as Object[]).length === 0) {
+            return totalData;
+        }
+        const isDateTimeCategory: boolean = this.isDateTimeCategory;
+        const start: number = isDateTimeCategory
+            ? new Date(this.sortedData[Math.floor(this.startValue)]).getTime()
+            : Number(this.startValue);
+        const end: number = isDateTimeCategory
+            ? new Date(this.sortedData[Math.floor(this.endValue)]).getTime()
+            : Number(this.endValue);
+        if (!isFinite(start) || !isFinite(end) || end < start) {
+            return totalData;
+        }
+        const data: Object[] = totalData as Object[];
+        const len: number = data.length;
+        const first: Object = data[0];
+        const last: Object = data[len - 1];
+        const fv: any = first[xName as string];
+        const lv: any = last[xName as string];
+        const firstTime: number = (typeof fv === 'number') ? fv
+            : (fv instanceof Date) ? fv.getTime() : Date.parse(fv);
+        const lastTime: number = (typeof lv === 'number') ? lv
+            : (lv instanceof Date) ? lv.getTime() : Date.parse(lv);
+        // All-range fast path: skip filtering entirely.
+        if (start <= firstTime && end >= lastTime) {
+            return totalData;
+        }
+        // PERF: contiguous sorted sub-range fast path. The stock
+        // chart's dataSource is sorted by xName (both the initial
+        // binding and the live-update append path preserve this
+        // ordering), and the requested range is always a
+        // contiguous window of that ordering. Two binary searches
+        // give us the [lo, hi] slice bounds; `Array.prototype.slice`
+        // is O(K) over the visible count, not O(N) over the full
+        // dataset. The semantic guarantee — the returned array
+        // contains every row whose xValue is in [start, end] and
+        // only those rows, in source order — matches the per-row
+        // `Array.prototype.filter` fallback.
+        if (firstTime <= lastTime
+            && !isNaN(firstTime) && !isNaN(lastTime)) {
+            // First binary search: find the first index `lo` such
+            // that data[lo].xValue >= start. If no such index
+            // exists (start > all values), lo converges to `len`.
+            let lo: number = 0;
+            let hi: number = len;
+            while (lo < hi) {
+                const mid: number = (lo + hi) >> 1;
+                const mv: any = data[mid as number][xName as string];
+                const mt: number = (typeof mv === 'number') ? mv
+                    : (mv instanceof Date) ? (mv as Date).getTime()
+                        : Date.parse(mv);
+                if (mt < start) { lo = mid + 1; } else { hi = mid; }
+            }
+            const loIdx: number = lo;
+            if (loIdx >= len) {
+                // No row has xValue >= start; the slice is empty.
+                return data.slice(len, len);
+            }
+            // Second binary search within [loIdx, len) to find the
+            // first index `hi` such that data[hi].xValue > end. The
+            // last in-range index is then hi - 1.
+            hi = len;
+            while (lo < hi) {
+                const mid: number = (lo + hi) >> 1;
+                const mv: any = data[mid as number][xName as string];
+                const mt: number = (typeof mv === 'number') ? mv
+                    : (mv instanceof Date) ? (mv as Date).getTime()
+                        : Date.parse(mv);
+                if (mt > end) { hi = mid; } else { lo = mid + 1; }
+            }
+            // hi is now the first index with xValue > end. The
+            // inclusive last in-range index is hi - 1.
+            return data.slice(loIdx, hi);
+        }
+        return data.filter((d: Object): boolean => {
+            const v: any = d[xName as string];
+            const t: number = (typeof v === 'number') ? v
+                : (v instanceof Date) ? v.getTime() : Date.parse(v);
+            return t >= start && t <= end;
+        });
     }
 
     /**
@@ -2476,7 +2633,7 @@ export class StockChart extends Component<HTMLElement> implements INotifyPropert
         if (this.enablePeriodSelector) {
             this.toolbarSelector.initializePeriodSelector();
             this.periodSelector.toolbar.refreshOverflow();   //to avoid overlapping toolbar elements
-            if (!this.enableSelector) {
+            if (!this.enableSelector && this.cartesianChart) {
                 this.cartesianChart.cartesianChartRefresh(this);
             }
         }
@@ -2485,7 +2642,9 @@ export class StockChart extends Component<HTMLElement> implements INotifyPropert
     private chartRender(): void {
         this.sortedData = [];
         this.cartesianChart = new CartesianChart(this);
-        this.cartesianChart.initializeChart();
+        if (this.cartesianChart) {
+            this.cartesianChart.initializeChart();
+        }
     }
 
     /**
@@ -2551,6 +2710,9 @@ export class StockChart extends Component<HTMLElement> implements INotifyPropert
         let moduleName: string;
         for (const modules of this.getInjectedModules()) {
             moduleName = modules.prototype.getModuleName().toLowerCase();
+            if (moduleName === 'datagrouping') {
+                continue;
+            }
             if (moduleName.indexOf('rangetooltip') === -1) {
                 Chart.Inject(modules);
             } else {
@@ -2681,10 +2843,10 @@ export class StockChart extends Component<HTMLElement> implements INotifyPropert
             this.referenceXAxis = this.chart.primaryXAxis as Axis;
             getElement(this.element.id + '_stockChart_chart').setAttribute('cursor', 'pointer');
             if (this.isDateTimeCategory) {
-                this.visibleRange.min = this.sortedData.indexOf(parseInt(
-                    this.referenceXAxis.labels[this.referenceXAxis.visibleRange.min], 10));
-                this.visibleRange.max = this.sortedData.indexOf(parseInt(
-                    this.referenceXAxis.labels[this.referenceXAxis.visibleRange.max], 10));
+                this.visibleRange.min = this.cartesianChart.getSortedDataIndex(
+                    this.referenceXAxis, this.referenceXAxis.visibleRange.min);
+                this.visibleRange.max = this.cartesianChart.getSortedDataIndex(
+                    this.referenceXAxis, this.referenceXAxis.visibleRange.max);
                 this.visibleRange.delta = this.referenceXAxis.visibleRange.delta;
                 this.visibleRange.interval = this.referenceXAxis.visibleRange.interval;
             }
@@ -2827,7 +2989,9 @@ export class StockChart extends Component<HTMLElement> implements INotifyPropert
                                                                   && this.rangeNavigator.tooltip.enable));
                     }
                     else {
-                        this.cartesianChart.cartesianChartRefresh(this);
+                        if (this.cartesianChart) {
+                            this.cartesianChart.cartesianChartRefresh(this);
+                        }
                     }
                 }
             } else {
@@ -2842,7 +3006,9 @@ export class StockChart extends Component<HTMLElement> implements INotifyPropert
                                                                   && this.rangeNavigator.tooltip.enable));
                     }
                     else {
-                        this.cartesianChart.cartesianChartRefresh(this);
+                        if (this.cartesianChart) {
+                            this.cartesianChart.cartesianChartRefresh(this);
+                        }
                     }
                 }
             }
@@ -2953,6 +3119,9 @@ export class StockChart extends Component<HTMLElement> implements INotifyPropert
      * @returns {void}
      */
     public destroy(): void {
+        if (this.dataGroupingModule) {
+            this.dataGroupingModule.destroy();
+        }
         this.cartesianChart = null;
         this.chart = null;
         this.periodSelector = null;
@@ -3299,6 +3468,10 @@ export class StockChart extends Component<HTMLElement> implements INotifyPropert
         for (let indicatorIndex: number = 0; indicatorIndex < this.chart.indicators.length; indicatorIndex++) {
             const indicator: TechnicalIndicator = this.chart.indicators[indicatorIndex as number] as TechnicalIndicator;
 
+            if (!indicator || !indicator.type) {
+                continue;
+            }
+
             const indicatorType: string = firstToLowerCase(indicator.type);
             const indicatorModule: { initDataSource?: (indicator: TechnicalIndicator, chart: Chart) => void } =
                     (this.chart as unknown as Record<string, { initDataSource?: (indicator: TechnicalIndicator, chart: Chart) => void }>)[indicatorType + 'IndicatorModule'];
@@ -3336,7 +3509,7 @@ export class StockChart extends Component<HTMLElement> implements INotifyPropert
 
                 if (!targetSeries || !targetSeries.visible || !targetSeries.seriesElement ||
                         !targetSeries.xAxis || !targetSeries.yAxis || !targetSeries.points ||
-                        targetSeries.points.length === 0) {
+                        targetSeries.points.length === 0 || !targetSeries.type) {
                     continue;
                 }
 

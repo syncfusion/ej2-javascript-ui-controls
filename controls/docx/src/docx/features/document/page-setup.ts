@@ -10,6 +10,7 @@
  */
 
 import { Color } from './color';
+import { FootEndnoteNumberFormat, FootnoteRestartIndex, EndnoteRestartIndex, FootnotePosition, EndnotePosition } from '../notes/note-types';
 /**
  * Page orientation.
  *
@@ -70,7 +71,7 @@ export enum LineNumberingMode {
  * Unknown loaded codes are preserved internally and are not forced into an
  * incorrect public member.
  *
- * @public
+ * @private
  */
 export enum PrinterPaperTray {
     /** Default / only bin (typically `1`). */
@@ -120,7 +121,7 @@ export enum VerticalAlignment {
 /**
  * Page border offset origin.
  *
- * @public
+ * @private
  */
 export enum PageBorderOffsetFrom {
     /** Measure border space from the text area (`text`). */
@@ -144,64 +145,64 @@ export enum PageBordersApplyType {
 }
 
 /**
- * Specifies the line style of a page or paragraph border.
+ * Specifies the line style of the border.
  *
  * @public
  */
 export enum BorderStyle {
-    /** Specifies the nil style. */
-    Nil = 'nil',
-    /** Specifies the none style. */
+    /** Cleared border. */
+    Cleared = 'nil',
+    /** No border. */
     None = 'none',
-    /** Specifies the single style. */
+    /** A single solid line. */
     Single = 'single',
-    /** Specifies the thick style. */
+    /** Thick solid lines. */
     Thick = 'thick',
-    /** Specifies the double style. */
+    /** Double solid lines. */
     Double = 'double',
-    /** Specifies the dotted style. */
+    /** Dots. */
     Dotted = 'dotted',
-    /** Specifies the dashed style. */
+    /** A dash followed by a large gap. */
     Dashed = 'dashed',
-    /** Specifies the dot dash style. */
+    /** A dash followed by a dot. */
     DotDash = 'dotDash',
-    /** Specifies the dot dot dash style. */
+    /** A dash followed by two dots. */
     DotDotDash = 'dotDotDash',
-    /** Specifies the triple style. */
+    /** Three solid thin lines. */
     Triple = 'triple',
-    /** Specifies the thin thick small gap style. */
+    /** An internal single thin solid line surrounded by a single thick solid line with a small gap between them. */
     ThinThickSmallGap = 'thinThickSmallGap',
-    /** Specifies the thick thin small gap style. */
+    /** An internal single thick solid line surrounded by a single thin solid line with a small gap between them. */
     ThickThinSmallGap = 'thickThinSmallGap',
-    /** Specifies the thin thick thin small gap style. */
+    /** An internal single thin solid line surrounded by a single thick solid line surrounded by a single thin solid line with a small gap between all lines. */
     ThinThickThinSmallGap = 'thinThickThinSmallGap',
-    /** Specifies the thin thick medium gap style. */
+    /** An internal single thin solid line surrounded by a single thick solid line with a medium gap between them. */
     ThinThickMediumGap = 'thinThickMediumGap',
-    /** Specifies the thick thin medium gap style. */
+    /** An internal single thick solid line surrounded by a single thin solid line with a medium gap between them. */
     ThickThinMediumGap = 'thickThinMediumGap',
-    /** Specifies the thin thick thin medium gap style. */
+    /** An internal single thin solid line surrounded by a single thick solid line surrounded by a single thin solid line with a medium gap between all lines. */
     ThinThickThinMediumGap = 'thinThickThinMediumGap',
-    /** Specifies the thin thick large gap style. */
+    /** An internal single thin solid line surrounded by a single thick solid line with a large gap between them. */
     ThinThickLargeGap = 'thinThickLargeGap',
-    /** Specifies the thick thin large gap style. */
+    /** An internal single thick solid line surrounded by a single thin solid line with a large gap between them. */
     ThickThinLargeGap = 'thickThinLargeGap',
-    /** Specifies the thin thick thin large gap style. */
+    /** An internal single thin solid line surrounded by a single thick solid line surrounded by a single thin solid line with a large gap between all lines. */
     ThinThickThinLargeGap = 'thinThickThinLargeGap',
-    /** Specifies the wave style. */
+    /** A single wavy solid line. */
     Wave = 'wave',
-    /** Specifies the double wave style. */
+    /** Double wavy solid lines. */
     DoubleWave = 'doubleWave',
-    /** Specifies the dash small gap style. */
+    /** A dash followed by a small gap. */
     DashSmallGap = 'dashSmallGap',
-    /** Specifies the dash dot stroked style. */
+    /** A dash followed by a dot stroke, thus rendering a border similar to a barber pole. */
     DashDotStroked = 'dashDotStroked',
-    /** Specifies the three d emboss style. */
+    /** The border appears to have a 3-D embossed look. */
     ThreeDEmboss = 'threeDEmboss',
-    /** Specifies the three d engrave style. */
+    /** The border appears to have a 3-D engraved look. */
     ThreeDEngrave = 'threeDEngrave',
-    /** Specifies the outset style. */
+    /** The border appears to be outset. */
     Outset = 'outset',
-    /** Specifies the inset style. */
+    /** The border appears to be inset. */
     Inset = 'inset',
 }
 
@@ -229,22 +230,24 @@ export class SizeF {
     }
 
     /**
+     * Owned by {@link PageSetup} so dimension edits can recompute orientation.
+     *
      * @param {Function} listener - The listener.
      * @returns {void} Nothing is returned.
      * @private
-     * Owned by {@link PageSetup} so dimension edits can recompute orientation.
      */
     setChangeListener(listener: ((width: number, height: number) => void) | undefined): void {
         this.changeListener = listener;
     }
 
     /**
+     * Replace both dimensions without re-entry through public setters.
+     *
      * @param {number} width - The width.
      * @param {number} height - The height.
      * @param {boolean} notify - The notify.
      * @returns {void} Nothing is returned.
      * @private
-     * Replace both dimensions without re-entry through public setters.
      */
     replace(width: number, height: number, notify: boolean): void {
         this.widthValue = width;
@@ -418,6 +421,58 @@ export interface PageSetup {
      * Different first page (`w:titlePg`).
      */
     differentFirstPage: boolean;
+
+    /**
+     * Where footnotes of this section are placed (`w:sectPr/w:footnotePr/w:pos`). Section value, else the
+     * document value, else `PrintAtBottomOfPage`.
+     */
+    footnotePosition: FootnotePosition;
+
+    /**
+     * Number format of footnotes in this section (`w:footnotePr/w:numFmt`). Section value, else document value, else `Arabic`.
+     */
+    footnoteNumberFormat: FootEndnoteNumberFormat;
+
+    /**
+     * First footnote number in this section (`w:footnotePr/w:numStart`), one-based. Section value, else document value, else 1.
+     */
+    initialFootnoteNumber: number;
+
+    /**
+     * When footnote numbering restarts in this section (`w:footnotePr/w:numRestart`). Section value, else document value, else `DoNotRestart`.
+     */
+    restartIndexForFootnotes: FootnoteRestartIndex;
+
+    /**
+     * Where endnotes of this section are placed (`w:sectPr/w:endnotePr/w:pos`). Section value, else the
+     * document value, else `DisplayEndOfDocument`.
+     */
+    endnotePosition: EndnotePosition;
+
+    /**
+     * Number format of endnotes in this section (`w:endnotePr/w:numFmt`). Section value, else document value, else `Arabic`.
+     */
+    endnoteNumberFormat: FootEndnoteNumberFormat;
+
+    /**
+     * First endnote number in this section (`w:endnotePr/w:numStart`), one-based. Section value, else document value, else 1.
+     */
+    initialEndnoteNumber: number;
+
+    /**
+     * When endnote numbering restarts in this section (`w:endnotePr/w:numRestart`). Section value, else document value, else `DoNotRestart`.
+     */
+    restartIndexForEndnote: EndnoteRestartIndex;
+
+    /**
+     * Removes the explicit section footnote settings, so the section inherits the document values again.
+     */
+    clearFootnoteProperties(): void;
+
+    /**
+     * Removes the explicit section endnote settings, so the section inherits the document values again.
+     */
+    clearEndnoteProperties(): void;
 
     /**
      * Different odd and even pages (document settings `w:evenAndOddHeaders`).

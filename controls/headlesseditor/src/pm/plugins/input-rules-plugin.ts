@@ -20,7 +20,7 @@ import { PMEditorState, PMPlugin, PMTransaction, PMNode, PMInputRule, inputRules
 import { DocumentMapper } from '../adapters/document-mapper';
 import { SelectionAdapter } from '../adapters/selection-adapter';
 import { PositionAdapter } from '../adapters/position-adapter';
-import { InputRuleDefinition, InputRuleContext } from '../../extensions/types';
+import { InputRuleDefinition, InputRuleContext } from '../../core/extensions/types';
 import { CommandManager } from '../../core/commands/manager';
 import { EditorNode } from '../../core/model/editor-node';
 import { Selection } from '../../core/model/selection';
@@ -36,12 +36,15 @@ const _selectionAdapter: SelectionAdapter = new SelectionAdapter(_positionAdapte
  *
  * @param {InputRuleDefinition[]} definitions - Extension-contributed rule definitions.
  * @param {CommandManager} commandManager - Used to dispatch commands from inside rule handlers.
- * @param {EventBus} eventBus - Receives INPUT_RULE_APPLIED events after each rule fires.
+ * @param {function(): boolean} isEnabled - Optional runtime predicate consulted on every rule
+ *      match. When it returns `false`, the rule is a no-op (the typed characters pass
+ *      through as plain text). Defaults to always `true`.
  * @returns {PMPlugin} A PMPlugin that applies the compiled input rules.
  */
 export function compileInputRulesPlugin(
     definitions: readonly InputRuleDefinition[],
-    commandManager: CommandManager
+    commandManager: CommandManager,
+    isEnabled: () => boolean = (): boolean => true
 ): PMPlugin {
     // Stage 1: stable priority sort (descending); treat undefined as 0
     const sorted: InputRuleDefinition[] = [...definitions];
@@ -61,6 +64,11 @@ export function compileInputRulesPlugin(
 
             def.pattern,
             (state: PMEditorState, match: RegExpMatchArray, start: number, _end: number): PMTransaction | null => {
+                // Live feature gate. When the runtime predicate returns false, the rule
+                // is bypassed — the typed characters are kept as-is.
+                if (!isEnabled()) {
+                    return null;
+                }
                 // Map the PM node at the match start to a Syncfusion EditorNode
                 const pmNodeAt: PMNode = state.doc.nodeAt(start);
                 const nodeAt: EditorNode | null = pmNodeAt

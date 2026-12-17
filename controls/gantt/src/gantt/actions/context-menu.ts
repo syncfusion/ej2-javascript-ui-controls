@@ -11,6 +11,7 @@ import { NotifyArgs, ContextMenuItemModel } from '@syncfusion/ej2-grids';
 import { ITaskData, IGanttData, IPredecessor, RowPosition, ITaskSegment, TaskType, TimelineViewMode } from '../base/common';
 import { TaskFieldsModel, TimelineSettingsModel, TimelineTierSettingsModel } from '../models/models';
 import { Edit } from './edit';
+import { cloneTaskData, isAggregateRow } from '../base/utils';
 // eslint-disable-next-line
 /**
  * The ContextMenu module is used to handle the context menu items & sub-menu items.
@@ -134,40 +135,10 @@ export class ContextMenu {
         case 'Child':
             if (!isNullOrUndefined(this.rowData)) {
                 position = this.item;
-                data = extend({}, {}, this.rowData.taskData, true);
-                taskfields = this.parent.taskFields;
-                if (data[taskfields.startDate]) {
-                    this.parent.setRecordValue(taskfields.startDate, this.rowData.ganttProperties.startDate, data, true);
-                }
-                if (this.rowData[taskfields.duration]) {
-                    this.parent.setRecordValue(taskfields.duration, this.rowData.ganttProperties.duration, data, true);
-                }
-                if (data[taskfields.endDate]) {
-                    this.parent.setRecordValue(taskfields.endDate, this.rowData.ganttProperties.endDate, data, true);
-                }
-                if (!isNullOrUndefined(taskfields.dependency)) {
-                    data[taskfields.dependency] = null;
-                }
-                if (!isNullOrUndefined(taskfields.child) && data[taskfields.child]) {
-                    delete data[taskfields.child];
-                }
-                if (!isNullOrUndefined(taskfields.parentID) && data[taskfields.parentID]) {
-                    data[taskfields.parentID] = null;
-                }
-                if (this.rowData) {
-                    if (this.parent.viewType === 'ResourceView' && this.rowData.parentItem
-                        && data[this.parent.taskFields.resourceInfo as string]) {
-                        const parentItem: IGanttData = this.parent.getParentTask(this.rowData.parentItem);
-                        const resourceFieldId: string = this.parent.resourceFields.id;
-                        const taskResources: object[] = this.rowData.taskData[this.parent.taskFields.resourceInfo as string];
-                        const matchingResource: object = taskResources.find((resource: object) =>
-                            resource[resourceFieldId as string] === parentItem.ganttProperties.taskId
-                        );
-                        data[this.parent.taskFields.resourceInfo as string] = matchingResource ? [matchingResource] : [];
-                    }
-                    const rowIndex: number = this.parent.updatedRecords.indexOf(this.rowData);
-                    this.parent.addRecord(data, position, rowIndex);
-                }
+                // Context menu: clone task without children (includeChildren=false)
+                data = cloneTaskData(this.rowData, this.parent, false);
+                const rowIndex: number = this.parent.updatedRecords.indexOf(this.rowData);
+                this.parent.addRecord(data, position, rowIndex);
             }
             else if (this.parent.flatData.length === 0) {
                 this.parent.addRecord();
@@ -209,8 +180,9 @@ export class ContextMenu {
                     this.parent.setRecordValue('duration', duration, this.rowData.ganttProperties, true);
                 } else {
                     data[taskfields.startDate] = new Date(this.rowData.taskData[taskfields.startDate]);
-                    const endDate: Date = new Date(this.rowData.taskData[taskfields.startDate]);
-                    endDate.setDate(endDate.getDate() + 1);
+                    const endDate: Date = this.parent.dateValidationModule.getEndDate(
+                        new Date(this.rowData.taskData[taskfields.startDate]), 1, 'day',
+                        this.rowData.ganttProperties, false);
                     data[taskfields.endDate] = endDate;
                 }
                 if (!isNullOrUndefined(data[taskfields.milestone])) {
@@ -421,6 +393,9 @@ export class ContextMenu {
         const target: Element = args.event ? args.event.target as Element :
             this.parent.focusModule ? this.parent.focusModule.getActiveElement() :
                 this.parent.ganttChartModule.targetElement;
+        if (target && (target.closest('.e-gantt-aggregate-row') || target.closest('.e-summarycell'))) {
+            args.cancel = true;
+        }
         // Closed edited cell before opening context menu
         if (!isNullOrUndefined(this.parent.editModule) && this.parent.editModule.cellEditModule &&
             this.parent.editModule.cellEditModule.isCellEdit && (target.parentElement.classList.contains('e-row') ||
@@ -472,7 +447,13 @@ export class ContextMenu {
                 // eslint-disable-next-line
                 rowIndex = parseInt(args.chartRow.getAttribute('aria-rowindex'), 0) - 1;
             }
-            if (this.parent.selectionModule && this.parent.allowSelection && !args.parentItem && !isNullOrUndefined(args.chartRow)) {
+            // eslint-disable-next-line
+            const record: IGanttData = this.parent.currentViewData[rowIndex as number];
+            const isAggregateTarget: boolean = (args.chartRow && (args.chartRow.classList.contains('e-gantt-aggregate-row') ||
+                args.chartRow.hasAttribute('data-aggregate-row'))) ||
+                (args.gridRow && args.gridRow.hasAttribute('data-uid') && isAggregateRow(record));
+            if (this.parent.selectionModule && this.parent.allowSelection && !args.parentItem && !isNullOrUndefined(args.chartRow) &&
+                !isAggregateTarget) {
                 this.parent.selectionModule.selectRow(rowIndex);
             }
             if (!args.parentItem && !isEmptySpaceTarget) {
@@ -536,6 +517,9 @@ export class ContextMenu {
                         if (((target.classList.contains('e-gantt-unscheduled-taskbar')) && ((item.text === this.getLocale('splitTask')) ||
                             (item.text === this.getLocale('mergeTask')))) || (isInvalidSegmentSplit || isSingleDayTask)) {
                             this.hideItems.push(item.text);
+                        }
+                        else if (isAggregateRow(this.parent.updatedRecords[Number(rowIndex)])) {
+                            this.updateItemVisibility(item.text);
                         }
                         else {
                             this.updateItemStatus(item, target, rowIndex);
@@ -715,6 +699,7 @@ export class ContextMenu {
                     isBottomTierHour = this.parent.timelineSettings.bottomTier.unit === 'Hour';
                 }
                 if (this.parent.readOnly || !taskbarElement || isNullOrUndefined(taskSettings.segments) ||
+                    isAggregateRow(this.parent.updatedRecords[Number(rowIndex)]) ||
                     this.parent.updatedRecords[Number(rowIndex)].hasChildRecords ||
                     (!(isBottomTierMinute || isBottomTierHour) &&
                     this.parent.updatedRecords[Number(rowIndex)].ganttProperties.duration < 2)) {

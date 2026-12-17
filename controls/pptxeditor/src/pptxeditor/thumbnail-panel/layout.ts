@@ -11,22 +11,26 @@ import { ptToPx } from '../main-slide/layout';
 
 /**
  * Default target width of the thumbnail slide surface (CSS px).
+ * @private
  */
 export const DEFAULT_THUMBNAIL_WIDTH_PX: number = 176;
 
 /**
  * Approximate target height for a 16:9 slide at default width (CSS px).
  * Not forced when aspect ratio differs — height is derived from width × ratio.
+ * @private
  */
 export const DEFAULT_THUMBNAIL_HEIGHT_TARGET_PX: number = 120;
 
 /**
  * Minimum resizable panel width (CSS px).
+ * @private
  */
 export const MIN_PANEL_WIDTH_PX: number = 120;
 
 /**
  * Maximum resizable panel width (CSS px).
+ * @private
  */
 export const MAX_PANEL_WIDTH_PX: number = 240;
 
@@ -34,29 +38,34 @@ export const MAX_PANEL_WIDTH_PX: number = 240;
  * Horizontal padding / chrome reserved inside the panel when sizing thumbs
  * (list padding + scrollbar allowance). The selection stroke is reserved
  * separately by {@link THUMB_SELECTION_CHROME_PX}.
+ * @private
  */
 export const PANEL_INNER_CHROME_PX: number = 24;
 
 /**
  * Horizontal space taken by the thumb button on both sides (CSS px).
  * 2px padding + 2px border, left and right, so the orange stroke is not clipped.
+ * @private
  */
 export const THUMB_SELECTION_CHROME_PX: number = 8;
 
 /**
  * Default panel width: target thumb width + inner chrome.
+ * @private
  */
 export const DEFAULT_PANEL_WIDTH_PX: number =
   DEFAULT_THUMBNAIL_WIDTH_PX + PANEL_INNER_CHROME_PX;
 
 /**
  * IntersectionObserver rootMargin so thumbs prepare slightly before visible.
+ * @private
  */
 export const THUMB_LAZY_ROOT_MARGIN: string = '80px 0px';
 
 /**
  * Breakpoint matching `--ej2-pptx-breakpoint-md` / `$ej2-pptx-bp-md`.
  * Desktop ≥ this width shows the panel by default; below is mobile collapse.
+ * @private
  */
 export const THUMBNAIL_PANEL_DESKTOP_MIN_PX: number = 768;
 
@@ -65,6 +74,7 @@ export const THUMBNAIL_PANEL_DESKTOP_MIN_PX: number = 768;
  *
  * @param {number} widthPx - Requested width
  * @returns {number} Clamped integer width in CSS px
+ * @private
  */
 export function clampPanelWidth(widthPx: number): number {
     if (typeof widthPx !== 'number' || !Number.isFinite(widthPx)) {
@@ -81,6 +91,7 @@ export function clampPanelWidth(widthPx: number): number {
  *
  * @param {number} panelWidthPx - Panel outer width
  * @returns {number} Non-negative content width for the thumb frame
+ * @private
  */
 export function thumbnailContentWidth(panelWidthPx: number): number {
     const clamped: number = clampPanelWidth(panelWidthPx);
@@ -94,6 +105,7 @@ export function thumbnailContentWidth(panelWidthPx: number): number {
  * @param {number} slideWidthPt - Intrinsic slide width in points
  * @param {number} slideHeightPt - Intrinsic slide height in points
  * @returns {Object} Frame width/height in CSS px
+ * @private
  */
 export function computeThumbnailFrameSize(
     contentWidthPx: number,
@@ -122,6 +134,7 @@ export function computeThumbnailFrameSize(
  *
  * @param {number} viewportWidthPx - Window or host width
  * @returns {boolean} True when desktop default (panel visible)
+ * @private
  */
 export function isDesktopViewport(viewportWidthPx: number): boolean {
     return viewportWidthPx >= THUMBNAIL_PANEL_DESKTOP_MIN_PX;

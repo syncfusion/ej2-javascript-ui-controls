@@ -10,6 +10,11 @@ import { MergeRun } from './run';
 import { MergeFieldInfo, ParagraphLocation, infoOf, isBeginPrefix, isEndPrefix, scanParagraph, walkItem, walkRow } from './scan';
 
 /** A group delimited by a begin and an end marker. */
+/**
+ * Region.
+ *
+ * @private
+ */
 export interface Region {
     name: string;
     kind: 'body' | 'rows' | 'inline';

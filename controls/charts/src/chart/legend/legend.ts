@@ -151,7 +151,7 @@ export class Legend extends BaseLegend {
                         <ChartSeriesType>series.type;
                     fill = points.interior ? points.interior : series.interior;
                     this.legendCollections.push(new LegendOptions(
-                        points.x.toString(), fill, series.legendShape, (series.category === 'TrendLine' ?
+                        String(points.x), fill, series.legendShape, (series.category === 'TrendLine' ?
                             (this.chart as Chart).series[series.sourceIndex].trendlines[series.index].visible : points.visible),
                         seriesType, (series.type === 'Scatter' && series.marker.shape === 'Image') ? series.marker.imageUrl : '',
                         series.marker.shape, series.marker.visible, null, null, series.dashArray

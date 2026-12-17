@@ -31,14 +31,14 @@ export class AddDialogFieldSettings extends ChildProperty<AddDialogFieldSettings
     /**
      * Specifies the edited column fields to be placed inside the tab.
      *
-     * @default null
+     * @default []
      */
     @Property([])
     public fields: string[];
     /**
      * Specifies the configuration properties for Grid, Notes editor, or TreeGrid controls within the Gantt edit dialog.
      *
-     * @default null
+     * @default {}
      */
     @Property({})
     public additionalParams: TreeGridModel | GridModel | NotesEditorModel | Record<string, unknown>;

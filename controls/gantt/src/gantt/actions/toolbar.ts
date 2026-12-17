@@ -11,6 +11,7 @@ import { ToolbarItem } from '../base/enum';
 import { EditSettingsModel } from '../models/edit-settings-model';
 import { TextBox } from '@syncfusion/ej2-inputs';
 import { IGanttData } from '../base/common';
+import { isAggregateRow } from '../base/utils';
 export class Toolbar {
     private parent: Gantt;
     private predefinedItems: { [key: string]: ItemModel } = {};
@@ -18,7 +19,7 @@ export class Toolbar {
     public toolbar: NavToolbar;
     private items: string[] = ['Add', 'Edit', 'Update', 'Delete', 'Cancel', 'ExpandAll', 'CollapseAll', 'Search',
         'PrevTimeSpan', 'NextTimeSpan', 'ZoomIn', 'ZoomOut', 'ZoomToFit', 'ExcelExport',
-        'CsvExport', 'PdfExport', 'Indent', 'Outdent', 'CriticalPath'];
+        'CsvExport', 'PdfExport', 'IcsExport', 'Indent', 'Outdent', 'CriticalPath'];
     public element: HTMLElement;
     private searchElement: HTMLInputElement;
     private sIcon: HTMLElement | null;
@@ -47,7 +48,7 @@ export class Toolbar {
             }
             const preItems: ToolbarItem[] = ['Add', 'Edit', 'Update', 'Delete', 'Cancel', 'ExpandAll', 'CollapseAll',
                 'PrevTimeSpan', 'NextTimeSpan', 'ZoomIn', 'ZoomOut', 'ZoomToFit', 'ExcelExport', 'CsvExport',
-                'PdfExport', 'Indent', 'Outdent', 'CriticalPath', 'Undo', 'Redo'];
+                'PdfExport', 'IcsExport', 'Indent', 'Outdent', 'CriticalPath', 'Undo', 'Redo'];
             for (const item of preItems) {
                 let itemStr: string;
                 let localeName: string;
@@ -318,7 +319,8 @@ export class Toolbar {
                     }
                     break;
                 case gID + '_indent':
-                    if (gObj.editModule && gObj.selectionModule.getSelectedRecords().length) {
+                    if (gObj.editModule && gObj.selectionModule.getSelectedRecords().length &&
+                        !isAggregateRow(gObj.currentViewData[gObj.selectedRowIndex])) {
                         gObj.indent();
                     }
                     break;
@@ -331,7 +333,8 @@ export class Toolbar {
                     }
                     break;
                 case gID + '_outdent':
-                    if (gObj.editModule && gObj.selectionModule.getSelectedRecords().length) {
+                    if (gObj.editModule && gObj.selectionModule.getSelectedRecords().length &&
+                        !isAggregateRow(gObj.currentViewData[gObj.selectedRowIndex])) {
                         gObj.outdent();
                     }
                     break;
@@ -464,6 +467,11 @@ export class Toolbar {
         const edit: EditSettingsModel = gObj.editSettings;
         const gID: string = this.id;
         let ind: number = gObj.selectedRowIndex;
+        // Aggregate rows are not tasks; never treat one as the toolbar's selected record.
+        if (gObj.selectionModule && gObj.selectedRowIndex >= 0 &&
+            isAggregateRow(gObj.currentViewData[gObj.selectedRowIndex])) {
+            gObj.selectedRowIndex = -1;
+        }
         if (this.parent.loadChildOnDemand && this.parent.taskFields.hasChildMapping) {
             for (let i: number = 0; i < gObj.updatedRecords.length; i++) {
                 if (gObj.updatedRecords[i as number].index === ind) {
@@ -507,6 +515,9 @@ export class Toolbar {
         // eslint-disable-next-line
         gObj.excelExportModule && gObj.allowExcelExport ? enableItems.push(gID + '_excelexport', gID + '_csvexport') :
             disableItems.push(gID + '_excelexport', gID + '_csvexport');
+        // eslint-disable-next-line
+        gObj.icsExportModule && gObj.allowIcsExport ? enableItems.push(gID + '_icsexport') :
+            disableItems.push(gID + '_icsexport');
         if (!isNullOrUndefined(this.parent.editModule)) {
             const touchEdit: boolean = gObj.editModule.taskbarEditModule ?
                 gObj.editModule.taskbarEditModule.touchEdit : false;
@@ -536,7 +547,9 @@ export class Toolbar {
                     }
                 }
             }
-            let isDeleteSelected: boolean = gObj.selectionModule ? gObj.selectionModule.getSelectedRecords().length > 0 ||
+            let isDeleteSelected: boolean = gObj.selectionModule ?
+                gObj.selectionModule.getSelectedRecords().filter(
+                    (record: IGanttData) => !isAggregateRow(record as IGanttData)).length > 0 ||
                 gObj.selectionModule.getSelectedRowCellIndexes().length > 0 ? true : false : false;
             if (gObj.selectionModule && gObj.selectionSettings.persistSelection) {
                 if (isPersist) {

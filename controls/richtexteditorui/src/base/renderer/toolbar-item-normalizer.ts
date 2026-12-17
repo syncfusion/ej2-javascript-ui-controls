@@ -8,7 +8,7 @@
 import { ItemModel } from '@syncfusion/ej2-navigations';
 import { L10n, Browser } from '@syncfusion/ej2-base';
 import { ToolbarItem, BuiltInToolbarItem, BuiltInToolbarItemConfig, BaseToolbarItem } from '../../richtexteditor-ui/model';
-import { getLinkToolbarItemConfig, getTableToolbarItemConfig, getImageToolbarItemConfig, getToolbarItemConfig, LINK_TOOLBAR_ITEM_CONFIGS, LinkToolbarItem, TABLE_TOOLBAR_ITEM_CONFIGS, TableToolbarItem, IMAGE_TOOLBAR_ITEM_CONFIGS, ImageToolbarItem, ToolbarItemConfig, ToolbarSubItem } from './toolbar-item-config';
+import { getLinkToolbarItemConfig, getTableToolbarItemConfig, getImageToolbarItemConfig, getVideoToolbarItemConfig, getAudioToolbarItemConfig, getToolbarItemConfig, LINK_TOOLBAR_ITEM_CONFIGS, LinkToolbarItem, TABLE_TOOLBAR_ITEM_CONFIGS, TableToolbarItem, IMAGE_TOOLBAR_ITEM_CONFIGS, ImageToolbarItem, VIDEO_TOOLBAR_ITEM_CONFIGS, VideoToolbarItem, AUDIO_TOOLBAR_ITEM_CONFIGS, AudioToolbarItem, ToolbarItemConfig, ToolbarSubItem } from './toolbar-item-config';
 import { CustomUserAgentData } from './../../common/user-agent';
 
 
@@ -30,9 +30,9 @@ export class ToolbarItemNormalizer {
 
     private localeObj: L10n | null;
     public userAgentData: CustomUserAgentData | null;
-    private toolbarContext: 'Image' | 'Table' | 'Link' | null;
+    private toolbarContext: 'Image' | 'Audio' | 'Video' | 'Table' | 'Link' | 'Text' | null;
 
-    public constructor(localeObj?: L10n | null, toolbarContext?: 'Image' | 'Table' | 'Link' | null) {
+    public constructor(localeObj?: L10n | null, toolbarContext?: 'Image' | 'Audio' | 'Video' | 'Table' | 'Link' | 'Text' | null) {
         this.localeObj = localeObj || null;
         this.userAgentData = new CustomUserAgentData(Browser.userAgent, false);
         this.toolbarContext = toolbarContext || null;
@@ -40,6 +40,12 @@ export class ToolbarItemNormalizer {
     private getConfig(item: string): ToolbarItemConfig {
         if (this.toolbarContext === 'Image' && item in IMAGE_TOOLBAR_ITEM_CONFIGS) {
             return getImageToolbarItemConfig(item as ImageToolbarItem);
+        }
+        if (this.toolbarContext === 'Video' && item in VIDEO_TOOLBAR_ITEM_CONFIGS) {
+            return getVideoToolbarItemConfig(item as VideoToolbarItem);
+        }
+        if (this.toolbarContext === 'Audio' && item in AUDIO_TOOLBAR_ITEM_CONFIGS) {
+            return getAudioToolbarItemConfig(item as AudioToolbarItem);
         }
         if (this.toolbarContext === 'Table' && item in TABLE_TOOLBAR_ITEM_CONFIGS) {
             return getTableToolbarItemConfig(item as TableToolbarItem);
@@ -100,6 +106,26 @@ export class ToolbarItemNormalizer {
                 renderMode: config.renderMode,
                 value: config.value
             };
+        }
+        // Built-in config: { item: 'Bold', ...overrides } -> the built-in item with the overrides applied.
+        const config: BuiltInToolbarItemConfig = item as BuiltInToolbarItemConfig;
+        if (config && typeof config.item === 'string' && !('actionId' in (item as object))) {
+            const base: ToolbarItemModel = this.create(config.item, position, shortcuts);
+            const overrides: ItemModel = {};
+            const keys: string[] = Object.keys(config);
+            for (let i: number = 0; i < keys.length; i++) {
+                const key: string = keys[i as number];
+                if (key !== 'item' && key !== 'id') {
+                    (overrides as Record<string, unknown>)[key as string] = (config as unknown as Record<string, unknown>)[key as string];
+                }
+            }
+            base.toolbarItem = { ...base.toolbarItem, ...overrides };
+            return base;
+        }
+        // Custom item without an id: use its actionId so it can be rendered, clicked and removed.
+        const custom: { id?: string; actionId?: string } = item as { id?: string; actionId?: string };
+        if (custom && !custom.id && custom.actionId) {
+            return { ...(item as object), id: custom.actionId } as unknown as ToolbarItemModel;
         }
         return item as unknown as ToolbarItemModel;
     }
@@ -176,11 +202,25 @@ export class ToolbarItemNormalizer {
 
     private getNestedLocaleKey(id: string): string | undefined {
         const keys: { [key: string]: string } = {
+            'Collapsible Paragraph': 'collapsibleParagraph',
+            'Collapsible Heading 1': 'collapsibleHeading1',
+            'Collapsible Heading 2': 'collapsibleHeading2',
+            'Collapsible Heading 3': 'collapsibleHeading3',
+            'Collapsible Heading 4': 'collapsibleHeading4',
             'Paragraph': 'paragraph',
             'Heading 1': 'heading1',
             'Heading 2': 'heading2',
             'Heading 3': 'heading3',
             'Heading 4': 'heading4',
+            'DashedBorders': 'tableStylesDashedBorders',
+            'AlternateRows': 'tableStylesAlternateRows',
+            'MergeSelectedCells': 'tableMergeCells',
+            'MergeCellUp': 'mergeCellUp',
+            'MergeCellRight': 'mergeCellRight',
+            'MergeCellDown': 'mergeCellDown',
+            'MergeCellLeft': 'mergeCellLeft',
+            'HorizontalSplit': 'horizontalSplit',
+            'VerticalSplit': 'verticalSplit',
             'AlignLeft': 'alignLeft',
             'AlignCenter': 'alignCenter',
             'AlignRight': 'alignRight',
@@ -189,7 +229,26 @@ export class ToolbarItemNormalizer {
             'CalloutWarning': 'calloutWarning',
             'CalloutError': 'calloutError',
             'CalloutSuccess': 'calloutSuccess',
-            'CalloutNote': 'calloutNote'
+            'CalloutNote': 'calloutNote',
+            'Default': 'lineHeightDefault',
+            'TrackChangesToggle': 'trackChangesToggle',
+            'AcceptAllChanges': 'acceptAllChanges',
+            'DiscardAllChanges': 'discardAllChanges',
+            'AcceptSelectedChanges': 'acceptSelectedChanges',
+            'DiscardSelectedChanges': 'discardSelectedChanges',
+            'ViewChanges': 'viewChanges',
+            'VersionSaveRevision': 'versionSaveCurrent',
+            'VersionOpenHistory': 'versionOpenHistory',
+            'ImportWord': 'importWord',
+            'ImportHTML': 'importHTML',
+            'ImportMarkdown': 'importMarkdown',
+            'ExportWord': 'exportWord',
+            'ExportPDF': 'exportPdf',
+            'ExportHTML': 'exportHTML',
+            'ExportMarkdown': 'exportMarkdown',
+            'Print': 'print',
+            'AddComment': 'addComment',
+            'ViewComments': 'viewComments'
         };
         return keys[id as string];
     }

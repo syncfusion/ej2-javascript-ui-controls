@@ -51,6 +51,7 @@ function toRoman(value: number, upper: boolean): string {
  * @param {string} scheme - DrawingML numbering scheme token
  * @returns {string} Marker text, defaulting to `N.` for unknown schemes
  * @internal
+ * @private
  */
 export function formatNotesNumber(value: number, scheme: string): string {
     const kind: string = scheme.replace(/(Period|ParenR|ParenBoth|Plain)$/, '');
@@ -73,6 +74,7 @@ export function formatNotesNumber(value: number, scheme: string): string {
 /**
  * Renders notes paragraphs, line breaks and bold/italic/underline runs.
  * @internal
+ * @private
  */
 export class NotesRenderer {
     private renderedSnapshot: NotesSnapshot | undefined = undefined;
@@ -245,7 +247,7 @@ export class NotesRenderer {
 
     private renderRun(run: NotesRunSnapshot): Node {
         let node: Node = document.createTextNode(run.text);
-        const hasStyle: boolean = !!(run.color || run.highlight || run.strike);
+        const hasStyle: boolean = !!(run.color || run.highlight || run.strike || run.fontSizePt || run.fontFamily);
         if (hasStyle) {
             const span: HTMLElement = document.createElement('span');
             if (run.color && HEX_COLOR.test(run.color)) {
@@ -256,6 +258,12 @@ export class NotesRenderer {
             }
             if (run.strike) {
                 span.style.textDecoration = 'line-through';
+            }
+            if (run.fontSizePt) {
+                span.style.fontSize = String(run.fontSizePt * PT_TO_PX) + 'px';
+            }
+            if (run.fontFamily && !/[;{}<>"]/.test(run.fontFamily)) {
+                span.style.fontFamily = '"' + run.fontFamily + '", sans-serif';
             }
             span.appendChild(node);
             node = span;

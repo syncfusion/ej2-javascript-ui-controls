@@ -1,6 +1,7 @@
 /**
  * Model-backed clipboard serialization for slide content.
  * @internal
+ * @private
  */
 export interface ClipboardSegmentModel {
     text: string;
@@ -23,6 +24,7 @@ export interface ClipboardSegmentModel {
 
 /**
  * @internal
+ * @private
  */
 export interface ClipboardLineModel {
     startOffset: number;
@@ -33,6 +35,7 @@ export interface ClipboardLineModel {
 
 /**
  * @internal
+ * @private
  */
 export interface ClipboardParagraphModel {
     shapeId: string;
@@ -46,6 +49,7 @@ export interface ClipboardParagraphModel {
 
 /**
  * @internal
+ * @private
  */
 export interface ClipboardTableCellModel {
     shapeId: string;
@@ -58,6 +62,7 @@ export interface ClipboardTableCellModel {
 
 /**
  * @internal
+ * @private
  */
 export interface ClipboardPictureModel {
     shapeId: string;
@@ -94,6 +99,7 @@ interface ClipboardState {
 
 /**
  * @internal
+ * @private
  */
 export interface ClipboardPayload {
     plain: string;
@@ -104,6 +110,7 @@ const states: WeakMap<HTMLElement, ClipboardState> = new WeakMap<HTMLElement, Cl
 
 /**
  * @internal
+ * @private
  */
 export function registerClipboardParagraph(
     root: HTMLElement,
@@ -118,6 +125,7 @@ export function registerClipboardParagraph(
 
 /**
  * @internal
+ * @private
  */
 export function registerClipboardTableCell(
     root: HTMLElement,
@@ -132,6 +140,7 @@ export function registerClipboardTableCell(
 
 /**
  * @internal
+ * @private
  */
 export function registerClipboardPicture(
     root: HTMLElement,
@@ -212,6 +221,7 @@ function writeClipboard(root: HTMLElement, event: Event): void {
  * @param {Selection | null} selection - Current browser selection.
  * @returns {ClipboardPayload | undefined} Clipboard payload when registered content is selected.
  * @internal
+ * @private
  */
 export function clipboardPayloadForSelection(
     root: HTMLElement,
@@ -234,6 +244,7 @@ export function clipboardPayloadForSelection(
  * agrees (mixed font name / size are `undefined`; B / I / U / S are on only when
  * every selected run has the format).
  * @internal
+ * @private
  */
 export interface SelectionFontState {
     /** Common font name, or `undefined` when the selection mixes fonts. */
@@ -256,6 +267,7 @@ export interface SelectionFontState {
  * @param {Selection | null} selection - Current browser selection.
  * @returns {SelectionFontState | undefined} Aggregated state, or `undefined` when no registered text run is selected.
  * @internal
+ * @private
  */
 export function fontStateForSelection(
     root: HTMLElement,

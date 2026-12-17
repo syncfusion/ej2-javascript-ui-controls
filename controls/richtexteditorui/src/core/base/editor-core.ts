@@ -2,17 +2,10 @@ import { addClass, isNullOrUndefined, Observer, removeClass, EventHandler } from
 import { IEditorCoreOptions } from './interface';
 import { ValueFormat } from '../../richtexteditor-ui/interface';
 import * as events from '../../common/constant';
-import { HeadlessEditor, ExtensionDefinition, paragraphExtension, EditorConfig, DocumentRoot, textAlignExtension, fontFamilyExtension, fontSizeExtension, placeholderExtension, collapsibleExtension } from '@syncfusion/ej2-headless-editor';
+import { HeadlessEditor, ExtensionDefinition, EditorConfig, DocumentRoot, placeholderExtension, InsertContentPayload } from '@syncfusion/ej2-headless-editor';
 import * as classes from '../../common/classes';
 import { EditorCommandName } from '../../controller/interface';
 import * as coreEvents from '../constants';
-import { InlineFormats } from '../plugins/inline-formats';
-import { BlockFormats } from '../plugins/block-formats';
-import { ListFormats } from '../plugins/list-formats';
-import { Alignment } from '../plugins/alignment';
-import { ImageFormats } from '../plugins/image-formats';
-import { Link } from '../plugins/link';
-import { Table } from '../plugins/table';
 
 /**
  * EditorCore - Headless editor runtime that handles document model and rendering.
@@ -29,26 +22,12 @@ export class EditorCore {
 
     public observer: Observer;
     public editor: HeadlessEditor;
-    private inlineFormatsObj: InlineFormats;
-    private blockFormatsObj: BlockFormats;
-    private listFormatsObj: ListFormats;
-    private alignmentObj: Alignment;
-    private imageFormatsObj: ImageFormats;
-    private linkObj: Link;
-    public tablePluginObj: Table;
 
     public lastSelection: any;
 
     constructor(options: IEditorCoreOptions) {
         this.observer = new Observer(this);
         this.mount(options.hostElement, options);
-        this.inlineFormatsObj = new InlineFormats(this);
-        this.blockFormatsObj = new BlockFormats(this);
-        this.listFormatsObj = new ListFormats(this);
-        this.alignmentObj = new Alignment(this);
-        this.imageFormatsObj = new ImageFormats(this);
-        this.linkObj = new Link(this);
-        this.tablePluginObj = new Table(this);
     }
 
     private wireEvents(): void {
@@ -84,10 +63,7 @@ export class EditorCore {
      * @returns {void} The mounted editable input element.
      */
     public mount(hostElement: HTMLElement, options: IEditorCoreOptions): void {
-        const extensions: ExtensionDefinition<Object>[] = options.extensions && options.extensions.length
-            ? options.extensions
-            : [paragraphExtension, textAlignExtension, fontFamilyExtension, fontSizeExtension, collapsibleExtension];
-
+        const extensions: ExtensionDefinition<Object>[] = options.extensions;
         const editorOptions: EditorConfig = {
             extensions: extensions,
             autoSaveSelectionOnBlur: true,
@@ -95,8 +71,15 @@ export class EditorCore {
             enableTabKey: options.enableTabKeyIndent !== false,
             readOnly: options.readonly
         };
+        if (options.clipboard) {
+            editorOptions.clipboard = options.clipboard;
+        }
         if (!isNullOrUndefined(options.content) && options.valueFormat === 'html') {
             editorOptions.content = options.content;
+            editorOptions.contentFormat = 'html';
+        } else if (!isNullOrUndefined(options.content) && options.valueFormat === 'markdown') {
+            editorOptions.content = options.content;
+            editorOptions.contentFormat = 'markdown';
         } else if (options.valueFormat === 'json' && options.documentRoot) {
             editorOptions.document = options.documentRoot;
         }
@@ -152,8 +135,13 @@ export class EditorCore {
                 break;
             case 'value':
                 if (!isNullOrUndefined(newProperties.value) && newProperties.value !== oldProperties?.value) {
+                    // Resolve the target format from the change-set. The valueFormat
+                    // change itself is handled in richtexteditor-ui.ts, so no format
+                    // state is tracked here.
                     const nextFormat: ValueFormat = newProperties.valueFormat;
-                    if (nextFormat === 'html' && typeof newProperties.value === 'string') {
+                    if (nextFormat === 'markdown' && typeof newProperties.value === 'string') {
+                        this.editor.setMarkdown(newProperties.value);
+                    } else if (nextFormat === 'html' && typeof newProperties.value === 'string') {
                         this.editor.setContent(newProperties.value);
                     } else {
                         this.editor.setDocument(newProperties.value as unknown as DocumentRoot);
@@ -166,20 +154,18 @@ export class EditorCore {
                 }
                 break;
             case 'enableAutoFormat':
-                if (newProperties.enableAutoFormat === undefined) {
-                    break;
+                if (!isNullOrUndefined(newProperties.enableAutoFormat)) {
+                    this.editor.setOptions({
+                        enableInputRules: newProperties.enableAutoFormat
+                    });
                 }
-                this.editor.setOptions({
-                    enableInputRules: newProperties.enableAutoFormat
-                });
                 break;
             case 'enableTabKeyIndent':
-                if (newProperties.enableTabKeyIndent === undefined) {
-                    break;
+                if (!isNullOrUndefined(newProperties.enableTabKeyIndent)) {
+                    this.editor.setOptions({
+                        enableTabKey: newProperties.enableTabKeyIndent
+                    });
                 }
-                this.editor.setOptions({
-                    enableTabKey: newProperties.enableTabKeyIndent
-                });
                 break;
             case 'readonly':
                 this.editor.setOptions({
@@ -205,13 +191,6 @@ export class EditorCore {
             return;
         }
         this.unwireEvents();
-        this.tablePluginObj.destroy();
-        this.inlineFormatsObj.destroy();
-        this.imageFormatsObj.destroy();
-        this.blockFormatsObj.destroy();
-        this.listFormatsObj.destroy();
-        this.alignmentObj.destroy();
-        this.linkObj.destroy();
         this.editor.destroy();
         this.observer.notify(coreEvents.destroyCore, this);
         // Cleanup placeholder: In full implementation, would clean up
@@ -237,13 +216,12 @@ export class EditorCore {
      * single `argument` object that was passed to `observer.notify`. The
      * callers (`EditorController.process` and `EditorController.execute`)
      * send `{ action, args, callBack }`, so we read the command from
-     * `payload.action` and dispatch inline commands to the
-     * `InlineFormats` plugin via the `inline-executeAction` event.
+     * `payload.action` and dispatch inline commands through the
+     * `inline-executeAction` event. The bound inline plugin handles that event.
      *
      * @param payload - Observer payload from `notify('executeCommand', ...)`.
      * @returns {void}
      * @hidden
-     * @private
      */
     /* eslint-disable */
     public executeCommand(payload: { action: EditorCommandName; args?: unknown; callBack?: Function }): void {
@@ -263,12 +241,36 @@ export class EditorCore {
             case 'fontColor':
             case 'backgroundColor':
             case 'setFontFamily':
+                this.observer.notify(coreEvents.inlineExecution, {
+                    command: command,
+                    args: payload.args,
+                    callBack: payload.callBack
+                });
+                break;
             case 'setFontSize':
+                this.observer.notify(coreEvents.inlineExecution, {
+                    command: command,
+                    args: payload.args,
+                    callBack: payload.callBack
+                });
+                break;
             case 'inlineCode':
             case 'clearFormat':
+            case 'formatPainter':
+            case 'copyFormat':
+            case 'pasteFormat':
+            case 'stopFormatPainter':
+            case 'clearCopiedFormat':
             case 'indent':
             case 'outdent':
                 this.observer.notify(coreEvents.inlineExecution, {
+                    command: command,
+                    args: payload.args,
+                    callBack: payload.callBack
+                });
+                break;
+            case 'setLineHeight':
+                this.observer.notify(coreEvents.lineHeightExecution, {
                     command: command,
                     args: payload.args,
                     callBack: payload.callBack
@@ -331,11 +333,56 @@ export class EditorCore {
             case 'insertColumnAfter':
             case 'deleteColumn':
             case 'toggleHeaderRow':
+            case 'toggleHeaderColumn':
             case 'tableCellBackground':
             case 'setTableCellVerticalAlign':
             case 'setTableCellHorizontalAlign':
+            case 'tableCellProperties':
             case 'deleteTable':
+            case 'toggleTableStyle':
+            case 'mergeCells':
+            case 'splitCell':
+            case 'setTableProperties':
                 this.observer.notify(coreEvents.tableExecution, {
+                    command: command,
+                    args: payload.args,
+                    callback: payload.callBack
+                });
+                break;
+            case 'audioInsert':
+            case 'audioUpdate':
+            case 'removeAudio':
+            case 'captionAudio':
+            case 'alignAudio':
+            case 'setAlignAudio':
+            case 'displayAudio':
+            case 'inlineAudio':
+            case 'breakAudio':
+            case 'wrapTextAudio':
+            case 'setWrapTextAudio':
+            case 'replaceAudio':
+            case 'playbackAudio':
+                this.observer.notify(coreEvents.audioExecution, {
+                    command: command,
+                    args: payload.args,
+                    callback: payload.callBack
+                });
+                break;
+            case 'videoInsert':
+            case 'videoUpdate':
+            case 'removeVideo':
+            case 'captionVideo':
+            case 'alignVideo':
+            case 'setAlignVideo':
+            case 'displayVideo':
+            case 'inlineVideo':
+            case 'breakVideo':
+            case 'wrapTextVideo':
+            case 'setWrapTextVideo':
+            case 'dimensionVideo':
+            case 'replaceVideo':
+            case 'playbackVideo':
+                this.observer.notify(coreEvents.videoExecution, {
                     command: command,
                     args: payload.args,
                     callback: payload.callBack
@@ -356,6 +403,43 @@ export class EditorCore {
             case 'dimensionImage':
             case 'replaceImage':
                 this.observer.notify(coreEvents.imageExecution, {
+                    command: command,
+                    args: payload.args,
+                    callback: payload.callBack
+                });
+                break;
+            case 'insertContent':
+                this.editor.commands.insertContent( payload.args as InsertContentPayload );
+                break;
+            case 'addComment':
+            case 'replyComment':
+            case 'editComment':
+            case 'deleteComment':
+            case 'deleteCommentThread':
+            case 'resolveComment':
+            case 'reopenComment':
+                this.observer.notify(coreEvents.commentExecution, {
+                    command: command,
+                    args: payload.args,
+                    callBack: payload.callBack
+                });
+                break;
+            case 'trackChanges':
+            case 'enableTrackChanges':
+            case 'disableTrackChanges':
+            case 'acceptTrackedChanges':
+            case 'rejectTrackedChanges':
+            case 'acceptAllTrackedChanges':
+            case 'rejectAllTrackedChanges':
+                this.observer.notify(coreEvents.trackChangesExecution, {
+                    command: command,
+                    args: payload.args,
+                    callBack: payload.callBack
+                });
+                break;
+            case 'codeBlockLanguage':
+            case 'codeBlockCopy':
+                this.observer.notify(coreEvents.codeBlockExecution, {
                     command: command,
                     args: payload.args,
                     callback: payload.callBack

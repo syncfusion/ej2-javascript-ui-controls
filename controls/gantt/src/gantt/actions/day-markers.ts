@@ -34,11 +34,19 @@ export class DayMarkers {
                 this.updateHeight();
                 break;
             case 'highlightWeekends':
+            case 'highlightProjectNonWorkingTime':
                 this.nonworkingDayRender.renderWeekends();
+                this.nonworkingDayRender.renderHolidays();
+                this.updateHeight();
+                break;
+            case 'highlightTaskNonWorkingTime':
+            case 'calendarSettings':
+                this.nonworkingDayRender.renderTaskNonWorkingTime();
                 this.updateHeight();
                 break;
             case 'holidays':
                 this.nonworkingDayRender.renderHolidays();
+                this.nonworkingDayRender.renderTaskNonWorkingTime();
                 this.updateHeight();
                 break;
             }
@@ -48,6 +56,7 @@ export class DayMarkers {
     private refreshMarkers(): void {
         this.nonworkingDayRender.renderWeekends();
         this.nonworkingDayRender.renderHolidays();
+        this.nonworkingDayRender.renderTaskNonWorkingTime();
         if (this.parent.gridLines === 'Vertical' || this.parent.gridLines === 'Both') {
             this.parent['renderChartVerticalLines']();
         }
@@ -58,6 +67,10 @@ export class DayMarkers {
         this.nonworkingDayRender.updateContainerHeight();
         this.eventMarkerRender.updateContainerHeight();
         this.parent.ganttChartModule.scrollObject.updateTopPosition();
+        if (!(this.nonworkingDayRender as any).skipTaskNonWorkingRefresh) {
+            this.nonworkingDayRender.renderTaskNonWorkingTime();
+        }
+        (this.nonworkingDayRender as any).skipTaskNonWorkingRefresh = false;
     }
     /**
      * To get module name

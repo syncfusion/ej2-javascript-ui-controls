@@ -96,6 +96,8 @@ export const holidayLabel: string = 'e-span';
 //weekend classes
 export const weekendContainer: string = 'e-weekend-container';
 export const weekend: string = 'e-weekend';
+export const taskNonworkingContainer: string = 'e-task-nonworking-container';
+export const taskCalendar: string = 'e-task-calendar';
 //Unscheduled Taskbar
 export const unscheduledTaskbarLeft: string = 'e-gantt-unscheduled-taskbar-left';
 export const unscheduledTaskbarRight: string = 'e-gantt-unscheduled-taskbar-right';
@@ -164,7 +166,19 @@ export const rangeChildMiddleContainer: string = 'e-rg-middlerangdiv';
 //Pop Up
 export const constraintLabel: string = 'e-constraint-label';
 export const drawPreviewTaskbar: string = 'e-draw-preview-taskbar';
+export const multipleBaselineContainer: string = 'e-multiple-baseline-container';
+// Rollup classes — size/container modifiers only; visual styling reuses the
+// existing taskbar/milestone class names so the shipped theme styles apply
+export const rollupWrapContainer: string = 'e-gantt-rollup-wrap-container';
+export const childTaskBarRollupWrap: string = 'e-gantt-child-rollup-wrap-taskbar-inner-div';
+export const rollupMilestoneWrap: string = 'e-gantt-rollup-wrap-milestone';
 //S-Curve
 export const scurveSvg: string = 'e-gantt-scurve-svg';
 export const scurveLine: string = 'e-gantt-scurve-line';
 export const scurvePoint: string = 'e-gantt-scurve-svg-point';
+//Inactive task
+export const inactiveTaskBar: string = 'e-gantt-inactive-taskbar';
+export const inactiveParentTaskBar: string = 'e-gantt-inactive-parent-taskbar';
+export const inactiveMilestone: string = 'e-gantt-inactive-milestone';
+export const inactiveRow: string = 'e-gantt-inactive-row';
+export const inactiveTask: string = 'e-gantt-inactive-task';

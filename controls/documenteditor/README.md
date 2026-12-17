@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-documenteditor/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-documenteditor)
-
 # JavaScript DOCX Editor Control 
 
 The [JavaScript DOCX Editor](https://www.syncfusion.com/docx-editor-sdk/javascript-docx-editor?utm_source=npm&utm_medium=listing&utm_campaign=javascript-word-processor-npm) control is a feature rich UI component with document editing capabilities like Microsoft Word. Also known as the document editor, it is used to create, edit, view, and print Word documents. It provides all the common Word processing features including editing text, formatting content, resizing images and tables, finding and replacing text, bookmarks, tables of contents, track changes, commenting, restrict editing, printing, importing and exporting Word documents.
@@ -27,15 +25,15 @@ Trusted by the world's leading companies
 
 > **Using this package with an AI coding agent**
 >
-> Before generating Syncfusion code, ask your AI coding agent to run the Syncfusion setup using the following prompt:
+> Before generating Syncfusion® code, ask your AI coding agent to run the Syncfusion® setup using the following prompt:
 >
 > ```text
-> Set up this project for Syncfusion before generating code. Fetch
+> Set up this project for Syncfusion® before generating code. Fetch
 > and follow the official instructions at https://ai.syncfusion.com/,
 > then report the detected platform, installed skill pack, MCP 
 > status, and any required licensing action.
 > ```
-> The setup detects your project’s platform and loads the appropriate Syncfusion skill pack. No Syncfusion account or MCP key is required to install or read Syncfusion agent skills.
+> The setup detects your project’s platform and loads the appropriate Syncfusion® skill pack. No Syncfusion® account or MCP key is required to install or read Syncfusion® agent skills.
 >
 > **Platform reference:** [https://ai.syncfusion.com/docx-editor-sdk/llms.txt](https://ai.syncfusion.com/docx-editor-sdk/llms.txt)
 

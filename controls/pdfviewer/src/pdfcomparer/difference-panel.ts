@@ -192,6 +192,9 @@ export class DifferencePanel {
      * @returns {void}
      */
     public renderPanel(): void {
+        if (!this.containerElement) {
+            return;
+        }
         // Create panel container
         this.panelElement = document.createElement('div');
         this.panelElement.id = 'difference-panel';
@@ -418,7 +421,7 @@ export class DifferencePanel {
             return;
         }
         // Get the text markup annotation collection for the page
-        const annotations: any[] = viewer.annotationCollection || [];
+        const annotations: any[] = viewer.annotations || [];
         const annotation: any = annotations.find((ann: any): boolean => {
             const idMatches: boolean = ann.annotationId === annotationId ||
                 (ann.customData && ann.customData.annotationId === annotationId);

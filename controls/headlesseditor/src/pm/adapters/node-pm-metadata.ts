@@ -13,6 +13,10 @@
  */
 
 export const NODE_PM_METADATA: Record<string, Record<string, any>> = {
+    // Generic structural wrapper: preserve it as a defining boundary on paste.
+    'blockContainer': {
+        defining: true
+    },
     // Table nodes
     'table': {
         tableRole: 'table',

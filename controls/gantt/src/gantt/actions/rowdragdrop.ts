@@ -4,6 +4,7 @@ import { Gantt } from '../base/gantt';
 import { isNullOrUndefined, extend, classList, addClass, getValue, closest, initializeTelemetryFeature} from '@syncfusion/ej2-base';
 import { DataManager } from '@syncfusion/ej2-data';
 import { IGanttData, RowPosition, isCountRequired } from '../base/common';
+import { isAggregateRow } from '../base/utils';
 import { RowDropEventArgs, IParent } from '../base/interface';
 import { ITreeData } from '@syncfusion/ej2-treegrid';
 import { TaskFieldsModel } from '../models/models';
@@ -175,6 +176,11 @@ export class RowDD {
         const dropIndex: number = gridRow ? parseInt(gridRow.getAttribute('aria-rowindex'), 10) - 1 : args.dropIndex;
         args.dropIndex = dropIndex;
         args.dropRecord = this.parent.updatedRecords[args.dropIndex];
+        if (isAggregateRow(args.dropRecord)) {
+            // Aggregate rows are not task records — drops on them are not valid.
+            args.cancel = true;
+            return;
+        }
         this.parent.trigger('rowDrop', args);
         if (this.parent.viewType === 'ResourceView' && !this.validPosition(args, args.dropRecord)) {
             args.cancel = true;
@@ -214,6 +220,10 @@ export class RowDD {
             if (args.dropPosition !== 'Invalid' && this.parent.editModule) {
                 const gObj: Gantt = this.parent;
                 this.droppedRecord = gObj.updatedRecords[args.dropIndex];
+                if (isAggregateRow(this.droppedRecord)) {
+                    // Aggregate rows are not task records; nothing to drop onto.
+                    return;
+                }
                 if (this.parent.viewType === 'ResourceView' && !this.validPosition(args, this.droppedRecord)) {
                     this.droppedRecord = null;
                     return;
@@ -502,6 +512,10 @@ export class RowDD {
                     if (toParent.uniqueID === draggedParent.uniqueID || (draggedParent.parentItem &&
                         toParent.uniqueID === this.parent.flatData[this.parent.ids.indexOf(draggedParent.parentItem.taskId)].uniqueID)) {
                         validateRecords = this.parent.currentViewData.filter((data: IGanttData) => {
+                            if (isAggregateRow(data)) {
+                                // Aggregate rows carry no ganttProperties.
+                                return false;
+                            }
                             if ((data.ganttProperties.predecessor && data.ganttProperties.predecessor.length > 0)) {
                                 for (let i: number = 0; i < data.ganttProperties.predecessor.length; i++) {
                                     return (parseInt(data.ganttProperties.predecessor[i as number].to, 10) ===
@@ -529,7 +543,8 @@ export class RowDD {
                             for (let j: number = 0; j < predName.length; j++) {
                                 const name: string = predName[j as number].replace(/\D/g, '');
                                 const toRec: IGanttData[] = this.parent.currentViewData.filter((data: IGanttData) => {
-                                    return parseInt(data.ganttProperties.taskId, 10) === parseInt(name, 10);
+                                    return !isAggregateRow(data) &&
+                                        parseInt(data.ganttProperties.taskId, 10) === parseInt(name, 10);
                                 });
                                 isValidPredecessor = this.parent.predecessorModule.validateParentPredecessor(
                                     validateRecords[i as number], toRec[0]);
@@ -544,6 +559,21 @@ export class RowDD {
                 // method to update the edited parent records
                 for (let j: number = 0; j < this.updateParentRecords.length; j++) {
                     this.parent.dataOperation.updateParentItems(this.updateParentRecords[j as number]);
+                }
+                if (this.parent.inactiveTaskModule &&
+                    !(this.parent.undoRedoModule && this.parent.undoRedoModule['isUndoReplay'])) {
+                    const rederiveParents: IGanttData[] = [];
+                    if (this.droppedRecord && rederiveParents.indexOf(this.droppedRecord) === -1) {
+                        rederiveParents.push(this.droppedRecord);
+                    }
+                    for (let j: number = 0; j < this.updateParentRecords.length; j++) {
+                        if (rederiveParents.indexOf(this.updateParentRecords[j as number]) === -1) {
+                            rederiveParents.push(this.updateParentRecords[j as number]);
+                        }
+                    }
+                    for (let j: number = 0; j < rederiveParents.length; j++) {
+                        this.parent.inactiveTaskModule.deriveParentInactiveState(rederiveParents[j as number], []);
+                    }
                 }
                 if (this.parent.viewType === 'ProjectView' && this.parent.editModule &&
                 this.parent.editModule.taskbarEditModule && this.parent.undoRedoModule &&
@@ -829,6 +859,10 @@ export class RowDD {
         const droppedParentItem: IGanttData = this.parent.getTaskByUniqueID(parentUniqueID);
         const childTasks: IGanttData[] = droppedParentItem.childRecords;
         for (let i: number = 0; i < childTasks.length; i++) {
+            if (isAggregateRow(childTasks[i as number] as IGanttData)) {
+                // Aggregate rows do not have ganttProperties and should be skipped from scheduling calculations.
+                continue;
+            }
             if (!this.draggedRecord.hasChildRecords && 'T' + this.draggedRecord.ganttProperties.taskId === 'T' + childTasks[i as number].ganttProperties.taskId) {
                 this.isSharedTask = true;
                 sharedTask = childTasks[i as number];
@@ -882,6 +916,10 @@ export class RowDD {
         length = record.childRecords.length;
         for (let i: number = 0; i < length; i++) {
             currentRecord = record.childRecords[i as number];
+            if (isAggregateRow(currentRecord as IGanttData)) {
+                // Aggregate rows do not have ganttProperties and should be skipped from scheduling calculations.
+                continue;
+            }
             let parentData: IGanttData;
             if (record.parentItem) {
                 const id: string = 'uniqueIDCollection';
@@ -907,6 +945,10 @@ export class RowDD {
         length = record.childRecords.length;
         for (let i: number = 0; i < length; i++) {
             currentRecord = record.childRecords[i as number];
+            if (isAggregateRow(currentRecord as IGanttData)) {
+                // Aggregate rows do not have ganttProperties and should be skipped from scheduling calculations.
+                continue;
+            }
             count++;
             this.parent.insertRecord(currentRecord, count);
             this.parent.ids.splice(count, 0, currentRecord.ganttProperties.rowUniqueID.toString());
@@ -952,6 +994,10 @@ export class RowDD {
                     }
                     childIndex = childRecords.indexOf(deletedRow);
                     flatParentData.childRecords.splice(childIndex, 1);
+                    if (childRecords.length === 1 &&
+                        childRecords.some((record: IGanttData) => record.isSummaryRow)) {
+                        flatParentData.childRecords = [];
+                    }
                     if (!this.parent.taskFields.parentID && flatParentData.taskData[this.parent.taskFields.child]) {
                         flatParentData.taskData[this.parent.taskFields.child].splice(childIndex, 1);
                     }
@@ -1033,6 +1079,10 @@ export class RowDD {
         let idx: number;
         for (let i: number = 0; i < record.childRecords.length; i++) {
             currentRecord = record.childRecords[i as number];
+            if (isAggregateRow(currentRecord as IGanttData)) {
+                // Aggregate rows do not have ganttProperties and should be skipped from scheduling calculations.
+                continue;
+            }
             let ganttData: Object;
             if (this.parent.dataSource instanceof DataManager) {
                 ganttData = getValue('dataOperation.dataArray', this.parent);
@@ -1091,7 +1141,12 @@ export class RowDD {
                 const data: IGanttData[] = [];
                 for (let i: number = 0; i < fromIndexes.length; i++) {
                     if (this.parent.undoRedoModule && this.parent.undoRedoModule['isUndoRedoPerformed'] && (prevData['action'] === 'RowDragAndDrop' || prevData['action'] === 'TaskbarDragAndDrop')) {
-                        data[i as number] = prevData['beforeDrop'][i as number].data;
+                        const currentRow: IGanttData = this.parent.flatData[fromIndexes[i as number]];
+                        const currentTaskId: string = currentRow ? currentRow.ganttProperties.taskId.toString() : null;
+                        const matchedEntry: Object = currentTaskId ? (prevData['beforeDrop'] as Object[]).filter((entry: Object) =>
+                            entry['data'].ganttProperties.taskId.toString() === currentTaskId)[0] : null;
+                        data[i as number] = matchedEntry ? matchedEntry['data'] :
+                            (currentRow ? currentRow : prevData['beforeDrop'][i as number].data);
                     }
                     else {
                         data[i as number] = this.parent.flatData[fromIndexes[i as number]];

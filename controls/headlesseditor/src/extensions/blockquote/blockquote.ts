@@ -5,11 +5,11 @@
  * Contributes the 'blockquote' node and 'toggleBlockQuote' command.
  */
 
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { NodeDefinition } from '../../core/schema/types/node-definition';
 import { NodeContent } from '../../core/schema/types/content-expression';
 import type { Command } from '../../core/commands/types';
-import { DOMOutputDescriptor, ExtensionDefinition, ExtensionDOMSpecs, ExtensionOptions, ExtensionScope, InputRuleDefinition } from '../types';
+import { DOMOutputDescriptor, ExtensionDefinition, ExtensionDOMSpecs, ExtensionOptions, ExtensionScope, InputRuleDefinition } from '../../core/extensions/types';
 import { toggleBlockquoteCommand } from './commands/toggle-blockquote';
 import { createWrappingRule } from '../inputrules/wrap-input-rule';
 

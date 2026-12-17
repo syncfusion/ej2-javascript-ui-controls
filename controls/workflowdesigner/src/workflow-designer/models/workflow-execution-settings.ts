@@ -1,5 +1,5 @@
 import { ChildProperty, Property } from '@syncfusion/ej2-base';
-import { WorkflowCredentialMode } from './workflow-enums';
+import { WorkflowAIConnectionMode } from './workflow-enums';
 
 /**
  * Defines how runs of the workflow are paced.
@@ -12,17 +12,17 @@ export class WorkflowExecutionSettings extends ChildProperty<WorkflowExecutionSe
      * @default 550
      */
     @Property(550)
-    public executionSpeed: number;
+    public stepDelay: number;
 
     /**
-     * Defines how AI steps get their API key. In `Reference` mode (default), the step's `credentialRef`
-     * holds a name that the host resolves through the `credentialRequested` event. In `Inline` mode, the
+     * Defines how AI steps get their API key. In `Server` mode (default), the step's `credentialRef`
+     * holds a name that the host resolves through the `credentialRequested` event. In `Direct` mode, the
      * key is entered on the step and stored in its `apiKey` property, which is used directly from the
      * browser and never exported; use it only for development. An API Request step's `authRef` is always
      * resolved through `credentialRequested`.
      *
-     * @default 'Reference'
+     * @default 'Server'
      */
-    @Property('Reference')
-    public credentialMode: WorkflowCredentialMode;
+    @Property('Server')
+    public aiConnectionMode: WorkflowAIConnectionMode;
 }

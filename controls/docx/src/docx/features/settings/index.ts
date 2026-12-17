@@ -2,9 +2,9 @@ export * from './attached-template';
 export * from './compat-settings';
 export * from './document-background';
 export * from './document-protection';
+export * from './protection-type';
 export * from './document-settings-facades';
 export * from './document-settings-values';
-export * from './footnote-properties';
 export * from './settings-children';
 export * from './web-settings';
 export * from './zoom';
@@ -32,8 +32,10 @@ import { CompatSettings } from './compat-settings';
 import { DocumentProtection, DocumentProtectionFlags } from './document-protection';
 import { createBackground, Background } from './document-background';
 import { EndnoteProperties, FootnoteProperties } from './footnote-properties';
+import { registerNoteSettingsFacades, syncExplicitFootnotePosition } from './note-settings-facades';
 import { MathSettings, mathSettingsToOpenXml, parseMathSettings } from '@syncfusion/ej2-office-common';
-import { findChildIndex, parseSettingsChild, replaceOrInsertChild, serializeSettingsChildren, SettingsAttachedTemplateChild, SettingsCompatChild, SettingsDefaultTabStopChild, SettingsDocumentProtectionChild, SettingsCharacterSpacingControlChild, SettingsEndnotePrChild, SettingsFootnotePrChild, SettingsOnOffChild, SettingsOpaqueChild, SettingsViewChild, SettingsZoomChild, SettingsChild, DocumentViewType } from './settings-children';
+import { CharacterFormat } from '../document/character-format';
+import { findChildIndex, parseSettingsChild, replaceOrInsertChild, serializeSettingsChildren, SettingsAttachedTemplateChild, SettingsCompatChild, SettingsDefaultTabStopChild, SettingsDocumentProtectionChild, SettingsCharacterSpacingControlChild, SettingsEndnotePrChild, SettingsFootnotePrChild, SettingsOnOffChild, SettingsOpaqueChild, SettingsThemeFontLangChild, SettingsViewChild, SettingsZoomChild, SettingsChild, DocumentViewType } from './settings-children';
 import { registerWebSettingsFeature, resetWebSettingsFeatureForTests } from './web-settings';
 import { ZoomSettings } from './zoom';
 import { CharacterSpacingControl } from './document-settings-values';
@@ -55,24 +57,34 @@ import { FeatureId } from '../../core/registry/feature-registry';
 import { OpenXmlElement } from '../../core/xml/model';
 const SETTINGS: FeatureId = featureId('settings');
 /**
+ * Transitional settings relationship (ECMA-376-4 §9.2.3).
+ *
  * @private
- * Transitional settings relationship (ECMA-376-4 §9.2.3). */
+ */
 export const SETTINGS_RELATIONSHIP_TYPE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings';
 /**
+ * Strict settings relationship (ECMA-376-1 §11.3.3).
+ *
  * @private
- * Strict settings relationship (ECMA-376-1 §11.3.3). */
+ */
 export const STRICT_SETTINGS_RELATIONSHIP_TYPE: string = 'http://purl.oclc.org/ooxml/officeDocument/relationships/settings';
 /**
+ * ECMA-376-1 §11.3.3 WordDocument Settings content type.
+ *
  * @private
- * ECMA-376-1 §11.3.3 WordDocument Settings content type. */
+ */
 export const SETTINGS_CONTENT_TYPE: string = 'application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml';
 /**
+ * Transitional attached-template relationship (ECMA-376-4 §14.12.22).
+ *
  * @private
- * Transitional attached-template relationship (ECMA-376-4 §14.12.22). */
+ */
 export const ATTACHED_TEMPLATE_RELATIONSHIP_TYPE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate';
 /**
+ * Strict attached-template relationship (ECMA-376-1 §11.4).
+ *
  * @private
- * Strict attached-template relationship (ECMA-376-1 §11.4). */
+ */
 export const STRICT_ATTACHED_TEMPLATE_RELATIONSHIP_TYPE: string = 'http://purl.oclc.org/ooxml/officeDocument/relationships/attachedTemplate';
 const ATTACHED_TEMPLATE_RELATIONSHIP_TYPES: string[] = [
     ATTACHED_TEMPLATE_RELATIONSHIP_TYPE,
@@ -159,7 +171,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {boolean | undefined} The result.
      * @public
      */
-    evenAndOddHeaders(): boolean | undefined {
+    get evenAndOddHeaders(): boolean | undefined {
         const child: SettingsOnOffChild = this.findOnOff('evenAndOddHeaders');
         return child === undefined ? undefined : child.read();
     }
@@ -170,7 +182,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {void} Nothing is returned.
      * @public
      */
-    setEvenAndOddHeaders(value: boolean | undefined): void {
+    set evenAndOddHeaders(value: boolean | undefined) {
         this.setOnOff('evenAndOddHeaders', value);
     }
     /**
@@ -179,7 +191,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {boolean | undefined} The result.
      * @private
      */
-    trackRevisions(): boolean | undefined {
+    get trackRevisions(): boolean | undefined {
         const child: SettingsOnOffChild = this.findOnOff('trackRevisions');
         return child === undefined ? undefined : child.read();
     }
@@ -190,8 +202,22 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {void} Nothing is returned.
      * @private
      */
-    setTrackRevisions(value: boolean | undefined): void {
+    set trackRevisions(value: boolean | undefined) {
         this.setOnOff('trackRevisions', value);
+    }
+    /**
+     * First-class `w:documentProtection` node, or `undefined` when absent.
+     *
+     * @returns {DocumentProtection | undefined} The result.
+     * @public
+     */
+    get documentProtectionNode(): DocumentProtection | undefined {
+        const index: number = findChildIndex(this.children, 'documentProtection');
+        if (index < 0) {
+            return undefined;
+        }
+        const child: SettingsChild = arrayItem(this.children, index);
+        return child instanceof SettingsDocumentProtectionChild ? child.protection() : undefined;
     }
     /**
      * Modeled `w:documentProtection` flags snapshot. Password/hash attributes are omitted.
@@ -201,23 +227,9 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {DocumentProtectionFlags | undefined} The result.
      * @public
      */
-    documentProtection(): DocumentProtectionFlags | undefined {
-        const node: DocumentProtection = this.documentProtectionNode();
+    get documentProtection(): DocumentProtectionFlags | undefined {
+        const node: DocumentProtection = this.documentProtectionNode;
         return node === undefined ? undefined : node.flags();
-    }
-    /**
-     * First-class `w:documentProtection` node, or `undefined` when absent.
-     *
-     * @returns {DocumentProtection | undefined} The result.
-     * @public
-     */
-    documentProtectionNode(): DocumentProtection | undefined {
-        const index: number = findChildIndex(this.children, 'documentProtection');
-        if (index < 0) {
-            return undefined;
-        }
-        const child: SettingsChild = arrayItem(this.children, index);
-        return child instanceof SettingsDocumentProtectionChild ? child.protection() : undefined;
     }
     /**
      * Replace or remove `w:documentProtection`. Clearing the element also drops preserved
@@ -227,13 +239,13 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {void} Nothing is returned.
      * @public
      */
-    setDocumentProtection(flags: DocumentProtectionFlags | undefined): void {
+    set documentProtection(flags: DocumentProtectionFlags | undefined) {
         if (flags === undefined) {
             replaceOrInsertChild(this.children, 'documentProtection', undefined);
             this.dirty = true;
             return;
         }
-        const existing: DocumentProtection = this.documentProtectionNode();
+        const existing: DocumentProtection = this.documentProtectionNode;
         if (existing !== undefined) {
             existing.applyFlags(flags);
             this.dirty = true;
@@ -243,13 +255,22 @@ export class SettingsPart implements FeaturePackagePart {
         this.dirty = true;
     }
     /**
+     * Marks the part modified after an in-place edit of the protection node (for example a new password).
+     *
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    markDocumentProtectionChanged(): void {
+        this.dirty = true;
+    }
+    /**
      * Whether `w:attachedTemplate` is present in settings.
      *
      * @returns {boolean} The result.
      * @public
      */
     hasAttachedTemplate(): boolean {
-        return this.attachedTemplate() !== undefined;
+        return this.attachedTemplate !== undefined;
     }
     /**
      * First-class `w:attachedTemplate` node, or `undefined` when absent.
@@ -257,7 +278,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {AttachedTemplate | undefined} The result.
      * @public
      */
-    attachedTemplate(): AttachedTemplate | undefined {
+    get attachedTemplate(): AttachedTemplate | undefined {
         const index: number = findChildIndex(this.children, 'attachedTemplate');
         if (index < 0) {
             return undefined;
@@ -272,19 +293,19 @@ export class SettingsPart implements FeaturePackagePart {
      * @public
      */
     attachedTemplateRelationshipId(): string | undefined {
-        const template: AttachedTemplate = this.attachedTemplate();
+        const template: AttachedTemplate = this.attachedTemplate;
         return template === undefined ? undefined : template.id();
     }
     /**
      * First-class `w:compat` node, or `undefined` when absent.
      *
-     * Mutations on the returned node (for example {@link CompatSettings.setNoColumnBalance})
+     * Mutations on the returned node (for example {@link CompatSettings.noColumnBalance})
      * mark the settings part dirty.
      *
      * @returns {CompatSettings | undefined} The result.
      * @public
      */
-    compat(): CompatSettings | undefined {
+    get compat(): CompatSettings | undefined {
         const index: number = findChildIndex(this.children, 'compat');
         if (index < 0) {
             return undefined;
@@ -306,7 +327,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @private
      */
     ensureCompat(): CompatSettings {
-        const existing: CompatSettings = this.compat();
+        const existing: CompatSettings = this.compat;
         if (existing !== undefined) {
             return existing;
         }
@@ -324,7 +345,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @public
      */
     compatSettingNames(): ReadonlyArray<string> {
-        const compat: CompatSettings = this.compat();
+        const compat: CompatSettings = this.compat;
         return compat === undefined ? [] : compat.settingNames();
     }
     /**
@@ -334,7 +355,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @public
      */
     compatSettingCount(): number {
-        const compat: CompatSettings = this.compat();
+        const compat: CompatSettings = this.compat;
         return compat === undefined ? 0 : compat.settingCount();
     }
     /**
@@ -343,7 +364,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {boolean | undefined} The result.
      * @public
      */
-    displayBackgroundShape(): boolean | undefined {
+    get displayBackgroundShape(): boolean | undefined {
         const child: SettingsOnOffChild = this.findOnOff('displayBackgroundShape');
         return child === undefined ? undefined : child.read();
     }
@@ -354,7 +375,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {void} Nothing is returned.
      * @private
      */
-    setDisplayBackgroundShape(value: boolean | undefined): void {
+    set displayBackgroundShape(value: boolean | undefined) {
         this.setOnOff('displayBackgroundShape', value);
     }
     // ── View ────────────────────────────────────────────────────────────────────
@@ -403,7 +424,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {ZoomSettings | undefined} The result.
      * @public
      */
-    zoom(): ZoomSettings | undefined {
+    get zoom(): ZoomSettings | undefined {
         const index: number = findChildIndex(this.children, 'zoom');
         if (index < 0)
         { return undefined; }
@@ -417,7 +438,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {void} Nothing is returned.
      * @public
      */
-    setZoom(value: ZoomSettings | undefined): void {
+    set zoom(value: ZoomSettings | undefined) {
         replaceOrInsertChild(this.children, 'zoom', value === undefined ? undefined : new SettingsZoomChild(value));
         this.dirty = true;
     }
@@ -430,7 +451,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {FootnoteProperties | undefined} The result.
      * @public
      */
-    footnoteProperties(): FootnoteProperties | undefined {
+    get footnoteProperties(): FootnoteProperties | undefined {
         const index: number = findChildIndex(this.children, 'footnotePr');
         if (index < 0) {
             return undefined;
@@ -446,32 +467,13 @@ export class SettingsPart implements FeaturePackagePart {
         return props;
     }
     /**
-     * Ensure a `w:footnotePr` node exists and return it.
-     *
-     * @returns {FootnoteProperties} The result.
-     * @public
-     */
-    ensureFootnoteProperties(): FootnoteProperties {
-        const existing: FootnoteProperties = this.footnoteProperties();
-        if (existing !== undefined) {
-            return existing;
-        }
-        const props: FootnoteProperties = FootnoteProperties.create();
-        props.bindDirty(() => {
-            this.dirty = true;
-        });
-        replaceOrInsertChild(this.children, 'footnotePr', new SettingsFootnotePrChild(props));
-        this.dirty = true;
-        return props;
-    }
-    /**
      * Replace or clear `w:footnotePr`. `undefined` removes the element.
      *
      * @param {FootnoteProperties | undefined} value - The value.
      * @returns {void} Nothing is returned.
      * @public
      */
-    setFootnoteProperties(value: FootnoteProperties | undefined): void {
+    set footnoteProperties(value: FootnoteProperties | undefined) {
         if (value === undefined) {
             replaceOrInsertChild(this.children, 'footnotePr', undefined);
             this.dirty = true;
@@ -484,6 +486,25 @@ export class SettingsPart implements FeaturePackagePart {
         this.dirty = true;
     }
     /**
+     * Ensure a `w:footnotePr` node exists and return it.
+     *
+     * @returns {FootnoteProperties} The result.
+     * @public
+     */
+    ensureFootnoteProperties(): FootnoteProperties {
+        const existing: FootnoteProperties = this.footnoteProperties;
+        if (existing !== undefined) {
+            return existing;
+        }
+        const props: FootnoteProperties = FootnoteProperties.create();
+        props.bindDirty(() => {
+            this.dirty = true;
+        });
+        replaceOrInsertChild(this.children, 'footnotePr', new SettingsFootnotePrChild(props));
+        this.dirty = true;
+        return props;
+    }
+    /**
      * First-class `w:endnotePr` node, or `undefined` when absent.
      *
      * Mutations on the returned node mark the settings part dirty.
@@ -491,7 +512,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {EndnoteProperties | undefined} The result.
      * @public
      */
-    endnoteProperties(): EndnoteProperties | undefined {
+    get endnoteProperties(): EndnoteProperties | undefined {
         const index: number = findChildIndex(this.children, 'endnotePr');
         if (index < 0) {
             return undefined;
@@ -507,32 +528,13 @@ export class SettingsPart implements FeaturePackagePart {
         return props;
     }
     /**
-     * Ensure a `w:endnotePr` node exists and return it.
-     *
-     * @returns {EndnoteProperties} The result.
-     * @public
-     */
-    ensureEndnoteProperties(): EndnoteProperties {
-        const existing: EndnoteProperties = this.endnoteProperties();
-        if (existing !== undefined) {
-            return existing;
-        }
-        const props: EndnoteProperties = EndnoteProperties.create();
-        props.bindDirty(() => {
-            this.dirty = true;
-        });
-        replaceOrInsertChild(this.children, 'endnotePr', new SettingsEndnotePrChild(props));
-        this.dirty = true;
-        return props;
-    }
-    /**
      * Replace or clear `w:endnotePr`. `undefined` removes the element.
      *
      * @param {EndnoteProperties | undefined} value - The value.
      * @returns {void} Nothing is returned.
      * @public
      */
-    setEndnoteProperties(value: EndnoteProperties | undefined): void {
+    set endnoteProperties(value: EndnoteProperties | undefined) {
         if (value === undefined) {
             replaceOrInsertChild(this.children, 'endnotePr', undefined);
             this.dirty = true;
@@ -544,6 +546,25 @@ export class SettingsPart implements FeaturePackagePart {
         replaceOrInsertChild(this.children, 'endnotePr', new SettingsEndnotePrChild(value));
         this.dirty = true;
     }
+    /**
+     * Ensure a `w:endnotePr` node exists and return it.
+     *
+     * @returns {EndnoteProperties} The result.
+     * @public
+     */
+    ensureEndnoteProperties(): EndnoteProperties {
+        const existing: EndnoteProperties = this.endnoteProperties;
+        if (existing !== undefined) {
+            return existing;
+        }
+        const props: EndnoteProperties = EndnoteProperties.create();
+        props.bindDirty(() => {
+            this.dirty = true;
+        });
+        replaceOrInsertChild(this.children, 'endnotePr', new SettingsEndnotePrChild(props));
+        this.dirty = true;
+        return props;
+    }
     // ── Default tab stop ────────────────────────────────────────────────────────
     /**
      * `w:defaultTabStop/@w:val` in plain points, or `undefined` when the element is absent.
@@ -554,7 +575,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {number | undefined} The result.
      * @public
      */
-    defaultTabStop(): number | undefined {
+    get defaultTabStop(): number | undefined {
         const index: number = findChildIndex(this.children, 'defaultTabStop');
         if (index < 0)
         { return undefined; }
@@ -569,7 +590,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {void} Nothing is returned.
      * @public
      */
-    setDefaultTabStop(value: number | undefined): void {
+    set defaultTabStop(value: number | undefined) {
         replaceOrInsertChild(this.children, 'defaultTabStop', value === undefined ? undefined : new SettingsDefaultTabStopChild(value));
         this.dirty = true;
     }
@@ -580,7 +601,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {CharacterSpacingControl | undefined} The result.
      * @public
      */
-    characterSpacingControl(): CharacterSpacingControl | undefined {
+    get characterSpacingControl(): CharacterSpacingControl | undefined {
         const index: number = findChildIndex(this.children, 'characterSpacingControl');
         if (index < 0)
         { return undefined; }
@@ -594,7 +615,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {void} Nothing is returned.
      * @public
      */
-    setCharacterSpacingControl(value: CharacterSpacingControl | undefined): void {
+    set characterSpacingControl(value: CharacterSpacingControl | undefined) {
         replaceOrInsertChild(this.children, 'characterSpacingControl', value === undefined ? undefined : new SettingsCharacterSpacingControlChild(value));
         this.dirty = true;
     }
@@ -608,9 +629,9 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {string | undefined} The result.
      * @public
      */
-    compatibilityMode(): string | undefined {
-        const compat: CompatSettings = this.compat();
-        return compat === undefined ? undefined : compat.compatibilityMode();
+    get compatibilityMode(): string | undefined {
+        const compat: CompatSettings = this.compat;
+        return compat === undefined ? undefined : compat.compatibilityMode;
     }
     /**
      * Set Word `compatibilityMode` on `w:compat`, creating the compat block when needed.
@@ -619,8 +640,8 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {void} Nothing is returned.
      * @private
      */
-    setCompatibilityMode(value: string | CompatibilityMode): void {
-        this.ensureCompat().setCompatibilityMode(value);
+    set compatibilityMode(value: string | undefined) {
+        this.ensureCompat().compatibilityMode = value;
         this.dirty = true;
     }
     /**
@@ -633,9 +654,9 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {boolean | undefined} The result.
      * @private
      */
-    noColumnBalance(): boolean | undefined {
-        const compat: CompatSettings = this.compat();
-        return compat === undefined ? undefined : compat.noColumnBalance();
+    get noColumnBalance(): boolean | undefined {
+        const compat: CompatSettings = this.compat;
+        return compat === undefined ? undefined : compat.noColumnBalance;
     }
     /**
      * Set or clear `w:compat/w:noColumnBalance`. Creates `w:compat` when needed.
@@ -645,17 +666,177 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {void} Nothing is returned.
      * @private
      */
-    setNoColumnBalance(value: boolean | undefined): void {
+    set noColumnBalance(value: boolean | undefined) {
         if (value === undefined) {
-            const compat: CompatSettings = this.compat();
+            const compat: CompatSettings = this.compat;
             if (compat === undefined) {
                 return;
             }
-            compat.setNoColumnBalance(undefined);
+            compat.noColumnBalance = undefined;
             this.dirty = true;
             return;
         }
-        this.ensureCompat().setNoColumnBalance(value);
+        this.ensureCompat().noColumnBalance = value;
+        this.dirty = true;
+    }
+    /**
+     * `w:compat/w:doNotUseHTMLParagraphAutoSpacing` (`CT_OnOff`). See {@link CompatSettings.doNotUseHTMLParagraphAutoSpacing}.
+     *
+     * @returns {boolean | undefined} `undefined` when `w:compat` or the element is absent.
+     * @public
+     */
+    get doNotUseHTMLParagraphAutoSpacing(): boolean | undefined {
+        const compat: CompatSettings = this.compat;
+        return compat === undefined ? undefined : compat.doNotUseHTMLParagraphAutoSpacing;
+    }
+    /**
+     * Set or clear `w:compat/w:doNotUseHTMLParagraphAutoSpacing`. Creates `w:compat` when needed; `undefined` removes the element.
+     *
+     * @param {boolean | undefined} value - The value.
+     * @returns {void} Nothing is returned.
+     * @public
+     */
+    set doNotUseHTMLParagraphAutoSpacing(value: boolean | undefined) {
+        if (value === undefined) {
+            const compat: CompatSettings = this.compat;
+            if (compat === undefined) {
+                return;
+            }
+            compat.doNotUseHTMLParagraphAutoSpacing = undefined;
+            this.dirty = true;
+            return;
+        }
+        this.ensureCompat().doNotUseHTMLParagraphAutoSpacing = value;
+        this.dirty = true;
+    }
+    /**
+     * `w:compat/w:alignTablesRowByRow` (`CT_OnOff`). See {@link CompatSettings.alignTablesRowByRow}.
+     *
+     * @returns {boolean | undefined} `undefined` when `w:compat` or the element is absent.
+     * @public
+     */
+    get alignTablesRowByRow(): boolean | undefined {
+        const compat: CompatSettings = this.compat;
+        return compat === undefined ? undefined : compat.alignTablesRowByRow;
+    }
+    /**
+     * Set or clear `w:compat/w:alignTablesRowByRow`. Creates `w:compat` when needed; `undefined` removes the element.
+     *
+     * @param {boolean | undefined} value - The value.
+     * @returns {void} Nothing is returned.
+     * @public
+     */
+    set alignTablesRowByRow(value: boolean | undefined) {
+        if (value === undefined) {
+            const compat: CompatSettings = this.compat;
+            if (compat === undefined) {
+                return;
+            }
+            compat.alignTablesRowByRow = undefined;
+            this.dirty = true;
+            return;
+        }
+        this.ensureCompat().alignTablesRowByRow = value;
+        this.dirty = true;
+    }
+    /**
+     * `w:compat/w:allowSpaceOfSameStyleInTable` (`CT_OnOff`). See {@link CompatSettings.allowSpaceOfSameStyleInTable}.
+     *
+     * @returns {boolean | undefined} `undefined` when `w:compat` or the element is absent.
+     * @public
+     */
+    get allowSpaceOfSameStyleInTable(): boolean | undefined {
+        const compat: CompatSettings = this.compat;
+        return compat === undefined ? undefined : compat.allowSpaceOfSameStyleInTable;
+    }
+    /**
+     * Set or clear `w:compat/w:allowSpaceOfSameStyleInTable`. Creates `w:compat` when needed; `undefined` removes the element.
+     *
+     * @param {boolean | undefined} value - The value.
+     * @returns {void} Nothing is returned.
+     * @public
+     */
+    set allowSpaceOfSameStyleInTable(value: boolean | undefined) {
+        if (value === undefined) {
+            const compat: CompatSettings = this.compat;
+            if (compat === undefined) {
+                return;
+            }
+            compat.allowSpaceOfSameStyleInTable = undefined;
+            this.dirty = true;
+            return;
+        }
+        this.ensureCompat().allowSpaceOfSameStyleInTable = value;
+        this.dirty = true;
+    }
+    /**
+     * `w:doNotShadeFormData` as a boolean, or `undefined` when the element is absent. When it is on, the
+     * form fields are not shaded; this is the inverse of .NET `FormFieldShading` (default `true`).
+     *
+     * @returns {boolean | undefined} The result.
+     * @public
+     */
+    get doNotShadeFormData(): boolean | undefined {
+        const child: SettingsOnOffChild = this.findOnOff('doNotShadeFormData');
+        return child === undefined ? undefined : child.read();
+    }
+    /**
+     * Set or clear `w:doNotShadeFormData`. `undefined` removes the element.
+     *
+     * @param {boolean | undefined} value - The value.
+     * @returns {void} Nothing is returned.
+     * @public
+     */
+    set doNotShadeFormData(value: boolean | undefined) {
+        this.setOnOff('doNotShadeFormData', value);
+    }
+    /**
+     * Gets the theme font languages of the document (`w:themeFontLang`) as a character format: `localeId`
+     * is `@w:val`, `localeIdFarEast` is `@w:eastAsia` and `localeIdBidi` is `@w:bidi` (.NET
+     * `ThemeFontLanguages`). Returns `undefined` when the element is absent.
+     *
+     * @returns {CharacterFormat | undefined} The result.
+     * @public
+     */
+    get themeFontLanguages(): CharacterFormat | undefined {
+        const index: number = findChildIndex(this.children, 'themeFontLang');
+        if (index < 0) {
+            return undefined;
+        }
+        const child: SettingsChild = arrayItem(this.children, index);
+        if (!(child instanceof SettingsThemeFontLangChild)) {
+            return undefined;
+        }
+        child.bindDirty(() => {
+            this.dirty = true;
+        });
+        return child.format();
+    }
+    /**
+     * Sets (copying the language fields of `value`) or removes (`undefined`) `w:themeFontLang`.
+     *
+     * @param {CharacterFormat | undefined} value - The format whose language fields are copied.
+     * @returns {void} Nothing is returned.
+     * @public
+     */
+    set themeFontLanguages(value: CharacterFormat | undefined) {
+        if (value === undefined) {
+            replaceOrInsertChild(this.children, 'themeFontLang', undefined);
+            this.dirty = true;
+            return;
+        }
+        replaceOrInsertChild(this.children, 'themeFontLang', new SettingsThemeFontLangChild(undefined));
+        const target: CharacterFormat = this.themeFontLanguages;
+        const lang: { latin?: string; eastAsia?: string; bidi?: string } = value.snapshot().languageValue || {};
+        if (lang.latin !== undefined) {
+            target.localeId = value.localeId;
+        }
+        if (lang.eastAsia !== undefined) {
+            target.localeIdFarEast = value.localeIdFarEast;
+        }
+        if (lang.bidi !== undefined) {
+            target.localeIdBidi = value.localeIdBidi;
+        }
         this.dirty = true;
     }
     /**
@@ -665,7 +846,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {MathSettings | undefined} The result.
      * @public
      */
-    mathSettings(): MathSettings | undefined {
+    get mathSettings(): MathSettings | undefined {
         const index: number = findChildIndex(this.children, 'mathPr');
         const child: SettingsChild = index < 0 ? undefined : arrayItem(this.children, index);
         return child instanceof SettingsOpaqueChild ? parseMathSettings(child.serialize()) : undefined;
@@ -677,7 +858,7 @@ export class SettingsPart implements FeaturePackagePart {
      * @returns {void} Nothing is returned.
      * @public
      */
-    setMathSettings(value: MathSettings | undefined): void {
+    set mathSettings(value: MathSettings | undefined) {
         replaceOrInsertChild(this.children, 'mathPr', value === undefined ? undefined : new SettingsOpaqueChild(mathSettingsToOpenXml(value)));
         this.dirty = true;
     }
@@ -760,18 +941,20 @@ export function createDefaultSettingsPart(): SettingsPart {
 }
 let registered: boolean = false;
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetSettingsFeatureForTests(): void {
     registered = false;
     resetWebSettingsFeatureForTests();
 }
 /**
+ * Register the document-settings package-part handler. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register the document-settings package-part handler. Idempotent.
  */
 export function registerSettingsFeature(): void {
     if (registered) {
@@ -803,6 +986,7 @@ export function registerSettingsFeature(): void {
             if (!(existing instanceof SettingsPart)) {
                 document.setFeaturePart(SETTINGS, createDefaultSettingsPart());
             }
+            syncExplicitFootnotePosition(document as WordDocument);
         }
     });
 }
@@ -864,7 +1048,7 @@ export function attachedTemplateTarget(document: WordDocument): string | undefin
  * @private
  */
 export function backgroundFor(document: WordDocument): Background {
-    return createBackground(document, settingsFor(document).displayBackgroundShape());
+    return createBackground(document, settingsFor(document).displayBackgroundShape);
 }
 registerSettingsFeature();
 bindDocumentSettingsFacades({
@@ -873,3 +1057,4 @@ bindDocumentSettingsFacades({
     attachedTemplateTarget
 });
 registerDocumentSettingsFacades();
+registerNoteSettingsFacades(settingsFor);

@@ -18,7 +18,7 @@ export interface ModeledRunLanguage {
 /**
  * Underline kind.
  *
- * @public
+ * @private
  */
 export type RunUnderlineKind = 'single' | 'words' | 'double' | 'thick' | 'dotted' | 'dottedHeavy' | 'dash' | 'dashedHeavy' | 'dashLong' | 'dashLongHeavy' | 'dotDash' | 'dashDotHeavy' | 'dotDotDash' | 'dashDotDotHeavy' | 'wave' | 'wavyHeavy' | 'wavyDouble' | 'none';
 /**
@@ -34,15 +34,15 @@ export interface ModeledRunUnderline {
 /**
  * Vertical alignment.
  *
- * @public
+ * @private
  */
 export type RunVerticalAlignment = 'baseline' | 'superscript' | 'subscript';
 /**
  * Font hint.
  *
- * @public
+ * @private
  */
-export type RunFontHint = 'default' | 'eastAsia';
+export type RunFontHint = 'default' | 'eastAsia' | 'cs';
 /**
  * Modeled run properties extracted from a `w:rPr` element. *
  *
@@ -107,7 +107,7 @@ const UNDERLINE_KINDS: ReadonlySet<string> = new Set([
 const VERTICAL_ALIGNMENTS: ReadonlySet<string> = new Set([
     'baseline', 'superscript', 'subscript'
 ]);
-const FONT_HINTS: ReadonlySet<string> = new Set(['default', 'eastAsia']);
+const FONT_HINTS: ReadonlySet<string> = new Set(['default', 'eastAsia', 'cs']);
 /** `ST_HexColor` (`ST_HexColorAuto` | 6-digit `ST_HexColorRGB`). */
 const HEX_COLOR_PATTERN: RegExp = /^([0-9A-Fa-f]{6}|auto)$/;
 function parseUnderlineKind(raw: string | undefined): RunUnderlineKind | undefined {
@@ -410,7 +410,7 @@ export function parseDirectRunFontProperties(run: TextRange): Pick<ModeledRunPro
     }
     const hintRaw: string = fonts.hint;
     const fontHint: RunFontHint | undefined =
-        hintRaw === 'default' || hintRaw === 'eastAsia' ? hintRaw : undefined;
+        hintRaw === 'default' || hintRaw === 'eastAsia' || hintRaw === 'cs' ? hintRaw : undefined;
     return {
         asciiFont: fonts.ascii,
         hAnsiFont: fonts.hAnsi,

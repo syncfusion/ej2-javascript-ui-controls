@@ -45,6 +45,7 @@ export class TextOverflow {
         const td: HTMLTableCellElement = cellArgs.td;
         if (!td || !cellArgs.cell) { return; }
         if (cellArgs.cell.wrap || cellArgs.cell.chart || cellArgs.cell.image ||
+            (cellArgs.cell.style && cellArgs.cell.style.textAlign === 'justify') ||
             td.classList.contains('e-cell-template') || td.classList.contains('e-wraptext') ||
             td.classList.contains('e-right-align') || td.classList.contains('e-center-align')) {
             this.removeTextOverflowCls(td);
@@ -194,7 +195,8 @@ export class TextOverflow {
                         td.classList.remove('e-overflow-gridline');
                     }
                     const cell: CellModel = getCell(rowIdx, colIdx, sheet);
-                    if (td.classList.contains('e-overflow-txt')) {
+                    if (cell && ((!isNullOrUndefined(cell.value) && cell.value !== '') ||
+                        (!isNullOrUndefined(cell.formula) && cell.formula !== ''))) {
                         for (let k: number = args.colIdx + 1; k <= this.parent.viewport.rightIndex; k++) {
                             const nextCell: CellModel = getCell(rowIdx, k, sheet);
                             const nextTd: HTMLElement = this.parent.getCell(rowIdx, k);
@@ -214,10 +216,6 @@ export class TextOverflow {
                         }
                         break;
                     }
-                    if (cell && ((!isNullOrUndefined(cell.value) && cell.value !== '') ||
-                        (!isNullOrUndefined(cell.formula) && cell.formula !== ''))) {
-                        break;
-                    }
                 }
             }
         }
@@ -232,8 +230,7 @@ export class TextOverflow {
         let lastOverflowColIdx: number = colIdx;
         let textEndColIdx: number = colIdx;
         let textEndWidth: number = cellWidth;
-        const isMergedCell: boolean = !!(args.cell && args.cell.colSpan > 1);
-        if (isMergedCell) {
+        if (args.cell && args.cell.colSpan > 1) {
             for (let i: number = colIdx + 1; i < colIdx + args.cell.colSpan; i++) {
                 availableWidth += getColumnWidth(sheet, i, true);
             }
@@ -309,20 +306,26 @@ export class TextOverflow {
                 }
             }
         }
-        if (!isMergedCell) {
-            const lastVisibleColIdx: number = hasBoundary ? boundaryColIdx - 1 : lastOverflowColIdx;
-            for (let i: number = colIdx; i < lastVisibleColIdx; i++) {
-                if (!isRefresh) {
-                    setTimeout((): void => {
-                        if (!this.parent || this.parent.isDestroyed) { return; }
-                        const overflowTd: HTMLElement = this.parent.getCell(args.rowIdx, i);
-                        if (overflowTd) {
-                            overflowTd.classList.add('e-overflow-gridline');
-                        }
-                    }, 0);
-                } else {
+        const lastVisibleColIdx: number = hasBoundary ? boundaryColIdx - 1 : lastOverflowColIdx;
+        for (let i: number = colIdx; i < lastVisibleColIdx; i++) {
+            if (!isRefresh) {
+                setTimeout((): void => {
+                    if (!this.parent || this.parent.isDestroyed) {
+                        return;
+                    }
                     const overflowTd: HTMLElement = this.parent.getCell(args.rowIdx, i);
                     if (overflowTd) {
+                        const tdColSpan: number = (overflowTd as HTMLTableCellElement).colSpan || 1;
+                        if (tdColSpan <= 1 || lastVisibleColIdx > i + tdColSpan - 1) {
+                            overflowTd.classList.add('e-overflow-gridline');
+                        }
+                    }
+                }, 0);
+            } else {
+                const overflowTd: HTMLElement = this.parent.getCell(args.rowIdx, i);
+                if (overflowTd) {
+                    const tdColSpan: number = (overflowTd as HTMLTableCellElement).colSpan || 1;
+                    if (tdColSpan <= 1 || lastVisibleColIdx > i + tdColSpan - 1) {
                         overflowTd.classList.add('e-overflow-gridline');
                     }
                 }
@@ -355,8 +358,10 @@ export class TextOverflow {
                             (ch as HTMLElement).classList.contains('e-vert-sub') ||
                             (ch as HTMLElement).classList.contains('e-vert-super'))
                 );
-                if (hasRichTextNodes) {
+                const hasFilterBtn: boolean = !!contentRoot.querySelector('.e-filter-btn');
+                if (hasRichTextNodes || hasFilterBtn) {
                     const filterBtn: Element = td.querySelector('.e-filter-btn');
+                    if (filterBtn) { td.appendChild(filterBtn); }
                     const children: Node[] = Array.prototype.slice.call(contentRoot.childNodes);
                     for (const ch of children) {
                         if (ch === filterBtn) { continue; }
@@ -371,8 +376,6 @@ export class TextOverflow {
                     contentRoot.textContent = '';
                 }
                 contentRoot.appendChild(span);
-                const filterBtn: Element = td.querySelector('.e-filter-btn');
-                if (filterBtn) { td.appendChild(filterBtn); }
                 const noteEl: Element = td.querySelector('.e-addNoteIndicator');
                 if (noteEl) { td.appendChild(noteEl); }
                 const commentEl: Element = td.querySelector('.e-comment-indicator');

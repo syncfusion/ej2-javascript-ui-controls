@@ -1,4 +1,4 @@
-import { Component, Property, L10n, ModuleDeclaration } from '@syncfusion/ej2-base';
+import { Component, Property, L10n } from '@syncfusion/ej2-base';
 import { INotifyPropertyChanged, Complex, Event, EmitType } from '@syncfusion/ej2-base';
 import { RenderingMode, BarcodeEvent, BarcodeExportType } from '../barcode/enum/enum';
 import { DisplayTextModel } from '../barcode/primitives/displaytext-model';
@@ -11,9 +11,6 @@ import { DotCode } from './dotcode-util';
 import { Gs1DotCode } from './gs1-dotcode';
 import { DotCodeEncodeResult } from './dotcode-encoder';
 import { DotCodeGeneratorModel } from './dotcode-model';
-import { WebMcpBarcode, WebMcpBarcodeSettings } from '../barcode/integrations/webmcp-adapter';
-import { WebMcpBarcodeSettingsModel } from '../barcode/integrations/webmcp-adapter-model';
-import { WebMcpToolExecuteEventArgs, WebMcpTool } from '../barcode/rendering/canvas-interface';
 
 /** Maximum number of value characters included in the aria-label. */
 const DOTCODE_ARIA_TEXT_LIMIT: number = 100;
@@ -128,42 +125,6 @@ export class DotCodeGenerator extends Component<HTMLElement> implements INotifyP
     /** @private */
     private barcodeRenderer: BarcodeRenderer;
     private barcodeCanvas: HTMLElement;
-    /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     * When set to `true`, the component provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the component context.
-     *
-     * @default false
-     */
-    @Property(false)
-    public enableWebMcp: boolean;
-
-    /**
-     * Configures WebMCP tool registration and exposure settings.
-     * When set, tools are automatically registered with the provided configuration.
-     *
-     * @default undefined
-     */
-    @Complex<WebMcpBarcodeSettingsModel>({}, WebMcpBarcodeSettings)
-    public webMcpSettings: WebMcpBarcodeSettingsModel;
-
-    /**
-     * Triggers before a WebMCP tool execution begins.
-     * Set `args.cancel` to `true` to prevent the tool from running, or `args.showConfirmationDialog`
-     * to ask the user for confirmation first.
-     *
-     * @event
-     */
-    @Event()
-    public beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
-
-    /**
-     * `webMcpBarcodeModule` is used for WebMCP tool integration
-     *
-     * @private
-     */
-    public webMcpBarcodeModule: WebMcpBarcode;
-
     /** @private */
     public localeObj: L10n;
     /** @private */
@@ -181,63 +142,11 @@ export class DotCodeGenerator extends Component<HTMLElement> implements INotifyP
      *
      * @param {DotCodeGeneratorModel} options The barcode model.
      * @param {HTMLElement | string} element The barcode element.
+     * @private
+     * @hidden
      */
     constructor(options?: DotCodeGeneratorModel, element?: HTMLElement | string) {
         super(options, <HTMLElement | string>element);
-    }
-
-    /**
-     * Returns the WebMCP tool schemas for the given tool names.
-     * When `toolNames` is omitted, schemas for all available tools are returned.
-     *
-     * @param {string[]} toolNames - Optional: filter tool names. Omit to get all tools.
-     * @returns {WebMcpTool[]} - Array of tool schema objects matching the specified names
-     */
-    public getWebMcpTools(toolNames?: string[]): WebMcpTool[] {
-        const args: { toolNames?: string[], tools?: WebMcpTool[] } = { toolNames };
-        this.notify('getWebMcpTools', args);
-        return args.tools || [];
-    }
-
-    /**
-     * Registers WebMCP tools on document.modelContext for this component instance.
-     *
-     * @param {string} [prefix] - Optional: unique prefix for tool names. Defaults to the element `id`.
-     * @param {string[] | WebMcpTool[]} [tools] - Optional: allowlist of tool names or customized tool definitions.
-     * @param {string[]} [exposedTo] - Optional: list of allowed origins for cross-origin iframe access
-     * @returns {void}
-     */
-    public registerWebMcpTools(prefix?: string, tools?: string[] | WebMcpTool[], exposedTo?: string[]): void {
-        this.notify('registerWebMcpTools', { prefix, tools, exposedTo });
-    }
-
-    private initWebMcp(): void {
-        if (this.webMcpBarcodeModule) {
-            this.webMcpBarcodeModule.init(this);
-            const settings: WebMcpBarcodeSettingsModel = this.webMcpSettings || {};
-            this.webMcpBarcodeModule.registerTools({
-                prefix: settings.name || this.element.id,
-                tools: settings.tools,
-                exposedTo: settings.exposedTo
-            });
-        }
-    }
-
-    /**
-     * To provide the array of modules needed for control rendering
-     *
-     * @returns {ModuleDeclaration[]} To provide the array of modules needed for control rendering
-     * @private
-     */
-    public requiredModules(): ModuleDeclaration[] {
-        const modules: ModuleDeclaration[] = [];
-        if (this.enableWebMcp) {
-            modules.push({
-                member: 'WebMcpBarcode',
-                args: [this]
-            });
-        }
-        return modules;
     }
 
     /**
@@ -354,25 +263,6 @@ export class DotCodeGenerator extends Component<HTMLElement> implements INotifyP
      */
     // eslint-disable-next-line
     public onPropertyChanged(newProp: DotCodeGeneratorModel, oldProp: DotCodeGeneratorModel): void {
-        if (newProp.enableWebMcp !== undefined) {
-            if (newProp.enableWebMcp && !this.webMcpBarcodeModule) {
-                // Enabling WebMCP at runtime: manually instantiate and initialize the module
-                this.webMcpBarcodeModule = new WebMcpBarcode(this);
-                this.initWebMcp();
-            } else if (!newProp.enableWebMcp && this.webMcpBarcodeModule) {
-                // Disabling WebMCP at runtime: unregister tools and destroy the module
-                this.webMcpBarcodeModule.unregisterTools();
-                this.webMcpBarcodeModule.destroy();
-                this.webMcpBarcodeModule = null;
-            }
-        }
-        if (newProp.webMcpSettings && this.webMcpBarcodeModule) {
-            this.webMcpBarcodeModule.registerTools({
-                prefix: this.webMcpSettings.name || this.element.id,
-                tools: this.webMcpSettings.tools,
-                exposedTo: this.webMcpSettings.exposedTo
-            });
-        }
         if (newProp.locale !== undefined) {
             this.setCulture();
         }
@@ -474,7 +364,6 @@ export class DotCodeGenerator extends Component<HTMLElement> implements INotifyP
         this.trigger('load');
         this.notify('initial-end', {});
         this.renderElements();
-        this.initWebMcp();
         this.renderComplete();
     }
 }

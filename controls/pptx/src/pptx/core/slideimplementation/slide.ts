@@ -42,6 +42,10 @@ import { addTextBoxToSlide, AddTextBoxOptions, ShapeBounds } from '../shapes/add
 import { AutoShapeTypeValue } from '../shapes/auto-shape-type';
 import { ShapeNotFoundError } from '../shapes/errors';
 import { bindShapeCollection, ShapeCollection } from '../shapes/shape-collection';
+import { AddLineOptions, addLineToSlide, LinePoint } from '../shapes/add-line';
+import { clearPlaceholderOnSlide, materializeShapeTransform, PlaceholderPrompt, resetShapeTransform, resolveBoundsPoints, resolvePlaceholderPromptText, ResolvedBounds } from '../shapes/placeholder-ops';
+import { RemoveShapeOptions } from '../shapes/shape-collection';
+import { AddFragmentOptions, importShapeFragment, ShapeFragment } from '../shapes/shape-fragment';
 import { walkSlideShapeTree } from '../shapes/walk';
 import { Shape } from '../shapes/shape';
 import { TextPart } from '../text/text-part';
@@ -52,6 +56,15 @@ import { ColorMapping } from '../theme/color-mapping';
 import { ColorScheme } from '../theme/color-scheme';
 import { EffectiveColorContext } from '../theme/resolve-color';
 import { OoxmlAttribute, OoxmlElement, OoxmlText } from '../xml/index';
+import { ParagraphRange } from '../text/paragraph-range';
+import { PresentationError } from '../errors';
+import { SlidePackageSnapshot, copySlidePackageSnapshot } from '../create/slide-package-snapshot';
+import { buildLayoutTheme, resolveShapeTextBody, effectiveFormattingOf, ShapeTextSources } from '../resolve/resolve-shape-text';
+import { ResolvedTextBody } from '../layout/resolve-text-body';
+import { LayoutThemeSnapshot } from '../layout/layout-model';
+import { TextSpan } from '../text/text-span';
+import { TextEffectiveFormattingState } from '../text/text-format-types';
+import { ResolvedParagraphFormat, resolvedParagraphFormatOf } from '../text/resolved-paragraph-format';
 import { DirectSlideBackground, readDirectBackground, ResolvedSlideBackground, resolveBackground } from '../presentation/background';
 import { addChart, AddChartOptions } from '../../features/charts/add-chart';
 import { Chart } from '../../features/charts/chart';
@@ -204,7 +217,9 @@ export class Slide {
         readonly limits: SecurityLimits;
         readonly effectiveColorMap?: ColorMapping;
         readonly layoutPartName?: string;
+        readonly packageSnapshot?: SlidePackageSnapshot;
     }) {
+        this.packageSnapshot = options.packageSnapshot;
         this.partName = options.partName;
         this.slideId = options.slideId;
         this.relationshipId = options.relationshipId;
@@ -426,6 +441,7 @@ export class Slide {
      *
      * @returns {Slide} Private snapshot with no live mutation callback. */
     private detachedSnapshot: boolean = false;
+    private readonly packageSnapshot: SlidePackageSnapshot | undefined;
     private gradientOverrideSnapshot(): Slide {
         const source: ScopedElementSource = { root: this.root, node: this.root, partName: this.partName };
         const root: OoxmlElement = cloneScopedElement(source, { partName: this.partName, limits: this.limits });
@@ -661,14 +677,27 @@ export class Slide {
         return this._layoutPartName;
     }
     /**
-     * Returns a detached copy of this slide.
+     * Returns a detached, fully independent deep copy of this slide.
      *
-     * @remarks The copy is not in a presentation. Pass it to another presentation's
-     * `slides.add(slide)` to import the slide part. Shape ids and slide XML are copied;
-     * the destination allocates a new slide id and part name.
+     * @remarks The copy is not in a presentation. Besides the slide XML it carries a private snapshot of every part the
+     * slide reaches through its relationships (pictures, charts and workbooks, notes, hyperlinks, ...), and of its layout,
+     * master and theme. Editing the copy never changes this slide, and later edits to this slide never change the copy.
+     * Shape ids are kept. Pass the copy to `slides.add(slide)` or `slides.add({ slide, pasteOption })` of the same or
+     * another presentation; the destination allocates a new slide id, part name and relationship ids.
      * @returns {Slide} Detached copy.
+     * @example
+     * ```ts
+     * const copy = source.slides[0].clone();
+     * destination.slides.add({ slide: copy, pasteOption: PasteOption.UseDestinationTheme });
+     * ```
      */
     clone(): Slide {
+        let snapshot: SlidePackageSnapshot | undefined = undefined;
+        if (this.packageSnapshot !== undefined) {
+            snapshot = copySlidePackageSnapshot(this.packageSnapshot);
+        } else if (this.presentation !== undefined) {
+            snapshot = this.presentation.captureSlidePackage(this.partName);
+        }
         return new Slide({
             partName: this.partName,
             slideId: this.slideId,
@@ -676,8 +705,18 @@ export class Slide {
             root: cloneSlideRoot(this.root),
             limits: this.limits,
             ...(this.effectiveColorMap === undefined ? {} : { effectiveColorMap: this.effectiveColorMap }),
-            ...(this._layoutPartName === undefined ? {} : { layoutPartName: this._layoutPartName })
+            ...(this._layoutPartName === undefined ? {} : { layoutPartName: this._layoutPartName }),
+            ...(snapshot === undefined ? {} : { packageSnapshot: snapshot })
         });
+    }
+    /**
+     * Package snapshot taken by {@link Slide.clone}.
+     *
+     * @internal
+     * @returns {SlidePackageSnapshot | undefined} Snapshot, or `undefined` for a slide that was never cloned.
+     */
+    getPackageSnapshot(): SlidePackageSnapshot | undefined {
+        return this.packageSnapshot;
     }
     /**
      * Returns the owning presentation when bound, otherwise `undefined`.
@@ -961,6 +1000,33 @@ export class Slide {
                 return addShapeToSlide(args);
             },
             addChart: (options: AddChartOptions): Chart => addChart(live, options),
+            clearPlaceholder: (shape: Shape): Shape => clearPlaceholderOnSlide({
+                root: live.getRoot(),
+                limits: live.limits,
+                partName: live.partName,
+                shape,
+                ...(live.mediaAccess === undefined ? {} : { media: live.mediaAccess }),
+                ...(live.onMutate === undefined ? {} : { onMutate: live.onMutate })
+            }),
+            addLine: (start: LinePoint, end: LinePoint, options?: AddLineOptions): Shape => addLineToSlide({
+                root: live.getRoot(),
+                limits: live.limits,
+                partName: live.partName,
+                start,
+                end,
+                ...(live.mediaAccess === undefined ? {} : { media: live.mediaAccess }),
+                ...(options === undefined ? {} : { options }),
+                ...(live.onMutate === undefined ? {} : { onMutate: live.onMutate })
+            }),
+            addFragment: (fragment: ShapeFragment, options?: AddFragmentOptions): Shape => importShapeFragment({
+                root: live.getRoot(),
+                limits: live.limits,
+                partName: live.partName,
+                fragment,
+                ...(live.mediaAccess === undefined ? {} : { media: live.mediaAccess }),
+                ...(options === undefined ? {} : { options }),
+                ...(live.onMutate === undefined ? {} : { onMutate: live.onMutate })
+            }),
             addTable: (options: AddTableOptions): Table => addTable(live, options),
             addPicture: (options: AddPictureOptions): Picture => {
                 if (live.mediaAccess === undefined || live.mediaAccess.write === undefined) {
@@ -1008,7 +1074,7 @@ export class Slide {
                 }
                 removePictureFromSlide(args);
             },
-            remove: (shape: Shape): void => {
+            remove: (shape: Shape, removeOptions?: RemoveShapeOptions): void => {
                 const owner: Presentation | undefined = live.getPresentation();
                 const chart: Chart | undefined = owner === undefined ? undefined : asChartHandle(shape, owner);
                 if (chart !== undefined) {
@@ -1026,11 +1092,19 @@ export class Slide {
                     shape: Shape;
                     media?: PictureMediaAccess;
                     onMutate?: () => void;
+                    allowPlaceholder?: boolean;
+                    keepMedia?: boolean;
                 } = {
                     root: live.getRoot(),
                     partName: live.partName,
                     shape
                 };
+                if (removeOptions !== undefined && removeOptions.allowPlaceholder === true) {
+                    args.allowPlaceholder = true;
+                }
+                if (removeOptions !== undefined && removeOptions.keepMedia === true) {
+                    args.keepMedia = true;
+                }
                 if (live.mediaAccess !== undefined) {
                     args.media = live.mediaAccess;
                 }
@@ -1097,6 +1171,133 @@ export class Slide {
      */
     resolveCharacterFills(shape: Shape, paragraphIndex: number, target: TextFillTarget): EffectiveTextCharacterFills {
         return resolveHostTextFills(shape, paragraphIndex, target, this.buildResolveContext(shape, undefined));
+    }
+    /**
+     * Effective (inherited) character formatting of a selection: what the runs render with after the shape, layout
+     * placeholder, master, `txStyles`, presentation defaults and theme (view only).
+     *
+     * @remarks Size, family, bold, italic, underline, strikethrough and colour are each the common effective value across the
+     * selected runs, or `'mixed'`. A theme colour stays a reference in `color.reference`; `color.rgb` is a display view and
+     * must not be written back. For a caret the formatting typing would continue with is reported. Autofit font scaling is not applied.
+     * @param {Shape} shape - Shape on this slide that owns the text body.
+     * @param {TextSpan} span - Selection from `shape.textBody.getTextSpan(...)`.
+     * @returns {TextEffectiveFormattingState} Common-or-mixed effective values.
+     * @throws {PresentationError} With model/invalid-argument when the shape has no text body.
+     */
+    resolveTextFormatting(shape: Shape, span: TextSpan): TextEffectiveFormattingState {
+        const sources: ShapeTextSources = this.shapeTextSources(shape);
+        const body: ResolvedTextBody | undefined = resolveShapeTextBody(sources);
+        if (body === undefined) { throw new PresentationError('model/invalid-argument', 'Shape ' + shape.id + ' has no text body'); }
+        return effectiveFormattingOf(body, span.segmentsNow().map((segment, offset) => ({ ...segment, index: span.startParagraphIndex + offset })), sources.theme);
+    }
+    /**
+     * Effective paragraph formatting (alignment, level, indents, bullet) after inheritance (view only).
+     *
+     * @remarks Use the bullet to decide whether a ribbon bullet button is on: `isBulleted` is true for character, numbered
+     * and picture bullets, false when nothing applies or `buNone` is inherited.
+     * @param {Shape} shape - Shape on this slide that owns the text body.
+     * @param {number} paragraphIndex - Zero-based paragraph.
+     * @returns {ResolvedParagraphFormat} Effective values; not direct markup.
+     * @throws {PresentationError} With model/invalid-argument for a shape without text, model/out-of-range for a bad index.
+     */
+    resolveParagraphFormat(shape: Shape, paragraphIndex: number): ResolvedParagraphFormat {
+        const body: ResolvedTextBody | undefined = resolveShapeTextBody(this.shapeTextSources(shape));
+        if (body === undefined) { throw new PresentationError('model/invalid-argument', 'Shape ' + shape.id + ' has no text body'); }
+        return resolvedParagraphFormatOf(body, paragraphIndex, shape.id);
+    }
+    /**
+     * Selects paragraphs of a shape for alignment, bullet, numbering and indent-level operations that consult the
+     * inherited list styles (bullet-off margins, hanging indent) of this slide's layout, master and defaults.
+     *
+     * @param {Shape} shape - Shape on this slide that owns the text body.
+     * @param {number} firstIndex - Zero-based first paragraph.
+     * @param {number} lastIndex - Zero-based last paragraph, inclusive; defaults to `firstIndex`.
+     * @returns {ParagraphRange} Live range; see {@link ParagraphRange}.
+     * @throws {PresentationError} With model/invalid-argument when the shape has no text body.
+     * @throws {ShapeTextError} Invalid indices.
+     */
+    getParagraphRange(shape: Shape, firstIndex: number, lastIndex: number = firstIndex): ParagraphRange {
+        const text = shape.textBody;
+        if (text === undefined) { throw new PresentationError('model/invalid-argument', 'Shape ' + shape.id + ' has no text body'); }
+        return new ParagraphRange(text.getElement(), firstIndex, lastIndex, this.partName, text.getOnMutate(),
+                                  (index: number): ResolvedParagraphFormat => this.resolveParagraphFormat(shape, index), this.limits);
+    }
+    /**
+     * @param {Shape} shape - Slide shape.
+     * @returns {ShapeTextSources} Matched placeholders, style sources and theme snapshot.
+     * @internal
+     */
+    private shapeTextSources(shape: Shape): ShapeTextSources {
+        const context: ResolveContext = this.buildResolveContext(shape, undefined);
+        const theme: LayoutThemeSnapshot | undefined = buildLayoutTheme(
+            this.presentation === undefined ? undefined : this.presentation.theme, this.effectiveColorMap);
+        return { shape, layoutShape: context.layoutShape, masterShape: context.masterShape,
+            masterTxStyles: context.masterTxStyles, defaultTextStyle: context.defaultTextStyle, theme };
+    }
+    /**
+     * Effective position and size of a shape in points, in slide coordinates, including a placeholder that inherits its box.
+     *
+     * @remarks A resolved view, distinct from the direct {@link Shape.x} / {@link Shape.y} / {@link Shape.width} /
+     * {@link Shape.height}: `source` says which layer supplied the box (`direct`, `layout`, `master`). A group child is mapped
+     * through its groups' child space (group rotation is not applied). Never writes anything.
+     * @param {Shape} shape - Shape on this slide.
+     * @returns {ResolvedBounds | undefined} Bounds, or `undefined` when no layer defines a box.
+     */
+    resolveBounds(shape: Shape): ResolvedBounds | undefined {
+        const context: ResolveContext = this.buildResolveContext(shape, undefined);
+        return resolveBoundsPoints(shape, context.layoutShape, context.masterShape);
+    }
+    /**
+     * Gives a placeholder that inherits its box a direct transform copied from the resolved layout (or master) geometry, so the
+     * shape's `x` / `y` / `width` / `height` setters work.
+     *
+     * @remarks Explicit and idempotent: a shape that already has its own box is left untouched. Copies offset, extent, rotation
+     * and flips of the inherited transform. Nothing else changes.
+     * @param {Shape} shape - Shape on this slide.
+     * @returns {void} Nothing.
+     * @throws {Error} When no layout or master geometry exists to copy.
+     */
+    materializeTransform(shape: Shape): void {
+        const context: ResolveContext = this.buildResolveContext(shape, undefined);
+        if (materializeShapeTransform(shape, context.layoutShape, context.masterShape, this.partName)) {
+            this.notifyShapeMutation();
+        }
+    }
+    /**
+     * Removes a placeholder's direct transform so it follows the layout again ("reset to layout" for position and size).
+     *
+     * @remarks Only the transform is reset; text and formatting are untouched. No-op when the placeholder has no own transform.
+     * @param {Shape} shape - Placeholder on this slide.
+     * @returns {void} Nothing.
+     * @throws {Error} When the shape is not a placeholder or no layout/master box would remain.
+     */
+    resetTransform(shape: Shape): void {
+        const context: ResolveContext = this.buildResolveContext(shape, undefined);
+        if (resetShapeTransform(shape, context.layoutShape, context.masterShape, this.partName)) {
+            this.notifyShapeMutation();
+        }
+    }
+    /**
+     * Prompt text an empty placeholder shows in edit view, plus its type and index.
+     *
+     * @remarks A layout (then master) placeholder with `hasCustomPrompt` supplies its own text; otherwise PowerPoint's built-in
+     * English prompt for the type ("Click to add title"). Types that show no prompt (date, footer, slide number, header, slide
+     * image) return `undefined`. Built-in strings are not localised.
+     * @param {Shape} shape - Shape on this slide.
+     * @returns {PlaceholderPrompt | undefined} Prompt, or `undefined` for non-placeholders.
+     */
+    resolvePlaceholderPrompt(shape: Shape): PlaceholderPrompt | undefined {
+        const context: ResolveContext = this.buildResolveContext(shape, undefined);
+        return resolvePlaceholderPromptText(shape, context.layoutShape, context.masterShape);
+    }
+    /**
+     * @internal
+     * @returns {void} Nothing.
+     */
+    private notifyShapeMutation(): void {
+        if (this.onMutate !== undefined) {
+            this.onMutate();
+        }
     }
     /**
      * Resolves inherited geometry without changing authored transforms.
@@ -1252,6 +1453,18 @@ export class Slide {
      */
     getRoot(): OoxmlElement {
         return this.root;
+    }
+    /**
+     * Swaps the live slide DOM for a previously serialized and re-parsed tree.
+     *
+     * @remarks Editor history restore only. Shape, text and run handles obtained
+     * before the call point into the old tree and must not be used afterwards.
+     * @internal
+     * @param {OoxmlElement} root - Parsed `p:sld` root for this slide part.
+     * @returns {void} Nothing.
+     */
+    restoreRoot(root: OoxmlElement): void {
+        this.root = root;
     }
     /**
      * @internal

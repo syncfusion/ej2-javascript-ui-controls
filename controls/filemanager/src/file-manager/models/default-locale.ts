@@ -64,6 +64,11 @@ export const defaultLocale: Object = {
     'Header-Rename-Confirmation': 'Rename Confirmation',
     'Content-Rename-Confirmation': 'If you change a file name extension, the file might become unstable. ' +
         'Are you sure you want to change it?',
+    'Move': 'Move',
+    'Tooltip-Move': 'Move',
+    'Header-Move': 'Move {0} item to {1}',
+    'Button-Move': 'Move',
+    'Move-Folder-Empty': 'No folders available',
     'Header-Delete': 'Delete File',
     'Content-Delete': 'Are you sure you want to delete this file?',
     'Header-Folder-Delete': 'Delete Folder',
@@ -72,6 +77,11 @@ export const defaultLocale: Object = {
     'Content-Multiple-Delete': 'Are you sure you want to delete these {0} items?',
     'Header-Duplicate': 'File/Folder exists',
     'Content-Duplicate': '{0} already exists. Do you want to rename and paste?',
+    'Content-Duplicate-Single': 'Moving 1 item from {0} to {1}.',
+    'Content-Duplicate-Single-Detail': 'The destination already has a file named {0}.',
+    'Content-Duplicate-Multiple': 'Moving {0} items from {1} to {2}.',
+    'Content-Duplicate-Multiple-Detail': 'The destination contains {0} files with identical names.',
+    'Button-MoveAndRename': 'Move and rename',
     'Header-Upload': 'Upload Files',
     'Error': 'Error',
     'Validation-Empty': 'The file or folder name cannot be empty.',
@@ -101,13 +111,5 @@ export const defaultLocale: Object = {
     'FolderUpload-Access-Message': '{0} is not accessible. you need permission to perform the {1} action.',
     'FileUpload-Access-Message': '{0} is not accessible. you need permission to perform the {1} action.',
     'Network-Error': 'NetworkError: Failed to send on XMLHTTPRequest: Failed to load',
-    'Server-Error': 'ServerError: Invalid response from',
-    'Header-WebMcp-Confirmation': 'AI Action Request',
-    'Content-WebMcp-Confirmation': 'Are you sure you want to: {0}?',
-    'Content-WebMcp-Confirmation-CreateFolder': 'Create folder "{0}"',
-    'Content-WebMcp-Confirmation-RenameItem': 'Rename item to "{0}"',
-    'Content-WebMcp-Confirmation-DeleteItems': 'Delete {0} item(s)',
-    'Content-WebMcp-Confirmation-OpenUploadDialog': 'Open upload dialog',
-    'Content-WebMcp-Confirmation-DownloadItems': 'Download {0} item(s)',
-    'Content-WebMcp-Confirmation-Generic': 'Perform {0} action'
+    'Server-Error': 'ServerError: Invalid response from'
 };

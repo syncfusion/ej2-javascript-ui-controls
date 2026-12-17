@@ -19,22 +19,15 @@ import { DiagramXmlElement } from './diagram-xml';
  *
  * @public
  */
-export const DiagramPointType: { Node: string; Asst: string; Doc: string; Pres: string; ParTrans: string; SibTrans: string; } = {
+export enum DiagramPointType {
     /** Default when `@type` is absent. */
-    Node: 'node',
-    Asst: 'asst',
-    Doc: 'doc',
-    Pres: 'pres',
-    ParTrans: 'parTrans',
-    SibTrans: 'sibTrans'
-};
-
-/**
- * Union of {@link DiagramPointType} values.
- *
- * @public
- */
-export type DiagramPointType = (typeof DiagramPointType)[keyof typeof DiagramPointType];
+    Node = 'node',
+    Asst = 'asst',
+    Doc = 'doc',
+    Pres = 'pres',
+    ParTrans = 'parTrans',
+    SibTrans = 'sibTrans'
+}
 
 /**
  * One `dgm:pt` (`CT_Pt`) with modeled fields and full element preserve.
@@ -48,7 +41,7 @@ export interface DiagramPoint {
      * Point kind from `@type`. When the attribute is absent in XML, this is
      * {@link DiagramPointType.Node} (XSD default).
      */
-    readonly type: DiagramPointType;
+    readonly type: DiagramPointType | string;
     /**
      * True when `type` was written on the element; false when applying the XSD default.
      */

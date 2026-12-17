@@ -136,10 +136,3 @@ export const permissionUpload: string = 'upload';
 /** @hidden */
 export const permissionDownload: string = 'download';
 
-/**
- * Specifies the WebMCP integration events
- */
-/** @hidden */
-export const getWebMcpTools: string = 'getWebMcpTools';
-/** @hidden */
-export const registerWebMcpTools: string = 'registerWebMcpTools';

@@ -1,6 +1,6 @@
 {
 	"name": "@syncfusion/ej2-interactive-chat",
-	"version": "35.1.37",
+	"version": "36.1.1",
 	"description": "Essential JS 2 Component",
 	"author": "Syncfusion Inc.",
 	"license": "SEE LICENSE IN license",
@@ -17,21 +17,10 @@
 		"@syncfusion/ej2-navigations": "*",
 		"@syncfusion/ej2-notifications": "*",
 		"@syncfusion/ej2-popups": "*",
+		"@syncfusion/ej2-progressbar": "*",
 		"@syncfusion/ej2-splitbuttons": "*",
-		"markdown-spellcheck": "^1.3.1"
-	},
-	"devDependencies": {
-		"@syncfusion/ej2-staging": "^1.0.15",
-		"@types/chai": "^3.4.28",
-		"@types/jasmine": "2.8.9",
-		"@types/jasmine-ajax": "^3.1.27",
-		"@types/requirejs": "^2.1.26",
-		"es6-promise": "^3.2.1",
-		"gulp": "^3.9.1",
-		"gulp-sass": "^3.1.0",
-		"gulp-typescript": "^3.1.6",
-		"requirejs": "^2.3.3",
-		"typescript": "2.3.4"
+		"katex": "0.18.7",
+		"mermaid": "10.9.8"
 	},
 	"keywords": [
 		"ej2",
@@ -62,7 +51,7 @@
 		"build": "gulp build"
 	},
 	"config": {
-		"ghooks": {
+		"hooks": {
 			"pre-commit": "gulp pre-commit",
 			"pre-push": "gulp pre-push",
 			"commit-msg": "gulp commit-msg"

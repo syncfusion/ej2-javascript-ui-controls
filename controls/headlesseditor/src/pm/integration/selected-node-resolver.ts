@@ -471,10 +471,7 @@ export class SelectedNodeResolver {
     private _isLeafNode(node: PMNode): boolean {
         // A "leaf" here means a non-text atom: image, horizontal rule, hard
         // break, and any custom node declared with `leaf: true` in its
-        // NodeDefinition. Using `isLeaf && !isText` matches the convention
-        // already used by `ActiveMarksResolver` and
-        // `SelectionContextResolver` so the three resolvers agree on what
-        // counts as a leaf.
+        // NodeDefinition.
         return node.isLeaf && !node.isText;
     }
 

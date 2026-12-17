@@ -11,12 +11,8 @@ import {
     RibbonItemType,
     RibbonItemSize
 } from '@syncfusion/ej2-ribbon';
-import {
-    RibbonGroupId,
-    RibbonItemId,
-    RibbonTabId,
-    RibbonHost
-} from './types';
+import { RibbonGroupId, RibbonItemId, RibbonTabId } from './types';
+import { RibbonHost } from './ribbon-host';
 import { localize } from '../localization/localization';
 import { applyMobileIconOnly } from './home-tab';
 
@@ -62,6 +58,7 @@ function slideshowButtonItem(
  *
  * @param {RibbonHost} host - Editor ribbon host
  * @returns {RibbonGroupModel} Group model
+ * @private
  */
 export function buildStartSlideShowGroup(host: RibbonHost): RibbonGroupModel {
     const startDisabled: boolean = host.canStartSlideShow !== true;
@@ -107,6 +104,7 @@ export function buildStartSlideShowGroup(host: RibbonHost): RibbonGroupModel {
  *
  * @param {RibbonHost} host - Editor ribbon host
  * @returns {RibbonGroupModel} Group model
+ * @private
  */
 export function buildPresenterGroup(host: RibbonHost): RibbonGroupModel {
     return {
@@ -137,6 +135,7 @@ export function buildPresenterGroup(host: RibbonHost): RibbonGroupModel {
  *
  * @param {RibbonHost} host - Editor ribbon host
  * @returns {RibbonTabModel} Tab model
+ * @private
  */
 export function buildSlideshowTab(host: RibbonHost): RibbonTabModel {
     return applyMobileIconOnly({

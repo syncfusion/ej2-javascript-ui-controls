@@ -29,18 +29,30 @@ import {
     FontProvider, SlideRenderModel, SlideShapeLevels, SlideShapeSnapshot, TextMeasureError, TextMeasurer,
     createFontProvider, createTextMeasurer
 } from '../render';
-import { PictureMediaProvider, SlideFrameEmitter } from './slide-frame-emitter';
+import { PictureMediaProvider, SlideFrameEmitter, TextLayoutObserver } from './slide-frame-emitter';
+import { TextHyperlinkActivationHandler } from '../render/text/html-text-emitter';
 import { localize } from '../localization/localization';
+import { TableOp } from '../editing/commands/table-commands';
+import { CONTEXT_IDS, ContextMenuKind, contextMenuItems, tableOperationOf } from './context-menu-items';
 
 /**
  * Stable id for the context-menu Copy Text item.
  * @internal
+ * @private
  */
 export const MAIN_SLIDE_COPY_TEXT_ID: string = 'pptx-main-slide-copy-text';
 
 /**
+ * Ids of the selection-aware context menu commands.
+ * @internal
+ * @private
+ */
+export const MAIN_SLIDE_CONTEXT_IDS: typeof CONTEXT_IDS = CONTEXT_IDS;
+
+/**
  * Host contract implemented by {@link PptxEditor}.
  * @internal
+ * @private
  */
 export interface MainSlideAreaHost {
     /** Whether the shell is rendered right-to-left. */
@@ -85,12 +97,33 @@ export interface MainSlideAreaHost {
     copySelectedText(): void;
     /* Shared application font resolver used for both measurement and DOM text. */
     getFontProvider?(): FontProvider;
+    /** Whether editing is currently enabled on the host. */
+    readonly hasEditingModule?: boolean;
+    /** Whether the current editing selection can be copied or cut. */
+    readonly canCopyEditing?: boolean;
+    /** What the editing selection is (`none` while editing is off); drives the dynamic context menu. */
+    getContextMenuKind?(): ContextMenuKind;
+    /** Cuts the editing selection. */
+    cutSelection?(): void;
+    /** Copies the editing selection. */
+    copySelection?(): void;
+    /** Pastes from the clipboard. */
+    pasteFromClipboard?(): void;
+    /** Inserts or deletes a table row or column. */
+    changeTableStructure?(operation: TableOp): Promise<boolean>;
+    /** Deletes the selected table. */
+    deleteSelectedTable?(): void;
+    /** Opens the Font dialog. */
+    openFontDialog?(): void;
+    /** Opens the Paragraph dialog. */
+    openParagraphDialog?(): void;
 }
 
 /**
  * Orchestrates the main slide viewport, fit/zoom layout, watermark,
  * text-selection policy, and Copy Text context menu.
  * @internal
+ * @private
  */
 export class MainSlideArea {
     private readonly host: MainSlideAreaHost;
@@ -108,6 +141,9 @@ export class MainSlideArea {
     private pointerQuery: MediaQueryList | null = null;
     private readonly onPointerQueryChangeBound: () => void = (): void => {
         this.syncContextMenuToPointer();
+    };
+    private readonly onContextMenuCaptureBound: () => void = (): void => {
+        this.refreshMenuItems();
     };
     private contextMenu: ContextMenu | null = null;
     private resizeObserver: ResizeObserver | null = null;
@@ -253,6 +289,57 @@ export class MainSlideArea {
     }
 
     /**
+     * Repaints one text shape in place from a fresh snapshot, leaving the rest of the slide untouched.
+     *
+     * @param {SlideRenderModel} model - Render model
+     * @param {SlideShapeLevels} levels - Shape levels
+     * @param {string} shapeId - Shape id
+     * @param {Function} onHyperlink - Hyperlink handler
+     * @returns {Promise.<boolean>} False when the shape could not be patched and the slide must be repainted
+     */
+    public async renderTextShape(
+        model: SlideRenderModel<SlideShapeSnapshot>,
+        levels: SlideShapeLevels,
+        shapeId: string,
+        onHyperlink?: TextHyperlinkActivationHandler
+    ): Promise<boolean> {
+        if (!this.slideFrameRenderer || !this.textMeasurer) {
+            return false;
+        }
+        try {
+            return await this.slideFrameRenderer.renderTextShape(model, levels, this.textMeasurer, shapeId, onHyperlink);
+        } catch (error) {
+            return false;
+        }
+    }
+
+    /**
+     * Sets where the text overflow of the slide about to be painted is kept (editing only).
+     *
+     * @param {Map} extents - Overflow areas by shape id, or null
+     * @returns {void}
+     */
+    public setTextExtents(
+        extents: Map<string, { readonly x: number; readonly y: number; readonly width: number; readonly height: number }> | null
+    ): void {
+        if (this.slideFrameRenderer) {
+            this.slideFrameRenderer.setTextExtents(extents);
+        }
+    }
+
+    /**
+     * Sets or clears the observer that receives slide text layouts as they are painted.
+     *
+     * @param {TextLayoutObserver | null} observer - Observer, or null to stop reporting
+     * @returns {void}
+     */
+    public setTextLayoutObserver(observer: TextLayoutObserver | null): void {
+        if (this.slideFrameRenderer) {
+            this.slideFrameRenderer.setTextLayoutObserver(observer);
+        }
+    }
+
+    /**
      * Returns the last computed display layout (for tests).
      *
      * @returns {DisplayLayout|null} Last layout or null
@@ -270,6 +357,29 @@ export class MainSlideArea {
  * @returns {Promise} result
  */
     public async renderSlideFrame(
+        model: SlideRenderModel<SlideShapeSnapshot>,
+        levels?: SlideShapeLevels,
+        pictureMedia?: PictureMediaProvider,
+        signal?: AbortSignal
+    ): Promise<void> {
+        await this.paintSlideFrame(model, levels, pictureMedia, signal);
+        // While editing, text that runs past its shape is only known after layout. If it changes which shapes
+        // cover it, paint once more so the layers are right from the first moment the slide is seen.
+        if (levels && this.slideFrameRenderer && this.slideFrameRenderer.isPlanStale(model) && !(signal && signal.aborted)) {
+            await this.paintSlideFrame(model, levels, pictureMedia, signal);
+        }
+    }
+
+    /**
+     * One full paint of the slide frame.
+     *
+     * @param {SlideRenderModel} model - Render model
+     * @param {SlideShapeLevels} levels - Shape levels
+     * @param {PictureMediaProvider} pictureMedia - Picture provider
+     * @param {AbortSignal} signal - Abort signal
+     * @returns {Promise.<void>} Resolves when painted
+     */
+    private async paintSlideFrame(
         model: SlideRenderModel<SlideShapeSnapshot>,
         levels?: SlideShapeLevels,
         pictureMedia?: PictureMediaProvider,
@@ -378,6 +488,9 @@ export class MainSlideArea {
             this.resizeFrame = null;
         }
 
+        if (this.root) {
+            this.root.removeEventListener('contextmenu', this.onContextMenuCaptureBound, true);
+        }
         if (this.contextMenu) {
             try {
                 this.contextMenu.destroy();
@@ -414,6 +527,22 @@ export class MainSlideArea {
         }
 
         const vp: HTMLElement = this.viewport;
+        // Fit to window sizes the slide to the viewport in both directions, so a scrollbar can only be a transient
+        // frame that would shrink the viewport and make the layout toggle: hide it. Fit width only constrains the width,
+        // so the height may overflow and must scroll; the gutter is always reserved so the scrollbar appearing never
+        // changes the width the layout is computed from. Percent mode keeps the stylesheet's scrolling.
+        if (this.zoomMode === 'fit-to-window') {
+            vp.style.overflow = 'hidden';
+            vp.style.removeProperty('scrollbar-gutter');
+        } else if (this.zoomMode === 'fit-width') {
+            vp.style.overflow = '';
+            vp.style.overflowX = 'hidden';
+            vp.style.overflowY = 'auto';
+            vp.style.setProperty('scrollbar-gutter', 'stable');
+        } else {
+            vp.style.overflow = '';
+            vp.style.removeProperty('scrollbar-gutter');
+        }
         const widthPx: number =
       vp.clientWidth > 0
           ? vp.clientWidth
@@ -612,23 +741,21 @@ export class MainSlideArea {
             return;
         }
 
-        const items: MenuItemModel[] = [
-            {
-                id: MAIN_SLIDE_COPY_TEXT_ID,
-                text: localize(this.host.locale, 'CopyText')
-            }
-        ];
+        const items: MenuItemModel[] = this.currentMenuItems();
 
         // Target the module root; id is assigned if missing so selector works.
         if (!this.root.id) {
             this.root.id = 'ej2-pptx-main-slide-' + String(Date.now());
         }
         const targetSelector: string = '#' + this.root.id;
+        // Capture runs before the menu's own handler, so the items are current when it opens.
+        this.root.addEventListener('contextmenu', this.onContextMenuCaptureBound, true);
 
         try {
             this.contextMenu = new ContextMenu(
                 {
                     target: targetSelector,
+                    cssClass: 'ej2-pptx-context-menu',
                     items,
                     enableRtl: !!this.host.enableRtl,
                     beforeOpen: (args: BeforeOpenCloseMenuEventArgs): void => {
@@ -649,23 +776,39 @@ export class MainSlideArea {
     /**
      * Enables Copy Text only when copy is allowed and selection is non-empty.
      *
-     * @param {BeforeOpenCloseMenuEventArgs} _args - beforeOpen event args
+     * @param {BeforeOpenCloseMenuEventArgs} args - beforeOpen event args
      * @returns {void}
      */
     private handleContextMenuBeforeOpen(
-        _args: BeforeOpenCloseMenuEventArgs
+        args: BeforeOpenCloseMenuEventArgs
     ): void {
         if (!this.contextMenu) {
             return;
         }
-        const enabled: boolean =
-      this.host.enableCopy === true && this.hasNonEmptyTextSelection();
+        if (this.currentMenuItems().length === 0) {
+            args.cancel = true;
+            return;
+        }
         try {
-            this.contextMenu.enableItems(
-                [MAIN_SLIDE_COPY_TEXT_ID],
-                enabled,
-                true
-            );
+            if (!this.host.hasEditingModule) {
+                const enabled: boolean =
+                    this.host.enableCopy === true && this.hasNonEmptyTextSelection();
+                this.contextMenu.enableItems(
+                    [MAIN_SLIDE_COPY_TEXT_ID],
+                    enabled,
+                    true
+                );
+                return;
+            }
+            const kind: ContextMenuKind = this.contextKind();
+            if (kind === 'text' || kind === 'table') {
+                const canCopy: boolean = this.host.canCopyEditing === true;
+                this.contextMenu.enableItems(
+                    [MAIN_SLIDE_CONTEXT_IDS.cut, MAIN_SLIDE_CONTEXT_IDS.copy],
+                    canCopy,
+                    true
+                );
+            }
         } catch {
             // enableItems may fail if menu DOM is not ready; ignore.
         }
@@ -679,10 +822,70 @@ export class MainSlideArea {
      */
     private handleContextMenuSelect(args: MenuEventArgs): void {
         const item: MenuItemModel | undefined = args.item;
-        if (!item || item.id !== MAIN_SLIDE_COPY_TEXT_ID) {
+        if (!item) {
             return;
         }
-        this.host.copySelectedText();
+        if (item.id === MAIN_SLIDE_COPY_TEXT_ID) {
+            this.host.copySelectedText();
+            return;
+        }
+        const host: MainSlideAreaHost = this.host;
+        const operation: TableOp | undefined = tableOperationOf(item.id);
+        if (operation !== undefined) {
+            if (host.changeTableStructure) {
+                void host.changeTableStructure(operation);
+            }
+            return;
+        }
+        const actions: { [id: string]: (() => void) | undefined } = {
+            [MAIN_SLIDE_CONTEXT_IDS.cut]: host.cutSelection ? (): void => host.cutSelection && host.cutSelection() : undefined,
+            [MAIN_SLIDE_CONTEXT_IDS.copy]: host.copySelection ? (): void => host.copySelection && host.copySelection() : undefined,
+            [MAIN_SLIDE_CONTEXT_IDS.paste]: host.pasteFromClipboard ?
+                (): void => host.pasteFromClipboard && host.pasteFromClipboard() : undefined,
+            [MAIN_SLIDE_CONTEXT_IDS.font]: host.openFontDialog ? (): void => host.openFontDialog && host.openFontDialog() : undefined,
+            [MAIN_SLIDE_CONTEXT_IDS.paragraph]: host.openParagraphDialog ?
+                (): void => host.openParagraphDialog && host.openParagraphDialog() : undefined,
+            [MAIN_SLIDE_CONTEXT_IDS.deleteTable]: host.deleteSelectedTable ?
+                (): void => host.deleteSelectedTable && host.deleteSelectedTable() : undefined
+        };
+        const action: (() => void) | undefined = actions[item.id || ''];
+        if (action) {
+            action();
+        }
+    }
+
+    /**
+     * The selection kind the menu is built for.
+     *
+     * @returns {ContextMenuKind} `none` while editing is off or nothing is selected
+     */
+    private contextKind(): ContextMenuKind {
+        return this.host.getContextMenuKind ? this.host.getContextMenuKind() : 'none';
+    }
+
+    /**
+     * Items for the current selection: the editing items of the selected object type, or Copy Text for read-only text selection.
+     *
+     * @returns {MenuItemModel[]} Menu items
+     */
+    private currentMenuItems(): MenuItemModel[] {
+        if (!this.host.hasEditingModule) {
+            return [{ id: MAIN_SLIDE_COPY_TEXT_ID, text: localize(this.host.locale, 'Copy'), iconCss: 'e-icons e-copy' }];
+        }
+        return contextMenuItems(this.contextKind(), this.host.locale);
+    }
+
+    /**
+     * Rebuilds the menu items before the browser's `contextmenu` reaches the EJ2 menu, so they match the selection.
+     *
+     * @returns {void}
+     */
+    private refreshMenuItems(): void {
+        if (!this.contextMenu) {
+            return;
+        }
+        this.contextMenu.items = this.currentMenuItems();
+        this.contextMenu.dataBind();
     }
 
     /**
@@ -714,8 +917,16 @@ export class MainSlideArea {
             return;
         }
         this.resizeObserver = new ResizeObserver((): void => {
-            if (this.resizeFrame === null) {
-                // Layout writes during observer delivery can resize an auto-height host.
+            const viewport: HTMLElement | null = this.viewport;
+            if (!viewport) {
+                return;
+            }
+            // Fit in the same frame as the resize so the old, larger slide never overflows the shrunken viewport.
+            const width: number = viewport.clientWidth;
+            const height: number = viewport.clientHeight;
+            this.applyLayout();
+            if (this.resizeFrame === null && (viewport.clientWidth !== width || viewport.clientHeight !== height)) {
+                // Layout writes resized an auto-height host: settle in a later frame instead of looping the observer.
                 this.resizeFrame = requestAnimationFrame((): void => {
                     this.resizeFrame = null;
                     this.applyLayout();

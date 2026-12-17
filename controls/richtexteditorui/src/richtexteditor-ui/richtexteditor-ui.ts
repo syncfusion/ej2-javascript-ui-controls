@@ -1,11 +1,12 @@
-import { Component, INotifyPropertyChanged, Property, NotifyPropertyChanges, setStyleAttribute, formatUnit, L10n, Event, EmitType, removeClass, isNullOrUndefined as isNOU, addClass, Complex, print, ModuleDeclaration, EventHandler, isNullOrUndefined, closest, initializeTelemetry, debounce, select, Browser, attributes } from '@syncfusion/ej2-base';
-import { BlurEventArgs, ChangeEventArgs, FocusEventArgs, UpdatedToolbarStatusEventArgs } from './interface';
-import { ToolbarSettings, FontSize, FontFamily, Format } from './model/toolbar-settings';
-import { ToolbarSettingsModel, FontSizeModel, FontFamilyModel, FormatModel } from './model/toolbar-settings-model';
+import { Component, INotifyPropertyChanged, Property, NotifyPropertyChanges, setStyleAttribute, formatUnit, L10n, Event, EmitType, removeClass, isNullOrUndefined as isNOU, addClass, Complex, print, ModuleDeclaration, EventHandler, isNullOrUndefined, closest, initializeTelemetry, select, Browser, attributes } from '@syncfusion/ej2-base';
+import { FormatPainterStateChangeEventArgs, FormatPaintedEventArgs } from './interface';
+import { BlurEventArgs, ChangeEventArgs, SelectionChangedEventArgs, FocusEventArgs, FullScreenMode, UpdatedToolbarStatusEventArgs } from './interface';
+import { ToolbarSettings, FontSize, FontFamily, Format, LineHeight } from './model/toolbar-settings';
+import { ToolbarSettingsModel, FontSizeModel, FontFamilyModel, FormatModel, LineHeightModel } from './model/toolbar-settings-model';
 import { FontColorModel, BackgroundColorModel } from './model/color-picker-settings-model';
 import { FontColor, BackgroundColor } from './model/color-picker-settings';
-import { ToolbarItemUpdate, ToolbarItem, AddToolbarItem } from './model/toolbar.types';
-import { DocumentRoot, ExtensionDefinition, backgroundColorExtension, blockquoteExtension, horizontalRuleExtension, boldExtension, clearFormattingExtension, indentOutdentExtension, codeBlockExtension, fontColorExtension, fontFamilyExtension, fontSizeExtension, headingExtension, imageExtension, inlineCodeExtension, italicExtension, linkExtension, listExtension, taskListExtension, paragraphExtension, strikethroughExtension, subscriptExtension, superscriptExtension, toLowerCaseExtension, toUpperCaseExtension, underlineExtension, undoRedoExtension, textAlignExtension, tableExtension, DocumentChangedEventArgs, placeholderExtension, collapsibleExtension, calloutExtension, hardBreakExtension } from '@syncfusion/ej2-headless-editor';
+import { ToolbarItemUpdate, ToolbarItem } from './model/toolbar.types';
+import { DocumentRoot, DocumentChangedEventArgs } from '@syncfusion/ej2-headless-editor';
 import { ListSettings } from './model/list-settings';
 import { ListSettingsModel } from './model/list-settings-model';
 import { ToolbarModule } from './module/toolbar';
@@ -14,11 +15,12 @@ import { reconcileToolbarItems } from './model/toolbar-reconciler';
 import { IToolbar } from '../base/toolbar-interface';
 import { IEditorCoreOptions } from '../core/base/interface';
 import { EditorCore } from '../core/base/editor-core';
+import { updateInlineStyleProperties } from '../extensions/core/core';
 import { EditorController } from '../controller/editor-controller';
-import { ActionBeginEventArgs, ActionCompleteEventArgs } from '../controller/interface';
+import { BeforeCommandExecuteEventArgs, CommandExecutedEventArgs, BeforeKeyActionEventArgs } from '../common/command-catalog';
 import * as classes from '../common/classes';
 import * as constant from '../common/constant';
-import { BeforeDialogOpenEventArgs, BeforeDialogCloseEventArgs, BeforePopupOpenEventArgs, BeforePopupCloseEventArgs, BeforeFileUploadEventArgs, FileUploadingEventArgs, FileSelectedEventArgs, FileUploadSuccessEventArgs, FileUploadFailedEventArgs, FileRemovingEventArgs, BeforeFileDropEventArgs, ResizeEventArgs } from '../common/interface';
+import { BeforeDialogOpenEventArgs, BeforeDialogCloseEventArgs, BeforePopupOpenEventArgs, BeforePopupCloseEventArgs, BeforeFileUploadEventArgs, FileUploadingEventArgs, FileSelectedEventArgs, FileUploadSuccessEventArgs, FileUploadFailedEventArgs, FileRemovingEventArgs, BeforeFileDropEventArgs, ResizeStartEventArgs, ResizingEventArgs, ResizeStopEventArgs, ExportingEventArgs, PasteCleanupArgs, BeforeSidebarOpenEventArgs, BeforeSidebarCloseEventArgs , AIPromptContextType, AIPromptSendEventArgs, AIResponseErrorEventArgs } from '../common/interface';
 import { Locale } from '../base/service/locale';
 import { QuickToolbarSettings } from './model/quick-toolbar-settings';
 import { QuickToolbarSettingsModel } from './model/quick-toolbar-settings-model';
@@ -29,29 +31,66 @@ import { TableSettingsModel } from './model/table-settings-model';
 import { getScrollableParent } from '@syncfusion/ej2-popups';
 import { QuickToolbarModule } from './module/quick-toolbar';
 import { ValueFormat } from './interface';
-import { getRegisteredCustomExtensions } from '../common/custom-node-extension';
+import { EditorExtension } from '../extensions/ui-extension';
+import { ExtensionManager } from './extension';
+import { KeyBindingRegistry } from './module/keybindings';
+import { IExtensionInstances } from '../extensions/extension-instances';
+import { ImportExportModule } from '../extensions/import-export/import-export-module';
+import { EmojiSettings } from './model/emoji-settings';
+import { EmojiSettingsModel } from './model/emoji-settings-model';
+import type { EmojiModule } from '../extensions/emoji/emoji-module';
 import { SlashCommandSettings } from './model/slash-command-settings';
-import { SlashCommand } from '../base/renderer/slash-commands';
 import { SlashCommandSettingsModel } from './model';
+import { MentionSettings } from './model/mention-settings';
+import { MentionSettingsModel } from './model/mention-settings-model';
+
 import { InteractionSettings } from './model/interaction-settings';
 import { InteractionSettingsModel } from './model/interaction-settings-model';
 import { ImageSettings } from './model/image-settings';
 import { ImageSettingsModel } from './model/image-settings-model';
+import { VideoSettings } from './model/video-settings';
+import { VideoSettingsModel } from './model/video-settings-model';
+import { AudioSettings } from './model/audio-settings';
+import { AudioSettingsModel } from './model/audio-settings-model';
+import { DialogSettings } from './model/dialog-settings';
+import { DialogSettingsModel } from './model/dialog-settings-model';
+import { SidebarSettings } from './model/sidebar-settings';
+import { SidebarSettingsModel } from './model/sidebar-settings-model';
+import { CodeBlockSettings } from './model/code-block-settings';
+import { CodeBlockSettingsModel } from './model/code-block-settings-model';
+import { ImportExportSettings } from './model/import-export-settings';
+import { ImportExportSettingsModel } from './model/import-export-settings-model';
+import { PasteCleanupSettings } from './model/paste-cleanup-settings';
+import { PasteCleanupSettingsModel } from './model/paste-cleanup-settings-model';
+import { CounterSettings } from './model/counter-settings';
+import { CounterSettingsModel } from './model/counter-settings-model';
+import { CommentSettings } from './model/comment-settings';
+import { CommentSettingsModel } from './model/comment-settings-model';
+import { TrackChangesSettings } from './model/track-changes-settings';
+import { TrackChangesSettingsModel } from './model/track-changes-settings-model';
+import { VersionHistorySettings } from './model/version-history-settings';
+import { VersionHistorySettingsModel } from './model/version-history-settings-model';
+import { AIAssistSettings } from './model/ai-assist-settings';
+import { AIAssistSettingsModel } from './model/ai-assist-settings-model';
+import { CollaborationSettings } from './model/collaboration-settings';
+import { CollaborationSettingsModel } from './model/collaboration-settings-model';
+import { ResizeSettings } from './model/resize-settings';
+import { ResizeSettingsModel } from './model/resize-settings-model';
+import { ClearFormatSettings } from './model/clear-format-settings';
+import { ClearFormatSettingsModel, FormatPainterSettingsModel } from './model';
+import { FormatPainterSettings } from './model/format-painter-settings';
 import { EditorDocument } from './types/editor-document';
-import { ImageModule } from './module/image';
-import { LinkModule } from './module/link-module';
 import { ServiceLocator } from '../base/service/service-locator';
 import * as events from '../common/constant';
 import { CommandExecutor } from './command-builder';
+import { EditorUi } from './editor-ui';
 import { FormattingState, FormattingStateService } from '../common/services/formatting-state.service';
-import { TableModule } from './module/table';
 import * as CLS from '../base/classes';
 
 import { EditorKeyBindingAction, EditorKeyBindingMap } from './model/key-bindings';
-import { KeyBindingRegistry } from './module/keybindings';
 import { BaseQuickToolbar } from '../base/renderer/base-quick-toolbar';
 import { CustomUserAgentData } from '../common/user-agent';
-import { DialogType } from '../common/enum';
+import { DialogType, ModalMode } from '../common/enum';
 
 /**
  * The Rich Text Editor component is a feature-rich, WYSIWYG (What You See Is What You Get) editor
@@ -77,8 +116,8 @@ import { DialogType } from '../common/enum';
  * <script>
  *   var editor = new RichTextEditorUI({
  *     toolbarSettings: {
- *       items: ['Bold', 'Italic', 'Underline', '|', 'Formats', '|',
- *               'NumberFormatList', 'BulletFormatList', '|', 'Link', 'Image', 'Table']
+ *       items: ['Undo', 'Redo', '|', 'Bold', 'Italic', 'Underline', 'Strikethrough', '|', 'Formats', 'Quote', '|',
+ *               'NumberFormatList', 'BulletFormatList', '|', 'Link', '|', 'HorizontalLine', 'InlineCode']
  *     }
  *   });
  *   editor.appendTo('#editor');
@@ -92,28 +131,54 @@ import { DialogType } from '../common/enum';
 export class RichTextEditorUI extends Component<HTMLElement> implements INotifyPropertyChanged {
 
     /**
-     * Enable or disable the Rich Text Editor. When set to `false`, the editor becomes non-interactive
-     * and all toolbar items are disabled. The editable area remains visible but input is prevented.
+     * Defines whether the Rich Text Editor is enabled or disabled.
+     * A disabled editor is non-interactive: all toolbar items are disabled and input is prevented.
+     * The editable area is also disabled.
      *
      * @default true
      */
     @Property(true)
-    public enable: boolean;
+    public enabled: boolean;
 
     /**
-     * Enable or disable the read-only mode for the Rich Text Editor. When set to `true`, the editor content
-     * becomes read-only and toolbar items are disabled, preventing user input while maintaining visibility
-     * of the editor and its content.
+     * Defines a boolean value that specifies whether the read-only mode is enabled for the Rich Text Editor,
+     * which prevents the user from modifying the content but allows them to read it.
+     * When set to `true`, the toolbar items are disabled.
      *
      * @default false
      */
     @Property(false)
-    public readonly: boolean;
+    public readOnly: boolean;
+
+    /**
+     * Enable or disable form support for the Rich Text Editor UI. When set to `true`, a hidden backing `<textarea>`
+     * element is created and maintained to support HTML form submission and framework bindings. The textarea acts
+     * as the canonical value carrier for form submission and framework data binding, while the `inputElement`
+     * property exposes the actual `contenteditable="true"` editable surface for framework bindings.
+     *
+     * When `enableFormSupport` is `true`:
+     * - A hidden `<textarea>` is rendered alongside the editor (visually hidden with `display: none`).
+     * - The textarea participates in form submission and carries the editor's current content.
+     * - The textarea's value is synchronized with the editor on each `change` event.
+     * - The form's native `reset` event listener is bound, restoring both the editor and textarea to `defaultValue`.
+     * - A public `reset()` API provides programmatic access to the same reset behavior.
+     *
+     * When `enableFormSupport` is `false`:
+     * - No `<textarea>` is created or rendered.
+     * - No form-level listeners are wired.
+     * - The component remains functional as a contenteditable editor.
+     * - Framework bindings (e.g., `ngModel`, `v-model`) connect directly to the editor's root element.
+     *
+     * @default false
+     */
+    @Property(false)
+    public enableFormSupport: boolean;
 
     /**
      * Sets the Rich Text Editor width. The width can be specified in pixels, percentages, or other valid CSS units.
      * When set to `'100%'`, the editor expands to fill its parent container width.
      *
+     * @aspType string
      * @default '100%'
      */
     @Property('100%')
@@ -123,10 +188,23 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      * Sets the Rich Text Editor height. The height can be specified in pixels, percentages, or other valid CSS units.
      * When set to `'auto'`, the height adjusts automatically based on the content.
      *
+     * @aspType string
      * @default 'auto'
      */
     @Property('auto')
     public height: string | number;
+
+    /**
+     * Specifies the layout used by the editor while it is in full-screen mode.
+     * The `'fullView'` mode lets the content use the full width of the viewport.
+     * The `'document'` mode shows the content as a centred document surface.
+     * The property can be changed while the editor is in full-screen mode; the
+     * layout is updated without leaving full-screen mode.
+     *
+     * @default 'fullView'
+     */
+    @Property<FullScreenMode>('fullView')
+    public fullScreenMode: FullScreenMode;
 
     /**
      * Sets the placeholder text displayed in the editor's editable area when it is empty. The placeholder provides
@@ -178,6 +256,7 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      * The accepted type depends on `valueFormat`:
      *  - `'html'`: an HTML string.
      *  - `'json'`: an `EditorDocument` object.
+     *  - `'markdown'`: a Markdown string. Requires the `markdownExtension`.
      *
      * @see {@link ValueFormat}
      */
@@ -190,6 +269,7 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      * ```props
      * html :- The value is an HTML string representation of the editor content.
      * json :- The value is an EditorDocument object representing the document structure.
+     * markdown :- The value is a Markdown string representation of the editor content. Requires the `markdownExtension`.
      * ```
      *
      * @default 'json'
@@ -198,9 +278,10 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     public valueFormat: ValueFormat;
 
     /**
-     * Specifies the idle interval in milliseconds before autosave commits dirty (unsaved) content. This property
-     * only has an effect when `enableAutoSave` is set to `true`. When the user remains idle for this duration,
-     * the editor content is automatically saved.
+     * Specifies the delay in milliseconds after the latest document edit before change fires.
+     * Edits during the interval are coalesced. Blur immediately flushes a pending change.
+     * Runtime updates apply to subsequent edits; an already scheduled change keeps its delay.
+     * Non-positive or null values use the default interval.
      *
      * @default 10000
      */
@@ -246,6 +327,19 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     public undoRedoTimer: number;
 
     /**
+     * Extensions loaded by this editor. An empty list loads `basicExtension`.
+     *
+     * Accepts extension handles (`EditorExtensionDefinition`): the built-in
+     * extension exports, the presets, and the results of `editorDefineExtension()` and
+     * `editorDefineUIExtension()`. A Headless Editor extension definition is passed to
+     * the headless editor unchanged.
+     *
+     * @default [basicExtension]
+     */
+    @Property([])
+    public extensions: EditorExtension[];
+
+    /**
      * Defines the Toolbar settings of the Rich Text Editor. This property controls the toolbar configuration,
      * including the items displayed, their grouping, and visibility. Use this to customize toolbar appearance
      * and behavior based on your application's requirements.
@@ -254,7 +348,8 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      *
      * @default
      * {
-     *   items: ['Bold', 'Italic', 'Underline', 'Strikethrough', '|', 'Formats', 'Alignment', 'BulletList', 'NumberedList', '|', 'Link', 'Image', 'Table', '|', 'Undo', 'Redo']
+     *   items: ['Undo', 'Redo', '|', 'Bold', 'Italic', 'Underline', 'Strikethrough', '|', 'Formats', 'Quote', '|',
+     *           'NumberFormatList', 'BulletFormatList', '|', 'Link', '|', 'HorizontalLine', 'InlineCode']
      *   enable: true,
      *   type: 'Auto',
      *   position: 'Top',
@@ -309,6 +404,46 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     public fontFamily: FontFamilyModel;
 
     /**
+     * Specifies the inline CSS style properties allowed when parsing content. This applies to the value
+     * property, content inserted using commands().insertContent(), and pasted content. When null or
+     * undefined, the default allowlist is used. A configured array replaces the default allowlist, while
+     * an empty array retains only the structural list-style-type and list-style properties.
+     * Layout properties such as position, top, left, right, overflow, visibility, display, and flex-direction
+     * can cause content to escape or alter the editing surface, so add them only when necessary.
+     *
+     * @type {string[]}
+     * @default ['background', 'background-color', 'border', 'border-bottom', 'border-left', 'border-radius', 'border-right', 'border-style', 'border-top', 'border-width', 'border-color', 'border-top-color', 'border-top-width', 'border-top-style', 'border-right-color', 'border-right-width', 'border-right-style', 'border-bottom-color', 'border-bottom-width', 'border-bottom-style', 'border-left-color', 'border-left-width', 'border-left-style', 'clear', 'color', 'direction', 'font', 'font-family', 'font-size', 'font-weight', 'font-style', 'font-variant', 'font-variant-caps', 'height', 'letter-spacing', 'word-spacing', 'line-height', 'list-style-type', 'margin', 'margin-top', 'margin-left', 'margin-right', 'margin-bottom', 'max-height', 'max-width', 'min-height', 'min-width', 'padding', 'padding-bottom', 'padding-left', 'padding-right', 'padding-top', 'table-layout', 'text-align', 'text-decoration', 'text-decoration-line', 'text-transform', 'text-indent', 'vertical-align', 'white-space', 'width', 'border-collapse', 'border-spacing']
+     */
+    @Property(['background', 'background-color', 'border', 'border-bottom', 'border-left', 'border-radius', 'border-right', 'border-style', 'border-top', 'border-width', 'border-color', 'border-top-color', 'border-top-width', 'border-top-style', 'border-right-color', 'border-right-width', 'border-right-style', 'border-bottom-color', 'border-bottom-width', 'border-bottom-style', 'border-left-color', 'border-left-width', 'border-left-style', 'clear', 'color', 'direction', 'font', 'font-family', 'font-size', 'font-weight', 'font-style', 'font-variant', 'font-variant-caps', 'height', 'letter-spacing', 'word-spacing', 'line-height', 'list-style-type', 'margin', 'margin-top', 'margin-left', 'margin-right', 'margin-bottom', 'max-height', 'max-width', 'min-height', 'min-width', 'padding', 'padding-bottom', 'padding-left', 'padding-right', 'padding-top', 'table-layout', 'text-align', 'text-decoration', 'text-decoration-line', 'text-transform', 'text-indent', 'vertical-align', 'white-space', 'width', 'border-collapse', 'border-spacing'])
+    public allowedCssProperties: string[];
+
+    /**
+     * Defines the line height settings of the Rich Text Editor. Configures the line height dropdown items,
+     * the default line height, and the width of the line height dropdown in the toolbar.
+     *
+     * A numeric value is a unitless CSS multiplier (for example `1.5`). Selecting `Default` removes the
+     * line-height attribute so the block inherits its stylesheet line height.
+     *
+     * {% codeBlock src='richtexteditor-ui/line-height/index.md' %}{% endcodeBlock %}
+     *
+     * @default
+     * {
+     *   supportAllValues: false,
+     *   items: [
+     *     { text: 'Default', value: 'Default' },
+     *     { text: '1', value: '1' },
+     *     { text: '1.15', value: '1.15' },
+     *     { text: '1.5', value: '1.5' },
+     *     { text: '2', value: '2' },
+     *     { text: '2.5', value: '2.5' },
+     *     { text: '3', value: '3' }
+     *   ]
+     * }
+     */
+    @Complex<LineHeightModel>({}, LineHeight)
+    public lineHeight: LineHeightModel;
+
+    /**
      * Defines the Quick Toolbar settings of the Rich Text Editor.
      *
      * The quick toolbar is a contextual popup toolbar that appears next to the
@@ -336,7 +471,7 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      *   enable: true,
      *   text: null,
      *   image: ['AltText', 'Caption', '|', 'Align', 'Display', 'WrapText', '|', 'Dimension', 'Replace', 'Remove'],
-     *   table: ['Header', 'Remove', '|', 'Row', 'Column', '|', 'CellBackgroundColor', 'Align', 'VerticalAlign'],
+     *   table: ['Row', 'Column', '|', 'CellBackgroundColor', 'Align', 'VerticalAlign', 'Styles', '|', 'Remove'],
      *   link: ['Open', 'Copy', 'Edit', 'Remove']
      * }
      */
@@ -379,6 +514,8 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     /**
      * Configures the Table insertion feature. Controls whether table cells can be resized after insertion.
      *
+     * {% codeBlock src='richtexteditor-ui/table-settings/index.md' %}{% endcodeBlock %}
+     *
      * @default
      * {
      *   resize: true
@@ -391,6 +528,8 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      * Configures the font color picker settings in the Rich Text Editor. This property controls the color palette,
      * default color selection, color picker mode (Palette or Picker), number of columns in the palette, mode switcher
      * visibility, and recent colors functionality shown in the FontColor toolbar item.
+     *
+     * {% codeBlock src='richtexteditor-ui/font-color/index.md' %}{% endcodeBlock %}
      *
      * @default
      * {
@@ -413,6 +552,8 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      * columns in the palette, mode switcher visibility, and recent colors functionality. Uses the same configuration
      * shape as {@link fontColor}.
      *
+     * {% codeBlock src='richtexteditor-ui/background-color/index.md' %}{% endcodeBlock %}
+     *
      * @default
      * {
      *   default: '#FFF7C7',
@@ -433,6 +574,8 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      * `NumberFormatList` and `BulletFormatList` toolbar dropdowns, allowing customization of available
      * list formatting options.
      *
+     * {% codeBlock src='richtexteditor-ui/list-settings/index.md' %}{% endcodeBlock %}
+     *
      * @default
      * {
      *   numberFormatList: [{ id: 'NumberDecimal', text: 'Number', command: 'setListStyle', listType: 'decimal' }, ...],
@@ -445,6 +588,8 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     /**
      * Defines the Format toolbar item configuration for the Rich Text Editor. This property controls the
      * formatting options available in the Format dropdown menu in the toolbar.
+     *
+     * {% codeBlock src='richtexteditor-ui/format/index.md' %}{% endcodeBlock %}
      *
      * @default
      * {
@@ -465,15 +610,15 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      * block-level formatting commands without accessing the main toolbar.
      *
      * Properties:
-     * * `enable` - Specifies whether the slash command feature is enabled or disabled.
      * * `items` - An array specifying the items displayed in the slash command popup (e.g., 'Paragraph', 'Heading 1', 'BulletList').
      * * `popupWidth` - Width of the slash command popup. Accepts pixels, numbers, or percentages.
      * * `popupHeight` - Height of the slash command popup. Accepts pixels, numbers, or percentages.
      *
+     * {% codeBlock src='richtexteditor-ui/slash-command-settings/index.md' %}{% endcodeBlock %}
+     *
      * @default
      * {
-     *   enable: false,
-     *   items: ['Paragraph', 'Heading 1', 'Heading 2', 'Heading 3', 'Heading 4', 'NumberedList', 'BulletList', 'Blockquote', 'Table', 'Link', 'Image'],
+     *   items: ['Paragraph', 'Emoji', 'Heading 1', 'Heading 2', 'Heading 3', 'Heading 4', 'NumberedList', 'BulletList', 'Checklist', 'Blockquote', 'Table', 'Link', 'Image', 'Collapsible Paragraph', 'Collapsible Heading 1', 'Collapsible Heading 2', 'Collapsible Heading 3', 'Collapsible Heading 4', 'Info', 'Warning', 'Error', 'Success', 'Note'],
      *   popupWidth: '300px',
      *   popupHeight: '320px'
      * }
@@ -482,9 +627,108 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     public slashCommandSettings: SlashCommandSettingsModel;
 
     /**
+     * Configures the Mention feature (requires `mentionExtension` in `extensions`).
+     * The application supplies the users that may be mentioned through
+     * `dataSource` or the `filtering` event; the editor stores only the
+     * selected user's `id` and a snapshot of the label in the document.
+     *
+     * @default
+     * {
+     *   mentionChar: '@',
+     *   dataSource: [],
+     *   fields: { text: 'text', value: 'value' },
+     *   popupWidth: '300px',
+     *   popupHeight: '300px',
+     *   minLength: 0,
+     *   suggestionCount: 25,
+     *   allowSpaces: true,
+     *   filterType: 'Contains',
+     *   filteringDelay: 300,
+     *   pastePolicy: 'text',
+     *   unavailableIds: []
+     * }
+     */
+    @Complex<MentionSettingsModel>({}, MentionSettings)
+    public mentionSettings: MentionSettingsModel;
+
+    /**
+     * Configures emoji and special character insertion when emojiExtension is loaded.
+     *
+     * {% codeBlock src='richtexteditor-ui/emoji-settings/index.md' %}{% endcodeBlock %}
+     *
+     * @default {}
+     */
+    @Complex<EmojiSettingsModel>({}, EmojiSettings)
+    public emojiSettings: EmojiSettingsModel;
+
+    /**
+     * Owns the emoji UI for this editor.
+     *
+     * @hidden
+     */
+    public emojiModule: EmojiModule;
+
+    /**
+     * Configures the Clear Format behavior of the Rich Text Editor. The Clear
+     * Format command reads these settings every time it fires, so runtime
+     * changes take effect on the next invocation.
+     *
+     * `clearInlineFormat`: Removes inline formatting, including bold, italic, underline,
+     * strikethrough, fonts, colors, and hyperlinks, when `true`; otherwise, inline marks remain unchanged.
+     *
+     * `clearBlockFormat`: Normalizes eligible block formatting, including
+     * headings, blockquotes, alignment, indentation, and lists, to the default paragraph when `true`.
+     *
+     * `clearProtectedFormat`: Removes normally preserved marks, such as hyperlinks,
+     * when `true`. Preserved marks are removed only when both
+     * `clearInlineFormat` and `clearProtectedFormat` are enabled.
+     *
+     * {% codeBlock src='richtexteditor-ui/clear-format-settings/index.md' %}{% endcodeBlock %}
+     *
+     * @default { clearInlineFormat: true, clearBlockFormat: false, clearProtectedFormat: false }
+     */
+    @Complex<ClearFormatSettingsModel>({}, ClearFormatSettings)
+    public clearFormatSettings: ClearFormatSettingsModel;
+
+    /**
+     * Specifies which formatting the Format Painter copies and applies.
+     * Requires `formatPainterExtension` in `extensions`. The settings are read when the editor is created.
+     *
+     * `include`: Narrows what is copied and applied by mark, block and attribute names.
+     *
+     * `exclude`: Removes marks, blocks and attributes. The `link`, `commentThread` and `trackedDeletion`
+     * marks always stay excluded.
+     *
+     * @default { include: {}, exclude: {} }
+     *
+     * {% codeBlock src='richtexteditor-ui/format-painter-settings/index.md' %}{% endcodeBlock %}
+     */
+    @Complex<FormatPainterSettingsModel>({}, FormatPainterSettings)
+    public formatPainterSettings: FormatPainterSettingsModel;
+
+    /**
+     * Raised when the Format Painter mode changes between `idle`, `once` and `sticky`.
+     *
+     * @event formatPainterStateChange
+     */
+    @Event()
+    public formatPainterStateChange: EmitType<FormatPainterStateChangeEventArgs>;
+
+    /**
+     * Raised after the Format Painter attempts to apply a copied format. It reports the attempt, not a
+     * committed document change; a rejected or empty paste can still raise it.
+     *
+     * @event formatPainted
+     */
+    @Event()
+    public formatPainted: EmitType<FormatPaintedEventArgs>;
+
+    /**
      * Configures editor interaction behaviors and user interaction preferences. These settings control
      * interaction behavior only and must not change the persisted document format or content structure.
      * They affect how the editor responds to user actions like typing, pasting, and keyboard events.
+     *
+     * {% codeBlock src='richtexteditor-ui/interaction-settings/index.md' %}{% endcodeBlock %}
      *
      * @default
      * {
@@ -511,6 +755,8 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      * * `dimension` - Plain object with `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight` properties. Replace the whole object on update.
      * * `resize` - Whether users may resize images in the editor. Defaults to `true`.
      *
+     * {% codeBlock src='richtexteditor-ui/image-settings/index.md' %}{% endcodeBlock %}
+     *
      * @default
      * {
      *   allowedTypes: ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'],
@@ -533,6 +779,425 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      */
     @Complex<ImageSettingsModel>({}, ImageSettings)
     public imageSettings: ImageSettingsModel;
+
+    /**
+     * Configures video upload, validation, storage, display, dimensions, playback, and resize behavior in the Rich Text Editor.
+     *
+     * * `allowedTypes` - Video file extensions that may be selected, dropped, or uploaded. Defaults to `['.mp4', '.mov', '.wmv', '.avi', '.webm', '.ogv']`.
+     * * `maxFileSize` - Maximum video file size in bytes. Defaults to 30000000 (30 MB).
+     * * `uploadUrl` - Server endpoint used to upload video files via POST request.
+     * * `removeUrl` - Server endpoint used to remove a previously uploaded video from the server.
+     * * `videoUrl` - Base URL for resolving uploaded video names returned by the server into full video URLs.
+     * * `saveFormat` - Storage format for inserted videos: `'Blob'` (object URL) or `'Base64'` (data URI). Defaults to `'Blob'`.
+     * * `display` - Display mode for videos: `'inline'` (within text flow) or `'break'` (block-level). Defaults to `'inline'`.
+     * * `dimension` - Default and permitted dimensions of a video.
+     * * `resize` - Whether users may resize videos in the editor. Defaults to `true`.
+     * * `playback` - Default playback options (`controls`, `autoplay`, `loop`, `muted`) of inserted videos.
+     *
+     * The Video toolbar item is not part of the default toolbar. Add `'Video'` to `toolbarSettings.items` and load `videoExtension`.
+     *
+     * {% codeBlock src='richtexteditor-ui/video-settings/index.md' %}{% endcodeBlock %}
+     *
+     * @default {
+     *   allowedTypes: ['.mp4', '.mov', '.wmv', '.avi', '.webm', '.ogv'],
+     *   maxFileSize: 30000000,
+     *   uploadUrl: null,
+     *   removeUrl: null,
+     *   videoUrl: null,
+     *   saveFormat: 'Blob',
+     *   display: 'inline',
+     *   dimension: {
+     *     width: 'auto',
+     *     height: 'auto',
+     *     minWidth: 0,
+     *     maxWidth: null,
+     *     minHeight: 0,
+     *     maxHeight: null
+     *   },
+     *   resize: true,
+     *   playback: { controls: true, autoplay: false, loop: false, muted: false }
+     * }
+     */
+    @Complex<VideoSettingsModel>({}, VideoSettings)
+    public videoSettings: VideoSettingsModel;
+
+    /**
+     * Configures audio upload, validation, storage, layout, and playback behavior in the Rich Text Editor.
+     *
+     * * `allowedTypes` - Audio file extensions that may be selected, dropped, or uploaded. Defaults to `['.wav', '.mp3', '.m4a', '.wma']`.
+     * * `maxFileSize` - Maximum audio file size in bytes. Defaults to 30000000 (30 MB).
+     * * `uploadUrl` - Server endpoint used to upload audio files via POST request.
+     * * `removeUrl` - Server endpoint used to remove a previously uploaded audio from the server.
+     * * `audioUrl` - Base URL for resolving uploaded audio names returned by the server into full audio URLs.
+     * * `saveFormat` - Storage format for inserted audio: `'Blob'` (object URL) or `'Base64'` (data URI). Defaults to `'Blob'`.
+     * * `layoutOption` - Layout of the audio: `'Inline'` (within text flow) or `'Break'` (block-level). Defaults to `'Inline'`.
+     * * `playback` - Default playback options (`autoplay`, `loop`, `muted`) of inserted audio.
+     *
+     * The Audio toolbar item is not part of the default toolbar. Add `'Audio'` to `toolbarSettings.items` and load `audioExtension`.
+     *
+     * {% codeBlock src='richtexteditor-ui/audio-settings/index.md' %}{% endcodeBlock %}
+     *
+     * @default {
+     *   allowedTypes: ['.wav', '.mp3', '.m4a', '.wma'],
+     *   maxFileSize: 30000000,
+     *   uploadUrl: null,
+     *   removeUrl: null,
+     *   audioUrl: null,
+     *   saveFormat: 'Blob',
+     *   layoutOption: 'Inline',
+     *   playback: { autoplay: false, loop: false, muted: false }
+     * }
+     */
+    @Complex<AudioSettingsModel>({}, AudioSettings)
+    public audioSettings: AudioSettingsModel;
+
+    /**
+     * Defines the dialog settings of the Rich Text Editor. Configures how
+     * editor-owned dialogs (link, image, table, etc.) are hosted, whether they
+     * render as modal blocks, and their stacking order.
+     *
+     * * `target` - Dialog host. Accepts a CSS selector, an `HTMLElement`, or
+     *   `null`. `null` keeps the dialog in the editor container; `'body'`
+     *   mounts on `document.body` and centers within the viewport. Selectors
+     *   resolve against the editor's owner document; unresolved selectors fall
+     *   back to the editor container.
+     * * `modalMode` - Modal behavior of the dialog
+     *   (`ModalMode.Auto | ModalMode.Modal | ModalMode.NonModal`). `Auto` uses
+     *   the component default (modal on mobile, non-modal on desktop);
+     *   `Modal` forces a modal overlay; `NonModal` forces a modeless dialog.
+     * * `zIndex` - Stacking order of the dialog. The modal overlay is one
+     *   level below this value.
+     *
+     * @remarks
+     * `target` is configurable only when the dialog opens as modeless (`modalMode`
+     * is `NonModal`, or `Auto` on a desktop device, so `isModal` resolves to
+     * `false`); the dialog is then hosted exactly where specified. When the dialog
+     * opens as modal (`modalMode` is `Modal`, or `Auto` on a mobile device), `target`
+     * is ignored and the dialog is always mounted on `document.body`.
+     *
+     * Settings are re-read every time a dialog opens, so changes take effect
+     * on the next opening.
+     *
+     * {% codeBlock src='richtexteditor-ui/dialog-settings/index.md' %}{% endcodeBlock %}
+     *
+     * @default
+     * {
+     *   target: null,
+     *   modalMode: 'Auto',
+     *   zIndex: 1005
+     * }
+     */
+    @Complex<DialogSettingsModel>({}, DialogSettings)
+    public dialogSettings: DialogSettingsModel;
+
+    /**
+     * Configures the sidebar of the Rich Text Editor. The sidebar hosts panels that
+     * features register, such as AI AssistView, Comments and
+     * Version History, and picks a docked, drawer or floating layout from the
+     * editor size when its type is `'Auto'`.
+     *
+     * {% codeBlock src='richtexteditor-ui/sidebar-settings/index.md' %}{% endcodeBlock %}
+     *
+     * @default
+     * {
+     *   position: 'Right',
+     *   type: 'Push',
+     *   isOpen: false,
+     *   zIndex: 1000,
+     *   width: '360px',
+     *   minHeight: '360px',
+     *   dockBreakpoint: '960px',
+     *   overlayBreakpoint: '600px'
+     * }
+     */
+    @Complex<SidebarSettingsModel>({}, SidebarSettings)
+    public sidebarSettings: SidebarSettingsModel;
+
+    /**
+     * Configures the Code Block feature. Controls the language dropdown
+     * shown on each code block header, the default language applied to
+     * newly inserted code blocks, and the change-notification hook used
+     * by application-level syntax highlighting.
+     *
+     * Properties:
+     * * `defaultLanguage` - Default language applied to new code blocks
+     *   without an explicit language. Defaults to `'plaintext'`. Existing
+     *   language values are preserved even if the default changes.
+     * * `languages` - Dropdown options presented on each code block
+     *   header. Maps `label` to display text and `language` to the value
+     *   passed to the language command. With an empty list, the dropdown
+     *   is replaced by a read-only display of the current language and
+     *   selection is disabled. Unlisted language values (set by API or
+     *   undo/redo) are preserved.
+     * * `languageChange` - Raised once after a code block's language
+     *   changes successfully â€” through the dropdown, API calls, or
+     *   undo/redo. Provides the new and previous language, plain code
+     *   text, and the affected block element. The event is non-cancelable;
+     *   cancellation remains in `beforeCommandExecute`.
+     *
+     * {% codeBlock src='richtexteditor-ui/code-block-settings/index.md' %}{% endcodeBlock %}
+     *
+     * @default
+     * {
+     *   defaultLanguage: 'plaintext',
+     *   languages: [
+     *     { language: 'plaintext', label: 'Plain text' },
+     *     { language: 'c', label: 'C' },
+     *     { language: 'csharp', label: 'C#' },
+     *     { language: 'cpp', label: 'C++' },
+     *     { language: 'css', label: 'CSS' },
+     *     { language: 'diff', label: 'Diff' },
+     *     { language: 'html', label: 'HTML' },
+     *     { language: 'java', label: 'Java' },
+     *     { language: 'javascript', label: 'JavaScript' },
+     *     { language: 'php', label: 'PHP' },
+     *     { language: 'python', label: 'Python' },
+     *     { language: 'ruby', label: 'Ruby' },
+     *     { language: 'sql', label: 'SQL' },
+     *     { language: 'typescript', label: 'TypeScript' },
+     *     { language: 'xml', label: 'XML' }
+     *   ]
+     * }
+     */
+    @Complex<CodeBlockSettingsModel>({}, CodeBlockSettings)
+    public codeBlockSettings: CodeBlockSettingsModel;
+
+    /**
+     * Configures the Word / PDF / HTML / Markdown flows for the Import and
+     * Export toolbar actions.
+     *
+     * `importWord.serviceUrl` — endpoint that receives the selected
+     * Word file for conversion.
+     * `exportWord` / `exportPDF` — `serviceUrl`, `fileName`, `stylesheets`
+     * and `inlineCss` for the conversion-based Word and PDF exports.
+     * `exportHTML` — `fileName`, `stylesheets` and `inlineCss` for the local
+     * HTML export.
+     * `exportMarkdown` - `fileName` for local Markdown export.
+     *
+     * {% codeBlock src='richtexteditor-ui/import-export/index.md' %}{% endcodeBlock %}
+     *
+     * @default
+     * {
+     *   importWord: { serviceUrl: null },
+     *   exportWord: { serviceUrl: null, fileName: 'Sample.docx', stylesheets: null, inlineCss: null },
+     *   exportPDF: { serviceUrl: null, fileName: 'Sample.pdf', stylesheets: null, inlineCss: null },
+     *   exportHTML: { fileName: 'Sample.html', stylesheets: null, inlineCss: null },
+     *   exportMarkdown: { fileName: 'Sample.md' }
+     * }
+     */
+    @Complex<ImportExportSettingsModel>({}, ImportExportSettings)
+    public importExportSettings: ImportExportSettingsModel;
+
+    /**
+     * Specifies how pasted content is cleaned before it is inserted.
+     *
+     * {% codeBlock src='richtexteditor-ui/paste-cleanup-settings/index.md' %}{% endcodeBlock %}
+     *
+     * @default
+     * {
+     *   prompt: false,
+     *   plainText: false,
+     *   keepFormat: true,
+     *   deniedTags: null,
+     *   deniedAttrs: null
+     * }
+     */
+    @Complex<PasteCleanupSettingsModel>({}, PasteCleanupSettings)
+    public pasteCleanupSettings: PasteCleanupSettingsModel;
+
+    /**
+     * Configures the word and character counter of the editor.
+     *
+     * The `characters.limit` and `words.limit` values enforce the per-unit
+     * limits. The built-in status footer is rendered only for the units whose
+     * `enable` is `true`, and is hidden entirely when the counter extension
+     * is not loaded.
+     *
+     * Properties:
+     * * `characters` - Configures the character count, its limit, and whether
+     *   it is rendered in the status footer.
+     * * `words` - Configures the word count, its limit, and whether it is
+     *   rendered in the status footer.
+     *
+     * {% codeBlock src='richtexteditor-ui/counter-settings/index.md' %}{% endcodeBlock %}
+     *
+     * @default
+     * {
+     *   characters: { enable: true, limit: -1, autoTrim: true },
+     *   words: { enable: true, limit: -1, autoTrim: true }
+     * }
+     */
+    @Complex<CounterSettingsModel>({}, CounterSettings)
+    public counterSettings: CounterSettingsModel;
+
+    /**
+     * Configures comments. Used when `commentsExtension` is loaded.
+     *
+     * Properties:
+     * * `user` - Local user. Required: without it every comment change is refused.
+     *   Only the author of a message can edit or delete it.
+     * * `documentId` - Key the provider uses to load and save the threads of the document.
+     * * `provider` - Persistence provider. Without one, comments live only in the editor session.
+     * * `orphanPolicy` - What happens to a thread when its commented content is deleted.
+     *   Defaults to `'resolve'`.
+     * * `canPerform` - Permission hook. A read-only or disabled editor refuses every change on its own.
+     *
+     * {% codeBlock src='richtexteditor-ui/comment-settings/index.md' %}{% endcodeBlock %}
+     *
+     * @default
+     * {
+     *   user: null,
+     *   documentId: 'default',
+     *   provider: null,
+     *   orphanPolicy: 'resolve',
+     *   canPerform: null
+     * }
+     */
+    @Complex<CommentSettingsModel>({}, CommentSettings)
+    public commentSettings: CommentSettingsModel;
+
+    /**
+     * Configures Track Changes. Used when `trackChangesExtension` is loaded.
+     *
+     * Properties:
+     * * `user` - Local user; `id` is stored as the author of every change.
+     *   Falls back to `collaborationSettings.cursor.user`.
+     * * `canResolve` - Permission hook for accepting or discarding a change.
+     * * `nodeTypeChanges` - Block types that can change type as one tracked change.
+     * * `trackedAttributes` - Block attributes whose changes are tracked.
+     * * `ignoredMarks` - Marks never tracked as format changes.
+     *
+     * Events: `changeRecorded`, `changeResolving` (cancelable) and `changeResolved`.
+     *
+     * Author names, avatars and colours come from `user`, `mentionSettings.dataSource`
+     * and the collaboration presence list.
+     *
+     * @default
+     * {
+     *   user: null,
+     *   canResolve: null,
+     *   nodeTypeChanges: ['paragraph', 'heading', 'blockquote', 'codeBlock'],
+     *   trackedAttributes: null,
+     *   ignoredMarks: ['commentThread']
+     * }
+     */
+    @Complex<TrackChangesSettingsModel>({}, TrackChangesSettings)
+    public trackChangesSettings: TrackChangesSettingsModel;
+
+    /**
+     * Configures Version History. Used when `versionHistoryExtension` is loaded, for example with
+     * `[basicExtension, versionHistoryExtension]`.
+     *
+     * Properties:
+     * - `storage` - Where versions are stored. Required.
+     * - `documentId` - Document whose history the storage serves.
+     * - `user` - User stored as the creator of new versions.
+     *   Falls back to `collaborationSettings.cursor.user`, then `commentSettings.user`.
+     * - `autoSnapshot` - Automatic versions: `enable`, `writer`, `debounceMs`, `maxIntervalMs`, `isWriter`.
+     * - `retention` - Retention of automatic versions: `enable`, `maxAgeMs`, `maxCount`.
+     * - `backupBeforeRestore` - Saves the current document before a restore.
+     * - `refreshInterval` - Milliseconds between checks for versions saved elsewhere while the panel is open.
+     * - `canPerform` - Permission hook.
+     *
+     * Events: `created`, `restoring` (cancelable), `restored`, `updated`, `deleted` and `operationFailed`.
+     *
+     * Changing `storage`, `documentId`, `autoSnapshot`, `retention` or `backupBeforeRestore` re-binds the extension.
+     *
+     * {% codeBlock src='richtexteditor-ui/version-history-settings/index.md' %}{% endcodeBlock %}
+     *
+     * @default
+     * {
+     *   storage: null,
+     *   documentId: 'default',
+     *   user: null,
+     *   autoSnapshot: { enable: true, writer: 'auto', debounceMs: 3000, maxIntervalMs: 60000, isWriter: null },
+     *   retention: { enable: false, maxAgeMs: 2592000000, maxCount: null },
+     *   backupBeforeRestore: true,
+     *   refreshInterval: 30000,
+     *   canPerform: null
+     * }
+     */
+    @Complex<VersionHistorySettingsModel>({}, VersionHistorySettings)
+    public versionHistorySettings: VersionHistorySettingsModel;
+
+    /**
+     * Configures Real-Time Collaboration. Used when `collaborationExtension` is loaded.
+     *
+     * Properties:
+     * * `yjs` - The Yjs module namespace of the application. Required.
+     *   The editor never imports Yjs, so it shares the Yjs runtime of the application.
+     * * `fragment` - The shared `Y.XmlFragment` the editor binds to. Required.
+     * * `awareness` - Presence channel, such as `provider.awareness`, for remote cursors and selections.
+     * * `cursor` - Local user identity and remote cursor options.
+     *
+     * The application owns the `Y.Doc`, the provider and the persistence layer. The settings are read
+     * when the editor renders, so set them at construction.
+     *
+     * {% codeBlock src='richtexteditor-ui/collaboration-settings/index.md' %}{% endcodeBlock %}
+     *
+     * @default
+     * {
+     *   yjs: null,
+     *   fragment: null,
+     *   awareness: null,
+     *   cursor: null
+     * }
+     *
+     * {% codeBlock src='richtexteditor-ui/collaboration-settings/index.md' %}{% endcodeBlock %}
+     */
+    @Complex<CollaborationSettingsModel>({}, CollaborationSettings)
+    public collaborationSettings: CollaborationSettingsModel;
+
+    /**
+     * Configures the resize direction and the minimum and maximum size of the editor.
+     *
+     * {% codeBlock src='richtexteditor-ui/resize-settings/index.md' %}{% endcodeBlock %}
+     *
+     * @default
+     * {
+     *   direction: 'vertical',
+     *   minWidth: null,
+     *   maxWidth: null,
+     *   minHeight: null,
+     *   maxHeight: null
+     * }
+     */
+    @Complex<ResizeSettingsModel>({}, ResizeSettings)
+    public resizeSettings: ResizeSettingsModel;
+
+    /**
+     * Configures the AI AssistView shown in the editor sidebar. Applies when `aiAssistExtension` is in `extensions`.
+     *
+     * * `provider` - AI provider that answers prompts. Required.
+     * * `models`, `selectedModel` - Model picker of the prompt input.
+     * * `skills`, `connectors`, `allowCustomConnectors` - Items of the prompt `+` menu and the Skills & connectors view.
+     * * `promptSuggestions`, `promptPlaceholder`, `disclaimerContent` - Text of the AI Chat panel.
+     * * `enableHistory`, `persistenceAdapter` - Conversation history and where it is stored.
+     * * `enableSpeechToText`, `attachmentSettings` - Prompt input options.
+     * * `quickActions` - Items of the `AIQuickActions` toolbar dropdown.
+     *
+     * {% codeBlock src='richtexteditor-ui/ai-assist-settings/index.md' %}{% endcodeBlock %}
+     *
+     * @default
+     * {
+     *   provider: null,
+     *   models: [],
+     *   selectedModel: '',
+     *   skills: [],
+     *   connectors: [],
+     *   allowCustomConnectors: false,
+     *   promptSuggestions: null,
+     *   promptPlaceholder: '',
+     *   enableHistory: true,
+     *   persistenceAdapter: null,
+     *   enableSpeechToText: false,
+     *   disclaimerContent: '',
+     *   quickActions: null,
+     *   attachmentSettings: { enable: true, allowedFileTypes: '', maxFileSize: 20971520, maximumCount: 5 }
+     * }
+     */
+    @Complex<AIAssistSettingsModel>({}, AIAssistSettings)
+    public aiAssistSettings: AIAssistSettingsModel;
 
     /**
      * Raised when the Rich Text Editor has completed initialization and is ready for user interaction.
@@ -571,31 +1236,51 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     public blur: EmitType<BlurEventArgs>;
 
     /**
-     * Raised before an action-driven mutation is executed. This event allows prevention of user actions
-     * like formatting changes by setting `args.cancel = true`.
+     * Raised once before every command runs, whatever started it. Set `args.cancel = true` to stop the command.
+     * For commands run by the Headless Editor the event wraps its `beforeCommandExecute` and the cancel must be set
+     * synchronously. For actions handled by the editor itself (print, export, source view, full screen) a handler may
+     * also change `args.value` or return a promise.
      *
-     * @event actionBegin
+     * @event beforeCommandExecute
      */
     @Event()
-    public actionBegin: EmitType<ActionBeginEventArgs>;
+    public beforeCommandExecute: EmitType<BeforeCommandExecuteEventArgs>;
 
     /**
-     * Raised after an accepted action-driven mutation has been successfully processed and applied to the document.
-     * This event fires only when the action is not cancelled in the `actionBegin` event.
+     * Raised once after every command that ran, with the `status` and `documentChanged` outcome. It also fires when
+     * the command was aborted or failed, but not when it was cancelled in `beforeCommandExecute`.
      *
-     * @event actionComplete
+     * @event commandExecuted
      */
     @Event()
-    public actionComplete: EmitType<ActionCompleteEventArgs>;
+    public commandExecuted: EmitType<CommandExecutedEventArgs>;
 
     /**
-     * Raised when a dirty (modified) value is committed to the document. This event fires on blur
-     * (when focus leaves the editor) or on autosave if autosave is enabled.
+     * Raised before the editor handles Enter, Backspace or Delete. Set `args.cancel = true` to skip the editor handling.
+     *
+     * @event beforeKeyAction
+     */
+    @Event()
+    public beforeKeyAction: EmitType<BeforeKeyActionEventArgs>;
+
+    /**
+     * Raised after saveInterval elapses following the latest document edit, or on blur.
+     * The value is serialized at notification time; JSON consumers read document.
+     * Blur flushes a pending notification without raising a duplicate.
      *
      * @event change
      */
     @Event()
     public change: EmitType<ChangeEventArgs>;
+
+    /**
+     * Raised for every headless selection update, including selection-only moves.
+     * Provides flat offsets, selected text, the model selection and docChanged.
+     *
+     * @event selectionChanged
+     */
+    @Event()
+    public selectionChanged: EmitType<SelectionChangedEventArgs>;
 
     /**
      * This event triggers before a dialog is opened.
@@ -687,6 +1372,24 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     public fileRemoving: EmitType<FileRemovingEventArgs>;
 
     /**
+     * This event triggers when a Word document `import` is initiated by the
+     * editor, letting you customize the outgoing HTTP request before it is sent.
+     *
+     * @event wordImporting
+     */
+    @Event()
+    public wordImporting: EmitType<FileUploadingEventArgs>;
+
+    /**
+     * This event triggers just before PDF or Word export requests are dispatched
+     * by the editor, allowing user to customize the outgoing request.
+     *
+     * @event documentExporting
+     */
+    @Event()
+    public documentExporting: EmitType<ExportingEventArgs>;
+
+    /**
      * Raised before drop/paste-inserted files are routed through the typed
      * command pipeline. Set `args.cancel = true` to keep the document
      * untouched. The event args are {@link BeforeFileDropEventArgs}.
@@ -695,6 +1398,86 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      */
     @Event()
     public beforeFileDrop: EmitType<BeforeFileDropEventArgs>;
+
+    /**
+     * Triggers before pasted content is cleaned. Set `args.value` to replace the content.
+     *
+     * @event beforePasteCleanup
+     */
+    @Event()
+    public beforePasteCleanup: EmitType<PasteCleanupArgs>;
+
+    /**
+     * Triggers after pasted content is cleaned and before it is inserted.
+     * Set `args.value` to replace the cleaned content. `args.images` lists the images found in the paste.
+     *
+     * @event afterPasteCleanup
+     */
+    @Event()
+    public afterPasteCleanup: EmitType<PasteCleanupArgs>;
+
+    /**
+     * Triggers when the user starts resizing an element. `args.element` is the element being resized. Set `args.cancel` to `true` to stop the resize.
+     *
+     * @event resizeStart
+     */
+    @Event()
+    public resizeStart: EmitType<ResizeStartEventArgs>;
+
+    /**
+     * Triggers continuously while an element is being resized. `args.width` and `args.height` hold the new size, and `args.originalWidth` and `args.originalHeight` hold the size when the resize started.
+     *
+     * @event resizing
+     */
+    @Event()
+    public resizing: EmitType<ResizingEventArgs>;
+
+    /**
+     * Triggers after an element is resized. `args.width` and `args.height` hold the final size.
+     *
+     * @event resizeStop
+     */
+    @Event()
+    public resizeStop: EmitType<ResizeStopEventArgs>;
+
+    /**
+     * This event triggers before the sidebar opens.
+     *
+     * `panelId` is the panel that will be shown and `mode` is the layout the sidebar opens in.
+     * Set the `cancel` argument to `true` to keep the sidebar closed.
+     *
+     * @event beforeSidebarOpen
+     */
+    @Event()
+    public beforeSidebarOpen: EmitType<BeforeSidebarOpenEventArgs>;
+
+    /**
+     * This event triggers before the sidebar closes.
+     *
+     * `panelId` is the visible panel and `mode` is the current layout.
+     * Set the `cancel` argument to `true` to keep the sidebar open.
+     *
+     * @event beforeSidebarClose
+     */
+    @Event()
+    public beforeSidebarClose: EmitType<BeforeSidebarCloseEventArgs>;
+
+    /**
+     * Triggers before a prompt is sent from the AI Chat sidebar, a quick action or `executeAIPrompt`.
+     * `args.context` holds the editor content sent with the prompt; change it, or set `args.cancel` to `true` to keep the prompt from being sent.
+     *
+     * @event beforeAIPromptSend
+     */
+    @Event()
+    public beforeAIPromptSend: EmitType<AIPromptSendEventArgs>;
+
+    /**
+     * Triggers when an AI response fails.
+     *
+     * @event aiResponseError
+     */
+    @Event()
+    public aiResponseError: EmitType<AIResponseErrorEventArgs>;
 
     // Lifecycle state fields
     protected isInitialized: boolean = false;
@@ -705,8 +1488,12 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     protected hasCreatedEventBeenRaised: boolean = false;
     private isHeadlessEventsWired: boolean = false;
     private isUiEventsWired: boolean = false;
-    private pendingChangeArgs: ChangeEventArgs | null = null;
-    private autoSaveDebounced: Function = null;
+    private pendingChangeArgs: Omit<ChangeEventArgs, 'value'> | null = null;
+    private changeTimer: number | null = null;
+    private readonly beforeKeyActionHandler: (payload: { key: BeforeKeyActionEventArgs['key']; event: KeyboardEvent;
+        cancel: boolean }) => void = this.onBeforeKeyAction.bind(this);
+    private readonly documentChangedHandler: (payload: DocumentChangedEventArgs) => void = this.documentChanged.bind(this);
+    private readonly selectionUpdatedHandler: (payload: Pick<SelectionChangedEventArgs, 'selection' | 'docChanged'>) => void = this.selectionUpdated.bind(this);
     // Internal references
     /**
      * @private
@@ -725,6 +1512,10 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      * @private
      */
     public inputElement: HTMLElement | null = null;
+    private valueContainer: HTMLTextAreaElement | null = null;
+    private formElement: HTMLFormElement | null = null;
+    private readonly resetHandler: EventListener = this.onFormReset.bind(this);
+    private defaultValue: string | EditorDocument | null = null;
     /**
      * @private
      */
@@ -733,7 +1524,12 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      * @private
      */
     public rootElement: HTMLElement | null = null;
-    private linkModule: LinkModule = null;
+    /**
+     * Link module. Created only when the link extension is loaded.
+     *
+     * @private
+     */
+    public linkModule: IExtensionInstances['linkModule'] = null;
     /**
      * @private
      */
@@ -745,7 +1541,7 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     /**
      * @private
      */
-    public isRTEFocused: boolean;
+    public isEditorFocused: boolean;
     private isInternalFocusTransition: boolean = false;
 
     /**
@@ -767,11 +1563,37 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     /**
      * @private
      */
-    public slashCommandModule: SlashCommand;
+    public slashCommandModule: IExtensionInstances['slashCommandModule'];
     /**
      * @private
      */
-    public tableModule: TableModule;
+    public mentionModule: IExtensionInstances['mentionModule'];
+    /**
+     * Reference to the import-export UI extension module.
+     *
+     * Set by the `importExportExtension` UI extension when the editor
+     * loads. `null` when the extension is omitted.
+     *
+     * @private
+     */
+    public importExportModule: ImportExportModule | null = null;
+
+    /**
+     * Paste cleanup controller created by `pasteCleanupExtension`.
+     *
+     * @private
+     */
+    public pasteCleanupModule: IExtensionInstances['pasteCleanupModule'] = null;
+    /**
+     * Source code view created by `sourceCodeExtension`.
+     *
+     * @private
+     */
+    public sourceCodeModule: IExtensionInstances['sourceCodeModule'] = null;
+    /**
+     * @private
+     */
+    public tableModule: IExtensionInstances['tableModule'];
     /**
      * Service for querying and caching the editor's formatting state.
      * Shared by toolbar and quick-toolbar modules to avoid duplicate queries.
@@ -790,18 +1612,77 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      */
     public scrollParentElements: HTMLElement[]
     /**
-     * Reference to the Image module instance.
-     *
-     * `ImageModule` is a built-in (default) module — created in `render()`,
-     * so this is always populated after the editor mounts. Hosts do not need
-     * to call `RichTextEditorUI.Inject(ImageModule)` themselves; the module
-     * is wired in unconditionally, mirroring `ToolbarModule` and
-     * `QuickToolbarModule`.
+     * Image module. Created only when the image extension is loaded.
      *
      * @private
-     *
      */
-    public imageModule: ImageModule;
+    public imageModule: IExtensionInstances['imageModule'];
+    /**
+     * Video module. Created only when the video extension is loaded.
+     *
+     * @private
+     */
+    public videoModule: IExtensionInstances['videoModule'];
+    /**
+     * Audio module. Created only when the audio extension is loaded.
+     *
+     * @private
+     */
+    public audioModule: IExtensionInstances['audioModule'];
+    /**
+     * Code block header. Created only when the code block extension is loaded.
+     *
+     * @private
+     */
+    public codeBlockModule: IExtensionInstances['codeBlockModule'];
+    /**
+     * Word and character counter module. Created only when `counterExtension`
+     * is loaded. Renders the built-in status footer.
+     *
+     * @private
+     */
+    public counterModule: IExtensionInstances['counterModule'];
+    /**
+     * Comments module. Created only when `commentsExtension` is loaded.
+     *
+     * @private
+     */
+    public commentsModule: IExtensionInstances['commentsModule'] = null;
+
+    /**
+     * Track Changes module. Created only when `trackChangesExtension` is loaded.
+     *
+     * @private
+     */
+    public trackChangesModule: IExtensionInstances['trackChangesModule'] = null;
+
+    /**
+     * Version History module. Created only when `versionHistoryExtension` is loaded.
+     *
+     * @private
+     */
+    public versionHistoryModule: IExtensionInstances['versionHistoryModule'] = null;
+
+    /**
+     * Set by the `resizeExtension` UI extension when the editor is created.
+     *
+     * @private
+     */
+    public resizeModule: IExtensionInstances['resizeModule'];
+
+    /**
+     * Set by the `fullScreenExtension` UI extension when the editor is created.
+     *
+     * @private
+     */
+    public fullScreenModule: IExtensionInstances['fullScreenModule'];
+
+    /**
+     * Set by the `aiAssistExtension` UI extension when the editor is created.
+     *
+     * @private
+     */
+    public aiAssistModule: IExtensionInstances['aiAssistModule'] = null;
     /** Action selected by the headless keymap for the current native keydown. */
     /**
      * @private
@@ -816,6 +1697,20 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      * @private
      */
     public openImageDialog: (() => void) | null | undefined;
+    /**
+     * Function pointer installed by the video module so the toolbar's action
+     * handler can open the Insert Video dialog. Cleared on destroy.
+     *
+     * @private
+     */
+    public openVideoDialog: (() => void) | null | undefined;
+    /**
+     * Function pointer installed by the audio module so the toolbar's action
+     * handler can open the Insert Audio dialog. Cleared on destroy.
+     *
+     * @private
+     */
+    public openAudioDialog: (() => void) | null | undefined;
 
     /**
      * @private
@@ -832,179 +1727,43 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
         this.editorController = null;
         this.editorHost = null;
         this.localeObj = null;
-        this.isRTEFocused = false;
+        this.isEditorFocused = false;
         this.hasCreatedEventBeenRaised = false;
         this.formattingStateService = new FormattingStateService();
         // Validate initial valueFormat per spec
-        assertValidValueFormat(options ? options.valueFormat : undefined);
+        this.codeBlockModule = null;
     }
 
-    protected getEditorExtensions(): ExtensionDefinition<Object>[] {
-        // eslint-disable-next-line @typescript-eslint/tslint/config, @typescript-eslint/no-this-alias
-        const parent = this;
-        // eslint-disable-next-line @typescript-eslint/tslint/config, @typescript-eslint/no-this-alias
-        const editor = this;
-        return [
-            paragraphExtension,
-            collapsibleExtension,
-            headingExtension,
-            boldExtension.extend({
-                keyboardShortcuts(): Record<string, (event?: KeyboardEvent) => void> {
-                    return KeyBindingRegistry.getKeyboardShortcutMap(editor, 'bold');
-                }
-            }),
-            italicExtension.extend({
-                keyboardShortcuts(): Record<string, (event?: KeyboardEvent) => void> {
-                    return KeyBindingRegistry.getKeyboardShortcutMap(editor, 'italic');
-                }
-            }),
-            underlineExtension.extend({
-                keyboardShortcuts(): Record<string, (event?: KeyboardEvent) => void> {
-                    return KeyBindingRegistry.getKeyboardShortcutMap(editor, 'underline');
-                }
-            }),
-            strikethroughExtension.extend({
-                keyboardShortcuts(): Record<string, (event?: KeyboardEvent) => void> {
-                    return KeyBindingRegistry.getKeyboardShortcutMap(editor, 'strikethrough');
-                }
-            }),
-            subscriptExtension.extend({
-                keyboardShortcuts(): Record<string, (event?: KeyboardEvent) => void> {
-                    return KeyBindingRegistry.getKeyboardShortcutMap(editor, 'subscript');
-                }
-            }),
-            superscriptExtension.extend({
-                keyboardShortcuts(): Record<string, (event?: KeyboardEvent) => void> {
-                    return KeyBindingRegistry.getKeyboardShortcutMap(editor, 'superscript');
-                }
-            }),
-            toLowerCaseExtension.extend({
-                keyboardShortcuts(): Record<string, (event?: KeyboardEvent) => void> {
-                    return KeyBindingRegistry.getKeyboardShortcutMap(editor, 'lowercase');
-                }
-            }),
-            toUpperCaseExtension.extend({
-                keyboardShortcuts(): Record<string, (event?: KeyboardEvent) => void> {
-                    return KeyBindingRegistry.getKeyboardShortcutMap(editor, 'uppercase');
-                }
-            }),
-            blockquoteExtension,
-            calloutExtension,
-            horizontalRuleExtension,
-            hardBreakExtension,
-            codeBlockExtension.extend({
-                keyboardShortcuts(): Record<string, (event?: KeyboardEvent) => void> {
-                    return KeyBindingRegistry.getKeyboardShortcutMap(editor, 'code-block');
-                }
-            }),
-            clearFormattingExtension.extend({
-                keyboardShortcuts(): Record<string, (event?: KeyboardEvent) => void> {
-                    return KeyBindingRegistry.getKeyboardShortcutMap(editor, 'clear-format');
-                }
-            }),
-            indentOutdentExtension.extend({
-                keyboardShortcuts(): Record<string, (event?: KeyboardEvent) => void> {
-                    return KeyBindingRegistry.getKeyboardShortcutMap(editor, 'indents', 'outdents');
-                }
-            }),
-            fontColorExtension,
-            backgroundColorExtension,
-            fontFamilyExtension,
-            fontSizeExtension,
-            inlineCodeExtension.extend({
-                priority: 1000,
-                keyboardShortcuts(): Record<string, (event?: KeyboardEvent) => void> {
-                    return KeyBindingRegistry.getKeyboardShortcutMap(editor, 'inlinecode');
-                }
-            }),
-            listExtension.extend({
-                keyboardShortcuts(): Record<string, (event?: KeyboardEvent) => void> {
-                    return KeyBindingRegistry.getKeyboardShortcutMap(editor, 'ordered-list', 'unordered-list');
-                }
-            }),
-            taskListExtension,
-            undoRedoExtension.configure({
-                depth: editor.undoRedoSteps,
-                newGroupDelay: editor.undoRedoTimer
-            }).extend({
-                keyboardShortcuts(): Record<string, (event?: KeyboardEvent) => void> {
-                    return KeyBindingRegistry.getKeyboardShortcutMap(editor, 'undo', 'redo');
-                }
-            }),
-            textAlignExtension.extend({
-                keyboardShortcuts(): Record<string, () => boolean> {
-                    const inlineBinding: string | undefined = KeyBindingRegistry.getResolvedKeyBinding(editor, 'inlinecode');
-                    const inlineShortcut: string | undefined = inlineBinding
-                        ? KeyBindingRegistry.toHeadlessShortcut(inlineBinding)
-                        : undefined;
-                    const alignShortcut: string = KeyBindingRegistry.toHeadlessShortcut('ctrl+e');
-                    return inlineShortcut === alignShortcut ? { 'Mod-e': () => false } : {};
-                }
-            }),
-            linkExtension.extend({
-                keyboardShortcuts(): Record<string, (event?: KeyboardEvent) => void> {
-                    return KeyBindingRegistry.getKeyboardShortcutMap(editor, 'link');
-                },
-                defineOptions(): { openOnClick: boolean } {
-                    return {
-                        openOnClick: false
-                    };
-                }
-            }),
-            placeholderExtension.configure({
-                placeholder: parent.placeholder,
-                emptyNodeClass: 'e-placeholder-is-empty',
-                emptyEditorClass: 'e-placeholder-is-editor-empty',
-                dataAttribute: 'data-placeholder',
-                showOnlyCurrent: false,
-                showOnlyWhenEditable: false,
-                showOnlyWhenEditorEmpty: true
-            }),
-            tableExtension.extend({
-                keyboardShortcuts(): Record<string, (event?: KeyboardEvent) => void> {
-                    return KeyBindingRegistry.getKeyboardShortcutMap(editor, 'table');
-                }
-            }),
-            imageExtension.extend({
-                keyboardShortcuts(): Record<string, (event?: KeyboardEvent) => void> {
-                    return KeyBindingRegistry.getKeyboardShortcutMap(editor, 'image');
-                },
-                defineOptions(): { resize: false | { enabled: boolean; alwaysPreserveAspectRatio: boolean;
-                    minWidth: number | undefined; minHeight: number | undefined;
-                    max: { width: number | undefined; height: number | undefined };
-                    onResizeStart: () => void } } {
-                    return {
-                        resize: parent.imageSettings?.resize ? {
-                            enabled: true,
-                            alwaysPreserveAspectRatio: true,
-                            minWidth: parent.toPixelDimension(parent.imageSettings.dimension?.minWidth),
-                            minHeight: parent.toPixelDimension(parent.imageSettings.dimension?.minHeight),
-                            max: {
-                                width: parent.toPixelDimension(parent.imageSettings.dimension?.maxWidth),
-                                height: parent.toPixelDimension(parent.imageSettings.dimension?.maxHeight)
-                            },
-                            onResizeStart: (): void => {
-                                if (parent.quickToolbarModule) {
-                                    parent.quickToolbarModule.hideQuickToolbars(true);
-                                }
-                            }
-                        } : false
-                    };
-                }
-            }) as ExtensionDefinition<Object>,
-            ...getRegisteredCustomExtensions()
-        ];
+    /**
+     * Extension lifecycle: resolution, module binding, UI extensions and their
+     * templates. Created on first use, so it also exists when the EJ2 base
+     * constructor renders before this class's constructor body runs.
+     */
+    private extensionManagerInstance: ExtensionManager;
+
+    /**
+     * Returns this editor's extension manager.
+     *
+     * @returns {ExtensionManager} Extension manager.
+     */
+    private get extensionManager(): ExtensionManager {
+        if (!this.extensionManagerInstance) {
+            this.extensionManagerInstance = new ExtensionManager(this);
+        }
+        return this.extensionManagerInstance;
     }
 
-    private toPixelDimension(value: string | number | null | undefined): number | undefined {
-        if (typeof value === 'number' && isFinite(value)) {
-            return value;
-        }
-        if (typeof value === 'string' && value.trim() !== '' && !value.trim().endsWith('%') && value.trim() !== 'auto') {
-            const parsed: number = Number(value.trim().replace(/px$/i, ''));
-            return isFinite(parsed) ? parsed : undefined;
-        }
-        return undefined;
+    /**
+     * Names of the extensions loaded by this editor.
+     *
+     * Toolbar and slash-menu filtering uses this list. Shell modules do not
+     * branch on a extension name themselves.
+     *
+     * @returns {string[]} Loaded extension names.
+     * @private
+     */
+    public getLoadedExtensionNames(): string[] {
+        return this.extensionManager.getLoadedNames();
     }
 
     public onPropertyChanged(newProp: RichTextEditorUIModel, oldProp: RichTextEditorUIModel): void {
@@ -1014,58 +1773,75 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
         let isValueFormatChanged: boolean = false;
         for (const prop of Object.keys(newProp)) {
             switch (prop) {
-            case 'enable':
-                if (!isNOU(newProp.enable)) {
-                    this.updateEnable(newProp.enable);
+            case 'enabled':
+                if (!isNOU(newProp.enabled)) {
+                    this.updateEnabled(newProp.enabled);
                     this.updatReadOnlyState();
-                    this.notify(constant.modelChanged, { newProp: { enable: newProp.enable }, oldProp: { enable: oldProp.enable } });
+                    this.notify(constant.modelChanged, { newProp: { enabled: newProp.enabled }, oldProp: { enabled: oldProp.enabled } });
                     if (this.baseEditorCore) {
                         this.baseEditorCore.observer.notify(constant.modelChanged,
-                                                            { newProperties: { readonly: !newProp.enable },
-                                                                oldProperties: { readonly: !oldProp.enable } });
+                                                            { newProperties: { readonly: !newProp.enabled },
+                                                                oldProperties: { readonly: !oldProp.enabled } });
                     }
                 } else {
                     // null keeps the current state; keep the model in step with it.
-                    this.setProperties({ enable: isNOU(oldProp.enable) ? true : oldProp.enable }, true);
+                    this.setProperties({ enabled: isNOU(oldProp.enabled) ? true : oldProp.enabled }, true);
                 }
                 break;
             case 'width':
-                if (newProp.width !== undefined) {
+                if (!isNOU(newProp.width)) {
                     this.applyWidth(newProp.width);
                 }
                 break;
             case 'height':
-                if (newProp.height !== undefined) {
+                if (!isNOU(newProp.height)) {
                     this.applyHeight(newProp.height);
                 }
                 break;
-            case 'value':
-                if (this.baseEditorCore) {
-                    const incomingValue: string | EditorDocument | undefined = newProp.value;
-                    // Headless Editor validates the document on mount.
-                    const nextValue: string | EditorDocument = incomingValue !== undefined
-                        ? incomingValue
-                        : (oldProp ? oldProp.value : this.value);
-                    if (this.valueFormat === 'html' && typeof nextValue === 'string') {
-                        const nextContent: string = nextValue;
-                        newProp.value = nextContent;
-                    } else {
-                        const nextDocumentRoot: EditorDocument | null = nextValue as EditorDocument;
-                        newProp.value = nextDocumentRoot;
+            case 'fullScreenMode':
+                if (!isNOU(newProp.fullScreenMode)) {
+                    this.fullScreenMode = newProp.fullScreenMode;
+                    if (this.fullScreenModule) {
+                        this.fullScreenModule.refreshMode();
                     }
-                    // The core layer resolves the payload format from the change-set, and a
-                    // `value`-only change-set does not carry `valueFormat`. Forward the
-                    // active format so the payload is parsed against the format the editor
-                    // is currently using. `this.valueFormat` already reflects an incoming
-                    // `valueFormat` change, because the property setter stores it before
-                    // this handler runs.
-                    if (isNOU(newProp.valueFormat)) {
-                        newProp.valueFormat = this.valueFormat;
-                    }
-                    this.baseEditorCore.observer.notify(constant.modelChanged, { newProperties: newProp, oldProperties: oldProp });
-                    this.value = nextValue;
                 }
                 break;
+            case 'value': {
+                const incomingValue: string | EditorDocument | undefined = newProp.value;
+                // Headless Editor validates the document on mount.
+                const nextValue: string | EditorDocument = incomingValue !== undefined
+                    ? incomingValue
+                    : (oldProp ? oldProp.value : this.value);
+                if ((this.valueFormat === 'html' || this.valueFormat === 'markdown') && typeof nextValue === 'string') {
+                    const nextContent: string = nextValue;
+                    newProp.value = nextContent;
+                } else {
+                    const nextDocumentRoot: EditorDocument | null = nextValue as EditorDocument;
+                    newProp.value = nextDocumentRoot;
+                }
+                // The core layer resolves the payload format from the change-set, and a
+                // `value`-only change-set does not carry `valueFormat`. Forward the
+                // active format so the payload is parsed against the format the editor
+                // is currently using. `this.valueFormat` already reflects an incoming
+                // `valueFormat` change, because the property setter stores it before
+                // this handler runs.
+                if (isNOU(newProp.valueFormat)) {
+                    newProp.valueFormat = this.valueFormat;
+                }
+                this.baseEditorCore.observer.notify(constant.modelChanged, { newProperties: newProp, oldProperties: oldProp });
+                // Inform component-level listeners (e.g. the source code view)
+                // as well; the value may be applied by the core asynchronously,
+                // so consumers should re-read on their own tick.
+                this.notify(constant.modelChanged, {
+                    newProp: { value: newProp.value },
+                    oldProp: { value: oldProp ? oldProp.value : undefined }
+                });
+                if (this.enableFormSupport) {
+                    this.updateValueContainer();
+                }
+                this.value = nextValue;
+                break;
+            }
             case 'valueFormat':
                 assertValidValueFormat(newProp.valueFormat);
                 // Compare against `oldProp` — the property setter has already stored
@@ -1082,13 +1858,20 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
                 }
                 break;
             case 'htmlAttributes':
-                this.applyHtmlAttributes(newProp.htmlAttributes);
+                if (!isNOU(newProp.htmlAttributes)) {
+                    this.applyHtmlAttributes(newProp.htmlAttributes);
+                }
                 break;
             case 'cssClass':
                 this.applyCssClass(newProp.cssClass, oldProp?.cssClass);
+                this.notify(constant.bindCssClass, { cssClass: newProp.cssClass, oldCssClass: oldProp?.cssClass });
                 break;
             case 'locale':
                 this.initializeLocale();
+                this.notify(constant.modelChanged, { newProp: { locale: newProp.locale }, oldProp: { locale: oldProp.locale } });
+                if (this.aiAssistModule) {
+                    this.aiAssistModule.updateLocale();
+                }
                 if (this.toolbarModule) {
                     this.toolbarModule.updateLocale();
                 }
@@ -1102,6 +1885,9 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
             case 'enableRtl':
                 if (!isNOU(newProp.enableRtl)) {
                     this.applyRtlClass(newProp.enableRtl);
+                    this.notify(constant.modelChanged, {
+                        newProp: { enableRtl: newProp.enableRtl }, oldProp: { enableRtl: oldProp.enableRtl }
+                    });
                     if (this.baseEditorCore) {
                         this.baseEditorCore.observer.notify(constant.modelChanged,
                                                             { newProperties: newProp, oldProperties: oldProp });
@@ -1111,38 +1897,42 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
             case 'saveInterval':
                 if (!isNOU(newProp.saveInterval)) {
                     this.saveInterval = newProp.saveInterval;
-                    this.clearAutoSaveTimer();
                 }
                 break;
             case 'toolbarSettings':
-                if (newProp.toolbarSettings !== undefined) {
+                if (!isNOU(newProp.toolbarSettings)) {
                     this.applyToolbarSettings(
                         newProp.toolbarSettings as ToolbarSettingsModel,
                         oldProp?.toolbarSettings as ToolbarSettingsModel | undefined
                     );
+                    if (this.aiAssistModule) {
+                        this.aiAssistModule.refreshToolbar();
+                    }
                 }
                 break;
             case 'fontColor':
-                if (newProp.fontColor !== undefined || newProp.fontColor !== oldProp.fontColor) {
+                if (!isNOU(newProp.fontColor)) {
                     this.notify(constant.modelChanged, { newProp: newProp, oldProp: oldProp });
                 }
                 break;
             case 'backgroundColor':
-                if (newProp.backgroundColor !== undefined || newProp.backgroundColor !== oldProp.backgroundColor) {
+                if (!isNOU(newProp.backgroundColor)) {
                     this.notify(constant.modelChanged, { newProp: newProp, oldProp: oldProp });
                 }
                 break;
             case 'format':
-                if (newProp.format !== undefined || newProp.format !== oldProp.format) {
+                if (!isNOU(newProp.format)) {
                     this.notify(constant.modelChanged, { newProp: newProp, oldProp: oldProp });
                 }
                 break;
-            case 'readonly':
+            case 'readOnly':
                 this.updatReadOnlyState();
                 this.notify(constant.modelChanged, { newProp: newProp, oldProp: oldProp });
                 if (this.baseEditorCore) {
+                    // The core option is named `readonly`; translate from the public `readOnly`.
                     this.baseEditorCore.observer.notify(constant.modelChanged,
-                                                        { newProperties: newProp, oldProperties: oldProp });
+                                                        { newProperties: { readonly: newProp.readOnly },
+                                                            oldProperties: { readonly: oldProp.readOnly } });
                 }
                 break;
             case 'quickToolbarSettings':
@@ -1151,16 +1941,33 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
                 }
                 break;
             case 'fontSize':
-                if (newProp.fontSize !== undefined || newProp.fontSize !== oldProp.fontSize) {
+                if (!isNOU(newProp.fontSize)) {
                     this.notify(constant.modelChanged, { newProp: newProp, oldProp: oldProp });
                 }
                 break;
             case 'fontFamily':
-                if (newProp.fontFamily !== undefined || newProp.fontFamily !== oldProp.fontFamily) {
+                if (!isNOU(newProp.fontFamily)) {
                     this.notify(constant.modelChanged, { newProp: newProp, oldProp: oldProp });
                 }
                 break;
+            case 'lineHeight':
+                if (!isNOU(newProp.lineHeight)) {
+                    this.notify(constant.modelChanged, { newProp: newProp, oldProp: oldProp });
+                }
+                break;
+            case 'emojiSettings':
+            case 'mentionSettings':
             case 'slashCommandSettings':
+                this.notify(constant.modelChanged, { newProp: newProp, oldProp: oldProp });
+                break;
+            case 'sidebarSettings':
+                this.notify(constant.modelChanged, { newProp: newProp, oldProp: oldProp });
+                break;
+            case 'formatPainterSettings':
+            case 'clearFormatSettings':
+                // Clear Format settings are read by the clear-format extension
+                // every time the command fires, so no extra wiring is needed
+                // beyond notifying subscribers for tests and external listeners.
                 this.notify(constant.modelChanged, { newProp: newProp, oldProp: oldProp });
                 break;
             case 'listSettings':
@@ -1171,23 +1978,123 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
                     });
                 }
                 break;
+            case 'tableSettings':
+                if (!isNOU(newProp.tableSettings)) {
+                    // Column resizing is set up when the editor is built; rebuild with the current content.
+                    this.save();
+                    this.refresh();
+                }
+                break;
             case 'interactionSettings':
-                this.notify(constant.modelChanged, {newProp: newProp, oldProp: oldProp});
+                if (!isNOU(newProp.interactionSettings)) {
+                    this.baseEditorCore.observer.notify(constant.modelChanged, {
+                        newProperties: newProp.interactionSettings,
+                        oldProperties: oldProp.interactionSettings
+                    });
+                }
                 break;
             case 'imageSettings':
-                if (newProp.imageSettings !== undefined) {
+                if (!isNOU(newProp.imageSettings)) {
                     this.applyImageSettings(
                         newProp.imageSettings as ImageSettingsModel,
                         oldProp ? (oldProp.imageSettings as ImageSettingsModel) : undefined
                     );
                 }
                 break;
+            case 'videoSettings':
+                if (!isNOU(newProp.videoSettings)) {
+                    this.applyVideoSettings(
+                        newProp.videoSettings as VideoSettingsModel,
+                        oldProp ? (oldProp.videoSettings as VideoSettingsModel) : undefined
+                    );
+                }
+                break;
+            case 'audioSettings':
+                if (!isNOU(newProp.audioSettings)) {
+                    this.applyAudioSettings(
+                        newProp.audioSettings as AudioSettingsModel,
+                        oldProp ? (oldProp.audioSettings as AudioSettingsModel) : undefined
+                    );
+                }
+                break;
+            case 'pasteCleanupSettings':
+                if (!isNOU(newProp.pasteCleanupSettings) && this.isInitialized && !this.isDestroyed) {
+                    this.notify(constant.pasteCleanupModelChanged, { settings: this.pasteCleanupSettings });
+                }
+                break;
+            case 'allowedCssProperties':
+                if (this.isInitialized && !this.isDestroyed) {
+                    updateInlineStyleProperties(this);
+                }
+                break;
             case 'linkSettings':
-                if (newProp.linkSettings !== undefined) {
+                if (!isNOU(newProp.linkSettings)) {
                     this.linkSettings = newProp.linkSettings as LinkSettingsModel;
                     if (this.isInitialized && !this.isDestroyed && this.linkModule) {
                         this.notify(constant.linkModelChanged, this.linkSettings);
                     }
+                }
+                break;
+            case 'enableFormSupport':
+                if (!isNOU((newProp as RichTextEditorUIModel).enableFormSupport)) {
+                    if ((newProp as RichTextEditorUIModel).enableFormSupport && !this.valueContainer) {
+                        // Enable form support: create the hidden textarea
+                        this.createValueContainer();
+                        this.bindFormResetListener();
+                    } else if (!(newProp as RichTextEditorUIModel).enableFormSupport && this.valueContainer) {
+                        // Disable form support: remove the hidden textarea and unbind listeners
+                        this.unbindFormResetListener();
+                        if (this.element && this.element.contains(this.valueContainer)) {
+                            this.element.removeChild(this.valueContainer);
+                        }
+                        this.valueContainer = null;
+                    }
+                    this.enableFormSupport = (newProp as RichTextEditorUIModel).enableFormSupport;
+                }
+                break;
+            case 'codeBlockSettings':
+                if (newProp.codeBlockSettings !== undefined) {
+                    this.codeBlockSettings = newProp.codeBlockSettings as CodeBlockSettingsModel;
+                    if (this.isInitialized && !this.isDestroyed && this.codeBlockModule) {
+                        this.codeBlockModule.refreshSettings();
+                    }
+                }
+                break;
+            case 'commentSettings':
+                if (newProp.commentSettings !== undefined) {
+                    this.notify(constant.modelChanged, { newProp: newProp, oldProp: oldProp });
+                }
+                break;
+            case 'trackChangesSettings':
+                if (newProp.trackChangesSettings !== undefined) {
+                    this.notify(constant.modelChanged, { newProp: newProp, oldProp: oldProp });
+                }
+                break;
+            case 'versionHistorySettings':
+                if (newProp.versionHistorySettings !== undefined) {
+                    this.notify(constant.modelChanged, { newProp: newProp, oldProp: oldProp });
+                }
+                break;
+            case 'aiAssistSettings':
+                if (this.aiAssistModule) {
+                    this.aiAssistModule.refreshSettings();
+                }
+                break;
+            case 'collaborationSettings':
+                if (newProp.collaborationSettings !== undefined) {
+                    this.notify(constant.modelChanged, { newProp: newProp, oldProp: oldProp });
+                }
+                break;
+            case 'resizeSettings':
+                if (this.resizeModule) {
+                    this.resizeModule.refresh();
+                }
+                break;
+            case 'counterSettings':
+                if (newProp.counterSettings !== undefined) {
+                    // `counterSettings` is a complex property: the payload holds
+                    // only the changed child, so the model is not replaced here.
+                    this.notify(constant.modelChanged, { newProp: newProp, oldProp: oldProp });
                 }
                 break;
             default:
@@ -1201,9 +2108,13 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
         // document once the loop has settled, so the getter immediately reflects
         // the current `valueFormat` without waiting for a user edit.
         if (isValueFormatChanged && this.baseEditorCore && this.baseEditorCore.editor) {
-            this.value = this.valueFormat === 'json'
-                ? this.baseEditorCore.editor.getDocument() as unknown as EditorDocument
-                : this.baseEditorCore.editor.getHtml();
+            if (this.valueFormat === 'json') {
+                this.value = this.baseEditorCore.editor.getDocument() as unknown as EditorDocument;
+            } else if (this.valueFormat === 'html') {
+                this.value = this.baseEditorCore.editor.getHtml();
+            } else {
+                this.value = this.baseEditorCore.editor.getMarkdown();
+            }
         }
     }
 
@@ -1244,6 +2155,58 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
         this.notify(constant.imageModelChanged, { changes: diff });
     }
 
+    /**
+     * Routes `videoSettings` mutations to the live upload popup inside the video module.
+     *
+     * @param {VideoSettingsModel} next - Incoming video settings.
+     * @param {VideoSettingsModel} [prev] - Previous video settings, when known.
+     * @returns {void}
+     */
+    private applyVideoSettings(next: VideoSettingsModel, prev?: VideoSettingsModel): void {
+        if (!this.isInitialized || this.isDestroyed || !this.videoModule) {
+            return;
+        }
+        const diff: { kind: string; value: unknown }[] = [];
+        const trackedKeys: (keyof VideoSettingsModel)[] = [
+            'allowedTypes', 'maxFileSize', 'uploadUrl', 'removeUrl', 'videoUrl',
+            'saveFormat', 'display', 'dimension', 'resize', 'playback'
+        ];
+        for (const key of trackedKeys) {
+            const nextVal: unknown = (next as Record<string, unknown>)[key as string];
+            const prevVal: unknown = prev ? ((prev as Record<string, unknown>)[key as string]) : undefined;
+            if (nextVal !== prevVal) {
+                diff.push({ kind: key, value: nextVal });
+            }
+        }
+        this.notify(constant.videoModelChanged, { changes: diff });
+    }
+
+    /**
+     * Routes `audioSettings` mutations to the live upload popup inside the audio module.
+     *
+     * @param {AudioSettingsModel} next - Incoming audio settings.
+     * @param {AudioSettingsModel} [prev] - Previous audio settings, when known.
+     * @returns {void}
+     */
+    private applyAudioSettings(next: AudioSettingsModel, prev?: AudioSettingsModel): void {
+        if (!this.isInitialized || this.isDestroyed || !this.audioModule) {
+            return;
+        }
+        const diff: { kind: string; value: unknown }[] = [];
+        const trackedKeys: (keyof AudioSettingsModel)[] = [
+            'allowedTypes', 'maxFileSize', 'uploadUrl', 'removeUrl', 'audioUrl',
+            'saveFormat', 'layoutOption', 'playback'
+        ];
+        for (const key of trackedKeys) {
+            const nextVal: unknown = (next as Record<string, unknown>)[key as string];
+            const prevVal: unknown = prev ? ((prev as Record<string, unknown>)[key as string]) : undefined;
+            if (nextVal !== prevVal) {
+                diff.push({ kind: key, value: nextVal });
+            }
+        }
+        this.notify(constant.audioModelChanged, { changes: diff });
+    }
+
     protected preRender(): void {
         // Validate host element is attached to DOM per lifecycle spec section 3.2
         if (!this.element) {
@@ -1260,6 +2223,12 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
         this.rootElement = editorContainer;
         attributes(this.element, { role: 'application', 'aria-label': 'Rich Text Editor' });
         this.applyHostConfiguration();
+        // Store the initial value as defaultValue for reset behavior
+        this.defaultValue = this.value;
+        // Create hidden textarea for form support if enabled
+        if (this.enableFormSupport) {
+            this.createValueContainer();
+        }
     }
 
     private initializeModules(): void {
@@ -1268,15 +2237,19 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
             this.toolbarModule = new ToolbarModule(this, this.localeObj);
         }
         this.quickToolbarModule = new QuickToolbarModule(this, this.localeObj);
-        this.linkModule = new LinkModule(this, this.serviceLocator);
-        this.tableModule = new TableModule(this, this.localeObj);
-        this.imageModule = new ImageModule(this, this.localeObj);
+        // linkModule, tableModule, imageModule, and other modules are created by their respective extension contributors
     }
     protected render(): void {
         // Mount the runtime inside the editor host
+        assertValidValueFormat(this.valueFormat);
+        // Resolve once per render. Editor extensions go to EditorCore; their plugins
+        // queue RTE modules that are created after the core exists. UI extensions
+        // never reach EditorCore; they are created after the modules.
+        this.extensionManager.resolve();
+        this.extensionManager.beginModuleBinding();
         if (this.editorHost) {
             const initialDocumentRoot: EditorDocument | null = this.valueFormat === 'json' ? this.value as EditorDocument : null;
-            const initialContent: string | null = this.valueFormat === 'html' && typeof this.value === 'string'
+            const initialContent: string | null = (this.valueFormat === 'html' || this.valueFormat === 'markdown') && typeof this.value === 'string'
                 ? this.value : null;
             const editorCoreOptions: IEditorCoreOptions = {
                 hostElement: this.editorHost,
@@ -1287,9 +2260,10 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
                 placeholder: this.placeholder,
                 enableAutoFormat: this.interactionSettings ? this.interactionSettings.enableAutoFormat : true,
                 enableTabKeyIndent: this.interactionSettings ? this.interactionSettings.enableTabKeyIndent : true,
-                extensions: this.getEditorExtensions(),
+                extensions: this.extensionManager.editorExtensions,
                 documentRoot: initialDocumentRoot as DocumentRoot,
-                readonly: this.readonly || !this.enable
+                readonly: this.readOnly || this.enabled === false,
+                clipboard: this.extensionManager.getClipboardOptions()
             };
             this.baseEditorCore = new EditorCore(editorCoreOptions);
             this.inputElement = this.baseEditorCore.getInputElement();
@@ -1297,8 +2271,14 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
         }
         this.isInitialized = true;
         this.applyRtlClass(this.enableRtl);
-        this.updateEnable(this.enable);
+        if (isNOU(this.enabled)) {
+            // null or undefined means the default: enabled.
+            this.setProperties({ enabled: true }, true);
+        }
+        this.updateEnabled(this.enabled);
         this.initializeModules();
+        // Creates the queued extension modules, then the UI extensions.
+        this.extensionManager.endModuleBinding();
         this.updatReadOnlyState(true);
         this.wireResizeObserver();
         this.notify(events.initialEnd, {});
@@ -1333,26 +2313,6 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     }
 
     /**
-     * Prints all the pages of the Editor by default.
-     *
-     * @returns {void}
-     * @private
-     */
-    public print(): void {
-        let printWindow: Window | null = window.open('', '_blank', 'height=' + window.outerHeight + ',width=' + window.outerWidth);
-        if (!printWindow || !printWindow.document) {
-            return;
-        }
-        const wrapper: HTMLElement = document.createElement('div');
-        addClass([wrapper], ['e-editorbase', 'e-control']);
-        const content: HTMLElement = document.createElement('div');
-        addClass([content], ['e-content-conatiner']);
-        content.appendChild(this.inputElement.cloneNode(true));
-        wrapper.appendChild(content);
-        printWindow = print(wrapper, printWindow);
-    }
-
-    /**
      * Provides chainable command builder for executing editor commands.
      * Enables fluent API for type-safe command execution.
      *
@@ -1372,6 +2332,13 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     public commands(): CommandExecutor {
         return new CommandExecutor(this);
     }
+
+    /**
+     * Provides UI actions for the editor.
+     *
+     * @public
+     */
+    public ui: EditorUi = new EditorUi(this);
 
     /**
      * Sets focus on the editor's editable element.
@@ -1399,7 +2366,7 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      * @public
      */
     public focusOut(): void {
-        if (this.inputElement && typeof this.inputElement.blur === 'function') {
+        if (this.inputElement) {
             this.inputElement.blur();
             this.handleFocusOut({} as FocusEvent);
         }
@@ -1408,8 +2375,9 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     /**
      * Saves the current editor content programmatically to the `value` property.
      *
-     * The content is saved as an editor document when `valueFormat` is `json`;
-     * otherwise, it is saved as an HTML string.
+     * The content is saved as an editor document when `valueFormat` is `json`,
+     * as an HTML string when it is `html`, and as a Markdown string when it is
+     * `markdown`.
      *
      * @returns {void}
      * @public
@@ -1420,9 +2388,14 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
                 { value: this.baseEditorCore.editor.getDocument() },
                 true
             );
-        } else {
+        } else if (this.valueFormat === 'html') {
             this.setProperties(
                 { value: this.baseEditorCore.editor.getHtml() },
+                true
+            );
+        } else {
+            this.setProperties(
+                { value: this.baseEditorCore.editor.getMarkdown() },
                 true
             );
         }
@@ -1549,6 +2522,22 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     }
 
     /**
+     * Get the current document as a Markdown string.
+     *
+     * Requires the Markdown extension (`markdownExtension`) to be loaded.
+     *
+     * @returns {string} The Markdown representation, or '' if not mounted
+     * or the Markdown extension is not loaded.
+     * @public
+     */
+    public getMarkdown(): string {
+        if (!this.baseEditorCore.editor) {
+            return '';
+        }
+        return this.baseEditorCore.editor.getMarkdown();
+    }
+
+    /**
      * Get the current document as plain text.
      *
      * Delegates to the Headless Editor (`getText()`).
@@ -1584,27 +2573,15 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
 
     /**
      * Declares the modules this instance needs that are routed through
-     * EJ2's `Component.Inject` machinery. Built-in modules
-     * (`ToolbarModule`, `QuickToolbarModule`, `ImageModule`) are instantiated
-     * directly in `render()` and intentionally NOT listed here, so hosts
-     * never have to register them.
-     *
-     * Only opt-in modules — those driven by a settings flag — appear in
-     * this list. Today that's `SlashCommand`, gated on
-     * `slashCommandSettings.enable`. The SlashCommand module is only created
-     * when its settings flag is on, which keeps it opt-in per editor
-     * instance even after a caller has registered it via
-     * `RichTextEditor.Inject(SlashCommand)`.
+     * EJ2's `Component.Inject` machinery. Toolbar and quick toolbar are
+     * created in `render()`. Extension modules are created by the extension
+     * that owns them. Slash command is not an injectable module.
      *
      * @returns {ModuleDeclaration[]} - the module declarations to inject.
      * @private
      */
     public requiredModules(): ModuleDeclaration[] {
-        const modules: ModuleDeclaration[] = [];
-        if (this.slashCommandSettings && this.slashCommandSettings.enable) {
-            modules.push({ member: 'slashCommand', args: [this] });
-        }
-        return modules;
+        return [];
     }
 
     private applyHostConfiguration(): void {
@@ -1618,9 +2595,6 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     }
 
     private applyWidth(width: string | number): void {
-        if (!this.element) {
-            return;
-        }
         if (width !== 'auto') {
             setStyleAttribute(this.element, { 'width': formatUnit(width) });
         } else {
@@ -1630,9 +2604,6 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     }
 
     private applyHeight(height: string | number): void {
-        if (!this.element) {
-            return;
-        }
         if (height !== 'auto') {
             setStyleAttribute(this.element, { 'height': formatUnit(height) });
         } else {
@@ -1642,19 +2613,16 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     }
 
     private applyHtmlAttributes(htmlAttributes?: { [key: string]: string }): void {
-        if (!this.element || !htmlAttributes) {
-            return;
-        }
         for (const htmlAttr of Object.keys(htmlAttributes)) {
             const value: string = htmlAttributes[htmlAttr as string];
             if (htmlAttr === 'class') {
                 this.element.classList.add(value);
             } else if (htmlAttr === 'id') {
-                this.element.id = htmlAttr;
+                this.element.id = value;
             } else if (htmlAttr === 'disabled' && value === 'disabled') {
-                this.enable = false;
+                this.enabled = false;
             } else if (htmlAttr === 'readonly' && value === 'readonly') {
-                this.readonly = true;
+                this.readOnly = true;
             } else if (htmlAttr === 'style') {
                 this.element.style.cssText = value;
                 this.applyWidth(this.width);
@@ -1670,9 +2638,6 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     }
 
     private applyCssClass(cssClass?: string, oldCssClass?: string): void {
-        if (!this.element) {
-            return;
-        }
         if (oldCssClass) {
             this.updateCssClass(oldCssClass, false);
         }
@@ -1682,10 +2647,6 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     }
 
     private applyRtlClass(enableRtl: boolean): void {
-        if (!this.element) {
-            return;
-        }
-
         if (enableRtl) {
             addClass([this.element], classes.CLS_RTL);
         } else if (this.element.classList.contains(classes.CLS_RTL)) {
@@ -1694,9 +2655,6 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     }
 
     private updateCssClass(cssClass: string, setCssClass: boolean): void {
-        if (!this.element || !cssClass) {
-            return;
-        }
         const allClassName: string[] = cssClass.split(' ');
         for (let i: number = 0; i < allClassName.length; i++) {
             const className: string = allClassName[i as number].trim();
@@ -1711,7 +2669,7 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     }
 
     private wireEvents(): void {
-        if (!this.inputElement || !this.element || this.readonly || !this.enable ||
+        if (!this.inputElement || !this.element || this.readOnly || !this.enabled ||
             !this.baseEditorCore || !this.baseEditorCore.observer || this.isUiEventsWired) {
             return;
         }
@@ -1730,16 +2688,16 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
             EventHandler.add(ownerDocument, 'mousedown', this.documentMouseDownHandler, this);
             EventHandler.add(ownerDocument, 'mouseup', this.documentMouseUpHandler, this);
             const ownerWindow: Window = ownerDocument.defaultView;
-            if (ownerWindow) {
-                ownerWindow.addEventListener('resize', this.windowResizeHandler);
-            }
+            ownerWindow.addEventListener('resize', this.windowResizeHandler);
         }
         EventHandler.add(this.inputElement, 'scroll', this.contentScrollHandler, this);
         this.isUiEventsWired = true;
+        // Bind form reset listener if form support is enabled
+        this.bindFormResetListener();
     }
 
     private editorMouseUpHandler(args: Event): void {
-        if (this.isSelectionInRTE()) {
+        if (this.isSelectionInEditor()) {
             this.notify(constant.editorMouseup, { originalEvent: args });
         }
         const state: FormattingState = this.formattingStateService.refreshFormattingState(this.baseEditorCore);
@@ -1752,7 +2710,7 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      * @private
      * @returns {boolean} `true` if the selection is within the RTE; otherwise, `false`.
      */
-    public isSelectionInRTE(): boolean {
+    public isSelectionInEditor(): boolean {
         const selection: Selection = this.inputElement.ownerDocument.getSelection();
         if (selection.rangeCount > 0) {
             const range: Range = selection.getRangeAt(0);
@@ -1766,8 +2724,8 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
 
     private onDocumentClick(args: MouseEvent): void {
         const target: HTMLElement = args.target as HTMLElement;
-        const rteUIElement: Element = closest(target, '.' + classes.CLS_RTE_UI);
-        if (!this.element.contains(target as Node) && document !== args.target && rteUIElement !== this.element &&
+        const editorUIElement: Element = closest(target, '.' + classes.CLS_EDITOR_UI);
+        if (!this.element.contains(target as Node) && document !== args.target && editorUIElement !== this.element &&
             !closest(target, '[aria-owns="' + this.element.id + '"]')) {
             this.isBlur = true;
         }
@@ -1775,13 +2733,6 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
         if ((hideQuickToolbarChecker && !isNOU(closest(target, '.' + 'e-rte-ui-toolbar-wrapper')) && !isNOU(closest(target, '.' + 'e-rte-ui-elements')))) {
             this.quickToolbarModule.hideQuickToolbars();
         }
-    }
-
-    private isSelectionCollapsed(): boolean {
-        const selection: Selection = this.inputElement.ownerDocument.getSelection();
-        const range: Range = selection && selection.rangeCount !== 0 && selection.getRangeAt(0);
-        return (range.startContainer === range.endContainer &&
-            range.startOffset === range.endOffset);
     }
 
     private scrollHandler(e: Event): void {
@@ -1798,10 +2749,31 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      * @returns {void}
      * @private
      */
-    private onKeyUpHandler(e: KeyboardEvent): void {
-        this.notify(constant.editorKeyup, { originalEvent: e });
+    private onKeyUpHandler(e: KeyboardEvent | { originalEvent?: KeyboardEvent }): void {
+        // EditorCore sends { originalEvent }; pass the keyboard event itself on.
+        const keyEvent: KeyboardEvent = (e && (e as { originalEvent?: KeyboardEvent }).originalEvent) || e as KeyboardEvent;
+        this.notify(constant.editorKeyup, { originalEvent: keyEvent });
         const state: FormattingState = this.formattingStateService.refreshFormattingState(this.baseEditorCore);
         this.triggerUpdatedToolbarStatus(state);
+    }
+
+    /**
+     * Raises `beforeKeyAction` from the Headless Editor `beforeKeyAction` event, which covers Enter, Backspace
+     * and Delete and skips IME composition. A `cancel` set by the handler is written back to the Headless
+     * payload, so Headless stops every editor handler for the key and prevents the browser default.
+     *
+     * @param {Object} payload - The Headless event payload.
+     * @param {string} payload.key - The pressed key.
+     * @param {KeyboardEvent} payload.event - The keydown event.
+     * @param {boolean} payload.cancel - Set to `true` to stop the key action.
+     * @returns {void}
+     */
+    private onBeforeKeyAction(payload: { key: BeforeKeyActionEventArgs['key']; event: KeyboardEvent; cancel: boolean }): void {
+        const args: BeforeKeyActionEventArgs = { name: 'beforeKeyAction', key: payload.key, originalEvent: payload.event, cancel: false };
+        this.trigger('beforeKeyAction', args);
+        if (args.cancel) {
+            payload.cancel = true;
+        }
     }
 
     /**
@@ -1814,6 +2786,7 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      * @returns {void}
      * @private
      */
+
     private notifyEditorKeydown(e: {name: string, originalEvent: KeyboardEvent}): void {
         const action: EditorKeyBindingAction | undefined = this.keyboardShortcutAction;
         this.keyboardShortcutAction = undefined;
@@ -1903,7 +2876,7 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
      * @private
      */
     private notifyEditorSelectionChange(e: Event): void {
-        if (!this.isSelectionInRTE()) {
+        if (!this.isSelectionInEditor()) {
             return;
         }
         this.baseEditorCore.updateLastSelection();
@@ -1952,12 +2925,29 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
             return;
         }
         // Forward the Headless Editor's contentChanged payload directly.
-        this.baseEditorCore.editor.on('documentChanged', this.documentChanged.bind(this));
+        this.baseEditorCore.editor.on('documentChanged', this.documentChangedHandler);
+        this.editorController.getPipeline().updateInputRuleRelay(this);
+        this.baseEditorCore.editor.on('beforeKeyAction', this.beforeKeyActionHandler);
+        this.baseEditorCore.editor.on('selectionUpdated', this.selectionUpdatedHandler);
         this.isHeadlessEventsWired = true;
+    }
+
+    private selectionUpdated(payload: { selection: SelectionChangedEventArgs['selection']; docChanged: boolean }): void {
+        const range: { from: number; to: number; empty: boolean } = this.baseEditorCore.editor.getSelection();
+        this.trigger('selectionChanged', {
+            name: 'selectionChanged',
+            from: range.from,
+            to: range.to,
+            empty: range.empty,
+            text: this.baseEditorCore.editor.getSelectionText(),
+            selection: payload.selection,
+            docChanged: payload.docChanged
+        } as SelectionChangedEventArgs);
     }
 
     private documentChanged(payload: DocumentChangedEventArgs): void {
         // Triggered for both the command then keyboard exection.
+        this.editorController.getPipeline().noteDocumentChanged();
         const state: FormattingState = this.formattingStateService.refreshFormattingState(this.baseEditorCore);
         this.triggerUpdatedToolbarStatus(state);
         if (this.quickToolbarModule) {
@@ -1965,12 +2955,10 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
         }
         this.pendingChangeArgs = {
             name: 'change',
-            document: payload.document as EditorDocument,
-            selection: payload.selection,
             action: payload.action,
             affectedNodes: payload.affectedNodes
         };
-        this.scheduleAutoSave();
+        this.scheduleChange();
     }
 
     private unwireHeadlessEditorEvents(): void {
@@ -1978,7 +2966,10 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
             return;
         }
         // Forward the Headless Editor's contentChanged payload directly.
-        this.baseEditorCore.editor.off('documentChanged', this.documentChanged);
+        this.baseEditorCore.editor.off('documentChanged', this.documentChangedHandler);
+        this.baseEditorCore.editor.off('beforeKeyAction', this.beforeKeyActionHandler);
+        this.editorController.getPipeline().removeInputRuleRelay(this);
+        this.baseEditorCore.editor.off('selectionUpdated', this.selectionUpdatedHandler);
         this.isHeadlessEventsWired = false;
     }
 
@@ -2004,42 +2995,166 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
             EventHandler.remove(ownerDocument, 'mousedown', this.documentMouseDownHandler);
             EventHandler.remove(ownerDocument, 'mouseup', this.documentMouseUpHandler);
             const ownerWindow: Window = ownerDocument.defaultView;
-            if (ownerWindow) {
-                ownerWindow.removeEventListener('resize', this.windowResizeHandler);
-            }
+            ownerWindow.removeEventListener('resize', this.windowResizeHandler);
         }
         EventHandler.remove(this.inputElement, 'scroll', this.contentScrollHandler);
         this.isUiEventsWired = false;
+        // Unbind form reset listener if form support is enabled
+        this.unbindFormResetListener();
+    }
+
+    private createValueContainer(): void {
+        // Create hidden textarea element
+        const textarea: HTMLTextAreaElement = document.createElement('textarea');
+        textarea.value = (this.valueFormat === 'html' || this.valueFormat === 'markdown')
+            ? (this.value as string || '')
+            : JSON.stringify(this.value || {});
+        textarea.className = CLS.CLS_EDITOR_HIDDEN;
+        // Get name attribute from htmlAttributes or element
+        let name: string = '';
+        if (this.htmlAttributes && this.htmlAttributes['name']) {
+            name = this.htmlAttributes['name'];
+        } else if (this.element.getAttribute('name')) {
+            name = this.element.getAttribute('name');
+        } else {
+            // Default to element id if no name is specified
+            name = this.element.id || '';
+        }
+        textarea.name = name;
+        // Initialize textarea value with current value
+        this.updateValueContainer();
+        // Append textarea to the component element
+        this.element.appendChild(textarea);
+        this.valueContainer = textarea;
+    }
+
+    private updateValueContainer(): void {
+        if (!this.valueContainer || !this.enableFormSupport) {
+            return;
+        }
+        let textareaValue: string = '';
+        if (this.valueFormat === 'html') {
+            textareaValue = typeof this.value === 'string' ? this.value : this.baseEditorCore.editor.getHtml();
+        } else if (this.valueFormat === 'markdown') {
+            textareaValue = typeof this.value === 'string' ? this.value : this.baseEditorCore.editor.getMarkdown();
+        } else {
+            // JSON format - get the current document from the editor
+            const docValue: EditorDocument = this.baseEditorCore.editor.getDocument() as unknown as EditorDocument;
+            textareaValue = JSON.stringify(docValue);
+        }
+        this.valueContainer.value = textareaValue;
+    }
+
+    private bindFormResetListener(): void {
+        if (!this.enableFormSupport || !this.valueContainer) {
+            return;
+        }
+        // Find the closest parent form element
+        this.formElement = closest(this.valueContainer, 'form') as HTMLFormElement;
+        if (this.formElement) {
+            // Bind the reset listener directly on the form element
+            EventHandler.add(this.formElement, 'reset', this.resetHandler, this);
+        }
+    }
+
+    private unbindFormResetListener(): void {
+        if (this.formElement) {
+            EventHandler.remove(this.formElement, 'reset', this.resetHandler);
+            this.formElement = null;
+        }
+    }
+
+    private onFormReset(): void {
+        if (!this.enableFormSupport || this.isDestroyed) {
+            return;
+        }
+        this.resetEditorContent();
+    }
+
+    public reset(): void {
+        if (this.isDestroyed) {
+            return;
+        }
+        this.resetEditorContent();
+    }
+
+    private resetEditorContent(): void {
+        if (!this.baseEditorCore) {
+            return;
+        }
+        // Determine the value to restore
+        const valueToRestore: string | EditorDocument | null = this.defaultValue;
+        if ( this.defaultValue === undefined)
+        {
+            if (this.valueFormat === 'html')
+            {
+                this.baseEditorCore.editor.setContent('');
+            }
+            else if (this.valueFormat === 'markdown')
+            {
+                this.baseEditorCore.editor.setMarkdown('');
+            }
+            else if (this.valueFormat === 'json')
+            {
+                const restoredValue: string | DocumentRoot = { type: 'document', schemaVersion: 1, attrs: {}, marks: [], children: [{ type: 'paragraph', attrs: {}, marks: [], children: [] }] };
+                this.baseEditorCore.editor.setDocument(restoredValue);
+            }
+        }
+        else {
+            // Update the editor's value
+            this.setProperties({ value: valueToRestore }, false);
+        }
+        // Update the textarea value
+        if (this.enableFormSupport && this.valueContainer) {
+            if (this.valueFormat === 'html' || this.valueFormat === 'markdown') {
+                this.valueContainer.value = typeof valueToRestore === 'string' ? valueToRestore : '';
+            } else {
+                // Without an initial value the editor was reset to an empty document; store that, not "undefined".
+                this.valueContainer.value = JSON.stringify(valueToRestore === undefined
+                    ? this.baseEditorCore.editor.getDocument() : valueToRestore);
+            }
+        }
     }
 
     private contentScrollHandler(e: Event): void {
         this.notify(events.contentscroll, { args: e });
     }
 
-    private scheduleAutoSave(): void {
+    private scheduleChange(): void {
+        this.clearChangeTimer();
         const interval: number = this.saveInterval > 0 ? this.saveInterval : 10000;
-        if (!this.autoSaveDebounced) {
-            this.autoSaveDebounced = debounce(() => this.commitPendingChange(), interval);
-        }
-        this.autoSaveDebounced();
+        this.changeTimer = window.setTimeout(() => this.commitPendingChange(), interval);
     }
 
-    private clearAutoSaveTimer(): void {
-        this.autoSaveDebounced = null;
+    private clearChangeTimer(): void {
+        if (this.changeTimer !== null) {
+            window.clearTimeout(this.changeTimer);
+            this.changeTimer = null;
+        }
     }
 
     private commitPendingChange(): void {
-        this.clearAutoSaveTimer();
-        if (!this.pendingChangeArgs) {
+        this.clearChangeTimer();
+        if (!this.pendingChangeArgs || this.isDestroyed || !this.baseEditorCore) {
             return;
         }
+        const document: EditorDocument = this.baseEditorCore.editor.getDocument() as unknown as EditorDocument;
         if (this.valueFormat === 'json') {
-            this.setProperties({ value: this.baseEditorCore.editor.getDocument() }, true);
+            this.setProperties({ value: document }, true);
+        } else if (this.valueFormat === 'markdown') {
+            this.setProperties({ value: this.baseEditorCore.editor.getMarkdown() }, true);
         } else {
             this.setProperties({ value: this.baseEditorCore.editor.getHtml() }, true);
         }
-        this.trigger(constant.change, this.pendingChangeArgs);
+        // Update the hidden textarea with the latest value
+        this.updateValueContainer();
+        const args: ChangeEventArgs = {
+            ...this.pendingChangeArgs,
+            value: this.value
+        };
+        // Clear before notifying: a consumer can synchronously make another edit.
         this.pendingChangeArgs = null;
+        this.trigger(constant.change, args);
     }
 
     private initializeLocale(): void {
@@ -2055,14 +3170,14 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
         if (this.isInternalFocusTransition) {
             return;
         }
-        if (!this.isRTEFocused) {
+        if (!this.isEditorFocused) {
             const target: HTMLElement = event && event.target as HTMLElement;
             this.isBlur = false;
             this.updateFocusState(target);
             this.handleInternalFocus(target);
             this.triggerFocusedEvent(event);
             EventHandler.add(this.element.ownerDocument, 'click', this.onDocumentClick, this);
-            this.isRTEFocused = true;
+            this.isEditorFocused = true;
         }
     }
     public beginInternalFocusTransition(): void {
@@ -2073,9 +3188,85 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
         this.isInternalFocusTransition = false;
     }
 
+    /**
+     * Resolves the host element for the next editor-owned dialog from
+     * `dialogSettings.target`: `'body'` -> `document.body`; HTMLElement -> that
+     * element; string selector -> first match in the editor's owner document
+     * (falls back to the editor container); `null` -> editor container.
+     *
+     * @returns {HTMLElement} The element the next dialog should mount into.
+     * @hidden
+     */
+    public getDialogTarget(): HTMLElement {
+        const settings: DialogSettingsModel = this.dialogSettings;
+        if (settings && settings.target === 'body') {
+            return document.body;
+        }
+        if (settings && typeof settings.target === 'string' && settings.target.length > 0) {
+            const ownerDocument: Document = (this.element && this.element.ownerDocument) || document;
+            const resolved: HTMLElement = ownerDocument.querySelector(settings.target) as HTMLElement;
+            if (resolved) {
+                return resolved;
+            }
+        }
+        if (settings && settings.target instanceof HTMLElement) {
+            return settings.target;
+        }
+        return this.element;
+    }
+
+    /**
+     * Returns the modal and z-index options derived from the current
+     * `dialogSettings` for use when constructing the underlying `Dialog`.
+     *
+     * `modalMode` maps to `isModal` as follows:
+     * * `ModalMode.Modal`    -> `true`
+     * * `ModalMode.NonModal` -> `false`
+     * * `ModalMode.Auto`     -> `Browser.isDevice` (default)
+     *
+     * @returns {Object} `{ isModal, zIndex }` with safe defaults.
+     * @hidden
+     */
+    public getDialogOverlayOptions(): { isModal: boolean; zIndex: number } {
+        const settings: DialogSettingsModel = this.dialogSettings;
+
+        let isModal: boolean;
+        if (settings && settings.modalMode === ModalMode.Modal) {
+            isModal = true;
+        } else if (settings && settings.modalMode === ModalMode.NonModal) {
+            isModal = false;
+        } else {
+            isModal = Browser.isDevice;
+        }
+
+        return {
+            isModal: isModal,
+            zIndex: settings && typeof settings.zIndex === 'number'
+                ? settings.zIndex
+                : 1005
+        };
+    }
+
+    /**
+     * Opens the AI Chat sidebar and sends a prompt with the editor content. Requires `aiAssistExtension`.
+     *
+     * @param {string} prompt - Prompt text.
+     * @param {AIPromptContextType} context - Editor content sent with the prompt. `'Auto'` (default) sends the selection
+     * when text is selected, otherwise the document.
+     * @returns {void}
+     */
+    public executeAIPrompt(prompt: string, context?: AIPromptContextType): void {
+        if (this.aiAssistModule) {
+            this.aiAssistModule.executePrompt(prompt, { context: context });
+        }
+    }
+
+
+
+
     private updateFocusState(target: HTMLElement): void {
         if (target && target.nodeName !== '#text' && target.closest('.e-content')) {
-            this.isRTEFocused = true;
+            this.isEditorFocused = true;
         }
         addClass([this.element], [classes.CLS_FOCUS]);
     }
@@ -2105,13 +3296,13 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
         }
         let target: Element = event && event.relatedTarget as Element;
         if (target) {
-            const rteUIElement: Element = closest(target, '.' + classes.CLS_RTE_UI);
-            if (rteUIElement && rteUIElement === this.element) {
+            const editorUIElement: Element = closest(target, '.' + classes.CLS_EDITOR_UI);
+            if (editorUIElement && editorUIElement === this.element) {
                 this.isBlur = false;
                 if (target === this.getToolbarElement()) {
                     target.setAttribute('tabindex', '-1');
                 }
-            } else if (closest(target, '[aria-owns="' + this.element.id + '"]') || closest(target, '.' + CLS.CLS_RTE_ELEMENTS)) {
+            } else if (closest(target, '[aria-owns="' + this.element.id + '"]') || closest(target, '.' + CLS.CLS_EDITOR_ELEMENTS)) {
                 this.isBlur = false;
             } else {
                 this.isBlur = true;
@@ -2123,7 +3314,7 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
         if (this.isBlur && isNOU(target)) {
             this.commitPendingChange();
             this.triggerBlurredEvent(event);
-            this.isRTEFocused = false;
+            this.isEditorFocused = false;
             this.isBlur = false;
         }
         EventHandler.remove(this.element.ownerDocument, 'click', this.onDocumentClick);
@@ -2148,11 +3339,13 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
             event: e,
             source: eventSource
         };
+        // Modules listen on the internal channel; `trigger` only reaches the public `blur` event.
+        this.notify(constant.blurred, { originalEvent: e });
         this.trigger(constant.blurred, blurEventArgs);
     }
 
-    private updateEnable(enable: boolean): void {
-        if (enable) {
+    private updateEnabled(enabled: boolean): void {
+        if (enabled) {
             removeClass([this.element], classes.CLS_DISABLED);
             this.element.setAttribute('aria-disabled', 'false');
             if (!isNOU(this.htmlAttributes.tabindex)) {
@@ -2170,20 +3363,22 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
     private removeHtmlAttributes(): void {
         if (this.htmlAttributes) {
             const keys: string[] = Object.keys(this.htmlAttributes);
-            for (let i: number = 0; i < keys.length && this.element.hasAttribute(keys[i as number]); i++) {
-                this.element.removeAttribute(keys[i as number]);
+            for (let i: number = 0; i < keys.length; i++) {
+                if (this.element.hasAttribute(keys[i as number])) {
+                    this.element.removeAttribute(keys[i as number]);
+                }
             }
         }
     }
 
     private removeAttributes(): void {
-        if (!this.enable) {
+        if (!this.enabled) {
             removeClass([this.element], classes.CLS_DISABLED);
         }
         if (this.enableRtl) {
             removeClass([this.element], classes.CLS_RTL);
         }
-        // if (this.readonly) {
+        // if (this.readOnly) {
         //     removeClass([this.element], classes.CLS_RTE_READONLY);
         // }
         if (this.element.style.width !== '') {
@@ -2203,6 +3398,9 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
         if (this.isDestroyed) {
             return;
         }
+        // UI extensions go first, in reverse order, while the toolbar, the
+        // editor events and EditorCore are still in place.
+        this.extensionManager.destroyUIExtensions();
         this.removeHtmlAttributes();
         this.removeAttributes();
         this.notify(events.destroy, {});
@@ -2213,27 +3411,33 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
         if (this.editorController) {
             this.editorController = null;
         }
-        if (this.linkModule) {
-            this.linkModule.destroy();
-            this.linkModule = null;
-        }
+        // Extension modules (link, image, table, code block, slash command) go
+        // before the core, like UI extensions.
+        this.extensionManager.destroyModules();
+        // Core command plugins listen for `destroyCore` and remove their own
+        // listeners when the core is destroyed.
         if (this.baseEditorCore) {
             this.baseEditorCore.destroy();
             this.baseEditorCore = null;
         }
-        this.imageModule.destroy();
-        this.tableModule.destroy();
         // Cancel any pending rAF and disconnect the observer in one step.
         this.unwireResizeObserver();
-        this.clearAutoSaveTimer();
+        this.clearChangeTimer();
+        // Clean up form support resources
+        if (this.valueContainer && this.element && this.element.contains(this.valueContainer)) {
+            this.element.removeChild(this.valueContainer);
+        }
+        this.valueContainer = null;
+        this.defaultValue = null;
         // Clear host reference
         this.editorHost = null;
-        this.isRTEFocused = false;
+        this.isEditorFocused = false;
         this.inputElement = null;
         this.localeObj = null;
         this.pendingChangeArgs = null;
-        this.autoSaveDebounced = null;
+        this.changeTimer = null;
         this.isInitialized = false;
+        this.isHeadlessEventsWired = false;
         if (this.element) {
             this.element.innerHTML = '';
         }
@@ -2435,22 +3639,13 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
         // Run reconciliation algorithm to detect adds, removes, reorders
         const operations: ToolbarItemUpdate[] = reconcileToolbarItems(newItems, oldItems);
 
-        // Apply operations via toolbar module
+        // Apply operations via toolbar module. No operations means the item IDs are
+        // unchanged, so there is nothing to update (re-adding them would be rejected
+        // as duplicates).
         if (this.toolbar) {
             try {
                 if (operations && operations.length > 0) {
-                    // Pass operations to toolbar for smart diffing
                     this.toolbar.updateToolbarItems(operations);
-                } else if (newItems && newItems.length === 0 && oldItems && oldItems.length > 0) {
-                    // No items remain - clear toolbar
-                    this.toolbar.updateToolbarItems([]);
-                } else if (newItems && newItems.length > 0) {
-                    // Fallback: wrap items as AddToolbarItem operations if reconciliation produced no ops
-                    const addOps: AddToolbarItem[] = [];
-                    for (let i: number = 0; i < newItems.length; i++) {
-                        addOps.push({ action: 'add', index: i, item: newItems[i as number] });
-                    }
-                    this.toolbar.updateToolbarItems(addOps);
                 }
             } catch (error) {
                 console.error(`EditorBase.reconcileToolbarItems: Failed to update toolbar items: ${error}`);
@@ -2514,7 +3709,8 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
                 fontColor: state.fontColor,
                 backgroundColor: state.backgroundColor,
                 fontSize: state.fontSize,
-                fontFamily: state.fontFamily
+                fontFamily: state.fontFamily,
+                lineHeight: state.lineHeight
             }
         };
         if (this.toolbarSettings && this.toolbarSettings.updatedToolbarStatus) {
@@ -2545,6 +3741,10 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
             this.notify(events.closeLinkDialog, {});
         } else if (type === 'InsertImage') {
             this.notify(events.closeImageDialog, {});
+        } else if (type === 'InsertVideo') {
+            this.notify(events.closeVideoDialog, {});
+        } else if (type === 'InsertAudio') {
+            this.notify(events.closeAudioDialog, {});
         } else if (type === 'InsertTable') {
             this.notify(events.closeTableDialog, {});
         }
@@ -2560,34 +3760,46 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
         if (this.imageModule && this.imageModule.dialog) {
             this.closeDialog(DialogType.InsertImage);
         }
+        if (this.videoModule && this.videoModule.dialog) {
+            this.closeDialog(DialogType.InsertVideo);
+        }
+        if (this.audioModule && this.audioModule.hasOpenDialog()) {
+            this.closeDialog(DialogType.InsertAudio);
+        }
         if (this.tableModule && this.tableModule.tableDialog) {
             this.closeDialog(DialogType.InsertTable);
         }
+        this.notify(events.closeCellPropertiesDialog, {});
     }
 
     private updatReadOnlyState(initialLoad?: boolean): void {
         if (!this.isInitialized || this.isDestroyed || !this.baseEditorCore || !this.inputElement) {
             return;
         }
-        if (this.readonly || !this.enable) {
+        // Read-only editors still allow selection and programmatic document updates.
+        this.wireHeadlessEditorEvents();
+        if (this.readOnly || !this.enabled) {
             this.unwireEvents();
-            this.unwireHeadlessEditorEvents();
         } else {
-            this.wireHeadlessEditorEvents();
             this.wireEvents();
         }
         if (!this.toolbarSettings || !this.toolbarSettings.enable || !this.toolbar) {
             return;
         }
-        if ((this.readonly || !this.enable) && this.toolbarSettings.enable && !isNOU(this.getToolbarElement())) {
+        if ((this.readOnly || !this.enabled) && this.toolbarSettings.enable && !isNOU(this.getToolbarElement())) {
             this.closeDialogDropdownandQuicktoolbars();
             this.toolbarModule.mainToolbar.getRenderer().enableToolbarItems(this.toolbarSettings.items as string[], false);
             this.toolbarModule.mainToolbar.getRenderer().ej2Toolbar.disable(true);
-        } else if (this.isRendered && !initialLoad && !this.readonly && this.enable &&
+            if (this.readOnly && this.enabled) {
+                this.toolbarModule.mainToolbar.getRenderer().ej2Toolbar.disable(false);
+                this.toolbarModule.mainToolbar.getRenderer().enableToolbarItems(['Print'], true);
+            }
+        } else if (this.isRendered && !initialLoad && !this.readOnly && this.enabled &&
             this.toolbarSettings.enable && !isNOU(this.getToolbarElement())) {
             this.toolbarModule.mainToolbar.getRenderer().enableToolbarItems(this.toolbarSettings.items as string[], true);
             this.toolbarModule.mainToolbar.getRenderer().ej2Toolbar.disable(false);
         }
+        this.notify('printToolbarRefresh', {});
     }
 }
 
@@ -2595,12 +3807,12 @@ export class RichTextEditorUI extends Component<HTMLElement> implements INotifyP
  * Configuration error raised when an invalid option is supplied to the
  * Rich Text Editor.
  */
-class RTEConfigurationError extends Error {
+class EditorConfigurationError extends Error {
     constructor(message: string) {
         super(message);
         this.name = 'RTEConfigurationError';
         // Ensure prototype chain is correct for instanceof checks
-        Object.setPrototypeOf(this, RTEConfigurationError.prototype);
+        Object.setPrototypeOf(this, EditorConfigurationError.prototype);
     }
 }
 
@@ -2617,7 +3829,7 @@ function assertValidValueFormat(valueFormat: string | null | undefined): void {
     if (valueFormat === undefined || valueFormat === null) {
         return;
     }
-    if (valueFormat !== 'html' && valueFormat !== 'json') {
-        throw new RTEConfigurationError('Invalid valueFormat. Allowed values are `html` or `json`.');
+    if (valueFormat !== 'html' && valueFormat !== 'json' && valueFormat !== 'markdown') {
+        throw new EditorConfigurationError('Invalid valueFormat. Allowed values are `html`, `json`, or `markdown`.');
     }
 }

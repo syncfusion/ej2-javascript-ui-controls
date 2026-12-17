@@ -931,8 +931,10 @@ export class TextBox extends Component<HTMLInputElement | HTMLTextAreaElement> i
         if (this.showClearButton) {
             this.clearButton = document.getElementsByClassName('e-clear-icon')[0] as HTMLElement;
         }
+        const hiddenTextarea: HTMLTextAreaElement | undefined = (this.element.tagName === 'INPUT' && this.multiline) ?
+            (this.textboxWrapper.container.getElementsByTagName('textarea')[0] as HTMLTextAreaElement) : undefined;
         if (this.element.tagName === 'INPUT' && this.multiline) {
-            detach(this.textboxWrapper.container.getElementsByTagName('textarea')[0]);
+            detach(hiddenTextarea);
             this.respectiveElement = this.element;
             this.element.removeAttribute('type');
         }
@@ -949,6 +951,16 @@ export class TextBox extends Component<HTMLInputElement | HTMLTextAreaElement> i
             floatLabelType: this.floatLabelType,
             properties: this.properties
         }, this.clearButton);
+        if (hiddenTextarea) {
+            Input.destroy({
+                element: hiddenTextarea,
+                floatLabelType: this.floatLabelType,
+                properties: this.properties
+            }, null);
+            if (hiddenTextarea.parentNode) {
+                hiddenTextarea.parentNode.removeChild(hiddenTextarea);
+            }
+        }
         if (this.element.tagName === 'EJS-TEXTBOX') {
             setValue('ej2_instances', null, this.element);
         }

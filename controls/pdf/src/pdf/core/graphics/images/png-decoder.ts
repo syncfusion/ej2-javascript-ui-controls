@@ -1,6 +1,6 @@
 import { _ImageDecoder } from './image-decoder';
 import { _PdfStream } from './../../base-stream';
-import { _PdfDictionary, _PdfName } from'./../../pdf-primitives';
+import { _PdfDictionary, _PdfName } from './../../pdf-primitives';
 import { _ImageFormat } from './../../enumerator';
 import { _bytesToString } from './../../utils';
 import { _DeflateStream } from './../../compression/deflate-stream';
@@ -1022,5 +1022,4 @@ enum _PngChunkTypes {
  *
  * @private
  */
-
 enum _PngFilterTypes { none, sub, up, average, paeth }

@@ -15,7 +15,7 @@ import {
 } from '../../common/utils/helper';
 import { createElement, getValue, extend, initializeTelemetryFeature, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { Alignment, LabelPosition } from '../../common/utils/enum';
-import { getPoint, isRotatedRectIntersect } from '../../common/utils/helper';
+import { getPoint, isRotatedRectIntersect, isPointInBreak } from '../../common/utils/helper';
 import { Axis } from '../../chart/axis/axis';
 
 /**
@@ -336,8 +336,8 @@ export class DataLabel {
         const argsFont: FontModel = <FontModel>(extend({}, getValue('properties', dataLabel.font), null, true));
         const isBubbleCanvasMode: boolean = this.chart.enableCanvas && series.type === 'Bubble';
         if (
-            (point.symbolLocations.length && point.symbolLocations[0]) ||
-            (series.type === 'BoxAndWhisker' && point.regions.length)
+            ((point.symbolLocations && point.symbolLocations.length && point.symbolLocations[0]) ||
+            (series.type === 'BoxAndWhisker' && point.regions.length)) && !isPointInBreak(point, series)
         ) {
             labelText = point.text !== null ? getLabelText(point, series, this.chart) : [];
             labelLength = labelText.length;

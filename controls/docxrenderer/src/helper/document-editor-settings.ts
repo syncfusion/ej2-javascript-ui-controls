@@ -30,6 +30,35 @@ export class DocumentEditorSettingsModel {
     };
 
     /**
+     * Specifies whether the host should use the optimized (cached per font) text measuring logic or the regular one.
+     * The renderer shares this value so the host can decide which measurer to create.
+     *
+     * @private
+     */
+    public get enableOptimizedTextMeasuring(): boolean {
+        return this.optimizedTextMeasuring;
+    }
+
+    public set enableOptimizedTextMeasuring(value: boolean) {
+        if (this.optimizedTextMeasuring === value) {
+            return;
+        }
+        this.optimizedTextMeasuring = value;
+        if (this.textMeasuringChanged) {
+            this.textMeasuringChanged(value);
+        }
+    }
+
+    private optimizedTextMeasuring: boolean = true;
+
+    /**
+     * Callback invoked by the renderer when `enableOptimizedTextMeasuring` changes, so the host can switch its measurer.
+     *
+     * @private
+     */
+    public textMeasuringChanged: (isOptimized: boolean) => void;
+
+    /**
      * @private
      */
     public showBookmarks: boolean = false;
@@ -83,6 +112,7 @@ export class DocumentEditorSettingsModel {
      * @private
      */
     public allowHyphensInBookmarkNames: boolean = false;
+
 }
 /**
  * Class DocumentSettings

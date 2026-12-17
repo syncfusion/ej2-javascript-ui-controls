@@ -9,18 +9,26 @@ import { DetachedObjectError, DocxError } from '../../core/errors/docx-error';
 import { WordDocument } from '../document/document';
 import { Paragraph, BlockContent } from '../document/paragraph';
 
+
 import { ParagraphAlignment } from '../document/alignment';
 import { visitParagraphsInDocumentOrder } from '../../core/registry/index';
 import { appendOpaqueComplexField, fieldInstructionKeyword, opaqueComplexFieldInstructionsInParagraph } from '../fields/index';
 import { Field } from '../fields/paragraph-field';
 import { stylesFor } from '../styles/index';
 import { providePictureCaptionAuthoring } from './caption-authoring-api';
-import { CAPTION_FORMAT_SWITCH, CAPTION_NUMBERING_FORMATS, CAPTION_POSITIONS, CaptionNumberingFormat as CaptionNf, CaptionPosition as CaptionPos, formatSequenceValue } from './caption-enums';
+import {
+    CAPTION_FORMAT_SWITCH,
+    CAPTION_NUMBERING_FORMATS,
+    CAPTION_POSITIONS,
+    CaptionPosition as CaptionPos,
+    formatSequenceValue
+} from './caption-enums';
 import { CaptionNumberingFormat as CaptionNumberingFormatValue, CaptionPosition as CaptionPositionValue } from './caption-enums';
 import { hostDocumentOf } from './caption-host';
 import { Picture } from './index';
 import { picturesInParagraph } from './index';
 import { ParagraphFormat } from '../document/paragraph-format';
+
 /** Built-in caption paragraph style id (`w:pStyle w:val="Caption"`). */
 const CAPTION_STYLE_ID: string = 'Caption';
 function assertEnumMember(label: string, value: string, allowed: ReadonlySet<string>): void {

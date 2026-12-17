@@ -11,16 +11,22 @@ import { createFontTableFont, parseFontTableFont, FontTableFont } from './font-t
 import { FeatureId } from '../../core/registry/feature-registry';
 const FONT_TABLE: FeatureId = featureId('font-table');
 /**
+ * Transitional font table relationship (ECMA-376-4 §9.2.5).
+ *
  * @private
- * Transitional font table relationship (ECMA-376-4 §9.2.5). */
+ */
 export const FONT_TABLE_RELATIONSHIP_TYPE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable';
 /**
+ * Strict font table relationship (ECMA-376-1 §11.3.5).
+ *
  * @private
- * Strict font table relationship (ECMA-376-1 §11.3.5). */
+ */
 export const STRICT_FONT_TABLE_RELATIONSHIP_TYPE: string = 'http://purl.oclc.org/ooxml/officeDocument/relationships/fontTable';
 /**
+ * ECMA-376-1 §11.3.5 Font Table content type.
+ *
  * @private
- * ECMA-376-1 §11.3.5 Font Table content type. */
+ */
 export const FONT_TABLE_CONTENT_TYPE: string = 'application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml';
 /**
  * @private
@@ -280,17 +286,19 @@ function loadFontTablePart(part: PackagePart | undefined): FontTablePart {
 }
 let fontTableRegistered: boolean = false;
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetFontTableFeatureForTests(): void {
     fontTableRegistered = false;
 }
 /**
+ * Register the font table package-part handler. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register the font table package-part handler. Idempotent.
  */
 export function registerFontTableFeature(): void {
     if (fontTableRegistered) {

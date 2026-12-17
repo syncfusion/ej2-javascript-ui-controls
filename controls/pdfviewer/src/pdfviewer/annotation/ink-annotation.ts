@@ -1,14 +1,17 @@
+import { setSerializedMember } from './annotation-contracts';
 import { InkAnnotationSettings } from './../pdfviewer';
-import { AllowedInteraction, IAnnotation, IPoint, IRect, ISize, PdfViewer } from '../index';
+import { AllowedInteraction, AnnotationsSettings, IAnnotationItem, AnnotBoundsBase, IFreeTextAnnotation, PdfComment, IPoint, PdfReview, IRect, ISize, PdfViewer, Layer } from '../index';
 import { PdfViewerBase, IPageAnnotations } from '../index';
 import { PdfAnnotationBaseModel, PdfBoundsModel, PdfFormFieldBaseModel } from '../drawing/pdf-annotation-model';
 import { PdfAnnotationBase } from '../drawing/pdf-annotation';
-import { AnnotationSelectorSettingsModel, InkAnnotationSettingsModel } from '../pdfviewer-model';
-import { splitArrayCollection, processPathData, getPathString, PointModel, PathElement } from './../ej2-drawings/index';
-import { Browser, isNullOrUndefined } from '@syncfusion/ej2-base';
+import { AnnotationSelectorSettingsModel, InkAnnotationSettingsModel, AnnotationSettingsModel } from '../pdfviewer-model';
+import { splitArrayCollection, processPathData, getPathString, PointModel, PathElement, PathSegment } from './../ej2-drawings/index';
+import { Browser, isNullOrUndefined, extend } from '@syncfusion/ej2-base';
 import { cloneObject } from '../drawing/drawing-util';
 import { resolveAppearanceImage } from './appearance-util';
 import { AnnotationStatus } from '../base/pdfviewer-utlis';
+import { PositionChange } from '../drawing/tools';
+import { InkSignatureAnnotation, PopupAnnotationBase } from '../pdf-base/index';
 import { DrawingElement } from '../ej2-drawings';
 
 /**
@@ -39,28 +42,49 @@ type InkPathPoint = { command: string; x: number; y: number };
 /**
  * @hidden
  */
-export interface IInkAnnotation extends IAnnotation {
+export interface IInkAnnotation extends IAnnotationItem {
     id: string,
-    bounds: any;
+    bounds: PdfBoundsModel;
     pageIndex: number,
     data: string,
-    customData: object,
     thickness: number,
     notes: string,
-    isPrint: boolean,
-    allowedInteractions: AllowedInteraction[],
     isLocked?: boolean,
     initialZoom?: number,
-    enableInkHighlight?: boolean
     hasPdfAppearance?: boolean;
     templateAppearanceImage?: HTMLImageElement;
     templateAppearanceId?: string;
     isAppearanceStale?: boolean;
+    enableInkHighlight?: boolean
+    layer?: string;
 }
 export class InkAnnotation {
     private pdfViewer: PdfViewer;
     private pdfViewerBase: PdfViewerBase;
-    public newObject: any = [];
+    private _currentStrokePoints: number[] = [];
+
+    /**
+     * @deprecated - This API is obsolete. Use `currentStrokePoints` instead.
+     */
+    public get newObject(): any {
+        return this._currentStrokePoints;
+    }
+
+    public set newObject(value: any) {
+        this._currentStrokePoints = value as number[];
+    }
+
+    /**
+     * Gets or sets the points of the ink stroke that is being drawn.
+     */
+    public get currentStrokePoints(): number[] {
+        return this._currentStrokePoints;
+    }
+
+    public set currentStrokePoints(value: number[]) {
+        this._currentStrokePoints = value;
+    }
+
     /**
      * @private
      */
@@ -76,7 +100,7 @@ export class InkAnnotation {
     /**
      * @private
      */
-    public inkAnnotationindex: any = [];
+    public inkAnnotationindex: number[] = [];
     /**
      * @private
      */
@@ -232,7 +256,7 @@ export class InkAnnotation {
                 }
             } else {
                 this.outputString = '';
-                this.newObject = [];
+                this.currentStrokePoints = [];
                 this.pdfViewerBase.isToolbarInkClicked = false;
                 this.pdfViewer.tool = '';
                 this.inkPathDataCollection = [];
@@ -246,7 +270,7 @@ export class InkAnnotation {
 
     /**
      * @private
-     * @returns {any} - any
+     * @returns {string} - the zoom-scaled path data string
      */
     public updateInkDataWithZoom(): string {
         let updatedPathData: string = '';
@@ -265,13 +289,13 @@ export class InkAnnotation {
         return updatedPathData;
     }
 
-    private updatePathDataWithZoom(pathData: any, pathZoomFactor: number): string {
+    private updatePathDataWithZoom(pathData: string, pathZoomFactor: number): string {
         let pathString: string = '';
         const zoom: number = this.pdfViewerBase.getZoomFactor();
         const collectionData: Object[] = processPathData(pathData);
         const csData: Object[] = splitArrayCollection(collectionData);
         for (let j: number = 0; j < csData.length; j++) {
-            const pathValue: any = csData[parseInt(j.toString(), 10)];
+            const pathValue: PathSegment = csData[parseInt(j.toString(), 10)] as PathSegment;
             pathString += pathValue.command + pathValue.x * (zoom / pathZoomFactor) + ',' + pathValue.y * (zoom / pathZoomFactor) + ' ';
         }
         return pathString;
@@ -282,7 +306,7 @@ export class InkAnnotation {
      * @returns {void}
      */
     public storePathData(): void {
-        this.convertToPath(this.newObject);
+        this.convertToPath(this.currentStrokePoints);
         // Snapshot the previous stroke's geometry and the settings that
         // paint it. Between mouseUp (which calls storePathData) and the
         // next addInk, this.outputString is the ONLY available source of
@@ -309,16 +333,16 @@ export class InkAnnotation {
                 strokeColor: this.drawingSessionSettings.strokeColor
             }
             : null;
-        this.newObject = [];
+        this.currentStrokePoints = [];
     }
 
     /**
-     * @param {any} position - It describes about the position of the annotation
+     * @param {PositionChange} position - It describes about the position of the annotation
      * @param {number} pageIndex - It describes about the page index value
      * @private
      * @returns {void}
      */
-    public drawInkInCanvas(position: any, pageIndex: number): void {
+    public drawInkInCanvas(position: PositionChange, pageIndex: number): void {
         if (this.pdfViewer.magnificationModule && this.pdfViewer.magnificationModule.isPinchZoomed && this.pdfViewer.toolbarModule) {
             this.pdfViewer.toolbarModule.addInkAnnotation();
             return;
@@ -341,7 +365,7 @@ export class InkAnnotation {
         // releasing the mouse) cannot alter the in-progress annotation's
         // committed properties. Subsequent strokes do not re-capture because
         // newObject.length is non-zero.
-        if (this.newObject.length === 0) {
+        if (this.currentStrokePoints.length === 0) {
             const sessionSettings: InkAnnotationSettingsModel = this.pdfViewer.inkAnnotationSettings;
             this.drawingSessionSettings = {
                 enableInkHighlight: !!(sessionSettings && sessionSettings.enableInkHighlight),
@@ -360,11 +384,11 @@ export class InkAnnotation {
         // would operate on stale coordinates) and reset the in-progress
         // state so the next stroke starts fresh. Matches the behaviour of
         // other tools that don't survive a zoom change mid-action.
-        const zoomChanged: boolean = this.newObject.length > 0 &&
+        const zoomChanged: boolean = this.currentStrokePoints.length > 0 &&
             this.inkAnnotationInitialZoom !== null &&
             Math.abs(this.inkAnnotationInitialZoom - zoom) > 0.001;
         if (zoomChanged) {
-            this.newObject = [];
+            this.currentStrokePoints = [];
             this.outputString = '';
             this.inkPathDataCollection = [];
             // Drop the pending snapshot too: its path coordinates are in
@@ -399,6 +423,10 @@ export class InkAnnotation {
         } else {
             canvas = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', pageIndex);
         }
+        if (enableInkHighlight && canvas) {
+            canvas.style.zIndex = '3';
+            canvas.style.pointerEvents = 'none';
+        }
         const context: CanvasRenderingContext2D = (canvas as HTMLCanvasElement).getContext('2d');
         const thickness: number = this.pdfViewer.inkAnnotationSettings.thickness ? this.pdfViewer.inkAnnotationSettings.thickness : 1;
         const opacity: number = !isNullOrUndefined(this.pdfViewer.inkAnnotationSettings.opacity) ?
@@ -416,8 +444,8 @@ export class InkAnnotation {
         // "stamps" at high thickness / low opacity, while preserving
         // committed annotations and avoiding the full-canvas flicker of the
         // earlier renderAnnotations approach.
-        const isFirstStroke: boolean = this.newObject.length === 0;
-        if (!isFirstStroke && this.newObject.length >= 4) {
+        const isFirstStroke: boolean = this.currentStrokePoints.length === 0;
+        if (!isFirstStroke && this.currentStrokePoints.length >= 4) {
             const region: IRect = this.getInProgressStrokeBounds();
             if (region && region.width > 0 && region.height > 0) {
                 // clearRect runs under the DPR-only transform set above
@@ -475,11 +503,11 @@ export class InkAnnotation {
             // Stroke the full cumulative path once. lineJoin = 'round' makes
             // adjacent segments blend continuously so the visible stroke is a
             // single smooth curve with a single alpha application.
-            if (this.newObject.length >= 2) {
-                context.moveTo(this.newObject[0], this.newObject[1]);
-                for (let i: number = 2; i < this.newObject.length; i += 2) {
-                    context.lineTo(this.newObject[parseInt(i.toString(), 10)],
-                                   this.newObject[parseInt((i + 1).toString(), 10)]);
+            if (this.currentStrokePoints.length >= 2) {
+                context.moveTo(this.currentStrokePoints[0], this.currentStrokePoints[1]);
+                for (let i: number = 2; i < this.currentStrokePoints.length; i += 2) {
+                    context.lineTo(this.currentStrokePoints[parseInt(i.toString(), 10)],
+                                   this.currentStrokePoints[parseInt((i + 1).toString(), 10)]);
                 }
                 context.lineTo(position.currentPosition.x, position.currentPosition.y);
                 context.stroke();
@@ -487,7 +515,7 @@ export class InkAnnotation {
         }
         context.closePath();
         this.pdfViewerBase.prevPosition = position.currentPosition;
-        this.newObject.push(position.currentPosition.x, position.currentPosition.y);
+        this.currentStrokePoints.push(position.currentPosition.x, position.currentPosition.y);
         this.currentPageNumber = pageIndex.toString();
     }
 
@@ -507,16 +535,16 @@ export class InkAnnotation {
      * than two points have been accumulated.
      */
     private getInProgressStrokeBounds(): IRect | null {
-        if (!this.newObject || this.newObject.length < 4) {
+        if (!this.currentStrokePoints || this.currentStrokePoints.length < 4) {
             return null;
         }
-        let minX: number = this.newObject[0];
-        let minY: number = this.newObject[1];
+        let minX: number = this.currentStrokePoints[0];
+        let minY: number = this.currentStrokePoints[1];
         let maxX: number = minX;
         let maxY: number = minY;
-        for (let i: number = 2; i < this.newObject.length; i += 2) {
-            const x: number = this.newObject[parseInt(i.toString(), 10)];
-            const y: number = this.newObject[parseInt((i + 1).toString(), 10)];
+        for (let i: number = 2; i < this.currentStrokePoints.length; i += 2) {
+            const x: number = this.currentStrokePoints[parseInt(i.toString(), 10)];
+            const y: number = this.currentStrokePoints[parseInt((i + 1).toString(), 10)];
             if (x < minX) { minX = x; }
             if (x > maxX) { maxX = x; }
             if (y < minY) { minY = y; }
@@ -566,10 +594,10 @@ export class InkAnnotation {
      * no-op.
      *
      * @private
-     * @param {any} context - The canvas 2D context. The caller has already
+     * @param {CanvasRenderingContext2D} context - The canvas 2D context. The caller has already
      * set the DPR-only transform; this helper just strokes inside the
      * existing clip (if any).
-     * @param {any} region - The dirty region in page coordinates (CSS px).
+     * @param {IRect} region - The dirty region in page coordinates (CSS px).
      * @returns {void}
      */
     private restorePreviousStroke(context: CanvasRenderingContext2D, region: IRect): void {
@@ -676,52 +704,57 @@ export class InkAnnotation {
      *
      * @private
      * @param {HTMLCanvasElement} canvas - The canvas to repaint onto.
-     * @param {any} region - The cleared region in canvas coordinates.
+     * @param {IRect} region - The cleared region in canvas coordinates.
      * @param {number} pageIndex - The page being repainted.
      * @param {boolean} isBlendCanvas - True when canvas is the blend canvas.
      * @returns {void}
      */
-    private repaintIntersectingAnnotations(canvas: HTMLCanvasElement, region: any, pageIndex: number,
+    private repaintIntersectingAnnotations(canvas: HTMLCanvasElement, region: IRect, pageIndex: number,
                                            isBlendCanvas: boolean): void {
         const pageObjects: (PdfAnnotationBaseModel)[] = this.pdfViewer.drawing.getPageObjects(pageIndex);
-        if (!pageObjects || pageObjects.length === 0) {
-            return;
+        if (pageObjects && pageObjects.length > 0) {
+            const intersectingWrappers: DrawingElement[] = [];
+            for (let i: number = 0; i < pageObjects.length; i++) {
+                const obj: PdfAnnotationBaseModel = pageObjects[parseInt(i.toString(), 10)];
+                if (!obj || !obj.id) {
+                    continue;
+                }
+                const isFH: boolean = obj.enableInkHighlight === true ||
+                    (obj.shapeAnnotationType === 'Ink' &&
+                    !isNullOrUndefined(obj.subject) &&
+                    /Free\s*Hand\s*Highlight/i.test(obj.subject));
+                // Canvas-mode filter: exclude wrappers that don't belong on this
+                // canvas. An FH wrapper drawn onto the annotation canvas would
+                // darken the page text; a non-FH wrapper drawn onto the blend
+                // canvas would render on a multiply-blended layer that doesn't
+                // apply to it.
+                if (isBlendCanvas && !isFH) {
+                    continue;
+                }
+                if (!isBlendCanvas && isFH) {
+                    continue;
+                }
+                const nameTable: Record<string, PdfAnnotationBaseModel | PdfFormFieldBaseModel> = this.pdfViewer.nameTable;
+                const wrapper: DrawingElement = nameTable[obj.id] ? (nameTable[obj.id] as PdfAnnotationBaseModel).wrapper : null;
+                if (!wrapper) {
+                    continue;
+                }
+                if (!this.annotationWrapperIntersectsRegion(wrapper, region)) {
+                    continue;
+                }
+                intersectingWrappers.push(wrapper);
+            }
+            if (intersectingWrappers.length > 0) {
+                this.pdfViewer.drawing.repaintAnnotations(canvas, intersectingWrappers);
+            }
         }
-        const intersectingWrappers: DrawingElement[] = [];
-        for (let i: number = 0; i < pageObjects.length; i++) {
-            const obj: PdfAnnotationBaseModel = pageObjects[parseInt(i.toString(), 10)];
-            if (!obj || !obj.id) {
-                continue;
-            }
-            const isFH: boolean = obj.enableInkHighlight === true ||
-                (obj.shapeAnnotationType === 'Ink' &&
-                 !isNullOrUndefined(obj.subject) &&
-                 /Free\s*Hand\s*Highlight/i.test(obj.subject));
-            // Canvas-mode filter: exclude wrappers that don't belong on this
-            // canvas. An FH wrapper drawn onto the annotation canvas would
-            // darken the page text; a non-FH wrapper drawn onto the blend
-            // canvas would render on a multiply-blended layer that doesn't
-            // apply to it.
-            if (isBlendCanvas && !isFH) {
-                continue;
-            }
-            if (!isBlendCanvas && isFH) {
-                continue;
-            }
-            const nameTable: Record<string, PdfAnnotationBaseModel | PdfFormFieldBaseModel> = this.pdfViewer.nameTable;
-            const wrapper: DrawingElement = nameTable[obj.id] ? (nameTable[obj.id] as PdfAnnotationBaseModel).wrapper : null;
-            if (!wrapper) {
-                continue;
-            }
-            if (!this.annotationWrapperIntersectsRegion(wrapper, region)) {
-                continue;
-            }
-            intersectingWrappers.push(wrapper);
+        // Text Markup Highlight annotations are drawn onto _blendAnnotationsIntoCanvas_
+        // by TextMarkupAnnotation, not through Drawing.getPageObjects. Restore only
+        // the ones inside the cleared region, without touching the canvas transform
+        // or the in-progress Freehand Highlight stroke.
+        if (isBlendCanvas && this.pdfViewer.annotation && this.pdfViewer.annotation.textMarkupAnnotationModule) {
+            this.pdfViewer.annotation.textMarkupAnnotationModule.restoreHighlightsInRegion(pageIndex, canvas, region);
         }
-        if (intersectingWrappers.length === 0) {
-            return;
-        }
-        this.pdfViewer.drawing.repaintAnnotations(canvas, intersectingWrappers);
     }
 
     /**
@@ -735,8 +768,8 @@ export class InkAnnotation {
      * gets redrawn.
      *
      * @private
-     * @param {any} wrapper - The annotation wrapper to test.
-     * @param {any} region - The cleared region in canvas coordinates.
+     * @param {DrawingElement} wrapper - The annotation wrapper to test.
+     * @param {IRect} region - The cleared region in canvas coordinates.
      * @returns {boolean} - True if the wrapper intersects the region.
      */
     private annotationWrapperIntersectsRegion(wrapper: DrawingElement, region: IRect): boolean {
@@ -761,11 +794,11 @@ export class InkAnnotation {
     }
 
     /**
-     * @param {any} position - It describes about the position of the annotation
+     * @param {PositionChange} position - It describes about the position of the annotation
      * @private
      * @returns {void}
      */
-    public addEraserPath(position: any): void {
+    public addEraserPath(position: PositionChange): void {
         this.eraserPath.push({ x: position.currentPosition.x, y: position.currentPosition.y });
     }
 
@@ -779,15 +812,15 @@ export class InkAnnotation {
      */
     public drawEraserPreview(pageIndex: number, eraserSize: number): void {
         const ratio: number = this.pdfViewerBase.getWindowDevicePixelRatio();
-        const canvas: any = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', pageIndex);
-        const context: any = canvas.getContext('2d');
+        const canvas: HTMLElement = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', pageIndex);
+        const context: CanvasRenderingContext2D = (canvas as HTMLCanvasElement).getContext('2d');
         context.setTransform(ratio, 0, 0, ratio, 0, 0);
         context.beginPath();
         context.lineJoin = 'round';
         context.lineCap = 'round';
         context.lineWidth = eraserSize;
         context.strokeStyle = '#D3D3D333';
-        const pts: any = this.eraserPath;
+        const pts: PointModel[] = this.eraserPath;
         if (pts.length > 0) {
             context.moveTo(pts[0].x, pts[0].y);
             for (let i: number = 1; i < pts.length; i++) {
@@ -800,7 +833,7 @@ export class InkAnnotation {
         this.eraserPreviewPageIndex = pageIndex;
     }
 
-    private convertToPath(newObject: any): void {
+    private convertToPath(newObject: number[]): void {
         this.movePath(newObject[0], newObject[1]);
         this.linePath(newObject[0], newObject[1]);
         for (let n: number = 2; n < newObject.length; n = n + 2) {
@@ -823,12 +856,12 @@ export class InkAnnotation {
     /**
      * @param {number} pageNumber - It describes about the page number
      * @private
-     * @returns {any} - any
+     * @returns {PdfAnnotationBaseModel} - the created ink annotation
      */
-    public addInk(pageNumber?: number): any {
+    public addInk(pageNumber?: number): PdfAnnotationBaseModel {
         this.outputString = this.updateInkDataWithZoom();
-        const currentBounds: any = this.calculateInkSize(this.outputString);
-        let annot: any;
+        const currentBounds: PdfBoundsModel = this.calculateInkSize(this.outputString);
+        let annot: PdfAnnotationBaseModel;
         if (this.pdfViewerBase.isToolbarInkClicked) {
             const annotationName: string = this.pdfViewer.annotation.createGUID();
             const modifiedDate: string = this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTime();
@@ -876,9 +909,12 @@ export class InkAnnotation {
                 this.pdfViewer.annotationSettings.customData : this.pdfViewer.inkAnnotationSettings.customData ?
                     this.pdfViewer.inkAnnotationSettings.customData : null;
             const isPrint: boolean = this.pdfViewer.inkAnnotationSettings.isPrint;
-            const allowedInteractions: any = this.pdfViewer.inkAnnotationSettings.allowedInteractions ?
+            const allowedInteractions: AllowedInteraction[] = this.pdfViewer.inkAnnotationSettings.allowedInteractions ?
                 this.pdfViewer.inkAnnotationSettings.allowedInteractions : this.pdfViewer.annotationSettings.allowedInteractions;
-            const annotationSettings: any = this.pdfViewer.annotationModule.updateAnnotationSettings(this.pdfViewer.inkAnnotationSettings);
+            // Copy the settings so per-annotation changes (e.g. lock) never mutate the viewer-level defaults.
+            const annotationSettings: AnnotationSettingsModel = this.pdfViewer.annotationSettings ?
+                extend({}, this.pdfViewer.annotationSettings, null, true) as AnnotationSettingsModel :
+                this.pdfViewer.annotationModule.updateAnnotationSettings(this.pdfViewer.inkAnnotationSettings as InkSignatureAnnotation);
             if (isLock) {
                 annotationSettings.isLock = true;
             }
@@ -888,13 +924,14 @@ export class InkAnnotation {
                 author: author, subject: subject, notes: '',
                 review: { state: '', stateModel: '', modifiedDate: modifiedDate, author: author },
                 annotationSelectorSettings: this.getSelector('Ink', ''), modifiedDate: modifiedDate, annotationSettings: annotationSettings,
-                isPrint: isPrint, allowedInteractions: allowedInteractions, isCommentLock: false, isLocked: isLock
+                isPrint: isPrint, allowedInteractions: allowedInteractions, isCommentLock: false, isLocked: isLock,
+                layer: this.getLayerIdForInk()
                 // enableInkHighlight is intentionally NOT on annot (PdfAnnotationBaseModel
                 // is a strict EJ2 base interface and does not allow extra properties).
                 // The flag is propagated only onto annotObject below (IInkAnnotation),
                 // which is what gets stored in the in-memory collection and read by
                 // renderExistingInkSignature to route the stroke to the blend canvas.
-            };
+            } as PdfAnnotationBaseModel;
             const annotObject: IInkAnnotation = {
                 id: 'ink' + this.pdfViewerBase.inkCount, bounds: { x: currentBounds.x, y: currentBounds.y, width: currentBounds.width, height: currentBounds.height }, pageIndex: pageIndex, data: this.outputString, customData: customData,
                 shapeAnnotationType: 'Ink', opacity: opacity, strokeColor: strokeColor, thickness: thickness, annotName: annotationName, comments: [],
@@ -903,7 +940,7 @@ export class InkAnnotation {
                 annotationSelectorSettings: this.getSelector('Ink', ''), modifiedDate: modifiedDate, annotationSettings: annotationSettings,
                 isPrint: isPrint, allowedInteractions: allowedInteractions, isCommentLock: false,
                 isLocked: isLock, status: AnnotationStatus.NewlyAdded, initialZoom: this.inkAnnotationInitialZoom,
-                enableInkHighlight: enableInkHighlight
+                enableInkHighlight: enableInkHighlight, layer: this.getLayerIdForInk()
             };
             const annotation: PdfAnnotationBaseModel = this.pdfViewer.add(annot as PdfAnnotationBase);
             // R-18 / Phase 2 Fix 7: Freehand Highlight lifecycle — the marker
@@ -942,13 +979,18 @@ export class InkAnnotation {
             if (enableInkHighlight && annotation) {
                 annotation.enableInkHighlight = true;
             }
-            const bounds: any = { left: annot.bounds.x, top: annot.bounds.y, width: annot.bounds.width, height: annot.bounds.height };
-            const settings: any = {
+            const bounds: PdfBoundsModel = { left: annot.bounds.x, top: annot.bounds.y, width: annot.bounds.width,
+                height: annot.bounds.height };
+            const settings: AnnotationsSettings & { data: string } = {
                 opacity: annot.opacity, strokeColor: annot.strokeColor, thickness: annot.thickness, modifiedDate: annot.modifiedDate,
                 width: annot.bounds.width, height: annot.bounds.height, data: this.outputString
             };
             this.pdfViewerBase.inkCount++;
-            const commentsDivid: string = this.pdfViewer.annotation.stickyNotesAnnotationModule.addComments('ink', (annot.pageIndex + 1), annot.shapeAnnotationType, undefined, annot.subject);
+            const commentsDivid: string = this.pdfViewer.annotation.stickyNotesAnnotationModule.addComments('ink',
+                                                                                                            (annot.pageIndex + 1), annot.
+                                                                                                                shapeAnnotationType,
+                                                                                                            undefined,
+                                                                                                            annot.subject);
             if (commentsDivid) {
                 const commentElement: HTMLElement = (this.pdfViewer.element as HTMLElement).querySelector('[id="' + commentsDivid + '"]');
                 if (commentElement) {
@@ -961,7 +1003,7 @@ export class InkAnnotation {
             this.pdfViewer.fireAnnotationAdd(annot.pageIndex, annot.annotName, 'Ink', bounds, settings);
             if (this.pdfViewerBase.isInkAdded) {
                 this.outputString = '';
-                this.newObject = [];
+                this.currentStrokePoints = [];
                 this.inkPathDataCollection = [];
             }
             // Clear the drawing-session snapshot so the next addInk() reads
@@ -981,6 +1023,21 @@ export class InkAnnotation {
     }
 
     /**
+     * Returns the identifier of the layer that is set on the ink annotation
+     * settings.
+     *
+     * @private
+     * @returns {string} The layer identifier; an empty string when no layer is set.
+     */
+    private getLayerIdForInk(): string {
+        const layer: Layer = this.pdfViewer.inkAnnotationSettings ? this.pdfViewer.inkAnnotationSettings.layer : null;
+        if (isNullOrUndefined(layer)) {
+            return '';
+        }
+        return typeof layer === 'string' ? layer : (isNullOrUndefined(layer.layerId) ? '' : layer.layerId);
+    }
+
+    /**
      * @private
      * @returns {void}
      */
@@ -994,14 +1051,14 @@ export class InkAnnotation {
     }
     public saveInkSignature(): string {
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_ink');
-        const annotations: Array<any> = [];
+        const annotations: IInkAnnotation[][] = [];
         for (let j: number = 0; j < this.pdfViewerBase.pageCount; j++) {
             annotations[parseInt(j.toString(), 10)] = [];
         }
         if (storeObject && !this.pdfViewer.annotationSettings.skipDownload) {
             let annotationCollection: IPageAnnotations[] = JSON.parse(JSON.stringify(storeObject)) as IPageAnnotations[];
             for (let i: number = 0; i < annotationCollection.length; i++) {
-                let newArray: any[] = [];
+                let newArray: IInkAnnotation[] = [];
                 const pageAnnotationObject: IPageAnnotations = annotationCollection[parseInt(i.toString(), 10)];
                 if (pageAnnotationObject) {
                     for (let z: number = 0; pageAnnotationObject.annotations.length > z; z++) {
@@ -1015,15 +1072,16 @@ export class InkAnnotation {
                         const strokeColorString: string = pageAnnotationObject.annotations[parseInt(z.toString(), 10)].strokeColor;
                         pageAnnotationObject.annotations[parseInt(z.toString(), 10)].strokeColor =
                          JSON.stringify(this.pdfViewerBase.signatureModule.getRgbCode(strokeColorString));
-                        pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds =
-                         JSON.stringify(this.pdfViewer.annotation.
-                             getInkBounds(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds,
-                                          pageAnnotationObject.pageIndex));
-                        const collectionData: any = processPathData(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].data);
+                        setSerializedMember((pageAnnotationObject.annotations[parseInt(z.toString(), 10)] as IInkAnnotation), 'bounds',
+                                            JSON.stringify(this.pdfViewer.annotation.getInkBounds(
+                                                (pageAnnotationObject.annotations[parseInt(z.toString(), 10)] as IInkAnnotation)
+                                                    .bounds as IRect, pageAnnotationObject.pageIndex)));
+                        const collectionData: Object[] = processPathData(
+                            (pageAnnotationObject.annotations[parseInt(z.toString(), 10)] as IInkAnnotation).data);
                         const csData: Object[] = splitArrayCollection(collectionData);
-                        pageAnnotationObject.annotations[parseInt(z.toString(), 10)].data = JSON.stringify(csData);
+                        (pageAnnotationObject.annotations[parseInt(z.toString(), 10)] as IInkAnnotation).data = JSON.stringify(csData);
                     }
-                    newArray = pageAnnotationObject.annotations;
+                    newArray = pageAnnotationObject.annotations as IInkAnnotation[];
                 }
                 annotations[pageAnnotationObject.pageIndex] = newArray;
             }
@@ -1034,13 +1092,13 @@ export class InkAnnotation {
 
     /**
      * @param {number} pageNumber - It describes about the page number value
-     * @param {any} annotationBase - It describes about the annotation base
+     * @param {IInkAnnotation} annotationBase - It describes about the annotation base
      * @private
      * @returns {void}
      */
-    public addInCollection(pageNumber: number, annotationBase: any): void {
+    public addInCollection(pageNumber: number, annotationBase: IInkAnnotation): void {
         if (annotationBase) {
-            const pageAnnotations: any[] = this.getAnnotations(pageNumber, null);
+            const pageAnnotations: IInkAnnotation[] = this.getAnnotations(pageNumber, null);
             if (pageAnnotations) {
                 pageAnnotations.push(annotationBase);
             }
@@ -1051,9 +1109,9 @@ export class InkAnnotation {
     /**
      * @private
      * @param {string} data - data
-     * @returns {any} - points
+     * @returns {PdfBoundsModel} - points
      */
-    public calculateInkSize(data: string): any {
+    public calculateInkSize(data: string): PdfBoundsModel {
         let minimumX: number = -1;
         let minimumY: number = -1;
         let maximumX: number = -1;
@@ -1061,15 +1119,15 @@ export class InkAnnotation {
         const collectionData: Object[] = processPathData(data);
         const zoomvalue: number = this.pdfViewerBase.getZoomFactor();
         for (let k: number = 0; k < collectionData.length; k++) {
-            const val: any = collectionData[parseInt(k.toString(), 10)];
+            const val: PathSegment = collectionData[parseInt(k.toString(), 10)] as PathSegment;
             if (minimumX === -1) {
-                minimumX = (val['x']);
-                maximumX = (val['x']);
-                minimumY = (val['y']);
-                maximumY = (val['y']);
+                minimumX = val.x;
+                maximumX = val.x;
+                minimumY = val.y;
+                maximumY = val.y;
             } else {
-                const point1: any = (val['x']);
-                const point2: any = (val['y']);
+                const point1: number = val.x;
+                const point2: number = val.y;
                 if (minimumX >= point1) {
                     minimumX = point1;
                 }
@@ -1096,7 +1154,7 @@ export class InkAnnotation {
     }
 
     /**
-     * @param {any} annotationCollection - It describes about the annotation collection
+     * @param {InkSignatureAnnotation[]} annotationCollection - It describes about the annotation collection
      * @param {number} pageIndex - page index value
      * @param {boolean} isImport - It ensures whether the isImport is true or not
      * @param {boolean} isAnnotOrderAction - It ensures whether the isAnnotOrderAction is true or not
@@ -1104,8 +1162,8 @@ export class InkAnnotation {
      * @private
      * @returns {void}
      */
-    public renderExistingInkSignature(annotationCollection: any, pageIndex: number, isImport: boolean, isAnnotOrderAction?: boolean,
-                                      isLastAnnot?: boolean): void {
+    public renderExistingInkSignature(annotationCollection: InkSignatureAnnotation[], pageIndex: number, isImport: boolean,
+                                      isAnnotOrderAction?: boolean, isLastAnnot?: boolean): void {
         let annot: PdfAnnotationBaseModel;
         let isinkAnnotationAdded: boolean = false;
         if (!isImport) {
@@ -1121,24 +1179,24 @@ export class InkAnnotation {
                 this.inkAnnotationindex.push(pageIndex);
             }
             for (let n: number = 0; n < annotationCollection.length; n++) {
-                const currentAnnotation: any = annotationCollection[parseInt(n.toString(), 10)];
+                const currentAnnotation: InkSignatureAnnotation = annotationCollection[parseInt(n.toString(), 10)];
                 if (currentAnnotation) {
-                    let data: any = currentAnnotation.PathData;
+                    let data: string = currentAnnotation.PathData;
                     if (isImport && data) {
-                        if (typeof (data) === 'object' && data.length > 1) {
-                            data = getPathString(data);
+                        if (typeof (data) === 'object' && (data as string[]).length > 1) {
+                            data = getPathString(data as Object[]);
                         } else {
-                            if (!(currentAnnotation.IsPathData || (data.split('command').length <= 1))) {
+                            if (!(currentAnnotation.IsPathData || (data as string).split('command').length <= 1)) {
                                 data = getPathString(JSON.parse(data));
                             }
                         }
                     }
                     this.outputString = data;
-                    const calculateInkPosition: any = this.calculateInkSize(this.outputString);
+                    const calculateInkPosition: PdfBoundsModel = this.calculateInkSize(this.outputString);
                     this.outputString = '';
                     let rectDiff: number = 0;
                     let rectDifference: number = 1;
-                    const bounds: any = currentAnnotation.Bounds;
+                    const bounds: AnnotBoundsBase & IRect = currentAnnotation.Bounds as AnnotBoundsBase & IRect;
                     if (calculateInkPosition) {
                         if (calculateInkPosition.height < 1) {
                             rectDiff = bounds.Height ? bounds.Height : bounds.height;
@@ -1154,7 +1212,11 @@ export class InkAnnotation {
                     const currentHeight: number = bounds.Height ? bounds.Height - (rectDifference - 1) :
                         bounds.height - (rectDifference - 1);
                     let isLock: boolean = currentAnnotation.AnnotationSettings ? currentAnnotation.AnnotationSettings.isLock : false;
-                    const selectorSettings: any = currentAnnotation.AnnotationSelectorSettings ? typeof (currentAnnotation.AnnotationSelectorSettings) === 'string' ? JSON.parse(currentAnnotation.AnnotationSelectorSettings) : currentAnnotation.AnnotationSelectorSettings : this.getSelector(currentAnnotation, 'Ink');
+                    const selectorSettings: AnnotationSelectorSettingsModel = currentAnnotation.AnnotationSelectorSettings
+                        ? typeof (currentAnnotation.AnnotationSelectorSettings) === 'string'
+                            ? JSON.parse(currentAnnotation.AnnotationSelectorSettings) as AnnotationSelectorSettingsModel
+                            : currentAnnotation.AnnotationSelectorSettings as AnnotationSelectorSettingsModel
+                        : this.getSelector(currentAnnotation, 'Ink');
                     const customData: object = this.pdfViewer.annotation.getCustomData(currentAnnotation);
                     let isPrint: boolean = true;
                     if (currentAnnotation.AnnotationSettings) {
@@ -1170,8 +1232,8 @@ export class InkAnnotation {
                         currentAnnotation.Opacity = currentAnnotation.Opacity / 2;
                     }
                     currentAnnotation.allowedInteractions = currentAnnotation.AllowedInteractions ?
-                        currentAnnotation.AllowedInteractions : this.pdfViewer.annotationModule.
-                            updateAnnotationAllowedInteractions(currentAnnotation);
+                        currentAnnotation.AllowedInteractions as AllowedInteraction[] : this.pdfViewer.annotationModule.
+                            updateAnnotationAllowedInteractions(currentAnnotation) as AllowedInteraction[];
                     currentAnnotation.AnnotationSettings = currentAnnotation.AnnotationSettings ?
                         currentAnnotation.AnnotationSettings : this.pdfViewer.annotationModule.updateAnnotationSettings(currentAnnotation);
                     currentAnnotation.State = currentAnnotation.State ? currentAnnotation.State : '';
@@ -1191,7 +1253,8 @@ export class InkAnnotation {
                         shapeAnnotationType: 'Ink', opacity: currentAnnotation.Opacity, strokeColor: currentAnnotation.StrokeColor, thickness: currentAnnotation.Thickness, annotName: currentAnnotation.AnnotName,
 
                         comments: this.pdfViewer.annotationModule.
-                            getAnnotationComments(currentAnnotation.Comments, currentAnnotation, currentAnnotation.Author),
+                            getAnnotationComments(currentAnnotation.Comments,
+                                                  currentAnnotation, currentAnnotation.Author),
                         author: currentAnnotation.Author, allowedInteractions: currentAnnotation.allowedInteractions,
                         subject: currentAnnotation.Subject, modifiedDate: currentAnnotation.ModifiedDate,
 
@@ -1204,14 +1267,16 @@ export class InkAnnotation {
                         hasPdfAppearance: currentAnnotation.hasPdfAppearance,
                         templateAppearanceImage: currentAnnotation.templateAppearanceImage,
                         templateAppearanceId: currentAnnotation.templateAppearanceId,
-                        isAppearanceStale: currentAnnotation.isAppearanceStale
+                        isAppearanceStale: currentAnnotation.isAppearanceStale,
+                        layer: currentAnnotation.Layer
                     };
                     const annotObject: IInkAnnotation = {
                         id: 'ink' + this.pdfViewerBase.inkCount, annotationIndex: currentAnnotation.AnnotationIndex, bounds: { x: currentLeft, y: currentTop, width: currentWidth, height: currentHeight }, pageIndex: pageIndex, data: data,
                         shapeAnnotationType: 'Ink', opacity: currentAnnotation.Opacity, strokeColor: currentAnnotation.StrokeColor, thickness: currentAnnotation.Thickness, annotName: currentAnnotation.AnnotName,
 
                         comments: this.pdfViewer.annotationModule.
-                            getAnnotationComments(currentAnnotation.Comments, currentAnnotation, currentAnnotation.Author),
+                            getAnnotationComments(currentAnnotation.Comments,
+                                                  currentAnnotation, currentAnnotation.Author),
                         author: currentAnnotation.Author, allowedInteractions: currentAnnotation.allowedInteractions,
                         subject: currentAnnotation.Subject, modifiedDate: currentAnnotation.ModifiedDate,
 
@@ -1226,9 +1291,9 @@ export class InkAnnotation {
                         templateAppearanceImage: currentAnnotation.templateAppearanceImage,
                         templateAppearanceId: currentAnnotation.templateAppearanceId,
                         isAppearanceStale: currentAnnotation.isAppearanceStale,
-                        enableInkHighlight: enableInkHighlight
+                        enableInkHighlight: enableInkHighlight, layer: currentAnnotation.Layer
                     };
-                    const previousAnnot: any = (this.pdfViewer.nameTable as any)[annot.id];
+                    const previousAnnot: PdfAnnotationBaseModel = this.pdfViewer.nameTable[annot.id];
                     const addedAnnot: PdfAnnotationBaseModel = this.pdfViewer.add(annot as PdfAnnotationBase);
                     if (isImport) {
                         this.pdfViewer.annotationModule.skipAppearanceForImport(annotObject.annotName);
@@ -1251,7 +1316,8 @@ export class InkAnnotation {
                             annotObject.hasPdfAppearance = true;
                         }
                     }
-                    const canvasPageIndex: any = currentAnnotation.pageIndex ? currentAnnotation.pageIndex : currentAnnotation.PageNumber;
+                    const canvasPageIndex: number = currentAnnotation.pageIndex ?
+                        currentAnnotation.pageIndex : currentAnnotation.PageNumber;
                     // R-18: Freehand Highlight render routing — mirror of the
                     // text-markup highlight canvas-routing ternary at
                     // annotation.ts:1220,1484. When enableInkHighlight is set, the
@@ -1260,7 +1326,7 @@ export class InkAnnotation {
                     // is created lazily by createBlendAnnotationsIntoCanvas() if
                     // it does not yet exist on this page (mirror of the
                     // getHighlightCanvasContext() pattern in text-markup-annotation.ts).
-                    let canvass: any;
+                    let canvass: HTMLElement;
                     if (enableInkHighlight) {
                         const blendCanvasId: string = '_blendAnnotationsIntoCanvas_' + canvasPageIndex;
                         canvass = this.pdfViewerBase.getElement(blendCanvasId);
@@ -1277,14 +1343,18 @@ export class InkAnnotation {
                     } else {
                         canvass = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', canvasPageIndex);
                     }
+                    if (enableInkHighlight && canvass) {
+                        canvass.style.zIndex = '3';
+                        canvass.style.pointerEvents = 'none';
+                    }
                     const isNeedToRender: boolean = ((isImport && isLastAnnot) || isNullOrUndefined(isImport) ||
                     !isImport) ? true : false;
                     if (isNeedToRender) {
-                        this.pdfViewer.renderDrawing(canvass as any, annot.pageIndex);
+                        this.pdfViewer.renderDrawing(canvass as HTMLCanvasElement, annot.pageIndex);
                     }
                     this.pdfViewer.annotationModule.storeAnnotations(annot.pageIndex, annotObject, '_annotations_ink');
                     if (this.isAddAnnotationProgramatically) {
-                        const settings: any = {
+                        const settings: AnnotationsSettings & { data: string } = {
                             opacity: annot.opacity, strokeColor: annot.strokeColor, thickness: annot.thickness,
                             modifiedDate: annot.modifiedDate,
                             width: annot.bounds.width, height: annot.bounds.height, data: this.outputString
@@ -1308,26 +1378,29 @@ export class InkAnnotation {
 
     // To save the imported annotations while downloading or exporting for the page above 10 without a scroll (EJ2-63924)
     /**
-     * @param {any} annotation - This is annotation
+     * @param {InkSignatureAnnotation} annotation - This is annotation
      * @param {number} pageNumber - This is page number
      * @private
      * @returns {void}
      */
-    public saveImportedInkAnnotation(annotation: any, pageNumber: number): void {
-        let annotationObject: any = null;
-        const currentBounds: any = annotation.Bounds;
-        const bounds: any = { x: currentBounds.X, y: currentBounds.Y, width: currentBounds.Width, height: currentBounds.Height };
-        const allowedInteractions: any = this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
+    public saveImportedInkAnnotation(annotation: InkSignatureAnnotation, pageNumber: number): void {
+        let annotationObject: IInkAnnotation = null;
+        const currentBounds: AnnotBoundsBase = annotation.Bounds as AnnotBoundsBase;
+        const bounds: PdfBoundsModel = { x: currentBounds.X, y: currentBounds.Y, width: currentBounds.Width, height: currentBounds.Height };
+        const allowedInteractions: AllowedInteraction[] =
+        this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation) as AllowedInteraction[];
         const customData: object = this.pdfViewer.annotation.getCustomData(annotation);
-        const comments: any = this.pdfViewer.annotationModule.getAnnotationComments(annotation.Comments, annotation, annotation.Author);
-        const review: any = { state: annotation.State, stateModel: annotation.StateModel,
+        const comments: PdfComment[] = this.pdfViewer.annotationModule.
+            getAnnotationComments(annotation.Comments, annotation, annotation.Author);
+        const review: PdfReview = { state: annotation.State, stateModel: annotation.StateModel,
             modifiedDate: annotation.ModifiedDate, author: annotation.Author };
-        const annotationSettings: any = annotation.AnnotationSettings ? annotation.AnnotationSettings :
+        const annotationSettings: AnnotationSettingsModel = annotation.AnnotationSettings ?
+            annotation.AnnotationSettings as AnnotationSettingsModel :
             this.pdfViewer.annotationModule.updateAnnotationSettings(annotation);
         const annotationSelectorSettings: AnnotationSelectorSettingsModel = this.getSettings(annotation);
-        let data: any = annotation.PathData;
-        if (typeof (data) === 'object' && data.length > 1) {
-            data = getPathString(data);
+        let data: string = annotation.PathData;
+        if (typeof (data) === 'object' && (data as string[]).length > 1) {
+            data = getPathString(data as Object[]);
         }
         else {
             if (!annotation.IsPathData && data.split('command').length > 1) {
@@ -1342,16 +1415,17 @@ export class InkAnnotation {
             id: 'Ink', isCommentLock: annotation.IsCommentLock, isLocked: annotation.IsLocked, isPrint: annotation.IsPrint, modifiedDate: annotation.ModifiedDate,
             note: annotation.Note, opacity: annotation.Opacity, pageIndex: pageNumber, review: review,
             shapeAnnotationType: annotation.AnnotationType,
-            strokeColor: annotation.StrokeColor, subject: annotation.Subject, thickness: annotation.Thickness, status: annotation.status
-        };
+            strokeColor: annotation.StrokeColor, subject: annotation.Subject, thickness: annotation.Thickness, status: annotation.status,
+            layer: annotation.Layer
+        } as IInkAnnotation;
         this.pdfViewer.annotationModule.storeAnnotations(pageNumber, annotationObject, '_annotations_ink', true);
     }
 
     // To get the annotation selector settings
-    private getSettings(annotation: any): AnnotationSelectorSettingsModel {
+    private getSettings(annotation: InkSignatureAnnotation): AnnotationSelectorSettingsModel {
         let selector: AnnotationSelectorSettingsModel = this.pdfViewer.annotationSelectorSettings;
         if (annotation.AnnotationSelectorSettings) {
-            selector = annotation.AnnotationSelectorSettings;
+            selector = annotation.AnnotationSelectorSettings as AnnotationSelectorSettingsModel;
         }
         else {
             selector = this.getSelector(annotation.ShapeAnnotationType, annotation.Subject);
@@ -1361,18 +1435,20 @@ export class InkAnnotation {
 
     /**
      * @param {number} pageNumber - It describes about the page number value
-     * @param {any} annotations - It describes about the annotations
+     * @param {IInkAnnotation} annotations - It describes about the annotations
      * @private
      * @returns {void}
      */
-    public storeInkSignatureData(pageNumber: number, annotations: any): void {
-        this.pdfViewer.annotation.addAction(annotations.pageIndex, null, annotations as PdfAnnotationBase, 'Addition', '', annotations as PdfAnnotationBase, annotations);
-        let annotation: any = null;
+    public storeInkSignatureData(pageNumber: number, annotations: IInkAnnotation): void {
+        this.pdfViewer.annotation.addAction(annotations.pageIndex, null, annotations, 'Addition', '', annotations, annotations);
+        let annotation: IInkAnnotation = null;
         let left: number = annotations.bounds.left ? annotations.bounds.left : annotations.bounds.x;
         let top: number = annotations.bounds.top ? annotations.bounds.top : annotations.bounds.y;
-        if (annotations.wrapper && annotations.wrapper.bounds) {
-            left = annotations.wrapper.bounds.left;
-            top = annotations.wrapper.bounds.top;
+        const annotationsWrapper: { bounds?: { left: number; top: number } } =
+            (annotations as { wrapper?: { bounds?: { left: number; top: number } } }).wrapper;
+        if (annotationsWrapper && annotationsWrapper.bounds) {
+            left = annotationsWrapper.bounds.left;
+            top = annotationsWrapper.bounds.top;
         }
         annotation = {
             id: annotations.id, bounds: { x: left, y: top, width: annotations.bounds.width, height: annotations.bounds.height },
@@ -1382,7 +1458,7 @@ export class InkAnnotation {
             modifiedDate: annotations.modifiedDate,
             review: { state: '', stateModel: '', modifiedDate: annotations.modifiedDate, author: annotations.author }, notes: annotations.notes,
             annotationSelectorSettings: this.getSelector(annotations, 'Ink'), isCommentLock: annotations.isCommentLock
-        };
+        } as IInkAnnotation;
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_ink');
         let index: number = 0;
         if (!storeObject) {
@@ -1408,7 +1484,7 @@ export class InkAnnotation {
         }
     }
 
-    public getSelector(type: string, subject: string): AnnotationSelectorSettingsModel {
+    public getSelector(type: string | InkSignatureAnnotation | IInkAnnotation, subject: string): AnnotationSelectorSettingsModel {
         let selector: AnnotationSelectorSettingsModel = this.pdfViewer.annotationSelectorSettings;
         if ((type === 'Ink' || subject === 'Ink' ) && this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings) {
             selector = cloneObject(this.pdfViewer.annotationSelectorSettings);
@@ -1417,13 +1493,13 @@ export class InkAnnotation {
         return selector;
     }
 
-    private getAnnotations(pageIndex: number, shapeAnnotations: any[]): any[] {
-        let annotationCollection: any[];
+    private getAnnotations(pageIndex: number, shapeAnnotations: IInkAnnotation[]): IInkAnnotation[] {
+        let annotationCollection: IInkAnnotation[];
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_ink');
         if (storeObject) {
             const index: number = this.pdfViewer.annotationModule.getPageCollection(storeObject, pageIndex);
             if (index != null && storeObject[parseInt(index.toString(), 10)]) {
-                annotationCollection = storeObject[parseInt(index.toString(), 10)].annotations;
+                annotationCollection = storeObject[parseInt(index.toString(), 10)].annotations as IInkAnnotation[];
             } else {
                 annotationCollection = shapeAnnotations;
             }
@@ -1436,20 +1512,21 @@ export class InkAnnotation {
     /**
      * @param {string} property - It describes about the property
      * @param {number} pageNumber - It describes about the page number
-     * @param {any} annotationBase - It is about the annotation base
+     * @param {PdfAnnotationBaseModel} annotationBase - It is about the annotation base
      * @private
-     * @returns {any} - any
+     * @returns {IInkAnnotation} - the modified or removed ink annotation
      */
-    public modifySignatureInkCollection(property: string, pageNumber: number, annotationBase: any): any {
-        if (!isNullOrUndefined(annotationBase.formFieldAnnotationType) && annotationBase.formFieldAnnotationType !== '') {
+    public modifySignatureInkCollection(property: string, pageNumber: number, annotationBase: PdfAnnotationBaseModel): IInkAnnotation {
+        const formFieldAnnotationType: string = annotationBase.formFieldAnnotationType as string;
+        if (!isNullOrUndefined(formFieldAnnotationType) && formFieldAnnotationType !== '') {
             this.pdfViewer.annotationModule.isFormFieldShape = true;
         }
         else {
             this.pdfViewer.annotationModule.isFormFieldShape = false;
         }
         this.pdfViewerBase.updateDocumentEditedProperty(true);
-        let currentAnnotObject: any = null;
-        const pageAnnotations: any[] = this.getAnnotations(pageNumber, null);
+        let currentAnnotObject: IInkAnnotation = null;
+        const pageAnnotations: IInkAnnotation[] = this.getAnnotations(pageNumber, null);
         if (pageAnnotations != null && annotationBase) {
             for (let i: number = 0; i < pageAnnotations.length; i++) {
                 if (annotationBase.id === pageAnnotations[parseInt(i.toString(), 10)].id) {
@@ -1512,7 +1589,7 @@ export class InkAnnotation {
         return currentAnnotObject;
     }
 
-    private manageInkAnnotations(pageAnnotations: any[], pageNumber: number): void {
+    private manageInkAnnotations(pageAnnotations: IInkAnnotation[], pageNumber: number): void {
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_ink');
         if (storeObject) {
             this.pdfViewer.annotationsCollection.delete(this.pdfViewerBase.documentId + '_annotations_ink');
@@ -1527,13 +1604,13 @@ export class InkAnnotation {
     /**
      * Processes ink erasing using geometry-based midpoint detection (reference sample logic).
      * Converts SVG path to point arrays, fragments based on eraser geometry, converts back to SVG.
-     * @param {any} inkAnnotation - The ink annotation to erase from
+     * @param {IInkAnnotation} inkAnnotation - The ink annotation to erase from
      * @param {PointModel[]} eraserPath - Array of eraser positions during drag
      * @param {number} eraserSize - Diameter of eraser
      * @returns {string} - Fragmented path data string with M commands separating fragments
      * @private
      */
-    public processInkErase(inkAnnotation: any, eraserPath: PointModel[], eraserSize: number): string {
+    public processInkErase(inkAnnotation: IInkAnnotation, eraserPath: PointModel[], eraserSize: number): string {
         if (!eraserPath || eraserPath.length < 1) {
             return inkAnnotation.data;
         }
@@ -1546,30 +1623,35 @@ export class InkAnnotation {
         const rawThickness: number = inkAnnotation.thickness || this.pdfViewer.inkAnnotationSettings.thickness || 1;
         const strokeThickness: number = rawThickness * zoom > 1 ? rawThickness * zoom : rawThickness;
         const hitRadius: number = eraserSize / 2 + strokeThickness / 2;
-        const distToSeg: any = (p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }): number => {
-            const dx: number = b.x - a.x;
-            const dy: number = b.y - a.y;
-            const lenSq: number = dx * dx + dy * dy;
-            const t: number = lenSq
-                ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq))
-                : 0;
-            return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
-        };
-        const isErased: any = (p: { x: number; y: number }): boolean => {
-            if ((eraserPath as any).length === 1) {
-                return Math.hypot(p.x - (eraserPath as any)[0].x, p.y - (eraserPath as any)[0].y) <= hitRadius;
-            }
-            for (let i: number = 0; i < (eraserPath as any).length - 1; i++) {
-                if (distToSeg(p, (eraserPath as any)[(i as any)], (eraserPath as any)[i + 1]) <= hitRadius) {
-                    return true;
+        const distToSeg: (p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) => number =
+            (p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }): number => {
+                const dx: number = b.x - a.x;
+                const dy: number = b.y - a.y;
+                const lenSq: number = dx * dx + dy * dy;
+                const t: number = lenSq
+                    ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq))
+                    : 0;
+                return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+            };
+        const isErased: (p: { x: number; y: number }) => boolean =
+            (p: { x: number; y: number }): boolean => {
+                if (eraserPath.length === 1) {
+                    return Math.hypot(p.x - eraserPath[0].x, p.y - eraserPath[0].y) <= hitRadius;
                 }
-            }
-            return false;
-        };
+                for (let i: number = 0; i < eraserPath.length - 1; i++) {
+                    // eslint-disable-next-line security/detect-object-injection
+                    if (distToSeg(p, eraserPath[i] as { x: number; y: number },
+                                  eraserPath[i + 1] as { x: number; y: number }) <= hitRadius) {
+                        return true;
+                    }
+                }
+                return false;
+            };
         const paths: Array<Array<{ x: number; y: number }>> = [];
         let current: Array<{ x: number; y: number }> = [];
         for (let k: number = 0; k < collectionData.length; k++) {
-            const pt: any = collectionData[(k as any)];
+            // eslint-disable-next-line security/detect-object-injection
+            const pt: PathSegment = collectionData[k] as PathSegment;
             if (pt.command === 'M') {
                 if (current.length > 1) {
                     paths.push(current);
@@ -1586,10 +1668,12 @@ export class InkAnnotation {
         const STEP: number = 2;
         const segmentedPathData: Array<Array<{ x: number; y: number }>> = [];
         for (let pi: number = 0; pi < paths.length; pi++) {
-            const path: Array<{ x: number; y: number }> = paths[(pi as any)];
+            // eslint-disable-next-line security/detect-object-injection
+            const path: Array<{ x: number; y: number }> = paths[pi];
             let fragment: Array<{ x: number; y: number }> = [];
             for (let i: number = 0; i < path.length - 1; i++) {
-                const a: { x: number; y: number } = path[(i as any)];
+                // eslint-disable-next-line security/detect-object-injection
+                const a: { x: number; y: number } = path[i];
                 const b: { x: number; y: number } = path[i + 1];
                 const dx: number = b.x - a.x;
                 const dy: number = b.y - a.y;
@@ -1625,11 +1709,13 @@ export class InkAnnotation {
         }
         const uniquePath: Set<string> = new Set<string>();
         for (let fi: number = 0; fi < segmentedPathData.length; fi++) {
-            const frag: Array<{ x: number; y: number }> = segmentedPathData[(fi as any)];
+            // eslint-disable-next-line security/detect-object-injection
+            const frag: Array<{ x: number; y: number }> = segmentedPathData[fi];
             if (frag.length > 1) {
                 let str: string = `M${Math.round(frag[0].x)},${Math.round(frag[0].y)}`;
                 for (let i: number = 1; i < frag.length; i++) {
-                    str += ` L${Math.round(frag[(i as any)].x)},${Math.round(frag[(i as any)].y)}`;
+                    // eslint-disable-next-line security/detect-object-injection
+                    str += ` L${Math.round(frag[i].x)},${Math.round(frag[i].y)}`;
                 }
                 if (!uniquePath.has(str)) {
                     uniquePath.add(str);
@@ -1642,23 +1728,30 @@ export class InkAnnotation {
     /**
      * Restores ink annotation pathData from a snapshot (for undo/redo).
      * Updates both the annotation collection and the SVG wrapper element.
-     * @param {any} annotationSnapshot - Snapshot with id, data, bounds
+     *
+     * @param {object} annotationSnapshot - Snapshot with id, data, bounds
+     * @param {string} annotationSnapshot.id - The annotation id
+     * @param {string} annotationSnapshot.data - The stored path data
+     * @param {PdfBoundsModel} annotationSnapshot.bounds - The stored bounds
      * @param {number} pageIndex - Page containing the annotation
      * @private
      * @returns {void}
      */
-    public restoreInkPathData(annotationSnapshot: any, pageIndex: number): void {
-        const pageAnnotations: any[] = this.getAnnotations(pageIndex, null);
+    public restoreInkPathData(annotationSnapshot: { id: string; data: string; bounds?: PdfBoundsModel }, pageIndex: number): void {
+        const pageAnnotations: IInkAnnotation[] = this.getAnnotations(pageIndex, null);
         if (pageAnnotations) {
             for (let i: number = 0; i < pageAnnotations.length; i++) {
-                if (pageAnnotations[(i as number)].id === annotationSnapshot.id) {
-                    pageAnnotations[(i as number)].data = annotationSnapshot.data;
-                    pageAnnotations[(i as number)].bounds = annotationSnapshot.bounds;
-                    this.pdfViewer.add(pageAnnotations[(i as number)]);
+                // eslint-disable-next-line security/detect-object-injection
+                const pageAnnotation: IInkAnnotation = pageAnnotations[i];
+                if (pageAnnotation.id === annotationSnapshot.id) {
+                    pageAnnotation.data = annotationSnapshot.data;
+                    pageAnnotation.bounds = annotationSnapshot.bounds;
+                    this.pdfViewer.add(pageAnnotation as PdfAnnotationBase);
                     break;
                 }
             }
-            annotationSnapshot.modifiedDate = this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTime();
+            (annotationSnapshot as { modifiedDate?: string }).modifiedDate =
+                this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTime();
         }
         this.manageInkAnnotations(pageAnnotations, pageIndex);
         this.pdfViewer.renderDrawing(undefined, pageIndex);
@@ -1670,7 +1763,7 @@ export class InkAnnotation {
      * @returns {void}
      */
     public destroy(): void {
-        this.newObject = null;
+        this.currentStrokePoints = null;
         this.outputString = null;
         this.mouseX = null;
         this.mouseY = null;
@@ -1682,32 +1775,33 @@ export class InkAnnotation {
     }
 
     /**
-     * @param {any} currentAnnotation - It describes about the current annotation
+     * @param {InkSignatureAnnotation} currentAnnotation - It describes about the current annotation
      * @param {number} pageIndex - It describes about the page index value
      * @param {boolean} isImport - It ensures whether the isImport is true or not
      * @private
-     * @returns {any} - any
+     * @returns {IInkAnnotation} - the updated ink annotation object
      */
-    public updateInkCollections(currentAnnotation: any, pageIndex: number, isImport?: boolean): any {
-        let annot: any;
+    public updateInkCollections(currentAnnotation: InkSignatureAnnotation, pageIndex: number, isImport?: boolean): IInkAnnotation {
+        let annot: IInkAnnotation;
         if (currentAnnotation) {
-            const bounds: any = currentAnnotation.Bounds;
+            const bounds: AnnotBoundsBase = currentAnnotation.Bounds as AnnotBoundsBase;
             const currentLeft: number = (bounds.X);
             const currentTop: number = (bounds.Y);
             const currentWidth: number = (bounds.Width);
             const currentHeight: number = (bounds.Height);
-            const customData: object = currentAnnotation.customData;
-            const isPrint: boolean = currentAnnotation.isPrint;
+            const customData: object = (currentAnnotation as { customData?: object }).customData;
+            const isPrint: boolean = (currentAnnotation as { isPrint?: boolean }).isPrint;
             currentAnnotation.AllowedInteractions = currentAnnotation.AllowedInteractions ?
-                currentAnnotation.AllowedInteractions : this.pdfViewer.annotationModule.
+                currentAnnotation.AllowedInteractions as AllowedInteraction[] : this.pdfViewer.annotationModule.
                     updateAnnotationAllowedInteractions(currentAnnotation);
             currentAnnotation.AnnotationSettings = currentAnnotation.AnnotationSettings ?
-                currentAnnotation.AnnotationSettings : this.pdfViewer.inkAnnotationSettings ?
+                currentAnnotation.AnnotationSettings :
+                this.pdfViewer.inkAnnotationSettings ?
                     this.pdfViewer.inkAnnotationSettings : this.pdfViewer.annotationSettings;
             if (currentAnnotation.IsLocked) {
                 currentAnnotation.AnnotationSettings.isLock = currentAnnotation.IsLocked;
             }
-            let data: any = currentAnnotation.PathData;
+            let data: string = currentAnnotation.PathData;
             if (isImport) {
                 data = getPathString(JSON.parse(currentAnnotation.PathData));
             }
@@ -1716,14 +1810,17 @@ export class InkAnnotation {
                 bounds: { x: currentLeft, y: currentTop, width: currentWidth, height: currentHeight }, pageIndex: pageIndex, data: data,
                 shapeAnnotationType: 'Ink', opacity: currentAnnotation.Opacity, strokeColor: currentAnnotation.StrokeColor, thickness: currentAnnotation.Thickness, annotationId: currentAnnotation.AnnotName,
                 customData: customData, comments: this.pdfViewer.annotationModule.
-                    getAnnotationComments(currentAnnotation.Comments, currentAnnotation, currentAnnotation.Author),
-                author: currentAnnotation.Author, allowedInteractions: currentAnnotation.AllowedInteractions,
+                    getAnnotationComments(currentAnnotation.Comments,
+                                          currentAnnotation, currentAnnotation.Author),
+                author: currentAnnotation.Author, allowedInteractions: currentAnnotation.AllowedInteractions as AllowedInteraction[],
                 subject: currentAnnotation.Subject, modifiedDate: currentAnnotation.ModifiedDate,
-                review: { state: '', stateModel: '', modifiedDate: currentAnnotation.ModifiedDate, author: currentAnnotation.Author }, notes: currentAnnotation.Note, isPrint: isPrint, isCommentLock: currentAnnotation.IsCommentLock, annotationSettings: currentAnnotation.AnnotationSettings, isLocked: currentAnnotation.AnnotationSettings.isLock
+                review: { state: '', stateModel: '', modifiedDate: currentAnnotation.ModifiedDate, author: currentAnnotation.Author }, notes: currentAnnotation.Note, isPrint: isPrint, isCommentLock: currentAnnotation.IsCommentLock, annotationSettings: currentAnnotation.AnnotationSettings, isLocked: currentAnnotation.AnnotationSettings.isLock,
+                layer: currentAnnotation.Layer
 
-            };
+            } as IInkAnnotation;
             return annot;
         }
+        return null;
     }
 
     /**
@@ -1749,11 +1846,13 @@ export class InkAnnotation {
         const currentDateString: string = this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTime();
         const annotationName: string = this.pdfViewer.annotation.createGUID();
         //Creating annotation settings
-        const annotationSelectorSettings: any = this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings;
+        const annotationSelectorSettings: AnnotationSelectorSettingsModel = this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings;
         this.pdfViewerBase.updateSelectorSettings(annotationSelectorSettings);
-        const annotationSettings: any = this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.inkAnnotationSettings);
-        annotationObject.author = annotationObject.author ? annotationObject.author : this.pdfViewer.annotationModule.updateAnnotationAuthor('ink', annotationSettings.AnnotationType);
-        const allowedInteractions: any = this.pdfViewer.inkAnnotationSettings.allowedInteractions ?
+        const annotationSettings: AnnotationSettingsModel = this.pdfViewer.annotationModule.
+            updateSettings(this.pdfViewer.inkAnnotationSettings);
+        annotationObject.author = annotationObject.author ? annotationObject.author :
+            this.pdfViewer.annotationModule.updateAnnotationAuthor('ink', (annotationSettings as { AnnotationType?: string }).AnnotationType);
+        const allowedInteractions: AllowedInteraction[] = this.pdfViewer.inkAnnotationSettings.allowedInteractions ?
             this.pdfViewer.inkAnnotationSettings.allowedInteractions : this.pdfViewer.annotationSettings.allowedInteractions;
         annotationSettings.isLock = annotationObject.isLock ? annotationObject.isLock : annotationSettings.isLock;
         annotationObject.width = annotationObject.width ? annotationObject.width : 150;
@@ -1779,9 +1878,8 @@ export class InkAnnotation {
         const enableInkHighlight: boolean = !isNullOrUndefined(annotationObject.enableInkHighlight) ?
             annotationObject.enableInkHighlight : false;
         //Creating Annotation objects with it's proper properties
-        const signatureInkAnnotation: any = [];
-        const ink: any =
-        {
+        const signatureInkAnnotation: InkSignatureAnnotation[] = [];
+        const ink: InkSignatureAnnotation = {
             AllowedInteractions: annotationObject.allowedInteractions ? annotationObject.allowedInteractions : allowedInteractions,
             AnnotName: annotationName,
             AnnotType: 'ink',
@@ -1803,7 +1901,7 @@ export class InkAnnotation {
             IsPrint: !isNullOrUndefined(annotationObject.isPrint) ? annotationObject.isPrint : true,
             ModifiedDate: '',
             Note: '',
-            Opacity: enableInkHighlight ? 1 : (!isNullOrUndefined(annotationObject.opacity) ? annotationObject.opacity : 1),
+            Opacity: !isNullOrUndefined(annotationObject.opacity) ? annotationObject.opacity : (enableInkHighlight ? 1 : 1),
             PathData: annotationObject.path,
             PageNumber: pageNumber,
             State: '',
@@ -1813,24 +1911,25 @@ export class InkAnnotation {
             SubType: null,
             Subject: enableInkHighlight ? 'Freehand Highlight' : (annotationObject.subject ? annotationObject.subject : 'Ink'),
             Type: null,
-            Thickness: enableInkHighlight ? 12 : (annotationObject.thickness ? annotationObject.thickness : 1),
+            Thickness: !isNullOrUndefined(annotationObject.thickness) ? annotationObject.thickness : (enableInkHighlight ? 12 : 1),
             enableInkHighlight: enableInkHighlight
-        };
+        } as unknown as InkSignatureAnnotation;
         //Adding the annotation object to an array and return it
         signatureInkAnnotation[0] = ink;
         return { signatureInkAnnotation };
     }
     /**
      * Prepare ink annotation for XFDF export by applying save transformations
-     * @param {any} annotation - annotation object
+     * @param {IInkAnnotation} annotation - annotation object
      * @private
      * @returns {void}
      */
-    public stringifyInkAnnotation(annotation: any): void {
+    public stringifyInkAnnotation(annotation: IInkAnnotation): void {
         const strokeColorString: string = annotation.strokeColor;
         annotation.strokeColor = JSON.stringify(this.pdfViewerBase.signatureModule.getRgbCode(strokeColorString));
-        annotation.bounds = JSON.stringify(this.pdfViewer.annotation.getInkBounds(annotation.bounds, annotation.pageIndex));
-        const collectionData: any = processPathData(annotation.data);
+        setSerializedMember(annotation, 'bounds',
+                            JSON.stringify( this.pdfViewer.annotation.getInkBounds(annotation.bounds as IRect, annotation.pageIndex)));
+        const collectionData: Object[] = processPathData(annotation.data);
         const csData: Object[] = splitArrayCollection(collectionData);
         annotation.data = JSON.stringify(csData);
     }
@@ -1842,6 +1941,6 @@ export class InkAnnotation {
  * @hidden
  */
 export interface IInkPathDataCollection {
-    pathData: any;
+    pathData: string;
     zoomFactor: number;
 }

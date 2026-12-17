@@ -480,7 +480,9 @@ export class Resize implements IAction {
                             }
                         }
                         if (this.parent.isRowDragable()) {
-                            this.widthService.setColumnWidth(new Column({ width: '30px' }));
+                            const index: number | undefined = this.parent.getFrozenMode() === 'Right' ?
+                                this.parent.getColumns().length - 1 + this.parent.getIndentCount() : undefined;
+                            this.widthService.setColumnWidth(new Column({ width: '30px' }), index);
                         }
                         this.widthService.setWidthToTable();
                         this.resizeProcess = false;
@@ -1128,6 +1130,7 @@ export class Resize implements IAction {
         }
         return width;
     }
+
     /**
      * Resize the focused column with Alt + Left / Right arrow keys.
      * The key press runs the same start, move, and stop path as a mouse drag.

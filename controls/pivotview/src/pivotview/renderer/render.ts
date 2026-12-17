@@ -2365,7 +2365,7 @@ export class Render {
         const columns: ColumnModel[] = [];
         const colWidth: number = this.calculateColWidth(2);
         columns.push({ field: '0.formattedText', headerText: '', minWidth: 30, width: this.resColWidth });
-        columns.push({ field: '1.formattedText', headerText: this.parent.localeObj.getConstant('grandTotal'), minWidth: 30, width: colWidth - 3 });
+        columns.push({ field: '1.formattedText', headerText: this.parent.localeObj.getConstant('grandTotal'), minWidth: 30, width: colWidth - 3, headerTextAlign: 'Left', textAlign: 'Right' });
         return columns;
     }
 

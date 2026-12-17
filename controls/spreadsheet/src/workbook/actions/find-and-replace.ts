@@ -414,10 +414,10 @@ export class WorkbookFindAndReplace {
         if (activeCellModel && activeCellModel.richText) {
             delete activeCellModel.richText;
         }
-        updateCell(
+        const isCancelled: boolean = updateCell(
             this.parent, sheet, { cell: { value: replacedValue }, rowIdx: activeCell[0], colIdx: activeCell[1], uiRefresh: !isModelOnly,
                 checkCF: true, valChange: true });
-        if (args.isAction && !isModelOnly) {
+        if (args.isAction && !isModelOnly && !isCancelled) {
             this.parent.notify('actionComplete', { action: 'replace', eventArgs: eventArgs });
         }
     }
@@ -431,7 +431,7 @@ export class WorkbookFindAndReplace {
         const triggerEvent: boolean = args.isAction && !isModelOnly;
         const activeCellIdx: number[] = getCellIndexes(sheet.activeCell);
         const eventArgs: ReplaceAllEventArgs & FindOptions = { addressCollection: addressCollection, cancel: false, ...args };
-        let replaceCount: number = 0; const isAnimationEnabled: boolean = animationMode !== 'Disable';
+        let replaceCount: number = 0; let hasUpdatedCell: boolean = false; const isAnimationEnabled: boolean = animationMode !== 'Disable';
         const updateAsync: (val: string, index: number, cell: CellModel) => void = (val: string, index: number, cell: CellModel): void => {
             if (requestAnimationFrame) {
                 const updateFn: Function = (): void => {
@@ -442,16 +442,19 @@ export class WorkbookFindAndReplace {
                         if (cell && cell.richText) {
                             delete cell.richText;
                         }
-                        updateCell(
+                        const isCancelled: boolean = updateCell(
                             this.parent, this.parent.sheets[sheetIndex as number], { cell: { value: val }, rowIdx: indexes[0],
                                 uiRefresh: !isModelOnly, checkCF: true, colIdx: indexes[1], valChange: true,
                                 skipFormatCheck: (<{ skipFormatCheck?: boolean }>args).skipFormatCheck });
+                        if (!isCancelled) {
+                            hasUpdatedCell = true;
+                        }
                         if (!isModelOnly && activeCellIdx[0] === indexes[0] && activeCellIdx[1] === indexes[1]) {
                             this.parent.notify(
                                 'formulaBarOperation', { action: 'refreshFormulabar',
                                     cell: getCell(indexes[0], indexes[1], this.parent.sheets[sheetIndex as number], false, true) });
                         }
-                        if (index === eventArgs.addressCollection.length - 1 && triggerEvent) {
+                        if (index === eventArgs.addressCollection.length - 1 && triggerEvent && hasUpdatedCell) {
                             this.parent.notify('actionComplete', { action: 'replaceAll', eventArgs: eventArgs });
                         }
                     }

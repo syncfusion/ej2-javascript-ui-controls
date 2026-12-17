@@ -1,5 +1,6 @@
 import { ColorValue } from '@syncfusion/ej2-pptx';
 /** Clone-safe theme data required by the slide-frame renderer. * @internal
+ * @private
  */
 export interface SlideFrameThemeSnapshot {
     readonly colors: Readonly<Partial<Record<string, ColorValue>>>;
@@ -14,6 +15,7 @@ export interface SlideFrameThemeSnapshot {
     readonly lineStyles?: ReadonlyArray<SlideFrameLineStyle>;
 }
 /** Clone-safe theme format-matrix line entry. * @internal
+ * @private
  */
 export interface SlideFrameLineStyle {
     readonly width?: number;
@@ -24,6 +26,7 @@ export interface SlideFrameLineStyle {
     readonly fill: SlideFrameFill;
 }
 /** Theme typefaces retained for later text rendering. * @internal
+ * @private
  */
 export interface SlideFrameFontCollection {
     /** Latin theme typeface; empty means the slot is not authored. */
@@ -41,6 +44,7 @@ export interface SlideFrameFontCollection {
     }>;
 }
 /** Presentation-level geometry and theme context. * @internal
+ * @private
  */
 export interface PresentationFrameInfo {
     readonly slideWidthPt: number;
@@ -49,6 +53,7 @@ export interface PresentationFrameInfo {
     readonly theme?: SlideFrameThemeSnapshot;
 }
 /** One clone-safe gradient stop. * @internal
+ * @private
  */
 export interface SlideFrameGradientStop {
     readonly position: number;
@@ -56,12 +61,14 @@ export interface SlideFrameGradientStop {
     readonly colorTransforms?: ReadonlyArray<SlideFrameColorTransform>;
 }
 /** One authored DrawingML colour transform in source order. * @internal
+ * @private
  */
 export interface SlideFrameColorTransform {
     readonly kind: string;
     readonly value?: number;
 }
 /** Clone-safe fill data emitted by the library parse session. * @internal
+ * @private
  */
 export declare type SlideFrameFill = {
     readonly kind: 'noFill';
@@ -93,6 +100,7 @@ export declare type SlideFrameFill = {
     readonly kind: 'group' | 'unknown';
 };
 /** Source-aware background emitted for one slide. * @internal
+ * @private
  */
 export interface SlideFrameBackgroundSnapshot {
     readonly source: 'slide' | 'layout' | 'master' | 'default';
@@ -108,11 +116,13 @@ export interface SlideFrameBackgroundSnapshot {
     };
 }
 /** A direct authored background before inheritance is resolved. * @internal
+ * @private
  */
 export declare type SlideFrameDirectBackgroundSnapshot = {
     readonly kind: 'missing';
 } | SlideFrameBackgroundSnapshot['background'];
 /** Direct levels plus the source-aware resolved background. * @internal
+ * @private
  */
 export interface SlideFrameBackgroundLevels {
     readonly slide: SlideFrameDirectBackgroundSnapshot;
@@ -121,6 +131,7 @@ export interface SlideFrameBackgroundLevels {
     readonly resolved: SlideFrameBackgroundSnapshot;
 }
 /** Per-slide clone-safe data consumed by the render model. * @internal
+ * @private
  */
 export interface SlideFrameSnapshot {
     readonly index: number;

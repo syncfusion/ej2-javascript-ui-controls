@@ -20,9 +20,11 @@ export interface TextCaretContext {
  * @param {string} affinity - Side of zero-advance source boundaries.
  * @param {string | undefined} partName - Diagnostic owner.
  * @param {number} breakOffset - Optional hard-break ordinal at this offset.
+ * @param {boolean} continuePreviousRun - At the end of a paragraph, extend its last regular run instead of using endParaRPr.
  * @returns {TextCaretContext} Exact source location, without mutation or copied field identities. */
 export function locateTextCaret(paragraph: OoxmlElement, content: TextRangeContent, point: number,
-                                affinity: 'before' | 'after', partName: string | undefined, breakOffset?: number): TextCaretContext {
+                                affinity: 'before' | 'after', partName: string | undefined, breakOffset?: number,
+                                continuePreviousRun: boolean = false): TextCaretContext {
     if (!Number.isSafeInteger(point) || point < 0 || point > content.text.length ||
         (affinity !== 'before' && affinity !== 'after')) { throw new ShapeTextError('Invalid text caret', partNameOptions(partName)); }
     const positions: Map<OoxmlElement, number> = new Map();
@@ -47,6 +49,13 @@ export function locateTextCaret(paragraph: OoxmlElement, content: TextRangeConte
     }
     const endIndex: number = paragraph.children.findIndex((child: OoxmlElement | OoxmlText): boolean =>
         child.kind === 'element' && child.namespaceUri === paragraph.namespaceUri && child.localName === 'endParaRPr');
+    if (continuePreviousRun && breaks.length === 0 && points.length > 0 && point === content.text.length) {
+        // Typing at the end of a paragraph continues the last regular run (same formatting), as PowerPoint does.
+        const last: TextCaretNode = arrayAt(points, points.length - 1);
+        if (last.element.localName === 'r' && last.end === point && last.start < point) {
+            return { atEnd: false, at: position(positions, last.element, partName), donor: last.element, inside: last };
+        }
+    }
     if (point === content.text.length && ordinal === breaks.length) {
         return { atEnd: true, at: endIndex < 0 ? paragraph.children.length : endIndex,
             donor: findChild(paragraph, paragraph.namespaceUri, 'endParaRPr') };

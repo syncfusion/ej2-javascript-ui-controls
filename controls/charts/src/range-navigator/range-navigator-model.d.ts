@@ -269,6 +269,7 @@ export interface RangeNavigatorModel extends ComponentModel{
      *
      * @default true
      */
+
     allowDecimals?: boolean;
 
     /**

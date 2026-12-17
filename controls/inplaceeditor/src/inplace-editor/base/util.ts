@@ -1,7 +1,6 @@
 import { isNullOrUndefined as isNOU, Internationalization, isBlazor } from '@syncfusion/ej2-base';
 import { RichTextEditorModel } from '@syncfusion/ej2-richtexteditor';
-import { DatePickerModel } from '@syncfusion/ej2-calendars';
-import { DateTimePickerModel, DateRangePickerModel, TimePickerModel } from '@syncfusion/ej2-calendars';
+import { DatePickerModel, DateTimePickerModel, DateRangePickerModel, TimePickerModel } from '@syncfusion/ej2-calendars';
 import { NumericTextBoxModel, TextBoxModel } from '@syncfusion/ej2-inputs';
 import { ColorPickerModel, MaskedTextBoxModel, SliderModel } from '@syncfusion/ej2-inputs';
 import { AutoCompleteModel, ComboBoxModel, DropDownListModel, MultiSelectModel } from '@syncfusion/ej2-dropdowns';

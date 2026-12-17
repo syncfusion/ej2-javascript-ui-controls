@@ -2,7 +2,7 @@ import { Browser, EventHandler } from '@syncfusion/ej2-base';
 import { addClass, removeClass } from '@syncfusion/ej2-base';
 import { formatUnit, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { IGrid, IAction, NotifyArgs } from '../base/interface';
-import { getScrollBarWidth, getUpdateUsingRaf, getParsedFieldID } from '../base/util';
+import { getScrollBarWidth, getUpdateUsingRaf, getParsedFieldID  } from '../base/util';
 import {
     scroll, contentReady, uiUpdate, onEmpty, headerRefreshed, textWrapRefresh, virtualScrollEdit, infiniteScrollHandler, closeFilterDialog
 } from '../base/constant';
@@ -28,6 +28,10 @@ export class Scroll implements IAction {
     private eventElement: HTMLElement | Document;
     private contentScrollHandler: Function;
     private headerScrollHandler: Function;
+    private headerWheelHandler: Function;
+    private headerTouchStartHandler: Function;
+    private headerTouchMoveHandler: Function;
+    private contentWheelHandler: Function;
     private stickyScrollHandler: Function;
 
     /**
@@ -155,7 +159,7 @@ export class Scroll implements IAction {
     /**
      * Refresh makes the Grid adoptable with the height of parent container.
      *
-     * > The [`height`](./#height) must be set to 100%.
+     * > The [`height`](./index-default#height) must be set to 100%.
      *
      * @returns {void}
      */
@@ -240,7 +244,27 @@ export class Scroll implements IAction {
         }
         if (this.header) {
             EventHandler.remove(this.header, 'scroll', this.headerScrollHandler);
+            if (this.headerWheelHandler) {
+                this.header.removeEventListener('wheel', this.headerWheelHandler as EventListener);
+            }
         }
+        if (this.header) {
+            if (this.headerTouchStartHandler) {
+                EventHandler.remove(this.header, 'touchstart pointerdown', this.headerTouchStartHandler);
+                this.headerTouchStartHandler = null;
+            }
+            if (this.headerTouchMoveHandler) {
+                EventHandler.remove(this.header, 'touchmove pointermove', this.headerTouchMoveHandler);
+                this.headerTouchMoveHandler = null;
+            }
+        }
+        this.headerWheelHandler = null;
+        if (this.content) {
+            if (this.contentWheelHandler) {
+                this.content.removeEventListener('wheel', this.contentWheelHandler as EventListener);
+            }
+        }
+        this.contentWheelHandler = null;
         this.contentScrollHandler = null;
         this.headerScrollHandler = null;
         if (this.parent.aggregates.length && this.parent.getFooterContent()) {
@@ -389,6 +413,34 @@ export class Scroll implements IAction {
         };
     }
 
+    private onContentWheel(e: WheelEvent): void {
+        const scrollBar: HTMLElement = this.parent.getContent().querySelector('.e-movablescrollbar');
+        if (!scrollBar || e.ctrlKey) { return; }
+        let delta: number = e.deltaX;
+        if (!delta && e.shiftKey) { delta = e.deltaY; }
+        if (!delta || (!e.shiftKey && Math.abs(e.deltaX) < Math.abs(e.deltaY))) { return; }
+        if (e.deltaMode === 1) { delta *= 16; } else if (e.deltaMode === 2) { delta *= scrollBar.clientWidth; }
+        const max: number = scrollBar.scrollWidth - scrollBar.clientWidth;
+        if (max <= 0) { return; }
+        const before: number = scrollBar.scrollLeft;
+        scrollBar.scrollLeft = before + delta;
+        if (scrollBar.scrollLeft !== before) { e.preventDefault(); }
+    }
+
+    private onHeaderWheel(e: WheelEvent): void {
+        const content: HTMLElement = this.content;
+        if (!content || e.ctrlKey) { return; }
+        let delta: number = e.deltaX;
+        if (!delta && e.shiftKey) { delta = e.deltaY; }
+        if (!delta || (!e.shiftKey && Math.abs(e.deltaX) < Math.abs(e.deltaY))) { return; }
+        if (e.deltaMode === 1) { delta *= 16; } else if (e.deltaMode === 2) { delta *= content.clientWidth; }
+        const max: number = content.scrollWidth - content.clientWidth;
+        if (max <= 0) { return; }
+        const before: number = content.scrollLeft;
+        content.scrollLeft = before + delta;
+        if (content.scrollLeft !== before) { e.preventDefault(); }
+    }
+
     private setPageXY(): Function {
         return (e: PointerEvent | TouchEvent) => {
             if ((e as PointerEvent).pointerType === 'mouse') {
@@ -474,6 +526,8 @@ export class Scroll implements IAction {
                 EventHandler.add(this.header, 'touchmove pointermove', this.onTouchScroll( this.content), this);
             }
             if (frzCols && mScrollBar && this.parent.enableColumnVirtualization) {
+                this.contentWheelHandler = this.onContentWheel.bind(this);
+                this.content.addEventListener('wheel', this.contentWheelHandler as EventListener, { passive: false });
                 EventHandler.add(mScrollBar, 'scroll', this.onCustomScrollbarScroll(this.content, this.header), this);
                 EventHandler.add(this.content, 'scroll', this.onCustomScrollbarScroll(mScrollBar, this.header), this);
                 EventHandler.add(this.header, 'scroll', this.onCustomScrollbarScroll(mScrollBar, this.content), this);
@@ -488,6 +542,15 @@ export class Scroll implements IAction {
             this.headerScrollHandler = this.onContentScroll(this.content);
             EventHandler.add(this.content, 'scroll', this.contentScrollHandler, this);
             EventHandler.add(this.header, 'scroll', this.headerScrollHandler, this);
+            this.headerWheelHandler = this.onHeaderWheel.bind(this);
+            this.header.addEventListener('wheel', this.headerWheelHandler as EventListener, { passive: false });
+            if (!(this.parent.frozenRows || this.parent.isRowPinned) &&
+            !(frzCols && mScrollBar && this.parent.enableColumnVirtualization)) {
+                this.headerTouchStartHandler = this.setPageXY();
+                this.headerTouchMoveHandler = this.onTouchScroll(this.content);
+                EventHandler.add(this.header, 'touchstart pointerdown', this.headerTouchStartHandler, this);
+                EventHandler.add(this.header, 'touchmove pointermove', this.headerTouchMoveHandler, this);
+            }
             if (this.parent.aggregates.length) {
                 EventHandler.add(
                     <HTMLDivElement>this.parent.getFooterContent().firstChild, 'scroll', this.onContentScroll(this.content), this);
@@ -532,7 +595,7 @@ export class Scroll implements IAction {
                         this.content.scrollTop = this.previousValues.top;
                     }
                 }
-                if (!this.parent.enableColumnVirtualization) {
+                if (!this.parent.enableColumnVirtualization && !this.parent.isColumnDomVirtualization()) {
                     this.content.scrollLeft = sLeft;
                     if (this.parent.isFrozenGrid()) {
                         this.previousValues.left = sLeft;
@@ -607,6 +670,7 @@ export class Scroll implements IAction {
                     const headerEle: HTMLElement = this.parent.getHeaderContent() as HTMLElement;
                     const toolbarEle: HTMLElement = this.parent.element.querySelector('.e-toolbar') as HTMLElement;
                     const groupHeaderEle: HTMLElement = this.parent.element.querySelector('.e-groupdroparea') as HTMLElement;
+                    const queryFilterEle: HTMLElement = this.parent.element.querySelector('.e-queryfilterrow') as HTMLElement;
                     const height: number = headerEle.offsetHeight + (toolbarEle ? toolbarEle.offsetHeight : 0) +
                         (groupHeaderEle ? groupHeaderEle.offsetHeight : 0);
                     const parentTop: number = this.parentElement.getClientRects()[0].top;
@@ -628,6 +692,10 @@ export class Scroll implements IAction {
                             elemTop += toolbarEle.getClientRects()[0].height;
                         }
                         this.setSticky(headerEle, elemTop, contentRect.width, left, true);
+                        if (queryFilterEle) {
+                            elemTop += headerEle.getClientRects()[0].height;
+                            this.setSticky(queryFilterEle, elemTop, contentRect.width, left, true);
+                        }
                         if (!isNullOrUndefined(colMenuEle)) {
                             colMenuEle.style.position = 'fixed';
                             colMenuEle.style.top = height + 'px';
@@ -636,6 +704,9 @@ export class Scroll implements IAction {
                     else {
                         if (headerEle.classList.contains('e-sticky')) {
                             this.setSticky(headerEle, null, null, null, false);
+                            if (queryFilterEle) {
+                                this.setSticky(queryFilterEle, null, null, null, false);
+                            }
                             if (toolbarEle) {
                                 this.setSticky(toolbarEle, null, null, null, false);
                             }

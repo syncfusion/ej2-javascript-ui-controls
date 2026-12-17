@@ -145,9 +145,7 @@ export class DefaultOverlayHost implements IOverlayHost {
     }
 
     public onOverlayResized(args: IOverlayCompleteEventArgs): void {
-        if (args && args.element) {
-            this.refreshChart(args.element);
-        }
+        void args;
     }
 
     public onOverlayMoved(args: IOverlayCompleteEventArgs): void {
@@ -155,20 +153,7 @@ export class DefaultOverlayHost implements IOverlayHost {
     }
 
     public onOverlayComplete(args: IOverlayCompleteEventArgs): void {
-        if (args && args.element && args.actionType !== 'move') {
-            this.refreshChart(args.element);
-        }
-    }
-
-    private refreshChart(element: HTMLElement): void {
-        const chartSelector: string = '.e-datavisualization-chart, .e-control.e-chart, .e-control.e-accumulationchart';
-        const chartEl: HTMLElement = element.querySelector(chartSelector) || (element.firstElementChild as HTMLElement);
-        if (chartEl) {
-            const compObj: { refresh?: () => void } = getComponent(chartEl, 'chart') || getComponent(chartEl, 'accumulationchart');
-            if (compObj) {
-                compObj.refresh();
-            }
-        }
+        void args;
     }
 
     public destroy(): void {

@@ -18,17 +18,6 @@ import { ParagraphItem } from '../document/text-range';
 export * from './math';
 export { applyMathFonts } from './math-adapter';
 
-declare module '../document/paragraph' {
-    interface Paragraph {
-        /**
-         * Native math items in this paragraph, in document order.
-         *
-         * @public
-         */
-        readonly mathEquations: ReadonlyArray<Math>;
-    }
-}
-
 Object.defineProperty(Paragraph.prototype, 'mathEquations', {
     configurable: true,
     enumerable: false,

@@ -1,15 +1,11 @@
 import { DocumentHelper } from '../viewer';
 import { createElement, isNullOrUndefined, updateCSSText } from '@syncfusion/ej2-base';
 import { TextSizeInfo, WCharacterFormat} from '@syncfusion/ej2-docx-renderer';
+import { HtmlTextMeasurer } from './html-text-measurer';
 /**
  * Class which performs regular text measuring logic to find font height.
  */
-export class Regular {
-
-    /**
-     * @private
-     */
-    public documentHelper: DocumentHelper;
+export class Regular extends HtmlTextMeasurer {
 
     /**
      * Gets module name.
@@ -25,7 +21,7 @@ export class Regular {
      * @param {DocumentHelper} documentHelper - the document helper object
      */
     public constructor(documentHelper: DocumentHelper) {
-        this.documentHelper = documentHelper;
+        super(documentHelper);
     }
 
     /**
@@ -34,7 +30,7 @@ export class Regular {
      * @param {string} fontToRender - font to render.
      * @returns {TextSizeInfo} returns text size information.
      */
-    public getHeightInternal(characterFormat: WCharacterFormat, fontToRender: string): TextSizeInfo {
+    public getHeightInternal(characterFormat: WCharacterFormat, fontToRender?: string): TextSizeInfo {
         let textHeight: number = 0;
         let baselineOffset: number = 0;
         const spanElement: HTMLSpanElement = document.createElement('span');
@@ -95,6 +91,6 @@ export class Regular {
      * @returns {void}
      */
     public destroy(): void {
-        this.documentHelper = undefined;
+        super.destroy();
     }
 }

@@ -185,7 +185,7 @@ export class Cell {
    * Gets or sets the cell's contents — a number, text, boolean, or error
    * value — or `null` when the cell is empty. Setting a value replaces any
    * formula. For formula cells, reading returns the saved result; the
-   * formula is never recalculated.
+   * formula is not recalculated unless you call a calculate method.
    */
   public get value(): CellValue {
     const model = this.sheet.getCellModel(this.row, this.col);
@@ -253,6 +253,57 @@ export class Cell {
     model.dirty = true;
     this.sheet.putCellModel(model);
     this.sheet.markCellsDirty();
+  }
+
+  /**
+   * The result of the cell's formula, calculated now with the ej2-calculate
+   * engine (XlsIO `CalculatedValue`). Returns the cell value when there is no
+   * formula. Does not change the cell; use `calculate()` on the sheet, range
+   * or workbook to store results.
+   */
+  public get calculatedValue(): CellValue {
+    return this.sheet.evaluateCell(this.row, this.col);
+  }
+
+  /**
+   * The cached formula result as text, or `null` when the cell has no formula
+   * or its result is not text (XlsIO `FormulaStringValue`).
+   */
+  public get formulaStringValue(): string | null {
+    const v = this.formulaResult();
+    return typeof v === 'string' ? v : null;
+  }
+
+  /**
+   * The cached formula result as a number, or `null` when the cell has no
+   * formula or its result is not a number (XlsIO `FormulaNumberValue`).
+   */
+  public get formulaNumberValue(): number | null {
+    const v = this.formulaResult();
+    return typeof v === 'number' ? v : null;
+  }
+
+  /**
+   * The cached formula result as a boolean, or `null` when the cell has no
+   * formula or its result is not a boolean (XlsIO `FormulaBoolValue`).
+   */
+  public get formulaBoolValue(): boolean | null {
+    const v = this.formulaResult();
+    return typeof v === 'boolean' ? v : null;
+  }
+
+  /**
+   * The cached formula result's error code such as `#DIV/0!`, or `null` when
+   * the cell has no formula or its result is not an error (XlsIO
+   * `FormulaErrorValue`).
+   */
+  public get formulaErrorValue(): string | null {
+    const v = this.formulaResult();
+    return v !== null && typeof v === 'object' ? v.code : null;
+  }
+
+  private formulaResult(): CellValue {
+    return this.formula === undefined ? null : this.value;
   }
 
   /**

@@ -12,28 +12,40 @@ import { FeatureId } from '../../core/registry/feature-registry';
 const PROPERTIES: FeatureId = featureId('properties');
 export * from './document-properties';
 /**
+ * Package core properties relationship (ECMA-376-2 §11).
+ *
  * @private
- * Package core properties relationship (ECMA-376-2 §11). */
+ */
 export const CORE_PROPERTIES_RELATIONSHIP_TYPE: string = 'http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties';
 /**
+ * Extended properties relationship (ECMA-376-1 §15.2.12.3).
+ *
  * @private
- * Extended properties relationship (ECMA-376-1 §15.2.12.3). */
+ */
 export const EXTENDED_PROPERTIES_RELATIONSHIP_TYPE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties';
 /**
+ * Custom properties relationship (ECMA-376-1 §15.2.12.2).
+ *
  * @private
- * Custom properties relationship (ECMA-376-1 §15.2.12.2). */
+ */
 export const CUSTOM_PROPERTIES_RELATIONSHIP_TYPE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties';
 /**
+ * ECMA-376-2 core properties content type.
+ *
  * @private
- * ECMA-376-2 core properties content type. */
+ */
 export const CORE_PROPERTIES_CONTENT_TYPE: string = 'application/vnd.openxmlformats-package.core-properties+xml';
 /**
+ * ECMA-376-1 extended properties content type.
+ *
  * @private
- * ECMA-376-1 extended properties content type. */
+ */
 export const EXTENDED_PROPERTIES_CONTENT_TYPE: string = 'application/vnd.openxmlformats-officedocument.extended-properties+xml';
 /**
+ * ECMA-376-1 custom properties content type.
+ *
  * @private
- * ECMA-376-1 custom properties content type. */
+ */
 export const CUSTOM_PROPERTIES_CONTENT_TYPE: string = 'application/vnd.openxmlformats-officedocument.custom-properties+xml';
 /**
  * @private
@@ -146,8 +158,10 @@ export class CoreProperties {
         this.dirty = dirty;
     }
     /**
+     * Dublin Core title (`dc:title`), if present.
+     *
      * @private
-     * Dublin Core title (`dc:title`), if present. */
+     */
     get title(): string | undefined {
         return this.fields.get('title');
     }
@@ -160,8 +174,10 @@ export class CoreProperties {
         this.fields.set('title', value);
     }
     /**
+     * Dublin Core creator (`dc:creator`), if present.
+     *
      * @private
-     * Dublin Core creator (`dc:creator`), if present. */
+     */
     get creator(): string | undefined {
         return this.fields.get('creator');
     }
@@ -174,8 +190,10 @@ export class CoreProperties {
         this.fields.set('creator', value);
     }
     /**
+     * Dublin Core subject (`dc:subject`), if present.
+     *
      * @private
-     * Dublin Core subject (`dc:subject`), if present. */
+     */
     get subject(): string | undefined {
         return this.fields.get('subject');
     }
@@ -188,8 +206,10 @@ export class CoreProperties {
         this.fields.set('subject', value);
     }
     /**
+     * Dublin Core description (`dc:description`), if present.
+     *
      * @private
-     * Dublin Core description (`dc:description`), if present. */
+     */
     get description(): string | undefined {
         return this.fields.get('description');
     }
@@ -202,8 +222,10 @@ export class CoreProperties {
         this.fields.set('description', value);
     }
     /**
+     * Core keywords (`cp:keywords`), if present.
+     *
      * @private
-     * Core keywords (`cp:keywords`), if present. */
+     */
     get keywords(): string | undefined {
         return this.fields.get('keywords');
     }
@@ -613,17 +635,19 @@ function loadPropertiesParts(pkg: OpcPackage): PropertiesParts {
 }
 let registered: boolean = false;
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetPropertiesFeatureForTests(): void {
     registered = false;
 }
 /**
+ * Register the file properties package-part handler. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register the file properties package-part handler. Idempotent.
  */
 export function registerPropertiesFeature(): void {
     if (registered) {

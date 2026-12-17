@@ -77,6 +77,7 @@ export class ListSettings extends ChildProperty<ListSettings> {
     /**
      * Defines the items displayed in the `NumberFormatList` dropdown.
      *
+     * @type {NumberFormatListItem[]}
      * @default NumberFormatLists
      */
     @Property(NumberFormatLists)
@@ -85,6 +86,7 @@ export class ListSettings extends ChildProperty<ListSettings> {
     /**
      * Defines the items displayed in the `BulletFormatList` dropdown.
      *
+     * @type {BulletFormatListItem[]}
      * @default BulletFormatLists
      */
     @Property(BulletFormatLists)
@@ -94,6 +96,8 @@ export class ListSettings extends ChildProperty<ListSettings> {
      * Defines the checkbox marker shape for checklist items.
      * Controls the visual appearance of the checkbox in task lists.
      *
+     * @type {string}
+     * @aspType string
      * @default 'Square'
      */
     @Property('Square')

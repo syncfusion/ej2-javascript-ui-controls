@@ -6,4 +6,3 @@ export * from './formatting/index';
 export * from './structure/index';
 export * from './selection/index';
 export * from './default-commands';
-export * from './register';

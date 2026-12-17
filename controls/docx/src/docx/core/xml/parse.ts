@@ -1,6 +1,6 @@
 import { SecurityError, XmlError } from '../errors/docx-error';
 import { ResourceLimits, resolveResourceLimits, ResourceLimitOverrides } from '../security/limits';
-import { OpenXmlAttribute, OpenXmlChild, OpenXmlElement, OpenXmlText, NamespaceDeclaration, XML_NAMESPACE, XMLNS_NAMESPACE } from './model';
+import { OpenXmlAttribute, OpenXmlChild, OpenXmlElement, NamespaceDeclaration, XML_NAMESPACE, XMLNS_NAMESPACE } from './model';
 interface NsScope {
     readonly defaultUri: string;
     readonly prefixes: ReadonlyMap<string, string>;

@@ -42,7 +42,9 @@ export type TextAlignment =
  */
 export interface TextBlockAttributes {
     align?: TextAlignment;
-    indent?: number
+    indent?: number;
+    /** Unitless line-height multiplier, or omitted when the block inherits. */
+    lineHeight?: string;
 }
 
 /* ---------- Block nodes ---------- */

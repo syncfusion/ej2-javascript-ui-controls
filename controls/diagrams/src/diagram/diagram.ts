@@ -24,7 +24,7 @@ import { PageSettings, ScrollSettings } from './diagram/page-settings';
 import { PageSettingsModel, ScrollSettingsModel } from './diagram/page-settings-model';
 import { DiagramElement } from './core/elements/diagram-element';
 import { ServiceLocator } from './objects/service';
-import { IElement, IDataLoadedEventArgs, ISelectionChangeEventArgs, IElementDrawEventArgs, IMouseWheelEventArgs, ISegmentChangeEventArgs, ILoadEventArgs, ILoadedEventArgs, ILayoutUpdatedEventArgs, IExportingEventArgs, IImportingEventArgs, IErEntityChangedEventArgs, WebMcpToolExecuteEventArgs, WebMcpTool, WebMcpToolResponse } from './objects/interface/IElement';
+import { IElement, IDataLoadedEventArgs, ISelectionChangeEventArgs, IElementDrawEventArgs, IMouseWheelEventArgs, ISegmentChangeEventArgs, ILoadEventArgs, ILoadedEventArgs, ILayoutUpdatedEventArgs, IExportingEventArgs, IImportingEventArgs, IErEntityChangedEventArgs } from './objects/interface/IElement';
 import { IClickEventArgs, ScrollValues, FixedUserHandleClickEventArgs } from './objects/interface/IElement';
 import { ChangedObject, IBlazorTextEditEventArgs, DiagramEventObject, DiagramEventAnnotation } from './objects/interface/IElement';
 import { IBlazorDragLeaveEventArgs } from './objects/interface/IElement';
@@ -100,7 +100,6 @@ import { ConnectorBridging } from './objects/connector-bridging';
 import { SpatialSearch } from './interaction/spatial-search/spatial-search';
 import { HistoryEntry, History } from './diagram/history';
 import { UndoRedo } from './objects/undo-redo';
-import { WebMcpDiagram } from './integrations/webmcp-adapter';
 import { ConnectorEditing } from './interaction/connector-editing';
 import { Ruler } from '../ruler/index';
 import { BeforeOpenCloseMenuEventArgs, MenuEventArgs } from '@syncfusion/ej2-navigations';
@@ -111,8 +110,6 @@ import { getPortLayerSvg, getDiagramLayerSvg, applyStyleAgainstCsp } from './uti
 import { getAdornerLayerSvg, getSelectorElement, getGridLayerSvg, getBackgroundLayerSvg } from './utility/dom-util';
 import { CommandManager, ContextMenuSettings } from './diagram/keyboard-commands';
 import { CommandManagerModel, CommandModel, ContextMenuSettingsModel } from './diagram/keyboard-commands-model';
-import { WebMcpDiagramSettings } from './integrations/webmcp-adapter';
-import { WebMcpDiagramSettingsModel } from './integrations/webmcp-adapter-model';
 import { canDelete, canInConnect, canOutConnect, canRotate, canVitualize, canDrawThumbs } from './utility/constraints-util';
 import { canPortInConnect, canPortOutConnect } from './utility/constraints-util';
 import { canResize, canSingleSelect, canZoomPan, canZoomTextEdit, canMultiSelect } from './utility/constraints-util';
@@ -180,7 +177,11 @@ import { Overview } from '../overview/overview';
 import { identityMatrix, rotateMatrix, transformPointByMatrix, scaleMatrix, Matrix } from './primitives/matrix';
 import { UmlSequenceDiagram } from './diagram/sequence-diagram';
 import { UmlSequenceDiagramModel } from './diagram/sequence-diagram-model';
+import { BpmnExportOptions, BpmnExportResult } from './load-utility/bpmn-export/bpmn-export-types';
+import { createBpmnExportDiagnostic, getBpmnExportLookup } from './load-utility/bpmn-export/bpmn-export-diagnostics';
 import { ImportAndExportVisio, VisioImportOptions, ImportResult, VisioExportOptions } from './load-utility/visio-import-export/visio-import-export';
+import { ImportAndExportBPMN, createBpmnImportRejectedResult } from './load-utility/bpmn-import/bpmn-import';
+import { BpmnImportOptions, BpmnImportResult } from './load-utility/bpmn-import/bpmn-import-types';
 import { ShapeAddInfo } from './load-utility/visio-import-export/visio-types';
 import { VisioMemoryStream } from './load-utility/visio-import-export/visio-memory-stream';
 import { DiagramCollaboration } from './objects/collaboration';
@@ -285,6 +286,13 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
     public importAndExportVisioModule: ImportAndExportVisio;
 
     /**
+     * 'importAndExportBPMNModule' is used to load and save BPMN 2.0 XML documents in the diagram.
+     *
+     * @private
+     */
+    public importAndExportBPMNModule: ImportAndExportBPMN;
+
+    /**
      * 'symmetricalLayoutModule' is used to render layout in symmetrical method
      *
      * @private
@@ -312,12 +320,6 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
      */
     public undoRedoModule: UndoRedo;
 
-    /**
-     * `webMcpDiagramModule` is used for WebMCP tool integration
-     *
-     * @private
-     */
-    public webMcpDiagramModule: WebMcpDiagram;
     /**
      * `diagramCollaborationModule` is used to enable collaborative editing.
      *
@@ -397,25 +399,6 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
      */
     @Property(false)
     public enableCollaborativeEditing: boolean;
-
-    /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     * When set to `true`, the component provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the component context.
-     *
-     * @default false
-     */
-    @Property(false)
-    public enableWebMcp: boolean;
-
-    /**
-     * Configures WebMCP tool registration and exposure settings.
-     * When set, tools are automatically registered with the provided configuration.
-     *
-     * @default undefined
-     */
-    @Complex<WebMcpDiagramSettingsModel>({}, WebMcpDiagramSettings)
-    public webMcpSettings: WebMcpDiagramSettingsModel;
 
     /**
      * Defines the diagram rendering mode.
@@ -1693,30 +1676,6 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
     @Event()
     public erEntityChanged: EmitType<IErEntityChangedEventArgs>;
 
-    /**
-     * Triggers before a WebMCP tool execution begins.
-     * Use this event to inspect, modify, or cancel the tool execution before it takes effect.
-     * ```html
-     * <div id='diagram'></div>
-     * ```
-     * ```typescript
-     * new Diagram({
-     *     beforeWebMcpToolExecute: (args: WebMcpToolExecuteEventArgs) => {
-     *         // Cancel execution for restricted tools
-     *         if (args.toolName === 'deleteFromDiagram' && args.cancel !== true) {
-     *             args.showConfirmationDialog = true;
-     *         }
-     *     }
-     *     ...
-     * }, '#diagram');
-     * ```
-     *
-     * @event
-     *
-     */
-    @Event()
-    public beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
-
     //private variables
     /** @private */
     public preventDiagramUpdate: boolean;
@@ -1866,6 +1825,8 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
     private isUndo: boolean = false;
     // Tracks whether the diagram has unsaved changes
     private _isModified: boolean = false;
+    /** @private */
+    public isBpmnImportCommit: boolean = false;
     // Tracks the undo stack depth at the time markAsClean() was last called
     private _cleanHistoryIndex: number = 0;
     /**@private */
@@ -2238,16 +2199,6 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
                         if (newProp.locale !== oldProp.locale) {
                             // 927339: Diagram Layout Rendering correctly When Locale is Set by removing the line
                             super.refresh();
-                        }
-                        break;
-                    case 'webMcpSettings':
-                        // Auto-register tools when webMcpSettings is set or updated
-                        if (this.webMcpDiagramModule && this.webMcpSettings && this.webMcpSettings.tools) {
-                            this.webMcpDiagramModule.registerTools({
-                                prefix: this.webMcpSettings.name || this.element.id,
-                                tools: this.webMcpSettings.tools,
-                                exposedTo: this.webMcpSettings.exposedTo
-                            });
                         }
                         break;
                     case 'contextMenuSettings':
@@ -2654,7 +2605,37 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
             BringToFront: 'Bring To Front',
             MoveForward: 'Move Forward',
             SendToBack: 'Send To Back',
-            SendBackward: 'Send Backward'
+            SendBackward: 'Send Backward',
+            bpmnImportInvalidXml: 'The document is not well-formed XML or cannot be decoded.',
+            bpmnImportDoctypeNotAllowed: 'The document declares a DOCTYPE, which is not allowed.',
+            bpmnImportUnsupportedEncoding: 'The document uses an encoding that is not supported. UTF-8, UTF-16, ISO-8859-1, ISO-8859-15, Windows-1252 and US-ASCII are supported.',
+            bpmnImportEncodingRepaired: 'The document is not valid UTF-8 although it does not name another encoding. It was read as Windows-1252 (Latin-1), which the tool that wrote it probably used.',
+            bpmnImportEncodingConflict: 'The declared encoding does not match the byte order mark or byte order of the document.',
+            bpmnImportNotBpmnDefinitions: 'The root element is not a BPMN 2.0 definitions element.',
+            bpmnImportMissingDiagramInterchange: 'The document has no BPMNDiagram element, so there is nothing to draw.',
+            bpmnImportInvalidDiagramIndex: 'The diagram index is not a whole number within the range of BPMNDiagram elements in the document.',
+            bpmnImportCommitFailed: 'An error occurred while drawing the diagram, and the diagram content was cleared.',
+            bpmnImportUnsupportedElement: 'The element {0} with id {1} is not supported and was not drawn.',
+            bpmnImportUnsupportedAttribute: 'The attribute on element {0} with id {1} is not supported and was ignored.',
+            bpmnImportUnsupportedExtension: 'The extension namespace {0} is used on {2} elements. Its content is not visually represented in the diagram.',
+            bpmnImportMissingDiagramInfo: 'The element {0} with id {1} has no diagram information, or incomplete diagram information. It was drawn with default geometry, or was not drawn when it is a pool or a flow that depends on an element without diagram information.',
+            bpmnImportInvalidColor: 'The color value {2} on element {0} with id {1} is not valid and was ignored.',
+            bpmnImportDanglingReference: 'The element {0} with id {1} refers to {2}, which does not exist in the document. Whatever depends on this reference was not imported.',
+            bpmnImportDuplicateId: 'The id {1} is used by more than one element. Only the first element with this id was used, and the element {0} was omitted.',
+            bpmnImportDuplicateDiRecord: 'More than one diagram record refers to the element {1}. Only the first record was used.',
+            bpmnImportFlattenedLane: 'The nested lane {1} was flattened into its parent lane.',
+            bpmnImportMissingId: 'The element {0} has no id. An id was generated for it.',
+            bpmnImportDerivedSubProcessShell: 'The sub-process {1} has no shape of its own, so a shell was derived from its content.',
+            bpmnImportApproximatedLabelPosition: 'The label position of element {0} with id {1} was approximated.',
+            bpmnImportApproximatedBoundaryPosition: 'The position of the boundary event {1} was approximated on the border of its host.',
+            bpmnImportBoundaryEventNotAttached: 'The boundary event {1} is drawn at its position but is not attached to its host, so it does not move with the host. The attachment to its host is preserved for export.',
+            bpmnImportMessageFlowNotConnected: 'The message flow {1} was not drawn because one of its ends is not drawn.',
+            bpmnImportNodeRepositioned: 'The element {0} with id {1} was moved so that it lies inside its container.',
+            bpmnImportLaneMembershipConflict: 'The element {0} with id {1} is listed in more than one lane. One lane was chosen.',
+            bpmnImportNotRendered: 'The diagram must be rendered before importing a BPMN document.',
+            bpmnImportImportInProgress: 'Another BPMN document is already being imported.',
+            bpmnImportInvalidInput: 'The BPMN source must be a string or a Blob.',
+            bpmnImportModuleNotInjected: 'The ImportAndExportBPMN module is not injected.'
         };
 
         this.layerZIndex = -1;
@@ -2790,7 +2771,6 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
             this.renderInitialCrud();
         }
         this.initHistory();
-        this.initWebMcp();
         this.diagramRenderer = new DiagramRenderer(this.element.id, new SvgRenderer(), this.mode === 'SVG');
         this.diagramRenderer.unitGrid = (): UnitGrid => getUnitGrid(this);
         this.initLayers();
@@ -2977,6 +2957,10 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
             args: []
         });
         modules.push({
+            member: 'ImportAndExportBPMN',
+            args: []
+        });
+        modules.push({
             member: 'Bridging',
             args: []
         });
@@ -3089,12 +3073,6 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
             modules.push({
                 member: 'LineDistribution',
                 args: []
-            });
-        }
-        if (this.enableWebMcp) {
-            modules.push({
-                member: 'WebMcpDiagram',
-                args: [this]
             });
         }
         return modules;
@@ -4392,25 +4370,6 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
     }
 
     /**
-     * Initializes WebMCP adapter for tool integration
-     *
-     * @returns { void } Initializes the Wrb MCP actions \
-     * @private
-     */
-    private initWebMcp(): void {
-        if (this.webMcpDiagramModule) {
-            this.webMcpDiagramModule.init(this);
-            // Auto-register tools if webMcpSettings is configured
-            const settings: WebMcpDiagramSettingsModel = this.webMcpSettings || {};
-            this.webMcpDiagramModule.registerTools({
-                prefix: settings.name || this.element.id,
-                tools: settings.tools,
-                exposedTo: settings.exposedTo
-            });
-        }
-    }
-
-    /**
      * Adds a history entry for a change in the diagram control to the track.
      *
      * @returns { void } Adds a history entry for a change in the diagram control to the track. \
@@ -5424,21 +5383,21 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
                         (newObj as any).isBpmnAnnotationConnector = true;
                         newObj.constraints = newObj.constraints & ~ConnectorConstraints.Delete;
                     }
-                    updateDefaultValues(newObj, obj, this.connectorDefaults);
+                    if (!this.isBpmnImportCommit) { updateDefaultValues(newObj, obj, this.connectorDefaults); }
                     (this.connectors as Connector[]).push(newObj); this.initObject(newObj, layers);
                     //Removed isBlazor code
                     if (obj.visible === false) { this.updateElementVisibility(newObj.wrapper, newObj, obj.visible); }
                     this.updateEdges(newObj);
                     this.insertBlazorConnector(newObj);
                     //1054046: Line routing is not applied when a connector is added dynamically using addConnector() despite DiagramConstraints.LineRouting being enabled
-                    if (this.lineRoutingModule && (this.constraints & DiagramConstraints.LineRouting) &&
+                    if (!this.isBpmnImportCommit && this.lineRoutingModule && (this.constraints & DiagramConstraints.LineRouting) &&
                         newObj.type === 'Orthogonal' && newObj.visible && !(this.diagramActions & DiagramAction.UndoRedo)) {
                         this.lineRoutingModule.renderVirtualRegion(this, true);
                         this.lineRoutingModule.refreshConnectorSegments(this, newObj, true);
                     }
                 } else {
                     newObj = new Node(this, 'nodes', obj, true);
-                    updateDefaultValues(newObj, obj, this.nodeDefaults);
+                    if (!this.isBpmnImportCommit) { updateDefaultValues(newObj, obj, this.nodeDefaults); }
                     newObj.parentId = ((obj as Node).parentId) ? (obj as Node).parentId : newObj.parentId;
                     newObj.umlIndex = (obj as Node).umlIndex; (newObj as Node).status = 'New';
                     isTextAnnotationNode = (newObj.shape as BpmnShape).shape === 'TextAnnotation';
@@ -6361,7 +6320,6 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
         this.commandHandler.closeTooltip();
         this.spatialSearch = new SpatialSearch(this.nameTable);
         this.initHistory();
-        this.initWebMcp();
     }
 
     private startEditCommad(): void {
@@ -6621,6 +6579,7 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
      * @returns { ILayout | boolean }  Automatically updates the diagram objects based on the type of the layout.\
      */
     public doLayout(): ILayout | boolean {
+        if (this.isBpmnImportCommit) { return false; }
         let update: boolean = false; let layout: ILayout;
         const canDoOverlap: boolean = (this.layout.type === 'ComplexHierarchicalTree' || this.layout.type === 'HierarchicalTree');
         const propChange: boolean = this.isProtectedOnChange; this.protectPropertyChange(true);
@@ -7391,6 +7350,16 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
     private markAsClean(): void {
         this.updateDirtyState(false);
         this._cleanHistoryIndex = this.historyManager ? this.historyManager.undoStack.length : 0;
+    }
+
+    /**
+     * Marks the diagram clean after a BPMN import.
+     *
+     * @private
+     * @returns { void }
+     */
+    public markAsCleanForImport(): void {
+        this.markAsClean();
     }
 
     /**
@@ -8862,6 +8831,7 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
         }
     }
     private initData(): void {
+        if (this.isBpmnImportCommit) { return; }
         const dataSourceSettings: DataManager = this.dataSourceSettings.dataManager || this.dataSourceSettings.dataSource;
         const adapter: string = 'adaptorName';
         if (this.dataBindingModule && !(this.realActions & RealAction.PreventDataInit)) {
@@ -9163,7 +9133,7 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
                 if (independentObj) {
                     // 939249: Duplicate Ports Added to Group After Grouping and Undoing.
                     // Bug 941776: Skip node defaults for temporary freehand drawing nodes
-                    if (obj.id !== 'helper' && !(this.diagramActions & DiagramAction.UndoRedo) && !(obj as any).isFreehandDrawing) {
+                    if (obj.id !== 'helper' && !this.isBpmnImportCommit && !(this.diagramActions & DiagramAction.UndoRedo) && !(obj as any).isFreehandDrawing) {
                         const getDefaults: Function = getFunction(this.getNodeDefaults);
                         if (getDefaults) {
                             const defaults: NodeModel = getDefaults(obj, this);
@@ -9183,7 +9153,7 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
                     this.initNode(obj, this.element.id);
                 }
             } else if (obj instanceof Connector) {
-                const getDefaults: Function = getFunction(this.getConnectorDefaults);
+                const getDefaults: Function = this.isBpmnImportCommit ? undefined : getFunction(this.getConnectorDefaults);
                 if (getDefaults) {
                     const defaults: ConnectorModel = getDefaults(obj, this);
                     if (defaults && defaults !== obj) { extendObject(defaults, obj); }
@@ -16361,6 +16331,26 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
     }
 
     /**
+     * Imports a BPMN 2.0 XML document and replaces the diagram content with it.
+     * Requires the ImportAndExportBPMN module to be injected.
+     *
+     * @param {string | Blob} source - The BPMN XML text, a Blob or a File.
+     * @param {BpmnImportOptions} [options] - Optional settings to customize the operation.
+     * @returns {Promise<BpmnImportResult>} A promise that resolves with the result of the operation.
+     */
+    public async importFromBpmn(source: string | Blob, options?: BpmnImportOptions): Promise<BpmnImportResult> {
+        if (!this.isRendered) {
+            return createBpmnImportRejectedResult(this, 'NotRendered');
+        }
+        if (this.importAndExportBPMNModule) {
+            return this.importAndExportBPMNModule.import(source, this, options);
+        } else {
+            console.warn('[WARNING] :: Module "ImportAndExportBPMN" is not available in Diagram component! You either misspelled the module name or forgot to load it.');
+        }
+        return createBpmnImportRejectedResult(this, 'ModuleNotInjected');
+    }
+
+    /**
      * Exports the current diagram to a Visio `.vsdx` file.
      * Uses the current diagram state from `saveDiagram()` and returns the result as a Blob.
      * @param {VisioExportOptions} [options] - Optional settings to customize the export behavior.
@@ -16376,33 +16366,19 @@ export class Diagram extends Component<HTMLElement> implements INotifyPropertyCh
     }
 
     /**
-     * Returns the WebMCP tool schemas for the given tool names.
-     * When `toolNames` is omitted, schemas for all available tools are returned.
+     * Exports the diagram as a BPMN 2.0 XML document.
      *
-     * @param {string[]} toolNames - Optional: filter tool names. Omit to get all tools.
-     * @returns {WebMcpTool[]} - Array of tool schema objects matching the specified names
+     * @param {BpmnExportOptions} [options] - The export options.
+     * @returns {Promise<BpmnExportResult>} The outcome, the XML and the diagnostics. The promise does not reject.
      */
-    public getWebMcpTools(toolNames?: string[]): WebMcpTool[] {
-        const args: { toolNames?: string[], tools?: WebMcpTool[] } = { toolNames };
-        this.notify('getWebMcpTools', args);
-        return args.tools || [];
-    }
-
-    /**
-     * Registers WebMCP tools on document.modelContext for this component instance.
-     *
-     * @param {string} [prefix] - Optional: unique prefix for tool names (ensures uniqueness when multiple instances exist)
-     *   - If null or undefined, the component element's `id` will be used
-     *   - If empty string (''), tools registered without prefix
-     * @param {string[] | WebMcpTool[]} [tools] - Optional: specific tools to register
-     *   - `string[]`: allowlist of tool names
-     *   - `WebMcpTool[]`: customized tool definitions
-     *   - Omit to register all available tools
-     * @param {string[]} [exposedTo] - Optional: list of allowed origins for cross-origin iframe access
-     * @returns {void}
-     *
-     */
-    public registerWebMcpTools(prefix?: string, tools?: string[] | WebMcpTool[], exposedTo?: string[]): void {
-        this.notify('registerWebMcpTools', { prefix, tools, exposedTo });
+    public async exportToBpmn(options?: BpmnExportOptions): Promise<BpmnExportResult> {
+        if (!this.isRendered) {
+            return { status: 'Rejected', diagnostics: [createBpmnExportDiagnostic('NotRendered', getBpmnExportLookup(this))] };
+        }
+        if (this.importAndExportBPMNModule) {
+            return this.importAndExportBPMNModule.exportToBpmn(this, options);
+        }
+        console.warn('[WARNING] :: Module "ImportAndExportBPMN" is not available in Diagram component! You either misspelled the module name or forgot to load it.');
+        return { status: 'Rejected', diagnostics: [createBpmnExportDiagnostic('ModuleNotInjected', getBpmnExportLookup(this))] };
     }
 }

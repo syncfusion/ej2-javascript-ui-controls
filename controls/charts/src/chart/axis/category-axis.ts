@@ -44,6 +44,8 @@ export class Category extends NiceInterval {
 
         this.applyRangePadding(axis, size);
 
+        axis.resolveBreaks(this.chart);
+
         this.calculateVisibleLabels(axis);
     }
 

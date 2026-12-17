@@ -5,7 +5,9 @@ import { SecurityLimits } from '../security/limits';
 import { PackageLimitError } from '../security/errors';
 import { TextRangeContent } from './text-range-content';
 import { locateTextCaret, TextCaretContext, createTextInsertionRun } from './text-caret-context';
-import { cloneElement, setText } from './text-range-write-utils';
+import { assertSplittable, cloneElement, setText } from './text-range-write-utils';
+import { CharFormatEdit } from './char-format-edit';
+import { editedCarrier, withProperties } from './write-text-range-format';
 /** @param {OoxmlElement} paragraph - Current canonical source paragraph.
  * @param {OoxmlElement} scope - Actual owning text body, or paragraph for an internal standalone handle.
  * @param {TextRangeContent} content - Current shared source index.
@@ -15,15 +17,20 @@ import { cloneElement, setText } from './text-range-write-utils';
  * @param {SecurityLimits} limits - Actual owning body limits.
  * @param {string | undefined} partName - Diagnostic owner.
  * @param {number} breakOffset - Actual hard-break ordinal when present.
+ * @param {boolean} continuePreviousRun - At the paragraph end, extend the last regular run.
+ * @param {ReadonlyArray<CharFormatEdit>} overrides - Explicit formatting for the inserted text only, applied on top of the donor's.
  * @returns {boolean} Whether one fully prepared paragraph change was committed. */
 export function insertTextAtCaret(paragraph: OoxmlElement, scope: OoxmlElement, content: TextRangeContent,
                                   point: number, text: string, affinity: 'before' | 'after', limits: SecurityLimits,
-                                  partName: string | undefined, breakOffset?: number): boolean {
+                                  partName: string | undefined, breakOffset?: number, continuePreviousRun: boolean = false,
+                                  overrides: ReadonlyArray<CharFormatEdit> = []): boolean {
     validateText(text, partName);
-    const location: TextCaretContext = locateTextCaret(paragraph, content, point, affinity, partName, breakOffset);
+    const location: TextCaretContext = locateTextCaret(paragraph, content, point, affinity, partName, breakOffset,
+                                                       continuePreviousRun);
     if (!text.length) { return false; }
     const original: OoxmlElement | undefined = location.empty || (location.inside && location.inside.element);
     let run: OoxmlElement; let value: string;
+    let before: OoxmlElement | undefined; let after: OoxmlElement | undefined;
     if (original) {
         const carrier: OoxmlElement | undefined = findChild(original, paragraph.namespaceUri, 't');
         if (!carrier || carrier.children.some((node: OoxmlElement | OoxmlText): boolean => node.kind !== 'text')) {
@@ -31,8 +38,24 @@ export function insertTextAtCaret(paragraph: OoxmlElement, scope: OoxmlElement, 
         }
         const existing: string = location.inside ? location.inside.text : '';
         const offset: number = location.inside ? point - location.inside.start : 0;
-        value = existing.slice(0, offset) + text + existing.slice(offset); run = cloneElement(original);
-    } else { run = createTextInsertionRun(paragraph.namespaceUri, location.donor); value = text; }
+        const edited: OoxmlElement | undefined = overrides.length === 0 ? undefined :
+            editedCarrier(findChild(original, paragraph.namespaceUri, 'rPr'), original, 'rPr', overrides, partName);
+        if (edited !== undefined && existing.length > 0) {
+            // The inserted text differs from its neighbours: split the run around it.
+            assertSplittable(original, paragraph.namespaceUri, partName);
+            if (offset > 0) { before = cloneElement(original); setText(before, existing.slice(0, offset)); }
+            if (offset < existing.length) { after = cloneElement(original); setText(after, existing.slice(offset)); }
+            run = withProperties(original, edited); value = text;
+        } else {
+            value = existing.slice(0, offset) + text + existing.slice(offset);
+            run = edited === undefined ? cloneElement(original) : withProperties(original, edited);
+        }
+    } else {
+        run = createTextInsertionRun(paragraph.namespaceUri, location.donor); value = text;
+        const edited: OoxmlElement | undefined = overrides.length === 0 ? undefined :
+            editedCarrier(findChild(run, paragraph.namespaceUri, 'rPr'), run, 'rPr', overrides, partName);
+        if (edited !== undefined) { run = withProperties(run, edited); }
+    }
     const size: number = new TextEncoder().encode(value).length;
     if (size > limits.textNodeLengthBytes) {
         throw new PackageLimitError('textNodeLengthBytes', { ...partNameOptions(partName), actual: size });
@@ -42,7 +65,7 @@ export function insertTextAtCaret(paragraph: OoxmlElement, scope: OoxmlElement, 
     if (original) {
         const index: number = children.indexOf(original);
         if (index < 0) { throw new ShapeTextError('stale caret insertion source', partNameOptions(partName)); }
-        children.splice(index, 1, run);
+        children.splice(index, 1, ...[before, run, after].filter((node: OoxmlElement | undefined): node is OoxmlElement => node !== undefined));
     } else { children.splice(location.at, 0, run); }
     const replacement: OoxmlElement = { ...paragraph, children };
     let candidate: OoxmlElement = replacement;

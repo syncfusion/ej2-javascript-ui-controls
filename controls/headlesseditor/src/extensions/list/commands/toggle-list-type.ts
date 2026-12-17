@@ -575,99 +575,104 @@ export const toggleListTypeCommand: PMCommandInternal<ToggleListTypePayload> = {
     },
 
     execute(ctx: PMCommandContext, payload: ToggleListTypePayload): void {
-        const pmState: PMEditorState = ctx.pmState;
-        const schema: PMSchema = pmState.schema;
-        const listTypeName: string = LIST_TYPE_MAP[payload.listType];
-        const listNodeType: PMNodeType | undefined = Object.prototype.hasOwnProperty.call(schema.nodes, listTypeName)
-            ? schema.nodes[`${listTypeName}`]
-            : undefined;
-        if (!listNodeType) { return; }
-
-        const enclosing: ReturnType<typeof findEnclosingList> = findEnclosingList(pmState);
-
-        // Case 1: cursor is not in any list — wrap selection in the target list.
-        if (!enclosing) {
-            const itemTypeName: string = ITEM_TYPE_MAP[payload.listType];
-            const itemNodeType: PMNodeType | undefined = Object.prototype.hasOwnProperty.call(schema.nodes, itemTypeName)
-                ? schema.nodes[`${itemTypeName}`]
-                : undefined;
-            if (!itemNodeType) { return; }
-
-            // Fresh list containers adopt the requested marker style (or their
-            // type's default: disc / decimal). Task lists carry no list-level attrs.
-            const listAttrs: Record<string, unknown> = payload.listType === 'task'
-                ? {}
-                : buildListAttributes(payload.listType, resolveListStyleType(payload));
-
-            // Single direct wrap via pmWrapInList. The item content model
-            // accepts paragraph and heading as the first child, so supported
-            // source blocks wrap without any normalization. Unsupported
-            // blocks (codeBlock, blockquote, table, callout, ...) fail
-            // findWrapping inside pmWrapInList, in which case the dispatch
-            // callback is never invoked and nothing is dispatched.
-            const wrap: PMCommand = pmWrapInList(listNodeType, listAttrs);
-            wrap(pmState, (tr: PMTransaction): void => {
-                applyPostWrapTweaks(tr, pmState, payload, listNodeType, itemNodeType);
-                mergeAdjacentLists(tr);
-                ctx.dispatch(wrapTransaction(tr));
-            });
-            return;
+        const transaction: PMTransaction | null = buildToggleListTransaction(ctx.pmState, payload);
+        if (transaction) {
+            ctx.dispatch(wrapTransaction(transaction));
         }
-
-        // Case 2: cursor is in a list of the same type.
-        if (enclosing.listNode.type === listNodeType) {
-            if (payload.listType === 'task') {
-                const taskItem: PMNode | null = pmState.doc.nodeAt(enclosing.itemPos);
-                const currentChecked: boolean = (taskItem?.attrs['checked'] as boolean) ?? false;
-                const requestedChecked: boolean = resolveTaskChecked(payload);
-                if (taskItem && currentChecked !== requestedChecked) {
-                    const checkedTr: PMTransaction = pmState.tr.setNodeMarkup(enclosing.itemPos, undefined, {
-                        ...taskItem.attrs,
-                        checked: requestedChecked
-                    });
-                    ctx.dispatch(wrapTransaction(checkedTr));
-                    return;
-                }
-            }
-
-            // Bullet/ordered lists: when the effective marker style differs
-            // from the list's current style, update the list's style in a
-            // single transaction instead of lifting it. Same style (or no
-            // style applicable) keeps the legacy lift (toggle off) behavior.
-            if (payload.listType !== 'task') {
-                const effectiveStyle: string = resolveListStyleType(payload);
-                const currentStyle: unknown = enclosing.listNode.attrs['listStyleType'];
-                if (typeof currentStyle === 'string' && currentStyle !== effectiveStyle) {
-                    const styleTr: PMTransaction = pmState.tr.setNodeMarkup(enclosing.listPos, undefined, {
-                        ...enclosing.listNode.attrs,
-                        listStyleType: effectiveStyle
-                    });
-                    if (payload.keepMarks) {
-                        const styleMarks: readonly PMMark[] = pmState.storedMarks ?? pmState.selection.$from.marks();
-                        styleTr.ensureMarks(styleMarks);
-                    }
-                    mergeAdjacentLists(styleTr);
-                    ctx.dispatch(wrapTransaction(styleTr));
-                    return;
-                }
-            }
-
-            const itemType: PMNodeType | null = resolveListItemType(schema, payload);
-            const lift: PMCommand = itemType ? pmLiftListItem(itemType) : pmLift;
-            lift(pmState, (tr: PMTransaction): void => {
-                ctx.dispatch(wrapTransaction(tr));
-            });
-            return;
-        }
-
-        // Case 3: cursor is in a different list type — convert in place.
-        const tr: PMTransaction = pmState.tr;
-        convertListInPlace(tr, schema, pmState, enclosing.listPos, enclosing.listNode, payload);
-        if (payload.keepMarks) {
-            const marks: readonly PMMark[] = pmState.storedMarks ?? pmState.selection.$from.marks();
-            tr.ensureMarks(marks);
-        }
-        mergeAdjacentLists(tr);
-        ctx.dispatch(wrapTransaction(tr));
     }
 };
+
+/**
+ * Builds the transaction used by the list toggle commands without dispatching it.
+ *
+ * This preserves the list command's existing wrapping, lifting, conversion, and
+ * style-update semantics while allowing another command to include them in its
+ * own single transaction.
+ *
+ * @param {PMEditorState} pmState - State containing the list selection.
+ * @param {ToggleListTypePayload} payload - Requested target list type and options.
+ * @returns {PMTransaction | null} The completed transaction, or `null` when no list change can be made.
+ */
+export function buildToggleListTransaction(
+    pmState: PMEditorState,
+    payload: ToggleListTypePayload
+): PMTransaction | null {
+    const schema: PMSchema = pmState.schema;
+    const listTypeName: string = LIST_TYPE_MAP[payload.listType];
+    const listNodeType: PMNodeType | undefined = Object.prototype.hasOwnProperty.call(schema.nodes, listTypeName)
+        ? schema.nodes[`${listTypeName}`]
+        : undefined;
+    if (!listNodeType) {
+        return null;
+    }
+
+    const enclosing: ReturnType<typeof findEnclosingList> = findEnclosingList(pmState);
+    if (!enclosing) {
+        const itemTypeName: string = ITEM_TYPE_MAP[payload.listType];
+        const itemNodeType: PMNodeType | undefined = Object.prototype.hasOwnProperty.call(schema.nodes, itemTypeName)
+            ? schema.nodes[`${itemTypeName}`]
+            : undefined;
+        if (!itemNodeType) {
+            return null;
+        }
+        const listAttrs: Record<string, unknown> = payload.listType === 'task'
+            ? {}
+            : buildListAttributes(payload.listType, resolveListStyleType(payload));
+        const wrap: PMCommand = pmWrapInList(listNodeType, listAttrs);
+        let transaction: PMTransaction | null = null;
+        wrap(pmState, (tr: PMTransaction): void => {
+            applyPostWrapTweaks(tr, pmState, payload, listNodeType, itemNodeType);
+            mergeAdjacentLists(tr);
+            transaction = tr;
+        });
+        return transaction;
+    }
+
+    if (enclosing.listNode.type === listNodeType) {
+        if (payload.listType === 'task') {
+            const taskItem: PMNode | null = pmState.doc.nodeAt(enclosing.itemPos);
+            const currentChecked: boolean = (taskItem?.attrs['checked'] as boolean) ?? false;
+            const requestedChecked: boolean = resolveTaskChecked(payload);
+            if (taskItem && currentChecked !== requestedChecked) {
+                return pmState.tr.setNodeMarkup(enclosing.itemPos, undefined, {
+                    ...taskItem.attrs,
+                    checked: requestedChecked
+                });
+            }
+        }
+
+        if (payload.listType !== 'task') {
+            const effectiveStyle: string = resolveListStyleType(payload);
+            const currentStyle: unknown = enclosing.listNode.attrs['listStyleType'];
+            if (typeof currentStyle === 'string' && currentStyle !== effectiveStyle) {
+                const styleTransaction: PMTransaction = pmState.tr.setNodeMarkup(enclosing.listPos, undefined, {
+                    ...enclosing.listNode.attrs,
+                    listStyleType: effectiveStyle
+                });
+                if (payload.keepMarks) {
+                    const marks: readonly PMMark[] = pmState.storedMarks ?? pmState.selection.$from.marks();
+                    styleTransaction.ensureMarks(marks);
+                }
+                mergeAdjacentLists(styleTransaction);
+                return styleTransaction;
+            }
+        }
+
+        const itemType: PMNodeType | null = resolveListItemType(schema, payload);
+        const lift: PMCommand = itemType ? pmLiftListItem(itemType) : pmLift;
+        let transaction: PMTransaction | null = null;
+        lift(pmState, (tr: PMTransaction): void => {
+            transaction = tr;
+        });
+        return transaction;
+    }
+
+    const transaction: PMTransaction = pmState.tr;
+    convertListInPlace(transaction, schema, pmState, enclosing.listPos, enclosing.listNode, payload);
+    if (payload.keepMarks) {
+        const marks: readonly PMMark[] = pmState.storedMarks ?? pmState.selection.$from.marks();
+        transaction.ensureMarks(marks);
+    }
+    mergeAdjacentLists(transaction);
+    return transaction;
+}

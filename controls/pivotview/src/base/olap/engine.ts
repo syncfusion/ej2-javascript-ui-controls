@@ -52,6 +52,20 @@ export class OlapEngine {
     /** @hidden */
     public rowCount: number = 0;
     /** @hidden */
+    public rowPageCount: number = 0;
+    /** @hidden */
+    public columnPageCount: number = 0;
+    /** @hidden */
+    public isDestroyed: boolean = false;
+    /**
+     * Internal request sequence id for OLAP paging requests; used to ignore superseded callbacks.
+     *
+     * @hidden
+     */
+    public requestId: number = 0;
+    /** @hidden */
+    public isVirtualScroll: boolean = false;
+    /** @hidden */
     public colFirstLvl: number = 0;
     /** @hidden */
     public rowFirstLvl: number = 0;
@@ -110,7 +124,7 @@ export class OlapEngine {
     /** @hidden */
     public drilledSets: { [key: string]: HTMLElement } = {};
     /** @hidden */
-    public olapVirtualization: boolean;
+    public isVirtualScrollTotalsAware: boolean;
     /** @hidden */
     public isExporting: boolean = false;
     /** @hidden */
@@ -209,6 +223,8 @@ export class OlapEngine {
         this.valueAxis = '';
         this.columnCount = 0;
         this.rowCount = 0;
+        this.rowPageCount = 0;
+        this.columnPageCount = 0;
         this.colFirstLvl = 0;
         this.rowFirstLvl = 0;
         this.pageColStartPos = 0;
@@ -236,7 +252,13 @@ export class OlapEngine {
             this.emptyCellTextContent = dataSourceSettings.emptyCellsTextContent ? dataSourceSettings.emptyCellsTextContent : '';
             this.pageSettings = customProperties ? (customProperties.pageSettings ?
                 customProperties.pageSettings : this.pageSettings) : undefined;
-            this.isPaging = this.pageSettings && (customProperties.enablePaging || customProperties.enableVirtualization) ? true : false;
+            // FR-022 (v1.3): paging and virtualization use separate engine state.
+            // Virtualization takes precedence: OLAP paging applies only while virtualization is disabled.
+            this.isPaging = this.pageSettings && customProperties.enablePaging === true &&
+                customProperties.enableVirtualization !== true ? true : false;
+            // Virtualization keeps its existing multi-page request window; one page per
+            // request applies to pager navigation only (design R1).
+            this.isVirtualScroll = customProperties ? customProperties.enableVirtualization === true : false;
             this.frameSortObject();
             this.getFormattedFields(this.formats);
             this.savedFieldList = customProperties ? customProperties.savedFieldList : undefined;
@@ -252,10 +274,9 @@ export class OlapEngine {
             }
             this.loadCalculatedMemberElements(this.calculatedFieldSettings);
             const measuresInfo: IMeasureInfo = this.getMeasureInfo();
-            this.olapVirtualization = this.isPaging && dataSourceSettings.showSubTotals && (measuresInfo.measureIndex === (
+            this.isVirtualScrollTotalsAware = this.isVirtualScroll && dataSourceSettings.showSubTotals && (measuresInfo.measureIndex === (
                 measuresInfo.measureAxis === 'column' ? dataSourceSettings.columns.length - 1 : dataSourceSettings.rows.length - 1
             )) && !isNullOrUndefined(this.pageSettings) && dataSourceSettings.showGrandTotals;
-            this.isPaging = this.isPaging ? !this.olapVirtualization : this.isPaging;
             this.measureReportItems = [];
             // this.updateAllMembers(dataSourceSettings, this.filters);
             this.updateFilterItems(this.filterSettings);
@@ -264,17 +285,40 @@ export class OlapEngine {
     }
 
     ///////////////////////////////////////////////////////////////////////////////////////////////////////////////
-    public generateGridData(dataSourceSettings: IDataOptions, action?: string): void {
-        const refPaging: boolean = (action && action === 'navPaging' &&
-            this.isPaging && this.pageSettings !== undefined ? true : false);
+    /**
+     * Generates the OLAP pivot values for the current report. In the paging setup every
+     * call runs the count query and then the page query (single recount flow, v1.2).
+     *
+     * @param {IDataOptions} dataSourceSettings - The current data source settings.
+     * @returns {void}
+     * @hidden
+     */
+    public generateGridData(dataSourceSettings: IDataOptions): void {
+        // Single recount flow (v1.2): every paging operation runs the count query and
+        // then the page query, mirroring the relational engine's always-recount model.
+        // FR-018: every asynchronous request that can update the display advances the
+        // sequence id so superseded responses are ignored.
+        // FR-022 (v1.3): the count-then-page flow runs for paging and, as in the
+        // original behavior, for the initial load of a virtualization configuration;
+        // pure virtual scrolling keeps using the windowed query via scrollPage().
+        this.requestId++;
+        // FR-022 (v1.3): windowed request flow (count + page query) applies to paging
+        // and to virtualization without the totals-aware mode; the totals-aware mode
+        // loads the full axes (original behavior) so local slicing has the whole cache.
+        const isWindowedMode: boolean = (this.isPaging ||
+            (this.isVirtualScroll && !this.isVirtualScrollTotalsAware)) && this.pageSettings !== undefined;
         if (this.rows.length > 0 || this.columns.length > 0 || this.values.length > 0 || this.filters.length > 0) {
-            MDXQuery.getCellSets(dataSourceSettings, this, refPaging);
+            MDXQuery.getCellSets(dataSourceSettings, this, isWindowedMode ? false : undefined);
         } else {
             MDXQuery.getCellSets(dataSourceSettings, this, true, undefined, true);
             this.generateEngine(undefined, undefined, { dataSourceSettings: dataSourceSettings, action: 'loadTableElements' });
         }
     }
     public generatePagingData(xmlDoc: Document, request: Ajax, customArgs: FieldData): void {
+        if (this.isDestroyed || (customArgs as { [key: string]: object }).requestId !== undefined &&
+            (customArgs as { [key: string]: number }).requestId !== this.requestId) {
+            return;
+        }
         const xmlaCellSet: HTMLElement[] = [].slice.call(xmlDoc.querySelectorAll('Axes, CellData'));
         // this.rowCount =
         //     (xmlaCellSet.length > 0 && [].slice.call(xmlaCellSet[0].querySelectorAll('Axis[name|="Axis1"] Tuple')).length > 0 ?
@@ -284,14 +328,68 @@ export class OlapEngine {
         //         [].slice.call(xmlaCellSet[0].querySelectorAll('Axis[name|="Axis0"] Tuple')).length : 0);
         const countCells: NodeListOf<Element> = xmlaCellSet[1] ? xmlaCellSet[1].querySelectorAll('FmtValue') : null;
         if (countCells && countCells.length > 0) {
-            this.columnCount = Number(countCells[0].textContent);
-            this.rowCount = Number(countCells[1].textContent);
+            const columnCount: number = Number(countCells[0].textContent);
+            const rowCount: number = Number(countCells[1].textContent);
+            this.columnCount = isFinite(columnCount) && columnCount >= 0 ? columnCount : 0;
+            this.rowCount = isFinite(rowCount) && rowCount >= 0 ? rowCount : 0;
+        }
+        if (!this.isVirtualScroll) {
+            this.normalizePageSizes();
+            this.updatePageCounts();
         }
         const dataSourceSettings: IDataOptions = customArgs.dataSourceSettings;
         MDXQuery.getCellSets(dataSourceSettings, this, true);
     }
+    /**
+     * Returns true when the axes are loaded as a window (paging, or virtualization without the
+     * totals-aware mode). Windowed axes are queried per level with `.CHILDREN`, without the All member.
+     *
+     * @returns {boolean} - Whether the axes are windowed.
+     * @hidden
+     */
+    public isWindowedAxis(): boolean {
+        return this.isPaging || (this.isVirtualScroll && !this.isVirtualScrollTotalsAware && this.pageSettings !== undefined);
+    }
+
+    /**
+     * Recalculates the OLAP page counts from the axis counts and applies the relational
+     * retain-or-clamp rule to the current pages (FR-012): the page is kept while it is
+     * within the new count and corrected to the last page only when it exceeds it.
+     * An empty result keeps the current page at 1, as relational does (FR-014, verified
+     * by spec/pivotview/relational-paging-contract.spec.ts).
+     *
+     * @returns {void}
+     * @hidden
+     */
+    public updatePageCounts(): void {
+        const rowPageSize: number = this.pageSettings ? this.pageSettings.rowPageSize : 0;
+        const columnPageSize: number = this.pageSettings ? this.pageSettings.columnPageSize : 0;
+        this.rowPageCount = rowPageSize > 0 ? Math.max(1, Math.ceil(this.rowCount / rowPageSize)) : 0;
+        this.columnPageCount = columnPageSize > 0 ? Math.max(1, Math.ceil(this.columnCount / columnPageSize)) : 0;
+        if (this.pageSettings) {
+            this.pageSettings.currentRowPage = this.pageSettings.currentRowPage >= this.rowPageCount ?
+                this.rowPageCount : (this.pageSettings.currentRowPage < 1 ? 1 : this.pageSettings.currentRowPage);
+            this.pageSettings.currentColumnPage = this.pageSettings.currentColumnPage >= this.columnPageCount ?
+                this.columnPageCount : (this.pageSettings.currentColumnPage < 1 ? 1 : this.pageSettings.currentColumnPage);
+        }
+    }
+    /**
+     * Truncates the OLAP page sizes to integers and replaces values below 1 or non-finite with the default 10.
+     *
+     * @returns {void}
+     * @hidden
+     */
+    public normalizePageSizes(): void {
+        if (!this.pageSettings) {
+            return;
+        }
+        const rowSize: number = Math.trunc(Number(this.pageSettings.rowPageSize));
+        const columnSize: number = Math.trunc(Number(this.pageSettings.columnPageSize));
+        this.pageSettings.rowPageSize = isFinite(rowSize) && rowSize >= 1 ? rowSize : 10;
+        this.pageSettings.columnPageSize = isFinite(columnSize) && columnSize >= 1 ? columnSize : 10;
+    }
     public scrollPage(): void {
-        if (this.olapVirtualization) {
+        if (this.isVirtualScrollTotalsAware) {
             const virtualScrollingData: VirtualScrollingData = this.getVirtualScrollingData(this.clonedColumnTuple, this.clonedRowTuple);
             if (virtualScrollingData.isCalculated) {
                 this.pivotValues = [];
@@ -304,6 +402,7 @@ export class OlapEngine {
         }
     }
     private getVirtualScrollingData(colTuples: Element[], rowTuples: Element[]): VirtualScrollingData {
+        this.normalizePageSizes();
         let valTuples: Element[] = this.clonedValTuple.slice();
         let isCalculated: boolean = false;
         let calColPage: number = (this.pageSettings.currentColumnPage - 1) * this.pageSettings.columnPageSize;
@@ -455,6 +554,10 @@ export class OlapEngine {
         return framedVirtValTuples;
     }
     public generateEngine(xmlDoc: Document, request: Ajax, customArgs: FieldData): void {
+        if (this.isDestroyed || ((customArgs as { [key: string]: object }).requestId !== undefined &&
+            (customArgs as { [key: string]: number }).requestId !== this.requestId)) {
+            return;
+        }
         if (customArgs.action !== 'down') {
             this.clearEngineProperties();
         }
@@ -472,7 +575,7 @@ export class OlapEngine {
             [].slice.call(this.xmlaCellSet[0].querySelectorAll('Axis[name|="Axis1"] Tuple')) : [];
         let valCollection: Element[] = this.xmlaCellSet && this.xmlaCellSet.length > 1 ?
             [].slice.call(this.xmlaCellSet[1].querySelectorAll('Cell')) : [];
-        if (this.olapVirtualization && !isNullOrUndefined(this.pageSettings)) {
+        if (this.isVirtualScrollTotalsAware && !isNullOrUndefined(this.pageSettings)) {
             if (columnTuples.length * rowTuples.length !== valCollection.length) {
                 const valueCollection: Element[] = [];
                 for (let colPos: number = 0; colPos < valCollection.length; colPos++) {
@@ -612,37 +715,47 @@ export class OlapEngine {
         const framedValCollection: { [key: string]: Element } = {};
         for (let colPos: number = 0; colPos < valCollection.length; colPos++) {
             if (!isNullOrUndefined(valCollection[colPos as number])) {
-                const vIndex: number = this.olapVirtualization && this.pageSettings ?
+                const vIndex: number = this.isVirtualScrollTotalsAware && this.pageSettings ?
                     colPos as number : Number(valCollection[colPos as number].getAttribute('CellOrdinal'));
                 framedValCollection[vIndex as number] = valCollection[colPos as number];
             }
         }
         let valueSortData: ValueSortInfo;
         this.valueSortSettings.columnIndex = undefined;
-        if (this.enableValueSorting && this.valueSortSettings && !this.isPaging && !this.olapVirtualization) {
+        const isPagingValueSort: boolean = this.enableValueSorting && !!(
+            this.valueSortSettings && this.valueSortSettings.headerText
+        );
+        const canSortLoadedData: boolean = !this.isPaging || isPagingValueSort ||
+            (this.enableSort && !!(this.sortSettings && this.sortSettings.length));
+        if (this.enableValueSorting && this.valueSortSettings && canSortLoadedData && !this.isVirtualScrollTotalsAware) {
             valueSortData = this.getValueSortInfo(columnTuples, rowTuples, measureInfo);
         }
         if (this.customArgs.action === 'down' ? this.customArgs.drillInfo.axis === 'column' : true) {
             this.frameColumnHeader(columnTuples);
-            if (!this.isPaging && !this.olapVirtualization) {
+            if (canSortLoadedData && !this.isVirtualScrollTotalsAware) {
                 this.performColumnSorting(framedValCollection, valueSortData);
             }
         }
         if (this.customArgs.action === 'down' ? this.customArgs.drillInfo.axis === 'row' : true) {
             this.frameRowHeader(rowTuples);
-            if (!this.isPaging && !this.olapVirtualization) {
+            if (canSortLoadedData && !this.isVirtualScrollTotalsAware) {
                 this.performRowSorting(framedValCollection, valueSortData);
             }
         }
         this.frameValues(framedValCollection, columnTuples.length);
         this.performColumnSpanning();
-        if (!this.isPaging && !this.olapVirtualization && this.enableSort) {
+        if (canSortLoadedData && !this.isVirtualScrollTotalsAware && this.enableSort) {
             for (let i: number = 0; i < this.headerContent.length; i++) {
                 this.headerContent[i as number] = this.pivotValues[i as number] as IAxisSet[];
             }
         }
         this.isEngineUpdated = true;
         this.isEmptyData = columnTuples.length === 0;
+        if (this.isPaging && this.isEmptyData) {
+            this.rowCount = 0;
+            this.columnCount = 0;
+            this.updatePageCounts();
+        }
         //this.append(columnTuples.length);
     }
 
@@ -910,8 +1023,8 @@ export class OlapEngine {
             if (tupPos === 0 && (members.length > (allCount + (measure ? 1 : 0)) || (members.length === 1 && measure))) {
                 gTotals.pop();
             }
-            if ((tupPos === 0 && this.isPaging) ? gTotals.length === 0 :
-                (!availAllMember || allCount === lastAllCount || allStartPos !== lastAllStartPos || (members.length === 1 && measure))) {
+            if (!availAllMember || allCount === lastAllCount || allStartPos !== lastAllStartPos ||
+                (members.length === 1 && measure)) {
                 const attrDrill: boolean = this.checkAttributeDrill(this.tupRowInfo[tupPos as number].drillInfo, 'rows');
                 let drillAllow: boolean = drillStartPos > -1 ? (allCount > 0 ? (attrDrill || allStartPos > drillStartPos) : true) : true;
                 drillAllow = (prevTupInfo && drillAllow && drillStartPos > -1) ?
@@ -977,7 +1090,7 @@ export class OlapEngine {
                             if (this.showSubTotalsAtBottom && position > this.rowStartPos) {
                                 lastPos = position = this.insertRowSubTotal(pivotValues, valueContent, subTotals, position, lvl, levelName);
                             }
-                            if (!(this.isPaging && pivotValues[lastMesPos as number][0] &&
+                            if (!(this.isWindowedAxis() && pivotValues[lastMesPos as number][0] &&
                                 this.fieldList[(pivotValues[lastMesPos as number][0] as IAxisSet).hierarchy] &&
                                 this.fieldList[(pivotValues[lastMesPos as number][0] as IAxisSet).hierarchy].isHierarchy &&
                                 (pivotValues[lastMesPos as number][0] as IAxisSet).hasChild &&
@@ -1021,7 +1134,7 @@ export class OlapEngine {
                                     isNamedSet: isNamedSet,
                                     valueSort: { levelName: '', axis: member.getAttribute('Hierarchy') }
                                 }];
-                                if (this.olapVirtualization && (pivotValues[position as number] as IAxisSet[])[0].type === 'header') {
+                                if (this.isVirtualScrollTotalsAware && (pivotValues[position as number] as IAxisSet[])[0].type === 'header') {
                                     delete (pivotValues[position as number] as IAxisSet[])[0].type;
                                 }
                                 prevParent = typeColl[memPos as number] !== '3' ? (pivotValues[position as number] as IAxisSet[])[0] : prevParent;
@@ -1258,9 +1371,7 @@ export class OlapEngine {
             const parentUName: string = member.querySelector('PARENT_UNIQUE_NAME') ?
                 member.querySelector('PARENT_UNIQUE_NAME').textContent : '';
             if (memberType === '2') {
-                if (!this.isPaging) {
-                    allCount++;
-                }
+                allCount++;
                 allStartPos = isNullOrUndefined(allStartPos) ? memPos : allStartPos;
             } else if (memberType === '3') {
                 measure = member;
@@ -1297,7 +1408,7 @@ export class OlapEngine {
                         Caption: { [memberlevel as number]: memberCaption }
                     };
                 }
-                if (this.isPaging) {
+                if (this.isWindowedAxis()) {
                     let currUName: string = parentUName;
                     while (this.drilledSets[currUName as string]) {
                         const currCaption: string = this.drilledSets[currUName as string].querySelector('Caption').textContent;
@@ -1476,7 +1587,7 @@ export class OlapEngine {
             if (tupPos === 0 && (members.length > (allCount + (measure ? 1 : 0)) || (members.length === 1 && measure))) {
                 gTotals.pop();
             }
-            if ((tupPos === 0 && this.isPaging) ? gTotals.length === 0 :
+            if ((tupPos === 0 && this.isWindowedAxis()) ? gTotals.length === 0 :
                 (!availAllMember || allCount === lastAllCount || allStartPos !== lastAllStartPos || (members.length === 1 && measure))) {
                 const attrDrill: boolean = this.checkAttributeDrill(this.tupRowInfo[tupPos as number].drillInfo, 'rows');
                 let drillAllow: boolean = drillStartPos > -1 ? (allCount > 0 ? (attrDrill || allStartPos > drillStartPos) : true) : true;
@@ -1544,7 +1655,7 @@ export class OlapEngine {
                     Number(members[memPos as number].querySelector('LNum').textContent) === 0) ? 0 :
                     Number(members[memPos as number].querySelector('LNum').textContent);
                 if (members[memPos as number].querySelector('MEMBER_TYPE').textContent === '1' &&
-                    (this.isPaging || Number(members[memPos as number].querySelector('LNum').textContent) === 0)) {
+                    (this.isWindowedAxis() || Number(members[memPos as number].querySelector('LNum').textContent) === 0)) {
                     allType[memPos as number] = 0;
                     withoutAllStartPos = withoutAllStartPos === -1 ? memPos : withoutAllStartPos;
                     withoutAllEndPos = memPos;
@@ -1576,7 +1687,7 @@ export class OlapEngine {
             let depth: number = 0;
             maxLevel.map((item: number, pos: number) => {
                 depth = depth + (allType[pos as number] === 0 ? (item + (1 - (minLevel[pos as number] > 1 ? 1 : minLevel[pos as number]))) :
-                    (item === 0 ? ((this.isPaging && typeColl[pos as number] === '2') ? 0 : 1) : item));
+                    (item === 0 ? ((this.isWindowedAxis() && typeColl[pos as number] === '2') ? 0 : 1) : item));
             });
             this.colDepth = this.colDepth > depth ? this.colDepth : depth;
             if (tupPos === 0 && members.length > (allCount + (measure ? 1 : 0))) {
@@ -1756,7 +1867,7 @@ export class OlapEngine {
             if (memberType === '2') {
                 delete this.parentObjCollection[memPos as number];
             } else {
-                if ((this.isPaging || isWithoutAllMember) ? !isSameParent : false) {
+                if ((this.isWindowedAxis() || isWithoutAllMember) ? !isSameParent : false) {
                     delete this.parentObjCollection[memPos as number];
                 }
                 if (!this.parentObjCollection[memPos as number]) {
@@ -1900,7 +2011,8 @@ export class OlapEngine {
                 let memDup: number = 0;
                 const memberLevel: string = member.querySelector('LNum').textContent;
                 for (let rowDepthPos: number = memberType !== '2' ? (allType[memPos as number] ? 1 : minLevel[memPos as number]) : 1;
-                    rowDepthPos <= (memberType === '3' ? 1 : maxLevel[memPos as number]); rowDepthPos++) {
+                    rowDepthPos <= (memberType === '3' || (this.isWindowedAxis() && memberType === '2' && memberLevel === '0') ? 1 :
+                        maxLevel[memPos as number]); rowDepthPos++) {
                     let isDrilled: boolean = false;
                     if (!this.pivotValues[spanMemPos as number]) {
                         (this.pivotValues[spanMemPos as number] as IAxisSet[]) = [];
@@ -1941,7 +2053,8 @@ export class OlapEngine {
                     }
                     const isNamedSet: boolean = this.namedSetsPosition['column'][memPos as number] ? true : false;
                     const depth: number = this.getDepth(this.tupColumnInfo[tupPos as number], uName, Number(memberType));
-                    if (!(this.isPaging && this.pivotValues[spanMemPos - 1] && this.pivotValues[spanMemPos - 1][position as number] &&
+                    if (!(this.isWindowedAxis() && this.pivotValues[spanMemPos - 1] &&
+                        this.pivotValues[spanMemPos - 1][position as number] &&
                         this.fieldList[(this.pivotValues[spanMemPos - 1][position as number] as IAxisSet).hierarchy] &&
                         this.fieldList[(this.pivotValues[spanMemPos - 1][position as number] as IAxisSet).hierarchy].isHierarchy &&
                         (this.pivotValues[spanMemPos - 1][position as number] as IAxisSet).hasChild &&
@@ -3066,7 +3179,7 @@ export class OlapEngine {
                     }
                     let vTupleOrdinal: number;
                     if (vTuples[vOrdinalIndexPos as number]) {
-                        vTupleOrdinal = this.olapVirtualization ?
+                        vTupleOrdinal = this.isVirtualScrollTotalsAware ?
                             j : Number(vTuples[vOrdinalIndexPos as number].getAttribute('CellOrdinal'));
                     } else {
                         vOrdinalIndexPos++;
@@ -3144,7 +3257,7 @@ export class OlapEngine {
         const joinArray: string[] = [];
         for (let memPos: number = 0; memPos <= fieldPos; memPos++) {
             if (memberArray[memPos as number]) {
-                if ((isWithoutAllMember || this.isPaging) && memPos === fieldPos) {
+                if ((isWithoutAllMember || this.isWindowedAxis()) && memPos === fieldPos) {
                     const splitLevels: string[] = memberArray[memPos as number].split('~~');
                     const drillLevel: number = splitLevels.indexOf(memberName);
                     const cropLevels: string[] = [];
@@ -3163,7 +3276,7 @@ export class OlapEngine {
         for (const item of levels) {
             if (item.indexOf(uNameCollection) === 0) {
                 childSets.push(item);
-                if (this.isPaging) {
+                if (this.isWindowedAxis()) {
                     let drillField: string = item.split('::[')[fieldPos as number];
                     drillField = drillField[0] === '[' ? drillField : ('[' + drillField);
                     const drillFieldSep: string[] = drillField.split('~~');
@@ -3173,7 +3286,7 @@ export class OlapEngine {
                 }
             }
         }
-        if (this.isPaging) {
+        if (this.isWindowedAxis()) {
             const fieldSep: string[] = currTuple.uNameCollection.split('::[').map((item: string) => {
                 return item[0] === '[' ? item : ('[' + item);
             });
@@ -3232,7 +3345,9 @@ export class OlapEngine {
             this.frameSortObject();
             this.updateFieldlist();
         }
-        if (this.xmlaCellSet.length > 0 && this.xmlDoc) {
+        if (this.isPaging && !isValueSort) {
+            this.generateGridData(dataSourceSettings);
+        } else if (this.xmlaCellSet.length > 0 && this.xmlDoc) {
             this.generateEngine(this.xmlDoc, this.request, this.customArgs);
         } else {
             this.generateGridData(dataSourceSettings);
@@ -4713,6 +4828,8 @@ export interface FieldData {
     fieldName?: string;
     drillInfo?: IDrilledItem;
     loadLevelMembers?: boolean;
+    /** @hidden */
+    requestId?: number;
 }
 /** @hidden */
 export interface IOlapCustomProperties extends ICustomProperties {

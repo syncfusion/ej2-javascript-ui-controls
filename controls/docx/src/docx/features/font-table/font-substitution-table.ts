@@ -92,9 +92,9 @@ function substitutionPairs(part: FontTablePart): [
 }
 /**
  * {@link FontSubstitutionTable} backed by a live {@link FontTablePart}.
+ * Constructed by the font-table feature host (`WordDocument.fontSubstitutionTable`).
  *
  * @private
- * Constructed by the font-table feature host (`WordDocument.fontSubstitutionTable`).
  */
 export class FontSubstitutionTableImpl implements FontSubstitutionTable {
     private readonly part: FontTablePart;
@@ -106,9 +106,10 @@ export class FontSubstitutionTableImpl implements FontSubstitutionTable {
         this.part = part;
     }
     /**
+     * Live part this facade projects (same instance as {@link fontTableFor}).
+     *
      * @returns {FontTablePart} The result.
      * @private
-     * Live part this facade projects (same instance as {@link fontTableFor}).
      */
     boundPart(): FontTablePart {
         return this.part;

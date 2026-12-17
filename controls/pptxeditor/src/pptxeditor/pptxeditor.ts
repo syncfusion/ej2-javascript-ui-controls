@@ -20,8 +20,10 @@ import {} from './dom-compat';
 
 import { Component, EmitType, Event, Property, createElement, formatUnit, INotifyPropertyChanged, NotifyPropertyChanges } from '@syncfusion/ej2-base';
 import { Dialog } from '@syncfusion/ej2-popups';
-import { IEditorProperties, IEditorEvents, EditorState, EditorError, ThemeVariant, PropertyModel, _IEditorInternalState, CreatedEventArgs, DestroyedEventArgs, LoadProgressEventArgs, DocumentLoadEventArgs, LoadFailedEventArgs, UnsupportedElementEventArgs, ExternalImagePolicy, ChartRenderer, HyperlinkClickEventArgs, SlideChangedEventArgs, ZoomChangedEventArgs, PptxEditorKeyDownEventArgs } from './base/types';
-import { acquirePresentationSource, AcquiredPresentation, PresentationLoadError, PresentationLoadErrorCode, PresentationLoadProgress, PresentationSource, PresentationSession, SlideRenderSnapshot, openPresentationSession, DEFAULT_PRESENTATION_SECURITY_LIMITS, LoadUi } from './load';
+import { IEditorProperties, IEditorEvents, EditorState, EditorError, ThemeVariant, PropertyModel, _IEditorInternalState, CreatedEventArgs, DestroyedEventArgs, LoadProgressEventArgs, DocumentLoadEventArgs, LoadFailedEventArgs, UnsupportedElementEventArgs, ExternalImagePolicy, ChartRenderer, HyperlinkClickEventArgs, SlideChangedEventArgs, ZoomChangedEventArgs, HistoryChangeEventArgs, PptxEditorKeyDownEventArgs } from './base/types';
+import { acquirePresentationSource, AcquiredPresentation, PresentationLoadError, PresentationLoadErrorCode, PresentationLoadProgress, PresentationSource, PresentationSession, RestructureResult, SlideRenderSnapshot, openPresentationSession, DEFAULT_PRESENTATION_SECURITY_LIMITS, LoadUi, notesSnapshotFromPresentation } from './load';
+import { FormatType, Presentation } from '@syncfusion/ej2-pptx';
+import { DEFAULT_NEW_SLIDE_LAYOUT } from './editing/slides/layout-list';
 import { summarizeSlideContent } from './render/slide-content-status';
 import { DEFAULT_PRESENTATION_TITLE, resolvePresentationTitle } from './title-bar';
 import { RibbonGroupInfo, RibbonItemInfo, RibbonLayoutMode, RibbonTabInfo } from './ribbon';
@@ -29,22 +31,40 @@ import { Toolbar } from './ribbon/toolbar';
 import { Navigation } from './navigation/navigation';
 import { Magnification } from './magnification/magnification';
 import { ZoomDialog } from './magnification/zoom-dialog';
+import { FormatDialog } from './main-slide/format-dialog';
 import { SlideShow } from './slideshow/slideshow';
-import { SlideShowStartedEventArgs, SlideShowEndedEventArgs, SlideShowSlideChangedEventArgs, PresenterViewEventArgs } from './slideshow/slideshow-events';
+import { SlideShowStartedEventArgs, SlideShowEndedEventArgs, SlideShowSlideChangedEventArgs, PresenterViewEventArgs } from './slideshow/slideshow-event-args';
 import { Print } from './print/print';
+import { Editor } from './editing/editing';
+import { createBlankPresentation, NEW_PRESENTATION_FILE_NAME } from './editing/new-presentation';
+import { TextEditController } from './editing/text-edit-controller';
+import { FormatProps, ParagraphProps } from './editing/commands/format-commands';
+import { TableOp } from './editing/commands/table-commands';
+import { FormatState } from './editing/formatting/format-state';
+import { DocumentHost, openDocumentHost } from './editing/document-host';
+import { TextLayoutObserver } from './main-slide/slide-frame-emitter';
 import { DEFAULT_SLIDE_HEIGHT_PT, DEFAULT_SLIDE_WIDTH_PT, MainSlideArea, SlideFrameEmitter, ptToPx } from './main-slide';
 import { createTextMeasurer, renderSlide, TextMeasurer } from './render';
 import { localize } from './localization/localization';
 import { FontProvider, FontResolutionMode, FontResolutionNotice, FontSubstitution, FontSubstitutionMap, createFontProvider } from './render/text/font-provider';
-import { DEFAULT_PANEL_WIDTH_PX, clampPanelWidth } from './thumbnail-panel';
+import { DEFAULT_PANEL_WIDTH_PX, clampPanelWidth } from './thumbnail-panel/layout';
 import { ThumbnailView } from './thumbnail-panel/thumbnail-view';
 import { ModuleDeclaration } from '@syncfusion/ej2-base';
 import { DEFAULT_VIEW_MODE_LABEL, StatusBar } from './status-bar';
 import { NotesPane, NotesPaneModule } from './notes/notes-pane';
 import { NotesSnapshot } from './notes/notes-model';
-import { CurrentSlideChangedEventArgs, CurrentSlideNotesChangedEventArgs, NotesEventName, NotesPaneEventArgs } from './notes/notes-events';
+import { CurrentSlideChangedEventArgs, CurrentSlideNotesChangedEventArgs, NotesEventName } from './notes/notes-events';
+import { NotesPaneEventArgs } from './notes/notes-public';
 import { ClipboardPayload, SelectionFontState, clipboardPayloadForSelection, fontStateForSelection } from './semantic/semantic-clipboard';
 import { isKeyDownHandled, notifyKeyDown, registerKeyboardRoot, unregisterKeyboardRoot } from './base/keyboard';
+
+/** Export target formats by file extension. */
+const EXPORT_FORMAT_TYPES: { [extension: string]: FormatType } = {
+    pptx: FormatType.Pptx,
+    potx: FormatType.Potx,
+    pptm: FormatType.Pptm,
+    potm: FormatType.Potm
+};
 
 /** File MIME types used for original presentation downloads. */
 const PRESENTATION_CONTENT_TYPES: { [extension: string]: string } = {
@@ -56,10 +76,20 @@ const PRESENTATION_CONTENT_TYPES: { [extension: string]: string } = {
 
 type ClipboardItemLike = object;
 
+/**
+ * Minimal constructor shape of the browser `ClipboardItem`.
+ *
+ * @private
+ */
 interface ClipboardItemConstructorLike {
     new (data: { [mimeType: string]: Blob }): ClipboardItemLike;
 }
 
+/**
+ * Clipboard with the rich `write` method of the async clipboard API.
+ *
+ * @private
+ */
 interface RichClipboard extends Clipboard {
     write(items: ReadonlyArray<ClipboardItemLike>): Promise<void>;
 }
@@ -122,41 +152,19 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
     @Property('en-US')
     public locale: string;
 
-    /**
-     * Application substitutions keyed by authored font family.
-     *
-     * @private
-     */
-    @Property({})
-    public fontSubstitutions: FontSubstitutionMap;
+    /** Application substitutions keyed by authored font family. */
+    private fontSubstitutions: FontSubstitutionMap = {};
 
-    /**
-     * Candidate ordering used by both text measurement and DOM emission.
-     *
-     * @aspType string
-     * @aspDefaultValue null
-     * @aspJsonConverterIgnore
-     *
-     * @private
-     */
-    @Property('authored-first')
-    public fontResolution: FontResolutionMode;
+    /** Candidate ordering used by both text measurement and DOM emission. */
+    private fontResolution: FontResolutionMode = 'authored-first';
 
-    /**
-     * HTTPS-only external picture policy. External access is denied by default.
-     *
-     * @private
-     */
-    @Property({ mode: 'deny', allowedHosts: [], maximumBytes: 10 * 1024 * 1024, timeoutMs: 10000 })
-    public externalImagePolicy: ExternalImagePolicy;
+    /** HTTPS-only external picture policy. External access is denied by default. */
+    private externalImagePolicy: ExternalImagePolicy = {
+        mode: 'deny', allowedHosts: [], maximumBytes: 10 * 1024 * 1024, timeoutMs: 10000
+    };
 
-    /**
-     * Optional host renderer for C21 chart frames. Charts remain placeholders when omitted.
-     *
-     * @private
-     */
-    @Property()
-    public chartRenderer: ChartRenderer | undefined;
+    /** Optional host renderer for C21 chart frames. Charts remain placeholders when omitted. */
+    private chartRenderer: ChartRenderer | undefined = undefined;
 
     /**
      * Unique identifier for the component
@@ -188,52 +196,27 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
     public documentPath: string | undefined;
 
     /**
-     * PPTX document binary content (deferred to TASK-1016)
+     * PPTX document binary content as an ArrayBuffer.
+     *
+     * Can be set at construction or dynamically to load a presentation.
      *
      * @type {ArrayBuffer}
+     * @default undefined
      */
     @Property()
     public documentContent: ArrayBuffer | undefined;
 
-    /**
-     * Maximum ZIP entries accepted from one presentation.
-     *
-     * @default 10000
-     *
-     * @private
-     */
-    @Property(DEFAULT_PRESENTATION_SECURITY_LIMITS.entryCount)
-    public maxZipEntries: number;
+    /** Maximum ZIP entries accepted from one presentation. */
+    private maxZipEntries: number = DEFAULT_PRESENTATION_SECURITY_LIMITS.entryCount;
 
-    /**
-     * Maximum total declared uncompressed package bytes.
-     *
-     * @default 1073741824
-     *
-     * @private
-     */
-    @Property(DEFAULT_PRESENTATION_SECURITY_LIMITS.totalUncompressedBytes)
-    public maxUncompressedBytes: number;
+    /** Maximum total declared uncompressed package bytes. */
+    private maxUncompressedBytes: number = DEFAULT_PRESENTATION_SECURITY_LIMITS.totalUncompressedBytes;
 
-    /**
-     * Maximum declared uncompressed bytes for one package part.
-     *
-     * @default 268435456
-     *
-     * @private
-     */
-    @Property(DEFAULT_PRESENTATION_SECURITY_LIMITS.singlePartUncompressedBytes)
-    public maxSinglePartBytes: number;
+    /** Maximum declared uncompressed bytes for one package part. */
+    private maxSinglePartBytes: number = DEFAULT_PRESENTATION_SECURITY_LIMITS.singlePartUncompressedBytes;
 
-    /**
-     * Maximum uncompressed-to-compressed ratio for one package part.
-     *
-     * @default 200
-     *
-     * @private
-     */
-    @Property(DEFAULT_PRESENTATION_SECURITY_LIMITS.compressionRatio)
-    public maxCompressionRatio: number;
+    /** Maximum uncompressed-to-compressed ratio for one package part. */
+    private maxCompressionRatio: number = DEFAULT_PRESENTATION_SECURITY_LIMITS.compressionRatio;
 
     /**
      * Presentation file name used for downloads and the ribbon file information.
@@ -245,6 +228,9 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
      */
     @Property()
     public fileName: string | undefined;
+
+    /** True while the open document is a new one made by File → New: its export always goes through the library's save. */
+    private startedFromNew: boolean = false;
 
     /**
      * Enables the Download action and {@link download}.
@@ -278,6 +264,24 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
     public enableCopy: boolean;
 
     /**
+     * Enables editing of the presentation. Editing is on by default; set this to `false` for a view-only editor.
+     *
+     * Editing is active only when the `Editor` module is injected
+     * (`PptxEditor.Inject(Editor)`) **and** this property is `true`. While it
+     * is `false` no editing overlay, hit surface or input proxy exists, editing
+     * shortcuts, drag, paste and programmatic editing methods do nothing (the
+     * methods return a failure result and log a warning), and read-only text
+     * selection and copy still follow {@link enableCopy}. Setting it to `false`
+     * at runtime ends any active edit and disposes the editing scope; the
+     * loaded document is kept.
+     *
+     * @type {boolean}
+     * @default true
+     */
+    @Property(true)
+    public enableEditor: boolean;
+
+    /**
      * Enables the injectable ThumbnailView feature at runtime.
      *
      * The left thumbnail panel renders only when the `ThumbnailView` module
@@ -290,6 +294,20 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
      */
     @Property(true)
     public enableThumbnail: boolean;
+
+    /**
+     * Enables reordering slides from the thumbnail pane by drag and drop or by
+     * Ctrl/Cmd+Shift+arrow, Home and End keys.
+     *
+     * When `false`, thumbnails can still be selected, navigated and used for
+     * Delete and the context menu, but no slide is moved from the thumbnail
+     * pane. A drag in progress is cancelled when the value changes to `false`.
+     *
+     * @type {boolean}
+     * @default true
+     */
+    @Property(true)
+    public enableSlideDragAndDrop: boolean;
 
     /**
      * Enables the injectable Toolbar feature at runtime.
@@ -442,27 +460,11 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
     @Property('Tailwind')
     public theme: ThemeVariant | string;
 
-    /**
-     * Component loading state (read-only)
-     *
-     * @type {boolean}
-     * @default false
-     *
-     * @private
-     */
-    @Property(false)
-    public isLoading: boolean;
+    /** Component loading state. */
+    private isLoading: boolean = false;
 
-    /**
-     * Component ready state (read-only)
-     *
-     * @type {boolean}
-     * @default false
-     *
-     * @private
-     */
-    @Property(false)
-    public isReady: boolean;
+    /** Component ready state. */
+    private isReady: boolean = false;
 
     /**
      * ARIA label for screen readers
@@ -543,6 +545,14 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
      */
     @Event()
     public loadFailed: EmitType<LoadFailedEventArgs>;
+
+    /**
+     * Emitted after an edit, undo or redo with the new undo/redo availability.
+     * @returns {void} result
+     * @event historyChange
+     */
+    @Event()
+    public historyChange: EmitType<HistoryChangeEventArgs>;
 
     /**
      * Emitted when slide content uses a placeholder or documented fallback.
@@ -639,6 +649,8 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
      * Emitted when the notes shown for the active slide were (re)loaded.
      * @event currentSlideNotesChanged
      * @returns {void} result
+     * @internal
+     * @private
      */
     @Event()
     public currentSlideNotesChanged: EmitType<CurrentSlideNotesChangedEventArgs>;
@@ -647,6 +659,8 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
      * Emitted when the active slide changes.
      * @event currentSlideChanged
      * @returns {void} result
+     * @internal
+     * @private
      */
     @Event()
     public currentSlideChanged: EmitType<CurrentSlideChangedEventArgs>;
@@ -737,6 +751,16 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
     public printModule: Print | undefined;
 
     /**
+     * Injected Editor feature module (editing scope).
+     *
+     * Present only when the application injects the optional feature via
+     * `PptxEditor.Inject(Editor)` and {@link enableEditor} is true.
+     * Instantiated and attached by the EJ2 `ModuleLoader` under the member
+     * name derived from `requiredModules()` (`editor` → `editorModule`).
+     */
+    public editorModule: Editor | undefined;
+
+    /**
      * Whether the injectable ThumbnailView module is attached and enabled.
      *
      * Ribbon host flag: View → Show → Thumbnails is disabled while false.
@@ -760,6 +784,24 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
      */
     public get notes(): NotesPaneModule {
         return this.ensureNotesPane();
+    }
+
+    /**
+     * Shows the Notes Pane expanded and raises `notesPaneOpened`.
+     *
+     * @returns {void}
+     */
+    public showNotes(): void {
+        this.ensureNotesPane().show();
+    }
+
+    /**
+     * Hides the Notes Pane and raises `notesPaneClosed`.
+     *
+     * @returns {void}
+     */
+    public hideNotes(): void {
+        this.ensureNotesPane().hide();
     }
 
     /**
@@ -794,6 +836,11 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
      * @private
      */
     public requestSlideNotes(index: number): Promise<NotesSnapshot | undefined> {
+        const host: DocumentHost | null = this.documentHost;
+        if (this.hasEditingModule && host && !host.isDisposed) {
+            // Editing: the notes shown are the live model's, so a typed note is there at once (the viewer session mirrors it later).
+            return host.query((presentation: Presentation): NotesSnapshot => notesSnapshotFromPresentation(presentation, index));
+        }
         const session: PresentationSession | null = this.presentationSession;
         if (!session || !session.requestNotes) {
             return Promise.resolve(undefined);
@@ -863,6 +910,12 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
         }
         if (this.zoomDialog) {
             this.zoomDialog.destroy();
+        }
+        if (this.fontDialog) {
+            this.fontDialog.destroy();
+        }
+        if (this.paragraphDialog) {
+            this.paragraphDialog.destroy();
         }
         if (this.toolbarModule) {
             this.toolbarModule.destroy();
@@ -943,6 +996,139 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
      */
     public get hasSlideShowModule(): boolean {
         return this.slideShowModule !== undefined && this.enableSlideShow;
+    }
+
+    /**
+     * Whether the injectable Editor module is attached and `enableEditor` is true.
+     *
+     * Ribbon host flag: the editing ribbon items are enabled only while true (the ribbon structure is the same either way).
+     *
+     * @readonly
+     * @returns {boolean} True while editing is active
+     *
+     * @private
+     */
+    public get hasEditingModule(): boolean {
+        return this.enableEditor && this.editorModule !== undefined;
+    }
+
+    /**
+     * Whether a slide is shown that can receive new shapes (Insert → Shapes).
+     *
+     * @returns {boolean} True when editing is on and a document host exists
+     * @private
+     */
+    public get canInsertShapes(): boolean {
+        return this.hasEditingModule && !!this.documentHost && !this.documentHost.isDisposed;
+    }
+
+    /**
+     * Inserts an image file as a picture, centred on the current slide and scaled to fit.
+     *
+     * @param {Blob} file - Image file
+     * @returns {Promise.<boolean>} True when a picture was added
+     * @private
+     */
+    public insertPictureFile(file: Blob): Promise<boolean> {
+        const session: TextEditController | null = this.editorModule ? this.editorModule.getController() : null;
+        return session && this.hasEditingModule ? session.insertPicture(file) : Promise.resolve(false);
+    }
+
+    /**
+     * Replaces the image of the selected picture, keeping its place (the new image fits inside the old box).
+     *
+     * @param {Blob} file - Image file
+     * @returns {Promise.<boolean>} True when the picture was replaced
+     * @private
+     */
+    public replacePictureFile(file: Blob): Promise<boolean> {
+        const session: TextEditController | null = this.editorModule ? this.editorModule.getController() : null;
+        return session && this.hasEditingModule ? session.replacePicture(file) : Promise.resolve(false);
+    }
+
+    /**
+     * Opens the file picker; the chosen image is inserted as a picture (Insert, Images, Pictures, This Device).
+     *
+     * @returns {void}
+     * @private
+     */
+    public pickPicture(): void {
+        const input: HTMLInputElement = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'image/png,image/jpeg,image/gif,image/*';
+        input.style.cssText = 'position:fixed;left:-10000px;top:0;opacity:0;';
+        input.addEventListener('change', (): void => {
+            const file: File | undefined = input.files && input.files.length > 0 ? input.files[0] : undefined;
+            if (file) {
+                void this.insertPictureFile(file);
+            }
+            if (input.parentNode) {
+                input.parentNode.removeChild(input);
+            }
+        });
+        // iOS and Android need the picker opened from the tap that asked for it, so click it right here.
+        document.body.appendChild(input);
+        input.click();
+    }
+
+    /**
+     * Starts placing a preset shape on the current slide (Insert or Home → Shapes).
+     *
+     * @param {string} presetId - Preset id from the preset list
+     * @returns {void}
+     * @private
+     */
+    public insertShape(presetId: string): void {
+        if (this.editorModule) {
+            this.editorModule.beginInsertShape(presetId);
+        }
+    }
+
+    /**
+     * Inserts a table of the given size on the current slide (Insert → Table).
+     *
+     * @param {number} rows - Row count
+     * @param {number} columns - Column count
+     * @returns {void}
+     * @private
+     */
+    public insertTable(rows: number, columns: number): void {
+        if (this.editorModule) {
+            void this.editorModule.insertTable(rows, columns);
+        }
+    }
+
+    /**
+     * Starts placing a text box on the current slide (Insert → Shapes → Text Box).
+     *
+     * @returns {void}
+     * @private
+     */
+    public insertTextBox(): void {
+        if (this.editorModule) {
+            this.editorModule.beginInsertTextBox();
+        }
+    }
+
+    /**
+     * The editing history changed: refresh the Undo/Redo availability the ribbon shows.
+     *
+     * @returns {void}
+     * @private
+     */
+    public onEditingHistoryChanged(): void {
+        const session: TextEditController | null = this.editorModule ? this.editorModule.getController() : null;
+        const undo: boolean = !!session && session.canUndo;
+        const redo: boolean = !!session && session.canRedo;
+        if (undo !== this.canUndo || redo !== this.canRedo) {
+            this.setProperties({ canUndo: undo, canRedo: redo }, true);
+        }
+        this.trigger('historyChange', {
+            sender: this, name: 'historyChange', canUndo: undo, canRedo: redo, undoLabel: session ? session.undoLabel : undefined
+        } as HistoryChangeEventArgs);
+        if (this.toolbarModule) {
+            this.toolbarModule.refreshActionState();
+        }
     }
 
     /**
@@ -1046,6 +1232,31 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
 
     /** Current parsed package session (Worker-held by default). */
     private presentationSession: PresentationSession | null = null;
+
+    /** Editable document host; present only while a document was opened with editing enabled. */
+    private documentHost: DocumentHost | null = null;
+
+    /** Live thumbnail paints by slide index, so an edit can repaint just the edited text box in them. */
+    private thumbnailPaints: Map<number, { emitter: SlideFrameEmitter; measurer: TextMeasurer }> = new Map();
+
+    /** Text overflow per slide (by part name), kept for the life of the document while editing. */
+    private textExtentStore: Map<string, Map<string, { x: number; y: number; width: number; height: number }>> = new Map();
+
+    /** Pending pushes of edited slide parts to the viewer session. */
+    private viewerSync: Promise<void> = Promise.resolve();
+    private viewerMedia: Set<string> = new Set<string>();
+    /** Parts the viewer session already holds (the file's parts and everything mirrored since), so a structural sync sends only what is new. */
+    private viewerKnownParts: Set<string> = new Set<string>();
+
+    /**
+     * Editable document host of the loaded document.
+     *
+     * @private
+     * @returns {DocumentHost | null} The host, or null when no document is loaded or editing was off at load
+     */
+    public getDocumentHost(): DocumentHost | null {
+        return this.documentHost;
+    }
     /** Render resources retained while lazy thumbnail DOM remains mounted. */
     private readonly thumbnailFrameEmitters: Set<SlideFrameEmitter> = new Set();
     private readonly printFrameEmitters: Set<SlideFrameEmitter> = new Set();
@@ -1065,6 +1276,8 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
 
     /** Active Zoom dialog, if any. */
     private zoomDialog: ZoomDialog | null = null;
+    private fontDialog: FormatDialog | null = null;
+    private paragraphDialog: FormatDialog | null = null;
 
     /** Active Help dialog (Keyboard Shortcuts or About), if any. */
     private helpDialog: Dialog | null = null;
@@ -1157,7 +1370,7 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
                 destroyed: false
             };
         }
-        this.setProperties({ isReady: true }, true);
+        this.isReady = true;
         if (this.pendingDownloadObjectUrl === undefined) {
             this.pendingDownloadObjectUrl = null;
         }
@@ -1342,7 +1555,7 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
         this._state = 'Ready';
         this._internalState.state = 'Ready';
         this._internalState.initialized = true;
-        this.setProperties({ isReady: true }, true);
+        this.isReady = true;
 
         // Emit created event
         const createdArgs: CreatedEventArgs = {
@@ -1412,7 +1625,44 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
         // Framework inputs arrive after construction. Do not load during the
         // base constructor's render, before editor runtime fields are restored.
         if (this._internalState && this._internalState.initialized) {
-            this.loadFromDocumentPath(this.documentPath);
+            // documentPath takes priority over documentContent when both are provided.
+            if (this.hasDocumentPath()) {
+                this.loadFromDocumentPath(this.documentPath);
+            } else {
+                this.loadFromDocumentContent(this.documentContent);
+            }
+            void this.createBlankIfEmpty();
+        }
+    }
+
+    private canStartBlank(): boolean {
+        const content: unknown = this.documentContent;
+        const hasContent: boolean = (content instanceof ArrayBuffer || ArrayBuffer.isView(content)) && content.byteLength > 0;
+        return this.hasEditingModule && !this.hasDocumentPath() && !hasContent &&
+            this.lastPresentationSource === null && !this.documentHost;
+    }
+
+    /**
+     * Starts a new blank presentation when editing is active and no presentation source was requested,
+     * so the creation commands work on an empty editor. A source requested while the blank one is being
+     * created wins and the blank result is discarded. Failures are logged and leave the editor empty.
+     *
+     * @private
+     * @returns {Promise.<void>} Resolves when done
+     */
+    private async createBlankIfEmpty(): Promise<void> {
+        if (!this.canStartBlank()) {
+            return;
+        }
+        try {
+            const bytes: ArrayBuffer = await createBlankPresentation();
+            if (this.isDestroyed || !this.canStartBlank()) {
+                return;
+            }
+            await this.openFromArrayBuffer(bytes, NEW_PRESENTATION_FILE_NAME);
+            this.startedFromNew = true;
+        } catch (error) {
+            console.warn('PptxEditor: could not create a new presentation.', error);
         }
     }
 
@@ -1546,6 +1796,9 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
                     if (this.notesPane) {
                         this.notesPane.onSlideChanged(value);
                     }
+                    if (this.editorModule) {
+                        this.editorModule.onSlideChanged();
+                    }
                     void this.renderLoadedSlide(value);
                 }
                 break;
@@ -1618,6 +1871,12 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
                 }
                 break;
 
+            case 'enableSlideDragAndDrop':
+                if (value === false && this.thumbnailModule) {
+                    this.thumbnailModule.cancelDrag();
+                }
+                break;
+
             case 'enableThumbnail':
                 // Runtime feature toggle: mount/unmount the injected module now
                 // so the change applies without a full refresh cycle. The View
@@ -1675,6 +1934,10 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
                 }
                 break;
 
+            case 'documentContent':
+                this.loadFromDocumentContent(value);
+                break;
+
             case 'fileName':
                 if (this.toolbarModule) {
                     this.toolbarModule.refreshInfo();
@@ -1686,6 +1949,29 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
                 if (this.toolbarModule) {
                     this.toolbarModule.refreshActionState();
                 }
+                break;
+
+            case 'enableEditor':
+                if (this.enableEditor && this.editorModule) {
+                    this.editorModule.mountInteraction();
+                }
+                // A document opened without editing sits in a read-only (worker) session;
+                // reopen it on the editable main-thread host once editing is switched on.
+                if (this.enableEditor && this.editorModule && this.presentationSession && !this.documentHost &&
+                    this.lastPresentationSource) {
+                    void this.load(this.lastPresentationSource);
+                } else if (this.enableEditor && this.editorModule && this.presentationSession) {
+                    // The shown slide was painted before the module existed, so its hit index is empty and nothing can be
+                    // selected until the next paint (which is why editing only worked after changing slides).
+                    void this.renderCurrentSlide();
+                }
+                if (this.toolbarModule) {
+                    // The ribbon structure is the same with editing on or off; rebuild it so the editing items pick up their state.
+                    this.toolbarModule.destroy();
+                    this.ensureRibbonInitialized();
+                    this.toolbarModule.refreshActionState();
+                }
+                void this.createBlankIfEmpty();
                 break;
 
             case 'enableCopy':
@@ -1801,6 +2087,10 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
             this.presentationSession.close();
             this.presentationSession = null;
         }
+        if (this.documentHost) {
+            this.documentHost.dispose();
+            this.documentHost = null;
+        }
         this.clearThumbnailRenderers();
         if (this.slideRenderAbortController) {
             this.slideRenderAbortController.abort();
@@ -1831,6 +2121,14 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
         if (this.zoomDialog) {
             this.zoomDialog.destroy();
             this.zoomDialog = null;
+        }
+        if (this.fontDialog) {
+            this.fontDialog.destroy();
+            this.fontDialog = null;
+        }
+        if (this.paragraphDialog) {
+            this.paragraphDialog.destroy();
+            this.paragraphDialog = null;
         }
 
         document.removeEventListener(
@@ -1899,20 +2197,108 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
     }
 
     /**
+     * Creates a new, blank presentation (one slide with the Title layout) and shows it in place of the current one (File → New).
+     * Needs the Editor feature (a new presentation is made to be edited). When the open presentation has unsaved edits the user is
+     * asked first. The new presentation exports, prints and runs as a slide show like any other.
+     *
+     * @public
+     * @returns {Promise.<boolean>} True when the new presentation is shown, false when it was cancelled or not possible
+     */
+    public async newPresentation(): Promise<boolean> {
+        if (!this.hasEditingModule) {
+            return false;
+        }
+        const edited: DocumentHost | null = this.documentHost;
+        if (edited && !edited.isDisposed && edited.revision > 0 && typeof window.confirm === 'function' &&
+            !window.confirm(this.getLocalizedText('NewPresentationConfirm'))) {
+            return false;
+        }
+        try {
+            await this.openFromArrayBuffer(await createBlankPresentation(), NEW_PRESENTATION_FILE_NAME);
+            this.startedFromNew = true;
+            return true;
+        } catch (error) {
+            console.warn('PptxEditor: could not create a new presentation.', error);
+            return false;
+        }
+    }
+
+    /**
      * Downloads the original presentation when {@link enableDownload} is true.
      *
      * Prefers {@link documentContent} as a blob download; otherwise uses
      * {@link documentPath}. No-ops when disabled or when no source is available.
      *
+     * With a `format` (`'pptx'`, `'potx'`, `'pptm'` or `'potm'`, case-insensitive) the presentation is converted to that
+     * format, whatever format it was opened from, and downloaded with the matching extension. An unknown format is ignored.
+     *
      * @public
+     * @param {string} format - Optional target format extension
      * @returns {void}
      */
-    public download(): void {
+    public download(format?: string): void {
         if (!this.enableDownload) {
+            return;
+        }
+        if (format !== undefined) {
+            this.downloadAs(format);
             return;
         }
 
         const name: string = this.resolveDownloadFileName();
+        const edited: DocumentHost | null = this.documentHost;
+        if (edited && !edited.isDisposed && (edited.revision > 0 || this.startedFromNew)) {
+            // The document was edited (or is a new one, whose starting bytes are only the editor's working copy): export the model
+            // through the library's own save, not the bytes it was opened from.
+            void edited.exportBytes().then((bytes: Uint8Array): void => {
+                const copy: ArrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+                this.triggerBlobDownload(copy, name);
+            }, (): void => {
+                this.downloadOriginal(name);
+            });
+            return;
+        }
+        this.downloadOriginal(name);
+    }
+
+    private downloadAs(format: string): void {
+        const extension: string = format.replace(/^\./, '').toLowerCase();
+        if (!Object.prototype.hasOwnProperty.call(EXPORT_FORMAT_TYPES, extension)) {
+            return;
+        }
+        const target: FormatType = EXPORT_FORMAT_TYPES[extension];
+        const base: string = this.resolveDownloadFileName().replace(/\.(pptx|pptm|ppsx|potx|potm)$/i, '');
+        const name: string = base + '.' + extension;
+        const edited: DocumentHost | null = this.documentHost;
+        const bytes: Promise<Uint8Array> = edited && !edited.isDisposed
+            ? edited.exportBytes(target)
+            : this.acquireOriginalBytes().then(async (original: ArrayBuffer): Promise<Uint8Array> => {
+                const converted: Uint8Array = await (await Presentation.open(original)).save(target);
+                return converted;
+            });
+        void bytes.then((result: Uint8Array): void => {
+            const copy: ArrayBuffer = result.buffer.slice(result.byteOffset, result.byteOffset + result.byteLength) as ArrayBuffer;
+            this.triggerBlobDownload(copy, name);
+        }, (error: unknown): void => {
+            console.warn('PptxEditor: could not export the presentation as .' + extension + '.', error);
+        });
+    }
+
+    private acquireOriginalBytes(): Promise<ArrayBuffer> {
+        const content: ArrayBuffer | undefined = this.documentContent;
+        if (content instanceof ArrayBuffer) {
+            return Promise.resolve(content);
+        }
+        const source: PresentationSource | null = this.lastPresentationSource;
+        if (source) {
+            return acquirePresentationSource(source, { maxBytes: this.maxUncompressedBytes }).then(
+                (acquired: AcquiredPresentation): ArrayBuffer => acquired.bytes
+            );
+        }
+        return Promise.reject(new Error('No presentation is loaded.'));
+    }
+
+    private downloadOriginal(name: string): void {
         const content: ArrayBuffer | undefined = this.documentContent;
 
         if (content instanceof ArrayBuffer) {
@@ -2005,6 +2391,43 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
         this.load({ kind: 'url', url: path }).catch((): void => undefined);
     }
 
+    private hasDocumentPath(): boolean {
+        return typeof this.documentPath === 'string' && this.documentPath.trim().length > 0;
+    }
+
+    /**
+     * Loads the presentation provided by `documentContent` through the shared load path.
+     * Accepts an `ArrayBuffer` or a typed-array view. Failures surface through `loadFailed`
+     * and the load UI, so the rejection is swallowed here. Skipped when `documentPath` is set
+     * (it takes priority) or when the same buffer is already the active presentation source.
+     *
+     * @private
+     * @param {unknown} value - New documentContent value
+     * @returns {void}
+     */
+    private loadFromDocumentContent(value: unknown): void {
+        if (this.hasDocumentPath()) {
+            return;
+        }
+        if (!(value instanceof ArrayBuffer) && !ArrayBuffer.isView(value)) {
+            return;
+        }
+        if (value.byteLength === 0) {
+            return;
+        }
+        const buffer: ArrayBuffer = value instanceof ArrayBuffer ? value : value.buffer;
+        const last: PresentationSource | null = this.lastPresentationSource;
+        if (last && last.kind === 'buffer') {
+            const lastBuffer: ArrayBuffer = last.data instanceof ArrayBuffer
+                ? last.data
+                : last.data.buffer;
+            if (lastBuffer === buffer) {
+                return;
+            }
+        }
+        this.load({ kind: 'buffer', data: value as ArrayBuffer, fileName: this.fileName }).catch((): void => undefined);
+    }
+
     /**
      * Opens a presentation from a URL string (File tab Open from URL).
      *
@@ -2078,6 +2501,7 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
      */
     public async load(source: PresentationSource): Promise<void> {
         this.cancelLoad();
+        this.startedFromNew = false;
         this.notRenderedElements = [];
         this.lastPresentationSource = source;
         const requestId: number = ++this.loadRequestId;
@@ -2086,6 +2510,7 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
         this.setLoadState('Loading');
         void ((this.loadUi) !== undefined && (this.loadUi) !== null ? (this.loadUi).showLoading() : undefined);
         let openedSession: PresentationSession | null = null;
+        let openedHost: DocumentHost | null = null;
 
         try {
             const acquired: AcquiredPresentation = await acquirePresentationSource(source, {
@@ -2107,21 +2532,47 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
                 return;
             }
             const byteLength: number = acquired.bytes.byteLength;
-            const session: PresentationSession = await openPresentationSession(acquired.bytes, {
+            const sessionOptions: { limits: { entryCount: number; totalUncompressedBytes: number;
+                singlePartUncompressedBytes: number; compressionRatio: number; }; } = {
                 limits: {
                     entryCount: this.maxZipEntries,
                     totalUncompressedBytes: this.maxUncompressedBytes,
                     singlePartUncompressedBytes: this.maxSinglePartBytes,
                     compressionRatio: this.maxCompressionRatio
                 }
-            });
+            };
+            // With editing enabled the document is also opened on the main thread behind a
+            // DocumentHost, which owns every edit. The viewer keeps rendering through the
+            // normal (worker) session, which is kept in sync with each edited slide part, so
+            // pictures, tables, charts and inherited text styles render exactly as without editing.
+            if (this.enableEditor && this.editorModule) {
+                openedHost = await openDocumentHost(acquired.bytes.slice(0), sessionOptions);
+            }
+            let session: PresentationSession = await openPresentationSession(acquired.bytes, sessionOptions);
+            if (openedHost && !session.replacePart) {
+                // No worker (for example blocked by CSP): render from the live model instead.
+                session.close();
+                session = openedHost.session;
+            }
             openedSession = session;
             if (requestId !== this.loadRequestId) {
+                void ((openedHost) !== null ? (openedHost).dispose() : undefined);
                 session.close();
                 return;
             }
             if (this.presentationSession) {
                 this.presentationSession.close();
+            }
+            if (this.documentHost) {
+                this.documentHost.dispose();
+            }
+            this.documentHost = openedHost;
+            this.textExtentStore.clear();
+            this.viewerSync = Promise.resolve();
+            this.viewerMedia = new Set<string>();
+            this.viewerKnownParts = new Set<string>();
+            if (openedHost && session !== openedHost.session) {
+                this.syncViewerWithHost(openedHost, session);
             }
             this.clearThumbnailRenderers();
             this.presentationSession = session;
@@ -2146,6 +2597,7 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
                     controller.signal
                 );
                 if (this.mainSlideModule !== undefined && this.mainSlideModule !== null) {
+                    this.mainSlideModule.setTextExtents(this.extentsFor(initialSlide.partName));
                     await this.mainSlideModule.renderSlideFrame(
                         renderSlide(session.info, initialSlide, initialSlide.shapes), initialSlide.shapes, {
                             request: (mediaRequestId: string, signal?: AbortSignal) =>
@@ -2161,7 +2613,10 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
                                 this.reportUnsupportedElement(initialSlideIndex, issue)
                         }, controller.signal);
                     applySlideSemanticContext(this.element, initialSlideIndex, session.info.slideCount, false, this.locale);
+                    if (this.editorModule) {
+                        this.editorModule.onSlidePainted();
                 }
+            }
             }
             if (acquired.sourceUrl) {
                 this.documentPath = acquired.sourceUrl;
@@ -2174,6 +2629,11 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
                 this.notesPane.onDocumentChanged();
             }
             this.setLoadState('Ready');
+            if (this.editorModule) {
+                this.editorModule.onSlideChanged();
+            }
+            // Insert > Shapes and Undo/Redo depend on the new document host and its fresh history.
+            this.onEditingHistoryChanged();
             void ((this.loadUi) !== undefined && (this.loadUi) !== null ? (this.loadUi).hide() : undefined);
             if (this.thumbnailModule) {
                 this.thumbnailModule.refresh();
@@ -2197,10 +2657,13 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
             } as DocumentLoadEventArgs);
         } catch (error) {
             if (requestId !== this.loadRequestId) {
+                void ((openedHost) !== null ? (openedHost).dispose() : undefined);
                 void ((openedSession) !== undefined && (openedSession) !== null ? (openedSession).close() : undefined);
                 return;
             }
             if (openedSession && this.presentationSession === openedSession) {
+                void ((openedHost) !== null ? (openedHost).dispose() : undefined);
+                this.documentHost = null;
                 openedSession.close();
                 this.presentationSession = null;
                 this.documentContent = undefined;
@@ -2523,7 +2986,172 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
      * @private
      */
     public copySelection(): void {
+        const session: TextEditController | null = this.editorModule ? this.editorModule.getController() : null;
+        if (session && this.hasEditingModule) {
+            session.copyToClipboard(false);
+            return;
+        }
         this.copySelectedText();
+    }
+
+    /**
+     * Whether the editing selection can be copied or cut (a text range, or a selected object).
+     *
+     * @readonly
+     * @returns {boolean} True when Copy and Cut apply
+     * @private
+     */
+    public get canCopyEditing(): boolean {
+        const session: TextEditController | null = this.editorModule ? this.editorModule.getController() : null;
+        return !!session && this.hasEditingModule && session.canCopy;
+    }
+
+    /**
+     * Applies character formatting to the selected text, the selected shape, or the next typed text at a caret.
+     *
+     * @param {FormatProps} props - What to change; null clears a property
+     * @returns {void}
+     * @private
+     */
+    public applyFont(props: FormatProps): void {
+        const session: TextEditController | null = this.editorModule ? this.editorModule.getController() : null;
+        if (session && this.hasEditingModule) {
+            void session.applyFormat(props);
+        }
+    }
+
+    /**
+     * Applies paragraph formatting (alignment, bullet, indent, numbering) to the selected paragraphs or the selected shape.
+     *
+     * @param {ParagraphProps} props - What to change
+     * @returns {Promise.<boolean>} True when something was applied
+     * @private
+     */
+    public applyParagraphFormat(props: ParagraphProps): Promise<boolean> {
+        const session: TextEditController | null = this.editorModule ? this.editorModule.getController() : null;
+        return session && this.hasEditingModule ? session.applyParagraph(props) : Promise.resolve(false);
+    }
+
+    /**
+     * Paragraph formatting of the selection for the ribbon (alignment, bullet kind, indent), `'mixed'` where it differs.
+     *
+     * @returns {FormatState | undefined} State, or undefined without a text selection
+     * @private
+     */
+    public getFormatState(): FormatState | undefined {
+        const session: TextEditController | null = this.editorModule ? this.editorModule.getController() : null;
+        return session && this.hasEditingModule ? session.formatState : undefined;
+    }
+
+    /**
+     * The formatting state of the selection changed: refresh the Font and Paragraph groups.
+     *
+     * @returns {void}
+     * @private
+     */
+    public onEditingFormatChanged(): void {
+        if (this.toolbarModule) {
+            this.toolbarModule.refreshSelectionState();
+        }
+    }
+
+    /**
+     * Cuts the editing selection to the clipboard.
+     *
+     * @returns {void}
+     * @private
+     */
+    public cutSelection(): void {
+        const session: TextEditController | null = this.editorModule ? this.editorModule.getController() : null;
+        if (session && this.hasEditingModule) {
+            session.copyToClipboard(true);
+        }
+    }
+
+    /**
+     * What the editing selection is, for the context menu.
+     *
+     * @returns {string} `none`, `text`, `image`, `table`, `chart` or `shape` (`none` while editing is off)
+     * @private
+     */
+    public getContextMenuKind(): 'none' | 'text' | 'image' | 'table' | 'chart' | 'shape' | 'placeholder' {
+        const session: TextEditController | null = this.editorModule ? this.editorModule.getController() : null;
+        return session && this.hasEditingModule ? session.selectionContext : 'none';
+    }
+
+    /**
+     * Inserts or deletes a row or column of the selected table (context menu).
+     *
+     * @param {TableOp} operation - Table structure operation
+     * @returns {Promise.<boolean>} True when applied
+     * @private
+     */
+    public changeTableStructure(operation: TableOp): Promise<boolean> {
+        return this.editorModule && this.hasEditingModule ? this.editorModule.changeTable(operation) : Promise.resolve(false);
+    }
+
+    /**
+     * Deletes the whole selected table (context menu).
+     *
+     * @returns {void}
+     * @private
+     */
+    public deleteSelectedTable(): void {
+        const session: TextEditController | null = this.editorModule ? this.editorModule.getController() : null;
+        if (session && this.hasEditingModule) {
+            void session.deleteTable();
+        }
+    }
+
+    /**
+     * Opens the Font dialog (context menu).
+     *
+     * @returns {void}
+     * @private
+     */
+    public openFontDialog(): void {
+        if (!this.fontDialog) {
+            this.fontDialog = new FormatDialog(this, 'font');
+        }
+        this.fontDialog.open();
+    }
+
+    /**
+     * Opens the Paragraph dialog (context menu).
+     *
+     * @returns {void}
+     * @private
+     */
+    public openParagraphDialog(): void {
+        if (!this.paragraphDialog) {
+            this.paragraphDialog = new FormatDialog(this, 'paragraph');
+        }
+        this.paragraphDialog.open();
+    }
+
+    /**
+     * Pastes from the system clipboard into the editing selection.
+     *
+     * @returns {void}
+     * @private
+     */
+    public pasteFromClipboard(): void {
+        const session: TextEditController | null = this.editorModule ? this.editorModule.getController() : null;
+        if (session && this.hasEditingModule) {
+            void session.pasteFromClipboard();
+        }
+    }
+
+    /**
+     * The editing selection changed: refresh the ribbon items that depend on it.
+     *
+     * @returns {void}
+     * @private
+     */
+    public onEditingSelectionChanged(): void {
+        if (this.toolbarModule) {
+            this.toolbarModule.refreshSelectionState();
+        }
     }
 
     /**
@@ -2549,6 +3177,15 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
      * @private
      */
     public getSelectionFontState(): SelectionFontState | undefined {
+        const session: TextEditController | null = this.editorModule ? this.editorModule.getController() : null;
+        if (session && this.hasEditingModule) {
+            const state: FormatState | undefined = session.formatState;
+            return state ? {
+                family: typeof state.fontName === 'string' && state.fontName !== 'mixed' ? state.fontName : undefined,
+                sizePt: typeof state.fontSize === 'number' ? state.fontSize : undefined,
+                bold: state.bold === true, italic: state.italic === true, underline: state.underline === true, strike: state.strike === true
+            } : undefined;
+        }
         if (typeof window === 'undefined' || typeof window.getSelection !== 'function' || !this.element) {
             return undefined;
         }
@@ -2627,6 +3264,11 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
      * @private
      */
     public undo(): void {
+        const session: TextEditController | null = this.editorModule ? this.editorModule.getController() : null;
+        if (session && session.canUndo) {
+            void session.undo();
+            return;
+        }
         if (!this.canUndo) {
             this.announce(this.getLocalizedText('NothingToUndo'));
             return;
@@ -2644,6 +3286,11 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
      * @private
      */
     public redo(): void {
+        const session: TextEditController | null = this.editorModule ? this.editorModule.getController() : null;
+        if (session && session.canRedo) {
+            void session.redo();
+            return;
+        }
         if (!this.canRedo) {
             this.announce(this.getLocalizedText('NothingToRedo'));
             return;
@@ -2966,13 +3613,13 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
         this.announce(this.getLocalizedText('FitToWidthNotAvailable'));
     }
 
-    /*
+    /**
      * Adds, changes, or removes one application font substitution and re-renders
      * the active slide. Passing `undefined` restores the shipped/default policy.
      *
      * @param {string} originalName - Authored font family in the presentation.
      * @param {FontSubstitution|undefined} substitute - Substitute family or ordered list; `undefined` removes it.
- * @returns {void} result
+     * @returns {void} result
      *
      * @private
      */
@@ -2994,34 +3641,38 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
         }
     }
 
-    /*
- * Returns fonts substituted or unavailable during this editor session.
- * @returns {Array.<FontResolutionNotice>} result
+    /**
+     * Returns fonts substituted or unavailable during this editor session.
+     *
+     * @returns {Array.<FontResolutionNotice>} result
      *
      * @private
- */
+     */
     public getFontResolutionReport(): ReadonlyArray<FontResolutionNotice> {
         return this.fontProvider.getResolutionReport();
     }
 
-    /*
- * Returns clone-safe unsupported-element evidence for the current presentation.
- * @returns {Array.<UnsupportedElementEventArgs>} result
+    /**
+     * Returns clone-safe unsupported-element evidence for the current presentation.
+     *
+     * @returns {Array.<UnsupportedElementEventArgs>} result
      *
      * @private
- */
+     */
     public getNotRenderedElements(): ReadonlyArray<UnsupportedElementEventArgs> {
         return this.notRenderedElements.map((entry: UnsupportedElementEventArgs): UnsupportedElementEventArgs => ({
             ...entry, bounds: { ...entry.bounds }
         }));
     }
 
-    /*
- * @internal Shared resolver for main-slide measurement and DOM emission.
- * @returns {FontProvider} result
+    /**
+     * Shared resolver for main-slide measurement and DOM emission.
      *
+     * @returns {FontProvider} result
+     *
+     * @internal
      * @private
- */
+     */
     public getFontProvider(): FontProvider {
         return this.fontProvider;
     }
@@ -3212,6 +3863,9 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
 
         if (this.mainSlideModule) {
             this.mainSlideModule.refresh();
+            if (this.editorModule) {
+                this.editorModule.mountInteraction();
+            }
             return;
         }
 
@@ -3224,6 +3878,390 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
 
         this.mainSlideModule = new MainSlideArea(this);
         this.mainSlideModule.initialize(slideAreaHost);
+        if (this.editorModule) {
+            this.editorModule.mountInteraction();
+    }
+    }
+
+    /**
+     * Slide content host the editing overlay mounts into.
+     *
+     * @private
+     * @returns {HTMLElement | null} `.ej2-pptx-main-slide__content`, or null before the main slide exists
+     */
+    public getSlideContentHost(): HTMLElement | null {
+        return this.mainSlideModule ? this.mainSlideModule.getContentHost() : null;
+    }
+
+    /**
+     * Sends every edited slide part to the viewer session, in order, so the next render shows the edit.
+     *
+     * @param {DocumentHost} host - Editable document
+     * @param {PresentationSession} viewer - Viewer session that supports part replacement
+     * @returns {void}
+     */
+    private syncViewerWithHost(host: DocumentHost, viewer: PresentationSession): void {
+        void host.query((presentation: Presentation): string[] => presentation.listPartNames()).then((names: string[]): void => {
+            names.forEach((name: string): void => { this.viewerKnownParts.add(name); });
+        });
+        host.onChange((
+            change: { readonly slideIds: ReadonlyArray<string>; readonly structural?: boolean; readonly notes?: boolean }
+        ): void => {
+            const slideIds: ReadonlyArray<string> = change.slideIds;
+            if (change.structural && viewer.restructure) {
+                // Slides were added, deleted or moved: the viewer takes the presentation part, its relationships and every new part, and
+                // re-reads the slide list.
+                this.viewerSync = this.viewerSync.then(async (): Promise<void> => {
+                    const parts: Array<{ partName: string; data: Uint8Array }> = await host.query(
+                        (presentation: Presentation): Array<{ partName: string; data: Uint8Array }> =>
+                            presentation.exportStructureDelta(Array.from(this.viewerKnownParts)));
+                    const result: RestructureResult = await viewer.restructure(parts.map(
+                        (part: { partName: string; data: Uint8Array }): { partName: string; data: ArrayBuffer } => ({
+                            partName: part.partName, data: part.data.slice().buffer as ArrayBuffer
+                        })));
+                    parts.forEach((part: { partName: string }): void => { this.viewerKnownParts.add(part.partName); });
+                    this._slideCount = result.slideCount;
+                }).catch((error: unknown): void => {
+                    console.warn('PptxEditor: could not update the viewer with a slide change.', error);
+                });
+                return;
+            }
+            if (change.notes && viewer.replacePart) {
+                // Notes were edited: the viewer (slide show, presenter view) gets the notes part, and the slide's relationships when the
+                // notes slide is new.
+                this.viewerSync = this.viewerSync.then(async (): Promise<void> => {
+                    const parts: Array<{ partName: string; data: Uint8Array }> = await host.query(
+                        (presentation: Presentation): Array<{ partName: string; data: Uint8Array }> => {
+                            const states: ReturnType<Presentation['snapshotNotesXml']> = presentation.snapshotNotesXml(slideIds);
+                            const names: string[] = [];
+                            states.forEach((state: { exists: boolean; partName?: string; slidePartName: string }): void => {
+                                if (state.exists && state.partName) {
+                                    names.push(state.partName);
+                                    const slash: number = state.slidePartName.lastIndexOf('/');
+                                    names.push(state.slidePartName.slice(0, slash) + '/_rels/' + state.slidePartName.slice(slash + 1) + '.rels');
+                                }
+                            });
+                            return presentation.exportParts(names);
+                        });
+                    for (const part of parts) {
+                        await viewer.replacePart(part.partName, part.data.slice().buffer as ArrayBuffer, true);
+                        this.viewerKnownParts.add(part.partName);
+                    }
+                }).catch((error: unknown): void => {
+                    console.warn('PptxEditor: could not update the viewer with a notes edit.', error);
+                });
+            }
+            if (slideIds.length === 0 || !viewer.replacePart) {
+                return;
+            }
+            this.viewerSync = this.viewerSync.then(async (): Promise<void> => {
+                const parts: Array<{ readonly partName: string; readonly xml: string }> =
+                    await host.query((presentation: Presentation): Array<{ readonly partName: string; readonly xml: string }> =>
+                        presentation.snapshotPartsXml(slideIds));
+                for (const part of parts) {
+                    const encoded: Uint8Array = new TextEncoder().encode(part.xml);
+                    const copy: ArrayBuffer = encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength);
+                    await viewer.replacePart(part.partName, copy);
+                }
+                // Pictures added or replaced by an edit live in the editing model only: give the viewer their media and the
+                // slide's relationships (media bytes are sent once per part).
+                const exported: ReturnType<Presentation['exportSlideMedia']> = await host.query((presentation: Presentation): ReturnType<Presentation['exportSlideMedia']> =>
+                    presentation.exportSlideMedia(slideIds));
+                for (const entry of exported) {
+                    for (const media of entry.media) {
+                        if (!this.viewerMedia.has(media.partName)) {
+                            this.viewerMedia.add(media.partName);
+                            await viewer.replacePart(media.partName, media.data.slice().buffer as ArrayBuffer, true);
+                        }
+                    }
+                    await viewer.replacePart(entry.relsPartName, entry.relsData.slice().buffer as ArrayBuffer, true);
+                }
+            }).catch((error: unknown): void => {
+                console.warn('PptxEditor: could not update the viewer with an edit.', error);
+            });
+        });
+    }
+
+    /**
+     * Repaints only one text shape of the current slide after an edit, from a fresh snapshot of the viewer
+     * session. Nothing else on the slide is redrawn, so typing is fast and does not flash. Falls back to
+     * repainting the whole slide when the shape cannot be patched.
+     *
+     * @private
+     * @param {string} shapeId - Shape id
+     * @returns {Promise.<void>} Resolves when painted
+     */
+    public async renderEditedShape(shapeId: string): Promise<void> {
+        await this.viewerSync;
+        const session: PresentationSession | null = this.presentationSession;
+        const index: number = this.slideIndex;
+        if (!session || !this.mainSlideModule) {
+            return;
+        }
+        let patched: boolean = false;
+        try {
+            const slide: SlideRenderSnapshot = await session.requestSlide(index);
+            if (session === this.presentationSession && index === this.slideIndex) {
+                this.mainSlideModule.setTextExtents(this.extentsFor(slide.partName));
+                patched = await this.mainSlideModule.renderTextShape(
+                    renderSlide(session.info, slide, slide.shapes), slide.shapes, shapeId,
+                    (activation: import('./render/text/html-text-emitter').TextHyperlinkActivation, event: MouseEvent): void => {
+                        this.reportHyperlinkClick(index, activation, event);
+                    });
+            } else {
+                patched = true;
+            }
+        } catch (error) {
+            patched = false;
+        }
+        if (!patched) {
+            await this.renderLoadedSlide(index);
+        } else {
+            // The patch replaced one text box: give it back its reading-order id and refresh the region's aria-owns list.
+            applySlideSemanticContext(this.element, index, this._slideCount, false, this.locale);
+        }
+    }
+
+    /**
+     * Repaints the slide thumbnails from the document session (after an edit).
+     *
+     * @private
+     * @returns {void}
+     */
+    public refreshThumbnails(): void {
+        if (this.thumbnailModule) {
+            this.thumbnailModule.refresh();
+        }
+    }
+
+    /**
+     * Repaints one slide's thumbnail after an edit. The edited text boxes are repainted in place; when that is not
+     * possible the whole thumbnail is repainted off-screen and swapped in when done (no flash).
+     *
+     * @private
+     * @param {number} index - Zero-based slide index
+     * @param {Array.<string>} shapeIds - Ids of the edited shapes
+     * @returns {Promise.<void>} Resolves when done
+     */
+    public async refreshThumbnail(index: number, shapeIds: ReadonlyArray<string> = []): Promise<void> {
+        const paint: { emitter: SlideFrameEmitter; measurer: TextMeasurer } | undefined = this.thumbnailPaints.get(index);
+        const session: PresentationSession | null = this.presentationSession;
+        if (paint && session && shapeIds.length > 0) {
+            // Repaint only the edited text boxes inside the existing thumbnail: pictures and the rest are untouched.
+            let patched: boolean = true;
+            try {
+                await this.viewerSync;
+                const slide: SlideRenderSnapshot = await session.requestSlide(index);
+                const model: import('./render/index').SlideRenderModel<import('./render/shape-render-model').SlideShapeSnapshot> =
+                    renderSlide(session.info, slide, slide.shapes);
+                paint.emitter.setTextExtents(this.extentsFor(slide.partName));
+                for (const shapeId of shapeIds) {
+                    patched = (await paint.emitter.renderTextShape(model, slide.shapes, paint.measurer, shapeId)) && patched;
+                }
+            } catch (error) {
+                patched = false;
+            }
+            if (patched) {
+                return;
+            }
+        }
+        if (this.thumbnailModule) {
+            this.thumbnailModule.refreshSlide(index);
+        }
+    }
+
+    /**
+     * Whether slides can be added, deleted and reordered (editing on and a document open).
+     *
+     * @readonly
+     * @returns {boolean} True when slide commands apply
+     * @private
+     */
+    public get canEditSlides(): boolean {
+        return this.hasEditingModule && !!this.documentHost && !this.documentHost.isDisposed;
+    }
+
+    /**
+     * Adds a slide after the current one (New Slide). Without a layout id it uses Title and Content.
+     *
+     * @param {string} layoutId - One of the nine layout ids
+     * @returns {void}
+     * @private
+     */
+    public newSlide(layoutId?: string): void {
+        if (this.editorModule) {
+            void this.editorModule.newSlide(layoutId === undefined ? DEFAULT_NEW_SLIDE_LAYOUT : layoutId);
+        }
+    }
+
+    /**
+     * Deletes the slide at an index (the Delete key on a slide thumbnail).
+     *
+     * @param {number} index - Zero-based slide index
+     * @returns {void}
+     * @private
+     */
+    public deleteSlideAt(index: number): void {
+        if (this.editorModule) {
+            void this.editorModule.deleteSlide(index);
+        }
+    }
+
+    /**
+     * Moves a slide to a new position (drag and drop, or Ctrl+Shift+Up / Down on the thumbnails).
+     *
+     * @param {number} from - Zero-based index the slide has now
+     * @param {number} to - Zero-based index it ends up at
+     * @returns {void}
+     * @private
+     */
+    public moveSlide(from: number, to: number): void {
+        if (this.editorModule) {
+            void this.editorModule.moveSlide(from, to);
+        }
+    }
+
+    /**
+     * Brings the editor in step after slides were added, deleted or moved: waits for the viewer to take the new slide list, then
+     * rebuilds the thumbnails, the counters and the notes, and shows a slide.
+     *
+     * @private
+     * @param {string} focusPartName - Part name of the slide to show
+     * @returns {Promise.<void>} Resolves when the slide is painted
+     */
+    public async afterStructureChange(focusPartName?: string): Promise<void> {
+        await this.viewerSync;
+        const host: DocumentHost | null = this.documentHost;
+        if (!host || host.isDisposed) {
+            return;
+        }
+        const names: string[] = await host.query((presentation: Presentation): string[] =>
+            Array.from({ length: presentation.slides.length }, (_v: unknown, i: number): string => presentation.slides[i].partName));
+        this._slideCount = names.length;
+        let index: number = focusPartName === undefined ? -1 : names.indexOf(focusPartName);
+        if (index < 0) {
+            index = Math.max(0, Math.min(this.slideIndex, names.length - 1));
+        }
+        this.slideIndex = index;
+        this.clearThumbnailRenderers();
+        if (this.thumbnailModule) {
+            this.thumbnailModule.refresh();
+        }
+        if (this.toolbarModule) {
+            this.toolbarModule.refreshInfo();
+        }
+        if (this.statusBarModule) {
+            this.statusBarModule.refreshSlideCounter();
+        }
+        if (this.editorModule) {
+            this.editorModule.onSlideChanged();
+        }
+        if (this.notesPane) {
+            this.notesPane.onDocumentChanged();
+        }
+        await this.renderLoadedSlide(index);
+        this.announce(this.getLocalizedText('SlideCounter', index + 1, names.length));
+    }
+
+    /**
+     * The notes pane built or removed its DOM: the editing module attaches or detaches the notes editor.
+     *
+     * @private
+     * @param {HTMLElement | null} pane - Pane root, null when removed
+     * @param {HTMLElement | null} body - Pane body, null when removed
+     * @returns {void}
+     */
+    public onNotesDom(pane: HTMLElement | null, body: HTMLElement | null): void {
+        if (this.editorModule) {
+            this.editorModule.onNotesDom(pane, body);
+        }
+    }
+
+    /**
+     * Whether the notes can be edited (editing on and a document open).
+     *
+     * @readonly
+     * @returns {boolean} True when the notes pane takes input
+     * @private
+     */
+    public get notesEditable(): boolean {
+        return this.hasEditingModule && !!this.documentHost && !this.documentHost.isDisposed;
+    }
+
+    /**
+     * Paints the notes pane again from the document (after a notes edit, undo or redo).
+     *
+     * @private
+     * @returns {Promise.<void>} Resolves when painted
+     */
+    public reloadNotes(): Promise<void> {
+        return this.notesPane ? this.notesPane.reloadCurrent() : Promise.resolve();
+    }
+
+    /**
+     * The notes pane painted its notes again: the editing module redraws the caret.
+     *
+     * @private
+     * @returns {void}
+     */
+    public onNotesPainted(): void {
+        if (this.editorModule) {
+            this.editorModule.onNotesPainted();
+        }
+    }
+
+    /**
+     * Repaints the current slide from the document session (after an edit).
+     *
+     * @private
+     * @returns {Promise.<void>} Resolves when the slide is painted
+     */
+    public async renderCurrentSlide(): Promise<void> {
+        await this.viewerSync;
+        await this.renderLoadedSlide(this.slideIndex);
+    }
+
+    /**
+     * Sets or clears the observer that receives slide text layouts as they are painted (editing hit index).
+     *
+     * @private
+     * @param {TextLayoutObserver | null} observer - Observer, or null to stop reporting
+     * @returns {void}
+     */
+    public setSlideTextLayoutObserver(observer: TextLayoutObserver | null): void {
+        if (this.mainSlideModule) {
+            this.mainSlideModule.setTextLayoutObserver(observer);
+        }
+    }
+
+    /**
+     * Where the text overflow of a slide is kept while editing, so the slide is painted with the same layering
+     * in the main area and in its thumbnail, and again after leaving and returning.
+     *
+     * @param {string} partName - Slide part name
+     * @returns {Map | null} The slide's map, or null when editing is off
+     */
+    private extentsFor(partName: string): Map<string, { x: number; y: number; width: number; height: number }> | null {
+        if (!this.editorModule) {
+            return null;
+        }
+        let extents: Map<string, { x: number; y: number; width: number; height: number }> | undefined = this.textExtentStore.get(partName);
+        if (!extents) {
+            extents = new Map();
+            this.textExtentStore.set(partName, extents);
+        }
+        return extents;
+    }
+
+    /**
+     * Current display scale of the slide content (zoom as a CSS transform scale).
+     *
+     * @private
+     * @returns {number} Scale, 1 before the first layout
+     */
+    public getSlideDisplayScale(): number {
+        const layout: { scale: number } | null = this.mainSlideModule ? this.mainSlideModule.getLastLayout() : null;
+        return layout ? layout.scale : 1;
     }
 
     /**
@@ -3259,6 +4297,9 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
         }
         if (this.enablePrint) {
             modules.push({ args: [this], member: 'print' });
+        }
+        if (this.enableEditor) {
+            modules.push({ args: [this], member: 'editor' });
         }
         return modules;
     }
@@ -3358,6 +4399,9 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
         const previous: number = this.slideIndex;
         if (previous !== next) {
             this.slideIndex = next;
+            if (this.editorModule) {
+                this.editorModule.onSlideChanged();
+            }
             void this.renderLoadedSlide(next);
             this.trigger('slideChange', {
                 sender: this, name: 'slideChange', previousIndex: previous, newIndex: next, slideCount: count
@@ -3454,6 +4498,9 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
             return;
         }
         const target: HTMLElement | null = event.target as HTMLElement | null;
+        if (target && this.element.contains(target) && this.handleRibbonShortcut(event, target)) {
+            return;
+        }
         if (!target || !this.element.contains(target) || this.isNavigationEditingTarget(target) ||
             target.closest('.ej2-pptx-thumbnail-panel')) {
             return;
@@ -3465,6 +4512,16 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
             this.zoomOut();
         } else if (modifier && event.key === '0') {
             this.zoomTo100();
+        } else if (modifier && !event.altKey && this.hasEditingModule && (event.key.toLowerCase() === 'z' || event.key.toLowerCase() === 'y')) {
+            if (event.key.toLowerCase() === 'y' || event.shiftKey) {
+                this.redo();
+            } else {
+                this.undo();
+            }
+        } else if (!modifier && this.editorModule && this.editorModule.isCapturingKeys()) {
+            // Keys belong to the editing session while something is selected: arrows move the
+            // caret or nudge the object, they never change slide.
+            return;
         } else if (!modifier && this.navigationModule) {
             // Slide navigation is owned by the injectable Navigation module;
             // without it (or while disabled) the keys fall through untouched.
@@ -3476,6 +4533,38 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
             return;
         }
         event.preventDefault();
+    }
+
+    /**
+     * Ctrl+M (New Slide), Ctrl+Shift+> / < (font size) and Ctrl+O (Open): the ribbon commands, from the keyboard.
+     * The browser default is cancelled only when the command ran.
+     *
+     * @param {KeyboardEvent} event - Key event
+     * @param {HTMLElement} target - Event target inside the editor
+     * @returns {boolean} True when a shortcut ran
+     */
+    private handleRibbonShortcut(event: KeyboardEvent, target: HTMLElement): boolean {
+        if (!(event.ctrlKey || event.metaKey) || event.altKey || !this.toolbarModule) {
+            return false;
+        }
+        const key: string = event.key.toLowerCase();
+        let ran: boolean = false;
+        if (!event.shiftKey && key === 'm') {
+            if (this.canInsertShapes && !target.closest('.ej2-pptx-thumbnail-panel')) {
+                this.newSlide();
+                ran = true;
+            }
+        } else if (!event.shiftKey && key === 'o') {
+            ran = this.toolbarModule.openDevice();
+        } else if (event.shiftKey && (key === '>' || key === '<' || event.code === 'Period' || event.code === 'Comma')) {
+            const grow: boolean = key === '>' || (key !== '<' && event.code === 'Period');
+            const inRibbonField: boolean = !!target.closest('.ej2-pptx-ribbon') && this.isNavigationEditingTarget(target);
+            ran = !inRibbonField && this.toolbarModule.stepFontSize(grow ? 1 : -1);
+        }
+        if (ran) {
+            event.preventDefault();
+        }
+        return ran;
     }
 
     private onEditorTouchStart(event: TouchEvent): void {
@@ -3539,9 +4628,21 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
      * @private
  */
     public renderThumbnailSlide(index: number, contentHost: HTMLElement): () => void {
+        return this.renderThumbnailSlideInto(index, contentHost).dispose;
+    }
+
+    /**
+     * Paints one thumbnail into a host and reports when it is complete.
+     *
+     * @private
+     * @param {number} index - Zero-based slide index
+     * @param {HTMLElement} contentHost - Element that receives the painted surface
+     * @returns {object} `ready` resolves when painted; `dispose` aborts and releases the paint
+     */
+    public renderThumbnailSlideInto(index: number, contentHost: HTMLElement): { ready: Promise<void>; dispose: () => void } {
         const session: PresentationSession | null = this.presentationSession;
         if (!session) {
-            return (): void => undefined;
+            return { ready: Promise.resolve(), dispose: (): void => undefined };
         }
         const controller: AbortController = new AbortController();
         const surface: HTMLElement = createElement('div', {
@@ -3564,14 +4665,22 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
         });
         this.thumbnailFrameEmitters.add(emitter);
         this.thumbnailTextMeasurers.add(measurer);
-        void this.paintThumbnail(index, surface, session, controller.signal, emitter, measurer);
-        return (): void => {
+        this.thumbnailPaints.set(index, { emitter, measurer });
+        const ready: Promise<void> = this.paintThumbnail(index, surface, session, controller.signal, emitter, measurer);
+        return {
+            ready,
+            dispose: (): void => {
             controller.abort();
+                const registered: { emitter: SlideFrameEmitter; measurer: TextMeasurer } | undefined = this.thumbnailPaints.get(index);
+                if (registered && registered.emitter === emitter) {
+                    this.thumbnailPaints.delete(index);
+                }
             if (this.thumbnailFrameEmitters.delete(emitter)) {
                 emitter.destroy();
             }
             if (this.thumbnailTextMeasurers.delete(measurer)) {
                 measurer.close();
+            }
             }
         };
     }
@@ -3636,8 +4745,8 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
                 return;
             }
             const model: import('./render/index').SlideRenderModel<import('./render/shape-render-model').SlideShapeSnapshot> = renderSlide(session.info, slide, slide.shapes);
-            emitter.render(model);
-            await emitter.renderPictures(model, {
+            emitter.setTextExtents(this.extentsFor(slide.partName));
+            const media: import('./main-slide/slide-frame-emitter').PictureMediaProvider = {
                 request: (requestId: string, requestSignal?: AbortSignal) =>
                     session.requestMedia(requestId, requestSignal),
                 requestExternal: (target: string, requestSignal?: AbortSignal) =>
@@ -3645,8 +4754,16 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
                 chartRenderer: this.chartRenderer,
                 requestChart: session.requestChart ? session.requestChart.bind(session) : undefined,
                 reportUnsupported: (issue: import('./main-slide/slide-frame-emitter').UnsupportedRenderIssue) => this.reportUnsupportedElement(index, issue)
-            }, signal);
+            };
+            emitter.render(model);
+            await emitter.renderPictures(model, media, signal);
             await emitter.renderText(model, slide.shapes, measurer);
+            if (emitter.isPlanStale(model) && !signal.aborted) {
+                // Text that runs past its shape changes which shapes cover it: paint once more with that layering.
+                emitter.render(model);
+                await emitter.renderPictures(model, media, signal);
+                await emitter.renderText(model, slide.shapes, measurer);
+            }
         } catch (error) {
             if (!signal.aborted) {
                 surface.dataset.thumbnailRenderError = error instanceof Error ? error.name : 'Error';
@@ -3659,6 +4776,7 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
         this.thumbnailTextMeasurers.forEach((measurer: TextMeasurer): void => measurer.close());
         this.thumbnailFrameEmitters.clear();
         this.thumbnailTextMeasurers.clear();
+        this.thumbnailPaints.clear();
     }
 
     /*
@@ -3682,6 +4800,7 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
                 return;
             }
             if (this.mainSlideModule !== undefined && this.mainSlideModule !== null) {
+                this.mainSlideModule.setTextExtents(this.extentsFor(slide.partName));
                 await this.mainSlideModule.renderSlideFrame(
                     renderSlide(session.info, slide, slide.shapes), slide.shapes, {
                         request: (mediaRequestId: string, signal?: AbortSignal) =>
@@ -3696,6 +4815,9 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
                             this.reportUnsupportedElement(index, issue)
                     }, controller.signal);
                 applySlideSemanticContext(this.element, index, session.info.slideCount, true, this.locale);
+                if (this.editorModule) {
+                    this.editorModule.onSlidePainted();
+            }
             }
         } catch (error) {
             const renderError: PresentationLoadError = error instanceof PresentationLoadError
@@ -4064,13 +5186,8 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
     private setLoadState(state: EditorState): void {
         this._state = state;
         this._internalState.state = state;
-        this.setProperties(
-            {
-                isLoading: state === 'Loading',
-                isReady: state === 'Ready'
-            },
-            true
-        );
+        this.isLoading = state === 'Loading';
+        this.isReady = state === 'Ready';
         this.applyStateClasses();
         this.applyAccessibilityAttributes();
     }
@@ -4138,6 +5255,23 @@ export class PptxEditor extends Component<HTMLElement> implements INotifyPropert
             ['Redo', 'Ctrl+Y'],
             ['Find', 'Ctrl+F']
         ];
+        if (this.hasEditingModule) {
+            rows.push(['Open', 'Ctrl+O'], ['New Slide', 'Ctrl+M'], ['Increase font size', 'Ctrl+Shift+>'], ['Decrease font size', 'Ctrl+Shift+<']);
+        }
+        if (this.hasEditingModule) {
+            const editing: string[][] = [
+                ['ShortcutEditText', 'Enter / Esc'],
+                ['ShortcutSelectAllText', 'Ctrl+A'],
+                ['ShortcutWordMove', 'Ctrl+Left / Right Arrow'],
+                ['ShortcutNudge', 'Arrow keys (Ctrl: fine)'],
+                ['ShortcutDelete', 'Delete / Backspace'],
+                ['ShortcutResizeRatio', 'Shift + drag a corner handle'],
+                ['ShortcutCancelPlacement', 'Esc']
+            ];
+            editing.forEach((entry: string[]): void => {
+                rows.push([this.getLocalizedText(entry[0]), entry[1]]);
+            });
+        }
         for (const [action, shortcut] of rows) {
             const tr: HTMLTableRowElement = document.createElement('tr');
             const tdAction: HTMLTableCellElement = document.createElement('td');

@@ -23,9 +23,16 @@ export class MarkSpecBuilder {
         if (def.attrs && def.attrs.length > 0) {
             const attrs: Record<string, AttributeSpec> = {};
             for (const attrDef of def.attrs) {
-                const attrSpec: AttributeSpec = {};
+                const attrSpec: AttributeSpec & { omitWhenNull?: boolean; omitWhenDefault?: boolean } = {};
                 if ('default' in attrDef && attrDef.default !== undefined) {
                     attrSpec.default = attrDef.default;
+                }
+                // Read by NodeMapper when building the document JSON.
+                if (attrDef.omitWhenNull) {
+                    attrSpec.omitWhenNull = true;
+                }
+                if (attrDef.omitWhenDefault) {
+                    attrSpec.omitWhenDefault = true;
                 }
                 attrs[attrDef.name] = attrSpec;
             }

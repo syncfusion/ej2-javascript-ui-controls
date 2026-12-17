@@ -15,8 +15,8 @@
  * `undo()` / `redo()` functions.
  */
 
-import { defineExtension } from '../define-extension';
-import { ExtensionDefinition } from '../types';
+import { defineExtension } from '../../core/extensions/define-extension';
+import { ExtensionDefinition } from '../../core/extensions/types';
 import { undoCommand, redoCommand } from './commands/index';
 import type { Command } from '../../core/commands/types';
 

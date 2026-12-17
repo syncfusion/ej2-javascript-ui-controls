@@ -6,7 +6,7 @@
  * with all commands required for list editing.
  */
 
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { NodeDefinition } from '../../core/schema/types/node-definition';
 import type { AttributeDefinition } from '../../core/schema/types/attribute-definition';
 import { NodeContent } from '../../core/schema/types/content-expression';
@@ -18,7 +18,7 @@ import {
     ExtensionOptions,
     ExtensionScope,
     InputRuleDefinition
-} from '../types';
+} from '../../core/extensions/types';
 import { toggleBulletListCommand } from './commands/toggle-bullet-list';
 import { toggleOrderedListCommand } from './commands/toggle-ordered-list';
 import { toggleListTypeCommand } from './commands/toggle-list-type';
@@ -53,7 +53,7 @@ const listItemParseDefaults: readonly BlockFormatDefault[] = [
 /**
  * Options accepted by the List extension.
  */
-export interface ListExtensionOptions extends ExtensionOptions {
+export interface ListExtensionOptions {
     /** HTML attributes applied to the list container elements (`<ul>`, `<ol>`). */
     readonly htmlAttributes?: Readonly<Record<string, string>>;
     /** HTML attributes applied to list item elements (`<li>`). */

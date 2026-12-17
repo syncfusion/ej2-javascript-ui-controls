@@ -5,7 +5,8 @@
  */
 import { PMCommandInternal, PMCommandContext } from '../../../core/commands/internal/pm-command-context';
 import { wrapTransaction } from '../../../pm/adapters/editor-state-adapter';
-import { insertTable as insertTablePM } from '../../../pm/adapters/table';
+import { insertTable as insertTablePM } from '../adapters';
+import type { NewTableHeaderOptions } from '../adapters/table-command-adapter';
 import { PMEditorState, PMTransaction } from '../../../pm/pm-guard';
 import { TABLE_COMMAND_META_KEY } from '../table-constants';
 
@@ -36,34 +37,48 @@ export interface InsertTablePayload {
 // ── Command ───────────────────────────────────────────────────────────────────
 
 /**
- * insertTableCommand — inserts a new table at the current cursor position.
+ * createInsertTableCommand — builds the `insertTable` command. The extension's
+ * `withHeaderRow` / `withHeaderColumn` options decide the Header classification of
+ * every table it creates; existing tables are never touched.
  *
  * Creates a fully-formed table with the specified number of rows and columns,
  * each cell containing an empty paragraph. Inserts after the current block.
+ *
+ * @param {NewTableHeaderOptions} [headers] - Header classification of new tables.
+ * @returns {PMCommandInternal<InsertTablePayload>} The command definition.
+ * @hidden
  */
-export const insertTableCommand: PMCommandInternal<InsertTablePayload> = {
-    name: 'insertTable',
-    meta: { label: 'Insert Table', category: 'table', focusAfterDispatch: true },
+export function createInsertTableCommand(headers: NewTableHeaderOptions = {}): PMCommandInternal<InsertTablePayload> {
+    return {
+        name: 'insertTable',
+        meta: { label: 'Insert Table', category: 'table', focusAfterDispatch: true },
 
-    canExecute(_ctx: PMCommandContext, _payload: InsertTablePayload): boolean {
-        return true;
-    },
+        canExecute(_ctx: PMCommandContext, _payload: InsertTablePayload): boolean {
+            return true;
+        },
 
-    execute(ctx: PMCommandContext, payload: InsertTablePayload): void {
-        const pmState: PMEditorState = ctx.pmState;
-        const { rows, columns } = payload;
+        execute(ctx: PMCommandContext, payload: InsertTablePayload): void {
+            const pmState: PMEditorState = ctx.pmState;
+            const { rows, columns } = payload;
 
-        const clampedRows: number = Math.max(1, rows);
-        const clampedColumns: number = Math.max(1, columns);
+            const clampedRows: number = Math.max(1, rows || 1);
+            const clampedColumns: number = Math.max(1, columns || 1);
 
-        insertTablePM(
-            pmState,
-            (tr: PMTransaction): void => {
-                tr.setMeta(TABLE_COMMAND_META_KEY, 'table-command');
-                ctx.dispatch(wrapTransaction(tr));
-            },
-            clampedRows,
-            clampedColumns
-        );
-    }
-};
+            insertTablePM(
+                pmState,
+                (tr: PMTransaction): void => {
+                    tr.setMeta(TABLE_COMMAND_META_KEY, 'table-command');
+                    ctx.dispatch(wrapTransaction(tr));
+                },
+                clampedRows,
+                clampedColumns,
+                headers
+            );
+        }
+    };
+}
+
+/**
+ * insertTableCommand — {@link createInsertTableCommand} without header classification.
+ */
+export const insertTableCommand: PMCommandInternal<InsertTablePayload> = createInsertTableCommand();

@@ -68,7 +68,6 @@ export * from './objects/layout-animation';
 export * from './objects/preview';
 export * from './objects/fixed-user-handle';
 export * from './objects/fixed-user-handle-model';
-export * from './integrations/webmcp-adapter';
 
 //interaction
 export * from './interaction/selector';
@@ -118,10 +117,13 @@ export * from './load-utility/nodeProperties';
 export * from './load-utility/portProperties';
 
 export * from './load-utility/visio-import-export/visio-import-export';
+export * from './load-utility/bpmn-import/bpmn-import-types';
+export * from './load-utility/bpmn-import/bpmn-import';
 
 //ER shapes
 export * from './objects/er-objects';
 export * from './objects/er-objects-model';
 export * from './entity-relationship/index';
 
-export * from './integrations/webmcp-adapter';
+export * from './load-utility/bpmn-export/bpmn-export';
+export * from './load-utility/bpmn-export/bpmn-export-types';

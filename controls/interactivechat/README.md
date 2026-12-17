@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-interactive-chat/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-interactive-chat)
-
 # JavaScript Interactive Chat Controls
 
 > **Using this package with an AI coding agent**
@@ -18,7 +16,7 @@
 
 A package of JavaScript controls for building conversational AI interfaces and chat applications. Includes AI AssistView, Chat UI and Inline AI Assist controls for seamless AI service integration.
 
-## What's Included in the JavaScript Interactive Chat Package
+## What's Included in the JavaScript Interactive Chat package
 
 The JavaScript Interactive Chat package includes the following components.
 
@@ -189,7 +187,7 @@ import { AIAssistView } from '@syncfusion/ej2-interactive-chat';
 
 ```javascript
 let aiAssistView = new AIAssistView({
-    // Add options like promptSuggestions, headerToolbarSettings, etc. here
+    // Add options like provider, promptSuggestions, showConversationHistory, etc. here
 });
 aiAssistView.appendTo('#aiassist');
 ```

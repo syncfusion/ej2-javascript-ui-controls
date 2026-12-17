@@ -1,4 +1,4 @@
-import { Component, INotifyPropertyChanged, NotifyPropertyChanges, ChildProperty, L10n, Collection, Complex, isBlazor, Browser } from '@syncfusion/ej2-base';import { ModuleDeclaration, isNullOrUndefined, Property, Event, EmitType, SanitizeHtmlHelper, initializeTelemetry, initializeTelemetryFeature } from '@syncfusion/ej2-base';import { TextSelectionStartEventArgs, TextSelectionEndEventArgs, DownloadStartEventArgs, DownloadEndEventArgs, ExtractTextCompletedEventArgs, PrintStartEventArgs, PrintEndEventArgs, TextSelection, BookmarkView, ThumbnailView, LinkAnnotation, Navigation, Magnification, Toolbar, AnnotationToolbar, ToolbarItem, PdfRenderer, Annotation, CustomContextMenuSelectEventArgs, CustomContextMenuBeforeOpenEventArgs, IAnnotationPoint, IPoint, IPageAnnotations, PdfViewerBase, PdfiumRunner, TextMarkupAnnotation, ShapeAnnotation, MeasureAnnotation, PageRenderer, ThumbnailClickEventArgs, PageOrganizer, Print, CalibrationUnit, FormDesigner, FormFields, AccessibilityTags, TextSearch, SemanticTextComparison, SyncManager, UnloadEventArgs, LoadEventArgs, LoadFailedEventArgs, AjaxRequestFailureEventArgs, PageChangeEventArgs, PageClickEventArgs, ZoomChangeEventArgs, HyperlinkClickEventArgs, HyperlinkMouseOverArgs, ImportStartEventArgs, ImportSuccessEventArgs, ImportFailureEventArgs, ExportStartEventArgs, ExportSuccessEventArgs, ExportFailureEventArgs, AjaxRequestInitiateEventArgs, PageRenderInitiateEventArgs, AjaxRequestSuccessEventArgs, PageRenderCompleteEventArgs, PageOrganizerSaveAsEventArgs, PageOrganizerSavedEventArgs, PageOrganizerZoomChangedEventArgs, AnnotationAddEventArgs, AnnotationRemoveEventArgs, AnnotationPropertiesChangeEventArgs, AnnotationChangedEventArgs, AnnotationResizeEventArgs, AnnotationSelectEventArgs, AnnotationMoveEventArgs, AnnotationDoubleClickEventArgs, AnnotationMouseoverEventArgs, PageMouseoverEventArgs, AnnotationMouseLeaveEventArgs, ButtonFieldClickEventArgs, FormFieldChangedEventArgs, TextSearchStartEventArgs, TextSearchCompleteEventArgs, TextSearchHighlightEventArgs, RGBA, WebMcpPdfViewer } from './index';import { RedactionToolbar } from './toolbar/redaction-toolbar';import { FormDesignerToolbar } from './toolbar/formdesigner-toolbar';import { PdfRenderedFields, TextItem } from './pdf-base/form-fields-base';import { PdfAnnotationBase, PdfFormFieldBase, ZOrderPageTable } from './drawing/pdf-annotation';import { PdfAnnotationBaseModel, PdfBoundsModel, PdfFormFieldBaseModel } from './drawing/pdf-annotation-model';import { Drawing, ClipBoardObject } from './drawing/drawing';import { Selector } from './drawing/selector';import { SelectorModel } from './drawing/selector-model';import { PointModel, IElement, Rect, Point, Size, processPathData, splitArrayCollection, getPathString } from './ej2-drawings/index';import { renderAdornerLayer } from './drawing/dom-util';import { ValidateFormFieldsArgs, BookmarkClickEventArgs, AnnotationUnSelectEventArgs, BeforeAddFreeTextEventArgs, FormFieldFocusOutEventArgs, CommentEventArgs, FormFieldClickArgs, FormFieldAddArgs, FormFieldRemoveArgs, FormFieldPropertiesChangeArgs, FormFieldMouseLeaveArgs, FormFieldMouseoverArgs, FormFieldMoveArgs, FormFieldResizeArgs, FormFieldSelectArgs, FormFieldUnselectArgs, FormFieldDoubleClickArgs, AnnotationMovingEventArgs, KeyboardCustomCommandsEventArgs, ISize, CollaborationUser, IAnnotationCollection, IDocumentLoadRequest, IDocumentLoadResult, IFormFieldCollection, IRectBounds, WebMcpToolExecuteEventArgs, WebMcpTool } from './base';import { AddSignatureEventArgs, RemoveSignatureEventArgs, MoveSignatureEventArgs, SignaturePropertiesChangeEventArgs, ResizeSignatureEventArgs, SignatureSelectEventArgs, SignatureUnselectEventArgs } from './base';import { IFormField, IFormFieldBound, IFormFieldSessionData } from './form-designer/form-designer';import { ClickEventArgs, MenuItemModel } from '@syncfusion/ej2-navigations';import { OrganizeDetails, PdfViewerUtils, PdfiumTaskScheduler, TaskPriorityLevel } from './base/pdfviewer-utlis';import { PdfListBoxField, Rectangle } from '@syncfusion/ej2-pdf';import { PdfDocument, PdfPageImportOptions } from '@syncfusion/ej2-pdf';import { ActionType, AllowedInteraction, AnnotationDataFormat, AnnotationResizerLocation, AnnotationResizerShape, AnnotationToolbarItem, AnnotationType, BarcodeSymbology, BarcodeValueFormat, BorderStyle, CommentStatus, ContextMenuAction, ContextMenuItem, CursorType, DisplayMode, DynamicStampItem, EditAction, ExtractTextOption, FontStyle, FormDesignerToolbarItem, FormFieldDataFormat, FormFieldType, InteractionMode, LineHeadStyle, LinkTarget, ModifierKeys, Pdf417ErrorCorrectionLevel, PdfKeys, PrintMode, QRErrorCorrectionLevel, RedactionToolbarItem, SignatureFitMode, SignatureItem, SignatureType, SignStampItem, StandardBusinessStampItem, TextAlignment, TextDiffType, Visibility, ZoomMode } from './base/types';import { ContextMenu } from '../pdfviewer/base/context-menu';
+import { Component, INotifyPropertyChanged, NotifyPropertyChanges, ChildProperty, L10n, Collection, Complex, isBlazor, Browser, DomElements } from '@syncfusion/ej2-base';import { ModuleDeclaration, isNullOrUndefined, Property, Event, EmitType, SanitizeHtmlHelper, initializeTelemetry, initializeTelemetryFeature } from '@syncfusion/ej2-base';import { TextSelectionStartEventArgs, TextSelectionEndEventArgs, DownloadStartEventArgs, DownloadEndEventArgs, ExtractTextCompletedEventArgs, PrintStartEventArgs, PrintEndEventArgs, TextSelection, BookmarkView, LayerView, Layer, ThumbnailView, LinkAnnotation, Navigation, Magnification, Toolbar, AnnotationToolbar, ToolbarItem, PdfRenderer, Annotation, CustomContextMenuSelectEventArgs, CustomContextMenuBeforeOpenEventArgs, IAnnotationPoint, IPoint, IPageAnnotations, PdfViewerBase, PdfiumRunner, TextMarkupAnnotation, PageRenderer, ThumbnailClickEventArgs, PageOrganizer, Print, CalibrationUnit, FormDesigner, FormFields, AccessibilityTags, TextSearch, SemanticTextComparison, SyncManager, UnloadEventArgs, LoadEventArgs, LoadFailedEventArgs, AjaxRequestFailureEventArgs, PageChangeEventArgs, PageClickEventArgs, ZoomChangeEventArgs, HyperlinkClickEventArgs, HyperlinkMouseOverArgs, ImportStartEventArgs, ImportSuccessEventArgs, ImportFailureEventArgs, ExportStartEventArgs, ExportSuccessEventArgs, ExportFailureEventArgs, AjaxRequestInitiateEventArgs, PageRenderInitiateEventArgs, AjaxRequestSuccessEventArgs, PageRenderCompleteEventArgs, PageOrganizerSaveAsEventArgs, PageOrganizerSavedEventArgs, PageOrganizerZoomChangedEventArgs, AnnotationAddEventArgs, AnnotationRemoveEventArgs, AnnotationPropertiesChangeEventArgs, AnnotationChangedEventArgs, AnnotationResizeEventArgs, AnnotationSelectEventArgs, AnnotationMoveEventArgs, AnnotationDoubleClickEventArgs, AnnotationMouseoverEventArgs, PageMouseoverEventArgs, AnnotationMouseLeaveEventArgs, ButtonFieldClickEventArgs, FormFieldChangedEventArgs, TextSearchStartEventArgs, TextSearchCompleteEventArgs, TextSearchHighlightEventArgs, RGBA, PdfAnnotationItem, IMeasureShapeAnnotation, ILinkAnnotation, ITextMarkupAnnotation, IPopupAnnotation, IStampAnnotation, IShapeAnnotation, ICommentEditor, LayerAddedEventArgs, LayerRemovedEventArgs, LayerMovedEventArgs, LayerVisibilityChangingEventArgs, LayerVisibilityChangedEventArgs, LayerPropertyChangedEventArgs, IAnnotationItem } from './index';import { PdfRenderedFields, TextItem } from './pdf-base/form-fields-base';import { PdfAnnotationBase, PdfFormFieldBase, ZOrderPageTable } from './drawing/pdf-annotation';import { PdfAnnotationBaseModel, PdfBoundsModel, PdfFormFieldBaseModel, PdfFontModel } from './drawing/pdf-annotation-model';import { Drawing, ClipBoardObject } from './drawing/drawing';import { Selector } from './drawing/selector';import { SelectorModel } from './drawing/selector-model';import { PointModel, IElement, Rect, Point, Size, processPathData, splitArrayCollection, getPathString } from './ej2-drawings/index';import { renderAdornerLayer } from './drawing/dom-util';import { ValidateFormFieldsArgs, BookmarkClickEventArgs, AnnotationUnSelectEventArgs, BeforeAddFreeTextEventArgs, FormFieldFocusOutEventArgs, CommentEventArgs, FormFieldClickArgs, FormFieldAddArgs, FormFieldRemoveArgs, FormFieldPropertiesChangeArgs, FormFieldMouseLeaveArgs, FormFieldMouseoverArgs, FormFieldMoveArgs, FormFieldResizeArgs, FormFieldSelectArgs, FormFieldUnselectArgs, FormFieldDoubleClickArgs, AnnotationMovingEventArgs, KeyboardCustomCommandsEventArgs, ISize, CollaborationUser, IAnnotationCollection, IDocumentLoadRequest, IDocumentLoadResult, IFormFieldCollection, IRectBounds, PdfSignAnnotation } from './base';import { AddSignatureEventArgs, RemoveSignatureEventArgs, MoveSignatureEventArgs, SignaturePropertiesChangeEventArgs, ResizeSignatureEventArgs, SignatureSelectEventArgs, SignatureUnselectEventArgs } from './base';import { IFormField, IFormFieldBound, IFormFieldSessionData } from './form-designer/form-designer';import { ClickEventArgs, MenuItemModel } from '@syncfusion/ej2-navigations';import { PdfViewerUtils, PdfiumTaskScheduler, TaskPriorityLevel, OrganizeDetails } from './base/pdfviewer-utlis';import { PdfListBoxField, Rectangle } from '@syncfusion/ej2-pdf';import { PdfDocument, PdfPageImportOptions, PdfFont } from '@syncfusion/ej2-pdf';import { ActionType, AllowedInteraction, AnnotationDataFormat, AnnotationResizerLocation, AnnotationResizerShape, AnnotationToolbarItem, AnnotationType, BarcodeSymbology, BarcodeValueFormat, BorderStyle, CommentStatus, ContextMenuAction, ContextMenuItem, CursorType, DisplayMode, DynamicStampItem, EditAction, ExtractTextOption, FontStyle, FormDesignerToolbarItem, FormFieldDataFormat, FormFieldType, InteractionMode, LineHeadStyle, LinkTarget, ModifierKeys, Pdf417ErrorCorrectionLevel, PdfKeys, PrintMode, QRErrorCorrectionLevel, RedactionToolbarItem, SignatureFitMode, SignatureItem, SignatureType, SignStampItem, StandardBusinessStampItem, TextAlignment, TextDiffType, Visibility, ZoomMode } from './base/types';import { ContextMenu } from '../pdfviewer/base/context-menu';import { IRedactionAnnotation } from './annotation/redaction-annotation';
 import {IAjaxHeaders,IPdfRectBounds} from "./pdfviewer";
 import {ComponentModel} from '@syncfusion/ej2-base';
 
@@ -670,6 +670,12 @@ export interface StrikethroughSettingsModel {
      */
     subject?: string;
 
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
+
 }
 
 /**
@@ -752,6 +758,12 @@ export interface SquigglySettingsModel {
      * @default ''
      */
     subject?: string;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
 
 }
 
@@ -836,6 +848,12 @@ export interface UnderlineSettingsModel {
      */
     subject?: string;
 
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
+
 }
 
 /**
@@ -918,6 +936,12 @@ export interface HighlightSettingsModel {
      * @default ''
      */
     subject?: string;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * @default null
+     */
+    layer?: Layer;
 
 }
 
@@ -1050,9 +1074,15 @@ export interface LineSettingsModel {
 
     /**
      * Specifies the border style of the annotation. The Cloud border style is not supported for line annotations.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
     borderStyle?: BorderStyle;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
 
 }
 
@@ -1217,9 +1247,15 @@ export interface ArrowSettingsModel {
 
     /**
      * Specifies the border style of the annotation. The Cloud border style is not supported for arrow annotations.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
     borderStyle?: BorderStyle;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
 
 }
 
@@ -1346,7 +1382,7 @@ export interface RectangleSettingsModel {
 
     /**
      * specifies the border style of the annotation.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
     borderStyle?: BorderStyle;
 
@@ -1361,6 +1397,12 @@ export interface RectangleSettingsModel {
      * @default []
      */
     borderDashArray?: number[];
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
 
 }
 
@@ -1425,7 +1467,7 @@ export interface CloudSettingsModel {
 
     /**
      * specifies the border style of the annotation.
-     * @default 'BorderStyle.Cloud'
+     * @default 'Cloud'
      */
     borderStyle?: BorderStyle;
 
@@ -1494,6 +1536,12 @@ export interface CloudSettingsModel {
      * @default 1
      */
     cloudIntensity?: number;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
 
 }
 
@@ -1669,6 +1717,12 @@ export interface RedactionSettingsModel extends PdfAnnotationSettingsModel{
      */
     textAlignment?: TextAlignment;
 
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
+
 }
 
 /**
@@ -1794,7 +1848,7 @@ export interface CircleSettingsModel {
 
     /**
      * specifies the border style of the annotation.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
     borderStyle?: BorderStyle;
 
@@ -1809,6 +1863,12 @@ export interface CircleSettingsModel {
      * @default []
      */
     borderDashArray?: number[];
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
 
 }
 
@@ -1917,6 +1977,12 @@ export interface WebLinkSettingsModel {
      */
     url?: string;
 
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
+
 }
 
 /**
@@ -1983,6 +2049,12 @@ export interface DocumentLinkSettingsModel {
      * @default 0
      */
     zoomValue?: number;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
 
 }
 
@@ -2097,7 +2169,7 @@ export interface PolygonSettingsModel {
 
     /**
      * specifies the border style of the annotation.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
     borderStyle?: BorderStyle;
 
@@ -2112,6 +2184,174 @@ export interface PolygonSettingsModel {
      * @default []
      */
     borderDashArray?: number[];
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
+
+}
+
+/**
+ * Interface for a class PolylineSettings
+ */
+export interface PolylineSettingsModel {
+
+    /**
+     * Get or set offset of the annotation.
+     * @default { x: 0, y: 0}
+     */
+    offset?: IPoint;
+
+    /**
+     * Get or set page number of the annotation.
+     * @default 1
+     */
+    pageNumber?: number;
+
+    /**
+     * specifies the opacity of the annotation.
+     * @default 1
+     */
+    opacity?: number;
+
+    /**
+     * specifies the stroke color of the annotation.
+     * @default '#ff0000'
+     */
+    strokeColor?: string;
+
+    /**
+     * specifies the author of the annotation.
+     * @default 'Guest'
+     */
+    author?: string;
+
+    /**
+     * specified the thickness of the annotation.
+     * @default 1
+     */
+    thickness?: number;
+
+    /**
+     * specifies the annotation selector settings of the annotation.
+     * @default ''
+     */
+    annotationSelectorSettings?: AnnotationSelectorSettingsModel;
+
+    /**
+     * specifies the minHeight of the annotation.
+     * @default 0
+     */
+    minHeight?: number;
+
+    /**
+     * specifies the minWidth of the annotation.
+     * @default 0
+     */
+    minWidth?: number;
+
+    /**
+     * specifies the maxHeight of the annotation.
+     * @default 0
+     */
+    maxHeight?: number;
+
+    /**
+     * specifies the maxWidth of the annotation.
+     * @default 0
+     */
+    maxWidth?: number;
+
+    /**
+     * specifies the locked action of the annotation.
+     * @default false
+     */
+    isLock?: boolean;
+
+    /**
+     * specifies the custom data of the annotation.
+     * @default null
+     */
+    customData?: object;
+
+    /**
+     * Gets or sets the allowed interactions for the locked polyline annotations.
+     * IsLock can be configured using polyline settings.
+     *
+     * @default ['None']
+     */
+    allowedInteractions?: AllowedInteraction[];
+
+    /**
+     * specifies whether the individual annotations are included or not in print actions.
+     * @default true
+     */
+    isPrint?: boolean;
+
+    /**
+     * specifies the subject of the annotation.
+     * @default ''
+     */
+    subject?: string;
+
+    /**
+     * specifies the line head style of the start vertex of the polyline.
+     * @default 'None'
+     */
+    lineHeadStartStyle?: LineHeadStyle;
+
+    /**
+     * specifies the line head style of the end vertex of the polyline.
+     * @default 'None'
+     */
+    lineHeadEndStyle?: LineHeadStyle;
+
+    /**
+     * specifies the border style of the annotation.
+     *
+     * `BorderStyle.Cloud` is not applicable to a polyline because it is an open path
+     * and the cloud effect requires a closed shape.
+     * @default Solid
+     */
+    borderStyle?: BorderStyle;
+
+    /**
+     * specifies the border dash array of the annotation.
+     * @default []
+     */
+    borderDashArray?: number[];
+
+    /**
+     * specifies the default content of the label rendered for the annotation.
+     * @default ''
+     */
+    labelContent?: string;
+
+    /**
+     * specifies the fill color of the label rendered for the annotation.
+     * @default '#ffffff00'
+     */
+    labelFillColor?: string;
+
+    /**
+     * specifies the font color of the label rendered for the annotation.
+     * @default '#000'
+     */
+    fontColor?: string;
+
+    /**
+     * specifies the font size of the label rendered for the annotation.
+     * @default 16
+     */
+    fontSize?: number;
+
+    /**
+     * specifies the font family of the label rendered for the annotation.
+     * @default 'Helvetica'
+     */
+    fontFamily?: string;
 
 }
 
@@ -2247,6 +2487,12 @@ export interface StampSettingsModel {
      * @default ''
      */
     subject?: string;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
 
 }
 
@@ -2398,6 +2644,12 @@ export interface CustomStampSettingsModel {
      */
     isTextStamp?: boolean;
 
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
+
 }
 
 /**
@@ -2541,9 +2793,15 @@ export interface DistanceSettingsModel {
 
     /**
      * Specifies the border style of the annotation. The Cloud border style is not supported for distance annotations.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
     borderStyle?: BorderStyle;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
 
 }
 
@@ -2670,9 +2928,15 @@ export interface PerimeterSettingsModel {
 
     /**
      * Specifies the border style of the annotation. The Cloud border style is not supported for perimeter annotations.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
     borderStyle?: BorderStyle;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
 
 }
 
@@ -2781,7 +3045,7 @@ export interface AreaSettingsModel {
 
     /**
      * specifies the border style of the annotation.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
     borderStyle?: BorderStyle;
 
@@ -2796,6 +3060,12 @@ export interface AreaSettingsModel {
      * @default []
      */
     borderDashArray?: number[];
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
 
 }
 
@@ -2922,7 +3192,7 @@ export interface RadiusSettingsModel {
 
     /**
      * specifies the border style of the annotation.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
     borderStyle?: BorderStyle;
 
@@ -2937,6 +3207,12 @@ export interface RadiusSettingsModel {
      * @default []
      */
     borderDashArray?: number[];
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
 
 }
 
@@ -3045,7 +3321,7 @@ export interface VolumeSettingsModel {
 
     /**
      * specifies the border style of the annotation.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
     borderStyle?: BorderStyle;
 
@@ -3060,6 +3336,12 @@ export interface VolumeSettingsModel {
      * @default []
      */
     borderDashArray?: number[];
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
 
 }
 
@@ -3161,6 +3443,12 @@ export interface InkAnnotationSettingsModel {
     subject?: string;
 
     /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
+
+    /**
      * Specifies whether the ink annotation should be rendered as a freehand highlight.
      * When `true`, the annotation is rendered on the highlight blend canvas so the
      * underlying page content remains visible. The runtime canvas-routing flag also
@@ -3238,6 +3526,12 @@ export interface StickyNotesSettingsModel {
      */
     subject?: string;
 
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
+
 }
 
 /**
@@ -3311,7 +3605,7 @@ export interface FreeTextSettingsModel {
 
     /**
      * specifies the border style of the annotation.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
     borderStyle?: BorderStyle;
 
@@ -3466,6 +3760,12 @@ export interface FreeTextSettingsModel {
      * @default []
      */
     borderDashArray?: number[];
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
 
 }
 
@@ -3678,6 +3978,12 @@ export interface CalloutSettingsModel {
      * @default []
      */
     borderDashArray?: number[];
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
 
 }
 
@@ -3931,6 +4237,12 @@ export interface HandWrittenSignatureSettingsModel {
      */
     canSave?: boolean;
 
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    layer?: Layer;
+
 }
 
 /**
@@ -4005,6 +4317,12 @@ export interface AnnotationSettingsModel {
      * @default ''
      */
     subject?: string;
+
+    /**
+     * specifies the print action of the annotation.
+     * @default true
+     */
+    isPrint?: boolean;
 
 }
 
@@ -4713,7 +5031,7 @@ export interface TextFieldSettingsModel {
 
     /**
      * Specifies whether the field is a date/time capable field that honors
-     * the format script defined on `actions.format`.
+     * the format script defined on `actions.format`..
      * @default false
      */
     isDateField?: boolean;
@@ -5407,6 +5725,14 @@ export interface DropdownFieldSettingsModel {
      */
     customData?: object;
 
+    /**
+     * Gets or sets the actions for the dropdown field, including the `format` and `keyPressed`
+     * scripts such as `AFNumber_Format`, `AFPercent_Format`, `AFSpecial_Format`, `AFDate_FormatEx`
+     * and `AFTime_Format`. The format changes how the selected item is displayed. The option value is not changed.
+     * @default null
+     */
+    actions?: ActionsSettingsModel;
+
 }
 
 /**
@@ -5634,34 +5960,6 @@ export interface BarcodeFieldSettingsModel {
      * @default null
      */
     customData?: object;
-
-}
-
-/**
- * Interface for a class PdfViewerWebMcpSettings
- */
-export interface PdfViewerWebMcpSettingsModel {
-
-    /**
-     * Specifies the prefix name for WebMCP tool registration.
-     *
-     * @default null
-     */
-    name?: string;
-
-    /**
-     * Specifies the list of tool names or WebMcpTool objects to register.
-     *
-     * @default null
-     */
-    tools?: string[] | WebMcpTool[];
-
-    /**
-     * Specifies the list of origins to expose the tools to.
-     *
-     * @default null
-     */
-    exposedTo?: string[];
 
 }
 
@@ -6298,6 +6596,13 @@ export interface PdfViewerModel extends ComponentModel{
     enableBookmark?: boolean;
 
     /**
+     * Enables or disables the layer view in the PDF viewer.
+     *
+     * @default false
+     */
+    enableLayerView?: boolean;
+
+    /**
      * Enables different levels of extract text for the Standalone PDF Viewer.
      * The choice of `extractTextCompleted` determines the content of the `textData`.
      *
@@ -6550,23 +6855,6 @@ export interface PdfViewerModel extends ComponentModel{
     enableFormFieldsValidation?: boolean;
 
     /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     * When set to `true`, the component provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the component context.
-     *
-     * @default false
-     */
-    enableWebMcp?: boolean;
-
-    /**
-     * Specifies the WebMCP integration settings for the Pdf Viewer.
-     * Use `name`, `tools`, and `exposedTo` to customize registration.
-     *
-     * @default {}
-     */
-    webMcpSettings?: PdfViewerWebMcpSettingsModel;
-
-    /**
      * Enable if the PDF document contains form fields.
      *
      * {% codeBlock src='pdfviewer/isFormFieldDocument/index.md' %}{% endcodeBlock %}
@@ -6682,6 +6970,13 @@ export interface PdfViewerModel extends ComponentModel{
      * @default false
      */
     isBookmarkPanelOpen?: boolean;
+
+    /**
+     * Gets or sets a boolean value to show or hide the layer panel while loading a document.
+     *
+     * @default false
+     */
+    isLayerPanelOpen?: boolean;
 
     /**
      * Enables or disables collaborative editing features in the PDF Viewer.
@@ -7059,6 +7354,18 @@ export interface PdfViewerModel extends ComponentModel{
      */
 
     polygonSettings?: PolygonSettingsModel;
+
+    /**
+     * Defines the settings of polyline annotation.
+     *
+     * A polyline is an open path; the last vertex is never joined back to the first
+     * vertex and no fill colour is applied to the annotation.
+     *
+     * {% codeBlock src='pdfviewer/polylineSettings/index.md' %}{% endcodeBlock %}
+     *
+     */
+
+    polylineSettings?: PolylineSettingsModel;
 
     /**
      * Defines the settings of stamp annotation.
@@ -7998,12 +8305,47 @@ export interface PdfViewerModel extends ComponentModel{
     pageOrganizerZoomChanged?: EmitType<PageOrganizerZoomChangedEventArgs>
 
     /**
-     * Triggers before a WebMCP tool execution begins.
-     * Use this event to inspect, modify, or cancel the tool execution before it takes effect.
+     * Triggers when a new layer or layer group is added.
      *
-     * @event beforeWebMcpToolExecute
+     * @event layerAdded
      */
-    beforeWebMcpToolExecute?: EmitType<WebMcpToolExecuteEventArgs>;
+    layerAdded?: EmitType<LayerAddedEventArgs>;
+
+    /**
+     * Triggers when a layer or layer group is removed.
+     *
+     * @event layerRemoved
+     */
+    layerRemoved?: EmitType<LayerRemovedEventArgs>;
+
+    /**
+     * Triggers when a layer is moved within the layer hierarchy.
+     *
+     * @event layerMoved
+     */
+    layerMoved?: EmitType<LayerMovedEventArgs>;
+
+    /**
+     * Triggers before the visibility state of a layer changes.
+     * Set cancel to true to prevent the operation.
+     *
+     * @event layerVisibilityChanging
+     */
+    layerVisibilityChanging?: EmitType<LayerVisibilityChangingEventArgs>;
+
+    /**
+     * Triggers after the visibility state of a layer changes.
+     *
+     * @event layerVisibilityChanged
+     */
+    layerVisibilityChanged?: EmitType<LayerVisibilityChangedEventArgs>;
+
+    /**
+     * Triggers after one or more properties of a layer are updated.
+     *
+     * @event layerPropertyChanged
+     */
+    layerPropertyChanged?: EmitType<LayerPropertyChangedEventArgs>;
 
     /**
      * PDF document annotation collection.
@@ -8011,7 +8353,7 @@ export interface PdfViewerModel extends ComponentModel{
      * @private
      * @deprecated
      */
-    annotations?: PdfAnnotationBaseModel[];
+    annotationObjects?: PdfAnnotationBaseModel[];
 
     /**
      * PDF document form fields collection.

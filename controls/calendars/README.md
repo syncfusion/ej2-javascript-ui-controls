@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-calendars/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-calendars)
-
 # JavaScript Calendars Controls
 
 > **Using this package with an AI coding agent**

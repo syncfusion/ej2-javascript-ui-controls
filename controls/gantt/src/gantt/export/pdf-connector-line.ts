@@ -85,8 +85,8 @@ export class PdfGanttPredecessor {
                 if (childTask.endPage > -1 && parentTask.startPage > -1) {
                     startPage = pages[parentTask.startPage];
                     endPage = pages[childTask.endPage];
-                    parentPageData = pdfGantt.pdfPageDetail[parentTask.endPage - pdfGantt.chartPageIndex];
-                    childPageData = pdfGantt.pdfPageDetail[childTask.startPage - pdfGantt.chartPageIndex];
+                    parentPageData = pdfGantt.pdfPageDetail[parentTask.startPage - pdfGantt.chartPageIndex];
+                    childPageData = pdfGantt.pdfPageDetail[childTask.endPage - pdfGantt.chartPageIndex];
                     if (this.parentIndex < this.childIndex) {
                         if (this.parentLeft > this.childLeft + this.childWidth) {
                             predecessorType = 'SFType1';
@@ -369,6 +369,18 @@ export class PdfGanttPredecessor {
      * @returns {number} .
      * @private
      */
+    /**
+     * Returns the header height offset applied when a connector line crosses a page
+     * boundary: the computed timeline header height plus the 2-point border correction.
+     *
+     * @returns {number} .
+     * @private
+     */
+    private getHeaderOffset(): number {
+        const borderCorrection: number = this.parent.timelineModule.isSingleTier ? 0 : 2;
+        return this.pdfGantt.layouter.headerHeight + borderCorrection;
+    }
+
     private findPageIndex(point: PointF): number {
         let pageIndex: number = -1;
         for (let index: number = 0; index < this.pdfGantt.pdfPageDetail.length; index++) {
@@ -428,14 +440,14 @@ export class PdfGanttPredecessor {
                 newStartPoint.y = pageRectBottom;
                 checkStartPoint.y += 1;
                 if (this.pdfGantt.enableHeader) {
-                    newStartPoint.y += this.parent.timelineModule.isSingleTier ? pixelToPoint(45) : pixelToPoint(62);
+                    newStartPoint.y += this.getHeaderOffset();
                 }
             } else if (pageRectTop > endPoint.y) {
                 newStartPoint.y = checkStartPoint.y = pageRectTop - 1;
                 endPoint.y = pageRectTop;
                 if (this.pdfGantt.enableHeader) {
-                    checkStartPoint.y += this.parent.timelineModule.isSingleTier ? pixelToPoint(45) : pixelToPoint(62);
-                    endPoint.y += this.parent.timelineModule.isSingleTier ? pixelToPoint(45) : pixelToPoint(62);
+                    checkStartPoint.y += this.getHeaderOffset();
+                    endPoint.y += this.getHeaderOffset();
                 }
             }
             pageIndex = this.findPageIndex(checkStartPoint);
@@ -524,7 +536,8 @@ export class PdfGanttPredecessor {
             point3 = new PointF(point2.x, point2.y + pixelToPoint(2 * width));
             predecessorPen = new PdfPen(brush, pixelToPoint(this.lineWidth));
         }
-        if (this.childLeft > 0) {
+        const arrowOnChildEnd: boolean = this.type === 'SF' || this.type === 'FF';
+        if (arrowOnChildEnd ? this.childLeft + this.childWidth > 0 : this.childLeft > 0) {
             graphics.drawLine(predecessorPen, point1, point2);
             graphics.drawLine(predecessorPen, point2, point3);
             graphics.drawLine(predecessorPen, point3, point1);

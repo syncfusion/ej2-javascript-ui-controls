@@ -1,41 +1,30 @@
 import { Spreadsheet, removeDesignChart, clearChartBorder } from '../index';
-import { getCellPosition, refreshImgCellObj, BeforeImageRefreshData, refreshChartCellObj, insertDesignChart, refreshOverlayElem, renderSidePanel, getDPRValue } from '../common/index';
-import { getRowIdxFromClientY, getColIdxFromClientX, overlayEleSize, getStartEvent, getMoveEvent, selectionStatus } from '../common/index';
-import { getEndEvent, getClientX, getClientY, spreadsheetDestroyed, getPageX, getPageY, isTouchMove } from '../common/index';
-import { getRangeIndexes, SheetModel, refreshChartSize, focusChartBorder, getRowsHeight, getCellIndexes, addDPRValue } from '../../workbook/index';
-import { getColumnsWidth, ChartModel, ExtendedChartModel } from '../../workbook/index';
-import { EventHandler, removeClass, closest, isNullOrUndefined, Browser } from '@syncfusion/ej2-base';
-import { focus } from '../common/index';
+import { getCellPosition, refreshOverlayElem, renderSidePanel, getDPRValue, removeShapeFormat, insertShapeFormat, refreshShapeObj, refreshShapePaneUI, refreshImgCellObj, refreshChartCellObj, BeforeImageRefreshData, getRowIdxFromClientY, getColIdxFromClientX, insertDesignChart } from '../common/index';
+import { overlayEleSize, selectionStatus, spreadsheetDestroyed, focus } from '../common/index';
+import { getRangeIndexes, SheetModel, refreshChartSize, getRowsHeight, getCellIndexes, addDPRValue, ExtendedChartModel, focusChartBorder, ShapeModel } from '../../workbook/index';
+import { getColumnsWidth, ChartModel } from '../../workbook/index';
+import { removeClass, isNullOrUndefined, closest } from '@syncfusion/ej2-base';
+import { IOverlayHost, OverlayService, IOverlayCompleteEventArgs } from '@syncfusion/ej2-office-chart';
 
 /**
  * Specifes to create or modify overlay.
  *
  * @hidden
  */
-export class Overlay {
+export class Overlay implements IOverlayHost {
     private parent: Spreadsheet;
     private minHeight: string = '300px';
     private minWidth: string = '400px';
-    private isOverlayClicked: boolean = false;
-    private isResizerClicked: boolean = false;
-    private originalMouseX: number;
-    private originalMouseY: number;
-    private originalWidth: number;
-    private originalHeight: number;
+    private originalWidth: number = 400;
+    private originalHeight: number = 300;
     private currentWidth: number = 400;
     private currenHeight: number = 300;
-    private originalResizeLeft: number;
-    private originalResizeTop: number;
     private originalReorderLeft: number;
     private originalReorderTop: number;
-    private resizedReorderLeft: number;
-    private resizedReorderTop: number;
-    private resizer: string;
-    private diffX: number;
-    private diffY: number;
-    private prevX: number;
-    private prevY: number;
-    private mouseUpHandler: Function;
+    private overlayService: OverlayService;
+    private chartManager: { onOverlayAction?: (action: string, id: string, data?: { width?: number; height?: number }) => void };
+    private isOverlayClicked: boolean = false;
+    private isResizerClicked: boolean = false;
 
     /**
      * Constructor for initializing Overlay service.
@@ -44,6 +33,7 @@ export class Overlay {
      */
     constructor(parent: Spreadsheet) {
         this.parent = parent;
+        this.overlayService = new OverlayService(this);
         this.parent.on(selectionStatus, this.isOverlaySelected, this);
         this.parent.on(refreshOverlayElem, this.refreshOverlayElem, this);
         this.parent.on(renderSidePanel, this.renderSidePanel, this);
@@ -134,6 +124,361 @@ export class Overlay {
         return { element: div, top: pos.top, dprTop: pos.dprTop, left: pos.left };
     }
 
+
+    /**
+     * Target parent container to append or reposition the overlay.
+     *
+     * @param {boolean} [isFreezePane] - Specifies whether freeze pane is enabled.
+     * @returns {HTMLElement} - Target parent container.
+     */
+    public getParentElement(isFreezePane?: boolean): HTMLElement {
+        if (!this.parent) {
+            return document.body;
+        }
+        if (isFreezePane) {
+            return this.parent.element.querySelector('#' + this.parent.element.id + '_sheet');
+        }
+        return this.parent.getMainContent();
+    }
+
+    /**
+     * The root host element (e.g. Spreadsheet.element).
+     *
+     * @returns {HTMLElement} - Root element of Spreadsheet.
+     */
+    public getRootElement(): HTMLElement {
+        return this.parent ? this.parent.element : document.body;
+    }
+
+    /**
+     * Element creation helper implementing IOverlayHost.
+     *
+     * @param {string} tagName - Tag name.
+     * @param {Object} [properties] - Optional properties.
+     * @returns {HTMLElement} - Created DOM element.
+     */
+    public createElement(tagName: string, properties?: Object): HTMLElement {
+        return this.parent ? this.parent.createElement(tagName, properties) : document.createElement(tagName);
+    }
+
+    /**
+     * Check if the host sheet is protected.
+     *
+     * @returns {boolean} - True if protected.
+     */
+    public isProtected(): boolean {
+        return this.parent ? this.parent.getActiveSheet().isProtected : false;
+    }
+
+    /**
+     * Check if editing is allowed.
+     *
+     * @returns {boolean} - True if editing is allowed.
+     */
+    public isAllowEditing(): boolean {
+        return this.parent ? (this.parent.allowEditing && !this.parent.isShapeTextEdit) : true;
+    }
+
+    /**
+     * Boundary offset constraints [topOffset, leftOffset] for dragging/resizing.
+     *
+     * @returns {[number, number]} - Boundary offsets.
+     */
+    public getCheckOffset(): [number, number] {
+        const sheet: SheetModel = this.parent ? this.parent.getActiveSheet() : null;
+        if (!sheet) {
+            return [-1, -1];
+        }
+        return (sheet.frozenRows || sheet.frozenColumns) ?
+            [sheet.showHeaders ? 31 : 0, this.parent.sheetModule.getRowHeaderWidth(sheet, true)] : [-1, -1];
+    }
+
+    /**
+     * Handles freeze pane handoff when clicking an overlay in .e-sheet-content.
+     *
+     * @param {HTMLElement} overlayElem - Overlay DOM element.
+     * @returns {void}
+     */
+    public onFreezePaneClick(overlayElem: HTMLElement): void {
+        const sheet: SheetModel = this.parent.getActiveSheet();
+        if ((sheet.frozenColumns || sheet.frozenRows) && closest(overlayElem, '.e-sheet-content')) {
+            let top: number = parseInt(overlayElem.style.top, 10);
+            let left: number = parseInt(overlayElem.style.left, 10);
+            top -= this.parent.sheetModule.contentPanel.scrollTop;
+            top += this.parent.getColumnHeaderContent().parentElement.getBoundingClientRect().height;
+            left -= this.parent.getScrollElement().scrollLeft;
+            left += this.parent.sheetModule.getRowHeaderWidth(sheet);
+            overlayElem.style.top = top + 'px';
+            overlayElem.style.left = left + 'px';
+            this.parent.element.querySelector('#' + this.parent.element.id + '_sheet').appendChild(overlayElem);
+        }
+    }
+
+    /**
+     * Validates whether the drag target is within the spreadsheet sheet area.
+     *
+     * @param {HTMLElement} target - Target DOM element.
+     * @returns {boolean} - True if valid drag target.
+     */
+    public isValidDragTarget(target: HTMLElement): boolean {
+        return (!!closest(target, '.e-sheet') && !target.classList.contains('e-sheet-content')) || target.classList.contains('e-cell');
+    }
+
+    /**
+     * Callback during overlay resizing to update content preview.
+     *
+     * @param {string} id - Overlay element ID.
+     * @param {string} width - New width dimension.
+     * @param {string} height - New height dimension.
+     * @param {HTMLElement} element - Overlay DOM element.
+     * @returns {void}
+     */
+    public onOverlayResizeProgress(id: string, width: string, height: string, element: HTMLElement): void {
+        this.currentWidth = parseFloat(width);
+        this.currenHeight = parseFloat(height);
+        if (this.chartManager && (this.chartManager as { onOverlayAction?: Function }).onOverlayAction) {
+            (this.chartManager as { onOverlayAction?: Function }).onOverlayAction(
+                'resizeProgress', id,
+                { width: parseFloat(width), height: parseFloat(height) }
+            );
+        }
+        this.parent.notify(refreshChartSize, {
+            height: height, width: width, overlayEle: element
+        });
+        if (element.classList.contains('e-ss-shape')) {
+            const top: number = parseFloat(element.style.top);
+            const left: number = parseFloat(element.style.left);
+            const h: number = parseFloat(height);
+            const w: number = parseFloat(width);
+            this.parent.notify('refreshShapeSize', {
+                id: element.id,
+                currentTop: top,
+                currentLeft: left,
+                currentHeight: h,
+                currentWidth: w,
+                prevTop: this.originalReorderTop,
+                prevLeft: this.originalReorderLeft,
+                prevHeight: this.originalHeight,
+                prevWidth: this.originalWidth,
+                isUndoRedo: false
+            });
+        }
+    }
+
+    /**
+     * Callback when overlay or handle is selected / activated.
+     *
+     * @param {string} id - Overlay element id.
+     * @param {boolean} isChart - Specifies whether the overlay is a chart.
+     * @param {boolean} isResizer - Specifies whether a resizer handle was clicked.
+     * @param {string} [prevActiveId] - Previously active overlay id.
+     * @returns {void}
+     */
+    public onOverlaySelect(id: string, isChart: boolean, isResizer: boolean, prevActiveId?: string): void {
+        const overlayElem: HTMLElement = this.parent ? this.parent.element.querySelector('#' + id) : null;
+        if (!overlayElem) {
+            return;
+        }
+        this.originalReorderTop = parseFloat(overlayElem.style.top);
+        this.originalReorderLeft = parseFloat(overlayElem.style.left);
+        this.isOverlayClicked = true;
+        this.isResizerClicked = isResizer;
+        this.originalWidth = this.currentWidth = parseFloat(overlayElem.style.width);
+        this.originalHeight = this.currenHeight = parseFloat(overlayElem.style.height);
+        if (overlayElem.classList.contains('e-datavisualization-chart')) {
+            this.parent.notify(focusChartBorder, { id: overlayElem.id });
+            if (!prevActiveId) {
+                this.parent.notify(insertDesignChart, { id: overlayElem.id });
+            } else if (prevActiveId !== overlayElem.id) {
+                this.parent.notify(insertDesignChart, { refreshChartTheme: true });
+            }
+        } else if (overlayElem.classList.contains('e-ss-shape')) {
+            if (!prevActiveId || prevActiveId !== overlayElem.id) {
+                this.parent.notify(insertShapeFormat, { id: id });
+                this.parent.notify(refreshShapePaneUI, {});
+            }
+        }
+    }
+
+    /**
+     * Callback on mouse-up / touch-end after drag or resize completes.
+     *
+     * @param {IOverlayCompleteEventArgs} args - Overlay completion arguments.
+     * @returns {void}
+     */
+    public onOverlayComplete(args: IOverlayCompleteEventArgs): void {
+        if (!this.parent) {
+            return;
+        }
+        const overlayEle: HTMLElement = args.element;
+        if (!overlayEle) {
+            return;
+        }
+        const sheet: SheetModel = this.parent.getActiveSheet();
+        const eventArgs: BeforeImageRefreshData = {
+            requestType: 'imageRefresh',
+            prevTop: args.prevTop,
+            prevLeft: args.prevLeft,
+            currentTop: args.currentTop,
+            currentLeft: args.currentLeft,
+            id: overlayEle.id,
+            currentHeight: args.currentHeight,
+            currentWidth: args.currentWidth,
+            prevHeight: args.prevHeight,
+            prevWidth: args.prevWidth
+        };
+        const prevRowIdx: { clientY: number, isImage?: boolean, isCheckDPR?: boolean, target?: Element, isOverlay?: boolean } = {
+            clientY: eventArgs.prevTop, isImage: true, isCheckDPR: overlayEle.id.includes('_overlay_picture_')
+        };
+        const prevColIdx: { clientX: number, isImage?: boolean, target?: Element } = {
+            clientX: eventArgs.prevLeft, isImage: true
+        };
+        let currRowIdx: { clientY: number, isImage?: boolean, isCheckDPR?: boolean, target?: Element, isOverlay?: boolean, size?: number };
+        let currColIdx: { clientX: number, isImage?: boolean, target?: Element, size?: number };
+        const isFreezeAvailable: boolean = (sheet.frozenRows || sheet.frozenColumns) ? true : false;
+        if (isFreezeAvailable) {
+            prevRowIdx.isImage = false;
+            prevRowIdx.isCheckDPR = false;
+            prevColIdx.isImage = false;
+            prevRowIdx.target = overlayEle;
+            prevColIdx.target = overlayEle;
+            if (eventArgs.prevTop < this.parent.getColumnHeaderContent().getBoundingClientRect().bottom) {
+                prevRowIdx.target = this.parent.getColumnHeaderContent();
+                prevRowIdx.isOverlay = true;
+            }
+            if (eventArgs.prevLeft < this.parent.getRowHeaderContent().getBoundingClientRect().right) {
+                prevColIdx.target = this.parent.getRowHeaderTable();
+            }
+            const clientRect: ClientRect = overlayEle.getBoundingClientRect();
+            currRowIdx = { clientY: clientRect.top }; currColIdx = { clientX: clientRect.left };
+            if (clientRect.top < this.parent.getColumnHeaderContent().getBoundingClientRect().bottom) {
+                currRowIdx.target = this.parent.getColumnHeaderContent();
+                currRowIdx.isOverlay = true;
+            }
+            if (clientRect.left < this.parent.getRowHeaderContent().getBoundingClientRect().right) {
+                currColIdx.target = this.parent.getRowHeaderTable();
+            }
+        } else {
+            currRowIdx = { clientY: eventArgs.currentTop, isImage: true, isCheckDPR: prevRowIdx.isCheckDPR };
+            currColIdx = { clientX: eventArgs.currentLeft, isImage: true };
+        }
+        this.parent.notify(getRowIdxFromClientY, prevRowIdx); this.parent.notify(getRowIdxFromClientY, currRowIdx);
+        this.parent.notify(getColIdxFromClientX, prevColIdx); this.parent.notify(getColIdxFromClientX, currColIdx);
+        if (currRowIdx.size) { eventArgs.currentTop = currRowIdx.size; }
+        if (currColIdx.size) { eventArgs.currentLeft = currColIdx.size; }
+        if (isFreezeAvailable) {
+            const chartId: string = overlayEle.id.split('_overlay')[0];
+            const prevChart: ExtendedChartModel = this.parent.chartColl.find((chartobj: ChartModel) => chartobj.id === chartId);
+            if (prevChart && prevChart.address) {
+                eventArgs.prevRowIdx = prevChart.address[0]; eventArgs.prevColIdx = prevChart.address[1];
+                eventArgs.prevTop = prevChart.top; eventArgs.prevLeft = prevChart.left;
+            } else if (overlayEle.classList.contains('e-ss-shape')) {
+                const shapeId: string = overlayEle.id.split('_overlay')[0];
+                const prevShape: ShapeModel = this.parent.getActiveSheet().shapes.find((shape: ShapeModel) => shape.id === shapeId);
+                if (prevShape && prevShape.address) {
+                    const shapeAddress: string | number[] = prevShape.address;
+                    const indexes: number[] = Array.isArray(shapeAddress) ? shapeAddress :
+                        getRangeIndexes(shapeAddress.substring(shapeAddress.lastIndexOf('!') + 1));
+                    eventArgs.prevRowIdx = indexes[0];
+                    eventArgs.prevColIdx = indexes[1];
+                    eventArgs.prevTop = prevShape.top;
+                    eventArgs.prevLeft = prevShape.left;
+                }
+            } else {
+                eventArgs.prevRowIdx = prevRowIdx.clientY; eventArgs.prevColIdx = prevColIdx.clientX;
+            }
+        } else {
+            eventArgs.prevRowIdx = prevRowIdx.clientY; eventArgs.prevColIdx = prevColIdx.clientX;
+        }
+        eventArgs.currentRowIdx = currRowIdx.clientY; eventArgs.currentColIdx = currColIdx.clientX;
+        if ((sheet.frozenColumns || sheet.frozenRows) && !closest(overlayEle, '.e-sheet-content')) {
+            const frozenCol: number = this.parent.frozenColCount(sheet); const frozenRow: number = this.parent.frozenRowCount(sheet);
+            if (eventArgs.currentRowIdx >= frozenRow && eventArgs.currentColIdx >= frozenCol) {
+                let top: number = parseFloat(overlayEle.style.top); let left: number = parseFloat(overlayEle.style.left);
+                const mainPanel: HTMLElement = this.parent.sheetModule.contentPanel;
+                top += mainPanel.scrollTop; top -= this.parent.getColumnHeaderContent().parentElement.getBoundingClientRect().height;
+                const scrollPanel: HTMLElement = this.parent.getScrollElement();
+                left += scrollPanel.scrollLeft; left -= this.parent.sheetModule.getRowHeaderWidth(sheet);
+                overlayEle.style.top = top + 'px'; overlayEle.style.left = left + 'px';
+                this.parent.getMainContent().appendChild(overlayEle);
+                if (overlayEle.classList.contains('e-datavisualization-chart')) {
+                    const chartEle: HTMLElement = overlayEle.querySelector('.e-chart') as HTMLElement;
+                    if (chartEle) { focus(chartEle); }
+                }
+            }
+        }
+        const isChart: boolean = overlayEle.classList.contains('e-datavisualization-chart');
+        const isShape: boolean = overlayEle.classList.contains('e-ss-shape');
+        this.isOverlayClicked = false;
+        this.isResizerClicked = false;
+        if (args.actionType === 'resize') {
+            this.originalWidth = this.currentWidth = args.currentWidth;
+            this.originalHeight = this.currenHeight = args.currentHeight;
+        }
+        if (args.actionType === 'move') {
+            eventArgs.id = overlayEle.id;
+            if (isChart) {
+                eventArgs.requestType = 'chartRefresh';
+                this.parent.notify(refreshChartCellObj, eventArgs);
+            } else if (isShape) {
+                eventArgs.isUndoRedo = false;
+                this.parent.notify(refreshShapeObj, eventArgs);
+            } else {
+                this.parent.notify(refreshImgCellObj, eventArgs);
+            }
+        } else if (args.actionType === 'resize') {
+            const elem: HTMLElement = overlayEle;
+            eventArgs.id = elem.id.indexOf('overlay') > 0 ? elem.id : elem.parentElement &&
+                elem.parentElement.classList.contains('e-ss-overlay') ? elem.parentElement.id : overlayEle.id;
+            if (isChart) {
+                eventArgs.requestType = 'chartRefresh';
+                this.parent.notify(refreshChartCellObj, eventArgs);
+            } else if (isShape) {
+                eventArgs.isUndoRedo = false;
+                this.parent.notify(refreshShapeObj, eventArgs);
+            } else {
+                this.parent.notify(refreshImgCellObj, eventArgs);
+            }
+        }
+    }
+
+
+    /**
+     * Gets the OverlayService instance.
+     *
+     * @returns {OverlayService} - OverlayService instance.
+     */
+    public getOverlayService(): OverlayService {
+        return this.overlayService;
+    }
+
+    /**
+     * Sets the ChartManager reference for synchronization.
+     *
+     * @param {any} chartManager - ChartManager instance.
+     * @returns {void}
+     */
+    public setChartManager(
+        chartManager: { onOverlayAction?: (action: string, id: string, data?: { width?: number; height?: number }) => void }
+    ): void {
+        this.chartManager = chartManager;
+        if (this.overlayService) {
+            const service: {
+                setAdapters?: (manager: unknown) => void;
+                setChartManagerActions?: (enabled: boolean) => void;
+            } = this.overlayService as unknown as {
+                setAdapters?: (manager: unknown) => void;
+                setChartManagerActions?: (enabled: boolean) => void;
+            };
+            if (service.setAdapters) {
+                service.setAdapters(chartManager);
+            }
+            if (service.setChartManagerActions) {
+                service.setChartManagerActions(false);
+            }
+        }
+    }
+
     /**
      * To adjust the layout inside freeze pane.
      *
@@ -143,7 +488,7 @@ export class Overlay {
      * @param {string} range - Specifies the sheet index.
      * @returns {void}
      */
-    public adjustFreezePaneSize(model: ChartModel, element: HTMLElement, range: string): void {
+    public adjustFreezePaneSize(model: ChartModel | ShapeModel, element: HTMLElement, range: string): void {
         const indexes: number[] = getRangeIndexes(range); const sheet: SheetModel = this.parent.getActiveSheet();
         const frozenRow: number = this.parent.frozenRowCount(sheet); const frozenCol: number = this.parent.frozenColCount(sheet);
         if (indexes[0] < frozenRow || indexes[1] < frozenCol) {
@@ -177,15 +522,7 @@ export class Overlay {
     }
 
     private addEventListener(div: HTMLElement): void {
-        const overlayElem: Element = div;
-        EventHandler.add(overlayElem, getStartEvent(), this.overlayClickHandler, this);
-        EventHandler.add(overlayElem, getMoveEvent(), this.overlayMouseMoveHandler, this);
-        EventHandler.add(
-            this.parent.element.querySelector('#' + this.parent.element.id + '_sheet'), getMoveEvent(), this.overlayMouseMoveHandler, this);
-        if (!this.mouseUpHandler) {
-            this.mouseUpHandler = this.overlayMouseUpHandler;
-            EventHandler.add(document, getEndEvent(), this.mouseUpHandler, this);
-        }
+        this.overlayService.addEventListener(div);
         this.parent.on(overlayEleSize, this.setOriginalSize, this);
     }
 
@@ -194,325 +531,37 @@ export class Overlay {
         this.originalWidth = args.width;
     }
 
-    private overlayMouseMoveHandler(e: MouseEvent & TouchEvent): void {
-        if (!this.parent) {
-            return;
-        }
-        const target: HTMLElement = e.target as HTMLElement;
-        const overlayElem: HTMLElement = document.getElementsByClassName('e-ss-overlay-active')[0] as HTMLElement;
-        const sheet: SheetModel = this.parent.getActiveSheet();
-        const checkOffset: number[] = sheet.frozenRows || sheet.frozenColumns ? [29, this.parent.sheetModule.getRowHeaderWidth(
-            sheet, true)] : [-1, -1];
-        let height1: number;
-        let top: number;
-        let width1: number;
-        let height2: number;
-        let width2: number;
-        let left: number;
-        if (this.isOverlayClicked && this.isResizerClicked) {
-            if (isTouchMove(e)) {
-                e.preventDefault();
-            }
-            switch (this.resizer) {
-            case 'e-ss-overlay-t':
-                height1 = Math.max(this.originalMouseY - getClientY(e) + this.originalHeight, 20);
-                top = getClientY(e) - (this.originalMouseY - this.originalResizeTop);
-                if (height1 > 20 && top > checkOffset[0]) {
-                    overlayElem.style.height = height1 + 'px';
-                    overlayElem.style.top = top + 'px';
-                    this.resizedReorderTop = top; // resized divTop
-                    this.currenHeight = height1;
-                    this.parent.notify(refreshChartSize, {
-                        height: overlayElem.style.height, width: overlayElem.style.width, overlayEle: overlayElem });
-                }
-                break;
-            case 'e-ss-overlay-r':
-                width1 = this.originalWidth + (getPageX(e) - this.originalMouseX);
-                if (width1 > 20) {
-                    overlayElem.style.width = width1 + 'px';
-                    this.currentWidth = width1;
-                    this.parent.notify(refreshChartSize, {
-                        height: overlayElem.style.height, width: overlayElem.style.width, overlayEle: overlayElem });
-                }
-                break;
-            case 'e-ss-overlay-b':
-                height2 = this.originalHeight + (getPageY(e) - this.originalMouseY);
-                if (height2 > 20) {
-                    overlayElem.style.height = height2 + 'px';
-                    this.currenHeight = height2;
-                    this.parent.notify(refreshChartSize, {
-                        height: overlayElem.style.height, width: overlayElem.style.width, overlayEle: overlayElem });
-                }
-                break;
-            case 'e-ss-overlay-l':
-                width2 = Math.max(this.originalMouseX - getClientX(e) + this.originalWidth, 20);
-                left = getClientX(e) - (this.originalMouseX - this.originalResizeLeft);
-                if (width2 > 20 && left > checkOffset[1]) {
-                    overlayElem.style.width = width2 + 'px';
-                    overlayElem.style.left = left + 'px';
-                    this.resizedReorderLeft = left; //resized divLeft
-                    this.currentWidth = width2;
-                    this.parent.notify(refreshChartSize, {
-                        height: overlayElem.style.height, width: overlayElem.style.width, overlayEle: overlayElem });
-                }
-                break;
-            }
-        } else if (this.isOverlayClicked) {
-            if (isTouchMove(e)) {
-                e.preventDefault();
-            }
-            if ((closest(target, '.e-sheet') && !target.classList.contains('e-sheet-content')) ||
-                target.classList.contains('e-cell')) {
-                if (!overlayElem) { return; }
-                const aX: number = getClientX(e) - this.diffX; const aY: number = getClientY(e) - this.diffY;
-                if (aX > checkOffset[1]) {
-                    overlayElem.style.left = aX + 'px';
-                }
-                if (aY > checkOffset[0]) {
-                    overlayElem.style.top = aY + 'px';
-                }
-                this.resizedReorderLeft = aX < 0 ? 0 : aX; //resized divLeft
-                this.resizedReorderTop = aY < 0 ? 0 : aY; // resized divTop
-            } else {
-                this.overlayMouseUpHandler(e, true);
-            }
-        }
-    }
-    private overlayMouseUpHandler(e: MouseEvent & TouchEvent, isMouseUp?: boolean): void {
-        if (!this.parent || this.parent.getActiveSheet().isProtected || !this.parent.allowEditing) {
-            return;
-        }
-        this.isResizerClicked = false;
-        let elem: HTMLElement = (e.target as HTMLElement);
-        const overlayElems: HTMLCollectionOf<Element> =
-            document.getElementsByClassName('e-datavisualization-chart e-ss-overlay-active');
-        if (!elem.classList.contains('e-ss-overlay')) {
-            elem = closest(e.target as Element, '.e-datavisualization-chart') ?
-                closest(e.target as Element, '.e-datavisualization-chart') as HTMLElement : elem;
-        }
-        const sheet: SheetModel = this.parent.getActiveSheet();
-        const eventArgs: BeforeImageRefreshData = {
-            prevTop: sheet.frozenRows || sheet.frozenColumns ? this.prevY : this.originalReorderTop,
-            prevLeft: sheet.frozenRows || sheet.frozenColumns ? this.prevX : this.originalReorderLeft,
-            currentTop: this.resizedReorderTop >= 0 ? parseInt(this.resizedReorderTop.toString(), 10) : this.originalReorderTop,
-            currentLeft: this.resizedReorderLeft >= 0 ? parseInt(this.resizedReorderLeft.toString(), 10) : this.originalReorderLeft,
-            id: elem.id, currentHeight: this.currenHeight, currentWidth: this.currentWidth,
-            requestType: 'imageRefresh', prevHeight: this.originalHeight, prevWidth: this.originalWidth
-        };
-        if (this.isOverlayClicked || isMouseUp) {
-            let currRowIdx: { clientY: number, isImage?: boolean, target?: Element, size?: number, isOverlay?: boolean,
-                isCheckDPR?: boolean };
-            let currColIdx: { clientX: number, isImage?: boolean, target?: Element, size?: number };
-            const prevRowIdx: { clientY: number, isImage?: boolean, target?: Element, size?: number, isOverlay?: boolean,
-                isCheckDPR?: boolean} =
-            { clientY: eventArgs.prevTop, isImage: true, isCheckDPR: elem.id && elem.id.includes('_overlay_picture_') };
-            const prevColIdx: { clientX: number, isImage?: boolean, target?: Element, size?: number } =
-             { clientX: eventArgs.prevLeft, isImage: true };
-            const overlayEle: HTMLElement = this.parent.element.getElementsByClassName('e-ss-overlay-active')[0] as HTMLElement;
-            const isFreezeAvailable: boolean = !!(sheet.frozenRows || sheet.frozenColumns);
-            if (isFreezeAvailable) {
-                if (!overlayEle) { return; }
-                prevRowIdx.isImage = false; prevRowIdx.isCheckDPR = false; prevColIdx.isImage = false;
-                prevRowIdx.target = overlayEle; prevColIdx.target = overlayEle;
-                if (eventArgs.prevTop < this.parent.getColumnHeaderContent().getBoundingClientRect().bottom) {
-                    prevRowIdx.target = this.parent.getColumnHeaderContent();
-                    prevRowIdx.isOverlay = true;
-                }
-                if (eventArgs.prevLeft < this.parent.getRowHeaderContent().getBoundingClientRect().right) {
-                    prevColIdx.target = this.parent.getRowHeaderTable();
-                }
-                const clientRect: ClientRect = overlayEle.getBoundingClientRect();
-                currRowIdx = { clientY: clientRect.top }; currColIdx = { clientX: clientRect.left };
-                if (clientRect.top < this.parent.getColumnHeaderContent().getBoundingClientRect().bottom) {
-                    currRowIdx.target = this.parent.getColumnHeaderContent();
-                    currRowIdx.isOverlay = true;
-                }
-                if (clientRect.left < this.parent.getRowHeaderContent().getBoundingClientRect().right) {
-                    currColIdx.target = this.parent.getRowHeaderTable();
-                }
-            } else {
-                currRowIdx = { clientY: eventArgs.currentTop, isImage: true, isCheckDPR: prevRowIdx.isCheckDPR };
-                currColIdx = { clientX: eventArgs.currentLeft, isImage: true };
-            }
-            this.parent.notify(getRowIdxFromClientY, prevRowIdx); this.parent.notify(getRowIdxFromClientY, currRowIdx);
-            this.parent.notify(getColIdxFromClientX, prevColIdx); this.parent.notify(getColIdxFromClientX, currColIdx);
-            if (currRowIdx.size) { eventArgs.currentTop = currRowIdx.size; }
-            if (currColIdx.size) { eventArgs.currentLeft = currColIdx.size; }
-            if (isFreezeAvailable) {
-                const chartId: string = overlayEle.id.split('_overlay')[0];
-                const prevChart: ExtendedChartModel = this.parent.chartColl.find((chartobj: ChartModel) => chartobj.id === chartId);
-                if (prevChart && prevChart.address) {
-                    eventArgs.prevRowIdx = prevChart.address[0]; eventArgs.prevColIdx = prevChart.address[1];
-                    eventArgs.prevTop = prevChart.top; eventArgs.prevLeft = prevChart.left;
-                } else {
-                    eventArgs.prevRowIdx = prevRowIdx.clientY; eventArgs.prevColIdx = prevColIdx.clientX;
-                }
-            } else {
-                eventArgs.prevRowIdx = prevRowIdx.clientY; eventArgs.prevColIdx = prevColIdx.clientX;
-            }
-            eventArgs.currentRowIdx = currRowIdx.clientY; eventArgs.currentColIdx = currColIdx.clientX;
-            if ((sheet.frozenColumns || sheet.frozenRows) && !closest(overlayEle, '.e-sheet-content')) {
-                const frozenCol: number = this.parent.frozenColCount(sheet); const frozenRow: number = this.parent.frozenRowCount(sheet);
-                if (eventArgs.currentRowIdx >= frozenRow && eventArgs.currentColIdx >= frozenCol) {
-                    let top: number = parseFloat(overlayEle.style.top); let left: number = parseFloat(overlayEle.style.left);
-                    const mainPanel: HTMLElement = this.parent.sheetModule.contentPanel;
-                    top += mainPanel.scrollTop; top -= this.parent.getColumnHeaderContent().parentElement.getBoundingClientRect().height;
-                    const scrollPanel: HTMLElement = this.parent.getScrollElement();
-                    left += scrollPanel.scrollLeft; left -= this.parent.sheetModule.getRowHeaderWidth(sheet);
-                    overlayEle.style.top = top + 'px'; overlayEle.style.left = left + 'px';
-                    this.parent.getMainContent().appendChild(overlayEle);
-                    if (overlayEle.classList.contains('e-datavisualization-chart')) {
-                        const chartEle: HTMLElement = overlayEle.querySelector('.e-chart');
-                        if (chartEle) {
-                            focus(chartEle);
-                        }
-                    }
-                }
-            }
-            if (overlayElems && overlayElems[0]) {
-                if (overlayElems[0].querySelector('.e-control')) {
-                    eventArgs.id = overlayElems[0].id;
-                }
-            }
-            if (this.originalReorderTop !== this.resizedReorderTop || this.originalReorderLeft !== this.resizedReorderLeft) {
-                eventArgs.id = overlayEle.id;
-                if (overlayElems && overlayElems[0]) {
-                    eventArgs.requestType = 'chartRefresh';
-                    this.parent.notify(refreshChartCellObj, eventArgs);
-                } else {
-                    this.parent.notify(refreshImgCellObj, eventArgs);
-                }
-                this.resizedReorderTop = this.originalReorderTop;
-                this.resizedReorderLeft = this.originalReorderLeft;
-            } else if (this.currenHeight !== this.originalHeight || this.originalWidth !== this.currentWidth) {
-                eventArgs.id = elem.id.indexOf('overlay') > 0 ? elem.id : elem.parentElement &&
-                    elem.parentElement.classList.contains('e-ss-overlay') ? elem.parentElement.id : overlayEle.id;
-                if (overlayElems && overlayElems[0]) {
-                    eventArgs.requestType = 'chartRefresh';
-                    this.parent.notify(refreshChartCellObj, eventArgs);
-                } else {
-                    this.parent.notify(refreshImgCellObj, eventArgs);
-                }
-                this.originalHeight = this.currenHeight;
-                this.originalWidth = this.currentWidth;
-            }
-        }
-        this.isOverlayClicked = false;
-    }
 
     private isOverlaySelected(args: { isOverlayClicked: boolean }): void {
-        args.isOverlayClicked = this.isOverlayClicked;
+        args.isOverlayClicked = this.overlayService.isOverlayClicked;
     }
 
     private refreshOverlayElem(args: { selector?: string }): void {
-        if (args) {
-            const selector: string = '.e-ss-overlay-active' + ((args && args.selector) || '');
-            const overlayElem: HTMLElement = this.parent.element.querySelector(selector);
-            if (overlayElem) {
-                removeClass([overlayElem], 'e-ss-overlay-active');
-                this.parent.notify(removeDesignChart, {});
-            }
-        }
-        else {
-            const selector: string = 'e-ss-overlay-active';
-            const overlayElems: HTMLElement[] =
-                Array.from(this.parent.element.getElementsByClassName(selector) as HTMLCollectionOf<HTMLElement>);
-            for (let i: number = 0; i < overlayElems.length; i++) {
-                const element: HTMLElement = overlayElems[i as number];
-                if (element) {
-                    removeClass([element], 'e-ss-overlay-active');
+        const selector: string = args ? ('.e-ss-overlay-active' + (args.selector || '')) : 'e-ss-overlay-active';
+        const overlayElems: HTMLElement[] = args ?
+            [this.parent.element.querySelector(selector) as HTMLElement] :
+            Array.from(this.parent.element.getElementsByClassName(selector) as HTMLCollectionOf<HTMLElement>);
+        for (let i: number = 0; i < overlayElems.length; i++) {
+            const element: HTMLElement = overlayElems[i as number];
+            if (element) {
+                removeClass([element], 'e-ss-overlay-active');
+                if (element.classList.contains('e-datavisualization-chart')) {
                     this.parent.notify(removeDesignChart, {});
+                } else if (element.classList.contains('e-ss-shape')) {
+                    this.parent.notify(removeShapeFormat, {});
                 }
             }
         }
+        this.overlayService.refreshOverlayElem(args ? args.selector : undefined);
         this.parent.notify(clearChartBorder, null);
     }
 
-    private overlayClickHandler(e: TouchEvent & MouseEvent): void {
-        if (this.parent.getActiveSheet().isProtected || !this.parent.allowEditing) {
-            return;
-        }
-        this.isOverlayClicked = true;
-        const target: HTMLElement = e.target as HTMLElement;
-        let overlayElem: HTMLElement = e.target as HTMLElement;
-        if (!target.classList.contains('e-ss-overlay')) {
-            overlayElem = target.parentElement;
-            if (closest(e.target as Element, '.e-datavisualization-chart')) {
-                overlayElem = closest(e.target as Element, '.e-datavisualization-chart') as HTMLElement;
-            }
-        }
-        const sheet: SheetModel = this.parent.getActiveSheet();
-        if ((sheet.frozenColumns || sheet.frozenRows) && closest(overlayElem, '.e-sheet-content')) {
-            let top: number = parseInt(overlayElem.style.top, 10); let left: number = parseInt(overlayElem.style.left, 10);
-            const mainPanel: HTMLElement = this.parent.sheetModule.contentPanel;
-            top -= mainPanel.scrollTop; top += this.parent.getColumnHeaderContent().parentElement.getBoundingClientRect().height;
-            const scrollPanel: HTMLElement = this.parent.getScrollElement();
-            left -= scrollPanel.scrollLeft; left += this.parent.sheetModule.getRowHeaderWidth(sheet);
-            overlayElem.style.top = top + 'px'; overlayElem.style.left = left + 'px';
-            this.parent.element.querySelector('#' + this.parent.element.id + '_sheet').appendChild(overlayElem);
-        }
-        this.originalWidth = this.currentWidth = parseFloat(overlayElem.style.width);
-        this.originalHeight = this.currenHeight = parseFloat(overlayElem.style.height);
-        this.originalReorderLeft = parseFloat(overlayElem.style.left); //divLeft
-        this.originalReorderTop = parseFloat(overlayElem.style.top); // divTop
-        this.resizedReorderLeft = parseFloat(overlayElem.style.left); //resized divLeft
-        this.resizedReorderTop = parseFloat(overlayElem.style.top); // resized divTop
-        this.originalResizeTop = this.originalReorderTop;
-        this.originalResizeLeft = this.originalReorderLeft;
-        this.originalMouseX = getClientX(e); // posX
-        this.originalMouseY = getClientY(e); // posY
-        this.diffX = this.originalMouseX - this.originalReorderLeft;
-        this.diffY = this.originalMouseY - this.originalReorderTop;
-        const actOverlayElem: HTMLElement = document.getElementsByClassName('e-ss-overlay-active')[0] as HTMLElement;
-        if (actOverlayElem) {
-            removeClass([actOverlayElem], 'e-ss-overlay-active');
-        }
-        this.parent.element.querySelector('#' + overlayElem.id).classList.add('e-ss-overlay-active');
-        if (target.classList.contains('e-ss-resizer')) {
-            this.resizer = target.classList[0];
-            this.isResizerClicked = true;
-        }
-        if (overlayElem.classList.contains('e-datavisualization-chart')) {
-            this.parent.notify(focusChartBorder, { id: overlayElem.id });
-            if (!actOverlayElem) {
-                this.parent.notify(insertDesignChart, { id: overlayElem.id });
-            } else if (actOverlayElem.id !== overlayElem.id) {
-                this.parent.notify(insertDesignChart, { refreshChartTheme: true });
-            }
-        }
-        const clientRect: ClientRect = overlayElem.getBoundingClientRect();
-        this.prevX = clientRect.left; this.prevY = clientRect.top;
-    }
-
     private renderResizeHandler(overlay: HTMLElement): void {
-        const handles: string[] = ['e-ss-overlay-t', 'e-ss-overlay-r', 'e-ss-overlay-b', 'e-ss-overlay-l'];
-        let idx: number = 0;
-        let handleElem: HTMLElement;
-        while (idx < handles.length) {
-            handleElem = this.parent.createElement(
-                'div', { className: handles[idx as number] + ' ' + 'e-ss-resizer' + (Browser.isDevice ? ' e-ss-resizer-touch' : ''),
-                    styles: 'width: 8px; height: 8px; border-radius: 4px;' });
-            overlay.appendChild(handleElem);
-            idx++;
-        }
+        this.overlayService.renderResizeHandler(overlay);
     }
 
     private removeEventListener(): void {
-        const overlays: NodeList = this.parent.element.querySelectorAll('.e-ss-overlay');
-        if (overlays.length) { // Added this condition temporarly to handle chart destroy from spec file.
-            for (let idx: number = 0; idx < overlays.length; idx++) {
-                EventHandler.remove(<Element>overlays[idx as number], getStartEvent(), this.overlayClickHandler);
-                EventHandler.remove(<Element>overlays[idx as number], getMoveEvent(), this.overlayMouseMoveHandler);
-            }
-        }
-        const ele: Element = this.parent.element.querySelector('#' + this.parent.element.id + '_sheet');
-        if (ele) {
-            EventHandler.remove(ele, getMoveEvent(), this.overlayMouseMoveHandler);
-        }
-        if (document && this.mouseUpHandler) {
-            EventHandler.remove(document, getEndEvent(), this.mouseUpHandler);
-            this.mouseUpHandler = null;
-        }
+        this.overlayService.removeEventListener();
         if (!this.parent.isDestroyed) {
             this.parent.off(overlayEleSize, this.setOriginalSize);
             this.parent.off(selectionStatus, this.isOverlaySelected);
@@ -522,7 +571,7 @@ export class Overlay {
         }
     }
 
-    private renderSidePanel(args: { show: boolean, isComment: boolean }): void {
+    private renderSidePanel(args: { show: boolean, isComment: boolean, isShape?: boolean }): void {
         const host: HTMLElement = this.parent.element;
         const id: string = host.id;
         const sheetPanel: HTMLElement = host.querySelector(`#${id}_sheet_panel`);
@@ -531,10 +580,13 @@ export class Overlay {
         if (!sheetPanel || !sheetEl || !sheetTabPanel) {
             return;
         }
-        const panelName: string = args.isComment ? 'review' : 'ai-assist';
+        const panelName: string = args.isComment ? 'review' : args.isShape ? 'shape-format' : 'ai-assist';
         let sidePanel: HTMLElement = sheetPanel.querySelector(`#${id}_review_panel`);
         if (!sidePanel) {
             sidePanel = sheetPanel.querySelector(`#${id}_ai-assist_panel`);
+        }
+        if (!sidePanel) {
+            sidePanel = sheetPanel.querySelector(`#${id}_shape-format_panel`);
         }
         if (!args.show) {
             sheetEl.classList.remove(`e-sheet-with-${panelName}-panel`);
@@ -560,12 +612,17 @@ export class Overlay {
      */
     public destroy(): void {
         this.removeEventListener();
+        if (this.overlayService) {
+            this.overlayService.destroy();
+            this.overlayService = null;
+        }
         if (this.currentWidth) { this.currentWidth = null; }
         if (this.currenHeight) { this.currenHeight = null; }
         if (this.minHeight) { this.minHeight = null; }
         if (this.minWidth) { this.minWidth = null; }
         if (this.isOverlayClicked) { this.isOverlayClicked = null; }
         if (this.isResizerClicked) { this.isResizerClicked = null; }
+        this.chartManager = null;
         this.parent = null;
     }
 }

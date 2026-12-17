@@ -1,3 +1,5 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 import { createElement, L10n } from '@syncfusion/ej2-base';
 import { ListBox, ListBoxChangeEventArgs, BeforeItemRenderEventArgs } from '@syncfusion/ej2-dropdowns';
 import { PaletteComponent } from '../../types/form-schema';
@@ -87,7 +89,8 @@ export class ListBoxPane {
             timers: []
         };
 
-        var self: ListBoxPane = this;
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
+        const self: ListBoxPane = this;
         this.handlers = {
             handleDocumentMouseDown: function (e: Event): void {
                 self.onDocumentMouseDown(e);
@@ -113,7 +116,7 @@ export class ListBoxPane {
         if (this.destroyed) {
             return;
         }
-        var prevIsOpen: boolean = !!this.props.isOpen;
+        const prevIsOpen: boolean = !!this.props.isOpen;
         this.props = props;
         if (props.owners) {
             this.owners = props.owners;
@@ -139,8 +142,8 @@ export class ListBoxPane {
         this.destroyed = true;
         this.detachGlobalListeners();
         if (this.owners && this.owners.timers) {
-            var pending: number[] = this.owners.timers;
-            for (var t: number = 0; t < pending.length; t++) {
+            const pending: number[] = this.owners.timers;
+            for (let t: number = 0; t < pending.length; t++) {
                 window.clearTimeout(pending[t as number]);
             }
             pending.length = 0;
@@ -173,12 +176,12 @@ export class ListBoxPane {
         if (this.wrapperEl && this.wrapperEl.parentNode === this.host) {
             return;
         }
-        var ariaDialog: string = this.props.ariaLabel
+        const ariaDialog: string = this.props.ariaLabel
             || (this.l10n ? (this.l10n.getConstant('componentSelection') || 'Component Selection') : 'Component Selection');
-        var ariaPopup: string = this.props.popupAriaLabel
+        const ariaPopup: string = this.props.popupAriaLabel
             || (this.l10n ? (this.l10n.getConstant('availableComponents') || 'Available Components') : 'Available Components');
 
-        var wrapper: HTMLElement = createElement('div', {
+        const wrapper: HTMLElement = createElement('div', {
             className: 'listbox-pane-wrapper',
             attrs: {
                 'aria-modal': 'true',
@@ -189,11 +192,11 @@ export class ListBoxPane {
         });
         wrapper.addEventListener('click', this.handlers.handleBackdropClick);
 
-        var popup: HTMLElement = createElement('div', {
+        const popup: HTMLElement = createElement('div', {
             className: 'listbox-pane-popup',
             attrs: { 'aria-label': ariaPopup }
         });
-        var listHost: HTMLInputElement = createElement('input', {
+        const listHost: HTMLInputElement = createElement('input', {
             attrs: { type: 'text', tabindex: '0' }
         }) as HTMLInputElement;
         listHost.className = 'listbox-host';
@@ -224,8 +227,8 @@ export class ListBoxPane {
         if (this.destroyed || !this.listHost || !this.popupEl) {
             return;
         }
-        var palette: PaletteRow[] = this.buildPalette();
-        var paletteChanged: boolean = !this.paletteEquals(palette, this.currentPalette);
+        const palette: PaletteRow[] = this.buildPalette();
+        const paletteChanged: boolean = !this.paletteEquals(palette, this.currentPalette);
         this.currentPalette = palette;
         if (this.listbox) {
             if (paletteChanged) {
@@ -238,7 +241,7 @@ export class ListBoxPane {
             }
             return;
         }
-        var searchPlaceholder: string = this.l10n
+        const searchPlaceholder: string = this.l10n
             ? (this.l10n.getConstant('search') || 'Search')
             : 'Search';
         this.listbox = new ListBox({
@@ -269,25 +272,25 @@ export class ListBoxPane {
     }
 
     private buildPalette(): PaletteRow[] {
-        var merged: Record<string, PaletteComponent[]> = {};
-        var paletteConfig: any = this.props.paletteConfig;
-        var paletteCategories = Array.isArray(paletteConfig)
+        const merged: Record<string, PaletteComponent[]> = {};
+        const paletteConfig: any = this.props.paletteConfig;
+        const paletteCategories: any[] = Array.isArray(paletteConfig)
             ? paletteConfig
             : paletteConfig
                 ? Object.keys(paletteConfig).map(function (category: string): any {
                     return {
                         category: category,
-                        items: paletteConfig[category]
+                        items: paletteConfig[category as string]
                     };
                 })
                 : [];
-        var keys: string[] = Object.keys(defaultPalette);
-        for (var i: number = 0; i < keys.length; i++) {
-            var key: string = keys[i as number];
+        const keys: string[] = Object.keys(defaultPalette);
+        for (let i: number = 0; i < keys.length; i++) {
+            const key: string = keys[i as number];
             merged[key as string] = (defaultPalette as any)[key as string].slice();
         }
-        for (var c: number = 0; c < paletteCategories.length; c++) {
-            var paletteCategory = paletteCategories[c as number];
+        for (let c: number = 0; c < paletteCategories.length; c++) {
+            const paletteCategory: any = paletteCategories[c as number];
             if (!paletteCategory || !paletteCategory.category || !Array.isArray(paletteCategory.items)) {
                 continue;
             }
@@ -299,17 +302,17 @@ export class ListBoxPane {
                 return { type: typeof item === 'string' ? item : item.type, label: '' };
             });
         }
-        var rows: PaletteRow[] = [];
-        var catKeys: string[] = Object.keys(merged);
-        for (var k: number = 0; k < catKeys.length; k++) {
-            var category: string = catKeys[k as number];
-            var comps: PaletteComponent[] = merged[category as string] || [];
-            for (var m: number = 0; m < comps.length; m++) {
-                var comp: PaletteComponent = comps[m as number];
+        const rows: PaletteRow[] = [];
+        const catKeys: string[] = Object.keys(merged);
+        for (let k: number = 0; k < catKeys.length; k++) {
+            const category: string = catKeys[k as number];
+            const comps: PaletteComponent[] = merged[category as string] || [];
+            for (let m: number = 0; m < comps.length; m++) {
+                const comp: PaletteComponent = comps[m as number];
                 if (this.props.mode === 'Simple' && simpleModeHiddenTypes.has(comp.type)) {
                     continue;
                 }
-                var label: string = comp.label
+                const label: string = comp.label
                     || (this.l10n ? (this.l10n.getConstant(comp.type) || comp.type) : comp.type);
                 rows.push({
                     type: comp.type,
@@ -344,7 +347,7 @@ export class ListBoxPane {
         if (!a || !b || a.length !== b.length) {
             return false;
         }
-        for (var i: number = 0; i < a.length; i++) {
+        for (let i: number = 0; i < a.length; i++) {
             if (a[i as number].type !== b[i as number].type
                 || a[i as number].label !== b[i as number].label
                 || a[i as number].group !== b[i as number].group) {
@@ -365,12 +368,12 @@ export class ListBoxPane {
         if (!args || !args.element || !args.item) {
             return;
         }
-        var rowType: string = String((args.item as any).type || '');
+        const rowType: string = String((args.item as any).type || '');
         if (!rowType) {
             return;
         }
-        var li: HTMLElement = args.element as HTMLElement;
-        var iconHost: HTMLElement | null = li.querySelector('.listbox-item-icon');
+        const li: HTMLElement = args.element as HTMLElement;
+        const iconHost: HTMLElement | null = li.querySelector('.listbox-item-icon');
         if (iconHost) {
             iconHost.innerHTML = getIconMarkup(rowType);
         }
@@ -380,15 +383,16 @@ export class ListBoxPane {
         if (!this.listHost || !this.popupEl || this.destroyed) {
             return;
         }
-        var self: ListBoxPane = this;
-        var attempts: number = 0;
-        var maxAttempts: number = 8;
-        var tryRelayout: () => void = function (): void {
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
+        const self: ListBoxPane = this;
+        let attempts: number = 0;
+        const maxAttempts: number = 8;
+        const tryRelayout: () => void = function (): void {
             if (self.destroyed || !self.listHost || !self.popupEl) {
                 return;
             }
             attempts++;
-            var ejPopup: HTMLElement | null = self.findEj2ListboxWrapper();
+            const ejPopup: HTMLElement | null = self.findEj2ListboxWrapper();
             if (ejPopup && ejPopup.parentNode !== self.popupEl) {
                 self.popupEl.appendChild(ejPopup);
                 return;
@@ -404,10 +408,10 @@ export class ListBoxPane {
         if (!this.listHost) {
             return null;
         }
-        var host: HTMLElement = this.listHost;
-        var cur: Node | null = host.parentNode;
+        const host: HTMLElement = this.listHost;
+        let cur: Node | null = host.parentNode;
         while (cur && cur !== document.body) {
-            var el: HTMLElement = cur as HTMLElement;
+            const el: HTMLElement = cur as HTMLElement;
             if (el.classList
                 && (el.classList.contains('e-listbox')
                     || el.classList.contains('e-popup')
@@ -419,9 +423,9 @@ export class ListBoxPane {
             cur = cur.parentNode;
         }
         if (this.popupEl) {
-            var all: HTMLCollectionOf<Element> = document.body.getElementsByTagName('div');
-            for (var i: number = 0; i < all.length; i++) {
-                var cand: HTMLElement = all[i as number] as HTMLElement;
+            const all: HTMLCollectionOf<Element> = document.body.getElementsByTagName('div');
+            for (let i: number = 0; i < all.length; i++) {
+                const cand: HTMLElement = all[i as number] as HTMLElement;
                 if (this.popupEl.contains(cand)) {
                     continue;
                 }
@@ -437,10 +441,11 @@ export class ListBoxPane {
     }
 
     private trackTimer(fn: () => void, delay: number): void {
-        var self: ListBoxPane = this;
-        var handle: number = window.setTimeout(function (): void {
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
+        const self: ListBoxPane = this;
+        const handle: number = window.setTimeout(function (): void {
             if (self.owners && self.owners.timers) {
-                var idx: number = self.owners.timers.indexOf(handle);
+                const idx: number = self.owners.timers.indexOf(handle);
                 if (idx >= 0) {
                     self.owners.timers.splice(idx, 1);
                 }
@@ -506,9 +511,9 @@ export class ListBoxPane {
     ): void {
         target.removeEventListener(event, handler, opts);
         if (this.owners && this.owners.docListeners) {
-            var list: ListBoxPaneTrackedListener[] = this.owners.docListeners;
-            for (var i: number = list.length - 1; i >= 0; i--) {
-                var l: ListBoxPaneTrackedListener = list[i as number];
+            const list: ListBoxPaneTrackedListener[] = this.owners.docListeners;
+            for (let i: number = list.length - 1; i >= 0; i--) {
+                const l: ListBoxPaneTrackedListener = list[i as number];
                 if (l.target === target && l.event === event && l.handler === handler) {
                     list.splice(i, 1);
                 }
@@ -520,7 +525,7 @@ export class ListBoxPane {
         if (!this.popupEl) {
             return;
         }
-        var target: Node | null = e.target as Node;
+        const target: Node | null = e.target as Node;
         if (target && this.popupEl.contains(target)) {
             return;
         }
@@ -528,14 +533,14 @@ export class ListBoxPane {
     }
 
     private onDocumentKeyDown(e: Event): void {
-        var ke: KeyboardEvent = e as KeyboardEvent;
+        const ke: KeyboardEvent = e as KeyboardEvent;
         if (ke && ke.key === 'Escape') {
             this.close();
         }
     }
 
     private onBackdropClick(e: Event): void {
-        var target: HTMLElement = e.target as HTMLElement;
+        const target: HTMLElement = e.target as HTMLElement;
         if (target && this.wrapperEl && target === this.wrapperEl) {
             this.close();
         }
@@ -545,12 +550,12 @@ export class ListBoxPane {
         if (!args) {
             return;
         }
-        var trusted: TrustedChangeEvent = args.event as TrustedChangeEvent;
+        const trusted: TrustedChangeEvent = args.event as TrustedChangeEvent;
         if (trusted && trusted.isTrusted === undefined) {
             return;
         }
-        var dataType: string | null = null;
-        var elements: Element[] = args.elements || [];
+        let dataType: string | null = null;
+        const elements: Element[] = args.elements || [];
         if (elements.length > 0) {
             dataType = elements[0].getAttribute('data-value');
         }
@@ -560,8 +565,8 @@ export class ListBoxPane {
         if (!dataType) {
             return;
         }
-        var selected: PaletteComponent | null = null;
-        for (var i: number = 0; i < this.currentPalette.length; i++) {
+        let selected: PaletteComponent | null = null;
+        for (let i: number = 0; i < this.currentPalette.length; i++) {
             if (this.currentPalette[i as number].type === dataType) {
                 selected = {
                     type: this.currentPalette[i as number].type,
@@ -581,11 +586,10 @@ export class ListBoxPane {
         if (this.listbox) {
             try {
                 this.listbox.destroy();
-            } catch {
-            }
+            } catch {/*swallow*/}
             if (this.owners && this.owners.listboxes) {
-                var list: ListBox[] = this.owners.listboxes;
-                for (var i: number = list.length - 1; i >= 0; i--) {
+                const list: ListBox[] = this.owners.listboxes;
+                for (let i: number = list.length - 1; i >= 0; i--) {
                     if (list[i as number] === this.listbox) {
                         list.splice(i, 1);
                     }

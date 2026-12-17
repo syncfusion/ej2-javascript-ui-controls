@@ -1,8 +1,23 @@
+import { decodeHtmlBytes } from '../html-parser/html-encoding';
 import { DetachedObjectError, InvalidArgumentError, IoError, PackageError, SecurityError } from '../../core/errors/docx-error';
 import { inspectMarkupCompatibility } from '../../core/mc/index';
-import { createTransitionalWordPackage, loadOpcPackage, officeDocumentPartName, partByName, saveOpcPackage, withReplacedPart, detectPackageFormat, fileFormatTypeFromFormat, isFileFormat, resolveFileFormat, withPackageFormat, OpcPackage, FileFormat, FileFormatType } from '../../core/opc/index';
+import {
+    createTransitionalWordPackage,
+    loadOpcPackage,
+    officeDocumentPartName,
+    partByName,
+    saveOpcPackage,
+    withReplacedPart,
+    detectPackageFormat,
+    fileFormatTypeFromFormat,
+    resolveFileFormat,
+    withPackageFormat,
+    OpcPackage,
+    FileFormat,
+    FileFormatType
+} from '../../core/opc/index';
 import { documentBody } from '../../core/preservation/index';
-import { parseXml, serializeXml, closePartNamespaces, WML_TRANSITIONAL_NAMESPACE, OpenXmlElement } from '../../core/xml/index';
+import { parseXml, serializeXml, closePartNamespaces, learnNamespaceDeclarations, WML_TRANSITIONAL_NAMESPACE, OpenXmlElement } from '../../core/xml/index';
 import { FeatureId } from '../../core/registry/feature-registry';
 import { materializeFeatureSideEffects } from '../../core/registry/materialize-handlers';
 import { applyFeatureParts, loadFeatureParts } from '../../core/registry/part-handlers';
@@ -13,13 +28,13 @@ import { FeaturePackagePart } from './feature-package-part';
 import { isFeaturePackageLevelPart, FeaturePackageLevelPart } from './feature-package-level-part';
 import { isFeatureMultiPackagePart, FeatureMultiPackagePart } from './feature-multi-package-part';
 import { ResourceLimitOverrides } from '../../core/security/limits';
-import { altChunksInBlocks, bindAltChunkDocument, ensureCoreBlockHandlers, AltChunkAnchor } from './alt-chunk';
+import { ensureCoreBlockHandlers, updateAlternateChunksOf, AlternateChunk } from './alt-chunk';
 import { ensureAlwaysOnBodyFeaturesRegistered } from './body-always-on';
 import { parseBodyBlocks, serializeBodyBlocks } from './body-blocks';
 import { resetBookmarkImportLookup, bookmarkCollectionFor } from '../bookmarks/index';
 import { Body } from './body';
 import { LoadOptions } from './load-options';
-import { ImportOptions, isValidImportOptions, normalizeImportOptions, NormalizedImportOptions } from './import-options';
+import { ImportOptions, isValidImportOptions, normalizeImportOptions, storedImportOptions, NormalizedImportOptions } from './import-options';
 import { BlockContent, Paragraph } from './paragraph';
 import { Section } from './section';
 import {
@@ -29,12 +44,13 @@ import {
     partitionBodyIntoSections, SectionData
 } from './section-partition-flatten';
 import { Sections } from './sections';
+import { EmptyWatermark, TextWatermark, Watermark, WatermarkType } from '../watermark/model';
+import { HeaderFooter } from './headers-footers';
 import { SectionPropertiesModel } from './section-properties-model';
 import { isWml, wmlElement } from './wml';
 import { decodeBase64, encodeBase64 } from '../../core/compat/base64';
 import { PartName } from '../../core/opc/part-name';
 import { PackagePart } from '../../core/opc/package';
-import { _HTMLParser } from '../html-parser/parser';
 import { _ImageMapper } from '../html-to-docio/image-mapper';
 import { detectFormat } from './format-detection';
 import { validateLicense } from '@syncfusion/ej2-base';
@@ -43,6 +59,7 @@ import {
     EncryptedPackageError, InvalidPasswordError, PackageLimitError, UnsupportedEncryptionError
 } from '@syncfusion/ej2-office-common';
 import { resolveResourceLimits } from '../../core/security/limits';
+
 
 /**
  * HTML → WordDocument conversion callback (sync). Registered by the HTML conversion
@@ -80,6 +97,14 @@ let licenseWatermarkApplicator: LicenseWatermarkApplicator | undefined;
  */
 export function setLicenseWatermarkApplicator(applicator: LicenseWatermarkApplicator): void {
     licenseWatermarkApplicator = applicator;
+}
+
+/**
+ * @private
+ */
+export interface ImportedListCache {
+    readonly abstractMap: Map<number, number>;
+    readonly numMap: Map<number, number>;
 }
 
 /**
@@ -130,7 +155,7 @@ export function registerCloneDocumentHandler(handler: CloneDocumentHandler): voi
     cloneDocumentHandler = handler;
 }
 
-let afterLoadHandler: ((document: WordDocument) => void) | undefined;
+const afterLoadHandlers: Array<(document: WordDocument) => void> = [];
 
 /**
  * Registers a handler that runs once after a document is loaded from a package. The revisions
@@ -141,7 +166,9 @@ let afterLoadHandler: ((document: WordDocument) => void) | undefined;
  * @private
  */
 export function registerAfterLoadHandler(handler: (document: WordDocument) => void): void {
-    afterLoadHandler = handler;
+    if (afterLoadHandlers.indexOf(handler) < 0) {
+        afterLoadHandlers.push(handler);
+    }
 }
 
 let htmlConverterRegistered: HtmlConverter | undefined;
@@ -200,8 +227,9 @@ type AfterMainDocumentLoadPart = {
 };
 const utf8Decoder: TextDecoder = new TextDecoder('utf-8');
 /**
- * @private
  * Feature-owned package part state (single-, multi-, or package-level).
+ *
+ * @private
  */
 export type FeaturePartState = FeaturePackagePart | FeatureMultiPackagePart | FeaturePackageLevelPart;
 /**
@@ -264,6 +292,20 @@ export class WordDocument {
      * @private
      */
     public sequenceFieldResults: Map<string, number> | undefined;
+    private importOptionsValue: ImportOptions = ImportOptions.UseDestinationStyles;
+    private importStylesValue: boolean = true;
+    /**
+     * Backing store of `settings.maintainImportedListCache`.
+     *
+     * @private
+     */
+    public maintainImportedListCacheValue: boolean = false;
+    /**
+     * Source-to-destination list ids remembered while the list cache is on.
+     *
+     * @private
+     */
+    public importedListCache: ImportedListCache | undefined;
     private seqHeadingResetLevels: Map<string, number> = new Map<string, number>();
     private seqCollectingLevels: boolean = false;
     /**
@@ -273,6 +315,93 @@ export class WordDocument {
      * @private
      */
     private sequenceFieldValues: WeakMap<any, number> | undefined;
+
+    /**
+     * Gets the options used when importing content from a source document into the current document.
+     *
+     * Returns the current import option used while merging or importing content.
+     *
+     * The default value is `ImportOptions.UseDestinationStyles`.
+     *
+     * @public
+     */
+    get importOptions(): ImportOptions {
+        return this.importOptionsValue;
+    }
+
+    /**
+     * Sets the options used when importing content from a source document into the current document.
+     *
+     * Specifies how styles are handled when content is imported from another document.
+     *
+     * This property is not considered when using `importContent` and its overloads.
+     *
+     * If an invalid combination of import options is specified, unsupported values are ignored or automatically
+     * adjusted based on internal priority rules.
+     *
+     * ```typescript
+     * let sourceDocument: WordDocument = WordDocument.open(sourceData);
+     * let destinationDocument: WordDocument = WordDocument.open(destinationData);
+     * destinationDocument.importOptions = ImportOptions.UseDestinationStyles;
+     * destinationDocument.sections.add(sourceDocument.lastSection.clone());
+     * destinationDocument.save('MergedDocument.docx');
+     * ```
+     *
+     * @param {ImportOptions} value - The import options to use.
+     * @throws {InvalidArgumentError} when the value is not an integer in 0..63.
+     * @public
+     */
+    set importOptions(value: ImportOptions) {
+        if (!isValidImportOptions(value)) {
+            throw new InvalidArgumentError('importOptions must be a valid ImportOptions value');
+        }
+        this.importOptionsValue = storedImportOptions(value);
+    }
+
+    /**
+     * Gets a value indicating whether styles with the same name and type but different formatting are imported
+     * using a unique name.
+     *
+     * Returns whether conflicting styles are imported with a unique name.
+     *
+     * The default value is `true`.
+     *
+     * @public
+     */
+    get importStyles(): boolean {
+        return this.importStylesValue;
+    }
+
+    /**
+     * Sets a value indicating whether styles with the same name and type but different formatting are imported
+     * using a unique name.
+     *
+     * Specifies how style conflicts are handled when importing content from another document.
+     *
+     * When set to `true`, conflicting styles from the source document are imported and automatically renamed
+     * with a unique name.
+     *
+     * When set to `false`, conflicting styles are not imported and the existing style in the destination
+     * document is used instead.
+     *
+     * ```typescript
+     * let sourceDocument: WordDocument = WordDocument.create();
+     * let destinationDocument: WordDocument = WordDocument.create();
+     * destinationDocument.importStyles = false;
+     * destinationDocument.sections.add(sourceDocument.lastSection.clone());
+     * destinationDocument.save('Document.docx');
+     * ```
+     *
+     * @param {boolean} value - `true` to import conflicting styles with a unique name; otherwise, `false`.
+     * @throws {InvalidArgumentError} when the value is not a boolean.
+     * @public
+     */
+    set importStyles(value: boolean) {
+        if (typeof value !== 'boolean') {
+            throw new InvalidArgumentError('importStyles must be a boolean');
+        }
+        this.importStylesValue = value;
+    }
 
     /**
      * Creates the duplicate copy of this WordDocument.
@@ -313,7 +442,8 @@ export class WordDocument {
      * @param {WordDocument} source - The source WordDocument whose contents are appended at the end of
      * the current WordDocument instance.
      * @param {boolean} importStyles - Set to `true` to import all the styles from the source document to the
-     * destination document (a same-name conflict gets a generated style name); otherwise, `false`.
+     * destination document (a same-name conflict with different formatting gets a generated style name); `false`
+     * still adds styles missing from the destination but keeps the destination's style on a same-name conflict.
      * @param {boolean} mergeLastAndFirstSections - If `true`, the content of the first source section is
      * appended to the last section of the destination document, and the remaining source sections are
      * cloned as new sections; otherwise, all source sections are cloned as new sections.
@@ -376,7 +506,7 @@ export class WordDocument {
         if (second === undefined || typeof second === 'boolean') {
             const styles: boolean = second !== false;
             request = {
-                addMissingStyles: styles,
+                addMissingStyles: true,
                 generateOnConflict: styles,
                 options: normalizeImportOptions(ImportOptions.UseDestinationStyles),
                 join: join === true
@@ -394,7 +524,20 @@ export class WordDocument {
         if (importContentHandler === undefined) {
             throw new InvalidArgumentError('importContent requires the default package entry to be loaded');
         }
-        importContentHandler(this, source, request);
+        const savedOptions: ImportOptions = this.importOptionsValue;
+        const savedStyles: boolean = this.importStylesValue;
+        const savedCache: boolean = this.maintainImportedListCacheValue;
+        this.importOptionsValue = storedImportOptions(request.options);
+        this.importStylesValue = typeof second === 'number' ? request.options.mode !== 'destination' : request.addMissingStyles;
+        this.maintainImportedListCacheValue = false;
+        this.importedListCache = undefined;
+        try {
+            importContentHandler(this, source, request);
+        } finally {
+            this.importOptionsValue = savedOptions;
+            this.importStylesValue = savedStyles;
+            this.maintainImportedListCacheValue = savedCache;
+        }
     }
 
     private constructor(pkg: OpcPackage, rootExtra: Pick<OpenXmlElement, 'attributes' | 'namespaceDeclarations'>, background: OpenXmlElement | undefined, items: BlockContent[], sectPr: OpenXmlElement | undefined, featureParts: Map<FeatureId, FeaturePartState>) {
@@ -417,7 +560,6 @@ export class WordDocument {
                 bindDocumentToFeatureBlock(block.value, this);
             }
         }
-        bindAltChunkDocument(body.listBlocks(), this);
         section.syncCollections();
     }
     /**
@@ -471,6 +613,7 @@ export class WordDocument {
         const parseCtx: BodyBlockParseContext = detachedBodyBlockParseContext();
         resetBookmarkImportLookup();
         const bodyChildren: OpenXmlElement[] = [];
+        const afterSectionProperties: Set<OpenXmlElement> = new Set<OpenXmlElement>();
         let sectPr: OpenXmlElement | undefined;
         for (const child of body.children) {
             if (child.kind !== 'element') {
@@ -480,14 +623,23 @@ export class WordDocument {
                 sectPr = child;
                 continue;
             }
+            if (sectPr !== undefined) {
+                afterSectionProperties.add(child);
+            }
             bodyChildren.push(child);
         }
         // parseBodyBlocks stabilizes body-level bookmarks once for the whole body.
         const stabilizedBlocks: BlockContent[] = parseBodyBlocks(bodyChildren, parseCtx);
+        for (const block of stabilizedBlocks) {
+            // An Alternate Chunk written after the section properties keeps that position for the update.
+            if (block.type === 'feature' && block.value instanceof AlternateChunk && afterSectionProperties.has(block.value.sourceElement)) {
+                block.value.isAltChunkAfterSectionProperties = true;
+            }
+        }
 
         const document: WordDocument = new WordDocument(pkg, {
             attributes: root.attributes,
-            namespaceDeclarations: root.namespaceDeclarations.length > 0
+            namespaceDeclarations: learnNamespaceDeclarations(root.namespaceDeclarations).length > 0
                 ? root.namespaceDeclarations
                 : [{ prefix: 'w', namespaceUri: WML_TRANSITIONAL_NAMESPACE }]
         }, background, [], undefined, featureParts);
@@ -505,23 +657,24 @@ export class WordDocument {
         // Register all fields in the document (after fields are reconstructed during parsing)
         document.registerAllFieldsInDocument();
         bookmarkCollectionFor(document).sanitizeImported();
-        if (afterLoadHandler !== undefined) {
-            afterLoadHandler(document);
+        for (const handler of afterLoadHandlers) {
+            handler(document);
         }
         return document;
     }
     /**
-     * @param {ReadonlyArray<BlockContent>} blocks - The blocks.
-     * @param {SectionPropertiesModel | OpenXmlElement | undefined} trailingSectPr - The trailing sect pr.
-     * @returns {void} Nothing is returned.
-     * @private
      * Partition body blocks into logical sections and attach them.
      * Non-final section properties stay dual-held internally on the closing
      * paragraph and {@link Section.pageSetup} for flatten/serialize; final
      * properties dual-hold body-final model / last pageSetup.
      *
+     * @param {ReadonlyArray<BlockContent>} blocks - The blocks.
+     * @param {SectionPropertiesModel | OpenXmlElement | undefined} trailingSectPr - The trailing sect pr.
+     * @returns {void} Nothing is returned.
+     *
      * Also used after dual-hold authoring (`setParagraphSectionBreak`) so
      * `Document.sections` matches paragraph break topology before save.
+     * @private
      */
     private hydratePartitionedSections(
         blocks: ReadonlyArray<BlockContent>,
@@ -595,18 +748,18 @@ export class WordDocument {
                     bindDocumentToFeatureBlock(block.value, this);
                 }
             }
-            bindAltChunkDocument(body.listBlocks(), this);
             section.syncCollections();
         }
     }
     /**
-     * @returns {void} Nothing is returned.
-     * @private
      * Rebuild {@link Document.sections} from current body blocks + dual-hold
      * paragraph/body section properties.
      *
+     * @returns {void} Nothing is returned.
+     *
      * Call after `setParagraphSectionBreak` so non-final pageSetup lives on its
      * own section and flatten emits paragraph-level + body-final `w:sectPr`.
+     * @private
      */
     repartitionFromBodyBlocks(): void {
         const trailingModel: SectionPropertiesModel = this.finalSectionPropertiesModel();
@@ -724,8 +877,13 @@ export class WordDocument {
                 throw new Error('HTML conversion is not registered. Import the package root (src/index) once before opening HTML content.');
             }
             const doc: WordDocument = WordDocument.create();
-            const htmlText: string = new TextDecoder().decode(bytes);
-            converter(htmlText, doc);
+            const htmlText: string = decodeHtmlBytes(bytes);
+            _ImageMapper.setImageNodeVisited(options === undefined ? undefined : options.imageNodeVisited);
+            try {
+                converter(htmlText, doc);
+            } finally {
+                _ImageMapper.setImageNodeVisited(undefined);
+            }
             return doc;
         } else if (inputFormat === 'docx') {
             const loaded: WordDocument = WordDocument.fromPackage(
@@ -870,6 +1028,45 @@ export class WordDocument {
         return this.sectionsInstance;
     }
     /**
+     * Gets or sets the watermark for the document.
+     *
+     * @public
+     */
+    get watermark(): Watermark {
+        if (this.sectionsInstance.count > 0) {
+            const watermark: Watermark | undefined = this.sectionsInstance[0].headersFooters.oddHeader.watermark;
+            if (watermark !== undefined) {
+                return watermark;
+            }
+        }
+        return new EmptyWatermark();
+    }
+
+    set watermark(value: Watermark) {
+        const watermark: Watermark | undefined = value === undefined || value.type === WatermarkType.NoWatermark ? undefined : value;
+        if (watermark instanceof TextWatermark) {
+            // Unset width/height take the measured size.
+            watermark.applyDefaultSize();
+        }
+        // Every header (odd, first page, even) holds the assigned instance; footers are never touched. The odd header of
+        // the first section is assigned last because it is the owner reported by the getter.
+        let primary: HeaderFooter | undefined;
+        for (const section of this.sectionsInstance) {
+            const slots: Section['headersFooters'] = section.headersFooters;
+            const all: HeaderFooter[] = [slots.oddHeader, slots.firstPageHeader, slots.evenHeader];
+            for (const headerFooter of all) {
+                if (primary === undefined && headerFooter === slots.oddHeader) {
+                    primary = headerFooter;
+                    continue;
+                }
+                headerFooter.watermark = watermark;
+            }
+        }
+        if (primary !== undefined) {
+            primary.watermark = watermark;
+        }
+    }
+    /**
      * Gets the last section.
      *
      * Equivalent to `sections[sections.count - 1]`. The document always has at least one section.
@@ -963,17 +1160,10 @@ export class WordDocument {
         return this;
     }
     /**
-     * Modeled `w:altChunk` anchors in the Main Document body.
+     * First section body (internal feature/load bridges).
      *
-     * @private
-     */
-    get altChunks(): ReadonlyArray<AltChunkAnchor> {
-        return altChunksInBlocks(this.listBlocks());
-    }
-    /**
      * @returns {Body} The result.
      * @private
-     * First section body (internal feature/load bridges).
      */
     firstSectionBody(): Body {
         const first: Section = this.sectionsInstance[0];
@@ -997,9 +1187,10 @@ export class WordDocument {
         return out;
     }
     /**
+     * Flattened internal store across sections.
+     *
      * @returns {ReadonlyArray<BlockContent>} The result.
      * @private
-     * Flattened internal store across sections.
      */
     listBlocks(): ReadonlyArray<BlockContent> {
         const out: BlockContent[] = [];
@@ -1128,14 +1319,15 @@ export class WordDocument {
         return this.background;
     }
     /**
-     * @returns {OpenXmlElement | undefined} The result.
-     * @private
      * Body-final `w:sectPr`, when present.
      * Serializes a live section-properties model when the sections feature owns it;
      * otherwise returns preserved OOXML from load / XML write-back.
      *
+     * @returns {OpenXmlElement | undefined} The result.
+     *
      * Prefers the last section's pageSetup over the stored finalSectionModel,
      * so that programmatically modified sections are properly reflected in the output.
+     * @private
      */
     bodySectPr(): OpenXmlElement | undefined {
         // Prefer pageSetup on the last section when dual-held.
@@ -1154,11 +1346,12 @@ export class WordDocument {
         return this.sectPr;
     }
     /**
+     * Replace body-final `w:sectPr` as preserved OOXML.
+     * Clears any live section-properties model (XML becomes source of truth again).
+     *
      * @param {OpenXmlElement | undefined} value - The value.
      * @returns {void} Nothing is returned.
      * @private
-     * Replace body-final `w:sectPr` as preserved OOXML.
-     * Clears any live section-properties model (XML becomes source of truth again).
      */
     replaceBodySectPr(value: OpenXmlElement | undefined): void {
         this.finalSectionModel = undefined;
@@ -1170,9 +1363,10 @@ export class WordDocument {
         }
     }
     /**
+     * Live body-final section properties model (sections feature), if any.
+     *
      * @returns {SectionPropertiesModel | undefined} The result.
      * @private
-     * Live body-final section properties model (sections feature), if any.
      */
     finalSectionPropertiesModel(): SectionPropertiesModel | undefined {
         // The last section's model wins: sections appended after load (e.g. imported) replace the final one.
@@ -1182,12 +1376,13 @@ export class WordDocument {
         return lastModel !== undefined ? lastModel : this.finalSectionModel;
     }
     /**
-     * @param {SectionPropertiesModel | undefined} value - The value.
-     * @returns {void} Nothing is returned.
-     * @private
      * Attach or clear the live body-final section properties model.
      * When set, clears preserved `w:sectPr` XML so the model is the sole source of truth.
      * Also seeds {@link Section.pageSetup} on the last section.
+     *
+     * @param {SectionPropertiesModel | undefined} value - The value.
+     * @returns {void} Nothing is returned.
+     * @private
      */
     replaceFinalSectionPropertiesModel(value: SectionPropertiesModel | undefined): void {
         this.finalSectionModel = value;
@@ -1239,6 +1434,36 @@ export class WordDocument {
      */
     opcPackage(): OpcPackage {
         return this.pkg;
+    }
+    /**
+     * Replaces the in-memory package with the result of `transform` (package-level edits such as adding or
+     * removing an Alternate Chunk part and its relationship).
+     *
+     * @param {Function} transform - Produces the next package from the current one.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    updateOpcPackage(transform: (pkg: OpcPackage) => OpcPackage): void {
+        this.pkg = transform(this.pkg);
+    }
+    /**
+     * Updates the Alternate Chunks present in the Word document.
+     *
+     * This method imports the content referenced by supported Alternate Chunk parts into the document, in place
+     * of the chunk. Alternate Chunks nested inside an imported part are updated first. Alternate Chunks that
+     * use unsupported content formats, or whose part cannot be opened, are preserved without being updated.
+     *
+     * @returns {void}
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(data);
+     * document.updateAlternateChunks();
+     * document.save('Result.docx');
+     * ```
+     * @public
+     */
+    public updateAlternateChunks(): void {
+        updateAlternateChunksOf(this);
     }
     /**
      * Updates all supported field results in the document.
@@ -1846,10 +2071,11 @@ export class WordDocument {
         return bytes;
     }
     /**
+     * Shared package serialization used by `saveSync` overloads and async `save`.
+     *
      * @param {SaveOptions} options - The options.
      * @returns {Uint8Array} The result.
      * @private
-     * Shared package serialization used by `saveSync` overloads and async `save`.
      */
     private saveSyncBytes(options?: SaveOptions): Uint8Array {
         const rawFormat: FileFormatType | FileFormat | undefined = options != null ? options.formatType : undefined;
@@ -2109,13 +2335,14 @@ function downloadDocumentInBrowser(fileName: string, bytes: Uint8Array, doc: {
 }
 
 /**
+ * Browser download of the file name (PDF `save(filename)` pattern).
+ * Never calls Node.js `fs` — Vite externalizes that module and throws
+ * `Cannot access "fs.writeFile"` when the client bundle evaluates it.
+ *
  * @param {string} filePath - The file path.
  * @param {Uint8Array} bytes - The bytes.
  * @returns {Promise<void>} The result.
  * @private
- * Browser download of the file name (PDF `save(filename)` pattern).
- * Never calls Node.js `fs` — Vite externalizes that module and throws
- * `Cannot access "fs.writeFile"` when the client bundle evaluates it.
  */
 function writeDocumentToPath(filePath: string, bytes: Uint8Array): Promise<void> {
     if (typeof filePath !== 'string' || filePath.trim().length === 0) {
@@ -2223,14 +2450,16 @@ function openDocumentAsync(
             throw new Error('HTML async conversion is not registered. Import the package root (src/index) once before opening HTML content.');
         }
         const doc: WordDocument = WordDocument.create();
-        const htmlText: string = new TextDecoder().decode(bytes);
+        const htmlText: string = decodeHtmlBytes(bytes);
         // Supplied images (if any) are published through the image mapper so the
         // converter/parser can read them; the converter downloads the rest automatically.
         _ImageMapper.setResolvedImages(undefined);
+        _ImageMapper.setImageNodeVisited(options === undefined ? undefined : options.imageNodeVisited);
         try {
             await converter(htmlText, doc);
         } finally {
             _ImageMapper.setResolvedImages(undefined);
+            _ImageMapper.setImageNodeVisited(undefined);
         }
         return doc;
     });
@@ -2312,6 +2541,10 @@ function mergeFeatureParts(
 
 // Re-export Body from the owning module so existing `import { Document, Body } from '.../document'` keeps working.
 export { Body } from './body';
-/** @public Compatibility alias for {@link WordDocument}. */
+/**
+ * Compatibility alias for {@link WordDocument}.
+ *
+ * @public
+ */
 export type Document = WordDocument;
 

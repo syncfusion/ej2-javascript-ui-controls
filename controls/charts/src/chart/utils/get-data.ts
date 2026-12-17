@@ -1,9 +1,11 @@
 import { Chart } from '../chart';
-import { withInBounds, PointData, getValueXByPoint, getValueYByPoint, AccPointData, sort, Point3D, valueToCoefficient, valueToPolarCoefficient } from '../../common/utils/helper';
+import { withInBounds, isNullXShown, PointData, getValueXByPoint, getValueYByPoint, AccPointData, sort, Point3D, valueToCoefficient, valueToPolarCoefficient, isPointInBreak } from '../../common/utils/helper';
+import { isNullOrUndefined } from '@syncfusion/ej2-base';
 import { Rect } from '@syncfusion/ej2-svg-base';
 import { Series, Points } from '../series/chart-series';
 import { Tooltip } from '../user-interaction/tooltip';
 import { Crosshair  } from '../user-interaction/crosshair';
+import { VisibleRangeModel } from '../../common/model/interface';
 
 /**
  * The `ChartData` class is used to retrieve data on mouse move events in a chart.
@@ -20,6 +22,9 @@ export class ChartData {
     public previousPoints: PointData[] | AccPointData[] | Point3D[] = [];
     public insideRegion: boolean = false;
     public commonXvalues: number[] = [];
+    private mergeSeries: Series[] = [];
+    private mergeStamp: number[] = [];
+    private mergeXData: number[][] = [];
 
     /**
      * Constructor for the data.
@@ -59,14 +64,54 @@ export class ChartData {
                     mouseY = series.yAxis.isAxisInverse ? mouseY - markerHeight : mouseY + markerHeight;
                 }
             }
+            if (series.visible && series.isBoosted && chart.boostModule) {
+                if (withInBounds(mouseX, mouseY, series.clipRect, width, height)) {
+                    const boosted: PointData = chart.boostModule.hitTest(series, mouseX, mouseY);
+                    if (boosted) {
+                        return boosted;
+                    }
+                }
+                continue;
+            }
             if (series.visible && withInBounds(mouseX, mouseY, series.clipRect, width, height)) {
                 point = this.getRectPoint(series, series.clipRect, mouseX, mouseY);
             }
+            if (point && isPointInBreak(point, series, !series.isRectSeries)) {
+                point = null;
+            }
             if (point) {
+                if (series.isRectSeries && isNullXShown(series)) {
+                    const markerHit: PointData = this.getNonRectHit(i);
+                    if (markerHit) {
+                        return markerHit;
+                    }
+                }
                 return new PointData(point, series);
             }
         }
         return new PointData(point, series);
+    }
+
+    /**
+     * Null-X columns share one category and can cover the line markers drawn behind them,
+     * so a marker under the mouse takes priority over the column.
+     *
+     * @param {number} columnIndex - The index of the column series that was hit.
+     * @returns {PointData} - The hit point of a non-rect series, or null.
+     */
+    private getNonRectHit(columnIndex: number): PointData {
+        const chart: Chart = this.chart;
+        for (let j: number = columnIndex - 1; j >= 0; j--) {
+            const other: Series = chart.visibleSeries[j as number];
+            if (other.visible && !other.isRectSeries && other.marker.visible &&
+                withInBounds(chart.mouseX, chart.mouseY, other.clipRect, (other.marker.width + 5) / 2, (other.marker.height + 5) / 2)) {
+                const hit: Points = this.getRectPoint(other, other.clipRect, chart.mouseX, chart.mouseY);
+                if (hit) {
+                    return new PointData(hit, other);
+                }
+            }
+        }
+        return null;
     }
 
     public isSelected(chart : Chart) : boolean {
@@ -136,17 +181,19 @@ export class ChartData {
      * @returns {boolean} - True if the point is contained within any of the regions, otherwise false.
      */
     private checkRegionContainsPoint(regionRect: Rect[], rect: Rect, x: number, y: number): boolean {
-        return regionRect.some((region: Rect, index: number) => {
+        const offsetX: number = this.chart.chartAreaType === 'Cartesian' ? rect.x : 0;
+        const offsetY: number = this.chart.chartAreaType === 'Cartesian' ? rect.y : 0;
+        let left: number; let top: number; let region: Rect;
+        for (let index: number = 0; index < regionRect.length; index++) {
+            region = regionRect[index as number];
             this.lierIndex = index;
-            return withInBounds(
-                x, y,
-                new Rect(
-                    (this.chart.chartAreaType === 'Cartesian' ? rect.x : 0) + region.x,
-                    (this.chart.chartAreaType === 'Cartesian' ? rect.y : 0) + region.y,
-                    region.width, region.height
-                )
-            );
-        });
+            left = offsetX + region.x;
+            top = offsetY + region.y;
+            if (x >= left && x <= left + region.width && y >= top && y <= top + region.height) {
+                return true;
+            }
+        }
+        return false;
     }
     /**
      * Checks if the given point is within the threshold region of a data point.
@@ -199,16 +246,17 @@ export class ChartData {
                 width = point.regions[0].width;
             }
         }
-        return point.regions.some((region: Rect) => {
-            return withInBounds(
-                x, y,
-                new Rect(
-                    (this.chart.chartAreaType === 'Cartesian' ? rect.x : 0) + region.x + xValue,
-                    (this.chart.chartAreaType === 'Cartesian' ? rect.y : 0) + region.y + yValue,
-                    width, height
-                )
-            );
-        });
+        const offsetX: number = this.chart.chartAreaType === 'Cartesian' ? rect.x : 0;
+        const offsetY: number = this.chart.chartAreaType === 'Cartesian' ? rect.y : 0;
+        let left: number; let top: number;
+        for (let index: number = 0; index < point.regions.length; index++) {
+            left = offsetX + point.regions[index as number].x + xValue;
+            top = offsetY + point.regions[index as number].y + yValue;
+            if (x >= left && x <= left + width && y >= top && y <= top + height) {
+                return true;
+            }
+        }
+        return false;
     }
     /**
      * Gets the index of the closest data point to the given value in the series.
@@ -253,14 +301,19 @@ export class ChartData {
             }
         }
         if (value >= <number>series.xMin - leftSideNearest && value <= <number>series.xMax + rightSideNearest) {
+            let closestDistance: number;
+            let distance: number;
             for (let i: number = 0; i < xLength; i++) {
                 data = xData[i as number];
-                if (closest == null || Math.abs(data - value) < Math.abs(closest - value)) {
+                distance = Math.abs(data - value);
+                if (closest == null || distance < closestDistance) {
                     closest = data;
+                    closestDistance = distance;
                 }
             }
         }
-        const isDataExist: boolean = series.xData.indexOf(closest) !== -1;
+        const isClosestFromXData: boolean = xData === series.xData && closest != null && closest === closest;
+        const isDataExist: boolean = isClosestFromXData || series.xData.indexOf(closest) !== -1;
         if (isDataExist) {
             return closest;
         } else {
@@ -270,23 +323,74 @@ export class ChartData {
 
     private binarySearch(target: number, list: Points[]): Points {
         let first: number = 0;
-        let last: number = list.length;
-        let position: number = -1;
-        let found: boolean = false;
-        let middle: number;
-
-        while (found === false && first <= last) {
-            middle = Math.floor((first + last) / 2);
-            if (list[middle as number].xValue === target){
-                found = true;
-                position = middle;
-            } else if (list[middle as number].xValue > target) {
+        let last: number = list.length - 1;
+        while (first <= last) {
+            const middle: number = Math.floor((first + last) / 2);
+            const point: Points = list[middle as number];
+            if (point.xValue === target) {
+                return point;
+            }
+            if (point.xValue > target) {
                 last = middle - 1;
             } else {
                 first = middle + 1;
             }
         }
-        return position !== -1 ? list[position as number] : null;
+        return null;
+    }
+
+    /**
+     * Null-X points rendered in one category share an x position, so the closest one is chosen by its y location.
+     *
+     * @param {Series} series - The series containing the points.
+     * @param {Points} point - The first point of the category.
+     * @param {Rect} rect - The series clip rect.
+     * @returns {Points} - The null-X point closest to the mouse position.
+     */
+    private getClosestNullXPoint(series: Series, point: Points, rect: Rect): Points {
+        const chart: Chart = this.chart;
+        const mouse: number = chart.requireInvertedAxis ? chart.mouseX - rect.x : chart.mouseY - rect.y;
+        let result: Points = point;
+        let min: number = Infinity;
+        for (const item of series.points) {
+            if (isNullOrUndefined(item.x) && item.xValue === point.xValue && item.visible &&
+                item.symbolLocations && item.symbolLocations.length) {
+                const location: number = chart.requireInvertedAxis ? item.symbolLocations[0].x : item.symbolLocations[0].y;
+                if (Math.abs(location - mouse) < min) {
+                    min = Math.abs(location - mouse);
+                    result = item;
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Returns the points of a series ordered by x-value. The ordered view is kept on the series and reused until
+     * the points of the series are rebuilt, replaced or their count changes. A stable sort leaves points that are
+     * already in ascending order unchanged, so those are returned as is, without copying or sorting.
+     *
+     * @param {Series} series - The series whose points are needed.
+     * @returns {Points[]} - The points ordered by x-value.
+     */
+    private getOrderedPoints(series: Series): Points[] {
+        const points: Points[] = series.points;
+        if (series.sortedPointsCache && series.sortedPointsSource === points && series.sortedPointsLength === points.length) {
+            return series.sortedPointsCache;
+        }
+        let ordered: Points[] = points;
+        for (let i: number = 0; i < points.length; i++) {
+            if (!points[i as number] || typeof points[i as number].xValue !== 'number' ||
+                (i > 0 && !(points[i - 1].xValue <= points[i as number].xValue))) {
+                ordered = points.filter((point: Points): boolean => !!point && typeof point.xValue === 'number');
+                ordered.sort((first: Points, second: Points): number => first.xValue - second.xValue);
+                break;
+            }
+        }
+        series.sortedPointsCache = ordered;
+        series.sortedPointsSource = points;
+        series.sortedPointsLength = points.length;
+        return ordered;
     }
 
     public getClosestX(chart: Chart, series: Series, xvalues?: number[]): PointData {
@@ -299,12 +403,39 @@ export class ChartData {
                 value = getValueYByPoint(chart.mouseY - rect.y, rect.height, series.xAxis);
             }
         }
+        if (series.isBoosted && chart.boostModule) {
+            return chart.boostModule.closestX(series);
+        }
         const closest: number = this.getClosest(series, value, xvalues);
-        const point: Points = ((closest || closest === 0) && series.points.length > 0) ? this.binarySearch(closest, sort(series.points, ['xValue']) as Points[]) : null;
+        const orderedPoints: Points[] = this.getOrderedPoints(series);
+        let point: Points = ((closest || closest === 0) && series.points.length > 0) ?
+            this.binarySearch(closest, orderedPoints) : null;
+        const renderedPoints: Points[] = orderedPoints.filter((currentPoint: Points): boolean => currentPoint.xValue === closest &&
+            currentPoint.visible && ((currentPoint.symbolLocations && currentPoint.symbolLocations.length > 0) ||
+            (currentPoint.regions && currentPoint.regions.length > 0)));
+        if (renderedPoints.length) {
+            const mouse: number = chart.requireInvertedAxis ? chart.mouseX - rect.x : chart.mouseY - rect.y;
+            let minimum: number = Infinity;
+            for (const currentPoint of renderedPoints) {
+                const location: number = currentPoint.symbolLocations && currentPoint.symbolLocations.length ?
+                    (chart.requireInvertedAxis ? currentPoint.symbolLocations[0].x : currentPoint.symbolLocations[0].y) :
+                    (chart.requireInvertedAxis ? currentPoint.regions[0].x + currentPoint.regions[0].width / 2 :
+                        currentPoint.regions[0].y + currentPoint.regions[0].height / 2);
+                if (Math.abs(location - mouse) < minimum) {
+                    minimum = Math.abs(location - mouse);
+                    point = currentPoint;
+                }
+            }
+        }
+        if (point && isNullXShown(series) && isNullOrUndefined(point.x)) {
+            point = this.getClosestNullXPoint(series, point, rect);
+        }
         if (point && point.visible) {
+            const hasSymbol: boolean = point.symbolLocations && point.symbolLocations.length > 0 &&
+                point.symbolLocations[0].x >= 0 && point.symbolLocations[0].x <= rect.width;
+            const hasRegion: boolean = point.regions && point.regions.length > 0;
             if (!(this.chart.chartAreaType === 'Cartesian' && ((series.category === 'Indicator' && series.name === 'Histogram') ||
-                (point.symbolLocations && point.symbolLocations.length > 0 && point.symbolLocations[0].x >= 0 &&
-                 point.symbolLocations[0].x <= rect.width)))) {
+                hasSymbol || (series.isRectSeries && hasRegion)))) {
                 return null;
             }
             return new PointData(point, series);
@@ -320,7 +451,9 @@ export class ChartData {
      * @private
      */
     public mergeXvalues(visibleSeries: Series[]): number[] {
-        if (visibleSeries.length && (!this.commonXvalues.length || (this.commonXvalues.length !== visibleSeries[0].xData.length))) {
+        if (visibleSeries && visibleSeries.length
+            && visibleSeries[0] && visibleSeries[0].xData
+            && (!this.commonXvalues || this.commonXvalues.length !== visibleSeries[0].xData.length)) {
             this.commonXvalues = visibleSeries[0].xData;
             for (let index: number = 1; index < visibleSeries.length; index++) {
                 this.commonXvalues = this.getDistinctValues(this.commonXvalues, visibleSeries[index as number].xData);
@@ -410,3 +543,4 @@ export class ChartData {
         }
     }
 }
+

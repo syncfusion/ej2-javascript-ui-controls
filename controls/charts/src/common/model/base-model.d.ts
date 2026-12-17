@@ -1,4 +1,4 @@
-import { Property, ChildProperty, Browser, Complex, Collection } from '@syncfusion/ej2-base';import { Alignment, EmptyPointMode, PeriodSelectorPosition, RangeIntervalType, RelocatePointerShape, SeriesOverlapAction, TextOverflow, TitlePosition } from '../utils/enum';import { FadeOutMode, TooltipPosition } from '../../chart/utils/enum';import { AccEmptyPointMode, ConnectorType } from '../../accumulation-chart/model/enum';
+import { Property, ChildProperty, Browser, Complex, Collection } from '@syncfusion/ej2-base';import { Alignment, EmptyPointMode, PeriodSelectorPosition, RangeIntervalType, RelocatePointerShape, SeriesOverlapAction, TextOverflow, TitlePosition } from '../utils/enum';import { FadeOutMode, TooltipPosition, EmptyXValueMode } from '../../chart/utils/enum';import { AccEmptyPointMode, ConnectorType } from '../../accumulation-chart/model/enum';
 
 /**
  * Interface for a class Connector
@@ -743,6 +743,27 @@ export interface EmptyPointSettingsModel {
      */
 
     mode?: EmptyPointMode;
+
+    /**
+     * Defines the mode for handling data points whose x-value is null or undefined.
+     * The available modes are:
+     * * Gap - Reserves the category slot with a blank label and breaks the series at that point.
+     * * Drop - Ignores the point and its category slot while rendering the series.
+     * * Show - Renders the point using its y-value and displays the label specified in `xValueText`.
+     *
+     * > Applicable only for Category axis. For Numeric, DateTime, and Logarithmic axes, such points are always dropped.
+     *
+     * @default Gap
+     */
+    xValueMode?: EmptyXValueMode;
+
+    /**
+     * Specifies the text displayed in the axis label, tooltip, and data label for data points whose x-value is null or undefined.
+     * Applicable only when `xValueMode` is set to `Show`.
+     *
+     * @default ''
+     */
+    xValueText?: string;
 
 }
 

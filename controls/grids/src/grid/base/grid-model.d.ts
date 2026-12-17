@@ -1,33 +1,6 @@
-import { isNullOrUndefined, setValue, getValue, defaultCurrencyCode, updateCSSText } from '@syncfusion/ej2-base';import { Component, ModuleDeclaration, ChildProperty, Browser, closest, extend, TouchEventArgs } from '@syncfusion/ej2-base';import { addClass, removeClass, append, remove, classList, setStyleAttribute } from '@syncfusion/ej2-base';import { Property, Collection, Complex, Event, NotifyPropertyChanges, INotifyPropertyChanged, L10n } from '@syncfusion/ej2-base';import { EventHandler, KeyboardEvents, KeyboardEventArgs as KeyArg, EmitType } from '@syncfusion/ej2-base';import { Query, DataManager, DataUtil, DataOptions, UrlAdaptor, Predicate as DataPredicate } from '@syncfusion/ej2-data';import { ItemModel, ClickEventArgs } from '@syncfusion/ej2-navigations';import { createSpinner, hideSpinner, showSpinner, Tooltip } from '@syncfusion/ej2-popups';import { RuleModel, QueryBuilderModel } from '@syncfusion/ej2-querybuilder';import { iterateArrayOrObject, prepareColumns, parentsUntil, wrap, templateCompiler, isGroupAdaptive, refreshForeignData, getScrollBarWidth, setEnableSeamlessScrolling, getParsedFieldID  } from './util';import { getRowHeight, setColumnIndex, Global, ispercentageWidth, getNumberFormat, getTransformValues } from './util';import { setRowElements, resetRowIndex, compareChanges, getCellByColAndRowIndex, performComplexDataOperation } from './util';import * as events from '../base/constant';import { ReturnType, BatchChanges, RowSelectable, PinRow, SetRowHeight } from '../base/type';import { IDialogUI, ScrollPositionType, ActionArgs, ExportGroupCaptionEventArgs, FilterUI, LazyLoadArgs, LoadEventArgs, ContextMenuClickEventArgs, ContextMenuOpenEventArgs, NotifyArgs, ExportHeaders, DetailTemplateDetachArgs, BeforeCustomFilterOpenEventArgs, AdvancedFilterOpenEventArgs, AdvancedFilterCloseEventArgs, AdvancedFilterBeginArgs, AdvancedFilterCompleteEventArgs, WebMcpToolExecuteEventArgs } from './interface';import {AggregateQueryCellInfoEventArgs, IGrid, DataSetResult } from './interface';import { IRenderer, IValueFormatter, IFilterOperator, IIndex, RowDataBoundEventArgs, QueryCellInfoEventArgs } from './interface';import { CellDeselectEventArgs, CellSelectEventArgs, CellSelectingEventArgs, CellFocusEventArgs, ParentDetails, ContextMenuItemModel, FormulaDefinitionModel } from './interface';import { PdfQueryCellInfoEventArgs, ExcelQueryCellInfoEventArgs, ExcelExportProperties, PdfExportProperties } from './interface';import { PdfHeaderQueryCellInfoEventArgs, ExcelHeaderQueryCellInfoEventArgs, ExportDetailDataBoundEventArgs, ExportDetailTemplateEventArgs } from './interface';import { ColumnMenuOpenEventArgs, BatchCancelArgs, RecordDoubleClickEventArgs, DataResult, PendingState } from './interface';import { HeaderCellInfoEventArgs, KeyboardEventArgs, RecordClickEventArgs, AdaptiveDialogEventArgs } from './interface';import { FailureEventArgs, FilterEventArgs, ColumnDragEventArgs, GroupEventArgs, PrintEventArgs, ICustomOptr, ReorderEventArgs } from './interface';import { RowDeselectEventArgs, RowSelectEventArgs, RowSelectingEventArgs, RowDeselectingEventArgs, PageEventArgs, RowDragEventArgs } from './interface';import { BeforeBatchAddArgs, BeforeBatchDeleteArgs, BeforeBatchSaveArgs, ResizeArgs, ColumnMenuItemModel } from './interface';import { BatchAddArgs, BatchDeleteArgs, BeginEditArgs, CellEditArgs, CellSaveArgs, BeforeDataBoundArgs, RowInfo, FlashOptions } from './interface';import { DetailDataBoundEventArgs, ColumnChooserEventArgs, AddEventArgs, SaveEventArgs, EditEventArgs, DeleteEventArgs } from './interface';import { DetailExpandCollapseArgs } from './interface';import { ExcelExportCompleteArgs, PdfExportCompleteArgs, DataStateChangeEventArgs, DataSourceChangedEventArgs } from './interface';import { SearchEventArgs, SortEventArgs, ISelectedCell, EJ2Intance, BeforeCopyEventArgs, ColumnDataStateChangeEventArgs} from './interface';import { FindMatch, FindChangeEventArgs, FindNavigateEventArgs } from './interface';import {BeforePasteEventArgs, CheckBoxChangeEventArgs, CommandClickEventArgs, BeforeAutoFillEventArgs } from './interface';import { Render } from '../renderer/render';import { Column, ColumnModel, ActionEventArgs } from '../models/column';import { SelectionType, GridLine, RenderType, SortDirection, SelectionMode, PrintMode, FilterType, FilterBarMode, FilterMode, FormulaCalculationMode } from './enum';import { CheckboxSelectionType, HierarchyGridPrintMode, NewRowPosition, ClipMode, freezeMode, IndicatorType } from './enum';import { getWebMcpTools, registerWebMcpTools } from '../base/constant';import { WebMcpTool } from './interface';import { WrapMode, ToolbarItems, ContextMenuItem, ColumnMenuItem, ToolbarItem, CellSelectionMode, EditMode, ResizeMode } from './enum';import { ColumnQueryModeType, RowRenderingDirection, AdaptiveMode, EmptyRecordMode } from './enum';import { Data } from '../actions/data';import { Cell } from '../models/cell';import { RowRenderer } from '../renderer/row-renderer';import { CellRenderer } from '../renderer/cell-renderer';import { CellRendererFactory } from '../services/cell-render-factory';import { ServiceLocator } from '../services/service-locator';import { ValueFormatter } from '../services/value-formatter';import { RendererFactory } from '../services/renderer-factory';import { ColumnWidthService } from '../services/width-controller';import { AriaService } from '../services/aria-service';import { FocusStrategy } from '../services/focus-strategy';import { PageSettingsModel, AggregateRowModel, AggregateColumnModel, ColumnChooserSettingsModel } from '../models/models';import { PageSettings } from '../models/page-settings';import { ColumnChooserSettings } from '../models/column-chooser-settings';import { HighlightSettings, HighlightSettingsModel } from '../models/highlight-settings';import { Sort } from '../actions/sort';import { Page } from '../actions/page';import { Selection } from '../actions/selection';import { Filter } from '../actions/filter';import { Search } from '../actions/search';import { Find } from '../actions/find';import { FindSettings, FindSettingsModel } from './find-settings';import { Resize } from '../actions/resize';import { Reorder } from '../actions/reorder';import { RowDD } from '../actions/row-reorder';import { ShowHide } from '../actions/show-hide';import { Scroll } from '../actions/scroll';import { InfiniteScroll } from '../actions/infinite-scroll';import { Group } from '../actions/group';import { Print } from '../actions/print';import { DetailRow } from '../actions/detail-row';import { Toolbar } from '../actions/toolbar';import { AggregateRow } from '../models/aggregate';import { Edit } from '../actions/edit';import { Highlight } from '../actions/highlight';import { Row } from '../models/row';import { ColumnChooser } from '../actions/column-chooser';import { SideBar } from '../actions/side-bar';import { ToolpanelSettings } from '../models/tool-panel-settings';import { ToolpanelSettingsModel } from '../models/models';import { ToolPanelEventArgs, ToolPanelCreatedEventArgs, ToolPanelColumnDropEventArgs } from './interface';import { ToolPanelPosition } from './enum';import { AdvancedFilter } from '../actions/advanced-filter';import { ExcelExport } from '../actions/excel-export';import { PdfExport } from '../actions/pdf-export';import { Clipboard } from '../actions/clipboard';import { ContextMenu } from '../actions/context-menu';import { MenuEventArgs } from '@syncfusion/ej2-navigations';import { ColumnMenu } from '../actions/column-menu';import { CheckState } from './enum';import { Aggregate } from '../actions/aggregate';import { StatusBar } from '../actions/status-bar';import { StatusBarSettings } from '../models/status-bar-settings';import { StatusBarSettingsModel } from '../models/status-bar-settings-model';import { ILogger, Logger } from '../actions/logger';import { IModelGenerator } from '../base/interface';import { RowModelGenerator } from '../services/row-model-generator';import { ColumnDeselectEventArgs, ColumnSelectEventArgs, ColumnSelectingEventArgs } from './interface';import { DateFormatOptions, NumberFormatOptions, SanitizeHtmlHelper, initializeTelemetry } from '@syncfusion/ej2-base';import * as literals from '../base/string-literals';import { Workbook } from '@syncfusion/ej2-excel-export';import { HeaderCellRenderer } from '../renderer/header-cell-renderer';import { VirtualContentRenderer } from '../renderer/virtual-content-renderer';import { CustomFunction, Formula, FormulaValue } from '../actions';import { WebMcpGrid } from '../actions';
+import { isNullOrUndefined, setValue, getValue, defaultCurrencyCode, updateCSSText } from '@syncfusion/ej2-base';import { Component, ModuleDeclaration, ChildProperty, Browser, closest, extend, TouchEventArgs } from '@syncfusion/ej2-base';import { addClass, removeClass, append, remove, classList, setStyleAttribute } from '@syncfusion/ej2-base';import { Property, Collection, Complex, Event, NotifyPropertyChanges, INotifyPropertyChanged, L10n } from '@syncfusion/ej2-base';import { EventHandler, KeyboardEvents, KeyboardEventArgs as KeyArg, EmitType } from '@syncfusion/ej2-base';import { Query, DataManager, DataUtil, DataOptions, UrlAdaptor, Predicate as DataPredicate } from '@syncfusion/ej2-data';import { ItemModel, ClickEventArgs } from '@syncfusion/ej2-navigations';import { createSpinner, hideSpinner, showSpinner, Tooltip } from '@syncfusion/ej2-popups';import { RuleModel, QueryBuilderModel } from '@syncfusion/ej2-querybuilder';import { iterateArrayOrObject, prepareColumns, parentsUntil, wrap, templateCompiler, isGroupAdaptive, refreshForeignData, getScrollBarWidth, setEnableSeamlessScrolling, getParsedFieldID } from './util';import { getRowHeight, setColumnIndex, Global, ispercentageWidth, getNumberFormat, getTransformValues } from './util';import { setRowElements, resetRowIndex, compareChanges, getCellByColAndRowIndex, performComplexDataOperation } from './util';import * as events from '../base/constant';import { ReturnType, BatchChanges, RowSelectable, PinRow, SetRowHeight } from '../base/type';import { IDialogUI, ScrollPositionType, ActionArgs, ExportGroupCaptionEventArgs, FilterUI, LazyLoadArgs, LoadEventArgs, ContextMenuClickEventArgs, ContextMenuOpenEventArgs, NotifyArgs, ExportHeaders, DetailTemplateDetachArgs, BeforeCustomFilterOpenEventArgs, AdvancedFilterOpenEventArgs, AdvancedFilterCloseEventArgs, AdvancedFilterBeginArgs, AdvancedFilterCompleteEventArgs, DataSetResult } from './interface';import {AggregateQueryCellInfoEventArgs, IGrid } from './interface';import { IRenderer, IValueFormatter, IFilterOperator, IIndex, RowDataBoundEventArgs, QueryCellInfoEventArgs } from './interface';import { CellDeselectEventArgs, CellSelectEventArgs, CellSelectingEventArgs, CellFocusEventArgs, ParentDetails, ContextMenuItemModel, FormulaDefinitionModel } from './interface';import { PdfQueryCellInfoEventArgs, ExcelQueryCellInfoEventArgs, ExcelExportProperties, PdfExportProperties } from './interface';import { PdfHeaderQueryCellInfoEventArgs, ExcelHeaderQueryCellInfoEventArgs, ExportDetailDataBoundEventArgs, ExportDetailTemplateEventArgs } from './interface';import { ColumnMenuOpenEventArgs, BatchCancelArgs, RecordDoubleClickEventArgs, DataResult, PendingState } from './interface';import { HeaderCellInfoEventArgs, KeyboardEventArgs, RecordClickEventArgs, AdaptiveDialogEventArgs } from './interface';import { FailureEventArgs, FilterEventArgs, ColumnDragEventArgs, GroupEventArgs, PrintEventArgs, ICustomOptr, ReorderEventArgs } from './interface';import { RowDeselectEventArgs, RowSelectEventArgs, RowSelectingEventArgs, RowDeselectingEventArgs, PageEventArgs, RowDragEventArgs } from './interface';import { BeforeBatchAddArgs, BeforeBatchDeleteArgs, BeforeBatchSaveArgs, ResizeArgs, ColumnMenuItemModel } from './interface';import { BatchAddArgs, BatchDeleteArgs, BeginEditArgs, CellEditArgs, CellSaveArgs, BeforeDataBoundArgs, RowInfo, FlashOptions } from './interface';import { DetailDataBoundEventArgs, ColumnChooserEventArgs, AddEventArgs, SaveEventArgs, EditEventArgs, DeleteEventArgs } from './interface';import { DetailExpandCollapseArgs } from './interface';import { ExcelExportCompleteArgs, PdfExportCompleteArgs, DataStateChangeEventArgs, DataSourceChangedEventArgs } from './interface';import { SearchEventArgs, SortEventArgs, ISelectedCell, EJ2Intance, BeforeCopyEventArgs, ColumnDataStateChangeEventArgs} from './interface';import { FindMatch, FindChangeEventArgs, FindNavigateEventArgs } from './interface';import {BeforePasteEventArgs, CheckBoxChangeEventArgs, CommandClickEventArgs, BeforeAutoFillEventArgs } from './interface';import { Render } from '../renderer/render';import { Column, ColumnModel, ActionEventArgs } from '../models/column';import { SelectionType, GridLine, RenderType, SortDirection, SelectionMode, PrintMode, FilterType, FilterBarMode, FilterMode, FormulaCalculationMode } from './enum';import { CheckboxSelectionType, HierarchyGridPrintMode, NewRowPosition, ClipMode, freezeMode, IndicatorType } from './enum';import { WrapMode, ToolbarItems, ContextMenuItem, ColumnMenuItem, ToolbarItem, CellSelectionMode, EditMode, ResizeMode } from './enum';import { ColumnQueryModeType, RowRenderingDirection, AdaptiveMode, EmptyRecordMode } from './enum';import { Data } from '../actions/data';import { Cell } from '../models/cell';import { RowRenderer } from '../renderer/row-renderer';import { CellRenderer } from '../renderer/cell-renderer';import { CellRendererFactory } from '../services/cell-render-factory';import { ServiceLocator } from '../services/service-locator';import { ValueFormatter } from '../services/value-formatter';import { RendererFactory } from '../services/renderer-factory';import { ColumnWidthService } from '../services/width-controller';import { AriaService } from '../services/aria-service';import { FocusStrategy } from '../services/focus-strategy';import { PageSettingsModel, AggregateRowModel, AggregateColumnModel, ColumnChooserSettingsModel } from '../models/models';import { PageSettings } from '../models/page-settings';import { ColumnChooserSettings } from '../models/column-chooser-settings';import { HighlightSettings, HighlightSettingsModel } from '../models/highlight-settings';import { Sort } from '../actions/sort';import { Page } from '../actions/page';import { Selection } from '../actions/selection';import { Filter } from '../actions/filter';import { Search } from '../actions/search';import { Find } from '../actions/find';import { FindSettings, FindSettingsModel } from './find-settings';import { Resize } from '../actions/resize';import { Reorder } from '../actions/reorder';import { RowDD } from '../actions/row-reorder';import { ShowHide } from '../actions/show-hide';import { Scroll } from '../actions/scroll';import { InfiniteScroll } from '../actions/infinite-scroll';import { Group } from '../actions/group';import { Print } from '../actions/print';import { DetailRow } from '../actions/detail-row';import { Toolbar } from '../actions/toolbar';import { AggregateRow } from '../models/aggregate';import { Edit } from '../actions/edit';import { Highlight } from '../actions/highlight';import { Row } from '../models/row';import { ColumnChooser } from '../actions/column-chooser';import { SideBar } from '../actions/side-bar';import { ToolpanelSettings } from '../models/tool-panel-settings';import { ToolpanelSettingsModel } from '../models/models';import { ToolPanelEventArgs, ToolPanelCreatedEventArgs, ToolPanelColumnDropEventArgs } from './interface';import { ToolPanelPosition } from './enum';import { AdvancedFilter } from '../actions/advanced-filter';import { QueryFilter } from '../actions/query-filter';import { ExcelExport } from '../actions/excel-export';import { PdfExport } from '../actions/pdf-export';import { Clipboard } from '../actions/clipboard';import { ContextMenu } from '../actions/context-menu';import { MenuEventArgs } from '@syncfusion/ej2-navigations';import { ColumnMenu } from '../actions/column-menu';import { CheckState } from './enum';import { Aggregate } from '../actions/aggregate';import { StatusBar } from '../actions/status-bar';import { StatusBarSettings } from '../models/status-bar-settings';import { StatusBarSettingsModel } from '../models/status-bar-settings-model';import { ILogger, Logger } from '../actions/logger';import { IModelGenerator } from '../base/interface';import { RowModelGenerator } from '../services/row-model-generator';import { ColumnDeselectEventArgs, ColumnSelectEventArgs, ColumnSelectingEventArgs } from './interface';import { DateFormatOptions, NumberFormatOptions, SanitizeHtmlHelper, initializeTelemetry } from '@syncfusion/ej2-base';import * as literals from '../base/string-literals';import { Workbook } from '@syncfusion/ej2-excel-export';import { HeaderCellRenderer } from '../renderer/header-cell-renderer';import { VirtualContentRenderer } from '../renderer/virtual-content-renderer';import { DomVirtualContentRenderer } from '../renderer/dom-virtual-content-renderer';import { CustomFunction, Formula, FormulaValue } from '../actions';
+import {GroupOpenByDefaultArgs} from "./grid";
 import {ComponentModel} from '@syncfusion/ej2-base';
-
-/**
- * Interface for a class GridWebMcpSettings
- */
-export interface GridWebMcpSettingsModel {
-
-    /**
-     * Specifies the name or prefix for the registered tools.
-     *
-     * @default null
-     */
-    name?: string;
-
-    /**
-     * Specifies the list of tools to register. Can be an array of tool names (strings) or tool objects.
-     *
-     * @default null
-     */
-    tools?: string[] | WebMcpTool[];
-
-    /**
-     * Specifies the list of allowed origins to expose the registered tools to.
-     *
-     * @default null
-     */
-    exposedTo?: string[];
-
-}
 
 /**
  * Interface for a class SortDescriptor
@@ -294,6 +267,13 @@ export interface DomVirtualizationSettingsModel {
     rowBuffer?: number;
 
     /**
+     * Number of extra columns rendered left and right of the visible viewport.
+     *
+     * @default 5
+     */
+    columnBuffer?: number;
+
+    /**
      * Throttle scroll events (milliseconds).
      * Reduces scroll event processing frequency and used for backend fetching delay can set from user.
      *
@@ -373,7 +353,7 @@ export interface FilterSettingsModel {
      * The `operators` is used to override the default operators in filter menu. This should be defined by type wise
      * (string, number, date and boolean). Based on the column type, this customize operator list will render in filter menu.
      *
-     * > Check the [`Filter Menu Operator`](../../grid/filtering/filter-menu#customizing-filter-menu-operators-list) customization.
+     * > Check the [`Filter Menu Operator`](../../grid/filteringfilter-menu#customizing-filter-menu-operators-list) customization.
      *
      * @default null
      */
@@ -382,7 +362,7 @@ export interface FilterSettingsModel {
     /**
      * If ignoreAccent set to true, then filter ignores the diacritic characters or accents while filtering.
      *
-     * > Check the [`Diacritics`](../../grid/filtering/#diacritics/) filtering.
+     * > Check the [`Diacritics`](../../grid/filtering#diacritics-filter) filtering.
      *
      * @default false
      */
@@ -467,7 +447,7 @@ export interface SelectionSettingsModel {
 
     /**
      * The cell selection modes are flow and box. It requires the selection
-     * [`mode`](./selectionmode/) to be either cell or both.
+     * [`mode`](./selectionmode) to be either cell or both.
      * * `Flow`: Selects the range of cells between start index and end index that also includes the other cells of the selected rows.
      * * `Box`: Selects the range of cells within the start and end column indexes that includes in between cells of rows within the range.
      * * `BoxWithBorder`: Selects the range of cells as like Box mode with borders.
@@ -614,7 +594,7 @@ export interface SearchSettingsModel {
     /**
      * If ignoreAccent set to true, then filter ignores the diacritic characters or accents while filtering.
      *
-     * > Check the [`Diacritics`](../../grid/filtering/#diacritics/) filtering.
+     * > Check the [`Diacritics`](../../grid/filtering#diacritics-filter) filtering.
      *
      * @default false
      */
@@ -738,7 +718,7 @@ export interface GroupSettingsModel {
     /**
      * The Caption Template allows user to display the string or HTML element in group caption.
      * > It accepts either the
-     * [template string](../../common/template/) or the HTML element ID.
+     * [template string](../../common/template) or the HTML element ID.
      *
      * @default null
      * @aspType string
@@ -752,6 +732,38 @@ export interface GroupSettingsModel {
      * @default false
      */
     enableLazyLoading?: boolean;
+
+    /**
+     * Defines the initial expansion state of group captions.
+     * * `false` or `0` collapses every group caption.
+     * * `true` expands every available group caption level.
+     * * A positive integer expands caption levels 1 through that one-based depth.
+     * Negative, fractional, non-finite, or non-numeric values collapse every caption and do not throw.
+     * This is an initial-state policy. User and API expand or collapse actions still apply afterwards.
+     * When `isGroupOpenByDefault` is configured, its result takes precedence.
+     *
+     * @default true
+     */
+    defaultExpanded?: boolean | number;
+
+    /**
+     * Determines the initial expansion state of each newly created group caption.
+     * The callback receives the caption field, key, one-based level, and the complete ancestor-to-current path.
+     * Return `true` to expand the caption and `false` to collapse it. When configured, the callback result
+     * takes precedence over `defaultExpanded`, including an explicit `false`.
+     *
+     * @default null
+     */
+    isGroupOpenByDefault?: (args: GroupOpenByDefaultArgs) => boolean;
+
+    /**
+     * If `enableSticky` is set to true, expanded group captions stay visible at the top of the scrollable
+     * content while their descendants are in view. Nested captions stack from outermost to innermost.
+     * When `false`, group captions remain in normal content flow.
+     *
+     * @default false
+     */
+    enableSticky?: boolean;
 
 }
 
@@ -995,7 +1007,7 @@ export interface GridModel extends ComponentModel{
 
     /**
      * If `enableAltRow` is set to true, the grid will render with `e-altrow` CSS class to the alternative tr elements.
-     * > Check the [`AltRow`](../../grid/row/#styling-alternate-rows/) to customize the styles of alternative rows.
+     * > Check the [`AltRow`](../../grid/row#styling-alternate-rows) to customize the styles of alternative rows.
      * {% codeBlock src='grid/enableAltRow/index.md' %}{% endcodeBlock %}
      *
      * @default true
@@ -1068,7 +1080,7 @@ export interface GridModel extends ComponentModel{
     /**
      * If `allowPaging` is set to true, the pager renders at the footer of the Grid. It is used to handle page navigation in the Grid.
      *
-     * > Check the [`Paging`](../../grid/paging/) to configure the grid pager.
+     * > Check the [`Paging`](../../grid/paging) to configure the grid pager.
      * {% codeBlock src='grid/allowPaging/index.md' %}{% endcodeBlock %}
      *
      * @default false
@@ -1162,7 +1174,7 @@ export interface GridModel extends ComponentModel{
     /**
      * If `allowSorting` is set to true, it allows sorting of grid records when column header is clicked.
      *
-     * > Check the [`Sorting`](../../grid/sorting/) to customize its default behavior.
+     * > Check the [`Sorting`](../../grid/sorting) to customize its default behavior.
      * {% codeBlock src='grid/allowSorting/index.md' %}{% endcodeBlock %}
      *
      * @default false
@@ -1193,7 +1205,7 @@ export interface GridModel extends ComponentModel{
     /**
      * If `allowExcelExport` set to true, then it will allow the user to export grid to Excel file.
      *
-     * > Check the [`ExcelExport`](../../grid/excel-exporting/) to configure exporting document.
+     * > Check the [`ExcelExport`](../../grid/excel-exporting) to configure exporting document.
      * {% codeBlock src='grid/allowExcelExport/index.md' %}{% endcodeBlock %}
      *
      * @default false
@@ -1203,7 +1215,7 @@ export interface GridModel extends ComponentModel{
     /**
      * If `allowPdfExport` set to true, then it will allow the user to export grid to Pdf file.
      *
-     * > Check the [`Pdfexport`](../../grid/pdf-export/) to configure the exporting document.
+     * > Check the [`Pdfexport`](../../grid/pdf-export) to configure the exporting document.
      * {% codeBlock src='grid/allowPdfExport/index.md' %}{% endcodeBlock %}
      *
      * @default false
@@ -1260,7 +1272,7 @@ export interface GridModel extends ComponentModel{
      *
      * @default true
      */
-    allowSelection?: boolean
+    allowSelection?: boolean;
 
     /**
      * If `allowTextSelection` is set to true, it allows selection of text in rendered data cells using native browser text selection.
@@ -1293,7 +1305,7 @@ export interface GridModel extends ComponentModel{
      * If set to false the filter bar will not be displayed.
      * Filter bar allows the user to filter grid records with required criteria.
      *
-     * > Check the [`Filtering`](../../grid/filtering/) to customize its default behavior.
+     * > Check the [`Filtering`](../../grid/filtering) to customize its default behavior.
      * {% codeBlock src='grid/allowFiltering/index.md' %}{% endcodeBlock %}
      *
      * @default false
@@ -1310,6 +1322,16 @@ export interface GridModel extends ComponentModel{
      * @default false
      */
     allowAdvancedFiltering?: boolean;
+
+    /**
+     * Defines whether inline query filtering is enabled for the Grid.
+     *
+     * Displays a query row for entering filter expressions and applies them through
+     * the Advanced Filter pipeline. Requires the QueryFilter module to be injected; it works independently of the Filter module.
+     *
+     * @default false
+     */
+    allowQueryFilter?: boolean;
 
     /**
      * Configures the Advanced Filter behavior of the Grid.
@@ -1405,7 +1427,7 @@ export interface GridModel extends ComponentModel{
      * If `allowGrouping` set to true, then it will allow the user to dynamically group or ungroup columns.
      * Grouping can be done by drag and drop columns from column header to group drop area.
      *
-     * > Check the [`Grouping`](../../grid/grouping/) to customize its default behavior.
+     * > Check the [`Grouping`](../../grid/grouping) to customize its default behavior.
      * {% codeBlock src='grid/allowGrouping/index.md' %}{% endcodeBlock %}
      *
      * @default false
@@ -1423,7 +1445,7 @@ export interface GridModel extends ComponentModel{
     /**
      * If `showColumnMenu` set to true, then it will enable the column menu options in each columns.
      *
-     * > Check the [`Column menu`](../../grid/columns/#column-menu/) for its configuration.
+     * > Check the [`Column menu`](../../grid/columns/column-menu) for its configuration.
      * {% codeBlock src='grid/showColumnMenu/index.md' %}{% endcodeBlock %}
      *
      * @default false
@@ -1467,7 +1489,7 @@ export interface GridModel extends ComponentModel{
     /**
      * Configures the Grid aggregate rows.
      * {% codeBlock src='grid/aggregates/index.md' %}{% endcodeBlock %}
-     * > Check the [`Aggregates`](../../grid/aggregates/) for its configuration.
+     * > Check the [`Aggregates`](../../grid/aggregates) for its configuration.
      *
      * @default []
      */
@@ -1476,7 +1498,7 @@ export interface GridModel extends ComponentModel{
     /**
      * If `showColumnChooser` is set to true, it allows you to dynamically show or hide columns.
      *
-     * > Check the [`ColumnChooser`](../../grid/columns/#column-chooser/) for its configuration.
+     * > Check the [`ColumnChooser`](../../grid/columns/column-chooser) for its configuration.
      * {% codeBlock src='grid/showColumnChooser/index.md' %}{% endcodeBlock %}
      *
      * @default false
@@ -1544,10 +1566,10 @@ export interface GridModel extends ComponentModel{
     /**
      * The row template that renders customized rows from the given template.
      * By default, Grid renders a table row for every data source item.
-     * > * It accepts either [template string](../../common/template/) or HTML element ID.
+     * > * It accepts either [template string](../../common/template) or HTML element ID.
      * > * The row template must be a table row.
      *
-     * > Check the [`Row Template`](../../grid/row/) customization.
+     * > Check the [`Row Template`](../../grid/row) customization.
      *
      * @default null
      * @aspType string
@@ -1556,7 +1578,7 @@ export interface GridModel extends ComponentModel{
 
     /**
      * The empty record template that renders customized element or text or image instead of displaying the empty record message in the grid.
-     * > It accepts either the [template string](../../common/template/) or the HTML element ID.
+     * > It accepts either the [template string](../../common/template) or the HTML element ID.
      *
      * @default null
      * @aspType string
@@ -1576,7 +1598,7 @@ export interface GridModel extends ComponentModel{
     /**
      * The detail template allows you to show or hide additional information about a particular row.
      *
-     * > It accepts either the [template string](../../common/template/) or the HTML element ID.
+     * > It accepts either the [template string](../../common/template) or the HTML element ID.
      *
      * {% codeBlock src="grid/detail-template-api/index.ts" %}{% endcodeBlock %}
      *
@@ -1587,10 +1609,10 @@ export interface GridModel extends ComponentModel{
 
     /**
      * Defines Grid options to render child Grid.
-     * It requires the [`queryString`](./#querystring) for parent
+     * It requires the [`queryString`](./index-default#querystring) for parent
      * and child relationship.
      *
-     * > Check the [`Child Grid`](../../grid/hierarchy-grid/) for its configuration.
+     * > Check the [`Child Grid`](../../grid/hierarchy-grid) for its configuration.
      *
      * @default ''
      *
@@ -1627,9 +1649,9 @@ export interface GridModel extends ComponentModel{
     /**
      * It is used to render grid table rows.
      * If the `dataSource` is an array of JavaScript objects,
-     * then Grid will create instance of [`DataManager`](https://ej2.syncfusion.com/documentation/api/data/dataManager/)
+     * then Grid will create instance of [`DataManager`](https://ej2.syncfusion.com/documentation/api/data/datamanager)
      * from this `dataSource`.
-     * If the `dataSource` is an existing [`DataManager`](https://ej2.syncfusion.com/documentation/api/data/dataManager/),
+     * If the `dataSource` is an existing [`DataManager`](https://ej2.syncfusion.com/documentation/api/data/datamanager),
      *  the Grid will not initialize a new one.
      *
      * > Check the available [`Adaptors`](https://ej2.syncfusion.com/documentation/data/adaptors) to customize the data operation.
@@ -1704,7 +1726,7 @@ export interface GridModel extends ComponentModel{
      * * CsvExport - Export the Grid to CSV(csvExport() method manually to make export.)<br><br>
      * The following code example implements the custom toolbar items.
      *
-     *  > Check the [`Toolbar`](../../grid/tool-bar/#custom-toolbar-items/) to customize its default items.
+     *  > Check the [`Toolbar`](../../grid/tool-bar#custom-toolbar-items) to customize its default items.
      *
      * {% codeBlock src="grid/toolbar-api/index.ts" %}{% endcodeBlock %}
      * {% codeBlock src='grid/toolbar/index.md' %}{% endcodeBlock %}
@@ -1947,7 +1969,7 @@ export interface GridModel extends ComponentModel{
 
     /**
      * Triggers when Grid actions such as sorting, filtering, paging, grouping etc., starts.
-     * 
+     *
      * {% codeBlock src='grid/actionBegin/index.md' %}{% endcodeBlock %}
      *
      * @event actionBegin
@@ -2528,13 +2550,6 @@ export interface GridModel extends ComponentModel{
     beforeAutoFill?: EmitType<BeforeAutoFillEventArgs>;
 
     /**
-     * Triggers before executing the web Mcp Tools.
-     *
-     * @event beforeWebMcpToolExecute
-     */
-    beforeWebMcpToolExecute?: EmitType<WebMcpToolExecuteEventArgs>;
-
-    /**
      * Triggers when the grid actions such as Sorting, Paging, Grouping etc., are done to get column `dataSource`.
      * In this event,the current view column data and total record count should be assigned to the column `dataSource` based
      * on the action performed.
@@ -2624,20 +2639,6 @@ export interface GridModel extends ComponentModel{
      * @event advancedFilterComplete
      */
     advancedFilterComplete?: EmitType<AdvancedFilterCompleteEventArgs>;
-
-    /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     *
-     * @default false
-     */
-    enableWebMcp?: boolean;
-
-    /**
-     * Specifies the WebMCP settings for handling additional tools and configuration.
-     *
-     * @default {}
-     */
-    webMcpSettings?: GridWebMcpSettingsModel;
 
     /**
      * Enables highlighting of cells and rows when data changes.

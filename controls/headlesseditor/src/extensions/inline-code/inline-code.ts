@@ -9,9 +9,9 @@
  * separately by the `code` extension (a node).
  */
 
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { MarkDefinition } from '../../core/schema/types/mark-definition';
-import { ExtensionOptions, ExtensionDefinition, ExtensionDOMSpecs, ExtensionScope, DOMOutputDescriptor, InputRuleDefinition } from '../types';
+import { ExtensionOptions, ExtensionDefinition, ExtensionDOMSpecs, ExtensionScope, DOMOutputDescriptor, InputRuleDefinition } from '../../core/extensions/types';
 import { toggleCodeMarkCommand } from './commands/toggle-code-mark';
 import { createMarkRule } from '../inputrules/mark-input-rule';
 import type { Command } from '../../core/commands/types';

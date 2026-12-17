@@ -25,6 +25,7 @@ import { notesToPlainText, NotesSnapshot } from '../notes/notes-model';
 import { SlideShowNavigation, SlideShowNavigationHost } from './slideshow-navigation';
 import { SlideShowRenderer } from './slideshow-renderer';
 import { SlideShowEvents } from './slideshow-events';
+import { SlideShowModule } from './slideshow-module';
 import { localize, escapeLocaleHtml } from '../localization/localization';
 
 const CONTROLS_HIDE_MS: number = 3000;
@@ -33,23 +34,10 @@ const ICON_PRESENTER: string = '<svg viewBox="0 0 16 16" width="16" height="16" 
     '<rect x="1.5" y="2.5" width="13" height="8.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/>' +
     '<path d="M5.5 14h5M8 11v3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
 
-/** Supplies speaker notes for a 0-based slide index. */
-export type SlideNotesProvider = (index: number) => string;
-
 /**
- * Public slideshow API surface.
+ * Supplies speaker notes for a 0-based slide index.
  */
-export interface SlideShowModule {
-    startPresentation(fromSlide?: number): void;
-    stopPresentation(): void;
-    next(): void;
-    previous(): void;
-    goToSlide(index: number): void;
-    getCurrentSlideIndex(): number;
-    isPresentationMode(): boolean;
-    openPresenterView(launchedFromDefaultView?: boolean): void;
-    closePresenterView(): void;
-}
+export type SlideNotesProvider = (index: number) => string;
 
 /**
  * Module that owns slideshow playback.
@@ -111,6 +99,7 @@ export class SlideShow implements SlideShowModule, SlideShowNavigationHost {
      * Whether the slideshow feature is enabled on the host editor.
      *
      * @returns {boolean} True while slideshow APIs act on the host
+     * @private
      */
     public isEnabled(): boolean {
         return this.parent.enableSlideShow;
@@ -355,7 +344,6 @@ export class SlideShow implements SlideShowModule, SlideShowNavigationHost {
             getNotesSnapshot: (i: number): NotesSnapshot | undefined => (this.notesProvider ? undefined : this.notesSnapshots.get(i)),
             isEndScreen: (): boolean => !!(this.endScreen && !this.endScreen.hidden),
             close: (): void => this.endPresenterView(),
-            getTitle: (): string => this.parent.fileName || this.text('Presentation'),
             getLocale: (): string => this.parent.locale
         }, this.renderer as SlideShowRenderer);
         this.presenter.open(this.root);
@@ -394,32 +382,62 @@ export class SlideShow implements SlideShowModule, SlideShowNavigationHost {
         }
     }
 
-    /** Legacy ribbon entry: start from slide 1. @returns {void} */
+    /**
+     * Legacy ribbon entry: start from slide 1.
+     *
+     * @returns {void}
+     * @private
+     */
     public startFromBeginning(): void {
         this.startPresentation(0);
     }
 
-    /** Legacy ribbon entry: start from the current slide. @returns {void} */
+    /**
+     * Legacy ribbon entry: start from the current slide.
+     *
+     * @returns {void}
+     * @private
+     */
     public startFromCurrent(): void {
         this.startPresentation(this.parent.slideIndex);
     }
 
-    /** Legacy ribbon entry: exit playback. @returns {void} */
+    /**
+     * Legacy ribbon entry: exit playback.
+     *
+     * @returns {void}
+     * @private
+     */
     public exit(): void {
         this.stopPresentation();
     }
 
-    /** @private @returns {void} */
+    /**
+     * Goes to the first slide.
+     *
+     * @returns {void}
+     * @private
+     */
     public first(): void {
         this.goToSlide(0);
     }
 
-    /** @private @returns {void} */
+    /**
+     * Goes to the last slide.
+     *
+     * @returns {void}
+     * @private
+     */
     public last(): void {
         this.goToSlide(this.parent.slideCount - 1);
     }
 
-    /** @private @returns {boolean} True for RTL presentations */
+    /**
+     * Whether the presentation is shown right-to-left.
+     *
+     * @returns {boolean} True for RTL presentations
+     * @private
+     */
     public isRtl(): boolean {
         return !!this.parent.enableRtl;
     }
@@ -469,6 +487,7 @@ export class SlideShow implements SlideShowModule, SlideShowNavigationHost {
      * Re-applies localized text to a running slide show (no-op when inactive).
      *
      * @returns {void}
+     * @private
      */
     public refreshLocale(): void {
         const root: HTMLElement | null = this.root;

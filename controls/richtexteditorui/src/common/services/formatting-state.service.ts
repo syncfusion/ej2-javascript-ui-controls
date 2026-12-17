@@ -5,7 +5,7 @@
 
 import { EditorCore } from '../../core/base/editor-core';
 import { EditorController } from '../../controller/editor-controller';
-import { HeadlessEditor, SelectionContext } from '@syncfusion/ej2-headless-editor';
+import { HeadlessEditor, SelectionContext, SelectionNode } from '@syncfusion/ej2-headless-editor';
 
 /**
  * Snapshot of formatting state at the current selection.
@@ -24,9 +24,11 @@ export interface FormattingState {
     backgroundColor: string | null;
     fontSize: string | null;
     fontFamily: string | null;
+    lineHeight: string | null;
     heading: string | null;
     paragraph: boolean;
     collapsible: boolean;
+    collapsibleTrigger?: string | null;
     codeBlock: boolean;
     blockQuote: boolean;
     orderedList: boolean;
@@ -91,7 +93,7 @@ export class FormattingStateService {
             this.readActiveMarks(state, editorAccess);
 
             // Query selected block and its attributes
-            this.readSelectedBlock(state, editor as HeadlessEditor);
+            this.readSelectedBlock(state, editor as HeadlessEditor, editorCore.getInputElement());
 
             // Query undo/redo availability
             this.updateUndoRedoState(editorAccess, state);
@@ -157,18 +159,20 @@ export class FormattingStateService {
      *
      * @param {FormattingState} state - The state to update
      * @param {HeadlessEditor} editor - Access surface for the public API
+     * @param {HTMLElement} inputElement - Editable DOM used to resolve omitted collapsible slots
      * @returns {void}
      * @private
      */
-    private readSelectedBlock(state: FormattingState, editor: HeadlessEditor): void {
+    private readSelectedBlock(state: FormattingState, editor: HeadlessEditor, inputElement: HTMLElement): void {
         const selected: SelectionContext = editor.getSelectionContext();
-        if (!selected || !selected.nodes || selected.nodes.length === 0) {
+        if (!selected || !selected.node) {
             return;
         }
 
-        for (const node of selected.nodes) {
-            const nodeType: string = node.type;
-            const attrs: Record<string, unknown> = node.attrs || {};
+        let currentNode: SelectionNode | null | undefined = selected.node;
+        while (currentNode) {
+            const nodeType: string = currentNode.type;
+            const attrs: Record<string, unknown> = currentNode.attrs || {};
 
             switch (nodeType) {
             case 'heading': {
@@ -180,6 +184,9 @@ export class FormattingStateService {
             }
             case 'paragraph':
                 state.paragraph = true;
+                break;
+            case 'collapsible':
+                state.collapsible = true;
                 break;
             case 'codeBlock':
                 state.codeBlock = true;
@@ -219,6 +226,11 @@ export class FormattingStateService {
                 break;
             }
 
+            const lineHeight: string | null = readStringAttr(attrs, 'lineHeight');
+            if (lineHeight) {
+                state.lineHeight = lineHeight;
+            }
+
             const align: string | null = readAlignAttr(attrs);
             switch (align) {
             case 'left':
@@ -236,7 +248,32 @@ export class FormattingStateService {
             default:
                 break;
             }
+            currentNode = currentNode.parent;
         }
+        if (state.collapsible) {
+            state.collapsibleTrigger = this.readCollapsibleTrigger(inputElement);
+        }
+    }
+
+    /**
+     * Reads the trigger type of the collapsible that contains the selection, from the header or the body.
+     * The public selection context omits the header and body wrappers, so the editor's own DOM is read.
+     *
+     * @param {HTMLElement} inputElement - Editable DOM of this editor
+     * @returns {string | null} 'Paragraph', 'Heading 1' to 'Heading 4', or null when it cannot be resolved
+     * @private
+     */
+    private readCollapsibleTrigger(inputElement: HTMLElement): string | null {
+        const anchor: Node | null = inputElement ? inputElement.ownerDocument.getSelection().anchorNode : null;
+        const element: Element | null = anchor && (anchor.nodeType === 1 ? anchor as Element : anchor.parentElement);
+        const wrapper: Element | null = element && element.closest('[data-type="collapsible"]');
+        if (!wrapper || !inputElement.contains(wrapper)) {
+            return null;
+        }
+        const trigger: Element | null = wrapper.querySelector(
+            '[data-role="collapsible-header"] > :is(p, h1, h2, h3, h4), [data-role="collapsible-header"] :is(p, h1, h2, h3, h4)');
+        const tag: string = trigger ? trigger.tagName.toLowerCase() : '';
+        return tag === 'p' ? 'Paragraph' : /^h[1-4]$/.test(tag) ? 'Heading ' + tag.charAt(1) : null;
     }
 
     /**
@@ -330,9 +367,11 @@ function createEmptyFormattingState(): FormattingState {
         backgroundColor: null,
         fontSize: null,
         fontFamily: null,
+        lineHeight: null,
         heading: null,
         paragraph: false,
         collapsible: false,
+        collapsibleTrigger: null,
         codeBlock: false,
         blockQuote: false,
         orderedList: false,

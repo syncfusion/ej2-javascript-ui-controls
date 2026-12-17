@@ -12,7 +12,7 @@ import { getCell, setChart, ApplyCFArgs, VisibleMergeIndexArgs, setVisibleMergeI
 import { setCFRule, setMerge, Workbook, setAutoFill, getautofillDDB, getRowsHeight, ChartModel, deleteModel } from '../../workbook/index';
 import { workbookFormulaOperation, DefineNameModel, getAddressInfo, getSheet, setCellFormat, updateCFModel } from '../../workbook/index';
 import { checkUniqueRange, checkSortRange, applyCF, ActionEventArgs, skipHiddenIdx, isFilterHidden, ConditionalFormat, addDPRValue } from '../../workbook/index';
-import { applyProtect, chartDesignTab, commentUndoRedo, copy, cut, getColIdxFromClientX, getRowIdxFromClientY, goToSheet, hideSheet, noteUndoRedo, paste, performUndoRedo, refreshChartCellObj, removeHyperlink, removeWorkbookProtection, setProtectWorkbook, sheetNameUpdate, showSheet } from './event';
+import { applyProtect, chartDesignTab, commentUndoRedo, copy, cut, getColIdxFromClientX, getRowIdxFromClientY, goToSheet, hideSheet, noteUndoRedo, paste, performUndoRedo, refreshChartCellObj, removeHyperlink, removeWorkbookProtection, setProtectWorkbook, sheetNameUpdate, showSheet, shapeTextEdit, deleteShape, setShape, refreshShapeObj, formControlUndoRedo } from './event';
 import { keyCodes } from './constant';
 
 /**
@@ -1722,6 +1722,151 @@ export function updateAction(
             }
         }
         break;
+    case 'insertShape':
+        if (isRedo === false) {
+            spreadsheet.notify(deleteShape, { id: eventArgs.options.id, isUndoRedo: true });
+        } else {
+            spreadsheet.notify(setShape, { options: [eventArgs.options], sheet: eventArgs.sheetIndex, isUndoRedo: true });
+        }
+        break;
+    case 'deleteShape':
+        if (isRedo === false) {
+            spreadsheet.notify(setShape, { options: [eventArgs.options], sheet: eventArgs.sheetIndex, isUndoRedo: true });
+        } else {
+            spreadsheet.notify(deleteShape, { id: eventArgs.options.id, isUndoRedo: true });
+        }
+        break;
+    case 'shapeTextEdit':
+        if (isRedo === false) {
+            spreadsheet.notify(shapeTextEdit, {
+                id: eventArgs.id,
+                text: eventArgs.before,
+                richText: eventArgs.beforeRichText,
+                sheetIndex: eventArgs.sheetIndex
+            });
+        } else {
+            spreadsheet.notify(shapeTextEdit, {
+                id: eventArgs.id,
+                text: eventArgs.after,
+                richText: eventArgs.afterRichText,
+                sheetIndex: eventArgs.sheetIndex
+            });
+        }
+        break;
+    case 'shapeRefresh':
+        if (isRedo === false) {
+            spreadsheet.notify(refreshShapeObj, {
+                id: eventArgs.id,
+                currentTop: eventArgs.prevTop,
+                currentLeft: eventArgs.prevLeft,
+                currentHeight: eventArgs.prevHeight,
+                currentWidth: eventArgs.prevWidth,
+                currentRowIdx: eventArgs.prevRowIdx,
+                currentColIdx: eventArgs.prevColIdx,
+                isUndoRedo: true
+            });
+        } else {
+            spreadsheet.notify(refreshShapeObj, {
+                id: eventArgs.id,
+                currentTop: eventArgs.currentTop,
+                currentLeft: eventArgs.currentLeft,
+                currentHeight: eventArgs.currentHeight,
+                currentWidth: eventArgs.currentWidth,
+                currentRowIdx: eventArgs.currentRowIdx,
+                currentColIdx: eventArgs.currentColIdx,
+                isUndoRedo: true
+            });
+        }
+        break;
+    case 'shapeTypeChange':
+        if (isRedo === false) {
+            spreadsheet.notify('shapeStyleChange', {
+                id: eventArgs.id,
+                type: eventArgs.beforeType,
+                sheetIndex: eventArgs.sheetIndex,
+                isUndoRedo: true
+            });
+        } else {
+            spreadsheet.notify('shapeStyleChange', {
+                id: eventArgs.id,
+                type: eventArgs.afterType,
+                sheetIndex: eventArgs.sheetIndex,
+                isUndoRedo: true
+            });
+        }
+        break;
+    case 'shapeStyleChange':
+        if (isRedo === false) {
+            spreadsheet.notify('shapeStyleChange', {
+                id: eventArgs.id,
+                style: eventArgs.beforeStyle,
+                sheetIndex: eventArgs.sheetIndex,
+                isUndoRedo: true
+            });
+        } else {
+            spreadsheet.notify('shapeStyleChange', {
+                id: eventArgs.id,
+                style: eventArgs.afterStyle,
+                sheetIndex: eventArgs.sheetIndex,
+                isUndoRedo: true
+            });
+        }
+        break;
+    case 'shapeFillColorChange':
+        if (isRedo === false) {
+            // Restore the previous fill color
+            spreadsheet.notify('shapeStyleChange', {
+                id: eventArgs.id,
+                fillColor: eventArgs.beforeColor,
+                sheetIndex: eventArgs.sheetIndex,
+                isUndoRedo: true
+            });
+        } else {
+            // Apply the new fill color
+            spreadsheet.notify('shapeStyleChange', {
+                id: eventArgs.id,
+                fillColor: eventArgs.afterColor,
+                sheetIndex: eventArgs.sheetIndex,
+                isUndoRedo: true
+            });
+        }
+        break;
+    case 'shapeOutlineStyleChange':
+        if (isRedo === false) {
+            spreadsheet.notify('shapeStyleChange', {
+                id: eventArgs.id,
+                style: eventArgs.beforeStyle,
+                sheetIndex: eventArgs.sheetIndex,
+                isUndoRedo: true
+            });
+        } else {
+            spreadsheet.notify('shapeStyleChange', {
+                id: eventArgs.id,
+                style: eventArgs.afterStyle,
+                sheetIndex: eventArgs.sheetIndex,
+                isUndoRedo: true
+            });
+        }
+        break;
+    case 'shapeTextStyleChange':
+        if (isRedo === false) {
+            // Restore the previous text style
+            spreadsheet.notify('shapeStyleChange', {
+                id: eventArgs.id,
+                style: eventArgs.beforeStyle,
+                sheetIndex: eventArgs.sheetIndex,
+                isUndoRedo: true
+            });
+        } else {
+            // Apply the new text style
+            spreadsheet.notify('shapeStyleChange', {
+                id: eventArgs.id,
+                style: eventArgs.afterStyle,
+                sheetIndex: eventArgs.sheetIndex,
+                isUndoRedo: true
+            });
+        }
+        break;
     case 'insertImage':
         if (isRedo === false) {
             spreadsheet.notify(
@@ -1888,6 +2033,13 @@ export function updateAction(
         break;
     case 'lockCells':
         spreadsheet.notify(setLockCells, eventArgs);
+        break;
+    case 'insertFormControl':
+    case 'deleteFormControl':
+    case 'formControlRefresh':
+    case 'cutPasteFormControl':
+        spreadsheet.notify(formControlUndoRedo, { action: options.action, eventArgs: options.eventArgs, isUndo: isRedo === false });
+        break;
     }
 }
 
@@ -2323,9 +2475,10 @@ export function isDiscontinuousRange(range: string): boolean {
  * @param {Spreadsheet} context - Specifies the context.
  * @param {number[]} range - Specifies the address range.
  * @param {number} sheetIdx - Specifies the sheetIdx.
+ * @param {{ hasUpdatedCell: boolean }} cellUpdateInfo - Specifies the object used to track whether a cell was updated.
  * @returns {void} - To clear the range.
  */
-export function clearRange(context: Spreadsheet, range: number[], sheetIdx: number): void {
+export function clearRange(context: Spreadsheet, range: number[], sheetIdx: number, cellUpdateInfo?: { hasUpdatedCell: boolean }): void {
     const sheet: SheetModel = getSheet(context, sheetIdx);
     let skip: boolean; let cell: CellModel; let newCell: CellModel; let td: HTMLElement; let prop: CellUpdateArgs;
     const uiRefresh: boolean = sheetIdx === context.activeSheetIndex; let cfRefreshAll: boolean;
@@ -2375,6 +2528,9 @@ export function clearRange(context: Spreadsheet, range: number[], sheetIdx: numb
                         cellDelete: true, isDelete: !isLastIteration, deletedRange: range };
                     if (!Object.keys(newCell).length || updateCell(context, sheet, prop)) {
                         continue;
+                    }
+                    if (cellUpdateInfo) {
+                        cellUpdateInfo.hasUpdatedCell = true;
                     }
                     if (cf && !cfRefreshAll) {
                         cfRefreshAll = prop.isFormulaDependent;

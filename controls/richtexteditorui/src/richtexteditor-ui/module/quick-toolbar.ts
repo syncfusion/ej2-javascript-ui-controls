@@ -11,6 +11,7 @@ import { FormattingState } from '../../common/services/formatting-state.service'
 import * as classes from '../../base/classes';
 import * as constant from '../../common/constant';
 import { BaseToolbarItem } from '../model/toolbar.types';
+import { filterItemsByLoadedExtensions, TOOLBAR_ITEM_EXTENSIONS } from '../../extensions/presets/extension-items';
 
 /**
  * Coordinates the base quick-toolbar instances for each RTE context.
@@ -30,7 +31,19 @@ export class QuickToolbarModule extends BaseModule {
     /** Per-type ToolbarStatusUpdater bound to each quick toolbar's renderer. */
     private quickToolbarStatusUpdaters: Record<string, ToolbarStatusUpdater | null> = {};
     private isToolbarInteracting: boolean = false;
+    /**
+     * When `true`, the next `hideQuickToolbars` call is skipped.
+     *
+     * The Table header switches change the document, and every document change
+     * tears the quick toolbar down. The switch lives inside the Table Quick
+     * Toolbar dropdown, so tearing it down would close the dropdown the user
+     * is interacting with. The switch sets this flag for the duration of its
+     * synchronous dispatch so the dropdown stays open and the user can toggle the
+     * other axis without reopening it.
+     */
+    private suppressHides: boolean = false;
     private skipBlurClose: boolean = false;
+    private ignoreNextEnterKeyUp: boolean = false;
 
     constructor(parent: RichTextEditorUI, locale: L10n) {
         super(parent, locale);
@@ -67,8 +80,8 @@ export class QuickToolbarModule extends BaseModule {
         this.unwireToolbarEvents();
     }
 
-    protected onReadOnlyChange(readonly: boolean): void {
-        if (readonly) {
+    protected onReadOnlyChange(readOnly: boolean): void {
+        if (readOnly) {
             this.hideQuickToolbars(true);
         }
     }
@@ -82,6 +95,17 @@ export class QuickToolbarModule extends BaseModule {
     private mouseUpHandler(args: { originalEvent?: MouseEvent }): void {
         const event: MouseEvent | undefined = args && args.originalEvent ? args.originalEvent : undefined;
         const selectedBlock: HTMLElement = this.parent.editorController.getSelectedBlockElem();
+        const clickTarget: HTMLElement | null = (event as any) && (event as any).originalEvent ? (event as any).originalEvent.target : null;
+        const audioElement: HTMLElement | null = this.resolveAudioElement(clickTarget);
+        if (audioElement && this.canRenderAudioToolbar(this.parent.quickToolbarSettings)) {
+            this.showAudioQuickToolbar(audioElement, event);
+            return;
+        }
+        const videoElement: HTMLElement | null = clickTarget && clickTarget.closest ? clickTarget.closest('.e-video-core-element') : null;
+        if (videoElement && this.canRenderVideoToolbar(this.parent.quickToolbarSettings)) {
+            this.showVideoQuickToolbar(videoElement, event);
+            return;
+        }
         const imgElement: boolean = (event as any).originalEvent && (event as any).originalEvent.target.tagName.toUpperCase() === 'IMG';
         if (imgElement && this.canRenderImageToolbar(this.parent.quickToolbarSettings)) {
             const target: HTMLElement | null = (event as any).originalEvent.target;
@@ -112,22 +136,34 @@ export class QuickToolbarModule extends BaseModule {
         if (!this.canRenderTextToolbar(settings)) {
             if (!this.canRenderImageToolbar(settings)) {
                 if (!this.canRenderLinkToolbar(settings)) {
-                    if (!this.canRenderTableToolbar(settings)) {
+                    if (!this.canRenderTableToolbar(settings) && !this.canRenderVideoToolbar(settings) &&
+                        !this.canRenderAudioToolbar(settings)) {
                         return;
                     }
                 }
             }
         }
+        const loaded: string[] = this.parent.getLoadedExtensionNames();
         if (this.canRenderTextToolbar(settings)) {
-            this.createToolbar('Text', settings.text);
+            this.createToolbar('Text', filterItemsByLoadedExtensions(
+                settings.text as Array<string | Object>,
+                loaded,
+                TOOLBAR_ITEM_EXTENSIONS
+            ) as BaseToolbarItem);
         }
-        if (this.canRenderImageToolbar(settings)) {
+        if (this.canRenderImageToolbar(settings) && loaded.indexOf('image') !== -1) {
             this.createToolbar('Image', settings.image);
         }
-        if (this.canRenderLinkToolbar(settings)) {
+        if (this.canRenderVideoToolbar(settings) && loaded.indexOf('video') !== -1) {
+            this.createToolbar('Video', settings.video);
+        }
+        if (this.canRenderAudioToolbar(settings) && loaded.indexOf('audio') !== -1) {
+            this.createToolbar('Audio', settings.audio);
+        }
+        if (this.canRenderLinkToolbar(settings) && loaded.indexOf('link') !== -1) {
             this.createToolbar('Link', settings.link);
         }
-        if (this.canRenderTableToolbar(settings)) {
+        if (this.canRenderTableToolbar(settings) && loaded.indexOf('table') !== -1) {
             this.createToolbar('Table', settings.table);
         }
         this.wireToolbarEvents();
@@ -144,7 +180,8 @@ export class QuickToolbarModule extends BaseModule {
             return;
         }
         if (!this.canRenderTextToolbar(settings) && !this.canRenderLinkToolbar(settings) &&
-            !this.canRenderTableToolbar(settings) && !this.canRenderImageToolbar(settings)) {
+            !this.canRenderTableToolbar(settings) && !this.canRenderImageToolbar(settings) &&
+            !this.canRenderVideoToolbar(settings) && !this.canRenderAudioToolbar(settings)) {
             this.hideQuickToolbars(true);
         }
         this.render();
@@ -253,6 +290,34 @@ export class QuickToolbarModule extends BaseModule {
         return !!(settings && settings.enable && settings.image && settings.image.length > 0);
     }
 
+    private canRenderVideoToolbar(settings: QuickToolbarSettingsModel): boolean {
+        return !!(settings && settings.enable && settings.video && settings.video.length > 0);
+    }
+
+    /**
+     * Finds the audio element for a click. The player is inert until it is selected, so a click on a
+     * block audio lands on its figure and a click on an inline audio lands on its host span. A click on
+     * the caption keeps normal text editing.
+     *
+     * @param {HTMLElement | null} target - The clicked element.
+     * @returns {HTMLElement | null} The audio element, or null when the click is not on an audio.
+     */
+    private resolveAudioElement(target: HTMLElement | null): HTMLElement | null {
+        if (!target || !target.closest || target.closest('.e-audio-figcaption')) {
+            return null;
+        }
+        const direct: HTMLElement | null = target.closest('.e-audio-core-element');
+        if (direct) {
+            return direct;
+        }
+        const host: HTMLElement | null = target.closest('.e-audio-figure, .e-audio-inline-host');
+        return host ? host.querySelector('.e-audio-core-element') as HTMLElement | null : null;
+    }
+
+    private canRenderAudioToolbar(settings: QuickToolbarSettingsModel): boolean {
+        return !!(settings && settings.enable && settings.audio && settings.audio.length > 0);
+    }
+
     private canRenderLinkToolbar(settings: QuickToolbarSettingsModel): boolean {
         return !!(settings && settings.enable && settings.link && settings.link.length > 0);
     }
@@ -283,12 +348,33 @@ export class QuickToolbarModule extends BaseModule {
         }
     }
 
+    /**
+     * Ignores the next Enter keyup on the editor. Enter submits a comment on keydown; focus then
+     * returns to the editor and its keyup would reopen the text toolbar for the still-selected text.
+     *
+     * @returns {void}
+     * @hidden
+     */
+    public suppressNextEnterKeyUp(): void {
+        this.ignoreNextEnterKeyUp = true;
+    }
+
     private editorKeyUpHandler(args: { originalEvent?: KeyboardEvent }): void {
-        const e: KeyboardEvent = args && args.originalEvent ? args.originalEvent : undefined;
+        const eventArgs: KeyboardEvent | undefined = args && args.originalEvent;
+        const e: KeyboardEvent = eventArgs && (eventArgs as any).originalEvent
+            ? (eventArgs as any).originalEvent
+            : eventArgs;
+        if (this.ignoreNextEnterKeyUp) {
+            this.ignoreNextEnterKeyUp = false;
+            if (e && (e.which === 13 || e.key === 'Enter')) {
+                return;
+            }
+        }
         if (e && (e.which === 27 || e.key === 'Escape')) {
             this.hideQuickToolbars(false, 'Escape', e);
             return;
         }
+
         const linkToolbar: BaseQuickToolbar | null = this.getToolbar('Link');
         if (linkToolbar && linkToolbar.isRendered) {
             return;
@@ -299,6 +385,14 @@ export class QuickToolbarModule extends BaseModule {
         }
         const imageToolbar: BaseQuickToolbar | null = this.getToolbar('Image');
         if (imageToolbar && imageToolbar.isRendered) {
+            return;
+        }
+        const videoToolbar: BaseQuickToolbar | null = this.getToolbar('Video');
+        if (videoToolbar && videoToolbar.isRendered) {
+            return;
+        }
+        const audioToolbar: BaseQuickToolbar | null = this.getToolbar('Audio');
+        if (audioToolbar && audioToolbar.isRendered) {
             return;
         }
         if (this.hasValidTextSelection()) {
@@ -323,12 +417,20 @@ export class QuickToolbarModule extends BaseModule {
         if (tableToolbar && tableToolbar.isRendered) {
             return;
         }
+        if (!this.hasValidTextSelection()) {
+            this.hideQuickToolbars(false, 'SelectionChange');
+        }
         const imageToolbar: BaseQuickToolbar | null = this.getToolbar('Image');
         if (imageToolbar && imageToolbar.isRendered) {
             return;
         }
-        if (!this.hasValidTextSelection()) {
-            this.hideQuickToolbars(false, 'SelectionChange');
+        const videoToolbar: BaseQuickToolbar | null = this.getToolbar('Video');
+        if (videoToolbar && videoToolbar.isRendered) {
+            return;
+        }
+        const audioToolbar: BaseQuickToolbar | null = this.getToolbar('Audio');
+        if (audioToolbar && audioToolbar.isRendered) {
+            return;
         }
     }
 
@@ -348,6 +450,9 @@ export class QuickToolbarModule extends BaseModule {
         this.skipBlurClose = false;
         if (this.isAnyToolbarOpen() && !this.isEditorElement(target)) {
             this.hideQuickToolbars(false, 'OutsideInteraction', e);
+        }
+        if (this.parent.tableModule) {
+            this.parent.tableModule.hideTablePopup();
         }
     }
 
@@ -379,22 +484,35 @@ export class QuickToolbarModule extends BaseModule {
     }
 
     private hasValidTextSelection(): boolean {
-        if (!this.parent.inputElement || !this.isEnabled || this.parent.readonly ||
+        if (!this.parent.inputElement || !this.isEnabled || this.parent.readOnly ||
             !this.canRenderTextToolbar(this.parent.quickToolbarSettings)) {
             return false;
         }
-        if (!this.parent.isSelectionInRTE()) {
+        if (!this.parent.isSelectionInEditor()) {
             return false;
         }
         const ownerDocument: Document = this.parent.inputElement.ownerDocument;
         const selection: Selection = ownerDocument ? ownerDocument.getSelection() : null;
-        return !!(selection && selection.rangeCount > 0 && !selection.getRangeAt(0).collapsed);
+        if (!selection || selection.rangeCount === 0 || selection.getRangeAt(0).collapsed) {
+            return false;
+        }
+
+        const range: Range = selection.getRangeAt(0);
+        const selectedContent: DocumentFragment = range.cloneContents();
+
+        // Prevent the text toolbar from appearing when the selection contains
+        // structural elements such as images or tables.
+        if (selectedContent.querySelector('img, table, code')) {
+            return false;
+        }
+
+        return selection.toString().trim().length > 0;
     }
 
     private showTextQuickToolbar(originalEvent?: MouseEvent | KeyboardEvent): void {
         const textToolbar: BaseQuickToolbar = this.getToolbar('Text');
         const blockNode: HTMLElement = this.parent.editorController.getSelectedBlockElem();
-        if (!textToolbar || !blockNode || !this.hasValidTextSelection()) {
+        if (!textToolbar || !blockNode || !this.hasValidTextSelection() || blockNode.classList.contains(classes.CLS_CODEBLOCK_WRAPPER)) {
             return;
         }
         this.updateQuickToolbarStatus('Text');
@@ -411,6 +529,71 @@ export class QuickToolbarModule extends BaseModule {
             return;
         }
         imageToolbar.showPopup(target, originalEvent);
+    }
+
+    private showAudioQuickToolbar(target: HTMLElement, originalEvent?: MouseEvent): void {
+        const audioToolbar: BaseQuickToolbar = this.getToolbar('Audio');
+        if (!audioToolbar || !this.parent.inputElement.contains(target)) {
+            return;
+        }
+        this.updateQuickToolbarStatus('Audio');
+        audioToolbar.showPopup(target, originalEvent);
+    }
+
+    /**
+     * Opens the Audio quick toolbar for an audio that was just inserted.
+     *
+     * @param {HTMLElement} audio - The inserted audio element.
+     * @returns {void}
+     * @hidden
+     */
+    public showAudioToolbarAfterInsert(audio: HTMLElement): void {
+        if (!audio || !this.parent.inputElement.contains(audio) ||
+            !this.canRenderAudioToolbar(this.parent.quickToolbarSettings)) {
+            return;
+        }
+        this.showAudioQuickToolbar(audio);
+    }
+
+    private showVideoQuickToolbar(target: HTMLElement, originalEvent?: MouseEvent): void {
+        const videoToolbar: BaseQuickToolbar = this.getToolbar('Video');
+        if (!videoToolbar || !this.parent.inputElement.contains(target)) {
+            return;
+        }
+        this.updateQuickToolbarStatus('Video');
+        videoToolbar.showPopup(target, originalEvent);
+    }
+
+    /**
+     * Opens the Video quick toolbar for a video that was just inserted.
+     *
+     * @param {HTMLElement} video - The inserted video element.
+     * @returns {void}
+     * @hidden
+     */
+    public showVideoToolbarAfterInsert(video: HTMLElement): void {
+        if (!video || !this.parent.inputElement.contains(video) ||
+            !this.canRenderVideoToolbar(this.parent.quickToolbarSettings)) {
+            return;
+        }
+        this.showVideoQuickToolbar(video);
+    }
+
+    /**
+     * Suppresses synchronous hides while a dropdown control dispatches a change.
+     *
+     * @param {Function} action - Synchronous document update.
+     * @returns {boolean} Whether the update changed the document.
+     * @hidden
+     */
+    public withQuickToolbarOpen(action: () => boolean): boolean {
+        const previous: boolean = this.suppressHides;
+        this.suppressHides = true;
+        try {
+            return action();
+        } finally {
+            this.suppressHides = previous;
+        }
     }
 
     /**
@@ -432,6 +615,9 @@ export class QuickToolbarModule extends BaseModule {
     }
 
     public hideQuickToolbars(force: boolean = false, reason: string = 'SelectionChange', originalEvent?: Event): void {
+        if (this.suppressHides) {
+            return;
+        }
         for (const type of Object.keys(this.quickToolbars) as QuickToolbarType[]) {
             const toolbar: BaseQuickToolbar = this.quickToolbars[type as QuickToolbarType];
             if (!toolbar || !toolbar.isRendered) {
@@ -499,7 +685,7 @@ export class QuickToolbarModule extends BaseModule {
         if (!(target instanceof Element)) {
             return false;
         }
-        return !!target.closest('.' + classes.CLS_RTE_ELEMENTS);
+        return !!target.closest('.' + classes.CLS_EDITOR_ELEMENTS);
     }
 
     private viewportChangeHandler(args: { originalEvent: MouseEvent} ): void {
@@ -507,15 +693,19 @@ export class QuickToolbarModule extends BaseModule {
     }
 
     private blurHandler(args: { originalEvent?: FocusEvent }): void {
-        if (!this.isAnyToolbarOpen()) {
-            return;
-        }
         const focusEvent: FocusEvent = args && args.originalEvent ? args.originalEvent : undefined;
         const relatedTarget: Node = focusEvent && focusEvent.relatedTarget ? focusEvent.relatedTarget as Node : null;
         const activeElement: Element | null = this.parent.inputElement && this.parent.inputElement.ownerDocument
             ? this.parent.inputElement.ownerDocument.activeElement as Element | null
             : null;
         const focusTarget: Node | null = relatedTarget || activeElement;
+        if (this.parent.tableModule && !this.isEditorElement(focusTarget) && !this.isToolbarElement(focusTarget)
+            && !this.isEditorSubComponentElement(focusTarget)) {
+            this.parent.tableModule.hideTablePopup();
+        }
+        if (!this.isAnyToolbarOpen()) {
+            return;
+        }
         if (this.skipBlurClose || this.isToolbarInteracting || this.isToolbarElement(focusTarget) ||
             this.isEditorElement(focusTarget) || this.isEditorSubComponentElement(focusTarget)) {
             if (this.skipBlurClose) {

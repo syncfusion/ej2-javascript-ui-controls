@@ -12,6 +12,7 @@ const keyDownOwners: WeakMap<KeyboardEvent, PptxEditor | null> = new WeakMap();
  * @param {KeyboardEvent} event - Native key-down event
  * @returns {boolean} Whether the consumer handled the key press
  * @internal
+ * @private
  */
 export function notifyKeyDown(source: PptxEditor, event: KeyboardEvent): boolean {
     let sources: WeakMap<object, PptxEditorKeyDownEventArgs> | undefined = keyDownEvents.get(event);
@@ -35,6 +36,7 @@ export function notifyKeyDown(source: PptxEditor, event: KeyboardEvent): boolean
  * @param {object} source - Host whose keyboard command is being processed
  * @returns {boolean} Whether built-in keyboard commands must be skipped
  * @internal
+ * @private
  */
 export function isKeyDownHandled(event: KeyboardEvent, source: object): boolean {
     const sources: WeakMap<object, PptxEditorKeyDownEventArgs> | undefined = keyDownEvents.get(event);
@@ -49,6 +51,7 @@ export function isKeyDownHandled(event: KeyboardEvent, source: object): boolean 
  * @param {PptxEditor} source - Editor that owns the surface
  * @returns {void}
  * @internal
+ * @private
  */
 export function registerKeyboardRoot(root: HTMLElement, source: PptxEditor): void {
     keyboardRoots.set(root, source);
@@ -60,6 +63,7 @@ export function registerKeyboardRoot(root: HTMLElement, source: PptxEditor): voi
  * @param {HTMLElement} root - Surface being detached
  * @returns {void}
  * @internal
+ * @private
  */
 export function unregisterKeyboardRoot(root: HTMLElement): void {
     keyboardRoots.delete(root);
@@ -72,6 +76,7 @@ export function unregisterKeyboardRoot(root: HTMLElement): void {
  * @param {KeyboardEvent} event - Native key-down event
  * @returns {boolean} Whether the input owner's consumer handled the key press
  * @internal
+ * @private
  */
 export function notifyKeyDownForTarget(event: KeyboardEvent): boolean {
     if (keyDownOwners.has(event)) {

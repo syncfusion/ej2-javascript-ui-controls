@@ -1,469 +1,587 @@
 export * from './catalog';
 export * from './relationship';
 export * from './typed-dom';
+export * from './ole-object-type';
 import { WordDocument, FeaturePartState } from '../document/document';
-import { pointToTwips } from '../document/length';
 import { FeatureRunLeaf } from '../document/feature-run-leaf';
 import { Paragraph } from '../document/paragraph';
-import { FeatureRunParagraphItem, ParagraphItem } from '../document/text-range';
+import { ParagraphItem } from '../document/paragraph-item';
+import { OwnedItemsLeaf } from '../document/paragraph-item-collection';
+import { EntityType } from '../document/entity-type';
+import { FeatureRunParagraphItem, TextRange, WireRunGroup } from '../document/text-range';
 import { isWml } from '../document/wml';
+import { FieldMark, FieldMarkType, FieldType } from '../fields/paragraph-field';
 import { DocxError } from '../../core/errors/index';
-import { registerFeatureMaterializeHandler, registerFeatureMultiPartHandler, featureId, registerFeature, registerFeatureRunLeafHandler } from '../../core/registry/index';
+import { registerFeatureMaterializeHandler, registerFeatureMultiPartHandler, featureId, registerFeature, registerFeatureRunLeafHandler, visitParagraphsInDocumentOrder } from '../../core/registry/index';
 import { OpcPackage } from '../../core/opc/package';
 import { FeatureMultiPartLoadContext } from '../../core/registry/multi-part-handlers';
-import { NamespaceDeclaration, OpenXmlAttribute, OpenXmlElement } from '../../core/xml/index';
-import { ImageType, sniffImageContentType } from '../images/image-sniff';
-import { loadOleObjectCatalog, OleObjectCatalog, OLE_OBJECT_DEFAULT_CONTENT_TYPE } from './catalog';
-import { OFFICE_OLE_NAMESPACE, OleDrawAspect, OleLinkType, OleUpdateMode, applyOleDomMutations, oleAttributeValue, parseOleObjectDomState, readDrawAspect, readFieldCodes, readLinkType, readLinkTypeDescription, readLockedField, readObjectId, readOriginalHeight, readOriginalWidth, readProgId, readShapeId, readUpdateMode, resolveOleChild, OleDomMutation, OleObjectDomState, OleWireForm } from './typed-dom';
-/**
- * @private
- */
+import { OpenXmlElement } from '../../core/xml/index';
+import { Picture, imagesFor, picturesInParagraph } from '../images/index';
+import { bindCaptionHostDocument } from '../images/caption-host';
+import { OleObjectCatalog, OleCatalogHost, OleEmbeddingRequest, loadOleObjectCatalog, OLE_OBJECT_DEFAULT_CONTENT_TYPE } from './catalog';
+import { OleLinkType, OleUpdateMode, OleObjectXmlData, OleObjectXmlSource, buildOleObjectXml, readOleObjectXml } from './typed-dom';
+import { OleObjectType, OleTypeConvertor, PACKAGE_RELATIONSHIP_TYPE } from './ole-object-type';
+import { readCompoundStream } from './compound-storage';
+import { OLE_OBJECT_RELATIONSHIP_TYPE } from './relationship';
+import { FeatureId } from '../../core/registry/feature-registry';
+
 /**
  * Feature id for the optional OLE-object module.
  *
  * @private
  */
 export const OLE_OBJECT: FeatureId = featureId('ole-object');
+
+const IMAGES_FEATURE: FeatureId = featureId('images');
+
+/** Shape id counter (module-local; Word uses `_x0000_i1026`-style tokens). */
+let nextShapeIndex: number = 1026;
+/** Anchor id counter (`w14:anchorId`, drawing-module precedent). */
+let nextAnchorId: number = 0x5fe19563;
+/** Storage-name counter ([MS-OI29500] §2.1.1834: `ObjectID` is `_<0..2147483647>`). */
+let nextStorageId: number = 1850929220;
+
+function allocateStorageName(): string {
+    nextStorageId = (nextStorageId + 1) % 2147483647;
+    return String(nextStorageId);
+}
+
+function allocateShapeId(): string {
+    const id: string = `_x0000_i${String(nextShapeIndex)}`;
+    nextShapeIndex += 1;
+    return id;
+}
+
+function allocateAnchorId(): string {
+    nextAnchorId = (nextAnchorId + 1) % 0xffffffff;
+    const hex: string = nextAnchorId.toString(16).toUpperCase();
+    return hex.length >= 8 ? hex : new Array(8 - hex.length + 1).join('0') + hex;
+}
+
+function embeddedPdfOrStorage(storage: Uint8Array): Uint8Array {
+    const pdf: Uint8Array | undefined = readCompoundStream(storage, 'CONTENTS');
+    return copyBytes(pdf !== undefined ? pdf : storage);
+}
+
+function copyBytes(bytes: Uint8Array): Uint8Array {
+    const out: Uint8Array = new Uint8Array(bytes.byteLength);
+    out.set(bytes);
+    return out;
+}
+
+function unwrapLeaf(item: ParagraphItem): ParagraphItem {
+    return item instanceof FeatureRunParagraphItem ? item.value as unknown as ParagraphItem : item;
+}
+
+/** Default size of the placeholder, in points (1 inch). */
+const DEFAULT_SIZE_POINTS: number = 72;
+
 /**
- * Transitional relationship type for an embedded/linked OLE object part.
- * Defined in {@link ./relationship}; re-exported by `export *` above.
- *
- * @private
+ * The field items an OLE object was cloned with, before the clone is linked to the items of its own paragraph.
+ * Kept outside the object so that a finished clone holds no reference to its source.
  */
-import { OLE_OBJECT_RELATIONSHIP_TYPE } from './relationship';
-import { FeatureId } from '../../core/registry/feature-registry';
-import { OpenXmlChild } from '../../core/xml/model';
+interface CloneOrigin {
+    code: TextRange | undefined;
+    separator: FieldMark | undefined;
+    picture: Picture | undefined;
+    end: FieldMark | undefined;
+}
+const cloneOrigins: WeakMap<OleObject, CloneOrigin> = new WeakMap();
+
 /**
- * Typed, editable view over a WordprocessingML embedded/linked OLE object
- * (`w:object` containing an `o:OLEObject`, `w:objectEmbed`, or
- * `w:objectLink` child).
- *
- * @remarks
- * **Security — never execute.** The library must never activate, open,
- * automate, or execute OLE, ActiveX, VBA, scripts, or external content.
- * Binary payload parts (`word/embeddings/*`) are opaque caller data: the
- * {@link OleObject.payloadBytes} accessor moves bytes in and out verbatim
- * and nothing in the module inspects, parses, or launches them. Link
- * targets are stored strings and are never fetched, resolved, or probed.
- *
- * One semantic model over two schema-backed wire encodings (fixed at load;
- * edits never convert forms):
- * - `office` — `o:OLEObject` (transitional `vml-officeDrawing.xsd`
- *   `CT_OLEObject`, ECMA-376-4 §19.2.2.20)
- * - `wml` — `w:objectEmbed` / `w:objectLink` (transitional `wml.xsd`
- *   `CT_ObjectEmbed`/`CT_ObjectLink`, ECMA-376-1 §17.3.3.20/§17.3.3.21)
- *
- * Setters patch only the modeled attribute/child on the stored element;
- * every unmodeled sibling attribute/child survives verbatim. `undefined`
- * clears the modeled member (three-state semantics).
- *
- * Schema citations: `w:object` (`CT_Object`, transitional `wml.xsd` line
- * 1167; ECMA-376-1 §17.3.3.19), `CT_OLEObject` + `ST_OLEType` /
- * `ST_OLEDrawAspect` / `ST_OLEUpdateMode` / `ST_OLELinkType`
- * (`vml-officeDrawing.xsd` lines 291/475–493), Office behavior
- * [MS-OI29500] §2.1.1834 (`ObjectID` unsupported on links, regenerated per
- * save). Relationship type: `OLE_OBJECT_RELATIONSHIP_TYPE`.
- *
- * @private
+ * The description of the object that a container byte array was read from. {@link Paragraph.appendOleObject} reads it
+ * when it is given such bytes with a link type only, so that the type (ProgID), the icon flag and the package file
+ * name are not lost when an object is recreated from its container.
  */
-export class OleObject implements FeatureRunLeaf {
-    private state: OleObjectDomState;
-    private relationshipIdValue: string | undefined;
+interface ContainerOrigin {
+    objectType: string;
+    oleObjectType: OleObjectType;
+    packageFileName: string;
+    displayAsIcon: boolean;
+}
+const containerOrigins: WeakMap<Uint8Array, ContainerOrigin> = new WeakMap();
+
+/**
+ * Represents an embedded or linked OLE object in a paragraph. Matches DocIO `WOleObject`.
+ *
+ * The object owns its state: whether it is shown as an icon, its type ({@link OleObjectType} and the ProgID
+ * string), the link type and path, the native data and the picture. The parser fills the state from `w:object`
+ * and the serializer writes `w:object` from it.
+ *
+ * An OLE object is the first of five paragraph items, as in DocIO: the object itself, the field code
+ * ({@link TextRange}), the field separator, the {@link olePicture} and the field end. The items after the object
+ * belong to it: they are cloned, imported and removed with it and are not written on their own.
+ *
+ * **Security — never execute.** The library never activates, opens, automates or executes OLE, ActiveX, VBA,
+ * scripts or external content. {@link nativeData} is opaque caller data and the {@link linkPath} is a stored string
+ * that is never fetched or resolved.
+ *
+ * ```typescript
+ * let document: WordDocument = new WordDocument();
+ * let paragraph: Paragraph = document.addSection().addParagraph();
+ * let picture: Picture = new Picture(document);
+ * picture.loadImage(imageBytes);
+ * let ole: OleObject = paragraph.appendOleObject(workbookBytes, picture, OleObjectType.ExcelWorksheet);
+ * ole.displayAsIcon = true;
+ * document.save('Result.docx');
+ * ```
+ *
+ * @public
+ */
+export class OleObject extends ParagraphItem implements FeatureRunLeaf, OwnedItemsLeaf, OleCatalogHost {
     /**
-     *  Image relationship id from `v:imagedata/@r:id` (icon/preview
-     * media). Distinct from the OLE embed/link `r:id`.
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.OleObject;
+    }
+    /**
+     * Gets the entity type of the item. Always {@link EntityType.OleObject}.
+     *
+     * @public
+     */
+    readonly type: EntityType.OleObject = EntityType.OleObject;
+    private displayAsIconValue: boolean = true;
+    private linkTypeValue: OleLinkType = OleLinkType.Embed;
+    private linkPathValue: string | undefined = '';
+    private objectTypeValue: string = '';
+    private oleObjectTypeValue: OleObjectType = OleObjectType.Undefined;
+    private nativeDataValue: Uint8Array | undefined;
+    private containerValue: Uint8Array | undefined;
+    private packageFileNameValue: string = '';
+    private oleStorageNameValue: string = allocateStorageName();
+    private olePictureValue: Picture | undefined;
+    private fieldCodeValue: TextRange | undefined;
+    private fieldSeparatorValue: FieldMark | undefined;
+    private fieldEndValue: FieldMark | undefined;
+    private relationshipIdValue: string = '';
+    private updateModeValue: OleUpdateMode = OleUpdateMode.Always;
+    private lockedFieldValue: boolean | undefined;
+    private linkTypeDescriptionValue: string | undefined;
+    private fieldCodesValue: string | undefined;
+    private anchoringParagraphValue: Paragraph | undefined;
+
+    /**
+     * Initializes a new instance of the OleObject class. Use {@link Paragraph.appendOleObject} to author one.
      *
      * @private
      */
-    private imageRelationshipIdValue: string | undefined;
+    constructor() {
+        super();
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Public DOM
+    // ---------------------------------------------------------------------------------------------------------
+
     /**
-     *  Pending payload registered by embed authoring;
-     * resolved through the catalog at save. `undefined` for loaded objects
-     * and for pending links.
+     * Gets or sets a value indicating whether the OLE object is displayed as an icon.
      *
-     * @private
+     * When true, the object is represented by its {@link olePicture}.
+     *
+     * When false, the content representation of the OLE object is displayed.
+     *
+     * @defaultValue `true`
+     * @public
      */
-    private pendingPayload: {
-        readonly bytes: Uint8Array;
-        readonly contentType: string;
-    } | undefined;
+    get displayAsIcon(): boolean {
+        return this.displayAsIconValue;
+    }
+    set displayAsIcon(value: boolean) {
+        this.displayAsIconValue = value;
+    }
+
     /**
-     *  True when link authoring registered a pending external target
-     * that still awaits save-time materialization.
+     * Gets the picture associated with this OLE object.
      *
-     * @private
+     * The OLE object owns the picture and uses it as the visual representation of the embedded or linked object.
+     *
+     * @public
      */
-    private pendingLink: boolean = false;
+    get olePicture(): Picture | undefined {
+        this.bindPictureHost();
+        return this.olePictureValue;
+    }
+
     /**
-     *  True when icon/preview media authoring registered pending
-     * image bytes that still await save-time materialization.
+     * Gets the OLE storage container of the object.
      *
-     * @private
+     * @throws DocxError `content/invalid-ole-object` when the value is empty.
+     * @public
      */
-    private pendingIcon: boolean = false;
-    /**
-     *  @private
-     *
-     * @param {OpenXmlElement} objectElement - The object element.
-     * @param {OpenXmlElement} oleElement - The ole element.
-     */
-    constructor(objectElement: OpenXmlElement, oleElement: OpenXmlElement) {
-        const resolved: { oleElement: OpenXmlElement; wireForm: OleWireForm; } = resolveOleChild(objectElement);
-        if (resolved === undefined || resolved.oleElement !== oleElement) {
-            // Fallback for direct construction (legacy tests): derive the form
-            // from the child element itself.
-            const wireForm: OleWireForm = oleElement.namespaceUri === OFFICE_OLE_NAMESPACE ? 'office' : 'wml';
-            this.state = parseOleObjectDomState(objectElement, oleElement, wireForm);
+    get container(): Uint8Array | undefined {
+        let bytes: Uint8Array | undefined = this.containerValue;
+        if (bytes === undefined) {
+            const catalog: OleObjectCatalog | undefined = this.catalog();
+            if (catalog !== undefined && this.relationshipIdValue.length > 0 && this.linkTypeValue === OleLinkType.Embed) {
+                bytes = catalog.bytesForRelationship(this.relationshipIdValue);
+            }
         }
-        else {
-            this.state = parseOleObjectDomState(objectElement, resolved.oleElement, resolved.wireForm);
+        if (bytes === undefined) {
+            return undefined;
         }
-        this.relationshipIdValue = oleAttributeValue(oleElement, 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
-        // bind icon media from VML `v:imagedata/@r:id` when present
-        // (ECMA-376-4 §19.2.2.20; ECMA-376-1 §15.2.14).
-        this.imageRelationshipIdValue = readImageDataRelationshipId(objectElement);
+        const copy: Uint8Array = copyBytes(bytes);
+        containerOrigins.set(copy, {
+            objectType: this.objectType,
+            oleObjectType: this.oleObjectType,
+            packageFileName: this.packageFileNameValue,
+            displayAsIcon: this.displayAsIconValue
+        });
+        return copy;
     }
+    set container(value: Uint8Array | undefined) {
+        if (!(value instanceof Uint8Array) || value.byteLength === 0) {
+            throw new DocxError('content/invalid-ole-object', 'OleObject container must be a non-empty byte array');
+        }
+        this.containerValue = copyBytes(value);
+        const catalog: OleObjectCatalog | undefined = this.catalog();
+        if (catalog !== undefined && this.relationshipIdValue.length > 0 && this.linkTypeValue === OleLinkType.Embed
+            && catalog.bytesForRelationship(this.relationshipIdValue) !== undefined) {
+            catalog.replaceBytes(this.relationshipIdValue, copyBytes(this.containerValue));
+        }
+    }
+
     /**
-     * Which schema encoding this object's `w:object` carries.
+     * Gets or sets the storage name used by the OLE object.
+     *
+     * @public
+     */
+    get oleStorageName(): string {
+        return this.oleStorageNameValue;
+    }
+    set oleStorageName(value: string) {
+        this.oleStorageNameValue = value === undefined || value === null || value.length === 0 ? allocateStorageName() : value;
+    }
+
+    /**
+     * Gets or sets the path of a linked OLE object.
+     *
+     * Applicable to linked objects ({@link OleLinkType.Link}) only. The path is a stored string and is never
+     * fetched, resolved or opened.
+     *
+     * @defaultValue `''`
+     * @public
+     */
+    get linkPath(): string {
+        this.loadLinkPath();
+        return this.linkPathValue === undefined ? '' : this.linkPathValue;
+    }
+    set linkPath(value: string) {
+        const path: string = value === undefined || value === null ? '' : value;
+        this.linkPathValue = path;
+        const catalog: OleObjectCatalog | undefined = this.catalog();
+        if (catalog !== undefined && this.relationshipIdValue.length > 0 && this.linkTypeValue === OleLinkType.Link) {
+            catalog.replaceTarget(this.relationshipIdValue, toLinkTarget(path));
+        }
+        this.refreshFieldCodeText();
+    }
+
+    /**
+     * Gets the link type of the OLE object (embedded or linked). Matches DocIO `WOleObject.LinkType`.
+     *
+     * @public
+     */
+    get linkType(): OleLinkType {
+        return this.linkTypeValue;
+    }
+
+    /**
+     * Gets or sets the object type of the OLE object.
+     *
+     * @public
+     */
+    get objectType(): string {
+        return this.objectTypeValue.length > 0 ? this.objectTypeValue : OleTypeConvertor.toString(this.oleObjectTypeValue, false);
+    }
+    set objectType(value: string) {
+        const text: string = value === undefined || value === null ? '' : value;
+        const type: OleObjectType = OleTypeConvertor.toOleType(text);
+        this.oleObjectTypeValue = type;
+        this.objectTypeValue = type !== OleObjectType.Undefined ? OleTypeConvertor.toString(type, false) : text;
+        this.refreshFieldCodeText();
+    }
+
+    /**
+     * Gets or sets the {@link OleObjectType} value of the OLE object.
+     *
+     * @public
+     */
+    get oleObjectType(): OleObjectType {
+        if (this.oleObjectTypeValue === OleObjectType.Undefined && this.objectTypeValue.length > 0) {
+            return OleTypeConvertor.toOleType(this.objectTypeValue);
+        }
+        return this.oleObjectTypeValue;
+    }
+    set oleObjectType(value: OleObjectType) {
+        this.oleObjectTypeValue = value;
+        this.objectTypeValue = value !== OleObjectType.Undefined ? OleTypeConvertor.toString(value, false) : '';
+        this.refreshFieldCodeText();
+    }
+
+    private isAcrobatObject(): boolean {
+        return /^(Acrobat\.Document|AcroExch\.Document)/i.test(this.objectTypeValue);
+    }
+
+    /**
+     * Gets or sets the binary data associated with the embedded OLE object. For an Acrobat object
+     * (`Acrobat.Document*`, `AcroExch.Document*`) the getter returns the embedded PDF bytes extracted from the OLE
+     * storage; {@link container} keeps the whole storage.
+     *
+     * @throws DocxError `content/invalid-ole-object` when the value is empty.
+     * @public
+     */
+    get nativeData(): Uint8Array | undefined {
+        if (this.nativeDataValue !== undefined) {
+            return copyBytes(this.nativeDataValue);
+        }
+        const catalog: OleObjectCatalog | undefined = this.catalog();
+        if (catalog !== undefined && this.relationshipIdValue.length > 0 && this.linkTypeValue === OleLinkType.Embed) {
+            const bytes: Uint8Array | undefined = catalog.bytesForRelationship(this.relationshipIdValue);
+            if (bytes !== undefined) {
+                return this.isAcrobatObject() ? embeddedPdfOrStorage(bytes) : copyBytes(bytes);
+            }
+        }
+        return undefined;
+    }
+    set nativeData(value: Uint8Array | undefined) {
+        if (!(value instanceof Uint8Array) || value.byteLength === 0) {
+            throw new DocxError('content/invalid-ole-object', 'OleObject nativeData must be a non-empty byte array');
+        }
+        this.nativeDataValue = copyBytes(value);
+    }
+
+    /**
+     * Gets the file name associated with a packaged OLE object.
+     *
+     * @public
+     */
+    get packageFileName(): string {
+        return this.packageFileNameValue;
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Internal state (DocIO internal members)
+    // ---------------------------------------------------------------------------------------------------------
+
+    /**
+     * Link refresh mode of a linked object (DocIO `UpdateMode`, internal).
      *
      * @private
      */
-    get wireForm(): OleWireForm {
-        return this.state.wireForm;
+    get updateMode(): OleUpdateMode {
+        return this.updateModeValue;
     }
+    set updateMode(value: OleUpdateMode) {
+        this.updateModeValue = value;
+    }
+
     /**
-     * Kind of OLE connection — `embed` (storage part) or `link` (external
-     * target). `undefined` when the stored `@Type` token is unknown
-     * (residual); the WML-native form derives this from
-     * `w:objectEmbed` vs `w:objectLink`.
-     *
-     * @private
-     */
-    get linkType(): OleLinkType | undefined {
-        return readLinkType(this.state);
-    }
-    set linkType(value: OleLinkType | undefined) {
-        this.mutate({ type: value });
-    }
-    /**
-     * Programmatic identifier (`@ProgID` / `@progId`), e.g.
-     * `'Excel.Sheet.12'` or `'Acrobat.WordDocument.DC'`.
-     *
-     * @private
-     */
-    get progId(): string | undefined {
-        return readProgId(this.state);
-    }
-    set progId(value: string | undefined) {
-        this.mutate({ progId: value });
-    }
-    /**
-     * Placeholder shape id (`@ShapeID` / `@shapeId`) — the `v:shape` this
-     * object is visually bound to.
-     *
-     * @private
-     */
-    get shapeId(): string | undefined {
-        return readShapeId(this.state);
-    }
-    set shapeId(value: string | undefined) {
-        this.mutate({ shapeId: value });
-    }
-    /**
-     * Visual representation (`@DrawAspect` / `@drawAspect`): `content`
-     * (render object content) or `icon` (placeholder icon).
-     * `undefined` = not set / unparseable residual.
-     *
-     * @private
-     */
-    get drawAspect(): OleDrawAspect | undefined {
-        return readDrawAspect(this.state);
-    }
-    set drawAspect(value: OleDrawAspect | undefined) {
-        this.mutate({ drawAspect: value });
-    }
-    /**
-     * Embedded-object unique id (`@ObjectID`, office form only — the
-     * WML-native form has no counterpart). Office regenerates this per save
-     * and does not support it on linked objects ([MS-OI29500] §2.1.1834).
-     *
-     * @private
-     */
-    get objectId(): string | undefined {
-        return readObjectId(this.state);
-    }
-    set objectId(value: string | undefined) {
-        this.mutate({ objectId: value });
-    }
-    /**
-     * Link refresh mode (`@UpdateMode` / `@updateMode`): `always` or
-     * `onCall`. Meaningful for linked objects.
-     *
-     * @private
-     */
-    get updateMode(): OleUpdateMode | undefined {
-        return readUpdateMode(this.state);
-    }
-    set updateMode(value: OleUpdateMode | undefined) {
-        this.mutate({ updateMode: value });
-    }
-    /**
-     * Whether the linked object's appearance is locked
-     * (`o:LockedField` child / `@lockedField`). `undefined` = absent.
+     * Whether the appearance of a linked object is locked (`o:LockedField`).
      *
      * @private
      */
     get lockedField(): boolean | undefined {
-        return readLockedField(this.state);
+        return this.lockedFieldValue;
     }
     set lockedField(value: boolean | undefined) {
-        this.mutate({ lockedField: value });
+        this.lockedFieldValue = value;
     }
+
     /**
-     * `o:LinkType` child value (office form only) — e.g.
-     * `'EnhancedMetaFile'`, `'Bitmap'` (`ST_OLELinkType` is an open string).
+     * `o:LinkType` description of a linked object, such as `'EnhancedMetaFile'`.
      *
      * @private
      */
     get linkTypeDescription(): string | undefined {
-        return readLinkTypeDescription(this.state);
+        return this.linkTypeDescriptionValue;
     }
     set linkTypeDescription(value: string | undefined) {
-        this.mutate({ linkTypeDescription: value });
+        this.linkTypeDescriptionValue = value;
     }
+
     /**
-     * Stored LINK-field switches (`o:FieldCodes` child / `@fieldCodes`),
-     * e.g. `'\\f 0'`. Stored verbatim; never interpreted.
+     * LINK-field switches of a linked object (`o:FieldCodes`), stored verbatim.
      *
      * @private
      */
     get fieldCodes(): string | undefined {
-        return readFieldCodes(this.state);
+        return this.fieldCodesValue;
     }
     set fieldCodes(value: string | undefined) {
-        this.mutate({ fieldCodes: value });
+        this.fieldCodesValue = value;
     }
+
     /**
-     * Original placeholder width from `w:object/@dxaOrig` (points;
-     * wire is `ST_TwipsMeasure`).
+     * The field code of the object: the text range after the object (DocIO `WOleObject.Field`).
      *
      * @private
      */
-    get originalWidth(): number | undefined {
-        return readOriginalWidth(this.state);
+    get fieldCode(): TextRange | undefined {
+        return this.fieldCodeValue;
     }
-    set originalWidth(value: number | undefined) {
-        this.mutate({
-            originalWidth: value
-        });
-    }
+
     /**
-     * Original placeholder height from `w:object/@dyaOrig` (points;
-     * wire is `ST_TwipsMeasure`).
+     * The field separator of the object.
      *
      * @private
      */
-    get originalHeight(): number | undefined {
-        return readOriginalHeight(this.state);
+    get fieldSeparator(): FieldMark | undefined {
+        return this.fieldSeparatorValue;
     }
-    set originalHeight(value: number | undefined) {
-        this.mutate({
-            originalHeight: value
-        });
-    }
+
     /**
-     * `true` when the object is linked (`@Type` = `Link`, or the WML-native
-     * `w:objectLink` form); otherwise treated as embedded.
+     * The field end of the object.
      *
      * @private
      */
-    get linked(): boolean {
-        return readLinkType(this.state) === OleLinkType.Link;
+    get fieldEnd(): FieldMark | undefined {
+        return this.fieldEndValue;
     }
+
     /**
-     * External link target string for linked objects (Main-WordDocument oleObject
-     * relationship with `TargetMode="External"`).
-     *
-     * **Get** returns the pending target registered by
-     * {@link Paragraph.appendOleObject} before the first save, otherwise the
-     * catalog target bound to `relationshipId`. `undefined` for embeds and
-     * when no external relationship is bound.
-     *
-     * **Security — strings only.** The value is a stored path/URI string and is
-     * never fetched, resolved, probed, opened, or executed
-     * (`.agent/policies/security.md`). Callers that need network or filesystem
-     * access must do so outside this library.
+     * The field type of the object: {@link FieldType.FieldEmbed} or {@link FieldType.FieldLink}.
      *
      * @private
      */
-    get linkTarget(): string | undefined {
-        if (readLinkType(this.state) !== OleLinkType.Link) {
-            return undefined;
-        }
-        const relationshipIdValue: string = this.relationshipIdValue;
-        const catalog: OleObjectCatalog = this.lookUpCatalog();
-        if (relationshipIdValue !== undefined &&
-            relationshipIdValue.length > 0 &&
-            catalog !== undefined) {
-            const target: string = catalog.targetForRelationship(relationshipIdValue);
-            if (target !== undefined) {
-                return target;
-            }
-        }
-        if (this.pendingLink && catalog !== undefined) {
-            return catalog.pendingTargetFor(this);
-        }
-        return undefined;
+    get fieldType(): FieldType {
+        return this.linkTypeValue === OleLinkType.Link ? FieldType.FieldLink : FieldType.FieldEmbed;
     }
+
     /**
-     * Raw relationship id from `@r:id`, when present. Empty until a pending
-     * authored embed or link is materialized at save (images `Image`
-     * pattern).
+     * Relationship id of the embedded part or external link (`o:OLEObject/@r:id`); empty until the object is
+     * saved.
      *
      * @private
      */
-    get relationshipId(): string | undefined {
+    get relationshipId(): string {
         return this.relationshipIdValue;
     }
+
     /**
-     * Image relationship id from `v:imagedata/@r:id` (icon/preview
-     * media). Empty until a pending authored icon is materialized at save.
+     * Sets the picture of the object (DocIO `SetOlePicture`).
      *
+     * @param {Picture | undefined} picture - The picture.
+     * @returns {void} Nothing is returned.
      * @private
      */
-    get imageRelationshipId(): string | undefined {
-        return this.imageRelationshipIdValue;
+    setOlePicture(picture: Picture | undefined): void {
+        this.olePictureValue = picture;
+        if (picture !== undefined) {
+            picture.skipDocxItem = true;
+        }
     }
+
     /**
-     * Icon/preview image bytes — PNG or JPEG only.
+     * Sets the link type (DocIO `SetLinkType`).
      *
-     * **Get** returns pending icon bytes registered by
-     * {@link Paragraph.appendOleObject} before the first save, otherwise the
-     * catalog icon bytes bound to `imageRelationshipId`. `undefined` when no
-     * icon/preview media is attached. Bytes are copied defensively. The library
-     * never renders, executes, or activates the image
-     * (`.agent/policies/security.md`).
-     *
+     * @param {OleLinkType} type - The link type.
+     * @returns {void} Nothing is returned.
      * @private
      */
-    get previewImageBytes(): Uint8Array | undefined {
-        const catalog: OleObjectCatalog = this.lookUpCatalog();
-        if (this.pendingIcon && catalog !== undefined) {
-            const pending: Uint8Array = catalog.pendingIconBytesFor(this);
-            if (pending !== undefined) {
-                return copyBytes(pending);
-            }
-        }
-        const imageRelationshipIdValue: string = this.imageRelationshipIdValue;
-        if (imageRelationshipIdValue !== undefined &&
-            imageRelationshipIdValue.length > 0 &&
-            catalog !== undefined) {
-            const bytes: Uint8Array = catalog.iconBytesForRelationship(imageRelationshipIdValue);
-            if (bytes !== undefined) {
-                return copyBytes(bytes);
-            }
-        }
-        return undefined;
+    setLinkType(type: OleLinkType): void {
+        this.linkTypeValue = type;
     }
+
     /**
-     * Embedded payload bytes — GO program decision Q1 (option A).
+     * Creates the OLE container (DocIO `CreateOleObjContainer`): stores the native data and the package file
+     * name and gives the object a new storage name.
      *
-     * **Get** returns the embedded object's stored bytes: the pending bytes
-     * registered by {@link Paragraph.appendOleObject} before the first save,
-     * otherwise the catalog bytes bound to `relationshipId`. `undefined` for
-     * linked objects (no part exists) and when the embedding part is missing.
-     * The library never interprets these bytes — they are caller data
-     * (`.agent/policies/security.md`); any sandboxing decision is the caller's.
-     *
-     * **Set** replaces the payload bytes byte-for-byte: on pending embeds
-     * (registered bytes swap) and on loaded embeddings (catalog entry marked
-     * dirty; save rewrites the part). Removing bytes (`undefined`) is not
-     * supported — detach by removing the owning run instead. The bytes are
-     * copied defensively on both paths.
-     *
-     * @throws DocxError `content/invalid-ole-object` when setting empty bytes
-     * or bytes on a linked object, or when the owning document (and therefore
-     * its catalog) is unavailable for a loaded-object write.
-     *
+     * @param {Uint8Array} nativeData - The bytes of the embedded file.
+     * @param {string | undefined} dataPath - The package file name.
+     * @returns {void} Nothing is returned.
      * @private
      */
-    get payloadBytes(): Uint8Array | undefined {
-        if (readLinkType(this.state) === OleLinkType.Link) {
-            return undefined;
+    createOleObjContainer(nativeData: Uint8Array, dataPath: string | undefined): void {
+        this.oleStorageNameValue = allocateStorageName();
+        this.packageFileNameValue = dataPath === undefined || dataPath === null ? '' : dataPath;
+        this.nativeDataValue = copyBytes(nativeData);
+        this.containerValue = copyBytes(nativeData);
+        this.relationshipIdValue = '';
+        if (this.objectTypeValue.length === 0) {
+            this.objectTypeValue = OleTypeConvertor.toString(this.oleObjectTypeValue, false);
         }
-        // Catalog-authoritative for materialized objects; pending registration
-        // covers the pre-save window (allocated bytes may differ from what the
-        // catalog ends up writing — the catalog entry is the source of truth).
-        const relationshipIdValue: string = this.relationshipIdValue;
-        const catalog: OleObjectCatalog = this.lookUpCatalog();
-        if (relationshipIdValue !== undefined &&
-            relationshipIdValue.length > 0 &&
-            catalog !== undefined) {
-            const bytes: Uint8Array = catalog.bytesForRelationship(relationshipIdValue);
-            if (bytes !== undefined) {
-                return copyBytes(bytes);
-            }
-        }
-        if (this.pendingPayload !== undefined) {
-            return copyBytes(this.pendingPayload.bytes);
-        }
-        return undefined;
     }
-    set payloadBytes(value: Uint8Array | undefined) {
-        if (value === undefined) {
-            throw new DocxError('content/invalid-ole-object', 'OleObject payloadBytes cannot be cleared; remove the owning run instead');
-        }
-        if (value.byteLength === 0) {
-            throw new DocxError('content/invalid-ole-object', 'OleObject payload bytes must not be empty');
-        }
-        if (readLinkType(this.state) === OleLinkType.Link) {
-            throw new DocxError('content/invalid-ole-object', 'OleObject payloadBytes is only available on embedded objects');
-        }
-        const copy: Uint8Array = copyBytes(value);
-        if (this.pendingPayload !== undefined) {
-            this.pendingPayload = { ...this.pendingPayload, bytes: copy };
-            // Mirror into the catalog registration so materialization writes the
-            // replacement bytes (catalog entry is the save-time source of truth).
-            const catalog: OleObjectCatalog = this.lookUpCatalog();
-            if (catalog !== undefined) {
-                catalog.updatePendingBytes(this, copy);
-            }
-            return;
-        }
-        const relationshipIdValue: string = this.relationshipIdValue;
-        const catalog: OleObjectCatalog = this.lookUpCatalog();
-        if (relationshipIdValue === undefined ||
-            relationshipIdValue.length === 0 ||
-            catalog === undefined) {
-            throw new DocxError('content/invalid-ole-object', 'OleObject has no embedding part to replace (not yet saved and no pending payload)');
-        }
-        catalog.replaceBytes(relationshipIdValue, copy);
-    }
+
     /**
-     * Returns the original `w:object` element with modeled edits applied
-     * (unmodeled attributes/children stay byte-identical).
+     * Creates the field code text range (DocIO `AddFieldCodeText`): `EMBED <type>` for an embedded object,
+     * `LINK <type> "<path>"` for a linked one.
      *
-     * @returns {OpenXmlElement} The result.
+     * @returns {TextRange} The text range; the caller adds it to the paragraph.
      * @private
      */
-    toOpenXml(): OpenXmlElement {
-        return this.state.element;
+    addFieldCodeText(): TextRange {
+        const range: TextRange = new TextRange();
+        range.setTextFromParse(this.fieldCodeTextValue(), false);
+        range.skipDocxItem = true;
+        this.fieldCodeValue = range;
+        return range;
     }
+
     /**
-     * Whether the authored embed or link still awaits save-time
-     * materialization. True between {@link Paragraph.appendOleObject} and the
-     * first {@link WordDocument.saveSync} (or {@link WordDocument.save}).
+     * Creates the field separator (DocIO: a `WFieldMark` of type `FieldSeparator`).
+     *
+     * @returns {FieldMark} The mark; the caller adds it to the paragraph.
+     * @private
+     */
+    createFieldSeparator(): FieldMark {
+        const mark: FieldMark = new FieldMark(FieldMarkType.Separator, undefined, undefined, []);
+        mark.skipDocxItem = true;
+        this.fieldSeparatorValue = mark;
+        return mark;
+    }
+
+    /**
+     * Creates the field end (DocIO: a `WFieldMark` of type `FieldEnd`).
+     *
+     * @returns {FieldMark} The mark; the caller adds it to the paragraph.
+     * @private
+     */
+    createFieldEnd(): FieldMark {
+        const mark: FieldMark = new FieldMark(FieldMarkType.End, undefined, undefined, []);
+        mark.skipDocxItem = true;
+        this.fieldEndValue = mark;
+        return mark;
+    }
+
+    private fieldCodeTextValue(): string {
+        if (this.linkTypeValue === OleLinkType.Embed) {
+            return `${FieldType.FieldEmbed} ${this.objectType}`;
+        }
+        return `${FieldType.FieldLink} ${this.objectType} "${this.linkPath.split('\\').join('\\\\')}"`;
+    }
+
+    private refreshFieldCodeText(): void {
+        if (this.fieldCodeValue !== undefined) {
+            this.fieldCodeValue.setTextFromParse(this.fieldCodeTextValue(), false);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Package side (catalog contract)
+    // ---------------------------------------------------------------------------------------------------------
+
+    /**
+     * Whether the object still awaits a relationship: it has data (an embedding or a link path) but no part or
+     * link in the package yet.
      *
      * @returns {boolean} The result.
      * @private
      */
     isPendingRelationship(): boolean {
-        return this.pendingPayload !== undefined || this.pendingLink;
+        if (this.relationshipIdValue.length > 0) {
+            return false;
+        }
+        if (this.linkTypeValue === OleLinkType.Link) {
+            return this.linkPathValue !== undefined && this.linkPathValue.length > 0;
+        }
+        return this.containerValue !== undefined || this.nativeDataValue !== undefined;
     }
+
     /**
-     * Bind the materialized relationship id after catalog allocation.
-     * Patches `@r:id` on the stored `o:OLEObject`/`w:object*` element
-     * (patch-in-place: only the id value changes; prefix/position preserved).
+     * Binds the relationship id allocated at save.
      *
      * @param {string} relationshipId - The relationship id.
      * @returns {void} Nothing is returned.
@@ -471,318 +589,406 @@ export class OleObject implements FeatureRunLeaf {
      */
     resolveRelationshipId(relationshipId: string): void {
         this.relationshipIdValue = relationshipId;
-        this.pendingPayload = undefined;
-        this.pendingLink = false;
-        // Patch r:id without disturbing anything else on the element.
-        this.state = withRelationshipId(this.state, relationshipId);
     }
+
     /**
-     * Register pending embed bytes + content type (authoring path).
+     * The package part to write for an embedded object.
      *
-     * @param {Uint8Array} bytes - The bytes.
-     * @param {string} contentType - The content type.
-     * @returns {void} Nothing is returned.
+     * @returns {OleEmbeddingRequest | undefined} The request, `undefined` for a linked object.
      * @private
      */
-    registerPendingPayload(bytes: Uint8Array, contentType: string): void {
-        this.pendingPayload = { bytes: copyBytes(bytes), contentType };
-        this.pendingLink = false;
+    embeddingRequest(): OleEmbeddingRequest | undefined {
+        const stored: Uint8Array | undefined = this.containerValue !== undefined ? this.containerValue : this.nativeDataValue;
+        if (this.linkTypeValue === OleLinkType.Link || stored === undefined) {
+            return undefined;
+        }
+        const type: OleObjectType = this.oleObjectType;
+        const objectType: string = this.objectType;
+        const name: { baseName: string; extension: string; } = OleTypeConvertor.embeddingFileName(type, objectType);
+        return {
+            bytes: stored,
+            contentType: OleTypeConvertor.contentType(objectType) || OLE_OBJECT_DEFAULT_CONTENT_TYPE,
+            relationshipType: OleTypeConvertor.usesPackageRelationship(type, objectType)
+                ? PACKAGE_RELATIONSHIP_TYPE : OLE_OBJECT_RELATIONSHIP_TYPE,
+            baseName: name.baseName,
+            extension: name.extension
+        };
     }
+
     /**
-     * Mark this object as a pending external link (authoring path).
-     * The target string lives on the catalog registration.
+     * The external target to write for a linked object.
      *
-     * @returns {void} Nothing is returned.
+     * @returns {string | undefined} The target, `undefined` for an embedded object or an empty path.
      * @private
      */
-    registerPendingLinkTarget(): void {
-        this.pendingLink = true;
-        this.pendingPayload = undefined;
+    linkTarget(): string | undefined {
+        if (this.linkTypeValue !== OleLinkType.Link || this.linkPathValue === undefined || this.linkPathValue.length === 0) {
+            return undefined;
+        }
+        return toLinkTarget(this.linkPathValue);
     }
-    /**
-     * Whether authored icon/preview media still awaits save-time
-     * materialization ({@link PendingIconHost}).
-     *
-     * @returns {boolean} The result.
-     * @private
-     */
-    isPendingIcon(): boolean {
-        return this.pendingIcon;
-    }
-    /**
-     * Bind the materialized image relationship id after catalog icon
-     * allocation. Patches `v:imagedata/@r:id`.
-     *
-     * @param {string} relationshipId - The relationship id.
-     * @returns {void} Nothing is returned.
-     * @private
-     */
-    resolveIconRelationshipId(relationshipId: string): void {
-        this.imageRelationshipIdValue = relationshipId;
-        this.pendingIcon = false;
-        this.state = withImageDataRelationshipId(this.state, relationshipId);
-    }
-    /**
-     * Mark this object as carrying pending icon/preview media (authoring
-     * path). Bytes live on the catalog registration.
-     *
-     * @returns {void} Nothing is returned.
-     * @private
-     */
-    registerPendingIconMedia(): void {
-        this.pendingIcon = true;
-    }
-    /**
-     *  Pending content type for catalog mirroring.
-     *
-     * @returns {string | undefined} The result.
-     * @private
-     */
-    pendingContentType(): string | undefined {
-        return this.pendingPayload == null ? undefined : this.pendingPayload.contentType;
-    }
-    /**
-     * Look up the owning document's OLE catalog, `undefined` when detached or
-     * the feature was not registered at load (authored documents always have
-     * it because `appendOleObject` resolved one to register the payload).
-     *
-     * @returns {OleObjectCatalog | undefined} The result.
-     * @private
-     */
-    private lookUpCatalog(): OleObjectCatalog | undefined {
-        const document: WordDocument = this.owningDocumentOf();
+
+    private catalog(): OleObjectCatalog | undefined {
+        const document: WordDocument | undefined = this.owningDocument();
         if (document === undefined) {
             return undefined;
         }
         const part: FeaturePartState = document.featurePart(OLE_OBJECT);
         return part instanceof OleObjectCatalog ? part : undefined;
     }
+
     /**
-     * Resolve the owning document through the stored element's host run —
-     * tracked by the module when the leaf was bound to a run (authoring) or
-     * parsed under a catalog-active load. Walks up nothing structural: the
-     * catalog contact point is registered at load/append time (see
-     * `bindHostDocument`).
+     * Document that holds the object, `undefined` while it is detached.
      *
-     * @returns {WordDocument | undefined} The result.
+     * @returns {WordDocument | undefined} The document.
      * @private
      */
-    private owningDocumentOf(): WordDocument | undefined {
-        return hostDocumentOf(this);
+    owningDocument(): WordDocument | undefined {
+        const paragraph: Paragraph | undefined = this.anchoringParagraphValue;
+        if (paragraph === undefined) {
+            return undefined;
+        }
+        try {
+            return paragraph.owningDocument();
+        } catch (error) {
+            return undefined;
+        }
     }
+
     /**
-     * Apply one modeled mutation in a single structural pass (patch-in-place).
-     * Invalid enum values throw `DocxError('content/invalid-ole-object')`;
-     * non-positive sizes likewise.
+     * Ties a loaded picture to the document of the object, so that a clone of it carries the image bytes.
      *
-     * @param {OleDomMutation} mutations - The mutations.
      * @returns {void} Nothing is returned.
      */
-    private mutate(mutations: OleDomMutation): void {
-        let ts330: any;
-        this.state = applyOleDomMutations(this.state, mutations);
-        this.relationshipIdValue = ((ts330 = oleAttributeValue(this.state.oleElement, 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id')), ts330 != null ? ts330 : this.relationshipIdValue);
-    }
-}
-/**
- *  Defensive byte copy (spec: payloadBytes copies on get/set).
- *
- * @param {Uint8Array} bytes - The bytes.
- * @returns {Uint8Array} The result.
- */
-function copyBytes(bytes: Uint8Array): Uint8Array {
-    const out: Uint8Array = new Uint8Array(bytes.byteLength);
-    out.set(bytes);
-    return out;
-}
-/**
- * Replace `@r:id` on the OLE child of a state, cloning once and keeping
- * every other attribute/child byte-identical (materialization-time patch;
- * the attribute exists from authoring with an empty value).
- *
- * @param {OleObjectDomState} state - The state.
- * @param {string} relationshipId - The relationship id.
- * @returns {OleObjectDomState} The result.
- */
-function withRelationshipId(state: OleObjectDomState, relationshipId: string): OleObjectDomState {
-    const R_NAMESPACE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-    const element: OpenXmlElement = state.element;
-    const oleIndex: number = element.children.findIndex((c: OpenXmlChild): c is OpenXmlElement => c.kind === 'element' &&
-        (c === state.oleElement ||
-            (c.namespaceUri === state.oleElement.namespaceUri &&
-                c.localName === state.oleElement.localName)));
-    if (oleIndex < 0) {
-        return state;
-    }
-    // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter or range-checked argument); not a user-controlled property name
-    const ole: OpenXmlChild = element.children[oleIndex];
-    if (ole === undefined || ole.kind !== 'element') {
-        return state;
-    }
-    const attributes: OpenXmlAttribute[] = ole.attributes.map((a: OpenXmlAttribute) => a.namespaceUri === R_NAMESPACE && a.localName === 'id'
-        ? { ...a, value: relationshipId }
-        : a);
-    const nextOle: OpenXmlElement = { ...ole, attributes };
-    const nextElement: OpenXmlElement = {
-        ...element,
-        children: element.children.map((c: OpenXmlChild, i: number) => (i === oleIndex ? nextOle : c))
-    };
-    return { element: nextElement, oleElement: nextOle, wireForm: state.wireForm };
-}
-/** VML namespace for `v:shape` / `v:imagedata` (ECMA-376-4 Part 4). */
-const VML_NAMESPACE_URI: string = 'urn:schemas-microsoft-com:vml';
-/** Relationships namespace used by `r:id` on OLE and imagedata. */
-const R_NAMESPACE_URI: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-/**
- * Read `v:imagedata/@r:id` from a `w:object` element when present
- *
- * @param {OpenXmlElement} objectElement - The object element.
- * @returns {string | undefined} The result.
- */
-function readImageDataRelationshipId(objectElement: OpenXmlElement): string | undefined {
-    for (const child of objectElement.children) {
-        if (child.kind !== 'element' ||
-            child.namespaceUri !== VML_NAMESPACE_URI ||
-            child.localName !== 'shape') {
-            continue;
+    private bindPictureHost(): void {
+        const document: WordDocument | undefined = this.owningDocument();
+        if (document !== undefined && this.olePictureValue !== undefined) {
+            bindCaptionHostDocument(this.olePictureValue, document);
         }
-        for (const shapeChild of child.children) {
-            if (shapeChild.kind !== 'element' ||
-                shapeChild.namespaceUri !== VML_NAMESPACE_URI ||
-                shapeChild.localName !== 'imagedata') {
-                continue;
-            }
-            const id: string = oleAttributeValue(shapeChild, R_NAMESPACE_URI, 'id');
-            if (id !== undefined && id.length > 0) {
-                return id;
+    }
+
+    private loadLinkPath(): void {
+        if (this.linkPathValue !== undefined && this.linkPathValue.length > 0) {
+            return;
+        }
+        const catalog: OleObjectCatalog | undefined = this.catalog();
+        if (catalog !== undefined && this.relationshipIdValue.length > 0 && this.linkTypeValue === OleLinkType.Link) {
+            const target: string | undefined = catalog.targetForRelationship(this.relationshipIdValue);
+            if (target !== undefined) {
+                this.linkPathValue = target.split('file:///').join('');
             }
         }
     }
-    return undefined;
-}
-/**
- * Replace `v:imagedata/@r:id` on the shape child of a state, cloning once
- * and keeping every other attribute/child byte-identical (materialization-
- * time icon patch; the attribute exists from authoring with an empty value
- * when icon bytes were supplied).
- *
- * @param {OleObjectDomState} state - The state.
- * @param {string} relationshipId - The relationship id.
- * @returns {OleObjectDomState} The result.
- */
-function withImageDataRelationshipId(state: OleObjectDomState, relationshipId: string): OleObjectDomState {
-    const element: OpenXmlElement = state.element;
-    let shapeIndex: number = -1;
-    let shape: OpenXmlElement | undefined;
-    for (const [i, child] of element.children.entries()) {
-        if (child !== undefined &&
-            child.kind === 'element' &&
-            child.namespaceUri === VML_NAMESPACE_URI &&
-            child.localName === 'shape') {
-            shapeIndex = i;
-            shape = child;
-            break;
+
+    // ---------------------------------------------------------------------------------------------------------
+    // ParagraphItem / FeatureRunLeaf
+    // ---------------------------------------------------------------------------------------------------------
+
+    /**
+     * @returns {Paragraph | undefined} The paragraph that holds the object.
+     * @private
+     */
+    protected fallbackOwnerParagraph(): Paragraph | undefined {
+        return this.anchoringParagraphValue;
+    }
+
+    /**
+     * Binds the paragraph that holds the object. The object is stored through a run wrapper, so this keeps
+     * {@link OleObject.ownerParagraph} and the document of the object available.
+     *
+     * @param {Paragraph | undefined} paragraph - The paragraph.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    bindAnchoringParagraph(paragraph: Paragraph | undefined): void {
+        this.anchoringParagraphValue = paragraph;
+    }
+
+    /**
+     * Generates the `w:object` element from the state of the object.
+     *
+     * @returns {OpenXmlElement} The element.
+     * @private
+     */
+    toOpenXml(): OpenXmlElement {
+        const picture: Picture | undefined = this.olePictureValue;
+        const source: OleObjectXmlSource = {
+            linkType: this.linkTypeValue,
+            progId: this.objectType,
+            oleStorageName: this.oleStorageNameValue,
+            displayAsIcon: this.displayAsIconValue,
+            updateMode: this.updateModeValue,
+            lockedField: this.lockedFieldValue,
+            linkTypeDescription: this.linkTypeDescriptionValue,
+            fieldCodes: this.fieldCodesValue,
+            relationshipId: this.relationshipIdValue,
+            imageRelationshipId: picture === undefined ? '' : picture.relationshipId,
+            width: picture === undefined ? DEFAULT_SIZE_POINTS : picture.width,
+            height: picture === undefined ? DEFAULT_SIZE_POINTS : picture.height,
+            alternativeText: picture === undefined ? undefined : picture.alternativeText,
+            title: picture === undefined ? undefined : picture.title,
+            shapeId: allocateShapeId(),
+            anchorId: allocateAnchorId()
+        };
+        return buildOleObjectXml(source);
+    }
+
+    /**
+     * Creates the companion items of a parsed object (the paragraph parser adds them after the object): field
+     * code, separator, picture and field end, as DocIO `AddOleObject` does.
+     *
+     * @returns {ParagraphItem[]} The stored items.
+     * @private
+     */
+    createCompanionItems(): ParagraphItem[] {
+        const items: ParagraphItem[] = [this.addFieldCodeText(), this.createFieldSeparator()];
+        if (this.olePictureValue !== undefined) {
+            items.push(new FeatureRunParagraphItem(IMAGES_FEATURE, this.olePictureValue, new WireRunGroup()));
         }
+        items.push(this.createFieldEnd());
+        return items;
     }
-    if (shape === undefined) {
-        return state;
-    }
-    let imageDataIndex: number = -1;
-    let imageData: OpenXmlElement | undefined;
-    for (const [i, child] of shape.children.entries()) {
-        if (child !== undefined &&
-            child.kind === 'element' &&
-            child.namespaceUri === VML_NAMESPACE_URI &&
-            child.localName === 'imagedata') {
-            imageDataIndex = i;
-            imageData = child;
-            break;
-        }
-    }
-    if (imageData === undefined) {
-        return state;
-    }
-    const hasId: boolean = imageData.attributes.some((a: OpenXmlAttribute) => a.namespaceUri === R_NAMESPACE_URI && a.localName === 'id');
-    const attributes: OpenXmlAttribute[] = hasId
-        ? imageData.attributes.map((a: OpenXmlAttribute) => a.namespaceUri === R_NAMESPACE_URI && a.localName === 'id'
-            ? { ...a, value: relationshipId }
-            : a)
-        : [
-            ...imageData.attributes,
-            {
-                namespaceUri: R_NAMESPACE_URI,
-                prefix: 'r',
-                localName: 'id',
-                value: relationshipId
+
+    /**
+     * The companion items of the object, in document order.
+     *
+     * @returns {ParagraphItem[]} The field code, separator, picture and field end that exist.
+     * @private
+     */
+    ownedItems(): ParagraphItem[] {
+        const items: ParagraphItem[] = [];
+        for (const item of [this.fieldCodeValue, this.fieldSeparatorValue, this.olePictureValue, this.fieldEndValue]) {
+            if (item !== undefined) {
+                items.push(item);
             }
-        ];
-    const nextImageData: OpenXmlElement = { ...imageData, attributes };
-    const nextShape: OpenXmlElement = {
-        ...shape,
-        children: shape.children.map((c: OpenXmlChild, i: number) => (i === imageDataIndex ? nextImageData : c))
-    };
-    const nextElement: OpenXmlElement = {
-        ...element,
-        children: element.children.map((c: OpenXmlChild, i: number) => (i === shapeIndex ? nextShape : c))
-    };
-    // oleElement reference stays valid when it is not the shape index.
-    let nextOle: OpenXmlElement = state.oleElement;
-    if (state.oleElement === shape) {
-        nextOle = nextShape;
+        }
+        return items;
     }
-    else {
-        for (const child of nextElement.children) {
-            if (child.kind === 'element' &&
-                child.namespaceUri === state.oleElement.namespaceUri &&
-                child.localName === state.oleElement.localName) {
-                nextOle = child;
-                break;
+
+    /**
+     * Creates a detached copy of the object together with copies of its field code, separator, picture and field
+     * end. The copy has no relationship: it writes its own embedding part (or link) when it is saved. When the
+     * paragraph of the object is cloned, the copy is linked to the cloned items of that paragraph instead.
+     *
+     * @returns {OleObject} The copy.
+     * @public
+     */
+    clone(): OleObject {
+        const copy: OleObject = new OleObject();
+        copy.displayAsIconValue = this.displayAsIconValue;
+        copy.linkTypeValue = this.linkTypeValue;
+        copy.linkPathValue = this.linkPath;
+        copy.objectTypeValue = this.objectTypeValue;
+        copy.oleObjectTypeValue = this.oleObjectTypeValue;
+        copy.nativeDataValue = this.nativeData;
+        copy.containerValue = this.container;
+        copy.packageFileNameValue = this.packageFileNameValue;
+        copy.oleStorageNameValue = this.oleStorageNameValue;
+        copy.updateModeValue = this.updateModeValue;
+        copy.lockedFieldValue = this.lockedFieldValue;
+        copy.linkTypeDescriptionValue = this.linkTypeDescriptionValue;
+        copy.fieldCodesValue = this.fieldCodesValue;
+        copy.fieldCodeValue = this.fieldCodeValue === undefined ? undefined : this.fieldCodeValue.clone();
+        copy.fieldSeparatorValue = this.fieldSeparatorValue === undefined ? undefined : this.fieldSeparatorValue.clone();
+        this.bindPictureHost();
+        copy.olePictureValue = this.olePictureValue === undefined ? undefined : this.olePictureValue.clone();
+        copy.fieldEndValue = this.fieldEndValue === undefined ? undefined : this.fieldEndValue.clone();
+        for (const item of copy.ownedItems()) {
+            item.skipDocxItem = true;
+        }
+        cloneOrigins.set(copy, {
+            code: this.fieldCodeValue, separator: this.fieldSeparatorValue, picture: this.olePictureValue, end: this.fieldEndValue
+        });
+        return copy;
+    }
+
+    /**
+     * Links a clone to the cloned items of its paragraph (DocIO `CloneRelationsTo` / `UpdateOleItemReferences`):
+     * the cloned field code, separator, picture and field end take the place of the copies made by
+     * {@link OleObject.clone}, found by their index in the source paragraph.
+     *
+     * @param {ReadonlyArray<ParagraphItem>} source - The stored items of the source paragraph.
+     * @param {ReadonlyArray<ParagraphItem>} clones - The stored items of the cloned paragraph, same order.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    relinkClonedOwnedItems(source: ReadonlyArray<ParagraphItem>, clones: ReadonlyArray<ParagraphItem>): void {
+        const origin: CloneOrigin | undefined = cloneOrigins.get(this);
+        if (origin === undefined) {
+            return;
+        }
+        cloneOrigins.delete(this);
+        type Finder = (original: ParagraphItem | undefined) => ParagraphItem | undefined;
+        const find: Finder = (original: ParagraphItem | undefined): ParagraphItem | undefined => {
+            if (original === undefined) {
+                return undefined;
             }
+            for (let i: number = 0; i < source.length; i += 1) {
+                if (unwrapLeaf(source[i as number]) === original) {
+                    return unwrapLeaf(clones[i as number]);
+                }
+            }
+            return undefined;
+        };
+        const code: ParagraphItem | undefined = find(origin.code);
+        const separator: ParagraphItem | undefined = find(origin.separator);
+        const picture: ParagraphItem | undefined = find(origin.picture);
+        const end: ParagraphItem | undefined = find(origin.end);
+        if (code instanceof TextRange) {
+            this.fieldCodeValue = code;
+        }
+        if (separator instanceof FieldMark) {
+            this.fieldSeparatorValue = separator;
+        }
+        if (picture instanceof Picture) {
+            this.olePictureValue = picture;
+        }
+        if (end instanceof FieldMark) {
+            this.fieldEndValue = end;
+        }
+        for (const item of this.ownedItems()) {
+            item.skipDocxItem = true;
         }
     }
-    return { element: nextElement, oleElement: nextOle, wireForm: state.wireForm };
+
+    /**
+     * Drops the package data of the object and of its picture when the object leaves a paragraph (DocIO
+     * `WOleObject.Detach`): the embedded part or external link, its relationship and content-type override, and
+     * the media of the picture.
+     *
+     * @param {WordDocument | undefined} document - The document the object was removed from.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    releaseOwnedItems(document: WordDocument | undefined): void {
+        if (document === undefined) {
+            return;
+        }
+        const part: FeaturePartState = document.featurePart(OLE_OBJECT);
+        const catalog: OleObjectCatalog | undefined = part instanceof OleObjectCatalog ? part : undefined;
+        if (this.relationshipIdValue.length > 0) {
+            // Keep the data so that the object can be added again; it then writes a part of its own.
+            this.nativeDataValue = this.nativeData;
+            this.containerValue = this.container;
+            this.linkPathValue = this.linkPath;
+            if (catalog !== undefined) {
+                catalog.removeEntry(this.relationshipIdValue);
+            }
+            this.relationshipIdValue = '';
+        }
+        const picture: Picture | undefined = this.olePictureValue;
+        if (picture !== undefined) {
+            const images: ReturnType<typeof imagesFor> = imagesFor(document);
+            if (picture.isPendingRelationship()) {
+                images.discardPendingImage(picture);
+            } else {
+                const relationshipId: string = picture.relationshipId;
+                // The media part is shared by pictures with identical bytes: keep it while another picture uses it.
+                let shared: boolean = false;
+                visitParagraphsInDocumentOrder(document, (paragraph: Paragraph): void => {
+                    for (const other of picturesInParagraph(paragraph)) {
+                        if (other !== picture && other.relationshipId === relationshipId) {
+                            shared = true;
+                        }
+                    }
+                });
+                if (!shared) {
+                    images.removeEntry(relationshipId);
+                }
+            }
+        }
+        this.anchoringParagraphValue = undefined;
+    }
+
+    /**
+     * Builds the object from the parsed `w:object` content.
+     *
+     * @param {OleObjectXmlData} data - The data.
+     * @returns {OleObject} The object.
+     * @private
+     */
+    static fromXmlData(data: OleObjectXmlData): OleObject {
+        const object: OleObject = new OleObject();
+        object.linkTypeValue = data.linkType;
+        if (data.progId !== undefined && data.progId.length > 0) {
+            object.objectType = data.progId;
+        }
+        if (data.oleStorageName !== undefined && data.oleStorageName.length > 0) {
+            object.oleStorageNameValue = data.oleStorageName;
+        }
+        // DocIO: the icon is the default, `DrawAspect="Content"` clears it.
+        object.displayAsIconValue = data.displayAsIcon === undefined ? true : data.displayAsIcon;
+        if (data.updateMode !== undefined) {
+            object.updateModeValue = data.updateMode;
+        }
+        object.lockedFieldValue = data.lockedField;
+        object.linkTypeDescriptionValue = data.linkTypeDescription;
+        object.fieldCodesValue = data.fieldCodes;
+        object.relationshipIdValue = data.relationshipId === undefined ? '' : data.relationshipId;
+        object.linkPathValue = undefined;
+        const picture: Picture = new Picture({
+            relationshipId: data.imageRelationshipId === undefined ? '' : data.imageRelationshipId,
+            width: data.width === undefined ? DEFAULT_SIZE_POINTS : data.width,
+            height: data.height === undefined ? DEFAULT_SIZE_POINTS : data.height,
+            ...(data.alternativeText === undefined ? {} : { description: data.alternativeText }),
+            ...(data.title === undefined ? {} : { title: data.title })
+        });
+        object.setOlePicture(picture);
+        return object;
+    }
 }
+
 /**
- * Host-document contact point for OLE leaves. Authored leaves bind their
- * owning document at append; loaded leaves bind during body parse while the
- * document's feature parts are visible (module-level WeakMap, keyed by the
- * leaf instance).
- */
-const hostDocuments: WeakMap<OleObject, WordDocument> = new WeakMap<OleObject, WordDocument>();
-/**
- *   Bind a leaf to its owning document (load + authoring paths).
+ * The relationship target of a link path (DocIO: spaces are escaped and a `file:///` scheme is added).
  *
- * @param {OleObject} object - The object.
- * @param {WordDocument} document - The document.
- * @returns {void} Nothing is returned.
- * @private
+ * @param {string} path - The link path.
+ * @returns {string} The target.
  */
-function bindHostDocument(object: OleObject, document: WordDocument): void {
-    hostDocuments.set(object, document);
+function toLinkTarget(path: string): string {
+    const escaped: string = path.split(' ').join('%20');
+    return escaped.length > 0 && escaped.indexOf('file:///') === -1 ? 'file:///' + escaped : escaped;
 }
-/**
- *   Host document of a leaf, when bound.
- *
- * @param {OleObject} object - The object.
- * @returns {WordDocument | undefined} The result.
- * @private
- */
-function hostDocumentOf(object: OleObject): WordDocument | undefined {
-    return hostDocuments.get(object);
-}
+
 function parseOleObject(element: OpenXmlElement): OleObject | undefined {
     if (!isWml(element, 'object')) {
         return undefined;
     }
-    const resolved: { oleElement: OpenXmlElement; wireForm: OleWireForm; } = resolveOleChild(element);
-    if (resolved === undefined) {
-        return undefined;
-    }
-    return new OleObject(element, resolved.oleElement);
+    const data: OleObjectXmlData | undefined = readOleObjectXml(element);
+    return data === undefined ? undefined : OleObject.fromXmlData(data);
 }
-let registered: boolean = false;
+
 /**
- *   Test hook
+ * Checks that every relationship id an OLE object writes (`o:OLEObject/@r:id`, `v:imagedata/@r:id`) resolves to a part
+ * or an external link of the package, so that a dangling id never reaches the saved document.
+ *
+ * @param {WordDocument} document - The document.
+ * @param {OleObjectCatalog} catalog - The OLE catalog.
+ * @param {ReadonlyArray<OleObject>} objects - The objects of the document.
+ * @returns {void} Nothing is returned.
+ * @throws DocxError `content/invalid-ole-object` for an unresolved relationship.
+ * @private
+ */
+export function validateOleRelationships(document: WordDocument, catalog: OleObjectCatalog, objects: ReadonlyArray<OleObject>): void {
+    for (const object of objects) {
+        const id: string = object.relationshipId;
+        if (object.isPendingRelationship()) {
+            throw new DocxError('content/invalid-ole-object', 'OLE object has data but no relationship was written for it');
+        }
+        if (id.length > 0 && catalog.bytesForRelationship(id) === undefined && catalog.targetForRelationship(id) === undefined) {
+            throw new DocxError('content/invalid-ole-object', `OLE relationship ${id} does not resolve to a package part or link`);
+        }
+        const picture: Picture | undefined = object.olePicture;
+        if (picture !== undefined && picture.relationshipId.length > 0
+            && imagesFor(document).bytesForRelationship(picture.relationshipId) === undefined) {
+            throw new DocxError('content/invalid-ole-object', `OLE picture relationship ${picture.relationshipId} does not resolve to an image part`);
+        }
+    }
+}
+
+let registered: boolean = false;
+
+/**
+ * Test hook
  *
  * @returns {void} Nothing is returned.
  * @private
@@ -790,6 +996,7 @@ let registered: boolean = false;
 export function resetOleObjectFeatureForTests(): void {
     registered = false;
 }
+
 /**
  * Register the OLE-object run-leaf handler. Idempotent.
  *
@@ -804,7 +1011,7 @@ export function registerOleObjectFeature(): void {
     registerFeature({ id: OLE_OBJECT });
     registerFeatureMultiPartHandler({
         featureId: OLE_OBJECT,
-        relationshipTypes: [OLE_OBJECT_RELATIONSHIP_TYPE],
+        relationshipTypes: [OLE_OBJECT_RELATIONSHIP_TYPE, PACKAGE_RELATIONSHIP_TYPE],
         loadParts(pkg: OpcPackage, ctx: FeatureMultiPartLoadContext): OleObjectCatalog {
             return loadOleObjectCatalog(pkg, ctx.mainPartName);
         }
@@ -814,7 +1021,9 @@ export function registerOleObjectFeature(): void {
         materialize(document: WordDocument): void {
             const part: FeaturePartState = document.featurePart(OLE_OBJECT);
             if (part instanceof OleObjectCatalog) {
-                part.materializePending(document, oleObjectsInDocument(document));
+                const objects: ReadonlyArray<OleObject> = oleObjectsInDocument(document);
+                part.materializePending(document, objects);
+                validateOleRelationships(document, part, objects);
             }
         }
     });
@@ -824,39 +1033,38 @@ export function registerOleObjectFeature(): void {
         tryParse: parseOleObject
     });
 }
+
 /**
- * Whether a run leaf is a modeled OLE object from this module.
+ * Whether a paragraph item is an OLE object.
  *
  * @param {ParagraphItem} item - The item.
- * @returns {Object} The result.
+ * @returns {boolean} The result.
  * @private
  */
-export function isOleObjectLeaf(item: ParagraphItem): item is FeatureRunParagraphItem & { value: OleObject } {
-    return item instanceof FeatureRunParagraphItem && item.featureId === OLE_OBJECT && item.value instanceof OleObject;
+export function isOleObjectLeaf(item: ParagraphItem): item is OleObject {
+    return item instanceof OleObject;
 }
-function oleObjectsFromLeaves(items: ReadonlyArray<ParagraphItem>): OleObject[] {
-    const found: OleObject[] = [];
-    for (const item of items) {
-        if (isOleObjectLeaf(item)) {
-            found.push(item.value);
-        }
-    }
-    return found;
-}
+
 /**
- * OLE objects in a paragraph, in document order. Also refreshes the
- * host-document binding used by {@link OleObject.payloadBytes}.
+ * OLE objects in a paragraph, in document order.
  *
  * @param {Paragraph} paragraph - The paragraph.
  * @returns {ReadonlyArray<OleObject>} The result.
  * @private
  */
 export function oleObjectsInParagraph(paragraph: Paragraph): ReadonlyArray<OleObject> {
-    return oleObjectsFromLeaves(paragraph.items.toArray());
+    const found: OleObject[] = [];
+    for (const item of paragraph.items.toArray()) {
+        if (item instanceof OleObject) {
+            item.bindAnchoringParagraph(paragraph);
+            found.push(item);
+        }
+    }
+    return found;
 }
+
 /**
- * OLE objects in the Main Document body, in document order. Also refreshes
- * the host-document binding used by {@link OleObject.payloadBytes}.
+ * OLE objects of the Main Document body (tables included), in document order.
  *
  * @param {WordDocument} document - The document.
  * @returns {ReadonlyArray<OleObject>} The result.
@@ -864,700 +1072,133 @@ export function oleObjectsInParagraph(paragraph: Paragraph): ReadonlyArray<OleOb
  */
 export function oleObjectsInDocument(document: WordDocument): ReadonlyArray<OleObject> {
     const found: OleObject[] = [];
-    for (const block of document.listBlocks()) {
-        if (block.type !== 'paragraph') {
-            continue;
-        }
-        for (const object of oleObjectsInParagraph(block.paragraph)) {
-            bindHostDocument(object, document);
-            found.push(object);
-        }
-    }
+    visitParagraphsInDocumentOrder(document, (paragraph: Paragraph): void => {
+        found.push(...oleObjectsInParagraph(paragraph));
+    });
     return found;
 }
-// ---------------------------------------------------------------------------
-// Authoring: appendOleObject embed path
-// ---------------------------------------------------------------------------
-/** ObjectID upper bound ([MS-OI29500] §2.1.1834: `_<0..2147483647>`). */
-const OBJECT_ID_MAX: number = 2147483647;
-/** Shape id counter (module-local; Word uses `_x0000_i1026`-style tokens). */
-let nextShapeIndex: number = 1026;
-/** Anchor id counter (`w14:anchorId`, drawing-module precedent). */
-let nextAnchorId: number = 0x5fe19563;
+
 /**
- * Options for {@link Paragraph.appendOleObject}.
- *
- * Provide **either** embed payload bytes (`bytes`) **or** a link target
- * (`linkTarget` / `linkType: 'link'`). Link-only fields (`updateMode`,
- * `lockedField`, `fieldCodes`) reject on the embed path with
- * `content/invalid-ole-object` (mirrors `CT_ObjectEmbed` vs `CT_ObjectLink`).
- *
- * @private
- */
-export interface AppendOleObjectOptions {
-    /**
-     * Programmatic identifier of the object — the `@ProgID` token Word
-     * writes, e.g. `'Excel.Sheet.12'`, `'Word.WordDocument.12'`,
-     * `'Acrobat.WordDocument.DC'`. Required and non-empty.
-     */
-    readonly progId: string;
-    /**
-     * Opaque payload bytes for the embedded object (an OLE compound storage,
-     * an `.xlsx`/`.docx`/`.pdf` byte stream, …). Required and non-empty for
-     * the embed path. The library stores these bytes verbatim and never
-     * parses, decompresses, inspects, activates, or launches them. Must not
-     * be combined with a link target.
-     */
-    readonly bytes?: Uint8Array;
-    /**
-     * Connection kind. Defaults to embed when `bytes` is supplied, or link
-     * when `linkTarget` is supplied. Explicit `link` requires a non-empty
-     * `linkTarget`; explicit `embed` rejects link-only fields.
-     */
-    readonly linkType?: OleLinkType;
-    /**
-     * External link target path/URI string stored verbatim on a Main-WordDocument
-     * oleObject relationship with `TargetMode="External"`. Required for the
-     * link path. **Never fetched, resolved, probed, or opened** by this
-     * library (`.agent/policies/security.md`).
-     */
-    readonly linkTarget?: string;
-    /**
-     * Link refresh mode (`Always` | `OnCall`). Defaults to
-     * {@link OleUpdateMode.Always} for links. Rejected on the embed path.
-     */
-    readonly updateMode?: OleUpdateMode;
-    /**
-     * Whether the LINK field is locked (`o:LockedField`). Link path only.
-     */
-    readonly lockedField?: boolean;
-    /**
-     * LINK field switches stored verbatim (e.g. `'\f 0'`); never interpreted.
-     * Link path only (ECMA-376-1 §17.16.5.32).
-     */
-    readonly fieldCodes?: string;
-    /**
-     * Optional open-string `o:LinkType` child (e.g. `'EnhancedMetaFile'`).
-     * Link path only; stored verbatim.
-     */
-    readonly linkTypeDescription?: string;
-    /**
-     * Placeholder width (`w:object/@w:dxaOrig` + `v:shape` style).
-     *
-     * @defaultValue 1 inch
-     */
-    readonly width?: number;
-    /**
-     * Placeholder height (`w:object/@w:dyaOrig` + `v:shape` style).
-     *
-     * @defaultValue 1 inch
-     */
-    readonly height?: number;
-    /**
-     * Display a placeholder icon instead of the object content
-     * (`@DrawAspect` `Icon` vs `Content`). The library never renders icons;
-     * with no icon bytes Word re-renders the placeholder on open
-     * (program GO decision Q3). Product reference XML for linked icons
-     * commonly uses `Icon`.
-     *
-     * @defaultValue `false` (content)
-     */
-    readonly displayAsIcon?: boolean;
-    /**
-     * Alternative text (`v:shape/@alt`), e.g. a friendly object name.
-     */
-    readonly name?: string;
-    /**
-     * Extended description stored as `v:shape/@title` (and on
-     * `v:imagedata/@o:title` when {@link iconBytes} is supplied).
-     */
-    readonly description?: string;
-    /**
-     * Icon/preview image bytes. Must sniff as PNG or JPEG
-     * (`image/png` / `image/jpeg`). When set, the library writes a media
-     * part under `/word/media/`, an image relationship, and
-     * `v:imagedata/@r:id` (ECMA-376-4 §19.2.2.20; ECMA-376-1 §15.2.14).
-     * Does **not** by itself force `@DrawAspect="Icon"` — use
-     * {@link displayAsIcon} for that (program GO Q3). Empty or non-image
-     * bytes throw `content/invalid-ole-object`. Never rendered or executed.
-     */
-    readonly iconBytes?: Uint8Array;
-    /**
-     * Content type for the embedding part. Omit for the default
-     * `application/vnd.openxmlformats-officedocument.oleObject` (ECMA-376-1
-     * §15.2.10 permits any content type). Embed path only; ignored for links
-     * (no part is created). The value is stored as given; the library does
-     * not verify it against the bytes.
-     */
-    readonly contentType?: string;
-}
-/**
- * Shared modeled fields after authoring-option validation.
- */
-interface ResolvedAuthoringCommon {
-    readonly progId: string;
-    /** Placeholder width in points (serialized to twips at the wire boundary). */
-    readonly width: number;
-    /** Placeholder height in points (serialized to twips at the wire boundary). */
-    readonly height: number;
-    readonly drawAspect: OleDrawAspect;
-    readonly name: string | undefined;
-    readonly description: string | undefined;
-    /** Sniffed icon bytes when {@link AppendOleObjectOptions.iconBytes} set. */
-    readonly iconBytes: Uint8Array | undefined;
-    /** PNG/JPEG content type paired with {@link iconBytes}. */
-    readonly iconContentType: ImageType | undefined;
-}
-/**
- * Validated embed authoring inputs (payload bytes + optional Override type).
- */
-interface ResolvedEmbedAuthoringInput extends ResolvedAuthoringCommon {
-    readonly kind: 'embed';
-    readonly bytes: Uint8Array;
-    readonly contentType: string;
-}
-/**
- * Validated link authoring inputs (external target string + CT_ObjectLink
- * / CT_OLEObject optional children). No part / no ObjectID.
- */
-interface ResolvedLinkAuthoringInput extends ResolvedAuthoringCommon {
-    readonly kind: 'link';
-    readonly linkTarget: string;
-    readonly updateMode: OleUpdateMode;
-    readonly lockedField: boolean | undefined;
-    readonly fieldCodes: string | undefined;
-    readonly linkTypeDescription: string | undefined;
-}
-/**
- * Validated authoring inputs. Embed carries payload bytes; link carries an
- * external target string and optional CT_ObjectLink / CT_OLEObject fields.
- */
-type ResolvedAuthoringInput = ResolvedEmbedAuthoringInput | ResolvedLinkAuthoringInput;
-/**
- * Validate one authoring option set and resolve the modeled values.
- *
- * @param {AppendOleObjectOptions} options - The options.
- * @returns {ResolvedAuthoringInput} The result.
- * @throws DocxError `content/invalid-ole-object` on any invalid input
- * (missing/empty `progId`, missing payload/target, link-only fields on
- * embed, non-positive size, non-finite numbers).
- */
-function resolveAuthoringInput(options: AppendOleObjectOptions): ResolvedAuthoringInput {
-    const progId: string = options.progId;
-    if (typeof progId !== 'string' || progId.length === 0) {
-        throw new DocxError('content/invalid-ole-object', 'appendOleObject requires a non-empty progId (e.g. "Excel.Sheet.12")');
-    }
-    const hasBytes: boolean = options.bytes !== undefined;
-    const hasLinkTarget: boolean = typeof options.linkTarget === 'string' && options.linkTarget.length > 0;
-    const linkOnlySupplied: boolean = options.updateMode !== undefined ||
-        options.lockedField !== undefined ||
-        options.fieldCodes !== undefined ||
-        options.linkTypeDescription !== undefined;
-    let kind: 'embed' | 'link';
-    if (options.linkType === OleLinkType.Link) {
-        kind = 'link';
-    }
-    else if (options.linkType === OleLinkType.Embed) {
-        kind = 'embed';
-    }
-    else if (hasLinkTarget && !hasBytes) {
-        kind = 'link';
-    }
-    else {
-        kind = 'embed';
-    }
-    if (kind === 'embed' && linkOnlySupplied) {
-        throw new DocxError('content/invalid-ole-object', 'updateMode, lockedField, fieldCodes, and linkTypeDescription apply only to linked OLE objects');
-    }
-    if (kind === 'embed' && hasLinkTarget) {
-        throw new DocxError('content/invalid-ole-object', 'linkTarget applies only to linked OLE objects');
-    }
-    if (kind === 'link' && hasBytes) {
-        throw new DocxError('content/invalid-ole-object', 'payload bytes apply only to embedded OLE objects; linked objects store an external target string only');
-    }
-    const width: number = positivePointsOrThrow('width', options.width != null ? options.width : 72);
-    const height: number = positivePointsOrThrow('height', options.height != null ? options.height : 72);
-    // DrawAspect follows displayAsIcon only (program GO Q3) — iconBytes alone
-    // never forces Icon.
-    const drawAspect: OleDrawAspect = options.displayAsIcon === true ? OleDrawAspect.Icon : OleDrawAspect.Content;
-    let iconBytes: Uint8Array | undefined;
-    let iconContentType: ImageType | undefined;
-    if (options.iconBytes !== undefined) {
-        const rawIcon: Uint8Array = options.iconBytes;
-        if (!(rawIcon instanceof Uint8Array) || rawIcon.byteLength === 0) {
-            throw new DocxError('content/invalid-ole-object', 'appendOleObject iconBytes must be a non-empty PNG or JPEG byte sequence');
-        }
-        const sniffed: ImageType = sniffImageContentType(rawIcon);
-        if (sniffed === undefined) {
-            throw new DocxError('content/invalid-ole-object', 'appendOleObject iconBytes must sniff as image/png or image/jpeg');
-        }
-        iconBytes = copyBytes(rawIcon);
-        iconContentType = sniffed;
-    }
-    const common: ResolvedAuthoringCommon = {
-        progId,
-        width,
-        height,
-        drawAspect,
-        name: options.name,
-        description: options.description,
-        iconBytes,
-        iconContentType
-    };
-    if (kind === 'link') {
-        const linkTarget: string = options.linkTarget;
-        if (typeof linkTarget !== 'string' || linkTarget.length === 0) {
-            throw new DocxError('content/invalid-ole-object', 'appendOleObject link path requires a non-empty linkTarget string');
-        }
-        // Typed as OleUpdateMode; only Always | OnCall are valid public values.
-        const updateMode: OleUpdateMode = options.updateMode === OleUpdateMode.OnCall
-            ? OleUpdateMode.OnCall
-            : OleUpdateMode.Always;
-        return {
-            kind: 'link',
-            ...common,
-            linkTarget,
-            updateMode,
-            lockedField: options.lockedField,
-            fieldCodes: options.fieldCodes,
-            linkTypeDescription: options.linkTypeDescription
-        };
-    }
-    const bytes: Uint8Array = options.bytes;
-    if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) {
-        throw new DocxError('content/invalid-ole-object', 'appendOleObject embed requires non-empty bytes for the embedded object');
-    }
-    return {
-        kind: 'embed',
-        ...common,
-        bytes,
-        contentType: options.contentType != null ? options.contentType : OLE_OBJECT_DEFAULT_CONTENT_TYPE
-    };
-}
-/**
- *  Validate a positive finite point measure for authoring (wire convert later).
- *
- * @param {string} name - The name.
- * @param {number} value - The value.
- * @returns {number} The result.
- */
-function positivePointsOrThrow(name: string, value: number): number {
-    const asNumber: number = value as unknown as number;
-    if (typeof asNumber !== 'number' || !Number.isFinite(asNumber)) {
-        throw new DocxError('content/invalid-ole-object', `OleObject ${name} must be a finite point value`);
-    }
-    if (asNumber < 0) {
-        throw new DocxError('content/invalid-ole-object', `OleObject ${name} must be a positive point value`);
-    }
-    // Reject values that would serialize to a non-positive twips measure.
-    if (pointToTwips(value) <= 0) {
-        throw new DocxError('content/invalid-ole-object', `OleObject ${name} must be a positive point value`);
-    }
-    return value;
-}
-/**
- *  Next `_<0..2147483647>` ObjectID ([MS-OI29500] §2.1.1834 format).
- *
- * @returns {string} The result.
- */
-function allocateObjectId(): string {
-    // Deterministic-per-process counter in the Word format; Office regenerates
-    // this value on every save, so stability across runs is not required.
-    nextObjectIdValue = (nextObjectIdValue + 1) % (OBJECT_ID_MAX + 1);
-    return `_${String(nextObjectIdValue)}`;
-}
-let nextObjectIdValue: number = 1850929220 % OBJECT_ID_MAX;
-/**
- *  Next `_x0000_i{N}` shape id token (Word's conventional VML naming).
- *
- * @returns {string} The result.
- */
-function allocateShapeId(): string {
-    const id: string = `_x0000_i${String(nextShapeIndex)}`;
-    nextShapeIndex += 1;
-    return id;
-}
-/**
- *  Next `w14:anchorId` token (8 uppercase hex digits, drawing precedent).
- *
- * @returns {string} The result.
- */
-function allocateAnchorId(): string {
-    nextAnchorId = (nextAnchorId + 1) % 0xffffffff;
-    const hex: string = nextAnchorId.toString(16).toUpperCase();
-    return hex.length >= 8 ? hex : new Array(8 - hex.length + 1).join('0') + hex;
-}
-/**
- *  `style="width:{pt}pt;height:{pt}pt"` for the authored `v:shape` (points in, points out).
- *
- * @param {number} widthPoints - The width points.
- * @param {number} heightPoints - The height points.
- * @returns {string} The result.
- */
-function shapeStyle(widthPoints: number, heightPoints: number): string {
-    return `width:${formatPointsForStyle(widthPoints)}pt;height:${formatPointsForStyle(heightPoints)}pt`;
-}
-/**
- *  Points → VML style number text (2-decimal round, drop trailing .0).
- *
- * @param {number} points - The points.
- * @returns {string} The result.
- */
-function formatPointsForStyle(points: number): string {
-    const rounded: number = Math.round(points * 100) / 100;
-    return Number.isInteger(rounded) ? String(rounded) : String(rounded);
-}
-/**
- *  Element in a namespace with a prefix.
- *
- * @param {string} namespaceUri - The namespace uri.
- * @param {string} prefix - The prefix.
- * @param {string} localName - The local name.
- * @param {ReadonlyArray<OpenXmlAttribute>} attributes - The attributes.
- * @param {*} children - The children.
- * @param {ReadonlyArray<NamespaceDeclaration>} namespaceDeclarations - The namespace declarations.
- * @returns {OpenXmlElement} The result.
- */
-function el(namespaceUri: string, prefix: string, localName: string, attributes: ReadonlyArray<OpenXmlAttribute>, children: ReadonlyArray<OpenXmlElement['children'][number]> = [], namespaceDeclarations: ReadonlyArray<NamespaceDeclaration> = []): OpenXmlElement {
-    return {
-        kind: 'element',
-        namespaceUri,
-        prefix,
-        localName,
-        attributes,
-        namespaceDeclarations: [...namespaceDeclarations],
-        children
-    };
-}
-/**
- * Build the authored `w:object` subtree per the ECMA-376-4 §19.2.2.20
- * example-2 template (program GO decision Q2: always the VML
- * `o:OLEObject` form — Word's current output):
- *
- * ```xml
- * <w:object w:dxaOrig="…" w:dyaOrig="…" w14:anchorId="…">
- *   <v:shape id="_x0000_iNNNN" type="#_x0000_t75" style="width:…pt;height:…pt"
- *            o:ole="" alt="…">
- *     <v:imagedata/>  <!-- only when icon bytes exist -->
- *   </v:shape>
- *   <o:OLEObject Type="Embed|Link" ProgID="…" ShapeID="…" DrawAspect="…"
- *                [UpdateMode="Always|OnCall"] [ObjectID="_…"] r:id="rIdN">
- *     [o:LinkType][o:LockedField][o:FieldCodes]  <!-- link children order -->
- *   </o:OLEObject>
- * </w:object>
- * ```
- *
- * `ShapeID` is shared between `v:shape/@id` and `o:OLEObject/@ShapeID`;
- * the placeholder shape carries the `o:ole=""` marker. Embeds carry the
- * Office-required minimum attribute set (`r:id`/`ObjectID`/`ProgID`/
- * `ShapeID`, [MS-OI29500] §2.1.1834). Links omit `ObjectID` (same clause —
- * unsupported on linked objects) and emit required `UpdateMode`. `r:id` is
- * empty here and written at materialization.
- *
- * @param {ResolvedAuthoringInput} resolved - The resolved.
- * @returns {Object} The result.
- */
-function buildAuthoredOleObjectElement(resolved: ResolvedAuthoringInput): {
-    element: OpenXmlElement;
-    oleElement: OpenXmlElement;
-    shapeId: string;
-} {
-    const shapeId: string = allocateShapeId();
-    const VML_NAMESPACE: string = 'urn:schemas-microsoft-com:vml';
-    const W14_NAMESPACE: string = 'http://schemas.microsoft.com/office/word/2010/wordml';
-    const R_NAMESPACE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-    // TS 3.3 does not narrow discriminated unions through a boolean local.
-    const shapeAttributes: OpenXmlAttribute[] = [
-        { namespaceUri: '', prefix: '', localName: 'id', value: shapeId },
-        { namespaceUri: '', prefix: '', localName: 'type', value: '#_x0000_t75' },
-        {
-            namespaceUri: '',
-            prefix: '',
-            localName: 'style',
-            value: shapeStyle(resolved.width, resolved.height)
-        },
-        // The OLE placeholder marker (§19.2.2.20 example 2: `o:ole=""`).
-        { namespaceUri: OFFICE_OLE_NAMESPACE, prefix: 'o', localName: 'ole', value: '' }
-    ];
-    if (resolved.name !== undefined) {
-        shapeAttributes.push({ namespaceUri: '', prefix: '', localName: 'alt', value: resolved.name });
-    }
-    if (resolved.description !== undefined) {
-        shapeAttributes.push({
-            namespaceUri: '',
-            prefix: '',
-            localName: 'title',
-            value: resolved.description
-        });
-    }
-    // v:imagedata only when icon bytes exist (ECMA-376-4 §19.2.2.20).
-    // r:id is empty here and patched at materialization (same pattern as OLE r:id).
-    const shapeChildren: OpenXmlElement[] = [];
-    if (resolved.iconBytes !== undefined && resolved.iconContentType !== undefined) {
-        const imageDataAttributes: OpenXmlAttribute[] = [
-            { namespaceUri: R_NAMESPACE, prefix: 'r', localName: 'id', value: '' }
-        ];
-        if (resolved.description !== undefined) {
-            imageDataAttributes.push({
-                namespaceUri: OFFICE_OLE_NAMESPACE,
-                prefix: 'o',
-                localName: 'title',
-                value: resolved.description
-            });
-        }
-        shapeChildren.push(el(VML_NAMESPACE, 'v', 'imagedata', imageDataAttributes));
-    }
-    const shape: OpenXmlElement = el(VML_NAMESPACE, 'v', 'shape', shapeAttributes, shapeChildren);
-    // o:OLEObject attributes in schema declaration order: Type, ProgID,
-    // ShapeID, DrawAspect, ObjectID (embed), UpdateMode (link), r:id.
-    const oleAttributes: OpenXmlAttribute[] = [
-        { namespaceUri: '', prefix: '', localName: 'Type', value: resolved.kind === 'link' ? 'Link' : 'Embed' },
-        { namespaceUri: '', prefix: '', localName: 'ProgID', value: resolved.progId },
-        { namespaceUri: '', prefix: '', localName: 'ShapeID', value: shapeId },
-        {
-            namespaceUri: '',
-            prefix: '',
-            localName: 'DrawAspect',
-            value: resolved.drawAspect === OleDrawAspect.Icon ? 'Icon' : 'Content'
-        }
-    ];
-    if (resolved.kind === 'link') {
-        // CT_ObjectLink / CT_OLEObject required UpdateMode on linked objects.
-        oleAttributes.push({
-            namespaceUri: '',
-            prefix: '',
-            localName: 'UpdateMode',
-            value: resolved.updateMode === OleUpdateMode.OnCall ? 'OnCall' : 'Always'
-        });
-    }
-    else {
-        // ObjectID is embed-only ([MS-OI29500] §2.1.1834 — unsupported on links).
-        oleAttributes.push({
-            namespaceUri: '',
-            prefix: '',
-            localName: 'ObjectID',
-            value: allocateObjectId()
-        });
-    }
-    oleAttributes.push({ namespaceUri: R_NAMESPACE, prefix: 'r', localName: 'id', value: '' });
-    // Office children in CT_OLEObject sequence: LinkType → LockedField → FieldCodes.
-    const oleChildren: OpenXmlElement[] = [];
-    if (resolved.kind === 'link') {
-        if (typeof resolved.linkTypeDescription === 'string') {
-            oleChildren.push(el(OFFICE_OLE_NAMESPACE, 'o', 'LinkType', [], [
-                { kind: 'text', value: resolved.linkTypeDescription }
-            ]));
-        }
-        if (resolved.lockedField !== undefined) {
-            oleChildren.push(el(OFFICE_OLE_NAMESPACE, 'o', 'LockedField', [], [
-                { kind: 'text', value: resolved.lockedField ? 't' : 'f' }
-            ]));
-        }
-        if (typeof resolved.fieldCodes === 'string') {
-            oleChildren.push(el(OFFICE_OLE_NAMESPACE, 'o', 'FieldCodes', [], [
-                { kind: 'text', value: resolved.fieldCodes }
-            ]));
-        }
-    }
-    const oleElement: OpenXmlElement = el(OFFICE_OLE_NAMESPACE, 'o', 'OLEObject', oleAttributes, oleChildren);
-    const element: OpenXmlElement = el(WML_TRANSITIONAL, 'w', 'object', [
-        {
-            namespaceUri: WML_TRANSITIONAL,
-            prefix: 'w',
-            localName: 'dxaOrig',
-            value: String(pointToTwips(resolved.width))
-        },
-        {
-            namespaceUri: WML_TRANSITIONAL,
-            prefix: 'w',
-            localName: 'dyaOrig',
-            value: String(pointToTwips(resolved.height))
-        },
-        {
-            namespaceUri: W14_NAMESPACE,
-            prefix: 'w14',
-            localName: 'anchorId',
-            value: allocateAnchorId()
-        }
-    ], [shape, oleElement],
-        // The authored tree declares the namespaces it uses (Word writes these
-        // on the root; a local declaration keeps the subtree well-formed when
-        // the host document lacks them).
-                                       [
-                                           { prefix: 'w14', namespaceUri: W14_NAMESPACE },
-                                           { prefix: 'v', namespaceUri: VML_NAMESPACE },
-                                           { prefix: 'o', namespaceUri: OFFICE_OLE_NAMESPACE },
-                                           { prefix: 'r', namespaceUri: R_NAMESPACE }
-                                       ]);
-    return { element, oleElement, shapeId };
-}
-/** Transitional WML namespace (local constant to avoid a core cycle). */
-const WML_TRANSITIONAL: string = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-/**
- * Resolve the owning document's OLE catalog for authoring.
+ * Author one OLE object and append it to the paragraph, following DocIO `WParagraph.AppendOleObject`: the object
+ * is created and inserted, then gets its picture, link type, type, container and field structure (field code,
+ * separator, picture, field end), all as items of the paragraph.
  *
  * @param {Paragraph} paragraph - The paragraph.
- * @returns {OleObjectCatalog} The result.
- * @throws DocxError `feature/not-registered` when the OLE module was not
- * registered before the document was loaded/created (authored path is
- * impossible without the catalog).
+ * @param {Uint8Array} bytes - The bytes of the file.
+ * @param {Picture} picture - The picture of the object; the object takes it over.
+ * @param {OleObjectType | string | OleLinkType} typeExtensionOrLink - The object type, the file extension of a
+ * package, or the link type.
+ * @returns {OleObject} The new object.
+ * @throws DocxError `content/invalid-ole-object` for empty bytes, a missing picture or the package type.
+ * @throws DocxError `feature/not-registered` when the module was not registered before the document was loaded.
+ * @private
  */
-function catalogForAuthoring(paragraph: Paragraph): OleObjectCatalog {
+export function appendOleObjectToParagraph(
+    paragraph: Paragraph,
+    bytes: Uint8Array,
+    picture: Picture,
+    typeExtensionOrLink: OleObjectType | string | OleLinkType
+): OleObject {
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) {
+        throw new DocxError('content/invalid-ole-object', 'appendOleObject requires non-empty bytes for the OLE object');
+    }
+    if (!(picture instanceof Picture)) {
+        throw new DocxError('content/invalid-ole-object', 'appendOleObject requires a Picture for the OLE object');
+    }
     const document: WordDocument = paragraph.owningDocument();
     const part: FeaturePartState = document.featurePart(OLE_OBJECT);
-    if (part === undefined || !(part instanceof OleObjectCatalog)) {
+    if (!(part instanceof OleObjectCatalog)) {
         throw new DocxError('feature/not-registered', 'OLE object catalog was not loaded; call registerOleObjectFeature() before WordDocument.open');
     }
-    return part;
+    let linkType: OleLinkType = OleLinkType.Embed;
+    let type: OleObjectType | undefined;
+    let dataPath: string | undefined;
+    if (typeof typeExtensionOrLink === 'number') {
+        if (typeExtensionOrLink === OleObjectType.Package) {
+            throw new DocxError('content/invalid-ole-object', 'Use appendOleObject(bytes, picture, extension); the package type is invalid in this context');
+        }
+        type = typeExtensionOrLink;
+    } else if (typeExtensionOrLink === OleLinkType.Embed || typeExtensionOrLink === OleLinkType.Link) {
+        linkType = typeExtensionOrLink;
+    } else {
+        type = OleObjectType.Package;
+        dataPath = 'Package.' + String(typeExtensionOrLink).split('.').join('');
+    }
+
+    const origin: ContainerOrigin | undefined = type === undefined ? containerOrigins.get(bytes) : undefined;
+    // A picture cloned from another document carries its image bytes; they get a media part in this document.
+    picture.adoptCloneBytes(document);
+    if (!picture.isPendingRelationship() && imagesFor(document).bytesForRelationship(picture.relationshipId) === undefined) {
+        throw new DocxError('content/invalid-ole-object', 'appendOleObject requires a picture whose image data belongs to this document or is cloned with it');
+    }
+
+    const ole: OleObject = new OleObject();
+    paragraph.items.add(ole);
+    ole.setOlePicture(picture);
+    ole.setLinkType(linkType);
+    if (type !== undefined) {
+        ole.objectType = OleTypeConvertor.toString(type, false);
+        ole.oleObjectType = type;
+    } else if (origin !== undefined) {
+        ole.oleObjectType = origin.oleObjectType;
+        ole.objectType = origin.objectType;
+        ole.displayAsIcon = origin.displayAsIcon;
+        dataPath = origin.packageFileName.length > 0 ? origin.packageFileName : undefined;
+    }
+    ole.createOleObjContainer(bytes, dataPath);
+    if (linkType === OleLinkType.Link) {
+        // DocIO LinkOptions: the link field carries the stored switches.
+        ole.linkTypeDescription = 'EnhancedMetaFile';
+        ole.lockedField = false;
+        ole.fieldCodes = '\\\\f 0';
+    }
+    paragraph.items.add(ole.addFieldCodeText());
+    paragraph.items.add(ole.createFieldSeparator());
+    paragraph.items.add(picture);
+    paragraph.items.add(ole.createFieldEnd());
+    return ole;
 }
+
 /**
- * Author one embedded or linked OLE object and append it to the paragraph
- * (receiver-owns R2.1; one statement R3.2).
- *
- * **Embed path:** registers payload bytes with the document
- * catalog at append (pending-relationship pattern, images/ink precedent);
- * the embedding part `word/embeddings/oleObject{N}.bin`, its main-document
- * relationship, and the content-type Override are allocated at save.
- *
- * **Link path:** registers an external target string only —
- * no package part. Save allocates a Main-WordDocument oleObject relationship
- * with `TargetMode="External"` using the transitional relationship type
- * (never the Office 2019 long-path type). The target is **never fetched
- * or opened** (`.agent/policies/security.md`).
- *
- * Returns the created {@link OleObject} view (`relationshipId` empty until
- * the first save materializes it).
- *
- * @param {Paragraph} paragraph - The paragraph.
- * @param {AppendOleObjectOptions} options - The options.
- * @returns {OleObject} The result.
- * @example
- * ```ts
- * // Embed
- * const embedded = paragraph.appendOleObject({
- *   progId: 'Excel.Sheet.12',
- *   bytes: workbookBytes,
- *   width: (75.35),
- *   height: (49.4),
- *   displayAsIcon: true,
- * });
- *
- * // Link (external target string only — never fetched)
- * const linked = paragraph.appendOleObject({
- *   progId: 'Excel.Sheet.12',
- *   linkTarget: 'C:\\\\Data\\\\report.xlsx',
- *   updateMode: OleUpdateMode.OnCall,
- *   lockedField: true,
- *   fieldCodes: '\\\\f 0',
- *   displayAsIcon: true,
- * });
- * ```
- *
- * @throws DocxError `content/invalid-ole-object` on invalid options
- * (missing `progId`, missing payload/target, link-only fields on embed,
- * non-positive size).
- * @throws DocxError `feature/not-registered` when the module is not
- * registered before load.
- * @throws DetachedObjectError when the paragraph is not in a document.
- *
- * @private
- */
-export function appendOleObjectToParagraph(paragraph: Paragraph, options: AppendOleObjectOptions): OleObject {
-    const resolved: ResolvedAuthoringInput = resolveAuthoringInput(options);
-    const catalog: OleObjectCatalog = catalogForAuthoring(paragraph);
-    const authored: { element: OpenXmlElement; oleElement: OpenXmlElement; shapeId: string; } = buildAuthoredOleObjectElement(resolved);
-    const object: OleObject = new OleObject(authored.element, authored.oleElement);
-    bindHostDocument(object, paragraph.owningDocument());
-    if (resolved.kind === 'link') {
-        // Target is a stored string only — catalog never fetches or opens it.
-        object.registerPendingLinkTarget();
-        catalog.registerPendingLink(object, resolved.linkTarget);
-    }
-    else {
-        object.registerPendingPayload(resolved.bytes, resolved.contentType);
-        catalog.registerPendingEmbed(object, resolved.bytes, resolved.contentType);
-    }
-    // pending icon media (PNG/JPEG only; already sniffed).
-    if (resolved.iconBytes !== undefined && resolved.iconContentType !== undefined) {
-        object.registerPendingIconMedia();
-        catalog.registerPendingIcon(object, resolved.iconBytes, resolved.iconContentType);
-    }
-    paragraph.appendFeatureRunItem(OLE_OBJECT, object);
-    return object;
-}
-/**
- * Remove an OLE object run from its paragraph and drop the embedding part
- * or external link relationship on the next save (GC parity with
- * `paragraph.appendFeatureRunItem(OLE_OBJECT, object
- * this paragraph.
+ * Remove an OLE object from its paragraph together with its field code, separator, picture and field end, and drop
+ * its embedding part or external link, the relationships and the picture media on the next save.
  *
  * @param {WordDocument} document - The document.
  * @param {Paragraph} paragraph - The paragraph.
  * @param {OleObject} object - The object.
  * @returns {void} Nothing is returned.
+ * @throws DocxError `content/invalid-ole-object` when the object is not in the paragraph.
  * @private
  */
 export function removeOleObject(document: WordDocument, paragraph: Paragraph, object: OleObject): void {
-    for (const item of paragraph.items) {
-        if (isOleObjectLeaf(item) && item.value === object) {
-            paragraph.removeFeatureRunItem(object);
-            const catalog: OleObjectCatalog = documentOleCatalog(document);
-            if (catalog !== undefined) {
-                if (object.isPendingRelationship()) {
-                    if (object.linked) {
-                        catalog.discardPendingLink(object);
-                    }
-                    else {
-                        catalog.discardPendingEmbed(object);
-                    }
-                }
-                else if (object.relationshipId !== undefined && object.relationshipId.length > 0) {
-                    catalog.removeEntry(object.relationshipId);
-                }
-                // drop pending or materialized icon media with the object.
-                if (object.isPendingIcon()) {
-                    catalog.discardPendingIcon(object);
-                }
-                else {
-                    const imageRelationshipId: string = object.imageRelationshipId;
-                    if (imageRelationshipId !== undefined && imageRelationshipId.length > 0) {
-                        catalog.removeIconEntry(imageRelationshipId);
-                    }
-                }
-            }
-            return;
-        }
+    if (paragraph.items.indexOf(object) === -1) {
+        throw new DocxError('content/invalid-ole-object', 'OLE object is not in this paragraph');
     }
-    throw new DocxError('content/invalid-ole-object', 'OLE object is not in this paragraph');
+    paragraph.items.remove(object);
 }
-/**
- *  Catalog of a loaded document, `undefined` when the feature is absent.
- *
- * @param {WordDocument} document - The document.
- * @returns {OleObjectCatalog | undefined} The result.
- */
-function documentOleCatalog(document: WordDocument): OleObjectCatalog | undefined {
-    const part: FeaturePartState = document.featurePart(OLE_OBJECT);
-    return part instanceof OleObjectCatalog ? part : undefined;
-}
+
 /**
  * Package catalog for a loaded document.
  *
  * @param {WordDocument} document - The document.
  * @returns {OleObjectCatalog} The result.
- * @throws DocxError `feature/not-registered` when the module was not
- * registered before load.
- *
+ * @throws DocxError `feature/not-registered` when the module was not registered before load.
  * @private
  */
 export function oleObjectCatalog(document: WordDocument): OleObjectCatalog {
-    const catalog: OleObjectCatalog = documentOleCatalog(document);
-    if (catalog === undefined) {
+    const part: FeaturePartState = document.featurePart(OLE_OBJECT);
+    if (!(part instanceof OleObjectCatalog)) {
         throw new DocxError('feature/not-registered', 'OLE object catalog was not loaded; call registerOleObjectFeature() before WordDocument.open');
     }
-    return catalog;
+    return part;
 }
-Paragraph.prototype.appendOleObject = function (this: Paragraph, options: AppendOleObjectOptions): OleObject {
-    return appendOleObjectToParagraph(this, options);
+
+Paragraph.prototype.appendOleObject = function (
+    this: Paragraph,
+    bytes: Uint8Array,
+    picture: Picture,
+    typeExtensionOrLink: OleObjectType | string | OleLinkType
+): OleObject {
+    return appendOleObjectToParagraph(this, bytes, picture, typeExtensionOrLink);
 };
 registerOleObjectFeature();

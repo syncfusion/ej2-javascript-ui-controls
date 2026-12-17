@@ -14,7 +14,9 @@ import {
     numberFormatProperty,
     isAutoMajorProperty,
     yValueProperty,
-    sizeProperty
+    sizeProperty,
+    gapWidthProperty,
+    overlapProperty
 } from '../common/constant';
 
 export interface JsonChartProcessResult {
@@ -47,12 +49,14 @@ export function isSupportedType(type: string): boolean {
         case 'Bubble':
         case 'Doughnut':
         case 'Pie':
+        case 'Funnel':
         case 'Line_Stacked_100':
         case 'Line_Markers_Stacked_100':
         case 'Line':
         case 'Line_Markers':
         case 'Line_Stacked':
         case 'Line_Markers_Stacked':
+        case 'Waterfall':
             return true;
         default:
             return false;
@@ -67,6 +71,8 @@ export class JsonSeriesProcessor {
     private chartYValues: number[] = [];
     private chartType: string = '';
     private isPieType: boolean = false;
+    private gapWidth: number = 0;
+    private overlap: number = 0;
 
     /**
      * Process office chart JSON to EJ2 Chart configuration.
@@ -84,7 +90,9 @@ export class JsonSeriesProcessor {
         this.chartYValues = [];
         this.keywordIndex = !isNullOrUndefined(keywordIndex) ? keywordIndex : 0;
         this.chartType = chartObj[chartTypeProperty[this.keywordIndex]];
-        this.isPieType = (this.chartType === 'Pie' || this.chartType === 'Doughnut');
+        this.gapWidth = chartObj[gapWidthProperty[this.keywordIndex]];
+        this.overlap = chartObj[overlapProperty[this.keywordIndex]];
+        this.isPieType = (this.chartType === 'Pie' || this.chartType === 'Doughnut' || this.chartType === 'Funnel');
         const chartData: object[] = this.buildChartData(chartObj, this.chartType);
         // Convert points to px exactly once
         const widthPt: number = chartObj[widthProperty[this.keywordIndex]];
@@ -147,6 +155,8 @@ export class JsonSeriesProcessor {
             case 'Doughnut':
             case 'Pie':
                 return 'Pie';
+            case 'Funnel':
+                return 'Funnel';
             case 'Line_Stacked_100':
             case 'Line_Markers_Stacked_100':
                 return 'StackingLine100';
@@ -156,6 +166,8 @@ export class JsonSeriesProcessor {
             case 'Line_Stacked':
             case 'Line_Markers_Stacked':
                 return 'StackingLine';
+            case 'Waterfall':
+                return 'Waterfall';
             default:
                 return 'Column';
         }
@@ -183,6 +195,19 @@ export class JsonSeriesProcessor {
         series.type = chartType;
         series.dataSource = data;
         series.name = seriesData[seriesNameProperty[this.keywordIndex]];
+        if (chartType === 'Column' || chartType === 'Bar' || chartType === 'StackingColumn' || chartType === 'StackingBar') {
+            if (!isNullOrUndefined(this.gapWidth) && !isNaN(Number(this.gapWidth)) && Number(this.gapWidth) >= 0) {
+                series.columnWidth = Math.min(Math.max(100 / (100 + Number(this.gapWidth)), 0.1), 1);
+            }
+            if (!isNullOrUndefined(this.overlap) && !isNaN(Number(this.overlap))) {
+                const overlapNum: number = Number(this.overlap);
+                if (overlapNum < 0) {
+                    series.columnSpacing = Math.min(Math.max(Math.abs(overlapNum) / 100, 0), 1);
+                } else if (overlapNum >= 0 && (chartType === 'Column' || chartType === 'Bar')) {
+                    series.columnSpacing = 0;
+                }
+            }
+        }
         series.xName = 'x';
         series.yName = 'y' + count;
         if (chartType !== 'Line' && chartType !== 'StackingLine' && chartType !== 'StackingLine100'
@@ -193,8 +218,10 @@ export class JsonSeriesProcessor {
             series.size = 'size' + count;
         }
         if (this.isPieType) {
-            series.radius = series.radius || '100%';
-            series.innerRadius = type === 'Doughnut' ? '40%' : '0%';
+            if (type !== 'Funnel') {
+                series.radius = series.radius || '100%';
+                series.innerRadius = type === 'Doughnut' ? '40%' : '0%';
+            }
             series.tooltipMappingName = 'tooltip';
             const hasColors: boolean = Array.isArray(data) && data.length > 0 && data.every((pt: any) => !isNullOrUndefined(pt) && !isNullOrUndefined(pt.color));
             if (hasColors) {
@@ -597,7 +624,7 @@ export class JsonSeriesProcessor {
                     plotValue['size' + j] = yData[sizeProperty[this.keywordIndex]];
                 }
             }
-            if (chart[chartTypeProperty[this.keywordIndex]] === 'Pie' || chart[chartTypeProperty[this.keywordIndex]] === 'Doughnut' || chart[chartTypeProperty[this.keywordIndex]] === 'Column_Stacked') {
+            if (chart[chartTypeProperty[this.keywordIndex]] === 'Pie' || chart[chartTypeProperty[this.keywordIndex]] === 'Doughnut' || chart[chartTypeProperty[this.keywordIndex]] === 'Funnel' || chart[chartTypeProperty[this.keywordIndex]] === 'Column_Stacked') {
                 let seriesData: any = series[parseInt(j.toString(), 10)];
                 const dpArray: any = seriesData ? seriesData[dataPointsProperty[this.keywordIndex]] : null;
                 let seriesDataPoints: any = null;

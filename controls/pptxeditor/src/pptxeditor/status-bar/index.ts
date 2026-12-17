@@ -1,5 +1,5 @@
 /**
- * Status Bar public exports.
+ * Status Bar internal exports. Not re-exported from the package entry point.
  *
  * @module @syncfusion/ej2-pptxeditor/status-bar
  */

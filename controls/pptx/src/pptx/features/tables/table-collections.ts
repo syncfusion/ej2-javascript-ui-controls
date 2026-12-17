@@ -220,10 +220,11 @@ export class TableRows {
      *
      * @throws {Error} `model/out-of-range` when `index` is not in `0..count-1`.
      * @param {number} index - Row index.
-     * @returns {void} Nothing.
+     * @remarks Removing the only remaining row removes the whole table from the slide (PowerPoint rule); the table is then detached.
+     * @returns {boolean} `true` when the table itself was removed, otherwise `false`.
      */
-    removeAt(index: number): void {
-        this.table.removeRowAt(index);
+    removeAt(index: number): boolean {
+        return this.table.removeRowAt(index);
     }
     /**
      * Removes `row`; no-op when it is not in this table.
@@ -253,7 +254,7 @@ export class TableRows {
      */
     clear(): void {
         while (this.count > 0) {
-            this.table.removeRowAt(this.count - 1);
+            this.table.removeRowAt(this.count - 1, false);
         }
     }
 }
@@ -331,10 +332,11 @@ export class TableColumns {
      *
      * @throws {Error} `model/out-of-range` when `index` is not in `0..count-1`.
      * @param {number} index - Column index.
-     * @returns {void} Nothing.
+     * @remarks Removing the only remaining column removes the whole table from the slide (PowerPoint rule); the table is then detached.
+     * @returns {boolean} `true` when the table itself was removed, otherwise `false`.
      */
-    removeAt(index: number): void {
-        this.table.removeColumnAt(index);
+    removeAt(index: number): boolean {
+        return this.table.removeColumnAt(index);
     }
     /**
      * Removes `column`; no-op when it is not in this table.
@@ -364,7 +366,7 @@ export class TableColumns {
      */
     clear(): void {
         while (this.count > 0) {
-            this.table.removeColumnAt(this.count - 1);
+            this.table.removeColumnAt(this.count - 1, false);
         }
     }
 }

@@ -24,7 +24,6 @@ import { HeaderFooterType, TabLeader, FootnoteType } from './base/types';
 import { TextHelper } from './text-helper';
 import { LayoutHelper, PageLayoutHelper, WebLayoutHelper } from './layout-helper';
 import { Layout } from './layout';
-import { FieldSettingsModel } from '@syncfusion/ej2-dropdowns';
 import { DocxRenderer } from './docx-renderer';
 import { DocxRevision, RevisionBase } from './helper/revision-helper-methods';
 
@@ -8011,9 +8010,21 @@ export class ImageElementBox extends ShapeBase {
      */
     get element(): HTMLImageElement {
         if (isNullOrUndefined(this.imgElement)) {
-            this.imgElement = document.createElement('img');
+            // Node.js (PDF export only) has no <img>; a plain holder keeps `src` for the PDF canvas to read.
+            this.imgElement = typeof document === 'undefined' ? this.createImageHolder() : document.createElement('img');
         }
         return this.imgElement;
+    }
+    private createImageHolder(): HTMLImageElement {
+        const attributes: { [key: string]: string } = {};
+        return {
+            src: '',
+            naturalWidth: 0,
+            naturalHeight: 0,
+            getAttribute: (name: string): string => attributes[name as string] === undefined ? null : attributes[name as string],
+            setAttribute: (name: string, value: string): void => { attributes[name as string] = value; },
+            removeAttribute: (name: string): void => { delete attributes[name as string]; }
+        } as unknown as HTMLImageElement;
     }
     /**
      * @private
@@ -10383,7 +10394,7 @@ export class CommentElementBox extends CommentCharacterElementBox {
 
     public ownerComment: CommentElementBox = undefined;
 
-    private mentionsIn: FieldSettingsModel[] = [];
+    private mentionsIn: MentionInfo[] = [];
 
     get commentStart(): CommentCharacterElementBox {
         return this.commentStartIn;
@@ -10428,11 +10439,11 @@ export class CommentElementBox extends CommentCharacterElementBox {
         this.textIn = value;
     }
 
-    get mentions(): FieldSettingsModel[] {
+    get mentions(): MentionInfo[] {
         return this.mentionsIn;
     }
 
-    set mentions(value: FieldSettingsModel[]) {
+    set mentions(value: MentionInfo[]) {
         this.mentionsIn = value;
     }
 
@@ -11386,6 +11397,54 @@ export class CommentEditInfo {
      */
     public text: string;
 }
+/**
+ * Represents a mention in a comment.
+ * Structurally identical to the `FieldSettingsModel` interface of `@syncfusion/ej2-dropdowns`.
+ */
+export interface MentionInfo {
+    /**
+     * Maps the text column from data table for each list item.
+     *
+     * @default null
+     */
+    text?: string;
+
+    /**
+     * Maps the value column from data table for each list item.
+     *
+     * @default null
+     */
+    value?: string;
+
+    /**
+     * Maps the icon class column from data table for each list item.
+     *
+     * @default null
+     */
+    iconCss?: string;
+
+    /**
+     * Groups the list items with their related items by mapping the groupBy field.
+     *
+     * @default null
+     */
+    groupBy?: string;
+
+    /**
+     * Allows additional attributes such as title, disabled, etc., to configure the elements.
+     *
+     * @default null
+     */
+    htmlAttributes?: string;
+
+    /**
+     * Defines whether the particular field value is disabled or not.
+     *
+     * @default null
+     */
+    disabled?: string;
+}
+
 /**
  * @private
  */

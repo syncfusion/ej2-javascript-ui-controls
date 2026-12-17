@@ -8,7 +8,7 @@ import { ComboBox, DropDownList, SelectEventArgs as DdlSelectArgs } from '@syncf
 import { BeforeOpenEventArgs } from '@syncfusion/ej2-popups';
 import { rippleEffect, L10n, EventHandler, detach, Internationalization, isNullOrUndefined, select, getComponent } from '@syncfusion/ej2-base';
 import { isUndefined, getNumericObject, initializeCSPTemplate, animationMode } from '@syncfusion/ej2-base';
-import { editOperation, formulaBarOperation, keyDown, keyUp, formulaOperation, editAlert, editValue, renderInsertDlg, readonlyAlert, addressHandle } from '../common/event';
+import { editOperation, formulaBarOperation, keyDown, keyUp, formulaOperation, editAlert, editValue, renderInsertDlg, readonlyAlert, addressHandle, getLocalizedFormulaSyntax } from '../common/event';
 import { intToDate, isNumber } from '../../workbook/common/math';
 import { Dialog } from '../services/dialog';
 import { SelectEventArgs, ListView } from '@syncfusion/ej2-lists';
@@ -677,6 +677,10 @@ export class FormulaBar {
         syntaxArea.textContent = this.getLocalizedSyntax(descriptionArgs.syntax, l10n);
         descriptionArea.textContent = (descriptionArgs.isCustom || !l10nText) ? descriptionArgs.description : l10nText;
     }
+    private getLocalizedFormulaSyntax(args: { syntax: string; localizedSyntax?: string; }): void {
+        const l10n: L10n = this.parent.serviceLocator.getService(locale) as L10n;
+        args.localizedSyntax = this.getLocalizedSyntax(args.syntax, l10n);
+    }
     private formulaClickHandler(args: MouseEvent & TouchEvent): void {
         const trgtElem: HTMLElement = <HTMLElement>args.target;
         const sheet: SheetModel = getSheet(this.parent as Workbook, this.parent.activeSheetIndex);
@@ -707,6 +711,7 @@ export class FormulaBar {
         this.parent.on(formulaBarOperation, this.editOperationHandler, this);
         this.parent.on(enableFormulaInput, this.disabletextarea, this);
         this.parent.on(isFormulaBarEdit, this.isFormulaBarEdit, this);
+        this.parent.on(getLocalizedFormulaSyntax, this.getLocalizedFormulaSyntax, this);
     }
     public destroy(): void {
         this.removeEventListener();
@@ -739,6 +744,7 @@ export class FormulaBar {
             this.parent.off(formulaBarOperation, this.editOperationHandler);
             this.parent.off(enableFormulaInput, this.disabletextarea);
             this.parent.off(isFormulaBarEdit, this.isFormulaBarEdit);
+            this.parent.off(getLocalizedFormulaSyntax, this.getLocalizedFormulaSyntax);
         }
     }
 

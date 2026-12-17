@@ -11,6 +11,7 @@ import { Workbook } from '@syncfusion/ej2-excel-export';
 import { ErrorBarSettingsModel, Series, SeriesModel, AxisModel } from '../../chart';
 import { getValue, initializeTelemetryFeature } from '@syncfusion/ej2-base';
 import { DataManager } from '@syncfusion/ej2-data';
+import { isColumnData, columnsToRows } from '../utils/column-data';
 
 /**
  * Defines the cell style in an Excel export.
@@ -119,6 +120,9 @@ export class Export {
     private axisCollection: AxisModel[] = [];
     private requiredValuesLength: number = 0;
     private histogramSeriesCount: number = 0;
+    // Row objects of column data sources, created once per export.
+    private columnRows: Object[][] = [];
+    private columnRowSources: Object[] = [];
     /**
      * Constructor for export module.
      *
@@ -173,6 +177,28 @@ export class Export {
         }
     }
     /**
+     * Returns the rows of a data source for Excel and CSV export. A column data source is converted to row objects
+     * once per export; other sources are returned as they are.
+     *
+     * @param {Object} dataSource - The data source of a series.
+     * @returns {Object[]} - The rows.
+     * @private
+     */
+    private getExportRows(dataSource: Object): Object[] {
+        if (!isColumnData(dataSource)) {
+            return dataSource as Object[];
+        }
+        const index: number = this.columnRowSources.indexOf(dataSource);
+        if (index > -1) {
+            return this.columnRows[index as number];
+        }
+        const rows: Object[] = columnsToRows(dataSource);
+        this.columnRowSources.push(dataSource);
+        this.columnRows.push(rows);
+        return rows;
+    }
+
+    /**
      * Exports the specified chart or charts to Excel format.
      *
      * @param {(Chart | AccumulationChart | RangeNavigator | StockChart)[]} controls - An array of chart or chart-like components to export.
@@ -186,6 +212,8 @@ export class Export {
     private excelExport(controls: (Chart | AccumulationChart | RangeNavigator | StockChart)[], fileName: string, type: ExportType,
                         width?: number, height?: number): void{
         this.rows = [];
+        this.columnRows = [];
+        this.columnRowSources = [];
         this.actualRowCount = 1;
         const workSheets: Object[] = [];
         let requiredValues: string[][] = [];
@@ -493,7 +521,7 @@ export class Export {
                     ? (isAccumulation
                         ? (this.series[seriesIndex as number] as AccumulationSeries).resultData as Object[]
                         : (this.series[seriesIndex as number] as Series).currentViewData as Object[])
-                    : this.series[seriesIndex as number].dataSource as Object[];
+                    : this.getExportRows(this.series[seriesIndex as number].dataSource);
                 const freq: { [key: string]: number } = {};
 
                 for (let dataCount: number = 0; dataCount < dataSource.length; dataCount++) {
@@ -570,7 +598,7 @@ export class Export {
                     const dataSource: Object[] | Object = (this.series[seriesCount as number].dataSource instanceof DataManager) ?
                         (isAccumulation ? (this.series[seriesCount as number] as AccumulationSeries).resultData as Object[] :
                             (this.series[seriesCount as number] as Series).currentViewData) :
-                        this.series[seriesCount as number].dataSource as Object[];
+                        this.getExportRows(this.series[seriesCount as number].dataSource);
                     const currentX: number = xValues[axisCount as number][xValueLength as number];
                     const key: string = axisCount + '|' + seriesCount + '|' + String(currentX);
                     const startDataIndex: number = nextIndexMap[key as string] || 0;

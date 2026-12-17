@@ -11,11 +11,13 @@
  * @private
  */
 
+import { OpenXmlElement } from '../../core/xml/index';
 import { featureId, registerFeature } from '../../core/registry/index';
 import { Paragraph, setAppendChartFactory } from '../document/paragraph';
 import { appendChartImpl } from './paragraph-append-chart';
 import { ChartType } from '@syncfusion/ej2-xlsx';
 import { Chart } from './chart';
+import { GroupShape } from '../drawing/drawing-shape';
 import { ChartPackagePart } from './chart-package';
 import { registerFeatureMaterializeHandler, visitParagraphsInDocumentOrder } from '../../core/registry/index';
 import { maxDocPrIdInDocument } from '../drawing/parse-register';
@@ -23,11 +25,11 @@ import { officeDocumentPartName, OpcPackage } from '../../core/opc/package';
 import { partName, PartName } from '../../core/opc/part-name';
 import { registerFeaturePackagePartHandler } from '../../core/registry/package-part-handlers';
 import { registerFeatureRunLeafHandler } from '../../core/registry/run-leaf-handlers';
-import { FeatureRunParagraphItem, ParagraphItem, TextRange, Tab, CarriageReturn, Break, OpaqueRunItem, OpaqueParagraphItem } from '../document/text-range';
-import { ChartRunLeaf, loadChart, parseChartDrawing } from './chart-load';
+import { FeatureRunParagraphItem, ParagraphItem } from '../document/text-range';
+import { ChartRunLeaf, loadChart, loadChartFromGroupFrame, parseChartDrawing } from './chart-load';
 import { WordDocument } from '../document/document';
 import { FeatureId } from '../../core/registry/feature-registry';
-import { Field, FieldMark } from '../fields/paragraph-field';
+
 
 const CHARTS: FeatureId = featureId('charts');
 
@@ -80,7 +82,10 @@ export function registerChartsFeature(): void {
                 paragraph.items.forEach((item: ParagraphItem) => {
                     if (item instanceof Chart) {
                         charts.push(item);
+                        return;
                     }
+                    // A chart can also be a child of a group shape.
+                    collectGroupedCharts(item instanceof FeatureRunParagraphItem ? item.value : item, charts);
                 });
             });
             const live: Set<number> = new Set<number>();
@@ -107,6 +112,60 @@ export function registerChartsFeature(): void {
 }
 
 /**
+ * Collects the charts that are children of a group shape, at any depth.
+ *
+ * @param {unknown} item - A paragraph item or the value of a feature run item.
+ * @param {Chart[]} found - The charts found so far.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+function collectGroupedCharts(item: unknown, found: Chart[]): void {
+    if (!(item instanceof GroupShape)) {
+        return;
+    }
+    for (const child of item.children()) {
+        if (child instanceof Chart) {
+            if (found.indexOf(child) < 0) {
+                found.push(child);
+            }
+        } else {
+            collectGroupedCharts(child, found);
+        }
+    }
+}
+
+/**
+ * Turns the chart frames of a loaded group (and of its nested groups) into live charts.
+ *
+ * @param {unknown} item - A paragraph item or the value of a feature run item.
+ * @param {OpcPackage} pkg - The package.
+ * @param {PartName} main - The main document part.
+ * @param {Set<number>} loaded - The package indexes of the charts loaded from the file.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+function adoptGroupedCharts(item: unknown, pkg: OpcPackage, main: PartName, loaded: Set<number>): void {
+    if (!(item instanceof GroupShape)) {
+        return;
+    }
+    item.adoptChartFrames((frame: OpenXmlElement): Chart | undefined => {
+        let chart: Chart | undefined;
+        try {
+            chart = loadChartFromGroupFrame(frame, pkg, main);
+        } catch (e) {
+            chart = undefined;
+        }
+        if (chart !== undefined && chart.packageIndex !== undefined) {
+            loaded.add(chart.packageIndex);
+        }
+        return chart;
+    });
+    for (const child of item.children()) {
+        adoptGroupedCharts(child, pkg, main, loaded);
+    }
+}
+
+/**
  * Replace preserved chart drawings with live charts after a document is opened.
  * A chart whose parts cannot be read keeps its preserved drawing.
  *
@@ -121,6 +180,10 @@ function hydrateLoadedCharts(document: WordDocument): void {
     const main: PartName = officeDocumentPartName(pkg);
     visitParagraphsInDocumentOrder(document, (paragraph: Paragraph) => {
         const items: ParagraphItem[] = paragraph.items.toArray();
+        // The charts of a group are typed children of the group.
+        for (const entry of items) {
+            adoptGroupedCharts(entry instanceof FeatureRunParagraphItem ? entry.value : entry, pkg, main, loaded);
+        }
         let changed: boolean = false;
         const next: ParagraphItem[] = items.map((item: ParagraphItem) => {
             if (item instanceof FeatureRunParagraphItem && item.featureId === CHARTS && item.value instanceof ChartRunLeaf) {
@@ -134,7 +197,7 @@ function hydrateLoadedCharts(document: WordDocument): void {
                     changed = true;
                     // The live chart takes over the tracked changes of the preserved drawing run.
                     for (const revision of item.listRevisionsInternal()) {
-                        chart.addRevisionInternal(revision);
+                        chart.addContentRevision(revision);
                         if (revision.replaceMember !== undefined) {
                             revision.replaceMember(item, chart);
                         }

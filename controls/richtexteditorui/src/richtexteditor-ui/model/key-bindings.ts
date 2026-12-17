@@ -22,7 +22,13 @@ export type EditorKeyBindingAction =
     | 'inlinecode'
     | 'uppercase'
     | 'lowercase'
-    | 'code-block';
+    | 'code-block'
+    | 'comment'
+    | 'track-changes'
+    | 'source-code'
+    | 'full-screen'
+    | 'find'
+    | 'replace';
 
 export type EditorKeyBindingMap = Partial<Record<EditorKeyBindingAction, string>>;
 
@@ -30,6 +36,8 @@ export const DEFAULT_EDITOR_KEY_BINDINGS: EditorKeyBindingMap = {
     'toolbar-focus': 'alt+f10',
     link: 'ctrl+k',
     image: 'ctrl+shift+i',
+    audio: 'ctrl+shift+a',
+    video: 'ctrl+alt+v',
     table: 'ctrl+shift+e',
     undo: 'ctrl+z',
     redo: 'ctrl+shift+z',
@@ -48,5 +56,11 @@ export const DEFAULT_EDITOR_KEY_BINDINGS: EditorKeyBindingMap = {
     'unordered-list': 'ctrl+alt+o',
     checklist: 'ctrl+shift+7',
     inlinecode: 'ctrl+e',
-    'code-block': 'ctrl+shift+b'
+    'code-block': 'ctrl+shift+b',
+    comment: 'ctrl+alt+m',
+    'track-changes': 'ctrl+shift+y',
+    'source-code': 'ctrl+shift+h',
+    'full-screen': 'ctrl+shift+f',
+    find: 'ctrl+f',
+    replace: 'ctrl+h'
 };

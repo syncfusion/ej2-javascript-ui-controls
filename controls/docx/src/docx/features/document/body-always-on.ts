@@ -45,8 +45,10 @@ export function ensureAlwaysOnBodyFeaturesRegistered(): void {
 }
 
 /**
+ * Test hook — clear bootstrap list (does not unregister handlers).
+ *
  * @private
- * Test hook — clear bootstrap list (does not unregister handlers). */
+ */
 
 export function resetAlwaysOnBodyFeatureBootstrapsForTests(): void {
     bootstraps.length = 0;

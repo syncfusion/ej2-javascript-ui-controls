@@ -4,6 +4,8 @@ import { WorkflowValidationMessage } from '../models/workflow-validation';
  * Base class of every error the Workflow Designer raises to the host. `code` is a stable,
  * language-independent identifier such as `'RUN_IN_PROGRESS'`, or `'DESTROYED'` when a method is
  * called after `destroy()`; `message` is localized and may change between releases.
+ *
+ * @private
  */
 export class WorkflowError extends Error {
     /** A stable identifier for the kind of failure. */
@@ -28,6 +30,8 @@ export class WorkflowError extends Error {
  * `'IMPORT_TOO_LARGE'`, `'IMPORT_UNSUPPORTED_VERSION'`, `'IMPORT_INVALID_STRUCTURE'` (ids,
  * connections, cycles). The current
  * workflow is left unchanged.
+ *
+ * @private
  */
 export class WorkflowImportError extends WorkflowError {
     /** Validation messages behind the failure, when available. */

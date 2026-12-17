@@ -2,12 +2,13 @@ import { L10n } from '@syncfusion/ej2-base';
 import { isRunStopped, runStoppedError } from './run-stopped';
 import { LocaleContext } from '../localization/locale-context';
 import { WorkflowConnection } from '../models/workflow-connection';
-import { WorkflowDefinitionModel } from '../models/workflow-definition';
+import { WorkflowDefinition } from '../models/workflow-definition';
 import { WorkflowErrorSettings } from '../models/workflow-error-settings';
 import { WorkflowRuntimeContext, WorkflowStepResult } from '../models/workflow-runtime-context';
 import { WorkflowExecutionSettingsModel } from '../models/workflow-execution-settings-model';
 import { WorkflowExecutionState } from '../models/workflow-enums';
 import { WorkflowStep } from '../models/workflow-step';
+import { WorkflowCustomStepDefinitionModel } from '../models/workflow-custom-step-model';
 import { WorkflowStickyNote } from '../models/workflow-sticky-note';
 import { WorkflowExecutionError, WorkflowExecutionLogEntry, WorkflowExecutionResult, WorkflowValidationMessage, WorkflowValidationResult } from '../models/workflow-validation';
 import { ExecutionDispatcher, ExecutionHost, StepExecutionResult } from './execution-dispatcher';
@@ -25,8 +26,9 @@ import { localeDefaults } from '../localization/locale-defaults';
  * @private
  */
 export interface SimulationHooks {
-    getDefinition: () => WorkflowDefinitionModel;
+    getDefinition: () => WorkflowDefinition;
     getSteps: () => WorkflowStep[];
+    getCustomStepDefinitions?: () => WorkflowCustomStepDefinitionModel[];
     getConnections: () => WorkflowConnection[];
     getStickyNotes?: () => WorkflowStickyNote[];
     trigger: (name: string, args: Record<string, unknown>) => void;
@@ -59,7 +61,7 @@ export interface SimulationHooks {
  */
 export class SimulationController {
     /** Upper bound on step executions in one run; stops runaway graphs instead of freezing the page. */
-    public static readonly MAX_STEPS_PER_RUN: number = 10000;
+    public static readonly maxStepsPerRun: number = 10000;
     /**
      * Context Store.
      *
@@ -87,7 +89,7 @@ export class SimulationController {
      *
      * @private
      */
-    public visitedConnections: string[] = [];
+    public visitedConnectionIds: string[] = [];
     /**
      * State.
      *
@@ -128,7 +130,7 @@ export class SimulationController {
      *
      * @param {SimulationHooks} hooks The hooks.
      * @param {WorkflowExecutionSettingsModel} simulationSettings The simulation settings.
-     * @param {WorkflowErrorSettingsModel} errorSettings The error settings.
+     * @param {WorkflowErrorSettings} errorSettings The error settings.
      * @param {L10n} [l10n] - Optional localization instance for runtime
      *   status messages surfaced through `appendLog` / `getRunStatus`.
      *   Falls back to the bundled English defaults when omitted.
@@ -198,11 +200,13 @@ export class SimulationController {
      * @private
      */
     public validateWorkflow(): WorkflowValidationResult {
-        this.validator.setCredentialMode(this.simulationSettings && this.simulationSettings.credentialMode);
+        this.validator.setCredentialMode(this.simulationSettings && this.simulationSettings.aiConnectionMode);
         const result: WorkflowValidationResult = this.validator.validate(
             this.hooks.getSteps(),
             this.hooks.getConnections(),
-            this.hooks.getStickyNotes ? this.hooks.getStickyNotes() : []
+            this.hooks.getStickyNotes ? this.hooks.getStickyNotes() : [],
+            true,
+            this.hooks.getCustomStepDefinitions ? this.hooks.getCustomStepDefinitions() : []
         );
         return result;
     }
@@ -242,7 +246,7 @@ export class SimulationController {
             const failed: WorkflowExecutionResult = {
                 status: 'Failed',
                 stepResults: [],
-                visitedConnections: [],
+                visitedConnectionIds: [],
                 error
             };
             this.appendFinalLog('Failed', this.t('executionFailedMessage'), error);
@@ -261,7 +265,7 @@ export class SimulationController {
             const failed: WorkflowExecutionResult = {
                 status: 'Failed',
                 stepResults: [],
-                visitedConnections: [],
+                visitedConnectionIds: [],
                 error
             };
             this.triggerCompleted(failed);
@@ -302,7 +306,7 @@ export class SimulationController {
                 return {
                     status: 'Completed',
                     stepResults: [],
-                    visitedConnections: []
+                    visitedConnectionIds: []
                 };
             }
 
@@ -320,7 +324,7 @@ export class SimulationController {
                 return {
                     status: 'Completed',
                     stepResults: [],
-                    visitedConnections: []
+                    visitedConnectionIds: []
                 };
             }
 
@@ -381,7 +385,7 @@ export class SimulationController {
         this.stopEmitted = false;
         this.singleStepMode = false;
         this.visitedSteps = []; this.activeLoops = []; this.stepCount = 0;
-        this.visitedConnections = [];
+        this.visitedConnectionIds = [];
         if (context && context.input) {
             this.contextStore.setInput(context.input.response, context.input.webhook);
         }
@@ -402,7 +406,8 @@ export class SimulationController {
             this.errorSettings,
             this.simulationSettings,
             false,
-            this.l10n
+            this.l10n,
+            this.hooks.getCustomStepDefinitions ? this.hooks.getCustomStepDefinitions() : []
         );
         try {
             // For recurring triggers, loop through all occurrences in a single execution
@@ -467,7 +472,7 @@ export class SimulationController {
                             this.setState('Running');
                             // Reset visited steps/connections for next iteration but keep context
                             this.visitedSteps = []; this.activeLoops = []; this.stepCount = 0;
-                            this.visitedConnections = [];
+                            this.visitedConnectionIds = [];
                             this.resetExecutionVisuals();
                             continueRecurringExecution = true;
                         }
@@ -499,7 +504,7 @@ export class SimulationController {
             const completed: WorkflowExecutionResult = {
                 status: 'Completed',
                 ...this.runOutcome(),
-                visitedConnections: this.visitedConnections.slice()
+                visitedConnectionIds: this.visitedConnectionIds.slice()
             };
             this.appendFinalLog('Completed', this.t('executionCompletedMessage'));
             this.triggerCompleted(completed);
@@ -528,7 +533,7 @@ export class SimulationController {
             const failed: WorkflowExecutionResult = {
                 status: 'Failed',
                 ...this.runOutcome(),
-                visitedConnections: this.visitedConnections.slice(),
+                visitedConnectionIds: this.visitedConnectionIds.slice(),
                 error: simulationError
             };
             this.appendFinalLog('Failed', simulationError.message || this.t('executionFailedMessage'), simulationError);
@@ -564,7 +569,7 @@ export class SimulationController {
             const failed: WorkflowExecutionResult = {
                 status: 'Failed',
                 stepResults: [],
-                visitedConnections: [],
+                visitedConnectionIds: [],
                 error
             };
             this.appendFinalLog('Failed', this.t('executionFailedMessage'), error);
@@ -575,7 +580,7 @@ export class SimulationController {
         this.stopEmitted = false;
         this.singleStepMode = false;
         this.visitedSteps = []; this.activeLoops = []; this.stepCount = 0;
-        this.visitedConnections = [];
+        this.visitedConnectionIds = [];
         if (context && context.input) {
             this.contextStore.setInput(context.input.response, context.input.webhook);
         }
@@ -596,7 +601,8 @@ export class SimulationController {
             this.errorSettings,
             this.simulationSettings,
             false,
-            this.l10n
+            this.l10n,
+            this.hooks.getCustomStepDefinitions ? this.hooks.getCustomStepDefinitions() : []
         );
         try {
             const named: WorkflowStep | undefined = this.hooks.getSteps().filter(
@@ -618,7 +624,7 @@ export class SimulationController {
             const completed: WorkflowExecutionResult = {
                 status: 'Completed',
                 ...this.runOutcome(),
-                visitedConnections: this.visitedConnections.slice()
+                visitedConnectionIds: this.visitedConnectionIds.slice()
             };
             this.appendFinalLog('Completed', this.t('executionCompletedMessage'));
             this.triggerCompleted(completed);
@@ -645,7 +651,7 @@ export class SimulationController {
             const failed: WorkflowExecutionResult = {
                 status: 'Failed',
                 ...this.runOutcome(),
-                visitedConnections: this.visitedConnections.slice(),
+                visitedConnectionIds: this.visitedConnectionIds.slice(),
                 error: simulationError
             };
             this.appendFinalLog('Failed', simulationError.message || this.t('executionFailedMessage'), simulationError);
@@ -668,11 +674,14 @@ export class SimulationController {
         this.singleStepMode = true;
         // Single-step execute must honor the same required-field rules as full-run
         // validation (e.g. ScheduledTrigger date/time) before dispatching.
-        this.validator.setCredentialMode(this.simulationSettings && this.simulationSettings.credentialMode);
-        const stepValidation: WorkflowValidationResult = this.validator.validateStepProps(step);
+        this.validator.setCredentialMode(this.simulationSettings && this.simulationSettings.aiConnectionMode);
+        const stepValidation: WorkflowValidationResult = this.validator.validateStepProps(
+            step,
+            this.hooks.getCustomStepDefinitions ? this.hooks.getCustomStepDefinitions() : []
+        );
         if (!stepValidation.isValid) {
             const firstError: WorkflowValidationMessage | undefined = stepValidation.messages.find(
-                (message: WorkflowValidationMessage) => message.type === 'Error'
+                (message: WorkflowValidationMessage) => message.severity === 'Error'
             ) || stepValidation.messages[0];
             this.appendGroupedValidationLogs(
                 stepValidation.messages.map((message: WorkflowValidationMessage) => ({
@@ -721,7 +730,8 @@ export class SimulationController {
             this.errorSettings,
             this.simulationSettings,
             true,
-            this.l10n
+            this.l10n,
+            this.hooks.getCustomStepDefinitions ? this.hooks.getCustomStepDefinitions() : []
         );
         this.hooks.applyNodeState(step.id || '', 'processing');
         try {
@@ -816,7 +826,7 @@ export class SimulationController {
         this.contextStore.reset();
         this.logs = [];
         this.visitedSteps = []; this.activeLoops = []; this.stepCount = 0;
-        this.visitedConnections = [];
+        this.visitedConnectionIds = [];
         this.stopEmitted = false;
         this.scheduledRunKeys = {};
         this.resetExecutionVisuals();
@@ -1127,8 +1137,8 @@ export class SimulationController {
                 type: 'Runtime', code: 'RUN_CANCELLED', stepId: step.id, runCancelled: true
             });
         }
-        if (++this.stepCount > SimulationController.MAX_STEPS_PER_RUN) {
-            throw Object.assign(new Error('The run exceeded ' + SimulationController.MAX_STEPS_PER_RUN + ' step executions and was stopped.'), {
+        if (++this.stepCount > SimulationController.maxStepsPerRun) {
+            throw Object.assign(new Error('The run exceeded ' + SimulationController.maxStepsPerRun + ' step executions and was stopped.'), {
                 type: 'Runtime', code: 'STEP_LIMIT', stepId: step.id
             });
         }
@@ -1203,7 +1213,7 @@ export class SimulationController {
         signal: AbortSignal,
         step: WorkflowStep
     ): Promise<void> {
-        this.visitedConnections.push(connection.id || '');
+        this.visitedConnectionIds.push(connection.id || '');
         this.hooks.applyConnectorState(connection.id || '', 'visited');
         // Brief hold so connector stroke/decorator highlight is visible before next node.
         await this.pace(signal);
@@ -1253,10 +1263,10 @@ export class SimulationController {
         );
         const priorStep: WorkflowStepResult | undefined = this.contextStore.get().previousStep;
         const resultsBefore: WorkflowStepResult[] = this.contextStore.stepResults();
-        this.contextStore.recordStep(step.id || '', 'Loop', step.name || '', list);
+        this.contextStore.recordStep(step.id || '', 'Loop', step.label || '', list);
         // Capture pre-loop state so exitLoop can restore previousStep /
         // outer-loop context for the `done` branch.
-        this.hooks.trigger('simulationStepStarted', { step, previousStep: priorStep, incomingConnection: incoming,
+        this.hooks.trigger('simulationStepStarted', { step, previousStepResult: priorStep, incomingConnection: incoming,
             outgoingConnections: this.hooks.getConnections().filter((c: WorkflowConnection) => c.sourceStepId === step.id),
             stepResults: resultsBefore });
         this.contextStore.enterLoop(step.id || '', list);
@@ -1266,7 +1276,7 @@ export class SimulationController {
                 throw runStoppedError();
             }
             const iterationStepStart: number = this.visitedSteps.length;
-            const iterationConnectionStart: number = this.visitedConnections.length;
+            const iterationConnectionStart: number = this.visitedConnectionIds.length;
             // Pass `list` as the 4th argument so the store can expose
             // `$.loop.all` (the entire iteration array) alongside the
             // current item. The store also rewires `previousStep.response`
@@ -1275,7 +1285,7 @@ export class SimulationController {
             this.contextStore.setLoop(index, list.length, list[parseInt(index.toString(), 10)], list);
             for (let i: number = 0; i < body.length; i++) {
                 const connection: WorkflowConnection = body[parseInt(i.toString(), 10)];
-                this.visitedConnections.push(connection.id || '');
+                this.visitedConnectionIds.push(connection.id || '');
                 this.hooks.applyConnectorState(connection.id || '', 'visited');
                 await this.pace(signal);
                 const next: WorkflowStep | undefined = this.hooks.getSteps().filter(
@@ -1292,11 +1302,11 @@ export class SimulationController {
         }
         this.activeLoops.pop();
         this.contextStore.clearLoop();
-        this.hooks.trigger('simulationStepCompleted', { step, result: list, outputPort: 'done', stepResults: this.contextStore.stepResults(),
-            previousStep: priorStep, incomingConnection: incoming, followedConnections: done });
+        this.hooks.trigger('simulationStepCompleted', { step, response: list, outputPort: 'done', stepResults: this.contextStore.stepResults(),
+            previousStepResult: priorStep, incomingConnection: incoming, followedConnection: done[0] });
         for (let i: number = 0; i < done.length; i++) {
             const connection: WorkflowConnection = done[parseInt(i.toString(), 10)];
-            this.visitedConnections.push(connection.id || '');
+            this.visitedConnectionIds.push(connection.id || '');
             this.hooks.applyConnectorState(connection.id || '', 'visited');
             await this.pace(signal);
             const next: WorkflowStep | undefined = this.hooks.getSteps().filter(
@@ -1312,8 +1322,8 @@ export class SimulationController {
         for (let index: number = stepStart; index < this.visitedSteps.length; index++) {
             this.hooks.applyNodeState(this.visitedSteps[parseInt(index.toString(), 10)], 'idle');
         }
-        for (let index: number = connectionStart; index < this.visitedConnections.length; index++) {
-            this.hooks.applyConnectorState(this.visitedConnections[parseInt(index.toString(), 10)], 'idle');
+        for (let index: number = connectionStart; index < this.visitedConnectionIds.length; index++) {
+            this.hooks.applyConnectorState(this.visitedConnectionIds[parseInt(index.toString(), 10)], 'idle');
         }
     }
 
@@ -1352,7 +1362,7 @@ export class SimulationController {
         if (!step) {
             return undefined;
         }
-        return step.name || step.id;
+        return step.label || step.id;
     }
 
     /**
@@ -1367,7 +1377,7 @@ export class SimulationController {
         if (!trigger || !trigger.id) {
             return;
         }
-        const name: string = trigger.name || trigger.id;
+        const name: string = trigger.label || trigger.id;
         this.contextStore.recordStep(
             trigger.id,
             trigger.stepType || 'ManualTrigger',
@@ -1515,7 +1525,7 @@ export class SimulationController {
             result: {
                 status: result.status,
                 stepResults: result.stepResults,
-                visitedConnections: result.visitedConnections.slice(),
+                visitedConnectionIds: result.visitedConnectionIds.slice(),
                 lastStep: result.lastStep,
                 error: result.error
             }
@@ -1587,7 +1597,7 @@ export class SimulationController {
         const cancelled: WorkflowExecutionResult = {
             status: 'Cancelled',
             ...this.runOutcome(),
-            visitedConnections: this.visitedConnections.slice(),
+            visitedConnectionIds: this.visitedConnectionIds.slice(),
             error: error
         };
         this.triggerCompleted(cancelled);
@@ -1608,7 +1618,7 @@ export class SimulationController {
         return {
             status: 'Stopped',
             ...this.runOutcome(),
-            visitedConnections: this.visitedConnections.slice()
+            visitedConnectionIds: this.visitedConnectionIds.slice()
         };
     }
 
@@ -1620,12 +1630,12 @@ export class SimulationController {
     }
 
     private async pace(signal: AbortSignal): Promise<void> {
-        const speed: unknown = this.simulationSettings && this.simulationSettings.executionSpeed;
+        const speed: unknown = this.simulationSettings && this.simulationSettings.stepDelay;
         let delay: number = 0;
         if (typeof speed === 'number') {
             delay = Math.max(0, speed);
         } else if (speed === 'Instant') {
-            // Accepted for workflows configured before executionSpeed became a number.
+            // Accepted for workflows configured before stepDelay became a number.
             delay = 0;
         } else if (speed === 'Slow') {
             delay = 900;

@@ -151,6 +151,9 @@ export class ListFormat {
      * Gets the list type.
      */
     get listType(): ListType | undefined {
+        if (this.paragraph.numId === undefined) {
+            return ListType.NoList;
+        }
         const numberFormat: string = this.numberFormat;
         if (numberFormat === undefined) {
             return undefined;
@@ -242,8 +245,9 @@ export class ListFormat {
     }
 
     /**
-     * @private
      * Abstract numbering definition id when the instance is resolved.
+     *
+     * @private
      */
     get abstractNumId(): number | undefined {
         const resolved: NumberingInstance = this.resolvedList;

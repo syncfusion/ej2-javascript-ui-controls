@@ -11,6 +11,7 @@ export class InteractionSettings extends ChildProperty<InteractionSettings> {
      * beginning of a block is converted into the corresponding editor
      * structure (for example `# `, `## `, `> `, `- `, `1. `, ``` ``` ```).
      *
+     * @type {boolean}
      * @default true
      */
     @Property(true)
@@ -29,6 +30,7 @@ export class InteractionSettings extends ChildProperty<InteractionSettings> {
      *
      * When `false`, `Tab` and `Shift+Tab` do not trigger editor indentation.
      *
+     * @type {boolean}
      * @default true
      */
     @Property(true)

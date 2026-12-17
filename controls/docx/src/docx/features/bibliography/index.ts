@@ -11,24 +11,34 @@ import { OpenXmlAttribute, OpenXmlChild } from '../../core/xml/model';
 const BIBLIOGRAPHY: FeatureId = featureId('bibliography');
 const utf8Decoder: TextDecoder = new TextDecoder('utf-8');
 /**
+ * Transitional bibliography namespace (ECMA-376-4 §13.2.3).
+ *
  * @private
- * Transitional bibliography namespace (ECMA-376-4 §13.2.3). */
+ */
 export const BIBLIOGRAPHY_NAMESPACE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/bibliography';
 /**
+ * Strict bibliography namespace (ECMA-376-1 §15.2.3).
+ *
  * @private
- * Strict bibliography namespace (ECMA-376-1 §15.2.3). */
+ */
 export const BIBLIOGRAPHY_STRICT_NAMESPACE: string = 'http://purl.oclc.org/ooxml/officeDocument/bibliography';
 /**
+ * Transitional customXml relationship used by Bibliography parts (ECMA-376-1 §15.2.3).
+ *
  * @private
- * Transitional customXml relationship used by Bibliography parts (ECMA-376-1 §15.2.3). */
+ */
 export const BIBLIOGRAPHY_CUSTOM_XML_RELATIONSHIP_TYPE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml';
 /**
+ * Strict customXml relationship used by Bibliography parts.
+ *
  * @private
- * Strict customXml relationship used by Bibliography parts. */
+ */
 export const STRICT_BIBLIOGRAPHY_CUSTOM_XML_RELATIONSHIP_TYPE: string = 'http://purl.oclc.org/ooxml/officeDocument/relationships/customXml';
 /**
+ * Bibliography part content type (ECMA-376-1 §15.2.3).
+ *
  * @private
- * Bibliography part content type (ECMA-376-1 §15.2.3). */
+ */
 export const BIBLIOGRAPHY_CONTENT_TYPE: string = 'application/xml';
 const CUSTOM_XML_RELATIONSHIP_TYPES: string[] = [
     BIBLIOGRAPHY_CUSTOM_XML_RELATIONSHIP_TYPE,
@@ -214,17 +224,19 @@ function loadBibliographyCatalog(pkg: OpcPackage, mainPartName: PartName): Bibli
 }
 let registered: boolean = false;
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetBibliographyFeatureForTests(): void {
     registered = false;
 }
 /**
+ * Register the bibliography detection handler. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register the bibliography detection handler. Idempotent.
  */
 export function registerBibliographyFeature(): void {
     if (registered) {

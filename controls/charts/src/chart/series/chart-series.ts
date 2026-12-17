@@ -19,10 +19,12 @@ import { ISeriesRenderEventArgs } from '../../chart/model/chart-interface';
 import { seriesRender } from '../../common/model/constants';
 import { Alignment, EmptyPointMode, LabelPosition, LegendShape, SeriesCategories, ShapeType } from '../../common/utils/enum';
 import { BoxPlotMode, Segment } from '../utils/enum';
-import { getVisiblePoints, setRange, findClipRect, applyGradientsToSeries, withInBounds } from '../../common/utils/helper';
+import { isNullXDropped, isNullXShown, getAccessibilityX, getVisiblePoints, setRange, findClipRect, applyGradientsToSeries, withInBounds } from '../../common/utils/helper';
 import { Browser } from '@syncfusion/ej2-base';
 import { StockSeries } from '../../stock-chart/index';
 import { CartesianAxisLayoutPanel } from '../axis/cartesian-panel';
+import { BoostSeriesData } from '../boost/boost-interface';
+import { isColumnData, getDataLength, columnsToRows, appendColumnRow, removeColumnRow } from '../utils/column-data';
 
 
 /**
@@ -498,45 +500,45 @@ export class MarkerSettings extends ChildProperty<MarkerSettings> {
 export class ParetoOptions extends ChildProperty<ParetoOptions> {
 
     /**
-     * The fill color of the Pareto line, which accepts values in hex or rgba as valid CSS color strings.
+     * The fill color of the Pareto line, which accepts values in hex or rgba as valid CSS color strings.
      * By default, a color based on the theme is used.
-     *
-     * @default null
-     */
+     *
+     * @default null
+     */
 
     @Property(null)
     public fill: string;
 
     /**
-     * The `width` property controls the thickness of the line for the Pareto series, affecting its visual weight on the chart.
-     *
-     * @default 1
-     */
+     * The `width` property controls the thickness of the line for the Pareto series, affecting its visual weight on the chart.
+     *
+     * @default 1
+     */
 
     @Property(1)
     public width: number;
 
     /**
-     * Sets the pattern of dashes and gaps for the stroke of the Pareto line series.
-     *
-     * @default '0'
-     */
+     * Sets the pattern of dashes and gaps for the stroke of the Pareto line series.
+     *
+     * @default '0'
+     */
 
     @Property('0')
     public dashArray: string;
 
     /**
-     * Options for displaying and customizing markers for individual points in a Pareto line.
-     */
+     * Options for displaying and customizing markers for individual points in a Pareto line.
+     */
 
     @Complex<MarkerSettingsModel>(null, MarkerSettings)
     public marker: MarkerSettingsModel;
 
     /**
      * By default, the axis for the Pareto line is displayed, but this can be disabled using the `showAxis` property.
-     *
-     * @default true
-     */
+     *
+     * @default true
+     */
 
     @Property(true)
     public showAxis: boolean;
@@ -575,6 +577,27 @@ function arrayMax(values: number[]): number {
  *
  * @public
  */
+/**
+ * Slot information for an X value where at least one side-by-side slot is dropped.
+ *
+ * @private
+ */
+export interface DropSlotInfo {
+    /** Number of active slots at this X. */
+    activeCount: number;
+    /** Index among the active slots for each slot position, or -1 when the slot is inactive. */
+    activeIndexBySlot: number[];
+    /** True when at least one series has visible data at this X value. */
+    hasVisibleData?: boolean;
+}
+
+/**
+ * Drop slot information keyed by X value.
+ *
+ * @private
+ */
+export interface DropSlotMap { [xKey: string]: DropSlotInfo; }
+
 export class Points {
     /** Specifies the x-value of the point. */
     public x: Object;
@@ -869,7 +892,7 @@ export class Trendline extends ChildProperty<Trendline> {
      */
     public setDataSource(series: Series, chart: Chart): void {
         if (series) {
-            this.points = (series as Series).points;
+            this.points = series.isBoosted && series.boostData ? chart.boostModule.trendPoints(series) : (series as Series).points;
         }
         chart.trendLineModule.initDataSource(this);
         chart.visibleSeriesCount++;
@@ -1111,6 +1134,7 @@ export class ErrorBarSettings extends ChildProperty<ErrorBarSettings> {
  * Defines the common behavior for series and technical indicators.
  */
 export class SeriesBase extends ChildProperty<SeriesBase> {
+
     /**
      * The data source field that contains the x value.
      * It is applicable to both series and technical indicators.
@@ -1300,31 +1324,46 @@ export class SeriesBase extends ChildProperty<SeriesBase> {
     public dashArray: string;
 
     /**
-     * Specifies the data source for the series. It can be an array of JSON objects, or an instance of DataManager.
+     * Specifies the data source for the series. It can be an array of JSON objects, an instance of DataManager,
+     * or a column data source: an object whose properties are arrays of equal length, ideally typed arrays such as
+     * `Float64Array`. Column data avoids one object per data point and is the fastest input for large data,
+     * especially with the `Boost` module. The mapping names (`xName`, `yName`, `high`, `low`, `open`, `close`,
+     * `volume`, `size`, `pointColorMapping`, `tooltipMappingName`) refer to the column names. NaN marks an empty point.
+     * ```typescript
+     * let chart: Chart = new Chart({
+     *   series: [{
+     *        type: 'Line',
+     *        dataSource: { time: new Float64Array([1, 2, 3]), value: new Float64Array([10, 20, 15]) },
+     *        xName: 'time',
+     *        yName: 'value'
+     *    }]
+     * });
+     * chart.appendTo('#Chart');
+     * ```
      * ```html
-     * <div id='Chart'></div>
-     * ```
-     * ```typescript
-     * let dataManager: DataManager = new DataManager({
+     * <div id='Chart'></div>
+     * ```
+     * ```typescript
+     * let dataManager: DataManager = new DataManager({
      *    url: 'https://services.syncfusion.com/js/production/api/orders'
-     * });
-     * let query: Query = new Query().take(5);
-     * let chart: Chart = new Chart({
-     * ...
-     *   series: [{
+     * });
+     * let query: Query = new Query().take(5);
+     * let chart: Chart = new Chart({
+     * ...
+     *   series: [{
      *        type: 'Column',
      *        dataSource: dataManager,
      *        xName: 'CustomerID',
      *        yName: 'Freight',
-     *        query: query
-     *    }],
-     * ...
-     * });
-     * chart.appendTo('#Chart');
-     * ```
-     *
-     * @default ''
-     */
+     *        query: query
+     *    }],
+     * ...
+     * });
+     * chart.appendTo('#Chart');
+     * ```
+     *
+     * @default ''
+     */
 
     @Property('')
     public dataSource: Object | DataManager;
@@ -1372,6 +1411,13 @@ export class SeriesBase extends ChildProperty<SeriesBase> {
         const xName: string = (this instanceof Series && this.type === 'Histogram') ? 'x' : this.xName;
         const textMappingName: string = this instanceof Series && this.marker.dataLabel.name ?
             this.marker.dataLabel.name : '';
+        if (this.columnSource && !this.columnRowsReady && (this.currentViewData as Object[] || []).length) {
+            // The rows were replaced after the column data source was read (for example by a live update).
+            this.columnSource = null;
+        }
+        if (this.columnSource && this.needsColumnRows()) {
+            this.materializeColumnRows();
+        }
         if (this instanceof Series) {
             if ((this.type === 'Waterfall' || this.type === 'Histogram')) {
                 this.currentViewData = this.chart[firstToLowerCase(this.type) + 'SeriesModule'].
@@ -1387,12 +1433,31 @@ export class SeriesBase extends ChildProperty<SeriesBase> {
             this.isRectTypeSeries = this.type.indexOf('Column') > -1 || this.type.indexOf('Bar') > -1
                                     || this.type.indexOf('Histogram') > -1;
         }
-        const len: number = (this.currentViewData as object[] || []).length;
+        let len: number = (this.currentViewData as object[] || []).length;
+        this.invalidatePointCaches();
         this.points = [];
         this.xMin = Infinity; this.xMax = -Infinity;
         this.yMin = Infinity; this.yMax = -Infinity;
         this.sizeMax = -Infinity;
         this.getSeriesType();
+        if (this instanceof Series) {
+            this.isBoosted = false;
+            this.boostData = null;
+            if (this.chart.boostModule && this.chart.boostModule.canBoostData(this)) {
+                // Columnar fast path: no Points objects are created for boosted series.
+                this.xData = []; this.yData = [];
+                this.xMin = this.boostData.xMin; this.xMax = this.boostData.xMax;
+                this.yMin = this.boostData.yMin; this.yMax = this.boostData.yMax;
+                if (this.boostData.sizeMax !== undefined) { this.sizeMax = this.boostData.sizeMax; }
+                this.chart.boostModule.extendForErrorBars(this);
+                return;
+            }
+        }
+        if (this.columnSource && !this.columnRowsReady) {
+            // Not drawn with WebGL: the SVG and Canvas paths read row objects.
+            this.materializeColumnRows();
+            len = (this.currentViewData as Object[]).length;
+        }
         if (this.xAxis.valueType === 'Category') {
             while (i < len) {
                 this.pushCategoryPoint(point, i, textMappingName, xName);
@@ -1422,6 +1487,7 @@ export class SeriesBase extends ChildProperty<SeriesBase> {
             this.yMin = Math.min(...this.chart.waterfallSeriesModule.cumulativeSums);
         }
     }
+
     /**
      * Calculates the errorbar and adds a range to axis if errorbar exeeds to the actual range.
      *
@@ -1580,6 +1646,18 @@ export class SeriesBase extends ChildProperty<SeriesBase> {
     }
 
     /**
+     * Drops the cached x-ordered view of the points and marks the x-values of this series as changed.
+     *
+     * @returns {void}
+     * @private
+     */
+    public invalidatePointCaches(): void {
+        this.sortedPointsCache = null;
+        this.sortedPointsSource = null;
+        this.sortedPointsLength = -1;
+        this.dataVersion++;
+    }
+    /**
      * Sets the empty point values.
      *
      * @param {Points} point - The point to be set.
@@ -1588,9 +1666,13 @@ export class SeriesBase extends ChildProperty<SeriesBase> {
      * @returns {void}
      */
     public pushData(point: Points, i: number): void {
+        this.invalidatePointCaches();
         point.index = i;
         point.yValue = <number>point.y;
         point.series = this;
+        if (isNullOrUndefined(point.xValue)) {
+            return;
+        }
         // To find the min, max for the axis range.
         this.xMin = Math.min(this.xMin, point.xValue);
         this.xMax = Math.max(this.xMax, point.xValue);
@@ -1715,17 +1797,67 @@ export class SeriesBase extends ChildProperty<SeriesBase> {
      * @returns {void}
      */
     public setEmptyPoint(point: Points, i: number): void {
-        if (!this.findVisibility(point)) {
-            point.visible = true;
+        const xIsNull: boolean = isNullOrUndefined(point.x);
+        // findVisibility also records y min/max, yData, box plot values and bubble size, so it must run for every point.
+        const isEmptyByVisibility: boolean = this.findVisibility(point);
+        const series: Series = this as unknown as Series;
+        // The null X handling (xValueMode) is applicable only for a Category axis; other axes keep the default empty point behavior.
+        const isCategoryAxis: boolean = !!this.xAxis && this.xAxis.valueType === 'Category';
+        const outOfPolarRange: boolean = isEmptyByVisibility && point.isPointInRange === false;
+        const yIsEmpty: boolean = isCategoryAxis ? (outOfPolarRange || this.isYValueEmpty(point)) : isEmptyByVisibility;
+
+        /*
+        * When X is null, Gap and Drop must not apply the Y empty-point mode.
+        *
+        * Gap:
+        * Keep the category position, but do not render the point.
+        *
+        * Drop:
+        * Remove the point and its category position.
+        */
+        if (isCategoryAxis && xIsNull && !isNullXShown(series)) {
+            point.isEmpty = false;
+            point.visible = false;
+            if (this instanceof Series) {
+                // keep yData indexed by the original point index, so later values are not shifted by the filtered point
+                this.yData[i as number] = null;
+            }
             return null;
         }
+
+        /*
+        * A valid Y value must remain unchanged.
+        *
+        * This includes:
+        * x: null, y: 60, xValueMode: Show
+        */
+        if (!yIsEmpty) {
+            point.isEmpty = false;
+            point.visible = true;
+            if (this instanceof Series && this.seriesType === 'XY' && this.yData[i as number] === undefined) {
+                this.yData[i as number] = point.yValue;
+            }
+            return null;
+        }
+
+        /*
+        * The Y empty-point mode is processed only when:
+        *
+        * 1. X is valid and Y is empty, or
+        * 2. X is null, xValueMode is Show and Y is empty.
+        */
         point.isEmpty = true;
-        const mode: EmptyPointMode = this instanceof Series && point.isPointInRange ? this.emptyPointSettings.mode : 'Drop';
+
+        const mode: EmptyPointMode = this instanceof Series && point.isPointInRange ?
+            (this as Series).emptyPointSettings.mode : 'Drop';
+
         switch (mode) {
         case 'Zero':
             point.visible = true;
+
             if (this instanceof Series && this.seriesType.indexOf('HighLow') > -1) {
                 point.high = point.low = 0;
+
                 if (this.seriesType.indexOf('HighLowOpenClose') > -1) {
                     point.open = point.close = 0;
                 }
@@ -1733,22 +1865,29 @@ export class SeriesBase extends ChildProperty<SeriesBase> {
                 point.y = point.yValue = this.yData[i as number] = 0;
             }
             break;
+
         case 'Average':
             if (this instanceof Series) {
                 if (this.seriesType.indexOf('HighLow') > -1) {
-                    point.high = (isNullOrUndefined(point.high) || isNaN(+point.high)) ? this.getAverage(this.high, i) : point.high;
-                    point.low = (isNullOrUndefined(point.low) || isNaN(+point.low)) ? this.getAverage(this.low, i) : point.low;
+                    point.high = isNullOrUndefined(point.high) || isNaN(+point.high) ?
+                        this.getAverage(this.high, i) : point.high;
+                    point.low = isNullOrUndefined(point.low) || isNaN(+point.low) ?
+                        this.getAverage(this.low, i) : point.low;
+
                     if (this.seriesType.indexOf('HighLowOpenClose') > -1) {
-                        point.open = (isNullOrUndefined(point.open) || isNaN(+point.open)) ? this.getAverage(this.open, i) : point.open;
-                        point.close = (isNullOrUndefined(point.close) || isNaN(+point.close)) ? this.getAverage(this.close, i) :
-                            point.close;
+                        point.open = isNullOrUndefined(point.open) || isNaN(+point.open) ?
+                            this.getAverage(this.open, i) : point.open;
+                        point.close = isNullOrUndefined(point.close) || isNaN(+point.close) ?
+                            this.getAverage(this.close, i) : point.close;
                     }
                 } else {
                     point.y = point.yValue = this.yData[i as number] = this.getAverage(this.yName, i);
                 }
             }
+
             point.visible = true;
             break;
+
         case 'Drop':
         case 'Gap':
             this.yData[i as number] = null;
@@ -1757,11 +1896,33 @@ export class SeriesBase extends ChildProperty<SeriesBase> {
         }
     }
 
+    private isYValueEmpty(point: Points): boolean {
+        const type: SeriesValueType = this instanceof Series ? this.seriesType : 'HighLowOpenClose';
+
+        switch (type) {
+        case 'XY':
+            return isNullOrUndefined(point.y) || isNaN(+point.y);
+        case 'HighLow':
+            return isNullOrUndefined(point.low) || isNaN(+point.low) ||
+                isNullOrUndefined(point.high) || isNaN(+point.high);
+        case 'HighLowOpenClose':
+            return isNullOrUndefined(point.low) || isNaN(+point.low) ||
+                isNullOrUndefined(point.open) || isNaN(+point.open) ||
+                isNullOrUndefined(point.close) || isNaN(+point.close) ||
+                isNullOrUndefined(point.high) || isNaN(+point.high);
+        case 'BoxPlot':
+            return !(point.y as number[] || []).some((value: number) => {
+                return !isNullOrUndefined(value) && !isNaN(value);
+            });
+        }
+    }
+
     private findVisibility(point: Points): boolean {
         const type: SeriesValueType = this instanceof Series ? this.seriesType : 'HighLowOpenClose';
         let yValues: number[];
         const yAxisMin: number = <number>this.yAxis.minimum;
         const yAxisMax: number = <number>this.yAxis.maximum;
+        const nullXShown: boolean = isNullXShown(this as unknown as Series);
         switch (type) {
         case 'XY':
             if (this.chart.chartAreaType === 'PolarRadar' && ((!isNullOrUndefined(yAxisMin) && point.yValue < yAxisMin) ||
@@ -1775,14 +1936,14 @@ export class SeriesBase extends ChildProperty<SeriesBase> {
                 this.sizeMax = Math.max(this.sizeMax, (isNullOrUndefined(<number>point.size) || isNaN(+point.size)) ? this.sizeMax
                     : <number>point.size);
             }
-            return isNullOrUndefined(point.x) || (isNullOrUndefined(point.y) || isNaN(+point.y));
+            return (isNullOrUndefined(point.x) && !nullXShown) || (isNullOrUndefined(point.y) || isNaN(+point.y));
         case 'HighLow':
             this.setHiloMinMax(<number>point.high, <number>point.low);
-            return isNullOrUndefined(point.x) || (isNullOrUndefined(point.low) || isNaN(+point.low)) ||
+            return (isNullOrUndefined(point.x) && !nullXShown) || (isNullOrUndefined(point.low) || isNaN(+point.low)) ||
                     (isNullOrUndefined(point.high) || isNaN(+point.high));
         case 'HighLowOpenClose':
             this.setHiloMinMax(<number>point.high, <number>point.low);
-            return isNullOrUndefined(point.x) || (isNullOrUndefined(point.low) || isNaN(+point.low)) ||
+            return (isNullOrUndefined(point.x) && !nullXShown) || (isNullOrUndefined(point.low) || isNaN(+point.low)) ||
                     (isNullOrUndefined(point.open) || isNaN(+point.open)) || (isNullOrUndefined(point.close) || isNaN(+point.close))
                     || (isNullOrUndefined(point.high) || isNaN(+point.high));
         case 'BoxPlot':
@@ -1875,26 +2036,46 @@ export class SeriesBase extends ChildProperty<SeriesBase> {
      * @private
      */
     protected pushCategoryData(point: Points, index: number, pointX: string): void {
-        if (!this.chart.tooltip.shared) {
-            if (!this.visible) {
+        if (!this.chart.tooltip.shared && !this.visible) {
+            return null;
+        }
+
+        this.xAxis.isDropFinalized = false;
+
+        let key: string = isNullOrUndefined(pointX) ? '\u0000' + pointX : pointX;
+
+        // Null X handling is applicable only for a Category axis (not DateTimeCategory).
+        if (isNullOrUndefined(point.x) && this.xAxis.valueType === 'Category') {
+            if (isNullXDropped(this as unknown as Series)) {
+                point.xValue = undefined;
                 return null;
             }
-        }
-        if (!this.xAxis.isIndexed) {
-            if (this.xAxis.indexLabels[pointX as string] === undefined) {
-                this.xAxis.indexLabels[pointX as string] = this.xAxis.labels.length;
-                this.xAxis.labels.push(pointX as string);
+
+            if (isNullXShown(this as unknown as Series)) {
+                const xValueText: string = (this instanceof Series && this.emptyPointSettings.xValueText) || '';
+                key = '\u0000' + xValueText;
+                pointX = xValueText;
+            } else {
+                // xValueMode Gap keeps one shared empty category slot; setEmptyPoint keeps the point invisible.
+                key = '\u0000Gap';
+                pointX = null;
             }
-            point.xValue = this.xAxis.indexLabels[pointX as string];
+        }
+
+        if (!this.xAxis.isIndexed) {
+            if (this.xAxis.indexLabels[key as string] === undefined) {
+                this.xAxis.indexLabels[key as string] = this.xAxis.labels.length;
+                this.xAxis.labels.push(pointX);
+            }
+
+            point.xValue = this.xAxis.indexLabels[key as string];
         } else {
             if (this.xAxis.labels[index as number]) {
                 this.xAxis.labels[index as number] += ', ' + pointX;
-            }
-            else {
+            } else {
                 this.xAxis.labels.push(pointX);
             }
-            // this.xAxis.labels[index as number] ? this.xAxis.labels[index as number] += ', ' + pointX :
-            //     this.xAxis.labels.push(pointX);
+
             point.xValue = index;
         }
     }
@@ -1928,6 +2109,11 @@ export class SeriesBase extends ChildProperty<SeriesBase> {
         } else {
             dataSource = this.dataSource || chart.dataSource;
         }
+        if (isColumnData(dataSource)) {
+            // A column data source is read locally; a query applies to DataManager sources only.
+            this.dataManagerSuccess({ result: dataSource, count: getDataLength(dataSource) }, false);
+            return;
+        }
         if (!(dataSource instanceof DataManager) && isNullOrUndefined(this.query)) {
             this.dataManagerSuccess({ result: dataSource, count: (dataSource as Object[]).length }, false);
             return;
@@ -1939,10 +2125,15 @@ export class SeriesBase extends ChildProperty<SeriesBase> {
     }
 
     private dataManagerSuccess(e: { result: Object, count: number }, isRemoteData: boolean = true): void {
+        this.columnSource = null;
+        this.columnRowsReady = false;
         this.currentViewData = e.count ? e.result : [];
         this.chart.allowServerDataBinding = false;
         if (this instanceof Series) {
             if (this.chart.stockChart) {
+                if (isColumnData(this.currentViewData)) {
+                    this.currentViewData = columnsToRows(this.currentViewData);
+                }
                 (this.chart.stockChart.series[this.index] as StockSeries).localData = this.currentViewData;
             }
             const argsData: ISeriesRenderEventArgs = {
@@ -1952,15 +2143,51 @@ export class SeriesBase extends ChildProperty<SeriesBase> {
             this.interior = argsData.fill;
             this.currentViewData = argsData.data;
         }
+        if (isColumnData(this.currentViewData)) {
+            this.columnSource = this.currentViewData;
+            this.currentViewData = [];
+            if (this.needsColumnRows()) {
+                this.materializeColumnRows();
+            }
+        }
         if (this.chart.stockChart && !(this instanceof Series)) {
-            this.currentViewData = this.chart.stockChart.findCurrentData(
-                (this.chart.stockChart.series[0] as StockSeries).localData,
-                (this.chart.stockChart.series[0] as StockSeries).xName
-            );
+            this.columnSource = null;
+            const stockChart: Chart['stockChart'] = this.chart.stockChart;
+            this.currentViewData = (stockChart.cartesianChart && stockChart.cartesianChart.groupedIndicatorSource()) ||
+                stockChart.findCurrentData(
+                    (stockChart.series[0] as StockSeries).localData,
+                    (stockChart.series[0] as StockSeries).xName
+                );
         }
         this.processJsonData();
         this.recordsCount = e.count;
         this.refreshChart(isRemoteData);
+    }
+
+    /**
+     * Whether the series must read row objects instead of its column data source: without the Boost module, in
+     * stock charts, and for types that bin or accumulate the rows (Histogram, Waterfall, Pareto).
+     *
+     * @returns {boolean} - True when row objects are required.
+     */
+    private needsColumnRows(): boolean {
+        if (!(this instanceof Series) || !this.chart || !this.chart.boostModule || this.chart.stockChart) {
+            return true;
+        }
+        return this.type === 'Histogram' || this.type === 'Waterfall' || this.category === 'Pareto';
+    }
+
+    /**
+     * Creates the row objects of the column data source in `currentViewData`, for the rendering paths that read rows.
+     *
+     * @returns {void}
+     * @private
+     */
+    public materializeColumnRows(): void {
+        if (this.columnSource && !this.columnRowsReady) {
+            this.currentViewData = columnsToRows(this.columnSource);
+            this.columnRowsReady = true;
+        }
     }
 
     private refreshChart(isRemoteData: boolean): void {
@@ -1989,6 +2216,22 @@ export class SeriesBase extends ChildProperty<SeriesBase> {
         }
     }
 
+    /**
+     * The column data source of the series when `dataSource` is column-oriented, otherwise null.
+     *
+     * @private
+     */
+    public columnSource: Object = null;
+    /**
+     * True when the row objects of the column data source were created in `currentViewData`.
+     *
+     * @private
+     */
+    public columnRowsReady: boolean = false;
+    /** @private */
+    public isBoosted: boolean = false;
+    /** @private */
+    public boostData: BoostSeriesData = null;
     /** @private */
     public xMin: number;
     /** @private */
@@ -2025,6 +2268,14 @@ export class SeriesBase extends ChildProperty<SeriesBase> {
     public _vpLength: number;
     /** @private */
     public _vpDataSource: Object | DataManager;
+    /** @private */
+    public sortedPointsCache: Points[] = null;
+    /** @private */
+    public sortedPointsSource: Points[] = null;
+    /** @private */
+    public sortedPointsLength: number = -1;
+    /** @private */
+    public dataVersion: number = 0;
     /** @private */
     public seriesType: SeriesValueType = 'XY';
     /** @private */
@@ -2254,8 +2505,8 @@ export class Series extends SeriesBase {
     public marker: MarkerSettingsModel;
 
     /**
-     * Options for customizing the Pareto line series, including its appearance and behavior in the chart.
-     */
+     * Options for customizing the Pareto line series, including its appearance and behavior in the chart.
+     */
     @Complex<ParetoOptionsModel>(null, ParetoOptions)
     public paretoOptions: ParetoOptionsModel;
 
@@ -2296,6 +2547,15 @@ export class Series extends SeriesBase {
      */
     @Property(true)
     public enableTooltip: boolean;
+
+    /**
+     * Number of points at which the series is rendered with WebGL when the Boost module is injected.
+     * Set to 0 to disable boost for the series.
+     *
+     * @default 5000
+     */
+    @Property(5000)
+    public boostThreshold: number;
 
     /**
      * Enables or disables the display of tooltips for the nearest data point to the cursor for series.
@@ -2548,9 +2808,9 @@ export class Series extends SeriesBase {
 
     /**
      * The `step` property can be used to change the position of the steps in step line, step area, and step range area chart types.
-     * * Left: Steps start from the left side of the 2nd point.
-     * * Center: Steps start between the data points.
-     * * Right: Steps start from the right side of the 1st point. 
+     * * Left: Steps start from the left side of the 2nd point.
+     * * Center: Steps start between the data points.
+     * * Right: Steps start from the right side of the 1st point.
      *
      * @default 'Left'
      */
@@ -2591,6 +2851,10 @@ export class Series extends SeriesBase {
     public position: number;
     /** @private */
     public rectCount: number;
+    /** @private */
+    public dropSlots: DropSlotMap;
+    /** @private */
+    public sideBySideScale: number;
     /** @private */
     public seriesElement: Element;
     /** @private */
@@ -2736,103 +3000,183 @@ export class Series extends SeriesBase {
         let lastValue: number;
         let value: number;
         let frequencies: number[] = [];
+
         if (isStacking100) {
             frequencies = <number[]>this.findFrequencies(seriesCollection);
         }
+
         const groupingValues: string[] = [];
         let visiblePoints: Points[] = [];
+
         for (let i: number = 0; i < seriesCollection.length; i++) {
             const series: Series = seriesCollection[i as number];
+
             if (!groupingValues[series.stackingGroup]) {
                 groupingValues[series.stackingGroup] = [];
                 groupingValues[series.stackingGroup].push(series);
-            }
-            else if (groupingValues[series.stackingGroup] !== undefined) {
+            } else if (groupingValues[series.stackingGroup] !== undefined) {
                 groupingValues[series.stackingGroup].push(series);
             }
         }
+
         const keys: string[] = Object.keys(groupingValues);
+
         for (let k: number = 0; k < keys.length; k++) {
             const stackingSeies: Series[] = [];
             const stackedValues: number[] = [];
-            const seriesCollection: Series[] = groupingValues[keys[k as number]];
-            for (const series of seriesCollection) {
-                if (series.type.indexOf('Stacking') !== -1 || (series.drawType.indexOf('Stacking') !== -1 &&
-                    (series.chart.chartAreaType === 'PolarRadar'))) {
-                    stackingGroup = (series.type.indexOf('StackingArea') !== -1) ? 'StackingArea100' :
-                        (series.type.indexOf('StackingLine') !== -1) ? 'StackingLine100' : series.stackingGroup;
+            const groupedSeriesCollection: Series[] = groupingValues[keys[k as number]];
+
+            for (const series of groupedSeriesCollection) {
+                if (series.type.indexOf('Stacking') !== -1 ||
+                    (series.drawType.indexOf('Stacking') !== -1 && series.chart.chartAreaType === 'PolarRadar')) {
+                    stackingGroup = series.type.indexOf('StackingArea') !== -1 ? 'StackingArea100' :
+                        series.type.indexOf('StackingLine') !== -1 ? 'StackingLine100' : series.stackingGroup;
+
                     if (series.type.indexOf('100') !== -1) {
                         isStacking100 = true;
                         frequencies = [];
-                        frequencies = this.findFrequencies(seriesCollection);
+                        frequencies = this.findFrequencies(groupedSeriesCollection);
                     } else {
                         isStacking100 = false;
                     }
+
                     if (!lastPositive[stackingGroup as string]) {
                         lastPositive[stackingGroup as string] = [];
                         lastNegative[stackingGroup as string] = [];
+                    }
+                    if (series.isBoosted && series.boostData) {
+                        this.stackBoostedSeries(series, lastPositive[stackingGroup as string], lastNegative[stackingGroup as string],
+                                                isStacking100 ? frequencies[stackingGroup as string] : null);
+                        continue;
                     }
                     yValues = series.yData;
                     startValues = [];
                     endValues = [];
                     stackingSeies.push(series);
-                    visiblePoints = getVisiblePoints(series, series.points.length > 50000);
+                    visiblePoints = this.getStackPoints(series);
+
                     for (let j: number = 0, pointsLength: number = visiblePoints.length; j < pointsLength; j++) {
+                        const point: Points = visiblePoints[j as number];
+                        // Renderers read stacked values by the renumbered (filtered) index, yData by the original index.
+                        const pointIndex: number = j;
+
                         lastValue = 0;
-                        value = +yValues[j as number]; // Fix for chart not rendering while y value is given as string issue
-                        if (lastPositive[stackingGroup as string][visiblePoints[j as number].xValue] === undefined) {
-                            lastPositive[stackingGroup as string][visiblePoints[j as number].xValue] = 0;
+                        value = +yValues[point.index];
+
+                        if (lastPositive[stackingGroup as string][point.xValue] === undefined) {
+                            lastPositive[stackingGroup as string][point.xValue] = 0;
                         }
-                        if (lastNegative[stackingGroup as string][visiblePoints[j as number].xValue] === undefined) {
-                            lastNegative[stackingGroup as string][visiblePoints[j as number].xValue] = 0;
+
+                        if (lastNegative[stackingGroup as string][point.xValue] === undefined) {
+                            lastNegative[stackingGroup as string][point.xValue] = 0;
                         }
+
                         if (isStacking100) {
-                            value = value / frequencies[stackingGroup as string][visiblePoints[j as number].xValue] * 100;
+                            value = value / frequencies[stackingGroup as string][point.xValue] * 100;
                             value = !isNaN(value) ? value : 0;
-                            visiblePoints[j as number].percentage = +(value.toFixed(2));
+                            point.percentage = +(value.toFixed(2));
                         } else {
-                            stackedValues[j as number] = stackedValues[j as number] ?
-                                stackedValues[j as number] + Math.abs(value) : Math.abs(value);
+                            stackedValues[pointIndex as number] = stackedValues[pointIndex as number] ?
+                                stackedValues[pointIndex as number] + Math.abs(value) : Math.abs(value);
                         }
+
                         if (value >= 0) {
-                            lastValue = lastPositive[stackingGroup as string][visiblePoints[j as number].xValue];
-                            lastPositive[stackingGroup as string][visiblePoints[j as number].xValue] += value;
+                            lastValue = lastPositive[stackingGroup as string][point.xValue];
+                            lastPositive[stackingGroup as string][point.xValue] += value;
                         } else {
-                            lastValue = lastNegative[stackingGroup as string][visiblePoints[j as number].xValue];
-                            lastNegative[stackingGroup as string][visiblePoints[j as number].xValue] += value;
+                            lastValue = lastNegative[stackingGroup as string][point.xValue];
+                            lastNegative[stackingGroup as string][point.xValue] += value;
                         }
-                        startValues.push(lastValue);
-                        endValues.push(value + lastValue);
-                        if (isStacking100 && (endValues[j as number] > 100)) {
-                            endValues[j as number] = 100;
+
+                        startValues[pointIndex as number] = lastValue;
+                        endValues[pointIndex as number] = value + lastValue;
+
+                        if (isStacking100 && endValues[pointIndex as number] > 100) {
+                            endValues[pointIndex as number] = 100;
                         }
                     }
+
                     series.stackedValues = new StackValues(startValues, endValues);
+
                     const isLogAxis: boolean = series.yAxis.valueType === 'Logarithmic';
-                    const isColumnBarType: boolean = (series.type.indexOf('Column') !== -1 || series.type.indexOf('Bar') !== -1);
-                    series.yMin = isLogAxis && isColumnBarType && series.yMin < 1 ? series.yMin : (series.yAxis.startFromZero && series.yAxis.rangePadding === 'Auto' && series.yMin >= 0) ? 0 : parseFloat((arrayMin(isStacking100 ? startValues : endValues)).toFixed(10));
+                    const isColumnBarType: boolean =
+                        series.type.indexOf('Column') !== -1 || series.type.indexOf('Bar') !== -1;
+
+                    series.yMin = isLogAxis && isColumnBarType && series.yMin < 1 ? series.yMin :
+                        series.yAxis.startFromZero && series.yAxis.rangePadding === 'Auto' && series.yMin >= 0 ?
+                            0 : parseFloat(arrayMin(isStacking100 ? startValues : endValues).toFixed(10));
+
                     series.yMax = arrayMax(endValues);
+
                     if (series.yMin > arrayMin(endValues)) {
-                        series.yMin = (isStacking100) ? -100 :
+                        series.yMin = isStacking100 ? -100 :
                             isLogAxis && isColumnBarType && series.yMin < 1 ? series.yMin : arrayMin(endValues);
                     }
+
                     if (series.yMax < arrayMax(startValues)) {
                         series.yMax = 0;
                     }
                 }
             }
+
             this.findPercentageOfStacking(stackingSeies, stackedValues, isStacking100);
         }
+    }
+    private stackBoostedSeries(series: Series, lastPositive: number[], lastNegative: number[], frequencies: number[]): void {
+        const data: BoostSeriesData = series.boostData;
+        const start: Float64Array = new Float64Array(data.length);
+        const end: Float64Array = new Float64Array(data.length);
+        let min: number = Infinity; let max: number = -Infinity;
+        const isLine: boolean = series.type.indexOf('Line') !== -1;
+        for (let i: number = 0; i < data.length; i++) {
+            let value: number = data.y[i as number];
+            if (value !== value) { start[i as number] = end[i as number] = NaN; continue; }
+            const x: number = data.x[i as number];
+            if (lastPositive[x as number] === undefined) { lastPositive[x as number] = 0; }
+            if (lastNegative[x as number] === undefined) { lastNegative[x as number] = 0; }
+            if (frequencies) {
+                value = value / frequencies[x as number] * 100;
+                value = !isNaN(value) ? value : 0;
+            }
+            let last: number;
+            if (value >= 0) {
+                last = lastPositive[x as number]; lastPositive[x as number] += value;
+            } else {
+                last = lastNegative[x as number]; lastNegative[x as number] += value;
+            }
+            start[i as number] = last;
+            end[i as number] = frequencies && value + last > 100 ? 100 : value + last;
+            if (end[i as number] < min) { min = end[i as number]; }
+            if (end[i as number] > max) { max = end[i as number]; }
+            if (!isLine) {
+                if (last < min) { min = last; }
+                if (last > max) { max = last; }
+            }
+        }
+        data.stackStart = start; data.stackEnd = end;
+        data.stackVersion = (data.stackVersion || 0) + 1;
+        series.stackedValues = new StackValues(<number[]><unknown>start, <number[]><unknown>end);
+        series.yMin = min === Infinity ? 0 : min;
+        series.yMax = max === -Infinity ? 0 : max;
+    }
+    /**
+     * Returns the points that take part in stacking, without renumbering them.
+     *
+     * @param {Series} series - The stacking series.
+     * @returns {Points[]} - Points that are not filtered out by null-X handling.
+     */
+    private getStackPoints(series: Series): Points[] {
+        return series.points.filter((point: Points) => !(isNullOrUndefined(point.x) && !isNullXShown(series)));
     }
     private findPercentageOfStacking(stackingSeies: Series[], values: number[], isStacking100: boolean): void {
         for (const item of stackingSeies) {
             if (isStacking100) {
                 return null;
             }
-            const itemPoints: Points[] = getVisiblePoints(item, item.points.length > 50000);
+            const itemPoints: Points[] = this.getStackPoints(item);
             for (let k: number = 0, count: number = itemPoints.length; k < count; k++) {
                 const point: Points = itemPoints[k as number];
-                point.percentage = Math.abs(+(<number>point.y / values[point.index] * 100).toFixed(2));
+                point.percentage = Math.abs(+(<number>point.y / values[k as number] * 100).toFixed(2));
             }
         }
     }
@@ -2842,21 +3186,35 @@ export class Series extends SeriesBase {
         let visiblePoints: Points[] = [];
         for (const series of seriesCollection) {
             series.yAxis.isStack100 = series.type.indexOf('100') !== -1 ? true : false;
-            visiblePoints = getVisiblePoints(series, series.points.length > 50000);
+            visiblePoints = this.getStackPoints(series);
             if (series.type.indexOf('Stacking') !== -1) {
                 stackingGroup = (series.type.indexOf('StackingArea') !== -1) ? 'StackingArea100' :
                     (series.type.indexOf('StackingLine') !== -1) ? 'StackingLine100' : series.stackingGroup;
                 if (!frequencies[stackingGroup as string]) {
                     frequencies[stackingGroup as string] = [];
                 }
+                if (series.isBoosted && series.boostData) {
+                    const boosted: BoostSeriesData = series.boostData;
+                    for (let j: number = 0; j < boosted.length; j++) {
+                        const yv: number = boosted.y[j as number];
+                        if (yv !== yv) { continue; }
+                        const key: number = boosted.x[j as number];
+                        frequencies[stackingGroup as string][key as number] =
+                            (frequencies[stackingGroup as string][key as number] || 0) + Math.abs(yv);
+                    }
+                    continue;
+                }
                 for (let j: number = 0, pointsLength: number = visiblePoints.length; j < pointsLength; j++) {
                     if (frequencies[stackingGroup as string][visiblePoints[j as number].xValue] === undefined) {
                         frequencies[stackingGroup as string][visiblePoints[j as number].xValue] = 0;
                     }
-                    if (series.yData[j as number] > 0) {
-                        frequencies[stackingGroup as string][visiblePoints[j as number].xValue] += series.yData[j as number];
+                    const point: Points = visiblePoints[j as number];
+                    const yValue: number = series.yData[point.index];
+
+                    if (yValue > 0) {
+                        frequencies[stackingGroup as string][point.xValue] += yValue;
                     } else {
-                        frequencies[stackingGroup as string][visiblePoints[j as number].xValue] -= series.yData[j as number];
+                        frequencies[stackingGroup as string][point.xValue] -= yValue;
                     }
                 }
             }
@@ -2877,6 +3235,7 @@ export class Series extends SeriesBase {
      */
     public renderSeries(chart: Chart): void {
         if (this.chart.stockChart && this.xAxis.valueType === 'DateTimeCategory') {
+            this.invalidatePointCaches();
             for (let i: number = 0; i < this.points.length; i++) {
                 const index: number = this.xAxis.labels.indexOf(Date.parse(this.points[i as number].x.toString()).toString());
                 this.points[i as number].xValue = index;
@@ -3157,9 +3516,15 @@ export class Series extends SeriesBase {
      * @returns {void}
      */
     public addPoint(dataPoint: Object, duration?: number ): void {
+        if (isColumnData(this.dataSource)) {
+            // Typed arrays cannot grow, so the columns are copied with one more row. Prefer setData for batches.
+            this.refreshColumnData(appendColumnRow(this.dataSource, dataPoint));
+            return;
+        }
         const yMin: number = this.yMin;
         const yMax: number = this.yMax;
         this.removeTrackballElements();
+        this.invalidatePointCaches();
         (this.dataSource as Object[]).push(dataPoint);
         if (this.type === 'Radar' || this.type === 'Polar') {
             return this.chart.refresh();
@@ -3185,6 +3550,9 @@ export class Series extends SeriesBase {
                 }
                 series.points[i as number].y = series.points[i as number].yValue = series.currentViewData[i as number][series.yName];
             }
+        }
+        if (isNullXShown(this)) {
+            this.refreshAxisLabel();
         }
         this.visiblePoints.push(this.points[this.points.length - 1]);
         this.updateSplineValue();
@@ -3241,6 +3609,12 @@ export class Series extends SeriesBase {
      * @returns {void}
      */
     public removePoint(index: number, duration?: number): void {
+        if (isColumnData(this.dataSource)) {
+            if (index >= 0 && index < getDataLength(this.dataSource)) {
+                this.refreshColumnData(removeColumnRow(this.dataSource, index));
+            }
+            return;
+        }
         const dataSource: Object[] = extend([], this.dataSource, null, true) as Object[];
         const chartDuration: number = this.chart.duration;
         if (dataSource.length > 0 && index >= 0 && index < dataSource.length) {
@@ -3255,6 +3629,7 @@ export class Series extends SeriesBase {
             this.chart.duration = isNullOrUndefined(duration) ? 500 : duration;
             if (this.type === 'Histogram') {
                 const length: number = this.points.length;
+                this.invalidatePointCaches();
                 this.points = []; this.visiblePoints = [];
                 this.currentViewData = this.chart[firstToLowerCase(this.type) + 'SeriesModule'].
                     processInternalData(extend([], this.dataSource, null, true) as Object[], this);
@@ -3266,6 +3641,7 @@ export class Series extends SeriesBase {
                 }
             } else {
                 this.removedPointIndex = index;
+                this.invalidatePointCaches();
                 this.points.splice(index, 1);
                 this.visiblePoints.splice(index, 1);
             }
@@ -3280,6 +3656,9 @@ export class Series extends SeriesBase {
             if (index === 0) { this.chart.pointsRemoved = this.chart.enableAnimation; }
             for (let i: number = 0; i < this.points.length; i++) {
                 this.updatePointsAfterRemoval(i as number);
+            }
+            if (isNullXShown(this)) {
+                this.refreshAxisLabel();
             }
             if (this.category === 'Pareto') {
                 const series: Series = this.chart.visibleSeries[this.index + this.chart.series.length];
@@ -3394,18 +3773,40 @@ export class Series extends SeriesBase {
     }
 
     /**
+     * Replaces the data source of the series and re-renders the chart without animation. Used for column data
+     * sources, which are compared by reference: passing the same object again re-reads its arrays.
+     *
+     * @param {Object} data - The new data source.
+     * @returns {void}
+     */
+    private refreshColumnData(data: Object): void {
+        this.removeTrackballElements();
+        this.invalidatePointCaches();
+        this.setProperties({ dataSource: data }, true);
+        this.chart.animateSeries = false;
+        this.chart.processData();
+    }
+
+    /**
      * Sets the data source with the provided data.
      *
      * @function setData
-     * @param {Object[]} data - An array of objects representing the data points.
+     * @param {Object[] | Object} newData - An array of objects representing the data points, or a column data source
+     * such as `{ x: Float64Array, y: Float64Array }`. Column data replaces the data without animation.
      * @param {number} duration - The duration for the animation.
      * @returns {void}
      */
-    public setData(data: Object[], duration?: number): void {
-        if (!data) {
+    public setData(newData: Object[] | Object, duration?: number): void {
+        if (isColumnData(newData) || (newData && isColumnData(this.dataSource))) {
+            this.refreshColumnData(newData);
+            return;
+        }
+        const data: Object[] = newData as Object[];
+        if (!data || data.length === 0) {
             return null;
         }
         this.currentViewData = null;
+        this.invalidatePointCaches();
         const updatedData: Array<number | string> = [];
         if ((this.dataSource as Object[]).length === data.length) {
             for (let i: number = 0; i < data.length; i++) {
@@ -3427,6 +3828,13 @@ export class Series extends SeriesBase {
         let isSameData: boolean = updatedData.every((element: number | string) => this.currentData.indexOf(element) !== -1);
         if (this.currentViewData) {
             isSameData = true;
+        }
+        if (isNullXShown(this) && !(this.dataSource as Object[]).every((item: Object, i: number) => {
+            return data[i as number] && data[i as number][this.xName] === item[this.xName];
+        })) {
+            this.dataSource = data;
+            this.chart.refresh();
+            return null;
         }
         let isXAxisChanged: boolean = false;
         const yMin: number = this.yMin;
@@ -3610,7 +4018,7 @@ export class Series extends SeriesBase {
             seriesCollection = xAxis ? this.xAxis.series.slice() : this.yAxis.series.slice();
         }
         for (const series of seriesCollection) {
-            if (series.visible && series.index !== index) {
+            if (series.visible && series.index !== index && !series.isBoosted) {
                 findClipRect(series, this.chart.enableCanvas);
                 const transform: string = 'translate(' + this.clipRect.x + ',' + (this.clipRect.y) + ')';
                 series.seriesElement.setAttribute('transform', transform);
@@ -3787,8 +4195,11 @@ export class Series extends SeriesBase {
         this.dataSource =
             currentLiveData;
 
+        this.columnSource = null;
+        this.columnRowsReady = false;
         this.currentViewData =
             currentLiveData;
+        this.invalidatePointCaches();
         this.points = [];
         this.visiblePoints = [];
         this.xData = [];
@@ -4208,7 +4619,8 @@ export class Series extends SeriesBase {
         const format: string = series.accessibility.accessibilityDescriptionFormat;
         return format
             .replace('${series.name}', series && series.name ? series.name : '')
-            .replace('${point.x}', point && point.x ? point.x.toString() : '')
+            .replace('${point.x}', point && isNullOrUndefined(point.x) && isNullXShown(series) ?
+                String(getAccessibilityX(point, series)) : point && point.x ? point.x.toString() : '')
             .replace('${point.y}', point && point.y ? point.y.toString() : '')
             .replace('${point.high}', point && point.high ? point.high.toString() : '')
             .replace('${point.low}', point && point.low ? point.low.toString() : '')

@@ -1,13 +1,14 @@
-import { Browser, createElement, initializeCSPTemplate, isBlazor, isNullOrUndefined } from '@syncfusion/ej2-base';
-import { Toolbar as Tool, ClickEventArgs } from '@syncfusion/ej2-navigations';
-import { PdfViewer, PdfViewerBase, ISelection, IPageAnnotationBounds, TextAlignment, Toolbar, ISize, ITextMarkupAnnotation, IRectangle, InputElement } from '../index';
-import { DropDownButton, ItemModel } from '@syncfusion/ej2-splitbuttons';
+import { Browser, createElement, DomElements, initializeCSPTemplate, isBlazor, isNullOrUndefined } from '@syncfusion/ej2-base';
+import { Toolbar as Tool, ClickEventArgs, ItemAlign, ItemType, SelectingEventArgs, ItemModel } from '@syncfusion/ej2-navigations';
+import { PdfViewer, PdfViewerBase, ISelection, IPageAnnotationBounds, TextAlignment, Toolbar, ISize, ITextMarkupAnnotation, IRectangle, InputElement, RedactionSettingsModel, IAnnotationItem } from '../index';
+import { DropDownButton } from '@syncfusion/ej2-splitbuttons';
 import { Dialog, Tooltip } from '@syncfusion/ej2-popups';
 import { Tab } from '@syncfusion/ej2-navigations';
-import { ColorPicker, Slider, TextBox } from '@syncfusion/ej2-inputs';
-import { Button, CheckBox, RadioButton } from '@syncfusion/ej2-buttons';
-import { ComboBox, DropDownList } from '@syncfusion/ej2-dropdowns';
+import { ColorPicker, ColorPickerEventArgs, InputEventArgs, Slider, SliderChangeEventArgs, TextBox } from '@syncfusion/ej2-inputs';
+import { Button, ChangeArgs, CheckBox, RadioButton, ChangeEventArgs as buttonChangeEventArgs } from '@syncfusion/ej2-buttons';
+import { ChangeEventArgs, ComboBox, DropDownList } from '@syncfusion/ej2-dropdowns';
 import { Query } from '@syncfusion/ej2-data';
+import { IRedactionAnnotation } from '../annotation/redaction-annotation';
 
 
 /**
@@ -141,7 +142,7 @@ export class RedactionToolbar {
         }
         this.toolbar = new Tool({
             width: '', height: '', overflowMode: 'Popup', cssClass: 'e-pv-toolbar-scroll',
-            items: this.createToolbarItems(), clicked: this.onToolbarClicked.bind(this)
+            items: this.createToolbarItems() as unknown as ItemModel[], clicked: this.onToolbarClicked.bind(this)
         });
         this.toolbar.isStringTemplate = true;
         if (this.pdfViewer.enableRtl) {
@@ -153,8 +154,8 @@ export class RedactionToolbar {
         this.toolbarElement.setAttribute('aria-label', 'Redaction Toolbar');
     }
 
-    private createToolbarItems(): any[] {
-        const items: any[] = [];
+    private createToolbarItems(): IItemModel[] {
+        const items: IItemModel[] = [];
         items.push({ prefixIcon: 'e-pv-text-redact-icon e-pv-icon', className: 'e-pv-mark-for-redaction-container', id: this.pdfViewer.element.id + '_markForRedaction', align: 'Left', tabIndex: '0' });
         items.push({ prefixIcon: 'e-pv-redact-pages-icon e-pv-icon', className: 'e-pv-redact-pages-container', id: this.pdfViewer.element.id + '_redactPages', align: 'Left', tabIndex: '0' });
         items.push({ prefixIcon: 'e-pv-redaction-panel-icon e-pv-icon', className: 'e-pv-redaction-panel-container', id: this.pdfViewer.element.id + '_redactionPanel', align: 'Left', tabIndex: '0' });
@@ -167,7 +168,7 @@ export class RedactionToolbar {
 
     private onToolbarClicked(args: ClickEventArgs): void {
         const targetId: string = (args.originalEvent.target as HTMLElement).parentElement.id;
-        const isKeyBoardEvent: boolean = args.originalEvent && (args.originalEvent as any).pointerType !== 'mouse' && (args.originalEvent as any).pointerType !== 'touch';
+        const isKeyBoardEvent: boolean = args.originalEvent && (args.originalEvent as PointerEvent).pointerType !== 'mouse' && (args.originalEvent as PointerEvent).pointerType !== 'touch';
         switch (targetId) {
         case this.pdfViewer.element.id + '_markForRedaction':
         case this.pdfViewer.element.id + '_markForRedactionIcon':
@@ -549,7 +550,7 @@ export class RedactionToolbar {
                     inputGroupWrapper.classList.add('e-error');
                 }
                 if (!document.getElementById('pageRangeError')) {
-                    const errorLabel: any = createElement('label', {
+                    const errorLabel: HTMLElement = createElement('label', {
                         className: 'e-error',
                         id: 'pageRangeError'
                     });
@@ -561,7 +562,7 @@ export class RedactionToolbar {
                 if (inputGroupWrapper) {
                     inputGroupWrapper.classList.remove('e-error');
                 }
-                const errorLabel: any = document.getElementById('pageRangeError');
+                const errorLabel: HTMLElement = document.getElementById('pageRangeError');
                 if (errorLabel) {
                     errorLabel.remove();
                 }
@@ -588,17 +589,17 @@ export class RedactionToolbar {
         }
 
         // eslint-disable-next-line
-        const regex: any = /^(\d+(-\d+)?)(,\s*\d+(-\d+)?)*$/;
+        const regex: RegExp = /^(\d+(-\d+)?)(,\s*\d+(-\d+)?)*$/;
         if (!regex.test(value)) {
             return false;
         }
 
-        const ranges: string[] = value.split(',').map((r: any) => r.trim());
+        const ranges: string[] = value.split(',').map((r: string) => r.trim());
         for (const range of ranges) {
-            const parts: number[] = range.split('-').map((p: any) => parseInt(p.trim(), 10));
+            const parts: number[] = range.split('-').map((p: string) => parseInt(p.trim(), 10));
 
             if (parts.length === 1) {
-                const page: any = parts[0];
+                const page: number = parts[0];
                 if (isNaN(page) || page < 1 || page > pageCount) {
                     return false;
                 }
@@ -630,7 +631,7 @@ export class RedactionToolbar {
             name: 'pageSelection',
             value: value,
             checked: false,
-            change: (args: any) => this.pageOptionChanged(args)
+            change: (args: ChangeArgs) => this.pageOptionChanged(args)
         });
         if (value === 'CurrentPage') {
             radioButton.checked = true;
@@ -829,7 +830,12 @@ export class RedactionToolbar {
             { type: TextAlignment.Center, iconClass: 'e-pv-center-align-icon', divClass: 'e-pv-center-align-icon-div', tooltip: 'Align Center' },
             { type: TextAlignment.Right, iconClass: 'e-pv-right-align-icon', divClass: 'e-pv-right-align-icon-div', tooltip: 'Align Right' }
         ];
-        alignments.forEach((alignment: any) => {
+        alignments.forEach((alignment: {
+            type: TextAlignment;
+            iconClass: string;
+            divClass: string;
+            tooltip: string;
+        }) => {
             const div: HTMLElement = createElement('div', {
                 id: `redaction_${alignment.type.toLowerCase()}_align_div`,
                 className: `${alignment.divClass} e-pv-form-field-tooltip`,
@@ -1044,7 +1050,12 @@ export class RedactionToolbar {
             { type: TextAlignment.Center, iconClass: 'e-pv-center-align-icon', divClass: 'e-pv-center-align-icon-div', tooltip: 'Align Center' },
             { type: TextAlignment.Right, iconClass: 'e-pv-right-align-icon', divClass: 'e-pv-right-align-icon-div', tooltip: 'Align Right' }
         ];
-        alignments.forEach((alignment: any) => {
+        alignments.forEach((alignment: {
+            type: TextAlignment;
+            iconClass: string;
+            divClass: string;
+            tooltip: string;
+        }) => {
             const div: HTMLElement = createElement('div', {
                 id: `redaction_${alignment.type.toLowerCase()}_align_div`,
                 className: `${alignment.divClass} e-pv-form-field-tooltip`,
@@ -1182,7 +1193,7 @@ export class RedactionToolbar {
             type: 'MinRange',
             min: 0,
             max: 100,
-            change: (args: any) => {
+            change: (args: SliderChangeEventArgs) => {
                 this.updateOpacityIndicator(args); // Make sure this method exists
             }
         });
@@ -1264,7 +1275,7 @@ export class RedactionToolbar {
             type: 'MinRange',
             min: 0,
             max: 100,
-            change: (args: any) => {
+            change: (args: SliderChangeEventArgs) => {
                 this.updateOpacityIndicator(args); // Make sure this method exists
             }
         });
@@ -1278,13 +1289,13 @@ export class RedactionToolbar {
     // Function to toggle alignment
     private toggleAlignment(alignment: TextAlignment): void {
         // Create a list of alignment IDs
-        const alignmentDivIds: any = [
+        const alignmentDivIds: string[] = [
             'redaction_left_align_div',
             'redaction_right_align_div',
             'redaction_center_align_div'
         ];
         // Remove 'e-pv-li-select' class from all alignment divs
-        alignmentDivIds.forEach((id: any) => {
+        alignmentDivIds.forEach((id: string) => {
             const alignmentDiv: HTMLElement = document.getElementById(id);
             if (alignmentDiv.classList.contains('e-pv-li-select')) {
                 alignmentDiv.classList.remove('e-pv-li-select');
@@ -1296,7 +1307,7 @@ export class RedactionToolbar {
         this.updatedProperties.textAlignment = alignment;
     }
 
-    private pageOptionChanged(args: any): void {
+    private pageOptionChanged(args: ChangeArgs): void {
         if (args.value === 'SpecificPages') {
             this.pageRangeDiv.style.display = 'flex';
         } else {
@@ -1305,7 +1316,7 @@ export class RedactionToolbar {
     }
 
     private redactionSettingsInitialValues(): IRedactionSettings {
-        let settings: any;
+        let settings: IRedactionSettingsSource;
         if (this.pdfViewer.selectedItems.annotations.length > 0) {
             settings = this.pdfViewer.selectedItems.annotations[0];
         } else if (this.pdfViewer.annotation.textMarkupAnnotationModule.currentTextMarkupAnnotation) {
@@ -1320,10 +1331,12 @@ export class RedactionToolbar {
         this.updatedProperties.fontFamily = settings.fontFamily;
         this.updatedProperties.fontColor = settings.fontColor;
         this.updatedProperties.fontSize = settings.fontSize;
-        this.updatedProperties.textAlignment = settings.textAlign ? settings.textAlign : settings.textAlignment;
+        this.updatedProperties.textAlignment = settings.textAlign ?
+            settings.textAlign as TextAlignment : settings.textAlignment;
         this.updatedProperties.overlayText = settings.overlayText;
         this.updatedProperties.isRepeat = settings.isRepeat;
-        const textAlign: string = settings.textAlign ? settings.textAlign : settings.textAlignment;
+        const textAlign: string = settings.textAlign ?
+            settings.textAlign as TextAlignment : settings.textAlignment;
         if (settings.isRepeat === true || settings.fontFamily !== 'Helvetica' || (settings.fontColor !== '#ff0000' && settings.fontColor !== 'rgba(255, 0, 0, 1.00)' &&
             settings.fontColor !== 'rgba(255, 0, 0, 1)') || textAlign !== 'center' || settings.overlayText !== '') {
             this.updatedProperties.useOverlayText = true;
@@ -1333,7 +1346,7 @@ export class RedactionToolbar {
         return this.updatedProperties;
     }
 
-    private getRgbCode(colorString: string): any {
+    private getRgbCode(colorString: string): string {
         // eslint-disable-next-line
         if (!colorString.match(/#([a-z0-9]+)/gi) && !colorString.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*(\d+(?:\.\d+)?))?\)$/)) {
             colorString = this.pdfViewer.annotationModule.nameToHash(colorString);
@@ -1361,51 +1374,53 @@ export class RedactionToolbar {
                 a = Math.min(a / 255, 1);
             }
             // Manual padding for hex
-            const toHex: any = (num: number): string => {
+            const toHex: (num: number) => string = (num: number): string => {
                 const hex: string = num.toString(16);
                 return hex.length === 1 ? '0' + hex : hex;
             };
-            const rHex: any = toHex(r);
-            const gHex: any = toHex(g);
-            const bHex: any = toHex(b);
-            const aHex: any = toHex(Math.round(a * 255));
+            const rHex: string = toHex(r);
+            const gHex: string = toHex(g);
+            const bHex: string = toHex(b);
+            const aHex: string = toHex(Math.round(a * 255));
             return `#${rHex}${gHex}${bHex}${aHex}`;
         }
         return str; // return original if not rgba
     }
 
 
-    private updateOpacityIndicator(args: any): void {
+    private updateOpacityIndicator(args: SliderChangeEventArgs): void {
         this.fillOpacityValue.textContent = (args.value) + '%';
         this.updatedProperties.markerOpacity = args.value as number;
     }
 
-    private onOpacityChange(args: any): void {
+    private onOpacityChange(args: SliderChangeEventArgs): void {
         this.opacitySlider.value = this.updatedProperties.markerOpacity;
     }
 
-    private fillColorChanged(args: any): void {
+    private fillColorChanged(args: ColorPickerEventArgs): void {
         this.updatedProperties.fillColor = args.currentValue.hex;
     }
 
-    private outlineColorChanged(args: any): void {
+    private outlineColorChanged(args: ColorPickerEventArgs): void {
         this.updatedProperties.markerBorderColor = args.currentValue.hex;
     }
 
-    private outlineFillColorChanged(args: any): void {
+    private outlineFillColorChanged(args: ColorPickerEventArgs): void {
         this.updatedProperties.markerFillColor = args.currentValue.hex;
     }
 
-    private fontColorChanged(args: any): void {
+    private fontColorChanged(args: ColorPickerEventArgs): void {
         this.updatedProperties.fontColor = args.currentValue.hex;
     }
 
-    private onFontFamilyChange(args: any): void {
+    private onFontFamilyChange(args: ChangeEventArgs | string): void {
         let currentValue: string;
         if (!isBlazor()) {
-            currentValue = (args && args.value) ? args.value : '';
+            const changeArgs: ChangeEventArgs = args as ChangeEventArgs;
+            currentValue = (changeArgs && changeArgs.value) ? changeArgs.value as string : '';
         } else {
-            currentValue = args;
+            // Blazor raises the change with the selected value itself.
+            currentValue = args as string;
         }
         if (currentValue != null)
         {
@@ -1413,14 +1428,16 @@ export class RedactionToolbar {
         }
     }
 
-    private onFontSizeChange(args: any, isInteracted: boolean): void {
+    private onFontSizeChange(args: ChangeEventArgs | string, isInteracted: boolean): void {
         let currentValue: string;
         if (!isBlazor()) {
-            currentValue = (args && args.value) ? args.value : '';
+            const changeArgs: ChangeEventArgs = args as ChangeEventArgs;
+            currentValue = (changeArgs && changeArgs.value) ? changeArgs.value as string : '';
         } else {
-            currentValue = args;
+            // Blazor raises the change with the selected value itself.
+            currentValue = args as string;
         }
-        let fontSize: any = currentValue;
+        let fontSize: string | number = currentValue;
         if (fontSize != null)
         {
             fontSize = parseInt(fontSize.replace('px', ''), 10);
@@ -1428,15 +1445,15 @@ export class RedactionToolbar {
         }
     }
 
-    private onCancelClicked(args: any): void {
+    private onCancelClicked(args: MouseEvent): void {
         this.propertiesDialog.hide();
     }
 
-    private onPageMarkCancelClicked(args: any): void {
+    private onPageMarkCancelClicked(args: MouseEvent): void {
         this.pageDialog.hide();
     }
 
-    private select(e: any): void {
+    private select(e: SelectingEventArgs): void {
         if (e.isSwiped) {
             e.cancel = true; // Prevent swiping between tab items
         }
@@ -1495,7 +1512,7 @@ export class RedactionToolbar {
         const parts: string[] = range.split(',');
         for (const part of parts) {
             if (part.includes('-')) {
-                const [startStr, endStr] = part.split('-').map((p: any) => parseInt(p.trim(), 10));
+                const [startStr, endStr] = part.split('-').map((p: string) => parseInt(p.trim(), 10));
                 if (!isNaN(startStr) && !isNaN(endStr)) {
                     for (let i: number = startStr; i <= endStr; i++) {
                         if (i >= 1 && i <= maxPage) {
@@ -1582,7 +1599,7 @@ export class RedactionToolbar {
             this.showHideDeleteIcon(true);
         }
         const selection: Selection = window.getSelection();
-        let targetElement: any;
+        let targetElement: HTMLElement;
         if (selection && selection.anchorNode) {
             targetElement = selection.anchorNode.parentElement;
         }
@@ -1617,7 +1634,7 @@ export class RedactionToolbar {
         let isMultiSelect: boolean = false;
         for (let i: number = 0; i < selectionObject.length; i++) {
             const textValue: string = selectionObject[parseInt(i.toString(), 10)].textContent;
-            let indexes: any;
+            let indexes: { startIndex: number, endIndex: number };
             if (selectionObject[parseInt(i.toString(), 10)].startNode === selectionObject[parseInt(i.toString(), 10)].endNode) {
                 const parentText: string = document.getElementById(selectionObject[parseInt(i.toString(), 10)].startNode).textContent;
                 // eslint-disable-next-line max-len
@@ -1646,7 +1663,7 @@ export class RedactionToolbar {
     }
 
     //Events
-    private onUseOverlayTextClick(event: any): void {
+    private onUseOverlayTextClick(event: buttonChangeEventArgs): void {
         if (event.checked) {
             this.useOverlayTextCheck.checked = true;
             this.overlayMainDiv.className = 'e-pv-redaction-can-overlay';
@@ -1656,7 +1673,7 @@ export class RedactionToolbar {
         }
     }
 
-    private onUseOverlayTextClickForMobile(event: any): void {
+    private onUseOverlayTextClickForMobile(event: buttonChangeEventArgs): void {
         if (event.checked) {
             this.useOverlayTextCheck.checked = true;
             this.enableOrdisableOverlayDiv(true);
@@ -1677,7 +1694,7 @@ export class RedactionToolbar {
         }
     }
 
-    private onRepeatOverlayTextClick(event: any): void {
+    private onRepeatOverlayTextClick(event: buttonChangeEventArgs): void {
         if (event.checked) {
             this.repeatOverlayTextCheck.checked = true;
         } else {
@@ -1686,8 +1703,8 @@ export class RedactionToolbar {
         this.updatedProperties.isRepeat = this.repeatOverlayTextCheck.checked;
     }
 
-    private overlayTextValueChanged(args: any): void {
-        const newValue: any = args.value;
+    private overlayTextValueChanged(args: InputEventArgs): void {
+        const newValue: string = args.value;
         this.updatedProperties.overlayText = newValue;
     }
 
@@ -1704,10 +1721,10 @@ export class RedactionToolbar {
         this.pdfViewerBase.getElement('_redaction_close').setAttribute('aria-label', 'Close Annotation Toolbar');
         this.showHideDeleteIcon(false);
         if (Browser.isDevice || !this.pdfViewer.enableDesktopMode) {
-            if (this.pdfViewer && this.pdfViewer.annotationCollection && this.pdfViewer.annotationCollection.length > 0) {
-                const annotationsArray: any = this.pdfViewer.annotationCollection;
+            if (this.pdfViewer && this.pdfViewer.annotations && this.pdfViewer.annotations.length > 0) {
+                const annotationsArray: IAnnotationItem[] = this.pdfViewer.annotations;
                 const hasRedaction: boolean = annotationsArray.some(
-                    (annot: any) => annot.shapeAnnotationType === 'Redaction'
+                    (annot: IAnnotationItem) => annot.shapeAnnotationType === 'Redaction'
                 );
                 if (!hasRedaction) {
                     this.showHideRedactIcon(false);
@@ -1783,9 +1800,9 @@ export class RedactionToolbar {
     /**
      * @param {string} id - It discribe the annotation id.
      * @private
-     * @returns {any} - any
+     * @returns {IItemModel[]} - IItemModel[]
      */
-    public createRedactionToolbarForMobile(id: string): any[] {
+    public createRedactionToolbarForMobile(id: string): IItemModel[] {
         let hideToolbar: boolean;
         if (id) {
             const editIcon: HTMLElement = document.getElementById(id);
@@ -1815,7 +1832,7 @@ export class RedactionToolbar {
             }
             this.toolbarElement = createElement('div', { id: this.pdfViewer.element.id + '_mobileRedactionToolbar', className: 'e-pv-mobile-redaction-toolbar e-pv-redaction-toolbar', styles: 'bottom: 0px; position: absolute; width: 100%; float: left;' });
             this.pdfViewerBase.viewerMainContainer.appendChild(this.toolbarElement);
-            const items: any[] = [
+            const items: IItemModel[] = [
                 ({ prefixIcon: 'e-pv-text-redact-icon e-pv-icon', className: 'e-pv-mark-for-redaction-container', id: this.pdfViewer.element.id + '_markForRedaction', align: 'Left', tabIndex: '0' }),
                 ({ prefixIcon: 'e-pv-redact-pages-icon e-pv-icon', className: 'e-pv-redact-pages-container', id: this.pdfViewer.element.id + '_redactPages', align: 'Left', tabIndex: '0' }),
                 ({ prefixIcon: 'e-pv-redaction-panel-icon e-pv-icon', className: 'e-pv-redaction-panel-container', id: this.pdfViewer.element.id + '_redactionPanel', align: 'Left', tabIndex: '0' }),
@@ -1829,7 +1846,7 @@ export class RedactionToolbar {
                 this.toolbarCreated = false;
                 this.adjustMobileViewer();
             } else {
-                this.toolbar = new Tool({ items: items, width: '', height: '', overflowMode: 'Scrollable', clicked: this.onToolbarClicked.bind(this) });
+                this.toolbar = new Tool({ items: items as unknown as ItemModel[], width: '', height: '', overflowMode: 'Scrollable', clicked: this.onToolbarClicked.bind(this) });
                 if (this.pdfViewer.enableRtl) {
                     this.toolbar.enableRtl = true;
                 }
@@ -2073,12 +2090,43 @@ export class RedactionToolbar {
         this.isTextRedact = false;
     }
 
-    private destroyDependentComponent(component: any): void {
-        if (component.ej2_instances) {
-            for (let i: number = component.ej2_instances.length - 1; i >= 0; i--) {
-                component.ej2_instances[parseInt(i.toString(), 10)].destroy();
+    private destroyDependentComponent(component: HTMLElement): void {
+        if ((component as DomElements).ej2_instances) {
+            for (let i: number = (component as DomElements).ej2_instances.length - 1; i >= 0; i--) {
+                ((component as DomElements).ej2_instances[parseInt(i.toString(), 10)] as { destroy(): void }).destroy();
             }
         }
     }
 }
 
+/**
+ * A toolbar item of the redaction toolbar as the viewer defines it. The viewer
+ * keeps the container class name on the item and sets `tabIndex` as text
+ * ('0'), while the ej2 `ItemModel` declares `tabIndex` as a number, so the
+ * definitions are handed to the toolbar through a cast at the `Toolbar` boundary.
+ *
+ * @private
+ */
+interface IItemModel {
+    id?: string;
+    className?: string;
+    prefixIcon?: string;
+    align?: ItemAlign;
+    attr?: object;
+    template?: string;
+    type?: ItemType;
+    tabIndex?: string;
+}
+
+/**
+ * The redaction settings that `redactionSettingsInitialValues` reads. The
+ * values come from the selected drawing annotation (`PdfAnnotationBaseModel`),
+ * the selected text markup redaction (`AnnotationsInternal`) or the viewer's
+ * `redactionSettings`; all three carry these members. The selected redaction
+ * annotation stores the alignment as `textAlign`, the settings model as
+ * `textAlignment`.
+ *
+ * @private
+ */
+type IRedactionSettingsSource = Pick<RedactionSettingsModel, 'markerBorderColor' | 'markerFillColor' | 'markerOpacity' | 'fillColor' |
+'fontFamily' | 'fontColor' | 'fontSize' | 'textAlignment' | 'overlayText' | 'isRepeat'> & { textAlign?: string };

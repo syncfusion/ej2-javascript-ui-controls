@@ -4,6 +4,8 @@ import { CaptionNumberingFormat, CaptionPosition } from './caption-enums';
 import { Picture } from './index';
 /**
  * Defines the function that adds a caption to a picture.
+ *
+ * @private
  */
 export type AddCaptionToPicture = (
     picture: Picture,
@@ -13,19 +15,21 @@ export type AddCaptionToPicture = (
 ) => Paragraph;
 let addCaptionToPictureImpl: AddCaptionToPicture | undefined;
 /**
+ * Installed by the captions authoring module on load.
+ *
  * @param {AddCaptionToPicture} impl - The impl.
  * @returns {void} Nothing is returned.
  * @private
- * Installed by the captions authoring module on load.
  */
 export function providePictureCaptionAuthoring(impl: AddCaptionToPicture): void {
     addCaptionToPictureImpl = impl;
 }
 /**
- * @returns {AddCaptionToPicture} The result.
- * @private
  * Resolve the installed caption authoring implementation.
+ *
+ * @returns {AddCaptionToPicture} The result.
  * @throws DocxError when captions authoring was not loaded (fields/styles path).
+ * @private
  */
 export function requirePictureCaptionAuthoring(): AddCaptionToPicture {
     if (addCaptionToPictureImpl === undefined) {

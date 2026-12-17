@@ -199,6 +199,7 @@ export class GroupableView extends DiagramElement {
 
     /**
      * Considers the padding of the element when measuring its desired size
+     *
      * @param {Size} size - provide the size value
      */
     protected applyPadding(size: Size): void {

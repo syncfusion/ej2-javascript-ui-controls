@@ -31,6 +31,8 @@ import { partNameOptions, TablesError } from './errors';
 import { TableCell, TableCellOwner } from './table-cell';
 import { TableColumns, TableRows } from './table-collections';
 import { cloneElement } from '../../core/text/text-range-write-utils';
+import { findParentElement, removeDirectChild } from '../../core/shapes/tree-detach';
+import { buildFormattedEmptyCell, insertColumnCells, insertRowStructure, removeColumnCells, removeRowStructure } from './table-structure';
 import { arrayAt } from '../../core/util/es5-compat';
 // Side-effect import: registers the Shape.materializer so loading Table is enough for slide.shapes[n] to be a Table.
 import './as-table';
@@ -49,6 +51,13 @@ export interface AddTableRowOptions {
      * `1270000` EMU).
      */
     readonly height?: number;
+    /**
+     * Selecting this option also selects the merge-aware path (without it a merged table throws, spec 038). Copy height and cell formatting (`a:tcPr`, paragraph and character defaults; never text or merge state) from the
+     * neighbouring row. `'previous'` is the row now above the insertion point, `'next'` the row now below it (the row the user
+     * clicked: "Insert Above" is `insertRowAt(r, { formatFrom: 'next' })`, "Insert Below" is `insertRowAt(r + 1, { formatFrom:
+     * 'previous' })`). Falls back to the only neighbour at the table edge. Omitted: plain empty cells, height of the last row.
+     */
+    readonly formatFrom?: 'previous' | 'next';
 }
 /**
  * Options for {@link Table.addColumn} and {@link Table.insertColumnAt}.
@@ -63,6 +72,12 @@ export interface AddTableColumnOptions {
      * `2540000` EMU).
      */
     readonly width?: number;
+    /**
+     * Copy width and cell formatting from the neighbouring column (`'previous'` = left of the insertion point, `'next'` =
+     * right). The new column takes that column's width and, like PowerPoint (verified with COM), the table frame keeps its width:
+     * all columns are scaled proportionally. Omitted: plain empty cells, width of the last column, frame widens by that width.
+     */
+    readonly formatFrom?: 'previous' | 'next';
 }
 /**
  * DrawingML table (`a:tbl`) bound to the live slide DOM.
@@ -429,7 +444,11 @@ export class Table extends Shape {
      */
     writeRowHeight(tr: OoxmlElement, points: number): void {
         this.assertLive();
-        setUnprefixedAttr(tr, 'h', String(resolveAddRowHeightEmu(points, [], this.boundPartName)));
+        const next: number = resolveAddRowHeightEmu(points, [], this.boundPartName);
+        const prev: number | undefined = parseEmuAttr(tr, 'h');
+        setUnprefixedAttr(tr, 'h', String(next));
+        // PowerPoint (verified with COM): changing one row height changes the frame height by the same amount.
+        this.growFrame('cy', next - (prev === undefined ? 0 : prev));
         this.refreshCaches();
     }
     /**
@@ -451,7 +470,11 @@ export class Table extends Shape {
      */
     writeColumnWidth(col: OoxmlElement, points: number): void {
         this.assertLive();
-        setUnprefixedAttr(col, 'w', String(resolveAddColumnWidthEmu(points, [], this.boundPartName)));
+        const next: number = resolveAddColumnWidthEmu(points, [], this.boundPartName);
+        const prev: number | undefined = parseEmuAttr(col, 'w');
+        setUnprefixedAttr(col, 'w', String(next));
+        // PowerPoint (verified with COM): changing one column width changes the frame width by the same amount.
+        this.growFrame('cx', next - (prev === undefined ? 0 : prev));
         this.refreshCaches();
     }
     /**
@@ -474,7 +497,7 @@ export class Table extends Shape {
      * @param {OoxmlElement} source - Row element to clone.
      * @returns {void} Nothing.
      */
-    insertRowClone(index: number, source: OoxmlElement): void {
+insertRowClone(index: number, source: OoxmlElement): void {
         this.assertLive();
         const rowCount: number = this.trs.length;
         if (!Number.isInteger(index) || index < 0 || index > rowCount) {
@@ -487,38 +510,42 @@ export class Table extends Shape {
                                   partNameOptions(this.boundPartName));
         }
         assertRectangularGridOrThrow(this.trs, columnCount, this.boundPartName);
-        assertNoMergeAttrsOrThrow(this.trs, this.boundPartName);
         assertNoMergeAttrsOrThrow([source], this.boundPartName);
         const clone: OoxmlElement = cloneElement(source);
-        const mutable: MutableOoxmlElement = asMutable(this.tbl);
-        const anchor: OoxmlElement | undefined = index >= rowCount ? undefined : arrayAt(this.trs, index);
-        const childIndex: number = anchor === undefined ? -1 : mutable.children.indexOf(anchor);
-        if (childIndex < 0) {
-            mutable.children.push(clone);
-        }
-        else {
-            mutable.children.splice(childIndex, 0, clone);
-        }
+        insertRowStructure(this.tbl, index, clone, this.boundPartName);
+        const h: number | undefined = parseEmuAttr(clone, 'h');
+        this.growFrame('cy', h === undefined ? 0 : h);
         this.refreshCaches();
+        this.notifyStructure();
     }
     /**
-     * Removes the `a:tr` at `index`.
+     * Removes the row at `index`.
      *
+     * @remarks Merged regions are kept consistent (origin cell moves down when its row is removed). The frame height shrinks by the
+     * removed row height. Removing the only remaining row removes the whole table from the slide (PowerPoint's rule, verified with COM);
+     * the handle is then detached.
      * @internal
      * @param {number} index - Row index.
-     * @returns {void} Nothing.
+     * @param {boolean} removeTableWhenLast - `false` keeps an empty table (used by `rows.clear()`).
+     * @returns {boolean} `true` when the table itself was removed (last row), otherwise `false`.
      */
-    removeRowAt(index: number): void {
+    removeRowAt(index: number, removeTableWhenLast: boolean = true): boolean {
         this.assertLive();
         if (!Number.isInteger(index) || index < 0 || index >= this.trs.length) {
             throw new PresentationError('model/out-of-range',
                                         `Table rows removeAt index ${String(index)} is out of range (rowCount ${String(this.trs.length)}).`);
         }
-        assertNoMergeAttrsOrThrow(this.trs, this.boundPartName);
-        const tr: OoxmlElement = arrayAt(this.trs, index);
-        const mutable: MutableOoxmlElement = asMutable(this.tbl);
-        mutable.children = mutable.children.filter((child: OoxmlElement | OoxmlText): boolean => child !== tr);
+        if (this.trs.length === 1 && removeTableWhenLast) {
+            this.detachFrame();
+            return true;
+        }
+        assertRectangularGridOrThrow(this.trs, this.gridCols.length, this.boundPartName);
+        const removed: number = arrayAt(this.heights, index);
+        removeRowStructure(this.tbl, index, this.boundPartName);
+        this.growFrame('cy', -removed);
         this.refreshCaches();
+        this.notifyStructure();
+        return false;
     }
     /**
      * Inserts a clone of a column (grid column plus its cells) at `index`.
@@ -541,7 +568,6 @@ export class Table extends Shape {
                                   partNameOptions(this.boundPartName));
         }
         assertRectangularGridOrThrow(this.trs, columnCount, this.boundPartName);
-        assertNoMergeAttrsOrThrow(this.trs, this.boundPartName);
         for (let i: number = 0; i < tcs.length; i += 1) {
             if (cellHasMergeAttrs(arrayAt(tcs, i))) {
                 throw new TablesError(`Cannot add column: source cell ${String(i)} has merge attributes (fail-closed)`,
@@ -552,40 +578,116 @@ export class Table extends Shape {
         if (tblGrid === undefined) {
             throw new TablesError('Cannot insert column: table has no tblGrid (required)', partNameOptions(this.boundPartName));
         }
-        spliceBefore(tblGrid, arrayAt(this.gridCols, index), cloneElement(gridCol));
-        for (let r: number = 0; r < this.trs.length; r += 1) {
-            const tr: OoxmlElement = arrayAt(this.trs, r);
-            spliceBefore(tr, arrayAt(childrenNamed(tr, DML_NS, 'tc'), index), cloneElement(arrayAt(tcs, r)));
-        }
+        const newCol: OoxmlElement = cloneElement(gridCol);
+        spliceBefore(tblGrid, arrayAt(this.gridCols, index), newCol);
+        insertColumnCells(this.tbl, index, tcs.map((tc: OoxmlElement): OoxmlElement => cloneElement(tc)), this.boundPartName);
+        const w: number | undefined = parseEmuAttr(newCol, 'w');
+        this.growFrame('cx', w === undefined ? 0 : w);
         this.refreshCaches();
+        this.notifyStructure();
     }
     /**
      * Removes the grid column and the cell at `index` in every row.
      *
+     * @remarks Merged regions are kept consistent. The frame width shrinks by the removed column width. Removing the only remaining
+     * column removes the whole table from the slide (PowerPoint's rule, verified with COM); the handle is then detached.
      * @internal
      * @param {number} index - Column index.
-     * @returns {void} Nothing.
+     * @param {boolean} removeTableWhenLast - `false` keeps an empty table (used by `columns.clear()`).
+     * @returns {boolean} `true` when the table itself was removed (last column), otherwise `false`.
      */
-    removeColumnAt(index: number): void {
+    removeColumnAt(index: number, removeTableWhenLast: boolean = true): boolean {
         this.assertLive();
         const columnCount: number = this.gridCols.length;
         if (!Number.isInteger(index) || index < 0 || index >= columnCount) {
             throw new PresentationError('model/out-of-range',
                                         `Table columns removeAt index ${String(index)} is out of range (columnCount ${String(columnCount)}).`);
         }
+        if (columnCount === 1 && removeTableWhenLast) {
+            this.detachFrame();
+            return true;
+        }
         assertRectangularGridOrThrow(this.trs, columnCount, this.boundPartName);
-        assertNoMergeAttrsOrThrow(this.trs, this.boundPartName);
+        const removed: number = arrayAt(this.widths, index);
         const col: OoxmlElement = arrayAt(this.gridCols, index);
         const tblGrid: OoxmlElement = findChild(this.tbl, DML_NS, 'tblGrid');
+        removeColumnCells(this.tbl, index, this.boundPartName);
         const grid: MutableOoxmlElement = asMutable(tblGrid);
         grid.children = grid.children.filter((child: OoxmlElement | OoxmlText): boolean => child !== col);
-        for (let r: number = 0; r < this.trs.length; r += 1) {
-            const tr: OoxmlElement = arrayAt(this.trs, r);
-            const tc: OoxmlElement = arrayAt(childrenNamed(tr, DML_NS, 'tc'), index);
-            const mutableTr: MutableOoxmlElement = asMutable(tr);
-            mutableTr.children = mutableTr.children.filter((child: OoxmlElement | OoxmlText): boolean => child !== tc);
-        }
+        this.growFrame('cx', -removed);
         this.refreshCaches();
+        this.notifyStructure();
+        return false;
+    }
+    /**
+     * Adds `deltaEmu` to the graphic-frame extent `cx` / `cy` (minimum 1); no-op without a frame extent.
+     *
+     * @param {string} name - `cx` or `cy`.
+     * @param {number} deltaEmu - Signed change.
+     * @returns {void} Nothing.
+     */
+    private growFrame(name: string, deltaEmu: number): void {
+        const current: number | undefined = this.readFrameExtent(name);
+        if (current !== undefined && deltaEmu !== 0) {
+            this.writeFrameExtent(name, Math.max(1, current + deltaEmu));
+        }
+    }
+    private notifyStructure(): void {
+        if (this.onFillMutate !== undefined) {
+            this.onFillMutate();
+        }
+    }
+    /**
+     * Removes the graphic frame from its parent in the shape tree and detaches this handle.
+     *
+     * @returns {void} Nothing.
+     */
+    private detachFrame(): void {
+        const frame: OoxmlElement = this.getHostElement();
+        const root: OoxmlElement | undefined = this.getHostRoot();
+        const parent: OoxmlElement | undefined = frame === this.tbl || root === undefined ? undefined : findParentElement(root, frame);
+        if (parent === undefined || !removeDirectChild(parent, frame)) {
+            throw new TablesError('Cannot remove the table: its graphic frame is not bound to a slide shape tree',
+                                  partNameOptions(this.boundPartName));
+        }
+        this.markDetached();
+        this.notifyStructure();
+    }
+    /**
+     * Row (`a:tr`) whose format a new row at `index` copies, or `undefined`.
+     *
+     * @param {number} index - Insert position.
+     * @param {string | undefined} from - `previous` or `next`.
+     * @returns {OoxmlElement | undefined} Template row.
+     */
+    private templateRow(index: number, from: string | undefined): OoxmlElement | undefined {
+        if (from === undefined) {
+            return undefined;
+        }
+        const prev: OoxmlElement | undefined = arrayAt(this.trs, index - 1);
+        const next: OoxmlElement | undefined = arrayAt(this.trs, index);
+        if (from === 'next') {
+            return next !== undefined ? next : prev;
+        }
+        return prev !== undefined ? prev : next;
+    }
+    /**
+     * Template column index for a new column at `index`, or `-1`.
+     *
+     * @param {number} index - Insert position.
+     * @param {string | undefined} from - `previous` or `next`.
+     * @returns {number} Column index.
+     */
+    private templateColumn(index: number, from: string | undefined): number {
+        if (from === undefined) {
+            return -1;
+        }
+        const hasPrev: boolean = index - 1 >= 0;
+        const hasNext: boolean = index < this.gridCols.length;
+        if (from === 'next') {
+            return hasNext ? index : index - 1;
+        }
+        return hasPrev ? index - 1 : index;
     }
     /**
      * Table width in **points** (`p:xfrm/a:ext/@cx` of the graphic frame).
@@ -766,7 +868,7 @@ export class Table extends Shape {
      * @param {AddTableRowOptions} options - Optional row height in **points** (`height`).
      * @returns {void} Nothing.
      */
-    insertRowAt(index: number, options?: AddTableRowOptions): void {
+insertRowAt(index: number, options?: AddTableRowOptions): void {
         this.assertLive();
         const rowCount: number = this.trs.length;
         if (!Number.isInteger(index) || index < 0 || index > rowCount) {
@@ -778,28 +880,35 @@ export class Table extends Shape {
             throw new TablesError('Cannot insert row: table has no grid columns (tblGrid/gridCol required)',
                                   partNameOptions(this.boundPartName));
         }
-        const heightEmu: number = resolveAddRowHeightEmu((options == null ? undefined : options.height), this.heights, this.boundPartName);
+        const from: string | undefined = options == null ? undefined : options.formatFrom;
+        if (from === undefined) {
+            // Legacy path (spec 038 / TASK-1080): fail closed on merged tables. `formatFrom` selects the merge-aware editor path.
+            assertNoMergeAttrsOrThrow(this.trs, this.boundPartName);
+        }
+        const template: OoxmlElement | undefined = this.templateRow(index, from);
+        const templateHeight: number | undefined = template === undefined ? undefined : parseEmuAttr(template, 'h');
+        const explicit: number | undefined = options == null ? undefined : options.height;
+        const heightEmu: number = explicit === undefined && templateHeight !== undefined && templateHeight >= 1
+            ? templateHeight
+            : resolveAddRowHeightEmu(explicit, this.heights, this.boundPartName);
         assertRectangularGridOrThrow(this.trs, columnCount, this.boundPartName);
-        assertNoMergeAttrsOrThrow(this.trs, this.boundPartName);
-        const tr: OoxmlElement = buildEmptyTableRow(columnCount, heightEmu);
-        const mutable: MutableOoxmlElement = asMutable(this.tbl);
-        if (index >= rowCount) {
-            mutable.children.push(tr);
+        const templateCells: OoxmlElement[] = template === undefined ? [] : childrenNamed(template, DML_NS, 'tc');
+        const cells: OoxmlElement[] = [];
+        for (let c: number = 0; c < columnCount; c += 1) {
+            cells.push(buildFormattedEmptyCell(arrayAt(templateCells, c)));
         }
-        else {
-            const anchor: OoxmlElement = arrayAt(this.trs, index);
-            if (anchor === undefined) {
-                throw new PresentationError('model/out-of-range',
-                                            `Table insertRowAt index ${String(index)} is out of range (rowCount ${String(rowCount)}; valid 0..rowCount inclusive).`);
-            }
-            const childIndex: number = mutable.children.indexOf(anchor);
-            if (childIndex < 0) {
-                throw new TablesError('Cannot insert row: target tr is not a direct child of tbl (invariant)',
-                                      partNameOptions(this.boundPartName));
-            }
-            mutable.children.splice(childIndex, 0, tr);
-        }
+        const tr: OoxmlElement = {
+            kind: 'element' as 'element',
+            namespaceUri: DML_NS,
+            localName: 'tr',
+            attributes: [{ namespaceUri: '', localName: 'h', value: String(heightEmu) }],
+            children: cells,
+            prefixHint: 'a'
+        };
+        insertRowStructure(this.tbl, index, tr, this.boundPartName);
+        this.growFrame('cy', heightEmu);
         this.refreshCaches();
+        this.notifyStructure();
     }
     /**
      * Appends one `a:gridCol` and one empty `a:tc` in every `a:tr`.
@@ -830,64 +939,49 @@ export class Table extends Shape {
      * @param {AddTableColumnOptions} options - Optional column width in **points** (`width`).
      * @returns {void} Nothing.
      */
-    insertColumnAt(index: number, options?: AddTableColumnOptions): void {
+insertColumnAt(index: number, options?: AddTableColumnOptions): void {
         this.assertLive();
         const columnCount: number = this.gridCols.length;
         if (!Number.isInteger(index) || index < 0 || index > columnCount) {
             throw new PresentationError('model/out-of-range',
                                         `Table insertColumnAt index ${String(index)} is out of range (columnCount ${String(columnCount)}; valid 0..columnCount inclusive).`);
         }
-        const widthEmu: number = resolveAddColumnWidthEmu((options == null ? undefined : options.width), this.widths, this.boundPartName);
+        const from: string | undefined = options == null ? undefined : options.formatFrom;
+        if (from === undefined) {
+            // Legacy path (spec 038 / TASK-1080): fail closed on merged tables. `formatFrom` selects the merge-aware editor path.
+            assertNoMergeAttrsOrThrow(this.trs, this.boundPartName);
+        }
+        const templateIndex: number = this.templateColumn(index, from);
+        const templateWidth: number | undefined = templateIndex >= 0 ? arrayAt(this.widths, templateIndex) : undefined;
+        const explicit: number | undefined = options == null ? undefined : options.width;
+        const widthEmu: number = explicit === undefined && templateWidth !== undefined && templateWidth >= 1
+            ? templateWidth
+            : resolveAddColumnWidthEmu(explicit, this.widths, this.boundPartName);
         assertRectangularGridOrThrow(this.trs, columnCount, this.boundPartName);
-        assertNoMergeAttrsOrThrow(this.trs, this.boundPartName);
         const tblGrid: OoxmlElement = findChild(this.tbl, DML_NS, 'tblGrid');
         if (tblGrid === undefined) {
             throw new TablesError('Cannot insert column: table has no tblGrid (required)', partNameOptions(this.boundPartName));
         }
+        const frameWidth: number = this.readFrameExtent('cx') !== undefined ? this.readFrameExtent('cx')
+            : this.widths.reduce((a: number, b: number): number => a + b, 0);
         const gridCol: OoxmlElement = buildEmptyGridCol(widthEmu);
-        const mutableGrid: MutableOoxmlElement = asMutable(tblGrid);
-        if (index >= columnCount) {
-            mutableGrid.children.push(gridCol);
+        spliceBefore(tblGrid, arrayAt(this.gridCols, index), gridCol);
+        const cells: OoxmlElement[] = [];
+        for (let r: number = 0; r < this.trs.length; r += 1) {
+            const rowCells: OoxmlElement[] = childrenNamed(arrayAt(this.trs, r), DML_NS, 'tc');
+            cells.push(buildFormattedEmptyCell(templateIndex >= 0 ? arrayAt(rowCells, templateIndex) : undefined));
+        }
+        insertColumnCells(this.tbl, index, cells, this.boundPartName);
+        this.refreshCaches();
+        if (templateIndex >= 0) {
+            // PowerPoint rule (verified): the frame keeps its width and every column shrinks proportionally.
+            this.rescale(this.gridCols, this.widths, 'w', frameWidth);
         }
         else {
-            const anchorCol: OoxmlElement = arrayAt(this.gridCols, index);
-            if (anchorCol === undefined) {
-                throw new PresentationError('model/out-of-range',
-                                            `Table insertColumnAt index ${String(index)} is out of range (columnCount ${String(columnCount)}; valid 0..columnCount inclusive).`);
-            }
-            const colChildIndex: number = mutableGrid.children.indexOf(anchorCol);
-            if (colChildIndex < 0) {
-                throw new TablesError('Cannot insert column: target gridCol is not a direct child of tblGrid (invariant)',
-                                      partNameOptions(this.boundPartName));
-            }
-            mutableGrid.children.splice(colChildIndex, 0, gridCol);
-        }
-        for (let r: number = 0; r < this.trs.length; r += 1) {
-            const tr: OoxmlElement = arrayAt(this.trs, r);
-            if (tr === undefined) {
-                continue;
-            }
-            const tcs: Array<OoxmlElement> = childrenNamed(tr, DML_NS, 'tc');
-            const cell: OoxmlElement = buildEmptyTableCell();
-            const mutableTr: MutableOoxmlElement = asMutable(tr);
-            if (index >= tcs.length) {
-                mutableTr.children.push(cell);
-            }
-            else {
-                const anchorTc: OoxmlElement = arrayAt(tcs, index);
-                if (anchorTc === undefined) {
-                    throw new TablesError(`Cannot insert column: row ${String(r)} missing tc at index ${String(index)} (invariant)`,
-                                          partNameOptions(this.boundPartName));
-                }
-                const tcChildIndex: number = mutableTr.children.indexOf(anchorTc);
-                if (tcChildIndex < 0) {
-                    throw new TablesError(`Cannot insert column: target tc is not a direct child of tr at row ${String(r)} (invariant)`,
-                                          partNameOptions(this.boundPartName));
-                }
-                mutableTr.children.splice(tcChildIndex, 0, cell);
-            }
+            this.growFrame('cx', widthEmu);
         }
         this.refreshCaches();
+        this.notifyStructure();
     }
     /**
      * Direct properties fill; missing remains distinct from explicit noFill.

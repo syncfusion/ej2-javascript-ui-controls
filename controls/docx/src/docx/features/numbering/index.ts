@@ -1,4 +1,5 @@
 export * from './abstract-numbering';
+export * from './list-override-style';
 export * from './list-string';
 export * from './list-style';
 export * from './numbering-instance';
@@ -15,11 +16,14 @@ import { PackagePart } from '../../core/opc/package';
 import { featureId, isFeatureRegistered, registerFeature, registerFeatureMaterializeHandler, registerFeaturePartHandler, visitParagraphsInDocumentOrder } from '../../core/registry/index';
 import { FeaturePartLoadContext } from '../../core/registry/part-handlers';
 import { decodeXmlBytes, parseXml, serializeXml, closePartNamespaces, WML_TRANSITIONAL_NAMESPACE, OpenXmlChild, OpenXmlElement, NamespaceDeclaration } from '../../core/xml/index';
-import { AbstractNumbering, MultiLevelType, createDefaultAbstractNumbering, parseAbstractNumbering } from './abstract-numbering';
+import { AbstractNumbering, createDefaultAbstractNumbering, parseAbstractNumbering } from './abstract-numbering';
 import { createNumberingInstance, NumberingInstance, parseNumberingInstance } from './numbering-instance';
+import { NumberingLevel } from './numbering-level';
 import { ListFormat } from './list-format';
+import { ListOverrideStyle } from './list-override-style';
 import { NumberingPictureBullet, parseNumberingPictureBullet } from './picture-bullet';
 import { setListFormatFactory } from '../document/paragraph';
+
 
 // Bridge ListFormat onto Paragraph without extensionless CJS require (Vitest ESM).
 setListFormatFactory((paragraph: Paragraph) => new ListFormat(paragraph));
@@ -29,18 +33,25 @@ import './list-style';
 import './list-string';
 import { FeatureId } from '../../core/registry/feature-registry';
 import { OpenXmlAttribute } from '../../core/xml/model';
+
 const NUMBERING: FeatureId = featureId('numbering');
 /**
+ * Transitional numbering relationship (ECMA-376-4 section 9.2.11).
+ *
  * @private
- * Transitional numbering relationship (ECMA-376-4 section 9.2.11). */
+ */
 export const NUMBERING_RELATIONSHIP_TYPE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering';
 /**
+ * Strict numbering relationship (ECMA-376-1 section 11.3.11).
+ *
  * @private
- * Strict numbering relationship (ECMA-376-1 section 11.3.11). */
+ */
 export const STRICT_NUMBERING_RELATIONSHIP_TYPE: string = 'http://purl.oclc.org/ooxml/officeDocument/relationships/numbering';
 /**
+ * ECMA-376-1 section 11.3.11 Numbering Definitions content type.
+ *
  * @private
- * ECMA-376-1 section 11.3.11 Numbering Definitions content type. */
+ */
 export const NUMBERING_CONTENT_TYPE: string = 'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml';
 /**
  * @private
@@ -72,6 +83,7 @@ export class NumberingPart implements FeaturePackagePart {
     private readonly pendingHtmlDecimalNumIds: Set<number>;
     /** numFmt (e.g. 'upperLetter') for each pending HTML numbered instance. */
     private readonly pendingHtmlNumFmt: Map<number, string>;
+    private readonly pendingHtmlLevelFmt: Map<number, Map<number, string>>;
     private numIdMacAtCleanupValue: number | undefined;
     private readonly rootNamespaceDeclarations: ReadonlyArray<NamespaceDeclaration>;
     private readonly rootAttributes: ReadonlyArray<OpenXmlAttribute>;
@@ -104,9 +116,15 @@ export class NumberingPart implements FeaturePackagePart {
         }
         for (const abs of this.abstractNumberingList) {
             this.abstractById.set(abs.abstractNumId, abs);
+            this.wireAbstract(abs);
         }
         for (const num of this.numberingList) {
             this.numberingById.set(num.numId, num);
+            for (const override of num.levelOverrides) {
+                if (override.level !== undefined) {
+                    override.level.setChangeListener(() => this.markDirty());
+                }
+            }
         }
         this.numIdMacAtCleanupValue = init.numIdMacAtCleanup;
         this.rootNamespaceDeclarations = init.rootNamespaceDeclarations != null ? init.rootNamespaceDeclarations : [];
@@ -115,6 +133,7 @@ export class NumberingPart implements FeaturePackagePart {
         this.pendingDecimalNumIds = new Set();
         this.pendingHtmlDecimalNumIds = new Set();
         this.pendingHtmlNumFmt = new Map();
+        this.pendingHtmlLevelFmt = new Map();
         this.dirty = init.dirty;
     }
     /** Ordered picture bullet definitions (`w:numPicBullet`). */
@@ -128,6 +147,23 @@ export class NumberingPart implements FeaturePackagePart {
     /** Ordered numbering instances (`w:num`). */
     get numberings(): ReadonlyArray<NumberingInstance> {
         return this.numberingList;
+    }
+    /**
+     * List override styles, one per numbering instance (`w:num`), in document order.
+     * .NET: `WordDocument.ListOverrides`. Derived; saving is unaffected.
+     */
+    get listOverrides(): ReadonlyArray<ListOverrideStyle> {
+        return this.numberingList.map((num: NumberingInstance) => new ListOverrideStyle(num, this.abstractById.get(num.abstractNumId)));
+    }
+    /**
+     * Finds a list override style by name (`LfoStyle_<numId>`).
+     * .NET: `ListOverrideStyleCollection.FindByName`.
+     *
+     * @param {string} name - Specifies the override style name.
+     * @returns {ListOverrideStyle | undefined} Returns the result.
+     */
+    findListOverrideByName(name: string): ListOverrideStyle | undefined {
+        return this.listOverrides.find((o: ListOverrideStyle) => o.name === name);
     }
     /** Optional `w:numIdMacAtCleanup/@w:val`. */
     get numIdMacAtCleanup(): number | undefined {
@@ -222,6 +258,27 @@ export class NumberingPart implements FeaturePackagePart {
         this.pendingHtmlNumFmt.set(numId, numFmt);
         return numId;
     }
+    /**
+     * Set the number format of one level of a not yet materialized HTML list instance, so every nested
+     * `<ol>` keeps its own type (`I`, `A`, `i`...) instead of the format of the root list.
+     *
+     * @param {number} numId - Pending HTML list instance id.
+     * @param {number} level - Zero-based list level.
+     * @param {string} numFmt - ST_NumberFormat value.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    setHtmlLevelFormat(numId: number, level: number, numFmt: string): void {
+        if (!this.pendingHtmlDecimalNumIds.has(numId)) {
+            return;
+        }
+        let levels: Map<number, string> = this.pendingHtmlLevelFmt.get(numId);
+        if (levels === undefined) {
+            levels = new Map<number, string>();
+            this.pendingHtmlLevelFmt.set(numId, levels);
+        }
+        levels.set(level, numFmt);
+    }
     createDecimalInstance(): number {
         const numId: number = this.nextNumId();
         this.pendingDecimalNumIds.add(numId);
@@ -244,7 +301,14 @@ export class NumberingPart implements FeaturePackagePart {
         }
         this.abstractNumberingList.push(abstract);
         this.abstractById.set(abstract.abstractNumId, abstract);
+        this.wireAbstract(abstract);
         this.dirty = true;
+    }
+    // Typed level mutations (paragraph/character format, suffix, restart, paragraph style) dirty the part.
+    private wireAbstract(abstract: AbstractNumbering): void {
+        for (const level of abstract.levels) {
+            level.setChangeListener(() => this.markDirty());
+        }
     }
     /**
      * Allocate the next unused abstract numbering id.
@@ -290,11 +354,12 @@ export class NumberingPart implements FeaturePackagePart {
         this.dirty = true;
     }
     /**
+     * Track a numbering instance referenced before save.
+     *
      * @param {number} numId - The num id.
      * @param {string | string} format - The format.
      * @returns {void} Nothing is returned.
      * @private
-     * Track a numbering instance referenced before save.
      */
     registerPendingInstance(numId: number, format: 'bullet' | 'decimal' | 'html-decimal' = 'bullet'): void {
         if (this.numberingById.has(numId)) {
@@ -306,10 +371,11 @@ export class NumberingPart implements FeaturePackagePart {
         }
     }
     /**
+     * Whether a pending (not yet materialized) numbering id was allocated as decimal.
+     *
      * @param {number} numId - The num id.
      * @returns {boolean} The result.
      * @private
-     * Whether a pending (not yet materialized) numbering id was allocated as decimal.
      */
     isPendingDecimal(numId: number): boolean {
         return this.pendingDecimalNumIds.has(numId);
@@ -339,10 +405,29 @@ export class NumberingPart implements FeaturePackagePart {
                 ? (this.pendingHtmlNumFmt.get(numId) != null ? this.pendingHtmlNumFmt.get(numId) : 'decimal')
                 : 'decimal';
             this.ensureInstance(numId, format, htmlNumFmt);
+            this.applyHtmlLevelFormats(numId);
             this.pendingNumIds.delete(numId);
             this.pendingDecimalNumIds.delete(numId);
             this.pendingHtmlDecimalNumIds.delete(numId);
         }
+    }
+    private applyHtmlLevelFormats(numId: number): void {
+        const levels: Map<number, string> = this.pendingHtmlLevelFmt.get(numId);
+        this.pendingHtmlLevelFmt.delete(numId);
+        const instance: NumberingInstance = this.numberingById.get(numId);
+        if (levels === undefined || instance === undefined) {
+            return;
+        }
+        const abstract: AbstractNumbering = this.abstractById.get(instance.abstractNumId);
+        if (abstract === undefined) {
+            return;
+        }
+        levels.forEach((numFmt: string, level: number) => {
+            const target: NumberingLevel = abstract.levels[level];
+            if (target !== undefined) {
+                target.setNumFmt(numFmt);
+            }
+        });
     }
     /**
      * @returns {boolean} The result.
@@ -515,17 +600,19 @@ function loadNumberingPart(part: PackagePart | undefined): NumberingPart {
 }
 let registered: boolean = false;
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetNumberingFeatureForTests(): void {
     registered = false;
 }
 /**
+ * Register the numbering package-part handler. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register the numbering package-part handler. Idempotent.
  */
 export function registerNumberingFeature(): void {
     if (registered) {

@@ -1,4 +1,4 @@
-import { Complex, Component, EmitType, Event, INotifyPropertyChanged, L10n, Property, SanitizeHtmlHelper, compile, getUniqueID } from '@syncfusion/ej2-base';import { runStoppedError } from './simulation/run-stopped';import { WorkflowStepState, WorkflowStepTemplateArgs } from './models/workflow-step-template';import { WorkflowAIAssistSettings } from './models/workflow-ai-assist-settings';import { WorkflowAIAssistSettingsModel } from './models/workflow-ai-assist-settings-model';import { WorkflowConnection } from './models/workflow-connection';import { WorkflowDefinitionModel } from './models/workflow-definition';import { WorkflowErrorSettings } from './models/workflow-error-settings';import { WorkflowAIRequest, WorkflowChangedEventArgs, WorkflowChangeType, WorkflowPropertyChange, WorkflowAIAssistCompletedEventArgs, WorkflowAIAssistFailedEventArgs, WorkflowCustomExecutionRequestedEventArgs, WorkflowSelectionChangedEventArgs, WorkflowNotifyRequestedEventArgs, WorkflowExecutionCompletedEventArgs, WorkflowExecutionStartedEventArgs, WorkflowExecutionStepCompletedEventArgs, WorkflowExecutionStepFailedEventArgs, WorkflowExecutionStepStartedEventArgs, WorkflowApprovalRequestedEventArgs, WorkflowCredentialRequestedEventArgs, WorkflowBeforeStepExecuteEventArgs, WorkflowBeforeItemRemoveEventArgs, WorkflowBeforeConnectEventArgs, WorkflowBeforeRequestSendEventArgs, WorkflowCreatedEventArgs } from './models/workflow-events';import { WorkflowStepCollectionSettings } from './models/workflow-node-collection-settings';import { WorkflowStepCollectionSettingsModel } from './models/workflow-node-collection-settings-model';import { WorkflowPosition } from './models/workflow-position';import { WorkflowPropertyPanelSettings } from './models/workflow-property-panel-settings';import { WorkflowPropertyPanelSettingsModel } from './models/workflow-property-panel-settings-model';import { WorkflowSettings } from './models/workflow-settings';import { WorkflowSettingsModel } from './models/workflow-settings-model';import { WorkflowExecutionLogSettings } from './models/workflow-execution-log-settings';import { WorkflowExecutionLogSettingsModel } from './models/workflow-execution-log-settings-model';import { WorkflowExecutionState, WorkflowExecutionStatus } from './models/workflow-enums';import { WorkflowExecutionResult } from './models/workflow-validation';import { WorkflowRuntimeContext } from './models/workflow-runtime-context';import { WorkflowStep } from './models/workflow-step';import { WorkflowStickyNote } from './models/workflow-sticky-note';import { WorkflowCanvasToolbarSettings, WorkflowToolbarSettings } from './models/workflow-toolbar-settings';import { WorkflowCanvasToolbarSettingsModel, WorkflowToolbarSettingsModel } from './models/workflow-toolbar-settings-model';import { WorkflowValidationMessage, WorkflowValidationResult, WorkflowExecutionLogEntry } from './models/workflow-validation';import { IdRegistry } from './persistence/id-registry';import { WorkflowError, WorkflowImportError } from './persistence/errors';import { WorkflowJsonSerializer } from './persistence/workflow-json-serializer';import { AriaLive } from './rendering/aria-live';import { CanvasRenderer } from './rendering/canvas-renderer';import { CanvasToolbar } from './rendering/canvas-toolbar';import { ServiceLocator } from './rendering/service';import { WorkspaceShell } from './rendering/workspace-shell';import { DEFAULT_PROJECT_NAME, TopToolbar } from './rendering/top-toolbar';import { NodeCollection } from './rendering/node-collection';import { EmptyCanvasAddControl } from './rendering/empty-canvas-add';import { InsertionController } from './interactions/insertion-controller';import { PositionSynchronizer } from './interactions/position-synchronizer';import { HandleActions } from './interactions/handle-actions';import { KeyboardHandler, KeyboardHandlerCallbacks } from './interactions/keyboard-handler';import { PropertyPanel } from './rendering/property-panel';import { FormInputDialog } from './rendering/editors/form-input-dialog';import { ApprovalDialog } from './rendering/editors/approval-dialog';import { SimulationLog } from './rendering/simulation-log';import { SimulationController } from './simulation/simulation-controller';import { AIAssistController } from './ai/ai-assist-controller';import { WorkflowValidator, isReservedId } from './validation/workflow-validator';import { LocaleContext } from './localization/locale-context';import { PortResolver } from './mapping/port-resolver';import { DiagramMapper } from './mapping/diagram-mapper';import { DefaultsResolver } from './mapping/defaults-resolver';import { NodeMapper } from './mapping/node-mapper';import { WorkflowStepType } from './models/workflow-enums';import { WebhookTriggerStepProps } from './models/workflow-step-props';import { Dialog, DialogUtility } from '@syncfusion/ej2-popups';import { Diagram, DiagramTools, ISelectionChangeEventArgs, NodeModel, ConnectorModel, IHistoryChangeArgs } from '@syncfusion/ej2-diagrams';import { WorkflowExecutionSettingsModel } from './models/workflow-execution-settings-model';import { WorkflowExecutionSettings } from './models/workflow-execution-settings';import { WorkflowWebhookTriggerMessage } from './runtime/workflow-webhook-trigger-api';import { normalizeWebhookPath } from './runtime/webhook-utils';import { isPromiseLike, resolveCancel } from './simulation/cancel';import { localeDefaults } from './localization/locale-defaults';
+import { Complex, Component, EmitType, Event, INotifyPropertyChanged, L10n, Property, SanitizeHtmlHelper, compile, getUniqueID } from '@syncfusion/ej2-base';import { runStoppedError } from './simulation/run-stopped';import { WorkflowStepState, WorkflowStepTemplateArgs } from './models/workflow-step-template';import { WorkflowAIAssistSettings } from './models/workflow-ai-assist-settings';import { WorkflowAIAssistSettingsModel } from './models/workflow-ai-assist-settings-model';import { WorkflowConnection } from './models/workflow-connection';import { WorkflowDefinition } from './models/workflow-definition';import { WorkflowErrorSettings } from './models/workflow-error-settings';import { WorkflowAIRequest, WorkflowChangedEventArgs, WorkflowChangeType, WorkflowPropertyChange, WorkflowAIAssistCompletedEventArgs, WorkflowAIAssistFailedEventArgs, WorkflowCustomStepRequestedEventArgs, WorkflowSelectionChangedEventArgs, WorkflowNotificationRequestedEventArgs, WorkflowExecutionCompletedEventArgs, WorkflowExecutionStartedEventArgs, WorkflowExecutionStepCompletedEventArgs, WorkflowExecutionStepFailedEventArgs, WorkflowExecutionStepStartedEventArgs, WorkflowCredentialRequestedEventArgs, WorkflowBeforeStepExecuteEventArgs, WorkflowBeforeItemRemoveEventArgs, WorkflowBeforeConnectEventArgs, WorkflowBeforeRequestSendEventArgs, WorkflowCreatedEventArgs } from './models/workflow-events';import { WorkflowStepPaletteSettings } from './models/workflow-node-collection-settings';import { WorkflowStepPaletteSettingsModel } from './models/workflow-node-collection-settings-model';import { WorkflowPosition } from './models/workflow-position';import { WorkflowPropertyPanelSettings } from './models/workflow-property-panel-settings';import { WorkflowPropertyPanelSettingsModel } from './models/workflow-property-panel-settings-model';import { WorkflowCanvasSettings } from './models/workflow-settings';import { WorkflowCanvasSettingsModel } from './models/workflow-settings-model';import { WorkflowExecutionLogSettings } from './models/workflow-execution-log-settings';import { WorkflowExecutionLogSettingsModel } from './models/workflow-execution-log-settings-model';import { WorkflowExecutionState, WorkflowExecutionStatus } from './models/workflow-enums';import { WorkflowExecutionResult } from './models/workflow-validation';import { WorkflowRuntimeContext } from './models/workflow-runtime-context';import { WorkflowStep } from './models/workflow-step';import { WorkflowStickyNote } from './models/workflow-sticky-note';import { WorkflowCanvasToolbarSettings, WorkflowToolbarSettings } from './models/workflow-toolbar-settings';import { WorkflowCanvasToolbarSettingsModel, WorkflowToolbarSettingsModel } from './models/workflow-toolbar-settings-model';import { WorkflowValidationMessage, WorkflowValidationResult, WorkflowExecutionLogEntry } from './models/workflow-validation';import { IdRegistry } from './persistence/id-registry';import { WorkflowError, WorkflowImportError } from './persistence/errors';import { WorkflowJsonSerializer } from './persistence/workflow-json-serializer';import { AriaLive } from './rendering/aria-live';import { CanvasRenderer } from './rendering/canvas-renderer';import { StickyNoteRenderer } from './rendering/sticky-note-renderer';import { CanvasToolbar } from './rendering/canvas-toolbar';import { ServiceLocator } from './rendering/service';import { WorkspaceShell } from './rendering/workspace-shell';import { DEFAULT_PROJECT_NAME, TopToolbar } from './rendering/top-toolbar';import { NodeCollection } from './rendering/node-collection';import { EmptyCanvasAddControl } from './rendering/empty-canvas-add';import { InsertionController } from './interactions/insertion-controller';import { PositionSynchronizer } from './interactions/position-synchronizer';import { HandleActions } from './interactions/handle-actions';import { KeyboardHandler, KeyboardHandlerCallbacks } from './interactions/keyboard-handler';import { PropertyPanel } from './rendering/property-panel';import { CustomStepResolver } from './rendering/custom-step-resolver';import { FormInputDialog } from './rendering/editors/form-input-dialog';import { ApprovalDialog } from './rendering/editors/approval-dialog';import { SimulationLog } from './rendering/simulation-log';import { SimulationController } from './simulation/simulation-controller';import { AIAssistController } from './ai/ai-assist-controller';import { WorkflowValidator, isReservedId } from './validation/workflow-validator';import { LocaleContext } from './localization/locale-context';import { PortResolver } from './mapping/port-resolver';import { DiagramMapper } from './mapping/diagram-mapper';import { DefaultsResolver } from './mapping/defaults-resolver';import { NodeMapper } from './mapping/node-mapper';import { WorkflowStepType } from './models/workflow-enums';import { WebhookTriggerStepProps } from './models/workflow-step-props';import { Dialog, DialogUtility } from '@syncfusion/ej2-popups';import { Diagram, DiagramTools, ISelectionChangeEventArgs, NodeModel, ConnectorModel, IHistoryChangeArgs } from '@syncfusion/ej2-diagrams';import { WorkflowExecutionSettingsModel } from './models/workflow-execution-settings-model';import { WorkflowExecutionSettings } from './models/workflow-execution-settings';import { WorkflowWebhookTriggerMessage } from './runtime/workflow-webhook-trigger-api';import { isPromiseLike, resolveCancel } from './simulation/cancel';import { localeDefaults } from './localization/locale-defaults';
 import {ComponentModel} from '@syncfusion/ej2-base';
 
 /**
@@ -28,7 +28,7 @@ export interface WorkflowDesignerModel extends ComponentModel{
      *
      * @default {}
      */
-    workflowSettings?: WorkflowSettingsModel;
+    canvasSettings?: WorkflowCanvasSettingsModel;
 
     /**
      * Defines the top toolbar: whether it is shown and which commands it contains,
@@ -52,7 +52,7 @@ export interface WorkflowDesignerModel extends ComponentModel{
      *
      * @default {}
      */
-    stepCollectionSettings?: WorkflowStepCollectionSettingsModel;
+    stepPaletteSettings?: WorkflowStepPaletteSettingsModel;
 
     /**
      * Defines the property panel, which is used to configure the selected workflow step.
@@ -84,16 +84,16 @@ export interface WorkflowDesignerModel extends ComponentModel{
      * resizing.
      *
      * Accepts an HTML string, or a function that receives `{ step, state }` and returns an HTML string
-     * or an `HTMLElement`. A string can also use `${step.name}` and `${state}` expressions. The content is
+     * or an `HTMLElement`. A string can also use `${step.label}` and `${state}` expressions. The content is
      * refreshed when the step, its size or appearance, or its execution state changes. To refresh it on
-     * demand, for example from `selectionChanged`, call `refreshWorkflowStepTemplate`.
+     * demand, for example from `selectionChanged`, call `refreshStepTemplate`.
      *
      * The template is not saved with the workflow.
      *
      * @default null
      * @aspType string
      */
-    workflowStepTemplate?: string | Function;
+    stepTemplate?: string | Function;
 
     /**
      * Assigns common default `size` and `appearance` values to workflow steps. The callback receives a
@@ -106,7 +106,7 @@ export interface WorkflowDesignerModel extends ComponentModel{
      * @default null
      * @aspType Func<WorkflowStep, WorkflowStep>
      */
-    stepDefaults?: Function;
+    getStepDefaults?: Function;
 
     /**
      * Assigns common default `type`, `style`, `sourceDecorator` and `targetDecorator` values to workflow
@@ -118,7 +118,7 @@ export interface WorkflowDesignerModel extends ComponentModel{
      * @default null
      * @aspType Func<WorkflowConnection, WorkflowConnection>
      */
-    connectionDefaults?: Function;
+    getConnectionDefaults?: Function;
 
     /**
      * Defines AI Assist, which generates or updates the workflow from natural-language prompts.
@@ -139,7 +139,7 @@ export interface WorkflowDesignerModel extends ComponentModel{
 
     /**
      * Triggers after the workflow changes, whether the change is made in the UI (including a step
-     * setting committed in the property panel) or by calling `importWorkflow` or
+     * setting committed in the property panel) or by calling `loadWorkflow` or
      * `clearWorkflow`. The `workflow` argument holds a snapshot of the updated workflow definition.
      *
      * @event workflowChanged
@@ -188,7 +188,7 @@ export interface WorkflowDesignerModel extends ComponentModel{
 
     /**
      * Triggers once when a run ends, whatever the outcome. `result.status` is `'Completed'`,
-     * `'Failed'`, `'Stopped'` (the Stop command or `stopExecution`) or `'Cancelled'` (a host handler
+     * `'Failed'`, `'Stopped'` (the Stop command or `stopWorkflow`) or `'Cancelled'` (a host handler
      * cancelled the run). For a failed or cancelled run, `result.error`
      * describes the failure; when the workflow didn't pass validation, `result.error.type` is
      * `'Validation'` and `result.error.details` lists the validation messages. `result` also holds
@@ -209,35 +209,25 @@ export interface WorkflowDesignerModel extends ComponentModel{
      * Values from earlier steps are inserted into `args.notification` as-is. Escape them before
      * using them in HTML channels such as email bodies.
      *
-     * @event notifyRequested
+     * @event notificationRequested
      */
-    notifyRequested?: EmitType<WorkflowNotifyRequestedEventArgs>;
+    notificationRequested?: EmitType<WorkflowNotificationRequestedEventArgs>;
 
     /**
      * Triggers when a Custom step runs, so the host application can perform the step's work. The
-     * `actionType` and `input` arguments come from the step's configuration.
+     * step's configured values, with expressions resolved, are available in `args.step.props`.
      *
      * Call `args.complete(result)` with the step's result or `args.fail(error)` when it fails. The run
      * waits until one of them is called, the step times out, or the run is stopped, which aborts
      * `args.signal`. If no handler is bound to this event, the Custom step fails.
      *
-     * @event customExecutionRequested
+     * @event customStepRequested
      */
-    customExecutionRequested?: EmitType<WorkflowCustomExecutionRequestedEventArgs>;
-
-    /**
-     * Triggers when an Approve step runs and the host should route the request to its reviewers.
-     * Call `args.complete({ decision: 'approved' | 'declined' })` when a reviewer decides. When no
-     * handler is bound, a built-in approval dialog is shown so the run can be tested in the browser.
-     *
-     * @event approvalRequested
-     * @private
-     */
-    approvalRequested?: EmitType<WorkflowApprovalRequestedEventArgs>;
+    customStepRequested?: EmitType<WorkflowCustomStepRequestedEventArgs>;
 
     /**
      * Triggers when an AI or API Request step needs a secret. Look up `args.credentialRef` in your
-     * secret store and call `args.complete(secret)`. Required in the default `Reference` credential mode.
+     * secret store and call `args.complete(secret)`. Required in the default `Server` credential mode.
      *
      * @event credentialRequested
      * @private

@@ -269,10 +269,10 @@ export class DropDownBase extends Component<HTMLElement> implements INotifyPrope
     protected addedNewItem: boolean = false;
     protected isAddNewItemTemplate: boolean = false;
     protected isRequesting: boolean = false;
-    private isVirtualizationEnabled: boolean = false;
+    protected isVirtualizationEnabled: boolean = false;
     protected isCustomDataUpdated: boolean = false;
     private isAllowFiltering: boolean = false;
-    private virtualizedItemsCount: number = 0;
+    protected virtualizedItemsCount: number = 0;
     private isCheckBoxSelection: boolean = false;
     protected totalItemCount: number = 0;
     protected dataCount: number = 0;
@@ -851,11 +851,12 @@ export class DropDownBase extends Component<HTMLElement> implements INotifyPrope
             if ((this.list.getElementsByClassName('e-virtual-ddl').length > 0)) {
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 (this.list.getElementsByClassName('e-virtual-ddl')[0] as any).style = this.GetVirtualTrackHeight();
-            } else if (!this.list.querySelector('.e-virtual-ddl') && this.skeletonCount > 0 && this.list.querySelector('.e-dropdownbase')) {
+            } else if (!this.list.querySelector('.e-virtual-ddl') && this.skeletonCount > 0 &&
+                (this.list.querySelector('.e-dropdownbase') || this.getModuleName() === 'listbox')) {
                 const virualElement: HTMLElement = this.createElement('div', {
                     id: this.element.id + '_popup', className: 'e-virtual-ddl', styles: this.GetVirtualTrackHeight()
                 });
-                this.list.querySelector('.e-dropdownbase').appendChild(virualElement);
+                (this.list.querySelector('.e-dropdownbase') || this.list).appendChild(virualElement);
             }
 
             if (this.list.getElementsByClassName('e-virtual-ddl-content').length > 0) {
@@ -1696,7 +1697,7 @@ export class DropDownBase extends Component<HTMLElement> implements INotifyPrope
                 this.ulElement = this.list.querySelector('ul');
                 this.postRender(this.list, list, this.bindEvent);
             }
-            else if (this.getModuleName() === 'dropdownlist' && this.isVirtualizationEnabled) {
+            else if ((this.getModuleName() === 'dropdownlist' || this.getModuleName() === 'listbox') && this.isVirtualizationEnabled) {
                 this.list.innerHTML = '';
                 this.createVirtualContent();
                 this.list.querySelector('.e-virtual-ddl-content').appendChild(ulElement);
@@ -1744,7 +1745,7 @@ export class DropDownBase extends Component<HTMLElement> implements INotifyPrope
         let focusItem: Element =  this.fields.disabled ? listElement.querySelector('.' + dropDownBaseClasses.li + ':not(.e-disabled') : listElement.querySelector('.' + dropDownBaseClasses.li);
         const selectedItem: Element = listElement.querySelector('.' + dropDownBaseClasses.selected);
         if (focusItem && !selectedItem) {
-            if (this.isVirtualizationEnabled && this.viewPortInfo.startIndex !== 0) {
+            if (this.isVirtualizationEnabled && this.viewPortInfo && this.viewPortInfo.startIndex !== 0) {
                 const elements: NodeListOf<HTMLElement> = this.ulElement.querySelectorAll('li.' + dropDownBaseClasses.li + ':not(.e-virtual-list)' + ':not(.e-hide-listitem)');
                 focusItem = elements && elements.length > 0 ? elements[2] as HTMLElement : focusItem;
             }

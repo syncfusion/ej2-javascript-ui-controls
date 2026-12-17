@@ -79,6 +79,7 @@ export interface ColumnChooserSettingsModel {
     /**
      * If set to true, the columns can be reordered by drag and drop (or Alt + Up/Down arrow keys) in the column chooser.
      * It requires the grid `allowReordering` property to be enabled and the `Reorder` module to be injected.
+     * It is ignored when a column chooser `template` is used.
      *
      * @default false
      */

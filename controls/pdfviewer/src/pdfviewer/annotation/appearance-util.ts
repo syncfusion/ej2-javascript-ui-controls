@@ -1,4 +1,9 @@
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
+import { IFreeTextAnnotation } from './free-text-annotation';
+import { IInkAnnotation } from './ink-annotation';
+import { IMeasureShapeAnnotation } from './measure-annotation';
+import { IShapeAnnotation } from './shape-annotation';
+import { IPopupAnnotation } from './sticky-notes-annotation';
 
 /**
  * Convert a decoded PDF appearance image into a base64 data URL so that it can be
@@ -61,10 +66,11 @@ export function decodeDataURLImage(dataUrl: string): HTMLImageElement {
  * path and the print path both paint the same appearance.
  *
  * @hidden
- * @param {any} annotation - The annotation to resolve the appearance image for.
+ * @param {IFreeTextAnnotation} annotation - The annotation to resolve the appearance image for.
  * @returns {HTMLImageElement} The appearance image, or null when there is none.
  */
-export function resolveAppearanceImage(annotation: any): HTMLImageElement {
+export function resolveAppearanceImage(annotation: IFreeTextAnnotation | IInkAnnotation
+| IMeasureShapeAnnotation | IShapeAnnotation | IPopupAnnotation): HTMLImageElement {
     if (isNullOrUndefined(annotation)) {
         return null;
     }

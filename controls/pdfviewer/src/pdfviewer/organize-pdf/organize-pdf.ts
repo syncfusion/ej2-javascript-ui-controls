@@ -20,7 +20,7 @@ import { clonedCollection } from './organize-core/organize-undoredoutils';
 import { importDocuments, loadImportDoc } from './organize-core/organize-importaction';
 import { onSaveasClicked, onSaveClicked, updateOrganizePageActions } from './organize-core/organize-saveaction';
 import { showHideExtractIcon, showRemoveExtractIcon } from './organize-core/organize-extract';
-import { OrganizeDetails, OrganizePageActionType } from '../base/pdfviewer-utlis';
+import { OrganizePageActionType, OrganizeDetails } from '../base/pdfviewer-utlis';
 
 interface IActionOrganizeElements {
     action: string;

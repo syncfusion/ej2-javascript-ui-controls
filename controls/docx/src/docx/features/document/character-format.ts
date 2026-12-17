@@ -10,6 +10,7 @@
  */
 import { OpenXmlElement } from '../../core/xml/index';
 import { Revision } from '../revisions/collection';
+import { FormatBase, FormatPropertyBag } from './format-base';
 import { parseOnOff, serializeOnOff } from './on-off';
 import {
     HalfPoints,
@@ -40,7 +41,7 @@ import {
     underlineStyleFromWire,
     underlineStyleToWire
 } from './underline-style';
-import { OpenXmlAttribute } from '../../core/xml/model';
+import { OpenXmlAttribute, OpenXmlChild } from '../../core/xml/model';
 
 export { SubSuperScript } from './sub-super-script';
 
@@ -164,6 +165,12 @@ export interface CharacterFormatHost {
      * @private
      */
     resolveEffectiveCharacterValue?(key: string): unknown;
+    /**
+     * Optional inheritance probe for `hasValueWithParent` (run hosts); falls back to the effective resolver.
+     *
+     * @private
+     */
+    resolveInheritedCharacterValue?(key: string): unknown;
 }
 
 /**
@@ -195,11 +202,207 @@ export interface CharacterShadingRecord {
 }
 
 /**
- * @private
- * Formatting snapshot for hydrate/serialize (CharacterFormat module).
+ * Property keys of {@link CharacterFormat}, the counterpart of the `WCharacterFormat.*Key` constants. Pass one to
+ * {@link CharacterFormat.hasKey} (set on this format) or {@link CharacterFormat.hasValueWithParent} (set or inherited).
+ *
+ * @public
  */
+export enum CharacterFormatKey {
+    AllCaps = 'allCaps',
+    Bidi = 'bidi',
+    BoldBidi = 'boldBidi',
+    Bold = 'bold',
+    CharStyleName = 'characterStyle',
+    ComplexScript = 'complexScript',
+    DoubleStrike = 'doubleStrikethrough',
+    FontNameAscii = 'fontNameAscii',
+    FontNameBidi = 'fontNameBidi',
+    FontNameFarEast = 'fontNameFarEast',
+    FontName = 'fontName',
+    FontNameNonFarEast = 'fontNameNonFarEast',
+    FontSizeBidi = 'fontSizeBidi',
+    FontSize = 'fontSize',
+    Hidden = 'hidden',
+    HighlightColor = 'highlightColor',
+    IdctHint = 'fontHintType',
+    ItalicBidi = 'italicBidi',
+    Italic = 'italic',
+    LidBi = 'localeIdBidi',
+    Ligatures = 'ligatures',
+    LocaleIdASCII = 'localeId',
+    LocaleIdFarEast = 'localeIdFarEast',
+    Scaling = 'scaling',
+    Spacing = 'characterSpacing',
+    Strike = 'strikethrough',
+    SubSuperScript = 'subSuperScript',
+    TextBkgColor = 'textBackgroundColor',
+    TextColor = 'textColor',
+    UnderlineColor = 'underlineColor',
+    Underline = 'underlineStyle'
+}
+
+/**
+ * Formatting snapshot for hydrate/serialize (CharacterFormat module).
+ *
+ * @private
+ */
+/**
+ * Text rendering direction override (`w:bdo/@w:val`).
+ *
+ * Ported from the .NET `BiDirectionalOverride` enum, where the override is stored on the
+ * character format of every run that sits inside a `w:bdo` container.
+ *
+ * @public
+ */
+export enum FontHintType {
+    /** Default font hint (`w:hint="default"`). */
+    Default = 0,
+    /** East Asian font hint (`w:hint="eastAsia"`). */
+    EastAsia = 1,
+    /** Complex-script font hint (`w:hint="cs"`). */
+    CS = 2
+}
+
+/**
+ * Directional override of text.
+ *
+ * @private
+ */
+export enum BiDirectionalOverride {
+    /** Specifies no directional override. */
+    None = 'none',
+    /** Specifies the left-to-right override. */
+    LTR = 'ltr',
+    /** Specifies the right-to-left override. */
+    RTL = 'rtl'
+}
+
+/**
+ * Specifies the ligature type.
+ *
+ * @public
+ */
+export enum LigatureType {
+    /** Does not apply any ligatures to the font. */
+    None = 0,
+    /** Applies standard ligatures to the font. Standard ligatures are designed to enhance readability. Standard ligatures in Latin languages include "fi", "fl", and "ff", for example. */
+    Standard = 1,
+    /** Applies contextual ligatures to the font. Contextual ligatures are often designed to enhance readability, but may also be solely ornamental. Contextual ligatures may also be contextual alternates. */
+    Contextual = 2,
+    /** Applies standard and contextual ligatures to the font. */
+    StandardContextual = 3,
+    /** Applies historical ligatures to the font. Historical ligatures are similar to standard ligatures in that they were originally intended to improve the readability of the font, but may look archaic to the modern reader. */
+    Historical = 4,
+    /** Applies standard and historical ligatures to the font. */
+    StandardHistorical = 5,
+    /** Applies contextual and historical ligatures to the font. */
+    ContextualHistorical = 6,
+    /** Applies standard, contextual, and historical ligatures to the font. */
+    StandardContextualHistorical = 7,
+    /** Applies discretional ligatures to the font. Discretional ligatures are most often designed to be ornamental at the discretion of the type developer. */
+    Discretional = 8,
+    /** Applies standard and discretional ligatures to the font. */
+    StandardDiscretional = 9,
+    /** Applies contextual and discretional ligatures to the font. */
+    ContextualDiscretional = 10,
+    /** Applies standard, contextual and discretional ligatures to the font. */
+    StandardContextualDiscretional = 11,
+    /** Applies historical and discretional ligatures to the font. */
+    HistoricalDiscretional = 12,
+    /** Applies standard historical and discretional ligatures to the font. */
+    StandardHistoricalDiscretional = 13,
+    /** Applies contextual, historical, and discretional ligatures to a font. */
+    ContextualHistoricalDiscretional = 14,
+    /** Applies all types of ligatures to the font. */
+    All = 15
+}
+
+/**
+ * Specifies the number form type.
+ *
+ * @public
+ */
+export enum NumberFormType {
+    /** The default. */
+    Default = 0,
+    /** The lining. */
+    Lining = 1,
+    /** The old style. */
+    OldStyle = 2
+}
+
+/**
+ * Specifies the number spacing type.
+ *
+ * @public
+ */
+export enum NumberSpacingType {
+    /** The default. */
+    Default = 0,
+    /** The proportional. */
+    Proportional = 1,
+    /** The tabular. */
+    Tabular = 2
+}
+
+/**
+ * Specifies the stylistic set type.
+ *
+ * @public
+ */
+export enum StylisticSetType {
+    /** The default stylistic set. */
+    StylisticSetDefault = 0,
+    /** Stylistic set 1. */
+    StylisticSet01 = 1,
+    /** Stylistic set 2. */
+    StylisticSet02 = 2,
+    /** Stylistic set 3. */
+    StylisticSet03 = 3,
+    /** Stylistic set 4. */
+    StylisticSet04 = 4,
+    /** Stylistic set 5. */
+    StylisticSet05 = 5,
+    /** Stylistic set 6. */
+    StylisticSet06 = 6,
+    /** Stylistic set 7. */
+    StylisticSet07 = 7,
+    /** Stylistic set 8. */
+    StylisticSet08 = 8,
+    /** Stylistic set 9. */
+    StylisticSet09 = 9,
+    /** Stylistic set 10. */
+    StylisticSet10 = 10,
+    /** Stylistic set 11. */
+    StylisticSet11 = 11,
+    /** Stylistic set 12. */
+    StylisticSet12 = 12,
+    /** Stylistic set 13. */
+    StylisticSet13 = 13,
+    /** Stylistic set 14. */
+    StylisticSet14 = 14,
+    /** Stylistic set 15. */
+    StylisticSet15 = 15,
+    /** Stylistic set 16. */
+    StylisticSet16 = 16,
+    /** Stylistic set 17. */
+    StylisticSet17 = 17,
+    /** Stylistic set 18. */
+    StylisticSet18 = 18,
+    /** Stylistic set 19. */
+    StylisticSet19 = 19,
+    /** Stylistic set 20. */
+    StylisticSet20 = 20
+}
+
+const LIGATURE_WIRE: string[] = ['none', 'standard', 'contextual', 'standardContextual', 'historical', 'standardHistorical', 'contextualHistorical', 'standardContextualHistorical', 'discretional', 'standardDiscretional', 'contextualDiscretional', 'standardContextualDiscretional', 'historicalDiscretional', 'standardHistoricalDiscretional', 'contextualHistoricalDiscretional', 'all'];
+const NUMBER_FORM_WIRE: string[] = ['default', 'lining', 'oldStyle'];
+const NUMBER_SPACING_WIRE: string[] = ['default', 'proportional', 'tabular'];
+
 export interface CharacterFormatSnapshot {
     rPrExtra: OpenXmlElement[];
+    /** Directional override of the enclosing `w:bdo` (not part of `w:rPr`). */
+    biDirectionalOverrideValue?: BiDirectionalOverride;
     styleIdValue: string | undefined;
     boldValue: boolean | undefined;
     italicValue: boolean | undefined;
@@ -213,6 +416,7 @@ export interface CharacterFormatSnapshot {
     fontSizeBidiValue: HalfPoints | undefined;
     textColorValue: string | undefined;
     textColorTheme: string | undefined;
+    textColorThemeTint: string | undefined;
     /** Wire highlight name (`ST_HighlightColor`). */
     highlightValue: string | undefined;
     shadingValue: CharacterShadingRecord | undefined;
@@ -243,6 +447,16 @@ export interface CharacterFormatSnapshot {
     textEffectValue: TextEffectValue | undefined;
     specVanishValue: boolean | undefined;
     snapToGridValue: boolean | undefined;
+    /** `w14:ligatures`. */
+    ligaturesValue?: LigatureType;
+    /** `w14:numForm`. */
+    numberFormValue?: NumberFormType;
+    /** `w14:numSpacing`. */
+    numberSpacingValue?: NumberSpacingType;
+    /** `w14:stylisticSets/w14:styleSet@w14:id`. */
+    stylisticSetValue?: StylisticSetType;
+    /** `w14:cntxtAlts`. */
+    contextualAlternatesValue?: boolean;
 }
 
 const MODELED_RPR: Set<string> = new Set([
@@ -321,8 +535,10 @@ const UNDERLINE_STYLES: Set<string> = new Set<string>([
     'dashLongHeavy',
     'dotDash',
     'dotDashHeavy',
+    'dashDotHeavy',
     'dotDotDash',
     'dotDotDashHeavy',
+    'dashDotDotHeavy',
     'wave',
     'wavyHeavy',
     'wavyDouble',
@@ -376,6 +592,7 @@ function emptySnapshot(): CharacterFormatSnapshot {
         fontSizeBidiValue: undefined,
         textColorValue: undefined,
         textColorTheme: undefined,
+        textColorThemeTint: undefined,
         highlightValue: undefined,
         shadingValue: undefined,
         underlineStyleValue: undefined,
@@ -402,7 +619,12 @@ function emptySnapshot(): CharacterFormatSnapshot {
         emphasisValue: undefined,
         textEffectValue: undefined,
         specVanishValue: undefined,
-        snapToGridValue: undefined
+        snapToGridValue: undefined,
+        ligaturesValue: undefined,
+        numberFormValue: undefined,
+        numberSpacingValue: undefined,
+        stylisticSetValue: undefined,
+        contextualAlternatesValue: undefined
     };
 }
 
@@ -473,6 +695,21 @@ function parseUnderline(
     return { style: raw };
 }
 
+const FONT_HINT_WIRE: string[] = ['default', 'eastAsia', 'cs'];
+
+/**
+ * @param {string | undefined} hint - The wire hint.
+ * @returns {FontHintType | undefined} The mapped value.
+ * @private
+ */
+export function hintStringToType(hint: string | undefined): FontHintType | undefined {
+    if (hint === undefined) {
+        return undefined;
+    }
+    const index: number = FONT_HINT_WIRE.indexOf(hint.toLowerCase() === 'eastasia' ? 'eastAsia' : hint.toLowerCase());
+    return index < 0 ? undefined : index as FontHintType;
+}
+
 function parseRunFonts(el: OpenXmlElement): CharacterFontsRecord {
     const ascii: string = wmlAttrVal(el, 'ascii');
     const hAnsi: string = wmlAttrVal(el, 'hAnsi');
@@ -482,7 +719,7 @@ function parseRunFonts(el: OpenXmlElement): CharacterFontsRecord {
     const asciiTheme: string = wmlAttrVal(el, 'asciiTheme');
     const hAnsiTheme: string = wmlAttrVal(el, 'hAnsiTheme');
     const eastAsiaTheme: string = wmlAttrVal(el, 'eastAsiaTheme');
-    const cTheme: string = wmlAttrVal(el, 'cTheme');
+    const cTheme: string = wmlAttrVal(el, 'cstheme') !== undefined ? wmlAttrVal(el, 'cstheme') : wmlAttrVal(el, 'cTheme');
     const out: CharacterFontsRecord = {};
     if (ascii !== undefined) {
         out.ascii = ascii;
@@ -641,16 +878,102 @@ function parseTextEffect(el: OpenXmlElement): TextEffectValue | undefined {
 
 function parseColorPair(
     el: OpenXmlElement
-): { value: string; themeColor?: string } | undefined {
+): { value: string; themeColor?: string; themeTint?: string } | undefined {
     const value: string = wmlAttrVal(el, 'val');
     if (value === undefined) {
         return undefined;
     }
     const themeColor: string = wmlAttrVal(el, 'themeColor');
+    const themeTint: string = wmlAttrVal(el, 'themeTint');
+    const result: { value: string; themeColor?: string; themeTint?: string } = { value: value };
     if (themeColor !== undefined) {
-        return { value: value, themeColor: themeColor };
+        result.themeColor = themeColor;
     }
-    return { value: value };
+    if (themeTint !== undefined) {
+        result.themeTint = themeTint;
+    }
+    return result;
+}
+
+const W14_NAMESPACE: string = 'http://schemas.microsoft.com/office/word/2010/wordml';
+
+function isW14(el: OpenXmlElement): boolean {
+    return el.namespaceUri === W14_NAMESPACE;
+}
+
+function w14Val(el: OpenXmlElement, name: string): string | undefined {
+    const found: OpenXmlAttribute = el.attributes.find((a: OpenXmlAttribute) => a.localName === name && (a.namespaceUri === W14_NAMESPACE || a.namespaceUri === ''));
+    return found === undefined ? undefined : found.value;
+}
+
+function w14Element(localName: string, attributes: OpenXmlAttribute[], children?: OpenXmlElement[]): OpenXmlElement {
+    return {
+        kind: 'element',
+        namespaceUri: W14_NAMESPACE,
+        localName,
+        prefix: 'w14',
+        attributes,
+        namespaceDeclarations: [],
+        children: children === undefined ? [] : children
+    };
+}
+
+function w14Attr(localName: string, value: string): OpenXmlAttribute {
+    return { namespaceUri: W14_NAMESPACE, localName, prefix: 'w14', value };
+}
+
+/**
+ * Parses the Word 2010 typography run properties. Mirrors DocxCharacterParser (cntxtAlts, ligatures, numForm,
+ * numSpacing, stylisticSets). Returns false when the element is not understood so it is kept verbatim.
+ *
+ * @param {OpenXmlElement} prop - The w14 element.
+ * @param {CharacterFormatSnapshot} snap - The snapshot receiving the value.
+ * @returns {boolean} True when the element was modeled.
+ * @private
+ */
+function parseTypography(prop: OpenXmlElement, snap: CharacterFormatSnapshot): boolean {
+    const val: string | undefined = w14Val(prop, 'val');
+    if (prop.localName === 'cntxtAlts') {
+        snap.contextualAlternatesValue = val === undefined || !(val === '0' || val === 'false' || val === 'off');
+        return true;
+    }
+    if (prop.localName === 'ligatures') {
+        const at: number = LIGATURE_WIRE.indexOf(val);
+        if (at < 0) {
+            return false;
+        }
+        snap.ligaturesValue = at as LigatureType;
+        return true;
+    }
+    if (prop.localName === 'numForm') {
+        const at: number = NUMBER_FORM_WIRE.indexOf(val);
+        if (at < 0) {
+            return false;
+        }
+        snap.numberFormValue = at as NumberFormType;
+        return true;
+    }
+    if (prop.localName === 'numSpacing') {
+        const at: number = NUMBER_SPACING_WIRE.indexOf(val);
+        if (at < 0) {
+            return false;
+        }
+        snap.numberSpacingValue = at as NumberSpacingType;
+        return true;
+    }
+    if (prop.localName === 'stylisticSets') {
+        const sets: OpenXmlElement[] = prop.children.filter((c: OpenXmlChild): c is OpenXmlElement => c.kind === 'element');
+        if (sets.length !== 1 || sets[0].localName !== 'styleSet') {
+            return false;
+        }
+        const id: number = Number(w14Val(sets[0], 'id'));
+        if (!(id >= 0 && id <= 20) || Math.floor(id) !== id) {
+            return false;
+        }
+        snap.stylisticSetValue = id as StylisticSetType;
+        return true;
+    }
+    return false;
 }
 
 /**
@@ -666,6 +989,9 @@ export function parseCharacterFormat(rPrElement: OpenXmlElement): CharacterForma
     const rPrExtra: OpenXmlElement[] = [];
 
     for (const prop of elementChildren(rPrElement)) {
+        if (isW14(prop) && parseTypography(prop, snap)) {
+            continue;
+        }
         if (!isWml(prop, prop.localName)) {
             rPrExtra.push(prop);
             continue;
@@ -701,12 +1027,13 @@ export function parseCharacterFormat(rPrElement: OpenXmlElement): CharacterForma
             continue;
         }
         if (prop.localName === 'color') {
-            const parsed: { value: string; themeColor?: string; } = parseColorPair(prop);
+            const parsed: { value: string; themeColor?: string; themeTint?: string; } = parseColorPair(prop);
             if (parsed === undefined) {
                 rPrExtra.push(prop);
             } else {
                 snap.textColorValue = parsed.value;
                 snap.textColorTheme = parsed.themeColor;
+                snap.textColorThemeTint = parsed.themeTint;
             }
             continue;
         }
@@ -873,10 +1200,13 @@ export function parseCharacterFormat(rPrElement: OpenXmlElement): CharacterForma
 // Serialize helpers
 // ---------------------------------------------------------------------------
 
-function serializeRunColor(value: string, themeColor: string | undefined): OpenXmlElement {
+function serializeRunColor(value: string, themeColor: string | undefined, themeTint: string | undefined): OpenXmlElement {
     const attrs: ReturnType<typeof wmlAttr>[] = [wmlAttr('val', value)];
     if (themeColor !== undefined) {
         attrs.push(wmlAttr('themeColor', themeColor));
+    }
+    if (themeTint !== undefined) {
+        attrs.push(wmlAttr('themeTint', themeTint));
     }
     return wmlElement('color', { attributes: attrs });
 }
@@ -1010,7 +1340,7 @@ function serializeRunFonts(fonts: CharacterFontsRecord): OpenXmlElement {
         attrs.push(wmlAttr('eastAsiaTheme', fonts.eastAsiaTheme));
     }
     if (fonts.cTheme !== undefined) {
-        attrs.push(wmlAttr('cTheme', fonts.cTheme));
+        attrs.push(wmlAttr('cstheme', fonts.cTheme));
     }
     return wmlElement('rFonts', { attributes: attrs });
 }
@@ -1092,7 +1422,7 @@ export function buildRPrChildrenFromSnapshot(snap: CharacterFormatSnapshot): Ope
     pushOnOff(rPrChildren, 'hidden', snap.legacyHiddenValue);
     pushOnOff(rPrChildren, 'specVanish', snap.specVanishValue);
     if (snap.textColorValue !== undefined) {
-        rPrChildren.push(serializeRunColor(snap.textColorValue, snap.textColorTheme));
+        rPrChildren.push(serializeRunColor(snap.textColorValue, snap.textColorTheme, snap.textColorThemeTint));
     }
     if (snap.characterSpacingValue !== undefined) {
         rPrChildren.push(
@@ -1160,6 +1490,23 @@ export function buildRPrChildrenFromSnapshot(snap: CharacterFormatSnapshot): Ope
     pushOnOff(rPrChildren, 'rtl', snap.bidiValue);
     for (const element of snap.rPrExtra) {
         rPrChildren.push(element);
+    }
+
+    // Typography (w14): same order as DocxCharacterFormatSerializer.
+    if (snap.ligaturesValue !== undefined) {
+        rPrChildren.push(w14Element('ligatures', [w14Attr('val', LIGATURE_WIRE[snap.ligaturesValue as number])]));
+    }
+    if (snap.stylisticSetValue !== undefined) {
+        rPrChildren.push(w14Element('stylisticSets', [], [w14Element('styleSet', [w14Attr('id', String(snap.stylisticSetValue))])]));
+    }
+    if (snap.numberFormValue !== undefined) {
+        rPrChildren.push(w14Element('numForm', [w14Attr('val', NUMBER_FORM_WIRE[snap.numberFormValue as number])]));
+    }
+    if (snap.numberSpacingValue !== undefined) {
+        rPrChildren.push(w14Element('numSpacing', [w14Attr('val', NUMBER_SPACING_WIRE[snap.numberSpacingValue as number])]));
+    }
+    if (snap.contextualAlternatesValue !== undefined) {
+        rPrChildren.push(w14Element('cntxtAlts', snap.contextualAlternatesValue ? [] : [w14Attr('val', 'false')]));
     }
     return rPrChildren;
 }
@@ -1255,34 +1602,12 @@ const CHARACTER_FORMAT_DEFAULTS: {
  *
  * @public
  */
-export class CharacterFormat {
+export class CharacterFormat extends FormatBase {
     private readonly host: CharacterFormatHost;
 
     private rPrExtra: OpenXmlElement[] = [];
 
-    /**
-     * Tracked-change revisions that apply to this format object. Not publicly writable.
-     *
-     * @private
-     */
-    private revisionInternal: Revision[] = [];
-
-    /**
-     * @returns {Revision[]} A copy of the revisions stored on this format object.
-     * @private
-     */
-    listRevisionsInternal(): Revision[] {
-        return this.revisionInternal.slice();
-    }
-
-    /**
-     * @param {Revision[]} revisions - The revisions that replace the stored ones; duplicates are dropped.
-     * @returns {void} Nothing is returned.
-     * @private
-     */
-    replaceRevisionsInternal(revisions: Revision[]): void {
-        this.revisionInternal = revisions.filter((revision: Revision, at: number) => revisions.indexOf(revision) === at);
-    }
+    private biDirectionalOverrideValue: BiDirectionalOverride = BiDirectionalOverride.None;
     private styleIdValue: string | undefined;
     private boldValue: boolean | undefined;
     private italicValue: boolean | undefined;
@@ -1297,6 +1622,7 @@ export class CharacterFormat {
     private fontSizeBidiValue: HalfPoints | undefined;
     private textColorValue: string | undefined;
     private textColorTheme: string | undefined;
+    private textColorThemeTint: string | undefined;
     private highlightValue: string | undefined;
     private shadingValue: CharacterShadingRecord | undefined;
     private underlineStyleValue: string | undefined;
@@ -1324,12 +1650,18 @@ export class CharacterFormat {
     private textEffectValue: TextEffectValue | undefined;
     private specVanishValue: boolean | undefined;
     private snapToGridValue: boolean | undefined;
+    private ligaturesValue: LigatureType | undefined;
+    private numberFormValue: NumberFormType | undefined;
+    private numberSpacingValue: NumberSpacingType | undefined;
+    private stylisticSetValue: StylisticSetType | undefined;
+    private contextualAlternatesValue: boolean | undefined;
 
     /**
      * @param {CharacterFormatHost} host - The host.
      * @private
      */
     constructor(host: CharacterFormatHost) {
+        super();
         this.host = host;
     }
 
@@ -1347,6 +1679,20 @@ export class CharacterFormat {
     private effectiveOrDefault<T>(key: string, defaultValue: T): T {
         const value: T = this.effective<T>(key);
         return value !== undefined ? value : defaultValue;
+    }
+
+    /**
+     * Font names are inherited like DocIO's run format (character style, paragraph style chain, document defaults,
+     * theme fonts): a run host answers through its inheritance probe, a paragraph host through the effective resolver.
+     */
+    private inheritedFontOrDefault(key: string, defaultValue: string): string {
+        const effective: string | undefined = this.effective<string>(key);
+        if (effective !== undefined) {
+            return effective;
+        }
+        const probe: (name: string) => unknown = this.host.resolveInheritedCharacterValue;
+        const inherited: unknown = probe !== undefined ? probe.call(this.host, key) : undefined;
+        return typeof inherited === 'string' ? inherited : defaultValue;
     }
 
     // ---- Group A ----
@@ -1617,7 +1963,7 @@ export class CharacterFormat {
                 return this.fontsValue.hAnsi;
             }
         }
-        return this.effectiveOrDefault('fontName', CHARACTER_FORMAT_DEFAULTS.fontName);
+        return this.inheritedFontOrDefault('fontName', CHARACTER_FORMAT_DEFAULTS.fontName);
     }
     set fontName(value: string | undefined) {
         if (value === undefined) {
@@ -1646,8 +1992,9 @@ export class CharacterFormat {
     }
 
     /**
-     * @private
      * `w:rFonts/@w:ascii`
+     *
+     * @private
      */
     get fontNameAscii(): string {
         if (this.fontsValue !== undefined) {
@@ -1655,7 +2002,7 @@ export class CharacterFormat {
                 return this.fontsValue.ascii;
             }
         }
-        return this.effectiveOrDefault('fontNameAscii', CHARACTER_FORMAT_DEFAULTS.fontNameAscii);
+        return this.inheritedFontOrDefault('fontNameAscii', CHARACTER_FORMAT_DEFAULTS.fontNameAscii);
     }
     /**
      * @param {string | undefined} value - The value.
@@ -1670,8 +2017,9 @@ export class CharacterFormat {
     }
 
     /**
-     * @private
      * `w:rFonts/@w:hAnsi`
+     *
+     * @private
      */
     get fontNameNonFarEast(): string {
         if (this.fontsValue !== undefined) {
@@ -1679,7 +2027,7 @@ export class CharacterFormat {
                 return this.fontsValue.hAnsi;
             }
         }
-        return this.effectiveOrDefault('fontNameNonFarEast', CHARACTER_FORMAT_DEFAULTS.fontNameNonFarEast);
+        return this.inheritedFontOrDefault('fontNameNonFarEast', CHARACTER_FORMAT_DEFAULTS.fontNameNonFarEast);
     }
     /**
      * @param {string | undefined} value - The value.
@@ -1694,8 +2042,9 @@ export class CharacterFormat {
     }
 
     /**
-     * @private
      * `w:rFonts/@w:eastAsia`
+     *
+     * @private
      */
     get fontNameFarEast(): string {
         if (this.fontsValue !== undefined) {
@@ -1703,7 +2052,7 @@ export class CharacterFormat {
                 return this.fontsValue.eastAsia;
             }
         }
-        return this.effectiveOrDefault('fontNameFarEast', CHARACTER_FORMAT_DEFAULTS.fontNameFarEast);
+        return this.inheritedFontOrDefault('fontNameFarEast', CHARACTER_FORMAT_DEFAULTS.fontNameFarEast);
     }
     /**
      * @param {string | undefined} value - The value.
@@ -1726,7 +2075,7 @@ export class CharacterFormat {
                 return this.fontsValue.cs;
             }
         }
-        return this.effectiveOrDefault('fontNameBidi', CHARACTER_FORMAT_DEFAULTS.fontNameBidi);
+        return this.inheritedFontOrDefault('fontNameBidi', CHARACTER_FORMAT_DEFAULTS.fontNameBidi);
     }
     set fontNameBidi(value: string | undefined) {
         const fonts: CharacterFontsRecord = ensureFonts(this.fontsValue);
@@ -1791,6 +2140,7 @@ export class CharacterFormat {
     set textColor(value: Color | undefined) {
         this.textColorValue = colorToWireOrUndefined(value);
         this.textColorTheme = undefined;
+        this.textColorThemeTint = undefined;
         this.mutate();
     }
 
@@ -2022,6 +2372,54 @@ export class CharacterFormat {
         this.mutate();
     }
 
+    /**
+     * Gets or sets the directional override of the text (`w:bdo`). The default value is
+     * {@link BiDirectionalOverride.None}. It is kept outside `w:rPr`: the paragraph serializer
+     * wraps the items that carry it in a `w:bdo` element.
+     */
+    get biDirectionalOverride(): BiDirectionalOverride {
+        return this.biDirectionalOverrideValue;
+    }
+    set biDirectionalOverride(value: BiDirectionalOverride) {
+        if (value !== BiDirectionalOverride.None && value !== BiDirectionalOverride.LTR && value !== BiDirectionalOverride.RTL) {
+            throw new RangeError('Unsupported BiDirectionalOverride value');
+        }
+        this.biDirectionalOverrideValue = value;
+        this.mutate();
+    }
+
+    /**
+     * Gets or sets the font hint (`w:rFonts/@w:hint`) that selects the font slot used for ambiguous characters.
+     * The default value is {@link FontHintType.Default}; an unset value is inherited from the paragraph style chain
+     * and document defaults.
+     */
+    get fontHintType(): FontHintType {
+        const own: FontHintType | undefined = hintStringToType(this.fontsValue === undefined ? undefined : this.fontsValue.hint);
+        if (own !== undefined) {
+            return own;
+        }
+        const inherited: FontHintType | undefined = this.effective<FontHintType>('fontHintType');
+        return inherited !== undefined ? inherited : FontHintType.Default;
+    }
+    set fontHintType(value: FontHintType) {
+        if (value !== FontHintType.Default && value !== FontHintType.EastAsia && value !== FontHintType.CS) {
+            throw new RangeError('Unsupported FontHintType value');
+        }
+        const fonts: CharacterFontsRecord = ensureFonts(this.fontsValue);
+        fonts.hint = FONT_HINT_WIRE[value as number];
+        this.fontsValue = fonts;
+        this.mutate();
+    }
+
+    /**
+     * Gets a value indicating whether font kerning applies: the kerning threshold is positive and does not exceed
+     * the font size. Matches .NET `WCharacterFormat.IsKernFont`.
+     */
+    get isKernFont(): boolean {
+        const kern: number = this.kerning;
+        return kern > 0 && kern <= this.fontSize;
+    }
+
     // ---- Group B ----
 
     /**
@@ -2129,8 +2527,9 @@ export class CharacterFormat {
     }
 
     /**
-     * @private
      * `w:specVanish`
+     *
+     * @private
      */
     get specVanish(): boolean | undefined {
         if (this.specVanishValue !== undefined) {
@@ -2149,8 +2548,9 @@ export class CharacterFormat {
     }
 
     /**
-     * @private
      * `w:snapToGrid`
+     *
+     * @private
      */
     get snapToGrid(): boolean | undefined {
         if (this.snapToGridValue !== undefined) {
@@ -2166,6 +2566,243 @@ export class CharacterFormat {
     set snapToGrid(value: boolean | undefined) {
         this.snapToGridValue = value;
         this.mutate();
+    }
+
+    /**
+     * Gets or sets a value indicating whether contextual alternates are applied to the text (`w14:cntxtAlts`).
+     * Mirrors `WCharacterFormat.UseContextualAlternates`. The default value is `false`.
+     *
+     * ```typescript
+     * let document: WordDocument = new WordDocument();
+     * let paragraph: Paragraph = document.addSection().body.addParagraph();
+     * let range: TextRange = paragraph.appendText('Text to describe contextual alternates');
+     * range.characterFormat.useContextualAlternates = true;
+     * document.save('Result.docx');
+     * ```
+     *
+     * @public
+     */
+    get useContextualAlternates(): boolean {
+        if (this.contextualAlternatesValue !== undefined) {
+            return this.contextualAlternatesValue;
+        }
+        return this.effectiveOrDefault<boolean>('useContextualAlternates', false);
+    }
+    set useContextualAlternates(value: boolean) {
+        this.contextualAlternatesValue = value;
+        this.mutate();
+    }
+
+    /**
+     * Gets or sets the ligatures type for the text (`w14:ligatures`). Mirrors `WCharacterFormat.Ligatures`.
+     * The default value is {@link LigatureType.None}.
+     *
+     * ```typescript
+     * let document: WordDocument = new WordDocument();
+     * let paragraph: Paragraph = document.addSection().body.addParagraph();
+     * let range: TextRange = paragraph.appendText('Text to describe discretional ligatures');
+     * range.characterFormat.ligatures = LigatureType.Discretional;
+     * document.save('Result.docx');
+     * ```
+     *
+     * @public
+     */
+    get ligatures(): LigatureType {
+        if (this.ligaturesValue !== undefined) {
+            return this.ligaturesValue;
+        }
+        return this.effectiveOrDefault<LigatureType>('ligatures', LigatureType.None);
+    }
+    set ligatures(value: LigatureType) {
+        if (LIGATURE_WIRE[value as number] === undefined) {
+            throw new RangeError('Unsupported LigatureType value');
+        }
+        this.ligaturesValue = value;
+        this.mutate();
+    }
+
+    /**
+     * Gets or sets the number form of the text (`w14:numForm`). Mirrors `WCharacterFormat.NumberForm`.
+     * The default value is {@link NumberFormType.Default}.
+     *
+     * ```typescript
+     * let document: WordDocument = new WordDocument();
+     * let paragraph: Paragraph = document.addSection().body.addParagraph();
+     * let range: TextRange = paragraph.appendText('0123456789');
+     * range.characterFormat.numberForm = NumberFormType.OldStyle;
+     * document.save('Result.docx');
+     * ```
+     *
+     * @public
+     */
+    get numberForm(): NumberFormType {
+        if (this.numberFormValue !== undefined) {
+            return this.numberFormValue;
+        }
+        return this.effectiveOrDefault<NumberFormType>('numberForm', NumberFormType.Default);
+    }
+    set numberForm(value: NumberFormType) {
+        if (NUMBER_FORM_WIRE[value as number] === undefined) {
+            throw new RangeError('Unsupported NumberFormType value');
+        }
+        this.numberFormValue = value;
+        this.mutate();
+    }
+
+    /**
+     * Gets or sets the number spacing of the text (`w14:numSpacing`). Mirrors `WCharacterFormat.NumberSpacing`.
+     * The default value is {@link NumberSpacingType.Default}.
+     *
+     * ```typescript
+     * let document: WordDocument = new WordDocument();
+     * let paragraph: Paragraph = document.addSection().body.addParagraph();
+     * let range: TextRange = paragraph.appendText('0123456789');
+     * range.characterFormat.numberSpacing = NumberSpacingType.Tabular;
+     * document.save('Result.docx');
+     * ```
+     *
+     * @public
+     */
+    get numberSpacing(): NumberSpacingType {
+        if (this.numberSpacingValue !== undefined) {
+            return this.numberSpacingValue;
+        }
+        return this.effectiveOrDefault<NumberSpacingType>('numberSpacing', NumberSpacingType.Default);
+    }
+    set numberSpacing(value: NumberSpacingType) {
+        if (NUMBER_SPACING_WIRE[value as number] === undefined) {
+            throw new RangeError('Unsupported NumberSpacingType value');
+        }
+        this.numberSpacingValue = value;
+        this.mutate();
+    }
+
+    /**
+     * Gets or sets the stylistic set of the text (`w14:stylisticSets`). Mirrors `WCharacterFormat.StylisticSet`.
+     * The default value is {@link StylisticSetType.StylisticSetDefault}.
+     *
+     * ```typescript
+     * let document: WordDocument = new WordDocument();
+     * let paragraph: Paragraph = document.addSection().body.addParagraph();
+     * let range: TextRange = paragraph.appendText('Text to describe stylistic sets');
+     * range.characterFormat.stylisticSet = StylisticSetType.StylisticSet06;
+     * document.save('Result.docx');
+     * ```
+     *
+     * @public
+     */
+    get stylisticSet(): StylisticSetType {
+        if (this.stylisticSetValue !== undefined) {
+            return this.stylisticSetValue;
+        }
+        return this.effectiveOrDefault<StylisticSetType>('stylisticSet', StylisticSetType.StylisticSetDefault);
+    }
+    set stylisticSet(value: StylisticSetType) {
+        if (!(value >= 0 && value <= 20) || Math.floor(value) !== value) {
+            throw new RangeError('Unsupported StylisticSetType value');
+        }
+        this.stylisticSetValue = value;
+        this.mutate();
+    }
+
+    /**
+     * The values explicitly set on this format (`FormatBase.PropertiesHash`), keyed by snapshot field.
+     *
+     * @returns {FormatPropertyBag} The bag.
+     * @private
+     */
+    protected get propertyValues(): FormatPropertyBag {
+        const bag: FormatPropertyBag = this.snapshot() as unknown as FormatPropertyBag;
+        if (bag.biDirectionalOverrideValue === BiDirectionalOverride.None) {
+            bag.biDirectionalOverrideValue = undefined;
+        }
+        return bag;
+    }
+
+    /**
+     * Replaces the values explicitly set on this format; the bag is a complete {@link CharacterFormatSnapshot}.
+     *
+     * @param {FormatPropertyBag} values - The bag.
+     * @private
+     */
+    protected set propertyValues(values: FormatPropertyBag) {
+        this.hydrate(values as unknown as CharacterFormatSnapshot);
+        this.mutate();
+    }
+
+    /**
+     * Determines whether the property is explicitly set on this format. Accepts a {@link CharacterFormatKey} (the
+     * `WCharacterFormat.*Key` equivalent) or a raw property-bag key.
+     *
+     * @param {CharacterFormatKey | string} key - The property key.
+     * @returns {boolean} True when this format owns a value for the key.
+     * @public
+     */
+    hasKey(key: CharacterFormatKey | string): boolean {
+        const owned: { [name: string]: boolean } = this.ownedProperties();
+        if (Object.prototype.hasOwnProperty.call(owned, key)) {
+            return owned[key as string];
+        }
+        return super.hasKey(key);
+    }
+
+    /**
+     * Determines whether the property has a value on this format or anywhere it is inherited from (the paragraph style
+     * chain and the document defaults). Mirrors `WCharacterFormat.HasValueWithParent`.
+     *
+     * @param {CharacterFormatKey | string} key - The property key, for example `CharacterFormatKey.Bold`.
+     * @returns {boolean} True when the property is set directly or inherited.
+     * @public
+     */
+    hasValueWithParent(key: CharacterFormatKey | string): boolean {
+        if (this.hasKey(key)) {
+            return true;
+        }
+        const probe: (name: string) => unknown = this.host.resolveInheritedCharacterValue;
+        if (probe !== undefined) {
+            return probe.call(this.host, key) !== undefined;
+        }
+        return this.effective<unknown>(key) !== undefined;
+    }
+
+    private ownedProperties(): { [name: string]: boolean } {
+        const snap: CharacterFormatSnapshot = this.snapshot();
+        const fonts: CharacterFontsRecord = snap.fontsValue || {};
+        const language: RunLanguage = snap.languageValue || {};
+        const own: { [name: string]: boolean } = {};
+        own[CharacterFormatKey.Bold] = snap.boldValue !== undefined;
+        own[CharacterFormatKey.Italic] = snap.italicValue !== undefined;
+        own[CharacterFormatKey.Strike] = snap.strikeValue !== undefined;
+        own[CharacterFormatKey.DoubleStrike] = snap.doubleStrikeValue !== undefined;
+        own[CharacterFormatKey.AllCaps] = snap.allCapsValue !== undefined;
+        own[CharacterFormatKey.Hidden] = snap.vanishValue !== undefined;
+        own[CharacterFormatKey.FontSize] = snap.fontSizeValue !== undefined;
+        own[CharacterFormatKey.FontSizeBidi] = snap.fontSizeBidiValue !== undefined;
+        own[CharacterFormatKey.FontName] = fonts.ascii !== undefined || fonts.hAnsi !== undefined
+            || fonts.cs !== undefined || fonts.eastAsia !== undefined;
+        own[CharacterFormatKey.FontNameAscii] = fonts.ascii !== undefined;
+        own[CharacterFormatKey.FontNameNonFarEast] = fonts.hAnsi !== undefined;
+        own[CharacterFormatKey.FontNameFarEast] = fonts.eastAsia !== undefined;
+        own[CharacterFormatKey.FontNameBidi] = fonts.cs !== undefined;
+        own[CharacterFormatKey.IdctHint] = fonts.hint !== undefined;
+        own[CharacterFormatKey.Underline] = snap.underlineStyleValue !== undefined;
+        own[CharacterFormatKey.UnderlineColor] = snap.underlineColorValue !== undefined;
+        own[CharacterFormatKey.TextColor] = snap.textColorValue !== undefined;
+        own[CharacterFormatKey.HighlightColor] = snap.highlightValue !== undefined;
+        own[CharacterFormatKey.TextBkgColor] = snap.shadingValue !== undefined && snap.shadingValue.fill !== undefined;
+        own[CharacterFormatKey.SubSuperScript] = snap.vertAlignValue !== undefined;
+        own[CharacterFormatKey.Spacing] = snap.characterSpacingValue !== undefined;
+        own[CharacterFormatKey.Scaling] = snap.characterScaleValue !== undefined;
+        own[CharacterFormatKey.LocaleIdASCII] = language.latin !== undefined;
+        own[CharacterFormatKey.LidBi] = language.bidi !== undefined;
+        own[CharacterFormatKey.LocaleIdFarEast] = language.eastAsia !== undefined;
+        own[CharacterFormatKey.CharStyleName] = snap.styleIdValue !== undefined;
+        own[CharacterFormatKey.Bidi] = snap.bidiValue !== undefined;
+        own[CharacterFormatKey.ComplexScript] = snap.complexScriptValue !== undefined;
+        own[CharacterFormatKey.BoldBidi] = snap.boldBidiValue !== undefined;
+        own[CharacterFormatKey.ItalicBidi] = snap.italicBidiValue !== undefined;
+        own[CharacterFormatKey.Ligatures] = snap.ligaturesValue !== undefined;
+        return own;
     }
 
     /**
@@ -2311,6 +2948,7 @@ export class CharacterFormat {
         this.fontSizeBidiValue = undefined;
         this.textColorValue = undefined;
         this.textColorTheme = undefined;
+        this.textColorThemeTint = undefined;
         this.highlightValue = undefined;
         this.shadingValue = undefined;
         this.underlineStyleValue = undefined;
@@ -2338,17 +2976,26 @@ export class CharacterFormat {
         this.textEffectValue = undefined;
         this.specVanishValue = undefined;
         this.snapToGridValue = undefined;
+        this.ligaturesValue = undefined;
+        this.numberFormValue = undefined;
+        this.numberSpacingValue = undefined;
+        this.stylisticSetValue = undefined;
+        this.contextualAlternatesValue = undefined;
         this.mutate();
     }
 
     /**
+     * Load snapshot without exclusivity side-effects.
+     *
      * @param {CharacterFormatSnapshot} data - The data.
      * @returns {void} Nothing is returned.
      * @private
-     * Load snapshot without exclusivity side-effects.
      */
     hydrate(data: CharacterFormatSnapshot): void {
         this.rPrExtra = data.rPrExtra;
+        this.biDirectionalOverrideValue = data.biDirectionalOverrideValue !== undefined
+            ? data.biDirectionalOverrideValue
+            : BiDirectionalOverride.None;
         this.styleIdValue = data.styleIdValue;
         this.boldValue = data.boldValue;
         this.italicValue = data.italicValue;
@@ -2361,6 +3008,7 @@ export class CharacterFormat {
         this.fontSizeBidiValue = data.fontSizeBidiValue;
         this.textColorValue = data.textColorValue;
         this.textColorTheme = data.textColorTheme;
+        this.textColorThemeTint = data.textColorThemeTint;
         this.highlightValue = data.highlightValue;
         this.shadingValue = data.shadingValue;
         this.underlineStyleValue = data.underlineStyleValue;
@@ -2388,6 +3036,11 @@ export class CharacterFormat {
         this.textEffectValue = data.textEffectValue;
         this.specVanishValue = data.specVanishValue;
         this.snapToGridValue = data.snapToGridValue;
+        this.ligaturesValue = data.ligaturesValue;
+        this.numberFormValue = data.numberFormValue;
+        this.numberSpacingValue = data.numberSpacingValue;
+        this.stylisticSetValue = data.stylisticSetValue;
+        this.contextualAlternatesValue = data.contextualAlternatesValue;
     }
 
     /**
@@ -2397,6 +3050,7 @@ export class CharacterFormat {
     snapshot(): CharacterFormatSnapshot {
         return {
             rPrExtra: this.rPrExtra,
+            biDirectionalOverrideValue: this.biDirectionalOverrideValue,
             styleIdValue: this.styleIdValue,
             boldValue: this.boldValue,
             italicValue: this.italicValue,
@@ -2409,6 +3063,7 @@ export class CharacterFormat {
             fontSizeBidiValue: this.fontSizeBidiValue,
             textColorValue: this.textColorValue,
             textColorTheme: this.textColorTheme,
+            textColorThemeTint: this.textColorThemeTint,
             highlightValue: this.highlightValue,
             shadingValue: this.shadingValue,
             underlineStyleValue: this.underlineStyleValue,
@@ -2435,23 +3090,30 @@ export class CharacterFormat {
             emphasisValue: this.emphasisValue,
             textEffectValue: this.textEffectValue,
             specVanishValue: this.specVanishValue,
-            snapToGridValue: this.snapToGridValue
+            snapToGridValue: this.snapToGridValue,
+            ligaturesValue: this.ligaturesValue,
+            numberFormValue: this.numberFormValue,
+            numberSpacingValue: this.numberSpacingValue,
+            stylisticSetValue: this.stylisticSetValue,
+            contextualAlternatesValue: this.contextualAlternatesValue
         };
     }
 
     /**
+     * Materialize `w:rPr` children (Spec §7.2 order).
+     *
      * @returns {OpenXmlElement[]} The result.
      * @private
-     * Materialize `w:rPr` children (Spec §7.2 order).
      */
     buildRPrChildren(): OpenXmlElement[] {
         return buildRPrChildrenFromSnapshot(this.snapshot());
     }
 
     /**
+     * Fonts record for style resolver / direct font parse.
+     *
      * @returns {CharacterFontsRecord | undefined} The result.
      * @private
-     * Fonts record for style resolver / direct font parse.
      */
     fontsRecord(): CharacterFontsRecord | undefined {
         return this.fontsValue;
@@ -2483,7 +3145,7 @@ export class CharacterFormat {
             fontsValue: snap.fontsValue === undefined ? undefined : { ...snap.fontsValue },
             rPrExtra: snap.rPrExtra.slice()
         });
-        cloned.replaceRevisionsInternal(this.revisionInternal);
+        cloned.replaceRevisionsInternal(this.listRevisionsInternal());
         return cloned;
     }
 }

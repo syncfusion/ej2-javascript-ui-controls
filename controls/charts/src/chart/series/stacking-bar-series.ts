@@ -19,11 +19,27 @@ export class StackingBarSeries extends ColumnBase {
      * @private
      */
     public rect: Rect;
+    private minPixelSize: boolean = false;
     public render(series: Series): void {
         this.sideBySideInfo[series.index] = this.getSideBySideInfo(series);
         const stackedValue: StackValues = series.stackedValues;
-        for (const pointStack of series.points) {
-            this.renderPoint(series, pointStack, this.sideBySideInfo[series.index], stackedValue);
+        const allPoints: Points[] = series.points as Points[];
+        const len: number = allPoints.length;
+        // PERF: 50k+ points with far more points than pixels - skip points sharing a pixel with the last drawn one
+        // and draw the remaining bars at least 1px thick so they stay visible.
+        const size: number = series.clipRect ? (series.chart.requireInvertedAxis ? series.clipRect.height : series.clipRect.width) : 0;
+        if (len > 50000 && series.columnFacet !== 'Cylinder' && size > 0 && len > size * 2) {
+            const xTolerance: number = Math.abs(series.xAxis.visibleRange.delta / size);
+            this.minPixelSize = true;
+            this.renderDensePoints(allPoints, xTolerance, (point: Points): number => stackedValue.endValues[point.index],
+                                   (point: Points): void => this.renderPoint(series, point, this.sideBySideInfo[series.index],
+                                                                             stackedValue),
+                                   series.xAxis.visibleRange.min);
+            this.minPixelSize = false;
+        } else {
+            for (const pointStack of allPoints) {
+                this.renderPoint(series, pointStack, this.sideBySideInfo[series.index], stackedValue);
+            }
         }
         if (series.visible) {
             this.renderMarker(series);
@@ -48,8 +64,10 @@ export class StackingBarSeries extends ColumnBase {
                     series.chart.visibleSeries[index as number].stackedValues.endValues[pointStack.index] :
                     series.stackedValues.startValues[pointStack.index];
             }
-            this.rect = this.getRectangle(pointStack.xValue + sideBySideInfo.start, (!series.visible && series.isLegendClicked) ?
-                startvalue : stackedValue.endValues[pointStack.index], pointStack.xValue + sideBySideInfo.end, (!series.visible
+            const pointInfo: DoubleRange = this.getPointSideBySideInfo(series, pointStack, sideBySideInfo);
+            const xBase: number = this.denseX === null ? pointStack.xValue : this.denseX;
+            this.rect = this.getRectangle(xBase + pointInfo.start, (!series.visible && series.isLegendClicked) ?
+                startvalue : stackedValue.endValues[pointStack.index], xBase + pointInfo.end, (!series.visible
                     && series.isLegendClicked) ? startvalue : stackedValue.startValues[pointStack.index], series);
             if (series.chart.isTransposed && series.columnWidthInPixel) {
                 this.rect.width = series.columnWidthInPixel ? series.columnWidthInPixel : this.rect.height;
@@ -60,6 +78,10 @@ export class StackingBarSeries extends ColumnBase {
             }
             this.rect.y = series.columnWidthInPixel ? series.chart.isTransposed ? this.rect.y : this.rect.y -
                 (series.columnWidthInPixel / 2) : this.rect.y;
+            if (this.minPixelSize && this.rect.height < 1) {
+                this.rect.y = Math.round(this.rect.y + this.rect.height / 2 - 0.5);
+                this.rect.height = 1;
+            }
             const argsData: IPointRenderEventArgs = this.triggerEvent(series, pointStack, series.interior,
                                                                       { width: series.visible ? series.border.width : 0, color: series.visible ? series.border.color : '' });
             if (!argsData.cancel) {

@@ -23,7 +23,7 @@ import { elementChildren, isWml, wmlAttr, wmlElement, wValAttribute } from '../d
  *
  * @private
  */
-export type FootnotePosition = 'pageBottom' | 'beneathText' | 'sectEnd' | 'docEnd';
+export type FootnotePositionToken = 'pageBottom' | 'beneathText' | 'sectEnd' | 'docEnd';
 /**
  * Where endnotes are placed in the document.
  *
@@ -33,7 +33,7 @@ export type FootnotePosition = 'pageBottom' | 'beneathText' | 'sectEnd' | 'docEn
  *
  * @private
  */
-export type EndnotePosition = 'sectEnd' | 'docEnd';
+export type EndnotePositionToken = 'sectEnd' | 'docEnd';
 /**
  * When automatic footnote or endnote numbering restarts.
  *
@@ -120,13 +120,13 @@ const ST_NUMBER_FORMAT: ReadonlySet<string> = new Set<string>([
     'dollarText',
     'custom'
 ]);
-function isFootnotePosition(value: string): value is FootnotePosition {
+function isFootnotePosition(value: string): value is FootnotePositionToken {
     return (value === 'pageBottom' ||
         value === 'beneathText' ||
         value === 'sectEnd' ||
         value === 'docEnd');
 }
-function isEndnotePosition(value: string): value is EndnotePosition {
+function isEndnotePosition(value: string): value is EndnotePositionToken {
     return value === 'sectEnd' || value === 'docEnd';
 }
 function isNoteNumberingRestart(value: string): value is NoteNumberingRestart {
@@ -152,12 +152,12 @@ function requireNumberFormat(value: string): void {
 }
 function requireFootnotePosition(value: string): void {
     if (!isFootnotePosition(value)) {
-        throw new RangeError(`position is not a supported FootnotePosition: ${value}`);
+        throw new RangeError(`position is not a supported FootnotePositionToken: ${value}`);
     }
 }
 function requireEndnotePosition(value: string): void {
     if (!isEndnotePosition(value)) {
-        throw new RangeError(`position is not a supported EndnotePosition: ${value}`);
+        throw new RangeError(`position is not a supported EndnotePositionToken: ${value}`);
     }
 }
 function requireRestart(value: string): void {
@@ -259,6 +259,58 @@ function parseSharedFromElement(
     }
     return state;
 }
+/**
+ * Ids of the separator references (`w:footnote` / `w:endnote` children of the settings property node), in order.
+ *
+ * @param {'footnote' | 'endnote'} entryName - The reference element name.
+ * @param {SharedNoteState} state - The shared state.
+ * @returns {number[]} The ids.
+ */
+function separatorReferenceIdsOf(entryName: 'footnote' | 'endnote', state: SharedNoteState): number[] {
+    const ids: number[] = [];
+    for (const child of state.residualChildren) {
+        if (isWml(child, entryName)) {
+            const id: number | undefined = parseDecimalVal(wValIdAttribute(child));
+            if (id !== undefined) {
+                ids.push(id);
+            }
+        }
+    }
+    return ids;
+}
+function wValIdAttribute(element: OpenXmlElement): string | undefined {
+    const found: OpenXmlAttribute | undefined = element.attributes.find((a: OpenXmlAttribute) => a.localName === 'id');
+    return found === undefined ? undefined : found.value;
+}
+/**
+ * Makes the separator references equal `ids`: references of other ids and duplicates are dropped, missing ones are
+ * added, other children are kept. Marks the node dirty only when something changed.
+ *
+ * @param {'footnote' | 'endnote'} entryName - The reference element name.
+ * @param {SharedNoteState} state - The shared state.
+ * @param {ReadonlyArray<number>} ids - The wanted ids, in order.
+ * @param {Function} markDirty - Called when the references changed.
+ * @returns {void} Nothing is returned.
+ */
+function setSeparatorReferencesOf(
+    entryName: 'footnote' | 'endnote', state: SharedNoteState, ids: ReadonlyArray<number>, markDirty: () => void
+): void {
+    const current: number[] = separatorReferenceIdsOf(entryName, state);
+    // eslint-disable-next-line security/detect-object-injection -- index comes from Array.every over the same-length list
+    const unchanged: boolean = current.length === ids.length && current.every((id: number, index: number) => id === ids[index]);
+    const hasForeign: boolean = state.residualChildren.some(
+        (child: OpenXmlElement) => isWml(child, entryName) && parseDecimalVal(wValIdAttribute(child)) === undefined
+    );
+    if (unchanged && !hasForeign) {
+        return;
+    }
+    const kept: OpenXmlElement[] = state.residualChildren.filter((child: OpenXmlElement) => !isWml(child, entryName));
+    for (const id of ids) {
+        kept.push(wmlElement(entryName, { attributes: [wmlAttr('id', String(id))] }));
+    }
+    state.residualChildren = kept;
+    markDirty();
+}
 function serializeShared(localName: 'footnotePr' | 'endnotePr', position: string | undefined, state: SharedNoteState): OpenXmlElement {
     const children: OpenXmlElement[] = [];
     if (position !== undefined) {
@@ -292,9 +344,9 @@ function serializeShared(localName: 'footnotePr' | 'endnotePr', position: string
  * @private
  */
 export class FootnoteProperties {
-    private positionValue: FootnotePosition | undefined;
+    private positionValue: FootnotePositionToken | undefined;
     private readonly state: SharedNoteState;
-    private constructor(position: FootnotePosition | undefined, state: SharedNoteState) {
+    private constructor(position: FootnotePositionToken | undefined, state: SharedNoteState) {
         this.positionValue = position;
         this.state = state;
     }
@@ -305,7 +357,7 @@ export class FootnoteProperties {
      * @private
      */
     static fromElement(element: OpenXmlElement, onDirty?: () => void): FootnoteProperties {
-        let position: FootnotePosition | undefined;
+        let position: FootnotePositionToken | undefined;
         const state: SharedNoteState = parseSharedFromElement(element, onDirty, (raw: string) => {
             if (raw !== undefined && isFootnotePosition(raw)) {
                 position = raw;
@@ -316,19 +368,21 @@ export class FootnoteProperties {
         return new FootnoteProperties(position, state);
     }
     /**
+     * Empty node for create path.
+     *
      * @param {Function} onDirty - The on dirty.
      * @returns {FootnoteProperties} The result.
      * @private
-     * Empty node for create path.
      */
     static create(onDirty?: () => void): FootnoteProperties {
         return new FootnoteProperties(undefined, emptySharedState(onDirty));
     }
     /**
+     * Bind dirty callback after SettingsPart wraps the node.
+     *
      * @param {Function} onDirty - The on dirty.
      * @returns {void} Nothing is returned.
      * @private
-     * Bind dirty callback after SettingsPart wraps the node.
      */
     bindDirty(onDirty: () => void): void {
         this.state.onDirty = onDirty;
@@ -373,18 +427,18 @@ export class FootnoteProperties {
      *
      * @public
      */
-    get position(): FootnotePosition | undefined {
+    get position(): FootnotePositionToken | undefined {
         return this.positionValue;
     }
     /**
      * Set or clear footnote placement.
      *
-     * @param {FootnotePosition | undefined} value - Specifies the value.
+     * @param {FootnotePositionToken | undefined} value - Specifies the value.
      * @returns {void} Nothing.
-     * @throws RangeError when `value` is not a supported {@link FootnotePosition}.
+     * @throws RangeError when `value` is not a supported {@link FootnotePositionToken}.
      * @public
      */
-    set position(value: FootnotePosition | undefined) {
+    set position(value: FootnotePositionToken | undefined) {
         if (value !== undefined) {
             requireFootnotePosition(value);
         }
@@ -440,6 +494,25 @@ export class FootnoteProperties {
         this.markDirty();
     }
     /**
+     * Ids of the separator references (`w:footnote` children) in order. Read-only view of the loaded references.
+     *
+     * @returns {number[]} The ids.
+     * @private
+     */
+    separatorReferenceIds(): number[] {
+        return separatorReferenceIdsOf('footnote', this.state);
+    }
+    /**
+     * Sets the separator references to exactly `ids` (the reserved ids of the separator entries that exist).
+     *
+     * @param {ReadonlyArray<number>} ids - The ids, in order.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    setSeparatorReferences(ids: ReadonlyArray<number>): void {
+        setSeparatorReferencesOf('footnote', this.state, ids, () => this.markDirty());
+    }
+    /**
      * @returns {OpenXmlElement} The result.
      * @private
      */
@@ -453,9 +526,9 @@ export class FootnoteProperties {
  * @private
  */
 export class EndnoteProperties {
-    private positionValue: EndnotePosition | undefined;
+    private positionValue: EndnotePositionToken | undefined;
     private readonly state: SharedNoteState;
-    private constructor(position: EndnotePosition | undefined, state: SharedNoteState) {
+    private constructor(position: EndnotePositionToken | undefined, state: SharedNoteState) {
         this.positionValue = position;
         this.state = state;
     }
@@ -466,7 +539,7 @@ export class EndnoteProperties {
      * @private
      */
     static fromElement(element: OpenXmlElement, onDirty?: () => void): EndnoteProperties {
-        let position: EndnotePosition | undefined;
+        let position: EndnotePositionToken | undefined;
         const state: SharedNoteState = parseSharedFromElement(element, onDirty, (raw: string) => {
             if (raw !== undefined && isEndnotePosition(raw)) {
                 position = raw;
@@ -477,10 +550,11 @@ export class EndnoteProperties {
         return new EndnoteProperties(position, state);
     }
     /**
+     * Empty node for create path.
+     *
      * @param {Function} onDirty - The on dirty.
      * @returns {EndnoteProperties} The result.
      * @private
-     * Empty node for create path.
      */
     static create(onDirty?: () => void): EndnoteProperties {
         return new EndnoteProperties(undefined, emptySharedState(onDirty));
@@ -533,18 +607,18 @@ export class EndnoteProperties {
      *
      * @public
      */
-    get position(): EndnotePosition | undefined {
+    get position(): EndnotePositionToken | undefined {
         return this.positionValue;
     }
     /**
      * Set or clear endnote placement.
      *
-     * @param {EndnotePosition | undefined} value - Specifies the value.
+     * @param {EndnotePositionToken | undefined} value - Specifies the value.
      * @returns {void} Nothing.
-     * @throws RangeError when `value` is not a supported {@link EndnotePosition}.
+     * @throws RangeError when `value` is not a supported {@link EndnotePositionToken}.
      * @public
      */
-    set position(value: EndnotePosition | undefined) {
+    set position(value: EndnotePositionToken | undefined) {
         if (value !== undefined) {
             requireEndnotePosition(value);
         }
@@ -598,6 +672,25 @@ export class EndnoteProperties {
         }
         this.state.numberingRestart = value;
         this.markDirty();
+    }
+    /**
+     * Ids of the separator references (`w:endnote` children) in order. Read-only view of the loaded references.
+     *
+     * @returns {number[]} The ids.
+     * @private
+     */
+    separatorReferenceIds(): number[] {
+        return separatorReferenceIdsOf('endnote', this.state);
+    }
+    /**
+     * Sets the separator references to exactly `ids` (the reserved ids of the separator entries that exist).
+     *
+     * @param {ReadonlyArray<number>} ids - The ids, in order.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    setSeparatorReferences(ids: ReadonlyArray<number>): void {
+        setSeparatorReferencesOf('endnote', this.state, ids, () => this.markDirty());
     }
     /**
      * @returns {OpenXmlElement} The result.

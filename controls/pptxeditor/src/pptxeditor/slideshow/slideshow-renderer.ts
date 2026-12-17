@@ -6,6 +6,9 @@
  */
 
 /** Editor surface the renderer needs. */
+/**
+ * @private
+ */
 export interface SlideRenderHost {
     readonly slideCount: number;
     readonly slideWidthPt: number;
@@ -17,6 +20,9 @@ export interface SlideRenderHost {
 const PT_TO_PX: number = 96 / 72;
 
 /** One slide painted into a container, scaled to fit it. */
+/**
+ * @private
+ */
 export class SlideMount {
     /** Element holding the painted slide (slide-sized, scaled by CSS transform). */
     public readonly element: HTMLElement;
@@ -92,6 +98,7 @@ export class SlideMount {
 /**
  * Presentation-stage renderer. Only the current slide and its immediate
  * neighbours are kept alive, so memory stays flat for 1000+ slide decks.
+ * @private
  */
 export class SlideShowRenderer {
     private readonly host: SlideRenderHost;

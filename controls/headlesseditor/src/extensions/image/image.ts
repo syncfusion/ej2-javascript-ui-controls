@@ -1,19 +1,20 @@
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import { NodeSelection, PMEditorState, PMPlugin, PMSelection, TextSelection, PMEditorView, PMNode, PMNodeType, PMResolvedPos, PMTransaction } from '../../pm/pm-guard';
 import type { NodeDefinition } from '../../core/schema/types/node-definition';
 import type { AttributeDefinition } from '../../core/schema/types/attribute-definition';
 import { NodeContent } from '../../core/schema/types/content-expression';
 import type { Command } from '../../core/commands/types';
-import type { ExtensionDefinition, NodeDOMDescriptor, DOMOutputDescriptor, ExtensionDOMSpecs, ExtensionScope, NodeViewConstructor } from '../types';
+import type { ExtensionDefinition, NodeDOMDescriptor, DOMOutputDescriptor, ExtensionDOMSpecs, ExtensionScope, NodeViewConstructor } from '../../core/extensions/types';
 import { insertImageCommand, removeImageCommand, updateImageCommand, setImageAlignCommand, setImageWrapCommand, setImageDisplayCommand, setImageDimensionCommand, addCaptionCommand, removeCaptionCommand, toggleCaptionCommand } from './commands/index';
 import { ResizableNodeView } from '../../core/nodeviews/resizable-node-view';
-import { getUploadIdAtPosition } from './plugins/image-upload-plugin';
+import { getUploadIdAtPosition, IMAGE_UPLOAD_ASSOCIATED } from './plugins/image-upload-plugin';
 import type { ResizableNodeViewOptions, ResizableNodeViewDirection } from '../../core/nodeviews/resizable-node-view.types';
 import type { UploadState, UploadStatus, UploadStateRegistry } from '../../core/services/upload-state-registry';
 import type { HeadlessEditor } from '../../headless-editor/headless-editor';
 import { RESIZE_START, RESIZING, RESIZE_STOP } from '../../core/events/event-names';
 import type { ResizeStartEventArgs, ResizingEventArgs, ResizeStopEventArgs } from '../../core/events/public-events/user-events';
 import { indentAttribute } from '../common/indent-attributes';
+import { readElementDimension } from '../../core/utils/css-declarations';
 import { mergeIndentStyle } from '../common/indent-attributes';
 
 /**
@@ -42,13 +43,16 @@ export type ImageWrap = 'left' | 'right' | 'none';
  */
 export type SaveFormatType = 'blob' | 'base64';
 
+/** Event published by the upload plugin when an existing image is associated with an upload. */
+type AssociationEvent = { type: string; payload: unknown };
+
 /**
  * Top-level configuration options consumed by the Image extension.
  */
 export interface ImageOptions {
     /** Allow pasted/dropped images to keep their base64 payload as `src`. */
     allowBase64?: boolean;
-    /** Static HTML attributes merged onto every inserted `<img>` element. */
+    /** Static HTML attributes merged onto every rendered `<img>` element. */
     htmlAttributes?: Record<string, string>;
     /** How inserted images should be persisted. */
     saveFormat?: SaveFormatType;
@@ -81,7 +85,10 @@ export interface ImageOptions {
      *
      * Invoked once per editor mount (never per-node remount — same factory
      * discipline as the CodeBlock `addNodeView`). The returned record is
-     * keyed by node type name; only the `image` (block) entry is consumed.
+     * keyed by node type name; the `image` (block) and `imageInline`
+     * entries are consumed. An inline image with a contribution is wrapped in
+     * a `span.e-img-inline-host` that also holds the UI slot; without one the
+     * inline DOM is unchanged.
      * The extension continues to own the `<img>` structure, composition,
      * and lifecycle — the product contributes only its UI subtree.
      */
@@ -294,9 +301,9 @@ function parseImageAttributes(imageElement: HTMLImageElement): Record<string, un
         // Alternative text for accessibility.
         alt: imageElement.getAttribute('alt') ?? '',
         // Image width.
-        width: imageElement.getAttribute('width') ? Number(imageElement.getAttribute('width')) : null,
+        width: readElementDimension(imageElement, 'width'),
         // Image height.
-        height: imageElement.getAttribute('height') ? Number(imageElement.getAttribute('height')) : null,
+        height: readElementDimension(imageElement, 'height'),
         // Image title text.
         title: imageElement.getAttribute('title') ?? '',
         // Parsed image display mode.
@@ -802,13 +809,39 @@ export const imageExtension: ExtensionDefinition = defineExtension({
     /**
      * Registers DOM serializers and parsers for image nodes.
      *
+     * @param {ExtensionScope<ImageOptions>} this - Extension scope carrying configured options.
      * @returns {ExtensionDOMSpecs} DOM specs to merge into the editor's DOM handling.
      */
-    domSpecs(): ExtensionDOMSpecs {
+    domSpecs(this: ExtensionScope<ImageOptions>): ExtensionDOMSpecs {
+        const extra: Readonly<Record<string, string>> = this.options?.htmlAttributes ?? {};
+        // Merge user attributes onto the <img> element (generated attributes win; classes are combined).
+        const withExtra: (spec: unknown) => unknown = (spec: unknown): unknown => {
+            if (!Array.isArray(spec)) {
+                return spec;
+            }
+            if (spec[0] === 'img') {
+                const generated: Record<string, string> = spec[1] as Record<string, string>;
+                const merged: Record<string, string> = { ...extra, ...generated };
+                if (extra['class']) {
+                    merged['class'] = `${extra['class']} ${generated['class'] ?? ''}`.trim();
+                }
+                if (extra['style'] && generated['style']) {
+                    merged['style'] = `${extra['style']}; ${generated['style']}`;
+                }
+                return ['img', merged];
+            }
+            return spec.map(withExtra);
+        };
+        const wrap: (descriptor: NodeDOMDescriptor) => NodeDOMDescriptor = (descriptor: NodeDOMDescriptor): NodeDOMDescriptor => ({
+            ...descriptor,
+            toDOM: (attrs: Record<string, unknown>, hasContent?: boolean): DOMOutputDescriptor =>
+                withExtra((descriptor.toDOM as (a: Record<string, unknown>, c?: boolean) =>
+                DOMOutputDescriptor)(attrs, hasContent)) as DOMOutputDescriptor
+        });
         return {
             nodes: {
-                image: imageBlockDescriptor,
-                imageInline: imageInlineDescriptor
+                image: wrap(imageBlockDescriptor),
+                imageInline: wrap(imageInlineDescriptor)
             }
         };
     },
@@ -824,8 +857,9 @@ export const imageExtension: ExtensionDefinition = defineExtension({
         const resize: ImageResizeOptions | false | undefined = this.options?.resize;
         const uiFactories: Record<string, ImageUINodeViewFactory> | null = this.options?.addNodeView?.call(this) ?? null;
         const blockUiFactory: ImageUINodeViewFactory | null = (uiFactories && uiFactories['image']) || null;
+        const inlineUiFactory: ImageUINodeViewFactory | null = (uiFactories && uiFactories['imageInline']) || null;
         const hasResize: boolean = !!(resize && resize.enabled);
-        if (!hasResize && !blockUiFactory) {
+        if (!hasResize && !blockUiFactory && !inlineUiFactory) {
             return {};
         }
         const readOnlyRef: () => boolean = (): boolean => {
@@ -838,7 +872,10 @@ export const imageExtension: ExtensionDefinition = defineExtension({
         type EditorSurface = {
             config: { readOnly?: boolean };
             commands: { updateImage: (payload: { width: number; height: number }) => boolean };
-            eventBus: { publish<T>(event: { type: string; payload: T }): void };
+            eventBus: {
+                publish<T>(event: { type: string; payload: T }): void;
+                subscribe(eventType: string, handler: (event: { type: string; payload: unknown }) => void): { dispose(): void };
+            };
         };
         const editor: EditorSurface = (this as unknown as { editor: EditorSurface }).editor;
         const buildCtor: (nodeType: string) => NodeViewConstructor = (nodeType: string): NodeViewConstructor => {
@@ -874,6 +911,17 @@ export const imageExtension: ExtensionDefinition = defineExtension({
                     }
                 };
 
+                const configuredAttrs: Readonly<Record<string, string>> = this.options?.htmlAttributes ?? {};
+                for (const key of Object.keys(configuredAttrs)) {
+                    if (key === 'class') {
+                        img.classList.add(...configuredAttrs[key as string].split(/\s+/).filter(Boolean));
+                    } else if (key === 'style') {
+                        img.style.cssText = `${img.style.cssText} ${configuredAttrs[key as string]}`;
+                    } else {
+                        img.setAttribute(key, configuredAttrs[key as string]);
+                    }
+                }
+
                 const htmlAttrs: Record<string, unknown> = (attrs['attributes'] as Record<string, unknown> | undefined) ?? {};
                 for (const key of Object.keys(htmlAttrs)) {
                     const value: unknown = htmlAttrs[key as string];
@@ -884,11 +932,12 @@ export const imageExtension: ExtensionDefinition = defineExtension({
 
                 syncImageAttrs(attrs);
 
-                // ── Product UI contribution (block images only) ──
+                // ── Product UI contribution (block and inline images) ──
                 let contribution: ImageUIContribution | null = null;
                 let unsubscribe: (() => void) | null = null;
-                if (nodeType === 'image' && blockUiFactory) {
-                    contribution = blockUiFactory(attrs, _view, _getPos);
+                const uiFactory: ImageUINodeViewFactory | null = nodeType === 'image' ? blockUiFactory : inlineUiFactory;
+                if (uiFactory) {
+                    contribution = uiFactory(attrs, _view, _getPos);
                     const uiElement: HTMLElement = contribution.dom;
                     // Non-editable UI chrome so interactions never reach PM.
                     uiElement.setAttribute('contenteditable', 'false');
@@ -921,6 +970,9 @@ export const imageExtension: ExtensionDefinition = defineExtension({
                                 currentHeight: height,
                                 cancel: false
                             };
+                            if (editor.config.readOnly) {
+                                return true;
+                            }
                             editor.eventBus.publish({ type: RESIZE_START, payload: args });
                             return args.cancel;
                         },
@@ -970,32 +1022,64 @@ export const imageExtension: ExtensionDefinition = defineExtension({
                 // node attr or DOM marker is involved. If the image was not
                 // created through the upload path, no uploadId is found and
                 // the contribution simply gets an `idle` snapshot.
-                if (contribution && contribution.onUploadState) {
+                /*
+                 * Subscribes the product UI to the upload associated with this
+                 * node, if any. Returns true when a subscription was made. Called
+                 * at construction and again from `update()`, because an upload can
+                 * be associated with an image that is already in the document
+                 * (see `uploadExistingImage`).
+                 */
+                let subscribedUploadId: string | undefined;
+                const resolveUploadSubscription: () => boolean = (): boolean => {
+                    if (!contribution || !contribution.onUploadState) {
+                        return false;
+                    }
                     const registry: UploadStateRegistry | undefined =
                         (this.editor as HeadlessEditor | undefined)?.uploadStateRegistry;
                     const view: { state: { doc: unknown } } | undefined = _view as { state: { doc: unknown } };
                     const pos: number | undefined = _getPos?.();
-                    if (registry && pos !== undefined && view) {
-                        const pmState: PMEditorState = view.state as PMEditorState;
-                        const uploadId: string | undefined = getUploadIdAtPosition(pmState, pos);
-                        if (uploadId) {
-                            const callback: (state: ImageUploadState) => void =
-                                contribution.onUploadState.bind(contribution);
-                            unsubscribe = registry.subscribe(uploadId, callback);
-                            const snapshot: ImageUploadState | undefined = registry.getState(uploadId);
-                            callback(snapshot ?? { status: 'idle' });
-                        } else {
-                            contribution.onUploadState({ status: 'idle' });
-                        }
-                    } else if (contribution.onUploadState) {
-                        contribution.onUploadState({ status: 'idle' });
+                    if (!registry || pos === undefined || !view) {
+                        return false;
                     }
+                    const pmState: PMEditorState = view.state as PMEditorState;
+                    const uploadId: string | undefined = getUploadIdAtPosition(pmState, pos);
+                    if (!uploadId || uploadId === subscribedUploadId) {
+                        return false;
+                    }
+                    if (unsubscribe) {
+                        // A new upload (for example a retry) replaces the previous one.
+                        unsubscribe();
+                    }
+                    const callback: (state: ImageUploadState) => void =
+                        contribution.onUploadState.bind(contribution);
+                    subscribedUploadId = uploadId;
+                    unsubscribe = registry.subscribe(uploadId, callback);
+                    const snapshot: ImageUploadState | undefined = registry.getState(uploadId);
+                    callback(snapshot ?? { status: 'idle' });
+                    return true;
+                };
+                if (contribution && contribution.onUploadState && !resolveUploadSubscription()) {
+                    contribution.onUploadState({ status: 'idle' });
+                }
+                // An upload can be associated with this node after it was rendered
+                // (`uploadExistingImage`). The association does not change the node,
+                // so ProseMirror does not call `update()`: listen for it instead.
+                let associationListener: { dispose(): void } | null = null;
+                if (contribution && contribution.onUploadState && editor && editor.eventBus && editor.eventBus.subscribe) {
+                    const onAssociated: (event: AssociationEvent) => void = (event: AssociationEvent): void => {
+                        const payload: { nodePos?: number } = (event && event.payload) as { nodePos?: number };
+                        if (payload && payload.nodePos === _getPos?.()) {
+                            resolveUploadSubscription();
+                        }
+                    };
+                    associationListener = editor.eventBus.subscribe(IMAGE_UPLOAD_ASSOCIATED, onAssociated);
                 }
 
                 // ── Composition: block figure > [resizable|img] + caption + UI slot ──
                 const uiSlot: HTMLElement | null = contribution
                     ? (() => {
-                        const slot: HTMLElement = document.createElement('div');
+                        // Inline images live inside text blocks, so their slot is a span.
+                        const slot: HTMLElement = document.createElement(nodeType === 'image' ? 'div' : 'span');
                         slot.className = `e-img-ui-slot e-img-ui-${contribution.placement ?? 'top-right'}`;
                         slot.appendChild(contribution.dom);
                         return slot;
@@ -1017,6 +1101,12 @@ export const imageExtension: ExtensionDefinition = defineExtension({
                         figure.appendChild(uiSlot);
                     }
                     nodeDom = figure;
+                } else if (uiSlot) {
+                    const inlineHost: HTMLElement = document.createElement('span');
+                    inlineHost.className = 'e-img-inline-host';
+                    inlineHost.appendChild(imageHost);
+                    inlineHost.appendChild(uiSlot);
+                    nodeDom = inlineHost;
                 } else {
                     nodeDom = imageHost;
                 }
@@ -1055,10 +1145,15 @@ export const imageExtension: ExtensionDefinition = defineExtension({
                         if (resizable) {
                             resizable.update(newAttrs);
                         }
+                        resolveUploadSubscription();
                         return true;
                     },
 
                     destroy: (): void => {
+                        if (associationListener) {
+                            associationListener.dispose();
+                            associationListener = null;
+                        }
                         // Release the registry subscription immediately — never
                         // deferred to editor destruction.
                         if (unsubscribe) {
@@ -1083,7 +1178,12 @@ export const imageExtension: ExtensionDefinition = defineExtension({
                             }
                         }
                         if (resizable) {
-                            return resizable.ignoreMutation(mutation);
+                            const mutationRecord: { target?: Node } = mutation as { target?: Node };
+                            const target: Node | undefined = mutationRecord && mutationRecord.target;
+                            if (target && resizable.dom.contains(target)) {
+                                return true;
+                            }
+                            return false;
                         }
                         return false;
                     },

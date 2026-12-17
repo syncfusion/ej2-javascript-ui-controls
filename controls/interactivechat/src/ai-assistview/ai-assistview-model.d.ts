@@ -1,37 +1,6 @@
-import { EventHandler, INotifyPropertyChanged, Property, NotifyPropertyChanges, Collection, EmitType, Event, remove, L10n, SanitizeHtmlHelper, ModuleDeclaration, isNullOrUndefined } from '@syncfusion/ej2-base';import { ChildProperty, getUniqueID, isNullOrUndefined as isNOU, BaseEventArgs, Complex, removeClass, addClass } from '@syncfusion/ej2-base';import { SpeechToTextSettingsModel } from '../ai-assist-base/ai-assist-base-model';import { ItemModel, Toolbar, ClickEventArgs } from '@syncfusion/ej2-navigations';import { Mention, SelectEventArgs, FilterType, FieldSettingsModel, MentionChangeEventArgs, FieldSettings } from '@syncfusion/ej2-dropdowns';import { ToolbarSettings, ToolbarItem, ToolbarItemClickedEventArgs, TextState } from '../interactive-chat-base/interactive-chat-base';import { ToolbarItemModel, ToolbarSettingsModel } from '../interactive-chat-base/interactive-chat-base-model';import { FileInfo, Uploader, BeforeUploadEventArgs, UploadingEventArgs, RemovingEventArgs, StartListeningEventArgs, ErrorEventArgs, TranscriptChangedEventArgs, SpeechToText, StopListeningEventArgs, SpeechToTextState } from '@syncfusion/ej2-inputs';import { MarkdownConverter } from '@syncfusion/ej2-markdown-converter';import { ButtonSettings, ButtonSettingsModel, TooltipSettings, TooltipSettingsModel } from '@syncfusion/ej2-inputs';import { DataManager, Query } from '@syncfusion/ej2-data';import { Fab } from '@syncfusion/ej2-buttons';import { AIAssistBase, ToolbarPosition, SpeechToTextSettings } from '../ai-assist-base/ai-assist-base';import { ResponseBlock, TextBlock, ToolBlock, ThinkingContextItem, ThinkingBlock, ThinkingStage } from './interface';import { AssistThinking } from '../ai-assist-base/index';import { createSpinner, hideSpinner, showSpinner, Tooltip } from '@syncfusion/ej2-popups';
-import {TelemetryMetric,TelemetryReport,MentionItems,AssistViewType,AttachmentClickEventArgs,PromptRequestEventArgs,PromptChangedEventArgs,StopRespondingEventArgs,EditableContextClickedEventArgs,AssistMentionSelectEventArgs} from "./ai-assistview";
-import {AIAssistBaseModel} from "../ai-assist-base/ai-assist-base-model";
-
-/**
- * Interface for a class TelemetrySettings
- */
-export interface TelemetrySettingsModel {
-
-    /**
-     * Enables telemetry reporting for AI interactions.
-     * Accepts true to capture reports or false to disable telemetry.
-     *
-     * @default false
-     */
-    enable?: boolean;
-
-    /**
-     * Specifies which telemetry metrics are included in reports.
-     * Accepts one or more values from the TelemetryMetric type.
-     *
-     * @default []
-     */
-    metrics?: TelemetryMetric[];
-
-    /**
-     * Invoked before a telemetry report is delivered.
-     * Return a report, null to suppress, or void to keep unchanged.
-     *
-     * @default null
-     */
-    beforeReport?: (report: TelemetryReport) => TelemetryReport | null | void;
-
-}
+import { Component, INotifyPropertyChanged, NotifyPropertyChanges, Property, Complex, Collection, Event, EmitType } from '@syncfusion/ej2-base';import { ChildProperty, BaseEventArgs, L10n, compile, isNullOrUndefined as isNOU, getUniqueID, formatUnit, SanitizeHtmlHelper, addClass, removeClass } from '@syncfusion/ej2-base';import { Tooltip } from '@syncfusion/ej2-popups';import { BeforeUploadEventArgs, FileInfo, RemovingEventArgs } from '@syncfusion/ej2-inputs';import { SpeechToTextSettingsModel } from '../ai-assist-base/ai-assist-base-model';import { MentionSelectEventArgs } from '../chat-ui/chat-ui';import { FieldSettingsModel } from '@syncfusion/ej2-dropdowns';import { ToolbarItem, ToolbarSettings, ToolbarItemClickedEventArgs } from '../interactive-chat-base/interactive-chat-base';import { ToolbarItemModel, ToolbarSettingsModel } from '../interactive-chat-base/interactive-chat-base-model';import { SpeechToTextSettings, ToolbarPosition } from '../ai-assist-base/ai-assist-base';import { renderAssistMarkdown } from '../ai-assist-base/assist-content';import { Runtime, ActionHandler, ActionOptions } from './core/runtime';import { Transport, AaspTransport, CallbackTransport, RunSink, SubAgentSink, ApprovalResult } from './core/transport';import { QuestionRequest, PlanRequest, PlanDecision, UiSubmission, Request } from './core/transport';import { VoiceAdapter, speechLang } from './dom/voice';import { PersistenceAdapter, MemoryPersistence, LocalPersistence } from './core/persistence';import { formatMessage } from './core/i18n';import { AGENT_DEFAULT_STRINGS } from './core/strings';import { createThread, addMessage, activePath, messageText, segmentsText, titleFromText, MAX_SUGGESTIONS } from './core/thread';import { uid, formatSize, parseFileTypes, hash } from './core/format';import { Config, RuntimeState, ThreadState, MessageNode, Segment, Source, ToolPart } from './core/types';import { RunRequest, StarterPrompt, Usage, Timing, Skill, ModelInfo, Connector, ComposerTool } from './core/types';import { Attachment, ConnectorTool } from './core/types';import { Info, BudgetOptions, BranchInfo, QueuedMessage, ConversationUsage, QuestionAnswer, PlanItemStatus, CustomAgent } from './core/types';import { RuntimeInteractionMode as RuntimeInteractionMode, RunSettings } from './core/types';import { ProviderTool, ProviderAgent, ProviderText, AGENT_RUN_SETTING_KEYS, buildToolConnectors, providerText } from './providers/base';import { ToolContext, displayResult } from './providers/base';import { McpServer, buildOpenAIBuiltInConnectors } from './providers/openai';import { CompositeTransport, ProviderEntry } from './providers/composite';import { UiSpec, UiPart, DiffPart, MessagePart, CheckpointPart, ReasoningPart, FilePart } from './core/types';import { ContextUsage, CONTEXT_DEFAULTS } from './core/usage';import { MarkdownHydrator, Loaders } from './dom/hydrate';import { h, icon, iconButton, assistantMark, copyText, isTouch, FocusScope } from './dom/util';import { Context, ViewOptions, CanvasRequest, CustomItem, ToastAction } from './views/context';import { Menu } from './views/menu';import { ThreadView } from './views/thread';import { ShellView, ShellNavItem, openExportMenu } from './views/shell';import { exportAgentThread, canExportAgentThread } from './core/export';import { ConnectorsView } from './views/connectors-view';import { Announcer, Toaster, Dialogs, Drawers, Popovers, createTooltips, dropOverlay } from './views/overlays';import { PromptChangedEventArgs, AttachmentRequestHeader } from './ai-assistview-interfaces';import { BeforeAttachmentUploadEventArgs, AttachmentRemovingEventArgs } from './ai-assistview-interfaces';import { AttachmentClickEventArgs, PromptRequestEventArgs, PromptFile } from './ai-assistview-interfaces';import { ResponseWriter, CustomConnectorAddEventArgs, AssistMessageSendEventArgs } from './ai-assistview-interfaces';import { AssistEventArgs, ResponseEventArgs, StopRespondingEventArgs, ConversationAction } from './ai-assistview-interfaces';import { ConversationEventArgs, ViewChangeEventArgs, UiActionEventArgs } from './ai-assistview-interfaces';import { CheckpointRestoreEventArgs, SteerRequestEventArgs, ConversationData } from './ai-assistview-interfaces';import { ResponseDetails, ConversationStorage, ToolUIConfig } from './ai-assistview-interfaces';
+import {RegeneratedResponse,InteractionMode,AssistViewType} from "./ai-assistview";
+import {ComponentModel} from '@syncfusion/ej2-base';
 
 /**
  * Interface for a class Prompt
@@ -40,30 +9,26 @@ export interface PromptModel {
 
     /**
      * Specifies the prompt text.
-     * Represents the text used for prompting user input.
      *
-     * @type {string}
      * @default null
      */
     prompt?: string;
 
     /**
-     * Specifies the response associated with the prompt.
-     * Represents the text that provides the response to the prompt.
+     * Specifies the Markdown response.
      *
-     * @type {string}
      * @default ''
      */
     response?: string;
 
     /**
-     * Indicates if the response is considered helpful.
-     * Represents the state of whether the generated response is useful or not.
+     * Specifies earlier responses for the same prompt; each becomes a sibling branch. An entry is the Markdown response, or an
+     * object with its own `reasoning`, `sources`, `suggestions`, rating and metrics (the values of this prompt apply to `response` only).
      *
-     * @type {boolean | null}
      * @default null
+     * @aspType List<RegeneratedResponse>
      */
-    isResponseHelpful?: boolean;
+    regeneratedResponses?: (string | RegeneratedResponse)[];
 
     /**
      * Specifies the list of files attached within the AI assist view.
@@ -76,130 +41,159 @@ export interface PromptModel {
     attachedFiles?: FileInfo[];
 
     /**
-     * Optional list of regenerated responses.
-     * When provided, response navigation will be enabled.
+     * Specifies follow-up suggestions of the response.
+     *
+     * @default []
      */
-    regeneratedResponses?: string[];
+    suggestions?: string[];
 
     /**
-     * Specifies the list of block responses within the AI assist view.
-     * This property accepts an array of `ResponseBlock` objects that represent the response to be added.
-     * By providing these blocks, the response will be rendered as tool, text or thinking block.
+     * Specifies the sources cited by the response.
      *
-     * @type {ResponseBlock}
      * @default null
      */
-    blocks?: ResponseBlock[];
+    sources?: Source[];
 
     /**
-     * Specifies the collection of mention configurations available in the prompt.
-     * Accepts an array of mention items with trigger characters and associated data.
+     * Specifies whether the response was rated helpful (true), unhelpful (false) or not rated (null).
      *
-     * @type {MentionItems}
      * @default null
      */
-    mentions?: MentionItems[];
+    isResponseHelpful?: boolean;
+
+    /**
+     * Specifies the reasons of an unhelpful rating: `notFactual`, `didntFollow`, `wrongTool`, `tooLong`, `formatting`.
+     *
+     * @default null
+     */
+    feedbackReasons?: string[];
+
+    /**
+     * Specifies the comment of an unhelpful rating.
+     *
+     * @default null
+     */
+    feedbackComment?: string;
+
+    /**
+     * Specifies the reasoning summary (Markdown) shown above the response.
+     *
+     * @default null
+     */
+    reasoning?: string;
+
+    /**
+     * Specifies how long the model reasoned, in milliseconds (the reasoning reads "Thought" when it is not set).
+     *
+     * @default null
+     */
+    reasoningDuration?: number;
+
+    /**
+     * Specifies the token usage of the response, shown in the response details.
+     *
+     * @default null
+     */
+    usage?: Usage;
+
+    /**
+     * Specifies the timing of the response (`durationMs`, `ttftMs`, `streamMs`), shown in the response details.
+     *
+     * @default null
+     */
+    timing?: Timing;
+
+    /**
+     * Specifies the model that wrote the response (model id).
+     *
+     * @default null
+     */
+    model?: string;
 
 }
 
 /**
- * Interface for a class AssistView
+ * Interface for a class Conversation
  */
-export interface AssistViewModel {
+export interface ConversationModel {
 
     /**
-     * Specifies the type of the assist view.
+     * Specifies the conversation id.
      *
-     * @isenumeration true
-     * @default AssistViewType.Assist
-     * @asptype AssistViewType
-     */
-    type?: string | AssistViewType;
-
-    /**
-     * Specifies the name of the assist view.
-     * Represents the name displayed in the assist view.
-     *
-     * @type {string}
      * @default ''
      */
-    name?: string;
+    id?: string;
 
     /**
-     * Specifies the icon CSS for the assist view.
-     * Represents the CSS class for the icon of the assist view.
+     * Specifies the title.
      *
-     * @type {string}
-     * @default null
+     * @default ''
+     */
+    title?: string;
+
+    /**
+     * Specifies the last activity time (ISO string or timestamp).
+     *
+     * @default ''
+     */
+    time?: string;
+
+    /**
+     * Specifies whether the conversation is pinned.
+     *
+     * @default false
+     */
+    isPinned?: boolean;
+
+    /**
+     * Specifies whether the conversation is archived.
+     *
+     * @default false
+     */
+    isArchived?: boolean;
+
+    /**
+     * Specifies the prompts of the conversation.
+     *
+     * @default []
+     */
+    prompts?: PromptModel[];
+
+}
+
+/**
+ * Interface for a class AssistUser
+ */
+export interface AssistUserModel {
+
+    /**
+     * Specifies the display name used in the greeting and user menu.
+     *
+     * @default ''
+     */
+    userName?: string;
+
+    /**
+     * Specifies the avatar initials.
+     *
+     * @default ''
+     */
+    initials?: string;
+
+    /**
+     * Specifies the subtitle under the name (organization, plan).
+     *
+     * @default ''
+     */
+    organization?: string;
+
+    /**
+     * Specifies the user's mark in the sidebar: an image URL (http(s), `data:image/`, `blob:` or a path such as
+     * `./me.png`) or icon CSS classes such as `e-icons e-assist-user`. When empty, the initials are shown.
+     *
+     * @default ''
      */
     iconCss?: string;
-
-    /**
-     * Specifies the template for the view of the assist view.
-     * Represents the template for rendering the view, which can be a string or a function.
-     *
-     * @default ''
-     * @angularType string | object
-     * @reactType string | function | JSX.Element
-     * @vueType string | function
-     * @aspType string
-     */
-    viewTemplate?: string | Function;
-
-}
-
-/**
- * Interface for a class TextToSpeechSettings
- */
-export interface TextToSpeechSettingsModel {
-
-    /**
-     * Specifies the language used for text-to-speech synthesis.
-     * Accepts valid ISO language codes such as 'en-US', 'fr-FR', or 'de-DE'.
-     *
-     * @default 'en-US'
-     */
-    language?: string;
-
-    /**
-     * Specifies the pitch of the synthesized voice.
-     * Accepts numeric values typically between 0 (low) and 2 (high).
-     *
-     * @default 1
-     */
-    speechPitch?: number;
-
-    /**
-     * Specifies the speaking rate of the synthesized voice.
-     * Accepts numeric values typically between 0.1 (slow) and 10 (fast).
-     *
-     * @default 1
-     */
-    speechRate?: number;
-
-    /**
-     * Specifies the text content to be converted into speech.
-     * Accepts plain string input for synthesis.
-     *
-     * @default ''
-     */
-    inputText?: string;
-
-    /**
-     * Specifies the voice used for speech synthesis.
-     * Must be a valid SpeechSynthesisVoice from speechSynthesis.getVoices().
-     *
-     * @default null
-     */
-    voice?: SpeechSynthesisVoice;
-
-    /**
-     * Specifies the volume level of the synthesized voice.
-     * Accepts numeric values between 0 (mute) and 1 (maximum).
-     *
-     * @default 1
-     */
-    volume?: number;
 
 }
 
@@ -209,7 +203,8 @@ export interface TextToSpeechSettingsModel {
 export interface AttachmentSettingsModel {
 
     /**
-     * Specifies the URL to save the uploaded files.
+     * Specifies the EJ2 Uploader-compatible URL for multipart POST uploads (field `UploadFiles`).
+     * A JSON response may provide `fileId`, `fileName`, or `FileName`; otherwise the filename is used.
      *
      * @type {string}
      * @default ''
@@ -217,7 +212,8 @@ export interface AttachmentSettingsModel {
     saveUrl?: string;
 
     /**
-     * Specifies the URL to remove the files from the server.
+     * Specifies the EJ2 Uploader-compatible URL called with a multipart POST when a file is removed.
+     * The `UploadFiles` field contains the raw file when available, otherwise its stored identifier or filename.
      *
      * @type {string}
      * @default ''
@@ -225,7 +221,8 @@ export interface AttachmentSettingsModel {
     removeUrl?: string;
 
     /**
-     * Specifies the allowed file types for attachments.
+     * Specifies the allowed file types as a comma-separated list of extensions, MIME types, or patterns.
+     * Use `*` to allow any type. An empty value uses the built-in list. The file picker uses the same value for `accept`, and a rejected file's message lists the allowed types.
      *
      * @type {string}
      * @default ''
@@ -233,27 +230,40 @@ export interface AttachmentSettingsModel {
     allowedFileTypes?: string;
 
     /**
-     * Specifies the maximum file size allowed for attachments in bytes.
+     * Specifies the maximum size of one file in bytes. Values that are not positive use the default.
      *
-     * @type {number}
-     * @default 2000000
+     * @default 20971520
      */
     maxFileSize?: number;
 
     /**
-     * Specifies the maximum number of attachments allowed per prompt.
-     * Limits the number of files that can be uploaded and attached to a single prompt.
-     * Must be a positive integer.
+     * Specifies the maximum number of files per message (failed uploads do not count). Values that are not positive use the default.
      *
-     * @type {number}
-     * @default 10
+     * @default 5
      */
     maximumCount?: number;
 
     /**
-     * Specifies a custom template for rendering attachments in footer and assistview.
-     * Accepts a string or function to define the HTML structure or rendering logic for attachments (e.g., thumbnails, icons, file metadata).
-     * If not provided, the default attachments will be rendered.
+     * Specifies the largest image (bytes) that gets a preview thumbnail in the prompt input before it is uploaded. 0 shows no
+     * local previews (a thumbnail returned by the upload is still shown).
+     *
+     * @default 4194304
+     */
+    thumbnailMaxFileSize?: number;
+
+    /**
+     * Fires when the user clicks an attachment in the composer or a sent message.
+     * The callback receives the file and originating click event.
+     *
+     * @param {AttachmentClickEventArgs} args - Contains the clicked file and originating click event.
+     * @event attachmentClick
+     */
+    attachmentClick?: EmitType<AttachmentClickEventArgs>;
+
+    /**
+     * Specifies a custom template for rendering attachments in the footer and in sent messages.
+     * Accepts a string or a function. An empty value renders the default attachment.
+     * The template context is `{ selectedFile }`, an `Attachment` with `name`, `size`, `type`, `status`, `fileId`, `thumbnailUrl`, and `error`.
      *
      * @default ''
      * @angularType string | object | HTMLElement
@@ -263,12 +273,326 @@ export interface AttachmentSettingsModel {
      */
     attachmentTemplate?: string | Function;
 
+}
+
+/**
+ * Interface for a class ContextWindowSettings
+ */
+export interface ContextWindowSettingsModel {
+
     /**
-     * Event raised when a attachment item is clicked in the assistview component either before sending or after the attachment is sent.
+     * Specifies whether the prompt input shows how much of the model's context window the conversation uses.
+     * When set to `true`, the behavior is enabled. When set to `false`, it is disabled.
      *
-     * @event attachmentClick
+     * @type {boolean}
+     * @default true
      */
-    attachmentClick?: EmitType<AttachmentClickEventArgs>;
+    enable?: boolean;
+
+    /**
+     * Specifies the share of the context window (0–1) from which the indicator warns that the chat is getting long.
+     *
+     * @default 0.7
+     */
+    warningThreshold?: number;
+
+    /**
+     * Specifies the share of the context window (0–1) from which the chat counts as almost full.
+     *
+     * @default 0.9
+     */
+    nearFullThreshold?: number;
+
+    /**
+     * Specifies the context window (tokens) used for models without `contextWindow`.
+     *
+     * @default 128000
+     */
+    defaultContextWindow?: number;
+
+}
+
+/**
+ * Interface for a class TextToSpeechSettings
+ */
+export interface TextToSpeechSettingsModel {
+
+    /**
+     * Specifies the speech language.
+     *
+     * @default 'en-US'
+     */
+    language?: string;
+
+    /**
+     * Specifies the pitch (0–2).
+     *
+     * @default 1
+     */
+    speechPitch?: number;
+
+    /**
+     * Specifies the rate (0.1–10).
+     *
+     * @default 1
+     */
+    speechRate?: number;
+
+    /**
+     * Specifies the text content to be converted into speech. Accepts plain string input for synthesis.
+     *
+     * @default ''
+     */
+    inputText?: string;
+
+    /**
+     * Specifies the volume (0–1).
+     *
+     * @default 1
+     */
+    volume?: number;
+
+    /**
+     * Specifies the voice.
+     *
+     * @default null
+     */
+    voice?: SpeechSynthesisVoice;
+
+}
+
+/**
+ * Interface for a class CustomAgentItem
+ */
+export interface CustomAgentItemModel {
+
+    /**
+     * Specifies the agent id.
+     *
+     * @default ''
+     */
+    id?: string;
+
+    /**
+     * Specifies the name shown in the mode menu.
+     *
+     * @default ''
+     */
+    name?: string;
+
+    /**
+     * Specifies the description shown under the name.
+     *
+     * @default ''
+     */
+    description?: string;
+
+    /**
+     * Specifies CSS classes for the agent's icon. The Agent mode icon is used when empty.
+     *
+     * @default ''
+     */
+    iconCss?: string;
+
+    /**
+     * Specifies tool ids this agent may call. Empty means no tools.
+     *
+     * @default []
+     */
+    tools?: string[];
+
+    /**
+     * Specifies system instructions of the agent.
+     *
+     * @default ''
+     */
+    instructions?: string;
+
+}
+
+/**
+ * Interface for a class AgentModeSettings
+ */
+export interface AgentModeSettingsModel {
+
+    /**
+     * Specifies whether the agent mode button is shown and mode selection works. When false, the assistant stays in the
+     * default agent behavior. The plan function stays available in Agent and Plan.
+     *
+     * @default false
+     */
+    enable?: boolean;
+
+    /**
+     * Specifies custom agents offered in the mode menu. Each item has `id`, `name`, `description`, `iconCss`,
+     * `tools` and `instructions`. A name of Agent, Ask or Plan replaces that built-in item.
+     *
+     * @default []
+     */
+    customAgents?: CustomAgentItemModel[];
+
+    /**
+     * Specifies the selected mode: `InteractionMode`, or the name of a custom agent. A custom agent name matches
+     * without regard to case. Ids are not accepted.
+     *
+     * @isenumeration true
+     * @default InteractionMode.Agent
+     * @aspDefaultValue InteractionMode.Agent
+     * @aspType InteractionMode
+     */
+    selectedMode?: InteractionMode | string;
+
+}
+
+/**
+ * Interface for a class VoiceSettings
+ */
+export interface VoiceSettingsModel {
+
+    /**
+     * Specifies whether the prompt input offers voice mode: a live voice conversation that listens,
+     * answers aloud and listens again.
+     *
+     * @default false
+     */
+    enable?: boolean;
+
+    /**
+     * Specifies the language of recognition and speech (BCP 47). Empty uses the browser language,
+     * so Tamil, English, or any other language the browser reports is accepted. `en-US` is only
+     * the last fallback when the browser reports no language.
+     *
+     * @default ''
+     */
+    language?: string;
+
+    /**
+     * Specifies the speech rate (0.1–10).
+     *
+     * @default 1
+     */
+    speechRate?: number;
+
+    /**
+     * Specifies the speech pitch (0–2).
+     *
+     * @default 1
+     */
+    speechPitch?: number;
+
+    /**
+     * Specifies the name of the `speechSynthesis` voice. Empty uses the default voice of the language.
+     *
+     * @default ''
+     */
+    voiceName?: string;
+
+    /**
+     * Specifies the pause, in milliseconds, after which what the user said is sent.
+     *
+     * @default 1200
+     */
+    silenceTimeout?: number;
+
+    /**
+     * Specifies whether speaking while the assistant talks interrupts it. Use with headphones; speakers can trigger it.
+     *
+     * @default false
+     */
+    allowBargeIn?: boolean;
+
+    /**
+     * Specifies a custom speech adapter (`VoiceAdapter`: `supported`, `listen`, `stopListening`, `speak`, `stopSpeaking`),
+     * for example for a realtime speech service. When null, the browser's Web Speech API is used.
+     *
+     * @default null
+     */
+    adapter?: VoiceAdapter;
+
+}
+
+/**
+ * Interface for a class BudgetSettings
+ */
+export interface BudgetSettingsModel {
+
+    /**
+     * Specifies the output tokens of one response; the response stops when it reaches them.
+     *
+     * @default 0
+     */
+    maxResponseTokens?: number;
+
+    /**
+     * Specifies the cost of one response; the response stops when it reaches it.
+     *
+     * @default 0
+     */
+    maxResponseCost?: number;
+
+    /**
+     * Specifies the tokens of a conversation; sending is blocked when it reaches them.
+     *
+     * @default 0
+     */
+    maxConversationTokens?: number;
+
+    /**
+     * Specifies the cost of a conversation; sending is blocked when it reaches it.
+     *
+     * @default 0
+     */
+    maxConversationCost?: number;
+
+    /**
+     * Specifies the share (0–1) of a limit at which a warning shows.
+     *
+     * @default 0.8
+     */
+    warnAt?: number;
+
+    /**
+     * Specifies the currency symbol shown with costs.
+     *
+     * @default '$'
+     */
+    currency?: string;
+
+}
+
+/**
+ * Interface for a class AssistToolbarItem
+ */
+export interface AssistToolbarItemModel {
+
+    /**
+     * Specifies the item id passed to `itemClicked`.
+     *
+     * @default ''
+     */
+    id?: string;
+
+    /**
+     * Specifies the icon CSS classes of the toolbar item.
+     * Classes that match a default item (`e-icons e-assist-copy`, `e-icons e-assist-audio` and the like) keep that item's action.
+     *
+     * @default ''
+     */
+    iconCss?: string;
+
+    /**
+     * Specifies the tooltip and accessible name.
+     *
+     * @default ''
+     */
+    tooltip?: string;
+
+    /**
+     * Specifies extra CSS classes.
+     *
+     * @default ''
+     */
+    cssClass?: string;
 
 }
 
@@ -291,10 +615,9 @@ export interface PromptToolbarSettingsModel {
      * Specifies the collection of toolbar items in the prompt toolbar of the AIAssistView component.
      * Represents the list of items to be displayed in the toolbar.
      *
-     * @type {ToolbarItemModel[]}
-     * @default null
+     * @default []
      */
-    items?: ToolbarItemModel[];
+    items?: AssistToolbarItemModel[];
 
     /**
      * Event raised when a toolbar item is clicked in the prompt toolbar of the AIAssistView component.
@@ -302,6 +625,39 @@ export interface PromptToolbarSettingsModel {
      * @event itemClicked
      */
     itemClicked?: EmitType<ToolbarItemClickedEventArgs>;
+
+}
+
+/**
+ * Interface for a class FooterToolbarSettings
+ */
+export interface FooterToolbarSettingsModel {
+
+    /**
+     * Specifies the position of the footer toolbar.
+     * `Bottom` keeps the multiline input on its own row with the toolbar below it. `Inline` uses one row (input between
+     * the left and right items) until attachments, a quote, tool pills, a narrow width, a line break or overflowing text expand it.
+     *
+     * @isenumeration true
+     * @default ToolbarPosition.Bottom
+     * @asptype ToolbarPosition
+     */
+    toolbarPosition?: ToolbarPosition | string;
+
+    /**
+     * Specifies the custom footer toolbar items. Items with `align` Left are placed after the add button; the others
+     * before the built-in right controls.
+     *
+     * @default []
+     */
+    items?: ToolbarItemModel[];
+
+    /**
+     * Event raised when a footer toolbar item (custom or built-in) is clicked. Set `cancel` to stop the built-in action.
+     *
+     * @event itemClick
+     */
+    itemClick?: EmitType<ToolbarItemClickedEventArgs>;
 
 }
 
@@ -324,10 +680,9 @@ export interface ResponseToolbarSettingsModel {
      * Specifies the collection of toolbar items in the response toolbar of the AIAssistView component.
      * Represents an array of items that are rendered in the toolbar, allowing for customization and interaction within the response section.
      *
-     * @type {ToolbarItemModel[]}
-     * @default null
+     * @default []
      */
-    items?: ToolbarItemModel[];
+    items?: AssistToolbarItemModel[];
 
     /**
      * Event raised when a toolbar item is clicked in the response toolbar of the AIAssistView component.
@@ -339,447 +694,355 @@ export interface ResponseToolbarSettingsModel {
 }
 
 /**
- * Interface for a class FooterToolbarSettings
+ * Interface for a class AssistView
  */
-export interface FooterToolbarSettingsModel {
+export interface AssistViewModel {
 
     /**
-     * Specifies the position of the footer toolbar in the editor.
-     * This property determines whether the toolbar is rendered inline with the content or at the bottom of the edit area.
+     * Specifies the type of the assist view.
      *
      * @isenumeration true
-     * @default ToolbarPosition.Inline
-     * @asptype ToolbarPosition
+     * @default AssistViewType.Assist
+     * @aspType AssistViewType
      */
-    toolbarPosition?: ToolbarPosition | string;
+    type?: string | AssistViewType;
 
     /**
-     * Specifies the collection of toolbar items in the footer toolbar of the AIAssistView component.
-     * Represents the list of items to be displayed in the toolbar.
+     * Specifies the navigation label.
      *
-     * @type {ToolbarItemModel[]}
-     * @default null
-     */
-    items?: ToolbarItemModel[];
-
-    /**
-     * Event raised when a toolbar item is clicked in the footer toolbar of the AIAssistView component.
-     *
-     * @event itemClick
-     */
-    itemClick?: EmitType<ToolbarItemClickedEventArgs>;
-
-}
-
-/**
- * Interface for a class MentionSettings
- */
-export interface MentionSettingsModel {
-
-    /**
-     * Specifies the character used to trigger mention suggestions.
-     * Accepts a single character such as '@', '#', or '/'.
-     *
-     * @type {string}
      * @default ''
      */
-    mentionChar?: string;
+    name?: string;
 
     /**
-     * Specifies the data source used to populate mention suggestions.
-     * Accepts local collections, DataManager instances, or remote data sources.
+     * Specifies a built-in icon name or icon CSS classes.
      *
-     * @default []
+     * @default ''
      */
-    dataSource?: string[] | DataManager | { [key: string]: Object }[] | number[] | boolean[];
+    iconCss?: string;
 
     /**
-     * Specifies the field mappings for the mention data source.
-     * Maps data fields used for displaying and identifying mention items.
+     * Specifies the content template.
      *
-     * @type {FieldSettingsModel}
-     * @default { text: 'text', value: 'id' }
-     */
-    fields?: FieldSettingsModel;
-
-    /**
-     * Specifies the query used to retrieve and filter mention data.
-     * Applies additional data operations to the configured data source.
-     *
-     * @type {Query}
-     * @default null
-     */
-    query?: Query;
-
-    /**
-     * Specifies the filtering type used for matching suggestion items.
-     * Accepts filtering options such as Contains, StartsWith, or EndsWith.
-     *
-     * @type {FilterType}
-     * @default 'Contains'
-     */
-    filterType?: FilterType;
-
-    /**
-     * Specifies whether matching characters are highlighted in mention suggestions.
-     * When enabled, matched text is visually emphasized in the popup list.
-     *
-     * @type {boolean}
-     * @default false
-     */
-    highlight?: boolean;
-
-    /**
-     * Specifies whether the mention character is displayed in the rendered mention item.
-     * When set to false, the mention character is omitted from the selected mention display.
-     *
-     * @type {boolean}
-     * @default true
-     */
-    showMentionChar?: boolean;
-
-    /**
-     * Specifies the width of the mention suggestion popup.
-     * Accepts CSS width values such as '400px' or '50%', or numeric pixel dimensions.
-     *
-     * @type {string | number}
-     * @default 'auto'
-     */
-    popupWidth?: string | number;
-
-    /**
-     * Specifies the height of the mention suggestion popup.
-     * Accepts CSS height values such as '300px' or '50%', or numeric pixel dimensions.
-     *
-     * @type {string | number}
-     * @default '300px'
-     */
-    popupHeight?: string | number;
-
-    /**
-     * Specifies the template used to display selected mention items.
-     * Accepts a string template or a framework-specific template function.
-     *
+     * @default ''
      * @angularType string | object
      * @reactType string | function | JSX.Element
      * @vueType string | function
      * @aspType string
-     * @default ''
      */
-    displayTemplate?: string | Function;
-
-    /**
-     * Specifies the template used to render suggestion list items.
-     * Accepts a template string to customize the appearance of suggestion items.
-     *
-     * @angularType string
-     * @reactType string
-     * @vueType string
-     * @aspType string
-     * @default ''
-     */
-    itemTemplate?: string;
-
-    /**
-     * Specifies the template displayed when no matching suggestions are found.
-     * Accepts a string value to customize the empty state content shown in the suggestion popup.
-     *
-     * @angularType string
-     * @reactType string
-     * @vueType string
-     * @aspType string
-     * @default 'No records found'
-     */
-    noRecordsTemplate?: string;
+    viewTemplate?: string | Function;
 
 }
 
 /**
  * Interface for a class AIAssistView
  */
-export interface AIAssistViewModel extends AIAssistBaseModel{
+export interface AIAssistViewModel extends ComponentModel{
 
     /**
-     * Specifies the text input prompt for the AIAssistView component.
+     * Specifies the base URL of an AIAssistView Stream Protocol (AASP) server. Used when `provider` is not set; when both are empty, prompts raise `promptRequest`.
      *
-     * @type {string}
      * @default ''
      */
-    prompt?: string;
+    serverUrl?: string;
 
     /**
-     * Specifies the placeholder text for the prompt input text area in the AIAssistView component.
+     * Specifies the AI provider that answers prompts, for example `new OpenAIProvider({ url })`, or a custom `CallbackTransport`. Ignored when
+     * `providers` is not empty.
      *
-     * @type {string}
-     * @default 'Type prompt for assistance...'
+     * @default null
      */
-    promptPlaceholder?: string;
+    provider?: Transport;
 
     /**
-     * Specifies the collection of prompts and their responses in the AIAssistView component.
+     * Specifies several providers, each with an `id` (`{ id: 'openai', provider: new OpenAIProvider({ url }) }`). When not
+     * empty, `provider` and `serverUrl` are ignored: the model picker lists the models of every provider (in this order,
+     * unless `models` is set) and each request goes to the provider of the selected model: the model's `providerId`, else
+     * the first provider that lists the model, else the first provider. A model id listed by two providers is offered once,
+     * for the first of them (an error is written to the console). Changing it rebuilds the control.
      *
-     * {% codeBlock src='ai-assistview/prompts/index.md' %}{% endcodeBlock %}
+     * @default []
+     */
+    providers?: ProviderEntry[];
+
+    /**
+     * Specifies the system instructions sent to the model. Same as the provider option `instructions`, which it overrides
+     * when set. Formatting guidance for the view is added automatically. Empty uses the provider option.
      *
-     * @type {PromptModel[]}
+     * @default ''
+     */
+    instructions?: string;
+
+    /**
+     * Specifies the functions the model can call; they run in the browser (`{ name, description, parameters, connector,
+     * effect, permission, execute }`). Same as the provider option `tools`, which it replaces when set (lists are not merged).
+     * Tools without a connector are listed in the Tools connector of the Skills & connectors view.
+     *
+     * @default []
+     */
+    tools?: ProviderTool[];
+
+    /**
+     * Specifies the agents the model can delegate tasks to (built-in `delegate_to_agent` function). Same as the provider
+     * option `subAgents`, which it replaces when set. Their names and badges are added to `agents` for display.
+     *
+     * @default []
+     */
+    subAgents?: ProviderAgent[];
+
+    /**
+     * Specifies the remote MCP servers the model can use (`{ id, name, url, description, authorization, headers }`). Same as
+     * the provider option `mcpServers`, which it replaces when set. Used by providers that support MCP servers (OpenAI).
+     *
+     * @default []
+     */
+    mcpServers?: McpServer[];
+
+    /**
+     * Specifies whether the model can ask the user a clarifying question (built-in `ask_user` function). Same as the provider
+     * option `askUser`, which it overrides when set. Null uses the provider option.
+     *
+     * @default null
+     */
+    askUser?: boolean;
+
+    /**
+     * Specifies whether the model keeps a plan for multi-step work (built-in `update_plan` function); `{ approval: true }`
+     * waits for the user to approve the first plan. Same as the provider option `planning`, which it overrides when set.
+     * Null uses the provider option.
+     *
+     * @default null
+     * @aspType object
+     */
+    planning?: boolean | { approval?: boolean };
+
+    /**
+     * Specifies whether the model can show cards, forms and buttons (built-in `show_ui` function). Same as the provider
+     * option `generativeUi`, which it overrides when set. Null uses the provider option.
+     *
+     * @default null
+     */
+    generativeUi?: boolean;
+
+    /**
+     * Specifies whether messages sent while a response runs join it at the next model turn. Same as the provider option
+     * `steering`, which it overrides when set. Null uses the provider option (on by default). `allowMessageQueue` decides
+     * whether messages that do not join a response wait in the queue.
+     *
+     * @default null
+     */
+    steering?: boolean;
+
+    /**
+     * Specifies the maximum number of tool-call rounds per answer. Same as the provider option `maxToolRounds`, which it
+     * overrides when set. Null uses the provider option (default 6).
+     *
+     * @default null
+     */
+    maxToolRounds?: number;
+
+    /**
+     * Specifies the sampling temperature sent to the model. Same as the provider option `temperature`, which it overrides
+     * when set. Null uses the provider option.
+     *
+     * @default null
+     */
+    temperature?: number;
+
+    /**
+     * Specifies the maximum number of output tokens sent to the model. Same as the provider option `maxTokens`, which it
+     * overrides when set. Null uses the provider option. `budgetSettings.maxResponseTokens` is a separate budget limit.
+     *
+     * @default null
+     */
+    maxTokens?: number;
+
+    /**
+     * Specifies whether the model thinks before answering: `true` or a token budget. Same as the provider option
+     * `reasoning`, which it overrides when set. Null uses the provider option.
+     *
+     * @default null
+     * @aspType object
+     */
+    reasoning?: boolean | number;
+
+    /**
+     * Specifies the top-K sampling value. Used by the Chrome AI provider only. Same as its option `topK`, which it
+     * overrides when set. Null uses the provider option.
+     *
+     * @default null
+     */
+    topK?: number;
+
+    /**
+     * Specifies the reasoning effort of reasoning models: `minimal`, `low`, `medium` or `high`. Same as the OpenAI provider
+     * option `reasoningEffort`, which it overrides when set. Null uses the provider option.
+     *
+     * @default null
+     */
+    reasoningEffort?: string;
+
+    /**
+     * Specifies whether the model can search the web (OpenAI built-in tool); answers cite their sources. Same as the
+     * provider option `webSearch`, which it overrides when set. When true, the Web search connector is listed.
+     * Null uses the provider option.
+     *
+     * @default null
+     */
+    webSearch?: boolean;
+
+    /**
+     * Specifies whether the model can create images (OpenAI built-in tool). An object is sent as the tool's own settings,
+     * for example `{ quality: 'high' }`. Same as the provider option `imageGeneration`, which it overrides when set.
+     * Null uses the provider option.
+     *
+     * @default null
+     * @aspType object
+     */
+    imageGeneration?: boolean | { [setting: string]: unknown };
+
+    /**
+     * Specifies whether the model is asked for three follow-up questions after each answer (one extra, small request).
+     * Same as the OpenAI provider option `followUpSuggestions`, which it overrides when set. Null uses the provider option.
+     * `showFollowUpSuggestions` controls whether suggestions are shown.
+     *
+     * @default null
+     */
+    followUpSuggestions?: boolean;
+
+    /**
+     * Specifies a callback that returns a bearer token before every request. A change applies to the next request.
+     *
+     * @default null
+     */
+    getAuthToken?: () => Promise<string>;
+
+    /**
+     * Specifies a callback that resolves true when the assistant service can be reached. After a response loses its
+     * connection, the view goes offline and calls it with backoff (2 s up to 30 s); when it resolves true, the view is back
+     * online and sends the prompts written meanwhile. When null, the provider's or `serverUrl`'s own check is used
+     * (`serverUrl`: `GET /config`); without one, only the browser's online and offline events change the state.
+     *
+     * @default null
+     */
+    connectivityCheck?: () => Promise<boolean>;
+
+    /**
+     * Specifies where conversations are kept.
+     * `Memory` is cleared on reload. `LocalStorage` keeps them in this browser. `Auto` uses `LocalStorage`.
+     *
+     * @isenumeration true
+     * @default ConversationStorage.Auto
+     * @aspType ConversationStorage
+     */
+    conversationStorage?: ConversationStorage | string;
+
+    /**
+     * Specifies your own storage for conversations, drafts and preferences (for example IndexedDB or your server),
+     * as an object with the `PersistenceAdapter` methods `loadThreads`, `saveThread`, `deleteThread`, `deleteAll`,
+     * `loadPreferences`, `savePreferences`, `loadDraft` and `saveDraft`. When set, `conversationStorage` is ignored.
+     * Temporary chats are never passed to it.
+     *
+     * @default null
+     */
+    persistenceAdapter?: PersistenceAdapter;
+
+    /**
+     * Specifies the models offered in the model picker of the prompt input (`{ id, name, description, reasoning, contextWindow }`).
+     * When empty, the provider's models are used.
+     *
+     * @default []
+     */
+    models?: ModelInfo[];
+
+    /**
+     * Specifies the connectors (tool groups) the assistant can use. They appear in the `@` menu and in the
+     * Skills & connectors view, where users enable them and set tool permissions. When empty, the provider's connectors are used.
+     *
+     * @default []
+     */
+    connectors?: Connector[];
+
+    /**
+     * Specifies the skills offered with `/` in the prompt input (`{ id, name, description, instructions }`).
+     *
+     * @default []
+     */
+    skills?: Skill[];
+
+    /**
+     * Specifies the toggles of the prompt input + menu (`{ id, name, icon, description }`). Selected tool ids are sent with the prompt.
+     *
+     * @default []
+     */
+    composerTools?: ComposerTool[];
+
+    /**
+     * Specifies whether users can add their own remote MCP servers in the Skills & connectors view
+     * (the provider must support MCP, as `OpenAIProvider` does).
+     *
+     * @default false
+     */
+    allowCustomConnectors?: boolean;
+
+    /**
+     * Specifies whether the three-mode permission button (`Auto`, `Manual`, `Plan`) is shown at the right end of the
+     * disclaimer row.
+     *
+     * @default false
+     */
+    enablePermissionMode?: boolean;
+
+    /**
+     * Specifies domains whose links open without the external-link confirmation.
+     *
+     * @default []
+     */
+    trustedLinkDomains?: string[];
+
+    /**
+     * Specifies prompt/response pairs that load the open conversation.
+     *
      * @default []
      */
     prompts?: PromptModel[];
 
     /**
-     * Specifies the list of prompt suggestions in the AIAssistView component.
-     * Contains suggestions that can be used as prompts.
+     * Specifies earlier conversations shown in the conversation history panel.
      *
-     * {% codeBlock src='ai-assistview/promptSuggestions/index.md' %}{% endcodeBlock %}
-     *
-     * @type {string[]}
-     * @default null
+     * @default []
      */
-    promptSuggestions?: string[];
+    conversationHistory?: ConversationModel[];
 
     /**
-     * Specifies the header text for the prompt suggestions in the AIAssistView component. Provides a header for the list of suggestions.
+     * Specifies the id of the open conversation (updated when the user opens another).
      *
-     * @type {string}
+     * @default ''
+     */
+    activeConversationId?: string;
+
+    /**
+     * Specifies the prompt suggestions shown under the prompt input when a conversation is empty (up to five).
+     * Items are strings or `{ label, prompt, icon }`.
+     *
+     * @default null
+     * @aspType List<StarterPrompt>
+     */
+    promptSuggestions?: (string | StarterPrompt)[];
+
+    /**
+     * Specifies the heading shown above the prompt suggestions. Rendered only when suggestions are shown
+     * and this value is a non-empty string.
+     *
      * @default ''
      */
     promptSuggestionsHeader?: string;
 
     /**
-     * Specifies whether the header is displayed in the AIAssistView component.
-     *
-     * @type {boolean}
-     * @default true
-     */
-    showHeader?: boolean;
-
-    /**
-     * Specifies the toolbar settings for the AIAssistView component.
-     * Represents the configuration for toolbar items and actions within the component.
-     *
-     * {% codeBlock src='ai-assistview/toolbarSettings/index.md' %}{% endcodeBlock %}
-     *
-     * @default []
-     */
-    toolbarSettings?: ToolbarSettingsModel;
-
-    /**
-     * Specifies the index of the active view in the AIAssistView component.
-     * Determines the currently active and visible view.
-     *
-     * @type {number}
-     * @default 0
-     * @aspType int
-     */
-    activeView?: number;
-
-    /**
-     * Specifies the CSS class for the prompter avatar in the AIAssistView component. Allows custom styling for the prompt avatar.
-     *
-     * @type {string}
-     * @default null
-     */
-    promptIconCss?: string;
-
-    /**
-     * Specifies the CSS class for the responder avatar in the AIAssistView component. Allows custom styling for the responder avatar.
-     *
-     * @type {string}
-     * @default null
-     */
-    responseIconCss?: string;
-
-    /**
-     * Specifies the width of the AIAssistView component.
-     *
-     * @type {string | number}
-     * @default '100%'
-     * @aspType string
-     */
-    width?: string | number;
-
-    /**
-     * Specifies the height of the AIAssistView component.
-     *
-     * @type {string | number}
-     * @default '100%'
-     * @aspType string
-     */
-    height?: string | number;
-
-    /**
-     * Specifies custom CSS classes for the AIAssistView component. Allows for additional custom styling.
-     *
-     * @type {string}
-     * @default ''
-     */
-    cssClass?: string;
-
-    /**
-     * Specifies the collection of assist view models in the AIAssistView component.
-     * Represents the views available in the assist view.
-     *
-     * {% codeBlock src='ai-assistview/views/index.md' %}{% endcodeBlock %}
-     *
-     * @type {AssistViewModel[]}
-     * @default null
-     */
-    views?: AssistViewModel[] ;
-
-    /**
-     * Specifies the settings for the prompt toolbar in the AIAssistView component.
-     * Represents the configuration for the toolbar associated with prompt items.
-     *
-     * {% codeBlock src='ai-assistview/promptToolbarSettings/index.md' %}{% endcodeBlock %}
-     *
-     * @default null
-     */
-    promptToolbarSettings?: PromptToolbarSettingsModel;
-
-    /**
-     * Specifies the settings for the response toolbar in the AIAssistView component.
-     * Represents the configuration for the toolbar associated with response items.
-     *
-     * {% codeBlock src='ai-assistview/responseToolbarSettings/index.md' %}{% endcodeBlock %}
-     *
-     * @default []
-     */
-    responseToolbarSettings?: ResponseToolbarSettingsModel;
-
-    /**
-     * Configuration object for rendering a Syncfusion Toolbar in the footer.
-     * This property holds the settings required to initialize and display a custom Syncfusion Toolbar in the input field.
-     *
-     * @type {FooterToolbarSettingsModel | null}
-     * @default null
-     */
-    footerToolbarSettings?: FooterToolbarSettingsModel;
-
-    /**
-     * Configuration object for rendering Speech-to-Text in the AssistView footer.
-     * This property holds the settings required to initialize and display the Speech-to-Text component.
-     *
-     * @type {SpeechToTextSettingsModel}
-     * @default { enable: false }
-     */
-    speechToTextSettings?: SpeechToTextSettingsModel;
-
-    /**
-     * Configuration object for rendering Text-to-Speech in the AssistView.
-     * This property holds the settings required to control speech synthesis behavior.
-     *
-     * @type {TextToSpeechSettingsModel}
-     * @default {}
-     */
-    textToSpeechSettings?: TextToSpeechSettingsModel;
-
-    /**
-     * Configures telemetry reporting behavior for the AIAssistView component.
-     * Accepts a TelemetrySettingsModel object to enable reporting and customize metrics and callbacks.
-     *
-     * {% codeBlock src='ai-assistview/telemetrySettings/index.md' %}{% endcodeBlock %}
-     *
-     * @type {TelemetrySettingsModel}
-     * @default { enable: false }
-     */
-    telemetrySettings?: TelemetrySettingsModel;
-
-    /**
-     * Specifies whether the attachments is enabled in the AIAssistView component.
-     *
-     * @type {boolean}
-     * @default false
-     */
-    enableAttachments?: boolean;
-
-    /**
-     * Specifies the settings for the attachments in the AIAssistView component.
-     * Represents the configuration for the uploader associated with footer.
-     *
-     *
-     * @default null
-     */
-    attachmentSettings?: AttachmentSettingsModel;
-
-    /**
-     * Specifies the collection of mention configurations available in the AssistView.
-     * Each mention setting defines a mention character and the behavior of its suggestion popup.
-     *
-     * @type {MentionSettingsModel[]}
-     * @default []
-     */
-    mentions?: MentionSettingsModel[];
-
-    /**
-     * Specifies whether the clear button of text area is displayed in the AIAssistView component.
-     * Determines if a button for clearing the prompt text area is shown or hidden.
-     *
-     * @type {boolean}
-     * @default false
-     */
-    showClearButton?: boolean;
-
-    /**
-     * Specifies whether to show a scroll-to-bottom indicator (typically a floating icon/button) when the user has scrolled up away from the latest message in the AI AssistView.
-     *
-     * By default, when enabled (`true`), the button appears automatically when the scroll position is not at the bottom. Clicking on it scrolls smoothly to the bottom and hides the button.
-     *
-     * When disabled(`false`), the users must manually scroll back down to see the latest messages/responses.
-     *
-     * @type {boolean}
-     * @default true
-     */
-    enableScrollToBottom?: boolean;
-
-    /**
-     * Specifies the template for the footer in the AIAssistView component.
-     * Defines the content or layout used to render the footer. Can be a string or a function.
-     *
-     * {% codeBlock src='ai-assistview/footerTemplate/index.md' %}{% endcodeBlock %}
-     *
-     * @default ''
-     * @angularType string | object
-     * @reactType string | function | JSX.Element
-     * @vueType string | function
-     * @aspType string
-     */
-    footerTemplate?: string | Function;
-
-    /**
-     * Specifies the template for rendering prompt items in the AIAssistView component.
-     * Defines the content or layout used to render prompt items, and can be either a string or a function.
-     * The template context includes prompt text and toolbar items.
-     *
-     * {% codeBlock src='ai-assistview/promptItemTemplate/index.md' %}{% endcodeBlock %}
-     *
-     * @default ''
-     * @angularType string | object
-     * @reactType string | function | JSX.Element
-     * @vueType string | function
-     * @aspType string
-     */
-    promptItemTemplate?: string | Function;
-
-    /**
-     * Specifies the template for rendering response items in the AIAssistView component.
-     * Defines the content or layout used to render response items, and can be either a string or a function.
-     * The template context includes the prompt text, response text, and toolbar items.
-     *
-     * {% codeBlock src='ai-assistview/responseItemTemplate/index.md' %}{% endcodeBlock %}
-     *
-     * @default ''
-     * @angularType string | object
-     * @reactType string | function | JSX.Element
-     * @vueType string | function
-     * @aspType string
-     */
-    responseItemTemplate?: string | Function;
-
-    /**
-     * Specifies the template for rendering prompt suggestion items in the AIAssistView component.
-     * Defines the content or layout used to render prompt suggestion items, and can be either a string or a function.
-     * The template context includes the index and suggestion text.
-     *
-     * {% codeBlock src='ai-assistview/suggestionItemTemplate/index.md' %}{% endcodeBlock %}
+     * Specifies the template for each prompt suggestion shown when the conversation is empty.
+     * A string (element id or markup) or a function. The template context is `{ index, promptSuggestion }`,
+     * where `promptSuggestion` is the suggestion text (an object's `label`, or the string item).
+     * When set, it replaces the built-in suggestion button content; choosing an item still sends that suggestion.
      *
      * @default ''
      * @angularType string | object
@@ -790,10 +1053,367 @@ export interface AIAssistViewModel extends AIAssistBaseModel{
     promptSuggestionItemTemplate?: string | Function;
 
     /**
-     * Specifies the template for the banner in the AIAssistView component.
-     * Represents the content or layout used to render the banner. Can be a string or a function.
+     * Specifies the signed-in user.
      *
-     * {% codeBlock src='ai-assistview/bannerTemplate/index.md' %}{% endcodeBlock %}
+     * @default null
+     */
+    user?: AssistUserModel;
+
+    /**
+     * Specifies the assistant name.
+     *
+     * @default 'Assistant'
+     */
+    assistantName?: string;
+
+    /**
+     * Specifies the assistant's icon in the sidebar, popup header, response avatars and Skills & connectors view:
+     * an image URL (http(s), `data:image/`, `blob:` or a path such as `./logo.svg`) or icon CSS classes such as
+     * `e-icons e-assist-ai-chat`. When empty, the default icon is shown.
+     *
+     * @default ''
+     */
+    assistantIcon?: string;
+
+    /**
+     * Specifies the id of the selected model (updated when the user picks another model).
+     *
+     * @default ''
+     */
+    selectedModel?: string;
+
+    /**
+     * Specifies the layout: 'Full' (conversation panel, header and conversation), 'Embedded' (conversation only) or 'Modal' (launcher button and popup).
+     *
+     * @default 'Full'
+     */
+    layout?: string;
+
+    /**
+     * Specifies the color scheme: 'Light', 'Dark' or 'System'. An ancestor `.e-dark-mode` also selects dark.
+     *
+     * @default 'Light'
+     */
+    colorScheme?: string;
+
+    /**
+     * Specifies the width.
+     *
+     * @type {string | number}
+     * @default '100%'
+     * @aspType string
+     */
+    width?: string | number;
+
+    /**
+     * Specifies the height.
+     *
+     * @type {string | number}
+     * @default '100%'
+     * @aspType string
+     */
+    height?: string | number;
+
+    /**
+     * Specifies extra CSS classes on the root element.
+     *
+     * @default ''
+     */
+    cssClass?: string;
+
+    /**
+     * Specifies the current text of the prompt input.
+     * A value set before render, or assigned later, is written into the input with the caret at the end.
+     * Typing updates this property, and sending the prompt clears it.
+     *
+     * @default ''
+     */
+    prompt?: string;
+
+    /**
+     * Specifies the placeholder of the prompt input. Empty shows the localized default (`composer.placeholder`, "Ask anything...").
+     *
+     * @default 'Ask anything...'
+     */
+    promptPlaceholder?: string;
+
+    /**
+     * Specifies whether a button that clears the prompt input is shown beside Send.
+     * It appears only while the prompt has text, and hides again when the prompt is empty.
+     * Hidden when `footerTemplate` replaces the composer.
+     *
+     * @default false
+     */
+    showClearButton?: boolean;
+
+    /**
+     * Specifies the template that replaces the prompt composer (the input, toolbar and send button).
+     * A string (element id or markup) or a function. The template context is empty.
+     * The host reads and sends the prompt itself (for example with `executePrompt`).
+     *
+     * @default ''
+     * @angularType string | object
+     * @reactType string | function | JSX.Element
+     * @vueType string | function
+     * @aspType string
+     */
+    footerTemplate?: string | Function;
+
+    /**
+     * Specifies the longest prompt (characters) that can be sent. Longer text shows a message and Send stays disabled.
+     * 0 uses the server's limit (`limits.promptMaxChars`), or 32000.
+     *
+     * @default 0
+     */
+    promptMaxLength?: number;
+
+    /**
+     * Specifies whether the conversation history panel (new chat, search and the list of conversations) is shown.
+     *
+     * @default false
+     */
+    showConversationHistory?: boolean;
+
+    /**
+     * Specifies whether the header with the conversation title and actions is shown.
+     * The title opens the Pin, Rename, Archive and Delete menu only when `showConversationHistory` is enabled and the
+     * layout is `Full`; otherwise it is plain text.
+     *
+     * @default true
+     */
+    showHeader?: boolean;
+
+    /**
+     * Specifies whether the assistant avatar is shown next to responses.
+     *
+     * @default true
+     */
+    showResponseAvatar?: boolean;
+
+    /**
+     * Specifies whether the model's reasoning summary is shown above the answer.
+     *
+     * @default true
+     */
+    showReasoning?: boolean;
+
+    /**
+     * Specifies whether tool calls (web search, functions) are shown as cards in the response.
+     *
+     * @default true
+     */
+    showToolCalls?: boolean;
+
+    /**
+     * Specifies whether `[n]` source references in responses render as citation chips.
+     *
+     * @default true
+     */
+    showCitations?: boolean;
+
+    /**
+     * Specifies whether follow-up suggestions are shown after a response.
+     *
+     * @default true
+     */
+    showFollowUpSuggestions?: boolean;
+
+    /**
+     * Specifies whether the response duration and token usage details are shown under each response.
+     *
+     * @default true
+     */
+    showResponseMetrics?: boolean;
+
+    /**
+     * Specifies whether the prompt input shows how much of the model's context window the conversation uses
+     * (`enable`, default `true`), and the thresholds of that indicator.
+     *
+     * @default {}
+     */
+    contextWindowSettings?: ContextWindowSettingsModel;
+
+    /**
+     * Specifies whether the browser tab title signals a response that completes while the page is hidden.
+     *
+     * @default true
+     */
+    notifyOnBackgroundCompletion?: boolean;
+
+    /**
+     * Specifies whether users can rate responses (good / bad, with reasons).
+     *
+     * @default true
+     */
+    enableFeedback?: boolean;
+
+    /**
+     * Specifies whether the disclaimer is shown under the prompt input.
+     *
+     * @default true
+     */
+    showDisclaimer?: boolean;
+
+    /**
+     * Specifies whether a conversation can be exported as Markdown or JSON from the header.
+     *
+     * @default true
+     */
+    allowConversationExport?: boolean;
+
+    /**
+     * Specifies whether users can start a temporary conversation that is not saved.
+     *
+     * @default true
+     */
+    allowTemporaryChat?: boolean;
+
+    /**
+     * Specifies the CSS class for the prompter avatar in the AIAssistView component. Allows custom styling for the prompt avatar.
+     *
+     * @type {string}
+     * @default null
+     */
+    promptIconCss?: string;
+
+    /**
+     * Specifies whether responses render while they stream. When false, a response appears when it completes.
+     *
+     * @default true
+     */
+    enableStreaming?: boolean;
+
+    /**
+     * Specifies whether the toolbars of earlier messages stay hidden until hovered or focused.
+     *
+     * @default true
+     */
+    autoHideMessageToolbar?: boolean;
+
+    /**
+     * Specifies whether card numbers, keys and secrets in prompts are redacted before sending.
+     *
+     * @default true
+     */
+    redactSensitiveData?: boolean;
+
+    /**
+     * Specifies whether opening a link to another site asks for confirmation.
+     *
+     * @default true
+     */
+    confirmExternalLinks?: boolean;
+
+    /**
+     * Specifies whether files can be attached to prompts (button, paste or drop).
+     *
+     * @default true
+     */
+    enableAttachments?: boolean;
+
+    /**
+     * Specifies whether to show a scroll-to-bottom indicator (typically a floating icon/button) when the user has scrolled up away from the latest message in the AI AssistView.
+     *
+     * By default, when enabled (`true`), the button appears automatically when the scroll position is not at the bottom. Clicking on it scrolls smoothly to the bottom and hides the button.
+     *
+     * When disabled (`false`), the users must manually scroll back down to see the latest messages/responses.
+     *
+     * @type {boolean}
+     * @default true
+     */
+    enableScrollToBottom?: boolean;
+
+    /**
+     * Specifies the disclaimer text. Empty uses the default string.
+     *
+     * @default ''
+     */
+    disclaimerContent?: string;
+
+    /**
+     * Specifies attachment settings.
+     *
+     * @default {}
+     */
+    attachmentSettings?: AttachmentSettingsModel;
+
+    /**
+     * Specifies speech-to-text (dictation) settings. `enable` shows the composer microphone.
+     *
+     * @default { enable: true }
+     */
+    speechToTextSettings?: SpeechToTextSettingsModel;
+
+    /**
+     * Specifies read-aloud (text-to-speech) settings.
+     *
+     * @default {}
+     */
+    textToSpeechSettings?: TextToSpeechSettingsModel;
+
+    /**
+     * Specifies the settings of the prompt footer toolbar: its position, custom items and click event.
+     *
+     * @type {FooterToolbarSettingsModel}
+     * @default { toolbarPosition: 'Bottom', items: [] }
+     */
+    footerToolbarSettings?: FooterToolbarSettingsModel;
+
+    /**
+     * Specifies the settings for the response toolbar in the AIAssistView component.
+     * Represents the configuration for the toolbar associated with response items.
+     * Omit `items` to keep the default response actions. An `items` collection, including an empty one,
+     * renders only those items. A custom item whose `iconCss` matches a default icon (`e-icons e-assist-copy`,
+     * `e-icons e-assist-audio`) keeps that default action. `itemClicked` can set `cancel` to stop it.
+     *
+     * {% codeBlock src='ai-assistview/responseToolbarSettings/index.md' %}{% endcodeBlock %}
+     *
+     * @default []
+     */
+    responseToolbarSettings?: ResponseToolbarSettingsModel;
+
+    /**
+     * Specifies the settings for the prompt toolbar in the AIAssistView component.
+     * Represents the configuration for the toolbar associated with prompt items.
+     * Omit `items` to keep the default prompt actions. An `items` collection, including an empty one,
+     * renders only those items. A custom item whose `iconCss` matches a default icon (`e-icons e-assist-copy`,
+     * `e-icons e-assist-edit`) keeps that default action. `itemClicked` can set `cancel` to stop it.
+     *
+     * {% codeBlock src='ai-assistview/promptToolbarSettings/index.md' %}{% endcodeBlock %}
+     *
+     * @default null
+     */
+    promptToolbarSettings?: PromptToolbarSettingsModel;
+
+    /**
+     * Specifies the toolbar items and the click handler.
+     * Omit `items` to keep the default header actions, including when only
+     * `itemClicked` is set. An `items` collection, including an empty one, renders only those items.
+     * A custom item whose `iconCss` matches a default icon (`e-icons e-export`,
+     * `e-icons e-expand`) keeps that default action. The same default icon is rendered once.
+     *
+     * @default {}
+     */
+    toolbarSettings?: ToolbarSettingsModel;
+
+    /**
+     * Specifies custom views listed in the conversation history panel.
+     *
+     * @default []
+     */
+    views?: AssistViewModel[];
+
+    /**
+     * Specifies the active view: 0 is the conversation, 1… are `views`.
+     *
+     * @type {number}
+     * @aspType int
+     * @default 0
+     */
+    activeView?: number;
+
+    /**
+     * Specifies the welcome template shown in an empty conversation (replaces the greeting and hint).
      *
      * @default ''
      * @angularType string | object
@@ -804,8 +1424,7 @@ export interface AIAssistViewModel extends AIAssistBaseModel{
     bannerTemplate?: string | Function;
 
     /**
-     * Specifies the content template for rendering the thinking block item.
-     * Can be a string or function template to customize the block's HTML structure.
+     * Specifies the prompt bubble template. Context: `{ message, prompt }`.
      *
      * @default ''
      * @angularType string | object
@@ -813,11 +1432,10 @@ export interface AIAssistViewModel extends AIAssistBaseModel{
      * @vueType string | function
      * @aspType string
      */
-    blockTemplate?: string | Function;
+    promptItemTemplate?: string | Function;
 
     /**
-     * Specifies the content template for rendering the stage item.
-     * Can be a string or function template to customize the stage display.
+     * Specifies the response body template. Context: `{ message, response, running }`.
      *
      * @default ''
      * @angularType string | object
@@ -825,102 +1443,387 @@ export interface AIAssistViewModel extends AIAssistBaseModel{
      * @vueType string | function
      * @aspType string
      */
-    itemTemplate?: string | Function;
+    responseItemTemplate?: string | Function;
 
     /**
-     * Specifies a custom template for rendering the response animation (skeleton/loading) state
-     * while a response is being generated in the AIAssistView component.
-     * Accepts a string or function to define the HTML structure or rendering logic for the loading
-     * experience (e.g., shimmer placeholders, typing indicators, custom structured blocks).
-     * The template context includes the loading state, the current thinking-step index (if applicable),
-     * and any partial/streamed content available at the time of rendering.
-     * If not provided, the component falls back to its default skeleton animation.
+     * Specifies the waiting template shown before the first part of a running response.
+     * Context: `{ message, running: true }`. When empty, or when the template returns no nodes or throws,
+     * the built-in pulse indicator is shown. While waiting, this template is shown even if `responseItemTemplate` is set.
+     * After the first part, `responseItemTemplate` replaces the body.
      *
      * @default ''
-     * @angularType string | object
-     * @reactType string | function | JSX.Element
-     * @vueType string | function
      * @aspType string
      */
     responseAnimationTemplate?: string | Function;
 
     /**
-     * Event triggered when a prompt request is made in the AIAssistView component.
-     * Provides details about the prompt request, including whether it should be cancelled, the prompt text, output, and toolbar items.
+     * Specifies custom renderers for tool results, keyed by `connector.tool` (for example `weather.get_weather`). Context: `{ part, message, result }`.
+     *
+     * @default null
+     */
+    toolResultTemplates?: { [serverTool: string]: string | Function };
+
+    /**
+     * Specifies how KaTeX and Mermaid are loaded (defaults: AMD `require` or globals).
+     *
+     * @default null
+     */
+    libraryLoaders?: Loaders;
+
+    /**
+     * Specifies functions the server can ask the browser to run (frontend actions).
+     *
+     * @default null
+     */
+    clientActions?: { [name: string]: ActionHandler };
+
+    /**
+     * Specifies the agents of multi-agent responses (`{ id, name, description, glyph, color }`): agent runs and handoffs show
+     * their name and badge.
+     *
+     * @default []
+     */
+    agents?: Info[];
+
+    /**
+     * Specifies agent mode: `enable` shows the mode button, `customAgents` fills the menu, and `selectedMode` is
+     * `InteractionMode` or a custom agent name. When `enable` is false the button is hidden. Plan and Agent still
+     * offer the plan function.
+     *
+     * @default { enable: false, customAgents: [], selectedMode: InteractionMode.Agent }
+     */
+    agentModeSettings?: AgentModeSettingsModel;
+
+    /**
+     * Specifies whether messages sent while a response runs wait in a queue and are sent when it completes. When false,
+     * sending waits until the response finishes.
+     *
+     * @default true
+     */
+    allowMessageQueue?: boolean;
+
+    /**
+     * Specifies whether users can edit the arguments of a tool call before they approve it.
+     *
+     * @default true
+     */
+    allowToolArgumentEditing?: boolean;
+
+    /**
+     * Specifies whether users can branch a conversation into a new one (Branch in new chat) and list its branches.
+     *
+     * @default true
+     */
+    allowConversationBranching?: boolean;
+
+    /**
+     * Specifies voice mode settings. `enable` shows the voice mode button in the prompt input.
+     *
+     * @default {}
+     */
+    voiceSettings?: VoiceSettingsModel;
+
+    /**
+     * Specifies token and cost limits per response and per conversation.
+     *
+     * @default {}
+     */
+    budgetSettings?: BudgetSettingsModel;
+
+    /**
+     * Specifies whether the progress of the current plan stays visible above the prompt input.
+     *
+     * @default true
+     */
+    showPlanProgress?: boolean;
+
+    /**
+     * Specifies whether checkpoints are shown in responses with Restore.
+     *
+     * @default false
+     */
+    showCheckpoints?: boolean;
+
+    /**
+     * Specifies renderers for generated interfaces of your own types, keyed by `UiSpec.type`. Context: `{ part, message, spec, data }`.
+     * Buttons in the template with `data-assist-action="ui-action"` and `data-action="<id>"` answer the interface.
+     *
+     * @default null
+     */
+    uiTemplates?: { [type: string]: string | Function };
+
+    /**
+     * Specifies whether a system notification is shown when a response completes or needs input while the page is hidden
+     * (the browser asks for permission on the first prompt).
+     *
+     * @default false
+     */
+    enableSystemNotifications?: boolean;
+
+    /**
+     * Fires when a prompt is sent and neither `provider` nor `serverUrl` is set; answer with `addPromptResponse`.
      *
      * @event promptRequest
      */
     promptRequest?: EmitType<PromptRequestEventArgs>;
 
     /**
-     * Event triggered when the prompt text changed in the AIAssistView component.
+     * Fires when the user changes the prompt input text.
      *
-     * @event 'promptChanged'
+     * @event promptChanged
      */
     promptChanged?: EmitType<PromptChangedEventArgs>;
 
     /**
-     * Triggers when the 'Stop Responding' button is clicked while a prompt request is in progress.
-     * This event allows users to handle stopping the response generation and update the UI accordingly.
+     * Fires before the component sends a file to `attachmentSettings.saveUrl`.
+     * Cancel the event to stop the upload or add custom headers and form data.
+     *
+     * @param {BeforeAttachmentUploadEventArgs} args - Contains the file and mutable upload options.
+     * @event beforeAttachmentUpload
+     */
+    beforeAttachmentUpload?: EmitType<BeforeAttachmentUploadEventArgs>;
+
+    /**
+     * Fires after an attachment is uploaded successfully to `attachmentSettings.saveUrl`.
+     * The arguments contain `file`, `operation`, `statusText` (`'File uploaded successfully'`), `fileId`, `e`, and `response`.
+     * The `response` contains `statusCode`, `headers`, `readyState`, `statusText`, `withCredentials`, and `response`.
+     *
+     * @param {Object} args - Contains the uploaded file, the response event, and the operation result.
+     * @event attachmentUploadSuccess
+     */
+    attachmentUploadSuccess?: EmitType<object>;
+
+    /**
+     * Fires when an upload to `attachmentSettings.saveUrl` fails.
+     * The arguments contain `file`, `operation`, `statusText` (`'File failed to upload'`), `error`, `e`, and `response`.
+     * The `response` contains `statusCode`, `headers`, `readyState`, `statusText`, `withCredentials`, and `response`.
+     *
+     * @param {Object} args - Contains the failed file, the response event, and the error details.
+     * @event attachmentUploadFailure
+     */
+    attachmentUploadFailure?: EmitType<object>;
+
+    /**
+     * Fires before the component removes an attachment from the composer.
+     * Cancel the event to keep it or add custom headers and form data to the removal request.
+     *
+     * @param {AttachmentRemovingEventArgs} args - Contains the attachment and mutable removal options.
+     * @event attachmentRemoving
+     */
+    attachmentRemoving?: EmitType<AttachmentRemovingEventArgs>;
+
+    /**
+     * Fires after the configured `attachmentSettings.removeUrl` request completes, whether it succeeds or fails.
+     * The arguments contain `file`, `fileId`, `operation`, `statusText` (`'File removed successfully'` or `'Unable to remove file'`), `e`, `event`, and `response`.
+     * The `response` contains `statusCode`, `headers`, `readyState`, `statusText`, `withCredentials`, and `response`.
+     *
+     * @param {Object} args - Contains the removed file, the response event, and the operation result.
+     * @event attachmentRemoved
+     */
+    attachmentRemoved?: EmitType<object>;
+
+    /**
+     * Fires when the user sends a message.
+     *
+     * @event messageSend
+     */
+    messageSend?: EmitType<AssistMessageSendEventArgs>;
+
+    /**
+     * Fires when a response starts.
+     *
+     * @event responseStart
+     */
+    responseStart?: EmitType<ResponseEventArgs>;
+
+    /**
+     * Fires when a response completes.
+     *
+     * @event responseComplete
+     */
+    responseComplete?: EmitType<ResponseEventArgs>;
+
+    /**
+     * Fires when the user stops a response.
      *
      * @event stopRespondingClick
      */
     stopRespondingClick?: EmitType<StopRespondingEventArgs>;
 
     /**
-     * Event triggered before an attachment upload is initiated.
-     * Provides details about the file to be uploaded.
+     * Fires when a response fails.
      *
-     * @event beforeAttachmentUpload
+     * @event responseError
      */
-    beforeAttachmentUpload?: EmitType<BeforeUploadEventArgs>;
+    responseError?: EmitType<ResponseEventArgs>;
 
     /**
-     * Event triggered on successful attachment upload.
-     * Provides details about the uploaded file.
+     * Fires for tool approval decisions.
      *
-     * @event attachmentUploadSuccess
+     * @event toolApproval
      */
-    attachmentUploadSuccess?: EmitType<object>;
+    toolApproval?: EmitType<AssistEventArgs>;
 
     /**
-     * Event triggered on attachment upload failure.
-     * Provides details about the failed file and error message.
+     * Fires when the user rates a response.
      *
-     * @event attachmentUploadFailure
+     * @event responseFeedback
      */
-    attachmentUploadFailure?: EmitType<object>;
+    responseFeedback?: EmitType<AssistEventArgs>;
 
     /**
-     * Event triggered when an attachment is removed.
-     * Provides details about the removed file.
+     * Fires when a conversation is created, opened, deleted, renamed, pinned or archived
+     * (`args.action`: `created`, `selected`, `deleted`, `renamed`, `pinned`, `archived`).
+     * Pin and archive also set `args.isPinned` and `args.isArchived`. Saving and clearing all
+     * conversations are not included; use `conversationSave` and `conversationsCleared`.
      *
-     * @event attachmentRemoved
+     * @event conversationChanged
      */
-    attachmentRemoved?: EmitType<object>;
+    conversationChanged?: EmitType<ConversationEventArgs>;
 
     /**
-     * Triggers when an uploaded file is being removed.
-     * Provides details about the file removal operation.
+     * Fires when a conversation is stored: after each prompt and answer, a rename, pin, archive or undo of a delete.
+     * `args.conversation` is the conversation in the `conversationHistory` shape, ready to save to your database.
      *
-     * @event attachmentRemoving
+     * @event conversationSave
      */
-    attachmentRemoving?: EmitType<RemovingEventArgs>;
+    conversationSave?: EmitType<ConversationEventArgs>;
 
     /**
-     * Event triggered when clickable thinking context item is clicked.
-     * Provides context item details and event information for custom handling.
+     * Fires when the user deletes all conversations.
      *
-     * @event editableContextClicked
+     * @event conversationsCleared
      */
-    editableContextClicked?: EmitType<EditableContextClickedEventArgs>;
+    conversationsCleared?: EmitType<Object>;
 
     /**
-     * Event triggered when a mention item is selected from the mention popup.
-     * Provides details about the selected mention item and allows the selection action to be canceled.
+     * Fires when the model changes.
+     *
+     * @event modelChange
+     */
+    modelChange?: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires when the user selects a built-in mode or a custom agent (`payload`: `threadId`, `agentMode`, `agentId`).
+     * Built-in ids are `agent`, `ask` and `plan`.
+     *
+     * @event agentModeChange
+     */
+    agentModeChange?: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires when the user answers or skips a clarifying question (`payload`: `questionId`, `selected`, `labels`, `text`, `skipped`).
+     *
+     * @event questionAnswered
+     */
+    questionAnswered?: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires when a plan is created, updated, approved, edited or rejected (`eventName`: `planUpdated` or `planDecision`).
+     *
+     * @event planChanged
+     */
+    planChanged?: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires when an agent run starts or ends, or the conversation is handed off
+     * (`eventName`: `agentStarted`, `agentCompleted` or `agentHandoff`).
+     *
+     * @event agentActivity
+     */
+    agentActivity?: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires when the user chooses an action of a generated card or form. Set `cancel` to handle it yourself.
+     *
+     * @event uiAction
+     */
+    uiAction?: EmitType<UiActionEventArgs>;
+
+    /**
+     * Fires when the user accepts or rejects a proposed change (`payload`: `messageId`, `diffId`, `accepted`, `path`).
+     *
+     * @event diffDecision
+     */
+    diffDecision?: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires before a checkpoint is restored. Undo your changes here (or in `provider.restoreCheckpoint`); set `cancel` to keep them.
+     *
+     * @event checkpointRestore
+     */
+    checkpointRestore?: EmitType<CheckpointRestoreEventArgs>;
+
+    /**
+     * Fires when a conversation is branched into a new one.
+     *
+     * @event conversationForked
+     */
+    conversationForked?: EmitType<ConversationEventArgs>;
+
+    /**
+     * Fires when a message is queued while a response runs (`payload`: `queueId`, `text`, `position`).
+     *
+     * @event messageQueued
+     */
+    messageQueued?: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires when the user sends a message to the running response (your own backend only; without a handler such messages are queued).
+     *
+     * @event steerRequest
+     */
+    steerRequest?: EmitType<SteerRequestEventArgs>;
+
+    /**
+     * Fires when a token or cost limit is reached (`payload`: `scope` `response` or `conversation`, `kind`, `used`, `limit`).
+     *
+     * @event budgetExceeded
+     */
+    budgetExceeded?: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires when voice mode starts or ends (`payload.active`).
+     *
+     * @event voiceModeChange
+     */
+    voiceModeChange?: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires when another view is shown: the conversation, Skills & connectors or a custom view (from the
+     * conversation history panel, a new chat, a selected conversation or `activeView`). `activeView` is already updated.
+     *
+     * @event viewChange
+     */
+    viewChange?: EmitType<ViewChangeEventArgs>;
+
+    /**
+     * Fires when the user adds a remote MCP server (`allowCustomConnectors`) and the provider has no `connect` method (no
+     * provider, or one without MCP sign-in). The connector is listed with `args.status` unless `args.cancel` is set.
+     *
+     * @event customConnectorAdd
+     */
+    customConnectorAdd?: EmitType<CustomConnectorAddEventArgs>;
+
+    /**
+     * Fires for every runtime event.
+     *
+     * @event assistEvent
+     */
+    assistEvent?: EmitType<AssistEventArgs>;
+
+    /**
+     * Fires after the control renders.
+     *
+     * @event created
+     */
+    created?: EmitType<Event>;
+
+    /**
+     * Triggers when a skill, tool or connector mention is selected. Set `cancel` to `true` to stop the selection.
      *
      * @event mentionSelect
      */
-    mentionSelect?: EmitType<AssistMentionSelectEventArgs>;
+    mentionSelect?: EmitType<MentionSelectEventArgs>;
 
 }

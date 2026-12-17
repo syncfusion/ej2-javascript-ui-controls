@@ -14,6 +14,7 @@
  * Number of thumbnails kept mounted above and below the visible range.
  *
  * @internal
+ * @private
  */
 export const THUMB_VIRTUALIZATION_OVERSCAN: number = 2;
 
@@ -22,6 +23,7 @@ export const THUMB_VIRTUALIZATION_OVERSCAN: number = 2;
  * always on: any presentation mounts only the visible window plus overscan.
  *
  * @internal
+ * @private
  */
 export const THUMB_VIRTUALIZATION_MIN_SLIDES: number = 1;
 
@@ -30,6 +32,7 @@ export const THUMB_VIRTUALIZATION_MIN_SLIDES: number = 1;
  * (collapsed panel, detached host).
  *
  * @internal
+ * @private
  */
 export const THUMB_VIRTUALIZATION_FALLBACK_VIEWPORT_PX: number = 600;
 
@@ -37,6 +40,7 @@ export const THUMB_VIRTUALIZATION_FALLBACK_VIEWPORT_PX: number = 600;
  * Inputs of {@link computeThumbnailWindow}.
  *
  * @internal
+ * @private
  */
 export interface ThumbnailWindowOptions {
     /** Total number of slides. */
@@ -60,6 +64,7 @@ export interface ThumbnailWindowOptions {
  * `start > end` denotes an empty window.
  *
  * @internal
+ * @private
  */
 export interface ThumbnailWindow {
     /** First mounted slide index (0-based). */
@@ -78,6 +83,7 @@ export interface ThumbnailWindow {
  * @returns {ThumbnailWindow} Inclusive mounted range, empty when there are no slides
  *
  * @internal
+ * @private
  */
 export function computeThumbnailWindow(options: ThumbnailWindowOptions): ThumbnailWindow {
     const count: number = Math.max(0, Math.floor(options.count));
@@ -103,6 +109,7 @@ export function computeThumbnailWindow(options: ThumbnailWindowOptions): Thumbna
  * View lifecycle the manager drives; implemented by the thumbnail panel.
  *
  * @internal
+ * @private
  */
 export interface ThumbnailVirtualizationDelegate {
     /**
@@ -139,6 +146,7 @@ export interface ThumbnailVirtualizationDelegate {
  * @constructor
  *
  * @internal
+ * @private
  */
 export class ThumbnailVirtualizationManager {
     private readonly list: HTMLElement;

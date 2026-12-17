@@ -1,6 +1,6 @@
 import { removeChildElements, refreshCanvasBarcode, exportAsImage } from '../barcode/utility/barcode-util';
-import { Complex, Property, Component, INotifyPropertyChanged, L10n, Event, EmitType, ModuleDeclaration } from '@syncfusion/ej2-base';
-import { ErrorCorrectionLevel, QRCodeVersion, RenderingMode, BarcodeEvent, BarcodeExportType } from '../barcode/enum/enum';
+import { Complex, Property, Component, INotifyPropertyChanged, L10n, Event, EmitType } from '@syncfusion/ej2-base';
+import { ErrorCorrectionLevel, QRCodeVersion, RenderingMode, BarcodeSizeMode, BarcodeEvent, BarcodeExportType } from '../barcode/enum/enum';
 import { DisplayTextModel } from '../barcode/primitives/displaytext-model';
 import { MarginModel } from '../barcode/primitives/margin-model';
 import { DisplayText } from '../barcode/primitives/displaytext';
@@ -12,9 +12,6 @@ import { Gs1QRCode } from './gs1-qr-code';
 import { ValidateEvent } from '../barcode';
 import { QRCodeLogo } from '../barcode/primitives/icon';
 import { QRCodeLogoModel } from '../barcode/primitives/icon-model';
-import { WebMcpBarcode, WebMcpBarcodeSettings } from '../barcode/integrations/webmcp-adapter';
-import { WebMcpBarcodeSettingsModel } from '../barcode/integrations/webmcp-adapter-model';
-import { WebMcpToolExecuteEventArgs, WebMcpTool } from '../barcode/rendering/canvas-interface';
 
 /**
  * Represents the Qrcode control
@@ -31,7 +28,11 @@ export class QRCodeGenerator extends Component<HTMLElement> implements INotifyPr
      */
     constructor(options?: QRCodeGeneratorModel, element?: HTMLElement | string) {
         super(options, <HTMLElement | string>element);
+        this.isXDimensionExplicit = !!options && options.xDimension !== undefined && options.xDimension !== null;
     }
+
+    /** Distinguishes a user supplied xDimension from the framework default. */
+    private isXDimensionExplicit: boolean = false;
 
     /**
      * Defines the height of the QR code model.
@@ -70,10 +71,24 @@ export class QRCodeGenerator extends Component<HTMLElement> implements INotifyPr
 
     /**
      * Defines the xDimension of the QR code model.
+     * Defaults to 1. Sizing applies only when both `sizeMode` and `xDimension` are explicitly set; otherwise the legacy rendering is used.
      *
      */
     @Property(1)
     public xDimension: number;
+
+    /**
+     * Defines how the QR code is sized to the component bounds.
+     * * Fit - keeps the symbol inside the available drawing area; the configured
+     *   `xDimension` is used when it fits, otherwise it is reduced to the largest
+     *   whole-pixel value that fits (never enlarged).
+     * * XDimension - always uses the configured `xDimension`; the symbol size
+     *   derives from the module count and may exceed the drawing area.
+     *
+     * Applies only together with an explicit `xDimension`; otherwise the legacy rendering is used.
+     */
+    @Property()
+    public sizeMode: BarcodeSizeMode;
 
     /**
      * Defines the error correction level of the QR code.
@@ -165,42 +180,6 @@ export class QRCodeGenerator extends Component<HTMLElement> implements INotifyPr
     @Property(undefined)
     public value: string;
 
-    /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     * When set to `true`, the component provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the component context.
-     *
-     * @default false
-     */
-    @Property(false)
-    public enableWebMcp: boolean;
-
-    /**
-     * Configures WebMCP tool registration and exposure settings.
-     * When set, tools are automatically registered with the provided configuration.
-     *
-     * @default undefined
-     */
-    @Complex<WebMcpBarcodeSettingsModel>({}, WebMcpBarcodeSettings)
-    public webMcpSettings: WebMcpBarcodeSettingsModel;
-
-    /**
-     * Triggers before a WebMCP tool execution begins.
-     * Set `args.cancel` to `true` to prevent the tool from running, or `args.showConfirmationDialog`
-     * to ask the user for confirmation first.
-     *
-     * @event
-     */
-    @Event()
-    public beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
-
-    /**
-     * `webMcpBarcodeModule` is used for WebMCP tool integration
-     *
-     * @private
-     */
-    public webMcpBarcodeModule: WebMcpBarcode;
-
     /** @private */
     public localeObj: L10n;
     /** @private */
@@ -226,7 +205,6 @@ export class QRCodeGenerator extends Component<HTMLElement> implements INotifyPr
 
         this.notify('initial-end', {});
         this.renderElements();
-        this.initWebMcp();
         this.renderComplete();
     }
 
@@ -249,7 +227,13 @@ export class QRCodeGenerator extends Component<HTMLElement> implements INotifyPr
             }
         }
         barCode.text = this.value;
-        barCode.XDimension = this.xDimension;
+        barCode.XDimension = this.isXDimensionExplicit ? this.xDimension : undefined;
+        barCode.SizeMode = this.sizeMode;
+        // XDimension mode requires a finite, positive xDimension.
+        if (!barCode.isValidXDimension()) {
+            this.triggerEvent(BarcodeEvent.invalid, 'Invalid xDimension');
+            return;
+        }
         barCode.mIsUserMentionedErrorCorrectionLevel = (this.errorCorrectionLevel !== undefined) ? true : false;
         barCode.mErrorCorrectionLevel = (this.errorCorrectionLevel !== undefined) ? this.errorCorrectionLevel : ErrorCorrectionLevel.Medium;
         barCode.version = (this.version !== undefined) ? this.version : undefined;
@@ -344,60 +328,6 @@ export class QRCodeGenerator extends Component<HTMLElement> implements INotifyPr
 
 
     /**
-     * Returns the WebMCP tool schemas for the given tool names.
-     * When `toolNames` is omitted, schemas for all available tools are returned.
-     *
-     * @param {string[]} toolNames - Optional: filter tool names. Omit to get all tools.
-     * @returns {WebMcpTool[]} - Array of tool schema objects matching the specified names
-     */
-    public getWebMcpTools(toolNames?: string[]): WebMcpTool[] {
-        const args: { toolNames?: string[], tools?: WebMcpTool[] } = { toolNames };
-        this.notify('getWebMcpTools', args);
-        return args.tools || [];
-    }
-
-    /**
-     * Registers WebMCP tools on document.modelContext for this component instance.
-     *
-     * @param {string} [prefix] - Optional: unique prefix for tool names. Defaults to the element `id`.
-     * @param {string[] | WebMcpTool[]} [tools] - Optional: allowlist of tool names or customized tool definitions.
-     * @param {string[]} [exposedTo] - Optional: list of allowed origins for cross-origin iframe access
-     * @returns {void}
-     */
-    public registerWebMcpTools(prefix?: string, tools?: string[] | WebMcpTool[], exposedTo?: string[]): void {
-        this.notify('registerWebMcpTools', { prefix, tools, exposedTo });
-    }
-
-    private initWebMcp(): void {
-        if (this.webMcpBarcodeModule) {
-            this.webMcpBarcodeModule.init(this);
-            const settings: WebMcpBarcodeSettingsModel = this.webMcpSettings || {};
-            this.webMcpBarcodeModule.registerTools({
-                prefix: settings.name || this.element.id,
-                tools: settings.tools,
-                exposedTo: settings.exposedTo
-            });
-        }
-    }
-
-    /**
-     * To provide the array of modules needed for control rendering
-     *
-     * @returns {ModuleDeclaration[]} To provide the array of modules needed for control rendering
-     * @private
-     */
-    public requiredModules(): ModuleDeclaration[] {
-        const modules: ModuleDeclaration[] = [];
-        if (this.enableWebMcp) {
-            modules.push({
-                member: 'WebMcpBarcode',
-                args: [this]
-            });
-        }
-        return modules;
-    }
-
-    /**
      * It is used to destroy the Barcode component.
      *
      * @function destroy
@@ -449,6 +379,9 @@ export class QRCodeGenerator extends Component<HTMLElement> implements INotifyPr
 
     // eslint-disable-next-line
     public onPropertyChanged(newProp: QRCodeGeneratorModel, oldProp: QRCodeGeneratorModel): void {
+        if (newProp.xDimension !== undefined && newProp.xDimension !== null) {
+            this.isXDimensionExplicit = true;
+        }
         let width: number | string;
         let height: number | string;
         if (this.mode === 'Canvas' && newProp.mode !== 'Canvas') {
@@ -472,27 +405,6 @@ export class QRCodeGenerator extends Component<HTMLElement> implements INotifyPr
         }
         for (const prop of Object.keys(newProp)) {
             switch (prop) {
-            case 'enableWebMcp':
-                if (newProp.enableWebMcp && !this.webMcpBarcodeModule) {
-                    // Enabling WebMCP at runtime: manually instantiate and initialize the module
-                    this.webMcpBarcodeModule = new WebMcpBarcode(this);
-                    this.initWebMcp();
-                } else if (!newProp.enableWebMcp && this.webMcpBarcodeModule) {
-                    // Disabling WebMCP at runtime: unregister tools and destroy the module
-                    this.webMcpBarcodeModule.unregisterTools();
-                    this.webMcpBarcodeModule.destroy();
-                    this.webMcpBarcodeModule = null;
-                }
-                break;
-            case 'webMcpSettings':
-                if (this.webMcpBarcodeModule) {
-                    this.webMcpBarcodeModule.registerTools({
-                        prefix: this.webMcpSettings.name || this.element.id,
-                        tools: this.webMcpSettings.tools,
-                        exposedTo: this.webMcpSettings.exposedTo
-                    });
-                }
-                break;
             case 'width':
                 this.element.style.width = this.getElementSize(width);
                 this.barcodeCanvas.setAttribute('width', String(this.element.offsetWidth));

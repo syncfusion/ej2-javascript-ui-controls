@@ -17,10 +17,10 @@ import { EntityType } from '../document/entity-type';
 import { LocaleIDs, localeIdFromBcp47, localeIdToBcp47 } from '../document/locale-ids';
 import { ParagraphItemCollection, ParagraphItemCollectionHost } from '../document/paragraph-item-collection';
 import { ParagraphItem, ParagraphItemOwner } from '../document/paragraph-item';
+import { Revision } from '../revisions/collection';
 import {
     FeatureRunParagraphItem,
     OpaqueParagraphItem,
-    serializeTextRange,
     serializeParagraphItems,
     TextRange,
     parseTextRangeGroup,
@@ -43,17 +43,20 @@ import { BodyBlockParseContext } from '../../core/registry/block-handlers';
 import { serializeFeatureInline, tryParseFeatureInline } from '../../core/registry/inline-handlers';
 import { NamespaceDeclaration, OpenXmlAttribute, OpenXmlChild, OpenXmlElement } from '../../core/xml/index';
 import { enumValues } from '../../core/compat/object-compat';
+
 const CONTENT_CONTROLS: FeatureId = featureId('content-controls');
 /**
- * @private
  * [MS-DOCX] WordprocessingML 2010 extension namespace
  * (`http://schemas.microsoft.com/office/word/2010/wordml`) — checkbox / `w14`.
+ *
+ * @private
  */
 export const WORDML_2010_NAMESPACE: string = 'http://schemas.microsoft.com/office/word/2010/wordml';
 /**
- * @private
  * [MS-DOCX] WordprocessingML 2012 extension namespace
  * (`http://schemas.microsoft.com/office/word/2012/wordml`) — appearance / color.
+ *
+ * @private
  */
 export const WORDML_2012_NAMESPACE: string = 'http://schemas.microsoft.com/office/word/2012/wordml';
 const W14_PREFIX: string = 'w14';
@@ -88,7 +91,22 @@ export enum ContentControlType {
     /** Specifies the date type. */
     Date = 'date',
     /** Specifies the check box type. */
-    CheckBox = 'checkbox'
+    CheckBox = 'checkbox',
+    /** Specifies the repeating section type (`w15:repeatingSection`). It is read from a document; it cannot be authored. */
+    RepeatingSection = 'repeatingSection'
+}
+/**
+ * Specifies the role of a content control inside a repeating section (DocIO `ContentRepeatingType`).
+ *
+ * @private
+ */
+export enum ContentRepeatingType {
+    /** The control is not part of a repeating section. */
+    None = 'none',
+    /** The control is a repeating section. */
+    RepeatingSection = 'repeatingSection',
+    /** The control is one item of a repeating section (`w15:repeatingSectionItem`). */
+    RepeatingSectionItem = 'repeatingSectionItem'
 }
 /**
  * Specifies the appearance of a content control.
@@ -365,12 +383,34 @@ export class ContentControlListItemCollection {
 /**
  * Custom XML data binding metadata from `w:sdtPr/w:dataBinding`.
  *
- * @private
+ * @public
  */
 export interface ContentControlDataBinding {
     readonly prefixMappings: string | undefined;
     readonly xpath: string;
     readonly storeItemID: string;
+    /**
+     * Returns a Boolean that represents whether the mapped content is WordML format or not.
+     *
+     * You can map WordML format or simple text, if data binding of content control supports WordML ("w:14:databinding" or "w:15:databinding" in file level).
+     * If true, then mapped content is WordML and preserved as text body item.
+     * If false, then mapped contents in not WordML and it is normal string or other.
+     *
+     * Runtime state (.NET `XmlMapping.IsWordML`): never written to the file (there is no standalone wire element); defaults to
+     * `false` and is not resolved here because the library does not evaluate the data store. The flag only classifies the binding
+     * for server conversion: a WordML mapping is skipped there instead of being sent as a normal Custom XML mapping, while the
+     * content control, its content and the original `w:dataBinding` attributes (kept for DOCX round trip) stay intact. It is
+     * preserved by `clone()`.
+     *
+     * @example
+     * ```ts
+     * const binding = control.contentControlProperties.dataBinding;
+     * if (binding !== undefined) { binding.isWordML = true; }
+     * ```
+     *
+     * @default false
+     */
+    isWordML: boolean;
 }
 /**
  * @private
@@ -414,7 +454,7 @@ function locksToWire(
  *
  * @public
  */
-export class ContentControlProperties {
+export class ContentControlProperties implements CharacterFormatHost {
     private tagValue: string | undefined;
     private titleValue: string | undefined;
     /**
@@ -432,6 +472,7 @@ export class ContentControlProperties {
      */
     private dataBindingValue: ContentControlDataBinding | undefined;
     private typeValue: ContentControlType | undefined;
+    private contentRepeatingTypeValue: ContentRepeatingType;
     private temporaryValue: boolean;
     private appearanceValue: ContentControlAppearance | undefined;
     private colorValue: Color | undefined;
@@ -449,6 +490,8 @@ export class ContentControlProperties {
     private readonly contentControlListItemsValue: ContentControlListItemCollection;
     private lastValueValue: string | undefined;
     private multilineValue: boolean | undefined;
+    private hasPlaceHolderTextValue: boolean;
+    private readonly characterFormatValue: CharacterFormat;
     /**
      * @private
      */
@@ -470,6 +513,7 @@ export class ContentControlProperties {
         readonly placeholderDocPart?: string;
         readonly dataBinding?: ContentControlDataBinding;
         readonly type?: ContentControlType;
+        readonly contentRepeatingType?: ContentRepeatingType;
         readonly temporary?: boolean;
         readonly appearance?: ContentControlAppearance;
         readonly color?: Color;
@@ -487,6 +531,8 @@ export class ContentControlProperties {
         readonly listItems?: ReadonlyArray<ContentControlListItem>;
         readonly lastValue?: string;
         readonly multiline?: boolean;
+        readonly hasPlaceHolderText?: boolean;
+        readonly characterFormat?: CharacterFormatSnapshot;
         readonly residualChildren?: ReadonlyArray<OpenXmlElement>;
         readonly leftoverAttributes?: ReadonlyArray<OpenXmlAttribute>;
         readonly namespaceDeclarations?: ReadonlyArray<NamespaceDeclaration>;
@@ -501,6 +547,7 @@ export class ContentControlProperties {
             readonly placeholderDocPart?: string;
             readonly dataBinding?: ContentControlDataBinding;
             readonly type?: ContentControlType;
+            readonly contentRepeatingType?: ContentRepeatingType;
             readonly temporary?: boolean;
             readonly appearance?: ContentControlAppearance;
             readonly color?: Color;
@@ -518,6 +565,8 @@ export class ContentControlProperties {
             readonly listItems?: ReadonlyArray<ContentControlListItem>;
             readonly lastValue?: string;
             readonly multiline?: boolean;
+            readonly hasPlaceHolderText?: boolean;
+            readonly characterFormat?: CharacterFormatSnapshot;
             readonly residualChildren?: ReadonlyArray<OpenXmlElement>;
             readonly leftoverAttributes?: ReadonlyArray<OpenXmlAttribute>;
             readonly namespaceDeclarations?: ReadonlyArray<NamespaceDeclaration>;
@@ -568,6 +617,12 @@ export class ContentControlProperties {
         this.contentControlListItemsValue = new ContentControlListItemCollection(src.listItems);
         this.lastValueValue = src.lastValue;
         this.multilineValue = src.multiline;
+        this.hasPlaceHolderTextValue = src.hasPlaceHolderText === true;
+        this.contentRepeatingTypeValue = src.contentRepeatingType !== undefined ? src.contentRepeatingType : ContentRepeatingType.None;
+        this.characterFormatValue = new CharacterFormat(this);
+        if (src.characterFormat !== undefined) {
+            this.characterFormatValue.hydrate(src.characterFormat);
+        }
         this.residualChildrenValue = src.residualChildren != null ? src.residualChildren : [];
         this.leftoverAttributesValue =
             src.leftoverAttributes != null ? src.leftoverAttributes : [];
@@ -582,10 +637,11 @@ export class ContentControlProperties {
         this.contentControlListItemsValue.bind(mark);
     }
     /**
+     * Bind owning control so property sets rebuild `sdtPr` on save.
+     *
      * @param {ContentControlPropertiesOwner} owner - The owner.
      * @returns {void} Nothing is returned.
      * @private
-     * Bind owning control so property sets rebuild `sdtPr` on save.
      */
     bindOwner(owner: ContentControlPropertiesOwner): void {
         this.owner = owner;
@@ -653,9 +709,10 @@ export class ContentControlProperties {
         this.markDirty();
     }
     /**
-     * @private
      * Numeric id (`w:sdtPr/w:id/@w:val`). Preserve-only identity from load or
      * author options — not a general post-create editing knob.
+     *
+     * @private
      */
     get id(): number | undefined {
         return this.idValue;
@@ -688,16 +745,18 @@ export class ContentControlProperties {
         this.markDirty();
     }
     /**
-     * @private
      * Combined ST_Lock wire value for serialize.
+     *
+     * @private
      */
     get lockWire(): LockWireValue | undefined {
         return locksToWire(this.lockContentControlValue, this.lockContentsValue);
     }
     /**
-     * @private
      * Placeholder document-part name
      * (`w:sdtPr/w:placeholder/w:docPart/@w:val`).
+     *
+     * @private
      */
     get placeholderDocPart(): string | undefined {
         return this.placeholderDocPartValue;
@@ -707,9 +766,10 @@ export class ContentControlProperties {
         this.markDirty();
     }
     /**
-     * @private
      * Custom XML data binding metadata. Detect/preserve only — never resolved
      * against a store or network; no public setter.
+     *
+     * @private
      */
     get dataBinding(): ContentControlDataBinding | undefined {
         return this.dataBindingValue;
@@ -726,6 +786,22 @@ export class ContentControlProperties {
         requireAuthorableType(value);
         this.typeValue = value;
         this.clearPayloadsForType(value);
+        this.markDirty();
+    }
+    /**
+     * Gets or sets the role of the control in a repeating section: `RepeatingSectionItem` for `w15:repeatingSectionItem`.
+     * A repeating section itself is also reported through {@link ContentControlProperties.type}.
+     *
+     * @private
+     */
+    get contentRepeatingType(): ContentRepeatingType {
+        if (this.contentRepeatingTypeValue !== ContentRepeatingType.None) {
+            return this.contentRepeatingTypeValue;
+        }
+        return this.typeValue === ContentControlType.RepeatingSection ? ContentRepeatingType.RepeatingSection : ContentRepeatingType.None;
+    }
+    set contentRepeatingType(value: ContentRepeatingType) {
+        this.contentRepeatingTypeValue = value;
         this.markDirty();
     }
     /**
@@ -962,20 +1038,53 @@ export class ContentControlProperties {
         this.markDirty();
     }
     /**
+     * Gets or sets a value indicating whether the placeholder text of the content control is displayed
+     * (`w:sdtPr/w:showingPlcHdr`). Defaults to `false`. .NET: `ContentControlProperties.HasPlaceHolderText`.
+     *
+     * @public
+     */
+    get hasPlaceHolderText(): boolean {
+        return this.hasPlaceHolderTextValue;
+    }
+    set hasPlaceHolderText(value: boolean) {
+        this.hasPlaceHolderTextValue = value === true;
+        this.markDirty();
+    }
+    /**
+     * Gets the character format of the content control (`w:sdtPr/w:rPr`).
+     * .NET: `ContentControlProperties.CharacterFormat`.
+     *
+     * @public
+     */
+    get characterFormat(): CharacterFormat {
+        return this.characterFormatValue;
+    }
+    /**
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    notifyCharacterFormatMutation(): void {
+        this.markDirty();
+    }
+    /**
      * @private
      * Unmodeled `sdtPr` children (including extra kind markers). */
     get residualChildren(): ReadonlyArray<OpenXmlElement> {
         return this.residualChildrenValue;
     }
     /**
+     * Leftover attributes on `sdtPr` itself.
+     *
      * @private
-     * Leftover attributes on `sdtPr` itself. */
+     */
     get leftoverAttributes(): ReadonlyArray<OpenXmlAttribute> {
         return this.leftoverAttributesValue;
     }
     /**
+     * Namespace declarations on `sdtPr`.
+     *
      * @private
-     * Namespace declarations on `sdtPr`. */
+     */
     get namespaceDeclarations(): ReadonlyArray<NamespaceDeclaration> {
         return this.namespaceDeclarationsValue;
     }
@@ -1016,7 +1125,7 @@ function parseStOnOff(raw: string | undefined): boolean | undefined {
     return undefined;
 }
 function parseDecimalId(raw: string | undefined): number | undefined {
-    if (raw === undefined || !/^\d+$/.test(raw)) {
+    if (raw === undefined || !/^-?\d+$/.test(raw)) {
         return undefined;
     }
     return Number.parseInt(raw, 10);
@@ -1059,7 +1168,7 @@ function parseDataBinding(element: OpenXmlElement): ContentControlDataBinding | 
         return undefined;
     }
     const prefixMappings: string = unqualifiedAttribute(element, 'prefixMappings');
-    return { prefixMappings, xpath, storeItemID };
+    return { prefixMappings, xpath, storeItemID, isWordML: false };
 }
 function nsAttr(namespaceUri: string, prefix: string, localName: string, value: string): OpenXmlAttribute {
     return { namespaceUri, localName, prefix, value };
@@ -1262,8 +1371,10 @@ function cloneContentControlProperties(source: ContentControlProperties): Conten
         lockContentControl: source.lockContentControl,
         lockContents: source.lockContents,
         placeholderDocPart: source.placeholderDocPart,
-        dataBinding: source.dataBinding,
+        dataBinding: source.dataBinding === undefined ? undefined : { ...source.dataBinding },
         type: source.type,
+        contentRepeatingType: source.contentRepeatingType === ContentRepeatingType.RepeatingSection
+            ? undefined : source.contentRepeatingType,
         temporary: source.temporary,
         appearance: source.appearance,
         color: source.color,
@@ -1280,7 +1391,13 @@ function cloneContentControlProperties(source: ContentControlProperties): Conten
         dateCalendarType: source.dateCalendarType,
         listItems: source.contentControlListItems.asReadonly(),
         lastValue: source.lastValue,
-        multiline: source.multiline
+        multiline: source.multiline,
+        hasPlaceHolderText: source.hasPlaceHolderText,
+        // clone() deep-copies the mutable records, so the snapshot is not shared with the source.
+        characterFormat: source.characterFormat.clone().snapshot(),
+        residualChildren: source.residualChildren,
+        leftoverAttributes: source.leftoverAttributes,
+        namespaceDeclarations: source.namespaceDeclarations
     });
     return cloned;
 }
@@ -1313,6 +1430,9 @@ function parseContentControlProperties(sdtPr: OpenXmlElement | undefined): Conte
     let listItems: ReadonlyArray<ContentControlListItem> | undefined;
     let lastValue: string | undefined;
     let multiline: boolean | undefined;
+    let hasPlaceHolderText: boolean | undefined;
+    let characterFormat: CharacterFormatSnapshot | undefined;
+    let contentRepeatingType: ContentRepeatingType = ContentRepeatingType.None;
     const residualChildren: OpenXmlElement[] = [];
     let sawAlias: boolean = false;
     let sawTag: boolean = false;
@@ -1324,7 +1444,20 @@ function parseContentControlProperties(sdtPr: OpenXmlElement | undefined): Conte
     let sawAppearance: boolean = false;
     let sawColor: boolean = false;
     let sawKind: boolean = false;
+    let sawShowingPlcHdr: boolean = false;
+    let sawRPr: boolean = false;
     for (const child of elementChildren(sdtPr)) {
+        if (isWml(child, 'rPr') && !sawRPr) {
+            sawRPr = true;
+            characterFormat = parseCharacterFormat(child);
+            continue;
+        }
+        if (isWml(child, 'showingPlcHdr') && !sawShowingPlcHdr) {
+            sawShowingPlcHdr = true;
+            const parsedShowing: boolean = parseStOnOff(wValAttribute(child));
+            hasPlaceHolderText = parsedShowing != null ? parsedShowing : true;
+            continue;
+        }
         if (isWml(child, 'alias') && !sawAlias) {
             sawAlias = true;
             title = wValAttribute(child);
@@ -1397,6 +1530,19 @@ function parseContentControlProperties(sdtPr: OpenXmlElement | undefined): Conte
             residualChildren.push(child);
             continue;
         }
+        if (isWordMl2012(child, 'repeatingSectionItem') && contentRepeatingType === ContentRepeatingType.None) {
+            contentRepeatingType = ContentRepeatingType.RepeatingSectionItem;
+            continue;
+        }
+        if (isWordMl2012(child, 'repeatingSection')) {
+            if (!sawKind) {
+                sawKind = true;
+                type = ContentControlType.RepeatingSection;
+                continue;
+            }
+            residualChildren.push(child);
+            continue;
+        }
         if (isWordMl2010(child, 'checkbox')) {
             if (!sawKind) {
                 sawKind = true;
@@ -1464,6 +1610,7 @@ function parseContentControlProperties(sdtPr: OpenXmlElement | undefined): Conte
         placeholderDocPart,
         dataBinding,
         type,
+        contentRepeatingType,
         temporary,
         appearance,
         color,
@@ -1481,6 +1628,8 @@ function parseContentControlProperties(sdtPr: OpenXmlElement | undefined): Conte
         listItems,
         lastValue,
         multiline,
+        hasPlaceHolderText,
+        characterFormat,
         residualChildren,
         leftoverAttributes: [...sdtPr.attributes],
         namespaceDeclarations: sdtPr.namespaceDeclarations
@@ -1551,6 +1700,9 @@ function serializeTypeElement(properties: ContentControlProperties): OpenXmlElem
     }
     if (type === 'checkbox') {
         return serializeCheckboxElement(properties);
+    }
+    if (type === 'repeatingSection') {
+        return nsElement(WORDML_2012_NAMESPACE, W15_PREFIX, 'repeatingSection');
     }
     if (type === 'date') {
         return serializeDateElement(properties);
@@ -1626,6 +1778,10 @@ function serializeColor(properties: ContentControlProperties): OpenXmlElement | 
  */
 function buildSdtPrFromProperties(properties: ContentControlProperties): OpenXmlElement {
     const children: OpenXmlElement[] = [];
+    const rPrChildren: OpenXmlElement[] = properties.characterFormat.buildRPrChildren();
+    if (rPrChildren.length > 0) {
+        children.push(wmlElement('rPr', { children: rPrChildren }));
+    }
     if (properties.title !== undefined) {
         children.push(wmlElement('alias', { attributes: [wmlAttr('val', properties.title)] }));
     }
@@ -1651,6 +1807,9 @@ function buildSdtPrFromProperties(properties: ContentControlProperties): OpenXml
     if (properties.isTemporary) {
         children.push(serializeOnOffWml('temporary', true));
     }
+    if (properties.hasPlaceHolderText) {
+        children.push(wmlElement('showingPlcHdr'));
+    }
     if (properties.appearance !== undefined) {
         children.push(serializeAppearance(properties.appearance));
     }
@@ -1665,6 +1824,9 @@ function buildSdtPrFromProperties(properties: ContentControlProperties): OpenXml
     if (kindEl !== undefined) {
         children.push(kindEl);
     }
+    if (properties.contentRepeatingType === ContentRepeatingType.RepeatingSectionItem) {
+        children.push(nsElement(WORDML_2012_NAMESPACE, W15_PREFIX, 'repeatingSectionItem'));
+    }
     for (const residual of properties.residualChildren) {
         children.push(residual);
     }
@@ -1672,6 +1834,8 @@ function buildSdtPrFromProperties(properties: ContentControlProperties): OpenXml
     const needW14: boolean = properties.type === 'checkbox' ||
         namespaceDeclarations.some((d: NamespaceDeclaration) => d.namespaceUri === WORDML_2010_NAMESPACE);
     const needW15: boolean = properties.appearance !== undefined ||
+        properties.type === ContentControlType.RepeatingSection ||
+        properties.contentRepeatingType === ContentRepeatingType.RepeatingSectionItem ||
         properties.color !== undefined ||
         properties.themeColor !== undefined ||
         namespaceDeclarations.some((d: NamespaceDeclaration) => d.namespaceUri === WORDML_2012_NAMESPACE);
@@ -1841,6 +2005,24 @@ export type ContentControl = BlockContentControl | InlineContentControl;
  * @public
  */
 export class BlockContentControl extends BodyItem implements FeatureBlock, ContentControlPropertiesOwner, CharacterFormatHost {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.BlockContentControl;
+    }
+    /**
+     * Gets the body that contains the block content control; `undefined` when it is detached.
+     *
+     * @returns {Body | undefined} The containing body.
+     * @public
+     */
+    get owner(): Body | undefined {
+        return this.ownerTextBody;
+    }
     private readonly contentControlPropertiesInstance: ContentControlProperties;
     /** Raw load-path `sdtPr` when present — preferred for lossless rewrite. */
     private readonly sdtPr: OpenXmlElement | undefined;
@@ -1920,6 +2102,28 @@ export class BlockContentControl extends BodyItem implements FeatureBlock, Conte
     }
 
     /**
+     * Mirrors `ContentControl.CheckInsertRev` (`isInsertRevision` is inherited from the body item).
+     *
+     * @returns {boolean} True when the end mark is an inserted revision.
+     * @private
+     */
+    protected checkInsertRev(): boolean {
+        return this.breakCharacterFormatInstance.listRevisionsInternal()
+            .some((revision: Revision) => revision.RevisionType === 'insertion');
+    }
+
+    /**
+     * Mirrors `ContentControl.CheckDeleteRev` (`isDeleteRevision` is inherited from the body item).
+     *
+     * @returns {boolean} True when the end mark is a deleted revision.
+     * @private
+     */
+    protected checkDeleteRev(): boolean {
+        return this.breakCharacterFormatInstance.listRevisionsInternal()
+            .some((revision: Revision) => revision.RevisionType === 'deletion');
+    }
+
+    /**
      * @returns {void} Nothing is returned.
      * @private
      */
@@ -1928,9 +2132,10 @@ export class BlockContentControl extends BodyItem implements FeatureBlock, Conte
     }
 
     /**
+     * Prefer modeled rebuild after any user-facing property write.
+     *
      * @returns {void} Nothing is returned.
      * @private
-     * Prefer modeled rebuild after any user-facing property write.
      */
     markSdtPrDirty(): void {
         this.rebuildSdtPr = true;
@@ -1969,7 +2174,7 @@ export class BlockContentControl extends BodyItem implements FeatureBlock, Conte
     /**
      * Gets the projected public children (compat with prior APIs).
      *
-     * @public
+     * @private
      */
     get blockContentControl(): ReadonlyArray<BodyItem> {
         const out: BodyItem[] = [];
@@ -2096,11 +2301,14 @@ export class BlockContentControl extends BodyItem implements FeatureBlock, Conte
 export class InlineContentControl extends ParagraphItem
     implements FeatureInline, ParagraphItemCollectionHost, ContentControlPropertiesOwner, CharacterFormatHost {
     /**
-     * Gets the entity type.
+     * Gets the entity type of the item.
      *
+     * @returns {EntityType} The entity type.
      * @public
      */
-    readonly entityType: EntityType.InlineContentControl = EntityType.InlineContentControl;
+    get entityType(): EntityType {
+        return EntityType.InlineContentControl;
+    }
     private readonly contentControlPropertiesInstance: ContentControlProperties;
     /** Raw load-path `sdtPr` when present — preferred for lossless rewrite. */
     private readonly sdtPr: OpenXmlElement | undefined;
@@ -2174,6 +2382,26 @@ export class InlineContentControl extends ParagraphItem
     }
 
     /**
+     * Gets a value indicating whether the end mark of this control is an inserted revision.
+     *
+     * @public
+     */
+    get isInsertRevision(): boolean {
+        return this.listRevisionsInternal().some((item: { kind: string }) => item.kind === 'ins') || this.breakCharacterFormatInstance.listRevisionsInternal()
+            .some((revision: Revision) => revision.RevisionType === 'insertion');
+    }
+
+    /**
+     * Gets a value indicating whether the end mark of this control is a deleted revision.
+     *
+     * @public
+     */
+    get isDeleteRevision(): boolean {
+        return this.listRevisionsInternal().some((item: { kind: string }) => item.kind === 'del') || this.breakCharacterFormatInstance.listRevisionsInternal()
+            .some((revision: Revision) => revision.RevisionType === 'deletion');
+    }
+
+    /**
      * @returns {void} Nothing is returned.
      * @private
      */
@@ -2182,9 +2410,10 @@ export class InlineContentControl extends ParagraphItem
     }
 
     /**
+     * Prefer modeled rebuild after any user-facing property write.
+     *
      * @returns {void} Nothing is returned.
      * @private
-     * Prefer modeled rebuild after any user-facing property write.
      */
     markSdtPrDirty(): void {
         this.rebuildSdtPr = true;
@@ -2241,7 +2470,6 @@ export class InlineContentControl extends ParagraphItem
      * Compatibility bags for legacy tests. Now wraps all items generically.
      *  Internal legacy compatibility; prefer `paragraphItems` instead.
      *
-     * @public
      * @private
      */
     get inlineContentControl(): ReadonlyArray<ContentControlInlineItem> {
@@ -2428,6 +2656,13 @@ function bagsToParagraphItems(inlines: ReadonlyArray<ContentControlInlineItem>):
             continue;
         }
         if (inline.type === 'feature') {
+            // As in a paragraph, a tracked change is stored on the items it covers instead of as a wrapper item.
+            type Expandable = { kind?: unknown; expandToItems?: () => ParagraphItem[] };
+            const wrapped: Expandable = inline.value as Expandable;
+            if (typeof wrapped.expandToItems === 'function' && (wrapped.kind === 'ins' || wrapped.kind === 'del' || wrapped.kind === 'moveFrom' || wrapped.kind === 'moveTo')) {
+                items.push(...wrapped.expandToItems());
+                continue;
+            }
             items.push(inline.value);
             continue;
         }
@@ -2579,17 +2814,19 @@ Object.defineProperty(Paragraph.prototype, 'appendInlineContentControl', {
 });
 let registered: boolean = false;
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetContentControlsFeatureForTests(): void {
     registered = false;
 }
 /**
+ * Register structured document tag handlers. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register structured document tag handlers. Idempotent.
  */
 export function registerContentControlsFeature(): void {
     if (registered) {
@@ -2716,6 +2953,437 @@ export function isBlockContentControl(block: BodyItem | BlockContent | unknown):
     return (candidate.type === 'feature' &&
         candidate.featureId === CONTENT_CONTROLS &&
         candidate.value instanceof BlockContentControl);
+}
+
+// ── Table row / cell content controls ────────────────────────────────
+
+/**
+ * Shared state of a content control that wraps a table row (`w:tbl/w:sdt/w:sdtContent/w:tr`)
+ * or a table cell (`w:tr/w:sdt/w:sdtContent/w:tc`).
+ *
+ * @private
+ */
+class TableStructuredDocumentTag implements ContentControlPropertiesOwner, CharacterFormatHost {
+    private readonly propertiesInstance: ContentControlProperties;
+    private readonly sdtPr: OpenXmlElement | undefined;
+    private readonly sdtEndPrRaw: OpenXmlElement | undefined;
+    private readonly rangeStart: OpenXmlElement | undefined;
+    private readonly rangeEnd: OpenXmlElement | undefined;
+    private rebuildSdtPr: boolean;
+    private breakFormatDirty: boolean;
+    private readonly breakFormat: CharacterFormat;
+
+    /**
+     * @param {Object} init - The init.
+     * @private
+     */
+    constructor(init: {
+        readonly properties?: ContentControlProperties;
+        readonly sdtPr?: OpenXmlElement;
+        readonly sdtEndPr?: OpenXmlElement;
+        readonly rangeStart?: OpenXmlElement;
+        readonly rangeEnd?: OpenXmlElement;
+    }) {
+        this.propertiesInstance = init.properties !== undefined ? init.properties : new ContentControlProperties({});
+        this.propertiesInstance.bindOwner(this);
+        this.sdtPr = init.sdtPr;
+        this.sdtEndPrRaw = init.sdtEndPr;
+        this.rangeStart = init.rangeStart;
+        this.rangeEnd = init.rangeEnd;
+        this.rebuildSdtPr = init.properties !== undefined && init.sdtPr === undefined;
+        this.breakFormatDirty = false;
+        this.breakFormat = new CharacterFormat(this);
+        if (init.sdtEndPr !== undefined) {
+            hydrateBreakCharacterFormat(this.breakFormat, init.sdtEndPr);
+        }
+    }
+
+    /**
+     * @returns {ContentControlProperties} The typed `w:sdtPr` model.
+     * @private
+     */
+    get properties(): ContentControlProperties {
+        return this.propertiesInstance;
+    }
+
+    /**
+     * @returns {CharacterFormat} The `w:sdtEndPr/w:rPr` format.
+     * @private
+     */
+    get breakCharacterFormat(): CharacterFormat {
+        return this.breakFormat;
+    }
+
+    /**
+     * @returns {boolean} True when the control is an inserted revision.
+     * @private
+     */
+    get isInsertRevision(): boolean {
+        return (this.rangeStart !== undefined && this.rangeStart.localName === 'customXmlInsRangeStart') ||
+            this.breakFormat.listRevisionsInternal().some((revision: Revision) => revision.RevisionType === 'insertion');
+    }
+
+    /**
+     * @returns {boolean} True when the control is a deleted revision.
+     * @private
+     */
+    get isDeleteRevision(): boolean {
+        return (this.rangeStart !== undefined && this.rangeStart.localName === 'customXmlDelRangeStart') ||
+            this.breakFormat.listRevisionsInternal().some((revision: Revision) => revision.RevisionType === 'deletion');
+    }
+
+    /**
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    notifyCharacterFormatMutation(): void {
+        this.breakFormatDirty = true;
+    }
+
+    /**
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    markSdtPrDirty(): void {
+        this.rebuildSdtPr = true;
+    }
+
+    /**
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    synchronizeCheckboxContent(): void {
+        return;
+    }
+
+    /**
+     * @param {OpenXmlElement} content - The wrapped `w:tr` / `w:tc`.
+     * @returns {OpenXmlElement[]} The `w:sdt` element, framed by the revision range markers when present.
+     * @private
+     */
+    wrap(content: OpenXmlElement): OpenXmlElement[] {
+        return this.wrapMany([content]);
+    }
+
+    /**
+     * @param {OpenXmlElement[]} contents - The wrapped `w:tr` / `w:tc` / `w:sdt` elements, in order.
+     * @returns {OpenXmlElement[]} The `w:sdt` element, framed by the revision range markers when present.
+     * @private
+     */
+    wrapMany(contents: ReadonlyArray<OpenXmlElement>): OpenXmlElement[] {
+        const sdt: OpenXmlElement = buildSdtElement(
+            undefined, this.sdtPr, this.propertiesInstance, this.rebuildSdtPr,
+            this.breakFormat, this.sdtEndPrRaw, this.breakFormatDirty, [...contents]
+        );
+        const out: OpenXmlElement[] = [];
+        if (this.rangeStart !== undefined) {
+            out.push(this.rangeStart);
+        }
+        out.push(sdt);
+        if (this.rangeEnd !== undefined) {
+            out.push(this.rangeEnd);
+        }
+        return out;
+    }
+
+    /**
+     * @returns {TableStructuredDocumentTag} A deep copy; the typed properties and format are not shared.
+     * @private
+     */
+    copy(): TableStructuredDocumentTag {
+        const copy: TableStructuredDocumentTag = new TableStructuredDocumentTag({
+            properties: cloneContentControlProperties(this.propertiesInstance),
+            ...(this.sdtPr !== undefined ? { sdtPr: this.sdtPr } : {}),
+            ...(this.sdtEndPrRaw !== undefined ? { sdtEndPr: this.sdtEndPrRaw } : {}),
+            ...(this.rangeStart !== undefined ? { rangeStart: this.rangeStart } : {}),
+            ...(this.rangeEnd !== undefined ? { rangeEnd: this.rangeEnd } : {})
+        });
+        copy.breakFormat.hydrate(this.breakFormat.clone().snapshot());
+        copy.breakFormatDirty = this.breakFormatDirty;
+        copy.rebuildSdtPr = this.rebuildSdtPr;
+        return copy;
+    }
+}
+
+/**
+ * Represents a row content control in the Word document (`w:sdt` wrapping a `w:tr`).
+ *
+ * @public
+ */
+export class RowContentControl {
+    private readonly state: TableStructuredDocumentTag;
+    private parentControlValue: RowContentControl | undefined;
+
+    /**
+     * Initializes a new instance of {@link RowContentControl}.
+     *
+     * @param {WordDocument} document - The Word document.
+     * @param {Object} state - Internal parsed state.
+     * @private
+     */
+    constructor(document?: WordDocument, state?: object) {
+        this.state = state instanceof TableStructuredDocumentTag ? state : new TableStructuredDocumentTag({});
+    }
+
+    /**
+     * Gets the content control properties. Read-only.
+     *
+     * @public
+     */
+    get contentControlProperties(): ContentControlProperties {
+        return this.state.properties;
+    }
+
+    /**
+     * Gets the character format of the content control. Read-only.
+     *
+     * @public
+     */
+    get breakCharacterFormat(): CharacterFormat {
+        return this.state.breakCharacterFormat;
+    }
+
+    /**
+     * Gets a value indicating whether the content control is an inserted revision.
+     *
+     * @public
+     */
+    get isInsertRevision(): boolean {
+        return this.state.isInsertRevision;
+    }
+
+    /**
+     * Gets a value indicating whether the content control is a deleted revision.
+     *
+     * @public
+     */
+    get isDeleteRevision(): boolean {
+        return this.state.isDeleteRevision;
+    }
+
+    /**
+     * @param {OpenXmlElement} row - The serialized `w:tr`.
+     * @returns {OpenXmlElement[]} The wrapping `w:sdt` (with revision range markers).
+     * @private
+     */
+    wrap(row: OpenXmlElement): OpenXmlElement[] {
+        return this.state.wrap(row);
+    }
+
+    /**
+     * @param {OpenXmlElement[]} rows - The serialized `w:tr` / `w:sdt` children, in order.
+     * @returns {OpenXmlElement[]} The wrapping `w:sdt` (with revision range markers).
+     * @private
+     */
+    wrapMany(rows: ReadonlyArray<OpenXmlElement>): OpenXmlElement[] {
+        return this.state.wrapMany(rows);
+    }
+
+    /**
+     * The row content control that encloses this one, such as the repeating section around a repeating section item.
+     * One parent is shared by every row it encloses, so the rows are written back inside a single parent.
+     *
+     * @private
+     */
+    get parentControl(): RowContentControl | undefined {
+        return this.parentControlValue;
+    }
+    set parentControl(value: RowContentControl | undefined) {
+        this.parentControlValue = value;
+    }
+
+    /**
+     * @returns {RowContentControl} A deep copy of this control.
+     * @private
+     */
+    clone(): RowContentControl {
+        return new RowContentControl(undefined, this.state.copy());
+    }
+}
+
+/**
+ * Represents a cell content control in the Word document (`w:sdt` wrapping a `w:tc`).
+ *
+ * @public
+ */
+export class CellContentControl {
+    private readonly state: TableStructuredDocumentTag;
+    private parentControlValue: CellContentControl | undefined;
+
+    /**
+     * Initializes a new instance of {@link CellContentControl}.
+     *
+     * @param {WordDocument} document - The Word document.
+     * @param {Object} state - Internal parsed state.
+     * @private
+     */
+    constructor(document?: WordDocument, state?: object) {
+        this.state = state instanceof TableStructuredDocumentTag ? state : new TableStructuredDocumentTag({});
+    }
+
+    /**
+     * Gets the content control properties. Read-only.
+     *
+     * @public
+     */
+    get contentControlProperties(): ContentControlProperties {
+        return this.state.properties;
+    }
+
+    /**
+     * Gets the character format of the content control. Read-only.
+     *
+     * @public
+     */
+    get breakCharacterFormat(): CharacterFormat {
+        return this.state.breakCharacterFormat;
+    }
+
+    /**
+     * Gets a value indicating whether the content control is an inserted revision.
+     *
+     * @public
+     */
+    get isInsertRevision(): boolean {
+        return this.state.isInsertRevision;
+    }
+
+    /**
+     * Gets a value indicating whether the content control is a deleted revision.
+     *
+     * @public
+     */
+    get isDeleteRevision(): boolean {
+        return this.state.isDeleteRevision;
+    }
+
+    /**
+     * @param {OpenXmlElement} cell - The serialized `w:tc`.
+     * @returns {OpenXmlElement[]} The wrapping `w:sdt` (with revision range markers).
+     * @private
+     */
+    wrap(cell: OpenXmlElement): OpenXmlElement[] {
+        return this.state.wrap(cell);
+    }
+
+    /**
+     * @param {OpenXmlElement[]} cells - The serialized `w:tc` / `w:sdt` children, in order.
+     * @returns {OpenXmlElement[]} The wrapping `w:sdt` (with revision range markers).
+     * @private
+     */
+    wrapMany(cells: ReadonlyArray<OpenXmlElement>): OpenXmlElement[] {
+        return this.state.wrapMany(cells);
+    }
+
+    /**
+     * The cell content control that encloses this one, such as the repeating section around a repeating section item.
+     * One parent is shared by every cell it encloses, so the cells are written back inside a single parent.
+     *
+     * @private
+     */
+    get parentControl(): CellContentControl | undefined {
+        return this.parentControlValue;
+    }
+    set parentControl(value: CellContentControl | undefined) {
+        this.parentControlValue = value;
+    }
+
+    /**
+     * @returns {CellContentControl} A deep copy of this control.
+     * @private
+     */
+    clone(): CellContentControl {
+        return new CellContentControl(undefined, this.state.copy());
+    }
+}
+
+/**
+ * A serialized table row or cell together with the content controls that enclose it.
+ *
+ * @private
+ */
+export interface TableControlEntry {
+    /** The row or cell control, outermost last; empty when the row or cell has no control. */
+    readonly chain: ReadonlyArray<RowContentControl | CellContentControl>;
+    /** The serialized nodes, already wrapped by `chain[0]`. */
+    nodes: OpenXmlElement[];
+}
+
+/**
+ * Wraps consecutive entries that share the same enclosing control (level 1 and up) in a single `w:sdt`,
+ * so a repeating section that holds several items is written back as one section.
+ *
+ * @param {TableControlEntry[]} entries - The entries, in document order.
+ * @returns {OpenXmlElement[]} The nodes to write.
+ * @private
+ */
+export function wrapEntriesWithParents(entries: ReadonlyArray<TableControlEntry>): OpenXmlElement[] {
+    let current: Array<{ chain: ReadonlyArray<RowContentControl | CellContentControl>; nodes: OpenXmlElement[]; }> =
+        entries.map((e: TableControlEntry) => ({ chain: e.chain, nodes: e.nodes.slice() }));
+    for (let level: number = 1; current.some((e: { chain: ReadonlyArray<unknown>; }) => e.chain.length > level); level++) {
+        const next: Array<{ chain: ReadonlyArray<RowContentControl | CellContentControl>; nodes: OpenXmlElement[]; }> = [];
+        let open: {
+            control: RowContentControl | CellContentControl;
+            entry: { chain: ReadonlyArray<RowContentControl | CellContentControl>; nodes: OpenXmlElement[]; };
+        } | undefined;
+        const flush: () => void = (): void => {
+            if (open !== undefined) {
+                open.entry.nodes = (open.control as RowContentControl).wrapMany(open.entry.nodes);
+                next.push(open.entry);
+                open = undefined;
+            }
+        };
+        for (const entry of current) {
+            // eslint-disable-next-line security/detect-object-injection -- integer level bounded by the chain length
+            const control: RowContentControl | CellContentControl | undefined = entry.chain[level];
+            if (control === undefined) {
+                flush();
+                next.push(entry);
+            } else if (open !== undefined && open.control === control) {
+                open.entry.nodes.push(...entry.nodes);
+            } else {
+                flush();
+                open = { control, entry };
+            }
+        }
+        flush();
+        current = next;
+    }
+    const out: OpenXmlElement[] = [];
+    for (const entry of current) {
+        out.push(...entry.nodes);
+    }
+    return out;
+}
+
+/**
+ * Parses a `w:sdt` that wraps table rows or cells.
+ *
+ * @param {OpenXmlElement} sdt - The `w:sdt` element.
+ * @param {OpenXmlElement | undefined} rangeStart - The preceding `customXmlInsRangeStart`/`customXmlDelRangeStart`.
+ * @param {OpenXmlElement | undefined} rangeEnd - The following `customXmlInsRangeEnd`/`customXmlDelRangeEnd`.
+ * @param {boolean} forRow - True for a row control, false for a cell control.
+ * @returns {Object} The control and the `w:sdtContent` children.
+ * @private
+ */
+export function parseTableContentControl(
+    sdt: OpenXmlElement,
+    rangeStart: OpenXmlElement | undefined,
+    rangeEnd: OpenXmlElement | undefined,
+    forRow: boolean
+): { control: RowContentControl | CellContentControl; content: ReadonlyArray<OpenXmlElement>; } {
+    const { sdtPr, sdtEndPr, sdtContent } = splitSdtChildren(sdt);
+    const state: TableStructuredDocumentTag = new TableStructuredDocumentTag({
+        properties: parseContentControlProperties(sdtPr),
+        ...(sdtPr !== undefined ? { sdtPr } : {}),
+        ...(sdtEndPr !== undefined ? { sdtEndPr } : {}),
+        ...(rangeStart !== undefined ? { rangeStart } : {}),
+        ...(rangeEnd !== undefined ? { rangeEnd } : {})
+    });
+    return {
+        control: forRow ? new RowContentControl(undefined, state) : new CellContentControl(undefined, state),
+        content: sdtContent !== undefined ? elementChildren(sdtContent) : []
+    };
 }
 
 /**

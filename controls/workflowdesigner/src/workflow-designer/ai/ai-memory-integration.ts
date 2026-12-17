@@ -21,6 +21,9 @@ function createAdapter(workflowId: string, nodeId: string): MemoryStorageAdapter
     return new SessionStorageMemoryAdapter(workflowId, nodeId);
 }
 
+/**
+ * @private
+ */
 export class AIMemoryIntegration {
     /**
      * Checks whether any session has saved memory for this AI node.
@@ -28,6 +31,7 @@ export class AIMemoryIntegration {
      * @param {string} workflowId - The workflow identifier
      * @param {string} nodeId - The AI node identifier
      * @returns {boolean} Whether saved memory exists
+     * @private
      */
     public static hasStoredMemory(workflowId: string, nodeId: string): boolean {
         return new SessionStorageMemoryAdapter(workflowId, nodeId).hasStoredMessages();
@@ -40,6 +44,7 @@ export class AIMemoryIntegration {
      * @param {string} nodeId - The AI node identifier
      * @param {Record<string, unknown>} props - The AI step properties
      * @returns {Record<string, unknown>} Modified props with memory messages included
+     * @private
      */
     public static preparePropsWithMemory(
         workflowId: string,
@@ -80,6 +85,7 @@ export class AIMemoryIntegration {
      * @param {string} userPrompt - The user's input prompt
      * @param {string} aiResponse - The AI's response
      * @returns {void}
+     * @private
      */
     public static saveExchangeToMemory(
         workflowId: string,
@@ -114,6 +120,7 @@ export class AIMemoryIntegration {
      * @param {string} nodeId - The AI node identifier
      * @param {string} [sessionKey] - The session identifier (uses default if not provided)
      * @returns {void}
+     * @private
      */
     public static clearSessionMemory(
         workflowId: string,
@@ -134,6 +141,7 @@ export class AIMemoryIntegration {
      * @param {string} workflowId - The workflow identifier
      * @param {string} nodeId - The AI node identifier
      * @returns {void}
+     * @private
      */
     public static clearAllMemory(workflowId: string, nodeId: string): void {
         const config: AIMemoryConfig = {
@@ -151,6 +159,7 @@ export class AIMemoryIntegration {
      * @param {ChatMessage[]} [memoryMessages] - Previous conversation messages
      * @param {string} userPrompt - The current user prompt
      * @returns {Array<Object>} Array of messages in chat format
+     * @private
      */
     public static buildMessagesWithMemory(
         systemPrompt: string,
@@ -185,6 +194,7 @@ export class AIMemoryIntegration {
      * @param {ChatMessage[]} [memoryMessages] - Previous conversation messages
      * @param {string} userPrompt - The current user prompt
      * @returns {string} Formatted text prompt with memory
+     * @private
      */
     public static buildTextPromptWithMemory(
         systemPrompt: string,

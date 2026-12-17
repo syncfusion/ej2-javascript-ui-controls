@@ -430,7 +430,10 @@ export class BlockCommand {
             ? allBlocks[destination.toParentBlockIndex as number].querySelectorAll('.' + constants.BLOCK_CLS)[destination.toBlockIndex as number]
             : allBlocks[destination.toBlockIndex as number]) as HTMLElement;
 
-        const isMovingUp: boolean = fromElements[0].getBoundingClientRect().top > toBlockDOM.getBoundingClientRect().top;
+        // Honour an explicit direction. Drag-and-drop leaves it unset and uses layout.
+        const isMovingUp: boolean = typeof args.isMovingUp === 'boolean'
+            ? args.isMovingUp
+            : fromElements[0].getBoundingClientRect().top > toBlockDOM.getBoundingClientRect().top;
 
         const movedBlocks: IFromBlockData[] = this.parent.blockService.moveBlocks({
             blockIds: fromBlockIds,

@@ -10,7 +10,7 @@
  */
 import { ownGet } from '../../core/compat/object-compat';
 import { parseChartPart } from './chart-merge';
-import { OpenXmlElement, parseXml } from '../../core/xml/index';
+import { OpenXmlChild, OpenXmlElement } from '../../core/xml/index';
 import { OpcPackage, partByName, relationshipsForPart, PackagePart } from '../../core/opc/package';
 import { PartName, resolveInternalTarget } from '../../core/opc/part-name';
 import { readZip } from '../../core/zip/index';
@@ -23,6 +23,7 @@ import { ChartCell } from './minimal-workbook';
 import { Chart as XlsxChart, exportChartPart, parseOfficeChart, setChartDataSource } from '@syncfusion/ej2-xlsx';
 import { ChartBackendState } from './backend-state';
 import { OpcRelationship } from '../../core/opc/relationships';
+
 
 const A_NS: string = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const C_NS: string = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
@@ -239,7 +240,7 @@ export function loadChart(leaf: ChartRunLeaf, pkg: OpcPackage, mainPartName: Par
     const name: string = docPr === undefined ? 'Chart' : (attrValue(docPr, 'name') || 'Chart');
 
     const state: ChartBackendState = createChartBackendStateFromParsed(handle, cells);
-    const chart: Chart = new Chart(rel.id, width, height, name, docPrId, state);
+    const chart: Chart = new Chart(rel.id, width, height, name, docPrId, state, leaf.xml);
     chart.loadedPart = captureLoadedPart(
         chartXml,
         handle,
@@ -248,6 +249,51 @@ export function loadChart(leaf: ChartRunLeaf, pkg: OpcPackage, mainPartName: Par
     );
     chart.adoptLoadedState(cells);
     chart.assignPackageIdentity(rel.id, docPrId, parseInt(match[1], 10));
+    return chart;
+}
+
+/**
+ * Builds the chart of a `wpg:graphicFrame` child of a loaded group: the frame is read as the equivalent inline drawing
+ * (extent from `wpg:xfrm`, identity from `wpg:cNvPr`, the same `a:graphic`) and the chart is loaded from its part.
+ *
+ * @param {OpenXmlElement} frame - The `wpg:graphicFrame`.
+ * @param {OpcPackage} pkg - The package.
+ * @param {PartName} mainPartName - The part that holds the group.
+ * @returns {Chart | undefined} The chart with its group-local position, or undefined when it cannot be read.
+ */
+export function loadChartFromGroupFrame(frame: OpenXmlElement, pkg: OpcPackage, mainPartName: PartName): Chart | undefined {
+    type Attr = { name: string; value: string };
+    const node: (ns: string, prefix: string, local: string, attributes: Attr[], children: OpenXmlElement[]) => OpenXmlElement =
+        (ns: string, prefix: string, local: string, attributes: Attr[], children: OpenXmlElement[]): OpenXmlElement => ({
+            kind: 'element',
+            namespaceUri: ns,
+            localName: local,
+            prefix,
+            attributes: attributes.map((a: { name: string; value: string }) => ({ namespaceUri: '', localName: a.name, prefix: '', value: a.value })),
+            namespaceDeclarations: [],
+            children
+        });
+    const xfrm: OpenXmlElement | undefined = frame.children.filter((c: OpenXmlChild): c is OpenXmlElement => c.kind === 'element' && c.localName === 'xfrm')[0];
+    const ext: OpenXmlElement | undefined = xfrm === undefined ? undefined : find(xfrm, [A_NS], 'ext');
+    const off: OpenXmlElement | undefined = xfrm === undefined ? undefined : find(xfrm, [A_NS], 'off');
+    const identity: OpenXmlElement | undefined = frame.children.filter((c: OpenXmlChild): c is OpenXmlElement => c.kind === 'element' && c.localName === 'cNvPr')[0];
+    const graphic: OpenXmlElement | undefined = find(frame, [A_NS], 'graphic');
+    if (ext === undefined || graphic === undefined) {
+        return undefined;
+    }
+    const inline: OpenXmlElement = node(WP_NS, 'wp', 'inline', [], [
+        node(WP_NS, 'wp', 'extent', [{ name: 'cx', value: attrValue(ext, 'cx') || '0' }, { name: 'cy', value: attrValue(ext, 'cy') || '0' }], []),
+        node(WP_NS, 'wp', 'docPr', [
+            { name: 'id', value: identity === undefined ? '0' : attrValue(identity, 'id') || '0' },
+            { name: 'name', value: identity === undefined ? 'Chart' : attrValue(identity, 'name') || 'Chart' }
+        ], []),
+        graphic
+    ]);
+    const chart: Chart | undefined = loadChart(new ChartRunLeaf(node('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'w', 'drawing', [], [inline])), pkg, mainPartName);
+    if (chart !== undefined && off !== undefined) {
+        chart.groupLeft = emuToPoint(Number(attrValue(off, 'x') || '0'));
+        chart.groupTop = emuToPoint(Number(attrValue(off, 'y') || '0'));
+    }
     return chart;
 }
 

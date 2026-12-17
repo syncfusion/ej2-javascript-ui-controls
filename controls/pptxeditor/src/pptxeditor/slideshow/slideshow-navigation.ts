@@ -5,6 +5,9 @@
  */
 
 /** Actions the input layer can request. */
+/**
+ * @private
+ */
 export interface SlideShowNavigationHost {
     next(): void;
     previous(): void;
@@ -28,6 +31,7 @@ const TAP_MAX_MS: number = 500;
  * Previous: ArrowLeft/Up, Backspace, PageUp, P, swipe right.
  * Home/End jump to the first/last slide; Escape exits; a two-finger tap shows
  * the controls. In RTL presentations ArrowLeft/ArrowRight and swipes are mirrored.
+ * @private
  */
 export class SlideShowNavigation {
     private readonly host: SlideShowNavigationHost;

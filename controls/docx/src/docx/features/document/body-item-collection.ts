@@ -1,26 +1,51 @@
 import { DetachedObjectError } from '../../core/errors/docx-error';
-import { bindAltChunkDocument } from './alt-chunk';
 import {
     bodyItemToBlock,
     isSupportedBodyItem,
     projectBlockToBodyItem
 } from './body-item-adapters';
-import { BodyItem, isBodyItemInstance } from './body-item';
+import { BodyItem, isBodyItemInstance, registerCopyOnAddBody, isCopyOnAddBody } from './body-item';
 import { Body } from './body';
 import { BlockContent, Paragraph } from './paragraph';
 import { WordDocument } from './document';
 import { Section } from './section';
 
 /**
+ * Hook that adapts an item cloned from another document to the destination's import properties.
+ *
+ * @private
+ */
+export type BodyItemImportHook = (item: BodyItem, origin: WordDocument, document: WordDocument) => void;
+
+let bodyItemImportHook: BodyItemImportHook | undefined;
+
+/**
+ * @param {BodyItemImportHook} hook - The hook.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+export function registerBodyItemImportHook(hook: BodyItemImportHook): void {
+    bodyItemImportHook = hook;
+}
+
+/**
  * @private
  * Host that owns the internal ordered {@link BlockContent} store projected by
  * {@link BodyItemCollection}.
+ *
+ * @private
  */
 export interface BodyItemCollectionHost {
     /**
      * @private
      */
     owningDocument(): WordDocument;
+    /**
+     * @private
+     * Whether items may be inserted while the host has no owning document yet (a detached
+     * text box story). Optional so test doubles need not implement it.
+     */
+    supportsDetachedInsert?(): boolean;
     /**
      * @private
      */
@@ -38,9 +63,10 @@ export interface BodyItemCollectionHost {
      */
     assertAttachedParagraph(target: Paragraph): void;
     /**
-     * @private
      * Refresh body/section typed views after public or raw item mutations.
      * Optional so test doubles need not implement it.
+     *
+     * @private
      */
     notifyBodyItemsChanged?(): void;
 }
@@ -100,7 +126,6 @@ function findBlockIndexForBodyItem(blocks: ReadonlyArray<BlockContent>, item: Bo
  *
  * @public
  */
-const copyOnAddBodies: WeakSet<Body> = new WeakSet<Body>();
 
 /**
  * Marks `body` as the content store of a detached part: adding one of its items to another body
@@ -111,7 +136,7 @@ const copyOnAddBodies: WeakSet<Body> = new WeakSet<Body>();
  * @private
  */
 export function markCopyOnAddBody(body: Body): void {
-    copyOnAddBodies.add(body);
+    registerCopyOnAddBody(body);
 }
 
 export class BodyItemCollection implements Iterable<BodyItem> {
@@ -141,6 +166,8 @@ export class BodyItemCollection implements Iterable<BodyItem> {
 
     /**
      * Gets the number of items in the collection. This is an alias of {@link count}.
+     *
+     * @private
      */
     get length(): number {
         return this.count;
@@ -170,10 +197,12 @@ export class BodyItemCollection implements Iterable<BodyItem> {
      */
     insert<T extends BodyItem>(index: number, item: T): T {
         const partBody: Body | undefined = item.ownerTextBody;
-        if (partBody !== undefined && copyOnAddBodies.has(partBody) && partBody !== this.host) {
+        if (partBody !== undefined && isCopyOnAddBody(partBody) && partBody !== this.host) {
             // The item belongs to a detached part: place a copy and leave the part unchanged.
             // clone() preserves the concrete class of `item`, so the copy is a T.
-            return this.insert(index, item.clone() as T);
+            const copy: T = item.clone() as T;
+            copy.takeCloneSource();
+            return this.insert(index, copy);
         }
         if (!isSupportedBodyItem(item)) {
             throw new TypeError('BodyItemCollection accepts only Paragraph, Table, or block content control instances');
@@ -187,6 +216,12 @@ export class BodyItemCollection implements Iterable<BodyItem> {
         const raw: BlockContent[] = this.host.rawBlocks();
         const at: number = this.rawIndexForPublicInsert(index, projected, raw);
         this.insertRawBlockAt(at, block);
+        const origin: WordDocument | undefined = item.takeCloneSource();
+        const document: WordDocument = this.host.owningDocument();
+        const isPart: boolean = isCopyOnAddBody(this.host as unknown as Body);
+        if (origin !== undefined && origin !== document && !isPart && bodyItemImportHook !== undefined) {
+            bodyItemImportHook(item, origin, document);
+        }
         return item;
     }
 
@@ -278,6 +313,8 @@ export class BodyItemCollection implements Iterable<BodyItem> {
      *
      * @returns {void}
      * @param {Function} fn - Specifies the fn.
+     *
+     * @private
      */
     forEach(fn: (item: BodyItem, index: number) => void): void {
         const items: BodyItem[] = this.project();
@@ -291,6 +328,8 @@ export class BodyItemCollection implements Iterable<BodyItem> {
      *
      * @returns {boolean} - Returns the result.
      * @param {Function} predicate - Specifies the predicate.
+     *
+     * @private
      */
     some(predicate: (item: BodyItem, index: number) => boolean): boolean {
         const items: BodyItem[] = this.project();
@@ -307,6 +346,8 @@ export class BodyItemCollection implements Iterable<BodyItem> {
      *
      * @returns {BodyItem[]} - Returns the BodyItem[].
      * @param {Function} predicate - Specifies the predicate.
+     *
+     * @private
      */
     filter(predicate: (item: BodyItem, index: number) => boolean): BodyItem[] {
         const items: BodyItem[] = this.project();
@@ -324,6 +365,8 @@ export class BodyItemCollection implements Iterable<BodyItem> {
      *
      * @returns {BodyItem | undefined} - Returns the BodyItem, or undefined.
      * @param {Function} predicate - Specifies the predicate.
+     *
+     * @private
      */
     find(predicate: (item: BodyItem, index: number) => boolean): BodyItem | undefined {
         const items: BodyItem[] = this.project();
@@ -340,6 +383,8 @@ export class BodyItemCollection implements Iterable<BodyItem> {
      *
      * @returns {U[]} - Returns the U[].
      * @param {Function} fn - Specifies the fn.
+     *
+     * @private
      */
     map<U>(fn: (item: BodyItem, index: number) => U): U[] {
         const items: BodyItem[] = this.project();
@@ -372,35 +417,43 @@ export class BodyItemCollection implements Iterable<BodyItem> {
     }
 
     /**
-     * @returns {void} Nothing is returned.
-     * @private
      * Refresh numeric index properties after any raw-store mutation outside
      * this collection (load, feature internal hooks).
+     *
+     * @returns {void} Nothing is returned.
+     * @private
      */
     syncFromHost(): void {
         this.rebuildIndexProperties();
     }
 
     /**
+     * Insert an internal block at a raw store index (features / load bridge).
+     *
      * @param {number} index - The index.
      * @param {BlockContent} block - The block.
      * @returns {void} Nothing is returned.
      * @private
-     * Insert an internal block at a raw store index (features / load bridge).
      */
     insertRawBlockAt(index: number, block: BlockContent): void {
         const raw: BlockContent[] = this.host.rawBlocks();
         if (index < 0 || index > raw.length) {
             throw new RangeError(`Body item index ${String(index)} is out of range`);
         }
-        const document: WordDocument = this.host.owningDocument();
+        let document: WordDocument | undefined;
+        try {
+            document = this.host.owningDocument();
+        } catch (err) {
+            if (this.host.supportsDetachedInsert === undefined || !this.host.supportsDetachedInsert()) {
+                throw err;
+            }
+        }
         const next: BlockContent[] = raw.slice();
         next.splice(index, 0, block);
         // Attach once; roll back ownership if the store update or document bind fails.
         this.attachBlock(block, document);
         try {
             this.host.replaceRawBlocks(next);
-            bindAltChunkDocument([block], document);
         } catch (err) {
             this.host.replaceRawBlocks(raw);
             this.detachBlock(block);
@@ -466,10 +519,10 @@ export class BodyItemCollection implements Iterable<BodyItem> {
      * @returns {void} Nothing is returned.
      * @private
      */
-    private attachBlock(block: BlockContent, document: WordDocument): void {
+    private attachBlock(block: BlockContent, document: WordDocument | undefined): void {
         if (block.type === 'paragraph') {
             block.paragraph.attach(this.host);
-        } else if (block.type === 'feature') {
+        } else if (block.type === 'feature' && document !== undefined) {
             bindDocumentToFeatureBlock(block.value, document);
         }
         const item: unknown = block.type === 'paragraph' ? block.paragraph : block.type === 'feature' ? block.value : undefined;

@@ -56,6 +56,10 @@ export interface RemoveShapeFromSlideArgs {
     readonly media?: PictureMediaAccess;
     /** Optional dirty notification after successful remove. */
     readonly onMutate?: () => void;
+    /** Allow removing a placeholder (`p:ph`); the default refuses. */
+    readonly allowPlaceholder?: boolean;
+    /** Detach only: keep picture relationships and media parts (editor undo restores slide XML only). */
+    readonly keepMedia?: boolean;
 }
 /**
  * Removes a shape from the host slide shape tree per the locked **040** matrix.
@@ -72,7 +76,7 @@ export function removeShapeFromSlide(args: RemoveShapeFromSlideArgs): void {
     if (!isDescendantOf(root, el)) {
         throw new InvalidPackageError('Shape is not on this slide', { partName });
     }
-    if (shape.isPlaceholder) {
+    if (shape.isPlaceholder && args.allowPlaceholder !== true) {
         throw new InvalidPackageError('Refusing to remove placeholder shape (p:ph); placeholders are refuse-by-default', { partName });
     }
     const kind: ShapeElementKind = shape.elementKind;
@@ -97,7 +101,7 @@ export function removeShapeFromSlide(args: RemoveShapeFromSlideArgs): void {
         if (picture === undefined) {
             throw new InvalidPackageError('Picture shape could not be bound for remove', { partName });
         }
-        if (args.media === undefined || args.media.write === undefined) {
+        if (args.keepMedia !== true && (args.media === undefined || args.media.write === undefined)) {
             throw new InvalidPackageError('Picture remove requires package write access on the slide', {
                 partName
             });
@@ -116,6 +120,14 @@ export function removeShapeFromSlide(args: RemoveShapeFromSlideArgs): void {
         };
         if (args.onMutate !== undefined) {
             picArgs.onMutate = args.onMutate;
+        }
+        if (args.keepMedia === true) {
+            detachElement(root, el, partName);
+            picture.markDetached();
+            if (args.onMutate != null) {
+                args.onMutate();
+            }
+            return;
         }
         removePictureFromSlide(picArgs);
         return;
@@ -196,11 +208,11 @@ function removeGroupShape(args: RemoveShapeFromSlideArgs, groupEl: OoxmlElement)
     });
     const needsMediaGc: boolean = nestedPicPlans.some((p: { embed?: string; link?: string; }) => p.embed !== undefined ||
         p.link !== undefined);
-    if (needsMediaGc && (args.media === undefined || args.media.write === undefined)) {
+    if (needsMediaGc && args.keepMedia !== true && (args.media === undefined || args.media.write === undefined)) {
         throw new InvalidPackageError('Group remove with nested pictures requires package write access on the slide', { partName });
     }
     detachElement(root, groupEl, partName);
-    if (needsMediaGc && args.media !== undefined && args.media.write !== undefined) {
+    if (needsMediaGc && args.keepMedia !== true && args.media !== undefined && args.media.write !== undefined) {
         garbageCollectPictureRIds(root, partName, args.media, nestedPicPlans);
     }
     if (args.onMutate != null) {

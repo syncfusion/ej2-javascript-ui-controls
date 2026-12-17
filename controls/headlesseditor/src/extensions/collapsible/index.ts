@@ -2,7 +2,6 @@ export * from './collapsible';
 export * from './collapsible-keymap';
 export * from './commands/backspace-collapsible';
 export * from './commands/collapse';
-export * from './commands/collapsible-helpers';
 export * from './commands/delete-collapsible';
 export * from './commands/enter-collapsible';
 export * from './commands/expand';

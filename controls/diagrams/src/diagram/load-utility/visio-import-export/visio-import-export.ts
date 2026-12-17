@@ -607,6 +607,7 @@ export class ParsingContext {
 
         // Trigger appropriate diagram event
         if (type === 'Import') {
+            (args as IImportingEventArgs).format = 'Visio';
             this.diagram.triggerEvent(DiagramEvent.diagramImporting, args);
         } else {
             this.diagram.triggerEvent(DiagramEvent.diagramExporting, args);

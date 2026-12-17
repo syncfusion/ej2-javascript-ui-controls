@@ -23,8 +23,8 @@ export interface TopToolbarHandlers {
     reset: () => void;
     /** Toggles read-only lock state. */
     lock: () => void;
-    exportWorkflow: () => void;
-    importWorkflow: () => void;
+    saveWorkflow: () => void;
+    loadWorkflow: () => void;
     /** Commits a renamed project/workflow display name. */
     projectNameChanged?: (name: string) => void;
     /** Returns trigger nodes available for a manual run. */
@@ -92,6 +92,22 @@ export const DEFAULT_PROJECT_NAME: string = 'Workflow Designer';
  * @private
  */
 export class TopToolbar {
+    /**
+     * Class and id suffixes for items whose public names changed. Keeping the earlier suffixes means
+     * theme styles and tests that target these classes and ids keep working.
+     */
+    private static readonly legacySuffix: { [item: string]: string } = { Run: 'execute', ReadOnly: 'lock' };
+
+    /**
+     * Returns the class and id suffix of a toolbar item.
+     *
+     * @param {WorkflowToolbarItem} item - The toolbar item.
+     * @returns {string} The suffix used in generated classes and ids.
+     */
+    private static cssSuffix(item: WorkflowToolbarItem): string {
+        return TopToolbar.legacySuffix[`${item}`] || String(item).toLowerCase();
+    }
+
     private readonly host: HTMLElement;
     private readonly handlers: TopToolbarHandlers;
     private readonly isLocked: () => boolean;
@@ -197,7 +213,7 @@ export class TopToolbar {
         const definitions: TopToolbarButtonDefinition[] = this.buildDefinitions();
         const visibleItems: WorkflowToolbarItem[] = items && items.length
             ? items
-            : ['Undo', 'Redo', 'Layout', 'Execute', 'Lock', 'Export', 'Import'];
+            : ['Undo', 'Redo', 'Layout', 'Run', 'ReadOnly', 'Export', 'Import'];
 
         const toolbarItems: ItemModel[] = [];
         definitions.forEach((definition: TopToolbarButtonDefinition) => {
@@ -207,7 +223,7 @@ export class TopToolbar {
 
             this.itemActions.set(
                 definition.item,
-                definition.item === 'Execute'
+                definition.item === 'Run'
                     ? () => this.onExecuteButtonClick()
                     : definition.action
             );
@@ -219,7 +235,7 @@ export class TopToolbar {
             const model: ItemModel = {
                 id: this.itemId(definition.item),
                 prefixIcon: this.iconClass(definition.icon),
-                cssClass: `e-wf-toolbar-button e-wf-toolbar-${definition.item.toLowerCase()}`,
+                cssClass: `e-wf-toolbar-button e-wf-toolbar-${TopToolbar.cssSuffix(definition.item)}`,
                 disabled: definition.state === 'awaited'
                     || definition.item === 'Undo'
                     || definition.item === 'Redo'
@@ -227,10 +243,10 @@ export class TopToolbar {
             this.itemModels.set(definition.item, model);
             toolbarItems.push(model);
             // Visual group separators: after Lock and after Redo.
-            if (definition.item === 'Lock' || definition.item === 'Redo') {
+            if (definition.item === 'ReadOnly' || definition.item === 'Redo') {
                 toolbarItems.push({
                     type: 'Separator',
-                    cssClass: `e-wf-toolbar-separator e-wf-toolbar-separator-after-${definition.item.toLowerCase()}`
+                    cssClass: `e-wf-toolbar-separator e-wf-toolbar-separator-after-${TopToolbar.cssSuffix(definition.item)}`
                 });
             }
         });
@@ -343,7 +359,7 @@ export class TopToolbar {
             // Execute/Stop swap is driven by `executeButtonInStopState`,
             // Lock is driven by `updateLockButton`, and the project-name
             // placeholder is handled below. Skip those here.
-            if (item === 'Execute' || item === 'Lock') {
+            if (item === 'Run' || item === 'ReadOnly') {
                 return;
             }
             const label: string = this.l10n.getConstant(definition.labelKey);
@@ -355,12 +371,12 @@ export class TopToolbar {
         // Execute button reflects simulation state (play vs stop).
         if (this.executeButtonInStopState) {
             const stopLabel: string = this.l10n.getConstant('stopSimulation');
-            this.renderedLabels.set('Execute', stopLabel);
-            this.setItemAccessibleName('Execute', stopLabel);
+            this.renderedLabels.set('Run', stopLabel);
+            this.setItemAccessibleName('Run', stopLabel);
         } else {
             const runLabel: string = this.l10n.getConstant('runSimulation');
-            this.renderedLabels.set('Execute', runLabel);
-            this.setItemAccessibleName('Execute', runLabel);
+            this.renderedLabels.set('Run', runLabel);
+            this.setItemAccessibleName('Run', runLabel);
         }
         // Project-name placeholder: visible only when the TextBox is empty.
         if (this.projectTextBox) {
@@ -432,12 +448,12 @@ export class TopToolbar {
      * @returns {void}
      */
     private updateLockButton(): void {
-        const model: ItemModel | undefined = this.itemModels.get('Lock');
+        const model: ItemModel | undefined = this.itemModels.get('ReadOnly');
         if (!model || !this.toolbar) {
             return;
         }
         const locked: boolean = this.isLocked();
-        const icon: HTMLElement | null = this.itemIcon('Lock');
+        const icon: HTMLElement | null = this.itemIcon('ReadOnly');
         if (icon) {
             icon.classList.toggle('e-lock', !locked);
             icon.classList.toggle('e-unlock', locked);
@@ -449,8 +465,8 @@ export class TopToolbar {
         // re-creates the item element and would discard the class toggle
         // above (and, for Execute, an in-flight fade transition).
         model.prefixIcon = this.iconClass(locked ? 'e-unlock' : 'e-lock');
-        this.renderedLabels.set('Lock', label);
-        this.setItemAccessibleName('Lock', label);
+        this.renderedLabels.set('ReadOnly', label);
+        this.setItemAccessibleName('ReadOnly', label);
     }
 
     /**
@@ -605,7 +621,7 @@ export class TopToolbar {
      * @private
      */
     public showStopButton(): void {
-        const itemElement: HTMLElement | null = this.itemElement('Execute');
+        const itemElement: HTMLElement | null = this.itemElement('Run');
         if (!itemElement || this.isSimulationRunning) {
             return;
         }
@@ -616,7 +632,7 @@ export class TopToolbar {
         itemElement.classList.add('e-wf-toolbar-in-stop-state');
 
         // Fade out current icon
-        const icon: HTMLElement | null = this.itemIcon('Execute');
+        const icon: HTMLElement | null = this.itemIcon('Run');
         if (icon) {
             icon.classList.add('e-wf-toolbar-icon-fade-out');
 
@@ -631,9 +647,9 @@ export class TopToolbar {
 
         // Update accessible label and tooltip
         const stopLabel: string = this.l10n.getConstant('stopSimulation');
-        this.renderedLabels.set('Execute', stopLabel);
-        this.setItemAccessibleName('Execute', stopLabel);
-        this.setItemModelIcon('Execute', 'e-stop-rectangle', stopLabel);
+        this.renderedLabels.set('Run', stopLabel);
+        this.setItemAccessibleName('Run', stopLabel);
+        this.setItemModelIcon('Run', 'e-stop-rectangle', stopLabel);
 
         // Create and show fixed-position spinner before the toolbar
         // (spinner only shows if we reach this point, meaning validation passed)
@@ -684,7 +700,7 @@ export class TopToolbar {
             }, 200);
         }
 
-        const itemElement: HTMLElement | null = this.itemElement('Execute');
+        const itemElement: HTMLElement | null = this.itemElement('Run');
         if (!itemElement) {
             return;
         }
@@ -693,7 +709,7 @@ export class TopToolbar {
         itemElement.classList.remove('e-wf-toolbar-in-stop-state');
 
         // Fade out current icon
-        const icon: HTMLElement | null = this.itemIcon('Execute');
+        const icon: HTMLElement | null = this.itemIcon('Run');
         if (icon) {
             icon.classList.add('e-wf-toolbar-icon-fade-out');
 
@@ -708,9 +724,9 @@ export class TopToolbar {
 
         // Restore accessible label and tooltip
         const runLabel: string = this.l10n.getConstant('runSimulation');
-        this.renderedLabels.set('Execute', runLabel);
-        this.setItemAccessibleName('Execute', runLabel);
-        this.setItemModelIcon('Execute', 'e-play', runLabel);
+        this.renderedLabels.set('Run', runLabel);
+        this.setItemAccessibleName('Run', runLabel);
+        this.setItemModelIcon('Run', 'e-play', runLabel);
     }
 
     /**
@@ -889,13 +905,13 @@ export class TopToolbar {
     private buildDefinitions(): TopToolbarButtonDefinition[] {
         const h: TopToolbarHandlers = this.handlers;
         return [
-            { item: 'Execute', icon: 'e-play', labelKey: 'runSimulation', state: 'implemented', action: () => h.executeRun(), shortcut: 'Ctrl+Enter' },
+            { item: 'Run', icon: 'e-play', labelKey: 'runSimulation', state: 'implemented', action: () => h.executeRun(), shortcut: 'Ctrl+Enter' },
             { item: 'Layout', icon: 'e-grid-view', labelKey: 'autoArrange', state: 'implemented', action: () => h.layout(), shortcut: 'Shift+A' },
-            { item: 'Lock', icon: 'e-lock', labelKey: 'toggleReadOnlyLock', state: 'implemented', action: () => h.lock(), shortcut: 'Ctrl+L' },
+            { item: 'ReadOnly', icon: 'e-lock', labelKey: 'toggleReadOnlyLock', state: 'implemented', action: () => h.lock(), shortcut: 'Ctrl+L' },
             { item: 'Undo', icon: 'e-undo', labelKey: 'undo', state: 'implemented', action: () => h.undo(), shortcut: 'Ctrl+Z' },
             { item: 'Redo', icon: 'e-redo', labelKey: 'redo', state: 'implemented', action: () => h.redo(), shortcut: 'Ctrl+Y' },
-            { item: 'Import', icon: 'e-import', labelKey: 'importWorkflow', state: 'implemented', action: () => h.importWorkflow(), shortcut: 'Ctrl+O' },
-            { item: 'Export', icon: 'e-export', labelKey: 'exportWorkflow', state: 'implemented', action: () => h.exportWorkflow(), shortcut: 'Ctrl+S' }
+            { item: 'Import', icon: 'e-import', labelKey: 'importWorkflow', state: 'implemented', action: () => h.loadWorkflow(), shortcut: 'Ctrl+O' },
+            { item: 'Export', icon: 'e-export', labelKey: 'exportWorkflow', state: 'implemented', action: () => h.saveWorkflow(), shortcut: 'Ctrl+S' }
         ];
     }
 
@@ -925,7 +941,7 @@ export class TopToolbar {
      * @returns {string} The item id.
      */
     private itemId(item: WorkflowToolbarItem): string {
-        return `e-wf-toolbar-item-${item.toLowerCase()}`;
+        return `e-wf-toolbar-item-${TopToolbar.cssSuffix(item)}`;
     }
 
     /**

@@ -4,22 +4,13 @@
  * @module @syncfusion/ej2-pptxeditor/notes/notes-events
  */
 
-import { NotesPaneState } from './notes-model';
+import { NotesPaneEventArgs } from './notes-public';
 
-/** Arguments for `notesPaneOpened` / `notesPaneClosed`. * @private
- */
-export interface NotesPaneEventArgs {
-    /** Component instance. */
-    sender?: object;
-    /** Event name. */
-    name?: string;
-    /** 0-based active slide index. */
-    slideIndex: number;
-    /** Pane state after the change. */
-    state: NotesPaneState;
-}
-
-/** Arguments for `currentSlideNotesChanged`. * @private
+/**
+ * Arguments for `currentSlideNotesChanged`.
+ *
+ * @internal
+ * @private
  */
 export interface CurrentSlideNotesChangedEventArgs {
     /** Component instance. */
@@ -34,7 +25,11 @@ export interface CurrentSlideNotesChangedEventArgs {
     hasNotes: boolean;
 }
 
-/** Arguments for `currentSlideChanged`. * @private
+/**
+ * Arguments for `currentSlideChanged`.
+ *
+ * @internal
+ * @private
  */
 export interface CurrentSlideChangedEventArgs {
     /** Component instance. */
@@ -49,17 +44,26 @@ export interface CurrentSlideChangedEventArgs {
     slideCount: number;
 }
 
-/** Names of the events raised by the Notes Pane. * @private
+/**
+ * Names of the events raised by the Notes Pane.
+ *
+ * @internal
+ * @private
  */
 export type NotesEventName =
     'notesPaneOpened' | 'notesPaneClosed' | 'currentSlideNotesChanged' | 'currentSlideChanged';
 
-/** Delivers an event to the owning component. * @private
+/**
+ * Delivers an event to the owning component.
+ *
+ * @internal
+ * @private
  */
 export type NotesEventTrigger = (name: NotesEventName, args: object) => void;
 
 /**
  * Raises Notes Pane events through the host trigger, filling in `name`.
+ * @internal
  * @private
  */
 export class NotesEvents {

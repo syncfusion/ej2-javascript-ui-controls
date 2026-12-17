@@ -3,7 +3,7 @@
 import { isNullOrUndefined, extend, removeClass } from '@syncfusion/ej2-base';
 import { Query } from '@syncfusion/ej2-data';
 import { getRecurrenceStringFromDate, generate } from '../../recurrence-editor/date-generator';
-import { ActionEventArgs, EventFieldsMapping, SaveChanges, CrudArgs, CrudAction, TdData } from '../base/interface';
+import { ActionEventArgs, EventFieldsMapping, SaveChanges, CrudArgs, CrudAction, TdData, UndoRedoTransaction } from '../base/interface';
 import { ReturnType, CurrentAction } from '../base/type';
 import { Schedule } from '../base/schedule';
 import * as events from '../base/constant';
@@ -121,7 +121,14 @@ export class Crud {
         this.parent.notify(events.dataReady, { processedData: this.parent.eventBase ? this.parent.eventBase.processData(data) : [] });
     }
 
+    public saveBatch(editParams: SaveChanges): Promise<any> {
+        return this.parent.dataModule.dataManager.saveChanges(editParams, this.parent.eventFields.id, this.getTable(), this.getQuery()) as Promise<any>;
+    }
+
     private refreshData(args: CrudArgs): void {
+        const transaction: UndoRedoTransaction = this.parent.undoRedoModule && this.parent.undoRedoSettings.enable &&
+            ['eventCreated', 'eventChanged', 'eventRemoved'].indexOf(args.requestType) > -1 ?
+            this.parent.undoRedoModule.createTransaction(args.editParams) : null;
         const actionArgs: ActionEventArgs = {
             requestType: args.requestType, cancel: false, data: args.data,
             addedRecords: args.editParams.addedRecords, changedRecords: args.editParams.changedRecords,
@@ -153,14 +160,20 @@ export class Crud {
             }
         }
         if (this.parent.dataModule.dataManager.dataSource.offline) {
+            if (transaction && this.parent.undoRedoModule) {
+                this.parent.undoRedoModule.record(transaction);
+            }
             this.parent.trigger(events.actionComplete, actionArgs, (offlineArgs: ActionEventArgs) => {
                 if (!offlineArgs.cancel) {
                     this.refreshDataManager();
                 }
             });
         } else {
-            args.promise.then(() => {
+            args.promise.then((result: any) => {
                 if (!this.parent || this.parent && this.parent.isDestroyed) { return; }
+                if (transaction && this.parent.undoRedoModule) {
+                    this.parent.undoRedoModule.record(transaction, result);
+                }
                 this.parent.trigger(events.actionComplete, actionArgs, (onlineArgs: ActionEventArgs) => {
                     if (!onlineArgs.cancel) {
                         this.refreshDataManager();

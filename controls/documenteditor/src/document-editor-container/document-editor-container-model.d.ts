@@ -1,4 +1,4 @@
-import { Component, Property, INotifyPropertyChanged, NotifyPropertyChanges, ModuleDeclaration, L10n, Complex, isNullOrUndefined, formatUnit } from '@syncfusion/ej2-base';import { Event, EmitType } from '@syncfusion/ej2-base';import { Toolbar } from './tool-bar/tool-bar';import '../document-editor/all-modules';import { DocumentEditor, DocumentEditorSettings, DocumentEditorWebMcpSettings, DocumentSettings } from '../document-editor/document-editor';import { HeaderFooterProperties } from './properties-pane/header-footer-pane';import { ImageProperties } from './properties-pane/image-properties-pane';import { TocProperties } from './properties-pane/table-of-content-pane';import { TableProperties } from './properties-pane/table-properties-pane';import { StatusBar } from './properties-pane/status-bar';import { ViewChangeEventArgs, RequestNavigateEventArgs, ContainerContentChangeEventArgs, ContainerSelectionChangeEventArgs, ContainerDocumentChangeEventArgs, CustomContentMenuEventArgs, BeforeOpenCloseCustomContentMenuEventArgs, BeforePaneSwitchEventArgs, LayoutType, CommentDeleteEventArgs, RevisionActionEventArgs, ServiceFailureArgs, CommentActionEventArgs, XmlHttpRequestEventArgs, ToolbarItem, ToolbarMode, FileMenuItemType, RibbonLayoutType, WebMcpToolExecuteEventArgs, WebMcpTool, contentChangeEvent, documentChangeEvent, customContextMenuBeforeOpenEvent, customContextMenuSelectEvent, selectionChangeEvent, internalZoomFactorChange, internalviewChangeEvent, protectionTypeChangeEvent, internalDocumentEditorSettingsChange, internalStyleCollectionChange, internalAsyncPagesVisible, internalAutoResize, beforeAutoResize, trackChanges, internalOptionPaneChange, internalFormatPainterStateChange, beforeXmlHttpRequestSend, commentDeleteEvent, revisionActionEvent, beforeCommentActionEvent, beforePaste, trackChangeEvent, beforePaneSwitchEvent, serviceFailureEvent } from '../document-editor/base/index';import { createSpinner } from '@syncfusion/ej2-popups';import { ContainerServerActionSettingsModel, DocumentEditorModel, DocumentEditorSettingsModel, DocumentEditorWebMcpSettingsModel, DocumentSettingsModel, FormFieldSettingsModel } from '../document-editor/document-editor-model';import { HelperMethods, SectionFormatProperties } from '../index';import { CustomToolbarItemModel, TrackChangeEventArgs, AutoResizeEventArgs, ContentChangeEventArgs, BeforePasteEventArgs } from '../document-editor/base/events-helper';import { ClickEventArgs, MenuItemModel } from '@syncfusion/ej2-navigations';import { CharacterFormatProperties, ParagraphFormatProperties} from '@syncfusion/ej2-docx-renderer';import { SanitizeHtmlHelper } from '@syncfusion/ej2-base';import { DialogUtility } from '@syncfusion/ej2-popups';import { Text } from './properties-pane/text-properties';import { Ribbon } from './ribbon/ribbon';import { BackStageMenuModel } from '@syncfusion/ej2-ribbon';import { defaultLocaleStrings } from './locale-strings';import { IToolbarHandler } from './helper/toolbar-handler';import { WebMcpDocumentEditor } from '../document-editor/integrations/webmcp-adapter';
+import { Component, Property, INotifyPropertyChanged, NotifyPropertyChanges, ModuleDeclaration, L10n, Complex, isNullOrUndefined, formatUnit } from '@syncfusion/ej2-base';import { Event, EmitType } from '@syncfusion/ej2-base';import { Toolbar } from './tool-bar/tool-bar';import '../document-editor/all-modules';import { DocumentEditor, DocumentEditorSettings, DocumentSettings } from '../document-editor/document-editor';import { HeaderFooterProperties } from './properties-pane/header-footer-pane';import { ImageProperties } from './properties-pane/image-properties-pane';import { TocProperties } from './properties-pane/table-of-content-pane';import { TableProperties } from './properties-pane/table-properties-pane';import { StatusBar } from './properties-pane/status-bar';import { ViewChangeEventArgs, RequestNavigateEventArgs, ContainerContentChangeEventArgs, ContainerSelectionChangeEventArgs, ContainerDocumentChangeEventArgs, CustomContentMenuEventArgs, BeforeOpenCloseCustomContentMenuEventArgs, BeforePaneSwitchEventArgs, LayoutType, CommentDeleteEventArgs, RevisionActionEventArgs, ServiceFailureArgs, CommentActionEventArgs, XmlHttpRequestEventArgs, ToolbarItem, ToolbarMode, FileMenuItemType, RibbonLayoutType, contentChangeEvent, documentChangeEvent, customContextMenuBeforeOpenEvent, customContextMenuSelectEvent, selectionChangeEvent, internalZoomFactorChange, internalviewChangeEvent, protectionTypeChangeEvent, internalDocumentEditorSettingsChange, internalStyleCollectionChange, internalAsyncPagesVisible, internalAutoResize, beforeAutoResize, trackChanges, internalOptionPaneChange, internalFormatPainterStateChange, beforeXmlHttpRequestSend, commentDeleteEvent, revisionActionEvent, beforeCommentActionEvent, beforePaste, trackChangeEvent, beforePaneSwitchEvent, serviceFailureEvent } from '../document-editor/base/index';import { createSpinner } from '@syncfusion/ej2-popups';import { ContainerServerActionSettingsModel, DocumentEditorModel, DocumentEditorSettingsModel, DocumentSettingsModel, FormFieldSettingsModel, AutoCorrectOptionsModel } from '../document-editor/document-editor-model';import { HelperMethods, SectionFormatProperties } from '../index';import { CustomToolbarItemModel, TrackChangeEventArgs, AutoResizeEventArgs, ContentChangeEventArgs, BeforePasteEventArgs } from '../document-editor/base/events-helper';import { ClickEventArgs, MenuItemModel } from '@syncfusion/ej2-navigations';import { CharacterFormatProperties, ParagraphFormatProperties} from '@syncfusion/ej2-docx-renderer';import { SanitizeHtmlHelper } from '@syncfusion/ej2-base';import { DialogUtility } from '@syncfusion/ej2-popups';import { Text } from './properties-pane/text-properties';import { Ribbon } from './ribbon/ribbon';import { BackStageMenuModel } from '@syncfusion/ej2-ribbon';import { defaultLocaleStrings } from './locale-strings';import { IToolbarHandler } from './helper/toolbar-handler';
 import {ComponentModel} from '@syncfusion/ej2-base';
 
 /**
@@ -123,13 +123,6 @@ export interface DocumentEditorContainerModel extends ComponentModel{
     enableAutoFocus?: boolean;
 
     /**
-     * Enables WebMCP tools for AI agent integration.
-     *
-     * @default false
-     */
-    enableWebMcp?: boolean;
-
-    /**
      * Enables the partial lock and edit module.
      *
      * @default false
@@ -192,13 +185,6 @@ export interface DocumentEditorContainerModel extends ComponentModel{
      * @event contentChange
      */
     contentChange?: EmitType<ContainerContentChangeEventArgs>;
-
-    /**
-     * Triggers before a WebMCP tool is executed, allowing cancellation or confirmation.
-     *
-     * @event beforeWebMcpToolExecute
-     */
-    beforeWebMcpToolExecute?: EmitType<WebMcpToolExecuteEventArgs>;
 
     /**
      * Triggers whenever selection changes in the document editor container.
@@ -349,13 +335,5 @@ export interface DocumentEditorContainerModel extends ComponentModel{
      * @default undefined
      */
     backstageMenu?: BackStageMenuModel;
-
-    /**
-         * Specifies the WebMCP integration settings for the DocumentEditor.
-         * Use `name`, `tools`, and `exposedTo` to customize registration.
-         *
-         * @default {}
-         */
-    webMcpSettings?: DocumentEditorWebMcpSettingsModel;
 
 }

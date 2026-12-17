@@ -1,6 +1,6 @@
 {
 	"name": "@syncfusion/ej2-form-builder",
-	"version": "35.1.37",
+	"version": "36.1.1",
 	"description": "A package of feature-rich Essential JS 2 form builder component.",
 	"author": "Syncfusion Inc.",
 	"license": "SEE LICENSE IN license",
@@ -16,6 +16,7 @@
 		"@syncfusion/ej2-image-editor": "*",
 		"@syncfusion/ej2-inplace-editor": "*",
 		"@syncfusion/ej2-inputs": "*",
+		"@syncfusion/ej2-interactive-chat": "*",
 		"@syncfusion/ej2-layouts": "*",
 		"@syncfusion/ej2-lists": "*",
 		"@syncfusion/ej2-navigations": "*",
@@ -24,19 +25,6 @@
 		"@syncfusion/ej2-querybuilder": "*",
 		"@syncfusion/ej2-richtexteditor": "*",
 		"@syncfusion/ej2-splitbuttons": "*"
-	},
-	"devDependencies": {
-		"@syncfusion/ej2-staging": "^1.0.15",
-		"@types/chai": "^3.4.28",
-		"@types/jasmine": "2.8.9",
-		"@types/jasmine-ajax": "^3.1.27",
-		"@types/requirejs": "^2.1.26",
-		"es6-promise": "^3.2.1",
-		"gulp": "^3.9.1",
-		"gulp-sass": "^3.1.0",
-		"gulp-typescript": "^3.1.6",
-		"requirejs": "^2.3.3",
-		"typescript": "2.3.4"
 	},
 	"scripts": {
 		"build": "gulp build"

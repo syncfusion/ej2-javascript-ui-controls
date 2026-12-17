@@ -532,8 +532,12 @@ export class Trendlines {
     private getLinearPoints(trendline: Trendline, points: Points[], xValues: number[], yValues: number[],
                             series: Series, slopeInterceptLinear: SlopeIntercept): Points[] {
         const pts: Points[] = [];
-        const max: number = xValues.indexOf(Math.max.apply(null, xValues));
-        const min: number = xValues.indexOf(Math.min.apply(null, xValues));
+        let max: number = 0;
+        let min: number = 0;
+        for (let i: number = 1; i < xValues.length; i++) {
+            if (xValues[i as number] > xValues[max as number]) { max = i; }
+            if (xValues[i as number] < xValues[min as number]) { min = i; }
+        }
         const x1Linear: number = xValues[min as number] - trendline.backwardForecast;
         const y1Linear: number = slopeInterceptLinear.slope * x1Linear + slopeInterceptLinear.intercept;
         const x2Linear: number = xValues[max as number] + trendline.forwardForecast;

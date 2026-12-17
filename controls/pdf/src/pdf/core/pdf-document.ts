@@ -6,8 +6,8 @@ import { _isWhiteSpace, FormatError, _decode, _getNewGuidString, _isNullOrUndefi
 import { _PdfCatalog } from './pdf-catalog';
 import { _PdfDictionary, _PdfReference, _isName, _PdfName, _clearPrimitiveCaches } from './pdf-primitives';
 import { PdfDestination, PdfPage } from './pdf-page';
-import { Save } from '@syncfusion/ej2-file-utils';
-import { DataFormat, PdfPermissionFlag, PdfTextAlignment, PdfPageOrientation, PdfRotationAngle, _PdfWordWrapType, PdfTemplateHorizontalAlignment, PdfTemplateVerticalAlignment, PdfTemplateLayerMode, _PdfDocumentTemplateKey, _TemplateSide, _PdfAlignmentStyle, PdfEncryptionType } from './enumerator';
+import { Save, _TrueTypeReader } from '@syncfusion/ej2-file-utils';
+import { DataFormat, PdfPermissionFlag, PdfTextAlignment, PdfPageOrientation, PdfRotationAngle, _PdfWordWrapType, PdfTemplateHorizontalAlignment, PdfTemplateVerticalAlignment, PdfTemplateLayerMode, _PdfDocumentTemplateKey, _TemplateSide, _PdfAlignmentStyle, PdfEncryptionType, PdfEncryptionOptions } from './enumerator';
 import { PdfForm } from './form/form';
 import { PdfField } from './form/field';
 import { _PdfTransformationMatrix, PdfBrush, PdfGraphics, PdfGraphicsState} from './graphics/pdf-graphics';
@@ -34,6 +34,7 @@ import { PdfUriAnnotation } from './annotations/annotation';
 import { _LineInfo, _PdfStringLayouter, _PdfStringLayoutResult } from './fonts/string-layouter';
 import { PdfXmpMetadata } from './xmp/pdf-xmp-metadata';
 import { _XmlReader } from './xmp/xml-reader';
+import { _PdfLinearizer } from './pdf-linearizer';
 import { _PdfFlateStream } from './flate-stream';
 import { PdfCustomMetadata } from './xmp/pdf-custom-metadata';
 import { PdfPageTemplateElement } from './graphics/pdf-page-template-element';
@@ -440,6 +441,7 @@ export class PdfDocument {
                 }
             }
             this._crossReference._version = this._version;
+            this._fileStructure._linearizationProbe = (): boolean => this._hasValidLinearization();
         } else {
             this._isLoaded = false;
             this._stream = new _PdfStream([]);
@@ -502,6 +504,35 @@ export class PdfDocument {
             this._linear = value;
         }
         return this._linear;
+    }
+    /**
+     * Validates the linearization of a loaded document, The dictionary values must be
+     * consistent with the file length, the hint stream, the first page, the page count and the xref sections.
+     *
+     * @private
+     * @returns {boolean} `true` if the loaded file is strictly linearized; otherwise, `false`.
+     */
+    _hasValidLinearization(): boolean {
+        try {
+            const lin: _Linearization = this._linearization;
+            const bytes: Uint8Array = this._rawBytes;
+            if (!lin || !lin.isValid || !bytes || lin.length !== bytes.length) {
+                return false;
+            }
+            const hintOffset: number = lin.hints[0];
+            const hintLength: number = lin.hints[1];
+            const text: string = String.fromCharCode.apply(null, Array.prototype.slice.call(bytes, hintOffset, hintOffset + 24));
+            const startXRef: number = this._startXRef;
+            if (hintOffset + hintLength > lin.length || !/^\d+\s+\d+\s+obj/.test(text) ||
+                lin.endFirst >= lin.length || lin.endFirst <= hintOffset || lin.mainXRefEntriesOffset >= lin.length ||
+                lin.mainXRefEntriesOffset <= lin.endFirst || startXRef <= 0 || startXRef >= lin.endFirst) {
+                return false;
+            }
+            const first: { dictionary: _PdfDictionary, reference: _PdfReference } = this._getLinearizationPage(lin.pageFirst);
+            return !!first && lin.pageCount === this._catalog.pageCount;
+        } catch (e) {
+            return false;
+        }
     }
     /**
      * Locates and returns the byte offset of the startxref section.
@@ -1171,19 +1202,50 @@ export class PdfDocument {
      * @return {PdfTrueTypeFont} The embedded font object.
      */
     public embedFont(fontData: string, size: number, options?: {shouldUnderline?: boolean, shouldStrikeout?: boolean}): PdfTrueTypeFont;
-    public embedFont(arg1: PdfFontFamily | PdfCjkFontFamily | Uint8Array | string,
+    /**
+     * Embed a true type font into the PDF document using a pre-parsed TrueType reader.
+     *
+     * ```typescript
+     * // Load an existing PDF document
+     * let document: PdfDocument = new PdfDocument(data);
+     * // Create a TrueType reader from font bytes
+     * const reader: _TrueTypeReader = new _TrueTypeReader(fontData);
+     * // Embed a font into the PDF document using the reader.
+     * let embedFont = document.embedFont(reader, 14, { shouldUnderline: true });
+     * // Draw string using embed font.
+     * page.graphics.drawString('value', embedFont, {x: 10, y: 10, width: 100, height: 100});
+     * // Save the document
+     * document.save('output.pdf');
+     * // Destroy the document
+     * document.destroy();
+     * ```
+     *
+     * @private
+     * @param {_TrueTypeReader} reader The pre-parsed TrueType font reader.
+     * @param {number} size The font size.
+     * @param {object} options Optional object containing font style options.
+     * @param {boolean} options.shouldUnderline Indicates whether the font should be rendered with an underline style.
+     * @param {boolean} options.shouldStrikeout Indicates whether the font should be rendered with a strikeout style.
+     * @return {PdfTrueTypeFont} The embedded font object.
+     */
+    embedFont(reader: _TrueTypeReader, size: number, options?: {shouldUnderline?: boolean, shouldStrikeout?: boolean}): PdfTrueTypeFont;
+    public embedFont(arg1: PdfFontFamily | PdfCjkFontFamily | Uint8Array | string | _TrueTypeReader,
                      arg2: PdfFontStyle | number,
                      arg3: number | boolean | { shouldUnderline?: boolean; shouldStrikeout?: boolean },
                      arg4?: number | boolean): PdfFont {
         let key: string;
         let primitive: _PdfFontPrimitive;
-        if (typeof arg1 === 'string' || arg1 instanceof Uint8Array) {
-            const fontData: Uint8Array = typeof arg1 === 'string' ? _decode(arg1) as Uint8Array : arg1;
+        if (typeof arg1 === 'string' || arg1 instanceof Uint8Array || arg1 instanceof _TrueTypeReader) {
+            const isReader: boolean = arg1 instanceof _TrueTypeReader;
+            const fontData: Uint8Array = typeof arg1 === 'string'
+                ? _decode(arg1) as Uint8Array
+                : (isReader ? (arg1 as _TrueTypeReader)._fontData : arg1 as Uint8Array);
+            const ttfSource: Uint8Array | _TrueTypeReader = isReader ? arg1 as _TrueTypeReader : fontData;
             key = this._computeFontHash(fontData);
             const size: number = arg2 as number;
             const options: { shouldUnderline?: boolean; shouldStrikeout?: boolean } = arg3 as { shouldUnderline?: boolean;
                 shouldStrikeout?: boolean };
-            primitive = this._getOrCreateFontPrimitive(key, { type: 'ttf', data: fontData });
+            primitive = this._getOrCreateFontPrimitive(key, { type: 'ttf', data: ttfSource });
             this._fontCollection.set(key, primitive);
             let style: PdfFontStyle = PdfFontStyle.regular;
             if (options && options.shouldUnderline) {
@@ -1192,7 +1254,9 @@ export class PdfDocument {
             if (options && options.shouldStrikeout) {
                 style = PdfFontStyle.strikeout;
             }
-            const trueTypeFont: PdfTrueTypeFont = new PdfTrueTypeFont(fontData, size, style, primitive);
+            const trueTypeFont: PdfTrueTypeFont = isReader
+                ? new PdfTrueTypeFont(arg1 as _TrueTypeReader, size, style, primitive)
+                : new PdfTrueTypeFont(fontData, size, style, primitive);
             trueTypeFont._document = this;
             return trueTypeFont;
         }
@@ -2271,11 +2335,54 @@ export class PdfDocument {
             this._addWatermarkText();
         }
         if (typeof filename === 'string') {
-            Save.save(filename, new Blob([this._crossReference._save()], { type: 'application/pdf' }));
+            Save.save(filename, new Blob([this._saveBytes()], { type: 'application/pdf' }));
         } else {
-            return this._crossReference._save();
+            return this._saveBytes();
         }
     }
+    /**
+     * Serializes the document, producing a linearized file when requested.
+     *
+     * @private
+     * @returns {Uint8Array} Serialized bytes.
+     */
+    _saveBytes(): Uint8Array {
+        const linearizer: _PdfLinearizer = new _PdfLinearizer();
+        if (!this._fileStructure._linearizationAssigned || !this._fileStructure.linearization || linearizer._shouldBypass(this)) {
+            return this._crossReference._save();
+        }
+        const incremental: boolean = this._fileStructure.isIncrementalUpdate;
+        let standard: Uint8Array;
+        try {
+            this._fileStructure.isIncrementalUpdate = false;
+            standard = this._crossReference._save();
+        } finally {
+            this._fileStructure.isIncrementalUpdate = incremental;
+        }
+        return linearizer._linearize(this, standard, (bytes: Uint8Array): PdfDocument => new PdfDocument(bytes));
+    }
+    /**
+     * Asynchronously serializes the document, producing a linearized file when requested.
+     *
+     * @private
+     * @returns {Promise<Uint8Array>} Serialized bytes.
+     */
+    async _saveBytesAsync(): Promise<Uint8Array> {
+        const linearizer: _PdfLinearizer = new _PdfLinearizer();
+        if (!this._fileStructure._linearizationAssigned || !this._fileStructure.linearization || linearizer._shouldBypass(this)) {
+            return this._crossReference._saveAsync();
+        }
+        const incremental: boolean = this._fileStructure.isIncrementalUpdate;
+        let standard: Uint8Array;
+        try {
+            this._fileStructure.isIncrementalUpdate = false;
+            standard = await this._crossReference._saveAsync();
+        } finally {
+            this._fileStructure.isIncrementalUpdate = incremental;
+        }
+        return linearizer._linearize(this, standard, (bytes: Uint8Array): PdfDocument => new PdfDocument(bytes));
+    }
+
     /**
      * Saves the PDF document asynchronously and returns the resulting bytes.
      *
@@ -2349,12 +2456,12 @@ export class PdfDocument {
         }
         await Promise.resolve(this._doPostProcess(this._flatten));
         if (typeof filename === 'string') {
-            const pdfBytes: Uint8Array = await this._crossReference._saveAsync();
+            const pdfBytes: Uint8Array = await this._saveBytesAsync();
             await Promise.resolve(
                 Save.save(filename, new Blob([pdfBytes], { type: 'application/pdf' }))
             );
         } else {
-            return await this._crossReference._saveAsync();
+            return await this._saveBytesAsync();
         }
     }
     /**
@@ -2373,7 +2480,7 @@ export class PdfDocument {
      */
     public saveAsBlob(): Promise<{ blobData: Blob }> {
         return new Promise((resolve: Function) => {
-            const obj: {blobData: Blob} = {blobData: new Blob([this._crossReference._save()], { type: 'application/pdf' })};
+            const obj: {blobData: Blob} = {blobData: new Blob([this._saveBytes()], { type: 'application/pdf' })};
             resolve(obj);
         });
     }
@@ -2733,6 +2840,9 @@ export class PdfDocument {
         if (this._isLoaded && (this._crossReference._encrypt || this._crossReference._encryptionState)) {
             this._crossReference._updateEncryptionSettings(options);
         } else {
+            if (typeof options.encryptionOptions === 'undefined') {
+                options.encryptionOptions = PdfEncryptionOptions.EncryptAll;
+            }
             this._crossReference._initializeEncryptionState(options);
         }
     }
@@ -2796,7 +2906,7 @@ export class PdfDocument {
                 userPassword = _bytesToString(decoded);
             }
         }
-        options = { encryptionType, permissions, userPassword, ownerPassword };
+        options = { encryptionType, encryptionOptions: encryptor._encryptionOptions, permissions, userPassword, ownerPassword };
         this._crossReference._encryptionState = options;
         return { ...options };
     }

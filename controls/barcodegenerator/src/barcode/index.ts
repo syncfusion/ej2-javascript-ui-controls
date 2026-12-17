@@ -5,7 +5,6 @@ export * from './barcode';
 export * from './barcode-base';
 export * from './barcode-model';
 export * from './one-dimension';
-export * from './integrations/webmcp-adapter';
 
 
 //enums

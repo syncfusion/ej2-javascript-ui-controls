@@ -9,24 +9,22 @@ import { createDialog, createExtDialog } from '../pop-up/dialog';
 import { ToolbarSettings, ToolbarSettingsModel, AjaxSettings, NavigationPaneSettings, DetailsViewSettings } from '../models/index';
 import { ToolbarItem, ToolbarItemModel } from'../models/index' ;
 import { NavigationPaneSettingsModel, DetailsViewSettingsModel } from '../models/index';
-import { AjaxSettingsModel, SearchSettings, SearchSettingsModel, FileManagerWebMcpSettings, FileManagerWebMcpSettingsModel } from '../models/index';
+import { AjaxSettingsModel, SearchSettings, SearchSettingsModel } from '../models/index';
 import { Toolbar } from '../actions/toolbar';
 import { DetailsView } from '../layout/details-view';
 import { LargeIconsView } from '../layout/large-icons-view';
-import { Uploader, UploadingEventArgs, SelectedEventArgs, FileInfo, CancelEventArgs } from '@syncfusion/ej2-inputs';
+import { Uploader, UploaderModel, UploadingEventArgs, SelectedEventArgs, FileInfo, CancelEventArgs } from '@syncfusion/ej2-inputs';
 import { UploadSettingsModel } from '../models/upload-settings-model';
 import { UploadSettings } from '../models/upload-settings';
 import * as events from './constant';
 import * as CLS from './classes';
-import { read, filter, createFolder } from '../common/operations';
+import { read, filter, createFolder, getAllFilesOperation } from '../common/operations';
 import { FileManagerModel } from './file-manager-model';
-import { ITreeView, IContextMenu, ViewType, SortOrder, FileDragEventArgs, RetryArgs, ReadArgs, FileSelectionEventArgs } from './interface';
+import { ITreeView, IContextMenu, ViewType, SortOrder, FileDragEventArgs, RetryArgs, ReadArgs, FileSelectionEventArgs, FileData } from './interface';
 import { BeforeSendEventArgs, SuccessEventArgs, FailureEventArgs, FileLoadEventArgs, FolderCreateEventArgs, DeleteEventArgs, RenameEventArgs, MoveEventArgs, SearchEventArgs } from './interface';
 import { FileOpenEventArgs, FileSelectEventArgs, MenuClickEventArgs, MenuOpenEventArgs, MenuCloseEventArgs } from './interface';
 import { ToolbarClickEventArgs, ToolbarCreateEventArgs, UploadListCreateArgs } from './interface';
 import { PopupOpenCloseEventArgs, BeforePopupOpenCloseEventArgs, BeforeDownloadEventArgs, BeforeImageLoadEventArgs } from './interface';
-import { WebMcpToolExecuteEventArgs, WebMcpTool } from './interface';
-import { WebMcpFileManager } from '../integrations/webmcp-file-manager';
 import { refresh, getPathObject, getLocaleText, setNextPath, createDeniedDialog, getCssClass } from '../common/utility';
 import { hasContentAccess, hasUploadAccess, updateLayout, createNewFolder, uploadItem, closePopup } from '../common/utility';
 import { TreeView as BaseTreeView } from '@syncfusion/ej2-navigations';
@@ -34,11 +32,18 @@ import { ColumnModel } from '@syncfusion/ej2-grids';
 import { ContextMenuSettingsModel } from '../models/contextMenu-settings-model';
 import { ContextMenuSettings } from '../models/contextMenu-settings';
 import { BreadCrumbBar } from '../actions/breadcrumb-bar';
+import { MoveDialog } from '../pop-up/move-dialog';
 import { ContextMenu } from '../pop-up/context-menu';
 import { defaultLocale } from '../models/default-locale';
 import { PositionModel } from '@syncfusion/ej2-base/src/draggable-model';
 import { Virtualization } from '../actions/virtualization';
 import { SortComparer } from './interface';
+
+/**
+ * The modules that react to the `modelChanged` notification raised by the
+ * File Manager when a property changes.
+ */
+type PropertyChangeModule = 'common' | 'detailsview' | 'largeiconsview' | 'navigationpane' | 'toolbar' | 'breadcrumbbar';
 
 /**
  * The FileManager component allows users to access and manage the file system through the web  browser. It can performs the
@@ -57,25 +62,27 @@ import { SortComparer } from './interface';
 export class FileManager extends Component<HTMLElement> implements INotifyPropertyChanged {
 
     /* Internal modules */
+
     /** @hidden */
     public toolbarModule: Toolbar;
+
     /** @hidden */
     public detailsviewModule: DetailsView;
+
     /** @hidden */
     public navigationpaneModule: ITreeView;
+
     /** @hidden */
     public largeiconsviewModule: LargeIconsView;
+
     /** @hidden */
     public contextmenuModule: IContextMenu;
+
     /** @hidden */
     public breadcrumbbarModule: BreadCrumbBar;
+
     /** @hidden */
     public virtualizationModule: Virtualization;
-    /** @hidden */
-    public webmcpfilemanagerModule: WebMcpFileManager;
-    /** @hidden */
-    public webMcpConfirmSettle: ((value: boolean) => void) | null = null;
-
 
     /* Internal variables */
     private keyboardModule: KeyboardEvents;
@@ -106,6 +113,7 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
     public dialogObj: Dialog;
     public viewerObj: Dialog;
     public extDialogObj: Dialog;
+    public moveDialogObj: MoveDialog;
     public selectedNodes: string[] = [];
     public duplicateItems: string[] = [];
     public duplicateRecords: Object[] = [];
@@ -136,6 +144,7 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
     public isSearchCut: boolean = false;
     public isSearchDrag: boolean = false;
     public isPasteError: boolean = false;
+    public isDuplicateHandlingByMove: boolean = false;
     public folderPath: string = '';
     public isSameAction: boolean = false;
     public currentItemText: string;
@@ -790,54 +799,6 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
     }
 
     /**
-     * Enables or disables the WebMCP (Model Context Protocol) integration of
-     * the File Manager. When enabled (`true`) and `WebMcpFileManager` has
-     * been injected via `FileManager.Inject`, the File Manager's tool set
-     * is registered automatically with `document.modelContext` during the
-     * component's init lifecycle.
-     *
-     * Use the `webMcpSettings` complex property to customise the tool
-     * registration prefix, the tool selection (allowlist / augmentation),
-     * and host-scope (`exposedTo`) without overriding the underlying
-     * behaviour.
-     *
-     * If `webMcpSettings` is configured but `enableWebMcp` is `false`,
-     * registration is skipped and a console warning is emitted requesting
-     * the host to enable the feature and inject `WebMcpFileManager`.
-     *
-     * @default false
-     */
-    @Property(false)
-    public enableWebMcp: boolean;
-
-    /**
-     * Configures WebMCP registration behaviour including the tool-name prefix
-     * (`name`), the tool selection (`tools`) — string allowlist for default
-     * tools, array of custom `WebMcpTool`s to register alongside the
-     * defaults, or `null` to register all 7 defaults — and the cross-origin
-     * host allowlist (`exposedTo`) forwarded to every
-     * `modelContext.registerTool(...)` call.
-     *
-     * Required for registration: `enableWebMcp === true`. At their
-     * defaults (`null`), `name` falls back to the host element's ID (or a
-     * generated ID when absent) and `tools` registers all 7 default tools;
-     * configure any field to override the corresponding default behaviour.
-     *
-     * @default { name: null, tools: null, exposedTo: null }
-     */
-    @Complex<FileManagerWebMcpSettingsModel>({}, FileManagerWebMcpSettings)
-    public webMcpSettings: FileManagerWebMcpSettingsModel;
-
-    /**
-     * Triggers before a WebMCP tool execution begins.
-     * Use this event to inspect, modify, or cancel the tool execution before it takes effect.
-     *
-     * @event beforeWebMcpToolExecute
-     */
-    @Event()
-    public beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
-
-    /**
      * Get component name.
      *
      * @returns {string} - returns module name.
@@ -878,31 +839,6 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
             ctrlU: 'ctrl+u'
         };
         this.localeObj = new L10n(this.getModuleName(), defaultLocale, this.locale);
-        this.warnIfWebMcpMiconfigured();
-    }
-
-    /**
-     * Warns when `webMcpSettings` is configured (carries a non-default value)
-     * but `enableWebMcp === false`. The warning fires exactly once; no tool
-     * registration occurs. A registration path requires
-     * `enableWebMcp: true` plus `FileManager.Inject(WebMcpFileManager, ...)`.
-     *
-     * @returns {void}
-     */
-    private warnIfWebMcpMiconfigured(): void {
-        const s: FileManagerWebMcpSettingsModel = this.webMcpSettings;
-        const isConfigured: boolean =
-            (typeof s.name === 'string' && s.name.length > 0)
-            || (Array.isArray(s.tools) && s.tools.length > 0)
-            || (Array.isArray(s.exposedTo) && s.exposedTo.length > 0);
-        if (isConfigured && !this.enableWebMcp) {
-            /* eslint-disable-next-line no-console */
-            console.warn(
-                '[FileManager] `webMcpSettings` is configured but `enableWebMcp` ' +
-                'is `false`. WebMCP tools will NOT be registered. Set ' +
-                '`enableWebMcp: true` and inject `WebMcpFileManager` to enable.'
-            );
-        }
     }
 
     /**
@@ -967,13 +903,6 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
                 name: 'Virtualization'
             });
         }
-        if (this.enableWebMcp) {
-            modules.push({
-                member: 'webmcpfilemanager',
-                args: [this],
-                name: 'WebMcpFileManager'
-            });
-        }
         return modules;
     }
 
@@ -986,27 +915,68 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
     protected render(): void {
         initializeTelemetry('FileManager');
         this.initialize();
-        const slItems: string[] = isNOU(this.selectedItems) ? [] :
-            this.allowMultiSelection ? this.selectedItems : this.selectedItems.slice(this.selectedItems.length - 1);
-        this.setProperties({ selectedItems: slItems }, true);
+        this.applyInitialSelection();
         this.fileView = this.view;
         this.isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
         this.setRtl(this.enableRtl);
         this.addEventListeners();
         read(this, (this.path !== this.originalPath) ? events.initialEnd : events.finalizeEnd, this.path);
+        this.hideInactiveView();
+        this.adjustHeight();
+        this.collapseNavigationPane();
+        this.wireEvents();
+        this.renderComplete();
+    }
+
+    /**
+     * Applies the initially configured selection to the component.
+     *
+     * When multi-selection is disabled, only the last configured item is kept so
+     * that the component never starts with more than one selected item.
+     *
+     * @returns {void}
+     */
+    private applyInitialSelection(): void {
+        const slItems: string[] = isNOU(this.selectedItems) ? [] :
+            this.allowMultiSelection ? this.selectedItems : this.selectedItems.slice(this.selectedItems.length - 1);
+        this.setProperties({ selectedItems: slItems }, true);
+    }
+
+    /**
+     * Hides the large icons view when the details view is the active one.
+     *
+     * @returns {void}
+     */
+    private hideInactiveView(): void {
         if (this.fileView === 'Details') {
             this.largeiconsviewModule.element.classList.add(CLS.DISPLAY_NONE);
         }
-        this.adjustHeight();
+    }
+
+    /**
+     * Collapses the splitter pane and hides the splitter bar when the navigation
+     * pane module is not available.
+     *
+     * @returns {void}
+     */
+    private collapseNavigationPane(): void {
         if (isNOU(this.navigationpaneModule)) {
             this.splitterObj.collapse(this.enableRtl ? 1 : 0);
             const bar: Element = select('.' + CLS.SPLIT_BAR, this.element);
             bar.classList.add(CLS.DISPLAY_NONE);
         }
-        this.wireEvents();
-        this.renderComplete();
     }
 
+    /**
+     * Normalizes the configured path and resets the path dependent state.
+     *
+     * The path always ends with a slash. The root path is applied through
+     * `setProperties` so that the property change notification keeps the
+     * component state consistent, while the folder names, the tree node
+     * identifiers and the item details are reset.
+     *
+     * @returns {void}
+     */
     private ensurePath(): void {
         let currentPath: string = this.path;
         if (isNOU(currentPath)) {
@@ -1023,6 +993,11 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         this.itemData = [];
     }
 
+    /**
+     * Applies the root CSS classes and creates the upload elements.
+     *
+     * @returns {void}
+     */
     private initialize(): void {
         if (this.isMobile) { addClass([this.element], CLS.MOBILE); }
         if (this.allowMultiSelection) { addClass([this.element], CLS.CHECK_SELECT); }
@@ -1030,13 +1005,54 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         this.renderFileUpload();
     }
 
+    /**
+     * Creates the layout skeleton of the component.
+     *
+     * The skeleton consists of the toolbar host, the splitter layout that holds
+     * the navigation pane and the content area, and the host elements for the
+     * dialogs and the context menu.
+     *
+     * @returns {void}
+     */
     private addWrapper(): void {
+        this.createHeaderWrapper();
+        const layoutWrap: HTMLElement = this.createLayoutWrapper();
+        const navigationWrap: HTMLElement = this.createNavigationWrapper();
+        const contentWrap: HTMLElement = this.createContentWrapper();
+        this.appendPanes(layoutWrap, navigationWrap, contentWrap);
+        this.createSplitter(layoutWrap);
+        this.createDialogHosts();
+    }
+
+    /**
+     * Creates the toolbar host element and appends it to the component element.
+     *
+     * @returns {void}
+     */
+    private createHeaderWrapper(): void {
         const headerWrap: HTMLElement = this.createElement('div', { id: this.element.id + CLS.TOOLBAR_ID });
         this.element.appendChild(headerWrap);
+    }
+
+    /**
+     * Creates the layout host element that contains the splitter panes.
+     *
+     * @returns {HTMLElement} The created layout element.
+     */
+    private createLayoutWrapper(): HTMLElement {
         const layoutWrap: HTMLElement = this.createElement('div', {
             id: this.element.id + CLS.LAYOUT_ID, className: CLS.LAYOUT
         });
         this.element.appendChild(layoutWrap);
+        return layoutWrap;
+    }
+
+    /**
+     * Creates the navigation pane host element that holds the tree view.
+     *
+     * @returns {HTMLElement} The created navigation element.
+     */
+    private createNavigationWrapper(): HTMLElement {
         const navigationWrap: HTMLElement = this.createElement('div', {
             id: this.element.id + CLS.NAVIGATION_ID, className: CLS.NAVIGATION
         });
@@ -1044,6 +1060,16 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
             id: this.element.id + CLS.TREE_ID
         });
         navigationWrap.appendChild(treeWrap);
+        return navigationWrap;
+    }
+
+    /**
+     * Creates the content host element that holds the breadcrumb bar, the grid,
+     * the large icons view and the drag overlay.
+     *
+     * @returns {HTMLElement} The created content element.
+     */
+    private createContentWrapper(): HTMLElement {
         const contentWrap: HTMLElement = this.createElement('div', {
             id: this.element.id + CLS.CONTENT_ID, className: CLS.LAYOUT_CONTENT
         });
@@ -1065,28 +1091,40 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         contentWrap.appendChild(largeiconWrap);
         const overlay: HTMLElement = this.createElement('span', { className: CLS.OVERLAY });
         contentWrap.appendChild(overlay);
-        let paneSettings: PanePropertiesModel[];
+        return contentWrap;
+    }
+
+    /**
+     * Appends the navigation and the content panes to the layout in the order
+     * that matches the current text direction.
+     *
+     * @param {HTMLElement} layoutWrap - The layout element that holds the panes.
+     * @param {HTMLElement} navigationWrap - The navigation pane element.
+     * @param {HTMLElement} contentWrap - The content pane element.
+     * @returns {void}
+     */
+    private appendPanes(layoutWrap: HTMLElement, navigationWrap: HTMLElement, contentWrap: HTMLElement): void {
         if (!this.enableRtl) {
             layoutWrap.appendChild(navigationWrap);
             layoutWrap.appendChild(contentWrap);
-            paneSettings = [
-                {
-                    size: '25%', min: this.navigationPaneSettings.minWidth.toString(),
-                    max: this.navigationPaneSettings.maxWidth.toString()
-                },
-                { size: '75%', min: '270px' }
-            ];
         } else {
             layoutWrap.appendChild(contentWrap);
             layoutWrap.appendChild(navigationWrap);
-            paneSettings = [
-                { size: '75%', min: '270px' },
-                {
-                    size: '25%', min: this.navigationPaneSettings.minWidth.toString(),
-                    max: this.navigationPaneSettings.maxWidth.toString()
-                }
-            ];
         }
+    }
+
+    /**
+     * Creates the splitter that separates the navigation pane from the content
+     * area and appends it to the layout element.
+     *
+     * The pane sizes are swapped in RTL mode so that the navigation pane stays
+     * on the trailing edge of the component.
+     *
+     * @param {HTMLElement} layoutWrap - The layout element that holds the panes.
+     * @returns {void}
+     */
+    private createSplitter(layoutWrap: HTMLElement): void {
+        const paneSettings: PanePropertiesModel[] = this.getPaneSettings();
         this.splitterObj = new Splitter({
             paneSettings: paneSettings,
             width: '100%',
@@ -1096,6 +1134,28 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         });
         this.splitterObj.isStringTemplate = true;
         this.splitterObj.appendTo(layoutWrap);
+    }
+
+    /**
+     * Builds the splitter pane settings for the current text direction.
+     *
+     * @returns {PanePropertiesModel[]} The pane settings for the splitter.
+     */
+    private getPaneSettings(): PanePropertiesModel[] {
+        const navigationPaneSettings: PanePropertiesModel = {
+            size: '25%', min: this.navigationPaneSettings.minWidth.toString(),
+            max: this.navigationPaneSettings.maxWidth.toString()
+        };
+        const contentPaneSettings: PanePropertiesModel = { size: '75%', min: '270px' };
+        return this.enableRtl ? [contentPaneSettings, navigationPaneSettings] : [navigationPaneSettings, contentPaneSettings];
+    }
+
+    /**
+     * Creates the host elements for the dialogs and the context menu.
+     *
+     * @returns {void}
+     */
+    private createDialogHosts(): void {
         const dialogWrap: HTMLElement = this.createElement('div', { id: this.element.id + CLS.DIALOG_ID });
         this.element.appendChild(dialogWrap);
         const menuWrap: HTMLElement = this.createElement('ul', { id: this.element.id + CLS.CONTEXT_MENU_ID });
@@ -1106,8 +1166,16 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         this.element.appendChild(extnDialogWrap);
         const uploadDialogWrap: HTMLElement = this.createElement('div', { id: this.element.id + CLS.UPLOAD_DIALOG_ID });
         this.element.appendChild(uploadDialogWrap);
+        const moveDialogWrap: HTMLElement = this.createElement('div', { id: this.element.id + CLS.MOVE_DIALOG_ID });
+        this.element.appendChild(moveDialogWrap);
     }
 
+    /**
+     * Recalculates the splitter height so that the content area fills the
+     * space that is left by the toolbar.
+     *
+     * @returns {void}
+     */
     private adjustHeight(): void {
         const toolbar: HTMLElement = <HTMLElement>select('#' + this.element.id + CLS.TOOLBAR_ID, this.element);
         const toolBarHeight: number = toolbar ? toolbar.offsetHeight : 0;
@@ -1116,11 +1184,24 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
             this.splitterObj.dataBind();
         }
     }
+
+    /**
+     * Raises the splitter resize notification so that the dependent modules can
+     * recalculate their layout.
+     *
+     * @returns {void}
+     */
     /* istanbul ignore next */
     private splitterResize(): void {
         this.notify(events.splitterResize, {});
     }
 
+    /**
+     * Expands or collapses the navigation pane to match the current navigation
+     * pane visibility setting.
+     *
+     * @returns {void}
+     */
     private splitterAdjust(): void {
         const bar: Element = select('.' + CLS.SPLIT_BAR, this.element);
         if (this.navigationPaneSettings.visible) {
@@ -1132,6 +1213,13 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         }
     }
 
+    /**
+     * Replaces the root CSS classes of the component element.
+     *
+     * @param {string} oldOne - The CSS classes that must be removed.
+     * @param {string} newOne - The CSS classes that must be added.
+     * @returns {void}
+     */
     private addCssClass(oldOne: string, newOne: string): void {
         if (!isNOU(oldOne) && oldOne !== '') {
             removeClass([this.element], oldOne.split(' '));
@@ -1141,23 +1229,49 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         }
     }
 
+    /**
+     * Shows the spinner overlay on the component element.
+     *
+     * @returns {void}
+     */
     private showSpinner(): void {
         showSpinner(this.element);
     }
 
+    /**
+     * Hides the spinner overlay on the component element.
+     *
+     * @returns {void}
+     */
     private hideSpinner(): void {
         hideSpinner(this.element);
     }
 
+    /**
+     * Prevents the default browser context menu inside the component.
+     *
+     * @param {MouseEvent} e - The context menu event arguments.
+     * @returns {void}
+     */
     private onContextMenu(e: MouseEvent): void {
         e.preventDefault();
     }
 
+    /**
+     * Determines whether the component runs on a mobile device.
+     *
+     * @returns {boolean} `true` when the user agent identifies a mobile device.
+     */
     private checkMobile(): boolean {
         return (/iphone|ipod|android|blackberry|opera|mini|windows\sce|palm|smartphone|iemobile/i.test(Browser.userAgent.toLowerCase())
             && /mobile/i.test(Browser.userAgent.toLowerCase()));
     }
 
+    /**
+     * Creates the file input element and the upload dialog that hosts it.
+     *
+     * @returns {void}
+     */
     private renderFileUpload(): void {
         const id: string = this.element.id + CLS.UPLOAD_ID;
         const uploadEle: HTMLElement = this.createElement('input', { id: id, attrs: { name: 'uploadFiles', type: 'file' } });
@@ -1187,9 +1301,24 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         this.renderUploadBox();
     }
 
+    /**
+     * Creates the uploader instance and binds it to the file input element.
+     *
+     * @returns {void}
+     */
     private renderUploadBox(): void {
+        this.uploadObj = new Uploader(this.getUploaderSettings());
+        this.uploadObj.appendTo('#' + this.element.id + CLS.UPLOAD_ID);
+    }
+
+    /**
+     * Builds the uploader configuration from the current upload and AJAX settings.
+     *
+     * @returns {UploaderModel} The uploader configuration object.
+     */
+    private getUploaderSettings(): UploaderModel {
         const uploadUrl: string = this.ajaxSettings.uploadUrl ? this.ajaxSettings.uploadUrl : this.ajaxSettings.url;
-        this.uploadObj = new Uploader({
+        return {
             dropArea: <HTMLElement>select('#' + this.element.id + CLS.CONTENT_ID, this.element),
             asyncSettings: {
                 saveUrl: uploadUrl,
@@ -1214,14 +1343,25 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
             directoryUpload: this.uploadSettings.directoryUpload,
             sequentialUpload: this.uploadSettings.sequentialUpload,
             fileListRendering: this.onFileListRender.bind(this)
-        });
-        this.uploadObj.appendTo('#' + this.element.id + CLS.UPLOAD_ID);
+        };
     }
 
+    /**
+     * Raises the `uploadListCreate` event so that the upload list items can be
+     * customized before they are rendered.
+     *
+     * @param {UploadListCreateArgs} args - The upload list rendering arguments.
+     * @returns {void}
+     */
     private onFileListRender(args: UploadListCreateArgs): void {
         this.trigger('uploadListCreate', args);
     }
 
+    /**
+     * Applies the current upload settings to the uploader instance.
+     *
+     * @returns {void}
+     */
     private updateUploader(): void {
         this.uploadObj.autoUpload = this.uploadSettings.autoUpload;
         this.uploadObj.minFileSize = this.uploadSettings.minFileSize;
@@ -1231,24 +1371,43 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         this.uploadObj.dataBind();
     }
 
+    /**
+     * Raises the `beforePopupOpen` event for the upload dialog.
+     *
+     * @param {BeforeOpenEventArgs} args - The dialog before open arguments.
+     * @returns {void}
+     */
     private onBeforeOpen(args: BeforeOpenEventArgs): void {
         const eventArgs: BeforePopupOpenCloseEventArgs = {
-            cancel: args.cancel, popupName: 'Upload', popupModule: this.uploadDialogObj
+            cancel: args.cancel, popupName: 'Upload', popupModule: this.uploadDialogObj, currentPath: this.path
         };
         this.trigger('beforePopupOpen', eventArgs, (eventargs: BeforePopupOpenCloseEventArgs) => {
             args.cancel = eventargs.cancel;
         });
     }
 
+    /**
+     * Raises the `beforePopupClose` event for the upload dialog.
+     *
+     * @param {BeforeCloseEventArgs} args - The dialog before close arguments.
+     * @returns {void}
+     */
     private onBeforeClose(args: BeforeCloseEventArgs): void {
         const eventArgs: BeforePopupOpenCloseEventArgs = {
-            cancel: args.cancel, popupName: 'Upload', popupModule: this.uploadDialogObj
+            cancel: args.cancel, popupName: 'Upload', popupModule: this.uploadDialogObj, currentPath: this.path
         };
         this.trigger('beforePopupClose', eventArgs, (eventargs: BeforePopupOpenCloseEventArgs) => {
             args.cancel = eventargs.cancel;
         });
     }
 
+    /**
+     * Handles the upload dialog open event.
+     *
+     * Focuses the dialog and raises the `popupOpen` event.
+     *
+     * @returns {void}
+     */
     private onOpen(): void {
         this.isOpened = true;
         this.uploadDialogObj.element.focus();
@@ -1259,6 +1418,13 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         this.trigger('popupOpen', args);
     }
 
+    /**
+     * Handles the upload dialog close event.
+     *
+     * Clears the uploader list and raises the `popupClose` event.
+     *
+     * @returns {void}
+     */
     private onClose(): void {
         this.isOpened = false;
         this.uploadObj.clearAll();
@@ -1268,49 +1434,91 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         };
         this.trigger('popupClose', args);
     }
-    /* istanbul ignore next */
-    private onChunkUploading(args: UploadingEventArgs): void {
-        let action: string = 'save';
-        if ((this.retryArgs.length !== 0)) {
-            for (let i: number = 0; i < this.retryArgs.length; i++) {
-                if (args.fileData.name === this.retryArgs[i as number].file.name) {
-                    action = this.retryArgs[i as number].action;
-                }
-            }
-        }
+
+    /**
+     * Builds the custom form data sent with the upload requests.
+     *
+     * The form data always carries the current path, the file size, the action
+     * and the serialized parent folder details.
+     *
+     * @param {number} size - The size of the uploaded file.
+     * @param {string} action - The action to perform on the server (`save`, `replace` or `keepboth`).
+     * @param {string} fileName - The name of the uploaded file.
+     * @returns {Object[]} The custom form data of the upload request.
+     */
+    private getUploadCustomFormData(size: number, action: string, fileName: string): { [key: string]: Object; }[] {
         const data: string = JSON.stringify(getValue(this.pathId[this.pathId.length - 1], this.feParent));
-        args.customFormData = [{ 'path': this.path }, { 'size': args.fileData.size }, { 'action': action }, { 'data': data }, {'filename': args.fileData.name}];
+        return [{ 'path': this.path }, { 'size': size }, { 'action': action }, { 'data': data }, { 'filename': fileName }];
     }
-    /* istanbul ignore next */
-    private onUploading(args: UploadingEventArgs): void {
+
+    /**
+     * Resolves the action to perform for the file that is currently uploaded.
+     *
+     * A file that is part of the retry list keeps the action that was captured
+     * when the previous attempt failed. When chunking is disabled, the retry
+     * entry is removed because the whole file is sent again.
+     *
+     * @param {string} fileName - The name of the file that is uploaded.
+     * @returns {string} The action to send to the server.
+     */
+    private resolveUploadAction(fileName: string): string {
         let action: string = 'save';
         if ((this.retryArgs.length !== 0)) {
             for (let i: number = 0; i < this.retryArgs.length; i++) {
-                if (args.fileData.name === this.retryArgs[i as number].file.name) {
+                if (fileName === this.retryArgs[i as number].file.name) {
                     action = this.retryArgs[i as number].action;
                     if (this.uploadSettings.chunkSize === 0) {
                         this.retryArgs.splice(i, 1);
                         i = this.retryArgs.length;
                     }
-
                 }
             }
         }
-        const data: string = JSON.stringify(getValue(this.pathId[this.pathId.length - 1], this.feParent));
-        args.customFormData = [{ 'path': this.path }, { 'size': args.fileData.size }, { 'action': action }, { 'data': data }, {'filename': args.fileData.name}];
-        const uploadUrl: string = this.ajaxSettings.uploadUrl ? this.ajaxSettings.uploadUrl : this.ajaxSettings.url;
-        const ajaxSettings: Object = {
-            url: uploadUrl,
-            type: 'POST',
-            mode: true,
-            dataType: null,
-            contentType: null,
-            data: JSON.stringify(args.customFormData),
-            onSuccess: null,
-            onFailure: null,
-            beforeSend: null
-        };
-        this.uploadEventArgs = { action: 'Upload', ajaxSettings: ajaxSettings, cancel: false };
+        return action;
+    }
+
+    /**
+     * Resolves the action to perform for a chunked upload without consuming the
+     * retry entry, so that the remaining chunks keep the captured action.
+     *
+     * @param {string} fileName - The name of the file that is uploaded.
+     * @returns {string} The action to send to the server.
+     */
+    private resolveChunkUploadAction(fileName: string): string {
+        let action: string = 'save';
+        if ((this.retryArgs.length !== 0)) {
+            for (let i: number = 0; i < this.retryArgs.length; i++) {
+                if (fileName === this.retryArgs[i as number].file.name) {
+                    action = this.retryArgs[i as number].action;
+                }
+            }
+        }
+        return action;
+    }
+
+    /**
+     * Handles the chunk upload request and attaches the custom form data.
+     *
+     * @param {UploadingEventArgs} args - The uploader chunk arguments.
+     * @returns {void}
+     */
+    private onChunkUploading(args: UploadingEventArgs): void {
+        const action: string = this.resolveChunkUploadAction(args.fileData.name);
+        args.customFormData = this.getUploadCustomFormData(args.fileData.size, action, args.fileData.name);
+    }
+
+    /**
+     * Handles the upload request, raises the `beforeSend` event and applies the
+     * event payload to the pending request.
+     *
+     * @param {UploadingEventArgs} args - The uploader arguments.
+     * @returns {void}
+     */
+    /* istanbul ignore next -- why: the upload callback is driven by the uploader control, not by a spec */
+    private onUploading(args: UploadingEventArgs): void {
+        const action: string = this.resolveUploadAction(args.fileData.name);
+        args.customFormData = this.getUploadCustomFormData(args.fileData.size, action, args.fileData.name);
+        this.uploadEventArgs = { action: 'Upload', ajaxSettings: this.getUploadAjaxSettings(args.customFormData), cancel: false };
         this.trigger('beforeSend', this.uploadEventArgs, (uploadEventArgs: BeforeSendEventArgs) => {
             args.customFormData = JSON.parse(getValue('data', uploadEventArgs.ajaxSettings));
             args.cancel = uploadEventArgs.cancel;
@@ -1327,6 +1535,34 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         });
     }
 
+    /**
+     * Builds the AJAX settings that are exposed through the `beforeSend` event
+     * for the pending upload request.
+     *
+     * @param {Object[]} customFormData - The custom form data of the request.
+     * @returns {Object} The AJAX settings of the upload request.
+     */
+    private getUploadAjaxSettings(customFormData: { [key: string]: Object; }[]): Object {
+        const uploadUrl: string = this.ajaxSettings.uploadUrl ? this.ajaxSettings.uploadUrl : this.ajaxSettings.url;
+        return {
+            url: uploadUrl,
+            type: 'POST',
+            mode: true,
+            dataType: null,
+            contentType: null,
+            data: JSON.stringify(customFormData),
+            onSuccess: null,
+            onFailure: null,
+            beforeSend: null
+        };
+    }
+
+    /**
+     * Handles the removal of an uploaded file and closes the upload dialog when
+     * the last file is removed.
+     *
+     * @returns {void}
+     */
     private onRemoving(): void {
         this.onFileUploadSuccess({ count: 1 });
         if (this.uploadObj.getFilesData().length === 1) {
@@ -1334,18 +1570,40 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         }
     }
 
+    /**
+     * Handles the cancel request of the uploader and attaches the custom form
+     * data that removes the file from the server.
+     *
+     * @param {CancelEventArgs} args - The uploader cancel arguments.
+     * @returns {void}
+     */
     /* istanbul ignore next */
     private onCancel(args: CancelEventArgs): void {
         const data: string = JSON.stringify(getValue(this.pathId[this.pathId.length - 1], this.feParent));
         args.customFormData = [{ 'path': this.path }, { 'action': 'remove' }, { 'data': data }];
     }
 
+    /**
+     * Closes the upload dialog when the uploader list is cleared.
+     *
+     * @returns {void}
+     */
     /* istanbul ignore next */
     private onClearing(): void {
         if (this.isOpened) {
             this.uploadDialogObj.hide();
         }
     }
+
+    /**
+     * Handles the file selection of the uploader.
+     *
+     * The selection is cancelled when the user does not have the upload access
+     * or when the selected content is not allowed by the upload content filter.
+     *
+     * @param {SelectedEventArgs} args - The uploader selected arguments.
+     * @returns {void}
+     */
     /* istanbul ignore next */
     private onSelected(args: SelectedEventArgs): void {
         if (args.filesData.length === 0) { return; }
@@ -1365,6 +1623,17 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         this.uploadDialogObj.show();
     }
 
+    /**
+     * Determines whether the selected content is denied by the upload content
+     * filter of the current path permissions.
+     *
+     * A filter value of `1` denies folders and a filter value of `2` denies
+     * files. Any other value allows the selection.
+     *
+     * @param {SelectedEventArgs} args - The uploader selected arguments.
+     * @param {Object} uploadDetails - The permissions of the current path.
+     * @returns {boolean} `true` when the selection must be denied.
+     */
     private allowOrDenyUpload(args: SelectedEventArgs, uploadDetails: Object): boolean {
         const permission: Object = getValue('permission', uploadDetails);
         if (isNOU(args) || isNOU(permission) || isNOU(getValue('uploadContentFilter', permission))) {
@@ -1383,6 +1652,13 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         return false;
     }
 
+    /**
+     * Counts the uploaded files and closes the upload dialog when every queued
+     * file completed the upload.
+     *
+     * @param {Object} args - The upload result that carries the completed count.
+     * @returns {void}
+     */
     private onFileUploadSuccess(args: { [key: string]: Object; }): void {
         this.uploadedCount = this.uploadedCount + (<number>args.count) ;
         if (this.uploadSettings.autoClose && (this.uploadingCount === this.uploadedCount)) {
@@ -1390,6 +1666,12 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         }
     }
 
+    /**
+     * Removes the retry entry of the file that completed the chunked upload.
+     *
+     * @param {Object} files - The uploaded file details.
+     * @returns {void}
+     */
     private onChunkUploadComplete(files: Object): void {
         if ((this.retryArgs.length !== 0)) {
             for (let i: number = 0; i < this.retryArgs.length; i++) {
@@ -1402,6 +1684,12 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         }
     }
 
+    /**
+     * Handles the successful upload and refreshes the current folder.
+     *
+     * @param {Object} files - The uploaded file details.
+     * @returns {void}
+     */
     /* istanbul ignore next */
     private onUploadSuccess(files: Object): void {
         if (this.uploadSettings.chunkSize > 0) {
@@ -1416,6 +1704,14 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
             getValue('onSuccess', this.uploadEventArgs.ajaxSettings)();
         }
     }
+
+    /**
+     * Handles the failed upload and offers the retry option for the requests
+     * that failed with the `400` status code.
+     *
+     * @param {Object} files - The failed file details.
+     * @returns {void}
+     */
     /* istanbul ignore next */
     private onUploadFailure(files: Object): void {
         if (this.uploadSettings.chunkSize > 0) {
@@ -1435,10 +1731,21 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         }
     }
 
+    /**
+     * Initializes the next path in the breadcrumb navigation once the first read
+     * of the folder content completes.
+     *
+     * @returns {void}
+     */
     private onInitialEnd(): void {
         setNextPath(this, this.path);
     }
 
+    /**
+     * Registers the internal event handlers of the component.
+     *
+     * @returns {void}
+     */
     private addEventListeners(): void {
         this.on(events.beforeRequest, this.showSpinner, this);
         this.on(events.afterRequest, this.hideSpinner, this);
@@ -1447,6 +1754,12 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         this.on(events.skipUpload, this.onFileUploadSuccess, this);
         EventHandler.add(this.element, 'contextmenu', this.onContextMenu, this);
     }
+
+    /**
+     * Unregisters the internal event handlers of the component.
+     *
+     * @returns {void}
+     */
     private removeEventListeners(): void {
         if (this.isDestroyed) { return; }
         this.off(events.beforeRequest, this.showSpinner);
@@ -1457,60 +1770,110 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         EventHandler.remove(this.element, 'contextmenu', this.onContextMenu);
     }
 
+    /**
+     * Resolves the details of the current path when the details view is not yet
+     * initialized.
+     *
+     * @returns {void}
+     */
     private onDetailsInit(): void {
         if (isNOU(this.activeModule)) {
             this.itemData = [getValue(this.pathId[this.pathId.length - 1], this.feParent)];
         }
     }
 
+    /**
+     * Handles the window resize and recalculates the component height.
+     *
+     * @returns {void}
+     */
     private resizeHandler(): void {
         this.adjustHeight();
         this.notify(events.resizeEnd, {});
     }
 
+    /**
+     * Handles the keyboard shortcuts of the component.
+     *
+     * `Alt+N` creates a new folder, `F5` refreshes the folder content,
+     * `Ctrl+Shift+1` and `Ctrl+Shift+2` switch between the details and the
+     * large icons view, and `Ctrl+U` opens the upload dialog.
+     *
+     * @param {KeyboardEventArgs} e - The keyboard event arguments.
+     * @returns {void}
+     */
     private keyActionHandler(e: KeyboardEventArgs): void {
-        let uploadEle: HTMLElement;
         switch (e.action) {
         case 'altN':
             e.preventDefault();
-            this.itemData = [getPathObject(this)];
-            if (!hasContentAccess(this.itemData[0])) {
-                createDeniedDialog(this, this.itemData[0], events.permissionEditContents);
-            } else {
-                createDialog(this, 'NewFolder');
-            }
+            this.createFolderByKeyboard();
             break;
         case 'f5':
             e.preventDefault();
             refresh(this);
             break;
-        /* istanbul ignore next */
         case 'ctrlShift1':
             e.preventDefault();
-            this.fileView = 'Details';
-            this.setProperties({ view: 'Details' }, true);
-            showSpinner(this.element);
-            updateLayout(this, 'Details');
+            this.switchView('Details');
             break;
-            /* istanbul ignore next */
         case 'ctrlShift2':
             e.preventDefault();
-            this.fileView = 'LargeIcons';
-            this.setProperties({ view: 'LargeIcons' }, true);
-            showSpinner(this.element);
-            updateLayout(this, 'LargeIcons');
+            this.switchView('LargeIcons');
             break;
         case 'ctrlU':
             e.preventDefault();
-            if (this.toolbarSettings.items.indexOf('Upload') !== -1){
-                uploadEle = <HTMLElement>select('#' + this.element.id + CLS.UPLOAD_ID, this.element);
-                uploadEle.click();
-            }
+            this.openUploadByKeyboard();
             break;
 
         }
     }
 
+    /**
+     * Opens the new folder dialog when the user has the content access for the
+     * current path.
+     *
+     * @returns {void}
+     */
+    private createFolderByKeyboard(): void {
+        this.itemData = [getPathObject(this)];
+        if (!hasContentAccess(this.itemData[0])) {
+            createDeniedDialog(this, this.itemData[0], events.permissionEditContents);
+        } else {
+            createDialog(this, 'NewFolder');
+        }
+    }
+
+    /**
+     * Switches the active view and updates the layout accordingly.
+     *
+     * @param {ViewType} view - The view to activate.
+     * @returns {void}
+     */
+    private switchView(view: ViewType): void {
+        this.fileView = view;
+        this.setProperties({ view: view }, true);
+        showSpinner(this.element);
+        updateLayout(this, view);
+    }
+
+    /**
+     * Opens the upload dialog when the upload item is part of the toolbar.
+     *
+     * @returns {void}
+     */
+    private openUploadByKeyboard(): void {
+        if (this.toolbarSettings.items.indexOf('Upload') !== -1) {
+            const uploadEle: HTMLElement = <HTMLElement>select('#' + this.element.id + CLS.UPLOAD_ID, this.element);
+            uploadEle.click();
+        }
+    }
+
+    /**
+     * Binds or unbinds the range selection handlers of the active view.
+     *
+     * @param {boolean} isBind - `true` binds the handlers, `false` unbinds them.
+     * @returns {void}
+     */
     private wireSelectOnDragEvent(isBind: boolean): void {
         if (isNOU(this.view)) {
             return;
@@ -1537,6 +1900,11 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         }
     }
 
+    /**
+     * Registers the DOM event handlers of the component.
+     *
+     * @returns {void}
+     */
     private wireEvents(): void {
         if (this.enableRangeSelection) {
             this.wireSelectOnDragEvent(true);
@@ -1555,6 +1923,11 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         );
     }
 
+    /**
+     * Unregisters the DOM event handlers of the component.
+     *
+     * @returns {void}
+     */
     private unWireEvents(): void {
         this.wireSelectOnDragEvent(false);
         EventHandler.remove(<HTMLElement & Window><unknown>window, 'resize', this.resizeHandler);
@@ -1564,12 +1937,24 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         this.keyboardModule.destroy();
     }
 
+    /**
+     * Closes the context menu when the component content is scrolled.
+     *
+     * @returns {void}
+     */
     private onScrollHandler = (): void => {
         if (!isNOU(this.contextmenuModule) && !isNOU(this.contextmenuModule.contextMenu)) {
             this.contextmenuModule.contextMenu.close();
         }
     };
 
+    /**
+     * Starts the range selection when the user presses the mouse in the active
+     * view.
+     *
+     * @param {MouseEvent} event - The mouse down event arguments.
+     * @returns {void}
+     */
     private onDragStart(event: MouseEvent): void {
         if (this.viewElem) {
             if (this.allowDragAndDrop) {
@@ -1578,41 +1963,84 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
                     return;
                 }
             }
-            const contentElem: HTMLElement = this.viewElem.firstChild as HTMLElement;
-            const isLargeIcons: boolean = this.viewElem.classList.contains('e-large-icons');
-            if (isLargeIcons) {
-                this.dragContainer = (contentElem && contentElem.tagName === 'UL') ? contentElem : this.viewElem;
-            } else {
-                this.dragContainer = this.viewElem.firstChild as HTMLElement;
-            }
+            this.dragContainer = this.getDragContainer();
             if (!this.dragContainer) { return; }
             event.preventDefault();
             this.lastDragEvent = event;
-            const ulRect: DOMRect = this.dragContainer.getBoundingClientRect() as DOMRect;
-            this.dragX = event.clientX - ulRect.left - this.dragContainer.clientLeft + this.dragContainer.scrollLeft;
-            this.dragY = event.clientY - ulRect.top - this.dragContainer.clientTop + this.dragContainer.scrollTop;
-            if (!this.dragSelectElement) {
-                this.dragSelectElement = createElement('div', {
-                    id: this.element.id + '_drag',
-                    className: 'e-filemanager e-drag-select'
-                });
-                setStyleAttribute(this.dragSelectElement, {
-                    position: 'absolute',
-                    left: this.dragX + 'px',
-                    top: this.dragY + 'px',
-                    width: '0px',
-                    height: '0px',
-                    pointerEvents: 'none'
-                });
-                this.dragContainer.appendChild(this.dragSelectElement);
-                this.dragContainer.style.position = 'relative';
-            }
-            EventHandler.add(this.dragContainer, 'scroll', this.onDragScroll, this);
-            EventHandler.add(document, 'mouseup', this.onDragStop, this);
-            EventHandler.add(this.dragContainer, 'mousemove', this.onDrag, this);
-            EventHandler.add(this.dragSelectElement, 'mousemove', this.onDrag, this);
+            this.setDragOrigin(event);
+            this.createDragSelectElement();
+            this.attachDragEvents();
         }
     }
+
+    /**
+     * Resolves the element that contains the items the range selection applies to.
+     *
+     * @returns {HTMLElement} The drag container element.
+     */
+    private getDragContainer(): HTMLElement {
+        const contentElem: HTMLElement = this.viewElem.firstChild as HTMLElement;
+        const isLargeIcons: boolean = this.viewElem.classList.contains('e-large-icons');
+        if (isLargeIcons) {
+            return (contentElem && contentElem.tagName === 'UL') ? contentElem : this.viewElem;
+        }
+        return this.viewElem.firstChild as HTMLElement;
+    }
+
+    /**
+     * Stores the origin of the range selection rectangle.
+     *
+     * @param {MouseEvent} event - The mouse down event arguments.
+     * @returns {void}
+     */
+    private setDragOrigin(event: MouseEvent): void {
+        const ulRect: DOMRect = this.dragContainer.getBoundingClientRect() as DOMRect;
+        this.dragX = event.clientX - ulRect.left - this.dragContainer.clientLeft + this.dragContainer.scrollLeft;
+        this.dragY = event.clientY - ulRect.top - this.dragContainer.clientTop + this.dragContainer.scrollTop;
+    }
+
+    /**
+     * Creates the rectangle that visualizes the range selection.
+     *
+     * @returns {void}
+     */
+    private createDragSelectElement(): void {
+        if (!this.dragSelectElement) {
+            this.dragSelectElement = createElement('div', {
+                id: this.element.id + '_drag',
+                className: 'e-filemanager e-drag-select'
+            });
+            setStyleAttribute(this.dragSelectElement, {
+                position: 'absolute',
+                left: this.dragX + 'px',
+                top: this.dragY + 'px',
+                width: '0px',
+                height: '0px',
+                pointerEvents: 'none'
+            });
+            this.dragContainer.appendChild(this.dragSelectElement);
+            this.dragContainer.style.position = 'relative';
+        }
+    }
+
+    /**
+     * Registers the handlers that track the range selection.
+     *
+     * @returns {void}
+     */
+    private attachDragEvents(): void {
+        EventHandler.add(this.dragContainer, 'scroll', this.onDragScroll, this);
+        EventHandler.add(document, 'mouseup', this.onDragStop, this);
+        EventHandler.add(this.dragContainer, 'mousemove', this.onDrag, this);
+        EventHandler.add(this.dragSelectElement, 'mousemove', this.onDrag, this);
+    }
+
+    /**
+     * Updates the range selection rectangle and selects the items it covers.
+     *
+     * @param {MouseEvent} event - The mouse move event arguments.
+     * @returns {void}
+     */
     private onDrag(event: MouseEvent): void {
         this.lastDragEvent = event;
         event.stopPropagation();
@@ -1632,11 +2060,22 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         }
     }
 
+    /**
+     * Recalculates the range selection when the container is scrolled.
+     *
+     * @returns {void}
+     */
     private onDragScroll(): void {
         if (!this.dragSelectElement || !this.lastDragEvent) { return; }
         this.onDrag(this.lastDragEvent);
     }
 
+    /**
+     * Ends the range selection, applies the selected items and removes the
+     * handlers and the rectangle that visualize the selection.
+     *
+     * @returns {void}
+     */
     private onDragStop(): void {
         EventHandler.remove(document, 'mouseup', this.onDragStop);
         if (this.dragContainer) {
@@ -1655,36 +2094,81 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         this.dragContainer = null;
     }
 
+    /**
+     * Selects the items that are covered by the range selection rectangle.
+     *
+     * The previously applied selection is cleared when the rectangle covers at
+     * least one item, so that the selection always reflects the current drag.
+     *
+     * @returns {void}
+     */
     private selectItems(): void {
         const dragRect: DOMRect = this.dragSelectElement.getBoundingClientRect() as DOMRect;
         if (dragRect.height > 0 && dragRect.width > 0) {
-            this.dragSelectedItems = [];
-            removeClass(selectAll('.e-active', this.viewElem), ['e-active', 'e-focus']);
-            removeClass(selectAll('.e-check', this.viewElem), ['e-check']);
+            this.clearRangeSelection();
         }
         const allItems: HTMLElement[] = selectAll(this.viewElem.classList.contains('e-large-icons') ? '.e-list-item' : '.e-row', this.viewElem);
         for (const item of allItems) {
-            const itemRect: DOMRect = item.getBoundingClientRect() as DOMRect;
-            if (!(dragRect.right < itemRect.left || dragRect.left > itemRect.right
-                || dragRect.bottom < itemRect.top || dragRect.top > itemRect.bottom)
-                && (dragRect.height > 0 && dragRect.width > 0)) {
-                if (this.viewElem.classList.contains('e-large-icons')) {
-                    item.classList.add('e-active');
-                    this.dragSelectedItems.push(item.getAttribute('title'));
-                }
-                else {
-                    addClass(selectAll('.e-rowcell', item), ['e-active']);
-                    this.dragSelectedItems.push(item.querySelector('.e-drag-text').textContent);
-                }
-                if (this.showItemCheckBoxes) {
-                    if (item.querySelector('.e-frame')) {
-                        item.querySelector('.e-frame').classList.add('e-check');
-                    }
-                }
+            if (this.isItemInRange(item, dragRect)) {
+                this.selectRangeItem(item);
             }
         }
     }
 
+    /**
+     * Clears the selection that was applied by the previous range selection.
+     *
+     * @returns {void}
+     */
+    private clearRangeSelection(): void {
+        this.dragSelectedItems = [];
+        removeClass(selectAll('.e-active', this.viewElem), ['e-active', 'e-focus']);
+        removeClass(selectAll('.e-check', this.viewElem), ['e-check']);
+    }
+
+    /**
+     * Determines whether the item intersects the range selection rectangle.
+     *
+     * @param {HTMLElement} item - The item element to verify.
+     * @param {DOMRect} dragRect - The bounds of the range selection rectangle.
+     * @returns {boolean} `true` when the item is covered by the rectangle.
+     */
+    private isItemInRange(item: HTMLElement, dragRect: DOMRect): boolean {
+        const itemRect: DOMRect = item.getBoundingClientRect() as DOMRect;
+        const isInside: boolean = !(dragRect.right < itemRect.left || dragRect.left > itemRect.right
+            || dragRect.bottom < itemRect.top || dragRect.top > itemRect.bottom);
+        return isInside && (dragRect.height > 0 && dragRect.width > 0);
+    }
+
+    /**
+     * Applies the selection state to an item that is covered by the range
+     * selection rectangle.
+     *
+     * @param {HTMLElement} item - The item element to select.
+     * @returns {void}
+     */
+    private selectRangeItem(item: HTMLElement): void {
+        if (this.viewElem.classList.contains('e-large-icons')) {
+            item.classList.add('e-active');
+            this.dragSelectedItems.push(item.getAttribute('title'));
+        }
+        else {
+            addClass(selectAll('.e-rowcell', item), ['e-active']);
+            this.dragSelectedItems.push(item.querySelector('.e-drag-text').textContent);
+        }
+        if (this.showItemCheckBoxes) {
+            const checkBox: Element = item.querySelector('.e-frame');
+            if (checkBox) {
+                checkBox.classList.add('e-check');
+            }
+        }
+    }
+
+    /**
+     * Rebinds the range selection handlers when the active view changes.
+     *
+     * @returns {void}
+     */
     private onLayoutChange(): void {
         if (this.enableRangeSelection) {
             this.unWireEvents();
@@ -1692,6 +2176,11 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         }
     }
 
+    /**
+     * Applies a new path to the component and reads the content of that path.
+     *
+     * @returns {void}
+     */
     private setPath(): void {
         this.setProperties({ selectedItems: [] }, true);
         this.ensurePath();
@@ -1709,7 +2198,6 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
      */
     /* istanbul ignore next */
     public onPropertyChanged(newProp: FileManagerModel, oldProp: FileManagerModel): void {
-        let height: string | number;
         let requiresRefresh: boolean = false;
         for (const prop of Object.keys(newProp)) {
             switch (prop) {
@@ -1718,33 +2206,26 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
                 break;
             case 'allowDragAndDrop':
                 this.allowDragAndDrop = newProp.allowDragAndDrop;
-                this.notify(events.modelChanged, { module: 'common', newProp: newProp, oldProp: oldProp });
+                this.notifyModelChanged('common', newProp, oldProp);
                 break;
             case 'showItemCheckBoxes':
                 this.showItemCheckBoxes = newProp.showItemCheckBoxes;
-                this.notify(events.modelChanged, { module: 'common', newProp: newProp, oldProp: oldProp });
+                this.notifyModelChanged('common', newProp, oldProp);
                 break;
             case 'enableVirtualization':
                 this.enableVirtualization = newProp.enableVirtualization;
                 requiresRefresh = true;
                 break;
             case 'allowMultiSelection':
-                if (this.allowMultiSelection) {
-                    addClass([this.element], CLS.CHECK_SELECT);
-                } else {
-                    if (this.selectedItems.length > 1) {
-                        this.setProperties({ selectedItems: this.selectedItems.slice(this.selectedItems.length - 1) }, true);
-                    }
-                    removeClass([this.element], CLS.CHECK_SELECT);
-                }
-                this.notify(events.modelChanged, { module: 'common', newProp: newProp, oldProp: oldProp });
+                this.updateMultiSelection();
+                this.notifyModelChanged('common', newProp, oldProp);
                 break;
             case 'cssClass':
                 this.addCssClass(oldProp.cssClass, newProp.cssClass);
-                this.notify(events.modelChanged, { module: 'common', newProp: newProp, oldProp: oldProp });
+                this.notifyModelChanged('common', newProp, oldProp);
                 break;
             case 'detailsViewSettings':
-                this.notify(events.modelChanged, { module: 'detailsview', newProp: newProp, oldProp: oldProp });
+                this.notifyModelChanged('detailsview', newProp, oldProp);
                 break;
             case 'enableRangeSelection':
                 this.wireSelectOnDragEvent(false);
@@ -1761,10 +2242,8 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
                 requiresRefresh = true;
                 break;
             case 'height':
-                height = !isNOU(newProp.height) ? formatUnit(newProp.height) : newProp.height;
-                setAttr(this.element, { 'height': height });
-                this.adjustHeight();
-                this.notify(events.modelChanged, { module: 'common', newProp: newProp, oldProp: oldProp });
+                this.updateHeight(newProp.height);
+                this.notifyModelChanged('common', newProp, oldProp);
                 break;
             case 'locale':
                 if (!isNOU(newProp.enableRtl)) {
@@ -1774,93 +2253,54 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
                 break;
             case 'navigationPaneSettings':
                 this.splitterAdjust();
-                this.notify(events.modelChanged, { module: 'navigationpane', newProp: newProp, oldProp: oldProp });
+                this.notifyModelChanged('navigationpane', newProp, oldProp);
                 break;
             case 'path':
                 this.oldPath = oldProp.path;
                 this.setPath();
                 break;
             case 'searchSettings':
-                if (!isNullOrUndefined(newProp.searchSettings.allowSearchOnTyping)) {
-                    this.setProperties({ searchSettings: { allowSearchOnTyping: newProp.searchSettings.allowSearchOnTyping } }, true);
-                }
-                if (isNullOrUndefined(newProp.searchSettings.ignoreCase)) {
-                    this.setProperties({ searchSettings: { ignoreCase: newProp.searchSettings.ignoreCase } }, true);
-                }
-                if (isNullOrUndefined(newProp.searchSettings.filterType)) {
-                    this.setProperties({ searchSettings: { filterType: newProp.searchSettings.filterType } }, true);
-                }
-                this.notify(events.modelChanged, { module: 'breadcrumbbar', newProp: newProp, oldProp: oldProp });
+                this.syncSearchSettings(newProp);
+                this.notifyModelChanged('breadcrumbbar', newProp, oldProp);
                 break;
             case 'selectedItems':
-                if (this.view === 'Details') {
-                    this.notify(events.modelChanged, { module: 'detailsview', newProp: newProp, oldProp: oldProp });
-                } else if (this.view === 'LargeIcons') {
-                    this.notify(events.modelChanged, { module: 'largeiconsview', newProp: newProp, oldProp: oldProp });
-                }
+                this.notifyActiveViewChanged(newProp, oldProp);
                 break;
             case 'showFileExtension':
-                this.notify(events.modelChanged, { module: 'common', newProp: newProp, oldProp: oldProp });
+                this.notifyModelChanged('common', newProp, oldProp);
                 break;
             case 'showHiddenItems':
-                this.notify(events.modelChanged, { module: 'common', newProp: newProp, oldProp: oldProp });
+                this.notifyModelChanged('common', newProp, oldProp);
                 break;
             case 'showThumbnail':
-                this.notify(events.modelChanged, { module: 'largeiconsview', newProp: newProp, oldProp: oldProp });
+                this.notifyModelChanged('largeiconsview', newProp, oldProp);
                 break;
             case 'toolbarSettings':
             case 'toolbarItems':
                 this.adjustHeight();
-                this.notify(events.modelChanged, { module: 'toolbar', newProp: newProp, oldProp: oldProp });
+                this.notifyModelChanged('toolbar', newProp, oldProp);
                 break;
             case 'uploadSettings':
                 this.updateUploader();
                 break;
             case 'view':
-                if (newProp.view === 'Details') {
-                    this.notify(events.modelChanged, { module: 'detailsview', newProp: newProp, oldProp: oldProp });
-                } else if (newProp.view === 'LargeIcons') {
-                    this.notify(events.modelChanged, { module: 'largeiconsview', newProp: newProp, oldProp: oldProp });
-                }
+                this.notifyActiveViewChanged(newProp, oldProp);
                 break;
             case 'width':
-                setAttr(this.element, { 'width': !isNOU(newProp.width) ? formatUnit(newProp.width) : newProp.width });
-                this.notify(events.modelChanged, { module: 'common', newProp: newProp, oldProp: oldProp });
+                this.updateWidth(newProp.width);
+                this.notifyModelChanged('common', newProp, oldProp);
                 break;
             case 'sortOrder':
                 refresh(this);
                 this.notify(events.sortByChange, {});
                 break;
             case 'sortBy':
-                if (this.view === 'Details') {
-                    const columns: ColumnModel[] = this.detailsViewSettings.columns;
-                    const isValidSortField: boolean = !isNullOrUndefined(columns) &&
-                        columns.findIndex((col: ColumnModel) => col.field === this.sortBy) !== -1;
-                    if (!isValidSortField) {
-                        return;
-                    }
-                    refresh(this);
-                    this.notify(events.sortByChange, {});
-                    this.notify(events.sortColumn, {});
-                }
-                else {
-                    refresh(this);
-                    this.notify(events.sortByChange, {});
+                if (!this.applySortByChange()) {
+                    return;
                 }
                 break;
             case 'popupTarget':
-                if (this.uploadDialogObj) {
-                    this.uploadDialogObj.target = newProp.popupTarget;
-                }
-                if (this.dialogObj) {
-                    this.dialogObj.target = newProp.popupTarget;
-                }
-                if (this.extDialogObj) {
-                    this.extDialogObj.target = newProp.popupTarget;
-                }
-                if (this.viewerObj) {
-                    this.viewerObj.target = newProp.popupTarget;
-                }
+                this.updatePopupTarget(newProp.popupTarget);
                 break;
             case 'fileSystemData':
                 this.fileSystemData = newProp.fileSystemData;
@@ -1880,6 +2320,152 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
             this.refresh();
         }
     }
+
+    /**
+     * Raises the `modelChanged` notification for the module that owns the
+     * changed property.
+     *
+     * @param {PropertyChangeModule} module - The module that must react to the change.
+     * @param {FileManagerModel} newProp - The properties that changed.
+     * @param {FileManagerModel} oldProp - The properties before the change.
+     * @returns {void}
+     */
+    private notifyModelChanged(module: PropertyChangeModule, newProp: FileManagerModel, oldProp: FileManagerModel): void {
+        this.notify(events.modelChanged, { module: module, newProp: newProp, oldProp: oldProp });
+    }
+
+    /**
+     * Raises the `modelChanged` notification for the module that renders the
+     * active view.
+     *
+     * @param {FileManagerModel} newProp - The properties that changed.
+     * @param {FileManagerModel} oldProp - The properties before the change.
+     * @returns {void}
+     */
+    private notifyActiveViewChanged(newProp: FileManagerModel, oldProp: FileManagerModel): void {
+        if (this.view === 'Details') {
+            this.notifyModelChanged('detailsview', newProp, oldProp);
+        } else if (this.view === 'LargeIcons') {
+            this.notifyModelChanged('largeiconsview', newProp, oldProp);
+        }
+    }
+
+    /**
+     * Applies the multi-selection setting to the root CSS classes and keeps a
+     * single selection when multi-selection is turned off.
+     *
+     * @returns {void}
+     */
+    private updateMultiSelection(): void {
+        if (this.allowMultiSelection) {
+            addClass([this.element], CLS.CHECK_SELECT);
+        } else {
+            if (this.selectedItems.length > 1) {
+                this.setProperties({ selectedItems: this.selectedItems.slice(this.selectedItems.length - 1) }, true);
+            }
+            removeClass([this.element], CLS.CHECK_SELECT);
+        }
+    }
+
+    /**
+     * Applies the configured height to the component element and recalculates
+     * the height of the content area.
+     *
+     * @param {string | number} height - The configured height.
+     * @returns {void}
+     */
+    private updateHeight(height: string | number): void {
+        const unit: string | number = !isNOU(height) ? formatUnit(height) : height;
+        setAttr(this.element, { 'height': unit });
+        this.adjustHeight();
+    }
+
+    /**
+     * Applies the configured width to the component element.
+     *
+     * @param {string | number} width - The configured width.
+     * @returns {void}
+     */
+    private updateWidth(width: string | number): void {
+        setAttr(this.element, { 'width': !isNOU(width) ? formatUnit(width) : width });
+    }
+
+    /**
+     * Copies the search settings that are explicitly configured into the
+     * complex search settings model.
+     *
+     * @param {FileManagerModel} newProp - The properties that changed.
+     * @returns {void}
+     */
+    private syncSearchSettings(newProp: FileManagerModel): void {
+        if (!isNullOrUndefined(newProp.searchSettings.allowSearchOnTyping)) {
+            this.setProperties({ searchSettings: { allowSearchOnTyping: newProp.searchSettings.allowSearchOnTyping } }, true);
+        }
+        if (isNullOrUndefined(newProp.searchSettings.ignoreCase)) {
+            this.setProperties({ searchSettings: { ignoreCase: newProp.searchSettings.ignoreCase } }, true);
+        }
+        if (isNullOrUndefined(newProp.searchSettings.filterType)) {
+            this.setProperties({ searchSettings: { filterType: newProp.searchSettings.filterType } }, true);
+        }
+    }
+
+    /**
+     * Applies the sort field change.
+     *
+     * In the details view the sort field must match one of the configured
+     * columns, otherwise the change is ignored. The large icons view accepts
+     * every sort field.
+     *
+     * @returns {boolean} `false` when the sort field is not valid for the
+     * active view and the remaining property changes must be skipped.
+     */
+    private applySortByChange(): boolean {
+        if (this.view === 'Details') {
+            const columns: ColumnModel[] = this.detailsViewSettings.columns;
+            const isValidSortField: boolean = !isNullOrUndefined(columns) &&
+                columns.findIndex((col: ColumnModel) => col.field === this.sortBy) !== -1;
+            if (!isValidSortField) {
+                return false;
+            }
+            refresh(this);
+            this.notify(events.sortByChange, {});
+            this.notify(events.sortColumn, {});
+        }
+        else {
+            refresh(this);
+            this.notify(events.sortByChange, {});
+        }
+        return true;
+    }
+
+    /**
+     * Applies the popup target to every dialog that the component owns.
+     *
+     * @param {HTMLElement | string} popupTarget - The configured popup target.
+     * @returns {void}
+     */
+    private updatePopupTarget(popupTarget: HTMLElement | string): void {
+        if (this.uploadDialogObj) {
+            this.uploadDialogObj.target = popupTarget;
+        }
+        if (this.dialogObj) {
+            this.dialogObj.target = popupTarget;
+        }
+        if (this.extDialogObj) {
+            this.extDialogObj.target = popupTarget;
+        }
+        if (this.viewerObj) {
+            this.viewerObj.target = popupTarget;
+        }
+    }
+
+    /**
+     * Applies the AJAX settings that are explicitly configured and resets the
+     * current path and selection.
+     *
+     * @param {FileManagerModel} newProp - The properties that changed.
+     * @returns {void}
+     */
     /* istanbul ignore next */
     private ajaxSettingSetModel(newProp: FileManagerModel): void {
         if (!isNullOrUndefined(newProp.ajaxSettings.url)) {
@@ -1899,6 +2485,13 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         super.refresh();
     }
 
+    /**
+     * Applies the configured locale to the uploader and refreshes the
+     * component.
+     *
+     * @param {FileManagerModel} newProp - The properties that changed.
+     * @returns {void}
+     */
     /* istanbul ignore next */
     private localeSetModelOption(newProp: FileManagerModel): void {
         this.uploadObj.locale = newProp.locale;
@@ -1908,6 +2501,9 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
     /**
      * Triggers when the component is destroyed.
      *
+     * Destroys the child instances, removes the registered event handlers and
+     * clears the state that the component owns.
+     *
      * @returns {void}
      */
     public destroy(): void {
@@ -1915,28 +2511,71 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         if (!this.refreshing) {
             this.notify(events.destroy, {});
         }
+        this.destroyChildInstances();
+        this.removeHostAttributes();
+        this.removeEventListeners();
+        this.unWireEvents();
+        this.cleanupHostElement();
+        super.destroy();
+        this.clearModuleReferences();
+        this.viewElem = null;
+        this.dragSelectElement = null;
+        this.dragSelectedItems = null;
+    }
+
+    /**
+     * Destroys the uploader, the upload dialog, the splitter and every dialog
+     * that the component owns.
+     *
+     * @returns {void}
+     */
+    private destroyChildInstances(): void {
         this.uploadObj.destroy();
         this.uploadObj = null;
         this.uploadDialogObj.destroy();
         this.uploadDialogObj = null;
         this.splitterObj.destroy();
         this.splitterObj = null;
-        if (this.dialogObj) {
-            this.dialogObj.destroy();
-            this.dialogObj = null;
+        this.destroyDialogs();
+    }
+
+    /**
+     * Destroys the file operation, image preview, extension and move dialogs
+     * that the component owns and clears the references to them.
+     *
+     * @returns {void}
+     */
+    private destroyDialogs(): void {
+        const dialogs: (Dialog | MoveDialog)[] = [this.dialogObj, this.viewerObj, this.extDialogObj, this.moveDialogObj];
+        for (const dialog of dialogs) {
+            if (dialog) {
+                dialog.destroy();
+            }
         }
-        if (this.viewerObj) {
-            this.viewerObj.destroy();
-            this.viewerObj = null;
-        }
-        if (this.extDialogObj) {
-            this.extDialogObj.destroy();
-            this.extDialogObj = null;
-        }
+        this.dialogObj = null;
+        this.viewerObj = null;
+        this.extDialogObj = null;
+        this.moveDialogObj = null;
+    }
+
+    /**
+     * Removes the inline style and the tab index that the component applied to
+     * the host element.
+     *
+     * @returns {void}
+     */
+    private removeHostAttributes(): void {
         this.element.removeAttribute('style');
         this.element.removeAttribute('tabindex');
-        this.removeEventListeners();
-        this.unWireEvents();
+    }
+
+    /**
+     * Removes the styles, the attributes and the content that the component
+     * added to the host element.
+     *
+     * @returns {void}
+     */
+    private cleanupHostElement(): void {
         this.addCssClass(this.cssClass, null);
         removeClass([this.element], [CLS.RTL, CLS.MOBILE, CLS.CHECK_SELECT]);
         this.element.innerHTML = '';
@@ -1945,18 +2584,21 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
         this.activeElements = null;
         this.virtualDragElement = null;
         this.visitedItem = null;
-        super.destroy();
+    }
+
+    /**
+     * Clears the references to the modules that the component injected.
+     *
+     * @returns {void}
+     */
+    private clearModuleReferences(): void {
         this.virtualizationModule = null;
         this.navigationpaneModule = null;
         this.toolbarModule = null;
         this.contextmenuModule = null;
         this.largeiconsviewModule = null;
-        this.webmcpfilemanagerModule = null;
         this.detailsviewModule = null;
         this.breadcrumbbarModule = null;
-        this.viewElem = null;
-        this.dragSelectElement = null;
-        this.dragSelectedItems = null;
     }
 
     /**
@@ -2125,6 +2767,17 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
     }
 
     /**
+     * Returns current-folder items or reads direct items from `path`.
+     *
+     * @param {string} [path] - Full folder path relative to the configured root.
+     * @returns {FileData[]} The folder's direct items.
+     * @throws {Error} If the path is invalid or the provider request fails.
+     */
+    public getAllFiles(path?: string): FileData[] {
+        return getAllFilesOperation(this, path);
+    }
+
+    /**
      * Opens the corresponding file or folder from the given unique identifier.
      *
      * @param {string} id - Specifies the name of folder or file in current path. If you want to open the nested level folder or
@@ -2230,19 +2883,6 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
     }
 
     /**
-     * Returns the WebMCP tool schemas for the given tool names.
-     * When `toolNames` is omitted, schemas for all available tools are returned.
-     *
-     * @param {string[]} toolNames - Optional: filter tool names. Omit to get all tools.
-     * @returns {WebMcpTool[]} - Array of tool schema objects matching the specified names
-     */
-    public getWebMcpTools(toolNames?: string[]): WebMcpTool[] {
-        const args: { toolNames?: string[], tools?: WebMcpTool[] } = { toolNames };
-        this.notify(events.getWebMcpTools, args);
-        return args.tools || [];
-    }
-
-    /**
      * Specifies the direction of FileManager
      *
      * @param {boolean} rtl - specifies rtl parameter.
@@ -2259,6 +2899,18 @@ export class FileManager extends Component<HTMLElement> implements INotifyProper
             this.uploadObj.enableRtl = rtl;
         }
     }
+
+    /**
+     * Restores the keyboard focus to the item that was active before the
+     * current popup was opened.
+     *
+     * The details view focuses the selected row, while the large icons view
+     * focuses the last focused item, the last visited item, or the first item
+     * of the view.
+     *
+     * @returns {void}
+     * @hidden
+     */
     public restoreFocus(): void {
         if (this.activeModule === 'detailsview') {
             if (this.detailsviewModule.gridObj) {

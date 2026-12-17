@@ -64,6 +64,12 @@ export interface CommandContext {
     readonly editor: EditorRef;
 
     /**
+     * `true` when the command is evaluated by `editor.can()` (dry run). Commands must not
+     * cause side effects outside `dispatch` (e.g. mutating a Yjs document) in this mode.
+     */
+    readonly dryRun?: boolean;
+
+    /**
      * Dispatch a transaction to apply changes to the document and selection.
      *
      * This is the only path for committing state changes. Internally wraps `IntegrationManager.dispatch()`.
@@ -227,6 +233,20 @@ export interface CommandMeta {
      * ```
      */
     readonly focusAfterDispatch?: boolean;
+
+    /**
+     * `true` for commands whose state change is applied outside `ctx.dispatch`
+     * (e.g. collaborative undo through the Yjs UndoManager). In a dry run the executor
+     * returns `true` once `canExecute` passes, without invoking `execute`.
+     */
+    readonly externalDispatch?: boolean;
+
+    /**
+     * `true` for commands that finish without calling `ctx.dispatch` but still count as
+     * executed (e.g. search commands that update extension storage). `execute` then
+     * returns `true` instead of `false`.
+     */
+    readonly reportsExecuted?: boolean;
 }
 
 // ── Command ───────────────────────────────────────────────────────────────────

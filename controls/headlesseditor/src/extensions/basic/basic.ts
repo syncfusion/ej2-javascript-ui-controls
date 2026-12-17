@@ -5,8 +5,8 @@
  * ready-to-use preset for general-purpose document editing.
  */
 
-import { defineExtension } from '../define-extension';
-import { ExtensionDefinition } from '../types';
+import { defineExtension } from '../../core/extensions/define-extension';
+import { ExtensionDefinition } from '../../core/extensions/types';
 import { documentExtension } from '../document/document';
 import { paragraphExtension } from '../paragraph/paragraph';
 import { headingExtension } from '../heading/heading';
@@ -15,15 +15,14 @@ import { italicExtension } from '../italic/italic';
 import { underlineExtension } from '../underline/underline';
 import { strikethroughExtension } from '../strikethrough/strikethrough';
 import { inlineCodeExtension } from '../inline-code/inline-code';
-import { codeBlockExtension } from '../code-block/code-block';
 import { blockquoteExtension } from '../blockquote/blockquote';
 import { horizontalRuleExtension } from '../horizontal-rule/horizontal-rule';
-import hardBreakExtension from '../hard-break/hard-break';
-import undoRedoExtension from '../undo-redo/undo-redo';
-import listExtension from '../list/list';
-import taskListExtension from '../task-list/task-list';
-import textExtension from '../text/text';
-import listKeymapExtension from '../list/list-keymap';
+import { hardBreakExtension } from '../hard-break/hard-break';
+import { undoRedoExtension } from '../undo-redo/undo-redo';
+import { listExtension } from '../list/list';
+import { linkExtension } from '../link/link';
+import { textExtension } from '../text/text';
+import { listKeymapExtension } from '../list/list-keymap';
 
 /**
  * Basic : composes all standard built-in extensions.
@@ -42,10 +41,10 @@ import listKeymapExtension from '../list/list-keymap';
  *
  * **Contributes:**
  * - Document structure: `document`, `paragraph`, `heading`, `blockquote`, `text`
- * - Code support: `codeBlock`, `inlineCode`
+ * - Code support: `inlineCode`
  * - Visual separators: `horizontalRule`, `hardBreak`
- * - List support: `list`, `listKeymap`, `taskList`
- * - Text formatting: `bold`, `italic`, `underline`, `strikethrough`
+ * - List support: `list`, `listKeymap`
+ * - Text formatting: `bold`, `italic`, `underline`, `strikethrough`, `link`
  * - History management: `undoRedo`
  *
  * Use this as a drop-in preset for comprehensive editing capabilities without
@@ -93,17 +92,16 @@ export const basicExtensions: ExtensionDefinition = defineExtension({
             paragraphExtension,
             headingExtension,
             blockquoteExtension,
-            codeBlockExtension,
             horizontalRuleExtension,
             hardBreakExtension,
             listExtension,
             listKeymapExtension,
-            taskListExtension,
             boldExtension,
             italicExtension,
             underlineExtension,
             strikethroughExtension,
             inlineCodeExtension,
+            linkExtension,
             textExtension,
             undoRedoExtension
         ];

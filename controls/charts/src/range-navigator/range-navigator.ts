@@ -415,6 +415,7 @@ export class RangeNavigator extends Component<HTMLElement> {
      *
      * @default true
      */
+
     @Property(true)
     public allowDecimals: boolean;
 
@@ -1132,8 +1133,12 @@ export class RangeNavigator extends Component<HTMLElement> {
         const pageX: number = e.type.indexOf('touch') > -1 ?
             (<TouchEvent & PointerEvent>e).changedTouches[0].clientX : e.clientX;
         const rect: ClientRect = this.element.getBoundingClientRect();
-        const svgRect: ClientRect = !this.stockChart ? getElement(this.element.id + '_svg').getBoundingClientRect() :
-            getElement(this.element.id).getBoundingClientRect();
+        const svgElement: Element = !this.stockChart ? getElement(this.element.id + '_svg') :
+            getElement(this.element.id);
+        if (!svgElement) {
+            return 0;
+        }
+        const svgRect: ClientRect = svgElement.getBoundingClientRect();
         return (pageX - rect.left) - Math.max(svgRect.left - rect.left, 0);
     }
 

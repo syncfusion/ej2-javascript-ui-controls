@@ -165,21 +165,44 @@ function buildAutoShapeSp(args: {
     if (args.prst === 'line' || args.prst === 'arc') {
         spPrChildren.push(el(DML_NS, 'noFill', 'a', [], []));
         spPrChildren.push(buildAccentLine());
+        const legacySpPr: OoxmlElement = el(PML_NS, 'spPr', 'p', [], spPrChildren);
+        return el(PML_NS, 'sp', 'p', [], [nvSpPr, legacySpPr]);
     }
-    else {
-        spPrChildren.push(buildAccentSolidFill());
-        spPrChildren.push(buildAccentLine());
-    }
+    // Closed shapes match PowerPoint's Insert > Shapes output (inspected via COM, see docs/ooxml-mapping/auto-shape-defaults.md):
+    // no direct fill or line; theme style references drive fill (accent1), line (darker accent1) and the white font; text is
+    // centred and anchored in the middle.
     const spPr: OoxmlElement = el(PML_NS, 'spPr', 'p', [], spPrChildren);
-    return el(PML_NS, 'sp', 'p', [], [nvSpPr, spPr]);
+    return el(PML_NS, 'sp', 'p', [], [nvSpPr, spPr, buildShapeStyle(), buildCenteredTextBody()]);
 }
 /**
+ * PowerPoint's default `p:style` for an inserted closed shape (`lnRef 2` shaded accent1, `fillRef 1` accent1, `effectRef 0`,
+ * minor font in `lt1`).
  *
  * @returns {OoxmlElement} The result.
  */
-function buildAccentSolidFill(): OoxmlElement {
-    const schemeClr: OoxmlElement = el(DML_NS, 'schemeClr', 'a', [attr('val', 'accent1')], []);
-    return el(DML_NS, 'solidFill', 'a', [], [schemeClr]);
+function buildShapeStyle(): OoxmlElement {
+    const scheme: (val: string, children?: OoxmlElement[]) => OoxmlElement = (val: string, children: OoxmlElement[] = []): OoxmlElement =>
+        el(DML_NS, 'schemeClr', 'a', [attr('val', val)], children);
+    const shade: OoxmlElement = el(DML_NS, 'shade', 'a', [attr('val', '15000')], []);
+    return el(PML_NS, 'style', 'p', [], [
+        el(DML_NS, 'lnRef', 'a', [attr('idx', '2')], [scheme('accent1', [shade])]),
+        el(DML_NS, 'fillRef', 'a', [attr('idx', '1')], [scheme('accent1')]),
+        el(DML_NS, 'effectRef', 'a', [attr('idx', '0')], [scheme('accent1')]),
+        el(DML_NS, 'fontRef', 'a', [attr('idx', 'minor')], [scheme('lt1')])
+    ]);
+}
+/**
+ * Empty, centred, middle-anchored text body as PowerPoint writes for a new closed shape.
+ *
+ * @returns {OoxmlElement} The result.
+ */
+function buildCenteredTextBody(): OoxmlElement {
+    const bodyPr: OoxmlElement = el(DML_NS, 'bodyPr', 'a', [attr('rtlCol', '0'), attr('anchor', 'ctr')], []);
+    const lstStyle: OoxmlElement = el(DML_NS, 'lstStyle', 'a', [], []);
+    const pPr: OoxmlElement = el(DML_NS, 'pPr', 'a', [attr('algn', 'ctr')], []);
+    const endParaRPr: OoxmlElement = el(DML_NS, 'endParaRPr', 'a', [attr('lang', 'en-US')], []);
+    const p: OoxmlElement = el(DML_NS, 'p', 'a', [], [pPr, endParaRPr]);
+    return el(PML_NS, 'txBody', 'p', [], [bodyPr, lstStyle, p]);
 }
 /**
  *

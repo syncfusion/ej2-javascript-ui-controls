@@ -15,7 +15,7 @@ import { OpenXmlElement } from '../../core/xml/index';
 import { A_NS, attributeValue, findFirstElement, preferredDrawingElement, readDocPrIdentity, R_NS, WP_NS } from './host-codec';
 import { CHART_GRAPHIC_DATA_URI, CHART_GRAPHIC_DATA_URI_STRICT, DIAGRAM_GRAPHIC_DATA_URI, DIAGRAM_GRAPHIC_DATA_URI_STRICT, DRAWING, WORDML_2010_NAMESPACE, WORDPROCESSING_INK_URI } from './types';
 import { createDrawingShape, DrawingShape } from './drawing-shape';
-import { elementChildren, isElement } from './residual-utils';
+
 const PIC_NS: string = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
 export function isInlinePictureDrawing(element: OpenXmlElement): boolean {
     if (!isWml(element, 'drawing')) {
@@ -149,31 +149,61 @@ export function drawingShapesFromLeaves(items: ReadonlyArray<ParagraphItem>): Dr
 }
 export function maxDocPrIdInDocument(document: WordDocument): number {
     let max: number = 0;
+    // The children of a group carry ids of their own (shapes, text boxes, charts, pictures).
+    const visit: (shape: DrawingShape) => void = (shape: DrawingShape): void => {
+        for (const child of shape.children()) {
+            const nested: number = child instanceof DrawingShape ? child.shapeID : 0;
+            if (nested > max) {
+                max = nested;
+            }
+            if (child instanceof DrawingShape) {
+                visit(child);
+            }
+        }
+    };
     for (const shape of drawingsInDocument(document)) {
         const id: number = readDocPrIdentity(shape.toOpenXml()).docPrId;
         if (id !== undefined && id > max) {
             max = id;
         }
+        visit(shape);
     }
     return max;
 }
+// Highest drawing id handed out per document; keeps ids unique for shapes that are not placed in a paragraph yet.
+const reservedDocPrIds: WeakMap<WordDocument, number> = new WeakMap<WordDocument, number>();
+/**
+ * Allocates a drawing id that is unique in the document, also against shapes that were constructed but not
+ * inserted yet.
+ *
+ * @param {WordDocument} document - The owning document.
+ * @returns {number} The new id.
+ * @private
+ */
+export function allocateDocPrIdForDocument(document: WordDocument): number {
+    const reserved: number | undefined = reservedDocPrIds.get(document);
+    const next: number = Math.max(maxDocPrIdInDocument(document), reserved === undefined ? 0 : reserved) + 1;
+    reservedDocPrIds.set(document, next);
+    return next;
+}
 export function allocateDocPrId(paragraph: Paragraph): number {
-    const document: WordDocument = paragraph.owningDocument();
-    return maxDocPrIdInDocument(document) + 1;
+    return allocateDocPrIdForDocument(paragraph.owningDocument());
 }
 let registered: boolean = false;
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetDrawingFeatureForTests(): void {
     registered = false;
 }
 /**
+ * Register non-picture DrawingML, VML, and MC drawing run-leaf handlers. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register non-picture DrawingML, VML, and MC drawing run-leaf handlers. Idempotent.
  */
 export function registerDrawingFeature(): void {
     if (registered) {
@@ -261,7 +291,9 @@ function visitShapeParagraphs(shape: DrawingShape, visit: (paragraph: Paragraph)
         visitBlocksInDocumentOrder(shape.textBody.rawBlocks(), visit);
     }
     for (const child of shape.children()) {
-        visitShapeParagraphs(child, visit);
+        if (child instanceof DrawingShape) {
+            visitShapeParagraphs(child, visit);
+        }
     }
 }
 registerParagraphItemBodyWalker((item: ParagraphItem, visit: (paragraph: Paragraph) => void): void => {
@@ -273,7 +305,9 @@ registerParagraphItemBodyWalker((item: ParagraphItem, visit: (paragraph: Paragra
 function shapeBodies(shape: DrawingShape): Body[] {
     const bodies: Body[] = shape.isTextBox() ? [shape.textBody] : [];
     for (const child of shape.children()) {
-        bodies.push(...shapeBodies(child));
+        if (child instanceof DrawingShape) {
+            bodies.push(...shapeBodies(child));
+        }
     }
     return bodies;
 }

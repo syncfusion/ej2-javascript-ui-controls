@@ -17,11 +17,11 @@
  */
 export interface KeyboardHandlerCallbacks {
     executeRun: () => void;
-    stopExecution: () => void;
+    stopWorkflow: () => void;
     undo: () => void;
     redo: () => void;
-    exportWorkflow: () => void;
-    importWorkflow: () => void;
+    saveWorkflow: () => void;
+    loadWorkflow: () => void;
     addStickyNote: () => void;
     autoArrange: () => void;
     zoomIn: () => void;
@@ -121,14 +121,14 @@ export class KeyboardHandler {
         case 'ctrl+s':
             event.preventDefault();
             event.stopPropagation();
-            this.callbacks.exportWorkflow();
+            this.callbacks.saveWorkflow();
             return;
 
             // Ctrl+O: Import workflow
         case 'ctrl+o':
             event.preventDefault();
             event.stopPropagation();
-            this.callbacks.importWorkflow();
+            this.callbacks.loadWorkflow();
             return;
 
             // Shift+S: Add sticky note
@@ -195,7 +195,7 @@ export class KeyboardHandler {
             event.preventDefault();
             event.stopPropagation();
             if (this.isExecuting()) {
-                this.callbacks.stopExecution();
+                this.callbacks.stopWorkflow();
             } else {
                 this.callbacks.executeRun();
             }

@@ -1,4 +1,4 @@
-import { withInRange, getPoint, drawSymbol, getElement } from '../../common/utils/helper';
+import { isNullXShown, withInRange, getPoint, drawSymbol, getElement } from '../../common/utils/helper';
 import { markerAnimate, TransformToVisible, ChartLocation, appendChildElement } from '../../common/utils/helper';
 import { PathOption, Rect, Size } from '@syncfusion/ej2-svg-base';
 import { Chart } from '../chart';
@@ -50,12 +50,77 @@ export class ScatterSeries {
         this.baseLineWidth = ctx ? ctx.lineWidth : 1;
         this.baseTransform = ctx ? ctx.getTransform() : null;
         this.lastFill = null; this.lastStroke = null; this.lastWidth = null;
+        this.useSprites = visiblePoints.length >= 10000;
+        this.spriteKey = null;
         for (const point of visiblePoints) {
             this.renderPoint(series, point, isInverted, getCoordinate, scatterBorder, visiblePoints);
         }
         this.canvasCtx = null;
+        this.sprites = null;
         if (ctx) { ctx.restore(); }
     }
+
+    private useSprites: boolean = false;
+
+    private spriteKey: string = null;
+
+    private sprites: HTMLCanvasElement[] = null;
+
+    private spriteSize: number = 0;
+
+    private spriteRadius: number = 0;
+
+    /**
+     * For large series the circle is pre-drawn once per quarter-pixel offset and stamped with drawImage,
+     * instead of issuing a path fill and stroke for every point.
+     *
+     * @param {CanvasRenderingContext2D} ctx - canvas context to draw on
+     * @param {number} x - x position
+     * @param {number} y - y position
+     * @param {number} radius - circle radius
+     * @param {string} fill - fill color
+     * @param {string} stroke - stroke color
+     * @param {number} lineWidth - border width
+     * @returns {boolean} false when the sprite could not be created
+     * @private
+     */
+    private stampCircle(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number,
+                        fill: string, stroke: string, lineWidth: number): boolean {
+        const key: string = fill + '|' + stroke + '|' + lineWidth + '|' + radius + '|' + ctx.globalAlpha;
+        if (this.spriteKey !== key) {
+            this.spriteKey = key;
+            this.sprites = [];
+            this.spriteRadius = radius;
+            this.spriteSize = Math.ceil(2 * radius + lineWidth) + 4;
+        }
+        const ix: number = Math.floor(x);
+        const iy: number = Math.floor(y);
+        const q: number = (Math.min(3, Math.floor((x - ix) * 4))) * 4 + Math.min(3, Math.floor((y - iy) * 4));
+        let sprite: HTMLCanvasElement = this.sprites[q as number];
+        if (!sprite) {
+            sprite = document.createElement('canvas');
+            sprite.width = sprite.height = this.spriteSize;
+            const sctx: CanvasRenderingContext2D = sprite.getContext('2d');
+            if (!sctx) { return false; }
+            sctx.globalAlpha = ctx.globalAlpha;
+            sctx.fillStyle = fill;
+            sctx.strokeStyle = stroke;
+            sctx.lineWidth = lineWidth;
+            sctx.beginPath();
+            const c: number = Math.floor(this.spriteSize / 2);
+            sctx.arc(c + ((q >> 2) + 0.5) / 4, c + ((q & 3) + 0.5) / 4, radius, 0, 2 * Math.PI, false);
+            sctx.fill();
+            sctx.stroke();
+            this.sprites[q as number] = sprite;
+        }
+        const alpha: number = ctx.globalAlpha;
+        ctx.globalAlpha = 1;
+        const anchor: number = Math.floor(this.spriteSize / 2);
+        ctx.drawImage(sprite, ix - anchor, iy - anchor);
+        ctx.globalAlpha = alpha;
+        return true;
+    }
+
     private canvasCtx: CanvasRenderingContext2D = null;
 
     private baseLineWidth: number = 1;
@@ -68,6 +133,7 @@ export class ScatterSeries {
     private lastStroke: string = null;
 
     private lastWidth: number = null;
+
     public renderPoint(series: Series, point: Points, isInverted: boolean, getCoordinate: Function,
                        scatterBorder: BorderModel, visiblePoints: Points[]): void {
         const redraw: boolean = series.chart.redraw;
@@ -155,7 +221,7 @@ export class ScatterSeries {
         let currentTempPoint: Points;
         for (let i: number = 0; i < tempPoints.length; i++) {
             currentTempPoint = tempPoints[i as number];
-            if (isNullOrUndefined(currentTempPoint.x) || currentTempPoint.x === '') {
+            if ((isNullOrUndefined(currentTempPoint.x) && !isNullXShown(series)) || currentTempPoint.x === '') {
                 continue;
             } else {
                 tempPoints2.push(currentTempPoint);
@@ -180,7 +246,7 @@ export class ScatterSeries {
         let previousPath: string;
         const marker: MarkerSettingsModel = series.marker;
         const imageURL : string = argsData.point.marker.imageUrl || marker.imageUrl;
-        const pointId: string = chart.element.id + '_Series_' + series.index + '_Point_' + point.index;
+        let pointId: string = this.canvasCtx ? null : chart.element.id + '_Series_' + series.index + '_Point_' + point.index;
         const location: ChartLocation = point.symbolLocations[0];
         const cache: ScatterTemplate = this.template;
         if (!chart.redraw && !chart.enableCanvas && cache && argsData.shape === 'Circle' &&
@@ -194,6 +260,42 @@ export class ScatterSeries {
             clone.setAttribute('cy', location.y as unknown as string);
             series.seriesElement.appendChild(clone);
         } else {
+            const ctx: CanvasRenderingContext2D = this.canvasCtx;
+            const fillColor: string = argsData.fill;
+            const strokeColor: string = (chart.enableCanvas && !argsData.border.color) ? argsData.fill : argsData.border.color;
+            if (ctx && argsData.shape === 'Circle' && argsData.width === argsData.height && strokeColor && fillColor) {
+                // same pixels as CanvasRenderer.drawEllipse for a circle (equal radii): one arc at the translated position
+                // canvas ignores a line width of 0, so the outer value stays in effect, as it does for drawEllipse
+                const lineWidth: number = argsData.border.width > 0 ? argsData.border.width : this.baseLineWidth;
+                // same pixels as CanvasRenderer.drawEllipse for a circle (equal radii): one arc, translated as it does.
+                // The outer save / restore, the scale(1,1) and its save / restore are not needed, because the fill
+                // and stroke state is chained from the previous point instead of reset per point.
+                if (!(this.useSprites && this.stampCircle(ctx, location.x + (series.clipRect.x | 0),
+                                                          location.y + (series.clipRect.y | 0),
+                                                          argsData.width / 2, fillColor, strokeColor, lineWidth))) {
+                    ctx.beginPath();
+                    ctx.translate(location.x, location.y);
+                    ctx.translate(series.clipRect.x | 0, series.clipRect.y | 0);
+                    ctx.arc(0, 0, argsData.width / 2, 0, 2 * Math.PI, false);
+                    // canvas style state is sticky, so a chained style is only assigned when it actually changes
+                    if (this.lastFill !== fillColor) { ctx.fillStyle = fillColor; this.lastFill = fillColor; }
+                    ctx.fill();
+                    if (this.lastWidth !== lineWidth) { ctx.lineWidth = lineWidth; this.lastWidth = lineWidth; }
+                    if (this.lastStroke !== strokeColor) { ctx.strokeStyle = strokeColor; this.lastStroke = strokeColor; }
+                    ctx.stroke();
+                    ctx.setTransform(this.baseTransform);
+                }
+                point.regions.push(new Rect(
+                    location.x - marker.width, location.y - marker.height, 2 * marker.width, 2 * marker.height
+                ));
+                point.marker = {
+                    border: argsData.border, fill: argsData.fill,
+                    height: argsData.height, visible: true,
+                    width: argsData.width, shape: argsData.shape, imageUrl: imageURL
+                };
+                return;
+            }
+            pointId = pointId || chart.element.id + '_Series_' + series.index + '_Point_' + point.index;
             const shapeOption: PathOption = new PathOption(
                 pointId, argsData.fill,
                 argsData.border.width, (series.chart.enableCanvas && !argsData.border.color) ? argsData.fill :
@@ -207,39 +309,9 @@ export class ScatterSeries {
                     x: +scatterElement.getAttribute(circlePath + 'x'), y: +scatterElement.getAttribute(circlePath + 'y')
                 };
             }
-            const ctx: CanvasRenderingContext2D = this.canvasCtx;
-            if (ctx && argsData.shape === 'Circle' && argsData.width === argsData.height &&
-                shapeOption.stroke && shapeOption.fill) {
-                // same pixels as CanvasRenderer.drawEllipse for a circle (equal radii): one arc at the translated position
-                // canvas ignores a line width of 0, so the outer value stays in effect, as it does for drawEllipse
-                const lineWidth: number = shapeOption['stroke-width'] > 0 ? shapeOption['stroke-width'] : this.baseLineWidth;
-                // same pixels as CanvasRenderer.drawEllipse for a circle (equal radii): one arc, translated as it does.
-                // The outer save / restore, the scale(1,1) and its save / restore are not needed, because the fill
-                // and stroke state is chained from the previous point instead of reset per point.
-                ctx.beginPath();
-                ctx.translate(location.x, location.y);
-                ctx.translate(series.clipRect.x | 0, series.clipRect.y | 0);
-                ctx.arc(0, 0, argsData.width / 2, 0, 2 * Math.PI, false);
-                // canvas style state is sticky, so a chained style is only assigned when it actually changes
-                if (this.lastFill !== shapeOption.fill) { ctx.fillStyle = shapeOption.fill; this.lastFill = shapeOption.fill; }
-                ctx.fill();
-                if (this.lastWidth !== lineWidth) { ctx.lineWidth = lineWidth; this.lastWidth = lineWidth; }
-                if (this.lastStroke !== shapeOption.stroke) { ctx.strokeStyle = shapeOption.stroke; this.lastStroke = shapeOption.stroke; }
-                ctx.stroke();
-                ctx.setTransform(this.baseTransform);
-                point.regions.push(new Rect(
-                    location.x - marker.width, location.y - marker.height, 2 * marker.width, 2 * marker.height
-                ));
-                point.marker = {
-                    border: argsData.border, fill: argsData.fill,
-                    height: argsData.height, visible: true,
-                    width: argsData.width, shape: argsData.shape, imageUrl: imageURL
-                };
-                return;
-            }
             const element: Element = drawSymbol(
                 location, argsData.shape, new Size(argsData.width, argsData.height),
-                imageURL, shapeOption, point.x.toString() + ':' + point.yValue.toString(),
+                imageURL, shapeOption, String(point.x) + ':' + String(point.yValue),
                 series.chart.renderer, series.clipRect
             );
             appendChildElement(
@@ -311,5 +383,3 @@ export class ScatterSeries {
     }
 
 }
-
-

@@ -2,10 +2,11 @@ import { CheckBox } from '@syncfusion/ej2-buttons';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
 import { FormNode } from '../form-renderer/types/form-schema';
 
+// eslint-disable-next-line jsdoc/require-param, jsdoc/require-returns, valid-jsdoc
 /**
  * @private
  */
-const resolveAttributes = (attributes: any): Record<string, any> => {
+const resolveAttributes: any = (attributes: any): Record<string, any> => {
     if (!attributes) { return {}; }
     if (Array.isArray(attributes)) {
         return attributes.reduce((acc: Record<string, any>, item: any) => {
@@ -20,7 +21,6 @@ const resolveAttributes = (attributes: any): Record<string, any> => {
 
 /**
  * @private
- * Options for `CheckboxGroup`.
  */
 export interface CheckboxGroupOptions {
     component: FormNode;
@@ -73,7 +73,12 @@ export class CheckboxGroup {
         return (this as any)._value as string[] | undefined;
     }
 
-    /** Used in non-formState mode to seed the initial value. */
+    /**
+     * Used in non-formState mode to seed the initial value.
+     *
+     * @param {string[]} value - The selected option values.
+     * @returns {void}
+     */
     public setValue(value: string[]): void {
         (this as any)._value = value;
     }
@@ -84,13 +89,15 @@ export class CheckboxGroup {
             ? [...selectedItems, option]
             : selectedItems.filter((i: string) => i !== option);
 
-        if (this.formState) {
+        if (this.formState && this.onChangeCb) {
             this.onChangeCb(newValue);
         }
     }
 
     /**
      * Compose the size CSS class for the CheckBox.
+     *
+     * @returns {string} The composed CSS class including any size modifier.
      */
     private get sizeCssClass(): string {
         const base: string = this.component.cssClass || '';
@@ -104,6 +111,9 @@ export class CheckboxGroup {
 
     /**
      * Build and append the group DOM tree. Returns the container element.
+     *
+     * @param {HTMLElement} [target] - Optional host element to append the group to; falls back to `this.target`.
+     * @returns {HTMLElement} The outermost group container element.
      */
     public render(target?: HTMLElement): HTMLElement {
         const component: FormNode = this.component;
@@ -194,6 +204,8 @@ export class CheckboxGroup {
     /**
      * Re-render the selection state from the current model value. Used by
      * the host after a programmatic value change.
+     *
+     * @returns {void}
      */
     public refreshSelection(): void {
         const selectedItems: string[] = this.getSelectedItems();
@@ -211,10 +223,17 @@ export class CheckboxGroup {
 
     /**
      * Destroy all child EJ2 instances and detach the container.
+     *
+     * @returns {void}
      */
     public destroy(): void {
         for (const cb of this.checkboxes) {
-            try { cb.destroy(); } catch (e) { /* ignore */ }
+            try {
+                cb.destroy();
+            } catch (e) {
+                /* ignore — destroy may throw if EJ2 was already torn down */
+                void e;
+            }
         }
         this.checkboxes = [];
         if (this.container && this.container.parentNode) {
@@ -233,7 +252,8 @@ export class CheckboxGroup {
         for (const cb of this.checkboxes) {
             try {
                 cb.destroy();
-            } catch {
+            } catch (e) {
+                /* ignore — destroy may throw if EJ2 was already torn down */
             }
         }
         this.checkboxes = [];
@@ -251,7 +271,9 @@ export class CheckboxGroup {
                     ? option
                     : (option.label || option.value || String(optionValue));
             const wrapper: HTMLElement = document.createElement('input');
-            this.itemsContainer!.appendChild(wrapper);
+            if (this.itemsContainer) {
+                this.itemsContainer.appendChild(wrapper);
+            }
             const checkBox: CheckBox = new CheckBox({
                 label: optionLabel,
                 enableRtl: this.enableRtl,
@@ -266,7 +288,7 @@ export class CheckboxGroup {
             });
             checkBox.appendTo(wrapper);
             this.ref(checkBox, idx);
-            const inputEl = wrapper.querySelector(
+            const inputEl: HTMLInputElement = wrapper.querySelector(
                 'input[type="checkbox"]'
             ) as HTMLInputElement;
             if (inputEl) {

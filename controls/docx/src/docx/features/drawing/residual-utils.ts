@@ -179,6 +179,71 @@ export function detectVmlVariant(pictEl: OpenXmlElement): DrawingVariant {
     }
     return DrawingVariant.Unknown;
 }
+const STRICT_R_NS: string = 'http://purl.oclc.org/ooxml/officeDocument/relationships';
+const OFFICE_NS: string = 'urn:schemas-microsoft-com:office:office';
+const RELATIONSHIP_ATTRIBUTES: string[] = ['embed', 'link', 'id', 'pict'];
+
+/**
+ * Copy of `root` whose relationship id attributes (`r:embed`, `r:link`, `r:id`, `r:pict`, `o:relid`) carry the ids
+ * `map` returns; an id that `map` does not know is kept. Nothing else changes.
+ *
+ * @param {OpenXmlElement} root - The preserved subtree.
+ * @param {Function} map - Gives the new id of an id, or `undefined` to keep it.
+ * @returns {OpenXmlElement} The rewritten copy.
+ * @private
+ */
+export function remapResidualRelationshipIds(root: OpenXmlElement, map: (id: string) => string | undefined): OpenXmlElement {
+    return {
+        ...root,
+        attributes: root.attributes.map((attribute: OpenXmlAttribute): OpenXmlAttribute => {
+            const isRelationship: boolean = (attribute.namespaceUri === R_NS || attribute.namespaceUri === STRICT_R_NS) &&
+                RELATIONSHIP_ATTRIBUTES.indexOf(attribute.localName) !== -1 ||
+                (attribute.namespaceUri === OFFICE_NS && attribute.localName === 'relid');
+            const replaced: string | undefined = isRelationship && attribute.value.length > 0 ? map(attribute.value) : undefined;
+            return replaced === undefined ? attribute : { ...attribute, value: replaced };
+        }),
+        children: root.children.map((child: OpenXmlChild): OpenXmlChild =>
+            child.kind === 'element' ? remapResidualRelationshipIds(child, map) : child)
+    };
+}
+
+/**
+ * Copy of `root` in which every `w:altChunk` inside a `w:txbxContent` is replaced by the elements `expand` gives
+ * for its relationship id; a chunk that `expand` does not know is kept. `root` itself is returned when nothing changed.
+ *
+ * @param {OpenXmlElement} root - The preserved subtree of a VML shape.
+ * @param {Function} expand - Gives the replacement elements of a chunk, or `undefined` to keep it.
+ * @returns {OpenXmlElement} The rewritten tree.
+ * @private
+ */
+export function replaceTextBoxAltChunks(root: OpenXmlElement, expand: (id: string) => OpenXmlElement[] | undefined): OpenXmlElement {
+    function visit(element: OpenXmlElement, inTextBox: boolean): OpenXmlElement {
+        const nowInTextBox: boolean = inTextBox || isWml(element, 'txbxContent');
+        let changed: boolean = false;
+        const children: OpenXmlChild[] = [];
+        for (const child of element.children) {
+            if (child.kind !== 'element') {
+                children.push(child);
+                continue;
+            }
+            if (nowInTextBox && isWml(child, 'altChunk')) {
+                const attribute: OpenXmlAttribute | undefined = child.attributes.find((a: OpenXmlAttribute): boolean =>
+                    a.localName === 'id' && (a.namespaceUri === R_NS || a.namespaceUri === STRICT_R_NS));
+                const replacement: OpenXmlElement[] | undefined = attribute === undefined ? undefined : expand(attribute.value);
+                if (replacement !== undefined) {
+                    children.push(...replacement);
+                    changed = true;
+                    continue;
+                }
+            }
+            const visited: OpenXmlElement = visit(child, nowInTextBox);
+            changed = changed || visited !== child;
+            children.push(visited);
+        }
+        return changed ? { ...element, children } : element;
+    }
+    return visit(root, false);
+}
 export function collectRelationshipIds(root: OpenXmlElement): ReadonlyArray<string> {
     const found: Set<string> = new Set<string>();
     collectRelationshipIdsRecursive(root, found);

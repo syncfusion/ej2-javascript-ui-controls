@@ -1,6 +1,7 @@
 import { Ribbon as RibbonComponent, RibbonItemModel, ExpandCollapseEventArgs } from '../../ribbon/index';
 import { Spreadsheet } from '../base/index';
-import { ribbon, MenuSelectEventArgs, beforeRibbonCreate, removeDataValidation, clearViewer, initiateFilterUI, readonlyAlert, removeElements, isLockedCells, showAggregate, initiateComment, deleteComment, showCommentsPane, navigateNextPrevComment, navigateNextPrevNote, applyNumberFormat, insertFormControl } from '../common/index';
+import { ribbon, MenuSelectEventArgs, beforeRibbonCreate, removeDataValidation, clearViewer, initiateFilterUI, readonlyAlert, removeElements, isLockedCells, showAggregate, initiateComment, deleteComment, showCommentsPane, navigateNextPrevComment, navigateNextPrevNote, applyNumberFormat } from '../common/index';
+import { showShapePane, insertFormControl, activateShapeDrawMode } from '../common/index';
 import { initiateDataValidation, invalidData, setUndoRedo, renderCFDlg, focus, freeze, toggleProtect } from '../common/index';
 import { dialog, reapplyFilter, enableFileMenuItems, protectCellFormat, protectWorkbook, showAllNotes } from '../common/index';
 import { DialogBeforeOpenEventArgs, insertChart, chartDesignTab, unProtectWorkbook, addNote, editNote, deleteNote } from '../common/index';
@@ -27,10 +28,12 @@ import { Button } from '@syncfusion/ej2-buttons';
 import { ColorPicker as RibbonColorPicker } from './color-picker';
 import { Dialog } from '../services';
 import { BeforeOpenEventArgs } from '@syncfusion/ej2-popups';
-import { insertDesignChart, removeDesignChart, isMouseMove, ExtendedSpreadsheet, getBottomOffset, getRightIdx } from '../common/index';
+import { insertDesignChart, removeDesignChart, isMouseMove, ExtendedSpreadsheet, getBottomOffset, getRightIdx, insertShapeFormat, removeShapeFormat } from '../common/index';
 import { LocalizedFormatActionArgs, refreshRibbonIcons, ChartTheme, setCFRule } from '../../workbook/common/index';
-import { findToolDlg, localizedFormatAction, convertToDefaultFormat, isImported, ExtendedNoteModel } from '../../workbook/index';
+import { findToolDlg, localizedFormatAction, convertToDefaultFormat, isImported, ExtendedNoteModel, wrap as wrapText } from '../../workbook/index';
+import { ChartManager, ChartRibbon, IChartRibbonActions, IChartLifecycleItem } from '@syncfusion/ej2-office-chart';
 import { ExtendedThreadedCommentModel, ThreadedCommentModel } from '../../workbook/common/index';
+import { ShapeGeometryEngine, ShapePathGenerator } from './shapes/index';
 
 /**
  * Represents Ribbon for Spreadsheet.
@@ -59,7 +62,8 @@ export class Ribbon {
     private colorPicker: ColorPicker;
     private mergeSplitBtn: SplitButton;
     private preTabIdx: number = 1;
-    private addChartDdb: DropDownButton;
+    private chartManager: ChartManager;
+    private chartRibbon: ChartRibbon;
     private cPickerEle: HTMLElement;
     private commentDdb: DropDownButton;
     private formControlsDdb: DropDownButton;
@@ -74,6 +78,36 @@ export class Ribbon {
     private cfColorscaleKeydownHandler: (e: KeyboardEvent) => void;
     private insertSeriesKeydownHandler: (e: KeyboardEvent) => void;
     private customFormatDialogHandlers: { applyBtnClickHandler?: () => void; inputChangeHandler?: () => void } = {};
+    private readonly shapeStyleTileConfigs: Array<Array<{ className: string; key: string; name: string; fillColor: string;
+        outlineColor: string; textColor: string; }>> = [
+        [
+            { key: 'NeutralOutline', name: 'Neutral Outline', className: 'e-neutral-outline-tile', fillColor: '#FFFFFF', outlineColor: '#292929', textColor: '#111111' },
+            { key: 'BlueOutline', name: 'Blue Outline', className: 'e-blue-outline-tile', fillColor: '#FFFFFF', outlineColor: '#25769B', textColor: '#111111' },
+            { key: 'OrangeOutline', name: 'Orange Outline', className: 'e-orange-outline-tile', fillColor: '#FFFFFF', outlineColor: '#FF7134', textColor: '#111111' },
+            { key: 'GreenOutline', name: 'Green Outline', className: 'e-green-outline-tile', fillColor: '#FFFFFF', outlineColor: '#237E36', textColor: '#111111' },
+            { key: 'CyanOutline', name: 'Cyan Outline', className: 'e-cyan-outline-tile', fillColor: '#FFFFFF', outlineColor: '#00A7E0', textColor: '#111111' },
+            { key: 'PurpleOutline', name: 'Purple Outline', className: 'e-purple-outline-tile', fillColor: '#FFFFFF', outlineColor: '#B62BAD', textColor: '#111111' },
+            { key: 'LimeOutline', name: 'Lime Outline', className: 'e-lime-outline-tile', fillColor: '#FFFFFF', outlineColor: '#58AF32', textColor: '#111111' }
+        ],
+        [
+            { key: 'NeutralSolidWithBorder', name: 'Neutral Solid with Border', className: 'e-neutral-solid-with-border-tile', fillColor: '#292929', outlineColor: '#000000', textColor: '#FFFFFF' },
+            { key: 'BlueSolidWithBorder', name: 'Blue Solid with Border', className: 'e-blue-solid-with-border-tile', fillColor: '#25769B', outlineColor: '#000000', textColor: '#FFFFFF' },
+            { key: 'OrangeSolidWithBorder', name: 'Orange Solid with Border', className: 'e-orange-solid-with-border-tile', fillColor: '#FF7134', outlineColor: '#000000', textColor: '#FFFFFF' },
+            { key: 'GreenSolidWithBorder', name: 'Green Solid with Border', className: 'e-green-solid-with-border-tile', fillColor: '#237E36', outlineColor: '#000000', textColor: '#FFFFFF' },
+            { key: 'CyanSolidWithBorder', name: 'Cyan Solid with Border', className: 'e-cyan-solid-with-border-tile', fillColor: '#00A7E0', outlineColor: '#000000', textColor: '#FFFFFF' },
+            { key: 'PurpleSolidWithBorder', name: 'Purple Solid with Border', className: 'e-purple-solid-with-border-tile', fillColor: '#B62BAD', outlineColor: '#000000', textColor: '#FFFFFF' },
+            { key: 'LimeSolidWithBorder', name: 'Lime Solid with Border', className: 'e-lime-solid-with-border-tile', fillColor: '#58AF32', outlineColor: '#000000', textColor: '#FFFFFF' }
+        ],
+        [
+            { key: 'NeutralWithoutBorder', name: 'Neutral Without Border', className: 'e-neutral-gradient-tile', fillColor: '#292929', outlineColor: 'none', textColor: '#FFFFFF' },
+            { key: 'BlueWithoutBorder', name: 'Blue Without Border', className: 'e-blue-gradient-tile', fillColor: '#25769B', outlineColor: 'none', textColor: '#FFFFFF' },
+            { key: 'OrangeWithoutBorder', name: 'Orange Without Border', className: 'e-orange-gradient-tile', fillColor: '#FF7134', outlineColor: 'none', textColor: '#FFFFFF' },
+            { key: 'GreenWithoutBorder', name: 'Green Without Border', className: 'e-green-gradient-tile', fillColor: '#237E36', outlineColor: 'none', textColor: '#FFFFFF' },
+            { key: 'CyanWithoutBorder', name: 'Cyan Without Border', className: 'e-cyan-gradient-tile', fillColor: '#00A7E0', outlineColor: 'none', textColor: '#FFFFFF' },
+            { key: 'PurpleWithoutBorder', name: 'Purple Without Border', className: 'e-purple-gradient-tile', fillColor: '#B62BAD', outlineColor: 'none', textColor: '#FFFFFF' },
+            { key: 'LimeWithoutBorder', name: 'Lime Without Border', className: 'e-lime-gradient-tile', fillColor: '#58AF32', outlineColor: 'none', textColor: '#FFFFFF' }
+        ]
+    ];
     constructor(parent: Spreadsheet) {
         this.parent = parent;
         this.addEventListener();
@@ -267,11 +301,17 @@ export class Ribbon {
                 { template: this.getCFDBB(id), tooltipText: l10n.getConstant('ConditionalFormatting'), id: id + '_conditionalformatting' });
         }
         if (this.parent.allowChart) {
+            this.initChartRibbon();
             items.find((x: RibbonItemModel) => x.header && x.header.text === l10n.getConstant('Insert')).content.push(
                 { type: 'Separator', id: id + '_separator_11' },
+                this.chartRibbon.getChartItem(id, true, l10n as any) as RibbonItemModel);
+        }
+        if (this.parent.allowShape) {
+            items.find((x: RibbonItemModel) => x.header && x.header.text === l10n.getConstant('Insert')).content.push(
+                { type: 'Separator', id: id + '_separator_17' },
                 {
-                    template: this.getChartDDB(id, true), text: l10n.getConstant('Chart'),
-                    tooltipText: l10n.getConstant('Chart'), id: id + '_chart'
+                    template: this.getShapesDDB(id), text: l10n.getConstant('Shapes'),
+                    tooltipText: l10n.getConstant('Shapes'), id: id + '_shapes'
                 });
         }
         if (this.parent.allowCellFormatting) {
@@ -491,70 +531,27 @@ export class Ribbon {
         return text;
     }
 
-    private insertDesignChart(args: { refreshChartTheme?: boolean }): void {
+    private insertDesignChart(args: { refreshChartTheme?: boolean, id?: string }): void {
+        this.initChartRibbon();
         const l10n: L10n = this.parent.serviceLocator.getService(locale);
         const tabIdx: number = this.ribbon.items.length - 1;
-        const chartTabHeader: string = l10n.getConstant('ChartDesign');
+        const chartTabHeader: string = l10n.getConstant('ChartDesign') || 'Chart Design';
         if (this.parent.allowChart && this.ribbon.items[tabIdx as number] && this.ribbon.items[tabIdx as number].header.text !==
             chartTabHeader) {
             this.preTabIdx = this.ribbon.selectedTab;
             const id: string = this.parent.element.id;
-            const items: RibbonItemModel[] = [{
-                header: { text: chartTabHeader },
-                content: [
-                    {
-                        template: this.getAddChartEleDBB(id),
-                        tooltipText: l10n.getConstant('AddChartElement'), id: id + 'add_chart_ element_chart'
-                    },
-                    { type: 'Separator' },
-                    {
-                        prefixIcon: 'e-switch-row-column-icon', text: l10n.getConstant('SwitchRowColumn'),
-                        tooltipText: l10n.getConstant('SwitchRowColumn'),
-                        id: id + 'switch_row_column_chart', click: (): void => {
-                            this.parent.notify(chartDesignTab, { switchRowColumn: true, triggerEvent: true });
-                            this.focusSheet();
-                        }
-                    },
-                    { type: 'Separator' },
-                    { template: this.getChartThemeDDB(id), tooltipText: l10n.getConstant('ChartTheme'), id: id + '_chart_theme' },
-                    { type: 'Separator'},
-                    { template: this.getChartDDB(id, false), tooltipText: l10n.getConstant('ChartType'), id: id + '_chart_type' }
-
-                ]
-            }];
+            const items: RibbonItemModel[] = [this.chartRibbon.getChartDesignTabItem(
+                id, l10n as any, (): void => { focus(this.parent.element); }
+            ) as RibbonItemModel];
             this.addRibbonTabs({ items: items });
             this.ribbon.tabObj.select(this.ribbon.items.length);
-        } else if (args.refreshChartTheme) {
-            let theme: string;
-            const overlay: HTMLElement = this.parent.element.querySelector('.e-ss-overlay-active');
-            if (overlay) {
-                let chart: HTMLElement = overlay.querySelector('.e-chart');
-                if (chart) {
-                    theme = (getComponent(chart, 'chart') as { theme: ChartTheme }).theme;
-                } else {
-                    chart = overlay.querySelector('.e-accumulationchart');
-                    if (chart) {
-                        theme = (getComponent(chart, 'accumulationchart') as { theme: ChartTheme }).theme;
-                    }
-                }
-            }
-            const chartThemeEle: HTMLElement = document.getElementById(this.parent.element.id + '_chart_theme');
-            if (theme && chartThemeEle) {
-                const chartThemeDdb: DropDownButton = getComponent(chartThemeEle, DropDownButton);
-                if (chartThemeDdb) {
-                    theme = l10n.getConstant(theme);
-                    for (let i: number = 0; i < chartThemeDdb.items.length; i++) {
-                        if (chartThemeDdb.items[i as number].iconCss !== '') {
-                            chartThemeDdb.items[i as number].iconCss = '';
-                        }
-                        if (chartThemeDdb.items[i as number].text === theme) {
-                            chartThemeDdb.items[i as number].iconCss = 'e-icons e-selected-icon';
-                        }
-                    }
-                    chartThemeDdb.element.firstChild.textContent = theme;
-                    chartThemeDdb.setProperties({ 'items': chartThemeDdb.items }, true);
-                    chartThemeDdb.element.setAttribute('aria-label', theme);
-                }
+        } else if (args.refreshChartTheme && this.ribbon.items[tabIdx as number] &&
+            this.ribbon.items[tabIdx as number].header.text === chartTabHeader) {
+            if (this.chartRibbon) {
+                const activeChartId: string = this.chartManager ? this.chartManager.getActiveChart() : null;
+                const activeChart: IChartLifecycleItem = activeChartId ? this.chartManager.getChart(activeChartId) : null;
+                const theme: ChartTheme = (activeChart && activeChart.model && (activeChart.model.theme as ChartTheme)) || 'Material';
+                this.chartRibbon.refreshTheme(theme, l10n as any, this.parent.element);
             }
         }
     }
@@ -562,19 +559,143 @@ export class Ribbon {
     private removeDesignChart(): void {
         const l10n: L10n = this.parent.serviceLocator.getService(locale);
         const tabIdx: number = this.ribbon.items.length - 1;
+        const chartTabHeader: string = l10n.getConstant('ChartDesign') || 'Chart Design';
         if (this.ribbon.items[tabIdx as number] && this.ribbon.items[tabIdx as number].header.text ===
-            l10n.getConstant('ChartDesign')) {
+            chartTabHeader) {
             this.ribbon.tabObj.select(this.preTabIdx + 1);
-            this.parent.hideRibbonTabs([l10n.getConstant('ChartDesign')], true);
-            if (document.getElementsByClassName('e-addchart-ddb').length > 0) {
-                document.getElementsByClassName('e-addchart-ddb')[0].remove();
+            this.parent.hideRibbonTabs([chartTabHeader], true);
+            if (this.chartRibbon) {
+                this.chartRibbon.removeDesignTabElements();
             }
-            if (document.getElementsByClassName('e-chart-type-ddb').length > 0) {
-                document.getElementsByClassName('e-chart-type-ddb')[0].remove();
+            delete this.ribbon.items[tabIdx as number].content[0];
+            this.ribbon.items.length = this.ribbon.items.length - 1;
+        }
+    }
+
+    private initChartRibbon(): void {
+        if (this.chartRibbon) {
+            return;
+        }
+        try {
+            this.chartManager = this.parent.serviceLocator.getService<ChartManager>('chartManager');
+        } catch (e) {
+            this.chartManager = null;
+        }
+        const actions: IChartRibbonActions = {
+            onSwitchRowColumn: (): void => {
+                this.parent.notify(chartDesignTab, { switchRowColumn: true, triggerEvent: true });
+                this.focusSheet();
+            },
+            onThemeSelect: (theme: ChartTheme): void => {
+                this.parent.notify(chartDesignTab, { chartTheme: theme, triggerEvent: true });
+            },
+            onChartTypeSelect: (type: string, isChart: boolean, eleId?: string): void => {
+                this.parent.notify(insertChart, { action: eleId, id: type, isChart: isChart });
+            },
+            onAddChartElement: (elementId: string, value?: string): void => {
+                this.parent.notify(chartDesignTab, { addChartEle: elementId, title: value, triggerEvent: true });
+            },
+            onSelectionComplete: (event: MouseEvent): void => {
+                this.parent.notify(selectionComplete, event);
             }
-            if (document.getElementsByClassName('e-charttheme-ddb').length > 0) {
-                document.getElementsByClassName('e-charttheme-ddb')[0].remove();
+        };
+        this.chartRibbon = new ChartRibbon(
+            this.chartManager,
+            this.parent,
+            false,
+            this.parent.createElement.bind(this.parent),
+            this.parent.enableRtl,
+            actions
+        );
+    }
+
+    private insertShapeFormat(): void {
+        const l10n: L10n = this.parent.serviceLocator.getService(locale);
+        const tabIdx: number = this.ribbon.items.length - 1;
+        const shapeTabHeader: string = l10n.getConstant('ShapeFormat');
+        if (this.ribbon.items[tabIdx as number] && this.ribbon.items[tabIdx as number].header.text !==
+            shapeTabHeader) {
+            this.preTabIdx = this.ribbon.selectedTab;
+            const id: string = this.parent.element.id;
+            this.parent.notify('createShapeColorPickers', { id: id });
+            const items: RibbonItemModel[] = [{
+                header: { text: shapeTabHeader },
+                content: [
+                    {
+                        template: this.getChangeShapeDDB(id),
+                        tooltipText: l10n.getConstant('ChangeShape'),
+                        id: id + 'change_shape'
+                    },
+                    { type: 'Separator' },
+                    {
+                        prefixIcon: 'e-shape-styles-icon',
+                        id: id + 'shape_styles',
+                        template: this.getShapeStylesDDB(id)
+                    },
+                    { type: 'Separator' },
+                    {
+                        prefixIcon: 'e-shape-fill-icon', text: l10n.getConstant('ShapeFill'),
+                        tooltipText: l10n.getConstant('ShapeFill'),
+                        id: id + 'shape_fill',
+                        template: document.getElementById(`${id}_shape_fill_color_picker`)
+                    },
+                    { type: 'Separator' },
+                    {
+                        prefixIcon: 'e-shape-outline-icon', text: l10n.getConstant('ShapeOutline'),
+                        tooltipText: l10n.getConstant('ShapeOutline'),
+                        id: id + 'shape_outline',
+                        template: document.getElementById(`${id}_shape_outline_color_picker`)
+                    },
+                    { type: 'Separator' },
+                    {
+                        template: this.getShapeFormatBtn(id, l10n),
+                        tooltipText: l10n.getConstant('ShapeFormat'),
+                        id: id + '_shape_format'
+                    }
+                ]
+            }];
+            this.addRibbonTabs({ items: items });
+            this.ribbon.tabObj.select(this.ribbon.items.length);
+        }
+    }
+
+    private getShapeFormatBtn(id: string, l10n: L10n): Element {
+        const btnObj: Button = new Button({
+            iconCss: 'e-icons e-shape-format-pane-icon',
+            cssClass: 'e-flat e-shape-format-btn',
+            content: l10n.getConstant('ShapeFormat'),
+            enableRtl: this.parent.enableRtl
+        });
+        btnObj.createElement = this.parent.createElement;
+        btnObj.appendTo(
+            this.parent.createElement('button', {
+                id: `${id}_shape_format`,
+                attrs: {
+                    'aria-label': l10n.getConstant('ShapeFormat'),
+                    'type': 'button'
+                }
+            })
+        );
+        btnObj.element.addEventListener('click', (): void => {
+            if ((this.parent as ExtendedSpreadsheet).aIAssistModule &&
+                (this.parent as ExtendedSpreadsheet).aIAssistModule.isAIPaneVisible) {
+                this.parent.notify(showAIAssistPane, { show: false });
+            } else if (this.parent.showCommentsPane) {
+                this.parent.notify(showCommentsPane, { show: false });
             }
+            this.parent.notify(showShapePane, { show: true });
+        });
+        return btnObj.element;
+    }
+
+    private removeShapeFormat(): void {
+        const l10n: L10n = this.parent.serviceLocator.getService(locale);
+        const tabIdx: number = this.ribbon.items.length - 1;
+        if (this.ribbon.items[tabIdx as number] && this.ribbon.items[tabIdx as number].header.text ===
+            l10n.getConstant('ShapeFormat')) {
+            this.parent.notify('destroyShapeColorPickers', null);
+            this.ribbon.tabObj.select(this.preTabIdx + 1);
+            this.parent.hideRibbonTabs([l10n.getConstant('ShapeFormat')], true);
             delete this.ribbon.items[tabIdx as number].content[0];
             this.ribbon.items.length = this.ribbon.items.length - 1;
         }
@@ -604,6 +725,7 @@ export class Ribbon {
         if ((this.parent as ExtendedSpreadsheet).aIAssistModule) {
             this.ribbon.aiBtn = this.getAiBtn(this.parent.element.id);
         }
+        this.ribbon.enableCollaborativeEditing = this.parent.enableCollaborativeEditing;
         if (refEle) {
             this.parent.element.insertBefore(ribbonElement, refEle);
         } else {
@@ -628,6 +750,9 @@ export class Ribbon {
             if (this.parent.spreadsheetCommentModule.isReviewPaneVisible) {
                 this.parent.notify(showCommentsPane, { show: false });
             }
+            if (this.parent.element.querySelector(`#${this.parent.element.id}_shape-format_panel`)) {
+                this.parent.notify(showShapePane, { show: false });
+            }
             this.parent.notify(showAIAssistPane,
                                { show: !(this.parent as ExtendedSpreadsheet).aIAssistModule.isAIPaneVisible });
         };
@@ -643,7 +768,8 @@ export class Ribbon {
                     if (ribbonContent[i as number].id === this.parent.element.id + '_chart') {
                         const chartBtn: HTMLElement = ribbonContent[i as number].template as HTMLElement;
                         if (chartBtn && !chartBtn.classList.contains('e-dropdown-btn')) {
-                            this.createChartDdb(document.getElementById(this.parent.element.id + '_chart-btn'), true);
+                            this.initChartRibbon();
+                            this.chartRibbon.createChartDdb(document.getElementById(this.parent.element.id + '_chart-btn'), true, l10n as any);
                         }
                         break;
                     }
@@ -675,59 +801,9 @@ export class Ribbon {
         if (args.item.text === l10n.getConstant('SaveAs') && (!this.parent.allowSave)) {
             args.element.classList.add('e-disabled');
         }
-        if (!this.parent.saveUrl && (args.item.text === l10n.getConstant('ExcelXls') ||
-            args.item.text === l10n.getConstant('ExcelXlsb') || args.item.text === l10n.getConstant('CSV') ||
-            args.item.text === l10n.getConstant('PDF'))) {
-            args.element.classList.add('e-disabled');
-        }
         if (args.item.text === l10n.getConstant('Print') && !this.parent.allowPrint) {
             args.element.classList.add('e-disabled');
         }
-    }
-
-    private getChartThemeDDB(id: string): Element {
-        const l10n: L10n = this.parent.serviceLocator.getService(locale);
-        const chartThemeBtn: HTMLElement = this.parent.createElement(
-            'button', { id: id + '_chart_theme', attrs: { 'type': 'button' }, className: 'e-ss-ddb' });
-        chartThemeBtn.appendChild(this.parent.createElement('span', { className: 'e-tbar-btn-text' }));
-        let theme: ChartTheme = 'Material';
-        const overlay: HTMLElement = this.parent.element.querySelector('.e-ss-overlay-active');
-        if (overlay) {
-            let chart: HTMLElement = overlay.querySelector('.e-chart');
-            if (chart) {
-                theme = (getComponent(chart, 'chart') as { theme: ChartTheme }).theme;
-            } else {
-                chart = overlay.querySelector('.e-accumulationchart');
-                if (chart) {
-                    theme = (getComponent(chart, 'accumulationchart') as { theme: ChartTheme }).theme;
-                }
-            }
-        }
-        const chartThemeDDB: DropDownButton = new DropDownButton({
-            items: this.getChartThemeDdbItems(theme),
-            content: l10n.getConstant(theme),
-            createPopupOnClick: true,
-            enableRtl: this.parent.enableRtl,
-            select: (args: MenuEventArgs): void => {
-                this.parent.notify(selectionComplete, <MouseEvent>{ type: 'mousedown' });
-                if (!args.element || !args.element.querySelector('.e-selected-icon')) {
-                    chartThemeDDB.content = args.item.text;
-                    chartThemeDDB.refresh();
-                    this.parent.notify(chartDesignTab, { chartTheme: args.item.id, triggerEvent: true });
-                    chartThemeDDB.setProperties({ items: this.getChartThemeDdbItems(args.item.id) }, true);
-                }
-            },
-            cssClass: 'e-flat e-charttheme-ddb',
-            beforeOpen: (args: BeforeOpenCloseMenuEventArgs): void => {
-                this.tBarDdbBeforeOpen(
-                    args.element, args.items, (this.parent.serviceLocator.getService(locale) as L10n).getConstant('Chart'));
-            },
-            beforeClose: this.ddbBeforeClose.bind(this),
-            close: this.ddbClose.bind(this)
-        });
-        chartThemeDDB.createElement = this.parent.createElement;
-        chartThemeDDB.appendTo(chartThemeBtn);
-        return chartThemeBtn;
     }
 
     private getNumFormatDDB(id: string, l10n: L10n): Element {
@@ -792,7 +868,7 @@ export class Ribbon {
                 this.refreshSelected(this.fontSizeDdb, args.element, 'content', 'text');
             },
             select: (args: MenuEventArgs): void => {
-                if (this.parent.isEdit) {
+                if (this.parent.isEdit || this.parent.isShapeTextEdit) {
                     this.parent.notify(editOperation, { action: 'richTextFormat', fontSize: `${args.item.text}pt` });
                     this.fontSizeDdb.element.setAttribute('aria-label', args.item.text as string);
                     // Update the dropdown content to reflect the selection
@@ -801,7 +877,14 @@ export class Ribbon {
                     return;
                 }
                 const eventArgs: SetCellFormatArgs = { style: { fontSize: `${args.item.text}pt` }, onActionUpdate: true };
-                this.parent.notify(setCellFormat, eventArgs);
+                const selectedShape: HTMLElement = this.parent.element.querySelector('.e-ss-overlay-active.e-ss-shape');
+                if (selectedShape) {
+                    this.parent.notify('applyShapeTextStyle', {
+                        style: { fontSize: `${args.item.text}pt` }
+                    });
+                } else {
+                    this.parent.notify(setCellFormat, eventArgs);
+                }
                 if (!eventArgs.cancel) { this.fontSizeDdb.content = eventArgs.style.fontSize.split('pt')[0]; this.fontSizeDdb.dataBind(); }
                 this.fontSizeDdb.element.setAttribute('aria-label', args.item.text);
             },
@@ -814,22 +897,383 @@ export class Ribbon {
         return this.fontSizeDdb.element;
     }
 
-    private getChartDDB(id: string, isChart: boolean): Element {
+    private getShapesDDB(id: string): Element {
         const l10n: L10n = this.parent.serviceLocator.getService(locale);
-        let chartBtn: HTMLElement;
-        if (isChart) {
-            chartBtn = this.parent.createElement('button', { id: id + '_chart-btn', attrs: { 'type': 'button' } });
-            const chartBtnSpan: HTMLElement = this.parent.createElement('span', { id: id + '_chart' });
-            chartBtnSpan.innerText = l10n.getConstant('Chart');
-            chartBtn.appendChild(chartBtnSpan);
-        } else {
-            chartBtn = this.parent.createElement('button', { id: id + '_chart-type-btn', attrs: { 'type': 'button' } });
-            const chartBtnSpan: HTMLElement = this.parent.createElement('span', { id: id + '_chart_type' });
-            chartBtnSpan.innerText = l10n.getConstant('ChartType');
-            chartBtn.appendChild(chartBtnSpan);
-            this.createChartDdb(chartBtn, false);
-        }
-        return chartBtn;
+        const shapesBtn: HTMLElement = this.parent.createElement('button', { id: id + '_shapes-btn', attrs: { 'type': 'button' } });
+        const shapesBtnSpan: HTMLElement = this.parent.createElement('span', { id: id + '_shapes' });
+        shapesBtnSpan.innerText = l10n.getConstant('Shapes');
+        shapesBtn.appendChild(shapesBtnSpan);
+        this.createShapesDdb(shapesBtn);
+        return shapesBtn;
+    }
+
+    private getChangeShapeDDB(id: string): Element {
+        const l10n: L10n = this.parent.serviceLocator.getService(locale);
+        const changeShapeBtn: HTMLElement = this.parent.createElement('button', { id: id + '_change_shape-btn', attrs: { 'type': 'button' } });
+        const changeShapeBtnSpan: HTMLElement = this.parent.createElement('span', { id: id + '_change_shape' });
+        changeShapeBtnSpan.innerText = l10n.getConstant('ChangeShape');
+        changeShapeBtn.appendChild(changeShapeBtnSpan);
+        this.createChangeShapeDdb(changeShapeBtn);
+        return changeShapeBtn;
+    }
+
+    private createChangeShapeDdb(changeShapeBtn: HTMLElement): void {
+        const ul: HTMLElement = this.parent.createElement(
+            'ul', { id: `${this.parent.element.id}_change_shape_menu` });
+
+        const changeShapeDdb: DropDownButton = new DropDownButton({
+            iconCss: 'e-icons e-change-shape-icon',
+            cssClass: 'e-change-shape-ddb',
+            target: ul,
+            createPopupOnClick: true,
+            enableRtl: this.parent.enableRtl,
+            beforeOpen: (): void => {
+                this.createShapesMenu(ul, true);
+                EventHandler.add(ul, 'keydown', this.closeDropdownPopup, [this, changeShapeDdb]);
+            },
+            open: (args: OpenCloseMenuEventArgs): void => {
+                this.openHandler(args.element, ul);
+                const popup: HTMLElement = args.element.parentElement;
+                const sheetPanel: HTMLElement = this.parent.element.querySelector(`#${this.parent.element.id}_sheet_panel`) as HTMLElement;
+                if (popup && sheetPanel) {
+                    const sheetRect: DOMRect | ClientRect = sheetPanel.getBoundingClientRect();
+                    const popupRect: DOMRect | ClientRect = popup.getBoundingClientRect();
+                    popup.style.height = '360px';
+                    popup.style.minHeight = '360px';
+                    const maxHeight: number = sheetRect.height - 20;
+                    popup.style.maxHeight = `${Math.max(200, maxHeight)}px`;
+                    popup.style.overflowY = 'auto';
+                    popup.style.overflowX = 'hidden';
+                    if (popupRect.bottom > sheetRect.bottom) {
+                        popup.style.maxHeight = `${sheetRect.bottom - popupRect.top - 10}px`;
+                    }
+                }
+            },
+            beforeClose: (): void => {
+                EventHandler.remove(ul, 'keydown', this.closeDropdownPopup);
+            }
+        });
+
+        changeShapeDdb.createElement = this.parent.createElement;
+        changeShapeDdb.appendTo(changeShapeBtn);
+    }
+
+    private createShapesMenu(ul: HTMLElement, isChangeShape: boolean): void {
+        ul.innerHTML = '';
+        const l10n: L10n = this.parent.serviceLocator.getService(locale);
+        const shapeGroups: Array<{ header: string, shapes: Array<{ type: string, iconCss: string }> }> = [
+            {
+                header: l10n.getConstant('Rectangles'),
+                shapes: [
+                    { type: 'Rect', iconCss: 'e-rectangle-shape' },
+                    { type: 'RoundRect', iconCss: 'e-rounded-rectangle-shape' },
+                    { type: 'Snip1Rect', iconCss: 'e-snip-single-corner-rectangle-shape' },
+                    { type: 'Snip2SameRect', iconCss: 'e-snip-same-side-corner-rectangle-shape' },
+                    { type: 'Snip2DiagRect', iconCss: 'e-snip-diagonal-corner-rectangle-shape' },
+                    { type: 'SnipRoundRect', iconCss: 'e-snip-and-round-single-corner-rectangle-shape' },
+                    { type: 'Round1Rect', iconCss: 'e-round-single-corner-rectangle-shape' },
+                    { type: 'Round2SameRect', iconCss: 'e-round-same-side-corner-rectangle-shape' },
+                    { type: 'Round2DiagRect', iconCss: 'e-round-diagonal-corner-rectangle-shape' }
+                ]
+            },
+            {
+                header: l10n.getConstant('BasicShapes'),
+                shapes: [
+                    { type: 'TextBox', iconCss: 'e-textbox-shape' },
+                    { type: 'Ellipse', iconCss: 'e-ellipse-shape' },
+                    { type: 'Parallelogram', iconCss: 'e-parallelogram-shape' },
+                    { type: 'Trapezoid', iconCss: 'e-trapezoid-shape' },
+                    { type: 'Diamond', iconCss: 'e-diamond-shape' },
+                    { type: 'Pentagon', iconCss: 'e-pentagon-shape' },
+                    { type: 'Hexagon', iconCss: 'e-hexagon-shape' },
+                    { type: 'Heptagon', iconCss: 'e-heptagon-shape' },
+                    { type: 'Octagon', iconCss: 'e-octagon-shape' },
+                    { type: 'Decagon', iconCss: 'e-decagon-shape' },
+                    { type: 'Dodecagon', iconCss: 'e-dodecagon-shape' },
+                    { type: 'Frame', iconCss: 'e-frame-shape' },
+                    { type: 'HalfFrame', iconCss: 'e-half-frame-shape' },
+                    { type: 'Pie', iconCss: 'e-pie-shape' },
+                    { type: 'Teardrop', iconCss: 'e-teardrop-shape' },
+                    { type: 'Chord', iconCss: 'e-chord-shape' },
+                    { type: 'Plus', iconCss: 'e-cross-shape' },
+                    { type: 'Donut', iconCss: 'e-hollow-circle-shape' },
+                    { type: 'Heart', iconCss: 'e-heart-shape' }
+                ]
+            },
+            {
+                header: l10n.getConstant('BlockArrows'),
+                shapes: [
+                    { type: 'RightArrow', iconCss: 'e-right-arrow-shape' },
+                    { type: 'LeftArrow', iconCss: 'e-left-arrow-shape' },
+                    { type: 'UpArrow', iconCss: 'e-up-arrow-shape' },
+                    { type: 'DownArrow', iconCss: 'e-down-arrow-shape' },
+                    { type: 'LeftRightArrow', iconCss: 'e-left-right-arrow-shape' },
+                    { type: 'UpDownArrow', iconCss: 'e-up-down-arrow-shape' },
+                    { type: 'QuadArrow', iconCss: 'e-quad-arrow-shape' },
+                    { type: 'NotchedRightArrow', iconCss: 'e-notched-right-arrow-shape' },
+                    { type: 'StripedRightArrow', iconCss: 'e-striped-right-arrow-shape' },
+                    { type: 'HomePlate', iconCss: 'e-home-plate-shape' },
+                    { type: 'Chevron', iconCss: 'e-chevron-shape' },
+                    { type: 'RightArrowCallout', iconCss: 'e-callout-right-arrow-shape' },
+                    { type: 'LeftArrowCallout', iconCss: 'e-callout-left-arrow-shape' },
+                    { type: 'UpArrowCallout', iconCss: 'e-callout-up-arrow-shape' },
+                    { type: 'DownArrowCallout', iconCss: 'e-callout-down-arrow-shape' }
+                ]
+            },
+            {
+                header: l10n.getConstant('EquationShapes'),
+                shapes: [
+                    { type: 'MathPlus', iconCss: 'e-plus-shape' },
+                    { type: 'MathMinus', iconCss: 'e-minus-shape' },
+                    { type: 'MathMultiply', iconCss: 'e-multiply-shape' },
+                    { type: 'MathDivide', iconCss: 'e-division-shape' },
+                    { type: 'MathEqual', iconCss: 'e-equal-shape' }
+                ]
+            },
+            {
+                header: l10n.getConstant('Stars'),
+                shapes: [
+                    { type: 'Star4', iconCss: 'e-star4-shape' },
+                    { type: 'Star5', iconCss: 'e-star5-shape' },
+                    { type: 'Star6', iconCss: 'e-star6-shape' },
+                    { type: 'Star7', iconCss: 'e-star7-shape' },
+                    { type: 'Star8', iconCss: 'e-star8-shape' },
+                    { type: 'Star10', iconCss: 'e-star10-shape' },
+                    { type: 'Star12', iconCss: 'e-star12-shape' },
+                    { type: 'Star16', iconCss: 'e-star16-shape' },
+                    { type: 'Star24', iconCss: 'e-star24-shape' },
+                    { type: 'Star32', iconCss: 'e-star32-shape' }
+                ]
+            },
+            {
+                header: l10n.getConstant('Callouts'),
+                shapes: [
+                    { type: 'WedgeRectCallout', iconCss: 'e-rectangular-callout-shape' },
+                    { type: 'WedgeRoundRectCallout', iconCss: 'e-rounded-rectangular-callout-shape' }
+                ]
+            },
+            {
+                header: l10n.getConstant('Flowchart'),
+                shapes: [
+                    { type: 'FlowChartProcess', iconCss: 'e-flowchart-process-shape' },
+                    { type: 'FlowChartAlternateProcess', iconCss: 'e-flowchart-alternate-process-shape' },
+                    { type: 'FlowChartDecision', iconCss: 'e-flowchart-decision-shape' },
+                    { type: 'FlowChartInputOutput', iconCss: 'e-flowchart-data-shape' },
+                    { type: 'FlowChartTerminator', iconCss: 'e-flowchart-terminator-shape' },
+                    { type: 'FlowChartConnector', iconCss: 'e-flowchart-connector-shape' },
+                    { type: 'FlowChartOffpageConnector', iconCss: 'e-flowchart-offpageconnector-shape' },
+                    { type: 'FlowChartDelay', iconCss: 'e-flowchart-delay-shape' }
+                ]
+            }
+        ];
+        shapeGroups.forEach((group: { header: string, shapes: Array<{ key: string, type: string, iconCss: string }> }): void => {
+            const headerLi: HTMLElement = this.parent.createElement('li', {
+                className: 'e-shape-group-header-li'
+            });
+            const header: HTMLElement = this.parent.createElement('div', {
+                className: 'e-shape-group-header'
+            });
+            header.textContent = group.header;
+            headerLi.appendChild(header);
+            ul.appendChild(headerLi);
+            let currentRowLi: HTMLElement | null = null;
+            let shapesInCurrentRow: number = 0;
+            group.shapes.forEach((shape: { key: string, type: string, iconCss: string }): void => {
+                if (shapesInCurrentRow === 0 || shapesInCurrentRow >= 7) {
+                    if (currentRowLi) {
+                        ul.appendChild(currentRowLi);
+                    }
+                    currentRowLi = this.parent.createElement('li', {
+                        className: 'e-shape-row'
+                    });
+                    shapesInCurrentRow = 0;
+                }
+                if (isChangeShape && shape.type === 'TextBox') {
+                    return;
+                }
+                const l10n: L10n = this.parent.serviceLocator.getService(locale);
+                const shapeWrapper: HTMLElement = this.parent.createElement('div', {
+                    className: 'e-shape-wrapper',
+                    attrs: {
+                        title: l10n.getConstant(shape.type),
+                        'data-shape-type': l10n.getConstant(shape.type),
+                        tabindex: '0',
+                        role: 'button',
+                        'aria-label': l10n.getConstant(shape.type)
+                    }
+                });
+                const shapeIcon: HTMLElement = this.createShapePreviewIcon(shape.type);
+                shapeWrapper.appendChild(shapeIcon);
+                const onShapeSelect: (e: Event) => void = (e: Event): void => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    this.parent.notify(
+                        isChangeShape ? 'changeSelectedShapeType' : activateShapeDrawMode,
+                        { shapeType: shape.type }
+                    );
+                    const ddbElement: HTMLElement = document.querySelector(
+                        isChangeShape ? '.e-change-shape-ddb' : '.e-shapes-ddb'
+                    ) as HTMLElement;
+                    if (ddbElement) {
+                        const ddb: DropDownButton = getComponent(ddbElement, DropDownButton);
+                        if (ddb) {
+                            ddb.toggle();
+                        }
+                    }
+                };
+                shapeWrapper.addEventListener('click', onShapeSelect);
+                shapeWrapper.addEventListener('keydown', (e: KeyboardEvent): void => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                        onShapeSelect(e);
+                    }
+                });
+                currentRowLi.appendChild(shapeWrapper);
+                shapesInCurrentRow++;
+            });
+            if (currentRowLi) {
+                ul.appendChild(currentRowLi);
+            }
+        });
+        EventHandler.add(ul, 'keydown', this.menuIconKeyDown.bind(this, 'e-shape-wrapper', 7));
+    }
+
+    private getShapeStylesDDB(id: string): Element {
+        const shapeStylesContainer: HTMLElement = this.parent.createElement(
+            'div',
+            {
+                id: id + '_shape_styles_container',
+                className: 'e-shape-styles-container'
+            }
+        );
+        const firstRowContainer: HTMLElement = this.parent.createElement('span', { className: 'e-shape-styles-preview' });
+        const firstRowTiles: Array<{ className: string; name: string; key: string; fillColor: string; outlineColor: string;
+            textColor: string; }> = this.shapeStyleTileConfigs[0];
+        const dropdownBtnElement: HTMLElement = this.parent.createElement('button', {
+            attrs: { type: 'button' },
+            className: 'e-shape-styles-dropdown-btn'
+        });
+        const l10n: L10n = this.parent.serviceLocator.getService(locale);
+        firstRowTiles.forEach((style: { className: string, name: string, key: string, fillColor: string, outlineColor: string,
+            textColor: string }, index: number) => {
+            const tileSpan: HTMLElement = this.parent.createElement('span', {
+                className: `e-shape-style-tile ${style.className}`,
+                attrs: { 'data-style-index': index.toString(), title: l10n.getConstant(style.key) }
+            });
+            const previewIcon: HTMLElement = this.createShapeStylePreviewIcon(style.fillColor, style.outlineColor, style.textColor, 24);
+            tileSpan.appendChild(previewIcon);
+            tileSpan.addEventListener('click', (e: Event) => {
+                e.stopPropagation();
+                this.parent.notify('applyShapeStyle', { fillColor: style.fillColor, outlineColor: style.outlineColor, textColor: style.textColor });
+            });
+            firstRowContainer.appendChild(tileSpan);
+        });
+        shapeStylesContainer.appendChild(firstRowContainer);
+        shapeStylesContainer.appendChild(dropdownBtnElement);
+        const ul: HTMLElement = this.parent.createElement('ul', { id: id + '_shape_styles_menu', className: 'e-shape-styles-menu' });
+        const shapeStylesDdb: DropDownButton = new DropDownButton({
+            cssClass: 'e-shape-styles-dropdown',
+            target: ul,
+            createPopupOnClick: true,
+            enableRtl: this.parent.enableRtl,
+            close: (): void => focus(this.parent.element),
+            beforeOpen: (): void => {
+                this.createShapeStylesMenu(ul);
+                EventHandler.add(ul, 'keydown', this.closeDropdownPopup, [this, shapeStylesDdb]);
+            },
+            open: (args: OpenCloseMenuEventArgs): void => {
+                this.openHandler(args.element, ul);
+                const popup: HTMLElement = args.element.parentElement;
+                const containerRect: DOMRect | ClientRect = shapeStylesContainer.getBoundingClientRect();
+                const popupRect: DOMRect | ClientRect = popup.getBoundingClientRect();
+                popup.style.left = `${popupRect.left - containerRect.width + dropdownBtnElement.offsetWidth}px`;
+            },
+            beforeClose: (args: BeforeOpenCloseMenuEventArgs): void => {
+                if (args.event && closest(args.event.target as Element, '.e-shape-styles-menu')) {
+                    args.cancel = true;
+                } else {
+                    EventHandler.remove(ul, 'keydown', this.closeDropdownPopup);
+                    ul.innerHTML = '';
+                }
+            }
+        });
+        shapeStylesDdb.createElement = this.parent.createElement;
+        shapeStylesDdb.appendTo(dropdownBtnElement);
+        return shapeStylesContainer;
+    }
+
+    private createShapeStylesMenu(ul: HTMLElement): void {
+        ul.innerHTML = '';
+        const l10n: L10n = this.parent.serviceLocator.getService(locale);
+        this.shapeStyleTileConfigs.forEach((rowStyles: Array<{className: string, name: string, key: string, fillColor: string,
+            outlineColor: string, textColor: string }>, rowIndex: number): void => {
+            const rowLi: HTMLElement = this.parent.createElement('li', {
+                id: `ss_row_${rowIndex}`,
+                className: 'e-shape-styles-row'
+            });
+            rowStyles.forEach((style: { className: string, name: string, key: string, fillColor: string, outlineColor: string,
+                textColor: string }): void => {
+                const tileSpan: HTMLElement = this.parent.createElement('span', {
+                    className: `e-shape-style-tile ${style.className}`, attrs: { title: l10n.getConstant(style.key) } });
+                const previewIcon: HTMLElement = this.createShapeStylePreviewIcon(style.fillColor, style.outlineColor, style.textColor, 32);
+                tileSpan.appendChild(previewIcon);
+                tileSpan.addEventListener('click', (e: Event): void => {
+                    e.stopPropagation();
+                    this.parent.notify('applyShapeStyle', { fillColor: style.fillColor, outlineColor: style.outlineColor, textColor: style.textColor });
+                    const dropdownBtn: HTMLElement = document.querySelector('.e-shape-styles-dropdown') as HTMLElement;
+                    if (dropdownBtn) {
+                        const ddbInstance: DropDownButton = getComponent(dropdownBtn, DropDownButton);
+                        if (ddbInstance) { ddbInstance.toggle(); }
+                    }
+                });
+                rowLi.appendChild(tileSpan);
+            });
+            ul.appendChild(rowLi);
+        });
+        EventHandler.add(ul, 'keydown', this.menuIconKeyDown.bind(this, 'e-shape-style-tile', 7));
+    }
+
+    private createShapesDdb(shapesBtn: HTMLElement): void {
+        const ul: HTMLElement = this.parent.createElement(
+            'ul', { id: `${this.parent.element.id}_shapes_menu` });
+        const shapesDdb: DropDownButton = new DropDownButton({
+            iconCss: 'e-icons e-shape-icon',
+            cssClass: 'e-shapes-ddb',
+            target: ul,
+            createPopupOnClick: true,
+            enableRtl: this.parent.enableRtl,
+            beforeOpen: (): void => {
+                this.createShapesMenu(ul, false);
+                EventHandler.add(ul, 'keydown', this.closeDropdownPopup, [this, shapesDdb]);
+            },
+            open: (args: OpenCloseMenuEventArgs): void => {
+                this.openHandler(args.element, ul);
+                const popup: HTMLElement = args.element.parentElement;
+                const sheetPanel: HTMLElement = this.parent.element.querySelector(`#${this.parent.element.id}_sheet_panel`) as HTMLElement;
+                if (popup && sheetPanel) {
+                    const sheetRect: DOMRect | ClientRect = sheetPanel.getBoundingClientRect();
+                    const popupRect: DOMRect | ClientRect = popup.getBoundingClientRect();
+                    popup.style.height = '360px';
+                    popup.style.minHeight = '360px';
+                    const maxHeight: number = sheetRect.height - 20;
+                    popup.style.maxHeight = `${Math.max(200, maxHeight)}px`;
+                    popup.style.overflowY = 'auto';
+                    popup.style.overflowX = 'hidden';
+                    if (popupRect.bottom > sheetRect.bottom) {
+                        popup.style.maxHeight = `${sheetRect.bottom - popupRect.top - 10}px`;
+                    }
+                }
+            },
+            beforeClose: (args: BeforeOpenCloseMenuEventArgs): void => {
+                if (args.event && closest(args.event.target as Element, '.e-shapes-menu')) {
+                    args.cancel = true;
+                } else {
+                    EventHandler.remove(ul, 'keydown', this.closeDropdownPopup);
+                    ul.innerHTML = '';
+                }
+            }
+        });
+        shapesDdb.createElement = this.parent.createElement;
+        shapesDdb.appendTo(shapesBtn);
     }
 
     private closeDropdownPopup(e: KeyboardEvent): void {
@@ -842,459 +1286,75 @@ export class Ribbon {
         }
     }
 
-    private createChartDdb(chartBtn: HTMLElement, isChart: boolean): void {
-        const l10n: L10n = this.parent.serviceLocator.getService(locale);
-        const menuClass: string = isChart ? 'e-chart-menu' : 'e-chart-type-menu';
-        const ul: HTMLElement = this.parent.createElement(
-            'ul', { id: `${this.parent.element.id}${isChart ? '_chart_menu' : '_chart_type_menu'}` });
-        let chartMenu: Menu;
-        const chartDdb: DropDownButton = new DropDownButton({
-            iconCss: `e-icons ${isChart ? 'e-chart-icon' : 'e-chart-type-icon'}`,
-            cssClass: isChart ? 'e-chart-ddb' : 'e-chart-type-ddb',
-            target: ul,
-            createPopupOnClick: true,
-            enableRtl: this.parent.enableRtl,
-            beforeOpen: (args: BeforeOpenCloseMenuEventArgs): void => {
-                chartMenu = this.createChartMenu(ul, menuClass, l10n, chartDdb);
-                this.tBarDdbBeforeOpen(
-                    args.element, chartMenu.items, (this.parent.serviceLocator.getService(locale) as L10n).getConstant('Chart'));
-                EventHandler.add(ul, 'keydown', this.closeDropdownPopup, [this, chartDdb]);
-            },
-            open: (args: OpenCloseMenuEventArgs): void => {
-                this.openHandler(args.element, ul);
-            },
-            beforeClose: (args: BeforeOpenCloseMenuEventArgs): void => {
-                if (args.event && closest(args.event.target as Element, '.' + menuClass)) {
-                    args.cancel = true;
-                } else {
-                    EventHandler.remove(ul, 'keydown', this.closeDropdownPopup);
-                    chartMenu.destroy();
-                    this.ddbBeforeClose(args);
-                }
-            },
-            close: this.ddbClose.bind(this)
-        });
-        chartDdb.createElement = this.parent.createElement;
-        chartDdb.appendTo(chartBtn);
-    }
-
-    private createChartMenu(ul: HTMLElement, cssClass: string, l10n: L10n, chartDdb: DropDownButton): Menu {
-        const chartMenu: Menu = new Menu({
-            cssClass: cssClass,
-            enableRtl: this.parent.enableRtl,
-            items: [
-                {
-                    iconCss: 'e-icons e-column', text: l10n.getConstant('Column'),
-                    items: [{ id: 'column_chart' }]
-                },
-                {
-                    iconCss: 'e-icons e-bar', text: l10n.getConstant('Bar'),
-                    items: [{ id: 'bar_chart' }]
-                },
-                {
-                    iconCss: 'e-icons e-area', text: l10n.getConstant('Area'),
-                    items: [{ id: 'area_chart' }]
-                },
-                {
-                    iconCss: 'e-icons e-pie-doughnut', text: l10n.getConstant('PieAndDoughnut'),
-                    items: [{ id: 'pie_doughnut_chart' }]
-                },
-                {
-                    iconCss: 'e-icons e-line', text: l10n.getConstant('Line'),
-                    items: [{ id: 'line_chart' }]
-                },
-                // {
-                //     iconCss: 'e-icons e-radar', text: l10n.getConstant('Radar'),
-                //     items: [{ id: 'radar_chart' }]
-                // },
-                {
-                    iconCss: 'e-icons e-scatter', text: l10n.getConstant('Scatter'),
-                    items: [{ id: 'scatter_chart' }]
-                }
-            ],
-            orientation: 'Vertical',
-            beforeOpen: (args: BeforeOpenCloseMenuEventArgs): void => {
-                let wrapperCls: string;
-                if (args.parentItem.text === l10n.getConstant('Column')) {
-                    args.element.firstChild.appendChild(column);
-                    wrapperCls = 'e-column-chart';
-                } else if (args.parentItem.text === l10n.getConstant('Bar')) {
-                    args.element.firstChild.appendChild(bar);
-                    wrapperCls = 'e-bar-chart';
-                } else if (args.parentItem.text === l10n.getConstant('Area')) {
-                    args.element.firstChild.appendChild(area);
-                    wrapperCls = 'e-area-chart';
-                } else if (args.parentItem.text === l10n.getConstant('Line')) {
-                    args.element.firstChild.appendChild(line);
-                    wrapperCls = 'e-line-chart';
-                } else if (args.parentItem.text === l10n.getConstant('PieAndDoughnut')) {
-                    args.element.firstChild.appendChild(pie);
-                    wrapperCls = 'e-pie-doughnut-chart';
-                } else if (args.parentItem.text === l10n.getConstant('Radar')) {
-                    args.element.firstChild.appendChild(radar);
-                    wrapperCls = 'e-radar-chart';
-                } else if (args.parentItem.text === l10n.getConstant('Scatter')) {
-                    args.element.firstChild.appendChild(scatter);
-                    wrapperCls = 'e-scatter-chart';
-                }
-                if (wrapperCls) {
-                    args.element.parentElement.classList.add(wrapperCls);
-                    this.chartMenuKeydownHandler = this.menuIconKeyDown.bind(this, `${wrapperCls} .e-menu-icon`, 0);
-                    EventHandler.add(args.element, 'keydown', this.chartMenuKeydownHandler);
-                }
-            },
-            select: (args: MenuEventArgs): void => this.chartSelected(args, chartDdb),
-            beforeItemRender: (args: MenuEventArgs): void => {
-                if (!args.item.text) {
-                    args.element.removeAttribute('tabindex');
-                }
-            },
-            beforeClose: (args: BeforeOpenCloseMenuEventArgs): void => {
-                if (args.event && (args.event as KeyboardEvent).keyCode === 37) {
-                    args.cancel = true;
-                } else {
-                    if (this.chartMenuKeydownHandler) {
-                        EventHandler.remove(args.element, 'keydown', this.chartMenuKeydownHandler);
-                        this.chartMenuKeydownHandler = null;
-                    }
-                }
-            }
-        });
-        const column: HTMLElement = this.parent.createElement('div', { id: 'column_main', className: 'e-column-main' });
-        const column1Text: HTMLElement = this.parent.createElement('div', { id: 'column1_text', className: 'e-column1-text' });
-        column1Text.innerText = l10n.getConstant('Column');
-        const column1Cont: HTMLElement = this.parent.createElement('div', { id: 'column1_cont', className: 'e-column1-cont' });
-        const column2Cont: HTMLElement = this.parent.createElement('div', { id: 'column2_cont', className: 'e-column2-cont' });
-        column.appendChild(column1Text);
-        column.appendChild(column1Cont);
-        //column.appendChild(column2Text);
-        //column.appendChild(column2Cont);
-        let cultureText: string = l10n.getConstant('ClusteredColumn');
-        const clusteredColumn: HTMLElement = this.parent.createElement(
-            'span', { id: 'clusteredColumn', className: 'e-clusteredcolumn e-column-icon e-menu-icon e-icons',
-                attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' } });
-        cultureText = l10n.getConstant('StackedColumn');
-        const stackedColumn: HTMLElement = this.parent.createElement(
-            'span', { id: 'stackedColumn', className: 'e-stackedcolumn e-column-icon e-menu-icon e-icons',
-                attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' } });
-        cultureText = l10n.getConstant('StackedColumn100');
-        const stackedColumn100: HTMLElement = this.parent.createElement(
-            'span', { id: 'stackedColumn100', className: 'e-stackedcolumn100 e-column-icon e-menu-icon e-icons',
-                attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' } });
-        const clusteredColumn3D: HTMLElement = this.parent.createElement(
-            'span', { id: 'clusteredColumn3D', className: 'e-clusteredColumn3D e-column-icon' });
-        const stackedColumn3D: HTMLElement =
-            this.parent.createElement('span', { id: 'stackedColumn3D', className: 'e-stackedColumn3D e-column-icon' });
-        const stackedColumn1003D: HTMLElement =
-            this.parent.createElement('span', { id: 'stackedColumn1003D', className: 'e-stackedColumn1003D e-column-icon' });
-        column1Cont.appendChild(clusteredColumn); column1Cont.appendChild(stackedColumn); column1Cont.appendChild(stackedColumn100);
-        column2Cont.appendChild(clusteredColumn3D); column2Cont.appendChild(stackedColumn3D); column2Cont.appendChild(stackedColumn1003D);
-        const bar: HTMLElement = this.parent.createElement('div', { id: 'bar_main', className: 'e-bar-main' });
-        const bar1Text: HTMLElement = this.parent.createElement('div', { id: 'bar1_text', className: 'e-bar1-text' });
-        bar1Text.innerText = l10n.getConstant('Bar');
-        const bar1Cont: HTMLElement = this.parent.createElement('div', { id: 'bar1_cont', className: 'e-bar1-cont' });
-        const bar2Cont: HTMLElement = this.parent.createElement('div', { id: 'bar2_cont', className: 'e-bar2-cont' });
-        bar.appendChild(bar1Text);
-        bar.appendChild(bar1Cont);
-        //bar.appendChild(bar2Text);
-        //bar.appendChild(bar2Cont);
-        cultureText = l10n.getConstant('ClusteredBar');
-        const clusteredBar: HTMLElement = this.parent.createElement(
-            'span', { id: 'clusteredBar', className: 'e-clusteredbar e-bar-icon e-menu-icon e-icons',
-                attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' } });
-        cultureText = l10n.getConstant('StackedBar');
-        const stackedBar: HTMLElement = this.parent.createElement(
-            'span', { id: 'stackedBar', className: 'e-stackedbar e-bar-icon e-menu-icon e-icons',
-                attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' } });
-        cultureText = l10n.getConstant('StackedBar100');
-        const stackedBar100: HTMLElement = this.parent.createElement(
-            'span', { id: 'stackedBar100', className: 'e-stackedbar100 e-bar-icon e-menu-icon e-icons',
-                attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' } });
-        const clusteredBar3D: HTMLElement =
-            this.parent.createElement('span', { id: 'clusteredBar3D', className: 'e-clusteredBar3D e-bar-icon' });
-        const stackedBar3D: HTMLElement =
-            this.parent.createElement('span', { id: 'stackedBar3D', className: 'e-stackedBar3D e-bar-icon' });
-        const stackedBar1003D: HTMLElement =
-            this.parent.createElement('span', { id: 'stackedBar1003D', className: 'e-stackedBar1003D e-bar-icon' });
-        bar1Cont.appendChild(clusteredBar); bar1Cont.appendChild(stackedBar); bar1Cont.appendChild(stackedBar100);
-        bar2Cont.appendChild(clusteredBar3D); bar2Cont.appendChild(stackedBar3D); bar2Cont.appendChild(stackedBar1003D);
-
-        const area: HTMLElement =
-            this.parent.createElement('div', { id: 'area_main', className: 'e-area-main' });
-        const areaText: HTMLElement = this.parent.createElement('div', { id: 'area_text', className: 'e-area-text' });
-        areaText.innerText = l10n.getConstant('Area');
-        const areaCont: HTMLElement =
-            this.parent.createElement('div', { id: 'area_cont', className: 'e-area-cont' });
-        area.appendChild(areaText);
-        area.appendChild(areaCont);
-        cultureText = l10n.getConstant('Area');
-        const defArea: HTMLElement = this.parent.createElement(
-            'span', { id: 'area', className: 'e-area e-area-icon e-menu-icon e-icons',
-                attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' } });
-        cultureText = l10n.getConstant('StackedArea');
-        const stackedArea: HTMLElement = this.parent.createElement(
-            'span', { id: 'stackedArea', className: 'e-stackedarea e-area-icon e-menu-icon e-icons',
-                attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' } });
-        cultureText = l10n.getConstant('StackedArea100');
-        const stackedArea100: HTMLElement = this.parent.createElement(
-            'span', { id: 'stackedArea100', className: 'e-stackedarea100 e-area-icon e-menu-icon e-icons',
-                attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' } });
-        areaCont.appendChild(defArea); areaCont.appendChild(stackedArea); areaCont.appendChild(stackedArea100);
-
-        const line: HTMLElement =
-            this.parent.createElement('div', { id: 'line_main', className: 'e-line-main' });
-        const lineText: HTMLElement = this.parent.createElement('div', { id: 'line_text', className: 'e-line-text' });
-        lineText.innerText = l10n.getConstant('Line');
-        const lineCont: HTMLElement = this.parent.createElement('div', { id: 'line_cont', className: 'e-line-cont' });
-        const lineContMarker: HTMLElement = this.parent.createElement('div', { id: 'line_cont_marker', className: 'e-line-cont' });
-        line.appendChild(lineText);
-        line.appendChild(lineCont);
-        line.appendChild(lineContMarker);
-        cultureText = l10n.getConstant('Line');
-        const defLine: HTMLElement = this.parent.createElement(
-            'span', { id: 'line', className: 'e-line e-line-icon e-menu-icon e-icons',
-                attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' } });
-        cultureText = l10n.getConstant('StackedLine');
-        const stackedLine: HTMLElement = this.parent.createElement(
-            'span', { id: 'stackedLine', className: 'e-stackedline e-line-icon e-menu-icon e-icons',
-                attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' } });
-        cultureText = l10n.getConstant('StackedLine100');
-        const stackedLine100: HTMLElement = this.parent.createElement(
-            'span', { id: 'stackedLine100', className: 'e-stackedline100 e-line-icon e-menu-icon e-icons',
-                attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' } });
-        cultureText = l10n.getConstant('LineMarker');
-        const defLineMarker: HTMLElement = this.parent.createElement(
-            'span', { id: 'lineMarker', className: 'e-line-marker e-line-icon e-menu-icon e-icons',
-                attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' } });
-        cultureText = l10n.getConstant('StackedLineMarker');
-        const stackedLineMarker: HTMLElement = this.parent.createElement(
-            'span', { id: 'stackedLineMarker', className: 'e-stackedline-marker e-line-icon e-menu-icon e-icons',
-                attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' } });
-        cultureText = l10n.getConstant('StackedLine100Marker');
-        const stackedLine100Marker: HTMLElement = this.parent.createElement(
-            'span', { id: 'stackedLine100Marker', className: 'e-stackedline100-marker e-line-icon e-menu-icon e-icons',
-                attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' } });
-        lineCont.appendChild(defLine); lineCont.appendChild(stackedLine); lineCont.appendChild(stackedLine100);
-        lineContMarker.appendChild(defLineMarker); lineContMarker.appendChild(stackedLineMarker);
-        lineContMarker.appendChild(stackedLine100Marker);
-        const pie: HTMLElement = this.parent.createElement('div', { id: 'pie_main', className: 'e-pie-main' });
-        const pieText: HTMLElement = this.parent.createElement('div', { id: 'pie_text', className: 'e-pie-text' });
-        pieText.innerText = l10n.getConstant('Pie');
-        const pieCont: HTMLElement = this.parent.createElement('div', { id: 'pie_cont', className: 'e-pie-cont' });
-        pie.appendChild(pieText);
-        pie.appendChild(pieCont);
-        cultureText = l10n.getConstant('Pie');
-        const defPie: HTMLElement = this.parent.createElement(
-            'span', { id: 'pie', className: 'e-pie e-pie-icon e-menu-icon e-icons',
-                attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' } });
-        cultureText = l10n.getConstant('Doughnut');
-        const doughnut: HTMLElement = this.parent.createElement(
-            'span', { id: 'doughnut', className: 'e-doughnut e-pie-icon e-menu-icon e-icons',
-                attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' } });
-        pieCont.appendChild(defPie); pieCont.appendChild(doughnut);
-
-        const radar: HTMLElement = this.parent.createElement('div', { id: 'radar_main', className: 'e-radar-main' });
-        const radarText: HTMLElement = this.parent.createElement('div', { id: 'radar_text', className: 'e-radar-text' });
-        radarText.innerText = l10n.getConstant('Radar');
-        const radarCont: HTMLElement = this.parent.createElement('div', { id: 'radar_cont', className: 'e-radar-cont' });
-        radar.appendChild(radarText);
-        radar.appendChild(radarCont);
-        const defradar: HTMLElement = this.parent.createElement(
-            'span', { id: 'radar', className: 'e-radar e-radar-icon e-menu-icon e-icons', attrs: { tabindex: '-1' } });
-        const radarMarkers: HTMLElement = this.parent.createElement(
-            'span', { id: 'radar_markers', className: 'e-radar-markers e-radar-icon e-menu-icon e-icons', attrs: { tabindex: '-1' } });
-        defradar.title = l10n.getConstant('BlueDataBar'); radarMarkers.title = l10n.getConstant('GreenDataBar');
-        radarCont.appendChild(defradar); radarCont.appendChild(radarMarkers);
-
-        const scatter: HTMLElement = this.parent.createElement('div', { id: 'scatter_main', className: 'e-scatter-main' });
-        const scatterText: HTMLElement = this.parent.createElement('div', { id: 'scatter_text', className: 'e-scatter-text' });
-        cultureText = l10n.getConstant('Scatter');
-        scatterText.innerText = cultureText;
-        const scatterCont: HTMLElement = this.parent.createElement('div', { id: 'scatter_cont', className: 'e-scatter-cont' });
-        scatter.appendChild(scatterText);
-        scatter.appendChild(scatterCont);
-        const defscatter: HTMLElement = this.parent.createElement(
-            'span', { id: 'scatter', className: 'e-scatter e-scatter-icon e-menu-icon e-icons',
-                attrs: { title: cultureText, 'aria-label': cultureText, tabindex: '-1' } });
-        scatterCont.appendChild(defscatter);
-        chartMenu.createElement = this.parent.createElement;
-        chartMenu.appendTo(ul);
-        ul.classList.add('e-ul');
-        return chartMenu;
-    }
-
-    private getAddChartEleDBB(id: string): Element {
-        const l10n: L10n = this.parent.serviceLocator.getService(locale);
-        const ul: HTMLElement = this.parent.createElement('ul', { id: id + '_add_chart_menu' });
-        let addChartMenu: Menu;
-        this.addChartDdb = new DropDownButton({
-            iconCss: 'e-icons e-addchart-icon',
-            cssClass: 'e-addchart-ddb',
-            target: ul,
-            createPopupOnClick: true,
-            enableRtl: this.parent.enableRtl,
-            close: (): void => focus(this.parent.element),
-            beforeOpen: (args: BeforeOpenCloseMenuEventArgs): void => {
-                addChartMenu = this.createAddChartMenu(ul, l10n);
-                this.tBarDdbBeforeOpen(args.element, addChartMenu.items);
-                EventHandler.add(ul, 'keydown', this.closeDropdownPopup, [this, this.addChartDdb]);
-            },
-            open: (args: OpenCloseMenuEventArgs): void => {
-                this.openHandler(args.element, ul);
-            },
-            beforeClose: (args: BeforeOpenCloseMenuEventArgs): void => {
-                if (args.event && closest(args.event.target as Element, '.e-addchart-menu')) {
-                    args.cancel = true;
-                } else {
-                    EventHandler.remove(ul, 'keydown', this.closeDropdownPopup);
-                    addChartMenu.destroy();
-                }
-            }
-        });
-        this.addChartDdb.createElement = this.parent.createElement;
-        const addChartBtn: HTMLElement = this.parent.createElement('button', { id: id + '_addchart', attrs: { 'type': 'button' } });
-        const chartBtnText: HTMLElement = this.parent.createElement('span', { id: id + '_chart' });
-        chartBtnText.innerText = l10n.getConstant('AddChartElement');
-        addChartBtn.appendChild(chartBtnText);
-        this.addChartDdb.appendTo(addChartBtn);
-        return this.addChartDdb.element;
-    }
-
-    private createAddChartMenu(ul: HTMLElement, l10n: L10n): Menu {
-        let items: MenuItemModel[] = [];
-        const overlayElem: HTMLElement = this.parent.element.querySelector('.e-datavisualization-chart.e-ss-overlay-active');
-        if (overlayElem) {
-            const chartObj: HTMLElement = overlayElem.querySelector('.e-chart');
-            if (chartObj) {
-                items = [{
-                    iconCss: 'e-icons e-axes', text: l10n.getConstant('Axes'),
-                    items: [{
-                        iconCss: 'e-icons e-ph-axes', id: 'PHAxes', text: l10n.getConstant('PrimaryHorizontal')
-                    },
-                    {
-                        iconCss: 'e-icons e-pv-axes', id: 'PVAxes', text: l10n.getConstant('PrimaryVertical')
-                    }]
-                },
-                {
-                    iconCss: 'e-icons e-axis-title', text: l10n.getConstant('AxisTitle'),
-                    items: [{
-                        iconCss: 'e-icons e-ph-axistitle', id: 'PHAxisTitle', text: l10n.getConstant('PrimaryHorizontal')
-                    },
-                    {
-                        iconCss: 'e-icons e-pv-axistitle', id: 'PVAxisTitle', text: l10n.getConstant('PrimaryVertical')
-                    }]
-                },
-                {
-                    iconCss: 'e-icons e-chart-title', text: l10n.getConstant('ChartTitle'),
-                    items: [
-                        { iconCss: 'e-icons e-ct-none', id: 'ChartTitleNone', text: l10n.getConstant('None') },
-                        { iconCss: 'e-icons e-ct-abovechart', id: 'ChartTitleAbove', text: l10n.getConstant('AboveChart') }
-                    ]
-                },
-                {
-                    iconCss: 'e-icons e-data-labels', id: this.parent.element.id + 'data-labels', text: l10n.getConstant('DataLabels'),
-                    items: [
-                        { iconCss: 'e-icons e-dl-none', id: 'DLNone', text: l10n.getConstant('None') },
-                        { iconCss: 'e-icons e-dl-center', id: 'DLCenter', text: l10n.getConstant('Center') },
-                        { iconCss: 'e-icons e-dl-insideend', id: 'DLInsideend', text: l10n.getConstant('InsideEnd') },
-                        { iconCss: 'e-icons e-dl-insidebase', id: 'DLInsidebase', text: l10n.getConstant('InsideBase') },
-                        { iconCss: 'e-icons e-dl-outsideend', id: 'DLOutsideend', text: l10n.getConstant('OutsideEnd') }]
-                },
-                {
-                    iconCss: 'e-icons e-gridlines', text: l10n.getConstant('Gridlines'),
-                    items: [{
-                        iconCss: 'e-icons e-gl-major-horizontal', id: 'GLMajorHorizontal',
-                        text: l10n.getConstant('PrimaryMajorHorizontal')
-                    },
-                    {
-                        iconCss: 'e-icons e-gl-major-vertical', id: 'GLMajorVertical',
-                        text: l10n.getConstant('PrimaryMajorVertical')
-                    },
-                    {
-                        iconCss: 'e-icons e-gl-minor-horizontal', id: 'GLMinorHorizontal',
-                        text: l10n.getConstant('PrimaryMinorHorizontal')
-                    },
-                    {
-                        iconCss: 'e-icons e-gl-minor-vertical', id: 'GLMinorVertical',
-                        text: l10n.getConstant('PrimaryMinorVertical')
-                    }]
-                },
-                {
-                    iconCss: 'e-icons e-legends', text: l10n.getConstant('Legends'),
-                    items: [
-                        { iconCss: 'e-icons e-legends-none', id: 'LegendNone', text: l10n.getConstant('None') },
-                        { iconCss: 'e-icons e-legends-right', id: 'LegendsRight', text: l10n.getConstant('Right') },
-                        { iconCss: 'e-icons e-legends-left', id: 'LegendsLeft', text: l10n.getConstant('Left') },
-                        { iconCss: 'e-icons e-legends-bottom', id: 'LegendsBottom', text: l10n.getConstant('Bottom') },
-                        { iconCss: 'e-icons e-legends-top', id: 'LegendsTop', text: l10n.getConstant('Top') }]
-                }];
-            }
-            else {
-                items = [{
-                    iconCss: 'e-icons e-chart-title', text: l10n.getConstant('ChartTitle'),
-                    items: [
-                        { iconCss: 'e-icons e-ct-none', id: 'ChartTitleNone', text: l10n.getConstant('None') },
-                        { iconCss: 'e-icons e-ct-abovechart', id: 'ChartTitleAbove', text: l10n.getConstant('AboveChart') }
-                    ]
-                },
-                {
-                    iconCss: 'e-icons e-data-labels', id: this.parent.element.id + 'data-labels', text: l10n.getConstant('DataLabels'),
-                    items: [
-                        { iconCss: 'e-icons e-dl-none', id: 'DLNone', text: l10n.getConstant('None') },
-                        { iconCss: 'e-icons e-dl-center', id: 'DLCenter', text: l10n.getConstant('Center') },
-                        { iconCss: 'e-icons e-dl-insideend', id: 'DLInsideend', text: l10n.getConstant('InsideEnd') },
-                        { iconCss: 'e-icons e-dl-insidebase', id: 'DLInsidebase', text: l10n.getConstant('InsideBase') },
-                        { iconCss: 'e-icons e-dl-outsideend', id: 'DLOutsideend', text: l10n.getConstant('OutsideEnd') }]
-                },
-                {
-                    iconCss: 'e-icons e-legends', text: l10n.getConstant('Legends'),
-                    items: [
-                        { iconCss: 'e-icons e-legends-none', id: 'LegendNone', text: l10n.getConstant('None') },
-                        { iconCss: 'e-icons e-legends-right', id: 'LegendsRight', text: l10n.getConstant('Right') },
-                        { iconCss: 'e-icons e-legends-left', id: 'LegendsLeft', text: l10n.getConstant('Left') },
-                        { iconCss: 'e-icons e-legends-bottom', id: 'LegendsBottom', text: l10n.getConstant('Bottom') },
-                        { iconCss: 'e-icons e-legends-top', id: 'LegendsTop', text: l10n.getConstant('Top') }]
-                }];
-            }
+    private createShapePreviewIcon(shapeType: string): HTMLElement {
+        const wrapper: HTMLElement = this.parent.createElement('div', { className: 'e-shape-gallery-icon' });
+        const svg: SVGSVGElement = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('width', '14');
+        svg.setAttribute('height', '14');
+        svg.setAttribute('viewBox', '0 0 14 14');
+        svg.setAttribute('overflow', 'visible');
+        svg.setAttribute('fill', 'none');
+        if (shapeType === 'TextBox') {
+            const rect: SVGRectElement = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+            rect.setAttribute('x', '1');
+            rect.setAttribute('y', '1');
+            rect.setAttribute('width', '12');
+            rect.setAttribute('height', '12');
+            rect.setAttribute('stroke', 'currentColor');
+            rect.setAttribute('fill', 'none');
+            rect.setAttribute('stroke-width', '0.75');
+            svg.appendChild(rect);
+            const text: SVGTextElement = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+            text.setAttribute('x', '7');
+            text.setAttribute('y', '9');
+            text.setAttribute('text-anchor', 'middle');
+            text.setAttribute('font-size', '8');
+            text.setAttribute('font-weight', 'bold');
+            text.setAttribute('fill', 'currentColor');
+            text.textContent = 'A';
+            svg.appendChild(text);
+            wrapper.appendChild(svg);
+            return wrapper;
         }
-        const addChartMenu: Menu = new Menu({
-            cssClass: 'e-addchart-menu', title: l10n.getConstant('AddChartElement'),
-            orientation: 'Vertical',
-            enableRtl: this.parent.enableRtl,
-            select: this.addChartEleSelected.bind(this),
-            items: items,
-            beforeOpen: (args: BeforeOpenCloseMenuEventArgs): void => {
-                if (args.parentItem.id === this.parent.element.id + 'data-labels') {
-                    const overlay: HTMLElement = this.parent.element.querySelector('.e-ss-overlay-active');
-                    if (overlay) {
-                        const chart: HTMLElement = overlay.querySelector('.e-chart');
-                        if (chart) {
-                            const chartObj: { series: { type: string }[] } = getComponent(chart, 'chart');
-                            if (chartObj.series[0] && chartObj.series[0].type.includes('Line')) {
-                                const updateTextNode: Function = (listIcon: HTMLElement, key: string): void => {
-                                    if (listIcon) {
-                                        const dlList: HTMLElement = listIcon.parentElement;
-                                        dlList.innerHTML = '';
-                                        dlList.appendChild(listIcon);
-                                        dlList.appendChild(document.createTextNode(l10n.getConstant(key)));
-                                    }
-                                };
-                                updateTextNode(args.element.querySelector('.e-dl-insideend'), 'Above');
-                                updateTextNode(args.element.querySelector('.e-dl-insidebase'), 'Below');
-                                const outsideIcon: HTMLElement = args.element.querySelector('.e-dl-outsideend');
-                                if (outsideIcon) {
-                                    outsideIcon.parentElement.style.display = 'none';
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        });
-        addChartMenu.createElement = this.parent.createElement;
-        addChartMenu.appendTo(ul);
-        ul.classList.add('e-ul');
-        return addChartMenu;
+        const generator: ShapePathGenerator = ShapeGeometryEngine.getPathGenerator(shapeType);
+        if (generator) {
+            const path: SVGPathElement = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            path.setAttribute('d', generator.getPath(14, 14));
+            path.setAttribute('stroke', 'currentColor');
+            path.setAttribute('stroke-linejoin', 'round');
+            path.setAttribute('stroke-width', '0.75');
+            svg.appendChild(path);
+        }
+        wrapper.appendChild(svg);
+        return wrapper;
+    }
+
+    private createShapeStylePreviewIcon( fillColor: string, outlineColor: string, textColor: string, size: number = 32 ): HTMLElement {
+        const wrapper: HTMLElement = this.parent.createElement('div', { className: 'e-shape-style-preview-icon' });
+        const svg: SVGSVGElement = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('width', size.toString());
+        svg.setAttribute('height', size.toString());
+        svg.setAttribute('viewBox', '0 0 32 32');
+        const rect: SVGRectElement = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        rect.setAttribute('x', '0.5');
+        rect.setAttribute('y', '0.5');
+        rect.setAttribute('width', '31');
+        rect.setAttribute('height', '31');
+        rect.setAttribute('rx', '4');
+        rect.setAttribute('fill', fillColor);
+        rect.setAttribute('stroke', outlineColor);
+        svg.appendChild(rect);
+        const text: SVGTextElement = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        text.setAttribute('x', '16');
+        text.setAttribute('y', '19');
+        text.setAttribute('text-anchor', 'middle');
+        text.setAttribute('font-size', '9');
+        text.setAttribute('font-weight', '400');
+        text.setAttribute('fill', textColor);
+        text.textContent = 'Abc';
+        svg.appendChild(text);
+        wrapper.appendChild(svg);
+        return wrapper;
     }
 
     private commentDDB(id: string): Element {
@@ -1340,6 +1400,8 @@ export class Ribbon {
                     if ((this.parent as ExtendedSpreadsheet).aIAssistModule &&
                         (this.parent as ExtendedSpreadsheet).aIAssistModule.isAIPaneVisible) {
                         this.parent.notify(showAIAssistPane, { show: false });
+                    } else if (this.parent.element.querySelector(`#${this.parent.element.id}_shape-format_panel`)) {
+                        this.parent.notify(showShapePane, { show: false });
                     }
                     this.parent.notify(showCommentsPane, { show: !this.parent.spreadsheetCommentModule.isReviewPaneVisible });
                     break;
@@ -1872,22 +1934,6 @@ export class Ribbon {
         ul.classList.add('e-ul');
         return bordersMenu;
     }
-    private chartSelected(args: MenuEventArgs, chartDdb: DropDownButton): void {
-        const isChart: boolean = !isNullOrUndefined(closest(args.element, '.e-chart-menu'));
-        const eleId: string = args.element.id;
-        if (('column_chart' + 'bar_chart' + 'area_chart' + 'pie_doughnut_chart' +
-            'line_chart' + 'radar_chart' + 'scatter_chart').includes(eleId)) {
-            if (args.item && (!args.item.items || !args.item.items.length)) { chartDdb.toggle(); }
-            const id: string = (args.event.target as HTMLElement).id;
-            this.parent.notify(insertChart, { action: eleId, id: id, isChart: isChart });
-        }
-    }
-
-    private addChartEleSelected(args: MenuEventArgs): void {
-        const eleId: string = args.element.id;
-        this.parent.notify(chartDesignTab, { addChartEle: eleId, triggerEvent: true });
-        if (args.item && (!args.item.items || !args.item.items.length)) { this.addChartDdb.toggle(); }
-    }
 
     private cfSelected(args: MenuEventArgs): void {
         const sheet: SheetModel = this.parent.getActiveSheet();
@@ -1988,7 +2034,7 @@ export class Ribbon {
             createPopupOnClick: true,
             enableRtl: this.parent.enableRtl,
             select: (args: MenuEventArgs): void => {
-                if (this.parent.isEdit) {
+                if (this.parent.isEdit || this.parent.isShapeTextEdit) {
                     this.parent.notify(editOperation, { action: 'richTextFormat', fontFamily: args.item.text as FontFamily });
                     fontNameBtn.setAttribute('aria-label', args.item.text);
                     // Update the dropdown content to reflect the selection
@@ -1996,7 +2042,14 @@ export class Ribbon {
                     return;
                 }
                 const eventArgs: SetCellFormatArgs = { style: { fontFamily: args.item.text as FontFamily }, onActionUpdate: true };
-                this.parent.notify(setCellFormat, eventArgs);
+                const selectedShape: HTMLElement = this.parent.element.querySelector('.e-ss-overlay-active.e-ss-shape');
+                if (selectedShape) {
+                    this.parent.notify('applyShapeTextStyle', {
+                        style: { fontFamily: args.item.text as FontFamily }
+                    });
+                } else {
+                    this.parent.notify(setCellFormat, eventArgs);
+                }
                 fontNameBtn.setAttribute('aria-label', args.item.text);
                 if (!eventArgs.cancel) { this.refreshFontNameSelection(eventArgs.style.fontFamily); }
             },
@@ -2226,7 +2279,9 @@ export class Ribbon {
         this.textAlignDdb = new DropDownButton({
             cssClass: 'e-align-ddb',
             iconCss: 'e-icons e-left-icon',
-            items: [{ iconCss: 'e-icons e-left-icon' }, { iconCss: 'e-icons e-center-icon' }, { iconCss: 'e-icons e-right-icon' }],
+            items: [{ iconCss: 'e-icons e-left-icon' }, { iconCss: 'e-icons e-center-icon' }, { iconCss: 'e-icons e-right-icon' },
+                { iconCss: 'e-icons e-justify-icon' }
+            ],
             beforeItemRender: this.alignItemRender.bind(this),
             createPopupOnClick: true,
             enableRtl: this.parent.enableRtl,
@@ -2606,21 +2661,21 @@ export class Ribbon {
         let defaultModel: CellStyleModel; let activeModel: CellStyleModel; let eventArgs: SetCellFormatArgs; let key: string;
         switch (id) {
         case `${parentId}_bold`:
-            if (this.parent.isEdit) {
+            if (this.parent.isEdit || this.parent.isShapeTextEdit) {
                 this.parent.notify(editOperation, { action: 'richTextFormat', fontWeight: target.classList.contains('e-active') ? 'bold' : 'normal' });
                 return;
             }
             defaultModel = { fontWeight: 'normal' }; activeModel = { fontWeight: 'bold' }; key = 'fontWeight';
             break;
         case `${parentId}_italic`:
-            if (this.parent.isEdit) {
+            if (this.parent.isEdit || this.parent.isShapeTextEdit) {
                 this.parent.notify(editOperation, { action: 'richTextFormat', fontStyle: target.classList.contains('e-active') ? 'italic' : 'normal' });
                 return;
             }
             defaultModel = { fontStyle: 'normal' }; activeModel = { fontStyle: 'italic' }; key = 'fontStyle';
             break;
         case `${parentId}_line-through`:
-            if (this.parent.isEdit) {
+            if (this.parent.isEdit || this.parent.isShapeTextEdit) {
                 let textDecoration: string = 'none';
                 if (target.classList.contains('e-active')) {
                     textDecoration = 'line-through';
@@ -2635,7 +2690,7 @@ export class Ribbon {
             property = textDecorationUpdate; defaultModel = { textDecoration: 'line-through' }; activeModel = defaultModel;
             break;
         case `${parentId}_underline`:
-            if (this.parent.isEdit) {
+            if (this.parent.isEdit || this.parent.isShapeTextEdit) {
                 let textDecoration: string = 'none';
                 if (target.classList.contains('e-active')) {
                     textDecoration = 'underline';
@@ -2650,19 +2705,24 @@ export class Ribbon {
             property = textDecorationUpdate; defaultModel = { textDecoration: 'underline' }; activeModel = defaultModel;
             break;
         case `${parentId}_sub`:
-            if (this.parent.isEdit) {
+            if (this.parent.isEdit || this.parent.isShapeTextEdit) {
                 this.parent.notify(editOperation, { action: 'richTextFormat', verticalAlign: 'sub' });
                 return;
             }
             key = 'sub';
             break;
         case `${parentId}_super`:
-            if (this.parent.isEdit) {
+            if (this.parent.isEdit || this.parent.isShapeTextEdit) {
                 this.parent.notify(editOperation, { action: 'richTextFormat', verticalAlign: 'super' });
                 return;
             }
             key = 'super';
             break;
+        }
+        // Check if a shape is selected before applying cell formatting
+        const selectedShape: HTMLElement = this.parent.element.querySelector('.e-ss-overlay-active.e-ss-shape');
+        if (selectedShape) {
+            property = 'applyShapeTextStyle';
         }
         if (target.classList.contains('e-active')) {
             value = activeModel[`${key}`];
@@ -2707,18 +2767,6 @@ export class Ribbon {
             target.setAttribute('aria-label', l10n.getConstant('CollapseToolbar'));
         }
         this.parent.setPanelSize();
-    }
-
-    private getChartThemeDdbItems(theme: string): ItemModel[] {
-        const l10n: L10n = this.parent.serviceLocator.getService(locale);
-        const items: ItemModel[] = [];
-        const themes: string[] = ['Material', 'Fabric', 'Bootstrap', 'HighContrastLight', 'MaterialDark', 'FabricDark', 'HighContrast',
-            'BootstrapDark', 'Bootstrap4', 'Bootstrap5Dark', 'Bootstrap5', 'TailwindDark', 'Tailwind', 'Tailwind3', 'Tailwind3Dark', 'FluentDark', 'Fluent', 'Fluent2', 'Fluent2Dark',
-            'Material3', 'Material3Dark'];
-        themes.forEach((id: string): void => {
-            items.push({ id: id, text: l10n.getConstant(id), iconCss: id === theme ? 'e-icons e-selected-icon' : '' });
-        });
-        return items;
     }
 
     private getNumFormatDdbItems(id: string): ItemModel[] {
@@ -3366,12 +3414,12 @@ export class Ribbon {
                 this.applyFreezePane(sheet, selectCell[0] - indexes[0], selectCell[1] - indexes[1]);
                 break;
             case parentId + '_freezerows':
-                this.applyFreezePane(sheet, sheet.frozenRows ? 0 : getCellIndexes(
-                    sheet.activeCell)[0] - getCellIndexes(sheet.topLeftCell)[0], sheet.frozenColumns);
+                this.applyFreezePane(sheet, sheet.frozenRows ? 0 : getCellIndexes(sheet.activeCell)[0] -
+                    getCellIndexes(sheet.topLeftCell)[0], sheet.frozenColumns);
                 break;
             case parentId + '_freezecolumns':
-                this.applyFreezePane(sheet, sheet.frozenRows, sheet.frozenColumns ? 0 : getCellIndexes(
-                    sheet.activeCell)[1] - getCellIndexes(sheet.topLeftCell)[1]);
+                this.applyFreezePane(sheet, sheet.frozenRows, sheet.frozenColumns ? 0 :
+                    getCellIndexes(sheet.activeCell)[1] - getCellIndexes(sheet.topLeftCell)[1]);
                 break;
             case parentId + '_protectworkbook':
                 if (this.parent.password.length > 0 || this.parent.hashValue) {
@@ -3402,7 +3450,6 @@ export class Ribbon {
             }
         }
     }
-
     private applyFreezePane(sheet: SheetModel, row: number, column: number): void {
         if (!sheet || (sheet.frozenRows === row && sheet.frozenColumns === column) || (row < 0 || column < 0)) {
             this.focusSheet();
@@ -3803,6 +3850,9 @@ export class Ribbon {
         const l10n: L10n = this.parent.serviceLocator.getService(locale); let wrapper: HTMLElement;
         const contents: string[] = ['.xlsx', '.xlsb', '.xls', '.csv', '.pdf'];
         if (args.parentItem.text === l10n.getConstant('SaveAs')) {
+            if (!this.parent.saveUrl) {
+                this.ribbon.hideMenuItems([l10n.getConstant('ExcelXls'), l10n.getConstant('ExcelXlsb')], true);
+            }
             [].slice.call(args.element.children).forEach((li: HTMLElement, index: number): void => {
                 wrapper = this.parent.createElement('div', { innerHTML: li.innerHTML });
                 li.innerHTML = '';
@@ -3846,7 +3896,7 @@ export class Ribbon {
     private protectSheetHandler(args?: {
         disableHomeBtnId: string[], enableHomeBtnId: string[], enableFrmlaBtnId: string[],
         enableInsertBtnId: string[], findBtnId: string[], dataValidationBtnId: string[],
-        imageBtnId: string[], chartBtnId: string[], formControlsBtnId: string[]
+        imageBtnId: string[], chartBtnId: string[], shapesBtnId: string[], formControlsBtnId: string[]
     }): void {
         const sheet: SheetModel = this.parent.getActiveSheet();
         const l10n: L10n = this.parent.serviceLocator.getService(locale);
@@ -3905,6 +3955,7 @@ export class Ribbon {
             this.enableToolbarItems([{ tab: l10n.getConstant('Data'), items: args.dataValidationBtnId, enable: false }]);
             this.enableToolbarItems([{ tab: l10n.getConstant('Formulas'), items: args.enableFrmlaBtnId, enable: false }]);
             this.enableToolbarItems([{ tab: l10n.getConstant('Insert'), items: args.chartBtnId, enable: false }]);
+            this.enableToolbarItems([{ tab: l10n.getConstant('Insert'), items: args.shapesBtnId, enable: false }]);
             this.enableToolbarItems([{ tab: l10n.getConstant('Insert'), items: args.formControlsBtnId, enable: false }]);
         } else {
             if (this.parent.isProtected && this.parent.element.querySelector('#' + this.parent.element.id + '_protectworkbook') &&
@@ -3923,6 +3974,7 @@ export class Ribbon {
                 enable: this.parent.allowDataValidation }]);
             this.enableToolbarItems([{ tab: l10n.getConstant('Formulas'), items: args.enableFrmlaBtnId, enable: true }]);
             this.enableToolbarItems([{ tab: l10n.getConstant('Insert'), items: args.chartBtnId, enable: this.parent.allowChart }]);
+            this.enableToolbarItems([{ tab: l10n.getConstant('Insert'), items: args.shapesBtnId, enable: this.parent.allowShape }]);
             this.enableToolbarItems([{ tab: l10n.getConstant('Insert'), items: args.formControlsBtnId, enable: this.parent.allowFormControl }]);
         }
     }
@@ -3978,6 +4030,10 @@ export class Ribbon {
             if (!this.parent.allowChart) {
                 this.removeDesignChart();
             }
+            break;
+        case 'allowShape':
+            this.ribbon.enableItems(
+                l10.getConstant('Insert'), [`${id}_shapes`], this.parent.allowShape);
             break;
         case 'allowWrap':
         case 'allowCellFormatting':
@@ -4059,6 +4115,8 @@ export class Ribbon {
         this.parent.on(refreshRibbonIcons, this.refreshRibbonContent, this);
         this.parent.on(insertDesignChart, this.insertDesignChart, this);
         this.parent.on(removeDesignChart, this.removeDesignChart, this);
+        this.parent.on(insertShapeFormat, this.insertShapeFormat, this);
+        this.parent.on(removeShapeFormat, this.removeShapeFormat, this);
         this.parent.on(unMerge, this.unMerge, this);
     }
     public destroy(): void {
@@ -4095,16 +4153,16 @@ export class Ribbon {
         if (this.bordersDdb) { this.bordersDdb.destroy(); } this.bordersDdb = null;
         if (this.findDdb) { this.findDdb.destroy(); } this.findDdb = null;
         if (this.aiBtn) { this.aiBtn.destroy(); } this.aiBtn = null;
-        this.destroyComponent(id + '_chart_menu', 'menu'); this.destroyComponent(id + '_chart_type_menu', 'menu');
-        this.destroyComponent(id + '_chart-btn', 'dropdown-btn'); this.destroyComponent(id + '_chart-type-btn', 'dropdown-btn');
+        if (this.chartRibbon) {
+            this.chartRibbon.destroy(id);
+            this.chartRibbon = null;
+        }
+        this.chartManager = null;
         this.destroyComponent(`${id}_cf_menu`, 'menu');
         if (this.cfDdb) { this.cfDdb.destroy(); if (this.cfDdb.element) { this.cfDdb.element.remove(); } } this.cfDdb = null;
         this.detachPopupElement(id);
         this.parent.notify('destroyRibbonComponents', null);
         if (curTabIndex) { ribbonTabObj.selectedItem = curTabIndex; ribbonTabObj.dataBind(); }
-        if (this.addChartDdb) { this.addChartDdb.destroy(); this.addChartDdb = null; }
-        this.destroyComponent(id + '_chart_theme', 'menu'); this.destroyComponent(id + '_chart_theme', 'dropdown-btn');
-        this.destroyComponent(id + '_chart-type-btn', 'menu'); this.destroyComponent(id + '_chart-type-btn', 'dropdown-btn');
         if (this.datavalidationDdb) { this.datavalidationDdb.destroy(); } this.datavalidationDdb = null;
         if (this.commentDdb) { this.commentDdb.destroy(); } this.commentDdb = null;
         if (this.notesDdb) { this.notesDdb.destroy(); } this.notesDdb = null;
@@ -4226,7 +4284,7 @@ export class Ribbon {
         }
     }
     private detachPopupElement(id: string): void {
-        ['_conditionalformatting', '_chart-type-btn', '_chart-btn', '_borders'].forEach((selector: string): void => {
+        ['_conditionalformatting', '_borders'].forEach((selector: string): void => {
             const popupId: string = `${id}${selector}-popup`;
             let ddbPopup: HTMLElement = this.parent.element.querySelector(`#${popupId}`) as HTMLElement;
             if (!ddbPopup) {
@@ -4273,6 +4331,8 @@ export class Ribbon {
             this.parent.off(refreshRibbonIcons, this.refreshRibbonContent);
             this.parent.off(insertDesignChart, this.insertDesignChart);
             this.parent.off(removeDesignChart, this.removeDesignChart);
+            this.parent.off(insertShapeFormat, this.insertShapeFormat);
+            this.parent.off(removeShapeFormat, this.removeShapeFormat);
             this.parent.off(unMerge, this.unMerge);
         }
     }

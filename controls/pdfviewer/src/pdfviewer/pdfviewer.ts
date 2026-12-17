@@ -1,29 +1,28 @@
-import { Component, INotifyPropertyChanged, NotifyPropertyChanges, ChildProperty, L10n, Collection, Complex, isBlazor, Browser } from '@syncfusion/ej2-base';
-import { PdfViewerModel, HighlightSettingsModel, UnderlineSettingsModel, SquigglySettingsModel, StrikethroughSettingsModel, LineSettingsModel, AnnotationDrawingOptionsModel, ArrowSettingsModel, RectangleSettingsModel, RedactionSettingsModel, PdfAnnotationSettingsModel, CircleSettingsModel, PolygonSettingsModel, StampSettingsModel, StickyNotesSettingsModel, CustomStampSettingsModel, VolumeSettingsModel, RadiusSettingsModel, AreaSettingsModel, PerimeterSettingsModel, DistanceSettingsModel, MeasurementSettingsModel, FreeTextSettingsModel, AnnotationSelectorSettingsModel, TextSearchColorSettingsModel, PageInfoModel, DocumentTextCollectionSettingsModel, TextDataSettingsModel, RectangleBoundsModel, SignatureFieldSettingsModel, InitialFieldSettingsModel, SignatureIndicatorSettingsModel, TextFieldSettingsModel, PasswordFieldSettingsModel, CheckBoxFieldSettingsModel, RadioButtonFieldSettingsModel, DropdownFieldSettingsModel, ListBoxFieldSettingsModel, ButtonFieldSettingsModel, GoToActionModel, ItemModel, SignatureDialogSettingsModel, PageOrganizerSettingsModel, CustomStampTextModel, WebLinkSettingsModel, DocumentLinkSettingsModel, CloudSettingsModel, ActionModel, CalloutSettingsModel, BarcodeFieldSettingsModel, JavaScriptActionModel} from './pdfviewer-model';
+import { Component, INotifyPropertyChanged, NotifyPropertyChanges, ChildProperty, L10n, Collection, Complex, isBlazor, Browser, DomElements } from '@syncfusion/ej2-base';
+import { PdfViewerModel, HighlightSettingsModel, UnderlineSettingsModel, SquigglySettingsModel, StrikethroughSettingsModel, LineSettingsModel, AnnotationDrawingOptionsModel, ArrowSettingsModel, RectangleSettingsModel, RedactionSettingsModel, PdfAnnotationSettingsModel, CircleSettingsModel, PolygonSettingsModel, PolylineSettingsModel, StampSettingsModel, StickyNotesSettingsModel, CustomStampSettingsModel, VolumeSettingsModel, RadiusSettingsModel, AreaSettingsModel, PerimeterSettingsModel, DistanceSettingsModel, MeasurementSettingsModel, FreeTextSettingsModel, AnnotationSelectorSettingsModel, TextSearchColorSettingsModel, PageInfoModel, DocumentTextCollectionSettingsModel, TextDataSettingsModel, RectangleBoundsModel, SignatureFieldSettingsModel, InitialFieldSettingsModel, SignatureIndicatorSettingsModel, TextFieldSettingsModel, PasswordFieldSettingsModel, CheckBoxFieldSettingsModel, RadioButtonFieldSettingsModel, DropdownFieldSettingsModel, ListBoxFieldSettingsModel, ButtonFieldSettingsModel, GoToActionModel, ItemModel, SignatureDialogSettingsModel, PageOrganizerSettingsModel, CustomStampTextModel, WebLinkSettingsModel, DocumentLinkSettingsModel, CloudSettingsModel, ActionModel, CalloutSettingsModel, BarcodeFieldSettingsModel, JavaScriptActionModel} from './pdfviewer-model';
 import { ModuleDeclaration, isNullOrUndefined, Property, Event, EmitType, SanitizeHtmlHelper, initializeTelemetry, initializeTelemetryFeature } from '@syncfusion/ej2-base';
-import { ToolbarSettingsModel, ShapeLabelSettingsModel, KeyGestureModel, KeyboardCommandModel, CommandManagerModel, PdfViewerWebMcpSettingsModel } from './pdfviewer-model';
+import { ToolbarSettingsModel, ShapeLabelSettingsModel, KeyGestureModel, KeyboardCommandModel, CommandManagerModel } from './pdfviewer-model';
 import { ServerActionSettingsModel, AjaxRequestSettingsModel, CustomStampModel, CustomToolbarItemModel, HandWrittenSignatureSettingsModel, AnnotationSettingsModel, TileRenderingSettingsModel, ScrollSettingsModel, ReadOnlySettingsModel, FormFieldModel, InkAnnotationSettingsModel, ActionsSettingsModel } from './pdfviewer-model';
-import { TextSelectionStartEventArgs, TextSelectionEndEventArgs, DownloadStartEventArgs, DownloadEndEventArgs, ExtractTextCompletedEventArgs, PrintStartEventArgs, PrintEndEventArgs, TextSelection, BookmarkView, ThumbnailView, LinkAnnotation, Navigation, Magnification, Toolbar, AnnotationToolbar, ToolbarItem, PdfRenderer, Annotation, CustomContextMenuSelectEventArgs, CustomContextMenuBeforeOpenEventArgs, IAnnotationPoint, IPoint, IPageAnnotations, PdfViewerBase, PdfiumRunner, TextMarkupAnnotation, ShapeAnnotation, MeasureAnnotation, PageRenderer, ThumbnailClickEventArgs, PageOrganizer, Print, CalibrationUnit, FormDesigner, FormFields, AccessibilityTags, TextSearch, SemanticTextComparison, SyncManager, UnloadEventArgs, LoadEventArgs, LoadFailedEventArgs, AjaxRequestFailureEventArgs, PageChangeEventArgs, PageClickEventArgs, ZoomChangeEventArgs, HyperlinkClickEventArgs, HyperlinkMouseOverArgs, ImportStartEventArgs, ImportSuccessEventArgs, ImportFailureEventArgs, ExportStartEventArgs, ExportSuccessEventArgs, ExportFailureEventArgs, AjaxRequestInitiateEventArgs, PageRenderInitiateEventArgs, AjaxRequestSuccessEventArgs, PageRenderCompleteEventArgs, PageOrganizerSaveAsEventArgs, PageOrganizerSavedEventArgs, PageOrganizerZoomChangedEventArgs, AnnotationAddEventArgs, AnnotationRemoveEventArgs, AnnotationPropertiesChangeEventArgs, AnnotationChangedEventArgs, AnnotationResizeEventArgs, AnnotationSelectEventArgs, AnnotationMoveEventArgs, AnnotationDoubleClickEventArgs, AnnotationMouseoverEventArgs, PageMouseoverEventArgs, AnnotationMouseLeaveEventArgs, ButtonFieldClickEventArgs, FormFieldChangedEventArgs, TextSearchStartEventArgs, TextSearchCompleteEventArgs, TextSearchHighlightEventArgs, RGBA, WebMcpPdfViewer } from './index';
-import { RedactionToolbar } from './toolbar/redaction-toolbar';
-import { FormDesignerToolbar } from './toolbar/formdesigner-toolbar';
+import { TextSelectionStartEventArgs, TextSelectionEndEventArgs, DownloadStartEventArgs, DownloadEndEventArgs, ExtractTextCompletedEventArgs, PrintStartEventArgs, PrintEndEventArgs, TextSelection, BookmarkView, LayerView, Layer, ThumbnailView, LinkAnnotation, Navigation, Magnification, Toolbar, AnnotationToolbar, ToolbarItem, PdfRenderer, Annotation, CustomContextMenuSelectEventArgs, CustomContextMenuBeforeOpenEventArgs, IAnnotationPoint, IPoint, IPageAnnotations, PdfViewerBase, PdfiumRunner, TextMarkupAnnotation, PageRenderer, ThumbnailClickEventArgs, PageOrganizer, Print, CalibrationUnit, FormDesigner, FormFields, AccessibilityTags, TextSearch, SemanticTextComparison, SyncManager, UnloadEventArgs, LoadEventArgs, LoadFailedEventArgs, AjaxRequestFailureEventArgs, PageChangeEventArgs, PageClickEventArgs, ZoomChangeEventArgs, HyperlinkClickEventArgs, HyperlinkMouseOverArgs, ImportStartEventArgs, ImportSuccessEventArgs, ImportFailureEventArgs, ExportStartEventArgs, ExportSuccessEventArgs, ExportFailureEventArgs, AjaxRequestInitiateEventArgs, PageRenderInitiateEventArgs, AjaxRequestSuccessEventArgs, PageRenderCompleteEventArgs, PageOrganizerSaveAsEventArgs, PageOrganizerSavedEventArgs, PageOrganizerZoomChangedEventArgs, AnnotationAddEventArgs, AnnotationRemoveEventArgs, AnnotationPropertiesChangeEventArgs, AnnotationChangedEventArgs, AnnotationResizeEventArgs, AnnotationSelectEventArgs, AnnotationMoveEventArgs, AnnotationDoubleClickEventArgs, AnnotationMouseoverEventArgs, PageMouseoverEventArgs, AnnotationMouseLeaveEventArgs, ButtonFieldClickEventArgs, FormFieldChangedEventArgs, TextSearchStartEventArgs, TextSearchCompleteEventArgs, TextSearchHighlightEventArgs, RGBA, PdfAnnotationItem, IMeasureShapeAnnotation, ILinkAnnotation, ITextMarkupAnnotation, IPopupAnnotation, IStampAnnotation, IShapeAnnotation, ICommentEditor, LayerAddedEventArgs, LayerRemovedEventArgs, LayerMovedEventArgs, LayerVisibilityChangingEventArgs, LayerVisibilityChangedEventArgs, LayerPropertyChangedEventArgs, IAnnotationItem } from './index';
 import { PdfRenderedFields, TextItem } from './pdf-base/form-fields-base';
 import { PdfAnnotationBase, PdfFormFieldBase, ZOrderPageTable } from './drawing/pdf-annotation';
-import { PdfAnnotationBaseModel, PdfBoundsModel, PdfFormFieldBaseModel } from './drawing/pdf-annotation-model';
+import { PdfAnnotationBaseModel, PdfBoundsModel, PdfFormFieldBaseModel, PdfFontModel } from './drawing/pdf-annotation-model';
 import { Drawing, ClipBoardObject } from './drawing/drawing';
 import { Selector } from './drawing/selector';
 import { SelectorModel } from './drawing/selector-model';
 import { PointModel, IElement, Rect, Point, Size, processPathData, splitArrayCollection, getPathString } from './ej2-drawings/index';
 import { renderAdornerLayer } from './drawing/dom-util';
-import { ValidateFormFieldsArgs, BookmarkClickEventArgs, AnnotationUnSelectEventArgs, BeforeAddFreeTextEventArgs, FormFieldFocusOutEventArgs, CommentEventArgs, FormFieldClickArgs, FormFieldAddArgs, FormFieldRemoveArgs, FormFieldPropertiesChangeArgs, FormFieldMouseLeaveArgs, FormFieldMouseoverArgs, FormFieldMoveArgs, FormFieldResizeArgs, FormFieldSelectArgs, FormFieldUnselectArgs, FormFieldDoubleClickArgs, AnnotationMovingEventArgs, KeyboardCustomCommandsEventArgs, ISize, CollaborationUser, IAnnotationCollection, IDocumentLoadRequest, IDocumentLoadResult, IFormFieldCollection, IRectBounds, WebMcpToolExecuteEventArgs, WebMcpTool } from './base';
+import { ValidateFormFieldsArgs, BookmarkClickEventArgs, AnnotationUnSelectEventArgs, BeforeAddFreeTextEventArgs, FormFieldFocusOutEventArgs, CommentEventArgs, FormFieldClickArgs, FormFieldAddArgs, FormFieldRemoveArgs, FormFieldPropertiesChangeArgs, FormFieldMouseLeaveArgs, FormFieldMouseoverArgs, FormFieldMoveArgs, FormFieldResizeArgs, FormFieldSelectArgs, FormFieldUnselectArgs, FormFieldDoubleClickArgs, AnnotationMovingEventArgs, KeyboardCustomCommandsEventArgs, ISize, CollaborationUser, IAnnotationCollection, IDocumentLoadRequest, IDocumentLoadResult, IFormFieldCollection, IRectBounds, PdfSignAnnotation } from './base';
 import { AddSignatureEventArgs, RemoveSignatureEventArgs, MoveSignatureEventArgs, SignaturePropertiesChangeEventArgs, ResizeSignatureEventArgs, SignatureSelectEventArgs, SignatureUnselectEventArgs } from './base';
 import { ContextMenuSettingsModel } from './pdfviewer-model';
 import { IFormField, IFormFieldBound, IFormFieldSessionData } from './form-designer/form-designer';
 import { ClickEventArgs, MenuItemModel } from '@syncfusion/ej2-navigations';
-import { OrganizeDetails, PdfViewerUtils, PdfiumTaskScheduler, TaskPriorityLevel } from './base/pdfviewer-utlis';
+import { PdfViewerUtils, PdfiumTaskScheduler, TaskPriorityLevel, OrganizeDetails } from './base/pdfviewer-utlis';
 import { PdfListBoxField, Rectangle } from '@syncfusion/ej2-pdf';
-import { PdfDocument, PdfPageImportOptions } from '@syncfusion/ej2-pdf';
+import { PdfDocument, PdfPageImportOptions, PdfFont } from '@syncfusion/ej2-pdf';
 import { ActionType, AllowedInteraction, AnnotationDataFormat, AnnotationResizerLocation, AnnotationResizerShape, AnnotationToolbarItem, AnnotationType, BarcodeSymbology, BarcodeValueFormat, BorderStyle, CommentStatus, ContextMenuAction, ContextMenuItem, CursorType, DisplayMode, DynamicStampItem, EditAction, ExtractTextOption, FontStyle, FormDesignerToolbarItem, FormFieldDataFormat, FormFieldType, InteractionMode, LineHeadStyle, LinkTarget, ModifierKeys, Pdf417ErrorCorrectionLevel, PdfKeys, PrintMode, QRErrorCorrectionLevel, RedactionToolbarItem, SignatureFitMode, SignatureItem, SignatureType, SignStampItem, StandardBusinessStampItem, TextAlignment, TextDiffType, Visibility, ZoomMode } from './base/types';
 import { ContextMenu } from '../pdfviewer/base/context-menu';
+import { IRedactionAnnotation } from './annotation/redaction-annotation';
 
 /**
  * The `ToolbarSettings` module is used to provide the toolbar settings of PDF viewer.
@@ -1177,6 +1176,13 @@ export class StrikethroughSettings extends ChildProperty<StrikethroughSettings> 
     @Property('')
     public subject: string;
 
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -1312,6 +1318,14 @@ export class SquigglySettings extends ChildProperty<SquigglySettings> {
      */
     @Property('')
     public subject: string;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -1447,6 +1461,14 @@ export class UnderlineSettings extends ChildProperty<UnderlineSettings> {
      */
     @Property('')
     public subject: string;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -1582,6 +1604,13 @@ export class HighlightSettings extends ChildProperty<HighlightSettings> {
      */
     @Property('')
     public subject: string;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * @default null
+     */
+    @Property(null)
+    public layer: Layer;
 }
 
 /**
@@ -1781,10 +1810,18 @@ export class LineSettings extends ChildProperty<LineSettings> {
 
     /**
      * Specifies the border style of the annotation. The Cloud border style is not supported for line annotations.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
-    @Property(BorderStyle.Solid)
+    @Property('Solid')
     public borderStyle: BorderStyle;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -2030,10 +2067,18 @@ export class ArrowSettings extends ChildProperty<ArrowSettings> {
 
     /**
      * Specifies the border style of the annotation. The Cloud border style is not supported for arrow annotations.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
-    @Property(BorderStyle.Solid)
+    @Property('Solid')
     public borderStyle: BorderStyle;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -2218,9 +2263,9 @@ export class RectangleSettings extends ChildProperty<RectangleSettings> {
 
     /**
      * specifies the border style of the annotation.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
-    @Property(BorderStyle.Solid)
+    @Property('Solid')
     public borderStyle: BorderStyle;
 
     /**
@@ -2236,6 +2281,14 @@ export class RectangleSettings extends ChildProperty<RectangleSettings> {
      */
     @Property([])
     public borderDashArray: number[];
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -2348,9 +2401,9 @@ export class CloudSettings extends ChildProperty<CloudSettings> {
 
     /**
      * specifies the border style of the annotation.
-     * @default 'BorderStyle.Cloud'
+     * @default 'Cloud'
      */
-    @Property(BorderStyle.Cloud)
+    @Property('Cloud')
     public borderStyle: BorderStyle;
 
     /**
@@ -2429,6 +2482,14 @@ export class CloudSettings extends ChildProperty<CloudSettings> {
      */
     @Property(1)
     public cloudIntensity: number;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -2670,6 +2731,14 @@ export class RedactionSettings extends PdfAnnotationSettings {
      */
     @Property('Center')
     public textAlignment: TextAlignment;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -2854,9 +2923,9 @@ export class CircleSettings extends ChildProperty<CircleSettings> {
 
     /**
      * specifies the border style of the annotation.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
-    @Property(BorderStyle.Solid)
+    @Property('Solid')
     public borderStyle: BorderStyle;
 
     /**
@@ -2872,6 +2941,14 @@ export class CircleSettings extends ChildProperty<CircleSettings> {
      */
     @Property([])
     public borderDashArray: number[];
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -3025,6 +3102,14 @@ export class WebLinkSettings extends ChildProperty<WebLinkSettings> {
      */
     @Property('')
     public url: string;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -3122,6 +3207,14 @@ export class DocumentLinkSettings extends ChildProperty<DocumentLinkSettings> {
      */
     @Property(0)
     public zoomValue: number;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -3298,9 +3391,9 @@ export class PolygonSettings extends ChildProperty<PolygonSettings> {
 
     /**
      * specifies the border style of the annotation.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
-    @Property(BorderStyle.Solid)
+    @Property('Solid')
     public borderStyle: BorderStyle;
 
     /**
@@ -3316,6 +3409,251 @@ export class PolygonSettings extends ChildProperty<PolygonSettings> {
      */
     @Property([])
     public borderDashArray: number[];
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
+}
+
+/**
+ * The `PolylineSettings` module is used to provide the properties to polyline annotation.
+ *
+ * A polyline is an open path of connected segments: the last vertex is never joined back to the
+ * first one and no fill colour is applied. Only stroke related properties are supported.
+ *
+ * ```html
+ * <div id="pdfViewer" style="height: 100%;width: 100%;"></div>
+ * ```
+ * ```ts
+ *  let viewer: PdfViewer = new PdfViewer();
+ *  // Change the polyline annotation settings.
+ *  viewer.polylineSettings = {
+ *      offset: { x:0, y:0 },
+ *      pageNumber: 1,
+ *      vertexPoints: [],
+ *      opacity: 1,
+ *      strokeColor: '#ff0000',
+ *      author: 'Guest',
+ *      thickness: 1,
+ *      annotationSelectorSettings: {
+ *          selectionBorderColor: '',
+ *          resizerBorderColor: 'black',
+ *          resizerFillColor: '#FF4081',
+ *          resizerSize: 8,
+ *          selectionBorderThickness: 1,
+ *          resizerShape: 'Square',
+ *          selectorLineDashArray: [],
+ *          resizerLocation: AnnotationResizerLocation.Corners | AnnotationResizerLocation.Edges,
+ *          resizerCursorType: null
+ *      },
+ *      minHeight: 0,
+ *      minWidth: 0,
+ *      maxWidth: 0,
+ *      maxHeight: 0,
+ *      isLock: false,
+ *      customData: null,
+ *      allowedInteractions: ['None'],
+ *      isPrint: true,
+ *      subject: 'Polyline',
+ *      borderStyle: BorderStyle.Solid,
+ *      borderDashArray: []
+ *  };
+ *  viewer.appendTo("#pdfViewer");
+ * ```
+ *
+ */
+export class PolylineSettings extends ChildProperty<PolylineSettings> {
+    /**
+     * Get or set offset of the annotation.
+     * @default { x: 0, y: 0}
+     */
+    @Property({ x: 0, y: 0})
+    public offset: IPoint;
+
+    /**
+     * Get or set page number of the annotation.
+     * @default 1
+     */
+    @Property(1)
+    public pageNumber: number;
+
+    /**
+     * Get or set vertex points of the annotation.
+     *
+     * A polyline requires at least two vertex points.
+     * @default []
+     */
+    public vertexPoints?: PointModel[];
+
+    /**
+     * specifies the opacity of the annotation.
+     * @default 1
+     */
+    @Property(1)
+    public opacity: number;
+
+    /**
+     * specifies the stroke color of the annotation.
+     * @default '#ff0000'
+     */
+    @Property('#ff0000')
+    public strokeColor: string;
+
+    /**
+     * specifies the author of the annotation.
+     * @default 'Guest'
+     */
+    @Property('Guest')
+    public author: string;
+
+    /**
+     * specified the thickness of the annotation.
+     * @default 1
+     */
+    @Property(1)
+    public thickness: number;
+
+    /**
+     * specifies the annotation selector settings of the annotation.
+     * @default ''
+     */
+    @Property('')
+    public annotationSelectorSettings: AnnotationSelectorSettingsModel;
+
+    /**
+     * specifies the minHeight of the annotation.
+     * @default 0
+     */
+    @Property(0)
+    public minHeight: number;
+
+    /**
+     * specifies the minWidth of the annotation.
+     * @default 0
+     */
+    @Property(0)
+    public minWidth: number;
+
+    /**
+     * specifies the maxHeight of the annotation.
+     * @default 0
+     */
+    @Property(0)
+    public maxHeight: number;
+
+    /**
+     * specifies the maxWidth of the annotation.
+     * @default 0
+     */
+    @Property(0)
+    public maxWidth: number;
+
+    /**
+     * specifies the locked action of the annotation.
+     * @default false
+     */
+    @Property(false)
+    public isLock: boolean;
+
+    /**
+     * specifies the custom data of the annotation.
+     * @default null
+     */
+    @Property(null)
+    public customData: object;
+
+    /**
+     * Gets or sets the allowed interactions for the locked polyline annotations.
+     * IsLock can be configured using polyline settings.
+     *
+     * @default ['None']
+     */
+    @Property(['None'])
+    public allowedInteractions: AllowedInteraction[];
+
+    /**
+     * specifies whether the individual annotations are included or not in print actions.
+     * @default true
+     */
+    @Property(true)
+    public isPrint: boolean;
+
+    /**
+     * specifies the subject of the annotation.
+     * @default ''
+     */
+    @Property('')
+    public subject: string;
+
+    /**
+     * specifies the line head style of the start vertex of the polyline.
+     * @default 'None'
+     */
+    @Property('None')
+    public lineHeadStartStyle: LineHeadStyle;
+
+    /**
+     * specifies the line head style of the end vertex of the polyline.
+     * @default 'None'
+     */
+    @Property('None')
+    public lineHeadEndStyle: LineHeadStyle;
+
+    /**
+     * specifies the border style of the annotation.
+     *
+     * `BorderStyle.Cloud` is not applicable to a polyline because it is an open path
+     * and the cloud effect requires a closed shape.
+     * @default Solid
+     */
+    @Property('Solid')
+    public borderStyle: BorderStyle;
+
+    /**
+     * specifies the border dash array of the annotation.
+     * @default []
+     */
+    @Property([])
+    public borderDashArray: number[];
+
+    /**
+     * specifies the default content of the label rendered for the annotation.
+     * @default ''
+     */
+    @Property('')
+    public labelContent: string;
+
+    /**
+     * specifies the fill color of the label rendered for the annotation.
+     * @default '#ffffff00'
+     */
+    @Property('#ffffff00')
+    public labelFillColor: string;
+
+    /**
+     * specifies the font color of the label rendered for the annotation.
+     * @default '#000'
+     */
+    @Property('#000')
+    public fontColor: string;
+
+    /**
+     * specifies the font size of the label rendered for the annotation.
+     * @default 16
+     */
+    @Property(16)
+    public fontSize: number;
+
+    /**
+     * specifies the font family of the label rendered for the annotation.
+     * @default 'Helvetica'
+     */
+    @Property('Helvetica')
+    public fontFamily: string;
 }
 
 /**
@@ -3535,6 +3873,14 @@ export class StampSettings extends ChildProperty<StampSettings> {
      */
     @Property('')
     public subject: string;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -3735,6 +4081,14 @@ export class CustomStampSettings extends ChildProperty<CustomStampSettings> {
      */
     @Property(false)
     public isTextStamp: boolean;
+
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
 
 }
 
@@ -3952,10 +4306,18 @@ export class DistanceSettings extends ChildProperty<DistanceSettings> {
 
     /**
      * Specifies the border style of the annotation. The Cloud border style is not supported for distance annotations.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
-    @Property(BorderStyle.Solid)
+    @Property('Solid')
     public borderStyle: BorderStyle;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -4147,10 +4509,18 @@ export class PerimeterSettings extends ChildProperty<PerimeterSettings> {
 
     /**
      * Specifies the border style of the annotation. The Cloud border style is not supported for perimeter annotations.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
-    @Property(BorderStyle.Solid)
+    @Property('Solid')
     public borderStyle: BorderStyle;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -4319,9 +4689,9 @@ export class AreaSettings extends ChildProperty<AreaSettings> {
 
     /**
      * specifies the border style of the annotation.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
-    @Property(BorderStyle.Solid)
+    @Property('Solid')
     public borderStyle: BorderStyle;
 
     /**
@@ -4337,6 +4707,14 @@ export class AreaSettings extends ChildProperty<AreaSettings> {
      */
     @Property([])
     public borderDashArray: number[];
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -4521,9 +4899,9 @@ export class RadiusSettings extends ChildProperty<RadiusSettings> {
 
     /**
      * specifies the border style of the annotation.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
-    @Property(BorderStyle.Solid)
+    @Property('Solid')
     public borderStyle: BorderStyle;
 
     /**
@@ -4539,6 +4917,14 @@ export class RadiusSettings extends ChildProperty<RadiusSettings> {
      */
     @Property([])
     public borderDashArray: number[];
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -4707,9 +5093,9 @@ export class VolumeSettings extends ChildProperty<VolumeSettings> {
 
     /**
      * specifies the border style of the annotation.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
-    @Property(BorderStyle.Solid)
+    @Property('Solid')
     public borderStyle: BorderStyle;
 
     /**
@@ -4725,6 +5111,14 @@ export class VolumeSettings extends ChildProperty<VolumeSettings> {
      */
     @Property([])
     public borderDashArray: number[];
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 /**
  * The `Ink` module is used to provide the properties to Ink annotation.
@@ -4873,6 +5267,13 @@ export class InkAnnotationSettings extends ChildProperty<InkAnnotationSettings> 
     @Property('')
     public subject: string;
 
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
     /**
      * Specifies whether the ink annotation should be rendered as a freehand highlight.
      * When `true`, the annotation is rendered on the highlight blend canvas so the
@@ -4992,6 +5393,14 @@ export class StickyNotesSettings extends ChildProperty<StickyNotesSettings> {
      */
     @Property('')
     public subject: string;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -5139,9 +5548,9 @@ export class FreeTextSettings extends ChildProperty<FreeTextSettings> {
 
     /**
      * specifies the border style of the annotation.
-     * @default BorderStyle.Solid
+     * @default Solid
      */
-    @Property(BorderStyle.Solid)
+    @Property('Solid')
     public borderStyle: BorderStyle;
 
     /**
@@ -5319,6 +5728,14 @@ export class FreeTextSettings extends ChildProperty<FreeTextSettings> {
      */
     @Property([])
     public borderDashArray: number[];
+
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
 
 }
 
@@ -5584,6 +6001,14 @@ export class CalloutSettings extends ChildProperty<CalloutSettings> {
      */
     @Property([])
     public borderDashArray: number[];
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -5954,6 +6379,14 @@ export class HandWrittenSignatureSettings extends ChildProperty<HandWrittenSigna
      */
     @Property(false)
     public canSave: boolean;
+
+    /**
+     * Specifies the layer assigned to the annotation.
+     * Omitting the property does not assign a layer.
+     */
+    @Property(null)
+    public layer: Layer;
+
 }
 
 /**
@@ -5976,7 +6409,8 @@ export class HandWrittenSignatureSettings extends ChildProperty<HandWrittenSigna
  *      skipDownload: false,
  *      customData: null,
  *      allowedInteractions: ['None'],
- *      subject: ''
+ *      subject: '',
+ *      isPrint: true
  *  };
  *  viewer.appendTo("#pdfViewer");
  * ```
@@ -6061,6 +6495,13 @@ export class AnnotationSettings extends ChildProperty<AnnotationSettings> {
      */
     @Property('')
     public subject: string;
+
+    /**
+     * specifies the print action of the annotation.
+     * @default true
+     */
+    @Property(true)
+    public isPrint: boolean;
 }
 
 /**
@@ -6424,6 +6865,7 @@ export class ReadOnlySettings extends ChildProperty<ReadOnlySettings> {
      */
     @Property(false)
     public annotations: boolean;
+
     /**
      * When true, form field values cannot be changed and Form Designer create, property edit, move, resize, and delete are blocked.
      * Existing field values stay visible. Annotation editing and comments are not affected.
@@ -6432,6 +6874,7 @@ export class ReadOnlySettings extends ChildProperty<ReadOnlySettings> {
      */
     @Property(false)
     public formFields: boolean;
+
     /**
      * When true, comments cannot be added, edited, replied to, resolved, or deleted.
      * Viewing, expanding or collapsing, and navigating to comments stay available.
@@ -6974,12 +7417,11 @@ export class TextFieldSettings extends ChildProperty<TextFieldSettings> {
 
     /**
      * Specifies whether the field is a date/time capable field that honors
-     * the format script defined on `actions.format`.
+     * the format script defined on `actions.format`..
      * @default false
      */
     @Property(false)
     public isDateField: boolean;
-
     /**
      * Gets or sets the actions for the text field, including `format` and `keyPressed`
      * scripts such as `AFDate_Format`, `AFTime_Format`, `AFNumber_Format`, `AFPercent_Format`,
@@ -7884,6 +8326,15 @@ export class DropdownFieldSettings extends ChildProperty<DropdownFieldSettings> 
      */
     @Property(null)
     public customData: object;
+
+    /**
+     * Gets or sets the actions for the dropdown field, including the `format` and `keyPressed`
+     * scripts such as `AFNumber_Format`, `AFPercent_Format`, `AFSpecial_Format`, `AFDate_FormatEx`
+     * and `AFTime_Format`. The format changes how the selected item is displayed. The option value is not changed.
+     * @default null
+     */
+    @Property(null)
+    public actions: ActionsSettingsModel;
 }
 
 /**
@@ -8198,36 +8649,6 @@ export class BarcodeFieldSettings extends ChildProperty<BarcodeFieldSettings> {
     @Property(null)
     public customData: object;
 }
-
-/**
- * Represents the WebMCP settings for tool registration and execution.
- */
-export class PdfViewerWebMcpSettings extends ChildProperty<PdfViewerWebMcpSettings> {
-    /**
-     * Specifies the prefix name for WebMCP tool registration.
-     *
-     * @default null
-     */
-    @Property(null)
-    public name: string;
-
-    /**
-     * Specifies the list of tool names or WebMcpTool objects to register.
-     *
-     * @default null
-     */
-    @Property(null)
-    public tools: string[] | WebMcpTool[];
-
-    /**
-     * Specifies the list of origins to expose the tools to.
-     *
-     * @default null
-     */
-    @Property(null)
-    public exposedTo: string[];
-}
-
 
 export class Item extends ChildProperty<Item> {
     /**
@@ -8581,15 +9002,15 @@ export interface StoreAnnotationState {
     /**
      * Holds the collection of all annotations present in the document.
      */
-    annotationCollection: any[],
+    annotationCollection: IAnnotationItem[],
     /**
      * Holds the collection of all signature annotations present in the document.
      */
-    signatureCollection: any[],
+    signatureCollection: PdfSignAnnotation[],
     /**
      * Holds the collection of documentAnnotationCollections.
      */
-    documentAnnotationCollections: any,
+    documentAnnotationCollections: IAnnotationCollection[],
     /**
      * Holds the collection of annotationsCollection.
      */
@@ -8824,13 +9245,31 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
         return this.magnificationModule.zoomFactor * 100;
     }
 
+    private _annotations: IAnnotationItem[] = [];
+
+    /**
+     * @deprecated - This API is obsolete. Use `annotations` instead.
+     */
+    public get annotationCollection(): any[] {
+        return this._annotations;
+    }
+
+    public set annotationCollection(value: any[]) {
+        this._annotations = value as IAnnotationItem[];
+    }
+
     /**
      * Get the Loaded document annotation Collections in the PdfViewer control.
      *
      * {% codeBlock src='pdfviewer/annotationCollection/index.md' %}{% endcodeBlock %}
-     *
      */
-    public annotationCollection: any[];
+    public get annotations(): PdfAnnotationItem[] {
+        return this._annotations;
+    }
+
+    public set annotations(value: PdfAnnotationItem[]) {
+        this._annotations = value;
+    }
 
     /**
      * Get the Loaded document formField Collections in the PdfViewer control.
@@ -8846,13 +9285,34 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
      */
     public isFormFieldsLoaded: boolean = false;
 
+    private _signatures: PdfSignAnnotation[] = [];
+
     /**
      * Get the Loaded document signature Collections in the PdfViewer control.
      *
      * {% codeBlock src='pdfviewer/signatureCollection/index.md' %}{% endcodeBlock %}
-     *
+     * @deprecated - This API is obsolete. Use `signatures` instead.
      */
-    public signatureCollection: any[] = [];
+    public get signatureCollection(): any[] {
+        return this._signatures;
+    }
+
+    public set signatureCollection(value: any[]) {
+        this._signatures = value as PdfSignAnnotation[];
+    }
+
+    /**
+     * Get the Loaded document signature Collections in the PdfViewer control.
+     *
+     * {% codeBlock src='pdfviewer/signatureCollection/index.md' %}{% endcodeBlock %}
+     */
+    public get signatures(): PdfSignAnnotation[] {
+        return this._signatures;
+    }
+
+    public set signatures(value: PdfSignAnnotation[]) {
+        this._signatures = value;
+    }
 
     /**
      * Gets or sets the document name loaded in the PdfViewer control.
@@ -9187,6 +9647,14 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
     public enableBookmark: boolean;
 
     /**
+     * Enables or disables the layer view in the PDF viewer.
+     *
+     * @default false
+     */
+    @Property(true)
+    public enableLayerView: boolean;
+
+    /**
      * Enables different levels of extract text for the Standalone PDF Viewer.
      * The choice of `extractTextCompleted` determines the content of the `textData`.
      *
@@ -9460,25 +9928,6 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
     public enableFormFieldsValidation: boolean;
 
     /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     * When set to `true`, the component provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the component context.
-     *
-     * @default false
-     */
-    @Property(false)
-    public enableWebMcp: boolean;
-
-    /**
-     * Specifies the WebMCP integration settings for the Pdf Viewer.
-     * Use `name`, `tools`, and `exposedTo` to customize registration.
-     *
-     * @default {}
-     */
-    @Complex<PdfViewerWebMcpSettingsModel>({}, PdfViewerWebMcpSettings)
-    public webMcpSettings: PdfViewerWebMcpSettingsModel;
-
-    /**
      * Enable if the PDF document contains form fields.
      *
      * {% codeBlock src='pdfviewer/isFormFieldDocument/index.md' %}{% endcodeBlock %}
@@ -9607,6 +10056,14 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
      */
     @Property(false)
     public isBookmarkPanelOpen: boolean;
+
+    /**
+     * Gets or sets a boolean value to show or hide the layer panel while loading a document.
+     *
+     * @default false
+     */
+    @Property(false)
+    public isLayerPanelOpen: boolean;
 
     /**
      * Enables or disables collaborative editing features in the PDF Viewer.
@@ -10043,6 +10500,19 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
     public polygonSettings: PolygonSettingsModel;
 
     /**
+     * Defines the settings of polyline annotation.
+     *
+     * A polyline is an open path; the last vertex is never joined back to the first
+     * vertex and no fill colour is applied to the annotation.
+     *
+     * {% codeBlock src='pdfviewer/polylineSettings/index.md' %}{% endcodeBlock %}
+     *
+     */
+
+    @Property({ opacity: 1, strokeColor: '#ff0000', author: 'Guest', thickness: 1, annotationSelectorSettings: { selectionBorderColor: '', resizerBorderColor: 'black', resizerFillColor: '#FF4081', resizerSize: 8, selectionBorderThickness: 1, resizerShape: 'Square', selectorLineDashArray: [], resizerLocation: AnnotationResizerLocation.Corners | AnnotationResizerLocation.Edges, resizerCursorType: null }, minHeight: 0, minWidth: 0, maxWidth: 0, maxHeight: 0, isLock: false, allowedInteractions: ['None'], isPrint: true, subject: 'Polyline', borderStyle: BorderStyle.Solid, borderDashArray: [], lineHeadStartStyle: 'None', lineHeadEndStyle: 'None', labelContent: '', labelFillColor: '#ffffff00', fontColor: '#000', fontSize: 16, fontFamily: 'Helvetica' })
+    public polylineSettings: PolylineSettingsModel;
+
+    /**
      * Defines the settings of stamp annotation.
      *
      * {% codeBlock src='pdfviewer/stampSettings/index.md' %}{% endcodeBlock %}
@@ -10438,6 +10908,10 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
     /**
      * @private
      */
+    public layerViewModule: LayerView;
+    /**
+     * @private
+     */
     public textSelectionModule: TextSelection;
     /**
      * @private
@@ -10493,6 +10967,17 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
      */
     public get bookmark(): BookmarkView {
         return this.bookmarkViewModule;
+    }
+
+    /**
+     * Gets the layer view object of the pdf viewer.
+     *
+     * @asptype LayerView
+     * @blazorType LayerView
+     * @returns { LayerView } - Layer view module
+     */
+    public get layer(): LayerView {
+        return this.layerViewModule;
     }
 
     /**
@@ -11345,13 +11830,53 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
     public pageOrganizerZoomChanged: EmitType<PageOrganizerZoomChangedEventArgs>
 
     /**
-     * Triggers before a WebMCP tool execution begins.
-     * Use this event to inspect, modify, or cancel the tool execution before it takes effect.
+     * Triggers when a new layer or layer group is added.
      *
-     * @event beforeWebMcpToolExecute
+     * @event layerAdded
      */
     @Event()
-    public beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
+    public layerAdded: EmitType<LayerAddedEventArgs>;
+
+    /**
+     * Triggers when a layer or layer group is removed.
+     *
+     * @event layerRemoved
+     */
+    @Event()
+    public layerRemoved: EmitType<LayerRemovedEventArgs>;
+
+    /**
+     * Triggers when a layer is moved within the layer hierarchy.
+     *
+     * @event layerMoved
+     */
+    @Event()
+    public layerMoved: EmitType<LayerMovedEventArgs>;
+
+    /**
+     * Triggers before the visibility state of a layer changes.
+     * Set cancel to true to prevent the operation.
+     *
+     * @event layerVisibilityChanging
+     */
+    @Event()
+    public layerVisibilityChanging: EmitType<LayerVisibilityChangingEventArgs>;
+
+    /**
+     * Triggers after the visibility state of a layer changes.
+     *
+     * @event layerVisibilityChanged
+     */
+    @Event()
+    public layerVisibilityChanged: EmitType<LayerVisibilityChangedEventArgs>;
+
+    /**
+     * Triggers after one or more properties of a layer are updated.
+     *
+     * @event layerPropertyChanged
+     */
+    @Event()
+    public layerPropertyChanged: EmitType<LayerPropertyChangedEventArgs>;
 
     /**
      * PDF document annotation collection.
@@ -11360,7 +11885,7 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
      * @deprecated
      */
     @Collection<PdfAnnotationBaseModel>([], PdfAnnotationBase)
-    public annotations: PdfAnnotationBaseModel[];
+    public annotationObjects: PdfAnnotationBaseModel[];
 
     /**
      * PDF document form fields collection.
@@ -11437,6 +11962,20 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
         this.viewerBase = new PdfViewerBase(this);
         this.drawing = new Drawing(this);
         this.pdfRendererModule = new PdfRenderer(this, this.viewerBase);
+        // Expose the deprecated collections as own enumerable properties (as before the
+        // `annotations`/`signatures` rename) so they survive serialization of the instance.
+        Object.defineProperty(this, 'annotationCollection', {
+            get: (): IAnnotationItem[] => this._annotations,
+            set: (value: IAnnotationItem[]) => { this._annotations = value; },
+            enumerable: true,
+            configurable: true
+        });
+        Object.defineProperty(this, 'signatureCollection', {
+            get: (): PdfSignAnnotation[] => this._signatures,
+            set: (value: PdfSignAnnotation[]) => { this._signatures = value; },
+            enumerable: true,
+            configurable: true
+        });
     }
 
     protected preRender(): void {
@@ -11669,27 +12208,32 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
         }
     }
 
-    private formFieldsReadOnly(isReadonly: boolean): void {
-        const formFields: HTMLCollectionOf<Element> = document.getElementsByClassName('e-pdfviewer-formFields');
+    /**
+     * @param {boolean} isReadonly - It describes about the isReadOnly value
+     * @private
+     * @returns {void}
+     */
+    public formFieldsReadOnly(isReadonly: boolean): void {
+        const formFields: HTMLCollectionOf<Element> = this.element.getElementsByClassName('e-pdfviewer-formFields');
         this.makeformFieldsReadonly(formFields, isReadonly);
-        const signatureFields: HTMLCollectionOf<Element> = document.getElementsByClassName('e-pdfviewer-signatureformfields');
+        const signatureFields: HTMLCollectionOf<Element> = this.element.getElementsByClassName('e-pdfviewer-signatureformfields');
         this.makeformFieldsReadonly(signatureFields, isReadonly);
     }
 
-    private makeformFieldsReadonly(formFields: any, isReadonly: boolean): void {
+    private makeformFieldsReadonly(formFields: HTMLCollectionOf<Element>, isReadonly: boolean): void {
         for (let i: number = 0; i < formFields.length; i++) {
             if (formFields[parseInt(i.toString(), 10)]) {
-                const inputField: any = formFields[parseInt(i.toString(), 10)];
+                const inputField: HTMLInputElement = formFields[parseInt(i.toString(), 10)] as HTMLInputElement;
                 const isComposite: boolean = !!(inputField.classList &&
                     inputField.classList.contains('e-pv-datetime-composite'));
-                const textInput: any = isComposite
+                const textInput: HTMLElement = isComposite
                     ? (inputField.querySelector('.e-pv-formfield-input') || inputField)
                     : inputField;
-                const pickerBtn: any = isComposite
+                const pickerBtn: HTMLButtonElement = isComposite
                     ? inputField.querySelector('.e-pv-datetime-picker-btn')
                     : null;
                 if (!isReadonly) {
-                    textInput.disabled = true;
+                    (textInput as HTMLInputElement).disabled = true;
                     textInput.style.cursor = 'default';
                     if (isComposite) {
                         inputField.style.cursor = 'default';
@@ -11703,7 +12247,7 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
                         inputField.style.cursor = 'default';
                     }
                 } else {
-                    textInput.disabled = false;
+                    (textInput as HTMLInputElement).disabled = false;
                     textInput.style.cursor = '';
                     if (isComposite) {
                         inputField.style.cursor = '';
@@ -12249,11 +12793,12 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
                 if (!Browser.isDevice || this.enableDesktopMode) {
                     if (this.toolbarModule && this.formDesignerModule && !oldProp.isFormDesignerToolbarVisible &&
                          newProp.isFormDesignerToolbarVisible) {
-                        if (this.toolbarModule.annotationToolbarModule && this.isAnnotationToolbarVisible) {
+                        const isFormFieldsReadOnly: boolean = this.readOnlySettings && this.readOnlySettings.formFields;
+                        if (this.toolbarModule.annotationToolbarModule && this.isAnnotationToolbarVisible && !isFormFieldsReadOnly) {
                             this.isAnnotationToolbarVisible = false;
                             this.toolbarModule.annotationToolbarModule.showAnnotationToolbar();
                         }
-                        if (this.toolbarModule.redactionToolbarModule && this.isRedactionToolbarVisible) {
+                        if (this.toolbarModule.redactionToolbarModule && this.isRedactionToolbarVisible && !isFormFieldsReadOnly) {
                             this.isRedactionToolbarVisible = false;
                             this.toolbarModule.redactionToolbarModule.showRedactionToolbar();
                         }
@@ -12599,9 +13144,7 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
                             }
                         } else if (this.enableAnnotation && this.toolbarModule) {
                             this.toolbarModule.enableToolbarItem(['AnnotationEditTool'], true);
-                            if (this.enableStickyNotesAnnotation && !this.readOnlySettings.comments) {
-                                this.toolbarModule.enableToolbarItem(['CommentTool'], true);
-                            }
+                            this.toolbarModule.enableToolbarItem(['CommentTool'], true);
                         }
                     }
                     if (!isNullOrUndefined(newProp.readOnlySettings.formFields)) {
@@ -12621,11 +13164,17 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
                         } else if (this.enableFormDesigner && this.formDesignerModule && this.toolbarModule) {
                             this.toolbarModule.enableToolbarItem(['FormDesignerEditTool'], true);
                         }
+                        if (this.formDesignerModule) {
+                            this.formDesignerModule.updateListBoxReadOnlyState();
+                        }
+                    }
+                    if (this.toolbarModule) {
+                        this.toolbarModule.updateUndoRedoButtons();
                     }
                     if (!isNullOrUndefined(newProp.readOnlySettings.comments)) {
                         if (this.toolbarModule) {
-                            const enableCommentTool: boolean = !newProp.readOnlySettings.comments && this.enableStickyNotesAnnotation &&
-                                !this.readOnlySettings.annotations;
+                            const enableCommentTool: boolean = this.enableStickyNotesAnnotation &&
+                                this.readOnlySettings && !this.readOnlySettings.annotations;
                             this.toolbarModule.enableToolbarItem(['CommentTool'], enableCommentTool);
                         }
                         if (this.annotationModule && this.annotationModule.stickyNotesAnnotationModule &&
@@ -12636,14 +13185,15 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
                             }
                             const commentEditors: NodeListOf<HTMLElement> = this.element.querySelectorAll('.e-pv-comment-textbox');
                             for (let i: number = 0; i < commentEditors.length; i++) {
-                                const editor: any = (commentEditors[parseInt(i.toString(), 10)] as any).ej2_instances;
-                                if (editor && editor[0] && editor[0].enableEditMode) {
-                                    editor[0].enableEditMode = false;
-                                    editor[0].dataBind();
+                                const editor: DomElements['ej2_instances'] = (commentEditors[parseInt(i.toString(), 10)] as DomElements).ej2_instances;
+                                if (editor && editor[0] && (editor[0] as ICommentEditor).enableEditMode) {
+                                    (editor[0] as ICommentEditor).enableEditMode = false;
+                                    (editor[0] as ICommentEditor).dataBind();
                                 }
                             }
                             this.element.querySelectorAll('.e-pv-comments-border')
                                 .forEach((element: HTMLElement) => element.classList.remove('e-pv-comments-border'));
+
                             this.element.querySelectorAll('.e-pv-more-options-button')
                                 .forEach((element: HTMLElement) => ((element as HTMLElement).style.visibility = 'hidden'));
                         }
@@ -12653,8 +13203,8 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
             case 'enableAnnotation':
                 if (newProp.enableAnnotation) {
                     this.applySavedAnnotationState();
-                    if (this.annotationCollection.length > 0 || this.signatureCollection.length > 0) {
-                        const pagesWithAnnotations: number[] = this.getAnnotatedPages(this.annotationCollection, this.signatureCollection);
+                    if (this.annotations.length > 0 || this.signatures.length > 0) {
+                        const pagesWithAnnotations: number[] = this.getAnnotatedPages(this.annotations, this.signatures);
                         pagesWithAnnotations.forEach((page: number) => this.renderDrawing(null, page));
                     }
                     if (this.toolbar && isNullOrUndefined(this.toolbar.annotationToolbarModule)) {
@@ -13516,8 +14066,8 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
     private clearAnnotations(): void {
         if (this.pageCount > 0) {
             this.saveAnnotationState();
-            if (this.annotationCollection.length > 0 || this.signatureCollection.length > 0) {
-                const pagesWithAnnotations: number[] = this.getAnnotatedPages(this.annotationCollection, this.signatureCollection);
+            if (this.annotations.length > 0 || this.signatures.length > 0) {
+                const pagesWithAnnotations: number[] = this.getAnnotatedPages(this.annotations, this.signatures);
                 pagesWithAnnotations.forEach((pageIndex: number) => {
                     const zoom: number = this.viewerBase.getZoomFactor();
                     const ratio: number = this.viewerBase.getZoomRatio(zoom);
@@ -13537,8 +14087,8 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
                 });
                 this.zIndexTable = [];
                 this.annotationsCollection = new Map();
-                this.annotationCollection = [];
-                this.signatureCollection = [];
+                this.annotations = [];
+                this.signatures = [];
                 this.viewerBase.importedAnnotation = [];
                 this.viewerBase.isAnnotationCollectionRemoved = true;
                 const annotationCollection: IAnnotationCollection[] = this.viewerBase.createAnnotationsCollection();
@@ -13553,8 +14103,8 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
     private saveAnnotationState(): void {
         this.temporaryAnnotationState = {
             zIndexTable: this.zIndexTable ? this.zIndexTable : [] as ZOrderPageTable[],
-            annotationCollection: this.annotationCollection ? this.annotationCollection : [] as any,
-            signatureCollection: this.signatureCollection ? this.signatureCollection : [] as any,
+            annotationCollection: this.annotations ? this.annotations : [],
+            signatureCollection: this.signatures ? this.signatures : [],
             documentAnnotationCollections: this.viewerBase.documentAnnotationCollections ?
                 this.viewerBase.documentAnnotationCollections : this.viewerBase.createAnnotationsCollection(),
             annotationsCollection: this.annotationsCollection ? this.annotationsCollection : new Map(),
@@ -13569,8 +14119,8 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
     private resetAnnotationState(): void {
         this.temporaryAnnotationState = {
             zIndexTable: [] as ZOrderPageTable[],
-            annotationCollection: [] as any,
-            signatureCollection: [] as any,
+            annotationCollection: [] as IAnnotationItem[],
+            signatureCollection: [] as PdfSignAnnotation[],
             documentAnnotationCollections: this.viewerBase.createAnnotationsCollection(),
             annotationsCollection: new Map(),
             annotationComments: this.viewerBase.createAnnotationsCollection(),
@@ -13583,8 +14133,8 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
     private applySavedAnnotationState(): void {
         if (this.temporaryAnnotationState) {
             this.zIndexTable = this.temporaryAnnotationState.zIndexTable;
-            this.annotationCollection = this.temporaryAnnotationState.annotationCollection;
-            this.signatureCollection = this.temporaryAnnotationState.signatureCollection;
+            this.annotations = this.temporaryAnnotationState.annotationCollection;
+            this.signatures = this.temporaryAnnotationState.signatureCollection;
             this.viewerBase.documentAnnotationCollections = this.temporaryAnnotationState.documentAnnotationCollections;
             this.annotationsCollection = this.temporaryAnnotationState.annotationsCollection;
             this.viewerBase.annotationComments = this.temporaryAnnotationState.annotationComments;
@@ -13593,15 +14143,17 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
     }
 
     //Get pages with annotations
-    private getAnnotatedPages(annotationCollection: any[], signatureCollection: any[]): number[] {
+    private getAnnotatedPages(annotationCollection: IAnnotationItem[], signatureCollection: PdfSignAnnotation[]): number[] {
+        type TPageNumberAnnotation = IMeasureShapeAnnotation | ILinkAnnotation | IRedactionAnnotation |
+        IShapeAnnotation | IStampAnnotation | IPopupAnnotation | ITextMarkupAnnotation;
         const pagesWithAnnotations: number[] = Array.from(
             new Set([
                 ...annotationCollection
-                    .filter((a: any) => !isNullOrUndefined(a.pageNumber))
-                    .map((a: any) => a.pageNumber),
+                    .filter((a: IAnnotationItem) => !isNullOrUndefined((a as TPageNumberAnnotation).pageNumber))
+                    .map((a: IAnnotationItem) => (a as TPageNumberAnnotation).pageNumber),
                 ...signatureCollection
-                    .filter((a: any) => !isNullOrUndefined(a.pageNumber))
-                    .map((a: any) => a.pageNumber)
+                    .filter((a: PdfSignAnnotation) => !isNullOrUndefined(a.pageNumber))
+                    .map((a: PdfSignAnnotation) => a.pageNumber)
             ])
         ).sort((a: number, b: number) => a - b);
         return pagesWithAnnotations;
@@ -13627,7 +14179,12 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
         }
     }
 
-    private renderCustomerStamp(customStamp: CustomStampModel): void {
+    /**
+     * @param  {CustomStampModel} customStamp - It indicates the customStamp
+     * @private
+     * @returns {void}
+     */
+    public renderCustomerStamp(customStamp: CustomStampModel): void {
         this.annotation.stampAnnotationModule.isStampAddMode = true;
         this.annotationModule.stampAnnotationModule.isStampAnnotSelected = true;
         this.viewerBase.stampAdded = true;
@@ -13670,6 +14227,11 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
         if (this.enableBookmark) {
             modules.push({
                 member: 'BookmarkView', args: [this, this.viewerBase]
+            });
+        }
+        if (this.enableLayerView) {
+            modules.push({
+                member: 'LayerView', args: [this, this.viewerBase]
             });
         }
         if (this.enableTextSelection) {
@@ -13717,11 +14279,6 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
                 member: 'PageOrganizer', args: [this, this.viewerBase]
             });
         }
-        if (this.enableWebMcp) {
-            modules.push({
-                member: 'WebMcpPdfViewer', args: [this]
-            });
-        }
         return modules;
     }
     /** @hidden */
@@ -13737,6 +14294,8 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
         'Fit Width': 'Fit Width',
         'Automatic': 'Automatic',
         'Go To First Page': 'Show first page',
+        'Annotation Signature': 'Annotation Signature',
+        'FormField Signature': 'Form Field Signature',
         'Invalid Password': 'Incorrect Password. Please try again.',
         'Next Page': 'Show next page',
         'OK': 'OK',
@@ -13850,6 +14409,8 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
         'Add rectangle': 'Add Rectangle',
         'Add circle': 'Add Circle',
         'Add polygon': 'Add Polygon',
+        'Add polyline': 'Add Polyline',
+        'Polyline Properties': 'Polyline Properties',
         'Add cloud': 'Add Cloud',
         'Add Comments': 'Add Comments',
         'Comments': 'Comments',
@@ -13975,18 +14536,6 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
         'Error Correction Level': 'Error Correction Level',
         'QR Code': 'QR Code',
         'Data Matrix': 'Data Matrix',
-        'QRCode': 'QRCode',
-        'DataMatrix': 'DataMatrix',
-        'Mouse Up': 'Mouse Up',
-        'Mouse Down': 'Mouse Down',
-        'Mouse Enter': 'Mouse Enter',
-        'Mouse Leave': 'Mouse Leave',
-        'Got Focus': 'Got Focus',
-        'Lost Focus': 'Lost Focus',
-        'Level': 'Level',
-        'Number': 'Number',
-        'Percentage': 'Percentage',
-        'Special': 'Special',
         'PDF417': 'PDF417',
         'Low': 'Low',
         'Medium': 'Medium',
@@ -14097,10 +14646,8 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
         'Edit Link': 'Edit Link',
         'Position': 'Position',
         'Enter the Page number': 'Enter the Page number',
+        'Callout': 'Callout',
         'Confirm': 'Confirm',
-        'WebMcp Write Action Header': 'AI Action Approval Required',
-        'WebMcp Write Action Message Prefix': 'The AI assistant is requesting permission to update the document. Requested operation: ',
-        'WebMcp Write Action Message Suffix': '. Do you want to allow this change?',
         'Original Document': 'Original Document',
         'Modified Document': 'Modified Document',
         'Differences': 'Differences',
@@ -14109,7 +14656,17 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
         'Deleted': 'Deleted',
         'Replaced': 'Replaced',
         'Show Changes': 'Show Changes',
-        'Callout': 'Callout',
+        'Layers': 'Layers',
+        'Layer Properties': 'Layer Properties',
+        'Layer Name': 'Layer Name',
+        'Add Layer': 'Add Layer',
+        'Reset': 'Reset',
+        'Layer': 'Layer',
+        'Group': 'Group',
+        'Category': 'Category',
+        'Locked': 'Locked',
+        'Visibility': 'Visibility',
+        'Property': 'Property',
         'AM': 'AM',
         'PM': 'PM',
         'Decimal Places': 'Decimal Places',
@@ -14119,8 +14676,40 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
         'Show parentheses': 'Show parentheses',
         'Use red text': 'Use red text',
         'Special Type': 'Special Type',
+        'Arbitrary Mask Helper': '9: Digit, A: Letter, O: Alphanumeric, X: Any',
         'Mask': 'Mask',
-        'Date Time': 'Date Time'
+        'Date Time': 'Date Time',
+        'No layers available': 'No layers available',
+        'QRCode': 'QRCode',
+        'DataMatrix': 'DataMatrix',
+        'Mouse Up': 'Mouse Up',
+        'Mouse Down': 'Mouse Down',
+        'Mouse Enter': 'Mouse Enter',
+        'Mouse Leave': 'Mouse Leave',
+        'Got Focus': 'Got Focus',
+        'Lost Focus': 'Lost Focus',
+        'Level': 'Level',
+        'Number': 'Number',
+        'Percentage': 'Percentage',
+        'Special': 'Special',
+        'DropDown Invalid Item': 'Cannot add "{0}". The value must match the {1} format ({2}).',
+        'DropDown Invalid Value': 'Cannot set "{0}". The value must match the {1} format ({2}).',
+        'DropDown Format Mismatch': 'Some dropdown items do not match the {0} format ({1}). Update the items before applying the format.',
+        'DropDown Decimal Places': '{0} decimal places',
+        'DropDown Currency Before': 'currency {0} before the number',
+        'DropDown Currency After': 'currency {0} after the number',
+        'Always print': 'Always print',
+        'Print when visible': 'Print when visible',
+        'Never print': 'Never print',
+        'Before with space': 'Before with space',
+        'Before no space': 'Before no space',
+        'After with space': 'After with space',
+        'After no space': 'After no space',
+        'Zip Code': 'Zip Code',
+        'Zip Code + 4': 'Zip Code + 4',
+        'Phone Number': 'Phone Number',
+        'Social Security Number': 'Social Security Number',
+        'Arbitrary Mask': 'Arbitrary Mask'
     };
 
     /**
@@ -14418,7 +15007,7 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
      * @returns {void}
      */
     public updateFormFieldsValue(fieldValue: any): void {
-        if (this.readOnlySettings.formFields) {
+        if (this.readOnlySettings && this.readOnlySettings.formFields) {
             return;
         }
         let target: any = document.getElementById(fieldValue.id);
@@ -14623,7 +15212,7 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
      * @returns {void}
      */
     public updateFormFieldValue(fieldValue: FormFieldModel): void {
-        if (this.readOnlySettings.formFields) {
+        if (this.readOnlySettings && this.readOnlySettings.formFields) {
             return;
         }
         let target: any = document.getElementById(fieldValue.id);
@@ -14704,12 +15293,10 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
                     target.tooltip = fieldValue.tooltip;
                 }
                 target.Required = fieldValue.isRequired ? fieldValue.isRequired : false;
-                if (!isSameValue) {
-                    this.viewerBase.signatureModule.drawSignature(fieldValue.signatureType as unknown as string, fieldValue.value, target,
-                                                                  fieldValue.
-                                                                      fontName, (fieldValue as
-                                                                        FormFieldModel & { signatureBounds: PdfBoundsModel }).
-                                                                      signatureBounds);
+                if (!isSameValue && this.viewerBase.signatureModule) {
+                    this.viewerBase.signatureModule.drawSignature(fieldValue.signatureType, fieldValue.value, target,
+                                                                  fieldValue.fontName, (fieldValue as FormFieldModel &
+                                                                  { signatureBounds: PdfBoundsModel }).signatureBounds);
                 }
             } else {
                 if (!isformDesignerModuleListBox) {
@@ -14869,8 +15456,7 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
             bounds = this.viewerBase.signatureModule.getSignBounds((currentData as unknown as FormFieldModel).pageIndex,
                                                                    currentData.RotationAngle,
                                                                    (currentData as unknown as FormFieldModel).pageIndex,
-                                                                   this.viewerBase.getZoomFactor(),
-                                                                   left, top, width, height);
+                                                                   this.viewerBase.getZoomFactor(), left, top, width, height);
             if (this.signatureFitMode === 'Default') {
                 bounds = this.viewerBase.signatureModule.getDefaultBoundsforSign(bounds);
             }
@@ -14887,8 +15473,7 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
             bounds = this.viewerBase.signatureModule.getSignBounds((currentData as unknown as FormFieldModel).pageIndex,
                                                                    currentData.RotationAngle,
                                                                    (currentData as unknown as FormFieldModel).pageIndex,
-                                                                   this.viewerBase.getZoomFactor(),
-                                                                   left, top, width, height);
+                                                                   this.viewerBase.getZoomFactor(), left, top, width, height);
             const image: HTMLImageElement = new Image();
             image.src = currentData.Value;
             // eslint-disable-next-line
@@ -14985,19 +15570,6 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
         } else {
             this.viewerBase.getModuleWarningMessage('Annotation');
         }
-    }
-
-    /**
-     * Returns the WebMCP tool schemas for the given tool names.
-     * When `toolNames` is omitted, schemas for all available tools are returned.
-     *
-     * @param {string[]} toolNames - Optional: filter tool names. Omit to get all tools.
-     * @returns {WebMcpTool[]} - Array of tool schema objects matching the specified names
-     */
-    public getWebMcpTools(toolNames?: string[]): WebMcpTool[] {
-        const args: { toolNames?: string[], tools?: WebMcpTool[] } = { toolNames };
-        this.notify('getWebMcpTools', args);
-        return args.tools || [];
     }
 
     /**
@@ -15350,6 +15922,9 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
      * @returns {void}
      */
     public deleteAnnotations(): void {
+        if (this.readOnlySettings && this.readOnlySettings.annotations) {
+            return;
+        }
         if (this.annotationModule) {
             this.viewerBase.deleteAnnotations();
         } else {
@@ -15576,7 +16151,7 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
         } else {
             this.triggerEvent('formFieldClick', eventArgs);
         }
-        if (this.readOnlySettings.formFields) {
+        if (this.readOnlySettings && this.readOnlySettings.formFields) {
             return eventArgs;
         }
         if (field.type === 'SignatureField' || field.type === 'InitialField') {
@@ -15592,7 +16167,8 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
             const formFieldCollectionsValue: FormFieldModel[] =
             this.formFieldCollections.filter(function (item: FormFieldModel): boolean { return item.id === field.id; });
             if (formFieldCollectionsValue) {
-                const readOnly: boolean = formFieldCollectionsValue[0].isReadOnly || this.readOnlySettings.formFields;
+                const readOnly: boolean = formFieldCollectionsValue[0].isReadOnly || (this.readOnlySettings &&
+                    this.readOnlySettings.formFields);
                 if ((!readOnly) && !eventArgs.cancel && target && !(target as unknown as { disabled: boolean; }).disabled && target.classList.contains('e-pdfviewer-signatureformfields') && (isLeftClick || isNullOrUndefined(isLeftClick))) {
                     this.viewerBase.signatureModule.showSignatureDialog(true);
                 }
@@ -15678,7 +16254,7 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
                                               isVisibilityChanged: boolean, isMaxLengthChanged: boolean,
                                               isRequiredChanged: boolean, isPrintChanged: boolean, isToolTipChanged: boolean,
                                               isCustomDataChanged: boolean,
-                                              oldValue?: string | boolean, newValue?: string | boolean, isNamechanged?: boolean): void {
+                                              oldValue?: string, newValue?: string, isNamechanged?: boolean): void {
         const eventArgs: FormFieldPropertiesChangeArgs = {
             name: name, field: field, pageIndex: pageIndex, isValueChanged: isValueChanged,
             isFontFamilyChanged: isFontFamilyChanged, isFontSizeChanged: isFontSizeChanged,
@@ -16829,6 +17405,23 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
     }
 
     /**
+     * @private
+     * @returns {string} Returns the Arial font data.
+     */
+    public getArialFontValue(): string {
+        if (this.annotationModule && this.annotationModule.arialFontData) {
+            return this.annotationModule.arialFontData;
+        }
+        if (this.formDesignerModule && this.formDesignerModule.arialFontData) {
+            return this.formDesignerModule.arialFontData;
+        }
+        if (this.formFieldsModule && this.formFieldsModule.arialFontData) {
+            return this.formFieldsModule.arialFontData;
+        }
+        return '';
+    }
+
+    /**
      * @param {string} searchText - Gets the search text values
      * @param {boolean} isMatchcase - Gets whether the match case is true or not
      * @private
@@ -16848,23 +17441,6 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
     public fireTextSearchComplete(searchText: string, isMatchcase: boolean): void {
         const eventArgs: TextSearchCompleteEventArgs = { name: 'textSearchComplete', searchText: searchText, matchCase: isMatchcase };
         this.trigger('textSearchComplete', eventArgs);
-    }
-
-    /**
-     * @private
-     * @returns {string} Returns the Arial font data.
-     */
-    public getArialFontValue(): string {
-        if (this.annotationModule && this.annotationModule.arialFontData) {
-            return this.annotationModule.arialFontData;
-        }
-        if (this.formDesignerModule && this.formDesignerModule.arialFontData) {
-            return this.formDesignerModule.arialFontData;
-        }
-        if (this.formFieldsModule && this.formFieldsModule.arialFontData) {
-            return this.formFieldsModule.arialFontData;
-        }
-        return '';
     }
 
     /**
@@ -17083,7 +17659,8 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
      * @returns {boolean} - return boolean
      */
     public scaleSelectedItems(sx: number, sy: number, pivot: PointModel): boolean {
-        if (this.readOnlySettings.formFields && this.selectedItems.formFields && this.selectedItems.formFields.length > 0) {
+        if (this.readOnlySettings && this.readOnlySettings.formFields && this.selectedItems.formFields &&
+            this.selectedItems.formFields.length > 0) {
             return false;
         }
         return this.drawing.scaleSelectedItems(sx, sy, pivot);
@@ -17242,10 +17819,12 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
      * @returns {boolean} - returns boolean value
      */
     public rotate(angle: number, currentSelector?: AnnotationSelectorSettingsModel): boolean {
-        if (this.readOnlySettings.annotations && this.selectedItems.annotations && this.selectedItems.annotations.length > 0) {
+        if (this.readOnlySettings && this.readOnlySettings.annotations && this.selectedItems.annotations &&
+            this.selectedItems.annotations.length > 0) {
             return false;
         }
-        if (this.readOnlySettings.formFields && this.selectedItems.formFields && this.selectedItems.formFields.length > 0) {
+        if (this.readOnlySettings && this.readOnlySettings.formFields && this.selectedItems.formFields &&
+            this.selectedItems.formFields.length > 0) {
             return false;
         }
         return this.drawing.rotate(this.selectedItems, angle, null, currentSelector);
@@ -17257,12 +17836,12 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
      * @returns {void}
      */
     public paste(obj?: PdfAnnotationBaseModel[]): void {
-        if (this.readOnlySettings.annotations && this.annotation && this.annotation.isShapeCopied &&
+        if (this.readOnlySettings && this.readOnlySettings.annotations && this.annotation && this.annotation.isShapeCopied &&
             !(this.formDesigner && this.formDesigner.isShapeCopied && this.designerMode &&
                 this.selectedItems.formFields && this.selectedItems.formFields.length > 0)) {
             return;
         }
-        if (this.readOnlySettings.formFields && this.formDesigner && this.formDesigner.isShapeCopied) {
+        if (this.readOnlySettings && this.readOnlySettings.formFields && this.formDesigner && this.formDesigner.isShapeCopied) {
             return;
         }
         let index: number;
@@ -17281,7 +17860,7 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
             return;
         }
         this.isViewerRefresh = false;
-        for (let i: number = 0; i < this.annotations.length; i++) {
+        for (let i: number = 0; i < this.annotationObjects.length; i++) {
             if (this.zIndexTable.length !== undefined) {
                 const notFound: boolean = true;
                 for (let i: number = 0; i < this.zIndexTable.length; i++) {
@@ -17291,8 +17870,8 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
                     }
                     delete this.zIndexTable[parseInt(i.toString(), 10)];
                 }
-                if (this.annotations[parseInt(i.toString(), 10)]) {
-                    delete this.annotations[parseInt(i.toString(), 10)];
+                if (this.annotationObjects[parseInt(i.toString(), 10)]) {
+                    delete this.annotationObjects[parseInt(i.toString(), 10)];
                 }
                 if (this.selectedItems.annotations && this.selectedItems.annotations[parseInt(i.toString(), 10)]) {
                     delete this.selectedItems.annotations[parseInt(i.toString(), 10)];
@@ -17300,8 +17879,8 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
                 this.zIndexTable = [];
                 this.renderDrawing();
             }
-            if (this.annotations && this.annotations.length !== 0) {
-                this.annotations.length = 0;
+            if (this.annotationObjects && this.annotationObjects.length !== 0) {
+                this.annotationObjects.length = 0;
                 this.selectedItems.annotations.length = 0;
             }
         }
@@ -17312,10 +17891,10 @@ export class PdfViewer extends Component<HTMLElement> implements INotifyProperty
      * @returns {void}
      */
     public cut(): void {
-        if (this.readOnlySettings.annotations && this.annotation) {
+        if (this.readOnlySettings && this.readOnlySettings.annotations && this.annotation) {
             return;
         }
-        if (this.readOnlySettings.formFields && this.formDesigner && this.designerMode &&
+        if (this.readOnlySettings && this.readOnlySettings.formFields && this.formDesigner && this.designerMode &&
             this.selectedItems.formFields && this.selectedItems.formFields.length > 0) {
             return;
         }

@@ -98,7 +98,7 @@ export class LifecycleManager {
      */
     public destroyAll(): void {
         this.charts.forEach((item: IChartLifecycleItem): void => {
-            if (item.component) {
+            if (item.component && !item.component.isDestroyed) {
                 item.component.destroy();
             }
             if (item.overlayElement && item.overlayElement.parentElement) {

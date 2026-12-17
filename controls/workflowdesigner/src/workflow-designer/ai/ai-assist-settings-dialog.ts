@@ -61,8 +61,8 @@ export interface AIAssistSettingsDialogHandlers {
     onSave: (result: AIAssistSettingsDialogResult) => void;
     /** Called when the dialog is dismissed without saving. */
     onCancel: () => void;
-    /** How the credential field is interpreted; `Reference` shows a plain name, `Inline` a masked key. */
-    credentialMode?: 'Reference' | 'Inline';
+    /** How the credential field is interpreted; `Server` shows a plain name, `Direct` a masked key. */
+    aiConnectionMode?: 'Server' | 'Direct';
 }
 
 /**
@@ -175,7 +175,7 @@ export class AIAssistSettingsDialog {
         this.serverField = serverField;
         body.appendChild(serverField);
 
-        const referenceMode: boolean = this.handlers.credentialMode !== 'Inline';
+        const referenceMode: boolean = this.handlers.aiConnectionMode !== 'Direct';
         const credentialHost: HTMLInputElement = document.createElement('input');
         credentialHost.type = referenceMode ? 'text' : 'password';
         const credentialField: HTMLDivElement = document.createElement('div');
@@ -264,7 +264,7 @@ export class AIAssistSettingsDialog {
         this.serverUrl.appendTo(serverHostInput);
         this.serverUrl.element.setAttribute('aria-label', this.resolveCaption('aiAssistSettingsServerUrl'));
 
-        const referenceField: boolean = this.handlers.credentialMode !== 'Inline';
+        const referenceField: boolean = this.handlers.aiConnectionMode !== 'Direct';
         this.credential = new TextBox({
             cssClass: 'e-wf-ai-assist-input',
             placeholder: this.resolveCaption(referenceField ? 'credentialReferencePlaceholder' : 'aiAssistSettingsCredentialPlaceholder'),
@@ -356,12 +356,12 @@ export class AIAssistSettingsDialog {
             provider: config.provider || AI_ASSIST_DEFAULT_PROVIDER,
             model: config.model || AI_ASSIST_DEFAULT_MODEL,
             serverUrl: config.serverUrl,
-            credential: this.handlers.credentialMode === 'Inline' ? config.apiKey : config.credentialRef
+            credential: this.handlers.aiConnectionMode === 'Direct' ? config.apiKey : config.credentialRef
         };
     }
 
     private resolved(): ResolvedAIAssistConfig {
-        return resolveAIAssistConfig(this.settings, this.handlers.credentialMode);
+        return resolveAIAssistConfig(this.settings, this.handlers.aiConnectionMode);
     }
 
     /**
@@ -388,9 +388,9 @@ export class AIAssistSettingsDialog {
             // on the settings object via `setCredential` and lets the
             // next AI call produce the real diagnostic.
             nextCredential = rawCredential;
-        } else if (rawCredential.length === 0 && snap.credential && this.handlers.credentialMode !== 'Inline') {
-            // Reference mode pre-fills the field with the stored reference, so an
-            // empty field means the user cleared it. In Inline mode the secret is
+        } else if (rawCredential.length === 0 && snap.credential && this.handlers.aiConnectionMode !== 'Direct') {
+            // Server mode pre-fills the field with the stored reference, so an
+            // empty field means the user cleared it. In Direct mode the secret is
             // never pre-filled, so an empty field means "keep the stored key";
             // otherwise saving any other setting would silently erase the key.
             nextCredential = '';
@@ -420,12 +420,12 @@ export class AIAssistSettingsDialog {
     }
 
     /**
-     * Shows the Server URL in Reference credential mode and the provider, model and API key in Inline mode.
+     * Shows the Server URL in Server mode and the provider, model and API key in Direct mode.
      *
      * @returns {void}
      */
     private refreshServerVisibility(): void {
-        const reference: boolean = this.handlers.credentialMode !== 'Inline';
+        const reference: boolean = this.handlers.aiConnectionMode !== 'Direct';
         if (this.serverField) {
             this.serverField.style.display = reference ? '' : 'none';
         }
@@ -459,7 +459,7 @@ export class AIAssistSettingsDialog {
         if (!text) {
             return this.resolveCaption('aiAssistSettingsNoCredential');
         }
-        if (this.handlers.credentialMode !== 'Inline') {
+        if (this.handlers.aiConnectionMode !== 'Direct') {
             // A reference is a name, not a secret: show it.
             return this.resolveCaption('aiAssistSettingsStoredReference', [text]);
         }

@@ -7,6 +7,9 @@ import { WorkflowExecutionSettingsModel } from '../models/workflow-execution-set
 import { WorkflowStep } from '../models/workflow-step';
 import { WorkflowExecutionError } from '../models/workflow-validation';
 import { WorkflowExecutionLogEntry } from '../models/workflow-validation';
+import { WorkflowCustomStepDefinitionModel } from '../models/workflow-custom-step-model';
+import { WorkflowCustomFieldValidator, WorkflowCustomFieldValidationIssue } from '../validation/workflow-custom-field-validator';
+import { CustomStepResolver } from '../rendering/custom-step-resolver';
 import { WorkflowRuntimeContext, WorkflowStepResult } from '../models/workflow-runtime-context';
 import { BranchEvaluator } from './branch-evaluator';
 import { ErrorPolicy } from './error-policy';
@@ -79,6 +82,7 @@ export class ExecutionDispatcher {
     private readonly errorSettings?: WorkflowErrorSettings;
     private readonly simulationSettings?: WorkflowExecutionSettingsModel;
     private readonly strictMissingData: boolean;
+    private readonly customStepDefinitions: WorkflowCustomStepDefinitionModel[];
     /**
      * Optional localization instance for runtime error messages that bubble
      * up to the user (retry notice, missing upstream data, delay timeout,
@@ -94,10 +98,11 @@ export class ExecutionDispatcher {
      *
      * @param {RuntimeContextStore} contextStore The context store.
      * @param {ExecutionHost} host The host.
-     * @param {WorkflowErrorSettingsModel} errorSettings The error settings.
+     * @param {WorkflowErrorSettings} errorSettings The error settings.
      * @param {WorkflowExecutionSettingsModel} simulationSettings The simulation settings.
      * @param {boolean} strictMissingData The strict missing data.
      * @param {L10n} [l10n] - Optional localization instance.
+     * @param {WorkflowCustomStepDefinitionModel[]} [customStepDefinitions] - The custom step definitions.
      * @returns {void} Nothing.
      * @private
      */
@@ -107,7 +112,8 @@ export class ExecutionDispatcher {
         errorSettings?: WorkflowErrorSettings,
         simulationSettings?: WorkflowExecutionSettingsModel,
         strictMissingData: boolean = false,
-        l10n?: L10n
+        l10n?: L10n,
+        customStepDefinitions: WorkflowCustomStepDefinitionModel[] = []
     ) {
         this.contextStore = contextStore;
         this.host = host;
@@ -115,6 +121,7 @@ export class ExecutionDispatcher {
         this.simulationSettings = simulationSettings;
         this.strictMissingData = strictMissingData;
         this.l10n = l10n;
+        this.customStepDefinitions = customStepDefinitions;
     }
 
     /**
@@ -178,7 +185,7 @@ export class ExecutionDispatcher {
         const context: WorkflowRuntimeContext = this.contextStore.get();
         const priorStep: WorkflowStepResult | undefined = context.previousStep;
         this.host.trigger('simulationStepStarted', {
-            step, previousStep: priorStep, incomingConnection: incoming,
+            step, previousStepResult: priorStep, incomingConnection: incoming,
             outgoingConnections: this.outgoingConnections(step),
             stepResults: this.contextStore.stepResults()
         });
@@ -186,17 +193,20 @@ export class ExecutionDispatcher {
         try {
             const resolvedProps: unknown = ExpressionEvaluator.resolveDeep(step.props || {}, context);
             this.warnUnresolved(step, step.props, context);
+            if (step.stepType === 'Custom') {
+                this.validateCustomFields(step, resolvedProps);
+            }
             const result: StepExecutionResult = await this.dispatch(step, resolvedProps, signal || new AbortController().signal);
             LocaleContext.set(this.l10n);
-            this.contextStore.recordStep(step.id || '', step.stepType || 'Custom', step.name || '', result.response);
+            this.contextStore.recordStep(step.id || '', step.stepType || 'Custom', step.label || '', result.response);
             this.host.trigger('simulationStepCompleted', {
                 step,
-                result: result.response,
+                response: result.response,
                 outputPort: result.outputPort,
                 stepResults: this.contextStore.stepResults(),
-                previousStep: priorStep,
+                previousStepResult: priorStep,
                 incomingConnection: incoming,
-                followedConnections: this.outgoingConnections(step, result.outputPort)
+                followedConnection: this.outgoingConnections(step, result.outputPort)[0]
             });
             this.log(step, 'Completed', this.t('stepCompleted'), Date.now() - started);
             return result;
@@ -207,32 +217,43 @@ export class ExecutionDispatcher {
             // simulation along the normal failure path so the consumer
             // gets `executionStepFailed` + a failed `executionCompleted` and the
             // error-handling / retry policy applies uniformly.
-            const tagged: { __hostSkip?: boolean; __skipReason?: string; __formInputCancelled?: boolean } =
+            const tagged: {
+                __hostSkip?: boolean;
+                __skipReason?: string;
+                __formInputCancelled?: boolean;
+                __customFieldValidation?: boolean;
+                __conditionValidation?: boolean;
+            } =
                 (error && typeof error === 'object')
-                    ? error as { __hostSkip?: boolean; __skipReason?: string; __formInputCancelled?: boolean }
+                    ? error as {
+                        __hostSkip?: boolean;
+                        __skipReason?: string;
+                        __formInputCancelled?: boolean;
+                        __customFieldValidation?: boolean;
+                        __conditionValidation?: boolean;
+                    }
                     : {};
-            // Cancelling the FormInputTrigger dialog is an explicit stop, not
-            // an empty successful response. Do not let continueOnError route
-            // the workflow to the trigger's outgoing connection.
-            if (tagged && tagged.__formInputCancelled) {
-                const cancelledError: WorkflowExecutionError = this.toError(error, step.id);
+            // Explicit validation failures cannot be routed as successful responses
+            // by continueOnError.
+            if (tagged && (tagged.__formInputCancelled || tagged.__customFieldValidation || tagged.__conditionValidation)) {
+                const hardError: WorkflowExecutionError = this.toError(error, step.id);
                 this.host.trigger('simulationStepFailed', {
-                    step, error: cancelledError, stepResults: this.contextStore.stepResults(),
-                    previousStep: priorStep, incomingConnection: incoming
+                    step, error: hardError, stepResults: this.contextStore.stepResults(),
+                    previousStepResult: priorStep, incomingConnection: incoming
                 });
-                this.log(step, 'Error', cancelledError.message, Date.now() - started, cancelledError);
-                throw cancelledError;
+                this.log(step, 'Error', hardError.message, Date.now() - started, hardError);
+                throw hardError;
             }
 
             const simulationError: WorkflowExecutionError = this.toError(error, step.id);
             this.host.trigger('simulationStepFailed', {
                 step, error: simulationError, stepResults: this.contextStore.stepResults(),
-                previousStep: priorStep, incomingConnection: incoming
+                previousStepResult: priorStep, incomingConnection: incoming
             });
             this.log(step, 'Error', simulationError.message, Date.now() - started, simulationError);
             const policy: ExecutionPolicy = ErrorPolicy.resolve(step, this.errorSettings);
             if (policy.continueOnError && !ErrorPolicy.isBranching(step.stepType)) {
-                this.contextStore.recordStep(step.id || '', step.stepType || 'Custom', step.name || '', simulationError);
+                this.contextStore.recordStep(step.id || '', step.stepType || 'Custom', step.label || '', simulationError);
                 return { response: simulationError, outputPort: 'output' };
             }
             throw simulationError;
@@ -259,11 +280,11 @@ export class ExecutionDispatcher {
         case 'Formatter':
             return this.executeFormatter(step, record);
         case 'Delay':
-            return this.executeDelay(record, policy.timeoutMs, signal);
+            return this.executeDelay(step, record, policy.timeoutMs, signal);
         case 'Condition':
-            return this.executeCondition(record);
+            return this.executeCondition(step, record);
         case 'Switch':
-            return this.executeSwitch(record);
+            return this.executeSwitch(step, record);
         case 'Loop':
             return { response: this.readItems(record.itemsPath), outputPort: 'loop' };
         case 'ApiRequest': {
@@ -272,6 +293,7 @@ export class ExecutionDispatcher {
             return this.withRetry(step, policy, signal,
                                   () => this.withDeadline(policy, signal, executeApi)) as Promise<StepExecutionResult>;
         }
+
         case 'AI': {
             // The step's own timeout (seconds) wins over the workflow default; invalid values are ignored.
             const seconds: number = Number(record.timeoutSeconds);
@@ -284,20 +306,61 @@ export class ExecutionDispatcher {
                                   () => this.withDeadline(policy, signal, executeAi)) as Promise<StepExecutionResult>;
         }
         case 'Notify':
-            return this.withRetry(step, policy, signal, () => this.host.requestHost('notifyRequested', {
-                step, notification: record, signal
+            return this.withRetry(step, policy, signal, () => this.host.requestHost('notificationRequested', {
+                step, notification: record.channel === 'SMS' ? Object.assign({}, record, { channel: 'Sms' }) : record, signal
             }, signal, policy.timeoutMs)).then((response: unknown) => ({ response, outputPort: 'output' }));
         case 'Approve':
             return this.executeApprove(step, record, policy, signal);
         case 'Custom':
-            return this.withRetry(step, policy, signal, () => this.host.requestHost('customExecutionRequested', {
-                step, actionType: record.actionType, input: record.input, signal
+            return this.withRetry(step, policy, signal, () => this.host.requestHost('customStepRequested', {
+                step: { ...step, props: record }, signal
             }, signal, policy.timeoutMs)).then((response: unknown) => ({ response, outputPort: 'output' }));
         case 'End':
             return { response: record.endMessage || null };
         default:
             return { response: null, outputPort: PortResolver.getOutputPorts(step)[0] };
         }
+    }
+
+    private validateCustomFields(step: WorkflowStep, props: unknown): void {
+        if (!step.customStepId) {
+            return;
+        }
+        const definition: WorkflowCustomStepDefinitionModel | undefined = this.customStepDefinitions.filter(
+            (candidate: WorkflowCustomStepDefinitionModel) => candidate && candidate.id === step.customStepId
+        )[0] || CustomStepResolver.findDefinitionSnapshot(step);
+        if (!definition) {
+            return;
+        }
+        const values: Record<string, unknown> = props && typeof props === 'object'
+            ? props as Record<string, unknown>
+            : {};
+        const issues: WorkflowCustomFieldValidationIssue[] = WorkflowCustomFieldValidator.validateDefinition(definition, values);
+        if (!issues.length) {
+            return;
+        }
+        type DetailType = { code: string; type: 'Error'; message: string; stepId?: string; propertyPath?: string };
+        const details: DetailType[] = issues.map((issue: WorkflowCustomFieldValidationIssue): DetailType => ({
+            code: issue.code,
+            type: 'Error',
+            message: issue.message,
+            stepId: step.id,
+            propertyPath: issue.propertyPath
+        }));
+        const validationError: Error & {
+            type: string;
+            code: string;
+            stepId?: string;
+            details: typeof details;
+            __customFieldValidation: boolean;
+        } = Object.assign(new Error(issues[0].message), {
+            type: 'Validation',
+            code: issues[0].code,
+            stepId: step.id,
+            details,
+            __customFieldValidation: true
+        });
+        throw validationError;
     }
 
     private async executeFormInput(step: WorkflowStep, signal: AbortSignal): Promise<StepExecutionResult> {
@@ -311,7 +374,7 @@ export class ExecutionDispatcher {
             }
         }
         this.contextStore.setInput(response);
-        this.contextStore.recordStep(step.id || '', step.stepType || 'FormInputTrigger', step.name || '', response);
+        this.contextStore.recordStep(step.id || '', step.stepType || 'FormInputTrigger', step.label || '', response);
         return { response, outputPort: 'output' };
     }
 
@@ -577,14 +640,20 @@ export class ExecutionDispatcher {
     /**
      * Executes a configured delay.
      *
+     * @param {WorkflowStep} step - The workflow step.
      * @param {Record<string, unknown>} props - Delay properties.
      * @param {number} timeoutMs - Effective execution timeout.
      * @param {AbortSignal} signal - Signal used to cancel the delay.
      * @returns {Promise<StepExecutionResult>} Delay result.
      */
-    private async executeDelay(props: Record<string, unknown>, timeoutMs: number, signal: AbortSignal): Promise<StepExecutionResult> {
-        // `executionSpeed: 0` (or the legacy 'Instant') runs without waiting; an unset speed keeps the default delay.
-        const speed: unknown = this.simulationSettings && this.simulationSettings.executionSpeed;
+    private async executeDelay(
+        step: WorkflowStep,
+        props: Record<string, unknown>,
+        timeoutMs: number,
+        signal: AbortSignal
+    ): Promise<StepExecutionResult> {
+        // `stepDelay: 0` (or the legacy 'Instant') runs without waiting; an unset speed keeps the default delay.
+        const speed: unknown = this.simulationSettings && this.simulationSettings.stepDelay;
         const fastForward: boolean = (typeof speed === 'number' && speed <= 0) || speed === 'Instant';
         // Default to Fixed when delayType is missing so authored duration still pauses.
         const delayType: string = String(props.delayType || 'Fixed');
@@ -599,11 +668,17 @@ export class ExecutionDispatcher {
             const untilDate: Date | null = ScheduleEvaluator.parseDate(props.untilDateTime, ScheduleEvaluator.zone(props));
             duration = untilDate ? Math.max(0, untilDate.getTime() - Date.now()) : 0;
         } else if (delayType === 'Dynamic') {
-            const dynamicCondition: unknown = props.dynamicCondition;
+            const authored: Record<string, unknown> = this.authoredProps(step);
+            const dynamicCondition: unknown = authored.dynamicCondition !== undefined
+                ? authored.dynamicCondition
+                : props.dynamicCondition;
+            const conditionLogic: unknown = authored.dynamicConditionLogic !== undefined
+                ? authored.dynamicConditionLogic
+                : props.dynamicConditionLogic;
             const shouldWait: boolean = Array.isArray(dynamicCondition)
                 ? BranchEvaluator.evaluateConditions(
                     dynamicCondition as ConditionRule[],
-                    props.dynamicConditionLogic as 'AND' | 'OR' || 'AND',
+                    conditionLogic as 'AND' | 'OR' || 'AND',
                     this.contextStore.get()
                 )
                 : BranchEvaluator.evaluateRule(dynamicCondition as ConditionRule, this.contextStore.get());
@@ -624,18 +699,24 @@ export class ExecutionDispatcher {
         };
     }
 
-    private executeCondition(props: Record<string, unknown>): StepExecutionResult {
+    private executeCondition(step: WorkflowStep, props: Record<string, unknown>): StepExecutionResult {
+        const authored: Record<string, unknown> = this.authoredProps(step);
+        const conditions: unknown = Array.isArray(authored.conditions) ? authored.conditions : props.conditions;
+        const conditionLogic: unknown = authored.conditionLogic !== undefined ? authored.conditionLogic : props.conditionLogic;
         const matched: boolean = BranchEvaluator.evaluateConditions(
-            (props.conditions || []) as ConditionRule[],
-            props.conditionLogic as 'AND' | 'OR',
+            (conditions || []) as ConditionRule[],
+            conditionLogic as 'AND' | 'OR',
             this.contextStore.get()
         );
         return { response: matched, outputPort: matched ? 'true' : 'false' };
     }
 
-    private executeSwitch(props: Record<string, unknown>): StepExecutionResult {
+    private executeSwitch(step: WorkflowStep, props: Record<string, unknown>): StepExecutionResult {
+        const authored: Record<string, unknown> = this.authoredProps(step);
         const branches: Array<{ branchName: string; condition: ConditionRule }> =
-            Array.isArray(props.branches) ? props.branches as Array<{ branchName: string; condition: ConditionRule }> : [];
+            Array.isArray(authored.branches)
+                ? authored.branches as Array<{ branchName: string; condition: ConditionRule }>
+                : (Array.isArray(props.branches) ? props.branches as Array<{ branchName: string; condition: ConditionRule }> : []);
         // Reuse shared BranchEvaluator (same condition rules as Condition nodes).
         const match: string | null = BranchEvaluator.firstMatchingBranch(branches, this.contextStore.get());
         if (!match) {
@@ -731,9 +812,9 @@ export class ExecutionDispatcher {
         request: Record<string, unknown>
     ): Promise<{ handled: boolean; response?: unknown }> {
         const args: { step: WorkflowStep; requestType: string; request: Record<string, unknown>; cancel: boolean | Promise<boolean>;
-            response?: unknown; stepResults: WorkflowStepResult[]; previousStep?: WorkflowStepResult } = {
+            response?: unknown; stepResults: WorkflowStepResult[]; previousStepResult?: WorkflowStepResult } = {
             step, requestType, request, cancel: false, response: undefined,
-            stepResults: this.contextStore.stepResults(), previousStep: this.contextStore.snapshot().previousStep
+            stepResults: this.contextStore.stepResults(), previousStepResult: this.contextStore.snapshot().previousStep
         };
         this.host.trigger('beforeRequestSend', args as unknown as Record<string, unknown>);
         const cancelled: boolean = await resolveCancel(args.cancel);
@@ -832,7 +913,7 @@ export class ExecutionDispatcher {
 
     /**
      * Resolves a credential reference through the host's `credentialRequested` handler.
-     * The reference itself is never included in error messages, because in Inline mode it may be a raw key.
+     * The reference itself is never included in error messages, because in Direct mode it may be a raw key.
      *
      * @param {WorkflowStep} step The step requesting the credential.
      * @param {string} reference The stored reference.
@@ -853,9 +934,9 @@ export class ExecutionDispatcher {
         return secret;
     }
 
-    private credentialMode(): string {
-        const settings: { credentialMode?: string } | undefined = this.simulationSettings as { credentialMode?: string } | undefined;
-        return settings && settings.credentialMode === 'Inline' ? 'Inline' : 'Reference';
+    private aiConnectionMode(): string {
+        const settings: { aiConnectionMode?: string } | undefined = this.simulationSettings as { aiConnectionMode?: string } | undefined;
+        return settings && settings.aiConnectionMode === 'Direct' ? 'Direct' : 'Server';
     }
 
     /**
@@ -888,8 +969,8 @@ export class ExecutionDispatcher {
         // the host observer event payload. Legacy `credential` keys are
         // dropped at import time so a stale raw value never reaches the
         // bound observer.
-        // `executionSettings.credentialMode` decides the transport: Inline calls the provider, Reference uses the server URL.
-        const mode: string = this.credentialMode() === 'Inline' ? 'Direct' : 'Server';
+        // `executionSettings.aiConnectionMode` decides the transport: Inline calls the provider, Reference uses the server URL.
+        const mode: string = this.aiConnectionMode();
         propsWithMemory.mode = mode;
         const authored: Record<string, unknown> = this.authoredProps(step);
         delete propsWithMemory.apiKey;
@@ -908,8 +989,8 @@ export class ExecutionDispatcher {
         // The handler may have switched the request to Server mode.
         const effectiveMode: string = String(propsWithMemory.mode || mode).trim() || 'Direct';
         if (effectiveMode !== 'Server') {
-            // Inline mode (development only): the key lives in `apiKey`. Older drafts kept it
-            // in `credentialRef`, which is still honoured. Reference mode posts to the server URL,
+            // Direct mode (development only): the key lives in `apiKey`. Older drafts kept it
+            // in `credentialRef`, which is still honoured. Server mode posts to the server URL,
             // which holds its own key, so no credential is resolved.
             const inlineKey: string = String(authored.apiKey || authored.credentialRef || '').trim();
             if (inlineKey) {
@@ -947,30 +1028,15 @@ export class ExecutionDispatcher {
         policy: ExecutionPolicy,
         signal: AbortSignal
     ): Promise<StepExecutionResult> {
-        let decision: unknown;
-        const hasHandler: boolean = !!(this.host.hasHostEventHandler && this.host.hasHostEventHandler('approvalRequested'));
-        if (!hasHandler && !this.host.promptApproval) {
+        if (!this.host.promptApproval) {
             throw new Error(this.t('approvalHostRequired'));
         }
+        let decision: unknown;
         if (this.host.setWaiting) {
             this.host.setWaiting(true);
         }
         try {
-            if (hasHandler) {
-                // Approvals can take hours or days: only a timeout set on the step
-                // itself applies, never the global default.
-                const stepTimeout: number = step.errorHandling && step.errorHandling.timeoutMs
-                    ? Number(step.errorHandling.timeoutMs) : 0;
-                decision = await this.host.requestHost('approvalRequested', {
-                    step,
-                    reviewers: props.reviewers,
-                    requestMessage: props.requestMessage,
-                    requestFields: props.requestFields,
-                    signal
-                }, signal, stepTimeout > 0 ? stepTimeout : Infinity);
-            } else {
-                decision = await this.promptWithTimeout(step, signal);
-            }
+            decision = await this.promptWithTimeout(step, signal);
         } finally {
             if (this.host.setWaiting) {
                 this.host.setWaiting(false);

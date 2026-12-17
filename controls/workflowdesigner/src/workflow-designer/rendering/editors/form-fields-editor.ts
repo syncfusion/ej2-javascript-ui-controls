@@ -1,5 +1,6 @@
 import { L10n } from '@syncfusion/ej2-base';
 import { TextBox } from '@syncfusion/ej2-inputs';
+import { DatePicker, ChangeEventArgs as DatePickerChangeEventArgs } from '@syncfusion/ej2-calendars';
 import { DropDownList, ChangeEventArgs as DropDownChangeEventArgs } from '@syncfusion/ej2-dropdowns';
 import { Button, CheckBox, ChangeEventArgs as CheckBoxChangeEventArgs } from '@syncfusion/ej2-buttons';
 import { EditorComponents } from './editor-components';
@@ -472,6 +473,20 @@ export class FormFieldsEditor {
         return 'text';
     }
 
+    private static parseDateValue(value: string): Date | null {
+        const match: RegExpMatchArray | null = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || '').trim());
+        if (match) {
+            return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+        }
+        const parsed: Date = new Date(String(value || ''));
+        return value && !isNaN(parsed.getTime()) ? parsed : null;
+    }
+
+    private static formatDateValue(value: Date): string {
+        const pad2: (n: number) => string = (n: number): string => (n < 10 ? '0' : '') + String(n);
+        return value.getFullYear() + '-' + pad2(value.getMonth() + 1) + '-' + pad2(value.getDate());
+    }
+
     private static labeledInput(
         container: HTMLElement,
         label: string,
@@ -491,12 +506,27 @@ export class FormFieldsEditor {
         // `number` / `date` / `password` / `email` keep their native input
         // behaviour inside the themed TextBox wrapper; the type is set before
         // mounting so the component wraps the element as-is.
-        element.type = inputType;
+        element.type = inputType === 'date' ? 'text' : inputType;
         element.setAttribute('data-wf-focus', focusKey);
         wrap.appendChild(caption);
         wrap.appendChild(element);
         container.appendChild(wrap);
 
+        if (inputType === 'date') {
+            // The native date input is replaced by the EJ2 DatePicker; the value is still a `yyyy-MM-dd` string.
+            const picker: DatePicker = new DatePicker({
+                cssClass: 'e-wf-property-input',
+                value: FormFieldsEditor.parseDateValue(value),
+                placeholder: placeholder || '',
+                change: (args: DatePickerChangeEventArgs): void => {
+                    onChange(args && args.value ? FormFieldsEditor.formatDateValue(args.value) : '');
+                }
+            });
+            element.type = 'text';
+            picker.appendTo(element);
+            picker.element.setAttribute('aria-label', label);
+            return;
+        }
         const input: TextBox = new TextBox({
             cssClass: 'e-wf-property-input',
             value: value,

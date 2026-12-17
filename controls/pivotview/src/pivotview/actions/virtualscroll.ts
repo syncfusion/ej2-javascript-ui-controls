@@ -213,6 +213,9 @@ export class VirtualScroll {
 
     private update(top: number, left: number, e: Event, ele: HTMLElement, mHdr: HTMLElement, mCont: HTMLElement): void {
         const virtualTable: HTMLElement = this.parent.element.querySelector('.' + cls.CONTENT_VIRTUALTABLE_DIV);
+        if (this.parent.dataType === 'olap' && this.parent.enablePaging) {
+            return;
+        }
         this.parent.isScrolling = true;
         const engine: PivotEngine | OlapEngine = this.parent.dataType === 'pivot' ? this.parent.engineModule : this.parent.olapEngineModule;
         const args: EnginePopulatingEventArgs = {

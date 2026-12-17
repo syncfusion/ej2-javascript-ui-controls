@@ -1,4 +1,5 @@
 import { DocxError } from '../../core/errors/docx-error';
+import { EntityType } from '../document/entity-type';
 import { parseBodyBlocks, serializeBodyBlocks } from '../document/body-blocks';
 import { WordDocument, FeaturePartState } from '../document/document';
 import { FeatureBlock } from '../document/feature-block';
@@ -25,32 +26,46 @@ import { OpenXmlAttribute } from '../../core/xml/model';
 const CUSTOM_XML: FeatureId = featureId('custom-xml');
 const utf8Decoder: TextDecoder = new TextDecoder('utf-8');
 /**
+ * Transitional custom XML datastore relationship (ECMA-376-1 Â§15.2.5).
+ *
  * @private
- * Transitional custom XML datastore relationship (ECMA-376-1 Â§15.2.5). */
+ */
 export const CUSTOM_XML_RELATIONSHIP_TYPE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml';
 /**
+ * Strict custom XML datastore relationship.
+ *
  * @private
- * Strict custom XML datastore relationship. */
+ */
 export const STRICT_CUSTOM_XML_RELATIONSHIP_TYPE: string = 'http://purl.oclc.org/ooxml/officeDocument/relationships/customXml';
 /**
+ * Transitional custom XML properties relationship (ECMA-376-1 Â§15.2.6).
+ *
  * @private
- * Transitional custom XML properties relationship (ECMA-376-1 Â§15.2.6). */
+ */
 export const CUSTOM_XML_PROPS_RELATIONSHIP_TYPE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXmlProps';
 /**
+ * Strict custom XML properties relationship.
+ *
  * @private
- * Strict custom XML properties relationship. */
+ */
 export const STRICT_CUSTOM_XML_PROPS_RELATIONSHIP_TYPE: string = 'http://purl.oclc.org/ooxml/officeDocument/relationships/customXmlProps';
 /**
+ * Custom XML Data Storage Properties part content type.
+ *
  * @private
- * Custom XML Data Storage Properties part content type. */
+ */
 export const CUSTOM_XML_PROPS_CONTENT_TYPE: string = 'application/vnd.openxmlformats-officedocument.customXmlProperties+xml';
 /**
+ * Custom XML Data Storage part content type (ECMA-376-1 Â§15.2.5).
+ *
  * @private
- * Custom XML Data Storage part content type (ECMA-376-1 Â§15.2.5). */
+ */
 export const CUSTOM_XML_DATA_CONTENT_TYPE: string = 'application/xml';
 /**
+ * Root namespace for custom XML properties parts.
+ *
  * @private
- * Root namespace for custom XML properties parts. */
+ */
 export const CUSTOM_XML_PROPS_NAMESPACE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/customXml';
 const CUSTOM_XML_RELATIONSHIP_TYPES: string[] = [
     CUSTOM_XML_RELATIONSHIP_TYPE,
@@ -73,16 +88,22 @@ function unqualifiedAttribute(el: OpenXmlElement, localName: string): string | u
  */
 export interface CustomXmlAttribute {
     /**
+     * Attribute namespace URI, when present.
+     *
      * @private
-     * Attribute namespace URI, when present. */
+     */
     readonly uri: string | undefined;
     /**
+     * Attribute local name (`w:name`).
+     *
      * @private
-     * Attribute local name (`w:name`). */
+     */
     readonly name: string;
     /**
+     * Attribute value (`w:val`).
+     *
      * @private
-     * Attribute value (`w:val`). */
+     */
     readonly val: string;
 }
 /**
@@ -93,12 +114,16 @@ export interface CustomXmlAttribute {
  */
 export class CustomXmlProperties {
     /**
+     * Placeholder text from `w:placeholder/@w:val`, when present.
+     *
      * @private
-     * Placeholder text from `w:placeholder/@w:val`, when present. */
+     */
     readonly placeholder: string | undefined;
     /**
+     * `w:attr` entries under `w:customXmlPr`.
+     *
      * @private
-     * `w:attr` entries under `w:customXmlPr`. */
+     */
     readonly attributes: ReadonlyArray<CustomXmlAttribute>;
     /**
      * @param {string | undefined} placeholder - The placeholder.
@@ -212,16 +237,31 @@ function releaseInlineContent(inlines: ReadonlyArray<CustomXmlInlineItem>): void
  */
 export class CustomXmlMarkup extends ParagraphItem implements FeatureInline, FeatureBlock {
     /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.XmlParaItem;
+    }
+    /**
+     * `w:element` attribute value.
+     *
      * @private
-     * `w:element` attribute value. */
+     */
     readonly elementName: string;
     /**
+     * `w:uri` attribute value, when present.
+     *
      * @private
-     * `w:uri` attribute value, when present. */
+     */
     readonly uri: string | undefined;
     /**
+     * Parsed `w:customXmlPr`, when present.
+     *
      * @private
-     * Parsed `w:customXmlPr`, when present. */
+     */
     readonly properties: CustomXmlProperties | undefined;
     private readonly customXmlPr: OpenXmlElement | undefined;
     private readonly blocks: BlockContent[] | undefined;
@@ -256,20 +296,26 @@ export class CustomXmlMarkup extends ParagraphItem implements FeatureInline, Fea
         this.preservedXml = preservedXml;
     }
     /**
+     * Block-level inner content, when loaded from a body block.
+     *
      * @private
-     * Block-level inner content, when loaded from a body block. */
+     */
     get blockContent(): ReadonlyArray<BlockContent> | undefined {
         return this.blocks;
     }
     /**
+     * Run-level inner content, when loaded from a paragraph inline.
+     *
      * @private
-     * Run-level inner content, when loaded from a paragraph inline. */
+     */
     get inlineContent(): ReadonlyArray<CustomXmlInlineItem> | undefined {
         return this.inlines;
     }
     /**
+     * Visible paragraph text inside a block wrapper, when present.
+     *
      * @private
-     * Visible paragraph text inside a block wrapper, when present. */
+     */
     get firstParagraphText(): string | undefined {
         if (this.blocks === undefined) {
             return undefined;
@@ -315,9 +361,10 @@ export class CustomXmlMarkup extends ParagraphItem implements FeatureInline, Fea
         return parseCustomXmlMarkup(this.toOpenXml(), 'inline', detachedBodyBlockParseContext());
     }
     /**
+     * Serialize to `w:customXml` (or preserved original element).
+     *
      * @returns {OpenXmlElement} The result.
      * @private
-     * Serialize to `w:customXml` (or preserved original element).
      */
     toOpenXml(): OpenXmlElement {
         if (this.preservedXml !== undefined) {
@@ -398,32 +445,46 @@ function parseItemIdFromProps(data: Uint8Array): string | undefined {
  */
 export class CustomXmlStorageItem {
     /**
+     * Item part name in the package.
+     *
      * @private
-     * Item part name in the package. */
+     */
     readonly partName: PartName;
     /**
+     * Opaque item payload bytes.
+     *
      * @private
-     * Opaque item payload bytes. */
+     */
     readonly data: Uint8Array;
     /**
+     * Part content type.
+     *
      * @private
-     * Part content type. */
+     */
     readonly contentType: string;
     /**
+     * `itemID` from the properties part, when present.
+     *
      * @private
-     * `itemID` from the properties part, when present. */
+     */
     readonly itemId: string | undefined;
     /**
+     * Linked custom XML properties part name, when present.
+     *
      * @private
-     * Linked custom XML properties part name, when present. */
+     */
     readonly propertiesPartName: PartName | undefined;
     /**
+     * Opaque properties-part bytes, when present.
+     *
      * @private
-     * Opaque properties-part bytes, when present. */
+     */
     readonly propertiesData: Uint8Array | undefined;
     /**
+     * Properties-part content type, when present.
+     *
      * @private
-     * Properties-part content type, when present. */
+     */
     readonly propertiesContentType: string | undefined;
     /**
      * @param {PartName} partNameValue - The part name value.
@@ -470,8 +531,10 @@ export class CustomXmlDatastore implements FeatureMultiPackagePart {
         this.storageItems = storageItems;
     }
     /**
+     * Loaded datastore items in relationship order.
+     *
      * @private
-     * Loaded datastore items in relationship order. */
+     */
     get items(): ReadonlyArray<CustomXmlStorageItem> {
         return this.storageItems;
     }
@@ -562,17 +625,19 @@ function markupFromInlines(inlines: ReadonlyArray<ParagraphItem>): CustomXmlMark
 }
 let registered: boolean = false;
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetCustomXmlFeatureForTests(): void {
     registered = false;
 }
 /**
+ * Register custom XML markup and datastore handlers. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register custom XML markup and datastore handlers. Idempotent.
  */
 export function registerCustomXmlFeature(): void {
     if (registered) {

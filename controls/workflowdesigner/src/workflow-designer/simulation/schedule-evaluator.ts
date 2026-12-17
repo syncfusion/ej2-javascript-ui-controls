@@ -8,6 +8,9 @@ import { L10n } from '@syncfusion/ej2-base';
 import { LocaleContext } from '../localization/locale-context';
 import { localeDefaults } from '../localization/locale-defaults';
 
+/**
+ * @private
+ */
 export type ScheduleType = 'Once' | 'Recurring' | 'Cron';
 /**
  * Schedule Interval Unit.

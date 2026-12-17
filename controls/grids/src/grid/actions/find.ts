@@ -120,7 +120,7 @@ export class Find implements IAction {
      *
      * @returns {void}
      */
-    public clearActiveMatch(): void {
+    public clearCurrentMatch(): void {
         if (this.activeIndex === -1) {
             return;
         }
@@ -154,7 +154,7 @@ export class Find implements IAction {
      *
      * @returns {FindMatch} active match
      */
-    public getActiveMatch(): FindMatch {
+    public getCurrentMatch(): FindMatch {
         return this.activeIndex < 0 ? null : this.toPublicMatch(this.matches[this.activeIndex]);
     }
 
@@ -887,7 +887,7 @@ export class Find implements IAction {
             match.matchNumber = index + 1;
             match.totalMatches = total;
         });
-        const active: FindMatch = this.getActiveMatch();
+        const active: FindMatch = this.getCurrentMatch();
         const searchText: string = this.getQuery().text;
         const state: string = searchText + '|' + total + '|' +
             (active ? active.matchNumber + ':' + active.field + ':' + active.rowIndex + ':' + active.occurrenceIndex : '-');

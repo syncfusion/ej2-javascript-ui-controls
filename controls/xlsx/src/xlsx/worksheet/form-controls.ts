@@ -30,6 +30,7 @@ import { OpcPackage } from '../core/package/opc-package';
 import { normalizePartName, resolveRelationshipTarget } from '../core/package/part-names';
 import { OpcRelationship } from '../core/package/relationships';
 import { decodeUtf8, encodeUtf8, escapeXml, escapeXmlText, parseAttrMap, unescapeXml } from '../core/xml/minimal-xml';
+import { ActiveXControl, collectActiveXControls } from './activex-controls';
 import { DRAWING_SUCCESSORS, relativeTargetFromSheetToDrawing } from './text-boxes';
 
 /** VML (v:) namespace. Citation: XlsIO `Vml.VNamespace`. */
@@ -625,6 +626,7 @@ export class FormControlsImpl {
     private readonly editHandles: Map<FormControlEntry, EditBoxHandle> = new Map<FormControlEntry, EditBoxHandle>();
     private host: FormControlsHost | undefined;
     private foreignShapesXml: string[] = [];
+    private activeXControls: ActiveXControl[] = [];
     private foreignRootExtra: string = '';
     private vmlPartName: string | undefined;
     private vmlRelId: string | undefined;
@@ -673,6 +675,7 @@ export class FormControlsImpl {
         this.spinHandles.clear();
         this.editHandles.clear();
         this.foreignShapesXml = [];
+        this.activeXControls = [];
         this.foreignRootExtra = '';
         this.vmlPartName = undefined;
         this.vmlRelId = undefined;
@@ -716,6 +719,16 @@ export class FormControlsImpl {
             this.noteLoadedIds(e);
         }
         this.foreignShapesXml = parsed.foreignShapesXml;
+        this.activeXControls = collectActiveXControls(pkg, sheetPartName, this.foreignShapesXml);
+    }
+
+    /**
+     * ActiveX (OCX) controls found on load. Read-only snapshot; the shapes stay preserved verbatim.
+     *
+     * @returns {ReadonlyArray<ActiveXControl>} - Controls.
+     */
+    public listActiveXControls(): ReadonlyArray<ActiveXControl> {
+        return this.activeXControls.slice();
     }
 
     /**

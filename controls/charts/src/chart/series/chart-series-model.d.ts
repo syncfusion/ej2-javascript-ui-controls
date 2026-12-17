@@ -1,4 +1,4 @@
-import { Property, ChildProperty, Complex, Collection, DateFormatOptions, getValue, animationMode } from '@syncfusion/ej2-base';import { isNullOrUndefined, extend } from '@syncfusion/ej2-base';import { StackValues, RectOption, ControlPoints, PolarArc, appendChildElement, appendClipElement, getElement } from '../../common/utils/helper';import { firstToLowerCase, ChartLocation, CircleOption, IHistogramValues, getColorByValue} from '../../common/utils/helper';import { Rect, SvgRenderer, CanvasRenderer, Size } from '@syncfusion/ej2-svg-base';import { ChartSeriesType, ChartShape, SeriesValueType, SplineType, StepPosition } from '../utils/enum';import { ChartDrawType, DataLabelIntersectAction } from '../utils/enum';import { BorderModel, FontModel, MarginModel, AnimationModel, OffsetModel, DragSettingsModel, EmptyPointSettingsModel, ConnectorModel, CornerRadiusModel, AccessibilityModel, SeriesAccessibilityModel, LinearGradientModel, RadialGradientModel, SmartLabelSettingsModel } from '../../common/model/base-model';import { ErrorBarType, ErrorBarDirection, ErrorBarMode, TrendlineTypes } from '../utils/enum';import { Border, Font, Margin, Animation, DragSettings, EmptyPointSettings, Connector, CornerRadius, Accessibility, SeriesAccessibility, LinearGradient, RadialGradient, SmartLabelSettings } from '../../common/model/base';import { DataManager, Query, DataUtil } from '@syncfusion/ej2-data';import { Chart } from '../chart';import { Axis, Column, Row } from '../axis/axis';import { Data } from '../../common/model/data';import { Offset } from '../../common/model/base';import { ISeriesRenderEventArgs } from '../../chart/model/chart-interface';import { seriesRender } from '../../common/model/constants';import { Alignment, EmptyPointMode, LabelPosition, LegendShape, SeriesCategories, ShapeType } from '../../common/utils/enum';import { BoxPlotMode, Segment } from '../utils/enum';import { getVisiblePoints, setRange, findClipRect, applyGradientsToSeries, withInBounds } from '../../common/utils/helper';import { Browser } from '@syncfusion/ej2-base';import { StockSeries } from '../../stock-chart/index';import { CartesianAxisLayoutPanel } from '../axis/cartesian-panel';
+import { Property, ChildProperty, Complex, Collection, DateFormatOptions, getValue, animationMode } from '@syncfusion/ej2-base';import { isNullOrUndefined, extend } from '@syncfusion/ej2-base';import { StackValues, RectOption, ControlPoints, PolarArc, appendChildElement, appendClipElement, getElement } from '../../common/utils/helper';import { firstToLowerCase, ChartLocation, CircleOption, IHistogramValues, getColorByValue} from '../../common/utils/helper';import { Rect, SvgRenderer, CanvasRenderer, Size } from '@syncfusion/ej2-svg-base';import { ChartSeriesType, ChartShape, SeriesValueType, SplineType, StepPosition } from '../utils/enum';import { ChartDrawType, DataLabelIntersectAction } from '../utils/enum';import { BorderModel, FontModel, MarginModel, AnimationModel, OffsetModel, DragSettingsModel, EmptyPointSettingsModel, ConnectorModel, CornerRadiusModel, AccessibilityModel, SeriesAccessibilityModel, LinearGradientModel, RadialGradientModel, SmartLabelSettingsModel } from '../../common/model/base-model';import { ErrorBarType, ErrorBarDirection, ErrorBarMode, TrendlineTypes } from '../utils/enum';import { Border, Font, Margin, Animation, DragSettings, EmptyPointSettings, Connector, CornerRadius, Accessibility, SeriesAccessibility, LinearGradient, RadialGradient, SmartLabelSettings } from '../../common/model/base';import { DataManager, Query, DataUtil } from '@syncfusion/ej2-data';import { Chart } from '../chart';import { Axis, Column, Row } from '../axis/axis';import { Data } from '../../common/model/data';import { Offset } from '../../common/model/base';import { ISeriesRenderEventArgs } from '../../chart/model/chart-interface';import { seriesRender } from '../../common/model/constants';import { Alignment, EmptyPointMode, LabelPosition, LegendShape, SeriesCategories, ShapeType } from '../../common/utils/enum';import { BoxPlotMode, Segment } from '../utils/enum';import { isNullXDropped, isNullXShown, getAccessibilityX, getVisiblePoints, setRange, findClipRect, applyGradientsToSeries, withInBounds } from '../../common/utils/helper';import { Browser } from '@syncfusion/ej2-base';import { StockSeries } from '../../stock-chart/index';import { CartesianAxisLayoutPanel } from '../axis/cartesian-panel';import { BoostSeriesData } from '../boost/boost-interface';import { isColumnData, getDataLength, columnsToRows, appendColumnRow, removeColumnRow } from '../utils/column-data';
 
 /**
  * Interface for a class LastValueLabelSettings
@@ -403,41 +403,41 @@ export interface MarkerSettingsModel {
 export interface ParetoOptionsModel {
 
     /**
-     * The fill color of the Pareto line, which accepts values in hex or rgba as valid CSS color strings.
+     * The fill color of the Pareto line, which accepts values in hex or rgba as valid CSS color strings.
      * By default, a color based on the theme is used.
-     *
-     * @default null
-     */
+     *
+     * @default null
+     */
 
     fill?: string;
 
     /**
-     * The `width` property controls the thickness of the line for the Pareto series, affecting its visual weight on the chart.
-     *
-     * @default 1
-     */
+     * The `width` property controls the thickness of the line for the Pareto series, affecting its visual weight on the chart.
+     *
+     * @default 1
+     */
 
     width?: number;
 
     /**
-     * Sets the pattern of dashes and gaps for the stroke of the Pareto line series.
-     *
-     * @default '0'
-     */
+     * Sets the pattern of dashes and gaps for the stroke of the Pareto line series.
+     *
+     * @default '0'
+     */
 
     dashArray?: string;
 
     /**
-     * Options for displaying and customizing markers for individual points in a Pareto line.
-     */
+     * Options for displaying and customizing markers for individual points in a Pareto line.
+     */
 
     marker?: MarkerSettingsModel;
 
     /**
      * By default, the axis for the Pareto line is displayed, but this can be disabled using the `showAxis` property.
-     *
-     * @default true
-     */
+     *
+     * @default true
+     */
 
     showAxis?: boolean;
 
@@ -445,6 +445,7 @@ export interface ParetoOptionsModel {
 
 /**
  * Interface for a class Points
+ * @private
  */
 export interface PointsModel {
 
@@ -973,31 +974,46 @@ export interface SeriesBaseModel {
     dashArray?: string;
 
     /**
-     * Specifies the data source for the series. It can be an array of JSON objects, or an instance of DataManager.
+     * Specifies the data source for the series. It can be an array of JSON objects, an instance of DataManager,
+     * or a column data source: an object whose properties are arrays of equal length, ideally typed arrays such as
+     * `Float64Array`. Column data avoids one object per data point and is the fastest input for large data,
+     * especially with the `Boost` module. The mapping names (`xName`, `yName`, `high`, `low`, `open`, `close`,
+     * `volume`, `size`, `pointColorMapping`, `tooltipMappingName`) refer to the column names. NaN marks an empty point.
+     * ```typescript
+     * let chart: Chart = new Chart({
+     *   series: [{
+     *        type: 'Line',
+     *        dataSource: { time: new Float64Array([1, 2, 3]), value: new Float64Array([10, 20, 15]) },
+     *        xName: 'time',
+     *        yName: 'value'
+     *    }]
+     * });
+     * chart.appendTo('#Chart');
+     * ```
      * ```html
-     * <div id='Chart'></div>
-     * ```
-     * ```typescript
-     * let dataManager: DataManager = new DataManager({
+     * <div id='Chart'></div>
+     * ```
+     * ```typescript
+     * let dataManager: DataManager = new DataManager({
      *    url: 'https://services.syncfusion.com/js/production/api/orders'
-     * });
-     * let query: Query = new Query().take(5);
-     * let chart: Chart = new Chart({
-     * ...
-     *   series: [{
+     * });
+     * let query: Query = new Query().take(5);
+     * let chart: Chart = new Chart({
+     * ...
+     *   series: [{
      *        type: 'Column',
      *        dataSource: dataManager,
      *        xName: 'CustomerID',
      *        yName: 'Freight',
-     *        query: query
-     *    }],
-     * ...
-     * });
-     * chart.appendTo('#Chart');
-     * ```
-     *
-     * @default ''
-     */
+     *        query: query
+     *    }],
+     * ...
+     * });
+     * chart.appendTo('#Chart');
+     * ```
+     *
+     * @default ''
+     */
 
     dataSource?: Object | DataManager;
 
@@ -1220,8 +1236,8 @@ export interface SeriesModel extends SeriesBaseModel{
     marker?: MarkerSettingsModel;
 
     /**
-     * Options for customizing the Pareto line series, including its appearance and behavior in the chart.
-     */
+     * Options for customizing the Pareto line series, including its appearance and behavior in the chart.
+     */
     paretoOptions?: ParetoOptionsModel;
 
     /**
@@ -1257,6 +1273,14 @@ export interface SeriesModel extends SeriesBaseModel{
      * @default true
      */
     enableTooltip?: boolean;
+
+    /**
+     * Number of points at which the series is rendered with WebGL when the Boost module is injected.
+     * Set to 0 to disable boost for the series.
+     *
+     * @default 5000
+     */
+    boostThreshold?: number;
 
     /**
      * Enables or disables the display of tooltips for the nearest data point to the cursor for series.
@@ -1485,9 +1509,9 @@ export interface SeriesModel extends SeriesBaseModel{
 
     /**
      * The `step` property can be used to change the position of the steps in step line, step area, and step range area chart types.
-     * * Left: Steps start from the left side of the 2nd point.
-     * * Center: Steps start between the data points.
-     * * Right: Steps start from the right side of the 1st point. 
+     * * Left: Steps start from the left side of the 2nd point.
+     * * Center: Steps start between the data points.
+     * * Right: Steps start from the right side of the 1st point.
      *
      * @default 'Left'
      */
@@ -1541,10 +1565,11 @@ export interface SeriesModel extends SeriesBaseModel{
      * Sets the data source with the provided data.
      *
      * @function setData
-     * @param {Object[]} data - An array of objects representing the data points.
+     * @param {Object[] | Object} newData - An array of objects representing the data points, or a column data source
+     * such as `{ x: Float64Array, y: Float64Array }`. Column data replaces the data without animation.
      * @param {number} duration - The duration for the animation.
      * @returns {void}
      */
-    setData?(data: Object[], duration?: number) : void
+    setData?(newData: Object[] | Object, duration?: number) : void
 
 }

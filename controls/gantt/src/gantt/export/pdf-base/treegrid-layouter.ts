@@ -1,6 +1,8 @@
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
-import { PdfBorders, PdfTreeGridColumn, PdfTreeGridRow, PdfTreeGridCell, TemporaryDictionary } from './index';
+import { PdfTreeGridColumn, PdfTreeGridRow, PdfTreeGridCell } from './index';
 import { PdfTreeGrid } from '../pdf-treegrid';
+import { PdfBorders } from './pdf-borders';
+import { TemporaryDictionary } from './dictionary';
 import { PdfHorizontalOverflowType } from '../../base/interface';
 import {
     ElementLayouter, PdfLayoutResult, PdfLayoutFormat, SizeF, PdfPage, PointF, PdfGraphics,
@@ -165,13 +167,13 @@ export class PdfTreeGridLayouter extends ElementLayouter {
                         rowResult = this.drawRow(row);
                         totalHeight = totalHeight + row.height;
                         this.updateCollection(this.currentPage, totalDetail, rowDetails, j, row.height, pageNumber, 1);
-                    } else if (!this.treegrid.allowRowBreakAcrossPages && i < length) {
+                    } else if (!this.treegrid.allowRowBreakAcrossPages && i < rowsCount) {
                         this.currentPage = this.getNextPageFormat(format);
                         if (this.treegrid.enableHeader) {
                             this.drawHeader();
                         }
                         break;
-                    } else if (i >= length) {
+                    } else if (i >= rowsCount) {
                         break;
                     }
                 }
@@ -196,7 +198,12 @@ export class PdfTreeGridLayouter extends ElementLayouter {
         totalDetail.push({ height: totalHeight, pageNumber: pageNumber });
         const groupedHeights: Record<number, number[]> = {};
         if (rowDetails.length > 0) {
-            this.headerHeight = rowDetails[0].height;
+            const headerRows: number = this.treegrid.headerRowCount > 0 ? this.treegrid.headerRowCount : 1;
+            let headerHeightSum: number = 0;
+            for (let i: number = 0; i < headerRows && i < rowDetails.length; i++) {
+                headerHeightSum += rowDetails[i as number].height;
+            }
+            this.headerHeight = headerHeightSum;
         }
         rowDetails.forEach((row: any) => {
             if (!groupedHeights[row.pageNumber]) {
@@ -223,11 +230,9 @@ export class PdfTreeGridLayouter extends ElementLayouter {
             this.drawHeader();
         }
         this.startLocation.y = this.currentBounds.y;
-        if (format.paginateBounds === new RectangleF(0, 0, 0, 0)) {
+        if (format.paginateBounds.x === 0 && format.paginateBounds.y === 0 &&
+            format.paginateBounds.width === 0 && format.paginateBounds.height === 0) {
             this.currentBounds.x += this.startLocation.x;
-        } else {
-            const currentBoundsx: any = this.currentBounds.x;
-            this.currentBounds.x = currentBoundsx;
         }
         if (this.currentBounds.x === PdfBorders.default.left.width / 2) {
             this.currentBounds.y += this.startLocation.x;
@@ -240,14 +245,19 @@ export class PdfTreeGridLayouter extends ElementLayouter {
 
     private checkBounds(format: PdfTreeGridLayoutFormat): void {
         const location: PointF = new PointF(PdfBorders.default.right.width / 2, PdfBorders.default.top.width / 2);
-        if (format.paginateBounds === new RectangleF(0, 0, 0, 0) && this.startLocation === location) {
+        if (format.paginateBounds.x === 0 && format.paginateBounds.y === 0 &&
+            format.paginateBounds.width === 0 && format.paginateBounds.height === 0 &&
+            this.startLocation === location) {
             this.currentBounds.x += this.startLocation.x;
             this.currentBounds.y += this.startLocation.y;
         }
     }
 
     private drawHeader(): void {
-        this.drawRow(this.treegrid.rows.getRow(0));
+        const headerRows: number = this.treegrid.headerRowCount > 0 ? this.treegrid.headerRowCount : 1;
+        for (let i: number = 0; i < headerRows; i++) {
+            this.drawRow(this.treegrid.rows.getRow(i));
+        }
     }
 
     private reArrangePages(layoutPages: TemporaryDictionary<PdfPage, number[]>): void {
@@ -358,19 +368,27 @@ export class PdfTreeGridLayouter extends ElementLayouter {
                     }
                     let size: SizeF = new SizeF(column.width, height);
                     if (cell.columnSpan > 1) {
-                        size = new SizeF(cell.width, height);
-                        i += cell.columnSpan;
+                        const cellWidth: number = cell.getCellWidth;
+                        size = new SizeF(cellWidth, height);
+                        i += cell.columnSpan - 1;
+                    }
+                    if (cell.rowSpan > 1) {
+                        size = new SizeF(size.width, height * cell.rowSpan);
                     }
                     if (!this.checkIfDefaultFormat(column.format) && this.checkIfDefaultFormat(cell.style.format)) {
                         cell.style.format = column.format;
                     }
-                    cell.draw(this.currentGraphics, new RectangleF(location, size), cancelSpans, leftAdjustment);
+                    if (!cell.isRowMergeContinue) {
+                        cell.draw(this.currentGraphics, new RectangleF(location, size), cancelSpans, leftAdjustment);
+                    }
                     /* eslint-disable-next-line */
                     if (row.treegrid.style.allowHorizontalOverflow && (cell.columnSpan > this.cellEndIndex || i + cell.columnSpan > this.cellEndIndex + 1) && this.cellEndIndex < row.cells.count - 1) {
                         row.rowOverflowIndex = this.cellEndIndex;
                     }
-                    location.x += column.width;
+                    location.x += cell.columnSpan > 1 ? cell.getCellWidth : column.width;
                     leftAdjustment = 0;
+                } else if (cell.isRowMergeContinue) {
+                    location.x += column.width;
                 }
             }
             this.currentBounds.y += height;
@@ -419,7 +437,7 @@ export class PdfTreeGridLayouter extends ElementLayouter {
             }
             cell.draw(this.currentGraphics, new RectangleF(location, size), cancelSpans, leftAdjustment);
             result.isFinish = (!result.isFinish) ? result.isFinish : cell.finishedDrawingCell;
-            location.x += column.width;
+            location.x += cell.columnSpan > 1 ? cell.getCellWidth : column.width;
             leftAdjustment = 0;
             this.currentBounds.y += this.treegridHeight > 0 ? this.treegridHeight : height;
             result.bounds = new RectangleF(new PointF(result.bounds.x, result.bounds.y), new SizeF(location.x, location.y));

@@ -2,15 +2,7 @@
 
 ## [Unreleased]
 
-## 35.1.41 (2026-10-20)
-
-### Switch
-
-#### Bug Fixes
-
-- `#I874010`- Resolved the issue where the Switch component's visual state changed unexpectedly while inspecting elements in the browser developer tools.
-
-## 35.1.37 (2026-09-29)
+## 36.1.28 (2026-12-17)
 
 ### Chip
 

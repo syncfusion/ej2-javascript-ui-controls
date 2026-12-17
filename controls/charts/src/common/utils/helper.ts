@@ -4,7 +4,7 @@ import { createElement, remove } from '@syncfusion/ej2-base';
 import { Index } from '../../common/model/base';
 import { TextAttributes } from '@syncfusion/ej2-svg-base';
 import { PathAttributes, RectAttributes, CircleAttributes, SVGCanvasAttributes, BaseAttibutes } from '@syncfusion/ej2-svg-base';
-import { FontModel, BorderModel, MarginModel, GradientColorStopModel, LinearGradientModel, RadialGradientModel } from '../model/base-model';
+import { FontModel, BorderModel, MarginModel, GradientColorStopModel, LinearGradientModel, RadialGradientModel, EmptyPointSettingsModel } from '../model/base-model';
 import { VisibleLabels } from '../../chart/axis/axis';
 import { Series, Points } from '../../chart/series/chart-series';
 import { Axis } from '../../chart/axis/axis';
@@ -25,7 +25,7 @@ import { Chart3D } from '../../chart3d';
 import { Chart3DAxis } from '../../chart3d/axis/axis';
 import { Chart3DPoint, Chart3DSeries } from '../../chart3d/series/chart-series';
 import { CircularChart3D } from '../../circularchart3d';
-import { VisibleRangeModel } from '../model/interface';
+import { VisibleRangeModel, ResolvedAxisBreak, AxisBreakLayout, AxisBreakSegment } from '../model/interface';
 import { ScrollBar } from '../scrollbar/scrollbar';
 import { Sankey } from '../../sankey/sankey';
 
@@ -74,6 +74,48 @@ export function isBreakLabel(label: string): boolean {
 }
 
 /**
+ * Checks whether null or undefined X values are shown with a text label for the given series.
+ *
+ * @param {Series | Chart3DSeries} series - The series to check.
+ * @returns {boolean} - True when the series uses a Category axis and `emptyPointSettings.xValueMode` is `Show`.
+ * @private
+ */
+export function isNullXShown(series: Series | Chart3DSeries): boolean {
+    const settings: EmptyPointSettingsModel = series && (series as Series).emptyPointSettings;
+    return !!settings && settings.xValueMode === 'Show' && !!series.xAxis && series.xAxis.valueType === 'Category';
+}
+
+/**
+ * Gets the X value used in accessibility text (aria-label and accessibility description) of a point.
+ * For a null or undefined X value with `xValueMode` as `Show`, it returns `xValueText`, or the actual
+ * state ("null" / "undefined") when `xValueText` is empty. Otherwise the point X value is returned unchanged.
+ *
+ * @param {Points} point - The point whose X value is announced.
+ * @param {Series | Chart3DSeries} series - The series of the point.
+ * @returns {Object} - The X value to be used in the accessibility text.
+ * @private
+ */
+export function getAccessibilityX(point: Points, series: Series | Chart3DSeries): Object {
+    if (point && isNullOrUndefined(point.x) && isNullXShown(series)) {
+        const text: string = (series as Series).emptyPointSettings.xValueText;
+        return text ? text : String(point.x);
+    }
+    return point ? point.x : undefined;
+}
+
+/**
+ * Checks whether null or undefined X values are dropped, without reserving a category, for the given series.
+ *
+ * @param {Series | Chart3DSeries} series - The series to check.
+ * @returns {boolean} - True when the series uses a Category axis and `emptyPointSettings.xValueMode` is `Drop`.
+ * @private
+ */
+export function isNullXDropped(series: Series | Chart3DSeries): boolean {
+    const settings: { xValueMode?: string } = series && (series as Series).emptyPointSettings;
+    return !!settings && settings.xValueMode === 'Drop' && !!series.xAxis && series.xAxis.valueType === 'Category';
+}
+
+/**
  * Retrieves the visible data points from a series.
  *
  * @param {Series | Chart3DSeries} series - The series to retrieve the visible data points.
@@ -102,7 +144,7 @@ export function getVisiblePoints(series: Series | Chart3DSeries, readOnly?: bool
     let pointIndex: number = 0;
     for (let i: number = 0; i < points.length; i++) {
         tempPoint = points[i as number];
-        if (isNullOrUndefined(tempPoint.x)) {
+        if (isNullOrUndefined(tempPoint.x) && !isNullXShown(series)) {
             continue;
         } else {
             tempPoint.index = pointIndex++;
@@ -369,6 +411,13 @@ export function logWithIn(value: number, axis: Axis): number {
  * @private
  */
 export function withInRange(previousPoint: Points, currentPoint: Points, nextPoint: Points, series: Series): boolean {
+    if (((series.xAxis.resolvedBreaks && series.xAxis.resolvedBreaks.length) ||
+        (series.yAxis.resolvedBreaks && series.yAxis.resolvedBreaks.length)) && !/Line|Area|Spline/.test(series.type)) {
+        // Rectangles, scatter and bubble points that lie inside a break are not drawn. Lines and areas keep the point to stay connected.
+        if (isPointInBreak(currentPoint, series, !/Column|Bar|Candle|Hilo|BoxAndWhisker|Waterfall/.test(series.type))) {
+            return false;
+        }
+    }
     if (series.chart.zoomModule && series.chart.zoomSettings.enableAnimation) {
         return true;
     }
@@ -628,12 +677,272 @@ export function valueToCoefficient(value: number, axis: Axis): number {
     let result: number;
     if (range.delta === 0) {
         result = 0.5;
+    } else if (axis.resolvedBreaks && axis.resolvedBreaks.length) {
+        result = breakValueToCoefficient(value, axis);
     } else {
         result = (value - <number>range.min) / range.delta;
     }
     const isInverse: boolean = axis.isChart ? axis.isAxisInverse : axis.isInversed;
     return isInverse ? (1 - result) : result;
 
+}
+/**
+ * Gets the pixel layout of an axis that has resolved breaks. The layout is cached for the current axis length.
+ *
+ * @param {Axis} axis - The axis that has resolved breaks.
+ * @returns {AxisBreakLayout} - The layout of the visible segments.
+ * @private
+ */
+export function getBreakLayout(axis: Axis): AxisBreakLayout {
+    const length: number = axis.orientation === 'Horizontal' ? axis.rect.width : axis.rect.height;
+    const cached: AxisBreakLayout = axis.breakLayout;
+    if (cached && cached.length === length && cached.segments.length === axis.resolvedBreaks.length + 1) {
+        return cached;
+    }
+    const breaks: ResolvedAxisBreak[] = axis.resolvedBreaks;
+    const count: number = breaks.length;
+    const minSegment: number = 20;
+    const ranges: number[] = [];
+    let previous: number = axis.visibleRange.min;
+    let totalGap: number = 0;
+    let totalRange: number = 0;
+    for (const item of breaks) {
+        ranges.push(item.start - previous);
+        previous = item.end;
+        totalGap += Math.max(item.gap, 0);
+    }
+    ranges.push(axis.visibleRange.max - previous);
+    for (const range of ranges) {
+        totalRange += range;
+    }
+    const gapLimit: number = Math.max(0, length - (count + 1) * minSegment);
+    const gapScale: number = totalGap > gapLimit && totalGap > 0 ? gapLimit / totalGap : 1;
+    const gaps: number[] = breaks.map((item: ResolvedAxisBreak) => Math.max(item.gap, 0) * gapScale);
+    const visibleLength: number = Math.max(length - totalGap * gapScale, 0);
+    // Distribute the visible length by value range, keeping every non-empty segment at least minSegment px.
+    const lengths: number[] = ranges.map(() => 0);
+    const fixed: boolean[] = ranges.map(() => false);
+    let remaining: number = visibleLength;
+    let remainingRange: number = totalRange;
+    for (let pass: number = 0; pass <= count; pass++) {
+        let changed: boolean = false;
+        for (let i: number = 0; i <= count; i++) {
+            if (fixed[i as number] || ranges[i as number] <= 0) {
+                continue;
+            }
+            const size: number = remainingRange > 0 ? remaining * ranges[i as number] / remainingRange : 0;
+            if (size < minSegment && remaining >= minSegment) {
+                lengths[i as number] = minSegment;
+                fixed[i as number] = true;
+                remaining -= minSegment;
+                remainingRange -= ranges[i as number];
+                changed = true;
+                break;
+            }
+        }
+        if (!changed) {
+            break;
+        }
+    }
+    for (let i: number = 0; i <= count; i++) {
+        if (!fixed[i as number]) {
+            lengths[i as number] = ranges[i as number] > 0 && remainingRange > 0 ? remaining * ranges[i as number] / remainingRange : 0;
+        }
+    }
+    const segments: AxisBreakSegment[] = [];
+    let offset: number = 0;
+    let segmentMin: number = axis.visibleRange.min;
+    for (let i: number = 0; i <= count; i++) {
+        const segmentMax: number = i < count ? breaks[i as number].start : axis.visibleRange.max;
+        segments.push({ min: segmentMin, max: segmentMax, start: offset, end: offset + lengths[i as number] });
+        offset += lengths[i as number] + (i < count ? gaps[i as number] : 0);
+        segmentMin = i < count ? breaks[i as number].end : segmentMin;
+    }
+    axis.breakLayout = { length: length, segments: segments, gaps: gaps };
+    return axis.breakLayout;
+}
+/**
+ * Converts a value to a coefficient (0 to 1, from the axis minimum) on an axis that has breaks.
+ * Values inside a break return NaN.
+ *
+ * @param {number} value - The axis value.
+ * @param {Axis} axis - The axis that has resolved breaks.
+ * @returns {number} - The coefficient, before axis inversion is applied.
+ * @private
+ */
+export function breakValueToCoefficient(value: number, axis: Axis): number {
+    const layout: AxisBreakLayout = getBreakLayout(axis);
+    const segments: AxisBreakSegment[] = layout.segments;
+    if (layout.length <= 0) {
+        return (value - axis.visibleRange.min) / axis.visibleRange.delta;
+    }
+    let segment: AxisBreakSegment;
+    if (value < segments[0].min) {
+        segment = segments[0];
+    } else if (value > segments[segments.length - 1].max) {
+        segment = segments[segments.length - 1];
+    } else {
+        let low: number = 0;
+        let high: number = segments.length - 1;
+        while (low <= high) {
+            const middle: number = (low + high) >> 1;
+            if (value < segments[middle as number].min) {
+                high = middle - 1;
+            } else if (value > segments[middle as number].max) {
+                low = middle + 1;
+            } else {
+                segment = segments[middle as number];
+                break;
+            }
+        }
+        if (!segment) {
+            return NaN;
+        }
+    }
+    const range: number = segment.max - segment.min;
+    if (range <= 0) {
+        return segment.start / layout.length;
+    }
+    return (segment.start + (value - segment.min) / range * (segment.end - segment.start)) / layout.length;
+}
+/**
+ * Converts a coefficient (0 to 1, from the axis minimum) to an axis value on an axis that has breaks.
+ * A coefficient inside a gap snaps to the nearest segment edge.
+ *
+ * @param {number} coefficient - The coefficient, before axis inversion is applied.
+ * @param {Axis} axis - The axis that has resolved breaks.
+ * @returns {number} - The axis value.
+ * @private
+ */
+export function breakCoefficientToValue(coefficient: number, axis: Axis): number {
+    const layout: AxisBreakLayout = getBreakLayout(axis);
+    const segments: AxisBreakSegment[] = layout.segments;
+    if (layout.length <= 0) {
+        return coefficient * axis.visibleRange.delta + axis.visibleRange.min;
+    }
+    const pixel: number = coefficient * layout.length;
+    for (let i: number = 0; i < segments.length; i++) {
+        const segment: AxisBreakSegment = segments[i as number];
+        if (pixel <= segment.end || i === segments.length - 1) {
+            if (pixel < segment.start && i > 0) {
+                const previous: AxisBreakSegment = segments[i - 1];
+                return (pixel - previous.end) <= (segment.start - pixel) ? previous.max : segment.min;
+            }
+            const length: number = segment.end - segment.start;
+            return length <= 0 ? segment.min : segment.min + (pixel - segment.start) / length * (segment.max - segment.min);
+        }
+    }
+    return axis.visibleRange.max;
+}
+/**
+ * Checks whether a value lies strictly inside a resolved break of the axis.
+ *
+ * @param {number} value - The axis value (log value for logarithmic axes).
+ * @param {Axis} axis - The axis.
+ * @returns {boolean} - True when the value is hidden by a break.
+ * @private
+ */
+export function isInsideBreak(value: number, axis: Axis): boolean {
+    const breaks: ResolvedAxisBreak[] = axis.resolvedBreaks;
+    if (!breaks || !breaks.length) {
+        return false;
+    }
+    for (const item of breaks) {
+        if (value > item.start && value < item.end) {
+            return true;
+        }
+        if (value <= item.start) {
+            break;
+        }
+    }
+    return false;
+}
+/**
+ * Checks whether the anchor of a point lies inside a break of its axes. Such a point has no marker, data label or tooltip.
+ *
+ * @param {Points} point - The point.
+ * @param {Series} series - The series of the point.
+ * @param {boolean} checkValue - Whether the y value is checked as well as the x value.
+ * @returns {boolean} - True when the point is hidden by a break.
+ * @private
+ */
+export function isPointInBreak(point: Points, series: Series, checkValue: boolean = true): boolean {
+    const xAxis: Axis = series.xAxis;
+    const yAxis: Axis = series.yAxis;
+    if (!xAxis || !yAxis || !((xAxis.resolvedBreaks && xAxis.resolvedBreaks.length) ||
+        (yAxis.resolvedBreaks && yAxis.resolvedBreaks.length))) {
+        return false;
+    }
+    return isInsideBreak(logWithIn(point.xValue, xAxis), xAxis) ||
+        (checkValue && !isNullOrUndefined(point.yValue) && isInsideBreak(logWithIn(point.yValue, yAxis), yAxis));
+}
+/**
+ * Moves a value that lies inside a break to the nearest edge of that break.
+ *
+ * @param {number} value - The axis value.
+ * @param {Axis} axis - The axis.
+ * @returns {number} - The value, snapped out of any break.
+ * @private
+ */
+export function snapOutOfBreak(value: number, axis: Axis): number {
+    const breaks: ResolvedAxisBreak[] = axis.resolvedBreaks;
+    if (breaks) {
+        for (const item of breaks) {
+            if (value > item.start && value < item.end) {
+                return (value - item.start) <= (item.end - value) ? item.start : item.end;
+            }
+        }
+    }
+    return value;
+}
+/**
+ * Trims a value range so that neither end lies inside a break. A range that lies entirely inside one break collapses to a single value.
+ *
+ * @param {number} start - The range start.
+ * @param {number} end - The range end.
+ * @param {Axis} axis - The axis.
+ * @returns {number[]} - The trimmed start and end, and true (1) when the whole range is hidden by a single break.
+ * @private
+ */
+export function trimRangeToSegments(start: number, end: number, axis: Axis): number[] {
+    const breaks: ResolvedAxisBreak[] = axis.resolvedBreaks;
+    let hidden: number = 0;
+    if (breaks) {
+        for (const item of breaks) {
+            if (start >= item.start && end <= item.end) {
+                hidden = 1;
+            }
+            if (start > item.start && start < item.end) {
+                start = item.end;
+            }
+            if (end > item.start && end < item.end) {
+                end = item.start;
+            }
+        }
+    }
+    return [start, end, hidden];
+}
+/**
+ * Checks whether a pixel offset (measured from the axis start in drawing direction) lies inside a gap.
+ *
+ * @param {number} offset - The pixel offset from the left (horizontal axis) or top (vertical axis) of the axis rect.
+ * @param {Axis} axis - The axis.
+ * @returns {boolean} - True when the offset lies inside a gap.
+ * @private
+ */
+export function isInBreakGap(offset: number, axis: Axis): boolean {
+    if (!axis.resolvedBreaks || !axis.resolvedBreaks.length) {
+        return false;
+    }
+    const layout: AxisBreakLayout = getBreakLayout(axis);
+    const isHorizontal: boolean = axis.orientation === 'Horizontal';
+    const fromMin: number = (isHorizontal !== !!axis.isAxisInverse) ? offset : layout.length - offset;
+    for (let i: number = 0; i < layout.gaps.length; i++) {
+        if (layout.gaps[i as number] > 0 && fromMin > layout.segments[i as number].end && fromMin < layout.segments[i + 1].start) {
+            return true;
+        }
+    }
+    return false;
 }
 /**
  * Transforms a point to its visible position based on the axes range and inversion.
@@ -998,6 +1307,9 @@ export function withInBounds(x: number, y: number, bounds: Rect, width: number =
  */
 export function getValueXByPoint(value: number, size: number, axis: Axis): number {
     const actualValue: number = !axis.isAxisInverse ? value / size : (1 - (value / size));
+    if (axis.resolvedBreaks && axis.resolvedBreaks.length) {
+        return breakCoefficientToValue(actualValue, axis);
+    }
     return actualValue * (axis.visibleRange.delta) + axis.visibleRange.min;
 }
 /**
@@ -1010,6 +1322,9 @@ export function getValueXByPoint(value: number, size: number, axis: Axis): numbe
  */
 export function getValueYByPoint(value: number, size: number, axis: Axis): number {
     const actualValue: number = axis.isAxisInverse ? value / size : (1 - (value / size));
+    if (axis.resolvedBreaks && axis.resolvedBreaks.length) {
+        return breakCoefficientToValue(actualValue, axis);
+    }
     return actualValue * (axis.visibleRange.delta) + axis.visibleRange.min;
 }
 /**
@@ -1471,11 +1786,12 @@ export function appendClipElement(
     );
     if (clipElement) {
         const def: Element = renderer.createDefs();
-        def.appendChild(clipElement);
-        return def;
-    } else {
-        return renderer[clipPath as string](options);
+        if (def) {
+            def.appendChild(clipElement);
+            return def;
+        }
     }
+    return renderer[clipPath as string](options);
 }
 
 /**
@@ -1492,6 +1808,9 @@ export function triggerLabelRender(
     chart: Chart | RangeNavigator | Chart3D, tempInterval: number, text: string, labelStyle: FontModel,
     axis: Axis | Chart3DAxis
 ): void {
+    if ((axis as Axis).resolvedBreaks && isInsideBreak(tempInterval, axis as Axis)) {
+        return;
+    }
     const argsData: IAxisLabelRenderEventArgs = {
         cancel: false, name: axisLabelRender, axis: axis as Axis,
         text: text, value: tempInterval, labelStyle: labelStyle
@@ -2008,6 +2327,12 @@ export function getPoint(x: number, y: number, xAxis: Axis, yAxis: Axis, isInver
     y = ((yAxis.valueType === 'Logarithmic') ?
         logBase(((y > 0) ? y : Math.pow(yAxis.logBase, yAxis.visibleRange.min)), yAxis.logBase) : y);
 
+    if (xAxis.resolvedBreaks && xAxis.resolvedBreaks.length) {
+        x = snapOutOfBreak(x, xAxis);
+    }
+    if (yAxis.resolvedBreaks && yAxis.resolvedBreaks.length) {
+        y = snapOutOfBreak(y, yAxis);
+    }
     x = valueToCoefficient(x, xAxis);
     y = valueToCoefficient(y, yAxis);
 
@@ -2073,6 +2398,9 @@ export function appendChildElement(
 ): void {
     if (isCanvas) {
         return null;
+    }
+    if (!parent) {
+        return;
     }
     const existChild: HTMLElement = scatterElement ? null : parent.querySelector('#' + childElement.id);
     const element: HTMLElement = <HTMLElement>(existChild || (redraw ? getElement(childElement.id) : null));
@@ -2911,7 +3239,17 @@ export function createSvg(chart: Chart | AccumulationChart | RangeNavigator | Ch
     chart.renderer = (chart as Chart).enableCanvas ? (chart as Chart).canvasRender : new SvgRenderer(chart.element.id);
     calculateSize(chart);
     if ((chart as Chart).stockChart && chart.getModuleName() === 'chart') {
-        chart.svgObject = (chart as Chart).stockChart.chartObject;
+        if ((chart as Chart).enableCanvas) {
+            // A Stock Chart renders through its own SVG, so its canvas context is not created
+            // above. The export path still draws on the canvas, so create it here.
+            chart.svgObject = (chart.renderer as CanvasRenderer).createCanvas({
+                id: chart.element.id + '_canvas',
+                width: chart.availableSize.width,
+                height: chart.availableSize.height
+            });
+        } else {
+            chart.svgObject = (chart as Chart).stockChart.chartObject;
+        }
     } else if ((chart as RangeNavigator).stockChart && chart.getModuleName() === 'rangeNavigator' && (chart as RangeNavigator).stockChart.selectorObject) {
         chart.svgObject = (chart as RangeNavigator).stockChart.selectorObject;
     } else {

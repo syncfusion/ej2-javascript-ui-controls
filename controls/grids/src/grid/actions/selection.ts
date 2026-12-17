@@ -503,98 +503,18 @@ export class Selection implements IAction {
         this.selectRowsWithCallback(rowIndexes);
     }
 
-    private selectRowsWithCallback(
-        rowIndexes: number[], onSelectionCommitted?: () => void, preservePersistedSelection: boolean = false): void {
-        const gObj: IGrid = this.parent;
-        let selectableRowIndex: number[] = [...rowIndexes];
-        const rowIndex: number = !this.isSingleSel() ? rowIndexes[0] : rowIndexes[rowIndexes.length - 1];
-        this.isMultiSelection = true;
-        const selectedRows: Element[] = [];
-        const foreignKeyData: Object[] = [];
-        const can: string = 'cancel';
-        const selectedData: Object[] = [];
-        if (!this.isRowType() || this.isEditing()) {
-            return;
-        }
-        if (this.parent.pinnedTopRecords.length) {
-            const indexesToAdd: number[] = this.selectPinnedRowIndexes(rowIndexes);
-            rowIndexes = indexesToAdd.concat(rowIndexes);
-            selectableRowIndex = rowIndexes.slice();
-        }
-        this.selectedDataUpdate(selectedData, foreignKeyData, selectedRows, rowIndexes, selectableRowIndex);
-        this.activeTarget();
-        const args: Object = {
-            cancel: false,
-            rowIndexes: selectableRowIndex, row: selectedRows, rowIndex: rowIndex, target: this.actualTarget,
-            prevRow: gObj.getRows()[this.prevRowIndex], previousRowIndex: this.prevRowIndex,
-            isInteracted: this.isInteracted, isCtrlPressed: this.actualCtrlKeyPressed, isShiftPressed: this.isMultiShiftRequest,
-            data: selectedData, isHeaderCheckboxClicked: this.isHeaderCheckboxClicked, foreignKeyData: foreignKeyData
-        };
-        this.parent.trigger(events.rowSelecting, this.fDataUpdate(args), (args: Object) => {
-            if (!isNullOrUndefined(args) && args[`${can}`] === true) {
-                this.disableInteracted();
-                return;
-            }
-            if (!(this.selectionSettings.persistSelection && gObj.allowRowDragAndDrop && this.isDragged)) {
-                this.clearRow(preservePersistedSelection);
-            }
-            this.selectRowIndex(selectableRowIndex.slice(-1)[0]);
-            const selectRowFn: Function = (index: number, preventFocus?: boolean) => {
-                this.updateRowSelection(gObj.getRowByIndex(index), index, preventFocus);
-                this.updateRowProps(rowIndex);
-            };
-            if (!this.isSingleSel()) {
-                for (const rowIdx of selectableRowIndex) {
-                    selectRowFn(rowIdx, gObj.enableVirtualization || gObj.isRowDomVirtualization() ? true : false);
-                }
-            } else {
-                selectRowFn(rowIndex);
-            }
-            if (this.checkVirtualCheckBox() && !this.parent.isPersistSelection) {
-                if (selectableRowIndex.length === this.totalRecordsCount) {
-                    this.virtualSelectedData = this.virtualCheckBoxData().slice();
-                    this.selectedRowIndexes = Object.keys(this.virtualSelectedData).map((key: string) => parseInt(key, 10));
-                    this.setCheckAllState();
-                }
-                else {
-                    const selectionData: number[] = selectableRowIndex.filter((index: number) =>
-                        this.selectedRowIndexes.indexOf(index) === -1);
-                    if (selectionData.length > 0) {
-                        const allData: Object[] = this.virtualCheckBoxData().slice();
-                        for (let i: number = 0; i < selectionData.length; i++){
-                            const record: Object = allData[selectionData[i as number]];
-                            if (!isNullOrUndefined(record)) {
-                                this.virtualSelectedData.push(record);
-                                this.selectedRowIndexes.push(selectionData[i as number]);
-                            }
-                        }
-                        this.setCheckAllState();
-                    }
-                }
-            }
-            if (onSelectionCommitted) { onSelectionCommitted(); }
-            args = {
-                rowIndexes: selectableRowIndex, row: selectedRows, rowIndex: rowIndex, target: this.actualTarget,
-                prevRow: gObj.getRows()[this.prevRowIndex], previousRowIndex: this.prevRowIndex,
-                data: this.getSelectedRecords(), isInteracted: this.isInteracted,
-                isHeaderCheckboxClicked: this.isHeaderCheckboxClicked, foreignKeyData: foreignKeyData
-            };
-            if (this.isRowSelected) {
-                this.onActionComplete(args, events.rowSelected);
-            }
-            this.isInteracted = false;
-        });
-    }
     /**
      * Deselects a row by the given index.
      *
      * @param {number} index - Specifies the row index.
+     * @param {boolean} allowNonDeselectable - If set to true, allows deselecting a row protected by
      * the `isRowNonDeselectable` callback. Defaults to false; user-interaction restrictions are unaffected.
      * @returns {void}
      */
     public deselectRow(index: number): void {
         this.deselectRows([index]);
     }
+
     /**
      * Deselects the currently selected rows by passing row indexes.
      * Indexes that are not currently selected are ignored.
@@ -719,6 +639,89 @@ export class Selection implements IAction {
                          });
         this.isRowClicked = prevRowClicked;
         this.isRowDeselect = prevRowDeselect;
+    }
+
+    private selectRowsWithCallback(
+        rowIndexes: number[], onSelectionCommitted?: () => void, preservePersistedSelection: boolean = false): void {
+        const gObj: IGrid = this.parent;
+        let selectableRowIndex: number[] = [...rowIndexes];
+        const rowIndex: number = !this.isSingleSel() ? rowIndexes[0] : rowIndexes[rowIndexes.length - 1];
+        this.isMultiSelection = true;
+        const selectedRows: Element[] = [];
+        const foreignKeyData: Object[] = [];
+        const can: string = 'cancel';
+        const selectedData: Object[] = [];
+        if (!this.isRowType() || this.isEditing()) {
+            return;
+        }
+        if (this.parent.pinnedTopRecords.length) {
+            const indexesToAdd: number[] = this.selectPinnedRowIndexes(rowIndexes);
+            rowIndexes = indexesToAdd.concat(rowIndexes);
+            selectableRowIndex = rowIndexes.slice();
+        }
+        this.selectedDataUpdate(selectedData, foreignKeyData, selectedRows, rowIndexes, selectableRowIndex);
+        this.activeTarget();
+        const args: Object = {
+            cancel: false,
+            rowIndexes: selectableRowIndex, row: selectedRows, rowIndex: rowIndex, target: this.actualTarget,
+            prevRow: gObj.getRows()[this.prevRowIndex], previousRowIndex: this.prevRowIndex,
+            isInteracted: this.isInteracted, isCtrlPressed: this.actualCtrlKeyPressed, isShiftPressed: this.isMultiShiftRequest,
+            data: selectedData, isHeaderCheckboxClicked: this.isHeaderCheckboxClicked, foreignKeyData: foreignKeyData
+        };
+        this.parent.trigger(events.rowSelecting, this.fDataUpdate(args), (args: Object) => {
+            if (!isNullOrUndefined(args) && args[`${can}`] === true) {
+                this.disableInteracted();
+                return;
+            }
+            if (!(this.selectionSettings.persistSelection && gObj.allowRowDragAndDrop && this.isDragged)) {
+                this.clearRow(preservePersistedSelection);
+            }
+            this.selectRowIndex(selectableRowIndex.slice(-1)[0]);
+            const selectRowFn: Function = (index: number, preventFocus?: boolean) => {
+                this.updateRowSelection(gObj.getRowByIndex(index), index, preventFocus);
+                this.updateRowProps(rowIndex);
+            };
+            if (!this.isSingleSel()) {
+                for (const rowIdx of selectableRowIndex) {
+                    selectRowFn(rowIdx, gObj.enableVirtualization || gObj.isRowDomVirtualization() ? true : false);
+                }
+            } else {
+                selectRowFn(rowIndex);
+            }
+            if (this.checkVirtualCheckBox() && !this.parent.isPersistSelection) {
+                if (selectableRowIndex.length === this.totalRecordsCount) {
+                    this.virtualSelectedData = this.virtualCheckBoxData().slice();
+                    this.selectedRowIndexes = Object.keys(this.virtualSelectedData).map((key: string) => parseInt(key, 10));
+                    this.setCheckAllState();
+                }
+                else {
+                    const selectionData: number[] = selectableRowIndex.filter((index: number) =>
+                        this.selectedRowIndexes.indexOf(index) === -1);
+                    if (selectionData.length > 0) {
+                        const allData: Object[] = this.virtualCheckBoxData().slice();
+                        for (let i: number = 0; i < selectionData.length; i++){
+                            const record: Object = allData[selectionData[i as number]];
+                            if (!isNullOrUndefined(record)) {
+                                this.virtualSelectedData.push(record);
+                                this.selectedRowIndexes.push(selectionData[i as number]);
+                            }
+                        }
+                        this.setCheckAllState();
+                    }
+                }
+            }
+            if (onSelectionCommitted) { onSelectionCommitted(); }
+            args = {
+                rowIndexes: selectableRowIndex, row: selectedRows, rowIndex: rowIndex, target: this.actualTarget,
+                prevRow: gObj.getRows()[this.prevRowIndex], previousRowIndex: this.prevRowIndex,
+                data: this.getSelectedRecords(), isInteracted: this.isInteracted,
+                isHeaderCheckboxClicked: this.isHeaderCheckboxClicked, foreignKeyData: foreignKeyData
+            };
+            if (this.isRowSelected) {
+                this.onActionComplete(args, events.rowSelected);
+            }
+            this.isInteracted = false;
+        });
     }
 
     /**
@@ -940,6 +943,7 @@ export class Selection implements IAction {
     private getPkValue(pkField: string, data: object): string{
         return pkField ? isComplexField(pkField) ? getObject(pkField, data) : data[`${pkField}`] : data[`${pkField}`];
     }
+
     private protectionEnabled(): boolean {
         const enabled: boolean = typeof this.parent.isRowNonDeselectable === 'function' &&
             this.selectionSettings.type === 'Multiple' && this.selectionSettings.mode !== 'Cell' &&
@@ -955,22 +959,53 @@ export class Selection implements IAction {
         }
         return enabled;
     }
+
+    private protectionRecord(data: Object): Object {
+        const grouped: { items?: Object[] } = data as { items?: Object[] };
+        if (grouped && grouped.items && grouped.items.length === 1 &&
+            this.getPkValue(this.parent.getPrimaryKeyFieldNames()[0], data) === undefined) {
+            return grouped.items[0];
+        }
+        return data;
+    }
+
     private protectionKey(data: Object): string {
-        const value: string = this.getPkValue(this.parent.getPrimaryKeyFieldNames()[0], data);
+        const value: string = this.getPkValue(this.parent.getPrimaryKeyFieldNames()[0], this.protectionRecord(data));
         return typeof value + ':' + value;
     }
+
     private registerProtectedRecord(data: Object, isSelectable: boolean = true): void {
+        const record: Object = this.protectionRecord(data);
         if (isSelectable && this.protectionEnabled() &&
-            (this.parent.isRowNonDeselectable as Function)(data, this.parent.getColumns())) {
-            this.nonDeselectableRows.set(this.protectionKey(data), data);
+            (this.parent.isRowNonDeselectable as Function)(record, this.parent.getColumns())) {
+            this.nonDeselectableRows.set(this.protectionKey(record), record);
         }
     }
+
     private isProtectedData(data: Object): boolean {
         return !!data && this.protectionEnabled() && this.nonDeselectableRows.has(this.protectionKey(data));
     }
+
     private hasProtectedRows(): boolean {
         return this.protectionEnabled() && this.nonDeselectableRows.size > 0;
     }
+
+    /**
+     * Disables protected checkboxes on rows rendered after a lazy-load group expand.
+     *
+     * @param {Row<Column>[]} rows - Data and caption rows inserted for the expanded group.
+     * @returns {void}
+     * @hidden
+     */
+    public syncLazyLoadProtectedRows(rows: Row<Column>[]): void {
+        if (!this.protectionEnabled() || !rows) { return; }
+        for (const rowObj of rows) {
+            if (!rowObj.isDataRow) { continue; }
+            const row: Element = this.parent.getRowElementByUID(rowObj.uid);
+            if (row) { this.syncProtectedCheckbox(row, rowObj); }
+        }
+    }
+
     private syncProtectedCheckbox(row: Element, rowObj: Row<Column>): void {
         const checkbox: HTMLInputElement = row.querySelector('.e-checkselect, .e-edit-checkselect') as HTMLInputElement;
         if (!checkbox) { return; }
@@ -1000,6 +1035,7 @@ export class Selection implements IAction {
             }
         }
     }
+
     private reconcileProtectedRowsAfterRefresh(e: { args?: { requestType?: string } }): void {
         if (!e.args || ['sorting', 'filtering', 'searching', 'paging'].indexOf(e.args.requestType) === -1 ||
             !this.hasProtectedRows() || this.parent.isRemote() || this.parent.enableVirtualization ||
@@ -1050,6 +1086,7 @@ export class Selection implements IAction {
         this.selectRowIndex(this.selectedRowIndexes.length ? this.selectedRowIndexes[this.selectedRowIndexes.length - 1] : -1);
         this.setCheckAllState();
     }
+
     private restoreProtectedRows(): void {
         if (!this.hasProtectedRows()) { return; }
         this.selectedRecords = this.selectedRecords.filter((row: Element) =>
@@ -1067,6 +1104,7 @@ export class Selection implements IAction {
         this.isRowSelected = this.selectedRowIndexes.length > 0 || this.hasProtectedRows();
         this.setCheckAllState();
     }
+
     private clearProtectedSelection(includeProtected: boolean, preservePersistedSelection: boolean = false): void {
         // Virtual refreshes can expose shimmer rows with no UID/record alongside data rows.
         // Resolve again at completion: event handlers may replace or recycle the original DOM.
@@ -1307,7 +1345,6 @@ export class Selection implements IAction {
      * Deselects the currently selected rows.
      *
      * @param {boolean} includeNonDeselectableRows - Include protected rows; defaults to false.
-     *
      * @returns {void}
      */
     public clearRowSelection(includeNonDeselectableRows?: boolean): void {
@@ -1878,26 +1915,6 @@ export class Selection implements IAction {
             this.selectedRowCellIndexes.push({ rowIndex: rowCellIndex.rowIndex, cellIndexes: [rowCellIndex.cellIndex] });
         }
 
-    }
-
-    /**
-     * Reapplies the cell selection to the rendered cells after DOM virtualization re-renders the rows.
-     *
-     * @returns {void}
-     * @hidden
-     */
-    public restoreCellSelection(): void {
-        if (!this.isCellType() || !this.selectedRowCellIndexes.length) { return; }
-        for (const selected of this.selectedRowCellIndexes) {
-            if (!this.parent.getRowByIndex(selected.rowIndex)) { continue; }
-            for (const cellIndex of selected.cellIndexes) {
-                const cell: Element = this.parent.getCellFromIndex(selected.rowIndex, this.getColIndex(selected.rowIndex, cellIndex));
-                if (cell) {
-                    cell.classList.add('e-cellselectionbackground');
-                    cell.setAttribute('aria-selected', 'true');
-                }
-            }
-        }
     }
 
     /**
@@ -3858,6 +3875,13 @@ export class Selection implements IAction {
                         this.selectedRowIndexes = this.isPartialSelection ? [...this.parent.partialSelectedIndexes] :
                             Object.keys(this.persistSelectedData).map((key: string) => parseInt(key, 10));
                     }
+                    if (this.protectionEnabled()) {
+                        for (const record of this.persistSelectedData) {
+                            const isSelectable: boolean = typeof this.parent.isRowSelectable !== 'function' ||
+                                (this.parent.isRowSelectable as Function)(record, this.parent.getColumns());
+                            this.registerProtectedRecord(record, isSelectable);
+                        }
+                    }
                 } else if (this.parent.isPersistSelection && this.parent.isRemote() &&
                     this.parent.groupSettings.columns.length && this.parent.groupSettings.enableLazyLoading) {
                     this.persistSelectedData = (this.parent.enableVirtualization ? this.parent.lazyLoadRender as GroupLazyLoadRenderer :
@@ -4248,8 +4272,10 @@ export class Selection implements IAction {
                     this.parent.checkAllRows = 'Check';
                 } else if (((!this.selectedRowIndexes.length && (!this.parent.enableVirtualization
                         && !this.parent.enableInfiniteScrolling ||
-                        (!this.persistSelectedData.length && !isFiltered) || (isFiltered && this.someDataSelected())) ||
-                        checkedLen === 0 && this.getCurrentBatchRecordChanges().length === 0) && !this.parent.allowPaging) ||
+                        (!this.persistSelectedData.length && !isFiltered) ||
+                        (isFiltered && this.someDataSelected())) ||
+                        checkedLen === 0 && this.getCurrentBatchRecordChanges().length === 0) &&
+                        !this.parent.allowPaging) ||
                         (this.parent.allowPaging && !this.isLazyLoadPersistSelection() &&
                         (checkedLen === 0 || (checkedLen && isFiltered && this.someDataSelected()))) ||
                         (this.isLazyLoadPersistSelection() && this.persistSelectedRecordsCount === 0) ||

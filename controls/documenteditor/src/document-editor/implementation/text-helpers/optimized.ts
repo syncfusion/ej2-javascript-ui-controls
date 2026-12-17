@@ -2,12 +2,11 @@ import { isNullOrUndefined, createElement, updateCSSText } from '@syncfusion/ej2
 import { ExternalFontInfo } from '../editor/index';
 import { DocumentHelper } from '../viewer';
 import {  FontHeightInfo, FontSizeInfo, TextSizeInfo, WCharacterFormat} from '@syncfusion/ej2-docx-renderer';
+import { HtmlTextMeasurer } from './html-text-measurer';
 /**
  *  Class which performs optimized text measuring logic to find font height.
  */
-export class Optimized {
-
-    private documentHelper: DocumentHelper;
+export class Optimized extends HtmlTextMeasurer {
     /**
      * Font height collection cache object
      */
@@ -22,7 +21,7 @@ export class Optimized {
      * @param {DocumentHelper} documentHelper - the document helper object.
      */
     public constructor(documentHelper: DocumentHelper) {
-        this.documentHelper = documentHelper;
+        super(documentHelper);
         this.optimizedHeightCollection = {};
     }
     /**
@@ -127,7 +126,7 @@ export class Optimized {
      * @returns {void}
      */
     public destroy(): void {
-        this.documentHelper = undefined;
+        super.destroy();
         this.optimizedHeightCollection = undefined;
     }
 }

@@ -87,7 +87,7 @@ import { Borders, BorderBagHost, BorderEdgeKey, readBorderEdge, writeBorderEdge 
 import { Paddings, PaddingsHost } from '../tables/paddings';
 import { DocxStyle, parseDocxStyle } from './style';
 import { Style } from './style-base';
-import { OpenXmlAttribute } from '../../core/xml/model';
+
 
 /**
  * Conditional formatting type tokens.
@@ -100,9 +100,9 @@ export enum ConditionalFormattingType {
     /** Specifies the last row type. */
     LastRow = 'lastRow',
     /** Specifies the first column type. */
-    FirstColumn = 'firstColumn',
+    FirstColumn = 'firstCol',
     /** Specifies the last column type. */
-    LastColumn = 'lastColumn',
+    LastColumn = 'lastCol',
     /** Specifies the odd column band type. */
     OddColumnBand = 'band1Vert',
     /** Specifies the even column band type. */
@@ -126,8 +126,8 @@ const CONDITIONAL_TYPE_SET: { [key: string]: boolean } = {
     wholeTable: true,
     firstRow: true,
     lastRow: true,
-    firstColumn: true,
-    lastColumn: true,
+    firstCol: true,
+    lastCol: true,
     band1Vert: true,
     band2Vert: true,
     band1Horz: true,
@@ -1317,10 +1317,11 @@ export class TableStyle extends Style implements CharacterFormatHost, ParagraphF
     }
 
     /**
+     * Read a base property child from the style shell (pPr/rPr/tblPr/trPr/tcPr).
+     *
      * @param {string} localName - The local name.
      * @returns {OpenXmlElement | undefined} The result.
      * @private
-     * Read a base property child from the style shell (pPr/rPr/tblPr/trPr/tcPr).
      */
     readBaseChild(localName: string): OpenXmlElement | undefined {
         const serialized: OpenXmlElement = this.toDocxStyle().serialize();
@@ -1334,11 +1335,12 @@ export class TableStyle extends Style implements CharacterFormatHost, ParagraphF
     }
 
     /**
+     * Replace a base property child and rewrite the DocxStyle shell.
+     *
      * @param {string} localName - The local name.
      * @param {OpenXmlElement | undefined} next - The next.
      * @returns {void} Nothing is returned.
      * @private
-     * Replace a base property child and rewrite the DocxStyle shell.
      */
     writeBaseChild(localName: string, next: OpenXmlElement | undefined): void {
         const shell: DocxStyle = this.toDocxStyle();

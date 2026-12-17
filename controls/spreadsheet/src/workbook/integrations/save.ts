@@ -99,12 +99,19 @@ export class WorkbookSave extends SaveWorker {
         if (this.needBlobData) { this.isFullPost = false; }
         this.customParams = args.customParams;
         this.pdfLayoutSettings = args.pdfLayoutSettings;
-        //Client side export
+        // Client side export (Xlsx, Pdf and Csv)
         if ((!saveSettings.url || saveSettings.url.trim() === '') &&
-            (!this.parent.saveUrl || this.parent.saveUrl.trim() === '') &&
-            (saveSettings.saveType === 'Xlsx' || isUndefined(saveSettings.saveType)) && !args.jsonConfig) {
-            this.saveClient.save(saveSettings.fileName || 'Sample', this.needBlobData);
-            return;
+            (!this.parent.saveUrl || this.parent.saveUrl.trim() === '') && !args.jsonConfig) {
+            if (saveSettings.saveType === 'Xlsx' || isUndefined(saveSettings.saveType)) {
+                this.saveClient.save(saveSettings.fileName || 'Sample', this.needBlobData);
+                return;
+            } else if (saveSettings.saveType === 'Pdf') {
+                this.saveClient.savePdf(saveSettings, this.needBlobData, this.pdfLayoutSettings);
+                return;
+            } else if (saveSettings.saveType === 'Csv') {
+                this.saveClient.saveCsv(saveSettings, this.needBlobData);
+                return;
+            }
         }
         this.updateBasicSettings();
         this.processSheets(saveSettings.autoDetectFormat, args.jsonConfig, args.skipWorkerPipeline as boolean);
@@ -123,7 +130,7 @@ export class WorkbookSave extends SaveWorker {
             'contextMenuBeforeOpen', 'created', 'dataBound', 'fileMenuItemSelect', 'fileMenuBeforeClose', 'fileMenuBeforeOpen',
             'saveComplete', 'sortComplete', 'select', 'actionBegin', 'actionComplete', 'afterHyperlinkClick', 'afterHyperlinkCreate',
             'beforeHyperlinkClick', 'beforeHyperlinkCreate', 'openComplete', 'openFailure', 'queryCellInfo', 'dialogBeforeOpen',
-            'dataSourceChanged', 'beforeConditionalFormat', 'beforeCellUpdate', 'promptRequest', 'promptResponse', 'beforeWebMcpToolExecute']);
+            'dataSourceChanged', 'beforeConditionalFormat', 'beforeCellUpdate', 'promptRequest', 'promptResponse']);
         const basicSettings: { [key: string]: Object } = JSON.parse(jsonStr);
         const sheetCount: number = this.parent.sheets.length;
         if (sheetCount) {
@@ -150,7 +157,7 @@ export class WorkbookSave extends SaveWorker {
         if (jsonConfig) {
             if (jsonConfig.onlyValues) {
                 skipProps.push(...['style', 'formula', 'format', 'conditionalFormats', 'validation',
-                    'hyperlink', 'wrap', 'chart', 'image', 'notes']);
+                    'hyperlink', 'wrap', 'chart', 'image', 'shape', 'notes']);
             } else {
                 const ignoreProps: { [key: string]: boolean } = {
                     style: jsonConfig.ignoreStyle,
@@ -161,6 +168,7 @@ export class WorkbookSave extends SaveWorker {
                     wrap: jsonConfig.ignoreWrap,
                     chart: jsonConfig.ignoreChart,
                     image: jsonConfig.ignoreImage,
+                    shape: jsonConfig.ignoreShape,
                     notes: jsonConfig.ignoreNote
                 };
                 if (jsonConfig.ignoreFreezePane) { skipProps.push(...['frozenColumns', 'frozenRows']); }

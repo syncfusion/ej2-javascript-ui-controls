@@ -1,5 +1,6 @@
 import { arrayItem } from '../../core/compat/array-compat';
 import { Revision } from '../revisions/collection';
+import { FormatBase, FormatPropertyBag } from './format-base';
 import { pointToTwips, twipsToPoint } from './length';
 import { objectValues } from '../../core/compat/object-compat';
 import { DocxError } from '../../core/errors/docx-error';
@@ -61,12 +62,6 @@ export enum TabJustification {
     End = 'end'
 }
 /**
- * Alias of {@link TabJustification} kept for older `TabStop.alignment` typing.
- *
- * @public
- */
-export type TabStopAlignment = TabJustification;
-/**
  * Specifies the leader character of a tab stop.
  *
  * @public
@@ -86,262 +81,343 @@ export enum TabLeader {
     Single = 'single'
 }
 /**
- * Alias of {@link TabLeader} kept for older `TabStop.leader` typing.
+ * Represents a paragraph tab stop.
  *
  * @public
  */
-export type TabStopLeader = TabLeader;
-/**
- * A single tab stop.
- *
- * @public
- */
-export interface TabStop {
+export class Tab {
+    private justificationValue: TabJustification = TabJustification.Left;
+    private tabLeaderValue: TabLeader = TabLeader.NoLeader;
+    private positionValue: number = 0;
+    private deletePositionValue: number = 0;
+    private deletePositionSet: boolean = false;
+    private ownerCollection: TabCollection | undefined;
+
     /**
-     * Gets the position of the tab stop, in points.
-     */
-    readonly position: number;
-    /**
-     * Gets the alignment of the text at the tab stop.
-     */
-    readonly alignment: TabJustification;
-    /**
-     * Gets the leader character that fills the space before the tab stop.
-     */
-    readonly leader?: TabLeader;
-}
-/**
- * Represents a tab stop of a paragraph.
- *
- * @public
- */
-export class ParagraphTabStop {
-    private positionValue: number;
-    private justificationValue: TabJustification;
-    private leaderValue: TabLeader;
-    /**
-     * Initializes a new instance of the ParagraphTabStop class.
+     * Initializes a new instance of the Tab class.
      *
      * @param {number} position - Specifies the position of the tab stop, in points.
      * @param {TabJustification} justification - Specifies the alignment of the tab stop.
-     * @param {TabLeader} leader - Specifies the leader character of the tab stop.
-     * @public
+     * @param {TabLeader} tabLeader - Specifies the leader character of the tab stop.
+     * @private
      */
-    constructor(
-        /**
-         * Gets or sets the position.
-         */
-        position: number = 0,
-        /**
-         * Gets or sets the justification.
-         */
-        justification: TabJustification = TabJustification.Left,
-        /**
-         * Gets or sets the leader.
-         */
-        leader: TabLeader = TabLeader.NoLeader
-    ) {
+    constructor(position: number = 0, justification: TabJustification = TabJustification.Left, tabLeader: TabLeader = TabLeader.NoLeader) {
         this.positionValue = position;
         this.justificationValue = justification;
-        this.leaderValue = leader;
+        this.tabLeaderValue = tabLeader;
     }
+
     /**
-     * Gets or sets the position in points.
-     */
-    get position(): number {
-        return this.positionValue;
-    }
-    set position(value: number) {
-        this.positionValue = value;
-    }
-    /**
-     * Gets or sets the alignment / justification.
+     * Gets or sets the tab justification.
      */
     get justification(): TabJustification {
         return this.justificationValue;
     }
     set justification(value: TabJustification) {
         this.justificationValue = value;
+        this.onChange();
     }
+
     /**
-     * Gets or sets the alignment.
+     * Gets or sets the tab leader.
      */
-    get alignment(): TabStopAlignment {
-        return this.justificationValue;
+    get tabLeader(): TabLeader {
+        return this.tabLeaderValue;
     }
-    set alignment(value: TabStopAlignment) {
-        this.justificationValue = value;
+    set tabLeader(value: TabLeader) {
+        this.tabLeaderValue = value;
+        this.onChange();
     }
+
     /**
-     * Gets or sets the leader character.
+     * Gets or sets the tab position, in points.
      */
-    get leader(): TabLeader {
-        return this.leaderValue;
+    get position(): number {
+        return this.positionValue;
     }
-    set leader(value: TabLeader) {
-        this.leaderValue = value;
+    set position(value: number) {
+        this.positionValue = value;
+        this.onChange();
     }
+
     /**
-     *  @private
+     * Gets or sets the position, in twips, of the inherited tab that this tab clears.
      *
-     * @returns {TabStop} The result.
+     * A tab that has no {@link Tab.position} and a delete position is written as a clear tab (`w:val="clear"`).
      */
-    toBagStop(): TabStop {
-        const stop: TabStop = {
-            position: this.positionValue,
-            alignment: this.justificationValue
-        };
-        if (this.leaderValue !== TabLeader.NoLeader) {
-            return { position: this.positionValue, alignment: this.justificationValue, leader: this.leaderValue };
+    get deletePosition(): number {
+        return this.deletePositionValue;
+    }
+    set deletePosition(value: number) {
+        this.deletePositionValue = value;
+        this.deletePositionSet = true;
+        this.onChange();
+    }
+
+    /**
+     * Whether this tab is a clear tab: it has no position and a delete position was set.
+     *
+     * @returns {boolean} `true` for a clear tab.
+     * @private
+     */
+    isClearTab(): boolean {
+        return this.positionValue === 0 && this.deletePositionSet;
+    }
+
+    /**
+     * Creates a copy of this tab, without an owner collection.
+     *
+     * @returns {Tab} The cloned tab.
+     */
+    clone(): Tab {
+        const copy: Tab = new Tab(this.positionValue, this.justificationValue, this.tabLeaderValue);
+        copy.deletePositionValue = this.deletePositionValue;
+        copy.deletePositionSet = this.deletePositionSet;
+        return copy;
+    }
+
+    /**
+     * @param {TabCollection | undefined} owner - The collection that holds the tab.
+     * @returns {void}
+     * @private
+     */
+    setOwner(owner: TabCollection | undefined): void {
+        this.ownerCollection = owner;
+    }
+
+    private onChange(): void {
+        if (this.ownerCollection !== undefined) {
+            this.ownerCollection.onChange();
         }
-        return stop;
-    }
-    /**
-     *  @private
-     *
-     * @param {TabStop} stop - The stop.
-     * @returns {ParagraphTabStop} The result.
-     */
-    static fromTabStop(stop: TabStop): ParagraphTabStop {
-        return new ParagraphTabStop(
-            stop.position,
-            stop.alignment,
-            stop.leader !== undefined ? stop.leader : TabLeader.NoLeader
-        );
     }
 }
 /**
- * Live collection over paragraph tab stops. Mirrors bag {@link ParagraphFormat.tabStops}.
+ * Represents a collection of Tab objects in the paragraph.
  *
  * @public
  */
 export class TabCollection {
-    private readonly owner: ParagraphFormat;
+    // Numeric index signature for TypeScript consumers (runtime via defineProperty).
+    readonly [index: number]: Tab;
+    private readonly owner: ParagraphFormat | undefined;
+    private standalone: Tab[] = [];
+    private cachedLength: number = 0;
+
     /**
-     *  @private
-     *
-     * @param {ParagraphFormat} owner - The owner.
+     * @param {ParagraphFormat} owner - The owner paragraph format; `undefined` for a detached collection.
+     * @private
      */
-    constructor(owner: ParagraphFormat) {
+    constructor(owner?: ParagraphFormat) {
         this.owner = owner;
+        this.syncIndexes();
     }
+
     /**
-     * Gets the number of tab stops.
+     * Gets the number of tabs in the collection.
      */
     get count(): number {
-        const stops: TabStop[] = this.owner.tabStops;
-        return stops !== undefined ? stops.length : 0;
+        return this.list().length;
     }
+
     /**
-     * Tab stop at index, or `undefined`.
+     * Adds a new tab at position 0.
      *
-     * @returns {ParagraphTabStop | undefined} - Returns the ParagraphTabStop, or undefined.
-     * @param {number} index - Specifies the index.
+     * @returns {Tab} The newly added Tab object.
      */
-    item(index: number): ParagraphTabStop | undefined {
-        const stops: TabStop[] = this.owner.tabStops;
-        if (stops === undefined || index < 0 || index >= stops.length) {
-            return undefined;
-        }
-        return ParagraphTabStop.fromTabStop(arrayItem(stops, index));
-    }
+    addTab(): Tab;
     /**
-     * Add a tab stop (points / justification / leader).
-     * Prefer {@link TabCollection.addTab} for naming.
+     * Adds a new tab at the specified position.
      *
-     * @returns {ParagraphTabStop} - Returns the ParagraphTabStop.
-     * @param {number} position - Specifies the position.
-     * @param {TabJustification} justification - Specifies the justification.
-     * @param {TabLeader} leader - Specifies the leader.
+     * @param {number} position - Specifies the position of the tab, in points.
+     * @returns {Tab} The newly added Tab object.
      */
-    add(position: number, justification?: TabJustification, leader?: TabLeader): ParagraphTabStop {
-        return this.addTab(position, justification, leader);
-    }
+    addTab(position: number): Tab;
     /**
-     * add. Zero-arg adds a default left stop at position `0`.
+     * Adds a new tab with the specified position, justification and leader.
      *
-     * @returns {ParagraphTabStop} - Returns the ParagraphTabStop.
-     * @param {number} position - Specifies the position.
-     * @param {TabJustification} justification - Specifies the justification.
-     * @param {TabLeader} leader - Specifies the leader.
+     * @param {number} position - Specifies the position of the tab, in points.
+     * @param {TabJustification} justification - Specifies the justification of the tab.
+     * @param {TabLeader} leader - Specifies the leader of the tab.
+     * @returns {Tab} The newly added Tab object.
      * @example
      * ```ts
-     * pf.tabs.addTab();
-     * pf.tabs.addTab(36);
-     * pf.tabs.addTab(72, TabJustification.Right, TabLeader.Dot);
+     * paragraph.paragraphFormat.tabs.addTab(72, TabJustification.Right, TabLeader.Dot);
      * ```
      */
-    addTab(position?: number, justification?: TabJustification, leader?: TabLeader): ParagraphTabStop {
-        const entry: ParagraphTabStop = new ParagraphTabStop(
+    addTab(position: number, justification: TabJustification, leader: TabLeader): Tab;
+    addTab(position?: number, justification?: TabJustification, leader?: TabLeader): Tab {
+        const tab: Tab = new Tab(
             position !== undefined ? position : 0,
             justification !== undefined ? justification : TabJustification.Left,
             leader !== undefined ? leader : TabLeader.NoLeader
         );
-        const current: TabStop[] = this.owner.tabStops;
-        const next: TabStop[] = current !== undefined ? current.slice() : [];
-        next.push(entry.toBagStop());
-        this.owner.tabStops = next;
-        return entry;
+        this.attach(tab);
+        return tab;
     }
+
     /**
-     * Remove the tab stop at `index` (`0…count-1`).
+     * Removes all the tabs of the collection.
      *
      * @returns {void}
-     * @param {number} index - Specifies the index.
+     */
+    clear(): void {
+        this.writable().length = 0;
+        this.onChange();
+    }
+
+    /**
+     * Removes the tab at the specified index.
+     *
+     * @param {number} index - Specifies the zero-based index of the tab.
+     * @returns {void}
      * @throws RangeError when the index is out of range.
      */
     removeAt(index: number): void {
-        const stops: TabStop[] = this.owner.tabStops;
-        if (stops === undefined || index < 0 || index >= stops.length) {
+        const tabs: Tab[] = this.list();
+        if (index < 0 || index >= tabs.length) {
             throw new RangeError('TabCollection.removeAt: index out of range');
         }
-        if (stops.length === 1) {
-            this.owner.tabStops = undefined;
-            return;
-        }
-        const next: TabStop[] = stops.slice();
-        next.splice(index, 1);
-        this.owner.tabStops = next;
+        const removed: Tab = arrayItem(tabs, index);
+        this.writable().splice(index, 1);
+        removed.setOwner(undefined);
+        this.onChange();
     }
+
     /**
-     * Remove the first tab stop whose position equals `position` (points).
-     * No-op when no matching stop exists.
+     * Removes the tabs that are at the specified position.
      *
+     * @param {number} position - Specifies the position of the tab, in points.
      * @returns {void}
-     * @param {number} position - Specifies the position.
      */
-    removeByPosition(position: number): void {
-        const stops: TabStop[] = this.owner.tabStops;
-        if (stops === undefined) {
-            return;
-        }
-        let found: number = -1;
-        for (const [i, stop] of stops.entries()) {
-            if (stop.position === position) {
-                found = i;
-                break;
+    removeByTabPosition(position: number): void {
+        const tabs: Tab[] = this.writable();
+        for (let i: number = 0; i < tabs.length;) {
+            if (arrayItem(tabs, i).position === position) {
+                arrayItem(tabs, i).setOwner(undefined);
+                tabs.splice(i, 1);
+            } else {
+                i++;
             }
         }
-        if (found < 0) {
-            return;
-        }
-        this.removeAt(found);
+        this.onChange();
     }
+
     /**
-     *  Remove all tab stops.
+     * Creates a copy of the collection with a copy of every tab.
+     *
+     * @returns {TabCollection} The cloned collection.
+     */
+    clone(): TabCollection {
+        const copy: TabCollection = new TabCollection();
+        for (const tab of this.list()) {
+            copy.attach(tab.clone());
+        }
+        return copy;
+    }
+
+    /**
+     * Whether a tab exists at the specified position.
+     *
+     * @param {number} position - Specifies the position of the tab, in points.
+     * @returns {boolean} `true` if a tab is at the position; otherwise, `false`.
+     * @private
+     */
+    hasTabPosition(position: number): boolean {
+        for (const tab of this.list()) {
+            if (tab.position === position) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Sorts the tabs by position; a clear tab is sorted by its delete position.
      *
      * @returns {void}
-     *
-     * @public
+     * @private
      */
-    clear(): void {
-        this.owner.tabStops = undefined;
+    sortTabs(): void {
+        const tabs: Tab[] = this.writable();
+        const key: (tab: Tab) => number = (tab: Tab): number => tab.position !== 0 ? tab.position : tab.deletePosition;
+        for (let i: number = 1; i < tabs.length; i++) {
+            for (let j: number = 0; j < tabs.length - 1; j++) {
+                const first: Tab = arrayItem(tabs, j);
+                const second: Tab = arrayItem(tabs, j + 1);
+                if (key(first) > key(second)) {
+                    tabs.splice(j, 2, second, first);
+                }
+            }
+        }
+        this.onChange();
+    }
+
+    /**
+     * Iterates the tabs of the collection.
+     *
+     * @returns {Iterator<Tab>} The iterator.
+     */
+    [Symbol.iterator](): Iterator<Tab> {
+        return this.list().slice()[Symbol.iterator]();
+    }
+
+    /**
+     * @returns {void}
+     * @private
+     */
+    onChange(): void {
+        if (this.owner !== undefined) {
+            this.owner.notifyTabsChanged();
+        }
+        this.syncIndexes();
+    }
+
+    /**
+     * Re-binds the tabs of the owner to this collection and refreshes the index properties.
+     *
+     * @returns {void}
+     * @private
+     */
+    syncIndexes(): void {
+        const tabs: Tab[] = this.list();
+        for (const tab of tabs) {
+            tab.setOwner(this);
+        }
+        const limit: number = Math.max(tabs.length, this.cachedLength);
+        for (let i: number = 0; i < limit; i += 1) {
+            const key: string = String(i);
+            if (i < tabs.length) {
+                Object.defineProperty(this, key, { value: arrayItem(tabs, i), writable: false, enumerable: true, configurable: true });
+            } else {
+                // eslint-disable-next-line security/detect-object-injection -- numeric index produced by this collection's own mirroring
+                delete (this as unknown as Record<string, unknown>)[key];
+            }
+        }
+        this.cachedLength = tabs.length;
+    }
+
+    private attach(tab: Tab): void {
+        this.writable().push(tab);
+        tab.setOwner(this);
+        this.onChange();
+    }
+
+    private list(): Tab[] {
+        if (this.owner === undefined) {
+            return this.standalone;
+        }
+        const own: Tab[] | undefined = this.owner.readOwnTabs();
+        return own !== undefined ? own : [];
+    }
+
+    private writable(): Tab[] {
+        return this.owner === undefined ? this.standalone : this.owner.ownTabsForWrite();
     }
 }
 /**
  * Live single paragraph border edge.
  *
- * @public
+ * @private
  */
 export class ParagraphBorderFace {
     private readonly owner: ParagraphFormat;
@@ -454,7 +530,7 @@ export class ParagraphBorderFace {
  * Live paragraph borders with per-edge access. Whole-bag assign/clear via
  * {@link ParagraphFormat.setBorders}.
  *
- * @public
+ * @private
  */
 export class ParagraphBordersFace {
     private readonly owner: ParagraphFormat;
@@ -690,7 +766,7 @@ export type ShadingPattern = 'clear' | 'solid' | 'horzStripe' | 'vertStripe' | '
  * Paragraph text direction. / wml.xsd 798–813.
  * Twelve schema tokens; unknown loaded values round-trip via the format raw slot.
  *
- * @public
+ * @private
  */
 export type ParagraphTextDirection =
     | 'lr'
@@ -795,7 +871,7 @@ export interface ParagraphShading {
 /**
  * Specifies how the text of a paragraph is aligned vertically relative to the line.
  *
- * @public
+ * @private
  */
 export type BaselineAlignment = 'auto' | 'top' | 'center' | 'baseline' | 'bottom';
 
@@ -818,11 +894,12 @@ export interface ParagraphFormatHost {
 }
 
 /**
- * @private
  * Internal indents record (`w:ind`) — round-trip slots for spellings not
  * surfaced on the public flat properties. Authored values live in the flat
  * `*Indent` properties; `start`/`end`/`*Chars` twins are preserved verbatim
  * here when loaded and re-emitted on no-op saves.
+ *
+ * @private
  */
 export interface ParagraphIndentsRecord {
     left?: number;
@@ -838,9 +915,10 @@ export interface ParagraphIndentsRecord {
 }
 
 /**
- * @private
  * Internal spacing record (`w:spacing`) — authored values in the flat
  * properties plus `@w:beforeLines`/`@w:afterLines` round-trip slots.
+ *
+ * @private
  */
 export interface ParagraphSpacingRecord {
     before?: number;
@@ -854,10 +932,42 @@ export interface ParagraphSpacingRecord {
 }
 
 /**
- * @private
+ * Property keys of {@link ParagraphFormat}, the counterpart of the `WParagraphFormat.*Key` constants. Pass one to
+ * {@link ParagraphFormat.hasKey} (set on this format) or {@link ParagraphFormat.hasValueWithParent} (set or inherited).
+ *
+ * @public
+ */
+export enum ParagraphFormatKey {
+    AfterSpacing = 'afterSpacing',
+    BarBorder = 'barBorder',
+    BeforeSpacing = 'beforeSpacing',
+    BetweenBorder = 'betweenBorder',
+    Bidi = 'bidi',
+    BottomBorder = 'bottomBorder',
+    ContextualSpacing = 'contextualSpacing',
+    FirstLineIndent = 'firstLineIndent',
+    HrAlignment = 'horizontalAlignment',
+    KeepFollow = 'keepFollow',
+    Keep = 'keepLines',
+    LeftBorder = 'leftBorder',
+    LeftIndent = 'leftIndent',
+    LineSpacing = 'lineSpacing',
+    OutlineLevel = 'outlineLevel',
+    RightBorder = 'rightBorder',
+    RightIndent = 'rightIndent',
+    SpacingAfterAuto = 'afterAutospacing',
+    SpacingBeforeAuto = 'beforeAutospacing',
+    Tabs = 'tabs',
+    TopBorder = 'topBorder',
+    WidowControl = 'widowControl'
+}
+
+/**
  * Formatting snapshot for hydrate/serialize (ParagraphFormat module).
  * Wire-unit storage (twips numbers) for exact round-trips; the public
  * accessors convert to points.
+ *
+ * @private
  */
 export interface ParagraphFormatSnapshot {
     pPrExtra: OpenXmlElement[];
@@ -873,7 +983,7 @@ export interface ParagraphFormatSnapshot {
     outlineLevelValue: number | undefined;
     indentsValue: ParagraphIndentsRecord | undefined;
     spacingValue: ParagraphSpacingRecord | undefined;
-    tabStopsValue: TabStop[] | undefined;
+    tabsValue: Tab[] | undefined;
     bordersValue: ParagraphBorders | undefined;
     shadingValue: ParagraphShading | undefined;
     suppressAutoHyphensValue: boolean | undefined;
@@ -937,7 +1047,7 @@ export interface ParagraphFormatDelta {
     lineSpacing?: number;
     lineSpacingRule?: LineSpacingRule;
     lineSpacingCount?: number;
-    tabStops?: TabStop[];
+    tabs?: Tab[];
     borders?: ParagraphBorders;
     /** Hex `RRGGBB` / `'auto'`, or a {@link Color} enum value. */
     backColor?: string | Color;
@@ -1005,18 +1115,20 @@ const SHADING_PATTERNS: Set<string> = new Set<string>([
 ]);
 
 /**
- * @private
  * Known `ST_Border` wire tokens for paragraph borders — derived from the
  * page-setup `BorderStyle` enum so the set stays single-sourced.
+ *
+ * @private
  */
 const BORDER_STYLES: ReadonlySet<string> = new Set<string>(
     objectValues(BorderStyleEnum as unknown as { [key: string]: string })
 );
 
 /**
+ * Empty snapshot factory.
+ *
  * @returns {ParagraphFormatSnapshot} The result.
  * @private
- * Empty snapshot factory.
  */
 export function emptyParagraphFormatSnapshot(): ParagraphFormatSnapshot {
     return {
@@ -1031,7 +1143,7 @@ export function emptyParagraphFormatSnapshot(): ParagraphFormatSnapshot {
         outlineLevelValue: undefined,
         indentsValue: undefined,
         spacingValue: undefined,
-        tabStopsValue: undefined,
+        tabsValue: undefined,
         bordersValue: undefined,
         shadingValue: undefined,
         suppressAutoHyphensValue: undefined,
@@ -1174,34 +1286,11 @@ const PARAGRAPH_FORMAT_DEFAULTS: { horizontalAlignment: 'start' | 'center' | 'en
  * ```
  * @public
  */
-export class ParagraphFormat {
+export class ParagraphFormat extends FormatBase {
     private readonly host: ParagraphFormatHost;
 
     private pPrExtra: OpenXmlElement[] = [];
 
-    /**
-     * Tracked-change revisions that apply to this format object. Not publicly writable.
-     *
-     * @private
-     */
-    private revisionInternal: Revision[] = [];
-
-    /**
-     * @returns {Revision[]} A copy of the revisions stored on this format object.
-     * @private
-     */
-    listRevisionsInternal(): Revision[] {
-        return this.revisionInternal.slice();
-    }
-
-    /**
-     * @param {Revision[]} revisions - The revisions that replace the stored ones; duplicates are dropped.
-     * @returns {void} Nothing is returned.
-     * @private
-     */
-    replaceRevisionsInternal(revisions: Revision[]): void {
-        this.revisionInternal = revisions.filter((revision: Revision, at: number) => revisions.indexOf(revision) === at);
-    }
     private jcRaw: string | undefined;
     private keepNextValue: boolean | undefined;
     private keepLinesValue: boolean | undefined;
@@ -1214,7 +1303,7 @@ export class ParagraphFormat {
     private outlineLevelValue: number | undefined;
     private indentsValue: ParagraphIndentsRecord | undefined;
     private spacingValue: ParagraphSpacingRecord | undefined;
-    private tabStopsValue: TabStop[] | undefined;
+    private tabsValue: Tab[] | undefined;
     private bordersValue: ParagraphBorders | undefined;
     private shadingValue: ParagraphShading | undefined;
     private suppressAutoHyphensValue: boolean | undefined;
@@ -1239,6 +1328,7 @@ export class ParagraphFormat {
      * @private
      */
     constructor(host: ParagraphFormatHost) {
+        super();
         this.host = host;
     }
 
@@ -1706,27 +1796,59 @@ export class ParagraphFormat {
     // ---- Group A: tabs (§11), borders (§12), shading (§13) ----
 
     /**
-     * Gets or sets the custom tab stops, assigned whole as an array.
-     */
-    get tabStops(): TabStop[] | undefined {
-        if (this.tabStopsValue !== undefined) {
-            return this.tabStopsValue;
-        }
-        return this.effective<TabStop[]>('tabStops');
-    }
-    set tabStops(value: TabStop[] | undefined) {
-        this.tabStopsValue = value;
-        this.mutate();
-    }
-
-    /**
-     * Gets the collection of tab stops of the paragraph.
+     * Gets the collection of tabs of the paragraph.
      */
     get tabs(): TabCollection {
         if (this.tabsCollection === undefined) {
             this.tabsCollection = new TabCollection(this);
         }
+        this.tabsCollection.syncIndexes();
         return this.tabsCollection;
+    }
+
+    /**
+     * The tabs of this format, falling back to the tabs of the style when the format has none.
+     *
+     * @returns {Tab[] | undefined} The tabs.
+     * @private
+     */
+    readTabsBag(): Tab[] | undefined {
+        if (this.tabsValue !== undefined) {
+            return this.tabsValue;
+        }
+        return this.effective<Tab[]>('tabs');
+    }
+
+    /**
+     * @returns {Tab[] | undefined} The tabs set on this format only.
+     * @private
+     */
+    readOwnTabs(): Tab[] | undefined {
+        return this.tabsValue;
+    }
+
+    /**
+     * @returns {Tab[]} The tabs set on this format; created when there are none.
+     * @private
+     */
+    ownTabsForWrite(): Tab[] {
+        if (this.tabsValue === undefined) {
+            this.tabsValue = [];
+        }
+        return this.tabsValue;
+    }
+
+    /**
+     * Called by the tab collection after it changed.
+     *
+     * @returns {void}
+     * @private
+     */
+    notifyTabsChanged(): void {
+        if (this.tabsValue !== undefined && this.tabsValue.length === 0) {
+            this.tabsValue = undefined;
+        }
+        this.mutate();
     }
 
     /**
@@ -1755,9 +1877,10 @@ export class ParagraphFormat {
     }
 
     /**
+     * Direct bag read for facades / serializers (avoids face getter recursion).
+     *
      * @returns {ParagraphBorders | undefined} The result.
      * @private
-     * Direct bag read for facades / serializers (avoids face getter recursion).
      */
     readBordersBag(): ParagraphBorders | undefined {
         if (this.bordersValue !== undefined) {
@@ -2071,8 +2194,9 @@ export class ParagraphFormat {
     // ---- Group B: internal round-trip members (@private) ----
 
     /**
-     * @private
      * `w:kinsoku` — East-Asian line-breaking rules (round-trip only).
+     *
+     * @private
      */
     get kinsoku(): boolean | undefined {
         return this.kinsokuValue;
@@ -2089,8 +2213,9 @@ export class ParagraphFormat {
     }
 
     /**
-     * @private
      * `w:topLinePunct` — punctuation at line start preference (round-trip only).
+     *
+     * @private
      */
     get topLinePunctuation(): boolean | undefined {
         return this.topLinePunctuationValue;
@@ -2107,24 +2232,99 @@ export class ParagraphFormat {
     }
 
     /**
+     * Raw loaded `w:textDirection/@w:val` for tokens outside the public union.
+     *
      * @returns {string | undefined} The result.
      * @private
-     * Raw loaded `w:textDirection/@w:val` for tokens outside the public union.
      */
     textDirectionRawValue(): string | undefined {
         return this.textDirectionRaw;
     }
 
     /**
+     * Raw loaded `w:textAlignment/@w:val` for tokens outside the public union.
+     *
      * @returns {string | undefined} The result.
      * @private
-     * Raw loaded `w:textAlignment/@w:val` for tokens outside the public union.
      */
     baselineAlignmentRawValue(): string | undefined {
         return this.baselineAlignmentRaw;
     }
 
     // ---- Lifecycle ----
+
+    /**
+     * Determines whether the property is explicitly set on this format. Accepts a {@link ParagraphFormatKey} (the
+     * `WParagraphFormat.*Key` equivalent) or a raw property-bag key.
+     *
+     * @param {ParagraphFormatKey | string} key - The property key.
+     * @returns {boolean} True when this format owns a value for the key.
+     * @public
+     */
+    hasKey(key: ParagraphFormatKey | string): boolean {
+        const owned: { [name: string]: boolean } = this.ownedProperties();
+        if (Object.prototype.hasOwnProperty.call(owned, key)) {
+            return owned[key as string];
+        }
+        return super.hasKey(key);
+    }
+
+    /**
+     * Determines whether the property has a value on this format or anywhere it is inherited from (the paragraph style
+     * chain and the document defaults). Mirrors `WParagraphFormat.HasValueWithParent`.
+     *
+     * @param {ParagraphFormatKey | string} key - The property key, for example `ParagraphFormatKey.LeftIndent`.
+     * @returns {boolean} True when the property is set directly or inherited.
+     * @public
+     */
+    hasValueWithParent(key: ParagraphFormatKey | string): boolean {
+        if (this.hasKey(key)) {
+            return true;
+        }
+        const sides: { [name: string]: string } = {};
+        sides[ParagraphFormatKey.LeftBorder] = 'left';
+        sides[ParagraphFormatKey.RightBorder] = 'right';
+        sides[ParagraphFormatKey.TopBorder] = 'top';
+        sides[ParagraphFormatKey.BottomBorder] = 'bottom';
+        sides[ParagraphFormatKey.BetweenBorder] = 'between';
+        sides[ParagraphFormatKey.BarBorder] = 'bar';
+        if (Object.prototype.hasOwnProperty.call(sides, key)) {
+            const borders: ParagraphBorders | undefined = this.effective<ParagraphBorders>('borders');
+            return borders !== undefined && (borders as { [side: string]: unknown })[sides[key as string]] !== undefined;
+        }
+        return this.effective<unknown>(key) !== undefined;
+    }
+
+    private ownedProperties(): { [name: string]: boolean } {
+        const snap: ParagraphFormatSnapshot = this.snapshot();
+        const indents: ParagraphIndentsRecord = snap.indentsValue || {};
+        const spacing: ParagraphSpacingRecord = snap.spacingValue || {};
+        const borders: { [side: string]: unknown } = snap.bordersValue || {};
+        const own: { [name: string]: boolean } = {};
+        own[ParagraphFormatKey.HrAlignment] = snap.jcRaw !== undefined;
+        own[ParagraphFormatKey.KeepFollow] = snap.keepNextValue !== undefined;
+        own[ParagraphFormatKey.Keep] = snap.keepLinesValue !== undefined;
+        own[ParagraphFormatKey.WidowControl] = snap.widowControlValue !== undefined;
+        own[ParagraphFormatKey.Bidi] = snap.bidiValue !== undefined;
+        own[ParagraphFormatKey.OutlineLevel] = snap.outlineLevelValue !== undefined;
+        own[ParagraphFormatKey.ContextualSpacing] = snap.contextualSpacingValue !== undefined;
+        own[ParagraphFormatKey.LeftIndent] = indents.left !== undefined || indents.start !== undefined;
+        own[ParagraphFormatKey.RightIndent] = indents.right !== undefined || indents.end !== undefined;
+        own[ParagraphFormatKey.FirstLineIndent] = indents.firstLine !== undefined || indents.hanging !== undefined;
+        own[ParagraphFormatKey.BeforeSpacing] = spacing.before !== undefined;
+        own[ParagraphFormatKey.AfterSpacing] = spacing.after !== undefined;
+        own[ParagraphFormatKey.SpacingBeforeAuto] = spacing.beforeAutospacing !== undefined;
+        own[ParagraphFormatKey.SpacingAfterAuto] = spacing.afterAutospacing !== undefined;
+        own[ParagraphFormatKey.LineSpacing] = spacing.line !== undefined;
+        own[ParagraphFormatKey.Tabs] = snap.tabsValue !== undefined && snap.tabsValue.length > 0;
+        own[ParagraphFormatKey.LeftBorder] = borders.left !== undefined;
+        own[ParagraphFormatKey.RightBorder] = borders.right !== undefined;
+        own[ParagraphFormatKey.TopBorder] = borders.top !== undefined;
+        own[ParagraphFormatKey.BottomBorder] = borders.bottom !== undefined;
+        own[ParagraphFormatKey.BetweenBorder] = borders.between !== undefined;
+        own[ParagraphFormatKey.BarBorder] = borders.bar !== undefined;
+        return own;
+    }
 
     /**
      * Apply a partial delta. Uses setters — cross-property effects
@@ -2195,8 +2395,9 @@ export class ParagraphFormat {
         if (delta.lineSpacingCount !== undefined) {
             this.lineSpacingCount = delta.lineSpacingCount;
         }
-        if (delta.tabStops !== undefined) {
-            this.tabStops = delta.tabStops;
+        if (delta.tabs !== undefined) {
+            this.tabsValue = delta.tabs.map((tab: Tab): Tab => tab.clone());
+            this.mutate();
         }
         if (delta.borders !== undefined) {
             this.setBorders(delta.borders);
@@ -2265,7 +2466,7 @@ export class ParagraphFormat {
         this.outlineLevelValue = undefined;
         this.indentsValue = undefined;
         this.spacingValue = undefined;
-        this.tabStopsValue = undefined;
+        this.tabsValue = undefined;
         this.bordersValue = undefined;
         this.shadingValue = undefined;
         this.suppressAutoHyphensValue = undefined;
@@ -2288,10 +2489,32 @@ export class ParagraphFormat {
     }
 
     /**
+     * The values explicitly set on this format (`FormatBase.PropertiesHash`), keyed by snapshot field.
+     *
+     * @returns {FormatPropertyBag} The bag.
+     * @private
+     */
+    protected get propertyValues(): FormatPropertyBag {
+        return this.snapshot() as unknown as FormatPropertyBag;
+    }
+
+    /**
+     * Replaces the values explicitly set on this format; the bag is a complete {@link ParagraphFormatSnapshot}.
+     *
+     * @param {FormatPropertyBag} values - The bag.
+     * @private
+     */
+    protected set propertyValues(values: FormatPropertyBag) {
+        this.hydrate(values as unknown as ParagraphFormatSnapshot);
+        this.mutate();
+    }
+
+    /**
+     * Load a snapshot without set-path cross-property effects.
+     *
      * @param {ParagraphFormatSnapshot} data - The data.
      * @returns {void} Nothing is returned.
      * @private
-     * Load a snapshot without set-path cross-property effects.
      */
     hydrate(data: ParagraphFormatSnapshot): void {
         this.pPrExtra = data.pPrExtra;
@@ -2305,7 +2528,7 @@ export class ParagraphFormat {
         this.outlineLevelValue = data.outlineLevelValue;
         this.indentsValue = data.indentsValue;
         this.spacingValue = data.spacingValue;
-        this.tabStopsValue = data.tabStopsValue;
+        this.tabsValue = data.tabsValue;
         this.bordersValue = data.bordersValue;
         this.shadingValue = data.shadingValue;
         this.suppressAutoHyphensValue = data.suppressAutoHyphensValue;
@@ -2343,7 +2566,7 @@ export class ParagraphFormat {
             outlineLevelValue: this.outlineLevelValue,
             indentsValue: this.indentsValue,
             spacingValue: this.spacingValue,
-            tabStopsValue: this.tabStopsValue,
+            tabsValue: this.tabsValue,
             bordersValue: this.bordersValue,
             shadingValue: this.shadingValue,
             suppressAutoHyphensValue: this.suppressAutoHyphensValue,
@@ -2366,20 +2589,22 @@ export class ParagraphFormat {
     }
 
     /**
-     * @returns {OpenXmlElement[]} The result.
-     * @private
      * Parked children (`framePr`, `pPrChange`, unknowns, foreign invalid markup).
      * Mark `w:rPr` is owned by {@link Paragraph.breakCharacterFormat}, not parked here.
      * Read/write for the paragraph-owned serializer.
+     *
+     * @returns {OpenXmlElement[]} The result.
+     * @private
      */
     extraChildren(): OpenXmlElement[] {
         return this.pPrExtra;
     }
 
     /**
+     * Paragraph conditional formatting membership (`w:pPr/w:cnfStyle`).
+     *
      * @returns {CnfStyle | undefined} The result.
      * @private
-     * Paragraph conditional formatting membership (`w:pPr/w:cnfStyle`).
      */
     readCnfStyle(): CnfStyle | undefined {
         for (const child of this.pPrExtra) {
@@ -2392,12 +2617,13 @@ export class ParagraphFormat {
     }
 
     /**
-     * @param {NormalizedCnfStyle | CnfStyle | undefined} state - The state.
-     * @returns {void} Nothing is returned.
-     * @private
      * Write or clear paragraph `w:cnfStyle` in parked extra children.
      * `undefined` removes the element; a supplied state always writes
      * (including all-false normalized form).
+     *
+     * @param {NormalizedCnfStyle | CnfStyle | undefined} state - The state.
+     * @returns {void} Nothing is returned.
+     * @private
      */
     writeCnfStyle(state: NormalizedCnfStyle | CnfStyle | undefined): void {
     // Table updateConditionalFormatting may run before every paragraph is
@@ -2432,11 +2658,12 @@ export class ParagraphFormat {
     }
 
     /**
+     * Materialize `w:pPr` children owned by this format (CT_PPrBase order).
+     * Does not emit `pStyle` / `numPr` / `rPr` / `sectPr` — those stay on {@link Paragraph}.
+     *
      * @param {ParagraphPPrInject} inject - The inject.
      * @returns {OpenXmlElement[]} The result.
      * @private
-     * Materialize `w:pPr` children owned by this format (CT_PPrBase order).
-     * Does not emit `pStyle` / `numPr` / `rPr` / `sectPr` — those stay on {@link Paragraph}.
      */
     buildPPrChildren(inject?: ParagraphPPrInject): OpenXmlElement[] {
         return buildPPrChildrenFromSnapshot(this.snapshot(), inject);
@@ -2466,10 +2693,10 @@ export class ParagraphFormat {
             ...snap,
             indentsValue: snap.indentsValue === undefined ? undefined : { ...snap.indentsValue },
             spacingValue: snap.spacingValue === undefined ? undefined : { ...snap.spacingValue },
-            tabStopsValue: snap.tabStopsValue === undefined ? undefined : snap.tabStopsValue.slice(),
+            tabsValue: snap.tabsValue === undefined ? undefined : snap.tabsValue.map((tab: Tab): Tab => tab.clone()),
             pPrExtra: snap.pPrExtra.slice()
         });
-        cloned.replaceRevisionsInternal(this.revisionInternal);
+        cloned.replaceRevisionsInternal(this.listRevisionsInternal());
         return cloned;
     }
 }
@@ -2691,33 +2918,35 @@ export function parseSpacingRecord(el: OpenXmlElement): ParagraphSpacingRecord |
     return sp;
 }
 
-function parseTabs(el: OpenXmlElement): TabStop[] {
+function parseTabs(el: OpenXmlElement): Tab[] {
     let ts331: any;
-    const stops: TabStop[] = [];
+    const tabs: Tab[] = [];
     for (const child of elementChildren(el)) {
         if (!isWml(child, 'tab')) {
             continue;
         }
         const posRaw: string = wmlAttrVal(child, 'pos');
-        const n: number = parseDecimalVal(posRaw);
+        // Some producers write a fractional position (`w:pos="8789.000244140625"`); Word and DocIO read it as the rounded twips value.
+        const n: number = posRaw !== undefined && /^-?\d+\.?\d*$/.test(posRaw) ? Math.round(Number(posRaw)) : undefined;
         if (n === undefined) {
             continue;
         }
         const val: string = ((ts331 = wmlAttrVal(child, 'val')), ts331 != null ? ts331 : 'left');
-        const alignment: TabStopAlignment = TAB_ALIGNMENTS.has(val)
-            ? (val as TabStopAlignment)
-            : TabJustification.Left;
+        const tab: Tab = new Tab();
+        if (val === 'clear') {
+            // A clear tab keeps its position in twips as the delete position and has no position of its own.
+            tab.deletePosition = n;
+        } else {
+            tab.justification = TAB_ALIGNMENTS.has(val) ? (val as TabJustification) : TabJustification.Left;
+            tab.position = twipsToPoint(n);
+        }
         const leaderRaw: string = wmlAttrVal(child, 'leader');
-        const leader: TabLeader = leaderRaw !== undefined && TAB_LEADERS.has(leaderRaw)
-            ? (leaderRaw as TabStopLeader)
-            : undefined;
-        stops.push({
-            position: twipsToPoint(n),
-            alignment: alignment,
-            ...(leader !== undefined ? { leader: leader } : {})
-        });
+        if (leaderRaw !== undefined && TAB_LEADERS.has(leaderRaw)) {
+            tab.tabLeader = leaderRaw as TabLeader;
+        }
+        tabs.push(tab);
     }
-    return stops;
+    return tabs;
 }
 
 function parseBorderEdge(el: OpenXmlElement): ParagraphBorder | undefined {
@@ -2864,7 +3093,7 @@ export function parseParagraphFormat(pPrElement: OpenXmlElement): ParagraphForma
             continue;
         }
         if (prop.localName === 'tabs') {
-            snap.tabStopsValue = parseTabs(prop);
+            snap.tabsValue = parseTabs(prop);
             continue;
         }
         if (prop.localName === 'pBdr') {
@@ -3063,14 +3292,15 @@ export function serializeSpacingRecord(sp: ParagraphSpacingRecord): OpenXmlEleme
     return wmlElement('spacing', { attributes: attrs });
 }
 
-function serializeTabs(stops: TabStop[]): OpenXmlElement {
-    const children: OpenXmlElement[] = stops.map(function (s: TabStop): OpenXmlElement {
+function serializeTabs(tabs: Tab[]): OpenXmlElement {
+    const children: OpenXmlElement[] = tabs.map(function (tab: Tab): OpenXmlElement {
+        const clear: boolean = tab.isClearTab();
         const attrs: ReturnType<typeof wmlAttr>[] = [
-            wmlAttr('val', s.alignment),
-            wmlAttr('pos', String(pointToTwips(s.position)))
+            wmlAttr('val', clear ? 'clear' : tab.justification),
+            wmlAttr('pos', String(clear ? Math.round(tab.deletePosition) : pointToTwips(tab.position)))
         ];
-        if (s.leader !== undefined) {
-            attrs.push(wmlAttr('leader', s.leader));
+        if (tab.tabLeader !== TabLeader.NoLeader) {
+            attrs.push(wmlAttr('leader', tab.tabLeader));
         }
         return wmlElement('tab', { attributes: attrs });
     });
@@ -3163,8 +3393,8 @@ export function buildPPrChildrenFromSnapshot(
     if (snap.shadingValue !== undefined && shadingHasEntries(snap.shadingValue)) {
         children.push(serializeShd(snap.shadingValue));
     }
-    if (snap.tabStopsValue !== undefined && snap.tabStopsValue.length > 0) {
-        children.push(serializeTabs(snap.tabStopsValue));
+    if (snap.tabsValue !== undefined && snap.tabsValue.length > 0) {
+        children.push(serializeTabs(snap.tabsValue));
     }
 
     // D5: only schema `w:suppressAutoHyphens` — never author-emit suppressHyphenation.

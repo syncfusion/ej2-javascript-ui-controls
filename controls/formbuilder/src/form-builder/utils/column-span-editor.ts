@@ -2,6 +2,8 @@ import { L10n, createElement } from '@syncfusion/ej2-base';
 import { Grid } from '@syncfusion/ej2-grids';
 import { NumericTextBox } from '@syncfusion/ej2-inputs';
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 /** @private */
 export interface ColumnWidthRow {
     id: number;
@@ -53,7 +55,10 @@ export class ColumnSpanEditor {
         this.rows = this.normalizeRows();
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public render(): void {
         if (this.destroyed) {
             return;
@@ -63,7 +68,7 @@ export class ColumnSpanEditor {
         this.host.innerHTML = '';
 
         if (this.columnCount < 1 || this.columnCount > 12) {
-            var errorDiv: HTMLElement = createElement('div', {
+            const errorDiv: HTMLElement = createElement('div', {
                 className: 'column-span-editor-error'
             });
             errorDiv.innerHTML = '\u26A0\uFE0F Invalid column count: ' + this.columnCount;
@@ -71,9 +76,9 @@ export class ColumnSpanEditor {
             return;
         }
 
-        var rowTemplateId: string = 'col-width-row-template-' + Date.now();
+        const rowTemplateId: string = 'col-width-row-template-' + Date.now();
         this.templateId = rowTemplateId;
-        var templateElement: HTMLElement = createElement('script', {
+        const templateElement: HTMLElement = createElement('script', {
             id: rowTemplateId
         });
         (templateElement as any).type = 'text/x-template';
@@ -94,7 +99,7 @@ export class ColumnSpanEditor {
         });
         this.host.appendChild(this.gridHost);
 
-        var height: number = this.calculateHeight(this.rows.length);
+        const height: number = this.calculateHeight(this.rows.length);
 
         this.grid = new Grid({
             enableRtl: this.props.enableRtl,
@@ -108,38 +113,39 @@ export class ColumnSpanEditor {
                 { field: 'columnName', headerText: this.l10n.getConstant('columns') || 'Columns', width: '80px', allowSorting: false },
                 { field: 'width', headerText: (this.l10n.getConstant('width') || 'Width') + ' (%)', width: 'auto', allowSorting: false }
             ],
-            dataBound: () => this.onGridDataBound(rowTemplateId)
+            dataBound: () => this.onGridDataBound()
         });
         this.grid.appendTo(this.gridHost);
     }
 
-    private onGridDataBound(templateId: string): void {
+    private onGridDataBound(): void {
         if (!this.grid) {
             return;
         }
 
-        var contentTable: Element | null = this.grid.getContentTable();
+        const contentTable: Element | null = this.grid.getContentTable();
         if (!contentTable) {
             return;
         }
 
-        var widthInputs: NodeListOf<Element> = contentTable.querySelectorAll('.width-input');
-        var self: ColumnSpanEditor = this;
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
+        const self: ColumnSpanEditor = this;
+        const widthInputs: NodeListOf<Element> = contentTable.querySelectorAll('.width-input');
         widthInputs.forEach((input: Element) => {
-            var inputEl: HTMLInputElement = input as HTMLInputElement;
-            var dataId: string | null = inputEl.getAttribute('data-id');
+            const inputEl: HTMLInputElement = input as HTMLInputElement;
+            const dataId: string | null = inputEl.getAttribute('data-id');
             if (!dataId) {
                 return;
             }
 
-            var rowId: number = parseInt(dataId, 10);
-            var currentRow: ColumnWidthRow | undefined = self.rows.find((r: ColumnWidthRow) => r.id === rowId);
+            const rowId: number = parseInt(dataId, 10);
+            const currentRow: ColumnWidthRow | undefined = self.rows.find((r: ColumnWidthRow) => r.id === rowId);
             if (!currentRow) {
                 return;
             }
 
-            var maxValue: number = self.calculateMaxForField(rowId);
-            var numericTextBox: NumericTextBox = new NumericTextBox({
+            const maxValue: number = self.calculateMaxForField(rowId);
+            const numericTextBox: NumericTextBox = new NumericTextBox({
                 enableRtl: self.props.enableRtl,
                 value: currentRow.width ? parseFloat(currentRow.width) : undefined,
                 min: 0,
@@ -152,8 +158,8 @@ export class ColumnSpanEditor {
             numericTextBox.appendTo(inputEl);
             self.numericTextBoxes.set(rowId, numericTextBox);
 
-            var keydownHandler: (event: Event) => void = (event: Event) => {
-                var keyEvent: KeyboardEvent = event as KeyboardEvent;
+            const keydownHandler: (event: Event) => void = (event: Event) => {
+                const keyEvent: KeyboardEvent = event as KeyboardEvent;
                 if (keyEvent.ctrlKey && keyEvent.key === 'a') {
                     keyEvent.preventDefault();
                     numericTextBox.element.select();
@@ -166,18 +172,18 @@ export class ColumnSpanEditor {
 
     private handleInputChange(id: number, value: number | null, numericTextBox: NumericTextBox): void {
         if (value === null || value === undefined || isNaN(value)) {
-            var rowIndex: number = this.rows.findIndex((r: ColumnWidthRow) => r.id === id);
+            const rowIndex: number = this.rows.findIndex((r: ColumnWidthRow) => r.id === id);
             if (rowIndex >= 0) {
                 this.rows[rowIndex as number].width = '';
             }
         } else {
-            var maxForThisField: number = this.calculateMaxForField(id);
-            var parsedWidth: number = Math.max(0, Math.min(value, maxForThisField));
+            const maxForThisField: number = this.calculateMaxForField(id);
+            const parsedWidth: number = Math.max(0, Math.min(value, maxForThisField));
             if (value !== parsedWidth) {
                 numericTextBox.value = parsedWidth;
             }
 
-            var rowIndex2: number = this.rows.findIndex((r: ColumnWidthRow) => r.id === id);
+            const rowIndex2: number = this.rows.findIndex((r: ColumnWidthRow) => r.id === id);
             if (rowIndex2 >= 0) {
                 this.rows[rowIndex2 as number].width = String(parsedWidth);
             }
@@ -189,15 +195,19 @@ export class ColumnSpanEditor {
     }
 
     private updateAllInputMaxValues(): void {
-        var self: ColumnSpanEditor = this;
-            this.numericTextBoxes.forEach((numericTextBox: NumericTextBox, rowId: number) => {
-                var maxForField: number = self.calculateMaxForField(rowId);
-                numericTextBox.max = maxForField;
-                numericTextBox.dataBind();
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
+        const self: ColumnSpanEditor = this;
+        this.numericTextBoxes.forEach((numericTextBox: NumericTextBox, rowId: number) => {
+            const maxForField: number = self.calculateMaxForField(rowId);
+            numericTextBox.max = maxForField;
+            numericTextBox.dataBind();
         });
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public destroy(): void {
         if (this.destroyed) {
             return;
@@ -231,18 +241,18 @@ export class ColumnSpanEditor {
     }
 
     private normalizeRows(): ColumnWidthRow[] {
-        var rows: ColumnWidthRow[] = [];
-        var hasInitialWidths: boolean = this.initialWidths && this.initialWidths.length > 0 && 
+        const rows: ColumnWidthRow[] = [];
+        const hasInitialWidths: boolean = this.initialWidths && this.initialWidths.length > 0 &&
                                         this.initialWidths.some((w: number | null) => w !== null && w !== undefined);
-        var defaultWidth: number = Math.round(100 / this.columnCount);
-        for (var i: number = 0; i < this.columnCount; i++) {
-            var width: number | null | undefined = null;
+        const defaultWidth: number = Math.round(100 / this.columnCount);
+        for (let i: number = 0; i < this.columnCount; i++) {
+            let width: number | null | undefined = null;
             if (hasInitialWidths && this.initialWidths[i as number] !== null && this.initialWidths[i as number] !== undefined) {
                 width = this.initialWidths[i as number];
             } else {
                 width = defaultWidth;
             }
-            
+
             rows.push({
                 id: i,
                 index: i,
@@ -254,10 +264,10 @@ export class ColumnSpanEditor {
     }
 
     private calculateMaxForField(fieldId: number): number {
-        var totalFilled: number = 0;
+        let totalFilled: number = 0;
         this.rows.forEach((row: ColumnWidthRow) => {
             if (row.id !== fieldId && row.width) {
-                var val: number = parseFloat(row.width);
+                const val: number = parseFloat(row.width);
                 if (!isNaN(val) && val > 0) {
                     totalFilled = totalFilled + val;
                 }
@@ -267,15 +277,15 @@ export class ColumnSpanEditor {
     }
 
     private triggerChange(): void {
-        var widths: (number | null)[] = this.rows.map((row: ColumnWidthRow) =>
+        const widths: (number | null)[] = this.rows.map((row: ColumnWidthRow) =>
             row.width ? parseFloat(row.width) : null
         );
         this.onChange(widths);
     }
 
     private calculateHeight(rowCount: number): number {
-        var baseHeight: number = 58;  // Header + padding
-        var rowHeight: number = 42;
+        const baseHeight: number = 58;  // Header + padding
+        const rowHeight: number = 42;
         return baseHeight + (rowCount * rowHeight);
     }
 }

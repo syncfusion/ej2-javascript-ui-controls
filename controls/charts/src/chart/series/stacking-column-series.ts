@@ -19,13 +19,28 @@ export class StackingColumnSeries extends ColumnBase {
      * @private
      */
     public rect: Rect;
+    private minPixelSize: boolean = false;
     public render(series: Series): void {
         series.isRectSeries = true;
         this.sideBySideInfo[series.index] = this.getSideBySideInfo(series);
         const stackedValue: StackValues = series.stackedValues;
-        const visiblePoints: Points[] = getVisiblePoints(series);
-        for (const point of visiblePoints) {
-            this.renderPoint(series, point, this.sideBySideInfo[series.index], stackedValue, visiblePoints);
+        const visiblePoints: Points[] = getVisiblePoints(series, series.points.length > 50000);
+        const len: number = visiblePoints.length;
+        // PERF: 50k+ points with far more points than pixels - skip points sharing a pixel with the last drawn one
+        // and draw the remaining columns at least 1px wide so they stay visible.
+        const size: number = series.clipRect ? (series.chart.requireInvertedAxis ? series.clipRect.height : series.clipRect.width) : 0;
+        if (len > 50000 && series.columnFacet !== 'Cylinder' && size > 0 && len > size * 2) {
+            const xTolerance: number = Math.abs(series.xAxis.visibleRange.delta / size);
+            this.minPixelSize = true;
+            this.renderDensePoints(visiblePoints, xTolerance, (point: Points): number => stackedValue.endValues[point.index],
+                                   (point: Points): void => this.renderPoint(series, point, this.sideBySideInfo[series.index],
+                                                                             stackedValue, visiblePoints),
+                                   series.xAxis.visibleRange.min);
+            this.minPixelSize = false;
+        } else {
+            for (const point of visiblePoints) {
+                this.renderPoint(series, point, this.sideBySideInfo[series.index], stackedValue, visiblePoints);
+            }
         }
         if (series.visible) {
             this.renderMarker(series);
@@ -54,8 +69,10 @@ export class StackingColumnSeries extends ColumnBase {
                     currentSeries.stackedValues.endValues[point.index] :
                     series.stackedValues.startValues[point.index];
             }
-            this.rect = this.getRectangle(point.xValue + sideBySideInfo.start, (!series.visible && series.isLegendClicked) ? startvalue :
-                stackedValue.endValues[point.index], point.xValue + sideBySideInfo.end, (!series.visible && series.isLegendClicked) ?
+            const pointInfo: DoubleRange = this.getPointSideBySideInfo(series, point, sideBySideInfo);
+            const xBase: number = this.denseX === null ? point.xValue : this.denseX;
+            this.rect = this.getRectangle(xBase + pointInfo.start, (!series.visible && series.isLegendClicked) ? startvalue :
+                stackedValue.endValues[point.index], xBase + pointInfo.end, (!series.visible && series.isLegendClicked) ?
                 startvalue : stackedValue.startValues[point.index], series);
             if (series.chart.isTransposed && series.columnWidthInPixel) {
                 this.rect.height = series.columnWidthInPixel ? series.columnWidthInPixel : this.rect.width;
@@ -68,6 +85,10 @@ export class StackingColumnSeries extends ColumnBase {
                 (((series.columnWidthInPixel / 2) * (isNullOrUndefined(series.rectCount) ? 0 : series.rectCount)) -
                 (series.columnWidthInPixel * (isNullOrUndefined(series.position) ? 0 : series.position))) -
                 (series.chart.enableSideBySidePlacement ? 0 : (series.columnWidthInPixel / 2)) : this.rect.x;
+            if (this.minPixelSize && this.rect.width < 1) {
+                this.rect.x = Math.round(this.rect.x + this.rect.width / 2 - 0.5);
+                this.rect.width = 1;
+            }
             const argsData: IPointRenderEventArgs = this.triggerEvent(series, point, series.interior, { width: series.visible ?
                 series.border.width : 0, color: series.visible ? series.border.color : '' });
             if (!argsData.cancel) {

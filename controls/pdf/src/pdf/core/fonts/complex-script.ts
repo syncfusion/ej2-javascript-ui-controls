@@ -1,8 +1,11 @@
 import { _UnicodeTrueTypeFont } from './unicode-true-type-font';
 import { PdfFont } from './pdf-standard-font';
+import { _TrueTypeReader, _TrueTypeGlyph } from '@syncfusion/ej2-file-utils';
 import { _OtfScript, _OtfScriptTag } from '../enumerator';
 import { _detectOtfScript, _getIndicSplitVowel, _getLegacyOtfScriptTag, _getOtfFeatures, _getOtfPositionalJoining } from '../utils';
-import { _TrueTypeGlyph, _TrueTypeReader } from './ttf-reader';
+import { _OtfIndicShaper } from './otf-indic-shaper';
+import { _OtfPositionApplier } from './otf-position-applier';
+import { _OtfSinhalaShaper } from './otf-sinhala-shaper';
 /**
  * Internal shaped-glyph record produced by the shaping pipeline.
  *
@@ -58,6 +61,12 @@ export class _OtfGlyphInfo {
      */
     _yAdvance: number;
     /**
+     * Extra x placement (font units) of an attached mark when its run is drawn reversed (right to left).
+     *
+     * @private
+     */
+    _attachShiftX: number;
+    /**
      * Placement mode flag (0 = advance only, 1 = placed).
      *
      * @private
@@ -76,6 +85,36 @@ export class _OtfGlyphInfo {
      */
     _joining: number;
     /**
+     * Feature mask bits of the glyph (1 global; Indic: 2 rphf, 4 pref, 8 blwf, 16 abvf, 32 half, 64 pstf, 128 init).
+     *
+     * @private
+     */
+    _mask: number;
+    /**
+     * Indic syllabic category of the source character.
+     *
+     * @private
+     */
+    _category: number;
+    /**
+     * Indic reordering position within the syllable.
+     *
+     * @private
+     */
+    _position: number;
+    /**
+     * Serial number of the syllable the glyph belongs to (0 when none).
+     *
+     * @private
+     */
+    _syllable: number;
+    /**
+     * Substitution flags (1 substituted, 2 ligated, 4 multiplied).
+     *
+     * @private
+     */
+    _props: number;
+    /**
      * Initializes a shaped glyph record.
      *
      * @private
@@ -89,9 +128,15 @@ export class _OtfGlyphInfo {
         this._leadingY = 0;
         this._xAdvance = 0;
         this._yAdvance = 0;
+        this._attachShiftX = 0;
         this._placement = 0;
         this._unsupportedGlyph = false;
         this._joining = 0;
+        this._mask = 0;
+        this._category = 0;
+        this._position = 0;
+        this._syllable = 0;
+        this._props = 0;
     }
     /**
      * Creates a copy of this glyph record preserving all positioning fields.
@@ -109,9 +154,15 @@ export class _OtfGlyphInfo {
         copy._leadingY = this._leadingY;
         copy._xAdvance = this._xAdvance;
         copy._yAdvance = this._yAdvance;
+        copy._attachShiftX = this._attachShiftX;
         copy._placement = this._placement;
         copy._unsupportedGlyph = this._unsupportedGlyph;
         copy._joining = this._joining;
+        copy._mask = this._mask;
+        copy._category = this._category;
+        copy._position = this._position;
+        copy._syllable = this._syllable;
+        copy._props = this._props;
         return copy;
     }
 }
@@ -185,31 +236,31 @@ export class _OtfShaper {
      *
      * @private
      */
-    private _reader: _TrueTypeReader;
+    _reader: _TrueTypeReader;
     /**
      * Raw font bytes.
      *
      * @private
      */
-    private _data: Uint8Array;
+    _data: Uint8Array;
     /**
      * GSUB table byte offset; -1 when absent.
      *
      * @private
      */
-    private _gsubOffset: number = -1;
+    _gsubOffset: number = -1;
     /**
      * GPOS table byte offset; -1 when absent.
      *
      * @private
      */
-    private _gposOffset: number = -1;
+    _gposOffset: number = -1;
     /**
      * GDEF table byte offset; -1 when absent.
      *
      * @private
      */
-    private _gdefOffset: number = -1;
+    _gdefOffset: number = -1;
     /**
      * Joining state the lookup being applied is restricted to (0 = unrestricted).
      *
@@ -286,7 +337,7 @@ export class _OtfShaper {
                     i++;
                 }
             }
-            const split: number[] = _getIndicSplitVowel(code);
+            const split: number[] = this._splitVowel(code, unit);
             if (split !== null) {
                 for (let s: number = 0; s < split.length; s++) {
                     const subCode: number = split[<number>s];
@@ -314,16 +365,14 @@ export class _OtfShaper {
         if (scriptTag === _OtfScriptTag.arabic) {
             this._assignJoining(list);
         } else if (_getLegacyOtfScriptTag(scriptTag) !== null) {
-            this._reorderIndic(list);
+            this._reorderIndic(list, scriptTag);
         }
-        const nominal: _OtfGlyphInfo[] = list._glyphs.map((g: _OtfGlyphInfo) => g._clone());
-        if (this._gsubOffset >= 0) {
-            const initial: number[] = list._glyphs.map((g: _OtfGlyphInfo) => g._index);
-            if (this._applyGsub(list, scriptTag)) {
-                this._refreshSubstitutedWidths(list, initial);
-            } else {
-                list._glyphs = nominal.map((g: _OtfGlyphInfo) => g._clone());
-            }
+        const nominal: _OtfGlyphInfo[] = this._nominalGlyphs(list, scriptTag);
+        const initial: number[] = list._glyphs.map((g: _OtfGlyphInfo) => g._index);
+        if (this._gsubOffset < 0 || !this._applyGsub(list, scriptTag)) {
+            list._glyphs = nominal.map((g: _OtfGlyphInfo) => g._clone());
+        } else {
+            this._refreshSubstitutedWidths(list, initial);
         }
         if (this._gposOffset >= 0 && !this._applyGpos(list, scriptTag)) {
             list._glyphs = nominal;
@@ -332,14 +381,57 @@ export class _OtfShaper {
         return list;
     }
     /**
+     * Returns the parts of a split vowel sign when the font maps every part to a glyph. The composed code point is
+     * kept (null is returned) when a part is missing and the font maps the composed vowel itself.
+     *
+     * @private
+     * @param {number} code - Unicode scalar value.
+     * @param {string} unit - The source UTF-16 unit(s) of the scalar.
+     * @returns {number[]} Code points of the parts, or null to keep the composed code point.
+     */
+    private _splitVowel(code: number, unit: string): number[] {
+        const parts: number[] = _getIndicSplitVowel(code);
+        if (parts === null) {
+            return null;
+        }
+        const hasGlyph: (value: number, source: string) => boolean = (value: number, source: string): boolean => {
+            const glyph: _TrueTypeGlyph = this._glyphOf(value, source);
+            return glyph !== null && typeof glyph !== 'undefined' && glyph._index !== 0;
+        };
+        const complete: boolean = parts.every((part: number) => hasGlyph(part, String.fromCharCode(part)));
+        return (complete || !hasGlyph(code, unit)) ? parts : null;
+    }
+    /**
+     * Returns copies of the glyphs used when substitution is skipped or fails. Scripts shaped by the Indic
+     * model are still in logical order here, so their copies get the legacy pre-base matra move.
+     *
+     * @private
+     * @param {_OtfGlyphInfoList} list - Glyph list before substitution.
+     * @param {string} scriptTag - OpenType script tag.
+     * @returns {_OtfGlyphInfo[]} Nominal glyph copies in fallback order.
+     */
+    private _nominalGlyphs(list: _OtfGlyphInfoList, scriptTag: string): _OtfGlyphInfo[] {
+        const nominal: _OtfGlyphInfoList = new _OtfGlyphInfoList(list._text);
+        nominal._glyphs = list._glyphs.map((g: _OtfGlyphInfo) => g._clone());
+        if (this._usesIndicModel(scriptTag)) {
+            this._reorderIndic(nominal);
+        }
+        return nominal._glyphs;
+    }
+    /**
      * Moves pre-base vowel signs in front of their consonant cluster (consonant + virama chain).
-     * Reph and other reordering are not performed here.
+     * Reph and other reordering are not performed here. Scripts shaped by the Indic shaping model are
+     * left in logical order; they are reordered during substitution.
      *
      * @private
      * @param {_OtfGlyphInfoList} list - Glyph list in logical order.
+     * @param {string} scriptTag - OpenType script tag; omitted for the legacy pre-base matra move.
      * @returns {void} nothing.
      */
-    private _reorderIndic(list: _OtfGlyphInfoList): void {
+    private _reorderIndic(list: _OtfGlyphInfoList, scriptTag?: string): void {
+        if (this._usesIndicModel(scriptTag)) {
+            return;
+        }
         const glyphs: _OtfGlyphInfo[] = list._glyphs;
         const isVirama: (c: number) => boolean = (c: number): boolean =>
             [0x94D, 0x9CD, 0xA4D, 0xACD, 0xB4D, 0xBCD, 0xC4D, 0xCCD, 0xD4D].indexOf(c) >= 0;
@@ -374,6 +466,16 @@ export class _OtfShaper {
         }
     }
     /**
+     * Returns whether a script is shaped with the OpenType Indic model (syllables, masks, reph and final reordering).
+     *
+     * @private
+     * @param {string} scriptTag - OpenType script tag.
+     * @returns {boolean} True for Devanagari, Bengali, Gujarati, Oriya, Telugu, Kannada and Malayalam.
+     */
+    _usesIndicModel(scriptTag: string): boolean {
+        return ['dev2', 'bng2', 'gjr2', 'ory2', 'tel2', 'knd2', 'mlm2'].indexOf(scriptTag) >= 0;
+    }
+    /**
      * Maps a Unicode scalar value to a glyph; supplementary-plane scalars are looked up whole.
      *
      * @private
@@ -381,7 +483,7 @@ export class _OtfShaper {
      * @param {string} unit - The source UTF-16 unit(s) of the scalar.
      * @returns {_TrueTypeGlyph} Mapped glyph, or the default glyph.
      */
-    private _glyphOf(code: number, unit: string): _TrueTypeGlyph {
+    _glyphOf(code: number, unit: string): _TrueTypeGlyph {
         if (code > 0xFFFF) {
             const map: any = this._reader._microsoft; // eslint-disable-line
             if (map && map.containsKey(code)) {
@@ -422,7 +524,7 @@ export class _OtfShaper {
      * @param {string[]} featureOrder - Enabled feature tags in application order.
      * @returns {Array<{ tag: string, lookup: number }>} Lookup indexes with the feature that enabled them, or null.
      */
-    private _resolveLookups(tableOffset: number, scriptTag: string, featureOrder: string[]): Array<{ tag: string, lookup: number }> {
+    _resolveLookups(tableOffset: number, scriptTag: string, featureOrder: string[]): Array<{ tag: string, lookup: number }> {
         if (tableOffset < 0 || tableOffset + 10 > this._data.length || this._readU32(tableOffset) !== 0x00010000) {
             return null;
         }
@@ -546,7 +648,7 @@ export class _OtfShaper {
      * @param {number} offset - Byte offset.
      * @returns {number} Parsed value.
      */
-    private _readU16(offset: number): number {
+    _readU16(offset: number): number {
         return (this._data[<number>offset] << 8) | this._data[offset + 1];
     }
     /**
@@ -556,7 +658,7 @@ export class _OtfShaper {
      * @param {number} offset - Byte offset.
      * @returns {number} Parsed value.
      */
-    private _readU32(offset: number): number {
+    _readU32(offset: number): number {
         return ((this._data[<number>offset] << 24) | (this._data[offset + 1] << 16) |
             (this._data[offset + 2] << 8) | (this._data[offset + 3]) as number) >>> 0;
     }
@@ -578,7 +680,7 @@ export class _OtfShaper {
      * @param {number} offset - Byte offset.
      * @returns {number} Parsed value.
      */
-    private _readS16(offset: number): number {
+    _readS16(offset: number): number {
         const value: number = this._readU16(offset);
         return (value & 0x8000) ? value - 0x10000 : value;
     }
@@ -658,7 +760,7 @@ export class _OtfShaper {
      * @param {number} glyphIndex - Glyph identifier to look up.
      * @returns {number} Coverage index, or -1 when the glyph is not covered.
      */
-    private _coverageIndex(coverage: number, glyphIndex: number): number {
+    _coverageIndex(coverage: number, glyphIndex: number): number {
         if (coverage < 0 || coverage + 4 > this._data.length) {
             return -1;
         }
@@ -697,6 +799,14 @@ export class _OtfShaper {
      */
     private _applyGsub(list: _OtfGlyphInfoList, scriptTag: string): boolean {
         try {
+            if (this._usesIndicModel(scriptTag)) {
+                new _OtfIndicShaper(this, scriptTag)._substitute(list);
+                return true;
+            }
+            if (scriptTag === _OtfScriptTag.sinhala) {
+                new _OtfSinhalaShaper(this)._substitute(list);
+                return true;
+            }
             const features: string[] = _getOtfFeatures(scriptTag, true);
             const lookups: Array<{ tag: string, lookup: number }> = this._resolveLookups(this._gsubOffset, scriptTag, features);
             if (lookups === null) {
@@ -717,6 +827,8 @@ export class _OtfShaper {
                         this._applyGsubMultiple(list, subTable);
                     } else if (subs[0] === 4) {
                         this._applyGsubLigature(list, subTable);
+                    } else if (subs[0] === 5 || subs[0] === 6) {
+                        this._applyGsubContext(list, subTable, subs[0] === 6, this._lookupFlag(this._gsubOffset, entry.lookup), 0);
                     }
                 }
             }
@@ -855,6 +967,340 @@ export class _OtfShaper {
         }
     }
     /**
+     * Reads the lookup flag of a lookup in a layout table.
+     *
+     * @private
+     * @param {number} tableOffset - GSUB or GPOS table offset.
+     * @param {number} lookupIndex - Lookup index.
+     * @returns {number} Lookup flag bits.
+     */
+    private _lookupFlag(tableOffset: number, lookupIndex: number): number {
+        const lookupList: number = tableOffset + this._readU16(tableOffset + 8);
+        return this._readU16(lookupList + this._readU16(lookupList + 2 + lookupIndex * 2) + 2);
+    }
+    /**
+     * Applies a GSUB lookup type 5 (context) or type 6 (chaining context) subtable, formats 1 to 3.
+     * Each match runs its nested lookups at the matched positions.
+     *
+     * @private
+     * @param {_OtfGlyphInfoList} list - Glyph list to substitute in place.
+     * @param {number} subTable - Subtable byte offset within GSUB.
+     * @param {boolean} chain - True for the chaining form (type 6).
+     * @param {number} flag - Lookup flag of the owning lookup.
+     * @param {number} depth - Nesting depth, to stop runaway recursion.
+     * @returns {void} nothing.
+     */
+    private _applyGsubContext(list: _OtfGlyphInfoList, subTable: number, chain: boolean, flag: number, depth: number): void {
+        for (let i: number = 0; i < list._glyphs.length; i++) {
+            const delta: number = this._applyGsubContextAt(list, subTable, chain, flag, i, depth);
+            if (delta !== null) {
+                i += delta;
+            }
+        }
+    }
+    /**
+     * Tries a context subtable at one position and, on a match, runs its nested lookups.
+     *
+     * @private
+     * @param {_OtfGlyphInfoList} list - Glyph list to substitute in place.
+     * @param {number} subTable - Subtable byte offset within GSUB.
+     * @param {boolean} chain - True for the chaining form (type 6).
+     * @param {number} flag - Lookup flag of the owning lookup.
+     * @param {number} position - Glyph position to try.
+     * @param {number} depth - Nesting depth.
+     * @returns {number} Offset to add to the position to continue after the match, or null when nothing matched.
+     */
+    private _applyGsubContextAt(list: _OtfGlyphInfoList, subTable: number, chain: boolean, flag: number,
+                                position: number, depth: number): number {
+        const match: { positions: number[], records: number, count: number } = this._matchContext(list, subTable, chain, flag, position);
+        if (match === null) {
+            return null;
+        }
+        const before: number = list._glyphs.length;
+        let shift: number = 0;
+        for (let r: number = 0; r < match.count; r++) {
+            const sequenceIndex: number = this._readU16(match.records + r * 4);
+            const lookupIndex: number = this._readU16(match.records + r * 4 + 2);
+            if (sequenceIndex >= match.positions.length) {
+                continue;
+            }
+            const target: number = match.positions[<number>sequenceIndex] + shift;
+            const length: number = list._glyphs.length;
+            this._applyGsubLookupAt(list, lookupIndex, target, depth + 1);
+            if (sequenceIndex < match.positions.length - 1) {
+                shift += list._glyphs.length - length;
+            }
+        }
+        return match.positions[match.positions.length - 1] - position + (list._glyphs.length - before);
+    }
+    /**
+     * Runs one GSUB lookup at a single glyph position (single, multiple, context and chaining context only).
+     *
+     * @private
+     * @param {_OtfGlyphInfoList} list - Glyph list to substitute in place.
+     * @param {number} lookupIndex - Lookup index to run.
+     * @param {number} position - Glyph position.
+     * @param {number} depth - Nesting depth.
+     * @returns {void} nothing.
+     */
+    private _applyGsubLookupAt(list: _OtfGlyphInfoList, lookupIndex: number, position: number, depth: number): void {
+        const subs: number[] = this._lookupSubTables(this._gsubOffset, lookupIndex);
+        if (subs === null || depth > 8 || position < 0 || position >= list._glyphs.length) {
+            return;
+        }
+        const glyph: _OtfGlyphInfo = list._glyphs[<number>position];
+        for (let s: number = 1; s < subs.length; s++) {
+            const subTable: number = subs[<number>s];
+            if (subs[0] === 5 || subs[0] === 6) {
+                if (this._applyGsubContextAt(list, subTable, subs[0] === 6, this._lookupFlag(this._gsubOffset, lookupIndex),
+                                             position, depth) !== null) {
+                    return;
+                }
+                continue;
+            }
+            const format: number = this._readU16(subTable);
+            const covIndex: number = this._coverageIndex(subTable + this._readU16(subTable + 2), glyph._index);
+            if (covIndex < 0) {
+                continue;
+            }
+            if (subs[0] === 1 && (format === 1 || format === 2)) {
+                glyph._index = format === 1 ? (glyph._index + this._readS16(subTable + 4)) & 0xFFFF :
+                    this._readU16(subTable + 6 + covIndex * 2);
+                return;
+            }
+            if (subs[0] === 2 && format === 1) {
+                const sequence: number = subTable + this._readU16(subTable + 6 + covIndex * 2);
+                const count: number = this._readU16(sequence);
+                if (count === 0) {
+                    continue;
+                }
+                glyph._index = this._readU16(sequence + 2);
+                for (let j: number = 1; j < count; j++) {
+                    const substitute: _OtfGlyphInfo = glyph._clone();
+                    substitute._index = this._readU16(sequence + 2 + j * 2);
+                    substitute._characters = '';
+                    substitute._charCode = 0;
+                    list._glyphs.splice(position + j, 0, substitute);
+                }
+                return;
+            }
+        }
+    }
+    /**
+     * Matches a context or chaining-context subtable at a position.
+     *
+     * @private
+     * @param {_OtfGlyphInfoList} list - Glyph list.
+     * @param {number} subTable - Subtable byte offset within GSUB.
+     * @param {boolean} chain - True for the chaining form.
+     * @param {number} flag - Lookup flag; the ignore-marks bit skips GDEF mark glyphs.
+     * @param {number} position - Glyph position to try.
+     * @returns {object} Matched glyph positions, the offset of the lookup records and their count, or null.
+     */
+    private _matchContext(list: _OtfGlyphInfoList, subTable: number, chain: boolean, flag: number,
+                          position: number): { positions: number[], records: number, count: number } {
+        const format: number = this._readU16(subTable);
+        const first: number = list._glyphs[<number>position]._index;
+        if (format < 1 || format > 3) {
+            return null;
+        }
+        if (format === 3) {
+            let p: number = subTable + 2;
+            const read: () => number[] = (): number[] => {
+                const count: number = this._readU16(p);
+                const values: number[] = [];
+                for (let k: number = 0; k < count; k++) {
+                    values.push(this._readU16(p + 2 + k * 2));
+                }
+                p += 2 + count * 2;
+                return values;
+            };
+            let back: number[] = [];
+            let look: number[] = [];
+            let input: number[];
+            if (chain) {
+                back = read();
+                input = read();
+                look = read();
+            } else {
+                const glyphCount: number = this._readU16(p);
+                p += 4;
+                input = [];
+                for (let k: number = 0; k < glyphCount; k++) {
+                    input.push(this._readU16(p + k * 2));
+                }
+                p += glyphCount * 2;
+                const count: number = this._readU16(subTable + 4);
+                return this._walkContext(list, flag, position, back, input, look, count, p,
+                                         (spec: number, glyph: number): boolean => this._coverageIndex(subTable + spec, glyph) >= 0);
+            }
+            const total: number = this._readU16(p);
+            return this._walkContext(list, flag, position, back, input, look, total, p + 2,
+                                     (spec: number, glyph: number): boolean => this._coverageIndex(subTable + spec, glyph) >= 0);
+        }
+        const coverageIndex: number = this._coverageIndex(subTable + this._readU16(subTable + 2), first);
+        if (coverageIndex < 0) {
+            return null;
+        }
+        let backDef: number = 0;
+        let inputDef: number = 0;
+        let lookDef: number = 0;
+        let setCount: number;
+        let setTable: number;
+        if (format === 1) {
+            setCount = this._readU16(subTable + 4);
+            setTable = coverageIndex < setCount ? this._readU16(subTable + 6 + coverageIndex * 2) : 0;
+        } else {
+            let at: number;
+            if (chain) {
+                backDef = subTable + this._readU16(subTable + 4);
+                inputDef = subTable + this._readU16(subTable + 6);
+                lookDef = subTable + this._readU16(subTable + 8);
+                at = subTable + 10;
+            } else {
+                inputDef = subTable + this._readU16(subTable + 4);
+                at = subTable + 6;
+            }
+            setCount = this._readU16(at);
+            const classIndex: number = this._classOf(inputDef, first);
+            setTable = classIndex < setCount ? this._readU16(at + 2 + classIndex * 2) : 0;
+        }
+        if (setTable === 0) {
+            return null;
+        }
+        const set: number = subTable + setTable;
+        const ruleCount: number = this._readU16(set);
+        const fit: (def: number) => (spec: number, glyph: number) => boolean = (def: number) =>
+            (spec: number, glyph: number): boolean => format === 1 ? spec === glyph : this._classOf(def, glyph) === spec;
+        for (let r: number = 0; r < ruleCount; r++) {
+            let p: number = set + this._readU16(set + 2 + r * 2);
+            const readGlyphs: (count: number) => number[] = (count: number): number[] => {
+                const values: number[] = [];
+                for (let k: number = 0; k < count; k++) {
+                    values.push(this._readU16(p + k * 2));
+                }
+                p += count * 2;
+                return values;
+            };
+            let back: number[] = [];
+            let look: number[] = [];
+            let input: number[];
+            let count: number;
+            if (chain) {
+                const backCount: number = this._readU16(p);
+                p += 2;
+                back = readGlyphs(backCount);
+                const inputCount: number = this._readU16(p);
+                p += 2;
+                input = [first].concat(readGlyphs(inputCount - 1));
+                const lookCount: number = this._readU16(p);
+                p += 2;
+                look = readGlyphs(lookCount);
+                count = this._readU16(p);
+                p += 2;
+            } else {
+                const glyphCount: number = this._readU16(p);
+                count = this._readU16(p + 2);
+                p += 4;
+                input = [first].concat(readGlyphs(glyphCount - 1));
+            }
+            // The first glyph already matched through coverage (format 1) or its class (format 2).
+            const specs: number[] = input.slice(1);
+            const firstSpec: number = format === 1 ? first : this._classOf(inputDef, first);
+            const matched: { positions: number[], records: number, count: number } = this._walkContext(
+                list, flag, position, back, [firstSpec].concat(specs), look, count, p,
+                (spec: number, glyph: number, role: number): boolean =>
+                    role === 0 ? fit(backDef)(spec, glyph) : role === 1 ? fit(inputDef)(spec, glyph) : fit(lookDef)(spec, glyph));
+            if (matched !== null) {
+                return matched;
+            }
+        }
+        return null;
+    }
+    /**
+     * Walks backtrack, input and lookahead specs around a position, skipping marks when asked.
+     *
+     * @private
+     * @param {_OtfGlyphInfoList} list - Glyph list.
+     * @param {number} flag - Lookup flag.
+     * @param {number} position - Position of the first input glyph.
+     * @param {number[]} back - Backtrack specs, nearest glyph first.
+     * @param {number[]} input - Input specs, including the first glyph.
+     * @param {number[]} look - Lookahead specs.
+     * @param {number} count - Number of lookup records.
+     * @param {number} records - Offset of the lookup records.
+     * @param {Function} fits - Tests a spec against a glyph; the third argument is 0 backtrack, 1 input, 2 lookahead.
+     * @returns {object} The match, or null.
+     */
+    private _walkContext(list: _OtfGlyphInfoList, flag: number, position: number, back: number[], input: number[], look: number[],
+                         count: number, records: number, fits: (spec: number, glyph: number, role: number) => boolean):
+        { positions: number[], records: number, count: number } {
+        const glyphs: _OtfGlyphInfo[] = list._glyphs;
+        const skip: (i: number) => boolean = (i: number): boolean =>
+            (flag & 0x0008) !== 0 && this._glyphClass(glyphs[<number>i]._index) === 3;
+        const positions: number[] = [position];
+        if (!fits(input[0], glyphs[<number>position]._index, 1)) {
+            return null;
+        }
+        let at: number = position;
+        for (let k: number = 1; k < input.length; k++) {
+            do {
+                at++;
+            } while (at < glyphs.length && skip(at));
+            if (at >= glyphs.length || !fits(input[<number>k], glyphs[<number>at]._index, 1)) {
+                return null;
+            }
+            positions.push(at);
+        }
+        let b: number = position;
+        for (let k: number = 0; k < back.length; k++) {
+            do {
+                b--;
+            } while (b >= 0 && skip(b));
+            if (b < 0 || !fits(back[<number>k], glyphs[<number>b]._index, 0)) {
+                return null;
+            }
+        }
+        let a: number = at;
+        for (let k: number = 0; k < look.length; k++) {
+            do {
+                a++;
+            } while (a < glyphs.length && skip(a));
+            if (a >= glyphs.length || !fits(look[<number>k], glyphs[<number>a]._index, 2)) {
+                return null;
+            }
+        }
+        return { positions: positions, records: records, count: count };
+    }
+    /**
+     * Returns the class of a glyph in a ClassDef table (0 when absent or when no table is given).
+     *
+     * @private
+     * @param {number} classDef - Absolute ClassDef offset, or 0.
+     * @param {number} glyphIndex - Glyph identifier.
+     * @returns {number} Class value.
+     */
+    _classOf(classDef: number, glyphIndex: number): number {
+        if (classDef <= 0) {
+            return 0;
+        }
+        const format: number = this._readU16(classDef);
+        if (format === 1) {
+            const start: number = this._readU16(classDef + 2);
+            const count: number = this._readU16(classDef + 4);
+            return (glyphIndex >= start && glyphIndex < start + count) ? this._readU16(classDef + 6 + (glyphIndex - start) * 2) : 0;
+        } else if (format === 2) {
+            const count: number = this._readU16(classDef + 2);
+            for (let r: number = 0; r < count; r++) {
+                const record: number = classDef + 4 + r * 6;
+                if (glyphIndex >= this._readU16(record) && glyphIndex <= this._readU16(record + 2)) {
+                    return this._readU16(record + 4);
+                }
+            }
+        }
+        return 0;
+    }
+    /**
      * Applies GPOS single-glyph (type 1) and pair-adjustment (type 2) lookups.
      *
      * @private
@@ -865,6 +1311,10 @@ export class _OtfShaper {
     private _applyGpos(list: _OtfGlyphInfoList, scriptTag: string): boolean {
         try {
             const features: string[] = _getOtfFeatures(scriptTag, false);
+            if (this._usesIndicModel(scriptTag) || scriptTag === _OtfScriptTag.sinhala) {
+                new _OtfPositionApplier(this)._position(list, scriptTag, features.concat(['curs']), scriptTag === _OtfScriptTag.sinhala);
+                return true;
+            }
             const lookups: Array<{ tag: string, lookup: number }> = this._resolveLookups(this._gposOffset, scriptTag, features);
             if (lookups === null) {
                 return true;
@@ -880,6 +1330,8 @@ export class _OtfShaper {
                         this._applyGposSingle(list, subTable);
                     } else if (subs[0] === 2) {
                         this._applyGposPair(list, subTable);
+                    } else if (subs[0] === 4 || subs[0] === 6) {
+                        this._applyGposMarkAttach(list, subTable, subs[0] === 6);
                     }
                 }
             }
@@ -908,17 +1360,131 @@ export class _OtfShaper {
                 continue;
             }
             const valueFormat: number = this._readU16(subTable + 4);
-            if (valueFormat & 0x0001) {
-                list._glyphs[<number>i]._leadingX += this._readS16(subTable + 6);
+            this._applyValueRecord(list._glyphs[<number>i], valueFormat, subTable + 6);
+        }
+    }
+    /**
+     * Applies a GPOS lookup type 4 (mark-to-base) or type 6 (mark-to-mark) subtable, format 1.
+     * The mark is drawn at the base anchor and its own advance is cancelled; the shift that
+     * re-bases the mark when its run is drawn reversed (right to left) is kept in `_attachShiftX`.
+     *
+     * @private
+     * @param {_OtfGlyphInfoList} list - Glyph list to position in place.
+     * @param {number} subTable - Subtable byte offset within GPOS.
+     * @param {boolean} markToMark - True to attach to the preceding mark instead of the preceding base.
+     * @returns {void} nothing.
+     */
+    private _applyGposMarkAttach(list: _OtfGlyphInfoList, subTable: number, markToMark: boolean): void {
+        if (this._readU16(subTable) !== 1) {
+            return;
+        }
+        const markCoverage: number = subTable + this._readU16(subTable + 2);
+        const baseCoverage: number = subTable + this._readU16(subTable + 4);
+        const classCount: number = this._readU16(subTable + 6);
+        const markArray: number = subTable + this._readU16(subTable + 8);
+        const baseArray: number = subTable + this._readU16(subTable + 10);
+        const glyphs: _OtfGlyphInfo[] = list._glyphs;
+        for (let i: number = 1; i < glyphs.length; i++) {
+            const markIndex: number = this._coverageIndex(markCoverage, glyphs[<number>i]._index);
+            if (markIndex < 0) {
+                continue;
             }
-            if (valueFormat & 0x0002) {
-                list._glyphs[<number>i]._leadingY += this._readS16(subTable + 6 + 2);
+            let b: number = i - 1;
+            if (markToMark) {
+                if (this._glyphClass(glyphs[<number>b]._index) !== 3) {
+                    continue;
+                }
+            } else {
+                while (b >= 0 && this._glyphClass(glyphs[<number>b]._index) === 3) {
+                    b--;
+                }
+                if (b < 0) {
+                    continue;
+                }
             }
-            if (valueFormat & 0x0004) {
-                list._glyphs[<number>i]._xAdvance += this._readS16(subTable + 6 + 4);
+            const baseIndex: number = this._coverageIndex(baseCoverage, glyphs[<number>b]._index);
+            if (baseIndex < 0) {
+                continue;
             }
-            if (valueFormat & 0x0008) {
-                list._glyphs[<number>i]._yAdvance += this._readS16(subTable + 6 + 6);
+            const markRecord: number = markArray + 2 + markIndex * 4;
+            const markClass: number = this._readU16(markRecord);
+            const markAnchorOffset: number = this._readU16(markRecord + 2);
+            const baseAnchorOffset: number = this._readU16(baseArray + 2 + baseIndex * classCount * 2 + markClass * 2);
+            if (markClass >= classCount || markAnchorOffset === 0 || baseAnchorOffset === 0) {
+                continue;
+            }
+            const markAnchor: number = markArray + markAnchorOffset;
+            const baseAnchor: number = baseArray + baseAnchorOffset;
+            let travelled: number = 0;
+            for (let k: number = b; k < i; k++) {
+                travelled += glyphs[<number>k]._width + glyphs[<number>k]._xAdvance;
+            }
+            const glyph: _OtfGlyphInfo = glyphs[<number>i];
+            glyph._leadingX = glyphs[<number>b]._leadingX + this._readS16(baseAnchor + 2) - this._readS16(markAnchor + 2) - travelled;
+            glyph._leadingY = glyphs[<number>b]._leadingY + this._readS16(baseAnchor + 4) - this._readS16(markAnchor + 4);
+            glyph._xAdvance = -glyph._width;
+            const baseAdvance: number = glyphs[<number>b]._width + glyphs[<number>b]._xAdvance;
+            glyph._attachShiftX = glyphs[<number>b]._attachShiftX + 2 * travelled - baseAdvance;
+        }
+    }
+    /**
+     * Returns the GDEF glyph class (1 base, 2 ligature, 3 mark, 4 component) of a glyph, or 0 when unknown.
+     *
+     * @private
+     * @param {number} glyphIndex - Glyph identifier.
+     * @returns {number} Glyph class.
+     */
+    _glyphClass(glyphIndex: number): number {
+        if (this._gdefOffset < 0) {
+            return 0;
+        }
+        const offset: number = this._readU16(this._gdefOffset + 4);
+        if (offset === 0) {
+            return 0;
+        }
+        const classDef: number = this._gdefOffset + offset;
+        const format: number = this._readU16(classDef);
+        if (format === 1) {
+            const start: number = this._readU16(classDef + 2);
+            const count: number = this._readU16(classDef + 4);
+            return (glyphIndex >= start && glyphIndex < start + count) ? this._readU16(classDef + 6 + (glyphIndex - start) * 2) : 0;
+        } else if (format === 2) {
+            const count: number = this._readU16(classDef + 2);
+            for (let r: number = 0; r < count; r++) {
+                const record: number = classDef + 4 + r * 6;
+                if (glyphIndex >= this._readU16(record) && glyphIndex <= this._readU16(record + 2)) {
+                    return this._readU16(record + 4);
+                }
+            }
+        }
+        return 0;
+    }
+    /**
+     * Adds the fields present in a GPOS value record to a glyph, reading each at its real offset.
+     *
+     * @private
+     * @param {_OtfGlyphInfo} glyph - Glyph to adjust.
+     * @param {number} valueFormat - GPOS value format bit mask.
+     * @param {number} record - Byte offset of the value record.
+     * @returns {void} nothing.
+     */
+    _applyValueRecord(glyph: _OtfGlyphInfo, valueFormat: number, record: number): void {
+        const fields: number[] = [0x0001, 0x0002, 0x0004, 0x0008];
+        for (let f: number = 0; f < fields.length; f++) {
+            const bit: number = fields[<number>f];
+            if (!(valueFormat & bit)) {
+                continue;
+            }
+            const offset: number = record + this._valueSize(valueFormat & (bit - 1));
+            const value: number = this._readS16(offset);
+            if (bit === 0x0001) {
+                glyph._leadingX += value;
+            } else if (bit === 0x0002) {
+                glyph._leadingY += value;
+            } else if (bit === 0x0004) {
+                glyph._xAdvance += value;
+            } else {
+                glyph._yAdvance += value;
             }
         }
     }
@@ -961,19 +1527,8 @@ export class _OtfShaper {
                     continue;
                 }
                 const value1: number = pairValue + 2;
-                if (valueFormat1 & 0x0001) {
-                    list._glyphs[<number>i]._leadingX += this._readS16(value1);
-                }
-                if (valueFormat1 & 0x0004) {
-                    list._glyphs[<number>i]._xAdvance += this._readS16(value1 + 4);
-                }
-                const value2: number = value1 + valueSize1;
-                if (valueFormat2 & 0x0001) {
-                    list._glyphs[i + 1]._leadingX += this._readS16(value2);
-                }
-                if (valueFormat2 & 0x0004) {
-                    list._glyphs[i + 1]._xAdvance += this._readS16(value2 + 4);
-                }
+                this._applyValueRecord(list._glyphs[<number>i], valueFormat1, value1);
+                this._applyValueRecord(list._glyphs[i + 1], valueFormat2, value1 + valueSize1);
                 break;
             }
         }
@@ -985,7 +1540,7 @@ export class _OtfShaper {
      * @param {number} valueFormat - GPOS value format bit mask.
      * @returns {number} Value record size in bytes.
      */
-    private _valueSize(valueFormat: number): number {
+    _valueSize(valueFormat: number): number {
         let size: number = 0;
         for (let bit: number = 0; bit < 8; bit++) {
             if (valueFormat & (1 << bit)) {
@@ -1099,6 +1654,8 @@ export class _OtfLayoutEngine {
             return _OtfScriptTag.thai;
         case _OtfScript.khmer:
             return _OtfScriptTag.khmer;
+        case _OtfScript.sinhala:
+            return _OtfScriptTag.sinhala;
         default:
             return null;
         }

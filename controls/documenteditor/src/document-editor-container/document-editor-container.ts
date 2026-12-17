@@ -3,15 +3,15 @@ import { Event, EmitType } from '@syncfusion/ej2-base';
 import { Toolbar } from './tool-bar/tool-bar';
 import { DocumentEditorContainerModel } from './document-editor-container-model';
 import '../document-editor/all-modules';
-import { DocumentEditor, DocumentEditorSettings, DocumentEditorWebMcpSettings, DocumentSettings } from '../document-editor/document-editor';
+import { DocumentEditor, DocumentEditorSettings, DocumentSettings } from '../document-editor/document-editor';
 import { HeaderFooterProperties } from './properties-pane/header-footer-pane';
 import { ImageProperties } from './properties-pane/image-properties-pane';
 import { TocProperties } from './properties-pane/table-of-content-pane';
 import { TableProperties } from './properties-pane/table-properties-pane';
 import { StatusBar } from './properties-pane/status-bar';
-import { ViewChangeEventArgs, RequestNavigateEventArgs, ContainerContentChangeEventArgs, ContainerSelectionChangeEventArgs, ContainerDocumentChangeEventArgs, CustomContentMenuEventArgs, BeforeOpenCloseCustomContentMenuEventArgs, BeforePaneSwitchEventArgs, LayoutType, CommentDeleteEventArgs, RevisionActionEventArgs, ServiceFailureArgs, CommentActionEventArgs, XmlHttpRequestEventArgs, ToolbarItem, ToolbarMode, FileMenuItemType, RibbonLayoutType, WebMcpToolExecuteEventArgs, WebMcpTool, contentChangeEvent, documentChangeEvent, customContextMenuBeforeOpenEvent, customContextMenuSelectEvent, selectionChangeEvent, internalZoomFactorChange, internalviewChangeEvent, protectionTypeChangeEvent, internalDocumentEditorSettingsChange, internalStyleCollectionChange, internalAsyncPagesVisible, internalAutoResize, beforeAutoResize, trackChanges, internalOptionPaneChange, internalFormatPainterStateChange, beforeXmlHttpRequestSend, commentDeleteEvent, revisionActionEvent, beforeCommentActionEvent, beforePaste, trackChangeEvent, beforePaneSwitchEvent, serviceFailureEvent } from '../document-editor/base/index';
+import { ViewChangeEventArgs, RequestNavigateEventArgs, ContainerContentChangeEventArgs, ContainerSelectionChangeEventArgs, ContainerDocumentChangeEventArgs, CustomContentMenuEventArgs, BeforeOpenCloseCustomContentMenuEventArgs, BeforePaneSwitchEventArgs, LayoutType, CommentDeleteEventArgs, RevisionActionEventArgs, ServiceFailureArgs, CommentActionEventArgs, XmlHttpRequestEventArgs, ToolbarItem, ToolbarMode, FileMenuItemType, RibbonLayoutType, contentChangeEvent, documentChangeEvent, customContextMenuBeforeOpenEvent, customContextMenuSelectEvent, selectionChangeEvent, internalZoomFactorChange, internalviewChangeEvent, protectionTypeChangeEvent, internalDocumentEditorSettingsChange, internalStyleCollectionChange, internalAsyncPagesVisible, internalAutoResize, beforeAutoResize, trackChanges, internalOptionPaneChange, internalFormatPainterStateChange, beforeXmlHttpRequestSend, commentDeleteEvent, revisionActionEvent, beforeCommentActionEvent, beforePaste, trackChangeEvent, beforePaneSwitchEvent, serviceFailureEvent } from '../document-editor/base/index';
 import { createSpinner } from '@syncfusion/ej2-popups';
-import { ContainerServerActionSettingsModel, DocumentEditorModel, DocumentEditorSettingsModel, DocumentEditorWebMcpSettingsModel, DocumentSettingsModel, FormFieldSettingsModel } from '../document-editor/document-editor-model';
+import { ContainerServerActionSettingsModel, DocumentEditorModel, DocumentEditorSettingsModel, DocumentSettingsModel, FormFieldSettingsModel, AutoCorrectOptionsModel } from '../document-editor/document-editor-model';
 import { HelperMethods, SectionFormatProperties } from '../index';
 import { CustomToolbarItemModel, TrackChangeEventArgs, AutoResizeEventArgs, ContentChangeEventArgs, BeforePasteEventArgs } from '../document-editor/base/events-helper';
 import { ClickEventArgs, MenuItemModel } from '@syncfusion/ej2-navigations';
@@ -23,7 +23,6 @@ import { Ribbon } from './ribbon/ribbon';
 import { BackStageMenuModel } from '@syncfusion/ej2-ribbon';
 import { defaultLocaleStrings } from './locale-strings';
 import { IToolbarHandler } from './helper/toolbar-handler';
-import { WebMcpDocumentEditor } from '../document-editor/integrations/webmcp-adapter';
 /**
  * Document Editor container component.
  */
@@ -147,13 +146,6 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
     @Property(true)
     public enableAutoFocus: boolean;
     /**
-     * Enables WebMCP tools for AI agent integration.
-     *
-     * @default false
-     */
-    @Property(false)
-    public enableWebMcp: boolean;
-    /**
      * Enables the partial lock and edit module.
      *
      * @default false
@@ -222,13 +214,6 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
      */
     @Event()
     public contentChange: EmitType<ContainerContentChangeEventArgs>;
-    /**
-     * Triggers before a WebMCP tool is executed, allowing cancellation or confirmation.
-     *
-     * @event beforeWebMcpToolExecute
-     */
-    @Event()
-    public beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
     /**
      * Triggers whenever selection changes in the document editor container.
      *
@@ -635,11 +620,6 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
                         this.refreshFontFamilies(fontFamilyValue);
                     }
                     break;
-                case 'webMcpSettings':
-                    if (this.documentEditor) {
-                        this.documentEditor.webMcpSettings = this.webMcpSettings;
-                    }
-                    break;
                 case 'toolbarItems':
                     if (this.toolbarModule) {
                         this.toolbarModule.reInitToolbarItems(newModel.toolbarItems);
@@ -691,11 +671,6 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
                 case 'enableAutoFocus':
                     if (this.documentEditor) {
                         this.documentEditor.enableAutoFocus = newModel.enableAutoFocus;
-                    }
-                    break;
-                case 'enableWebMcp':
-                    if (this.documentEditor) {
-                        this.documentEditor.enableWebMcp = newModel.enableWebMcp;
                     }
                     break;
                 case 'autoResizeOnVisibilityChange':
@@ -897,6 +872,12 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
                 documentEditor.docxRenderer.documentEditorSettings.formFieldSettings.shadingColor = documentEditor.documentEditorSettings.formFieldSettings.shadingColor;
             }
         }
+        if (this.documentEditorSettings.autoCorrectOptions) {
+            const autoCorrectOptions: AutoCorrectOptionsModel = this.documentEditorSettings.autoCorrectOptions;
+            if (!isNullOrUndefined(autoCorrectOptions.capitalizeFirstLetterOfSentences)) {
+                this.documentEditor.documentEditorSettings.autoCorrectOptions.capitalizeFirstLetterOfSentences = autoCorrectOptions.capitalizeFirstLetterOfSentences;
+            }
+        }
         if (this.documentEditorSettings.searchHighlightColor) {
             this.documentEditor.documentEditorSettings.searchHighlightColor = HelperMethods.sanitizeString(this.documentEditorSettings.searchHighlightColor);
             this.documentEditor.docxRenderer.documentEditorSettings.searchHighlightColor =  this.documentEditor.documentEditorSettings.searchHighlightColor;
@@ -914,6 +895,9 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
         }
         if (!isNullOrUndefined(this.documentEditorSettings.enableOptimizedTextMeasuring)) {
             this.documentEditor.documentEditorSettings.enableOptimizedTextMeasuring = this.documentEditorSettings.enableOptimizedTextMeasuring;
+        }
+        if (!isNullOrUndefined(this.documentEditorSettings.useClientSideImport)) {
+            this.documentEditor.documentEditorSettings.useClientSideImport = this.documentEditorSettings.useClientSideImport;
         }
         if (!isNullOrUndefined(this.documentEditorSettings.maximumRows)) {
             this.documentEditor.documentEditorSettings.maximumRows = this.documentEditorSettings.maximumRows;
@@ -1008,12 +992,6 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
                     member: 'toolbar', args: [this]
                 });
             }
-        }
-
-        // Add WebMcpDocumentEditor module if enabled
-        if (this.enableWebMcp) {
-            DocumentEditor.Inject(WebMcpDocumentEditor);
-            modules.push({ member: 'WebMcpDocumentEditor', args: [this] });
         }
 
         return modules;
@@ -1111,7 +1089,6 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
             trackChange: this.onTrackChange.bind(this),
             serviceFailure: this.fireServiceFailure.bind(this),
             beforeXmlHttpRequestSend: this.beforeXmlHttpSend.bind(this),
-            beforeWebMcpToolExecute: this.onBeforeWebMcpToolExecute.bind(this),
             locale: this.locale,
             acceptTab: true,
             zIndex: this.zIndex,
@@ -1126,10 +1103,7 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
             showRevisions: true,
             showComments: true,
             enableLockAndEdit: this.enableLockAndEdit,
-            enableAutoFocus: this.enableAutoFocus,
-            enableWebMcp: this.enableWebMcp,
-            webMcpSettings:this.webMcpSettings
-            
+            enableAutoFocus: this.enableAutoFocus
         });
         // Pass isAngular property from container to document editor
         this.documentEditorInternal.isAngular = this.isModalDialog;
@@ -1261,16 +1235,6 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
     }
     private onBeforePaneSwitch(args: BeforePaneSwitchEventArgs): void {
         this.trigger(beforePaneSwitchEvent, args);
-    }
-    /**
-     * Handles the beforeWebMcpToolExecute event from the internal DocumentEditor.
-     *
-     * @param {WebMcpToolExecuteEventArgs} args - The WebMCP tool execute event arguments.
-     * @returns {void}
-     * @private
-     */
-    private onBeforeWebMcpToolExecute(args: WebMcpToolExecuteEventArgs): void {
-        this.trigger('beforeWebMcpToolExecute', args);
     }
     /**
      * @private
@@ -1699,29 +1663,6 @@ export class DocumentEditorContainer extends Component<HTMLElement> implements I
         HelperMethods.writeCharacterFormatProperties(this.documentEditor.documentHelper.owner.docxRenderer.characterFormat, format);
         return format;
     }
-
-    /**
-     * Gets all registered WebMCP tools for this component instance.
-     *
-     * @param {string[]} [toolNames] - Optional: specific tool names to retrieve
-     * @returns {WebMcpTool[]} Array of WebMCP tool definitions
-     */
-    public getWebMcpTools(toolNames?: string[]): WebMcpTool[] {
-        // Delegate to DocumentEditor which has WebMcpDocumentEditor injected
-        if (this.documentEditor) {
-            return this.documentEditor.getWebMcpTools(toolNames);
-        }
-        return [];
-    }
-
-    /**
-         * Specifies the WebMCP integration settings for the DocumentEditor.
-         * Use `name`, `tools`, and `exposedTo` to customize registration.
-         *
-         * @default {}
-         */
-        @Complex<DocumentEditorWebMcpSettingsModel>({}, DocumentEditorWebMcpSettings)
-        public webMcpSettings: DocumentEditorWebMcpSettingsModel;
 
     /**
      * Destroys all managed resources used by this object. 

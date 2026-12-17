@@ -29,7 +29,10 @@ import { relativeTarget } from '../package/paths';
 import { OFFICE_REL_ATTR_NS } from '../presentation/constants';
 import { InvalidPackageError, PackageLimitError } from '../security/errors';
 import { SecurityLimits } from '../security/limits';
-import { asMutable, MutableOoxmlElement } from '../shapes/dom-utils';
+import { asMutable, findChild, getAttr, MutableOoxmlElement } from '../shapes/dom-utils';
+import { DML_NS } from '../shapes/constants';
+import { PML_NS } from '../presentation/constants';
+import { PictureImageInfo, readImageInfo } from './image-info';
 import { OoxmlAttribute, OoxmlElement, OoxmlText } from '../xml/dom';
 import { allocateNextMediaPartName, copyPictureBytes, detectPictureContentType, enforcePictureMediaInsertLimits,
     extensionForPictureContentType, PictureDataInput } from './media-data';
@@ -54,6 +57,27 @@ export interface ReplaceImageDataOptions {
      * Content type is inferred from payload magic bytes (PNG / JPEG / GIF only).
      */
     readonly data: PictureDataInput;
+    /**
+     * How the new image relates to the existing picture box.
+     *
+     * - `'stretch'` (default): the box (`a:xfrm`) and any `a:srcRect` crop are left exactly as authored; the new image is stretched
+     *   into the box, so a different aspect ratio distorts it.
+     * - `'contain'`: PowerPoint "Change Picture" style refit. The new image is scaled uniformly to fit inside the old box, centred on
+     *   the old box centre (rotation and flips are kept), and the crop is cleared because it described the old image. Orientation
+     *   from JPEG EXIF is taken into account. Unreadable image headers or a picture without its own `a:xfrm` fall back to
+     *   `'stretch'`.
+     *
+     * @remarks The PowerPoint rule is not exposed by its object model; `'contain'` is the documented library rule, not a verified match.
+     */
+    readonly fit?: 'stretch' | 'contain';
+    /**
+     * Keep the previous image's relationship and media part instead of dropping them (editor-only): the editor's undo restores
+     * slide XML only, so the old image must stay until {@link Presentation.pruneUnusedMedia} runs at export.
+     *
+     * @internal
+     * @defaultValue false
+     */
+    readonly keepPreviousMedia?: boolean;
 }
 /**
  * Host context required to retarget a picture safely.
@@ -160,14 +184,19 @@ export function replaceImageDataInternal(args: ReplaceImageDataArgs): void {
     // Mutate blip AG_Blob: set embed, drop link; leave children intact.
     setOfficeRelAttr(blip, 'embed', relationshipId);
     removeOfficeRelAttr(blip, 'link');
+    if (options.fit === 'contain') {
+        refitContain(picEl, blipFill, data);
+    }
     // GC prior embed / link rIds when unused on host DOM after the blip update.
-    garbageCollectUnusedImageRelationships({
-        root: hostRoot,
-        media,
-        write,
-        partName,
-        candidateRIds: uniqueIds([priorIds.embedRelationshipId, priorIds.linkRelationshipId])
-    });
+    if (options.keepPreviousMedia !== true) {
+        garbageCollectUnusedImageRelationships({
+            root: hostRoot,
+            media,
+            write,
+            partName,
+            candidateRIds: uniqueIds([priorIds.embedRelationshipId, priorIds.linkRelationshipId])
+        });
+    }
     if (context.onMutate != null) {
         context.onMutate();
     }
@@ -321,4 +350,52 @@ function walkElements(root: OoxmlElement, visit: (el: OoxmlElement) => void): vo
         }
 
     }
+}
+
+/**
+ * Scales the picture box to fit the new image (contain, centred) and clears the crop.
+ *
+ * @param {OoxmlElement} picEl - `p:pic`.
+ * @param {OoxmlElement} blipFill - Its `blipFill`.
+ * @param {Uint8Array} data - New image octets.
+ * @returns {void} Nothing.
+ */
+function refitContain(picEl: OoxmlElement, blipFill: OoxmlElement, data: Uint8Array): void {
+    const info: PictureImageInfo | undefined = readImageInfo(data);
+    const spPr: OoxmlElement | undefined = findChild(picEl, PML_NS, 'spPr');
+    const xfrm: OoxmlElement | undefined = spPr === undefined ? undefined : findChild(spPr, DML_NS, 'xfrm');
+    const off: OoxmlElement | undefined = xfrm === undefined ? undefined : findChild(xfrm, DML_NS, 'off');
+    const ext: OoxmlElement | undefined = xfrm === undefined ? undefined : findChild(xfrm, DML_NS, 'ext');
+    if (info === undefined || off === undefined || ext === undefined) {
+        return;
+    }
+    const num: (el: OoxmlElement, name: string) => number = (el: OoxmlElement, name: string): number => Number(getAttr(el, '', name));
+    const x: number = num(off, 'x');
+    const y: number = num(off, 'y');
+    const cx: number = num(ext, 'cx');
+    const cy: number = num(ext, 'cy');
+    if (![x, y, cx, cy].every((n: number): boolean => Number.isFinite(n)) || cx <= 0 || cy <= 0) {
+        return;
+    }
+    const scale: number = Math.min(cx / info.orientedPixelWidth, cy / info.orientedPixelHeight);
+    const nw: number = Math.max(1, Math.round(info.orientedPixelWidth * scale));
+    const nh: number = Math.max(1, Math.round(info.orientedPixelHeight * scale));
+    setPlainAttr(off, 'x', String(x + Math.round((cx - nw) / 2)));
+    setPlainAttr(off, 'y', String(y + Math.round((cy - nh) / 2)));
+    setPlainAttr(ext, 'cx', String(nw));
+    setPlainAttr(ext, 'cy', String(nh));
+    const mutable: MutableOoxmlElement = asMutable(blipFill);
+    mutable.children = mutable.children.filter((child: OoxmlElement | OoxmlText): boolean =>
+        !(child.kind === 'element' && child.namespaceUri === DML_NS && child.localName === 'srcRect'));
+}
+/**
+ * @param {OoxmlElement} el - Element.
+ * @param {string} name - Unprefixed attribute.
+ * @param {string} value - Value.
+ * @returns {void} Nothing.
+ */
+function setPlainAttr(el: OoxmlElement, name: string, value: string): void {
+    const mutable: MutableOoxmlElement = asMutable(el);
+    mutable.attributes = el.attributes.map((a: OoxmlAttribute): OoxmlAttribute =>
+        a.namespaceUri === '' && a.localName === name ? { ...a, value } : a);
 }

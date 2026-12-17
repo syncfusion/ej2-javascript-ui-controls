@@ -176,8 +176,59 @@ export class CheckBoxSelection {
     public destroy(): void {
         this.removeEventListener();
         EventHandler.remove(document, 'mousedown', this.onDocumentClick);
+        if (this.filterInput) {
+            Input.destroy({
+                element: this.filterInput,
+                properties: { placeholder: this.parent.filterBarPlaceholder },
+                buttons: this.clearIconElement as any
+            }, this.clearIconElement as HTMLElement);
+            EventHandler.remove(this.filterInput, 'input', this.parent.onInput);
+            EventHandler.remove(this.filterInput, 'keyup', this.parent.keyUp);
+            EventHandler.remove(this.filterInput, 'keydown', this.parent.onKeyDown);
+            EventHandler.remove(this.filterInput, 'blur', this.onBlurHandler);
+            EventHandler.remove(this.filterInput, 'paste', this.parent.pasteHandler);
+            EventHandler.clearEvents(this.filterInput);
+        }
+        if (this.backIconElement) {
+            EventHandler.remove(this.backIconElement, 'click', this.clickOnBackIcon);
+            EventHandler.clearEvents(this.backIconElement);
+        }
+        if (this.clearIconElement) {
+            EventHandler.remove(this.clearIconElement, 'click', this.clearText);
+            EventHandler.remove(this.clearIconElement, 'mousedown', this.clearText);
+            EventHandler.clearEvents(this.clearIconElement);
+        }
+        if (this.filterInput && this.filterInput.parentElement) {
+            this.filterInput.parentElement.remove();
+        }
+        if (this.filterInputObj && this.filterInputObj.container) {
+            EventHandler.clearEvents(this.filterInputObj.container);
+            if (this.filterInputObj.container.parentElement) {
+                this.filterInputObj.container.parentElement.remove();
+            }
+        }
+        if (this.parent.filterParent) {
+            if (this.parent.filterParent.parentElement) {
+                this.parent.filterParent.parentElement.remove();
+            }
+            this.parent.filterParent = null;
+        }
+        if (this.boundPreventListSelection && this.parent.popupWrapper) {
+            this.parent.popupWrapper.removeEventListener('mouseup', this.boundPreventListSelection, true);
+        }
+        if (this.checkAllParent) {
+            EventHandler.remove(this.checkAllParent, 'mousedown', this.clickHandler);
+            EventHandler.clearEvents(this.checkAllParent);
+            if (this.checkAllParent.parentNode) {
+                this.checkAllParent.parentNode.removeChild(this.checkAllParent);
+            }
+        }
+        this.activeLi = [];
+        this.activeEle = [];
+        this.boundPreventListSelection = null;
         this.checkAllParent = null;
         this.clearIconElement = null;
+        this.backIconElement = null;
         this.filterInput = null;
         this.filterInputObj = null;
         this.checkWrapper = null;

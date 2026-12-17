@@ -41,7 +41,6 @@ export interface WorkflowConnection {
      * always `'input'`; it is kept in the saved JSON so more input ports can be added later.
      *
      * @default 'input'
-     * @private
      */
     targetPort?: string;
 
@@ -63,7 +62,6 @@ export interface WorkflowConnection {
      * Defines the decorator displayed at the source end of the connection.
      *
      * @default 'None'
-     * @private
      */
     sourceDecorator?: WorkflowConnectionDecorator;
 
@@ -71,7 +69,6 @@ export interface WorkflowConnection {
      * Defines the decorator displayed at the target end of the connection.
      *
      * @default 'Arrow'
-     * @private
      */
     targetDecorator?: WorkflowConnectionDecorator;
 
@@ -79,7 +76,6 @@ export interface WorkflowConnection {
      * Defines the visual style of the workflow connection.
      *
      * @default {}
-     * @private
      */
     style?: WorkflowConnectionStyle;
 
@@ -90,7 +86,6 @@ export interface WorkflowConnection {
      * style is restored when a new run starts.
      *
      * @default {}
-     * @private
      */
     successStyle?: WorkflowConnectionStyle;
 }

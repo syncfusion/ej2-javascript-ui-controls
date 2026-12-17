@@ -1,6 +1,7 @@
 import { EvaluatedGeometry, GeometryPoint } from './basic-presets';
 import { BATCH_B_PRESET_DATA } from './generated/batch-b-preset-data';
 import { BATCH_C_PRESET_DATA } from './generated/batch-c-preset-data';
+import { evaluateSpecPreset } from './spec-preset-geometry';
 import { PresetDefinition, PresetPathCommand, PresetPathDefinition, PresetPointExpression } from './preset-geometry-types';
 
 /**
@@ -72,6 +73,11 @@ function evaluatePresetDefinition(
     const definition: PresetDefinition | undefined = definitions[preset];
     if (!definition) {
         return undefined;
+    }
+    // Presets the ported evaluator drew unlike PowerPoint are evaluated as ECMA-376 defines them.
+    const spec: EvaluatedPresetGeometry | undefined = evaluateSpecPreset(preset, width, height, authored);
+    if (spec) {
+        return spec;
     }
     const values: Record<string, number> = presetValues(width, height);
     for (const name of Object.keys(definition.defaults)) {

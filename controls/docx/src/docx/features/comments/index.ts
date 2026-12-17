@@ -1,14 +1,20 @@
 export * from './comment-extensions';
 import { DetachedObjectError, DocxError } from '../../core/errors/docx-error';
 import { registerAlwaysOnBodyFeatureBootstrap } from '../document/body-always-on';
-import { parseBodyBlocks, serializeBodyBlocks, BodyBlockParseContext } from '../document/body-blocks';
+import { parseBodyBlocks, serializeBodyBlocks, registerBodyLevelMarkerParser, BodyBlockParseContext } from '../document/body-blocks';
 import { ParagraphElementType, registerParagraphElementClassifier } from '../document/element-type';
 import { WordDocument, FeaturePartState } from '../document/document';
 import { FeatureInline } from '../document/feature-inline';
 import { FeatureMultiPackagePart } from '../document/feature-multi-package-part';
 import { FeatureRunLeaf } from '../document/feature-run-leaf';
-import { CharacterFormatSnapshot } from '../document/character-format';
+import { CharacterFormat, CharacterFormatSnapshot } from '../document/character-format';
+import { TextBodyPart } from '../bookmark-navigation/body-parts';
+import { BodyItem } from '../document/body-item';
+import { BodyItemCollection } from '../document/body-item-collection';
+import { Table } from '../tables/index';
+import { EntityType } from '../document/entity-type';
 import { BlockContent, Paragraph } from '../document/paragraph';
+import { Body } from '../document/body';
 import {
     FeatureRunParagraphItem,
     ParagraphItem,
@@ -20,12 +26,12 @@ import { elementChildren, isWml, wmlAttr, wmlElement } from '../document/wml';
 import { allocateRelationshipId, OpcRelationship, RelationshipId } from '../../core/opc/relationships';
 import { partByName, relationshipsForPart, OpcPackage, PackagePart } from '../../core/opc/package';
 import { partName, partNameKey, resolveInternalTarget, PartName } from '../../core/opc/part-name';
-import { featureId, isFeatureRegistered, registerFeature, registerFeatureInlineHandler, registerFeatureMultiPartHandler, registerFeatureRunLeafHandler } from '../../core/registry/index';
+import { featureId, isFeatureRegistered, registerFeature, registerFeatureInlineHandler, registerFeatureMultiPartHandler, registerFeatureRunLeafHandler, usedMainDocumentRelationshipIds, visitBlocksInDocumentOrder } from '../../core/registry/index';
 import { FeatureMultiPartLoadContext } from '../../core/registry/multi-part-handlers';
 import { replaceOrAddPackagePart } from '../../core/registry/multi-part-handlers';
-import { parseXml, serializeXml, closePartNamespaces, WML_TRANSITIONAL_NAMESPACE, OpenXmlAttribute, OpenXmlElement } from '../../core/xml/index';
+import { parseXml, serializeXml, closePartNamespaces, learnNamespaceDeclarations, WML_TRANSITIONAL_NAMESPACE, OpenXmlAttribute, OpenXmlElement } from '../../core/xml/index';
 import { WORDML_2010_NAMESPACE } from '../content-controls/index';
-import { CommentExtensionParts, loadCommentExtensionMetadata, CommentExEntry } from './comment-extensions';
+import { CommentExtended, CommentExtensionParts, CommentsExCollection, loadCommentExtensionMetadata } from './comment-extensions';
 import { FeatureId } from '../../core/registry/feature-registry';
 const COMMENTS: FeatureId = featureId('comments');
 const WML: string = WML_TRANSITIONAL_NAMESPACE;
@@ -54,6 +60,21 @@ const COMMENTS_RELATIONSHIP_TYPES: string[] = [
 function wmlAttribute(el: OpenXmlElement, localName: string): string | undefined {
     let ts330: any;
     return ((ts330 = el.attributes.find((a: OpenXmlAttribute) => a.localName === localName && (a.namespaceUri === '' || a.prefix === 'w'))), ts330 == null ? undefined : ts330.value);
+}
+/**
+ * Main-story paragraphs in document order, including table cells but excluding text-box
+ * bodies, headers/footers, notes and comment bodies. Word (and .NET `ShouldSkipComment`) only
+ * supports comments in this story.
+ *
+ * @param {WordDocument} WordDocument - The document.
+ * @returns {Paragraph[]} The paragraphs.
+ */
+function mainStoryParagraphs(WordDocument: WordDocument): Paragraph[] {
+    const found: Paragraph[] = [];
+    visitBlocksInDocumentOrder(WordDocument.listBlocks(), (paragraph: Paragraph) => {
+        found.push(paragraph);
+    }, false);
+    return found;
 }
 function parseCommentId(raw: string | undefined): number | undefined {
     if (raw === undefined || !/^\d+$/.test(raw)) {
@@ -103,6 +124,7 @@ function formattingFromWireGroup(group: WireRunGroup): CommentReferenceRunFormat
         fontSizeBidiValue: cf.fontSizeBidiValue,
         textColorValue: cf.textColorValue,
         textColorTheme: cf.textColorTheme,
+        textColorThemeTint: cf.textColorThemeTint,
         highlightValue: cf.highlightValue,
         shadingValue: cf.shadingValue,
         underlineStyleValue: cf.underlineStyleValue,
@@ -129,7 +151,17 @@ function formattingFromWireGroup(group: WireRunGroup): CommentReferenceRunFormat
         emphasisValue: cf.emphasisValue,
         textEffectValue: cf.textEffectValue,
         specVanishValue: cf.specVanishValue,
-        snapToGridValue: cf.snapToGridValue
+        snapToGridValue: cf.snapToGridValue,
+
+        ligaturesValue: cf.ligaturesValue,
+
+        numberFormValue: cf.numberFormValue,
+
+        numberSpacingValue: cf.numberSpacingValue,
+
+        stylisticSetValue: cf.stylisticSetValue,
+
+        contextualAlternatesValue: cf.contextualAlternatesValue
     };
 }
 function emptyReferenceRunFormatting(styleId?: string): CommentReferenceRunFormatting {
@@ -204,11 +236,100 @@ function kindForRelationshipType(type: string): boolean {
     return COMMENTS_RELATIONSHIP_TYPES.indexOf(type as (typeof COMMENTS_RELATIONSHIP_TYPES)[number]) !== -1;
 }
 /**
- * Comment range start marker (`w:commentRangeStart`).
+ * Specifies the type of a comment mark.
+ *
+ * Ported from the .NET `CommentMarkType` enum.
+ *
+ * @public
+ */
+export enum CommentMarkType {
+    /** Comment start mark type. */
+    CommentStart = 0,
+    /** Comment end mark type. */
+    CommentEnd = 1
+}
+/**
+ * Represents comment start marker
+ *
+ * @example
+ * ```typescript
+ * const comment: Comment = paragraph.appendComment('Please review');
+ * const start: ParagraphItem = paragraph.items[0];
+ * console.log(start instanceof CommentRangeStart); // true
+ * ```
  *
  * @public
  */
 export class CommentRangeStart extends ParagraphItem implements FeatureInline {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.CommentMark;
+    }
+    /**
+     * Gets the entity type of the item. Always {@link EntityType.CommentMark}, as in .NET.
+     *
+     * @public
+     */
+    readonly type: EntityType.CommentMark = EntityType.CommentMark;
+    /**
+     * Gets the type of the comment mark. Always {@link CommentMarkType.CommentStart} for this marker.
+     *
+     * @public
+     */
+    readonly commentMarkType: CommentMarkType = CommentMarkType.CommentStart;
+    private ownerCommentValue: Comment | undefined;
+    private markFlags: number = 0;
+    /**
+     * Gets the comment linked to the comment mark.
+     *
+     * Internal setter in .NET (`WCommentMark.Comment`). When no comment was linked explicitly, the comment is
+     * looked up in the document that owns the paragraph of the mark.
+     *
+     * @returns {Comment | undefined} The linked comment.
+     * @public
+     */
+    get comment(): Comment | undefined {
+        if (this.ownerCommentValue !== undefined) {
+            return this.ownerCommentValue;
+        }
+        return commentOfMark(this);
+    }
+    set comment(value: Comment | undefined) {
+        this.ownerCommentValue = value;
+    }
+    /**
+     * Gets or sets a value indicating whether the comment range end is preserved after the table cell mark.
+     * Internal in .NET (`WCommentMark.IsAfterCellMark`).
+     *
+     * @returns {boolean} True when the mark follows the cell mark.
+     * @default false
+     * @public
+     */
+    get isAfterCellMark(): boolean {
+        return (this.markFlags & 0x1) !== 0;
+    }
+    set isAfterCellMark(value: boolean) {
+        this.markFlags = (this.markFlags & 0xFE) | (value ? 1 : 0);
+    }
+    /**
+     * Gets or sets a value indicating whether the comment mark is detached (cloned or removed) from the comments.
+     * Internal in .NET (`WCommentMark.IsDetached`). A mark that is attached to a paragraph is never detached.
+     *
+     * @returns {boolean} True for a detached mark.
+     * @default false
+     * @public
+     */
+    get isDetached(): boolean {
+        return ((this.markFlags & 0x8) >> 3) !== 0 && this.ownerParagraph === undefined;
+    }
+    set isDetached(value: boolean) {
+        this.markFlags = (this.markFlags & 0xF7) | ((value ? 1 : 0) << 3);
+    }
     /**
      * `w:commentRangeStart/@w:id` shared with the Comments part entry and end marker.
      *
@@ -239,15 +360,93 @@ export class CommentRangeStart extends ParagraphItem implements FeatureInline {
      * @private
      */
     clone(): CommentRangeStart {
-        return new CommentRangeStart(this.commentId);
+        const copy: CommentRangeStart = new CommentRangeStart(this.commentId);
+        copy.isDetached = true;
+        return copy;
     }
 }
 /**
- * Comment range end marker (`w:commentRangeEnd`).
+ * Represents comment end marker
+ *
+ * @example
+ * ```typescript
+ * paragraph.appendComment('Please review');
+ * const end: ParagraphItem = paragraph.items[paragraph.items.length - 2];
+ * console.log(end instanceof CommentRangeEnd); // true
+ * ```
  *
  * @public
  */
 export class CommentRangeEnd extends ParagraphItem implements FeatureInline {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.CommentEnd;
+    }
+    /**
+     * Gets the entity type of the item. Always {@link EntityType.CommentMark}, as in .NET.
+     *
+     * @public
+     */
+    readonly type: EntityType.CommentMark = EntityType.CommentMark;
+    /**
+     * Gets the type of the comment mark. Always {@link CommentMarkType.CommentEnd} for this marker.
+     *
+     * @public
+     */
+    readonly commentMarkType: CommentMarkType = CommentMarkType.CommentEnd;
+    private ownerCommentValue: Comment | undefined;
+    private markFlags: number = 0;
+    /**
+     * Gets the comment linked to the comment mark.
+     *
+     * Internal setter in .NET (`WCommentMark.Comment`). When no comment was linked explicitly, the comment is
+     * looked up in the document that owns the paragraph of the mark.
+     *
+     * @returns {Comment | undefined} The linked comment.
+     * @public
+     */
+    get comment(): Comment | undefined {
+        if (this.ownerCommentValue !== undefined) {
+            return this.ownerCommentValue;
+        }
+        return commentOfMark(this);
+    }
+    set comment(value: Comment | undefined) {
+        this.ownerCommentValue = value;
+    }
+    /**
+     * Gets or sets a value indicating whether the comment range end is preserved after the table cell mark.
+     * Internal in .NET (`WCommentMark.IsAfterCellMark`).
+     *
+     * @returns {boolean} True when the mark follows the cell mark.
+     * @default false
+     * @public
+     */
+    get isAfterCellMark(): boolean {
+        return (this.markFlags & 0x1) !== 0;
+    }
+    set isAfterCellMark(value: boolean) {
+        this.markFlags = (this.markFlags & 0xFE) | (value ? 1 : 0);
+    }
+    /**
+     * Gets or sets a value indicating whether the comment mark is detached (cloned or removed) from the comments.
+     * Internal in .NET (`WCommentMark.IsDetached`). A mark that is attached to a paragraph is never detached.
+     *
+     * @returns {boolean} True for a detached mark.
+     * @default false
+     * @public
+     */
+    get isDetached(): boolean {
+        return ((this.markFlags & 0x8) >> 3) !== 0 && this.ownerParagraph === undefined;
+    }
+    set isDetached(value: boolean) {
+        this.markFlags = (this.markFlags & 0xF7) | ((value ? 1 : 0) << 3);
+    }
     /**
      * `w:commentRangeEnd/@w:id` shared with the Comments part entry and start marker.
      *
@@ -278,7 +477,9 @@ export class CommentRangeEnd extends ParagraphItem implements FeatureInline {
      * @private
      */
     clone(): CommentRangeEnd {
-        return new CommentRangeEnd(this.commentId);
+        const copy: CommentRangeEnd = new CommentRangeEnd(this.commentId);
+        copy.isDetached = true;
+        return copy;
     }
 }
 /**
@@ -371,27 +572,147 @@ export class CommentAnchor {
     }
 }
 /**
- * Live view of a comment body in the Comments part (`w:comment`).
+ * Represent a comment properties.
  *
- * Bound to a WordDocument and comment id; reads go through {@link CommentsCollection}.
- * Does not expose raw OOXML. Opaque/`preservedXml` entries yield empty paragraphs
- * until a later modeling slice.
+ * ```typescript
+ * let document: WordDocument = WordDocument.open(inputBytes);
  *
- * After main-story elevation, the same interned instance may also
- * appear in `paragraph.items` as a feature inline at the former
- * `w:commentReference` position. Serialize emits one `w:r` + optional `w:rPr` +
- * `w:commentReference` (ECMA-376-1 §17.13.4.5 / `CT_Markup` in `EG_RunInnerContent`).
+ * let paragraph: Paragraph = document.lastSection.paragraphs[0];
+ * let comment: Comment = paragraph.appendComment('Review comment');
  *
- * **Identity:** {@link commentFor}, {@link commentForAnchor},
- * {@link CommentsCollection.comments}, {@link Comment.ancestor}, and elevated
- * `paragraph.items` slots return the same interned instance per modeled
- * `(WordDocument, commentId)` for the lifetime of that collection entry (`===` holds).
+ * comment.format.user = 'Peter';
+ * comment.format.userInitials = 'ST';
+ * comment.format.dateTime = new Date();
  *
- * @private
+ * document.save('Result.docx');
+ * ```
+ *
+ * @public
+ */
+export class CommentFormat {
+    private userValue: string = '';
+    private userInitialsValue: string = '';
+    private dateTimeValue: Date | undefined;
+    private rawDate: string | undefined;
+    /**
+     * Gets or sets the user.
+     *
+     * @public
+     */
+    get user(): string {
+        return this.userValue;
+    }
+    set user(value: string) {
+        this.userValue = value;
+    }
+    /**
+     * Gets or sets the user initials.
+     *
+     * @throws {Error} When the value is longer than 9 characters.
+     * @public
+     */
+    get userInitials(): string {
+        return this.userInitialsValue;
+    }
+    set userInitials(value: string) {
+        if (value.length > 9) {
+            throw new Error('UserInitials length must be less than 10 characters.');
+        }
+        this.userInitialsValue = value;
+    }
+    /**
+     * Gets or sets the date and time of the comment.
+     *
+     * @public
+     */
+    get dateTime(): Date | undefined {
+        return this.dateTimeValue === undefined ? undefined : new Date(this.dateTimeValue.getTime());
+    }
+    set dateTime(value: Date | undefined) {
+        this.dateTimeValue = value === undefined ? undefined : new Date(value.getTime());
+        this.rawDate = undefined;
+    }
+    /**
+     * Creates a copy of this format.
+     *
+     * @returns {CommentFormat} The copy.
+     * @public
+     */
+    clone(): CommentFormat {
+        const copy: CommentFormat = new CommentFormat();
+        copy.userValue = this.userValue;
+        copy.userInitialsValue = this.userInitialsValue;
+        copy.dateTimeValue = this.dateTime;
+        copy.rawDate = this.rawDate;
+        return copy;
+    }
+    /**
+     * Loads the raw `w:comment` attributes (keeps the original `w:date` text for round-trip).
+     *
+     * @param {string} author - The author.
+     * @param {string | undefined} initials - The initials.
+     * @param {string | undefined} date - The raw ST_DateTime text.
+     * @returns {CommentFormat} This instance.
+     * @private
+     */
+    load(author: string, initials: string | undefined, date: string | undefined): CommentFormat {
+        this.userValue = author;
+        this.userInitialsValue = initials !== undefined ? initials : '';
+        this.rawDate = date;
+        this.dateTimeValue = parseCommentDateTime(date);
+        return this;
+    }
+    /**
+     * The `w:date` attribute text to write, or `undefined` when there is no date.
+     *
+     * @returns {string | undefined} The attribute value.
+     * @private
+     */
+    dateAttribute(): string | undefined {
+        if (this.rawDate !== undefined) {
+            return this.rawDate;
+        }
+        return this.dateTimeValue === undefined ? undefined : normalizeCommentDateAttribute(this.dateTimeValue, false);
+    }
+}
+/**
+ * Represents a comment in the Word document.
+ *
+ * @example
+ * ```typescript
+ * const comment: Comment = paragraph.appendComment('Check this caption');
+ * comment.format.user = 'Reviewer';
+ * console.log(comment.format.user); // Reviewer
+ * console.log(document.comments.count); // 1
+ * ```
+ *
+ * @public
  */
 export class Comment extends ParagraphItem implements FeatureInline {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.Comment;
+    }
+    /**
+     * Gets the entity type of the item. Always {@link EntityType.Comment}, as in .NET.
+     *
+     * @public
+     */
+    readonly type: EntityType.Comment = EntityType.Comment;
     private readonly WordDocument: WordDocument;
     private readonly id: number;
+    private commentRangeStartValue: CommentRangeStart | undefined;
+    private commentRangeEndValue: CommentRangeEnd | undefined;
+    private appendItemsValue: boolean = false;
+    private commentedBodyPartValue: TextBodyPart | undefined;
+    private pendingCommentedItems: ParagraphItem[] = [];
+    private detachedValue: boolean = false;
+    private characterFormatValue: CharacterFormat | undefined;
     /**
      * Supported `w:rPr` from the elevated reference run (or authoring default).
      * Not a public wrapper — serialization metadata only (D5/D6).
@@ -417,72 +738,614 @@ export class Comment extends ParagraphItem implements FeatureInline {
         return this.id;
     }
     /**
-     * Author of this comment (`w:comment/@w:author`).
+     * Gets the format options for the comment.
      *
-     * Returns the modeled attribute value when the Comments part entry is known;
-     * empty string when the entry is missing or opaque.
-     * Read-only — set author at insert via {@link appendComment} / {@link insertComment}.
+     * @value The CommentFormat instance that represents format options of comment.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(inputBytes);
+     *
+     * let comment: Comment = document.comments[0];
+     *
+     * comment.format.user = 'Reviewer';
+     * comment.format.userInitials = 'R';
+     * comment.format.dateTime = new Date();
+     *
+     * document.save('Result.docx');
+     * ```
+     *
+     * @public
      */
-    get author(): string {
-        let ts331: any; let ts332: any;
-        return ((ts332 = ((ts331 = commentsFor(this.WordDocument).entryFor(this.id)), ts331 == null ? undefined : ts331.author)), ts332 != null ? ts332 : '');
+    get format(): CommentFormat {
+        return commentsFor(this.WordDocument).formatFor(this.id);
     }
     /**
-     * Optional `w:comment/@w:initials` (`ST_String`) when present on a modeled entry.
+     * Gets the text body of the comment. Read-only.
      *
-     * Undefined when the attribute is absent or the entry is opaque/preserved.
-     * Empty-string values are treated as absent on serialize.
+     * @value The Body instance that represents the text body.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(inputBytes);
+     *
+     * let comment: Comment = document.comments[0];
+     * let body: Body = comment.textBody;
+     *
+     * body.paragraphs[0].text = 'Updated comment text';
+     *
+     * document.save('Result.docx');
+     * ```
+     *
+     * @public
      */
-    get initials(): string | undefined {
-        let ts333: any;
-        return ((ts333 = commentsFor(this.WordDocument).entryFor(this.id)), ts333 == null ? undefined : ts333.initials);
+    get textBody(): Body {
+        return commentsFor(this.WordDocument).bodyFor(this.WordDocument, this.id);
     }
     /**
-     * Optional comment timestamp (`w:comment/@w:date`, ST_DateTime) as a `Date`.
+     * Returns the parent comment for the specific comment. Read-only
      *
-     * `undefined` when the attribute is absent, the entry is opaque, or the stored
-     * value is not parseable. Package storage remains the original ST_DateTime
-     * string for round-trip; this getter does not expose the raw attribute.
-     * Read-only — supply `date` on {@link AppendCommentOptions} when authoring.
-     */
-    get date(): Date | undefined {
-        let ts334: any;
-        return parseCommentDateTime(((ts334 = commentsFor(this.WordDocument).entryFor(this.id)), ts334 == null ? undefined : ts334.date));
-    }
-    /**
-     * Modeled body paragraphs for this comment (`EG_BlockLevelElts` paragraph children).
+     * @remarks Returns undefined for top-level comments.
      *
-     * Empty when the entry is missing or preserved as opaque XML. Paragraph content
-     * is live — mutate via {@link Paragraph} APIs on the returned instances; there is
-     * no separate setter on this property.
-     */
-    get paragraphs(): ReadonlyArray<Paragraph> {
-        return commentsFor(this.WordDocument).paragraphsFor(this.id);
-    }
-    /**
-     * Parent comment when this comment is a reply (`commentsExtended` / `commentEx/@paraIdParent`).
+     * ```typescript
+     * const comment: Comment = document.comments.itemAt(1)!;
+     * if (comment.ancestor !== undefined) {
+     *     console.log('Reply to a comment by ' + comment.ancestor.format.user);
+     * }
+     * ```
      *
-     * Top-level comments and replies whose parent cannot be resolved return `undefined`.
-     * Read-only; (`WComment.Ancestor`). The returned instance is the
-     * collection-interned {@link Comment} for the parent id when resolved.
+     * @returns {Comment | undefined} The parent comment, or undefined for top-level comments.
+     *
+     * @public
      */
     get ancestor(): Comment | undefined {
+        return this.getAncestorComment();
+    }
+    // Port of WComment.GetAncestorComment: the nearest earlier comment whose last paragraph id is this comment's ParentParaId.
+    private getAncestorComment(): Comment | undefined {
         return commentsFor(this.WordDocument).ancestorFor(this.WordDocument, this.id);
     }
     /**
-     * Whether this comment is marked done (`commentsExtended` / `commentEx/@done`).
+     * Gets the comment range start mark of the comment.
      *
-     * Joined from `[MS-DOCX]` `CT_CommentEx/@done` (`ST_OnOff`) onto the same interned
-     * {@link Comment} used by {@link commentFor}. After join: attribute absent or `"0"` →
-     * `false`; other present values → `true`. No matching `commentEx` row → `false`
-     * (MS default 0). Read-only in this slice; mutation is `comments-resolved-state`.
+     * The mark is found wherever it sits in the paragraph items, including content that came from `w:bdo`.
+     * Internal setter in .NET (`WComment.CommentRangeStart`).
+     *
+     * @returns {CommentRangeStart | undefined} The range start mark, or undefined when there is none.
+     * @public
      */
+    get commentRangeStart(): CommentRangeStart | undefined {
+        if (this.commentRangeStartValue !== undefined) {
+            return this.commentRangeStartValue;
+        }
+        for (const paragraph of mainStoryParagraphs(this.WordDocument)) {
+            for (const item of paragraph.items) {
+                if (item instanceof CommentRangeStart && item.commentId === this.id) {
+                    item.comment = this;
+                    return item;
+                }
+            }
+        }
+        return undefined;
+    }
+    set commentRangeStart(value: CommentRangeStart | undefined) {
+        this.commentRangeStartValue = value;
+    }
+    /**
+     * Gets the comment range end mark of the comment.
+     * Internal setter in .NET (`WComment.CommentRangeEnd`).
+     *
+     * @returns {CommentRangeEnd | undefined} The range end mark, or undefined when there is none.
+     * @public
+     */
+    get commentRangeEnd(): CommentRangeEnd | undefined {
+        if (this.commentRangeEndValue !== undefined) {
+            return this.commentRangeEndValue;
+        }
+        for (const paragraph of mainStoryParagraphs(this.WordDocument)) {
+            for (const item of paragraph.items) {
+                if (item instanceof CommentRangeEnd && item.commentId === this.id) {
+                    item.comment = this;
+                    return item;
+                }
+            }
+        }
+        return undefined;
+    }
+    set commentRangeEnd(value: CommentRangeEnd | undefined) {
+        this.commentRangeEndValue = value;
+    }
+    /**
+     * Gets the child elements of the comment (the items of {@link Comment.textBody}). Read-only.
+     *
+     * @returns {BodyItemCollection} The collection of child elements.
+     * @public
+     */
+    get childEntities(): BodyItemCollection {
+        return this.textBody.items;
+    }
+    /**
+     * Gets a value indicating whether to append commented items to the document.
+     * Internal in .NET (`WComment.AppendItems`).
+     *
+     * @returns {boolean} True when the commented items are held by the comment until they are appended.
+     * @default false
+     * @public
+     */
+    get appendItems(): boolean {
+        return this.appendItemsValue;
+    }
+    /**
+     * Gets the text body part that was passed to {@link Comment.replaceCommentedItems}.
+     * Internal in .NET (`WComment.CommentedBodyPart`).
+     *
+     * @returns {TextBodyPart | undefined} The body part, or undefined.
+     * @public
+     */
+    get commentedBodyPart(): TextBodyPart | undefined {
+        return this.commentedBodyPartValue;
+    }
+    /**
+     * Gets or sets a value that specifies whether the comment is detached (cloned or removed) from the comments.
+     * Internal in .NET (`WComment.IsDetached`). A comment that is attached to a paragraph is never detached.
+     *
+     * @returns {boolean} True for a detached comment.
+     * @default false
+     * @public
+     */
+    get isDetached(): boolean {
+        return this.detachedValue && this.ownerParagraph === undefined;
+    }
+    set isDetached(value: boolean) {
+        this.detachedValue = value;
+    }
+    /**
+     * Gets or sets the character format of the comment reference run.
+     * Internal in .NET (`WComment.CharacterFormat`).
+     *
+     * @returns {CharacterFormat} The character format.
+     * @public
+     */
+    get characterFormat(): CharacterFormat {
+        if (this.characterFormatValue === undefined) {
+            this.characterFormatValue = this.newCharacterFormat(this.referenceRunFormatting);
+        }
+        return this.characterFormatValue;
+    }
+    set characterFormat(value: CharacterFormat) {
+        this.characterFormatValue = value;
+    }
+    // Character format bound to this comment so that edits are noticed like edits of any other run-level item.
+    private newCharacterFormat(snapshot: CharacterFormatSnapshot | undefined): CharacterFormat {
+        const created: CharacterFormat = new CharacterFormat({
+            notifyCharacterFormatMutation: (): void => {
+                if (this.ownerParagraph !== undefined) {
+                    this.mutate();
+                }
+            }
+        });
+        if (snapshot !== undefined) {
+            created.hydrate(snapshot);
+        }
+        return created;
+    }
+    /**
+     * Gets the `w14:paraId` of the parent comment from commentsExtended (`w15:commentEx/@w15:paraIdParent`),
+     * or an empty string for a top-level comment. Internal in .NET (`ParentParaId`).
+     *
+     * @param {string} value - The parent paragraph id; an empty string clears it.
+     * @returns {string} The parent paragraph id.
+     * @public
+     */
+    get parentParaId(): string {
+        const entry: CommentEntry | undefined = commentsFor(this.WordDocument).entryFor(this.id);
+        const extended: CommentExtended | undefined = entry != null ? entry.extended : undefined;
+        const value: string | undefined = extended != null ? extended.parentParaId : undefined;
+        return value !== undefined ? value : '';
+    }
+    set parentParaId(value: string) {
+        commentsFor(this.WordDocument).setParentParaId(this.id, value);
+    }
+    /**
+     * Gets a value indicating whether the comment is resolved or not. The default value is false.
+     * The setter is internal in .NET (`WComment.Done`).
+     *
+     * @param {boolean} value - True to resolve the comment.
+     * @returns {boolean} True if the comment is resolved; otherwise, false.
+     *
+     * @remarks This property is only applicable for DOCX format documents.
+     *
+     * ```typescript
+     * const comment: Comment = document.comments.itemAt(0)!;
+     * console.log(comment.done); // false
+     * ```
+     *
+     * @default false
+     * @public
+     */
+    set done(value: boolean) {
+        commentsFor(this.WordDocument).setDone(this.id, value);
+    }
     get done(): boolean {
         let ts335: any; let ts336: any;
         return (
-            (ts336 = ((ts335 = commentsFor(this.WordDocument).entryFor(this.id)), ts335 == null ? undefined : ts335.done)),
+            (ts336 = ((ts335 = commentsFor(this.WordDocument).entryFor(this.id)),
+            ts335 == null || ts335.extended == null ? undefined : ts335.extended.isResolved)),
             ts336 != null ? ts336 : false
         );
+    }
+    /**
+     * Gets the collection of items in the paragraph of the comment.
+     *
+     * @value The paragraph items collection of the comment.
+     *
+     * @example
+     * ```typescript
+     * const comment: Comment = document.comments[0];
+     * for (const item of comment.commentedItems) {
+     *     console.log(item instanceof TextRange ? item.text : 'non-text item');
+     * }
+     * ```
+     *
+     * @returns {ReadonlyArray<ParagraphItem>} The items covered by the comment range.
+     *
+     * @public
+     */
+    get commentedItems(): ReadonlyArray<ParagraphItem> {
+        const items: ParagraphItem[] = [];
+        for (const segment of locateCommentRange(this.WordDocument, this.id)) {
+            items.push(...commentedItemsOfSegment(segment));
+        }
+        return items.length === 0 && this.pendingCommentedItems.length > 0 ? this.pendingCommentedItems.slice() : items;
+    }
+    /**
+     * Removes the items in the comment.
+     *
+     * @returns {void} Nothing is returned.
+     *
+     * @example
+     * ```typescript
+     * const comment: Comment = document.comments.itemAt(0)!;
+     * comment.removeCommentedItems();
+     * console.log(comment.commentedItems.length); // 0
+     * ```
+     *
+     * @returns {void} Nothing is returned.
+     *
+     * @public
+     */
+    removeCommentedItems(): void {
+        if (this.appendItemsValue) {
+            this.pendingCommentedItems = [];
+            this.commentedBodyPartValue = undefined;
+            return;
+        }
+        for (const segment of locateCommentRange(this.WordDocument, this.id)) {
+            for (const item of commentedItemsOfSegment(segment)) {
+                segment.paragraph.items.remove(item);
+            }
+        }
+    }
+    /**
+     * Adds the paragraph item to the commented items.
+     *
+     * @param {ParagraphItem} item - The paragraph item.
+     * @returns {void} Nothing is returned.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(inputBytes);
+     *
+     * let paragraph: Paragraph = document.lastSection.paragraphs[0];
+     * let textRange: ParagraphItem = paragraph.items[0];
+     *
+     * let comment: Comment = paragraph.appendComment('Review comment');
+     * comment.format.user = 'Peter';
+     * comment.addCommentedItem(textRange);
+     *
+     * document.save('Result.docx');
+     * ```
+     *
+     * @public
+     */
+    addCommentedItem(item: ParagraphItem): void {
+        if (item instanceof CommentRangeStart || item instanceof CommentRangeEnd || item instanceof Comment ||
+            (item instanceof FeatureRunParagraphItem && item.value instanceof CommentReference)) {
+            throw new DocxError('content/unsupported', 'Comment markers and references cannot be added as commented items');
+        }
+        const segments: CommentRangeSegment[] = locateCommentRange(this.WordDocument, this.id);
+        if (segments.length > 0) {
+            this.addToExistingRange(segments[segments.length - 1], item);
+            return;
+        }
+        this.createRangeAround(item);
+    }
+    private addToExistingRange(last: CommentRangeSegment, item: ParagraphItem): void {
+        const owner: Paragraph | undefined = item.ownerParagraph;
+        if (owner === undefined && item.owner === undefined) {
+            last.paragraph.items.insert(last.to, item);
+            return;
+        }
+        if (owner !== last.paragraph) {
+            // The item cannot be reused from another owner: insert a copy.
+            last.paragraph.items.insert(last.to, item.clone());
+            return;
+        }
+        const at: number = last.paragraph.items.indexOf(item);
+        if (at >= last.from && at < last.to) {
+            return;
+        }
+        // Reuse the item: move it to the end of the range.
+        last.paragraph.items.insert(at < last.from ? last.to : last.to + 1, item);
+    }
+    private createRangeAround(item: ParagraphItem): void {
+        let target: ParagraphItem = item;
+        let host: Paragraph | undefined = item.ownerParagraph;
+        if (host === undefined && item.owner !== undefined) {
+            target = item.clone();
+        }
+        if (host !== undefined) {
+            assertCommentStoryAllowed(host);
+            const at: number = host.items.indexOf(target);
+            host.items.insert(at + 1, new CommentRangeEnd(this.id));
+            host.items.insert(at, new CommentRangeStart(this.id));
+            return;
+        }
+        for (const paragraph of mainStoryParagraphs(this.WordDocument)) {
+            const referenceAt: number = paragraph.items.indexOf(this);
+            if (referenceAt === -1) {
+                continue;
+            }
+            host = paragraph;
+            paragraph.items.insert(referenceAt, new CommentRangeStart(this.id));
+            paragraph.items.insert(referenceAt + 1, target);
+            paragraph.items.insert(referenceAt + 2, new CommentRangeEnd(this.id));
+            return;
+        }
+        throw new DocxError('content/unknown-comment', `Comment id ${String(this.id)} is not in the document`);
+    }
+    /**
+     * Replace the contents of the comment with the specified text.
+     *
+     * When the comment has no range, the text is held by the comment (see {@link Comment.appendItems}) and a
+     * text that contains a paragraph break gets a range around the comment, as in .NET.
+     *
+     * @param {string} text - The string that specifies the text to replace.
+     * @returns {void} Nothing is returned.
+     *
+     * @example
+     * ```typescript
+     * const comment: Comment = document.comments.itemAt(0)!;
+     * comment.replaceCommentedItems('New commented text');
+     * ```
+     *
+     * @public
+     */
+    replaceCommentedItems(text: string): void;
+    /**
+     * Replaces the commented items with the specified text body part.
+     *
+     * @param {TextBodyPart} textBodyPart - The text body part.
+     * @returns {void} Nothing is returned.
+     * @public
+     */
+    replaceCommentedItems(textBodyPart: TextBodyPart): void;
+    replaceCommentedItems(source: string | TextBodyPart): void {
+        if (typeof source !== 'string') {
+            this.removeCommentedItems();
+            this.appendItemsValue = true;
+            this.commentedBodyPartValue = source;
+            this.fillCommItems();
+            return;
+        }
+        const modified: string = this.modifyText(source);
+        const range: TextRange = new TextRange(this.WordDocument);
+        range.text = source;
+        const hasRange: boolean = locateCommentRange(this.WordDocument, this.id).length > 0;
+        if (modified.indexOf('\r') !== -1 && !hasRange) {
+            this.removeCommentedItems();
+            this.appendItemsValue = false;
+            this.createRangeAround(range);
+            return;
+        }
+        if (hasRange) {
+            const first: CommentRangeSegment = locateCommentRange(this.WordDocument, this.id)[0];
+            this.removeCommentedItems();
+            this.appendItemsValue = false;
+            first.paragraph.items.insert(first.from, range);
+            return;
+        }
+        this.removeCommentedItems();
+        this.appendItemsValue = true;
+        this.pendingCommentedItems = [range];
+    }
+    // Port of WComment.ModifyText: CRLF -> CR, LF -> paragraph break character.
+    private modifyText(text: string): string {
+        return text.replace(/\r\n/g, '\r').replace(/\n/g, '\u0007');
+    }
+    // Port of WComment.FillCommItems(): the items of every paragraph of the text body part become the commented items.
+    private fillCommItems(): void {
+        this.pendingCommentedItems = [];
+        for (const bodyItem of this.commentedBodyPartValue.bodyItems.toArray()) {
+            this.fillCommItemsOf(bodyItem);
+        }
+    }
+    // Port of WComment.FillCommItems(WParagraph) and FillCommItems(WTable).
+    private fillCommItemsOf(bodyItem: BodyItem): void {
+        if (bodyItem instanceof Paragraph) {
+            this.pendingCommentedItems.push(...bodyItem.items.toArray());
+            return;
+        }
+        const table: Table = bodyItem as Table;
+        for (const row of table.rows.toArray()) {
+            for (const cell of row.cells.toArray()) {
+                for (const inner of cell.items.toArray()) {
+                    this.fillCommItemsOf(inner);
+                }
+            }
+        }
+    }
+    /**
+     * Removes the items between the first and the last item, including the range marks next to them.
+     * Internal in .NET (`WComment.RemoveItemsBetween`).
+     *
+     * @param {ParagraphItem} firstItem - The first item.
+     * @param {ParagraphItem} lastItem - The last item.
+     * @returns {void} Nothing is returned.
+     * @public
+     */
+    removeItemsBetween(firstItem: ParagraphItem, lastItem: ParagraphItem): void {
+        const firstParagraph: Paragraph | undefined = firstItem.ownerParagraph;
+        const lastParagraph: Paragraph | undefined = lastItem.ownerParagraph;
+        if (firstParagraph === undefined || lastParagraph === undefined) {
+            return;
+        }
+        const isMark: (item: ParagraphItem | undefined) => boolean = (item: ParagraphItem | undefined): boolean =>
+            item instanceof CommentRangeStart || item instanceof CommentRangeEnd;
+        const before: ParagraphItem | undefined = firstParagraph.items.toArray()[firstParagraph.items.indexOf(firstItem) - 1];
+        if (isMark(before)) {
+            firstParagraph.items.remove(before);
+        }
+        const after: ParagraphItem | undefined = lastParagraph.items.toArray()[lastParagraph.items.indexOf(lastItem) + 1];
+        if (isMark(after)) {
+            lastParagraph.items.remove(after);
+        }
+        if (firstItem !== lastItem) {
+            if (firstParagraph !== lastParagraph && firstParagraph.owner !== undefined) {
+                const body: Body = firstParagraph.owner;
+                let next: BodyItem | undefined = body.items.toArray()[body.items.indexOf(firstParagraph) + 1];
+                while (next !== undefined && next !== lastParagraph && this.checkTextBody(next)) {
+                    body.items.remove(next);
+                    next = body.items.toArray()[body.items.indexOf(firstParagraph) + 1];
+                }
+            }
+            let following: ParagraphItem | undefined = firstParagraph.items.toArray()[firstParagraph.items.indexOf(firstItem) + 1];
+            while (following !== undefined && following !== lastItem && !(following instanceof Comment)) {
+                firstParagraph.items.remove(following);
+                following = firstParagraph.items.toArray()[firstParagraph.items.indexOf(firstItem) + 1];
+            }
+            let preceding: ParagraphItem | undefined = lastParagraph.items.toArray()[lastParagraph.items.indexOf(lastItem) - 1];
+            while (preceding !== undefined && preceding !== firstItem && !(preceding instanceof Comment)) {
+                lastParagraph.items.remove(preceding);
+                preceding = lastParagraph.items.toArray()[lastParagraph.items.indexOf(lastItem) - 1];
+            }
+            this.removeFirstItem(firstItem, lastItem);
+        }
+        const owner: Paragraph | undefined = lastItem.ownerParagraph;
+        if (owner !== undefined) {
+            owner.items.remove(lastItem);
+        }
+    }
+    // Port of WComment.CheckTextBody: false when the body item holds a comment.
+    private checkTextBody(item: BodyItem): boolean {
+        return item instanceof Paragraph ? this.checkPara(item) : this.checkTable(item as Table);
+    }
+    // Port of WComment.CheckPara.
+    private checkPara(paragraph: Paragraph): boolean {
+        return !paragraph.items.some((item: ParagraphItem) => item instanceof Comment);
+    }
+    // Port of WComment.CheckTable.
+    private checkTable(table: Table): boolean {
+        for (const row of table.rows.toArray()) {
+            for (const cell of row.cells.toArray()) {
+                for (const inner of cell.items.toArray()) {
+                    if (!this.checkTextBody(inner)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+    // Port of WComment.RemoveFirstItem.
+    private removeFirstItem(firstItem: ParagraphItem, lastItem: ParagraphItem): void {
+        const ownerParagraph: Paragraph = firstItem.ownerParagraph;
+        const ownerBody: Body | undefined = ownerParagraph.owner;
+        const ownerIndex: number = ownerBody !== undefined ? ownerBody.items.indexOf(ownerParagraph) : 0;
+        if (ownerIndex > 0) {
+            ownerParagraph.items.remove(firstItem);
+            return;
+        }
+        const tableOf: (paragraph: Paragraph) => Table | undefined = (paragraph: Paragraph): Table | undefined => {
+            if (!paragraph.isInCell || paragraph.owner === undefined) {
+                return undefined;
+            }
+            const cell: { ownerRowOrUndefined(): { ownerTable: Table } | undefined } =
+                paragraph.owner as unknown as { ownerRowOrUndefined(): { ownerTable: Table } | undefined };
+            const row: { ownerTable: Table } | undefined = cell.ownerRowOrUndefined();
+            return row !== undefined ? row.ownerTable : undefined;
+        };
+        const ownerTable: Table | undefined = tableOf(ownerParagraph);
+        if (ownerTable === undefined) {
+            if (ownerParagraph.items.count > 1 || ownerBody === undefined) {
+                ownerParagraph.items.remove(firstItem);
+            }
+            else {
+                ownerBody.removeParagraph(ownerParagraph);
+            }
+            return;
+        }
+        const lastTable: Table | undefined = tableOf(lastItem.ownerParagraph);
+        if (ownerTable !== lastTable && ownerParagraph.owner === ownerTable.rows.toArray()[0].cells.toArray()[0]) {
+            const tableBody: Body | undefined = ownerTable.ownerTextBody;
+            if (tableBody !== undefined) {
+                tableBody.items.remove(ownerTable);
+                return;
+            }
+        }
+        ownerParagraph.items.remove(firstItem);
+    }
+    /**
+     * Generates a new paragraph id for the last paragraph of the comment and returns it.
+     * Internal in .NET (`WComment.SetNewParaID`).
+     *
+     * @param {WordDocument} doc - The destination document.
+     * @param {Comment} comment - The comment.
+     * @returns {string} The new paragraph id (eight hexadecimal digits).
+     * @public
+     */
+    setNewParaID(doc: WordDocument, comment: Comment): string {
+        const catalog: CommentsCollection = commentsFor(doc);
+        const used: Set<string> = new Set<string>();
+        for (const other of catalog.comments(doc)) {
+            const otherEntry: CommentEntry | undefined = catalog.entryFor(other.commentId);
+            if (otherEntry !== undefined && otherEntry.lastParaId !== undefined) {
+                used.add(otherEntry.lastParaId);
+            }
+        }
+        let newParaId: string;
+        do {
+            newParaId = Math.floor(Math.random() * 0x7FFFFFFF).toString(16).toUpperCase();
+            while (newParaId.length < 8) {
+                newParaId = '0' + newParaId;
+            }
+        } while (used.has(newParaId));
+        catalog.assignParaId(comment.commentId, newParaId);
+        return newParaId;
+    }
+    /**
+     * Sets the parent paragraph id and the resolved state of the comment from the `commentsExtended` rows and
+     * returns the paragraph id of the ancestor comment (an empty string when there is none).
+     * Internal in .NET (`WComment.SetParentParaIdAndIsResolved`).
+     *
+     * @param {string[]} paraIdOfComments - The last paragraph ids of all comments.
+     * @returns {string} The ancestor paragraph id, or an empty string.
+     * @public
+     */
+    setParentParaIdAndIsResolved(paraIdOfComments: string[]): string {
+        const catalog: CommentsCollection = commentsFor(this.WordDocument);
+        const entry: CommentEntry | undefined = catalog.entryFor(this.id);
+        if (entry !== undefined && entry.extended !== undefined && entry.lastParaId === entry.extended.paraId) {
+            this.parentParaId = entry.extended.parentParaId === undefined ? '' : entry.extended.parentParaId;
+            this.done = entry.extended.isResolved;
+        }
+        const parent: string = this.parentParaId;
+        if (parent.length === 0 || paraIdOfComments.indexOf(parent) < 0) {
+            return '';
+        }
+        const ancestor: Comment | undefined = this.getAncestorComment();
+        if (ancestor === undefined) {
+            return '';
+        }
+        const ancestorEntry: CommentEntry | undefined = catalog.entryFor(ancestor.commentId);
+        return ancestorEntry !== undefined && ancestorEntry.lastParaId === parent ? parent : '';
     }
     /**
      * Capture `w:rPr` from the wire group of the featureRun being elevated.
@@ -493,6 +1356,7 @@ export class Comment extends ParagraphItem implements FeatureInline {
      */
     captureReferenceRunFormatting(group: WireRunGroup): void {
         this.referenceRunFormatting = formattingFromWireGroup(group);
+        this.characterFormatValue = undefined;
     }
     /**
      * Creates a detached copy bound to the same document and comment id.
@@ -503,7 +1367,24 @@ export class Comment extends ParagraphItem implements FeatureInline {
     clone(): Comment {
         const copy: Comment = new Comment(this.WordDocument, this.id);
         copy.referenceRunFormatting = this.referenceRunFormatting;
+        copy.characterFormatValue = this.characterFormatValue === undefined
+            ? undefined
+            : copy.newCharacterFormat(this.characterFormatValue.clone().snapshot());
+        copy.detachedValue = true;
         return copy;
+    }
+    /**
+     * Takes over the reference run formatting of a comment reference imported from another document.
+     *
+     * @param {Comment} from - The source comment.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    adoptReferenceFormatting(from: Comment): void {
+        this.referenceRunFormatting = from.referenceRunFormatting;
+        this.characterFormatValue = from.characterFormatValue === undefined
+            ? undefined
+            : this.newCharacterFormat(from.characterFormatValue.clone().snapshot());
     }
     /**
      * Default character style for newly authored elevated references.
@@ -517,14 +1398,18 @@ export class Comment extends ParagraphItem implements FeatureInline {
         }
     }
     /**
-     * @returns {OpenXmlElement} The result.
-     * @private
      * Serialize as `w:r` + modeled `w:rPr` + `w:commentReference` (D6). Does not emit a
      * dual legacy leaf for the same elevated occurrence (D10).
+     *
+     * @returns {OpenXmlElement} The result.
+     * @private
      */
     toOpenXml(): OpenXmlElement {
-        const formatting: CommentReferenceRunFormatting =
+        const base: CommentReferenceRunFormatting =
             this.referenceRunFormatting != null ? this.referenceRunFormatting : emptyReferenceRunFormatting();
+        const formatting: CommentReferenceRunFormatting = this.characterFormatValue === undefined
+            ? base
+            : { ...base, ...this.characterFormatValue.snapshot() };
         return serializeElevatedCommentReference(this.id, formatting);
     }
 }
@@ -533,28 +1418,17 @@ export class Comment extends ParagraphItem implements FeatureInline {
  */
 interface CommentEntry {
     readonly commentId: number;
-    author: string;
-    /** Optional `w:initials` when modeled; undefined when absent or empty. */
-    initials: string | undefined;
-    date: string | undefined;
-    blocks: BlockContent[];
+    readonly format: CommentFormat;
+    /** Single source of truth for the comment body (`w:comment` block children). */
+    readonly body: Body;
     readonly preservedXml: OpenXmlElement | undefined;
     /**
      * Last body paragraph `w14:paraId` when known (from the Comments part body).
      * Used to join `commentsExtended` `commentEx/@paraId`.
      */
     lastParaId: string | undefined;
-    /**
-     * Parent comment last-body-paragraph paraId from `commentEx/@paraIdParent` after extension join.
-     */
-    parentParaId: string | undefined;
-    /**
-     * Joined `commentEx/@done` after extension join.
-     *
-     * `undefined` until a matching extended row is joined. After join, absent/`"0"` map to
-     * `false` and other present values to `true` for the read API (MS default 0).
-     */
-    done: boolean | undefined;
+    /** Joined `commentsExtended` row, when present. */
+    extended: CommentExtended | undefined;
 }
 /**
  * @private
@@ -578,18 +1452,18 @@ function serializeCommentsPart(state: CommentsPartState): Uint8Array {
             children.push(entry.preservedXml);
             continue;
         }
-        const attributes: OpenXmlAttribute[] = [wmlAttr('id', String(entry.commentId)), wmlAttr('author', entry.author)];
-        const initials: string = optionalNonEmptyAttribute(entry.initials);
+        const attributes: OpenXmlAttribute[] = [wmlAttr('id', String(entry.commentId)), wmlAttr('author', entry.format.user)];
+        const initials: string = optionalNonEmptyAttribute(entry.format.userInitials);
         if (initials !== undefined) {
             attributes.push(wmlAttr('initials', initials));
         }
-        const date: string = optionalNonEmptyAttribute(entry.date);
+        const date: string = optionalNonEmptyAttribute(entry.format.dateAttribute());
         if (date !== undefined) {
             attributes.push(wmlAttr('date', date));
         }
         children.push(wmlElement('comment', {
             attributes,
-            children: serializeBodyBlocks(entry.blocks)
+            children: serializeBodyBlocks(entry.body.rawBlocks())
         }));
     }
     const root: OpenXmlElement = wmlElement('comments', {
@@ -618,28 +1492,22 @@ function parseCommentsPart(part: PackagePart, relationship: OpcRelationship): Co
         if (commentId === undefined || author === undefined || author.length === 0) {
             entries.push({
                 commentId: commentId != null ? commentId : -1,
-                author: author != null ? author : '',
-                initials,
-                date,
-                blocks: [],
+                format: new CommentFormat().load(author != null ? author : '', initials, date),
+                body: new Body(undefined, []),
                 preservedXml: child,
                 lastParaId: undefined,
-                parentParaId: undefined,
-                done: undefined
+                extended: undefined
             });
             continue;
         }
         const blocks: BlockContent[] = parseBodyBlocks(child.children, detachedCommentParseContext);
         entries.push({
             commentId,
-            author,
-            initials,
-            date,
-            blocks,
+            format: new CommentFormat().load(author, initials, date),
+            body: new Body(undefined, blocks),
             preservedXml: undefined,
             lastParaId: lastParagraphParaId(blocks),
-            parentParaId: undefined,
-            done: undefined
+            extended: undefined
         });
     }
     return {
@@ -648,7 +1516,7 @@ function parseCommentsPart(part: PackagePart, relationship: OpcRelationship): Co
         relationshipType: relationship.type,
         rootExtra: {
             attributes: root.attributes,
-            namespaceDeclarations: root.namespaceDeclarations.length > 0
+            namespaceDeclarations: learnNamespaceDeclarations(root.namespaceDeclarations).length > 0
                 ? root.namespaceDeclarations
                 : [{ prefix: 'w', namespaceUri: WML }]
         },
@@ -675,7 +1543,7 @@ function allocateCommentId(entries: ReadonlyArray<CommentEntry>, WordDocument: W
             used.add(entry.commentId);
         }
     }
-    for (const paragraph of WordDocument.listParagraphs()) {
+    for (const paragraph of mainStoryParagraphs(WordDocument)) {
         collectCommentIdsInParagraph(paragraph, used);
     }
     let candidate: number = 0;
@@ -795,6 +1663,7 @@ export class CommentsCollection implements FeatureMultiPackagePart {
     private readonly extensionParts: CommentExtensionParts;
     /** Interned live Comment views keyed by comment id (per collection / WordDocument). */
     private readonly commentViews: Map<number, Comment> = new Map<number, Comment>();
+    /** Pending `commentEx/@done` writes keyed by last body paragraph paraId. */
     /**
      *  @private
      *
@@ -826,7 +1695,7 @@ export class CommentsCollection implements FeatureMultiPackagePart {
      */
     elevateMainStoryReferences(WordDocument: WordDocument): void {
         const elevatedIds: Set<number> = new Set<number>();
-        for (const paragraph of WordDocument.listParagraphs()) {
+        for (const paragraph of mainStoryParagraphs(WordDocument)) {
             elevateCommentReferencesInParagraph(WordDocument, paragraph, this, elevatedIds);
         }
     }
@@ -858,14 +1727,22 @@ export class CommentsCollection implements FeatureMultiPackagePart {
         return created;
     }
     /**
-     *  @private
-     *
+     * @returns {ReadonlyArray<string>} The relationship ids reserved by a not yet saved comments part.
+     * @private
+     */
+    pendingRelationshipIds(): ReadonlyArray<string> {
+        const pending: OpcRelationship | undefined = this.state == null ? undefined : this.state.pendingRelationship;
+        return pending === undefined ? [] : [pending.id];
+    }
+    /**
      * @returns {boolean} The result.
+     * @private
      */
     isDirty(): boolean {
         return (
             (this.state == null ? undefined : this.state.dirty) === true ||
-            (this.state == null ? undefined : this.state.pendingRelationship) !== undefined
+            (this.state == null ? undefined : this.state.pendingRelationship) !== undefined ||
+            this.extensionParts.commentsEx.isDirty()
         );
     }
     /**
@@ -876,10 +1753,12 @@ export class CommentsCollection implements FeatureMultiPackagePart {
      * @returns {OpcPackage} The result.
      */
     applyToPackage(pkg: OpcPackage, mainPartName: PartName): OpcPackage {
+        const withDone: OpcPackage = this.extensionParts.commentsEx.applyToPackage(pkg, mainPartName);
         const part: CommentsPartState = this.state;
         if (part === undefined || (!part.dirty && part.pendingRelationship === undefined)) {
-            return pkg;
+            return withDone;
         }
+        pkg = withDone;
         const data: Uint8Array = serializeCommentsPart(part);
         const rel: OpcRelationship =
             part.pendingRelationship != null
@@ -945,18 +1824,73 @@ export class CommentsCollection implements FeatureMultiPackagePart {
             ...part.entries,
             {
                 commentId,
-                author,
-                initials: optionalNonEmptyAttribute(initials),
-                date: optionalNonEmptyAttribute(date),
-                blocks: blocksWithSimpleText(commentText),
+                format: new CommentFormat().load(author, optionalNonEmptyAttribute(initials), optionalNonEmptyAttribute(date)),
+                body: new Body(WordDocument, blocksWithSimpleText(commentText)),
                 preservedXml: undefined,
-                done: undefined,
                 lastParaId: undefined,
-                parentParaId: undefined
+                extended: undefined
             }
         ];
         part.dirty = true;
         return commentId;
+    }
+    /**
+     * Copies comment entries of another document into this one under fresh comment ids.
+     *
+     * Copies the format, the body, the resolved flag and (when the source has a `commentsExtended`
+     * row) the extended row with its parent link, as long as the parent is imported too.
+     *
+     * @param {WordDocument} WordDocument - The document that owns this collection.
+     * @param {CommentsCollection} source - The collection of the document the comments came from.
+     * @param {ReadonlyArray<number>} sourceIds - The source comment ids to copy.
+     * @returns {Map<number, number>} Source comment id to new comment id.
+     * @private
+     */
+    importEntries(WordDocument: WordDocument, source: CommentsCollection, sourceIds: ReadonlyArray<number>): Map<number, number> {
+        const mapped: Map<number, number> = new Map<number, number>();
+        const imported: Array<{ entry: CommentEntry; sourceEntry: CommentEntry }> = [];
+        for (const sourceId of sourceIds) {
+            const sourceEntry: CommentEntry = source.entryFor(sourceId);
+            if (sourceEntry === undefined || sourceEntry.preservedXml !== undefined) {
+                continue;
+            }
+            const part: CommentsPartState = this.ensurePart(usedRelationshipIds(WordDocument), usedPartNameKeys(WordDocument));
+            const commentId: number = allocateCommentId(part.entries, WordDocument);
+            const blocks: BlockContent[] = sourceEntry.body.clone().rawBlocks().slice();
+            const entry: CommentEntry = {
+                commentId,
+                format: sourceEntry.format.clone(),
+                body: new Body(WordDocument, blocks),
+                preservedXml: undefined,
+                lastParaId: lastParagraphParaId(blocks),
+                extended: undefined
+            };
+            part.entries = [...part.entries, entry];
+            part.dirty = true;
+            mapped.set(sourceId, commentId);
+            imported.push({ entry, sourceEntry });
+        }
+        const importedParaIds: Set<string> = new Set<string>();
+        for (const item of imported) {
+            if (item.sourceEntry.extended !== undefined && item.entry.lastParaId !== undefined) {
+                importedParaIds.add(item.entry.lastParaId);
+            }
+        }
+        const commentsEx: CommentsExCollection = this.extensionParts.commentsEx;
+        for (const { entry, sourceEntry } of imported) {
+            const sourceRow: CommentExtended = sourceEntry.extended;
+            // A row with this paraId already in the destination would be ambiguous; leave it untouched.
+            if (sourceRow === undefined || entry.lastParaId === undefined || commentsEx.findByParaId(entry.lastParaId) !== undefined) {
+                continue;
+            }
+            const row: CommentExtended = commentsEx.add(entry.lastParaId);
+            row.isResolved = sourceRow.isResolved;
+            if (sourceRow.parentParaId !== undefined && importedParaIds.has(sourceRow.parentParaId)) {
+                row.parentParaId = sourceRow.parentParaId;
+            }
+            entry.extended = row;
+        }
+        return mapped;
     }
     /**
      *  @private
@@ -985,7 +1919,8 @@ export class CommentsCollection implements FeatureMultiPackagePart {
             return undefined;
         }
         // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter or range-checked argument); not a user-controlled property name
-        const parentParaId: string = part.entries[index] == null ? undefined : part.entries[index].parentParaId;
+        const extended: CommentExtended = part.entries[index] == null ? undefined : part.entries[index].extended;
+        const parentParaId: string = extended == null ? undefined : extended.parentParaId;
         if (parentParaId === undefined || parentParaId.length === 0) {
             return undefined;
         }
@@ -1045,12 +1980,79 @@ export class CommentsCollection implements FeatureMultiPackagePart {
             return [];
         }
         const paragraphs: Paragraph[] = [];
-        for (const block of entry.blocks) {
+        for (const block of entry.body.rawBlocks()) {
             if (block.type === 'paragraph') {
                 paragraphs.push(block.paragraph);
             }
         }
         return paragraphs;
+    }
+    /**
+     * Bodies of the modeled comments, without marking the part as edited.
+     *
+     * @param {WordDocument} document - The owning document.
+     * @returns {Body[]} The bodies.
+     * @private
+     */
+    chunkBodies(document: WordDocument): Body[] {
+        return this.state === undefined ? [] : this.state.entries
+            .filter((entry: CommentEntry): boolean => entry.preservedXml === undefined)
+            .map((entry: CommentEntry): Body => {
+                entry.body.setOwningDocument(document);
+                return entry.body;
+            });
+    }
+    /**
+     * Part that stores the given comment body.
+     *
+     * @param {Body} body - The comment body.
+     * @returns {PartName | undefined} The part name, or `undefined` when the body is not a loaded comment body.
+     * @private
+     */
+    partNameForBody(body: Body): PartName | undefined {
+        if (this.state !== undefined && this.state.entries.some((entry: CommentEntry): boolean => entry.body === body)) {
+            return this.state.partName;
+        }
+        return undefined;
+    }
+    /**
+     * Marks the comments part as edited, so it is written back on save.
+     *
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    markChanged(): void {
+        if (this.state !== undefined) {
+            this.state.dirty = true;
+        }
+    }
+    /**
+     * @param {WordDocument} document - The document.
+     * @param {number} commentId - The comment id.
+     * @returns {Body} The live comment body (empty detached body for opaque entries).
+     * @private
+     */
+    bodyFor(document: WordDocument, commentId: number): Body {
+        const entry: CommentEntry = this.entryFor(commentId);
+        if (entry === undefined || entry.preservedXml !== undefined || this.state === undefined) {
+            return new Body(document, []);
+        }
+        entry.body.setOwningDocument(document);
+        this.state.dirty = true;
+        return entry.body;
+    }
+    /**
+     * @param {number} commentId - The comment id.
+     * @returns {CommentFormat} The live format (a detached one for opaque entries).
+     * @private
+     */
+    formatFor(commentId: number): CommentFormat {
+        const entry: CommentEntry = this.entryFor(commentId);
+        if (entry === undefined || entry.preservedXml !== undefined || this.state === undefined) {
+            return new CommentFormat();
+        }
+        this.state.dirty = true;
+        return entry.format;
     }
     /**
      *  @private
@@ -1063,7 +2065,115 @@ export class CommentsCollection implements FeatureMultiPackagePart {
         if (entry === undefined || entry.preservedXml !== undefined) {
             return undefined;
         }
-        return firstParagraphText(entry.blocks);
+        return firstParagraphText(entry.body.rawBlocks());
+    }
+    /**
+     * Records a `done` change for a modeled comment; written to `commentsExtended` on save.
+     *
+     * @param {number} commentId - The comment id.
+     * @param {boolean} value - The done flag.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    setDone(commentId: number, value: boolean): void {
+        const entry: CommentEntry = this.entryFor(commentId);
+        if (entry === undefined || entry.preservedXml !== undefined) {
+            throw new DocxError('content/unknown-comment', `Comment id ${String(commentId)} has no modeled entry`);
+        }
+        if (entry.lastParaId === undefined) {
+            throw new DocxError('content/unsupported', 'Comment done state needs a w14:paraId on the last comment body paragraph');
+        }
+        if (entry.extended === undefined) {
+            entry.extended = this.extensionParts.commentsEx.add(entry.lastParaId);
+        }
+        entry.extended.isResolved = value;
+    }
+    /**
+     * Sets the parent paragraph id of a modeled comment; written to `commentsExtended` on save.
+     *
+     * @param {number} commentId - The comment id.
+     * @param {string} value - The parent paragraph id; an empty string clears it.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    setParentParaId(commentId: number, value: string): void {
+        const entry: CommentEntry = this.entryFor(commentId);
+        if (entry === undefined || entry.preservedXml !== undefined) {
+            throw new DocxError('content/unknown-comment', `Comment id ${String(commentId)} has no modeled entry`);
+        }
+        if (entry.lastParaId === undefined) {
+            throw new DocxError('content/unsupported', 'Comment parent needs a w14:paraId on the last comment body paragraph');
+        }
+        if (entry.extended === undefined) {
+            entry.extended = this.extensionParts.commentsEx.add(entry.lastParaId);
+        }
+        entry.extended.parentParaId = value.length === 0 ? undefined : value;
+        const resolved: boolean = entry.extended.isResolved;
+        entry.extended.isResolved = resolved;
+    }
+    /**
+     * Replaces the last body paragraph id of a modeled comment and the id of its `commentsExtended` row.
+     *
+     * @param {number} commentId - The comment id.
+     * @param {string} paraId - The new paragraph id.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    assignParaId(commentId: number, paraId: string): void {
+        const entry: CommentEntry = this.entryFor(commentId);
+        if (entry === undefined || entry.preservedXml !== undefined) {
+            throw new DocxError('content/unknown-comment', `Comment id ${String(commentId)} has no modeled entry`);
+        }
+        const blocks: ReadonlyArray<BlockContent> = entry.body.rawBlocks();
+        for (let index: number = blocks.length - 1; index >= 0; index -= 1) {
+            // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter); not a user-controlled property name
+            const block: BlockContent = blocks[index];
+            if (block !== undefined && block.type === 'paragraph') {
+                block.paragraph.paraId = paraId;
+                break;
+            }
+        }
+        entry.lastParaId = paraId;
+        if (this.state !== undefined) {
+            this.state.dirty = true;
+        }
+        if (entry.extended !== undefined) {
+            this.extensionParts.commentsEx.updateParaId(entry.extended, paraId);
+        }
+    }
+    /**
+     * Ids of modeled replies (transitive) of a comment: entries whose `parentParaId`
+     * equals the last body paragraph paraId of the comment (.NET `CommentsCollection.Remove`).
+     *
+     * @param {number} commentId - The comment id.
+     * @returns {number[]} Reply ids in part order.
+     * @private
+     */
+    replyIdsOf(commentId: number): number[] {
+        const result: number[] = [];
+        if (this.state === undefined) {
+            return result;
+        }
+        const queue: CommentEntry[] = [];
+        const root: CommentEntry = this.entryFor(commentId);
+        if (root !== undefined) {
+            queue.push(root);
+        }
+        while (queue.length > 0) {
+            const current: CommentEntry = queue.shift();
+            if (current.lastParaId === undefined) {
+                continue;
+            }
+            for (const candidate of this.state.entries) {
+                if (candidate.preservedXml === undefined && candidate.extended != null &&
+                candidate.extended.parentParaId === current.lastParaId &&
+                    candidate.commentId !== commentId && result.indexOf(candidate.commentId) < 0) {
+                    result.push(candidate.commentId);
+                    queue.push(candidate);
+                }
+            }
+        }
+        return result;
     }
     /**
      *  @private
@@ -1120,28 +2230,15 @@ function lastParagraphParaId(blocks: ReadonlyArray<BlockContent>): string | unde
  * (`[MS-DOCX]` §2.5.3.1 default 0).
  *
  * @param {CommentEntry[]} entries - The entries.
- * @param {ReadonlyArray<CommentExEntry>} extendedEntries - The extended entries.
+ * @param {CommentsExCollection} commentsEx - The commentsExtended rows.
  * @returns {void} Nothing is returned.
  */
-function applyCommentExRelationships(entries: CommentEntry[], extendedEntries: ReadonlyArray<CommentExEntry>): void {
-    if (extendedEntries.length === 0) {
-        return;
-    }
-    const byParaId: Map<string, CommentExEntry> = new Map<string, CommentExEntry>();
-    for (const extended of extendedEntries) {
-        byParaId.set(extended.paraId, extended);
-    }
+function applyCommentExRelationships(entries: CommentEntry[], commentsEx: CommentsExCollection): void {
     for (const entry of entries) {
         if (entry.preservedXml !== undefined || entry.lastParaId === undefined) {
             continue;
         }
-        const extended: CommentExEntry = byParaId.get(entry.lastParaId);
-        if (extended === undefined) {
-            continue;
-        }
-        // Parse keeps raw absent as undefined on CommentExEntry; read API defaults to false.
-        entry.done = extended.done === undefined ? false : extended.done;
-        entry.parentParaId = extended.paraIdParent;
+        entry.extended = commentsEx.findByParaId(entry.lastParaId);
     }
 }
 function loadCatalog(pkg: OpcPackage, mainPartName: PartName): CommentsCollection {
@@ -1157,19 +2254,14 @@ function loadCatalog(pkg: OpcPackage, mainPartName: PartName): CommentsCollectio
         }
         const parsed: CommentsPartState = parseCommentsPart(part, rel);
         if (parsed !== undefined) {
-            applyCommentExRelationships(parsed.entries, extensionParts.extendedEntries());
+            applyCommentExRelationships(parsed.entries, extensionParts.commentsEx);
             return new CommentsCollection(parsed, extensionParts);
         }
     }
     return new CommentsCollection(undefined, extensionParts);
 }
 function usedRelationshipIds(WordDocument: WordDocument): Set<string> {
-    const main: PartName = partName('/word/document.xml');
-    const used: Set<string> = new Set<string>();
-    for (const rel of relationshipsForPart(WordDocument.opcPackage(), main).items) {
-        used.add(rel.id);
-    }
-    return used;
+    return usedMainDocumentRelationshipIds(WordDocument);
 }
 function usedPartNameKeys(WordDocument: WordDocument): Set<string> {
     const used: Set<string> = new Set<string>();
@@ -1240,8 +2332,8 @@ function findAnchorsInParagraph(paragraph: Paragraph, catalog: CommentsCollectio
             found.push(
                 new CommentAnchor(
                     commentId,
-                    ((ts337 = entry == null ? undefined : entry.author), ts337 != null ? ts337 : ''),
-                    entry == null ? undefined : entry.date,
+                    ((ts337 = entry == null ? undefined : entry.format.user), ts337 != null ? ts337 : ''),
+                    entry == null ? undefined : entry.format.dateTime,
                     anchorRunsForReference(content, index, commentId),
                     reference
                 )
@@ -1260,8 +2352,8 @@ function findAnchorsInParagraph(paragraph: Paragraph, catalog: CommentsCollectio
         found.push(
             new CommentAnchor(
                 reference.commentId,
-                ((ts338 = entry == null ? undefined : entry.author), ts338 != null ? ts338 : ''),
-                entry == null ? undefined : entry.date,
+                ((ts338 = entry == null ? undefined : entry.format.user), ts338 != null ? ts338 : ''),
+                entry == null ? undefined : entry.format.dateTime,
                 anchorRunsForReference(content, index, reference.commentId),
                 reference
             )
@@ -1303,6 +2395,76 @@ function removeReferenceRun(paragraph: Paragraph, reference: CommentReference): 
         }
     }
     throw new DocxError('content/unknown-comment', 'Comment reference is not in this paragraph');
+}
+/** Contiguous slice `[from, to)` of one paragraph's items lying inside a comment range. */
+interface CommentRangeSegment {
+    readonly paragraph: Paragraph;
+    readonly from: number;
+    readonly to: number;
+}
+// Looks up the comment of a mark through the document that owns the paragraph of the mark.
+function commentOfMark(mark: CommentRangeStart | CommentRangeEnd): Comment | undefined {
+    const paragraph: Paragraph | undefined = mark.ownerParagraph;
+    if (paragraph === undefined || paragraph.owner === undefined) {
+        return undefined;
+    }
+    try {
+        return commentFor(paragraph.owner.owningDocument(), mark.commentId);
+    }
+    catch (error) {
+        return undefined;
+    }
+}
+function locateCommentRange(WordDocument: WordDocument, commentId: number): CommentRangeSegment[] {
+    const segments: CommentRangeSegment[] = [];
+    let open: boolean = false;
+    for (const paragraph of mainStoryParagraphs(WordDocument)) {
+        const items: ParagraphItem[] = paragraph.items.toArray();
+        let from: number = open ? 0 : -1;
+        for (let index: number = 0; index < items.length; index += 1) {
+            // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter); not a user-controlled property name
+            const item: ParagraphItem = items[index];
+            if (!open && item instanceof CommentRangeStart && item.commentId === commentId) {
+                open = true;
+                from = index + 1;
+            }
+            else if (open && item instanceof CommentRangeEnd && item.commentId === commentId) {
+                segments.push({ paragraph, from, to: index });
+                return segments;
+            }
+        }
+        if (open) {
+            segments.push({ paragraph, from, to: items.length });
+        }
+    }
+    // Start found but end missing: not a complete range.
+    return [];
+}
+function commentedItemsOfSegment(segment: CommentRangeSegment): ParagraphItem[] {
+    return segment.paragraph.items.toArray().slice(segment.from, segment.to).filter((item: ParagraphItem) =>
+        !(item instanceof CommentRangeStart || item instanceof CommentRangeEnd || item instanceof Comment) &&
+        !(item instanceof FeatureRunParagraphItem && item.value instanceof CommentReference));
+}
+function removeCommentItemsFromParagraph(paragraph: Paragraph, commentId: number): void {
+    removeRangeMarkers(paragraph, commentId);
+    const references: Array<Comment | FeatureRunParagraphItem> = [];
+    for (const inline of paragraph.items) {
+        if (inline instanceof Comment && inline.commentId === commentId) {
+            references.push(inline);
+        }
+        else if (inline instanceof FeatureRunParagraphItem && inline.featureId === COMMENTS &&
+            inline.value instanceof CommentReference && inline.value.commentId === commentId) {
+            references.push(inline);
+        }
+    }
+    for (const reference of references) {
+        if (reference instanceof Comment) {
+            paragraph.removeFeatureInline(reference);
+        }
+        else if (reference.value instanceof CommentReference) {
+            paragraph.removeFeatureRunItem(reference.value);
+        }
+    }
 }
 let registered: boolean = false;
 /**
@@ -1362,6 +2524,10 @@ export function registerCommentsFeature(): void {
             return new CommentRangeEnd(commentId);
         }
     });
+    registerBodyLevelMarkerParser('commentRangeEnd', (element: OpenXmlElement): CommentRangeEnd | undefined => {
+        const commentId: number = parseCommentId(wmlAttribute(element, 'id'));
+        return commentId === undefined ? undefined : new CommentRangeEnd(commentId);
+    });
     registerFeatureRunLeafHandler({
         featureId: COMMENTS,
         wmlLocalName: 'commentReference',
@@ -1378,15 +2544,16 @@ export function registerCommentsFeature(): void {
     });
 }
 /**
- * Public comments collection for a {@link WordDocument}.
+ * Represents the collection of Comment in the Word document.
  *
- * Stable per-document identity. Members are the same interned {@link Comment}
- * instances returned from {@link Paragraph.appendComment} and the internal
- * comments catalog.
+ * @example
+ * ```typescript
+ * for (const comment of document.comments) {
+ *     console.log(comment.format.user + ': ' + comment.done);
+ * }
+ * ```
  *
- * Supports `count`, numeric index access, and iteration.
- *
- * @private
+ * @public
  */
 export class CommentCollection implements Iterable<Comment> {
     readonly [index: number]: Comment;
@@ -1401,7 +2568,14 @@ export class CommentCollection implements Iterable<Comment> {
         this.document = document;
     }
     /**
-     * Number of modeled comment bodies in the Comments part.
+     * Returns the total number of comments in the document. Read-only.
+     *
+     * @returns {number} The integer that specifies the total number of Comment in this CommentCollection.
+     *
+     * @example
+     * ```typescript
+     * console.log(document.comments.count);
+     * ```
      *
      * @public
      */
@@ -1410,16 +2584,94 @@ export class CommentCollection implements Iterable<Comment> {
         return this.cachedLength;
     }
     /**
-     * Comment at zero-based `index`, or `undefined` when out of range.
+     * Gets the comment at specified index. Read-only.
      *
-     * @param {number} index - The index.
-     * @returns {Comment | undefined} The result.
+     * @param {number} index - The zero-based index of the comment in the collection.
+     * @returns {Comment | undefined} The Comment at the specified index, or undefined when out of range.
+     *
+     * @example
+     * ```typescript
+     * const first: Comment | undefined = document.comments.itemAt(0);
+     * ```
+     *
      * @public
      */
     itemAt(index: number): Comment | undefined {
         const comments: ReadonlyArray<Comment> = commentsFor(this.document).comments(this.document);
         // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter or range-checked argument); not a user-controlled property name
         return comments[index];
+    }
+    /**
+     * Removes the specified Comment.
+     *
+     * @param {Comment} comment - The Comment to be removed.
+     * @returns {void} Nothing is returned.
+     * @throws DocxError `content/unknown-comment` when the comment is not in this document.
+     *
+     * @example
+     * ```typescript
+     * const comment: Comment = document.comments.itemAt(0)!;
+     * document.comments.remove(comment);
+     * ```
+     *
+     * @public
+     */
+    remove(comment: Comment): void {
+        const catalog: CommentsCollection = commentsFor(this.document);
+        const ids: number[] = [comment.commentId, ...catalog.replyIdsOf(comment.commentId)];
+        if (catalog.entryFor(comment.commentId) === undefined) {
+            throw new DocxError('content/unknown-comment', `Comment id ${String(comment.commentId)} is not in this WordDocument`);
+        }
+        for (const id of ids) {
+            for (const paragraph of mainStoryParagraphs(this.document)) {
+                removeCommentItemsFromParagraph(paragraph, id);
+            }
+            catalog.removeEntry(id);
+        }
+        this.rebuildIndexProperties();
+    }
+    /**
+     * Removes the Comment at specified index.
+     *
+     * @param {number} index - The zero-based index of the comment to be removed.
+     * @returns {void} Nothing is returned.
+     * @throws RangeError when `index` is out of range.
+     *
+     * @example
+     * ```typescript
+     * document.comments.removeAt(0);
+     * ```
+     *
+     * @public
+     */
+    removeAt(index: number): void {
+        const target: Comment | undefined = this.itemAt(index);
+        if (target === undefined) {
+            throw new RangeError(`Comment index ${String(index)} is out of range`);
+        }
+        this.remove(target);
+    }
+    /**
+     * Removes all the comments from the document.
+     *
+     * @returns {void} Nothing is returned.
+     *
+     * @example
+     * ```typescript
+     * document.comments.clear();
+     * console.log(document.comments.count); // 0
+     * ```
+     *
+     * @returns {void} Nothing is returned.
+     *
+     * @public
+     */
+    clear(): void {
+        let remaining: Comment | undefined = this.itemAt(this.count - 1);
+        while (remaining !== undefined) {
+            this.remove(remaining);
+            remaining = this.itemAt(this.count - 1);
+        }
     }
     [Symbol.iterator](): Iterator<Comment> {
         const items: Comment[] = commentsFor(this.document).comments(this.document).slice();
@@ -1615,46 +2867,18 @@ export function commentParagraphs(WordDocument: WordDocument, anchor: CommentAnc
     return commentsFor(WordDocument).paragraphsFor(anchor.commentId);
 }
 /**
- * Metadata for {@link appendComment} when body text is passed separately.
- * Same fields as {@link AppendCommentOptions} except `text` (TS 3.3 has no `Omit`).
+ * Word does not support comments outside the main story (the .NET serializer skips them in
+ * headers/footers, footnotes/endnotes and text boxes: `DocxSerializator.ShouldSkipComment`).
+ * Authoring there is rejected up front instead of silently dropping the comment on save.
  *
- *
- * @private
+ * @param {Paragraph} paragraph - The target paragraph.
+ * @returns {void} Nothing is returned.
+ * @throws DocxError `content/unsupported` when the paragraph is not in the main story.
  */
-export interface AppendCommentMetadata {
-    /**
-     * `w:author`. When omitted, uses an empty string (WordDocument-empty default).
-     */
-    readonly author?: string;
-    /** `w:initials` when provided (empty string omitted on serialize). */
-    readonly initials?: string;
-    /**
-     * `w:date` (ST_DateTime). `Date` values are written as ISO UTC (`Date.toISOString()`).
-     * When omitted on append, the library writes ISO UTC now for scratch packages.
-     */
-    readonly date?: Date | string;
-    /**
-     * Inclusive start index into `paragraph.items` for `CommentRangeStart`
-     * insertion **before** that item. Optional; see {@link appendComment}.
-     */
-    readonly rangeStart?: number;
-    /**
-     * Exclusive end index into `paragraph.items` for `CommentRangeEnd`
-     * insertion **before** that item (or after the last included item). Optional.
-     * When both `rangeStart` and `rangeEnd` are omitted, a collapsed range is
-     * placed at the end of current content before the elevated `Comment` (D15).
-     */
-    readonly rangeEnd?: number;
-}
-/**
- * Options for {@link Paragraph.appendComment} / {@link appendComment}.
- *
- *
- * @private
- */
-export interface AppendCommentOptions extends AppendCommentMetadata {
-    /** Initial comment body text (first body paragraph / primary text). */
-    readonly text: string;
+function assertCommentStoryAllowed(paragraph: Paragraph): void {
+    if (mainStoryParagraphs(paragraph.owningDocument()).indexOf(paragraph) < 0) {
+        throw new DocxError('content/unsupported', 'Comments are only supported in the main document story (not headers, footers, notes or text boxes)');
+    }
 }
 function normalizeCommentDateAttribute(date: Date | string | undefined, defaultNow: boolean): string | undefined {
     if (date === undefined) {
@@ -1664,79 +2888,6 @@ function normalizeCommentDateAttribute(date: Date | string | undefined, defaultN
         return optionalNonEmptyAttribute(date);
     }
     return date.toISOString();
-}
-function assertCommentRangeIndices(paragraph: Paragraph, rangeStart: number, rangeEnd: number): void {
-    const length: number = paragraph.items.length;
-    if (!Number.isInteger(rangeStart) ||
-        !Number.isInteger(rangeEnd) ||
-        rangeStart < 0 ||
-        rangeEnd < rangeStart ||
-        rangeEnd > length) {
-        throw new RangeError(`Comment range indices out of range: start=${String(rangeStart)} end=${String(rangeEnd)} length=${String(length)}`);
-    }
-}
-/**
- * Resolve optional range indices for append authoring (D15).
- *
- * Both omitted → collapsed at current content end. One omitted → collapsed at
- * the provided index. Validated before any mutation.
- *
- * @param {Paragraph} paragraph - The paragraph.
- * @param {number | undefined} rangeStart - The range start.
- * @param {number | undefined} rangeEnd - The range end.
- * @returns {Object} The result.
- */
-function resolveAppendCommentRange(paragraph: Paragraph, rangeStart: number | undefined, rangeEnd: number | undefined): {
-    readonly start: number;
-    readonly end: number;
-} {
-    const length: number = paragraph.items.length;
-    let start: number;
-    let end: number;
-    if (rangeStart === undefined && rangeEnd === undefined) {
-        start = length;
-        end = length;
-    }
-    else if (rangeStart === undefined) {
-        // One-sided: collapse at the provided end index.
-        start = rangeEnd != null ? rangeEnd : length;
-        end = start;
-    }
-    else if (rangeEnd === undefined) {
-        start = rangeStart;
-        end = rangeStart;
-    }
-    else {
-        start = rangeStart;
-        end = rangeEnd;
-    }
-    assertCommentRangeIndices(paragraph, start, end);
-    return { start, end };
-}
-/**
- * Insert range markers and one elevated {@link Comment} after the end marker.
- *
- * Indices are pre-insert content positions (editable-range style): start at
- * `rangeStart`, end at `rangeEnd + 1` after the start push, Comment at
- * `rangeEnd + 2`.
- *
- * @param {Paragraph} paragraph - The paragraph.
- * @param {number} commentId - The comment id.
- * @param {Comment} comment - The comment.
- * @param {number} rangeStart - The range start.
- * @param {number} rangeEnd - The range end.
- * @returns {void} Nothing is returned.
- */
-function insertCommentMarkersAndReference(
-    paragraph: Paragraph,
-    commentId: number,
-    comment: Comment,
-    rangeStart: number,
-    rangeEnd: number
-): void {
-    paragraph.insertFeatureInlineAt(rangeStart, COMMENTS, new CommentRangeStart(commentId));
-    paragraph.insertFeatureInlineAt(rangeEnd + 1, COMMENTS, new CommentRangeEnd(commentId));
-    paragraph.insertFeatureInlineAt(rangeEnd + 2, COMMENTS, comment);
 }
 /**
  * Create a new comments-part entry, intern {@link Comment}, ensure part/rel.
@@ -1763,48 +2914,23 @@ function createNewCommentEntry(WordDocument: WordDocument, author: string, comme
     return comment;
 }
 /**
- * Append a new comment to a paragraph (range markers + elevated {@link Comment}).
+ * Appends a new comment to the end of a paragraph.
  *
- * Primary shape: `appendComment(paragraph, text, options?)`. Options-only overload
- * accepts {@link AppendCommentOptions} with required `text`.
- *
- * Behavior (locked D7/D8/D15/D16):
- * - Comments feature must be registered (`feature/not-registered` otherwise).
- * - Paragraph must be attached (`DetachedObjectError` via {@link Paragraph.owningDocument}).
- * - Range indices validated **before** mutation (`RangeError` when invalid/reversed).
- * - New unique comment id; one catalog entry; one elevated `Comment` after end marker.
- * - When both range indices omitted: collapsed markers at append point (still emitted).
- * - Public DOM has no empty sole-purpose `CommentReference` Run.
+ * Only the comment and its reference are created. Range markers are created later by
+ * {@link Comment.addCommentedItem}.
  *
  * @param {Paragraph} paragraph - Host paragraph in the main story.
- * @param {string | AppendCommentOptions} textOrOptions - Body text, or full options object.
- * @param {AppendCommentMetadata} options - Optional metadata / range when the first argument is text.
- * @returns {Comment} Interned {@link Comment} (`===` content slot and {@link commentFor}).
- *
+ * @param {string} text - The comment text.
+ * @returns {Comment} The newly created comment.
+ * @throws DocxError `content/unsupported` when the paragraph is not in the main story.
+ * @throws DetachedObjectError when the paragraph is detached.
  * @private
  */
-export function appendComment(
-    paragraph: Paragraph,
-    textOrOptions: string | AppendCommentOptions,
-    options?: AppendCommentMetadata
-): Comment {
-    const resolved: AppendCommentOptions = typeof textOrOptions === 'string'
-        ? { text: textOrOptions, ...options }
-        : textOrOptions;
+export function appendComment(paragraph: Paragraph, text: string): Comment {
     // Ownership check before any catalog mutation.
-    const WordDocument: WordDocument = paragraph.owningDocument();
-    const range: { readonly start: number; readonly end: number } = resolveAppendCommentRange(
-        paragraph,
-        resolved.rangeStart,
-        resolved.rangeEnd
-    );
-    const author: string = resolved.author != null ? resolved.author : '';
-    const comment: Comment = createNewCommentEntry(WordDocument, author, resolved.text, {
-        ...(resolved.date !== undefined ? { date: resolved.date } : {}),
-        ...(resolved.initials !== undefined ? { initials: resolved.initials } : {}),
-        defaultDateNow: true
-    });
-    insertCommentMarkersAndReference(paragraph, comment.commentId, comment, range.start, range.end);
+    assertCommentStoryAllowed(paragraph);
+    const comment: Comment = createNewCommentEntry(paragraph.owningDocument(), '', text, { defaultDateNow: true });
+    paragraph.insertFeatureInlineAt(paragraph.items.length, COMMENTS, comment);
     return comment;
 }
 /**
@@ -1824,6 +2950,7 @@ export function appendComment(
  * @private
  */
 export function insertComment(WordDocument: WordDocument, paragraph: Paragraph, author: string, commentText: string, anchorText: string = ''): CommentAnchor {
+    assertCommentStoryAllowed(paragraph);
     let ts339: any;
     const comment: Comment = createNewCommentEntry(WordDocument, author, commentText, {
         defaultDateNow: false
@@ -1842,19 +2969,68 @@ export function insertComment(WordDocument: WordDocument, paragraph: Paragraph, 
     const entry: CommentEntry = commentsFor(WordDocument).entryFor(commentId);
     return new CommentAnchor(
         commentId,
-        ((ts339 = entry == null ? undefined : entry.author), ts339 != null ? ts339 : author),
-        entry == null ? undefined : entry.date,
+        ((ts339 = entry == null ? undefined : entry.format.user), ts339 != null ? ts339 : author),
+        entry == null ? undefined : entry.format.dateTime,
         anchorRuns,
         reference
     );
 }
+/**
+ * Re-points the comment markers and references of paragraphs imported from `source` at copies of
+ * their comments in `destination` (new ids, bodies, formats and extended data).
+ *
+ * @param {WordDocument} source - The document the paragraphs came from.
+ * @param {WordDocument} destination - The document that now holds the paragraphs.
+ * @param {ReadonlyArray<Paragraph>} paragraphs - The imported paragraphs.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+export function remapImportedComments(source: WordDocument, destination: WordDocument, paragraphs: ReadonlyArray<Paragraph>): void {
+    if (!isFeatureRegistered(COMMENTS)) {
+        return;
+    }
+    const sourceIds: number[] = [];
+    for (const paragraph of paragraphs) {
+        for (const item of paragraph.items.snapshot()) {
+            if ((item instanceof Comment || item instanceof CommentRangeStart || item instanceof CommentRangeEnd) &&
+                sourceIds.indexOf(item.commentId) === -1) {
+                sourceIds.push(item.commentId);
+            }
+        }
+    }
+    if (sourceIds.length === 0) {
+        return;
+    }
+    const mapped: Map<number, number> = commentsFor(destination).importEntries(destination, commentsFor(source), sourceIds);
+    for (const paragraph of paragraphs) {
+        for (const item of paragraph.items.snapshot()) {
+            let replacement: ParagraphItem | undefined;
+            if (item instanceof Comment || item instanceof CommentRangeStart || item instanceof CommentRangeEnd) {
+                const newId: number | undefined = mapped.get(item.commentId);
+                if (newId === undefined) {
+                    // The comment has no modeled entry in the source: drop the dangling marker.
+                    paragraph.items.remove(item);
+                    continue;
+                }
+                if (item instanceof Comment) {
+                    const copy: Comment = commentsFor(destination).commentInstanceFor(destination, newId);
+                    copy.adoptReferenceFormatting(item);
+                    replacement = copy;
+                }
+                else {
+                    replacement = item instanceof CommentRangeStart ? new CommentRangeStart(newId) : new CommentRangeEnd(newId);
+                }
+            }
+            if (replacement !== undefined) {
+                paragraph.items.insert(paragraph.items.indexOfIdentity(item), replacement);
+                paragraph.items.remove(item);
+            }
+        }
+    }
+}
 // Safe once the owning module no longer value-imports this module.
-Paragraph.prototype.appendComment = function (
-    this: Paragraph,
-    textOrOptions: string | AppendCommentOptions,
-    options?: AppendCommentMetadata
-): Comment {
-    return appendComment(this, textOrOptions, options);
+Paragraph.prototype.appendComment = function (this: Paragraph, text: string): Comment {
+    return appendComment(this, text);
 };
 /**
  * Remove a comment anchor, range markers, and comments part entry.

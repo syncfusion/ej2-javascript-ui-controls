@@ -26,6 +26,10 @@ export const UPLOAD_DIALOG_ID: string = '_upload_dialog';
 /** @hidden */
 export const RETRY_DIALOG_ID: string = '_retry_dialog';
 /** @hidden */
+export const MOVE_DIALOG_ID: string = '_move_dialog';
+/** @hidden */
+export const MOVE_TREE_ID: string = '_move_tree';
+/** @hidden */
 export const CONTEXT_MENU_ID: string = '_contextmenu';
 /** @hidden */
 export const SORTBY_ID: string = '_sortby';
@@ -180,6 +184,8 @@ export const ICON_SELECTALL: string = 'e-icons e-fe-select';
 /** @hidden */
 export const ICON_DOWNLOAD: string = 'e-icons e-fe-download';
 /** @hidden */
+export const ICON_MOVE: string = 'e-icons e-fe-move';
+/** @hidden */
 export const ICON_OPTIONS: string = 'e-icons e-fe-options';
 /** @hidden */
 export const ICON_GRID: string = 'e-icons e-fe-grid';
@@ -227,3 +233,35 @@ export const HEADER_CHECK: string = 'e-headercheck';
 export const OVERLAY: string = 'e-fe-overlay';
 /** @hidden */
 export const VALUE: string = 'e-fe-value';
+/**
+ * Move Dialog class constants
+ */
+/** @hidden */
+export const MOVE_DIALOG_BODY: string = 'e-fe-move-dialog-body';
+/** @hidden */
+export const MOVE_TREE: string = 'e-fe-move-tree';
+/** @hidden */
+export const MOVE_BACK: string = 'e-fe-move-back';
+/** @hidden */
+export const MOVE_HEADER: string = 'e-fe-move-header';
+/** @hidden */
+export const MOVE_TITLE: string = 'e-fe-move-title';
+/** @hidden */
+export const MOVE_DUP_HEADER: string = 'e-fe-move-dup-header';
+/** @hidden */
+export const MOVE_DUP_HEADER_CONTENT: string = 'e-fe-move-dup-header-content';
+/** @hidden */
+export const MOVE_DUP_TITLE: string = 'e-fe-move-dup-title';
+/** @hidden */
+export const MOVE_DUP_SUBTITLE: string = 'e-fe-move-dup-subtitle';
+export const MOVE_DUP_SUBTITLE_DETAIL: string = 'e-fe-move-dup-subtitle-detail';
+/** @hidden */
+export const MOVE_DUP_CONTENT: string = 'e-fe-move-dup-content';
+/** @hidden */
+export const MOVE_DUP_DIVIDER: string = 'e-fe-move-dup-divider';
+/** @hidden */
+export const MOVE_DUP_ACTION_LIST: string = 'e-fe-move-dup-action-list';
+/** @hidden */
+export const MOVE_DUP_ACTION_RENAME: string = 'e-fe-move-dup-action-rename';
+/** @hidden */
+export const MOVE_DUP_ACTION_SKIP: string = 'e-fe-move-dup-action-skip';

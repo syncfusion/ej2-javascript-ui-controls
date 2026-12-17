@@ -1,7 +1,8 @@
 import { createElement, Browser, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { ContextMenu as Context, MenuEventArgs, MenuItemModel, BeforeOpenCloseMenuEventArgs } from '@syncfusion/ej2-navigations';
-import { PdfViewer, PdfViewerBase, IContextMenu } from '../index';
+import { PdfViewer, PdfViewerBase, IContextMenu, Layer, IPageAnnotations, LayerNode, Annotation, PdfAnnotationBaseModel, AnnotationsInternal, IAnnotationItem, AnnotationSettingsModel } from '../index';
 import { ContextMenuItem } from './types';
+import { AnnotationStatus } from './pdfviewer-utlis';
 /**
  * ContextMenu module is used to handle the context menus used in the control.
  *
@@ -50,6 +51,8 @@ export class ContextMenu implements IContextMenu {
     public defaultSquigglyId: string;
     private defaultScaleratioId: string;
     private defaultPropertiesId: string;
+    private defaultLayerId: string;
+    private defaultNoLayerId: string;
     /**
      * @private
      */
@@ -57,6 +60,13 @@ export class ContextMenu implements IContextMenu {
     private applyRedactionsId: string;
     private copyShowCustomContextMenuBottom: any;
     public currentTarget: any;
+    /**
+     * The icon that marks the layer the selected annotation is assigned to.
+     *
+     * @private
+     */
+    private selectedLayerIconCss: string = 'e-icons e-check';
+    private layerSubmenuStyleId: string = 'e-pv-layer-submenu-scroll-style';
     /**
      * @private
      */
@@ -83,6 +93,8 @@ export class ContextMenu implements IContextMenu {
         this.defaultSquigglyId = this.pdfViewer.element.id + '_contextmenu_squiggly';
         this.defaultScaleratioId = this.pdfViewer.element.id + '_contextmenu_scaleratio';
         this.defaultPropertiesId = this.pdfViewer.element.id + '_contextmenu_properties';
+        this.defaultLayerId = this.pdfViewer.element.id + '_contextmenu_layer';
+        this.defaultNoLayerId = this.pdfViewer.element.id + '_contextmenu_layer_none';
         this.redactTextId = this.pdfViewer.element.id + '_contextmenu_redactText';
         this.applyRedactionsId = this.pdfViewer.element.id + '_contextmenu_redact';
         this.copyContextMenu = [
@@ -104,6 +116,13 @@ export class ContextMenu implements IContextMenu {
             { separator: true, id: this.pdfViewer.element.id + '_context_menu_separator' },
             { text: this.pdfViewer.localeObj.getConstant('Properties'), iconCss: 'e-pv-property-icon', id: this.defaultPropertiesId }
         ];
+        if (this.pdfViewerBase.clientSideRendering &&
+            (!Browser.isDevice || this.pdfViewer.enableDesktopMode)) {
+            this.copyContextMenu.push({
+                text: this.pdfViewer.localeObj.getConstant('Layers'), iconCss: 'e-pv-layer-view-icon',
+                id: this.defaultLayerId
+            });
+        }
         this.defaultLength = this.copyContextMenu.length;
     }
     /**
@@ -130,6 +149,7 @@ export class ContextMenu implements IContextMenu {
             this.contextMenuObj.enableRtl = true;
         }
         this.contextMenuObj.appendTo(this.contextMenuElement);
+        this.addLayerSubmenuScrollStyle();
         if (Browser.isDevice && !this.pdfViewer.enableDesktopMode) {
             this.contextMenuObj.animationSettings.effect = 'ZoomIn';
         } else {
@@ -208,6 +228,10 @@ export class ContextMenu implements IContextMenu {
             this.pdfViewer.localeObj.getConstant('Select'), this.pdfViewer.localeObj.getConstant('Edit'),
             this.pdfViewer.localeObj.getConstant('Delete Context'), this.pdfViewer.localeObj.getConstant('Scale Ratio'), this.pdfViewer.localeObj.getConstant('Comment'), this.pdfViewer.localeObj.getConstant('Properties')
         ];
+        if (this.pdfViewerBase.clientSideRendering && (!Browser.isDevice || this.pdfViewer.enableDesktopMode) &&
+            this.isLayerItemAvailable()) {
+            this.contextMenuObj.hideItems([this.defaultLayerId], true);
+        }
         const customItems: string[] = this.customMenuItems.length > 0 ?
             this.contextMenuObj.items.slice(
                 this.pdfViewer.showCustomContextMenuBottom ? -this.customMenuItems.length : 0,
@@ -221,21 +245,28 @@ export class ContextMenu implements IContextMenu {
         const isSignFormFieldValue: boolean = this.pdfViewer.selectedItems.annotations.length !== 0 &&
             this.pdfViewerBase.checkSignatureFormField(this.pdfViewer.selectedItems.annotations[0].id);
         const isFormFieldSelected: boolean = this.pdfViewer.selectedItems.formFields.length !== 0;
-        if (this.pdfViewer.readOnlySettings.annotations && !isSignFormFieldValue && !isFormFieldSelected &&
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.annotations && !isSignFormFieldValue &&
+            !isFormFieldSelected &&
             (this.pdfViewer.selectedItems.annotations.length !== 0 ||
             (this.pdfViewer.annotationModule && this.pdfViewer.annotationModule.textMarkupAnnotationModule &&
                 this.pdfViewer.annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation))) {
             args.cancel = true;
             return;
         }
-        if (this.pdfViewer.readOnlySettings.formFields && this.pdfViewer.selectedItems.formFields.length !== 0) {
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields && isSignFormFieldValue) {
+            args.cancel = true;
+            return;
+        }
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields &&
+            this.pdfViewer.selectedItems.formFields.length !== 0) {
             this.contextMenuObj.hideItems([this.defaultCutId, this.defaultDeleteId, this.defaultPropertiesId], true);
             this.contextMenuObj.enableItems([this.defaultCutId, this.defaultDeleteId, this.defaultPasteId], false, true);
         }
-        if (this.pdfViewer.readOnlySettings.comments && !this.pdfViewer.readOnlySettings.annotations) {
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.comments && !this.pdfViewer.readOnlySettings.annotations) {
             this.contextMenuObj.hideItems([this.defaultCommentId], true);
         }
-        if (this.pdfViewer.readOnlySettings.annotations && !isSignFormFieldValue && !isFormFieldSelected) {
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.annotations && !isSignFormFieldValue &&
+            !isFormFieldSelected) {
             this.contextMenuObj.hideItems([this.defaultCutId, this.defaultDeleteId, this.defaultCommentId,
                 this.defaultPropertiesId, this.defaultHighlightId, this.defaultUnderlineId, this.defaultStrikethroughId,
                 this.defaultSquigglyId, this.redactTextId, this.applyRedactionsId], true);
@@ -368,6 +399,7 @@ export class ContextMenu implements IContextMenu {
                         this.pdfViewerBase.getElement('_context_menu_separator').classList.add('e-menu-hide');
                         this.pdfViewerBase.getElement('_context_menu_comment_separator').classList.remove('e-menu-hide');
                         this.contextMenuObj.showItems([this.defaultDeleteId, this.defaultCommentId], true);
+                        this.showLayerItem();
                     } else if (annotationModule && annotationModule.PdfLinkAnnotationModule &&
                          annotationModule.PdfLinkAnnotationModule.hasContextMenuLinkTarget &&
                          annotationModule.PdfLinkAnnotationModule.hasContextMenuLinkTarget()) {
@@ -582,7 +614,8 @@ export class ContextMenu implements IContextMenu {
     }
 
     private onOpeningForShape(isProp: boolean, isSignature?: boolean): void {
-        if (this.pdfViewer.annotation && this.pdfViewer.annotation.isShapeCopied && !this.pdfViewer.readOnlySettings.annotations) {
+        if (this.pdfViewer.annotation && this.pdfViewer.annotation.isShapeCopied && this.pdfViewer.readOnlySettings &&
+            !this.pdfViewer.readOnlySettings.annotations) {
             this.contextMenuObj.enableItems([this.defaultPasteId], true, true);
         } else if (this.pdfViewer.formDesigner && this.pdfViewer.formDesigner.isShapeCopied) {
             this.contextMenuObj.enableItems([this.defaultPasteId], true, true);
@@ -595,15 +628,19 @@ export class ContextMenu implements IContextMenu {
             if (this.pdfViewer.selectedItems.annotations.length !== 0 && (this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'Distance' || this.pdfViewer.selectedItems.annotations[0].measureType === 'Perimeter' ||
                 this.pdfViewer.selectedItems.annotations[0].subject === 'Perimeter calculation')) {
                 this.contextMenuObj.showItems([this.defaultPropertiesId, this.defaultScaleratioId], true);
+                this.showLayerItem();
             } else if (this.pdfViewer.selectedItems.annotations.length !== 0 && ((this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'Polygon' && this.pdfViewer.selectedItems.annotations[0].measureType !== '') ||
                 this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'Radius')) {
                 this.contextMenuObj.showItems([this.defaultScaleratioId], true);
                 this.contextMenuObj.hideItems([this.defaultPropertiesId], true);
+                this.showLayerItem();
             } else if (this.pdfViewer.selectedItems.annotations.length !== 0 &&
                 (this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'Redaction' ||
                     this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'Line' ||
-                    this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'LineWidthArrowHead')) {
+                    this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'LineWidthArrowHead' ||
+                    this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'Polyline')) {
                 this.contextMenuObj.showItems([this.defaultPropertiesId], true);
+                this.showLayerItem();
                 if (this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'Redaction') {
                     this.contextMenuObj.showItems([this.applyRedactionsId], true);
                 }
@@ -620,6 +657,7 @@ export class ContextMenu implements IContextMenu {
                 this.pdfViewerBase.getElement('_context_menu_comment_separator').classList.add('e-menu-hide');
             }
             else {
+                this.showLayerItem();
                 this.contextMenuObj.hideItems([this.defaultPropertiesId], true);
                 this.pdfViewerBase.getElement('_context_menu_separator').classList.add('e-menu-hide');
             }
@@ -646,6 +684,10 @@ export class ContextMenu implements IContextMenu {
         this.pdfViewerBase.OnItemSelected(selectedMenu);
     }
     private onMenuItemSelect(args: MenuEventArgs): void {
+        if (args.item.id === this.defaultNoLayerId || this.isLayerMenuItem(args.item.id)) {
+            this.assignLayerToSelectedAnnotation(args.item.id);
+            return;
+        }
         const foundItem: string = this.filteredCustomItemsIds.find((item: any) => item === args.item.id);
         const matchingItemId: string = isNullOrUndefined(foundItem) ? undefined : foundItem.toString();
         if (matchingItemId) {
@@ -653,6 +695,295 @@ export class ContextMenu implements IContextMenu {
         } else {
             this.pdfViewerBase.OnItemSelected(args.item.text);
         }
+    }
+
+    /**
+     * Checks whether the given menu item id belongs to the layer submenu.
+     *
+     * @param {string} itemId - The id of the menu item.
+     *
+     * @private
+     * @returns {boolean} True when the item is a layer item.
+     */
+    private isLayerMenuItem(itemId: string): boolean {
+        if (isNullOrUndefined(itemId) || itemId === this.defaultNoLayerId) {
+            return false;
+        }
+        if (isNullOrUndefined(this.pdfViewer.layerViewModule)) {
+            return false;
+        }
+        return this.findLayerById(this.pdfViewer.layerViewModule.layerCollection, itemId) !== null;
+    }
+
+    /**
+     * Finds a layer by its identifier.
+     *
+     * @param {LayerNode[]} layers - Nodes to search.
+     * @param {string} layerId - Layer identifier.
+     * @returns {Layer | null} The matching layer; otherwise, null.
+     * @private
+     */
+    private findLayerById(layers: LayerNode[], layerId: string): Layer | null {
+        if (isNullOrUndefined(layers) || isNullOrUndefined(layerId)) {
+            return null;
+        }
+        for (const node of layers) {
+            if (isNullOrUndefined(node)) {
+                continue;
+            }
+            if (node instanceof Layer) {
+                if (node.layerId === layerId) {
+                    return node;
+                }
+            } else {
+                const child: Layer | null = this.findLayerById(node.layers, layerId);
+                if (!isNullOrUndefined(child)) {
+                    return child;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Returns the annotation that the Layers option applies to.
+     *
+     * @private
+     * @returns {PdfAnnotationBaseModel | AnnotationsInternal | null} The selected annotation; null when nothing is selected.
+     */
+    private getLayerTargetAnnotation(): PdfAnnotationBaseModel | AnnotationsInternal | null {
+        const annotationModule: Annotation = this.pdfViewer.annotationModule;
+        if (!isNullOrUndefined(annotationModule) &&
+            !isNullOrUndefined(annotationModule.textMarkupAnnotationModule) &&
+            !isNullOrUndefined(annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation)) {
+            return annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation;
+        }
+        const annotations: PdfAnnotationBaseModel[] = this.pdfViewer.selectedItems ?
+            this.pdfViewer.selectedItems.annotations : [];
+        if (isNullOrUndefined(annotations) || annotations.length === 0) {
+            return null;
+        }
+        return annotations[0];
+    }
+
+    /**
+     * Assigns the selected layer to the selected annotation and stores it in the
+     * annotation collection, so the assignment is written to the document when it
+     * is saved. The No Layer item removes the layer from the annotation.
+     *
+     * @param {string} layerId - The identifier of the layer to assign.
+     *
+     * @private
+     * @returns {void}
+     */
+    private assignLayerToSelectedAnnotation(layerId: string): void {
+        if (isNullOrUndefined(this.pdfViewer.layerViewModule)) {
+            return;
+        }
+        const annotation: PdfAnnotationBaseModel | AnnotationsInternal = this.getLayerTargetAnnotation();
+        if (isNullOrUndefined(annotation)) {
+            return;
+        }
+        if (!isNullOrUndefined(annotation.annotationSettings) && (annotation.annotationSettings as AnnotationSettingsModel).isLock) {
+            return;
+        }
+        const isNoLayer: boolean = layerId === this.defaultNoLayerId;
+        const newLayerId: string = isNoLayer ? '' : layerId;
+        const layer: Layer = isNoLayer ? null :
+            this.findLayerById(this.pdfViewer.layerViewModule.layerCollection, layerId);
+        if (!isNoLayer && isNullOrUndefined(layer)) {
+            return;
+        }
+        (annotation as PdfAnnotationBaseModel).layer = newLayerId;
+        this.updateAnnotationLayerInCollection(annotation, newLayerId);
+        this.pdfViewerBase.updateDocumentEditedProperty(true);
+        this.pdfViewer.layerViewModule.applyLayerVisibility();
+    }
+
+    /**
+     * Updates the layer of the annotation in the stored annotation collection.
+     * @param {PdfAnnotationBaseModel | AnnotationsInternal} annotation - The selected annotation.
+     * @param {string} layerId - The identifier of the layer to assign.
+     * @returns {void}
+     */
+    private updateAnnotationLayerInCollection(annotation: PdfAnnotationBaseModel | AnnotationsInternal, layerId: string): void {
+        const annotName: string = annotation.annotationId || annotation.annotName;
+        let editAnnot: IAnnotationItem = null;
+        this.pdfViewer.annotations.forEach((item: IAnnotationItem) => {
+            if (!isNullOrUndefined(item) && (item.annotationId === annotName || item.annotName === annotName)) {
+                item.layer = layerId;
+                editAnnot = item;
+            }
+        });
+        if (!isNullOrUndefined(editAnnot)) {
+            this.pdfViewer.annotation.editAnnotation(editAnnot);
+        }
+    }
+
+    /**
+     * Rebuilds the submenu of the Layers option with the current layer
+     * collection of the layer view module.
+     *
+     * The items of the context menu are rebound, because the menu renders its
+     * items from the bound collection and a change of a single item model is     * not reflected in the already rendered menu.
+     *
+     * @private
+     * @returns {void}
+     */
+    private updateLayerSubmenuItems(): void {
+        const layerMenu: MenuItemModel = this.contextMenuObj.items.find(
+            (item: MenuItemModel) => item.id === this.defaultLayerId
+        );
+        if (isNullOrUndefined(layerMenu)) {
+            return;
+        }
+        const layerItems: MenuItemModel[] = [];
+        const selectedLayerId: string = this.getSelectedAnnotationLayerId();
+        const isNoLayerSelected: boolean = selectedLayerId === '';
+        layerItems.push({
+            text: 'No Layer',
+            id: this.defaultNoLayerId,
+            iconCss: isNoLayerSelected ? this.selectedLayerIconCss : undefined
+        });
+        this.addLayerMenuItems(
+            this.pdfViewer.layerViewModule ? this.pdfViewer.layerViewModule.layerCollection : null,
+            layerItems, selectedLayerId
+        );
+        layerMenu.items = layerItems;
+        this.updateSelectedLayerIndicator();
+    }
+
+    /**
+     * Marks the layer item of the assigned layer with the selected icon and the
+     * checked state, so the current layer of the annotation is visible.
+     *
+     * @private
+     * @returns {void}
+     */
+    private updateSelectedLayerIndicator(): void {
+        const selectedLayerId: string = this.getSelectedAnnotationLayerId();
+        const iconCss: string = this.selectedLayerIconCss;
+        if (isNullOrUndefined(iconCss) || iconCss === '') {
+            return;
+        }
+        const rootElement: HTMLElement = this.contextMenuObj.getRootElement();
+        if (isNullOrUndefined(rootElement)) {
+            return;
+        }
+        const layerItems: NodeListOf<Element> = rootElement.querySelectorAll('li.e-list-item');
+        for (let i: number = 0; i < layerItems.length; i++) {
+            // eslint-disable-next-line security/detect-object-injection
+            const item: HTMLElement = layerItems[i] as HTMLElement;
+            const itemId: string = item.getAttribute('data-id') || item.id || '';
+            const iconElement: HTMLElement = item.querySelector('.e-menu-icon') as HTMLElement;
+            if (isNullOrUndefined(iconElement)) {
+                continue;
+            }
+            const isSelected: boolean = itemId === this.defaultNoLayerId ?
+                selectedLayerId === '' : (selectedLayerId !== '' && itemId === selectedLayerId);
+            iconElement.classList.remove('e-icons', 'e-check', 'e-pv-layer-selected-icon');
+            iconElement.setAttribute('aria-hidden', 'true');
+            if (isSelected) {
+                iconElement.classList.add(...iconCss.split(' '));
+                iconElement.setAttribute('aria-checked', 'true');
+            } else {
+                iconElement.removeAttribute('aria-checked');
+            }
+        }
+    }
+
+    /**
+     * Adds the layers of the layer tree as items of the context menu.
+     *
+     * @param {LayerNode[]} layers - Nodes to walk.
+     * @param {MenuItemModel[]} items - Accumulator of menu items.
+     * @param {string} selectedLayerId - Identifier of the layer
+     * @returns {void}
+     */
+    private addLayerMenuItems(layers: LayerNode[], items: MenuItemModel[], selectedLayerId: string): void {
+        if (isNullOrUndefined(layers)) {
+            return;
+        }
+        for (const node of layers) {
+            if (isNullOrUndefined(node)) {
+                continue;
+            }
+            if (node instanceof Layer) {
+                const isSelected: boolean = !isNullOrUndefined(selectedLayerId) &&
+                    selectedLayerId !== '' && node.layerId === selectedLayerId;
+                items.push({
+                    text: node.name,
+                    id: node.layerId,
+                    iconCss: isSelected ? this.selectedLayerIconCss : undefined
+                });
+                continue;
+            }
+            if (node.layers && node.layers.length > 0) {
+                this.addLayerMenuItems(node.layers, items, selectedLayerId);
+            }
+        }
+    }
+
+    private getSelectedAnnotationLayerId(): string {
+        const annotation: PdfAnnotationBaseModel | AnnotationsInternal = this.getLayerTargetAnnotation();
+        if (isNullOrUndefined(annotation)) {
+            return '';
+        }
+        const layerValue: string = (annotation as PdfAnnotationBaseModel).layer;
+        if (isNullOrUndefined(layerValue)) {
+            return '';
+        }
+        return layerValue;
+    }
+
+    /**
+     * Shows the Layers option of the context menu.
+     *
+     * @private
+     * @returns {void}
+     */
+    private showLayerItem(): void {
+        if (this.pdfViewerBase.clientSideRendering && (!Browser.isDevice || this.pdfViewer.enableDesktopMode)) {
+            if (!this.isLayerItemAvailable()) {
+                return;
+            }
+            if (isNullOrUndefined(this.pdfViewer.layerViewModule)) {
+                this.contextMenuObj.hideItems([this.defaultLayerId], true);
+                return;
+            }
+            const isLocked: boolean = this.pdfViewer.selectedItems.annotations.length !== 0 &&
+                !isNullOrUndefined(this.pdfViewer.selectedItems.annotations[0]) &&
+                this.pdfViewer.selectedItems.annotations[0].isLock;
+            this.contextMenuObj.showItems([this.defaultLayerId], true);
+            this.updateLayerSubmenuItems();
+            this.contextMenuObj.enableItems([this.defaultLayerId], !isLocked, true);
+        }
+    }
+
+    private isLayerItemAvailable(): boolean {
+        return this.copyContextMenu.some((item: MenuItemModel) => item.id === this.defaultLayerId);
+    }
+
+    /**
+     * Adds the scroll rule of the layer submenu to the document.
+     *
+     * @private
+     * @returns {void}
+     */
+    private addLayerSubmenuScrollStyle(): void {
+        if (document.getElementById(this.layerSubmenuStyleId)) {
+            return;
+        }
+        const styleElement: HTMLStyleElement = document.createElement('style');
+        styleElement.id = this.layerSubmenuStyleId;
+        styleElement.textContent = `
+            ul.e-ul:has(#${this.defaultNoLayerId}) {
+                max-height: 240px;
+                overflow-y: auto;
+                overflow-x: hidden;
+            }
+        `;
+        document.head.appendChild(styleElement);
     }
 
     /**
@@ -688,6 +1019,11 @@ export class ContextMenu implements IContextMenu {
         this.currentTarget = null;
         this.pdfViewer = null;
         this.pdfViewerBase = null;
+        this.defaultLayerId = null;
+        const styleElement: HTMLElement = document.getElementById(this.layerSubmenuStyleId);
+        if (!isNullOrUndefined(styleElement) && !isNullOrUndefined(styleElement.parentElement)) {
+            styleElement.parentElement.removeChild(styleElement);
+        }
     }
 
     /**

@@ -47,6 +47,7 @@ const THUMB_ROW_CHROME_PX: number = 4;
 
 /**
  * Host contract implemented by {@link PptxEditor}.
+ * @private
  */
 export interface ThumbnailPanelHost {
     /** Whether the shell is rendered right-to-left. */
@@ -100,7 +101,58 @@ export interface ThumbnailPanelHost {
      * @param contentHost - Empty content element ready for HTML/SVG children
      */
     renderThumbnailSlide?(index: number, contentHost: HTMLElement): void | (() => void);
+
+    /**
+     * Like {@link renderThumbnailSlide} but reports when the slide is fully painted, so a refresh can
+     * swap the new content in without a visible gap.
+     *
+     * @param index - 0-based slide index
+     * @param contentHost - Element that receives the painted surface
+     */
+    renderThumbnailSlideInto?(index: number, contentHost: HTMLElement): { ready: Promise<void>; dispose: () => void };
+
+    /** True while slides can be deleted and reordered (editing is on). */
+    readonly canEditSlides?: boolean;
+
+    /** False blocks reordering from the thumbnail pane (drag and Ctrl/Cmd+Shift keys); undefined means allowed. */
+    readonly enableSlideDragAndDrop?: boolean;
+
+    /**
+     * Deletes the slide at an index (the Delete key on a focused thumbnail).
+     *
+     * @param index - 0-based slide index
+     */
+    deleteSlideAt?(index: number): void;
+
+    /**
+     * Moves a slide to a new position (drag and drop, or Ctrl+Shift+Up / Down).
+     *
+     * @param from - 0-based index the slide has now
+     * @param to - 0-based index it ends up at
+     */
+    moveSlide?(from: number, to: number): void;
 }
+
+/**
+ * A slide being dragged to a new position.
+ */
+interface ThumbDrag {
+    readonly pointerId: number;
+    readonly pointerType: string;
+    readonly index: number;
+    readonly startX: number;
+    readonly startY: number;
+    started: boolean;
+    insertion: number;
+    timer: number | undefined;
+    indicator: HTMLElement | null;
+}
+
+/** Distance in CSS pixels a mouse must travel before a press becomes a drag. */
+const DRAG_START_PX: number = 6;
+
+/** Long press that starts a drag with a finger, in milliseconds. */
+const DRAG_LONG_PRESS_MS: number = 350;
 
 /**
  * Item model tracked per thumbnail row.
@@ -116,12 +168,15 @@ interface ThumbItem {
     rendered: boolean;
     /** Disposer returned by the host paint hook (aborts in-flight work). */
     dispose: (() => void) | null;
+    /** Cancels a refresh that is still painting off-screen. */
+    pendingRefresh?: (() => void) | null;
 }
 
 /**
  * Left thumbnail sidebar: list, lazy content, resize, keyboard.
  * Expand/collapse is owned by the View tab, not a panel chevron.
  * @constructor
+ * @private
  */
 export class ThumbnailPanel {
     private readonly host: ThumbnailPanelHost;
@@ -144,6 +199,11 @@ export class ThumbnailPanel {
     private paintDeferred: boolean = false;
     private intersectionObserver: IntersectionObserver | null = null;
     private initialized: boolean = false;
+    private readonly onListPointerDownBound: (event: PointerEvent) => void = this.onListPointerDown.bind(this);
+    private readonly onDragMoveBound: (event: PointerEvent) => void = this.onDragMove.bind(this);
+    private readonly onDragUpBound: (event: PointerEvent) => void = this.onDragUp.bind(this);
+    private drag: ThumbDrag | null = null;
+    private suppressClick: boolean = false;
     /**
      * Keyboard focus index. Always the active slide: arrow keys navigate
      * immediately, so there is no second selector waiting on Enter.
@@ -232,6 +292,7 @@ export class ThumbnailPanel {
         // can be created/recycled without any handler bookkeeping.
         EventHandler.add(list, 'click', this.onListClick, this);
         EventHandler.add(list, 'focusin', this.onListFocusIn, this);
+        list.addEventListener('pointerdown', this.onListPointerDownBound);
         EventHandler.add(resizeHandle, 'mousedown', this.onResizePointerDown, this);
         EventHandler.add(resizeHandle, 'keydown', this.onResizeKeyDown, this);
 
@@ -259,6 +320,60 @@ export class ThumbnailPanel {
         this.applyWidth(this.host.thumbnailPanelWidth);
         this.applyVisibility(this.host.thumbnailPanelVisible, false);
         this.syncActiveAndFocus(true);
+    }
+
+    /**
+     * Repaints one slide's thumbnail after an edit. The new picture is painted off-screen and swapped in
+     * once complete, so the thumbnail never flashes empty; other thumbnails are not touched. A thumbnail
+     * that has not been painted yet needs nothing: it paints from the edited document when first shown.
+     *
+     * @param {number} index - Zero-based slide index
+     * @returns {void}
+     */
+    public refreshSlide(index: number): void {
+        const item: ThumbItem | undefined = this.views.get(index);
+        if (!item || !item.rendered || typeof this.host.renderThumbnailSlideInto !== 'function') {
+            return;
+        }
+        if (item.pendingRefresh) {
+            item.pendingRefresh();
+            item.pendingRefresh = null;
+        }
+        const staging: HTMLElement = createElement('div', { className: 'ej2-pptx-thumbnail-panel__staging' });
+        staging.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;visibility:hidden;';
+        item.content.appendChild(staging);
+        const handle: { ready: Promise<void>; dispose: () => void } = this.host.renderThumbnailSlideInto(index, staging);
+        const cancel: () => void = (): void => {
+            handle.dispose();
+            if (staging.parentNode) {
+                staging.parentNode.removeChild(staging);
+            }
+        };
+        item.pendingRefresh = cancel;
+        void handle.ready.then((): void => {
+            if (item.pendingRefresh !== cancel || !item.content.isConnected) {
+                return;
+            }
+            item.pendingRefresh = null;
+            const fresh: Element | null = staging.firstElementChild;
+            const stale: Element[] = Array.from(item.content.children).filter((child: Element): boolean => child !== staging);
+            if (fresh) {
+                item.content.appendChild(fresh);
+            }
+            if (staging.parentNode) {
+                staging.parentNode.removeChild(staging);
+            }
+            stale.forEach((child: Element): void => {
+                if (child.parentNode) {
+                    child.parentNode.removeChild(child);
+                }
+            });
+            const previous: (() => void) | null = item.dispose;
+            item.dispose = handle.dispose;
+            if (previous) {
+                previous();
+            }
+        });
     }
 
     /**
@@ -336,7 +451,9 @@ export class ThumbnailPanel {
             EventHandler.remove(this.list, 'keydown', this.onListKeyDown);
             EventHandler.remove(this.list, 'click', this.onListClick);
             EventHandler.remove(this.list, 'focusin', this.onListFocusIn);
+            this.list.removeEventListener('pointerdown', this.onListPointerDownBound);
         }
+        this.endDrag(false);
         if (this.mediaQuery) {
             if (typeof this.mediaQuery.removeEventListener === 'function') {
                 this.mediaQuery.removeEventListener('change', this.onViewportChangeBound);
@@ -533,6 +650,10 @@ export class ThumbnailPanel {
      * @returns {void}
      */
     private resetItemContent(item: ThumbItem): void {
+        if (item.pendingRefresh) {
+            item.pendingRefresh();
+            item.pendingRefresh = null;
+        }
         if (item.dispose) {
             const dispose: () => void = item.dispose;
             item.dispose = null;
@@ -746,6 +867,12 @@ export class ThumbnailPanel {
      * @returns {void}
      */
     private onListClick(e: MouseEvent): void {
+        if (this.suppressClick) {
+            // The press that just finished a drag is not a click on a slide.
+            this.suppressClick = false;
+            e.preventDefault();
+            return;
+        }
         const index: number = this.indexFromEventTarget(e.target);
         if (index >= 0) {
             this.onThumbActivate(index);
@@ -1042,6 +1169,183 @@ export class ThumbnailPanel {
     }
 
     /**
+     * A press on a thumbnail may become a drag that reorders slides: at once for a mouse once it has moved, after a long press for
+     * a finger (a quick swipe still scrolls the list).
+     *
+     * @private
+     * @param {PointerEvent} e - Pointer event
+     * @returns {void}
+     */
+    private onListPointerDown(e: PointerEvent): void {
+        if (this.host.canEditSlides !== true || this.host.enableSlideDragAndDrop === false ||
+            typeof this.host.moveSlide !== 'function' || this.drag || this.slideTotal < 2 ||
+            (e.pointerType === 'mouse' && e.button !== 0)) {
+            return;
+        }
+        const index: number = this.indexFromEventTarget(e.target);
+        if (index < 0) {
+            return;
+        }
+        const drag: ThumbDrag = {
+            pointerId: e.pointerId, pointerType: e.pointerType, index, startX: e.clientX, startY: e.clientY, started: false,
+            insertion: index, timer: undefined, indicator: null
+        };
+        this.drag = drag;
+        if (e.pointerType !== 'mouse') {
+            drag.timer = window.setTimeout((): void => {
+                drag.timer = undefined;
+                if (this.drag === drag) {
+                    this.beginDrag(drag);
+                }
+            }, DRAG_LONG_PRESS_MS);
+        }
+        document.addEventListener('pointermove', this.onDragMoveBound);
+        document.addEventListener('pointerup', this.onDragUpBound);
+        document.addEventListener('pointercancel', this.onDragUpBound);
+    }
+
+    private beginDrag(drag: ThumbDrag): void {
+        if (!this.list) {
+            return;
+        }
+        drag.started = true;
+        this.suppressClick = true;
+        const item: ThumbItem | undefined = this.views.get(drag.index);
+        if (item) {
+            item.root.classList.add('ej2-pptx-thumbnail-panel__item--dragging');
+        }
+        if (getComputedStyle(this.list).position === 'static') {
+            this.list.style.position = 'relative';
+        }
+        const indicator: HTMLElement = createElement('div', {
+            className: 'ej2-pptx-thumbnail-panel__drop', attrs: { 'aria-hidden': 'true' }
+        });
+        this.list.appendChild(indicator);
+        drag.indicator = indicator;
+        this.placeIndicator(drag);
+    }
+
+    private onDragMove(e: PointerEvent): void {
+        const drag: ThumbDrag | null = this.drag;
+        if (!drag || e.pointerId !== drag.pointerId || !this.list) {
+            return;
+        }
+        if (!drag.started) {
+            const moved: number = Math.abs(e.clientX - drag.startX) + Math.abs(e.clientY - drag.startY);
+            if (drag.pointerType === 'mouse') {
+                if (moved >= DRAG_START_PX) {
+                    this.beginDrag(drag);
+                } else {
+                    return;
+                }
+            } else if (moved > DRAG_START_PX * 2) {
+                this.endDrag(false);        // the finger moved first: the list is being scrolled
+                return;
+            } else {
+                return;
+            }
+        }
+        e.preventDefault();
+        const rect: ClientRect | DOMRect = this.list.getBoundingClientRect();
+        if (e.clientY < rect.top + 28) {
+            this.list.scrollTop -= 14;
+        } else if (e.clientY > rect.bottom - 28) {
+            this.list.scrollTop += 14;
+        }
+        drag.insertion = this.insertionAt(e.clientY);
+        this.placeIndicator(drag);
+    }
+
+    private onDragUp(e: PointerEvent): void {
+        const drag: ThumbDrag | null = this.drag;
+        if (!drag || e.pointerId !== drag.pointerId) {
+            return;
+        }
+        this.endDrag(e.type === 'pointerup');
+    }
+
+    /**
+     * Where a dragged slide would be dropped: the gap nearest to the pointer, 0 for before the first slide up to the slide count.
+     *
+     * @private
+     * @param {number} clientY - Pointer y
+     * @returns {number} Insertion position
+     */
+    private insertionAt(clientY: number): number {
+        const ordered: ThumbItem[] = Array.from(this.views.values()).sort((a: ThumbItem, b: ThumbItem): number => a.index - b.index);
+        for (const item of ordered) {
+            const box: ClientRect | DOMRect = item.root.getBoundingClientRect();
+            if (clientY < box.top + box.height / 2) {
+                return item.index;
+            }
+        }
+        return ordered.length > 0 ? ordered[ordered.length - 1].index + 1 : 0;
+    }
+
+    private placeIndicator(drag: ThumbDrag): void {
+        if (!this.list || !drag.indicator) {
+            return;
+        }
+        const ordered: ThumbItem[] = Array.from(this.views.values()).sort((a: ThumbItem, b: ThumbItem): number => a.index - b.index);
+        const before: ThumbItem | undefined = ordered.filter((item: ThumbItem): boolean => item.index === drag.insertion)[0];
+        const after: ThumbItem | undefined = ordered.filter((item: ThumbItem): boolean => item.index === drag.insertion - 1)[0];
+        const listBox: ClientRect | DOMRect = this.list.getBoundingClientRect();
+        let top: number = 0;
+        if (before) {
+            top = before.root.getBoundingClientRect().top - listBox.top + this.list.scrollTop - 2;
+        } else if (after) {
+            top = after.root.getBoundingClientRect().bottom - listBox.top + this.list.scrollTop + 1;
+        }
+        drag.indicator.style.top = top + 'px';
+    }
+
+    /**
+     * Cancels an active thumbnail drag without reordering. No-op when idle.
+     *
+     * @returns {void}
+     */
+    public cancelDrag(): void {
+        this.endDrag(false);
+    }
+
+    /**
+     * Ends a drag. A drop on another place reorders the slides.
+     *
+     * @private
+     * @param {boolean} commit - True when the pointer was released (not cancelled)
+     * @returns {void}
+     */
+    private endDrag(commit: boolean): void {
+        const drag: ThumbDrag | null = this.drag;
+        if (!drag) {
+            return;
+        }
+        this.drag = null;
+        if (drag.timer !== undefined) {
+            window.clearTimeout(drag.timer);
+        }
+        document.removeEventListener('pointermove', this.onDragMoveBound);
+        document.removeEventListener('pointerup', this.onDragUpBound);
+        document.removeEventListener('pointercancel', this.onDragUpBound);
+        if (drag.indicator && drag.indicator.parentNode) {
+            drag.indicator.parentNode.removeChild(drag.indicator);
+        }
+        const item: ThumbItem | undefined = this.views.get(drag.index);
+        if (item) {
+            item.root.classList.remove('ej2-pptx-thumbnail-panel__item--dragging');
+        }
+        if (drag.started) {
+            // The click that follows the release belongs to the drag; it is dropped once it has passed.
+            window.setTimeout((): void => { this.suppressClick = false; }, 0);
+            const to: number = drag.insertion > drag.index ? drag.insertion - 1 : drag.insertion;
+            if (commit && to !== drag.index && typeof this.host.moveSlide === 'function') {
+                this.focusIndex = to;
+                this.host.moveSlide(drag.index, to);
+            }
+        }
+    }
+
+    /**
      * Thumbnail activation (click).
      *
      * @private
@@ -1072,6 +1376,26 @@ export class ThumbnailPanel {
             return;
         }
         const key: string = e.key;
+        if (this.host.canEditSlides === true) {
+            const from: number = this.focusIndex >= 0 ? this.clampIndex(this.focusIndex) : this.clampIndex(this.host.slideIndex);
+            if ((key === 'Delete' || key === 'Backspace') && typeof this.host.deleteSlideAt === 'function') {
+                e.preventDefault();
+                this.host.deleteSlideAt(from);
+                return;
+            }
+            if ((e.ctrlKey || e.metaKey) && e.shiftKey && this.host.enableSlideDragAndDrop !== false &&
+                typeof this.host.moveSlide === 'function') {
+                // Ctrl+Shift+Up / Down move the slide one place, Home / End to the first or last place (PowerPoint's keys).
+                const to: number = key === 'ArrowUp' || key === 'ArrowLeft' ? from - 1 : key === 'ArrowDown' || key === 'ArrowRight' ? from + 1 :
+                    key === 'Home' ? 0 : key === 'End' ? this.slideTotal - 1 : from;
+                if (to !== from && to >= 0 && to < this.slideTotal) {
+                    e.preventDefault();
+                    this.focusIndex = to;
+                    this.host.moveSlide(from, to);
+                    return;
+                }
+            }
+        }
         if (key === 'ArrowDown' || key === 'ArrowRight') {
             e.preventDefault();
             this.navigateBy(1);

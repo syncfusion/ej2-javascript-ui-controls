@@ -1,4 +1,4 @@
-import { getAnimationFunction, ChartLocation, pathAnimation, getElement, animateAddPoints, markerAnimate } from '../../common/utils/helper';
+import { isNullXShown, getAnimationFunction, ChartLocation, pathAnimation, getElement, animateAddPoints, markerAnimate } from '../../common/utils/helper';
 import { PathAttributes, PathOption, Rect } from '@syncfusion/ej2-svg-base';
 import { Axis } from '../axis/axis';
 import { Series, Points } from './chart-series';
@@ -52,16 +52,20 @@ export class LineBase {
         let prevYValue: number = (seriesPoints[0] && seriesPoints[0].y > yTolerance) ? 0 : yTolerance;
         this.previousX = xTolerance;
         this.previousY = yTolerance;
-        let xVal: number = 0;
-        let yVal: number = 0;
-        for (const currentPoint of seriesPoints) {
+        const xMin: number = xVisibleRange.min;
+        const yMin: number = yVisibleRange.min;
+        const isIndicator: boolean = series.category === 'Indicator';
+        const length: number = seriesPoints.length;
+        for (let i: number = 0; i < length; i++) {
+            const currentPoint: Points = seriesPoints[i as number];
             currentPoint.symbolLocations = [];
-            xVal = !isNullOrUndefined(currentPoint.xValue) ? currentPoint.xValue : xVisibleRange.min;
-            yVal = !isNullOrUndefined(currentPoint.yValue) ? currentPoint.yValue : yVisibleRange.min;
+            // inline null/undefined checks avoid a function call per point
+            const xVal: number = (currentPoint.xValue !== null && currentPoint.xValue !== undefined) ? currentPoint.xValue : xMin;
+            const yVal: number = (currentPoint.yValue !== null && currentPoint.yValue !== undefined) ? currentPoint.yValue : yMin;
             if (Math.abs(prevXValue - xVal) >= xTolerance || Math.abs(prevYValue - yVal) >= yTolerance) {
                 prevXValue = xVal;
                 prevYValue = yVal;
-                if (isNullOrUndefined(currentPoint.x) ||
+                if ((isNullOrUndefined(currentPoint.x) && !isNullXShown(series)) ||
                     (series.category === 'Indicator' && (isNaN(currentPoint.xValue) || isNaN(currentPoint.yValue)))) {
                     continue;
                 }

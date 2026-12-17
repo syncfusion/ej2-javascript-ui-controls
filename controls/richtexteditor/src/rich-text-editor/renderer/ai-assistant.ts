@@ -45,6 +45,7 @@ export class AIAssistant {
     private handlePopupEscapeBoundFn: () => void;
     private isProcessWholeEditorContent: boolean;
     private shouldProcessResponse: boolean = false;
+    private hasConversation: boolean = false;
     constructor(parent: IRichTextEditor, serviceLocator: ServiceLocator) {
         initializeTelemetryFeature('AIAssistant', 'RichTextEditor');
         this.parent = parent;
@@ -185,6 +186,24 @@ export class AIAssistant {
                     name: this.L10n.getConstant('aiAssistantName')
                 }
             ],
+            showConversationHistory: false,
+            contextWindowSettings: {
+                enable: false
+            },
+            speechToTextSettings: {
+                enable: false
+            },
+            enableAttachments: false,
+            enableStreaming: false,
+            showReasoning: false,
+            showToolCalls: false,
+            showCitations: false,
+            showFollowUpSuggestions: false,
+            showResponseMetrics: false,
+            enableFeedback: false,
+            showDisclaimer: false,
+            allowConversationExport: false,
+            allowTemporaryChat: false,
             promptRequest: this.onPromptRequest.bind(this),
             responseToolbarSettings: {
                 items: this.getToolbarItems(this.parent.aiAssistantSettings.responseToolbarSettings as string[] | IAIAssistantToolbarItem[], 'Response') ,
@@ -215,7 +234,7 @@ export class AIAssistant {
             prompts: this.parsePromptResponses(this.parent.aiAssistantSettings.prompts),
             promptPlaceholder: this.parent.aiAssistantSettings.placeholder,
             promptSuggestions: this.parent.aiAssistantSettings.suggestions,
-            bannerTemplate: this.parent.aiAssistantSettings.bannerTemplate,
+            bannerTemplate: this.resolveBannerTemplate(this.parent.aiAssistantSettings.bannerTemplate),
             stopRespondingClick: this.handleStopResponse.bind(this),
             toolbarSettings: {
                 items: this.getToolbarItems(this.parent.aiAssistantSettings.headerToolbarSettings as string[] | IAIAssistantToolbarItem[], 'Header') ,
@@ -237,14 +256,48 @@ export class AIAssistant {
                 itemClick: (args: AIAssitantToolbarClickEventArgs) => {
                     args.requestType = 'Footer';
                     this.onAssitantToolbarClick(args);
-                }
+                },
+                toolbarPosition: 'Inline'
             },
             showClearButton: true,
             enablePersistence: this.parent.enablePersistence,
             cssClass: this.parent.getCssClass()
         });
         this.assistView.appendTo(assistViewRoot);
-        this.assistViewEditArea = this.assistView.element.querySelector('.e-assist-textarea');
+        this.assistViewEditArea = this.assistView.element.querySelector('.e-assist-composer-input');
+        this.updateAssistViewHeight();
+    }
+
+    // The theme sets 'height: auto !important' on the AIAssistView. Once a conversation starts, the view gets the popup's
+    // maximum height inline with priority, so the message area scrolls and the prompt input stays visible.
+    // An empty conversation keeps the compact height.
+    private updateAssistViewHeight(hasConversation?: boolean): void {
+        const maxHeight: string | number = this.parent.aiAssistantSettings.popupMaxHeight;
+        if (!isNOU(hasConversation)) {
+            this.hasConversation = hasConversation;
+        }
+        if (maxHeight === 'auto' || !this.hasConversation) {
+            this.assistView.element.style.removeProperty('height');
+        } else {
+            this.assistView.element.style.setProperty('height', formatUnit(maxHeight), 'important');
+        }
+    }
+
+    private clearAssistViewConversation(): void {
+        this.updateAssistViewHeight(false);
+        // Assigning an empty prompts array no longer clears the open conversation, so a new one is started.
+        this.assistView.createConversation();
+        this.assistView.setProperties({ prompts: [] }, true);
+    }
+
+    private resolveBannerTemplate(template: string | Function): string | Function {
+        if (typeof template === 'string' && template.trim().charAt(0) === '#') {
+            const templateElement: HTMLElement = document.getElementById(template.trim().slice(1));
+            if (templateElement) {
+                return templateElement.innerHTML;
+            }
+        }
+        return template;
     }
 
     private onAssitantToolbarClick(args: AIAssitantToolbarClickEventArgs): void {
@@ -258,8 +311,7 @@ export class AIAssistant {
                     }
                     if (toolbarClickArgs.item.iconCss === 'e-icons e-trash') {
                         this.addEditorPromptCollection(this.assistView.prompts);
-                        this.assistView.prompts = [];
-                        this.assistView.dataBind();
+                        this.clearAssistViewConversation();
                         this.updateHistoryButtonStatus();
                         args.cancel = true;
                     }
@@ -288,6 +340,7 @@ export class AIAssistant {
     }
 
     private onPromptRequest(args: PromptRequestEventArgs): void {
+        this.updateAssistViewHeight(true);
         if (this.currentAction === 'Toolbar' || this.parent.userAgentData.getBrowser() === 'Safari') {
             this.currentSelection.restore();
         }
@@ -297,7 +350,7 @@ export class AIAssistant {
         let htmlString: string;
         if (this.shouldProcessResponse) {
             const length: number = this.assistView.prompts.length;
-            htmlString = this.assistView.prompts[length - 2].response; // Since executing a prompt adds a item to the prompts array to get last response -2 is needed.
+            htmlString = this.assistView.prompts[length - 1].response; // The prompts array is updated only after a response completes, so the latest entry is the previous response.
         } else {
             this.isProcessWholeEditorContent = false;
             if (!this.parent.isRTEFocused && !this.parent.inputElement.contains(range.startContainer)) {
@@ -394,8 +447,7 @@ export class AIAssistant {
                     this.queryPopup.element.classList.remove('processing');
                 }
                 this.addEditorPromptCollection(this.assistView.prompts);
-                this.assistView.prompts = [];
-                this.assistView.dataBind();
+                this.clearAssistViewConversation();
                 this.toolTip.close();
                 this.queryPopup.hide();
                 this.element = detach(this.element);
@@ -455,7 +507,7 @@ export class AIAssistant {
                 this.queryPopup.dataBind();
             }
             this.queryPopup.refreshPosition();
-            const footer: HTMLElement = this.assistView.element.querySelector('.e-footer');
+            const footer: HTMLElement = this.assistView.element.querySelector('.e-assist-thread-footer');
             this.historyDropDownButton.setProperties({ popupWidth : footer.getBoundingClientRect().width});
             this.historyDropDownButton.dataBind();
         }
@@ -529,7 +581,7 @@ export class AIAssistant {
     private updateHistoryButtonStatus(): void {
         const items: ItemModel[] = this.getHistoryDropDownItem();
         this.historyDropDownButton.items = this.getHistoryDropDownItem();
-        this.historyDropDownButton.disabled = items.length === 1 && items[0].text === 'No Prompts found' ? true : false;
+        this.historyDropDownButton.disabled = items.length === 1 && items[0].text === 'No Prompts found.' ? true : false;
         this.historyDropDownButton.dataBind();
         if (this.historyDropDownButton.disabled) {
             this.historyIconButton.classList.add('e-rte-icon-btn-disabled');
@@ -557,7 +609,7 @@ export class AIAssistant {
             this.draggable = new Draggable(this.queryPopup.element, {
                 clone: false,
                 isDragScroll: false,
-                handle: '.e-rte-aiquery-popup .e-view-header .e-toolbar-items .e-toolbar-item button',
+                handle: '.e-rte-aiquery-popup .e-assist-header .e-toolbar-items .e-toolbar-item button',
                 dragStop: () => {
                     this.dragged = true;
                 }
@@ -600,7 +652,7 @@ export class AIAssistant {
     }
 
     private renderMenuButton(): void {
-        const toolbar: HTMLElement = this.assistView.element.querySelector('.e-view-header .e-toolbar');
+        const toolbar: HTMLElement = this.assistView.element.querySelector('.e-assist-header .e-toolbar');
         const menuName: string = 'aicommands';
         const rootElement: HTMLButtonElement = select('#' + this.parent.getID() + '_QueryPopupCommandsDropDown', toolbar);
         if (!isNOU(rootElement)) {
@@ -631,7 +683,7 @@ export class AIAssistant {
     }
 
     private renderHistoryDropDownButton() : void {
-        const footer: HTMLElement = this.assistView.element.querySelector('.e-footer');
+        const footer: HTMLElement = this.assistView.element.querySelector('.e-assist-thread-footer');
         this.historyIconButton = footer.querySelector('.e-icons.e-history');
         const dropdownMenuRoot: HTMLElement = this.parent.createElement('div', { id : this.assistView.element.id + '_DropDown_Menu' });
         dropdownMenuRoot.style.visibility = 'hidden';
@@ -793,6 +845,7 @@ export class AIAssistant {
                 switch (Object.keys(e.newProp.aiAssistantSettings)[0]) {
                 case 'popupMaxHeight':
                     this.queryPopup.element.style.maxHeight = formatUnit(this.parent.aiAssistantSettings.popupMaxHeight);
+                    this.updateAssistViewHeight();
                     break;
                 case 'popupWidth':
                     this.queryPopup.width = e.newProp.aiAssistantSettings.popupWidth;
@@ -810,7 +863,7 @@ export class AIAssistant {
                     this.assistView.dataBind();
                     break;
                 case 'bannerTemplate':
-                    this.assistView.bannerTemplate = e.newProp.aiAssistantSettings.bannerTemplate;
+                    this.assistView.bannerTemplate = this.resolveBannerTemplate(e.newProp.aiAssistantSettings.bannerTemplate);
                     this.assistView.dataBind();
                     break;
                 }
@@ -941,9 +994,13 @@ export class AIAssistant {
     }
 
     private enableDisableHistoryToolbarButton(enable: boolean): void {
-        const footerToolbar: HTMLElement = this.assistView.element.querySelector('.e-footer .e-toolbar');
-        const toolbar: Toolbar = getComponent(footerToolbar, 'toolbar');
-        toolbar.items[0].disabled = enable;
+        const historyIcon: HTMLElement = this.assistView.element.querySelector('.e-assist-thread-footer .e-icons.e-history');
+        const historyItem: HTMLElement = historyIcon ? historyIcon.closest('.e-toolbar-item') as HTMLElement : null;
+        const footerToolbar: HTMLElement = historyIcon ? historyIcon.closest('.e-toolbar') as HTMLElement : null;
+        if (historyItem && footerToolbar) {
+            const toolbar: Toolbar = getComponent(footerToolbar, 'toolbar');
+            toolbar.enableItems(historyItem, !enable);
+        }
     }
 }
 

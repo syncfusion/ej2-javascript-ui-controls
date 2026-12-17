@@ -2,21 +2,17 @@
 
 ## [Unreleased]
 
-## 35.2.14 (2026-11-26)
+## 36.1.28 (2026-12-17)
 
 ### Ribbon
 
-#### Bug Fixes
+#### Features
 
-`#I891245` - Now, the File menu appears properly in the Ribbon when it is rendered inside a container that is not laid out during initialization, such as the Syncfusion Dialog component with the visible property set to false.
-
-## 35.1.46 (2026-11-11)
-
-### Ribbon
+- **Priority-based group overflow** - Ribbon items have a new `overflowPriority` property (`RibbonOverflowPriority`: `Critical`, `High`, `Medium`, `Low`, `OverflowFirst`; default `OverflowFirst`). In Simplified layout, in a tab with at least one group that has `enableGroupOverflow` enabled, the lowest-priority items move into overflow first and items with the same priority move right to left. When only critical items are left, the group overflow buttons are replaced by the common overflow, and then critical items move into it right to left. A group that sets no priority moves into the common overflow when its last item leaves the line. A group that sets a priority and has all its items in its group overflow shows its `groupIconCss` and header on the overflow button instead of the overflow icon.
 
 #### Bug Fixes
 
-`#I882501` - Now, keytips work properly for all remaining Ribbon instances after one of multiple Ribbon instances, created with `enableKeyTips` enabled, is destroyed.
+- The File menu now appears when the Ribbon is rendered inside a container that is not laid out at initialization, such as a pop-up created with `visible=false`. The File menu width is measured at layout time instead of only at creation, so the `--fileMenuWidth` CSS variable is corrected as soon as the component becomes visible. A width measured while the component is hidden no longer replaces a valid width with `0px`.
 
 ## 25.1.35 (2024-03-15)
 

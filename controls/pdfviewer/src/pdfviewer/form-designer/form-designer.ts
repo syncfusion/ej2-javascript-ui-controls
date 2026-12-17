@@ -16,21 +16,39 @@ import { DropDownList, MultiSelect } from '@syncfusion/ej2-dropdowns';
 import { Button, CheckBox, ChangeEventArgs as CheckBoxChangeEventArgs } from '@syncfusion/ej2-buttons';
 import { ActionType, BarcodeSymbology, BarcodeValueFormat, DisplayMode, EditAction, FontStyle, FormFieldType, Pdf417ErrorCorrectionLevel, QRErrorCorrectionLevel, SignatureType, TextAlignment, Visibility } from '../base/types';
 import { applyKeystroke, applyMaskKeystroke, buildScripts, CURRENCY_LOCATION_CATALOG, CURRENCY_SYMBOL_CATALOG,
-    currencyIdOf, currencyLocationIdOf, currencyLocationOf, currencyTextOf, DEFAULT_DECIMALS, fieldConfig, formatValue,
+    currencyIdOf, currencyLocationIdOf, currencyLocationOf, currencyTextOf, DEFAULT_DECIMALS, fieldConfig, formatPatternOf, formatValue,
     inferActionPair, isSpecialPreset, previewSampleValue, readActionScript, SEPARATOR_STYLE_CATALOG,
     separatorIdOf, separatorValueOf, shouldBlockKey, shouldRunFormat, SPECIAL_TYPE_CATALOG, specialIdOf, specialInfoOf,
-    specialMaxDigits, validateMaskOnCommit, validateSpecialValue, AfCurrencyLocation, AfCurrencySymbolId, AfFormatConfig,
-    AfFormatKind, AfKeystrokeResult, AfMaskCommit, AfSeparatorStyle, AfSpecialCommit } from '../base/af-format';
+    specialMaxDigits, parseAfScripts, validateItemText, validateMaskOnCommit, validateSpecialValue, AfCurrencyLocation,
+    AfCurrencySymbolId, AfFormatConfig,
+    AfFormatKind, AfKeystrokeResult, AfMaskCommit, AfSeparatorStyle, AfSpecialCommit, AfFormattedField, AfActions,
+    AfActionSlot, AfFieldWithActions, AfSeparatorMarker } from '../base/af-format';
+import { applyDropDownFormat, dropDownConfigOf, DropDownActions, DropDownMarkerHolder, DropDownSeparatorMarker, firstInvalidItem,
+    formatMismatchMessage, invalidItemMessage, invalidValueMessage, optionRawText, paintDropDownFormat, showDropDownRaw } from '../base/dropdown-format';
 import { cloneObject } from '../drawing/drawing-util';
 import { PdfBitmap, PdfPage, Rectangle } from '@syncfusion/ej2-pdf';
 import { PdfViewerUtils } from '../base/pdfviewer-utlis';
-import { getArialFontData } from '../pdf-base/fontData';
 import { OpenCloseMenuEventArgs } from '@syncfusion/ej2-navigations';
 import { FormFieldColor, PdfRenderedFields } from '../pdf-base';
 import { IFormFieldCollection, ISize } from '../base';
-import { RGBA } from '../annotation';
+import { getArialFontData } from '../pdf-base/fontData';
+import { IShapeAnnotation, RGBA } from '../annotation';
 import { ensureCollaborationId, applyCustomData } from '../collaboration/collaborative-editing-handler';
 import { IBarcodeRenderOptions, isBarcodeRenderableAt, mountBarcodeGenerator, renderBarcodeField } from '../pdf-base/barcode-generator';
+
+/**
+ * The pending Format tab selection of a DropDown.
+ *
+ * @private
+ */
+interface DropDownDialogFormat {
+    config: AfFormatConfig;
+    format: string | null;
+    keyPressed: string | null;
+    marker: DropDownSeparatorMarker | null;
+    changed: boolean;
+    invalid: boolean;
+}
 
 /**
  * The `FormDesigner` module is used to handle form designer actions of PDF viewer.
@@ -650,7 +668,7 @@ export class FormDesigner {
     }
 
     private updateRadioButtonItem(field: FormFieldModel): FormFieldModel {
-        if ((field as unknown as IFormField).formFieldAnnotationType === 'RadioButton' || (field as any).type === 'RadioButton') {
+        if ((field as unknown as IFormField).formFieldAnnotationType === 'RadioButton' || (field as unknown as IFormField).type === 'RadioButton') {
             const data: string = this.pdfViewerBase.getItemFromSessionStorage('_formDesigner');
             const formFileds: any = JSON.parse(data);
             for (let z: number = 0; z < formFileds.length; z++) {
@@ -701,15 +719,18 @@ export class FormDesigner {
     public updateFormDesignerFieldInSessionStorage(point: PointModel, element: DiagramHtmlElement, formFieldType: string,
                                                    drawingObject?: PdfFormFieldBaseModel): void {
         const zoomValue: number = this.pdfViewerBase.getZoomFactor();
+        const signatureBound: PdfBoundsModel = (drawingObject as PdfFormFieldBaseModel & IFormField).signatureBound;
         const formDesignObj: IFormField = {
             id: element.id, lineBound: { X: point.x * zoomValue, Y: point.y * zoomValue, Width: element.actualSize.width * zoomValue,
                 Height: element.actualSize.height * zoomValue },
             name: drawingObject.name, zoomValue: zoomValue, pageNumber: drawingObject.pageNumber, value: drawingObject.value,
             formFieldAnnotationType: formFieldType, isMultiline: drawingObject.isMultiline,
             signatureType: (drawingObject as PdfFormFieldBaseModel & IFormField).signatureType,
-            signatureBound: (drawingObject as PdfFormFieldBaseModel & IFormField).signatureBound,
+            isDateField: drawingObject.isDateField,
+            signatureBound: (formFieldType === 'SignatureField' || formFieldType === 'InitialField') && signatureBound ?
+                { x: signatureBound.x, y: signatureBound.y, width: signatureBound.width, height: signatureBound.height } : undefined,
+            actions: drawingObject.actions,
             fontFamily: drawingObject.fontFamily, fontSize: drawingObject.fontSize, fontStyle: drawingObject.fontStyle,
-            isDateField: drawingObject.isDateField, actions: drawingObject.actions,
             fontColor: this.getRgbCode(drawingObject.color) as RGBA,
             borderColor: this.getRgbCode(drawingObject.borderColor as string) as RGBA, thickness: drawingObject.thickness,
             backgroundColor: this.getRgbCode(drawingObject.backgroundColor as string) as RGBA,
@@ -1170,7 +1191,7 @@ export class FormDesigner {
         let signatureValueRender: boolean = false;
         if (data) {
             let formFieldsData: any = JSON.parse(data);
-            if (formFieldsData[0] === '[') {
+            if ((formFieldsData)[0] === '[') {
                 formFieldsData = JSON.parse(formFieldsData);
             }
             const textLayer: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_textLayer_' + pageIndex);
@@ -1599,7 +1620,9 @@ export class FormDesigner {
                             (formFieldsData[parseInt(i.toString(), 10)].FormField  as IFormField).lineBound =
                              { X: point.x * zoomValue, Y: point.y * zoomValue, Width: element.actualSize.width *
                                  zoomValue, Height: element.actualSize.height * zoomValue };
-                            if ((formFieldsData[parseInt(i.toString(), 10)].FormField  as IFormField).signatureBound) {
+                            if ((actualObject.formFieldAnnotationType === 'SignatureField' ||
+                                actualObject.formFieldAnnotationType === 'InitialField') &&
+                                (formFieldsData[parseInt(i.toString(), 10)].FormField as IFormField).signatureBound) {
                                 let x: number = (point.x * zoomValue) + (element.actualSize.width * zoomValue) / 2;
                                 x = x - (formFieldsData[parseInt(i.toString(), 10)].FormField  as IFormField).signatureBound.width / 2;
                                 let y: number = (point.y * zoomValue) + (element.actualSize.height * zoomValue) / 2;
@@ -1609,7 +1632,12 @@ export class FormDesigner {
                                 (this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField as
                                 IFormField).signatureBound =
                                  (formFieldsData[parseInt(i.toString(), 10)].FormField  as IFormField).signatureBound;
-                                (this.pdfViewer.nameTable[element.id.split('_')[0] + '_content'] as PdfFormFieldBaseModel & IFormField).signatureBound = (formFieldsData[parseInt(i.toString(), 10)].FormField  as IFormField).signatureBound;
+                                const signatureContent: PdfFormFieldBaseModel & IFormField =
+                                    this.pdfViewer.nameTable[element.id.split('_')[0] + '_content'] as PdfFormFieldBaseModel & IFormField;
+                                if (!isNullOrUndefined(signatureContent)) {
+                                    signatureContent.signatureBound =
+                                        (formFieldsData[parseInt(i.toString(), 10)].FormField as IFormField).signatureBound;
+                                }
                             }
                             (this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField as IFormField).lineBound =
                              (formFieldsData[parseInt(i.toString(), 10)].FormField  as IFormField).lineBound;
@@ -1750,6 +1778,8 @@ export class FormDesigner {
                     }
                     if ((formFieldsData[parseInt(i.toString(), 10)].FormField  as IFormField).formFieldAnnotationType === 'SignatureField' || (formFieldsData[parseInt(i.toString(), 10)].FormField  as IFormField).formFieldAnnotationType === 'InitialField') {
                         const updatedSignatureFormFields: PdfFormFieldBaseModel = updatedFormFields;
+                        const signatureBound: PdfBoundsModel = (updatedSignatureFormFields as PdfFormFieldBaseModel &
+                        IFormField).signatureBound;
                         const formDesignObj: IFormField = {
                             id: element.id, lineBound: {
                                 X: element.bounds.x * zoomValue, Y: element.bounds.y * zoomValue,
@@ -1773,8 +1803,9 @@ export class FormDesigner {
                             visibility: updatedFormFields.visibility, maxLength: updatedFormFields.maxLength,
                             isRequired: updatedFormFields.isRequired, isPrint: updatedFormFields.isPrint,
                             rotation: 0, tooltip: updatedFormFields.tooltip,
-                            signatureType: updatedFormFields.signatureType, signatureBound: (
-                                updatedSignatureFormFields as PdfFormFieldBaseModel & IFormField).signatureBound,
+                            signatureType: updatedFormFields.signatureType, signatureBound: signatureBound ? {
+                                x: signatureBound.x, y: signatureBound.y, width: signatureBound.width, height: signatureBound.height
+                            } : undefined,
                             isMultiline: updatedFormFields.isMultiline, insertSpaces: updatedFormFields.insertSpaces,
                             isTransparent: updatedFormFields.isTransparent, zIndex: updatedFormFields.zIndex,
                             customData: updatedFormFields.customData
@@ -1936,6 +1967,9 @@ export class FormDesigner {
         }
         if (!isPrint) {
             element.appendChild(spanElement);
+            // The indicator label is shown only while the field holds no value. Once a
+            // signature/initial is captured it is hidden so that it never overlaps the
+            // drawn signature content.
             const hasFieldValue: boolean = !isNullOrUndefined(signatureField.value) && signatureField.value !== '';
             const isFieldHidden: boolean = (signatureField.visibility as string) === 'hidden';
             spanElement.style.visibility = (hasFieldValue || isFieldHidden) ? 'hidden' : 'visible';
@@ -2095,6 +2129,7 @@ export class FormDesigner {
         else {
             select.selectedIndex = !isNullOrUndefined(drawingObject.selectedIndex) ? drawingObject.selectedIndex[0] : 0;
         }
+        this.applyDropDownDisplay(select, drawingObject);
         element.appendChild(select);
         if (!this.isDrawHelper && !isNullOrUndefined(drawingObject.tooltip) && drawingObject.tooltip !== '') {
             this.setToolTip(drawingObject.tooltip, element.firstElementChild);
@@ -2558,6 +2593,7 @@ export class FormDesigner {
                 }
                 formFieldsData[parseInt(i.toString(), 10)].FormField.selectedIndex = [];
                 const oldValues: number[] = this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.selectedIndex;
+                let lastNewValue: string | null = null;
                 for (let j: number = 0; j < (event.currentTarget as IElement).selectedOptions.length; j++) {
                     const selectIndex: number = (event.currentTarget as IElement).selectedOptions[parseInt(j.toString(), 10)].index;
                     let oldValueIndex: number = 0;
@@ -2577,23 +2613,34 @@ export class FormDesigner {
                      formFieldsData[parseInt(i.toString(), 10)].FormField.selectedIndex;
                     const newValue: string = formFieldsData[parseInt(i.toString(), 10)].FormField.option[parseInt(selectIndex.toString(),
                                                                                                                   10)].itemValue;
+                    lastNewValue = newValue;
                     this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.value = newValue;
                     this.updateFormFieldCollections(this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField as
                     PdfFormFieldBaseModel);
                     targetField = this.pdfViewer.formFieldCollections[this.pdfViewer.formFieldCollections.findIndex(function (el: FormFieldModel): boolean { return (el.id + '_content' === formFieldsData[parseInt(i.toString(), 10)].FormField.id); })];
-                    this.pdfViewer.fireFormFieldPropertiesChangeEvent('formFieldPropertiesChange', formFieldsData[parseInt(i.toString(), 10)].FormField as IFormField, this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.pageNumber, true, false, false,
+                }
+                // Fire formFieldPropertiesChangeEvent and formFieldChangedEvent once after collecting all selected indices
+                if ((event.currentTarget as IElement).selectedOptions.length > 0) {
+                    const lastOldValue: any = oldValues && oldValues.length > 0 ?
+                        formFieldsData[parseInt(i.toString(), 10)].FormField.option[parseInt(oldValues[0].toString(), 10)].itemValue : 0;
+                    this.pdfViewer.fireFormFieldPropertiesChangeEvent('formFieldPropertiesChange',
+                                                                      formFieldsData[parseInt(i.toString(), 10)].FormField,
+                                                                      this.pdfViewerBase.formFieldCollection[
+                                                                          parseInt(i.toString(), 10)
+                                                                      ].FormField.pageNumber,
+                                                                      true, false, false,
                                                                       false, false, false, false, false, false, false, false,
-                                                                      false, false, false, false, false, oldValue, newValue);
+                                                                      false, false, false, false, false, lastOldValue, lastNewValue);
                     if (this.pdfViewer.formFieldsModule && !this.pdfViewer.formFieldsModule.isCollaborativeImport) {
                         formFieldsData[parseInt(i.toString(), 10)].FormField.bounds =
                             (formFieldsData[parseInt(i.toString(), 10)].FormField  as IFormField).lineBound;
-                        formFieldsData[parseInt(i.toString(), 10)].FormField.value = newValue;
+                        formFieldsData[parseInt(i.toString(), 10)].FormField.value = lastNewValue;
                         this.pdfViewer.fireFormFieldChangedEvent(EditAction.Modify, formFieldsData[parseInt(i.toString(), 10)].FormField as
                         FormFieldModel);
                     }
                 }
                 if (this.pdfViewer.annotation) {
-                    this.pdfViewer.annotation.addAction(this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.pageNumber, null, this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField, 'FormField Value Change', '', oldValues, this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.selectedIndex);
+                    this.pdfViewer.annotation.addAction(this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.pageNumber, null, this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField as unknown as PdfFormFieldBaseModel, 'FormField Value Change', '', oldValues as unknown as PdfFormFieldBaseModel, this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.selectedIndex  as unknown as PdfFormFieldBaseModel);
                 }
             }
         }
@@ -2602,7 +2649,7 @@ export class FormDesigner {
     }
 
     private dropdownChange(event: Event): void {
-        if (this.pdfViewer.readOnlySettings.formFields) {
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields) {
             event.preventDefault();
             return;
         }
@@ -2617,8 +2664,7 @@ export class FormDesigner {
                 let oldValueIndex: number = 0;
                 const selectedIndex: number[] | number = formFieldsData[parseInt(i.toString(), 10)].FormField.selectedIndex;
                 if ((selectedIndex as number[]).length !== 0) {
-                    oldValueIndex = isNullOrUndefined((selectedIndex as number[]).length) ? (
-                        selectedIndex as number[]).pop() : selectedIndex as number;
+                    oldValueIndex = (selectedIndex as number[])[(selectedIndex as number[]).length - 1];
                     formFieldsData[parseInt(i.toString(), 10)].FormField.selectedIndex.push(oldValueIndex);
                 }
                 const oldValue: string = oldValueIndex !== -1 ? (formFieldsData[parseInt(i.toString(), 10)].FormField.
@@ -2648,7 +2694,7 @@ export class FormDesigner {
                     FormFieldModel);
                 }
                 if (this.pdfViewer.annotation) {
-                    this.pdfViewer.annotation.addAction(this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.pageNumber, null, this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField, 'FormField Value Change', '', oldValueIndex, selectIndex);
+                    this.pdfViewer.annotation.addAction(this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.pageNumber, null, this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField as unknown as PdfFormFieldBaseModel, 'FormField Value Change', '', oldValueIndex as unknown as PdfFormFieldBaseModel, selectIndex as unknown as PdfFormFieldBaseModel);
                 }
             }
         }
@@ -2657,7 +2703,7 @@ export class FormDesigner {
     }
 
     public setCheckBoxState(event: Event): void {
-        if (this.pdfViewer.readOnlySettings.formFields) {
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields) {
             return;
         }
         if ((Browser.isDevice) ? ((event.target as Element).classList.contains('') || (event.target as Element).classList.contains('e-pv-checkbox-outer-div') || (event.target as Element).classList.contains('e-pv-checkbox-div')) && (event.currentTarget as Element).classList.contains('e-pv-checkbox-outer-div') && !this.pdfViewer.designerMode : !this.pdfViewer.designerMode) {
@@ -2784,7 +2830,7 @@ export class FormDesigner {
                     });
                     if (collectionItem && collectionItem.FormField) {
                         const actionAnnotation: IFormField = collectionItem.FormField as IFormField;
-                        this.pdfViewer.annotation.addAction(actionAnnotation.pageNumber, null, actionAnnotation, 'FormField Value Change', '', preSnapshot, postSnapshot);
+                        this.pdfViewer.annotation.addAction(actionAnnotation.pageNumber, null, actionAnnotation as unknown as PdfFormFieldBaseModel, 'FormField Value Change', '', preSnapshot as unknown as PdfFormFieldBaseModel, postSnapshot as unknown as PdfFormFieldBaseModel);
                     }
                 }
                 this.pdfViewerBase.setItemInSessionStorage(this.pdfViewerBase.formFieldCollection, '_formDesigner');
@@ -2812,7 +2858,7 @@ export class FormDesigner {
     }
 
     private setRadioButtonState(event: Event): void {
-        if (this.pdfViewer.readOnlySettings.formFields) {
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields) {
             event.preventDefault();
             event.stopPropagation();
             return;
@@ -2834,17 +2880,16 @@ export class FormDesigner {
                 'formFieldPropertiesChange',
                 formField, page,
                 true, false, false, false, false, false, false, false, false, false,
-                false, false, false, false, false, false, false, false, true
+                false, false, false, false, false, false, '', '', true
             );
         };
-        const fireChangedEvent: (updatedField: IRadiobuttonItem | FormFieldModel) => void =
-        (updatedField: IRadiobuttonItem | FormFieldModel): void => {
+        const fireChangedEvent: (updatedField: IRadiobuttonItem ) => void = (updatedField: IRadiobuttonItem): void => {
             if (this.pdfViewer.formFieldsModule && !this.pdfViewer.formFieldsModule.isCollaborativeImport) {
                 if ((updatedField as IRadiobuttonItem).formFieldAnnotationType === 'RadioButton') {
-                    updatedField = this.updateRadioButtonItem(updatedField as FormFieldModel);
+                    updatedField = this.updateRadioButtonItem(updatedField as unknown as FormFieldModel) as unknown as IRadiobuttonItem;
                 }
                 if (updatedField) {
-                    updatedField.bounds = (updatedField as IRadiobuttonItem).lineBound;
+                    updatedField.bounds = updatedField.lineBound;
                     this.pdfViewer.fireFormFieldChangedEvent(EditAction.Modify, updatedField as unknown as FormFieldModel);
                 }
             }
@@ -2920,9 +2965,9 @@ export class FormDesigner {
                 if ((undoElements.length || redoElements.length) && viewer.annotation) {
                     viewer.annotation.addAction(
                         formField.pageNumber, null,
-                        base.formFieldCollection[index as number].FormField,
+                        base.formFieldCollection[index as number].FormField as unknown as PdfFormFieldBaseModel,
                         'FormField Value Change', '',
-                        undoElements, redoElements
+                        undoElements as unknown as PdfFormFieldBaseModel, redoElements as unknown as PdfFormFieldBaseModel
                     );
                 }
                 if (groupIndex > -1) {
@@ -2975,9 +3020,9 @@ export class FormDesigner {
             if ((undoElements.length || redoElements.length) && viewer.annotation) {
                 viewer.annotation.addAction(
                     formField.pageNumber, null,
-                    base.formFieldCollection[index as number].FormField,
+                    base.formFieldCollection[index as number].FormField as unknown as PdfFormFieldBaseModel,
                     'FormField Value Change', '',
-                    undoElements, redoElements
+                    undoElements as unknown as PdfFormFieldBaseModel, redoElements as unknown as PdfFormFieldBaseModel
                 );
             }
         });
@@ -3143,7 +3188,7 @@ export class FormDesigner {
     }
 
     private getTextboxValue(event: Event): void {
-        if (this.pdfViewer.readOnlySettings.formFields) {
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields) {
             event.preventDefault();
             return;
         }
@@ -3242,7 +3287,7 @@ export class FormDesigner {
                                                                                                               FormFieldModel));
                 }
                 if (this.pdfViewer.annotation) {
-                    this.pdfViewer.annotation.addAction((this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.pageNumber as number), null, this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField, 'FormField Value Change', '', oldValue, committedValue);
+                    this.pdfViewer.annotation.addAction((this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.pageNumber as number), null, this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel, 'FormField Value Change', '', oldValue as unknown as PdfFormFieldBaseModel, committedValue as unknown as PdfFormFieldBaseModel);
                 }
             }
         }
@@ -3251,7 +3296,7 @@ export class FormDesigner {
     }
 
     private inputElementClick(event: Event): void {
-        if (!this.pdfViewer.readOnlySettings.formFields) {
+        if (this.pdfViewer.readOnlySettings && !this.pdfViewer.readOnlySettings.formFields) {
             (event.target as HTMLElement).focus();
         }
     }
@@ -3306,6 +3351,9 @@ export class FormDesigner {
         // Number / percent / special fields show the formatted value only while not editing.
         // On focus the input goes back to the original unformatted value for easier editing.
         this.restoreAfDisplayOnFocus(currentTarget as HTMLInputElement);
+        if (currentTarget && currentTarget.tagName === 'SELECT') {
+            showDropDownRaw(currentTarget as HTMLSelectElement);
+        }
         if (currentTarget || currentTarget.className === 'e-pv-checkbox-outer-div') {
             const colorBorder: string = (currentTarget.style.borderColor === 'transparent' ? '#000000' : currentTarget.style.borderColor);
             currentTarget.style.boxShadow = '0 0 5px ' + colorBorder;
@@ -3319,7 +3367,7 @@ export class FormDesigner {
         }
         if (currentTarget.classList.contains('e-pv-datetime-text')) {
             currentTarget.style.boxShadow = 'none';
-            const colorBorder: string = (currentTarget.parentElement.style.borderColor === 'transparent' ? '#000000' : currentTarget.parentElement.style.borderColor);
+            const colorBorder: any = (currentTarget.parentElement.style.borderColor === 'transparent' ? '#000000' : currentTarget.parentElement.style.borderColor);
             currentTarget.parentElement.style.boxShadow = '0 0 5px ' + colorBorder;
         }
     }
@@ -3334,6 +3382,9 @@ export class FormDesigner {
         // Number / percent / special fields show the formatted value only while not editing.
         // On focus the input goes back to the original unformatted value for easier editing.
         this.restoreAfDisplayOnFocus(currentTarget as HTMLInputElement);
+        if (currentTarget && currentTarget.tagName === 'SELECT') {
+            showDropDownRaw(currentTarget as HTMLSelectElement);
+        }
         if (currentTarget || currentTarget.className === 'e-pv-checkbox-outer-div') {
             const colorBorder: string = (currentTarget.style.borderColor === 'transparent' ? '#000000' : currentTarget.style.borderColor);
             currentTarget.style.boxShadow = '0 0 5px ' + colorBorder;
@@ -3347,7 +3398,7 @@ export class FormDesigner {
         }
         if (currentTarget.classList.contains('e-pv-datetime-text')) {
             currentTarget.style.boxShadow = 'none';
-            const colorBorder: string = (currentTarget.parentElement.style.borderColor === 'transparent' ? '#000000' : currentTarget.parentElement.style.borderColor);
+            const colorBorder: any = (currentTarget.parentElement.style.borderColor === 'transparent' ? '#000000' : currentTarget.parentElement.style.borderColor);
             currentTarget.parentElement.style.boxShadow = '0 0 5px ' + colorBorder;
         }
     }
@@ -3374,43 +3425,461 @@ export class FormDesigner {
             this.pdfViewer.formFieldsModule.validateDateTimeTextOnBlur(currentTarget as HTMLInputElement);
         } else {
             this.applyAfFormatOnBlur(currentTarget as HTMLInputElement);
+            this.clearInvalidDropDownValue(currentTarget);
+            this.paintDropDownDisplay(currentTarget);
         }
     }
 
     private isServerMode(): boolean {
         return !!(this.pdfViewer.serviceUrl);
     }
-    private fieldModelForInput(input: HTMLInputElement): any {
+
+    private fieldModelForInput(input: HTMLInputElement): AfFormattedField {
         if (!input || !input.id) {
             return null;
         }
         const id: string = input.id.split('_')[0];
-        const table: any = this.pdfViewer.nameTable as any;
-        return table && table[`${id}`] ? table[`${id}`] : null;
+        const table: Record<string, PdfFormFieldBaseModel | PdfAnnotationBaseModel> = this.pdfViewer.nameTable;
+        return table && table[`${id}`] ? table[`${id}`] as AfFormattedField : null;
     }
-    private normalizeTextBoxActions(sourceActions: any): any {
+
+    /**
+     * The Format tab of a single DropDown. It is hidden in server-side mode.
+     *
+     * @returns {object[]} the tab item, or none
+     */
+    private getDropDownFormatTabItems(): { header: { text: string }, content: HTMLElement }[] {
+        const selected: PdfFormFieldBaseModel[] = this.pdfViewer.selectedItems.formFields;
+        if (this.isServerMode() || !selected || selected.length !== 1 || selected[0].formFieldAnnotationType !== 'DropdownList') {
+            return [];
+        }
+        return [{
+            header: { text: '<div class="e-pv-form-field-property-header-general"> ' +
+                this.pdfViewer.localeObj.getConstant('Format') + '</div>' },
+            content: this.createFormatProperties()
+        }];
+    }
+
+    /**
+     * Puts the Format tab back on the format the field has. The dialog stays open.
+     *
+     * @param {PdfFormFieldBaseModel} selectedItem - the DropDown
+     * @returns {void}
+     */
+    private restoreDropDownFormatTab(selectedItem: PdfFormFieldBaseModel): void {
+        if (!this.formFieldFormatType) {
+            return;
+        }
+        const config: AfFormatConfig = this.dropDownConfig(selectedItem);
+        const kind: AfFormatKind = this.resolveFormatTypeFromConfig(config, selectedItem);
+        this.seedFormatSubsectionControls(config);
+        this.previousFormatTypeKind = kind;
+        this.formFieldFormatType.value = kind;
+        this.formFieldFormatType.dataBind();
+        this.onFormatTypeChanged({ value: kind });
+    }
+
+    private dropDownConfig(field: PdfFormFieldBaseModel): AfFormatConfig {
+        if (!field || this.isServerMode()) {
+            return parseAfScripts('', '');
+        }
+        return dropDownConfigOf(field.actions as DropDownActions, (field as PdfFormFieldBaseModel & DropDownMarkerHolder)._afSeparator);
+    }
+
+    private dropDownDateCheck(text: string, pattern: string): boolean {
+        return this.isValidDateTimeValue(text, pattern);
+    }
+
+    private dropDownLocaleText(key: string): string {
+        return this.pdfViewer.localeObj.getConstant(key);
+    }
+
+    private showDropDownPopup(message: string): void {
+        this.pdfViewer.showNotificationDialog = false;
+        this.pdfViewer.showNotificationPopup(message);
+        this.pdfViewer.showNotificationDialog = true;
+    }
+
+    /**
+     * Copies the format and keystroke scripts as supplied. A null action or script is no action.
+     *
+     * @param {ActionsSettingsModel} source - supplied actions
+     * @returns {ActionsSettingsModel} the copied actions, or null when no script is present
+     */
+    private copyDropDownActions(source: ActionsSettingsModel): ActionsSettingsModel {
+        const format: string = readActionScript(source, 'format');
+        const keyPressed: string = readActionScript(source, 'keyPressed');
+        if (!format && !keyPressed) {
+            return null;
+        }
+        const actions: ActionsSettingsModel = {};
+        if (format) {
+            actions.format = { ...(source.format as JavaScriptActionModel), script: format } as JavaScriptActionModel;
+        }
+        if (keyPressed) {
+            actions.keyPressed = { ...(source.keyPressed as JavaScriptActionModel), script: keyPressed } as JavaScriptActionModel;
+        }
+        return actions;
+    }
+
+    /**
+     * Shows the invalid item message for the first list item that does not match the format.
+     *
+     * @param {AfFormatConfig} config - active format
+     * @param {ItemModel[]} items - list items
+     * @returns {boolean} true when every item matches
+     */
+    private validateDropDownItems(config: AfFormatConfig, items: ItemModel[]): boolean {
+        const invalid: string = firstInvalidItem(config, items, this.dropDownDateCheck.bind(this));
+        if (invalid === null) {
+            return true;
+        }
+        this.showDropDownPopup(invalidItemMessage(config, invalid, this.dropDownLocaleText.bind(this)));
+        return false;
+    }
+
+    private validateDropDownFormatChange(config: AfFormatConfig, items: ItemModel[]): boolean {
+        if (config.kind === 'none' || firstInvalidItem(config, items, this.dropDownDateCheck.bind(this)) === null) {
+            return true;
+        }
+        this.showDropDownPopup(formatMismatchMessage(config, this.dropDownLocaleText.bind(this)));
+        return false;
+    }
+
+    /**
+     * Checks a value or selected index set through the API against the active format.
+     *
+     * @param {AfFormatConfig} config - active format
+     * @param {ItemModel[]} items - list items
+     * @param {string} value - the value to check
+     * @param {number[]} selectedIndex - the selected index to check
+     * @returns {boolean} true when the value is accepted
+     */
+    private validateDropDownValue(config: AfFormatConfig, items: ItemModel[], value: string, selectedIndex: number[]): boolean {
+        if (config.kind === 'none' || firstInvalidItem(config, items, this.dropDownDateCheck.bind(this)) !== null) {
+            return true;
+        }
+        let text: string = null;
+        if (!isNullOrUndefined(value) && value !== '') {
+            const match: ItemModel = (items || []).filter((item: ItemModel) => item.itemName === value || item.itemValue === value)[0];
+            text = match ? match.itemName : String(value);
+            if (!match) {
+                this.showDropDownPopup(invalidValueMessage(config, text, this.dropDownLocaleText.bind(this)));
+                return false;
+            }
+        } else if (Array.isArray(selectedIndex) && selectedIndex.length > 0 && !isNullOrUndefined(selectedIndex[0])) {
+            const chosen: ItemModel = (items || [])[selectedIndex[0]];
+            if (!chosen) {
+                this.showDropDownPopup(invalidValueMessage(config, String(selectedIndex[0]), this.dropDownLocaleText.bind(this)));
+                return false;
+            }
+            text = chosen.itemName;
+        }
+        if (text !== null && !validateItemText(config, text, this.dropDownDateCheck.bind(this))) {
+            this.showDropDownPopup(invalidValueMessage(config, text, this.dropDownLocaleText.bind(this)));
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Validates an API update of a DropDown. A rejected update leaves the field unchanged.
+     *
+     * @param {PdfFormFieldBaseModel} field - the field being updated
+     * @param {DropdownFieldSettings} options - the supplied settings
+     * @returns {boolean} false when the update is rejected
+     */
+    private validateDropDownUpdate(field: PdfFormFieldBaseModel, options: DropdownFieldSettings | FormFieldModel): boolean {
+        if (!options || this.isServerMode()) {
+            return true;
+        }
+        const hasActions: boolean = !isNullOrUndefined(options.actions);
+        const hasOptions: boolean = !isNullOrUndefined(options.options);
+        const items: ItemModel[] = hasOptions ? options.options : (field.options || []);
+        let config: AfFormatConfig = this.dropDownConfig(field);
+        if (hasActions) {
+            const previous: AfFormatConfig = config;
+            config = dropDownConfigOf(this.copyDropDownActions(options.actions) as DropDownActions);
+            const changed: boolean = previous.formatScript !== config.formatScript || previous.keystrokeScript !== config.keystrokeScript;
+            if (config.kind !== 'none' && changed && !hasOptions && !this.validateDropDownFormatChange(config, items)) {
+                return false;
+            }
+        }
+        if (config.kind === 'none') {
+            return true;
+        }
+        if (hasOptions && !this.validateDropDownItems(config, items)) {
+            return false;
+        }
+        return this.validateDropDownValue(config, items, options.value, (options as FormFieldModel).selectedIndex as number[]);
+    }
+
+    /**
+     * On focus out, a selected DropDown item that does not match the field format shows the popup and the value is cleared.
+     *
+     * @param {Element} target - the blurred element
+     * @returns {void}
+     */
+    private clearInvalidDropDownValue(target: Element): void {
+        if (!target || (target as HTMLElement).tagName !== 'SELECT' || this.isServerMode() ||
+            (target as HTMLElement).classList.contains('e-pv-formfield-listbox')) {
+            return;
+        }
+        const select: HTMLSelectElement = target as HTMLSelectElement;
+        const field: PdfFormFieldBaseModel = this.pdfViewer.nameTable[select.id.split('_')[0]] as PdfFormFieldBaseModel;
+        const config: AfFormatConfig = this.dropDownConfig(field);
+        const selected: HTMLOptionElement = select.options[select.selectedIndex];
+        if (!field || config.kind === 'none' || !selected) {
+            return;
+        }
+        const text: string = optionRawText(selected);
+        if (validateItemText(config, text, this.dropDownDateCheck.bind(this))) {
+            return;
+        }
+        select.selectedIndex = -1;
+        field.value = '';
+        field.selectedIndex = [];
+        this.updateFormFieldCollections(field);
+        this.showDropDownPopup(invalidValueMessage(config, text, this.dropDownLocaleText.bind(this)));
+    }
+
+    private paintDropDownDisplay(target: Element): void {
+        if (target && (target as HTMLElement).tagName === 'SELECT' && !this.isServerMode()) {
+            paintDropDownFormat(target as HTMLSelectElement, this.dropDownDateCheck.bind(this));
+        }
+    }
+
+    private applyDropDownDisplay(select: HTMLSelectElement, field: PdfFormFieldBaseModel): void {
+        if (select && !this.isServerMode()) {
+            applyDropDownFormat(select, field.actions as DropDownActions, this.dropDownDateCheck.bind(this),
+                                (field as PdfFormFieldBaseModel & DropDownMarkerHolder)._afSeparator);
+        }
+    }
+
+    /**
+     * Writes the format scripts to the field model, the sessions, the collections and every same-name peer,
+     * then repaints the closed display.
+     *
+     * @param {PdfFormFieldBaseModel} selectedItem - the DropDown
+     * @param {string} format - format script or null
+     * @param {string} keyPressed - keystroke script or null
+     * @param {DropDownSeparatorMarker} marker - viewer-only apostrophe marker or null
+     * @returns {void}
+     */
+    private persistDropDownActions(selectedItem: PdfFormFieldBaseModel, format: string | null, keyPressed: string | null,
+                                   marker: DropDownSeparatorMarker | null): void {
+        let payload: ActionsSettingsModel = null;
+        if (format || keyPressed) {
+            payload = {};
+            if (format) {
+                payload.format = { script: format } as JavaScriptActionModel;
+            }
+            if (keyPressed) {
+                payload.keyPressed = { script: keyPressed } as JavaScriptActionModel;
+            }
+        }
+        const apply: (target: PdfFormFieldBaseModel) => void = (target: PdfFormFieldBaseModel): void => {
+            target.actions = payload;
+            (target as PdfFormFieldBaseModel & DropDownMarkerHolder)._afSeparator = marker;
+            const key: string = target.id ? target.id.split('_')[0] : '';
+            const named: PdfFormFieldBaseModel = key ? this.pdfViewer.nameTable[`${key}`] as PdfFormFieldBaseModel : null;
+            if (named) {
+                named.actions = payload;
+                (named as PdfFormFieldBaseModel & DropDownMarkerHolder)._afSeparator = marker;
+            }
+            const index: number = this.getFormFiledIndex(key);
+            if (index > -1) {
+                const row: IFormField & DropDownMarkerHolder = this.pdfViewerBase.formFieldCollection[parseInt(index.toString(), 10)]
+                    .FormField as IFormField & DropDownMarkerHolder;
+                row.actions = payload;
+                row._afSeparator = marker;
+            }
+            const collection: FormFieldModel = this.pdfViewer.formFieldCollections.filter(
+                (item: FormFieldModel) => item.id === key || item.id === target.id)[0];
+            if (collection) {
+                collection.actions = payload;
+            }
+            const select: Element = document.getElementById(target.id);
+            if (select && (select as HTMLElement).tagName === 'SELECT') {
+                this.applyDropDownDisplay(select as HTMLSelectElement, target);
+            }
+        };
+        apply(selectedItem);
+        const table: Record<string, PdfAnnotationBaseModel | PdfFormFieldBaseModel> = this.pdfViewer.nameTable;
+        for (const key of Object.keys(table)) {
+            const peer: PdfFormFieldBaseModel = table[`${key}`] as PdfFormFieldBaseModel;
+            if (peer && peer.formFieldAnnotationType === 'DropdownList' && peer.id !== selectedItem.id &&
+                peer.name === selectedItem.name) {
+                apply(peer);
+            }
+        }
+        this.pdfViewerBase.setItemInSessionStorage(this.pdfViewerBase.formFieldCollection, '_formDesigner');
+    }
+
+    /**
+     * Reads the Format tab of a DropDown into scripts. Returns null when the tab was not built.
+     *
+     * @param {PdfFormFieldBaseModel} selectedItem - the DropDown
+     * @param {string} [chosenKind] - Format Type being selected, when it is not yet the dropdown value
+     * @returns {DropDownDialogFormat} the pending format
+     */
+    private resolveDropDownDialogFormat(selectedItem: PdfFormFieldBaseModel, chosenKind?: string): DropDownDialogFormat {
+        if (!this.formFieldFormatType || !selectedItem) {
+            return null;
+        }
+        const kind: string = chosenKind || String(this.formFieldFormatType.value || 'none');
+        const current: AfFormatConfig = this.dropDownConfig(selectedItem);
+        const currentMarker: DropDownSeparatorMarker = (selectedItem as PdfFormFieldBaseModel & DropDownMarkerHolder)._afSeparator;
+        const result: DropDownDialogFormat = {
+            config: parseAfScripts('', ''), format: null, keyPressed: null, marker: null, changed: false, invalid: false
+        };
+        if (kind === 'none') {
+            // Unrecognized scripts show as None and are preserved.
+            result.changed = current.kind !== 'none';
+            return result;
+        }
+        if (kind === 'date' || kind === 'time') {
+            const selectedFormat: string = this.formFieldDateTimeFormat ? String(this.formFieldDateTimeFormat.value || '') : '';
+            if (selectedFormat === FormDesigner.customFormatLabel) {
+                const custom: string = this.formFieldDateTimeCustom && this.formFieldDateTimeCustom.element
+                    ? String((this.formFieldDateTimeCustom.element as HTMLInputElement).value || '').trim() : '';
+                if (!this.isValidDateTimeCustomFormat(custom, kind)) {
+                    this.setDateTimeCustomFormatValidationUi(false, kind);
+                    result.invalid = true;
+                    return result;
+                }
+            }
+            const pattern: string = this.resolveDateTimeFormatPatternFromUi();
+            result.format = this.buildDateTimeFormatScript(pattern, kind);
+            const safePattern: string = (pattern || '').replace(/"/g, '');
+            result.keyPressed = (kind === 'time' ? 'AFTime_KeystrokeEx("' : 'AFDate_KeystrokeEx("') + safePattern + '")';
+        } else {
+            const config: AfFormatConfig = this.buildConfigFromDialog(kind);
+            if (config.kind === 'special' && config.specialType === -1 && !config.mask) {
+                result.invalid = true;
+                return result;
+            }
+            if ((config.kind === 'number' || config.kind === 'percent') && config.separator === 4) {
+                result.marker = { kind: config.kind, value: 4, decimals: config.decimals, negative: config.negative,
+                    currency: config.currency, prepend: config.prepend, spacing: config.currencySpacing };
+            } else {
+                const built: { format: string | null, keyPressed: string | null } = buildScripts(config);
+                result.format = built.format;
+                result.keyPressed = built.keyPressed;
+            }
+        }
+        result.config = dropDownConfigOf({ format: result.format ? { script: result.format } : undefined,
+            keyPressed: result.keyPressed ? { script: result.keyPressed } : undefined }, result.marker);
+        const sameMarker: boolean = JSON.stringify(result.marker) === JSON.stringify(currentMarker || null);
+        result.changed = !(sameMarker && this.isSameFormatConfig(current, result.config)) && (
+            (result.format || '') !== this.pdfViewerBase.getActionsFormatScript(selectedItem.actions) ||
+            (result.keyPressed || '') !== this.pdfViewerBase.getActionsKeyPressedScript(selectedItem.actions) ||
+            !sameMarker);
+        return result;
+    }
+
+    /**
+     * Validates and applies the Format tab on OK. A blocked change leaves everything as it was.
+     *
+     * @param {PdfFormFieldBaseModel} selectedItem - the DropDown
+     * @returns {boolean} false when the change is blocked
+     */
+    private commitDropDownFormat(selectedItem: PdfFormFieldBaseModel): boolean {
+        const resolved: DropDownDialogFormat = this.resolveDropDownDialogFormat(selectedItem);
+        if (!resolved || resolved.invalid) {
+            return !resolved;
+        }
+        if (!resolved.changed) {
+            return true;
+        }
+        if (!this.validateDropDownFormatChange(resolved.config, this.createDropdownDataSource(selectedItem) as ItemModel[])) {
+            return false;
+        }
+        this.persistDropDownActions(selectedItem, resolved.format, resolved.keyPressed, resolved.marker);
+        return true;
+    }
+
+    /**
+     * Whether two same-name DropDowns may group. Category, configuration and both scripts must match.
+     *
+     * @param {PdfFormFieldBaseModel} selectedItem - the DropDown being edited
+     * @param {PdfFormFieldBaseModel} other - the same-name field
+     * @returns {boolean} true when they can group
+     */
+    private canGroupDropDowns(selectedItem: PdfFormFieldBaseModel, other: PdfFormFieldBaseModel): boolean {
+        if (this.isServerMode()) {
+            return true;
+        }
+        const pending: DropDownDialogFormat = this.resolveDropDownDialogFormat(selectedItem);
+        const format: string = pending && !pending.invalid && pending.changed
+            ? (pending.format || '') : this.pdfViewerBase.getActionsFormatScript(selectedItem.actions);
+        const keyPressed: string = pending && !pending.invalid && pending.changed
+            ? (pending.keyPressed || '') : this.pdfViewerBase.getActionsKeyPressedScript(selectedItem.actions);
+        const marker: DropDownSeparatorMarker = pending && !pending.invalid && pending.changed ? pending.marker :
+            (selectedItem as PdfFormFieldBaseModel & DropDownMarkerHolder)._afSeparator;
+        const otherMarker: DropDownSeparatorMarker = (other as PdfFormFieldBaseModel & DropDownMarkerHolder)._afSeparator;
+        return format === this.pdfViewerBase.getActionsFormatScript(other.actions) &&
+            keyPressed === this.pdfViewerBase.getActionsKeyPressedScript(other.actions) &&
+            JSON.stringify(marker || null) === JSON.stringify(otherMarker || null);
+    }
+
+    /**
+     * Whether two parsed formats behave the same, so a script written differently (for example the currency
+     * escaped by the dialog) is not treated as a change.
+     *
+     * @param {AfFormatConfig} first - current format
+     * @param {AfFormatConfig} second - format built from the dialog
+     * @returns {boolean} true when both give the same pattern and sample output
+     */
+    private isSameFormatConfig(first: AfFormatConfig, second: AfFormatConfig): boolean {
+        if (!first || !second || first.kind !== second.kind || first.kind === 'none') {
+            return false;
+        }
+        if (first.kind === 'date' || first.kind === 'time') {
+            return formatPatternOf(first) === formatPatternOf(second);
+        }
+        if (first.kind === 'special' && (first.mask || second.mask || first.specialType !== second.specialType)) {
+            return first.mask === second.mask && first.specialType === second.specialType;
+        }
+        return ['-1234.5', '0.5', '1234'].every((sample: string) => {
+            const one: { text: string, color?: string } = formatValue(first, sample);
+            const two: { text: string, color?: string } = formatValue(second, sample);
+            return one.text === two.text && one.color === two.color;
+        });
+    }
+
+    private hasDropDownFormat(field: PdfFormFieldBaseModel): boolean {
+        return !!(this.pdfViewerBase.getActionsFormatScript(field.actions) ||
+            this.pdfViewerBase.getActionsKeyPressedScript(field.actions) ||
+            (field as PdfFormFieldBaseModel & DropDownMarkerHolder)._afSeparator);
+    }
+
+    private normalizeTextBoxActions(sourceActions: AfActions | null | undefined): PdfFormFieldBaseModel['actions'] | null {
         if (!sourceActions) {
             return null;
         }
         const pair: { format: string, keyPressed: string } = inferActionPair(
             readActionScript(sourceActions, 'format'), readActionScript(sourceActions, 'keyPressed'));
-        const actions: any = {};
+        const actions: { format?: string | AfActionSlot, keyPressed?: string | AfActionSlot } = {};
+        const formatSlot: string | AfActionSlot | undefined = sourceActions.format;
+        const keySlot: string | AfActionSlot | undefined = sourceActions.keyPressed;
         if (pair.format) {
-            actions.format = sourceActions.format && sourceActions.format.script
-                ? { ...sourceActions.format, action: sourceActions.format.action || 'JavaScript', script: pair.format }
+            actions.format = formatSlot && typeof formatSlot !== 'string' && formatSlot.script
+                ? { ...formatSlot, action: formatSlot.action || 'JavaScript', script: pair.format }
                 : { action: 'JavaScript', script: pair.format };
-        } else if (sourceActions.format) {
-            actions.format = sourceActions.format;
+        } else if (formatSlot) {
+            actions.format = formatSlot;
         }
         if (pair.keyPressed) {
-            actions.keyPressed = sourceActions.keyPressed && sourceActions.keyPressed.script
-                ? { ...sourceActions.keyPressed, action: sourceActions.keyPressed.action || 'JavaScript', script: pair.keyPressed }
+            actions.keyPressed = keySlot && typeof keySlot !== 'string' && keySlot.script
+                ? { ...keySlot, action: keySlot.action || 'JavaScript', script: pair.keyPressed }
                 : { action: 'JavaScript', script: pair.keyPressed };
-        } else if (sourceActions.keyPressed) {
-            actions.keyPressed = sourceActions.keyPressed;
+        } else if (keySlot) {
+            actions.keyPressed = keySlot;
         }
-        return actions;
+        return actions as PdfFormFieldBaseModel['actions'];
     }
+
     private onAfKeyDown(event: KeyboardEvent): void {
         const input: HTMLInputElement = event.target as HTMLInputElement;
         if (!input || !shouldRunFormat(this.fieldModelForInput(input), this.isServerMode())) {
@@ -3420,12 +3889,13 @@ export class FormDesigner {
             event.preventDefault();
         }
     }
+
     private onAfInput(event: Event): void {
         const input: HTMLInputElement = event.target as HTMLInputElement;
         if (!input || input.dataset.skipKeystroke === '1') {
             return;
         }
-        const field: any = this.fieldModelForInput(input);
+        const field: AfFormattedField = this.fieldModelForInput(input);
         if (!shouldRunFormat(field, this.isServerMode())) {
             return;
         }
@@ -3462,6 +3932,7 @@ export class FormDesigner {
         const formattedColor: { color?: string } = formatValue(config, result.value);
         input.style.color = formattedColor.color || baseColor;
     }
+
     /**
      * Applies an arbitrary mask to a keystroke of a formatted text box.
      *
@@ -3470,12 +3941,12 @@ export class FormDesigner {
      * slot is rejected and the last accepted display is restored.
      *
      * @param {HTMLInputElement} input - text input
-     * @param {any} field - field model
+     * @param {AfFormattedField} field - field model
      * @param {AfFormatConfig} config - parsed AF config
      * @returns {void}
      * @private
      */
-    private onAfMaskInput(input: HTMLInputElement, field: any, config: AfFormatConfig): void {
+    private onAfMaskInput(input: HTMLInputElement, field: AfFormattedField, config: AfFormatConfig): void {
         const logical: string = input.dataset.afLast != null ? input.dataset.afLast : (field.value || '');
         const display: string = input.dataset.afDisplay != null ? input.dataset.afDisplay : input.value;
         const result: AfKeystrokeResult = applyMaskKeystroke(
@@ -3492,6 +3963,7 @@ export class FormDesigner {
         }
         field.value = result.value;
     }
+
     /**
      * Restores the original unformatted value of a formatted text box on focus.
      *
@@ -3509,7 +3981,7 @@ export class FormDesigner {
         if (!input || input.dataset.afLast == null) {
             return;
         }
-        const field: any = this.fieldModelForInput(input);
+        const field: AfFormattedField = this.fieldModelForInput(input);
         if (!shouldRunFormat(field, this.isServerMode())) {
             return;
         }
@@ -3530,6 +4002,7 @@ export class FormDesigner {
         const formatted: { color?: string } = formatValue(config, input.dataset.afLast);
         input.style.color = formatted.color || baseColor;
     }
+
     /**
      * Whether the user cleared the field. An empty value is a deliberate action
      * and not a format violation, so it is committed as an empty field and never
@@ -3551,11 +4024,12 @@ export class FormDesigner {
         // cleared field even when the input still shows a separator.
         return !(/\d/.test(typed));
     }
+
     private applyAfFormatOnBlur(input: HTMLInputElement): void {
         if (!input) {
             return;
         }
-        const field: any = this.fieldModelForInput(input);
+        const field: AfFormattedField = this.fieldModelForInput(input);
         if (!shouldRunFormat(field, this.isServerMode())) {
             return;
         }
@@ -3568,7 +4042,7 @@ export class FormDesigner {
             input.dataset.afLast = commit.logical;
             input.value = commit.text;
             field.value = commit.logical;
-            input.style.color = (field.color as string) || '';
+            input.style.color = field.color || '';
             return;
         }
         const logical: string = input.dataset.afLast != null ? input.dataset.afLast : input.value;
@@ -3608,8 +4082,9 @@ export class FormDesigner {
         input.dataset.afLast = formatted.logical != null ? formatted.logical : committed;
         input.value = formatted.text;
         field.value = input.dataset.afLast;
-        input.style.color = formatted.color || (field.color as string) || '';
+        input.style.color = formatted.color || field.color || '';
     }
+
     /**
      * Surfaces the arbitrary-mask validation popup. Mirrors the popup
      * pattern used by validateSpecialPresetOnBlur so the user sees a
@@ -3625,6 +4100,7 @@ export class FormDesigner {
             `The value entered does not match the format of the field "${mask}".`);
         this.pdfViewer.showNotificationDialog = true;
     }
+
     /**
      * Validates the value of an AFSpecial preset field when it loses focus.
      *
@@ -3653,6 +4129,7 @@ export class FormDesigner {
         }
         return commit;
     }
+
     /**
      * Reverts a formatted text box to the value it held before the current edit
      * session. The prior value is captured on focus; when it is not available the
@@ -3667,7 +4144,7 @@ export class FormDesigner {
         if (!input) {
             return;
         }
-        const field: any = this.fieldModelForInput(input);
+        const field: AfFormattedField = this.fieldModelForInput(input);
         const prior: string = input.dataset.afMaskPrior != null
             ? input.dataset.afMaskPrior
             : (field && field.value != null ? String(field.value) : '');
@@ -3682,17 +4159,19 @@ export class FormDesigner {
             field.value = input.dataset.afLast;
         }
     }
+
     private commitAfValue(input: HTMLInputElement): string {
         if (!input) {
             return '';
         }
-        const field: any = this.fieldModelForInput(input);
+        const field: AfFormattedField = this.fieldModelForInput(input);
         if (field && shouldRunFormat(field, this.isServerMode()) && input.dataset.afLast != null) {
             return input.dataset.afLast;
         }
         return input.value;
     }
-    private applyProgrammaticAfValue(inputElement: HTMLElement, field: any): void {
+
+    private applyProgrammaticAfValue(inputElement: HTMLElement, field: AfFormattedField): void {
         if (!inputElement || !field || !shouldRunFormat(field, this.isServerMode())) {
             return;
         }
@@ -3711,7 +4190,7 @@ export class FormDesigner {
             } else {
                 const formatted: { text: string, color?: string } = formatValue(config, logical);
                 input.value = formatted.text;
-                input.style.color = formatted.color || (field.color as string) || '';
+                input.style.color = formatted.color || field.color || '';
             }
             input.dataset.afDisplay = input.value;
         }
@@ -3743,6 +4222,8 @@ export class FormDesigner {
             // its own commit, so every other field type commits the AF format here.
             // Mirrors the viewer-fill path in form-fields.ts.
             this.applyAfFormatOnBlur(currentTarget as HTMLInputElement);
+            this.clearInvalidDropDownValue(currentTarget);
+            this.paintDropDownDisplay(currentTarget);
         }
     }
 
@@ -3767,7 +4248,7 @@ export class FormDesigner {
                         DropdownFieldSettings | RadioButtonFieldSettings | ListBoxFieldSettings |
                         SignatureFieldSettings | InitialFieldSettings | ButtonFieldSettings | BarcodeFieldSettings | FormFieldModel,
                         isCollection?: boolean, id?: string): HTMLElement {
-        if (this.pdfViewer.readOnlySettings.formFields) {
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields) {
             return null;
         }
         const HTMLElement: HTMLElement = this.addField(formFieldType, options, isCollection, id, true);
@@ -3792,7 +4273,7 @@ export class FormDesigner {
                     SignatureFieldSettings | InitialFieldSettings | ButtonFieldSettings | BarcodeFieldSettings | FormFieldModel,
                     isCollection?: boolean, id?: string,
                     isAddedProgrammatically?: boolean): HTMLElement {
-        if (this.pdfViewer.readOnlySettings.formFields && isAddedProgrammatically) {
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields && isAddedProgrammatically) {
             return null;
         }
         const obj: PdfFormFieldBaseModel = {
@@ -3896,7 +4377,7 @@ export class FormDesigner {
                 obj.value = (!isNullOrUndefined(maxLenPwd) && maxLenPwd > 0) ? pwdVal.substring(0, maxLenPwd) : pwdVal;
             }
             break;
-        case 'DropDown':
+        case 'DropDown': {
             obj.formFieldAnnotationType = 'DropdownList';
             obj.name = !isNullOrUndefined(options.name) ? options.name : 'Dropdown' + this.formFieldIndex;
             obj.options = (options as DropdownFieldSettings).options ? (options as DropdownFieldSettings).options : [];
@@ -3908,8 +4389,14 @@ export class FormDesigner {
                     break;
                 }
             }
+            const suppliedValue: string = (options as PdfFormFieldBaseModel).value;
+            const valueIndex: number = isNullOrUndefined(suppliedValue) || suppliedValue === '' ? -1 :
+                obj.options.findIndex((item: ItemModel) => item.itemName === suppliedValue || item.itemValue === suppliedValue);
             obj.selectedIndex = !isNullOrUndefined((options as PdfFormFieldBaseModel).selectedIndex) ? (
-                options as PdfFormFieldBaseModel).selectedIndex : [0];
+                options as PdfFormFieldBaseModel).selectedIndex : [valueIndex > -1 ? valueIndex : 0];
+            obj.actions = this.copyDropDownActions((options as DropdownFieldSettings).actions);
+            (obj as PdfFormFieldBaseModel & DropDownMarkerHolder)._afSeparator =
+                (options as PdfFormFieldBaseModel & DropDownMarkerHolder)._afSeparator;
             obj.thickness = !isNullOrUndefined((options as DropdownFieldSettings).thickness) ?
                 (options as DropdownFieldSettings).thickness : 1;
             obj.borderColor = !isNullOrUndefined((options as DropdownFieldSettings).borderColor) ? (options as DropdownFieldSettings).borderColor : '#303030';
@@ -3920,10 +4407,11 @@ export class FormDesigner {
                 obj.font = this.setTextBoxFontStyle(this.pdfViewer.DropdownFieldSettings.fontStyle);
             }
             break;
+        }
         case 'ListBox':
             obj.formFieldAnnotationType = formFieldType;
             obj.name = !isNullOrUndefined(options.name) ? options.name : 'List Box' + this.formFieldIndex;
-            obj.options = (options as ListBoxFieldSettings).options ? (options as DropdownFieldSettings).options : [];
+            obj.options = (options as ListBoxFieldSettings).options ? (options as ListBoxFieldSettings).options : [];
             for (let i: number = 0; i < this.pdfViewer.formFieldCollection.length; i++) {
                 const formField: PdfFormFieldBaseModel =
                         this.pdfViewer.formFieldCollection[parseInt(i.toString(), 10)] as PdfFormFieldBaseModel;
@@ -3932,7 +4420,8 @@ export class FormDesigner {
                     break;
                 }
             }
-            obj.selectedIndex = (options as PdfFormFieldBaseModel).selectedIndex;
+            obj.selectedIndex = !isNullOrUndefined((options as PdfFormFieldBaseModel).selectedIndex) ?
+                (options as PdfFormFieldBaseModel).selectedIndex : [0];
             obj.thickness = !isNullOrUndefined((options as ListBoxFieldSettings).thickness) ?
                 (options as ListBoxFieldSettings).thickness : 1;
             obj.borderColor = !isNullOrUndefined((options as ListBoxFieldSettings).borderColor) ? (options as ListBoxFieldSettings).borderColor : '#303030';
@@ -4152,7 +4641,7 @@ export class FormDesigner {
         }
         this.setFormFieldIndex();
         let HTMLElement: HTMLElement = null;
-        if (isCollection) {
+        if (isCollection && !this.pdfViewer.isCollaborativeEditing) {
             this.addFieldsCollection(obj);
         } else {
             HTMLElement = this.drawFormField(obj, isAddedProgrammatically);
@@ -4381,7 +4870,7 @@ export class FormDesigner {
      */
     public setFormFieldMode(formFieldType: FormFieldType,
                             options?: Item[]): void {
-        if (this.pdfViewer.readOnlySettings.formFields) {
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields) {
             this.isSetFormFieldMode = false;
             return;
         }
@@ -4515,10 +5004,14 @@ export class FormDesigner {
                            options: TextFieldSettings | PasswordFieldSettings | CheckBoxFieldSettings |
                            DropdownFieldSettings | RadioButtonFieldSettings | ListBoxFieldSettings | BarcodeFieldSettings |
                            SignatureFieldSettings | InitialFieldSettings | ButtonFieldSettings | FormFieldModel): void {
-        if (this.pdfViewer.readOnlySettings.formFields) {
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields) {
             return;
         }
         const formField: PdfFormFieldBaseModel = this.getFormField(formFieldId);
+        if (formField && formField.formFieldAnnotationType === 'DropdownList' &&
+            !this.validateDropDownUpdate(formField, options as DropdownFieldSettings | FormFieldModel)) {
+            return;
+        }
         this.isFormFieldUpdated = true;
         const selectedItem: PdfFormFieldBaseModel = this.pdfViewer.selectedItems.formFields[0];
         if (formField) {
@@ -5095,6 +5588,11 @@ export class FormDesigner {
             }
             if (formFieldObject.formFieldAnnotationType === 'SignatureField' || formFieldObject.formFieldAnnotationType === 'InitialField') {
                 (htmlElement as IElement).parentElement.style.visibility = formFieldObject.visibility;
+                const indicatorSpan: HTMLElement = (htmlElement as IElement).parentElement.querySelector('[id^="signIcon_"], [id^="initialIcon_"]');
+                if (indicatorSpan) {
+                    const hasValue: boolean = !isNullOrUndefined(formFieldObject.value) && formFieldObject.value !== '';
+                    indicatorSpan.style.visibility = (formFieldObject.visibility === 'hidden' || hasValue) ? 'hidden' : 'visible';
+                }
                 const annotation: PdfAnnotationBaseModel = this.pdfViewer.nameTable[formFieldObject.id.split('_')[0] + '_content'] as PdfAnnotationBaseModel;
                 const data: string = this.pdfViewerBase.getItemFromSessionStorage('_formDesigner');
                 const formFieldsData: any = JSON.parse(data);
@@ -5245,6 +5743,12 @@ export class FormDesigner {
                 this.updateDropDownListDataSource(formFieldObject, htmlElement);
                 (this.pdfViewer.nameTable[formFieldObject.id.split('_')[0]] as PdfFormFieldBaseModel).options = formFieldObject.options;
             }
+            if (formFieldObject.formFieldAnnotationType === 'DropdownList' &&
+                !isNullOrUndefined((options as DropdownFieldSettings).actions)) {
+                const supplied: ActionsSettingsModel = this.copyDropDownActions((options as DropdownFieldSettings).actions);
+                this.persistDropDownActions(formFieldObject, this.pdfViewerBase.getActionsFormatScript(supplied) || null,
+                                            this.pdfViewerBase.getActionsKeyPressedScript(supplied) || null, null);
+            }
         }
         if (formFieldObject.formFieldAnnotationType === 'Textbox' || formFieldObject.formFieldAnnotationType === 'SignatureField' || formFieldObject.formFieldAnnotationType === 'InitialField' ||
             formFieldObject.formFieldAnnotationType === 'DropdownList' || formFieldObject.formFieldAnnotationType === 'ListBox'
@@ -5286,7 +5790,7 @@ export class FormDesigner {
                 // Invalid date/time text: silently skip the value update.
                 (options as TextFieldSettings).value = formFieldObject.value;
             }
-            if ((options as TextFieldSettings).value || (options as TextFieldSettings).isMultiline) {
+            if (!isNullOrUndefined((options as TextFieldSettings).value) || (options as TextFieldSettings).isMultiline) {
                 if (!isNullOrUndefined((options as TextFieldSettings).value) && formFieldObject.value !==
                 (options as TextFieldSettings).value) {
                     isValueChanged = true;
@@ -5317,22 +5821,39 @@ export class FormDesigner {
                     } else {
                         (htmlElement as IElement).value = (options as TextFieldSettings).value;
                     }
+                    if (formFieldObject.formFieldAnnotationType === 'Textbox' && (htmlElement as HTMLElement).dataset &&
+                        shouldRunFormat(formFieldObject, this.isServerMode())) {
+                        // Seed the logical value so focus restores it and blur applies the format.
+                        (htmlElement as HTMLElement).dataset.afLast = String((options as TextFieldSettings).value);
+                        (htmlElement as HTMLElement).dataset.afDisplay = String((options as TextFieldSettings).value);
+                    }
                 }
                 else if ( formFieldObject.formFieldAnnotationType === 'DropdownList' || formFieldObject.formFieldAnnotationType === 'ListBox')
                 {
-                    formFieldObject.selectedIndex = [];
-                    for (let i: number = 0 as number; i <  (htmlElement as IElement).options.length ; i++)
-                    {
-                        if ((htmlElement as IElement).options[parseInt(i.toString(), 10)].text === (options as TextFieldSettings).value){
-                            (htmlElement as IElement).options.selectedIndex = i;
-                            formFieldObject.selectedIndex.push(i);
+                    showDropDownRaw(htmlElement as HTMLSelectElement);
+                    // For multi-select, prioritize selectedIndex array if provided in options
+                    if (!isNullOrUndefined((options as any).selectedIndex) && Array.isArray((options as any).selectedIndex)) {
+                        // Use selectedIndex directly for programmatic updates (importFormField path)
+                        formFieldObject.selectedIndex = (options as any).selectedIndex;
+                        // Update HTML element by setting selected property for each index
+                        for (let i: number = 0; i < (htmlElement as IElement).options.length; i++) {
+                            // eslint-disable-next-line
+                            (htmlElement as IElement).options[i].selected = (options as any).selectedIndex.includes(i);
+                        }
+                    } else {
+                        // Fall back to value-based matching for single-select or when value is provided
+                        formFieldObject.selectedIndex = [];
+                        for (let i: number = 0 as number; i <  (htmlElement as IElement).options.length ; i++)
+                        {
+                            if ((htmlElement as IElement).options[parseInt(i.toString(), 10)].text === (options as
+                                TextFieldSettings).value){
+                                // eslint-disable-next-line
+                                (htmlElement as IElement).options[i].selected = true;
+                                formFieldObject.selectedIndex.push(i);
+                            }
                         }
                     }
-                    if (!isNullOrUndefined((options as PdfFormFieldBaseModel).selectedIndex) && formFieldObject.selectedIndex !==
-                     (options as PdfFormFieldBaseModel).selectedIndex) {
-                        formFieldObject.selectedIndex = (options as PdfFormFieldBaseModel).selectedIndex;
-                        (htmlElement as IElement).options.selectedIndex = (options as PdfFormFieldBaseModel).selectedIndex;
-                    }
+                    this.paintDropDownDisplay(htmlElement);
                 }
                 (this.pdfViewer.nameTable[formFieldObject.id.split('_')[0]] as PdfFormFieldBaseModel).value = (options as TextFieldSettings).value ? (options as TextFieldSettings).value : formFieldObject.value;
                 if (isValueChanged) {
@@ -5847,7 +6368,7 @@ export class FormDesigner {
      * @returns {void}
      */
     public deleteFormField(formFieldId: string | object, addAction: boolean = true): void {
-        if (this.pdfViewer.readOnlySettings.formFields) {
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields) {
             return;
         }
         const formField: PdfFormFieldBaseModel = this.getFormField(formFieldId);
@@ -5871,7 +6392,7 @@ export class FormDesigner {
                                 this.pdfViewer.fireFormFieldChangedEvent(EditAction.Delete, field);
                             }
                             if (addAction && this.pdfViewer.annotation) {
-                                this.pdfViewer.annotation.addAction(field.pageIndex, null, field, 'Delete', '', field, field);
+                                this.pdfViewer.annotation.addAction(field.pageIndex, null, field as unknown as PdfFormFieldBaseModel, 'Delete', '', field as unknown as PdfFormFieldBaseModel, field as unknown as PdfFormFieldBaseModel);
                             }
                         }
                     }
@@ -6095,7 +6616,9 @@ export class FormDesigner {
             const index: number = this.pdfViewer.annotationModule.getPageCollection(storeObject, this.pdfViewerBase.currentPageNumber - 1);
             if ( index != null && storeObject[parseInt(index.toString(), 10)]) {
                 for (let m: number = 0; m < storeObject[parseInt(index.toString(), 10)].annotations.length; m++) {
-                    if (annotationId === storeObject[parseInt(index.toString(), 10)].annotations[parseInt(m.toString(), 10)].id) {
+                    const storedAnnotation: IShapeAnnotation =
+                        storeObject[parseInt(index.toString(), 10)].annotations[parseInt(m.toString(), 10)] as IShapeAnnotation;
+                    if (annotationId === storedAnnotation.id) {
                         storeObject[parseInt(index.toString(), 10)].annotations.splice(m, 1);
                         break;
                     }
@@ -6887,7 +7410,10 @@ export class FormDesigner {
             formFieldAnnotationType: formFieldType,
             name: 'Dropdown' + this.setFormFieldIndex(), fontFamily: 'Helvetica', fontSize: this.defaultFontSize, fontStyle: 'None', color: 'black', backgroundColor: '#daeaf7ff', thickness: 1, borderColor: '#303030',
             alignment: 'left', isReadonly: false, visibility: 'visible', isRequired: false, isPrint: true, rotateAngle: 0, tooltip: '',
-            options: dropDownOptions, isMultiSelect: false, font: { isItalic: false, isBold: false, isStrikeout: false, isUnderline: false }
+            options: dropDownOptions ? dropDownOptions : [], isMultiSelect: false, font: {
+                isItalic: false, isBold: false,
+                isStrikeout: false, isUnderline: false
+            }
         } as PdfAnnotationBaseModel & PdfFormFieldBaseModel;
         this.pdfViewer.drawingObject.customData = '' as unknown as object;
         this.pdfViewer.tool = 'DrawTool';
@@ -6898,7 +7424,10 @@ export class FormDesigner {
             formFieldAnnotationType: formFieldType,
             name: 'List Box' + this.setFormFieldIndex(), fontFamily: 'Helvetica', fontSize: this.defaultFontSize, fontStyle: 'None', color: 'black', backgroundColor: '#daeaf7ff', thickness: 1, borderColor: '#303030',
             alignment: 'left', isReadonly: false, visibility: 'visible', isRequired: false, isPrint: true, rotateAngle: 0, tooltip: '',
-            options: listBoxOptions, isMultiSelect: true, font: { isItalic: false, isBold: false, isStrikeout: false, isUnderline: false }
+            options: listBoxOptions ? listBoxOptions : [], isMultiSelect: true, font: {
+                isItalic: false, isBold: false,
+                isStrikeout: false, isUnderline: false
+            }
         } as PdfAnnotationBaseModel & PdfFormFieldBaseModel;
         this.pdfViewer.drawingObject.customData = '' as unknown as object;
         this.pdfViewer.tool = 'DrawTool';
@@ -6976,7 +7505,6 @@ export class FormDesigner {
         const chromeTarget: HTMLElement = compositeWrapper || textTarget;
         (textTarget as IFormFieldProperty).name = obj.name ? obj.name : 'Textbox' + this.setFormFieldIndex();
         (textTarget as IFormFieldProperty).value = obj.value ? obj.value : '';
-        this.applyProgrammaticAfValue(textTarget as HTMLElement, obj);
         const zoomValue: number = isPrint ? this.defaultZoomValue : this.pdfViewerBase.getZoomFactor();
         if (obj.insertSpaces){
             const font: number = ((obj.bounds.width * zoomValue / obj.maxLength) - (obj.fontSize * zoomValue / 2)) - (0.6 * zoomValue);
@@ -7016,6 +7544,10 @@ export class FormDesigner {
             chromeTarget.style.borderColor = obj.borderColor as string ? obj.borderColor as string : '#303030';
         }
         textTarget.style.color = obj.color ? obj.color : 'black';
+        // Number format "Use red text" must win over the field font colour on the
+        // initial render. Applying it earlier is overwritten by the line above, so
+        // a reloaded negative value stayed black until the next focus/blur.
+        this.applyProgrammaticAfValue(textTarget as HTMLElement, obj);
         chromeTarget.style.borderWidth = !isNullOrUndefined(obj.thickness) ? obj.thickness + 'px' : '1px';
         if (isComposite) {
             chromeTarget.style.borderStyle = 'solid';
@@ -7257,6 +7789,9 @@ export class FormDesigner {
             (inputElement as HTMLInputElement).disabled = true;
             inputElement.style.cursor = 'default';
             inputElement.style.backgroundColor = obj.backgroundColor !== fillColor ? obj.backgroundColor as string : 'transparent';
+        } else if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields) {
+            (inputElement as HTMLInputElement).disabled = true;
+            inputElement.style.cursor = 'default';
         }
         if (obj.isRequired) {
             (inputElement as HTMLInputElement).required = true;
@@ -7419,7 +7954,7 @@ export class FormDesigner {
                         i--;
                         continue;
                     }
-                    if ((currentData.formFieldAnnotationType === 'SignatureField' || currentData.formFieldAnnotationType === 'InitialField') && (isNullOrUndefined(currentData.signatureBound))) {
+                    if ((currentData.formFieldAnnotationType === 'SignatureField' || currentData.formFieldAnnotationType === 'InitialField') && (isNullOrUndefined(currentData.signatureBound) || (currentData.signatureBound.x === 0 && currentData.signatureBound.y === 0 && currentData.signatureBound.width === 0 && currentData.signatureBound.height === 0))) {
                         let filteredField: FormFieldModel[] = this.pdfViewer.formFieldCollections.filter(function (
                             field: FormFieldModel): boolean {
                             return field.id === currentData.id.split('_')[0];
@@ -7477,9 +8012,12 @@ export class FormDesigner {
                                 if (typeof filteredField[0].value === 'string' && filteredField[0].value.trim().startsWith('[')) {
                                     filteredField[0].value = this.pdfViewerBase.signatureValue(filteredField[0].value);
                                 }
+                                const lineBoundsArg: { LineBounds?: IFormFieldBound, RotationAngle?: string } =
+                                    currentData as unknown as { LineBounds?: IFormFieldBound, RotationAngle?: string };
                                 const signatureBounds: { left: number, top: number, width: number,
                                     height: number } = this.pdfViewerBase.signatureModule.
-                                    updateSignatureAspectRatio(filteredField[0].value, false, null, currentData);
+                                    updateSignatureAspectRatio(filteredField[0].value, false, null, lineBoundsArg) as { left: number,
+                                    top: number, width: number, height: number };
                                 if (this.pdfViewer.formFieldsModule) {
                                     boundsObjects = this.pdfViewerBase.signatureModule.
                                         getSignBounds(i, currentData.rotation, currentData.pageNumber,
@@ -8036,6 +8574,24 @@ export class FormDesigner {
             if (!other || !other.formFieldAnnotationType || other.id === selectedItem.id || other.name !== newName) {
                 continue;
             }
+            if (selectedItem.formFieldAnnotationType === 'DropdownList' || other.formFieldAnnotationType === 'DropdownList') {
+                if (selectedItem.formFieldAnnotationType === 'DropdownList' && other.formFieldAnnotationType === 'DropdownList') {
+                    if (!this.canGroupDropDowns(selectedItem, other)) {
+                        return true;
+                    }
+                } else {
+                    const dropDown: PdfFormFieldBaseModel = selectedItem.formFieldAnnotationType === 'DropdownList' ? selectedItem : other;
+                    const pending: DropDownDialogFormat = dropDown === selectedItem ? this.resolveDropDownDialogFormat(selectedItem) : null;
+                    const peer: PdfFormFieldBaseModel = dropDown === selectedItem ? other : selectedItem;
+                    const peerHasFormat: boolean = !!(this.pdfViewerBase.getActionsFormatScript(peer.actions) ||
+                        this.pdfViewerBase.getActionsKeyPressedScript(peer.actions));
+                    if (peerHasFormat || this.hasDropDownFormat(dropDown) ||
+                        (pending && !pending.invalid && pending.config.kind !== 'none')) {
+                        return true;
+                    }
+                }
+                continue;
+            }
             if (!selectedItem.isDateField && !other.isDateField) {
                 continue;
             }
@@ -8076,7 +8632,28 @@ export class FormDesigner {
             }
         }
         this.rejectIncompatibleGrouping(selectedItem);
+        let pendingDropDownFormat: DropDownDialogFormat = null;
+        if (selectedItem && selectedItem.formFieldAnnotationType === 'DropdownList' && !this.isServerMode()) {
+            pendingDropDownFormat = this.resolveDropDownDialogFormat(selectedItem);
+            if (pendingDropDownFormat && pendingDropDownFormat.invalid) {
+                return;
+            }
+            if (pendingDropDownFormat && pendingDropDownFormat.changed &&
+                !this.validateDropDownFormatChange(pendingDropDownFormat.config,
+                                                   this.createDropdownDataSource(selectedItem) as ItemModel[])) {
+                this.restoreDropDownFormatTab(selectedItem);
+                return;
+            }
+            if (pendingDropDownFormat && pendingDropDownFormat.config.kind !== 'none' && !pendingDropDownFormat.changed &&
+                !this.validateDropDownItems(pendingDropDownFormat.config, this.createDropdownDataSource(selectedItem) as ItemModel[])) {
+                return;
+            }
+        }
         const clonedItem: Object = cloneObject(selectedItem);
+        if (pendingDropDownFormat && pendingDropDownFormat.changed) {
+            this.persistDropDownActions(selectedItem, pendingDropDownFormat.format, pendingDropDownFormat.keyPressed,
+                                        pendingDropDownFormat.marker);
+        }
         this.isAddFormFieldProgrammatically = false;
         if (selectedItem) {
             switch (selectedItem.formFieldAnnotationType) {
@@ -8395,7 +8972,8 @@ export class FormDesigner {
      * @returns {boolean} - whether datetime-local is supported
      */
     private supportsDateTimeLocal(): boolean {
-        const viewerAny: { _supportsDateTimeLocal?: boolean } = this.pdfViewer as unknown as { _supportsDateTimeLocal?: boolean };
+        const viewerAny: PdfViewer & { _supportsDateTimeLocal?: boolean } =
+            this.pdfViewer as PdfViewer & { _supportsDateTimeLocal?: boolean };
         if (typeof viewerAny._supportsDateTimeLocal === 'boolean') {
             this._supportsDateTimeLocal = viewerAny._supportsDateTimeLocal;
             return this._supportsDateTimeLocal;
@@ -8480,6 +9058,11 @@ export class FormDesigner {
         wrapper.style.alignItems = 'stretch';
         wrapper.style.boxSizing = 'border-box';
         wrapper.style.overflow = 'hidden';
+        // Placement helper must keep the crosshair placement cursor (same rule as the other
+        // form-field helpers) instead of falling back to the browser text-entry cursor.
+        if (this.isDrawHelper) {
+            wrapper.style.cursor = 'crosshair';
+        }
         const textInput: HTMLElement = this.createTextboxElement(id);
         textInput.style.position = 'relative';
         textInput.style.flex = '1 1 auto';
@@ -8493,6 +9076,12 @@ export class FormDesigner {
         textInput.style.boxShadow = 'none';
         textInput.style.background = 'transparent';
         textInput.classList.add('e-pv-datetime-text');
+        // The helper text region is a live input, so it must be given the placement
+        // cursor explicitly; otherwise the browser shows the I-beam text-entry cursor
+        // while the DateTime helper is being positioned.
+        if (this.isDrawHelper) {
+            textInput.style.cursor = 'crosshair';
+        }
         // R-FIX-DTP-02-c: set the stable logical id (FieldName) on the text
         // input so DateTime last-valid-value recovery can key off `name` and
         // survive rerender / zoom / property updates that change page-indexed
@@ -8511,6 +9100,9 @@ export class FormDesigner {
         });
         // R2-FIX-02: double-click selects all text inside the input.
         textInput.addEventListener('dblclick', (e: Event) => {
+            if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields) {
+                return;
+            }
             e.stopPropagation();
             (textInput as HTMLInputElement).select();
         });
@@ -8533,7 +9125,7 @@ export class FormDesigner {
         pickerBtn.style.border = 'none';
         pickerBtn.style.outline = 'none';
         pickerBtn.style.background = 'transparent';
-        pickerBtn.style.cursor = 'pointer';
+        pickerBtn.style.cursor = this.isDrawHelper ? 'crosshair' : 'pointer';
         pickerBtn.style.display = 'flex';
         pickerBtn.style.alignItems = 'center';
         pickerBtn.style.justifyContent = 'center';
@@ -8576,7 +9168,8 @@ export class FormDesigner {
         nativePicker.style.margin = '0';
         // Inert picker affordance while designer layout mode is active.
         if (this.pdfViewer.designerMode) {
-            pickerBtn.style.cursor = 'default';
+            // Keep the placement cursor while the helper is being positioned.
+            pickerBtn.style.cursor = this.isDrawHelper ? 'crosshair' : 'default';
             pickerBtn.setAttribute('aria-disabled', 'true');
         }
         const openNativePicker: () => void = () => {
@@ -8615,7 +9208,7 @@ export class FormDesigner {
         pickerBtn.addEventListener('click', (e: Event) => {
             e.preventDefault();
             e.stopPropagation();
-            if (this.pdfViewer.readOnlySettings.formFields) {
+            if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields) {
                 return;
             }
             openNativePicker();
@@ -9206,6 +9799,14 @@ export class FormDesigner {
      * @returns {void}
      */
     private applyButtonCollectionExtras(formField: FormFieldModel, node: PdfFormFieldBaseModel): void {
+        if (node.formFieldAnnotationType === 'DropdownList') {
+            formField.actions = node.actions;
+            return;
+        }
+        if (node.formFieldAnnotationType === 'Textbox' && !isNullOrUndefined(node.actions)) {
+            formField.actions = node.actions;
+            return;
+        }
         if (formField.type !== 'ButtonField' && node.formFieldAnnotationType !== 'Button') {
             return;
         }
@@ -9261,7 +9862,12 @@ export class FormDesigner {
             const data: string = this.pdfViewerBase.getItemFromSessionStorage('_formDesigner');
             const formFieldsData: any = JSON.parse(data);
             const index: number = this.getFormFiledIndex(selectedItem.id.split('_')[0]);
-            selectedItem.options = this.createDropdownDataSource(selectedItem);
+            selectedItem.options = isUndoRedo ? selectedItem.options : this.createDropdownDataSource(selectedItem);
+            if (isUndoRedo) {
+                this.persistDropDownActions(selectedItem, this.pdfViewerBase.getActionsFormatScript(selectedItem.actions) || null,
+                                            this.pdfViewerBase.getActionsKeyPressedScript(selectedItem.actions) || null,
+                                            (selectedItem as PdfFormFieldBaseModel & DropDownMarkerHolder)._afSeparator || null);
+            }
             this.updateDropDownListDataSource(selectedItem, dropdownElement as HTMLElement);
             selectedItem.selectedIndex = [];
             if (index > -1) {
@@ -9480,6 +10086,9 @@ export class FormDesigner {
             option.value = selectedItem.options[parseInt(j.toString(), 10)].itemValue;
             option.text = selectedItem.options[parseInt(j.toString(), 10)].itemName;
             dropdownElement.appendChild(option);
+        }
+        if (selectedItem.formFieldAnnotationType === 'DropdownList') {
+            this.applyDropDownDisplay(dropdownElement as HTMLSelectElement, selectedItem);
         }
     }
 
@@ -11080,9 +11689,6 @@ export class FormDesigner {
                 thickness: selectedItem.thickness,
                 visibility: selectedItem.visibility
             };
-            (fields as unknown as IFormField).lineBound = (selectedItem as IFormField).lineBound;
-            (fields as unknown as IFormField).signatureBound = (selectedItem as IFormField).signatureBound;
-            (fields as unknown as PdfFormFieldBaseModel).font = selectedItem.font;
             if (fields.type === 'RadioButton') {
                 fields = this.updateRadioButtonItem(fields);
             }
@@ -11126,7 +11732,7 @@ export class FormDesigner {
                     {
                         header: { 'text': '<div class="e-pv-form-field-property-header-general"> ' + this.pdfViewer.localeObj.getConstant('Options') + '</div>' }, content: this.createOptionProperties()
                     }
-                ],
+                ].concat(this.getDropDownFormatTabItems()),
                 selecting: this.select
             }, tabContainer);
         } else if (this.pdfViewer.selectedItems && (this.pdfViewer.selectedItems.formFields[0].formFieldAnnotationType === 'SignatureField' || this.pdfViewer.selectedItems.formFields[0].formFieldAnnotationType === 'InitialField')) {
@@ -11219,6 +11825,8 @@ export class FormDesigner {
         this.formFieldNameError.style.cssText = 'display:none;color:#e3165b;font-size:11px;margin-top:2px;';
         formFieldNameMainDiv.appendChild(this.formFieldNameError);
         this.formFieldName.element.addEventListener('focusout', this.updateNameGroupingError.bind(this));
+        this.formFieldName.element.addEventListener('input', this.updateNameGroupingError.bind(this));
+        this.formFieldName.element.addEventListener('change', this.updateNameGroupingError.bind(this));
         textStyleContainer.appendChild(formFieldNameMainDiv);
         const formFieldTooltipMainDiv: HTMLElement = createElement('div', { className: 'e-pv-properties-form-field-tooltip-main-div' });
         const formFieldTooltipDiv: HTMLElement = createElement('div', { className: 'e-pv-properties-tooltip-edit-prop' });
@@ -12141,6 +12749,7 @@ export class FormDesigner {
         formatEditDiv.appendChild(formatInput);
         formatMainDiv.appendChild(formatEditDiv);
         row.appendChild(formatMainDiv);
+
         // Custom cell keeps the stable hook for onDateTimeCustomInput / onDateTimeFormatChanged show-hide.
         const customRow: HTMLElement = createElement('div', {
             className: 'e-pv-properties-format-tab-preview-main-div e-pv-properties-format-tab-custom-row'
@@ -12434,6 +13043,7 @@ export class FormDesigner {
         const elementID: string = this.pdfViewer.element.id;
         const formatDiv: HTMLElement = createElement('div', { id: elementID + '_format_prop' });
         formatDiv.classList.add('e-pv-properties-format-tab');
+
         // Row 1 — Format Type + Preview always render on the same row, regardless of subsection.
         const firstRow: HTMLElement = createElement('div', {
             className: 'e-pv-properties-format-tab-row'
@@ -12446,6 +13056,7 @@ export class FormDesigner {
         typeEditDiv.appendChild(typeInput);
         typeMainDiv.appendChild(typeEditDiv);
         firstRow.appendChild(typeMainDiv);
+
         const previewMainDiv: HTMLElement = createElement('div', {
             className: 'e-pv-properties-format-tab-preview-main-div'
         });
@@ -12456,8 +13067,10 @@ export class FormDesigner {
         previewMainDiv.appendChild(previewEditDiv);
         firstRow.appendChild(previewMainDiv);
         formatDiv.appendChild(firstRow);
+
         // Subsection container hosts Number / Percentage / Special / DateTime controls only.
         this.formFieldFormatSubsection = createElement('div', { className: 'e-pv-properties-format-tab-subsection' });
+
         // Read the current category from the field model so the dialog opens on
         // the matching subsection with its previous selections.
         const config: AfFormatConfig = fieldConfig(selectedItem);
@@ -12473,6 +13086,7 @@ export class FormDesigner {
         // Seed the subsection controls from the parsed config so a field with existing
         // Number / Percentage / Special scripts opens with the right values.
         this.seedFormatSubsectionControls(config);
+
         // Format Type dropdown options in the order the spec mandates:
         // None, Number, Percentage, Date, Time, Special.
         this.formFieldFormatType = new DropDownList({
@@ -12489,8 +13103,10 @@ export class FormDesigner {
             placeholder: this.pdfViewer.localeObj.getConstant('Type'),
             value: initialKind,
             cssClass: 'e-pv-properties-formfield-format-tab-type',
-            change: this.onFormatTypeChanged.bind(this)
+            select: this.onFormatTypeSelecting.bind(this),
+            change: this.onFormatTypeCommitted.bind(this)
         }, typeInput as HTMLInputElement);
+
         this.formFieldFormatPreview = new TextBox({
             type: 'text',
             floatLabelType: 'Always',
@@ -12499,12 +13115,14 @@ export class FormDesigner {
             readonly: true,
             cssClass: 'e-pv-properties-formfield-format-tab-preview'
         }, previewInput as HTMLInputElement);
+
         // Seed the tracker with the opening category so the seeded catalog / pattern
         // are NOT rebuilt by the bootstrap call below (matches the pre-regression intent).
         this.previousFormatTypeKind = initialKind;
         this.onFormatTypeChanged({ value: initialKind });
         return formatDiv;
     }
+
     /**
      * Resolves the dialog Format Type id from a parsed AF config and the selected field.
      *
@@ -12527,6 +13145,7 @@ export class FormDesigner {
         }
         return 'none';
     }
+
     /**
      * Builds the Number subsection host with all controls. The host is appended to the
      * Format tab subsection container; it is shown only when Format Type = Number.
@@ -12625,7 +13244,7 @@ export class FormDesigner {
             change: this.onFormatNumberChanged.bind(this)
         }, currencyInput as HTMLInputElement);
         const locationOptions: { text: string, value: string }[] = CURRENCY_LOCATION_CATALOG.map(
-            (entry: { id: string, label: string }) => ({ text: entry.label, value: entry.id }));
+            (entry: { id: string, label: string }) => ({ text: this.pdfViewer.localeObj.getConstant(entry.label), value: entry.id }));
         this.formFieldNumberLocation = new DropDownList({
             dataSource: locationOptions,
             fields: { text: 'text', value: 'value' },
@@ -12647,6 +13266,7 @@ export class FormDesigner {
             change: this.onFormatNumberChanged.bind(this)
         }, redHost as HTMLInputElement);
     }
+
     /**
      * Builds the Percentage subsection host.
      *
@@ -12696,6 +13316,7 @@ export class FormDesigner {
             change: this.onFormatPercentChanged.bind(this)
         }, separatorInput as HTMLInputElement);
     }
+
     /**
      * Builds the Special subsection host.
      *
@@ -12726,11 +13347,18 @@ export class FormDesigner {
         const maskInput: HTMLElement = createElement('input', { className: 'e-pv-properties-format-special-mask e-input' });
         maskEditDiv.appendChild(maskInput);
         maskMainDiv.appendChild(maskEditDiv);
+        const maskHelper: HTMLElement = createElement('div', {
+            className: 'e-pv-properties-formfield-label'
+        });
+        maskHelper.textContent = this.pdfViewer.localeObj.getConstant('Arbitrary Mask Helper');
+        maskHelper.style.fontSize = '11px';
+        maskHelper.style.marginTop = '4px';
+        maskMainDiv.appendChild(maskHelper);
         row.appendChild(maskMainDiv);
         subsection.appendChild(row);
         this.formFieldFormatSubsection.appendChild(subsection);
         const typeOptions: { text: string, value: string }[] = SPECIAL_TYPE_CATALOG.map(
-            (entry: { id: string, label: string }) => ({ text: entry.label, value: entry.id }));
+            (entry: { id: string, label: string }) => ({ text: this.pdfViewer.localeObj.getConstant(entry.label), value: entry.id }));
         this.formFieldSpecialType = new DropDownList({
             dataSource: typeOptions,
             fields: { text: 'text', value: 'value' },
@@ -12753,6 +13381,7 @@ export class FormDesigner {
         // Visibility: hidden keeps the right-hand column's space reserved.
         maskMainDiv.style.visibility = 'hidden';
     }
+
     /**
      * Builds the DateTime subsection host by reusing the existing date/time controls.
      *
@@ -12768,6 +13397,114 @@ export class FormDesigner {
         // does not render its own Type column. The Format Type dropdown drives the format
         // catalog through onFormatTypeChanged, so both stay in sync.
     }
+
+    /**
+     * For Date / Time, picks the first catalog pattern that fits every existing item, so a list that is
+     * valid for some pattern is not rejected only because it does not fit the default one.
+     *
+     * @param {PdfFormFieldBaseModel} selected - the DropDown
+     * @param {string} kind - date or time
+     * @returns {void}
+     */
+    private fitDateTimePatternToItems(selected: PdfFormFieldBaseModel, kind: string): void {
+        if ((kind !== 'date' && kind !== 'time') || !this.formFieldDateTimeFormat) {
+            return;
+        }
+        const items: ItemModel[] = this.createDropdownDataSource(selected) as ItemModel[];
+        if (!items || items.length === 0) {
+            return;
+        }
+        const catalog: string[] = kind === 'time' ? FormDesigner.timeFormatCatalog : FormDesigner.dateFormatCatalog;
+        const fits: (pattern: string) => boolean = (pattern: string): boolean =>
+            items.every((item: ItemModel) => this.isValidDateTimeValue(String(item.itemName), pattern));
+        if (fits(String(this.formFieldDateTimeFormat.value || ''))) {
+            return;
+        }
+        const match: string = catalog.filter(fits)[0];
+        if (match) {
+            this.formFieldDateTimeFormat.value = match;
+            this.formFieldDateTimeFormat.dataBind();
+            this.refreshDateTimeFormatPreview();
+        }
+    }
+
+    /**
+     * Whether the Format Type switch is allowed. The Special type is chosen after the switch (zip, phone, SSN or a mask),
+     * so the switch only fails when an item has no digit that any Special type could use.
+     *
+     * @param {AfFormatConfig} config - the pending format
+     * @param {ItemModel[]} items - list items
+     * @returns {boolean} true when the switch is allowed
+     */
+    private validateFormatSwitch(config: AfFormatConfig, items: ItemModel[]): boolean {
+        if (config.kind === 'special' && !config.mask) {
+            const bad: boolean = (items || []).some((item: ItemModel) => !/\d/.test(String(item.itemName == null ? '' : item.itemName)));
+            if (!bad) {
+                return true;
+            }
+            this.showDropDownPopup(formatMismatchMessage(config, this.dropDownLocaleText.bind(this)));
+            return false;
+        }
+        return this.validateDropDownFormatChange(config, items);
+    }
+
+    /**
+     * Format Type dropdown selection. For a DropDown field the existing items are validated against the chosen
+     * format. On a mismatch the popup shows and the selection is cancelled, so the previous Format Type stays.
+     *
+     * @private
+     * @param {Object} args - dropdown select args
+     * @param {Object} [args.itemData] - the chosen item
+     * @param {boolean} [args.cancel] - set to true to keep the previous selection
+     * @returns {void}
+     */
+    private onFormatTypeSelecting(args: { itemData?: { value?: string }, cancel?: boolean }): void {
+        const selected: PdfFormFieldBaseModel = this.pdfViewer.selectedItems.formFields[0];
+        const kind: string = args && args.itemData && args.itemData.value ? String(args.itemData.value) : null;
+        if (!kind || !selected || selected.formFieldAnnotationType !== 'DropdownList' || this.isServerMode()) {
+            return;
+        }
+        const previous: AfFormatKind = this.previousFormatTypeKind;
+        // Show the chosen type's subsection so the pending format can be read from the dialog controls.
+        this.onFormatTypeChanged({ value: kind });
+        this.fitDateTimePatternToItems(selected, kind);
+        const pending: DropDownDialogFormat = this.resolveDropDownDialogFormat(selected, kind);
+        if (pending && !pending.invalid && !this.validateFormatSwitch(
+            pending.config, this.createDropdownDataSource(selected) as ItemModel[])) {
+            args.cancel = true;
+            this.onFormatTypeChanged({ value: previous });
+        }
+    }
+
+    /**
+     * Format Type change entry point. A value set without the `select` event (API or script) is
+     * validated against the existing items; a mismatch restores the previous type.
+     *
+     * @private
+     * @param {Object} args - dropdown change args
+     * @param {string} [args.value] - dropdown value
+     * @returns {void}
+     */
+    private onFormatTypeCommitted(args: { value?: string }): void {
+        const selected: PdfFormFieldBaseModel = this.pdfViewer.selectedItems.formFields[0];
+        const kind: string = args && args.value ? String(args.value) : null;
+        const previous: AfFormatKind = this.previousFormatTypeKind;
+        if (kind && previous && kind !== previous && selected && selected.formFieldAnnotationType === 'DropdownList' && !this.isServerMode()) {
+            this.onFormatTypeChanged({ value: kind });
+            this.fitDateTimePatternToItems(selected, kind);
+            const pending: DropDownDialogFormat = this.resolveDropDownDialogFormat(selected, kind);
+            if (pending && !pending.invalid && !this.validateFormatSwitch(
+                pending.config, this.createDropdownDataSource(selected) as ItemModel[])) {
+                this.previousFormatTypeKind = previous;
+                this.formFieldFormatType.value = previous;
+                this.formFieldFormatType.dataBind();
+                this.onFormatTypeChanged({ value: previous });
+                return;
+            }
+        }
+        this.onFormatTypeChanged(args);
+    }
+
     /**
      * Format Type dropdown change handler.
      *
@@ -12830,6 +13567,7 @@ export class FormDesigner {
         // AfFormatKind union keep this honest).
         this.previousFormatTypeKind = kind as AfFormatKind;
     }
+
     /**
      * Number subsection change handler. Refreshes the Preview.
      *
@@ -12844,6 +13582,7 @@ export class FormDesigner {
         }
         this.refreshFormatPreview();
     }
+
     /**
      * Percentage subsection change handler. Refreshes the Preview.
      *
@@ -12853,6 +13592,7 @@ export class FormDesigner {
     private onFormatPercentChanged(): void {
         this.refreshFormatPreview();
     }
+
     /**
      * Special subsection change handler. Shows the Mask row only when Arbitrary Mask is
      * selected, then refreshes the Preview.
@@ -12877,6 +13617,7 @@ export class FormDesigner {
         }
         this.refreshFormatPreview();
     }
+
     /**
      * Recomputes the Preview textbox from the active subsection.
      *
@@ -12913,6 +13654,7 @@ export class FormDesigner {
         // way the field colors its negative values.
         this.setFormatPreviewColor(formatted.color || '');
     }
+
     /**
      * Applies the text color of the Format tab Preview textbox.
      *
@@ -12929,6 +13671,7 @@ export class FormDesigner {
         }
         this.formFieldFormatPreview.element.style.color = color;
     }
+
     /**
      * Reads the mask the user typed into the Special | Mask textbox.
      *
@@ -12950,6 +13693,7 @@ export class FormDesigner {
         }
         return String(this.formFieldSpecialMask.value || '');
     }
+
     /**
      * Builds an AF config from the current subsection UI selections.
      *
@@ -12997,6 +13741,7 @@ export class FormDesigner {
         }
         return base;
     }
+
     /**
      * Seeds Number / Percentage / Special subsection controls from the parsed AF config.
      *
@@ -13129,6 +13874,7 @@ export class FormDesigner {
         }
         return true;
     }
+
     /**
      * Fans the `isDateField` flag out to the session row, the base collection row and
      * the name table, mirroring what `persistFormatActions` does for `actions`. Without
@@ -13139,33 +13885,34 @@ export class FormDesigner {
      * @private
      * @param {PdfFormFieldBaseModel} selectedItem - selected field
      * @param {number} index - session form field index
-     * @param {any} formFieldsData - session JSON array
+     * @param {IFormFieldCollection[]} formFieldsData - session JSON array
      * @param {boolean} isDateField - the new date/time flag value
      * @returns {void}
      */
     private syncDateFieldFlag(selectedItem: PdfFormFieldBaseModel, index: number,
-                              formFieldsData: any, isDateField: boolean): void {
+                              formFieldsData: IFormFieldCollection[], isDateField: boolean): void {
         if (!selectedItem) {
             return;
         }
         selectedItem.isDateField = isDateField;
         if (index > -1 && formFieldsData && formFieldsData[parseInt(index.toString(), 10)]) {
-            const sessionFormField: Record<string, any> =
-                formFieldsData[parseInt(index.toString(), 10)].FormField as Record<string, any>;
-            sessionFormField['isDateField'] = isDateField;
-            const baseCollection: any = this.pdfViewerBase.formFieldCollection[parseInt(index.toString(), 10)];
+            const sessionFormField: PdfFormFieldBaseModel =
+                formFieldsData[parseInt(index.toString(), 10)].FormField as PdfFormFieldBaseModel;
+            sessionFormField.isDateField = isDateField;
+            const baseCollection: IFormFieldCollection = this.pdfViewerBase.formFieldCollection[parseInt(index.toString(), 10)];
             if (baseCollection && baseCollection.FormField) {
-                const collectionFormField: Record<string, any> = baseCollection.FormField as Record<string, any>;
-                collectionFormField['isDateField'] = isDateField;
+                const collectionFormField: PdfFormFieldBaseModel = baseCollection.FormField as PdfFormFieldBaseModel;
+                collectionFormField.isDateField = isDateField;
             }
         }
         const nameKey: string = selectedItem.id ? selectedItem.id.split('_')[0] : '';
         // eslint-disable-next-line security/detect-object-injection
-        if (nameKey && (this.pdfViewer.nameTable as any)[nameKey]) {
+        if (nameKey && this.pdfViewer.nameTable[nameKey]) {
             // eslint-disable-next-line security/detect-object-injection
-            ((this.pdfViewer.nameTable as any)[nameKey] as PdfFormFieldBaseModel).isDateField = isDateField;
+            (this.pdfViewer.nameTable[nameKey] as PdfFormFieldBaseModel).isDateField = isDateField;
         }
     }
+
     /**
      * Rebuilds a textbox field's element so it matches the field's current kind.
      * A datetime field is a composite (text input + picker button + hidden native
@@ -13216,6 +13963,7 @@ export class FormDesigner {
             (newElement as HTMLInputElement).value = currentValue;
         }
     }
+
     /**
      * Writes the format / keyPressed scripts back onto the selected field, the session
      * JSON row, the base collection row and the name table. The viewer-side
@@ -13227,14 +13975,14 @@ export class FormDesigner {
      * @private
      * @param {PdfFormFieldBaseModel} selectedItem - selected field
      * @param {number} index - session form field index
-     * @param {any} formFieldsData - session JSON array
+     * @param {IFormFieldCollection[]} formFieldsData - session JSON array
      * @param {string | null} formatScript - format script to persist
      * @param {string | null} keyScript - keystroke script to persist
      * @param {string} kindTag - subsection tag (number | percent | special | mask | none)
      * @returns {void}
      */
     private persistFormatActions(selectedItem: PdfFormFieldBaseModel, index: number,
-                                 formFieldsData: any, formatScript: string | null,
+                                 formFieldsData: IFormFieldCollection[], formatScript: string | null,
                                  keyScript: string | null, kindTag: string): void {
         const actions: { format?: { script: string }, keyPressed?: { script: string } } = {};
         if (formatScript) {
@@ -13255,47 +14003,51 @@ export class FormDesigner {
             : (kindTag === 'percent' && this.formFieldPercentSeparator)
                 ? separatorValueOf(String(this.formFieldPercentSeparator.value || 'commaPeriod'))
                 : 0;
-        const sepMarker: { kind: 'number' | 'percent', value: 4 } | null =
+        const sepMarker: AfSeparatorMarker | null =
             (kindTag === 'number' || kindTag === 'percent') && sepMarkerValue === 4
                 ? { kind: kindTag, value: 4 }
                 : null;
         // Viewer-side marker; AF scripts do not encode spacing so it survives only inside
         // the in-memory field model.
-        (selectedItem as any)._afCurrencySpacing = spacing;
-        (selectedItem as any)._afSeparator = sepMarker;
-        const actionsPayload: any = (formatScript || keyScript) ? actions : null;
-        selectedItem.actions = actionsPayload;
+        const selectedMarkers: AfFieldWithActions = selectedItem as AfFieldWithActions;
+        selectedMarkers._afCurrencySpacing = spacing;
+        selectedMarkers._afSeparator = sepMarker;
+        const actionsPayload: AfActions | null = (formatScript || keyScript) ? actions : null;
+        selectedItem.actions = actionsPayload as PdfFormFieldBaseModel['actions'];
         if (index > -1 && formFieldsData && formFieldsData[parseInt(index.toString(), 10)]) {
-            const sessionFormField: Record<string, any> =
-                formFieldsData[parseInt(index.toString(), 10)].FormField as Record<string, any>;
-            sessionFormField['actions'] = actionsPayload;
-            (sessionFormField as any)._afCurrencySpacing = spacing;
-            (sessionFormField as any)._afSeparator = sepMarker;
-            const baseCollection: any = this.pdfViewerBase.formFieldCollection[parseInt(index.toString(), 10)];
+            const sessionFormField: PdfFormFieldBaseModel =
+                formFieldsData[parseInt(index.toString(), 10)].FormField as PdfFormFieldBaseModel;
+            sessionFormField.actions = actionsPayload as PdfFormFieldBaseModel['actions'];
+            const sessionMarkers: AfFieldWithActions = sessionFormField as AfFieldWithActions;
+            sessionMarkers._afCurrencySpacing = spacing;
+            sessionMarkers._afSeparator = sepMarker;
+            const baseCollection: IFormFieldCollection = this.pdfViewerBase.formFieldCollection[parseInt(index.toString(), 10)];
             if (baseCollection && baseCollection.FormField) {
-                const collectionFormField: Record<string, any> = baseCollection.FormField as Record<string, any>;
-                collectionFormField['actions'] = actionsPayload;
-                (collectionFormField as any)._afCurrencySpacing = spacing;
-                (collectionFormField as any)._afSeparator = sepMarker;
+                const collectionFormField: PdfFormFieldBaseModel = baseCollection.FormField as PdfFormFieldBaseModel;
+                collectionFormField.actions = actionsPayload as PdfFormFieldBaseModel['actions'];
+                const collectionMarkers: AfFieldWithActions = collectionFormField as AfFieldWithActions;
+                collectionMarkers._afCurrencySpacing = spacing;
+                collectionMarkers._afSeparator = sepMarker;
             }
         }
         const nameKey: string = selectedItem.id ? selectedItem.id.split('_')[0] : '';
         // eslint-disable-next-line security/detect-object-injection
-        if (nameKey && (this.pdfViewer.nameTable as any)[nameKey]) {
+        if (nameKey && this.pdfViewer.nameTable[nameKey]) {
             // eslint-disable-next-line security/detect-object-injection
-            ((this.pdfViewer.nameTable as any)[nameKey] as PdfFormFieldBaseModel).actions = actionsPayload;
-            // eslint-disable-next-line security/detect-object-injection
-            ((this.pdfViewer.nameTable as any)[nameKey] as any)._afCurrencySpacing = spacing;
-            // eslint-disable-next-line security/detect-object-injection
-            ((this.pdfViewer.nameTable as any)[nameKey] as any)._afSeparator = sepMarker;
+            const tableField: PdfFormFieldBaseModel = this.pdfViewer.nameTable[nameKey] as PdfFormFieldBaseModel;
+            tableField.actions = actionsPayload as PdfFormFieldBaseModel['actions'];
+            const tableMarkers: AfFieldWithActions = tableField as AfFieldWithActions;
+            tableMarkers._afCurrencySpacing = spacing;
+            tableMarkers._afSeparator = sepMarker;
         }
         // Same-name peers: re-render each peer's displayed value against the new scripts.
         this.refreshSameNameFormatPeers(selectedItem);
         // Re-render the selected field's own input so the displayed value reflects the new
-        // scripts (e.g. switching None -> Number must repaint any existing value in the new
+        // scripts (e.g. switching None -> Number must repaint existing value in the new
         // format). The afDisplay dataset is reset so the next blur rebuilds the formatted text.
         this.refreshSelectedFieldDisplay(selectedItem);
     }
+
     /**
      * Re-renders the selected field's input against the current format scripts.
      *
@@ -13319,10 +14071,11 @@ export class FormDesigner {
             target = (target.querySelector('.e-pv-formfield-input') as HTMLElement) || target;
         }
         // Reset af cache so the next blur rebuilds; the rendered value updates immediately.
-        delete (target as any).dataset.afLast;
-        delete (target as any).dataset.afDisplay;
-        this.applyProgrammaticAfValue(target, selectedItem);
+        delete target.dataset.afLast;
+        delete target.dataset.afDisplay;
+        this.applyProgrammaticAfValue(target, selectedItem as AfFormattedField);
     }
+
     /**
      * Re-applies the current format to every other field that shares `selectedItem.name`.
      *
@@ -13348,8 +14101,12 @@ export class FormDesigner {
                 // The key comes from the own keys of the name table, so the lookup
                 // cannot reach a property outside the table.
                 // eslint-disable-next-line security/detect-object-injection
-                const peer: any = table[key];
-                if (peer && peer.name === name && peer !== selectedItem) {
+                const peer: PdfAnnotationBaseModel | PdfFormFieldBaseModel = table[key];
+                // The name table holds annotation models and form-field models; only the
+                // form-field models carry a `name`, so the comparison reads it off the
+                // form-field shape of the entry.
+                const peerName: string | undefined = (peer as PdfFormFieldBaseModel).name;
+                if (peer && peerName === name && peer !== selectedItem) {
                     // Resolve the actual text input: peer.id points to the input for plain
                     // text boxes but to the composite wrapper for date/time fields. Drill
                     // through the wrapper so applyProgrammaticAfValue sees a real input.
@@ -13358,22 +14115,27 @@ export class FormDesigner {
                         target = (target.querySelector('.e-pv-formfield-input') as HTMLElement) || target;
                     }
                     if (target) {
-                        this.applyProgrammaticAfValue(target, peer);
+                        // The AF format path only ever runs on textbox fields, so the
+                        // peer is a form-field model; the helper reads `value`/`color`
+                        // off it after its own `shouldRunFormat` guard.
+                        this.applyProgrammaticAfValue(target, peer as AfFormattedField);
                     }
                 }
             }
         }
     }
+
     /**
      * Applies Format tab Type/actions.format on OK for isDateField textboxes.
      *
      * @param {PdfFormFieldBaseModel} selectedItem - selected field
      * @param {number} index - session form field index
-     * @param {any} formFieldsData - session JSON array
+     * @param {IFormFieldCollection[]} formFieldsData - session JSON array
      * @private
      * @returns {boolean} - true when commit succeeded; false when blocked by validation
      */
-    private applyDateTimeFormatFromDialog(selectedItem: PdfFormFieldBaseModel, index: number, formFieldsData: any): boolean {
+    private applyDateTimeFormatFromDialog(selectedItem: PdfFormFieldBaseModel, index: number,
+                                          formFieldsData: IFormFieldCollection[]): boolean {
         if (!selectedItem || !selectedItem.isDateField) {
             return true;
         }
@@ -13403,13 +14165,13 @@ export class FormDesigner {
             format: { script: script }
         } as PdfFormFieldBaseModel['actions'];
         if (index > -1 && formFieldsData && formFieldsData[parseInt(index.toString(), 10)]) {
-            const sessionFormField: Record<string, any> =
-                formFieldsData[parseInt(index.toString(), 10)].FormField as Record<string, any>;
-            sessionFormField['actions'] = selectedItem.actions;
+            const sessionFormField: PdfFormFieldBaseModel =
+                formFieldsData[parseInt(index.toString(), 10)].FormField as PdfFormFieldBaseModel;
+            sessionFormField.actions = selectedItem.actions;
             const baseCollection: IFormFieldCollection = this.pdfViewerBase.formFieldCollection[parseInt(index.toString(), 10)];
             if (baseCollection && baseCollection.FormField) {
-                const collectionFormField: Record<string, any> = baseCollection.FormField as Record<string, any>;
-                collectionFormField['actions'] = selectedItem.actions;
+                const collectionFormField: PdfFormFieldBaseModel = baseCollection.FormField as PdfFormFieldBaseModel;
+                collectionFormField.actions = selectedItem.actions;
             }
         }
         const nameKey: string = selectedItem.id ? selectedItem.id.split('_')[0] : '';
@@ -13668,7 +14430,6 @@ export class FormDesigner {
 
     private getBarcodeLevelDataSource(): { text: string; value: string }[] {
         const levelText: string = this.pdfViewer.localeObj.getConstant('Level');
-
         return Array.from({ length: 9 }, (_item: unknown, index: number) => ({
             text: levelText + index,
             value: 'Level' + index
@@ -13870,6 +14631,21 @@ export class FormDesigner {
         const itemName: string = (this.formFieldListItemName && this.formFieldListItemName.value || '').trim();
         const itemValue: string = (this.formFieldExportValueBox && this.formFieldExportValueBox.value || itemName).trim();
         if (!itemName) { return; }
+        const selectedDropDown: PdfFormFieldBaseModel = this.pdfViewer.selectedItems.formFields[0];
+        if (selectedDropDown && selectedDropDown.formFieldAnnotationType === 'DropdownList' && !this.isServerMode()) {
+            const pending: DropDownDialogFormat = this.resolveDropDownDialogFormat(selectedDropDown);
+            const active: AfFormatConfig = pending && !pending.invalid ? pending.config : this.dropDownConfig(selectedDropDown);
+            if (!validateItemText(active, itemName, this.dropDownDateCheck.bind(this))) {
+                this.showDropDownPopup(invalidItemMessage(active, itemName, this.dropDownLocaleText.bind(this)));
+                this.formFieldListItemName.value = '';
+                if (this.formFieldExportValueBox) {
+                    this.formFieldExportValueBox.value = '';
+                }
+                this.formFieldAddButton.disabled = true;
+                this.formFieldAddButton.dataBind();
+                return;
+            }
+        }
         this.formFieldListItemCollection.push(itemName);
         const ulElement: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_ul_list_item');
         if (ulElement.children && ulElement.children.length > 0) {
@@ -14366,6 +15142,27 @@ export class FormDesigner {
         return backgroundColor === '#00000000' || backgroundColor === 'transparent' || backgroundColor === 'rgba(0,0,0,0)' || backgroundColor === '{"r":0,"g":0,"b":0,"a":0}';
     }
 
+    /**
+     * Applies `readOnlySettings.formFields` to the rendered List Box fields, the same way their own `isReadOnly` is applied.
+     *
+     * @private
+     * @returns {void}
+     */
+    public updateListBoxReadOnlyState(): void {
+        const isFormFieldsReadOnly: boolean = this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields;
+        if (!this.pdfViewer.formFieldCollection) {
+            return;
+        }
+        for (const formField of this.pdfViewer.formFieldCollection) {
+            if (formField.formFieldAnnotationType === 'ListBox') {
+                const element: HTMLElement = document.getElementById(formField.id);
+                if (element) {
+                    this.setReadOnlyToElement(formField, element, formField.isReadonly || isFormFieldsReadOnly);
+                }
+            }
+        }
+    }
+
     private setReadOnlyToElement(selectedItem: PdfFormFieldBaseModel, inputElement: Element, isReadOnly: boolean): void {
         const fillColor: string = '#daeaf7ff';
         const color: {r: number, g: number, b: number, a: number} = {r: 218, g: 234, b: 247, a: 100};
@@ -14462,14 +15259,10 @@ export class FormDesigner {
         }
         if (isRequired) {
             (inputElement as HTMLInputElement).required = true;
-            (inputElement as HTMLInputElement).style.border = '1px solid red';
+            const thickness: number = (selectedItem.thickness > 0) ? selectedItem.thickness : 1;
+            (inputElement as HTMLInputElement).style.border = thickness + 'px solid red';
             if (selectedItem.formFieldAnnotationType === 'RadioButton') {
-                const thickness: number = selectedItem.thickness === 0 ? 1 : selectedItem.thickness;
                 (inputElement as HTMLInputElement).parentElement.style.boxShadow = 'red 0px 0px 0px ' + thickness + 'px';
-            }
-            else if (selectedItem.formFieldAnnotationType === 'SignatureField' || selectedItem.formFieldAnnotationType === 'InitialField') {
-                const thickness: number = (selectedItem.thickness > 0) ? selectedItem.thickness : 1;
-                (inputElement as HTMLInputElement).style.border = thickness + 'px solid red';
             }
         } else {
             (inputElement as HTMLInputElement).required = false;
@@ -15794,6 +16587,8 @@ export class FormDesigner {
             if (this.pdfViewer.enableCollaborativeEditing) {
                 ensureCollaborationId(settings);
             }
+            // Add the form field using FormDesigner. Local fieldId is client-specific;
+            // identity is carried by customData.collaborationId.
             this.addFormField(formField.type, settings, false);
         } catch (error) {
             console.error('[FormDesigner] Error adding remote form field:', error);
@@ -15843,15 +16638,6 @@ export class FormDesigner {
             }
             if (!isNullOrUndefined(formField.fontStyle)) {
                 updateOptions.fontStyle = formField.fontStyle;
-                if ((formField as unknown as PdfFormFieldBaseModel).font.isBold) {
-                    updateOptions.fontStyle = FontStyle.Bold;
-                } else if ((formField as unknown as PdfFormFieldBaseModel).font.isItalic) {
-                    updateOptions.fontStyle = FontStyle.Italic;
-                } else if ((formField as unknown as PdfFormFieldBaseModel).font.isUnderline) {
-                    updateOptions.fontStyle = FontStyle.Underline;
-                } else if ((formField as unknown as PdfFormFieldBaseModel).font.isStrikeout) {
-                    updateOptions.fontStyle = FontStyle.Strikethrough;
-                }
             }
             if (!isNullOrUndefined(formField.color)) {
                 updateOptions.color = formField.color;
@@ -16233,12 +17019,14 @@ export interface IFormField {
     compressData?: boolean;
     customValue?: string;
     caption?: string;
+    selectedValue?: string;
 }
 /**
  * Defines the FormFields Bound properties
  *
  * @hidden
  */
+// eslint-disable-next-line @typescript-eslint/no-empty-interface
 export interface IFormFieldBound {
     X: number;
     Y: number;

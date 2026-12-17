@@ -200,6 +200,8 @@ export interface ShapeTextRun {
         italic: boolean;
         /** Whether the run is underlined. */
         underline: boolean;
+        /** Whether the run has a line through it. */
+        strikethrough?: boolean;
         /** The text color as a hex value like `'333333'`, or `undefined`. */
         color: string | undefined;
     };
@@ -296,6 +298,11 @@ export interface Shape {
     altText: string | undefined;
     /** The kind of shape — for example a rectangle, ellipse, or star. */
     readonly type: AutoShapeType;
+    /**
+     * Whether the shape came from an Excel text box (`txBox="1"`), whatever
+     * its geometry. `false` for ordinary autoshapes.
+     */
+    readonly isTextBox: boolean;
     /** Whether the shape is visible on the worksheet. */
     isVisible: boolean;
     /** Whether the shape moves when its anchor cells move or resize. */
@@ -396,6 +403,7 @@ export interface AutoShapeEntry {
     fill: ShapeFill;
     line: ShapeLineFormat;
     altText: string | undefined;
+    isTextBox?: boolean;
     isVisible: boolean;
     isMoveWithCell: boolean;
     isSizeWithCell: boolean;
@@ -814,6 +822,15 @@ class ShapeHandle implements Shape {
     }
 
     /**
+     * Gets whether the shape originated from an Excel text box.
+     *
+     * @returns {boolean} - Returns the result.
+     */
+    public get isTextBox(): boolean {
+        return this.entry.isTextBox === true;
+    }
+
+    /**
      * Gets row.
      *
      * @returns {number} - Returns the result.
@@ -1015,6 +1032,7 @@ class ShapeHandle implements Shape {
                         bold: Boolean(r.font.bold),
                         italic: Boolean(r.font.italic),
                         underline: Boolean(r.font.underline),
+                        strikethrough: Boolean(r.font.strikethrough),
                         color: normalizeColorOrClear(r.font.color)
                     }
                 }))
@@ -1492,6 +1510,35 @@ function parseColor(xml: string, themeColors: ReadonlyArray<string | undefined>)
     return { hex: toHex2(rgb[0]) + toHex2(rgb[1]) + toHex2(rgb[2]), transparency: Math.round(100 - alpha / 1000) };
 }
 
+/** Canonical `prstDash` value written for each dash style. */
+const DASH_PRESET_NAMES: { [key: string]: string } = {
+    [ShapeLineStyle.Solid]: 'solid',
+    [ShapeLineStyle.Dash]: 'dash',
+    [ShapeLineStyle.Dot]: 'dot',
+    [ShapeLineStyle.DashDot]: 'dashDot',
+    [ShapeLineStyle.DashDotDot]: 'dashDotDot',
+    [ShapeLineStyle.LongDash]: 'lgDash',
+    [ShapeLineStyle.DashLongDash]: 'lgDashDot'
+};
+
+/**
+ * The `prstDash` token found on import, per outline object. It is written back while the
+ * outline's dash style is unchanged, so variants such as `sysDash` survive a save.
+ */
+const importedDashTokens: WeakMap<ShapeLineFormat, { token: string; style: ShapeLineStyle }> = new WeakMap();
+
+/**
+ * Build the `a:prstDash` element for an outline, or an empty string for a solid line.
+ *
+ * @param {ShapeLineFormat} line - The outline.
+ * @returns {string} - The element markup.
+ */
+function serializeDash(line: ShapeLineFormat): string {
+    const imported: { token: string; style: ShapeLineStyle } | undefined = importedDashTokens.get(line);
+    const token: string = imported && imported.style === line.dashStyle ? imported.token : DASH_PRESET_NAMES[line.dashStyle];
+    return token && token !== 'solid' ? `<a:prstDash val="${token}"/>` : '';
+}
+
 /**
  * Read a shape fill from spPr, falling back to the style's fillRef.
  *
@@ -1563,8 +1610,14 @@ function parseLine(spPrXml: string, styleXml: string, themeColors: ReadonlyArray
     const weight: number = Number.isFinite(widthEmu) ? Math.max(1, Math.round(widthEmu / 12700)) : 1;
     const dashMatch: RegExpExecArray = /<a:prstDash\s+val="([^"]*)"/i.exec(lnBody);
     const dashStyle: ShapeLineStyle = dashMatch && DASH_STYLES[dashMatch[1]] ? DASH_STYLES[dashMatch[1]] : ShapeLineStyle.Solid;
+    const remember: (line: ShapeLineFormat) => ShapeLineFormat = (line: ShapeLineFormat): ShapeLineFormat => {
+        if (dashMatch && DASH_STYLES[dashMatch[1]]) {
+            importedDashTokens.set(line, { token: dashMatch[1], style: dashStyle });
+        }
+        return line;
+    };
     if (/<a:noFill\b/i.test(lnBody)) {
-        return { color: undefined, weight, dashStyle };
+        return remember({ color: undefined, weight, dashStyle });
     }
     const solid: RegExpExecArray = /<a:solidFill\b[^>]*>([\s\S]*?)<\/a:solidFill>/i.exec(lnBody);
     let color: ParsedColor = solid ? parseColor(solid[1], themeColors) : undefined;
@@ -1572,7 +1625,7 @@ function parseLine(spPrXml: string, styleXml: string, themeColors: ReadonlyArray
         const ref: RegExpExecArray = /<a:lnRef\b[^>]*>([\s\S]*?)<\/a:lnRef>/i.exec(styleXml);
         color = ref ? parseColor(ref[1], themeColors) : undefined;
     }
-    return { color: color ? color.hex : undefined, weight, dashStyle };
+    return remember({ color: color ? color.hex : undefined, weight, dashStyle });
 }
 
 /**
@@ -1626,6 +1679,7 @@ function parseTextBody(
                     bold: ra.get('b') === '1' || ra.get('b') === 'true',
                     italic: ra.get('i') === '1' || ra.get('i') === 'true',
                     underline: ra.get('u') !== undefined && ra.get('u') !== 'none',
+                    strikethrough: ra.get('strike') !== undefined && ra.get('strike') !== 'noStrike',
                     color: color ? color.hex : undefined
                 }
             });
@@ -1659,7 +1713,8 @@ function serializeRunsAsParagraphs(runs: ReadonlyArray<ShapeTextRun>, hAlign: st
             (f.size !== undefined ? ` sz="${Math.round(f.size * 100)}"` : '') +
             (f.bold ? ' b="1"' : '') +
             (f.italic ? ' i="1"' : '') +
-            (f.underline ? ' u="sng"' : '');
+            (f.underline ? ' u="sng"' : '') +
+            (f.strikethrough ? ' strike="sngStrike"' : '');
         const kids: string =
             (f.color ? `<a:solidFill><a:srgbClr val="${f.color}"/></a:solidFill>` : '') +
             (f.name ? `<a:latin typeface="${escapeXml(f.name)}"/>` : '');
@@ -1738,12 +1793,15 @@ function tryParseShapeAnchor(
     const anchorAttr: string = bodyPrMatch ? parseAttrMap(bodyPrMatch[1]).get('anchor') : undefined;
     const vAlign: 'top' | 'middle' | 'bottom' = anchorAttr === 'ctr' ? 'middle' : anchorAttr === 'b' ? 'bottom' : 'top';
     const firstFont: ShapeTextRun['font'] | undefined = runs.length > 0 ? runs[0].font : undefined;
-    let fontColor: string | undefined = firstFont ? firstFont.color : undefined;
-    if (fontColor === undefined && firstFont !== undefined) {
-        const fontRef: RegExpExecArray = /<a:fontRef\b[^>]*>([\s\S]*?)<\/a:fontRef>/i.exec(styleXml);
-        const refColor: ParsedColor | undefined = fontRef ? parseColor(fontRef[1], themeColors) : undefined;
-        fontColor = refColor ? refColor.hex : undefined;
+    const fontRef: RegExpExecArray = /<a:fontRef\b[^>]*>([\s\S]*?)<\/a:fontRef>/i.exec(styleXml);
+    const refColor: ParsedColor | undefined = fontRef ? parseColor(fontRef[1], themeColors) : undefined;
+    // Runs without their own color inherit the style's font color (for example white from lt1).
+    for (const r of runs) {
+        if (r.text !== '\n' && r.font.color === undefined && refColor) {
+            r.font.color = refColor.hex;
+        }
     }
+    const fontColor: string | undefined = firstFont ? firstFont.color : undefined;
 
     // Parse rotation (in 1/60000 degree units) from <a:xfrm rot="">.
     const rotRaw: number = Number.parseInt(xfrmAttrs.get('rot') || '0', 10);
@@ -1785,6 +1843,7 @@ function tryParseShapeAnchor(
         fill,
         line,
         altText,
+        isTextBox: /<xdr:cNvSpPr\b[^>]*\btxBox="(?:1|true)"/i.test(anchorXml),
         isVisible: true,
         isMoveWithCell: true,
         isSizeWithCell: false
@@ -1865,7 +1924,7 @@ function serializeShapeAnchor(entry: AutoShapeEntry): string {
     parts.push(
         '<xdr:nvSpPr>' +
             `<xdr:cNvPr id="${spId}" name="${escapeXml(entry.name)}"${entry.altText ? ` descr="${escapeXml(entry.altText)}"` : ''}/>` +
-            '<xdr:cNvSpPr/>' +
+            (entry.isTextBox ? '<xdr:cNvSpPr txBox="1"/>' : '<xdr:cNvSpPr/>') +
             '</xdr:nvSpPr>'
     );
 
@@ -1895,7 +1954,12 @@ function serializeShapeAnchor(entry: AutoShapeEntry): string {
     if (entry.line && entry.line.color) {
         const lineWidthEmu: number = entry.line.weight * 12700;
         parts.push(
-            `<a:ln w="${lineWidthEmu}">` + '<a:solidFill>' + `<a:srgbClr val="${entry.line.color}" />` + '</a:solidFill>' + '</a:ln>'
+            `<a:ln w="${lineWidthEmu}">` +
+                '<a:solidFill>' +
+                `<a:srgbClr val="${entry.line.color}" />` +
+                '</a:solidFill>' +
+                serializeDash(entry.line) +
+                '</a:ln>'
         );
     }
 

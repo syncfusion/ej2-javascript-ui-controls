@@ -1,5 +1,5 @@
 import { BaseEventArgs, ChildProperty, EmitType, Event, Property } from '@syncfusion/ej2-base';
-import { ToolbarItem, ToolbarType, ToolbarPosition, FontSizeItem, FontFamilyItem } from './toolbar.types';
+import { ToolbarItem, ToolbarType, ToolbarPosition, FontSizeItem, FontFamilyItem, LineHeightItem } from './toolbar.types';
 import { ToolbarSubItem } from '../../base/renderer/toolbar-item-config';
 import { ToolbarItemModel } from '../../base/renderer/toolbar-item-normalizer';
 import { UpdatedToolbarStatusEventArgs } from '../interface';
@@ -21,6 +21,20 @@ const DEFAULT_FONT_SIZE_ITEMS: FontSizeItem[] = [
 /**
  * Default font family items for the dropdown.
  */
+/**
+ * Default line height items for the dropdown.
+ * Values are the unitless multipliers accepted by the headless editor.
+ */
+const DEFAULT_LINE_HEIGHT_ITEMS: LineHeightItem[] = [
+    { text: 'Default', value: 'Default' },
+    { text: '1', value: '1' },
+    { text: '1.15', value: '1.15' },
+    { text: '1.5', value: '1.5' },
+    { text: '2', value: '2' },
+    { text: '2.5', value: '2.5' },
+    { text: '3', value: '3' }
+];
+
 const DEFAULT_FONT_FAMILY_ITEMS: FontFamilyItem[] = [
     { text: 'Default', value: 'Default' },
     { text: 'Arial', value: 'Arial' },
@@ -47,6 +61,7 @@ export class ToolbarSettings extends ChildProperty<ToolbarSettings> {
     /**
      * Specifies whether to render the Toolbar in the Editor.
      *
+     * @type {boolean}
      * @default true
      */
     @Property(true)
@@ -55,14 +70,16 @@ export class ToolbarSettings extends ChildProperty<ToolbarSettings> {
     /**
      * Defines the items displayed in the toolbar.
      *
-     * @default ['Bold', 'Italic', 'Underline', 'Strikethrough', '|', 'Formats', 'Alignment', 'BulletList', 'NumberedList', '|', 'Link', 'Image', 'Table', '|', 'Undo', 'Redo']
+     * @type {ToolbarItem[]}
+     * @default ['Undo', 'Redo', '|', 'Bold', 'Italic', 'Underline', 'Strikethrough', '|', 'Formats', 'Quote', '|', 'NumberFormatList', 'BulletFormatList', '|', 'Link', '|', 'HorizontalLine', 'InlineCode']
      */
-    @Property(['Bold', 'Italic', 'Underline', 'Strikethrough', '|', 'Formats', 'Alignment', 'BulletList', 'NumberedList', '|', 'Link', 'Image', 'Table', '|', 'Undo', 'Redo'])
+    @Property(['Undo', 'Redo', '|', 'Bold', 'Italic', 'Underline', 'Strikethrough', '|', 'Formats', 'Quote', '|', 'NumberFormatList', 'BulletFormatList', '|', 'Link', '|', 'HorizontalLine', 'InlineCode'])
     public items: ToolbarItem[];
 
     /**
      * Defines the toolbar overflow and layout behavior.
      *
+     * @type {ToolbarType}
      * @default 'Auto'
      */
     @Property('Auto')
@@ -71,6 +88,7 @@ export class ToolbarSettings extends ChildProperty<ToolbarSettings> {
     /**
      * Defines whether the toolbar is rendered above or below the editor.
      *
+     * @type {ToolbarPosition}
      * @default 'Top'
      */
     @Property('Top')
@@ -79,6 +97,7 @@ export class ToolbarSettings extends ChildProperty<ToolbarSettings> {
     /**
      * Whether the toolbar remains visible while its scroll owner is scrolled.
      *
+     * @type {boolean}
      * @default true
      */
     @Property(true)
@@ -87,6 +106,7 @@ export class ToolbarSettings extends ChildProperty<ToolbarSettings> {
     /**
      * Non-negative vertical offset, in pixels, applied while floating.
      *
+     * @type {number}
      * @default 0
      */
     @Property(0)
@@ -153,19 +173,56 @@ export class FontSize extends ChildProperty<FontSize> {
     /**
      * Specifies the width of the dropdown content area.
      *
-     * @default '60px'
+     * @type {string}
+     * @default null
      */
-    @Property('60px')
+    @Property(null)
     public width: string;
 
     /**
      * Specifies the default font size items for the dropdown.
      * Each item includes id, text, command, and typed value payload.
      *
+     * @type {FontSizeItem[]}
      * @default DEFAULT_FONT_SIZE_ITEMS
      */
     @Property(DEFAULT_FONT_SIZE_ITEMS)
     public items: FontSizeItem[];
+
+}
+
+/**
+ * Line height settings for the editor.
+ * Configures the line height dropdown control within the toolbar.
+ *
+ * Selecting an item applies a unitless CSS `line-height` multiplier to the
+ * current text block. Selecting `Default` clears the attribute so the block
+ * inherits its stylesheet line height.
+ */
+export class LineHeight extends ChildProperty<LineHeight> {
+    /**
+     * Retains line-height values found in pasted or imported content even when
+     * they are not present in the configured `items` collection.
+     *
+     * When enabled, a non-configured value is shown in the toolbar dropdown
+     * as `Custom: {value}`. The headless editor still only persists its closed
+     * preset set (`1`, `1.15`, `1.5`, `2`, `2.5`, `3`).
+     *
+     * @type {boolean}
+     * @default false
+     */
+    @Property(false)
+    public supportAllValues: boolean;
+
+    /**
+     * Specifies the line height items displayed in the dropdown.
+     * Each item includes text, command, and a unitless value payload.
+     *
+     * @type {LineHeightItem[]}
+     * @default DEFAULT_LINE_HEIGHT_ITEMS
+     */
+    @Property(DEFAULT_LINE_HEIGHT_ITEMS)
+    public items: LineHeightItem[];
 
 }
 
@@ -177,15 +234,17 @@ export class FontFamily extends ChildProperty<FontFamily> {
     /**
      * Specifies the width of the dropdown content area.
      *
-     * @default '72px'
+     * @type {string}
+     * @default null
      */
-    @Property('72px')
+    @Property(null)
     public width: string;
 
     /**
      * Specifies the default font family items for the dropdown.
      * Each item includes id, text, command, and typed value payload.
      *
+     * @type {FontFamilyItem[]}
      * @default DEFAULT_FONT_FAMILY_ITEMS
      */
     @Property(DEFAULT_FONT_FAMILY_ITEMS)
@@ -200,14 +259,16 @@ export class Format extends ChildProperty<Format> {
     /**
      * Specifies the width of the Format dropdown.
      *
-     * @default '75px'
+     * @type {string}
+     * @default null
      */
-    @Property('75px')
+    @Property(null)
     public width: string;
 
     /**
      * Specifies the items displayed in the Format dropdown.
      *
+     * @type {ToolbarSubItem[]}
      * @default DEFAULT_FORMAT_ITEMS
      */
     @Property(DEFAULT_FORMAT_ITEMS)

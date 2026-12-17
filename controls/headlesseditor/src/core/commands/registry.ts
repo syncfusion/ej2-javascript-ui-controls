@@ -33,6 +33,7 @@ export interface CommandRegistration {
  */
 export class CommandRegistry {
     private readonly registrations: Map<string, CommandRegistration> = new Map();
+    private readonly overrides: Map<string, CommandRegistration> = new Map();
 
     /**
      * Register a command.
@@ -63,7 +64,7 @@ export class CommandRegistry {
      * @hidden
      */
     public get(name: string): CommandRegistration {
-        const registration: CommandRegistration | undefined = this.registrations.get(name);
+        const registration: CommandRegistration | undefined = this.overrides.get(name) || this.registrations.get(name);
         if (registration === undefined) {
             throw new UnknownCommandError(name);
         }
@@ -79,7 +80,36 @@ export class CommandRegistry {
      * @hidden
      */
     public has(name: string): boolean {
-        return this.registrations.has(name);
+        return this.overrides.has(name) || this.registrations.has(name);
+    }
+
+    /**
+     * Replaces a registered command while an extension owns that name.
+     *
+     * The original registration is kept. `clearOverride` restores it.
+     * Unknown names are ignored so an extension cannot invent a builtin.
+     *
+     * @param {Command<unknown>} command - The replacement. Its name must already be registered.
+     * @param {string} extensionName - The extension that owns the replacement.
+     * @returns {void}
+     * @hidden
+     */
+    public override(command: Command<unknown>, extensionName: string): void {
+        if (!this.registrations.has(command.name)) {
+            return;
+        }
+        this.overrides.set(command.name, { command, source: 'extension', extensionName });
+    }
+
+    /**
+     * Restores the original command for a name an extension had overridden.
+     *
+     * @param {string} name - The command name.
+     * @returns {void}
+     * @hidden
+     */
+    public clearOverride(name: string): void {
+        this.overrides.delete(name);
     }
 
     /**

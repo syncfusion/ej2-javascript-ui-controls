@@ -1,13 +1,13 @@
 import { Component, Property, NotifyPropertyChanges, Internationalization, SanitizeHtmlHelper } from '@syncfusion/ej2-base';
 import { ModuleDeclaration, L10n, setValue, isNullOrUndefined, initializeTelemetry } from '@syncfusion/ej2-base';
-import { TapEventArgs, EmitType, ChildProperty } from '@syncfusion/ej2-base';
+import { TapEventArgs, EmitType, ChildProperty, DateFormatOptions } from '@syncfusion/ej2-base';
 import { remove, extend } from '@syncfusion/ej2-base';
 import { INotifyPropertyChanged, Browser, Touch } from '@syncfusion/ej2-base';
 import { Event, EventHandler, Complex, Collection } from '@syncfusion/ej2-base';
-import { findClipRect, showTooltip, ImageOption, removeElement, appendChildElement, withInBounds, getValueXByPoint, getValueYByPoint, applyGradientsToSeries } from '../common/utils/helper';
+import { findClipRect, showTooltip, ImageOption, removeElement, appendChildElement, withInBounds, getValueXByPoint, getValueYByPoint, applyGradientsToSeries, isPointInBreak } from '../common/utils/helper';
 import { textElement, RectOption, createSvg, firstToLowerCase, titlePositionX, PointData, redrawElement, getTextAnchor } from '../common/utils/helper';
 import { appendClipElement, ChartLocation } from '../common/utils/helper';
-import { ChartModel, CrosshairSettingsModel, ZoomSettingsModel, RangeColorSettingModel, ChartWebMcpSettingsModel } from './chart-model';
+import { ChartModel, CrosshairSettingsModel, ZoomSettingsModel, RangeColorSettingModel } from './chart-model';
 import { MarginModel, BorderModel, TooltipSettingsModel, IndexesModel, titleSettingsModel, ChartAreaModel, AccessibilityModel } from '../common/model/base-model';
 import { getSeriesColor, getThemeColor } from '../common/model/theme';
 import { Margin, Border, TooltipSettings, Indexes, ChartArea, titleSettings, Accessibility } from '../common/model/base';
@@ -62,15 +62,20 @@ import { LegendSettings } from '../common/legend/legend';
 import { LegendSettingsModel } from '../common/legend/legend-model';
 import { Legend } from './legend/legend';
 import { Zoom } from './user-interaction/zooming';
+import { Boost } from './boost/boost';
+import { BoostSettings } from './boost/boost-settings';
+import { BoostSettingsModel } from './boost/boost-settings-model';
+import { IBoostStateChangedEventArgs, IBoostFallbackEventArgs } from './boost/boost-interface';
 import { Selection } from './user-interaction/selection';
 import { DataLabel } from './series/data-label';
 import { SeriesLabel } from './series/series-label';
 import { LastValueLabel } from './series/last-value-label';
 import { StripLine } from './axis/strip-line';
+import { AxisBreak } from './axis/axis-break';
 import { MultiLevelLabel } from './axis/multi-level-labels';
 import { BoxAndWhiskerSeries } from './series/box-and-whisker-series';
 import { PolarRadarPanel } from './axis/polar-radar-panel';
-import { StripLineSettingsModel, ToolbarPositionModel, StackLabelSettingsModel } from './model/chart-base-model';
+import { StripLineSettingsModel, AxisBreakSettingsModel, ToolbarPositionModel, StackLabelSettingsModel } from './model/chart-base-model';
 import { Trendline } from './series/chart-series';
 import { Trendlines } from './trend-lines/trend-line';
 import { TechnicalIndicator } from './technical-indicators/technical-indicator';
@@ -85,17 +90,15 @@ import { StochasticIndicator } from './technical-indicators/stochastic-indicator
 import { MacdIndicator } from './technical-indicators/macd-indicator';
 import { RsiIndicator } from './technical-indicators/rsi-indicator';
 import { TechnicalIndicatorModel } from './technical-indicators/technical-indicator-model';
-import { ILegendRenderEventArgs, IAxisLabelRenderEventArgs, ITextRenderEventArgs, IResizeEventArgs } from '../chart/model/chart-interface';
+import { ILegendRenderEventArgs, IAxisLabelRenderEventArgs, IAxisBreakRenderEventArgs, ITextRenderEventArgs, IResizeEventArgs } from '../chart/model/chart-interface';
 import { IAnnotationRenderEventArgs, IAxisMultiLabelRenderEventArgs, IThemeStyle, IScrollEventArgs } from '../chart/model/chart-interface';
 import { IPointRenderEventArgs, ISeriesRenderEventArgs, ISelectionCompleteEventArgs } from '../chart/model/chart-interface';
 import { IDragCompleteEventArgs, ITooltipRenderEventArgs } from '../chart/model/chart-interface';
 import { IZoomCompleteEventArgs, ILoadedEventArgs, IZoomingEventArgs, IAxisLabelClickEventArgs } from '../chart/model/chart-interface';
 import { IMultiLevelLabelClickEventArgs, ILegendClickEventArgs, ISharedTooltipRenderEventArgs } from '../chart/model/chart-interface';
 import { IAnimationCompleteEventArgs, IMouseEventArgs, IPointEventArgs, IBeforeResizeEventArgs } from '../chart/model/chart-interface';
-import { WebMcpTool, WebMcpToolExecuteEventArgs } from '../chart/model/chart-interface';
 import { chartMouseClick, chartDoubleClick, pointClick, pointDoubleClick, axisLabelClick, beforeResize } from '../common/model/constants';
 import { chartMouseDown, chartMouseMove, chartMouseUp, load, pointMove, chartMouseLeave, resized } from '../common/model/constants';
-import { webMcpGetTools, webMcpRegisterTools } from '../common/model/constants';
 import { IPrintEventArgs, IAxisRangeCalculatedEventArgs, IDataEditingEventArgs } from '../chart/model/chart-interface';
 import { ChartAnnotationSettingsModel } from './model/chart-base-model';
 import { ChartAnnotationSettings, StackLabelSettings, ToolbarPosition } from './model/chart-base';
@@ -112,7 +115,7 @@ import { PrintUtils } from '../common/utils/print';
 import { IAfterExportEventArgs, IExportEventArgs, ICrosshairLabelRenderEventArgs } from '../common/model/interface';
 import { createTemplate } from '../common/utils/helper';
 import { createElement } from '@syncfusion/ej2-base';
-import { WebMcpChart } from './integrations/webmcp-chart';
+import { isColumnData, getDataLength } from './utils/column-data';
 
 /**
  * Configures the range color settings in the chart.
@@ -139,35 +142,6 @@ export class RangeColorSetting extends ChildProperty<RangeColorSetting> {
     @Property('')
     public label: string;
 
-}
-
-/**
- * Configures the WebMCP settings for the Chart component.
- */
-export class ChartWebMcpSettings extends ChildProperty<ChartWebMcpSettings> {
-    /**
-     * Specifies the name used as the prefix for registered WebMCP tools.
-     *
-     * @default null
-     */
-    @Property(null)
-    public name: string;
-
-    /**
-     * Specifies the built-in tool names or custom WebMCP tool definitions to register.
-     *
-     * @default null
-     */
-    @Property(null)
-    public tools: string[] | WebMcpTool[];
-
-    /**
-     * Specifies the origins or model contexts allowed to access the registered tools.
-     *
-     * @default null
-     */
-    @Property(null)
-    public exposedTo: string[];
 }
 
 /**
@@ -590,6 +564,18 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
      * `zoomModule` is used to manipulate and add zooming to the chart.
      */
     public zoomModule: Zoom;
+
+    /**
+     * WebGL boost module used to render high volume series.
+     */
+    public boostModule: Boost;
+
+    /**
+     * Indicates whether at least one series of the chart is currently drawn with WebGL.
+     *
+     * @private
+     */
+    public isChartBoosted: boolean = false;
     /**
      * `dataEditingModule` is used to drag and drop of the point.
      */
@@ -610,6 +596,10 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
      * `stripLineModule` is used to manipulate and add strip line to the chart.
      */
     public stripLineModule: StripLine;
+    /**
+     * `axisBreakModule` is used to remove value ranges from an axis and draw the break markers.
+     */
+    public axisBreakModule: AxisBreak;
     /**
      * `multiLevelLabelModule` is used to manipulate and add multi-level labels to the chart.
      */
@@ -678,22 +668,11 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
      */
     public exportModule: Export;
 
-    /** @private */
-    public webMcpChartModule: WebMcpChart;
-
     /**
-     * Specifies whether the WebMCP integration is enabled in the chart.
-     *
-     * @default false
+     * Configures the WebGL Boost module. Inject the `Boost` module to render large data sets with WebGL.
      */
-    @Property(false)
-    public enableWebMcp: boolean;
-
-    /**
-     * Configures the WebMCP tools exposed by the Chart component.
-     */
-    @Complex<ChartWebMcpSettingsModel>({}, ChartWebMcpSettings)
-    public webMcpSettings: ChartWebMcpSettingsModel;
+    @Complex<BoostSettingsModel>({}, BoostSettings)
+    public boostSettings: BoostSettingsModel;
 
     /**
      * Specifies the template to be displayed when the chart has no data.
@@ -1269,12 +1248,20 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
     public beforeResize: EmitType<IBeforeResizeEventArgs>;
 
     /**
-     * Triggers before a WebMCP tool execution begins.
+     * Triggers when the boost state of the chart changes, indicating whether the chart is currently using WebGL rendering for high-volume series.
      *
-     * @event beforeWebMcpToolExecute
+     * @event boostStateChanged
      */
     @Event()
-    public beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
+    public boostStateChanged: EmitType<IBoostStateChangedEventArgs>;
+
+    /**
+     * Triggers when WebGL rendering is not possible and the chart falls back to the default renderer.
+     *
+     * @event boostFallback
+     */
+    @Event()
+    public boostFallback: EmitType<IBoostFallbackEventArgs>;
 
     /**
      * Triggers before the annotation gets rendered. This event allows for modifications of the annotation content and its location before it is rendered on the chart.
@@ -1386,6 +1373,14 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
      */
     @Event()
     public axisLabelRender: EmitType<IAxisLabelRenderEventArgs>;
+
+    /**
+     * Triggers before each axis break is rendered. Setting `cancel` to true skips the break marker, the range stays hidden.
+     *
+     * @event axisBreakRender
+     */
+    @Event()
+    public axisBreakRender: EmitType<IAxisBreakRenderEventArgs>;
     /**
      * Triggers when the x-axis label is clicked.
      *
@@ -2028,11 +2023,6 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
         this.mouseMoveEvent();
 
         this.allowServerDataBinding = true;
-        // Register WebMCP tools after Chart initialization.
-        if (this.enableWebMcp && this.webMcpChartModule) {
-            const settings: ChartWebMcpSettingsModel = this.webMcpSettings || {};
-            this.notify(webMcpRegisterTools, { prefix: settings.name, tools: settings.tools, exposedTo: settings.exposedTo });
-        }
     }
 
     /**
@@ -2075,6 +2065,7 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
 
     public refreshBound(): void {
         this.rotatedDataLabelCollections = [];
+        this.finalizeDropCategories();
         if (!this.enableCanvas) {
             applyGradientsToSeries(this.svgObject, this.enableCanvas, this.visibleSeries, this.element);
         }
@@ -2095,6 +2086,9 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
         this.calculateBounds();
 
         const isAllSeriesEmpty: boolean = this.series.every((s: SeriesModel) => {
+            if (isColumnData(s.dataSource)) {
+                return getDataLength(s.dataSource) === 0;
+            }
             const dataSource: Object[] = s.dataSource as Object[] || [];
             return dataSource.length === 0;
         });
@@ -2110,9 +2104,6 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
         this.renderNoDataTemplate(isAllSeriesEmpty && !isNullOrUndefined(this.noDataTemplate));
         removeElement('chartmeasuretext');
         this.removeSelection();
-        if (this.markerRender) {
-            this.markerRender.mergeXvalues(this.visibleSeries);
-        }
     }
 
     private renderNoDataTemplate(allowTemplate: boolean): void {
@@ -2183,6 +2174,196 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
     }
 
     /**
+     * Removes the categories for which every participating series has a dropped empty point
+     * and re-indexes the remaining categories.
+     *
+     * @returns {boolean} - true when at least one category was removed.
+     * @private
+     */
+    public finalizeDropCategories(): boolean {
+        let anyRemoved: boolean = false;
+        const axes: Axis[] = [];
+        for (const item of this.visibleSeries) {
+            const axis: Axis = (item as Series).xAxis;
+            if (axis && axes.indexOf(axis) === -1) {
+                axes.push(axis);
+            }
+        }
+        for (const axis of axes) {
+            if (this.reconcileDropCategories(axis)) {
+                anyRemoved = true;
+            }
+        }
+        return anyRemoved;
+    }
+
+    private isDroppedPoint(series: Series, point: Points): boolean {
+        if (isNullOrUndefined(point.x)) {
+            return false;
+        }
+
+        return point.isEmpty && series.emptyPointSettings.mode === 'Drop';
+    }
+
+    private reconcileDropCategories(axis: Axis): boolean {
+        if (axis.isDropFinalized || axis.isIndexed || !axis.labels || axis.labels.length === 0 ||
+            (axis.valueType !== 'Category' && axis.valueType !== 'DateTimeCategory') || this.stockChart ||
+            this.chartAreaType === 'PolarRadar') {
+            return false;
+        }
+
+        const participants: Series[] = [];
+        let hasDropped: boolean = false;
+
+        for (const item of axis.series) {
+            if (item.visible && item.category !== 'TrendLine' && item.category !== 'Indicator' &&
+                item.emptyPointSettings && item.emptyPointSettings.mode === 'Drop') {
+                participants.push(item);
+
+                for (const point of item.points) {
+                    if (this.isDroppedPoint(item, point)) {
+                        hasDropped = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        axis.isDropFinalized = true;
+
+        if (!hasDropped) {
+            return false;
+        }
+
+        const originalKeys: string[] = [];
+        const indexLabelKeys: string[] = Object.keys(axis.indexLabels);
+
+        for (const key of indexLabelKeys) {
+            originalKeys[axis.indexLabels[key as string]] = key;
+        }
+
+        const keep: { [key: string]: boolean } = {};
+        const keys: { [key: string]: string[] } = {};
+        const option: DateFormatOptions = { skeleton: 'full', type: 'dateTime' };
+        const dateParser: Function = this.intl.getDateParser(option);
+        const dateFormatter: Function = this.intl.getDateFormat(option);
+
+        for (const item of participants) {
+            keys[item.index] = [];
+
+            for (const point of item.points) {
+                /*
+                * X-null points using xValueMode Gap or Drop do not receive an
+                * xValue from pushCategoryData(). They must not participate in
+                * Y-value Drop category reconciliation.
+                */
+                if (isNullOrUndefined(point.xValue)) {
+                    continue;
+                }
+
+                let key: string;
+
+                if (axis.valueType === 'DateTimeCategory' && point.x instanceof Date) {
+                    key = dateParser(dateFormatter(point.x));
+                } else {
+                    key = originalKeys[point.xValue] !== undefined ?
+                        originalKeys[point.xValue] : axis.labels[point.xValue];
+                }
+
+                if (isNullOrUndefined(key)) {
+                    continue;
+                }
+
+                keys[item.index][point.index] = key;
+
+                /*
+                * A category is retained when at least one corresponding point
+                * is not a genuine Y-empty point using Y-value mode Drop.
+                */
+                if (!this.isDroppedPoint(item, point)) {
+                    keep[key as string] = true;
+                }
+            }
+        }
+
+        const newLabels: string[] = [];
+        const newIndex: { [key: string]: number } = {};
+
+        for (let i: number = 0; i < axis.labels.length; i++) {
+            const label: string = axis.labels[i as number];
+            const key: string = originalKeys[i as number] !== undefined ? originalKeys[i as number] : label;
+
+            if (keep[key as string] === true) {
+                newIndex[key as string] = newLabels.length;
+                newLabels.push(label);
+            }
+        }
+
+        if (newLabels.length === axis.labels.length) {
+            return false;
+        }
+
+        axis.labels = newLabels;
+        axis.indexLabels = newIndex;
+
+        for (const item of participants) {
+            item.xMin = Infinity;
+            item.xMax = -Infinity;
+            item.xData = [];
+
+            for (const point of item.points) {
+                /*
+                * No category was assigned for an X-null point using X-value
+                * Gap or Drop, so the point must remain excluded.
+                */
+                if (isNullOrUndefined(point.xValue)) {
+                    continue;
+                }
+
+                const key: string = keys[item.index][point.index];
+
+                if (isNullOrUndefined(key)) {
+                    continue;
+                }
+
+                const idx: number = newIndex[key as string];
+
+                /*
+                * The category was removed because all corresponding points were
+                * dropped by the Y-value mode. Do not move the point to another
+                * category, especially the final category.
+                */
+                if (isNullOrUndefined(idx)) {
+                    point.xValue = undefined;
+                    continue;
+                }
+
+                point.xValue = idx;
+                item.xData[point.index] = idx;
+                item.xMin = Math.min(item.xMin, idx);
+                item.xMax = Math.max(item.xMax, idx);
+            }
+
+            if (item.xMin === Infinity) {
+                item.xMin = 0;
+                item.xMax = 0;
+            }
+
+            item.updateSplineValue();
+        }
+
+        for (const item of participants) {
+            this.refreshTechnicalIndicator(item);
+
+            for (const trendline of item.trendlines) {
+                (trendline as Trendline).setDataSource(item, this);
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * To calcualte the stack values.
      *
      * @returns {void}
@@ -2195,6 +2376,7 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
             series = <Series>this.visibleSeries[i as number];
             if (series.visible) {
                 series.position = series.rectCount = undefined;
+                series.dropSlots = undefined;
             }
             if (((series.type.indexOf('Stacking') !== -1) || (series.drawType.indexOf('Stacking') !== -1
                 && this.chartAreaType === 'PolarRadar')) && !isCalculateStacking) {
@@ -2299,7 +2481,7 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
         if (!this.redraw) {
             if (!this.stockChart) {
                 this.element.appendChild(this.svgObject);
-            } else  {
+            } else {
                 if (!getElement(this.stockChart.chartObject.id)) {
                     this.stockChart.mainObject.appendChild(this.svgObject);
                 }
@@ -2448,6 +2630,9 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
             // To clip the series rect for canvas
             (this.renderer as CanvasRenderer).canvasClip(this.chartAxisLayoutPanel.seriesClipRect);
         }
+        if (this.boostModule) {
+            this.boostModule.beginFrame();
+        }
         for (const item of this.visibleSeries) {
             if (item.category === 'TrendLine') {
                 visibility = this.series[item.sourceIndex].trendlines[item.index].visible;
@@ -2467,17 +2652,32 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
                     // To render scatter and bubble series in canvas
                     this.renderCanvasSeries();
                 }
-                item.renderSeries(this);
+                if (this.boostModule && item.category === 'Indicator') { this.boostModule.prepareIndicator(item); }
+                if (this.boostModule && this.boostModule.isBoosted(item)) {
+                    this.boostModule.renderSeries(item);
+                } else {
+                    item.renderSeries(this);
+                }
             }
             else if (item.isLegendClicked && (item.type.indexOf('StackingArea') > -1 || item.type.indexOf('StackingBar') > -1 || item.type.indexOf('StackingColumn') > -1)) {
                 findClipRect(item, this.enableCanvas);
                 item.renderSeries(this);
             }
         }
+        if (this.boostModule) {
+            this.boostModule.endFrame();
+        }
+        if (this.axisBreakModule && !this.enableCanvas) {
+            this.axisBreakModule.render();
+        }
         for (const item of this.visibleSeries) {
             if (item.labelSettings.visible && this.seriesLabelModule) {
                 this.seriesLabelModule.render(item, this, item.labelSettings);
             }
+        }
+        if (this.boostModule && this.isChartBoosted && !this.enableCanvas && this.seriesLabelElements && this.seriesElements
+            && this.seriesLabelElements.parentNode !== this.seriesElements) {
+            this.seriesElements.appendChild(this.seriesLabelElements);
         }
         // Smart Labels (enableSmartLabels) Pass 2: runs once every series, marker and series element
         // on the chart has finished rendering (the loops above), independent of and after the
@@ -2674,14 +2874,17 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
 
     private initializeDataModule(series: SeriesBase): void {
         series.xData = []; series.yData = [];
+        series.invalidatePointCaches();
         let dataSource: Object | DataManager;
-        const isAngular: string = 'isAngular';
-        if (this[isAngular as string]) {
+        const isAngular2: string = 'isAngular';
+        if (this[isAngular2 as string]) {
             dataSource = Object.keys(series.dataSource).length ? series.dataSource : this.dataSource;
         } else {
             dataSource = series.dataSource || this.dataSource;
         }
-        series.dataModule = new Data(dataSource, series.query);
+        // DataManager treats a plain object as its options and adds properties to it, so a column data source
+        // is never passed to it; columns are read directly by the series.
+        series.dataModule = new Data(isColumnData(dataSource) ? [] : dataSource, series.query);
         series.points = [];
         (series as TechnicalIndicator).refreshDataManager(this);
     }
@@ -3423,18 +3626,6 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
     }
 
     /**
-     * Returns the WebMCP tool schemas available for this chart.
-     *
-     * @param {string[]} toolNames - Optional tool-name allowlist.
-     * @returns {WebMcpTool[]} WebMCP tool schemas.
-     */
-    public getWebMcpTools(toolNames?: string[]): WebMcpTool[] {
-        const args: { toolNames?: string[], tools?: WebMcpTool[] } = { toolNames };
-        this.notify(webMcpGetTools, args);
-        return args.tools || [];
-    }
-
-    /**
      * Gets the properties to be maintained in the persisted state.
      *
      * @private
@@ -3589,8 +3780,9 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
      * @private
      */
     private setMouseXY(pageX: number, pageY: number): void {
-        if (getElement(this.svgId)) {
-            const svgRect: ClientRect = getElement(this.svgId).getBoundingClientRect();
+        const svgElement: Element = getElement(this.svgId);
+        if (svgElement) {
+            const svgRect: ClientRect = svgElement.getBoundingClientRect();
             const rect: ClientRect = this.element.getBoundingClientRect();
             this.scaleX = svgRect.width / this.availableSize.width;
             this.scaleY = svgRect.height / this.availableSize.height;
@@ -3973,6 +4165,8 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
                     if (symbolGroup && symbolGroup.childElementCount > 0) {
                         this.currentPointIndex = this.getActualIndex(this.currentPointIndex,
                                                                      symbolGroup.childElementCount - 1);
+                        this.currentPointIndex = this.skipBreakPoints(this.currentPointIndex, e.code === 'ArrowDown' ? -1 : 1,
+                                                                      symbolGroup.childElementCount - 1);
                         currentPoint = getElement(this.element.id + '_Series_' + this.currentSeriesIndex + '_Point_' +
                             this.currentPointIndex + '_Symbol') || (e.target as Element);
                     } else {
@@ -3984,6 +4178,8 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
                     if (seriesGroup && seriesGroup.childElementCount > 0) {
                         this.currentPointIndex = this.getActualIndex(this.currentPointIndex,
                                                                      seriesGroup.childElementCount - 1);
+                        this.currentPointIndex = this.skipBreakPoints(this.currentPointIndex, e.code === 'ArrowDown' ? -1 : 1,
+                                                                      seriesGroup.childElementCount - 1);
                         currentPoint = getElement(this.element.id + '_Series_' + this.currentSeriesIndex + '_Point_' +
                             this.currentPointIndex) || (e.target as Element);
                     } else {
@@ -4033,6 +4229,29 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
         if (currentElement) {
             currentElement.setAttribute('tabindex', '0');
         }
+    }
+
+    /**
+     * Moves the focused point index past points whose anchor lies inside an axis break. Does nothing without breaks.
+     *
+     * @param {number} index - The current point index.
+     * @param {number} step - The direction of the keyboard navigation, 1 or -1.
+     * @param {number} lastIndex - The last valid point index.
+     * @returns {number} - The index of the next point outside the breaks.
+     */
+    private skipBreakPoints(index: number, step: number, lastIndex: number): number {
+        const series: Series = this.visibleSeries[this.currentSeriesIndex];
+        if (!this.axisBreakModule || !series || !series.points.length) {
+            return index;
+        }
+        for (let count: number = 0; count <= lastIndex; count++) {
+            const point: Points = series.points[index as number];
+            if (!point || !isPointInBreak(point, series)) {
+                return index;
+            }
+            index = this.getActualIndex(index + step, lastIndex + 1);
+        }
+        return index;
     }
 
     private getActualIndex(index: number, totalLength: number): number {
@@ -4538,7 +4757,9 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
             ZoomOut: 'Zoom out',
             Pan: 'Pan',
             Reset: 'Reset',
-            ResetZoom: 'Reset Zoom'
+            ResetZoom: 'Reset Zoom',
+            AxisBreak: 'Axis break from {start} to {end}',
+            RepeatingAxisBreak: 'Repeating axis break every {repeatEvery} from {start}'
         };
     }
 
@@ -4551,6 +4772,12 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
     private setTheme(): void {
         /** Set theme */
         this.themeStyle = getThemeColor(this.theme, this.enableCanvas, this);
+    }
+
+    private isBoostInjected(): boolean {
+        const injected: Function[] = (this as unknown as { injectedModules: Function[] }).injectedModules || [];
+        return injected.some((module: Function) => !!module && !!module.prototype
+            && typeof module.prototype.getModuleName === 'function' && module.prototype.getModuleName() === 'Boost');
     }
 
     /**
@@ -4569,16 +4796,15 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
         let seriesLabelEnable: boolean = false;
         let lastValueLabelEnable: boolean = false;
         this.chartAreaType = (series.length > 0 && (series[0].type === 'Polar' || series[0].type === 'Radar')) ? 'PolarRadar' : 'Cartesian';
-        if (this.enableWebMcp) {
-            modules.push({
-                member: 'webMcpChart',
-                args: [this],
-                name: 'WebMcpChart'
-            });
-        }
         if (this.tooltip.enable) {
             modules.push({
                 member: 'Tooltip',
+                args: [this]
+            });
+        }
+        if (this.boostSettings.enable && !this.stockChart && !this.enableCanvas && this.isBoostInjected()) {
+            modules.push({
+                member: 'Boost',
                 args: [this]
             });
         }
@@ -4715,7 +4941,9 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
         let striplineEnabled: boolean = false;
         let dateTimeCategoryEnabled: boolean = false;
         let multiLevelEnabled: boolean = false;
+        let axisBreakEnabled: boolean = false;
         for (const axis of axisCollections) {
+            axisBreakEnabled = this.findAxisBreakVisibility(axis.breaks) || axisBreakEnabled;
             datetimeEnabled = axis.valueType === 'DateTime' || datetimeEnabled;
             categoryEnabled = axis.valueType === 'Category' || categoryEnabled;
             logarithmicEnabled = axis.valueType === 'Logarithmic' || logarithmicEnabled;
@@ -4747,6 +4975,12 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
         if (striplineEnabled) {
             modules.push({
                 member: 'StripLine',
+                args: [this]
+            });
+        }
+        if (axisBreakEnabled) {
+            modules.push({
+                member: 'AxisBreak',
                 args: [this]
             });
         }
@@ -4853,6 +5087,17 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
         }
     }
 
+    private findAxisBreakVisibility(breaks: AxisBreakSettingsModel[]): boolean {
+        if (breaks) {
+            for (const item of breaks) {
+                if (item.enable) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private findStriplineVisibility(striplines: StripLineSettingsModel[]): boolean {
         let visible: boolean = false;
         for (const stripline of striplines) {
@@ -4880,6 +5125,7 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
             return null;
         }
         removeElement(this.element.id + '_Secondary_Element');
+        removeElement(this.element.id + '_Zooming_Overlay');
         if ((this as any).isReact) { this.clearTemplate(); }
         let removeLength: number = 0;
         if (this.zoomModule && this.zoomModule.pinchTarget) {
@@ -4951,6 +5197,9 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
      * @private
      */
     private getVisibleSeries(visibleSeries: Series[], index: number): Series {
+        if (!visibleSeries) {
+            return null;
+        }
         for (const series of visibleSeries) {
             if (index === series.index) {
                 return series;
@@ -5261,7 +5510,10 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
                             series.legendShape || series.emptyPointSettings || series.opacity ||
                             series.columnWidth || series.columnSpacing || series.opacity || series.dashArray ||
                             series.bearFillColor || series.bullFillColor)) {
-                            extend(this.getVisibleSeries(this.visibleSeries, i), series, null, true);
+                            const visibleSeries: Series = this.getVisibleSeries(this.visibleSeries, i);
+                            if (visibleSeries) {
+                                extend(visibleSeries, series, null, true);
+                            }
                             seriesRefresh = true;
                         }
                         if (!seriesRefresh && !isNullOrUndefined(series)) {
@@ -5355,6 +5607,7 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
                     this.animateSeries = true; break;
                 case 'enableRtl':
                 case 'showDuplicateLabels':
+                case 'enableSmartLabel':
                 case 'locale':
                 case 'currencyCode':
                     this.refresh();
@@ -5365,22 +5618,6 @@ export class Chart extends Component<HTMLElement> implements INotifyPropertyChan
                         if (this.tooltip.template) {
                             this.tooltipModule.template = this.tooltip.template;
                         }
-                    }
-                    break;
-                case 'enableWebMcp':
-                    if (this.enableWebMcp) {
-                        this.refresh();
-                    } else if (this.webMcpChartModule) {
-                        this.notify(webMcpRegisterTools, {
-                            tools: []
-                        });
-                    }
-                    break;
-
-                case 'webMcpSettings':
-                    if (this.enableWebMcp && this.webMcpChartModule) {
-                        const settings: ChartWebMcpSettingsModel = this.webMcpSettings || {};
-                        this.notify(webMcpRegisterTools, { prefix: settings.name, tools: settings.tools, exposedTo: settings.exposedTo });
                     }
                     break;
                 }
@@ -5441,4 +5678,3 @@ export interface border {
     transform: string;
     d: string;
 }
-

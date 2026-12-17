@@ -7,6 +7,7 @@ import { _PdfCheckFieldState, PdfFormFieldVisibility, _FieldFlag, PdfAnnotationF
 import { PdfPage } from './../pdf-page';
 import { PdfDocument } from './../pdf-document';
 import { _PdfBaseStream, _PdfStream } from './../base-stream';
+import { _TrueTypeMetrics, _TrueTypeReader } from '@syncfusion/ej2-file-utils';
 import { PdfTemplate } from './../graphics/pdf-template';
 import { PdfStringFormat, PdfVerticalAlignment } from './../fonts/pdf-string-format';
 import { PdfGraphics, PdfGraphicsState, _TextRenderingMode, _PdfTransformationMatrix, PdfBrush, PdfPen } from './../graphics/pdf-graphics';
@@ -28,7 +29,6 @@ import { _ICipherParam } from '../security/digital-signature/signature/pdf-inter
 import { _PdfUniqueEncodingElement } from '../security/digital-signature/asn1/unique-encoding-element';
 import { _PdfRsaPublicKeyParam } from '../security/digital-signature/signature/ron-cipher';
 import { initializeTelemetryFeature } from '@syncfusion/ej2-base';
-import { _TrueTypeMetrics, _TrueTypeReader } from '../fonts/ttf-reader';
 /**
  * `PdfField` class represents the base class for form field objects.
  * ```typescript

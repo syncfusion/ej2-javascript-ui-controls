@@ -2,7 +2,7 @@ import { remove, append, Component, EventHandler, KeyboardEventArgs } from '@syn
 import { Menu, MenuEventArgs } from '@syncfusion/ej2-navigations';
 import { BackStageMenu, BackStageMenuModel, BackstageItemClickArgs, BackstageItemModel } from '../models/index';
 import { commonProperties, getIndex, Ribbon, ribbonTooltipData } from '../base/index';
-import { getTemplateFunction, isTooltipPresent, observeElementSize, publishPositiveWidth, SizeObserver  } from '../base/utils';
+import { getTemplateFunction, isTooltipPresent, observeElementSize, publishPositiveWidth, SizeObserver } from '../base/utils';
 import * as constants from '../base/constant';
 import { Button } from '@syncfusion/ej2-buttons';
 import { Popup } from '@syncfusion/ej2-popups';

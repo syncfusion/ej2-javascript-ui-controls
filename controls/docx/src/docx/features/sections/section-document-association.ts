@@ -25,11 +25,12 @@ export function associatePageSetupDocument(
 }
 
 /**
+ * Bridge name kept while call sites migrate off `SectionProperties`.
+ *
  * @param {object} pageSetup - The page setup.
  * @param {WordDocument} document - The document.
  * @returns {void} Nothing is returned.
  * @private
- * Bridge name kept while call sites migrate off `SectionProperties`.
  */
 export function associateSectionPropertiesDocument(
     pageSetup: object,

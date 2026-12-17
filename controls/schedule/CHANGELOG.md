@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## 36.1.28 (2026-12-17)
+
+### Schedule
+
+#### Features
+
+- Added support for undo and redo of appointment add, edit, delete, drag, resize, and clipboard actions, including recurring events. Enable it through the `enable` option of the `undoRedoSettings` property, and define the maximum number of history entries using `historyLimit`. The `UndoRedo` module needs to be injected to use this feature. When `allowKeyboardInteraction` is enabled, use `Ctrl + Z` to undo and `Ctrl + Y` or `Ctrl + Shift + Z` to redo.
+
+- Added support for synchronized Schedulers, allowing multiple Scheduler instances to keep their scroll positions in sync. Use the `scrollChange` event, which provides the current and previous positions, region, settled state, and cause, together with the `getScrollPosition` and `setScrollPosition` methods to mirror scrolling between Schedulers. Use the `scrollToTarget` method to scroll to a date, resource, or event. The `ScrollTracker` module needs to be injected to use this feature.
+
+- Added support for limiting what an appointment drag can change when resources are grouped, using the `eventDragRestriction` property. Set it to `Resource` to move appointments across resources only, `Time` to move them in time only within their own resource, or `None` (default) to allow both.
+
+#### Breaking Changes
+
+- The built-in AI tool support has been removed from the Scheduler. Its AI tools are now provided by the `ScheduleWebMcp` module of the `@syncfusion/ej2-webmcp` package, with permissions, approval and rollback. Removed: the `WebMcpScheduler` module, the `enableWebMcp` and `webMcpSettings` properties, the `beforeWebMcpToolExecute` event, the `getWebMcpTools` method, and the `WebMcpTool`, `WebMcpToolExecuteEventArgs`, `SchedulerWebMcpSettings` and `SchedulerWebMcpSettingsModel` types, including the `webMcpSettings` tag directive for all supported frameworks. To migrate, replace `Schedule.Inject(WebMcpScheduler)` and `enableWebMcp: true` with `WebMcp.Inject(ScheduleWebMcp)` and `WebMcp.register(schedule, options)`, and replace `beforeWebMcpToolExecute` with the `onToolCall` and `onApprove` options of `WebMcp.register`.
+
 ## 35.2.17 (2026-12-08)
 
 ### schedule

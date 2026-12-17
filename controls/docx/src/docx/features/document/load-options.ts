@@ -1,9 +1,10 @@
 import { ResourceLimitOverrides } from '../../core/security/limits';
+import { ImageNodeVisitedEventHandler } from './image-node-visited';
 /**
  * Options for {@link WordDocument.open}, {@link WordDocument.openSync}, and
  * {@link WordDocument.openAsync}.
  *
- * @public
+ * @private
  */
 export interface LoadOptions {
     /**
@@ -22,4 +23,15 @@ export interface LoadOptions {
      * @public
      */
     readonly password?: string;
+    /**
+     * Specifies the handler of the image node visited event, raised for each `<img>` node while HTML is imported. The handler
+     * receives the image address in {@link ImageNodeVisitedEventArgs.uri} and supplies the image bytes in
+     * {@link ImageNodeVisitedEventArgs.imageStream}. When the handler sets no bytes, the image is read the usual way.
+     * Ignored for a document that is not HTML.
+     *
+     * @example
+     * const document = WordDocument.openSync(html, { imageNodeVisited: (sender, args) => { args.imageStream = bytesFor(args.uri); } });
+     * @private
+     */
+    readonly imageNodeVisited?: ImageNodeVisitedEventHandler;
 }

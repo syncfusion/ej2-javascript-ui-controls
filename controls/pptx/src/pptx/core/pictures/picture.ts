@@ -17,7 +17,10 @@ import { DEFAULT_SECURITY_LIMITS, SecurityLimits } from '../security/limits';
 import { OoxmlElement } from '../xml/index';
 import { PictureMediaAccess } from './media-access';
 import { readEmbeddedPartBytes, readExternalLinkTarget } from './media-access';
-import { readPictureBlipIds } from './read-picture';
+import { findPictureBlipFill, readPictureBlipIds } from './read-picture';
+import { PictureImageInfo, readImageInfo } from './image-info';
+import { DML_NS } from '../shapes/constants';
+import { findChild, getAttr } from '../shapes/dom-utils';
 import { Shape, ShapeElementKind, ShapeMaterializer } from '../shapes/shape';
 import { replaceImageDataInternal, ReplaceImageDataOptions } from './retarget-embedded';
 import { HyperlinkView } from '../slideimplementation/slide';
@@ -32,6 +35,21 @@ export interface PictureMutationContext {
     readonly partName?: string;
     readonly limits?: SecurityLimits;
     readonly onMutate?: () => void;
+}
+/**
+ * Source-image crop as fractions of the source size (see {@link Picture.crop}).
+ *
+ * @public
+ */
+export interface PictureCrop {
+    /** Fraction cropped from the left edge. */
+    readonly left: number;
+    /** Fraction cropped from the top edge. */
+    readonly top: number;
+    /** Fraction cropped from the right edge. */
+    readonly right: number;
+    /** Fraction cropped from the bottom edge. */
+    readonly bottom: number;
 }
 /**
  * Read/write view of an embedded or linked picture blip on a `p:pic` shape.
@@ -208,6 +226,54 @@ export class Picture extends Shape {
             return undefined;
         }
         return readEmbeddedPartBytes(this.pictureMedia(), embedId);
+    }
+    /**
+     * Replaces the embedded image with a **new** media part and Internal relationship.
+     *
+     * @throws {Error} When the handle is detached, missing host binding / write access,
+         link-only (no `r:embed`), MIME is disallowed, or the picture is not under the bound host root.
+     * @throws {Error} When package size/count/relationship limits would be exceeded by the new part.
+     * @remarks - Always creates a new `/ppt/media/imageN.{ext}` part (no in-place rewrite, no hash dedupe). - Sets `a:blip/@r:embed` and
+     * removes `r:link` on that blip when present. - Preserves blip effect children, `srcRect` / stretch siblings, `cNvPr/@id`, name, and
+     * `spPr`. - GCs the previous embed (and unused link) relationship/media when refcounts drop to zero — same rules as {@link
+     * ShapeCollection.removePicture}. - Link-only pictures **reject**; never fetches External Targets.
+     * @param {ReplaceImageDataOptions} options - New image octets and allowlisted content type.
+     * @returns {void} Nothing.
+     */
+    /**
+     * Natural pixel size and JPEG EXIF orientation of the embedded image, read from the media part header only.
+     *
+     * @remarks `undefined` when the picture is detached, link-only, the part is missing, or the header is not a readable PNG / JPEG /
+     * GIF. Use `exifOrientation` (and `orientedPixelWidth` / `orientedPixelHeight`) to correct rotation when drawing or sizing: the
+     * package stores the original JPEG bytes and a viewer must apply the orientation itself.
+     * @returns {PictureImageInfo | undefined} The result.
+     */
+    get imageInfo(): PictureImageInfo | undefined {
+        const bytes: Uint8Array | undefined = this.readEmbeddedBytes();
+        return bytes === undefined ? undefined : readImageInfo(bytes);
+    }
+    /**
+     * Direct crop of the source image (`a:blipFill/a:srcRect`) as fractions of the source size (0.1 = 10 percent), read only.
+     *
+     * @remarks `undefined` when the picture has no `a:srcRect` (no crop). Authored values are returned unchanged, so a negative value
+     * (padding) stays negative; absent attributes are `0`. Citation: `dml-main.xsd` `CT_RelativeRect` (`ST_Percentage`, 1/1000 percent).
+     * @returns {PictureCrop | undefined} The result.
+     */
+    get crop(): PictureCrop | undefined {
+        if (this.detached) {
+            return undefined;
+        }
+        const blipFill: OoxmlElement | undefined = findPictureBlipFill(this.pictureElement());
+        const rect: OoxmlElement | undefined = blipFill === undefined ? undefined : findChild(blipFill, DML_NS, 'srcRect');
+        if (rect === undefined) {
+            return undefined;
+        }
+        const read: (name: string) => number = (name: string): number => {
+            const raw: string | undefined = getAttr(rect, '', name);
+            const n: number = raw === undefined ? 0 : Number(raw);
+            return Number.isFinite(n) ? n / 100000 : 0;
+        };
+        return { left: read('l'), top: read('t'), right: read('r'), bottom: read('b') };
     }
     /**
      * Sets or replaces the picture click hyperlink (`p:cNvPr/a:hlinkClick`).

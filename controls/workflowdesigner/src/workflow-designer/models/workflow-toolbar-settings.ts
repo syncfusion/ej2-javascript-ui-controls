@@ -19,9 +19,9 @@ export class WorkflowToolbarSettings extends ChildProperty<WorkflowToolbarSettin
      * The commands always appear in the same order (Execute, Layout, Lock, Undo, Redo, Import, Export),
      * whatever order they are listed in. While a run is in progress, Execute becomes a Stop command.
      *
-     * @default ['Undo', 'Redo', 'Layout', 'Execute', 'Lock', 'Export', 'Import']
+     * @default ['Undo', 'Redo', 'Layout', 'Run', 'ReadOnly', 'Export', 'Import']
      */
-    @Property(['Undo', 'Redo', 'Layout', 'Execute', 'Lock', 'Export', 'Import'])
+    @Property(['Undo', 'Redo', 'Layout', 'Run', 'ReadOnly', 'Export', 'Import'])
     public items: WorkflowToolbarItem[];
 }
 
@@ -41,8 +41,8 @@ export class WorkflowCanvasToolbarSettings extends ChildProperty<WorkflowCanvasT
      * Defines which commands the floating canvas toolbar shows. Commands that are not in this list are
      * not displayed.
      *
-     * @default ['Add', 'StickyNote', 'Select', 'Pan', 'ZoomOut', 'ZoomIn', 'Fit', 'ResetZoom', 'Clear']
+     * @default ['AddStep', 'AddStickyNote', 'Select', 'Pan', 'ZoomOut', 'ZoomIn', 'FitToPage', 'ResetZoom', 'Clear']
      */
-    @Property(['Add', 'StickyNote', 'Select', 'Pan', 'ZoomOut', 'ZoomIn', 'Fit', 'ResetZoom', 'Clear'])
+    @Property(['AddStep', 'AddStickyNote', 'Select', 'Pan', 'ZoomOut', 'ZoomIn', 'FitToPage', 'ResetZoom', 'Clear'])
     public items: WorkflowCanvasToolbarItem[];
 }

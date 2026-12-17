@@ -12,6 +12,8 @@ import { ChatMessage, MemoryStorageAdapter } from './ai-memory-types';
  * Uses namespaced keys to organize memory by workflow, node, and session.
  *
  * Namespace format: `ej2-ai-memory:{workflowId}:{nodeId}:{sessionKey}`
+ *
+ * @private
  */
 export class SessionStorageMemoryAdapter implements MemoryStorageAdapter {
     private static readonly PREFIX: string = 'ej2-ai-memory';
@@ -25,6 +27,7 @@ export class SessionStorageMemoryAdapter implements MemoryStorageAdapter {
      * @param {string} nodeId - The AI node identifier
      * @param {string} sessionKey - The session identifier
      * @returns {string} The full namespaced key
+     * @private
      */
     private static generateKey(workflowId: string, nodeId: string, sessionKey: string): string {
         return `${SessionStorageMemoryAdapter.PREFIX}:${workflowId}:${nodeId}:${sessionKey}`;
@@ -35,6 +38,7 @@ export class SessionStorageMemoryAdapter implements MemoryStorageAdapter {
      *
      * @param {string} workflowId - The workflow identifier
      * @param {string} nodeId - The AI node identifier
+     * @private
      */
     public constructor(
         workflowId: string,
@@ -49,6 +53,7 @@ export class SessionStorageMemoryAdapter implements MemoryStorageAdapter {
      *
      * @param {string} sessionKey - The session identifier
      * @returns {ChatMessage[]} Array of chat messages
+     * @private
      */
     public getMessages(sessionKey: string): ChatMessage[] {
         try {
@@ -77,6 +82,7 @@ export class SessionStorageMemoryAdapter implements MemoryStorageAdapter {
      * Checks whether any session for this workflow and node has stored history.
      *
      * @returns {boolean} Whether saved messages exist for this workflow and node
+     * @private
      */
     public hasStoredMessages(): boolean {
         try {
@@ -103,6 +109,7 @@ export class SessionStorageMemoryAdapter implements MemoryStorageAdapter {
      * @param {string} sessionKey - The session identifier
      * @param {ChatMessage[]} messages - Array of chat messages to store
      * @returns {void}
+     * @private
      */
     public saveMessages(sessionKey: string, messages: ChatMessage[]): void {
         try {
@@ -122,6 +129,7 @@ export class SessionStorageMemoryAdapter implements MemoryStorageAdapter {
      *
      * @param {string} sessionKey - The session identifier
      * @returns {void}
+     * @private
      */
     public clearMessages(sessionKey: string): void {
         try {
@@ -140,6 +148,7 @@ export class SessionStorageMemoryAdapter implements MemoryStorageAdapter {
      * Useful for node deletion or explicit user action.
      *
      * @returns {void}
+     * @private
      */
     public clearAll(): void {
         try {

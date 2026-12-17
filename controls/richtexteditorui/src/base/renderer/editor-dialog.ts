@@ -1,6 +1,6 @@
 import { isNullOrUndefined as isNOU, Browser } from '@syncfusion/ej2-base';
 import { Dialog, AnimationSettingsModel } from '@syncfusion/ej2-popups';
-import { RichTextEditorUI } from '../../richtexteditor-ui';
+import { RichTextEditorUI } from '../../richtexteditor-ui/index';
 import {
     BeforeDialogOpenEventArgs,
     BeforeDialogCloseEventArgs
@@ -55,6 +55,24 @@ export interface EditorDialogModel {
     created?: () => void;
     /** Raised when the dialog is opened. */
     open?: () => void;
+    /** Raised after the dialog has closed. Raised only when `destroyOnClose` is `false`. */
+    close?: () => void;
+    /**
+     * Whether a mousedown outside the dialog closes it. Defaults to `true`.
+     * Set `false` for a dialog the user keeps open while editing, such as Find and Replace.
+     */
+    closeOnOutsideClick?: boolean;
+    /**
+     * Whether the editor selection is saved on open and restored, with focus,
+     * on close. Defaults to `true`. Set `false` when the feature moves the
+     * selection on purpose and manages focus itself.
+     */
+    restoreSelection?: boolean;
+    /**
+     * Whether a completed close destroys the dialog. Defaults to `true`. Set
+     * `false` to reuse one instance across opens; the caller then calls `destroy()`.
+     */
+    destroyOnClose?: boolean;
     /** Raised before the dialog opens. */
     beforeDialogOpen?: (args: BeforeDialogOpenEventArgs) => void;
     /** Raised before the dialog closes. */
@@ -121,6 +139,13 @@ export class EditorDialog {
             };
         }
 
+        // Falls back to dialogSettings.isModal when caller did not set it.
+        const overlayOptions: { isModal: boolean; zIndex: number } =
+            this.parent.getDialogOverlayOptions();
+        const isModal: boolean = (typeof this.model.isModal === 'boolean')
+            ? this.model.isModal
+            : overlayOptions.isModal;
+
         this.dialog = new Dialog({
             target: this.target,
             header: this.model.header,
@@ -130,7 +155,7 @@ export class EditorDialog {
             position: dialogPosition,
             visible: false,
             showCloseIcon: true,
-            isModal: this.model.isModal,
+            isModal: isModal,
             allowDragging: this.model.allowDragging,
             buttons: this.model.buttons,
             animationSettings: this.model.animationSettings,
@@ -140,12 +165,19 @@ export class EditorDialog {
             beforeOpen: this.beforeDialogOpen.bind(this),
             beforeClose: this.beforeDialogClose.bind(this),
             overlayClick: this.onOverlayClick.bind(this),
-            open: this.model.open
+            open: this.model.open,
+            close: this.model.close
         });
         this.dialog.isStringTemplate = true;
         this.dialog.appendTo(dialogRoot);
         (this.dialog.element as HTMLElement).style.maxHeight = 'inherit';
+        // Drive dialog zIndex from dialogSettings.zIndex; Syncfusion Dialog
+        // keeps the overlay one level below automatically.
+        this.dialog.zIndex = overlayOptions.zIndex;
         this.element = this.dialog.element;
+        if (this.model.closeOnOutsideClick === false) {
+            return;
+        }
         this.clickHandler = this.onDocumentClick.bind(this);
         if (this.parent && this.parent.inputElement) {
             this.parent.inputElement.ownerDocument.addEventListener('mousedown', this.clickHandler);
@@ -225,7 +257,7 @@ export class EditorDialog {
      * @returns {void}
      */
     private beforeDialogOpen(args: BeforeDialogOpenEventArgs): void {
-        if (this.parent && this.parent.baseEditorCore) {
+        if (this.model.restoreSelection !== false && this.parent && this.parent.baseEditorCore) {
             this.saveSelection = this.parent.baseEditorCore.saveSelection();
         }
         args.source = this.model.source;
@@ -245,17 +277,29 @@ export class EditorDialog {
     private beforeDialogClose(args: BeforeDialogCloseEventArgs): void {
         // Stamp the same source as the open event so close handlers can
         // branch identically.
+        // Read the settings first: the caller's callback can destroy this
+        // dialog, which clears `model`.
+        const restore: boolean = this.model.restoreSelection !== false;
+        const reuse: boolean = this.model.destroyOnClose === false;
         this.parent.beginInternalFocusTransition();
         (args as { source?: string }).source = this.model.source;
         if (typeof this.model.beforeDialogClose === 'function') {
             this.model.beforeDialogClose(args);
         }
         this.parent.endInternalFocusTransition();
-        if (!args.cancel && this.parent && this.parent.inputElement) {
+        if (args.cancel) {
+            // A cancelled close keeps the dialog open; do not tear it down.
+            return;
+        }
+        if (restore && this.parent && this.parent.inputElement) {
             this.parent.inputElement.focus({ preventScroll: true });
         }
+        if (reuse) {
+            // The caller reuses this instance; `close` runs once the dialog is hidden.
+            return;
+        }
         this.destroy();
-        if (this.parent && this.parent.baseEditorCore) {
+        if (restore && this.parent && this.parent.baseEditorCore) {
             this.parent.baseEditorCore.restoreSelection(this.saveSelection);
         }
     }
@@ -306,4 +350,33 @@ export class EditorDialog {
         this.model = null;
         this.isDestroyed = true;
     }
+}
+
+/**
+ * Wraps a feature dialog model so the editor's public `beforeDialogOpen` and
+ * `beforeDialogClose` events run first. The app can cancel either one; the
+ * feature callback still runs and sees `args.cancel`, so it can skip its work.
+ * `EditorDialog` itself stays a generic sub component that raises no editor events.
+ *
+ * @param {RichTextEditorUI} editor - Editor that owns the dialog.
+ * @param {EditorDialogModel} model - Feature dialog model.
+ * @returns {EditorDialogModel} The same model with wrapped callbacks.
+ * @hidden
+ */
+export function withEditorDialogEvents(editor: RichTextEditorUI, model: EditorDialogModel): EditorDialogModel {
+    const open: ((args: BeforeDialogOpenEventArgs) => void) | undefined = model.beforeDialogOpen;
+    const close: ((args: BeforeDialogCloseEventArgs) => void) | undefined = model.beforeDialogClose;
+    model.beforeDialogOpen = (args: BeforeDialogOpenEventArgs): void => {
+        editor.trigger('beforeDialogOpen', args);
+        if (!args.cancel && open) {
+            open(args);
+        }
+    };
+    model.beforeDialogClose = (args: BeforeDialogCloseEventArgs): void => {
+        editor.trigger('beforeDialogClose', args);
+        if (close) {
+            close(args);
+        }
+    };
+    return model;
 }

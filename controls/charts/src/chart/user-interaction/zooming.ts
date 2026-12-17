@@ -1,6 +1,6 @@
 import { Chart } from '../chart';
 import { EventHandler, Browser, createElement, isNullOrUndefined, initializeTelemetryFeature } from '@syncfusion/ej2-base';
-import { getRectLocation, minMax, getElement, ChartLocation, RectOption } from '../../common/utils/helper';
+import { getRectLocation, minMax, getElement, ChartLocation, RectOption, breakCoefficientToValue } from '../../common/utils/helper';
 import { Rect, measureText, SvgRenderer, CanvasRenderer } from '@syncfusion/ej2-svg-base';
 import { Axis } from '../axis/axis';
 import { Toolkit } from './zooming-toolkit';
@@ -52,6 +52,8 @@ export class Zoom {
     public isIOS: boolean;
     /** @private */
     public performedUI: boolean;
+    private lastWheelRedrawEnd: number = 0;
+    private lastWheelRedrawDuration: number = 0;
     private zoomkitOpacity: number;
     private wheelEvent: string;
     private cancelEvent: string;
@@ -186,10 +188,21 @@ export class Zoom {
             };
             currentScale = Math.max(1 / minMax(axis.zoomFactor, 0, 1), 1);
             if (axis.orientation === 'Horizontal') {
-                offset = (xDifference !== 0 ? xDifference : (chart.previousMouseMoveX - chart.mouseX)) / axis.rect.width / currentScale;
+                offset = (xDifference !== 0 ? xDifference : (chart.previousMouseMoveX - chart.mouseX)) / axis.rect.width;
+                if (axis.resolvedBreaks && axis.resolvedBreaks.length) {
+                    // Pixels are not proportional to values on a broken axis: pan by the change of the value under the pointer.
+                    const now: number = minMax((chart.mouseX - axis.rect.x) / axis.rect.width, 0, 1);
+                    offset = this.breakFraction(minMax(now + offset, 0, 1), axis) - this.breakFraction(now, axis);
+                }
+                offset = offset / currentScale;
                 argsData.currentZoomPosition = minMax(axis.zoomPosition + offset, 0, (1 - axis.zoomFactor));
             } else {
-                offset = (yDifference !== 0 ? yDifference : (chart.previousMouseMoveY - chart.mouseY)) / axis.rect.height / currentScale;
+                offset = (yDifference !== 0 ? yDifference : (chart.previousMouseMoveY - chart.mouseY)) / axis.rect.height;
+                if (axis.resolvedBreaks && axis.resolvedBreaks.length) {
+                    const now: number = minMax(1 - (chart.mouseY - axis.rect.y) / axis.rect.height, 0, 1);
+                    offset = this.breakFraction(now, axis) - this.breakFraction(minMax(now - offset, 0, 1), axis);
+                }
+                offset = offset / currentScale;
                 argsData.currentZoomPosition = minMax(axis.zoomPosition - offset, 0, (1 - axis.zoomFactor));
             }
             if (!argsData.cancel) {
@@ -340,6 +353,20 @@ export class Zoom {
     }
 
     // Rectangular zoom calculated here performed here
+    /**
+     * Converts a pixel fraction of a broken axis (in drawing direction) to the fraction of the visible value range.
+     *
+     * @param {number} fraction - The pixel fraction.
+     * @param {Axis} axis - The axis.
+     * @returns {number} - The value fraction.
+     */
+    private breakFraction(fraction: number, axis: Axis): number {
+        const range: VisibleRangeModel = axis.visibleRange;
+        const value: number = breakCoefficientToValue(axis.isAxisInverse ? 1 - fraction : fraction, axis);
+        const result: number = (value - range.min) / range.delta;
+        return axis.isAxisInverse ? 1 - result : result;
+    }
+
     private doZoom(chart: Chart, axes: AxisModel[], bounds: Rect): void {
         const zoomRect: Rect = this.zoomingRect;
         const mode: ZoomMode = this.zooming.mode;
@@ -355,7 +382,19 @@ export class Zoom {
                 currentZoomPosition: axis.zoomPosition,
                 previousVisibleRange: axis.visibleRange, currentVisibleRange: null
             };
-            if (axis.orientation === 'Horizontal') {
+            if (axis.resolvedBreaks && axis.resolvedBreaks.length) {
+                if (axis.orientation === 'Horizontal' ? mode !== 'Y' : mode !== 'X') {
+                    // Pixels are not proportional to values on a broken axis, so the selection is converted to value fractions.
+                    const horizontal: boolean = axis.orientation === 'Horizontal';
+                    const from: number = horizontal ? (zoomRect.x - bounds.x) / bounds.width :
+                        1 - (zoomRect.height + (zoomRect.y - bounds.y)) / bounds.height;
+                    const to: number = from + (horizontal ? zoomRect.width / bounds.width : zoomRect.height / bounds.height);
+                    const first: number = this.breakFraction(from, axis);
+                    const second: number = this.breakFraction(to, axis);
+                    argsData.currentZoomPosition += Math.min(first, second) * axis.zoomFactor;
+                    argsData.currentZoomFactor *= Math.abs(second - first);
+                }
+            } else if (axis.orientation === 'Horizontal') {
                 if (mode !== 'Y') {
                     argsData.currentZoomPosition += Math.abs((zoomRect.x - bounds.x) / (bounds.width)) * axis.zoomFactor;
                     argsData.currentZoomFactor *= (zoomRect.width / bounds.width);
@@ -470,6 +509,10 @@ export class Zoom {
                 if (cumulative >= 1) {
                     origin = axis.orientation === 'Horizontal' ? mouseX / axis.rect.width : 1 - (mouseY / axis.rect.height);
                     origin = origin > 1 ? 1 : origin < 0 ? 0 : origin;
+                    if (axis.resolvedBreaks && axis.resolvedBreaks.length) {
+                        // Keep the value under the pointer fixed: convert the pixel fraction to a value fraction.
+                        origin = minMax(this.breakFraction(origin, axis), 0, 1);
+                    }
                     zoomFactor = (cumulative === 1) ? 1 : minMax((direction > 0 ? 0.9 : 1.1) / cumulative, 0, 1);
                     zoomPosition = (cumulative === 1) ? 0 : axis.zoomPosition + ((axis.zoomFactor - zoomFactor) * origin);
                     if (axis.zoomPosition !== zoomPosition || axis.zoomFactor !== zoomFactor) {
@@ -594,7 +637,17 @@ export class Zoom {
                     currentZoomPosition: currentZP, previousVisibleRange: axis.visibleRange,
                     currentVisibleRange: null
                 };
-                if (axis.orientation === 'Horizontal') {
+                if (axis.resolvedBreaks && axis.resolvedBreaks.length) {
+                    // Map the pinch rectangle through the break-aware layout instead of a linear pixel scale.
+                    const zoomRange: IZoomAxisRange = this.zoomAxes[index as number];
+                    const horizontal: boolean = axis.orientation === 'Horizontal';
+                    const length: number = horizontal ? axis.rect.width : axis.rect.height;
+                    const first: number = horizontal ? (pinchRect.x - this.offset.x) / length :
+                        1 - (pinchRect.y + pinchRect.height - this.offset.y) / length;
+                    const last: number = first + (horizontal ? pinchRect.width : pinchRect.height) / length;
+                    rangeMin = zoomRange.min + this.breakFraction(minMax(first, 0, 1), axis) * zoomRange.delta;
+                    rangeMax = zoomRange.min + this.breakFraction(minMax(last, 0, 1), axis) * zoomRange.delta;
+                } else if (axis.orientation === 'Horizontal') {
                     value = pinchRect.x - this.offset.x;
                     axisTrans = axis.rect.width / this.zoomAxes[index as number].delta;
                     rangeMin = value / axisTrans + this.zoomAxes[index as number].min;
@@ -656,10 +709,10 @@ export class Zoom {
                     ',' + (transY + (isPinch ? (scaleY * yAxisLoc) : yAxisLoc)) + ')';
                 translate = (scaleX || scaleY) ? translate + ' scale(' + scaleX + ' ' + scaleY + ')' : translate;
                 if (value.visible) {
-                    if (value.category === 'Indicator') {
+                    if (value.category === 'Indicator' && value.seriesElement) {
                         (value.seriesElement.parentNode as HTMLInputElement).setAttribute('transform', translate);
                     } else {
-                        if (!chart.enableCanvas) {
+                        if (!chart.enableCanvas && value.seriesElement) {
                             value.seriesElement.setAttribute('transform', translate);
                         }
                     }
@@ -672,6 +725,8 @@ export class Zoom {
                     }
                     if (value.textElement) {
                         value.textElement.setAttribute('visibility', 'hidden');
+                    }
+                    if (value.shapeElement) {
                         value.shapeElement.setAttribute('visibility', 'hidden');
                     }
                     if (element) {
@@ -772,7 +827,7 @@ export class Zoom {
         });
         this.toolkitElements.appendChild(defElement);
         const zoomFillColor: string = this.chart.theme === 'Tailwind3' ? '#F9FAFB' : this.chart.theme === 'Fluent' ? '#F3F2F1' :
-            (this.chart.theme === 'Material3' ? '#FFFFFF' : this.chart.theme === 'Material3Dark' ? '#1C1B1F' : this.chart.theme === 'Fluent2' ? '#F5F5F5' : this.chart.theme === 'Fluent2Dark' ? '#141414' : chart.theme === 'Fluent2HighContrast' ?  '#000000' : chart.theme === 'Bootstrap5' ? '#E9ECEF' : chart.theme === 'Bootstrap5Dark' ? '#343A40' : (chart.theme === 'Tailwind3Dark' && !this.isDevice ) ? '#1D2432' : this.chart.theme === 'Tailwind' ? '#F3F4F6' : '#fafafa');
+            (this.chart.theme === 'Material3' ? '#FFFFFF' : this.chart.theme === 'Material3Dark' ? '#1C1B1F' : this.chart.theme === 'Fluent2' ? '#F5F5F5' : this.chart.theme === 'Fluent2Dark' ? '#141414' : chart.theme === 'Fluent2HighContrast' ?  '#000000' : chart.theme.indexOf('Bootstrap5') > -1 ? (chart.theme.indexOf('Dark') > -1 ? '#343A40' : '#E9ECEF') : (chart.theme === 'Tailwind3Dark' && !this.isDevice ) ? '#1D2432' : this.chart.theme === 'Tailwind' ? '#F3F4F6' : '#fafafa');
         this.toolkitElements.appendChild(render.drawRectangle(new RectOption(
             this.elementId + '_Zooming_Rect', zoomFillColor, { color: 'transparent', width: 1 },
             1, new Rect(0, 0, width, (height + (spacing * 2))), this.chart.theme.indexOf('Bootstrap5') > -1 ? 1 : 4, this.chart.theme.indexOf('Bootstrap5') > -1 ? 1 : 4
@@ -789,7 +844,7 @@ export class Zoom {
         }
         else if (this.chart.theme === 'Material3' || this.chart.theme === 'Material3Dark' || this.chart.theme === 'Fluent2' || this.chart.theme === 'Fluent2Dark' || this.chart.theme.indexOf('Bootstrap5') > -1) {
             outerElement.setAttribute('filter', 'drop-shadow(0px 1px 3px rgba(0, 0, 0, 0.15)) drop-shadow(0px 1px 2px rgba(0, 0, 0, 0.3))');
-            outerElement.setAttribute('fill', this.chart.theme === 'Material3' ? '#FFFFFF' : this.chart.theme === 'Fluent2' ? '#F5F5F5' : this.chart.theme === 'Bootstrap5' ? '#E9ECEF' : this.chart.theme === 'Bootstrap5Dark' ? '#343A40' : '#1C1B1F');
+            outerElement.setAttribute('fill', this.chart.theme === 'Material3' ? '#FFFFFF' : this.chart.theme === 'Fluent2' ? '#F5F5F5' : this.chart.theme.indexOf('Bootstrap5') > -1 ? (this.chart.theme.indexOf('Dark') > -1 ? '#343A40' : '#E9ECEF') : '#1C1B1F');
             outerElement.setAttribute('rx', this.chart.theme.indexOf('Bootstrap5') > -1 ? '1px' : '4px');
             outerElement.setAttribute('ry', this.chart.theme.indexOf('Bootstrap5') > -1 ? '1px' : '4px');
             outerElement.setAttribute('opacity', '1');
@@ -835,7 +890,13 @@ export class Zoom {
             zoomDiv.appendChild(svg);
             document.getElementById(this.elementId + '_Secondary_Element').appendChild(zoomDiv);
         } else {
-            chart.svgObject.appendChild(this.toolkitElements);
+            const overlay: Element = chart.boostModule ? chart.boostModule.getOverlay() : null;
+            if (overlay) {
+                this.toolkitElements.setAttribute('pointer-events', 'auto');
+                overlay.appendChild(this.toolkitElements);
+            } else {
+                chart.svgObject.appendChild(this.toolkitElements);
+            }
         }
         if (!this.isDevice) {
             EventHandler.add(this.toolkitElements, 'mousemove touchstart', this.zoomToolkitMove, this);
@@ -969,7 +1030,16 @@ export class Zoom {
         if (this.zooming.enableMouseWheelZooming &&
             withInBounds(mouseX, mouseY, chart.chartAxisLayoutPanel.seriesClipRect)) {
             e.preventDefault();
+            // PERF: with very large data, a redraw can take longer than the interval between wheel events, so
+            // events pile up in the queue and the page appears hung. Drop the events that were raised while the
+            // previous (slow) redraw was blocking the main thread; the latest events still get processed.
+            if (chart.stockChart && this.lastWheelRedrawDuration > 100 && e.timeStamp < this.lastWheelRedrawEnd) {
+                return false;
+            }
+            const startTime: number = performance.now();
             this.performMouseWheelZooming(e, mouseX, mouseY, chart, chart.axisCollections);
+            this.lastWheelRedrawEnd = performance.now();
+            this.lastWheelRedrawDuration = this.lastWheelRedrawEnd - startTime;
         }
         return false;
     }

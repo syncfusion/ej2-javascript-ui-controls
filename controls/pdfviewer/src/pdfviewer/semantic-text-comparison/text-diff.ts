@@ -1,4 +1,4 @@
-import { PdfViewerBase, PdfViewer, TextComparisonOptions, SemanticTextCompareResult } from '../index';
+import { PdfViewerBase, PdfViewer, TextComparisonOptions, SemanticTextCompareResult, IAnnotationItem, ITextMarkupAnnotation } from '../index';
 import { TextDiffAnalyzer } from './text-diff-analyzer';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
 
@@ -138,16 +138,17 @@ export class SemanticTextComparison {
      * @returns {Promise<void>} Promise that resolves when removal is complete
      */
     private async removeSemanticAnnotations(viewer: PdfViewer): Promise<void> {
-        if (!viewer || !viewer.annotationModule || !viewer.annotationCollection) {
+        if (!viewer || !viewer.annotationModule || !viewer.annotations) {
             return;
         }
         const annotationsToDelete: string[] = [];
         // Iterate through all annotations in annotationCollection
-        const collections: any[] = viewer.annotationCollection;
+        const collections: IAnnotationItem[] = viewer.annotations;
         if (collections && collections.length > 0) {
-            collections.forEach((annotation: any) => {
+            collections.forEach((annotation: IAnnotationItem) => {
                 // Check if annotation has isSemanticTextComparison flag
-                if (annotation && annotation.customData && annotation.customData.isSemanticTextComparison) {
+                if (annotation && (annotation as ITextMarkupAnnotation).customData &&
+                    ((annotation as ITextMarkupAnnotation).customData as { isSemanticTextComparison?: boolean }).isSemanticTextComparison) {
                     annotationsToDelete.push(annotation.annotationId);
                 }
             });

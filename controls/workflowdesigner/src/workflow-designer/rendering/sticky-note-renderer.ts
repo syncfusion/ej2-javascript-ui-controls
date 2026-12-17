@@ -12,6 +12,10 @@ const MIN_STICKY_NOTE_HEIGHT: number = 80;
 const DEFAULT_STICKY_NOTE_FILL: string = '#fff4b8';
 const DEFAULT_STICKY_NOTE_STROKE: string = '#ffffff00';
 const DEFAULT_STICKY_NOTE_CORNER_RADIUS: number = 10;
+const DARK_TEXT: string = '#1f1f1f';
+const LIGHT_TEXT: string = '#ffffff';
+const CODE_STYLE: string = 'padding:1px 3px;border-radius:3px;color:inherit;'
+    + 'background:var(--wf-sticky-code-bg,rgba(0,0,0,0.12));font-family:Consolas,\'Courier New\',monospace;';
 const DEFAULT_STICKY_NOTE_TEXT: string = 'Double-click to edit\n\nYou can use **bold**, *italic*, `code`, and\n# Headers\n- Lists';
 
 /**
@@ -111,14 +115,14 @@ export class StickyNoteRenderer {
         this.noteByNode.set(node, note);
         node.addInfo = Object.assign({}, addInfo || {}, { isWorkflowNode: true, workflowStickyNote: note });
         const nodeId: string = String(node.id || '');
-        if (changes.text !== undefined) {
+        if (changes.content !== undefined) {
             const preview: HTMLElement | null = StickyNoteRenderer.findPreview(nodeId);
             if (preview) {
-                preview.innerHTML = StickyNoteRenderer.convertMarkdownToHtml(note.text || defaultStickyNoteText());
+                preview.innerHTML = StickyNoteRenderer.convertMarkdownToHtml(note.content || defaultStickyNoteText());
             }
             const liveEditor: HTMLTextAreaElement | null = StickyNoteRenderer.findEditor(nodeId);
             if (liveEditor && liveEditor.style.display !== 'none') {
-                liveEditor.value = note.text || defaultStickyNoteText();
+                liveEditor.value = note.content || defaultStickyNoteText();
             }
         }
         if (changes.position) {
@@ -150,12 +154,34 @@ export class StickyNoteRenderer {
             if (node.shape && (node.shape as { cornerRadius?: number }).cornerRadius !== newCornerRadius) {
                 (node.shape as { cornerRadius?: number }).cornerRadius = newCornerRadius;
             }
+            const template: unknown = node.annotations && node.annotations[0]
+                ? (node.annotations[0] as { template?: unknown }).template : undefined;
+            StickyNoteRenderer.applyToAllRoots(nodeId, merged);
+            if (template instanceof HTMLElement) {
+                StickyNoteRenderer.applyTextStyle(template, merged);
+            }
             const liveEditor: HTMLTextAreaElement | null = StickyNoteRenderer.findEditor(nodeId);
             if (liveEditor) {
+                liveEditor.style.color = DARK_TEXT;
                 liveEditor.style.backgroundColor = 'rgba(255, 255, 255, 0.86)';
                 liveEditor.style.borderColor = DEFAULT_STICKY_NOTE_STROKE;
                 liveEditor.style.borderRadius = newCornerRadius + 'px';
             }
+        }
+    }
+
+    /**
+     * Re-applies the inline text style to the live DOM. The Diagram may rebuild the note HTML from a
+     * stale template during `dataBind`, so this is called after the Diagram has updated.
+     *
+     * @param {NodeModel} node The rendered Diagram node.
+     * @returns {void}
+     * @private
+     */
+    public refreshTextStyle(node: NodeModel): void {
+        const note: WorkflowStickyNote | undefined = this.noteByNode.get(node);
+        if (note) {
+            StickyNoteRenderer.applyToAllRoots(String(node.id || ''), note.style);
         }
     }
 
@@ -186,13 +212,14 @@ export class StickyNoteRenderer {
             editor.id = 'editor-' + nodeId;
             editor.setAttribute('aria-label', LocaleContext.text('editStickyNote'));
             editor.style.display = 'none';
+            editor.style.color = DARK_TEXT;
             root.appendChild(editor);
         }
         if (editor.style.display === 'block') {
             return;
         }
         const stored: WorkflowStickyNote = this.noteByNode.get(node) || {};
-        const original: string = stored.text || defaultStickyNoteText();
+        const original: string = stored.content || defaultStickyNoteText();
         let committed: boolean = false;
         const finish: (save: boolean) => void = (save: boolean): void => {
             if (committed) {
@@ -273,8 +300,8 @@ export class StickyNoteRenderer {
             .replace(/^### (.*)$/gim, '<h3>$1</h3>')
             .replace(/^## (.*)$/gim, '<h2>$1</h2>')
             .replace(/^# (.*)$/gim, '<h1>$1</h1>')
-            .replace(/\*`([^`]+)`\*/g, '<em><code>$1</code></em>')
-            .replace(/`([^`]+)`/g, '<code>$1</code>')
+            .replace(/\*`([^`]+)`\*/g, '<em><code style="' + CODE_STYLE + '">$1</code></em>')
+            .replace(/`([^`]+)`/g, '<code style="' + CODE_STYLE + '">$1</code>')
             .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
             .replace(/\*(.*?)\*/g, '<em>$1</em>')
             .replace(/^- (.*)$/gim, '<li>$1</li>')
@@ -284,7 +311,7 @@ export class StickyNoteRenderer {
 
     private static createContentTemplate(note: WorkflowStickyNote): HTMLElement {
         const style: WorkflowStickyNoteStyle | undefined = note.style;
-        const text: string = note.text || defaultStickyNoteText();
+        const text: string = note.content || defaultStickyNoteText();
         const nodeId: string = String(note.id || '');
         const root: HTMLDivElement = document.createElement('div');
         root.className = 'e-wf-sticky-note-content';
@@ -294,12 +321,14 @@ export class StickyNoteRenderer {
         const preview: HTMLDivElement = document.createElement('div');
         preview.className = 'e-wf-sticky-note-preview';
         preview.id = 'preview-' + nodeId;
+        StickyNoteRenderer.applyPreviewStyle(preview, style);
         preview.innerHTML = StickyNoteRenderer.convertMarkdownToHtml(text);
         const editor: HTMLTextAreaElement = document.createElement('textarea');
         editor.className = 'e-wf-sticky-note-editor';
         editor.id = 'editor-' + nodeId;
         editor.setAttribute('aria-label', LocaleContext.text('editStickyNote'));
         editor.style.display = 'none';
+        editor.style.color = DARK_TEXT;
         root.appendChild(preview);
         root.appendChild(editor);
         return root;
@@ -349,8 +378,92 @@ export class StickyNoteRenderer {
         return document.getElementById('editor-' + nodeId) as HTMLTextAreaElement | null;
     }
 
-    private static buildInlineStyle(_style: WorkflowStickyNoteStyle | undefined): string {
-        return 'box-sizing:border-box;width:100%;height:100%;padding:0;overflow:hidden;background:transparent;';
+    private static applyToAllRoots(nodeId: string, style: WorkflowStickyNoteStyle | undefined): void {
+        // The Diagram keeps only the template's children in the DOM (the root wrapper is dropped),
+        // so the preview element is the reliable target.
+        const previews: NodeListOf<Element> = document.querySelectorAll('.e-wf-sticky-note-preview');
+        for (let i: number = 0; i < previews.length; i++) {
+            const preview: HTMLElement = previews[parseInt(i.toString(), 10)] as HTMLElement;
+            if (preview.id === 'preview-' + nodeId) {
+                StickyNoteRenderer.applyPreviewStyle(preview, style);
+            }
+        }
+    }
+
+    private static applyPreviewStyle(preview: HTMLElement, style: WorkflowStickyNoteStyle | undefined): void {
+        const color: string = StickyNoteRenderer.resolveTextColor(style);
+        preview.style.color = color;
+        preview.style.setProperty('--wf-sticky-code-bg', color === LIGHT_TEXT ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.12)');
+    }
+
+    private static applyTextStyle(root: HTMLElement | null, style: WorkflowStickyNoteStyle | undefined): void {
+        if (!root) {
+            return;
+        }
+        root.style.cssText = StickyNoteRenderer.buildInlineStyle(style);
+        const preview: HTMLElement | null = root.querySelector('.e-wf-sticky-note-preview');
+        if (preview) {
+            StickyNoteRenderer.applyPreviewStyle(preview, style);
+        }
+    }
+
+    private static buildInlineStyle(style: WorkflowStickyNoteStyle | undefined): string {
+        const color: string = StickyNoteRenderer.resolveTextColor(style);
+        const codeBackground: string = color === LIGHT_TEXT ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.12)';
+        return 'box-sizing:border-box;width:100%;height:100%;padding:0;overflow:hidden;background:transparent;'
+            + 'color:' + color + ';--wf-sticky-code-bg:' + codeBackground + ';';
+    }
+
+    /**
+     * Resolves the text color: the explicit `textColor`, else black/white chosen for the best
+     * WCAG contrast against the fill. Independent of the theme.
+     *
+     * @param {WorkflowStickyNoteStyle} style The sticky-note style.
+     * @returns {string} The CSS text color.
+     */
+    private static resolveTextColor(style: WorkflowStickyNoteStyle | undefined): string {
+        if (style && style.textColor) {
+            return style.textColor;
+        }
+        return StickyNoteRenderer.contrastTextColor(style && style.fill ? style.fill : DEFAULT_STICKY_NOTE_FILL);
+    }
+
+    /**
+     * Returns the readable text color (white or near-black) for a fill color.
+     *
+     * @param {string} fill The fill color.
+     * @returns {string} The text color.
+     * @private
+     */
+    public static contrastTextColor(fill: string): string {
+        const rgb: number[] | null = StickyNoteRenderer.parseColor(fill);
+        if (!rgb) {
+            return DARK_TEXT;
+        }
+        const lin: number[] = rgb.map((v: number): number => {
+            const c: number = v / 255;
+            return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        });
+        const luminance: number = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+        // White text is used on dark and saturated mid-tone fills (white contrast stays above 3.5:1).
+        return luminance < 0.25 ? LIGHT_TEXT : DARK_TEXT;
+    }
+
+    private static parseColor(value: string): number[] | null {
+        const v: string = value.trim().toLowerCase();
+        const hex: RegExpMatchArray | null = v.match(/^#([0-9a-f]{3,8})$/);
+        if (hex) {
+            let h: string = hex[1];
+            if (h.length === 3 || h.length === 4) {
+                h = h.split('').map((c: string): string => c + c).join('');
+            }
+            if (h.length === 6 || h.length === 8) {
+                return [parseInt(h.substr(0, 2), 16), parseInt(h.substr(2, 2), 16), parseInt(h.substr(4, 2), 16)];
+            }
+            return null;
+        }
+        const fn: RegExpMatchArray | null = v.match(/^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/);
+        return fn ? [Number(fn[1]), Number(fn[2]), Number(fn[3])] : null;
     }
 
     private static resolveCornerRadius(style: WorkflowStickyNoteStyle | undefined): number {

@@ -1,7 +1,7 @@
 import { Spreadsheet, DialogBeforeOpenEventArgs } from '../index';
 import { EventHandler, KeyboardEventArgs, Browser, closest, isUndefined, isNullOrUndefined, select, detach, getComponent } from '@syncfusion/ej2-base';
 import { getRangeIndexes, getRangeFromAddress, getIndexesFromAddress, getRangeAddress, isSingleCell, getCellAddress } from '../../workbook/common/address';
-import { keyDown, editOperation, clearCopy, enableToolbarItems, completeAction, setUndoRedo, applyEditAction, collaborativeEditPresence, textOverflow } from '../common/index';
+import { keyDown, editOperation, clearCopy, enableToolbarItems, completeAction, setUndoRedo, applyEditAction, collaborativeEditPresence, textOverflow, deleteShape, renderRichText } from '../common/index';
 import { formulaBarOperation, formulaOperation, setActionData, keyUp, getCellPosition, deleteImage, focus, isLockedCells, isNavigationKey } from '../common/index';
 import { workbookEditOperation, getFormattedBarText, getFormattedCellObject, wrapEvent, isValidation, activeCellMergedRange, activeCellChanged, getUniqueRange, getSortRange, removeUniquecol, removeSortcol, checkUniqueRange, checkSortRange, reApplyFormula, refreshChart, mergedRange } from '../../workbook/common/event';
 import { CellModel, SheetModel, getSheetName, getSheetIndex, getCell, getColumn, ColumnModel, getRowsHeight, getColumnsWidth, Workbook, checkColumnValidation, setCell } from '../../workbook/base/index';
@@ -128,6 +128,7 @@ export class Edit {
         this.parent.on(readonlyAlert, this.readOnlyAlertHandler, this);
         this.parent.on(finiteAlert, this.finiteAlertHandler, this);
         this.parent.on(applyEditAction, this.applyEditAction, this);
+        this.parent.on(renderRichText, this.renderRichTextHandler, this);
         // IME candidate selection on mobile (e.g. on-screen keyboards)
         EventHandler.add(this.parent.element, 'compositionend', this.imeCompositionEndHandler, this);
     }
@@ -155,6 +156,7 @@ export class Edit {
             this.parent.off(readonlyAlert, this.readOnlyAlertHandler);
             this.parent.off(finiteAlert, this.finiteAlertHandler);
             this.parent.off(applyEditAction, this.applyEditAction);
+            this.parent.off(renderRichText, this.renderRichTextHandler);
         }
         EventHandler.remove(this.parent.element, 'compositionend', this.imeCompositionEndHandler);
     }
@@ -363,6 +365,13 @@ export class Edit {
 
     private keyDownHandler(e: KeyboardEventArgs): void | boolean {
         const trgtElem: HTMLElement = <HTMLElement>e.target;
+        if (this.parent.isShapeTextEdit) {
+            const shapeEditor: HTMLElement = trgtElem;
+            if (shapeEditor.classList.contains('e-ss-textbox-content')) {
+                this.updateShapeRichText(shapeEditor);
+            }
+            return;
+        }
         const keyCode: number = e.keyCode;
         const sheet: SheetModel = this.parent.getActiveSheet();
         const actCell: number[] = getCellIndexes(sheet.activeCell);
@@ -685,6 +694,11 @@ export class Edit {
                     this.parent.notify(deleteChart, {
                         id: pictureElements[0].id, sheetIdx: this.parent.activeSheetIndex + 1
                     });
+                } else if (pictureElements[0].classList.contains('e-ss-shape')) {
+                    this.parent.notify(deleteShape, {
+                        id: pictureElements[0].id,
+                        sheetIdx: this.parent.activeSheetIndex + 1
+                    });
                 } else {
                     this.parent.notify(deleteImage, {
                         id: pictureElements[0].id, sheetIdx: this.parent.activeSheetIndex + 1
@@ -692,6 +706,7 @@ export class Edit {
                 }
             } else {
                 const sheet: SheetModel = this.parent.getActiveSheet();
+                const cellUpdateInfo: { hasUpdatedCell: boolean } = { hasUpdatedCell: false };
                 let address: string = sheet.selectedRange;
                 let range: number[] = getIndexesFromAddress(address);
                 range = range[0] > range[2] || range[1] > range[3] ? getSwapRange(range) : range;
@@ -702,7 +717,7 @@ export class Edit {
                     return;
                 }
                 address = getRangeFromAddress(cellDeleteArgs.address); range = getRangeIndexes(address);
-                clearRange(this.parent, range, this.parent.activeSheetIndex);
+                clearRange(this.parent, range, this.parent.activeSheetIndex, cellUpdateInfo);
                 this.parent.notify(selectionComplete, {});
                 if (range[0] === 0 && range[1] === 0 && range[2] >= sheet.usedRange.rowIndex  && range[3] >= sheet.usedRange.colIndex) {
                     (this.parent as Workbook).setUsedRange(0, 0, sheet, false, true);
@@ -770,7 +785,7 @@ export class Edit {
                 if (uniqueArgs.isUnique || sortArgs.isSort) {
                     this.parent.notify(completeAction, { action: 'cellDelete',
                         eventArgs: { address: sheet.name + '!' + address, isSpill: isSpill }});
-                } else {
+                } else if (cellUpdateInfo.hasUpdatedCell) {
                     this.parent.notify(completeAction, { action: 'cellDelete', eventArgs: { address: sheet.name + '!' + address }});
                 }
             }
@@ -2425,25 +2440,41 @@ export class Edit {
             }
         }
     }
-
+    private updateShapeRichText(editorElem: HTMLElement): void {
+        if (!editorElem) { return; }
+        const activeShape: HTMLElement = this.parent.element.querySelector('.e-ss-overlay-active.e-ss-shape') as HTMLElement;
+        if (!activeShape) {
+            return;
+        }
+        const shapeId: string = activeShape.id;
+        this.mergeAdjacentRichText(editorElem);
+        const richText: RichTextModel[] = this.serializeFormattedText(editorElem);
+        const hasRichTextStyle: boolean = richText && richText.some((r: RichTextModel) => !!r.style);
+        this.parent.notify('storeShapeRichText', {
+            shapeId: shapeId,
+            richText: hasRichTextStyle ? richText : []
+        });
+    }
     private richTextFormat(args: CellStyleModel): void {
         const sel: Selection = document.getSelection();
         if (!sel || (sel.isCollapsed && (sel.anchorNode as Element).classList &&
-            !(sel.anchorNode as Element).classList.contains('e-formula-bar-panel'))) { return; }
+            !(sel.anchorNode as Element).classList.contains('e-formula-bar-panel') &&
+            !this.parent.isShapeTextEdit)) { return; }
         // Extract formatting properties from args (new direct properties approach only)
         const verticalAlign: VerticalAlign = args.verticalAlign;
         const fontWeight: FontWeight = args.fontWeight;
         const fontStyle: FontStyle = args.fontStyle;
         const textDecoration: TextDecoration = args.textDecoration;
-        const color: string = args.color || '';
-        const fontFamily: string = args.fontFamily || '';
-        const fontSize: string = args.fontSize || '';
+        const color: string = args.color;
+        const fontFamily: string = args.fontFamily;
+        const fontSize: string = args.fontSize;
         // Check if at least one formatting property is provided
         if (!verticalAlign && !fontWeight && !fontStyle && !textDecoration && !color && !fontFamily && !fontSize) {
             return;
         }
-        const editorElem: HTMLElement = this.getEditElement(this.parent.getActiveSheet());
-        if (editorElem) {
+        const shapeTextBox: HTMLElement = this.parent.element.querySelector('.e-ss-overlay-active .e-ss-textbox-content[contenteditable="true"]') as HTMLElement;
+        const editorElem: HTMLElement = shapeTextBox || this.getEditElement(this.parent.getActiveSheet());
+        if (editorElem && !this.parent.isShapeTextEdit) {
             const editorText: string = (editorElem.textContent || '').trim();
             if (checkIsFormula(editorText, this.isEdit)) { return; }
             const sheet: SheetModel = getSheet(this.parent as Workbook, this.editCellData.sheetIndex);
@@ -2485,17 +2516,25 @@ export class Edit {
             });
         }
         this.renderRuns(editorElem, runs);
-        if (editorElem.style.height !== 'auto') {
+        if (!shapeTextBox && editorElem.style.height !== 'auto') {
             editorElem.style.height = 'auto';
         }
         this.restoreSelection(editorElem, start, end);
-        const sheet: SheetModel = this.parent.getActiveSheet();
-        const activeAddr: string = sheet.activeCell;
-        this.parent.notify(editOperation, {
-            action: 'storeRichText',
-            address: activeAddr,
-            richText: runs
-        });
+        const selectedShape: HTMLElement = this.parent.element.querySelector('.e-ss-overlay-active.e-ss-shape');
+        if (shapeTextBox && selectedShape) {
+            this.parent.notify('storeShapeRichText', {
+                shapeId: selectedShape.id,
+                richText: runs
+            });
+        } else {
+            const sheet: SheetModel = this.parent.getActiveSheet();
+            const activeAddr: string = sheet.activeCell;
+            this.parent.notify(editOperation, {
+                action: 'storeRichText',
+                address: activeAddr,
+                richText: runs
+            });
+        }
         this.parent.notify(refreshRibbonIcons, null);
     }
 
@@ -2738,6 +2777,10 @@ export class Edit {
             }
             container.appendChild(node);
         });
+    }
+
+    private renderRichTextHandler(args: { container: HTMLElement, richText: RichTextModel[] }): void {
+        this.renderRuns(args.container, args.richText);
     }
 
     private restoreSelection(root: HTMLElement, start: number, end: number): void {

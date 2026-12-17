@@ -7,14 +7,14 @@ import { Query, DataManager, DataUtil, DataOptions, UrlAdaptor, Predicate as Dat
 import { ItemModel, ClickEventArgs } from '@syncfusion/ej2-navigations';
 import { createSpinner, hideSpinner, showSpinner, Tooltip } from '@syncfusion/ej2-popups';
 import { RuleModel, QueryBuilderModel } from '@syncfusion/ej2-querybuilder';
-import { FormulaSettingsModel, GridModel, ResizeSettingsModel, GridWebMcpSettingsModel } from './grid-model';
-import { iterateArrayOrObject, prepareColumns, parentsUntil, wrap, templateCompiler, isGroupAdaptive, refreshForeignData, getScrollBarWidth, setEnableSeamlessScrolling, getParsedFieldID  } from './util';
+import { FormulaSettingsModel, GridModel, ResizeSettingsModel } from './grid-model';
+import { iterateArrayOrObject, prepareColumns, parentsUntil, wrap, templateCompiler, isGroupAdaptive, refreshForeignData, getScrollBarWidth, setEnableSeamlessScrolling, getParsedFieldID } from './util';
 import { getRowHeight, setColumnIndex, Global, ispercentageWidth, getNumberFormat, getTransformValues } from './util';
 import { setRowElements, resetRowIndex, compareChanges, getCellByColAndRowIndex, performComplexDataOperation } from './util';
 import * as events from '../base/constant';
 import { ReturnType, BatchChanges, RowSelectable, PinRow, SetRowHeight } from '../base/type';
-import { IDialogUI, ScrollPositionType, ActionArgs, ExportGroupCaptionEventArgs, FilterUI, LazyLoadArgs, LoadEventArgs, ContextMenuClickEventArgs, ContextMenuOpenEventArgs, NotifyArgs, ExportHeaders, DetailTemplateDetachArgs, BeforeCustomFilterOpenEventArgs, AdvancedFilterOpenEventArgs, AdvancedFilterCloseEventArgs, AdvancedFilterBeginArgs, AdvancedFilterCompleteEventArgs, WebMcpToolExecuteEventArgs } from './interface';
-import {AggregateQueryCellInfoEventArgs, IGrid, DataSetResult } from './interface';
+import { IDialogUI, ScrollPositionType, ActionArgs, ExportGroupCaptionEventArgs, FilterUI, LazyLoadArgs, LoadEventArgs, ContextMenuClickEventArgs, ContextMenuOpenEventArgs, NotifyArgs, ExportHeaders, DetailTemplateDetachArgs, BeforeCustomFilterOpenEventArgs, AdvancedFilterOpenEventArgs, AdvancedFilterCloseEventArgs, AdvancedFilterBeginArgs, AdvancedFilterCompleteEventArgs, DataSetResult } from './interface';
+import {AggregateQueryCellInfoEventArgs, IGrid } from './interface';
 import { IRenderer, IValueFormatter, IFilterOperator, IIndex, RowDataBoundEventArgs, QueryCellInfoEventArgs } from './interface';
 import { CellDeselectEventArgs, CellSelectEventArgs, CellSelectingEventArgs, CellFocusEventArgs, ParentDetails, ContextMenuItemModel, FormulaDefinitionModel } from './interface';
 import { PdfQueryCellInfoEventArgs, ExcelQueryCellInfoEventArgs, ExcelExportProperties, PdfExportProperties } from './interface';
@@ -35,8 +35,6 @@ import { Render } from '../renderer/render';
 import { Column, ColumnModel, ActionEventArgs } from '../models/column';
 import { SelectionType, GridLine, RenderType, SortDirection, SelectionMode, PrintMode, FilterType, FilterBarMode, FilterMode, FormulaCalculationMode } from './enum';
 import { CheckboxSelectionType, HierarchyGridPrintMode, NewRowPosition, ClipMode, freezeMode, IndicatorType } from './enum';
-import { getWebMcpTools, registerWebMcpTools } from '../base/constant';
-import { WebMcpTool } from './interface';
 import { WrapMode, ToolbarItems, ContextMenuItem, ColumnMenuItem, ToolbarItem, CellSelectionMode, EditMode, ResizeMode } from './enum';
 import { ColumnQueryModeType, RowRenderingDirection, AdaptiveMode, EmptyRecordMode } from './enum';
 import { Data } from '../actions/data';
@@ -85,6 +83,7 @@ import { ToolpanelSettingsModel } from '../models/models';
 import { ToolPanelEventArgs, ToolPanelCreatedEventArgs, ToolPanelColumnDropEventArgs } from './interface';
 import { ToolPanelPosition } from './enum';
 import { AdvancedFilter } from '../actions/advanced-filter';
+import { QueryFilter } from '../actions/query-filter';
 import { ExcelExport } from '../actions/excel-export';
 import { PdfExport } from '../actions/pdf-export';
 import { Clipboard } from '../actions/clipboard';
@@ -105,37 +104,8 @@ import * as literals from '../base/string-literals';
 import { Workbook } from '@syncfusion/ej2-excel-export';
 import { HeaderCellRenderer } from '../renderer/header-cell-renderer';
 import { VirtualContentRenderer } from '../renderer/virtual-content-renderer';
+import { DomVirtualContentRenderer } from '../renderer/dom-virtual-content-renderer';
 import { CustomFunction, Formula, FormulaValue } from '../actions';
-import { WebMcpGrid } from '../actions';
-
-/**
- * Configures the WebMCP settings for the Grid component.
- */
-export class GridWebMcpSettings extends ChildProperty<GridWebMcpSettings> {
-    /**
-     * Specifies the name or prefix for the registered tools.
-     *
-     * @default null
-     */
-    @Property(null)
-    public name: string;
-
-    /**
-     * Specifies the list of tools to register. Can be an array of tool names (strings) or tool objects.
-     *
-     * @default null
-     */
-    @Property(null)
-    public tools: string[] | WebMcpTool[];
-
-    /**
-     * Specifies the list of allowed origins to expose the registered tools to.
-     *
-     * @default null
-     */
-    @Property(null)
-    public exposedTo: string[];
-}
 
 /**
  * Represents the field name and direction of sort column.
@@ -420,6 +390,14 @@ export class DomVirtualizationSettings extends ChildProperty<DomVirtualizationSe
     public rowBuffer: number;
 
     /**
+     * Number of extra columns rendered left and right of the visible viewport.
+     *
+     * @default 5
+     */
+    @Property(5)
+    public columnBuffer: number;
+
+    /**
      * Throttle scroll events (milliseconds).
      * Reduces scroll event processing frequency and used for backend fetching delay can set from user.
      *
@@ -505,7 +483,7 @@ export class FilterSettings extends ChildProperty<FilterSettings> {
      * The `operators` is used to override the default operators in filter menu. This should be defined by type wise
      * (string, number, date and boolean). Based on the column type, this customize operator list will render in filter menu.
      *
-     * > Check the [`Filter Menu Operator`](../../grid/filtering/filter-menu#customizing-filter-menu-operators-list) customization.
+     * > Check the [`Filter Menu Operator`](../../grid/filteringfilter-menu#customizing-filter-menu-operators-list) customization.
      *
      * @default null
      */
@@ -515,7 +493,7 @@ export class FilterSettings extends ChildProperty<FilterSettings> {
     /**
      * If ignoreAccent set to true, then filter ignores the diacritic characters or accents while filtering.
      *
-     * > Check the [`Diacritics`](../../grid/filtering/#diacritics/) filtering.
+     * > Check the [`Diacritics`](../../grid/filtering#diacritics-filter) filtering.
      *
      * @default false
      */
@@ -608,7 +586,7 @@ export class SelectionSettings extends ChildProperty<SelectionSettings> {
 
     /**
      * The cell selection modes are flow and box. It requires the selection
-     * [`mode`](./selectionmode/) to be either cell or both.
+     * [`mode`](./selectionmode) to be either cell or both.
      * * `Flow`: Selects the range of cells between start index and end index that also includes the other cells of the selected rows.
      * * `Box`: Selects the range of cells within the start and end column indexes that includes in between cells of rows within the range.
      * * `BoxWithBorder`: Selects the range of cells as like Box mode with borders.
@@ -695,6 +673,7 @@ export class SearchSettings extends ChildProperty<SearchSettings> {
      */
     @Property('Default')
     public mode: 'Default' | 'Immediate';
+
     /**
      * Specifies the delay in milliseconds before searching in `Immediate` mode.
      *
@@ -766,7 +745,7 @@ export class SearchSettings extends ChildProperty<SearchSettings> {
     /**
      * If ignoreAccent set to true, then filter ignores the diacritic characters or accents while filtering.
      *
-     * > Check the [`Diacritics`](../../grid/filtering/#diacritics/) filtering.
+     * > Check the [`Diacritics`](../../grid/filtering#diacritics-filter) filtering.
      *
      * @default false
      */
@@ -892,7 +871,7 @@ export class GroupSettings extends ChildProperty<GroupSettings> {
     /**
      * The Caption Template allows user to display the string or HTML element in group caption.
      * > It accepts either the
-     * [template string](../../common/template/) or the HTML element ID.
+     * [template string](../../common/template) or the HTML element ID.
      *
      * @default null
      * @aspType string
@@ -908,6 +887,55 @@ export class GroupSettings extends ChildProperty<GroupSettings> {
      */
     @Property(false)
     public enableLazyLoading: boolean;
+
+    /**
+     * Defines the initial expansion state of group captions.
+     * * `false` or `0` collapses every group caption.
+     * * `true` expands every available group caption level.
+     * * A positive integer expands caption levels 1 through that one-based depth.
+     * Negative, fractional, non-finite, or non-numeric values collapse every caption and do not throw.
+     * This is an initial-state policy. User and API expand or collapse actions still apply afterwards.
+     * When `isGroupOpenByDefault` is configured, its result takes precedence.
+     *
+     * @default true
+     */
+    @Property(true)
+    public defaultExpanded: boolean | number;
+
+    /**
+     * Determines the initial expansion state of each newly created group caption.
+     * The callback receives the caption field, key, one-based level, and the complete ancestor-to-current path.
+     * Return `true` to expand the caption and `false` to collapse it. When configured, the callback result
+     * takes precedence over `defaultExpanded`, including an explicit `false`.
+     *
+     * @default null
+     */
+    @Property(null)
+    public isGroupOpenByDefault: (args: GroupOpenByDefaultArgs) => boolean;
+
+    /**
+     * If `enableSticky` is set to true, expanded group captions stay visible at the top of the scrollable
+     * content while their descendants are in view. Nested captions stack from outermost to innermost.
+     * When `false`, group captions remain in normal content flow.
+     *
+     * @default false
+     */
+    @Property(false)
+    public enableSticky: boolean;
+}
+
+/**
+ * Arguments passed to `groupSettings.isGroupOpenByDefault` for each newly created group caption.
+ */
+export interface GroupOpenByDefaultArgs {
+    /** Field name of the current group caption. */
+    field: string;
+    /** Key value of the current group caption. */
+    key: unknown;
+    /** One-based grouping level of the current caption. */
+    level: number;
+    /** Ancestor-to-current path, including the current caption. */
+    path: Array<{ field: string, key: unknown }>;
 }
 
 /**
@@ -1186,6 +1214,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     private maskRowContentScroll: boolean;
     private autoFitColumnsResize: boolean = false;
     private isTreeGrid: boolean;
+    private isFromGantt: boolean;
     /** @hidden */
     public invokedFromMedia: boolean;
     /** @hidden */
@@ -1289,6 +1318,8 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     public pinnedTopRowModels: Row<Column>[] = [];
     /** @hidden */
     public domRowObj: Map<number, Row<Column>> = new Map<number, Row<Column>>();
+    /** @hidden */
+    public columnOffsets: { [x: number]: number } = {};
     /** @hidden */
     public readonly domVirtualClearActions: string[] = [
         'filtering', 'searching', 'grouping', 'ungrouping', 'sorting',
@@ -1491,7 +1522,6 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
      * @hidden
      */
     public highlightModule: Highlight;
-
     /**
      * The `formulaModule` is used to manage formula parsing, evaluation, and caching in the Grid.
      *
@@ -1533,11 +1563,9 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     public advancedFilterModule: AdvancedFilter;
 
     /**
-     * Provides the Web Mcp Grid module for applying the MCP Tools to the grid.
-     *
      * @hidden
      */
-    public webMcpGridModule: WebMcpGrid;
+    public queryFilterModule: QueryFilter;
 
     /**
      * The `aggregateModule` is used to manipulate aggregate functionality in the Grid.
@@ -1603,7 +1631,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
 
     /**
      * If `enableAltRow` is set to true, the grid will render with `e-altrow` CSS class to the alternative tr elements.
-     * > Check the [`AltRow`](../../grid/row/#styling-alternate-rows/) to customize the styles of alternative rows.
+     * > Check the [`AltRow`](../../grid/row#styling-alternate-rows) to customize the styles of alternative rows.
      * {% codeBlock src='grid/enableAltRow/index.md' %}{% endcodeBlock %}
      *
      * @default true
@@ -1686,7 +1714,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     /**
      * If `allowPaging` is set to true, the pager renders at the footer of the Grid. It is used to handle page navigation in the Grid.
      *
-     * > Check the [`Paging`](../../grid/paging/) to configure the grid pager.
+     * > Check the [`Paging`](../../grid/paging) to configure the grid pager.
      * {% codeBlock src='grid/allowPaging/index.md' %}{% endcodeBlock %}
      *
      * @default false
@@ -1791,7 +1819,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     /**
      * If `allowSorting` is set to true, it allows sorting of grid records when column header is clicked.
      *
-     * > Check the [`Sorting`](../../grid/sorting/) to customize its default behavior.
+     * > Check the [`Sorting`](../../grid/sorting) to customize its default behavior.
      * {% codeBlock src='grid/allowSorting/index.md' %}{% endcodeBlock %}
      *
      * @default false
@@ -1825,7 +1853,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     /**
      * If `allowExcelExport` set to true, then it will allow the user to export grid to Excel file.
      *
-     * > Check the [`ExcelExport`](../../grid/excel-exporting/) to configure exporting document.
+     * > Check the [`ExcelExport`](../../grid/excel-exporting) to configure exporting document.
      * {% codeBlock src='grid/allowExcelExport/index.md' %}{% endcodeBlock %}
      *
      * @default false
@@ -1835,7 +1863,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     /**
      * If `allowPdfExport` set to true, then it will allow the user to export grid to Pdf file.
      *
-     * > Check the [`Pdfexport`](../../grid/pdf-export/) to configure the exporting document.
+     * > Check the [`Pdfexport`](../../grid/pdf-export) to configure the exporting document.
      * {% codeBlock src='grid/allowPdfExport/index.md' %}{% endcodeBlock %}
      *
      * @default false
@@ -1898,7 +1926,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
      * @default true
      */
     @Property(true)
-    public allowSelection: boolean
+    public allowSelection: boolean;
 
     /**
      * If `allowTextSelection` is set to true, it allows selection of text in rendered data cells using native browser text selection.
@@ -1934,7 +1962,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
      * If set to false the filter bar will not be displayed.
      * Filter bar allows the user to filter grid records with required criteria.
      *
-     * > Check the [`Filtering`](../../grid/filtering/) to customize its default behavior.
+     * > Check the [`Filtering`](../../grid/filtering) to customize its default behavior.
      * {% codeBlock src='grid/allowFiltering/index.md' %}{% endcodeBlock %}
      *
      * @default false
@@ -1953,6 +1981,17 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
      */
     @Property(false)
     public allowAdvancedFiltering: boolean;
+
+    /**
+     * Defines whether inline query filtering is enabled for the Grid.
+     *
+     * Displays a query row for entering filter expressions and applies them through
+     * the Advanced Filter pipeline. Requires the QueryFilter module to be injected; it works independently of the Filter module.
+     *
+     * @default false
+     */
+    @Property(false)
+    public allowQueryFilter: boolean;
 
     /**
      * Configures the Advanced Filter behavior of the Grid.
@@ -2059,7 +2098,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
      * If `allowGrouping` set to true, then it will allow the user to dynamically group or ungroup columns.
      * Grouping can be done by drag and drop columns from column header to group drop area.
      *
-     * > Check the [`Grouping`](../../grid/grouping/) to customize its default behavior.
+     * > Check the [`Grouping`](../../grid/grouping) to customize its default behavior.
      * {% codeBlock src='grid/allowGrouping/index.md' %}{% endcodeBlock %}
      *
      * @default false
@@ -2079,7 +2118,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     /**
      * If `showColumnMenu` set to true, then it will enable the column menu options in each columns.
      *
-     * > Check the [`Column menu`](../../grid/columns/#column-menu/) for its configuration.
+     * > Check the [`Column menu`](../../grid/columns/column-menu) for its configuration.
      * {% codeBlock src='grid/showColumnMenu/index.md' %}{% endcodeBlock %}
      *
      * @default false
@@ -2128,7 +2167,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     /**
      * Configures the Grid aggregate rows.
      * {% codeBlock src='grid/aggregates/index.md' %}{% endcodeBlock %}
-     * > Check the [`Aggregates`](../../grid/aggregates/) for its configuration.
+     * > Check the [`Aggregates`](../../grid/aggregates) for its configuration.
      *
      * @default []
      */
@@ -2138,7 +2177,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     /**
      * If `showColumnChooser` is set to true, it allows you to dynamically show or hide columns.
      *
-     * > Check the [`ColumnChooser`](../../grid/columns/#column-chooser/) for its configuration.
+     * > Check the [`ColumnChooser`](../../grid/columns/column-chooser) for its configuration.
      * {% codeBlock src='grid/showColumnChooser/index.md' %}{% endcodeBlock %}
      *
      * @default false
@@ -2161,6 +2200,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
      */
     @Property(false)
     public enableToolPanel: boolean;
+
     /**
      * Configures the side bar tool panels. Ignored while `enableToolPanel` is false.
      *
@@ -2212,10 +2252,10 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     /**
      * The row template that renders customized rows from the given template.
      * By default, Grid renders a table row for every data source item.
-     * > * It accepts either [template string](../../common/template/) or HTML element ID.
+     * > * It accepts either [template string](../../common/template) or HTML element ID.
      * > * The row template must be a table row.
      *
-     * > Check the [`Row Template`](../../grid/row/) customization.
+     * > Check the [`Row Template`](../../grid/row) customization.
      *
      * @default null
      * @aspType string
@@ -2225,7 +2265,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
 
     /**
      * The empty record template that renders customized element or text or image instead of displaying the empty record message in the grid.
-     * > It accepts either the [template string](../../common/template/) or the HTML element ID.
+     * > It accepts either the [template string](../../common/template) or the HTML element ID.
      *
      * @default null
      * @aspType string
@@ -2247,7 +2287,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     /**
      * The detail template allows you to show or hide additional information about a particular row.
      *
-     * > It accepts either the [template string](../../common/template/) or the HTML element ID.
+     * > It accepts either the [template string](../../common/template) or the HTML element ID.
      *
      * {% codeBlock src="grid/detail-template-api/index.ts" %}{% endcodeBlock %}
      *
@@ -2259,10 +2299,10 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
 
     /**
      * Defines Grid options to render child Grid.
-     * It requires the [`queryString`](./#querystring) for parent
+     * It requires the [`queryString`](./index-default#querystring) for parent
      * and child relationship.
      *
-     * > Check the [`Child Grid`](../../grid/hierarchy-grid/) for its configuration.
+     * > Check the [`Child Grid`](../../grid/hierarchy-grid) for its configuration.
      *
      * @default ''
      *
@@ -2303,9 +2343,9 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     /**
      * It is used to render grid table rows.
      * If the `dataSource` is an array of JavaScript objects,
-     * then Grid will create instance of [`DataManager`](https://ej2.syncfusion.com/documentation/api/data/dataManager/)
+     * then Grid will create instance of [`DataManager`](https://ej2.syncfusion.com/documentation/api/data/datamanager)
      * from this `dataSource`.
-     * If the `dataSource` is an existing [`DataManager`](https://ej2.syncfusion.com/documentation/api/data/dataManager/),
+     * If the `dataSource` is an existing [`DataManager`](https://ej2.syncfusion.com/documentation/api/data/datamanager),
      *  the Grid will not initialize a new one.
      *
      * > Check the available [`Adaptors`](https://ej2.syncfusion.com/documentation/data/adaptors) to customize the data operation.
@@ -2387,7 +2427,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
      * * CsvExport - Export the Grid to CSV(csvExport() method manually to make export.)<br><br>
      * The following code example implements the custom toolbar items.
      *
-     *  > Check the [`Toolbar`](../../grid/tool-bar/#custom-toolbar-items/) to customize its default items.
+     *  > Check the [`Toolbar`](../../grid/tool-bar#custom-toolbar-items) to customize its default items.
      *
      * {% codeBlock src="grid/toolbar-api/index.ts" %}{% endcodeBlock %}
      * {% codeBlock src='grid/toolbar/index.md' %}{% endcodeBlock %}
@@ -2641,6 +2681,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
      */
     @Event()
     public findChange: EmitType<FindChangeEventArgs>;
+
     /**
      * Triggers after a successful Find navigation changes the active occurrence.
      *
@@ -2651,7 +2692,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
 
     /**
      * Triggers when Grid actions such as sorting, filtering, paging, grouping etc., starts.
-     * 
+     *
      * {% codeBlock src='grid/actionBegin/index.md' %}{% endcodeBlock %}
      *
      * @event actionBegin
@@ -3046,6 +3087,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
      */
     @Event()
     public toolPanelOpen: EmitType<ToolPanelEventArgs>;
+
     /**
      * Triggers after a tool panel is opened.
      *
@@ -3053,6 +3095,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
      */
     @Event()
     public toolPanelOpened: EmitType<ToolPanelEventArgs>;
+
     /**
      * Triggers before a tool panel closes. Set `args.cancel` to true to prevent closing.
      *
@@ -3060,6 +3103,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
      */
     @Event()
     public toolPanelClose: EmitType<ToolPanelEventArgs>;
+
     /**
      * Triggers after a tool panel is closed.
      *
@@ -3313,14 +3357,6 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     public beforeAutoFill: EmitType<BeforeAutoFillEventArgs>;
 
     /**
-     * Triggers before executing the web Mcp Tools.
-     *
-     * @event beforeWebMcpToolExecute
-     */
-    @Event()
-    public beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
-
-    /**
      * Triggers when the grid actions such as Sorting, Paging, Grouping etc., are done to get column `dataSource`.
      * In this event,the current view column data and total record count should be assigned to the column `dataSource` based
      * on the action performed.
@@ -3424,22 +3460,6 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     public advancedFilterComplete: EmitType<AdvancedFilterCompleteEventArgs>;
 
     /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     *
-     * @default false
-     */
-    @Property(false)
-    public enableWebMcp: boolean;
-
-    /**
-     * Specifies the WebMCP settings for handling additional tools and configuration.
-     *
-     * @default {}
-     */
-    @Complex<GridWebMcpSettingsModel>({}, GridWebMcpSettings)
-    public webMcpSettings: GridWebMcpSettingsModel;
-
-    /**
      * Enables highlighting of cells and rows when data changes.
      * When set to true, cells and rows that are updated will be highlighted with an animation effect.
      * {% codeBlock src='grid/enableHighlightOnDataChange/index.md' %}{% endcodeBlock %}
@@ -3448,6 +3468,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
      */
     @Property(false)
     public enableHighlightOnDataChange: boolean;
+
     /**
      * Configures the highlight settings for data changes.
      * Allows customization of flash duration, fade duration, and color scheme.
@@ -3539,18 +3560,18 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
         if (this.enableStatusBar) {
             modules.push({ member: 'statusBar', args: [this], name: 'StatusBar' });
         }
-        if (this.enableWebMcp) {
-            modules.push({
-                member: 'webMcpGrid',
-                args: [this, this.serviceLocator],
-                name: 'WebMcpGrid'
-            });
-        }
         if (this.allowFiltering) {
             modules.push({
                 member: 'filter',
                 args: [this, this.filterSettings, this.serviceLocator],
                 name: 'Filter'
+            });
+        }
+        if (this.allowQueryFilter) {
+            modules.push({
+                member: 'queryFilter',
+                args: [this, this.serviceLocator],
+                name: 'QueryFilter'
             });
         }
         if (this.allowAdvancedFiltering) {
@@ -3648,7 +3669,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
                 name: 'Toolbar'
             });
         }
-        if ((this.enableVirtualization && !this.isRowDomVirtualization()) || this.enableColumnVirtualization) {
+        if ((this.enableVirtualization && !this.enableDomVirtualization) || this.enableColumnVirtualization) {
             modules.push({
                 member: 'virtualscroll',
                 args: [this, this.serviceLocator],
@@ -3740,6 +3761,8 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
         if (this.enableLogger) {
             modules.push({ member: 'logger', args: [this], name: 'Logger' });
         }
+        // Always check if Highlight is injected; don't condition on enableHighlightOnDataChange
+        // The property controls automatic flashing, but the module should be available for manual calls
         if (this.ensureModuleInjected(Highlight)) {
             modules.push({
                 member: 'highlight',
@@ -3977,15 +4000,6 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
             SortLargestToSmallest: 'Sort Largest to Smallest',
             Sort: 'Sort',
             SortIcon: 'Sort',
-            StatusBarTotalRows: 'Total Rows',
-            StatusBarFilteredRows: 'Filtered Rows',
-            StatusBarFilteredTotalRows: 'Filtered/Total Rows',
-            StatusBarSelectedRows: 'Selected Rows',
-            StatusBarSum: 'Sum',
-            StatusBarAvg: 'Avg',
-            StatusBarCount: 'Count',
-            StatusBarMin: 'Min',
-            StatusBarMax: 'Max',
             FilterDescription: 'Press Alt Down to open filter Menu',
             SortDescription: 'Press Enter to sort',
             ColumnMenuDescription: 'Press Alt Down to open Column Menu',
@@ -4007,6 +4021,28 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
             AdvancedFilter: 'Advanced Filter',
             ApplyAdvancedFilter: 'Apply',
             CancelAdvancedFilter: 'Cancel',
+            StatusBarTotalRows: 'Total Rows',
+            StatusBarFilteredRows: 'Filtered Rows',
+            StatusBarFilteredTotalRows: 'Filtered/Total Rows',
+            StatusBarSelectedRows: 'Selected Rows',
+            StatusBarSum: 'Sum',
+            StatusBarAvg: 'Avg',
+            StatusBarCount: 'Count',
+            StatusBarMin: 'Min',
+            StatusBarMax: 'Max',
+            QueryFilter: 'Query',
+            QueryFilterApply: 'Apply',
+            QueryFilterBuilder: 'Builder',
+            QueryFilterMissingColumn: 'A column is required',
+            QueryFilterInvalidColumn: '\'{{field}}\' is not a queryable column',
+            QueryFilterMissingOperator: 'An operator is required',
+            QueryFilterInvalidOperator: '\'{{operator}}\' is not a valid operator',
+            QueryFilterMissingValue: 'A value is required',
+            QueryFilterDatatypeMismatch: 'The value does not match the column type',
+            QueryFilterUnsupportedOperator: '\'{{operator}}\' is not supported for the column type',
+            QueryFilterInvalidRange: 'A range requires two values',
+            QueryFilterRangeOrder: 'The first value must be lower than the second value',
+            QueryFilterIncompleteExpression: 'The expression is incomplete',
             ...this.defaultChartLocale
         };
         this.keyConfigs = {
@@ -4150,7 +4186,8 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
                 this.selectionSettings.type = 'Multiple';
             }
         }
-        prepareColumns(this.columns as Column[], this.enableColumnVirtualization, this);
+        const isAutoWidth: boolean = this.enableColumnVirtualization || this.isColumnDomVirtualization();
+        prepareColumns(this.columns as Column[], isAutoWidth, this);
         if (this.enableColumnVirtualization && this.isChangeDataSourceCall && this.columnModel) {
             this.columnModel = [];
             this.updateColumnModel(this.columns as Column[]);
@@ -4392,7 +4429,11 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
                     maskTBody.appendChild((i % 2 === 1) ? altRow.cloneNode(true) : row.cloneNode(true));
                 }
             }
-            if (tbody.querySelector('.e-emptyrow') || !tbody.childNodes.length || (content && this.childGrid)) {
+            // With DOM virtualization the table holds only a window of rows, and after a group collapse only a few of them
+            // are visible, so the loading rows are sized to the viewport instead of to the rows that are left.
+            const domWindowShort: boolean = content && this.isRowDomVirtualization() && this.enableInfiniteScrolling
+                && tbody.querySelectorAll('tr:not([style*="display: none"]):not([style*="display:none"])').length < rowCount;
+            if (tbody.querySelector('.e-emptyrow') || !tbody.childNodes.length || (content && this.childGrid) || domWindowShort) {
                 const row: Element = this.createMaskRow(maskColgroup, columns);
                 const altRow: Element = row.cloneNode(true) as Element;
                 altRow.classList.add('e-altrow');
@@ -4906,9 +4947,9 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
      *
      * @returns {void}
      */
-    public clearActiveMatch(): void {
+    public clearCurrentMatch(): void {
         if (this.findModule) {
-            this.findModule.clearActiveMatch();
+            this.findModule.clearCurrentMatch();
         }
     }
 
@@ -4937,8 +4978,8 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
      *
      * @returns {FindMatch} active occurrence
      */
-    public getActiveMatch(): FindMatch {
-        return this.findModule ? this.findModule.getActiveMatch() : null;
+    public getCurrentMatch(): FindMatch {
+        return this.findModule ? this.findModule.getCurrentMatch() : null;
     }
 
     private enableBoxSelection(): void {
@@ -5610,11 +5651,13 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     public getColumns(isRefresh?: boolean): Column[] {
         const inview: number[] = this.inViewIndexes.map((v: number) => v - this.groupSettings.columns.length).filter((v: number) => v > -1);
         const vLen: number = inview.length;
-        if (!this.enableColumnVirtualization || isNullOrUndefined(this.columnModel) || this.columnModel.length === 0 || isRefresh) {
+        if (!this.enableColumnVirtualization || !this.isColumnDomVirtualization() || isNullOrUndefined(this.columnModel)
+            || this.columnModel.length === 0 || isRefresh) {
             this.columnModel = [];
             this.updateColumnModel(this.columns as Column[]);
         }
-        const columns: Column[] = vLen === 0 ? this.columnModel :
+        const columns: Column[] = vLen === 0 ? this.columnModel : this.isColumnDomVirtualization() ?
+            this.getVisibleColumns().filter((column: Column, index: number) => inview.indexOf(index) !== -1) :
             this.getVisibleColumns().slice(inview[0], inview[vLen - 1] + 1);
         let left : Column[] = [];
         let right: Column[] = [];
@@ -6044,7 +6087,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
         for (let i: number = 0, len: number = rows.length; i < len; i++) {
             if (rows[parseInt(i.toString(), 10)].classList.contains(literals.row)
                 && (!rows[parseInt(i.toString(), 10)].classList.contains('e-hiddenrow') || includAdd)) {
-                if (this.isCollapseStateEnabled()) {
+                if (this.isCollapseStateEnabled() || this.hasDeferredGroupRows()) {
                     dRows[parseInt(rows[parseInt(i.toString(), 10)].getAttribute('aria-rowindex'), 10) - 1] = rows[parseInt(i.toString(), 10)];
                 } else {
                     dRows.push(rows[parseInt(i.toString(), 10)] as Element);
@@ -6157,13 +6200,13 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
                     fieldIdx++;
                 }
                 const sRow: Cell<Column> = selectedRow[`${cells}`][fieldIdx - Idx];
-                if (this.isAngular && col.template) {
-                    this.refreshCellTemplateById(td, sRow, selectedRow[`${rowData}`], selectedRow[`${rowIdx}`]);
+                if ((this.isAngular || this.isReact) && col.template) {
+                    this.refreshCellTemplateById(td, sRow, selectedRow[`${rowData}`], selectedRow[`${rowIdx}`], true);
                 } else {
                     cell.refreshTD(td, sRow, selectedRow[`${rowData}`], { index: selectedRow[`${rowIdx}`] });
                 }
                 if (this.isReact) {
-                    td = this.enableVirtualization ? tr.children[parseInt(fieldIdx.toString(), 10)]
+                    td = this.enableVirtualization || this.childGrid ? tr.children[parseInt(fieldIdx.toString(), 10)]
                         : this.getCellFromIndex(selectedRow[`${rowIdx}`], fieldIdx);
                 }
                 if (this.aggregates.length > 0) {
@@ -6231,8 +6274,9 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
      */
     public refreshReactColumnTemplateByUid(columnUid: string, renderTemplates?: boolean): void {
         if (this.isReact) {
+            const templateID: string[] = this.columnTemplateIDs.length ? this.columnTemplateIDs : ['columnTemplate'];
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            (this as any).clearTemplate(['columnTemplate'], undefined, () => {
+            (this as any).clearTemplate(templateID, undefined, () => {
                 const isChildGrid: boolean = this.childGrid && this.element.querySelectorAll('.e-childgrid').length ? true : false;
                 const rows: Element[] | NodeListOf<Element> = isChildGrid ? this.getContentTable().querySelectorAll('.e-row') :
                     this.getDataRows();
@@ -6293,37 +6337,71 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
         cellRenderer.refreshTD(td, cell, rowData, attrs);
     }
 
-    private refreshCellTemplateById(td: Element, cell: Cell<Column>, rowData: Object, rowIndex: number): void {
+    private refreshCellTemplateById(td: Element, cell: Cell<Column>, rowData: Object, rowIndex: number,
+                                    renderTemplates?: boolean): void {
         if (this.isAngular && td && cell && cell.isTemplate) {
             const templateID: string = 'template_' + rowIndex + '_' + cell.column.uid;
             const templateIDs: string[] = this.columnTemplateIDs.filter((id: string) => id === templateID);
             this.columnTemplateIDs = this.columnTemplateIDs.filter((id: string) => id !== templateID);
-            this.clearTemplate(templateIDs ? templateIDs : ['template']);
+            this.clearTemplate(templateIDs.length ? templateIDs : ['template']);
             this.refreshCellTemplate(td, cell, rowData, rowIndex);
+        }
+        if (this.isReact && td && cell && cell.isTemplate) {
+            const templateID: string = 'columnTemplate_' + rowIndex + '_' + cell.column.uid;
+            const templateIDs: string[] = this.columnTemplateIDs.filter((id: string) => id === templateID);
+            this.columnTemplateIDs = this.columnTemplateIDs.filter((id: string) => id !== templateID);
+            (this as any).clearTemplate(templateIDs.length ? templateIDs : ['columnTemplate'], undefined, () => {
+                this.refreshCellTemplate(td, cell, rowData, rowIndex);
+                if (renderTemplates) {
+                    this.renderTemplates();
+                }
+            });
         }
     }
 
     /**
      * @param {Element} row - Defines the row element
+     * @param {boolean} renderTemplates - Defines renderTemplates need to invoke
      * @returns {void}
      * @hidden
      */
-    public refreshRowCellTemplates(row: Element): void {
+    public refreshRowCellTemplates(row: Element, renderTemplates?: boolean): void {
+        const indent: number = this.getIndentCount();
         if (this.isAngular && row) {
-            const indent: number = this.getIndentCount();
             const rowIndex: number = parseInt(row.getAttribute('aria-rowindex'), 10) - 1;
             const templateID: string = 'template_' + rowIndex + '_';
-            const templateIDs: string[] = row ? this.columnTemplateIDs.filter((id: string) => id.indexOf(templateID) === 0) : [];
-            this.columnTemplateIDs = row ? this.columnTemplateIDs.filter((id: string) => id.indexOf(templateID) !== 0) : [];
-            this.clearTemplate(templateIDs ? templateIDs : ['template']);
-            const rowsObj: Row<Column> = this.getRowObjectFromUID(row.getAttribute('data-uid'));
-            if (rowsObj && rowsObj.isDataRow && !isNullOrUndefined(rowsObj.index) &&
-                !row.classList.contains('e-editedrow')) {
-                for (let cellIndex: number = 0; cellIndex < rowsObj.cells.length; cellIndex++) {
-                    const cell: Cell<Column> = rowsObj.cells[parseInt(cellIndex.toString(), 10)];
-                    if (cell.isTemplate) {
-                        this.refreshCellTemplate(this.getCellFromIndex(rowIndex, cellIndex - indent), cell, rowsObj.data, rowsObj.index);
+            const templateIDs: string[] = this.columnTemplateIDs.filter((id: string) => id.indexOf(templateID) === 0);
+            this.columnTemplateIDs = this.columnTemplateIDs.filter((id: string) => id.indexOf(templateID) !== 0);
+            this.clearTemplate(templateIDs.length ? templateIDs : ['template']);
+            this.refreshRowTemplate(row, rowIndex, indent);
+        }
+        if (this.isReact && row) {
+            const rowCells: HTMLCollection = (row as HTMLTableRowElement).cells;
+            const rowIndex: number = rowCells && rowCells.length ? parseInt(row.getAttribute('aria-rowindex'), 10) - 1 : undefined;
+            const rowTemplatePrefix: string = 'columnTemplate_' + rowIndex + '_';
+            const templateIDs: string[] = this.columnTemplateIDs.filter((id: string) => id.indexOf(rowTemplatePrefix) === 0);
+            this.columnTemplateIDs = this.columnTemplateIDs.filter((id: string) => id.indexOf(rowTemplatePrefix) !== 0);
+            (this as any).clearTemplate(
+                templateIDs.length ? templateIDs : ['columnTemplate'],
+                undefined,
+                () => {
+                    this.refreshRowTemplate(row, rowIndex, indent);
+                    if (renderTemplates) {
+                        this.renderTemplates();
                     }
+                }
+            );
+        }
+    }
+
+    private refreshRowTemplate(row: Element, rowIndex: number, indent: number): void {
+        const rowsObj: Row<Column> = this.getRowObjectFromUID(row.getAttribute('data-uid'));
+        if (rowsObj && rowsObj.isDataRow && !isNullOrUndefined(rowsObj.index) &&
+            !row.classList.contains('e-editedrow')) {
+            for (let cellIndex: number = 0; cellIndex < rowsObj.cells.length; cellIndex++) {
+                const cell: Cell<Column> = rowsObj.cells[parseInt(cellIndex.toString(), 10)];
+                if (cell.isTemplate) {
+                    this.refreshCellTemplate(this.getCellFromIndex(rowIndex, cellIndex - indent), cell, rowsObj.data, rowsObj.index);
                 }
             }
         }
@@ -6575,6 +6653,18 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     }
 
     /**
+     * Gets a frozen right table cell by row and column index.
+     *
+     * @param  {number} rowIndex - Specifies the row index.
+     * @param  {number} columnIndex - Specifies the column index.
+     * @returns {Element} Returns the Element
+     * @deprecated This method is deprecated. Use `getCellFromIndex()` method instead.
+     */
+    public getFrozenRightCellFromIndex(rowIndex: number, columnIndex: number): Element {
+        return this.getCellFromIndex(rowIndex, columnIndex);
+    }
+
+    /**
      * Flashes (highlights) rows, whole columns or specific cells. Works independently of `enableHighlightOnDataChange`.
      * - `{ rowNodes: [row], columns: ['c'] }` flashes the cell of column `c` in that row.
      * - `{ columns: ['c', 'd'] }` flashes the entire columns.
@@ -6591,18 +6681,6 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
         if (this.highlightModule) {
             this.highlightModule.flash(options);
         }
-    }
-
-    /**
-     * Gets a frozen right table cell by row and column index.
-     *
-     * @param  {number} rowIndex - Specifies the row index.
-     * @param  {number} columnIndex - Specifies the column index.
-     * @returns {Element} Returns the Element
-     * @deprecated This method is deprecated. Use `getCellFromIndex()` method instead.
-     */
-    public getFrozenRightCellFromIndex(rowIndex: number, columnIndex: number): Element {
-        return this.getCellFromIndex(rowIndex, columnIndex);
     }
 
     /**
@@ -7239,12 +7317,12 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
             const rowObject: Row<Column> = this.getRowObjectFromUID(rowElement.getAttribute('data-uid'));
             if (rowObject) {
                 formulaColumnIndexes.forEach((columnIndex: number) => {
-                    const cellElement: HTMLTableCellElement = rowElement.cells[parseInt(columnIndex.toString(), 10)];
                     const column: Column = this.getColumnByIndex(columnIndex);
                     const value: FormulaValue = rowObject.data[column.field];
                     if (typeof value === 'string' && value.trim().startsWith('=')) {
                         this.setCellFormula(rowObject.data[`${primaryKeyField}`], column.field, value);
                     }
+                    const cellElement: HTMLTableCellElement = rowElement.cells[parseInt(columnIndex.toString(), 10)];
                     cellRenderer.refreshTD(cellElement, rowObject.cells[parseInt(columnIndex.toString(), 10)], rowObject.data,
                                            { index: columnIndex });
                 });
@@ -8400,6 +8478,27 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     }
 
     /**
+     * Applies an inline filter query to the Grid.
+     *
+     * The query is validated and applied through the Advanced Filter pipeline.
+     * An empty query clears the filter.
+     *
+     * @param {string} [query] - The canonical query text, for example `[Age] > 25 AND [Country] = "USA"`.
+     * @returns {boolean} Returns true when the query was applied.
+     */
+    public applyQueryFilter(query?: string): boolean {
+        return this.queryFilterModule ? this.queryFilterModule.applyQuery(query) : false;
+    }
+    /**
+     * Returns the canonical query text of the applied inline filter.
+     *
+     * @returns {string} The canonical query text; an empty string when no inline filter is applied.
+     */
+    public getQueryFilter(): string {
+        return this.queryFilterModule ? this.queryFilterModule.getActiveQueryText() : '';
+    }
+
+    /**
      * Sets the specified rule as the current Advanced Filter configuration.
      *
      * @param {RuleModel} rule - Specifies the rule collection.
@@ -8461,6 +8560,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
             this.selectionModule.selectRows(rowIndexes);
         }
     }
+
     /**
      * Deselects a row by the given index. Rows marked non-deselectable via
      * `isRowNonDeselectable` are deselected as well; the non-deselectable
@@ -8475,6 +8575,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
             this.selectionModule.deselectRow(index);
         }
     }
+
     /**
      * Deselects a collection of rows by indexes. Indexes that are not
      * currently selected are ignored. Rows marked non-deselectable via
@@ -8531,7 +8632,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     /**
      * Searches Grid records using the given key.
      * You can customize the default search option by using the
-     * [`searchSettings`](./#searchsettings/).
+     * [`searchSettings`](./index-default#searchsettings).
      *
      * @param  {string} searchString - Defines the key.
      *
@@ -8566,7 +8667,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     /**
      * By default, prints all the pages of the Grid and hides the pager.
      * > You can customize print options using the
-     * [`printMode`](./#printmode).
+     * [`printMode`](./index-default#printmode).
      *
      * @returns {void}
      */
@@ -9551,10 +9652,6 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
         this.applyTextWrap();
         this.createTooltip(); //for clip mode ellipsis
         this.enableBoxSelection();
-        if (this.enableWebMcp) {
-            const settings: GridWebMcpSettingsModel = this.webMcpSettings || {};
-            this.notify(registerWebMcpTools, { prefix: settings.name, tools: settings.tools, exposedTo: settings.exposedTo });
-        }
     }
 
     public dataReady(): void {
@@ -9900,18 +9997,6 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
         return (this.allowGrouping && this.groupSettings.columns.length && this.currentViewData.length
             && (<{ records?: Object[] }>this.currentViewData).records) ? (this.currentViewData as Object[] & { records: Object[] }).records
             : this.currentViewData;
-    }
-
-    /**
-     * Returns the WebMCP tool schemas for the given tool names.
-     *
-     * @param {string[]} toolNames - Optional list of tool names to filter. When omitted, all tool schemas are returned.
-     * @returns {WebMcpTool[]} An array of tool schema objects matching the specified names.
-     */
-    public getWebMcpTools(toolNames?: string[]): WebMcpTool[] {
-        const args: { toolNames?: string[]; tools?: WebMcpTool[] } = { toolNames };
-        this.notify(getWebMcpTools, args);
-        return args.tools || [];
     }
 
     private mouseClickHandler(e: MouseEvent & TouchEvent): void {
@@ -10519,6 +10604,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     public openToolPanel(id: string): void {
         if (this.sideBarModule) { this.sideBarModule.openToolPanel(id); }
     }
+
     /**
      * Closes the currently opened tool panel.
      *
@@ -10527,6 +10613,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     public closeToolPanel(): void {
         if (this.sideBarModule) { this.sideBarModule.closeToolPanel(); }
     }
+
     /**
      * Shows or hides the whole side bar.
      *
@@ -10536,6 +10623,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     public toggleSideBar(show?: boolean): void {
         if (this.sideBarModule) { this.sideBarModule.toggleSideBar(show); }
     }
+
     /**
      * Returns the id of the opened tool panel, or null when none is open.
      *
@@ -10544,6 +10632,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     public getOpenedToolPanel(): string | null {
         return this.sideBarModule ? this.sideBarModule.getOpenedToolPanel() : null;
     }
+
     /**
      * Returns true when a tool panel is currently showing.
      *
@@ -10552,6 +10641,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     public isToolPanelShowing(): boolean {
         return this.sideBarModule ? this.sideBarModule.isToolPanelShowing() : false;
     }
+
     /**
      * Re-renders the content of the given tool panel, or of the opened panel when no id is given.
      *
@@ -10561,6 +10651,7 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
     public refreshToolPanel(id?: string): void {
         if (this.sideBarModule) { this.sideBarModule.refreshToolPanel(id); }
     }
+
     /**
      * Changes the dock edge of the side bar.
      *
@@ -11133,9 +11224,15 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
             format.format : format.skeleton : format;
     }
 
+    private hasDeferredGroupRows(): boolean {
+        const value: boolean | number = this.groupSettings.defaultExpanded;
+        return this.groupSettings.columns.length > 0 && !this.enableVirtualization && !this.enableInfiniteScrolling
+            && !this.groupSettings.enableLazyLoading && (value === false || typeof value === 'number');
+    }
+
     /**
-     * @hidden
      * @returns {boolean} returns the isCollapseStateEnabled
+     * @hidden
      */
     public isCollapseStateEnabled(): boolean {
         const isExpanded: string = 'isExpanded';
@@ -11547,7 +11644,16 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
      */
     public isRowDomVirtualization(): boolean {
         const type: string = this.domVirtualizationSettings.virtualDomType;
-        return this.enableDomVirtualization && (type === 'Row');
+        return this.enableDomVirtualization && (type === 'Row' || type === 'Both');
+    }
+
+    /**
+     * @hidden
+     * @returns {boolean} returns the column virtualization is enabled or not.
+     */
+    public isColumnDomVirtualization(): boolean {
+        const type: string = this.domVirtualizationSettings.virtualDomType;
+        return this.enableDomVirtualization && (type === 'Column' || type === 'Both');
     }
 
     /**
@@ -11556,6 +11662,71 @@ export class Grid extends Component<HTMLElement> implements INotifyPropertyChang
      */
     public clearDomVirtualRowCache(): void {
         this.domRowObj.clear();
+    }
+
+    /**
+     * @hidden
+     * @returns {void} refresh column offsets for DOM virtualization.
+     */
+    public refreshColOffsets(): void {
+        if (!this.isColumnDomVirtualization()) { return; }
+        this.columnOffsets = {};
+        const columns: Column[] = this.getVisibleColumns();
+        let offset: number = 0;
+        const gLen: number = this.groupSettings && this.groupSettings.columns
+            ? this.groupSettings.columns.length : 0;
+        for (let i: number = 0; i < gLen; i++) {
+            this.columnOffsets[parseInt(i.toString(), 10)] = offset + 30;
+            offset += 30;
+        }
+        const startIndex: number = gLen;
+        for (let i: number = 0; i < columns.length; i++) {
+            const colIndex: number = i + startIndex;
+            const width: number = this.getColumnWidth(columns[parseInt(i.toString(), 10)]);
+            this.columnOffsets[parseInt(colIndex.toString(), 10)] = offset + width;
+            offset += width;
+        }
+    }
+
+    /**
+     * @hidden
+     * @param {Column[]} column - Defines the column whose width needs to be calculated.
+     * @returns {number} Returns the width of the specified column.
+     */
+    public getColumnWidth(column: Column): number {
+        if (!column || !column.width) { return 0; }
+        const width: string | number = column.width;
+        if (typeof width === 'string') {
+            return parseInt(width.replace(/px|%/, ''), 10) || 0;
+        }
+        return width as number;
+    }
+
+    /**
+     * @hidden
+     * @param {HTMLElement} content - Defines the content element
+     * @returns {void} Get visible column indexes with buffer support for DOM virtualization.
+     */
+    public getVisibleColumnIndexes(content: HTMLElement =
+    (<HTMLElement>this.getHeaderContent().querySelector('.' + literals.headerContent))): number[] {
+        if (!this.isColumnDomVirtualization()) {
+            return [];
+        }
+        const columnOffsets: { [x: number]: number } = this.columnOffsets;
+        const keys: string[] = Object.keys(columnOffsets);
+        const startColIndex: number = (this.contentModule as DomVirtualContentRenderer).getColumnStartIndex(Math.abs(content.scrollLeft));
+        const endColIndex: number = (this.contentModule as DomVirtualContentRenderer).getColumnEndIndex(startColIndex);
+        const indexes: number[] = [];
+        const columns: Column[] = this.getVisibleColumns();
+        for (let columnIndex: number = 0; columnIndex < columns.length; columnIndex++) {
+            const column: Column = columns[parseInt(columnIndex.toString(), 10)];
+            if ((columnIndex >= startColIndex && columnIndex <= Math.min(endColIndex, keys.length - 1))
+                || column.freeze === 'Left' || column.freeze === 'Right' || column.freeze === 'Fixed'
+                || column.isFrozen || columnIndex < this.frozenColumns) {
+                indexes.push(columnIndex);
+            }
+        }
+        return indexes;
     }
 
     private enableInfiniteAggrgate(): void {

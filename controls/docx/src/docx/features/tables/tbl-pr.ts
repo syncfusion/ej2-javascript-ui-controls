@@ -21,10 +21,10 @@ export { pointToTwips, twipsToPoint };
  * - `pct`: `@w:w` is fiftieths-of-a-percent; stored via the same twips→points bridge
  *   so callers can round-trip with `pointToTwips(value)` recovering the fiftieths.
  * - `auto` / `nil`: `value` is typically zero.
- *
- * @private
  * Internal storage shape for table and cell width settings. Prefer
  * the point-based {@link TableCell.width} accessor, or {@link Table.autoFit}.
+ *
+ * @private
  */
 export interface TableWidth {
     readonly type: 'auto' | 'dxa' | 'nil' | 'pct';
@@ -44,8 +44,10 @@ export interface TableWidth {
  */
 export interface TableBorder {
     /**
+     * Border line token as stored in `@w:val` (e.g. `'single'`).
+     *
      * @private
-     * Border line token as stored in `@w:val` (e.g. `'single'`). */
+     */
     readonly style?: string;
     /**
      * Gets the border line color.
@@ -100,6 +102,18 @@ export interface TableBorders {
      * Gets the line between adjacent columns.
      */
     readonly insideV?: TableBorder;
+    /**
+     * Diagonal from the top-left to the bottom-right corner (`w:tl2br`, DocIO `DiagonalDown`).
+     *
+     * @private
+     */
+    readonly tl2br?: TableBorder;
+    /**
+     * Diagonal from the top-right to the bottom-left corner (`w:tr2bl`, DocIO `DiagonalUp`).
+     *
+     * @private
+     */
+    readonly tr2bl?: TableBorder;
 }
 /**
  * Border settings for one table cell.
@@ -108,23 +122,8 @@ export interface TableBorders {
  * outer and inside edges the same way as {@link TableBorders}; any edge left
  * undefined keeps the inherited table setting.
  */
+// eslint-disable-next-line @typescript-eslint/no-empty-interface
 export interface TableCellBorders extends TableBorders {
-    /**
-     * Diagonal from the top-left to the bottom-right corner (`w:tl2br`).
-     *
-     * @private
-     * Diagonal edge kept for round-trip; not part of the end-user
-     * cell-border surface.
-     */
-    readonly tl2br?: TableBorder;
-    /**
-     * Diagonal from the top-right to the bottom-left corner (`w:tr2bl`).
-     *
-     * @private
-     * Diagonal edge kept for round-trip; not part of the end-user
-     * cell-border surface.
-     */
-    readonly tr2bl?: TableBorder;
 }
 /**
  * Padding between a cell's content and its borders, one value per side.
@@ -150,10 +149,10 @@ export interface TableCellMargins {
 }
 /**
  * Background shading of a table or table cell (`w:shd`).
- *
- * @private
  * Internal storage shape. Pattern/color tokens map directly to
  * `w:shd` attributes and are consumed by internal table plumbing.
+ *
+ * @private
  */
 export interface TableShading {
     readonly fill?: string;
@@ -162,10 +161,10 @@ export interface TableShading {
 }
 /**
  * Conditional formatting flags for table style banding (`w:tblLook`).
- *
- * @private
  * Internal storage shape for `w:tblLook`; authored by table style
  * plumbing rather than end-user code.
+ *
+ * @private
  */
 export interface TableLook {
     readonly firstRow?: boolean;
@@ -224,11 +223,11 @@ export enum TableAlignment {
 }
 /**
  * Table column sizing algorithm (`w:tblLayout` / `ST_TblLayoutType`).
- *
- * @private
  * Internal flag behind `Table.autoFit`; exposes raw wire tokens
  * `autoFit` | `fixed` and defaults to `autoFit` when `w:tblLayout` is absent
  * ([MS-OE376] 2.1.159; ECMA-376 §17.4.52–53). Prefer `Table.autoFit`.
+ *
+ * @private
  */
 export type TableLayout = 'autoFit' | 'fixed';
 // ---------------------------------------------------------------------------
@@ -426,6 +425,8 @@ export function parseTblBorders(el: OpenXmlElement): TableBorders {
     let right: TableBorder | undefined;
     let insideH: TableBorder | undefined;
     let insideV: TableBorder | undefined;
+    let tl2br: TableBorder | undefined;
+    let tr2bl: TableBorder | undefined;
     for (const child of elementChildren(el)) {
         if (!isWml(child, child.localName)) {
             continue;
@@ -435,6 +436,12 @@ export function parseTblBorders(el: OpenXmlElement): TableBorders {
             continue;
         }
         switch (child.localName) {
+        case 'tl2br':
+            tl2br = edge;
+            break;
+        case 'tr2bl':
+            tr2bl = edge;
+            break;
         case 'top':
             top = edge;
             break;
@@ -465,7 +472,9 @@ export function parseTblBorders(el: OpenXmlElement): TableBorders {
         ...(bottom !== undefined ? { bottom } : {}),
         ...(right !== undefined ? { right } : {}),
         ...(insideH !== undefined ? { insideH } : {}),
-        ...(insideV !== undefined ? { insideV } : {})
+        ...(insideV !== undefined ? { insideV } : {}),
+        ...(tl2br !== undefined ? { tl2br } : {}),
+        ...(tr2bl !== undefined ? { tr2bl } : {})
     };
 }
 /**
@@ -478,7 +487,7 @@ export function parseTblBorders(el: OpenXmlElement): TableBorders {
  * @private
  */
 export function serializeTblBorders(borders: TableBorders, existing?: OpenXmlElement): OpenXmlElement {
-    const modeled: Set<string> = new Set(['top', 'left', 'right', 'bottom', 'insideH', 'insideV', 'start', 'end']);
+    const modeled: Set<string> = new Set(['top', 'left', 'right', 'bottom', 'insideH', 'insideV', 'start', 'end', 'tl2br', 'tr2bl']);
     const children: OpenXmlElement[] = [];
     const pushEdge: (localName: string, edge: TableBorder) => void = (localName: string, edge: TableBorder | undefined): void => {
         const el: OpenXmlElement = edge !== undefined ? serializeBorderEdge(localName, edge) : undefined;
@@ -492,6 +501,8 @@ export function serializeTblBorders(borders: TableBorders, existing?: OpenXmlEle
     pushEdge('right', borders.right);
     pushEdge('insideH', borders.insideH);
     pushEdge('insideV', borders.insideV);
+    pushEdge('tl2br', borders.tl2br);
+    pushEdge('tr2bl', borders.tr2bl);
     if (existing !== undefined) {
         for (const child of elementChildren(existing)) {
             if (!isWml(child, child.localName) || !modeled.has(child.localName)) {
@@ -871,10 +882,10 @@ export function serializeTblLook(look: TableLook): OpenXmlElement {
  * Named OnOff attributes match Transitional `CT_Cnf`. The transitional
  * `@w:val` ST_Cnf 12-char bitmask is accepted on parse and emitted complete
  * on serialize so dual-form consumers round-trip.
- *
- * @private
  * Typed internal storage only — not a public TableRow/TableCell surface.
  * Does not recompute membership from table layout (preserve-only).
+ *
+ * @private
  */
 export interface CnfStyle {
     readonly firstRow?: boolean;
@@ -1249,7 +1260,9 @@ export function readTableBorders(tblPr: OpenXmlElement): TableBorders | undefine
         borders.bottom === undefined &&
         borders.right === undefined &&
         borders.insideH === undefined &&
-        borders.insideV === undefined) {
+        borders.insideV === undefined &&
+        borders.tl2br === undefined &&
+        borders.tr2bl === undefined) {
         return undefined;
     }
     return borders;
@@ -1540,3 +1553,52 @@ export function writeTableColumnBandSize(tblPr: OpenXmlElement, size: number | u
 }
 // Re-export on-off for tr/tc consumers that need serializeOnOff without extra imports coupling
 export { parseOnOff, serializeOnOff };
+// ---------------------------------------------------------------------------
+// Table bidi (`w:tblPr/w:bidiVisual`) — port of RowFormat.Bidi (BidiTableKey)
+// ---------------------------------------------------------------------------
+const BIDI_PRECEDING: ReadonlyArray<string> = ['tblStyle', 'tblpPr', 'tblOverlap'];
+/**
+ * Read `w:bidiVisual`. Absent is `false` (.NET `BidiTableKey` default).
+ *
+ * @param {OpenXmlElement} tblPr - The tbl pr.
+ * @returns {boolean} The result.
+ * @private
+ */
+export function readTableBidi(tblPr: OpenXmlElement): boolean {
+    const el: OpenXmlElement = findWmlChild(tblPr, 'bidiVisual');
+    return el !== undefined ? parseOnOff(el) === true : false;
+}
+/**
+ * Write `w:bidiVisual`. Like the .NET serializer, the element is only emitted when
+ * the value is `true`; `false` removes it. New elements are placed in
+ * `CT_TblPrBase` sequence order (after tblStyle / tblpPr / tblOverlap).
+ *
+ * @param {OpenXmlElement} tblPr - The tbl pr.
+ * @param {boolean} value - The value.
+ * @returns {OpenXmlElement} The result.
+ * @private
+ */
+export function writeTableBidi(tblPr: OpenXmlElement, value: boolean): OpenXmlElement {
+    if (!value) {
+        return writeTblChild(tblPr, 'bidiVisual', undefined);
+    }
+    if (findWmlChild(tblPr, 'bidiVisual') !== undefined) {
+        return writeTblChild(tblPr, 'bidiVisual', serializeOnOff('bidiVisual', true));
+    }
+    const children: ReadonlyArray<OpenXmlElement> = elementChildren(tblPr);
+    let insertAt: number = 0;
+    for (let i: number = 0; i < children.length; i++) {
+        for (const name of BIDI_PRECEDING) {
+            if (isWml(children[i as number], name)) {
+                insertAt = i + 1;
+            }
+        }
+    }
+    const next: OpenXmlElement[] = children.slice();
+    next.splice(insertAt, 0, serializeOnOff('bidiVisual', true));
+    return wmlElement('tblPr', {
+        attributes: tblPr.attributes,
+        namespaceDeclarations: tblPr.namespaceDeclarations,
+        children: next
+    });
+}

@@ -7,7 +7,7 @@ import { ReturnType } from '../base/type';
 import { Row } from '../models/row';
 import { Column } from '../models/column';
 import * as events from '../base/constant';
-import { isRowEnteredInGrid, parentsUntil, setDisplayValue, generateExpandPredicates, getParsedFieldID, getPredicates, getGroupKeysAndFields } from '../base/util';
+import { isRowEnteredInGrid, parentsUntil, setDisplayValue, getParsedFieldID, generateExpandPredicates, getPredicates, getGroupKeysAndFields } from '../base/util';
 import { Grid } from '../base/grid';
 import { RowRenderer } from '../renderer/row-renderer';
 import { GroupModelGenerator, GroupedData } from '../services/group-model-generator';
@@ -520,6 +520,7 @@ export class GroupLazyLoadRenderer extends ContentRender implements IRenderer {
                 }
             }
         }
+        this.parent.selectionModule.syncLazyLoadProtectedRows(rows);
         if (lastRow && tr.querySelector('.e-lastrowcell')) {
             (this.parent as Grid).groupModule.lastCaptionRowBorder();
         }
@@ -1129,7 +1130,7 @@ export class GroupLazyLoadRenderer extends ContentRender implements IRenderer {
     }
 
     private getRowElementByUid(uid: string): HTMLTableRowElement {
-        return this.parent.getContent().querySelector('tr[data-uid=' + uid + ']');
+        return this.parent.getContent().querySelector('tr[data-uid=' + getParsedFieldID(uid) + ']');
     }
 
     private removeTopRows(uid1: string, uid2: string, uid3: string): void {
@@ -1137,7 +1138,7 @@ export class GroupLazyLoadRenderer extends ContentRender implements IRenderer {
         let start: boolean = false;
         for (let i: number = 0; i < trs.length; i++) {
             if (trs[parseInt(i.toString(), 10)].getAttribute('data-uid') === uid3) {
-                const tr: HTMLTableRowElement = this.parent.getContent().querySelector('tr[data-uid=' + uid1 + ']') as HTMLTableRowElement;
+                const tr: HTMLTableRowElement = this.parent.getContent().querySelector('tr[data-uid=' + getParsedFieldID(uid1) + ']') as HTMLTableRowElement;
                 if (tr) {
                     this.rowIndex = tr.rowIndex;
                 }

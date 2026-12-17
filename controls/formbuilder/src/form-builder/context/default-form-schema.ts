@@ -1,5 +1,8 @@
 import { FormNode, FormSchema } from '@syncfusion/ej2-form-renderer';
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// eslint-disable-next-line valid-jsdoc, jsdoc/require-returns
 /** @private */
 export function defaultFormSchema(): any {
     const defaultSubmit: FormNode = {
@@ -15,11 +18,13 @@ export function defaultFormSchema(): any {
         version: '0.1.0',
         components: [defaultSubmit],
         settings: {
-            name: 'Untitled Form'
+            name: 'Untitled Form',
+            validationMode: 'description'
         }
     };
 }
 
+// eslint-disable-next-line jsdoc/require-param, jsdoc/require-returns, valid-jsdoc
 /** @private */
 export function isDefaultFormSchema(schema: FormSchema | null | undefined): boolean {
     if (!schema || !schema.components || schema.components.length === 0) {

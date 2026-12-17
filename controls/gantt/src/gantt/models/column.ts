@@ -279,6 +279,20 @@ export class Column {
      *@default false
      */
     public lockColumn: boolean;
+    /**
+     * Displays checkboxes in the column when enabled, allowing for selections and certain operations.
+     *
+     * @default false
+     */
+    public showCheckbox: boolean;
+
+    /**
+     * Facilitates multiple header rows (stacked headers) in the Gantt grid header.
+     * Use this property to group child columns under a common header.
+     *
+     * @default null
+     */
+    public columns: Column[] | string[] | ColumnModel[];
 
     constructor(options: ColumnModel) {
         merge(this, options);
@@ -564,4 +578,11 @@ export interface ColumnModel {
      * @default false
      */
     showCheckbox?: boolean;
+    /**
+     * Facilitates multiple header rows (stacked headers) in the Gantt grid header.
+     * Use this property to group child columns under a common header.
+     *
+     * @default null
+     */
+    columns?: Column[] | string[] | ColumnModel[];
 }

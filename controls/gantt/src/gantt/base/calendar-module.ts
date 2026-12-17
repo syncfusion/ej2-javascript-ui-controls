@@ -12,6 +12,94 @@ export class CalendarModule {
         this.parent = parent;
     }
     /**
+     * Returns the task calendar whose `calendarId` matches the given id.
+     * Mirrors the first-match selection of `getCalendarById` (including unresolved fallback)
+     * without falling back to the project calendar.
+     *
+     * @param {string|null} id - The unique identifier of the task calendar.
+     * @returns {TaskCalendarModel|null} The matching task calendar, otherwise null.
+     * @private
+     */
+    public getTaskCalendarById(id: string | null): TaskCalendarModel {
+        if (!id || id === '') {
+            return null;
+        }
+        const taskCalendars: TaskCalendarModel[] = this.parent.calendarSettings.taskCalendars;
+        if (taskCalendars && taskCalendars.length > 0) {
+            for (let i: number = 0; i < taskCalendars.length; i++) {
+                if (taskCalendars[i as number].calendarId === id) {
+                    return taskCalendars[i as number];
+                }
+            }
+        }
+        return null;
+    }
+    /**
+     * Returns the valid parent chain for the given task calendar, ordered from the
+     * calendar itself (first) to its furthest valid ancestor (last).
+     *
+     * Invalid links are ignored: empty/omitted `parentId` and missing parent targets
+     * resolve to no parent; self-references and cycle-participating links are not
+     * traversed (each cycle calendar uses only its own local rules). Deterministic
+     * termination is guaranteed by the depth bound.
+     *
+     * @param {TaskCalendarModel} calendar - The calendar to resolve the chain for.
+     * @returns {TaskCalendarModel[]} The valid chain (never empty).
+     * @private
+     */
+    public getParentChain(calendar: TaskCalendarModel): TaskCalendarModel[] {
+        const chain: TaskCalendarModel[] = [calendar];
+        if (!calendar) {
+            return chain;
+        }
+        // Bounded by the number of task calendars - never an unbounded walk.
+        const maxDepth: number = (this.parent.calendarSettings.taskCalendars || []).length + 1;
+        let current: TaskCalendarModel = calendar;
+        for (let depth: number = 0; depth < maxDepth; depth++) {
+            const parent: TaskCalendarModel = this.getTaskCalendarById(current.parentId);
+            if (!parent || this.isCycleParticipatingLink(parent, current)) {
+                break;
+            }
+            chain.push(parent);
+            current = parent;
+        }
+        return chain;
+    }
+    /**
+     * Whether the link `current -> parent` closes a cycle: true when `current` is
+     * reachable from `parent` by following parent links. A calendar whose link closes
+     * a cycle uses only its own local rules (the link is never traversed), while a
+     * valid incoming link to a cycle member remains usable (e.g. D->A with A<->B:
+     * chain(D) = [D, A]).
+     *
+     * @param {TaskCalendarModel} parent - The candidate parent.
+     * @param {TaskCalendarModel} current - The link source calendar.
+     * @returns {boolean} True when traversing the link would close a cycle.
+     * @private
+     */
+    private isCycleParticipatingLink(parent: TaskCalendarModel, current: TaskCalendarModel): boolean {
+        const visited: { [key: string]: boolean } = {};
+        let node: TaskCalendarModel = parent;
+        const maxDepth: number = (this.parent.calendarSettings.taskCalendars || []).length + 1;
+        for (let depth: number = 0; depth < maxDepth; depth++) {
+            if (!node) {
+                return false;
+            }
+            if (node.calendarId === current.calendarId) {
+                return true;
+            }
+            if (visited[node.calendarId]) {
+                return false;
+            }
+            visited[node.calendarId] = true;
+            if (!node.parentId || node.parentId === '') {
+                return false;
+            }
+            node = this.getTaskCalendarById(node.parentId);
+        }
+        return false;
+    }
+    /**
      * Retrieves the appropriate calendar configuration based on the provided ID.
      * If no ID is provided or the specified calendar is not found, returns the project-wide default calendar.
      * @param {string|null} id - The unique identifier of the task-specific calendar to retrieve.

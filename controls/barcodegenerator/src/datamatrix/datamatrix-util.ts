@@ -7,7 +7,9 @@ import { BarcodeRenderer } from '../barcode/rendering/renderer';
 import { BaseAttributes } from '../barcode/rendering/canvas-interface';
 import { Rect } from '../barcode/primitives/rect';
 import { createMeasureElements, measureText } from '../barcode/utility/dom-util';
-import { getBaseAttributes } from '../barcode/utility/barcode-util';
+import { getBaseAttributes, getActualXDimension2D } from '../barcode/utility/barcode-util';
+import { BarcodeSizeMode } from '../barcode/enum/enum';
+import { isExplicitSizing, isValidXDimensionValue } from '../barcode/utility/sizing-util';
 
 /**
  * DataMatrix used to calculate the DataMatrix barcode
@@ -43,7 +45,16 @@ export class DataMatrix {
     /** @private */
     public size: DataMatrixSize;
 
-    private mXDimension: number = 1;
+    private mXDimension: number;
+
+    private mSizeMode: BarcodeSizeMode;
+
+    /**
+     * The module size selected by the sizing algorithm and used for rendering.\
+     * Retained internally so layout stays consistent and tests can assert it.
+     * @private
+     */
+    public actualXDimension: number;
 
     private mDataMatrixArray: number[][] = [];
 
@@ -55,6 +66,22 @@ export class DataMatrix {
     /** @private */
     public set XDimension(value: number) {
         this.mXDimension = value;
+    }
+
+    /** @private */
+    public set SizeMode(value: BarcodeSizeMode) {
+        this.mSizeMode = value;
+    }
+
+    /**
+     * Reports whether the configured xDimension is usable.\
+     * A value is required in XDimension mode; when specified, it must be finite and greater than 0.
+     *
+     * @returns {boolean} true when the xDimension is valid.
+     * @private
+     */
+    public isValidXDimension(): boolean {
+        return !isExplicitSizing(this.mSizeMode, this.mXDimension) || isValidXDimensionValue(this.mXDimension);
     }
 
     private encodedCodeword: number[] | string;
@@ -204,19 +231,30 @@ export class DataMatrix {
     private PrepareDataCodeword(dataCodeword: number[]): number[] | string {
         if (this.encodingValue === 'Auto' || this.encodingValue === 'ASCIINumeric') {
             let number: boolean = true;
-            // eslint-disable-next-line
-            const extended: boolean = false;
+            // Bug 887590: Data Matrix Auto encoding must preserve compressed binary data.
+            // ISO/IEC 16022:2006 section 5.3.1 encodes only values 0..127 in the ASCII
+            // scheme; section 5.3.6 defines Base 256 for any 8-bit byte values. A value
+            // containing control bytes (other than tab, line feed and carriage return)
+            // or extended bytes therefore makes Auto latch Base 256 so the symbol
+            // round-trips the original byte sequence.
+            let binary: boolean = false;
             // eslint-disable-next-line
             const num: number = 0;
             const data: number[] = dataCodeword;
             let encoding: string = 'ASCII';
             for (let i: number = 0; i < data.length; i++) {
-                if ((data[parseInt(i.toString(), 10)] < 48) || (data[parseInt(i.toString(), 10)] > 57)) {
+                const value: number = data[parseInt(i.toString(), 10)];
+                if ((value < 48) || (value > 57)) {
                     number = false;
+                }
+                if ((value < 32 && value !== 9 && value !== 10 && value !== 13) || value > 126) {
+                    binary = true;
                 }
             }
             if (number) {
                 encoding = 'ASCIINumeric';
+            } else if (binary) {
+                encoding = 'Base256';
             }
             if (this.encodingValue === 'ASCIINumeric' && this.encodingValue !== encoding) {
                 return 'Data contains invalid characters and cannot be encoded as ASCIINumeric.';
@@ -877,7 +915,160 @@ export class DataMatrix {
      * @private
      */
     public draw(canvas: HTMLElement):
-    void {
+    boolean {
+        if (!isExplicitSizing(this.mSizeMode, this.mXDimension)) {
+            return this.drawLegacy(canvas);
+        }
+        if (!this.isValidXDimension()) {
+            this.mDataMatrixArray = undefined;
+            return false;
+        }
+        const scaleValue: number = 1.5;
+        const isSvg: boolean = this.isSvgMode;
+        const isSquareMatrix: boolean = this.size < 25;
+        let dimension: number = this.mDataMatrixArray.length;
+        const width: number = (this.width as number);
+        const height: number = (this.height as number);
+        let dimensionX: number;
+        let dimensionY: number;
+        const leftValue: number = this.margin.left;
+        const rightValue: number = this.margin.right;
+        const topValue: number = this.margin.top;
+        const bottomVal: number = this.margin.bottom;
+        const columnCount: number = this.mDataMatrixArray[0].length;
+        const rowCount: number = this.mDataMatrixArray.length;
+        let x: number;
+        let y: number;
+        let textBounds: BaseAttributes;
+        
+        if (this.mSizeMode === 'XDimension') {
+            // XDimension mode: use configured xDimension directly, no size constraints
+            dimension = this.mXDimension;
+            dimensionX = this.mXDimension;
+            dimensionY = this.mXDimension;
+            this.actualXDimension = this.mXDimension;
+            
+            // Position at margin start
+            x = isSvg ? this.margin.left : this.margin.left * scaleValue;
+            y = isSvg ? this.margin.top : this.margin.top * scaleValue;
+            
+            // Draw display text with no size constraints
+            textBounds = this.drawDisplayText(
+                canvas as HTMLCanvasElement, x, y, columnCount * dimension, Number.MAX_VALUE, scaleValue, this.foreColor);
+            
+            // Adjust y position after display text if needed
+            if (this.displayText.position === 'Top') {
+                y += textBounds.height;
+            }
+        } else {
+            // Fit mode: fit symbol within available bounds
+            const actualWidth: number = width - ((isSvg ? leftValue : leftValue * scaleValue) + (isSvg ? rightValue : rightValue * scaleValue));
+            let actualHeight: number = height - ((isSvg ? topValue : topValue * scaleValue) + (isSvg ? bottomVal : bottomVal * scaleValue));
+            let size: number = (this.getDrawableSize(this.margin, actualWidth, actualHeight) as number);
+            size = (actualWidth >= actualHeight) ? actualHeight : actualWidth;
+            
+            x = (actualWidth - size) / 2;
+            y = (actualHeight - size) / 2;
+            y += isSvg ? this.margin.top : this.margin.top * scaleValue;
+            x += isSvg ? this.margin.left : this.margin.left * scaleValue;
+            
+            textBounds = this.drawDisplayText(
+                canvas as HTMLCanvasElement, x, y, size, actualHeight, scaleValue, this.foreColor);
+            actualHeight -= (textBounds.height);
+            
+            if (this.displayText.margin.bottom > 0) {
+                if (this.displayText.position === 'Top') {
+                    y += (this.displayText.margin.bottom);
+                    actualHeight -= (this.displayText.margin.bottom);
+                } else {
+                    actualHeight -= this.displayText.margin.bottom;
+                }
+            }
+            if (this.displayText.margin.top > 0) {
+                if (this.displayText.position === 'Top') {
+                    y += (this.displayText.margin.top);
+                    actualHeight -= (this.displayText.margin.top);
+                } else {
+                    actualHeight -= this.displayText.margin.top;
+                }
+            }
+            size = (actualWidth >= actualHeight) ? actualHeight : actualWidth;
+            
+            // Get fitted dimensions
+            try {
+                if (isSquareMatrix) {
+                    this.actualXDimension = getActualXDimension2D(
+                        this.mSizeMode, this.mXDimension, actualWidth, actualHeight, columnCount, rowCount);
+                    dimension = this.actualXDimension;
+                    dimensionX = this.actualXDimension;
+                    dimensionY = this.actualXDimension;
+                } else {
+                    // Rectangular matrix in Fit mode: keep the existing independent X/Y fit.
+                    dimensionX = size / columnCount;
+                    dimensionY = size / rowCount;
+                    dimension = dimensionX;
+                    this.actualXDimension = dimensionX;
+                }
+            } catch (e) {
+                // No fitting whole-pixel module size >= 1 px: fail without rendering.
+                this.mDataMatrixArray = undefined;
+                return false;
+            }
+            
+            // Center the symbol within available space
+            const symbolWidth: number = columnCount * (isSquareMatrix ? dimension : dimensionX);
+            const symbolHeight: number = rowCount * (isSquareMatrix ? dimension : dimensionY);
+            
+            x = ((actualWidth - symbolWidth) / 2) + (isSvg ? this.margin.left : this.margin.left * scaleValue);
+            if (this.displayText.position !== 'Top') {
+                y = ((actualHeight - symbolHeight) / 2) + (isSvg ? this.margin.top : this.margin.top * scaleValue);
+            }
+        }
+
+        if (this.mSizeMode === 'XDimension') {
+            const marginScale: number = isSvg ? 1 : scaleValue;
+            this.getInstance(canvas.id).expandRootElement(
+                canvas,
+                x + columnCount * dimensionX + rightValue * marginScale,
+                y + rowCount * dimensionY + bottomVal * marginScale + textBounds.height);
+        }
+
+        const w: number = this.actualRows; const h: number = this.actualColumns;
+        let option: BaseAttributes;
+        const options: BaseAttributes[] = [];
+        const startX: number = x;  // Save starting x position
+        
+        for (let i: number = 0; i < w; i++) {
+            for (let j: number = 0; j < h; j++) {
+                let color: string;
+                if (this.mDataMatrixArray[parseInt(i.toString(), 10)][parseInt(j.toString(), 10)] === 1) {
+                    color = this.foreColor;
+                } else {
+                    color = 'white';
+                }
+                if (color !== 'white') {
+                    option = getBaseAttributes(
+                        isSquareMatrix ? dimension : dimensionX,
+                        isSquareMatrix ? dimension : dimensionY, x,
+                        this.displayText.position === 'Bottom' ? y : y + textBounds.height / 2, color);
+                    options.push(option);
+                }
+                x = x + (isSquareMatrix ? dimension : dimensionX);
+            }
+            y = y + (isSquareMatrix ? dimension : dimensionY);
+            x = startX;  // Reset to starting x for next row
+        }
+        this.drawImage(canvas as HTMLCanvasElement, options);
+        this.mDataMatrixArray = undefined;
+        return true;
+    }
+
+    /**
+     * Original width/height based rendering, used when sizeMode or xDimension is not explicitly provided.
+     * @private
+     */
+    private drawLegacy(canvas: HTMLElement):
+    boolean {
         const scaleValue: number = 1.5;
         const isSvg: boolean = this.isSvgMode;
         const isSquareMatrix: boolean = this.size < 25;
@@ -950,5 +1141,6 @@ export class DataMatrix {
         }
         this.drawImage(canvas as HTMLCanvasElement, options);
         this.mDataMatrixArray = undefined;
+        return true;
     }
 }

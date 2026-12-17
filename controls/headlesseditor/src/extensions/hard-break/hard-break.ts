@@ -11,9 +11,9 @@
  * a single paragraph.
  */
 
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { NodeDefinition } from '../../core/schema/types/node-definition';
-import { ExtensionOptions, ExtensionDefinition, ExtensionDOMSpecs, ExtensionScope, DOMOutputDescriptor } from '../types';
+import { ExtensionOptions, ExtensionDefinition, ExtensionDOMSpecs, ExtensionScope, DOMOutputDescriptor } from '../../core/extensions/types';
 import { setHardBreakCommand } from './commands/set-hard-break';
 import type { Command } from '../../core/commands/types';
 
@@ -77,7 +77,8 @@ export const hardBreakExtension: ExtensionDefinition<ExtensionOptions> = defineE
                 'hard_break': {
                     toDOM: (): DOMOutputDescriptor => {
                         return descriptor;
-                    }
+                    },
+                    parseDOM: [{ tag: 'br' }]
                 }
             }
         };

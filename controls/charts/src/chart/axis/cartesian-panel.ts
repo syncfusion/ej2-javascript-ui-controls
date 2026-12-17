@@ -2,7 +2,7 @@ import { Chart } from '../chart';
 import { DateFormatOptions, createElement, extend, isNullOrUndefined, Animation } from '@syncfusion/ej2-base';
 import { DataUtil } from '@syncfusion/ej2-data';
 import { Axis, Row, Column, VisibleLabels } from '../axis/axis';
-import { subtractThickness, valueToCoefficient, sum, redrawElement, isBreakLabel, ChartLocation, withInBounds, rotateTextSize, removeElement, calculateScrollbarOffset , createTemplate} from '../../common/utils/helper';
+import { subtractThickness, valueToCoefficient, breakValueToCoefficient, isInsideBreak, sum, redrawElement, isBreakLabel, ChartLocation, withInBounds, rotateTextSize, removeElement, calculateScrollbarOffset , createTemplate} from '../../common/utils/helper';
 import { subArray, inside, appendChildElement, stringToNumber } from '../../common/utils/helper';
 import { Orientation, TextAlignment } from '../../common/utils/enum';
 import { Thickness, logBase, createZoomingLabels, getElement } from '../../common/utils/helper';
@@ -683,6 +683,9 @@ export class CartesianAxisLayoutPanel {
                                                    (axis.placeNextToAxisLine ? axis.updatedRect : axis.rect));
 
             this['draw' + axisName + 'AxisTitle'](axis, index, isInside ? outsideElement : this.element, (axis.placeNextToAxisLine ? axis.updatedRect : axis.rect));
+        }
+        if (this.chart.axisBreakModule && axis.resolvedBreaks && axis.resolvedBreaks.length) {
+            this.chart.axisBreakModule.setAxisAccessibility(axis, this.element);
         }
         if (!this.chart.enableCanvas) {
             axisElement.appendChild(this.element);
@@ -1565,6 +1568,7 @@ export class CartesianAxisLayoutPanel {
         let minorGird: string = '';
         let minorTick: string = '';
         const isInverse: boolean = axis.isAxisInverse;
+        const hasBreaks: boolean = !!(axis.resolvedBreaks && axis.resolvedBreaks.length);
         if (axis.valueType === 'Logarithmic') {
             logStart = Math.pow(axis.logBase, value - range.interval);
             logEnd = Math.pow(axis.logBase, value);
@@ -1575,8 +1579,8 @@ export class CartesianAxisLayoutPanel {
             for (let j: number = 0; j < axis.minorTicksPerInterval; j++) {
                 value = this.findLogNumeric(axis, logPosition, value, labelIndex, isFirstLabel);
                 logPosition += logInterval;
-                if (inside(value, range)) {
-                    position = ((value - range.min) / (range.max - range.min));
+                if (inside(value, range) && !isInsideBreak(value, axis)) {
+                    position = hasBreaks ? breakValueToCoefficient(value, axis) : ((value - range.min) / (range.max - range.min));
                     position = Math.ceil((isInverse ? (1 - position) : position) * rect.width);
                     coor = (Math.floor(position + rect.x));
                     if (this.chart.enableCanvas) {
@@ -1608,8 +1612,8 @@ export class CartesianAxisLayoutPanel {
         } else {
             for (let j: number = 0; j < axis.minorTicksPerInterval; j++) {
                 value = this.findLogNumeric(axis, logPosition, value, labelIndex, isFirstLabel);
-                if (inside(value, range)) {
-                    position = ((value - range.min) / (range.max - range.min));
+                if (inside(value, range) && !isInsideBreak(value, axis)) {
+                    position = hasBreaks ? breakValueToCoefficient(value, axis) : ((value - range.min) / (range.max - range.min));
                     position = Math.ceil(((isInverse ? (1 - position) : position)) * rect.height) * -1; // For inversed axis
                     coor = (Math.floor(position + rect.y + rect.height));
                     if (this.chart.enableCanvas) {
@@ -2571,6 +2575,12 @@ export class CartesianAxisLayoutPanel {
                 gridModel.color || themeColor,
                 null, dashArray, gridDirection
             )) as HTMLElement;
+            if (chart.axisBreakModule && gridId.indexOf('GridLine') > -1) {
+                const clipId: string = chart.axisBreakModule.getGridClipId(axis);
+                if (clipId) {
+                    this.htmlObject.setAttribute('clip-path', 'url(#' + clipId + ')');
+                }
+            }
             appendChildElement(chart.enableCanvas, parent, this.htmlObject, chart.redraw, true, 'x', 'y', null, direction, true, null, null, chart.duration);
             if (isRemoved) {
                 this.htmlObject.id = chart.element.id + gridId + index + '_' + gridIndex;

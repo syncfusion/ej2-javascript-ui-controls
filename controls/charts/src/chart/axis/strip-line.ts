@@ -6,7 +6,7 @@ import { Chart } from '../chart';
 import { Axis } from '../axis/axis';
 import { StripLineSettingsModel } from '../model/chart-base-model';
 import {
-    valueToCoefficient, textElement, RectOption,
+    valueToCoefficient, trimRangeToSegments, textElement, RectOption,
     appendChildElement, appendClipElement, withIn, getElement, ImageOption, logBase
 } from '../../common/utils/helper';
 import { Size, measureText, TextOption, PathOption, Rect, SvgRenderer } from '@syncfusion/ej2-svg-base';
@@ -99,6 +99,10 @@ export class StripLine {
         if (axis.valueType === 'Double' && size !== null && !startFromAxis && stripline.start == null) { from += size; }
         let to: number = this.getToValue(Math.max(start, isNullOrUndefined(end) ? start : end), from, size, axis, end, stripline);
         from = this.findValue(from, axis); to = this.findValue(to, axis);
+        if (axis.resolvedBreaks && axis.resolvedBreaks.length) {
+            const trimmed: number[] = trimRangeToSegments(from, to, axis);
+            from = trimmed[0]; to = trimmed[trimmed[2] ? 0 : 1];
+        }
         return { from: valueToCoefficient(axis.isAxisInverse ? to : from, axis),
             to: valueToCoefficient(axis.isAxisInverse ? from : to, axis) };
     }
@@ -475,6 +479,9 @@ export class StripLine {
         startValue: number, segmentAxis: Axis, count: number
     ): void {
         const rect: Rect = this.measureStripLine(axis, stripline, seriesClipRect, startValue, segmentAxis, chart);
+        if (axis.resolvedBreaks && axis.resolvedBreaks.length && stripline.sizeType !== 'Pixel' && !rect.width && !rect.height) {
+            return;
+        }
         if (stripline.imageUrl) {
             this.drawImage(stripline, rect, id + 'rect_' + axis.name + '_' + count, striplineGroup, chart);
         } else {

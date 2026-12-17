@@ -1261,11 +1261,6 @@ export class RowDD {
                     if (tObj.isLocalData) {
                         tObj.flatData = this.orderToIndex(tObj.flatData);
                     }
-                    // Use the TreeGrid's `refresh()` so that `flatData` is rebuilt
-                    // and `grid.dataSource` is reassigned. The inner Grid's
-                    // `refresh()` alone leaves the renderer's view cache pointing
-                    // at stale row objects (white space on scroll, missing rows
-                    // after Add).
                     tObj.grid.refresh();
                     this.removeRowBorders();
                 }
@@ -1433,15 +1428,6 @@ export class RowDD {
                     }
                 }
             }
-            // Use the TreeGrid's `refresh()` (not the inner Grid's) so that
-            // `flatData` is rebuilt and `grid.dataSource` is reassigned. The inner
-            // Grid's `refresh()` alone leaves the renderer's view cache pointing at
-            // stale row objects, which surfaces as:
-            //   * Add-row not rendering — `refreshRow()` in normal-edit.js:554 looks
-            //     up the new row by UID in the stale cache and finds nothing.
-            //   * White space on scroll — the renderer's `totalRecords` was computed
-            //     before the source's records were removed by `rowsRemove`, so the
-            //     content height is now larger than the actual visible rows.
             tObj.grid.refresh();
             srcControl.grid.refresh();
             if ((<ITreeData[]>srcControl.grid.dataSource).length > 1) {
@@ -1456,17 +1442,8 @@ export class RowDD {
         }
         if (isCountRequired(this.parent)) {
             srcControl = (<EJ2Intance>dropElement).ej2_instances[0];
-            // Use the TreeGrid's `refresh()` (not the inner Grid's) so that
-            // `flatData` is rebuilt and `grid.dataSource` is reassigned. The inner
-            // Grid's `refresh()` alone leaves the renderer's view cache pointing at
-            // stale row objects, which surfaces as:
-            //   * Add-row not rendering — `refreshRow()` in normal-edit.js:554 looks
-            //     up the new row by UID in the stale cache and finds nothing.
-            //   * White space on scroll — the renderer's `totalRecords` was computed
-            //     before the source's records were removed by `rowsRemove`, so the
-            //     content height is now larger than the actual visible rows.
             tObj.grid.refresh();
-            srcControl.grid.refresh();
+            srcControl.refresh();
         }
     }
 
@@ -1953,10 +1930,17 @@ export class RowDD {
                 const deletedRecordCount: number = this.getChildCount(deletedRow, 0);
                 this.treeGridData.splice(recordIndex, deletedRecordCount + 1);
             }
-            if (deletedRow.parentItem && flatParentData && flatParentData.childRecords && !flatParentData.childRecords.length) {
-                flatParentData.expanded = false;
-                flatParentData.hasChildRecords = false;
-                flatParentData.hasFilteredChildRecords = false;
+            if (deletedRow.parentItem && flatParentData && flatParentData.childRecords) {
+                const summaryRows: ITreeData[] = (flatParentData.childRecords as ITreeData[]).filter((child: ITreeData) =>
+                    child.isSummaryRow);
+                const realChildren: ITreeData[] = (flatParentData.childRecords as ITreeData[]).filter((child: ITreeData) =>
+                    !child.isSummaryRow);
+                if (!realChildren.length) {
+                    flatParentData.expanded = false;
+                    flatParentData.hasChildRecords = false;
+                    flatParentData.hasFilteredChildRecords = false;
+                    flatParentData.childRecords = [];
+                }
             }
             if (this.parent[this.modifiedRecords].indexOf(flatParentData) === -1 && !isNullOrUndefined(flatParentData)) {
                 this.parent[this.modifiedRecords].push(flatParentData);

@@ -1,10 +1,10 @@
 import { Gantt } from '../base/gantt';
-import { KeyboardEventArgs, isNullOrUndefined, getValue, removeClass, EventHandler } from '@syncfusion/ej2-base';
+import { KeyboardEventArgs, isNullOrUndefined, getValue, removeClass, EventHandler, extend } from '@syncfusion/ej2-base';
 import { IKeyPressedEventArgs, IGanttData } from '../base/interface';
 import { ColumnModel } from '../models/column';
 import { TextBox } from '@syncfusion/ej2-inputs';
 import { ISelectedCell, IIndex } from '@syncfusion/ej2-grids';
-import { isRemoteData } from '../base/utils';
+import { isRemoteData, cloneTaskData, isAggregateRow } from '../base/utils';
 import { ContextMenu } from '@syncfusion/ej2-navigations/src/context-menu';
 interface EJ2Instance extends HTMLElement {
     // eslint-disable-next-line
@@ -20,6 +20,7 @@ export class FocusModule {
     private previousActiveElement: HTMLElement;
     private isFromKeyboardAction: boolean = false;
     private tabElement: object = {column: '', isTab: false };
+    private copiedTaskData: Object[] = [];
     constructor(parent: Gantt) {
         this.parent = parent;
         this.activeElement = null;
@@ -58,7 +59,8 @@ export class FocusModule {
         const targetElement: Element = this.parent.focusModule.getActiveElement();
         if (e.action === 'home' || e.action === 'end' || e.action === 'downArrow' || e.action === 'upArrow' || e.action === 'delete' ||
             e.action === 'rightArrow' || e.action === 'leftArrow' || e.action === 'focusTask' || e.action === 'focusSearch' ||
-            e.action === 'expandAll' || e.action === 'collapseAll' || e.action === 'undo' || e.action === 'redo' || e.action === 'selectAll') {
+            e.action === 'expandAll' || e.action === 'collapseAll' || e.action === 'undo' || e.action === 'redo' || e.action === 'selectAll' ||
+            e.action === 'copyTask' || e.action === 'pasteTask') {
             if (!isNullOrUndefined(ganttObj.editModule) && !isNullOrUndefined(ganttObj.editModule.cellEditModule) &&
                 ganttObj.editModule.cellEditModule.isCellEdit === true) {
                 return;
@@ -249,12 +251,14 @@ export class FocusModule {
             if (ganttObj.selectionModule) {
                 const currentViewData: IGanttData[] = ganttObj.currentViewData;
                 if (ganttObj.selectionSettings.mode !== 'Cell' &&
-                    !isNullOrUndefined(currentViewData[ganttObj.selectedRowIndex])) {
+                    !isNullOrUndefined(currentViewData[ganttObj.selectedRowIndex]) &&
+                    !isAggregateRow(currentViewData[ganttObj.selectedRowIndex])) {
                     selectedId = ganttObj.currentViewData[ganttObj.selectedRowIndex].ganttProperties.rowUniqueID;
                 } else if (ganttObj.selectionSettings.mode === 'Cell' &&
                         ganttObj.selectionModule.getSelectedRowCellIndexes().length > 0) {
                     const selectCellIndex: ISelectedCell[] = ganttObj.selectionModule.getSelectedRowCellIndexes();
-                    selectedId = currentViewData[selectCellIndex[selectCellIndex.length - 1].rowIndex].ganttProperties.rowUniqueID;
+                    const cellRecord: IGanttData = currentViewData[selectCellIndex[selectCellIndex.length - 1].rowIndex];
+                    selectedId = !isAggregateRow(cellRecord) ? cellRecord.ganttProperties.rowUniqueID : undefined;
                 }
             }
             if (selectedId) {
@@ -328,13 +332,33 @@ export class FocusModule {
             }
             break;
         }
+        case 'copyTask':
+        {
+            this.copyTasks(e);
+            break;
+        }
+        case 'pasteTask':
+        {
+            this.pasteTasks(e);
+            break;
+        }
         case 'selectAll':
         {
             e.preventDefault();
             const ganttRow: HTMLElement[] = [].slice.call(this.parent.ganttChartModule.chartBodyContent.querySelector('tbody').children);
             if (ganttRow.length > 0) {
-                let firstRowIndex: number = parseInt(ganttRow[0].getAttribute('aria-rowindex'), 10) - 1;
-                let lastRowIndex: number = parseInt(ganttRow[ganttRow.length - 1].getAttribute('aria-rowindex'), 10) - 1;
+                let firstRowElement: HTMLElement = ganttRow[0];
+                let lastRowElement: HTMLElement = ganttRow[ganttRow.length - 1];
+                if (firstRowElement.classList.contains('e-gantt-aggregate-row')) {
+                    firstRowElement = <HTMLElement>ganttRow.find(
+                        (row: HTMLElement) => !row.classList.contains('e-gantt-aggregate-row'));
+                }
+                if (lastRowElement.classList.contains('e-gantt-aggregate-row')) {
+                    lastRowElement = <HTMLElement>[].slice.call(ganttRow).reverse().find(
+                        (row: HTMLElement) => !row.classList.contains('e-gantt-aggregate-row'));
+                }
+                let firstRowIndex: number = parseInt(firstRowElement.getAttribute('aria-rowindex'), 10) - 1;
+                let lastRowIndex: number = parseInt(lastRowElement.getAttribute('aria-rowindex'), 10) - 1;
                 if (!isNullOrUndefined(firstRowIndex)) {
                     firstRowIndex = Number(firstRowIndex);
                 }
@@ -385,8 +409,16 @@ export class FocusModule {
                     removeClass([focussedElement], 'e-focused');
                 }
                 const selectingRowIndex: number = expandedRecords.indexOf(selectedItem);
-                const currentSelectingRecord: IGanttData = e.action === 'downArrow' ? expandedRecords[selectingRowIndex + 1] :
-                    expandedRecords[selectingRowIndex - 1];
+                const increment: number = e.action === 'downArrow' ? 1 : -1;
+                let step: number = increment;
+                let currentSelectingRecord: IGanttData = expandedRecords[selectingRowIndex + step];
+                // Skip aggregate rows, but never step past the collection bounds.
+                while (isAggregateRow(currentSelectingRecord) &&
+                    selectingRowIndex + step + increment >= 0 &&
+                    selectingRowIndex + step + increment < expandedRecords.length) {
+                    step += increment;
+                    currentSelectingRecord = expandedRecords[selectingRowIndex + step];
+                }
                 const activeElement: Element = this.parent['args'];
                 if (document.activeElement !== activeElement) {
                     if ((e.action === 'downArrow' || e.action === 'upArrow') && this.parent.selectionModule && this.parent.allowSelection && this.parent.virtualScrollModule && this.parent.enableVirtualization) {
@@ -426,6 +458,300 @@ export class FocusModule {
                 this.isFromKeyboardAction = true;
                 ganttObj.collapseByIndex(selectedRowIndex);
                 this.isFromKeyboardAction = false;
+            }
+        }
+    }
+
+    /**
+     * Copy selected tasks to clipboard.
+     * Guard conditions: allowTaskCopyPaste, selection exists, row mode, not in cell edit.
+     *
+     * @param {KeyboardEventArgs} e - The keyboard event.
+     * @returns {void}
+     * @private
+     */
+    private copyTasks(e: KeyboardEventArgs): void {
+        const ganttObj: Gantt = this.parent;
+        const ele: Element = e.target as Element;
+
+        // Guard 1: allowTaskCopyPaste must be true
+        if (!ganttObj.allowTaskCopyPaste) {
+            return;
+        }
+
+        // Guard 2: Selection module must exist and allowSelection must be true
+        if (!ganttObj.selectionModule || !ganttObj.allowSelection) {
+            return;
+        }
+
+        // Guard 3: Selection mode must be 'Row' or 'Both', not 'Cell'
+        if (ganttObj.selectionSettings.mode === 'Cell') {
+            return;
+        }
+
+        // Guard 4: Ensure target is not an input/textarea/contenteditable (handled implicitly by not calling preventDefault)
+        // Guard 5: Not in cell edit (already checked in the early-return list at L59-66)
+
+        // Get selected row indexes
+        const indexes: number[] = this.parent.selectionModule.getSelectedRowIndexes();
+        if (indexes.length === 0) {
+            return;
+        }
+
+        // Sort indexes ascending so pasted order equals on-screen order
+        indexes.sort((a: number, b: number): number => a - b);
+
+        // Guard 6: In ResourceView, prevent copying resource parent rows (level 0)
+        if (ganttObj.viewType === 'ResourceView') {
+            for (const index of indexes) {
+                const record: IGanttData = ganttObj.updatedRecords[parseInt(index.toString(), 10) as number];
+                if (!isNullOrUndefined(record) && record.level === 0) {
+                    // Resource parent row selected - prevent copy
+                    return;
+                }
+            }
+        }
+
+        // Clone each selected record
+        this.copiedTaskData = [];
+        for (const index of indexes) {
+            const record: IGanttData = ganttObj.updatedRecords[parseInt(index.toString(), 10) as number];
+            if (!isNullOrUndefined(record)) {
+                this.copiedTaskData.push(cloneTaskData(record, ganttObj));
+            }
+        }
+
+        // Do NOT call preventDefault, do NOT clear selection, do NOT refresh, do NOT trigger events
+    }
+
+    /**
+     * Paste copied tasks below the selected row.
+     * Guard conditions: allowTaskCopyPaste, selection exists, clipboard not empty, allowAdding.
+     *
+     * @param {KeyboardEventArgs} e - The keyboard event.
+     * @returns {void}
+     * @private
+     */
+    private pasteTasks(e: KeyboardEventArgs): void {
+        const ganttObj: Gantt = this.parent;
+
+        // Guard 1: allowTaskCopyPaste must be true
+        if (!ganttObj.allowTaskCopyPaste) {
+            return;
+        }
+
+        // Guard 2: Selection module must exist and allowSelection must be true
+        if (!ganttObj.selectionModule || !ganttObj.allowSelection) {
+            return;
+        }
+
+        // Guard 3: Selection mode must be 'Row' or 'Both', not 'Cell'
+        if (ganttObj.selectionSettings.mode === 'Cell') {
+            return;
+        }
+
+        // Guard 4: Not in cell edit (already checked in the early-return list at L59-66)
+
+        // Guard 5: editSettings.allowAdding must be true and editModule must exist
+        if (!ganttObj.editSettings.allowAdding || !ganttObj.editModule) {
+            return;
+        }
+
+        // Guard 6: Clipboard must not be empty
+        if (this.copiedTaskData.length === 0) {
+            return;
+        }
+
+        // Get selected row indexes
+        const selected: number[] = this.parent.selectionModule.getSelectedRowIndexes();
+        if (selected.length === 0) {
+            return;
+        }
+
+        // Anchor index = largest selected index (last selected row on screen)
+        const anchorIndex: number = Math.max(...selected);
+
+        // Store the current record count to track newly pasted rows
+        const recordCountBeforePaste: number = ganttObj.updatedRecords.length;
+
+        // Make fresh deep copies of stored clones so the stored array can be pasted repeatedly
+        const clonesForPaste: any[] = extend([], [], this.copiedTaskData, true) as any[];
+
+        // FIX for ID reversal (GitHub Issue): Pre-assign IDs in original copy order
+        // before reversing for visual positioning. This ensures IDs follow the copy sequence,
+        // not the insertion order. See: fix-paste-task-id-reversal design.md
+        //
+        // ENHANCEMENT: Depth-first ID assignment for hierarchies (hierarchy-aware-copy-paste)
+        // All records in the tree (parent + descendants) receive unique new IDs.
+        const firstNewId: number = ganttObj.editModule.getNewTaskId() as number;
+        this.assignPasteIdsDepthFirst(clonesForPaste, firstNewId);
+        this.updatePasteParentIds(clonesForPaste);
+
+        // Assign target resource to pasted tasks in ResourceView
+        if (ganttObj.viewType === 'ResourceView') {
+            this.assignPasteResourcesFromTarget(clonesForPaste, anchorIndex);
+        }
+
+        // Resolve R1 (order reversal): Reverse the clones before passing to addRecord
+        // Each item with the same rowIndex lands directly under the anchor, so later items
+        // end up above earlier ones. Reversing corrects this.
+        // NOTE: IDs are already assigned above, so addRecord will skip ID generation
+        clonesForPaste.reverse();
+
+        // Call addRecord once with position 'Below' to get a single refresh
+        ganttObj.addRecord(clonesForPaste, 'Below', anchorIndex);
+
+        // After paste, select all the newly pasted rows
+        // Get the newly added record indexes
+        const recordCountAfterPaste: number = ganttObj.updatedRecords.length;
+        const newRowCount: number = recordCountAfterPaste - recordCountBeforePaste;
+
+        if (newRowCount > 0) {
+            // The newly pasted rows are at the end of updatedRecords
+            // First, clear the current selection
+            ganttObj.selectionModule.clearSelection();
+
+            // Select all newly pasted rows starting from the first newly added row
+            const firstNewRowIndex: number = recordCountBeforePaste;
+            for (let i: number = 0; i < newRowCount; i++) {
+                ganttObj.selectionModule.selectRow(firstNewRowIndex + i, i > 0);
+            }
+        }
+
+        // Clipboard is NOT cleared after paste; repeated Ctrl+V pastes again.
+    }
+
+    /**
+     * Depth-first ID assignment for a pasted hierarchy (parent + descendants).
+     * Every record in the tree receives a fresh sequential ID so the pasted rows
+     * never collide with source IDs, in copy order (pre-order traversal).
+     *
+     * @param {Object[]} records - Raw clone objects to assign IDs to.
+     * @param {number} currentId - The next ID to assign.
+     * @returns {number} The next unused ID (so sibling subtrees continue sequentially).
+     * @private
+     */
+    private assignPasteIdsDepthFirst(records: Object[], currentId: number): number {
+        const ganttObj: Gantt = this.parent;
+        const idField: string = ganttObj.taskFields.id;
+        const childField: string = ganttObj.taskFields.child as string;
+        for (let i: number = 0; i < records.length; i++) {
+            const record: Object = records[i as number];
+            record[idField as string] = currentId;
+            currentId++;
+            const children: Object[] = record[childField as string] as Object[];
+            if (children && children.length) {
+                currentId = this.assignPasteIdsDepthFirst(children, currentId);
+            }
+        }
+        return currentId;
+    }
+
+    /**
+     * Re-point each pasted child's parentID field at its pasted parent's new ID.
+     * parentID is only written when the mapping is configured; in pure child-field
+     * (hierarchical) configs the field is absent and must not be written, or a
+     * bogus "undefined" key lands on taskData.
+     *
+     * @param {Object[]} records - Raw clone objects whose children need re-linking.
+     * @returns {void}
+     * @private
+     */
+    private updatePasteParentIds(records: Object[]): void {
+        const ganttObj: Gantt = this.parent;
+        const idField: string = ganttObj.taskFields.id;
+        const parentIDField: string = ganttObj.taskFields.parentID;
+        const childField: string = ganttObj.taskFields.child as string;
+        for (let i: number = 0; i < records.length; i++) {
+            const record: Object = records[i as number];
+            const children: Object[] = record[childField as string] as Object[];
+            if (children && children.length) {
+                for (let j: number = 0; j < children.length; j++) {
+                    const child: Object = children[j as number];
+                    if (parentIDField) {
+                        child[parentIDField as string] = record[idField as string];
+                    }
+                    // Recursively update children's children
+                    this.updatePasteParentIds(children);
+                }
+            }
+        }
+    }
+
+    /**
+     * Assigns the target resource to all pasted tasks in ResourceView.
+     * Determines the resource from the anchor (target) row and applies it to pasted tasks.
+     *
+     * @param {Object[]} records - Raw clone objects to assign resources to.
+     * @param {number} anchorIndex - The index of the target row where paste occurs.
+     * @returns {void}
+     * @private
+     */
+    private assignPasteResourcesFromTarget(records: Object[], anchorIndex: number): void {
+        const ganttObj: Gantt = this.parent;
+
+        // Get the target record from the anchor index
+        // eslint-disable-next-line security/detect-object-injection
+        const targetRecord: IGanttData = ganttObj.updatedRecords[anchorIndex];
+        if (isNullOrUndefined(targetRecord)) {
+            return;
+        }
+
+        // Determine the resource to assign based on target record type
+        let targetResourceInfo: Object[] = null;
+
+        if (ganttObj.viewType === 'ResourceView') {
+            if (targetRecord.level === 0) {
+                // Target is a resource parent row (level 0)
+                // Assign this resource to all pasted tasks
+                const resourceFieldId: string = ganttObj.resourceFields.id;
+                const taskIdField: string = ganttObj.taskFields.id;
+                targetResourceInfo = [{
+                    [resourceFieldId as string]: targetRecord[taskIdField as string]
+                } as any];
+            } else if (!isNullOrUndefined(targetRecord.parentItem)) {
+                // Target is a child task (level > 0)
+                // Get the parent resource and assign it
+                const parentResource: IGanttData = ganttObj.getParentTask(targetRecord.parentItem);
+                if (!isNullOrUndefined(parentResource)) {
+                    const resourceFieldId: string = ganttObj.resourceFields.id;
+                    const taskIdField: string = ganttObj.taskFields.id;
+                    targetResourceInfo = [{
+                        [resourceFieldId as string]: parentResource[taskIdField as string]
+                    } as any];
+                }
+            }
+        }
+
+        // If we have a target resource, apply it to all pasted tasks (depth-first)
+        if (!isNullOrUndefined(targetResourceInfo)) {
+            this.applyResourceToRecords(records, targetResourceInfo);
+        }
+    }
+
+    /**
+     * Recursively applies resource info to all records and their children (depth-first).
+     * Used to assign the target resource to pasted task hierarchies.
+     *
+     * @param {Object[]} records - Records to assign resource to.
+     * @param {Object[]} resourceInfo - The resource info to apply.
+     * @returns {void}
+     * @private
+     */
+    private applyResourceToRecords(records: Object[], resourceInfo: Object[]): void {
+        const ganttObj: Gantt = this.parent;
+        const resourceInfoField: string = ganttObj.taskFields.resourceInfo;
+        const childField: string = ganttObj.taskFields.child as string;
+
+        for (let i: number = 0; i < records.length; i++) {
+            const record: Object = records[i as number];
+            // Assign the resource to this record
+            record[resourceInfoField as string] = resourceInfo;
+
+            // Recursively assign to children
+            const children: Object[] = record[childField as string] as Object[];
+            if (children && children.length) {
+                this.applyResourceToRecords(children, resourceInfo);
             }
         }
     }

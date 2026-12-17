@@ -2,183 +2,23 @@
 
 ## [Unreleased]
 
-## 35.2.17 (2026-12-08)
+## 36.1.28 (2026-12-17)
 
 ### DocumentEditor
 
 #### Bug Fixes
 
--`#I894770` - Resolved an issue where the Form Field Properties dialog failed to open in small width columns.
--`#I889224` - Fixed an issue where the text box layout was rendered incorrectly on the first page in Document Editor.
--`#I892798` - Resolved an issue where table cell alignment was not preserved when pasting content into Microsoft Word.
--`#I893194` - Fixed a script error that occurred when pasting content after disabling Editor History in Document Editor.
--`#I893171` - Resolved an issue where the status bar updated the page count and page number on every keystroke causing unnecessary DOM rewrites.
--`#I891844` - Fixed an issue where deletion failed in an editable region located at the beginning of a protected document.
--`#I892820` - Resolved an issue where numbered list formatting was not preserved when copying content from Document Editor and pasting it into Microsoft Word.
--`#I893175` - Fixed an issue where content did not move to the previous page when pressing Backspace.
--`#I893067` - Resolved an issue where pasting SFDT content into a bulleted list removed the target bullet item.
--`#I893249` - Fixed an issue where pasting all content from a Word document displayed raw SFDT text.
--`#I894280` - Resolved a script error that occurred while selecting text using a drag gesture in mobile view.
--`#I894700` - Fixed layout issues that occurred in the exported document.
-
-## 35.2.15 (2026-12-01)
-
-### DocumentEditor
-
-#### Bug Fixes
-
--`#I894122` - Resolved an issue where header content overlapped in Document Editor.
--`#I893138` - Fixed an issue where entered text was not visible while editing content in the header.
--`#I893072` - Resolved an issue where Document Editor inserted an additional page break and positioned the cursor incorrectly after deleting a page created using a page break.
--`#I892641` - Fixed an issue where the table of contents structure changed after importing a document.
--`#I892602` - Resolved an issue where text in the header could not be selected for copying.
--`#I892595` - Fixed an issue where a table moved to the previous page and overlapped existing content when increasing row height by dragging the row boundary.
--`#I892292` - Resolved an issue where text selection behaved incorrectly within header content.
--`#I892239` - Fixed an issue where table row height was reduced when activating the row resize handle, resulting in an incorrect table layout.
--`#I891513` - Resolved an issue where the Undo operation did not restore table pagination after a row was split across pages.
--`#I891878` - Fixed an error that occurred when deleting a bookmark containing a table that spanned multiple pages.
--`#I881912` - Implemented bundle size optimizations for injectable modules.
--`#I876252` - Fixed an cut off right-side content issue during document rendering.
--`#I888907` - Resolved an issue where Document Editor preserved paragraph layout differently from Microsoft Word for specific text line rendering scenarios.
-
-## 35.2.14 (2026-11-26)
-
-### DocumentEditor
-
-#### Bug Fixes
-
-- `#I889929` - Resolved an issue where paragraph alignment was not preserved when importing Word documents.
-- `#I882117` - Fixed an issue where the table layout differed between Document Editor and Microsoft Word.
-- `#I885120` - Fixed an issue where a numbered list following a table incorrectly continued numbering from a multilevel list inside the table.
-- `#I888451` - Resolved an issue where DOCX export updated fractional values for Open XML integer attributes.
-- `#I888603` - Fixed an exception that occurred when deleting page content using backward selection and the Backspace key.
-- `#I886837` - Resolved an issue where Document Editor applied inconsistent formatting when text was inserted inside a formatted queued text range during collaborative editing.
-- `#I888209` - Fixed an issue where Document Editor collaborative editing dropped overlapping insertion revisions during server-side document saving.
-- `#I888207` - Resolved an issue where collaborative editing server-side replay inserted text at incorrect positions and incorrectly merged tracked revisions while replaying actions.
-- `#I888208` - Fixed an issue where server-side collaborative editing lost tracked insertion revisions on paragraph marks when the Enter key was pressed consecutively.
-- `#I890428` - Resolved an issue where imported documents contained large empty gaps.
-- `#I890940` - Fixed an exception that occurred when inserting a field after pasting SFDT content into a header.
-- `#I888473` - Resolved an issue where valid words were incorrectly marked as spelling errors when affix rules replaced the complete root word.
-- `#I883720` - Fixed an issue where the table resized improperly when dragging the right border of the last table column in Document Editor.
-
-## 35.2.12 (2026-11-18)
-
-### DocumentEditor
-
-#### Bug Fixes
-
-- `#I887226` - Resolved an issue where bookmark brackets became corrupted after inserting text within a bookmark.
-- `#I886714` - Fixed an issue where the footer page number was duplicated in the imported document.
+-`#I893980` - Resolved an issue where the Leader Lines property in charts was not preserved during export.
+-`#I894053` - Fixed an issue where pie chart formatting was not preserved during import.
+-`#I894392` - Resolved an issue where the data label color in charts changed after export.
+-`#I890541` - Fixed an issue where paragraph spacing in RTF documents was preserved differently compared to Microsoft Word in Document Editor.
 
 #### Features
 
-- `#I839717` - Implemented support for displaying an alert message when users attempt to edit a non-editable region.
-- `#I874419` - Added APIs to retrieve the position information of a table when the selection is placed inside it.
-- `#I250786`,`#I276932`,`#I300092`,`#I308678`,`#I312401`,`#I458868`,`#I619524`,`#I645690`,`#I659688`,`#I324728`,`#I321629`,`#I624637`,`#I710810`,`#I738616`,`#I756463`,`#I774379`,`#I786077`,`#I805092`,`#I824823`,`#I827379`,`#I831633`,`#I861705`,`#I866453`,`#I869043` - Implemented support for the Format Painter feature in Document Editor.
-
-## 35.1.46 (2026-11-11)
-
-### DocumentEditor
-
-#### Bug Fixes
-
-`#I883652` - Resolved an issue where header text became misaligned when opening a document.
-`#I885017` - Fixed an issue where numeric values containing separators were reordered incorrectly in RTL text rendering.
-`#I883344` - Resolved an issue where a new paragraph was positioned incorrectly after pressing Enter.
-`#I885150` - Fixed an issue where shape layout was altered while editing form field content.
-`#I881341` - Resolved a performance issue that caused delays when opening large image heavy documents.
-`#I885964` - Fixed an issue where pasting a table twice within the same bookmark threw an undefined length error.
-`#I884574` - Resolved an issue where the Document Editor Ribbon incorrectly applied the previous font size when opening a document immediately after creation.
-`#I881355` - Fixed an issue where floating table layout caused overlapping text and content overflow on the first page.
-`#I885958` - Resolved an issue where the bookmark end marker was not visible when a table spanned across multiple pages.
-
-## 35.1.43 (2026-11-03)
-
-### DocumentEditor
-
-#### Bug Fixes
-
-`#I880899` - Resolved an issue where SFDT content pasted into a bulleted list was inserted at an incorrect position in the Document Editor.
-`#I877408` - Fixed an issue where paragraph layout was rendered differently in the Document Editor compared to Microsoft Word.
-`#I884566` - Resolved an issue where table position shifted to the right during initial layout in the Document Editor.
-`#I880095` - Resolved an issue where an editable region was removed during a Backspace operation after deleting a bookmark and its content.
-`#I869896` - Fixed an issue where text inside a table was not preserved properly in the imported document and exported PDF.
-`#I883317` - Resolved an issue where the font family changed incorrectly in the exported document.
-`#I883647` - Fixed an issue where the Document Editor inserted text in an inconsistent order during rapid keyboard input automation.
-`#I879775` - Resolved an issue where text layout within a table differed from Microsoft Word.
-
-## 35.1.42 (2026-10-27)
-
-### DocumentEditor
-
-#### Bug Fixes
-
-`#I869873` - Resolved an issue where resizing a middle table column caused unexpected row expansion in the Document Editor.
-`#I882047` - Fixed an issue where paragraphs overlapped when pressing Enter and Backspace at the beginning of headings in the Document Editor.
-`#I879471` - Resolved an issue where the column width of a pasted table differed from Microsoft Word.
-`#I873723` - Fixed an issue where the page became unresponsive when importing a document.
-`#I881279` - Resolved an issue where deleting part of a comment and navigating to it caused an error.
-`#I880263` - Fixed an issue where inserting a remote bookmark with an existing bookmark name caused the editor to freeze during collaborative editing.
-`#I879822` - Resolved an issue where RTL paragraph alignment differed between the Document Editor and Microsoft Word.
-`#I879048` - Fixed an issue where the Insert Table dialog did not validate max Rows correctly and displayed an incorrect validation message in the Document Editor.
-`#I875001` - Resolved an issue where text in the header section could not be selected or navigated using the keyboard.
-`#I869629` - Fixed multiple document rendering and editing issues in SFDT documents.
-`#I877768` - Resolved an issue where the viewport became blank and the toolbar flickered during batch editing.
-
-## 35.1.41 (2026-10-20)
-
-### DocumentEditor
-
-#### Bug Fixes
-
-`#I864859` - Fixed an issue where tab spacing differed when compared to Microsoft Word.
-`#I880704` - Resolved an issue where the same user was assigned different cursor colours across multiple browser tabs during collaborative editing.
-
-#### Features
-
-`#I875993` - Implemented support for inserting text boxes with positioning and layout properties.
-
-## 35.1.40 (2026-10-13)
-
-### DocumentEditor
-
-#### Bug Fixes
-
-`#873013` - Resolved an issue where the bookmark end was not moved to the previous paragraph when content modifications occurred around bookmarked sections.
-`#868675` - Fixed an issue where applying the Heading 1 style programmatically did not correctly apply the expected formatting.
-`#871842` - Resolved an issue where before-spacing was not properly maintained when editing list paragraphs.
-`#876205` - Fixed an issue where an error occurred when adding a bookmark to a table that was split across multiple pages.
-`#868085` - Resolved an issue where copy-paste operations caused duplication of Structured Document Tags.
-`#876494` - Fixed an XSS vulnerability that occurred when opening SFDT documents containing malicious comments in the Document Editor.
-`#876858` - Resolved an issue where the Document Editor incorrectly allowed insertion of merge fields inside existing merge fields, unlike Microsoft Word.
-`#872376` - Fixed an issue where bookmark selection returned an empty range for bookmarks applied to tables.
-
-## 35.1.39 (2026-10-07)
-
-### DocumentEditor
-
-#### Bug Fixes
-
-`#844800` - Resolved an issue where the Compare operation failed for valid SFDT documents in Document Editor.
-`#869941` - Fixed an issue where list numbering was automatically applied in the exported PDF.
-`#866933` - Resolved a script error that occurred during PDF export.
-`#870996` - Fixed issues related to list formatting and copy/paste formatting in Document Editor.
-`#870391` - Resolved an issue where bookmarks were not restored correctly after undoing the deletion of a bookmark and its content.
-`#872722` - Fixed an exception that occurred when deleting content controls.
-`#867504` - Resolved an issue where `skipFormatRetrieval` was enabled during Backspace operations, preventing character format updates.
-`#869862` - Fixed an issue where endnotes were moved to the next page when a page field was present in the header or footer.
-`#875896` - Resolved an issue where footer sections were not displayed properly when opening documents in Document Editor.
-`#872049` - Fixed an issue where pasting or inserting a table immediately after a bookmark start created an unwanted initial paragraph.
-`#863796` - Resolved an issue where the before spacing of a paragraph containing a floating element was not updated correctly when pressing Enter.
-`#868531` - Fixed an issue where list indentation was preserved after deleting bookmarked content that contained lists.
-`#869207` - Resolved an issue where an extra paragraph was added and bullet alignment became incorrect after pasting selected HTML as SFDT.
-`#869632` - Fixed an issue where numbered lists automatically restarted at incorrect levels during editing.
-`#870833` - Resolved an issue where text following a hyperlink was exported as a field instruction instead of a normal text run.
-`#871452` - Updated the built-in password dialog when removing document protection.
-`#868085` - Fixed an issue where copy-paste operations caused SDT duplication.
-`#869433` - Resolved an issue where header dates wrapped into multiple lines when pasting a table.
-`#875915` - Fixed image rendering and table layout issues in Document Editor.
-`#872011` - Resolved an issue where heading style changes applied through `applyStyle()` were not retained after inserting a space adjacent to a bookmark.
+-`#I866057`, `#I870669`, `#I870779`, `#I246473`, `#F142060` - Enhanced client-side PDF export to preserve text as searchable and selectable content when converting Word documents to PDF in the browser. Explore the documentation [here](https://help.syncfusion.com/document-processing/word/word-processor/react/how-to/export-document-as-pdf).
+-`#I289847`, `#I286861`, `#I263730`, `#I261935`, `#I252229`, `#I252003`, `#I250307` - Enhanced client-side document processing to open DOCX and HTML files directly in the browser, reducing server-side dependencies.
+-`#I442543`, `#I500961`, `#I626923`, `#I693251`, `#I733922`, `#I752803`, `#I845980` - Added an AutoCorrect option to automatically capitalize the first letter of a sentence after supported sentence delimiters. Explore the documentation [here](https://help.syncfusion.com/document-processing/word/word-processor/react/text-format#capitalize-first-letter-of-sentences).
+-`#I700845`, `#I725111`, `#I741727`, `#I745010`, `#I751079`, `#I756954`, `#I757379`, `#I765075`, `#I790844` - Enhanced paste functionality to support pasting content directly from the context menu.
 
 ## 34.2.6 (2026-09-01)
 

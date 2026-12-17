@@ -1,8 +1,8 @@
-import { IEventMarkerInfo, TimelineDetails, IGanttData } from './../base/interface';
+import { IEventMarkerInfo, TimelineDetails, IGanttData, ITaskData, IGanttStyle } from './../base/interface';
 import { PdfGanttTaskbarCollection } from './pdf-taskbar';
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
 import { PageDetail } from '../base/interface';
-import { PdfLayoutResult, PointF, PdfPage, PdfGraphics, SizeF, PdfPen, PdfColor } from '@syncfusion/ej2-pdf-export';
+import { PdfLayoutResult, PointF, PdfPage, PdfGraphics, SizeF, PdfPen, PdfColor, PdfSolidBrush, PdfStringFormat, PdfTextAlignment, PdfVerticalAlignment, PdfWordWrapType, PdfStandardFont, PdfFont } from '@syncfusion/ej2-pdf-export';
 import { Gantt } from '../base/gantt';
 import { PdfTreeGrid} from './pdf-treegrid';
 import { PdfExportProperties } from '../base/interface';
@@ -12,9 +12,10 @@ import { Timeline } from '../renderer/timeline';
 import { PdfGanttPredecessor } from './pdf-connector-line';
 import { TimelineViewMode } from '../base/enum';
 import {EventMarker} from './pdf-event-marker';
+import { PdfSCurve } from './pdf-scurve';
 import { ProgressLine } from '../actions/progress-line';
 import { IPdfProgressLinePage, IPdfProgressLineRow, PdfProgressLine } from './pdf-progress-line';
-import { PdfSCurve } from './pdf-scurve';
+import { TaskNonWorkingRange } from '../renderer/nonworking-day';
 
 /**
  *
@@ -265,18 +266,18 @@ export class PdfGantt extends PdfTreeGrid {
                 // If this page does not start at the very beginning, force its start
                 // to be the next Sunday after the previous page's endDate to avoid
                 // using the bottom-tier start as the page end.
-                if (detail.startPoint !== 0) {
-                    const prevDetail: TimelineDetails = this.headerDetails[this.headerDetails.length - 1];
-                    if (prevDetail && prevDetail.endDate) {
-                        const nextSunday: Date = new Date(prevDetail.endDate.getTime());
-                        nextSunday.setHours(0, 0, 0, 0);
-                        // Advance until we find the first Sunday strictly after previous endDate
-                        while (nextSunday.getTime() <= prevDetail.endDate.getTime() || nextSunday.getDay() !== 0) {
-                            nextSunday.setDate(nextSunday.getDate() + 1);
-                        }
-                        detail.startDate = nextSunday;
-                    }
-                }
+                // if (detail.startPoint !== 0) {
+                //     const prevDetail: TimelineDetails = this.headerDetails[this.headerDetails.length - 1];
+                //     if (prevDetail && prevDetail.endDate) {
+                //         const nextSunday: Date = new Date(prevDetail.endDate.getTime());
+                //         nextSunday.setHours(0, 0, 0, 0);
+                //         // Advance until we find the first Sunday strictly after previous endDate
+                //         while (nextSunday.getTime() <= prevDetail.endDate.getTime() || nextSunday.getDay() !== 0) {
+                //             nextSunday.setDate(nextSunday.getDate() + 1);
+                //         }
+                //         detail.startDate = nextSunday;
+                //     }
+                // }
                 // Handle exclusive endPoint: subtract 1 point so the calculation maps
                 // to the last included position; use floor to get inclusive last day.
                 const effectiveEndPoint: number = Math.max(detail.endPoint - 1, detail.startPoint);
@@ -377,6 +378,102 @@ export class PdfGantt extends PdfTreeGrid {
             graphics.drawRectangle(pen, 0, 0, pageSize.width, pageSize.height);
         }
     }
+    private drawTaskNonWorkingTime(
+        page: PdfPage,
+        detail: TimelineDetails,
+        task: PdfGanttTaskbarCollection,
+        rowTop: number,
+        rowHeight: number,
+        pageStartX: number,
+        isAutoFit: boolean,
+        rowIndex: number
+    ): void {
+        if (!this.parent.highlightTaskNonWorkingTime || !this.parent.taskFields.calendarId) {
+            return;
+        }
+        const data: IGanttData = this.parent.currentViewData[rowIndex as number];
+        const ganttProperties: ITaskData = data && data.ganttProperties;
+        if (!ganttProperties || !ganttProperties.calendarId || !ganttProperties.calendarContext) {
+            return;
+        }
+        const mergedRanges: TaskNonWorkingRange[] =
+            (this.parent.dayMarkersModule.nonworkingDayRender as any).getMergedTaskNonWorkingRanges(
+                detail.startDate,
+                detail.endDate,
+                ganttProperties.calendarContext
+            );
+        if (!mergedRanges.length) {
+            return;
+        }
+        const detailStartLeft: number = this.parent.dataOperation.getTaskLeft(
+            detail.startDate,
+            false,
+            ganttProperties.calendarContext,
+            true
+        );
+        const timelineFill: PdfSolidBrush = new PdfSolidBrush(this.ganttStyle.holiday.backgroundColor);
+        const chartWidth: number = page['contentWidth'];
+        for (let i: number = 0; i < mergedRanges.length; i++) {
+            const range: TaskNonWorkingRange = mergedRanges[i as number];
+            const from: Date = range.from < detail.startDate ? detail.startDate : range.from;
+            const to: Date = range.to > detail.endDate ? detail.endDate : range.to;
+            if (to <= from) {
+                continue;
+            }
+            const rangeStartLeft: number = this.parent.dataOperation.getTaskLeft(from, false, ganttProperties.calendarContext, true);
+            const rangeEndLeft: number = this.parent.dataOperation.getTaskLeft(to, false, ganttProperties.calendarContext, true);
+            const localLeftRaw: number = rangeStartLeft - detailStartLeft;
+            const widthRaw: number = rangeEndLeft - rangeStartLeft;
+            if (widthRaw <= 0) {
+                continue;
+            }
+            const localLeft: number = isAutoFit ? localLeftRaw : pixelToPoint(localLeftRaw);
+            const width: number = isAutoFit ? widthRaw : pixelToPoint(widthRaw);
+            const drawLeft: number = this.parent.enableRtl ? pageStartX + chartWidth - localLeft - width : pageStartX + localLeft;
+            page.graphics.drawRectangle(timelineFill, drawLeft, rowTop, width, rowHeight);
+            let label: string = '';
+            if (range.kind === 'holiday') {
+                label = range.label || '';
+            }
+
+            if (label) {
+                const ganttStyle: IGanttStyle = this.ganttStyle;
+                const holidayStyle: any = ganttStyle.holiday;
+
+                let font: PdfFont = new PdfStandardFont(
+                    ganttStyle.fontFamily, ganttStyle.timeline.fontSize, ganttStyle.timeline.fontStyle);
+                if (ganttStyle.font) {
+                    font = ganttStyle.font;
+                }
+                const customizedFont: PdfFont = this.chartHeader['getPdfFont'](ganttStyle);
+                if (!isNullOrUndefined(customizedFont)) {
+                    font = customizedFont;
+                }
+
+                const format: PdfStringFormat = (holidayStyle && holidayStyle.format)
+                    ? holidayStyle.format
+                    : new PdfStringFormat();
+                if (!holidayStyle || !holidayStyle.format) {
+                    format.alignment = PdfTextAlignment.Center;
+                    format.lineAlignment = PdfVerticalAlignment.Middle;
+                    format.wordWrap = PdfWordWrapType.Character;
+                }
+
+                const textBrush: PdfSolidBrush = new PdfSolidBrush(
+                    (holidayStyle && holidayStyle.fontColor)
+                        ? holidayStyle.fontColor
+                        : new PdfColor(0, 0, 0)
+                );
+                const textPen: PdfPen = (holidayStyle && holidayStyle.fontBrush)
+                    ? new PdfPen(new PdfColor(holidayStyle.fontBrush))
+                    : null;
+
+                page.graphics.drawString(label, font, textPen, textBrush, drawLeft, rowTop, width, rowHeight, format);
+            }
+
+        }
+    }
+
     //Draw the gantt chart side
     private drawGantttChart(): void {
         let taskbarPoint: PointF = this.startPoint;
@@ -392,15 +489,16 @@ export class PdfGantt extends PdfTreeGrid {
         ) : statusDateX;
         const isAutoFit: boolean = this.parent.pdfExportModule.gantt.taskbar.isAutoFit();
         const taskbarProgressX: number[] = this.progressLineRecords.map((record: IGanttData) =>
-            ProgressLine.getProgressX(record));
+            record && record.ganttProperties ? ProgressLine.getProgressX(record) : null);
         this.headerDetails.forEach((detail: TimelineDetails, index: number): void => {
             this.currentPage = 0;
             const page: PdfPage = this.result.page.section.getPages()[this.startPageIndex] as PdfPage;
             page['contentWidth'] = (this.parent.pdfExportModule.gantt.taskbar.isAutoFit()) ? pointToPixel(this.headerDetails[index as number].endPoint - this.headerDetails[index as number].startPoint) : this.headerDetails[index as number].endPoint - this.headerDetails[index as number].startPoint;
             this.chartHeader.drawTimeline(page, this.startPoint, detail, 0);
-            taskbarPoint.y = taskbarPoint.y + pixelToPoint(this.parent.timelineModule.isSingleTier ? 45 : 60); // headerHeight
+            const headerHeightPoint: number = this.enableHeader ? this.layouter.headerHeight : 0;
+            taskbarPoint.y = taskbarPoint.y + headerHeightPoint;
             pageStartX = taskbarPoint.x;
-            cumulativeHeight = pixelToPoint(this.parent.timelineModule.isSingleTier ? 45 : 60); // headerHeight
+            cumulativeHeight = headerHeightPoint;
             this.headerDetails[this.headerDetails.indexOf(detail)].startIndex = this.startPageIndex;
             this.headerDetails[this.headerDetails.indexOf(detail)].pageStartPoint = taskbarPoint;
             const progressLineRows: IPdfProgressLineRow[] = [];
@@ -409,21 +507,28 @@ export class PdfGantt extends PdfTreeGrid {
             let globalRowTop: number = 0;
             for (let i: number = 0; i < this.taskbarCollection.length; i++) {
                 const task: PdfGanttTaskbarCollection = this.taskbarCollection[i as number];
-                const rowHeight: number = this.rows.getRow(i + 1).height;
+                const rowHeight: number = this.rows.getRow(i + this.headerRowCount).height;
                 const pdfPage: PdfPage = this.result.page.section.getPages()[this.startPageIndex] as PdfPage;
-                const graphics: PdfGraphics = pdfPage.graphics;
                 const pen: PdfPen = new PdfPen(new PdfColor(this.ganttStyle.chartGridLineColor));
                 let lineWidth: number;
-                if (page['contentWidth'] && (this.parent.gridLines === 'Both' || this.parent.gridLines === 'Horizontal')) {
+                const drawHorizontalGridline: boolean = page['contentWidth'] &&
+                    (this.parent.gridLines === 'Both' || this.parent.gridLines === 'Horizontal');
+                const isRowOverflow: boolean = taskbarPoint.y + rowHeight > pdfPage.getClientSize().height;
+                if (drawHorizontalGridline) {
                     lineWidth = this.chartHeader.timelineWidth;
-                    graphics.drawRectangle(pen, pageStartX, taskbarPoint.y, page['contentWidth'] + 0.5 , rowHeight);
+                    if (!isRowOverflow) {
+                        pdfPage.graphics.drawRectangle(pen, pageStartX, taskbarPoint.y, page['contentWidth'] + 0.5, rowHeight);
+                    }
+                }
+                if (!isRowOverflow && !task.isAggregateRow) {
+                    this.drawTaskNonWorkingTime(pdfPage, detail, task, taskbarPoint.y, rowHeight, pageStartX, isAutoFit, i);
                 }
                 const isNextPage: boolean = task.drawTaskbar(
                     pdfPage, taskbarPoint, detail, cumulativeWidth, rowHeight,
                     this.taskbarCollection[parseInt(i.toString(), 10)], lineWidth, index);
                 if (isNextPage) {
                     if (this.enableHeader) {
-                        taskbarPoint.y = pixelToPoint(this.parent.timelineModule.isSingleTier ? 45 : 60);
+                        taskbarPoint.y = this.layouter.headerHeight;
                     } else {
                         taskbarPoint.y = 0;
                     }
@@ -447,10 +552,14 @@ export class PdfGantt extends PdfTreeGrid {
                         cumulativeHeight = 0;
                     }
                 }
+                const rowPage: PdfPage = this.result.page.section.getPages()[this.startPageIndex] as PdfPage;
+                const rowTop: number = taskbarPoint.y;
+                const chartWidth: number = rowPage['contentWidth'];
+                if (isNextPage && drawHorizontalGridline && chartWidth) {
+                    rowPage.graphics.drawRectangle(pen, pageStartX, rowTop, chartWidth + 0.5, rowHeight);
+                    this.drawTaskNonWorkingTime(rowPage, detail, task, rowTop, rowHeight, pageStartX, isAutoFit, i);
+                }
                 if (hasProgressLine) {
-                    const rowPage: PdfPage = this.result.page.section.getPages()[this.startPageIndex] as PdfPage;
-                    const rowTop: number = taskbarPoint.y;
-                    const chartWidth: number = rowPage['contentWidth'];
                     const taskbarTop: number = this.parent.renderBaseline ?
                         pixelToPoint((this.parent.rowHeight - task.height) / 4.5) :
                         pixelToPoint((this.parent.rowHeight - task.height) / 2);
@@ -488,7 +597,7 @@ export class PdfGantt extends PdfTreeGrid {
                 cumulativeHeight += rowHeight;
                 this.eventMarker.renderHeight = this.layouter.pageHeightCollection[this.currentPage].totalHeight;
                 this.parent.eventMarkerColloction.map((eventMarker: IEventMarkerInfo) => {
-                    const timelimeHeight: number = pixelToPoint(this.parent.timelineModule.isSingleTier ? 45 : 60);
+                    const timelimeHeight: number = this.layouter.headerHeight;
                     if (this.currentPage !== 0) {
                         this.eventMarker.renderHeight = this.layouter.pageHeightCollection[this.currentPage].totalHeight + timelimeHeight;
                     }
@@ -498,12 +607,7 @@ export class PdfGantt extends PdfTreeGrid {
                 });
             }
 
-            if (hasProgressLine) {
-                this.progressLineRenderer.drawProgressLine(
-                    this.progressLineRecords, statusX, progressLineRows, progressLinePages, detail, isAutoFit
-                );
-            }
-            const timelineHeight: number = pixelToPoint(this.parent.timelineModule.isSingleTier ? 45 : 60);
+            const timelineHeight: number = this.layouter.headerHeight;
             const firstPageIndex: number = this.headerDetails[index as number].startIndex;
             for (let k: number = firstPageIndex; k <= this.startPageIndex; k++) {
                 const sCurvePage: PdfPage = this.result.page.section.getPages()[k as number] as PdfPage;
@@ -516,6 +620,16 @@ export class PdfGantt extends PdfTreeGrid {
                     this.sCurve.drawSCurve(sCurvePage, taskbarPoint, cumulativeWidth, detail, timelineHeight,
                                            pageHeight.totalHeight - timelineHeight, curveWidth);
                 }
+            }
+            if (hasProgressLine) {
+                this.progressLineRenderer.drawProgressLine(
+                    this.progressLineRecords,
+                    statusX,
+                    progressLineRows,
+                    progressLinePages,
+                    detail,
+                    isAutoFit
+                );
             }
             this.headerDetails[index as number].endIndex = this.startPageIndex;
             cumulativeWidth += detail.totalWidth;

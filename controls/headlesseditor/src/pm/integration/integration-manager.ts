@@ -5,7 +5,8 @@ import {
     PMEditorView,
     PMTransaction,
     PMPlugin,
-    DirectEditorProps
+    DirectEditorProps,
+    AllSelection
 } from '../pm-guard';
 import { EditorLifecycleError } from '../../core/errors/editor-lifecycle-error';
 import { PositionAdapter } from '../adapters/position-adapter';
@@ -33,6 +34,7 @@ export class IntegrationManager {
     private _pmView: PMEditorView | undefined = undefined;
     private _destroyed: boolean = false;
     private _created: boolean = false;
+    private _refreshAllSelectionOnFocus: boolean = false;
 
     /** Optional EventBus for emitting lifecycle events. Provided by Editor.create(). */
     private readonly eventBus?: EventBus;
@@ -95,6 +97,34 @@ export class IntegrationManager {
     }
 
     /**
+     * Removes previously added plugins from the PM EditorState.
+     *
+     * Uses `EditorState.reconfigure({ plugins })`, so the remaining plugin
+     * state is preserved. When the view is mounted, the removed plugins'
+     * views are destroyed synchronously by `view.updateState()` (ProseMirror
+     * recreates plugin views whenever the plugin list changes).
+     *
+     * @param {PMPlugin[]} pluginsToRemove - Plugin instances to remove. Unknown instances are ignored.
+     * @returns {void}
+     */
+    public removePlugins(pluginsToRemove: PMPlugin[]): void {
+        this._assertNotDestroyed();
+        if (!this._pmState || !pluginsToRemove || pluginsToRemove.length === 0) {
+            return;
+        }
+        const remaining: PMPlugin[] = this._pmState.plugins.filter(
+            (plugin: PMPlugin): boolean => pluginsToRemove.indexOf(plugin) === -1
+        );
+        if (remaining.length === this._pmState.plugins.length) {
+            return;
+        }
+        this._pmState = this._pmState.reconfigure({ plugins: remaining });
+        if (this._pmView) {
+            this._pmView.updateState(this._pmState);
+        }
+    }
+
+    /**
      * Creates a PMEditorView and attaches it to `container`.
      *
      * @param {HTMLElement} container  The DOM element to mount into.
@@ -113,7 +143,10 @@ export class IntegrationManager {
         }
 
         const props: DirectEditorProps = {
-            // Spread caller props first so invariant props (state, dispatchTransaction) always win
+            // Formatting commands call scrollIntoView(), and the head of a select-all selection
+            // is the end of the document, so the viewport would jump away from the user's position.
+            handleScrollToSelection: (view: PMEditorView): boolean => view.state.selection instanceof AllSelection,
+            // Spread caller props next so invariant props (state, dispatchTransaction) always win
             ...viewProps,
             state: this._pmState,
             dispatchTransaction: (tr: PMTransaction): void => {
@@ -124,6 +157,14 @@ export class IntegrationManager {
         try {
             container.classList.add('e-headless-editor');
             this._pmView = new PMEditorView(container, props);
+            // A plugin view can dispatch while the view is still being constructed (the
+            // collaboration binding re-renders from Yjs). `_pmView` is not assigned yet,
+            // so `dispatch` advanced `_pmState` without telling the view. Without this
+            // sync, every later transaction is built from the view's older document and
+            // the stale-transaction guard in `dispatch` drops it, including remote ones.
+            if (this._pmView.state.doc !== this._pmState.doc) {
+                this._pmView.updateState(this._pmState);
+            }
         } catch (e) {
             // PM's EditorView constructor can throw if the container is invalid
             this._pmView = undefined;
@@ -157,19 +198,29 @@ export class IntegrationManager {
      * - Silently discards stale transactions (tr.before !== currentState.doc).
      *
      * @param {PMTransaction} tr - The PM transaction to apply.
-     * @returns {void}
+     * @returns {boolean} False when the transaction was discarded or filtered out.
      */
-    public dispatch(tr: PMTransaction): void {
+    public dispatch(tr: PMTransaction): boolean {
         this._assertNotDestroyed();
-        if (!this._pmState) { return; }
+        if (!this._pmState) { return false; }
 
         // Stale transaction guard: discard if built from an outdated state
         if (tr.before !== this._pmState.doc) {
-            return; // silent no-op
+            return false; // silent no-op
         }
 
-        // State update
-        this._pmState = this._pmState.apply(tr);
+        // State update. applyTransaction runs plugin filterTransaction and
+        // appendTransaction hooks, which state.apply skips. The headless path
+        // has no view, so it must apply them itself to match mounted dispatch.
+        const previousSelectionWasAll: boolean = this._pmState.selection instanceof AllSelection;
+        const result: { state: PMEditorState; transactions: readonly PMTransaction[] } = this._pmState.applyTransaction(tr);
+        this._pmState = result.state;
+        // A plugin filterTransaction can drop the change. Callers that report
+        // success from "a transaction was dispatched" need to know it was kept.
+        const applied: boolean = !tr.docChanged || result.transactions.indexOf(tr) !== -1;
+        this._refreshAllSelectionOnFocus = tr.docChanged &&
+            previousSelectionWasAll &&
+            this._pmState.selection instanceof AllSelection;
 
         // UI update
         if (this._pmView) {
@@ -201,6 +252,7 @@ export class IntegrationManager {
                 // intentional — selection bookkeeping must never break dispatch
             }
         }
+        return applied;
     }
 
     // ── State access (internal) ──────────────────────────────────────────────
@@ -237,6 +289,26 @@ export class IntegrationManager {
         return this._pmView;
     }
 
+    /**
+     * Redraws the mounted view without dispatching a transaction.
+     *
+     * The view computes its decorations while it updates, so a plugin whose
+     * decorations depend on state captured AFTER the update — the track
+     * changes highlight reads the pending list, which is filled in when the
+     * transaction is announced — needs a second redraw to show them. Redrawing
+     * the same state is cheap and touches no document content.
+     *
+     * @returns {void}
+     * @hidden
+     */
+    public refreshView(): void {
+        this._assertNotDestroyed();
+        if (!this._pmView || !this._pmState) {
+            return;
+        }
+        this._pmView.updateState(this._pmState);
+    }
+
     public get isMounted(): boolean {
         return this._pmView !== undefined;
     }
@@ -254,8 +326,9 @@ export class IntegrationManager {
      * a no-op restore (PM state already holds the correct positions) never
      * re-renders the DOM selection that the browser cleared on blur.
      *
-     * Calling `view.focus()` bypasses that guard and unconditionally syncs
-     * the PM state selection back to the DOM, then returns focus to the editor.
+     * When a document change retains AllSelection, the browser's native range
+     * is cleared before focusing so ProseMirror rebuilds it against the updated DOM.
+     * Calling `view.focus()` then syncs the PM state selection back to the DOM.
      *
      * No-op when the view is not mounted.
      *
@@ -289,6 +362,11 @@ export class IntegrationManager {
                 }
             }
         }
+
+        if (this._refreshAllSelectionOnFocus) {
+            this._pmView.dom.ownerDocument.getSelection()?.removeAllRanges();
+            this._refreshAllSelectionOnFocus = false;
+        }
         this._pmView.focus();
     }
 
@@ -298,37 +376,5 @@ export class IntegrationManager {
         if (this._destroyed) {
             throw new EditorLifecycleError('Editor has been destroyed');
         }
-    }
-
-    /**
-     * Returns the current nesting depth of the given list type at the active
-     * selection.
-     *
-     * The outermost list of that type has a depth of `0`, and each nested list
-     * of the same type increases the depth by `1`.
-     *
-     * Examples:
-     * - Not in a list of that type → `0`
-     * - Top-level list item → `0`
-     * - List nested inside another list of the same type → `1`
-     * - Third-level nested list → `2`
-     *
-     * @param {'ordered' | 'bullet'} listType - The logical list type to measure.
-     * @returns {number} The current nesting depth relative to the outermost
-     * list of that type.
-     * @hidden
-     */
-    public getCurrentListDepth(listType: 'ordered' | 'bullet'): number {
-        const state: PMEditorState = this._pmState;
-        const nodeTypeName: string = listType === 'ordered' ? 'orderedList' : 'bulletList';
-        const { $from } = state.selection;
-        let depth: number = 0;
-        for (let i: number = $from.depth; i >= 0; i--) {
-            const node: PMNode = $from.node(i);
-            if (node.type.name === nodeTypeName) {
-                depth++;
-            }
-        }
-        return Math.max(0, depth - 1);
     }
 }

@@ -206,4 +206,110 @@ export interface TaskFieldsModel {
      */
     calendarId?: string;
 
+    /**
+     * To map baseline 1 start date of task from data source.
+     *
+     */
+    baselineStartDate1?: string;
+
+    /**
+     * To map baseline 1 end date of task from data source.
+     *
+     */
+    baselineEndDate1?: string;
+
+    /**
+     * To map baseline 1 duration of task from data source.
+     *
+     */
+    baselineDuration1?: string;
+
+    /**
+     * To map baseline 2 start date of task from data source.
+     *
+     */
+    baselineStartDate2?: string;
+
+    /**
+     * To map baseline 2 end date of task from data source.
+     *
+     */
+    baselineEndDate2?: string;
+
+    /**
+     * To map baseline 2 duration of task from data source.
+     *
+     */
+    baselineDuration2?: string;
+
+    /**
+     * To map baseline 3 start date of task from data source.
+     *
+     */
+    baselineStartDate3?: string;
+
+    /**
+     * To map baseline 3 end date of task from data source.
+     *
+     */
+    baselineEndDate3?: string;
+
+    /**
+     * To map baseline 3 duration of task from data source.
+     *
+     */
+    baselineDuration3?: string;
+
+    /**
+     * To map baseline 4 start date of task from data source.
+     *
+     */
+    baselineStartDate4?: string;
+
+    /**
+     * To map baseline 4 end date of task from data source.
+     *
+     */
+    baselineEndDate4?: string;
+
+    /**
+     * To map baseline 4 duration of task from data source.
+     *
+     */
+    baselineDuration4?: string;
+
+    /**
+     * To map baseline 5 start date of task from data source.
+     *
+     */
+    baselineStartDate5?: string;
+
+    /**
+     * To map baseline 5 end date of task from data source.
+     *
+     */
+    baselineEndDate5?: string;
+
+    /**
+     * To map baseline 5 duration of task from data source.
+     *
+     */
+    baselineDuration5?: string;
+
+    /**
+     * Maps the field that specifies whether a child task should be displayed
+     * as a rollup within its parent row.
+     *
+     * @default null
+     */
+    isRollup?: string;
+
+    /**
+     * Defines the datasource field that indicates whether a task is inactive.
+     * When enabled, tasks marked as inactive are excluded from scheduling calculations.
+     *
+     * @default null
+     */
+    inactiveState?: string;
+
 }

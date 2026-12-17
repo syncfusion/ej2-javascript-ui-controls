@@ -7,6 +7,7 @@ import { IGanttData } from '../base/interface';
 import { Deferred } from '@syncfusion/ej2-data';
 import { TaskbarEdit } from './taskbar-edit';
 import { UndoRedo } from './undo-redo';
+import { isAggregateRow } from '../base/utils';
 
 /**
  * The Selection module is used to handle cell and row selection.
@@ -86,7 +87,7 @@ export class Selection {
         this.parent.treeGrid.cellDeselected = this.cellDeselected.bind(this);
     }
     private rowSelecting(args: RowSelectingEventArgs): void {
-        if (!this.parent.isGanttChartRendered) {
+        if (!this.parent.isGanttChartRendered || (args.data && args.data['isSummaryRow'])) {
             args.cancel = true;
             return;
         }
@@ -122,7 +123,11 @@ export class Selection {
             const shouldSkipScrollAdjustment: boolean = this.parent.enableInfiniteTimelineScroll;
             if (!shouldSkipScrollAdjustment) {
                 if (args.data && !isNullOrUndefined(args.data['length'])) {
-                    for (let i: number = 0; i < args.data['length']; i++){
+                    for (let i: number = 0; i < args.data['length']; i++) {
+                        if (isAggregateRow(args.data[i as number] as IGanttData)) {
+                            // Aggregate rows do not have ganttProperties and should be skipped from scheduling calculations.
+                            continue;
+                        }
                         this.parent.ganttChartModule.updateScrollLeft(args.data[i as number].ganttProperties.left);
                     }
                 }
@@ -278,7 +283,9 @@ export class Selection {
                 .filter((e: HTMLElement) => parseInt(e.getAttribute('aria-rowindex'), 10) - 1 === index)[0];
         let condition: boolean;
         if (index === -1 || (isNullOrUndefined(selectedRow) && !allowVirtualSelect) ||
-            this.parent.selectionSettings.mode === 'Cell') {
+            this.parent.selectionSettings.mode === 'Cell' ||
+            (selectedRow && (selectedRow.classList.contains('e-gantt-aggregate-row') ||
+            selectedRow.hasAttribute('data-aggregate-row')))) {
             return;
         }
         if (this.parent.showActiveElement && !isNullOrUndefined(isPreventFocus) && !isPreventFocus || this.isFromChart) {
@@ -372,7 +379,9 @@ export class Selection {
                 const rec: IGanttData = this.parent.currentViewData.filter((data: IGanttData) => {
                     return data.index === selectedIndexes[i as number];
                 })[0];
-                selectedRows.push(rec);
+                if (!isAggregateRow(rec)) {
+                    selectedRows.push(rec);
+                }
             }
             return selectedRows;
         }
@@ -390,7 +399,10 @@ export class Selection {
         const cellDetails: ISelectedCell[] = this.parent.selectionModule.getSelectedRowCellIndexes();
         const cellSelectedRecords: IGanttData[] = [];
         for (let i: number = 0; i < cellDetails.length; i++) {
-            cellSelectedRecords.push(this.parent.currentViewData[cellDetails[i as number].rowIndex]);
+            const record: IGanttData = this.parent.currentViewData[cellDetails[i as number].rowIndex];
+            if (!isAggregateRow(record)) {
+                cellSelectedRecords.push(record);
+            }
         }
         return cellSelectedRecords;
     }
@@ -429,6 +441,10 @@ export class Selection {
         this.isSelectionFromChart = fromChart;
         if (fromChart) {
             const selectedRow: Element = closest((e.target as Element), 'tr.e-chart-row');
+            if (selectedRow && (selectedRow.classList.contains('e-gantt-aggregate-row') ||
+                selectedRow.hasAttribute('data-aggregate-row'))) {
+                return;
+            }
             const rIndex: number = parseInt(selectedRow.getAttribute('aria-rowindex'), 10) - 1;
             const isToggle: boolean = this.parent.selectionSettings.enableToggle;
             if (this.parent.selectionSettings.type === 'Single' || (!this.isMultiCtrlRequest && !this.isMultiShiftRequest && !this.parent.treeGrid.grid['isCheckBoxSelection'])) {

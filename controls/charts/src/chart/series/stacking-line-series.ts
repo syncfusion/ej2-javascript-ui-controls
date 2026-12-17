@@ -41,7 +41,9 @@ export class StackingLineSeries extends LineBase {
                     visiblePts[i as number].xValue, stackedvalue.endValues[pointIndex as number],
                     xAxis, yAxis, isInverted, series
                 );
-                direction = direction.concat((i ? 'L' : 'M') + ' ' + (point1.x) + ' ' + (point1.y) + ' ');
+                // Start with a moveto when no point is drawn yet: in Drop mode, points skipped before this one
+                // (outside the zoomed range or empty) add nothing to the path.
+                direction = direction.concat((direction ? 'L' : 'M') + ' ' + (point1.x) + ' ' + (point1.y) + ' ');
                 visiblePts[i as number].symbolLocations.push(
                     getCoordinate(
                         visiblePts[i as number].xValue, stackedvalue.endValues[pointIndex as number], xAxis, yAxis,

@@ -1,19 +1,26 @@
 /**
  * Opened presentation package document (public handle).
  */
-import { OoxmlElement } from '../xml/dom';
+import { OoxmlElement, parseXml, serializeXmlDocument } from '../xml/dom';
 import { addSlideToPresentation, bindSlideCollection, buildCreatePackage, AddSlideOptions, SlideCollection } from '../create/index';
 import { flushPresentationModel, loadPresentationModel, PresentationModel } from '../presentation/load';
 import { PresentationError } from '../errors';
 import { removeSlideAtIndex, removeSlideFromPresentation } from '../slides/remove-slide';
+import { captureSlidePackage, SlidePackageSnapshot } from '../create/slide-package-snapshot';
+import { exportSlideSnapshotOf, insertSlideSnapshotInto, SlideSnapshot } from '../slides/slide-snapshot';
+export { SlideSnapshot, SlideSnapshotPart } from '../slides/slide-snapshot';
 import { MasterSlide } from '../slideimplementation/masterslide';
 import { Slide } from '../slideimplementation/slide';
+import { pruneUnusedMedia } from '../pictures/prune-media';
+import { createPictureMediaAccess, PictureMediaAccess } from '../pictures/media-access';
+import { IMAGE_REL_TYPE } from './constants';
 import { notePresentation } from '../../features/hyperlinks-actions/facade';
 import { SecurityLimits } from '../security/limits';
 import { loadThemePart, resolveSchemeColor as resolveSchemeColorView, EffectiveColorContext, ResolvedColor,
     SchemeColorValue, ThemePart } from '../theme/index';
 import { findAllRegExpOnDocument, findAllStringOnDocument, findRegExpOnDocument, findStringOnDocument, SearchablePart } from '../text/find/find-on-slide';
 import { getNotes } from '../../features/notes/get-notes';
+import { NotesPartSnapshot, restoreNotesPart, snapshotNotesPart, validateNotesSnapshot } from '../../features/notes/notes-snapshot';
 import { TextFindMatch } from '../text/find/text-find-match';
 import { DIGITAL_SIGNATURE_ORIGIN_PART_NAME, DIGITAL_SIGNATURE_ORIGIN_REL_TYPE, VBA_PROJECT_REL_TYPE } from './constants';
 import { FORMAT_MAIN_CONTENT_TYPES, FormatType, formatIsMacroEnabled, getFormatTypeFromExtension } from './format-type';
@@ -40,6 +47,20 @@ import { serializeRelationships, PackageRelationship } from './relationships';
 import { writeZip } from './zip-writer';
 import { ColorScheme } from '../theme/color-scheme';
 import { Save } from '@syncfusion/ej2-file-utils';
+
+/**
+ * Options of the editor-only {@link Presentation.save} overload.
+ *
+ * @internal
+ */
+export interface SaveWorkingCopyOptions {
+    /**
+     * The bytes are the editor's own working copy of a document (for example the start of a new document that the editor opens
+     * straight away), not a deliverable. The save-time trial watermark belongs to deliverables, so it is not applied to a working
+     * copy; `save()`, `save(format)` and `save(fileName)` still apply it.
+     */
+    readonly workingCopy: true;
+}
 
 /** OOXML presentation MIME type used for browser downloads (ECMA-376 / IANA). */
 const PRESENTATION_MIME_TYPE: string = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
@@ -112,6 +133,22 @@ export interface CreatePresentationOptions {
  * through the returned match's text part, so they write back to the same part
  * the match came from.
  */
+/**
+ * A slide's relationship part and picture media as bytes (see {@link Presentation.exportSlideMedia}).
+ *
+ * @internal
+ */
+export interface SlideMediaExport {
+    /** Slide part URI. */
+    readonly slidePartName: string;
+    /** Relationship part URI of the slide. */
+    readonly relsPartName: string;
+    /** Serialized relationship part. */
+    readonly relsData: Uint8Array;
+    /** Picture media parts the slide's image relationships point at. */
+    readonly media: ReadonlyArray<{ readonly partName: string; readonly data: Uint8Array }>;
+}
+
 export class Presentation {
     /** @internal */
     private readonly pkg: OpcPackage;
@@ -152,6 +189,8 @@ export class Presentation {
      * @internal
      */
     private suppressSignatureWarning: boolean = false;
+    /** @internal Hooks a model slide into mutation tracking, sibling lookup, presentation and notes binding. */
+    private adoptSlide: (slide: Slide) => void;
     /**
      * Whether {@link Presentation.warnSignatureOnce} has already fired
      * for this document instance while signatures remain present.
@@ -174,13 +213,14 @@ export class Presentation {
         };
         if (this.themePart !== undefined) { this.themePart.attachOnMutate(onMutate); }
         const siblingSlides: () => ReadonlyArray<Slide> = (): ReadonlyArray<Slide> => this.model.slides;
-        for (let i: number = 0; i < this.model.slides.length; i++) {
-            const slide: Slide = arrayAt(this.model.slides, i);
+        this.adoptSlide = (slide: Slide): void => {
             slide.attachOnMutate(onMutate);
             slide.attachSiblingSlides(siblingSlides);
             slide.attachPresentation(this);
             this.bindNotesResolver(slide);
-
+        };
+        for (let i: number = 0; i < this.model.slides.length; i++) {
+            this.adoptSlide(arrayAt(this.model.slides, i));
         }
         for (let i: number = 0; i < this.model.masters.length; i++) {
             const master: MasterSlide = arrayAt(this.model.masters, i);
@@ -203,10 +243,7 @@ export class Presentation {
         this.slideCollection = bindSlideCollection(() => this.model.slides, (options?: AddSlideOptions | Slide) => {
             this.warnSignatureOnce();
             const slide: Slide = addSlideToPresentation(this.pkg, this.model, options === undefined ? {} : options);
-            slide.attachOnMutate(onMutate);
-            slide.attachSiblingSlides(siblingSlides);
-            slide.attachPresentation(this);
-            this.bindNotesResolver(slide);
+            this.adoptSlide(slide);
             return slide;
         }, (slide: Slide) => {
             this.warnSignatureOnce();
@@ -219,6 +256,8 @@ export class Presentation {
                 this.model.sectionStore.forgetSlide(removed);
             }
             removeSlideAtIndex(this.pkg, this.model, index);
+        }, (slide: Slide, toIndex: number) => {
+            this.moveSlide(slide, toIndex);
         });
     }
     /**
@@ -262,6 +301,65 @@ export class Presentation {
         }
         notePresentation(opened);
         return opened;
+    }
+    /**
+     * Creates and returns a deep copy of the presentation.
+     *
+     * The cloned presentation preserves all supported presentation content
+     * including slides, layouts, masters, themes, sections, shapes, text,
+     * tables, charts, images, hyperlinks, notes, transitions, and other
+     * presentation-level settings. The cloned presentation is completely
+     * independent of the source presentation, and modifications made to the
+     * cloned presentation will not affect the original presentation.
+     *
+     * @remarks The live model is flushed first (the same preparation as {@link Presentation.save}), then every
+     * package part, relationship record, content type and security limit is copied, so unknown parts, custom XML and
+     * markup the library does not model are carried over unchanged. Slide ids, shape ids, part names and relationship
+     * ids are kept: the copy is a separate package, so none of them can conflict. A pending
+     * {@link Presentation.encrypt} password is carried over. The save-time license watermark is applied by the clone's own
+     * `save()`, never by `clone()`.
+     * @returns {Presentation} A cloned instance of the current presentation.
+     * @example
+     * ```ts
+     * const pptx = await Presentation.open(bytes);
+     * const copy = pptx.clone();
+     * copy.slides.add();
+     * await copy.save('ModifiedClone.pptx');
+     * ```
+     */
+    clone(): Presentation {
+        this.builtIn.flush();
+        this.custom.flush();
+        flushPresentationModel(this.pkg, this.model);
+        this.builtIn.reloadExtendedAfterStatisticRefresh();
+        const parts: Map<string, PackagePart> = new Map<string, PackagePart>();
+        this.pkg.parts.forEach((part: PackagePart, name: string): void => {
+            parts.set(name, { name: part.name, contentType: part.contentType, data: part.data.slice() });
+        });
+        const copyRels: (rels: ReadonlyArray<PackageRelationship>) => PackageRelationship[] =
+            (rels: ReadonlyArray<PackageRelationship>): PackageRelationship[] => rels.map(
+                (rel: PackageRelationship): PackageRelationship => ({ ...rel }));
+        const partRelationships: Map<string, PackageRelationship[]> = new Map<string, PackageRelationship[]>();
+        this.pkg.partRelationships.forEach((rels: PackageRelationship[], source: string): void => {
+            partRelationships.set(source, copyRels(rels));
+        });
+        const pkg: OpcPackage = {
+            parts,
+            contentTypes: {
+                defaults: new Map<string, string>(this.pkg.contentTypes.defaults),
+                overrides: new Map<string, string>(this.pkg.contentTypes.overrides)
+            },
+            packageRelationships: copyRels(this.pkg.packageRelationships),
+            partRelationships,
+            presentationPartName: this.pkg.presentationPartName,
+            limits: { ...this.pkg.limits }
+        };
+        const copy: Presentation = new Presentation(pkg);
+        if (this.pendingEncryption !== undefined) {
+            copy.pendingEncryption = { ...this.pendingEncryption };
+        }
+        notePresentation(copy);
+        return copy;
     }
     /**
      * Absolute OPC URI of the presentation main part (from package officeDocument rel).
@@ -308,29 +406,6 @@ export class Presentation {
         }
         this.warnSignatureOnce();
         this.model.sectionStore.moveSlideToSection(slide, sectionIndex);
-    }
-    /**
-     * Reorders one slide in `p:sldIdLst` without changing section membership.
-     *
-     * @param {Slide} slide - Slide of this presentation.
-     * @param {number} toIndex - Position after the move.
-     * @returns {void} Nothing.
-     */
-    private placeSlide(slide: Slide, toIndex: number): void {
-        const from: number = this.model.slides.indexOf(slide);
-        if (from < 0) {
-            throw new PresentationError('model/invalid-argument', 'Slide is not a member of this presentation.');
-        }
-        if (!Number.isInteger(toIndex) || toIndex < 0 || toIndex >= this.model.slides.length) {
-            throw new PresentationError('model/out-of-range',
-                                        `Slide index ${String(toIndex)} is out of range (length ${String(this.model.slides.length)}).`);
-        }
-        if (from === toIndex) {
-            return;
-        }
-        this.warnSignatureOnce();
-        this.model.slides.splice(from, 1);
-        this.model.slides.splice(toIndex, 0, slide);
     }
     /**
      * Presentation slide width in typographic points.
@@ -587,6 +662,334 @@ export class Presentation {
         return createPackagePartAccess(this.pkg, (): OoxmlElement => this.model.root);
     }
     /**
+     * Serializes the live DOM of slide parts to XML text, for editor undo history.
+     *
+     * @remarks Editor host surface, not part of the supported API. Only slide
+     * parts (`/ppt/slides/slideN.xml`) are supported; any other part name throws.
+     * Unlike {@link PackagePartAccess.getPart}, the text reflects unsaved edits.
+     * @internal
+     * @param {ReadonlyArray<string>} partNames - Absolute slide part URIs.
+     * @returns {PartXmlSnapshot[]} One snapshot per requested part, in request order.
+     */
+    snapshotPartsXml(partNames: ReadonlyArray<string>): PartXmlSnapshot[] {
+        return partNames.map((partName: string): PartXmlSnapshot => {
+            return { partName, xml: serializeXmlDocument(this.slideForPart(partName).getRoot()) };
+        });
+    }
+    /**
+     * Relationships and picture media of slides, as bytes, so an editor can mirror them into a read-only view of the
+     * same document after pictures were added or replaced.
+     *
+     * @remarks Editor host surface, not part of the supported API.
+     * @internal
+     * @param {ReadonlyArray<string>} partNames - Absolute slide part URIs.
+     * @returns {SlideMediaExport[]} One entry per slide.
+     */
+    exportSlideMedia(partNames: ReadonlyArray<string>): SlideMediaExport[] {
+        return partNames.map((partName: string): SlideMediaExport => {
+            const access: PictureMediaAccess = createPictureMediaAccess(this.pkg, this.slideForPart(partName).partName);
+            const rels: ReadonlyArray<PackageRelationship> = access.getSlideRelationships();
+            const slash: number = partName.lastIndexOf('/');
+            const media: Array<{ partName: string; data: Uint8Array }> = [];
+            rels.forEach((rel: PackageRelationship): void => {
+                if (rel.type === IMAGE_REL_TYPE && rel.targetMode === 'Internal' && rel.targetPartName !== undefined) {
+                    const part: { data: Uint8Array } | undefined = this.pkg.parts.get(rel.targetPartName);
+                    if (part && media.every((m: { partName: string }): boolean => m.partName !== rel.targetPartName)) {
+                        media.push({ partName: rel.targetPartName, data: part.data });
+                    }
+                }
+            });
+            return {
+                slidePartName: partName,
+                relsPartName: partName.slice(0, slash) + '/_rels/' + partName.slice(slash + 1) + '.rels',
+                relsData: serializeRelationships(rels),
+                media
+            };
+        });
+    }
+    /**
+     * Deletes image relationships that no slide cites any more, and the media parts nothing else uses.
+     *
+     * @remarks Editor host surface, not part of the supported API: the editor removes pictures with `keepMedia` so its
+     * undo (which restores slide XML only) can bring them back, and prunes the leftovers here before it saves.
+     * @internal
+     * @returns {number} Number of media parts deleted.
+     */
+    pruneUnusedMedia(): number {
+        return pruneUnusedMedia(this.pkg, Array.from({ length: this.model.slides.length }, (_v: unknown, i: number): Slide => arrayAt(this.model.slides, i)));
+    }
+    /**
+     * Restores slide parts from snapshots taken by {@link Presentation.snapshotPartsXml}.
+     *
+     * @remarks Editor host surface, not part of the supported API. All snapshots are
+     * parsed and validated before any slide is touched, so a failure changes nothing.
+     * Handles obtained before the call are stale afterwards.
+     * @internal
+     * @param {ReadonlyArray<PartXmlSnapshot>} snapshots - Snapshots to restore.
+     * @returns {void} Nothing.
+     */
+    restorePartsXml(snapshots: ReadonlyArray<PartXmlSnapshot>): void {
+        const parsed: Array<{ slide: Slide; root: OoxmlElement }> = snapshots.map(
+            (snapshot: PartXmlSnapshot): { slide: Slide; root: OoxmlElement } => ({
+                slide: this.slideForPart(snapshot.partName),
+                root: parseXml(snapshot.xml, { limits: this.pkg.limits, partName: snapshot.partName })
+            }));
+        parsed.forEach((entry: { slide: Slide; root: OoxmlElement }): void => entry.slide.restoreRoot(entry.root));
+    }
+    /**
+     * Copies the package content a slide reaches (used by {@link Slide.clone}).
+     *
+     * @internal
+     * @param {string} slidePartName - Slide part URI.
+     * @returns {SlidePackageSnapshot} Snapshot with copied bytes.
+     */
+    captureSlidePackage(slidePartName: string): SlidePackageSnapshot {
+        return captureSlidePackage(this.pkg, slidePartName);
+    }
+    /**
+     * Reorders one slide in `p:sldIdLst`.
+     *
+     * @internal
+     * @param {Slide} slide - Slide of this presentation.
+     * @param {number} toIndex - Position after the move.
+     * @returns {void} Nothing.
+     */
+    private moveSlide(slide: Slide, toIndex: number): void {
+        this.placeSlide(slide, toIndex);
+        this.model.sectionStore.adoptNeighbourSection(slide, this.model.slides);
+    }
+
+    /**
+     * Reorders one slide in `p:sldIdLst` without changing section membership.
+     *
+     * @param {Slide} slide - Slide of this presentation.
+     * @param {number} toIndex - Position after the move.
+     * @returns {void} Nothing.
+     */
+    private placeSlide(slide: Slide, toIndex: number): void {
+        const from: number = this.model.slides.indexOf(slide);
+        if (from < 0) {
+            throw new PresentationError('model/invalid-argument', 'Slide is not a member of this presentation.');
+        }
+        if (!Number.isInteger(toIndex) || toIndex < 0 || toIndex >= this.model.slides.length) {
+            throw new PresentationError('model/out-of-range',
+                                        `Slide index ${String(toIndex)} is out of range (length ${String(this.model.slides.length)}).`);
+        }
+        if (from === toIndex) {
+            return;
+        }
+        this.warnSignatureOnce();
+        this.model.slides.splice(from, 1);
+        this.model.slides.splice(toIndex, 0, slide);
+    }
+    /**
+     * Copies one slide with everything it owns (slide XML, relationships, notes slide, media, charts) into a plain
+     * data object, for undo of delete.
+     *
+     * @remarks Editor host surface, not part of the supported API.
+     * @internal
+     * @param {Slide | string} slideOrPartName - Slide of this presentation or its part URI.
+     * @returns {SlideSnapshot} The snapshot (bytes are copies).
+     */
+    exportSlideSnapshot(slideOrPartName: Slide | string): SlideSnapshot {
+        const slide: Slide = typeof slideOrPartName === 'string' ? this.slideForPart(slideOrPartName) : slideOrPartName;
+        if (this.model.slides.indexOf(slide) < 0) {
+            throw new PresentationError('model/invalid-argument', 'Slide is not a member of this presentation.');
+        }
+        return exportSlideSnapshotOf(this.pkg, slide, this.model.sectionStore.sectionIdOf(slide));
+    }
+    /**
+     * Puts a slide from {@link Presentation.exportSlideSnapshot} back at `index`, with the same part name, slide id
+     * and relationship ids when they are free (otherwise new ones are allocated and references fixed).
+     *
+     * @remarks Editor host surface, not part of the supported API. The returned slide is a new handle.
+     * @internal
+     * @param {SlideSnapshot} snapshot - Snapshot to insert.
+     * @param {number} index - Position in `0..slides.length`.
+     * @returns {Slide} The inserted slide.
+     */
+    insertSlideSnapshot(snapshot: SlideSnapshot, index: number): Slide {
+        this.warnSignatureOnce();
+        const slide: Slide = insertSlideSnapshotInto(this.pkg, this.model, snapshot, index);
+        this.adoptSlide(slide);
+        return slide;
+    }
+    /**
+     * Parts a read-only viewer Worker needs after structural edits: presentation part, its relationships,
+     * `[Content_Types].xml`, and every part (with its `.rels`) whose name is not in `knownPartNames`.
+     *
+     * @remarks Editor host surface, not part of the supported API. When a new slide layout is in the result its
+     * slide master and the master relationships are included too. Removed parts are not reported: the viewer only
+     * needs to stop listing removed slides.
+     * @internal
+     * @param {string[]} knownPartNames - Part URIs the viewer already has.
+     * @returns {Array<{ partName: string; data: Uint8Array }>} Parts to install.
+     */
+    exportStructureDelta(knownPartNames: string[]): Array<{ partName: string; data: Uint8Array }> {
+        const known: Set<string> = new Set<string>(knownPartNames);
+        const names: string[] = [this.model.presentationPartName, relationshipsPartName(this.model.presentationPartName), '/[Content_Types].xml'];
+        const added: string[] = [];
+        this.pkg.parts.forEach((_part: PackagePart, name: string): void => {
+            if (!known.has(name)) {
+                added.push(name);
+            }
+        });
+        added.sort();
+        const extra: string[] = [];
+        added.forEach((name: string): void => {
+            names.push(name);
+            const rels: Array<PackageRelationship> | undefined = this.pkg.partRelationships.get(name);
+            if (rels !== undefined) {
+                names.push(relationshipsPartName(name));
+                if (this.model.layoutsByPartName.has(name)) {
+                    rels.forEach((rel: PackageRelationship): void => {
+                        if (rel.targetPartName !== undefined && rel.type.endsWith('/slideMaster')) {
+                            extra.push(rel.targetPartName, relationshipsPartName(rel.targetPartName));
+                        }
+                    });
+                }
+            }
+        });
+        const unique: string[] = [];
+        names.concat(extra).forEach((name: string): void => {
+            if (unique.indexOf(name) < 0) {
+                unique.push(name);
+            }
+        });
+        return this.exportParts(unique);
+    }
+    /**
+     * Captures the notes slide state of slides, including slides that have no notes slide yet, for editor undo history.
+     *
+     * @remarks Editor host surface, not part of the supported API. The notes part bytes are authoritative (a notes
+     * slide publishes its edits to the package part), so the snapshot is the part text plus the part name and the
+     * slide's relationship id. A slide without notes yields `{ exists: false }`; restoring that removes the notes slide,
+     * its relationship, and its content-type Override again.
+     * @internal
+     * @param {ReadonlyArray<string>} slidePartNames - Absolute slide part URIs.
+     * @returns {NotesPartSnapshot[]} One snapshot per slide, in request order.
+     */
+    snapshotNotesXml(slidePartNames: ReadonlyArray<string>): NotesPartSnapshot[] {
+        const access: PackagePartAccess = this.packagePartAccess();
+        return slidePartNames.map((partName: string): NotesPartSnapshot => snapshotNotesPart(this.slideForPart(partName), access));
+    }
+    /**
+     * Restores the notes slide state of slides from {@link Presentation.snapshotNotesXml}.
+     *
+     * @remarks Editor host surface, not part of the supported API. All snapshots are validated before anything is
+     * changed. A present-to-absent restore removes the notes slide; an absent-to-present restore re-creates it under
+     * the same part name and relationship id (a fresh id only if the old one is taken). The shared notes master is
+     * never removed. Notes handles obtained before the call are stale afterwards.
+     * @internal
+     * @param {ReadonlyArray<NotesPartSnapshot>} snapshots - Snapshots to restore.
+     * @returns {void} Nothing.
+     */
+    restoreNotesXml(snapshots: ReadonlyArray<NotesPartSnapshot>): void {
+        const access: PackagePartAccess = this.packagePartAccess();
+        const targets: Slide[] = snapshots.map((snapshot: NotesPartSnapshot): Slide => {
+            const slide: Slide = this.slideForPart(snapshot.slidePartName);
+            validateNotesSnapshot(snapshot, access);
+            return slide;
+        });
+        this.warnSignatureOnce();
+        snapshots.forEach((snapshot: NotesPartSnapshot, i: number): void => restoreNotesPart(arrayAt(targets, i), access, snapshot));
+    }
+    /**
+     * Current bytes of existing parts, so an editor can mirror edited or new parts into its read-only viewer Worker.
+     *
+     * @remarks Editor host surface, not part of the supported API. Parts the model owns (presentation, slides, masters,
+     * layouts) are serialized from the live XML, so unsaved edits are included. `.rels` parts are rebuilt from the
+     * relationship model and `/[Content_Types].xml` from the content-type model. Names that do not exist are skipped.
+     * Returned data is a copy.
+     * @internal
+     * @param {string[]} partNames - Absolute part URIs.
+     * @returns {Array<{ partName: string; data: Uint8Array }>} One entry per existing part, in request order.
+     */
+    exportParts(partNames: string[]): Array<{ partName: string; data: Uint8Array }> {
+        const out: Array<{ partName: string; data: Uint8Array }> = [];
+        partNames.forEach((partName: string): void => {
+            const data: Uint8Array | undefined = this.currentPartBytes(partName);
+            if (data !== undefined) {
+                out.push({ partName, data });
+            }
+        });
+        return out;
+    }
+    /**
+     * Current bytes of one part (live XML for model-owned parts).
+     *
+     * @internal
+     * @param {string} partName - Absolute part URI.
+     * @returns {Uint8Array | undefined} A copy of the bytes, or `undefined` when the part does not exist.
+     */
+    private currentPartBytes(partName: string): Uint8Array | undefined {
+        const encoder: TextEncoder = new TextEncoder();
+        if (partName === '/[Content_Types].xml') {
+            return this.contentTypesBytes();
+        }
+        if (partName === '/_rels/.rels' || (partName.endsWith('.rels') && partName.indexOf('/_rels/') >= 0)) {
+            const source: string = partName === '/_rels/.rels' ? '/' : partName.replace(/\/_rels\/([^/]+)\.rels$/u, '/$1');
+            const rels: Array<PackageRelationship> | undefined = this.pkg.partRelationships.get(source);
+            return rels === undefined ? undefined : serializeRelationships(rels);
+        }
+        if (partName === this.model.presentationPartName) {
+            flushPresentationModel(this.pkg, this.model);
+        }
+        for (let i: number = 0; i < this.model.slides.length; i++) {
+            const slide: Slide = arrayAt(this.model.slides, i);
+            if (slide.partName === partName) {
+                return encoder.encode(serializeXmlDocument(slide.getRoot()));
+            }
+        }
+        for (let i: number = 0; i < this.model.masters.length; i++) {
+            const master: MasterSlide = arrayAt(this.model.masters, i);
+            if (master.partName === partName) {
+                return encoder.encode(serializeXmlDocument(master.getRoot()));
+            }
+        }
+        const layout: LayoutSlide | undefined = this.model.layoutsByPartName.get(partName);
+        if (layout !== undefined) {
+            return encoder.encode(serializeXmlDocument(layout.getRoot()));
+        }
+        const part: PackagePart | undefined = this.pkg.parts.get(partName);
+        return part === undefined ? undefined : part.data.slice();
+    }
+    /**
+     * `[Content_Types].xml` for the current package state.
+     *
+     * @internal
+     * @returns {Uint8Array} Serialized content types.
+     */
+    private contentTypesBytes(): Uint8Array {
+        const typeMap: Map<string, { contentType: string }> = new Map<string, { contentType: string }>();
+        this.pkg.parts.forEach((part: PackagePart, name: string): void => {
+            if (!name.endsWith('.rels')) {
+                typeMap.set(name, { contentType: part.contentType });
+            }
+        });
+        this.pkg.partRelationships.forEach((_rels: PackageRelationship[], source: string): void => {
+            typeMap.set(relationshipsPartName(source), { contentType: 'application/vnd.openxmlformats-package.relationships+xml' });
+        });
+        this.pkg.contentTypes = ensureContentTypesForParts(this.pkg.contentTypes, typeMap);
+        return serializeContentTypes(this.pkg.contentTypes);
+    }
+    /**
+     * Finds the model slide that owns a part name.
+     *
+     * @internal
+     * @param {string} partName - Absolute slide part URI.
+     * @returns {Slide} The slide.
+     */
+    private slideForPart(partName: string): Slide {
+        for (let i: number = 0; i < this.model.slides.length; i++) {
+            const slide: Slide = arrayAt(this.model.slides, i);
+            if (slide.partName === partName) {
+                return slide;
+            }
+        }
+        throw new Error(`Part "${partName}" is not a slide part of this presentation`);
+    }
+    /**
      * Finds the first occurrence of `text` across slides, notes, masters, and layouts.
      *
      * @remarks Walk order: `slides` (`p:sldIdLst`), then each slide's existing notes slide, then masters (`p:sldMasterIdLst`), then layouts.
@@ -729,13 +1132,28 @@ export class Presentation {
      */
     save(fileName: string): Promise<void>;
     /**
+     * Serializes the package as the editor's working copy of a document (see {@link SaveWorkingCopyOptions}).
      *
-     * @param {string | FormatType} fileNameOrFormat - Path or {@link FormatType}.
+     * @remarks Editor host surface, not part of the supported API. Same flush and ZIP emission as {@link Presentation.save} with no
+     * argument, without the save-time trial watermark: the bytes are opened by the editor, never handed to a user as a file.
+     * @example ```ts const bytes = await doc.save({ workingCopy: true }); ```
+     * @internal
+     * @param {SaveWorkingCopyOptions} options - Marks the bytes as a working copy.
+     * @returns {*} A new `Uint8Array` containing the complete package.
+     */
+    save(options: SaveWorkingCopyOptions): Promise<Uint8Array>;
+    /**
+     *
+     * @param {string | FormatType | SaveWorkingCopyOptions} fileNameOrFormat - Path, {@link FormatType} or working-copy options.
      * @returns {*} Bytes when no path is given; otherwise `void` after the file write.
      */
-    async save(fileNameOrFormat?: string | FormatType): Promise<Uint8Array | void> {
+    async save(fileNameOrFormat?: string | FormatType | SaveWorkingCopyOptions): Promise<Uint8Array | void> {
         let format: FormatType | undefined;
         let fileName: string | undefined;
+        const workingCopy: boolean = typeof fileNameOrFormat === 'object' && fileNameOrFormat !== null && fileNameOrFormat.workingCopy === true;
+        if (typeof fileNameOrFormat === 'object' && !workingCopy) {
+            throw new TypeError('save options must be { workingCopy: true }');
+        }
         if (typeof fileNameOrFormat === 'number') {
             if (FORMAT_MAIN_CONTENT_TYPES[fileNameOrFormat] === undefined) {
                 throw new TypeError('format must be a FormatType value');
@@ -748,7 +1166,9 @@ export class Presentation {
             format = getFormatTypeFromExtension(fileNameOrFormat);
             fileName = fileNameOrFormat;
         }
-        this.applySaveTimeLicenseWatermark();
+        if (!workingCopy) {
+            this.applySaveTimeLicenseWatermark();
+        }
         if (format !== undefined) {
             this.applySaveFormat(format);
         }
@@ -1093,4 +1513,16 @@ function removePackageRootRelsByType(pkg: OpcPackage, relType: string): void {
     const next: Array<PackageRelationship> = pkg.packageRelationships.filter((r: PackageRelationship) => r.type !== relType);
     pkg.packageRelationships = next;
     pkg.partRelationships.set('/', next);
+}
+
+/**
+ * Serialized slide part for editor undo history.
+ *
+ * @internal
+ */
+export interface PartXmlSnapshot {
+    /** Absolute part URI of the slide. */
+    readonly partName: string;
+    /** Serialized `p:sld` document. */
+    readonly xml: string;
 }

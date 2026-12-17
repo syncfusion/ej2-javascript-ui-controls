@@ -13,7 +13,7 @@ export {
     resolveTextBody, resolveTextTransform
 } from './resolve-text-body';
 export {
-    TextBoxLayout, TextLayoutLine, TextLayoutMarker, TextLayoutSegment, layoutTextBody
+    TextBoxLayout, TextLayoutCaretStop, TextLayoutLine, TextLayoutMarker, TextLayoutSegment, layoutTextBody
 } from './layout-paragraph';
 export { ShapeTextBounds, resolvePresetTextBounds } from './shape-text-bounds';
 export {

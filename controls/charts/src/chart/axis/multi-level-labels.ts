@@ -6,7 +6,7 @@ import { Axis } from '../axis/axis';
 import { FontModel } from '../../common/model/base-model';
 import { extend, getValue, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { textWrap, appendClipElement, appendChildElement } from '../../common/utils/helper';
-import { valueToCoefficient, textTrim, textElement, withInBounds } from '../../common/utils/helper';
+import { valueToCoefficient, trimRangeToSegments, textTrim, textElement, withInBounds } from '../../common/utils/helper';
 import { Size, measureText, TextOption, PathOption, Rect, SvgRenderer } from '@syncfusion/ej2-svg-base';
 import { MultiLevelLabels, MultiLevelCategories } from '../model/chart-base';
 import { IAxisMultiLabelRenderEventArgs, IMultiLevelLabelClickEventArgs } from '../../chart/model/chart-interface';
@@ -78,17 +78,16 @@ export class MultiLevelLabel {
             multiLevel.categories.map((categoryLabel: MultiLevelCategories, i: number) => {
                 if (categoryLabel.text !== '' && categoryLabel.start !== null && categoryLabel.end !== null) {
                     labelSize = measureText(categoryLabel.text, multiLevel.textStyle, this.chart.themeStyle.axisLabelFont);
+                    if (axis.resolvedBreaks && axis.resolvedBreaks.length && this.trimmedRange(categoryLabel, axis)[2]) {
+                        return;
+                    }
                     height = isVertical ? (categoryLabel.maximumTextWidth !== null ?
                         categoryLabel.maximumTextWidth : labelSize.width) : labelSize.height;
                     height += 2 * multiLevel.border.width +
                         (multiLevel.border.type === 'CurlyBrace' ? padding : 0);
                     gap = (categoryLabel.maximumTextWidth !== null) ? categoryLabel.maximumTextWidth :
-                        (valueToCoefficient(typeof categoryLabel.end === 'string' ? Number(new Date(categoryLabel.end)) :
-                                            <number>categoryLabel.end,
-                                            axis) * axisValue) -
-                        (valueToCoefficient(typeof categoryLabel.start === 'string' ? Number(new Date(categoryLabel.start)) :
-                                           <number>categoryLabel.start,
-                                            axis) * axisValue);
+                        (valueToCoefficient(this.trimmedRange(categoryLabel, axis)[1], axis) * axisValue) -
+                        (valueToCoefficient(this.trimmedRange(categoryLabel, axis)[0], axis) * axisValue);
                     const len: number = axis.multiLevelLabels[index as number].categories.length;
                     gap = ((i === 0 || i === len - 1) && axis.labelPlacement === 'OnTicks' && axis.edgeLabelPlacement === 'Shift') ? gap / 2 : gap;
                     if ((labelSize.width > gap - padding) && (this.chart.enableRtl ? gap < 0 : gap > 0) && (multiLevel.overflow === 'Wrap') && !isVertical) {
@@ -153,6 +152,13 @@ export class MultiLevelLabel {
                 argsData = this.triggerMultiLabelRender(
                     axis, categoryLabel.text, labelFontStyle,
                     axis.multiLevelLabels[level as number].alignment, categoryLabel.customAttributes);
+                if (axis.resolvedBreaks && axis.resolvedBreaks.length) {
+                    const trimmed: number[] = this.trimmedRange(categoryLabel, axis);
+                    if (trimmed[2]) {
+                        argsData.cancel = true;
+                    }
+                    start = trimmed[0]; end = trimmed[1];
+                }
                 if (!argsData.cancel) {
                     startX = valueToCoefficient(<number>start, axis) * axisRect.width;
                     endX = valueToCoefficient(<number>end, axis) * axisRect.width;
@@ -392,6 +398,16 @@ export class MultiLevelLabel {
                 const labelFontStyle: FontModel = <FontModel>(extend({}, getValue('properties', multiLevel.textStyle), null, true));
                 argsData = this.triggerMultiLabelRender(
                     axis, categoryLabel.text, labelFontStyle, multiLevel.alignment, categoryLabel.customAttributes);
+                if (axis.resolvedBreaks && axis.resolvedBreaks.length) {
+                    const trimmed: number[] = this.trimmedRange(categoryLabel, axis);
+                    if (trimmed[2]) {
+                        argsData.cancel = true;
+                    }
+                    start = trimmed[0]; end = trimmed[1];
+                    startY = valueToCoefficient(start, axis) * rect.height;
+                    endY = valueToCoefficient(end, axis) * rect.height;
+                    endY = isInversed ? [startY, startY = endY][0] : endY;
+                }
                 if (!argsData.cancel) {
                     const maximumWidth: number = ((categoryLabel.maximumTextWidth === null ?
                         (this.yAxisMultiLabelHeight[level as number] / 2) : categoryLabel.maximumTextWidth / 2));
@@ -583,6 +599,11 @@ export class MultiLevelLabel {
         )) as HTMLElement;
         (borderElement as HTMLElement).style.pointerEvents = 'none';
         appendChildElement( this.chart.enableCanvas, this.labelElement, borderElement, this.chart.redraw, true, 'x', 'y', null, direction);
+    }
+    private trimmedRange(categoryLabel: MultiLevelCategories, axis: Axis): number[] {
+        const start: number = typeof categoryLabel.start === 'string' ? Number(new Date(categoryLabel.start)) : <number>categoryLabel.start;
+        const end: number = typeof categoryLabel.end === 'string' ? Number(new Date(categoryLabel.end)) : <number>categoryLabel.end;
+        return trimRangeToSegments(start, end, axis);
     }
     /**
      * Triggers the event.

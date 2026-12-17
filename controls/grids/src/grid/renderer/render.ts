@@ -2,7 +2,7 @@ import { L10n, NumberFormatOptions } from '@syncfusion/ej2-base';
 import { remove, resetBlazorTemplate, blazorTemplates, getValue } from '@syncfusion/ej2-base';
 import { isNullOrUndefined, extend, DateFormatOptions } from '@syncfusion/ej2-base';
 import { DataManager, Group, Query, Deferred, Predicate, DataUtil } from '@syncfusion/ej2-data';
-import { IGrid, NotifyArgs, IValueFormatter, GroupEventArgs, PageEventArgs, DataResponse } from '../base/interface';
+import { IGrid, NotifyArgs, DataResponse, IValueFormatter, GroupEventArgs, PageEventArgs } from '../base/interface';
 import { ValueFormatter } from '../services/value-formatter';
 import { RenderType, CellType, Action } from '../base/enum';
 import { ReturnType } from '../base/type';
@@ -101,14 +101,14 @@ export class Render {
         this.contentRenderer = <ContentRender>this.renderer.getRenderer(RenderType.Content);
         this.headerRenderer.renderPanel();
         this.contentRenderer.renderPanel();
+        this.parent.scrollModule.setWidth();
+        this.parent.scrollModule.setHeight();
         if (gObj.getColumns().length) {
             this.isLayoutRendered = true;
             this.headerRenderer.renderTable();
             this.contentRenderer.renderTable();
             this.emptyRow(false);
         }
-        this.parent.scrollModule.setWidth();
-        this.parent.scrollModule.setHeight();
         this.parent.scrollModule.refresh();
         if (this.parent.height !== 'auto') {
             this.parent.scrollModule.setPadding();
@@ -1012,23 +1012,6 @@ export class Render {
         this.parent.notify(events.autoCol, {});
     }
 
-    private setCountLessModeData(dataReadyArgs: DataResponse | NotifyArgs, dataArgs: ReturnType): void {
-        const responseData: DataResponse = dataArgs as DataResponse;
-        const dataAsRecord: DataResponse = !isNullOrUndefined(responseData.actual) ?
-            responseData.actual as unknown as DataResponse : responseData;
-        const pageInfo: NonNullable<DataResponse['pageInfo']> = dataAsRecord.pageInfo || {};
-        const nextToken: string | null = dataAsRecord['@odata.nextLink'] as string ||
-            dataAsRecord.next || dataAsRecord.continuationToken ||
-            dataAsRecord.LastEvaluatedKey || dataAsRecord['next_page_token'] ||
-            pageInfo.endCursor || null;
-        (dataReadyArgs as DataResponse).nextToken = nextToken;
-        if (typeof dataAsRecord.hasMore === 'boolean') {
-            (dataReadyArgs as DataResponse).hasMore = dataAsRecord.hasMore;
-        } else if (typeof pageInfo.hasNextPage === 'boolean') {
-            (dataReadyArgs as DataResponse).hasMore = pageInfo.hasNextPage;
-        }
-    }
-
     private iterateComplexColumns(obj: Object, field: string, split: Object): void {
         const keys: string[] = Object.keys(obj);
         for (let i: number = 0; i < keys.length; i++) {
@@ -1058,6 +1041,23 @@ export class Render {
             }
         }
         this.parent.setProperties({ 'columns': cols }, true);
+    }
+
+    private setCountLessModeData(dataReadyArgs: DataResponse | NotifyArgs, dataArgs: ReturnType): void {
+        const responseData: DataResponse = dataArgs as DataResponse;
+        const dataAsRecord: DataResponse = !isNullOrUndefined(responseData.actual) ?
+            responseData.actual as unknown as DataResponse : responseData;
+        const pageInfo: NonNullable<DataResponse['pageInfo']> = dataAsRecord.pageInfo || {};
+        const nextToken: string | null = dataAsRecord['@odata.nextLink'] as string ||
+            dataAsRecord.next || dataAsRecord.continuationToken ||
+            dataAsRecord.LastEvaluatedKey || dataAsRecord['next_page_token'] ||
+            pageInfo.endCursor || null;
+        (dataReadyArgs as DataResponse).nextToken = nextToken;
+        if (typeof dataAsRecord.hasMore === 'boolean') {
+            (dataReadyArgs as DataResponse).hasMore = dataAsRecord.hasMore;
+        } else if (typeof pageInfo.hasNextPage === 'boolean') {
+            (dataReadyArgs as DataResponse).hasMore = pageInfo.hasNextPage;
+        }
     }
 
     private instantiateRenderer(): void {

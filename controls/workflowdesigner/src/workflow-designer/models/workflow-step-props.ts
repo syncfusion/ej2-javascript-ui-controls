@@ -1,47 +1,16 @@
 /**
- * Typed `props` contracts for each workflow step type.
+ * Typed `props` contracts shared by the property editors.
  */
 
 import {
     WorkflowApprovalDecision,
     WorkflowAuthMode,
-    WorkflowConditionLogic,
-    WorkflowBodyType,
-    WorkflowDelayTimeUnit,
-    WorkflowDelayType,
-    WorkflowFormatterFormat,
-    WorkflowFormatterInputSource,
     WorkflowHttpMethod,
-    WorkflowIntervalUnit,
-    WorkflowNotifyWebhookMethod,
     WorkflowResponseMode,
-    WorkflowScheduleType,
-    WorkflowSortDirection,
     WorkflowVariableOperator,
     WorkflowVariableValueType
 } from './workflow-enums';
-import { ConditionRule } from './workflow-shared-types';
-import { KeyValue } from './workflow-shared-types';
-import { WorkflowInputFieldModel } from './workflow-shared-types';
-import { WorkflowOutputFieldModel } from './workflow-shared-types';
-
-
-/**
- * Scheduled Trigger start step props.
- *
- * @private
- */
-export interface ScheduledTriggerStepProps {
-    scheduleType: WorkflowScheduleType;
-    startDateTime?: Date | string;
-    interval?: number;
-    intervalUnit?: WorkflowIntervalUnit;
-    endDateTime?: Date | string;
-    maxOccurrences?: number;
-    cronExpression?: string;
-    /** IANA time zone for the schedule. Defaults to `'UTC'`. */
-    timeZone?: string;
-}
+import { ConditionRule, WorkflowInputFieldModel } from './workflow-shared-types';
 
 /**
  * Webhook Trigger start step props. Defines the webhook endpoint contract.
@@ -290,17 +259,6 @@ export interface WebhookTriggerStepProps {
 }
 
 /**
- * Form Input Trigger start step props. Stores submitted values in
- * `$.input.response`.
- *
- * @private
- */
-export interface FormInputTriggerStepProps {
-    formTitle?: string;
-    fields: WorkflowInputFieldModel[];
-}
-
-/**
  * A single variable assignment for the Set Variable step.
  *
  * @private
@@ -317,81 +275,6 @@ export interface WorkflowVariableAssignment {
 }
 
 /**
- * Set Variable step props. Creates reusable values only under `$.variables`
- * without modifying input context or the payload passed between nodes.
- *
- * @private
- */
-export interface SetVariableStepProps {
-    variables: WorkflowVariableAssignment[];
-}
-
-/**
- * Filter step props.
- *
- * @private
- */
-export interface FilterStepProps {
-    itemsPath: string;
-    conditions: ConditionRule[];
-    conditionLogic?: WorkflowConditionLogic;
-}
-
-/**
- * Sort step props.
- *
- * @private
- */
-export interface SortStepProps {
-    itemsPath: string;
-    sortBy: string;
-    sortDirection: WorkflowSortDirection;
-}
-
-/**
- * API Request step props. Execution is delegated to the host application.
- *
- * @private
- */
-export interface ApiRequestStepProps {
-    method: WorkflowHttpMethod;
-    url: string;
-    headers?: KeyValue[];
-    queryParams?: KeyValue[];
-    bodyType?: WorkflowBodyType;
-    body?: unknown;
-    authRef?: string;
-}
-
-/**
- * Delay step props.
- *
- * @private
- */
-export interface DelayStepProps {
-    delayType: WorkflowDelayType;
-    duration?: number;
-    timeUnit?: WorkflowDelayTimeUnit;
-    untilDateTime?: Date | string;
-    /** IANA time zone for `untilDateTime` without an offset. Defaults to `'UTC'`. */
-    timeZone?: string;
-    dynamicCondition?: ConditionRule[];
-    dynamicConditionLogic?: WorkflowConditionLogic;
-    dynamicDuration?: number;
-    dynamicTimeUnit?: WorkflowDelayTimeUnit;
-}
-
-/**
- * Condition step props.
- *
- * @private
- */
-export interface ConditionStepProps {
-    conditions: ConditionRule[];
-    conditionLogic?: WorkflowConditionLogic;
-}
-
-/**
  * A single branch rule for the Switch step.
  *
  * @private
@@ -399,41 +282,6 @@ export interface ConditionStepProps {
 export interface BranchRule {
     branchName: string;
     condition: ConditionRule;
-}
-
-/**
- * Switch step props.
- *
- * No-match behaviour is fixed: the Switch always falls through to the named
- * `defaultBranch` port when no configured branch matches. The legacy
- * `noMatchBehavior` switch (`Fail` / `CompletePath` / `DefaultBranch`) has been
- * removed; existing JSON files that still carry the key are accepted as
- * inert props and ignored at runtime.
- *
- * @private
- */
-export interface SwitchStepProps {
-    branches: BranchRule[];
-    /**
-     * Port name used when no configured branch matches. When unset, the
-     * default port is named `default`. First-match wins across branches.
-     */
-    defaultBranch?: string;
-}
-
-/**
- * Loop step props.
- *
- * @private
- */
-export interface LoopStepProps {
-    /**
-     * Path to the items. A list loops over each item; a single value is treated as a one-item
-     * list; a missing or null value loops zero times and logs a warning.
-     */
-    itemsPath: string;
-    itemFields?: WorkflowOutputFieldModel[];
-    maxIterations?: number;
 }
 
 /**
@@ -469,8 +317,7 @@ export interface ApprovalRequestField {
 }
 
 /**
- * An approval decision result returned by the popup or by the host's
- * `approvalRequested` event.
+ * An approval decision result returned by the approval popup.
  *
  * @private
  */
@@ -480,256 +327,3 @@ export interface ApprovalDecisionResult {
     reviewedBy?: string;
     reviewedAt?: Date | string;
 }
-
-/**
- * Approve step props.
- *
- * Competitor-aligned (Zapier Approvals / Activepieces / Make) shape: a
- * human-readable ask, a list of dynamic detail rows the reviewer sees, and
- * the list of reviewers. Each reviewer decides independently; the host
- * approval backend (Slack, Teams, email, custom) is responsible for
- * routing, aggregation and reminders. Step-level timeout / due-date /
- * escalation are intentionally omitted — they belong to the workflow-level
- * `errorSettings` (or to the host approval backend), not to a per-step
- * JSON payload the author has to hand-edit. `taskId` and `resumeToken`
- * are host implementation details and must never be authored.
- *
- * @private
- */
-export interface ApproveStepProps {
-    reviewers: ReviewerRef[];
-    requestMessage: string;
-    requestFields: ApprovalRequestField[];
-}
-
-/**
- * Email Notify props.
- *
- * @private
- */
-export interface EmailNotifyProps {
-    channel: 'Email';
-    to: string;
-    cc?: string[] | string;
-    subject?: string;
-    message: string;
-}
-
-/**
- * SMS Notify props.
- *
- * @private
- */
-export interface SmsNotifyProps {
-    channel: 'SMS';
-    phoneNumber: string;
-    message: string;
-}
-
-/**
- * Push Notify props.
- *
- * @private
- */
-export interface PushNotifyProps {
-    channel: 'Push';
-    deviceToken?: string;
-    userId?: string;
-    subject?: string;
-    message: string;
-}
-
-/**
- * Teams Notify props.
- *
- * @private
- */
-export interface TeamsNotifyProps {
-    channel: 'Teams';
-    channelId: string;
-    mentionUsers?: string[] | string;
-    subject?: string;
-    message: string;
-}
-
-/**
- * Slack Notify props.
- *
- * @private
- */
-export interface SlackNotifyProps {
-    channel: 'Slack';
-    channelId: string;
-    mentionUsers?: string[] | string;
-    subject?: string;
-    message: string;
-}
-
-/**
- * Webhook Notify props.
- *
- * @private
- */
-export interface WebhookNotifyProps {
-    channel: 'Webhook';
-    webhookUrl: string;
-    method?: WorkflowNotifyWebhookMethod;
-    headers?: KeyValue[];
-    body?: unknown;
-    message: string;
-}
-
-/**
- * Custom Notify props.
- *
- * @private
- */
-export interface CustomNotifyProps {
-    channel: 'Custom';
-    target: string;
-    subject?: string;
-    message: string;
-}
-
-/**
- * Notify step props discriminated by channel.
- *
- * @private
- */
-export type NotifyStepProps =
-    | EmailNotifyProps
-    | SmsNotifyProps
-    | PushNotifyProps
-    | TeamsNotifyProps
-    | SlackNotifyProps
-    | WebhookNotifyProps
-    | CustomNotifyProps;
-
-/**
- * AI step props. The step raises `beforeRequestSend`, calls the provider (or `serverUrl`) and
- * stores its result in `$.previousStep.response` and `$.nodes.<stepId>.response`.
- *
- * @private
- */
-export interface AIStepProps {
-    provider: string;
-    model: string;
-    credential?: string;
-    /**
-     * The name of a credential the host resolves through `credentialRequested`. Exported with
-     * the workflow.
-     */
-    credentialRef?: string;
-    /**
-     * The raw API key used when `executionSettings.credentialMode` is `'Inline'` (development only).
-     * It is never written to exported workflow JSON.
-     */
-    apiKey?: string;
-    systemPrompt?: string;
-    prompt: string;
-    outputFormat: 'Text' | 'JSON' | 'Markdown';
-    responseFields?: WorkflowOutputFieldModel[];
-    // Memory configuration
-    memoryEnabled?: boolean;
-    memoryHistorySize?: number;
-    sessionKey?: string;
-    /** Server endpoint used when `executionSettings.credentialMode` is `'Reference'`. */
-    serverUrl?: string;
-    /** Seconds the step may run before it fails with a timeout. Defaults to 30. */
-    timeoutSeconds?: number;
-}
-
-/**
- * Formatter step props.
- *
- * @private
- */
-export interface FormatterStepProps {
-    inputSource: WorkflowFormatterInputSource;
-    sourcePath?: string;
-    format: WorkflowFormatterFormat;
-}
-
-/**
- * End step props.
- *
- * @private
- */
-export interface EndStepProps {
-    endMessage?: string;
-}
-
-/**
- * Host-executed custom action step props.
- *
- * @private
- */
-export interface CustomStepProps {
-    actionType: string;
-    input?: unknown;
-    outputFields?: WorkflowOutputFieldModel[];
-}
-
-
-
-
-/**
- * Properties of a Manual Trigger step. It has no settings; the run's input is the
- * context passed to `runExecution`.
- *
- * @private
- */
-// eslint-disable-next-line @typescript-eslint/no-empty-interface
-export interface ManualTriggerStepProps {
-}
-
-/**
- * Maps each step type to its properties interface.
- *
- * @private
- */
-export interface WorkflowStepPropsMap {
-    /** Settings of a Manual Trigger step. */
-    ManualTrigger: ManualTriggerStepProps;
-    /** Settings of a Scheduled Trigger step. */
-    ScheduledTrigger: ScheduledTriggerStepProps;
-    /** Settings of a Webhook Trigger step. */
-    WebhookTrigger: WebhookTriggerStepProps;
-    /** Settings of a Form Input Trigger step. */
-    FormInputTrigger: FormInputTriggerStepProps;
-    /** Settings of a Set Variable step. */
-    SetVariable: SetVariableStepProps;
-    /** Settings of a Filter step. */
-    Filter: FilterStepProps;
-    /** Settings of a Sort step. */
-    Sort: SortStepProps;
-    /** Settings of an API Request step. */
-    ApiRequest: ApiRequestStepProps;
-    /** Settings of a Delay step. */
-    Delay: DelayStepProps;
-    /** Settings of a Condition step. */
-    Condition: ConditionStepProps;
-    /** Settings of a Switch step. */
-    Switch: SwitchStepProps;
-    /** Settings of a Loop step. */
-    Loop: LoopStepProps;
-    /** Settings of an Approve step. */
-    Approve: ApproveStepProps;
-    /** Settings of a Notify step. */
-    Notify: NotifyStepProps;
-    /** Settings of an AI step. */
-    AI: AIStepProps;
-    /** Settings of a Formatter step. */
-    Formatter: FormatterStepProps;
-    /** Settings of a Custom step. */
-    Custom: CustomStepProps;
-    /** Settings of an End step. */
-    End: EndStepProps;
-}
-
-/**
- * Properties of any step type.
- *
- * @private
- */
-export type WorkflowStepProps = WorkflowStepPropsMap[keyof WorkflowStepPropsMap];

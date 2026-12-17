@@ -1,4 +1,4 @@
-import { Component, Property, L10n, ModuleDeclaration } from '@syncfusion/ej2-base';import { INotifyPropertyChanged, Complex, Event, EmitType } from '@syncfusion/ej2-base';import { RenderingMode, BarcodeEvent, BarcodeExportType } from '../barcode/enum/enum';import { DisplayTextModel } from '../barcode/primitives/displaytext-model';import { MarginModel } from '../barcode/primitives/margin-model';import { DisplayText } from '../barcode/primitives/displaytext';import { Margin } from '../barcode/primitives/margin';import { BarcodeRenderer } from '../barcode/rendering/renderer';import { exportAsImage } from '../barcode/utility/barcode-util';import { DotCode } from './dotcode-util';import { Gs1DotCode } from './gs1-dotcode';import { DotCodeEncodeResult } from './dotcode-encoder';import { WebMcpBarcode, WebMcpBarcodeSettings } from '../barcode/integrations/webmcp-adapter';import { WebMcpBarcodeSettingsModel } from '../barcode/integrations/webmcp-adapter-model';import { WebMcpToolExecuteEventArgs, WebMcpTool } from '../barcode/rendering/canvas-interface';
+import { Component, Property, L10n } from '@syncfusion/ej2-base';import { INotifyPropertyChanged, Complex, Event, EmitType } from '@syncfusion/ej2-base';import { RenderingMode, BarcodeEvent, BarcodeExportType } from '../barcode/enum/enum';import { DisplayTextModel } from '../barcode/primitives/displaytext-model';import { MarginModel } from '../barcode/primitives/margin-model';import { DisplayText } from '../barcode/primitives/displaytext';import { Margin } from '../barcode/primitives/margin';import { BarcodeRenderer } from '../barcode/rendering/renderer';import { exportAsImage } from '../barcode/utility/barcode-util';import { DotCode } from './dotcode-util';import { Gs1DotCode } from './gs1-dotcode';import { DotCodeEncodeResult } from './dotcode-encoder';
 import {ComponentModel} from '@syncfusion/ej2-base';
 
 /**
@@ -89,31 +89,5 @@ export interface DotCodeGeneratorModel extends ComponentModel{
      * @event
      */
     invalid?: EmitType<Object>;
-
-    /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     * When set to `true`, the component provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the component context.
-     *
-     * @default false
-     */
-    enableWebMcp?: boolean;
-
-    /**
-     * Configures WebMCP tool registration and exposure settings.
-     * When set, tools are automatically registered with the provided configuration.
-     *
-     * @default undefined
-     */
-    webMcpSettings?: WebMcpBarcodeSettingsModel;
-
-    /**
-     * Triggers before a WebMCP tool execution begins.
-     * Set `args.cancel` to `true` to prevent the tool from running, or `args.showConfirmationDialog`
-     * to ask the user for confirmation first.
-     *
-     * @event
-     */
-    beforeWebMcpToolExecute?: EmitType<WebMcpToolExecuteEventArgs>;
 
 }

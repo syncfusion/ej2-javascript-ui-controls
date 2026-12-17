@@ -1,5 +1,5 @@
 import { OlapEngine, ConnectionInfo, FieldData, IOlapField, IOlapFieldListOptions } from './engine';
-import { IFieldOptions, IDataOptions, IDrillOptions, IDrilledItem, IPageSettings, IFilter } from '../engine';
+import { IFieldOptions, IDataOptions, IDrillOptions, IDrilledItem, IPageSettings, IFilter, ISort } from '../engine';
 import { ICalculatedFieldSettings } from '../engine';
 import { extend, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { Operators, FilterType } from '../types';
@@ -43,7 +43,19 @@ export class MDXQuery {
     /** @hidden */
     private static isPaging: boolean;
     /** @hidden */
+    private static get isWindowed(): boolean {
+        return this.isPaging || (this.isVirtualScroll && !this.isVirtualScrollTotalsAware && this.pageSettings !== undefined);
+    }
+    /** @hidden */
+    private static isVirtualScroll: boolean;
+    /** @hidden */
+    private static isVirtualScrollTotalsAware: boolean;
+    /** @hidden */
     private static pageSettings: IPageSettings;
+    /** @hidden */
+    private static sortSettings: ISort[];
+    /** @hidden */
+    private static grandTotalSettings: { row: boolean; column: boolean };
     /** @hidden */
     private static allowLabelFilter: boolean;
     /** @hidden */
@@ -55,7 +67,14 @@ export class MDXQuery {
         this.isMondrian = olapEngine.isMondrian;
         this.isMeasureAvail = olapEngine.isMeasureAvail;
         this.isPaging = olapEngine.isPaging;
+        this.isVirtualScroll = olapEngine.isVirtualScroll;
+        this.isVirtualScrollTotalsAware = olapEngine.isVirtualScrollTotalsAware;
         this.pageSettings = olapEngine.pageSettings;
+        this.sortSettings = olapEngine.sortSettings ? olapEngine.sortSettings : [];
+        this.grandTotalSettings = {
+            row: dataSourceSettings.showGrandTotals !== false && dataSourceSettings.showRowGrandTotals !== false,
+            column: dataSourceSettings.showGrandTotals !== false && dataSourceSettings.showColumnGrandTotals !== false
+        };
         this.rows = olapEngine.rows;
         this.columns = olapEngine.columns;
         this.values = olapEngine.values;
@@ -75,17 +94,28 @@ export class MDXQuery {
         const measureQuery: string = this.getMeasuresQuery(this.values);
         let rowQuery: string = this.getDimensionsQuery(this.rows, measureQuery, 'rows', drillInfo).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/'/g, '&apos;').replace(/"/g, '&quot;');
         let columnQuery: string = this.getDimensionsQuery(this.columns, measureQuery, 'columns', drillInfo).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/'/g, '&apos;').replace(/"/g, '&quot;');
-        if (this.isPaging && refPaging && this.pageSettings !== undefined) {
-            const pagingQuery: PagingQuery = this.getPagingQuery(rowQuery, columnQuery);
+        // FR-022 (v1.3): the windowed page query applies to paging (one-page window)
+        // and to virtualization without the totals-aware mode (three-page window);
+        // the totals-aware virtualization mode loads the full axes for local slicing.
+        const isWindowedQuery: boolean = (this.isPaging ||
+            (this.isVirtualScroll && !this.isVirtualScrollTotalsAware)) && this.pageSettings !== undefined;
+        if (isWindowedQuery && refPaging) {
+            const escape: Function = (q: string): string => q.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/'/g, '&apos;').replace(/"/g, '&quot;');
+            const pagingQuery: PagingQuery = this.getPagingQuery(
+                rowQuery, columnQuery,
+                this.grandTotalSettings.row ? escape(this.getGrandTotalQuery(this.rows, measureQuery)) : '',
+                this.grandTotalSettings.column ? escape(this.getGrandTotalQuery(this.columns, measureQuery)) : '');
             rowQuery = pagingQuery.rowQuery;
             columnQuery = pagingQuery.columnQuery;
-        } else if (this.isPaging && !refPaging && this.pageSettings !== undefined) {
+        } else if ((this.isPaging || (this.isVirtualScroll && !this.isVirtualScrollTotalsAware)) &&
+            !refPaging && this.pageSettings !== undefined) {
             const pagingQuery: PagingQuery = this.getPagingCountQuery(rowQuery, columnQuery);
             rowQuery = pagingQuery.rowQuery;
             columnQuery = pagingQuery.columnQuery;
         }
-        rowQuery = (rowQuery.length > 0 ? rowQuery + (this.isPaging && !refPaging ? '' : this.cellSetInfo + ' ON ROWS') : '');
-        columnQuery = (columnQuery.length > 0 ? columnQuery + (this.isPaging && !refPaging ? '' : this.cellSetInfo + ' ON COLUMNS') : '');
+        rowQuery = (rowQuery.length > 0 ? rowQuery + ((this.isPaging || (this.isVirtualScroll && !this.isVirtualScrollTotalsAware)) && !refPaging ? '' : this.cellSetInfo + ' ON ROWS') : '');
+        columnQuery = (columnQuery.length > 0 ? columnQuery + ((this.isPaging || (this.isVirtualScroll && !this.isVirtualScrollTotalsAware)) && !refPaging ? '' : this.cellSetInfo + ' ON COLUMNS') : '');
         const slicerQuery: string = this.getSlicersQuery(this.filters, 'filters').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/'/g, '&apos;').replace(/"/g, '&quot;');
         const filterQuery: string = this.getfilterQuery(this.filterMembers, dataSourceSettings.cube).replace(/&/g, '&amp;').replace(/>/g, '&gt;').replace(/</g, '&lt;').replace(/'/g, '&apos;').replace(/"/g, '&quot;');
         const caclQuery: string = this.getCalculatedFieldQuery(this.calculatedFieldSettings).replace(/&/g, '&amp;').replace(/>/g, '&gt;').replace(/</g, '&lt;').replace(/'/g, '&apos;').replace(/"/g, '&quot;');
@@ -104,15 +134,25 @@ export class MDXQuery {
             drillInfo.axis = drillInfo.axis === 'rows' ? 'row' : 'column';
         }
         if (!isQueryUpdate) {
+            let successArgs: FieldData;
+            if (drillInfo) {
+                successArgs = { action: drillInfo.action, drillInfo: drillInfo };
+            } else {
+                successArgs = {
+                    dataSourceSettings: dataSourceSettings,
+                    action: 'loadTableElements'
+                };
+            }
+            if (this.isPaging || (this.isVirtualScroll && !this.isVirtualScrollTotalsAware)) {
+                // FR-018/FR-022: the latest-response guard covers both the paging and
+                // the virtualization windowed requests.
+                successArgs.requestId = this.engine.requestId;
+            }
             this.getTableCellData(
                 args, (
-                    this.isPaging && !refPaging ? this.engine.generatePagingData.bind(this.engine) :
-                        this.engine.generateEngine.bind(this.engine)
-                ), drillInfo ? {
-                    action: drillInfo.action, drillInfo: drillInfo
-                } : {
-                    dataSourceSettings: dataSourceSettings, action: 'loadTableElements'
-                }
+                    (this.isPaging || (this.isVirtualScroll && !this.isVirtualScrollTotalsAware)) &&
+                    !refPaging ? this.engine.generatePagingData.bind(this.engine) : this.engine.generateEngine.bind(this.engine)
+                ), successArgs
             );
         }
     }
@@ -130,20 +170,52 @@ export class MDXQuery {
     public static frameMDXQuery(
         rowQuery: string, columnQuery: string, slicerQuery: string, filterQuery: string, caclQuery: string, refPaging?: boolean
     ): string {
-        let query: string = ((this.isPaging && !refPaging) ? caclQuery !== '' ? '' : '\nWITH' : '\nSelect ');
+        let query: string = (((this.isPaging || (this.isVirtualScroll && !this.isVirtualScrollTotalsAware)) && !refPaging) ? caclQuery !== '' ? '' : '\nWITH' : '\nSelect ');
         if (columnQuery.length > 0) {
             query = query + columnQuery;
         }
         if (rowQuery.length > 0) {
-            query = query + (columnQuery.length > 0 ? this.isPaging && !refPaging ? '' : ', ' : '') + rowQuery;
+            query = query + (columnQuery.length > 0 ? (this.isPaging || (this.isVirtualScroll && !this.isVirtualScrollTotalsAware)) && !refPaging ? '' : ', ' : '') + rowQuery;
         }
-        query = caclQuery + query + (this.isPaging && !refPaging ? '\nMEMBER [Measures].[3d268ce0-664d-4092-b9cb-fece97175006] AS Count([e16a30d0-2174-4874-8dae-a5085a75a3e2]) ' +
+        query = caclQuery + query + ((this.isPaging || (this.isVirtualScroll && !this.isVirtualScrollTotalsAware)) && !refPaging ? '\nMEMBER [Measures].[3d268ce0-664d-4092-b9cb-fece97175006] AS Count([e16a30d0-2174-4874-8dae-a5085a75a3e2]) ' +
             'MEMBER [Measures].[8d7fe8c1-f09f-410e-b9ba-eaab75a1fc3e] AS Count ([d1876d2b-e50e-4547-85fe-5b8ed9d629de])' +
             '\nSELECT { [Measures].[3d268ce0-664d-4092-b9cb-fece97175006] , [Measures].[8d7fe8c1-f09f-410e-b9ba-eaab75a1fc3e] } ON AXIS(0)' : '') + ' ' +
             filterQuery + slicerQuery + '\nCELL PROPERTIES VALUE, FORMAT_STRING, FORMATTED_VALUE\n';
         return query;
     }
-    private static getPagingQuery(rowQuery: string, columnQuery: string): PagingQuery {
+    /**
+     * Frames the grand-total tuple of an axis: the All member of every non-measure
+     * hierarchy crossed with the measures. Paging builds each axis from `.CHILDREN`, which
+     * excludes the All member, so this tuple is added back to every page. Returns an empty
+     * string when the axis cannot have a grand total (a hierarchy without an All member,
+     * a named set or a calculated field).
+     *
+     * @param {IFieldOptions[]} dimensions - The axis fields.
+     * @param {string} measureQuery - The measures query.
+     * @returns {string} - The grand-total tuple query.
+     * @hidden
+     */
+    public static getGrandTotalQuery(dimensions: IFieldOptions[], measureQuery: string): string {
+        const parts: string[] = [];
+        if (dimensions.every((dimension: IFieldOptions) => dimension.name.toLowerCase() === '[measures]')) {
+            // A measures-only axis has no All member; its totals tuple would duplicate the measures.
+            return '';
+        }
+        for (const dimension of dimensions) {
+            if (dimension.name.toLowerCase() === '[measures]') {
+                if (measureQuery !== '') {
+                    parts.push(measureQuery);
+                }
+            } else if (dimension.isNamedSet || dimension.isCalculatedField || !this.fieldList[dimension.name] ||
+                !this.fieldList[dimension.name].hasAllMember) {
+                return '';
+            } else {
+                parts.push('({' + dimension.name + '.[All]})');
+            }
+        }
+        return parts.length > 0 ? parts.join(' * ') : '';
+    }
+    private static getPagingQuery(rowQuery: string, columnQuery: string, rowTotal?: string, columnTotal?: string): PagingQuery {
         // let colCurrentPage: number = (Math.ceil(this.engine.columnCount / this.pageSettings.columnPageSize) < this.pageSettings.currentColumnPage || this.pageSettings.currentColumnPage === 0) ? ((Math.ceil(this.engine.columnCount / this.pageSettings.columnPageSize) < this.pageSettings.currentColumnPage && this.engine.columnCount > 0) ? Math.ceil(this.engine.columnCount / this.pageSettings.columnPageSize) : this.pageSettings.currentColumnPage) : this.pageSettings.currentColumnPage;
         // let rowCurrentPage: number = (Math.ceil(this.engine.rowCount / this.pageSettings.rowPageSize) < this.pageSettings.currentRowPage || this.pageSettings.currentRowPage === 0) ? ((Math.ceil(this.engine.rowCount / this.pageSettings.rowPageSize) < this.pageSettings.currentRowPage && this.engine.rowCount > 0) ? Math.ceil(this.engine.rowCount / this.pageSettings.rowPageSize) : this.pageSettings.rowPageSize) : this.pageSettings.currentRowPage;
         rowQuery = rowQuery.replace('NON EMPTY ( ', '').slice(0, -1);
@@ -153,23 +225,65 @@ export class MDXQuery {
         //     rowQuery: rowQuery !== '' ? ('\nSUBSET ({ ' + (this.isMondrian ? '' : 'NONEMPTY') + ' (' + rowQuery + (!this.isMondrian && columnQuery !== '' ? ',' + columnQuery : '') + ')},' + (((rowCurrentPage === 0 ? 1 : rowCurrentPage) - 1) * (this.pageSettings.rowPageSize)) + ',' + this.pageSettings.rowPageSize + ')') : '',
         //     columnQuery: columnQuery !== '' ? ('\nSUBSET ({ ' + (this.isMondrian ? '' : 'NONEMPTY') + ' (' + columnQuery + (!this.isMondrian && rowQueryCpy !== '' ? ',' + rowQueryCpy : '') + ')},' + (((colCurrentPage === 0 ? 1 : colCurrentPage) - 1) * (this.pageSettings.columnPageSize)) + ',' + this.pageSettings.columnPageSize + ')') : ''
         // }
+        // One page per request for pager navigation; the virtualization-only path keeps
+        // its existing three-page window and start-shift behavior (design R1, FR-010).
+        this.engine.normalizePageSizes();
+        // Configured paging takes precedence over the virtual window.
+        const isVirtualization: boolean = this.engine.isVirtualScroll && !this.engine.isPaging;
         let calRowPage: number = (this.pageSettings.currentRowPage - 1) * this.pageSettings.rowPageSize;
         let calColPage: number = (this.pageSettings.currentColumnPage - 1) * this.pageSettings.columnPageSize;
         const calRowSize: number = (this.engine.isExporting && this.engine.exportSpeciedPages && this.engine.exportSpeciedPages.rowSize) ?
-            this.engine.exportSpeciedPages.rowSize : (this.pageSettings.rowPageSize * 3);
+            this.engine.exportSpeciedPages.rowSize : (isVirtualization ? this.pageSettings.rowPageSize * 3 : this.pageSettings.rowPageSize);
         const calColumnSize: number = (this.engine.isExporting && this.engine.exportSpeciedPages &&
-            this.engine.exportSpeciedPages.columnSize) ? this.engine.exportSpeciedPages.columnSize : (this.pageSettings.columnPageSize * 3);
-        calRowPage = (this.engine.rowCount < (calRowPage + calRowSize)) ?
-            (this.engine.rowCount > calRowSize ? (this.engine.rowCount - calRowSize) : 0) : calRowPage;
+            this.engine.exportSpeciedPages.columnSize) ? this.engine.exportSpeciedPages.columnSize :
+            (isVirtualization ? this.pageSettings.columnPageSize * 3 : this.pageSettings.columnPageSize);
+        if (isVirtualization) {
+            calRowPage = (this.engine.rowCount < (calRowPage + calRowSize)) ?
+                (this.engine.rowCount > calRowSize ? (this.engine.rowCount - calRowSize) : 0) : calRowPage;
+            calColPage = (this.engine.columnCount < (calColPage + calColumnSize)) ?
+                (this.engine.columnCount > calColumnSize ? (this.engine.columnCount - calColumnSize) : 0) : calColPage;
+        }
         this.engine.pageRowStartPos = calRowPage;
-        calColPage = (this.engine.columnCount < (calColPage + calColumnSize)) ?
-            (this.engine.columnCount > calColumnSize ? (this.engine.columnCount - calColumnSize) : 0) : calColPage;
         this.engine.pageColStartPos = calColPage;
+        if (this.isPaging) {
+            rowQuery = this.getOrderedAxisQuery(rowQuery, this.rows);
+            columnQuery = this.getOrderedAxisQuery(columnQuery, this.columns);
+        }
         const axisQuery: PagingQuery = {
-            rowQuery: rowQuery !== '' ? ('\nSUBSET ({ ' + (this.isMondrian ? '' : 'NONEMPTY') + ' (' + rowQuery + (!this.isMondrian && columnQuery !== '' ? ',' + columnQuery : '') + ')},' + (calRowPage) + ',' + calRowSize + ')') : '',
-            columnQuery: columnQuery !== '' ? ('\nSUBSET ({ ' + (this.isMondrian ? '' : 'NONEMPTY') + ' (' + columnQuery + (!this.isMondrian && rowQueryCpy !== '' ? ',' + rowQueryCpy : '') + ')},' + (calColPage) + ',' + calColumnSize + ')') : ''
+            rowQuery: rowQuery !== '' ? this.withGrandTotal(
+                '\nSUBSET ({ ' + (this.isMondrian ? '' : 'NONEMPTY') + ' (' + rowQuery +
+                (!this.isMondrian && columnQuery !== '' ? ',' + columnQuery : '') + ')},' + (calRowPage) + ',' + calRowSize + ')',
+                rowTotal, this.pageSettings.currentRowPage === this.engine.rowPageCount
+            ) : '',
+            columnQuery: columnQuery !== '' ? this.withGrandTotal(
+                '\nSUBSET ({ ' + (this.isMondrian ? '' : 'NONEMPTY') + ' (' + columnQuery +
+                (!this.isMondrian && rowQueryCpy !== '' ? ',' + rowQueryCpy : '') + ')},' + (calColPage) + ',' + calColumnSize + ')',
+                columnTotal, this.pageSettings.currentColumnPage === this.engine.columnPageCount
+            ) : ''
         };
         return axisQuery;
+    }
+    private static getOrderedAxisQuery(query: string, dimensions: IFieldOptions[]): string {
+        if (!this.sortSettings || this.sortSettings.length === 0 || query === '') {
+            return query;
+        }
+        for (const dimension of dimensions) {
+            if (dimension.isNamedSet || dimension.isCalculatedField) {
+                continue;
+            }
+            const sortInfo: ISort = this.sortSettings.filter((item: ISort) =>
+                item.name === dimension.name || item.name === dimension.caption)[0];
+            if (sortInfo && sortInfo.order !== 'None' && (!sortInfo.membersOrder || sortInfo.membersOrder.length === 0)) {
+                const sortOrder: string = sortInfo.order === 'Descending' ? 'DESC' : 'ASC';
+                return 'ORDER (' + query + ', ' + dimension.name + '.CurrentMember.Name, ' + sortOrder + ')';
+            }
+        }
+        return query;
+    }
+    private static withGrandTotal(pagedQuery: string, grandTotal: string, isLastPage: boolean): string {
+        // Virtualization keeps its own window handling; only pager pages get the totals tuple.
+        return (grandTotal && isLastPage && this.isPaging && !this.isVirtualScroll) ?
+            '\n{ ' + grandTotal + ', ' + pagedQuery + ' }' : pagedQuery;
     }
     private static getPagingCountQuery(rowQuery: string, columnQuery: string): PagingQuery {
         rowQuery = rowQuery.replace('NON EMPTY ( ', '').slice(0, -1);
@@ -212,8 +326,8 @@ export class MDXQuery {
             const drillQueryObj: { query: string; collection: string[] } = this.getDrillQuery(dimensions, measureQuery, axis, drillInfo);
             query = (drillInfo && drillInfo.axis === axis ? '\nNON EMPTY ( ' + (this.drilledMembers.length > 0 ? 'HIERARCHIZE ({' : '') + drillQueryObj.query : query + (drillQueryObj.query !== '' ? ',' : '') + drillQueryObj.query);
             const drillQuery: string = this.getAttributeDrillQuery(dimensions, measureQuery, axis, drillInfo);
-            query = query + (this.isPaging ? ((drillQuery !== '' ? '-' : '') + drillQuery) : '') +
-                (this.drilledMembers.length > 0 ? '})' : '') + (!this.isPaging ? ((drillQuery !== '' ? '-' : '') + drillQuery) : '') + ')';
+            query = query + (this.isWindowed ? ((drillQuery !== '' ? '-' : '') + drillQuery) : '') +
+                (this.drilledMembers.length > 0 ? '})' : '') + (!this.isWindowed ? ((drillQuery !== '' ? '-' : '') + drillQuery) : '') + ')';
         }
         return query;
     }
@@ -237,7 +351,7 @@ export class MDXQuery {
                     const result: { level: number; isDrill: boolean } = this.getDrillLevel(dimensions, drillInfo);
                     const fieldPosition: number = this.getDimensionPos(axis, field.name);
                     let index: number = dimensions.length - (measurePos > fieldPosition ? 1 : 0);
-                    const isExist: boolean = this.isPaging ? this.isAttributeMemberExist(field.name, item.split(field.delimiter ? field.delimiter : '~~'), field.delimiter, drillInfo, axis) : false;
+                    const isExist: boolean = this.isWindowed ? this.isAttributeMemberExist(field.name, item.split(field.delimiter ? field.delimiter : '~~'), field.delimiter, drillInfo, axis) : false;
                     while (result.level > 0 && result.isDrill && (fieldPosition + 1) !== measurePos && !isExist) {
                         let levelQuery: string[] = [];
                         let i: number = 0;
@@ -252,7 +366,7 @@ export class MDXQuery {
                             } else if (!drillInfo[i as number] && dimensions[i as number]) {
                                 levelQuery.push(this.getHierarchyQuery(
                                     dimensions[i as number].name, (
-                                        (this.isPaging && result.level === 2) || (!this.isPaging && index > i) ? true : false
+                                        (this.isWindowed && result.level === 2) || (!this.isWindowed && index > i) ? true : false
                                     ), dimensions[i as number].isNamedSet, dimensions[i as number].isCalculatedField, result.level, false
                                 ));
                             } else {
@@ -268,7 +382,7 @@ export class MDXQuery {
                         index--;
                     }
                     if (drillQuery.length > 0) {
-                        query = query + (query !== '' ? '-' : '') + drillQuery.join(this.isPaging ? '+' : '-');
+                        query = query + (query !== '' ? '-' : '') + drillQuery.join(this.isWindowed ? '+' : '-');
                     }
                 }
             }
@@ -312,20 +426,20 @@ export class MDXQuery {
             }
             i++;
         }
-        return { level: this.isPaging ? 2 : level, isDrill: isDrill };
+        return { level: this.isWindowed ? 2 : level, isDrill: isDrill };
     }
     private static getHierarchyQuery(
         name: string, isChildren: boolean, isNamedSet: boolean, isCalculatedField: boolean, level: number, isDrill: boolean
     ): string {
         name = isCalculatedField ? this.fieldList[name as string].tag : name;
-        return ((this.fieldList[name as string] && !this.fieldList[name as string].hasAllMember && !isNamedSet && !isCalculatedField) ? '((' + name + ').levels(0).AllMembers)' : (isNamedSet || isCalculatedField) ? ('({' + name + '})') : this.isPaging ? ('({' + name) + (isChildren ? '.CHILDREN})' : (!isDrill && level === 1) ? '.[All]})' : '})') : ('({DrilldownLevel({' + name + (isChildren ? '.CHILDREN' : '') + '},,,INCLUDE_CALC_MEMBERS' + ')})'));
+        return ((this.fieldList[name as string] && !this.fieldList[name as string].hasAllMember && !isNamedSet && !isCalculatedField) ? '((' + name + ').levels(0).AllMembers)' : (isNamedSet || isCalculatedField) ? ('({' + name + '})') : this.isWindowed ? ('({' + name) + (isChildren ? '.CHILDREN})' : (!isDrill && level === 1) ? '.[All]})' : '})') : ('({DrilldownLevel({' + name + (isChildren ? '.CHILDREN' : '') + '},,,INCLUDE_CALC_MEMBERS' + ')})'));
     }
     private static isAttributeMemberExist(
         hierarchy: string, item: string[], delimiter: string, drillInfo: string[], axis: string
     ): boolean {
         item.splice(drillInfo.length - 1, 1);
         let isAvailable: boolean = false;
-        if (item.join(delimiter) !== '' && !(this.isPaging && item.length === 1 && item.join(delimiter) === '[Measures]') && this.engine.fieldList[hierarchy as string] && this.engine.fieldList[hierarchy as string].hasAllMember) {
+        if (item.join(delimiter) !== '' && !(this.isWindowed && item.length === 1 && item.join(delimiter) === '[Measures]') && this.engine.fieldList[hierarchy as string] && this.engine.fieldList[hierarchy as string].hasAllMember) {
             const hierarchyPosition: number = this.getDimensionPos(axis, hierarchy);
             for (let i: number = 0; i < this.drilledMembers.length; i++) {
                 if (hierarchy !== this.drilledMembers[i as number].name) {
@@ -336,7 +450,7 @@ export class MDXQuery {
                         const fieldPosition: number = this.getDimensionPos(axis, this.drilledMembers[i as number].name);
                         for (let j: number = 0; j < this.drilledMembers[i as number].items.length; j++) {
                             const result: { level: number; isDrill: boolean } = this.getDrillLevel(axis === 'rows' ? this.rows : this.columns, this.drilledMembers[i as number].items[j as number].split(this.drilledMembers[i as number].delimiter ? this.drilledMembers[i as number].delimiter : '~~'));
-                            if ((this.isPaging ? (fieldPosition < hierarchyPosition && result.isDrill) : true) &&
+                            if ((this.isWindowed ? (fieldPosition < hierarchyPosition && result.isDrill) : true) &&
                                 (this.drilledMembers[i as number].items[j as number].indexOf(item.join(delimiter)) === 0 ||
                                     item.join(delimiter).indexOf(this.drilledMembers[i as number].items[j as number]) === 0)) {
                                 isAvailable = true;
@@ -482,7 +596,7 @@ export class MDXQuery {
         if (!hasAllMember && !dimension.isNamedSet && !dimension.isCalculatedField) {
             query = '((' + name + ').levels(0).AllMembers)';
         } else {
-            query = (dimension.isNamedSet || dimension.isCalculatedField ? '{' + name + '}' : this.isPaging ? name + '.CHILDREN' :
+            query = (dimension.isNamedSet || dimension.isCalculatedField ? '{' + name + '}' : this.isWindowed ? name + '.CHILDREN' :
                 'DrilldownLevel({' + name + '}' + ((axis === 'rows' || axis === 'columns') ? ',,,INCLUDE_CALC_MEMBERS' : '') + ')');
         }
         return query;

@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-calculate/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-calculate)
-
 # JavaScript Calculate Library
 
 > **Using this package with an AI coding agent**

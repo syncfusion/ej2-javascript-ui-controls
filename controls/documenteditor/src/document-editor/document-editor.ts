@@ -1,7 +1,7 @@
 import { Component, Property, INotifyPropertyChanged, NotifyPropertyChanges, Event, Observer, ModuleDeclaration, ChildProperty, classList, Complex, formatUnit, updateCSSText } from '@syncfusion/ej2-base';
 import { isNullOrUndefined, L10n, EmitType, Browser, initializeTelemetry, initializeTelemetryFeature } from '@syncfusion/ej2-base';
 import { Save } from '@syncfusion/ej2-file-utils';
-import { DocumentChangeEventArgs, ViewChangeEventArgs, ZoomFactorChangeEventArgs, StyleType, BeforePaneSwitchEventArgs, LayoutType, FormFieldFillEventArgs, FormFieldData, WebMcpTool, WebMcpToolExecuteEventArgs } from './index';
+import { DocumentChangeEventArgs, ViewChangeEventArgs, ZoomFactorChangeEventArgs, StyleType, BeforePaneSwitchEventArgs, LayoutType, FormFieldFillEventArgs, FormFieldData } from './index';
 import { SelectionChangeEventArgs, RequestNavigateEventArgs, ContentChangeEventArgs, DocumentEditorKeyDownEventArgs, CustomContentMenuEventArgs, BeforeOpenCloseCustomContentMenuEventArgs, CommentDeleteEventArgs, RevisionActionEventArgs, BeforeFileOpenArgs, CommentActionEventArgs, XmlHttpRequestEventArgs, XmlHttpRequestHandler } from './index';
 import { Dictionary, WStyle, DocumentCanvasElement, SelectionWidgetInfo, Widget, BlockWidget } from '@syncfusion/ej2-docx-renderer';
 import { LayoutViewer, PageLayoutViewer, WebLayoutViewer } from './index';
@@ -26,7 +26,7 @@ import { PageSetupDialog, ParagraphDialog, ListDialog, StyleDialog, FontDialog }
 import { TablePropertiesDialog, BordersAndShadingDialog, CellOptionsDialog, TableOptionsDialog, NotesDialog } from './index';
 import { SpellChecker } from './implementation/spell-check/spell-checker';
 import { SpellCheckDialog } from './implementation/dialogs/spellCheck-dialog';
-import { DocumentEditorModel, ServerActionSettingsModel, DocumentEditorSettingsModel, FormFieldSettingsModel, CollaborativeEditingSettingsModel, DocumentSettingsModel, AutoResizeSettingsModel, RevisionSettingsModel, OpenAsyncSettingsModel, CommentSettingsModel, DocumentEditorWebMcpSettingsModel } from './document-editor-model';
+import { DocumentEditorModel, ServerActionSettingsModel, DocumentEditorSettingsModel, FormFieldSettingsModel, CollaborativeEditingSettingsModel, DocumentSettingsModel, AutoResizeSettingsModel, RevisionSettingsModel, OpenAsyncSettingsModel, CommentSettingsModel, AutoCorrectOptionsModel } from './document-editor-model';
 import { SectionFormatProperties, DocumentHelper, listsProperty, abstractListsProperty } from './index';
 import { PasteOptions } from './index';
 import { CommentReviewPane, CheckBoxFormFieldDialog, CollaborativeEditing, Operation, ProtectionInfo, BaseHistoryInfo, CollaborativeEditingHandler, ActionInfo, CommentPane, CommentView, HelperMethods } from './implementation/index';
@@ -37,7 +37,8 @@ import { TrackChangesPane } from './implementation/track-changes/track-changes-p
 import { Revision, RevisionCollection } from './implementation/track-changes/track-changes';
 import { DocxRevision, RevisionBase, WRowFormat } from '@syncfusion/ej2-docx-renderer';
 
-import { Optimized, Regular, CharacterFormatProperties, ParagraphFormatProperties} from '@syncfusion/ej2-docx-renderer';
+import { CharacterFormatProperties, ParagraphFormatProperties, ITextMeasurer } from '@syncfusion/ej2-docx-renderer';
+import { Optimized, Regular } from './implementation/text-helpers/index';
 import { ColumnsDialog } from './implementation/dialogs/columns-dialog';
 import { ZipArchiveItem, ZipArchive } from '@syncfusion/ej2-compression';
 import { Ruler } from './implementation/ruler/index';
@@ -49,13 +50,25 @@ import { DatePickerDialog } from './implementation/dialogs/datepicker-dialog';
 import { ContentControlPropertiesDialog } from './implementation/dialogs/content-control-properties-dialog';
 import { PicContentControlDialog } from './implementation/dialogs/pic-contentControl-dialog';
 import { DialogUtility, hideSpinner, showSpinner, OpenEventArgs } from '@syncfusion/ej2-popups';
-import { BeforePasteEventArgs, Comment, ContentControlFillEventArgs, DocumentLoadFailedEventArgs, registerWebMcpTools, UnsupportedBorderStyleClickEventArgs } from './base/events-helper';
+import { BeforePasteEventArgs, Comment, ContentControlFillEventArgs, DocumentLoadFailedEventArgs, UnsupportedBorderStyleClickEventArgs } from './base/events-helper';
 import { TextBoxDialog } from './implementation/dialogs/text-box-dialog';
+
+const DOCX_MIME_TYPE: string = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 /**
  * The `DocumentEditorSettings` module is used to provide the customize property of Document Editor.
  */
 export class DocumentEditorSettings extends ChildProperty<DocumentEditorSettings> {
+    /**
+     * Specifies whether DOCX and HTML documents are imported on the client side.
+     * When set to true, the document loading operation will be performed in client-side. Otherwise, the document loading operation is performed using the Web service.
+     * > Note: By default, this property is `false`. Once client-side document parsing is fully aligned with server-side parsing, the default value will be changed to `true`.
+     *
+     * @default false
+     * @aspType bool
+     */
+    @Property(false)
+    public useClientSideImport: boolean;
     /**
      * Gets or sets a value indicating where to append the pop up element
      *
@@ -174,6 +187,12 @@ export class DocumentEditorSettings extends ChildProperty<DocumentEditorSettings
      */
     @Property(false)
     public showBookmarks: boolean;
+
+    /**
+     * Gets or sets the AutoCorrect options of the Document Editor.
+     */
+    @Property({ capitalizeFirstLetterOfSentences: false })
+    public autoCorrectOptions: AutoCorrectOptionsModel;
 
     /**
      * Gets or sets a value indicating whether to highlight the editable ranges in the document where the current user can edit.
@@ -300,34 +319,6 @@ export class CommentSettings extends ChildProperty<CommentSettings> {
      */
     @Property(false)
     public highlightCommentsByAuthor: boolean;
-}
-/**
- * Represents the WebMCP settings for tool registration and execution.
- */
-export class DocumentEditorWebMcpSettings extends ChildProperty<DocumentEditorWebMcpSettings> {
-    /**
-     * Specifies the prefix name for WebMCP tool registration.
-     *
-     * @default null
-     */
-    @Property(null)
-    public name: string;
-
-    /**
-     * Specifies the list of tool names or WebMcpTool objects to register.
-     *
-     * @default null
-     */
-    @Property(null)
-    public tools: string[] | WebMcpTool[];
-
-    /**
-     * Specifies the list of origins to expose the tools to.
-     *
-     * @default null
-     */
-    @Property(null)
-    public exposedTo: string[];
 }
 /**
  * Represents the settings and properties of the document that is opened in Document editor component.
@@ -850,7 +841,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      *
      * @private
      */
-    public get textMeasureHelper(): Regular | Optimized {
+    public get textMeasureHelper(): ITextMeasurer {
         return this.docxRenderer
             ? this.docxRenderer.textMeasureHelper
             : undefined;
@@ -858,10 +849,10 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
 
     /**
      * Holds regular or optimized module based on DocumentEditorSettings `enableOptimizedTextMeasuring` property.
-     * @param {Regular | Optimized} value - Text measure helper instance.
+     * @param {ITextMeasurer} value - Text measure helper instance.
      * @private
      */
-    public set textMeasureHelper(value: Regular | Optimized) {
+    public set textMeasureHelper(value: ITextMeasurer) {
         if (this.docxRenderer) {
             this.docxRenderer.textMeasureHelper = value;
         }
@@ -1247,15 +1238,6 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
     @Property(true)
     public enableLayout: boolean;
     /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     * When set to `true`, the component provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the component context.
-     *
-     * @default false
-     */
-    @Property(false)
-    public enableWebMcp: boolean;
-    /**
      * Defines the settings for DocumentEditor customization.
      *
      * @default {}
@@ -1269,14 +1251,6 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      */
     @Complex<DocumentSettingsModel>({}, DocumentSettings)
     public documentSettings: DocumentSettingsModel;
-    /**
-     * Specifies the WebMCP integration settings for the DocumentEditor.
-     * Use `name`, `tools`, and `exposedTo` to customize registration.
-     *
-     * @default {}
-     */
-    @Complex<DocumentEditorWebMcpSettingsModel>({}, DocumentEditorWebMcpSettings)
-    public webMcpSettings: DocumentEditorWebMcpSettingsModel;
     /**
      * Defines the settings of the DocumentEditor services
      */
@@ -1526,28 +1500,6 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
      */
     @Event()
     public documentLoadFailed: EmitType<DocumentLoadFailedEventArgs>;
-    /**
-     * Triggers before a WebMCP tool execution begins.
-     * Use this event to inspect, modify, or cancel the tool execution before it takes effect.
-     * ```html
-     * <div id='DocumentEditor'></div>
-     * ```
-     * ```typescript
-     * new DocumentEditor({
-     *     beforeWebMcpToolExecute: (args: WebMcpToolExecuteEventArgs) => {
-     *         // Cancel execution for restricted tools
-     *         if (args.toolName === 'deleteDocument' && args.cancel !== true) {
-     *             args.showConfirmationDialog = true;
-     *         }
-     *     }
-     *     ...
-     * }, '#DocumentEditor');
-     * ```
-     *
-     * @event beforeWebMcpToolExecute
-     */
-    @Event()
-    public beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
     /**
      * @private
      */
@@ -2110,6 +2062,18 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
             head.removeChild(style);
         });
     }
+    /**
+     * Sets the text measurer based on the `enableOptimizedTextMeasuring` value shared by the docx-renderer.
+     *
+     * @returns {void}
+     */
+    private updateTextMeasureHelper(): void {
+        if (this.docxRenderer.documentEditorSettings.enableOptimizedTextMeasuring) {
+            this.textMeasureHelper = this.optimizedModule ? this.optimizedModule : new Optimized(this.documentHelper);
+        } else {
+            this.textMeasureHelper = this.regularModule ? this.regularModule : new Regular(this.documentHelper);
+        }
+    }
     private initHelper(): void {
         this.docxRenderer = new DocxRenderer();
         this.docxRenderer.hostElement = this.element;
@@ -2136,20 +2100,20 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                 this.element.style.width = formatUnit(this.width);
             }
         }
-        this.textMeasureHelper = (this.optimizedModule) ? this.optimizedModule : this.regularModule;
-        if (isNullOrUndefined(this.textMeasureHelper)) {
-            this.textMeasureHelper = new Optimized(this.docxRenderer);
-        }
         this.documentHelper.initializeComponents();
         this.setRendererProperties();
+        this.docxRenderer.documentEditorSettings.enableOptimizedTextMeasuring = !isNullOrUndefined(this.optimizedModule)
+            || isNullOrUndefined(this.regularModule);
+        this.updateTextMeasureHelper();
+        this.docxRenderer.documentEditorSettings.textMeasuringChanged = (): void => {
+            //Clears previously cached height information.
+            this.docxRenderer.heightInfoCollection = {};
+            this.updateTextMeasureHelper();
+        };
         this.openBlank();
         this.renderComplete();
         this.renderRulers();
         this.renderNavigationPane();
-        if (this.enableWebMcp) {
-            const settings: DocumentEditorWebMcpSettingsModel = this.webMcpSettings || {};
-            this.notify(registerWebMcpTools, { prefix: settings.name, tools: settings.tools, exposedTo: settings.exposedTo });
-        }
         this.createdTriggered = true;
     }
     private setRendererProperties(): void {
@@ -2507,12 +2471,8 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                 case 'documentEditorSettings':
                     if (!isNullOrUndefined(model.documentEditorSettings.enableOptimizedTextMeasuring)) {
                         //Clears previously cached height information.
-                        this.docxRenderer.heightInfoCollection = {}
-                        if (model.documentEditorSettings.enableOptimizedTextMeasuring) {
-                            this.textMeasureHelper = this.optimizedModule;
-                        } else {
-                            this.textMeasureHelper = this.regularModule;
-                        }
+                        // Assigning the flag notifies the renderer callback registered in `render`, which switches the measurer.
+                        this.docxRenderer.documentEditorSettings.enableOptimizedTextMeasuring = model.documentEditorSettings.enableOptimizedTextMeasuring;
                         this.viewer.updateScrollBars();
                     }
                     if ((!isNullOrUndefined(model.documentEditorSettings.showHiddenMarks) && (model.documentEditorSettings.showHiddenMarks !== oldProp.documentEditorSettings.showHiddenMarks))
@@ -2678,12 +2638,6 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                     }
                     this.refreshLayout();
                     break;
-                case 'enableWebMcp':
-                case 'webMcpSettings':
-                    if (this.enableWebMcp) {
-                        this.notify(registerWebMcpTools, this.webMcpSettings || {});
-                    }
-                    break
             }
         }
     }
@@ -3571,11 +3525,6 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
     protected requiredModules(): ModuleDeclaration[] {
         let modules: ModuleDeclaration[] = [];
 
-        // Add WebMcpDocumentEditor module if enabled
-        if (this.enableWebMcp) {
-            modules.push({ member: 'WebMcpDocumentEditor', args: [this] });
-        }
-
         if(this.enableCollaborativeEditing) {
             modules.push({
                 member: 'CollaborativeEditingHandler', args: [this]
@@ -4330,6 +4279,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
         'Equal column width': 'Equal column width',
         'Paste Content Dialog': 'Due to browser’s security policy, paste from system clipboard is restricted. Alternatively use the keyboard shortcut',
         'Paste Content CheckBox': 'Don’t show again',
+        'Empty Clipboard Message': 'It seems there is no content in the clipboard to paste. Please try to copy and paste again.',
         'BookMarkList': 'List of bookmarks in the document',
         'TabMarkList': 'List of tab stops in the paragraph',
         'Default tab stops': 'Default tab stops',
@@ -4441,10 +4391,9 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
         const fileName: string = this.isValidUrl(sfdtText as string);
         if (fileName !== null) {
             this.getSfdtFromUrl(sfdtText as string, fileName)
-                .then(async (sfdt: string) => {
-                    sfdtText = sfdt;
-                    // Continue with the next steps after getting sfdt from URL
-                    await this.processSfdt(sfdtText as string, isAsync);
+                .then(async (sfdt: string | Blob) => {
+                    // DOCX is imported on the client; other formats come back from the server as SFDT
+                    await this.processImported(sfdt, isAsync);
                 })
                 .catch((error: unknown) => {
                     // Handle error
@@ -4452,10 +4401,8 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                 });
         } else if (this.isValidBase64(sfdtText as string)) {
             this.getSfdtFromBase64string(sfdtText as string)
-                .then(async (sfdt: string) => {
-                    sfdtText = sfdt;
-                    // Continue with the next steps after getting sfdt from base64 string
-                    await this.processSfdt(sfdtText as string, isAsync);
+                .then(async (sfdt: string | Blob) => {
+                    await this.processImported(sfdt, isAsync);
                 })
                 .catch((error: unknown) => {
                     // Handle error
@@ -4463,10 +4410,8 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                 });
         } else if (sfdtText instanceof File) {
             this.convertToSfdt(sfdtText)
-                .then(async (sfdt: string) => {
-                    sfdtText = sfdt;
-                    // Continue with the next steps after converting file to sfdt
-                    await this.processSfdt(sfdtText as string, isAsync);
+                .then(async (sfdt: string | Blob) => {
+                    await this.processImported(sfdt, isAsync);
                 })
                 .catch((error: unknown) => {
                     // Handle error
@@ -4487,10 +4432,8 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                     });
             } else {
                 this.convertFromBlob(sfdtText)
-                    .then(async (sfdt: string) => {
-                        sfdtText = sfdt;
-                        // Continue with the next steps after converting from blob
-                        await this.processSfdt(sfdtText as string, isAsync);
+                    .then(async (sfdt: string | Blob) => {
+                        await this.processImported(sfdt, isAsync);
                     })
                     .catch((error: unknown) => {
                         // Handle error
@@ -4515,9 +4458,22 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
             }
         }
     }
-    private async processSfdt(sfdtText: string, isAsync: boolean): Promise<void> {
+    private async processImported(data: string | Blob, isAsync: boolean): Promise<void> {
+        if (data instanceof Blob) {
+            await this.processSfdt(undefined, isAsync, data);
+        } else {
+            await this.processSfdt(data, isAsync);
+        }
+    }
+    private isDocxName(name: string): boolean {
+        return !isNullOrUndefined(name) && /\.docx$/i.test(name);
+    }
+    private isClientSideDocx(name: string): boolean {
+        return this.documentEditorSettings.useClientSideImport && this.isDocxName(name);
+    }
+    private processSfdt(sfdtText: string, isAsync: boolean, docxData?: Blob): Promise<void> {
         try {
-            if (!isNullOrUndefined(this.viewer) && !isNullOrUndefined(sfdtText)) {
+            if (!isNullOrUndefined(this.viewer) && (!isNullOrUndefined(sfdtText) || !isNullOrUndefined(docxData))) {
                 if (!isNullOrUndefined(this.selectionModule) && !isNullOrUndefined(this.selectionModule.formatPainterModule)
                     && this.selectionModule.formatPainterModule.isActive) {
                     // Document replaced: discard stored Format Painter format.
@@ -4536,7 +4492,7 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                         this.documentHelper.triggerSpellCheck = true;
                     }
                 }
-                if (!isNullOrUndefined(sfdtText) && this.viewer && this.docxRenderer) {
+                if ((!isNullOrUndefined(sfdtText) || !isNullOrUndefined(docxData)) && this.viewer && this.docxRenderer) {
                     const incrementalOps: Record<string, ActionInfo[]> = {};
                     this.docxRenderer.setDefaultDocumentFormat();
                     this.docxRenderer.documentEditorSettings.allowHyphensInBookmarkNames =
@@ -4549,29 +4505,48 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
                             return Revision.fromDocxRevision(source, this);
                         };
                     }
-                    this.docxRenderer.open(sfdtText as string);
-                    if (isAsync) {
-                        await this.documentHelper.onDocumentChanged(this.docxRenderer.getSections(), incrementalOps, true);
+                    let pending: Promise<unknown> = null;
+                    if (!isNullOrUndefined(docxData)) {
+                        this.docxRenderer.revisionFactory = (source: DocxRevision): Revision => {
+                            return Revision.fromDocxRevision(source, this);
+                        };
+                        // Client-side DOCX import: the renderer builds the layout widgets straight from the DOCX.
+                        pending = Promise.resolve(this.docxRenderer.openInternal(docxData));
+                    } else if (isAsync) {
+                        pending = Promise.resolve(this.docxRenderer.openInternal(sfdtText));
                     } else {
-                        this.documentHelper.onDocumentChanged(this.docxRenderer.getSections(), incrementalOps, false);
+                        // open() is synchronous: an SFDT string is converted and laid out before this call returns.
+                        this.docxRenderer.openInternal(sfdtText);
                     }
-                }
-
-                if (this.isSpellCheck) {
-                    if (this.isSpellCheck && !this.spellCheckerModule.enableOptimizedSpellCheck) {
-                        this.documentHelper.triggerElementsOnLoading = false;
-                        this.documentHelper.triggerSpellCheck = false;
+                    if (pending) {
+                        return pending
+                            .then(() => this.documentHelper.onDocumentChanged(this.docxRenderer.getSections(), incrementalOps, isAsync))
+                            .then(() => this.completeProcessSfdt())
+                            .catch(() => this.notifyLoadFailed());
                     }
+                    this.documentHelper.onDocumentChanged(this.docxRenderer.getSections(), incrementalOps, false);
                 }
+                this.completeProcessSfdt();
             }
         } catch (error) {
-            const locale: L10n = new L10n('documenteditor', this.defaultLocale);
-            const status: string = locale.getConstant('Failed to load the file');
-            const failedargs: DocumentLoadFailedEventArgs = { status: status, hideOpenFailedPopup: false };
-            this.trigger(documentLoadFailedEvent, failedargs);
-            return;
+            this.notifyLoadFailed();
+        }
+        return Promise.resolve();
+    }
+    private completeProcessSfdt(): void {
+        if (this.isSpellCheck) {
+            if (this.isSpellCheck && !this.spellCheckerModule.enableOptimizedSpellCheck) {
+                this.documentHelper.triggerElementsOnLoading = false;
+                this.documentHelper.triggerSpellCheck = false;
+            }
         }
         hideSpinner(this.element);
+    }
+    private notifyLoadFailed(): void {
+        const locale: L10n = new L10n('documenteditor', this.defaultLocale);
+        const status: string = locale.getConstant('Failed to load the file');
+        const failedargs: DocumentLoadFailedEventArgs = { status: status, hideOpenFailedPopup: false };
+        this.trigger(documentLoadFailedEvent, failedargs);
     }
     private isValidUrl(url: string): string | null {
         try {
@@ -4593,16 +4568,20 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
             return false;
         }
     }
-    private async getSfdtFromUrl(value: string, fileName: string): Promise<string> {
+    private async getSfdtFromUrl(value: string, fileName: string): Promise<string | Blob> {
         // eslint-disable-next-line @typescript-eslint/no-this-alias
         const documentEditor: DocumentEditor = this;
-        return new Promise((resolve: (value: string | PromiseLike<string>) => void, reject: (reason?: unknown) => void) => {
+        return new Promise((resolve: (value: string | Blob | PromiseLike<string | Blob>) => void, reject: (reason?: unknown) => void) => {
             const xhr: XMLHttpRequest = new XMLHttpRequest();
             xhr.open('GET', value, true);
             xhr.responseType = 'blob';
             xhr.onload = async function (): Promise<void> {
                 if (xhr.status === 200) {
                     const blob: Blob = xhr.response as Blob;
+                    if (documentEditor.isClientSideDocx(fileName)) {
+                        resolve(blob);
+                        return;
+                    }
                     const formData: FormData = new FormData();
                     formData.append('file', blob, fileName);
                     const sfdt: string = await documentEditor.send(formData);
@@ -4615,24 +4594,34 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
             xhr.send();
         });
     }
-    private async convertToSfdt(file: File): Promise<string> {
+    private async convertToSfdt(file: File): Promise<string | Blob> {
+        if (this.documentEditorSettings.useClientSideImport && (this.isDocxName(file.name) || file.type === DOCX_MIME_TYPE)) {
+            return file;
+        }
         const formData: FormData = new FormData();
         formData.append('files', file);
         formData.append('allowHyphensInBookmarkNames', this.documentEditorSettings.allowHyphensInBookmarkNames.toString());
         return await this.send(formData);
     }
-    private async getSfdtFromBase64string(value: string): Promise<string> {
+    private async getSfdtFromBase64string(value: string): Promise<string | Blob> {
         const binaryString: string = atob(value);
         const byteArray: Uint8Array = new Uint8Array(binaryString.length);
         for (let i: number = 0; i < binaryString.length; i++) {
             byteArray[parseInt(i.toString(), 10)] = binaryString.charCodeAt(parseInt(i.toString(), 10));
+        }
+        // A DOCX file is a zip package, which always starts with the 'PK' signature.
+        if (this.documentEditorSettings.useClientSideImport && byteArray.length > 1 && byteArray[0] === 0x50 && byteArray[1] === 0x4B) {
+            return new Blob([byteArray], { type: DOCX_MIME_TYPE });
         }
         const blob: Blob = new Blob([byteArray], { type: 'application/octet-stream' });
         const formData: FormData = new FormData();
         formData.append('file', blob);
         return await this.send(formData);
     }
-    private async convertFromBlob(blob: Blob): Promise<string> {
+    private async convertFromBlob(blob: Blob): Promise<string | Blob> {
+        if (this.documentEditorSettings.useClientSideImport && blob.type === DOCX_MIME_TYPE) {
+            return blob;
+        }
         const formData: FormData = new FormData();
         let type: string = this.getBlobType(blob.type);
         type = type === '' ? blob.type : type;
@@ -5366,6 +5355,41 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
             throw new Error('Invalid operation. Specified export is not enabled.');
         }
     }
+
+    /**
+     * Exports the document as a PDF file and downloads it on the client side.
+     *
+     * @param {string} fileName Specifies the file name for the exported PDF document.
+     * @returns {void}
+     */
+    public exportAsPdf(fileName: string): void {
+        this.docxRenderer.exportAsPdfBlob().then((blob: Blob): void => {
+            const lowerName: string = fileName.toLowerCase();
+            const name: string = lowerName.length >= 4 && lowerName.lastIndexOf('.pdf') === lowerName.length - 4
+                ? fileName
+                : (fileName + '.pdf');
+            Save.save(name, blob as any);
+        });
+    }
+
+    /**
+     * Exports the document as a PDF Document instance.
+     *
+     * @returns { void }
+     */
+    public exportAsPdfDocument(): void {
+        this.docxRenderer.exportAsPdfDocument();
+    }
+
+    /**
+     * Exports the document as a PDF Blob.
+     *
+     * @returns {Promise<Blob>} Returns the generated PDF document as a Blob.
+     */
+    public exportAsPdfBlob(): Promise<Blob> {
+        return this.docxRenderer.exportAsPdfBlob();
+    }
+
     private zipArchiveBlobToSfdtFile(blob: Blob, fileName: string): void {
         const reader: FileReader = new FileReader();
         reader.readAsDataURL(blob);
@@ -5672,18 +5696,6 @@ export class DocumentEditor extends Component<HTMLElement> implements INotifyPro
         if (this.tabDialogModule && !this.isReadOnlyMode && this.viewer) {
             this.tabDialogModule.show();
         }
-    }
-    /**
-     * Returns the WebMCP tool schemas for the given tool names.
-     * When `toolNames` is omitted, schemas for all available tools are returned.
-     *
-     * @param {string[]} toolNames - Optional: filter tool names. Omit to get all tools.
-     * @returns {WebMcpTool[]} - Array of tool schema objects matching the specified names
-     */
-    public getWebMcpTools(toolNames?: string[]): WebMcpTool[] {
-        const args: { toolNames?: string[], tools?: WebMcpTool[] } = { toolNames };
-        this.notify('getWebMcpTools', args);
-        return args.tools || [];
     }
     /**
      * Destroys all managed resources used by this object.
@@ -6244,6 +6256,25 @@ export class FormFieldSettings extends ChildProperty<FormFieldSettings> {
      */
     @Property([])
     public formattingExceptions: FormattingExceptions[];
+}
+
+/**
+ * Represents the AutoCorrect options. More AutoCorrect options can be added here.
+ */
+export class AutoCorrectOptions extends ChildProperty<AutoCorrectOptions> {
+    /**
+     * Gets or sets a value indicating whether the Document Editor automatically capitalizes the first letter of a sentence
+     * when the user types a space or a supported punctuation character, or presses Enter, after the sentence-start word.
+     * A sentence-start word is the first word of a paragraph, the first word after a line break, or the first word
+     * following a sentence-ending punctuation mark (`.`, `?`, `!`) and a space.
+     * It does not apply inside tables.
+     *
+     * @default false
+     * @aspType bool
+     * @returns {boolean} Returns `true` if automatic sentence capitalization is enabled. Otherwise `false`.
+     */
+    @Property(false)
+    public capitalizeFirstLetterOfSentences: boolean;
 }
 
 /**

@@ -10,10 +10,15 @@ import  { DataManager, DataOptions, Query } from '@syncfusion/ej2-data';
 import { QueryBuilder, ColumnsModel, RuleModel, TemplateColumn } from '@syncfusion/ej2-querybuilder';
 import { FormNode, getAdaptorInstance, extractDataFromPath as extractData } from '@syncfusion/ej2-form-renderer';
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 /** @private */
 export type FieldType = 'string' | 'number' | 'date' | 'boolean';
 
-/** @private */
+// eslint-disable-next-line jsdoc/require-param, valid-jsdoc, jsdoc/require-returns
+/**
+ * @private
+ */
 export function inferFieldType(component: FormNode): FieldType {
     const t: string = (component.type || '').toLowerCase();
     if (t === 'number' || t === 'rangeslider' || t === 'rating') {
@@ -28,13 +33,19 @@ export function inferFieldType(component: FormNode): FieldType {
     return 'string';
 }
 
-/** @private */
+// eslint-disable-next-line jsdoc/require-param, valid-jsdoc, jsdoc/require-returns
+/**
+ * @private
+ */
 export function isArrayField(component: FormNode): boolean {
     const t: string = (component.type || '').toLowerCase();
     return t === 'multiselect' || t === 'checkboxgroup' || t === 'daterange';
 }
 
-/** @private */
+// eslint-disable-next-line jsdoc/require-param, valid-jsdoc, jsdoc/require-returns
+/**
+ * @private
+ */
 export function hasSelectableOptions(component: FormNode): boolean {
     const t: string = (component.type || '').toLowerCase();
     return (t === 'dropdown' || t === 'radio' || t === 'multiselect' || t === 'checkboxgroup')
@@ -45,12 +56,14 @@ export function hasSelectableOptions(component: FormNode): boolean {
 const EXCLUDED_TYPES: string[] = [
     'imageeditor',
     'richtexteditor',
+    'dynamicpanel',
     'datagrid',
     'splitbutton',
     'button',
     'message',
     'panel',
     'table',
+    'page',
     'tabs',
     'card',
     'statichtml',
@@ -58,7 +71,10 @@ const EXCLUDED_TYPES: string[] = [
     'fileupload'
 ];
 
-/** @private */
+// eslint-disable-next-line jsdoc/require-param, valid-jsdoc, jsdoc/require-returns
+/**
+ * @private
+ */
 export function buildOperators(
     fieldType: FieldType,
     componentType: string,
@@ -76,64 +92,67 @@ export function buildOperators(
     }
 
     switch (fieldType) {
-        case 'number':
-            return [
-                { key: 'Equal', value: 'equal' },
-                { key: 'Not Equal', value: 'notequal' },
-                { key: 'Greater than', value: 'greaterthan' },
-                { key: 'Less than', value: 'lessthan' },
-                { key: 'Greater than or equal', value: 'greaterthanorequal' },
-                { key: 'Less than or equal', value: 'lessthanorequal' }
-            ];
-        case 'date':
-            return [
-                { key: 'Is Empty', value: 'isempty' },
-                { key: 'Is Not Empty', value: 'isnotempty' },
-                { key: 'Equal', value: 'equal' },
-                { key: 'Not Equal', value: 'notequal' },
-                { key: 'Greater than', value: 'dategreaterthan' },
-                { key: 'Less than', value: 'datelessthan' }
-            ];
-        case 'boolean':
-            return [
-                { key: 'Equal', value: 'equal' },
-                { key: 'Not Equal', value: 'notequal' }
-            ];
-        default: // 'string'
-            if (t === 'time') {
-                return [
-                    { key: 'Is Empty', value: 'isempty' },
-                    { key: 'Is Not Empty', value: 'isnotempty' },
-                    { key: 'Equal', value: 'equal' },
-                    { key: 'Not Equal', value: 'notequal' },
-                    { key: 'Greater than', value: 'timegreaterthan' },
-                    { key: 'Less than', value: 'timelessthan' }
-                ];
-            }
-            if (t === 'datetime') {
-                return [
-                    { key: 'Is Empty', value: 'isempty' },
-                    { key: 'Is Not Empty', value: 'isnotempty' },
-                    { key: 'Equal', value: 'equal' },
-                    { key: 'Not Equal', value: 'notequal' },
-                    { key: 'Greater than', value: 'datetimegreaterthan' },
-                    { key: 'Less than', value: 'datetimelessthan' }
-                ];
-            }
+    case 'number':
+        return [
+            { key: 'Equal', value: 'equal' },
+            { key: 'Not Equal', value: 'notequal' },
+            { key: 'Greater than', value: 'greaterthan' },
+            { key: 'Less than', value: 'lessthan' },
+            { key: 'Greater than or equal', value: 'greaterthanorequal' },
+            { key: 'Less than or equal', value: 'lessthanorequal' }
+        ];
+    case 'date':
+        return [
+            { key: 'Is Empty', value: 'isempty' },
+            { key: 'Is Not Empty', value: 'isnotempty' },
+            { key: 'Equal', value: 'equal' },
+            { key: 'Not Equal', value: 'notequal' },
+            { key: 'Greater than', value: 'dategreaterthan' },
+            { key: 'Less than', value: 'datelessthan' }
+        ];
+    case 'boolean':
+        return [
+            { key: 'Equal', value: 'equal' },
+            { key: 'Not Equal', value: 'notequal' }
+        ];
+    default: // 'string'
+        if (t === 'time') {
             return [
                 { key: 'Is Empty', value: 'isempty' },
                 { key: 'Is Not Empty', value: 'isnotempty' },
                 { key: 'Equal', value: 'equal' },
                 { key: 'Not Equal', value: 'notequal' },
-                { key: 'Starts With', value: 'startswith' },
-                { key: 'Not Starts With', value: 'doesnotstartswith' },
-                { key: 'Contains', value: 'contains' },
-                { key: 'Not Contains', value: 'notcontains' }
+                { key: 'Greater than', value: 'timegreaterthan' },
+                { key: 'Less than', value: 'timelessthan' }
             ];
+        }
+        if (t === 'datetime') {
+            return [
+                { key: 'Is Empty', value: 'isempty' },
+                { key: 'Is Not Empty', value: 'isnotempty' },
+                { key: 'Equal', value: 'equal' },
+                { key: 'Not Equal', value: 'notequal' },
+                { key: 'Greater than', value: 'datetimegreaterthan' },
+                { key: 'Less than', value: 'datetimelessthan' }
+            ];
+        }
+        return [
+            { key: 'Is Empty', value: 'isempty' },
+            { key: 'Is Not Empty', value: 'isnotempty' },
+            { key: 'Equal', value: 'equal' },
+            { key: 'Not Equal', value: 'notequal' },
+            { key: 'Starts With', value: 'startswith' },
+            { key: 'Not Starts With', value: 'doesnotstartswith' },
+            { key: 'Contains', value: 'contains' },
+            { key: 'Not Contains', value: 'notcontains' }
+        ];
     }
 }
 
-/** @private */
+// eslint-disable-next-line jsdoc/require-param, valid-jsdoc, jsdoc/require-returns
+/**
+ * @private
+ */
 export function filterQueryBuilderColumns(
     componentFields: FormNode[],
     excludeFieldId: string | undefined,
@@ -147,7 +166,10 @@ export function filterQueryBuilderColumns(
     });
 }
 
-/** @private */
+// eslint-disable-next-line jsdoc/require-param, valid-jsdoc, jsdoc/require-returns
+/**
+ * @private
+ */
 export function buildColumnsForQueryBuilder(
     componentFields: FormNode[],
     qb: QueryBuilder | null,
@@ -204,7 +226,10 @@ export function buildColumnsForQueryBuilder(
     });
 }
 
-/** @private */
+// eslint-disable-next-line jsdoc/require-param, valid-jsdoc, jsdoc/require-returns
+/**
+ * @private
+ */
 export function createColumnTemplate(
     component: FormNode,
     qb: QueryBuilder | null,
@@ -394,28 +419,18 @@ export function createColumnTemplate(
     };
 }
 
-function extractDataFromPath(data: any, path: string): any {
-    if (!path) { return data; }
-    const parts: string[] = path.split('.');
-    let cur: any = data;
-    for (const p of parts) {
-        if (cur && typeof cur === 'object' && p in cur) {
-            cur = cur[p as string];
-        } else {
-            return undefined;
-        }
-    }
-    return cur;
-}
-
-/** @private */
+// eslint-disable-next-line jsdoc/require-param, valid-jsdoc, jsdoc/require-returns
+/**
+ * @private
+ */
 function resolveUrlOptions(_options: any, fetched: any[]): any[] {
-    let data: any = fetched;
+    const data: any = fetched;
     if (Array.isArray(data)) { return data; }
     if (typeof data === 'string') { return [data]; }
     return [];
 }
 
+// eslint-disable-next-line jsdoc/require-jsdoc
 function parseDateArg(v: any): Date | null {
     if (!v) { return null; }
     if (v instanceof Date) { return v; }
@@ -423,11 +438,16 @@ function parseDateArg(v: any): Date | null {
     return null;
 }
 
-/** @private */
+// eslint-disable-next-line jsdoc/require-param, valid-jsdoc, jsdoc/require-returns
+/**
+ * @private
+ */
 function getFmt(intl: Internationalization, opts: any): (d: Date) => string {
     return intl.getDateFormat(opts) as any;
 }
 
+
+// eslint-disable-next-line jsdoc/require-jsdoc
 function parseTimeArg(v: any): Date | null {
     if (!v) { return null; }
     if (v instanceof Date) { return v; }
@@ -439,6 +459,7 @@ function parseTimeArg(v: any): Date | null {
     return null;
 }
 
+// eslint-disable-next-line jsdoc/require-jsdoc
 function parseDateRangeArg(v: any): { start: Date | null; end: Date | null } {
     if (!v) { return { start: null, end: null }; }
     if (Array.isArray(v)) {
@@ -454,6 +475,7 @@ function parseDateRangeArg(v: any): { start: Date | null; end: Date | null } {
 /** @private */
 export { resolveUrlOptions, RuleModel, ColumnsModel };
 
+// eslint-disable-next-line jsdoc/require-param, valid-jsdoc
 /** @private */
 export async function fetchUrlOptionsForFields(
     componentFields: FormNode[],
@@ -481,8 +503,8 @@ export async function fetchUrlOptionsForFields(
                 const dataOptions: DataOptions = {
                     url: opts.url,
                     adaptor: getAdaptorInstance(opts.adaptorType),
-                    headers: headers,
-                }
+                    headers: headers
+                };
                 const dm: DataManager = new DataManager(dataOptions);
                 let q: Query = new Query();
                 if (opts.skip) { q = q.skip(opts.skip); }

@@ -227,7 +227,7 @@ export class SpreadsheetComment {
         container.classList.add('e-thread-resolved');
         this.removeReplyButtons(container.querySelector('.e-comment-body'));
         this.setTextAreaState(container, true);
-        this.renderResolvedWrap(container, rIdx, cIdx, thread.author || (this.parent.author || 'Guest User'), thread.connectionId);
+        this.renderResolvedWrap(container, rIdx, cIdx, thread.author || (this.parent.author || 'Guest User'), thread.userId, thread.connectionId);
     }
 
     private renderCommentUI(container: HTMLDivElement, rIdx: number, cIdx: number, inPane: boolean, containerId?: string): void {
@@ -279,9 +279,13 @@ export class SpreadsheetComment {
         if (this.parent.enableCollaborativeEditing) {
             authorName = initial ? this.parent.collaborativeEditingModule.getUserName() : (thread && thread.author);
             if (comment) {
-                avatar = this.getAvatar(authorName, comment.connectionId);
+                avatar = this.getAvatar(authorName, comment.userId, comment.connectionId);
             } else {
-                avatar = this.getAvatar(authorName, this.parent.collaborativeEditingModule.getConnectionId());
+                avatar = this.getAvatar(
+                    authorName,
+                    this.parent.collaborativeEditingModule.getUserId(),
+                    this.parent.collaborativeEditingModule.getConnectionId()
+                );
             }
         } else {
             authorName = initial ? (this.parent.author || 'Guest User') : (thread && thread.author);
@@ -299,12 +303,12 @@ export class SpreadsheetComment {
         return header;
     }
 
-    private getAvatar(author: string, connectionId?: string): HTMLElement {
+    private getAvatar(author: string, userId?: string, connectionId?: string): HTMLElement {
         const avatar: HTMLElement = this.parent.createElement('div', { className: 'e-comment-avatar' });
         const displayAuthor: string = author || 'Guest User';
         avatar.textContent = this.getAvatarInitials(displayAuthor);
-        if (this.parent.enableCollaborativeEditing && connectionId) {
-            avatar.style.backgroundColor = this.parent.collaborativeEditingModule.getSelectionColor(connectionId);
+        if (this.parent.enableCollaborativeEditing && (userId || connectionId)) {
+            avatar.style.backgroundColor = this.parent.collaborativeEditingModule.getSelectionColor(userId || connectionId);
         } else if (author === displayAuthor) {
             avatar.style.backgroundColor = '#b5082e';
         } else {
@@ -514,7 +518,7 @@ export class SpreadsheetComment {
 
     private initListView(host: HTMLElement, dataSource: { [key: string]: Object }[], registerForCleanup: boolean): ListView {
         const itemTemplate: Function = (data: {
-            id: string; type: 'initial' | 'reply'; author: string; text: string; createdTime: string; connectionId: string;
+            id: string; type: 'initial' | 'reply'; author: string; text: string; createdTime: string; connectionId: string; userId: string;
         }): Element[] => {
             const l10n: L10n = this.parent.serviceLocator.getService(locale);
             const actionText: string = l10n.getConstant('CommentAction');
@@ -538,7 +542,7 @@ export class SpreadsheetComment {
             const row: HTMLElement = this.parent.createElement('div', { className: 'e-comment-reply-row' });
             const avatarWrap: HTMLElement = this.parent.createElement('div', { className: 'e-comment-avatar-wrap' });
             const authorName: string = data.author;
-            const avatarEl: HTMLElement = this.getAvatar(authorName, data.connectionId);
+            const avatarEl: HTMLElement = this.getAvatar(authorName, data.userId, data.connectionId);
             avatarWrap.appendChild(avatarEl);
             const col: HTMLElement = this.parent.createElement('div', { className: 'e-comment-reply-col' });
             const header: HTMLElement = this.parent.createElement('div', { className: 'e-comment-header-wrap' });
@@ -656,14 +660,15 @@ export class SpreadsheetComment {
         const items: { [key: string]: Object }[] = [];
         items.push({
             id: thread.id, type: 'initial', author: thread.author || 'Guest User',
-            text: thread.text, createdTime: thread.createdTime, connectionId: thread.connectionId
+            text: thread.text, createdTime: thread.createdTime, connectionId: thread.connectionId, userId: thread.userId
         });
         const replies: ExtendedThreadedCommentModel[] = thread.replies || [];
         if (replies.length > 0) {
             replies.forEach((reply: ExtendedThreadedCommentModel) => {
                 items.push({
                     id: reply.id || getUniqueID('e_spreadsheet_reply'), type: 'reply',
-                    author: reply.author || 'Guest User', text: reply.text, createdTime: reply.createdTime, connectionId: reply.connectionId
+                    author: reply.author || 'Guest User', text: reply.text, createdTime: reply.createdTime,
+                    connectionId: reply.connectionId, userId: reply.userId
                 });
             });
         }
@@ -689,7 +694,8 @@ export class SpreadsheetComment {
                 author: authorName || 'Guest User',
                 text: commentText,
                 createdTime: timeStampValue,
-                connectionId: isCollaborativeEditing ? this.parent.collaborativeEditingModule.getConnectionId() : undefined
+                connectionId: isCollaborativeEditing ? this.parent.collaborativeEditingModule.getConnectionId() : undefined,
+                userId: isCollaborativeEditing ? this.parent.collaborativeEditingModule.getUserId() : undefined
             };
             thread.replies.push(reply);
             this.saveComment(rowIdx, colIdx, thread, 'addReply', actionFromPanel);
@@ -701,7 +707,7 @@ export class SpreadsheetComment {
                 targetListView = this.commentListView;
             }
             if (targetListView) {
-                const avatarEl: HTMLElement = this.getAvatar(reply.author || 'Guest User', reply.connectionId);
+                const avatarEl: HTMLElement = this.getAvatar(reply.author || 'Guest User', reply.userId, reply.connectionId);
                 targetListView.addItem([{
                     id: reply.id,
                     type: 'reply',
@@ -709,7 +715,8 @@ export class SpreadsheetComment {
                     text: reply.text,
                     createdTime: reply.createdTime,
                     avatarHtml: avatarEl.outerHTML,
-                    connectionId: reply.connectionId
+                    connectionId: reply.connectionId,
+                    userId: reply.userId
                 }]);
                 if (body) {
                     body.scrollTop = body.scrollHeight;
@@ -725,7 +732,8 @@ export class SpreadsheetComment {
             createdTime: timeStampValue,
             isResolved: false,
             replies: [],
-            connectionId: this.parent.collaborativeEditingModule && this.parent.collaborativeEditingModule.getConnectionId()
+            connectionId: this.parent.collaborativeEditingModule && this.parent.collaborativeEditingModule.getConnectionId(),
+            userId: this.parent.collaborativeEditingModule && this.parent.collaborativeEditingModule.getUserId()
         };
         this.saveComment(rowIdx, colIdx, newThread, 'addComment', actionFromPanel);
         const header: HTMLElement = container.querySelector('.e-comment-header');
@@ -1208,7 +1216,7 @@ export class SpreadsheetComment {
                 container.classList.add('e-thread-resolved');
                 this.removeReplyButtons(bodyEl);
                 this.setTextAreaState(container, true);
-                this.renderResolvedWrap(container, rIdx, cIdx, thread.author || (this.parent.author || 'Guest User'));
+                this.renderResolvedWrap(container, rIdx, cIdx, thread.author || (this.parent.author || 'Guest User'), thread.userId, thread.connectionId);
             } else {
                 if (!existingFooter) {
                     const newFooter: HTMLElement = this.createFooterContent(rIdx, cIdx, false);
@@ -1233,9 +1241,9 @@ export class SpreadsheetComment {
         }
     }
 
-    private renderResolvedContent(address: string, author: string, connectionId?: string): HTMLElement {
+    private renderResolvedContent(address: string, author: string, userId?: string, connectionId?: string): HTMLElement {
         const resolvedHeader: HTMLElement = this.parent.createElement('div', { className: 'e-comment-resolved-wrap e-comment-header' });
-        const avatar: HTMLElement = this.getAvatar(author, connectionId);
+        const avatar: HTMLElement = this.getAvatar(author, userId, connectionId);
         const headerWrap: HTMLElement = this.parent.createElement('div', { className: 'e-comment-header-wrap' });
         const titleWrap: HTMLElement = this.parent.createElement('div', { className: 'e-comment-title-wrap' });
         const titleEl: HTMLElement = this.parent.createElement('div', { className: 'e-comment-title' });
@@ -1250,14 +1258,17 @@ export class SpreadsheetComment {
         return resolvedHeader;
     }
 
-    private renderResolvedWrap(container: HTMLElement, rIdx: number, cIdx: number, author: string, connectionId?: string): void {
+    private renderResolvedWrap(
+        container: HTMLElement, rIdx: number, cIdx: number, author: string,
+        userId?: string, connectionId?: string
+    ): void {
         if (!container || container.querySelector('.e-comment-resolved-wrap')) {
             return;
         }
         const bodyEl: HTMLElement = container.querySelector('.e-comment-body');
         if (bodyEl) {
             const divider: HTMLElement = this.parent.createElement('div', { className: 'e-comment-divider' });
-            const wrap: HTMLElement = this.renderResolvedContent(getCellAddress(rIdx, cIdx), author, connectionId);
+            const wrap: HTMLElement = this.renderResolvedContent(getCellAddress(rIdx, cIdx), author, userId, connectionId);
             container.insertBefore(divider, bodyEl);
             container.insertBefore(wrap, bodyEl);
         }

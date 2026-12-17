@@ -1,8 +1,11 @@
 import { Property, Collection, ChildProperty } from '@syncfusion/ej2-base';
+import { DayOfWeek } from '../base/enum';
 import { DayWorkingTimeModel } from './day-working-time-model';
+import { WeekWorkingTimeModel } from './week-working-time-model';
 import { HolidayModel } from './holiday-model';
 import { CalendarExceptionModel } from './calendar-exception-model';
 import { DayWorkingTime } from '../models/day-working-time';
+import { WeekWorkingTime } from '../models/week-working-time';
 import { Holiday } from '../models/holiday';
 import { CalendarException } from '../models/calendar-exception';
 /**
@@ -52,6 +55,45 @@ export class TaskCalendar extends ChildProperty<TaskCalendar> {
      */
     @Property(null)
     public calendarId: string;
+    /**
+     * Specifies the parent task calendar identifier to inherit availability rules from.
+     *
+     * References another TaskCalendar by its `calendarId`. An empty string is treated as no parent.
+     * Inheritance flows parent to child only; the nearest applicable descendant definition
+     * takes precedence for the date or weekday it defines.
+     *
+     * @default null
+     */
+    @Property(null)
+    public parentId: string;
+    /**
+     * Defines the weekdays that are considered working days for this calendar.
+     *
+     * Accepts 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday' or 'Sunday'.
+     * The nearest definition in the parent chain is used, else the project `workWeek`.
+     *
+     * @default null
+     */
+    @Property(null)
+    public workWeek: DayOfWeek[];
+    /**
+     * Defines the default working time range for each day of this calendar.
+     *
+     * @default []
+     * @aspType List<GanttDayWorkingTime>
+     */
+    @Collection<DayWorkingTimeModel>([], DayWorkingTime)
+    public workingTime: DayWorkingTimeModel[];
+    /**
+     * Defines weekday-specific working time ranges for this calendar.
+     *
+     * Each entry overrides the complete inherited schedule for that weekday;
+     * an omitted weekday inherits the nearest applicable parent definition.
+     *
+     * @default []
+     */
+    @Collection<WeekWorkingTimeModel>([], WeekWorkingTime)
+    public weekWorkingTime: WeekWorkingTimeModel[];
     /**
      * Defines a collection of visual holiday markers.
      *

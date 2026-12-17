@@ -29,7 +29,7 @@ export class SeriesProcessor {
         const inputSeries: OfficeSeriesModel[] = (series && Array.isArray(series)) ? series :
             ((model && model.series && Array.isArray(model.series)) ? model.series as OfficeSeriesModel[] : []);
         const type: ChartType = model ? model.type : undefined;
-        const isAccChart: boolean = type === 'Pie' || type === 'Doughnut';
+        const isAccChart: boolean = type === 'Pie' || type === 'Doughnut' || type === 'Funnel';
         const dataLabel: DataLabelSettingsModel = model && model.dataLabelSettings ? {
             name: 'displayText',
             visible: model.dataLabelSettings.visible,
@@ -62,8 +62,7 @@ export class SeriesProcessor {
             } else if (isAccChart) {
                 // Pie and Doughnut: in EJ2 accumulation chart, series.type is always 'Pie', and Doughnut is configured via innerRadius
                 pObj = {
-                    dataSource: data, type: 'Pie', radius: '100%', xName: 'x', yName: 'y',
-                    innerRadius: type === 'Pie' ? '0%' : '40%',
+                    dataSource: data, type: type === 'Funnel' ? 'Funnel' : 'Pie', xName: 'x', yName: 'y',
                     dataLabel: {
                         visible: !!dataLabel.visible,
                         position: dataLabel.position === 'Outer' ? 'Outside' : 'Inside',
@@ -71,6 +70,13 @@ export class SeriesProcessor {
                     },
                     tooltipMappingName: 'displayText'
                 };
+                if (type !== 'Funnel') {
+                    (pObj as { radius?: string; innerRadius?: string }).radius = '100%';
+                    (pObj as { radius?: string; innerRadius?: string }).innerRadius = type === 'Pie' ? '0%' : '40%';
+                } else {
+                    pObj.name = name;
+                    pObj.nameAddress = address;
+                }
             } else {
                 pObj = {
                     dataSource: data, type: type, xName: 'x', yName: 'y',

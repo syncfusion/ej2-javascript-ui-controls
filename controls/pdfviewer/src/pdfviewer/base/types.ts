@@ -16,7 +16,8 @@ export type ToolbarItem =
     'FormDesignerEditTool' |
     'CommentTool' |
     'SubmitForm' |
-    'OrganizePagesTool';
+    'OrganizePagesTool' |
+    'LayerViewTool';
 
 /**
  * Enum AnnotationToolbarItem for annotation toolbar settings
@@ -98,7 +99,7 @@ export type SignatureItem = 'Signature' | 'Initial';
 /**
  * Enum AnnotationType for specifying Annotations
  */
-export type AnnotationType = 'None' | 'Highlight' | 'Underline' | 'Strikethrough' | 'Squiggly' | 'Line' | 'Arrow' | 'Rectangle' | 'Redaction' | 'Circle' | 'Polygon' | 'Distance' | 'Perimeter' | 'Area' | 'Radius' | 'Volume' | 'FreeText' | 'HandWrittenSignature' | 'Initial' | 'Ink' | 'Stamp' | 'Image' | 'StickyNotes' | 'CustomTextStamp' | 'Cloud' | 'Callout' |
+export type AnnotationType = 'None' | 'Highlight' | 'Underline' | 'Strikethrough' | 'Squiggly' | 'Line' | 'Arrow' | 'Rectangle' | 'Redaction' | 'Circle' | 'Polygon' | 'Polyline' | 'Distance' | 'Perimeter' | 'Area' | 'Radius' | 'Volume' | 'FreeText' | 'HandWrittenSignature' | 'Initial' | 'Ink' | 'Stamp' | 'Image' | 'StickyNotes' | 'CustomTextStamp' | 'Cloud' | 'Callout' |
 /**
  * Enum representing a link annotation that navigates to a specified destination or URL.
  */
@@ -236,6 +237,18 @@ export enum QRErrorCorrectionLevel {
 }
 
 /**
+ * Print usage of a layer.
+ */
+export enum LayerPrintState {
+    /** The layer is included when printing. */
+    AlwaysPrint = 'alwaysPrint',
+    /** The layer is excluded when printing. */
+    NeverPrint = 'neverPrint',
+    /** The layer is printed only when it is visible. */
+    PrintWhenVisible = 'printWhenVisible'
+}
+
+/**
  * Enum for font styles
  */
 export enum FontStyle {
@@ -279,6 +292,21 @@ export enum SignatureType {
     Draw = 'Draw',
     Type = 'Type',
     Image = 'Image'
+}
+
+/**
+ * Defines the type of change that triggered the `annotationChanged`/ `formFieldsChanged` event.
+ * It identifies the last action performed on an annotation/ form fields so that
+ * listeners (such as persistence or collaboration modules) can react
+ * appropriately.
+ */
+export enum EditAction {
+    /** Indicates that a new annotation / form fields has been created. */
+    Add = 'Add',
+    /** Indicates that an existing annotation / form fields has been updated.*/
+    Modify = 'Modify',
+    /** Indicates that an existing annotation / form fields has been removed. */
+    Delete = 'Delete'
 }
 
 /**
@@ -856,17 +884,3 @@ export enum PdfKeys {
     BracketRight = 221
 }
 
-/**
- * Defines the type of change that triggered the `annotationChanged`/ `formFieldsChanged` event.
- * It identifies the last action performed on an annotation/ form fields so that
- * listeners (such as persistence or collaboration modules) can react
- * appropriately.
- */
-export enum EditAction {
-    /** Indicates that a new annotation / form fields has been created. */
-    Add = 'Add',
-    /** Indicates that an existing annotation / form fields has been updated.*/
-    Modify = 'Modify',
-    /** Indicates that an existing annotation / form fields has been removed. */
-    Delete = 'Delete'
-}

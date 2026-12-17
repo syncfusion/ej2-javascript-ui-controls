@@ -1,10 +1,9 @@
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
 import { PdfDocument, PdfPage, PdfForm, PdfTextBoxField, PdfFormFieldVisibility, PdfTextAlignment, PdfSignatureField, PdfField, PdfFreeTextAnnotation, PdfFontFamily, PdfStandardFont, PdfAnnotationFlag, PdfRubberStampAnnotation, PdfImage, PdfBitmap, PdfGraphics, PdfGraphicsState, PdfFontStyle as FontStyle, PdfCheckBoxField, PdfComboBoxField, PdfListBoxField, PdfListFieldItem, PdfRadioButtonListField, PdfRadioButtonListItem, PdfRotationAngle, PdfFontStyle, PdfFont, PdfTemplate, PdfInkAnnotation, PdfTrueTypeFont, PdfAnnotationCollection, PdfAnnotation, _PdfReference, _PdfDictionary, _PdfName, PdfPath, Rectangle, Point, Size, PdfButtonField, PdfJavaScriptAction, PdfStateItem, PdfWidgetAnnotation, PdfBorderStyle, PdfColor, PdfDestination, PdfDestinationMode, PdfGoToAction, PdfAction, PdfBrush, PdfBarcodeField, PdfBarcodeSymbology, PdfBarcodeValueFormat, PdfQRErrorCorrectionLevel, PdfBarcodeOptions, Pdf417ErrorCorrectionLevel} from '@syncfusion/ej2-pdf';
 import { PdfViewer, PdfViewerBase, PageRenderer, PageRotation, AnnotationRenderer, Path, PdfAnnotationBaseModel, IAnnotationList, IFormFieldCollection, PdfFormFieldBaseModel, IFormField, IFormFieldBound, IPdfRectBounds, IRadiobuttonItem, PdfFontModel, AnnotColor, SignatureIndicatorSettingsModel, RGBA, ActionsSettingsModel, BarcodeSymbology, QRErrorCorrectionLevel, Pdf417ErrorCorrectionLevel as Pdf417ErrorCorrection, BarcodeValueFormat } from '../index';
-import { getArialFontData } from '../pdf-base/fontData';
 import { PathSegment, Rect } from './../ej2-drawings/index';
 import { PdfViewerUtils } from '../base/pdfviewer-utlis';
-import { readActionScript } from '../base/af-format';
+import { fieldConfig, formatValue, readActionScript, AfFormatConfig } from '../base/af-format';
 
 /**
  * FormFieldsBase
@@ -87,7 +86,7 @@ export class FormFieldsBase {
                     fontFamilyEnum = PdfFontFamily.zapfDingbats;
                 }
             }
-            fontSize = Math.floor(this.convertPixelToPoint(fontSize));
+            fontSize = Math.max(2, Math.floor(this.convertPixelToPoint(fontSize)));
             const fontStyle: FontStyle = FontStyle.regular;
             annotation.font = new PdfStandardFont(fontFamilyEnum, fontSize, fontStyle);
             annotation.text = textData;
@@ -814,14 +813,14 @@ export class FormFieldsBase {
         const isDateField: boolean = !!(formFieldAttributes as IFormField & { isDateField?: boolean }).isDateField;
         const actions: any = (formFieldAttributes as IFormField & { actions?: any }).actions;
         let script: string = this.pdfViewerBase.getActionsFormatScript(actions);
-        if (!isDateField && !script) {
+        const keystrokeScript: string = this.pdfViewerBase.getActionsKeyPressedScript(actions);
+        if (!isDateField && !script && !keystrokeScript) {
             return;
         }
         // Derive date/time sub-type from the format script only;
         // the legacy `type` field has been removed.
         const isTimeField: boolean = !!(script && /AFTime_Format(?:Ex)?\s*\(/i.test(script));
-        const keystrokeScript: string = this.pdfViewerBase.getActionsKeyPressedScript(actions);
-        if (!isDateField && !script && !keystrokeScript) {
+        if (!script && isDateField) {
             script = isTimeField
                 ? 'AFTime_FormatEx("HH:MM")'
                 : 'AFDate_FormatEx("m/d/yy")';
@@ -984,7 +983,63 @@ export class FormFieldsBase {
             const customData: string = JSON.stringify(formFieldAttributes.customData);
             comboBox._dictionary.set('CustomData', customData);
         }
+        this.applyDropDownFormatActions(comboBox, formFieldAttributes);
         return comboBox;
+    }
+
+    /**
+     * Writes the DropDown format and keystroke scripts as supplied, and draws the formatted
+     * text into the appearance stream. The field value stays the option value.
+     *
+     * @param {PdfComboBoxField} comboBox - PDF combo box field
+     * @param {IFormField} formFieldAttributes - viewer form field attributes
+     * @returns {void}
+     */
+    private applyDropDownFormatActions(comboBox: PdfComboBoxField, formFieldAttributes: IFormField): void {
+        const actions: ActionsSettingsModel = (formFieldAttributes as IFormField & { actions?: ActionsSettingsModel }).actions;
+        const script: string = this.pdfViewerBase.getActionsFormatScript(actions);
+        const keystrokeScript: string = this.pdfViewerBase.getActionsKeyPressedScript(actions);
+        if (!script && !keystrokeScript) {
+            return;
+        }
+        try {
+            if (!comboBox.actions) {
+                return;
+            }
+            if (script) {
+                comboBox.actions.format = new PdfJavaScriptAction(script);
+            }
+            if (keystrokeScript) {
+                comboBox.actions.keyPressed = new PdfJavaScriptAction(keystrokeScript);
+            }
+            const config: AfFormatConfig = fieldConfig({
+                actions: { format: { script: script }, keyPressed: { script: keystrokeScript } }
+            });
+            if (config.kind !== 'number' && config.kind !== 'percent' && config.kind !== 'special') {
+                return;
+            }
+            const draw: (graphics: PdfGraphics, parameter?: unknown, font?: PdfFont, stringFormat?: unknown) => void =
+                comboBox._drawComboBox.bind(comboBox);
+            comboBox._drawComboBox = (graphics: PdfGraphics, parameter?: never, font?: PdfFont, stringFormat?: never): void => {
+                const entries: string[][] = comboBox._options;
+                const selected: number[] = comboBox._dictionary.get('I');
+                const entry: string[] = entries && selected && selected.length > 0 ? entries[selected[0]] : null;
+                if (!entry) {
+                    draw(graphics, parameter, font, stringFormat);
+                    return;
+                }
+                const original: string = entry[1];
+                const formatted: { text: string, rejected?: boolean } = formatValue(config, original ? original : entry[0]);
+                entry[1] = formatted.rejected ? original : formatted.text;
+                try {
+                    draw(graphics, parameter, font, stringFormat);
+                } finally {
+                    entry[1] = original;
+                }
+            };
+        } catch (e) {
+            // Ignore when the PDF action surface is unavailable for the field instance.
+        }
     }
 
     private SaveCheckBoxField(loadedPage: PdfPage, formFieldAttributes: IFormField): PdfCheckBoxField {
@@ -2019,6 +2074,7 @@ export class FormFieldsBase {
         if (comboBoxField._dictionary.has('CustomData')) {
             formFields.CustomData = JSON.parse(comboBoxField._dictionary.get('CustomData'));
         }
+        this.readDropDownFormatActions(comboBoxField, formFields);
         formFields.TextList = [];
         if (comboBoxField._dictionary.has('Opt')) {
             const options: string[] = comboBoxField._dictionary.get('Opt');
@@ -2043,6 +2099,29 @@ export class FormFieldsBase {
             }
         }
         this.PdfRenderedFormFields.push(formFields);
+    }
+
+    private readDropDownFormatActions(comboBoxField: PdfComboBoxField, formFields: PdfRenderedFields): void {
+        let script: string = '';
+        let keystroke: string = '';
+        try {
+            script = readActionScript(comboBoxField.actions, 'format');
+            keystroke = readActionScript(comboBoxField.actions, 'keyPressed');
+        } catch (e) {
+            script = '';
+            keystroke = '';
+        }
+        if (!script && !keystroke) {
+            return;
+        }
+        const actions: { format?: { script: string }, keyPressed?: { script: string } } = {};
+        if (script) {
+            actions.format = { script: script };
+        }
+        if (keystroke) {
+            actions.keyPressed = { script: keystroke };
+        }
+        formFields.Actions = actions;
     }
 
     private addCheckBoxFieldItems(field: PdfField): void {

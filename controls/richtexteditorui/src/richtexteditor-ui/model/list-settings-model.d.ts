@@ -9,6 +9,7 @@ export interface ListSettingsModel {
     /**
      * Defines the items displayed in the `NumberFormatList` dropdown.
      *
+     * @type {NumberFormatListItem[]}
      * @default NumberFormatLists
      */
     numberFormatListItems?: NumberFormatListItem[];
@@ -16,6 +17,7 @@ export interface ListSettingsModel {
     /**
      * Defines the items displayed in the `BulletFormatList` dropdown.
      *
+     * @type {BulletFormatListItem[]}
      * @default BulletFormatLists
      */
     bulletFormatListItems?: BulletFormatListItem[];
@@ -24,6 +26,8 @@ export interface ListSettingsModel {
      * Defines the checkbox marker shape for checklist items.
      * Controls the visual appearance of the checkbox in task lists.
      *
+     * @type {string}
+     * @aspType string
      * @default 'Square'
      */
     checklistType?: 'Circle' | 'Square';

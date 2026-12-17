@@ -2,27 +2,24 @@
 
 ## [Unreleased]
 
-## 35.2.17 (2026-12-08)
+## 36.1.28 (2026-12-17)
 
 ### Excel
 
 #### Features
 
-- Added support for creating and configuring Sparkline groups in worksheets, including line, column, and 100% stacked types; source and destination ranges; empty-cell handling; point markers; and customizable colors for first, last, high, low, and negative points, with axis styling options.
+- Added CSV export support through `Workbook.save()` and `Worksheet.save()`, including UTF-8 CSV bytes, file-path export, and configurable delimiters.
+- Added `ChartAxis.tickLabelPosition` to control or hide chart axis tick labels.
+- Added support for creating pivot tables with row, column and data fields, choice of layout, and built-in styles to summarize and analyze worksheet data.
+- Added support for sparklines to show trends in worksheet data within a single cell, using line, column and 100% stacked styles.
+- Added formula calculation to compute the results of formulas in worksheet cells and keep the calculated values in the saved workbook.
 
 #### Bug Fixes
 
-- Resolved an issue where note (comment) boxes lost their width and height after saving and reopening the workbook in Excel. Notes now use the Excel default size and write an Excel-compatible anchor.
-
-## 35.2.14 (2026-11-26)
-
-### Excel
-
-#### Bug Fixes
-
-- Resolve an issue where eval('require') Node fallbacks trigger Vite/Rollup build warnings.
-
-## 35.2.12 (2026-11-18)
+- Fixed shape outline dash styles and inherited font colors for shape text on import and save.
+- Fixed shape text boxes to expose `Shape.isTextBox` and preserve strikethrough rich-text formatting.
+- Fixed `Worksheet.selectedRange` population from `sqref` selections regardless of the active pane or active cell.
+- Fixed `Worksheet.usedRange` expansion caused by trailing style-only column spans.
 
 ### Excel
 
@@ -50,7 +47,7 @@
 - Resolved an issue where two-cell pictures and charts were loaded with incorrect dimensions when custom row heights or column widths were used.
 - Resolved an issue where Excel repaired worksheets and removed print area settings when saving workbooks containing page setup and header/footer configurations.
 - Resolved an issue where setting Cell.numberFormat removed existing font, fill, and border formatting from styled cells.
-- Fixed module resolution issues when consuming EJ2 XLSX in Node.js ESM environments.
+- Fixed module resolution issues when consuming EJ2 XLSX in Node.js ESM environments. 
 
 ## 35.1.43 (2026-11-03)
 
@@ -131,5 +128,4 @@ Introducing the new JavaScript Excel Library, a lightweight solution for creatin
 * Create tables and charts, and use sorting and filtering to organize and analyze data effectively.
 * Apply data validation rules and protect worksheets and workbooks to maintain data integrity and security.
 * Create and manage form controls to build interactive and user-friendly spreadsheet solutions.
-
 

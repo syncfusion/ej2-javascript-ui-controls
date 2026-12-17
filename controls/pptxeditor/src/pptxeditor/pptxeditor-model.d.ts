@@ -1,4 +1,4 @@
-import {} from './dom-compat';import { Component, EmitType, Event, Property, createElement, formatUnit, INotifyPropertyChanged, NotifyPropertyChanges } from '@syncfusion/ej2-base';import { Dialog } from '@syncfusion/ej2-popups';import { IEditorProperties, IEditorEvents, EditorState, EditorError, ThemeVariant, PropertyModel, _IEditorInternalState, CreatedEventArgs, DestroyedEventArgs, LoadProgressEventArgs, DocumentLoadEventArgs, LoadFailedEventArgs, UnsupportedElementEventArgs, ExternalImagePolicy, ChartRenderer, HyperlinkClickEventArgs, SlideChangedEventArgs, ZoomChangedEventArgs, PptxEditorKeyDownEventArgs } from './base/types';import { acquirePresentationSource, AcquiredPresentation, PresentationLoadError, PresentationLoadErrorCode, PresentationLoadProgress, PresentationSource, PresentationSession, SlideRenderSnapshot, openPresentationSession, DEFAULT_PRESENTATION_SECURITY_LIMITS, LoadUi } from './load';import { summarizeSlideContent } from './render/slide-content-status';import { DEFAULT_PRESENTATION_TITLE, resolvePresentationTitle } from './title-bar';import { RibbonGroupInfo, RibbonItemInfo, RibbonLayoutMode, RibbonTabInfo } from './ribbon';import { Toolbar } from './ribbon/toolbar';import { Navigation } from './navigation/navigation';import { Magnification } from './magnification/magnification';import { ZoomDialog } from './magnification/zoom-dialog';import { SlideShow } from './slideshow/slideshow';import { SlideShowStartedEventArgs, SlideShowEndedEventArgs, SlideShowSlideChangedEventArgs, PresenterViewEventArgs } from './slideshow/slideshow-events';import { Print } from './print/print';import { DEFAULT_SLIDE_HEIGHT_PT, DEFAULT_SLIDE_WIDTH_PT, MainSlideArea, SlideFrameEmitter, ptToPx } from './main-slide';import { createTextMeasurer, renderSlide, TextMeasurer } from './render';import { localize } from './localization/localization';import { FontProvider, FontResolutionMode, FontResolutionNotice, FontSubstitution, FontSubstitutionMap, createFontProvider } from './render/text/font-provider';import { DEFAULT_PANEL_WIDTH_PX, clampPanelWidth } from './thumbnail-panel';import { ThumbnailView } from './thumbnail-panel/thumbnail-view';import { ModuleDeclaration } from '@syncfusion/ej2-base';import { DEFAULT_VIEW_MODE_LABEL, StatusBar } from './status-bar';import { NotesPane, NotesPaneModule } from './notes/notes-pane';import { NotesSnapshot } from './notes/notes-model';import { CurrentSlideChangedEventArgs, CurrentSlideNotesChangedEventArgs, NotesEventName, NotesPaneEventArgs } from './notes/notes-events';import { ClipboardPayload, SelectionFontState, clipboardPayloadForSelection, fontStateForSelection } from './semantic/semantic-clipboard';import { isKeyDownHandled, notifyKeyDown, registerKeyboardRoot, unregisterKeyboardRoot } from './base/keyboard';
+import {} from './dom-compat';import { Component, EmitType, Event, Property, createElement, formatUnit, INotifyPropertyChanged, NotifyPropertyChanges } from '@syncfusion/ej2-base';import { Dialog } from '@syncfusion/ej2-popups';import { IEditorProperties, IEditorEvents, EditorState, EditorError, ThemeVariant, PropertyModel, _IEditorInternalState, CreatedEventArgs, DestroyedEventArgs, LoadProgressEventArgs, DocumentLoadEventArgs, LoadFailedEventArgs, UnsupportedElementEventArgs, ExternalImagePolicy, ChartRenderer, HyperlinkClickEventArgs, SlideChangedEventArgs, ZoomChangedEventArgs, HistoryChangeEventArgs, PptxEditorKeyDownEventArgs } from './base/types';import { acquirePresentationSource, AcquiredPresentation, PresentationLoadError, PresentationLoadErrorCode, PresentationLoadProgress, PresentationSource, PresentationSession, RestructureResult, SlideRenderSnapshot, openPresentationSession, DEFAULT_PRESENTATION_SECURITY_LIMITS, LoadUi, notesSnapshotFromPresentation } from './load';import { FormatType, Presentation } from '@syncfusion/ej2-pptx';import { DEFAULT_NEW_SLIDE_LAYOUT } from './editing/slides/layout-list';import { summarizeSlideContent } from './render/slide-content-status';import { DEFAULT_PRESENTATION_TITLE, resolvePresentationTitle } from './title-bar';import { RibbonGroupInfo, RibbonItemInfo, RibbonLayoutMode, RibbonTabInfo } from './ribbon';import { Toolbar } from './ribbon/toolbar';import { Navigation } from './navigation/navigation';import { Magnification } from './magnification/magnification';import { ZoomDialog } from './magnification/zoom-dialog';import { FormatDialog } from './main-slide/format-dialog';import { SlideShow } from './slideshow/slideshow';import { SlideShowStartedEventArgs, SlideShowEndedEventArgs, SlideShowSlideChangedEventArgs, PresenterViewEventArgs } from './slideshow/slideshow-event-args';import { Print } from './print/print';import { Editor } from './editing/editing';import { createBlankPresentation, NEW_PRESENTATION_FILE_NAME } from './editing/new-presentation';import { TextEditController } from './editing/text-edit-controller';import { FormatProps, ParagraphProps } from './editing/commands/format-commands';import { TableOp } from './editing/commands/table-commands';import { FormatState } from './editing/formatting/format-state';import { DocumentHost, openDocumentHost } from './editing/document-host';import { TextLayoutObserver } from './main-slide/slide-frame-emitter';import { DEFAULT_SLIDE_HEIGHT_PT, DEFAULT_SLIDE_WIDTH_PT, MainSlideArea, SlideFrameEmitter, ptToPx } from './main-slide';import { createTextMeasurer, renderSlide, TextMeasurer } from './render';import { localize } from './localization/localization';import { FontProvider, FontResolutionMode, FontResolutionNotice, FontSubstitution, FontSubstitutionMap, createFontProvider } from './render/text/font-provider';import { DEFAULT_PANEL_WIDTH_PX, clampPanelWidth } from './thumbnail-panel/layout';import { ThumbnailView } from './thumbnail-panel/thumbnail-view';import { ModuleDeclaration } from '@syncfusion/ej2-base';import { DEFAULT_VIEW_MODE_LABEL, StatusBar } from './status-bar';import { NotesPane, NotesPaneModule } from './notes/notes-pane';import { NotesSnapshot } from './notes/notes-model';import { CurrentSlideChangedEventArgs, CurrentSlideNotesChangedEventArgs, NotesEventName } from './notes/notes-events';import { NotesPaneEventArgs } from './notes/notes-public';import { ClipboardPayload, SelectionFontState, clipboardPayloadForSelection, fontStateForSelection } from './semantic/semantic-clipboard';import { isKeyDownHandled, notifyKeyDown, registerKeyboardRoot, unregisterKeyboardRoot } from './base/keyboard';
 import {ComponentModel} from '@syncfusion/ej2-base';
 
 /**
@@ -30,38 +30,6 @@ export interface PptxEditorModel extends ComponentModel{
     locale?: string;
 
     /**
-     * Application substitutions keyed by authored font family.
-     *
-     * @private
-     */
-    fontSubstitutions?: FontSubstitutionMap;
-
-    /**
-     * Candidate ordering used by both text measurement and DOM emission.
-     *
-     * @aspType string
-     * @aspDefaultValue null
-     * @aspJsonConverterIgnore
-     *
-     * @private
-     */
-    fontResolution?: FontResolutionMode;
-
-    /**
-     * HTTPS-only external picture policy. External access is denied by default.
-     *
-     * @private
-     */
-    externalImagePolicy?: ExternalImagePolicy;
-
-    /**
-     * Optional host renderer for C21 chart frames. Charts remain placeholders when omitted.
-     *
-     * @private
-     */
-    chartRenderer?: ChartRenderer | undefined;
-
-    /**
      * Unique identifier for the component
      *
      * @type {string}
@@ -88,47 +56,14 @@ export interface PptxEditorModel extends ComponentModel{
     documentPath?: string | undefined;
 
     /**
-     * PPTX document binary content (deferred to TASK-1016)
+     * PPTX document binary content as an ArrayBuffer.
+     *
+     * Can be set at construction or dynamically to load a presentation.
      *
      * @type {ArrayBuffer}
+     * @default undefined
      */
     documentContent?: ArrayBuffer | undefined;
-
-    /**
-     * Maximum ZIP entries accepted from one presentation.
-     *
-     * @default 10000
-     *
-     * @private
-     */
-    maxZipEntries?: number;
-
-    /**
-     * Maximum total declared uncompressed package bytes.
-     *
-     * @default 1073741824
-     *
-     * @private
-     */
-    maxUncompressedBytes?: number;
-
-    /**
-     * Maximum declared uncompressed bytes for one package part.
-     *
-     * @default 268435456
-     *
-     * @private
-     */
-    maxSinglePartBytes?: number;
-
-    /**
-     * Maximum uncompressed-to-compressed ratio for one package part.
-     *
-     * @default 200
-     *
-     * @private
-     */
-    maxCompressionRatio?: number;
 
     /**
      * Presentation file name used for downloads and the ribbon file information.
@@ -169,6 +104,23 @@ export interface PptxEditorModel extends ComponentModel{
     enableCopy?: boolean;
 
     /**
+     * Enables editing of the presentation. Editing is on by default; set this to `false` for a view-only editor.
+     *
+     * Editing is active only when the `Editor` module is injected
+     * (`PptxEditor.Inject(Editor)`) **and** this property is `true`. While it
+     * is `false` no editing overlay, hit surface or input proxy exists, editing
+     * shortcuts, drag, paste and programmatic editing methods do nothing (the
+     * methods return a failure result and log a warning), and read-only text
+     * selection and copy still follow {@link enableCopy}. Setting it to `false`
+     * at runtime ends any active edit and disposes the editing scope; the
+     * loaded document is kept.
+     *
+     * @type {boolean}
+     * @default true
+     */
+    enableEditor?: boolean;
+
+    /**
      * Enables the injectable ThumbnailView feature at runtime.
      *
      * The left thumbnail panel renders only when the `ThumbnailView` module
@@ -180,6 +132,19 @@ export interface PptxEditorModel extends ComponentModel{
      * @default true
      */
     enableThumbnail?: boolean;
+
+    /**
+     * Enables reordering slides from the thumbnail pane by drag and drop or by
+     * Ctrl/Cmd+Shift+arrow, Home and End keys.
+     *
+     * When `false`, thumbnails can still be selected, navigated and used for
+     * Delete and the context menu, but no slide is moved from the thumbnail
+     * pane. A drag in progress is cancelled when the value changes to `false`.
+     *
+     * @type {boolean}
+     * @default true
+     */
+    enableSlideDragAndDrop?: boolean;
 
     /**
      * Enables the injectable Toolbar feature at runtime.
@@ -320,26 +285,6 @@ export interface PptxEditorModel extends ComponentModel{
     theme?: ThemeVariant | string;
 
     /**
-     * Component loading state (read-only)
-     *
-     * @type {boolean}
-     * @default false
-     *
-     * @private
-     */
-    isLoading?: boolean;
-
-    /**
-     * Component ready state (read-only)
-     *
-     * @type {boolean}
-     * @default false
-     *
-     * @private
-     */
-    isReady?: boolean;
-
-    /**
      * ARIA label for screen readers
      *
      * @type {string}
@@ -409,6 +354,13 @@ export interface PptxEditorModel extends ComponentModel{
      * @event loadFailed
      */
     loadFailed?: EmitType<LoadFailedEventArgs>;
+
+    /**
+     * Emitted after an edit, undo or redo with the new undo/redo availability.
+     * @returns {void} result
+     * @event historyChange
+     */
+    historyChange?: EmitType<HistoryChangeEventArgs>;
 
     /**
      * Emitted when slide content uses a placeholder or documented fallback.
@@ -494,6 +446,8 @@ export interface PptxEditorModel extends ComponentModel{
      * Emitted when the notes shown for the active slide were (re)loaded.
      * @event currentSlideNotesChanged
      * @returns {void} result
+     * @internal
+     * @private
      */
     currentSlideNotesChanged?: EmitType<CurrentSlideNotesChangedEventArgs>;
 
@@ -501,6 +455,8 @@ export interface PptxEditorModel extends ComponentModel{
      * Emitted when the active slide changes.
      * @event currentSlideChanged
      * @returns {void} result
+     * @internal
+     * @private
      */
     currentSlideChanged?: EmitType<CurrentSlideChangedEventArgs>;
 

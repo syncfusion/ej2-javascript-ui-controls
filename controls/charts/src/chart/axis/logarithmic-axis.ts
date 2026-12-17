@@ -40,6 +40,8 @@ export class Logarithmic extends Double {
 
         this.calculateVisibleRange(size, axis);
 
+        axis.resolveBreaks(this.chart);
+
         this.calculateVisibleLabels(axis, this.chart);
     }
     /**

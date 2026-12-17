@@ -39,3 +39,4 @@ export * from './renderer/dom-virtual-content-renderer';
 export * from './renderer/group-lazy-load-renderer';
 export * from './renderer/responsive-dialog-renderer';
 export * from './renderer/edit-cell-base';
+export * from './renderer/sticky-group-renderer';

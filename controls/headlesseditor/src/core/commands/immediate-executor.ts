@@ -15,7 +15,7 @@
  * visible outside this file.
  */
 import { ExecutionTarget } from './executor';
-import { CommandContext, EditorState, EditorTransaction } from './types';
+import { CommandContext, EditorRef, EditorState, EditorTransaction } from './types';
 import { IntegrationManager } from '../../pm/integration/integration-manager';
 import {
     buildEditorState,
@@ -34,9 +34,11 @@ import { PMEditorState } from '../../pm/pm-guard';
  */
 export class ImmediateExecutor implements ExecutionTarget {
     private readonly integration: IntegrationManager;
+    private readonly editor: EditorRef | null;
 
-    constructor(integration: IntegrationManager) {
+    constructor(integration: IntegrationManager, editor?: EditorRef) {
         this.integration = integration;
+        this.editor = editor ?? null;
     }
 
     public buildContext(): CommandContext {
@@ -47,7 +49,7 @@ export class ImmediateExecutor implements ExecutionTarget {
             editorState,
             selection: editorState.selection,
             document: editorState.document,
-            editor: { commandRegistry: null }, // wired in Editor.create()
+            editor: this.editor ?? { commandRegistry: null },
             dispatch: (): void => {
                 // placeholder — CommandExecutor's recorder overrides this via spread
             },
@@ -56,9 +58,10 @@ export class ImmediateExecutor implements ExecutionTarget {
         return ctx;
     }
 
-    public onDispatched(transaction: EditorTransaction): void {
+    public onDispatched(transaction: EditorTransaction): boolean {
         // Single commit gate: called by CommandExecutor after recorder captures the transaction.
-        this.integration.dispatch(unwrapTransaction(transaction));
+        // False when a plugin filter rejected the document change.
+        return this.integration.dispatch(unwrapTransaction(transaction));
     }
 }
 
@@ -74,9 +77,11 @@ export class ImmediateExecutor implements ExecutionTarget {
  */
 export class DryRunExecutor implements ExecutionTarget {
     private readonly integration: IntegrationManager;
+    private readonly editor: EditorRef | null;
 
-    constructor(integration: IntegrationManager) {
+    constructor(integration: IntegrationManager, editor?: EditorRef) {
         this.integration = integration;
+        this.editor = editor ?? null;
     }
 
     public buildContext(): CommandContext {
@@ -87,7 +92,8 @@ export class DryRunExecutor implements ExecutionTarget {
             editorState,
             selection: editorState.selection,
             document: editorState.document,
-            editor: { commandRegistry: null },
+            editor: this.editor ?? { commandRegistry: null },
+            dryRun: true,
             dispatch: (): void => {
                 // intentional no-op — dry run never mutates state
             },
@@ -96,7 +102,8 @@ export class DryRunExecutor implements ExecutionTarget {
         return ctx;
     }
 
-    public onDispatched(): void {
+    public onDispatched(): boolean {
         // no-op — dry run dispatches nothing
+        return true;
     }
 }

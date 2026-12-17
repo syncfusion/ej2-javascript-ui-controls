@@ -7,6 +7,8 @@ import { DataSourceCollector } from './data-source-collector';
 import { ColumnBuilder, ColumnDefinition } from './column-builder';
 import { AccordionWrapper } from './custom-accordion';
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 /** @private */
 export interface ConditionDataEditorOptions {
     host: HTMLElement;
@@ -96,7 +98,10 @@ export class ConditionDataEditor {
         this.collapsedRuleIds = new Set<number>(this.rules.map((r: InternalRule) => r.ruleId));
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public render(): void {
         if (this.destroyed) { return; }
         this.editors = [];
@@ -129,7 +134,10 @@ export class ConditionDataEditor {
         addBtnEl.addEventListener('click', () => this.handleAddRule());
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc, jsdoc/require-returns
+    /**
+     * @private
+     */
     public getRules(): ConditionalDataRule[] {
         return this.rules
             .filter((r: InternalRule) => this.isRuleValid(r))
@@ -141,7 +149,10 @@ export class ConditionDataEditor {
             } as ConditionalDataRule));
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public destroy(): void {
         if (this.destroyed) { return; }
         this.destroyed = true;
@@ -242,8 +253,8 @@ export class ConditionDataEditor {
             header.setAttribute('aria-expanded', 'false');
         }
 
-        const headerClickHandler = () => this.toggleRuleCollapse(idx);
-        const headerKeydownHandler = (e: KeyboardEvent) => {
+        const headerClickHandler: any = () => this.toggleRuleCollapse(idx);
+        const headerKeydownHandler: any = (e: KeyboardEvent) => {
             if (e.key === 'Enter') {
                 e.preventDefault();
                 this.toggleRuleCollapse(idx);
@@ -324,6 +335,7 @@ export class ConditionDataEditor {
         const colHost: HTMLElement = createElement('div');
         colSection.appendChild(colHost);
 
+        const namedValue: string = this.componentForEdit ? this.componentForEdit.name : '';
         const columnBuilder: ColumnBuilder = new ColumnBuilder({
             host: colHost,
             columns: (rule.columns || []) as any,
@@ -333,7 +345,7 @@ export class ConditionDataEditor {
             isConditionData: true,
             onChange: (cols: ColumnDefinition[]) => this.handleColumnsChange(idx, cols),
             formSchema: this.formSchema,
-            name: this.componentForEdit.name
+            name: namedValue
         });
         columnBuilder.render();
 

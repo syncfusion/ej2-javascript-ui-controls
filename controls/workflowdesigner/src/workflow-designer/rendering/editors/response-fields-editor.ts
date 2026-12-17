@@ -21,7 +21,7 @@ import { EditorComponents } from './editor-components';
 import { LocaleContext } from '../../localization/locale-context';
 
 /**
- * Field shape aligned with AiResponseFieldSpec / AIStepProps.responseFields.
+ * Field shape aligned with AiResponseFieldSpec and the AI step `responseFields` prop.
  *
  * @private
  */

@@ -1,25 +1,38 @@
+import { IAnnotationBoundsContract } from './annotation-contracts';
+import { setSerializedMember } from './annotation-contracts';
 import { AnnotationType, FontStyle, LineHeadStyle } from './../base/types';
 import { FreeTextSettings, CalloutSettings } from './../pdfviewer';
 import {
-    PdfViewer, PdfViewerBase, IPageAnnotations, IPoint, AnnotationType as AnnotType, ICommentsCollection,
-    IReviewCollection, AllowedInteraction, ISize, AnnotationsInternal, AnnotationBaseSettings,
+    PdfViewer, PdfViewerBase, IPageAnnotations, IPoint, AnnotationType as AnnotType, PdfComment,
+    PdfReview, AllowedInteraction, ISize, AnnotationsInternal, AnnotationBaseSettings,
     AnnotBoundsRect, AnnotationsBase, AnnotBoundsBase, IRect, IBounds,
-    IAnnotation
+    IAnnotationItem,
+    IRectangle,
+    IMeasureShapeAnnotation,
+    AnnotFontBase,
+    IPointBase,
+    FreeTextAnnotationBase,
+    AnnotBounds,
+    AnnotPoint,
+    FontBase,
+    AnnotColor,
+    PopupAnnotationBase
 } from '../index';
 import { Browser, isBlazor, isNullOrUndefined, SanitizeHtmlHelper  } from '@syncfusion/ej2-base';
 import { PointModel } from './../ej2-drawings/index';
 import { PdfAnnotationBase } from '../drawing/pdf-annotation';
-import { PdfAnnotationBaseModel, PdfFontModel } from '../drawing/pdf-annotation-model';
+import { PdfAnnotationBaseModel, PdfFontModel, PdfBoundsModel } from '../drawing/pdf-annotation-model';
 import { AnnotationSelectorSettingsModel, AnnotationSettingsModel, FreeTextSettingsModel, CalloutSettingsModel } from '../pdfviewer-model';
 import { cloneObject } from '../drawing/drawing-util';
 import { resolveAppearanceImage } from './appearance-util';
 import { AnnotationStatus } from '../base/pdfviewer-utlis';
+import { PdfAnnotationBorder } from '@syncfusion/ej2-pdf';
 
 /**
  * @hidden
  */
-export interface IFreeTextAnnotation extends IAnnotation {
-    bounds: any;
+export interface IFreeTextAnnotation extends IAnnotationItem {
+    bounds: IRectangle | IRect;
     thickness: number
     borderStyle?: string
     borderDashArray?: number[]
@@ -32,18 +45,16 @@ export interface IFreeTextAnnotation extends IAnnotation {
     fontSize: number
     fontFamily: string
     textAlign: string
-    font: any;
+    font: PdfFontModel;
     isReadonly: boolean
-    allowedInteractions?: AllowedInteraction[]
     pageIndex: number
-    customData: object
-    isPrint: boolean
     pageRotation?: number
     notes?: string
     annotationAddMode?: string
     isAddAnnotationProgrammatically?: boolean
     isTransparentSet?: boolean
     previousFontSize?: number
+    layer?: string;
     hasPdfAppearance?: boolean;
     templateAppearanceImage?: HTMLImageElement;
     templateAppearanceId?: string
@@ -57,7 +68,38 @@ export interface IFreeTextAnnotation extends IAnnotation {
      * Present only when this Free Text is rendered as a Callout. Arrowhead at origin.
      */
     lineEndingStyle?: LineHeadStyle;
-    cloudIntensity?: number
+    cloudIntensity?: number;
+    content?: string;
+    fontStyle?: string;
+    isLock?: boolean;
+    freeTextAnnotationType?: string;
+    rectangleDifference?: number;
+    padding?: number[];
+    isAddAnnotationProgramatically?: boolean
+    pageNumber?: number;
+    annotationSubType?: string;
+}
+
+/**
+ *
+ * @hidden
+ */
+export interface IFreeTextEj2Instance {
+    enableHtmlSanitizer?: boolean;
+    enableHtmlParse?: boolean;
+    value?: string;
+    dataBind(): void;
+}
+
+/**
+ * Represents a DOM element that carries Syncfusion component instances.
+ *
+ * @hidden
+ */
+export interface IFreeTextEj2Element extends HTMLElement {
+    // eslint-disable-next-line camelcase
+    ej2_instances?: IFreeTextEj2Instance[];
+    childNodes: NodeListOf<IFreeTextEj2Element>;
 }
 
 /**
@@ -109,7 +151,7 @@ export class FreeTextAnnotation {
     /**
      * @private
      */
-    public inputBoxElement: any;
+    public inputBoxElement: HTMLTextAreaElement;
     /**
      * @private
      */
@@ -185,7 +227,7 @@ export class FreeTextAnnotation {
     /**
      * @private
      */
-    public freeTextPageNumbers: any = [];
+    public freeTextPageNumbers: number[] | null = [];
     /**
      * @private
      */
@@ -227,8 +269,8 @@ export class FreeTextAnnotation {
     private inputBoxValue: string;
     private freetextHeight: number = 0;
     private freetextWidth: number = 0;
-    private inputBoxHeight: any = 0;
-    private inputBoxWidth: any = 0;
+    private inputBoxHeight: string = '';
+    private inputBoxWidth: string = '';
     private wrapperOffsetX: number = 0;
     private wrapperOffsetY: number = 0;
     private prevFontsize: number = 16;
@@ -242,7 +284,11 @@ export class FreeTextAnnotation {
     /**
      * @private
      */
-    public currentPosition: any = [];
+    public currentPosition: PdfBoundsModel | number[] | null = [];
+    /**
+     * @private
+     */
+    public layer: string = '';
 
     constructor(pdfviewer: PdfViewer, pdfViewerBase: PdfViewerBase) {
         this.pdfViewer = pdfviewer;
@@ -250,8 +296,8 @@ export class FreeTextAnnotation {
         this.updateTextProperties();
         this.inputBoxElement = document.createElement('textarea');
         this.inputBoxElement.style.position = 'absolute';
-        this.inputBoxElement.style.Width = this.defautWidth;
-        this.inputBoxElement.style.Height = this.defaultHeight;
+        this.inputBoxElement.style.width = this.defautWidth + 'px';
+        this.inputBoxElement.style.height = this.defaultHeight + 'px';
         this.inputBoxElement.style.zIndex = '5';
         this.inputBoxElement.style.fontSize = this.fontSize + 'px';
         this.inputBoxElement.className = 'free-text-input';
@@ -279,11 +325,11 @@ export class FreeTextAnnotation {
     }
 
     /**
-     * @param {any} fontStyle - Refers the fontstyle
+     * @param {FontStyle[]} fontStyle - Refers the fontstyle
      * @private
      * @returns {void}
      */
-    public updateTextProperties(fontStyle?: any): void {
+    public updateTextProperties(fontStyle?: FontStyle[]): void {
         const freeTextSettings: FreeTextSettingsModel = this.pdfViewer.freeTextSettings;
         const annotationSettings: AnnotationSettingsModel = this.pdfViewer.annotationSettings;
         if (freeTextSettings.minHeight || freeTextSettings.minWidth || freeTextSettings.maxHeight || freeTextSettings.maxWidth) {
@@ -371,7 +417,7 @@ export class FreeTextAnnotation {
     }
 
     /**
-     * @param {any} shapeAnnotations - It describes about the shape annotations
+     * @param {FreeTextAnnotationBase[]} shapeAnnotations - It describes about the shape annotations
      * @param {number} pageNumber - It describes about the page number value
      * @param {boolean} isImportAction - It ensures whether the isImportAction is true or not
      * @param {boolean} isAnnotOrderAction - It ensures whether the isAnnotOrderAction is true or not
@@ -379,7 +425,7 @@ export class FreeTextAnnotation {
      * @private
      * @returns {void}
      */
-    public renderFreeTextAnnotations(shapeAnnotations: any, pageNumber: number,
+    public renderFreeTextAnnotations(shapeAnnotations: FreeTextAnnotationBase[], pageNumber: number,
                                      isImportAction?: boolean, isAnnotOrderAction?: boolean, isLastAnnot?: boolean): void {
         let isFreeTextAdded: boolean = false;
         if (!isImportAction) {
@@ -394,8 +440,8 @@ export class FreeTextAnnotation {
             if (shapeAnnotations.length >= 1) {
                 this.freeTextPageNumbers.push(pageNumber);
                 for (let i: number = 0; i < shapeAnnotations.length; i++) {
-                    const annotation: any = shapeAnnotations[parseInt(i.toString(), 10)];
-                    annotation.annotationAddMode = this.pdfViewer.annotationModule.
+                    const annotation: FreeTextAnnotationBase = shapeAnnotations[parseInt(i.toString(), 10)];
+                    (annotation as PdfAnnotationBaseModel).annotationAddMode = this.pdfViewer.annotationModule.
                         findAnnotationMode(annotation, pageNumber, annotation.AnnotType);
                     if (annotation.AnnotType) {
                         let vertexPoints: IPoint[] = null;
@@ -403,11 +449,11 @@ export class FreeTextAnnotation {
                             vertexPoints = [];
                             for (let j: number = 0; j < annotation.CalloutLines.length; j++) {
                                 const point: IPoint = {
-                                    x: annotation.CalloutLines[parseInt(j.toString(), 10)].x ?
-                                        annotation.CalloutLines[parseInt(j.toString(), 10)].x :
+                                    x: (annotation.CalloutLines[parseInt(j.toString(), 10)] as PdfBoundsModel).x ?
+                                        (annotation.CalloutLines[parseInt(j.toString(), 10)] as PdfBoundsModel).x :
                                         annotation.CalloutLines[parseInt(j.toString(), 10)].X,
-                                    y: annotation.CalloutLines[parseInt(j.toString(), 10)].y ?
-                                        annotation.CalloutLines[parseInt(j.toString(), 10)].y :
+                                    y: (annotation.CalloutLines[parseInt(j.toString(), 10)] as PdfBoundsModel).y ?
+                                        (annotation.CalloutLines[parseInt(j.toString(), 10)] as PdfBoundsModel).y :
                                         annotation.CalloutLines[parseInt(j.toString(), 10)].Y
                                 };
                                 vertexPoints.push(point);
@@ -433,16 +479,18 @@ export class FreeTextAnnotation {
                         } else {
                             paddingValue = 0;
                         }
+                        const annotationBounds: IAnnotationBoundsContract = annotation.Bounds;
                         let annotationBoundsX: number = !isNullOrUndefined((annotation.Bounds as AnnotBoundsBase).X) ?
-                            (annotation.Bounds as AnnotBoundsBase).X - paddingValue : (annotation.Bounds as IRect).x;
+                            (annotation.Bounds as AnnotBoundsBase).X - paddingValue : annotationBounds.x;
                         let annotationBoundsY: number = !isNullOrUndefined((annotation.Bounds as AnnotBoundsBase).Y) ?
-                            (annotation.Bounds as AnnotBoundsBase).Y - paddingValue : (annotation.Bounds as IRect).y;
+                            (annotation.Bounds as AnnotBoundsBase).Y - paddingValue : annotationBounds.y;
                         let width: number = (annotation.Bounds as AnnotBoundsBase).Width ?
-                            (annotation.Bounds as AnnotBoundsBase).Width : (annotation.Bounds as IRect).width;
+                            (annotation.Bounds as AnnotBoundsBase).Width : annotationBounds.width;
                         let height: number = (annotation.Bounds as AnnotBoundsBase).Height ?
-                            (annotation.Bounds as AnnotBoundsBase).Height : (annotation.Bounds as IRect).height;
-                        const isAddedProgramatically: boolean = annotation.isAddAnnotationProgramatically ?
-                            annotation.isAddAnnotationProgramatically : false;
+                            (annotation.Bounds as AnnotBoundsBase).Height : annotationBounds.height;
+                        const freeTextAnnotation: FreeTextAnnotationBase = annotation;
+                        const isAddedProgramatically: boolean = freeTextAnnotation.isAddAnnotationProgramatically ?
+                            freeTextAnnotation.isAddAnnotationProgramatically : false;
                         const rotateValue: number = this.getRotationValue(pageNumber, isAddedProgramatically);
                         const pageRotate:  number = annotation.PageRotation;
                         if (Math.sign(annotation.Rotate) === 1) {
@@ -537,8 +585,11 @@ export class FreeTextAnnotation {
                             annotationBoundsX = (annotationBoundsX - (width / 2)) + (height / 2);
                             annotationBoundsY = (annotationBoundsY) + (width / 2 - height / 2);
                         }
-                        annotation.allowedInteractions = annotation.AllowedInteractions ? annotation.AllowedInteractions :
-                            this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation) as AllowedInteraction[];
+                        (annotation as PdfAnnotationBaseModel).allowedInteractions =
+                            annotation.AllowedInteractions as AllowedInteraction[] ?
+                                annotation.AllowedInteractions as AllowedInteraction[] :
+                                this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(
+                                    annotation as PdfAnnotationBaseModel) as AllowedInteraction[];
                         if (!isNullOrUndefined(annotation) && annotation.MarkupText && annotation.MarkupText.includes('\n')) {
                             const noOfLines: number = annotation.MarkupText.split('\n').length;
                             const newHeight: number = noOfLines * annotation.FontSize * this.lineGap;
@@ -569,12 +620,12 @@ export class FreeTextAnnotation {
                             pageIndex: pageNumber, opacity: annotation.Opacity, fontColor: annotation.FontColor,
                             fontSize: annotation.FontSize, pageRotation: rotateValue, vertexPoints: vertexPoints,
                             calloutLines: vertexPoints,
-                            lineHeadStart: annotation.lineEndingStyle ? annotation.lineEndingStyle : 'Open',
+                            lineHeadStart: annotation.LineEndingStyle ? annotation.LineEndingStyle : 'Open',
                             sourceDecoraterShapes: this.pdfViewer.annotation.getArrowType(
-                                annotation.lineEndingStyle ? annotation.lineEndingStyle : 'Open'),
+                                annotation.LineEndingStyle ? annotation.LineEndingStyle : 'Open'),
                             fontFamily: annotation.FontFamily, notes: annotation.MarkupText, textAlign: annotation.TextAlign,
-                            comments: this.pdfViewer.annotationModule.getAnnotationComments(annotation.Comments,
-                                                                                            annotation, annotation.Author),
+                            comments: this.pdfViewer.annotationModule.getAnnotationComments(
+                                annotation.Comments, annotation, annotation.Author),
                             review: {
                                 state: annotation.State, stateModel: annotation.StateModel,
                                 modifiedDate: annotation.ModifiedDate, author: annotation.Author
@@ -585,14 +636,15 @@ export class FreeTextAnnotation {
                             },
                             annotationSelectorSettings: this.getSettings(annotation), annotationSettings: annotation.AnnotationSettings,
                             customData: this.pdfViewer.annotation.getCustomData(annotation),
-                            annotationAddMode: annotation.annotationAddMode, allowedInteractions: annotation.allowedInteractions,
+                            annotationAddMode: (annotation as PdfAnnotationBaseModel).annotationAddMode,
+                            allowedInteractions: (annotation as PdfAnnotationBaseModel).allowedInteractions,
                             isPrint: annotation.IsPrint, isCommentLock: annotation.IsCommentLock, isReadonly: annotation.IsReadonly,
                             isAddAnnotationProgrammatically: isAddedProgramatically, isTransparentSet: annotation.IsTransparentSet,
                             status: !isNullOrUndefined(annotation.Status) ? annotation.Status : status,
                             borderDashArray: this.pdfViewer.annotation.getBorderDashArray(annotation.BorderDashArray),
                             hasPdfAppearance: annotation.hasPdfAppearance, templateAppearanceImage: annotation.templateAppearanceImage,
                             templateAppearanceId: annotation.templateAppearanceId,
-                            isAppearanceStale: annotation.isAppearanceStale
+                            isAppearanceStale: annotation.isAppearanceStale, layer: annotation.Layer
                         };
                         const annotObject: IFreeTextAnnotation = {
                             author: annotation.Author, annotationIndex: annotation.AnnotationIndex, modifiedDate: annotation.ModifiedDate, subject: annotation.Subject, id: 'freetext' + this.inputBoxCount,
@@ -605,23 +657,24 @@ export class FreeTextAnnotation {
                             }, annotName: annotation.AnnotName, shapeAnnotationType: 'FreeText',
                             pageIndex: pageNumber, opacity: annotation.Opacity, fontColor: annotation.FontColor,
                             fontSize: annotation.FontSize, pageRotation: rotateValue,
-                            calloutLines: vertexPoints, lineEndingStyle: annotation.lineEndingStyle ? annotation.lineEndingStyle : 'Open',
+                            calloutLines: vertexPoints, lineEndingStyle: annotation.LineEndingStyle ? annotation.LineEndingStyle as LineHeadStyle : 'Open',
                             fontFamily: annotation.FontFamily, notes: annotation.MarkupText, textAlign: annotation.TextAlign,
-                            comments: this.pdfViewer.annotationModule.getAnnotationComments(annotation.Comments,
-                                                                                            annotation, annotation.Author),
+                            comments: this.pdfViewer.annotationModule.getAnnotationComments(
+                                annotation.Comments, annotation, annotation.Author),
                             review: { state: annotation.State, stateModel: annotation.StateModel,
                                 modifiedDate: annotation.ModifiedDate, author: annotation.Author },
                             font: { isBold: annotation.Font.Bold, isItalic: annotation.Font.Italic,
                                 isStrikeout: annotation.Font.Strikeout, isUnderline: annotation.Font.Underline },
                             annotationSelectorSettings: this.getSettings(annotation), annotationSettings: annotation.AnnotationSettings,
                             customData: this.pdfViewer.annotation.getCustomData(annotation),
-                            annotationAddMode: annotation.annotationAddMode, allowedInteractions: annotation.allowedInteractions,
+                            annotationAddMode: (annotation as PdfAnnotationBaseModel).annotationAddMode,
+                            allowedInteractions: (annotation as PdfAnnotationBaseModel).allowedInteractions,
                             isPrint: annotation.IsPrint, isCommentLock: annotation.IsCommentLock, isReadonly: annotation.IsReadonly,
                             isAddAnnotationProgrammatically: isAddedProgramatically, isTransparentSet: annotation.IsTransparentSet,
                             originalName: annotation.OriginalName ? annotation.OriginalName : null,
                             status: !isNullOrUndefined(annotation.Status) ? annotation.Status : status,
                             borderDashArray: this.pdfViewer.annotation.getBorderDashArray(annotation.BorderDashArray),
-                            borderStyle: annotation.BorderStyle, cloudIntensity: annotation.CloudIntensity,
+                            borderStyle: annotation.BorderStyle, cloudIntensity: annotation.CloudIntensity, layer: annotation.Layer,
                             hasPdfAppearance: annotation.hasPdfAppearance, templateAppearanceImage: annotation.templateAppearanceImage,
                             templateAppearanceId: annotation.templateAppearanceId,
                             isAppearanceStale: annotation.isAppearanceStale
@@ -639,7 +692,7 @@ export class FreeTextAnnotation {
                         // JSON round trip of the annotation collection. Capture the existing entry
                         // before the add replaces it, then restore the image from the serialized
                         // data URL so that the print and download paths paint the same appearance.
-                        const previousAnnot: any = (this.pdfViewer.nameTable as any)[annot.id];
+                        const previousAnnot: PdfAnnotationBaseModel = (this.pdfViewer.nameTable)[annot.id];
                         const addedAnnot: PdfAnnotationBaseModel = this.pdfViewer.add(annot as PdfAnnotationBase);
                         if (isImportAction) {
                             this.pdfViewer.annotationModule.skipAppearanceForImport(annotObject.annotName);
@@ -689,7 +742,9 @@ export class FreeTextAnnotation {
                         if (this.isAddAnnotationProgramatically) {
                             const settings: AnnotationBaseSettings = {
                                 opacity: annot.opacity, borderColor: annot.strokeColor, borderWidth: annot.thickness,
-                                author: annotation.author, subject: annotation.subject, modifiedDate: annotation.modifiedDate,
+                                author: (annotation as PdfAnnotationBaseModel).author,
+                                subject: (annotation as PdfAnnotationBaseModel).subject,
+                                modifiedDate: (annotation as PdfAnnotationBaseModel).modifiedDate,
                                 fillColor: annot.fillColor, fontSize: annot.fontSize, width: annot.bounds.width,
                                 height: annot.bounds.height, fontColor: annot.fontColor, fontFamily: annot.fontFamily,
                                 defaultText: annot.dynamicText, fontStyle: annot.font, textAlignment: annot.textAlign
@@ -699,7 +754,7 @@ export class FreeTextAnnotation {
                         this.inputBoxCount += 1;
                         this.pdfViewer.annotation.freeTextAnnotationModule.isFreeTextValueChange = true;
                         const isNeedToRender: boolean = ((isImportAction && isLastAnnot) || isNullOrUndefined(isImportAction) ||
-                         !isImportAction) ? true : false;
+                            !isImportAction) ? true : false;
                         const zoomFactor: number = this.pdfViewerBase.getZoomFactor();
                         if (annotation.AnnotationIntent && annotation.AnnotationIntent !== 'None') {
                             let computedPad: number = 0;
@@ -729,11 +784,11 @@ export class FreeTextAnnotation {
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {FreeTextAnnotationBase} annotation - It describes about the annotation
      * @private
      * @returns {AnnotationSelectorSettingsModel} - AnnotationSelectorSettingsModel
      */
-    public getSettings(annotation: AnnotationsBase): AnnotationSelectorSettingsModel {
+    public getSettings(annotation: FreeTextAnnotationBase): AnnotationSelectorSettingsModel {
         let selector: AnnotationSelectorSettingsModel = this.pdfViewer.annotationSelectorSettings;
         if (annotation.AnnotationSelectorSettings) {
             selector = typeof(annotation.AnnotationSelectorSettings) === 'string' ? JSON.parse(annotation.AnnotationSelectorSettings) : annotation.AnnotationSelectorSettings;
@@ -776,13 +831,17 @@ export class FreeTextAnnotation {
     /**
      * @param {string} property - It describes about the property name
      * @param {number} pageNumber - It describes about the page number value
-     * @param {any} annotationBase - It describes about the annotation base
+     * @param {PdfAnnotationBaseModel} annotationBase - It describes about the annotation base
      * @param {boolean} isNewAdded - It describes about whether the isNewAdded is true or not
      * @private
      * @returns {IFreeTextAnnotation} - Ifreetextannotation
      */
-    public modifyInCollection(property: string, pageNumber: number, annotationBase: any, isNewAdded?: boolean): IFreeTextAnnotation {
-        if (!isNullOrUndefined(annotationBase.formFieldAnnotationType) && annotationBase.formFieldAnnotationType !== '') {
+    public modifyInCollection(property: string, pageNumber: number,
+                              annotationBase: PdfAnnotationBaseModel, isNewAdded?: boolean): IFreeTextAnnotation {
+        // The runtime value carries an empty string for annotations that are not form fields,
+        // which is outside the declared `FormFieldAnnotationType` union.
+        const formFieldAnnotationType: string = annotationBase.formFieldAnnotationType as string;
+        if (!isNullOrUndefined(formFieldAnnotationType) && formFieldAnnotationType !== '') {
             this.pdfViewer.annotationModule.isFormFieldShape = true;
         }
         else {
@@ -806,7 +865,7 @@ export class FreeTextAnnotation {
                                 bottom: annotationBase.bounds.bottom
                             };
                         }
-                        pageAnnotations[parseInt(i.toString(), 10)].calloutLines = annotationBase.calloutLines;
+                        pageAnnotations[parseInt(i.toString(), 10)].calloutLines = annotationBase.calloutLines as IPoint[];
                         if (annotationBase.hasPdfAppearance) {
                             pageAnnotations[parseInt(i.toString(), 10)].hasPdfAppearance = annotationBase.hasPdfAppearance;
                             pageAnnotations[parseInt(i.toString(), 10)].isAppearanceStale = annotationBase.isAppearanceStale;
@@ -814,7 +873,10 @@ export class FreeTextAnnotation {
                             pageAnnotations[parseInt(i.toString(), 10)].templateAppearanceId = annotationBase.templateAppearanceId;
                         }
                     } else if (property === 'fill') {
-                        pageAnnotations[parseInt(i.toString(), 10)].fillColor = annotationBase.wrapper.children[0].style.fill;
+                        const annotation: IFreeTextAnnotation = pageAnnotations[parseInt(i.toString(), 10)];
+                        const fillStyle: string = annotationBase.wrapper.children[0].style.fill;
+                        annotation.fillColor = fillStyle;
+                        annotation.isTransparentSet = isNullOrUndefined(fillStyle) || fillStyle === 'none' || fillStyle === 'transparent';
                     } else if (property === 'stroke') {
                         pageAnnotations[parseInt(i.toString(), 10)].strokeColor = annotationBase.wrapper.children[0].style.strokeColor;
                     } else if (property === 'opacity') {
@@ -852,23 +914,24 @@ export class FreeTextAnnotation {
                     } else if (property === 'textAlign') {
                         pageAnnotations[parseInt(i.toString(), 10)].textAlign = annotationBase.textAlign;
                     } else if (property === 'startArrow') {
-                        pageAnnotations[parseInt(i.toString(), 10)].lineEndingStyle = annotationBase.lineHeadStart;
-                        pageAnnotations[parseInt(i.toString(), 10)].borderDashArray =
-                         annotationBase.wrapper.children[0].style.strokeDashArray;
+                        pageAnnotations[parseInt(i.toString(), 10)].lineEndingStyle = annotationBase.lineHeadStart as LineHeadStyle;
+                        pageAnnotations[parseInt(i.toString(), 10)].borderDashArray = annotationBase.borderDashArray as number[];
                     } else if (property === 'borderStyle') {
                         pageAnnotations[parseInt(i.toString(), 10)].borderStyle = annotationBase.borderStyle;
-                        pageAnnotations[parseInt(i.toString(), 10)].borderDashArray = annotationBase.borderDashArray;
+                        pageAnnotations[parseInt(i.toString(), 10)].borderDashArray = annotationBase.borderDashArray as number[];
                     } else if (property === 'cloudIntensity') {
                         pageAnnotations[parseInt(i.toString(), 10)].cloudIntensity = annotationBase.cloudIntensity;
+                    } else if (property === 'calloutLines') {
+                        pageAnnotations[parseInt(i.toString(), 10)].calloutLines = annotationBase.calloutLines as IPoint[];
                     }
-                    if (property === 'fill' || property === 'stroke' || property === 'opacity' || property === 'thickness' || property === 'dynamicText' || property === 'fontColor' || property === 'fontSize' || property === 'fontFamily' || property === 'textPropertiesChange' || property === 'textAlign') {
+                    if (property === 'fill' || property === 'stroke' || property === 'opacity' || property === 'thickness' || property === 'dynamicText' || property === 'fontColor' || property === 'fontSize' || property === 'fontFamily' || property === 'textPropertiesChange' || property === 'textAlign' || property === 'borderStyle') {
                         this.pdfViewer.annotationModule.invalidateAppearanceImage(annotationBase);
                         this.pdfViewer.annotationModule.invalidateAppearanceImage(pageAnnotations[parseInt(i.toString(), 10)]);
                         this.pdfViewer.drawing.refreshCanvasDiagramLayer(null, pageNumber);
-                        const drawingObject: any = this.pdfViewer.nameTable[annotationBase.id];
+                        const drawingObject: PdfAnnotationBaseModel = this.pdfViewer.nameTable[annotationBase.id];
                         if (drawingObject) {
-                            drawingObject.isAppearanceStale = true;
                             drawingObject.templateAppearanceImage = null;
+                            this.pdfViewer.annotationModule.invalidateAppearanceImage(drawingObject);
                         }
                     }
                     if (this.pdfViewerBase.isBounds) {
@@ -922,7 +985,8 @@ export class FreeTextAnnotation {
      */
     public saveFreeTextAnnotations(): string {
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_freetext');
-        const annotations: Array<any> = [];
+        // One list of free text annotations per page.
+        const annotations: IFreeTextAnnotation[][] = [];
         for (let j: number = 0; j < this.pdfViewerBase.pageCount; j++) {
             annotations[parseInt(j.toString(), 10)] = [];
         }
@@ -940,14 +1004,16 @@ export class FreeTextAnnotation {
                             continue;
                         }
                         this.pdfViewer.annotationModule.updateModifiedDate(pageAnnotationObject.annotations[parseInt(z.toString(), 10)]);
-                        pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds =
-                         this.getBoundsBasedOnRotation(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds,
-                                                       pageAnnotationObject.annotations[parseInt(z.toString(), 10)].rotateAngle,
+                        const freeTextAnnotation: IFreeTextAnnotation =
+                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)] as IFreeTextAnnotation;
+                        freeTextAnnotation.bounds =
+                         this.getBoundsBasedOnRotation(freeTextAnnotation.bounds as AnnotBoundsRect,
+                                                       freeTextAnnotation.rotateAngle,
                                                        pageAnnotationObject.pageIndex,
-                                                       pageAnnotationObject.annotations[parseInt(z.toString(), 10)]);
-                        pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds =
-                         JSON.stringify(this.pdfViewer.annotation.getBounds(pageAnnotationObject.
-                             annotations[parseInt(z.toString(), 10)].bounds, pageAnnotationObject.pageIndex));
+                                                       pageAnnotationObject.annotations[parseInt(z.toString(), 10)] as AnnotationsInternal);
+                        setSerializedMember(freeTextAnnotation, 'bounds',
+                                            JSON.stringify(this.pdfViewer.annotation.getBounds(
+                                                freeTextAnnotation.bounds as IRectangle, pageAnnotationObject.pageIndex)));
                         const strokeColorString: string = pageAnnotationObject.annotations[parseInt(z.toString(), 10)].strokeColor;
                         pageAnnotationObject.annotations[parseInt(z.toString(), 10)].strokeColor =
                          JSON.stringify(this.getRgbCode(strokeColorString));
@@ -957,23 +1023,23 @@ export class FreeTextAnnotation {
                         }
                         pageAnnotationObject.annotations[parseInt(z.toString(), 10)].fillColor =
                          JSON.stringify(this.getRgbCode(fillColorString));
-                        const fontColorString: string = pageAnnotationObject.annotations[parseInt(z.toString(), 10)].fontColor;
-                        pageAnnotationObject.annotations[parseInt(z.toString(), 10)].fontColor =
+                        const fontColorString: string = freeTextAnnotation.fontColor;
+                        freeTextAnnotation.fontColor =
                          JSON.stringify(this.getRgbCode(fontColorString));
-                        pageAnnotationObject.annotations[parseInt(z.toString(), 10)].vertexPoints =
-                         JSON.stringify(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].vertexPoints);
-                        if (pageAnnotationObject.annotations[parseInt(z.toString(), 10)].calloutLines) {
-                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)].calloutLines =
-                                JSON.stringify(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].calloutLines);
+                        const measureShapeAnnotation: IMeasureShapeAnnotation =
+                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)] as IMeasureShapeAnnotation;
+                        setSerializedMember(measureShapeAnnotation, 'vertexPoints', JSON.stringify(measureShapeAnnotation.vertexPoints));
+                        if (freeTextAnnotation.calloutLines) {
+                            setSerializedMember(freeTextAnnotation, 'calloutLines', JSON.stringify(freeTextAnnotation.calloutLines));
                         }
-                        if (pageAnnotationObject.annotations[parseInt(z.toString(), 10)].rectangleDifference !== null) {
-                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)].rectangleDifference =
-                             JSON.stringify(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].rectangleDifference);
+                        if (freeTextAnnotation.rectangleDifference !== null) {
+                            setSerializedMember(freeTextAnnotation, 'rectangleDifference',
+                                                JSON.stringify(freeTextAnnotation.rectangleDifference));
                         }
-                        const thickness: any = pageAnnotationObject.annotations[parseInt(z.toString(), 10)].thickness;
-                        pageAnnotationObject.annotations[parseInt(z.toString(), 10)].padding = this.getPaddingValues(thickness);
+                        const thickness: number = freeTextAnnotation.thickness;
+                        freeTextAnnotation.padding = this.getPaddingValues(thickness);
                     }
-                    newArray = pageAnnotationObject.annotations;
+                    newArray = pageAnnotationObject.annotations as IFreeTextAnnotation[];
                 }
                 annotations[pageAnnotationObject.pageIndex] = newArray;
             }
@@ -1004,7 +1070,8 @@ export class FreeTextAnnotation {
     }
 
     private getBoundsBasedOnRotation(bounds: AnnotBoundsRect, rotateAngle: number, pageIndex: number,
-                                     annotation: AnnotationsInternal, isAddedProgrammatically?: boolean): any {
+                                     annotation: Pick<AnnotationsInternal, 'rotateAngle' | 'pageRotation'>,
+                                     isAddedProgrammatically?: boolean): IRectangle | IRect {
         const rotateValue: number = this.getRotationValue(pageIndex, isAddedProgrammatically);
         const paddingValue: number = 0;
         annotation.rotateAngle = rotateAngle - rotateValue;
@@ -1032,13 +1099,13 @@ export class FreeTextAnnotation {
         }
     }
 
-    private getAnnotations(pageIndex: number, shapeAnnotations: any[]): any[] {
-        let annotationCollection: any[];
+    private getAnnotations(pageIndex: number, shapeAnnotations: IFreeTextAnnotation[]): IFreeTextAnnotation[] {
+        let annotationCollection: IFreeTextAnnotation[];
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_freetext');
         if (storeObject) {
             const index: number = this.pdfViewer.annotationModule.getPageCollection(storeObject, pageIndex);
             if (index != null && storeObject[parseInt(index.toString(), 10)]) {
-                annotationCollection = storeObject[parseInt(index.toString(), 10)].annotations;
+                annotationCollection = storeObject[parseInt(index.toString(), 10)].annotations as IFreeTextAnnotation[];
             } else {
                 annotationCollection = shapeAnnotations;
             }
@@ -1119,7 +1186,8 @@ export class FreeTextAnnotation {
                 const annotationSelectorSettings: AnnotationSelectorSettingsModel =
                 cloneObject(this.pdfViewer.annotationSelectorSettings);
                 this.pdfViewerBase.updateSelector(annotationSelectorSettings, 'FreeText');
-                const annotationSettings: any = this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.freeTextSettings);
+                const annotationSettings: AnnotationSettingsModel =
+                    this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.freeTextSettings);
                 this.author = this.author ? this.author : this.pdfViewer.freeTextSettings.author ? this.pdfViewer.freeTextSettings.author : 'Guest';
                 this.subject = this.subject ? this.subject : this.pdfViewer.freeTextSettings.subject ? this.pdfViewer.freeTextSettings.subject : 'Text Box';
                 this.cloudIntensity = this.cloudIntensity ? this.cloudIntensity : this.pdfViewer.freeTextSettings.cloudIntensity ?
@@ -1166,7 +1234,7 @@ export class FreeTextAnnotation {
                     customData: this.pdfViewer.annotationModule.getData('FreeText'), isPrint: (this.pdfViewer.freeTextSettings && !isNullOrUndefined(this.pdfViewer.freeTextSettings.isPrint)) ? this.pdfViewer.freeTextSettings.isPrint : true,
                     allowedInteractions: allowedInteractions, isReadonly: this.isReadonly, status: AnnotationStatus.NewlyAdded,
                     borderDashArray: this.borderDashArray, borderStyle: borderStyle,
-                    cloudIntensity: this.cloudIntensity
+                    cloudIntensity: this.cloudIntensity, layer: this.layer
                 };
                 if (this.pdfViewer.enableRtl) {
                     annot.textAlign = 'Right';
@@ -1197,7 +1265,7 @@ export class FreeTextAnnotation {
                 }
                 const bounds: AnnotBoundsRect = { left: annot.bounds.x, top: annot.bounds.y, width: annot.bounds.width,
                     height: annot.bounds.height };
-                const settings: any = {
+                const settings: AnnotationBaseSettings = {
                     opacity: annot.opacity, borderColor: annot.strokeColor, borderWidth: annot.thickness,
                     author: annotation.author, subject: annotation.subject, modifiedDate: annotation.modifiedDate,
                     fillColor: annot.fillColor, fontSize: annot.fontSize, width: annot.bounds.width,
@@ -1238,8 +1306,8 @@ export class FreeTextAnnotation {
                 isFontSizeEqual = false;
             }
             this.prevFontsize = this.selectedAnnotation.fontSize;
-            const borderColor: any = this.inputBoxElement.style.borderColor;
-            const background: any = this.inputBoxElement.style.background;
+            const borderColor: string = this.inputBoxElement.style.borderColor;
+            const background: string = this.inputBoxElement.style.background;
             if (this.selectedAnnotation && this.pdfViewer.selectedItems.annotations &&
                 (!isFontSizeEqual || !isFreetextValueEqual || isNewlyAdded)) {
                 const isRotated: boolean = (Math.abs(this.selectedAnnotation.rotateAngle) !== 0 &&
@@ -1263,7 +1331,7 @@ export class FreeTextAnnotation {
                 }
                 this.selectedAnnotation.bounds.width = inputEleWidth;
                 this.selectedAnnotation.bounds.height = inputEleHeight;
-                let lineSpace: any = 0;
+                let lineSpace: number = 0;
                 lineSpace = ((parseFloat(this.inputBoxElement.style.fontSize) / zoomFactor) / (this.defaultFontSize / 2));
                 this.selectedAnnotation.wrapper.children[1].margin.left = 0;
                 this.selectedAnnotation.wrapper.children[1].margin.top = 0;
@@ -1275,7 +1343,7 @@ export class FreeTextAnnotation {
                 this.modifyInCollection('bounds', pageIndex, this.selectedAnnotation, isNewlyAdded);
                 this.pdfViewer.nodePropertyChange(this.selectedAnnotation, { bounds: { width: this.selectedAnnotation.bounds.width,
                     height: this.selectedAnnotation.bounds.height, y: y, x: x } });
-                const commentsDiv: any = document.getElementById(this.selectedAnnotation.annotName);
+                const commentsDiv: IFreeTextEj2Element = document.getElementById(this.selectedAnnotation.annotName) as IFreeTextEj2Element;
                 if (commentsDiv && commentsDiv.childNodes) {
                     const sanitizedString: string = SanitizeHtmlHelper.sanitize(inputValue);
                     if (commentsDiv.childNodes[0].ej2_instances) {
@@ -1317,7 +1385,7 @@ export class FreeTextAnnotation {
                 }
                 this.selectedAnnotation.bounds.width = inputEleWidth;
                 this.selectedAnnotation.bounds.height = inputEleHeight;
-                let lineSpace: any = 0;
+                let lineSpace: number = 0;
                 lineSpace = ((parseFloat(this.inputBoxElement.style.fontSize) / zoomFactor) / (this.defaultFontSize / 2));
                 this.selectedAnnotation.wrapper.children[1].margin.left = 0;
                 this.selectedAnnotation.wrapper.children[1].margin.top = 0;
@@ -1333,7 +1401,7 @@ export class FreeTextAnnotation {
                 this.pdfViewer.nodePropertyChange(this.selectedAnnotation, { bounds: { width: this.selectedAnnotation.bounds.width,
                     height: this.selectedAnnotation.bounds.height, y: y, x: x } });
                 this.pdfViewerBase.isCalloutResizeAnnotation = false;
-                const commentsDiv: any = document.getElementById(this.selectedAnnotation.annotName);
+                const commentsDiv: IFreeTextEj2Element = document.getElementById(this.selectedAnnotation.annotName) as IFreeTextEj2Element;
                 if (commentsDiv && commentsDiv.childNodes) {
                     if (commentsDiv.childNodes[0].ej2_instances) {
                         commentsDiv.childNodes[0].ej2_instances[0].value = inputValue;
@@ -1353,7 +1421,7 @@ export class FreeTextAnnotation {
                 }
             }
             const canvass: HTMLElement = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', pageIndex);
-            this.pdfViewer.renderDrawing(canvass as any, pageIndex);
+            this.pdfViewer.renderDrawing(canvass as HTMLCanvasElement, pageIndex);
             this.inputBoxCount += 1;
         } else {
             this.inputBoxElement.focus();
@@ -1412,7 +1480,7 @@ export class FreeTextAnnotation {
         if (this.isMaximumWidthReached) {
             const previousHeight: number = inuptEleObj.inputBoxElement.getBoundingClientRect().height;
             const zoomFactor: number = inuptEleObj.pdfViewerBase.getZoomFactor();
-            const currentInputHeight: any = parseFloat(inuptEleObj.inputBoxElement.style.height) || inuptEleObj.defaultHeight;
+            const currentInputHeight: number = parseFloat(inuptEleObj.inputBoxElement.style.height) || inuptEleObj.defaultHeight;
             if (!isSize && !inuptEleObj.inputBoxElement.readOnly && zoomFactor >= 1) {
                 inuptEleObj.inputBoxElement.style.height = Math.max(currentInputHeight, inuptEleObj.defaultHeight) + 'px';
             } else {
@@ -1421,7 +1489,7 @@ export class FreeTextAnnotation {
             const currentHeight: number = inuptEleObj.inputBoxElement.getBoundingClientRect().height;
             const difference: number = currentHeight - previousHeight;
             const fontSize: number = parseFloat(inuptEleObj.inputBoxElement.style.fontSize);
-            let inuptEleObjHeight: any;
+            let inuptEleObjHeight: number;
             if (zoomFactor < 1) {
                 inuptEleObjHeight = inuptEleObj.defaultHeight - parseFloat(inuptEleObj.inputBoxElement.style.borderWidth);
             } else {
@@ -1492,22 +1560,22 @@ export class FreeTextAnnotation {
      */
     public autoFitFreeText(xPosition?: number, yPosition?: number): void {
         const pageIndex: number = this.pdfViewerBase.currentPageNumber - 1;
-        const canvas: any = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', pageIndex);
-        const context: any = canvas.getContext('2d');
-        let fontSize: any = this.inputBoxElement.style.fontSize;
+        const canvas: HTMLElement = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', pageIndex);
+        const context: CanvasRenderingContext2D = (canvas as HTMLCanvasElement).getContext('2d');
+        const fontSize: string = this.inputBoxElement.style.fontSize;
         if (this.pdfViewer.freeTextSettings.fontStyle === FontStyle.Bold || this.inputBoxElement.style.fontWeight === 'bold') {
             context.font = 'bold' + ' ' + fontSize + ' ' + this.inputBoxElement.style.fontFamily;
         } else {
             context.font = fontSize + ' ' + this.inputBoxElement.style.fontFamily;
         }
         let highestTextNode: string = '';
-        let textNodes: any[] = [];
+        let textNodes: string[] = [];
         const textboxValue: string = this.inputBoxElement.value;
         if (textboxValue.indexOf('\n') > -1) {
             textNodes = textboxValue.split('\n');
             for (let j: number = 0; j < textNodes.length; j++) {
-                const textNodeData: any = context.measureText(textNodes[parseInt(j.toString(), 10)]);
-                const highestTextNodeData: any = context.measureText(highestTextNode);
+                const textNodeData: TextMetrics = context.measureText(textNodes[parseInt(j.toString(), 10)]);
+                const highestTextNodeData: TextMetrics = context.measureText(highestTextNode);
                 if (textNodeData.width > highestTextNodeData.width) {
                     highestTextNode = textNodes[parseInt(j.toString(), 10)];
                 }
@@ -1517,17 +1585,17 @@ export class FreeTextAnnotation {
             highestTextNode = textboxValue;
             this.isMaximumWidthReached = false;
         }
-        const textwidth: any = context.measureText(highestTextNode);
-        fontSize = parseFloat(this.inputBoxElement.style.fontSize);
+        const textwidth: TextMetrics = context.measureText(highestTextNode);
+        const parsedFontSize: number = parseFloat(this.inputBoxElement.style.fontSize);
         let inputEleWidth: number;
         const characterLength: number = 8;
-        const inputEleHeight: number = (fontSize + (fontSize / 2));
+        const inputEleHeight: number = (parsedFontSize + (parsedFontSize / 2));
         if (this.isNewFreeTextAnnot) {
             inputEleWidth = Math.ceil(textwidth.width + ((characterLength + 1) * 2));
             this.inputBoxElement.style.height = inputEleHeight + 'px';
             this.inputBoxElement.style.top = (yPosition) - (inputEleHeight / 2) + 'px';
         } else {
-            inputEleWidth = Math.ceil(textwidth.width) + fontSize + Math.ceil(characterLength / 2);
+            inputEleWidth = Math.ceil(textwidth.width) + parsedFontSize + Math.ceil(characterLength / 2);
         }
         // Removed the line since when we double click on the freetext the size gets changed. Task Id: 847135
         this.inputBoxElement.style.width = inputEleWidth + 'px';
@@ -1555,7 +1623,7 @@ export class FreeTextAnnotation {
      * @returns {void}
      */
     public onMouseUpInputBox(event: MouseEvent): void {
-        const target: any = event.target;
+        const target: HTMLTextAreaElement = event.target as HTMLTextAreaElement;
         this.selectionStart = 0;
         this.selectionEnd = 0;
         const isRightClick: boolean = event.button === 2;
@@ -1570,10 +1638,10 @@ export class FreeTextAnnotation {
         }
     }
 
-    private focusInputWithoutScroll(el: any): void {
-        const container: any = this.pdfViewerBase.viewerContainer || document.scrollingElement || document.documentElement;
-        const prevLeft: any = container.scrollLeft;
-        const prevTop: any = container.scrollTop;
+    private focusInputWithoutScroll(el: HTMLTextAreaElement): void {
+        const container: Element = this.pdfViewerBase.viewerContainer || document.scrollingElement || document.documentElement;
+        const prevLeft: number = container.scrollLeft;
+        const prevTop: number = container.scrollTop;
         try {
             // Modern browsers: prevent automatic scroll on focus
             el.focus({ preventScroll: true });
@@ -1588,7 +1656,6 @@ export class FreeTextAnnotation {
             }
         }
     }
-
 
     /**
      * @param {PointModel} currentPosition - This is current position
@@ -1628,7 +1695,7 @@ export class FreeTextAnnotation {
         }
         if (isNullOrUndefined(annotation) && this.pdfViewer.selectedItems.annotations.length === 0) {
             if (this.defaultMinHeight || this.defaultMinWidth || this.defaultMaxHeight || this.defaultMaxWidth) {
-                const freeTextStyleObj: any = this.inputBoxElement.style;
+                const freeTextStyleObj: CSSStyleDeclaration = this.inputBoxElement.style;
                 const resultantBounds: IRect = {
                     y: parseInt(freeTextStyleObj.top, 10),
                     x: parseInt(freeTextStyleObj.left, 10),
@@ -1671,7 +1738,7 @@ export class FreeTextAnnotation {
         if (this.pdfViewer.enableRtl) {
             this.inputBoxElement.style.textAlign = 'right';
             this.inputBoxElement.style.direction = 'rtl';
-            this.inputBoxElement.style.left = ((currentPosition.x)) - ((this.defautWidth * zoomFactor / 2));
+            this.inputBoxElement.style.left = String(((currentPosition.x)) - ((this.defautWidth * zoomFactor / 2)));
         } else {
             this.inputBoxElement.style.textAlign = this.textAlign.toLowerCase();
         }
@@ -1679,16 +1746,16 @@ export class FreeTextAnnotation {
         this.inputBoxElement.style.color = this.fontColor;
         this.inputBoxElement.style.background = this.fillColor;
         if (annotation && annotation.wrapper && annotation.wrapper.children[0]) {
-            this.inputBoxElement.style.opacity = annotation.wrapper.children[0].style.opacity;
+            this.inputBoxElement.style.opacity = String(annotation.wrapper.children[0].style.opacity);
         } else {
-            this.inputBoxElement.style.opacity = this.opacity;
+            this.inputBoxElement.style.opacity = String(this.opacity);
         }
         if (this.isNewFreeTextAnnot === true) {
             this.initialStrokeWidth = 0;
             this.pdfViewer.clearSelection(pageIndex);
         }
         if (annotation && annotation.wrapper && annotation.wrapper.bounds) {
-            const annotationBounds: any = annotation.wrapper.bounds;
+            const annotationBounds: AnnotBoundsRect = annotation.wrapper.bounds as AnnotBoundsRect;
             if (!isNullOrUndefined(annotationBounds.left)) {
                 this.inputBoxElement.style.left = (annotationBounds.left * zoomFactor) + 'px';
             }
@@ -1777,7 +1844,7 @@ export class FreeTextAnnotation {
         }
         pageDiv.appendChild(this.inputBoxElement);
         if (this.isNewFreeTextAnnot) {
-            this.freetextHeight = this.inputBoxElement.style.height;
+            this.freetextHeight = parseFloat(this.inputBoxElement.style.height);
         }
         if (!this.pdfViewer.freeTextSettings.enableAutoFit && (this.defaultHeight * zoomFactor)
          < this.inputBoxElement.scrollHeight && parseInt(this.inputBoxElement.style.height, 10) < this.inputBoxElement.scrollHeight) {
@@ -1864,27 +1931,27 @@ export class FreeTextAnnotation {
     }
 
     /**
-     * @param {any} target - It describes about the target text
+     * @param {HTMLTextAreaElement} target - It describes about the target text
      * @private
      * @returns {void}
      */
-    public pasteSelectedText(target: any): void {
+    public pasteSelectedText(target: HTMLTextAreaElement): void {
         if (this.selectedText !== '' && target) {
-            const text: any = target.value;
+            const text: string = target.value;
             target.value = text.slice(0, this.selectionStart) + this.selectedText + text.slice(this.selectionEnd, text.length);
         }
-        const events: any = event;
+        const events: KeyboardEvent = event as KeyboardEvent;
         this.onKeyDownInputBox(events);
     }
 
     /**
-     * @param {any} target - It describes the targeted selected text
+     * @param {HTMLTextAreaElement} target - It describes the targeted selected text
      * @private
      * @returns {void}
      */
-    public cutSelectedText(target: any): void {
+    public cutSelectedText(target: HTMLTextAreaElement): void {
         if (window.getSelection() !== null) {
-            const text: any = target.value;
+            const text: string = target.value;
             this.selectedText = window.getSelection().toString();
             target.value = text.slice(0, target.selectionStart) + text.slice(target.selectionEnd);
             const textArea: HTMLElement = document.createElement('textarea');
@@ -1906,13 +1973,13 @@ export class FreeTextAnnotation {
     }
 
     /**
-     * @param {any} shapeAnnotations - It describes about the shape annotations
+     * @param {FreeTextAnnotationBase} shapeAnnotations - It describes about the shape annotations
      * @param {number} pageNumber - It describes about the page number value
      * @private
      * @returns {void}
      */
-    public saveImportedFreeTextAnnotations(shapeAnnotations: any, pageNumber: number): void {
-        const annotation: any = shapeAnnotations;
+    public saveImportedFreeTextAnnotations(shapeAnnotations: FreeTextAnnotationBase, pageNumber: number): void {
+        const annotation: FreeTextAnnotationBase = shapeAnnotations;
         if (annotation.AnnotType) {
             let vertexPoints: IPoint[] = null;
             if (annotation.VertexPoints) {
@@ -1925,14 +1992,20 @@ export class FreeTextAnnotation {
             }
             annotation.AnnotationSettings = annotation.AnnotationSettings ? annotation.AnnotationSettings :
                 this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.freeTextSettings);
-            annotation.allowedInteractions = annotation.AllowedInteractions ? annotation.AllowedInteractions :
-                this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
-            const annotationBoundsX: number = !isNullOrUndefined(annotation.Bounds.X) ? annotation.Bounds.X : annotation.Bounds.x;
-            const annotationBoundsY: number = !isNullOrUndefined(annotation.Bounds.Y) ? annotation.Bounds.Y : annotation.Bounds.y;
-            const annotationBoundsWidth: number = annotation.Bounds.Width ? annotation.Bounds.Width : annotation.Bounds.width;
-            const annotationBoundsHeight: number = annotation.Bounds.Height ? annotation.Bounds.Height : annotation.Bounds.height;
+            (annotation as PdfAnnotationBaseModel).allowedInteractions = annotation.AllowedInteractions ?
+                annotation.AllowedInteractions as AllowedInteraction[] :
+                this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation as
+                    PdfAnnotationBaseModel) as AllowedInteraction[];
+            const annotationBoundsX: number = !isNullOrUndefined(annotation.Bounds.X) ?
+                annotation.Bounds.X : (annotation.Bounds as PdfBoundsModel).x;
+            const annotationBoundsY: number = !isNullOrUndefined(annotation.Bounds.Y) ?
+                annotation.Bounds.Y : (annotation.Bounds as PdfBoundsModel).y;
+            const annotationBoundsWidth: number = annotation.Bounds.Width ?
+                annotation.Bounds.Width : (annotation.Bounds as PdfBoundsModel).width;
+            const annotationBoundsHeight: number = annotation.Bounds.Height ?
+                annotation.Bounds.Height : (annotation.Bounds as PdfBoundsModel).height;
             const annot: IFreeTextAnnotation = {
-                author: annotation.Author, allowedInteractions: annotation.allowedInteractions, modifiedDate: annotation.ModifiedDate, subject: annotation.Subject, id: 'freetext',
+                author: annotation.Author, allowedInteractions: (annotation as PdfAnnotationBaseModel).allowedInteractions, modifiedDate: annotation.ModifiedDate, subject: annotation.Subject, id: 'freetext',
                 rotateAngle: annotation.Rotate, dynamicText: annotation.MarkupText, strokeColor: annotation.StrokeColor,
                 thickness: annotation.Thickness, fillColor: annotation.FillColor,
                 bounds: {
@@ -1951,21 +2024,23 @@ export class FreeTextAnnotation {
                 annotationSelectorSettings: this.getSettings(annotation), annotationSettings: annotation.AnnotationSettings,
                 customData: this.pdfViewer.annotation.getCustomData(annotation),
                 isPrint: annotation.IsPrint, isCommentLock: annotation.IsCommentLock, isReadonly: annotation.IsReadonly,
-                status: annotation.status, annotationIndex: annotation.AnnotationIndex
+                status: (annotation as PdfAnnotationBaseModel).status, annotationIndex: annotation.AnnotationIndex, layer: annotation.Layer
             };
             this.pdfViewer.annotationModule.storeAnnotations(pageNumber, annot, '_annotations_freetext', true);
         }
     }
 
     /**
-     * @param {any} shapeAnnotations - It describes about the shape annotations
+     * @param {FreeTextAnnotationBase} shapeAnnotations - It describes about the shape annotations
      * @param {number} pageNumber - It describes about the page number value
      * @private
      * @returns {void}
      */
-    public updateFreeTextAnnotationCollections(shapeAnnotations: any, pageNumber: number): any {
-        const annotation: any = shapeAnnotations;
-        annotation.annotationAddMode = this.pdfViewer.annotationModule.findAnnotationMode(annotation, pageNumber, annotation.AnnotType);
+    public updateFreeTextAnnotationCollections(shapeAnnotations: FreeTextAnnotationBase,
+                                               pageNumber: number): IFreeTextAnnotation | undefined {
+        const annotation: FreeTextAnnotationBase = shapeAnnotations;
+        (annotation as PdfAnnotationBaseModel).annotationAddMode =
+            this.pdfViewer.annotationModule.findAnnotationMode(annotation, pageNumber, annotation.AnnotType);
         if (annotation.AnnotType) {
             let vertexPoints: IPoint[] = null;
             if (annotation.VertexPoints) {
@@ -1984,22 +2059,25 @@ export class FreeTextAnnotation {
             if (annotation.IsLocked) {
                 annotation.AnnotationSettings.isLock = annotation.IsLocked;
             }
-            annotation.allowedInteractions = annotation.AllowedInteractions ? annotation.AllowedInteractions :
-                this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
-            const annotationBoundsX: number = annotation.Bounds.X ? annotation.Bounds.X : annotation.Bounds.x;
-            const annotationBoundsY: number = annotation.Bounds.Y ? annotation.Bounds.Y : annotation.Bounds.y;
-            const width: number = annotation.Bounds.Width ? annotation.Bounds.Width : annotation.Bounds.width;
-            const height: number = annotation.Bounds.Height ? annotation.Bounds.Height : annotation.Bounds.height;
-            const annot: any = {
+            (annotation as PdfAnnotationBaseModel).allowedInteractions = annotation.AllowedInteractions ?
+                annotation.AllowedInteractions as AllowedInteraction[] :
+                this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation as
+                    PdfAnnotationBaseModel) as AllowedInteraction[];
+            const annotationBoundsX: number = annotation.Bounds.X ? annotation.Bounds.X : (annotation.Bounds as PdfBoundsModel).x;
+            const annotationBoundsY: number = annotation.Bounds.Y ? annotation.Bounds.Y : (annotation.Bounds as PdfBoundsModel).y;
+            const width: number = annotation.Bounds.Width ? annotation.Bounds.Width : (annotation.Bounds as PdfBoundsModel).width;
+            const height: number = annotation.Bounds.Height ? annotation.Bounds.Height : (annotation.Bounds as PdfBoundsModel).height;
+            const annot: IFreeTextAnnotation = {
                 author: annotation.Author, annotationIndex: annotation.AnnotationIndex,
-                allowedInteractions: annotation.allowedInteractions, modifiedDate: annotation.ModifiedDate, subject: annotation.Subject, id: 'freetext',
+                allowedInteractions: (annotation as PdfAnnotationBaseModel).allowedInteractions, modifiedDate: annotation.ModifiedDate, subject: annotation.Subject, id: 'freetext',
                 rotateAngle: annotation.Rotate, dynamicText: annotation.MarkupText, strokeColor: annotation.StrokeColor,
                 thickness: annotation.Thickness, fillColor: annotation.FillColor,
+                lineEndingStyle: annotation.LineEndingStyle,
                 bounds: {
                     x: annotationBoundsX, y: annotationBoundsY, left: annotationBoundsX, top: annotationBoundsY,
                     width: width, height: height, right: annotation.Bounds.Right,
                     bottom: annotation.Bounds.Bottom
-                }, annotationId: annotation.AnnotName, shapeAnnotationType: 'FreeText',
+                }, annotationId: annotation.AnnotName, annotName: annotation.AnnotName, shapeAnnotationType: 'FreeText',
                 pageIndex: pageNumber, opacity: annotation.Opacity, fontColor: annotation.FontColor, fontSize: annotation.FontSize,
                 fontFamily: annotation.FontFamily, notes: annotation.MarkupText,
                 comments: this.pdfViewer.annotationModule.
@@ -2010,10 +2088,12 @@ export class FreeTextAnnotation {
                 font: { isBold: annotation.Font.Bold, isItalic: annotation.Font.Italic,
                     isStrikeout: annotation.Font.Strikeout, isUnderline: annotation.Font.Underline },
                 pageNumber: pageNumber, annotationSettings: annotation.AnnotationSettings,
-                isCommentLock: annotation.IsCommentLock, isReadonly: annotation.IsReadonly, isPrint: annotation.IsPrint
-            };
+                isCommentLock: annotation.IsCommentLock, isReadonly: annotation.IsReadonly, isPrint: annotation.IsPrint,
+                layer: annotation.Layer
+            } as unknown as IFreeTextAnnotation;
             return annot;
         }
+        return undefined;
     }
 
     /**
@@ -2025,15 +2105,8 @@ export class FreeTextAnnotation {
      * @private
      */
     public updateAddAnnotationDetails(annotationObject: FreeTextSettings | CalloutSettings, offset: IPoint): Object {
-        const calloutLines: IPoint[] | null = (annotationObject as CalloutSettings).calloutLines;
-        if (this.isAddAnnotationProgramatically && calloutLines && calloutLines.length > 2) {
-            calloutLines[0] = annotationObject.offset ? annotationObject.offset : { x: 1, y: 1 };
-            const h: number = annotationObject.height || 24.6;
-            offset = { x: calloutLines[2].x, y: calloutLines[2].y - h / 2 };
-            annotationObject.borderColor = annotationObject.borderColor || '#000000';
-        }
         //Creating new object if annotationObject is null
-        else if (!annotationObject) {
+        if (!annotationObject) {
             annotationObject = { offset: { x: 1, y: 1 }, pageNumber: 0, width: undefined, height: undefined } as FreeTextSettings;
             offset = annotationObject.offset;
         }
@@ -2046,12 +2119,12 @@ export class FreeTextAnnotation {
         const annotationName: string = this.pdfViewer.annotation.createGUID();
         const fontStyle: FontStyle = annotationObject.fontStyle ? annotationObject.fontStyle : FontStyle.None;
         //Creating annotation settings
-        const annotationSelectorSettings: any = cloneObject(this.pdfViewer.annotationSelectorSettings);
+        const annotationSelectorSettings: AnnotationSelectorSettingsModel = cloneObject(this.pdfViewer.annotationSelectorSettings);
         this.pdfViewerBase.updateSelector(annotationSelectorSettings, 'FreeText');
-        const annotationSettings: any = this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.freeTextSettings);
-        const allowedInteractions: any = this.pdfViewer.freeTextSettings.allowedInteractions ?
+        const annotationSettings: AnnotationSettingsModel = this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.freeTextSettings);
+        const allowedInteractions: AllowedInteraction[] = this.pdfViewer.freeTextSettings.allowedInteractions ?
             this.pdfViewer.freeTextSettings.allowedInteractions : this.pdfViewer.annotationSettings.allowedInteractions;
-        annotationObject.author = annotationObject.author ? annotationObject.author : this.pdfViewer.annotationModule.updateAnnotationAuthor('freeText', annotationSettings.annotationSubType);
+        annotationObject.author = annotationObject.author ? annotationObject.author : this.pdfViewer.annotationModule.updateAnnotationAuthor('freeText', (annotationSettings as IFreeTextAnnotation).annotationSubType);
         annotationSettings.isLock = annotationObject.isLock ? annotationObject.isLock : annotationSettings.isLock;
         if (this.pdfViewer.freeTextSettings.isLock || this.pdfViewer.annotationSettings.isLock ||
              this.pdfViewer.freeTextSettings.isReadonly) {
@@ -2064,7 +2137,7 @@ export class FreeTextAnnotation {
         annotationObject.width = annotationObject.width ? annotationObject.width : 150;
         annotationObject.height = annotationObject.height ? annotationObject.height : 24.6;
         //Creating Annotation objects with it's proper properties
-        const freeTextAnnotation: any = [];
+        const freeTextAnnotation: FreeTextAnnotationBase[] = [];
         let borderDashArray: number[] = [];
         const annotType: AnnotationType = 'FreeText';
         if (this.pdfViewer.annotation.isBorderStyleSupported(annotType)) {
@@ -2085,7 +2158,11 @@ export class FreeTextAnnotation {
         ) {
             borderStyle = 'Solid';
         }
-        const freeText: any = {
+        const calloutLines: IPoint[] | null = (annotationObject as CalloutSettings).calloutLines;
+        if (this.isAddAnnotationProgramatically && calloutLines && calloutLines.length > 0) {
+            annotationObject.borderColor = annotationObject.borderColor || '#000000';
+        }
+        const freeText: FreeTextAnnotationBase = {
             AllowedInteractions: annotationObject.allowedInteractions ? annotationObject.allowedInteractions : allowedInteractions,
             AnnotName: annotationName,
             AnnotType: 'freeText',
@@ -2096,17 +2173,17 @@ export class FreeTextAnnotation {
             AnnotationSettings: annotationSettings,
             Author: annotationObject.author ? annotationObject.author : 'Guest',
             Border: { HorizontalRadius: 0, VerticalRadius: 0, Width: !isNullOrUndefined(annotationObject.borderWidth) ?
-                annotationObject.borderWidth : 1 },
-            BorderColor: { IsEmpty: true, B: 255, Blue: 1, C: 0, G: 255 },
+                annotationObject.borderWidth : 1 } as unknown as PdfAnnotationBorder,
+            BorderColor: { IsEmpty: true, B: 255, Blue: 1, C: 0, G: 255 } as unknown as AnnotColor,
             BorderStyle: borderStyle,
             BorderDashArray: borderDashArray,
             CloudIntensity: this.pdfViewer.annotation.getCloudIntensity(annotationObject.cloudIntensity),
             Bounds: { X: offset.x, Y: offset.y, Width: annotationObject.width,
                 Height: annotationObject.height, Left: offset.x, Top: offset.y, Right: offset.x + annotationObject.width,
-                Bottom: offset.y + annotationObject.height },
+                Bottom: offset.y + annotationObject.height } as AnnotBounds,
             CalloutLines: ((annotationObject as CalloutSettings).calloutLines) ?
-                (annotationObject as CalloutSettings).calloutLines : null,
-            Color: { IsEmpty: false, B: 51, Blue: 0.2, C: 0, G: 255 },
+                (annotationObject as CalloutSettings).calloutLines as unknown as AnnotPoint[] : null,
+            Color: { IsEmpty: false, B: 51, Blue: 0.2, C: 0, G: 255 } as unknown as AnnotColor,
             Comments: null,
             CreatedDate: currentDateString,
             CustomData: annotationObject.customData ? annotationObject.customData : null,
@@ -2117,7 +2194,7 @@ export class FreeTextAnnotation {
             Font: { Bold: (fontStyle & FontStyle.Bold) === FontStyle.Bold,
                 Italic: (fontStyle & FontStyle.Italic) === FontStyle.Italic,
                 Strikeout: (fontStyle & FontStyle.Strikethrough) === FontStyle.Strikethrough,
-                Underline: (fontStyle & FontStyle.Underline) === FontStyle.Underline },
+                Underline: (fontStyle & FontStyle.Underline) === FontStyle.Underline } as FontBase,
             FontColor: annotationObject.fontColor ? annotationObject.fontColor : '#000',
             FontFamily: annotationObject.fontFamily ? annotationObject.fontFamily : 'Helvetica',
             FontSize: annotationObject.fontSize ? annotationObject.fontSize : 16,
@@ -2148,9 +2225,12 @@ export class FreeTextAnnotation {
             Text: annotationObject.defaultText ? annotationObject.defaultText : 'Type Here',
             TextAlign: annotationObject.textAlignment ? annotationObject.textAlignment : 'Left',
             TextMarkupColor: null,
-            Thickness: !isNullOrUndefined(annotationObject.borderWidth) ? annotationObject.borderWidth : 1,
-            isAddAnnotationProgramatically: true
-        };
+            Thickness: !isNullOrUndefined(annotationObject.borderWidth) ? annotationObject.borderWidth : 1
+        } as FreeTextAnnotationBase;
+        (freeText).isAddAnnotationProgramatically = true;
+        if (!isNullOrUndefined(annotationObject.layer) && annotationObject.layer.layerId !== '') {
+            freeText.Layer = annotationObject.layer.layerId;
+        }
         //Adding the annotation object to an array and return it
         freeTextAnnotation[0] = freeText;
         return { freeTextAnnotation };
@@ -2160,20 +2240,20 @@ export class FreeTextAnnotation {
      * This method used to get the padding.
      *
      * @param {number} thickness - Free text annotation thickness value
-     * @returns {any} - any
+     * @returns {number[]} - The left and top padding values
      */
-    private getPaddingValues(thickness: number): any {
+    private getPaddingValues(thickness: number): number[] {
         const leftPadding: number = thickness / 2;
         const topPadding: number = thickness;
         return [leftPadding, topPadding];
     }
 
     /**
-     * @param {any} currentPosition - currentPosition
+     * @param {PdfBoundsModel} currentPosition - currentPosition
      * @private
      * @returns {void}
      */
-    public addInputInZoom(currentPosition: any): void {
+    public addInputInZoom(currentPosition: PdfBoundsModel): void {
         const zoomFactor: number = this.pdfViewerBase.getZoomFactor();
         this.inputBoxElement.style.left = (currentPosition.x * zoomFactor) + 'px';
         this.inputBoxElement.style.top = (currentPosition.y * zoomFactor) + 'px';
@@ -2199,14 +2279,16 @@ export class FreeTextAnnotation {
     }
     /**
      * Prepare free text annotation for XFDF export by applying save transformations
-     * @param {any} annotation - annotation object
+     * @param {IFreeTextAnnotation} annotation - annotation object
      * @private
      * @returns {void}
      */
-    public stringifyFreeTextAnnotation(annotation: any): void {
-        annotation.bounds = this.getBoundsBasedOnRotation(annotation.bounds,
-                                                          annotation.rotateAngle, annotation.pageIndex, annotation);
-        annotation.bounds = JSON.stringify(this.pdfViewer.annotation.getBounds(annotation.bounds, annotation.pageIndex));
+    public stringifyFreeTextAnnotation(annotation: IFreeTextAnnotation): void {
+        annotation.bounds = this.getBoundsBasedOnRotation(annotation.bounds as AnnotBoundsRect,
+                                                          annotation.rotateAngle, annotation.pageIndex,
+                                                          annotation);
+        setSerializedMember(annotation, 'bounds',
+                            JSON.stringify(this.pdfViewer.annotation.getBounds( annotation.bounds as IRectangle, annotation.pageIndex)));
         const strokeColorString: string = annotation.strokeColor;
         annotation.strokeColor = JSON.stringify(this.getRgbCode(strokeColorString));
         let fillColorString: string = annotation.fillColor;
@@ -2216,11 +2298,11 @@ export class FreeTextAnnotation {
         annotation.fillColor = JSON.stringify(this.getRgbCode(fillColorString));
         const fontColorString: string = annotation.fontColor;
         annotation.fontColor = JSON.stringify(this.getRgbCode(fontColorString));
-        annotation.vertexPoints = JSON.stringify(annotation.vertexPoints);
+        setSerializedMember((annotation as PdfAnnotationBaseModel), 'vertexPoints', JSON.stringify((annotation as PdfAnnotationBaseModel).vertexPoints));
         if (annotation.rectangleDifference !== null) {
-            annotation.rectangleDifference = JSON.stringify(annotation.rectangleDifference);
+            setSerializedMember(annotation, 'rectangleDifference', JSON.stringify(annotation.rectangleDifference));
         }
-        const thickness: any = annotation.thickness;
+        const thickness: number = annotation.thickness;
         annotation.padding = this.getPaddingValues(thickness);
     }
 

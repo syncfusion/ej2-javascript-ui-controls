@@ -7,18 +7,19 @@ import { _PdfCrossReference } from './../pdf-cross-reference';
 import { PdfCjkStandardFont, PdfFont, PdfFontStyle, PdfStandardFont, PdfTrueTypeFont } from './../fonts/pdf-standard-font';
 import { _PdfStringLayouter, _PdfStringLayoutResult, _LineInfo, _LineType, _StringTokenizer } from './../fonts/string-layouter';
 import { _OtfGlyphInfo, _OtfGlyphInfoList } from './../fonts/complex-script';
+import { _OtfBidiOrder } from './../fonts/otf-bidi-order';
 import { PdfTextAlignment, _PdfGraphicsUnit, PdfTextDirection, PdfSubSuperScript, PdfBlendMode, PdfLineJoin, PdfLineCap, PdfDashStyle, PdfFillMode, PathPointType, PdfRotationAngle } from './../enumerator';
 import { PdfStringFormat, PdfVerticalAlignment } from './../fonts/pdf-string-format';
 import { PdfTemplate } from './pdf-template';
 import { PdfLayoutFormat } from './pdf-layouter';
 import { PdfPath } from './pdf-path';
 import { _UnicodeTrueTypeFont } from '../fonts/unicode-true-type-font';
-import { _TrueTypeReader } from './../fonts/ttf-reader';
 import { _RtlRenderer } from './../graphics/rightToLeft/text-renderer';
 import { PdfImage } from './images/pdf-image';
 import { PdfLayer } from '../layers/layer';
 import { Rectangle, Point, Size, PdfColor, PdfShapeElement, PdfTextElement } from '../pdf-document-helper';
 import { initializeTelemetryFeature } from '@syncfusion/ej2-base';
+import { _TrueTypeReader } from '@syncfusion/ej2-file-utils';
 import { _drawOnGraphics } from './pdf-shape-element';
 /**
  * Represents a graphics from a PDF page.
@@ -1275,13 +1276,26 @@ export class PdfGraphics {
     public drawImage(arg1: PdfImage, arg2: Point | Rectangle) : void {
         initializeTelemetryFeature('ImageToPDF', 'PDFLibrary');
         this._beginMarkContent();
+        const vector: PdfTemplate = (arg2 && this._isRectangle(arg2) && typeof (arg1 as any)._getTemplate === 'function') // eslint-disable-line
+            ? (arg1 as any)._getTemplate() : undefined; // eslint-disable-line
+        if (vector) {
+            this._endMarkContent();
+            this.drawTemplate(vector, arg2 as Rectangle);
+            return;
+        }
         if (arg2 && this._isRectangle(arg2)) {
             arg1._save();
             const matrix: _PdfTransformationMatrix = new _PdfTransformationMatrix();
             this._getTranslateTransform(arg2.x, (arg2.y + arg2.height), matrix);
             this._getScaleTransform(arg2.width, arg2.height, matrix);
             this._sw._write('q');
-            this._sw._modifyCtm(matrix);
+            const decoder: any = (arg1 as any)._decoder; // eslint-disable-line
+            if (decoder && typeof decoder._getDrawMatrix === 'function') {
+                const m: number[] = decoder._getDrawMatrix(arg2.width, arg2.height, arg2.x, -(arg2.y + arg2.height));
+                this._sw._write(m.map((v: number) => _floatToString(v)).join(' ') + ' cm');
+            } else {
+                this._sw._modifyCtm(matrix);
+            }
             let sourceDictionary: _PdfDictionary;
             let keyName: _PdfName;
             let isNew: boolean = true;
@@ -2815,6 +2829,10 @@ export class PdfGraphics {
             }
             if (font instanceof PdfCjkStandardFont) {
                 this._drawCjkString(lineInfo, layoutRectangle, font, format);
+            } else if (unicode && lineInfo._openTypeGlyphList && this._needsActualText(lineInfo)) {
+                this._sw._beginActualTextSequence(lineInfo._text);
+                this._drawUnicodeLine(lineInfo, layoutRectangle[2], font, format);
+                this._sw._endMarkupSequence();
             } else if (unicode) {
                 this._drawUnicodeLine(lineInfo, layoutRectangle[2], font, format);
             } else {
@@ -3078,10 +3096,11 @@ export class PdfGraphics {
             lineInfo._bidiLevels.length > 0 && lineInfo._bidiLevels[0] === 2;
         const scale: number = 0.001 * font.size;
         const charSpacing: number = (format !== null && typeof format !== 'undefined') ? format.characterSpacing : 0;
+        const bidiOrder: _OtfBidiOrder = new _OtfBidiOrder();
+        const levels: number[] = bidiOrder._getLevels(glyphList, rtl);
+        const order: number[] = bidiOrder._getOrder(levels);
         for (let i: number = 0; i < glyphList._length; i++) {
-            const glyph: _OtfGlyphInfo = rtl ?
-                glyphList._glyphs[glyphList._length - 1 - i] :
-                glyphList._glyphs[<number>i];
+            const glyph: _OtfGlyphInfo = glyphList._glyphs[order[<number>i]];
             if (glyph._unsupportedGlyph && glyph._index === 0 && glyph._characters.trim() === '') {
                 continue;
             }
@@ -3092,13 +3111,12 @@ export class PdfGraphics {
         let lastTlmX: number = 0;
         let lastTlmY: number = 0;
         for (let i: number = 0; i < glyphList._length; i++) {
-            const glyph: _OtfGlyphInfo = rtl ?
-                glyphList._glyphs[glyphList._length - 1 - i] :
-                glyphList._glyphs[<number>i];
+            const glyph: _OtfGlyphInfo = glyphList._glyphs[order[<number>i]];
             if (glyph._unsupportedGlyph && glyph._index === 0 && glyph._characters.trim() === '') {
                 continue;
             }
-            const targetX: number = currentX + (glyph._leadingX * scale);
+            const shiftX: number = ((levels[order[<number>i]] & 1) === 1) ? glyph._attachShiftX : 0;
+            const targetX: number = currentX + ((glyph._leadingX + shiftX) * scale);
             const targetY: number = glyph._leadingY * scale;
             const dx: number = targetX - lastTlmX;
             const dy: number = targetY - lastTlmY;
@@ -3111,6 +3129,30 @@ export class PdfGraphics {
             this._sw._showText(this._glyphsToPdfString(String.fromCharCode(glyph._index)));
             currentX += (glyph._width + glyph._xAdvance) * scale + charSpacing;
         }
+    }
+    /**
+     * Returns whether reading the glyphs of a shaped line in draw order through their source characters would
+     * not give the line text (reordered Indic syllables, Sinhala, right-to-left runs), so the line needs
+     * replacement text.
+     *
+     * @private
+     * @param {_LineInfo} lineInfo The shaped line.
+     * @returns {boolean} True when the draw-order characters differ from the line text.
+     */
+    _needsActualText(lineInfo: _LineInfo): boolean {
+        const glyphList: _OtfGlyphInfoList = lineInfo._openTypeGlyphList;
+        const rtl: boolean = lineInfo._bidiLevels !== null && typeof lineInfo._bidiLevels !== 'undefined' &&
+            lineInfo._bidiLevels.length > 0 && lineInfo._bidiLevels[0] === 2;
+        const bidiOrder: _OtfBidiOrder = new _OtfBidiOrder();
+        const order: number[] = bidiOrder._getOrder(bidiOrder._getLevels(glyphList, rtl));
+        let text: string = '';
+        for (let i: number = 0; i < glyphList._length; i++) {
+            const glyph: _OtfGlyphInfo = glyphList._glyphs[order[<number>i]];
+            if (!(glyph._unsupportedGlyph && glyph._index === 0 && glyph._characters.trim() === '')) {
+                text += glyph._characters;
+            }
+        }
+        return text !== lineInfo._text;
     }
     /**
      * Converts a string of 16-bit glyph identifiers into a PDF-safe literal.

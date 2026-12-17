@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-lineargauge/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-lineargauge)
-
 # JavaScript Linear Gauge Control
 
 The [JavaScript Linear Gauge](https://www.syncfusion.com/javascript-ui-controls/js-linear-gauge?utm_source=npm&utm_medium=listing&utm_campaign=javascript-lineargauge-npm) control is used to visualize numerical values of an axis in linear manner. All the linear gauge elements are rendered using Scalable Vector Graphics (SVG).

@@ -65,6 +65,7 @@ interface FlattenedPaintEntry {
 }
 
 /** Lazy picture-byte boundary implemented by the presentation package session. * @internal
+ * @private
  */
 export interface PictureMediaProvider {
     request(mediaRequestId: string, signal?: AbortSignal): Promise<PictureMediaResponse>;
@@ -88,6 +89,7 @@ export interface PictureMediaProvider {
 }
 
 /** Clone-safe unsupported-picture evidence forwarded to the public editor event. * @internal
+ * @private
  */
 export interface PictureUnsupportedIssue {
     readonly shapeId: string;
@@ -99,6 +101,7 @@ export interface PictureUnsupportedIssue {
 }
 
 /** Clone-safe evidence for every non-native frame, with or without a preview fallback. * @internal
+ * @private
  */
 export interface FallbackFrameUnsupportedIssue {
     readonly shapeId: string;
@@ -110,10 +113,132 @@ export interface FallbackFrameUnsupportedIssue {
 }
 
 /** Every unsupported rendering notification raised by the frame emitter. * @internal
+ * @private
  */
 export type UnsupportedRenderIssue = PictureUnsupportedIssue | FallbackFrameUnsupportedIssue;
 
 /** Emits the S1 slide frame as inline SVG. * @internal
+ */
+/**
+ * Text layout of one slide shape, in paint (z) order, reported to a {@link TextLayoutObserver}.
+ *
+ * @internal
+ * @private
+ */
+export interface RenderedTextLayout {
+    /** Shape id (`cNvPr/@id`). */
+    readonly shapeId: string;
+    /** Layout that drew the pixels; coordinates are slide points. */
+    readonly layout: import('@syncfusion/ej2-pptx').TextBoxLayout;
+    /** Paint order: higher is drawn later (on top). */
+    readonly order: number;
+    /** For a text body with no line yet: what is needed to place its first line (the layout has no line to say it). */
+    readonly emptyBody?: EmptyTextBody;
+}
+
+/**
+ * Frame of a text body that has no text yet: insets, vertical anchor and the margin of its first paragraph (slide points).
+ *
+ * @internal
+ * @private
+ */
+export interface EmptyTextBody {
+    /** Left inset of the text frame. */
+    readonly leftInsetPt: number;
+    /** Top inset of the text frame. */
+    readonly topInsetPt: number;
+    /** Bottom inset of the text frame. */
+    readonly bottomInsetPt: number;
+    /** Right inset of the text frame. */
+    readonly rightInsetPt: number;
+    /** Horizontal alignment of the first paragraph: `l`, `ctr`, `r`. */
+    readonly align: string;
+    /** Vertical anchor: `t`, `ctr` or `b`. */
+    readonly anchor: string;
+    /** Margin of the first paragraph plus a positive first-line indent. */
+    readonly marginPt: number;
+    /** Height of the first line when the body has a paragraph (default size times 1.2), else 0. */
+    readonly lineHeightPt: number;
+}
+
+/**
+ * Receives the text layouts the emitter computes while it paints a slide, so editing can
+ * hit-test and place the caret from the same layout that drew the pixels.
+ *
+ * @internal
+ * @private
+ */
+export interface RenderedShapeBox {
+    /** Shape id (`cNvPr/@id`). */
+    readonly shapeId: string;
+    /** Element kind: `sp`, `pic`, `graphicFrame`, `cxnSp`. */
+    readonly kind: string;
+    /** Box in slide points. */
+    readonly xPt: number;
+    /** Top edge. */
+    readonly yPt: number;
+    /** Width. */
+    readonly widthPt: number;
+    /** Height. */
+    readonly heightPt: number;
+    /** Clockwise rotation in degrees. */
+    readonly rotationDegrees: number;
+    /** Flips (lines use them for direction). */
+    readonly flipHorizontal: boolean;
+    /** Flip vertically. */
+    readonly flipVertical: boolean;
+    /** Paint order: the shape's index in the flattened paint list; higher is on top. */
+    readonly order: number;
+    /** True for placeholders. */
+    readonly isPlaceholder: boolean;
+}
+
+/**
+ * Receives the text layouts the emitter computes while it paints a slide, so editing can
+ * hit-test and place the caret from the same layout that drew the pixels.
+ *
+ * @internal
+ * @private
+ */
+export interface TextLayoutObserver {
+    /**
+     * A new text render pass began; previously reported layouts are stale.
+     *
+     * @returns {void}
+     */
+    onRenderStart(): void;
+
+    /**
+     * A slide-level text shape was laid out and painted.
+     *
+     * @param {RenderedTextLayout} entry - The shape layout
+     * @returns {void}
+     */
+    onTextLayout(entry: RenderedTextLayout): void;
+
+    /**
+     * The box of a slide-level shape (any kind), so selection and hit-testing cover pictures, tables and shapes too.
+     *
+     * @param {RenderedShapeBox} entry - The shape box
+     * @returns {void}
+     */
+    onShapeBox?(entry: RenderedShapeBox): void;
+}
+
+/**
+ * The first paragraph of a resolved text body.
+ *
+ * @param {ResolvedTextBody} body - Resolved body
+ * @returns {ResolvedTextParagraph | undefined} The paragraph, when there is one
+ */
+function firstParagraphOf(
+    body: import('@syncfusion/ej2-pptx').ResolvedTextBody
+): import('@syncfusion/ej2-pptx').ResolvedTextParagraph | undefined {
+    return body.paragraphs.length > 0 ? body.paragraphs[0] : undefined;
+}
+
+/**
+ * @private
  */
 export class SlideFrameEmitter {
     private readonly host: HTMLElement;
@@ -123,6 +248,12 @@ export class SlideFrameEmitter {
     private readonly chartRendererDisposables: Set<ChartRendererDisposable> = new Set();
     private chartTheme: SlideRenderModel<SlideShapeSnapshot>['theme'] | undefined;
     private renderGeneration: number = 0;
+    private layoutObserver: TextLayoutObserver | null = null;
+    private layoutOrder: number = 0;
+    /** Slide shapes whose laid-out text runs outside their box (editing only), keyed by shape id. */
+    private textExtents: Map<string, PaintOrderBounds> | null = null;
+    /** Signature of the paint-order plan the slide was last painted with. */
+    private planKey: string = '';
 
     public constructor(host: HTMLElement) {
         this.host = host;
@@ -141,7 +272,7 @@ export class SlideFrameEmitter {
             this.host.dataset.slideSizeType = model.viewport.sizeType;
         }
         const flattened: ReadonlyArray<FlattenedPaintEntry> = flattenPaintEntries(model);
-        const plan: PaintOrderPlan = planPaintOrderLayers(flattened.map(toPaintOrderCandidate));
+        const plan: PaintOrderPlan = this.planFor(flattened);
         const plannedLayers: ReadonlyArray<PaintOrderLayer> =
             plan.layers.length > 0 ? plan.layers : [{ candidateIndexes: [] }];
         for (let layerIndex: number = 0; layerIndex < plannedLayers.length; layerIndex++) {
@@ -590,6 +721,167 @@ export class SlideFrameEmitter {
         return rect;
     }
 
+    /**
+     * Sets where the text overflow of this slide is kept (editing only). The map outlives the emitter, so the same
+     * slide is painted with the same layering whenever and wherever it is painted again; null turns the behaviour off.
+     *
+     * @param {Map} extents - Overflow areas by shape id for the slide about to be painted, or null
+     * @returns {void}
+     * @internal
+     */
+    public setTextExtents(extents: Map<string, PaintOrderBounds> | null): void {
+        this.textExtents = extents;
+    }
+
+    /**
+     * Whether text laid out during the last paint changed the layering, so the slide must be painted once more.
+     *
+     * @param {SlideRenderModel} model - Model that was painted
+     * @returns {boolean} True when the plan computed from the recorded overflow differs from the one used
+     * @internal
+     */
+    public isPlanStale(model: SlideRenderModel<SlideShapeSnapshot>): boolean {
+        if (!this.textExtents) {
+            return false;
+        }
+        const used: string = this.planKey;
+        const stale: boolean = this.planKeyFor(flattenPaintEntries(model)) !== used;
+        return stale;
+    }
+
+    /**
+     * Plans the paint-order layers. While editing, text that overflows its box counts as covering the area
+     * it paints over, so shapes later in z-order that overlap that area are painted above it, as in PowerPoint.
+     *
+     * @param {ReadonlyArray<FlattenedPaintEntry>} flattened - Paint entries of the slide
+     * @returns {PaintOrderPlan} The layer plan
+     */
+    private planFor(flattened: ReadonlyArray<FlattenedPaintEntry>): PaintOrderPlan {
+        const extents: Map<string, PaintOrderBounds> | undefined = this.textExtents || undefined;
+        const plan: PaintOrderPlan = planPaintOrderLayers(
+            flattened.map((entry: FlattenedPaintEntry): PaintOrderCandidate => toPaintOrderCandidate(entry, extents)));
+        this.planKey = JSON.stringify(plan.layers.map((layer: PaintOrderLayer): ReadonlyArray<number> => layer.candidateIndexes));
+        return plan;
+    }
+
+    /**
+     * Signature of the plan the recorded overflow would give, without changing the stored signature.
+     *
+     * @param {ReadonlyArray<FlattenedPaintEntry>} flattened - Paint entries of the slide
+     * @returns {string} Plan signature
+     */
+    private planKeyFor(flattened: ReadonlyArray<FlattenedPaintEntry>): string {
+        const extents: Map<string, PaintOrderBounds> | undefined = this.textExtents || undefined;
+        const plan: PaintOrderPlan = planPaintOrderLayers(
+            flattened.map((entry: FlattenedPaintEntry): PaintOrderCandidate => toPaintOrderCandidate(entry, extents)));
+        return JSON.stringify(plan.layers.map((layer: PaintOrderLayer): ReadonlyArray<number> => layer.candidateIndexes));
+    }
+
+    /**
+     * Records whether a shape's laid-out text runs outside its box.
+     *
+     * @param {string} shapeId - Shape id
+     * @param {Object} layout - Text box layout that was painted
+     * @param {number} shapeWidth - Width of the shape's own box in points
+     * @param {number} shapeHeight - Height of the shape's own box in points
+     * @returns {void}
+     */
+    private recordTextExtent(
+        shapeId: string, layout: import('@syncfusion/ej2-pptx').TextBoxLayout, shapeWidth: number, shapeHeight: number
+    ): void {
+        const extents: Map<string, PaintOrderBounds> | null = this.textExtents;
+        if (!extents) {
+            return;
+        }
+        if (layout.rotationDegrees !== 0) {
+            extents.delete(shapeId);
+            return;
+        }
+        let minX: number = 0;
+        let minY: number = 0;
+        // The painted area is the layout box (it grows with spAutoFit) plus every laid-out line; it is compared with
+        // the shape's own box, which is what the paint-order plan knows.
+        let maxX: number = Math.max(layout.widthPt, shapeWidth);
+        let maxY: number = Math.max(layout.heightPt, shapeHeight);
+        layout.lines.forEach((line: import('@syncfusion/ej2-pptx').TextLayoutLine): void => {
+            minX = Math.min(minX, line.leftPt);
+            minY = Math.min(minY, line.topPt);
+            maxX = Math.max(maxX, line.leftPt + line.widthPt);
+            maxY = Math.max(maxY, line.topPt + line.heightPt);
+        });
+        const overflows: boolean = minX < -0.5 || minY < -0.5 || maxX > shapeWidth + 0.5 || maxY > shapeHeight + 0.5;
+        if (overflows) {
+            extents.set(shapeId, {
+                x: layout.xPt + minX, y: layout.yPt + minY, width: maxX - minX, height: maxY - minY
+            });
+        } else {
+            extents.delete(shapeId);
+        }
+    }
+
+    /**
+     * Sets or clears the observer that receives each slide-level text layout while the slide is painted.
+     *
+     * @param {TextLayoutObserver | null} observer - Observer, or null to stop reporting
+     * @returns {void}
+     * @internal
+     */
+    public setTextLayoutObserver(observer: TextLayoutObserver | null): void {
+        this.layoutObserver = observer;
+    }
+
+    /**
+     * Repaints the text of one slide shape in place, leaving every other element untouched.
+     *
+     * The shape is laid out again from the fresh snapshot and its text box replaces the old one at the same
+     * position in the DOM, so paint order is kept and nothing else is redrawn. Reports the new layout to the
+     * layout observer. Returns false when the shape is not found (the caller then repaints the whole slide).
+     *
+     * @param {SlideRenderModel} model - Fresh render model of the slide
+     * @param {SlideShapeLevels} levels - Fresh shape levels
+     * @param {TextMeasurer} measurer - Text measurer
+     * @param {string} shapeId - Shape id (`cNvPr/@id`)
+     * @param {TextHyperlinkActivationHandler} onHyperlink - Hyperlink handler
+     * @returns {Promise.<boolean>} Whether the shape was repainted
+     * @internal
+     */
+    public async renderTextShape(
+        model: SlideRenderModel<SlideShapeSnapshot>,
+        levels: SlideShapeLevels,
+        measurer: TextMeasurer,
+        shapeId: string,
+        onHyperlink?: TextHyperlinkActivationHandler
+    ): Promise<boolean> {
+        const entry: FlattenedPaintEntry | undefined = flattenPaintEntries(model).filter(
+            (candidate: FlattenedPaintEntry): boolean => candidate.source === 'slide' && candidate.textShape.id === shapeId)[0];
+        if (!entry || !entry.textShape.textBody) {
+            return false;
+        }
+        const boxes: HTMLElement[] = Array.from(this.host.querySelectorAll<HTMLElement>('.ej2-pptx-text-box')).filter(
+            (box: HTMLElement): boolean => box.dataset.shapeId === shapeId && box.dataset.source === 'slide');
+        const previous: HTMLElement | undefined = boxes[0];
+        const layer: HTMLElement | null = previous ? previous.parentElement : null;
+        if (!previous || !layer || boxes.length !== 1) {
+            return false;
+        }
+        const before: number = layer.children.length;
+        const planBefore: string = this.planKey;
+        await this.emitTextShape(entry.textShape, 'slide', layer, model, levels, measurer, this.renderGeneration, onHyperlink);
+        const created: Element | null = layer.children.length > before ? layer.lastElementChild : null;
+        if (!created || created === previous) {
+            return false;
+        }
+        // The text now reaches (or no longer reaches) shapes painted after it: the layers must be planned again.
+        this.planFor(flattenPaintEntries(model));
+        if (this.planKey !== planBefore) {
+            layer.removeChild(created);
+            return false;
+        }
+        layer.insertBefore(created, previous);
+        layer.removeChild(previous);
+        return true;
+    }
+
     /*
  * Ports text-object dispatch after SVG shape paint, using real HTML text.
  * @param {SlideRenderModel} model - model
@@ -598,6 +890,38 @@ export class SlideFrameEmitter {
  * @param {TextHyperlinkActivationHandler} onHyperlink - onHyperlink
  * @returns {Promise} result
  */
+    /**
+     * Tells the observer about the box of every slide-level shape (groups are skipped: their children are mapped
+     * through group transforms, which editing does not handle yet).
+     *
+     * @param {ReadonlyArray<FlattenedPaintEntry>} flattened - Shapes in paint order
+     * @param {SlideShapeLevels} levels - Master, layout and slide shape levels
+     * @returns {void}
+     */
+    private reportShapeBoxes(flattened: ReadonlyArray<FlattenedPaintEntry>, levels: SlideShapeLevels): void {
+        if (!this.layoutObserver || !this.layoutObserver.onShapeBox) {
+            return;
+        }
+        for (const entry of flattened) {
+            if (entry.source !== 'slide' || entry.ancestors.length > 0) {
+                continue;
+            }
+            const transform: import('@syncfusion/ej2-pptx').DirectTransform | undefined =
+                entry.shape.transform || resolveTextTransform(entry.shape, levels);
+            if (!transform || transform.cx === undefined || transform.cy === undefined) {
+                continue;
+            }
+            this.layoutObserver.onShapeBox({
+                shapeId: entry.shape.id, kind: entry.shape.elementKind,
+                xPt: emuToPoint(transform.x || 0), yPt: emuToPoint(transform.y || 0),
+                widthPt: emuToPoint(transform.cx), heightPt: emuToPoint(transform.cy),
+                rotationDegrees: transform.rotationDegrees || 0,
+                flipHorizontal: !!transform.flipHorizontal, flipVertical: !!transform.flipVertical,
+                order: entry.index, isPlaceholder: !!entry.shape.placeholder
+            });
+        }
+    }
+
     public async renderText(
         model: SlideRenderModel<SlideShapeSnapshot>,
         levels: SlideShapeLevels,
@@ -605,8 +929,13 @@ export class SlideFrameEmitter {
         onHyperlink?: TextHyperlinkActivationHandler
     ): Promise<void> {
         const generation: number = ++this.renderGeneration;
+        this.layoutOrder = 0;
+        if (this.layoutObserver) {
+            this.layoutObserver.onRenderStart();
+        }
         const flattened: ReadonlyArray<FlattenedPaintEntry> = flattenPaintEntries(model);
-        const plan: PaintOrderPlan = planPaintOrderLayers(flattened.map(toPaintOrderCandidate));
+        this.reportShapeBoxes(flattened, levels);
+        const plan: PaintOrderPlan = this.planFor(flattened);
         const plannedLayers: ReadonlyArray<PaintOrderLayer> =
             plan.layers.length > 0 ? plan.layers : [{ candidateIndexes: [] }];
         const textLayers: ReadonlyArray<HTMLElement> = Array.from(
@@ -713,13 +1042,31 @@ export class SlideFrameEmitter {
             ? resolvePresetTextBounds(shape.geometry.preset, emuToPoint(transform.cx || 0),
                                       emuToPoint(transform.cy || 0), adjustments)
             : undefined;
-        const layout: import('../render/index').TextBoxLayout = await layoutTextBody(
+        const layout: import('@syncfusion/ej2-pptx').TextBoxLayout = await layoutTextBody(
             body, transform, measurer as unknown as import('@syncfusion/ej2-pptx').TextMeasurer,
             model.theme, textFrame);
         if (generation !== this.renderGeneration) {
             return;
         }
         const box: HTMLElement = emitHtmlTextBox(host, shape.id, layout, shape.name, onHyperlink, body);
+        if (source === 'slide') {
+            this.recordTextExtent(shape.id, layout, emuToPoint(transform.cx || 0), emuToPoint(transform.cy || 0));
+        }
+        if (this.layoutObserver && source === 'slide') {
+            const first: ReturnType<typeof firstParagraphOf> = firstParagraphOf(body);
+            const props: import('@syncfusion/ej2-pptx').ResolvedTextBody['properties'] = body.properties;
+            this.layoutObserver.onTextLayout({
+                shapeId: shape.id, layout, order: this.layoutOrder++,
+                ...(layout.lines.length === 0 ? {
+                    emptyBody: {
+                        leftInsetPt: props.leftInsetPt, topInsetPt: props.topInsetPt, bottomInsetPt: props.bottomInsetPt,
+                        rightInsetPt: props.rightInsetPt, align: first ? first.alignment : 'l', anchor: props.anchor,
+                        marginPt: first ? first.leftMarginPt + Math.max(0, first.indentPt) : 0,
+                        lineHeightPt: first ? first.defaultFontSizePt * 1.2 : 0
+                    }
+                } : {})
+            });
+        }
         box.dataset.source = source;
         box.dataset.proofDefaultFontSizePt = String(nullishValue(optionalProperty(body.paragraphs[0], 'defaultFontSizePt'), () => ''));
         box.dataset.proofFontSizeSource = optionalProperty(optionalProperty(body.paragraphs[0], 'styleSources'), 'fontSizePt') || '';
@@ -1492,14 +1839,30 @@ function groupTransformForShape(shape: SlideShapeSnapshot): GroupTransform | und
  * Converts one flattened leaf into the planner's minimal input.
  *
  * @param {FlattenedPaintEntry} entry Flattened shape entry.
+ * @param {Map} extents Text overflow recorded while editing, by shape id; omitted when viewing.
  * @returns {PaintOrderCandidate} Planner candidate.
  */
-function toPaintOrderCandidate(entry: FlattenedPaintEntry): PaintOrderCandidate {
+function toPaintOrderCandidate(entry: FlattenedPaintEntry, extents?: Map<string, PaintOrderBounds>): PaintOrderCandidate {
+    const extent: PaintOrderBounds | undefined =
+        extents && entry.source === 'slide' ? extents.get(entry.shape.id) : undefined;
     return {
         id: entry.shape.id,
-        bounds: paintBounds(entry.textShape),
+        bounds: extent ? unionBounds(paintBounds(entry.textShape), extent) : paintBounds(entry.textShape),
         hasText: shapePaintsHtmlText(entry.textShape, entry.source) || shapePaintsHtmlImage(entry.shape) || shapePaintsHtmlTable(entry.shape),
         paintsGeometry: shapePaintsGeometry(entry.shape)
+    };
+}
+
+/**
+ * @param {PaintOrderBounds} a - First bounds
+ * @param {PaintOrderBounds} b - Second bounds
+ * @returns {PaintOrderBounds} Smallest bounds covering both
+ */
+function unionBounds(a: PaintOrderBounds, b: PaintOrderBounds): PaintOrderBounds {
+    const x: number = Math.min(a.x, b.x);
+    const y: number = Math.min(a.y, b.y);
+    return {
+        x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y
     };
 }
 

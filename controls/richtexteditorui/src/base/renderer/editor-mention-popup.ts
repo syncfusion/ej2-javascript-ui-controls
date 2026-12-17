@@ -1,7 +1,8 @@
 import { EventHandler, detach, isNullOrUndefined as isNOU } from '@syncfusion/ej2-base';
 import { Mention, MentionModel, MentionChangeEventArgs } from '@syncfusion/ej2-dropdowns';
 import { SelectEventArgs, PopupEventArgs, FilteringEventArgs } from '@syncfusion/ej2-dropdowns';
-import { RichTextEditorUI } from '../../richtexteditor-ui';
+import { RichTextEditorUI } from '../../richtexteditor-ui/index';
+import { acquireEditorPopup, releaseEditorPopup } from './editor-popup-owner';
 
 /**
  * Data shape expected by the suggestion list. The default `MentionModel.fields`
@@ -23,6 +24,12 @@ export type MentionDataItem = { [key: string]: string | number | boolean | null 
 export interface EditorMentionPopupModel {
     /** Single character that triggers the suggestion list (e.g. `'@'`, `'#'`). */
     mentionChar: string;
+    /**
+     * Restores the saved selection before notifying select. Defaults to true.
+     *
+     * @hidden
+     */
+    restoreSelectionOnSelect?: boolean;
     /** Items shown in the suggestion list. */
     dataSource: MentionDataItem[] | string[];
     /** Field mapping for the data source. Defaults to `{ text: 'text', value: 'value' }`. */
@@ -139,9 +146,12 @@ export class EditorMentionPopup {
             if (typeof this.model.beforePopupOpen === 'function') {
                 this.model.beforePopupOpen(args);
             }
+            if (!args.cancel && !acquireEditorPopup(this.parent, this, this.parent.inputElement, () => this.hide())) {
+                args.cancel = true;
+            }
         };
         this.selectHandler = (args: SelectEventArgs): void => {
-            if (this.parent && this.parent.baseEditorCore) {
+            if (this.model.restoreSelectionOnSelect !== false && this.parent && this.parent.baseEditorCore) {
                 this.parent.baseEditorCore.restoreSelection(this.saveSelection);
             }
             if (typeof this.model.select === 'function') {
@@ -174,6 +184,7 @@ export class EditorMentionPopup {
             change: this.model.change,
             beforeOpen: this.beforeOpenHandler,
             opened: this.model.opened,
+            closed: (): void => releaseEditorPopup(this.parent, this),
             filtering: this.model.filtering
         } as MentionModel;
         this.mention = new Mention(mentionModel, mentionHost);
@@ -201,6 +212,7 @@ export class EditorMentionPopup {
      * @returns {void}
      */
     public hide(): void {
+        releaseEditorPopup(this.parent, this);
         if (!isNOU(this.mention)) {
             this.mention.hidePopup();
         }
@@ -265,6 +277,7 @@ export class EditorMentionPopup {
         if (this.isDestroyed) {
             return;
         }
+        releaseEditorPopup(this.parent, this);
         if (this.mention && !this.isDestroyed) {
             this.mention.destroy();
         }

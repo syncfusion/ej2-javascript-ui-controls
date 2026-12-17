@@ -524,7 +524,7 @@ export function applyCharacterDeclarations(
 ): void {
     // Font
     if (d.fontFamily) {
-        const first: string = (rawFontFamily !== undefined && rawFontFamily !== null ? rawFontFamily : d.fontFamily).split(',')[0].trim().replace(/^['"]|['"]$/g, '');
+        const first: string = (rawFontFamily !== undefined && rawFontFamily !== null ? rawFontFamily : d.fontFamily).split(',')[0].replace(/[\[\]{}()<>;]/g, '').trim().replace(/^['"]|['"]$/g, '');
         if (first) {
             cFormat.fontName = first;
         }
@@ -772,6 +772,7 @@ function setCharacterColor(
     snap[field] = hex;
     if (field === 'textColorValue') {
         snap.textColorTheme = undefined;
+        snap.textColorThemeTint = undefined;
     }
     cFormat.hydrate(snap);
 }

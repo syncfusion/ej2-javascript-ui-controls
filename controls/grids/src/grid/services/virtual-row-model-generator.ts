@@ -71,15 +71,20 @@ export class VirtualRowModelGenerator implements IModelGenerator<Column> {
         const xAxis: boolean = info.sentinelInfo && info.sentinelInfo.axis === 'X';
         const page: number = !xAxis && info.loadNext && !info.loadSelf ? info.nextInfo.page : info.page;
         let result: Row<Column>[] = [];
+        const isCollapsedVirtualGroup: boolean = this.useCollapsedVirtualGroupRows();
         let indexes: number[] = this.getBlockIndexes(page); const loadedBlocks: number[] = [];
         if (this.currentInfo.blockIndexes) {
-            indexes = info.blockIndexes = e.virtualInfo.blockIndexes = this.includePrevPage ? this.currentInfo.blockIndexes.slice(1)
-                : this.currentInfo.blockIndexes.slice(0, this.currentInfo.blockIndexes.length - 1);
+            indexes = info.blockIndexes = e.virtualInfo.blockIndexes = isCollapsedVirtualGroup ? this.currentInfo.blockIndexes.slice()
+                : this.includePrevPage ? this.currentInfo.blockIndexes.slice(1)
+                    : this.currentInfo.blockIndexes.slice(0, this.currentInfo.blockIndexes.length - 1);
             isManualRefresh = true;
         }
         this.checkAndResetCache(e.requestType);
         if (e.requestType === 'pin-row' || e.requestType === 'unpin-row' || e.requestType === 'refresh') {
             this.startIndex = null;
+        }
+        if (isCollapsedVirtualGroup) {
+            return this.generateCollapsedVirtualGroupRows(data, e, info, result);
         }
         if (isGroupAdaptive(this.parent) && this.parent.vcRows.length) {
             const dataRows: Row<Column>[] = this.parent.vcRows.filter((row: Row<Column>) => row.isDataRow);
@@ -156,6 +161,8 @@ export class VirtualRowModelGenerator implements IModelGenerator<Column> {
                 !this.parent.groupSettings.enableLazyLoading) {
                 this.cache[values[parseInt(i.toString(), 10)]] =
                     this.updateGroupRow(this.cache[values[parseInt(i.toString(), 10)]], values[parseInt(i.toString(), 10)]);
+                this.cache[values[parseInt(i.toString(), 10)]] =
+                    this.ensureGroupAncestors(this.cache[values[parseInt(i.toString(), 10)]], result);
             }
             if (!e.renderMovableContent && !e.renderFrozenRightContent && this.cache[values[parseInt(i.toString(), 10)]]) {
                 // eslint-disable-next-line prefer-spread
@@ -327,38 +334,86 @@ export class VirtualRowModelGenerator implements IModelGenerator<Column> {
 
     public updateGroupRow(current: Row<Column>[], block: number): Row<Column>[] {
         const currentFirst: Row<Column> = current[0];
+        if ((currentFirst && currentFirst.isDataRow) || block % 2 === 0) {
+            return current;
+        }
+        // The caption that continues a group is repeated at the start of a page, so it is merged with the rows
+        // loaded before it. A group path is unique, so a caption with the same path is always the same group.
         let rows: Row<Column>[] = [];
         const keys: string[] = Object.keys(this.cache);
         for (let i: number = 0; i < keys.length; i++) {
             if (Number(keys[parseInt(i.toString(), 10)]) < block) {
-                rows = [...rows, ...this.cache[keys[parseInt(i.toString(), 10)]]];
+                rows = rows.concat(this.cache[keys[parseInt(i.toString(), 10)]]);
             }
         }
-        if ((currentFirst && currentFirst.isDataRow) || block % 2 === 0) {
-            return current;
-        }
-        return this.iterateGroup(current, rows);
+        return rows.length ? this.iterateGroup(current, rows) : current;
+    }
+
+    private isGroupRow(row: Row<Column>): boolean {
+        return !!row && !row.isDataRow && (row.isCaptionRow || (<Group>row.data || {} as Group).field !== undefined);
     }
 
     private iterateGroup(current: Row<Column>[], rows: Row<Column>[]): Row<Column>[] {
-        const currentFirst: Row<Column> = current[0]; let offset: number = 0;
-        if (currentFirst && currentFirst.isDataRow) {
+        const currentFirst: Row<Column> = current[0];
+        if (!this.isGroupRow(currentFirst)) {
             return current;
         }
-        const isPresent: boolean = current.some((row: Row<Column>) => {
-            return rows.some((oRow: Row<Column>, index: number) => {
-                const res: boolean = oRow && (<Group>oRow.data).field !== undefined
-                    && (<Group>oRow.data).field === (<Group>row.data).field &&
-                    (<Group>oRow.data).key === (<Group>row.data).key;
-                if (res) { offset = index; }
-                return res;
-            });
-        });
-        if (isPresent) {
+        const offset: number = rows.findIndex((row: Row<Column>) => this.isSameGroupPath(currentFirst, current, row, rows));
+        if (offset > -1) {
             current.shift();
-            current = this.iterateGroup(current, rows.slice(offset));
+            return this.iterateGroup(current, rows.slice(offset));
         }
         return current;
+    }
+
+    private isSameGroupPath(row: Row<Column>, current: Row<Column>[], previous: Row<Column>, rows: Row<Column>[]): boolean {
+        const cacheRows: Row<Column>[] = this.getRows();
+        const getParent: Function = (uid: string, source: Row<Column>[]): Row<Column> => {
+            return source.filter((parent: Row<Column>) => parent.uid === uid)[0] ||
+                cacheRows.filter((parent: Row<Column>) => parent.uid === uid)[0];
+        };
+        const getPath: Function = (groupRow: Row<Column>, source: Row<Column>[]): string[] => {
+            const path: string[] = [];
+            let currentRow: Row<Column> = groupRow;
+            while (this.isGroupRow(currentRow)) {
+                const data: Group = currentRow.data as Group;
+                path.unshift(data.field + ':' + String(data.key));
+                if (!currentRow.parentUid) {
+                    return path;
+                }
+                currentRow = getParent(currentRow.parentUid, source);
+                if (!currentRow) {
+                    return [];
+                }
+            }
+            return [];
+        };
+        const currentPath: string[] = getPath(row, current);
+        const previousPath: string[] = getPath(previous, rows);
+        return currentPath.length > 0 && currentPath.length === previousPath.length && currentPath.every((value: string, index: number) =>
+            value === previousPath[parseInt(index.toString(), 10)]);
+    }
+
+    private ensureGroupAncestors(rows: Row<Column>[], rendered: Row<Column>[]): Row<Column>[] {
+        if (!rows.length || !rows[0].parentUid) {
+            return rows;
+        }
+        const available: Row<Column>[] = rendered.concat(rows);
+        if (available.some((row: Row<Column>) => row.uid === rows[0].parentUid)) {
+            return rows;
+        }
+        const ancestors: Row<Column>[] = [];
+        let parent: Row<Column> = this.getRowByUid(rows[0].parentUid);
+        while (parent && parent.isCaptionRow && !available.some((row: Row<Column>) => row.uid === parent.uid)) {
+            ancestors.unshift(parent);
+            parent = parent.parentUid ? this.getRowByUid(parent.parentUid) : null;
+        }
+        return ancestors.length ? ancestors.concat(rows) : rows;
+    }
+
+    private getRowByUid(uid: string): Row<Column> {
+        const rows: Row<Column>[] = this.getRows().concat(this.parent.getRowsObject() as Row<Column>[]).concat(this.parent.vRows || []);
+        return rows.filter((row: Row<Column>) => row.uid === uid)[0];
     }
 
     public getRows(): Row<Column>[] {
@@ -380,6 +435,70 @@ export class VirtualRowModelGenerator implements IModelGenerator<Column> {
                     null, null, null, null, foreignKeyData));
         }
         return cells;
+    }
+
+    private useCollapsedVirtualGroupRows(): boolean {
+        if (!this.parent.enableVirtualization || !this.parent.groupSettings.columns.length
+            || this.parent.groupSettings.enableLazyLoading || this.parent.enableDomVirtualization) {
+            return false;
+        }
+        const value: boolean | number = this.parent.groupSettings.defaultExpanded;
+        return value === false || value === 0;
+    }
+
+    private generateCollapsedVirtualGroupRows(data: Object[], e: NotifyArgs, info: VirtualInfo, result: Row<Column>[]): Row<Column>[] {
+        if (e.requestType !== 'virtualscroll' || !this.parent.vcRows.length) {
+            const rows: Row<Column>[] = this.rowModelGenerator.generateRows(data, { virtualInfo: info, startIndex: 0 });
+            this.parent.vRows = rows;
+            this.parent.vcRows = rows.filter((row: Row<Column>) => row.isCaptionRow && !row.parentUid);
+            this.cache = {};
+            this.parent.notify(events.refreshVirtualMaxPage, {});
+        }
+        const captions: Row<Column>[] = this.parent.vcRows;
+        const blockSize: number = this.parent.contentModule.getBlockSize();
+        const blocks: number[] = info.blockIndexes && info.blockIndexes.length ? info.blockIndexes : this.getBlockIndexes(info.page);
+        const loaded: number[] = [];
+        const lastBlock: number = Math.ceil(captions.length / blockSize);
+        for (let i: number = 0; i < blocks.length; i++) {
+            const block: number = blocks[parseInt(i.toString(), 10)];
+            if (block > lastBlock) {
+                continue;
+            }
+            const start: number = (block - 1) * blockSize;
+            const captionRows: Row<Column>[] = captions.slice(start, start + blockSize);
+            const rows: Row<Column>[] = this.getCollapsedVirtualGroupBlockRows(captionRows);
+            this.cache[parseInt(block.toString(), 10)] = rows;
+            if (rows.length) {
+                result.push(...rows);
+                loaded.push(block);
+            }
+        }
+        info.blockIndexes = loaded;
+        const grouping: string = 'records';
+        this.parent.currentViewData[`${grouping}`] = result.map((row: Row<Column>) => row.data);
+        return result;
+    }
+
+    private getCollapsedVirtualGroupBlockRows(captions: Row<Column>[]): Row<Column>[] {
+        const rows: Row<Column>[] = [];
+        const allRows: Row<Column>[] = this.parent.vRows;
+        for (let i: number = 0; i < captions.length; i++) {
+            const caption: Row<Column> = captions[parseInt(i.toString(), 10)];
+            rows.push(caption);
+            if (!caption.isExpand) {
+                continue;
+            }
+            const start: number = allRows.indexOf(caption) + 1;
+            for (let index: number = start; index < allRows.length; index++) {
+                const child: Row<Column> = allRows[parseInt(index.toString(), 10)];
+                if (child.isCaptionRow && !child.parentUid) {
+                    break;
+                }
+                child.visible = true;
+                rows.push(child);
+            }
+        }
+        return rows;
     }
 
     private getGroupVirtualRecordsByIndex(rows: Row<Column>[]): void {

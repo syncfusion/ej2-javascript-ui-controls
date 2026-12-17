@@ -1,4 +1,4 @@
-import { PdfBarcodeSymbology, DigestAlgorithm, CryptographicStandard, PdfTemplateHorizontalAlignment, PdfTemplateVerticalAlignment, PdfTemplateLayerMode, PdfEncryptionType, PdfPermissionFlag, PdfCertificationFlag, RevocationStatus, SignatureStatus, RevocationType, PdfImageStyle, PdfLinkType, BorderOverlapStyle, PdfGridBorderType, PdfDashStyle, PdfSubjectAlternativeNameType, PdfQRVersion, PdfQRErrorCorrectionLevel, PdfQRInputMode, PdfDataMatrixEncoding, PdfDataMatrixSize, PdfBarcodeTextEncoding, Pdf417ErrorCorrectionLevel, PdfBarcodeTextAlignment, PdfBarcodeTextLocation, PdfTextAlignment, PdfShapeType, PdfLayoutType, PdfLayoutBreakType, Pdf3DActivationMode, Pdf3DDeactivationMode, Pdf3DAnimationType, Pdf3DRenderStyle, Pdf3DLightingStyle, Pdf3DProjectionType, PdfPrinterMarkOrientation, DataFormat, PdfPageOrientation, PdfRotationAngle } from './enumerator';
+import { PdfBarcodeSymbology, DigestAlgorithm, CryptographicStandard, PdfTemplateHorizontalAlignment, PdfTemplateVerticalAlignment, PdfTemplateLayerMode, PdfEncryptionType, PdfEncryptionOptions, PdfPermissionFlag, PdfCertificationFlag, RevocationStatus, SignatureStatus, RevocationType, PdfImageStyle, PdfLinkType, BorderOverlapStyle, PdfGridBorderType, PdfDashStyle, PdfSubjectAlternativeNameType, PdfQRVersion, PdfQRErrorCorrectionLevel, PdfQRInputMode, PdfDataMatrixEncoding, PdfDataMatrixSize, PdfBarcodeTextEncoding, Pdf417ErrorCorrectionLevel, PdfBarcodeTextAlignment, PdfBarcodeTextLocation, PdfTextAlignment, PdfShapeType, PdfLayoutType, PdfLayoutBreakType, Pdf3DActivationMode, Pdf3DDeactivationMode, Pdf3DAnimationType, Pdf3DRenderStyle, Pdf3DLightingStyle, Pdf3DProjectionType, PdfPrinterMarkOrientation, DataFormat, PdfPageOrientation, PdfRotationAngle } from './enumerator';
 import { PdfFont } from './fonts/pdf-standard-font';
 import { PdfStringFormat } from './fonts/pdf-string-format';
 import { PdfBrush, PdfPen } from './graphics/pdf-graphics';
@@ -164,6 +164,7 @@ export type PdfDocumentTemplate = {
  * Represents security configuration for PDF encryption.
  *
  * @property {PdfEncryptionType} encryptionType - Specifies the type of the algorithm and length of the encryption key (optional).
+ * @property {PdfEncryptionOptions} encryptionOptions - Specifies the contents to be encrypted (optional). Defaults to EncryptAll.
  * @property {string} userPassword - The user password which is required when the PDF document is opened in a viewer. (optional).
  * @property {string} ownerPassword - The owner password, If the PDF document is password protected you can use the owner password to open the document and change its permissions. (optional)
  * @property {PdfPermissionFlag} permissions - The permission flags, Defines what operations are allowed when the document is opened with user password. (optional).
@@ -188,6 +189,7 @@ export type PdfDocumentTemplate = {
  */
 export type PdfSecurityOptions = {
     encryptionType?: PdfEncryptionType;
+    encryptionOptions?: PdfEncryptionOptions;
     userPassword?: string;
     ownerPassword?: string;
     permissions?: PdfPermissionFlag;

@@ -37,7 +37,11 @@ import {
     PresentationLoadErrorCode
 } from './presentation-source';
 
-/** Clone-safe metadata for an opened presentation session. */
+/**
+ * Clone-safe metadata for an opened presentation session.
+ *
+ * @private
+ */
 export interface PresentationSessionInfo extends PresentationFrameInfo {
     readonly slideCount: number;
     readonly entryCount?: number;
@@ -45,7 +49,16 @@ export interface PresentationSessionInfo extends PresentationFrameInfo {
     readonly mode: 'worker' | 'main-thread';
 }
 
-/** Public limits applied before untrusted package parts are inflated. */
+/** Session info whose slide count follows structural edits. */
+interface MutableSessionInfo extends PresentationSessionInfo {
+    slideCount: number;
+}
+
+/**
+ * Limits applied before untrusted package parts are inflated.
+ *
+ * @private
+ */
 export interface PresentationSecurityLimits {
     readonly entryCount: number;
     readonly totalUncompressedBytes: number;
@@ -53,7 +66,11 @@ export interface PresentationSecurityLimits {
     readonly compressionRatio: number;
 }
 
-/** Conservative default limits for untrusted PPTX package contents. */
+/**
+ * Conservative default limits for untrusted PPTX package contents.
+ *
+ * @private
+ */
 export const DEFAULT_PRESENTATION_SECURITY_LIMITS: PresentationSecurityLimits = Object.freeze({
     entryCount: 10000,
     totalUncompressedBytes: 1024 * 1024 * 1024,
@@ -61,7 +78,11 @@ export const DEFAULT_PRESENTATION_SECURITY_LIMITS: PresentationSecurityLimits = 
     compressionRatio: 200
 });
 
-/** JSON-safe slide snapshot returned by the lazy parse session. */
+/**
+ * JSON-safe slide snapshot returned by the lazy parse session.
+ *
+ * @private
+ */
 export interface SlideRenderSnapshot extends SlideFrameSnapshot {
     readonly compressedSize?: number;
     readonly uncompressedSize?: number;
@@ -69,7 +90,23 @@ export interface SlideRenderSnapshot extends SlideFrameSnapshot {
     readonly shapes: SlideShapeLevels;
 }
 
-/** Lazy browser parse session used to request slides and embedded media. */
+/**
+ * Answer of {@link PresentationSession.restructure}.
+ *
+ * @private
+ */
+export interface RestructureResult {
+    /** Number of slides now. */
+    readonly slideCount: number;
+    /** Slide part names in presentation order. */
+    readonly partNames: ReadonlyArray<string>;
+}
+
+/**
+ * Lazy browser parse session used to request slides and embedded media.
+ *
+ * @private
+ */
 export interface PresentationSession {
     readonly info: PresentationSessionInfo;
     requestSlide(index: number, signal?: AbortSignal): Promise<SlideRenderSnapshot>;
@@ -88,6 +125,21 @@ export interface PresentationSession {
      * created without notes support keep working.
      */
     requestNotes?(index: number, signal?: AbortSignal): Promise<NotesSnapshot>;
+    /**
+     * Gives the session new bytes for one existing part (editing keeps the viewer in sync with the edited model).
+     * Only worker sessions implement it; later `requestSlide` calls render the new content.
+     *
+     * @private
+     */
+    replacePart?(partName: string, data: ArrayBuffer, create?: boolean): Promise<void>;
+    /**
+     * Tells the session that slides were added, removed or moved in the editing model: it takes the new and changed parts (the
+     * presentation part with its relationships, new slides, layouts, notes and media), re-reads the slide list and answers with the new
+     * slide count and the slide part names in order. Only worker sessions implement it.
+     *
+     * @private
+     */
+    restructure?(parts: ReadonlyArray<{ readonly partName: string; readonly data: ArrayBuffer }>): Promise<RestructureResult>;
     close(): void;
 }
 
@@ -95,6 +147,7 @@ export interface PresentationSession {
  * Identifies one chart part for {@link PresentationSession.requestChart}.
  *
  * @internal
+ * @private
  */
 export interface ChartPartRequest {
     /** Opaque id from `fallbackFrame.resolved.chartRequestId` (worker sessions). */
@@ -103,7 +156,11 @@ export interface ChartPartRequest {
     readonly partName?: string;
 }
 
-/** Worker, fallback and security options used when opening a session. */
+/**
+ * Worker, fallback and security options used when opening a session.
+ *
+ * @private
+ */
 export interface OpenPresentationSessionOptions {
     readonly forceMainThread?: boolean;
     readonly workerFactory?: (url: string) => Worker;
@@ -112,7 +169,7 @@ export interface OpenPresentationSessionOptions {
 }
 
 interface WorkerReply {
-    readonly type: 'opened' | 'slide' | 'notes' | 'media' | 'chart' | 'error';
+    readonly type: 'opened' | 'slide' | 'notes' | 'media' | 'chart' | 'error' | 'restructured';
     readonly requestId: number;
     readonly snapshot?: {
         readonly slideCount?: number;
@@ -141,6 +198,8 @@ interface WorkerReply {
     readonly intrinsicSize?: PictureMediaResponse['intrinsicSize'];
     readonly data?: ArrayBuffer;
     readonly xml?: string;
+    readonly slideCount?: number;
+    readonly partNames?: ReadonlyArray<string>;
 }
 
 type WorkerCallbacks = {
@@ -153,6 +212,8 @@ type WorkerSnapshot = NonNullable<WorkerReply['snapshot']>;
 
 /**
  * Opens a worker-held package, falling back to a yielding library parse.
+ *
+ * @private
  * @param {ArrayBuffer} bytes - bytes
  * @param {OpenPresentationSessionOptions} options - options
  * @returns {Promise} result
@@ -296,16 +357,33 @@ async function openWorkerSession(
         throw new PresentationLoadError('Corrupt');
     }
 
+    const info: MutableSessionInfo = {
+        slideCount: openedSnapshot.slideCount,
+        entryCount: openedSnapshot.entryCount,
+        hasMacros: openedSnapshot.hasMacros === true,
+        mode: 'worker',
+        slideWidthPt: positive(openedSnapshot.slideWidthPt, 960),
+        slideHeightPt: positive(openedSnapshot.slideHeightPt, 540),
+        slideSizeType: openedSnapshot.slideSizeType,
+        theme: openedSnapshot.theme
+    };
+
     return {
-        info: {
-            slideCount: openedSnapshot.slideCount,
-            entryCount: openedSnapshot.entryCount,
-            hasMacros: openedSnapshot.hasMacros === true,
-            mode: 'worker',
-            slideWidthPt: positive(openedSnapshot.slideWidthPt, 960),
-            slideHeightPt: positive(openedSnapshot.slideHeightPt, 540),
-            slideSizeType: openedSnapshot.slideSizeType,
-            theme: openedSnapshot.theme
+        info,
+        restructure: async (
+            parts: ReadonlyArray<{ readonly partName: string; readonly data: ArrayBuffer }>
+        ): Promise<RestructureResult> => {
+            const sent: Array<{ partName: string; data: ArrayBuffer }> = parts.map(
+                (part: { readonly partName: string; readonly data: ArrayBuffer }): { partName: string; data: ArrayBuffer } => ({
+                    partName: part.partName.charAt(0) === '/' ? part.partName.slice(1) : part.partName, data: part.data
+                }));
+            const reply: WorkerReply = await request(
+                { type: 'restructure', parts: sent }, sent.map((part: { data: ArrayBuffer }): ArrayBuffer => part.data));
+            if (reply.type !== 'restructured' || typeof reply.slideCount !== 'number') {
+                throw new PresentationLoadError('Corrupt');
+            }
+            info.slideCount = reply.slideCount;
+            return { slideCount: reply.slideCount, partNames: reply.partNames || [] };
         },
         requestSlide: async (index: number, signal?: AbortSignal): Promise<SlideRenderSnapshot> => {
             const reply: WorkerReply = await request({ type: 'slide', index }, undefined, signal);
@@ -328,6 +406,11 @@ async function openWorkerSession(
                 background,
                 shapes: snapshot.shapes || emptyShapeLevels()
             };
+        },
+        replacePart: async (partName: string, data: ArrayBuffer, create?: boolean): Promise<void> => {
+            await request({
+                type: 'replacePart', partName: partName.charAt(0) === '/' ? partName.slice(1) : partName, data, create: create === true
+            }, [data]);
         },
         requestNotes: async (index: number, signal?: AbortSignal): Promise<NotesSnapshot> => {
             if (notesFallbackBytes) {
@@ -396,18 +479,45 @@ function pictureMediaCacheBudget(): number {
         : absoluteLimit;
 }
 
+/**
+ * Opens the package on the main thread and returns the live library presentation.
+ * Used by the editing host, which must keep the mutable model.
+ *
+ * @param {ArrayBuffer} bytes - Package bytes
+ * @param {OpenPresentationSessionOptions} options - Security limits
+ * @returns {Promise.<Presentation>} The opened presentation
+ * @private
+ */
+export async function openMainThreadPresentation(
+    bytes: ArrayBuffer,
+    options: OpenPresentationSessionOptions = {}
+): Promise<Presentation> {
+    await yieldToEventLoop();
+    try {
+        return await Presentation.open(bytes, { limits: resolveLimits(options.limits) });
+    } catch (error) {
+        throw mapLibraryError(error);
+    }
+}
+
 async function openMainThreadSession(
     bytes: ArrayBuffer,
     options: OpenPresentationSessionOptions
 ): Promise<PresentationSession> {
+    const presentation: Presentation = await openMainThreadPresentation(bytes, options);
     await yieldToEventLoop();
-    let presentation: Presentation;
-    try {
-        presentation = await Presentation.open(bytes, { limits: resolveLimits(options.limits) });
-    } catch (error) {
-        throw mapLibraryError(error);
-    }
-    await yieldToEventLoop();
+    return createMainThreadSession(presentation);
+}
+
+/**
+ * Wraps an open presentation in a render session that reads the live model on every
+ * request, so edits made through the library show up on the next `requestSlide`.
+ *
+ * @param {Presentation} presentation - Open library presentation
+ * @returns {PresentationSession} Session reading the current model
+ * @private
+ */
+export function createMainThreadSession(presentation: Presentation): PresentationSession {
     let closed: boolean = false;
     return {
         info: {
@@ -494,7 +604,15 @@ async function openMainThreadSession(
     };
 }
 
-function notesSnapshotFromPresentation(presentation: Presentation, index: number): NotesSnapshot {
+/**
+ * Notes of one slide read from the live editing model (the editor shows these, so an edit appears at once).
+ *
+ * @param {Presentation} presentation - Live presentation
+ * @param {number} index - Zero-based slide index
+ * @returns {NotesSnapshot} The notes
+ * @private
+ */
+export function notesSnapshotFromPresentation(presentation: Presentation, index: number): NotesSnapshot {
     const slide: Slide | undefined = presentation.slides[index];
     if (!slide) {
         throw new PresentationLoadError('Corrupt');
@@ -533,6 +651,8 @@ function convertNotesParagraph(paragraph: import('@syncfusion/ej2-pptx').Paragra
                 const underline: string | undefined = run.font.underline;
                 const strike: string | undefined = run.font.strikeType;
                 const color: string | undefined = srgbHex(run.font.color);
+                const fontSize: number | undefined = run.font.fontSize;
+                const fontName: string | undefined = run.font.fontName;
                 const highlight: string | undefined = srgbHex(run.font.highlightColor);
                 runs.push({
                     text: run.text,
@@ -541,7 +661,9 @@ function convertNotesParagraph(paragraph: import('@syncfusion/ej2-pptx').Paragra
                     ...(underline && underline !== 'none' ? { underline: true } : {}),
                     ...(strike && strike !== 'noStrike' ? { strike: true } : {}),
                     ...(color ? { color } : {}),
-                    ...(highlight ? { highlight } : {})
+                    ...(highlight ? { highlight } : {}),
+                    ...(fontSize ? { fontSizePt: fontSize } : {}),
+                    ...(fontName ? { fontFamily: fontName } : {})
                 });
             }
         }
@@ -551,8 +673,10 @@ function convertNotesParagraph(paragraph: import('@syncfusion/ej2-pptx').Paragra
     const bullet: NotesBulletSnapshot | undefined = paragraphProperties
         ? convertNotesBullet(readTextParagraphDirectStyleSnapshot(paragraphProperties).bullet)
         : undefined;
+    const alignment: string | undefined = paragraph.horizontalAlignment;
     return {
         runs,
+        ...(alignment ? { alignment } : {}),
         ...(paragraph.level ? { level: paragraph.level } : {}),
         ...(paragraph.leftIndent !== undefined ? { leftMarginPt: paragraph.leftIndent } : {}),
         ...(paragraph.firstLineIndent !== undefined ? { indentPt: paragraph.firstLineIndent } : {}),

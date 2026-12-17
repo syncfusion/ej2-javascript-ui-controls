@@ -11,7 +11,7 @@ import { wrapTransaction } from '../../../../pm/adapters/editor-state-adapter';
 import { pmWrapIn, pmLift } from '../../../../pm/pm-guard';
 import { PMCommand, PMEditorState, PMTransaction, PMNode, PMNodeType, PMSchema } from '../../../../pm/pm-guard';
 import { safeNodeAt } from '../../shared/safe-node-at';
-import { appendTrailingParagraphIfFinal } from '../../../../extensions';
+import { appendTrailingParagraphIfFinal } from '../../../../extensions/common/insert-trailing-paragraph';
 
 export interface ToggleBlockStructurePayload {
     blockType: 'blockquote' | 'callout';

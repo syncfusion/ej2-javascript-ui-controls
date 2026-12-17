@@ -1,4 +1,9 @@
-import { IAnnotationCollection, IFormField, IFormFieldBound, IFormFieldCollection, IRadiobuttonItem, ISize, PdfFormFieldBase, PdfRenderedFields, PdfViewer } from '../index';
+import {
+    IAnnotationCollection, IFormField, IFormFieldBound, IFormFieldCollection, IRadiobuttonItem, ISize,
+    ITextMarkupAnnotation, PdfFormFieldBase, PdfRenderedFields, PdfViewer, PopupAnnotationBase, StampAnnotationBase,
+    IShapeAnnotation, IMeasureShapeAnnotation, FreeTextAnnotationBase, InkSignatureAnnotation
+} from '../index';
+import { IRedactionAnnotation } from '../annotation/redaction-annotation';
 import { PdfViewerBase, PdfAnnotationBaseModel } from '../index';
 import { createElement, Browser, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { AjaxHandler } from '../index';
@@ -277,29 +282,37 @@ export class Print {
                         const printCollection: IAnnotationCollection =
                             annotationCollections[(printImage as PrintAjaxSuccessResponse).pageNumber];
                         if (this.pdfViewerBase.isImportAction) {
-                            const textMarkupAnnotation: object[] = printCollection.textMarkupAnnotation;
-                            const shapeAnnotation: object[] = printCollection.shapeAnnotation;
-                            const measureShapeAnnotation: object[] = printCollection.measureShapeAnnotation;
-                            const stampAnnotation: object[] = printCollection.stampAnnotations;
-                            const freeTextAnnotation: object[] = printCollection.freeTextAnnotation;
-                            const inkAnnotation: object[] = printCollection.signatureInkAnnotation;
-                            const stickyNoteAnnotation: object[] = printCollection.stickyNotesAnnotation;
-                            const redactionAnnotation: object[] = printCollection.redactionAnnotation;
+                            const textMarkupAnnotation: ITextMarkupAnnotation[] =
+                                printCollection.textMarkupAnnotation as ITextMarkupAnnotation[];
+                            const shapeAnnotation: IShapeAnnotation[] = printCollection.shapeAnnotation as IShapeAnnotation[];
+                            const measureShapeAnnotation: IMeasureShapeAnnotation[] =
+                                printCollection.measureShapeAnnotation as IMeasureShapeAnnotation[];
+                            const stampAnnotation: StampAnnotationBase[] = printCollection.stampAnnotations as StampAnnotationBase[];
+                            const freeTextAnnotation: FreeTextAnnotationBase[] =
+                                printCollection.freeTextAnnotation as FreeTextAnnotationBase[];
+                            const inkAnnotation: InkSignatureAnnotation[] =
+                                printCollection.signatureInkAnnotation as InkSignatureAnnotation[];
+                            const stickyNoteAnnotation: PopupAnnotationBase[] =
+                                printCollection.stickyNotesAnnotation as PopupAnnotationBase[];
+                            const redactionAnnotation: IRedactionAnnotation[] =
+                                printCollection.redactionAnnotation as IRedactionAnnotation[];
                             annotationSource = this.pdfViewer.annotationModule.textMarkupAnnotationModule.
-                                printAnnotationsInCanvas(textMarkupAnnotation,
-                                                         (printImage as PrintAjaxSuccessResponse).pageNumber, stampAnnotation,
+                                printAnnotationsInCanvas(textMarkupAnnotation as ITextMarkupAnnotation[],
+                                                         (printImage as PrintAjaxSuccessResponse).pageNumber,
+                                                         stampAnnotation as StampAnnotationBase[],
                                                          shapeAnnotation, measureShapeAnnotation, stickyNoteAnnotation,
                                                          freeTextAnnotation, inkAnnotation, redactionAnnotation);
                         } else {
                             annotationSource = this.pdfViewer.annotationModule.textMarkupAnnotationModule.
-                                printAnnotationsInCanvas(printCollection.textMarkupAnnotation,
+                                printAnnotationsInCanvas(printCollection.textMarkupAnnotation as ITextMarkupAnnotation[],
                                                          (printImage as PrintAjaxSuccessResponse).pageNumber,
-                                                         printCollection.stampAnnotations, printCollection.shapeAnnotation,
-                                                         printCollection.measureShapeAnnotation,
-                                                         printCollection.stickyNotesAnnotation,
-                                                         printCollection.freeTextAnnotation,
-                                                         printCollection.signatureInkAnnotation,
-                                                         printCollection.redactionAnnotation);
+                                                         printCollection.stampAnnotations as StampAnnotationBase[],
+                                                         printCollection.shapeAnnotation as IShapeAnnotation[],
+                                                         printCollection.measureShapeAnnotation as IMeasureShapeAnnotation[],
+                                                         printCollection.stickyNotesAnnotation as PopupAnnotationBase[],
+                                                         printCollection.freeTextAnnotation as FreeTextAnnotationBase[],
+                                                         printCollection.signatureInkAnnotation as InkSignatureAnnotation[],
+                                                         printCollection.redactionAnnotation as IRedactionAnnotation[]);
                         }
                     }
                     if (this.pdfViewerBase.isAnnotationCollectionRemoved && this.pdfViewer.annotationModule &&

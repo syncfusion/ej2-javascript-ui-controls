@@ -1,5 +1,7 @@
 import { BodyItemCollection, BodyItemCollectionHost } from './body-item-collection';
+import { EntityType } from './entity-type';
 import { BodyItem, isBodyItemInstance } from './body-item';
+import { Entity } from './entity';
 import { bodyItemToBlock } from './body-item-adapters';
 import { BlockContent, Paragraph } from './paragraph';
 import { ParagraphCollection } from './typed-body-collections';
@@ -8,6 +10,7 @@ import { DetachedObjectError } from '../../core/errors/docx-error';
 import { WordDocument } from './document';
 import { Section } from './section';
 import { FormFieldsCollection } from '../fields/paragraph-field';
+import { ParagraphItem } from './paragraph-item';
 
 /**
  * Section body.
@@ -45,7 +48,16 @@ function notifyMutation(body: Body): void {
     }
 }
 
-export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
+export class Body extends Entity implements BodyItemCollectionHost, BodyBlockParseContext {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.TextBody;
+    }
     private itemList: BlockContent[];
     private readonly itemsInstance: BodyItemCollection;
     private readonly paragraphsInstance: ParagraphCollection;
@@ -53,6 +65,7 @@ export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
     private document: WordDocument | undefined;
     private formFieldsInstance: FormFieldsCollection | undefined;
     private hostItemValue: BodyItem | undefined;
+    private ownerItemValue: ParagraphItem | undefined;
 
     /**
      * @param {WordDocument | undefined} document - The document.
@@ -68,6 +81,7 @@ export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
         items: ReadonlyArray<BlockContent> = [],
         section?: Section
     ) {
+        super();
         this.document = document;
         this.section = section;
         this.itemList = items.slice();
@@ -160,11 +174,63 @@ export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
     }
 
     /**
+     * Owning section when this body is attached under a {@link Section}.
+     *
      * @returns {Section | undefined} The result.
      * @private
-     * Owning section when this body is attached under a {@link Section}.
      */
     owningSection(): Section | undefined {
+        return this.section;
+    }
+
+    /**
+     * Gets the body that holds the item this body belongs to: the body of a block content control, or the body that holds
+     * the paragraph anchoring a text box. `undefined` for a section, header/footer or detached body.
+     *
+     * @returns {Body | undefined} The enclosing body.
+     * @private
+     */
+    enclosingBody(): Body | undefined {
+        if (this.hostItemValue !== undefined) {
+            return this.hostItemValue.ownerTextBody;
+        }
+        if (this.ownerItemValue !== undefined) {
+            const paragraph: Paragraph | undefined = this.ownerItemValue.ownerParagraph;
+            return paragraph === undefined ? undefined : paragraph.ownerTextBody;
+        }
+        return undefined;
+    }
+
+    /**
+     * Gets the section that holds this body, looking through block content controls, table cells and text boxes.
+     *
+     * @returns {Section | undefined} The owner section, or `undefined` when the body is detached.
+     * @private
+     */
+    resolveOwnerSection(): Section | undefined {
+        const section: Section | undefined = this.owningSection();
+        if (section !== undefined) {
+            return section;
+        }
+        const enclosing: Body | undefined = this.enclosingBody();
+        return enclosing === undefined ? undefined : enclosing.resolveOwnerSection();
+    }
+
+    /**
+     * Gets the nearest entity that owns the content of this body: the text box or shape that hosts it, the table cell it
+     * is, or the section that holds it.
+     *
+     * @returns {Body | ParagraphItem | Section | undefined} The owner entity, or `undefined` when detached.
+     * @private
+     */
+    resolveOwnerEntity(): Body | ParagraphItem | Section | undefined {
+        if (this.ownerItemValue !== undefined) {
+            return this.ownerItemValue;
+        }
+        if (this.hostItemValue !== undefined) {
+            const enclosing: Body | undefined = this.hostItemValue.ownerTextBody;
+            return enclosing === undefined ? undefined : enclosing.resolveOwnerEntity();
+        }
         return this.section;
     }
 
@@ -197,6 +263,37 @@ export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
         this.hostItemValue = item;
     }
 
+    /**
+     * Gets the paragraph item that hosts this body, for example the text box whose content this
+     * body holds. Returns `undefined` for section, header/footer and table cell bodies.
+     *
+     * @returns {ParagraphItem | undefined} The hosting paragraph item.
+     * @public
+     */
+    get owner(): ParagraphItem | undefined {
+        return this.ownerItemValue;
+    }
+
+    /**
+     * Gets the paragraph that contains the item hosting this body, for example the paragraph
+     * that anchors a text box. Returns `undefined` when this body is not hosted by a paragraph item.
+     *
+     * @returns {Paragraph | undefined} The anchoring paragraph.
+     * @public
+     */
+    get ownerParagraph(): Paragraph | undefined {
+        return this.ownerItemValue === undefined ? undefined : this.ownerItemValue.ownerParagraph;
+    }
+
+    /**
+     * @param {ParagraphItem | undefined} item - The hosting paragraph item.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    setOwnerItem(item: ParagraphItem | undefined): void {
+        this.ownerItemValue = item;
+    }
+
     private reattachParagraphs(): void {
         for (const block of this.itemList) {
             if (block.type === 'paragraph') {
@@ -219,9 +316,10 @@ export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
     }
 
     /**
+     * Document that owns this body (via section or direct bind during load).
+     *
      * @returns {WordDocument} The result.
      * @private
-     * Document that owns this body (via section or direct bind during load).
      */
     owningDocument(): WordDocument {
         if (this.section !== undefined) {
@@ -265,19 +363,21 @@ export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
     }
 
     /**
+     * Full internal store (paragraphs, features, opaque) for serialize/load.
+     *
      * @returns {ReadonlyArray<BlockContent>} The result.
      * @private
-     * Full internal store (paragraphs, features, opaque) for serialize/load.
      */
     listBlocks(): ReadonlyArray<BlockContent> {
         return this.itemList;
     }
 
     /**
+     * Replace the entire internal store (load / section partition helpers).
+     *
      * @param {ReadonlyArray<BlockContent>} items - The items.
      * @returns {void} Nothing is returned.
      * @private
-     * Replace the entire internal store (load / section partition helpers).
      */
     replaceItems(items: ReadonlyArray<BlockContent>): void {
         const previous: BlockContent[] = this.itemList;
@@ -311,11 +411,12 @@ export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
     }
 
     /**
+     * Append an internal block (feature/load bridge — not a public Body mutator).
+     * Typed views refresh via {@link notifyBodyItemsChanged} from the item collection.
+     *
      * @param {BlockContent} block - The block.
      * @returns {void} Nothing is returned.
      * @private
-     * Append an internal block (feature/load bridge — not a public Body mutator).
-     * Typed views refresh via {@link notifyBodyItemsChanged} from the item collection.
      */
     appendRawBlock(block: BlockContent): void {
         this.itemsInstance.appendRawBlock(block);
@@ -341,9 +442,10 @@ export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
     }
 
     /**
+     * Paragraph instances in store order (internal bridge).
+     *
      * @returns {ReadonlyArray<Paragraph>} The result.
      * @private
-     * Paragraph instances in store order (internal bridge).
      */
     listParagraphs(): ReadonlyArray<Paragraph> {
         const out: Paragraph[] = [];
@@ -379,14 +481,14 @@ export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
 
     /**
      * Inserts an empty paragraph among existing paragraphs.
-     *
-     * @param {number} index - Index in {@link Body.paragraphs}, `0…count` inclusive.
-     * @returns {Paragraph} The result.
-     * @private
      * Not part of the customer Body surface (API-RULES). Prefer
      * {@link Body.items} or {@link Body.paragraphs} collection verbs.
      *
+     * @param {number} index - Index in {@link Body.paragraphs}, `0…count` inclusive.
+     * @returns {Paragraph} The result.
+     *
      * @throws RangeError if `index` is out of range.
+     * @private
      */
     insertParagraph(index: number): Paragraph {
         return this.paragraphsInstance.insert(index);
@@ -394,31 +496,33 @@ export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
 
     /**
      * Removes a paragraph. Further mutation of it throws {@link DetachedObjectError}.
+     * Not part of the customer Body surface (API-RULES). Prefer
+     * {@link Body.items} or {@link Body.paragraphs} collection verbs.
      *
      * @param {Paragraph} paragraph - The paragraph.
      * @returns {void} Nothing is returned.
      * @private
-     * Not part of the customer Body surface (API-RULES). Prefer
-     * {@link Body.items} or {@link Body.paragraphs} collection verbs.
      */
     removeParagraph(paragraph: Paragraph): void {
         this.paragraphsInstance.remove(paragraph);
     }
 
     /**
+     * Refresh typed views after raw mutations that bypass Body helpers.
+     *
      * @returns {void} Nothing is returned.
      * @private
-     * Refresh typed views after raw mutations that bypass Body helpers.
      */
     syncParagraphs(): void {
         this.syncTypedViews();
     }
 
     /**
-     * @returns {void} Nothing is returned.
-     * @private
      * Invoked by {@link BodyItemCollection} after public/raw item mutations so
      * body paragraphs and section typed views stay aligned with `items`.
+     *
+     * @returns {void} Nothing is returned.
+     * @private
      */
     notifyBodyItemsChanged(): void {
         this.syncTypedViews();
@@ -426,12 +530,13 @@ export class Body implements BodyItemCollectionHost, BodyBlockParseContext {
     }
 
     /**
-     * @returns {void} Nothing is returned.
-     * @private
      * Rebuild body paragraph indexes and, when this body is a section main
      * story, section typed views (`paragraphs` / `tables` / block CCs).
      * Cell bodies (`TableCell extends Body`) have no owning section — only
      * local paragraphs refresh.
+     *
+     * @returns {void} Nothing is returned.
+     * @private
      */
     private syncTypedViews(): void {
         this.paragraphsInstance.syncFromHost();

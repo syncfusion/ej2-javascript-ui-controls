@@ -135,21 +135,23 @@ export class Section {
     }
 
     /**
+     * Internal dual-hold / serialize model. Prefer {@link pageSetup} publicly.
+     *
      * @returns {SectionPropertiesModel | undefined} The result.
      * @private
-     * Internal dual-hold / serialize model. Prefer {@link pageSetup} publicly.
      */
     internalPageSetupModel(): SectionPropertiesModel | undefined {
         return this.pageSetupModel;
     }
 
     /**
-     * @param {SectionPropertiesModel | undefined} value - The value.
-     * @returns {void} Nothing is returned.
-     * @private
      * Attach or clear the live page-setup model. Clearing re-seeds a default
      * when the sections feature seed hook is registered so `pageSetup` stays
      * defined for always-on section properties.
+     *
+     * @param {SectionPropertiesModel | undefined} value - The value.
+     * @returns {void} Nothing is returned.
+     * @private
      */
     setPageSetup(value: SectionPropertiesModel | undefined): void {
         if (value !== undefined) {
@@ -184,6 +186,18 @@ export class Section {
     }
 
     /**
+     * Records the document whose package this detached section's content still refers to, so that adding
+     * the section to another document imports the styles, lists and relationships it depends on.
+     *
+     * @param {WordDocument} document - The document the content came from.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    setCloneSource(document: WordDocument): void {
+        this.cloneSourceDocument = document;
+    }
+
+    /**
      * @param {WordDocument} document - The document.
      * @returns {void} Nothing is returned.
      * @private
@@ -199,9 +213,10 @@ export class Section {
     }
 
     /**
+     * Refresh typed collection index properties after raw-store load mutations.
+     *
      * @returns {void} Nothing is returned.
      * @private
-     * Refresh typed collection index properties after raw-store load mutations.
      */
     syncCollections(): void {
         this.bodyInstance.items.syncFromHost();

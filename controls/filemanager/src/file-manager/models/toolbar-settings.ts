@@ -1,7 +1,7 @@
 import { Property, ChildProperty } from '@syncfusion/ej2-base';
 import { DisplayMode, ItemAlign, ItemType, OverflowOption } from '@syncfusion/ej2-navigations';
 
-export const defaultToolbarItems: string[] = ['NewFolder', 'Upload', 'Cut', 'Copy', 'Paste', 'Delete', 'Download', 'Rename',
+export const defaultToolbarItems: string[] = ['NewFolder', 'Upload', 'Cut', 'Copy', 'Paste', 'Move', 'Delete', 'Download', 'Rename',
     'SortBy', 'Refresh', 'Selection', 'View', 'Details'];
 
 /**

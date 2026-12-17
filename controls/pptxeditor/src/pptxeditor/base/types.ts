@@ -4,7 +4,6 @@
  * @module @syncfusion/ej2-pptxeditor
  */
 
-import { FontResolutionMode, FontSubstitutionMap } from '../render/text/font-provider';
 import { PictureRenderSnapshot } from '@syncfusion/ej2-pptx';
 import { PptxEditor } from '../pptxeditor';
 
@@ -32,6 +31,7 @@ export interface PptxEditorKeyDownEventArgs {
  * Bounds of one chart frame in slide points.
  *
  * @internal
+ * @private
  */
 export interface ChartFrameBounds {
     readonly x: number;
@@ -44,6 +44,7 @@ export interface ChartFrameBounds {
  * Phase 1 metadata passed to an optional host chart renderer.
  *
  * @internal
+ * @private
  */
 export interface ChartFrameInfo {
     readonly shapeId: string;
@@ -62,6 +63,7 @@ export interface ChartFrameInfo {
  * Cleanup returned by a host chart renderer.
  *
  * @internal
+ * @private
  */
 export interface ChartRendererDisposable {
     dispose(): void;
@@ -71,6 +73,7 @@ export interface ChartRendererDisposable {
  * Optional Phase 2 extension seam. Phase 1 supplies metadata and a frame host only.
  *
  * @internal
+ * @private
  */
 export type ChartRenderer = (
     frame: ChartFrameInfo,
@@ -149,22 +152,6 @@ export interface IEditorProperties {
     /** EJ2 locale used for editor strings. */
     locale?: string;
 
-    /** Application font substitutions; entries override shipped defaults. */
-    fontSubstitutions?: FontSubstitutionMap;
-
-    /** Font candidate ordering. Authored installed fonts are preferred by default. */
-    fontResolution?: FontResolutionMode;
-
-    /** HTTPS-only opt-in policy for externally linked PPTX pictures. Default denies all. */
-    externalImagePolicy?: ExternalImagePolicy;
-
-    /**
-     * Optional host chart renderer; omitted by default so charts remain accessible placeholders.
-     *
-     * @private
-     */
-    chartRenderer?: ChartRenderer;
-
     /**
      * Enables the injectable ThumbnailView feature at runtime.
      * The thumbnail panel renders only when the `ThumbnailView` module is injected
@@ -174,6 +161,25 @@ export interface IEditorProperties {
      * @default true
      */
     enableThumbnail?: boolean;
+
+    /**
+     * Enables editing at runtime. When `false` (or when the `Editor` module is not injected) the
+     * editor is read-only: the full ribbon stays visible, with the editing commands disabled.
+     *
+     * @type {boolean}
+     * @default true
+     */
+    enableEditor?: boolean;
+
+    /**
+     * Enables reordering slides from the thumbnail pane (drag and drop, and
+     * Ctrl/Cmd+Shift+arrow, Home and End keys). Selection and navigation are
+     * unaffected when `false`.
+     *
+     * @type {boolean}
+     * @default true
+     */
+    enableSlideDragAndDrop?: boolean;
 
     /**
      * Enables the injectable Toolbar feature at runtime.
@@ -249,18 +255,6 @@ export interface IEditorProperties {
      * @default undefined
      */
     documentContent?: ArrayBuffer;
-
-    /** Maximum ZIP entries accepted from one presentation. */
-    maxZipEntries?: number;
-
-    /** Maximum sum of declared uncompressed ZIP entry bytes. */
-    maxUncompressedBytes?: number;
-
-    /** Maximum declared uncompressed bytes for one ZIP entry. */
-    maxSinglePartBytes?: number;
-
-    /** Maximum inflated-to-compressed ratio for one ZIP entry. */
-    maxCompressionRatio?: number;
 
     /**
      * Presentation file name used for downloads and the ribbon file information.
@@ -381,22 +375,6 @@ export interface IEditorProperties {
     theme?: ThemeVariant | string;
 
     /**
-     * Loading state (read-only)
-     *
-     * @type {boolean}
-     * @default false
-     */
-    isLoading?: boolean;
-
-    /**
-     * Component ready state (read-only)
-     *
-     * @type {boolean}
-     * @default false
-     */
-    isReady?: boolean;
-
-    /**
      * ARIA label for screen readers
      *
      * @type {string}
@@ -421,12 +399,34 @@ export interface IEditorProperties {
     role?: string;
 }
 
-/** Host-controlled limits for externally linked PPTX pictures. */
+/**
+ * Host-controlled limits for externally linked PPTX pictures.
+ *
+ * @private
+ */
 export interface ExternalImagePolicy {
     readonly mode: 'deny' | 'allow';
     readonly allowedHosts: ReadonlyArray<string>;
     readonly maximumBytes: number;
     readonly timeoutMs: number;
+}
+
+/**
+ * Event arguments for the history change event: undo/redo availability after an edit, undo or redo.
+ *
+ * @interface HistoryChangeEventArgs
+ */
+export interface HistoryChangeEventArgs {
+    /** Component instance */
+    sender?: object;
+    /** Event name */
+    name?: string;
+    /** Whether an undo step is available */
+    canUndo: boolean;
+    /** Whether a redo step is available */
+    canRedo: boolean;
+    /** Label of the newest undo step (for example "Typing"), when there is one */
+    undoLabel?: string;
 }
 
 /**
@@ -535,7 +535,11 @@ export interface DocumentLoadEventArgs {
     parseMode?: 'worker' | 'main-thread';
     /** True when inert VBA packaging was detected. VBA is never executed. */
     hasMacros?: boolean;
-    /** Complete implementation-status rows for direct content on the opened slide. */
+    /**
+     * Complete implementation-status rows for direct content on the opened slide.
+     *
+     * @private
+     */
     slideContent?: ReadonlyArray<import('../render/slide-content-status').SlideContentSummary>;
 }
 
@@ -630,6 +634,8 @@ export interface IEditorEvents {
 
     /** Triggered once for every unsupported element or safe fallback. */
     unsupportedElement?: (args?: UnsupportedElementEventArgs) => void;
+    /** Emitted when undo/redo availability may have changed */
+    historyChange?: (args?: HistoryChangeEventArgs) => void;
 
     /** Triggered before an http, https, or mailto slide hyperlink navigates. */
     hyperlinkClick?: (args?: HyperlinkClickEventArgs) => void;
@@ -640,6 +646,7 @@ export interface IEditorEvents {
  *
  * @interface _IEditorInternalState
  * @internal
+ * @private
  */
 export interface _IEditorInternalState {
     /** Current editor state */

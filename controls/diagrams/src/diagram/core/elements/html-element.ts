@@ -69,6 +69,7 @@ export class DiagramHtmlElement extends DiagramElement {
 
     /**
      * defines the id of the annotation on rendering template on label.
+     *
      * @private
      */
     public annotationId: string = '';

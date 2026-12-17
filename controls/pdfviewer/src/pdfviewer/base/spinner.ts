@@ -138,7 +138,7 @@ function createLabel(container: HTMLElement, label: string, makeElement: createE
  */
 function createMaterialSpinner(container: HTMLElement, radius: number, makeElement: createElementParams): void {
     const uniqueID: string = randomGenerator();
-    globalTimeOut[`${uniqueID}`] = { timeOut: 0, type: 'Material', radius: radius };
+    globalTimeOut[`${uniqueID}`] = { timeOut: null, type: 'Material', radius: radius };
     createMaterialElement (container, uniqueID, makeElement, CLS_MATERIALSPIN);
     matCalculateAttributes(radius, container, 'Material', CLS_MATERIALSPIN);
 }
@@ -151,7 +151,7 @@ function createMaterialSpinner(container: HTMLElement, radius: number, makeEleme
  */
 function createFluent2Spinner(container: HTMLElement, radius: number, makeElement: createElementParams): void {
     const uniqueID: string = randomGenerator();
-    globalTimeOut[`${uniqueID}`] = { timeOut: 0, type: 'Fluent2', radius: radius };
+    globalTimeOut[`${uniqueID}`] = { timeOut: null, type: 'Fluent2', radius: radius };
     createFabricElement(container, uniqueID, CLS_FLUENT2, makeElement);
     fbCalculateAttributes(radius, container, CLS_FLUENT2);
 }
@@ -164,7 +164,7 @@ function createFluent2Spinner(container: HTMLElement, radius: number, makeElemen
  */
 function createMaterial3Spinner(container: HTMLElement, radius: number, makeElement: createElementParams): void {
     const uniqueID: string = randomGenerator();
-    globalTimeOut[`${uniqueID}`] = { timeOut: 0, type: 'Material3', radius: radius };
+    globalTimeOut[`${uniqueID}`] = { timeOut: null, type: 'Material3', radius: radius };
     createMaterialElement (container, uniqueID, makeElement, CLS_MATERIAL3SPIN);
     matCalculateAttributes(radius, container, 'Material3', CLS_MATERIAL3SPIN);
 }
@@ -177,7 +177,7 @@ function createMaterial3Spinner(container: HTMLElement, radius: number, makeElem
  */
 function createTailwind3Spinner(container: HTMLElement, radius: number, makeElement: createElementParams): void {
     const uniqueID: string = randomGenerator();
-    globalTimeOut[`${uniqueID}`] = { timeOut: 0, type: 'Tailwind3', radius: radius };
+    globalTimeOut[`${uniqueID}`] = { timeOut: null, type: 'Tailwind3', radius: radius };
     createMaterialElement (container, uniqueID, makeElement, CLS_TAILWIND3);
     matCalculateAttributes(radius, container, 'Tailwind3', CLS_TAILWIND3);
 }
@@ -190,7 +190,7 @@ function createTailwind3Spinner(container: HTMLElement, radius: number, makeElem
  */
 function createBootstrap4Spinner(container: HTMLElement, radius: number, makeElement: createElementParams): void {
     const uniqueID: string = randomGenerator();
-    globalTimeOut[`${uniqueID}`] = { timeOut: 0, type: 'Bootstrap4', radius: radius };
+    globalTimeOut[`${uniqueID}`] = { timeOut: null, type: 'Bootstrap4', radius: radius };
     createMaterialElement (container, uniqueID, makeElement, CLS_BOOT4SPIN);
     matCalculateAttributes(radius, container, 'Bootstrap4', CLS_BOOT4SPIN);
 }
@@ -203,7 +203,7 @@ function createBootstrap4Spinner(container: HTMLElement, radius: number, makeEle
  */
 function createBootstrap5Spinner(container: HTMLElement, radius: number, makeElement: createElementParams): void {
     const uniqueID: string = randomGenerator();
-    globalTimeOut[`${uniqueID}`] = { timeOut: 0, type: 'Bootstrap5', radius: radius };
+    globalTimeOut[`${uniqueID}`] = { timeOut: null, type: 'Bootstrap5', radius: radius };
     createMaterialElement (container, uniqueID, makeElement, CLS_BOOT5SPIN);
     matCalculateAttributes(radius, container, 'Bootstrap5', CLS_BOOT5SPIN);
 }
@@ -216,7 +216,7 @@ function createBootstrap5Spinner(container: HTMLElement, radius: number, makeEle
  */
 function createTailwindSpinner(container: HTMLElement, radius: number, makeElement: createElementParams): void {
     const uniqueID: string = randomGenerator();
-    globalTimeOut[`${uniqueID}`] = { timeOut: 0, type: 'Tailwind', radius: radius };
+    globalTimeOut[`${uniqueID}`] = { timeOut: null, type: 'Tailwind', radius: radius };
     createFabricElement(container, uniqueID, CLS_TAILWIND, makeElement);
     fbCalculateAttributes(radius, container, CLS_TAILWIND);
 }
@@ -229,7 +229,7 @@ function createTailwindSpinner(container: HTMLElement, radius: number, makeEleme
  */
 function createFluentSpinner(container: HTMLElement, radius: number, makeElement: createElementParams): void {
     const uniqueID: string = randomGenerator();
-    globalTimeOut[`${uniqueID}`] = { timeOut: 0, type: 'Fluent', radius: radius };
+    globalTimeOut[`${uniqueID}`] = { timeOut: null, type: 'Fluent', radius: radius };
     createFabricElement(container, uniqueID, CLS_FLUENT, makeElement);
     fbCalculateAttributes(radius, container, CLS_FLUENT);
 }
@@ -242,7 +242,7 @@ function createFluentSpinner(container: HTMLElement, radius: number, makeElement
  */
 function startMatAnimate(container: HTMLElement, uniqueID: string, radius: number): void {
     const globalObject: {[key: string]: GlobalVariables } = {};
-    const timeOutVar: number = 0; globalTimeOut[`${uniqueID}`].timeOut = 0;
+    const timeOutVar: number = 0; globalTimeOut[`${uniqueID}`].timeOut = null;
     globalObject[`${uniqueID}`] = globalVariables(uniqueID, radius, 0, 0);
     const spinnerInfo: SpinnerInfo  = { uniqueID: uniqueID, container: container, globalInfo: globalObject, timeOutVar: timeOutVar };
     animateMaterial(spinnerInfo);
@@ -256,7 +256,7 @@ function startMatAnimate(container: HTMLElement, uniqueID: string, radius: numbe
  */
 function createFabricSpinner(container: HTMLElement, radius: number, makeElement: createElementParams): void {
     const uniqueID: string = randomGenerator();
-    globalTimeOut[`${uniqueID}`] = { timeOut: 0, type: 'Fabric', radius: radius };
+    globalTimeOut[`${uniqueID}`] = { timeOut: null, type: 'Fabric', radius: radius };
     createFabricElement(container, uniqueID, CLS_FABRICSPIN, makeElement);
     fbCalculateAttributes(radius, container, CLS_FABRICSPIN);
 }
@@ -269,7 +269,7 @@ function createFabricSpinner(container: HTMLElement, radius: number, makeElement
  */
 function createHighContrastSpinner(container: HTMLElement, radius: number, makeElement: createElementParams): void {
     const uniqueID: string = randomGenerator();
-    globalTimeOut[`${uniqueID}`] = { timeOut: 0, type: 'HighContrast', radius: radius };
+    globalTimeOut[`${uniqueID}`] = { timeOut: null, type: 'HighContrast', radius: radius };
     createFabricElement(container, uniqueID, CLS_HIGHCONTRASTSPIN, makeElement);
     fbCalculateAttributes(radius, container, CLS_HIGHCONTRASTSPIN);
 }
@@ -341,7 +341,7 @@ function setTheme(theme: string, container: HTMLElement, radius: number, makeEle
  */
 function createBootstrapSpinner(innerContainer: HTMLElement, radius: number, makeElement: createElementParams): void {
     const uniqueID: string = randomGenerator();
-    globalTimeOut[`${uniqueID}`] = { timeOut: 0, type: 'Bootstrap', radius: radius };
+    globalTimeOut[`${uniqueID}`] = { timeOut: null, type: 'Bootstrap', radius: radius };
     createBootstrapElement(innerContainer, uniqueID, makeElement);
     bootCalculateAttributes(innerContainer, radius);
 }
@@ -627,7 +627,7 @@ function createCircle(start: number, end: number, easing: Function, duration: nu
     const strokeSize: number = getStrokeSize(diameter);
     const rotate: number = -90 * (spinnerInfo.globalInfo[spinnerInfo.uniqueID].count || 0);
     if (!isNullOrUndefined(globalTimeOut[spinnerInfo.uniqueID]) && globalTimeOut[spinnerInfo.uniqueID].timeOut) {
-        clearTimeout(globalTimeOut[spinnerInfo.uniqueID].timeOut);
+        clearTimeout(globalTimeOut[spinnerInfo.uniqueID].timeOut as ReturnType<typeof setTimeout>);
         globalTimeOut[spinnerInfo.uniqueID].timeOut = null;
     }
     matAnimation(spinnerInfo);
@@ -644,7 +644,7 @@ function createCircle(start: number, end: number, easing: Function, duration: nu
         if (id === spinnerInfo.globalInfo[spinnerInfo.uniqueID].previousId && currentTime < duration) {
             globalTimeOut[spinnerInfo.uniqueID].timeOut = requestAnimationFrame(() => matAnimation(spinnerInfo));
         } else {
-            clearTimeout(globalTimeOut[spinnerInfo.uniqueID].timeOut);
+            clearTimeout(globalTimeOut[spinnerInfo.uniqueID].timeOut as ReturnType<typeof setTimeout>);
             globalTimeOut[spinnerInfo.uniqueID].timeOut = null;
             animateMaterial(spinnerInfo);
         }
@@ -867,14 +867,14 @@ function showHideSpinner(container: HTMLElement, isHide: boolean): void {
             case 'Fluent2':
             case 'Tailwind3':
                 if (isHide) {
-                    clearTimeout(globalTimeOut[`${id}`].timeOut);
+                    clearTimeout(globalTimeOut[`${id}`].timeOut as ReturnType<typeof setTimeout>);
                 } else {
                     startMatAnimate(inner, id, globalTimeOut[`${id}`].radius);
                 }
                 break;
             case 'Bootstrap':
                 if (isHide) {
-                    clearTimeout(globalTimeOut[`${id}`].timeOut);
+                    clearTimeout(globalTimeOut[`${id}`].timeOut as ReturnType<typeof setTimeout>);
                 } else {
                     animateBootstrap(inner);
                 }
@@ -967,7 +967,7 @@ function replaceTheme( container: HTMLElement, theme: string, cssClass: string, 
     const svgClassList: string[] = classNames.split(/\s/);
     if (svgClassList.indexOf('e-spin-material') >= 0) {
         const id: string =  svgElement.getAttribute('id');
-        clearTimeout(globalTimeOut[`${id}`].timeOut);
+        clearTimeout(globalTimeOut[`${id}`].timeOut as ReturnType<typeof setTimeout>);
     }
     setTheme(theme, container, radius, makeEle);
 }
@@ -979,7 +979,7 @@ interface GlobalVariables {
 }
 
 interface GlobalTimeOut {
-    timeOut: number
+    timeOut: ReturnType<typeof setTimeout> | number | null
     type?: string
     radius?: number
     isAnimate?: boolean

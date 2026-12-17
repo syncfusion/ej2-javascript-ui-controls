@@ -3,7 +3,7 @@ import { initialLoad, destroy } from '../base/constant';
 import { RenderType } from '../base/enum';
 import { ServiceLocator } from '../services/service-locator';
 import { RendererFactory } from '../services/renderer-factory';
-import { DomVirtualContentRenderer } from '../renderer/dom-virtual-content-renderer';
+import { DomVirtualContentRenderer, DOMVirtualHeaderRenderer } from '../renderer/dom-virtual-content-renderer';
 
 /**
  * @hidden
@@ -25,6 +25,10 @@ export class DomVirtualization implements IAction {
     private instantiateRenderer(): void {
         const renderer: RendererFactory = this.locator.getService<RendererFactory>('rendererFactory');
         renderer.addRenderer(RenderType.Content, new DomVirtualContentRenderer(this.parent, this.locator));
+        const type: string = this.parent.domVirtualizationSettings.virtualDomType;
+        if ( type === 'Column' || type === 'Both') {
+            renderer.addRenderer(RenderType.Header, new DOMVirtualHeaderRenderer(this.parent, this.locator));
+        }
     }
 
     public addEventListener(): void {

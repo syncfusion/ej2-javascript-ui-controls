@@ -1,6 +1,7 @@
-import { Component, Property, L10n, ModuleDeclaration } from '@syncfusion/ej2-base';
+import { Component, Property, L10n } from '@syncfusion/ej2-base';
 import { INotifyPropertyChanged, Complex, Event, EmitType } from '@syncfusion/ej2-base';
-import { RenderingMode, BarcodeEvent, BarcodeExportType, PDF417CompactionMode, PDF417ErrorCorrectionLevel } from '../barcode/enum/enum';
+import { RenderingMode, BarcodeEvent, BarcodeExportType, BarcodeSizeMode, PDF417CompactionMode, PDF417ErrorCorrectionLevel } from '../barcode/enum/enum';
+import { isExplicitSizing, isValidXDimensionValue } from '../barcode/utility/sizing-util';
 import { DisplayTextModel } from '../barcode/primitives/displaytext-model';
 import { MarginModel } from '../barcode/primitives/margin-model';
 import { DisplayText } from '../barcode/primitives/displaytext';
@@ -10,9 +11,6 @@ import { exportAsImage } from '../barcode/utility/barcode-util';
 import { PDF417 } from './pdf417-util';
 import { PDF417EncodeResult } from './pdf417-encoder';
 import { PDF417GeneratorModel } from './pdf417-model';
-import { WebMcpBarcode, WebMcpBarcodeSettings } from '../barcode/integrations/webmcp-adapter';
-import { WebMcpBarcodeSettingsModel } from '../barcode/integrations/webmcp-adapter-model';
-import { WebMcpToolExecuteEventArgs, WebMcpTool } from '../barcode/rendering/canvas-interface';
 
 /** Maximum number of value characters included in the aria-label. */
 const PDF417_ARIA_TEXT_LIMIT: number = 100;
@@ -122,6 +120,27 @@ export class PDF417Generator extends Component<HTMLElement> implements INotifyPr
     public rowHeightRatio: number;
 
     /**
+     * Defines the xDimension (module width) of the PDF417 barcode.
+     * Applies only together with an explicit `sizeMode`; otherwise the legacy rendering is used.
+     */
+    @Property()
+    public xDimension: number;
+
+    /**
+     * Defines how the PDF417 barcode is sized to the component bounds.
+     * * Fit - keeps the symbol inside the available drawing area; the configured
+     *   `xDimension` is used when it fits, otherwise it is reduced to the largest
+     *   whole-pixel value that fits (never enlarged).
+     * * XDimension - always uses the configured `xDimension`; the symbol size
+     *   derives from the module count and may exceed the drawing area. Row height
+     *   stays at `xDimension * rowHeightRatio`.
+     *
+     * Applies only together with an explicit `xDimension`; otherwise the legacy rendering is used.
+     */
+    @Property()
+    public sizeMode: BarcodeSizeMode;
+
+    /**
      * Defines the text properties for the PDF417 barcode. The text is drawn on a single line;
      * text wider than the available width is shortened with an ellipsis.
      *
@@ -167,42 +186,6 @@ export class PDF417Generator extends Component<HTMLElement> implements INotifyPr
     private barcodeCanvas: HTMLElement;
     /** Automatic layout of the last successful render, reused when only the size changes. */
     private previousLayout: { rows: number, columns: number };
-    /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     * When set to `true`, the component provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the component context.
-     *
-     * @default false
-     */
-    @Property(false)
-    public enableWebMcp: boolean;
-
-    /**
-     * Configures WebMCP tool registration and exposure settings.
-     * When set, tools are automatically registered with the provided configuration.
-     *
-     * @default undefined
-     */
-    @Complex<WebMcpBarcodeSettingsModel>({}, WebMcpBarcodeSettings)
-    public webMcpSettings: WebMcpBarcodeSettingsModel;
-
-    /**
-     * Triggers before a WebMCP tool execution begins.
-     * Set `args.cancel` to `true` to prevent the tool from running, or `args.showConfirmationDialog`
-     * to ask the user for confirmation first.
-     *
-     * @event
-     */
-    @Event()
-    public beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
-
-    /**
-     * `webMcpBarcodeModule` is used for WebMCP tool integration
-     *
-     * @private
-     */
-    public webMcpBarcodeModule: WebMcpBarcode;
-
     /** @private */
     public localeObj: L10n;
     /** @private */
@@ -223,60 +206,6 @@ export class PDF417Generator extends Component<HTMLElement> implements INotifyPr
      */
     constructor(options?: PDF417GeneratorModel, element?: HTMLElement | string) {
         super(options, <HTMLElement | string>element);
-    }
-
-    /**
-     * Returns the WebMCP tool schemas for the given tool names.
-     * When `toolNames` is omitted, schemas for all available tools are returned.
-     *
-     * @param {string[]} toolNames - Optional: filter tool names. Omit to get all tools.
-     * @returns {WebMcpTool[]} - Array of tool schema objects matching the specified names
-     */
-    public getWebMcpTools(toolNames?: string[]): WebMcpTool[] {
-        const args: { toolNames?: string[], tools?: WebMcpTool[] } = { toolNames };
-        this.notify('getWebMcpTools', args);
-        return args.tools || [];
-    }
-
-    /**
-     * Registers WebMCP tools on document.modelContext for this component instance.
-     *
-     * @param {string} [prefix] - Optional: unique prefix for tool names. Defaults to the element `id`.
-     * @param {string[] | WebMcpTool[]} [tools] - Optional: allowlist of tool names or customized tool definitions.
-     * @param {string[]} [exposedTo] - Optional: list of allowed origins for cross-origin iframe access
-     * @returns {void}
-     */
-    public registerWebMcpTools(prefix?: string, tools?: string[] | WebMcpTool[], exposedTo?: string[]): void {
-        this.notify('registerWebMcpTools', { prefix, tools, exposedTo });
-    }
-
-    private initWebMcp(): void {
-        if (this.webMcpBarcodeModule) {
-            this.webMcpBarcodeModule.init(this);
-            const settings: WebMcpBarcodeSettingsModel = this.webMcpSettings || {};
-            this.webMcpBarcodeModule.registerTools({
-                prefix: settings.name || this.element.id,
-                tools: settings.tools,
-                exposedTo: settings.exposedTo
-            });
-        }
-    }
-
-    /**
-     * To provide the array of modules needed for control rendering
-     *
-     * @returns {ModuleDeclaration[]} To provide the array of modules needed for control rendering
-     * @private
-     */
-    public requiredModules(): ModuleDeclaration[] {
-        const modules: ModuleDeclaration[] = [];
-        if (this.enableWebMcp) {
-            modules.push({
-                member: 'WebMcpBarcode',
-                args: [this]
-            });
-        }
-        return modules;
     }
 
     /**
@@ -392,25 +321,6 @@ export class PDF417Generator extends Component<HTMLElement> implements INotifyPr
      */
     // eslint-disable-next-line
     public onPropertyChanged(newProp: PDF417GeneratorModel, oldProp: PDF417GeneratorModel): void {
-        if (newProp.enableWebMcp !== undefined) {
-            if (newProp.enableWebMcp && !this.webMcpBarcodeModule) {
-                // Enabling WebMCP at runtime: manually instantiate and initialize the module
-                this.webMcpBarcodeModule = new WebMcpBarcode(this);
-                this.initWebMcp();
-            } else if (!newProp.enableWebMcp && this.webMcpBarcodeModule) {
-                // Disabling WebMCP at runtime: unregister tools and destroy the module
-                this.webMcpBarcodeModule.unregisterTools();
-                this.webMcpBarcodeModule.destroy();
-                this.webMcpBarcodeModule = null;
-            }
-        }
-        if (newProp.webMcpSettings && this.webMcpBarcodeModule) {
-            this.webMcpBarcodeModule.registerTools({
-                prefix: this.webMcpSettings.name || this.element.id,
-                tools: this.webMcpSettings.tools,
-                exposedTo: this.webMcpSettings.exposedTo
-            });
-        }
         if (newProp.locale !== undefined) {
             this.setCulture();
         }
@@ -460,6 +370,22 @@ export class PDF417Generator extends Component<HTMLElement> implements INotifyPr
         pdf417.columns = this.columns;
         pdf417.isCompact = this.isCompact;
         pdf417.rowHeightRatio = this.rowHeightRatio;
+        pdf417.xDimension = this.xDimension;
+        pdf417.sizeMode = this.sizeMode;
+        // XDimension mode requires a finite, positive xDimension.
+        if (isExplicitSizing(this.sizeMode, this.xDimension) && !isValidXDimensionValue(this.xDimension)) {
+            this.symbolInfo = null;
+            this.triggerEvent(BarcodeEvent.invalid, 'Invalid xDimension');
+            // A failed update must not leave a blank control. Put the previous symbol back.
+            if (previousCanvas) {
+                if (this.barcodeCanvas && this.barcodeCanvas.parentNode) {
+                    this.barcodeCanvas.parentNode.removeChild(this.barcodeCanvas);
+                }
+                this.element.appendChild(previousCanvas);
+                this.barcodeCanvas = previousCanvas;
+            }
+            return;
+        }
         // A new value or an explicit row, column, ratio or error-correction change must
         // recalculate the layout. A width or height change reuses it so the symbol scales.
         const layoutInvalidated: boolean = newProp === undefined || newProp.value !== undefined ||
@@ -515,7 +441,6 @@ export class PDF417Generator extends Component<HTMLElement> implements INotifyPr
         this.trigger('load');
         this.notify('initial-end', {});
         this.renderElements();
-        this.initWebMcp();
         this.renderComplete();
     }
 }

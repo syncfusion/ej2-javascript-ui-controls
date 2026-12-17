@@ -410,7 +410,7 @@ export class HelperMethods {
      */
     public static convertArgbToRgb(color: string): string {
         if (color.length >= 8) {
-            return color.substr(0, 6);
+            return color.substr(color.length - 6, 6);
         }
         return color;
     }

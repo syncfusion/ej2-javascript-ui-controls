@@ -147,9 +147,9 @@ export class HtmlEditor {
         this.isCopyAll = false;
     }
     private updateReadOnly(): void {
-        if (this.parent.readonly) {
+        if (this.parent.readonly || !this.parent.enabled) {
             attributes(this.parent.contentModule.getEditPanel(), { contenteditable: 'false' });
-            addClass([this.parent.element], classes.CLS_RTE_READONLY);
+            if (this.parent.readonly) { addClass([this.parent.element], classes.CLS_RTE_READONLY); }
         } else {
             attributes(this.parent.contentModule.getEditPanel(), { contenteditable: 'true' });
             removeClass([this.parent.element], classes.CLS_RTE_READONLY);

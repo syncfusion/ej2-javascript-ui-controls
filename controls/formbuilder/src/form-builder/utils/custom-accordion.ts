@@ -33,6 +33,7 @@ export class AccordionWrapper {
         this.mouseLeaveHandler = null;
     }
 
+    // eslint-disable-next-line valid-jsdoc
     /** @private */
     public render(): void {
         this.host.innerHTML = '';
@@ -97,7 +98,10 @@ export class AccordionWrapper {
         this.updateVisualState();
     }
 
-    /** @private */
+    // eslint-disable-next-line valid-jsdoc
+    /**
+     * @private
+     */
     public destroy(): void {
         if (this.header) {
             if (this.clickHandler) {

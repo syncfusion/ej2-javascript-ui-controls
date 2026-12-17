@@ -1,5 +1,5 @@
 import { WorkflowStepType } from './workflow-enums';
-import { WorkflowWebhookRequestContext, WorkflowWebhookTriggerMessage } from '../runtime/workflow-webhook-trigger-api';
+import { WorkflowWebhookTriggerMessage } from '../runtime/workflow-webhook-trigger-api';
 
 /**
  * Defines the result of a single step during a run. Results are stored in
@@ -17,7 +17,7 @@ export interface WorkflowStepResult {
     /**
      * Specifies the display name of the step.
      */
-    name?: string;
+    label?: string;
     /**
      * Specifies the response returned by the step.
      */
@@ -35,18 +35,18 @@ export interface WorkflowRunInput {
     response?: Object;
 
     /**
-     * Specifies the webhook request details. The designer sets it when the run is started through `triggerWebhook`.
+     * Specifies the workflow and trigger IDs of the webhook. The designer sets it when the run is started through `triggerWebhook`.
      *
      * @private
      */
-    webhook?: WorkflowWebhookRequestContext & Pick<WorkflowWebhookTriggerMessage, 'workflowId' | 'triggerId' | 'eventId' | 'executionId'>;
+    webhook?: Pick<WorkflowWebhookTriggerMessage, 'workflowId' | 'triggerId'>;
 }
 
 /**
  * Defines the runtime data available during a run. Step settings can reference these
  * values through expressions, such as `$.previousStep.response` or `$.variables.name`.
  *
- * You can pass the input of a run to `runExecution` through the `input` property.
+ * You can pass the input of a run to `runWorkflow` through the `input` property.
  */
 export interface WorkflowRuntimeContext {
     /**

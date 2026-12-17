@@ -56,6 +56,12 @@ export class BaseHistoryInfo {
     private currentPropertyIndex: number;
     private ignoredWord: string;
     public insertedText: string;
+    /**
+     * Caret position (hierarchical index) before AutoCorrect changed the case. Undo and redo restore the caret here.
+     *
+     * @private
+     */
+    public autoCorrectCaret: string;
     public insertedData: ImageInfo;
     public type: string;
     public headerFooterStart: number;
@@ -821,6 +827,10 @@ export class BaseHistoryInfo {
                 let editModule: Editor = this.owner.editorModule;
                 editModule.changeSelectedTextCase(sel, insertTextPosition, endTextPosition, this.action.toString(), deletedNodes);
                 editModule.reLayout(sel);
+                if (!isNullOrUndefined(this.autoCorrectCaret)) {
+                    // Keep the caret where it was before AutoCorrect ran, so the changed word is never highlighted on undo or redo.
+                    sel.selectByHierarchicalIndex(this.autoCorrectCaret, this.autoCorrectCaret);
+                }
                 return;
             }
             if (insertTextPosition.isAtSamePosition(endTextPosition)) {

@@ -16,8 +16,10 @@ export type ChartType =
     'StackingLine100' |
     'Pie' |
     'Doughnut' |
+    'Funnel' |
     'Scatter' |
-    'Bubble';
+    'Bubble' |
+    'Waterfall';
 
 /**
  * Chart theme.

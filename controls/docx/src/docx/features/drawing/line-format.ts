@@ -9,6 +9,8 @@ import { emuToPoint, pointToEmus } from '../document/length';
 import { DocxError } from '../../core/errors/docx-error';
 import {
     alphaToTransparency,
+    GradientFillInfo,
+    applySchemeColorMods,
     ArrowheadSize,
     ArrowheadStyle,
     isLineCap,
@@ -91,6 +93,12 @@ export interface LineFormatOwner {
      * @private
      */
     writeShapeLineState(value: ShapeLine | undefined): void;
+    /**
+     * Resolves a theme scheme color name to hex through the owning document theme.
+     *
+     * @private
+     */
+    resolveThemeColor?(scheme: string): string | undefined;
 }
 
 function emptySolidLine(partial?: Partial<ShapeLine>): ShapeLine {
@@ -132,6 +140,36 @@ function ensureSolid(state: ShapeLine | undefined): ShapeLine {
         return state;
     }
     return emptySolidLine(state);
+}
+/**
+ * Whether the line is a gradient or patterned line, whose fill is kept as it was loaded: the formatting setters
+ * that only change width, dash, cap or arrowheads keep that fill instead of replacing it with a solid colour.
+ *
+ * @param {ShapeLine | undefined} state - The line state.
+ * @returns {boolean} True for a gradient or patterned line.
+ * @private
+ */
+function keepsLoadedFill(state: ShapeLine | undefined): state is ShapeLine {
+    return state !== undefined && (state.kind === ShapeLineKind.Gradient || state.kind === ShapeLineKind.Patterned);
+}
+function withKeptFill(state: ShapeLine, change: Partial<ShapeLine>): ShapeLine {
+    return { ...state, ...change, residual: false };
+}
+
+/**
+ * Type of line format. Values match .NET `LineFormatType`.
+ *
+ * @public
+ */
+export enum LineFormatType {
+    /** Gradient format. */
+    Gradient = 3,
+    /** None format. */
+    None = -2,
+    /** Patterned format. */
+    Patterned = 2,
+    /** Solid format. */
+    Solid = 1
 }
 
 /**
@@ -176,12 +214,125 @@ export class LineFormat {
     }
 
     /**
+     * Gets or sets the line format type (.NET `LineFormat.LineFormatType`).
+     * `None` when the line is absent or `a:noFill`; `Gradient` for `a:ln/a:gradFill`; `Patterned` for
+     * `a:ln/a:pattFill`; `Solid` for an explicit or theme line. A loaded gradient or pattern line is kept on save.
+     * Setting `Gradient` or `Patterned` is only possible while the line already has that type, because the
+     * gradient and pattern content cannot be authored; setting `None` or `Solid` replaces it.
+     *
+     * @public
+     */
+    get lineFormatType(): LineFormatType {
+        const state: ShapeLine = this.owner.readShapeLineState();
+        if (state === undefined || state.kind === ShapeLineKind.None || state.kind === ShapeLineKind.Unknown) {
+            return LineFormatType.None;
+        }
+        if (state.kind === ShapeLineKind.Gradient) {
+            return LineFormatType.Gradient;
+        }
+        if (state.kind === ShapeLineKind.Patterned) {
+            return LineFormatType.Patterned;
+        }
+        return LineFormatType.Solid;
+    }
+
+    set lineFormatType(value: LineFormatType) {
+        if (value === LineFormatType.None) {
+            this.line = false;
+        } else if (value === LineFormatType.Solid) {
+            const current: ShapeLine = this.owner.readShapeLineState();
+            if (current !== undefined && (current.kind === ShapeLineKind.Gradient || current.kind === ShapeLineKind.Patterned)) {
+                this.owner.writeShapeLineState(emptySolidLine({ ...current, srgbColor: undefined }));
+            } else {
+                this.line = true;
+            }
+        } else if (value === LineFormatType.Gradient || value === LineFormatType.Patterned) {
+            if (this.lineFormatType !== value) {
+                throw new RangeError('LineFormat.lineFormatType can be set to Gradient or Patterned only when the line already has that type');
+            }
+        } else {
+            throw new RangeError('Invalid LineFormat.lineFormatType "' + String(value) + '"');
+        }
+    }
+
+    /**
+     * Gets the gradient of a gradient line (`a:ln/a:gradFill`: stops, colours, direction); `undefined` for any other line.
+     * .NET `LineFormat.GradientFill`.
+     *
+     * @public
+     */
+    get gradientFill(): GradientFillInfo | undefined {
+        const state: ShapeLine = this.owner.readShapeLineState();
+        return state !== undefined && state.kind === ShapeLineKind.Gradient ? state.gradient : undefined;
+    }
+
+    /**
+     * Gets the preset pattern token of a patterned line (`a:ln/a:pattFill/@prst`); `undefined` for any other line.
+     * .NET `LineFormat.Pattern`.
+     *
+     * @public
+     */
+    get pattern(): string | undefined {
+        const state: ShapeLine = this.owner.readShapeLineState();
+        return state !== undefined && state.kind === ShapeLineKind.Patterned ? state.pattern : undefined;
+    }
+
+    /**
+     * Gets the foreground colour (`a:fgClr`) of a patterned line as 6 lowercase hex digits; `undefined` when absent or not sRGB.
+     * .NET `LineFormat.ForeColor` for a patterned line.
+     *
+     * @private
+     */
+    get patternForeColorHex(): string | undefined {
+        const state: ShapeLine = this.owner.readShapeLineState();
+        return state !== undefined && state.kind === ShapeLineKind.Patterned ? state.patternForeground : undefined;
+    }
+
+    /**
+     * Gets the background colour (`a:bgClr`) of a patterned line as 6 lowercase hex digits; `undefined` when absent or not sRGB.
+     *
+     * @private
+     */
+    get patternBackColorHex(): string | undefined {
+        const state: ShapeLine = this.owner.readShapeLineState();
+        return state !== undefined && state.kind === ShapeLineKind.Patterned ? state.patternBackground : undefined;
+    }
+
+    /**
      * Gets or sets the solid line color.
      *
      * @public
      */
+    /**
+     * Gets the line colour as 6 lowercase hex digits (`rrggbb`), resolved through the theme for a scheme colour
+     * (explicit `a:schemeClr`, or `wps:style/a:lnRef`); `undefined` when the line has no colour or none.
+     * Unlike {@link LineFormat.color}, it is not limited to the named {@link Color} members.
+     *
+     * @private
+     */
+    get colorHex(): string | undefined {
+        const state: ShapeLine = this.owner.readShapeLineState();
+        if (state === undefined || state.kind === ShapeLineKind.None) {
+            return undefined;
+        }
+        if (state.srgbColor !== undefined) {
+            return state.srgbColor;
+        }
+        if (state.schemeColor === undefined || this.owner.resolveThemeColor === undefined) {
+            return undefined;
+        }
+        const resolved: string = this.owner.resolveThemeColor(state.schemeColor);
+        return resolved === undefined ? undefined : applySchemeColorMods(resolved, state.colorMods).toLowerCase();
+    }
+
     get color(): Color {
         const state: ShapeLine = this.owner.readShapeLineState();
+        if (state !== undefined && state.kind !== ShapeLineKind.None && state.srgbColor === undefined
+            && state.schemeColor !== undefined && this.owner.resolveThemeColor !== undefined) {
+            const resolved: string = this.owner.resolveThemeColor(state.schemeColor);
+            const fromTheme: Color = resolved === undefined ? undefined : colorFromWire(applySchemeColorMods(resolved, state.colorMods));
+            return fromTheme !== undefined ? fromTheme : Color.Transparent;
+        }
         if (state === undefined || state.kind !== ShapeLineKind.Solid || state.srgbColor === undefined) {
             return Color.Transparent;
         }
@@ -202,7 +353,9 @@ export class LineFormat {
             throw new RangeError('LineFormat.color could not be serialized to sRGB');
         }
         const base: ShapeLine = ensureSolid(this.owner.readShapeLineState());
-        this.owner.writeShapeLineState({ ...base, kind: ShapeLineKind.Solid, srgbColor: hex, residual: false });
+        this.owner.writeShapeLineState({
+            ...base, kind: ShapeLineKind.Solid, srgbColor: hex, schemeColor: undefined, colorMods: undefined, residual: false
+        });
     }
 
     /**
@@ -225,7 +378,12 @@ export class LineFormat {
         if (value === LineDashing.Unknown) {
             throw new RangeError('LineFormat.dashStyle cannot be set to LineDashing.Unknown');
         }
-        const base: ShapeLine = ensureSolid(this.owner.readShapeLineState());
+        const loaded: ShapeLine = this.owner.readShapeLineState();
+        if (keepsLoadedFill(loaded)) {
+            this.owner.writeShapeLineState(withKeptFill(loaded, { dash: value }));
+            return;
+        }
+        const base: ShapeLine = ensureSolid(loaded);
         this.owner.writeShapeLineState({ ...base, kind: ShapeLineKind.Solid, dash: value, residual: false });
     }
 
@@ -246,7 +404,12 @@ export class LineFormat {
         if (!isLineCap(value)) {
             throw new RangeError(`Invalid LineFormat.capStyle "${String(value)}"`);
         }
-        const base: ShapeLine = ensureSolid(this.owner.readShapeLineState());
+        const loaded: ShapeLine = this.owner.readShapeLineState();
+        if (keepsLoadedFill(loaded)) {
+            this.owner.writeShapeLineState(withKeptFill(loaded, { cap: value }));
+            return;
+        }
+        const base: ShapeLine = ensureSolid(loaded);
         this.owner.writeShapeLineState({ ...base, kind: ShapeLineKind.Solid, cap: value, residual: false });
     }
 
@@ -281,7 +444,12 @@ export class LineFormat {
 
     set weight(value: number | undefined) {
         if (value === undefined) {
-            const base: ShapeLine = ensureSolid(this.owner.readShapeLineState());
+            const loadedWidth: ShapeLine = this.owner.readShapeLineState();
+            if (keepsLoadedFill(loadedWidth)) {
+                this.owner.writeShapeLineState(withKeptFill(loadedWidth, { widthEmu: undefined }));
+                return;
+            }
+            const base: ShapeLine = ensureSolid(loadedWidth);
             this.owner.writeShapeLineState({ ...base, kind: ShapeLineKind.Solid, widthEmu: undefined, residual: false });
             return;
         }
@@ -300,7 +468,12 @@ export class LineFormat {
             }
             throw error;
         }
-        const base: ShapeLine = ensureSolid(this.owner.readShapeLineState());
+        const loaded: ShapeLine = this.owner.readShapeLineState();
+        if (keepsLoadedFill(loaded)) {
+            this.owner.writeShapeLineState(withKeptFill(loaded, { widthEmu }));
+            return;
+        }
+        const base: ShapeLine = ensureSolid(loaded);
         this.owner.writeShapeLineState({ ...base, kind: ShapeLineKind.Solid, widthEmu, residual: false });
     }
 
@@ -351,7 +524,12 @@ export class LineFormat {
         if (!isLineEndType(value)) {
             throw new RangeError(`Invalid LineFormat.beginArrowheadStyle "${String(value)}"`);
         }
-        const base: ShapeLine = ensureSolid(this.owner.readShapeLineState());
+        const loaded: ShapeLine = this.owner.readShapeLineState();
+        if (keepsLoadedFill(loaded)) {
+            this.owner.writeShapeLineState(withKeptFill(loaded, { beginArrowType: value as LineEndType }));
+            return;
+        }
+        const base: ShapeLine = ensureSolid(loaded);
         this.owner.writeShapeLineState({
             ...base,
             kind: ShapeLineKind.Solid,
@@ -375,7 +553,12 @@ export class LineFormat {
         if (!isLineEndType(value)) {
             throw new RangeError(`Invalid LineFormat.endArrowheadStyle "${String(value)}"`);
         }
-        const base: ShapeLine = ensureSolid(this.owner.readShapeLineState());
+        const loaded: ShapeLine = this.owner.readShapeLineState();
+        if (keepsLoadedFill(loaded)) {
+            this.owner.writeShapeLineState(withKeptFill(loaded, { endArrowType: value as LineEndType }));
+            return;
+        }
+        const base: ShapeLine = ensureSolid(loaded);
         this.owner.writeShapeLineState({
             ...base,
             kind: ShapeLineKind.Solid,
@@ -398,7 +581,12 @@ export class LineFormat {
         if (value !== undefined && !isLineEndSize(value)) {
             throw new RangeError(`Invalid LineFormat.beginArrowheadSize "${String(value)}"`);
         }
-        const base: ShapeLine = ensureSolid(this.owner.readShapeLineState());
+        const loaded: ShapeLine = this.owner.readShapeLineState();
+        if (keepsLoadedFill(loaded)) {
+            this.owner.writeShapeLineState(withKeptFill(loaded, { beginArrowSize: value as LineEndSize | undefined }));
+            return;
+        }
+        const base: ShapeLine = ensureSolid(loaded);
         this.owner.writeShapeLineState({
             ...base,
             kind: ShapeLineKind.Solid,
@@ -421,7 +609,12 @@ export class LineFormat {
         if (value !== undefined && !isLineEndSize(value)) {
             throw new RangeError(`Invalid LineFormat.endArrowheadSize "${String(value)}"`);
         }
-        const base: ShapeLine = ensureSolid(this.owner.readShapeLineState());
+        const loaded: ShapeLine = this.owner.readShapeLineState();
+        if (keepsLoadedFill(loaded)) {
+            this.owner.writeShapeLineState(withKeptFill(loaded, { endArrowSize: value as LineEndSize | undefined }));
+            return;
+        }
+        const base: ShapeLine = ensureSolid(loaded);
         this.owner.writeShapeLineState({
             ...base,
             kind: ShapeLineKind.Solid,

@@ -16,12 +16,25 @@ import {
     ITaskSegmentStyles
 } from './../base/interface';
 import { Gantt } from './../base/gantt';
+import { FilterSettingsModel } from './../models/filter-settings-model';
 import { isNullOrUndefined, DateFormatOptions, Internationalization, getValue, extend } from '@syncfusion/ej2-base';
 import { getForeignData, PdfFooter, ValueFormatter } from '@syncfusion/ej2-grids';
 import { pixelToPoint, isScheduledTask } from '../base/utils';
+import { IBaselineFieldNames, getBaselineFieldNames } from '../base/utils';
 import { Timeline } from '../renderer/timeline';
-import { PdfGanttTaskbarCollection } from './pdf-taskbar';
+import { PdfGanttTaskbarCollection, PdfRollupTaskbarDescriptor } from './pdf-taskbar';
 import { PdfGanttPredecessor } from './pdf-connector-line';
+
+/**
+ * @hidden
+ * Internal node describing where a stacked header cell is placed in the export grid.
+ */
+interface IStackedHeaderNode {
+    column: ColumnModel;
+    start: number;
+    count: number;
+    isLeaf: boolean;
+}
 
 /**
  * @hidden
@@ -30,6 +43,8 @@ import { PdfGanttPredecessor } from './pdf-connector-line';
 export class ExportHelper {
     private parent: Gantt;
     private flatData: IGanttData[];
+    private aggregateRowsData: AggregateRowData[] = [];
+    private footerAggregateRowCount: number = 0;
     public exportProps: PdfExportProperties;
     private gantt: PdfGantt;
     private rowIndex: number;
@@ -40,6 +55,7 @@ export class ExportHelper {
     private pdfDoc: PdfDocument;
     private exportValueFormatter: ExportValueFormatter;
     private totalColumnWidth: number = 0;
+    private stackedHeaderLevels: IStackedHeaderNode[][] = [];
     public beforeSinglePageExport: Object = {};
     public baselineHeight: number = 8;
     public baselineTop: number;
@@ -203,7 +219,9 @@ export class ExportHelper {
         this.exportProps = props;
         this.rowIndex = 0;
         this.colIndex = 0;
-        this.columns = this.parent.treeGrid.columns as ColumnModel[];
+        this.aggregateRowsData = [];
+        this.footerAggregateRowCount = 0;
+        this.columns = this.flattenExportColumns(this.parent.treeGrid.columns as ColumnModel[]);
         this.gantt.treeColumnIndex = this.parent.treeColumnIndex;
         this.gantt.rowHeight = pixelToPoint(this.parent.rowHeight);
         this.gantt.style.cellPadding.left = 0;
@@ -224,8 +242,60 @@ export class ExportHelper {
         this.parent.pdfExportModule.isPdfExport = false;
     }
 
+    /**
+     * PDF export emits one data column per visible leaf. Stacked parents are not exported
+     * as spanning header rows.
+     *
+     * @param {ColumnModel[]} columns .
+     * @returns {ColumnModel[]} .
+     */
+    public flattenExportColumns(columns: ColumnModel[]): ColumnModel[] {
+        const leaves: ColumnModel[] = [];
+        if (!columns) {
+            return leaves;
+        }
+        for (let i: number = 0; i < columns.length; i++) {
+            const column: ColumnModel = columns[i as number];
+            if (column.columns && column.columns.length > 0) {
+                const nested: ColumnModel[] = this.flattenExportColumns(column.columns as ColumnModel[]);
+                for (let j: number = 0; j < nested.length; j++) {
+                    leaves.push(nested[j as number]);
+                }
+            } else {
+                leaves.push(column);
+            }
+        }
+        return leaves;
+    }
+
+    /**
+     * Computes the stacked header depth of a column tree: the maximum number of
+     * nesting levels a visible leaf sits below. Returns 1 when columns are flat.
+     *
+     * @param {ColumnModel[]} columns .
+     * @param {number} level .
+     * @returns {number} .
+     */
+    private getStackedHeaderDepth(columns: ColumnModel[], level?: number): number {
+        const currentLevel: number = isNullOrUndefined(level) ? 1 : level;
+        let depth: number = currentLevel;
+        for (let i: number = 0; i < columns.length; i++) {
+            const column: ColumnModel = columns[i as number];
+            if (column.columns && column.columns.length > 0) {
+                depth = Math.max(depth, this.getStackedHeaderDepth(column.columns as ColumnModel[], currentLevel + 1));
+            }
+        }
+        return depth;
+    }
+
     private processHeaderContent(): void {
-        this.rowIndex++;
+        const stackedDepth: number = this.getStackedHeaderDepth(this.parent.treeGrid.columns as ColumnModel[]);
+        this.rowIndex = stackedDepth;
+        this.gantt.headerRowCount = stackedDepth;
+        if (stackedDepth > 1) {
+            this.processStackedHeaderContent(stackedDepth);
+            return;
+        }
         this.row = this.gantt.rows.addRow();
         let index: number = 0;
         this.columns.forEach((column: ColumnModel): void => {
@@ -234,6 +304,159 @@ export class ExportHelper {
                 index++;
             }
         });
+    }
+
+    /**
+     * Builds one header row per stacked level from the original column tree.
+     * Parent cells span their visible leaf columns horizontally; leaf cells merge
+     * down to the bottom header row through rowSpan when they sit above it.
+     *
+     * @param {number} depth .
+     * @returns {void} .
+     */
+    private processStackedHeaderContent(depth: number): void {
+        // Columns must exist before rows are added: addRow pre-creates one cell per column.
+        this.stackedHeaderLevels = [];
+        for (let level: number = 0; level < depth; level++) {
+            this.stackedHeaderLevels.push([]);
+        }
+        this.collectStackedHeaderNodes(this.parent.treeGrid.columns as ColumnModel[], 0, { index: 0 });
+        let index: number = 0;
+        this.addStackedColumns(this.parent.treeGrid.columns as ColumnModel[]);
+        this.columns.forEach((column: ColumnModel): void => {
+            if (this.isColumnVisible(column)) {
+                this.processColumnDefinition(column, index);
+                index++;
+            }
+        });
+        const headerRows: PdfTreeGridRow[] = [];
+        for (let level: number = 0; level < depth; level++) {
+            this.row = this.gantt.rows.addRow();
+            this.row.height = pixelToPoint(this.parent.timelineModule.isSingleTier ? 45 : 60);
+            for (let c: number = 0; c < this.row.cells.count; c++) {
+                const cell: PdfTreeGridCell = this.row.cells.getCell(c);
+                cell.value = '';
+                cell.isHeaderCell = true;
+                this.copyStyles(this.ganttStyle.columnHeader, cell, false);
+            }
+            headerRows.push(this.row);
+        }
+        for (let level: number = 0; level < depth; level++) {
+            const rowCells: PdfTreeGridCell[] = [];
+            const headerRow: PdfTreeGridRow = headerRows[level as number];
+            for (let c: number = 0; c < headerRow.cells.count; c++) {
+                rowCells.push(headerRow.cells.getCell(c));
+            }
+            const nodes: IStackedHeaderNode[] = this.stackedHeaderLevels[level as number];
+            for (let n: number = 0; n < nodes.length; n++) {
+                const node: IStackedHeaderNode = nodes[n as number];
+                if (node.count === 0) {
+                    continue;
+                }
+                const cell: PdfTreeGridCell = rowCells[node.start as number];
+                const rowSpan: number = node.isLeaf ? (depth - level) : 1;
+                const columnSpan: number = node.isLeaf ? 1 : node.count;
+                cell.value = node.column.headerText;
+                cell.rowSpan = rowSpan;
+                cell.columnSpan = columnSpan;
+                if (!node.isLeaf) {
+                    let stackedHeaderWidth: number = 0;
+                    for (let c: number = 0; c < node.count; c++) {
+                        stackedHeaderWidth += this.gantt.columns.getColumn(node.start + c).width;
+                    }
+                    cell.width = stackedHeaderWidth;
+                }
+                if (rowSpan > 1) {
+                    cell.style.format = isNullOrUndefined(cell.style.format) ? new PdfStringFormat() : cell.style.format;
+                    cell.style.format.lineAlignment = PdfVerticalAlignment.Middle;
+                }
+                if (node.column.textAlign) {
+                    cell.style.format = isNullOrUndefined(cell.style.format) ? new PdfStringFormat() : cell.style.format;
+                    cell.style.format.alignment = PdfTextAlignment[node.column.textAlign];
+                }
+                for (let r: number = 1; r < rowSpan; r++) {
+                    const coveredRow: PdfTreeGridRow = headerRows[level + r];
+                    coveredRow.cells.getCell(node.start).isRowMergeContinue = true;
+                }
+            }
+        }
+    }
+
+    /**
+     * Walks the column tree and records, for every level, the nodes rendered on that
+     * level together with their visible-leaf start index and visible-leaf count.
+     *
+     * @param {ColumnModel[]} columns .
+     * @param {number} level .
+     * @param {{ index: number }} leafCounter .
+     * @returns {void} .
+     */
+    private collectStackedHeaderNodes(columns: ColumnModel[], level: number, leafCounter: { index: number }): void {
+        for (let i: number = 0; i < columns.length; i++) {
+            const column: ColumnModel = columns[i as number];
+            if (column.columns && column.columns.length > 0) {
+                const start: number = leafCounter.index;
+                this.collectStackedHeaderNodes(column.columns as ColumnModel[], level + 1, leafCounter);
+                const count: number = leafCounter.index - start;
+                if (count > 0) {
+                    this.stackedHeaderLevels[level as number].push({ column: column, start: start, count: count, isLeaf: false });
+                }
+            } else if (this.isColumnVisible(column)) {
+                this.stackedHeaderLevels[level as number].push(
+                    { column: column, start: leafCounter.index, count: 1, isLeaf: true });
+                leafCounter.index++;
+            }
+        }
+    }
+
+    /**
+     * Adds one PdfTreeGrid column per visible leaf, preserving leaf order.
+     *
+     * @param {ColumnModel[]} columns .
+     * @returns {void} .
+     */
+    private addStackedColumns(columns: ColumnModel[]): void {
+        for (let i: number = 0; i < columns.length; i++) {
+            const column: ColumnModel = columns[i as number];
+            if (column.columns && column.columns.length > 0) {
+                this.addStackedColumns(column.columns as ColumnModel[]);
+            } else if (this.isColumnVisible(column)) {
+                this.gantt.columns.add(1);
+            }
+        }
+    }
+
+    /**
+     * Configures the PdfTreeGrid column for a leaf header (width, header text, tree flag).
+     *
+     * @param {ColumnModel} column .
+     * @param {number} index .
+     * @returns {void} .
+     */
+    private processColumnDefinition(column: ColumnModel, index: number): void {
+        const pdfColumn: PdfTreeGridColumn = this.gantt.columns.getColumn(index);
+        const colFieldName : string = this.columns[this.parent.treeColumnIndex].field;
+        if (colFieldName === column.field) {
+            pdfColumn.isTreeColumn = true;
+        }
+        const width: string | number = parseInt(column.width as string, 10);
+        pdfColumn.width = pixelToPoint(width);
+        this.totalColumnWidth += pdfColumn.width;
+        pdfColumn.headerText = column.headerText;
+        pdfColumn.field = column.field;
+    }
+
+    /**
+     * Sums the heights of all header rows (the computed TreeGrid header height).
+     *
+     * @returns {number} .
+     */
+    private getTreeGridHeaderHeight(): number {
+        let height: number = 0;
+        for (let i: number = 0; i < this.gantt.headerRowCount; i++) {
+            height += this.gantt.rows.getRow(i).height;
+        }
+        return height;
     }
     private processColumnHeader(column: ColumnModel, index: number): void {
         this.gantt.columns.add(1);
@@ -257,8 +480,8 @@ export class ExportHelper {
         const treeGridHeaderHeight: number = this.parent.timelineModule.isSingleTier ? 45 : 60;
         this.copyStyles(this.ganttStyle.columnHeader, cell, false);
         this.row.height = pixelToPoint(treeGridHeaderHeight);
-        if (column.headerTextAlign) {
-            cell.style.format.alignment = PdfTextAlignment[column.headerTextAlign];
+        if (column.textAlign) {
+            cell.style.format.alignment = PdfTextAlignment[column.textAlign];
         }
         const template: ITemplateDetails = {
             image: null,
@@ -295,8 +518,9 @@ export class ExportHelper {
     }
 
     private isColumnVisible(column: ColumnModel): boolean {
-        const visibleColumn: boolean = column.visible || this.exportProps.includeHiddenColumn;
-        return (visibleColumn);
+        const isVisible: boolean = column.visible !== false;
+        const visibleColumn: boolean = isVisible || this.exportProps.includeHiddenColumn;
+        return visibleColumn;
     }
 
     private processGanttContent(): void {
@@ -314,7 +538,220 @@ export class ExportHelper {
                 }
                 this.rowIndex++;
             });
+            // Extract and process CHILD aggregate rows from TreeGrid
+            // Child summaries appear inline within parent hierarchies
+            // They need placeholder taskbars for Chart alignment
+            this.aggregateRowsData = this.extractAggregateRowsFromTreeGrid();
+            // Extract and process FOOTER aggregate rows from TreeGrid tfoot
+            // Footer rows are the overall summary at the end
+            // They do NOT need placeholder taskbars (rendered at end of PDF)
+            const footerAggregateRows: AggregateRowData[] = this.extractFooterAggregateRowsFromTreeGrid();
+            this.footerAggregateRowCount = footerAggregateRows.length;
+
+            if (footerAggregateRows.length > 0) {
+                footerAggregateRows.forEach((aggRow: AggregateRowData) => {
+                    this.row = this.gantt.rows.addRow();
+                    const pdfRow: PdfTreeGridRow = this.gantt.rows.getRow(this.rowIndex);
+
+                    // Mark as footer aggregate row (different from child summary)
+                    (pdfRow as any).isAggregateRow = true;
+                    (pdfRow as any).isFooterAggregate = true;  // Mark as footer aggregate, not child summary
+
+                    // Process aggregate row cells with values and styling
+                    this.processAggregateRowCells(aggRow, this.row);
+
+                    this.rowIndex++;
+                });
+            }
         }
+    }
+    /**
+     * Extracts child aggregate row data from TreeGrid
+     * CRITICAL: Only extracts CHILD summary rows (tbody), NOT footer rows (tfoot)
+     *
+     * Distinction:
+     * - Child summary rows: e-summaryrow in tbody (one per parent level) - GET placeholder taskbars
+     * - Footer rows: e-summaryrow, e-aggregaterow in tfoot (overall summary) - NO placeholder taskbars
+     *
+     * This maintains proper alignment:
+     * - Grid renders child summaries INLINE within each parent hierarchy
+     * - Chart must have placeholder rows for child summaries
+     * - Overall footer summary is handled separately and does not need placeholders
+     *
+     * @returns {AggregateRowData[]} Array of child aggregate row objects with values
+     * @private
+     */
+    private extractAggregateRowsFromTreeGrid(): AggregateRowData[] {
+        const aggregateRows: AggregateRowData[] = [];
+
+        // Guard 1: Check if aggregates are configured in Gantt
+        if (isNullOrUndefined(this.parent.aggregates) || this.parent.aggregates.length === 0) {
+            return aggregateRows;
+        }
+        const filteredChildSummaryRows: object[] = [];
+        this.flatData.forEach((data: IGanttData, index: number) => {
+            if (data['isSummaryRow' as keyof IGanttData]) {
+                filteredChildSummaryRows.push({
+                    data: data,
+                    index: index
+                });
+            }
+        });
+        // Early return if no child summary rows found
+        if (filteredChildSummaryRows.length === 0) {
+            return aggregateRows;
+        }
+
+        // Extract data from each child summary row
+        filteredChildSummaryRows.forEach((aggregateRow: any) => {
+
+            // Create aggregate row metadata object
+            const aggregateRowData: AggregateRowData = {
+                index: aggregateRow.index,
+                rowHeight: this.parent.rowHeight,
+                cells: [],
+                isAggregateRow: true,
+                isChildSummary: true  // Mark as child summary (not footer)
+            };
+            aggregateRows.push(aggregateRowData);
+        });
+        return aggregateRows;
+    }
+
+    /**
+     * Extracts footer aggregate row data from TreeGrid tfoot
+     * CRITICAL: Only extracts FOOTER rows (tfoot), NOT child summary rows
+     *
+     * Footer rows:
+     * - Appear in tfoot (footer section of TreeGrid)
+     * - Represent overall summary for entire dataset
+     * - Only ONE footer row should be rendered
+     * - Do NOT need placeholder taskbars (they appear at end of PDF export)
+     *
+     * @returns {AggregateRowData[]} Array of footer aggregate row objects with values
+     * @private
+     */
+    private extractFooterAggregateRowsFromTreeGrid(): AggregateRowData[] {
+        const aggregateRows: AggregateRowData[] = [];
+
+        // Guard 1: Check if aggregates are configured in Gantt
+        if (isNullOrUndefined(this.parent.aggregates) || this.parent.aggregates.length === 0) {
+            return aggregateRows;
+        }
+
+        // Guard 2: Check if TreeGrid element is available
+        const treeGridElement: Element = this.parent.treeGrid.element;
+        if (isNullOrUndefined(treeGridElement)) {
+            return aggregateRows;
+        }
+
+        try {
+            // Query ONLY footer rows from tfoot
+            // Footer rows appear at the end and represent overall summary
+            const tfootElement: Element = treeGridElement.querySelector('tfoot');
+            if (isNullOrUndefined(tfootElement)) {
+                return aggregateRows;
+            }
+
+            const footerRows: HTMLTableRowElement[] = Array.from(
+                tfootElement.querySelectorAll('tr.e-summaryrow, tr.e-aggregaterow')
+            ) as HTMLTableRowElement[];
+
+            // Early return if no footer rows found
+            if (footerRows.length === 0) {
+                return aggregateRows;
+            }
+
+            // Extract data from each footer row
+            // Per requirement: only ONE overall footer summary should be rendered
+            // If multiple footer rows exist, take the last one (main footer)
+            let rowIndex: number = 0;
+            footerRows.forEach((footerRow: HTMLTableRowElement) => {
+                // Create aggregate row metadata object
+                const aggregateRowData: AggregateRowData = {
+                    index: this.flatData.length + this.aggregateRowsData.length + rowIndex,
+                    rowHeight: footerRow.offsetHeight || this.parent.rowHeight,
+                    cells: [],
+                    isAggregateRow: true,
+                    isChildSummary: false  // Mark as footer (not child summary)
+                };
+
+                // Extract data from each cell in footer row
+                const footerCells: HTMLTableCellElement[] = Array.from(
+                    footerRow.querySelectorAll('td.e-summarycell')
+                ) as HTMLTableCellElement[];
+
+                footerCells.forEach((cell: HTMLTableCellElement, cellIndex: number) => {
+                    aggregateRowData.cells.push({
+                        columnIndex: cellIndex,
+                        value: (cell.textContent || '').trim(),
+                        innerHTML: cell.innerHTML
+                    });
+                });
+
+                aggregateRows.push(aggregateRowData);
+                rowIndex++;
+            });
+
+        } catch (error) {
+            // Extraction failure must not break the export - continue without footer aggregates
+        }
+
+        return aggregateRows;
+    }
+
+    /**
+     * Processes cells for an aggregate row during PDF export
+     * Populates PDF row with aggregate values and applies footer styling
+     *
+     * @param {AggregateRowData} aggregateRow - Aggregate row data object
+     * @param {PdfTreeGridRow} pdfRow - PDF row to populate
+     * @returns {void}
+     * @private
+     */
+    private processAggregateRowCells(aggregateRow: AggregateRowData, pdfRow: PdfTreeGridRow): void {
+        this.colIndex = 0;
+
+        // Set row height BEFORE processing cells to ensure proper PDF rendering
+        // This ensures the empty space in Chart section matches the Grid section height
+        const rowHeightInPoints: number = pixelToPoint(aggregateRow.rowHeight);
+        pdfRow.height = rowHeightInPoints;
+
+        // Iterate through visible columns
+        this.columns.forEach((column: ColumnModel): void => {
+            if (this.isColumnVisible(column)) {
+                // Get PDF cell for this column
+                const cell: PdfTreeGridCell = pdfRow.cells.getCell(this.colIndex);
+
+                // Get corresponding aggregate cell value from extracted data
+                const aggCellData: { columnIndex: number; value: string; innerHTML: string } =
+                    aggregateRow.cells[this.colIndex as number];
+
+                // Populate cell value from aggregate row
+                cell.value = aggCellData.value || '';
+                cell.isHeaderCell = false;
+
+                // Apply footer row styling from ganttStyle
+                if (this.ganttStyle && this.ganttStyle.footer) {
+                    this.copyStyles(this.ganttStyle.footer, cell, false);
+                } else {
+                    // Default footer styling if custom not available
+                    cell.style.backgroundColor = new PdfColor(245, 245, 245);  // Light gray background
+                    cell.style.fontBrush = new PdfColor(64, 64, 64);  // Dark gray text
+                    cell.style.fontSize = 9;
+                }
+
+                // Apply column text alignment
+                if (column.textAlign) {
+                    cell.style.format.alignment = PdfTextAlignment[column.textAlign];
+                } else if (column['index'] !== this.parent.treeColumnIndex) {
+                    // Default: left-align numeric columns
+                    cell.style.format.alignment = PdfTextAlignment.Left;
+                }
+
+                this.colIndex++;
+            }
+        });
     }
     /**
      * Method for processing the timeline details
@@ -328,8 +765,10 @@ export class ExportHelper {
             this.parent.timelineModule.createTimelineSeries();
         }
         const timelineSettings: Timeline = this.parent.timelineModule;
+        const tierHeight: number = this.parent.timelineModule.isSingleTier ? 45 : 60;
+        const headerHeight: number = tierHeight * this.gantt.headerRowCount;
         this.gantt.chartHeader.topTierHeight = this.gantt.chartHeader.bottomTierHeight
-            = (this.parent.timelineModule.isSingleTier ? 45 : 60 / 2);
+            = headerHeight / 2;
         this.gantt.chartHeader.topTierCellWidth = timelineSettings.topTierCellWidth;
         this.gantt.chartHeader.bottomTierCellWidth = timelineSettings.bottomTierCellWidth;
         this.gantt.chartHeader.topTier = extend([], [], this.parent.enableTimelineVirtualization ?
@@ -345,7 +784,8 @@ export class ExportHelper {
             this.gantt.chartHeader.width = this.parent.enableTimelineVirtualization ? this.parent.timelineModule.wholeTimelineWidth :
                 timelineSettings.totalTimelineWidth;
         }
-        this.gantt.chartHeader.height = !isNullOrUndefined(this.gantt.rows.getRow(0).height) ? this.gantt.rows.getRow(0).height : 65;
+        this.gantt.chartHeader.height = !isNullOrUndefined(this.gantt.rows.getRow(0).height) ?
+            this.getTreeGridHeaderHeight() : 65;
         this.gantt.timelineStartDate = new Date(timelineSettings.timelineStartDate.getTime());
     }
     /**
@@ -403,14 +843,14 @@ export class ExportHelper {
         const ganttProps: ITaskData = data.ganttProperties;
         if (column.editType === 'datepickeredit' || column.editType === 'datetimepickeredit') {
             cell.value = data[column.field];
-        } else if (column.field === taskFields.duration) {
+        } else if (!data['isSummaryRow' as keyof IGanttData] && (column.field === taskFields.duration)) {
             cell.value = this.parent.getDurationString(ganttProps.duration, ganttProps.durationUnit);
         }
-        else if (column.field === taskFields.baselineDuration) {
+        else if (!data['isSummaryRow' as keyof IGanttData] && (column.field === taskFields.baselineDuration)) {
             cell.value = this.parent.getDurationString(ganttProps.baselineDuration, ganttProps.durationUnit);
-        } else if (column.field === taskFields.resourceInfo) {
+        } else if (!data['isSummaryRow' as keyof IGanttData] && (column.field === taskFields.resourceInfo)) {
             cell.value = ganttProps.resourceNames;
-        } else if (column.field === taskFields.work) {
+        } else if (!data['isSummaryRow' as keyof IGanttData] && (column.field === taskFields.work)) {
             cell.value = this.parent.getWorkString(ganttProps.work, ganttProps.workUnit);
         } else {
             cell.value = !isNullOrUndefined(data[column.field]) ? (column.type === 'number' ?  data[column.field] : data[column.field].toString()) : '';
@@ -425,6 +865,9 @@ export class ExportHelper {
         cell.isHeaderCell = false;
         cell.style.padding = new PdfPaddings();
         this.copyStyles(this.ganttStyle.cell, cell, row.isParentRow);
+        if (this.parent.inactiveTaskModule && ganttProps && ganttProps.isInactive) {
+            cell.style.fontStyle = cell.style.fontStyle | PdfFontStyle.Strikeout;
+        }
         if (column['index'] !== this.parent.treeColumnIndex) {
             cell.style.format.alignment = PdfTextAlignment[column.textAlign];
         } else {
@@ -513,261 +956,428 @@ export class ExportHelper {
         const flatData: IGanttData[] = this.flatData;
         flatData.forEach((data: IGanttData) => {
             const taskbar: PdfGanttTaskbarCollection = this.gantt.taskbar.add();
-            const ganttProp: ITaskData = data.ganttProperties;
-            taskbar.left = ganttProp.left;
-            taskbar.width = ganttProp.width;
-            if (taskbar.left < 0) {
-                taskbar.width = taskbar.width + taskbar.left;
-                taskbar.left = 0;
-            }
-            taskbar.progress = ganttProp.progress;
-            taskbar.isScheduledTask = isScheduledTask(ganttProp);
-            if (isScheduledTask) {
-                if (isNullOrUndefined(ganttProp.endDate) && isNullOrUndefined(ganttProp.duration)) {
-                    taskbar.unscheduledTaskBy = 'startDate';
-                } else if (isNullOrUndefined(ganttProp.startDate) && isNullOrUndefined(ganttProp.duration)) {
-                    taskbar.unscheduledTaskBy = 'endDate';
-                } else {
-                    taskbar.unscheduledTaskBy = 'duration';
-                    taskbar.unscheduleStarteDate = this.parent.dateValidationModule.getValidStartDate(data.ganttProperties);
-                    taskbar.unscheduleEndDate = this.parent.dateValidationModule.getValidEndDate(data.ganttProperties);
-                }
-            }
-            // else {
-            //     taskbar.unscheduleStarteDate = null;
-            //     taskbar.unscheduleEndDate = null;
-            // }
-            taskbar.startDate = ganttProp.startDate;
-            taskbar.endDate = ganttProp.endDate;
-            taskbar.height = this.parent.chartRowsModule.taskBarHeight;
-            // if (this.parent.renderBaseline) {
-            //     let height: number;
-            //     if ((taskbar.height + this.baselineHeight) <= this.parent.rowHeight) {
-            //         height = taskbar.height;
-            //     } else {
-            //         height = taskbar.height - (this.baselineHeight + 1);
-            //     }
-            //     taskbar.height = height;
-            // }
-            taskbar.indicators = ganttProp.indicators;
-            taskbar.autoStartDate = ganttProp.autoStartDate;
-            taskbar.autoEndDate = ganttProp.autoEndDate;
-            taskbar.isAutoSchedule = ganttProp.isAutoSchedule;
-            taskbar.autoWidth = ganttProp.autoWidth;
-            taskbar.autoLeft = ganttProp.autoLeft;
-            taskbar.segment = ganttProp.segments;
-            taskbar.isSpliterTask = (isNullOrUndefined(ganttProp.segments) || ganttProp.segments.length === 0) ? false : true;
-            if (taskbar.isSpliterTask) {
-                taskbar.segmentCollection = taskbar.segment.map((obj: ITaskData) => Object.assign({}, obj)); }
-            taskbar.baselineTop = this.parent.chartRowsModule.baselineTop;
-            taskbar.isMilestone = ganttProp.isMilestone;
-            taskbar.baselineStartDate = ganttProp.baselineStartDate;
-            taskbar.baselineEndDate = ganttProp.baselineEndDate;
-            taskbar.baselineDuration = ganttProp.baselineDuration;
-            taskbar.baselineLeft = ganttProp.baselineLeft;
-            taskbar.baselineWidth = ganttProp.baselineWidth;
-            if (taskbar.baselineLeft < 0) {
-                taskbar.baselineWidth = taskbar.baselineWidth + taskbar.baselineLeft;
-                taskbar.baselineLeft = 0;
-            }
-            taskbar.milestoneColor = new PdfColor(this.ganttStyle.taskbar.milestoneColor);
-            taskbar.isParentTask = data.hasChildRecords;
-            if (ganttProp.isMilestone) {
-                taskbar.height = ganttProp.width;
-            }
-            if (data[this.parent.labelSettings.leftLabel]) {
-                taskbar.leftTaskLabel.value = data[this.parent.labelSettings.leftLabel].toString();
-            }
-            if (data[this.parent.labelSettings.rightLabel]) {
-                taskbar.rightTaskLabel.value = data[this.parent.labelSettings.rightLabel].toString();
-            }
-            if (!isNullOrUndefined(data[this.parent.labelSettings.taskLabel])) {
-                taskbar.taskLabel = data[this.parent.labelSettings.taskLabel].toString();
-            }
-            const reduceLeft: number = ganttProp.isMilestone ? Math.floor(this.parent.chartRowsModule.taskBarHeight / 2) + 33 : 33; // 33 indicates default timeline cell width
-            const isManualParent: boolean = !(data.hasChildRecords && !data.ganttProperties.isAutoSchedule);
-            const baseLeft: number = isManualParent ? ganttProp.left : ganttProp.autoLeft;
-            const baseWidth: number = isManualParent ? ganttProp.width : ganttProp.autoWidth;
-            taskbar.rightTaskLabel.left = baseLeft + baseWidth + reduceLeft; // right label left value
-            taskbar.fontFamily = this.ganttStyle.fontFamily;
-            taskbar.progressWidth = ganttProp.progressWidth;
-            taskbar.labelColor = new PdfColor(this.ganttStyle.label.fontColor);
-            taskbar.progressFontColor = new PdfColor(this.ganttStyle.taskbar.progressFontColor);
-            if (taskbar.isParentTask) {
-                taskbar.taskColor = new PdfColor(this.ganttStyle.taskbar.parentTaskColor);
-                taskbar.taskBorderColor = new PdfColor(this.ganttStyle.taskbar.parentTaskBorderColor);
-                taskbar.progressColor = new PdfColor(this.ganttStyle.taskbar.parentProgressColor);
+            if (data['isSummaryRow' as keyof IGanttData]) {
+                this.addAggregatePlaceholderTaskbar(taskbar);
             } else {
-                if (data.isCritical) {
-                    taskbar.taskColor = new PdfColor(this.ganttStyle.taskbar.criticalTaskColor);
-                    taskbar.progressColor = new PdfColor(this.ganttStyle.taskbar.criticalProgressColor);
-                    taskbar.taskBorderColor = new PdfColor(this.ganttStyle.taskbar.criticalTaskBorderColor);
-                    taskbar.milestoneColor = new PdfColor(this.ganttStyle.taskbar.criticalTaskColor);
+                const ganttProp: ITaskData = data.ganttProperties;
+                taskbar.left = ganttProp.left;
+                taskbar.width = ganttProp.width;
+                if (taskbar.left < 0) {
+                    taskbar.width = taskbar.width + taskbar.left;
+                    taskbar.left = 0;
                 }
-                else {
-                    taskbar.taskColor = new PdfColor(this.ganttStyle.taskbar.taskColor);
-                    taskbar.progressColor = new PdfColor(this.ganttStyle.taskbar.progressColor);
-                    taskbar.taskBorderColor = new PdfColor(this.ganttStyle.taskbar.taskBorderColor);
+                taskbar.progress = ganttProp.progress;
+                taskbar.isScheduledTask = isScheduledTask(ganttProp);
+                taskbar.isInactive = this.parent.inactiveTaskModule && ganttProp.isInactive;
+                if (isScheduledTask) {
+                    if (isNullOrUndefined(ganttProp.endDate) && isNullOrUndefined(ganttProp.duration)) {
+                        taskbar.unscheduledTaskBy = 'startDate';
+                    } else if (isNullOrUndefined(ganttProp.startDate) && isNullOrUndefined(ganttProp.duration)) {
+                        taskbar.unscheduledTaskBy = 'endDate';
+                    } else {
+                        taskbar.unscheduledTaskBy = 'duration';
+                        taskbar.unscheduleStarteDate = this.parent.dateValidationModule.getValidStartDate(data.ganttProperties);
+                        taskbar.unscheduleEndDate = this.parent.dateValidationModule.getValidEndDate(data.ganttProperties);
+                    }
+                }
+                // else {
+                //     taskbar.unscheduleStarteDate = null;
+                //     taskbar.unscheduleEndDate = null;
+                // }
+                taskbar.startDate = ganttProp.startDate;
+                taskbar.endDate = ganttProp.endDate;
+                taskbar.height = this.parent.chartRowsModule.taskBarHeight;
+                // if (this.parent.renderBaseline) {
+                //     let height: number;
+                //     if ((taskbar.height + this.baselineHeight) <= this.parent.rowHeight) {
+                //         height = taskbar.height;
+                //     } else {
+                //         height = taskbar.height - (this.baselineHeight + 1);
+                //     }
+                //     taskbar.height = height;
+                // }
+                taskbar.indicators = ganttProp.indicators;
+                taskbar.autoStartDate = ganttProp.autoStartDate;
+                taskbar.autoEndDate = ganttProp.autoEndDate;
+                taskbar.isAutoSchedule = ganttProp.isAutoSchedule;
+                taskbar.autoWidth = ganttProp.autoWidth;
+                taskbar.autoLeft = ganttProp.autoLeft;
+                taskbar.segment = ganttProp.segments;
+                taskbar.isSpliterTask = (isNullOrUndefined(ganttProp.segments) || ganttProp.segments.length === 0) ? false : true;
+                if (taskbar.isSpliterTask) {
+                    taskbar.segmentCollection = taskbar.segment.map((obj: ITaskData) => Object.assign({}, obj)); }
+                taskbar.baselineTop = this.parent.chartRowsModule.baselineTop;
+                taskbar.isMilestone = ganttProp.isMilestone;
+                taskbar.baselineStartDate = ganttProp.baselineStartDate;
+                taskbar.baselineEndDate = ganttProp.baselineEndDate;
+                taskbar.baselineDuration = ganttProp.baselineDuration;
+                taskbar.baselineLeft = ganttProp.baselineLeft;
+                taskbar.baselineWidth = ganttProp.baselineWidth;
+                if (taskbar.baselineLeft < 0) {
+                    taskbar.baselineWidth = taskbar.baselineWidth + taskbar.baselineLeft;
+                    taskbar.baselineLeft = 0;
+                }
+                // Multiple baseline support: map baseline1 through baseline5 values through the same generation
+                // path as the primary baseline (values are pre-computed on ganttProperties).
+                for (let baselineIndex: number = 1; baselineIndex <= 5; baselineIndex++) {
+                    const fieldNames: IBaselineFieldNames = getBaselineFieldNames(baselineIndex);
+                    taskbar[fieldNames.startDateField] = ganttProp[fieldNames.startDateField];
+                    taskbar[fieldNames.endDateField] = ganttProp[fieldNames.endDateField];
+                    taskbar[fieldNames.durationField] = ganttProp[fieldNames.durationField];
+                    taskbar[fieldNames.leftField] = ganttProp[fieldNames.leftField];
+                    taskbar[fieldNames.widthField] = ganttProp[fieldNames.widthField];
+                    if (!isNullOrUndefined(taskbar[fieldNames.leftField]) && taskbar[fieldNames.leftField] < 0) {
+                        taskbar[fieldNames.widthField] = taskbar[fieldNames.widthField] + taskbar[fieldNames.leftField];
+                        taskbar[fieldNames.leftField] = 0;
+                    }
+                }
+                taskbar.milestoneColor = new PdfColor(this.ganttStyle.taskbar.milestoneColor);
+                taskbar.isParentTask = data.hasChildRecords;
+                if (ganttProp.isMilestone) {
+                    taskbar.height = ganttProp.width;
+                }
+                if (data[this.parent.labelSettings.leftLabel]) {
+                    taskbar.leftTaskLabel.value = data[this.parent.labelSettings.leftLabel].toString();
+                }
+                if (data[this.parent.labelSettings.rightLabel]) {
+                    taskbar.rightTaskLabel.value = data[this.parent.labelSettings.rightLabel].toString();
+                }
+                if (!isNullOrUndefined(data[this.parent.labelSettings.taskLabel])) {
+                    taskbar.taskLabel = data[this.parent.labelSettings.taskLabel].toString();
+                }
+                const reduceLeft: number = ganttProp.isMilestone ? Math.floor(this.parent.chartRowsModule.taskBarHeight / 2) + 33 : 33; // 33 indicates default timeline cell width
+                const isManualParent: boolean = !(data.hasChildRecords && !data.ganttProperties.isAutoSchedule);
+                const baseLeft: number = isManualParent ? ganttProp.left : ganttProp.autoLeft;
+                const baseWidth: number = isManualParent ? ganttProp.width : ganttProp.autoWidth;
+                taskbar.rightTaskLabel.left = baseLeft + baseWidth + reduceLeft; // right label left value
+                taskbar.fontFamily = this.ganttStyle.fontFamily;
+                taskbar.progressWidth = ganttProp.progressWidth;
+                taskbar.labelColor = new PdfColor(this.ganttStyle.label.fontColor);
+                taskbar.progressFontColor = new PdfColor(this.ganttStyle.taskbar.progressFontColor);
+                if (taskbar.isParentTask) {
+                    taskbar.taskColor = new PdfColor(this.ganttStyle.taskbar.parentTaskColor);
+                    taskbar.taskBorderColor = new PdfColor(this.ganttStyle.taskbar.parentTaskBorderColor);
+                    taskbar.progressColor = new PdfColor(this.ganttStyle.taskbar.parentProgressColor);
+                } else {
+                    if (data.isCritical) {
+                        taskbar.taskColor = new PdfColor(this.ganttStyle.taskbar.criticalTaskColor);
+                        taskbar.progressColor = new PdfColor(this.ganttStyle.taskbar.criticalProgressColor);
+                        taskbar.taskBorderColor = new PdfColor(this.ganttStyle.taskbar.criticalTaskBorderColor);
+                        taskbar.milestoneColor = new PdfColor(this.ganttStyle.taskbar.criticalTaskColor);
+                    }
+                    else {
+                        taskbar.taskColor = new PdfColor(this.ganttStyle.taskbar.taskColor);
+                        taskbar.progressColor = new PdfColor(this.ganttStyle.taskbar.progressColor);
+                        taskbar.taskBorderColor = new PdfColor(this.ganttStyle.taskbar.taskBorderColor);
+                    }
+                }
+                taskbar.manualParentBorder = new PdfColor(this.ganttStyle.taskbar.manualParentBorder);
+                taskbar.manualChildBorder = new PdfColor(this.ganttStyle.taskbar.manualChildBorder);
+                taskbar.manuallineColor = new PdfColor(this.ganttStyle.taskbar.manualLineColor);
+                taskbar.unscheduledTaskBarColor = new PdfColor(this.ganttStyle.taskbar.unscheduledTaskBarColor);
+                taskbar.manualParentBackground = new PdfColor(this.ganttStyle.taskbar.manualParentBackground);
+                taskbar.manualParentProgress = new PdfColor(this.ganttStyle.taskbar.manualParentProgress);
+                taskbar.manualChildBackground = new PdfColor(this.ganttStyle.taskbar.manualChildBackground);
+                taskbar.manualChildProgress = new PdfColor(this.ganttStyle.taskbar.manualChildProgress);
+                taskbar.splitLineBackground = new PdfColor(this.ganttStyle.taskbar.splitLineBackground);
+                taskbar.baselineColor = new PdfColor(this.ganttStyle.taskbar.baselineColor);
+                taskbar.baselineBorderColor = new PdfColor(this.ganttStyle.taskbar.baselineBorderColor);
+                taskbar.gridLineColor = new PdfColor(this.ganttStyle.chartGridLineColor);
+                const labelTemplateStyle: ILabel = {};
+                labelTemplateStyle.leftLabel = { value: null, image: null, fontStyle: { fontBrush: null } };
+                labelTemplateStyle.rightLabel = { value: null, image: null, fontStyle: { fontBrush: null } };
+                labelTemplateStyle.taskLabel = { value: null, image: null, fontStyle: { fontBrush: null } };
+                taskbar.labelSettings = labelTemplateStyle;
+                const taskbarTemplate: ITemplateDetails = {
+                    value: null,
+                    image: null,
+                    fontStyle: { fontBrush: null }
+                };
+                taskbar.taskbarTemplate = taskbarTemplate;
+                this.gantt.taskbarCollection.push(taskbar);
+                const taskStyle: ITaskbarStyle = {};
+                taskStyle.progressFontColor = taskbar.progressFontColor;
+                taskStyle.taskColor = taskbar.taskColor;
+                taskStyle.taskBorderColor = taskbar.taskBorderColor;
+                taskStyle.progressColor = taskbar.progressColor;
+                taskStyle.milestoneColor = taskbar.milestoneColor;
+                taskStyle.baselineColor = taskbar.baselineColor;
+                taskStyle.baselineBorderColor = taskbar.baselineBorderColor;
+                taskStyle.unscheduledTaskBarColor = taskbar.unscheduledTaskBarColor;
+                taskStyle.manualParentBackground = taskbar.manualParentBackground;
+                taskStyle.manualParentBorder = taskbar.manualParentBorder;
+                taskStyle.manualParentProgress = taskbar.manualParentProgress;
+                taskStyle.manualChildBackground = taskbar.manualChildBackground;
+                taskStyle.manualChildProgress = taskbar.manualChildProgress;
+                taskStyle.manualLineColor = taskbar.manuallineColor;
+                taskStyle.manualChildBorder = taskbar.manualChildBorder;
+                taskStyle.manualChildProgress = taskbar.manualChildProgress;
+                taskStyle.splitLineBackground = taskbar.splitLineBackground;
+                const args: PdfQueryTaskbarInfoEventArgs = {
+                    taskbar: taskStyle,
+                    data: data,
+                    indicators: data.ganttProperties.indicators,
+                    labelSettings: labelTemplateStyle,
+                    taskbarTemplate: taskbarTemplate
+                };
+                if (this.parent.pdfQueryTaskbarInfo) {
+                    const segmentCollection: ITaskSegmentStyles  [] = [];
+                    args.taskbar.taskSegmentStyles  = null;
+                    if (args.data.ganttProperties.segments) {
+                        for (let i: number = 0; i < args.data.ganttProperties.segments.length; i++) {
+                            const segmentTaskbar: ITaskSegmentStyles   = {
+                                taskColor: args.taskbar.taskColor,
+                                taskBorderColor: args.taskbar.taskBorderColor,
+                                progressColor: args.taskbar.progressColor
+                            };
+                            segmentCollection.push(segmentTaskbar);
+                        }
+                        args.taskbar.taskSegmentStyles  = segmentCollection;
+                    }
+                    this.parent.trigger('pdfQueryTaskbarInfo', args);
+                    taskbar.taskSegmentStyles  = args.taskbar.taskSegmentStyles ;
+                    taskbar.progressFontColor = args.taskbar.progressFontColor;
+                    taskbar.taskColor = args.taskbar.taskColor;
+                    taskbar.taskBorderColor = args.taskbar.taskBorderColor;
+                    taskbar.progressColor = args.taskbar.progressColor;
+                    taskbar.milestoneColor = args.taskbar.milestoneColor;
+                    taskbar.baselineColor = args.taskbar.baselineColor;
+                    taskbar.baselineBorderColor = args.taskbar.baselineBorderColor;
+                    taskbar.unscheduledTaskBarColor = args.taskbar.unscheduledTaskBarColor;
+                    taskbar.manualParentBackground = args.taskbar.manualParentBackground;
+                    taskbar.manualParentProgress = args.taskbar.manualParentProgress;
+                    taskbar.manualParentBorder = args.taskbar.manualParentBorder;
+                    taskbar.manualChildBackground = args.taskbar.manualChildBackground;
+                    taskbar.manualChildProgress = args.taskbar.manualChildProgress;
+                    taskbar.manuallineColor = args.taskbar.manualLineColor;
+                    taskbar.manualChildBorder = args.taskbar.manualChildBorder;
+                    taskbar.manualChildProgress = args.taskbar.manualChildProgress;
+                    taskbar.splitLineBackground = args.taskbar.splitLineBackground;
+                    taskbar.indicators = args.indicators;
+                    taskbar.labelSettings.leftLabel.value = args.labelSettings.leftLabel.value;
+                    const leftImages: Image[] = args.labelSettings.leftLabel.image;
+                    taskbar.labelSettings.rightLabel.value = args.labelSettings.rightLabel.value;
+                    const rightImage: Image[] = args.labelSettings.rightLabel.image;
+                    if (!isNullOrUndefined(args.labelSettings.taskLabel.value)) {
+                        taskbar.taskLabel = args.labelSettings.taskLabel.value;
+                    }
+                    if (!isNullOrUndefined(args.labelSettings.leftLabel.image) &&
+                        Array.isArray(args.labelSettings.leftLabel.image[0].base64)
+                        && args.labelSettings.leftLabel.image[0].base64.length > 0) {
+                        const baseCount: number = args.labelSettings.leftLabel.image[0].base64.length;
+                        taskbar.labelSettings.leftLabel.image = [];
+                        for (let i: number = 0; i < baseCount; i++) {
+                            // Create separate objects for each element of the base64 array
+                            taskbar.labelSettings.leftLabel.image.push({
+                                base64: leftImages[0].base64[i as number],
+                                width: leftImages[0].width,
+                                height: leftImages[0].height
+                            });
+                        }
+                    } else if (!isNullOrUndefined(args.labelSettings.leftLabel.image)) {
+                        taskbar.labelSettings.leftLabel.image = args.labelSettings.leftLabel.image;
+                    }
+                    if (!isNullOrUndefined(args.labelSettings.rightLabel.image) &&
+                        Array.isArray(args.labelSettings.rightLabel.image[0].base64)
+                        && args.labelSettings.rightLabel.image[0].base64.length > 0) {
+                        const baseCount: number = args.labelSettings.rightLabel.image[0].base64.length;
+                        taskbar.labelSettings.rightLabel.image = [];
+                        for (let i: number = 0; i < baseCount; i++) {
+                            // Create separate objects for each element of the base64 array
+                            taskbar.labelSettings.rightLabel.image.push({
+                                base64: rightImage[0].base64[i as number],
+                                width: rightImage[0].width,
+                                height: rightImage[0].height
+                            });
+                        }
+                    } else if (!isNullOrUndefined(args.labelSettings.rightLabel.image)) {
+                        taskbar.labelSettings.rightLabel.image = args.labelSettings.rightLabel.image;
+                    }
+                    /* eslint-disable-next-line */
+                    const applyTemplate: any = (target: PdfGanttTaskbarCollection, source: PdfQueryTaskbarInfoEventArgs) => {
+                        target.progressFontColor = source.taskbar.progressFontColor;
+                        target.taskColor = new PdfColor(source.taskbar.taskColor);
+                        target.taskBorderColor = source.taskbar.taskBorderColor;
+                        target.progressColor = source.taskbar.progressColor;
+                        target.milestoneColor = source.taskbar.milestoneColor;
+                        if (!isNullOrUndefined(source.taskbarTemplate.image) &&
+                            !isNullOrUndefined(source.taskbarTemplate.image[0].base64)) {
+                            const width: number = source.taskbarTemplate.image[0].width;
+                            const milestoneHeight: number = taskbar.isMilestone ? ((source.taskbarTemplate.image[0].height <
+                                (this.parent.chartRowsModule.taskBarHeight * 0.7)) ? source.taskbarTemplate.image[0].height :
+                                (this.parent.chartRowsModule.taskBarHeight * 0.7) - 2) :
+                                (this.parent.chartRowsModule.taskBarHeight * 0.7) - 2;
+                            const taskbarHeight: number = !isNullOrUndefined(source.taskbarTemplate.image[0].height) ?
+                                ((source.taskbarTemplate.image[0].height < taskbar.height) ?
+                                    source.taskbarTemplate.image[0].height : taskbar.height - 2) : taskbar.height - 2;
+                            const height: number = taskbar.isMilestone ? milestoneHeight : taskbarHeight;
+                            target.taskbarTemplate.image = source.taskbarTemplate.image;
+                            target.taskbarTemplate.image[0].width = width;
+                            target.taskbarTemplate.image[0].height = height;
+                        }
+                        if (!isNullOrUndefined(source.taskbarTemplate.value)) {
+                            target.taskbarTemplate.value = source.taskbarTemplate.value;
+                            target.taskbarTemplate.value = source.taskbarTemplate.value;
+                            target.taskbarTemplate.fontStyle.fontColor = source.taskbarTemplate.fontStyle.fontColor;
+                            target.taskbarTemplate.fontStyle.fontSize = source.taskbarTemplate.fontStyle.fontSize;
+                            target.taskbarTemplate.fontStyle.fontFamily = source.taskbarTemplate.fontStyle.fontFamily;
+                            target.taskbarTemplate.fontStyle.fontStyle = source.taskbarTemplate.fontStyle.fontStyle;
+                            target.taskbarTemplate.fontStyle.fontBrush = source.taskbarTemplate.fontStyle.fontBrush;
+                        }
+                    };
+                    if (!args.data.hasChildRecords && args.data.ganttProperties.duration !== 0) {
+                        applyTemplate(taskbar, args);
+                    } else if (args.data.hasChildRecords && args.data.ganttProperties.duration !== 0) {
+                        applyTemplate(taskbar, args);
+                    } else if (args.data.ganttProperties.duration === 0) {
+                        applyTemplate(taskbar, args);
+                    }
+
                 }
             }
-            taskbar.manualParentBorder = new PdfColor(this.ganttStyle.taskbar.manualParentBorder);
-            taskbar.manualChildBorder = new PdfColor(this.ganttStyle.taskbar.manualChildBorder);
-            taskbar.manuallineColor = new PdfColor(this.ganttStyle.taskbar.manualLineColor);
-            taskbar.unscheduledTaskBarColor = new PdfColor(this.ganttStyle.taskbar.unscheduledTaskBarColor);
-            taskbar.manualParentBackground = new PdfColor(this.ganttStyle.taskbar.manualParentBackground);
-            taskbar.manualParentProgress = new PdfColor(this.ganttStyle.taskbar.manualParentProgress);
-            taskbar.manualChildBackground = new PdfColor(this.ganttStyle.taskbar.manualChildBackground);
-            taskbar.manualChildProgress = new PdfColor(this.ganttStyle.taskbar.manualChildProgress);
-            taskbar.splitLineBackground = new PdfColor(this.ganttStyle.taskbar.splitLineBackground);
-            taskbar.baselineColor = new PdfColor(this.ganttStyle.taskbar.baselineColor);
-            taskbar.baselineBorderColor = new PdfColor(this.ganttStyle.taskbar.baselineBorderColor);
-            taskbar.gridLineColor = new PdfColor(this.ganttStyle.chartGridLineColor);
-            const labelTemplateStyle: ILabel = {};
-            labelTemplateStyle.leftLabel = { value: null, image: null, fontStyle: { fontBrush: null } };
-            labelTemplateStyle.rightLabel = { value: null, image: null, fontStyle: { fontBrush: null } };
-            labelTemplateStyle.taskLabel = { value: null, image: null, fontStyle: { fontBrush: null } };
-            taskbar.labelSettings = labelTemplateStyle;
-            const taskbarTemplate: ITemplateDetails = {
-                value: null,
-                image: null,
-                fontStyle: { fontBrush: null }
-            };
-            taskbar.taskbarTemplate = taskbarTemplate;
-            this.gantt.taskbarCollection.push(taskbar);
-            const taskStyle: ITaskbarStyle = {};
-            taskStyle.progressFontColor = taskbar.progressFontColor;
-            taskStyle.taskColor = taskbar.taskColor;
-            taskStyle.taskBorderColor = taskbar.taskBorderColor;
-            taskStyle.progressColor = taskbar.progressColor;
-            taskStyle.milestoneColor = taskbar.milestoneColor;
-            taskStyle.baselineColor = taskbar.baselineColor;
-            taskStyle.baselineBorderColor = taskbar.baselineBorderColor;
-            taskStyle.unscheduledTaskBarColor = taskbar.unscheduledTaskBarColor;
-            taskStyle.manualParentBackground = taskbar.manualParentBackground;
-            taskStyle.manualParentBorder = taskbar.manualParentBorder;
-            taskStyle.manualParentProgress = taskbar.manualParentProgress;
-            taskStyle.manualChildBackground = taskbar.manualChildBackground;
-            taskStyle.manualChildProgress = taskbar.manualChildProgress;
-            taskStyle.manualLineColor = taskbar.manuallineColor;
-            taskStyle.manualChildBorder = taskbar.manualChildBorder;
-            taskStyle.manualChildProgress = taskbar.manualChildProgress;
-            taskStyle.splitLineBackground = taskbar.splitLineBackground;
-            const args: PdfQueryTaskbarInfoEventArgs = {
-                taskbar: taskStyle,
-                data: data,
-                indicators: data.ganttProperties.indicators,
-                labelSettings: labelTemplateStyle,
-                taskbarTemplate: taskbarTemplate
-            };
-            if (this.parent.pdfQueryTaskbarInfo) {
-                const segmentCollection: ITaskSegmentStyles  [] = [];
-                args.taskbar.taskSegmentStyles  = null;
-                if (args.data.ganttProperties.segments) {
-                    for (let i: number = 0; i < args.data.ganttProperties.segments.length; i++) {
-                        const segmentTaskbar: ITaskSegmentStyles   = {
-                            taskColor: args.taskbar.taskColor,
-                            taskBorderColor: args.taskbar.taskBorderColor,
-                            progressColor: args.taskbar.progressColor
-                        };
-                        segmentCollection.push(segmentTaskbar);
-                    }
-                    args.taskbar.taskSegmentStyles  = segmentCollection;
-                }
-                this.parent.trigger('pdfQueryTaskbarInfo', args);
-                taskbar.taskSegmentStyles  = args.taskbar.taskSegmentStyles ;
-                taskbar.progressFontColor = args.taskbar.progressFontColor;
-                taskbar.taskColor = args.taskbar.taskColor;
-                taskbar.taskBorderColor = args.taskbar.taskBorderColor;
-                taskbar.progressColor = args.taskbar.progressColor;
-                taskbar.milestoneColor = args.taskbar.milestoneColor;
-                taskbar.baselineColor = args.taskbar.baselineColor;
-                taskbar.baselineBorderColor = args.taskbar.baselineBorderColor;
-                taskbar.unscheduledTaskBarColor = args.taskbar.unscheduledTaskBarColor;
-                taskbar.manualParentBackground = args.taskbar.manualParentBackground;
-                taskbar.manualParentProgress = args.taskbar.manualParentProgress;
-                taskbar.manualParentBorder = args.taskbar.manualParentBorder;
-                taskbar.manualChildBackground = args.taskbar.manualChildBackground;
-                taskbar.manualChildProgress = args.taskbar.manualChildProgress;
-                taskbar.manuallineColor = args.taskbar.manualLineColor;
-                taskbar.manualChildBorder = args.taskbar.manualChildBorder;
-                taskbar.manualChildProgress = args.taskbar.manualChildProgress;
-                taskbar.splitLineBackground = args.taskbar.splitLineBackground;
-                taskbar.indicators = args.indicators;
-                taskbar.labelSettings.leftLabel.value = args.labelSettings.leftLabel.value;
-                const leftImages: Image[] = args.labelSettings.leftLabel.image;
-                taskbar.labelSettings.rightLabel.value = args.labelSettings.rightLabel.value;
-                const rightImage: Image[] = args.labelSettings.rightLabel.image;
-                if (!isNullOrUndefined(args.labelSettings.taskLabel.value)) {
-                    taskbar.taskLabel = args.labelSettings.taskLabel.value;
-                }
-                if (!isNullOrUndefined(args.labelSettings.leftLabel.image) && Array.isArray(args.labelSettings.leftLabel.image[0].base64)
-                    && args.labelSettings.leftLabel.image[0].base64.length > 0) {
-                    const baseCount: number = args.labelSettings.leftLabel.image[0].base64.length;
-                    taskbar.labelSettings.leftLabel.image = [];
-                    for (let i: number = 0; i < baseCount; i++) {
-                        // Create separate objects for each element of the base64 array
-                        taskbar.labelSettings.leftLabel.image.push({
-                            base64: leftImages[0].base64[i as number],
-                            width: leftImages[0].width,
-                            height: leftImages[0].height
-                        });
-                    }
-                } else if (!isNullOrUndefined(args.labelSettings.leftLabel.image)) {
-                    taskbar.labelSettings.leftLabel.image = args.labelSettings.leftLabel.image;
-                }
-                if (!isNullOrUndefined(args.labelSettings.rightLabel.image) && Array.isArray(args.labelSettings.rightLabel.image[0].base64)
-                    && args.labelSettings.rightLabel.image[0].base64.length > 0) {
-                    const baseCount: number = args.labelSettings.rightLabel.image[0].base64.length;
-                    taskbar.labelSettings.rightLabel.image = [];
-                    for (let i: number = 0; i < baseCount; i++) {
-                        // Create separate objects for each element of the base64 array
-                        taskbar.labelSettings.rightLabel.image.push({
-                            base64: rightImage[0].base64[i as number],
-                            width: rightImage[0].width,
-                            height: rightImage[0].height
-                        });
-                    }
-                } else if (!isNullOrUndefined(args.labelSettings.rightLabel.image)) {
-                    taskbar.labelSettings.rightLabel.image = args.labelSettings.rightLabel.image;
-                }
-                /* eslint-disable-next-line */
-                const applyTemplate: any = (target: PdfGanttTaskbarCollection, source: PdfQueryTaskbarInfoEventArgs) => {
-                    target.progressFontColor = source.taskbar.progressFontColor;
-                    target.taskColor = new PdfColor(source.taskbar.taskColor);
-                    target.taskBorderColor = source.taskbar.taskBorderColor;
-                    target.progressColor = source.taskbar.progressColor;
-                    target.milestoneColor = source.taskbar.milestoneColor;
-                    if (!isNullOrUndefined(source.taskbarTemplate.image) && !isNullOrUndefined(source.taskbarTemplate.image[0].base64)) {
-                        const width: number = source.taskbarTemplate.image[0].width;
-                        const milestoneHeight: number = taskbar.isMilestone ? ((source.taskbarTemplate.image[0].height <
-                            (this.parent.chartRowsModule.taskBarHeight * 0.7)) ? source.taskbarTemplate.image[0].height :
-                            (this.parent.chartRowsModule.taskBarHeight * 0.7) - 2) : (this.parent.chartRowsModule.taskBarHeight * 0.7) - 2;
-                        const taskbarHeight: number = !isNullOrUndefined(source.taskbarTemplate.image[0].height) ?
-                            ((source.taskbarTemplate.image[0].height < taskbar.height) ?
-                                source.taskbarTemplate.image[0].height : taskbar.height - 2) : taskbar.height - 2;
-                        const height: number = taskbar.isMilestone ? milestoneHeight : taskbarHeight;
-                        target.taskbarTemplate.image = source.taskbarTemplate.image;
-                        target.taskbarTemplate.image[0].width = width;
-                        target.taskbarTemplate.image[0].height = height;
-                    }
-                    if (!isNullOrUndefined(source.taskbarTemplate.value)) {
-                        target.taskbarTemplate.value = source.taskbarTemplate.value;
-                        target.taskbarTemplate.value = source.taskbarTemplate.value;
-                        target.taskbarTemplate.fontStyle.fontColor = source.taskbarTemplate.fontStyle.fontColor;
-                        target.taskbarTemplate.fontStyle.fontSize = source.taskbarTemplate.fontStyle.fontSize;
-                        target.taskbarTemplate.fontStyle.fontFamily = source.taskbarTemplate.fontStyle.fontFamily;
-                        target.taskbarTemplate.fontStyle.fontStyle = source.taskbarTemplate.fontStyle.fontStyle;
-                        target.taskbarTemplate.fontStyle.fontBrush = source.taskbarTemplate.fontStyle.fontBrush;
-                    }
-                };
-                if (!args.data.hasChildRecords && args.data.ganttProperties.duration !== 0) {
-                    applyTemplate(taskbar, args);
-                } else if (args.data.hasChildRecords && args.data.ganttProperties.duration !== 0) {
-                    applyTemplate(taskbar, args);
-                } else if (args.data.ganttProperties.duration === 0) {
-                    applyTemplate(taskbar, args);
+        });
+        // Footer aggregate rows sit after the data rows in the grid; reserve the same empty chart band.
+        for (let i: number = 0; i < this.footerAggregateRowCount; i++) {
+            this.addAggregatePlaceholderTaskbar(this.gantt.taskbar.add());
+        }
+        this.processRollupTaskbars(flatData);
+    }
+
+    /**
+     * Registers a chart row for an aggregate (summary) row. The row keeps its place in the
+     * taskbar collection so that every chart row stays aligned with its grid row, but nothing is drawn.
+     *
+     * @param {PdfGanttTaskbarCollection} taskbar .
+     * @returns {void} .
+     */
+    private addAggregatePlaceholderTaskbar(taskbar: PdfGanttTaskbarCollection): void {
+        taskbar.isAggregateRow = true;
+        taskbar.height = this.parent.chartRowsModule.taskBarHeight;
+        this.gantt.taskbarCollection.push(taskbar);
+    }
+    /**
+     * Build the rollup descriptors for each parent task row: each eligible
+     * child contributes one descriptor positioned on the PDF timeline, and
+     * the parent taskbar collection stores them for rollup rendering.
+     *
+     * @param {IGanttData[]} flatData Flat task data.
+     * @returns {void} .
+     */
+    private processRollupTaskbars(flatData: IGanttData[]): void {
+
+        const rollupField: string = this.parent.taskFields.isRollup;
+
+        if (!this.parent.showRollups || isNullOrUndefined(rollupField)) {
+            return;
+        }
+
+        const filterSettings: FilterSettingsModel = this.parent.filterSettings;
+        const searchKey: string = this.parent.searchSettings ? this.parent.searchSettings.key : '';
+        const hasActiveFilter: boolean = (filterSettings && filterSettings.columns &&
+            filterSettings.columns.length > 0) || searchKey.length > 0;
+        const filteredRecords: Object[] = this.parent.filterModule ? this.parent.filterModule.filteredResult : [];
+        const recordIndices: Map<IGanttData, number> =
+            new Map<IGanttData, number>();
+
+        flatData.forEach((data: IGanttData, index: number) => {
+            recordIndices.set(data, index);
+        });
+
+        flatData.forEach((parentData: IGanttData, parentIndex: number) => {
+
+            if (
+                !parentData.hasChildRecords ||
+                isNullOrUndefined(parentData.childRecords) ||
+                parentData.childRecords.length === 0 ||
+                (parentData.ganttProperties && parentData.ganttProperties.isMilestone) ||
+                (this.parent.enableMultiTaskbar && !parentData.expanded)
+            ) {
+                return;
+            }
+
+            const rollups: PdfRollupTaskbarDescriptor[] = [];
+
+            parentData.childRecords.forEach((childData: IGanttData) => {
+                const childIndex: number =
+                    recordIndices.get(childData);
+
+                const childProperties: ITaskData =
+                    childData.ganttProperties;
+
+                if (
+                    (hasActiveFilter && filteredRecords.indexOf(childData) === -1) ||
+                    !childProperties ||
+                    !(
+                        childProperties.isRollup === true ||
+                        (
+                            childData.taskData &&
+                            childData.taskData[rollupField as string] === true
+                        )
+                    )
+                ) {
+                    return;
                 }
 
+                if (
+                    !childProperties.isMilestone &&
+                    (
+                        !childProperties.startDate ||
+                        (!childProperties.endDate &&
+                         !childProperties.duration)
+                    )
+                ) {
+                    return;
+                }
+
+                let childTaskbar: PdfGanttTaskbarCollection;
+                if (!isNullOrUndefined(childIndex)) {
+                    childTaskbar = this.gantt.taskbarCollection[childIndex as number];
+                } else {
+                    childTaskbar = this.gantt.taskbar.add();
+                    childTaskbar.left = childProperties.left;
+                    childTaskbar.width = childProperties.width;
+                    if (childTaskbar.left < 0) {
+                        childTaskbar.width = childTaskbar.width + childTaskbar.left;
+                        childTaskbar.left = 0;
+                    }
+                    childTaskbar.progressWidth = childProperties.progressWidth;
+                    childTaskbar.isMilestone = childProperties.isMilestone;
+                    childTaskbar.milestoneColor = new PdfColor(this.ganttStyle.taskbar.milestoneColor);
+                    if (childData.hasChildRecords) {
+                        childTaskbar.taskColor = new PdfColor(this.ganttStyle.taskbar.parentTaskColor);
+                        childTaskbar.taskBorderColor = new PdfColor(this.ganttStyle.taskbar.parentTaskBorderColor);
+                        childTaskbar.progressColor = new PdfColor(this.ganttStyle.taskbar.parentProgressColor);
+                    } else if (childData.isCritical) {
+                        childTaskbar.taskColor = new PdfColor(this.ganttStyle.taskbar.criticalTaskColor);
+                        childTaskbar.taskBorderColor = new PdfColor(this.ganttStyle.taskbar.criticalTaskBorderColor);
+                        childTaskbar.progressColor = new PdfColor(this.ganttStyle.taskbar.criticalProgressColor);
+                        childTaskbar.milestoneColor = new PdfColor(this.ganttStyle.taskbar.criticalTaskColor);
+                    } else {
+                        childTaskbar.taskColor = new PdfColor(this.ganttStyle.taskbar.taskColor);
+                        childTaskbar.taskBorderColor = new PdfColor(this.ganttStyle.taskbar.taskBorderColor);
+                        childTaskbar.progressColor = new PdfColor(this.ganttStyle.taskbar.progressColor);
+                    }
+                }
+
+                if (
+                    isNullOrUndefined(childTaskbar.left) ||
+                    isNullOrUndefined(childTaskbar.width)
+                ) {
+                    return;
+                }
+
+                rollups.push({
+                    childTaskbar: childTaskbar,
+                    left: childTaskbar.left,
+                    width: childTaskbar.width,
+                    progressWidth: childTaskbar.progressWidth || 0,
+                    isMilestone: childProperties.isMilestone,
+                    startDate: childProperties.startDate
+                });
+            });
+
+            if (rollups.length > 0) {
+                this.gantt.taskbarCollection[parentIndex as number].rollupTaskbars = rollups;
             }
         });
     }
@@ -1246,6 +1856,51 @@ export class ExportHelper {
             return 1;
         }
     }
+}
+/**
+ * Interface for aggregate row data during PDF export
+ * @hidden
+ */
+interface AggregateRowData {
+    /**
+     * Row index in PDF (flatData.length + n)
+     */
+    index: number;
+
+    /**
+     * Row height in pixels
+     */
+    rowHeight: number;
+
+    /**
+     * Cell data for each column
+     */
+    cells: Array<{
+        /**
+         * Column index in visible columns
+         */
+        columnIndex: number;
+        /**
+         * Text content of aggregate cell
+         */
+        value: string;
+        /**
+         * Full HTML content (for template support)
+         */
+        innerHTML: string;
+    }>;
+
+    /**
+     * Flag to identify aggregate row
+     */
+    isAggregateRow: boolean;
+
+    /**
+     * Flag to distinguish child summary rows from footer rows
+     * true = child summary row (needs placeholder taskbar)
+     * false or undefined = footer row (does not need placeholder taskbar)
+     */
+    isChildSummary?: boolean;
 }
 /**
  * @hidden

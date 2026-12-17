@@ -1,11 +1,11 @@
 import { Spreadsheet } from '../base/index';
 import { DialogBeforeOpenEventArgs } from '../common/interface';
-import { FormControlModel, ExtendedSheet, SheetModel, addDPRValue, getCellAddress, getRangeIndexes, importModelUpdate, isLocked, getColumn } from '../../workbook/index';
-import { activeSheetChanged, cMenuBeforeOpen, cellSave, contentLoaded, dialog, getColIdxFromClientX, getRowIdxFromClientY, insertFormControl, locale, virtualContentLoaded, getCellPosition, updateUndoRedoCollection, formControlUndoRedo, editAlert } from '../common/index';
+import { FormControlModel, ExtendedSheet, SheetModel, addDPRValue, getCellAddress, getRangeIndexes, importModelUpdate, isLocked, getColumn, beginAction } from '../../workbook/index';
+import { activeSheetChanged, cMenuBeforeOpen, cellSave, contentLoaded, dialog, getColIdxFromClientX, getRowIdxFromClientY, insertFormControl, locale, virtualContentLoaded, getCellPosition, updateUndoRedoCollection, formControlUndoRedo, editAlert, completeAction } from '../common/index';
 import { CheckBox, ChangeEventArgs as CBChangeArgs } from '@syncfusion/ej2-buttons';
 import { RadioButton, ChangeEventArgs as RBChangeArgs } from '@syncfusion/ej2-buttons';
 import { DropDownList, ChangeEventArgs as DDLChangeArgs } from '@syncfusion/ej2-dropdowns';
-import { getUniqueID, L10n } from '@syncfusion/ej2-base';
+import { getUniqueID, L10n, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { Dialog as DialogService } from '../services/index';
 import { MenuItemModel } from '@syncfusion/ej2-navigations';
 import { BeforeOpenEventArgs } from '@syncfusion/ej2-popups';
@@ -64,7 +64,7 @@ export class SpreadsheetFormControl {
     private initializeSheetCollections(): void {
         this.parent.sheets.forEach((sheet: ExtendedSheet, sheetIndex: number): void => {
             if (!sheet.formControls) {
-                sheet.formControls = [];
+                this.parent.setSheetPropertyOnMute(sheet, 'formControls', []);
             }
             sheet.formControls.forEach((control: ExtendedFormControl): void => {
                 this.updateControlNameCounter(control, sheetIndex);
@@ -176,28 +176,23 @@ export class SpreadsheetFormControl {
                 fc.cellLink = linkedRadioButton.cellLink;
             }
         }
+        const eventArgs: { fcId: string; fcModel: ExtendedFormControl; sheetIdx: number; cancel?: boolean; } = {
+            fcId: id, fcModel: this.getFormControlCopy(fc), sheetIdx: idx
+        };
+        if (!this.beginFormControlAction('insertFormControl', eventArgs)) {
+            return '';
+        }
         this.updateControlNameCounter(fc, idx);
         this.formControls.set(id, fc);
         if (!sheet.formControls) {
-            sheet.formControls = [];
+            this.parent.setSheetPropertyOnMute(sheet, 'formControls', []);
         }
         sheet.formControls.push(fc);
         if (idx === this.parent.activeSheetIndex) {
             this.renderFormControl(fc);
             this.enterDesignMode(id);
         }
-        if (!this._isUndoRedo) {
-            this.parent.notify(updateUndoRedoCollection, {
-                args: {
-                    action: 'insertFormControl',
-                    eventArgs: {
-                        fcId: id,
-                        fcModel: this.getFormControlCopy(fc),
-                        sheetIdx: idx
-                    }
-                }
-            });
-        }
+        this.completeFormControlAction('insertFormControl', eventArgs);
         return id;
     }
 
@@ -267,7 +262,7 @@ export class SpreadsheetFormControl {
     private updateFormControlsFromSheet(): void {
         this.parent.sheets.forEach((sheet: ExtendedSheet, idx: number): void => {
             if (!sheet.formControls) {
-                sheet.formControls = [];
+                this.parent.setSheetPropertyOnMute(sheet, 'formControls', []);
                 return;
             }
             sheet.formControls.forEach((fc: ExtendedFormControl): void => {
@@ -344,14 +339,35 @@ export class SpreadsheetFormControl {
         });
         holder.appendChild(checkInput);
         const cb: CheckBox = new CheckBox({
-            label: fc.text || 'Check Box',
+            label: !isNullOrUndefined(fc.text) ? fc.text : 'Check Box',
             checked: fc.value === 'Checked',
             indeterminate: fc.value === 'Mixed',
             cssClass: 'e-ss-fc-checkbox',
             enableRtl: this.parent.enableRtl,
             change: (e: CBChangeArgs): void => {
-                fc.value = e.checked ? 'Checked' : 'Unchecked';
+                const newValue: 'Checked' | 'Unchecked' = e.checked ? 'Checked' : 'Unchecked';
+                if (fc.value === newValue) {
+                    return;
+                }
+                if (this._isUndoRedo) {
+                    fc.value = newValue;
+                    this.updateLinkedCell(fc);
+                    return;
+                }
+                const prevModel: ExtendedFormControl = this.getFormControlCopy(fc);
+                const eventArgs: { fcId: string; sheetIdx: number; prevModel: ExtendedFormControl; newModel?: ExtendedFormControl;
+                    isFormat: boolean; isResize: boolean; cancel?: boolean; } = {
+                    fcId: fc.id, sheetIdx: fc.sheetIndex, prevModel: prevModel, isFormat: true, isResize: false };
+                if (!this.beginFormControlAction('formControlRefresh', eventArgs)) {
+                    cb.checked = prevModel.value === 'Checked';
+                    cb.indeterminate = prevModel.value === 'Mixed';
+                    cb.dataBind();
+                    return;
+                }
+                fc.value = newValue;
                 this.updateLinkedCell(fc);
+                eventArgs.newModel = this.getFormControlCopy(fc);
+                this.completeFormControlAction('formControlRefresh', eventArgs);
             }
         });
         cb.createElement = this.parent.createElement;
@@ -384,8 +400,36 @@ export class SpreadsheetFormControl {
                     return;
                 }
                 const selectedIndex: number = this.getRadioGroupIndex(fc);
+                if (selectedIndex <= 0) {
+                    return;
+                }
+                if (this._isUndoRedo) {
+                    this.updateRadioGroupState(fc, selectedIndex);
+                    this.updateLinkedCell(fc);
+                    return;
+                }
+                const prevModel: ExtendedFormControl = this.getFormControlCopy(fc);
+                const eventArgs: { fcId: string; sheetIdx: number; prevModel: ExtendedFormControl; newModel?: ExtendedFormControl;
+                    isFormat: boolean; isResize: boolean; cancel?: boolean; } = { fcId: fc.id, sheetIdx: fc.sheetIndex,
+                    prevModel: prevModel, isFormat: true, isResize: false };
+                if (!this.beginFormControlAction('formControlRefresh', eventArgs)) {
+                    const previousSelected: ExtendedFormControl = this.getRadioGroup(fc).find((control: ExtendedFormControl): boolean => {
+                        return (control.value === 'Checked'); });
+                    if (previousSelected) {
+                        this.updateRadioGroupState(previousSelected, this.getRadioGroupIndex(previousSelected));
+                    } else {
+                        const component: CheckBox | RadioButton | DropDownList = this.ejComponents.get(fc.id);
+                        if ( component && component instanceof RadioButton ) {
+                            component.checked = false;
+                            component.dataBind();
+                        }
+                    }
+                    return;
+                }
                 this.updateRadioGroupState(fc, selectedIndex);
                 this.updateLinkedCell(fc);
+                eventArgs.newModel = this.getFormControlCopy(fc);
+                this.completeFormControlAction('formControlRefresh', eventArgs);
             }
         });
         rb.createElement = this.parent.createElement;
@@ -407,8 +451,32 @@ export class SpreadsheetFormControl {
             width: '100%',
             enableRtl: this.parent.enableRtl,
             change: (_e: DDLChangeArgs): void => {
-                fc.selectedIndex = ddl.index === null ? -1 : ddl.index;
+                const newSelectedIndex: number = ddl.index === null ? -1 : ddl.index;
+                if (fc.selectedIndex === newSelectedIndex) {
+                    return;
+                }
+                if (this._isUndoRedo) {
+                    fc.selectedIndex = newSelectedIndex;
+                    this.updateLinkedCell(fc);
+                    return;
+                }
+                const prevModel: ExtendedFormControl = this.getFormControlCopy(fc);
+                const eventArgs: { fcId: string; sheetIdx: number; prevModel: ExtendedFormControl; newModel?: ExtendedFormControl;
+                    isFormat: boolean; isResize: boolean; cancel?: boolean; } = { fcId: fc.id, sheetIdx: fc.sheetIndex,
+                    prevModel: prevModel, newModel: undefined, isFormat: true, isResize: false };
+                if (!this.beginFormControlAction('formControlRefresh', eventArgs)) {
+                    ddl.index = prevModel.selectedIndex !== undefined && prevModel.selectedIndex >= 0 ? prevModel.selectedIndex : null;
+                    if ( prevModel.selectedIndex === undefined || prevModel.selectedIndex < 0 ) {
+                        ddl.value = null;
+                        ddl.text = null;
+                    }
+                    ddl.dataBind();
+                    return;
+                }
+                fc.selectedIndex = newSelectedIndex;
                 this.updateLinkedCell(fc);
+                eventArgs.newModel = this.getFormControlCopy(fc);
+                this.completeFormControlAction('formControlRefresh', eventArgs);
             }
         });
         ddl.appendTo(holder);
@@ -850,21 +918,24 @@ export class SpreadsheetFormControl {
             fc.rowIndex = rowArgs.clientY;
             fc.colIndex = colArgs.clientX;
             if (fc.left !== prevLeft || fc.top !== prevTop) {
-                this.parent.notify(updateUndoRedoCollection, {
-                    args: {
-                        action: 'formControlRefresh',
-                        eventArgs: {
-                            fcId: fc.id, sheetIdx: fc.sheetIndex,
-                            prevLeft,  prevTop,
-                            prevWidth:  fc.width, prevHeight: fc.height,
-                            prevRowIndex, prevColIndex,
-                            newLeft:  fc.left, newTop: fc.top,
-                            newWidth: fc.width, newHeight: fc.height,
-                            newRowIndex: fc.rowIndex, newColIndex: fc.colIndex,
-                            isResize: false, isFormat: false
-                        }
-                    }
-                });
+                const eventArgs: {
+                    fcId: string; sheetIdx: number; prevLeft: number; prevTop: number; prevWidth: number; prevHeight: number;
+                    prevRowIndex: number; prevColIndex: number; newLeft: number; newTop: number; newWidth: number; newHeight: number;
+                    newRowIndex: number; newColIndex: number; isResize: boolean; isFormat: boolean; cancel?: boolean;
+                } = {
+                    fcId: fc.id, sheetIdx: fc.sheetIndex, prevLeft, prevTop, prevWidth: fc.width, prevHeight: fc.height,
+                    prevRowIndex, prevColIndex, newLeft: fc.left, newTop: fc.top, newWidth: fc.width, newHeight: fc.height,
+                    newRowIndex: fc.rowIndex, newColIndex: fc.colIndex, isResize: false, isFormat: false
+                };
+                if (!this.beginFormControlAction('formControlRefresh', eventArgs)) {
+                    fc.left = prevLeft;
+                    fc.top = prevTop;
+                    fc.rowIndex = prevRowIndex;
+                    fc.colIndex = prevColIndex;
+                    this.updateFormControlPosition(fc, this.drag.element);
+                } else {
+                    this.completeFormControlAction('formControlRefresh', eventArgs);
+                }
             }
             this.drag = null;
         }
@@ -888,20 +959,27 @@ export class SpreadsheetFormControl {
             fc.rowIndex    = rowArgs.clientY;
             fc.colIndex = colArgs.clientX;
             if (fc.left !== prevLeft || fc.top !== prevTop || fc.width !== prevWidth || fc.height !== prevHeight) {
-                this.parent.notify(updateUndoRedoCollection, {
-                    args: {
-                        action: 'formControlRefresh',
-                        eventArgs: {
-                            fcId: fc.id, sheetIdx: fc.sheetIndex,
-                            prevLeft,  prevTop,  prevWidth,  prevHeight,
-                            prevRowIndex, prevColIndex,
-                            newLeft:  fc.left, newTop:  fc.top,
-                            newWidth: fc.width, newHeight: fc.height,
-                            newRowIndex: fc.rowIndex, newColIndex: fc.colIndex,
-                            isResize: true, isFormat: false
-                        }
-                    }
-                });
+                const eventArgs: {
+                    fcId: string; sheetIdx: number; prevLeft: number; prevTop: number; prevWidth: number; prevHeight: number;
+                    prevRowIndex: number; prevColIndex: number; newLeft: number; newTop: number; newWidth: number; newHeight: number;
+                    newRowIndex: number; newColIndex: number; isResize: boolean; isFormat: boolean; cancel?: boolean;
+                } = {
+                    fcId: fc.id, sheetIdx: fc.sheetIndex, prevLeft: prevLeft, prevTop: prevTop, prevWidth: prevWidth,
+                    prevHeight: prevHeight, prevRowIndex: prevRowIndex, prevColIndex: prevColIndex, newLeft: fc.left,
+                    newTop: fc.top, newWidth: fc.width, newHeight: fc.height, newRowIndex: fc.rowIndex, newColIndex: fc.colIndex,
+                    isResize: true, isFormat: false
+                };
+                if (!this.beginFormControlAction('formControlRefresh', eventArgs)) {
+                    fc.left = prevLeft;
+                    fc.top = prevTop;
+                    fc.width = prevWidth;
+                    fc.height = prevHeight;
+                    fc.rowIndex = prevRowIndex;
+                    fc.colIndex = prevColIndex;
+                    this.updateFormControlPosition(fc, el);
+                } else {
+                    this.completeFormControlAction('formControlRefresh', eventArgs);
+                }
             }
             this.resize = null;
         }
@@ -934,7 +1012,7 @@ export class SpreadsheetFormControl {
             return;
         }
         if (!this.selectedControl) {
-            if (e.key === 'Tab' && this.parent.element.contains(document.activeElement)) {
+            if (e.key === 'Tab' && (document.activeElement && !document.activeElement.classList.contains('e-cell'))) {
                 const moved: boolean = this.navigateFormControls(!e.shiftKey);
                 if (moved) {
                     e.preventDefault();
@@ -1209,18 +1287,33 @@ export class SpreadsheetFormControl {
                 }
                 isEditCompleted = true;
                 const finalText: string = cancel ? originalText : inp.value;
-                if (!cancel) {
+                let eventArgs: { fcId: string; sheetIdx: number; prevModel: ExtendedFormControl; newModel?: ExtendedFormControl;
+                    isFormat: boolean; isResize: boolean; cancel?: boolean;
+                };
+                let isActionAllowed: boolean = true;
+                if ( !cancel && finalText !== originalText && !this._isUndoRedo) {
+                    const prevModel: ExtendedFormControl = this.getFormControlCopy(fc);
+                    prevModel.text = originalText;
+                    eventArgs = { fcId: fc.id, sheetIdx: fc.sheetIndex, prevModel: prevModel, isFormat: true, isResize: false };
+                    isActionAllowed = this.beginFormControlAction('formControlRefresh', eventArgs);
+                }
+                if (!cancel && isActionAllowed) {
                     typedFc.text = finalText;
                 }
                 if (inp.parentNode) {
                     inp.parentNode.removeChild(inp);
                 }
+                const displayedText: string = isActionAllowed ? finalText : originalText;
                 if (comp && (comp instanceof CheckBox || comp instanceof RadioButton)) {
-                    comp.label = finalText ||
+                    comp.label = displayedText ||
                         (fc.type === 'CheckBox' ? 'Check Box' : 'Option Button');
                     comp.dataBind();
                 }
-                if (cancel) {
+                if (eventArgs && isActionAllowed) {
+                    eventArgs.newModel = this.getFormControlCopy(fc);
+                    this.completeFormControlAction('formControlRefresh', eventArgs);
+                }
+                if (cancel || !isActionAllowed) {
                     this.exitDesignMode();
                     focusActiveCell();
                 } else {
@@ -1477,19 +1570,13 @@ export class SpreadsheetFormControl {
         } else if (fc.cellLink) {
             this.updateLinkedCell(fc);
         }
-        this.parent.notify(updateUndoRedoCollection, {
-            args: {
-                action: 'formControlRefresh',
-                eventArgs: {
-                    fcId: fc.id,
-                    sheetIdx: fc.sheetIndex,
-                    prevModel,
-                    newModel: this.getFormControlCopy(fc),
-                    isFormat: true,
-                    isResize: false
-                }
-            }
-        });
+        const eventArgs: { fcId: string; sheetIdx: number; prevModel: ExtendedFormControl; newModel: ExtendedFormControl; isFormat: boolean;
+            isResize: boolean; cancel?: boolean; } = { fcId: fc.id, sheetIdx: fc.sheetIndex, prevModel: prevModel,
+            newModel: this.getFormControlCopy(fc), isFormat: true, isResize: false };
+        if (!this.beginFormControlAction('formControlRefresh', eventArgs)) {
+            return;
+        }
+        this.completeFormControlAction('formControlRefresh', eventArgs);
     }
 
     private refreshFormControlVisual(id: string): void {
@@ -1582,17 +1669,9 @@ export class SpreadsheetFormControl {
             this._isUndoRedo = previousUndoRedoState;
         }
         if (isCut && sourceModel && targetModel) {
-            this.parent.notify(updateUndoRedoCollection, {
-                args: {
-                    action: 'cutPasteFormControl',
-                    eventArgs: {
-                        sourceId,
-                        targetId: newId,
-                        sourceModel,
-                        targetModel
-                    }
-                }
-            });
+            const eventArgs: { sourceId: string; targetId: string; sourceModel: ExtendedFormControl; targetModel: ExtendedFormControl;
+                cancel?: boolean; } = { sourceId: sourceId, targetId: newId, sourceModel: sourceModel, targetModel: targetModel };
+            this.completeFormControlAction('cutPasteFormControl', eventArgs);
         }
         if (newId) {
             this.enterDesignMode(newId);
@@ -1620,6 +1699,12 @@ export class SpreadsheetFormControl {
         }
         const fcSnapshot: FormControlModel = this.getFormControlCopy(fc);
         const isActiveSheetControl: boolean = fc.sheetIndex === this.parent.activeSheetIndex;
+        const eventArgs: { fcId: string; fcModel: ExtendedFormControl; sheetIdx: number; cancel?: boolean; } = {
+            fcId: id, fcModel: fcSnapshot, sheetIdx: fc.sheetIndex
+        };
+        if (!this.beginFormControlAction('deleteFormControl', eventArgs)) {
+            return;
+        }
         if (this.selectedControl === id) {
             this.exitDesignMode();
         }
@@ -1638,18 +1723,7 @@ export class SpreadsheetFormControl {
                 sheet.formControls.splice(index, 1);
             }
         }
-        if (!this._isUndoRedo) {
-            this.parent.notify(updateUndoRedoCollection, {
-                args: {
-                    action: 'deleteFormControl',
-                    eventArgs: {
-                        fcId: id,
-                        fcModel: fcSnapshot,
-                        sheetIdx: fc.sheetIndex
-                    }
-                }
-            });
-        }
+        this.completeFormControlAction('deleteFormControl', eventArgs);
     }
 
     private onFormControlUndoRedo(args: { action: string; eventArgs: any; isUndo: boolean }): void {
@@ -1759,13 +1833,22 @@ export class SpreadsheetFormControl {
         }
     }
 
+    private updateFormControlPosition(fc: ExtendedFormControl, element: HTMLElement): void {
+        const horizontalProperty: string = this.parent.enableRtl ? 'right' : 'left';
+        element.style.removeProperty(this.parent.enableRtl ? 'left' : 'right');
+        element.style[horizontalProperty as any] = Number(addDPRValue(fc.left).toFixed(2)) + 'px';
+        element.style.top = Number(addDPRValue(fc.top).toFixed(2)) + 'px';
+        element.style.width = fc.width + 'px';
+        element.style.height = fc.height + 'px';
+    }
+
     private reinsertFormControl(fc: ExtendedFormControl): void {
         const sheet: ExtendedSheet = this.parent.sheets[fc.sheetIndex] as ExtendedSheet;
         if (!sheet) {
             return;
         }
         if (!sheet.formControls) {
-            sheet.formControls = [];
+            this.parent.setSheetPropertyOnMute(sheet, 'formControls', []);
         }
         const alreadyExists: boolean = sheet.formControls.some((control: ExtendedFormControl): boolean => control.id === fc.id);
         if (!alreadyExists) {
@@ -1869,6 +1952,27 @@ export class SpreadsheetFormControl {
 
     private generateId(type: FormControlType, sheetIdx: number): string {
         return this.parent.element.id + '_FC_' + type + '_' + sheetIdx + '_' + getUniqueID('fc');
+    }
+
+    private beginFormControlAction(action: string, eventArgs: any): boolean {
+        if (this._isUndoRedo) {
+            return true;
+        }
+        const actionArgs: { action: string; eventArgs: any; } = { action: action, eventArgs: eventArgs };
+        actionArgs.eventArgs.cancel = false;
+        this.parent.notify(beginAction, actionArgs);
+        if (actionArgs.eventArgs.cancel) {
+            return false;
+        }
+        delete actionArgs.eventArgs.cancel;
+        return true;
+    }
+
+    private completeFormControlAction(action: string, eventArgs: any): void {
+        if (this._isUndoRedo) {
+            return;
+        }
+        this.parent.notify(completeAction, { action: action, eventArgs: eventArgs });
     }
 
     private addEventListener(): void {

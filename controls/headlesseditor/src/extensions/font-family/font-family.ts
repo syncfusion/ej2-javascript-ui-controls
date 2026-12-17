@@ -1,6 +1,6 @@
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { Command } from '../../core/commands/types';
-import type { ExtensionDefinition, ExtensionOptions } from '../types';
+import type { ExtensionDefinition } from '../../core/extensions/types';
 import { textStyleExtension } from '../text-style/text-style';
 import { setFontFamilyCommand } from './commands/set-font-family';
 import { unsetFontFamilyCommand } from './commands/unset-font-family';
@@ -23,7 +23,7 @@ import { unsetFontFamilyCommand } from './commands/unset-font-family';
  * - Font stacks with fallbacks (`Arial, Helvetica, sans-serif`)
  * - Quoted font names with spaces (`'Times New Roman', serif`)
  *
- * @type {ExtensionDefinition<ExtensionOptions>}
+ * @type {ExtensionDefinition}
  *
  * @example
  * ```typescript
@@ -45,24 +45,13 @@ import { unsetFontFamilyCommand } from './commands/unset-font-family';
  * @see setFontFamilyCommand for direct command usage
  * @see textStyleExtension for the shared mark storage
  */
-export const fontFamilyExtension: ExtensionDefinition<ExtensionOptions> = defineExtension({
+export const fontFamilyExtension: ExtensionDefinition = defineExtension({
     /**
      * Unique extension identifier used to register and reference this extension.
      *
      * @type {string}
      */
     name: 'fontFamily',
-
-    /**
-     * Adds options to the fontFamilyExtension.
-     *
-     * @returns {ExtensionOptions} The default configuration.
-     */
-    defineOptions(): ExtensionOptions {
-        return {
-            htmlAttributes: {}
-        };
-    },
 
     /**
      * Registers the required dependencies for this extension.

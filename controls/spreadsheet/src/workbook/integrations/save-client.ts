@@ -1,15 +1,17 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
-import { Workbook, SheetModel, RowModel, CellModel, ColumnModel } from '../base/index';
+import { Workbook, SheetModel, RowModel, CellModel, ColumnModel, getRowsHeight, getColumnsWidth } from '../base/index';
 import {
     Workbook as XlsxWorkbook, Worksheet as XlsxWorksheet, Cell as XlsxCell, ConditionalFormat, DataValidation, CellStyle,
     Fill, Border, BorderEdge, Alignment, Protection, Chart as XlsxChart, ThreadedComment, SheetProtectionOptions,
-    AutoFilter, DataSorter
+    AutoFilter, DataSorter,
+    AutoShapeType, DataLabelPosition, LegendPosition
 } from '@syncfusion/ej2-xlsx';
+import { ExcelToPdfConverter, ExcelToPdfConverterOptions } from '@syncfusion/ej2-xlsx-renderer';
 import {
     getCellAddress, getCellIndexes, saveCompleted, CellStyleModel, ConditionalFormatModel, ValidationModel, ProtectSettingsModel,
     ImageModel, ChartModel, ThreadedCommentModel, ExtendedNoteModel, ExtendedSheet, MergedCellModel, RichTextModel,
-    FilterCollectionModel, SortCollectionModel, setFilteredCollection
+    FilterCollectionModel, SortCollectionModel, setFilteredCollection, SaveOptions, pdfLayoutSettings
 } from '../common/index';
 
 /**
@@ -18,6 +20,29 @@ import {
  */
 export class WorkbookSaveClient {
     private parent: Workbook;
+    private xlwsFunctions: string[] = ['FILTER', 'SORT'];
+    private xlfnFunctions: string[] = [
+        'AGGREGATE', 'CHISQ.DIST', 'BETA.INV', 'BETA.DIST', 'BINOM.DIST', 'BINOM.INV', 'CEILING.PRECISE',
+        'CHISQ.DIST.RT', 'CHISQ.INV.RT', 'CHISQ.TEST', 'CONFIDENCE.NORM', 'CONFIDENCE.T', 'COVARIANCE.P',
+        'COVARIANCE.S', 'ERF.PRECISE', 'ERFC.PRECISE', 'EXPON.DIST', 'F.DIST', 'F.DIST.RT', 'F.INV', 'F.INV.RT',
+        'F.TEST', 'FLOOR.PRECISE', 'GAMMA.DIST', 'GAMMA.INV', 'GAMMALN.PRECISE', 'HYPGEOM.DIST', 'LOGNORM.DIST',
+        'LOGNORM.INV', 'MODE.MULT', 'MODE.SNGL', 'NEGBINOM.DIST', 'NETWORKDAYS.INTL', 'NORM.DIST', 'NORM.INV',
+        'NORM.S.DIST', 'PERCENTILE.EXC', 'PERCENTILE.INC', 'PERCENTRANK.EXC', 'PERCENTRANK.INC', 'POISSON.DIST',
+        'QUARTILE.EXC', 'QUARTILE.INC', 'RANK.AVG', 'RANK.EQ', 'STDEV.P', 'STDEV.S', 'T.DIST', 'T.DIST.2T',
+        'T.DIST.RT', 'T.INV', 'T.INV.2T', 'T.TEST', 'VAR.P', 'VAR.S', 'WEIBULL.DIST', 'WORKDAY.INTL', 'Z.TEST',
+        'DAYS', 'ISOWEEKNUM', 'BITAND', 'BITLSHIFT', 'BITOR', 'BITRSHIFT', 'BITXOR', 'IMCOSH', 'IMCOT', 'IMCSC',
+        'IMCSCH', 'IMSEC', 'IMSECH', 'IMSINH', 'IMTAN', 'PDURATION', 'RRI', 'ISFORMULA', 'SHEET', 'SHEETS',
+        'IFNA', 'XOR', 'FORMULATEXT', 'ACOT', 'ACOTH', 'ARABIC', 'BASE', 'CEILING.MATH', 'COMBINA', 'COT',
+        'COTH', 'CSC', 'CSCH', 'DECIMAL', 'FLOOR.MATH', 'ISO.CEILING', 'MUNIT', 'SEC', 'SECH', 'BINOM.DIST.RANGE',
+        'GAMMA', 'GAUSS', 'PERMUTATIONA', 'PHI', 'SKEW.P', 'NUMBERVALUE', 'UNICHAR', 'UNICODE', 'ENCODEURL',
+        'FILTERXML', 'WEBSERVICE', 'TEXTJOIN', 'CONCAT', 'IFS', 'SWITCH', 'MAXIFS', 'MINIFS', 'FORECAST.ETS',
+        'FORECAST.ETS.SEASONALITY', 'FORECAST.ETS.CONFINT', 'FORECAST.ETS.STAT', 'FORECAST.LINEAR', 'UNIQUE',
+        'XLOOKUP', 'LET', 'XMATCH', 'ARRAYTOTEXT', 'VALUETOTEXT', 'ANCHORARRAY', 'TEXTAFTER',
+        'CHOOSEROWS', 'CHOOSECOLS', 'TEXTBEFORE', 'TEXTSPLIT', 'TOROW', 'TOCOL', 'LAMBDA', 'BYROW',
+        'BYCOL', 'SORTBY', 'DROP', 'EXPAND', 'HSTACK', 'VSTACK', 'RANDARRAY', 'NORM.S.INV', 'SEQUENCE',
+        'TAKE', 'WRAPCOLS', 'WRAPROWS', 'ISOMITTED', 'MAKEARRAY', 'REDUCE', 'SCAN', 'SINGLE'
+    ];
+
 
     constructor(parent: Workbook) {
         this.parent = parent;
@@ -45,6 +70,84 @@ export class WorkbookSaveClient {
         };
         if (!needBlobData) {
             this.triggerDownload(blob, fileName.endsWith('.xlsx') ? fileName : fileName + '.xlsx');
+        }
+        this.parent.trigger('saveComplete', saveCompleteArgs);
+        this.parent.notify(saveCompleted, saveCompleteArgs);
+        if (needBlobData) {
+            return blob;
+        }
+    }
+
+    /**
+     * To save or export current workbook as a CSV file on the client side.
+     *
+     * @param {SaveOptions} saveSettings - Specifies the save settings.
+     * @param {boolean} [needBlobData] - Specifies whether to return Blob instead of triggering browser download.
+     * @returns {Promise<Blob | void>} - Returns Promise resolving to Blob or void.
+     */
+    public async saveCsv(saveSettings: SaveOptions, needBlobData?: boolean): Promise<Blob | void> {
+        const fileName: string = (saveSettings && saveSettings.fileName) ? saveSettings.fileName : 'Sample';
+        const csvFileName: string = fileName.endsWith('.csv') ? fileName : fileName + '.csv';
+        const xlsxWorkbook: XlsxWorkbook = this.mapSpreadsheetToXlsx(this.parent);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const bytes: Uint8Array = await (xlsxWorkbook as any).save({ format: 'csv' });
+        const blob: Blob = new Blob([bytes as BlobPart], { type: 'text/csv;charset=utf-8' });
+        const saveCompleteArgs: { status: string; message: string; fileName: string; saveType: string; blobData: Blob } = {
+            status: 'Success',
+            message: '',
+            fileName: csvFileName,
+            saveType: 'Csv',
+            blobData: needBlobData ? blob : null
+        };
+        if (!needBlobData) {
+            this.triggerDownload(blob, csvFileName);
+        }
+        this.parent.trigger('saveComplete', saveCompleteArgs);
+        this.parent.notify(saveCompleted, saveCompleteArgs);
+        if (needBlobData) {
+            return blob;
+        }
+    }
+    /**
+     * To save or export current workbook as a PDF file on the client side.
+     *
+     * @param {SaveOptions} saveSettings - Specifies the save settings.
+     * @param {boolean} [needBlobData] - Specifies whether to return Blob instead of triggering browser download.
+     * @param {pdfLayoutSettings} [pdfLayoutSettings] - Specifies PDF page layout settings.
+     * @returns {Promise<Blob | void>} - Returns Promise resolving to Blob or void.
+     */
+    public async savePdf(saveSettings: SaveOptions, needBlobData?: boolean, pdfLayoutSettings?: pdfLayoutSettings): Promise<Blob | void> {
+        const fileName: string = (saveSettings && saveSettings.fileName) ? saveSettings.fileName : 'Sample';
+        const xlsxWorkbook: XlsxWorkbook = this.mapSpreadsheetToXlsx(this.parent);
+        const layout: pdfLayoutSettings = pdfLayoutSettings || {};
+        const customSheets: string[] = (saveSettings && (saveSettings as any).sheets) ? (saveSettings as any).sheets : null;
+        const sheetsList: string[] = (customSheets && customSheets.length) ? customSheets :
+            this.parent.sheets
+                .filter((sheet: SheetModel): boolean => sheet.state !== 'Hidden' && sheet.state !== 'VeryHidden')
+                .map((sheet: SheetModel): string => sheet.name);
+        const converterOptions: ExcelToPdfConverterOptions = {
+            sheets: sheetsList,
+            pageSetup: {
+                orientation: (layout.orientation || 'Portrait') as 'Portrait' | 'Landscape',
+                fitSheetOnOnePage: layout.fitSheetOnOnePage ? true : undefined
+            },
+            includeGridlines: true,
+            renderCharts: true,
+            renderHeadings: false
+        };
+        const converter: ExcelToPdfConverter = new ExcelToPdfConverter();
+        const result: any = await converter.convert(xlsxWorkbook, converterOptions);
+        const blob: Blob = new Blob([result.pdf || result], { type: 'application/pdf' });
+        const pdfFileName: string = fileName.endsWith('.pdf') ? fileName : fileName + '.pdf';
+        const saveCompleteArgs: { status: string; message: string; fileName: string; saveType: string; blobData: Blob } = {
+            status: 'Success',
+            message: '',
+            fileName: pdfFileName,
+            saveType: 'Pdf',
+            blobData: needBlobData ? blob : null
+        };
+        if (!needBlobData) {
+            this.triggerDownload(blob, pdfFileName);
         }
         this.parent.trigger('saveComplete', saveCompleteArgs);
         this.parent.notify(saveCompleted, saveCompleteArgs);
@@ -190,12 +293,74 @@ export class WorkbookSaveClient {
         if (extendedSheet.comments && extendedSheet.comments.length > 0) {
             this.processComments(xlsxSheet, extendedSheet.comments);
         }
+        if (sheetModel.shapes && sheetModel.shapes.length > 0) {
+            this.processShapes(xlsxSheet, sheetModel.shapes, sheetModel);
+        }
         this.processAutoFilterAndSort(xlsxSheet, sheetIndex, workbook);
         if (sheetModel.state === 'Hidden' || sheetModel.state === 'VeryHidden') {
             xlsxSheet.visibility = false;
         } else {
             xlsxSheet.visibility = true;
         }
+    }
+
+    private addFormulaPrefixes(formula: string): string {
+        const segments: string[] = formula.split('"');
+        for (let segmentIndex: number = 0; segmentIndex < segments.length; segmentIndex += 2) {
+            let segment: string = segments[segmentIndex as number];
+            const letLambdaRegex: RegExp = /(?<![A-Za-z0-9_.])(LET|LAMBDA)\s*\(/gi;
+            let matchResult: RegExpExecArray | null = letLambdaRegex.exec(segment);
+            while (matchResult) {
+                const openParenIdx: number = matchResult.index + matchResult[0].length - 1;
+                let depth: number = 0;
+                let closeParenIdx: number = -1;
+                const topLevelArgs: string[] = [];
+                let argStartIdx: number = openParenIdx + 1;
+                for (let charIdx: number = openParenIdx; charIdx < segment.length; charIdx++) {
+                    const ch: string = segment[charIdx as number];
+                    if (ch === '(') { depth++; } else if (ch === ')') {
+                        depth--;
+                        if (depth === 0) {
+                            topLevelArgs.push(segment.substring(argStartIdx, charIdx));
+                            closeParenIdx = charIdx;
+                            break;
+                        }
+                    } else if (ch === ',' && depth === 1) {
+                        topLevelArgs.push(segment.substring(argStartIdx, charIdx));
+                        argStartIdx = charIdx + 1;
+                    }
+                }
+                if (closeParenIdx > -1) {
+                    const argIncrement: number = matchResult[1].toUpperCase() === 'LET' ? 2 : 1;
+                    const paramNames: string[] = [];
+                    for (let argIndex: number = 0; argIndex < topLevelArgs.length - 1; argIndex += argIncrement) {
+                        const paramName: string = topLevelArgs[argIndex as number].trim();
+                        if (/^[A-Za-z_][A-Za-z0-9_.]*$/.test(paramName) && !paramName.startsWith('_xlpm.')) {
+                            paramNames.push(paramName);
+                        }
+                    }
+                    if (paramNames.length > 0) {
+                        const innerText: string = segment.substring(openParenIdx + 1, closeParenIdx).replace(
+                            /(?<![A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_.]*)(?![A-Za-z0-9_.(])/g,
+                            (identifier: string) => paramNames.indexOf(identifier) > -1 ? '_xlpm.' + identifier : identifier
+                        );
+                        segment = segment.substring(0, openParenIdx + 1) + innerText + segment.substring(closeParenIdx);
+                    }
+                    letLambdaRegex.lastIndex = openParenIdx + 1;
+                }
+                matchResult = letLambdaRegex.exec(segment);
+            }
+            segments[segmentIndex as number] = segment.replace(
+                /(?<![A-Za-z0-9_.])([A-Za-z][A-Za-z0-9_.]*)(?=\s*\()/g,
+                (functionMatch: string) => {
+                    const upperName: string = functionMatch.toUpperCase();
+                    if (this.xlwsFunctions.indexOf(upperName) > -1) { return '_xlfn._xlws.' + upperName; }
+                    if (this.xlfnFunctions.indexOf(upperName) > -1) { return '_xlfn.' + upperName; }
+                    return functionMatch;
+                }
+            );
+        }
+        return segments.join('"');
     }
 
     private mapSaveFilterOperator(criteria: string): string {
@@ -323,7 +488,7 @@ export class WorkbookSaveClient {
                     const characterWidth: number = Math.max(1, Math.round(((columnModel.width - 5) / 7) * 100) / 100);
                     xlsxSheet.setColumnWidth(columnOneBased, characterWidth);
                 }
-                if ((columnModel as any).validation) {
+                if ((columnModel as any).validation && this.isValidValidation((columnModel as any).validation)) {
                     const colLetter: string = getCellAddress(0, columnOneBased - 1).replace(/[0-9]/g, '');
                     const colRangeString: string = `${colLetter}1:${colLetter}1048576`;
                     const dataValidation: DataValidation = xlsxSheet.dataValidations.add(colRangeString);
@@ -336,7 +501,7 @@ export class WorkbookSaveClient {
     private processSheetValidations(xlsxSheet: XlsxWorksheet, validations: ValidationModel[], workbook?: Workbook): void {
         validations.forEach((validationItem: any): void => {
             const rangeTarget: string | string[] = validationItem.range || validationItem.address;
-            if (rangeTarget) {
+            if (rangeTarget && this.isValidValidation(validationItem)) {
                 const rangeList: string[] = Array.isArray(rangeTarget) ? rangeTarget : [rangeTarget];
                 rangeList.forEach((rangeString: string): void => {
                     const dataValidation: DataValidation = xlsxSheet.dataValidations.add(rangeString);
@@ -381,6 +546,13 @@ export class WorkbookSaveClient {
                         if (cellModel) {
                             const columnOneBased: number = (!isNullOrUndefined(cellModel.index) ? cellModel.index : columnIndex) + 1;
                             const cellWrapper: XlsxCell = xlsxSheet.cell(rowOneBased, columnOneBased);
+                            if (cellModel.hyperlink && !cellWrapper.hyperlink) {
+                                const linkAddress: string = typeof cellModel.hyperlink === 'string'
+                                    ? cellModel.hyperlink : (cellModel.hyperlink as any).address;
+                                if (linkAddress) {
+                                    cellWrapper.hyperlink = { target: linkAddress };
+                                }
+                            }
                             if (cellModel.notes && !cellWrapper.comment && !cellModel.comment && !cellWrapper.threadedComment) {
                                 let noteTextString: string = '';
                                 let isNoteVisible: boolean = false;
@@ -393,7 +565,9 @@ export class WorkbookSaveClient {
                                     isNoteVisible = !!noteModel.isVisible;
                                     noteAuthor = noteModel.author || '';
                                 }
-                                cellWrapper.addComment({ text: noteTextString, isVisible: isNoteVisible, author: noteAuthor });
+                                if (noteTextString) {
+                                    cellWrapper.addComment({ text: noteTextString, isVisible: isNoteVisible, author: noteAuthor });
+                                }
                             }
                             if (cellModel.comment && !cellWrapper.threadedComment) {
                                 const threadedComment: ThreadedCommentModel = cellModel.comment;
@@ -427,7 +601,7 @@ export class WorkbookSaveClient {
                             if (cellFormula) {
                                 const expressionString: string = cellFormula.startsWith('=')
                                     ? cellFormula.substring(1) : cellFormula;
-                                cellWrapper.setFormula(expressionString, { clearCachedValue: false });
+                                cellWrapper.setFormula(this.addFormulaPrefixes(expressionString), { clearCachedValue: false });
                             }
                             let cellStyleObj: CellStyle | undefined = cellModel.style ? this.updateStyles(cellModel.style) : undefined;
                             if (cellModel.wrap) {
@@ -470,7 +644,7 @@ export class WorkbookSaveClient {
                             if (cellModel.richText && Array.isArray(cellModel.richText)) {
                                 this.applyRichText(cellWrapper, cellModel.richText);
                             }
-                            if (cellModel.validation) {
+                            if (cellModel.validation && this.isValidValidation(cellModel.validation)) {
                                 const cellAddressString: string = getCellAddress(rowIndex, columnIndex);
                                 const dataValidation: DataValidation = xlsxSheet.dataValidations.add(cellAddressString);
                                 this.applyValidationToXlsx(dataValidation, cellModel.validation, workbook);
@@ -503,7 +677,7 @@ export class WorkbookSaveClient {
             cellWrapper.value = true;
         } else if (valueString.toLowerCase() === 'false') {
             cellWrapper.value = false;
-        } else if (!isNaN(Number(valueString)) && valueString.trim() !== '') {
+        } else if (cellModel.format !== '@' && isFinite(Number(valueString)) && valueString.trim() !== '') {
             cellWrapper.value = Number(valueString);
         } else {
             cellWrapper.value = valueString;
@@ -573,6 +747,10 @@ export class WorkbookSaveClient {
             return '_(* #,##0_);_("$"* \\(#,##0\\);_("$"* "-"_);_(@_)';
         }
         return format;
+    }
+
+    private isValidValidation(validationModel: ValidationModel): boolean {
+        return !(validationModel && validationModel.type === 'List' && !validationModel.value1);
     }
 
     private applyValidationToXlsx(dataValidation: DataValidation, validationModel: ValidationModel, workbook?: Workbook): void {
@@ -747,14 +925,115 @@ export class WorkbookSaveClient {
                 const columnIndex: number = chartAny.address && chartAny.address.length > 1
                     ? chartAny.address[1] + 1
                     : (chartModel.left ? Math.max(1, Math.round(chartModel.left / 64) + 1) : 8);
-                const chartWidth: number = chartModel.width ? chartModel.width : 480;
-                const chartHeight: number = chartModel.height ? chartModel.height : 290;
+                const chartWidth: number = (chartModel.width ? chartModel.width : 480) * 72 / 96;
+                const chartHeight: number = (chartModel.height ? chartModel.height : 290) * 72 / 96;
+                const hasSeries: boolean = Boolean((chartModel as any).series && (chartModel as any).series.length > 0);
+                const rangeParts: string[] = chartModel.range ? chartModel.range.trim().split(/\s+/).filter((r: string) => r.length > 0) : [];
+                const isMultiRange: boolean = hasSeries || rangeParts.length > 1;
+                let mappedChartType: string = this.mapChartType(chartModel.type);
+                if ((chartModel as any).markerSettings && (chartModel as any).markerSettings.visible &&
+                    (mappedChartType === 'line' || mappedChartType === 'lineStacked' || mappedChartType === 'linePercentStacked')) {
+                    mappedChartType += 'Markers';
+                }
                 const chartHandle: XlsxChart = xlsxSheet.addChart(
-                    this.mapChartType(chartModel.type) as any, rowIndex, columnIndex, chartWidth, chartHeight, chartModel.range
+                    mappedChartType as any, rowIndex, columnIndex, chartWidth, chartHeight, isMultiRange ? '' : chartModel.range
                 );
-                if (chartHandle && chartModel.title) {
-                    chartHandle.chartTitle = chartModel.title;
-                    chartHandle.hasTitle = true;
+                if (chartHandle && hasSeries && typeof (chartHandle as any).addSeries === 'function') {
+                    const sheetPrefix: string = xlsxSheet.name ? `'${xlsxSheet.name}'!` : '';
+                    (chartModel as any).series.forEach((s: any) => {
+                        if (s && s.range) {
+                            const valRef: string = s.range.indexOf('!') > -1 ? s.range : sheetPrefix + s.range;
+                            const catRef: string | undefined = s.category
+                                ? (s.category.indexOf('!') > -1 ? s.category : sheetPrefix + s.category) : undefined;
+                            const newSeries: any = (chartHandle as any).addSeries(s.name || '');
+                            if (newSeries) {
+                                newSeries.values = valRef;
+                                if (catRef) { newSeries.categoryLabels = catRef; }
+                            }
+                        }
+                    });
+                } else if (chartHandle && isMultiRange) {
+                    rangeParts.forEach((part: string) => {
+                        if (typeof (chartHandle as any).addSeries === 'function') {
+                            (chartHandle as any).addSeries(part);
+                        }
+                    });
+                }
+                if (chartHandle) {
+                    if (chartModel.title) {
+                        chartHandle.chartTitle = chartModel.title;
+                        chartHandle.hasTitle = true;
+                    }
+                    if (chartModel.isSeriesInRows) {
+                        (chartHandle as any).isSeriesInRows = true;
+                    }
+                    if (chartModel.legendSettings) {
+                        (chartHandle as any).hasLegend = chartModel.legendSettings.visible !== false;
+                        if (chartModel.legendSettings.position && (chartHandle as any).legend) {
+                            const legendPosMap: { [key: string]: string } = {
+                                Top: LegendPosition.Top,
+                                Bottom: LegendPosition.Bottom,
+                                Left: LegendPosition.Left,
+                                Right: LegendPosition.Right,
+                                Auto: LegendPosition.Bottom
+                            };
+                            const lPos: string = chartModel.legendSettings.position as string;
+                            (chartHandle as any).legend.position = legendPosMap[lPos as string] || LegendPosition.Bottom;
+                        }
+                    }
+                    if (chartModel.dataLabelSettings && chartModel.dataLabelSettings.visible && (chartHandle as any).series) {
+                        const posMap: { [key: string]: string } = {
+                            Outside: DataLabelPosition.OutsideEnd,
+                            Outer: DataLabelPosition.OutsideEnd,
+                            Inside: DataLabelPosition.InsideEnd,
+                            Middle: DataLabelPosition.Center,
+                            Auto: DataLabelPosition.BestFit,
+                            Top: DataLabelPosition.Top,
+                            Bottom: DataLabelPosition.Bottom,
+                            Left: DataLabelPosition.Left,
+                            Right: DataLabelPosition.Right,
+                            Center: DataLabelPosition.Center
+                        };
+                        const rawPos: string = chartModel.dataLabelSettings.position || 'Middle';
+                        const dlPosition: string = posMap[rawPos as string] || DataLabelPosition.Center;
+                        (chartHandle as any).series.forEach((s: any) => {
+                            if (s.dataLabels) {
+                                s.dataLabels.isValue = true;
+                                s.dataLabels.visible = true;
+                                s.dataLabels.position = dlPosition;
+                            }
+                        });
+                    }
+                    if (chartModel.primaryXAxis && (chartHandle as any).primaryCategoryAxis) {
+                        const xAxis: any = (chartHandle as any).primaryCategoryAxis;
+                        if (chartModel.primaryXAxis.title) { xAxis.title = chartModel.primaryXAxis.title; }
+                        if (chartModel.primaryXAxis.visible === false) { xAxis.visible = false; }
+                        if (chartModel.primaryXAxis.majorGridLines) {
+                            xAxis.hasMajorGridLines = chartModel.primaryXAxis.majorGridLines.width !== 0;
+                        }
+                        if (chartModel.primaryXAxis.minorGridLines) {
+                            xAxis.hasMinorGridLines = chartModel.primaryXAxis.minorGridLines.width !== 0;
+                        }
+                        if ((chartModel.primaryXAxis as any).majorTickLines &&
+                            (chartModel.primaryXAxis as any).majorTickLines.width === 0) {
+                            xAxis.majorTickMark = 'none';
+                        }
+                    }
+                    if (chartModel.primaryYAxis && (chartHandle as any).primaryValueAxis) {
+                        const yAxis: any = (chartHandle as any).primaryValueAxis;
+                        if (chartModel.primaryYAxis.title) { yAxis.title = chartModel.primaryYAxis.title; }
+                        if (chartModel.primaryYAxis.visible === false) { yAxis.visible = false; }
+                        if (chartModel.primaryYAxis.majorGridLines) {
+                            yAxis.hasMajorGridLines = chartModel.primaryYAxis.majorGridLines.width !== 0;
+                        }
+                        if (chartModel.primaryYAxis.minorGridLines) {
+                            yAxis.hasMinorGridLines = chartModel.primaryYAxis.minorGridLines.width !== 0;
+                        }
+                        if ((chartModel.primaryYAxis as any).majorTickLines &&
+                            (chartModel.primaryYAxis as any).majorTickLines.width === 0) {
+                            yAxis.majorTickMark = 'none';
+                        }
+                    }
                 }
             }
         });
@@ -823,6 +1102,137 @@ export class WorkbookSaveClient {
         });
     }
 
+    private processShapes(xlsxSheet: XlsxWorksheet, shapes: any[], sheetModel: SheetModel): void {
+        const emuPerPixel: number = 914400 / 96;
+        if (shapes && shapes.length > 0) {
+            for (let i: number = 0; i < shapes.length; i++) {
+                const shapeModel: any = shapes[i as number];
+                const xlsxShapeType: string = this.mapSaveShapeType(shapeModel.type);
+                if (!xlsxShapeType) { continue; }
+                const widthPx: number = shapeModel.width || 100;
+                const heightPx: number = shapeModel.height || 100;
+                const leftPx: number = shapeModel.left || 0;
+                const topPx: number = shapeModel.top || 0;
+                const widthInPt: number = widthPx * 72 / 96;
+                const heightInPt: number = heightPx * 72 / 96;
+                let fromRow0: number = 0;
+                let rowOffsetPx: number = topPx;
+                while (rowOffsetPx >= getRowsHeight(sheetModel, fromRow0, fromRow0)) {
+                    rowOffsetPx -= getRowsHeight(sheetModel, fromRow0, fromRow0);
+                    fromRow0++;
+                }
+                let fromCol0: number = 0;
+                let colOffsetPx: number = leftPx;
+                while (colOffsetPx >= getColumnsWidth(sheetModel, fromCol0, fromCol0)) {
+                    colOffsetPx -= getColumnsWidth(sheetModel, fromCol0, fromCol0);
+                    fromCol0++;
+                }
+                const endTopPx: number = topPx + heightPx;
+                const endLeftPx: number = leftPx + widthPx;
+                let toRow0: number = 0;
+                let toRowOffsetPx: number = endTopPx;
+                while (toRowOffsetPx >= getRowsHeight(sheetModel, toRow0, toRow0)) {
+                    toRowOffsetPx -= getRowsHeight(sheetModel, toRow0, toRow0);
+                    toRow0++;
+                }
+                let toCol0: number = 0;
+                let toColOffsetPx: number = endLeftPx;
+                while (toColOffsetPx >= getColumnsWidth(sheetModel, toCol0, toCol0)) {
+                    toColOffsetPx -= getColumnsWidth(sheetModel, toCol0, toCol0);
+                    toCol0++;
+                }
+                const newShape: any = xlsxSheet.addShape(
+                    xlsxShapeType as AutoShapeType,
+                    fromRow0 + 1,
+                    fromCol0 + 1,
+                    widthInPt,
+                    heightInPt,
+                    shapeModel.text || '',
+                    shapeModel.name || '',
+                    '',
+                    shapeModel.rotation || 0,
+                    true,
+                    false
+                );
+                const shape: any = newShape.entry;
+                // Anchor information
+                shape.anchorKind = 'twoCell';
+                shape.fromRow0 = fromRow0;
+                shape.fromCol0 = fromCol0;
+                shape.rowOffEmu = Math.round(rowOffsetPx * emuPerPixel);
+                shape.colOffEmu = Math.round(colOffsetPx * emuPerPixel);
+                shape.toRow0 = toRow0;
+                shape.toCol0 = toCol0;
+                shape.toRowOffEmu = Math.round(toRowOffsetPx * emuPerPixel);
+                shape.toColOffEmu = Math.round(toColOffsetPx * emuPerPixel);
+                shape.widthEmu = Math.round(widthPx * emuPerPixel);
+                shape.heightEmu = Math.round(heightPx * emuPerPixel);
+                // Fill
+                if (shapeModel.style.backgroundColor) {
+                    shape.fill = {
+                        type: 'solidFill',
+                        foreColor: shapeModel.style.backgroundColor.replace('#', ''),
+                        backColor: undefined,
+                        transparency: 0
+                    };
+                }
+                // Outline
+                if (shapeModel.style.outline) {
+                    const parts: string[] = shapeModel.style.outline.split(' ');
+                    shape.line = {
+                        weight: parseInt(parts[0], 10) || 1,
+                        dashStyle: this.mapStrokeDashType(parts[1] || 'Solid'),
+                        color: (parts[2] || '#000000').replace('#', '')
+                    };
+                }
+                // Font
+                if (shapeModel.style.color) {
+                    shape.fontColor = shapeModel.style.color.replace('#', '');
+                }
+                if (shapeModel.style.fontFamily) {
+                    shape.fontName = shapeModel.style.fontFamily;
+                }
+                if (shapeModel.style.fontSize) {
+                    shape.fontSizePt = parseFloat(shapeModel.style.fontSize);
+                }
+                if (shapeModel.style.fontWeight !== undefined) {
+                    shape.fontBold = shapeModel.style.fontWeight === 'bold';
+                }
+                if (shapeModel.style.fontStyle !== undefined) {
+                    shape.fontItalic = shapeModel.style.fontStyle === 'italic';
+                }
+                // Rich text
+                if (shapeModel.richText && shapeModel.richText.length) {
+                    shape.runs = shapeModel.richText.map((run: any) => ({
+                        text: run.text,
+                        font: {
+                            color: run.style.color ? run.style.color.replace('#', '') : undefined,
+                            size: run.style.fontSize ? parseFloat(run.style.fontSize) : undefined,
+                            name: run.style.fontFamily,
+                            bold: run.style.fontWeight === 'bold',
+                            italic: run.style.fontStyle === 'italic',
+                            underline: (run.style.textDecoration && run.style.textDecoration.includes('underline')) || false,
+                            strike: (run.style.textDecoration && run.style.textDecoration.includes('line-through')) || false
+                        }
+                    }));
+                }
+            }
+        }
+    }
+
+    private mapStrokeDashType(dashType: string): string {
+        const dashTypeMap: { [key: string]: string } = {
+            'Solid': 'solid',
+            'Dashed': 'dash',
+            'Dotted': 'dot'
+        };
+        return dashTypeMap[dashType as string] || dashType || 'solid';
+    }
+
+    private mapSaveShapeType(shapeType: string): string {
+        return shapeType && shapeType !== 'TextBox' ? shapeType.charAt(0).toLowerCase() + shapeType.slice(1) : '';
+    }
+
     private processConditionalFormats(xlsxSheet: XlsxWorksheet, conditionalFormats: ConditionalFormatModel[]): void {
         for (let formatIndex: number = conditionalFormats.length - 1; formatIndex >= 0; formatIndex--) {
             const formatModel: ConditionalFormatModel = conditionalFormats[formatIndex as number];
@@ -840,8 +1250,8 @@ export class WorkbookSaveClient {
                     rangeList.forEach((rangeString: string): void => {
                         const rule: ConditionalFormat = xlsxSheet.conditionalFormats.add(rangeString.trim());
                         const cfValueList: string[] = this.getCFValues(formatModel.value ? formatModel.value : '');
-                        const firstInputValue: string = cfValueList[0] ? cfValueList[0] : '';
-                        const secondInputValue: string = cfValueList[1] ? cfValueList[1] : '';
+                        const firstInputValue: string = cfValueList[0 as number] ? cfValueList[0 as number] : '';
+                        const secondInputValue: string = cfValueList[1 as number] ? cfValueList[1 as number] : '';
                         if (formatType === 'GreaterThan' || formatType === 'LessThan' ||
                             formatType === 'EqualTo' || formatType === 'Between') {
                             rule.type = 'cellIs';

@@ -22,7 +22,7 @@ import {
     toPMCellSelection,
     fromPMCellSelection,
     remapCellSelection
-} from './table/cell-selection-adapter';
+} from '../../extensions/table/adapters/cell-selection-adapter';
 
 export class SelectionAdapter {
 

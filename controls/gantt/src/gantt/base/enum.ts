@@ -55,6 +55,22 @@ export type DayOfWeek =
     'Sunday';
 
 /**
+ * Defines the frequency of a calendar recurrence.
+ *
+ * ```props
+ * * daily   - Repeats every day or every interval of days.
+ * * weekly  - Repeats on selected weekdays every week or interval of weeks.
+ * * monthly - Repeats on a selected date or ordinal weekday every month or interval of months.
+ * * yearly  - Repeats on a selected date or ordinal weekday every year or interval of years.
+ * ```
+ */
+export type RecurrenceFrequency =
+    'daily' |
+    'weekly' |
+    'monthly' |
+    'yearly';
+
+/**
  * To define toolbar items in Gantt
  * ```props
  * * Add :- Add new record.
@@ -73,6 +89,7 @@ export type DayOfWeek =
  * * ExcelExport :- To export Gantt in excel sheet.
  * * CsvExport :- To export Gantt in CSV.
  * * PdfExport :- To export Gantt in PDF.
+ * * IcsExport :- To export Gantt schedule in iCalendar format.
  * * Indent :- To indent a selected record.
  * * Outdent :- To outdent a selected record.
  * * CriticalPath :- To enable critical path.
@@ -97,6 +114,7 @@ export type ToolbarItem =
     'ExcelExport' |
     'CsvExport' |
     'PdfExport' |
+    'IcsExport' |
     'Indent' |
     'Outdent' |
     'CriticalPath'|
@@ -124,6 +142,7 @@ export type ToolbarItem =
  * * Outdent :- Define the Outdent action in undo/redo.
  * * RowDragAndDrop :- Define the RowDragAndDrop action in undo/redo.
  * * TaskbarDragAndDrop :- Define the TaskbarDragAndDrop action in undo/redo.
+ * * Baseline :- Define the setBaseline and clearBaseline actions in undo/redo.
  * ```
  */
 export type GanttAction =
@@ -144,7 +163,8 @@ export type GanttAction =
 'Indent' |
 'Outdent' |
 'RowDragAndDrop' |
-'TaskbarDragAndDrop';
+'TaskbarDragAndDrop' |
+'Baseline';
 
 /**
  * Defines the schedule header mode. They are

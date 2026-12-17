@@ -152,7 +152,7 @@ export class SuggestionBuilder {
         upstream.forEach((id: string) => {
             const step: WorkflowStep | undefined = steps.filter((item: WorkflowStep) => item.id === id)[0];
             const runtime: unknown = context.nodes && context.nodes[`${id}`] ? context.nodes[`${id}`].response : undefined;
-            const label: string = (step && step.name) || id;
+            const label: string = (step && step.label) || id;
             const stepTypeLabel: string = step ? String(step.stepType || '') : '';
             // The qualified expression is the path the runtime resolver
             // will read. Even when the step is also the direct predecessor
@@ -338,7 +338,7 @@ export class SuggestionBuilder {
         }
 
         const referenceLabel: string =
-            (referenceStep && referenceStep.name)
+            (referenceStep && referenceStep.label)
             || referenceId;
 
         const referenceType: string =
@@ -609,7 +609,7 @@ export class SuggestionBuilder {
             if (!step) {
                 return;
             }
-            const label: string = step.name || step.id || 'Loop';
+            const label: string = step.label || step.id || 'Loop';
             const index: number = loop ? Number(loop.index || 0) : 0;
             const count: number = loop ? Number(loop.count || 0) : 0;
             const currentItem: unknown = loop ? loop.currentItem : undefined;

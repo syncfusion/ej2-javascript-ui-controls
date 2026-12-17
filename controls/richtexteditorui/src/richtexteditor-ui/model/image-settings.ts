@@ -61,6 +61,7 @@ export class ImageSettings extends ChildProperty<ImageSettings> {
      *
      * API names use TypeScript camel casing.
      *
+     * @type {string[]}
      * @default ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp']
      */
     @Property(['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'])
@@ -69,6 +70,7 @@ export class ImageSettings extends ChildProperty<ImageSettings> {
     /**
      * Specifies the maximum permitted image file size, in bytes.
      *
+     * @type {number}
      * @default 30000000
      */
     @Property(30000000)
@@ -80,6 +82,8 @@ export class ImageSettings extends ChildProperty<ImageSettings> {
      * When this property is not configured, the editor uses `saveFormat` to
      * create a local image source.
      *
+     * @aspType string
+     * @type {string | null}
      * @default null
      */
     @Property(null)
@@ -88,6 +92,8 @@ export class ImageSettings extends ChildProperty<ImageSettings> {
     /**
      * Specifies the server endpoint used to remove an uploaded image.
      *
+     * @aspType string
+     * @type {string | null}
      * @default null
      */
     @Property(null)
@@ -101,6 +107,8 @@ export class ImageSettings extends ChildProperty<ImageSettings> {
      * returns `sample.png`, the resulting source is
      * `/uploads/images/sample.png`.
      *
+     * @aspType string
+     * @type {string | null}
      * @default null
      */
     @Property(null)
@@ -114,6 +122,7 @@ export class ImageSettings extends ChildProperty<ImageSettings> {
      * - `Blob`: Creates a temporary object URL for the image.
      * - `Base64`: Embeds the image as a Base64 data URL.
      *
+     * @type {ImageSaveFormat}
      * @default 'Blob'
      */
     @Property('Blob')
@@ -126,6 +135,7 @@ export class ImageSettings extends ChildProperty<ImageSettings> {
      * - `inline`: Places the image within the current text flow.
      * - `break`: Places the image on a separate line.
      *
+     * @type {ImageDisplayMode}
      * @default 'inline'
      */
     @Property('inline')
@@ -134,6 +144,7 @@ export class ImageSettings extends ChildProperty<ImageSettings> {
     /**
      * Specifies the default and permitted dimensions of an image.
      *
+     * @type {ImageDimensionOptions}
      * @default {
      *   width: 'auto',
      *   height: 'auto',
@@ -149,6 +160,7 @@ export class ImageSettings extends ChildProperty<ImageSettings> {
     /**
      * Specifies whether users can resize images in the editor.
      *
+     * @type {boolean}
      * @default true
      */
     @Property(true)

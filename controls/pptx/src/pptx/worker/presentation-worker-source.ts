@@ -50,6 +50,14 @@ var gradientTransport=function(e){"use strict";function r(e,r){if("http://purl.o
     return match ? match[2] : undefined;
   }
 
+  // Relationship id attribute (r:id) of a tag; xmlAttribute would return the unprefixed id="256" of p:sldId first.
+  function relationshipIdAttribute(tag) {
+    var quoteCharacters = String.fromCharCode(34, 39);
+    var expression = new RegExp("(?:^|\\\\s)[A-Za-z_][\\\\w.-]*:id\\\\s*=\\\\s*([" + quoteCharacters + "])([^" + quoteCharacters + "]*)\\\\1", 'i');
+    var match = expression.exec(tag);
+    return match ? match[2] : undefined;
+  }
+
   function startTags(xml, localName) {
     var expression = new RegExp('<(?:[A-Za-z_][\\\\w.-]*:)?' + localName + '\\\\b(?!:)[^>]*>', 'gi');
     return xml.match(expression) || [];
@@ -313,6 +321,8 @@ var gradientTransport=function(e){"use strict";function r(e,r){if("http://purl.o
 
   async function readEntry(entry, requestId) {
     throwIfCancelled(requestId);
+    // An edited part replaces the original bytes (see the replacePart message).
+    if (entry.override) { return entry.override.slice(); }
     var input = new Uint8Array(bytes);
     var view = new DataView(bytes);
     var offset = entry.localHeaderOffset;
@@ -511,7 +521,7 @@ var gradientTransport=function(e){"use strict";function r(e,r){if("http://purl.o
     var list = elementXml(xml, 'sldIdLst');
     var slideTags = list ? startTags(list, 'sldId') : [];
     for (var i = 0; i < slideTags.length; i++) {
-      var relationshipId = xmlAttribute(slideTags[i], 'id');
+      var relationshipId = relationshipIdAttribute(slideTags[i]) || xmlAttribute(slideTags[i], 'id');
       var relationship = relationships[relationshipId];
       if (relationship && relationship.partName && entries[relationship.partName]) {
         orderedSlides.push(relationship.partName);
@@ -2297,10 +2307,39 @@ var gradientTransport=function(e){"use strict";function r(e,r){if("http://purl.o
     return run;
   }
 
-  function notesParagraph(source, runs) {
+  function notesStyleAttribute(head, name) {
+    var at = head.indexOf(' ' + name + '="');
+    if (at < 0) { return undefined; }
+    var start = at + name.length + 3;
+    var end = head.indexOf('"', start);
+    return end < 0 ? undefined : head.substring(start, end);
+  }
+
+  function notesStyleLevels(masterXml) {
+    var levels = [];
+    var start = masterXml.indexOf('<p:notesStyle>');
+    if (start < 0) { return levels; }
+    var end = masterXml.indexOf('</p:notesStyle>', start);
+    var chunk = masterXml.substring(start, end < 0 ? masterXml.length : end);
+    for (var level = 1; level <= 9; level++) {
+      var at = chunk.indexOf('<a:lvl' + level + 'pPr');
+      if (at < 0) { continue; }
+      var close = chunk.indexOf('>', at);
+      var head = chunk.substring(at, close < 0 ? chunk.length : close);
+      var rtl = notesStyleAttribute(head, 'rtl');
+      levels[level - 1] = { rtl: rtl === undefined ? undefined : (rtl === '1' || rtl === 'true'), algn: notesStyleAttribute(head, 'algn') };
+    }
+    return levels;
+  }
+
+  function notesParagraph(source, runs, styleLevels) {
     var paragraph = { runs: runs };
+    var inherited = styleLevels && styleLevels[source.level || 0];
     if (source.level) { paragraph.level = source.level; }
-    if (source.alignment) { paragraph.alignment = source.alignment; }
+    var alignment = source.alignment || (inherited ? inherited.algn : undefined);
+    if (alignment) { paragraph.alignment = alignment; }
+    var rightToLeft = source.rightToLeft !== undefined ? source.rightToLeft : (inherited ? inherited.rtl : undefined);
+    if (rightToLeft) { paragraph.rightToLeft = true; }
     if (source.leftMarginPt !== undefined) { paragraph.leftMarginPt = source.leftMarginPt; }
     if (source.indentPt !== undefined) { paragraph.indentPt = source.indentPt; }
     var bullet = source.bullet;
@@ -2320,6 +2359,10 @@ var gradientTransport=function(e){"use strict";function r(e,r){if("http://purl.o
     var notesPart = notesRelationship && !notesRelationship.external ? notesRelationship.partName : undefined;
     if (!notesPart || !entries[notesPart]) { return { index: index, paragraphs: [] }; }
     var notesXml = await readPartXml(notesPart, requestId);
+    var styleLevels = [];
+    var masterRelationship = firstRelationshipByType(await readRelationships(notesPart, requestId), 'notesMaster');
+    var masterPart = masterRelationship && !masterRelationship.external ? masterRelationship.partName : undefined;
+    if (masterPart && entries[masterPart]) { styleLevels = notesStyleLevels(await readPartXml(masterPart, requestId)); }
     var shapesXml = elementsXml(notesXml, 'sp');
     for (var i = 0; i < shapesXml.length; i++) {
       var placeholder = parsePlaceholder(shapesXml[i]);
@@ -2335,7 +2378,7 @@ var gradientTransport=function(e){"use strict";function r(e,r){if("http://purl.o
           if (!content[c].text) { continue; }
           runs.push(notesRun(content[c]));
         }
-        paragraphs.push(notesParagraph(bodyParagraphs[p], runs));
+        paragraphs.push(notesParagraph(bodyParagraphs[p], runs, styleLevels));
       }
       return { index: index, paragraphs: paragraphs };
     }
@@ -2404,7 +2447,7 @@ var gradientTransport=function(e){"use strict";function r(e,r){if("http://purl.o
 
   self.onmessage = async function (event) {
     var message = event.data || {};
-    if (message.type === 'open' || message.type === 'slide') { gradientRequests[message.requestId] = []; }
+    if (message.type === 'open' || message.type === 'slide' || message.type === 'restructure') { gradientRequests[message.requestId] = []; }
     try {
       if (message.type === 'cancel') {
         cancelled[message.requestId] = true;
@@ -2458,6 +2501,62 @@ var gradientTransport=function(e){"use strict";function r(e,r){if("http://purl.o
             theme: presentationInfo.theme,
             authoredGradients: gradientRequests[message.requestId]
           }
+        });
+        return;
+      }
+      if (message.type === 'replacePart') {
+        // Editor host surface: the editing model sent new bytes for one existing part. Later reads of
+        // that part see the new bytes; parsed-part caches for it are dropped. Nothing else changes.
+        if (!bytes) { throw { code: 'Corrupt', detail: 'session-closed' }; }
+        var replaced = entries[message.partName];
+        if (!replaced && message.create === true) {
+          // A part the editing model added (new picture media): later reads of it see the bytes.
+          replaced = { name: message.partName, override: new Uint8Array(message.data) };
+          entries[message.partName] = replaced;
+        }
+        if (!replaced) { throw { code: 'Corrupt', detail: 'replace-part' }; }
+        replaced.override = new Uint8Array(message.data);
+        var replacedName = '/' + message.partName;
+        gradientPartCache = gradientPartCache.filter(function (record) { return record.partName !== replacedName; });
+        self.postMessage({ type: 'replaced', requestId: message.requestId });
+        return;
+      }
+      if (message.type === 'restructure') {
+        // Editor host surface: the editing model changed the deck structure (slides added, removed, moved, new
+        // layouts). Install every part as an override (creating entries for new parts), drop parsed caches for
+        // them, then re-derive content types, theme/size context and the ordered slide list from the new package.
+        if (!bytes) { throw { code: 'Corrupt', detail: 'session-closed' }; }
+        var incoming = message.parts || [];
+        var installed = [];
+        for (var partIndex = 0; partIndex < incoming.length; partIndex++) {
+          var incomingName = String(incoming[partIndex].partName);
+          if (incomingName.charAt(0) === '/') { incomingName = incomingName.slice(1); }
+          if (!safeName(incomingName)) { throw { code: 'Corrupt', detail: 'entry-path' }; }
+          var incomingBytes = new Uint8Array(incoming[partIndex].data);
+          if (entries[incomingName]) { entries[incomingName].override = incomingBytes; }
+          else { entries[incomingName] = { name: incomingName, override: incomingBytes }; }
+          delete mediaRequestIdsByPart[incomingName];
+          delete chartRequestIdsByPart[incomingName];
+          installed.push('/' + incomingName);
+        }
+        gradientPartCache = gradientPartCache.filter(function (record) { return installed.indexOf(record.partName) < 0; });
+        var restructuredTypesBytes = await readEntry(entries['[Content_Types].xml'], message.requestId);
+        parseContentTypes(rejectForbiddenXml(restructuredTypesBytes));
+        restructuredTypesBytes = null;
+        gradientThemePartName = undefined;
+        slides = [];
+        presentationInfo = await parsePresentation(message.requestId);
+        var restructuredFills = partTextFills('ppt/presentation.xml', message.requestId);
+        if (presentationInfo && restructuredFills) {
+          presentationInfo.gradientDefaultTextStyle = mergeTextFillLevels(
+            presentationInfo.defaultTextStyle, restructuredFills.defaultTextStyle);
+        }
+        slides = presentationInfo.slides;
+        self.postMessage({
+          type: 'restructured',
+          requestId: message.requestId,
+          slideCount: slides.length,
+          partNames: slides.map(function (name) { return '/' + name; })
         });
         return;
       }
@@ -2550,7 +2649,7 @@ var gradientTransport=function(e){"use strict";function r(e,r){if("http://purl.o
       if (message.type === 'open') { gradientPartCache = []; }
       fail(message.requestId, error && error.code ? error.code : 'Corrupt', error && error.detail ? error.detail : 'worker');
     } finally {
-      if (message.type === 'open' || message.type === 'slide') { delete gradientRequests[message.requestId]; }
+      if (message.type === 'open' || message.type === 'slide' || message.type === 'restructure') { delete gradientRequests[message.requestId]; }
     }
   };
 }());`;

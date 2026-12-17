@@ -15,12 +15,12 @@ export interface WorkflowStickyNote {
     id?: string;
 
     /**
-     * Defines the text of the sticky note. Basic Markdown is supported for display, such as bold,
+     * Defines the content of the sticky note. Basic Markdown is supported for display, such as bold,
      * italic, inline code, headings and lists. The text is HTML-escaped before it is displayed.
      *
      * @default ''
      */
-    text?: string;
+    content?: string;
 
     /**
      * Defines the exact canvas position of the sticky note.

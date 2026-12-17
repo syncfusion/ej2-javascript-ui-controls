@@ -150,6 +150,8 @@ export class DropDownList extends DropDownBase implements IInput {
     protected prevSelectPoints: { [key: string]: number };
     protected isSelectCustom: boolean;
     protected isDropDownClick: boolean;
+    private scrollParentElements: HTMLElement[];
+    private scrollListener: () => void;
     protected preventAltUp: boolean;
     private searchKeyEvent: KeyboardEventArgs;
     private filterInputObj: InputObject;
@@ -3404,10 +3406,7 @@ export class DropDownList extends DropDownBase implements IInput {
                 }
                 popupEle.style.visibility = 'visible';
                 addClass([popupEle], 'e-popup-close');
-                const scrollParentElements: HTMLElement[] = this.popupObj.getScrollableParent(this.inputWrapper.container);
-                for (const element of scrollParentElements) {
-                    EventHandler.add(element, 'scroll', this.scrollHandler, this);
-                }
+                this.addScrollListeners();
                 if (!isNullOrUndefined(this.list)) {
                     this.unWireListEvents(); this.wireListEvents();
                 }
@@ -3635,6 +3634,28 @@ export class DropDownList extends DropDownBase implements IInput {
 
     private isFilterLayout(): boolean {
         return this.getModuleName() === 'dropdownlist' && this.allowFiltering;
+    }
+
+    private addScrollListeners(): void {
+        this.removeScrollListeners();
+        // Per-instance listener and recorded targets: EventHandler.remove matches by function reference only, so the
+        // shared prototype method would remove another dropdown's entry on document, and recomputing the parents
+        // on close can differ from open because Popup.fixedParent changes while the popup is shown.
+        this.scrollListener = (): void => this.scrollHandler();
+        this.scrollParentElements = this.popupObj.getScrollableParent(this.inputWrapper.container);
+        for (const element of this.scrollParentElements) {
+            EventHandler.add(element, 'scroll', this.scrollListener);
+        }
+    }
+
+    private removeScrollListeners(): void {
+        if (this.scrollParentElements) {
+            for (const element of this.scrollParentElements) {
+                EventHandler.remove(element, 'scroll', this.scrollListener);
+            }
+        }
+        this.scrollParentElements = null;
+        this.scrollListener = null;
     }
 
     private scrollHandler(): void {
@@ -3938,10 +3959,7 @@ export class DropDownList extends DropDownBase implements IInput {
         this.isActive = false;
         this.isDropDownClick = false;
         this.preventAutoFill = false;
-        const scrollableParentElements: HTMLElement[] = this.popupObj.getScrollableParent(this.inputWrapper.container);
-        for (const element of scrollableParentElements) {
-            EventHandler.remove(element, 'scroll', this.scrollHandler);
-        }
+        this.removeScrollListeners();
         if (Browser.isDevice && this.isFilterLayout() && this.isDeviceFullScreen) {
             removeClass([document.body, this.popupObj.element], dropDownListClasses.popupFullScreen);
         }
@@ -4172,7 +4190,6 @@ export class DropDownList extends DropDownBase implements IInput {
             ancestor = ancestor.parentElement;
         }
     }
-
     private destroyPopupPositionObserver(): void {
         if (this.popupPositionRefreshTimer) {
             clearTimeout(this.popupPositionRefreshTimer);
@@ -4405,6 +4422,7 @@ export class DropDownList extends DropDownBase implements IInput {
         this.viewPortInfo.startIndex = this.virtualItemStartIndex = 0;
         this.viewPortInfo.endIndex = this.virtualItemEndIndex = this.viewPortInfo.startIndex > 0 ?
             this.viewPortInfo.endIndex : this.itemCount;
+
     }
 
     private getListHeight(): number {
@@ -5237,6 +5255,7 @@ export class DropDownList extends DropDownBase implements IInput {
             this.clearTemplate();
         }
         this.hidePopup();
+        this.removeScrollListeners();
         if (this.popupObj) {
             this.isPopupRender = false;
             this.popupObj.hide();

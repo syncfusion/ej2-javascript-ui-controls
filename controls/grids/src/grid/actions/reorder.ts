@@ -383,12 +383,21 @@ export class Reorder implements IAction {
         if (args.cancel) { return; }
         if (this.parent.isFrozenGrid()) {
             if (this.parent.frozenColumns) {
-                for (let i: number = 0; i < cols.length; i++) {
-                    const col: Column = cols[parseInt(i.toString(), 10)];
+                const positionalCols: Column[] = isStackedHeaderMove ?
+                    this.getColumnsModel(this.parent.columns as Column[], true) : cols;
+                for (let i: number = 0; i < positionalCols.length; i++) {
+                    const col: Column = positionalCols[parseInt(i.toString(), 10)];
                     if (col.freeze === 'Left' || col.freeze === 'Right') {
                         col.freeze = undefined;
                     }
                 }
+            } else if (isStackedHeaderMove && targetColumn) {
+                let targetLeaf: Column = targetColumn;
+                while (targetLeaf.columns && targetLeaf.columns.length) {
+                    targetLeaf = targetLeaf.columns[0] as Column;
+                }
+                column.freeze = targetLeaf.freeze === 'Left' || targetLeaf.freeze === 'Right' ? targetLeaf.freeze :
+                    (column.freeze === 'Fixed' ? 'Fixed' : undefined);
             } else if (!(parent && parent.columns)) {
                 if (this.parent.getFrozenLeftCount() > destIndex) {
                     column.freeze = 'Left';

@@ -16,17 +16,24 @@ export type SlideCollection = ReadonlyArray<Slide> & {
     /**
      * Appends a slide at the end of the presentation.
      *
-     * @param options - Optional {@link AddSlideOptions.layout} (`SlideLayoutType` token).
-     *   When omitted, uses title (`DEFAULT_SLIDE_LAYOUT_TYPE`).
+     * @param options - Optional {@link AddSlideOptions.layout} (`SlideLayoutType` token; when omitted, title),
+     *   {@link AddSlideOptions.index} (insert at a position instead of appending) and
+     *   {@link AddSlideOptions.master} (layout family of that slide master).
+     *   Set {@link AddSlideOptions.slide} (with {@link AddSlideOptions.pasteOption}) to import a copy from
+     *   {@link Slide.clone} instead of creating a new slide.
      * @returns The created {@link Slide}.
      *
      * @throws {Error} When `slideCount` would be exceeded.
+     * @throws {Error} With code `model/invalid-argument` when `pasteOption` is invalid or `slide` is already in this presentation.
      * @throws {TypeError} When `options.layout` is not a public layout token.
+     * @throws {Error} With code `model/out-of-range` when `options.index` is outside `0..slides.length`.
      *
      * @example
      * ```ts
      * doc.slides.add({ layout: SlideLayoutType.TitleOnly });
+     * doc.slides.add({ layout: SlideLayoutType.TwoContent, index: 1, master: doc.slides[0].layout.master });
      * // TitleOnly adds a title placeholder; Blank adds none.
+     * doc.slides.add({ slide: other.slides[0].clone(), pasteOption: PasteOption.SourceFormatting });
      * ```
      */
     add(options?: AddSlideOptions): Slide;
@@ -55,9 +62,9 @@ export type SlideCollection = ReadonlyArray<Slide> & {
      *   is **not** reused by a subsequent `slides.add`.
      * - `slideNumber` (1-based; API-RULES R5.6) of survivors is recomputed by
      *   enumeration position automatically after removal.
-     * - Side-effect teardown of parts only reachable from the removed slide
-     *   (notes slides, embedded media, comments parts) is **not** performed
-     *   by `remove`; such cleanup is tracked by a follow-up task.
+     * - Parts only reachable from the removed slide (its notes slide, pictures, charts and their embedded
+     *   workbooks) are deleted with it; a part any other slide or part still references stays, and layouts,
+     *   masters, themes and notes masters are never deleted.
      *
      * **API-RULES R5.6**: `slideNumber` (1-based) is updated by `remove()` and
      * `removeAt()`.
@@ -108,6 +115,26 @@ export type SlideCollection = ReadonlyArray<Slide> & {
      * ```
      */
     removeAt(index: number): void;
+    /**
+     * Moves a slide to another position in the slide order.
+     *
+     * @param slide - Slide instance that is currently in `presentation.slides`.
+     * @param toIndex - 0-based position the slide has afterwards (the index it will have in `slides[toIndex]`).
+     *
+     * @throws {Error} With code `model/invalid-argument` when `slide` is not a member of this presentation.
+     * @throws {Error} With code `model/out-of-range` when `toIndex` is not an integer in `0..slides.length - 1`.
+     *
+     * @remarks
+     * Only `p:sldIdLst` order changes: slide ids, relationship ids, part names and every other part stay as they
+     * are. The index form is `slides.move(slides[from], to)`. When the presentation has sections the moved slide
+     * joins the section of the slide now before it (the one after it when moved to the front).
+     *
+     * @example
+     * ```ts
+     * doc.slides.move(doc.slides[3], 0);   // fourth slide becomes the first
+     * ```
+     */
+    move(slide: Slide, toIndex: number): void;
 };
 /**
  * Binds a live {@link SlideCollection} over the presentation model slide array.
@@ -115,14 +142,17 @@ export type SlideCollection = ReadonlyArray<Slide> & {
  * @param {*} getSlides - Returns the current mutable model slides array.
  * @param {*} addImpl - Implements append (limit checks, package mutation).
  * @param {*} removeImpl - Implements remove-by-instance teardown.
+ * @param {*} moveImpl - Implements reordering.
  * @param {*} removeAtImpl - Implements remove-by-index teardown (bounds validation
  * @returns {SlideCollection} The result.
  */
 export function bindSlideCollection(getSlides: () => ReadonlyArray<Slide>, addImpl: (options?: AddSlideOptions | Slide) => Slide,
-                                    removeImpl: (slide: Slide) => void, removeAtImpl: (index: number) => void): SlideCollection {
+                                    removeImpl: (slide: Slide) => void, removeAtImpl: (index: number) => void,
+                                    moveImpl: (slide: Slide, toIndex: number) => void): SlideCollection {
     const add: (options?: AddSlideOptions | Slide) => Slide = (options?: AddSlideOptions | Slide): Slide => addImpl(options);
     const remove: (slide: Slide) => void = (slide: Slide): void => removeImpl(slide);
     const removeAt: (index: number) => void = (index: number): void => removeAtImpl(index);
+    const move: (slide: Slide, toIndex: number) => void = (slide: Slide, toIndex: number): void => moveImpl(slide, toIndex);
     // Target must be an array so [[IsArray]] holds and `length` can be reported.
     // Vitest / chai deep-equal walks getOwnPropertyDescriptor('length'); a non-array
     // target cannot host a non-configurable length, and a configurable length that
@@ -144,6 +174,9 @@ export function bindSlideCollection(getSlides: () => ReadonlyArray<Slide>, addIm
             }
             if (prop === 'removeAt') {
                 return removeAt;
+            }
+            if (prop === 'move') {
+                return move;
             }
             const slides: ReadonlyArray<Slide> = getSlides();
             const value: unknown = Reflect.get(slides, prop, slides);
@@ -170,7 +203,7 @@ export function bindSlideCollection(getSlides: () => ReadonlyArray<Slide>, addIm
          * @returns {boolean} The result.
          */
         has(_target: SlideCollection, prop: string | symbol): boolean {
-            if (prop === 'add' || prop === 'remove' || prop === 'removeAt') {
+            if (prop === 'add' || prop === 'remove' || prop === 'removeAt' || prop === 'move') {
                 return true;
             }
             return Reflect.has(getSlides(), prop);
@@ -193,6 +226,9 @@ export function bindSlideCollection(getSlides: () => ReadonlyArray<Slide>, addIm
             }
             if (!arrayIncludes(keys, 'removeAt')) {
                 extra.push('removeAt');
+            }
+            if (!arrayIncludes(keys, 'move')) {
+                extra.push('move');
             }
             return [...keys, ...extra];
         },
@@ -230,6 +266,14 @@ export function bindSlideCollection(getSlides: () => ReadonlyArray<Slide>, addIm
                     enumerable: false,
                     writable: false,
                     value: removeAt
+                };
+            }
+            if (prop === 'move') {
+                return {
+                    configurable: true,
+                    enumerable: false,
+                    writable: false,
+                    value: move
                 };
             }
             return Reflect.getOwnPropertyDescriptor(getSlides(), prop);

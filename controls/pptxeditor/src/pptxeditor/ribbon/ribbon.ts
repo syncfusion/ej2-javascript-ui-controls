@@ -9,10 +9,13 @@ import {
     RibbonButton,
     RibbonComboBox,
     RibbonDropDown,
+    RibbonSplitButton,
     RibbonFileMenu,
+    RibbonColorPicker,
     RibbonLayout,
     RibbonItemType,
     RibbonItemSize,
+    DisplayMode,
     RibbonTabModel,
     RibbonGroupModel,
     RibbonItemModel,
@@ -22,18 +25,15 @@ import { initializeCSPTemplate } from '@syncfusion/ej2-base';
 import { MenuItemModel } from '@syncfusion/ej2-navigations';
 import { SelectionFontState } from '../semantic/semantic-clipboard';
 import { buildFileMenu, buildFileMenuItems } from './file-tab';
-import { buildHomeTab, isMobileViewport } from './home-tab';
+import { applyMobileIconOnly, buildHomeTab, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, isMobileViewport } from './home-tab';
 import { buildSlideshowTab } from './slideshow-tab';
 import { buildViewTab } from './view-tab';
+import { RibbonScroller } from './ribbon-scroller';
+import { buildDrawingGroup, buildInsertTab, buildSlidesGroup, buildUndoGroup } from './insert-tab';
+import { buildEditingFontGroup, buildParagraphGroup, DEFAULT_FONT_COLOR_INDICATOR, setFontColorIndicator } from './format-groups';
 import { SplitButton, ItemModel, MenuEventArgs } from '@syncfusion/ej2-splitbuttons';
-import {
-    RibbonGroupInfo,
-    RibbonHost,
-    RibbonItemId,
-    RibbonItemInfo,
-    RibbonLayoutMode,
-    RibbonTabInfo
-} from './types';
+import { RibbonGroupId, RibbonGroupInfo, RibbonItemId, RibbonItemInfo, RibbonLayoutMode, RibbonTabInfo } from './types';
+import { RibbonHost } from './ribbon-host';
 import { localize } from '../localization/localization';
 
 /** Accept attribute for the Open from Device file picker. */
@@ -62,6 +62,7 @@ interface Ej2InstanceLike {
  * Mounts into `.ej2-pptx-ribbon`, builds five tabs (File, Home, Slide Show,
  * View, Help), and exposes thin customization wrappers over EJ2 APIs.
  * @constructor
+ * @private
  */
 export class EditorRibbon {
     private readonly host: RibbonHost;
@@ -72,6 +73,8 @@ export class EditorRibbon {
     private destroyed: boolean = false;
     /** Whether the current item models were built for a phone-sized viewport. */
     private builtForMobile: boolean = false;
+    /** Scrolling viewport with arrows that holds the ribbon on a phone. */
+    private scroller: RibbonScroller | null = null;
     /** Combo boxes created for the current build, so their window resize handlers can be released. */
     private comboInstances: Ej2InstanceLike[] = [];
     /** Tab to select on the next build (kept when the ribbon is rebuilt on a breakpoint change). */
@@ -126,19 +129,57 @@ export class EditorRibbon {
         // Class-field define after EJ2 `super()` can wipe `ribbonModule` while the
         // first Ribbon DOM remains. Clear any prior ribbon chrome before append so
         // recoverAfterSuper / StrictMode remount never stacks a second ribbon.
+        if (this.scroller) {
+            this.scroller.detach();
+            this.scroller = null;
+        }
         this.teardownHostRibbon(container);
         this.selectionSignature = '';
 
         this.ensureFileInput();
 
-        Ribbon.Inject(RibbonButton, RibbonComboBox, RibbonDropDown, RibbonFileMenu);
+        Ribbon.Inject(RibbonButton, RibbonComboBox, RibbonDropDown, RibbonSplitButton, RibbonFileMenu, RibbonColorPicker);
 
         this.builtForMobile = isMobileViewport();
-        const tabs: RibbonTabModel[] = [
-            buildHomeTab(this.host),
-            buildSlideshowTab(this.host),
-            buildViewTab(this.host)
-        ];
+        const homeTab: RibbonTabModel = buildHomeTab(this.host);
+        const tabs: RibbonTabModel[] = [homeTab];
+        // The structure is the same with editing on or off; `hasEditingModule` only decides whether the editing items are enabled.
+        {
+            if (homeTab.groups) {
+                homeTab.groups.unshift(buildUndoGroup(this.host));
+                homeTab.groups.push(buildDrawingGroup(this.host));
+                // New Slide sits between Clipboard and Font, as in PowerPoint.
+                const ids: Array<string | undefined> = homeTab.groups.map((g: RibbonGroupModel): string | undefined => g.id);
+                const clipboardAt: number = ids.indexOf(RibbonGroupId.Clipboard);
+                homeTab.groups.splice(clipboardAt >= 0 ? clipboardAt + 1 : 1, 0, buildSlidesGroup(this.host, true));
+                // Editing: the read-only Font indicators become live controls, and the Paragraph group joins them.
+                const fontAt: number = homeTab.groups.map((g: RibbonGroupModel): string | undefined => g.id).indexOf(RibbonGroupId.Font);
+                if (fontAt >= 0) {
+                    homeTab.groups.splice(fontAt, 1, buildEditingFontGroup(this.host), buildParagraphGroup(this.host));
+                }
+            }
+            tabs.push(buildInsertTab(this.host));
+        }
+        tabs.push(buildSlideshowTab(this.host), buildViewTab(this.host));
+        // Phones, as in the Document Editor ribbon: every group collapses by itself into its own "..." drop-down when the line is
+        // too narrow (instead of one overflow menu holding the tail of the line), and every tab shows icons only.
+        tabs.forEach((tab: RibbonTabModel): void => {
+            if (!this.builtForMobile) {
+                return;
+            }
+            // On a phone every command stays in one line that scrolls sideways (see RibbonScroller), so nothing is folded into an
+            // overflow menu: items that were set to live only in the overflow menu join their group.
+            (tab.groups || []).forEach((group: RibbonGroupModel): void => {
+                (group.collections || []).forEach((collection: RibbonCollectionModel): void => {
+                    (collection.items || []).forEach((item: RibbonItemModel): void => {
+                        if (item.displayOptions === DisplayMode.Overflow) {
+                            item.displayOptions = DisplayMode.Auto;
+                        }
+                    });
+                });
+            });
+            applyMobileIconOnly(tab, this.host);
+        });
 
         this.trackComboBoxes(tabs);
         const layout: RibbonLayout = this.resolveEj2Layout(this.host.ribbonLayout);
@@ -155,6 +196,11 @@ export class EditorRibbon {
                 }
             }),
             // The ribbon's own layout switcher flips `activeLayout` without telling the editor.
+            tabSelected: (): void => {
+                if (this.scroller) {
+                    this.scroller.tabChanged();
+                }
+            },
             ribbonLayoutSwitched: (args: { activeLayout?: string }): void => {
                 this.onRibbonLayoutSwitched(args && args.activeLayout);
             },
@@ -164,6 +210,12 @@ export class EditorRibbon {
             tabs
         });
         this.ribbon.appendTo(container);
+        if (this.builtForMobile) {
+            this.scroller = new RibbonScroller(container, {
+                previous: localize(this.host.locale, 'RibbonScrollPrevious'), next: localize(this.host.locale, 'RibbonScrollNext')
+            });
+            this.scroller.attach();
+        }
         this.syncHelpPaneWidth();
         this.watchViewportBreakpoint();
         // EJ2 only paints groups for the initial selected tab. Pre-create every
@@ -243,6 +295,44 @@ export class EditorRibbon {
         // View → Show: Notes / Thumbnails toggles track host visibility.
         this.syncShowThumbnailsItem();
         this.syncShowNotesItem();
+        this.syncEditingItems();
+    }
+
+    /**
+     * Insert → Shapes and Home Undo/Redo follow the editing state (slide shown, history available).
+     *
+     * @returns {void}
+     */
+    private syncEditingItems(): void {
+        const states: Array<[string, boolean]> = [
+            [RibbonItemId.Shapes, this.host.canInsertShapes !== true],
+            [RibbonItemId.ShapesHome, this.host.canInsertShapes !== true],
+            [RibbonItemId.Pictures, this.host.canInsertShapes !== true],
+            [RibbonItemId.TextBox, this.host.canInsertShapes !== true],
+            [RibbonItemId.Table, this.host.canInsertShapes !== true],
+            [RibbonItemId.NewSlide, this.host.canInsertShapes !== true],
+            [RibbonItemId.NewSlideHome, this.host.canInsertShapes !== true],
+            [RibbonItemId.Undo, this.host.canUndo !== true],
+            [RibbonItemId.Redo, this.host.canRedo !== true],
+            [RibbonItemId.Paste, this.host.canInsertShapes !== true]
+        ];
+        if (this.host.hasEditingModule !== true) {
+            // Read-only mode: every editing command stays visible but disabled.
+            states.forEach((state: [string, boolean]): void => {
+                state[1] = true;
+            });
+            [RibbonItemId.Cut, RibbonItemId.FontFamily, RibbonItemId.FontSize, RibbonItemId.FontGrow, RibbonItemId.FontShrink,
+                RibbonItemId.FontBold, RibbonItemId.FontItalic, RibbonItemId.FontUnderline, RibbonItemId.FontStrikethrough,
+                RibbonItemId.FontColor, RibbonItemId.Bullets, RibbonItemId.Numbering, RibbonItemId.IndentDecrease,
+                RibbonItemId.IndentIncrease, RibbonItemId.AlignLeft, RibbonItemId.AlignCenter, RibbonItemId.AlignRight,
+                RibbonItemId.AlignJustify].forEach((id: string): void => {
+                states.push([id, true]);
+            });
+        }
+        states.forEach((state: [string, boolean]): void => {
+            this.setItemDisabled(state[0], state[1]);
+            this.safeEnableDisableItem(state[0], state[1]);
+        });
     }
 
     /**
@@ -269,15 +359,49 @@ export class EditorRibbon {
             ? this.host.getSelectionFontState() : undefined;
         const hasSelection: boolean = typeof this.host.getSelectionFontState === 'function'
             ? font !== undefined : this.host.hasSlideTextSelection !== false;
-        const copyDisabled: boolean = this.host.enableCopy === false || !hasSelection;
-        const signature: string = JSON.stringify([copyDisabled, font || null]);
+        const editing: boolean = this.host.hasEditingModule === true;
+        const copyDisabled: boolean = editing ? this.host.canCopyEditing !== true : this.host.enableCopy === false || !hasSelection;
+        const formatState: ReturnType<NonNullable<RibbonHost['getFormatState']>> =
+            editing && typeof this.host.getFormatState === 'function' ? this.host.getFormatState() : undefined;
+        const fontColor: string = formatState && typeof formatState.color === 'string' && /^#[0-9a-f]{6}$/i.test(formatState.color)
+            ? formatState.color : DEFAULT_FONT_COLOR_INDICATOR;
+        // The paragraph state is part of the signature: a caret moving into a paragraph with another alignment or list changes it
+        // while the font state stays the same, and the early return below must not hide that.
+        const paragraph: (string | undefined)[] | null = formatState ?
+            [String(formatState.align), String(formatState.bullet), formatState.numberStyle] : null;
+        const signature: string = JSON.stringify(
+            [copyDisabled, font || null, editing, this.host.canCopyEditing === true, fontColor, paragraph]);
         if (signature === this.selectionSignature) {
             return;
         }
         this.selectionSignature = signature;
+        setFontColorIndicator(this.host.element, fontColor);
         this.setItemDisabled(RibbonItemId.Copy, copyDisabled);
         this.safeEnableDisableItem(RibbonItemId.Copy, copyDisabled);
+        if (editing) {
+            this.setItemDisabled(RibbonItemId.Cut, copyDisabled);
+            this.safeEnableDisableItem(RibbonItemId.Cut, copyDisabled);
+        }
         this.syncFontGroup(font);
+        this.syncEditingFormat();
+    }
+
+    /**
+     * Shows the selection's paragraph formatting: the pressed alignment, and whether bullets or numbering are on.
+     *
+     * @returns {void}
+     */
+    private syncEditingFormat(): void {
+        if (this.host.hasEditingModule !== true || typeof this.host.getFormatState !== 'function') {
+            return;
+        }
+        const state: ReturnType<NonNullable<RibbonHost['getFormatState']>> = this.host.getFormatState();
+        this.setFontFormat(RibbonItemId.AlignLeft, !!state && state.align === 'l');
+        this.setFontFormat(RibbonItemId.AlignCenter, !!state && state.align === 'ctr');
+        this.setFontFormat(RibbonItemId.AlignRight, !!state && state.align === 'r');
+        this.setFontFormat(RibbonItemId.AlignJustify, !!state && state.align === 'just');
+        this.setFontFormat(RibbonItemId.Bullets, !!state && state.bullet === 'character');
+        this.setFontFormat(RibbonItemId.Numbering, !!state && state.bullet === 'numbered');
     }
 
     /**
@@ -289,10 +413,11 @@ export class EditorRibbon {
      * @returns {void}
      */
     private syncFontGroup(font: SelectionFontState | undefined): void {
-        this.setFontCombo(RibbonItemId.FontFamily, font && font.family !== undefined ? font.family : '');
+        // Nothing selected: show the defaults (as the Document Editor does); a selection that mixes values shows blank.
+        this.setFontCombo(RibbonItemId.FontFamily, font ? (font.family !== undefined ? font.family : '') : DEFAULT_FONT_FAMILY);
         this.setFontCombo(
             RibbonItemId.FontSize,
-            font && font.sizePt !== undefined ? String(Math.round(font.sizePt * 100) / 100) : ''
+            font ? (font.sizePt !== undefined ? String(Math.round(font.sizePt * 100) / 100) : '') : DEFAULT_FONT_SIZE
         );
         this.setFontFormat(RibbonItemId.FontBold, !!font && font.bold);
         this.setFontFormat(RibbonItemId.FontItalic, !!font && font.italic);
@@ -793,6 +918,10 @@ export class EditorRibbon {
         }
         this.destroyed = true;
         this.unwatchViewportBreakpoint();
+        if (this.scroller) {
+            this.scroller.detach();
+            this.scroller = null;
+        }
 
         if (this.container) {
             this.container.removeEventListener('mousedown', this.onSwitcherPointerDownBound, true);
@@ -1114,6 +1243,16 @@ export class EditorRibbon {
         if (file) {
             this.host.openFromFile(file);
         }
+    }
+
+    /**
+     * Opens the device file picker (Ctrl+O).
+     *
+     * @returns {void}
+     * @private
+     */
+    public openDevice(): void {
+        this.invokeOpenDevice();
     }
 
     /**

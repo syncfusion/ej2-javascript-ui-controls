@@ -354,6 +354,7 @@ export class _PdfStringLayouter {
             lineWidth = lineIndent;
             let curIndent: number = lineIndent;
             const reader: _StringTokenizer = new _StringTokenizer(line);
+            const keepSpaces: boolean = typeof this._format !== 'undefined' && this._format !== null && this._format.measureTrailingSpaces;
             let word: string = reader._peekWord();
             if (word.length !== reader._length) {
                 if (word === ' ') {
@@ -366,7 +367,7 @@ export class _PdfStringLayouter {
             while (word !== null) {
                 curLine = curLine + word;
                 let curLineWidth: number = this._getLineWidth(curLine.toString()) + curIndent;
-                if (curLine.toString() === ' ') {
+                if (curLine.toString() === ' ' && !keepSpaces) {
                     curLine = '';
                     curLineWidth = 0;
                 }
@@ -545,6 +546,7 @@ export class _PdfStringLayouter {
     }
     /**
      * Trims leading and trailing spaces and recomputes the line width if needed.
+     * Spaces are kept, with their real advances, when `measureTrailingSpaces` is set.
      *
      * @private
      * @param {_LineInfo} info - Line information to trim/update.
@@ -552,6 +554,9 @@ export class _PdfStringLayouter {
      * @returns {_LineInfo} The updated line information.
      */
     _trimLine(info: _LineInfo, firstLine: boolean): _LineInfo {
+        if (this._format !== null && typeof this._format !== 'undefined' && this._format.measureTrailingSpaces) {
+            return info;
+        }
         const line: string = info._text.trim();
         let lineWidth: number = info._width;
         if (line.length !== info._text.length) {

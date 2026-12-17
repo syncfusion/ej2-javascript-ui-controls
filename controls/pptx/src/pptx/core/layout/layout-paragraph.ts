@@ -42,6 +42,25 @@ export interface TextLayoutLine {
     readonly direction: 'ltr' | 'rtl';
     readonly marker?: TextLayoutMarker;
     readonly segments: ReadonlyArray<TextLayoutSegment>;
+    /**
+     * Caret positions of the line in logical (offset) order, from line start to line end,
+     * including trailing spaces. Editor support; additive.
+     *
+     * @internal
+     */
+    readonly caretStops: ReadonlyArray<TextLayoutCaretStop>;
+}
+
+/**
+ * A caret position within a laid-out line.
+ *
+ * @internal
+ */
+export interface TextLayoutCaretStop {
+    /** UTF-16 offset within the paragraph text. */
+    readonly offset: number;
+    /** Horizontal position in points, in the same space as `TextLayoutLine.leftPt`. */
+    readonly leftPt: number;
 }
 
 export interface TextLayoutMarker {
@@ -92,6 +111,12 @@ export interface TextLayoutSegment {
     readonly hyperlink?: { readonly target?: string; readonly tooltip?: string; readonly action?: string };
     readonly fieldType?: string;
     readonly caps?: string;
+    /**
+     * Resolved bidi direction of the segment's own characters. Present only for lines laid out by the bidi step
+     * (RTL paragraphs and lines with RTL script), so the renderer can show each segment with an explicit direction
+     * instead of the browser inferring one from the paragraph.
+     */
+    readonly direction?: 'ltr' | 'rtl';
 }
 
 export interface TextBoxLayout {
@@ -103,6 +128,10 @@ export interface TextBoxLayout {
     readonly verticalType: string;
     readonly wrap: string;
     readonly lines: ReadonlyArray<TextLayoutLine>;
+    /** Resolved autofit choice of the text body (editor-only INTERNAL). */
+    readonly autoFitType?: 'none' | 'normal' | 'shape';
+    /** Height the text needs: content plus top and bottom insets, before any grow-only adjustment (editor-only INTERNAL). */
+    readonly textHeightPt?: number;
 }
 
 interface Token {
@@ -295,15 +324,18 @@ export async function layoutTextBody(
             const width: number = (wrapped.widthPt - trailingWidth) * scale;
             const lineStart: number = lineIndex === 0 ? firstLineWidth : continuationWidth;
             const columnLeft: number = column * (columnWidth + body.properties.columnSpacingPt);
-            const alignment: string = paragraph.rightToLeft && paragraph.alignment === 'l' ? 'r' : paragraph.alignment;
-            const textLeft: number = body.properties.leftInsetPt + frameLeft + columnLeft + lineStart;
-            const left: number = alignedLeft(alignment, textLeft, Math.max(0, columnWidth - lineStart), width);
+            // `algn` is physical in PowerPoint: an RTL paragraph with algn="l" stays on the left.
+            const alignment: string = paragraph.alignment;
+            // RTL paragraphs measure `marL`/`indent` from the leading (right) edge: the free width still shrinks
+            // by `lineStart`, but the region starts at the column's left edge instead of being pushed right.
+            const textLeft: number = body.properties.leftInsetPt + frameLeft + columnLeft + (paragraph.rightToLeft ? 0 : lineStart);
+            const left: number = alignedLeft(paragraph.rightToLeft && alignment === 'just' ? 'r' : alignment, textLeft, Math.max(0, columnWidth - lineStart), width);
             const al2Segments: TextLayoutSegment[] = layoutSegments(
                 group, metrics, left, scale, paragraph.tabs, scriptShift);
             const logicalText: string = group.map((token: Token): string => token.text).join('');
             // AN2: enter the bidi port only for a line with strong RTL text.
             // Every other line retains the exact AL2 array and values.
-            const segments: ReadonlyArray<TextLayoutSegment> = containsStrongRightToLeft(logicalText)
+            const segments: ReadonlyArray<TextLayoutSegment> = paragraph.rightToLeft || containsStrongRightToLeft(logicalText)
                 ? applyBidiLayout(al2Segments, logicalText, paragraph.rightToLeft)
                 : al2Segments;
             const markerLeft: number = paragraph.rightToLeft
@@ -335,7 +367,8 @@ export async function layoutTextBody(
                     fontCandidates: optionalProperty(markerMetric, 'fontCandidates') || marker.fontCandidates,
                     fontSizePt: marker.sizePt, color: marker.color, colorOpacity: marker.colorOpacity
                 } : undefined,
-                segments
+                segments,
+                caretStops: layoutCaretStops(group, metrics, left, scale, paragraph.tabs, wrapped.startOffset)
             });
             top += lineHeight;
         });
@@ -356,6 +389,8 @@ export async function layoutTextBody(
         rotationDegrees: transform.rotationDegrees || 0,
         verticalType: body.properties.verticalType,
         wrap: body.properties.wrap,
+        autoFitType: body.properties.autoFit.type,
+        textHeightPt: contentHeight + body.properties.topInsetPt + body.properties.bottomInsetPt,
         lines: lines.map((line: TextLayoutLine): TextLayoutLine => ({
             ...line,
             topPt: line.topPt + frameTop + body.properties.topInsetPt + anchorOffset,
@@ -788,6 +823,55 @@ function layoutSegments(
         advance += width;
     }
     return segments;
+}
+
+/**
+ * Caret positions of one line: one stop per code point boundary. Each token's measured
+ * per-character widths are scaled so the last boundary equals the token advance that the
+ * painted segment uses. Tokens whose text does not map one-to-one onto their offsets
+ * (symbol-mapped text) and tab tokens get only their start and end stops. Logical order;
+ * right-to-left reordering is not applied.
+ * @param {ReadonlyArray<Token>} tokens - Tokens of the line
+ * @param {ReadonlyMap<string, TextMeasureResult>} metrics - Measured widths by token id
+ * @param {number} left - Left edge of the line in points
+ * @param {number} scale - Layout scale
+ * @param {ResolvedTextParagraph['tabs']} tabs - Paragraph tab stops
+ * @param {number} startOffset - Paragraph offset at the start of the line
+ * @returns {TextLayoutCaretStop[]} Stops in ascending offset order
+ */
+function layoutCaretStops(
+    tokens: ReadonlyArray<Token>,
+    metrics: ReadonlyMap<string, TextMeasureResult>,
+    left: number,
+    scale: number,
+    tabs: ResolvedTextParagraph['tabs'],
+    startOffset: number
+): TextLayoutCaretStop[] {
+    const stops: TextLayoutCaretStop[] = [{ offset: startOffset, leftPt: left }];
+    let advance: number = 0;
+    for (const token of tokens) {
+        const width: number = tokenAdvance(token, metrics, advance, tabs) * scale;
+        const points: string[] = Array.from(token.text);
+        const oneToOne: boolean = !token.tab && points.length > 1 && token.endOffset - token.startOffset === token.text.length;
+        if (oneToOne) {
+            const widths: number[] = points.map((_point: string, index: number): number =>
+                optionalProperty(metrics.get(characterId(token, index)), 'widthPt') || 0);
+            const total: number = widths.reduce((sum: number, value: number): number => sum + value, 0);
+            let offset: number = token.startOffset;
+            let consumed: number = 0;
+            points.forEach((point: string, index: number): void => {
+                offset += point.length;
+                consumed += widths[index];
+                const share: number = total > 0 ? consumed / total : (index + 1) / points.length;
+                stops.push({ offset, leftPt: left + advance + (index === points.length - 1 ? width : width * share) });
+            });
+        } else {
+            stops.push({ offset: token.endOffset, leftPt: left + advance + width });
+        }
+        advance += width;
+    }
+    return stops.filter((stop: TextLayoutCaretStop, index: number): boolean =>
+        index === 0 || stop.offset !== stops[index - 1].offset);
 }
 
 function spacingPoints(

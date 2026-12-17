@@ -8,7 +8,6 @@ import { Paragraph } from '../document/paragraph';
 import { BreakType, TextRange } from '../document/text-range';
 import {
     _HTMLElement,
-    _HTMLBodyElement,
     _HTMLParagraphElement,
     _HTMLHeadingElement,
     _HTMLTableElement,
@@ -42,6 +41,8 @@ import { _ImageMapper } from './image-mapper';
 import { registerTablesFeature } from '../tables/index';
 import { CSSStyleCache, applyParagraphDeclarations, parseCssHex } from './css-paragraph-style-builder';
 import { CSSCharacterStyleCache } from './css-character-style-builder';
+import { forcesPageBreak } from '../html-parser/dom-cleanup';
+
 
 // Type aliases for compatibility
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -311,7 +312,7 @@ export class _HTMLToDocIOMapper {
                 }
 
                 currentInlineParagraph.appendBreak(
-                    BreakType.LineBreak
+                    forcesPageBreak(child) ? BreakType.PageBreak : BreakType.LineBreak
                 );
 
                 isFirstParagraph = false;
@@ -332,7 +333,6 @@ export class _HTMLToDocIOMapper {
                 // Whitespace-only text is insignificant when it is not between two inline
                 // elements: HTML collapses it away next to block elements (newlines and
                 // tabs used for source formatting must not become text runs / tabs).
-                // eslint-disable-next-line no-irregular-whitespace
                 const isBlankText: boolean = textContent.replace(/[^\S\u00A0]+/g, '').length === 0;
                 if (isBlankText) {
                     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -352,7 +352,6 @@ export class _HTMLToDocIOMapper {
                     const myIndex: number = siblings.indexOf(child);
                     let nextSibling: any = null;
                     for (let i: number = myIndex + 1; i < siblings.length; i++) {
-                        // eslint-disable-next-line no-irregular-whitespace
                         if (siblings[i] instanceof _HTMLTextNode && (siblings[i]._text || '').replace(/[^\S\u00A0]+/g, '').length === 0) {
                             continue; // consecutive whitespace nodes act as one
                         }
@@ -362,7 +361,6 @@ export class _HTMLToDocIOMapper {
                     // eslint-disable-next-line @typescript-eslint/no-explicit-any
                     let previousSibling: any = null;
                     for (let i: number = myIndex - 1; i >= 0; i--) {
-                        // eslint-disable-next-line no-irregular-whitespace
                         if (siblings[i] instanceof _HTMLTextNode && (siblings[i]._text || '').replace(/[^\S\u00A0]+/g, '').length === 0) {
                             continue;
                         }
@@ -407,8 +405,24 @@ export class _HTMLToDocIOMapper {
                     }
                 }
 
+                // Collapse source white space like a browser: runs become one space, and the white space at the start
+                // of a line or before a block element / the end of the container is dropped.
+                let collapsedText: string = textContent.replace(/[ \t\r\n\f]+/g, ' ');
+                const lineIsEmpty: boolean = currentInlineParagraph.items.snapshot().length === 0;
+                if (lineIsEmpty) {
+                    collapsedText = collapsedText.replace(/^ /, '');
+                }
+                const allSiblings: any[] = parent._childNodes;
+                const following: any = allSiblings[allSiblings.indexOf(child) + 1];
+                const followingTag: string = following === undefined ? '' : (following.tagName ? following.tagName.toLowerCase() : '');
+                if (following === undefined || ['p', 'div', 'ul', 'ol', 'li', 'table', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'br', 'hr', 'pre', 'blockquote'].indexOf(followingTag) !== -1) {
+                    collapsedText = collapsedText.replace(/ $/, '');
+                }
+                if (collapsedText.length === 0) {
+                    continue;
+                }
                 const textRange: any = new TextRange(this._document);
-                textRange.text = textContent;
+                textRange.text = collapsedText;
                 _ParagraphMapper.applyInheritedCharacterStyles(textRange, parent._styles || {});
                 currentInlineParagraph.items.add(textRange);
 
@@ -447,7 +461,6 @@ export class _HTMLToDocIOMapper {
                     const inlineNodes: any[] = [];
                     for (const pChild of child._childNodes) {
                         if (pChild instanceof _HTMLTextNode) { inlineNodes.push(pChild); continue; }
-                        // eslint-disable-next-line @typescript-eslint/no-explicit-any
                         const pChildTag: string = pChild.tagName ? pChild.tagName.toLowerCase() : '';
                         const isInline: boolean = pChild instanceof _HTMLSpanElement ||
                             pChild instanceof _HTMLBElement ||
@@ -586,13 +599,13 @@ export class _HTMLToDocIOMapper {
                         // eslint-disable-next-line @typescript-eslint/no-explicit-any
                         const appendImageMethod: any = (imageParagraph as any).appendImage;
                         if (appendImageMethod) {
-                            appendImageMethod.call(imageParagraph, imageData.bytes, {
+                            _ImageMapper.linkPicture(imageData, appendImageMethod.call(imageParagraph, imageData.bytes, {
                                 width: imageData.width,
                                 height: imageData.height,
                                 name: imageData.name || imageData.alt,
                                 title: imageData.title,
                                 description: imageData.alt
-                            });
+                            }));
                         }
                         isFirstParagraph = false;
                     } catch (error) {
@@ -724,7 +737,6 @@ export class _HTMLToDocIOMapper {
                 // Buffer consecutive inline elements into the same paragraph
                 if (!currentInlineParagraph) {
                     // Create a new paragraph for inline elements
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
                     currentInlineParagraph = new Paragraph(undefined);
                     if (isFirstParagraph && body.paragraphs && body.paragraphs.length === 1) {
                         const defaultPara: _Paragraph = body.paragraphs[0];
@@ -820,13 +832,13 @@ export class _HTMLToDocIOMapper {
                             // eslint-disable-next-line @typescript-eslint/no-explicit-any
                             const appendImageMethod: any = (imageParagraph as any).appendImage;
                             if (appendImageMethod) {
-                                appendImageMethod.call(imageParagraph, imageData.bytes, {
+                                _ImageMapper.linkPicture(imageData, appendImageMethod.call(imageParagraph, imageData.bytes, {
                                     width: imageData.width,
                                     height: imageData.height,
                                     name: imageData.name || imageData.alt,
                                     title: imageData.title,
                                     description: imageData.alt
-                                });
+                                }));
                             }
                             isFirstParagraph = false;
                         } catch (error) {
@@ -1077,7 +1089,6 @@ export class _HTMLToDocIOMapper {
                     (child as any)._styles = {};
                 }
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                ((child as any)._styles as Record<string, string>).fontWeight = 'bold';
                 // Map content - will apply bold through character styles
                 paragraphMapper.mapHTMLParagraphContent(child, dtParagraph, document, body);
             } else if (tagName === 'dd') {
@@ -1092,7 +1103,7 @@ export class _HTMLToDocIOMapper {
                 }
                 // Apply left indentation to dd (0.125 inch for subtle indentation)
                 if (ddParagraph.paragraphFormat) {
-                    ddParagraph.paragraphFormat.leftIndent = 180; // 0.125 inch in twips
+                    ddParagraph.paragraphFormat.leftIndent = 36; // 36 pt = 720 twips, as Word writes for a definition
                 }
                 // Map content
                 paragraphMapper.mapHTMLParagraphContent(child, ddParagraph, document, body);

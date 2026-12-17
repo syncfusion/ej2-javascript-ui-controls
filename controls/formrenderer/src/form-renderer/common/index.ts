@@ -3,6 +3,7 @@ export * from './checkbox-group';
 export * from './conditional-rule-engine';
 export * from './custom-validation-engine';
 export * from './datagrid-component';
+export * from './dynamic-panel-component';
 export * from './json-converter';
 export * from './minmax-rule-engine';
 export * from './option-fetcher';

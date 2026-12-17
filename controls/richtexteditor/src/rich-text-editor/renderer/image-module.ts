@@ -2583,8 +2583,8 @@ export class Image {
         let files: File[] = [];
         if (Array.isArray(args.file)) {
             files = args.file;
-        } else if (args.file instanceof File) {
-            files = [args.file];
+        } else if (args.file instanceof File || (!isNOU(args.file) && Object.prototype.toString.call(args.file) === '[object File]')) {
+            files = [args.file as File];
         }
         if (args instanceof ClipboardEvent) {
             this.imageFiles = files;

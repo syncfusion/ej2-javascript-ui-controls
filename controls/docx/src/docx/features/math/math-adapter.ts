@@ -16,6 +16,7 @@ import { CharacterFormat } from '../document/character-format';
 import { isWml } from '../document/wml';
 import { MathCharacterFormat, characterFormatFromRPr, rPrFromCharacterFormat, rPrOfCtrlPr, isMathElement } from './math-format';
 
+
 const XML_NAMESPACE: string = 'http://www.w3.org/XML/1998/namespace';
 
 /** Mutation gate for text ranges that live inside a math run rather than in a paragraph. */
@@ -51,9 +52,10 @@ function nativeRun(run: OfficeRun): MathRunText {
 }
 
 /**
- * @private
  * Binds the Office Math model to native document runs: every `m:r` holds a {@link TextRange}
  * and every control property bag holds a native {@link CharacterFormat}.
+ *
+ * @private
  */
 export class DocxMathAdapter implements MathDocumentAdapter {
     createRun(runElement: OfficeMathRunElement): OfficeRun {

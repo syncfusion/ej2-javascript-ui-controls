@@ -1,40 +1,317 @@
+import { IAnnotationBoundsContract } from './annotation-contracts';
+import { setSerializedMember } from './annotation-contracts';
 import { StickyNotesSettings } from './../pdfviewer';
-import { PdfViewerBase, PdfViewer, IPageAnnotations, AjaxHandler, AllowedInteraction, IPoint, AnnotBoundsRect, IRect, IAnnotation } from '../index';
-import { createElement, Browser, Internationalization, isBlazor, isNullOrUndefined, SanitizeHtmlHelper, DomElements} from '@syncfusion/ej2-base';
-import { Accordion, BeforeOpenCloseMenuEventArgs, ContextMenu as Context, MenuItemModel } from '@syncfusion/ej2-navigations';
+import { PdfViewerBase, PdfViewer, IPageAnnotations, AjaxHandler, AllowedInteraction, IActionElements, CommentStatus, IPoint, AnnotBoundsRect, IRect, IAnnotationItem, IFreeTextAnnotation, IMeasureShapeAnnotation, AnnotationsInternal, ITextMarkupAnnotation, ILinkAnnotation, IInkAnnotation, IStampAnnotation, IShapeAnnotation, PdfSignAnnotation, Annotations, AnnotationsBase } from '../index';
+import { createElement, Browser, DomElements, Internationalization, isBlazor, isNullOrUndefined, SanitizeHtmlHelper} from '@syncfusion/ej2-base';
+import { Accordion, BeforeOpenCloseMenuEventArgs, ContextMenu as Context, MenuItemModel, MenuEventArgs } from '@syncfusion/ej2-navigations';
 import { InPlaceEditor } from '@syncfusion/ej2-inplace-editor';
 import { PdfAnnotationBase } from '../drawing/pdf-annotation';
 import { PdfAnnotationBaseModel } from '../drawing/pdf-annotation-model';
 import { cloneObject, cloneArray } from '../drawing/drawing-util';
 import { resolveAppearanceImage } from './appearance-util';
-import { AnnotationSelectorSettingsModel } from '../pdfviewer-model';
+import { AnnotationSelectorSettingsModel, AnnotationSettingsModel } from '../pdfviewer-model';
 import { buildFilterPredicates, FilterPredicates } from './comment-filter-predicates';
 import { CommentFilterSettings } from '../pdfviewer';
 import { AnnotationStatus } from '../base/pdfviewer-utlis';
+import { IRedactionAnnotation } from './redaction-annotation';
+import { IImportedTextMarkupPayload } from './text-markup-annotation';
+import {
+    AnnotBounds,
+    FreeTextAnnotationBase,
+    InkSignatureAnnotation,
+    LinkAnnotationBase,
+    MeasureShapeAnnotationBase,
+    PopupAnnotationBase,
+    RedactionAnnotationBase,
+    ShapeAnnotationBase,
+    SignatureAnnotationBase,
+    TextMarkupAnnotationBase
+} from '../pdf-base/annotation-renderer';
+import { StampAnnotationBase } from '../pdf-base/page-renderer';
+import { IAnnotationCollection } from '../base/pdfviewer-base';
+import { ISignatureAnnotationPayload, IAnnotationAppearanceContract, TSerializedAnnotation } from './annotation-contracts';
+import { TextBox } from '@syncfusion/ej2-inputs';
+
+/**
+ * Shape of the `RenderAnnotationComments` service response.
+ * @hidden
+ */
+export interface IAnnotationCommentsResponse {
+    annotationDetails?: IAnnotationDocumentCollection[];
+    uniqueId?: string;
+    startPageIndex?: number;
+    endPageIndex?: number;
+    documentId?: string;
+}
+
+/**
+ * Any of the annotation shapes that flow through the comment-panel mutation
+ * API. The comment panel operates on every annotation kind, so its public
+ * entry points accept the union of the shapes the sibling modules produce.
+ * @hidden
+ */
+export type IAnnotationInput =
+    | IAnnotationItem
+    | IStoredAnnotation
+    | PdfAnnotationBaseModel
+    | ITextMarkupAnnotation
+    | IRedactionAnnotation
+    | IMeasureShapeAnnotation
+    | IShapeAnnotation
+    | IStampAnnotation
+    | ILinkAnnotation
+    | IInkAnnotation
+    | IFreeTextAnnotation;
+
+/**
+ * An annotation as held in the viewer's stored annotation collection.
+ * Carries the union of the members the comment panel reads across the
+ * annotation kinds (sticky note, stamp, shape, free text, ink, link, redaction).
+ * @hidden
+ */
+export interface IStoredAnnotation {
+    annotName?: string;
+    annotationId?: string;
+    author?: string;
+    subject?: string;
+    note?: string;
+    notes?: string;
+    modifiedDate?: string;
+    opacity?: number;
+    shapeAnnotationType?: string;
+    state?: string;
+    stateModel?: string;
+    pageNumber?: number;
+    pageIndex?: number;
+    randomId?: string;
+    id?: string;
+    rect?: IRect;
+    bounds?: IStickyBounds & { x?: number; y?: number };
+    dynamicText?: string;
+    labelContent?: string;
+    enableShapeLabel?: boolean;
+    enableInkHighlight?: boolean;
+    fontFamily?: string;
+    fontColor?: string;
+    font?: string;
+    textAlign?: string;
+    fontSize?: number;
+    thickness?: number;
+    vertexPoints?: object;
+    calloutLines?: object;
+    measureType?: string;
+    calibrate?: object;
+    isLock?: boolean;
+    isReadonly?: boolean;
+    isCommentLock?: boolean;
+    isPrint?: boolean;
+    status?: string;
+    comments?: PdfComment[];
+    annotationSettings?: AnnotationSettingsModel;
+    annotationSelectorSettings?: AnnotationSelectorSettingsModel;
+    review?: PdfReview;
+    customData?: object;
+    allowedInteractions?: AllowedInteraction | AllowedInteraction[];
+}
+
+/**
+ * The public surface of the EJ2 InPlaceEditor that the comment panel
+ * reads and writes. `valueEle` and `prevValue` are private on the component
+ * but are part of the contract this module relies on.
+ * @hidden
+ */
+export interface ICommentEditor {
+    element: HTMLElement;
+    value: string | number | boolean;
+    valueEle: HTMLElement;
+    prevValue?: string;
+    enableEditMode?: boolean;
+    actionSuccess?: (args: ICommentEditor) => void;
+    appendTo(target: HTMLElement | string): void;
+    created?: () => void;
+    beginEdit?: () => void;
+    dataBind?(): void;
+    pdfViewerCommentsReadOnlyGuard?(): boolean;
+    disabled?: boolean;
+    cancel?: boolean
+}
+
+/**
+ * Settings payload forwarded to the `annotationAdd` event.
+ * @hidden
+ */
+export interface IAnnotationAddSettings {
+    opacity?: number;
+    borderColor?: string;
+    borderWidth?: number;
+    author?: string;
+    subject?: string;
+    modifiedDate?: string;
+    fillColor?: string;
+    fontSize?: number;
+    width?: number;
+    height?: number;
+    fontColor?: string;
+    fontFamily?: string;
+    defaultText?: string;
+    fontStyle?: string;
+    textAlignment?: string;
+}
+
+/**
+ * A single annotation entry as delivered by the comment service.
+ * Carries the server (PascalCase) property names.
+ * @hidden
+ */
+export interface IAnnotationCommentEntry {
+    AnnotName?: string;
+    AnnotationType?: string;
+    ShapeAnnotationType?: string;
+    AnnotType?: string;
+    Author?: string;
+    ModifiedDate?: string;
+    Subject?: string;
+    Note?: string;
+    Text?: string;
+    MarkupText?: string;
+    Name?: string;
+    State?: string;
+    StateModel?: string;
+    IsCommentLock?: boolean;
+    IsPrint?: boolean;
+    Opacity?: number;
+    Comments?: IAnnotationCommentEntry[];
+    customData?: object;
+}
+
+/**
+ * The sticky-note payload as exchanged with the viewer.
+ * Combines the server (PascalCase) property names used by the comment
+ * service with the normalised (camelCase) names written back by the module.
+ * @hidden
+ */
+export interface IStickyNotePayload extends IAnnotationCommentEntry, IAnnotationAppearanceContract {
+    annotationId?: string;
+    state?: string;
+    stateModel?: string;
+    review?: PdfReview;
+    position?: number;
+    indent?: boolean;
+    dynamicText?: string;
+    comments?: IAnnotationCommentEntry[];
+    annotName?: string;
+    author?: string;
+    subject?: string;
+    modifiedDate?: string;
+    status?: AnnotationStatus;
+    isPrint?: boolean;
+    isCommentLock?: boolean;
+    note?: string;
+    notes?: string;
+    isLock?: boolean;
+    opacity?: number;
+    pageIndex?: number;
+    shapeAnnotationType?: string;
+    annotationSettings?: AnnotationSettingsModel;
+    annotationSelectorSettings?: AnnotationSelectorSettingsModel;
+    id?: string;
+    annotationAddMode?: string;
+    allowedInteractions?: AllowedInteraction | AllowedInteraction[];
+    AllowedInteraction?: AllowedInteraction | AllowedInteraction[];
+    OriginalName?: string;
+    Status?: AnnotationStatus;
+    color?: string;
+    AnnotationIndex?: number;
+    AnnotationSettings?: AnnotationSettingsModel;
+    AnnotationSelectorSettings?: AnnotationSelectorSettingsModel;
+    AnnotType?: string;
+    Bounds?: AnnotBounds;
+    IsLock?: boolean;
+    IsLocked?: boolean;
+    IsPrint?: boolean;
+    IsCommentLock?: boolean;
+    Opacity?: number;
+    State?: string;
+    StateModel?: string;
+    Note?: string;
+    Subject?: string;
+    Author?: string;
+    ModifiedDate?: string;
+    Comments?: IAnnotationCommentEntry[];
+    CustomData?: object;
+    color2?: string;
+    Layer?: string;
+}
+
+/**
+ * Page-level annotation collection as held in `pdfViewerBase.annotationComments`.
+ * Each entry list holds server-shape annotations.
+ * @hidden
+ */
+export interface IAnnotationDocumentCollection {
+    textMarkupAnnotation: IAnnotationCommentEntry[];
+    shapeAnnotation: IAnnotationCommentEntry[];
+    measureShapeAnnotation: IAnnotationCommentEntry[];
+    stampAnnotations: IAnnotationCommentEntry[];
+    stickyNotesAnnotation: IAnnotationCommentEntry[];
+    freeTextAnnotation: IAnnotationCommentEntry[];
+    redactionAnnotation: IAnnotationCommentEntry[];
+    // The signature annotations are held in their own payload, which carries
+    // the members of the runtime signature model together with the
+    // modification date that the comment panel displays.
+    signatureAnnotation?: ISignatureAnnotationPayload[];
+    signatureInkAnnotation?: IAnnotationCommentEntry[];
+    linkAnnotation?: IAnnotationCommentEntry[];
+    annotationOrder?: IAnnotationCommentEntry[];
+}
+/**
+ * The export record of a sticky note annotation: the bounds are written as JSON text.
+ * @hidden
+ */
+type TSerializedPopupAnnotation = TSerializedAnnotation<IPopupAnnotation, 'bounds'>;
+
 /**
  * @hidden
  */
-export interface IPopupAnnotation extends IAnnotation {
-    pathData: string
-    bounds: any;
-    color: any;
-    state: string;
-    stateModel: string
-    pageNumber: number
-    customData: object
-    allowedInteractions: AllowedInteraction
-    isPrint: boolean
-    id?: any
-    hasPdfAppearance?: boolean;
-    templateAppearanceImage?: HTMLImageElement;
-    templateAppearanceId?: string;
-    isAppearanceStale?: boolean;
+export interface IStickyBounds {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    right?: number;
+    bottom?: number;
+    X?: number;
+    Y?: number;
+    Width?: number;
+    Height?: number;
+    Left?: number;
+    Top?: number;
+    Right?: number;
+    Bottom?: number;
 }
 
 /**
  * @hidden
  */
-export interface ICommentsCollection {
+export interface IPopupAnnotation extends IAnnotationItem {
+    pathData: string
+    bounds: IStickyBounds;
+    color: string;
+    state: string;
+    stateModel: string
+    pageNumber: number
+    id?: string
+    hasPdfAppearance?: boolean;
+    templateAppearanceImage?: HTMLImageElement;
+    templateAppearanceId?: string;
+    isAppearanceStale?: boolean;
+    layer?: string;
+}
+
+/**
+ * Represents a comment associated with an annotation.
+ */
+export interface PdfComment {
     author: string
     modifiedDate: string
     annotName: string
@@ -43,8 +320,8 @@ export interface ICommentsCollection {
     note: string
     state: string
     stateModel: string
-    comments: ICommentsCollection[]
-    review: IReviewCollection
+    comments: PdfComment[]
+    review: PdfReview
     shapeAnnotationType: string
     position?: number
     isLock: boolean
@@ -53,14 +330,22 @@ export interface ICommentsCollection {
 }
 
 /**
- * @hidden
+ * Represents the review information associated with an annotation.
  */
-export interface IReviewCollection {
+export interface PdfReview {
     author: string
     state: string
     stateModel: string
     modifiedDate: string
-    annotId?: string
+    annotationId?: string
+}
+
+export interface ICommentPanelPageState {
+    generation: number;
+    status: 'idle' | 'rendering' | 'rendered';
+    renderedCount: number;
+    timerHandle: number | ReturnType<typeof setTimeout>;
+    navigationTargetId?: string;
 }
 
 /**
@@ -83,7 +368,7 @@ export class StickyNotesAnnotation {
     private isNewcommentAdded: boolean;
     private isCreateContextMenu: boolean = false;
     private commentsRequestHandler: AjaxHandler;
-    private selectAnnotationObj: any;
+    private selectAnnotationObj: { id: string; annotType: string; pageNumber: number };
     /**
      * @private
      */
@@ -124,15 +409,8 @@ export class StickyNotesAnnotation {
      */
     public textFromCommentPanel: boolean = false;
     private commentPanelRenderVersion: number = 0;
-    private commentPanelPageState: {
-        [pageIndex: number]: {
-            generation: number;
-            status: 'idle' | 'rendering' | 'rendered';
-            renderedCount: number;
-            timerHandle: any;
-        }
-    } = {};
-    private commentPanelPendingPages: { [pageIndex: number]: any[] } = {};
+    private commentPanelPageState: { [pageIndex: number]: ICommentPanelPageState } = {};
+    private commentPanelPendingPages: { [pageIndex: number]: IAnnotationCommentEntry[] } = {};
     private currentDocumentTotalAnnotations: number = 0;
     private commentPanelLazyRenderThreshold: number = 1000;
 
@@ -147,28 +425,28 @@ export class StickyNotesAnnotation {
     }
 
     /**
-     * @param {any} stickyAnnotations - It describes about the sticky annotations
+     * @param {IStickyNotePayload[]} stickyAnnotations - It describes about the sticky annotations
      * @param {number} pageNumber - It describes about the page number
-     * @param {any} canvas - It describes about the canvas
+     * @param {HTMLElement} canvas - It describes about the canvas
      * @param {boolean} isImport - It describes about the isImport
      * @param {boolean} isLastAnnot - It describes about the isLastAnnot
      * @private
      * @returns {void}
      */
-    public renderStickyNotesAnnotations(stickyAnnotations: any, pageNumber: number, canvas?: any, isImport?: boolean,
-                                        isLastAnnot?: boolean): void {
+    public renderStickyNotesAnnotations(stickyAnnotations: IStickyNotePayload[], pageNumber: number, canvas?: HTMLElement,
+                                        isImport?: boolean, isLastAnnot?: boolean): void {
         if (stickyAnnotations) {
             if (stickyAnnotations.length > 0) {
                 for (let i: number = 0; i < stickyAnnotations.length; i++) {
-                    const annotation: any = stickyAnnotations[parseInt(i.toString(), 10)];
+                    const annotation: IStickyNotePayload = stickyAnnotations[parseInt(i.toString(), 10)];
                     let isAdded: boolean = false;
-                    const pageAnnotations: any = this.getAnnotations(pageNumber, null, 'sticky');
+                    const pageAnnotations: IAnnotationItem[] = this.getAnnotations(pageNumber, null, 'sticky');
                     if (pageAnnotations !== null) {
                         for (let k: number = 0; k < pageAnnotations.length; k++) {
                             const annotationName: string = annotation.annotName ? annotation.annotName : annotation.AnnotName;
                             const pageAnnotationName: string = pageAnnotations[parseInt(k.toString(), 10)].annotName ?
                                 pageAnnotations[parseInt(k.toString(), 10)].annotName :
-                                pageAnnotations[parseInt(k.toString(), 10)].AnnotName;
+                                (pageAnnotations[parseInt(k.toString(), 10)] as IStickyNotePayload).AnnotName;
                             if (pageAnnotationName && annotationName && pageAnnotationName === annotationName) {
                                 isAdded = true;
                                 break;
@@ -179,7 +457,7 @@ export class StickyNotesAnnotation {
                         annotation.annotationAddMode =
                          this.pdfViewer.annotationModule.findAnnotationMode(annotation, pageNumber, annotation.AnnotType);
                         let annotationObject: IPopupAnnotation = null;
-                        const position: any = annotation.Bounds;
+                        const position: AnnotBounds = annotation.Bounds;
                         const author: string = annotation.Author;
                         annotation.AnnotationSettings = annotation.AnnotationSettings ?
                             annotation.AnnotationSettings : this.pdfViewer.annotationModule.updateAnnotationSettings(annotation);
@@ -189,7 +467,7 @@ export class StickyNotesAnnotation {
                         if (annotation.annotationAddMode === 'Imported Annotation') {
                             isPrint = annotation.IsPrint;
                         } else {
-                            isPrint = annotation.AnnotationSettings.isPrint;
+                            isPrint = (annotation.AnnotationSettings as AnnotationSettingsModel).isPrint;
                         }
                         if (annotation.IsLock || annotation.IsLocked) {
                             annotation.AnnotationSettings.isLock = annotation.IsLock ? annotation.IsLock : annotation.IsLocked;
@@ -215,7 +493,7 @@ export class StickyNotesAnnotation {
                             hasPdfAppearance: annotation.hasPdfAppearance,
                             templateAppearanceImage: annotation.templateAppearanceImage,
                             templateAppearanceId: annotation.templateAppearanceId,
-                            isAppearanceStale: annotation.isAppearanceStale
+                            isAppearanceStale: annotation.isAppearanceStale, layer: annotation.Layer
                         };
                         annotation.AnnotationSelectorSettings = annotation.AnnotationSelectorSettings ?
                             annotation.AnnotationSelectorSettings : this.pdfViewer.annotationSelectorSettings;
@@ -231,12 +509,12 @@ export class StickyNotesAnnotation {
                             hasPdfAppearance: annotationObject.hasPdfAppearance,
                             templateAppearanceImage: annotationObject.templateAppearanceImage,
                             templateAppearanceId: annotationObject.templateAppearanceId,
-                            isAppearanceStale: annotationObject.isAppearanceStale
+                            isAppearanceStale: annotationObject.isAppearanceStale, layer: annotationObject.layer
                         };
                         if (canvas) {
                             this.drawStickyNotes(position.Left, position.Top, position.Width, position.Height, pageNumber, annot, canvas);
                         } else {
-                            const previousAnnot: any = (this.pdfViewer.nameTable as any)[annot.id];
+                            const previousAnnot: PdfAnnotationBaseModel  = this.pdfViewer.nameTable[annot.id];
                             const addedAnnot: PdfAnnotationBaseModel = this.pdfViewer.add(annot as PdfAnnotationBase);
                             if (isImport) {
                                 this.pdfViewer.annotationModule.skipAppearanceForImport(annotationObject.annotName);
@@ -267,12 +545,12 @@ export class StickyNotesAnnotation {
                         }
                         if (this.isAddAnnotationProgramatically)
                         {
-                            const settings: any = {
+                            const settings: IAnnotationAddSettings = {
                                 opacity: annot.opacity, borderColor: annot.strokeColor, borderWidth: annot.thickness,
                                 author: annotation.author, subject: annotation.subject, modifiedDate: annotation.modifiedDate,
                                 fillColor: annot.fillColor, fontSize: annot.fontSize, width: annot.bounds.width,
                                 height: annot.bounds.height, fontColor: annot.fontColor, fontFamily: annot.fontFamily,
-                                defaultText: annot.dynamicText, fontStyle: annot.font, textAlignment: annot.textAlign
+                                defaultText: annot.dynamicText, fontStyle: annot.font as string, textAlignment: annot.textAlign
                             };
                             this.pdfViewer.fireAnnotationAdd(annot.pageIndex, annot.annotName, 'StickyNotes', annot.bounds, settings);
                         }
@@ -283,11 +561,11 @@ export class StickyNotesAnnotation {
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {IStickyNotePayload} annotation - It describes about the annotation
      * @private
-     * @returns {any} - any
+     * @returns {AnnotationSelectorSettingsModel} - AnnotationSelectorSettingsModel
      */
-    public getSettings(annotation: any): any {
+    public getSettings(annotation: IStickyNotePayload): AnnotationSelectorSettingsModel {
         let selector: AnnotationSelectorSettingsModel = this.pdfViewer.annotationSelectorSettings;
         if (annotation.AnnotationSelectorSettings) {
             selector = typeof(annotation.AnnotationSelectorSettings) === 'string' ? JSON.parse(annotation.AnnotationSelectorSettings) : annotation.AnnotationSelectorSettings;
@@ -303,19 +581,17 @@ export class StickyNotesAnnotation {
      * @param {number} width - It describes about the width
      * @param {number} height - It describes about the height
      * @param {number} pageIndex - It describes about the page index
-     * @param {any} annotation - It describes about the annotation
-     * @param {any} canvas - It describes about the canvas
-     * @param {any} isNeedToRender - It describes about the isNeedToRender
+     * @param {PdfAnnotationBaseModel} annotation - It describes about the annotation
+     * @param {HTMLElement} canvas - It describes about the canvas
+     * @param {boolean} isNeedToRender - It describes about the isNeedToRender
      * @private
      * @returns {void}
      */
-    public drawStickyNotes(X: number, Y: number, width: number, height: number, pageIndex: number, annotation: any, canvas?: any,
-                           isNeedToRender?: boolean): void {
+    public drawStickyNotes(X: number, Y: number, width: number, height: number, pageIndex: number, annotation: PdfAnnotationBaseModel,
+                           canvas?: HTMLElement, isNeedToRender?: boolean): void {
         let annot: PdfAnnotationBaseModel;
         let annotationObject: IPopupAnnotation = null;
         const image: HTMLImageElement = new Image();
-        // eslint-disable-next-line
-        const proxy: any = this;
         image.onload = (): void => {
             let commentsDivid: string;
             let annotationName: string;
@@ -326,29 +602,29 @@ export class StickyNotesAnnotation {
                 author = 'Guest';
             }
             const subject: string = (this.pdfViewer.annotationSettings.subject !== '' && !isNullOrUndefined(this.pdfViewer.annotationSettings.subject)) ? this.pdfViewer.annotationSettings.subject : this.pdfViewer.stickyNotesSettings.subject ? this.pdfViewer.stickyNotesSettings.subject : 'Sticky Note';
-            const annotationSettings: any = this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.stickyNotesSettings);
+            const annotationSettings: AnnotationSettingsModel =
+                this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.stickyNotesSettings);
             let annotOpacity: number;
             if (annotation) {
                 annotOpacity = (!isNullOrUndefined(annotation.opacity) && annotation.opacity >= 0 && annotation.opacity <= 1) ?
                     annotation.opacity : 1;
                 annot = {
-                    author: annotation.author, modifiedDate: annotation.modifiedDate, annotName: annotation.annotName, annotationSettings: annotation.annotationSettings && annotation.annotationSettings !== '' ? annotation.annotationSettings : annotationSettings,
+                    author: annotation.author, modifiedDate: annotation.modifiedDate, annotName: annotation.annotName, annotationSettings: annotation.annotationSettings && String(annotation.annotationSettings) !== '' ? annotation.annotationSettings : annotationSettings,
                     data: image.src, bounds: { x: X, y: Y, width: width, height: height }, subject: annotation.subject,
                     notes: annotation.notes, opacity: annotOpacity, id: annotation.annotName, shapeAnnotationType: 'StickyNotes', strokeColor: 'transparent', stampStrokeColor: '', pageIndex: annotation.pageIndex, isPrint: annotation.isPrint
                 };
             } else {
                 annotationName = this.pdfViewer.annotation.createGUID();
-                if (!this.pdfViewer.readOnlySettings.comments) {
-                    commentsDivid = proxy.addComments('sticky', pageIndex + 1);
-                }
+                commentsDivid = this.addComments('sticky', pageIndex + 1);
                 if (commentsDivid) {
                     const commentElement: HTMLElement = (this.pdfViewer.element as HTMLElement).querySelector('[id="' + commentsDivid + '"]');
                     if (commentElement) {
                         commentElement.id = annotationName;
                     }
                 }
-                const annotationSelectorSettings: any = this.pdfViewer.stickyNotesSettings.annotationSelectorSettings ?
-                    this.pdfViewer.stickyNotesSettings.annotationSelectorSettings : this.pdfViewer.annotationSelectorSettings;
+                const annotationSelectorSettings: AnnotationSelectorSettingsModel =
+                    this.pdfViewer.stickyNotesSettings.annotationSelectorSettings ?
+                        this.pdfViewer.stickyNotesSettings.annotationSelectorSettings : this.pdfViewer.annotationSelectorSettings;
                 const isPrint: boolean = this.pdfViewer.stickyNotesSettings.isPrint;
                 annotOpacity = (!isNullOrUndefined(this.pdfViewer.stickyNotesSettings.opacity) &&
                     this.pdfViewer.stickyNotesSettings.opacity >= 0 &&
@@ -360,38 +636,42 @@ export class StickyNotesAnnotation {
                 };
                 const isLock: boolean = this.pdfViewer.stickyNotesSettings.isLock ?
                     this.pdfViewer.stickyNotesSettings.isLock : this.pdfViewer.annotationSettings.isLock;
-                const allowedInteractions: any = this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
+                const allowedInteractions: AllowedInteraction | AllowedInteraction[] =
+                    this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
                 annotationObject = {
                     author: author, allowedInteractions: allowedInteractions, modifiedDate: this.getDateAndTime(), subject: subject, shapeAnnotationType: 'sticky', pageNumber: pageIndex,
                     note: '', opacity: annotOpacity, pathData: '', state: '', stateModel: '', color: 'rgba(255,255,0)', comments: [], annotName: annotationName,
                     bounds: { left: X, top: Y, width: width, height: height }, review: { state: '', stateModel: '', modifiedDate: '', author: author },
                     annotationSelectorSettings: annotationSelectorSettings,
-                    customData: this.pdfViewer.annotationModule.getData('sticky'), annotationSettings: { isLock: isLock }, isPrint: isPrint, isCommentLock: false, status: AnnotationStatus.NewlyAdded
+                    customData: this.pdfViewer.annotationModule.getData('sticky'), annotationSettings: { isLock: isLock }, isPrint: isPrint, isCommentLock: false, status: AnnotationStatus.NewlyAdded,
+                    layer: ''
                 };
             }
             if (!annotation) {
-                proxy.pdfViewer.annotation.addAction(pageIndex, null, annot as PdfAnnotationBase, 'Addition', '', annot as PdfAnnotationBase, annot);
-                proxy.pdfViewer.add(annot as PdfAnnotationBase);
-                proxy.pdfViewer.annotationModule.storeAnnotations(pageIndex, annotationObject, '_annotations_sticky');
+                this.pdfViewer.annotation.addAction(pageIndex, null, annot as PdfAnnotationBase, 'Addition', '', annot as PdfAnnotationBase, annot);
+                this.pdfViewer.add(annot as PdfAnnotationBase);
+                this.pdfViewer.annotationModule.storeAnnotations(pageIndex, annotationObject, '_annotations_sticky');
             }
-            if (proxy.pdfViewerBase.isAddComment) {
-                const bounds: any = { left: annot.bounds.x, top: annot.bounds.y, width: annot.bounds.width, height: annot.bounds.height };
+            if (this.pdfViewerBase.isAddComment) {
+                const bounds: IStickyBounds = { left: annot.bounds.x, top: annot.bounds.y, width: annot.bounds.width,
+                    height: annot.bounds.height };
                 this.pdfViewerBase.updateDocumentEditedProperty(true);
-                const settings: any = { opacity: annot.opacity, author: author, modifiedDate: annot.modifiedDate, subject: subject };
+                const settings: IAnnotationAddSettings = { opacity: annot.opacity,
+                    author: author, modifiedDate: annot.modifiedDate, subject: subject };
                 this.pdfViewer.fireAnnotationAdd(annot.pageIndex, annot.annotName, 'StickyNotes', bounds, settings);
             }
             if (canvas) {
-                proxy.pdfViewer.renderDrawing(canvas as any, pageIndex);
+                this.pdfViewer.renderDrawing(canvas as HTMLCanvasElement, pageIndex);
             } else {
                 if (isNullOrUndefined(isNeedToRender) || isNeedToRender) {
-                    const canvass: any = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', pageIndex);
-                    proxy.pdfViewer.renderDrawing(canvass as any, pageIndex);
+                    const canvass: HTMLCanvasElement = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', pageIndex) as HTMLCanvasElement;
+                    this.pdfViewer.renderDrawing(canvass as HTMLCanvasElement, pageIndex);
                 }
             }
             if (Browser.isDevice) {
-                proxy.pdfViewer.select([annot.id], annot.annotationSelectorSettings);
+                this.pdfViewer.select([annot.id], annot.annotationSelectorSettings);
             }
-            proxy.pdfViewerBase.isAddComment = false;
+            this.pdfViewerBase.isAddComment = false;
         };
         image.src = this.setImageSource();
     }
@@ -426,7 +706,7 @@ export class StickyNotesAnnotation {
             jsonObject = { pageStartIndex: pageLimit.toString(), pageEndIndex: pageCount.toString(), hashId: this.pdfViewerBase.hashId, action: 'RenderAnnotationComments', elementId: this.pdfViewer.element.id, uniqueId: proxy.pdfViewerBase.documentId };
         }
         if (this.pdfViewerBase.jsonDocumentId) {
-            (jsonObject as any).documentId = this.pdfViewerBase.jsonDocumentId;
+            (jsonObject as { documentId?: string }).documentId = this.pdfViewerBase.jsonDocumentId;
         }
         const url: string = this.pdfViewer.serviceUrl + '/' + this.pdfViewer.serverActionSettings.renderComments;
         proxy.commentsRequestHandler = new AjaxHandler(proxy.pdfViewer);
@@ -434,53 +714,57 @@ export class StickyNotesAnnotation {
         proxy.commentsRequestHandler.mode = true;
         proxy.commentsRequestHandler.responseType = 'text';
         if (this.pdfViewerBase.clientSideRendering){
-            const data : any = this.pdfViewer.pdfRendererModule.getAnnotationComments(jsonObject);
+            const data : IAnnotationCommentsResponse =
+                this.pdfViewer.pdfRendererModule.getAnnotationComments(jsonObject) as IAnnotationCommentsResponse;
             this.renderCommentsOnSuccess(data, proxy);
         }
         else{
             this.pdfViewerBase.requestCollection.push(this.commentsRequestHandler);
             proxy.commentsRequestHandler.send(jsonObject);
-            proxy.commentsRequestHandler.onSuccess = function (result: any): void {
-                let data: any = result.data;
-                const redirect: boolean = (proxy as any).pdfViewerBase.checkRedirection(data);
+            proxy.commentsRequestHandler.onSuccess = function (result: { data: IAnnotationCommentsResponse | string }): void {
+                // The service answers with the response object or with its JSON text.
+                let data: IAnnotationCommentsResponse | string = result.data;
+                const redirect: boolean = proxy.pdfViewerBase.checkRedirection(data);
                 if (!redirect) {
                     if (data) {
                         if (typeof data !== 'object') {
                             try {
-                                data = JSON.parse(data);
+                                data = JSON.parse(String(data));
                                 if (typeof data !== 'object') {
-                                    data = JSON.parse(data);
+                                    data = JSON.parse(String(data));
                                 }
                                 if (typeof data !== 'object') {
-                                    proxy.pdfViewerBase.onControlError(500, data, this.pdfViewer.serverActionSettings.renderComments);
+                                    proxy.pdfViewerBase.onControlError(500, data as string,
+                                                                       this.pdfViewer.serverActionSettings.renderComments);
                                     data = null;
                                 }
                             } catch (error) {
-                                proxy.pdfViewerBase.onControlError(500, data, this.pdfViewer.serverActionSettings.renderComments);
+                                proxy.pdfViewerBase.onControlError(500, data as string, this.pdfViewer.serverActionSettings.renderComments);
                                 data = null;
                             }
                         }
-                        proxy.renderCommentsOnSuccess(data, proxy);
+                        proxy.renderCommentsOnSuccess(data as IAnnotationCommentsResponse, proxy);
                     }
                 }
             };
-            proxy.commentsRequestHandler.onFailure = function (result: any): void {
+            proxy.commentsRequestHandler.onFailure = function (result: { status: number; statusText: string }): void {
                 this.pdfViewer.fireAjaxRequestFailed(result.status, result.statusText);
             };
-            proxy.commentsRequestHandler.onError = function (result: any): void {
+            proxy.commentsRequestHandler.onError = function (result: { status: number; statusText: string }): void {
                 proxy.pdfViewer.fireAjaxRequestFailed(result.status, result.statusText,
                                                       proxy.pdfViewer.serverActionSettings.renderComments);
             };
         }
     }
 
-    private renderCommentsOnSuccess(data: any, proxy: StickyNotesAnnotation): void {
+    private renderCommentsOnSuccess(data: IAnnotationCommentsResponse, proxy: StickyNotesAnnotation): void {
         if (data) {
             let isInitialRender: boolean = false;
+            const annotationDetails: IAnnotationDocumentCollection[] = data.annotationDetails as IAnnotationDocumentCollection[];
             if (proxy.pdfViewerBase.annotationComments) {
-                proxy.pdfViewerBase.annotationComments = data.annotationDetails;
+                proxy.pdfViewerBase.annotationComments = annotationDetails;
             } else {
-                proxy.pdfViewerBase.annotationComments = data.annotationDetails;
+                proxy.pdfViewerBase.annotationComments = annotationDetails;
                 isInitialRender = true;
             }
             if (data.annotationDetails && data.uniqueId === proxy.pdfViewerBase.documentId) {
@@ -491,7 +775,7 @@ export class StickyNotesAnnotation {
                 const endPageIndex: number = data.endPageIndex;
                 if (data.annotationDetails && !isNullOrUndefined(startPageIndex) && !isNullOrUndefined(endPageIndex)) {
                     for (let k: number = startPageIndex; k < endPageIndex; k++) {
-                        const pageDetail: any = data.annotationDetails[parseInt(k.toString(), 10)];
+                        const pageDetail: IAnnotationDocumentCollection = data.annotationDetails[parseInt(k.toString(), 10)];
                         if (pageDetail && pageDetail.annotationOrder) {
                             batchAnnotationCount += pageDetail.annotationOrder.length;
                             if (batchAnnotationCount >= 1000) {
@@ -501,19 +785,20 @@ export class StickyNotesAnnotation {
                     }
                 }
                 proxy.currentDocumentTotalAnnotations += batchAnnotationCount;
-                let annotationCollections: any;
+                let annotationCollections: IAnnotationDocumentCollection[];
                 if (proxy.pdfViewerBase.documentAnnotationCollections) {
                     annotationCollections = proxy.updateAnnotationsInDocumentCollections(proxy.pdfViewerBase.annotationComments,
                                                                                          proxy.pdfViewerBase.documentAnnotationCollections);
                 } else {
-                    const newCollection: any = proxy.pdfViewerBase.createAnnotationsCollection();
+                    const newCollection: IAnnotationDocumentCollection[] =
+                        proxy.pdfViewerBase.createAnnotationsCollection();
                     annotationCollections = proxy.updateAnnotationsInDocumentCollections(proxy.pdfViewerBase.annotationComments,
                                                                                          newCollection);
                 }
                 proxy.pdfViewerBase.annotationComments = annotationCollections;
                 proxy.pdfViewerBase.documentAnnotationCollections = annotationCollections;
                 for (let i: number = data.startPageIndex; i < data.endPageIndex; i++) {
-                    const newData: any = data.annotationDetails[parseInt(i.toString(), 10)];
+                    const newData: IAnnotationDocumentCollection = data.annotationDetails[parseInt(i.toString(), 10)];
                     proxy.pdfViewerBase.updateModifiedDateToLocalDate(newData, 'annotationOrder');
                     proxy.pdfViewerBase.updateModifiedDateToLocalDate(newData, 'freeTextAnnotation');
                     proxy.pdfViewerBase.updateModifiedDateToLocalDate(newData, 'measureShapeAnnotation');
@@ -539,12 +824,14 @@ export class StickyNotesAnnotation {
     }
 
     /**
-     * @param {any} excistingAnnotation - It describes about the existing annotation
-     * @param {any} newAnnotation - It describes about the new annotation
+     * @param {IAnnotationDocumentCollection[]} excistingAnnotation - It describes about the existing annotation
+     * @param {IAnnotationDocumentCollection[]} newAnnotation - It describes about the new annotation
      * @private
-     * @returns {any} - any
+     * @returns {IAnnotationDocumentCollection[]} - AnnotationDocumentCollection
      */
-    public updateAnnotationsInDocumentCollections(excistingAnnotation: any, newAnnotation: any): any {
+    public updateAnnotationsInDocumentCollections(excistingAnnotation: IAnnotationDocumentCollection[] | IAnnotationCollection[],
+                                                  newAnnotation: IAnnotationDocumentCollection[] |
+                                                  IAnnotationCollection[]): IAnnotationDocumentCollection[] {
         for (let i: number = 0; i < this.pdfViewerBase.pageCount; i++) {
             if (excistingAnnotation[parseInt(i.toString(), 10)] && newAnnotation[parseInt(i.toString(), 10)]) {
                 if (excistingAnnotation[parseInt(i.toString(), 10)].textMarkupAnnotation &&
@@ -642,14 +929,18 @@ export class StickyNotesAnnotation {
         return newAnnotation;
     }
 
-    private updateDocumentAnnotationCollections(excistingAnnotation: any, newAnnotation: any): void {
+    private updateDocumentAnnotationCollections(excistingAnnotation: IAnnotationCommentEntry,
+                                                newAnnotation: IAnnotationCommentEntry[] | object[]): void {
         if (newAnnotation.length === 0) {
             newAnnotation.push(excistingAnnotation);
         } else {
             let isAdded: boolean = false;
             for (let i: number = 0; i < newAnnotation.length; i++) {
-                if ((excistingAnnotation.AnnotName && newAnnotation[parseInt(i.toString(), 10)].AnnotName) &&
-                 (excistingAnnotation.AnnotName === newAnnotation[parseInt(i.toString(), 10)].AnnotName)) {
+                // The collection entries are the stored annotations, so the
+                // annotation name is read from the stored member.
+                const newAnnotationName: string = (newAnnotation[parseInt(i.toString(), 10)] as IAnnotationCommentEntry).AnnotName;
+                if ((excistingAnnotation.AnnotName && newAnnotationName) &&
+                 (excistingAnnotation.AnnotName === newAnnotationName)) {
                     isAdded = true;
                     break;
                 }
@@ -660,13 +951,15 @@ export class StickyNotesAnnotation {
         }
     }
 
-    private renderAnnotationCollections(pageAnnotations: any, pageNumber: any, isInitialRender: boolean): void {
-        const pageCollections: any = [];
-        const collection: any = pageAnnotations.annotationOrder;
-        const renderAnnot: boolean = !isInitialRender && !this.pdfViewerBase.clientSideRendering && pageCollections;
+    private renderAnnotationCollections(pageAnnotations: IAnnotationDocumentCollection, pageNumber: number,
+                                        isInitialRender: boolean): void {
+        const pageCollections: IAnnotationCommentEntry[] = [];
+        const collection: IAnnotationCommentEntry[] = pageAnnotations.annotationOrder;
+        let annotation: IAnnotationCommentEntry;
+        const renderAnnot: boolean = !isInitialRender && !this.pdfViewerBase.clientSideRendering && !!pageCollections;
         if (!isNullOrUndefined(collection)) {
             for (let l: number = 0; l < collection.length; l++) {
-                const annotation: any = collection[parseInt(l.toString(), 10)];
+                annotation = collection[parseInt(l.toString(), 10)];
                 const type: any = annotation.AnnotType ? annotation.AnnotType : annotation.AnnotationType;
                 if (this.pdfViewer.dateTimeFormat) {
                     annotation.ModifiedDate =
@@ -678,14 +971,16 @@ export class StickyNotesAnnotation {
                     if (!isNullOrUndefined(this.pdfViewer.annotationModule) &&
                      (!isNullOrUndefined(this.pdfViewer.annotationModule.textMarkupAnnotationModule))) {
                         this.updateCollections(this.pdfViewer.annotationModule.textMarkupAnnotationModule.
-                            updateTextMarkupAnnotationCollections(annotation, pageNumber), false, true);
+                            updateTextMarkupAnnotationCollections(annotation as IImportedTextMarkupPayload, pageNumber),
+                                               false, true);
                     }
                     break;
                 case 'shape_measure':
                     if (!isNullOrUndefined(this.pdfViewer.annotationModule) &&
                      (!isNullOrUndefined(this.pdfViewer.annotationModule.measureAnnotationModule))) {
                         this.updateCollections(this.pdfViewer.annotationModule.measureAnnotationModule.
-                            updateMeasureAnnotationCollections(annotation, pageNumber), false, true);
+                            updateMeasureAnnotationCollections(annotation as MeasureShapeAnnotationBase, pageNumber),
+                                               false, true);
                     }
                     break;
                 case 'redaction':
@@ -694,45 +989,47 @@ export class StickyNotesAnnotation {
                     if (pageAnnotations.redactionAnnotation && pageAnnotations.redactionAnnotation.length !== 0 &&
                         this.pdfViewer.annotationModule && this.pdfViewer.annotationModule.redactionAnnotationModule) {
                         this.updateCollections(this.pdfViewer.annotationModule.redactionAnnotationModule
-                            .updateRedactionAnnotationCollections(annotation, pageNumber), false, true);
+                            .updateRedactionAnnotationCollections(annotation as RedactionAnnotationBase, pageNumber),
+                                               false, true);
                     }
                     break;
                 case 'shape':
                     if (!isNullOrUndefined(this.pdfViewer.annotationModule) &&
                      (!isNullOrUndefined(this.pdfViewer.annotationModule.shapeAnnotationModule))) {
                         this.updateCollections(this.pdfViewer.annotationModule.shapeAnnotationModule.
-                            updateShapeAnnotationCollections(annotation, pageNumber), false, true);
+                            updateShapeAnnotationCollections(annotation as MeasureShapeAnnotationBase, pageNumber), false, true);
                     }
                     break;
                 case 'link':
                     if (!isNullOrUndefined(this.pdfViewer.annotationModule) &&
                      (!isNullOrUndefined(this.pdfViewer.annotationModule.PdfLinkAnnotationModule))) {
                         this.updateCollections(this.pdfViewer.annotationModule.PdfLinkAnnotationModule.
-                            updateLinkAnnotationCollections(annotation, pageNumber), false, true);
+                            updateLinkAnnotationCollections(annotation as LinkAnnotationBase, pageNumber), false, true);
                     }
                     break;
                 case 'sticky':
-                    this.updateCollections(this.updateStickyNotesAnnotationCollections(annotation, pageNumber), false, true);
+                    this.updateCollections(this.updateStickyNotesAnnotationCollections(annotation,
+                                                                                       pageNumber), false, true);
                     break;
                 case 'stamp':
                     if (!isNullOrUndefined(this.pdfViewer.annotationModule) &&
                      (!isNullOrUndefined(this.pdfViewer.annotationModule.stampAnnotationModule))) {
                         this.updateCollections(this.pdfViewer.annotationModule.stampAnnotationModule.
-                            updateStampAnnotationCollections(annotation, pageNumber), false, true);
+                            updateStampAnnotationCollections(annotation as StampAnnotationBase, pageNumber), false, true);
                     }
                     break;
                 case 'Ink':
                     if (!isNullOrUndefined(this.pdfViewer.annotationModule) &&
                      (!isNullOrUndefined(this.pdfViewer.annotationModule.inkAnnotationModule))) {
                         this.updateCollections(this.pdfViewer.annotationModule.inkAnnotationModule.
-                            updateInkCollections(annotation, pageNumber), false, true);
+                            updateInkCollections(annotation as InkSignatureAnnotation, pageNumber), false, true);
                     }
                     break;
                 case 'Text Box':
                     if (!isNullOrUndefined(this.pdfViewer.annotationModule) &&
                      (!isNullOrUndefined(this.pdfViewer.annotationModule.freeTextAnnotationModule))) {
                         this.updateCollections(this.pdfViewer.annotationModule.freeTextAnnotationModule.
-                            updateFreeTextAnnotationCollections(annotation, pageNumber), false, true);
+                            updateFreeTextAnnotationCollections(annotation as FreeTextAnnotationBase, pageNumber), false, true);
                     }
                     break;
                 default:
@@ -752,7 +1049,7 @@ export class StickyNotesAnnotation {
             }
         }
         if (this.pdfViewer.toolbarModule) {
-            this.renderAnnotationComments(pageCollections, pageNumber);
+            this.renderAnnotationComments(pageCollections, pageNumber, annotation && (annotation as ShapeAnnotationBase).IsCloudShape);
         }
         if (isInitialRender || renderAnnot) {
             this.pdfViewer.viewerBase.isInitialLoad = true;
@@ -766,42 +1063,50 @@ export class StickyNotesAnnotation {
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {Annotation} annotation - It describes about the annotation
      * @param {boolean} isSignature - It describes about the issignature
-     * @param {boolean} isInitialAnnotationLoad - It describes about the initial annotation load.
+     *  @param {boolean} isInitialAnnotationLoad - It describes about the initial annotation load.
      * @private
      * @returns {void}
      */
-    public updateCollections(annotation: any, isSignature?: boolean, isInitialAnnotationLoad?: boolean): void {
+    public updateCollections(annotation: IAnnotationItem | PdfSignAnnotation | PdfAnnotationBaseModel,
+                             isSignature?: boolean, isInitialAnnotationLoad?: boolean): void {
         if (!annotation) {
             return;
         }
         if (isInitialAnnotationLoad && annotation) {
             if (isSignature) {
-                this.pdfViewer.signatureCollection.push(annotation);
+                this.pdfViewer.signatures.push(annotation as PdfSignAnnotation);
             } else {
-                this.pdfViewer.annotationCollection.push(annotation);
+                this.pdfViewer.annotations.push(annotation as IAnnotationItem);
             }
             return;
         }
         let isAdded: boolean = false;
-        let collections: any;
+        let collections: IAnnotationItem[] | PdfSignAnnotation[];
         if (isSignature) {
-            collections = this.pdfViewer.signatureCollection;
+            collections = this.pdfViewer.signatures;
         } else {
-            collections = this.pdfViewer.annotationCollection;
+            collections = this.pdfViewer.annotations;
         }
         if (collections && annotation) {
             for (let i: number = 0; i < collections.length; i++) {
                 if (isSignature) {
-                    if (collections[parseInt(i.toString(), 10)].signatureName === annotation.signatureName &&
-                        collections[parseInt(i.toString(), 10)].pageNumber === annotation.pageIndex) {
+                    if ((collections[parseInt(i.toString(), 10)] as PdfSignAnnotation).signatureName ===
+                        (annotation as PdfSignAnnotation).signatureName &&
+                        (collections[parseInt(i.toString(), 10)] as PdfSignAnnotation).pageNumber ===
+                            (annotation as PdfSignAnnotation).pageIndex) {
                         isAdded = true;
                         break;
                     }
-                } else {
-                    if (collections[parseInt(i.toString(), 10)].annotationId === annotation.annotationId &&
-                        collections[parseInt(i.toString(), 10)].pageNumber === annotation.pageNumber) {
+                }
+                else {
+                    type TPageNumberAnnotation = IMeasureShapeAnnotation | ILinkAnnotation | IRedactionAnnotation |
+                    IShapeAnnotation | IStampAnnotation | IPopupAnnotation | ITextMarkupAnnotation;
+                    const collectionAnnotation: IAnnotationItem = collections[parseInt(i.toString(), 10)] as IAnnotationItem;
+                    if (collectionAnnotation.annotationId === (annotation as IAnnotationItem).annotationId &&
+                        (collectionAnnotation as TPageNumberAnnotation).pageNumber ===
+                        (annotation as TPageNumberAnnotation).pageNumber) {
                         isAdded = true;
                         break;
                     }
@@ -810,31 +1115,31 @@ export class StickyNotesAnnotation {
         }
         if (!isAdded && annotation) {
             if (isSignature) {
-                this.pdfViewer.signatureCollection.push(annotation);
+                this.pdfViewer.signatures.push(annotation as PdfSignAnnotation);
             } else {
-                this.pdfViewer.annotationCollection.push(annotation);
+                this.pdfViewer.annotations.push(annotation as IAnnotationItem);
             }
         }
 
     }
 
     /**
-     * @param {any} data - It describes about the data
+     * @param {IAnnotationCommentEntry[]} data - It describes about the data
      * @param {number} pageIndex - It describes about the page index
+     * @param {boolean} isCloudShape - It describes about the isCloudShape
      * @private
      * @returns {void}
      */
-    public renderAnnotationComments(data: any, pageIndex: number): void {
+    public renderAnnotationComments(data: IAnnotationCommentEntry[], pageIndex: number, isCloudShape?: boolean): void {
         pageIndex = pageIndex + 1;
         if (data) {
             if (data.length !== 0) {
                 const hasNonLinkAnnotation: boolean = data.some(
-                    (item: any) => item.ShapeAnnotationType !== 'Link');
+                    (item: IAnnotationCommentEntry) => item.ShapeAnnotationType !== 'Link');
                 if (!(data.length === 1 && (data[0].AnnotationType === 'Signature' || data[0].AnnotationType === 'signature')) && hasNonLinkAnnotation) {
                     this.createPageAccordion(pageIndex);
                 }
-                if (this.currentDocumentTotalAnnotations >
-                    this.commentPanelLazyRenderThreshold) {
+                if (this.currentDocumentTotalAnnotations > this.commentPanelLazyRenderThreshold) {
                     this.bindAccordionExpandForPage(pageIndex);
                     this.commentPanelPendingPages[parseInt(pageIndex.toString(), 10)] = data;
                     this.commentPanelPageState[parseInt(pageIndex.toString(), 10)] = {
@@ -849,11 +1154,12 @@ export class StickyNotesAnnotation {
                         if (data[parseInt(i.toString(), 10)].ShapeAnnotationType !== 'Link' &&
                             data[parseInt(i.toString(), 10)].AnnotName &&
                             (data[parseInt(i.toString(), 10)].AnnotName.split('freeText').length === 1)) {
-                            this.createCommentControlPanel(data[parseInt(i.toString(), 10)], pageIndex);
+                            this.createCommentControlPanel(data[parseInt(i.toString(), 10)], pageIndex,
+                                                           undefined, undefined, undefined, isCloudShape, undefined);
                         }
                     }
                 }
-                const newCommentsDiv: any = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-pv-new-comments-div');
+                const newCommentsDiv: NodeListOf<HTMLElement> = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-pv-new-comments-div');
                 if (newCommentsDiv) {
                     for (let j: number = 0; j < newCommentsDiv.length; j++) {
                         newCommentsDiv[parseInt(j.toString(), 10)].style.display = 'none';
@@ -864,13 +1170,13 @@ export class StickyNotesAnnotation {
     }
 
     private bindAccordionExpandForPage(pageIndex: number): void {
-        const accordionContainer: any = document.getElementById(
-            this.pdfViewer.element.id + '_accordionContainer' + pageIndex);
+        const accordionContainer: DomElements = document.getElementById(this.pdfViewer.element.id + '_accordionContainer' + pageIndex) as DomElements;
         if (!accordionContainer || !accordionContainer.ej2_instances ||
             !accordionContainer.ej2_instances[0]) {
             return;
         }
-        const widget: any = accordionContainer.ej2_instances[0];
+        const widget: Accordion & { __commentPanelRenderBound?: boolean } =
+            accordionContainer.ej2_instances[0] as Accordion & { __commentPanelRenderBound?: boolean };
         if (widget.__commentPanelRenderBound) {
             return;
         }
@@ -881,24 +1187,19 @@ export class StickyNotesAnnotation {
     }
 
     private schedulePageCommentsRender(pageIndex: number): void {
-        const state: any = this.commentPanelPageState[parseInt(pageIndex.toString(), 10)];
-        const pending: any[] = this.commentPanelPendingPages[parseInt(pageIndex.toString(), 10)];
+        const state: ICommentPanelPageState = this.commentPanelPageState[parseInt(pageIndex.toString(), 10)];
+        const pending: IAnnotationCommentEntry[] = this.commentPanelPendingPages[parseInt(pageIndex.toString(), 10)];
         if (!state || !pending || state.status === 'rendered') {
             return;
         }
         if (state.status === 'rendering') {
             return;
         }
-        const viewer: any = this.pdfViewer;
-        const batchSize: number = Math.max(
-            1,
-            (viewer && viewer.commentPanelRenderBatchSize) || 20
-        );
+        const batchSize: number = Math.max(1, (this.pdfViewer as { commentPanelRenderBatchSize?: number })
+            .commentPanelRenderBatchSize || 20);
         state.status = 'rendering';
         const moveAddedCommentsToEnd: () => void = () => {
-            const accordionContent: HTMLElement | null = document.getElementById(
-                `${this.pdfViewer.element.id}_accordioncontent${pageIndex}`
-            );
+            const accordionContent: HTMLElement | null = document.getElementById(`${this.pdfViewer.element.id}_accordioncontent${pageIndex}`);
             if (accordionContent) {
                 const pendingNames: { [annotName: string]: boolean } = Object.create(null);
                 for (let j: number = 0; j < pending.length; j++) {
@@ -930,15 +1231,10 @@ export class StickyNotesAnnotation {
                 }
                 return;
             }
-            const end: number = Math.min(
-                state.renderedCount + batchSize,
-                pending.length
-            );
+            const end: number = Math.min(state.renderedCount + batchSize, pending.length);
             for (let i: number = state.renderedCount; i < end; i++) {
-                const item: any = pending[parseInt(i.toString(), 10)];
-                if (item && item.ShapeAnnotationType !== 'Link'
-                    && item.AnnotName
-                    && (item.AnnotName.split('freeText').length === 1)) {
+                const item: IAnnotationCommentEntry = pending[parseInt(i.toString(), 10)];
+                if (item && item.ShapeAnnotationType !== 'Link' && item.AnnotName && (item.AnnotName.split('freeText').length === 1)) {
                     this.createCommentControlPanel(item, pageIndex);
                 }
             }
@@ -960,22 +1256,19 @@ export class StickyNotesAnnotation {
 
     private cancelPendingRenders(): void {
         for (const key of Object.keys(this.commentPanelPageState)) {
-            const state: any = this.commentPanelPageState[parseInt(key, 10)];
+            const state: ICommentPanelPageState = this.commentPanelPageState[parseInt(key, 10)];
             if (state && state.timerHandle) {
-                clearTimeout(state.timerHandle);
+                clearTimeout(state.timerHandle as ReturnType<typeof setTimeout>);
                 state.timerHandle = null;
             }
         }
         this.commentPanelRenderVersion = this.commentPanelRenderVersion + 1;
     }
 
-    private ensureCommentShellForAnnotation(
-        annotName: string,
-        pageNumber: number
-    ): HTMLElement | null {
+    private ensureCommentShellForAnnotation(annotName: string, pageNumber: number): HTMLElement | null {
         const existing: HTMLElement = document.getElementById(annotName);
-        const state: any = this.commentPanelPageState[parseInt(pageNumber.toString(), 10)];
-        const pending: any = this.commentPanelPendingPages[parseInt(pageNumber.toString(), 10)];
+        const state: ICommentPanelPageState = this.commentPanelPageState[parseInt(pageNumber.toString(), 10)];
+        const pending: IAnnotationCommentEntry[] = this.commentPanelPendingPages[parseInt(pageNumber.toString(), 10)];
         if (existing && existing.classList.contains('e-pv-comments-container')) {
             if (state && pending && state.status !== 'rendered') {
                 this.schedulePageCommentsRender(pageNumber);
@@ -985,16 +1278,14 @@ export class StickyNotesAnnotation {
         if (!state || !pending) {
             return null;
         }
-        const accordion: any = document.getElementById(
-            `${this.pdfViewer.element.id}_accordionContainer${pageNumber}`
-        ) as HTMLElement;
-        const accordionInstance: any = accordion.ej2_instances[0];
+        const accordion: DomElements = document.getElementById(`${this.pdfViewer.element.id}_accordionContainer${pageNumber}`) as DomElements;
+        const accordionInstance: Accordion = accordion.ej2_instances[0] as Accordion;
         if (accordionInstance && typeof accordionInstance.expandItem === 'function') {
             accordionInstance.expandItem(true);
         }
         let targetIndex: number = -1;
         for (let i: number = state.renderedCount; i < pending.length; i++) {
-            const item: any = pending[parseInt(i.toString(), 10)];
+            const item: IAnnotationCommentEntry = pending[parseInt(i.toString(), 10)];
             if (item.AnnotName === annotName) {
                 targetIndex = i;
                 break;
@@ -1005,13 +1296,8 @@ export class StickyNotesAnnotation {
         }
         const stop: number = targetIndex + 1;
         for (let i: number = state.renderedCount; i < stop; i++) {
-            const item: any = pending[parseInt(i.toString(), 10)];
-            if (
-                item &&
-                item.ShapeAnnotationType !== 'Link' &&
-                item.AnnotName &&
-                !item.AnnotName.includes('freeText')
-            ) {
+            const item: IAnnotationCommentEntry = pending[parseInt(i.toString(), 10)];
+            if (item && item.ShapeAnnotationType !== 'Link' && item.AnnotName && item.AnnotName.includes('freeText')) {
                 this.createCommentControlPanel(item, pageNumber);
             }
         }
@@ -1027,10 +1313,7 @@ export class StickyNotesAnnotation {
      * @param {number} pageIndex - describes the page number
      * @returns {void}
      */
-    public showCommentsPanelForAnnotation(
-        annotName: string,
-        pageIndex: number
-    ): void {
+    public showCommentsPanelForAnnotation(annotName: string, pageIndex: number): void {
         if (!this.pdfViewer.enableCommentPanel) {
             return;
         }
@@ -1040,33 +1323,25 @@ export class StickyNotesAnnotation {
         if (!target) {
             return;
         }
-        const state: any = this.commentPanelPageState[parseInt(pageNumber.toString(), 10)];
+        const state: ICommentPanelPageState = this.commentPanelPageState[parseInt(pageNumber.toString(), 10)];
         if (state && state.status !== 'rendered') {
             state.navigationTargetId = annotName;
         }
-        const commentsContent: HTMLElement =
-            this.pdfViewerBase.navigationPane.commentsContentContainer;
+        const commentsContent: HTMLElement = this.pdfViewerBase.navigationPane.commentsContentContainer;
         if (commentsContent) {
-            commentsContent.scrollTop +=
-                target.getBoundingClientRect().top -
-                commentsContent.getBoundingClientRect().top;
+            commentsContent.scrollTop += target.getBoundingClientRect().top - commentsContent.getBoundingClientRect().top;
         }
     }
 
     private scrollCommentIntoView(annotName: string): void {
         requestAnimationFrame((): void => {
             const target: HTMLElement = document.getElementById(annotName);
-            const commentsContent: HTMLElement =
-                this.pdfViewerBase.navigationPane.commentsContentContainer;
+            const commentsContent: HTMLElement = this.pdfViewerBase.navigationPane.commentsContentContainer;
             if (!target || !commentsContent || commentsContent.clientHeight === 0) {
                 return;
             }
-            commentsContent.scrollTop +=
-                target.getBoundingClientRect().top -
-                commentsContent.getBoundingClientRect().top;
-            target.firstElementChild.dispatchEvent(
-                new MouseEvent('click', { bubbles: true })
-            );
+            commentsContent.scrollTop += target.getBoundingClientRect().top - commentsContent.getBoundingClientRect().top;
+            target.firstElementChild.dispatchEvent(new MouseEvent('click', { bubbles: true }));
         });
     }
 
@@ -1086,10 +1361,10 @@ export class StickyNotesAnnotation {
 
         // Get all comment containers in the panel
         const commentContainers: NodeListOf<Element> = document.querySelectorAll('.e-pv-comments-container');
-        commentContainers.forEach((container: any) => {
+        commentContainers.forEach((container: HTMLElement) => {
             // Get the associated annotation data from pdfViewerBase
             const annotationName: string = container.id;
-            const annotation: any = this.getAnnotationByName(annotationName);
+            const annotation: PdfAnnotationBaseModel | IAnnotationItem = this.getAnnotationByName(annotationName);
 
             if (annotation) {
                 // Check if this annotation was added while filter was active - bypass filter if so
@@ -1108,8 +1383,8 @@ export class StickyNotesAnnotation {
 
                 // Apply filter to reply comments within this container
                 const replies: NodeListOf<Element> = container.querySelectorAll('.e-pv-comments-container[data-parent-id]');
-                replies.forEach((reply: any) => {
-                    const replyAnnotation: any = this.getAnnotationByName(reply.id);
+                replies.forEach((reply: HTMLElement) => {
+                    const replyAnnotation: PdfAnnotationBaseModel | IAnnotationItem = this.getAnnotationByName(reply.id);
                     if (replyAnnotation) {
                         // Check if reply annotation is newly added
                         const replyIsNew: boolean = this.pdfViewer.annotationModule &&
@@ -1137,7 +1412,7 @@ export class StickyNotesAnnotation {
      */
     public updateCommentPanelWithoutFilter(): void {
         const commentContainers: NodeListOf<Element> = document.querySelectorAll('.e-pv-comments-container');
-        commentContainers.forEach((container: any) => {
+        commentContainers.forEach((container: HTMLElement) => {
             container.style.display = '';
         });
 
@@ -1155,21 +1430,21 @@ export class StickyNotesAnnotation {
      * Helper method to retrieve annotation data by AnnotName from the complete annotation collection
      * Searches through viewer.annotationCollection to include dynamically added annotations.
      * @param {string} annotationName - The annotation name to find
-     * @returns {any} - The annotation object if found, null otherwise
+     * @returns {PdfAnnotationBaseModel} - The annotation object if found, null otherwise
      */
-    private getAnnotationByName(annotationName: string): PdfAnnotationBaseModel | null {
+    private getAnnotationByName(annotationName: string): PdfAnnotationBaseModel | IAnnotationItem {
         if (!annotationName) {
             return null;
         }
 
         // Check if annotationCollection exists on the viewer
-        if (!this.pdfViewer.annotationCollection || this.pdfViewer.annotationCollection.length === 0) {
+        if (!this.pdfViewer.annotations || this.pdfViewer.annotations.length === 0) {
             return null;
         }
 
         // Iterate through the complete annotation collection (includes dynamically added annotations)
-        for (let i: number = 0; i < this.pdfViewer.annotationCollection.length; i++) {
-            const annotation: any = this.pdfViewer.annotationCollection[(i as number)];
+        for (let i: number = 0; i < this.pdfViewer.annotations.length; i++) {
+            const annotation: IAnnotationItem = this.pdfViewer.annotations[(i as number)];
 
             // Compare with AnnotName property
             if (annotation && annotation.annotationId === annotationName) {
@@ -1192,12 +1467,12 @@ export class StickyNotesAnnotation {
 
             if (accordionContainer) {
                 // Get all comment containers (parent comments) within this page's accordion
-                const pageComments: any = accordionContainer.querySelectorAll('.e-pv-comments-container:not([data-parent-id])');
+                const pageComments: NodeListOf<HTMLElement> = accordionContainer.querySelectorAll('.e-pv-comments-container:not([data-parent-id])');
 
                 // Check if all comments are hidden
                 let allHidden: boolean = true;
                 for (let i: number = 0; i < pageComments.length; i++) {
-                    const comment: any = pageComments[i as number];
+                    const comment: HTMLElement = pageComments[i as number];
                     if (comment.style.display !== 'none') {
                         allHidden = false;
                         break;
@@ -1248,9 +1523,9 @@ export class StickyNotesAnnotation {
     /**
      * @param {number} pageIndex - It describes about the page index
      * @private
-     * @returns {any} - any
+     * @returns {HTMLElement} - HTMLElement
      */
-    public createPageAccordion(pageIndex: number): any {
+    public createPageAccordion(pageIndex: number): HTMLElement {
         const pageAccordionContainer: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_accordionContainer' + pageIndex);
         if (pageAccordionContainer === null) {
             this.accordionContent = createElement('div', { id: this.pdfViewer.element.id + '_accordioncontent' + pageIndex });
@@ -1277,6 +1552,7 @@ export class StickyNotesAnnotation {
             }
             return this.accordionContainer;
         }
+        return undefined;
     }
 
     private alignAccordionContainer(accordionDiv: HTMLElement, pageIndex: number): void {
@@ -1318,40 +1594,40 @@ export class StickyNotesAnnotation {
         }
     }
 
-    private getButtonState(editObj: any, commentTextBox: HTMLElement): void {
-        const toggle: any = () => {
+    private getButtonState(editObj: ICommentEditor, commentTextBox: HTMLElement): void {
+        const toggle: () => void = () => {
             if (editObj) {
-                const saveBtn: any = editObj.element.querySelector('.e-btn-save');
-                const input: any = editObj.element.querySelector('input.e-input, textarea.e-input');
+                const saveBtn: DomElements = editObj.element.querySelector('.e-btn-save') as DomElements;
+                const input: HTMLInputElement = editObj.element.querySelector('input.e-input, textarea.e-input') as HTMLInputElement;
                 if (saveBtn) {
                     if (!saveBtn.ej2_instances[0] || !input) { return; }
-                    if (editObj.prevValue !== input.value.trim()) {
-                        saveBtn.ej2_instances[0].disabled = input.value.trim().length === 0;
+                    if ((editObj).prevValue !== input.value.trim()) {
+                        (saveBtn.ej2_instances[0] as { disabled: boolean }).disabled = input.value.trim().length === 0;
                     } else if (input.value === '') {
-                        saveBtn.ej2_instances[0].disabled = true;
+                        (saveBtn.ej2_instances[0] as { disabled: boolean }).disabled = true;
                     }
-                    saveBtn.ej2_instances[0].dataBind();
+                    (saveBtn.ej2_instances[0] as { dataBind: () => void }).dataBind();
                 }
             }
         };
-        const onClear: any = () => {
+        const onClear: () => void = () => {
             requestAnimationFrame(toggle);
         };
-        const attachListeners: any = () => {
-            const input: any = editObj.element.querySelector('input.e-input, textarea.e-input');
+        const attachListeners: () => void = () => {
+            const input: HTMLInputElement = editObj.element.querySelector('input.e-input, textarea.e-input') as HTMLInputElement;
             if (input) {
                 input.addEventListener('input', toggle);
                 input.addEventListener('change', toggle);
                 toggle();
             }
-            editObj.element.addEventListener('click', function (e: any): void {
-                const t: any = e.target;
+            editObj.element.addEventListener('click', function (e: MouseEvent): void {
+                const t: HTMLElement = e.target as HTMLElement;
                 if (t && t.classList.contains('e-clear-icon')) {
                     onClear();
                 }
             });
-            editObj.element.addEventListener('pointerdown', function (e: any): void {
-                const t: any = e.target;
+            editObj.element.addEventListener('pointerdown', function (e: PointerEvent): void {
+                const t: HTMLElement = e.target as HTMLElement;
                 if (t && t.classList.contains('e-clear-icon')) {
                     onClear();
                 }
@@ -1364,7 +1640,7 @@ export class StickyNotesAnnotation {
     }
 
     /**
-     * @param {any} data - It describes about the data
+     * @param {IStickyNotePayload} data - It describes about the data
      * @param {number} pageIndex - It describes about the page index
      * @param {string} type - It describes about the type
      * @param {string} annotationSubType - It describes about the annotation sub type
@@ -1374,13 +1650,13 @@ export class StickyNotesAnnotation {
      * @private
      * @returns {string} - string
      */
-    public createCommentControlPanel(data: any, pageIndex: number, type?: string, annotationSubType?: string,
+    public createCommentControlPanel(data: IStickyNotePayload, pageIndex: number, type?: string, annotationSubType?: string,
                                      isReRender?: boolean, isCloudShape?: boolean, subject?: string): string {
         const accordionContent: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_accordioncontent' + pageIndex);
         if (accordionContent) {
-            const accordionExpand: any = document.getElementById(this.pdfViewer.element.id + '_accordionContainer' + pageIndex);
+            const accordionExpand: DomElements = document.getElementById(this.pdfViewer.element.id + '_accordionContainer' + pageIndex) as DomElements;
             if (accordionExpand) {
-                accordionExpand.ej2_instances[0].expandItem(true);
+                (accordionExpand.ej2_instances[0] as Accordion).expandItem(true);
             }
             this.commentsContainer = createElement('div', { id: this.pdfViewer.element.id + 'commentscontainer_' + pageIndex + '_' + this.commentsCount, className: 'e-pv-comments-container' });
             this.commentsContainer.accessKey = pageIndex.toString() + '_' + this.commentsCount;
@@ -1393,7 +1669,7 @@ export class StickyNotesAnnotation {
                             isCommentsAdded = true;
                             if (isReRender) {
                                 // To remove the existing div element in the comment panel while importing the annotation with the same name. (EJ2-62092)
-                                const id: any = document.getElementById(accordionContent.children[parseInt(j.toString(), 10)].id);
+                                const id: HTMLElement = document.getElementById(accordionContent.children[parseInt(j.toString(), 10)].id);
                                 id.remove();
                                 isCommentsAdded = false;
                             }
@@ -1430,8 +1706,9 @@ export class StickyNotesAnnotation {
                 if (title === 'null') {
                     title = data.AnnotationType;
                 }
+                const commentSubject: string | undefined = subject || data.Subject || data.subject;
                 this.createTitleContainer(commentDiv, title, pageIndex, data.Subject, data.ModifiedDate, data.Author,
-                                          undefined, data, true, isCloudShape, subject);
+                                          undefined, data, true, isCloudShape, commentSubject);
             } else {
                 title = this.commentsContainer.getAttribute('name');
                 this.createTitleContainer(commentDiv, title, pageIndex, annotationSubType, undefined, undefined, undefined, undefined,
@@ -1439,7 +1716,7 @@ export class StickyNotesAnnotation {
             }
             const commentTextBox: HTMLElement = createElement('div', { id: this.pdfViewer.element.id + '_commenttextbox_' + pageIndex + '_' + this.commentsCount, className: 'e-pv-comment-textbox', attrs: { 'role': 'textbox', 'aria-label': 'comment textbox' } });
             const enableAutoComplete: string = this.pdfViewer.enableAutoComplete ? 'on' : 'off';
-            const editObj: any = new InPlaceEditor({
+            const editObj: ICommentEditor = new InPlaceEditor({
                 mode: 'Inline',
                 type: 'Text',
                 model: { placeholder: this.pdfViewer.localeObj.getConstant('Add a comment') + '..' , htmlAttributes: { autocomplete: enableAutoComplete}},
@@ -1457,21 +1734,23 @@ export class StickyNotesAnnotation {
                 submitOnEnter: true,
                 enableHtmlSanitizer: this.pdfViewer.enableHtmlSanitizer,
                 enableHtmlParse: this.pdfViewer.enableHtmlSanitizer,
-                actionBegin: (args: any): void => {
-                    if (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations) {
+                actionBegin: (args: ICommentEditor): void => {
+                    if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.comments ||
+                        this.pdfViewer.readOnlySettings.annotations)) {
                         args.cancel = true;
                     }
                 },
                 beginEdit: (): void => {
-                    if (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations) {
+                    if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.comments ||
+                        this.pdfViewer.readOnlySettings.annotations)) {
                         editObj.enableEditMode = false;
                     }
                 }
-            });
+            }) as unknown as ICommentEditor;
             if (data && (!isNullOrUndefined(data.Note) || !isNullOrUndefined(data.Text))) {
                 editObj.created = function (): void {
                     setTimeout(() => {
-                        editObj.element.querySelector('.e-editable-value').innerText = !isNullOrUndefined(data.Note) ? data.Note : !isNullOrUndefined(data.Text) ? data.Text : '' ;
+                        (editObj.element.querySelector('.e-editable-value') as HTMLElement).innerText = !isNullOrUndefined(data.Note) ? data.Note : !isNullOrUndefined(data.Text) ? data.Text : '' ;
                     });
                 };
                 const syncEditorValue: () => void = editObj.beginEdit;
@@ -1479,7 +1758,7 @@ export class StickyNotesAnnotation {
                     if (syncEditorValue) {
                         syncEditorValue();
                     }
-                    editObj.value = editObj.valueEle.textContent;
+                    editObj.value = (editObj).valueEle.textContent;
                     if (editObj.pdfViewerCommentsReadOnlyGuard && editObj.pdfViewerCommentsReadOnlyGuard()) {
                         editObj.enableEditMode = false;
                     }
@@ -1489,7 +1768,7 @@ export class StickyNotesAnnotation {
                 return this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations;
             };
             editObj.appendTo(commentTextBox);
-            const textBox: any = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-editable-inline');
+            const textBox: NodeListOf<HTMLElement> = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-editable-inline');
             for (let j: number = 0; j < textBox.length; j++) {
                 textBox[parseInt(j.toString(), 10)].style.display = 'none';
             }
@@ -1508,13 +1787,14 @@ export class StickyNotesAnnotation {
                 } else {
                     if (!isNullOrUndefined(this.pdfViewer.selectedItems.annotations) &&
                         this.pdfViewer.selectedItems.annotations.length === 1) {
-                        const annotation: any = this.pdfViewer.selectedItems.annotations[0];
+                        const annotation: IAnnotationItem = this.pdfViewer.selectedItems.annotations[0] as IAnnotationItem;
                         lockState = this.pdfViewer.annotationModule.checkIsLockSettings(annotation);
                     }
                 }
             }
             const commentPanel: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_commantPanel');
-            if (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations) {
+            if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.comments ||
+                this.pdfViewer.readOnlySettings.annotations)) {
                 editObj.disabled = true;
                 editObj.dataBind();
             } else if (!data && type !== 'freeText' && !(type === 'shape_measure' && commentPanel.style.display === 'block') && !lockState) {
@@ -1526,7 +1806,8 @@ export class StickyNotesAnnotation {
             this.getButtonState(editObj, commentTextBox);
             editObj.actionSuccess = this.createCommentDiv.bind(this, editObj);
             commentDiv.appendChild(commentTextBox);
-            if (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations) {
+            if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.comments ||
+                this.pdfViewer.readOnlySettings.annotations)) {
                 commentTextBox.addEventListener('dblclick', (event: Event): void => {
                     event.preventDefault();
                     event.stopImmediatePropagation();
@@ -1577,8 +1858,9 @@ export class StickyNotesAnnotation {
             commentDiv.addEventListener('mouseleave', this.commentDivMouseLeave.bind(this));
             commentDiv.addEventListener('mouseout', this.commentDivMouseLeave.bind(this));
             commentDiv.addEventListener('focusout', this.commentDivMouseLeave.bind(this));
-            commentTextBox.addEventListener('dblclick', (event: Event): void => {
-                if (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations) {
+            commentTextBox.addEventListener('dblclick', (event: MouseEvent): void => {
+                if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.comments ||
+                    this.pdfViewer.readOnlySettings.annotations)) {
                     event.preventDefault();
                     event.stopPropagation();
                     return;
@@ -1591,26 +1873,25 @@ export class StickyNotesAnnotation {
         return '';
     }
 
-    private commentDivFocus(args: any): void {
+    private commentDivFocus(args: FocusEvent): void {
         if (isNullOrUndefined(this.pdfViewer.freeTextSettings.defaultText)) {
             this.pdfViewer.freeTextSettings.defaultText = 'Type here';
         }
-        if (!isNullOrUndefined(args.target) && !isNullOrUndefined(this.pdfViewer.freeTextSettings.defaultText) && this.pdfViewer.selectedItems && this.pdfViewer.selectedItems.annotations[0] && this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'FreeText' && args.target.value === this.pdfViewer.freeTextSettings.defaultText) {
-            args.target.select();
+        const focusTarget: HTMLInputElement = args.target as HTMLInputElement;
+        if (!isNullOrUndefined(focusTarget) && !isNullOrUndefined(this.pdfViewer.freeTextSettings.defaultText) && this.pdfViewer.selectedItems && this.pdfViewer.selectedItems.annotations[0] && this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'FreeText' && focusTarget.value === this.pdfViewer.freeTextSettings.defaultText) {
+            focusTarget.select();
         }
         if (!this.isNewcommentAdded) {
-            if (args.relatedTarget !== null && args.relatedTarget.id === this.pdfViewer.element.id + '_viewerContainer') {
+            if (args.relatedTarget !== null && (args.relatedTarget as HTMLElement).id === this.pdfViewer.element.id + '_viewerContainer') {
                 args.preventDefault();
-                args.target.blur();
+                focusTarget.blur();
             }
         }
         else {
-            // eslint-disable-next-line
-            const proxy: any = this;
             const pageNumber: number = this.pdfViewerBase.currentPageNumber;
             setTimeout(
                 () => {
-                    proxy.updateScrollPosition(pageNumber);
+                    this.updateScrollPosition(pageNumber);
                 }, 500);
         }
     }
@@ -1619,7 +1900,7 @@ export class StickyNotesAnnotation {
         const accordionDiv: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_accordionContainer' + pageNumber);
         if (accordionDiv && this.isNewcommentAdded) {
             let commentHeight: number = 0;
-            const textBox: any = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-editable-inline');
+            const textBox: NodeListOf<HTMLElement> = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-editable-inline');
             if (textBox[0]) {
                 commentHeight = textBox[0].getBoundingClientRect().height;
             }
@@ -1633,7 +1914,7 @@ export class StickyNotesAnnotation {
 
     private updateCommentsScrollTop(isCommentsAdded?: boolean): void {
         const accordionDiv: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_accordionContainer' + this.pdfViewerBase.currentPageNumber);
-        const commentsContainer: any = document.querySelector('.e-pv-comments-border');
+        const commentsContainer: HTMLElement = document.querySelector('.e-pv-comments-border');
         let commentsHeight: number = 0;
         if (accordionDiv && commentsContainer) {
             commentsHeight = commentsContainer.getBoundingClientRect().height;
@@ -1648,25 +1929,27 @@ export class StickyNotesAnnotation {
     }
 
     /**
-     * @param {any} args - It describes about the args
+     * @param {ICommentEditor} args - It describes about the args
      * @private
      * @returns {void}
      */
-    public createCommentDiv(args: any): void {
-        if (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations) {
+    public createCommentDiv(args: ICommentEditor | HTMLElement): void {
+        if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations)) {
             return;
         }
+        const editorArgs: ICommentEditor = args as ICommentEditor;
+        const elementArgs: HTMLElement = args as HTMLElement;
         let commentsContainer: HTMLElement;
         let titleContainer: HTMLElement;
-        const newCommentDiv: any = createElement('div', { id: this.pdfViewer.element.id + '_newcommentdiv_' + this.commentsCount + '_' + this.commentsreplyCount, className: 'e-pv-new-comments-div' });
-        if (args.localName) {
-            commentsContainer = args;
+        const newCommentDiv: HTMLElement = createElement('div', { id: this.pdfViewer.element.id + '_newcommentdiv_' + this.commentsCount + '_' + this.commentsreplyCount, className: 'e-pv-new-comments-div' });
+        if (elementArgs.localName) {
+            commentsContainer = elementArgs;
         } else {
-            commentsContainer = args.valueEle.parentElement.parentElement.parentElement.parentElement;
-            titleContainer = args.valueEle.parentElement.parentElement.previousSibling.childNodes[1];
+            commentsContainer = editorArgs.valueEle.parentElement.parentElement.parentElement.parentElement;
+            titleContainer = editorArgs.valueEle.parentElement.parentElement.previousSibling.childNodes[1] as HTMLElement;
         }
         const enableAutoComplete: string = this.pdfViewer.enableAutoComplete ? 'on' : 'off';
-        const commentObj: InPlaceEditor = new InPlaceEditor({
+        const commentObj: ICommentEditor = new InPlaceEditor({
             mode: 'Inline',
             type: 'Text',
             value: '',
@@ -1685,23 +1968,23 @@ export class StickyNotesAnnotation {
             submitOnEnter: true,
             enableHtmlSanitizer: this.pdfViewer.enableHtmlSanitizer,
             enableHtmlParse: this.pdfViewer.enableHtmlSanitizer
-        });
+        }) as unknown as ICommentEditor;
         commentObj.appendTo(newCommentDiv);
         this.getButtonState(commentObj, newCommentDiv);
-        if (args.valueEle) {
-            if (this.pdfViewer.enableHtmlSanitizer && args.value){
-                const sanitizedText: string = SanitizeHtmlHelper.sanitize(args.value);
-                if (args.value === sanitizedText) {
-                    args.value = sanitizedText;
+        if (editorArgs.valueEle) {
+            if (this.pdfViewer.enableHtmlSanitizer && editorArgs.value){
+                const sanitizedText: string = SanitizeHtmlHelper.sanitize(editorArgs.value as string);
+                if (editorArgs.value === sanitizedText) {
+                    editorArgs.value = sanitizedText;
                 }
             }
-            const annotationName: any = args.valueEle.parentNode.parentNode.parentNode.parentNode.id;
-            const currentAnnotation: any = this.pdfViewer.annotationCollection.filter(function (annot: any): any
+            const annotationName: string = (editorArgs.valueEle.parentNode.parentNode.parentNode.parentNode as HTMLElement).id;
+            const currentAnnotation: IAnnotationItem = this.pdfViewer.annotations.filter(function (annot: IAnnotationItem): boolean
             { return annot.annotationId === annotationName; })[0];
             if (!currentAnnotation) {
                 return;
             }
-            const span: HTMLElement = args.element.parentElement.childNodes[0].childNodes[1].childNodes[0];
+            const span: HTMLElement = editorArgs.element.parentElement.childNodes[0].childNodes[1].childNodes[0] as HTMLElement;
             const type: string = commentsContainer.getAttribute('name');
             let subType: string;
             let subject: string;
@@ -1713,34 +1996,36 @@ export class StickyNotesAnnotation {
                             currentTextMarkupAnnotation.textMarkupAnnotationType;
                     }
                 } else if (type === 'customStamp') {
-                    subType = currentAnnotation.stampAnnotationType;
+                    subType = (currentAnnotation as IStampAnnotation).stampAnnotationType;
                 } else {
                     subType = currentAnnotation.shapeAnnotationType;
                 }
                 subject = currentAnnotation.subject;
             }
-            const modifiedAuthor: string = (args.value !== args.prevValue) ?
+            const modifiedAuthor: string = (editorArgs.value !== editorArgs.prevValue) ?
                 this.updatedAuthor(type, subType, currentAnnotation.author, subject) : span.textContent;
             span.textContent = modifiedAuthor;
-            if ((args.value !== null && args.value !== '' && args.value !== ' ') || (args.value === '' && args.prevValue !== null && args.prevValue !== '')) {
+            if ((editorArgs.value !== null && editorArgs.value !== '' && editorArgs.value !== ' ') || (editorArgs.value === '' && editorArgs.prevValue !== null && editorArgs.prevValue !== '')) {
                 if (this.pdfViewer.selectedItems.annotations[0] && this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType === 'FreeText') {
-                    this.modifyTextProperty(args.value, args.prevValue, args.valueEle.parentNode.parentNode.parentNode.parentNode.id,
+                    this.modifyTextProperty(editorArgs.value as string, editorArgs.prevValue,
+                                            (editorArgs.valueEle.parentNode.parentNode.parentNode.parentNode as HTMLElement).id,
                                             modifiedAuthor);
                 } else {
                     try {
-                        this.modifyTextProperty(args.value, args.prevValue, args.valueEle.parentNode.parentNode.parentNode.parentNode.id,
+                        this.modifyTextProperty(editorArgs.value as string, editorArgs.prevValue,
+                                                (editorArgs.valueEle.parentNode.parentNode.parentNode.parentNode as HTMLElement).id,
                                                 modifiedAuthor);
                     } catch (error) {
-                        this.modifyTextProperty(args.value, args.prevValue);
+                        this.modifyTextProperty(editorArgs.value as string, editorArgs.prevValue);
                     }
                 }
                 // eslint-disable-next-line
-                if (args.prevValue != args.value) {
+                if (editorArgs.prevValue != editorArgs.value) {
                     this.updateModifiedDate(titleContainer);
                 }
             }
-            if (args.valueEle.parentElement.parentElement.parentElement.parentElement.childElementCount === 1) {
-                if (args.value != null && args.value !== '') {
+            if (editorArgs.valueEle.parentElement.parentElement.parentElement.parentElement.childElementCount === 1) {
+                if (editorArgs.value != null && editorArgs.value !== '') {
                     commentsContainer.appendChild(newCommentDiv);
                     setTimeout(
                         () => {
@@ -1867,39 +2152,41 @@ export class StickyNotesAnnotation {
     }
 
     /**
-     * @param {any} args - It describes about the args
-     * @param {any} comment - It describes about the comment
+     * @param {ICommentEditor} args - It describes about the args
+     * @param {string} comment - It describes about the comment
      * @private
      * @returns {void}
      */
-    public saveCommentDiv(args: any, comment: any): void {
-        if (this.pdfViewer.readOnlySettings.annotations || this.pdfViewer.readOnlySettings.comments) {
+    public saveCommentDiv(args: ICommentEditor | HTMLElement, comment: string | string[]): void {
+        if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.annotations || this.pdfViewer.readOnlySettings.comments)) {
             return;
         }
+        const editorArgs: ICommentEditor = args as ICommentEditor;
+        const elementArgs: HTMLElement = args as HTMLElement;
         let commentsContainer: HTMLElement;
         let annotationAuthor: string;
-        let lastElement: any;
+        let lastElement: Node;
         let commentValue: string;
-        if (this.pdfViewer.enableHtmlSanitizer && args.value){
-            const sanitizedText: string = SanitizeHtmlHelper.sanitize(args.value);
-            if (args.value === sanitizedText) {
-                args.value = sanitizedText;
+        if (this.pdfViewer.enableHtmlSanitizer && editorArgs.value){
+            const sanitizedText: string = SanitizeHtmlHelper.sanitize(editorArgs.value as string);
+            if (editorArgs.value === sanitizedText) {
+                editorArgs.value = sanitizedText;
             }
         }
-        if (comment.name && args.value !== '') {
-            commentsContainer = args.valueEle.parentElement.parentElement.parentElement;
-            lastElement = args.valueEle.parentElement.parentElement;
-            commentValue = args.value;
+        if ((comment as { name?: string }).name && editorArgs.value !== '') {
+            commentsContainer = editorArgs.valueEle.parentElement.parentElement.parentElement;
+            lastElement = editorArgs.valueEle.parentElement.parentElement;
+            commentValue = editorArgs.value as string;
         } else {
-            commentsContainer = args;
+            commentsContainer = elementArgs;
             lastElement = commentsContainer.lastChild;
-            commentValue = comment;
+            commentValue = comment as string;
         }
         if (commentsContainer  && lastElement) {
             commentsContainer.removeChild(lastElement);
             const replyTextBox: HTMLElement = createElement('div', { id: this.pdfViewer.element.id + '_replytextbox_'  + this.commentsCount + '_' + this.commentsreplyCount });
             this.commentsreplyCount = this.commentsreplyCount + 1;
-            const replyCommentDiv: any = createElement('div', { id: this.pdfViewer.element.id + 'replyDiv_' + this.commentsCount + '_' + this.commentsreplyCount, className: 'e-pv-reply-div' });
+            const replyCommentDiv: HTMLElement = createElement('div', { id: this.pdfViewer.element.id + 'replyDiv_' + this.commentsCount + '_' + this.commentsreplyCount, className: 'e-pv-reply-div' });
             replyCommentDiv.id = this.pdfViewer.annotation.createGUID();
             annotationAuthor = this.getAuthorName(this.pdfViewer.selectedItems.annotations[0], commentsContainer);
             this.createReplyDivTitleContainer(replyCommentDiv, null, annotationAuthor);
@@ -1909,9 +2196,9 @@ export class StickyNotesAnnotation {
             replyTextBox.addEventListener('dblclick', this.openEditorElement.bind(this));
             replyCommentDiv.style.border = 1 + 'px';
             replyCommentDiv.style.borderColor = 'black';
-            replyCommentDiv.style.zIndex = 1002;
-            const enableAutoComplete: any = this.pdfViewer.enableAutoComplete ? 'on' : 'off';
-            const saveObj: any = new InPlaceEditor({
+            replyCommentDiv.style.zIndex = '1002';
+            const enableAutoComplete: string = this.pdfViewer.enableAutoComplete ? 'on' : 'off';
+            const saveObj: ICommentEditor = new InPlaceEditor({
                 mode: 'Inline',
                 type: 'Text',
                 emptyText: '',
@@ -1929,14 +2216,14 @@ export class StickyNotesAnnotation {
                 },
                 enableHtmlSanitizer: this.pdfViewer.enableHtmlSanitizer,
                 enableHtmlParse: this.pdfViewer.enableHtmlSanitizer
-            });
+            }) as unknown as ICommentEditor;
             saveObj.created = function (): void {
                 setTimeout(() => {
-                    saveObj.element.querySelector('.e-editable-value').innerText = commentValue;
+                    (saveObj.element.querySelector('.e-editable-value') as HTMLElement).innerText = commentValue;
                 });
             };
             saveObj.beginEdit = function (): void {
-                saveObj.value = saveObj.valueEle.textContent;
+                saveObj.value = (saveObj).valueEle.textContent;
             };
             saveObj.appendTo(replyTextBox);
             saveObj.actionSuccess = this.modifyProperty.bind(this, saveObj);
@@ -1951,7 +2238,8 @@ export class StickyNotesAnnotation {
         }
     }
 
-    private renderComments(data: any, commentDiv: any, undoRedoAction?: boolean, id?: string, isCommentAction?: boolean): void {
+    private renderComments(data: IStickyNotePayload, commentDiv: HTMLElement, undoRedoAction?: boolean,
+                           id?: string, isCommentAction?: boolean): void {
         let annotationAuthor: string;
         const replyTextBox: HTMLElement = createElement('div', { id: this.pdfViewer.element.id + '_replytextbox_' + this.commentsCount + '_' + this.commentsreplyCount });
         this.commentsreplyCount = this.commentsreplyCount + 1;
@@ -1982,7 +2270,7 @@ export class StickyNotesAnnotation {
         replyDiv.addEventListener('click', this.commentDivOnSelect.bind(this));
         replyTextBox.addEventListener('dblclick', this.openEditorElement.bind(this));
         const enableAutoComplete: string = this.pdfViewer.enableAutoComplete ? 'on' : 'off';
-        const saveObj: any = new InPlaceEditor({
+        const saveObj: ICommentEditor = new InPlaceEditor({
             mode: 'Inline',
             type: 'Text',
             emptyText: '',
@@ -2000,7 +2288,7 @@ export class StickyNotesAnnotation {
             },
             enableHtmlSanitizer: this.pdfViewer.enableHtmlSanitizer,
             enableHtmlParse: this.pdfViewer.enableHtmlSanitizer
-        });
+        }) as unknown as ICommentEditor;
         if (undoRedoAction) {
             saveObj.value = data.note;
         } else {
@@ -2008,11 +2296,11 @@ export class StickyNotesAnnotation {
         }
         saveObj.created = function(): void {
             setTimeout(() => {
-                saveObj.element.querySelector('.e-editable-value').innerText = undoRedoAction ? data ? data.note : '' : data ? data.Note : '';
+                (saveObj.element.querySelector('.e-editable-value') as HTMLElement).innerText = undoRedoAction ? data ? data.note : '' : data ? data.Note : '';
             });
         };
         saveObj.beginEdit = function(): void {
-            saveObj.value = saveObj.valueEle.textContent;
+            saveObj.value = (saveObj).valueEle.textContent;
         };
         saveObj.appendTo(replyTextBox);
         replyDiv.appendChild(replyTextBox);
@@ -2034,7 +2322,7 @@ export class StickyNotesAnnotation {
             if (isCommentAction) {
                 commentDiv.appendChild(replyDiv);
             } else {
-                const commentsDiv: any = document.getElementById(id);
+                const commentsDiv: HTMLElement = document.getElementById(id);
                 if (data.position) {
                     commentsDiv.insertBefore(replyDiv, commentsDiv.childNodes[data.position]);
                 } else {
@@ -2056,22 +2344,22 @@ export class StickyNotesAnnotation {
     }
 
     /**
-     * @param {any} data - It describes about the data
+     * @param {IStickyNotePayload} data - It describes about the data
      * @param {number} pageIndex - It describes about the page index
      * @param {boolean} isCopy - It describes about the isCopy
      * @private
      * @returns {string} - string
      */
-    public createCommentsContainer(data: any, pageIndex: number, isCopy?: boolean): string {
-        let accordionContentContainer: any = document.getElementById(this.pdfViewer.element.id + '_accordionContainer' + pageIndex);
+    public createCommentsContainer(data: IStickyNotePayload, pageIndex: number, isCopy?: boolean): string {
+        let accordionContentContainer: DomElements = document.getElementById(this.pdfViewer.element.id + '_accordionContainer' + pageIndex) as DomElements;
         if (!accordionContentContainer) {
             const accordionPageContainer: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_accordionPageContainer' + pageIndex);
             if (accordionPageContainer) {
                 accordionPageContainer.parentElement.removeChild(accordionPageContainer);
             }
-            accordionContentContainer = this.createPageAccordion(pageIndex);
+            accordionContentContainer = this.createPageAccordion(pageIndex) as DomElements;
             if (accordionContentContainer) {
-                accordionContentContainer.ej2_instances[0].expandItem(true);
+                (accordionContentContainer.ej2_instances[0] as Accordion).expandItem(true);
             }
         }
         const accordionContent: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_accordioncontent' + pageIndex);
@@ -2117,7 +2405,10 @@ export class StickyNotesAnnotation {
                                           undefined, data, false);
             } else if (data.shapeAnnotationType === 'Ink') {
                 this.commentsContainer.setAttribute('name', 'ink');
-                this.createTitleContainer(commentDiv, 'ink', pageIndex, data.subject, data.modifiedDate, undefined, undefined, data, false);
+                const isFreehand: boolean = (typeof data.subject === 'string' && /Free\s*Hand\s*Highlight/i.test(data.subject));
+                const iconSubject: string = isFreehand ? 'Freehand Highlight' : data.subject;
+                this.createTitleContainer(commentDiv, 'ink', pageIndex, data.subject, data.modifiedDate,
+                                          undefined, undefined, data, false, undefined, iconSubject);
             } else if (data.shapeAnnotationType === 'Redaction') {
                 this.commentsContainer.setAttribute('name', 'redaction');
                 this.createTitleContainer(commentDiv, 'redaction', pageIndex, data.subject, data.modifiedDate, undefined,
@@ -2126,16 +2417,16 @@ export class StickyNotesAnnotation {
                 this.commentsContainer.setAttribute('name', 'shape');
                 if (data.shapeAnnotationType === 'Line') {
                     this.createTitleContainer(commentDiv, 'shape', pageIndex, data.subject, data.modifiedDate, data.author,
-                                              undefined, data, true, data.isCloudShape);
+                                              undefined, data, true, (data as PdfAnnotationBaseModel).isCloudShape);
                 } else {
                     this.createTitleContainer(commentDiv, 'shape', pageIndex, data.shapeAnnotationType, data.modifiedDate, data.author,
-                                              undefined, data, true, data.isCloudShape);
+                                              undefined, data, true, (data as PdfAnnotationBaseModel).isCloudShape);
                 }
             }
         }
         const commentTextBox: HTMLElement = createElement('div', { id: this.pdfViewer.element.id + '_commenttextbox_' + pageIndex + '_' + this.commentsCount, className: 'e-pv-comment-textbox', attrs: { 'role': 'textbox', 'aria-label': 'comment textbox' } });
         const enableAutoComplete: string = this.pdfViewer.enableAutoComplete ? 'on' : 'off';
-        const editObj: any = new InPlaceEditor({
+        const editObj: ICommentEditor = new InPlaceEditor({
             mode: 'Inline',
             type: 'Text',
             model: { placeholder: this.pdfViewer.localeObj.getConstant('Add a comment') + '..' , htmlAttributes: { autocomplete: enableAutoComplete}},
@@ -2153,12 +2444,13 @@ export class StickyNotesAnnotation {
             submitOnEnter: true,
             enableHtmlSanitizer: this.pdfViewer.enableHtmlSanitizer,
             enableHtmlParse: this.pdfViewer.enableHtmlSanitizer,
-            actionBegin: (args: any): void => {
-                if (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations) {
+            actionBegin: (args: ICommentEditor): void => {
+                if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.comments ||
+                    this.pdfViewer.readOnlySettings.annotations)) {
                     args.cancel = true;
                 }
             }
-        });
+        }) as unknown as ICommentEditor;
         editObj.pdfViewerCommentsReadOnlyGuard = (): boolean => {
             return this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations;
         };
@@ -2171,26 +2463,26 @@ export class StickyNotesAnnotation {
                 editObj.enableEditMode = false;
             }
         };
-        if (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations) {
+        if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations)) {
             editObj.disabled = true;
         }
         editObj.appendTo(commentTextBox);
-        const textBox: any = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-editable-inline');
+        const textBox: NodeListOf<HTMLElement> = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-editable-inline');
         for (let j: number = 0; j < textBox.length; j++) {
             textBox[parseInt(j.toString(), 10)].style.display = 'none';
         }
-        commentTextBox.addEventListener('keydown', function (event: any): void {
+        commentTextBox.addEventListener('keydown', function (event: KeyboardEvent): void {
             if (editObj.element.querySelector('.e-btn-save')) {
-                if (event.srcElement.value !== '') {
-                    editObj.element.querySelector('.e-btn-save').ej2_instances[0].disabled = false;
+                if ((event.srcElement as HTMLInputElement).value !== '') {
+                    ((editObj.element.querySelector('.e-btn-save') as DomElements).ej2_instances[0] as { disabled: boolean }).disabled = false;
                 } else {
-                    editObj.element.querySelector('.e-btn-save').ej2_instances[0].disabled = true;
+                    ((editObj.element.querySelector('.e-btn-save') as DomElements).ej2_instances[0] as { disabled: boolean }).disabled = true;
                 }
             }
         });
         editObj.actionSuccess = this.createCommentDiv.bind(this, editObj);
         commentDiv.appendChild(commentTextBox);
-        if (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations) {
+        if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations)) {
             commentTextBox.addEventListener('dblclick', (event: Event): void => {
                 event.preventDefault();
                 event.stopImmediatePropagation();
@@ -2198,7 +2490,7 @@ export class StickyNotesAnnotation {
             }, true);
         }
         if (data) {
-            editObj.value = data.note;
+            editObj.value = data.note || data.notes;
             const state: string = data.state ? data.state : data.review && data.review.state ? data.review.state : null;
             if (state) {
                 const statusContainer: HTMLElement = createElement('div', { id: this.pdfViewer.element.id + 'status' + '_container', className: 'e-pv-status-container' });
@@ -2232,7 +2524,7 @@ export class StickyNotesAnnotation {
         commentDiv.addEventListener('mouseleave', this.commentDivMouseLeave.bind(this));
         commentDiv.addEventListener('mouseout', this.commentDivMouseLeave.bind(this));
         commentDiv.addEventListener('focusout', this.commentDivMouseLeave.bind(this));
-        commentTextBox.addEventListener('dblclick', (event: Event): void => {
+        commentTextBox.addEventListener('dblclick', (event: MouseEvent): void => {
             if (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations) {
                 event.preventDefault();
                 event.stopPropagation();
@@ -2243,14 +2535,15 @@ export class StickyNotesAnnotation {
         return (this.commentsContainer.id);
     }
 
-    private modifyProperty(args: any): void {
-        if (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations) {
+    private modifyProperty(args: ICommentEditor): void {
+        if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations)) {
             if (args.cancel !== undefined) {
                 args.cancel = true;
             }
-            if (args.element && args.element.ej2_instances && args.element.ej2_instances[0] && args.prevValue !== undefined) {
-                args.element.ej2_instances[0].value = args.prevValue;
-                args.element.ej2_instances[0].enableEditMode = false;
+            if (args.element && (args.element as DomElements).ej2_instances && (args.element as DomElements).ej2_instances[0] &&
+                args.prevValue !== undefined) {
+                ((args.element as DomElements).ej2_instances[0] as ICommentEditor).value = args.prevValue;
+                ((args.element as DomElements).ej2_instances[0] as ICommentEditor).enableEditMode = false;
             }
             return;
         }
@@ -2259,9 +2552,9 @@ export class StickyNotesAnnotation {
         }
         const commentElement: string = args.element.parentElement.id;
         const parentElement: string = args.element.parentElement.parentElement.id;
-        const titleElement: HTMLElement = args.element.previousSibling.firstChild;
+        const titleElement: HTMLElement = args.element.previousSibling.firstChild as HTMLElement;
         this.updateModifiedDate(titleElement);
-        const currentAnnotation: any = this.pdfViewer.annotationCollection.filter(function (annot: any): any
+        const currentAnnotation: IAnnotationItem = this.pdfViewer.annotations.filter(function (annot: IAnnotationItem): boolean
         { return annot.annotationId === parentElement; })[0];
         const type: string = args.element.parentElement.parentElement.getAttribute('name');
         let subType: string;
@@ -2281,23 +2574,23 @@ export class StickyNotesAnnotation {
         const author: string = (args.value !== args.prevValue) ? this.updatedAuthor(type, subType, currentAnnotation.author, subject) :
             titleElement.childNodes[0].textContent;
         titleElement.childNodes[0].textContent = author;
-        this.modifyCommentsProperty(args.value, commentElement, parentElement, args.prevValue, author);
+        this.modifyCommentsProperty(args.value as string, commentElement, parentElement, args.prevValue, author);
     }
 
-    private getCommentIconSubType(annotationType: string, subject?: string, annotationData?: any): string {
+    private getCommentIconSubType(annotationType: string, subject?: string,
+                                  annotationData?: ITextMarkupAnnotation | IMeasureShapeAnnotation | IStickyNotePayload): string {
         if (this.isDefaultSubject(annotationType, subject)) {
             return subject;
         }
         return this.getTypeBasedSubType(annotationType, annotationData);
     }
-
     private isDefaultSubject(annotationType: string, subject?: string): boolean {
         if (isNullOrUndefined(subject) || subject === '') {
             return false;
         }
         const defaultSubjects: Map<string, string[]> = new Map<string, string[]>([
             ['shape', ['Line', 'LineWidthArrowHead', 'Arrow', 'Circle', 'Ellipse',
-                'Oval', 'Rectangle', 'Square', 'Polygon']],
+                'Oval', 'Rectangle', 'Square', 'Polygon', 'Polyline']],
             ['measure', ['Distance', 'Distance calculation', 'Perimeter', 'Perimeter calculation',
                 'Radius', 'Radius calculation', 'Area', 'Area calculation',
                 'Volume', 'Volume calculation']],
@@ -2312,19 +2605,23 @@ export class StickyNotesAnnotation {
         const subjects: string[] | undefined = defaultSubjects.get(annotationType);
         return !isNullOrUndefined(subjects) && subjects.indexOf(subject) > -1;
     }
-
-    private getTypeBasedSubType(annotationType: string, annotationData?: any): string {
+    private getTypeBasedSubType(annotationType: string,
+                                annotationData?: ITextMarkupAnnotation | IMeasureShapeAnnotation | IStickyNotePayload): string | undefined {
         if (isNullOrUndefined(annotationData)) {
             return undefined;
         }
         if (annotationType === 'textMarkup') {
-            const textMarkupType: string = annotationData.textMarkupAnnotationType || annotationData.TextMarkupAnnotationType;
+            // Imported text markup payloads carry the type with the server casing.
+            const markupData: { annotName?: string; textMarkupAnnotationType?: string; TextMarkupAnnotationType?: string } =
+                annotationData;
+            const textMarkupType: string = markupData.textMarkupAnnotationType || markupData.TextMarkupAnnotationType;
             if (!isNullOrUndefined(textMarkupType) && textMarkupType !== '') {
                 return textMarkupType;
             }
         }
         else if (annotationType === 'measure') {
-            const indent: string = annotationData.indent || annotationData.Indent;
+            const indent: string = (annotationData as IMeasureShapeAnnotation).indent ||
+                (annotationData as MeasureShapeAnnotationBase).Indent;
             if (!isNullOrUndefined(indent) && indent !== '') {
                 switch (indent) {
                 case 'LineDimension':
@@ -2342,17 +2639,20 @@ export class StickyNotesAnnotation {
                 }
             }
         }
-        const shapeType: string = annotationData.shapeAnnotationType || annotationData.ShapeAnnotationType;
+        const shapeType: string = (annotationData as IMeasureShapeAnnotation).shapeAnnotationType ||
+            (annotationData as MeasureShapeAnnotationBase).ShapeAnnotationType;
         if (!isNullOrUndefined(shapeType) && shapeType !== '') {
-            const lineHeadStart: string = annotationData.lineHeadStart || annotationData.LineHeadStart;
-            const lineHeadEnd: string = annotationData.lineHeadEnd || annotationData.LineHeadEnd;
+            const lineHeadStart: string = (annotationData as IMeasureShapeAnnotation).lineHeadStart ||
+                (annotationData as MeasureShapeAnnotationBase).LineHeadStart;
+            const lineHeadEnd: string = (annotationData as IMeasureShapeAnnotation).lineHeadEnd ||
+                (annotationData as MeasureShapeAnnotationBase).LineHeadEnd;
             if (shapeType === 'Line' && !isNullOrUndefined(lineHeadStart) && !isNullOrUndefined(lineHeadEnd) &&
                 lineHeadStart !== 'None' && lineHeadEnd !== 'None') {
                 return 'Arrow';
             }
             return shapeType;
         }
-        const annotationSubType: string = annotationData.AnnotationType;
+        const annotationSubType: string = (annotationData as IAnnotationCommentEntry).AnnotationType;
         if (!isNullOrUndefined(annotationSubType) && annotationSubType !== '') {
             return annotationSubType;
         }
@@ -2360,7 +2660,7 @@ export class StickyNotesAnnotation {
     }
 
     private createTitleContainer(commentsDivElement: HTMLElement, type: string, pageIndex: number, subType?: string,
-                                 modifiedDate?: string, author?: string, note?: string, annotationData?: any,
+                                 modifiedDate?: string, author?: string, note?: string, annotationData?: IStickyNotePayload,
                                  isAuthorProvided?: boolean, isCloudShape?: boolean, subject?: string): string {
         const annotationType: string = this.getAnnotationType(type);
         const commentTitleContainer: HTMLElement = createElement('div', { id: this.pdfViewer.element.id + '_commentTitleConatiner_' + pageIndex + '_' + this.commentsCount, className: 'e-pv-comment-title-container' });
@@ -2424,7 +2724,7 @@ export class StickyNotesAnnotation {
         moreOptionsButtonSpan.style.opacity = '0.87';
         commentTitleContainer.appendChild(moreOptionsButton);
         commentsDivElement.appendChild(commentTitleContainer);
-        const commentsContainer: any = commentsDivElement.parentElement;
+        const commentsContainer: HTMLElement = commentsDivElement.parentElement;
         if (commentsContainer) {
             const author: string = this.pdfViewer.annotationModule.updateAnnotationAuthor(annotationType, subType);
             commentsContainer.setAttribute('author', author);
@@ -2531,19 +2831,22 @@ export class StickyNotesAnnotation {
                 } else {
                     commentSpan.className = 'e-pv-shape-pentagon-icon e-pv-icon';
                 }
-            } else {
+            } else if (annotationSubType === 'Polyline') {
+                commentSpan.className = 'e-pv-shape-polyline-icon e-pv-icon';
+            }
+            else {
                 commentSpan.className = 'e-pv-annotation-shape-icon e-pv-icon';
             }
         } else if (annotationType === 'measure') {
-            if (annotationSubType === 'Distance' || annotationSubType === 'Distance calculation') {
+            if (annotationSubType === 'Distance' || annotationSubType === 'Distance calculation' || annotationSubType === 'Line') {
                 commentSpan.className = 'e-pv-calibrate-distance-icon e-pv-icon';
-            } else if (annotationSubType === 'Perimeter' || annotationSubType === 'Perimeter calculation') {
+            } else if (annotationSubType === 'Perimeter' || annotationSubType === 'Perimeter calculation' || annotationSubType === 'Arrow') {
                 commentSpan.className = 'e-pv-calibrate-perimeter-icon e-pv-icon';
-            } else if (annotationSubType === 'Radius' || annotationSubType === 'Radius calculation') {
+            } else if (annotationSubType === 'Radius' || annotationSubType === 'Radius calculation' || annotationSubType === 'Circle') {
                 commentSpan.className = 'e-pv-calibrate-radius-icon e-pv-icon';
-            } else if (annotationSubType === 'Area' || annotationSubType === 'Area calculation') {
+            } else if (annotationSubType === 'Area' || annotationSubType === 'Area calculation' || annotationSubType === 'Rectangle') {
                 commentSpan.className = 'e-pv-calibrate-area-icon e-pv-icon';
-            } else if (annotationSubType === 'Volume' || annotationSubType === 'Volume calculation') {
+            } else if (annotationSubType === 'Volume' || annotationSubType === 'Volume calculation' || annotationSubType === 'Polygon') {
                 commentSpan.className = 'e-pv-calibrate-volume-icon e-pv-icon';
             } else {
                 commentSpan.className = 'e-pv-annotation-calibrate-icon e-pv-icon';
@@ -2570,10 +2873,11 @@ export class StickyNotesAnnotation {
                 commentSpan.className = 'e-pv-freetext-icon e-pv-icon';
             }
         } else if (annotationType === 'ink' || annotationSubType === 'Ink') {
-            if (subject === 'Freehand Highlight') {
+            const isFreehandHighlight: boolean = typeof subject === 'string' &&
+                subject.replace(/\s+/g, '').toLowerCase() === 'freehandhighlight';
+            if (isFreehandHighlight) {
                 commentSpan.className = 'e-pv-freehand-highlight-icon e-pv-icon';
-            }
-            else {
+            } else {
                 commentSpan.className = 'e-pv-inkannotation-icon e-pv-icon';
             }
         } else if (annotationType === 'redaction') {
@@ -2657,16 +2961,17 @@ export class StickyNotesAnnotation {
     }
 
     private contextMenuBeforeOpen(args: BeforeOpenCloseMenuEventArgs): void {
-        let contextActiveDiv: any;
-        const contextDiv: any = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-pv-more-options-button');
+        let contextActiveDiv: DomElements;
+        const contextDiv: NodeListOf<HTMLElement> = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-pv-more-options-button');
         if (contextDiv) {
             for (let i: number = 0; i < contextDiv.length; i++) {
                 if (contextDiv[parseInt(i.toString(), 10)].style.visibility === 'visible') {
-                    contextActiveDiv = contextDiv[parseInt(i.toString(), 10)].parentElement.nextSibling;
+                    contextActiveDiv = contextDiv[parseInt(i.toString(), 10)].parentElement.nextSibling as DomElements;
                 }
             }
         }
-        const isCommentLocked: boolean = this.checkIslockProperty(contextActiveDiv) || this.pdfViewer.readOnlySettings.comments;
+        const isCommentLocked: boolean = this.checkIslockProperty(contextActiveDiv as HTMLElement) ||
+        (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.comments);
         if (isCommentLocked) {
             this.commentMenuObj.enableItems([this.pdfViewer.localeObj.getConstant('Edit')], false);
             this.commentMenuObj.enableItems([this.pdfViewer.localeObj.getConstant('Delete Context')], false);
@@ -2677,36 +2982,37 @@ export class StickyNotesAnnotation {
     }
 
     /**
-     * @param {any} args - It describes the argument for this method
+     * @param {MenuEventArgs} args - It describes the argument for this method
      * @private
      * @returns {void}
      */
-    public commentMenuItemSelect(args: any): void {
-        if (this.pdfViewer.readOnlySettings.annotations || this.pdfViewer.readOnlySettings.comments) {
+    public commentMenuItemSelect(args: MenuEventArgs): void {
+        if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.annotations || this.pdfViewer.readOnlySettings.comments)) {
             return;
         }
-        let contextActiveDiv: any;
-        const contextDiv: any = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-pv-more-options-button');
+        let contextActiveDiv: DomElements;
+        const contextDiv: NodeListOf<HTMLElement> = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-pv-more-options-button');
         if (contextDiv) {
             for (let i: number = 0; i < contextDiv.length; i++) {
                 if (contextDiv[parseInt(i.toString(), 10)].style.visibility === 'visible') {
-                    contextActiveDiv = contextDiv[parseInt(i.toString(), 10)].parentElement.nextSibling;
+                    contextActiveDiv = contextDiv[parseInt(i.toString(), 10)].parentElement.nextSibling as DomElements;
                 }
             }
             if (args.item) {
                 switch (args.item.text) {
                 case this.pdfViewer.localeObj.getConstant('Edit'): {
-                    const commentShow: any = document.querySelectorAll('.e-pv-new-comments-div');
+                    const commentShow: NodeListOf<HTMLElement> = document.querySelectorAll('.e-pv-new-comments-div');
                     for (let i: number = 0; i < commentShow.length; i++) {
                         commentShow[parseInt(i.toString(), 10)].style.display = 'none';
                     }
-                    contextActiveDiv.ej2_instances[0].enableEditMode = true;
-                    contextActiveDiv.ej2_instances[0].dataBind();
+                    (contextActiveDiv.ej2_instances[0] as InPlaceEditor).enableEditMode = true;
+                    (contextActiveDiv.ej2_instances[0] as InPlaceEditor).dataBind();
                     break;
                 }
                 case this.pdfViewer.localeObj.getConstant('Delete Context'):
                     if (contextActiveDiv.parentElement.parentElement.firstChild === contextActiveDiv.parentElement) {
-                        const annotationData : any = this.getAnnotationById(contextActiveDiv.parentElement.parentElement);
+                        const annotationData: { annotation: IAnnotationItem; pageIndex: number } | null =
+                            this.getAnnotationById(contextActiveDiv.parentElement.parentElement);
                         if (annotationData) {
                             const { annotation, pageIndex } = annotationData;
                             if (annotation) {
@@ -2720,7 +3026,7 @@ export class StickyNotesAnnotation {
                 case this.pdfViewer.localeObj.getConstant('Set Status'):
                     break;
                 case this.pdfViewer.localeObj.getConstant('Accepted'): {
-                    if (contextActiveDiv.parentElement.lastChild.id === this.pdfViewer.element.id + 'status_container') {
+                    if ((contextActiveDiv.parentElement.lastChild as HTMLElement).id === this.pdfViewer.element.id + 'status_container') {
                         contextActiveDiv.parentElement.lastChild.remove();
                     }
                     const acceptedStatusDiv: HTMLElement = createElement('div', { id: this.pdfViewer.element.id + 'status' + '_container', className: 'e-pv-status-container' });
@@ -2736,7 +3042,7 @@ export class StickyNotesAnnotation {
                     break;
                 }
                 case this.pdfViewer.localeObj.getConstant('Completed'): {
-                    if (contextActiveDiv.parentElement.lastChild.id === this.pdfViewer.element.id + 'status_container') {
+                    if ((contextActiveDiv.parentElement.lastChild as HTMLElement).id === this.pdfViewer.element.id + 'status_container') {
                         contextActiveDiv.parentElement.lastChild.remove();
                     }
                     const completedStatusDiv: HTMLElement = createElement('div', { id: this.pdfViewer.element.id + 'status' + '_container', className: 'e-pv-status-container' });
@@ -2752,7 +3058,7 @@ export class StickyNotesAnnotation {
                     break;
                 }
                 case this.pdfViewer.localeObj.getConstant('Cancelled'): {
-                    if (contextActiveDiv.parentElement.lastChild.id === this.pdfViewer.element.id + 'status_container') {
+                    if ((contextActiveDiv.parentElement.lastChild as HTMLElement).id === this.pdfViewer.element.id + 'status_container') {
                         contextActiveDiv.parentElement.lastChild.remove();
                     }
                     const cancelStatusDiv: HTMLElement = createElement('div', { id: this.pdfViewer.element.id + 'status' + '_container', className: 'e-pv-status-container' });
@@ -2768,7 +3074,7 @@ export class StickyNotesAnnotation {
                     break;
                 }
                 case this.pdfViewer.localeObj.getConstant('Rejected'): {
-                    if (contextActiveDiv.parentElement.lastChild.id === this.pdfViewer.element.id + 'status_container') {
+                    if ((contextActiveDiv.parentElement.lastChild as HTMLElement).id === this.pdfViewer.element.id + 'status_container') {
                         contextActiveDiv.parentElement.lastChild.remove();
                     }
                     const rejectedStatusDiv: HTMLElement = createElement('div', { id: this.pdfViewer.element.id + 'status' + '_container', className: 'e-pv-status-container' });
@@ -2784,7 +3090,7 @@ export class StickyNotesAnnotation {
                     break;
                 }
                 case this.pdfViewer.localeObj.getConstant('None'):
-                    if (contextActiveDiv.parentElement.lastChild.id === this.pdfViewer.element.id + 'status_container') {
+                    if ((contextActiveDiv.parentElement.lastChild as HTMLElement).id === this.pdfViewer.element.id + 'status_container') {
                         contextActiveDiv.parentElement.lastChild.remove();
                     }
                     this.modifyStatusProperty('None', contextActiveDiv.parentElement);
@@ -2796,29 +3102,30 @@ export class StickyNotesAnnotation {
         }
     }
 
-    private handleCommentDeletion(annotation: any): void {
+    private handleCommentDeletion(annotation: IAnnotationItem): void {
         if (!isNullOrUndefined(annotation.note) && annotation.note !== '') {
             this.pdfViewer.fireCommentDelete(annotation.annotName, annotation.note, annotation);
         }
         this.pdfViewer.annotationModule.deleteAnnotation();
     }
 
-    private getAnnotationById(element: any): { annotation: any; pageIndex: number } | null {
+    private getAnnotationById(element: HTMLElement): { annotation: IAnnotationItem; pageIndex: number } | null {
         const pageNumber: number = parseInt(element.accessKey.split('_')[0], 10);
         const pageIndex: number = pageNumber - 1;
         const annotType: string = element.getAttribute('name');
-        const pageAnnotations: any = this.getAnnotations(pageIndex, null, annotType);
+        const pageAnnotations: IAnnotationItem[] = this.getAnnotations(pageIndex, null, annotType);
         if (pageAnnotations) {
-            const annotation: any = pageAnnotations.find((annotation: any) => annotation.annotName === element.id) || null;
+            const annotation: IAnnotationItem =
+            pageAnnotations.find((annotation: IAnnotationItem) => annotation.annotName === element.id) || null;
             return { annotation, pageIndex };
         }
         return null;
     }
 
-    private moreOptionsClick(event: any, isMoreOptionClick?: boolean): void {
+    private moreOptionsClick(event: MouseEvent, isMoreOptionClick?: boolean): void {
         if (document.getElementById(this.pdfViewer.element.id + '_comment_context_menu').style.display !== 'block') {
             this.pdfViewer.annotationModule.checkContextMenuDeleteItem(this.commentMenuObj);
-            this.commentMenuObj.open(event.clientY, event.clientX, event.currentTarget);
+            this.commentMenuObj.open(event.clientY, event.clientX, event.currentTarget as HTMLElement);
         }
         if (this.pdfViewer.annotationModule && this.pdfViewer.annotationModule.inkAnnotationModule) {
             const currentPageNumber: number = parseInt(this.pdfViewer.annotationModule.inkAnnotationModule.currentPageNumber, 10);
@@ -2826,64 +3133,68 @@ export class StickyNotesAnnotation {
         }
     }
 
-    private openTextEditor(event: any): void {
-        if (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations) {
+    private openTextEditor(event: MouseEvent): void {
+        if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations)) {
             if (event && event.preventDefault) {
                 event.preventDefault();
                 event.stopPropagation();
             }
             return;
         }
-        const commentShow: any = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-pv-new-comments-div');
+        const editorHost: HTMLElement = event.currentTarget as HTMLElement;
+        const editorSibling: DomElements = editorHost.nextSibling as DomElements;
+        const commentShow: NodeListOf<HTMLElement> = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-pv-new-comments-div');
         for (let i: number = 0; i < commentShow.length; i++) {
             commentShow[parseInt(i.toString(), 10)].style.display = 'none';
         }
-        const isCommentLocked: boolean = this.checkIslockProperty(event.currentTarget.nextSibling);
+        const isCommentLocked: boolean = this.checkIslockProperty(editorSibling as HTMLElement);
         if (isCommentLocked) {
-            event.currentTarget.nextSibling.ej2_instances[0].enableEditMode = false;
+            (editorSibling.ej2_instances[0] as InPlaceEditor).enableEditMode = false;
         } else if (event.currentTarget && event.target) {
-            const isLocked : boolean = this.checkAnnotationSettings(event.currentTarget.id);
+            const isLocked : boolean = this.checkAnnotationSettings(editorHost.id);
             if (!isLocked) {
-                event.currentTarget.nextSibling.ej2_instances[0].enableEditMode = true;
-                event.currentTarget.nextSibling.ej2_instances[0].dataBind();
+                (editorSibling.ej2_instances[0] as InPlaceEditor).enableEditMode = true;
+                (editorSibling.ej2_instances[0] as InPlaceEditor).dataBind();
             }
         } else {
-            event.currentTarget.nextSibling.ej2_instances[0].enableEditMode = true;
-            event.currentTarget.nextSibling.ej2_instances[0].dataBind();
+            (editorSibling.ej2_instances[0] as InPlaceEditor).enableEditMode = true;
+            (editorSibling.ej2_instances[0] as InPlaceEditor).dataBind();
         }
     }
 
     /**
-     * @param {any} commentEvent - It describes about the selected reply
+     * @param {HTMLElement} commentEvent - It describes about the selected reply
      * @private
      * @returns {boolean} - boolean
      */
-    public checkIslockProperty(commentEvent: any): boolean {
-        if (this.pdfViewer.readOnlySettings.annotations || this.pdfViewer.readOnlySettings.comments) {
+    public checkIslockProperty(commentEvent: HTMLElement | IStickyNotePayload): boolean {
+        if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.annotations || this.pdfViewer.readOnlySettings.comments)) {
             return true;
         }
-        const annotCollection: any = this.pdfViewer.annotationCollection;
-        let annotation: any;
-        if (commentEvent.IsCommentLock) {
+        const annotCollection: IAnnotationItem[] = this.pdfViewer.annotations;
+        let annotation: IAnnotationItem | PdfAnnotationBaseModel | AnnotationsInternal;
+        if ((commentEvent as { IsCommentLock?: boolean }).IsCommentLock) {
             return true;
         }
         if (this.pdfViewer.annotationModule.textMarkupAnnotationModule &&
              this.pdfViewer.annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation) {
-            annotation =  this.pdfViewer.annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation;
+            annotation = this.pdfViewer.annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation;
         } else if (this.pdfViewer.selectedItems.annotations[0]) {
-            annotation =  this.pdfViewer.selectedItems.annotations[0];
+            annotation = this.pdfViewer.selectedItems.annotations[0];
         }
         for (let i: number = 0; i < annotCollection.length; i++) {
-            annotCollection[parseInt(i.toString(), 10)].annotationSettings =
-             !isNullOrUndefined(annotCollection[parseInt(i.toString(), 10)].annotationSettings) ?
-                 annotCollection[parseInt(i.toString(), 10)].annotationSettings : {};
-            const note: string = !isNullOrUndefined(annotCollection[parseInt(i.toString(), 10)].note) ?
-                annotCollection[parseInt(i.toString(), 10)].note : annotCollection[parseInt(i.toString(), 10)].notes;
-            if (annotCollection[parseInt(i.toString(), 10)].annotationSettings.isLock &&
-             (commentEvent.textContent === note || annotCollection[parseInt(i.toString(), 10)].dynamicText === commentEvent.textContent)) {
+            const currentAnnotation: IAnnotationItem = annotCollection[parseInt(i.toString(), 10)];
+            currentAnnotation.annotationSettings =
+             !isNullOrUndefined(currentAnnotation.annotationSettings) ?
+                 currentAnnotation.annotationSettings : {};
+            const note: string = !isNullOrUndefined(currentAnnotation.note) ?
+                currentAnnotation.note : (currentAnnotation as IFreeTextAnnotation).notes;
+            if (currentAnnotation.annotationSettings.isLock &&
+             ((commentEvent as HTMLElement).textContent === note ||
+             (currentAnnotation as IFreeTextAnnotation).dynamicText === (commentEvent as HTMLElement).textContent)) {
                 return true;
             }
-            else if (annotCollection[parseInt(i.toString(), 10)].isCommentLock &&
+            else if (currentAnnotation.isCommentLock &&
              ((this.pdfViewer.selectedItems.annotations[parseInt(i.toString(), 10)] &&
               this.pdfViewer.selectedItems.annotations[parseInt(i.toString(), 10)].isCommentLock) ||
                (this.pdfViewer.annotationModule.textMarkupAnnotationModule &&
@@ -2891,12 +3202,14 @@ export class StickyNotesAnnotation {
                   this.pdfViewer.annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation.isCommentLock))) {
                 return true;
             }
-            if (annotCollection[parseInt(i.toString(), 10)].comments && annotCollection[parseInt(i.toString(), 10)].comments.length) {
-                for (let j: number = 0; j < annotCollection[parseInt(i.toString(), 10)].comments.length; j++) {
-                    if (annotation && annotCollection[parseInt(i.toString(), 10)].annotationId === annotation.annotName &&
-                        annotCollection[parseInt(i.toString(), 10)].pageNumber === annotation.pageNumber) {
-                        if (annotCollection[parseInt(i.toString(), 10)].comments[parseInt(j.toString(), 10)].isLock ===
-                            true && commentEvent.textContent === annotCollection[parseInt(i.toString(), 10)].
+            if (currentAnnotation.comments && currentAnnotation.comments.length) {
+                for (let j: number = 0; j < currentAnnotation.comments.length; j++) {
+                    type TPageNumberAnnotation = IMeasureShapeAnnotation | ILinkAnnotation | IRedactionAnnotation |
+                    IShapeAnnotation | IStampAnnotation | IPopupAnnotation | ITextMarkupAnnotation;
+                    if (annotation && currentAnnotation.annotationId === annotation.annotName &&
+                        (currentAnnotation as TPageNumberAnnotation).pageNumber === (annotation as IPopupAnnotation).pageNumber) {
+                        if (currentAnnotation.comments[parseInt(j.toString(), 10)].isLock ===
+                            true && (commentEvent as HTMLElement).textContent === currentAnnotation.
                             comments[parseInt(j.toString(), 10)].note) {
                             return true;
                         }
@@ -2907,73 +3220,78 @@ export class StickyNotesAnnotation {
         return false;
     }
 
-    private openEditorElement(event: any): void {
-        if (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations) {
+    private openEditorElement(event: MouseEvent): void {
+        if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations)) {
             if (event && event.preventDefault) {
                 event.preventDefault();
                 event.stopPropagation();
             }
-            if (event && event.currentTarget && event.currentTarget.ej2_instances) {
-                event.currentTarget.ej2_instances[0].enableEditMode = false;
+            if (event && event.currentTarget && (event.currentTarget as DomElements).ej2_instances) {
+                (event.currentTarget as any).ej2_instances[0].enableEditMode = false;
             }
             return;
         }
-        const commentShow: any = document.querySelectorAll('.e-pv-new-comments-div');
+        const editorElement: DomElements = event.currentTarget as DomElements;
+        const commentShow: NodeListOf<HTMLElement> = document.querySelectorAll('.e-pv-new-comments-div');
         for (let i: number = 0; i < commentShow.length; i++) {
             commentShow[parseInt(i.toString(), 10)].style.display = 'none';
         }
-        const isCommentLocked: boolean = this.checkIslockProperty(event.currentTarget);
+        const isCommentLocked: boolean = this.checkIslockProperty(editorElement as HTMLElement);
         if (isCommentLocked) {
-            event.currentTarget.ej2_instances[0].enableEditMode = false;
+            (editorElement.ej2_instances[0] as InPlaceEditor).enableEditMode = false;
         } else if (event.currentTarget && event.target) {
-            const isLocked : boolean = this.checkAnnotationSettings(event.currentTarget.id);
+            const isLocked : boolean = this.checkAnnotationSettings(editorElement.id);
             if (!isLocked) {
                 if (!isNullOrUndefined(this.pdfViewer.selectedItems) &&
                  this.pdfViewer.selectedItems.annotations[0] && this.pdfViewer.selectedItems.annotations[0].isReadonly) {
-                    event.currentTarget.ej2_instances[0].enableEditMode = false;
+                    (editorElement.ej2_instances[0] as InPlaceEditor).enableEditMode = false;
                 } else {
-                    event.currentTarget.ej2_instances[0].enableEditMode = true;
-                    event.currentTarget.ej2_instances[0].dataBind();
+                    (editorElement.ej2_instances[0] as InPlaceEditor).enableEditMode = true;
+                    (editorElement.ej2_instances[0] as InPlaceEditor).dataBind();
                 }
             }
         } else {
-            event.currentTarget.ej2_instances[0].enableEditMode = true;
-            event.currentTarget.ej2_instances[0].dataBind();
+            (editorElement.ej2_instances[0] as InPlaceEditor).enableEditMode = true;
+            (editorElement.ej2_instances[0] as InPlaceEditor).dataBind();
         }
     }
 
-    private commentsDivClickEvent(event: any): void {
-        const annotation: any = this.findAnnotationObject(event.currentTarget.parentElement.id);
-        const isLocked: boolean = !isNullOrUndefined(annotation) ? (annotation.annotationSettings.isLock || annotation.isLock) : false;
-        if (!isLocked && !this.pdfViewer.readOnlySettings.annotations && !this.pdfViewer.readOnlySettings.comments) {
+    private commentsDivClickEvent(event: MouseEvent): void {
+        const clickTarget: HTMLElement = event.currentTarget as HTMLElement;
+        const annotation: IAnnotationItem | PdfAnnotationBaseModel | AnnotationsInternal =
+            this.findAnnotationObject(clickTarget.parentElement.id);
+        const isLocked: boolean = !isNullOrUndefined(annotation) ? ((annotation as IAnnotationItem).annotationSettings.isLock ||
+            (annotation as { isLock?: boolean }).isLock) : false;
+        if (!isLocked && this.pdfViewer.readOnlySettings && !this.pdfViewer.readOnlySettings.annotations &&
+            !this.pdfViewer.readOnlySettings.comments) {
             let isCommentsSelect: boolean = false;
             if (event.clientX === 0 && event.clientY === 0) {
                 this.isSetAnnotationType = true;
             } else {
                 this.isSetAnnotationType = false;
             }
-            if (event.target.className === 'e-pv-more-icon e-pv-icon') {
+            if ((event.target as HTMLElement).className === 'e-pv-more-icon e-pv-icon') {
                 return null;
             }
-            const x: any = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-pv-more-options-button');
+            const x: NodeListOf<HTMLElement> = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-pv-more-options-button');
             for (let i: number = 0; i < x.length; i++) {
                 x[parseInt(i.toString(), 10)].style.visibility = 'hidden';
             }
             if (document.getElementById(this.pdfViewer.element.id + '_commantPanel').style.display === 'none') {
                 this.pdfViewer.annotationModule.showCommentsPanel();
             }
-            if (event.currentTarget.parentElement.classList.contains('e-pv-comments-border')) {
+            if (clickTarget.parentElement.classList.contains('e-pv-comments-border')) {
                 isCommentsSelect = true;
             }
-            event.currentTarget.firstChild.lastChild.style.visibility = 'visible';
-            const commentsContainer: any = document.querySelectorAll('.e-pv-comments-border');
+            (clickTarget.firstChild.lastChild as HTMLElement).style.visibility = 'visible';
+            const commentsContainer: NodeListOf<HTMLElement> = document.querySelectorAll('.e-pv-comments-border');
             if (commentsContainer) {
                 for (let j: number = 0; j < commentsContainer.length; j++) {
                     commentsContainer[parseInt(j.toString(), 10)].classList.remove('e-pv-comments-border');
                 }
             }
-            event.currentTarget.parentElement.classList.add('e-pv-comments-border');
-            const commentsContainerEl: HTMLElement = event.currentTarget.parentElement;
+            clickTarget.parentElement.classList.add('e-pv-comments-border');
+            const commentsContainerEl: HTMLElement = clickTarget.parentElement;
             const authorCompareType: string = commentsContainerEl.getAttribute('name') || '';
             const currentAnnotAuthor: string = annotation ? (annotation.author || 'Guest') : 'Guest';
             const authorCompareSubType: string = annotation ? (annotation.shapeAnnotationType || '') : '';
@@ -2981,34 +3299,34 @@ export class StickyNotesAnnotation {
             const effectiveViewerAuthor: string = this.updatedAuthor(
                 authorCompareType, authorCompareSubType, currentAnnotAuthor, authorCompareSubject);
             const isAuthorMismatch: boolean = !!annotation && (effectiveViewerAuthor !== currentAnnotAuthor) &&
-                !this.pdfViewer.readOnlySettings.comments;
-            const commentShow: any = document.querySelectorAll('.e-pv-new-comments-div');
+                this.pdfViewer.readOnlySettings && !this.pdfViewer.readOnlySettings.comments;
+            const commentShow: NodeListOf<HTMLElement> = document.querySelectorAll('.e-pv-new-comments-div');
             for (let i: number = 0; i < commentShow.length; i++) {
                 commentShow[parseInt(i.toString(), 10)].style.display = 'none';
             }
-            const editElement: any = commentsContainerEl.lastChild;
-            const commentsElement: any = commentsContainerEl;
-            if (editElement && !isAuthorMismatch && !this.pdfViewer.readOnlySettings.comments) {
+            const editElement: HTMLElement = commentsContainerEl.lastChild as HTMLElement;
+            const commentsElement: HTMLElement = commentsContainerEl;
+            if (editElement && !isAuthorMismatch && this.pdfViewer.readOnlySettings && !this.pdfViewer.readOnlySettings.comments) {
                 editElement.style.display = 'block';
                 const acMode: string = this.pdfViewer.enableAutoComplete ? 'on' : 'off';
                 const editInputs: NodeListOf<HTMLElement> = editElement.querySelectorAll('input.e-input, textarea.e-input');
                 if (editInputs && editInputs.length) {
                     editInputs.forEach((el: HTMLElement) => {
-                        (el as any).autocomplete = acMode;
+                        (el as HTMLInputElement).autocomplete = acMode;
                         el.setAttribute('autocomplete', acMode);
                     });
                 }
                 if (editElement.querySelector('.e-editable-inline')) {
                     if (!this.isEditableElement) {
-                        editElement.querySelector('.e-editable-inline').style.display = 'block';
+                        (editElement.querySelector('.e-editable-inline') as HTMLElement).style.display = 'block';
                     }
                     for (let i: number = 0; i < commentsElement.childElementCount; i++) {
-                        const activeElement: any = commentsElement.childNodes[parseInt(i.toString(), 10)];
-                        const textElement: any = activeElement.querySelector('.e-editable-inline');
+                        const activeElement: HTMLElement = commentsElement.childNodes[parseInt(i.toString(), 10)] as HTMLElement;
+                        const textElement: HTMLElement = activeElement.querySelector('.e-editable-inline') as HTMLElement;
                         if (textElement) {
                             if (textElement.style.display === '') {
                                 editElement.style.display = 'none';
-                                editElement.querySelector('.e-editable-inline').style.display = 'none';
+                                (editElement.querySelector('.e-editable-inline') as HTMLElement).style.display = 'none';
                             }
                         }
                     }
@@ -3031,97 +3349,100 @@ export class StickyNotesAnnotation {
                 && lastChildEl.classList.contains('e-pv-new-comments-div')) {
                 lastChildEl.style.display = 'block';
             }
-            if (commentsContainerEl.childElementCount === 1 && !isAuthorMismatch && !this.pdfViewer.readOnlySettings.comments
-                && !this.pdfViewer.readOnlySettings.annotations) {
+            if (commentsContainerEl.childElementCount === 1 && !isAuthorMismatch && this.pdfViewer.readOnlySettings &&
+                !this.pdfViewer.readOnlySettings.comments && !this.pdfViewer.readOnlySettings.annotations) {
                 if (!this.pdfViewer.enableShapeLabel) {
-                    event.currentTarget.childNodes[1].ej2_instances[0].enableEditMode = true;
-                    event.currentTarget.childNodes[1].ej2_instances[0].dataBind();
+                    ((clickTarget.childNodes[1] as DomElements).ej2_instances[0] as InPlaceEditor).enableEditMode = true;
+                    ((clickTarget.childNodes[1] as DomElements).ej2_instances[0] as InPlaceEditor).dataBind();
                 } else {
                     const type: string = commentsContainerEl.getAttribute('name');
                     if (this.isSetAnnotationType && type === 'shape') {
-                        event.currentTarget.childNodes[1].ej2_instances[0].enableEditMode = false;
+                        ((clickTarget.childNodes[1] as DomElements).ej2_instances[0] as InPlaceEditor).enableEditMode = false;
                     } else {
-                        event.currentTarget.childNodes[1].ej2_instances[0].enableEditMode = true;
-                        event.currentTarget.childNodes[1].ej2_instances[0].dataBind();
+                        ((clickTarget.childNodes[1] as DomElements).ej2_instances[0] as InPlaceEditor).enableEditMode = true;
+                        ((clickTarget.childNodes[1] as DomElements).ej2_instances[0] as InPlaceEditor).dataBind();
                     }
                 }
             }
-            let editModule : any;
-            if (event && event.currentTarget && event.currentTarget.childNodes[1])
+            let editModule: InPlaceEditor;
+            if (event && event.currentTarget && clickTarget.childNodes[1])
             {
-                editModule = event.currentTarget.childNodes[1].ej2_instances[0];
+                editModule = (clickTarget.childNodes[1] as DomElements).ej2_instances[0] as InPlaceEditor;
             }
-            if (event.currentTarget && event.currentTarget.id && editModule) {
+            if (event.currentTarget && clickTarget.id && editModule) {
                 if (annotation && annotation.isCommentLock)
                 {
                     editModule.enableEditMode = false;
-                    const commentsContainer: HTMLElement = event.currentTarget.parentElement;
+                    const commentsContainer: HTMLElement = clickTarget.parentElement;
                     if (commentsContainer) {
                         const existingNewComment: NodeListOf<HTMLElement> =
                             commentsContainer.querySelectorAll<HTMLElement>('.e-pv-new-comments-div');
                         const nodes: Array<Element> = Array.from(existingNewComment);
-                        const allDisplayNone: boolean = nodes.length > 0 && nodes.every((n: any) => getComputedStyle(n).display === 'none');
+                        const allDisplayNone: boolean = nodes.length > 0 && nodes.every((n: Element) => getComputedStyle(n).display === 'none');
                         if (existingNewComment.length === 0 || allDisplayNone) {
-                            this.createCommentDiv(event.currentTarget);
+                            this.createCommentDiv(event.currentTarget as HTMLElement);
                         }
                     } else {
-                        this.createCommentDiv(event.currentTarget);
+                        this.createCommentDiv(event.currentTarget as HTMLElement);
                     }
                 }
-                this.pdfViewer.fireCommentSelect(event.currentTarget.id, event.currentTarget.childNodes[1].ej2_instances[0].value,
-                                                 annotation);
+                this.pdfViewer.fireCommentSelect(
+                    clickTarget.id, ((clickTarget.childNodes[1] as DomElements).ej2_instances[0] as InPlaceEditor).value as string,
+                    annotation);
             }
             this.commentDivOnSelect(event);
             event.preventDefault();
         }
     }
 
-    private commentsDivDoubleClickEvent(event: any): void {
-        if (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations) {
+    private commentsDivDoubleClickEvent(event: MouseEvent): void {
+        if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations)) {
             if (event && event.preventDefault) {
                 event.preventDefault();
                 event.stopPropagation();
             }
             return;
         }
-        const commentShow: any = document.querySelectorAll('.e-pv-new-comments-div');
+        const dblTarget: HTMLElement = event.currentTarget as HTMLElement;
+        const commentShow: NodeListOf<HTMLElement> = document.querySelectorAll('.e-pv-new-comments-div');
         for (let i: number = 0; i < commentShow.length; i++) {
             commentShow[parseInt(i.toString(), 10)].style.display = 'none';
         }
-        const isCommentLocked: boolean = this.checkIslockProperty(event.currentTarget.children[1]);
+        const isCommentLocked: boolean = this.checkIslockProperty(dblTarget.children[1] as HTMLElement);
         if (isCommentLocked) {
-            if (event.currentTarget.childElementCount === 2) {
-                event.currentTarget.lastChild.ej2_instances[0].enableEditMode = false;
+            if (dblTarget.childElementCount === 2) {
+                ((dblTarget.lastChild as DomElements).ej2_instances[0] as InPlaceEditor).enableEditMode = false;
             } else {
-                event.currentTarget.childNodes[1].ej2_instances[0].enableEditMode = false;
+                ((dblTarget.childNodes[1] as DomElements).ej2_instances[0] as InPlaceEditor).enableEditMode = false;
             }
         } else if (event.currentTarget && event.target) {
-            const isLocked : boolean = this.checkAnnotationSettings(event.currentTarget.id);
+            const isLocked : boolean = this.checkAnnotationSettings(dblTarget.id);
             if (!isLocked) {
-                if (event.currentTarget.childElementCount === 2) {
-                    event.currentTarget.lastChild.ej2_instances[0].enableEditMode = true;
-                    event.currentTarget.lastChild.ej2_instances[0].dataBind();
+                if (dblTarget.childElementCount === 2) {
+                    ((dblTarget.lastChild as DomElements).ej2_instances[0] as InPlaceEditor).enableEditMode = true;
+                    ((dblTarget.lastChild as DomElements).ej2_instances[0] as InPlaceEditor).dataBind();
                 } else {
-                    event.currentTarget.childNodes[1].ej2_instances[0].enableEditMode = true;
-                    event.currentTarget.childNodes[1].ej2_instances[0].dataBind();
+                    ((dblTarget.childNodes[1] as DomElements).ej2_instances[0] as InPlaceEditor).enableEditMode = true;
+                    ((dblTarget.childNodes[1] as DomElements).ej2_instances[0] as InPlaceEditor).dataBind();
                 }
             }
         }
     }
 
-    private commentDivOnSelect(event: any): void {
-        const commentSelect: any = document.querySelectorAll('.e-pv-comments-select');
+    private commentDivOnSelect(event: MouseEvent): void {
+        const commentSelect: NodeListOf<HTMLElement> = document.querySelectorAll('.e-pv-comments-select');
         for (let z: number = 0; z < commentSelect.length; z++) {
             commentSelect[parseInt(z.toString(), 10)].classList.remove('e-pv-comments-select');
         }
-        const activeElement: HTMLElement = document.getElementById(event.currentTarget.id);
+        const activeElement: HTMLElement = document.getElementById((event.currentTarget as HTMLElement).id);
         if (activeElement) {
             activeElement.classList.remove('e-pv-comments-hover');
             activeElement.classList.remove('e-pv-comments-leave');
             activeElement.classList.add('e-pv-comments-select');
-            if (event.currentTarget.nextSibling) {
-                if (event.currentTarget.nextSibling.classList.contains('e-pv-new-comments-div')) {
-                    const activeSiblingElement: HTMLElement = document.getElementById(event.currentTarget.nextSibling.id);
+            const siblingElement: HTMLElement = (event.currentTarget as HTMLElement).nextSibling as HTMLElement;
+            if (siblingElement) {
+                if (siblingElement.classList.contains('e-pv-new-comments-div')) {
+                    const activeSiblingElement: HTMLElement = document.getElementById(siblingElement.id);
                     activeSiblingElement.classList.remove('e-pv-comments-hover');
                     activeSiblingElement.classList.remove('e-pv-comments-leave');
                     activeSiblingElement.classList.add('e-pv-comments-select');
@@ -3130,15 +3451,16 @@ export class StickyNotesAnnotation {
         }
     }
 
-    private commentDivMouseOver(event: any): void {
-        const activeElement: HTMLElement = document.getElementById(event.currentTarget.id);
+    private commentDivMouseOver(event: MouseEvent): void {
+        const activeElement: HTMLElement = document.getElementById((event.currentTarget as HTMLElement).id);
         if (activeElement) {
             activeElement.classList.remove('e-pv-comments-select');
             activeElement.classList.remove('e-pv-comments-leave');
             activeElement.classList.add('e-pv-comments-hover');
-            if (event.currentTarget.nextSibling) {
-                if (event.currentTarget.nextSibling.classList.contains('e-pv-new-comments-div')) {
-                    const activeSiblingElement: HTMLElement = document.getElementById(event.currentTarget.nextSibling.id);
+            const siblingElement: HTMLElement = (event.currentTarget as HTMLElement).nextSibling as HTMLElement;
+            if (siblingElement) {
+                if (siblingElement.classList.contains('e-pv-new-comments-div')) {
+                    const activeSiblingElement: HTMLElement = document.getElementById(siblingElement.id);
                     activeSiblingElement.classList.remove('e-pv-comments-select');
                     activeSiblingElement.classList.remove('e-pv-comments-leave');
                     activeSiblingElement.classList.add('e-pv-comments-hover');
@@ -3147,15 +3469,16 @@ export class StickyNotesAnnotation {
         }
     }
 
-    private commentDivMouseLeave(event: any): void {
-        const activeElement: HTMLElement = document.getElementById(event.currentTarget.id);
+    private commentDivMouseLeave(event: MouseEvent): void {
+        const activeElement: HTMLElement = document.getElementById((event.currentTarget as HTMLElement).id);
         if (activeElement) {
             activeElement.classList.remove('e-pv-comments-hover');
             activeElement.classList.remove('e-pv-comments-select');
             activeElement.classList.add('e-pv-comments-leave');
-            if (event.currentTarget.nextSibling) {
-                if (event.currentTarget.nextSibling.classList.contains('e-pv-new-comments-div')) {
-                    const activeSiblingElement: HTMLElement = document.getElementById(event.currentTarget.nextSibling.id);
+            const siblingElement: HTMLElement = (event.currentTarget as HTMLElement).nextSibling as HTMLElement;
+            if (siblingElement) {
+                if (siblingElement.classList.contains('e-pv-new-comments-div')) {
+                    const activeSiblingElement: HTMLElement = document.getElementById(siblingElement.id);
                     activeSiblingElement.classList.remove('e-pv-comments-hover');
                     activeSiblingElement.classList.remove('e-pv-comments-select');
                     activeSiblingElement.classList.add('e-pv-comments-leave');
@@ -3165,19 +3488,19 @@ export class StickyNotesAnnotation {
     }
 
     /**
-     * @param {any} event -  It describes about the event
+     * @param {MouseEvent} event -  It describes about the event
      * @private
      * @returns {void}
      */
-    public drawIcons(event: any): void {
+    public drawIcons(event: MouseEvent): void {
         if (this.pdfViewerBase.isCommentIconAdded) {
             const pageIndex: number = this.pdfViewer.annotation.getEventPageNumber(event);
             const pageDiv: HTMLElement = this.pdfViewer.viewerBase.getElement('_pageDiv_' + pageIndex);
             const pageCurrentRect: DOMRect = this.pdfViewerBase.getElement('_pageDiv_' + pageIndex).getBoundingClientRect() as DOMRect;
             const zoomValue: number = this.pdfViewerBase.getZoomFactor();
             this.pdfViewer.annotationModule.isFormFieldShape = false;
-            let xPosition: any;
-            let yPosition: any;
+            let xPosition: number;
+            let yPosition: number;
             if ((pageCurrentRect.right - event.clientX) < 30 * zoomValue) {
                 xPosition = (pageDiv.clientWidth - 30 * zoomValue) / zoomValue;
             }
@@ -3223,7 +3546,7 @@ export class StickyNotesAnnotation {
      */
     public addComments(annotationType: string, pageNumber: number, annotationSubType?: string,
                        isCloudShape?: boolean, subject?: string): string {
-        if (this.pdfViewer.readOnlySettings.comments) {
+        if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.comments && this.pdfViewer.readOnlySettings.annotations)) {
             return null;
         }
         let commentsDivid: string;
@@ -3239,31 +3562,34 @@ export class StickyNotesAnnotation {
         return commentsDivid;
     }
 
-    private commentsAnnotationSelect(event: any): void {
-        const element: HTMLElement = event.currentTarget;
+    private commentsAnnotationSelect(event: MouseEvent): void {
+        const selectTarget: HTMLElement = event.currentTarget as HTMLElement;
+        const element: HTMLElement = selectTarget;
         const isLocked: boolean = this.checkAnnotationSettings(element.id);
         this.isAnnotCommentClicked = true;
-        const annotObj: any = this.getAnnotationByName(element.id);
+        const annotObj: PdfAnnotationBaseModel | IAnnotationItem = this.getAnnotationByName(element.id);
         const cmpAuthor: string = annotObj ? (annotObj.author || 'Guest') : 'Guest';
         const cmpType: string = element.getAttribute('name') || '';
-        const cmpSubType: string = annotObj ? (annotObj.shapeAnnotationType === 'stamp' ? (annotObj.stampAnnotationType || '') : (annotObj.shapeAnnotationType || '')) : '';
+        const cmpSubType: string = annotObj ? (annotObj.shapeAnnotationType === 'stamp' ? ((annotObj as IStampAnnotation).stampAnnotationType || '') : (annotObj.shapeAnnotationType || '')) : '';
         const cmpSubject: string = annotObj && annotObj.subject ? annotObj.subject : '';
         const cmpEffectiveAuthor: string = this.updatedAuthor(cmpType, cmpSubType, cmpAuthor, cmpSubject);
         const isAuthorMismatchSelect: boolean = !!annotObj && (cmpEffectiveAuthor !== cmpAuthor);
         // When the isLock is set to true, it comes and checks whether the allowedInteractions is select and set the isLock to false, In that case if enters the condition and makes the comment panel to editable mode. So, have removed the condition in openEditorElement, commentsDivClickEvent, openTextEditor,commentAnnotationSelect methods. (Task id: 835410)
-        if (!isLocked && !this.pdfViewer.readOnlySettings.annotations && !this.pdfViewer.readOnlySettings.comments) {
+        if (!isLocked && this.pdfViewer.readOnlySettings && !this.pdfViewer.readOnlySettings.annotations &&
+            !this.pdfViewer.readOnlySettings.comments) {
             if (element.classList.contains('e-pv-comments-border')) {
-                const commentsDiv: any = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-pv-comments-div');
+                const commentsDiv: NodeListOf<HTMLElement> = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-pv-comments-div');
                 for (let j: number = 0; j < commentsDiv.length; j++) {
                     commentsDiv[parseInt(j.toString(), 10)].style.minHeight = 60 + 'px';
                 }
-                if (event.currentTarget.childElementCount === 1) {
-                    if (event.currentTarget.childNodes[0].querySelector('.e-editable-inline')) {
-                        event.currentTarget.childNodes[0].style.minHeight = event.currentTarget.childNodes[0].clientHeight;
+                const clickedTarget: HTMLElement = event.target as HTMLElement;
+                if (selectTarget.childElementCount === 1 && clickedTarget.closest('.e-pv-comment-textbox')) {
+                    if ((selectTarget.childNodes[0] as HTMLElement).querySelector('.e-editable-inline')) {
+                        (selectTarget.childNodes[0] as HTMLElement).style.minHeight = (selectTarget.childNodes[0] as HTMLElement).clientHeight + 'px';
                     }
                 }
             }
-            if (event.target.className === 'e-pv-more-icon e-pv-icon' || event.target.className === 'e-pv-more-options-button e-btn') {
+            if ((event.target as HTMLElement).className === 'e-pv-more-icon e-pv-icon' || (event.target as HTMLElement).className === 'e-pv-more-options-button e-btn') {
                 event.preventDefault();
                 return null;
             }
@@ -3291,7 +3617,7 @@ export class StickyNotesAnnotation {
                         }
                     }
                 });
-                const commentsContainer: any = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-pv-comments-border');
+                const commentsContainer: NodeListOf<HTMLElement> = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-pv-comments-border');
                 if (commentsContainer) {
                     for (let j: number = 0; j < commentsContainer.length; j++) {
                         commentsContainer[parseInt(j.toString(), 10)].classList.remove('e-pv-comments-border');
@@ -3299,23 +3625,23 @@ export class StickyNotesAnnotation {
                 }
                 const commentsDiv: HTMLElement = (this.pdfViewer.element as HTMLElement).querySelector('[id="' + element.id + '"]') as HTMLElement;
                 if (commentsDiv) {
-                    const moreButtons: any = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-pv-more-options-button[style*="visibility: visible"]');
-                    moreButtons.forEach((moreButton: any) => moreButton.style.visibility = 'hidden');
-                    if (event.target.className === 'e-editable-value-wrapper') {
-                        event.target.parentElement.parentElement.firstChild.lastChild.style.visibility = 'visible';
-                    } else if (event.target.className === 'e-pv-reply-title' || event.target.className === 'e-pv-comment-title') {
-                        event.target.parentElement.lastChild.style.visibility = 'visible';
-                    } else if (event.target.className === 'e-editable-value') {
-                        event.target.parentElement.parentElement.parentElement.firstChild.lastChild.style.visibility = 'visible';
+                    const moreButtons: NodeListOf<HTMLElement> = (this.pdfViewer.element as HTMLElement).querySelectorAll('.e-pv-more-options-button[style*="visibility: visible"]');
+                    moreButtons.forEach((moreButton: HTMLElement) => moreButton.style.visibility = 'hidden');
+                    if ((event.target as HTMLElement).className === 'e-editable-value-wrapper') {
+                        ((event.target as HTMLElement).parentElement.parentElement.firstChild.lastChild as HTMLElement).style.visibility = 'visible';
+                    } else if ((event.target as HTMLElement).className === 'e-pv-reply-title' || (event.target as HTMLElement).className === 'e-pv-comment-title') {
+                        ((event.target as HTMLElement).parentElement.lastChild as HTMLElement).style.visibility = 'visible';
+                    } else if ((event.target as HTMLElement).className === 'e-editable-value') {
+                        ((event.target as HTMLElement).parentElement.parentElement.parentElement.firstChild.lastChild as HTMLElement).style.visibility = 'visible';
                     }
                     commentsDiv.classList.add('e-pv-comments-border');
                 }
-                const commentTextBox: any = document.querySelectorAll('.e-pv-new-comments-div');
+                const commentTextBox: NodeListOf<HTMLElement> = document.querySelectorAll('.e-pv-new-comments-div');
                 for (let j: number = 0; j < commentTextBox.length; j++) {
                     commentTextBox[parseInt(j.toString(), 10)].style.display = 'none';
                 }
-                if (commentsDiv && !this.pdfViewer.readOnlySettings.comments) {
-                    const currentTextBox: any = commentsDiv.querySelector('.e-pv-new-comments-div');
+                if (commentsDiv && this.pdfViewer.readOnlySettings && !this.pdfViewer.readOnlySettings.comments) {
+                    const currentTextBox: HTMLElement = commentsDiv.querySelector('.e-pv-new-comments-div') as HTMLElement;
                     if (currentTextBox) {
                         currentTextBox.style.display = 'block';
                     }
@@ -3327,28 +3653,29 @@ export class StickyNotesAnnotation {
                         }
                     }
                 }
-                const textDiv: any = element.lastChild;
+                const textDiv: HTMLElement = element.lastChild as HTMLElement;
                 this.isEditableElement = false;
                 if (textDiv.querySelector('.e-editable-inline')) {
                     textDiv.style.display = 'block';
-                    textDiv.querySelector('.e-editable-inline').style.display = 'block';
+                    (textDiv.querySelector('.e-editable-inline') as HTMLElement).style.display = 'block';
                     for (let i: number = 0; i < element.childElementCount; i++) {
-                        const activeElement: any = element.childNodes[parseInt(i.toString(), 10)];
-                        const textElement: any = activeElement.querySelector('.e-editable-inline');
+                        const activeElement: HTMLElement = element.childNodes[parseInt(i.toString(), 10)] as HTMLElement;
+                        const textElement: HTMLElement = activeElement.querySelector('.e-editable-inline') as HTMLElement;
                         if (textElement) {
                             if (textElement.style.display === '') {
                                 if (textDiv.classList.contains('e-pv-new-comments-div')) {
                                     this.isEditableElement = true;
                                     textDiv.style.display = 'none';
-                                    textDiv.querySelector('.e-editable-inline').style.display = 'none';
+                                    (textDiv.querySelector('.e-editable-inline') as HTMLElement).style.display = 'none';
                                 }
                             }
                         }
                     }
                 }
                 this.isSetAnnotationType = false;
-                if (event.currentTarget.childElementCount === 1 && !this.pdfViewer.readOnlySettings.comments) {
-                    const activeEditorElement: HTMLElement = event.currentTarget.childNodes[0].childNodes[1] as HTMLElement;
+                if (selectTarget.childElementCount === 1 && this.pdfViewer.readOnlySettings &&
+                    !this.pdfViewer.readOnlySettings.comments) {
+                    const activeEditorElement: HTMLElement = selectTarget.childNodes[0].childNodes[1] as HTMLElement;
                     const activeEditor: InPlaceEditor = (activeEditorElement as DomElements).ej2_instances[0] as InPlaceEditor;
                     activeEditor.enableEditMode = true;
                     activeEditor.dataBind();
@@ -3395,14 +3722,14 @@ export class StickyNotesAnnotation {
         this.isSetAnnotationType = false;
     }
 
-    private findAnnotationObject(id: string): any {
+    private findAnnotationObject(id: string): IAnnotationItem | PdfAnnotationBaseModel | AnnotationsInternal {
         if (this.pdfViewer.annotationModule.textMarkupAnnotationModule &&
              this.pdfViewer.annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation) {
             return this.pdfViewer.annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation;
         } else if (this.pdfViewer.selectedItems.annotations[0]) {
             return this.pdfViewer.selectedItems.annotations[0];
         }
-        let annotationCollection: any = this.pdfViewer.annotationCollection;
+        let annotationCollection: IAnnotationItem[] = this.pdfViewer.annotations;
         if (annotationCollection) {
             for (let i: number = 0; i < annotationCollection.length; i++) {
                 if (annotationCollection[parseInt(i.toString(), 10)].annotationId &&
@@ -3410,7 +3737,7 @@ export class StickyNotesAnnotation {
                     if (annotationCollection[parseInt(i.toString(), 10)].shapeAnnotationType === 'textMarkup') {
                         return annotationCollection[parseInt(i.toString(), 10)];
                     } else {
-                        annotationCollection = this.pdfViewer.annotations;
+                        annotationCollection = this.pdfViewer.annotationObjects as IAnnotationItem[];
                         for (let j: number = 0; j < annotationCollection.length; j++) {
                             if (annotationCollection[parseInt(j.toString(), 10)].annotName &&
                              (annotationCollection[parseInt(j.toString(), 10)].annotName === id)) {
@@ -3421,21 +3748,23 @@ export class StickyNotesAnnotation {
                 }
             }
         }
+        return null;
     }
 
-    private checkAnnotationSettings(annotId: any): boolean {
-        const annotationCollection: any = this.pdfViewer.annotationCollection;
+    private checkAnnotationSettings(annotId: string): boolean {
+        const annotationCollection: IAnnotationItem[] = this.pdfViewer.annotations;
         if (annotationCollection) {
-            const annot: any = annotationCollection.find((annotation: { annotationId: any; }) => annotation.annotationId === annotId);
+            const annot: IAnnotationItem =
+            annotationCollection.find((annotation: IAnnotationItem) => annotation.annotationId === annotId);
             if (annot && annot.annotationSettings && annot.annotationSettings.isLock) {
-                const getType: string = this.pdfViewer.annotation.measureAnnotationModule.getMeasureType(annot);
+                const getType: string = this.pdfViewer.annotation.measureAnnotationModule.getMeasureType(annot as IMeasureShapeAnnotation);
                 if (!annot.isCommentLock && annot.comments.length === 0 && (isNullOrUndefined(annot.note) || annot.note === '') && annot.shapeAnnotationType !== 'FreeText')
                 {return true; }
                 else if ((!isNullOrUndefined(annot.comments) && annot.comments.length > 0 &&
                  annot.comments[0].isLock) || annot.isCommentLock) {
                     return true;
                 }
-                else if (annot.shapeAnnotationType === 'FreeText' && annot.dynamicText !== '') {
+                else if (annot.shapeAnnotationType === 'FreeText' && (annot as IFreeTextAnnotation).dynamicText !== '') {
                     return true;
                 }
                 else if (getType === 'Perimeter' || getType === 'Area' || getType === 'Radius' || getType === 'Volume' || getType === 'Distance') {
@@ -3484,12 +3813,13 @@ export class StickyNotesAnnotation {
         }
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_' + typeString);
         if (storeObject) {
-            const annotation: any = this.pdfViewer.selectedItems.annotations[0];
+            const annotation: IAnnotationItem = this.pdfViewer.selectedItems.annotations[0] as IAnnotationItem;
             let storeCommentObject: IPageAnnotations[] = JSON.parse(JSON.stringify(storeObject)) as IPageAnnotations[];
             const index: number = this.pdfViewer.annotationModule.
                 getPageCollection(storeCommentObject, (pageNumber - 1));
             if (index != null && storeCommentObject[parseInt(index.toString(), 10)]) {
-                const pageCollections: any = storeCommentObject[parseInt(index.toString(), 10)].annotations;
+                const pageCollections: IStoredAnnotation[] =
+                    storeCommentObject[parseInt(index.toString(), 10)].annotations as IStoredAnnotation[];
                 for (let i: number = 0; i < pageCollections.length; i++) {
                     const currentSelector: AnnotationSelectorSettingsModel =
                      pageCollections[parseInt(i.toString(), 10)].annotationSelectorSettings;
@@ -3500,20 +3830,22 @@ export class StickyNotesAnnotation {
                         }
                         this.pdfViewer.clearSelection(pageNumber - 1);
                         if (type === 'textMarkup') {
-                            if (this.pdfViewer.readOnlySettings.annotations) {
+                            if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.annotations) {
                                 return;
                             }
                             this.pdfViewer.annotationModule.textMarkupAnnotationModule.
                                 clearCurrentAnnotationSelection(pageNumber - 1, true);
-                            const canvasId: string = annotation && annotation.textMarkupAnnotationType === 'Highlight' ?
+                            const canvasId: string = annotation && (annotation as ITextMarkupAnnotation).textMarkupAnnotationType === 'Highlight' ?
                                 '_blendAnnotationsIntoCanvas_' : '_annotationCanvas_';
                             const canvas: HTMLElement = this.pdfViewerBase.getElement(canvasId + (pageNumber - 1));
                             this.pdfViewer.annotationModule.textMarkupAnnotationModule.
-                                selectAnnotation(pageCollections[parseInt(i.toString(), 10)], canvas, (pageNumber - 1));
+                                selectAnnotation(pageCollections[parseInt(i.toString(), 10)] as IAnnotationItem, canvas,
+                                                 (pageNumber - 1));
                             this.pdfViewer.annotation.textMarkupAnnotationModule.currentTextMarkupAnnotation =
-                             pageCollections[parseInt(i.toString(), 10)];
+                             pageCollections[parseInt(i.toString(), 10)] as AnnotationsInternal;
                             this.pdfViewer.annotation.textMarkupAnnotationModule.selectTextMarkupCurrentPage = pageNumber - 1;
-                            const currentAnnot: any = this.pdfViewer.annotation.textMarkupAnnotationModule.currentTextMarkupAnnotation;
+                            const currentAnnot: IStoredAnnotation =
+                                this.pdfViewer.annotation.textMarkupAnnotationModule.currentTextMarkupAnnotation as IStoredAnnotation;
                             let isLock: boolean = false;
                             let canPropertyChange: boolean = false;
                             let canDelete: boolean = false;
@@ -3555,10 +3887,12 @@ export class StickyNotesAnnotation {
                                 let scrollValue: number = this.pdfViewerBase.pageSize[pageNumber - 1].top *
                                  this.pdfViewerBase.getZoomFactor() + (this.pdfViewer.annotationModule.
                                     getAnnotationTop(pageCollections[parseInt(i.toString(), 10)]) * this.pdfViewerBase.getZoomFactor());
-                                const currentAnnotation: any = pageCollections[parseInt(i.toString(), 10)];
+                                const currentAnnotation: IStoredAnnotation = pageCollections[parseInt(i.toString(), 10)];
                                 const zoomFactor: number = this.pdfViewerBase.getZoomFactor();
                                 if (zoomFactor >= 2) {
-                                    const boundingBox: any = this.pdfViewer.annotationModule.getTextMarkupBounds(currentAnnotation);
+                                    const boundingBox: IRect & { top?: number; left?: number } =
+                                        this.pdfViewer.annotationModule.getTextMarkupBounds(currentAnnotation) as
+                                        IRect & { top?: number; left?: number };
                                     if (boundingBox) {
                                         scrollValue = this.pdfViewerBase.pageSize[pageNumber - 1].top *
                                             zoomFactor + (boundingBox.top * zoomFactor);
@@ -3567,8 +3901,12 @@ export class StickyNotesAnnotation {
                                 if (scrollValue) {
                                     const scroll: string = (scrollValue - 20).toString();
                                     this.pdfViewerBase.viewerContainer.scrollTop = parseInt(scroll, 10);
-                                    this.pdfViewerBase.viewerContainer.scrollLeft = ((pageCollections[parseInt(i.toString(), 10)].
-                                        bounds[0]).Left * this.pdfViewerBase.getZoomFactor()) - 20;
+                                    // A stored text markup annotation keeps its bounds as a list of server rectangles.
+                                    const storedTextMarkup: IAnnotationItem & { bounds?: IAnnotationBoundsContract[] } =
+                                        storeCommentObject[parseInt(index.toString(), 10)].annotations[parseInt(i.toString(), 10)];
+                                    const storedBounds: IAnnotationBoundsContract[] = storedTextMarkup.bounds;
+                                    this.pdfViewerBase.viewerContainer.scrollLeft =
+                                        (storedBounds[0].Left * this.pdfViewerBase.getZoomFactor()) - 20;
                                 }
                             }
                         } else {
@@ -3595,28 +3933,30 @@ export class StickyNotesAnnotation {
         }
     }
 
-    private modifyTextProperty(text: string, previousValue: any, annotationName?: any, author?: any): void {
-        let currentAnnotation: any;
-        const module: any = this.pdfViewer.annotationModule.textMarkupAnnotationModule;
+    private modifyTextProperty(text: string, previousValue?: string, annotationName?: string, author?: string): void {
+        let currentAnnotation: IStoredAnnotation;
+        const module: { currentTextMarkupAnnotation?: IStoredAnnotation } =
+            this.pdfViewer.annotationModule.textMarkupAnnotationModule as { currentTextMarkupAnnotation?: IStoredAnnotation };
         if (module && module.currentTextMarkupAnnotation) {
-            currentAnnotation = this.pdfViewer.annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation;
+            currentAnnotation =
+                this.pdfViewer.annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation as IStoredAnnotation;
         }
         if (currentAnnotation) {
             if (currentAnnotation.annotName !== annotationName) {
-                currentAnnotation = this.pdfViewer.selectedItems.annotations[0];
+                currentAnnotation = this.pdfViewer.selectedItems.annotations[0] as IStoredAnnotation;
             }
         } else {
-            currentAnnotation = this.pdfViewer.selectedItems.annotations[0];
+            currentAnnotation = this.pdfViewer.selectedItems.annotations[0] as IStoredAnnotation;
         }
         if (isNullOrUndefined(currentAnnotation) && annotationName || (!isNullOrUndefined(currentAnnotation) &&
          currentAnnotation.annotName !== annotationName)) {
-            currentAnnotation = this.pdfViewer.annotationCollection.filter(function (annot: any): boolean
+            currentAnnotation = this.pdfViewer.annotations.filter(function (annot: IAnnotationItem): boolean
             { return annot.annotationId === annotationName; })[0];
         }
         if (annotationName && (currentAnnotation.annotName !== annotationName)) {
-            for (let i: number = 0; i < this.pdfViewer.annotations.length; i++) {
-                if (annotationName === this.pdfViewer.annotations[parseInt(i.toString(), 10)].annotName) {
-                    currentAnnotation = this.pdfViewer.annotations[parseInt(i.toString(), 10)];
+            for (let i: number = 0; i < this.pdfViewer.annotationObjects.length; i++) {
+                if (annotationName === this.pdfViewer.annotationObjects[parseInt(i.toString(), 10)].annotName) {
+                    currentAnnotation = this.pdfViewer.annotationObjects[parseInt(i.toString(), 10)] as IStoredAnnotation;
                     break;
                 }
             }
@@ -3624,9 +3964,9 @@ export class StickyNotesAnnotation {
         if (currentAnnotation) {
             currentAnnotation.annotName = !isNullOrUndefined(currentAnnotation.annotName) ?
                 currentAnnotation.annotName : currentAnnotation.annotationId;
-            const commentsDiv: any = document.getElementById(currentAnnotation.annotName);
+            const commentsDiv: HTMLElement = document.getElementById(currentAnnotation.annotName);
             if (commentsDiv) {
-                let pageNumber: any;
+                let pageNumber: number;
                 if (commentsDiv.accessKey.split('_')[0]) {
                     pageNumber = parseInt(commentsDiv.accessKey.split('_')[0], 10);
                 } else {
@@ -3634,7 +3974,7 @@ export class StickyNotesAnnotation {
                 }
                 const type: string = commentsDiv.getAttribute('name');
                 const pageIndex: number = pageNumber - 1;
-                let pageAnnotations: any;
+                let pageAnnotations: IAnnotationItem[];
                 let isMeasure: boolean = false;
                 if (currentAnnotation.shapeAnnotationType === 'FreeText' || (this.pdfViewer.enableShapeLabel && (type === 'shape' || type === 'shape_measure'))) {
                     let isTextAdded: boolean = false;
@@ -3657,7 +3997,7 @@ export class StickyNotesAnnotation {
                             currentAnnotation.labelContent = text;
                             currentAnnotation.notes = text;
                         }
-                        this.pdfViewer.nodePropertyChange(currentAnnotation, {});
+                        this.pdfViewer.nodePropertyChange(currentAnnotation as PdfAnnotationBaseModel, {});
                     }
                 }
                 if (currentAnnotation.measureType && currentAnnotation.measureType !== '') {
@@ -3669,7 +4009,7 @@ export class StickyNotesAnnotation {
                 if (pageAnnotations !== null && currentAnnotation.shapeAnnotationType !== 'FreeText') {
                     for (let i: number = 0; i < pageAnnotations.length; i++) {
                         if (pageAnnotations[parseInt(i.toString(), 10)].annotName === currentAnnotation.annotName) {
-                            const clonedObject: Object = cloneObject(pageAnnotations[parseInt(i.toString(), 10)]);
+                            const clonedObject: Object = cloneObject(pageAnnotations[parseInt(i.toString(), 10)]) as Object;
                             if (!isNullOrUndefined(text) && text !== '' || (!isNullOrUndefined(text) && text === '' &&
                                 previousValue !== '')) {
                                 if (pageAnnotations[parseInt(i.toString(), 10)].note !== text) {
@@ -3681,7 +4021,7 @@ export class StickyNotesAnnotation {
                                         currentAnnotation.labelContent = text;
                                     }
                                     currentAnnotation.modifiedDate = this.getDateAndTime();
-                                    const nameTableEntry: any = this.getAnnotationFromNameTable(currentAnnotation.annotName);
+                                    const nameTableEntry: IStoredAnnotation = this.getAnnotationFromNameTable(currentAnnotation.annotName);
                                     if (nameTableEntry) {
                                         nameTableEntry.note = text;
                                         nameTableEntry.notes = text;
@@ -3698,8 +4038,9 @@ export class StickyNotesAnnotation {
                                         this.pdfViewer.fireCommentEdit(currentAnnotation.annotName, currentAnnotation.note,
                                                                        currentAnnotation);
                                     }
-                                    this.pdfViewer.annotation.triggerAnnotationPropChange(currentAnnotation, false, false, false, false);
-                                    return currentAnnotation;
+                                    this.pdfViewer.annotation.triggerAnnotationPropChange(
+                                        currentAnnotation as PdfAnnotationBaseModel, false, false, false, false);
+                                    return;
                                 }
                             }
                         }
@@ -3710,11 +4051,11 @@ export class StickyNotesAnnotation {
     }
 
     /**
-     * @param {any} date - It describes about the date
+     * @param {Date} date - It describes about the date
      * @private
      * @returns {string} - string
      */
-    public getDateAndTime(date?: any): string {
+    public getDateAndTime(date?: Date | string): string {
         if (!date) {
             date = new Date();
         }
@@ -3729,6 +4070,11 @@ export class StickyNotesAnnotation {
         return dateTime;
     }
 
+    /**
+     * @param {any} date - It describes about the date
+     * @deprecated - This API is obsolete. Use `getDateTimeFormat` instead.
+     * @returns {string} - string
+     */
     public getDateAndTimeFormat(date?: any): string {
         if (!date) {
             date = new Date();
@@ -3770,39 +4116,79 @@ export class StickyNotesAnnotation {
      * @returns {string} - Returns the modified date with the localized AM or PM indicator.
      */
     public getLocalizedModifiedDate(modifiedDate: string): string {
-        if (!isNullOrUndefined(modifiedDate) && modifiedDate.includes('AM')) {
-            return modifiedDate.replace(
-                'AM', this.pdfViewer.localeObj.getConstant('AM'));
+        if (!isNullOrUndefined(modifiedDate) && modifiedDate.indexOf('AM') !== -1) {
+            return modifiedDate.replace('AM', this.pdfViewer.localeObj.getConstant('AM'));
         }
-        if (!isNullOrUndefined(modifiedDate) && modifiedDate.includes('PM')) {
-            return modifiedDate.replace(
-                'PM', this.pdfViewer.localeObj.getConstant('PM'));
+        if (!isNullOrUndefined(modifiedDate) && modifiedDate.indexOf('PM') !== -1) {
+            return modifiedDate.replace('PM', this.pdfViewer.localeObj.getConstant('PM'));
         }
         return modifiedDate;
     }
 
-    private modifyCommentsProperty(text: string, annotName: string, parentElement: string, previousValue?: any, newAuthor?: string): void {
-        if (this.pdfViewer.readOnlySettings.annotations || this.pdfViewer.readOnlySettings.comments) {
+    /**
+     * Formats the specified date and time value into a string representation.
+     *
+     * @param {Date | string} date - The date value to be formatted. The current date is used when it is omitted.
+     * @returns {string} Returns the formatted date and time string.
+     */
+    public getDateTimeFormat(date?: Date | string): string {
+        if (!date) {
+            date = new Date();
+        }
+        this.globalize = new Internationalization();
+        if (!this.pdfViewer.dateTimeFormat || !/[yMdHhmsaE/\-:\s]+/.test(this.pdfViewer.dateTimeFormat)) {
+            const dateOptions: object = { format: 'M/d/yyyy h:mm:ss a', type: 'dateTime' };
+            const dateTime: string = this.globalize.formatDate(new Date(date), dateOptions);
+            return this.getLocalizedModifiedDate(dateTime);
+        }
+        if (this.pdfViewer.dateTimeFormat === 'M/d/yyyy h:mm:ss a' &&
+            (this.pdfViewer.locale !== 'en-US' && this.pdfViewer.locale !== 'en')) {
+            const dateFormat: string = this.globalize.getDatePattern({
+                skeleton: 'medium',
+                type: 'date'
+            });
+            const timeFormat: string = this.globalize.getDatePattern({
+                skeleton: 'medium',
+                type: 'time'
+            });
+            const dateOptions: object = { format: dateFormat, type: 'date' };
+            const timeOptions: object = { format: timeFormat, type: 'time' };
+            const convertedDate: string = this.globalize.formatDate(new Date(date), dateOptions);
+            const convertedTime: string = this.globalize.formatDate(new Date(date), timeOptions);
+            return this.getLocalizedModifiedDate(convertedDate + ' ' + convertedTime);
+        }
+        else {
+            const dateOptions: object = { format: this.pdfViewer.dateTimeFormat, type: 'dateTime' };
+            const dateTime: string = this.globalize.formatDate(new Date(date), dateOptions);
+            return this.getLocalizedModifiedDate(dateTime);
+        }
+    }
+
+    private modifyCommentsProperty(text: string, annotName: string, parentElement: string, previousValue?: string,
+                                   newAuthor?: string): void {
+        if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.annotations || this.pdfViewer.readOnlySettings.comments)) {
             const editorHost: HTMLElement = document.getElementById(annotName);
-            const editor: any = editorHost && editorHost.querySelector && editorHost.querySelector('.e-pv-comment-textbox');
-            if (editor && editor.ej2_instances && editor.ej2_instances[0]) {
-                editor.ej2_instances[0].enableEditMode = false;
+            const editor: HTMLElement = editorHost && editorHost.querySelector && editorHost.querySelector('.e-pv-comment-textbox');
+            if (editor && (editor as DomElements).ej2_instances && (editor as DomElements).ej2_instances[0]) {
+                ((editor as DomElements).ej2_instances[0] as ICommentEditor).enableEditMode = false;
                 if (previousValue !== undefined) {
-                    editor.ej2_instances[0].value = previousValue;
+                    ((editor as DomElements).ej2_instances[0] as ICommentEditor).value = previousValue;
                 }
             }
             return;
         }
-        let currentAnnotation: any;
+        let currentAnnotation: IStoredAnnotation;
         if (this.pdfViewer.annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation) {
-            currentAnnotation = this.pdfViewer.annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation;
+            currentAnnotation =
+                this.pdfViewer.annotationModule.textMarkupAnnotationModule.currentTextMarkupAnnotation as IStoredAnnotation;
         } else {
-            currentAnnotation = this.pdfViewer.selectedItems.annotations[0];
+            currentAnnotation = this.pdfViewer.selectedItems.annotations[0] as IStoredAnnotation;
         }
         if (!currentAnnotation || (!isNullOrUndefined(currentAnnotation) && currentAnnotation.annotName !== parentElement)) {
             const annotationKeys: string[] = Object.keys(this.pdfViewer.nameTable);
             for (let i: number = 0; i < annotationKeys.length; i++) {
-                const annotObject: any = (this.pdfViewer.nameTable as any)[annotationKeys[parseInt(i.toString(), 10)]];
+                const annotObject: IStoredAnnotation =
+                    (this.pdfViewer.nameTable as { [key: string]: IStoredAnnotation })[annotationKeys[parseInt(i.toString(), 10)]];
                 if (parentElement === annotObject.annotName){
                     currentAnnotation = annotObject;
                     break;
@@ -3813,16 +4199,17 @@ export class StickyNotesAnnotation {
             const commentsDiv: HTMLElement = document.getElementById(currentAnnotation.annotName);
             const pageNumber: number = parseInt(commentsDiv.accessKey.split('_')[0], 10);
             const pageIndex: number = pageNumber - 1;
-            let pageAnnotations: any;
+            let pageAnnotations: IAnnotationItem[];
             let isMeasure: boolean = false;
             const author: string = this.getAuthorName(currentAnnotation, commentsDiv);
-            if (currentAnnotation.measureType && currentAnnotation.measureType !== '') {
+            if ((currentAnnotation).measureType && (currentAnnotation).measureType !== '') {
                 pageAnnotations = this.getAnnotations(pageIndex, null, 'shape_measure');
                 isMeasure = true;
             } else {
                 pageAnnotations = this.getAnnotations(pageIndex, null, currentAnnotation.shapeAnnotationType);
             }
-            const existingNote: any = currentAnnotation.notes || currentAnnotation.note;
+            const existingNote: string = (currentAnnotation).notes
+                || (currentAnnotation).note;
             if (pageAnnotations !== null) {
                 for (let i: number = 0; i < pageAnnotations.length; i++) {
                     if (pageAnnotations[parseInt(i.toString(), 10)].annotName === currentAnnotation.annotName) {
@@ -3830,7 +4217,7 @@ export class StickyNotesAnnotation {
                     }
                 }
             }
-            const clonedObject: Object = cloneObject(currentAnnotation);
+            const clonedObject: Object = cloneObject(currentAnnotation) as Object;
             if (currentAnnotation.comments.length > 0) {
                 let isComment: boolean = false;
                 for (let j: number = 0; j < currentAnnotation.comments.length; j++) {
@@ -3851,7 +4238,7 @@ export class StickyNotesAnnotation {
                     }
                 }
                 if (currentAnnotation.annotName === parentElement) {
-                    const newArray: ICommentsCollection = { annotName: annotName, parentId: parentElement, subject: currentAnnotation.subject, comments: [], author: author, note: text, shapeAnnotationType: '', state: '', stateModel: '', modifiedDate: this.getDateAndTime(), review: { state: '', stateModel: '', modifiedDate: this.getDateAndTime(), author: author }, isLock: false, commentStatus: null };
+                    const newArray: PdfComment = { annotName: annotName, parentId: parentElement, subject: currentAnnotation.subject, comments: [], author: author, note: text, shapeAnnotationType: '', state: '', stateModel: '', modifiedDate: this.getDateAndTime(), review: { state: '', stateModel: '', modifiedDate: this.getDateAndTime(), author: author }, isLock: false, commentStatus: null };
                     if (!isComment) {
                         currentAnnotation.comments[currentAnnotation.comments.length] = newArray;
                         if (currentAnnotation.status !== 'NewlyAdded') {
@@ -3863,19 +4250,20 @@ export class StickyNotesAnnotation {
                 if (!isNullOrUndefined(existingNote) && existingNote !== '') {
                     const targetProperty: string = currentAnnotation.note !== undefined ? 'note' : 'notes';
                     if (targetProperty === 'note' || targetProperty === 'notes') {
-                        currentAnnotation[`${targetProperty}`] = existingNote;
-                        (clonedObject as any)[`${targetProperty}`] = existingNote;
+                        (currentAnnotation as { [key: string]: string })[`${targetProperty}`] = existingNote;
+                        (clonedObject as { [key: string]: string })[`${targetProperty}`] = existingNote;
                     }
                 }
             } else if (currentAnnotation.annotName === parentElement) {
-                const newArray: ICommentsCollection = { annotName: annotName, parentId: parentElement, subject: currentAnnotation.subject, comments: [], author: author, note: text, shapeAnnotationType: '', state: '', stateModel: '', modifiedDate: this.getDateAndTime(), review: { state: '', stateModel: '', modifiedDate: this.getDateAndTime(), author: author }, isLock: false, commentStatus: null  };
+                const newArray: PdfComment = { annotName: annotName, parentId: parentElement, subject: currentAnnotation.subject, comments: [], author: author, note: text, shapeAnnotationType: '', state: '', stateModel: '', modifiedDate: this.getDateAndTime(), review: { state: '', stateModel: '', modifiedDate: this.getDateAndTime(), author: author }, isLock: false, commentStatus: null  };
                 currentAnnotation.comments[currentAnnotation.comments.length] = newArray;
                 if (currentAnnotation.status !== 'NewlyAdded') {
                     currentAnnotation.comments[currentAnnotation.comments.length - 1].commentStatus = AnnotationStatus.NewlyAdded;
                 }
                 const annotationKeys: string[] = Object.keys(this.pdfViewer.nameTable);
                 for (let i: number = 0; i < annotationKeys.length; i++) {
-                    const annotObject: any = (this.pdfViewer.nameTable as any)[annotationKeys[parseInt(i.toString(), 10)]];
+                    const annotObject: IStoredAnnotation =
+                        (this.pdfViewer.nameTable as { [key: string]: IStoredAnnotation })[annotationKeys[parseInt(i.toString(), 10)]];
                     if (!isNullOrUndefined(annotObject) && parentElement === annotObject.annotName){
                         annotObject.comments[currentAnnotation.comments.length - 1] = newArray;
                         break;
@@ -3885,12 +4273,12 @@ export class StickyNotesAnnotation {
                 if (!isNullOrUndefined(existingNote) && existingNote !== '') {
                     const targetProperty: string = currentAnnotation.note !== undefined ? 'note' : 'notes';
                     if (targetProperty === 'note' || targetProperty === 'notes') {
-                        currentAnnotation[`${targetProperty}`] = existingNote;
-                        (clonedObject as any)[`${targetProperty}`] = existingNote;
+                        (currentAnnotation as { [key: string]: string })[`${targetProperty}`] = existingNote;
+                        (clonedObject as { [key: string]: string })[`${targetProperty}`] = existingNote;
                     }
                 }
             }
-            this.pdfViewer.annotation.addAction(pageIndex, null, currentAnnotation, 'Comments Property Added', '', clonedObject, currentAnnotation);
+            this.pdfViewer.annotation.addAction(pageIndex, null, currentAnnotation as PdfAnnotationBaseModel, 'Comments Property Added', '', clonedObject, currentAnnotation as PdfAnnotationBaseModel);
             if (!isMeasure) {
                 this.updateUndoRedoCollections(currentAnnotation, pageIndex);
             } else {
@@ -3898,7 +4286,8 @@ export class StickyNotesAnnotation {
             }
         }
         // Fire generic annotationPropertiesChange event for comment modifications
-        this.pdfViewer.annotation.triggerAnnotationPropChange(currentAnnotation, false, false, false, false);
+        this.pdfViewer.annotation.triggerAnnotationPropChange(currentAnnotation as PdfAnnotationBaseModel,
+                                                              false, false, false, false);
         if (previousValue !== undefined) {
             this.pdfViewer.fireCommentEdit(annotName, text, currentAnnotation);
         } else {
@@ -3906,11 +4295,11 @@ export class StickyNotesAnnotation {
         }
     }
 
-    private getAnnotationFromNameTable(annotName: string): any {
-        const table: any = this.pdfViewer.nameTable;
+    private getAnnotationFromNameTable(annotName: string): IStoredAnnotation {
+        const table: { [key: string]: IStoredAnnotation } = this.pdfViewer.nameTable as { [key: string]: IStoredAnnotation };
         const keys: string[] = Object.keys(table);
         for (let i: number = 0; i < keys.length; i++) {
-            const obj: any = (table as any)[keys[parseInt(i.toString(), 10)]];
+            const obj: IStoredAnnotation = table[keys[parseInt(i.toString(), 10)]];
             if (!isNullOrUndefined(obj) && obj.annotName === annotName) {
                 return obj;
             }
@@ -3920,13 +4309,13 @@ export class StickyNotesAnnotation {
 
     private updateCommentInNameTable(parentAnnotName: string, childAnnotName: string,
                                      text: string, modifiedDate: string, author: string): boolean {
-        const parent: any = this.getAnnotationFromNameTable(parentAnnotName);
+        const parent: IStoredAnnotation = this.getAnnotationFromNameTable(parentAnnotName);
         if (isNullOrUndefined(parent) || isNullOrUndefined(parent.comments)) {
             return false;
         }
 
         for (let i: number = 0; i < parent.comments.length; i++) {
-            const c: any = parent.comments[parseInt(i.toString(), 10)];
+            const c: PdfComment = parent.comments[parseInt(i.toString(), 10)];
             if (c && c.annotName === childAnnotName) {
                 c.note = text;
                 c.modifiedDate = modifiedDate;
@@ -3939,8 +4328,8 @@ export class StickyNotesAnnotation {
         return false;
     }
 
-    private addCommentToNameTable(parentAnnotName: string, comment: ICommentsCollection): boolean {
-        const parent: any = this.getAnnotationFromNameTable(parentAnnotName);
+    private addCommentToNameTable(parentAnnotName: string, comment: PdfComment): boolean {
+        const parent: IStoredAnnotation = this.getAnnotationFromNameTable(parentAnnotName);
         if (isNullOrUndefined(parent)) {
             return false;
         }
@@ -3951,21 +4340,22 @@ export class StickyNotesAnnotation {
         return true;
     }
 
-    private modifyStatusProperty(text: string, statusElement: any): void {
-        if (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations) {
+    private modifyStatusProperty(text: string, statusElement: HTMLElement): void {
+        if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations)) {
             return;
         }
-        let currentAnnotation: any;
+        let currentAnnotation: IStoredAnnotation;
         let commentsDiv: HTMLElement = null;
         let pageNumber: number;
         let pageIndex: number;
-        let pageAnnotations: any;
+        let pageAnnotations: IAnnotationItem[];
         let isMeasure: boolean = false;
         let author: string = '';
         if (this.pdfViewer.annotation.textMarkupAnnotationModule.currentTextMarkupAnnotation) {
-            currentAnnotation = this.pdfViewer.annotation.textMarkupAnnotationModule.currentTextMarkupAnnotation;
+            currentAnnotation =
+                this.pdfViewer.annotation.textMarkupAnnotationModule.currentTextMarkupAnnotation as IStoredAnnotation;
         } else {
-            currentAnnotation = this.pdfViewer.selectedItems.annotations[0];
+            currentAnnotation = this.pdfViewer.selectedItems.annotations[0] as IStoredAnnotation;
         }
         if (currentAnnotation && currentAnnotation.annotName !== '') {
             commentsDiv = document.getElementById(currentAnnotation.annotName);
@@ -3973,26 +4363,26 @@ export class StickyNotesAnnotation {
             pageIndex = pageNumber - 1;
             author = commentsDiv.getAttribute('author');
         } else {
-            let id: any = statusElement.id;
-            const childNodes: any = statusElement.parentElement.childNodes;
+            let id: string = statusElement.id;
+            const childNodes: NodeListOf<ChildNode> = statusElement.parentElement.childNodes;
             const replyCount: number = Array.from(childNodes)
-                .filter((node: any) => node.classList.contains('e-pv-reply-div')).length;
+                .filter((node: ChildNode) => (node as HTMLElement).classList.contains('e-pv-reply-div')).length;
             if (replyCount > 0 && statusElement.className.includes('e-pv-reply-div')) {
-                id = statusElement.parentElement.firstChild.id;
+                id = (statusElement.parentElement.firstChild as HTMLElement).id;
             }
-            let lastValue: any = id.split('_').pop();
+            let lastValue: string = id.split('_').pop();
             if (this.pdfViewer.annotationModule && this.pdfViewer.annotationModule.actionCollection.length > 0) {
-                const deleteCount: number = this.pdfViewer.annotationModule.actionCollection.filter((item: any) => item.action === 'Delete').length;
-                lastValue = parseFloat(lastValue) - deleteCount;
+                const deleteCount: number = this.pdfViewer.annotationModule.actionCollection.filter((item: IActionElements) => item.action === 'Delete').length;
+                lastValue = (parseFloat(lastValue) - deleteCount).toString();
             }
-            currentAnnotation = this.pdfViewer.annotationCollection[lastValue as number];
+            currentAnnotation = this.pdfViewer.annotations[parseInt(lastValue, 10)];
             commentsDiv = document.getElementById(currentAnnotation.annotationId);
             pageNumber = parseInt(commentsDiv.accessKey.split('_')[0], 10);
             pageIndex = pageNumber - 1;
             author = commentsDiv.getAttribute('author');
         }
         if (currentAnnotation) {
-            if (currentAnnotation.measureType && currentAnnotation.measureType !== '' || (!isNullOrUndefined(currentAnnotation.calibrate))) {
+            if ((currentAnnotation).measureType && (currentAnnotation).measureType !== '' || (!isNullOrUndefined((currentAnnotation).calibrate))) {
                 pageAnnotations = this.getAnnotations(pageIndex, null, 'shape_measure');
                 isMeasure = true;
             } else {
@@ -4006,23 +4396,29 @@ export class StickyNotesAnnotation {
                     }
                 }
             }
-            const clonedObject: Object = cloneObject(currentAnnotation);
-            if (statusElement.parentElement.firstChild.id === statusElement.id) {
-                currentAnnotation.review = { state: text, stateModel: 'Review', author: author, modifiedDate: this.getDateAndTime(), annotId: statusElement.id };
+            const clonedObject: Object = cloneObject(currentAnnotation) as Object;
+            if ((statusElement.parentElement.firstChild as HTMLElement).id === statusElement.id) {
+                currentAnnotation.review = { state: text, stateModel: 'Review', author: author, modifiedDate: this.getDateAndTime(), annotationId: statusElement.id };
                 currentAnnotation.state = text;
                 currentAnnotation.stateModel = 'Review';
-                this.pdfViewer.annotation.addAction(pageIndex, null, currentAnnotation, 'Status Property Added', '', clonedObject, currentAnnotation);
-                this.pdfViewer.fireCommentStatusChanged(statusElement.id, currentAnnotation.note, currentAnnotation,
-                                                        currentAnnotation.state);
-                this.pdfViewer.annotation.triggerAnnotationPropChange(currentAnnotation, false, false, false, false);
+                this.pdfViewer.annotation.addAction(pageIndex, null, currentAnnotation as PdfAnnotationBaseModel, 'Status Property Added', '', clonedObject, currentAnnotation as PdfAnnotationBaseModel);
+                this.pdfViewer.fireCommentStatusChanged(statusElement.id, currentAnnotation.note,
+                                                        currentAnnotation,
+                                                        (currentAnnotation as unknown as { state: CommentStatus }).state);
+                this.pdfViewer.annotation.triggerAnnotationPropChange(currentAnnotation as PdfAnnotationBaseModel,
+                                                                      false, false, false, false);
             } else {
                 for (let j: number = 0; j < currentAnnotation.comments.length; j++) {
                     if (currentAnnotation.comments[parseInt(j.toString(), 10)].annotName === statusElement.id) {
-                        const clonedObj: Object = cloneObject(currentAnnotation.comments[parseInt(j.toString(), 10)]);
+                        const clonedObj: Object = cloneObject(currentAnnotation.comments[parseInt(j.toString(), 10)]) as Object;
                         currentAnnotation.comments[parseInt(j.toString(), 10)].state = text;
                         currentAnnotation.comments[parseInt(j.toString(), 10)].stateModel = 'Review';
-                        currentAnnotation.comments[parseInt(j.toString(), 10)].review = { state: text, stateModel: 'Review', author: author, modifiedDate: this.getDateAndTime(), annotId: statusElement.id };
-                        this.pdfViewer.annotation.addAction(pageIndex, null, currentAnnotation, 'Status Property Added', '', clonedObj, currentAnnotation.comments[parseInt(j.toString(), 10)]);
+                        currentAnnotation.comments[parseInt(j.toString(), 10)].review = { state: text, stateModel: 'Review', author: author, modifiedDate: this.getDateAndTime(), annotationId: statusElement.id };
+                        this.pdfViewer.annotation.addAction(pageIndex, null,
+                                                            currentAnnotation as PdfAnnotationBaseModel,
+                                                            'Status Property Added', '', clonedObj,
+                                                            currentAnnotation.comments[parseInt(j.toString(), 10)] as unknown as
+                                                            IAnnotationItem);
                         if (!isNullOrUndefined(currentAnnotation.comments[parseInt(j.toString(), 10)].commentStatus)) {
                             if (currentAnnotation.comments[parseInt(j.toString(), 10)].commentStatus !== 'NewlyAdded') {
                                 currentAnnotation.comments[parseInt(j.toString(), 10)].commentStatus = AnnotationStatus.ExistingModified;
@@ -4034,8 +4430,10 @@ export class StickyNotesAnnotation {
                         this.pdfViewer.fireCommentStatusChanged(currentAnnotation.comments[parseInt(j.toString(), 10)].annotName,
                                                                 currentAnnotation.comments[parseInt(j.toString(), 10)].note,
                                                                 currentAnnotation,
-                                                                currentAnnotation.comments[parseInt(j.toString(), 10)].state);
-                        this.pdfViewer.annotation.triggerAnnotationPropChange(currentAnnotation, false, false, false, false);
+                                                                currentAnnotation.comments[parseInt(j.toString(), 10)].state as unknown as
+                                                                CommentStatus);
+                        this.pdfViewer.annotation.triggerAnnotationPropChange(currentAnnotation as PdfAnnotationBaseModel,
+                                                                              false, false, false, false);
                     }
                 }
             }
@@ -4048,21 +4446,22 @@ export class StickyNotesAnnotation {
     }
 
     /**
-     * @param {any} commentsElement - It describes about the comments element
-     * @param {any} replyElement - It describes about the reply element
+     * @param {HTMLElement} commentsElement - It describes about the comments element
+     * @param {HTMLElement} replyElement - It describes about the reply element
      * @private
      * @returns {void}
      */
-    public modifyCommentDeleteProperty(commentsElement: any, replyElement: any): void {
-        if (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations) {
+    public modifyCommentDeleteProperty(commentsElement: HTMLElement, replyElement: HTMLElement): void {
+        if (this.pdfViewer.readOnlySettings && (this.pdfViewer.readOnlySettings.comments || this.pdfViewer.readOnlySettings.annotations)) {
             return;
         }
-        const commentsParentElement: any = document.getElementById(commentsElement.id);
-        const annotationData: any = this.getAnnotationById(commentsElement);
+        const commentsParentElement: HTMLElement = document.getElementById(commentsElement.id);
+        const annotationData: { annotation: IAnnotationItem; pageIndex: number } | null = this.getAnnotationById(commentsElement);
         if (commentsParentElement && annotationData) {
             const { annotation: currentAnnotation, pageIndex } = annotationData;
-            let clonedAnnotation : any;
-            let clonedObject : any;
+            // The clone keeps the shape of the annotation it is cloned from.
+            let clonedAnnotation: IAnnotationItem;
+            let clonedObject: Object;
             // Find the reply element's ID to match with annotName in comments array
             const replyElementId: string = replyElement.id;
             // Find the correct index in currentAnnotation.comments array by matching annotName
@@ -4076,11 +4475,12 @@ export class StickyNotesAnnotation {
             // Only proceed if we found the comment in the array
             if (commentIndexInArray >= 0) {
                 // eslint-disable-next-line security/detect-object-injection
-                const comment: any = currentAnnotation.comments[commentIndexInArray];
-                clonedAnnotation = cloneObject(currentAnnotation);
+                const comment: PdfComment = currentAnnotation.comments[commentIndexInArray];
+                clonedAnnotation = cloneObject(currentAnnotation) as IAnnotationItem;
                 clonedObject = cloneObject(comment);
                 this.pdfViewer.fireCommentDelete(comment.annotName, comment.note, currentAnnotation);
-                this.pdfViewer.annotation.triggerAnnotationPropChange(currentAnnotation, false, false, false, false);
+                this.pdfViewer.annotation.triggerAnnotationPropChange(currentAnnotation as PdfAnnotationBaseModel,
+                                                                      false, false, false, false);
                 currentAnnotation.comments.splice(commentIndexInArray, 1);
                 replyElement.remove();
                 this.pdfViewer.annotation.addAction(
@@ -4098,108 +4498,143 @@ export class StickyNotesAnnotation {
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {IAnnotationInput} annotation - It describes about the annotation
      * @private
      * @returns {void}
      */
-    public updateOpacityValue(annotation: any): void {
-        const pageAnnotations: any = this.getAnnotations(annotation.pageIndex, null, annotation.shapeAnnotationType);
+    public updateOpacityValue(annotation: IAnnotationInput): void {
+        const storedAnnotation: IStoredAnnotation = annotation as IStoredAnnotation;
+        const pageAnnotations: IAnnotationItem[] =
+        this.getAnnotations(storedAnnotation.pageIndex, null, storedAnnotation.shapeAnnotationType);
         this.pdfViewer.annotationModule.isFormFieldShape = false;
         if (pageAnnotations !== null) {
             for (let i: number = 0; i < pageAnnotations.length; i++) {
                 if (pageAnnotations[parseInt(i.toString(), 10)].annotName === annotation.annotName) {
                     pageAnnotations[parseInt(i.toString(), 10)].opacity = annotation.opacity;
-                    this.updateUndoRedoCollections(pageAnnotations[parseInt(i.toString(), 10)], annotation.pageIndex);
+                    this.updateUndoRedoCollections(pageAnnotations[parseInt(i.toString(), 10)],
+                                                   (annotation as { pageIndex: number }).pageIndex);
                 }
             }
         }
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
-     * @param {string} isAction - It describes about the isAction
-     * @param {any} undoAnnotation - It describes about the undo annotation
-     * @private
-     * @returns {any} - any
+     * Narrows the stored (serialized) view of an annotation back to the
+     * annotation instance the undo / redo action was invoked with.
+     *
+     * The stored view is a structural description of the same object - the
+     * action mutates the annotation in place and the stored view only names
+     * the members that the action reads - so the instance that is narrowed
+     * back is the one that was passed in.
+     * @hidden
+     * @param {IStoredAnnotation} annotation - The stored view of the annotation.
+     * @returns {T} - The annotation instance the action was invoked with.
      */
-    public undoAction(annotation: any, isAction: string, undoAnnotation?: any): any {
+    private asUndoRedoAnnotation<T extends IAnnotationInput>(annotation: IStoredAnnotation): T {
+        return annotation as T;
+    }
+
+    /**
+     * Restores the annotation that the undo / redo action operates on.
+     *
+     * The action is applied to the very annotation instance that was handed
+     * in - the function only reads from it and writes the restored state back
+     * onto it - so the instance that is returned is the same one, of the same
+     * runtime shape, as the argument.
+     * @param {IAnnotationInput} annotation - It describes about the annotation
+     * @param {string} isAction - It describes about the isAction
+     * @param {IAnnotationInput} undoAnnotation - It describes about the undo annotation
+     * @private
+     * @returns {IAnnotationInput} - the annotation the action was applied to
+     */
+    public undoAction<T extends IAnnotationInput>(annotation: T, isAction: string, undoAnnotation?: IAnnotationInput): T {
+        let storedAnnotation: IStoredAnnotation = annotation as IStoredAnnotation;
+        // falls through to the shared return below when the action is not handled
         if (isAction === 'Text Property Added') {
-            if (annotation) {
-                const commentsMainDiv: any = document.getElementById(annotation.annotName);
+            if (storedAnnotation) {
+                const commentsMainDiv: HTMLElement = document.getElementById(storedAnnotation.annotName);
                 if (commentsMainDiv && commentsMainDiv.firstChild && commentsMainDiv.firstChild.firstChild &&
                     commentsMainDiv.firstChild.firstChild.nextSibling &&
-                    commentsMainDiv.firstChild.firstChild.nextSibling.ej2_instances) {
-                    const pageNumber: any = parseInt(commentsMainDiv.accessKey.split('_')[0], 10);
+                    (commentsMainDiv.firstChild.firstChild.nextSibling as DomElements).ej2_instances) {
+                    const pageNumber: number = parseInt(commentsMainDiv.accessKey.split('_')[0], 10);
                     const pageIndex: number = pageNumber - 1;
-                    const clonedAnnotationObject: any = cloneObject(annotation);
-                    commentsMainDiv.firstChild.firstChild.nextSibling.ej2_instances[0].value = undoAnnotation.note;
-                    commentsMainDiv.firstChild.firstChild.nextSibling.ej2_instances[0].dataBind();
-                    const value: string = undoAnnotation.note;
-                    annotation.note = value;
+                    const clonedAnnotationObject: IStoredAnnotation = cloneObject(storedAnnotation) as IStoredAnnotation;
+                    ((commentsMainDiv.firstChild.firstChild.nextSibling as DomElements).ej2_instances[0] as InPlaceEditor).value =
+                        (undoAnnotation as IStoredAnnotation).note;
+                    ((commentsMainDiv.firstChild.firstChild.nextSibling as DomElements).ej2_instances[0] as InPlaceEditor).dataBind();
+                    const value: string = (undoAnnotation as IStoredAnnotation).note;
+                    (storedAnnotation as IStoredAnnotation).note = value;
                     if (commentsMainDiv.childElementCount === 2) {
-                        commentsMainDiv.lastChild.style.display = 'block';
+                        (commentsMainDiv.lastChild as HTMLElement).style.display = 'block';
                     }
-                    this.updateUndoRedoCollections(annotation, pageIndex);
-                    return clonedAnnotationObject;
+                    this.updateUndoRedoCollections(storedAnnotation as IStoredAnnotation, pageIndex);
+                    return this.asUndoRedoAnnotation<T>(clonedAnnotationObject);
                 }
             }
         } else if (isAction === 'Comments Property Added') {
-            if (annotation.comments.length > 0) {
-                const commentsDiv: any = document.getElementById(annotation.annotName);
+            if (storedAnnotation.comments.length > 0) {
+                const commentsDiv: HTMLElement = document.getElementById(storedAnnotation.annotName);
                 let pageIndex: number = this.pdfViewerBase.currentPageNumber - 1;
                 if (commentsDiv) {
                     const pageNumber: number = parseInt(commentsDiv.accessKey.split('_')[0], 10);
                     pageIndex = pageNumber - 1;
                 }
-                const clonedAnnotationObject: any = cloneObject(annotation);
-                const comment: any = annotation.comments[annotation.comments.length - 1];
+                const clonedAnnotationObject: IStoredAnnotation = cloneObject(storedAnnotation) as IStoredAnnotation;
+                const comment: PdfComment = storedAnnotation.comments[storedAnnotation.comments.length - 1];
                 const removeDiv: HTMLElement = document.getElementById(comment.annotName);
                 if (removeDiv) {
                     removeDiv.remove();
                 }
-                annotation = undoAnnotation;
-                this.updateUndoRedoCollections(annotation, pageIndex);
-                return clonedAnnotationObject;
+                storedAnnotation = undoAnnotation as IStoredAnnotation;
+                this.updateUndoRedoCollections(storedAnnotation as IStoredAnnotation, pageIndex);
+                return this.asUndoRedoAnnotation<T>(clonedAnnotationObject);
             }
         } else if (isAction === 'Status Property Added') {
-            if (annotation) {
-                const commentsDiv: HTMLElement = document.getElementById(annotation.annotName);
+            if (storedAnnotation) {
+                const commentsDiv: HTMLElement = document.getElementById(storedAnnotation.annotName);
                 let pageIndex: number = this.pdfViewerBase.currentPageNumber - 1;
                 if (commentsDiv) {
                     const pageNumber: number = parseInt(commentsDiv.accessKey.split('_')[0], 10);
                     pageIndex = pageNumber - 1;
                 }
-                const clonedAnnotationObject: Object = cloneObject(annotation);
-                if (annotation.annotName === undoAnnotation.annotName) {
-                    annotation.review = undoAnnotation.review;
-                    annotation.state = undoAnnotation.state;
-                    annotation.stateModel = undoAnnotation.stateModel;
-                    this.pdfViewer.annotation.redoCommentsElement.push(annotation);
+                const clonedAnnotationObject: IStoredAnnotation = cloneObject(storedAnnotation) as IStoredAnnotation;
+                if (storedAnnotation.annotName === (undoAnnotation).annotName) {
+                    (storedAnnotation as IStoredAnnotation).review = (undoAnnotation).review;
+                    (storedAnnotation as IStoredAnnotation).state = (undoAnnotation as IStoredAnnotation).state;
+                    (storedAnnotation as IStoredAnnotation).stateModel = (undoAnnotation as IStoredAnnotation).stateModel;
+                    this.pdfViewer.annotation.redoCommentsElement.push(storedAnnotation as IPopupAnnotation);
                 } else {
-                    for (let j: number = 0; j < annotation.comments.length; j++) {
-                        if (annotation.comments[parseInt(j.toString(), 10)].annotName === undoAnnotation.annotName) {
-                            annotation.comments[parseInt(j.toString(), 10)].state = undoAnnotation.state;
-                            annotation.comments[parseInt(j.toString(), 10)].stateModel = undoAnnotation.stateModel;
-                            annotation.comments[parseInt(j.toString(), 10)].review = undoAnnotation.review;
-                            this.pdfViewer.annotation.redoCommentsElement.push(annotation.comments[parseInt(j.toString(), 10)]);
+                    for (let j: number = 0; j < storedAnnotation.comments.length; j++) {
+                        if (storedAnnotation.comments[parseInt(j.toString(), 10)].annotName ===
+                            (undoAnnotation).annotName) {
+                            storedAnnotation.comments[parseInt(j.toString(), 10)].state =
+                                (undoAnnotation as IStoredAnnotation).state;
+                            storedAnnotation.comments[parseInt(j.toString(), 10)].stateModel =
+                                (undoAnnotation as IStoredAnnotation).stateModel;
+                            storedAnnotation.comments[parseInt(j.toString(), 10)].review =
+                                (undoAnnotation).review;
+                            this.pdfViewer.annotation.redoCommentsElement.push(
+                                storedAnnotation.comments[parseInt(j.toString(), 10)] as unknown as IPopupAnnotation);
                             break;
                         }
                     }
                 }
-                const activeDiv: any = document.getElementById(undoAnnotation.annotName);
-                if (activeDiv && activeDiv.lastChild && activeDiv.lastChild.id === this.pdfViewer.element.id + 'status' + '_container') {
+                const activeDiv: HTMLElement = document.getElementById((undoAnnotation).annotName);
+                if (activeDiv && activeDiv.lastChild && (activeDiv.lastChild as HTMLElement).id === this.pdfViewer.element.id + 'status' + '_container') {
                     activeDiv.lastChild.remove();
-                } else if (activeDiv && activeDiv.firstChild && activeDiv.firstChild.lastChild && activeDiv.firstChild.lastChild.id === this.pdfViewer.element.id + 'status' + '_container') {
+                } else if (activeDiv && activeDiv.firstChild && activeDiv.firstChild.lastChild &&
+                    (activeDiv.firstChild.lastChild as HTMLElement).id === this.pdfViewer.element.id + 'status' + '_container') {
                     activeDiv.firstChild.lastChild.remove();
                 }
-                const stateValue: string = undoAnnotation.state || (undoAnnotation.review && undoAnnotation.review.state) || null;
+                const undoStored: IStoredAnnotation = undoAnnotation as IStoredAnnotation;
+                const stateValue: string = undoStored.state || (undoStored.review && undoStored.review.state) || null;
                 if (stateValue && stateValue !== 'None' && activeDiv) {
                     const statusContainer: HTMLElement = createElement('div', { id: this.pdfViewer.element.id + 'status' + '_container', className: 'e-pv-status-container' });
                     const statusDiv: HTMLElement = createElement('div', { id: this.pdfViewer.element.id + 'status' + '_div', className: 'e-pv-status-div' });
                     const statusSpan: HTMLElement = createElement('span', { id: this.pdfViewer.element.id + 'status' + '_icon' });
                     statusDiv.appendChild(statusSpan);
                     statusContainer.appendChild(statusDiv);
-                    if (annotation.annotName === undoAnnotation.annotName) {
+                    if (storedAnnotation.annotName === (undoAnnotation).annotName) {
                         const isReply: boolean = !!activeDiv.closest('.e-pv-reply, .e-pv-replies-container, .e-pv-reply-div, .e-pv-reply-item');
                         statusContainer.style.marginLeft = isReply ? '0px' : '22px';
                         this.updateStatusContainer(stateValue, statusSpan, statusDiv, statusContainer);
@@ -4207,72 +4642,78 @@ export class StickyNotesAnnotation {
                             activeDiv.firstChild.appendChild(statusContainer);
                         }
                     } else {
-                        for (let i: number = 0; i < annotation.comments.length; i++) {
-                            if (annotation.comments[parseInt(i.toString(), 10)].annotName === undoAnnotation.annotName) {
+                        for (let i: number = 0; i < storedAnnotation.comments.length; i++) {
+                            if (storedAnnotation.comments[parseInt(i.toString(), 10)].annotName === undoAnnotation.annotName) {
                                 this.updateStatusContainer(stateValue, statusSpan, statusDiv, statusContainer);
-                                const statusElement: HTMLElement = document.getElementById(undoAnnotation.annotName);
+                                const statusElement: HTMLElement =
+                                    document.getElementById((undoAnnotation).annotName);
                                 statusElement.appendChild(statusContainer);
                                 break;
                             }
                         }
                     }
                 }
-                this.updateUndoRedoCollections(annotation, pageIndex);
-                return clonedAnnotationObject;
+                this.updateUndoRedoCollections(storedAnnotation, pageIndex);
+                return this.asUndoRedoAnnotation<T>(clonedAnnotationObject);
             }
         } else if (isAction === 'Comments Reply Deleted') {
-            const commentsDiv: HTMLElement = document.getElementById(annotation.annotName);
+            const commentsDiv: HTMLElement = document.getElementById(storedAnnotation.annotName);
             if (commentsDiv) {
                 const pageNumber: number = parseInt(commentsDiv.accessKey.split('_')[0], 10);
                 const pageIndex: number = pageNumber - 1;
-                this.renderComments(undoAnnotation, commentsDiv, true, annotation.annotName);
-                this.pdfViewer.annotation.redoCommentsElement.push(undoAnnotation);
-                this.updateUndoRedoCollections(annotation, pageIndex);
-                return annotation;
+                this.renderComments(undoAnnotation as IStickyNotePayload, commentsDiv, true, storedAnnotation.annotName);
+                this.pdfViewer.annotation.redoCommentsElement.push(undoAnnotation as IPopupAnnotation);
+                this.updateUndoRedoCollections(storedAnnotation as IAnnotationItem, pageIndex);
+                return this.asUndoRedoAnnotation<T>(storedAnnotation);
             }
         } else if (isAction === 'dynamicText Change') {
-            if (annotation) {
-                const commentsMainDiv: any = document.getElementById(annotation.annotName);
+            if (storedAnnotation) {
+                const commentsMainDiv: HTMLElement = document.getElementById(storedAnnotation.annotName);
                 if (commentsMainDiv && commentsMainDiv.firstChild && commentsMainDiv.firstChild.firstChild &&
                     commentsMainDiv.firstChild.firstChild.nextSibling &&
-                    commentsMainDiv.firstChild.firstChild.nextSibling.ej2_instances) {
-                    commentsMainDiv.firstChild.firstChild.nextSibling.ej2_instances[0].value = undoAnnotation.dynamicText;
-                    commentsMainDiv.firstChild.firstChild.nextSibling.ej2_instances[0].dataBind();
-                    return annotation;
+                    (commentsMainDiv.firstChild.firstChild.nextSibling as DomElements).ej2_instances) {
+                    ((commentsMainDiv.firstChild.firstChild.nextSibling as DomElements).ej2_instances[0] as InPlaceEditor).value =
+                        (undoAnnotation as IStoredAnnotation).dynamicText;
+                    ((commentsMainDiv.firstChild.firstChild.nextSibling as DomElements).ej2_instances[0] as InPlaceEditor).dataBind();
+                    return this.asUndoRedoAnnotation<T>(storedAnnotation);
                 }
             }
         }
 
+        return this.asUndoRedoAnnotation<T>(storedAnnotation);
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {IAnnotationInput} annotation - It describes about the annotation
      * @param {string} isAction - It describes about the isAction
-     * @param {any} undoAnnotation - It describes about the undo annotation
+     * @param {IAnnotationInput} undoAnnotation - It describes about the undo annotation
      * @private
-     * @returns {any} - any
+     * @returns {anIStoredAnnotationy} - IStoredAnnotation
      */
-    public redoAction(annotation: any, isAction: string, undoAnnotation?: any): any {
+    public redoAction<T extends IAnnotationInput>(annotation: T, isAction: string, undoAnnotation?: IAnnotationInput): T {
+        const storedAnnotation: IStoredAnnotation = annotation as IStoredAnnotation;
+        // falls through to the shared return below when the action is not handled
         if (isAction === 'Text Property Added') {
-            const commentsMainDiv: any = document.getElementById(annotation.annotName);
+            const commentsMainDiv: HTMLElement = document.getElementById(storedAnnotation.annotName);
             if (commentsMainDiv) {
-                const pageNumber: any = parseInt(commentsMainDiv.accessKey.split('_')[0], 10);
+                const pageNumber: number = parseInt(commentsMainDiv.accessKey.split('_')[0], 10);
                 const pageIndex: number = pageNumber - 1;
-                commentsMainDiv.firstChild.firstChild.nextSibling.ej2_instances[0].value = annotation.note;
-                commentsMainDiv.firstChild.firstChild.nextSibling.ej2_instances[0].dataBind();
-                commentsMainDiv.lastChild.style.display = 'block';
-                this.updateUndoRedoCollections(annotation, pageIndex);
-                return annotation;
+                ((commentsMainDiv.firstChild.firstChild.nextSibling as DomElements).ej2_instances[0] as InPlaceEditor).value =
+                    storedAnnotation.note;
+                ((commentsMainDiv.firstChild.firstChild.nextSibling as DomElements).ej2_instances[0] as InPlaceEditor).dataBind();
+                (commentsMainDiv.lastChild as HTMLElement).style.display = 'block';
+                this.updateUndoRedoCollections(storedAnnotation, pageIndex);
+                return this.asUndoRedoAnnotation<T>(storedAnnotation);
             }
         } else if (isAction === 'Comments Property Added') {
-            const comment: any = annotation.comments[annotation.comments.length - 1];
-            const commentsDiv: HTMLElement = document.getElementById(annotation.annotName);
+            const comment: PdfComment = storedAnnotation.comments[storedAnnotation.comments.length - 1];
+            const commentsDiv: HTMLElement = document.getElementById(storedAnnotation.annotName);
             if (commentsDiv) {
-                const pageNumber: any = parseInt(commentsDiv.accessKey.split('_')[0], 10);
+                const pageNumber: number = parseInt(commentsDiv.accessKey.split('_')[0], 10);
                 const pageIndex: number = pageNumber - 1;
-                this.renderComments(comment, commentsDiv, true, annotation.annotName);
-                this.updateUndoRedoCollections(annotation, pageIndex);
-                return annotation;
+                this.renderComments(comment as IStickyNotePayload, commentsDiv, true, storedAnnotation.annotName);
+                this.updateUndoRedoCollections(storedAnnotation, pageIndex);
+                return this.asUndoRedoAnnotation<T>(storedAnnotation);
             }
         } else if (isAction === 'Status Property Added') {
             const poppedItem: IPopupAnnotation = this.pdfViewer.annotation.redoCommentsElement.pop();
@@ -4283,31 +4724,32 @@ export class StickyNotesAnnotation {
                 const statusSpan: HTMLElement = createElement('span', { id: this.pdfViewer.element.id + 'status' + '_icon' });
                 statusDiv.appendChild(statusSpan);
                 statusContainer.appendChild(statusDiv);
-                const activeDiv: any = document.getElementById(annotation.annotName);
+                const activeDiv: HTMLElement = document.getElementById(storedAnnotation.annotName);
                 if (activeDiv) {
                     const pageNumber: number = parseInt(activeDiv.accessKey.split('_')[0], 10);
                     pageIndex = pageNumber - 1;
                 }
-                if (annotation.annotName === poppedItem.annotName) {
-                    const stateValue: string = annotation.state || (annotation.review && annotation.review.state) || null;
-                    for (let i: number = 0; i < activeDiv.firstChild.children.length; i++) {
-                        if (activeDiv.firstChild.children[parseInt(i.toString(), 10)].id === this.pdfViewer.element.id + 'status_container') {
-                            activeDiv.firstChild.children[parseInt(i.toString(), 10)].parentElement.
-                                removeChild(activeDiv.firstChild.children[parseInt(i.toString(), 10)]);
+                if (storedAnnotation.annotName === poppedItem.annotName) {
+                    const stateValue: string = storedAnnotation.state || (storedAnnotation.review && storedAnnotation.review.state) || null;
+                    const activeFirstChild: HTMLElement = activeDiv.firstChild as HTMLElement;
+                    for (let i: number = 0; i < activeFirstChild.children.length; i++) {
+                        if (activeFirstChild.children[parseInt(i.toString(), 10)].id === this.pdfViewer.element.id + 'status_container') {
+                            activeFirstChild.children[parseInt(i.toString(), 10)].parentElement.
+                                removeChild(activeFirstChild.children[parseInt(i.toString(), 10)]);
                         }
                     }
                     if (stateValue && stateValue !== 'None') {
                         const isReply: boolean = !!activeDiv.closest('.e-pv-reply, .e-pv-replies-container, .e-pv-reply-div, .e-pv-reply-item');
                         statusContainer.style.marginLeft = isReply ? '0px' : '22px';
                         this.updateStatusContainer(stateValue, statusSpan, statusDiv, statusContainer);
-                        activeDiv.firstChild.appendChild(statusContainer);
+                        activeFirstChild.appendChild(statusContainer);
                     }
                 } else {
-                    for (let i: number = 0; i < annotation.comments.length; i++) {
-                        if (annotation.comments[parseInt(i.toString(), 10)].annotName === poppedItem.annotName) {
-                            const commentStateValue: string = annotation.comments[parseInt(i.toString(), 10)].state ||
-                            (annotation.comments[parseInt(i.toString(), 10)].review &&
-                            annotation.comments[parseInt(i.toString(), 10)].review.state) || null;
+                    for (let i: number = 0; i < storedAnnotation.comments.length; i++) {
+                        if (storedAnnotation.comments[parseInt(i.toString(), 10)].annotName === poppedItem.annotName) {
+                            const commentStateValue: string = storedAnnotation.comments[parseInt(i.toString(), 10)].state ||
+                            (storedAnnotation.comments[parseInt(i.toString(), 10)].review &&
+                            storedAnnotation.comments[parseInt(i.toString(), 10)].review.state) || null;
                             const statusElement: HTMLElement = document.getElementById(poppedItem.annotName);
                             for (let i: number = 0; i < statusElement.children.length; i++) {
                                 if (statusElement.children[parseInt(i.toString(), 10)].id === this.pdfViewer.element.id + 'status_container') {
@@ -4326,58 +4768,60 @@ export class StickyNotesAnnotation {
                     }
                 }
             }
-            this.updateUndoRedoCollections(annotation, pageIndex);
-            return annotation;
+            this.updateUndoRedoCollections(storedAnnotation, pageIndex);
+            return this.asUndoRedoAnnotation<T>(storedAnnotation);
         } else if (isAction === 'Comments Reply Deleted') {
             let pageIndex: number = this.pdfViewerBase.currentPageNumber - 1;
-            const activeDiv: any = document.getElementById(annotation.annotName);
+            const activeDiv: HTMLElement = document.getElementById(storedAnnotation.annotName);
             if (activeDiv) {
                 const pageNumber: number = parseInt(activeDiv.accessKey.split('_')[0], 10);
                 pageIndex = pageNumber - 1;
             }
             const poppedItem: IPopupAnnotation = this.pdfViewer.annotation.redoCommentsElement.pop();
-            const clonedAnnotationObject: Object = cloneObject(annotation);
-            for (let i: number = 0; i < annotation.comments.length; i++) {
-                if (annotation.comments[parseInt(i.toString(), 10)].annotName === poppedItem.annotName) {
+            const clonedAnnotationObject: IStoredAnnotation = cloneObject(storedAnnotation) as IStoredAnnotation;
+            for (let i: number = 0; i < storedAnnotation.comments.length; i++) {
+                if (storedAnnotation.comments[parseInt(i.toString(), 10)].annotName === poppedItem.annotName) {
                     const replyElement: HTMLElement = document.getElementById(poppedItem.annotName);
-                    annotation.comments.splice(i, 1);
+                    storedAnnotation.comments.splice(i, 1);
                     replyElement.remove();
                 }
             }
-            this.updateUndoRedoCollections(annotation, pageIndex);
-            return clonedAnnotationObject;
+            this.updateUndoRedoCollections(storedAnnotation, pageIndex);
+            return this.asUndoRedoAnnotation<T>(clonedAnnotationObject);
         } else if (isAction === 'dynamicText Change') {
-            if (annotation) {
-                const commentsMainDiv: any = document.getElementById(annotation.annotName);
+            if (storedAnnotation) {
+                const commentsMainDiv: HTMLElement = document.getElementById(storedAnnotation.annotName);
                 if (commentsMainDiv && commentsMainDiv.firstChild && commentsMainDiv.firstChild.firstChild &&
                     commentsMainDiv.firstChild.firstChild.nextSibling &&
-                    commentsMainDiv.firstChild.firstChild.nextSibling.ej2_instances) {
-                    commentsMainDiv.firstChild.firstChild.nextSibling.ej2_instances[0].value = annotation.dynamicText;
-                    commentsMainDiv.firstChild.firstChild.nextSibling.ej2_instances[0].dataBind();
-                    return annotation;
+                    (commentsMainDiv.firstChild.firstChild.nextSibling as DomElements).ej2_instances) {
+                    ((commentsMainDiv.firstChild.firstChild.nextSibling as DomElements).ej2_instances[0] as InPlaceEditor).value =
+                        storedAnnotation.dynamicText;
+                    ((commentsMainDiv.firstChild.firstChild.nextSibling as DomElements).ej2_instances[0] as InPlaceEditor).dataBind();
+                    return this.asUndoRedoAnnotation<T>(storedAnnotation);
                 }
             }
         }
+        return this.asUndoRedoAnnotation<T>(storedAnnotation);
     }
 
     /**
-     * @param {any} annotationBase - It describes about the annotationBase
+     * @param {IAnnotationInput} annotationBase - It describes about the annotationBase
      * @param {number} pageNumber - It describes about the pageNumber
      * @param {string} shapeType - It describes about the shapeType
      * @param {string} action - It describes about the action
      * @private
      * @returns {void} - void
      */
-    public updateUndoRedoCollections(annotationBase: any, pageNumber: number, shapeType?: string, action?: string): void {
+    public updateUndoRedoCollections(annotationBase: IAnnotationInput, pageNumber: number, shapeType?: string, action?: string): void {
         let annotationType: string = (!shapeType) ? annotationBase.shapeAnnotationType : shapeType;
-        if (annotationBase.indent && annotationBase.indent !== '') {
+        if ((annotationBase as { indent?: boolean | string }).indent && (annotationBase as { indent?: boolean | string }).indent !== '') {
             annotationType = 'shape_measure';
         }
-        const pageAnnotations: any = this.getAnnotations(pageNumber, null, annotationType);
+        const pageAnnotations: IAnnotationItem[] = this.getAnnotations(pageNumber, null, annotationType);
         if (pageAnnotations !== null) {
             for (let i: number = 0; i < pageAnnotations.length; i++) {
-                if (annotationBase.annotName === pageAnnotations[parseInt(i.toString(), 10)].annotName) {
-                    pageAnnotations[parseInt(i.toString(), 10)] = annotationBase;
+                if ((annotationBase as IStoredAnnotation).annotName === pageAnnotations[parseInt(i.toString(), 10)].annotName) {
+                    pageAnnotations[parseInt(i.toString(), 10)] = annotationBase as IAnnotationItem;
                     if (pageAnnotations[parseInt(i.toString(), 10)].status !== 'NewlyAdded') {
                         pageAnnotations[parseInt(i.toString(), 10)].status = AnnotationStatus.ExistingModified;
                     }
@@ -4404,13 +4848,13 @@ export class StickyNotesAnnotation {
     }
 
     /**
-     * @param {any} pageIndex - It describes about the page index
+     * @param {number} pageIndex - It describes about the page index
      * @param {string} type - It describes about the type
      * @param {boolean} action - It describes about the action
      * @private
      * @returns {void}
      */
-    public addAnnotationComments(pageIndex: any, type: string, action?: boolean): void {
+    public addAnnotationComments(pageIndex: number, type: string, action?: boolean): void {
         const pageNumber: number = pageIndex + 1;
         let poppedItem: IPopupAnnotation;
         if (!action){
@@ -4423,7 +4867,7 @@ export class StickyNotesAnnotation {
             // Check if this annotation is filtered out using getHiddenAnnotationIds
             const hiddenAnnotationIds: string[] = this.pdfViewer.annotationModule.getHiddenAnnotationIds();
             const isFilteredOut: boolean = hiddenAnnotationIds && hiddenAnnotationIds.indexOf(poppedItem.annotName) > -1;
-            this.createCommentsContainer(poppedItem, pageNumber);
+            this.createCommentsContainer(poppedItem as IStickyNotePayload, pageNumber);
 
             // If annotation is filtered, hide it from comment panel and clear selection
             if (isFilteredOut) {
@@ -4441,22 +4885,23 @@ export class StickyNotesAnnotation {
         }
     }
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {IAnnotationInput} annotation - It describes about the annotation
      * @param {string} type - It describes about the type
      * @param {string} action - It describes about the action
      * @param {boolean} isUndoAction - Ensures whether undo action is true or not
      * @private
      * @returns {void}
      */
-    public findPosition(annotation: any, type: string, action?: string, isUndoAction?: boolean): any {
+    public findPosition(annotation: IAnnotationInput, type: string, action?: string, isUndoAction?: boolean): void {
         let index: number;
         const commentsDiv: HTMLElement = document.getElementById(annotation.annotName);
         if (commentsDiv) {
             const pageNumber: number = parseInt(commentsDiv.accessKey.split('_')[0], 10);
             const pageIndex: number = pageNumber - 1;
-            const parentDiv: any = commentsDiv.parentElement;
+            const parentDiv: HTMLElement = commentsDiv.parentElement;
             for (let i: number = 0; i < parentDiv.childElementCount; i++) {
-                if (parentDiv.childNodes[parseInt(i.toString(), 10)].id === annotation.annotName) {
+                if ((parentDiv.childNodes[parseInt(i.toString(), 10)] as HTMLElement).id ===
+                    (annotation).annotName) {
                     index = i;
                 }
             }
@@ -4473,17 +4918,19 @@ export class StickyNotesAnnotation {
             } else if (type === 'Redaction' || type === 'redaction') {
                 type = 'redaction';
             }
-            const pageAnnotations: any = this.getAnnotations(pageIndex, null, type);
+            const pageAnnotations: IAnnotationItem[] = this.getAnnotations(pageIndex, null, type);
             if (pageAnnotations !== null) {
                 for (let i: number = 0; i < pageAnnotations.length; i++) {
                     if (pageAnnotations[parseInt(i.toString(), 10)].annotName === annotation.annotName) {
-                        const clonedObject: Object = cloneObject(pageAnnotations[parseInt(i.toString(), 10)]);
-                        pageAnnotations[parseInt(i.toString(), 10)].position = index;
+                        const clonedObject: Object = cloneObject(pageAnnotations[parseInt(i.toString(), 10)]) as Object;
+                        (pageAnnotations[parseInt(i.toString(), 10)] as { position?: number }).position = index;
                         if (!isUndoAction) {
-                            this.pdfViewer.annotation.undoCommentsElement.push(pageAnnotations[parseInt(i.toString(), 10)]);
+                            this.pdfViewer.annotation.undoCommentsElement.push(
+                                pageAnnotations[parseInt(i.toString(), 10)] as IPopupAnnotation);
                         }
                         else{
-                            this.pdfViewer.annotation.redoCommentsElement.push(pageAnnotations[parseInt(i.toString(), 10)]);
+                            this.pdfViewer.annotation.redoCommentsElement.push(
+                                pageAnnotations[parseInt(i.toString(), 10)] as IPopupAnnotation);
                         }
                         if (type === 'sticky') {
                             this.updateUndoRedoCollections(clonedObject, pageIndex, null, action);
@@ -4494,8 +4941,8 @@ export class StickyNotesAnnotation {
         }
     }
 
-    private getAnnotations(pageIndex: number, shapeAnnotations: any[], type: string): any[] {
-        let annotationCollection: any[];
+    private getAnnotations(pageIndex: number, shapeAnnotations: IAnnotationItem[], type: string): IAnnotationItem[] {
+        let annotationCollection: IAnnotationItem[];
         if (type === 'Stamp' || type === 'stamp' || type === 'Image') {
             type = 'stamp';
         } else if (type === 'StickyNotes' || type === 'sticky') {
@@ -4503,7 +4950,7 @@ export class StickyNotesAnnotation {
         } else if (type === 'textMarkup') {
             type = 'textMarkup';
         } else if (type === 'shape' || type === 'Line' || type === 'Radius' || type === 'Rectangle' || type === 'Ellipse'
-            || type === 'Polygon' || type === 'LineWidthArrowHead' || type === 'Square' || type === 'Circle') {
+            || type === 'Polygon' || type === 'Polyline' || type === 'LineWidthArrowHead' || type === 'Square' || type === 'Circle') {
             type = 'shape';
         } else if (type === 'FreeText' || type === 'freetext' || type === 'freeText') {
             type = 'freetext';
@@ -4531,7 +4978,7 @@ export class StickyNotesAnnotation {
         return annotationCollection;
     }
 
-    private manageAnnotations(pageAnnotations: any, pageNumber: number, type: string): void {
+    private manageAnnotations(pageAnnotations: IAnnotationItem[], pageNumber: number, type: string): void {
         if (type === 'Stamp' || type === 'stamp') {
             type = 'stamp';
         } else if (type === 'Sticky' || type === 'sticky') {
@@ -4539,7 +4986,7 @@ export class StickyNotesAnnotation {
         } else if (type === 'textMarkup') {
             type = 'textMarkup';
         } else if (type === 'shape' || type === 'Line' || type === 'Radius' || type === 'Rectangle' || type === 'Ellipse'
-            || type === 'Polygon' || type === 'LineWidthArrowHead' || type === 'Square' || type === 'Circle') {
+            || type === 'Polygon' || type === 'Polyline' || type === 'LineWidthArrowHead' || type === 'Square' || type === 'Circle') {
             type = 'shape';
         } else if (type === 'FreeText') {
             type = 'freetext';
@@ -4563,19 +5010,62 @@ export class StickyNotesAnnotation {
         }
     }
 
+    /**
+     * @param {any} annotation - It describes about the annotation.
+     * @param {any} id - It describes about the id.
+     * @deprecated - This API is obsolete. Use `updateStickyNote` instead.
+     * @returns {void} - void
+     */
     public updateStickyNotes(annotation: any, id: any): void {
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_sticky');
         if (storeObject) {
-            const bounds: any = annotation.bounds;
+            const bounds: IStickyBounds & { x?: number; y?: number } =
+                (annotation as IStoredAnnotation).bounds as IStickyBounds & { x?: number; y?: number };
             for (let k: number = 0; k < storeObject.length; k++) {
-                const currentAnnot: any = storeObject[parseInt(k.toString(), 10)];
+                const currentAnnot: IPageAnnotations = storeObject[parseInt(k.toString(), 10)];
                 for (let j: number = 0; j < currentAnnot.annotations.length; j++) {
                     if (storeObject[parseInt(k.toString(), 10)].annotations[parseInt(j.toString(), 10)].annotName ===
                      annotation.annotName) {
                         this.pdfViewer.annotationsCollection.delete(this.pdfViewerBase.documentId + '_annotations_sticky');
                         const pageIndex: number = this.pdfViewer.annotationModule.getPageCollection(storeObject, 0);
                         if (storeObject[parseInt(k.toString(), 10)]) {
-                            storeObject[parseInt(k.toString(), 10)].annotations[parseInt(j.toString(), 10)].bounds =
+                            (storeObject[parseInt(k.toString(), 10)].annotations[parseInt(j.toString(), 10)] as IPopupAnnotation).bounds =
+                             { left: bounds.x, top: bounds.y, width: bounds.width, height: bounds.height,
+                                 right: bounds.right, bottom: bounds.bottom };
+                            if (storeObject[parseInt(k.toString(), 10)].annotations[parseInt(j.toString(), 10)].status !== 'NewlyAdded') {
+                                storeObject[parseInt(k.toString(), 10)].annotations[parseInt(j.toString(), 10)].
+                                    status = AnnotationStatus.ExistingModified;
+                            }
+                        }
+                        this.pdfViewer.annotationsCollection.set(this.pdfViewerBase.documentId + '_annotations_sticky', storeObject);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Updates the sticky note associated with the specified annotation.
+     *
+     * @param {IAnnotationInput} annotation - The annotation for which the sticky note needs to be updated.
+     * @param {string} id - The unique identifier of the sticky note.
+     * @returns {void} This method does not return a value.
+     */
+    public updateStickyNote(annotation: IAnnotationInput, id: string): void {
+        const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_sticky');
+        if (storeObject) {
+            const bounds: IStickyBounds & { x?: number; y?: number } =
+                (annotation as IStoredAnnotation).bounds as IStickyBounds & { x?: number; y?: number };
+            for (let k: number = 0; k < storeObject.length; k++) {
+                const currentAnnot: IPageAnnotations = storeObject[parseInt(k.toString(), 10)];
+                for (let j: number = 0; j < currentAnnot.annotations.length; j++) {
+                    if (storeObject[parseInt(k.toString(), 10)].annotations[parseInt(j.toString(), 10)].annotName ===
+                     annotation.annotName) {
+                        this.pdfViewer.annotationsCollection.delete(this.pdfViewerBase.documentId + '_annotations_sticky');
+                        const pageIndex: number = this.pdfViewer.annotationModule.getPageCollection(storeObject, 0);
+                        if (storeObject[parseInt(k.toString(), 10)]) {
+                            (storeObject[parseInt(k.toString(), 10)].annotations[parseInt(j.toString(), 10)] as IPopupAnnotation).bounds =
                              { left: bounds.x, top: bounds.y, width: bounds.width, height: bounds.height,
                                  right: bounds.right, bottom: bounds.bottom };
                             if (storeObject[parseInt(k.toString(), 10)].annotations[parseInt(j.toString(), 10)].status !== 'NewlyAdded') {
@@ -4593,16 +5083,17 @@ export class StickyNotesAnnotation {
 
     public saveStickyAnnotations(): string {
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_sticky');
-        const annotations: Array<any> = [];
+        const annotations: TSerializedPopupAnnotation[][] = [];
         for (let j: number = 0; j < this.pdfViewerBase.pageCount; j++) {
             annotations[parseInt(j.toString(), 10)] = [];
         }
         if (storeObject && !this.pdfViewer.annotationSettings.skipDownload) {
             let annotationCollection: IPageAnnotations[] = JSON.parse(JSON.stringify(storeObject)) as IPageAnnotations[];
             for (let i: number = 0; i < annotationCollection.length; i++) {
-                let newArray: IPopupAnnotation[] = [];
+                let newArray: TSerializedPopupAnnotation[] = [];
                 const pageAnnotationObject: IPageAnnotations = annotationCollection[parseInt(i.toString(), 10)];
                 if (pageAnnotationObject) {
+                    const serializedAnnotations: TSerializedPopupAnnotation[] = [];
                     for (let z: number = 0; pageAnnotationObject.annotations.length > z; z++) {
                         if (this.pdfViewer.printModule && this.pdfViewer.printModule.canPrint &&
                             pageAnnotationObject.annotations[parseInt(z.toString(), 10)].isPrint === false) {
@@ -4611,11 +5102,15 @@ export class StickyNotesAnnotation {
                             continue;
                         }
                         this.pdfViewer.annotationModule.updateModifiedDate(pageAnnotationObject.annotations[parseInt(z.toString(), 10)]);
-                        pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds =
-                         JSON.stringify(this.pdfViewer.annotation.getBounds(pageAnnotationObject.
-                             annotations[parseInt(z.toString(), 10)].bounds, pageAnnotationObject.pageIndex));
+                        const popupAnnotation: IPopupAnnotation =
+                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)] as IPopupAnnotation;
+                        // The bounds are written as JSON text into the export record, the stored
+                        // annotation keeps its rectangle.
+                        const serializedBounds: string =
+                            JSON.stringify(this.pdfViewer.annotation.getBounds(popupAnnotation.bounds, pageAnnotationObject.pageIndex));
+                        serializedAnnotations.push({ ...popupAnnotation, bounds: serializedBounds });
                     }
-                    newArray = pageAnnotationObject.annotations;
+                    newArray = serializedAnnotations;
                 }
                 annotations[pageAnnotationObject.pageIndex] = newArray;
             }
@@ -4625,16 +5120,18 @@ export class StickyNotesAnnotation {
     }
 
     /**
-     * @param {any} annotation - It describes about the sticknotes annotation
+     * @param {IAnnotationInput} annotation - It describes about the sticknotes annotation
      * @private
      * @returns {void}
      */
-    public stringifyStickyNotesAnnotation(annotation: any): void {
-        annotation.bounds = JSON.stringify(this.pdfViewer.annotation.getBounds(annotation.bounds,
-                                                                               annotation.pageIndex));
+    public stringifyStickyNotesAnnotation(annotation: IAnnotationInput): void {
+        const storedAnnotation: IStoredAnnotation = annotation as IStoredAnnotation;
+        setSerializedMember(storedAnnotation, 'bounds',
+                            JSON.stringify(this.pdfViewer.annotation.getBounds(
+                                storedAnnotation.bounds as never, storedAnnotation.pageIndex)));
     }
 
-    private deleteStickyNotesAnnotations(pageAnnotations: any, pageNumber: number): void {
+    private deleteStickyNotesAnnotations(pageAnnotations: IAnnotationItem[], pageNumber: number): void {
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_sticky');
         if (storeObject) {
             this.pdfViewer.annotationsCollection.delete(this.pdfViewerBase.documentId + '_annotations_sticky');
@@ -4646,10 +5143,10 @@ export class StickyNotesAnnotation {
         }
     }
 
-    public addStickyNotesAnnotations(pageNumber: number, annotationBase: any): void {
-        const pageAnnotations: IPopupAnnotation[] = this.getAnnotations(pageNumber, null, 'sticky');
+    public addStickyNotesAnnotations(pageNumber: number, annotationBase: IStickyNotePayload): void {
+        const pageAnnotations: IPopupAnnotation[] = this.getAnnotations(pageNumber, null, 'sticky') as IPopupAnnotation[];
         if (pageAnnotations) {
-            pageAnnotations.push(annotationBase);
+            pageAnnotations.push(annotationBase as IPopupAnnotation);
         }
         this.manageAnnotations(pageAnnotations, pageNumber, 'sticky');
     }
@@ -4661,25 +5158,25 @@ export class StickyNotesAnnotation {
      * @returns {void}
      */
     public addTextToComments(annotName: string, text: string): void {
-        const commentsMainDiv: any = document.getElementById(annotName);
+        const commentsMainDiv: HTMLElement = document.getElementById(annotName);
         if (commentsMainDiv && commentsMainDiv.firstChild && commentsMainDiv.firstChild.firstChild &&
             commentsMainDiv.firstChild.firstChild.nextSibling &&
-            commentsMainDiv.firstChild.firstChild.nextSibling.ej2_instances) {
-            commentsMainDiv.firstChild.firstChild.nextSibling.ej2_instances[0].value = text;
-            commentsMainDiv.firstChild.firstChild.nextSibling.ej2_instances[0].dataBind();
+            (commentsMainDiv.firstChild.firstChild.nextSibling as DomElements).ej2_instances) {
+            ((commentsMainDiv.firstChild.firstChild.nextSibling as DomElements).ej2_instances[0] as InPlaceEditor).value = text;
+            ((commentsMainDiv.firstChild.firstChild.nextSibling as DomElements).ej2_instances[0] as InPlaceEditor).dataBind();
         }
     }
 
     /**
-     * @param {any} newAnnotation - It describes about the new annotation
-     * @param {any} annotation - It describes about the annotation
+     * @param {IAnnotationInput} newAnnotation - It describes about the new annotation
+     * @param {IAnnotationInput} annotation - It describes about the annotation
      * @param {boolean} isCut - It describes about the isCut
      * @private
      * @returns {void}
      */
-    public updateAnnotationCollection(newAnnotation: any, annotation: any, isCut: boolean): void {
-        const type: string = this.findAnnotationType(annotation);
-        let pageAnnotations: any = this.getAnnotations(annotation.pageIndex, null, type);
+    public updateAnnotationCollection(newAnnotation: IAnnotationInput, annotation: IAnnotationInput, isCut: boolean): void {
+        const type: string = this.findAnnotationType(annotation as PdfAnnotationBaseModel);
+        let pageAnnotations: IAnnotationItem[] = this.getAnnotations((annotation as IStoredAnnotation).pageIndex, null, type);
         if (isCut) {
             pageAnnotations = this.pdfViewer.annotationModule.removedAnnotationCollection;
         }
@@ -4689,40 +5186,54 @@ export class StickyNotesAnnotation {
                     pageAnnotations[parseInt(i.toString(), 10)].annotName = pageAnnotations[parseInt(i.toString(), 10)].annotationId;
                 }
                 if (pageAnnotations[parseInt(i.toString(), 10)].annotName === annotation.annotName) {
-                    const updateAnnotation: any = cloneObject(pageAnnotations[parseInt(i.toString(), 10)]);
-                    updateAnnotation.annotName = newAnnotation.annotName;
+                    const updateAnnotation: IStoredAnnotation =
+                        cloneObject(pageAnnotations[parseInt(i.toString(), 10)]) as IStoredAnnotation;
+                    updateAnnotation.annotName = (newAnnotation).annotName;
                     if (type === 'shape' || type === 'shape_measure' || type === 'freetext' || type === 'ink' || type === 'redaction') {
-                        updateAnnotation.id = newAnnotation.id;
+                        updateAnnotation.id = (newAnnotation).id;
                     }
                     if (type === 'stamp') {
-                        updateAnnotation.randomId = newAnnotation.id;
+                        updateAnnotation.randomId = (newAnnotation).id;
                     }
                     if (type === 'link') {
-                        updateAnnotation.randomId = newAnnotation.id;
+                        updateAnnotation.randomId = (newAnnotation).id;
                     }
                     if (type === 'ink') {
-                        updateAnnotation.bounds.x = newAnnotation.bounds.x;
-                        updateAnnotation.bounds.y = newAnnotation.bounds.y;
+                        updateAnnotation.bounds.x = (newAnnotation as { bounds: { x: number } }).bounds.x;
+                        updateAnnotation.bounds.y = (newAnnotation as { bounds: { y: number } }).bounds.y;
+                        const sourceFlag: boolean | undefined =
+                            (newAnnotation as IInkAnnotation).enableInkHighlight !== undefined
+                                ? (newAnnotation as IInkAnnotation).enableInkHighlight
+                                : (annotation as IInkAnnotation).enableInkHighlight;
+                        if (sourceFlag === true || (updateAnnotation as IStoredAnnotation).enableInkHighlight === true) {
+                            (updateAnnotation as IStoredAnnotation).enableInkHighlight = true;
+                        }
                     } else {
-                        updateAnnotation.bounds.left = newAnnotation.bounds.x;
-                        updateAnnotation.bounds.top = newAnnotation.bounds.y;
-                        updateAnnotation.bounds.x = newAnnotation.bounds.x;
-                        updateAnnotation.bounds.y = newAnnotation.bounds.y;
-                        updateAnnotation.vertexPoints = newAnnotation.vertexPoints;
-                        if (!isNullOrUndefined(newAnnotation.calloutLines)) {
-                            updateAnnotation.calloutLines = newAnnotation.calloutLines;
+                        updateAnnotation.bounds.left = (newAnnotation as { bounds: { x: number } }).bounds.x;
+                        updateAnnotation.bounds.top = (newAnnotation as { bounds: { y: number } }).bounds.y;
+                        updateAnnotation.bounds.x = (newAnnotation as { bounds: { x: number } }).bounds.x;
+                        updateAnnotation.bounds.y = (newAnnotation as { bounds: { y: number } }).bounds.y;
+                        updateAnnotation.vertexPoints = (newAnnotation as { vertexPoints?: object }).vertexPoints;
+                        if (!isNullOrUndefined((newAnnotation as { calloutLines?: object }).calloutLines)) {
+                            updateAnnotation.calloutLines = (newAnnotation as { calloutLines?: object }).calloutLines;
                         }
                     }
                     updateAnnotation.note = updateAnnotation.note ? updateAnnotation.note : '';
-                    updateAnnotation.comments = [];
-                    updateAnnotation.review = { state: '', stateModel: '', modifiedDate: updateAnnotation.ModifiedDate, author: updateAnnotation.author };
-                    updateAnnotation.state = '';
-                    updateAnnotation.stateModel = '';
-                    updateAnnotation.pageNumber = annotation.pageIndex;
+                    updateAnnotation.comments = updateAnnotation.comments && updateAnnotation.comments.length ?
+                        cloneArray(updateAnnotation.comments) as PdfComment[] : [];
+                    updateAnnotation.review = updateAnnotation.review ?
+                        { state: updateAnnotation.review.state, stateModel: updateAnnotation.review.stateModel,
+                            modifiedDate: updateAnnotation.review.modifiedDate, author: updateAnnotation.review.author,
+                            annotationId: updateAnnotation.review.annotationId } :
+                        { state: '', stateModel: '', modifiedDate: updateAnnotation.modifiedDate, author: updateAnnotation.author };
+                    updateAnnotation.state = updateAnnotation.state ? updateAnnotation.state : '';
+                    updateAnnotation.stateModel = updateAnnotation.stateModel ? updateAnnotation.stateModel : '';
+                    updateAnnotation.pageNumber = (annotation as IStoredAnnotation).pageIndex;
                     updateAnnotation.status = AnnotationStatus.NewlyAdded;
-                    this.pdfViewer.annotationModule.storeAnnotations(annotation.pageIndex, updateAnnotation, '_annotations_' + type);
+                    this.pdfViewer.annotationModule.storeAnnotations((annotation as IStoredAnnotation).pageIndex, updateAnnotation as IAnnotationItem, '_annotations_' + type);
                     if (type !== 'link') {
-                        this.createCommentsContainer(updateAnnotation, annotation.pageIndex + 1, true);
+                        this.createCommentsContainer(updateAnnotation as IStickyNotePayload,
+                                                     (annotation as IStoredAnnotation).pageIndex + 1, true);
                     }
                     if (isCut) {
                         this.pdfViewer.annotationModule.removedAnnotationCollection = [];
@@ -4784,9 +5295,9 @@ export class StickyNotesAnnotation {
     private setModifiedDate(data?: string): string {
         let dateTime: string;
         if (data) {
-            dateTime = this.getDateAndTimeFormat(data);
+            dateTime = this.getDateTimeFormat(data);
         } else {
-            dateTime = this.getDateAndTimeFormat();
+            dateTime = this.getDateTimeFormat();
         }
         const date: Date = new Date(dateTime);
         let modifiedTime: string;
@@ -4803,7 +5314,7 @@ export class StickyNotesAnnotation {
         return modifiedDateTime;
     }
 
-    private convertUTCDateToLocalDate(date: any): string{
+    private convertUTCDateToLocalDate(date: Date | string): string{
         this.globalize = new Internationalization();
         if (this.pdfViewer.dateTimeFormat === 'M/d/yyyy h:mm:ss a' &&
             (this.pdfViewer.locale !== 'en-US' && this.pdfViewer.locale !== 'en')) {
@@ -4828,56 +5339,61 @@ export class StickyNotesAnnotation {
         }
     }
 
-    private updateModifiedDate(titleContainer: any): void {
+    private updateModifiedDate(titleContainer: HTMLElement): void {
         if (titleContainer.id === this.pdfViewer.element.id + '_commenttype_icon') {
-            titleContainer = titleContainer.nextSibling;
+            titleContainer = titleContainer.nextSibling as HTMLElement;
         }
-        const span: any = titleContainer.querySelectorAll('span');
+        const span: NodeListOf<HTMLElement> = titleContainer.querySelectorAll('span');
         span[1].textContent = ' - ' + this.setModifiedDate();
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {IAnnotationInput} annotation - It describes about the annotation
      * @param {boolean} isBounds - It describes about the isBoolean
      * @param {boolean} isUndoRedoAction - It describes about the isUndoRedoAction
      * @private
      * @returns {void}
      */
-    public updateAnnotationModifiedDate(annotation: any, isBounds?: boolean, isUndoRedoAction?: boolean): void {
-        let titleContainer: any;
+    public updateAnnotationModifiedDate(annotation: IAnnotationInput, isBounds?: boolean, isUndoRedoAction?: boolean): void {
+        let titleContainer: HTMLElement;
         if (annotation) {
             const commentsContainer: HTMLElement = document.getElementById(annotation.annotName);
             if (commentsContainer) {
                 if (!isBounds) {
-                    titleContainer = commentsContainer.firstChild.firstChild.childNodes[1];
-                    const span: any = titleContainer.querySelectorAll('span');
+                    titleContainer = commentsContainer.firstChild.firstChild.childNodes[1] as HTMLElement;
+                    const span: NodeListOf<HTMLElement> = titleContainer.querySelectorAll('span');
                     span[1].textContent = ' - ' + this.setModifiedDate();
                 } else {
-                    const type: string = this.findAnnotationType(annotation);
-                    const pageAnnotations: any = this.getAnnotations(annotation.pageIndex, null, type);
+                    const storedAnnotation: IStoredAnnotation = annotation as IStoredAnnotation;
+                    const type: string = this.findAnnotationType(storedAnnotation as PdfAnnotationBaseModel);
+                    const pageAnnotations: IAnnotationItem[] = this.getAnnotations(storedAnnotation.pageIndex, null, type);
                     if (pageAnnotations !== null && annotation) {
                         for (let i: number = 0; i < pageAnnotations.length; i++) {
-                            if (annotation.annotName === pageAnnotations[parseInt(i.toString(), 10)].annotName) {
-                                if (annotation.bounds.x !== pageAnnotations[parseInt(i.toString(), 10)].bounds.left ||
-                                 annotation.bounds.y !== pageAnnotations[parseInt(i.toString(), 10)].bounds.top ||
-                                  annotation.bounds.height !== pageAnnotations[parseInt(i.toString(), 10)].bounds.height ||
-                                   annotation.bounds.width !== pageAnnotations[parseInt(i.toString(), 10)].bounds.width) {
-                                    titleContainer = commentsContainer.firstChild.firstChild.childNodes[1];
-                                    const span: any = titleContainer.querySelectorAll('span');
+                            if (storedAnnotation.annotName === pageAnnotations[parseInt(i.toString(), 10)].annotName) {
+                                const storedBounds: IStickyBounds & { x?: number; y?: number } =
+                                    storedAnnotation.bounds as IStickyBounds & { x?: number; y?: number };
+                                const pageBounds: IStickyBounds =
+                                    (pageAnnotations[parseInt(i.toString(), 10)] as IStoredAnnotation).bounds as IStickyBounds;
+                                if (storedBounds.x !== pageBounds.left ||
+                                 storedBounds.y !== pageBounds.top ||
+                                  storedBounds.height !== pageBounds.height ||
+                                   storedBounds.width !== pageBounds.width) {
+                                    titleContainer = commentsContainer.firstChild.firstChild.childNodes[1] as HTMLElement;
+                                    const span: NodeListOf<HTMLElement> = titleContainer.querySelectorAll('span');
                                     span[1].textContent = ' - ' + this.setModifiedDate();
                                 }
                             }
                             if (pageAnnotations[parseInt(i.toString(), 10)].shapeAnnotationType === 'sticky') {
                                 this.pdfViewer.annotationModule.
-                                    storeAnnotationCollections(pageAnnotations[parseInt(i.toString(), 10)], annotation.pageIndex);
+                                    storeAnnotationCollections(pageAnnotations[parseInt(i.toString(), 10)], storedAnnotation.pageIndex);
                             }
                         }
                     }
                 }
                 if (isUndoRedoAction) {
-                    titleContainer = commentsContainer.firstChild.firstChild.childNodes[1];
+                    titleContainer = commentsContainer.firstChild.firstChild.childNodes[1] as HTMLElement;
                     if (annotation.modifiedDate !== undefined) {
-                        const span: any = titleContainer.querySelectorAll('span');
+                        const span: NodeListOf<HTMLElement> = titleContainer.querySelectorAll('span');
                         span[1].textContent = ' - ' + this.setExistingAnnotationModifiedDate(annotation.modifiedDate);
                     }
                 }
@@ -4886,16 +5402,17 @@ export class StickyNotesAnnotation {
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {IStickyNotePayload} annotation - It describes about the annotation
      * @param {number} pageNumber - It describes about the page number
      * @private
      * @returns {void}
      */
-    public saveImportedStickyNotesAnnotations(annotation: any, pageNumber: number): void {
+    public saveImportedStickyNotesAnnotations(annotation: IStickyNotePayload, pageNumber: number): void {
         let annotationObject: IPopupAnnotation = null;
         const isLock: boolean = this.pdfViewer.stickyNotesSettings.isLock ?
             this.pdfViewer.stickyNotesSettings.isLock : this.pdfViewer.annotationSettings.isLock;
-        const allowedInteractions: any = this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
+        const allowedInteractions: AllowedInteraction | AllowedInteraction[] =
+            this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
         const annotOpacity: number = (!isNullOrUndefined(annotation.Opacity) && annotation.Opacity >= 0 && annotation.Opacity <= 1)  ?
             annotation.Opacity : 1;
         annotationObject = {
@@ -4907,23 +5424,23 @@ export class StickyNotesAnnotation {
             annotationSelectorSettings: this.getSettings(annotation),
             customData: this.pdfViewer.annotation.getCustomData(annotation),
             annotationSettings: { isLock: isLock }, isPrint: annotation.IsPrint,
-            isCommentLock: annotation.IsCommentLock, status: annotation.status,
-            annotationIndex: annotation.AnnotationIndex
+            isCommentLock: annotation.IsCommentLock, status: annotation.Status,
+            annotationIndex: annotation.AnnotationIndex, layer: annotation.Layer
         };
         this.pdfViewer.annotationModule.storeAnnotations(pageNumber, annotationObject, '_annotations_sticky', true);
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {IStickyNotePayload} annotation - It describes about the annotation
      * @param {number} pageNumber - It describes about the page number
      * @private
-     * @returns {any} - any
+     * @returns {IPopupAnnotation} - IPopupAnnotation
      */
-    public updateStickyNotesAnnotationCollections(annotation: any, pageNumber: number): any {
-        let annotationObject: any = null;
+    public updateStickyNotesAnnotationCollections(annotation: IStickyNotePayload, pageNumber: number): IPopupAnnotation {
+        let annotationObject: IPopupAnnotation = null;
         let isLock: boolean = this.pdfViewer.stickyNotesSettings.isLock ?
             this.pdfViewer.stickyNotesSettings.isLock : this.pdfViewer.annotationSettings.isLock;
-        const allowedInteractions: any = annotation.AllowedInteraction ?
+        const allowedInteractions: AllowedInteraction | AllowedInteraction[] = annotation.AllowedInteraction ?
             annotation.AllowedInteraction : this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
         if (annotation.IsLock) {
             isLock = annotation.isLock;
@@ -4938,9 +5455,10 @@ export class StickyNotesAnnotation {
             pathData: '', comments: this.pdfViewer.annotationModule.getAnnotationComments(annotation.Comments, annotation, annotation.Author), review: { state: annotation.State, stateModel: annotation.StateModel, modifiedDate: annotation.ModifiedDate, author: annotation.Author },
             bounds: { left: annotation.Bounds.X, top: annotation.Bounds.Y, width: annotation.Bounds.Width,
                 height: annotation.Bounds.Height, right: annotation.Bounds.Right, bottom: annotation.Bounds.Bottom },
-            annotationId: annotation.AnnotName, color: annotation.color, pageNumber: pageNumber,
+            annotationId: annotation.AnnotName, annotName: annotation.AnnotName, color: annotation.color, pageNumber: pageNumber,
             customData: this.pdfViewer.annotation.getCustomData(annotation),
-            annotationSettings: { isLock: isLock }, isPrint: annotation.IsPrint, isCommentLock: annotation.IsCommentLock
+            annotationSettings: { isLock: isLock }, isPrint: annotation.IsPrint, isCommentLock: annotation.IsCommentLock,
+            layer: annotation.Layer
         };
         return annotationObject;
     }
@@ -4968,10 +5486,10 @@ export class StickyNotesAnnotation {
         this.commentPanelPageState = {};
         this.commentPanelPendingPages = {};
         this.currentDocumentTotalAnnotations = 0;
-        const accordionPages: any = document.querySelectorAll('.e-pv-accordion-page-container');
+        const accordionPages: NodeListOf<HTMLElement> = document.querySelectorAll('.e-pv-accordion-page-container');
         if (accordionPages) {
             for (let j: number = 0; j < accordionPages.length; j++) {
-                (accordionPages[parseInt(j.toString(), 10)] as any).remove();
+                (accordionPages[parseInt(j.toString(), 10)] as HTMLElement).remove();
             }
         }
         if (this.commentsRequestHandler) {
@@ -5028,18 +5546,19 @@ export class StickyNotesAnnotation {
         const currentDateString: string = this.pdfViewer.annotation.stickyNotesAnnotationModule.getDateAndTime();
         const annotationName: string = this.pdfViewer.annotation.createGUID();
         //Creating annotation settings
-        const annotationSelectorSettings: any = this.pdfViewer.stickyNotesSettings.annotationSelectorSettings;
+        const annotationSelectorSettings: AnnotationSelectorSettingsModel = this.pdfViewer.stickyNotesSettings.annotationSelectorSettings;
         this.pdfViewerBase.updateSelectorSettings(annotationSelectorSettings);
-        const annotationSettings: any = this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.stickyNotesSettings);
-        annotationObject.author = annotationObject.author ? annotationObject.author : this.pdfViewer.annotationModule.updateAnnotationAuthor('sticky', annotationSettings.annotationSubType);
-        const allowedInteractions: any = this.pdfViewer.stickyNotesSettings.allowedInteractions ?
+        const annotationSettings: AnnotationSettingsModel =
+            this.pdfViewer.annotationModule.updateSettings(this.pdfViewer.stickyNotesSettings);
+        annotationObject.author = annotationObject.author ? annotationObject.author : this.pdfViewer.annotationModule.updateAnnotationAuthor('sticky', (annotationSettings as AnnotationSettingsModel & { annotationSubType?: string }).annotationSubType);
+        const allowedInteractions: AllowedInteraction | AllowedInteraction[] = this.pdfViewer.stickyNotesSettings.allowedInteractions ?
             this.pdfViewer.stickyNotesSettings.allowedInteractions : this.pdfViewer.annotationSettings.allowedInteractions;
         annotationSettings.isLock = annotationObject.isLock ? annotationObject.isLock : annotationSettings.isLock;
         //Creating Annotation objects with it's proper properties
-        const stickyNotesAnnotation: any = [];
+        const stickyNotesAnnotation: IStickyNotePayload[] = [];
         const annotOpacity: number = (!isNullOrUndefined(annotationObject.opacity) && annotationObject.opacity >= 0 &&
             annotationObject.opacity <= 1)  ? annotationObject.opacity : 1;
-        const stickyNotes : any =
+        const stickyNotes: IStickyNotePayload =
         {
             AllowedInteractions: annotationObject.allowedInteractions ? annotationObject.allowedInteractions : allowedInteractions,
             AnnotName: annotationName,
@@ -5049,7 +5568,7 @@ export class StickyNotesAnnotation {
                 annotationObject.annotationSelectorSettings : annotationSelectorSettings,
             AnnotationSettings: annotationSettings,
             Author: annotationObject.author ? annotationObject.author : 'Guest',
-            Bounds: {X: offset.x, Y: offset.y, Width: 30, Height: 30, Left: offset.x, Top: offset.y,
+            Bounds: {X: offset.x, Y: offset.y, Width: 30, Height: 30, Left: offset.x, Top: offset.y, Right: offset.x, Bottom: offset.y,
                 Location: {X: offset.x, Y: offset.y}, Size: {Height: 30, IsEmpty: false, Width: 30}},
             Color: {IsEmpty: false, B: 51, Blue: 0.2, C: 0, G: 255},
             Comments: null,
@@ -5072,25 +5591,25 @@ export class StickyNotesAnnotation {
             SubType: null,
             Subject: annotationObject.subject ? annotationObject.subject : 'Sticky Note',
             Type: null
-        };
+        } as IStickyNotePayload;
         //Adding the annotation object to an array and return it
         stickyNotesAnnotation[0] = stickyNotes;
         return {stickyNotesAnnotation};
     }
 
     /**
-     * @param {any} type - It describes about the type
+     * @param {string} type - It describes about the type
      * @private
-     * @returns {any} - any
+     * @returns {string} - string
      */
-    private getAnnotationType(type: any): any {
-        let annotationType : any;
+    private getAnnotationType(type: string): string {
+        let annotationType: string = 'annotation';
         if (type === 'stamp' || type === 'Stamp') {
             annotationType = 'stamp';
         } else if (type === 'customStamp' || type === 'Image') {
             annotationType = 'customStamp';
         } else if (type === 'shape' || type === 'Line' || type === 'Rectangle' || type === 'Ellipse'
-            || type === 'Polygon' || type === 'LineWidthArrowHead' || type === 'Square' || type === 'Circle') {
+            || type === 'Polygon' || type === 'Polyline' || type === 'LineWidthArrowHead' || type === 'Square' || type === 'Circle') {
             annotationType = 'shape';
         }
         else if (type === 'textMarkup') {
@@ -5116,18 +5635,19 @@ export class StickyNotesAnnotation {
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
-     * @param {any} commonDiv - It describes about the commonDiv
+     * @param {IAnnotationInput} annotation - It describes about the annotation
+     * @param {HTMLElement} commonDiv - It describes about the commonDiv
      * @private
      * @returns {string} - string
      */
-    private getAuthorName(annotation: any, commonDiv: any): string {
+    private getAuthorName(annotation: IAnnotationInput, commonDiv: HTMLElement): string {
         let author: string;
         if (annotation){
-            let type: any = !isNullOrUndefined(annotation.measureType) && annotation.measureType !== '' ? annotation.measureType : annotation.shapeAnnotationType;
-            const annotationType : any = this.getAnnotationType(type);
+            const storedAnnotation: IStoredAnnotation = annotation as IStoredAnnotation;
+            let type: string = !isNullOrUndefined(storedAnnotation.measureType) && storedAnnotation.measureType !== '' ? storedAnnotation.measureType : storedAnnotation.shapeAnnotationType;
+            const annotationType: string = this.getAnnotationType(type);
             if (type === 'textMarkup' && type === annotationType) {
-                type = annotation.textMarkupAnnotationType;
+                type = (annotation as ITextMarkupAnnotation).textMarkupAnnotationType;
             }
             author = this.pdfViewer.annotationModule.updateAnnotationAuthor(annotationType, type);
         }

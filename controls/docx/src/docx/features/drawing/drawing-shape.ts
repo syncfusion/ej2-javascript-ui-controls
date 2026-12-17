@@ -9,19 +9,19 @@ import { FeatureRunLeaf } from '../document/feature-run-leaf';
 import { Emus, pointToEmus, pointToCoordinateEmus, emuToPoint } from '../document/length';
 import { Body } from '../document/body';
 import { BodyItem } from '../document/body-item';
-import { bodyItemToBlock, projectBlockToBodyItem } from '../document/body-item-adapters';
 import { BlockContent, Paragraph } from '../document/paragraph';
 import { FeatureRunParagraphItem, ParagraphItem } from '../document/text-range';
+import { ParagraphItemOwner } from '../document/paragraph-item';
 import { isWml, wmlElement } from '../document/wml';
 import { DetachedObjectError, DocxError } from '../../core/errors/docx-error';
-import { MARKUP_COMPATIBILITY_NAMESPACE } from '../../core/mc/index';
 import { OpenXmlChild, OpenXmlElement } from '../../core/xml/index';
-import { assertEnumMember, HORIZONTAL_ALIGNMENT_SET, HORIZONTAL_ORIGIN_SET, TEXT_WRAPPING_STYLE_SET, TEXT_WRAPPING_TYPE_SET, TextWrappingStyle, TextWrappingType, VERTICAL_ALIGNMENT_SET, VERTICAL_ORIGIN_SET, HorizontalAlignment as HorizontalAlignmentType, HorizontalOrigin as HorizontalOriginType, TextWrappingStyle as TextWrappingStyleType, TextWrappingType as TextWrappingTypeType, VerticalAlignment as VerticalAlignmentType, VerticalOrigin as VerticalOriginType } from '../images/layout-types';
+import { assertEnumMember, HORIZONTAL_ALIGNMENT_SET, HORIZONTAL_ORIGIN_SET, TEXT_WRAPPING_STYLE_SET, TEXT_WRAPPING_TYPE_SET, TextWrappingStyle, TextWrappingType, VERTICAL_ALIGNMENT_SET, VERTICAL_ORIGIN_SET, HorizontalAlignment as HorizontalAlignmentType, HorizontalOrigin, TextWrappingStyle as TextWrappingStyleType, TextWrappingType as TextWrappingTypeType, VerticalAlignment as VerticalAlignmentType, VerticalOrigin } from '../images/layout-types';
 import { Table as TableFeature } from '../tables/index';
 import { isTableBlock, isTableBodyItem } from '../tables/index';
 import { BlockContentControl } from '../content-controls/index';
 import { isBlockContentControl } from '../content-controls/index';
 import { FeatureBlock } from '../document/feature-block';
+
 function bindFeatureBlockToDocument(value: FeatureBlock, document: WordDocument | undefined): void {
     if (document === undefined) {
         return;
@@ -34,20 +34,101 @@ function bindFeatureBlockToDocument(value: FeatureBlock, document: WordDocument 
     }).bindDocument;
     bindDocument.call(value, document);
 }
-import { A_NS, attributeValue, buildNestedWpsShape, encodeAuthoredDrawingShape, encodeAuthoredGroup, findFirstElement, isNestedDrawingResidual, preferredDrawingElement, patchResidualCNvPr, patchResidualDocPr, patchResidualLayout, readCNvPrIdentity, readDocPrIdentity, readDrawingLayout, readDrawingPositionState, readDrawingWrapState, VML_NS, WPC_NS, WPG_NS, WP_NS, WPS_NS, parseTxbxContentBlocks, serializeTxbxContentBlocks, DrawingHostPlacement, EncodeGroupInput, DrawingDocPrIdentity, DrawingLayoutState, DrawingWrapState, DrawingPositionState } from './host-codec';
+import {
+    buildNestedWpsShape,
+    buildDrawingMlHost,
+    encodeAuthoredDrawingShape,
+    encodeAuthoredGroup,
+    findFirstElement,
+    isNestedDrawingResidual,
+    preferredDrawingElement,
+    patchResidualCNvPr,
+    patchResidualDocPr,
+    patchResidualLayout,
+    patchResidualHidden,
+    readCNvPrIdentity,
+    readDocPrIdentity,
+    readResidualHidden,
+    readDrawingLayout,
+    readDrawingPositionState,
+    readDrawingWrapState,
+    VML_NS,
+    WP_NS,
+    WPG_NS,
+    WPS_NS,
+    parseTxbxContentBlocks,
+    serializeTxbxContentBlocks,
+    DrawingHostPlacement,
+    DrawingDocPrIdentity,
+    DrawingLayoutState,
+    DrawingWrapState,
+    DrawingPositionState
+} from './host-codec';
 import { BodyBlockParseContext } from '../../core/registry/block-handlers';
-import { readShapePropertiesState, LineCap, LineEndSize, LineEndType, LineDashing, ShapeFill, ShapeLine, ShapePropertiesState } from './sp-pr';
+import { readShapePropertiesState, ShapeFill, ShapeLine, ShapeLineKind, ShapePropertiesState } from './sp-pr';
+import { themeFor } from '../styles/theme';
+import { ThemePart } from '../styles/theme';
+import { readShapeThemeStyle, resolveShapeThemeStyle, ShapeThemeStyle, ResolvedShapeThemeStyle } from './theme-style';
+import {
+    buildCustomGeometry, cloneCustomGeometry, CustomGeometry, editingPointsOf, findShapeSpPr, HorizontalRuleFormat, isHorizontalRuleHost,
+    isLineGeometry, LineTransform, lineEndpointsOf, patchShapeGeometry, readCustomGeometry, readHorizontalRule, readLineTransform,
+    ShapePoint, transformForEndpoints
+} from './geometry-extras';
 import { buildBodyPrElement, findTxbxContentElement, findTxbxElement, readBodyPropertiesState, BodyInsets, BodyPropertiesState, TextAnchoring, TextAutoFit, TextBodyWrap, TextHorzOverflow, TextVerticalType, TextVertOverflow } from './body-pr';
 import { AutoShapeType, isPresetAutoShapeType, isStShapeType } from './shape-types';
 import { defaultAuthoredShapeFill, FillFormat, FillFormatOwner } from './fill-format';
 import { defaultAuthoredShapeLine, LineFormat, LineFormatOwner } from './line-format';
 import { WrapFormat, WrapFormatOwner } from './wrap-format';
 import { TextFrame, TextFrameOwner } from './text-frame';
+import { TextBoxFormat } from './text-box-format';
+import { CharacterFormat } from '../document/character-format';
 import { TextDirection, TextVerticalAlignment } from './body-pr';
 import { ANCHOR_DEFAULT_SIDE_DIST_EMU, DRAWING, ShapeOptions, DrawingEncoding, DrawingExtent, DrawingPlacement, DrawingVariant } from './types';
-import { cloneResidualElement, collectRelationshipIds, detectDmlVariant, detectVmlVariant, elementChildren, emptyTxbxParagraphBlocks, findNestedDrawingContainer, isElement, residualHasVmlFallback } from './residual-utils';
+import { dropStaleFallback, isForeignGroupChild, nestedGroupFromTopLevel, nestedShapeFromTopLevel } from './group-convert';
+import { cloneResidualElement, collectRelationshipIds, detectDmlVariant, detectVmlVariant, elementChildren, emptyTxbxParagraphBlocks, findNestedDrawingContainer, isElement, remapResidualRelationshipIds, replaceTextBoxAltChunks, residualHasVmlFallback } from './residual-utils';
 import { drawingShapeInit, encodeDrawingShapeInput, encodeGroupInput, modeledFillForEncode, modeledLineForEncode } from './encode-builders';
 import { allocateDocPrId } from './parse-register';
+import { createInitForDocument, isDocumentArgument, requireDocument } from './document-init';
+import { SizeF } from '../document/page-setup';
+import { Picture } from '../images/index';
+import { PicturePlacement } from '../images/layout-types';
+import { isNestedPictureModified, isPictureSlot, nestedPicFromPicture, pictureFromNestedPic } from './group-picture';
+import {
+    findVmlTextboxElement,
+    patchVmlCoordinates,
+    patchVmlShape,
+    readVmlCoordinatePair,
+    readVmlMargin,
+    isVmlPositionAbsolute,
+    parseVmlBoolean,
+    parseVmlColor,
+    parseVmlLength,
+    readVmlFlip,
+    readVmlOfficeAttribute,
+    readVmlPosition,
+    readVmlRotation,
+    readVmlShapeAttribute,
+    readVmlStyleLength,
+    readVmlStyleValue,
+    readVmlTextInset,
+    readVmlWrap,
+    VML_DEFAULT_COORD_ORIGIN,
+    VML_DEFAULT_COORD_SIZE,
+    VmlCoordinateModel,
+    VmlShapePatch
+} from './vml-coordinates';
+import { isHorizontalOriginToken, isVerticalOriginToken, loadedRelativeState, patchRelativeLayout, readRelativeLayout, readVmlRelativeLayout, RELATIVE_DEFAULTS, RelativeLayoutRead, RelativeLayoutState, vmlHorizontalOrigin, vmlHorizontalToken, vmlRelativeStyle, vmlVerticalOrigin, vmlVerticalToken } from './shape-relative';
+import { DEFAULT_SHAPE_Z_ORDER_POSITION, MAX_SHAPE_Z_ORDER_POSITION, patchRelativeHeight, patchXfrmPoints, readNestedExtentPoints, readRelativeHeight, readXfrmPoints, XfrmPointsPatch } from './shape-transform';
+/**
+ * Modeled group-coordinate points of a shape.
+ *
+ * @private
+ */
+export interface ModeledXfrm {
+    off: { x?: number; y?: number };
+    chOff: { x?: number; y?: number };
+    chExt: { x?: number; y?: number };
+}
 /**
  * Internal shape dirty-state token. Not part of the public API.
  *
@@ -69,6 +150,7 @@ class ShapeTextBoxBody extends Body {
     ) {
         super(document, items);
         this.hostShape = hostShape;
+        this.setOwnerItem(hostShape);
         // The base constructor attached the paragraphs before the host shape existed, so
         // document-owned indexes (bookmarks) could not resolve a document; attach again now.
         this.rebindToDocument();
@@ -86,6 +168,15 @@ class ShapeTextBoxBody extends Body {
         } catch (e) {
             // Shape not anchored yet; bindAnchoringParagraph retries.
         }
+    }
+    /**
+     * A text box story accepts content before its shape is anchored in a document (for example a clone).
+     *
+     * @returns {boolean} Always true.
+     * @private
+     */
+    supportsDetachedInsert(): boolean {
+        return true;
     }
     /**
      * Paragraph that anchors the hosting shape (document-order key for owned indexes).
@@ -118,9 +209,10 @@ class ShapeTextBoxBody extends Body {
         this.hostShape.syncTxbxBlocksFromBody(this.rawBlocks());
     }
     /**
+     * Prefer the shape anchor document when the body was constructed detached.
+     *
      * @returns {WordDocument} The result.
      * @private
-     * Prefer the shape anchor document when the body was constructed detached.
      */
     owningDocument(): WordDocument {
         try {
@@ -146,7 +238,7 @@ export interface ShapePropertiesStateCached {
  * Specifies the initialization options used to create a drawing shape from an existing DrawingML drawing,
  * including its encoding, placement, geometry, text wrapping, position, fill, and outline.
  *
- * @public
+ * @private
  */
 export interface DrawingShapeInit {
     /**
@@ -240,11 +332,11 @@ export interface DrawingShapeInit {
     /**
      * Gets the horizontal origin that the shape position is relative to.
      */
-    readonly horizontalOrigin?: HorizontalOriginType | undefined;
+    readonly horizontalOrigin?: HorizontalOrigin | undefined;
     /**
      * Gets the vertical origin that the shape position is relative to.
      */
-    readonly verticalOrigin?: VerticalOriginType | undefined;
+    readonly verticalOrigin?: VerticalOrigin | undefined;
     /**
      * Gets the horizontal offset in points.
      */
@@ -314,6 +406,35 @@ export interface TextBoxStateCached {
 }
 
 /**
+ *  Collects the paragraphs of a block list, descending into table cells and nested tables.
+ *
+ * @param {ReadonlyArray<BlockContent>} blocks - The blocks.
+ * @returns {Paragraph[]} The paragraphs in document order.
+ * @private
+ */
+function collectBlockParagraphs(blocks: ReadonlyArray<BlockContent>): Paragraph[] {
+    const out: Paragraph[] = [];
+    const walkTable: (table: TableFeature) => void = (table: TableFeature): void => {
+        for (const row of table.rows.toArray()) {
+            for (const cell of row.cells.toArray()) {
+                out.push(...cell.listParagraphs());
+                for (const nested of cell.nestedTables) {
+                    walkTable(nested);
+                }
+            }
+        }
+    };
+    for (const block of blocks) {
+        if (block.type === 'paragraph') {
+            out.push(block.paragraph);
+        }
+        else if (isTableBlock(block)) {
+            walkTable(block.value);
+        }
+    }
+    return out;
+}
+/**
  *  Deep membership check: direct or nested (table cell / SDT) paragraph.
  *
  * @param {ReadonlyArray<BlockContent>} blocks - The blocks.
@@ -321,6 +442,218 @@ export interface TextBoxStateCached {
  * @returns {boolean} The result.
  * @private
  */
+/**
+ * A child of a {@link GroupShape}: a shape, text box or nested group, or a picture.
+ *
+ * @private
+ */
+export type GroupChild = DrawingShape | Picture;
+/**
+ * Serializes a group child as the bare element of the group container.
+ *
+ * @param {GroupChild} child - The child.
+ * @returns {OpenXmlElement} The element.
+ * @private
+ */
+/**
+ * A fill can be written when it is solid, none, or a gradient / pattern that carries its content (the loaded
+ * element or the gradient description). A bare `{ kind: 'gradient' }` has nothing to write and is rejected.
+ *
+ * @param {ShapeFill | undefined} value - The fill.
+ * @returns {void} Nothing is returned.
+ * @throws RangeError when the fill cannot be written.
+ * @private
+ */
+function assertWritableFill(value: ShapeFill | undefined): void {
+    if (value === undefined || value.kind === 'solid' || value.kind === 'none') {
+        return;
+    }
+    if (value.kind === 'gradient' && (value.source !== undefined || (value.gradient !== undefined && value.gradient.stops !== undefined))) {
+        return;
+    }
+    if (value.kind === 'pattern' && (value.source !== undefined || value.preset !== undefined)) {
+        return;
+    }
+    throw new RangeError(`Fill kind "${String(value.kind)}" cannot be authored; use solid, none, or a gradient / pattern fill that carries its content`);
+}
+/**
+ * A line can be written when it is solid, none, or a gradient / patterned line that carries its content.
+ *
+ * @param {ShapeLine | undefined} value - The line.
+ * @returns {void} Nothing is returned.
+ * @throws RangeError when the line cannot be written.
+ * @private
+ */
+function assertWritableLine(value: ShapeLine | undefined): void {
+    if (value === undefined || value.kind === 'none') {
+        return;
+    }
+    if (value.kind === 'solid') {
+        if (value.srgbColor === undefined) {
+            throw new RangeError('Solid line requires an sRGB color');
+        }
+        return;
+    }
+    if (value.kind === 'gradient' && (value.fillSource !== undefined || value.gradient !== undefined)) {
+        return;
+    }
+    if (value.kind === 'patterned' && (value.fillSource !== undefined || value.pattern !== undefined)) {
+        return;
+    }
+    throw new RangeError(`Line kind "${String(value.kind)}" cannot be authored; use solid, none, or a gradient / patterned line that carries its content`);
+}
+/**
+ * A chart child of a group: the nested `wpg:graphicFrame` and the group-local position. The chart class lives in the
+ * charts feature, so the group reaches it through this shape (a chart has `entityType` {@link EntityType.Chart}).
+ *
+ * @private
+ */
+interface ChartGroupChild {
+    groupLeft: number;
+    groupTop: number;
+    toNestedOpenXml(): OpenXmlElement;
+}
+function isChartChild(child: unknown): child is DrawingShape & ChartGroupChild {
+    return child instanceof DrawingShape && (child as { entityType?: unknown }).entityType === EntityType.Chart;
+}
+// Chart frames (`wpg:graphicFrame`) of a loaded group that were turned into typed chart children: the frame stays in the
+// residual as the slot of its chart (the order of the children is kept) and is no longer a foreign child.
+const adoptedChartFrames: WeakMap<OpenXmlElement, GroupChild> = new WeakMap<OpenXmlElement, GroupChild>();
+const CHART_GRAPHIC_URI: string = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+function isChartFrame(node: OpenXmlElement): boolean {
+    if (node.localName !== 'graphicFrame') {
+        return false;
+    }
+    const data: OpenXmlElement | undefined = findFirstElement(node, 'http://schemas.openxmlformats.org/drawingml/2006/main', 'graphicData');
+    return data !== undefined && data.attributes.some((a: { localName: string; value: string; }) => a.localName === 'uri' && a.value === CHART_GRAPHIC_URI);
+}
+// A residual child of a group that takes the next modeled child when the group is written again.
+function isGroupChildSlot(node: OpenXmlElement): boolean {
+    return isNestedDrawingResidual(node) || isPictureSlot(node) || adoptedChartFrames.has(node);
+}
+// The wrapping of a group child is not written inside the group (a nested child has no wp:anchor): the wrapping and
+// the layer (BehindText, InFrontOfText) belong to the group. Only an inline object has no page position to group.
+function groupChildToOpenXml(child: GroupChild): OpenXmlElement {
+    if (isChartChild(child)) {
+        return child.toNestedOpenXml();
+    }
+    return child instanceof Picture ? nestedPicFromPicture(child) : child.toOpenXml();
+}
+// The position of a group child in the coordinate space of its group (`a:off`; the child-space origin for a group).
+function childOffset(child: GroupChild): { x: number; y: number; } {
+    if (child instanceof Picture || isChartChild(child)) {
+        return { x: child.groupLeft, y: child.groupTop };
+    }
+    return child instanceof GroupShape ? { x: child.offsetXValue, y: child.offsetYValue } : { x: child.x, y: child.y };
+}
+function setChildOffset(child: GroupChild, x: number, y: number): void {
+    if (child instanceof Picture || isChartChild(child)) {
+        child.groupLeft = x;
+        child.groupTop = y;
+    } else if (child instanceof GroupShape) {
+        child.offsetXValue = x;
+        child.offsetYValue = y;
+    } else {
+        child.x = x;
+        child.y = y;
+    }
+}
+function vmlZIndex(root: OpenXmlElement): number | undefined {
+    const text: string | undefined = readVmlStyleValue(root, 'z-index');
+    if (text === undefined || !/^-?\d+$/.test(text.trim())) {
+        return undefined;
+    }
+    return Number.parseInt(text.trim(), 10);
+}
+// A shape that is not positioned absolutely stays in line with the text; otherwise its z-index (behind when not positive)
+// or, without one, the front of the text decides, and an explicit `w10:wrap` overrides all of them.
+function vmlWrappingStyle(root: OpenXmlElement): TextWrappingStyleType {
+    const wrap: { type?: string; side?: string } | undefined = readVmlWrap(root);
+    if (wrap !== undefined && wrap.type !== undefined) {
+        switch (wrap.type.toLowerCase()) {
+        case 'square': return TextWrappingStyle.Square;
+        case 'tight': return TextWrappingStyle.Tight;
+        case 'through': return TextWrappingStyle.Through;
+        case 'topandbottom': return TextWrappingStyle.TopAndBottom;
+        case 'none': return TextWrappingStyle.Inline;
+        default: return TextWrappingStyle.InFrontOfText;
+        }
+    }
+    if (!isVmlPositionAbsolute(root)) {
+        return TextWrappingStyle.Inline;
+    }
+    const zIndex: number | undefined = vmlZIndex(root);
+    return zIndex !== undefined && zIndex <= 0 ? TextWrappingStyle.BehindText : TextWrappingStyle.InFrontOfText;
+}
+function vmlWrappingType(side: string | undefined): TextWrappingTypeType {
+    switch (side) {
+    case 'left': return TextWrappingType.Left;
+    case 'right': return TextWrappingType.Right;
+    case 'largest': return TextWrappingType.Largest;
+    default: return TextWrappingType.Both;
+    }
+}
+function vmlHorizontalAlignment(token: string | undefined): HorizontalAlignmentType {
+    switch (token) {
+    case 'left': return HorizontalAlignmentType.Left;
+    case 'center': return HorizontalAlignmentType.Center;
+    case 'right': return HorizontalAlignmentType.Right;
+    case 'inside': return HorizontalAlignmentType.Inside;
+    case 'outside': return HorizontalAlignmentType.Outside;
+    default: return HorizontalAlignmentType.None;
+    }
+}
+function vmlVerticalAlignment(token: string | undefined): VerticalAlignmentType {
+    switch (token) {
+    case 'top': return VerticalAlignmentType.Top;
+    case 'center': return VerticalAlignmentType.Center;
+    case 'bottom': return VerticalAlignmentType.Bottom;
+    case 'inside': return VerticalAlignmentType.Inside;
+    case 'outside': return VerticalAlignmentType.Outside;
+    default: return VerticalAlignmentType.None;
+    }
+}
+function vmlTextAnchor(token: string | undefined): TextAnchoring | undefined {
+    switch (token) {
+    case 'top': return 't';
+    case 'middle': return 'ctr';
+    case 'bottom': return 'b';
+    default: return undefined;
+    }
+}
+// `filled="f"` is no fill; `fillcolor` is a solid fill; otherwise the fill is not written.
+function vmlFill(root: OpenXmlElement): ShapeFill | undefined {
+    const filled: boolean | undefined = parseVmlBoolean(readVmlShapeAttribute(root, 'filled'));
+    if (filled === false) {
+        return { kind: 'none' };
+    }
+    const color: string | undefined = parseVmlColor(readVmlShapeAttribute(root, 'fillcolor') || '');
+    return color === undefined ? undefined : { kind: 'solid', srgb: color };
+}
+// `stroked="f"` is no line; otherwise the `strokecolor` and `strokeweight` attributes describe a solid line (0.75 pt by default).
+function vmlLine(root: OpenXmlElement): ShapeLine | undefined {
+    const stroked: boolean | undefined = parseVmlBoolean(readVmlShapeAttribute(root, 'stroked'));
+    const colorText: string | undefined = readVmlShapeAttribute(root, 'strokecolor');
+    const weightText: string | undefined = readVmlShapeAttribute(root, 'strokeweight');
+    if (stroked === undefined && colorText === undefined && weightText === undefined) {
+        return undefined;
+    }
+    if (stroked === false) {
+        return {
+            kind: ShapeLineKind.None, widthEmu: undefined, srgbColor: undefined, alpha: undefined, dash: undefined, cap: undefined,
+            beginArrowType: undefined, beginArrowSize: undefined, endArrowType: undefined, endArrowSize: undefined, residual: false
+        };
+    }
+    const weight: number | undefined = weightText === undefined ? undefined : parseVmlLength(weightText);
+    const color: string | undefined = colorText === undefined ? undefined : parseVmlColor(colorText);
+    return {
+        kind: ShapeLineKind.Solid,
+        widthEmu: pointToEmus(weight === undefined ? 0.75 : weight),
+        srgbColor: color === undefined ? '000000' : color,
+        alpha: undefined, dash: undefined, cap: undefined,
+        beginArrowType: undefined, beginArrowSize: undefined, endArrowType: undefined, endArrowSize: undefined, residual: false
+    };
+}
 export function blockListOwnsParagraph(blocks: ReadonlyArray<BlockContent>, target: Paragraph): boolean {
     for (const block of blocks) {
         if (block.type === 'paragraph' && block.paragraph === target) {
@@ -388,6 +721,17 @@ export function tableOwnsParagraph(table: TableFeature, target: Paragraph): bool
  * minOccurs=1 â€” `CT_TxbxContent` cannot be empty; Word authors a bare `w:p`).
  */
 /**
+ * @param {number} value - The scale factor in percent.
+ * @returns {void} Nothing is returned.
+ * @throws RangeError when the value is not greater than 0.
+ * @private
+ */
+function requireScaleFactor(value: number): void {
+    if (!(value > 0)) {
+        throw new RangeError('Scale factor must be greater than 0');
+    }
+}
+/**
  * Shared base for DrawingML / VML run leaves: identity, placement, size,
  * rotation/flip/lock, wrap/distances, position, residual dirty plumbing, and
  * `FeatureRunLeaf` serialization.
@@ -412,6 +756,125 @@ export function tableOwnsParagraph(table: TableFeature, target: Paragraph): bool
  */
 export class DrawingShape extends ParagraphItem
     implements FeatureRunLeaf, FillFormatOwner, LineFormatOwner, WrapFormatOwner, TextFrameOwner {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @private
+     */
+    get entityType(): EntityType {
+        return EntityType.Shape;
+    }
+    /**
+     * Gets the kind of the shape element. Same as {@link entityType}; used when the shape is a child of a group shape.
+     *
+     * @returns {EntityType} The element type.
+     * @private
+     */
+    get elementType(): EntityType {
+        return this.entityType;
+    }
+    /**
+     * Gets a value indicating whether the shape is a picture. A drawing shape is never a picture; a {@link Picture}
+     * reports true.
+     *
+     * @defaultValue `false`
+     * @private
+     */
+    get isPicture(): boolean {
+        return false;
+    }
+    /**
+     * Gets the z-order of the shape (`wp:anchor/@relativeHeight`). Same as {@link zOrderPosition}.
+     *
+     * @returns {number} The z-order.
+     * @private
+     */
+    getZOrder(): number {
+        return this.zOrderPosition;
+    }
+    /**
+     * Gets the guide formulas of the custom geometry (`a:gdLst/a:gd`) as name to formula. Empty when the shape has no
+     * custom geometry. The result is a copy.
+     *
+     * @returns {Object} The guide name to formula map.
+     * @private
+     */
+    getGuideList(): { [name: string]: string } {
+        const geometry: CustomGeometry | undefined = this.customGeometry;
+        const list: { [name: string]: string } = {};
+        if (geometry !== undefined) {
+            geometry.guides.forEach((g: { name: string; formula: string }): void => { list[g.name] = g.formula; });
+        }
+        return list;
+    }
+    /**
+     * Gets the adjust values of the custom geometry (`a:avLst/a:gd`) as name to formula. Empty when the shape has no
+     * custom geometry. The result is a copy.
+     *
+     * @returns {Object} The adjust value name to formula map.
+     * @private
+     */
+    getAvList(): { [name: string]: string } {
+        const geometry: CustomGeometry | undefined = this.customGeometry;
+        const list: { [name: string]: string } = {};
+        if (geometry !== undefined) {
+            geometry.adjustValues.forEach((g: { name: string; formula: string }): void => { list[g.name] = g.formula; });
+        }
+        return list;
+    }
+    /**
+     * Gets or sets the x coordinate where a line starts. Same as {@link lineFromX}; reads 0 when the shape is not a line.
+     *
+     * @defaultValue `0`
+     * @private
+     */
+    get lineFromXPosition(): number {
+        const v: number | undefined = this.lineFromX;
+        return v === undefined ? 0 : v;
+    }
+    set lineFromXPosition(value: number) {
+        this.lineFromX = value;
+    }
+    /**
+     * Gets or sets the y coordinate where a line starts. Same as {@link lineFromY}; reads 0 when the shape is not a line.
+     *
+     * @defaultValue `0`
+     * @private
+     */
+    get lineFromYPosition(): number {
+        const v: number | undefined = this.lineFromY;
+        return v === undefined ? 0 : v;
+    }
+    set lineFromYPosition(value: number) {
+        this.lineFromY = value;
+    }
+    /**
+     * Gets or sets the x coordinate where a line ends. Same as {@link lineToX}; reads 0 when the shape is not a line.
+     *
+     * @defaultValue `0`
+     * @private
+     */
+    get lineToXPosition(): number {
+        const v: number | undefined = this.lineToX;
+        return v === undefined ? 0 : v;
+    }
+    set lineToXPosition(value: number) {
+        this.lineToX = value;
+    }
+    /**
+     * Gets or sets the y coordinate where a line ends. Same as {@link lineToY}; reads 0 when the shape is not a line.
+     *
+     * @defaultValue `0`
+     * @private
+     */
+    get lineToYPosition(): number {
+        const v: number | undefined = this.lineToY;
+        return v === undefined ? 0 : v;
+    }
+    set lineToYPosition(value: number) {
+        this.lineToY = value;
+    }
     private residual: OpenXmlElement;
     private encodingValue: DrawingEncoding;
     private dirtyMode: DirtyMode;
@@ -419,6 +882,20 @@ export class DrawingShape extends ParagraphItem
     private titleValue: string | undefined;
     private descriptionValue: string | undefined;
     private docPrIdValue: number | undefined;
+    /** Width scale in percent; the serialized extent is `width * scale / 100`. */
+    private widthScaleValue: number = 100;
+    /** Height scale in percent; the serialized extent is `height * scale / 100`. */
+    private heightScaleValue: number = 100;
+    /** Modeled visibility (`wp:docPr/@hidden` inverted); `undefined` = not modeled, the residual wins. */
+    private visibleValue: boolean | undefined;
+    /** Modeled `wp:anchor/@relativeHeight` ({@link zOrderPosition}); `undefined` = not modeled. */
+    private zOrderPositionValue: number | undefined;
+    /** Modeled wp14 relative size / position ({@link relativeWidth} and friends); an absent member is not modeled. */
+    private relativeLayoutModeled: RelativeLayoutState = {};
+    /** Modeled group-coordinate points (`a:off`, `a:chOff`, `a:chExt`); an absent member is not modeled. */
+    protected readonly xfrmModeled: ModeledXfrm = { off: {}, chOff: {}, chExt: {} };
+    /** Modeled VML coordinate members (`coordsize`, `coordorigin`, margins); an absent member is not modeled. */
+    private readonly vmlModeled: VmlCoordinateModel = {};
     private placementValue: DrawingHostPlacement | undefined;
     /** Display width in points. */
     private widthValue: number | undefined;
@@ -443,8 +920,8 @@ export class DrawingShape extends ParagraphItem
     private distancesModeled: boolean;
     /** Whether behindDocument was explicitly modeled. */
     private behindDocumentModeled: boolean;
-    private horizontalOriginValue: HorizontalOriginType | undefined;
-    private verticalOriginValue: VerticalOriginType | undefined;
+    private horizontalOriginValue: HorizontalOrigin | undefined;
+    private verticalOriginValue: VerticalOrigin | undefined;
     /** Horizontal offset in points. */
     private horizontalPositionValue: number | undefined;
     /** Vertical offset in points. */
@@ -474,11 +951,20 @@ export class DrawingShape extends ParagraphItem
      * Nested DrawingML children under a group/canvas host.
      * Populated when {@link childrenModeled} is true (authored or materialised).
      */
-    protected childrenValue: DrawingShape[];
+    protected childrenValue: GroupChild[];
     /** True when nested children are owned by the model (including empty group). */
     protected childrenModeled: boolean;
     /** Lazy residual parse cache when children are not yet modeled. */
-    protected childrenCache: DrawingShape[] | undefined;
+    protected childrenCache: GroupChild[] | undefined;
+    /** True once children were added, removed or reordered (the preserved children no longer match the residual). */
+    protected childrenStructureChanged: boolean = false;
+    /**
+     * Position of a group child against the origin of its group, in points. Set when the child is added to a group
+     * (.NET `ChildShape.HorizontalPosition` / `VerticalPosition`); absent for a child that was parsed.
+     *
+     * @private
+     */
+    groupAbsolutePosition: { x: number; y: number; } | undefined;
     /** Parent group/canvas when this leaf is a nested child. */
     /**
      * Parent group when nested; package-visible for GroupShape reparenting.
@@ -488,6 +974,10 @@ export class DrawingShape extends ParagraphItem
     parentGroup: DrawingShape | undefined;
     /** Modeled wrap type (square sides). Default Both when unset. */
     private wrappingTypeValue: TextWrappingTypeType | undefined;
+    /** Modeled custom geometry (`a:custGeom`); `undefined` = the residual one (if any) is written verbatim. */
+    private customGeometryOverride: CustomGeometry | undefined;
+    /** Modeled line transform (end points); `undefined` = the residual `a:xfrm` is written verbatim. */
+    private lineTransformOverride: LineTransform | undefined;
     private fillFormatValue: FillFormat | undefined;
     private lineFormatValue: LineFormat | undefined;
     private wrapFormatValue: WrapFormat | undefined;
@@ -611,6 +1101,22 @@ export class DrawingShape extends ParagraphItem
         return this.encodingValue;
     }
     /**
+     * Whether the shape, group shape, child shape or child group shape is a Word 2007 (VML only) object.
+     * Mirrors DocIO `Is2007Shape`: `true` for a `w:pict` shape or group that has no DrawingML counterpart; `false` for
+     * DrawingML (`w:drawing`, or the DrawingML choice of `mc:AlternateContent` with a VML fallback). A child takes the
+     * value of the group that holds it.
+     *
+     * @returns {boolean} `true` when the object is VML only.
+     * @private
+     */
+    get is2007Shape(): boolean {
+        if (this.encodingValue === 'vml') {
+            return true;
+        }
+        const group: DrawingShape | undefined = this.parentGroup;
+        return this.isNestedChild() && group !== undefined ? group.is2007Shape : false;
+    }
+    /**
      * Placement host for DrawingML leaves, or `unknown` for VML.
      *
      * @returns {DrawingPlacement} The result.
@@ -699,10 +1205,10 @@ export class DrawingShape extends ParagraphItem
      * Modeled groups (including empty authored groups) return the owned list.
      * Public consumers use {@link GroupShape.childShapes}.
      *
-     * @returns {ReadonlyArray<DrawingShape>} The result.
+     * @returns {ReadonlyArray<GroupChild>} The result.
      * @private
      */
-    children(): ReadonlyArray<DrawingShape> {
+    children(): ReadonlyArray<GroupChild> {
         if (this.encodingValue === 'vml') {
             return [];
         }
@@ -712,7 +1218,7 @@ export class DrawingShape extends ParagraphItem
         if (this.childrenCache !== undefined) {
             return this.childrenCache;
         }
-        const nested: DrawingShape[] = this.parseNestedChildrenFromResidual();
+        const nested: GroupChild[] = this.parseNestedChildrenFromResidual();
         this.childrenCache = nested;
         return nested;
     }
@@ -722,12 +1228,27 @@ export class DrawingShape extends ParagraphItem
      * @public
      */
     get name(): string | undefined {
+        return this.readNameValue();
+    }
+    set name(value: string | undefined) {
+        this.writeNameValue(value);
+    }
+    /**
+     * @returns {string | undefined} The drawing name.
+     * @private
+     */
+    protected readNameValue(): string | undefined {
         if (this.nameValue !== undefined) {
             return this.nameValue;
         }
         return this.readResidualIdentity().name;
     }
-    set name(value: string | undefined) {
+    /**
+     * @param {string | undefined} value - The drawing name.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    protected writeNameValue(value: string | undefined): void {
         this.nameValue = value;
         this.markIdentityDirty();
     }
@@ -759,6 +1280,414 @@ export class DrawingShape extends ParagraphItem
     }
     set alternativeText(value: string | undefined) {
         this.descriptionValue = value;
+        this.markIdentityDirty();
+    }
+    /**
+     * Gets or sets the identifier of the shape (`wp:docPr/@id`, or the nested `cNvPr/@id`).
+     * Matches .NET `ShapeCommon.ShapeID`; reads as 0 when the markup has no identifier.
+     *
+     * @throws RangeError when the value is not an integer from 0 to 4294967295.
+     * @public
+     */
+    get shapeID(): number {
+        if (this.docPrIdValue !== undefined) {
+            return this.docPrIdValue;
+        }
+        const fromResidual: number | undefined = this.readResidualIdentity().docPrId;
+        return fromResidual !== undefined ? fromResidual : 0;
+    }
+    set shapeID(value: number) {
+        if (!Number.isInteger(value) || value < 0 || value > MAX_SHAPE_Z_ORDER_POSITION) {
+            throw new RangeError(`Invalid shapeID "${String(value)}"; expected an integer from 0 to ${String(MAX_SHAPE_Z_ORDER_POSITION)}`);
+        }
+        this.docPrIdValue = value;
+        this.markIdentityDirty();
+    }
+    /**
+     * Gets or sets the height scale factor of the drawing element measured in percentage. The extent that is
+     * written is `height * heightScale / 100`. Matches .NET `ShapeBase.HeightScale`.
+     *
+     * A document stores only the final extent, so a reopened shape reports 100 with its scaled height.
+     *
+     * @default 100
+     * @throws RangeError when the value is not greater than 0.
+     * @public
+     */
+    get heightScale(): number {
+        return this.heightScaleValue;
+    }
+    set heightScale(value: number) {
+        requireScaleFactor(value);
+        if (value === this.heightScaleValue) {
+            return;
+        }
+        this.heightScaleValue = value;
+        this.markScaleDirty();
+    }
+    /**
+     * Gets or sets the width scale factor of the drawing element measured in percentage. The extent that is
+     * written is `width * widthScale / 100`. Matches .NET `ShapeBase.WidthScale`.
+     *
+     * A document stores only the final extent, so a reopened shape reports 100 with its scaled width.
+     *
+     * @default 100
+     * @throws RangeError when the value is not greater than 0.
+     * @public
+     */
+    get widthScale(): number {
+        return this.widthScaleValue;
+    }
+    set widthScale(value: number) {
+        requireScaleFactor(value);
+        if (value === this.widthScaleValue) {
+            return;
+        }
+        this.widthScaleValue = value;
+        this.markScaleDirty();
+    }
+    /**
+     * Gets or sets a value indicating whether the drawing element is visible (`wp:docPr/@hidden` inverted).
+     * Matches .NET `ShapeBase.Visible`.
+     *
+     * @default true
+     * @private
+     */
+    get visible(): boolean {
+        if (this.visibleValue !== undefined) {
+            return this.visibleValue;
+        }
+        if (this.encodingValue === 'vml') {
+            const visibility: string | undefined = readVmlStyleValue(this.residual, 'visibility');
+            return visibility === undefined || visibility.toLowerCase() !== 'hidden';
+        }
+        return readResidualHidden(this.residual) !== true;
+    }
+    set visible(value: boolean) {
+        this.visibleValue = value;
+        this.markIdentityDirty();
+    }
+    /**
+     * Gets or sets the z-order position of the shape (`wp:anchor/@relativeHeight`; a larger value is drawn above a
+     * smaller one. Matches .NET `ShapeBase.ZOrderPosition`; reads as 2147483647 (`int.MaxValue`) when the shape has
+     * no anchor or no `relativeHeight`. Inline shapes have no anchor, so the value is not written for them.
+     *
+     * @throws RangeError when the value is not an integer from 0 to 4294967295.
+     * @public
+     */
+    get zOrderPosition(): number {
+        if (this.zOrderPositionValue !== undefined) {
+            return this.zOrderPositionValue;
+        }
+        if (this.encodingValue === 'vml') {
+            const zIndex: number | undefined = vmlZIndex(this.residual);
+            return zIndex !== undefined && zIndex >= 0 ? zIndex : DEFAULT_SHAPE_Z_ORDER_POSITION;
+        }
+        const fromResidual: number | undefined = readRelativeHeight(this.residual);
+        return fromResidual !== undefined ? fromResidual : DEFAULT_SHAPE_Z_ORDER_POSITION;
+    }
+    set zOrderPosition(value: number) {
+        if (!Number.isInteger(value) || value < 0 || value > MAX_SHAPE_Z_ORDER_POSITION) {
+            throw new RangeError(`Invalid zOrderPosition "${String(value)}"; expected an integer from 0 to ${String(MAX_SHAPE_Z_ORDER_POSITION)}`);
+        }
+        this.zOrderPositionValue = value;
+        this.markIdentityDirty();
+    }
+    /**
+     * Gets or sets whether the shape width is relative (`wp14:sizeRelH` present). Matches .NET `ShapeBase.IsRelativeWidth`; default `false`.
+     *
+     * @public
+     */
+    get isRelativeWidth(): boolean {
+        const modeled: boolean | undefined = this.relativeLayoutModeled.isRelativeWidth;
+        if (modeled !== undefined) {
+            return modeled;
+        }
+        return this.readRelativeLayoutState().isRelativeWidth;
+    }
+    set isRelativeWidth(value: boolean) {
+        if (typeof value !== 'boolean') {
+            throw new RangeError(`Invalid isRelativeWidth "${String(value)}"; expected a boolean`);
+        }
+        this.relativeLayoutModeled = { ...this.relativeLayoutModeled, isRelativeWidth: value };
+        this.markIdentityDirty();
+    }
+    /**
+     * Gets or sets the relative width in percent (`wp14:sizeRelH/wp14:pctWidth`, thousandths of a percent on the wire: 40000 = 40). Matches .NET `ShapeBase.RelativeWidth`; default `0`.
+     *
+     * @public
+     */
+    get relativeWidth(): number {
+        const modeled: number | undefined = this.relativeLayoutModeled.relativeWidth;
+        if (modeled !== undefined) {
+            return modeled;
+        }
+        return this.readRelativeLayoutState().relativeWidth;
+    }
+    set relativeWidth(value: number) {
+        if (typeof value !== 'number' || !isFinite(value)) {
+            throw new RangeError(`Invalid relativeWidth "${String(value)}"; expected a finite number`);
+        }
+        this.relativeLayoutModeled = { ...this.relativeLayoutModeled, relativeWidth: value };
+        this.markIdentityDirty();
+    }
+    /**
+     * Gets or sets the horizontal origin of the relative width (`wp14:sizeRelH/@relativeFrom`). Matches .NET `ShapeBase.RelativeWidthHorizontalOrigin`; default `Margin`.
+     *
+     * @public
+     */
+    get relativeWidthHorizontalOrigin(): HorizontalOrigin {
+        const modeled: HorizontalOrigin | undefined = this.relativeLayoutModeled.relativeWidthHorizontalOrigin;
+        if (modeled !== undefined) {
+            return modeled;
+        }
+        return this.readRelativeLayoutState().relativeWidthHorizontalOrigin;
+    }
+    set relativeWidthHorizontalOrigin(value: HorizontalOrigin) {
+        if (!isHorizontalOriginToken(value)) {
+            throw new RangeError(`Invalid relativeWidthHorizontalOrigin "${String(value)}"`);
+        }
+        this.relativeLayoutModeled = { ...this.relativeLayoutModeled, relativeWidthHorizontalOrigin: value };
+        this.markIdentityDirty();
+    }
+    /**
+     * Gets or sets whether the shape height is relative (`wp14:sizeRelV` present). Matches .NET `ShapeBase.IsRelativeHeight`; default `false`.
+     *
+     * @public
+     */
+    get isRelativeHeight(): boolean {
+        const modeled: boolean | undefined = this.relativeLayoutModeled.isRelativeHeight;
+        if (modeled !== undefined) {
+            return modeled;
+        }
+        return this.readRelativeLayoutState().isRelativeHeight;
+    }
+    set isRelativeHeight(value: boolean) {
+        if (typeof value !== 'boolean') {
+            throw new RangeError(`Invalid isRelativeHeight "${String(value)}"; expected a boolean`);
+        }
+        this.relativeLayoutModeled = { ...this.relativeLayoutModeled, isRelativeHeight: value };
+        this.markIdentityDirty();
+    }
+    /**
+     * Gets or sets the relative height in percent (`wp14:sizeRelV/wp14:pctHeight`). Matches .NET `ShapeBase.RelativeHeight`; default `0`.
+     *
+     * @public
+     */
+    get relativeHeight(): number {
+        const modeled: number | undefined = this.relativeLayoutModeled.relativeHeight;
+        if (modeled !== undefined) {
+            return modeled;
+        }
+        return this.readRelativeLayoutState().relativeHeight;
+    }
+    set relativeHeight(value: number) {
+        if (typeof value !== 'number' || !isFinite(value)) {
+            throw new RangeError(`Invalid relativeHeight "${String(value)}"; expected a finite number`);
+        }
+        this.relativeLayoutModeled = { ...this.relativeLayoutModeled, relativeHeight: value };
+        this.markIdentityDirty();
+    }
+    /**
+     * Gets or sets the vertical origin of the relative height (`wp14:sizeRelV/@relativeFrom`). Matches .NET `ShapeBase.RelativeHeightVerticalOrigin`; default `Margin`.
+     *
+     * @public
+     */
+    get relativeHeightVerticalOrigin(): VerticalOrigin {
+        const modeled: VerticalOrigin | undefined = this.relativeLayoutModeled.relativeHeightVerticalOrigin;
+        if (modeled !== undefined) {
+            return modeled;
+        }
+        return this.readRelativeLayoutState().relativeHeightVerticalOrigin;
+    }
+    set relativeHeightVerticalOrigin(value: VerticalOrigin) {
+        if (!isVerticalOriginToken(value)) {
+            throw new RangeError(`Invalid relativeHeightVerticalOrigin "${String(value)}"`);
+        }
+        this.relativeLayoutModeled = { ...this.relativeLayoutModeled, relativeHeightVerticalOrigin: value };
+        this.markIdentityDirty();
+    }
+    /**
+     * Gets or sets whether the horizontal position is relative (`wp14:pctPosHOffset` present). Matches .NET `ShapeBase.IsRelativeHorizontalPosition`; default `false`.
+     *
+     * @public
+     */
+    get isRelativeHorizontalPosition(): boolean {
+        const modeled: boolean | undefined = this.relativeLayoutModeled.isRelativeHorizontalPosition;
+        if (modeled !== undefined) {
+            return modeled;
+        }
+        return this.readRelativeLayoutState().isRelativeHorizontalPosition;
+    }
+    set isRelativeHorizontalPosition(value: boolean) {
+        if (typeof value !== 'boolean') {
+            throw new RangeError(`Invalid isRelativeHorizontalPosition "${String(value)}"; expected a boolean`);
+        }
+        this.relativeLayoutModeled = { ...this.relativeLayoutModeled, isRelativeHorizontalPosition: value };
+        this.markIdentityDirty();
+    }
+    /**
+     * Gets or sets the relative horizontal position in percent (`wp14:pctPosHOffset`). Matches .NET `ShapeBase.RelativeHorizontalPosition`; default `0`.
+     *
+     * @public
+     */
+    get relativeHorizontalPosition(): number {
+        const modeled: number | undefined = this.relativeLayoutModeled.relativeHorizontalPosition;
+        if (modeled !== undefined) {
+            return modeled;
+        }
+        return this.readRelativeLayoutState().relativeHorizontalPosition;
+    }
+    set relativeHorizontalPosition(value: number) {
+        if (typeof value !== 'number' || !isFinite(value)) {
+            throw new RangeError(`Invalid relativeHorizontalPosition "${String(value)}"; expected a finite number`);
+        }
+        this.relativeLayoutModeled = { ...this.relativeLayoutModeled, relativeHorizontalPosition: value };
+        this.markIdentityDirty();
+    }
+    /**
+     * Gets or sets the origin of the relative horizontal position (`wp:positionH/@relativeFrom` of the wp14 branch). Matches .NET `ShapeBase.RelativeHorizontalOrigin`; default `Margin`.
+     *
+     * @public
+     */
+    get relativeHorizontalOrigin(): HorizontalOrigin {
+        const modeled: HorizontalOrigin | undefined = this.relativeLayoutModeled.relativeHorizontalOrigin;
+        if (modeled !== undefined) {
+            return modeled;
+        }
+        return this.readRelativeLayoutState().relativeHorizontalOrigin;
+    }
+    set relativeHorizontalOrigin(value: HorizontalOrigin) {
+        if (!isHorizontalOriginToken(value)) {
+            throw new RangeError(`Invalid relativeHorizontalOrigin "${String(value)}"`);
+        }
+        this.relativeLayoutModeled = { ...this.relativeLayoutModeled, relativeHorizontalOrigin: value };
+        this.markIdentityDirty();
+    }
+    /**
+     * Gets or sets whether the vertical position is relative (`wp14:pctPosVOffset` present). Matches .NET `ShapeBase.IsRelativeVerticalPosition`; default `false`.
+     *
+     * @public
+     */
+    get isRelativeVerticalPosition(): boolean {
+        const modeled: boolean | undefined = this.relativeLayoutModeled.isRelativeVerticalPosition;
+        if (modeled !== undefined) {
+            return modeled;
+        }
+        return this.readRelativeLayoutState().isRelativeVerticalPosition;
+    }
+    set isRelativeVerticalPosition(value: boolean) {
+        if (typeof value !== 'boolean') {
+            throw new RangeError(`Invalid isRelativeVerticalPosition "${String(value)}"; expected a boolean`);
+        }
+        this.relativeLayoutModeled = { ...this.relativeLayoutModeled, isRelativeVerticalPosition: value };
+        this.markIdentityDirty();
+    }
+    /**
+     * Gets or sets the relative vertical position in percent (`wp14:pctPosVOffset`). Matches .NET `ShapeBase.RelativeVerticalPosition`; default `0`.
+     *
+     * @public
+     */
+    get relativeVerticalPosition(): number {
+        const modeled: number | undefined = this.relativeLayoutModeled.relativeVerticalPosition;
+        if (modeled !== undefined) {
+            return modeled;
+        }
+        return this.readRelativeLayoutState().relativeVerticalPosition;
+    }
+    set relativeVerticalPosition(value: number) {
+        if (typeof value !== 'number' || !isFinite(value)) {
+            throw new RangeError(`Invalid relativeVerticalPosition "${String(value)}"; expected a finite number`);
+        }
+        this.relativeLayoutModeled = { ...this.relativeLayoutModeled, relativeVerticalPosition: value };
+        this.markIdentityDirty();
+    }
+    /**
+     * Gets or sets the origin of the relative vertical position (`wp:positionV/@relativeFrom` of the wp14 branch). Matches .NET `ShapeBase.RelativeVerticalOrigin`; default `Margin`.
+     *
+     * @public
+     */
+    get relativeVerticalOrigin(): VerticalOrigin {
+        const modeled: VerticalOrigin | undefined = this.relativeLayoutModeled.relativeVerticalOrigin;
+        if (modeled !== undefined) {
+            return modeled;
+        }
+        return this.readRelativeLayoutState().relativeVerticalOrigin;
+    }
+    set relativeVerticalOrigin(value: VerticalOrigin) {
+        if (!isVerticalOriginToken(value)) {
+            throw new RangeError(`Invalid relativeVerticalOrigin "${String(value)}"`);
+        }
+        this.relativeLayoutModeled = { ...this.relativeLayoutModeled, relativeVerticalOrigin: value };
+        this.markIdentityDirty();
+    }
+    // Relative layout as loaded from the markup.
+    private readRelativeLayoutState(): RelativeLayoutRead {
+        return this.encodingValue === 'vml' ? readVmlRelativeLayout(this.residual) : readRelativeLayout(this.residual);
+    }
+    /**
+     * Gets or sets the X position, in points, of a shape inside its parent group (`a:off/@x`, in group coordinates),
+     * independent of {@link horizontalPosition}. Matches .NET `ChildShape.X`; reads as 0 when absent. A group
+     * shape overrides it with the child coordinate-space origin (`a:chOff`), as .NET `GroupShape.X`.
+     *
+     * @throws RangeError when the value is not a finite number.
+     * @public
+     */
+    get x(): number {
+        return this.readXfrmValue('off', 'x');
+    }
+    set x(value: number) {
+        this.writeXfrmValue('off', 'x', value);
+    }
+    /**
+     * Gets or sets the Y position, in points, of a shape inside its parent group (`a:off/@y`, in group coordinates),
+     * independent of {@link verticalPosition}. Matches .NET `ChildShape.Y`; reads as 0 when absent.
+     *
+     * @throws RangeError when the value is not a finite number.
+     * @public
+     */
+    get y(): number {
+        return this.readXfrmValue('off', 'y');
+    }
+    set y(value: number) {
+        this.writeXfrmValue('off', 'y', value);
+    }
+    /**
+     * Reads one modeled-or-residual group coordinate in points (0 when absent).
+     *
+     * @param {string} member - The xfrm member.
+     * @param {string} axis - The axis.
+     * @returns {number} The value.
+     * @private
+     */
+    protected readXfrmValue(member: 'off' | 'chOff' | 'chExt', axis: 'x' | 'y'): number {
+        // eslint-disable-next-line security/detect-object-injection -- member comes from a fixed literal union
+        const modeled: number | undefined = this.xfrmModeled[member][axis];
+        if (modeled !== undefined) {
+            return modeled;
+        }
+        if (this.encodingValue === 'vml') {
+            return 0;
+        }
+        // eslint-disable-next-line security/detect-object-injection -- member comes from a fixed literal union
+        const pair: { x: number; y: number } | undefined = readXfrmPoints(this.residual)[member];
+        // eslint-disable-next-line security/detect-object-injection -- axis comes from a fixed literal union
+        return pair === undefined ? 0 : pair[axis];
+    }
+    /**
+     * Models one group coordinate (points) and marks the shape dirty.
+     *
+     * @param {string} member - The xfrm member.
+     * @param {string} axis - The axis.
+     * @param {number} value - The value in points.
+     * @returns {void} Nothing.
+     * @private
+     */
+    protected writeXfrmValue(member: 'off' | 'chOff' | 'chExt', axis: 'x' | 'y', value: number): void {
+        if (typeof value !== 'number' || !Number.isFinite(value)) {
+            throw new RangeError(`Invalid group coordinate "${String(value)}"; expected a finite number of points`);
+        }
+        // eslint-disable-next-line security/detect-object-injection -- member/axis come from fixed literal unions
+        this.xfrmModeled[member][axis] = value;
         this.markIdentityDirty();
     }
     /**
@@ -822,6 +1751,7 @@ export class DrawingShape extends ParagraphItem
                 document = undefined;
             }
             this.textBodyValue = new ShapeTextBoxBody(this, document, state.blocks);
+            this.textBodyValue.setOwnerItem(this);
             // Share the Body store with the txbx cache (constructor copies once). Reading the body is
             // not an edit: the host stays clean so an untouched shape still saves byte-stable.
             (state as { blocks: BlockContent[] }).blocks = this.textBodyValue.rawBlocks();
@@ -847,6 +1777,193 @@ export class DrawingShape extends ParagraphItem
         }
         return AutoShapeType.Unknown;
     }
+    set autoShapeType(value: AutoShapeType) {
+        if (this.encodingValue === 'vml') {
+            throw new DocxError('content/invalid-shape', 'autoShapeType cannot be set on a VML shape');
+        }
+        if (typeof value !== 'string' || !isPresetAutoShapeType(value)) {
+            throw new RangeError(`Invalid autoShapeType "${String(value)}"; expected a preset AutoShapeType`);
+        }
+        this.presetGeometryToken = value;
+    }
+    /**
+     * Gets the document that owns the shape: the document of its paragraph, or the document the shape was
+     * constructed with while it is not inserted.
+     *
+     * @throws DetachedObjectError when the shape belongs to no document.
+     * @public
+     */
+    get document(): WordDocument {
+        return this.internalOwningDocument();
+    }
+    /**
+     * Gets or sets the X position, in points, of the shape in the coordinate space of its parent group (`a:off/@x`).
+     * Only meaningful for a child of a {@link GroupShape}; it never changes the anchor position of a top-level
+     * shape. Accepts negative values; rejects `NaN` and infinity with a `RangeError`.
+     *
+     * @default 0
+     * @private
+     */
+    get groupLeft(): number {
+        return this.readXfrmValue('off', 'x');
+    }
+    set groupLeft(value: number) {
+        this.writeXfrmValue('off', 'x', value);
+    }
+    /**
+     * Gets or sets the Y position, in points, of the shape in the coordinate space of its parent group (`a:off/@y`).
+     * Only meaningful for a child of a {@link GroupShape}; it never changes the anchor position of a top-level
+     * shape. Accepts negative values; rejects `NaN` and infinity with a `RangeError`.
+     *
+     * @default 0
+     * @private
+     */
+    get groupTop(): number {
+        return this.readXfrmValue('off', 'y');
+    }
+    set groupTop(value: number) {
+        this.writeXfrmValue('off', 'y', value);
+    }
+    /**
+     * Gets or sets the VML coordinate size (`coordsize`, both components). The width and height of the returned
+     * value are kept in sync with the shape when they are changed. Written only when the active encoding is VML;
+     * a DrawingML shape keeps the value in memory. Defaults to 1000 x 1000, the VML default.
+     *
+     * @throws RangeError when a component is not a finite number.
+     * @private
+     */
+    get coordinateSize(): SizeF {
+        const size: { x: number; y: number } = this.readVmlPair('coordSize');
+        const view: SizeF = new SizeF(size.x, size.y);
+        view.setChangeListener((width: number, height: number): void => {
+            this.writeVmlPair('coordSize', width, height);
+        });
+        return view;
+    }
+    set coordinateSize(value: SizeF) {
+        this.writeVmlPair('coordSize', value.width, value.height);
+    }
+    /**
+     * Gets or sets the X component of the VML coordinate origin (`coordorigin`); the Y component is preserved.
+     *
+     * @default 0
+     * @throws RangeError when the value is not a finite number.
+     * @private
+     */
+    get coordinateXOrigin(): number {
+        return this.readVmlPair('coordOrigin').x;
+    }
+    set coordinateXOrigin(value: number) {
+        this.writeVmlPair('coordOrigin', value, this.readVmlPair('coordOrigin').y);
+    }
+    /**
+     * Gets or sets the Y component of the VML coordinate origin (`coordorigin`); the X component is preserved.
+     *
+     * @default 0
+     * @throws RangeError when the value is not a finite number.
+     * @private
+     */
+    get coordinateYOrigin(): number {
+        return this.readVmlPair('coordOrigin').y;
+    }
+    set coordinateYOrigin(value: number) {
+        this.writeVmlPair('coordOrigin', this.readVmlPair('coordOrigin').x, value);
+    }
+    /**
+     * Gets or sets the left margin, in points, of a VML shape or group (`margin-left` of the `style` attribute).
+     * Written only when the active encoding is VML. Other style entries are preserved.
+     *
+     * @default 0
+     * @throws RangeError when the value is not a finite number.
+     * @private
+     */
+    get leftMargin(): number {
+        return this.readVmlMargin('marginLeft');
+    }
+    set leftMargin(value: number) {
+        this.writeVmlMargin('marginLeft', value);
+    }
+    /**
+     * Gets or sets the top margin, in points, of a VML shape or group (`margin-top` of the `style` attribute).
+     * Written only when the active encoding is VML. Other style entries are preserved.
+     *
+     * @default 0
+     * @throws RangeError when the value is not a finite number.
+     * @private
+     */
+    get topMargin(): number {
+        return this.readVmlMargin('marginTop');
+    }
+    set topMargin(value: number) {
+        this.writeVmlMargin('marginTop', value);
+    }
+    private readVmlPair(member: 'coordSize' | 'coordOrigin'): { x: number; y: number } {
+        // eslint-disable-next-line security/detect-object-injection -- member comes from a fixed literal union
+        const modeled: { x: number; y: number } | undefined = this.vmlModeled[member];
+        if (modeled !== undefined) {
+            return { x: modeled.x, y: modeled.y };
+        }
+        const defaults: { x: number; y: number } = member === 'coordSize' ? VML_DEFAULT_COORD_SIZE : VML_DEFAULT_COORD_ORIGIN;
+        const loaded: { x: number; y: number } | undefined = this.encodingValue === 'vml'
+            ? readVmlCoordinatePair(this.residual, member === 'coordSize' ? 'coordsize' : 'coordorigin')
+            : undefined;
+        return loaded !== undefined ? loaded : { x: defaults.x, y: defaults.y };
+    }
+    private writeVmlPair(member: 'coordSize' | 'coordOrigin', x: number, y: number): void {
+        if (typeof x !== 'number' || typeof y !== 'number' || !isFinite(x) || !isFinite(y)) {
+            throw new RangeError(`Invalid VML coordinate "${String(x)},${String(y)}"; expected finite numbers`);
+        }
+        // eslint-disable-next-line security/detect-object-injection -- member comes from a fixed literal union
+        this.vmlModeled[member] = { x, y };
+        this.markIdentityDirty();
+    }
+    private readVmlMargin(member: 'marginLeft' | 'marginTop'): number {
+        // eslint-disable-next-line security/detect-object-injection -- member comes from a fixed literal union
+        const modeled: number | undefined = this.vmlModeled[member];
+        if (modeled !== undefined) {
+            return modeled;
+        }
+        const loaded: number | undefined = this.encodingValue === 'vml'
+            ? readVmlMargin(this.residual, member === 'marginLeft' ? 'margin-left' : 'margin-top')
+            : undefined;
+        return loaded === undefined ? 0 : loaded;
+    }
+    private writeVmlMargin(member: 'marginLeft' | 'marginTop', value: number): void {
+        if (typeof value !== 'number' || !isFinite(value)) {
+            throw new RangeError(`Invalid VML margin "${String(value)}"; expected a finite number of points`);
+        }
+        // eslint-disable-next-line security/detect-object-injection -- member comes from a fixed literal union
+        this.vmlModeled[member] = value;
+        this.markIdentityDirty();
+    }
+    /**
+     * The group-space position written through {@link groupLeft} / {@link groupTop}; a member is undefined when it
+     * was never set.
+     *
+     * @returns {Object} The modeled `a:off` members.
+     * @private
+     */
+    modeledGroupOffset(): { x: number | undefined; y: number | undefined; } {
+        return { x: this.xfrmModeled.off.x, y: this.xfrmModeled.off.y };
+    }
+    /**
+     * Resolves a DrawingML scheme color name (`accent1`, `tx1`, `bg1`, …) to 6 hex digits through the theme of the
+     * owning document; `undefined` when it cannot be resolved (detached shape, no theme, `phClr`).
+     *
+     * @param {string} scheme - The scheme color name.
+     * @returns {string | undefined} The hex color.
+     * @private
+     */
+    resolveThemeColor(scheme: string): string | undefined {
+        const slotByScheme: { [key: string]: string } = { tx1: 'dk1', bg1: 'lt1', tx2: 'dk2', bg2: 'lt2' };
+        const slot: string = Object.prototype.hasOwnProperty.call(slotByScheme, scheme) ? slotByScheme[scheme as string] : scheme;
+        try {
+            const document: WordDocument = this.internalOwningDocument();
+            return document === undefined ? undefined : themeFor(document).colorFor(slot as never);
+        } catch (e) {
+            return undefined;
+        }
+    }
     /**
      *  @private
      *
@@ -857,7 +1974,7 @@ export class DrawingShape extends ParagraphItem
             return this.fillValue;
         }
         if (this.encodingValue === 'vml') {
-            return undefined;
+            return vmlFill(this.residual);
         }
         return this.readSpPrState().fill;
     }
@@ -868,9 +1985,7 @@ export class DrawingShape extends ParagraphItem
      * @returns {void} Nothing is returned.
      */
     writeShapeFillState(value: ShapeFill | undefined): void {
-        if (value !== undefined && value.kind !== 'solid' && value.kind !== 'none') {
-            throw new RangeError(`Fill kind "${String(value.kind)}" cannot be authored; use solid or none`);
-        }
+        assertWritableFill(value);
         this.fillValue = value;
         this.fillModeled = true;
         this.markStructureDirty();
@@ -885,7 +2000,7 @@ export class DrawingShape extends ParagraphItem
             return this.lineValue;
         }
         if (this.encodingValue === 'vml') {
-            return undefined;
+            return vmlLine(this.residual);
         }
         return this.readSpPrState().line;
     }
@@ -896,9 +2011,7 @@ export class DrawingShape extends ParagraphItem
      * @returns {void} Nothing is returned.
      */
     writeShapeLineState(value: ShapeLine | undefined): void {
-        if (value !== undefined && value.kind !== 'solid' && value.kind !== 'none') {
-            throw new RangeError(`Line kind "${String(value.kind)}" cannot be authored; use solid or none`);
-        }
+        assertWritableLine(value);
         if (value !== undefined && value.kind === 'solid' && value.srgbColor === undefined) {
             throw new RangeError('Solid line requires an sRGB color');
         }
@@ -933,7 +2046,8 @@ export class DrawingShape extends ParagraphItem
             return this.wrappingTypeValue;
         }
         if (this.encodingValue === 'vml') {
-            return TextWrappingType.Both;
+            const wrap: { type?: string; side?: string } | undefined = readVmlWrap(this.residual);
+            return vmlWrappingType(wrap === undefined ? undefined : wrap.side);
         }
         return readDrawingWrapState(this.residual).wrapType;
     }
@@ -1145,6 +2259,10 @@ export class DrawingShape extends ParagraphItem
      * @returns {BodyInsets | undefined} The result.
      */
     private readBodyInsets(): BodyInsets | undefined {
+        if (this.insets === undefined && this.encodingValue === 'vml') {
+            // A legacy text box writes its text margins as `v:textbox/@inset`.
+            return readVmlTextInset(this.residual);
+        }
         return this.insets;
     }
     /**
@@ -1217,10 +2335,11 @@ export class DrawingShape extends ParagraphItem
         this.markTxbxBodyModeled();
     }
     /**
+     * Point the txbx cache at the Body block store after Body mutations.
+     *
      * @param {BlockContent[]} blocks - The blocks.
      * @returns {void} Nothing is returned.
      * @private
-     * Point the txbx cache at the Body block store after Body mutations.
      */
     syncTxbxBlocksFromBody(blocks: BlockContent[]): void {
         const state: TextBoxStateCached = this.readTxbxState();
@@ -1343,11 +2462,20 @@ export class DrawingShape extends ParagraphItem
             return { width: this.widthValue, height: this.heightValue };
         }
         if (this.encodingValue === 'vml') {
-            return undefined;
+            const styleWidth: number | undefined = readVmlStyleLength(this.residual, 'width');
+            const styleHeight: number | undefined = readVmlStyleLength(this.residual, 'height');
+            return styleWidth !== undefined && styleHeight !== undefined ? { width: styleWidth, height: styleHeight } : undefined;
         }
         const layout: DrawingLayoutState = readDrawingLayout(this.residual);
         if (layout.widthEmu !== undefined && layout.heightEmu !== undefined) {
             return { width: emuToPoint(layout.widthEmu), height: emuToPoint(layout.heightEmu) };
+        }
+        if (isNestedDrawingResidual(this.residual)) {
+            // A group child has no wp:extent; its size is the a:ext of its own transform (.NET ChildShape.Width/Height).
+            const nestedExtent: { x: number; y: number; } | undefined = readNestedExtentPoints(this.residual);
+            if (nestedExtent !== undefined) {
+                return { width: nestedExtent.x, height: nestedExtent.y };
+            }
         }
         return undefined;
     }
@@ -1377,18 +2505,37 @@ export class DrawingShape extends ParagraphItem
      * @public
      */
     get width(): number | undefined {
+        return this.readWidthValue();
+    }
+    set width(value: number | undefined) {
+        this.writeWidthValue(value);
+    }
+    /**
+     * @param {number | undefined} value - The display width in points.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    protected writeWidthValue(value: number | undefined): void {
+        this.widthValue = value;
+        this.markLayoutDirty();
+    }
+    /**
+     * @returns {number | undefined} The display width in points.
+     * @private
+     */
+    protected readWidthValue(): number | undefined {
         if (this.widthValue !== undefined) {
             return this.widthValue;
         }
         if (this.encodingValue === 'vml') {
-            return undefined;
+            return readVmlStyleLength(this.residual, 'width');
         }
         const layout: DrawingLayoutState = readDrawingLayout(this.residual);
+        if (layout.widthEmu === undefined && isNestedDrawingResidual(this.residual)) {
+            const nestedExtent: { x: number; y: number; } | undefined = readNestedExtentPoints(this.residual);
+            return nestedExtent === undefined ? undefined : nestedExtent.x;
+        }
         return layout.widthEmu !== undefined ? emuToPoint(layout.widthEmu) : undefined;
-    }
-    set width(value: number | undefined) {
-        this.widthValue = value;
-        this.markLayoutDirty();
     }
     /**
      * Display height (`wp:extent/@cy` preferred). Same lock semantics as {@link width}.
@@ -1396,18 +2543,37 @@ export class DrawingShape extends ParagraphItem
      * @public
      */
     get height(): number | undefined {
+        return this.readHeightValue();
+    }
+    set height(value: number | undefined) {
+        this.writeHeightValue(value);
+    }
+    /**
+     * @param {number | undefined} value - The display height in points.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    protected writeHeightValue(value: number | undefined): void {
+        this.heightValue = value;
+        this.markLayoutDirty();
+    }
+    /**
+     * @returns {number | undefined} The display height in points.
+     * @private
+     */
+    protected readHeightValue(): number | undefined {
         if (this.heightValue !== undefined) {
             return this.heightValue;
         }
         if (this.encodingValue === 'vml') {
-            return undefined;
+            return readVmlStyleLength(this.residual, 'height');
         }
         const layout: DrawingLayoutState = readDrawingLayout(this.residual);
+        if (layout.heightEmu === undefined && isNestedDrawingResidual(this.residual)) {
+            const nestedExtent: { x: number; y: number; } | undefined = readNestedExtentPoints(this.residual);
+            return nestedExtent === undefined ? undefined : nestedExtent.y;
+        }
         return layout.heightEmu !== undefined ? emuToPoint(layout.heightEmu) : undefined;
-    }
-    set height(value: number | undefined) {
-        this.heightValue = value;
-        this.markLayoutDirty();
     }
     /**
      * Clockwise rotation in degrees (`a:xfrm/@rot`).
@@ -1423,7 +2589,8 @@ export class DrawingShape extends ParagraphItem
             return this.rotationValue;
         }
         if (this.encodingValue === 'vml') {
-            return 0;
+            const degrees: number | undefined = readVmlRotation(this.residual);
+            return degrees === undefined ? 0 : degrees;
         }
         return readDrawingLayout(this.residual).rotation;
     }
@@ -1464,7 +2631,7 @@ export class DrawingShape extends ParagraphItem
             return this.flipHorizontalValue;
         }
         if (this.encodingValue === 'vml') {
-            return false;
+            return readVmlFlip(this.residual).horizontal;
         }
         return readDrawingLayout(this.residual).flipHorizontal;
     }
@@ -1482,7 +2649,7 @@ export class DrawingShape extends ParagraphItem
             return this.flipVerticalValue;
         }
         if (this.encodingValue === 'vml') {
-            return false;
+            return readVmlFlip(this.residual).vertical;
         }
         return readDrawingLayout(this.residual).flipVertical;
     }
@@ -1496,8 +2663,9 @@ export class DrawingShape extends ParagraphItem
      * - `'inline'` serializes as `wp:inline`. Collapsing an anchored shape to
      *   inline **drops** position and wrap residual by design (images parity).
      * - Other values promote to `wp:anchor` with the matching `wp:wrap*` child.
-     *   Tight/through without a residual wrapPolygon fall back to `wrapNone`
-     *   (library does not invent polygons).
+     *   Tight/through without a residual wrapPolygon get a default rectangular
+     *   `wrapPolygon`. `behindText` / `inFrontOfText` write `wp:wrapNone` with
+     *   `@behindDoc` `1` / `0`.
      *
      * VML leaves report `'none'`.
      *
@@ -1509,11 +2677,14 @@ export class DrawingShape extends ParagraphItem
      * @private
      */
     private get wrappingStyleInternal(): TextWrappingStyleType {
+        if (this.wrappingValue === TextWrappingStyle.BehindText || this.wrappingValue === TextWrappingStyle.InFrontOfText) {
+            return this.behindDocumentValue === true ? TextWrappingStyle.BehindText : TextWrappingStyle.InFrontOfText;
+        }
         if (this.wrappingValue !== undefined) {
             return this.wrappingValue;
         }
         if (this.encodingValue === 'vml') {
-            return TextWrappingStyle.None;
+            return vmlWrappingStyle(this.residual);
         }
         return readDrawingWrapState(this.residual).wrapping;
     }
@@ -1526,6 +2697,10 @@ export class DrawingShape extends ParagraphItem
     private set wrappingStyleInternal(value: TextWrappingStyleType) {
         assertEnumMember('wrappingStyle', value, TEXT_WRAPPING_STYLE_SET);
         this.wrappingValue = value;
+        if (value === TextWrappingStyle.BehindText || value === TextWrappingStyle.InFrontOfText) {
+            this.behindDocumentValue = value === TextWrappingStyle.BehindText;
+            this.behindDocumentModeled = true;
+        }
         if (value === TextWrappingStyle.Inline) {
             this.placementValue = 'inline';
         }
@@ -1642,7 +2817,8 @@ export class DrawingShape extends ParagraphItem
             return this.behindDocumentValue;
         }
         if (this.encodingValue === 'vml') {
-            return false;
+            const zIndex: number | undefined = vmlZIndex(this.residual);
+            return zIndex !== undefined && zIndex <= 0;
         }
         return readDrawingWrapState(this.residual).behindDocument;
     }
@@ -1660,17 +2836,17 @@ export class DrawingShape extends ParagraphItem
      *
      * @public
      */
-    get horizontalOrigin(): HorizontalOriginType {
+    get horizontalOrigin(): HorizontalOrigin {
         if (this.horizontalOriginValue !== undefined) {
             return this.horizontalOriginValue;
         }
         if (this.encodingValue === 'vml') {
-            return HorizontalOriginType.Column;
+            return vmlHorizontalOrigin(readVmlStyleValue(this.residual, 'mso-position-horizontal-relative'));
         }
-        const fromResidual: HorizontalOriginType = readDrawingPositionState(this.residual).horizontalOrigin;
-        return fromResidual !== undefined ? fromResidual : HorizontalOriginType.Column;
+        const fromResidual: HorizontalOrigin = readDrawingPositionState(this.residual).horizontalOrigin;
+        return fromResidual !== undefined ? fromResidual : HorizontalOrigin.Column;
     }
-    set horizontalOrigin(value: HorizontalOriginType | undefined) {
+    set horizontalOrigin(value: HorizontalOrigin | undefined) {
         if (value !== undefined) {
             assertEnumMember('horizontalOrigin', value, HORIZONTAL_ORIGIN_SET);
         }
@@ -1687,17 +2863,17 @@ export class DrawingShape extends ParagraphItem
      *
      * @public
      */
-    get verticalOrigin(): VerticalOriginType {
+    get verticalOrigin(): VerticalOrigin {
         if (this.verticalOriginValue !== undefined) {
             return this.verticalOriginValue;
         }
         if (this.encodingValue === 'vml') {
-            return VerticalOriginType.Paragraph;
+            return vmlVerticalOrigin(readVmlStyleValue(this.residual, 'mso-position-vertical-relative'));
         }
-        const fromResidual: VerticalOriginType = readDrawingPositionState(this.residual).verticalOrigin;
-        return fromResidual !== undefined ? fromResidual : VerticalOriginType.Paragraph;
+        const fromResidual: VerticalOrigin = readDrawingPositionState(this.residual).verticalOrigin;
+        return fromResidual !== undefined ? fromResidual : VerticalOrigin.Paragraph;
     }
-    set verticalOrigin(value: VerticalOriginType | undefined) {
+    set verticalOrigin(value: VerticalOrigin | undefined) {
         if (value !== undefined) {
             assertEnumMember('verticalOrigin', value, VERTICAL_ORIGIN_SET);
         }
@@ -1718,7 +2894,7 @@ export class DrawingShape extends ParagraphItem
             return this.horizontalPositionValue;
         }
         if (this.encodingValue === 'vml') {
-            return undefined;
+            return readVmlPosition(this.residual, 'horizontal');
         }
         return readDrawingPositionState(this.residual).horizontalPosition;
     }
@@ -1743,7 +2919,7 @@ export class DrawingShape extends ParagraphItem
             return this.verticalPositionValue;
         }
         if (this.encodingValue === 'vml') {
-            return undefined;
+            return readVmlPosition(this.residual, 'vertical');
         }
         return readDrawingPositionState(this.residual).verticalPosition;
     }
@@ -1774,7 +2950,7 @@ export class DrawingShape extends ParagraphItem
             return HorizontalAlignmentType.None;
         }
         if (this.encodingValue === 'vml') {
-            return HorizontalAlignmentType.None;
+            return vmlHorizontalAlignment(readVmlStyleValue(this.residual, 'mso-position-horizontal'));
         }
         const fromResidual: HorizontalAlignmentType = readDrawingPositionState(this.residual).horizontalAlignment;
         return fromResidual !== undefined ? fromResidual : HorizontalAlignmentType.None;
@@ -1812,7 +2988,7 @@ export class DrawingShape extends ParagraphItem
             return VerticalAlignmentType.None;
         }
         if (this.encodingValue === 'vml') {
-            return VerticalAlignmentType.None;
+            return vmlVerticalAlignment(readVmlStyleValue(this.residual, 'mso-position-vertical'));
         }
         const fromResidual: VerticalAlignmentType = readDrawingPositionState(this.residual).verticalAlignment;
         return fromResidual !== undefined ? fromResidual : VerticalAlignmentType.None;
@@ -1865,7 +3041,8 @@ export class DrawingShape extends ParagraphItem
             return this.allowOverlapValue;
         }
         if (this.encodingValue === 'vml') {
-            return false;
+            const overlap: boolean | undefined = parseVmlBoolean(readVmlOfficeAttribute(this.residual, 'allowoverlap'));
+            return overlap === undefined ? false : overlap;
         }
         return readDrawingWrapState(this.residual).allowOverlap;
     }
@@ -1890,7 +3067,8 @@ export class DrawingShape extends ParagraphItem
             return this.layoutInCellValue;
         }
         if (this.encodingValue === 'vml') {
-            return false;
+            const inCell: boolean | undefined = parseVmlBoolean(readVmlOfficeAttribute(this.residual, 'allowincell'));
+            return inCell === undefined ? false : inCell;
         }
         return readDrawingWrapState(this.residual).layoutInCell;
     }
@@ -1957,30 +3135,33 @@ export class DrawingShape extends ParagraphItem
      * Setting `solid`/`none` marks the shape structure dirty and replaces the
      * spPr fill child (`wps:style` theme refs stay residual per GO).
      *
-     * @public
-     */
-    /**
      * @private
      */
-    private get fillInternal(): ShapeFill | undefined {
+    /**
+     * Gets or sets the fill of the shape (`a:spPr` fill). The getter returns the same underlying object
+     * held by the shape, not a copy. Only `solid` and `none` fills can be assigned.
+     *
+     * @defaultValue `undefined`
+     * @private
+     */
+    get fillInternal(): ShapeFill | undefined {
         if (this.fillModeled) {
             return this.fillValue;
         }
         if (this.encodingValue === 'vml') {
-            return undefined;
+            return vmlFill(this.residual);
         }
         return this.readSpPrState().fill;
     }
     /**
-     *  @private
+     * Sets the fill of the shape. See the getter.
      *
-     * @param {ShapeFill | undefined} value - The value.
+     * @param {ShapeFill | undefined} value - The fill.
      * @returns {void} Nothing is returned.
+     * @private
      */
-    private set fillInternal(value: ShapeFill | undefined) {
-        if (value !== undefined && value.kind !== 'solid' && value.kind !== 'none') {
-            throw new RangeError(`Fill kind "${String(value.kind)}" cannot be authored; use solid or none`);
-        }
+    set fillInternal(value: ShapeFill | undefined) {
+        assertWritableFill(value);
         this.fillValue = value;
         this.fillModeled = true;
         this.markStructureDirty();
@@ -1995,27 +3176,30 @@ export class DrawingShape extends ParagraphItem
      * @public
      */
     /**
+     * Gets or sets the line (`a:ln`) of the shape. The getter returns the same underlying object held by
+     * the shape, not a copy. Only `solid` and `none` lines can be assigned.
+     *
+     * @defaultValue `undefined`
      * @private
      */
-    private get lineInternal(): ShapeLine | undefined {
+    get lineInternal(): ShapeLine | undefined {
         if (this.lineModeled) {
             return this.lineValue;
         }
         if (this.encodingValue === 'vml') {
-            return undefined;
+            return vmlLine(this.residual);
         }
         return this.readSpPrState().line;
     }
     /**
-     *  @private
+     * Sets the line of the shape. See the getter.
      *
-     * @param {ShapeLine | undefined} value - The value.
+     * @param {ShapeLine | undefined} value - The line.
      * @returns {void} Nothing is returned.
+     * @private
      */
-    private set lineInternal(value: ShapeLine | undefined) {
-        if (value !== undefined && value.kind !== 'solid' && value.kind !== 'none') {
-            throw new RangeError(`Line kind "${String(value.kind)}" cannot be authored; use solid or none`);
-        }
+    set lineInternal(value: ShapeLine | undefined) {
+        assertWritableLine(value);
         this.lineValue = value;
         this.lineModeled = true;
         this.markStructureDirty();
@@ -2023,16 +3207,214 @@ export class DrawingShape extends ParagraphItem
     /**
      * Whether theme formatting (`wps:style` with `lnRef`/`fillRef`/`effectRef`/
      * `fontRef`) is present on the shape. Theme-styled shapes without a solid
-     *
-     * @private
      * override read fill/line as `theme`/`undefined` â€” set {@link fill}/
      * {@link line} to replace.
+     *
+     * @private
      */
     get hasThemeStyle(): boolean {
         if (this.encodingValue === 'vml') {
             return false;
         }
         return this.readSpPrState().hasThemeStyle;
+    }
+    /**
+     * Gets the theme style references of the shape (`wps:style`: `a:lnRef`, `a:fillRef`, `a:effectRef`, `a:fontRef`).
+     * The references are read from the shape and are never changed by theme resolution.
+     *
+     * @defaultValue `undefined`
+     * @private
+     */
+    get themeStyle(): ShapeThemeStyle | undefined {
+        if (this.encodingValue === 'vml') {
+            return undefined;
+        }
+        return readShapeThemeStyle(this.residual);
+    }
+    /**
+     * Gets the effective fill, line, effect and font of the shape: explicit formatting wins over the theme style
+     * (`wps:style` resolved against the document theme, including colour transforms), and values that cannot be resolved
+     * (no theme, invalid style index) are `undefined`. The source references stay untouched.
+     *
+     * @defaultValue `undefined`
+     * @private
+     */
+    get resolvedThemeStyle(): ResolvedShapeThemeStyle | undefined {
+        if (this.encodingValue === 'vml') {
+            return undefined;
+        }
+        let theme: ThemePart | undefined;
+        try {
+            const document: WordDocument = this.internalOwningDocument();
+            theme = document === undefined ? undefined : themeFor(document);
+        } catch (e) {
+            theme = undefined;
+        }
+        const style: ShapeThemeStyle | undefined = this.themeStyle;
+        const spPr: OpenXmlElement | undefined = findShapeSpPr(this.residual);
+        if (style === undefined && spPr === undefined) {
+            return undefined;
+        }
+        return resolveShapeThemeStyle(spPr, style, theme);
+    }
+    private lineTransform(): LineTransform | undefined {
+        if (this.encodingValue === 'vml' || !isLineGeometry(this.residual)) {
+            return undefined;
+        }
+        return this.lineTransformOverride !== undefined ? this.lineTransformOverride : readLineTransform(this.residual);
+    }
+    private lineEndpoint(member: 'fromX' | 'fromY' | 'toX' | 'toY'): number | undefined {
+        const transform: LineTransform | undefined = this.lineTransform();
+        if (transform === undefined) {
+            return undefined;
+        }
+        // eslint-disable-next-line security/detect-object-injection -- member comes from a fixed literal union
+        return emuToPoint(lineEndpointsOf(transform)[member] as Emus);
+    }
+    private setLineEndpoint(member: 'fromX' | 'fromY' | 'toX' | 'toY', value: number): void {
+        if (typeof value !== 'number' || !Number.isFinite(value)) {
+            throw new RangeError('Line end point must be a finite number of points');
+        }
+        const transform: LineTransform | undefined = this.lineTransform();
+        if (transform === undefined) {
+            throw new DocxError('content/invalid-shape', 'Line end points are only available on a line shape (a:prstGeom prst="line")');
+        }
+        const points: { fromX: number; fromY: number; toX: number; toY: number; } = lineEndpointsOf(transform);
+        // eslint-disable-next-line security/detect-object-injection -- member comes from a fixed literal union
+        points[member] = pointToCoordinateEmus(value);
+        this.lineTransformOverride = transformForEndpoints(points, transform);
+        this.markIdentityDirty();
+    }
+    /**
+     * Gets or sets the x coordinate, in points, where the line starts (`a:xfrm`: the `a:off` x, or `a:off` x + `a:ext` cx
+     * when `flipH` reverses the direction). Only available for `a:prstGeom prst="line"`; `undefined` otherwise.
+     * Setting updates `a:off`, `a:ext` and the flips.
+     *
+     * @defaultValue `undefined`
+     * @throws RangeError when the value is not finite. DocxError when the shape is not a line.
+     * @private
+     */
+    get lineFromX(): number | undefined {
+        return this.lineEndpoint('fromX');
+    }
+    set lineFromX(value: number | undefined) {
+        this.setLineEndpoint('fromX', value as number);
+    }
+    /**
+     * Gets or sets the y coordinate, in points, where the line starts. See {@link lineFromX}.
+     *
+     * @defaultValue `undefined`
+     * @private
+     */
+    get lineFromY(): number | undefined {
+        return this.lineEndpoint('fromY');
+    }
+    set lineFromY(value: number | undefined) {
+        this.setLineEndpoint('fromY', value as number);
+    }
+    /**
+     * Gets or sets the x coordinate, in points, where the line ends. See {@link lineFromX}.
+     *
+     * @defaultValue `undefined`
+     * @private
+     */
+    get lineToX(): number | undefined {
+        return this.lineEndpoint('toX');
+    }
+    set lineToX(value: number | undefined) {
+        this.setLineEndpoint('toX', value as number);
+    }
+    /**
+     * Gets or sets the y coordinate, in points, where the line ends. See {@link lineFromX}.
+     *
+     * @defaultValue `undefined`
+     * @private
+     */
+    get lineToY(): number | undefined {
+        return this.lineEndpoint('toY');
+    }
+    set lineToY(value: number | undefined) {
+        this.setLineEndpoint('toY', value as number);
+    }
+    /**
+     * Gets a value indicating whether the shape is a horizontal rule: `true` only when the VML markup carries `o:hr`
+     * (never inferred from the height). The `o:hr*` attributes are preserved on save.
+     *
+     * @defaultValue `false`
+     * @private
+     */
+    get isHorizontalRule(): boolean {
+        return this.encodingValue === 'vml' && isHorizontalRuleHost(this.residual);
+    }
+    /**
+     * Gets the horizontal rule properties (`o:hrstd`, `o:hrnoshade`, `o:hrpct`, `o:hralign`); `undefined` when the
+     * shape is not a horizontal rule.
+     *
+     * @defaultValue `undefined`
+     * @private
+     */
+    get horizontalRuleFormat(): HorizontalRuleFormat | undefined {
+        return this.encodingValue === 'vml' ? readHorizontalRule(this.residual) : undefined;
+    }
+    /**
+     * Gets or sets the custom geometry (`a:custGeom`): guides, adjust handles, connection sites, text rectangle and
+     * paths with their commands in source order. The getter returns a copy; assign a geometry to change the shape. A custom
+     * geometry is never converted into a preset geometry (`a:prstGeom`).
+     *
+     * @defaultValue `undefined`
+     * @private
+     */
+    get customGeometry(): CustomGeometry | undefined {
+        if (this.encodingValue === 'vml') {
+            return undefined;
+        }
+        if (this.customGeometryOverride !== undefined) {
+            return cloneCustomGeometry(this.customGeometryOverride);
+        }
+        return readCustomGeometry(this.residual);
+    }
+    set customGeometry(value: CustomGeometry | undefined) {
+        if (value === undefined) {
+            throw new RangeError('customGeometry cannot be cleared; assign a preset geometry through the shape type instead');
+        }
+        if (this.encodingValue === 'vml') {
+            throw new DocxError('content/invalid-shape', 'A VML shape has no DrawingML custom geometry');
+        }
+        buildCustomGeometry(value);
+        this.customGeometryOverride = cloneCustomGeometry(value);
+        this.markIdentityDirty();
+    }
+    /**
+     * Gets or sets the editing points of the custom geometry: every `a:pt` of every path command, in command order. The getter
+     * returns a copy. The setter replaces the points one for one, so the array length must equal the current number of points.
+     *
+     * @defaultValue `[]`
+     * @throws RangeError when the shape has no custom geometry or the number of points differs.
+     * @private
+     */
+    get editingPoints(): ShapePoint[] {
+        const geometry: CustomGeometry | undefined = this.customGeometry;
+        return geometry === undefined ? [] : editingPointsOf(geometry);
+    }
+    set editingPoints(value: ShapePoint[]) {
+        const geometry: CustomGeometry | undefined = this.customGeometry;
+        if (geometry === undefined) {
+            throw new RangeError('The shape has no custom geometry');
+        }
+        if (!Array.isArray(value) || value.length !== editingPointsOf(geometry).length) {
+            throw new RangeError('The number of editing points must match the custom geometry');
+        }
+        let next: number = 0;
+        for (const path of geometry.paths) {
+            for (const command of path.commands) {
+                for (let i: number = 0; i < command.points.length; i++) {
+                    const point: ShapePoint = value[next++];
+                    // eslint-disable-next-line security/detect-object-injection -- index from a local, controlled loop
+                    command.points[i] = { x: point.x, y: point.y };
+                }
+            }
+        }
+        this.customGeometry = geometry;
     }
     // -------------------------------------------------------------------------
     // Text box bodyPr + txbx body
@@ -2046,11 +3428,14 @@ export class DrawingShape extends ParagraphItem
     private readTxbxState(): TextBoxStateCached {
         if (this.txbxState === undefined) {
             if (this.encodingValue === 'vml') {
+                // A legacy text box keeps its story in `v:textbox/w:txbxContent`; it loads into the same typed body.
+                const vmlTextbox: OpenXmlElement = findVmlTextboxElement(this.residual);
+                const vmlContent: OpenXmlElement = vmlTextbox !== undefined ? findTxbxContentElement(vmlTextbox) : undefined;
                 this.txbxState = {
-                    present: false,
-                    blocks: [],
-                    residualTxbx: undefined,
-                    residualTxbxContent: undefined
+                    present: vmlTextbox !== undefined,
+                    blocks: vmlContent !== undefined ? parseTxbxContentBlocks(vmlContent, this.textBoxOwnerForParse()) : [],
+                    residualTxbx: vmlTextbox,
+                    residualTxbxContent: vmlContent
                 };
                 return this.txbxState;
             }
@@ -2109,7 +3494,7 @@ export class DrawingShape extends ParagraphItem
      */
     isTextBox(): boolean {
         if (this.encodingValue === 'vml') {
-            return false;
+            return this.txbxBodyModeled || findVmlTextboxElement(this.residual) !== undefined;
         }
         if (this.txbxBodyModeled) {
             return true;
@@ -2157,7 +3542,7 @@ export class DrawingShape extends ParagraphItem
         if (this.bodyPrValue === undefined) {
             if (this.encodingValue === 'vml') {
                 this.bodyPrValue = {
-                    verticalAnchor: undefined,
+                    verticalAnchor: vmlTextAnchor(readVmlStyleValue(this.residual, 'v-text-anchor')),
                     anchorCenter: undefined,
                     textDirection: undefined,
                     textWrapInside: undefined,
@@ -2184,9 +3569,6 @@ export class DrawingShape extends ParagraphItem
      * @private
      */
     private writeBodyPrField(patch: BodyPropertiesState): void {
-        if (this.encodingValue === 'vml') {
-            throw new DocxError('content/invalid-shape', 'VML leaves do not carry wps:bodyPr; convert to DrawingML to model text body properties');
-        }
         this.bodyPrValue = patch;
         this.bodyPrModeled = true;
         this.markStructureDirty();
@@ -2257,6 +3639,18 @@ export class DrawingShape extends ParagraphItem
         this.writeBodyPrField({ ...current, textDirection: value });
     }
     /**
+     * The body properties as they are written: `wrap` is the internal text wrap only (`none` | `square`). An external
+     * wrapping style (`inFrontOfText`, `tight`, ...) that reached the state is dropped, never mapped to `square`.
+     *
+     * @returns {BodyPropertiesState} The body properties to serialize.
+     * @private
+     */
+    private normalizedBodyPrState(): BodyPropertiesState {
+        const current: BodyPropertiesState = this.bodyPrValue != null ? this.bodyPrValue : {} as BodyPropertiesState;
+        const wrap: unknown = current.textWrapInside;
+        return wrap === undefined || wrap === 'none' || wrap === 'square' ? current : { ...current, textWrapInside: undefined };
+    }
+    /**
      * Text wrap inside the shape (`wps:bodyPr/@wrap`,
      * `ST_TextWrappingType`: `none|square` only per schema).
      * `undefined` = attribute absent (square).
@@ -2280,6 +3674,12 @@ export class DrawingShape extends ParagraphItem
      * @private
      */
     set textWrapInside(value: TextBodyWrap | undefined) {
+        if (value !== undefined && value !== 'none' && value !== 'square') {
+            throw new DocxError(
+                'content/invalid-body-wrap',
+                `Invalid bodyPr wrap "${String(value)}". Allowed values: none | square`
+            );
+        }
         const current: BodyPropertiesState = this.readBodyPrState();
         this.writeBodyPrField({ ...current, textWrapInside: value });
     }
@@ -2396,7 +3796,7 @@ export class DrawingShape extends ParagraphItem
      *
      * @throws DocxError `content/invalid-shape` on a VML leaf.
      *
-     * @private
+     * @public
      */
     get autoFit(): TextAutoFit | undefined {
         return this.readBodyPrState().autoFit;
@@ -2411,7 +3811,7 @@ export class DrawingShape extends ParagraphItem
      * @returns {void} Nothing is returned.
      * @throws DocxError `content/invalid-shape` on a VML leaf.
      *
-     * @private
+     * @public
      */
     set autoFit(value: TextAutoFit | undefined) {
         const current: BodyPropertiesState = this.readBodyPrState();
@@ -2492,9 +3892,10 @@ export class DrawingShape extends ParagraphItem
         this.textBody.items.remove(item);
     }
     /**
+     * Txbx block store for attach checks during lazy parsing.
+     *
      * @returns {ReadonlyArray<BlockContent>} The result.
      * @private
-     * Txbx block store for attach checks during lazy parsing.
      */
     internalBlocks(): ReadonlyArray<BlockContent> {
         if (this.textBodyValue !== undefined) {
@@ -2506,15 +3907,24 @@ export class DrawingShape extends ParagraphItem
         return this.readTxbxState().blocks;
     }
     /**
-     * @returns {WordDocument} The result.
-     * @private
      * Owning document for textbox body paragraphs. Resolves through
      * the anchoring paragraph when bound; throws detached otherwise.
+     *
+     * @returns {WordDocument} The result.
+     * @private
      */
     internalOwningDocument(): WordDocument {
         const paragraph: Paragraph = this.anchoringParagraph;
         if (paragraph !== undefined) {
             return paragraph.owningDocument();
+        }
+        if (this.documentContext !== undefined) {
+            return this.documentContext as WordDocument;
+        }
+        if (this.parentGroup !== undefined) {
+            // A group child is not anchored by a paragraph itself; it belongs to the document of its group, which is
+            // needed to resolve the theme colors of wps:style/a:fillRef and a:lnRef.
+            return this.parentGroup.internalOwningDocument();
         }
         throw new DetachedObjectError('This drawing shape is not attached to a document paragraph');
     }
@@ -2534,6 +3944,49 @@ export class DrawingShape extends ParagraphItem
         return this.anchoringParagraph;
     }
     /**
+     * Gets the owner of the shape. Shapes are wrapped by a run item of their paragraph, so the
+     * anchoring paragraph stands in when the shape itself was not attached by a collection.
+     *
+     * @returns {ParagraphItemOwner | undefined} The owning paragraph.
+     * @private
+     */
+    get owner(): ParagraphItemOwner | undefined {
+        return this.ownerValue !== undefined ? this.ownerValue : this.anchoringParagraph;
+    }
+    /**
+     * Gets the paragraph that anchors the shape; `undefined` when detached.
+     *
+     * @returns {Paragraph | undefined} The anchoring paragraph.
+     * @public
+     */
+    get ownerParagraph(): Paragraph | undefined {
+        const owner: ParagraphItemOwner | undefined = this.owner;
+        return owner instanceof Paragraph ? owner : undefined;
+    }
+    /**
+     * Re-establishes the ownership chain of this shape: its text box body, the paragraphs of that
+     * body (including table cells) and every shape nested in those paragraphs. Runs after
+     * binding, cloning, importing or inserting content.
+     *
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    updateOwnerReferences(): void {
+        const body: Body | undefined = this.textBodyValue;
+        if (body === undefined) {
+            return;
+        }
+        body.setOwnerItem(this);
+        for (const paragraph of collectBlockParagraphs(body.rawBlocks())) {
+            for (const item of paragraph.items.toArray()) {
+                const leaf: unknown = item instanceof FeatureRunParagraphItem ? item.value : item;
+                if (leaf instanceof DrawingShape) {
+                    leaf.bindAnchoringParagraph(paragraph);
+                }
+            }
+        }
+    }
+    /**
      * Binds the anchoring paragraph, which is used to resolve the owning document of the text box content.
      *
      * @param {Paragraph | undefined} paragraph - Specifies the paragraph that anchors the shape.
@@ -2542,7 +3995,7 @@ export class DrawingShape extends ParagraphItem
      */
     bindAnchoringParagraph(paragraph: Paragraph | undefined): void {
         this.anchoringParagraph = paragraph;
-        if (paragraph !== undefined && this.encodingValue !== 'vml' && this.isTextBox()) {
+        if (paragraph !== undefined && this.isTextBox()) {
             // Create the story once the document is resolvable so its paragraphs register
             // with document-owned indexes (bookmarks).
             let resolvable: boolean = true;
@@ -2564,6 +4017,7 @@ export class DrawingShape extends ParagraphItem
                 }
             }
         }
+        this.updateOwnerReferences();
     }
     /**
      * Relationship ids referenced by `r:embed` or `r:link` in the preserved subtree.
@@ -2575,10 +4029,134 @@ export class DrawingShape extends ParagraphItem
         return collectRelationshipIds(this.residual);
     }
     /**
+     * Rewrites the relationship ids of the preserved subtree (embedded pictures, links) after the shape moved to
+     * a package whose relationships use other ids. Ids that `map` does not know are kept.
+     *
+     * @param {Function} map - Gives the new id of an id, or `undefined` to keep it.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    remapRelationshipIds(map: (id: string) => string | undefined): void {
+        this.residual = remapResidualRelationshipIds(this.residual, map);
+    }
+    /**
+     * Replaces the Alternate Chunks written in the text box of a VML shape. The text box content of a VML shape is
+     * preserved XML, so the replacement is made on that XML.
+     *
+     * @param {Function} expand - Gives the elements that replace the chunk of a relationship id, or `undefined` to keep it.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    replaceVmlAltChunks(expand: (id: string) => OpenXmlElement[] | undefined): void {
+        if (this.encodingValue === 'vml') {
+            this.residual = replaceTextBoxAltChunks(this.residual, expand);
+        }
+    }
+    /**
      * @returns {OpenXmlElement} The result.
      * @private
      */
     toOpenXml(): OpenXmlElement {
+        const withVisibility: OpenXmlElement = this.toOpenXmlWithGeometry();
+        if (this.visibleValue === undefined || this.encodingValue === 'vml') {
+            return withVisibility;
+        }
+        // The modeled visibility is written onto a copy so the preserved residual stays untouched.
+        return patchResidualHidden(withVisibility, !this.visibleValue);
+    }
+    private toOpenXmlWithGeometry(): OpenXmlElement {
+        const withPoints: OpenXmlElement = this.toOpenXmlWithModeledPoints();
+        if (this.encodingValue === 'vml' || (this.customGeometryOverride === undefined && this.lineTransformOverride === undefined)) {
+            return withPoints;
+        }
+        // Modeled custom geometry / line end points are written onto a copy so the preserved residual stays untouched.
+        return patchShapeGeometry(cloneResidualElement(withPoints), {
+            line: this.lineTransformOverride,
+            custom: this.customGeometryOverride
+        });
+    }
+    private toOpenXmlWithModeledPoints(): OpenXmlElement {
+        const host: OpenXmlElement = this.toOpenXmlCore();
+        if (this.encodingValue === 'vml') {
+            if (Object.keys(this.vmlModeled).length === 0 && !this.hasVmlShapePatch()) {
+                return host;
+            }
+            // Modeled VML members are written onto a copy so the preserved residual stays untouched.
+            const vmlOut: OpenXmlElement = cloneResidualElement(host);
+            patchVmlCoordinates(vmlOut, this.vmlModeled);
+            patchVmlShape(vmlOut, this.vmlShapePatch());
+            return vmlOut;
+        }
+        const patch: XfrmPointsPatch = {};
+        const modeled: ModeledXfrm = this.xfrmModeled;
+        let hasXfrm: boolean = false;
+        for (const key of ['off', 'chOff', 'chExt'] as Array<'off' | 'chOff' | 'chExt'>) {
+            // eslint-disable-next-line security/detect-object-injection -- key comes from a fixed literal tuple
+            const pair: { x?: number; y?: number } = modeled[key];
+            if (pair.x !== undefined || pair.y !== undefined) {
+                // eslint-disable-next-line security/detect-object-injection -- key comes from a fixed literal tuple
+                patch[key] = { ...pair };
+                hasXfrm = true;
+            }
+        }
+        if (this.dirtyMode === 'structure') {
+            // A structure rebuild re-encodes the transform from scratch; carry the loaded group coordinates
+            // over so the parent-child coordinate relationship survives (modeled axes still win).
+            const loaded: ReturnType<typeof readXfrmPoints> = readXfrmPoints(this.residual);
+            for (const key of ['off', 'chOff', 'chExt'] as Array<'off' | 'chOff' | 'chExt'>) {
+                // eslint-disable-next-line security/detect-object-injection -- key comes from a fixed literal tuple
+                const source: { x: number; y: number } | undefined = loaded[key];
+                if (source === undefined) {
+                    continue;
+                }
+                // eslint-disable-next-line security/detect-object-injection -- key comes from a fixed literal tuple
+                const merged: { x?: number; y?: number } = patch[key] !== undefined ? patch[key] : {};
+                if (merged.x === undefined) {
+                    merged.x = source.x;
+                }
+                if (merged.y === undefined) {
+                    merged.y = source.y;
+                }
+                // eslint-disable-next-line security/detect-object-injection -- key comes from a fixed literal tuple
+                patch[key] = merged;
+                hasXfrm = true;
+            }
+        }
+        let relativeState: RelativeLayoutState = this.relativeLayoutModeled;
+        if (this.dirtyMode === 'structure') {
+            // A structure rebuild drops the wp14 size/position markup: carry the loaded one over (modeled members win).
+            relativeState = { ...loadedRelativeState(this.readRelativeLayoutState()), ...this.relativeLayoutModeled };
+        }
+        const hasRelative: boolean = Object.keys(relativeState).length > 0;
+        if (!hasXfrm && this.zOrderPositionValue === undefined && !hasRelative) {
+            return host;
+        }
+        // Modeled group coordinates / z-order are written onto a copy so the preserved residual stays untouched.
+        const out: OpenXmlElement = cloneResidualElement(host);
+        if (this.zOrderPositionValue !== undefined) {
+            patchRelativeHeight(out, this.zOrderPositionValue);
+        }
+        if (hasXfrm) {
+            patchXfrmPoints(out, patch);
+        }
+        if (hasRelative) {
+            patchRelativeLayout(out, relativeState);
+        }
+        return out;
+    }
+    /**
+     * Serializes the shape from its dirty state (without the group-coordinate and z-order patch).
+     *
+     * @returns {OpenXmlElement} The result.
+     * @private
+     */
+    private toOpenXmlCore(): OpenXmlElement {
+        if (this.encodingValue === 'vml') {
+            // A legacy shape keeps its markup: the modeled members and the story are patched onto a copy of it.
+            return this.txbxState === undefined
+                ? this.residual
+                : this.replaceVmlTxbxContent(cloneResidualElement(this.residual), this.txbxState);
+        }
         // Text box body serialization precedence: once the txbx block
         // state was materialized, the DOM owns `w:txbxContent` on every path â€”
         // nested table-cell/SDT mutations serialize even when the host stays
@@ -2586,7 +4164,7 @@ export class DrawingShape extends ParagraphItem
         // clean/identity/layout; full dual-AC rebuild only on structure), so
         // unmodified bodies round-trip byte-stable (modeled paragraph
         // serialization is the same byte-stable path as the document body).
-        if (this.txbxState !== undefined && this.encodingValue !== 'vml') {
+        if (this.txbxState !== undefined) {
             const state: TextBoxStateCached = this.readTxbxState();
             if (this.dirtyMode === 'clean') {
                 let host: OpenXmlElement = this.replaceTxbxContentInResidual(cloneResidualElement(this.residual), state);
@@ -2619,8 +4197,8 @@ export class DrawingShape extends ParagraphItem
                 if (this.widthValue === undefined || this.heightValue === undefined) {
                     throw new DocxError('content/invalid-shape', 'Layout-dirty drawing shape is missing width or height');
                 }
-                const widthEmu: Emus = pointToEmus(this.widthValue);
-                const heightEmu: Emus = pointToEmus(this.heightValue);
+                const widthEmu: Emus = pointToEmus(this.scaledWidth());
+                const heightEmu: Emus = pointToEmus(this.scaledHeight());
                 let host: OpenXmlElement = patchResidualLayout(this.residual, {
                     widthEmu,
                     heightEmu,
@@ -2670,8 +4248,8 @@ export class DrawingShape extends ParagraphItem
             if (this.widthValue === undefined || this.heightValue === undefined) {
                 throw new DocxError('content/invalid-shape', 'Layout-dirty drawing shape is missing width or height');
             }
-            const widthEmu: Emus = pointToEmus(this.widthValue);
-            const heightEmu: Emus = pointToEmus(this.heightValue);
+            const widthEmu: Emus = pointToEmus(this.scaledWidth());
+            const heightEmu: Emus = pointToEmus(this.scaledHeight());
             let host: OpenXmlElement = patchResidualLayout(this.residual, {
                 widthEmu,
                 heightEmu,
@@ -2691,8 +4269,8 @@ export class DrawingShape extends ParagraphItem
         }
         // structure — dual AC author / rebuild (host kind / wrap / geometry / group)
         const placement: DrawingHostPlacement = this.placementValue != null ? this.placementValue : 'anchor';
-        const widthEmu: Emus = this.widthValue === undefined ? undefined : pointToEmus(this.widthValue);
-        const heightEmu: Emus = this.heightValue === undefined ? undefined : pointToEmus(this.heightValue);
+        const widthEmu: Emus = this.widthValue === undefined ? undefined : pointToEmus(this.scaledWidth());
+        const heightEmu: Emus = this.heightValue === undefined ? undefined : pointToEmus(this.scaledHeight());
         // Coordinates/distances may be 0; do not wrap with emus() (positive-only).
         const distanceTopEmu: Emus = this.distanceTopValue === undefined ? undefined : pointToCoordinateEmus(this.distanceTopValue);
         const distanceBottomEmu: Emus =
@@ -2704,7 +4282,13 @@ export class DrawingShape extends ParagraphItem
         const verticalPositionEmu: Emus =
             this.verticalPositionValue === undefined ? undefined : pointToCoordinateEmus(this.verticalPositionValue);
         const docPrId: number = this.docPrIdValue != null ? this.docPrIdValue : 1;
-        const wrapping: TextWrappingStyleType = this.wrappingValue != null ? this.wrappingValue : (placement === 'inline' ? TextWrappingStyle.Inline : TextWrappingStyle.None);
+        const defaultWrapping: TextWrappingStyleType = placement === 'inline' ? TextWrappingStyle.Inline : TextWrappingStyle.None;
+        const modeledWrapping: TextWrappingStyleType = this.wrappingValue != null ? this.wrappingValue : defaultWrapping;
+        // BehindText / InFrontOfText are carried on the wire as wp:wrapNone + wp:anchor/@behindDoc.
+        const isBehindOrInFront: boolean =
+            modeledWrapping === TextWrappingStyle.BehindText || modeledWrapping === TextWrappingStyle.InFrontOfText;
+        const wrapping: TextWrappingStyleType = isBehindOrInFront ? TextWrappingStyle.None : modeledWrapping;
+        const behindDocument: boolean | undefined = isBehindOrInFront ? this.behindDocumentValue === true : this.behindDocumentValue;
         // group/canvas structure encode (empty children OK). Must run
         // before the leaf presetGeometry required check.
         const variant: string = this.variant();
@@ -2714,7 +4298,7 @@ export class DrawingShape extends ParagraphItem
                 throw new DocxError('content/invalid-shape', 'Authored drawing group is missing width or height');
             }
             this.ensureChildrenModeled();
-            const childElements: OpenXmlElement[] = this.childrenValue.map((child: DrawingShape) => child.toOpenXml());
+            const childElements: OpenXmlElement[] = this.nestedChildElementsInOrder();
             return encodeAuthoredGroup(encodeGroupInput({
                 placement,
                 widthEmu,
@@ -2732,7 +4316,7 @@ export class DrawingShape extends ParagraphItem
                 distanceBottomEmu,
                 distanceLeftEmu,
                 distanceRightEmu,
-                behindDocument: this.behindDocumentValue,
+                behindDocument,
                 horizontalOrigin: this.horizontalOriginValue,
                 verticalOrigin: this.verticalOriginValue,
                 horizontalPositionEmu,
@@ -2764,7 +4348,7 @@ export class DrawingShape extends ParagraphItem
                 txbxContentNested = serializeTxbxContentBlocks(state.blocks.length > 0 ? state.blocks : emptyTxbxParagraphBlocks());
             }
             const bodyPrNested: OpenXmlElement = this.bodyPrModeled
-                ? buildBodyPrElement(this.bodyPrValue != null ? this.bodyPrValue : {})
+                ? buildBodyPrElement(this.normalizedBodyPrState())
                 : undefined;
             const encodeFillNested: ReturnType<typeof modeledFillForEncode> = this.fillModeled
                 ? modeledFillForEncode(this.fillValue)
@@ -2791,7 +4375,8 @@ export class DrawingShape extends ParagraphItem
                 line: encodeLineNested
             });
         }
-        const presetGeometry: string = this.presetGeometryValue;
+        const customGraphic: OpenXmlElement | undefined = this.preservedGraphic();
+        const presetGeometry: string = this.presetGeometryValue !== undefined ? this.presetGeometryValue : (customGraphic !== undefined ? 'rect' : undefined);
         if (widthEmu === undefined || heightEmu === undefined || presetGeometry === undefined) {
             throw new DocxError('content/invalid-shape', 'Authored drawing shape is missing size or presetGeometry');
         }
@@ -2808,9 +4393,9 @@ export class DrawingShape extends ParagraphItem
             txbxContent = serializeTxbxContentBlocks(state.blocks.length > 0 ? state.blocks : emptyTxbxParagraphBlocks());
         }
         const bodyPrElement: OpenXmlElement = this.bodyPrModeled
-            ? buildBodyPrElement(this.bodyPrValue != null ? this.bodyPrValue : {})
+            ? buildBodyPrElement(this.normalizedBodyPrState())
             : undefined;
-        return encodeAuthoredDrawingShape(encodeDrawingShapeInput({
+        const encoded: ReturnType<typeof encodeDrawingShapeInput> = encodeDrawingShapeInput({
             placement,
             widthEmu,
             heightEmu,
@@ -2829,7 +4414,7 @@ export class DrawingShape extends ParagraphItem
             distanceBottomEmu,
             distanceLeftEmu,
             distanceRightEmu,
-            behindDocument: this.behindDocumentValue,
+            behindDocument,
             horizontalOrigin: this.horizontalOriginValue,
             verticalOrigin: this.verticalOriginValue,
             horizontalPositionEmu,
@@ -2846,8 +4431,28 @@ export class DrawingShape extends ParagraphItem
             txbxContent: txbxContent,
             bodyPr: bodyPrElement,
             fill: this.fillModeled ? modeledFillForEncode(this.fillValue) : undefined,
-            line: this.lineModeled ? modeledLineForEncode(this.lineValue) : undefined
-        }));
+            line: this.lineModeled ? modeledLineForEncode(this.lineValue) : undefined,
+            graphic: customGraphic
+        });
+        // A graphic the shape model does not own (a chart) keeps its own `a:graphic`: only the host is rebuilt.
+        return customGraphic !== undefined ? buildDrawingMlHost(encoded) : encodeAuthoredDrawingShape(encoded);
+    }
+    /**
+     * The `a:graphic` of a host whose content is not an auto shape, text box or group (for example a chart). The
+     * graphic is kept when the host is rebuilt for a wrapping or position change.
+     *
+     * @returns {OpenXmlElement | undefined} The graphic, or `undefined` for an ordinary shape.
+     * @private
+     */
+    protected preservedGraphic(): OpenXmlElement | undefined {
+        const graphic: OpenXmlElement | undefined = findFirstElement(this.residual, 'http://schemas.openxmlformats.org/drawingml/2006/main', 'graphic');
+        const data: OpenXmlElement | undefined = graphic === undefined ? undefined : findFirstElement(graphic, 'http://schemas.openxmlformats.org/drawingml/2006/main', 'graphicData');
+        if (graphic === undefined || data === undefined) {
+            return undefined;
+        }
+        const uri: string | undefined = data.attributes.filter((a: { localName: string; }) => a.localName === 'uri').map((a: { value: string; }) => a.value)[0];
+        const owned: boolean = uri === undefined || uri.indexOf('wordprocessingShape') >= 0 || uri.indexOf('wordprocessingGroup') >= 0 || uri.indexOf('wordprocessingCanvas') >= 0;
+        return owned ? undefined : graphic;
     }
     /**
      * Replace the materialized `w:txbxContent` inside a cloned residual host
@@ -2857,6 +4462,157 @@ export class DrawingShape extends ParagraphItem
      * @param {TextBoxStateCached} state - Specifies the state.
      * @returns {OpenXmlElement} Returns the result.
      */
+    private hasVmlShapePatch(): boolean {
+        const patch: VmlShapePatch = this.vmlShapePatch();
+        return Object.keys(patch.style).length > 0 || Object.keys(patch.attributes).length > 0 ||
+            Object.keys(patch.officeAttributes).length > 0 || patch.inset !== undefined || patch.wrap !== undefined;
+    }
+    /**
+     * The members edited through the shape properties, as the style entries and attributes of the legacy markup.
+     *
+     * @returns {VmlShapePatch} The patch; empty when nothing was edited.
+     */
+    private vmlShapePatch(): VmlShapePatch {
+        const patch: VmlShapePatch = { style: {}, attributes: {}, officeAttributes: {} };
+        const style: { [property: string]: string | null } = patch.style;
+        const points: (value: number) => string = (value: number): string => String(Math.round(value * 100) / 100) + 'pt';
+        if (this.widthValue !== undefined) { style.width = points(this.widthValue); }
+        if (this.heightValue !== undefined) { style.height = points(this.heightValue); }
+        if (this.rotationValue !== undefined) { style.rotation = this.rotationValue === 0 ? null : String(this.rotationValue); }
+        if (this.flipHorizontalValue !== undefined || this.flipVerticalValue !== undefined) {
+            const horizontal: boolean = this.flipHorizontalValue !== undefined ? this.flipHorizontalValue : this.flipHorizontal;
+            const vertical: boolean = this.flipVerticalValue !== undefined ? this.flipVerticalValue : this.flipVertical;
+            style.flip = horizontal && vertical ? 'x y' : horizontal ? 'x' : vertical ? 'y' : null;
+        }
+        if (this.visibleValue !== undefined) { style.visibility = this.visibleValue ? null : 'hidden'; }
+        if (this.horizontalAlignmentValue !== undefined && this.horizontalAlignmentValue !== HorizontalAlignmentType.None) {
+            style['mso-position-horizontal'] = this.horizontalAlignmentValue;
+            style['margin-left'] = null;
+            style.left = null;
+        } else if (this.horizontalPositionValue !== undefined) {
+            style['margin-left'] = points(this.horizontalPositionValue);
+            style.left = null;
+            style['mso-position-horizontal'] = null;
+        }
+        if (this.verticalAlignmentValue !== undefined && this.verticalAlignmentValue !== VerticalAlignmentType.None) {
+            style['mso-position-vertical'] = this.verticalAlignmentValue;
+            style['margin-top'] = null;
+            style.top = null;
+        } else if (this.verticalPositionValue !== undefined) {
+            style['margin-top'] = points(this.verticalPositionValue);
+            style.top = null;
+            style['mso-position-vertical'] = null;
+        }
+        if (this.horizontalOriginValue !== undefined) { style['mso-position-horizontal-relative'] = vmlHorizontalToken(this.horizontalOriginValue); }
+        if (this.verticalOriginValue !== undefined) { style['mso-position-vertical-relative'] = vmlVerticalToken(this.verticalOriginValue); }
+        if (this.distancesModeled) {
+            const sides: Array<'top' | 'bottom' | 'left' | 'right'> = ['left', 'top', 'right', 'bottom'];
+            for (const side of sides) {
+                const value: number | undefined = side === 'top' ? this.distanceTopValue : side === 'bottom' ? this.distanceBottomValue
+                    : side === 'left' ? this.distanceLeftValue : this.distanceRightValue;
+                if (value !== undefined) {
+                    style['mso-wrap-distance-' + side] = points(value);
+                }
+            }
+        }
+        this.patchVmlWrap(patch);
+        if (this.fillModeled) {
+            const fill: ShapeFill | undefined = this.fillValue;
+            if (fill === undefined) {
+                patch.attributes.filled = null;
+                patch.attributes.fillcolor = null;
+            } else if (fill.kind === 'none') {
+                patch.attributes.filled = 'f';
+                patch.attributes.fillcolor = null;
+            } else if (fill.kind === 'solid') {
+                patch.attributes.filled = 't';
+                patch.attributes.fillcolor = '#' + fill.srgb;
+            }
+        }
+        if (this.lineModeled) {
+            const line: ShapeLine | undefined = this.lineValue;
+            if (line === undefined) {
+                patch.attributes.stroked = null;
+                patch.attributes.strokecolor = null;
+                patch.attributes.strokeweight = null;
+            } else if (line.kind === ShapeLineKind.None) {
+                patch.attributes.stroked = 'f';
+            } else if (line.kind === ShapeLineKind.Solid) {
+                patch.attributes.stroked = 't';
+                patch.attributes.strokecolor = line.srgbColor === undefined ? null : '#' + line.srgbColor;
+                patch.attributes.strokeweight = line.widthEmu === undefined ? null : points(emuToPoint(line.widthEmu));
+            }
+        }
+        if (this.allowOverlapValue !== undefined) { patch.officeAttributes.allowoverlap = this.allowOverlapValue ? 't' : 'f'; }
+        if (this.layoutInCellValue !== undefined) { patch.officeAttributes.allowincell = this.layoutInCellValue ? 't' : 'f'; }
+        const relative: { [property: string]: string | null } = vmlRelativeStyle(this.residual, this.relativeLayoutModeled);
+        for (const key of Object.keys(relative)) {
+            // eslint-disable-next-line security/detect-object-injection -- key comes from Object.keys of the relative style
+            style[key] = relative[key];
+        }
+        if (this.bodyPrModeled && this.bodyPrValue !== undefined) {
+            const anchor: TextAnchoring | undefined = this.bodyPrValue.verticalAnchor;
+            style['v-text-anchor'] = anchor === 't' ? 'top' : anchor === 'ctr' ? 'middle' : anchor === 'b' ? 'bottom' : null;
+            const insets: BodyInsets | undefined = this.bodyPrValue.insets;
+            if (insets !== undefined) {
+                const side: (value: number | undefined, fallback: number) => string =
+                    (value: number | undefined, fallback: number): string => points(value === undefined ? fallback : value);
+                patch.inset = [side(insets.left, 7.2), side(insets.top, 3.6), side(insets.right, 7.2), side(insets.bottom, 3.6)].join(',');
+            }
+        }
+        // The z-index carries both the stacking order and the behind-text flag.
+        if (this.zOrderPositionValue !== undefined || this.behindDocumentValue !== undefined || this.isStackingWrap()) {
+            const loadedOrder: number = Math.abs(vmlZIndex(this.residual) || 0);
+            const order: number = this.zOrderPositionValue !== undefined ? this.zOrderPositionValue : loadedOrder;
+            const behind: boolean = this.behindDocumentValue !== undefined ? this.behindDocumentValue
+                : this.wrappingValue === TextWrappingStyle.BehindText ? true
+                    : this.wrappingValue === TextWrappingStyle.InFrontOfText ? false : this.isBelowText;
+            style['z-index'] = String(behind ? -Math.max(order, 1) : Math.max(order, 1));
+        }
+        return patch;
+    }
+    private isStackingWrap(): boolean {
+        return this.wrappingValue === TextWrappingStyle.BehindText || this.wrappingValue === TextWrappingStyle.InFrontOfText;
+    }
+    private patchVmlWrap(patch: VmlShapePatch): void {
+        const style: TextWrappingStyleType | undefined = this.wrappingValue;
+        if (style === undefined && this.wrappingTypeValue === undefined) {
+            return;
+        }
+        const current: { type?: string; side?: string } | undefined = readVmlWrap(this.residual);
+        const sideOf: (type: TextWrappingTypeType) => string = (type: TextWrappingTypeType): string =>
+            type === TextWrappingType.Left ? 'left' : type === TextWrappingType.Right ? 'right' : type === TextWrappingType.Largest ? 'largest' : 'both';
+        const side: string | null = this.wrappingTypeValue !== undefined ? sideOf(this.wrappingTypeValue)
+            : current !== undefined && current.side !== undefined ? current.side : null;
+        if (style === undefined) {
+            patch.wrap = { type: current !== undefined && current.type !== undefined ? current.type : 'square', side };
+            return;
+        }
+        if (style === TextWrappingStyle.Inline) {
+            patch.style.position = null;
+            patch.wrap = { type: 'none', side: null };
+            return;
+        }
+        patch.style.position = 'absolute';
+        const type: string | null = style === TextWrappingStyle.Square ? 'square' : style === TextWrappingStyle.Tight ? 'tight'
+            : style === TextWrappingStyle.Through ? 'through' : style === TextWrappingStyle.TopAndBottom ? 'topAndBottom' : null;
+        patch.wrap = { type, side: type === null ? null : side };
+    }
+    private replaceVmlTxbxContent(host: OpenXmlElement, state: TextBoxStateCached): OpenXmlElement {
+        const textbox: OpenXmlElement | undefined = findVmlTextboxElement(host);
+        const content: OpenXmlElement | undefined = textbox !== undefined ? findTxbxContentElement(textbox) : undefined;
+        if (content === undefined) {
+            return host;
+        }
+        // An empty story that was never given content stays untouched so an unedited shape round-trips byte-identical.
+        if (state.blocks.length === 0 && content.children.length === 0) {
+            return host;
+        }
+        (content as { children: OpenXmlElement['children'] }).children = serializeTxbxContentBlocks(
+            state.blocks.length > 0 ? state.blocks : emptyTxbxParagraphBlocks()
+        );
+        return host;
+    }
     private replaceTxbxContentInResidual(host: OpenXmlElement, state: TextBoxStateCached): OpenXmlElement {
         const txbxContentHost: OpenXmlElement = findTxbxElement(host);
         if (txbxContentHost === undefined) {
@@ -2941,6 +4697,18 @@ export class DrawingShape extends ParagraphItem
      *
      * @returns {void} Nothing.
      */
+    private markScaleDirty(): void {
+        if (this.encodingValue === 'vml') {
+            return;
+        }
+        this.markLayoutDirty();
+    }
+    private scaledWidth(): number {
+        return this.widthValue * this.widthScaleValue / 100;
+    }
+    private scaledHeight(): number {
+        return this.heightValue * this.heightScaleValue / 100;
+    }
     private markLayoutDirty(): void {
         if (this.dirtyMode === 'structure') {
             this.notifyParentOfChildDirty();
@@ -3109,7 +4877,7 @@ export class DrawingShape extends ParagraphItem
      *
      * @returns {DrawingShape[]} Returns the result.
      */
-    private parseNestedChildrenFromResidual(): DrawingShape[] {
+    private parseNestedChildrenFromResidual(): GroupChild[] {
         if (this.encodingValue === 'vml') {
             return [];
         }
@@ -3117,16 +4885,64 @@ export class DrawingShape extends ParagraphItem
         if (container === undefined) {
             return [];
         }
-        const children: DrawingShape[] = [];
+        const children: GroupChild[] = [];
         for (const childEl of elementChildren(container)) {
-            if (!isNestedDrawingResidual(childEl)) {
-                continue;
+            if (isNestedDrawingResidual(childEl)) {
+                const child: DrawingShape = createDrawingShape('drawingml', childEl);
+                child.parentGroup = this;
+                children.push(child);
+            } else if (childEl.localName === 'pic') {
+                const picture: Picture | undefined = pictureFromNestedPic(childEl);
+                if (picture !== undefined) {
+                    picture.parentGroup = this;
+                    children.push(picture);
+                }
+            } else if (adoptedChartFrames.has(childEl)) {
+                const chart: GroupChild = adoptedChartFrames.get(childEl) as GroupChild;
+                chart.parentGroup = this;
+                children.push(chart);
             }
-            const child: DrawingShape = createDrawingShape('drawingml', childEl);
-            child.parentGroup = this;
-            children.push(child);
         }
         return children;
+    }
+    /**
+     * Turns the chart frames of a loaded group into typed chart children (the charts feature builds the chart from its
+     * part). A frame the loader cannot read stays a foreign child that is written back as it was. The chart takes the
+     * place of its frame, so the order of the children is kept and the chart is not written twice.
+     *
+     * @param {Function} load - Builds the chart of a `wpg:graphicFrame`, or returns undefined when it cannot be read.
+     * @returns {void} Nothing.
+     * @private
+     */
+    adoptChartFrames(load: (frame: OpenXmlElement) => GroupChild | undefined): void {
+        if (this.encodingValue === 'vml' || this.childrenModeled) {
+            return;
+        }
+        const container: OpenXmlElement | undefined = findNestedDrawingContainer(this.residual);
+        if (container === undefined) {
+            return;
+        }
+        let slot: number = 0;
+        for (const node of container.children) {
+            if (node.kind !== 'element') {
+                continue;
+            }
+            if (isChartFrame(node) && !adoptedChartFrames.has(node)) {
+                const chart: GroupChild | undefined = load(node);
+                if (chart !== undefined) {
+                    adoptedChartFrames.set(node, chart);
+                    chart.parentGroup = this;
+                    if (this.childrenCache !== undefined) {
+                        this.childrenCache.splice(slot, 0, chart);
+                    }
+                    slot += 1;
+                }
+                continue;
+            }
+            if (isGroupChildSlot(node)) {
+                slot += 1;
+            }
+        }
     }
     /**
      * Materialize residual or cached children into {@link childrenValue} so nested
@@ -3138,7 +4954,7 @@ export class DrawingShape extends ParagraphItem
         if (this.childrenModeled) {
             return;
         }
-        const existing: DrawingShape[] = this.childrenCache !== undefined
+        const existing: GroupChild[] = this.childrenCache !== undefined
             ? this.childrenCache
             : this.parseNestedChildrenFromResidual();
         this.childrenValue = [...existing];
@@ -3149,25 +4965,95 @@ export class DrawingShape extends ParagraphItem
         this.childrenCache = undefined;
     }
     /**
+     * Whether the shape is the bare nested element of a group (a child) rather than a top-level host.
+     *
+     * @returns {boolean} True for a group child.
+     * @private
+     */
+    isNestedChild(): boolean {
+        return this.encodingValue !== 'vml' && isNestedDrawingResidual(this.residual);
+    }
+    /**
+     * Number of children of the group container the DOM does not model (pictures, graphic frames).
+     *
+     * @returns {number} The count.
+     * @private
+     */
+    protected foreignChildCount(): number {
+        const container: OpenXmlElement = this.encodingValue === 'vml' ? undefined : findNestedDrawingContainer(this.residual);
+        if (container === undefined) {
+            return 0;
+        }
+        return container.children.filter((c: OpenXmlChild) => c.kind === 'element' && isForeignGroupChild(c) && !isPictureSlot(c) && !adoptedChartFrames.has(c)).length;
+    }
+    /**
+     * Whether this is a loaded DrawingML group that holds nothing: a `wpg:wgp` with no child shape at all (Word keeps
+     * such a group when its content was deleted). It has nothing to model, so the paragraph keeps its run as it is.
+     *
+     * @returns {boolean} True for a group without any child element.
+     * @private
+     */
+    isEmptyLoadedGroup(): boolean {
+        if (this.encodingValue === 'vml') {
+            return false;
+        }
+        const container: OpenXmlElement = findNestedDrawingContainer(this.residual);
+        if (container === undefined || container.namespaceUri !== WPG_NS || container.localName !== 'wgp') {
+            return false;
+        }
+        return !container.children.some((c: OpenXmlChild) =>
+            c.kind === 'element' && c.localName !== 'cNvGrpSpPr' && c.localName !== 'grpSpPr');
+    }
+    private outermostGroup(): DrawingShape {
+        return this.parentGroup === undefined ? this : (this.parentGroup as DrawingShape).outermostGroup();
+    }
+    // The ids of the chart children of the outermost group of this shape, at any depth.
+    private groupedChartIds(): number[] {
+        const top: DrawingShape = this.outermostGroup();
+        const ids: number[] = [];
+        const visit: (shape: DrawingShape) => void = (shape: DrawingShape): void => {
+            for (const child of shape.children()) {
+                if (isChartChild(child)) {
+                    if (child.shapeID > 0) {
+                        ids.push(child.shapeID);
+                    }
+                } else if (child instanceof GroupShape) {
+                    visit(child);
+                }
+            }
+        };
+        visit(top);
+        return ids;
+    }
+    /**
      * Allocate a package-unique cNvPr/docPr id for a nested child using the
      * top-level host's anchoring paragraph when available.
      *
      * @returns {number} Returns the result.
      */
-    private allocateNestedDocPrId(): number {
+    protected allocateNestedDocPrId(): number {
         const paragraph: Paragraph =
             this.anchoringParagraph != null
                 ? this.anchoringParagraph
                 : this.parentGroup == null
                     ? undefined
                     : this.parentGroup.anchoringParagraph;
+        // The charts of the group already hold an id of the package; a nested child must not take the same one.
+        const chartIds: number[] = this.groupedChartIds();
         if (paragraph !== undefined) {
-            return allocateDocPrId(paragraph);
+            let next: number = allocateDocPrId(paragraph);
+            while (chartIds.indexOf(next) >= 0) {
+                next = allocateDocPrId(paragraph);
+            }
+            return next;
         }
         // Detached authoring path: walk already-modeled descendants only.
         let max: number = this.docPrIdValue != null ? this.docPrIdValue : 0;
+        for (const id of chartIds) {
+            max = Math.max(max, id);
+        }
         for (const child of this.children()) {
-            const id: number = child.docPrIdValue;
+            const id: number = child instanceof Picture ? child.docPrId : isChartChild(child) ? child.shapeID : child.docPrIdValue;
             if (id !== undefined && id > max) {
                 max = id;
             }
@@ -3183,9 +5069,12 @@ export class DrawingShape extends ParagraphItem
         if (this.encodingValue === 'vml') {
             return false;
         }
+        if (this.childrenStructureChanged) {
+            return true;
+        }
         // Avoid infinite recursion via children() cache population while still
         // detecting dirt on already-modeled children without forcing parse.
-        const kids: DrawingShape[] = this.childrenModeled
+        const kids: GroupChild[] = this.childrenModeled
             ? this.childrenValue
             : this.childrenCache !== undefined
                 ? this.childrenCache
@@ -3194,7 +5083,11 @@ export class DrawingShape extends ParagraphItem
             return false;
         }
         for (const child of kids) {
-            if (child.dirtyMode !== 'clean' || child.hasDirtyNestedChildren()) {
+            if (child instanceof Picture) {
+                if (isNestedPictureModified(child)) {
+                    return true;
+                }
+            } else if (child.dirtyMode !== 'clean' || child.hasDirtyNestedChildren()) {
                 return true;
             }
         }
@@ -3213,18 +5106,18 @@ export class DrawingShape extends ParagraphItem
         if (container === undefined) {
             return host;
         }
-        const modeled: DrawingShape[] = this.childrenValue;
+        const modeled: GroupChild[] = this.childrenValue;
         let modelIndex: number = 0;
         const nextChildren: OpenXmlChild[] = [];
         for (const node of container.children) {
-            if (node.kind !== 'element' || !isNestedDrawingResidual(node)) {
+            if (node.kind !== 'element' || !isGroupChildSlot(node)) {
                 nextChildren.push(node);
                 continue;
             }
             // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter or range-checked argument); not a user-controlled property name
-            const child: DrawingShape = modeled[modelIndex];
+            const child: GroupChild = modeled[modelIndex];
             if (child !== undefined) {
-                nextChildren.push(child.toOpenXml());
+                nextChildren.push(groupChildToOpenXml(child));
                 modelIndex += 1;
             }
             // Extra residual nested shapes beyond modeled list are dropped only when
@@ -3234,17 +5127,55 @@ export class DrawingShape extends ParagraphItem
         // Append any additional modeled children not matched to residual slots.
         while (modelIndex < modeled.length) {
             // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter or range-checked argument); not a user-controlled property name
-            const child: DrawingShape = modeled[modelIndex];
+            const child: GroupChild = modeled[modelIndex];
             if (child === undefined) {
                 break;
             }
-            nextChildren.push(child.toOpenXml());
+            nextChildren.push(groupChildToOpenXml(child));
             modelIndex += 1;
         }
         (container as {
             children: ReadonlyArray<OpenXmlChild>;
         }).children = nextChildren;
+        if (this.childrenStructureChanged) {
+            dropStaleFallback(host);
+        }
         return host;
+    }
+    /**
+     * Serialized nested children in document order: modeled children fill the residual shape slots in order,
+     * children the DOM does not model (pictures, graphic frames) keep their place, extra modeled children follow.
+     *
+     * @returns {OpenXmlElement[]} The child elements.
+     */
+    protected nestedChildElementsInOrder(): OpenXmlElement[] {
+        this.ensureChildrenModeled();
+        const modeled: GroupChild[] = this.childrenValue;
+        const container: OpenXmlElement = this.encodingValue === 'vml' ? undefined : findNestedDrawingContainer(this.residual);
+        const out: OpenXmlElement[] = [];
+        let modelIndex: number = 0;
+        if (container !== undefined) {
+            for (const node of container.children) {
+                if (node.kind !== 'element') {
+                    continue;
+                }
+                if (isGroupChildSlot(node)) {
+                    if (modelIndex < modeled.length) {
+                        // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length
+                        out.push(groupChildToOpenXml(modeled[modelIndex]));
+                        modelIndex += 1;
+                    }
+                } else if (isForeignGroupChild(node)) {
+                    out.push(cloneResidualElement(node));
+                }
+            }
+        }
+        while (modelIndex < modeled.length) {
+            // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length
+            out.push(groupChildToOpenXml(modeled[modelIndex]));
+            modelIndex += 1;
+        }
+        return out;
     }
     /**
      * Nested child dirt must surface on save even when the parent residual stays
@@ -3272,7 +5203,8 @@ export class DrawingShape extends ParagraphItem
             return modeled;
         }
         if (this.encodingValue === 'vml') {
-            return 0;
+            const distance: number | undefined = readVmlStyleLength(this.residual, 'mso-wrap-distance-' + side);
+            return distance === undefined ? 0 : distance;
         }
         const wrap: DrawingWrapState = readDrawingWrapState(this.residual);
         const residual: Emus = side === 'top'
@@ -3315,6 +5247,24 @@ export class DrawingShape extends ParagraphItem
         // Two shapes with the same id in one document corrupt the file: drop the id so a new
         // one is assigned when the clone is attached.
         cloned.docPrIdValue = undefined;
+        if (this.widthScaleValue !== 100 || this.heightScaleValue !== 100) {
+            // The re-parsed extent is already scaled: restore the unscaled size and the factors so the clone writes the same extent.
+            cloned.widthScaleValue = this.widthScaleValue;
+            cloned.heightScaleValue = this.heightScaleValue;
+            cloned.widthValue = this.readWidthValue();
+            cloned.heightValue = this.readHeightValue();
+            cloned.markLayoutDirty();
+        }
+        // A detached clone keeps the document of its source so its text-box body can be authored before it is attached.
+        let sourceDocument: WordDocument | undefined;
+        try {
+            sourceDocument = this.internalOwningDocument();
+        } catch (e) {
+            sourceDocument = undefined;
+        }
+        if (sourceDocument !== undefined) {
+            cloned.setDocumentContext(sourceDocument);
+        }
         return cloned;
     }
 }
@@ -3329,11 +5279,22 @@ export class DrawingShape extends ParagraphItem
  */
 export class Shape extends DrawingShape {
     /**
-     * Gets the entity type of the item, either {@link EntityType.Shape} or {@link EntityType.GroupShape}.
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return this.type;
+    }
+    // (public constructors below)
+    /**
+     * Gets the entity type of the item: {@link EntityType.Shape}, {@link EntityType.GroupShape}
+     * or {@link EntityType.TextBox}.
      *
      * @public
      */
-    readonly type: EntityType.Shape | EntityType.GroupShape = EntityType.Shape;
+    readonly type: EntityType.Shape | EntityType.GroupShape | EntityType.TextBox = EntityType.Shape;
     /**
      * @private
      */
@@ -3343,15 +5304,27 @@ export class Shape extends DrawingShape {
      */
     constructor(init: DrawingShapeInit);
     /**
-     * @param {DrawingEncoding | DrawingShapeInit} encodingOrInit - The encoding or init.
+     * Initializes a new auto shape (rectangle) that belongs to the specified document. The shape is not inserted
+     * into a paragraph; add it with `paragraph.items.add(shape)` or {@link GroupShape.childShapes}.
+     *
+     * @param {WordDocument} document - The owning document.
+     * @throws DocxError `argument/invalid` when the document is null or undefined.
+     * @public
+     */
+    constructor(document: WordDocument);
+    /**
+     * @param {DrawingEncoding | DrawingShapeInit | WordDocument} encodingOrInit - The encoding, init or document.
      * @param {OpenXmlElement} element - The element.
      * @private
      */
-    constructor(encodingOrInit: DrawingEncoding | DrawingShapeInit, element?: OpenXmlElement) {
+    constructor(encodingOrInit: DrawingEncoding | DrawingShapeInit | WordDocument, element?: OpenXmlElement) {
         // Base constructor validates `element` for the string-encoding overload
         // (throws when undefined); super() must remain the first statement here
         // because this class has initialized properties (TS2376).
-        super(encodingOrInit as DrawingEncoding, element as OpenXmlElement);
+        super(resolveConstructorArgument(encodingOrInit, 'shape') as DrawingEncoding, element as OpenXmlElement);
+        if (isDocumentArgument(encodingOrInit)) {
+            this.setDocumentContext(encodingOrInit);
+        }
     }
     /**
      * Gets the collection of body items, such as paragraphs and tables, in the text box of the shape.
@@ -3434,6 +5407,180 @@ export class Shape extends DrawingShape {
     }
 }
 /**
+ * A child of a group shape: a shape, a text box, a picture or a nested group shape.
+ *
+ * @private
+ */
+export type ChildShape = GroupChild;
+/**
+ * A group shape that is the child of another group shape.
+ *
+ * @public
+ */
+export type ChildGroupShape = GroupShape;
+/**
+ * The child shapes of a {@link GroupShape}. Matches .NET `GroupShape.ChildShapes` (`ChildShapeCollection`): an
+ * indexed, counted collection that adds, removes and clears child shapes.
+ *
+ * @public
+ */
+export interface ChildShapeCollection extends ReadonlyArray<GroupChild> {
+    /** Gets the number of child shapes. */
+    readonly count: number;
+    /**
+     * Adds the specified shape to the group shape.
+     *
+     * @param {GroupChild} childShape - The shape or picture to add.
+     * @returns {void} Nothing.
+     */
+    add(childShape: GroupChild): void;
+    /**
+     * Removes the specified child shape from the group shape.
+     *
+     * @param {GroupChild} childShape - The child shape or picture to remove.
+     * @returns {void} Nothing.
+     */
+    remove(childShape: GroupChild): void;
+    /**
+     * Removes a child shape at the specified index.
+     *
+     * @param {number} index - The zero-based index of the child shape to remove.
+     * @returns {void} Nothing.
+     */
+    removeAt(index: number): void;
+    /**
+     * Removes all the child shapes in the group shape.
+     *
+     * @returns {void} Nothing.
+     */
+    clear(): void;
+}
+/**
+ * Represents a text box: a {@link Shape} whose content is a {@link Body} (`wps:txbx` /
+ * `w:txbxContent`, or the VML `v:textbox` fallback).
+ *
+ * The text box is a regular {@link ParagraphItem} of {@link Paragraph.items}. Its layout lives in
+ * {@link TextBox.textBoxFormat}, its content in {@link TextBox.body}. All DrawingML, VML and
+ * Markup Compatibility (`mc:AlternateContent`) markup that is not modeled is kept verbatim and
+ * written back on save, so open-save round-trips are lossless.
+ *
+ * ```typescript
+ * let document: WordDocument = WordDocument.open(data);
+ * let paragraph: Paragraph = document.sections[0].body.paragraphs[0];
+ * let textBox: TextBox = paragraph.appendTextBox(200, 100);
+ * textBox.body.appendParagraph().appendText('Textbox Content');
+ * textBox.textBoxFormat.textWrappingStyle = TextWrappingStyle.Square;
+ * document.save('Result.docx');
+ * ```
+ *
+ * @public
+ */
+export class TextBox extends Shape {
+    /**
+     * Gets the entity type of the item, always {@link EntityType.TextBox}.
+     *
+     * @public
+     */
+    readonly type: EntityType.TextBox = EntityType.TextBox;
+    private textBoxFormatValue: TextBoxFormat | undefined;
+    private characterFormatValue: CharacterFormat | undefined;
+    /**
+     * Gets a value indicating whether the text box is stored as a drawing shape. A text box is always a drawing shape in
+     * this model, so the value is always `true`.
+     *
+     * @returns {boolean} Always `true`.
+     * @private
+     */
+    get isShape(): boolean {
+        return true;
+    }
+    /**
+     * Gets the shape that holds the drawing settings of the text box. A text box is its own shape in this model.
+     *
+     * @returns {Shape} This text box.
+     * @private
+     */
+    get shape(): Shape {
+        return this;
+    }
+    /**
+     * @private
+     */
+    constructor(encoding: DrawingEncoding, element: OpenXmlElement);
+    /**
+     * @private
+     */
+    constructor(init: DrawingShapeInit);
+    /**
+     * Initializes a new text box that belongs to the specified document, with an empty {@link TextBox.body}. The
+     * text box is not inserted into a paragraph; add it with `paragraph.items.add(textBox)` or
+     * {@link GroupShape.childShapes}.
+     *
+     * @param {WordDocument} document - The owning document.
+     * @throws DocxError `argument/invalid` when the document is null or undefined.
+     * @public
+     */
+    constructor(document: WordDocument);
+    /**
+     * @param {DrawingEncoding | DrawingShapeInit | WordDocument} encodingOrInit - The encoding, init or document.
+     * @param {OpenXmlElement} element - The element.
+     * @private
+     */
+    constructor(encodingOrInit: DrawingEncoding | DrawingShapeInit | WordDocument, element?: OpenXmlElement) {
+        super(resolveConstructorArgument(encodingOrInit, 'textBox') as DrawingEncoding, element as OpenXmlElement);
+        if (isDocumentArgument(encodingOrInit)) {
+            this.setDocumentContext(encodingOrInit);
+            // First body access promotes the new shape to a wps:txbx host.
+            void this.body;
+        }
+    }
+    /**
+     * Gets the content of the text box. It behaves like a document body: paragraphs, tables,
+     * content controls and the other body items are owned by the text box.
+     *
+     * @public
+     */
+    get body(): Body {
+        return this.textBody;
+    }
+    /**
+     * Gets the text-box level character formatting. It is kept in memory and cloned with the
+     * text box; the formatting of the run that hosts the text box is preserved unchanged on save.
+     *
+     * @public
+     */
+    get characterFormat(): CharacterFormat {
+        if (this.characterFormatValue === undefined) {
+            this.characterFormatValue = new CharacterFormat({ notifyCharacterFormatMutation: (): void => undefined });
+        }
+        return this.characterFormatValue;
+    }
+    /**
+     * Gets the layout and rendering settings of the text box.
+     *
+     * @public
+     */
+    get textBoxFormat(): TextBoxFormat {
+        if (this.textBoxFormatValue === undefined) {
+            this.textBoxFormatValue = new TextBoxFormat(this);
+        }
+        return this.textBoxFormatValue;
+    }
+    /**
+     * Creates a deep copy of this text box, including its body and formatting.
+     *
+     * @returns {TextBox} The cloned text box.
+     * @public
+     */
+    clone(): TextBox {
+        const cloned: TextBox = super.clone() as TextBox;
+        if (this.characterFormatValue !== undefined) {
+            cloned.characterFormat.hydrate(this.characterFormatValue.snapshot());
+        }
+        return cloned;
+    }
+}
+/**
  * DrawingML group or canvas host with nested {@link Shape} / {@link GroupShape}
  * children.
  *
@@ -3460,30 +5607,265 @@ export class GroupShape extends Shape {
      */
     constructor(init: DrawingShapeInit);
     /**
-     * @param {DrawingEncoding | DrawingShapeInit} encodingOrInit - The encoding or init.
+     * Initializes a new, empty group that belongs to the specified document. The group is not inserted into a
+     * paragraph; add children to {@link GroupShape.childShapes} and the group with `paragraph.items.add(group)`.
+     *
+     * @param {WordDocument} document - The owning document.
+     * @throws DocxError `argument/invalid` when the document is null or undefined.
+     * @public
+     */
+    constructor(document: WordDocument);
+    /**
+     * @param {DrawingEncoding | DrawingShapeInit | WordDocument} encodingOrInit - The encoding, init or document.
      * @param {OpenXmlElement} element - The element.
      * @private
      */
-    constructor(encodingOrInit: DrawingEncoding | DrawingShapeInit, element?: OpenXmlElement) {
+    constructor(encodingOrInit: DrawingEncoding | DrawingShapeInit | WordDocument, element?: OpenXmlElement) {
         // Base constructor validates `element` for the string-encoding overload
         // (throws when undefined); super() must remain the first statement here
         // because this class has initialized properties (TS2376).
-        super(encodingOrInit as DrawingEncoding, element as OpenXmlElement);
+        super(resolveConstructorArgument(encodingOrInit, 'group') as DrawingEncoding, element as OpenXmlElement);
+        if (isDocumentArgument(encodingOrInit)) {
+            this.setDocumentContext(encodingOrInit);
+        }
     }
     /**
-     * Nested DrawingML children under this group or canvas, in document order.
+     * Gets or sets the horizontal origin, in points, of the child coordinate system (`a:chOff/@x`). Not the outer
+     * position of the group. Alias of {@link GroupShape.x}.
+     *
+     * @default 0
+     * @throws RangeError when the value is not a finite number.
+     * @private
+     */
+    get childOffsetX(): number {
+        return this.x;
+    }
+    set childOffsetX(value: number) {
+        this.x = value;
+    }
+    /**
+     * Gets or sets the vertical origin, in points, of the child coordinate system (`a:chOff/@y`). Alias of
+     * {@link GroupShape.y}.
+     *
+     * @default 0
+     * @throws RangeError when the value is not a finite number.
+     * @private
+     */
+    get childOffsetY(): number {
+        return this.y;
+    }
+    set childOffsetY(value: number) {
+        this.y = value;
+    }
+    /**
+     * Gets or sets the width, in points, of the child coordinate system (`a:chExt/@cx`); distinct from the outer
+     * width of the group. Alias of {@link GroupShape.extentXValue}.
+     *
+     * @default 0
+     * @throws RangeError when the value is not a finite number.
+     * @private
+     */
+    get childExtentX(): number {
+        return this.extentXValue;
+    }
+    set childExtentX(value: number) {
+        this.extentXValue = value;
+    }
+    /**
+     * Gets or sets the height, in points, of the child coordinate system (`a:chExt/@cy`); distinct from the outer
+     * height of the group. Alias of {@link GroupShape.extentYValue}.
+     *
+     * @default 0
+     * @throws RangeError when the value is not a finite number.
+     * @private
+     */
+    get childExtentY(): number {
+        return this.extentYValue;
+    }
+    set childExtentY(value: number) {
+        this.extentYValue = value;
+    }
+    /**
+     * Gets or sets the width as a percentage of the reference chosen by {@link widthRelativeFrom}
+     * (`wp14:sizeRelH/wp14:pctWidth`; 50 is 50 %, written as 50000). Alias of {@link relativeWidth}.
+     *
+     * @default 0
+     * @private
+     */
+    get widthRelativePercent(): number {
+        return this.relativeWidth;
+    }
+    set widthRelativePercent(value: number) {
+        this.relativeWidth = value;
+        this.isRelativeWidth = true;
+    }
+    /**
+     * Gets or sets the horizontal reference of the relative width (`wp14:sizeRelH/@relativeFrom`). Alias of
+     * {@link relativeWidthHorizontalOrigin}.
+     *
+     * @default HorizontalOrigin.Margin
+     * @throws RangeError for an unsupported value.
+     * @private
+     */
+    get widthRelativeFrom(): HorizontalOrigin {
+        return this.relativeWidthHorizontalOrigin;
+    }
+    set widthRelativeFrom(value: HorizontalOrigin) {
+        this.relativeWidthHorizontalOrigin = value;
+        this.isRelativeWidth = true;
+    }
+    /**
+     * Gets or sets the height as a percentage of the reference chosen by {@link heightRelativeFrom}
+     * (`wp14:sizeRelV/wp14:pctHeight`). Alias of {@link relativeHeight}.
+     *
+     * @default 0
+     * @private
+     */
+    get heightRelativePercent(): number {
+        return this.relativeHeight;
+    }
+    set heightRelativePercent(value: number) {
+        this.relativeHeight = value;
+        this.isRelativeHeight = true;
+    }
+    /**
+     * Gets or sets the vertical reference of the relative height (`wp14:sizeRelV/@relativeFrom`). Alias of
+     * {@link relativeHeightVerticalOrigin}.
+     *
+     * @default VerticalOrigin.Margin
+     * @throws RangeError for an unsupported value.
+     * @private
+     */
+    get heightRelativeFrom(): VerticalOrigin {
+        return this.relativeHeightVerticalOrigin;
+    }
+    set heightRelativeFrom(value: VerticalOrigin) {
+        this.relativeHeightVerticalOrigin = value;
+        this.isRelativeHeight = true;
+    }
+    /**
+     * Gets or sets the horizontal position as a percentage of its reference (`wp14:pctPosHOffset`). Alias of
+     * {@link relativeHorizontalPosition}.
+     *
+     * @default 0
+     * @private
+     */
+    get horizontalRelativePercent(): number {
+        return this.relativeHorizontalPosition;
+    }
+    set horizontalRelativePercent(value: number) {
+        this.relativeHorizontalPosition = value;
+        this.isRelativeHorizontalPosition = true;
+    }
+    /**
+     * Gets or sets the vertical position as a percentage of its reference (`wp14:pctPosVOffset`). Alias of
+     * {@link relativeVerticalPosition}.
+     *
+     * @default 0
+     * @private
+     */
+    get verticalRelativePercent(): number {
+        return this.relativeVerticalPosition;
+    }
+    set verticalRelativePercent(value: number) {
+        this.relativeVerticalPosition = value;
+        this.isRelativeVerticalPosition = true;
+    }
+    /**
+     * Gets or sets the X origin, in points, of the child coordinate space (`a:chOff/@x`). Matches .NET
+     * `GroupShape.X`; reads as 0 when absent.
+     *
+     * @throws RangeError when the value is not a finite number.
+     * @public
+     */
+    get x(): number {
+        return this.readXfrmValue('chOff', 'x');
+    }
+    set x(value: number) {
+        this.writeXfrmValue('chOff', 'x', value);
+    }
+    /**
+     * Gets or sets the Y origin, in points, of the child coordinate space (`a:chOff/@y`). Matches .NET
+     * `GroupShape.Y`; reads as 0 when absent.
+     *
+     * @throws RangeError when the value is not a finite number.
+     * @public
+     */
+    get y(): number {
+        return this.readXfrmValue('chOff', 'y');
+    }
+    set y(value: number) {
+        this.writeXfrmValue('chOff', 'y', value);
+    }
+    /**
+     * Gets or sets the width, in points, of the child coordinate space (`a:chExt/@cx`). Matches .NET
+     * `GroupShape.ExtentXValue`; reads as 0 when absent.
+     *
+     * @throws RangeError when the value is not a finite number.
+     * @public
+     */
+    get extentXValue(): number {
+        return this.readXfrmValue('chExt', 'x');
+    }
+    set extentXValue(value: number) {
+        this.writeXfrmValue('chExt', 'x', value);
+    }
+    /**
+     * Gets or sets the height, in points, of the child coordinate space (`a:chExt/@cy`). Matches .NET
+     * `GroupShape.ExtentYValue`; reads as 0 when absent.
+     *
+     * @throws RangeError when the value is not a finite number.
+     * @public
+     */
+    get extentYValue(): number {
+        return this.readXfrmValue('chExt', 'y');
+    }
+    set extentYValue(value: number) {
+        this.writeXfrmValue('chExt', 'y', value);
+    }
+    /**
+     * Gets or sets the X position, in points, of a nested group inside its parent group (`a:off/@x`). Matches .NET
+     * `ChildGroupShape.OffsetXValue`; reads as 0 when absent.
+     *
+     * @throws RangeError when the value is not a finite number.
+     * @public
+     */
+    get offsetXValue(): number {
+        return this.readXfrmValue('off', 'x');
+    }
+    set offsetXValue(value: number) {
+        this.writeXfrmValue('off', 'x', value);
+    }
+    /**
+     * Gets or sets the Y position, in points, of a nested group inside its parent group (`a:off/@y`). Matches .NET
+     * `ChildGroupShape.OffsetYValue`; reads as 0 when absent.
+     *
+     * @throws RangeError when the value is not a finite number.
+     * @public
+     */
+    get offsetYValue(): number {
+        return this.readXfrmValue('off', 'y');
+    }
+    set offsetYValue(value: number) {
+        this.writeXfrmValue('off', 'y', value);
+    }
+    /**
+     * Gets the child shapes of the group shape, in document order. Matches .NET `GroupShape.ChildShapes`
+     * (`ChildShapeCollection`): items are read by index, counted with `count`, and added, removed or cleared
+     * through the collection. Items that were parsed as pictures or graphic frames are preserved on save
+     * but are not part of the collection.
      *
      * @public
      */
-    get childShapes(): ReadonlyArray<DrawingShape> {
-        return this.children();
+    get childShapes(): ChildShapeCollection {
+        return this.buildChildShapeCollection();
     }
     /**
      * Nested child items (collection surface).
      *
      * @public
      */
-    get childItems(): ReadonlyArray<DrawingShape> {
+    get childItems(): ReadonlyArray<GroupChild> {
         return this.children();
     }
     /**
@@ -3492,18 +5874,111 @@ export class GroupShape extends Shape {
      * @returns {ReadonlyArray<DrawingShape>} The result.
      * @private
      */
-    children(): ReadonlyArray<DrawingShape> {
+    children(): ReadonlyArray<GroupChild> {
         return super.children();
     }
+    // Live view over the children: the mutators go through the group and refresh the view in place.
+    private buildChildShapeCollection(): ChildShapeCollection {
+        const view: GroupChild[] = [...this.children()];
+        const refresh: () => void = (): void => {
+            view.length = 0;
+            for (const child of this.children()) {
+                view.push(child);
+            }
+        };
+        Object.defineProperty(view, 'count', { get: (): number => view.length, enumerable: false });
+        Object.defineProperty(view, 'add', {
+            value: (childShape: GroupChild): void => { this.add(childShape); refresh(); }, enumerable: false
+        });
+        Object.defineProperty(view, 'remove', {
+            value: (childShape: GroupChild): void => { this.removeChild(childShape); refresh(); }, enumerable: false
+        });
+        Object.defineProperty(view, 'removeAt', {
+            value: (index: number): void => { this.removeChildAt(index); refresh(); }, enumerable: false
+        });
+        Object.defineProperty(view, 'clear', {
+            value: (): void => { this.clearChildren(); refresh(); }, enumerable: false
+        });
+        return view as unknown as ChildShapeCollection;
+    }
     /**
-     * Add an existing drawing leaf as a nested child. Detaches from anchoring paragraph when needed.
+     * Removes the child at the index (.NET `ChildShapeCollection.RemoveAt`).
      *
-     * @param {DrawingShape|Object} paragraphItem - Specifies the paragraph item.
+     * @param {number} index - The zero-based index of the child shape to remove.
      * @returns {void} Nothing.
+     * @throws RangeError when the index is out of range.
+     * @private
+     */
+    removeChildAt(index: number): void {
+        this.ensureChildrenModeled();
+        if (!Number.isInteger(index) || index < 0 || index >= this.childrenValue.length) {
+            throw new RangeError(`Index "${String(index)}" is out of the child shape range`);
+        }
+        const removed: GroupChild = this.childrenValue.splice(index, 1)[0];
+        removed.parentGroup = undefined;
+        this.childrenChanged();
+    }
+    /**
+     * Removes the child from the group (.NET `ChildShapeCollection.Remove`); nothing happens when it is not a child.
+     *
+     * @param {GroupChild} childShape - The child shape.
+     * @returns {void} Nothing.
+     * @private
+     */
+    removeChild(childShape: GroupChild): void {
+        this.ensureChildrenModeled();
+        const index: number = this.childrenValue.indexOf(childShape);
+        if (index >= 0) {
+            this.removeChildAt(index);
+        }
+    }
+    /**
+     * Removes all the children (.NET `ChildShapeCollection.Clear`).
+     *
+     * @returns {void} Nothing.
+     * @private
+     */
+    clearChildren(): void {
+        this.ensureChildrenModeled();
+        while (this.childrenValue.length > 0) {
+            this.removeChildAt(this.childrenValue.length - 1);
+        }
+    }
+    // The children list changed: preserved children no longer match the residual.
+    private childrenChanged(): void {
+        this.childrenModeled = true;
+        this.childrenCache = undefined;
+        this.childrenStructureChanged = true;
+        this.notifyParentOfChildDirty();
+    }
+    /**
+     * Adds the specified shape (shape, group shape) to the group shape. Matches .NET `GroupShape.Add`: an inline
+     * item is rejected, a top-level item is converted into a child of the group (and removed from its paragraph),
+     * and the group bounds and the child offsets are recalculated.
+     *
+     * @param {GroupChild|Object} paragraphItem - Specifies the paragraph item (shape, text box, group or picture).
+     * @returns {void} Nothing.
+     * @throws DocxError `content/invalid-shape` when the item is inline, is not a shape, or is the group itself.
      * @public
      */
-    add(paragraphItem: DrawingShape | { readonly type?: string; readonly value?: unknown }): void {
+    add(paragraphItem: GroupChild | { readonly type?: string; readonly value?: unknown }): void {
         let child: DrawingShape | undefined;
+        if (isChartChild(paragraphItem)) {
+            this.addChart(paragraphItem);
+            return;
+        }
+        if (paragraphItem instanceof FeatureRunParagraphItem && isChartChild(paragraphItem.value)) {
+            this.addChart(paragraphItem.value);
+            return;
+        }
+        if (paragraphItem instanceof Picture) {
+            this.addPicture(paragraphItem);
+            return;
+        }
+        if (paragraphItem instanceof FeatureRunParagraphItem && paragraphItem.value instanceof Picture) {
+            this.addPicture(paragraphItem.value);
+            return;
+        }
         if (paragraphItem instanceof DrawingShape) {
             child = paragraphItem;
         } else if (paragraphItem instanceof FeatureRunParagraphItem &&
@@ -3516,43 +5991,362 @@ export class GroupShape extends Shape {
         if (child === this) {
             throw new DocxError('content/invalid-shape', 'GroupShape cannot add itself');
         }
-        const para: Paragraph = child.getAnchoringParagraph();
-        if (para !== undefined) {
-            const items: ParagraphItem[] = para.items.toArray();
-            for (let i: number = items.length - 1; i >= 0; i -= 1) {
-                // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter or range-checked argument); not a user-controlled property name
-                const it: ParagraphItem = items[i]!;
-                if (it instanceof FeatureRunParagraphItem && it.value === child) {
-                    para.removeFeatureRunItem(child);
-                    break;
-                }
+        for (let ancestor: DrawingShape | undefined = this.parentGroup; ancestor !== undefined; ancestor = ancestor.parentGroup) {
+            if (ancestor === child) {
+                throw new DocxError('content/invalid-shape', 'GroupShape cannot add one of its ancestors');
             }
         }
-        child.parentGroup = this;
         this.ensureChildrenModeled();
-        this.childrenValue.push(child);
-        this.childrenModeled = true;
-        this.childrenCache = undefined;
-        this.markStructureDirty();
-        this.notifyParentOfChildDirty();
+        let nested: DrawingShape = child;
+        if (child.isNestedChild()) {
+            // A child of another group moves over as it is (.NET `EntityType.ChildShape` / `ChildGroupShape`).
+            if (child.parentGroup !== undefined) {
+                (child.parentGroup as GroupShape).removeChild(child);
+            }
+        } else {
+            if (child.encoding() === 'vml') {
+                throw new DocxError('content/invalid-shape', 'Cannot add a VML shape to a group shape');
+            }
+            if (child.readWrapStyle() === TextWrappingStyle.Inline) {
+                throw new DocxError('content/invalid-shape', 'Inline objects cannot be grouped');
+            }
+            const isGroup: boolean = child instanceof GroupShape;
+            const host: OpenXmlElement = child.toOpenXml();
+            const docPrId: number = child.shapeID > 0 ? child.shapeID : this.allocateNestedDocPrId();
+            const identity: { id: number; name: string | undefined; title: string | undefined; description: string | undefined; } = {
+                id: docPrId, name: child.name, title: child.title, description: child.alternativeText
+            };
+            const element: OpenXmlElement | undefined = isGroup
+                ? nestedGroupFromTopLevel(host, identity)
+                : nestedShapeFromTopLevel(host, identity);
+            if (element === undefined) {
+                throw new DocxError('content/invalid-shape', 'Cannot add this object to a group shape');
+            }
+            // A position assigned through groupLeft / groupTop before the child joined the group wins.
+            const modeledOffset: { x: number | undefined; y: number | undefined; } = child.modeledGroupOffset();
+            const fallbackX: number = child.horizontalPosition !== undefined ? child.horizontalPosition : 0;
+            const fallbackY: number = child.verticalPosition !== undefined ? child.verticalPosition : 0;
+            const x: number = modeledOffset.x !== undefined ? modeledOffset.x : fallbackX;
+            const y: number = modeledOffset.y !== undefined ? modeledOffset.y : fallbackY;
+            nested = createDrawingShape('drawingml', element);
+            if (isGroup) {
+                (nested as GroupShape).offsetXValue = x;
+                (nested as GroupShape).offsetYValue = y;
+            } else {
+                nested.x = x;
+                nested.y = y;
+            }
+            nested.groupAbsolutePosition = { x, y };
+            const para: Paragraph = child.getAnchoringParagraph();
+            if (para !== undefined) {
+                para.removeFeatureRunItem(child);
+            }
+        }
+        nested.parentGroup = this;
+        this.childrenValue.push(nested);
+        this.childrenChanged();
+        this.updatePositionForGroupShapeAndChildShape();
     }
     /**
-     * Ungroup children into an array of drawing leaves.
+     * Adds the shapes, pictures and charts to the group, in order. TypeScript convenience over {@link GroupShape.add}
+     * (.NET has no batch overload): every item is added exactly as `add` does, and the first item that cannot be
+     * grouped stops the call with the error of `add`.
      *
-     * @returns {ReadonlyArray<DrawingShape>} Returns the result.
+     * @param {ReadonlyArray<GroupChild>} children - The shapes, pictures and charts to add.
+     * @returns {void} Nothing.
+     * @throws DocxError the error of {@link GroupShape.add} for the first item that cannot be grouped.
      * @public
      */
-    unGroup(): ReadonlyArray<DrawingShape> {
-        const kids: DrawingShape[] = [...this.children()];
-        this.ensureChildrenModeled();
-        for (const child of kids) {
-            child.parentGroup = undefined;
+    addRange(children: ReadonlyArray<GroupChild>): void {
+        for (const child of children.slice()) {
+            this.add(child);
         }
-        this.childrenValue = [];
-        this.childrenModeled = true;
-        this.childrenCache = undefined;
-        this.markStructureDirty();
-        return kids;
+    }
+    // A chart joins the group as it is (its instance and chart part stay), as a graphic frame at its group position.
+    private addChart(chart: DrawingShape & ChartGroupChild): void {
+        if (this.encoding() === 'vml') {
+            throw new DocxError('content/invalid-shape', 'Cannot add a chart to a VML group shape');
+        }
+        if (chart.parentGroup === this) {
+            throw new DocxError('content/invalid-shape', 'The chart is already a child of this group shape');
+        }
+        if (chart.parentGroup === undefined && chart.readWrapStyle() === TextWrappingStyle.Inline) {
+            throw new DocxError('content/invalid-shape', 'Inline objects cannot be grouped');
+        }
+        this.ensureChildrenModeled();
+        if (chart.parentGroup !== undefined) {
+            (chart.parentGroup as GroupShape).removeChild(chart);
+        }
+        const para: Paragraph = chart.getAnchoringParagraph();
+        if (para !== undefined) {
+            try {
+                para.removeFeatureRunItem(chart);
+            } catch (e) {
+                // The chart is not in the paragraph of the group.
+            }
+        }
+        const pageX: number = chart.horizontalPosition !== undefined ? chart.horizontalPosition : 0;
+        const pageY: number = chart.verticalPosition !== undefined ? chart.verticalPosition : 0;
+        const x: number = chart.groupLeft !== 0 ? chart.groupLeft : pageX;
+        const y: number = chart.groupTop !== 0 ? chart.groupTop : pageY;
+        chart.groupLeft = x;
+        chart.groupTop = y;
+        chart.groupAbsolutePosition = { x, y };
+        chart.parentGroup = this;
+        this.childrenValue.push(chart);
+        this.childrenChanged();
+        this.updatePositionForGroupShapeAndChildShape();
+    }
+    // A picture joins the group as it is (its instance and image reference stay), at its group position.
+    private addPicture(picture: Picture): void {
+        if (this.encoding() === 'vml') {
+            throw new DocxError('content/invalid-shape', 'Cannot add a picture to a VML group shape');
+        }
+        this.ensureChildrenModeled();
+        if (this.childrenValue.indexOf(picture) >= 0) {
+            throw new DocxError('content/invalid-shape', 'The picture is already a child of this group shape');
+        }
+        if (picture.parentGroup !== undefined) {
+            (picture.parentGroup as GroupShape).removeChild(picture);
+        }
+        const para: Paragraph = this.getAnchoringParagraph();
+        if (para !== undefined) {
+            try {
+                para.removeFeatureRunItem(picture);
+            } catch (e) {
+                // The picture is not in the paragraph of the group.
+            }
+        }
+        const pageX: number = picture.horizontalPosition !== undefined ? picture.horizontalPosition : 0;
+        const pageY: number = picture.verticalPosition !== undefined ? picture.verticalPosition : 0;
+        const x: number = picture.groupLeft !== 0 ? picture.groupLeft : pageX;
+        const y: number = picture.groupTop !== 0 ? picture.groupTop : pageY;
+        picture.groupLeft = x;
+        picture.groupTop = y;
+        picture.groupAbsolutePosition = { x, y };
+        picture.parentGroup = this;
+        this.childrenValue.push(picture);
+        this.childrenChanged();
+        this.updatePositionForGroupShapeAndChildShape();
+    }
+    // The position of the child against the page-side origin of the group (.NET `ChildShape.HorizontalPosition`).
+    private childAbsolutePosition(child: GroupChild, groupX: number, groupY: number): { x: number; y: number; } {
+        if (child.groupAbsolutePosition !== undefined) {
+            return child.groupAbsolutePosition;
+        }
+        const width: number = this.width !== undefined ? this.width : 0;
+        const height: number = this.height !== undefined ? this.height : 0;
+        const scaleX: number = this.extentXValue !== 0 ? width / this.extentXValue : 1;
+        const scaleY: number = this.extentYValue !== 0 ? height / this.extentYValue : 1;
+        const offX: number = childOffset(child).x;
+        const offY: number = childOffset(child).y;
+        return { x: groupX + (offX - this.x) * scaleX, y: groupY + (offY - this.y) * scaleY };
+    }
+    /**
+     * Updates the group bounds from the children and the children offsets from the group (.NET
+     * `GroupShape.UpdatePositionForGroupShapeAndChildShape` / `CalculateGroupShapeBounds`).
+     *
+     * @returns {void} Nothing.
+     * @private
+     */
+    updatePositionForGroupShapeAndChildShape(): void {
+        const kids: ReadonlyArray<GroupChild> = this.children();
+        const groupX: number = this.horizontalPosition !== undefined ? this.horizontalPosition : 0;
+        const groupY: number = this.verticalPosition !== undefined ? this.verticalPosition : 0;
+        const positions: Array<{ x: number; y: number; }> = kids.map((c: GroupChild) => this.childAbsolutePosition(c, groupX, groupY));
+        let minX: number = 0;
+        let minY: number = 0;
+        let maxRight: number = 0;
+        let maxBottom: number = 0;
+        kids.forEach((c: GroupChild, i: number) => {
+            // eslint-disable-next-line security/detect-object-injection -- integer index of the forEach callback
+            const p: { x: number; y: number; } = positions[i];
+            const right: number = p.x + (c.width !== undefined ? c.width : 0);
+            const bottom: number = p.y + (c.height !== undefined ? c.height : 0);
+            if (i === 0 || p.x < minX) {
+                minX = p.x;
+            }
+            if (i === 0 || p.y < minY) {
+                minY = p.y;
+            }
+            if (i === 0 || right > maxRight) {
+                maxRight = right;
+            }
+            if (i === 0 || bottom > maxBottom) {
+                maxBottom = bottom;
+            }
+        });
+        this.horizontalPosition = minX;
+        this.verticalPosition = minY;
+        this.width = maxRight - minX;
+        this.height = maxBottom - minY;
+        this.extentXValue = maxRight - minX;
+        this.extentYValue = maxBottom - minY;
+        kids.forEach((c: GroupChild, i: number) => {
+            // eslint-disable-next-line security/detect-object-injection -- integer index of the forEach callback
+            const p: { x: number; y: number; } = positions[i];
+            c.groupAbsolutePosition = { x: p.x, y: p.y };
+            setChildOffset(c, p.x - minX, p.y - minY);
+        });
+    }
+    /**
+     * Ungroups the child shapes of the group shape: each child becomes a top-level shape positioned from the group
+     * transform, inserted into the paragraph at the index of the group, and the group is removed. Matches .NET
+     * `GroupShape.Ungroup`. A group that is not in a paragraph only returns the converted shapes.
+     *
+     * @returns {ReadonlyArray<GroupChild>} Returns the ungrouped shapes and pictures, in their original order.
+     * @throws DocxError `content/invalid-shape` when the group holds graphic frames (charts and other
+     *   frames), which have no typed child model yet.
+     * @public
+     */
+    unGroup(): ReadonlyArray<GroupChild> {
+        const kids: ReadonlyArray<GroupChild> = this.children();
+        if (this.hasForeignChildren()) {
+            throw new DocxError('content/invalid-shape', 'Ungroup is not supported for a group that contains pictures or graphic frames');
+        }
+        const groupX: number = this.horizontalPosition !== undefined ? this.horizontalPosition : 0;
+        const groupY: number = this.verticalPosition !== undefined ? this.verticalPosition : 0;
+        const width: number = this.width !== undefined ? this.width : 0;
+        const height: number = this.height !== undefined ? this.height : 0;
+        // .NET divides by the extent as is; a zero extent has no scale, so it is taken as 1 here.
+        const scaleX: number = this.extentXValue !== 0 ? width / this.extentXValue : 1;
+        const scaleY: number = this.extentYValue !== 0 ? height / this.extentYValue : 1;
+        const ungrouped: GroupChild[] = [];
+        for (const child of kids) {
+            if (isChartChild(child)) {
+                const posX: number = scaleX * child.groupLeft - scaleX * this.x + groupX;
+                const posY: number = scaleY * child.groupTop - scaleY * this.y + groupY;
+                ungrouped.push(this.convertChartToTopLevel(child, posX, posY, scaleX, scaleY));
+                continue;
+            }
+            if (child instanceof Picture) {
+                const posX: number = scaleX * child.groupLeft - scaleX * this.x + groupX;
+                const posY: number = scaleY * child.groupTop - scaleY * this.y + groupY;
+                ungrouped.push(this.convertPictureToTopLevel(child, posX, posY, scaleX, scaleY));
+                continue;
+            }
+            // .NET reads `ChildShape.X` / `Y` for every child, a nested group included (its child-space origin).
+            const posX: number = scaleX * child.x - scaleX * this.x + groupX;
+            const posY: number = scaleY * child.y - scaleY * this.y + groupY;
+            ungrouped.push(this.convertChildToTopLevel(child, posX, posY, scaleX, scaleY));
+        }
+        const para: Paragraph = this.getAnchoringParagraph();
+        if (para !== undefined) {
+            let at: number = para.items.toArray().findIndex((item: ParagraphItem) =>
+                item === (this as unknown) || (item as { value?: unknown }).value === this);
+            para.removeFeatureRunItem(this);
+            at = at < 0 ? para.items.toArray().length : at;
+            for (const item of ungrouped) {
+                para.items.insert(at, item);
+                at += 1;
+            }
+        }
+        return ungrouped;
+    }
+    // A chart child becomes an anchored, wrap-none chart of the paragraph at its place in the page.
+    private convertChartToTopLevel(
+        chart: DrawingShape & ChartGroupChild, posX: number, posY: number, scaleX: number, scaleY: number
+    ): DrawingShape {
+        chart.parentGroup = undefined;
+        chart.groupAbsolutePosition = undefined;
+        chart.width = (chart.width !== undefined ? chart.width : 0) * scaleX;
+        chart.height = (chart.height !== undefined ? chart.height : 0) * scaleY;
+        chart.wrapFormat.textWrappingStyle = TextWrappingStyle.None;
+        chart.horizontalOrigin = this.horizontalOrigin;
+        chart.verticalOrigin = this.verticalOrigin;
+        chart.horizontalPosition = posX;
+        chart.verticalPosition = posY;
+        return chart;
+    }
+    // A picture child becomes an anchored, wrap-none picture of the paragraph at its place in the page.
+    private convertPictureToTopLevel(picture: Picture, posX: number, posY: number, scaleX: number, scaleY: number): Picture {
+        picture.parentGroup = undefined;
+        picture.groupAbsolutePosition = undefined;
+        picture.width = picture.width * scaleX;
+        picture.height = picture.height * scaleY;
+        picture.placement = PicturePlacement.Anchored;
+        picture.textWrappingStyle = TextWrappingStyle.None;
+        picture.horizontalOrigin = this.horizontalOrigin;
+        picture.verticalOrigin = this.verticalOrigin;
+        picture.horizontalPosition = posX;
+        picture.verticalPosition = posY;
+        return picture;
+    }
+    private hasForeignChildren(): boolean {
+        return this.encoding() !== 'vml' && this.foreignChildCount() > 0;
+    }
+    // .NET `ConvertChildShapeToShape` / `ConvertChildGroupShapeToGroupShape`.
+    private convertChildToTopLevel(child: DrawingShape, posX: number, posY: number, scaleX: number, scaleY: number): DrawingShape {
+        const widthPt: number = (child.width !== undefined ? child.width : 0) * scaleX;
+        const heightPt: number = (child.height !== undefined ? child.height : 0) * scaleY;
+        const nestedEl: OpenXmlElement = child.toOpenXml();
+        const docPrId: number = child.shapeID > 0 ? child.shapeID : this.allocateNestedDocPrId();
+        const widthEmu: Emus = pointToEmus(widthPt > 0 ? widthPt : 1);
+        const heightEmu: Emus = pointToEmus(heightPt > 0 ? heightPt : 1);
+        const name: string = child.name !== undefined ? child.name : (child instanceof GroupShape ? 'Group' : 'Shape');
+        // .NET `(int)childShape.Rotation`.
+        const rotation: number = Math.trunc(child.rotation);
+        const horizontalPositionEmu: Emus = pointToCoordinateEmus(posX);
+        const verticalPositionEmu: Emus = pointToCoordinateEmus(posY);
+        if (child instanceof GroupShape) {
+            const groupHost: OpenXmlElement = encodeAuthoredGroup(encodeGroupInput({
+                placement: 'anchor',
+                widthEmu,
+                heightEmu,
+                docPrId,
+                name,
+                title: child.title,
+                description: child.alternativeText,
+                rotation,
+                flipHorizontal: child.flipHorizontal,
+                flipVertical: child.flipVertical,
+                lockAspectRatio: child.lockAspectRatio,
+                wrapping: TextWrappingStyle.None,
+                behindDocument: false,
+                horizontalOrigin: this.horizontalOrigin,
+                verticalOrigin: this.verticalOrigin,
+                horizontalPositionEmu,
+                verticalPositionEmu,
+                horizontalModeled: true,
+                verticalModeled: true,
+                allowOverlap: true,
+                layoutDirty: true,
+                children: child.nestedChildElementsInOrder()
+            }));
+            const group: GroupShape = createDrawingShape('drawingml', groupHost) as GroupShape;
+            group.x = child.x;
+            group.y = child.y;
+            group.extentXValue = child.extentXValue;
+            group.extentYValue = child.extentYValue;
+            return group;
+        }
+        const geometry: string = child.presetGeometryToken !== undefined ? child.presetGeometryToken : 'rect';
+        const shapeHost: OpenXmlElement = encodeAuthoredDrawingShape(encodeDrawingShapeInput({
+            placement: 'anchor',
+            widthEmu,
+            heightEmu,
+            presetGeometry: geometry,
+            docPrId,
+            name,
+            title: child.title,
+            description: child.alternativeText,
+            rotation,
+            flipHorizontal: child.flipHorizontal,
+            flipVertical: child.flipVertical,
+            lockAspectRatio: child.lockAspectRatio,
+            wrapping: TextWrappingStyle.None,
+            behindDocument: false,
+            horizontalOrigin: this.horizontalOrigin,
+            verticalOrigin: this.verticalOrigin,
+            horizontalPositionEmu,
+            verticalPositionEmu,
+            horizontalModeled: true,
+            verticalModeled: true,
+            allowOverlap: true,
+            preservedHost: nestedEl,
+            layoutDirty: true
+        }));
+        return createDrawingShape('drawingml', shapeHost);
     }
     /**
      * Append a nested preset-geometry {@link Shape} under this group.
@@ -3603,6 +6397,15 @@ export class GroupShape extends Shape {
         throw new DocxError('content/invalid-shape', 'Text frame is not supported on GroupShape');
     }
     /**
+     * A group never has a text body of its own, even when a nested child is a text box.
+     *
+     * @returns {boolean} Always false.
+     * @private
+     */
+    isTextBox(): boolean {
+        return false;
+    }
+    /**
      *  @private
      *
      * @returns {void} Nothing is returned.
@@ -3612,6 +6415,26 @@ export class GroupShape extends Shape {
     }
 }
 
+/**
+ * Turns a public `WordDocument` constructor argument into the init of a new drawing; encodings and inits pass
+ * through unchanged.
+ *
+ * @param {DrawingEncoding | DrawingShapeInit | WordDocument} argument - The constructor argument.
+ * @param {string} kind - The kind of drawing to create for a document.
+ * @returns {DrawingEncoding | DrawingShapeInit} The encoding or init for the base constructor.
+ * @private
+ */
+function resolveConstructorArgument(
+    argument: DrawingEncoding | DrawingShapeInit | WordDocument, kind: 'shape' | 'textBox' | 'group'
+): DrawingEncoding | DrawingShapeInit {
+    if (typeof argument === 'string') {
+        return argument;
+    }
+    if (isDocumentArgument(argument)) {
+        return createInitForDocument(requireDocument(argument), kind);
+    }
+    return requireDocument(argument) as unknown as DrawingShapeInit;
+}
 /**
  * Construct {@link Shape} or {@link GroupShape} from a residual host element.
  * Nested `wps:wsp` / `wpg:grpSp` residuals and top-level dual-AC trees are
@@ -3631,7 +6454,7 @@ export function createDrawingShape(encoding: DrawingEncoding, element: OpenXmlEl
         if (element.localName === 'grpSp') {
             return new GroupShape(encoding, element);
         }
-        return new Shape(encoding, element);
+        return findTxbxElement(element) !== undefined ? new TextBox(encoding, element) : new Shape(encoding, element);
     }
     const drawing: OpenXmlElement = ((ts331 = preferredDrawingElement(element)), ts331 != null ? ts331 : (isWml(element, 'drawing') ? element : undefined));
     if (drawing !== undefined) {
@@ -3642,7 +6465,7 @@ export function createDrawingShape(encoding: DrawingEncoding, element: OpenXmlEl
     }
     // Unknown / picture-declined / bare fragments still surface as Shape leaves so
     // residual pass-through and identity APIs remain available.
-    return new Shape(encoding, element);
+    return findTxbxElement(element) !== undefined ? new TextBox(encoding, element) : new Shape(encoding, element);
 }
 /**
  * Construct {@link Shape} or {@link GroupShape} from an authored / modeled init.
@@ -3664,7 +6487,7 @@ export function createDrawingShapeFromInit(init: DrawingShapeInit): DrawingShape
         if (init.residual.localName === 'grpSp') {
             return new GroupShape(init);
         }
-        return new Shape(init);
+        return findTxbxElement(init.residual) !== undefined ? new TextBox(init) : new Shape(init);
     }
     const drawing: OpenXmlElement = ((ts332 = preferredDrawingElement(init.residual)), ts332 != null ? ts332 : (isWml(init.residual, 'drawing') ? init.residual : undefined));
     if (drawing !== undefined) {
@@ -3673,7 +6496,7 @@ export function createDrawingShapeFromInit(init: DrawingShapeInit): DrawingShape
             return new GroupShape(init);
         }
     }
-    return new Shape(init);
+    return findTxbxElement(init.residual) !== undefined ? new TextBox(init) : new Shape(init);
 }
 /**
  * Type guard for leaf {@link Shape} instances (not group/canvas hosts).

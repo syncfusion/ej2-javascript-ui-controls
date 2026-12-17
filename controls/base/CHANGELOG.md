@@ -36,7 +36,7 @@
 
 #### Bug Fixes
 
-- The issue where "the iframe srcdoc attribute was not being sanitized" has been resolved.
+- The issue where `the iframe srcdoc attribute was not being sanitized` has been resolved.
 
 ## 32.1.19 (2025-12-16)
 

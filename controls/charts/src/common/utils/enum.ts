@@ -62,11 +62,6 @@ export type Position =
     'Bottom';
 
 /**
- * Defines the pointer shape for relocated data labels. They are:
- * * None - Displays the relocated label without a pointer.
- * * Arrow - Displays an arrow pointer between the connector line and the relocated label.
- */
-/**
  * Defines the action to take when a data label overlaps a series element (line, area, column, bar, etc.).
  * They are:
  * * None - Shows all the data labels, even when they overlap a series element.
@@ -78,6 +73,11 @@ export type SeriesOverlapAction =
     /** Hides the data label when it overlaps any series element. */
     'Hide';
 
+/**
+ * Defines the pointer shape for relocated data labels. They are:
+ * * None - Displays the relocated label without a pointer.
+ * * Arrow - Displays an arrow pointer between the connector line and the relocated label.
+ */
 export type RelocatePointerShape =
     /** Displays the relocated label without a pointer. */
     'None' |
@@ -486,6 +486,74 @@ export type IntervalType =
     'Minutes' |
     /** Define the interval of the axis in seconds. */
     'Seconds';
+
+/**
+ * Defines the approximation used to combine the raw points of a group in the stock chart data grouping.
+ */
+export type DataGroupingApproximation =
+    /** Average of the valid values. */
+    'Average' |
+    /** Sum of the valid values. */
+    'Sum' |
+    /** First valid value. */
+    'Open' |
+    /** Highest valid value. */
+    'High' |
+    /** Lowest valid value. */
+    'Low' |
+    /** Last valid value. */
+    'Close' |
+    /** Open, high, low and close of the group. */
+    'Ohlc' |
+    /** High and low of the group. */
+    'Hilo';
+
+/**
+ * Defines the time units that can be used by the stock chart data grouping.
+ */
+export type DataGroupingIntervalType =
+    /** Group in milliseconds. */
+    'Milliseconds' |
+    /** Group in seconds. */
+    'Seconds' |
+    /** Group in minutes. */
+    'Minutes' |
+    /** Group in hours. */
+    'Hours' |
+    /** Group in days. */
+    'Days' |
+    /** Group in weeks (weeks start on Sunday). */
+    'Weeks' |
+    /** Group in calendar months. */
+    'Months' |
+    /** Group in calendar years. */
+    'Years';
+
+/**
+ * Defines the X-position of a grouped point.
+ */
+export type DataGroupingAnchor =
+    /** Group start boundary. */
+    'Start' |
+    /** Midpoint of the group. */
+    'Middle' |
+    /** Group end boundary. */
+    'End';
+
+/**
+ * Defines the X-position of the first or last grouped point of the complete data set.
+ */
+export type DataGroupingBoundaryAnchor =
+    /** Group start boundary. */
+    'Start' |
+    /** Midpoint of the group. */
+    'Middle' |
+    /** Group end boundary. */
+    'End' |
+    /** First actual X value of the group. */
+    'FirstPoint' |
+    /** Last actual X value of the group. */
+    'LastPoint';
 
 /**
  * Defines Orientation of axis. They are

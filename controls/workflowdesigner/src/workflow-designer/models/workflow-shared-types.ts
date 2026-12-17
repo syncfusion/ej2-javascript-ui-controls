@@ -85,10 +85,8 @@ export type WorkflowConditionLogicType = WorkflowConditionLogic;
 
 /**
  * A declared output field for steps that produce structured output.
- *
- * @private
  */
-export interface WorkflowOutputFieldModel {
+export interface WorkflowOutputField {
     /** Field name. */
     name: string;
 
@@ -101,10 +99,8 @@ export interface WorkflowOutputFieldModel {
 
 /**
  * A key-value pair used by API Request and Notify steps.
- *
- * @private
  */
-export interface KeyValue {
+export interface WorkflowKeyValue {
     /** Key name. */
     key: string;
 

@@ -1,20 +1,46 @@
-import { PdfViewer, LineTool } from '../index';
+import { PdfViewer, LineTool, RGBA, CommentFilterSettings, IAnnotationItem, IPageAnnotations, IInkAnnotation, IShapeAnnotation, MeasurementScaleRatio, IMeasureShapeAnnotation, IAppearanceCacheEntry } from '../index';
 import { PdfAnnotationBaseModel, PdfBoundsModel, PdfFormFieldBaseModel } from './pdf-annotation-model';
 import { ZOrderPageTable, PdfAnnotationBase, PdfFormFieldBase } from './pdf-annotation';
-import { SvgRenderer, Canvas, refreshDiagramElements, DrawingRenderer, Size, transformPointByMatrix, RotateTransform, TextElement, randomId, createMeasureElements, PathElement, DrawingElement, Container, Rect, PointModel, Point, Matrix, identityMatrix, rotateMatrix, getDiagramElement, ThumbsConstraints, BaseAttributes, RectAttributes, CircleAttributes, IElement, scaleMatrix, cornersPointsBeforeRotation, Corners, SelectorConstraints, LineAttributes, ImageElement, TextAlign } from './../ej2-drawings/index';
+import { SvgRenderer, Canvas, refreshDiagramElements, DrawingRenderer, Size, transformPointByMatrix, RotateTransform, TextElement, randomId, createMeasureElements, PathElement, DrawingElement, Container, Rect, PointModel, Point, Matrix, identityMatrix, rotateMatrix, getDiagramElement, ThumbsConstraints, BaseAttributes, RectAttributes, CircleAttributes, IElement, scaleMatrix, cornersPointsBeforeRotation, Corners, SelectorConstraints, LineAttributes, ImageElement, TextAlign, TextStyleModel } from './../ej2-drawings/index';
 import { Selector } from './selector';
 import { SelectorModel } from './selector-model';
 import { isLineShapes, setElementStype, findPointsLength, getBaseShapeAttributes, isLeader, Leader, cloneObject, updateColorWithOpacity } from './drawing-util';
-import { getConnectorPoints, updateSegmentElement, getSegmentElement, updateDecoratorElement, getDecoratorElement, clipDecorators, initDistanceLabel, initLeaders, initLeader, getPolygonPath, initPerimeterLabel } from './connector-util';
+import { getConnectorPoints, updateSegmentElement, getSegmentElement, updateDecoratorElement, getDecoratorElement, clipDecorators, initDistanceLabel, initLeaders, initLeader, getPolygonPath, getPolylinePath, initPerimeterLabel } from './connector-util';
 import { isNullOrUndefined, isBlazor, Browser } from '@syncfusion/ej2-base';
 import { buildFilterPredicates } from '../annotation/comment-filter-predicates';
 import { AnnotationResizerLocation, AnnotationSelectorSettingsModel } from '../index';
 import { DiagramHtmlElement } from './html-element';
 import { IFormField, IFormFieldBound } from '../form-designer';
-import { FormFieldModel } from '../pdfviewer-model';
-import { BarcodeSymbology, BarcodeValueFormat, FontStyle, FormFieldType, ISize, Pdf417ErrorCorrectionLevel, QRErrorCorrectionLevel } from '../base';
+import { AnnotationSettingsModel, FormFieldModel, HandWrittenSignatureSettingsModel } from '../pdfviewer-model';
+import { AllowedInteraction, BarcodeSymbology, BarcodeValueFormat, FontStyle, FormFieldType, ISize, Pdf417ErrorCorrectionLevel, QRErrorCorrectionLevel, SignatureType, EditAction } from '../base/index';
 import { CalloutDrawingTool } from './tools';
 import { AnnotationStatus } from '../base/pdfviewer-utlis';
+
+/**
+ * The image caches the viewer keeps on `window` for stamp and signature
+ * appearances, keyed by the drawing element id.
+ *
+ * @hidden
+ */
+interface IPdfViewerImageCacheWindow extends Window {
+    customStampCollection?: Map<string, HTMLImageElement>;
+    signatureCollection?: Map<string, HTMLImageElement>;
+    signatures?: Map<string, HTMLImageElement>;
+}
+
+/**
+ * A name table entry (`PdfAnnotationBase` / `PdfFormFieldBase`) is an ej2
+ * `ChildProperty`; its `properties` member is the raw value store the
+ * renderer reads the image source from (`data` of a stamp or signature
+ * annotation, `value` of a signature form field). `id` is shared with the
+ * annotation and form field models.
+ *
+ * @hidden
+ */
+interface INameTableEntryStore {
+    id?: string;
+    properties?: { data?: string; value?: string };
+}
 
 /**
  * Renderer module is used to render basic diagram elements
@@ -60,7 +86,7 @@ export class Drawing {
      * @returns {void}
      */
     public renderLabels(viewer: PdfViewer): void {
-        const annotations: PdfAnnotationBaseModel[] = viewer.annotations;
+        const annotations: PdfAnnotationBaseModel[] = viewer.annotationObjects;
         if (annotations) {
             for (let i: number = 0; i < annotations.length; i++) {
                 const annotation: PdfAnnotationBaseModel = annotations[parseInt(i.toString(), 10)];
@@ -162,7 +188,7 @@ export class Drawing {
         if ((obj as PdfAnnotationBaseModel | PdfFormFieldBaseModel).wrapper === null) {
             //Init default wrapper
         }
-        (this.pdfViewer.nameTable as any)[(obj as PdfAnnotationBaseModel | PdfFormFieldBaseModel).id] = obj;
+        this.pdfViewer.nameTable[(obj as PdfAnnotationBaseModel | PdfFormFieldBaseModel).id] = obj;
         if ((obj as PdfAnnotationBaseModel).shapeAnnotationType === 'Stamp' && ((obj as PdfAnnotationBaseModel).annotationAddMode === 'Existing Annotation' ||
             (obj as PdfAnnotationBaseModel).annotationAddMode === 'Imported Annotation') && obj.id !== 'diagram_helper'
             && !this.isPasted && !isNullOrUndefined(this.pdfViewer.annotationModule) && !this.pdfViewer.annotationModule.isUndoRedoAction) {
@@ -170,7 +196,7 @@ export class Drawing {
                 bounds: {
                     width: obj.bounds.width,
                     height: obj.bounds.height
-                } as any
+                }
             } as PdfAnnotationBaseModel);
         }
         //Add some methodologies to add the children of group to name table
@@ -185,7 +211,7 @@ export class Drawing {
     public initNode(obj: PdfAnnotationBaseModel | PdfFormFieldBaseModel): void {
         if (!isNullOrUndefined(this.pdfViewer.annotationModule) && this.pdfViewer.annotationModule.isUndoRedoAction && (obj as PdfAnnotationBaseModel).shapeAnnotationType === 'Stamp') {
             const id: string = obj.id;
-            const stampObject: any = (this.pdfViewer.nameTable as any)[`${id}`].wrapper.children;
+            const stampObject: DrawingElement[] = this.pdfViewer.nameTable[`${id}`].wrapper.children;
             this.stampPreviousSize = JSON.parse(JSON.stringify(stampObject));
             this.stampPreviousWidth = !isNullOrUndefined(obj.wrapper.actualSize) && !isNullOrUndefined(obj.wrapper.actualSize.width) ?
                 obj.wrapper.actualSize.width : null;
@@ -235,7 +261,7 @@ export class Drawing {
             for (let i: number = 0; i < container.children.length; i++) {
                 const child: DrawingElement = container.children[parseInt(i.toString(), 10)];
                 if (child.id.includes('srcDec') || child.id.includes('tarDec')) {
-                    if (!((obj as PdfAnnotationBaseModel).sourceDecoraterShapes === 'Butt' || (obj as any).taregetDecoraterShapes === 'Butt')) {
+                    if (!((obj as PdfAnnotationBaseModel).sourceDecoraterShapes === 'Butt' || (obj as PdfAnnotationBaseModel).taregetDecoraterShapes === 'Butt')) {
                         child.width = 12 * (obj as PdfAnnotationBaseModel).thickness;
                     }
                     child.height = 12 * (obj as PdfAnnotationBaseModel).thickness;
@@ -279,6 +305,61 @@ export class Drawing {
     }
 
     /**
+     * Rebuilds only the callout leader container from current vertex points.
+     * Used after a cross-page drop so the destination page paints the line and
+     * arrow without re-initialising the text box (which would stack children).
+     *
+     * @private
+     * @param {PdfAnnotationBaseModel} obj - Callout annotation.
+     * @returns {void}
+     */
+    public rebuildCalloutLines(obj: PdfAnnotationBaseModel): void {
+        if (!obj || obj.shapeAnnotationType !== 'FreeText' || !obj.calloutLines || obj.calloutLines.length === 0) {
+            return;
+        }
+        obj.calloutLinesWrapper = undefined;
+        const container: Container = new Canvas();
+        let segment: PathElement = new PathElement();
+        segment.id = obj.id + '_path';
+        segment = getSegmentElement(obj, segment, container);
+        let points: PointModel[] = getConnectorPoints(obj);
+        points = clipDecorators(obj, points);
+        const bounds: Rect = Rect.toBounds(points);
+        container.width = bounds.width;
+        container.height = bounds.height;
+        container.offsetX = bounds.x + container.pivot.x * bounds.width;
+        container.offsetY = bounds.y + container.pivot.y * bounds.height;
+        const anglePoints: PointModel[] = obj.vertexPoints as PointModel[];
+        const srcDecorator: PathElement = getDecoratorElement(obj, points[0], anglePoints[1], true);
+        srcDecorator.id = obj.id + '_srcDec';
+        segment.style['fill'] = 'transparent';
+        container.style.strokeColor = 'transparent';
+        container.style.fill = 'transparent';
+        container.style.strokeWidth = 0;
+        container.children = [];
+        setElementStype(obj, segment);
+        container.children.push(segment);
+        container.children.push(srcDecorator);
+        for (let i: number = 0; i < container.children.length; i++) {
+            const child: DrawingElement = container.children[parseInt(i.toString(), 10)];
+            if (child.id.indexOf('srcDec') !== -1 || child.id.indexOf('tarDec') !== -1) {
+                if (!(obj.sourceDecoraterShapes === 'Butt' || (obj as any).taregetDecoraterShapes === 'Butt')) {
+                    child.width = 12 * obj.thickness;
+                }
+                child.height = 12 * obj.thickness;
+            }
+        }
+        container.id = obj.id;
+        container.offsetX = segment.offsetX;
+        container.offsetY = segment.offsetY;
+        container.width = segment.width;
+        container.height = segment.height;
+        container.measure(new Size(container.width, container.height));
+        container.arrange(container.desiredSize);
+        obj.calloutLinesWrapper = container;
+    }
+
+    /**
      * Allows to initialize the UI of a node
      */
     /**
@@ -293,7 +374,8 @@ export class Drawing {
         let pathContent: PathElement;
         let basicElement: DrawingElement;
         const isStamp: boolean = false;
-        const annotationSettings: any = this.pdfViewer.annotationModule ? this.pdfViewer.annotationModule.findAnnotationSettings(obj) : {};
+        const annotationSettings: AnnotationSettingsModel = this.pdfViewer.annotationModule ?
+            this.pdfViewer.annotationModule.findAnnotationSettings(obj) : {};
         let annotationMaxHeight: number = 0;
         let annotationMaxWidth: number = 0;
         let annotationMinHeight: number = 0;
@@ -442,13 +524,20 @@ export class Drawing {
             content = pathContent;
             canvas.children.push(content);
             break;
+        case 'Polyline':
+            pathContent = new PathElement();
+            pathContent.data = getPolylinePath(obj.vertexPoints);
+            content = pathContent;
+            canvas.children.push(content);
+            break;
         case 'Stamp': {
             isStamp = true;
             this.isDynamicStamps = true;
-            let copiedObject: any;
+            let copiedObject: PdfAnnotationBaseModel;
             if (this.isPasted) {
-                const id: string = (this.pdfViewer.clipboardData.clipObject as any)[0].id;
-                copiedObject = (this.pdfViewer.nameTable as any)[`${id}`];
+                const clippedObjects: PdfAnnotationBaseModel[] = this.pdfViewer.clipboardData.clipObject as PdfAnnotationBaseModel[];
+                const id: string = clippedObjects[0].id;
+                copiedObject = this.pdfViewer.nameTable[`${id}`] as PdfAnnotationBaseModel;
             }
             if (obj.isDynamicStamp) {
                 canvas.horizontalAlignment = 'Left';
@@ -498,11 +587,11 @@ export class Drawing {
                     textele.margin.left = (targetWidth - metrics.width) / 2;
                 }
                 if (this.isPasted) {
-                    textele.style.fontSize = copiedObject.wrapper.children[1].style.fontSize;
+                    textele.style.fontSize = (copiedObject.wrapper.children[1].style as {fontSize?: number}).fontSize;
                     textele.margin.left = copiedObject.wrapper.children[1].margin.left;
                 }
                 if (!isNullOrUndefined(this.pdfViewer.annotationModule) && this.pdfViewer.annotationModule.isUndoRedoAction) {
-                    textele.style.fontSize = (this.stampPreviousSize[1].style as any).fontSize;
+                    textele.style.fontSize = (this.stampPreviousSize[1].style as {fontSize?: number}).fontSize;
                 }
                 if (obj.id !== 'diagram_helper') {
                     canvas.children.push(textele);
@@ -565,14 +654,14 @@ export class Drawing {
                     }
                 }
                 if (this.isPasted) {
-                    textele1.style.fontSize = copiedObject.wrapper.children[2].style.fontSize;
+                    textele1.style.fontSize = (copiedObject.wrapper.children[2].style as {fontSize?: number}).fontSize;
                     textele1.margin.left = copiedObject.wrapper.children[2].margin.left;
                     textele1.margin.top = copiedObject.wrapper.children[2].margin.top;
                     content.width = this.stampOriginalWidth;
                     content.height = this.stampOriginalHeight;
                 }
                 else if (!isNullOrUndefined(this.pdfViewer.annotationModule) && this.pdfViewer.annotationModule.isUndoRedoAction) {
-                    textele1.style.fontSize = (this.stampPreviousSize[2].style as any).fontSize;
+                    textele1.style.fontSize = (this.stampPreviousSize[2].style as {fontSize?: number}).fontSize;
                     content.width = this.stampPreviousWidth;
                     content.height = this.stampPerviousHeight;
                 }
@@ -609,7 +698,7 @@ export class Drawing {
                         pathContent1.height = annotationMaxHeight;
                         obj.bounds.height = annotationMaxHeight;
                     }
-                    const content1: any = pathContent1;
+                    const content1: PathElement = pathContent1;
                     pathContent1.style.fill = obj.fillColor;
                     pathContent1.style.strokeColor = obj.strokeColor;
                     pathContent1.style.opacity = obj.opacity;
@@ -663,7 +752,7 @@ export class Drawing {
                         textele1.margin.top = (targetHeight - metrics.height) / 2;
                     }
                     if (this.isPasted) {
-                        textele1.style.fontSize = copiedObject.wrapper.children[1].style.fontSize;
+                        textele1.style.fontSize = (copiedObject.wrapper.children[1].style as {fontSize?: number}).fontSize;
                         textele1.margin.left = copiedObject.wrapper.children[1].margin.left;
                         // Preserve original top margin on paste to keep alignment consistent
                         textele1.margin.top = copiedObject.wrapper.children[1].margin.top;
@@ -673,7 +762,7 @@ export class Drawing {
                         content.height = this.stampOriginalHeight;
                     }
                     else if (!isNullOrUndefined(this.pdfViewer.annotationModule) && this.pdfViewer.annotationModule.isUndoRedoAction) {
-                        textele1.style.fontSize = (this.stampPreviousSize[1].style as any).fontSize;
+                        textele1.style.fontSize = (this.stampPreviousSize[1].style as {fontSize?: number}).fontSize;
                         textele1.margin.top = this.stampPreviousSize[1].margin.top -
                             (this.stampPreviousSize[1].margin.top * 0.5);
                         textele1.margin.left = this.stampPreviousSize[1].margin.left;
@@ -828,7 +917,7 @@ export class Drawing {
             content.borderStyle = obj.borderStyle;
             content.cloudIntensity = obj.cloudIntensity;
             canvas.children.push(content);
-            let freeTextEle: any = this.textElement(obj);
+            let freeTextEle: TextElement = this.textElement(obj);
             freeTextEle = new TextElement();
             freeTextEle.style.fontFamily = obj.fontFamily;
             freeTextEle.style.fontSize = obj.fontSize;
@@ -1064,7 +1153,8 @@ export class Drawing {
         container.offsetX = bounds.x + container.pivot.x * bounds.width;
         container.offsetY = bounds.y + container.pivot.y * bounds.height;
         const anglePoints: PointModel[] = obj.vertexPoints as PointModel[];
-        if (obj.shapeAnnotationType === 'Line' || obj.shapeAnnotationType === 'LineWidthArrowHead' || obj.shapeAnnotationType === 'Distance') {
+        if (obj.shapeAnnotationType === 'Line' || obj.shapeAnnotationType === 'LineWidthArrowHead' ||
+            obj.shapeAnnotationType === 'Distance' || obj.shapeAnnotationType === 'Polyline') {
             srcDecorator = getDecoratorElement(obj, points[0], anglePoints[1], true);
             targetDecorator = getDecoratorElement(obj, points[points.length - 1], anglePoints[anglePoints.length - 2], false);
         }
@@ -1072,6 +1162,9 @@ export class Drawing {
         targetDecorator.id = obj.id + '_tarDec';
         if (obj.shapeAnnotationType === 'Polygon') {
             segment.data = getPolygonPath(obj.vertexPoints);
+        }
+        if (obj.shapeAnnotationType === 'Polyline') {
+            segment.data = getPolylinePath(obj.vertexPoints);
         }
         segment.style['fill'] = 'transparent';
         container.style.strokeColor = 'transparent';
@@ -1094,9 +1187,9 @@ export class Drawing {
         }
         container.children.push(srcDecorator);
         container.children.push(targetDecorator);
-        if (obj.shapeAnnotationType === 'LineWidthArrowHead') {
+        if (obj.shapeAnnotationType === 'LineWidthArrowHead' || obj.shapeAnnotationType === 'Polyline') {
             for (let i: number = 0; i < container.children.length; i++) {
-                const child: any = container.children[parseInt(i.toString(), 10)];
+                const child: DrawingElement = container.children[parseInt(i.toString(), 10)];
                 if (child.id.includes('srcDec') || child.id.includes('tarDec')) {
                     if (!(obj.sourceDecoraterShapes === 'Butt' || obj.taregetDecoraterShapes === 'Butt')) {
                         child.width = 12 * obj.thickness;
@@ -1130,7 +1223,7 @@ export class Drawing {
         } else {
             obj = new PdfAnnotationBase(this.pdfViewer, 'annotations', obj as PdfAnnotationBase, true);
             obj = this.initObject(obj) as PdfAnnotationBaseModel;
-            this.pdfViewer.annotations.push(obj);
+            this.pdfViewer.annotationObjects.push(obj);
         }
         this.pdfViewer.enableServerDataBinding(allowServerDataBind, true);
         return obj;
@@ -1145,10 +1238,10 @@ export class Drawing {
         const allowServerDataBind: boolean = this.pdfViewer.allowServerDataBinding;
         this.pdfViewer.enableServerDataBinding(false);
         const index: number = obj.pageIndex;
-        for (let i: number = 0; i < this.pdfViewer.annotations.length; i++) {
-            const annotation: PdfAnnotationBaseModel = this.pdfViewer.annotations[parseInt(i.toString(), 10)];
+        for (let i: number = 0; i < this.pdfViewer.annotationObjects.length; i++) {
+            const annotation: PdfAnnotationBaseModel = this.pdfViewer.annotationObjects[parseInt(i.toString(), 10)];
             if ((annotation.id && (annotation.id === obj.id || annotation.id.split('_')[0] === obj.id)) || (annotation.wrapper && annotation.wrapper.id === obj.id)) {
-                this.pdfViewer.annotations.splice(i, 1);
+                this.pdfViewer.annotationObjects.splice(i, 1);
                 const objects: (PdfAnnotationBaseModel)[] = this.getPageObjects(obj.pageIndex);
                 for (let j: number = 0; j < objects.length; j++) {
                     if (objects[parseInt(j.toString(), 10)].id === obj.id) {
@@ -1207,21 +1300,21 @@ export class Drawing {
             }
             const field: IFormField = {
                 // eslint-disable-next-line
-                name: (obj as any).name, id: (obj as any).id, value: (obj as any).value, fontFamily: obj.fontFamily, fontSize: obj.fontSize, fontStyle: (obj as any).fontStyle,
+                name: (obj as PdfFormFieldBaseModel).name, id: (obj as PdfFormFieldBaseModel).id, value: (obj as PdfFormFieldBaseModel).value, fontFamily: obj.fontFamily, fontSize: obj.fontSize, fontStyle: (obj as PdfFormFieldBaseModel).fontStyle,
                 // eslint-disable-next-line
-                color: (obj as any).color, backgroundColor: (obj as any).backgroundColor, alignment: (obj as any).alignment, isReadonly: (obj as any).isReadonly, visibility: (obj as any).visibility,
+                color: (obj as PdfFormFieldBaseModel).color, backgroundColor: (obj as PdfFormFieldBaseModel).backgroundColor as RGBA, alignment: (obj as PdfFormFieldBaseModel).alignment, isReadonly: (obj as PdfFormFieldBaseModel).isReadonly, visibility: (obj as PdfFormFieldBaseModel).visibility,
                 // eslint-disable-next-line
-                maxLength: (obj as any).maxLength, isRequired: (obj as any).isRequired, isPrint: obj.isPrint, rotation: (obj as any).rotateAngle, tooltip: (obj as any).tooltip,
+                maxLength: (obj as PdfFormFieldBaseModel).maxLength, isRequired: (obj as PdfFormFieldBaseModel).isRequired, isPrint: obj.isPrint, rotation: (obj as PdfFormFieldBaseModel).rotateAngle, tooltip: (obj as PdfFormFieldBaseModel).tooltip,
                 // eslint-disable-next-line
-                options: (obj as any).options, isChecked: (obj as any).isChecked, isSelected: (obj as any).isSelected,
+                options: (obj as PdfFormFieldBaseModel).options, isChecked: (obj as PdfFormFieldBaseModel).isChecked, isSelected: (obj as PdfFormFieldBaseModel).isSelected,
                 // eslint-disable-next-line
-                customData: (obj as any).customData, lineBound: (obj as any).bounds,
+                customData: (obj as PdfFormFieldBaseModel).customData, lineBound: (obj as PdfFormFieldBaseModel).bounds as IFormFieldBound,
                 // eslint-disable-next-line
-                pageNumber: (obj as any).pageIndex, insertSpaces: (obj as any).insertSpaces,
+                pageNumber: (obj as PdfFormFieldBaseModel).pageIndex, insertSpaces: (obj as PdfFormFieldBaseModel).insertSpaces,
                 // eslint-disable-next-line
-                formFieldAnnotationType: (obj as any).formFieldAnnotationType,
+                formFieldAnnotationType: (obj as PdfFormFieldBaseModel).formFieldAnnotationType,
                 // eslint-disable-next-line
-                borderColor: (obj as any).borderColor, thickness: (obj as any).thickness, isTransparent: (obj as any).isTransparent
+                borderColor: (obj as PdfFormFieldBaseModel).borderColor as RGBA, thickness: (obj as PdfFormFieldBaseModel).thickness, isTransparent: (obj as PdfFormFieldBaseModel).isTransparent
             };
             if (!isNullOrUndefined(field) && field.id !== 'diagram_helper') {
                 this.pdfViewer.fireFormFieldRemoveEvent('formFieldRemove', field, obj.pageIndex);
@@ -1245,12 +1338,12 @@ export class Drawing {
      * Build the ImageElement used to paint an annotation from its cached PDF
      * appearance image.
      *
-     * @param {any} nameTableAnnot - The annotation entry from pdfViewer.nameTable
+     * @param {PdfAnnotationBaseModel} nameTableAnnot - The annotation entry from pdfViewer.nameTable
      * @param {DrawingElement} renderElement - The wrapper whose offset and pivot to mirror
      * @private
      * @returns {ImageElement} The image element to paint
      */
-    private buildAppearanceImageElement(nameTableAnnot: any, renderElement: DrawingElement): ImageElement {
+    private buildAppearanceImageElement(nameTableAnnot: PdfAnnotationBaseModel, renderElement: DrawingElement): ImageElement {
         const imageElement: ImageElement = new ImageElement();
         imageElement.style.fill = 'transparent';
         imageElement.style.strokeColor = 'transparent';
@@ -1273,7 +1366,6 @@ export class Drawing {
         imageElement.stretch = 'Stretch';
         return imageElement;
     }
-
     /**
      * Repaints the given annotation wrappers onto the given canvas WITHOUT
      * clearing the canvas first. Exposes the underlying
@@ -1328,23 +1420,24 @@ export class Drawing {
             }
             ctx.clearRect(0, 0, width, height);
             const objects: (PdfAnnotationBaseModel)[] = this.getPageObjects(pageIndex);
-            const uniqueObjects: any = objects.filter((obj: any, index: number, self: any) => {
-                if (obj.id.split('_')[0] === 'free') {
-                    return true;
-                }
-                else if (!isNullOrUndefined(this.pdfViewer.formDesignerModule)) {
-                    return index === self.findIndex((t: any) => t.id.split('_')[0] === obj.id.split('_')[0]);
-                }
-                return index === self.findIndex((t: any) => t.id === obj.id);
-            });
+            const uniqueObjects: PdfAnnotationBaseModel[] = objects.filter(
+                (obj: PdfAnnotationBaseModel, index: number, self: PdfAnnotationBaseModel[]) => {
+                    if (obj.id.split('_')[0] === 'free') {
+                        return true;
+                    }
+                    else if (!isNullOrUndefined(this.pdfViewer.formDesignerModule)) {
+                        return index === self.findIndex((t: PdfAnnotationBaseModel) => t.id.split('_')[0] === obj.id.split('_')[0]);
+                    }
+                    return index === self.findIndex((t: PdfAnnotationBaseModel) => t.id === obj.id);
+                });
             for (let i: number = 0; i < uniqueObjects.length; i++) {
-                let renderElement: DrawingElement;
-                const currentObject: any = uniqueObjects[parseInt(i.toString(), 10)];
+                let renderElement: Container;
+                const currentObject: PdfAnnotationBaseModel = uniqueObjects[parseInt(i.toString(), 10)];
 
                 // Check if comment filter is active and should skip rendering this annotation
                 if (!isNullOrUndefined(this.pdfViewer.annotationModule) &&
                     !isNullOrUndefined(this.pdfViewer.annotationModule.getCurrentFilterState)) {
-                    const filterState: any = this.pdfViewer.annotationModule.getCurrentFilterState();
+                    const filterState: CommentFilterSettings = this.pdfViewer.annotationModule.getCurrentFilterState();
                     if (filterState && filterState.applyToDocument) {
                         // Check if annotation was added while filter was active - bypass filter if so
                         if (!isNullOrUndefined(this.pdfViewer.annotationModule.isNewlyAddedAnnotation) &&
@@ -1352,9 +1445,10 @@ export class Drawing {
                             // New annotation - don't skip rendering
                         } else {
                             // Use pre-computed hidden annotation IDs for efficient filtering
-                            const hiddenIds: any = this.pdfViewer.annotationModule.getHiddenAnnotationIds();
+                            const hiddenIds: string[] = this.pdfViewer.annotationModule.getHiddenAnnotationIds();
                             const hiddenAnnotationIds: string[] = Array.isArray(hiddenIds) ? hiddenIds : [];
-                            const annotationIdentifier: any = (currentObject as any).annotationId || currentObject.annotName;
+                            const annotationIdentifier: string = (currentObject as IAnnotationItem).annotationId ||
+                            currentObject.annotName;
                             // Skip rendering if annotation is in the hidden IDs set
                             if (hiddenAnnotationIds.indexOf(annotationIdentifier) > -1) {
                                 continue;
@@ -1362,9 +1456,16 @@ export class Drawing {
                         }
                     }
                 }
+                if (!isNullOrUndefined(this.pdfViewer.layerViewModule)) {
+                    const hiddenAnnotationLayerIds: string[] = this.pdfViewer.layerViewModule.getHiddenAnnotationLayerIds();
+                    const annotationLayerIdentifier: string = (currentObject as IAnnotationItem).annotationId || currentObject.annotName;
+                    if (hiddenAnnotationLayerIds.indexOf(annotationLayerIdentifier) > -1) {
+                        continue;
+                    }
+                }
                 if (diagramLayer.id === this.pdfViewer.element.id + '_print_annotation_layer_' + pageIndex) {
                     if (currentObject.isPrint) {
-                        const printAnnot: any = (this.pdfViewer.nameTable as any)[currentObject.id];
+                        const printAnnot: PdfAnnotationBaseModel = this.pdfViewer.nameTable[currentObject.id];
                         renderElement = printAnnot.wrapper;
                         if (printAnnot.hasPdfAppearance && printAnnot.templateAppearanceImage && !printAnnot.isAppearanceStale) {
                             refreshDiagramElements(diagramLayer,
@@ -1376,16 +1477,17 @@ export class Drawing {
                         }
                     }
                 } else {
-                    renderElement = (this.pdfViewer.nameTable as any)[currentObject.id].wrapper;
+                    renderElement = this.pdfViewer.nameTable[currentObject.id].wrapper;
                     const uniqueObjectId: string = currentObject.id;
-                    const uniqueObject: any = (this.pdfViewer.nameTable as any)[`${uniqueObjectId}`];
-                    const appearanceKey: any = currentObject.templateAppearanceId || currentObject.annotName;
+                    const uniqueObject: PdfAnnotationBaseModel | PdfFormFieldBaseModel = this.pdfViewer.nameTable[`${uniqueObjectId}`];
+                    const uniqueObjectStore: INameTableEntryStore = uniqueObject;
+                    const appearanceKey: string = currentObject.templateAppearanceId || currentObject.annotName;
                     // eslint-disable-next-line security/detect-object-injection
-                    const cacheEntry: any = this.pdfViewer.annotationModule.appearanceCache[appearanceKey];
+                    const cacheEntry: IAppearanceCacheEntry = this.pdfViewer.annotationModule.appearanceCache[appearanceKey];
                     if (cacheEntry && cacheEntry.appearanceImage && !uniqueObject.templateAppearanceImage &&
                          !uniqueObject.isAppearanceStale) {
-                        uniqueObject.templateAppearanceImage = cacheEntry.appearanceImage;
-                        uniqueObject.templateAppearanceId = appearanceKey;
+                        uniqueObject.templateAppearanceImage = cacheEntry.appearanceImage as HTMLImageElement;
+                        (uniqueObject as PdfAnnotationBaseModel).templateAppearanceId = appearanceKey;
                         if (cacheEntry.hasAP || currentObject.hasPdfAppearance) {
                             uniqueObject.hasPdfAppearance = true;
                         }
@@ -1482,6 +1584,8 @@ export class Drawing {
                             }
                         }
                         if (blendCanvas) {
+                            blendCanvas.style.zIndex = '3';
+                            blendCanvas.style.pointerEvents = 'none';
                             targetCanvas = blendCanvas as HTMLCanvasElement;
                             if (annotationCanvas && isAnnotationLayer) {
                                 const annotationCtx: CanvasRenderingContext2D = (annotationCanvas as HTMLCanvasElement).getContext('2d');
@@ -1493,55 +1597,60 @@ export class Drawing {
                     }
                     if ((renderElement && this.shouldRefreshElement(uniqueObject)) ||
                         isNullOrUndefined(this.pdfViewer.formDesignerModule)) {
-                        if (!isNullOrUndefined(uniqueObject.properties.data) && uniqueObject.properties.data.includes('base64')) {
+                        if (!isNullOrUndefined(uniqueObjectStore.properties.data) && uniqueObjectStore.properties.data.includes('base64')) {
                             const image: HTMLImageElement = new Image();
-                            image.src = uniqueObject.properties.data;
-                            if ((<any>window).customStampCollection == null && (<any>window).customStampCollection === undefined) {
-                                (<any>window).customStampCollection = new Map();
+                            image.src = uniqueObjectStore.properties.data;
+                            const windowCollections: IPdfViewerImageCacheWindow = window;
+                            if (windowCollections.customStampCollection == null && windowCollections.customStampCollection === undefined) {
+                                windowCollections.customStampCollection = new Map();
                             }
-                            if ((<any>window).customStampCollection && !(<any>window).customStampCollection.get(renderElement.id)) {
-                                (<any>window).customStampCollection.set(renderElement.id, image);
+                            if (windowCollections.customStampCollection && !windowCollections.customStampCollection.get(renderElement.id)) {
+                                windowCollections.customStampCollection.set(renderElement.id, image);
                             }
                         }
-                        else if (!isNullOrUndefined(uniqueObject.properties.value) && uniqueObject.properties.value.includes('base64')) {
+                        else if (!isNullOrUndefined(uniqueObjectStore.properties.value) && uniqueObjectStore.properties.value.includes('base64')) {
                             const image: HTMLImageElement = new Image();
-                            image.src = uniqueObject.properties.value;
-                            if ((<any>window).signatureCollection == null && (<any>window).signatureCollection === undefined) {
-                                (<any>window).signatureCollection = new Map();
+                            image.src = uniqueObjectStore.properties.value;
+                            const windowCollections: IPdfViewerImageCacheWindow = window;
+                            if (windowCollections.signatures == null && windowCollections.signatures === undefined) {
+                                windowCollections.signatures = new Map();
                             }
-                            if ((<any>window).signatureCollection && !(<any>window).signatureCollection.get(renderElement.id)) {
-                                (<any>window).signatureCollection.set(renderElement.id, image);
-                            }
-                        }
-                        if (uniqueObject.shapeAnnotationType === 'Rectangle') {
-                            (renderElement as any).children[0].isRectangle = true;
-                        }
-                        if ((renderElement as any).children[1] instanceof TextElement) {
-                            (renderElement as any).children[1].isEJ2 = true;
-                        }
-                        if (uniqueObject.shapeAnnotationType === 'FreeText' && !uniqueObject.isSignatureText) {
-                            (renderElement as any).children[0].isEJ2 = true;
-                            (renderElement as any).children[1].isEJ2 = true;
-                            if ((uniqueObject as any).calloutLines && (uniqueObject as any).calloutLines.length > 0) {
-                                refreshDiagramElements(targetCanvas, [(uniqueObject as any).calloutLinesWrapper], this.renderer);
+                            if (windowCollections.signatures && !windowCollections.signatures.get(renderElement.id)) {
+                                windowCollections.signatures.set(renderElement.id, image);
                             }
                         }
-                        if (uniqueObject.shapeAnnotationType === 'Stamp') {
-                            if (!isNullOrUndefined((renderElement as any).children[0]) &&
-                                (renderElement as any).children[0] instanceof DrawingElement) {
-                                (renderElement as any).children[0].isEJ2 = true;
-                            }
-                            if (!isNullOrUndefined((renderElement as any).children[1]) &&
-                                (renderElement as any).children[0] instanceof TextElement) {
-                                (renderElement as any).children[1].isEJ2 = true;
-                            }
-                            if (!isNullOrUndefined((renderElement as any).children[2]) &&
-                                (renderElement as any).children[0] instanceof TextElement) {
-                                (renderElement as any).children[2].isEJ2 = true;
+                        if ((uniqueObject as PdfAnnotationBaseModel).shapeAnnotationType === 'Rectangle') {
+                            (renderElement.children[0] as DrawingElement & { isRectangle?: boolean }).isRectangle = true;
+                        }
+                        if (renderElement.children[1] instanceof TextElement) {
+                            renderElement.children[1].isEJ2 = true;
+                        }
+                        if ((uniqueObject as PdfAnnotationBaseModel).shapeAnnotationType === 'FreeText' && !(uniqueObject as PdfAnnotationBaseModel).isSignatureText) {
+                            renderElement.children[0].isEJ2 = true;
+                            renderElement.children[1].isEJ2 = true;
+                            if ((uniqueObject as PdfAnnotationBaseModel).calloutLines &&
+                                (uniqueObject as PdfAnnotationBaseModel).calloutLines.length > 0) {
+                                refreshDiagramElements(targetCanvas,
+                                                       [(uniqueObject as PdfAnnotationBaseModel).calloutLinesWrapper], this.renderer);
                             }
                         }
-                        if ((uniqueObject.shapeAnnotationType === 'FreeText' && !uniqueObject.isSignatureText) || uniqueObject.shapeAnnotationType === 'Stamp') {
-                            refreshDiagramElements(targetCanvas, [renderElement], this.renderer, null, uniqueObject.shapeAnnotationType);
+                        if ((uniqueObject as PdfAnnotationBaseModel).shapeAnnotationType === 'Stamp') {
+                            if (!isNullOrUndefined(renderElement.children[0]) &&
+                                renderElement.children[0] instanceof DrawingElement) {
+                                renderElement.children[0].isEJ2 = true;
+                            }
+                            if (!isNullOrUndefined(renderElement.children[1]) &&
+                                renderElement.children[0] instanceof TextElement) {
+                                renderElement.children[1].isEJ2 = true;
+                            }
+                            if (!isNullOrUndefined(renderElement.children[2]) &&
+                                renderElement.children[0] instanceof TextElement) {
+                                renderElement.children[2].isEJ2 = true;
+                            }
+                        }
+                        if (((uniqueObject as PdfAnnotationBaseModel).shapeAnnotationType === 'FreeText' && !(uniqueObject as PdfAnnotationBaseModel).isSignatureText) || (uniqueObject as PdfAnnotationBaseModel).shapeAnnotationType === 'Stamp') {
+                            refreshDiagramElements(targetCanvas, [renderElement], this.renderer, null,
+                                                   (uniqueObject as PdfAnnotationBaseModel).shapeAnnotationType);
                         } else {
                             refreshDiagramElements(targetCanvas, [renderElement], this.renderer);
                         }
@@ -1561,20 +1670,20 @@ export class Drawing {
         // touched, and the blend canvas is cleared once before the strokes.
     }
 
-    private shouldRefreshElement(uniqueObject: any): boolean {
-        const parentObject: any = (this.pdfViewer.nameTable as any)[uniqueObject.id.split('_')[0]];
+    private shouldRefreshElement(uniqueObject: PdfAnnotationBaseModel | PdfFormFieldBaseModel): boolean {
+        const parentObject: PdfFormFieldBaseModel = this.pdfViewer.nameTable[uniqueObject.id.split('_')[0]];
 
         return (
-            (!isNullOrUndefined(parentObject) && uniqueObject.visibility === 'visible') ||
-            (!isNullOrUndefined(uniqueObject.subject) && uniqueObject.annotName !== 'SignatureField' && isNullOrUndefined(uniqueObject.visibility)) ||
-            (uniqueObject.propName === 'annotations' &&
-                uniqueObject.shapeAnnotationType !== 'Path' &&
-                uniqueObject.shapeAnnotationType !== 'SignatureText' &&
-                uniqueObject.shapeAnnotationType !== 'SignatureImage') ||
-            (uniqueObject.shapeAnnotationType === 'SignatureImage' &&
-                uniqueObject.propName !== 'formFields') ||
-            (uniqueObject.shapeAnnotationType === 'SignatureText' &&
-                uniqueObject.propName !== 'formFields') || (isNullOrUndefined(parentObject) && uniqueObject.id === 'diagram_helper')
+            (!isNullOrUndefined(parentObject) && (uniqueObject as PdfFormFieldBaseModel).visibility === 'visible') ||
+            (!isNullOrUndefined((uniqueObject as PdfAnnotationBaseModel).subject) && (uniqueObject as PdfAnnotationBaseModel).annotName !== 'SignatureField' && isNullOrUndefined((uniqueObject as PdfFormFieldBaseModel).visibility)) ||
+            ((uniqueObject as {propName?: string}).propName === 'annotations' &&
+                (uniqueObject as PdfAnnotationBaseModel).shapeAnnotationType !== 'Path' &&
+                (uniqueObject as PdfAnnotationBaseModel).shapeAnnotationType !== 'SignatureText' &&
+                (uniqueObject as PdfAnnotationBaseModel).shapeAnnotationType !== 'SignatureImage') ||
+            ((uniqueObject as PdfAnnotationBaseModel).shapeAnnotationType === 'SignatureImage' &&
+                (uniqueObject as {propName?: string}).propName !== 'formFields') ||
+            ((uniqueObject as PdfAnnotationBaseModel).shapeAnnotationType === 'SignatureText' &&
+                (uniqueObject as {propName?: string}).propName !== 'formFields') || (isNullOrUndefined(parentObject) && uniqueObject.id === 'diagram_helper')
         );
     }
 
@@ -1622,7 +1731,7 @@ export class Drawing {
             this.pdfViewer.viewerBase.getAnnotationCanvas('_annotationCanvas_', index);
             diagramElement = getDiagramElement(diagramId + index + '_diagramAdornerLayer');
         }
-        let elementcoll: any;
+        let elementcoll: HTMLCollectionOf<Element>;
         if (diagramElement) {
             elementcoll = diagramElement.getElementsByClassName('e-adorner-layer' + index);
             adornerLayerSvg = elementcoll[0] as SVGSVGElement;
@@ -1696,7 +1805,7 @@ export class Drawing {
                     selectorModel.wrapper.rotateAngle = selectorModel.annotations[0].rotateAngle;
                     //selectorModel.pivot = selectorModel.annotations[0].pivot;
                 }
-                let selectorElement: (any);
+                let selectorElement: SVGElement;
                 if (selectorModel.formFields.length) {
                     for (let i: number = 0; i < selectorModel.formFields.length; i++) {
                         const node: PdfAnnotationBaseModel = selectorModel.formFields[parseInt(i.toString(), 10)];
@@ -1710,21 +1819,29 @@ export class Drawing {
                             if (!this.pdfViewer.viewerBase.isFormFieldSelect && !this.pdfViewer.viewerBase.isFormFieldMouseDown &&
                                 !this.pdfViewer.viewerBase.isFormFieldMouseMove) {
                                 this.pdfViewer.viewerBase.isFormFieldSelect = true;
-                                const field: any = {
-                                    name: (node as any).name, id: (node as any).id, value: (node as any).value,
-                                    fontFamily: node.fontFamily, fontSize: node.fontSize, fontStyle: (node as any).fontStyle,
+                                const field: PdfFormFieldBaseModel & {rotation?: number} = {
+                                    name: (node as PdfFormFieldBaseModel).name, id: (node as PdfFormFieldBaseModel).id,
+                                    value: (node as PdfFormFieldBaseModel).value,
+                                    fontFamily: node.fontFamily, fontSize: node.fontSize,
+                                    fontStyle: (node as PdfFormFieldBaseModel).fontStyle,
                                     color: (node as PdfFormFieldBaseModel).color,
                                     backgroundColor: (node as PdfFormFieldBaseModel).backgroundColor,
-                                    alignment: (node as PdfFormFieldBaseModel).alignment, isReadonly: (node as any).isReadonly,
-                                    visibility: (node as any).visibility,
-                                    maxLength: (node as any).maxLength, isRequired: (node as any).isRequired,
-                                    isPrint: node.isPrint, rotation: (node as any).rotateAngle, tooltip: (node as any).tooltip,
-                                    options: (node as any).options, isChecked: (node as any).isChecked,
-                                    isSelected: (node as any).isSelected, bounds: (node as any).bounds,
-                                    pageNumber: (node as any).pageIndex, insertSpaces: (node as any).insertSpaces,
-                                    formFieldAnnotationType: (node as any).formFieldAnnotationType,
-                                    customData: (node as any).customData, borderColor: (node as any).borderColor,
-                                    thickness: (node as any).thickness, isTransparent: (node as any).isTransparent
+                                    alignment: (node as PdfFormFieldBaseModel).alignment,
+                                    isReadonly: (node as PdfFormFieldBaseModel).isReadonly,
+                                    visibility: (node as PdfFormFieldBaseModel).visibility,
+                                    maxLength: (node as PdfFormFieldBaseModel).maxLength,
+                                    isRequired: (node as PdfFormFieldBaseModel).isRequired,
+                                    isPrint: node.isPrint, rotation: (node as PdfFormFieldBaseModel).rotateAngle,
+                                    tooltip: (node as PdfFormFieldBaseModel).tooltip,
+                                    options: (node as PdfFormFieldBaseModel).options, isChecked: (node as PdfFormFieldBaseModel).isChecked,
+                                    isSelected: (node as PdfFormFieldBaseModel).isSelected, bounds: (node as PdfFormFieldBaseModel).bounds,
+                                    pageNumber: (node as PdfFormFieldBaseModel).pageIndex,
+                                    insertSpaces: (node as PdfFormFieldBaseModel).insertSpaces,
+                                    formFieldAnnotationType: (node as PdfFormFieldBaseModel).formFieldAnnotationType,
+                                    customData: (node as PdfFormFieldBaseModel).customData,
+                                    borderColor: (node as PdfFormFieldBaseModel).borderColor,
+                                    thickness: (node as PdfFormFieldBaseModel).thickness,
+                                    isTransparent: (node as PdfFormFieldBaseModel).isTransparent
                                 };
                                 if (!this.pdfViewer.formDesignerModule.isFormFieldSizeUpdated) {
                                     this.pdfViewer.fireFormFieldSelectEvent('formFieldSelect', field as IFormField, node.pageIndex, this.pdfViewer.formDesignerModule.isProgrammaticSelection);
@@ -1740,7 +1857,7 @@ export class Drawing {
                         selectorElement = this.getSelectorElement(this.pdfViewer.element.id, select);
                         if (selectorElement && node.pageIndex === select) {
                             if (node.shapeAnnotationType === 'Distance' || node.shapeAnnotationType === 'Line' ||
-                                node.shapeAnnotationType === 'LineWidthArrowHead' || node.shapeAnnotationType === 'Polygon') {
+                                node.shapeAnnotationType === 'LineWidthArrowHead' || node.shapeAnnotationType === 'Polygon' || node.shapeAnnotationType === 'Polyline') {
                                 this.renderEndPointHandle(
                                     node, node.wrapper, selectorElement, selectorModel.thumbsConstraints,
                                     { scale: zoom, tx: 0, ty: 0 }, undefined,
@@ -1753,7 +1870,7 @@ export class Drawing {
                                         undefined, undefined, undefined, false, true, null, null, currentSelector);
                                 } else {
                                     if (this.pdfViewer.tool !== 'Stamp') {
-                                        const isSignature: any = node.shapeAnnotationType === 'Path' || node.formFieldAnnotationType === 'SignatureField' || node.formFieldAnnotationType === 'InitialField';
+                                        const isSignature: boolean = node.shapeAnnotationType === 'Path' || node.formFieldAnnotationType === 'SignatureField' || node.formFieldAnnotationType === 'InitialField';
                                         this.renderResizeHandle(
                                             node.wrapper.children[0], selectorElement, selectorModel.thumbsConstraints, zoom,
                                             undefined, undefined, undefined, node.shapeAnnotationType === 'Stamp', false, isSignature, (node.shapeAnnotationType === 'FreeText' || node.shapeAnnotationType === 'HandWrittenSignature' || node.shapeAnnotationType === 'SignatureImage' || node.shapeAnnotationType === 'Image' || node.shapeAnnotationType === 'SignatureText'), currentSelector);
@@ -1774,17 +1891,22 @@ export class Drawing {
                                 if (!this.pdfViewer.viewerBase.isFormFieldSelect && !this.pdfViewer.viewerBase.isFormFieldMouseDown &&
                                     !this.pdfViewer.viewerBase.isFormFieldMouseMove) {
                                     this.pdfViewer.viewerBase.isFormFieldSelect = true;
-                                    const field: any = {
-                                        value: (node as any).value, fontFamily: node.fontFamily, fontSize: node.fontSize,
-                                        fontStyle: (node as any).fontStyle,
+                                    const field: PdfFormFieldBaseModel & {rotation?: number} = {
+                                        value: (node as PdfFormFieldBaseModel).value, fontFamily: node.fontFamily, fontSize: node.fontSize,
+                                        fontStyle: (node as PdfFormFieldBaseModel).fontStyle,
                                         color: (node as PdfFormFieldBaseModel).color,
                                         backgroundColor: (node as PdfFormFieldBaseModel).backgroundColor,
-                                        alignment: (node as PdfFormFieldBaseModel).alignment, isReadonly: (node as any).isReadonly,
-                                        visibility: (node as any).visibility,
-                                        maxLength: (node as any).maxLength, isRequired: (node as any).isRequired,
-                                        isPrint: node.isPrint, rotation: (node as any).rotateAngle, tooltip: (node as any).tooltip,
-                                        options: (node as any).options, isChecked: (node as any).isChecked,
-                                        isSelected: (node as any).isSelected, bounds: (node as any).bounds
+                                        alignment: (node as PdfFormFieldBaseModel).alignment,
+                                        isReadonly: (node as PdfFormFieldBaseModel).isReadonly,
+                                        visibility: (node as PdfFormFieldBaseModel).visibility,
+                                        maxLength: (node as PdfFormFieldBaseModel).maxLength,
+                                        isRequired: (node as PdfFormFieldBaseModel).isRequired,
+                                        isPrint: node.isPrint, rotation: (node as PdfFormFieldBaseModel).rotateAngle,
+                                        tooltip: (node as PdfFormFieldBaseModel).tooltip,
+                                        options: (node as PdfFormFieldBaseModel).options,
+                                        isChecked: (node as PdfFormFieldBaseModel).isChecked,
+                                        isSelected: (node as PdfFormFieldBaseModel).isSelected,
+                                        bounds: (node as PdfFormFieldBaseModel).bounds
                                     };
                                     if (!this.pdfViewer.formDesignerModule.isFormFieldSizeUpdated) {
                                         this.pdfViewer.fireFormFieldSelectEvent('formFieldSelect', field as IFormField, node.pageIndex, this.pdfViewer.formDesignerModule.isProgrammaticSelection);
@@ -1882,8 +2004,9 @@ export class Drawing {
     private shownBorder(): boolean {
         let isSelectInAllowed: boolean = false;
         if (this.pdfViewer.annotationModule) {
-            const annotation: any = this.pdfViewer.selectedItems.annotations[0];
-            const allowedInteraction: any = this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
+            const annotation: PdfAnnotationBaseModel = this.pdfViewer.selectedItems.annotations[0];
+            const allowedInteraction: AllowedInteraction[] =
+                this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation) as AllowedInteraction[];
             const isLock: boolean = this.pdfViewer.annotationModule.checkIsLockSettings(annotation);
             isSelectInAllowed = !isNullOrUndefined(allowedInteraction) && (!(allowedInteraction.length === 1 && allowedInteraction[0] === 'None') || !isLock);
         }
@@ -1894,7 +2017,7 @@ export class Drawing {
      * @private
      * @param {DrawingElement} selector - Specified the annotation selector object.
      * @param {HTMLCanvasElement | SVGElement} canvas - Specified the canvas element.
-     * @param {any} currentSelector - Specified the current selector value.
+     * @param {AnnotationSelectorSettingsModel} currentSelector - Specified the current selector value.
      * @param {Transforms} transform - Specfied the transform value.
      * @param {number} enableNode - Specified the node number.
      * @param {boolean} isBorderTickness - Specified is thickness or not.
@@ -1906,7 +2029,7 @@ export class Drawing {
      * multiplication below still applies, so this rect stays in annotation units.
      * @returns {void}
      */
-    public renderBorder(selector: DrawingElement, canvas: HTMLCanvasElement | SVGElement, currentSelector?: any,
+    public renderBorder(selector: DrawingElement, canvas: HTMLCanvasElement | SVGElement, currentSelector?: AnnotationSelectorSettingsModel,
                         transform?: Transforms, enableNode?: number, isBorderTickness?: boolean,
                         isSwimlane?: boolean, isSticky?: boolean, selectorRect?: Rect): void {
         const wrapper: DrawingElement = selector;
@@ -1926,28 +2049,29 @@ export class Drawing {
             options.fill = 'transparent';
             const shapeType: PdfAnnotationBaseModel =
                 this.pdfViewer.selectedItems.annotations[0].shapeAnnotationType as PdfAnnotationBaseModel;
-            let selectorSettings: any;
-            if (currentSelector == null || currentSelector === '') {
-                const sel: any = (this.pdfViewer.selectedItems && this.pdfViewer.selectedItems.annotations &&
+            let selectorSettings: AnnotationSelectorSettingsModel;
+            if (currentSelector == null || currentSelector as string === '') {
+                const sel: PdfAnnotationBaseModel = (this.pdfViewer.selectedItems && this.pdfViewer.selectedItems.annotations &&
                     this.pdfViewer.selectedItems.annotations.length > 0) ? this.pdfViewer.selectedItems.annotations[0] : null;
                 if (sel && sel.annotationSelectorSettings) {
                     selectorSettings = sel.annotationSelectorSettings;
                 }
-                const currentSelector: any = cloneObject(selectorSettings);
+                const currentSelector: AnnotationSelectorSettingsModel = cloneObject(selectorSettings);
                 this.pdfViewer.viewerBase.updateSelector(currentSelector, shapeType);
             }
             if (currentSelector && (typeof (currentSelector) !== 'object') && currentSelector !== '') {
-                const annotationSelector: any = JSON.parse(currentSelector);
+                const annotationSelector: AnnotationSelectorSettingsModel = JSON.parse(currentSelector);
                 const borderColor: string = annotationSelector.selectionBorderColor === '' ? 'black' : annotationSelector.selectionBorderColor;
                 options.stroke = borderColor;
-                options.strokeWidth = currentSelector.selectionBorderThickness === 1 ? 1 : annotationSelector.selectionBorderThickness;
+                options.strokeWidth = (currentSelector as AnnotationSelectorSettingsModel).selectionBorderThickness === 1 ?
+                    1 : annotationSelector.selectionBorderThickness;
                 let lineDash: number[] = annotationSelector.selectorLineDashArray.length === 0 ?
                     [6, 3] : annotationSelector.selectorLineDashArray;
                 if (lineDash.length > 2) {
                     lineDash = [lineDash[0], lineDash[1]];
                 }
                 options.dashArray = lineDash.toString();
-            } else if (currentSelector && currentSelector !== '') {
+            } else if (currentSelector && currentSelector as string !== '') {
                 const borderColor: string = currentSelector.selectionBorderColor === '' ? 'black' : currentSelector.selectionBorderColor;
                 options.stroke = borderColor;
                 options.strokeWidth = currentSelector.selectionBorderThickness === 1 ? 1 : currentSelector.selectionBorderThickness;
@@ -1961,12 +2085,12 @@ export class Drawing {
                 }
             } else {
                 if (!this.pdfViewer.designerMode) {
-                    if ((shapeType === 'HandWrittenSignature' || shapeType === 'SignatureText' || shapeType === 'SignatureImage') || shapeType === 'Ink') {
-                        const formField: any = (this.pdfViewer.nameTable as any)[selector.id.split('_')[0]];
+                    if ((shapeType as string === 'HandWrittenSignature' || shapeType as string === 'SignatureText' || shapeType as string === 'SignatureImage') || shapeType as string === 'Ink') {
+                        const formField: PdfFormFieldBaseModel = this.pdfViewer.nameTable[selector.id.split('_')[0]];
                         const isFormFieldSign: boolean = this.pdfViewer.viewerBase.checkSignatureFormField(selector.id);
                         // if (isFormFieldSign && options.width + 21 !== formField.bounds.width && options.height + 21 !== formField.bounds.height) {
                         //     if (this.pdfViewer.signatureFitMode === 'Default') {
-                        //         let selectorBounds: any = this.pdfViewer.formFieldsModule.getDefaultBoundsforSign(formField.bounds);
+                        //         let selectorBounds: PdfBoundsModel = this.pdfViewer.formFieldsModule.getDefaultBoundsforSign(formField.bounds);
                         //         options.x = selectorBounds.x; options.y = selectorBounds.y; options.width = selectorBounds.width; options.height = selectorBounds.height;
                         //     } else {
                         //         options.x = formField.bounds.x; options.y = formField.bounds.y; options.width = formField.bounds.width; options.height = formField.bounds.height;
@@ -2004,14 +2128,15 @@ export class Drawing {
                 const annotationSelector: AnnotationSelectorSettingsModel = JSON.parse(currentSelector);
                 const borderColor: string = annotationSelector.selectionBorderColor === '' ? 'black' : annotationSelector.selectionBorderColor;
                 options.stroke = borderColor;
-                options.strokeWidth = currentSelector.selectionBorderThickness === 1 ? 1 : annotationSelector.selectionBorderThickness;
+                options.strokeWidth = (currentSelector as AnnotationSelectorSettingsModel).selectionBorderThickness === 1 ?
+                    1 : annotationSelector.selectionBorderThickness;
                 let lineDash: number[] = annotationSelector.selectorLineDashArray.length === 0 ?
                     [6, 3] : annotationSelector.selectorLineDashArray;
                 if (lineDash.length > 2) {
                     lineDash = [lineDash[0], lineDash[1]];
                 }
                 options.dashArray = lineDash.toString();
-            } else if (currentSelector && currentSelector !== '') {
+            } else if (currentSelector && currentSelector as string !== '') {
                 const borderColor: string = currentSelector.selectionBorderColor === '' ? 'black' : currentSelector.selectionBorderColor;
                 options.stroke = borderColor;
                 options.strokeWidth = currentSelector.selectionBorderThickness === 1 ? 1 : currentSelector.selectionBorderThickness;
@@ -2043,7 +2168,7 @@ export class Drawing {
      * @param {boolean} isFormFieldSign - Specified is form field sign or not.
      * @returns {void}
      */
-    public getSignBorder(type: any, options: BaseAttributes, isFormFieldSign?: boolean): void {
+    public getSignBorder(type: string | PdfAnnotationBaseModel, options: BaseAttributes, isFormFieldSign?: boolean): void {
         if (!isFormFieldSign && (type === 'HandWrittenSignature' || type === 'SignatureText' || type === 'SignatureImage') && this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings) {
             const borderColor: string = isNullOrUndefined(this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings.selectionBorderColor) || this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings.selectionBorderColor === '' ? '#0000ff' : this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings.selectionBorderColor;
             options.stroke = borderColor;
@@ -2105,7 +2230,7 @@ export class Drawing {
             lineDash = [lineDash[0], lineDash[1]];
         }
         options.dashArray = lineDash.toString();
-        if (type === 'Rectangle' && this.pdfViewer.rectangleSettings.annotationSelectorSettings) {
+        if (type as string === 'Rectangle' && this.pdfViewer.rectangleSettings.annotationSelectorSettings) {
             const borderColor: string = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.selectionBorderColor) || this.pdfViewer.annotationSelectorSettings.selectionBorderColor === '' ? 'black' : this.pdfViewer.annotationSelectorSettings.selectionBorderColor ? this.pdfViewer.annotationSelectorSettings.selectionBorderColor : this.pdfViewer.rectangleSettings.annotationSelectorSettings.selectionBorderColor;
             options.stroke = borderColor;
             // eslint-disable-next-line max-len
@@ -2117,7 +2242,7 @@ export class Drawing {
                 lineDash = [lineDash[0], lineDash[1]];
             }
             options.dashArray = lineDash.toString();
-        } else if ((type === 'Textbox' || type === 'Checkbox' || type === 'RadioButton' || type === 'SignatureField' || type === 'InitialField' || type === 'DropdownList' || type === 'ListBox' || type === 'PasswordField' || type === 'Button' || type === 'BarcodeField') && this.pdfViewer.rectangleSettings.annotationSelectorSettings) {
+        } else if ((type as string === 'Textbox' || type as string === 'Checkbox' || type as string === 'RadioButton' || type as string === 'SignatureField' || type as string === 'InitialField' || type as string === 'DropdownList' || type as string === 'ListBox' || type as string === 'PasswordField' || type as string === 'Button' || type as string === 'BarcodeField') && this.pdfViewer.rectangleSettings.annotationSelectorSettings) {
             const borderColor: string = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.selectionBorderColor) || this.pdfViewer.annotationSelectorSettings.selectionBorderColor === '' ? 'black' : this.pdfViewer.annotationSelectorSettings.selectionBorderColor ? this.pdfViewer.annotationSelectorSettings.selectionBorderColor : (!isNullOrUndefined(this.pdfViewer.rectangleSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.rectangleSettings.annotationSelectorSettings.selectionBorderColor)) ? this.pdfViewer.rectangleSettings.annotationSelectorSettings.selectionBorderColor : 'black';
             options.stroke = borderColor;
             // eslint-disable-next-line max-len
@@ -2129,7 +2254,7 @@ export class Drawing {
                 lineDash = [lineDash[0], lineDash[1]];
             }
             options.dashArray = lineDash.toString();
-        } else if (type === 'Ellipse' && this.pdfViewer.circleSettings.annotationSelectorSettings) {
+        } else if (type as string === 'Ellipse' && this.pdfViewer.circleSettings.annotationSelectorSettings) {
             const borderColor: string = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.selectionBorderColor) || this.pdfViewer.annotationSelectorSettings.selectionBorderColor === '' ? 'black' : this.pdfViewer.annotationSelectorSettings.selectionBorderColor ? this.pdfViewer.annotationSelectorSettings.selectionBorderColor : (!isNullOrUndefined(this.pdfViewer.circleSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.circleSettings.annotationSelectorSettings.selectionBorderColor)) ? this.pdfViewer.circleSettings.annotationSelectorSettings.selectionBorderColor : 'black';
             options.stroke = borderColor;
             // eslint-disable-next-line max-len
@@ -2141,7 +2266,7 @@ export class Drawing {
                 lineDash = [lineDash[0], lineDash[1]];
             }
             options.dashArray = lineDash.toString();
-        } else if (type === 'Radius' && this.pdfViewer.radiusSettings.annotationSelectorSettings) {
+        } else if (type as string === 'Radius' && this.pdfViewer.radiusSettings.annotationSelectorSettings) {
             const borderColor: string = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.selectionBorderColor) || this.pdfViewer.annotationSelectorSettings.selectionBorderColor === '' ? 'black' : this.pdfViewer.annotationSelectorSettings.selectionBorderColor ? this.pdfViewer.annotationSelectorSettings.selectionBorderColor : (!isNullOrUndefined(this.pdfViewer.radiusSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.radiusSettings.annotationSelectorSettings.selectionBorderColor)) ? this.pdfViewer.radiusSettings.annotationSelectorSettings.selectionBorderColor : 'black';
             options.stroke = borderColor;
             // eslint-disable-next-line max-len
@@ -2153,7 +2278,7 @@ export class Drawing {
                 lineDash = [lineDash[0], lineDash[1]];
             }
             options.dashArray = lineDash.toString();
-        } else if (type === 'FreeText' && this.pdfViewer.freeTextSettings.annotationSelectorSettings) {
+        } else if (type as string === 'FreeText' && this.pdfViewer.freeTextSettings.annotationSelectorSettings) {
             const borderColor: string = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.selectionBorderColor) || this.pdfViewer.annotationSelectorSettings.selectionBorderColor === '' ? 'black' : this.pdfViewer.annotationSelectorSettings.selectionBorderColor ? this.pdfViewer.annotationSelectorSettings.selectionBorderColor : (!isNullOrUndefined(this.pdfViewer.freeTextSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.freeTextSettings.annotationSelectorSettings.selectionBorderColor)) ? this.pdfViewer.freeTextSettings.annotationSelectorSettings.selectionBorderColor : 'black';
             options.stroke = borderColor;
             // eslint-disable-next-line max-len
@@ -2165,7 +2290,7 @@ export class Drawing {
                 lineDash = [lineDash[0], lineDash[1]];
             }
             options.dashArray = lineDash.toString();
-        } else if (type === 'StickyNotes' && this.pdfViewer.stickyNotesSettings.annotationSelectorSettings) {
+        } else if (type as string === 'StickyNotes' && this.pdfViewer.stickyNotesSettings.annotationSelectorSettings) {
             const borderColor: string = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.selectionBorderColor) || this.pdfViewer.annotationSelectorSettings.selectionBorderColor === '' ? 'black' : this.pdfViewer.annotationSelectorSettings.selectionBorderColor ? this.pdfViewer.annotationSelectorSettings.selectionBorderColor : (!isNullOrUndefined(this.pdfViewer.stickyNotesSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.stickyNotesSettings.annotationSelectorSettings.selectionBorderColor)) ? this.pdfViewer.stickyNotesSettings.annotationSelectorSettings.selectionBorderColor : 'black';
             options.stroke = borderColor;
             // eslint-disable-next-line max-len
@@ -2177,7 +2302,7 @@ export class Drawing {
                 lineDash = [lineDash[0], lineDash[1]];
             }
             options.dashArray = lineDash.toString();
-        } else if ((type === 'Stamp' || type === 'Image') && this.pdfViewer.stampSettings.annotationSelectorSettings) {
+        } else if ((type as string === 'Stamp' || type as string === 'Image') && this.pdfViewer.stampSettings.annotationSelectorSettings) {
             const borderColor: string = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.selectionBorderColor) || this.pdfViewer.annotationSelectorSettings.selectionBorderColor === '' ? '#0000ff' : this.pdfViewer.annotationSelectorSettings.selectionBorderColor ? this.pdfViewer.annotationSelectorSettings.selectionBorderColor : (!isNullOrUndefined(this.pdfViewer.stampSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.stampSettings.annotationSelectorSettings.selectionBorderColor)) ? this.pdfViewer.stampSettings.annotationSelectorSettings.selectionBorderColor : '#0000ff';
             options.stroke = borderColor;
             // eslint-disable-next-line max-len
@@ -2257,9 +2382,9 @@ export class Drawing {
         options.x = (newPoint.x * t.scale) - (options.width / 2);
         options.y = (newPoint.y * t.scale) - (options.height / 2);
         const parentSvg: SVGSVGElement = this.getParentSvg(selector, 'selector') as SVGSVGElement;
-        if (this.getShape(shapeType, currentSelector) === 'Square') {
+        if (this.getShape(shapeType, currentSelector) as string === 'Square') {
             this.svgRenderer.drawRectangle(canvas as SVGElement, options as RectAttributes, id, undefined, true, parentSvg);
-        } else if (this.getShape(shapeType, currentSelector) === 'Circle') {
+        } else if (this.getShape(shapeType, currentSelector) as string === 'Circle') {
             this.svgRenderer.drawCircle(canvas as SVGElement, options as CircleAttributes, 1);
         }
     }
@@ -2268,20 +2393,21 @@ export class Drawing {
      * @private
      * @param {PdfAnnotationBaseModel} type - Specified the annotaion object.
      * @param {CircleAttributes} options - Specified the circle attributes value.
-     * @param {any} currentSelector - Specified the current selector value.
+     * @param {AnnotationSelectorSettingsModel} currentSelector - Specified the current selector value.
      * @param {Transforms} t - Specified the transforms value.
      * @returns {void}
      */
-    public getShapeSize(type: PdfAnnotationBaseModel, options: CircleAttributes, currentSelector: any, t?: Transforms): void {
+    public getShapeSize(type: PdfAnnotationBaseModel, options: CircleAttributes,
+                        currentSelector: AnnotationSelectorSettingsModel, t?: Transforms): void {
         if (currentSelector && typeof (currentSelector) !== 'object' && currentSelector !== '') {
-            const annotationSelector: any = JSON.parse(currentSelector);
+            const annotationSelector: AnnotationSelectorSettingsModel = JSON.parse(currentSelector);
             options.radius = (isNullOrUndefined(annotationSelector.resizerSize) || annotationSelector.resizerSize ===
                 8 ? 8 : annotationSelector.resizerSize) / 2;
             options.width = (isNullOrUndefined(annotationSelector.resizerSize) || annotationSelector.resizerSize ===
                 8 ? 8 : annotationSelector.resizerSize) * t.scale;
             options.height = (isNullOrUndefined(annotationSelector.resizerSize) || annotationSelector.resizerSize ===
                 8 ? 8 : annotationSelector.resizerSize) * t.scale;
-        } else if (currentSelector && currentSelector !== '') {
+        } else if (currentSelector && currentSelector as string !== '') {
             options.radius = (isNullOrUndefined(currentSelector.resizerSize) || currentSelector.resizerSize ===
                 8 ? 8 : currentSelector.resizerSize) / 2;
             options.width = (isNullOrUndefined(currentSelector.resizerSize) || currentSelector.resizerSize ===
@@ -2297,7 +2423,7 @@ export class Drawing {
             options.height = (isNullOrUndefined(annotationSelector.resizerSize) || annotationSelector.resizerSize ===
                 8 ? 8 : annotationSelector.resizerSize) * t.scale;
             const currentType: string = typeof (type) === 'string' ? type : type.shapeAnnotationType;
-            const settingsMap: any = {
+            const settingsMap: Record<string, AnnotationSettingsModel | HandWrittenSignatureSettingsModel> = {
                 'Line': this.pdfViewer.lineSettings,
                 'LineWidthArrowHead': this.pdfViewer.arrowSettings,
                 'Rectangle': this.pdfViewer.rectangleSettings,
@@ -2316,10 +2442,10 @@ export class Drawing {
                 'SignatureImage': this.pdfViewer.handWrittenSignatureSettings,
                 'Perimeter': this.pdfViewer.perimeterSettings
             };
-            const settings: any = settingsMap[`${currentType}`];
-            if (settings && settings.annotationSelectorSettings) {
+            const settings: AnnotationSettingsModel | HandWrittenSignatureSettingsModel = settingsMap[`${currentType}`];
+            if (settings && (settings as PdfAnnotationBaseModel).annotationSelectorSettings) {
                 const resizerSize: number = this.pdfViewer.annotationSelectorSettings.resizerSize || 8;
-                const annotationResizerSize: number = settings.annotationSelectorSettings.resizerSize;
+                const annotationResizerSize: number = (settings as PdfAnnotationBaseModel).annotationSelectorSettings.resizerSize;
                 options.radius = (annotationResizerSize && annotationResizerSize !== 8)
                     ? annotationResizerSize / 2 : resizerSize / 2;
                 const resizerValue: number = (annotationResizerSize && annotationResizerSize !== 8)
@@ -2333,51 +2459,51 @@ export class Drawing {
     /**
      * @private
      * @param {PdfAnnotationBaseModel} type - Specified the annotation object.
-     * @param {any} currentSelector - Specified the current selector value.
+     * @param {AnnotationSelectorSettingsModel} currentSelector - Specified the current selector value.
      * @returns {AnnotationSelectorSettingsModel} - Specified the annotation selector settings model.
      */
-    public getShape(type: PdfAnnotationBaseModel, currentSelector?: any): AnnotationSelectorSettingsModel {
-        let shapeType: any;
+    public getShape(type: PdfAnnotationBaseModel, currentSelector?: AnnotationSelectorSettingsModel): AnnotationSelectorSettingsModel {
+        let shapeType: string;
         {
             if (currentSelector && typeof (currentSelector) !== 'object' && currentSelector !== '') {
-                const annotationSelector: any = JSON.parse(currentSelector);
+                const annotationSelector: AnnotationSelectorSettingsModel = JSON.parse(currentSelector);
                 shapeType = isNullOrUndefined(annotationSelector.resizerShape) || annotationSelector.resizerShape === 'Square' ? 'Square' : annotationSelector.resizerShape;
-            } else if (currentSelector && currentSelector !== '') {
+            } else if (currentSelector && currentSelector as string !== '') {
                 shapeType = isNullOrUndefined(currentSelector.resizerShape) || currentSelector.resizerShape === 'Square' ? 'Square' : currentSelector.resizerShape;
             } else {
                 const annotationSelector: AnnotationSelectorSettingsModel = this.pdfViewer.annotationSelectorSettings;
                 shapeType = isNullOrUndefined(annotationSelector.resizerShape) || annotationSelector.resizerShape === 'Square' ? 'Square' : annotationSelector.resizerShape;
-                if (type === 'Line' && this.pdfViewer.lineSettings.annotationSelectorSettings) {
+                if (type as string === 'Line' && this.pdfViewer.lineSettings.annotationSelectorSettings) {
                     shapeType = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerShape) || this.pdfViewer.annotationSelectorSettings.resizerShape !== 'Square' ? this.pdfViewer.annotationSelectorSettings.resizerShape : (!isNullOrUndefined(this.pdfViewer.lineSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.lineSettings.annotationSelectorSettings.resizerShape)) ? this.pdfViewer.lineSettings.annotationSelectorSettings.resizerShape : 'Square';
-                } else if (type === 'LineWidthArrowHead' && this.pdfViewer.arrowSettings.annotationSelectorSettings) {
+                } else if (type as string === 'LineWidthArrowHead' && this.pdfViewer.arrowSettings.annotationSelectorSettings) {
                     shapeType = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerShape) || this.pdfViewer.annotationSelectorSettings.resizerShape !== 'Square' ? this.pdfViewer.annotationSelectorSettings.resizerShape : (!isNullOrUndefined(this.pdfViewer.arrowSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.arrowSettings.annotationSelectorSettings.resizerShape)) ? this.pdfViewer.arrowSettings.annotationSelectorSettings.resizerShape : 'Square';
-                } else if (type === 'Rectangle' && this.pdfViewer.rectangleSettings.annotationSelectorSettings) {
+                } else if (type as string === 'Rectangle' && this.pdfViewer.rectangleSettings.annotationSelectorSettings) {
                     shapeType = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerShape) || this.pdfViewer.annotationSelectorSettings.resizerShape !== 'Square' ? this.pdfViewer.annotationSelectorSettings.resizerShape : (!isNullOrUndefined(this.pdfViewer.rectangleSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.rectangleSettings.annotationSelectorSettings.resizerShape)) ? this.pdfViewer.rectangleSettings.annotationSelectorSettings.resizerShape : 'Square';
-                } else if (type === 'Ellipse' && this.pdfViewer.circleSettings.annotationSelectorSettings) {
+                } else if (type as string === 'Ellipse' && this.pdfViewer.circleSettings.annotationSelectorSettings) {
                     shapeType = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerShape) || this.pdfViewer.annotationSelectorSettings.resizerShape !== 'Square' ? this.pdfViewer.annotationSelectorSettings.resizerShape : (!isNullOrUndefined(this.pdfViewer.circleSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.circleSettings.annotationSelectorSettings.resizerShape)) ? this.pdfViewer.circleSettings.annotationSelectorSettings.resizerShape : 'Square';
-                } else if (type === 'Polygon' && this.pdfViewer.polygonSettings.annotationSelectorSettings) {
+                } else if (type as string === 'Polygon' && this.pdfViewer.polygonSettings.annotationSelectorSettings) {
                     shapeType = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerShape) || this.pdfViewer.annotationSelectorSettings.resizerShape !== 'Square' ? this.pdfViewer.annotationSelectorSettings.resizerShape : (!isNullOrUndefined(this.pdfViewer.polygonSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.polygonSettings.annotationSelectorSettings.resizerShape)) ? this.pdfViewer.polygonSettings.annotationSelectorSettings.resizerShape : 'Square';
-                } else if (type === 'Distance' && this.pdfViewer.distanceSettings.annotationSelectorSettings) {
+                } else if (type as string === 'Distance' && this.pdfViewer.distanceSettings.annotationSelectorSettings) {
                     shapeType = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerShape) || this.pdfViewer.annotationSelectorSettings.resizerShape !== 'Square' ? this.pdfViewer.annotationSelectorSettings.resizerShape : (!isNullOrUndefined(this.pdfViewer.distanceSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.distanceSettings.annotationSelectorSettings.resizerShape)) ? this.pdfViewer.distanceSettings.annotationSelectorSettings.resizerShape : 'Square';
-                } else if (type === 'Radius' && this.pdfViewer.radiusSettings.annotationSelectorSettings) {
+                } else if (type as string === 'Radius' && this.pdfViewer.radiusSettings.annotationSelectorSettings) {
                     shapeType = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerShape) || this.pdfViewer.annotationSelectorSettings.resizerShape !== 'Square' ? this.pdfViewer.annotationSelectorSettings.resizerShape : (!isNullOrUndefined(this.pdfViewer.radiusSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.radiusSettings.annotationSelectorSettings.resizerShape)) ? this.pdfViewer.radiusSettings.annotationSelectorSettings.resizerShape : 'Square';
-                } else if ((type === 'Stamp' || type === 'Image') && this.pdfViewer.stampSettings.annotationSelectorSettings) {
+                } else if ((type as string === 'Stamp' || type as string === 'Image') && this.pdfViewer.stampSettings.annotationSelectorSettings) {
                     shapeType = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerShape) || this.pdfViewer.annotationSelectorSettings.resizerShape !== 'Square' ? this.pdfViewer.annotationSelectorSettings.resizerShape : (!isNullOrUndefined(this.pdfViewer.stampSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.stampSettings.annotationSelectorSettings.resizerShape)) ? this.pdfViewer.stampSettings.annotationSelectorSettings.resizerShape : 'Square';
-                } else if (type === 'FreeText' && this.pdfViewer.freeTextSettings.annotationSelectorSettings) {
+                } else if (type as string === 'FreeText' && this.pdfViewer.freeTextSettings.annotationSelectorSettings) {
                     shapeType = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerShape) || this.pdfViewer.annotationSelectorSettings.resizerShape !== 'Square' ? this.pdfViewer.annotationSelectorSettings.resizerShape : (!isNullOrUndefined(this.pdfViewer.freeTextSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.freeTextSettings.annotationSelectorSettings.resizerShape)) ? this.pdfViewer.freeTextSettings.annotationSelectorSettings.resizerShape : 'Square';
-                } else if ((type === 'HandWrittenSignature' || type === 'SignatureText' || type === 'SignatureImage') && this.pdfViewer.handWrittenSignatureSettings && this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings) {
+                } else if ((type as string === 'HandWrittenSignature' || type as string === 'SignatureText' || type as string === 'SignatureImage') && this.pdfViewer.handWrittenSignatureSettings && this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings) {
                     shapeType = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerShape) || this.pdfViewer.annotationSelectorSettings.resizerShape !== 'Square' ? this.pdfViewer.annotationSelectorSettings.resizerShape : (!isNullOrUndefined(this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings.resizerShape)) ? this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings.resizerShape : 'Square';
-                } else if (type === 'Perimeter' && this.pdfViewer.perimeterSettings.annotationSelectorSettings) {
+                } else if (type as string === 'Perimeter' && this.pdfViewer.perimeterSettings.annotationSelectorSettings) {
                     shapeType = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerShape) || this.pdfViewer.annotationSelectorSettings.resizerShape !== 'Square' ? this.pdfViewer.annotationSelectorSettings.resizerShape : (!isNullOrUndefined(this.pdfViewer.perimeterSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.perimeterSettings.annotationSelectorSettings.resizerShape)) ? this.pdfViewer.perimeterSettings.annotationSelectorSettings.resizerShape : 'Square';
-                } else if (type === 'Area' && this.pdfViewer.areaSettings.annotationSelectorSettings) {
+                } else if (type as string === 'Area' && this.pdfViewer.areaSettings.annotationSelectorSettings) {
                     shapeType = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerShape) || this.pdfViewer.annotationSelectorSettings.resizerShape !== 'Square' ? this.pdfViewer.annotationSelectorSettings.resizerShape : (!isNullOrUndefined(this.pdfViewer.areaSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.areaSettings.annotationSelectorSettings.resizerShape)) ? this.pdfViewer.areaSettings.annotationSelectorSettings.resizerShape : 'Square';
-                } else if (type === 'Volume' && this.pdfViewer.volumeSettings.annotationSelectorSettings) {
+                } else if (type as string === 'Volume' && this.pdfViewer.volumeSettings.annotationSelectorSettings) {
                     shapeType = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerShape) || this.pdfViewer.annotationSelectorSettings.resizerShape !== 'Square' ? this.pdfViewer.annotationSelectorSettings.resizerShape : (!isNullOrUndefined(this.pdfViewer.volumeSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.volumeSettings.annotationSelectorSettings.resizerShape)) ? this.pdfViewer.volumeSettings.annotationSelectorSettings.resizerShape : 'Square';
-                } else if (type === 'Ink' && this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings) {
+                } else if (type as string === 'Ink' && this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings) {
                     shapeType = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerShape) || this.pdfViewer.annotationSelectorSettings.resizerShape !== 'Square' ? this.pdfViewer.annotationSelectorSettings.resizerShape : (!isNullOrUndefined(this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings.resizerShape)) ? this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings.resizerShape : 'Square';
                 }
             }
-            return shapeType;
+            return shapeType as AnnotationSelectorSettingsModel;
         }
     }
 
@@ -2385,62 +2511,63 @@ export class Drawing {
      * @private
      * @param {PdfAnnotationBaseModel} type - Specified the annotaion object.
      * @param {CircleAttributes} options - Specified the circle attributes value.
-     * @param {any} currentSelector - Specified the current selector value.
+     * @param {AnnotationSelectorSettingsModel} currentSelector - Specified the current selector value.
      * @param {Transforms} t - Specified the transforms value.
      * @returns {void}
      */
-    public getResizerColors(type: PdfAnnotationBaseModel, options: CircleAttributes, currentSelector?: any, t?: Transforms): void {
+    public getResizerColors(type: PdfAnnotationBaseModel, options: CircleAttributes,
+                            currentSelector?: AnnotationSelectorSettingsModel, t?: Transforms): void {
         if (currentSelector && typeof (currentSelector) !== 'object' && currentSelector !== '') {
-            const annotationSelector: any = JSON.parse(currentSelector);
+            const annotationSelector: AnnotationSelectorSettingsModel = JSON.parse(currentSelector);
             options.stroke = isNullOrUndefined(annotationSelector.resizerBorderColor) || annotationSelector.resizerBorderColor === 'black' ? 'black' : annotationSelector.resizerBorderColor;
             options.fill = isNullOrUndefined(annotationSelector.resizerFillColor) || annotationSelector.resizerFillColor === '#FF4081' ? '#FF4081' : annotationSelector.resizerFillColor;
-        } else if (currentSelector && currentSelector !== '') {
+        } else if (currentSelector && currentSelector as string !== '') {
             options.stroke = !isNullOrUndefined(currentSelector.resizerBorderColor) ? currentSelector.resizerBorderColor : 'black';
             options.fill = !isNullOrUndefined(currentSelector.resizerFillColor) ? currentSelector.resizerFillColor : '#FF4081';
         } else {
             const annotationSelector: AnnotationSelectorSettingsModel = this.pdfViewer.annotationSelectorSettings;
             options.stroke = isNullOrUndefined(annotationSelector.resizerBorderColor) || annotationSelector.resizerBorderColor === 'black' ? 'black' : annotationSelector.resizerBorderColor;
             options.fill = isNullOrUndefined(annotationSelector.resizerFillColor) || annotationSelector.resizerFillColor === '#FF4081' ? '#FF4081' : annotationSelector.resizerFillColor;
-            if (type === 'Line' && this.pdfViewer.lineSettings.annotationSelectorSettings) {
+            if (type as string === 'Line' && this.pdfViewer.lineSettings.annotationSelectorSettings) {
                 options.stroke = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerBorderColor) || this.pdfViewer.annotationSelectorSettings.resizerBorderColor !== 'black' ? this.pdfViewer.annotationSelectorSettings.resizerBorderColor : (!isNullOrUndefined(this.pdfViewer.lineSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.lineSettings.annotationSelectorSettings.resizerBorderColor)) ? this.pdfViewer.lineSettings.annotationSelectorSettings.resizerBorderColor : 'black';
                 options.fill = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerFillColor) || this.pdfViewer.annotationSelectorSettings.resizerFillColor !== '#FF4081' ? this.pdfViewer.annotationSelectorSettings.resizerFillColor : (!isNullOrUndefined(this.pdfViewer.lineSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.lineSettings.annotationSelectorSettings.resizerFillColor)) ? this.pdfViewer.lineSettings.annotationSelectorSettings.resizerFillColor : 'FF4081';
-            } else if (type === 'LineWidthArrowHead' && this.pdfViewer.arrowSettings.annotationSelectorSettings) {
+            } else if (type as string === 'LineWidthArrowHead' && this.pdfViewer.arrowSettings.annotationSelectorSettings) {
                 options.stroke = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerBorderColor) || this.pdfViewer.annotationSelectorSettings.resizerBorderColor !== 'black' ? this.pdfViewer.annotationSelectorSettings.resizerBorderColor : (!isNullOrUndefined(this.pdfViewer.arrowSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.arrowSettings.annotationSelectorSettings.resizerBorderColor)) ? this.pdfViewer.arrowSettings.annotationSelectorSettings.resizerBorderColor : 'black';
                 options.fill = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerFillColor) || this.pdfViewer.annotationSelectorSettings.resizerFillColor !== '#FF4081' ? this.pdfViewer.annotationSelectorSettings.resizerFillColor : (!isNullOrUndefined(this.pdfViewer.arrowSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.arrowSettings.annotationSelectorSettings.resizerFillColor)) ? this.pdfViewer.arrowSettings.annotationSelectorSettings.resizerFillColor : 'FF4081';
-            } else if (type === 'Rectangle' && this.pdfViewer.rectangleSettings.annotationSelectorSettings) {
+            } else if (type as string === 'Rectangle' && this.pdfViewer.rectangleSettings.annotationSelectorSettings) {
                 options.stroke = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerBorderColor) || this.pdfViewer.annotationSelectorSettings.resizerBorderColor !== 'black' ? this.pdfViewer.annotationSelectorSettings.resizerBorderColor : (!isNullOrUndefined(this.pdfViewer.rectangleSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.rectangleSettings.annotationSelectorSettings.resizerBorderColor)) ? this.pdfViewer.rectangleSettings.annotationSelectorSettings.resizerBorderColor : 'black';
                 options.fill = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerFillColor) || this.pdfViewer.annotationSelectorSettings.resizerFillColor !== '#FF4081' ? this.pdfViewer.annotationSelectorSettings.resizerFillColor : (!isNullOrUndefined(this.pdfViewer.rectangleSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.rectangleSettings.annotationSelectorSettings.resizerFillColor)) ? this.pdfViewer.rectangleSettings.annotationSelectorSettings.resizerFillColor : 'FF4081';
-            } else if (type === 'Ellipse' && this.pdfViewer.circleSettings.annotationSelectorSettings) {
+            } else if (type as string === 'Ellipse' && this.pdfViewer.circleSettings.annotationSelectorSettings) {
                 options.stroke = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerBorderColor) || this.pdfViewer.annotationSelectorSettings.resizerBorderColor !== 'black' ? this.pdfViewer.annotationSelectorSettings.resizerBorderColor : (!isNullOrUndefined(this.pdfViewer.circleSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.circleSettings.annotationSelectorSettings.resizerBorderColor)) ? this.pdfViewer.circleSettings.annotationSelectorSettings.resizerBorderColor : 'black';
                 options.fill = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerFillColor) || this.pdfViewer.annotationSelectorSettings.resizerFillColor !== '#FF4081' ? this.pdfViewer.annotationSelectorSettings.resizerFillColor : (!isNullOrUndefined(this.pdfViewer.circleSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.circleSettings.annotationSelectorSettings.resizerFillColor)) ? this.pdfViewer.circleSettings.annotationSelectorSettings.resizerFillColor : 'FF4081';
-            } else if (type === 'Distance' && this.pdfViewer.distanceSettings.annotationSelectorSettings) {
+            } else if (type as string === 'Distance' && this.pdfViewer.distanceSettings.annotationSelectorSettings) {
                 options.stroke = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerBorderColor) || this.pdfViewer.annotationSelectorSettings.resizerBorderColor !== 'black' ? this.pdfViewer.annotationSelectorSettings.resizerBorderColor : (!isNullOrUndefined(this.pdfViewer.distanceSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.distanceSettings.annotationSelectorSettings.resizerBorderColor)) ? this.pdfViewer.distanceSettings.annotationSelectorSettings.resizerBorderColor : 'black';
                 options.fill = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerFillColor) || this.pdfViewer.annotationSelectorSettings.resizerFillColor !== '#FF4081' ? this.pdfViewer.annotationSelectorSettings.resizerFillColor : (!isNullOrUndefined(this.pdfViewer.distanceSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.distanceSettings.annotationSelectorSettings.resizerFillColor)) ? this.pdfViewer.distanceSettings.annotationSelectorSettings.resizerFillColor : 'FF4081';
-            } else if (type === 'Polygon' && this.pdfViewer.polygonSettings.annotationSelectorSettings) {
+            } else if (type as string === 'Polygon' && this.pdfViewer.polygonSettings.annotationSelectorSettings) {
                 options.stroke = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerBorderColor) || this.pdfViewer.annotationSelectorSettings.resizerBorderColor !== 'black' ? this.pdfViewer.annotationSelectorSettings.resizerBorderColor : (!isNullOrUndefined(this.pdfViewer.polygonSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.polygonSettings.annotationSelectorSettings.resizerBorderColor)) ? this.pdfViewer.polygonSettings.annotationSelectorSettings.resizerBorderColor : 'black';
                 options.fill = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerFillColor) || this.pdfViewer.annotationSelectorSettings.resizerFillColor !== '#FF4081' ? this.pdfViewer.annotationSelectorSettings.resizerFillColor : (!isNullOrUndefined(this.pdfViewer.polygonSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.polygonSettings.annotationSelectorSettings.resizerFillColor)) ? this.pdfViewer.polygonSettings.annotationSelectorSettings.resizerFillColor : 'FF4081';
-            } else if (type === 'Radius' && this.pdfViewer.radiusSettings.annotationSelectorSettings) {
+            } else if (type as string === 'Radius' && this.pdfViewer.radiusSettings.annotationSelectorSettings) {
                 options.stroke = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerBorderColor) || this.pdfViewer.annotationSelectorSettings.resizerBorderColor !== 'black' ? this.pdfViewer.annotationSelectorSettings.resizerBorderColor : (!isNullOrUndefined(this.pdfViewer.radiusSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.radiusSettings.annotationSelectorSettings.resizerBorderColor)) ? this.pdfViewer.radiusSettings.annotationSelectorSettings.resizerBorderColor : 'black';
                 options.fill = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerFillColor) || this.pdfViewer.annotationSelectorSettings.resizerFillColor !== '#FF4081' ? this.pdfViewer.annotationSelectorSettings.resizerFillColor : (!isNullOrUndefined(this.pdfViewer.radiusSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.radiusSettings.annotationSelectorSettings.resizerFillColor)) ? this.pdfViewer.radiusSettings.annotationSelectorSettings.resizerFillColor : 'FF4081';
-            } else if ((type === 'Stamp' || type === 'Image') && this.pdfViewer.stampSettings.annotationSelectorSettings) {
+            } else if ((type as string === 'Stamp' || type as string === 'Image') && this.pdfViewer.stampSettings.annotationSelectorSettings) {
                 options.stroke = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerBorderColor) || this.pdfViewer.annotationSelectorSettings.resizerBorderColor !== 'black' ? this.pdfViewer.annotationSelectorSettings.resizerBorderColor : (!isNullOrUndefined(this.pdfViewer.stampSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.stampSettings.annotationSelectorSettings.resizerBorderColor)) ? this.pdfViewer.stampSettings.annotationSelectorSettings.resizerBorderColor : 'black';
                 options.fill = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerFillColor) || this.pdfViewer.annotationSelectorSettings.resizerFillColor !== '#FF4081' ? this.pdfViewer.annotationSelectorSettings.resizerFillColor : (!isNullOrUndefined(this.pdfViewer.stampSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.stampSettings.annotationSelectorSettings.resizerFillColor)) ? this.pdfViewer.stampSettings.annotationSelectorSettings.resizerFillColor : 'FF4081';
-            } else if (type === 'FreeText' && this.pdfViewer.freeTextSettings.annotationSelectorSettings) {
+            } else if (type as string === 'FreeText' && this.pdfViewer.freeTextSettings.annotationSelectorSettings) {
                 options.stroke = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerBorderColor) || this.pdfViewer.annotationSelectorSettings.resizerBorderColor !== 'black' ? this.pdfViewer.annotationSelectorSettings.resizerBorderColor : (!isNullOrUndefined(this.pdfViewer.freeTextSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.freeTextSettings.annotationSelectorSettings.resizerBorderColor)) ? this.pdfViewer.freeTextSettings.annotationSelectorSettings.resizerBorderColor : 'black';
                 options.fill = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerFillColor) || this.pdfViewer.annotationSelectorSettings.resizerFillColor !== '#FF4081' ? this.pdfViewer.annotationSelectorSettings.resizerFillColor : (!isNullOrUndefined(this.pdfViewer.freeTextSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.freeTextSettings.annotationSelectorSettings.resizerFillColor)) ? this.pdfViewer.freeTextSettings.annotationSelectorSettings.resizerFillColor : 'FF4081';
-            } else if ((type === 'HandWrittenSignature' || type === 'SignatureText' || type === 'SignatureImage') && this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings) {
+            } else if ((type as string === 'HandWrittenSignature' || type as string === 'SignatureText' || type as string === 'SignatureImage') && this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings) {
                 options.stroke = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerBorderColor) || this.pdfViewer.annotationSelectorSettings.resizerBorderColor !== 'black' ? this.pdfViewer.annotationSelectorSettings.resizerBorderColor : (!isNullOrUndefined(this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings.resizerBorderColor)) ? this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings.resizerBorderColor : 'black';
                 options.fill = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerFillColor) || this.pdfViewer.annotationSelectorSettings.resizerFillColor !== '#FF4081' ? this.pdfViewer.annotationSelectorSettings.resizerFillColor : (!isNullOrUndefined(this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings.resizerFillColor)) ? this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings.resizerFillColor : 'FF4081';
-            } else if (type === 'Perimeter' && this.pdfViewer.perimeterSettings.annotationSelectorSettings) {
+            } else if (type as string === 'Perimeter' && this.pdfViewer.perimeterSettings.annotationSelectorSettings) {
                 options.stroke = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerBorderColor) || this.pdfViewer.annotationSelectorSettings.resizerBorderColor !== 'black' ? this.pdfViewer.annotationSelectorSettings.resizerBorderColor : (!isNullOrUndefined(this.pdfViewer.perimeterSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.perimeterSettings.annotationSelectorSettings.resizerBorderColor)) ? this.pdfViewer.perimeterSettings.annotationSelectorSettings.resizerBorderColor : 'black';
                 options.fill = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerFillColor) || this.pdfViewer.annotationSelectorSettings.resizerFillColor !== '#FF4081' ? this.pdfViewer.annotationSelectorSettings.resizerFillColor : (!isNullOrUndefined(this.pdfViewer.perimeterSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.perimeterSettings.annotationSelectorSettings.resizerFillColor)) ? this.pdfViewer.perimeterSettings.annotationSelectorSettings.resizerFillColor : 'FF4081';
-            } else if (type === 'Area' && this.pdfViewer.areaSettings.annotationSelectorSettings) {
+            } else if (type as string === 'Area' && this.pdfViewer.areaSettings.annotationSelectorSettings) {
                 options.stroke = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerBorderColor) || this.pdfViewer.annotationSelectorSettings.resizerBorderColor !== 'black' ? this.pdfViewer.annotationSelectorSettings.resizerBorderColor : (!isNullOrUndefined(this.pdfViewer.areaSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.areaSettings.annotationSelectorSettings.resizerBorderColor)) ? this.pdfViewer.areaSettings.annotationSelectorSettings.resizerBorderColor : 'black';
                 options.fill = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerFillColor) || this.pdfViewer.annotationSelectorSettings.resizerFillColor !== '#FF4081' ? this.pdfViewer.annotationSelectorSettings.resizerFillColor : (!isNullOrUndefined(this.pdfViewer.areaSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.areaSettings.annotationSelectorSettings.resizerFillColor)) ? this.pdfViewer.areaSettings.annotationSelectorSettings.resizerFillColor : 'FF4081';
-            } else if (type === 'Volume' && this.pdfViewer.volumeSettings.annotationSelectorSettings) {
+            } else if (type as string === 'Volume' && this.pdfViewer.volumeSettings.annotationSelectorSettings) {
                 options.stroke = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerBorderColor) || this.pdfViewer.annotationSelectorSettings.resizerBorderColor !== 'black' ? this.pdfViewer.annotationSelectorSettings.resizerBorderColor : (!isNullOrUndefined(this.pdfViewer.volumeSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.volumeSettings.annotationSelectorSettings.resizerBorderColor)) ? this.pdfViewer.volumeSettings.annotationSelectorSettings.resizerBorderColor : 'black';
                 options.fill = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerFillColor) || this.pdfViewer.annotationSelectorSettings.resizerFillColor !== '#FF4081' ? this.pdfViewer.annotationSelectorSettings.resizerFillColor : (!isNullOrUndefined(this.pdfViewer.volumeSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.volumeSettings.annotationSelectorSettings.resizerFillColor)) ? this.pdfViewer.volumeSettings.annotationSelectorSettings.resizerFillColor : 'FF4081';
-            } else if (type === 'Ink' && this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings) {
+            } else if (type as string === 'Ink' && this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings) {
                 options.stroke = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerBorderColor) || this.pdfViewer.annotationSelectorSettings.resizerBorderColor !== 'black' ? this.pdfViewer.annotationSelectorSettings.resizerBorderColor : (!isNullOrUndefined(this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings.resizerBorderColor)) ? this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings.resizerBorderColor : 'black';
                 options.fill = isNullOrUndefined(this.pdfViewer.annotationSelectorSettings.resizerFillColor) || this.pdfViewer.annotationSelectorSettings.resizerFillColor !== '#FF4081' ? this.pdfViewer.annotationSelectorSettings.resizerFillColor : (!isNullOrUndefined(this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings) && !isNullOrUndefined(this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings.resizerFillColor)) ? this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings.resizerFillColor : 'FF4081';
             }
@@ -2554,7 +2681,7 @@ export class Drawing {
      * match whatever thickness the user committed.
      *
      * @private
-     * @param {any} selectedAnnotation - Specified the selected annotation.
+     * @param {PdfAnnotationBaseModel} selectedAnnotation - Specified the selected annotation.
      * @returns {number} - Returns the half-stroke padding in annotation units.
      */
     private getInkHalfStroke(selectedAnnotation: PdfAnnotationBaseModel): number {
@@ -2644,10 +2771,12 @@ export class Drawing {
             this.pdfViewer.selectedItems.formFields[0].formFieldAnnotationType as PdfFormFieldBaseModel;
         let allowPermission: boolean = false;
         if (!(this.pdfViewer.formDesignerModule && this.pdfViewer.designerMode)) {
-            const annotation: any = this.pdfViewer.selectedItems.annotations[0];
-            const allowedInteraction: any = this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation);
+            const annotation: PdfAnnotationBaseModel = this.pdfViewer.selectedItems.annotations[0];
+            const allowedInteraction: AllowedInteraction[] =
+                this.pdfViewer.annotationModule.updateAnnotationAllowedInteractions(annotation) as AllowedInteraction[];
             const isLock: boolean = this.pdfViewer.annotationModule.checkIsLockSettings(annotation);
-            if ((isLock || annotation.annotationSettings.isLock) && this.getAllowedInteractions(allowedInteraction)) {
+            if ((isLock || (annotation.annotationSettings as {isLock?: boolean}).isLock) &&
+                this.getAllowedInteractions(allowedInteraction)) {
                 allowPermission = true;
             }
         }
@@ -2712,8 +2841,8 @@ export class Drawing {
                     'e-pv-diagram-resize-handle e-east', currentSelector);
             }
         }
-        if ((shapeType === 'Textbox' || shapeType === 'Checkbox' || shapeType === 'RadioButton' || shapeType === 'SignatureField' || shapeType === 'InitialField' || shapeType === 'DropdownList' ||
-            shapeType === 'ListBox' || shapeType === 'PasswordField' || shapeType === 'Button' || shapeType === 'BarcodeField')) {
+        if ((shapeType as string === 'Textbox' || shapeType as string === 'Checkbox' || shapeType as string === 'RadioButton' || shapeType as string === 'SignatureField' || shapeType as string === 'InitialField' || shapeType as string === 'DropdownList' ||
+            shapeType as string === 'ListBox' || shapeType as string === 'PasswordField' || shapeType as string === 'Button' || shapeType as string === 'BarcodeField')) {
             this.renderCircularHandle(
                 'resizeNorth', element, left + width / 2, top, canvas,
                 true, constraints & ThumbsConstraints.ResizeNorth, transform, undefined,
@@ -2737,8 +2866,7 @@ export class Drawing {
         }
     }
 
-
-    private getAllowedInteractions(allowedInteraction: any): boolean {
+    private getAllowedInteractions(allowedInteraction: AllowedInteraction[]): boolean {
         if (allowedInteraction && allowedInteraction.length > 0) {
             for (let i: number = 0; i < allowedInteraction.length; i++) {
                 if (allowedInteraction[0] !== 'None' && allowedInteraction[parseInt(i.toString(), 10)] === 'Resize') {
@@ -2752,97 +2880,113 @@ export class Drawing {
     /**
      * @private
      * @param {PdfAnnotationBaseModel} type - Specified the annotation base model.
-     * @param {any} currentSelector - Specified the current selector value
+     * @param {AnnotationSelectorSettingsModel} currentSelector - Specified the current selector value
      * @returns {AnnotationResizerLocation} - Returns the annotation resizer location value.
      */
-    public getResizerLocation(type: PdfAnnotationBaseModel, currentSelector?: any): AnnotationResizerLocation {
-        let resizerLocation: any;
+    public getResizerLocation(type: PdfAnnotationBaseModel, currentSelector?: AnnotationSelectorSettingsModel): AnnotationResizerLocation {
+        let resizerLocation: AnnotationResizerLocation;
         {
             if (currentSelector && typeof (currentSelector) !== 'object' && currentSelector !== '') {
-                const annotationSelector: any = JSON.parse(currentSelector);
+                const annotationSelector: AnnotationSelectorSettingsModel = JSON.parse(currentSelector);
                 resizerLocation = isNullOrUndefined(annotationSelector.resizerLocation) ||
-                    annotationSelector.resizerLocation === 3 ? 3 : annotationSelector.resizerLocation;
-            } else if (currentSelector && currentSelector !== '') {
+                    annotationSelector.resizerLocation === (3 as AnnotationResizerLocation) ?
+                    3 as AnnotationResizerLocation : annotationSelector.resizerLocation;
+            } else if (currentSelector && currentSelector as string !== '') {
                 resizerLocation = isNullOrUndefined(currentSelector.resizerLocation) ||
-                    currentSelector.resizerLocation === 3 ? 3 : currentSelector.resizerLocation;
+                    currentSelector.resizerLocation === (3 as AnnotationResizerLocation) ?
+                    3 as AnnotationResizerLocation : currentSelector.resizerLocation;
             } else {
                 const annotationSelector: AnnotationSelectorSettingsModel = this.pdfViewer.annotationSelectorSettings;
                 resizerLocation = isNullOrUndefined(annotationSelector.resizerLocation) ||
-                    annotationSelector.resizerLocation === 3 ? 3 : annotationSelector.resizerLocation;
-                if (type === 'Line' && this.pdfViewer.lineSettings.annotationSelectorSettings) {
+                    annotationSelector.resizerLocation === (3 as AnnotationResizerLocation) ?
+                    3 as AnnotationResizerLocation : annotationSelector.resizerLocation;
+                if (type as string === 'Line' && this.pdfViewer.lineSettings.annotationSelectorSettings) {
                     resizerLocation = isNullOrUndefined(this.pdfViewer.lineSettings.annotationSelectorSettings.resizerLocation) ||
                         this.pdfViewer.lineSettings.annotationSelectorSettings.resizerLocation ===
-                        3 ? 3 : (!isNullOrUndefined(this.pdfViewer.lineSettings.annotationSelectorSettings)
+                        (3 as AnnotationResizerLocation) ? 3 as AnnotationResizerLocation :
+                        (!isNullOrUndefined(this.pdfViewer.lineSettings.annotationSelectorSettings)
                             && !isNullOrUndefined(this.pdfViewer.lineSettings.annotationSelectorSettings.resizerLocation))
-                            ? this.pdfViewer.lineSettings.annotationSelectorSettings.resizerLocation : 3;
-                } else if (type === 'LineWidthArrowHead' && this.pdfViewer.arrowSettings.annotationSelectorSettings) {
+                            ? this.pdfViewer.lineSettings.annotationSelectorSettings.resizerLocation : 3 as AnnotationResizerLocation;
+                } else if (type as string === 'LineWidthArrowHead' && this.pdfViewer.arrowSettings.annotationSelectorSettings) {
                     resizerLocation = isNullOrUndefined(this.pdfViewer.arrowSettings.annotationSelectorSettings.resizerLocation) ||
                         this.pdfViewer.arrowSettings.annotationSelectorSettings.resizerLocation ===
-                        3 ? 3 : (!isNullOrUndefined(this.pdfViewer.arrowSettings.annotationSelectorSettings)
+                        (3 as AnnotationResizerLocation) ? 3 as AnnotationResizerLocation :
+                        (!isNullOrUndefined(this.pdfViewer.arrowSettings.annotationSelectorSettings)
                             && !isNullOrUndefined(this.pdfViewer.arrowSettings.annotationSelectorSettings.resizerLocation))
-                            ? this.pdfViewer.arrowSettings.annotationSelectorSettings.resizerLocation : 3;
-                } else if (type === 'Rectangle' && this.pdfViewer.rectangleSettings.annotationSelectorSettings) {
+                            ? this.pdfViewer.arrowSettings.annotationSelectorSettings.resizerLocation : 3 as AnnotationResizerLocation;
+                } else if (type as string === 'Rectangle' && this.pdfViewer.rectangleSettings.annotationSelectorSettings) {
                     resizerLocation = isNullOrUndefined(this.pdfViewer.rectangleSettings.annotationSelectorSettings.resizerLocation) ||
                         this.pdfViewer.rectangleSettings.annotationSelectorSettings.resizerLocation ===
-                        3 ? 3 : (!isNullOrUndefined(this.pdfViewer.rectangleSettings.annotationSelectorSettings)
+                        (3 as AnnotationResizerLocation) ? 3 as AnnotationResizerLocation :
+                        (!isNullOrUndefined(this.pdfViewer.rectangleSettings.annotationSelectorSettings)
                             && !isNullOrUndefined(this.pdfViewer.rectangleSettings.annotationSelectorSettings.resizerLocation))
-                            ? this.pdfViewer.rectangleSettings.annotationSelectorSettings.resizerLocation : 3;
-                } else if (type === 'Redaction' && this.pdfViewer.redactionSettings.annotationSelectorSettings) {
+                            ? this.pdfViewer.rectangleSettings.annotationSelectorSettings.resizerLocation : 3 as AnnotationResizerLocation;
+                } else if (type as string === 'Redaction' && this.pdfViewer.redactionSettings.annotationSelectorSettings) {
                     resizerLocation = isNullOrUndefined(this.pdfViewer.redactionSettings.annotationSelectorSettings.resizerLocation) ||
                         this.pdfViewer.redactionSettings.annotationSelectorSettings.resizerLocation ===
-                        3 ? 3 : (!isNullOrUndefined(this.pdfViewer.redactionSettings.annotationSelectorSettings)
+                        (3 as AnnotationResizerLocation) ? 3 as AnnotationResizerLocation :
+                        (!isNullOrUndefined(this.pdfViewer.redactionSettings.annotationSelectorSettings)
                             && !isNullOrUndefined(this.pdfViewer.redactionSettings.annotationSelectorSettings.resizerLocation))
-                            ? this.pdfViewer.redactionSettings.annotationSelectorSettings.resizerLocation : 3;
-                } else if (type === 'Ellipse' && this.pdfViewer.circleSettings.annotationSelectorSettings) {
+                            ? this.pdfViewer.redactionSettings.annotationSelectorSettings.resizerLocation : 3 as AnnotationResizerLocation;
+                } else if (type as string === 'Ellipse' && this.pdfViewer.circleSettings.annotationSelectorSettings) {
                     resizerLocation = isNullOrUndefined(this.pdfViewer.circleSettings.annotationSelectorSettings.resizerLocation) ||
                         this.pdfViewer.circleSettings.annotationSelectorSettings.resizerLocation ===
-                        3 ? 3 : (!isNullOrUndefined(this.pdfViewer.circleSettings.annotationSelectorSettings)
+                        (3 as AnnotationResizerLocation) ? 3 as AnnotationResizerLocation :
+                        (!isNullOrUndefined(this.pdfViewer.circleSettings.annotationSelectorSettings)
                             && !isNullOrUndefined(this.pdfViewer.circleSettings.annotationSelectorSettings.resizerLocation))
-                            ? this.pdfViewer.circleSettings.annotationSelectorSettings.resizerLocation : 3;
-                } else if (type === 'Polygon' && this.pdfViewer.polygonSettings.annotationSelectorSettings) {
+                            ? this.pdfViewer.circleSettings.annotationSelectorSettings.resizerLocation : 3 as AnnotationResizerLocation;
+                } else if (type as string === 'Polygon' && this.pdfViewer.polygonSettings.annotationSelectorSettings) {
                     resizerLocation = isNullOrUndefined(this.pdfViewer.polygonSettings.annotationSelectorSettings.resizerLocation) ||
                         this.pdfViewer.polygonSettings.annotationSelectorSettings.resizerLocation ===
-                        3 ? 3 : (!isNullOrUndefined(this.pdfViewer.polygonSettings.annotationSelectorSettings)
+                        (3 as AnnotationResizerLocation) ? 3 as AnnotationResizerLocation :
+                        (!isNullOrUndefined(this.pdfViewer.polygonSettings.annotationSelectorSettings)
                             && !isNullOrUndefined(this.pdfViewer.polygonSettings.annotationSelectorSettings.resizerLocation))
-                            ? this.pdfViewer.polygonSettings.annotationSelectorSettings.resizerLocation : 3;
-                } else if (type === 'Distance') {
+                            ? this.pdfViewer.polygonSettings.annotationSelectorSettings.resizerLocation : 3 as AnnotationResizerLocation;
+                } else if (type as string === 'Distance') {
                     resizerLocation = isNullOrUndefined(this.pdfViewer.distanceSettings.annotationSelectorSettings.resizerLocation) ||
                         this.pdfViewer.distanceSettings.annotationSelectorSettings.resizerLocation ===
-                        3 ? 3 : (!isNullOrUndefined(this.pdfViewer.distanceSettings.annotationSelectorSettings)
+                        (3 as AnnotationResizerLocation) ? 3 as AnnotationResizerLocation :
+                        (!isNullOrUndefined(this.pdfViewer.distanceSettings.annotationSelectorSettings)
                             && !isNullOrUndefined(this.pdfViewer.distanceSettings.annotationSelectorSettings.resizerLocation))
-                            ? this.pdfViewer.distanceSettings.annotationSelectorSettings.resizerLocation : 3;
-                } else if (type === 'Radius' && this.pdfViewer.radiusSettings.annotationSelectorSettings) {
+                            ? this.pdfViewer.distanceSettings.annotationSelectorSettings.resizerLocation : 3 as AnnotationResizerLocation;
+                } else if (type as string === 'Radius' && this.pdfViewer.radiusSettings.annotationSelectorSettings) {
                     resizerLocation = isNullOrUndefined(this.pdfViewer.radiusSettings.annotationSelectorSettings.resizerLocation) ||
                         this.pdfViewer.radiusSettings.annotationSelectorSettings.resizerLocation ===
-                        3 ? 3 : (!isNullOrUndefined(this.pdfViewer.radiusSettings.annotationSelectorSettings)
+                        (3 as AnnotationResizerLocation) ? 3 as AnnotationResizerLocation :
+                        (!isNullOrUndefined(this.pdfViewer.radiusSettings.annotationSelectorSettings)
                             && !isNullOrUndefined(this.pdfViewer.radiusSettings.annotationSelectorSettings.resizerLocation))
-                            ? this.pdfViewer.radiusSettings.annotationSelectorSettings.resizerLocation : 3;
-                } else if (type === 'Stamp' && this.pdfViewer.stampSettings.annotationSelectorSettings) {
+                            ? this.pdfViewer.radiusSettings.annotationSelectorSettings.resizerLocation : 3 as AnnotationResizerLocation;
+                } else if (type as string === 'Stamp' && this.pdfViewer.stampSettings.annotationSelectorSettings) {
                     resizerLocation = isNullOrUndefined(this.pdfViewer.stampSettings.annotationSelectorSettings.resizerLocation) ||
                         this.pdfViewer.stampSettings.annotationSelectorSettings.resizerLocation ===
-                        3 ? 3 : (!isNullOrUndefined(this.pdfViewer.stampSettings.annotationSelectorSettings)
+                        (3 as AnnotationResizerLocation) ? 3 as AnnotationResizerLocation :
+                        (!isNullOrUndefined(this.pdfViewer.stampSettings.annotationSelectorSettings)
                             && !isNullOrUndefined(this.pdfViewer.stampSettings.annotationSelectorSettings.resizerLocation))
-                            ? this.pdfViewer.stampSettings.annotationSelectorSettings.resizerLocation : 3;
-                } else if (type === 'FreeText' && this.pdfViewer.freeTextSettings.annotationSelectorSettings) {
+                            ? this.pdfViewer.stampSettings.annotationSelectorSettings.resizerLocation : 3 as AnnotationResizerLocation;
+                } else if (type as string === 'FreeText' && this.pdfViewer.freeTextSettings.annotationSelectorSettings) {
                     resizerLocation = isNullOrUndefined(this.pdfViewer.freeTextSettings.annotationSelectorSettings.resizerLocation) ||
                         this.pdfViewer.freeTextSettings.annotationSelectorSettings.resizerLocation ===
-                        3 ? 3 : (!isNullOrUndefined(this.pdfViewer.freeTextSettings.annotationSelectorSettings)
+                        (3 as AnnotationResizerLocation) ? 3 as AnnotationResizerLocation :
+                        (!isNullOrUndefined(this.pdfViewer.freeTextSettings.annotationSelectorSettings)
                             && !isNullOrUndefined(this.pdfViewer.freeTextSettings.annotationSelectorSettings.resizerLocation))
-                            ? this.pdfViewer.freeTextSettings.annotationSelectorSettings.resizerLocation : 3;
-                } else if ((type === 'HandWrittenSignature' || type === 'SignatureText' || type === 'SignatureImage') && this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings) {
+                            ? this.pdfViewer.freeTextSettings.annotationSelectorSettings.resizerLocation : 3 as AnnotationResizerLocation;
+                } else if ((type as string === 'HandWrittenSignature' || type as string === 'SignatureText' || type as string === 'SignatureImage') && this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings) {
                     resizerLocation = isNullOrUndefined(this.pdfViewer.handWrittenSignatureSettings.
                         annotationSelectorSettings.resizerLocation) || this.pdfViewer.handWrittenSignatureSettings.
-                        annotationSelectorSettings.resizerLocation === 3 ? 3 : (!isNullOrUndefined(this.
+                        annotationSelectorSettings.resizerLocation === (3 as AnnotationResizerLocation) ? 3 as AnnotationResizerLocation :
+                        (!isNullOrUndefined(this.
                             pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings)
                                 && !isNullOrUndefined(this.pdfViewer.handWrittenSignatureSettings.
                                     annotationSelectorSettings.resizerLocation)) ? this.pdfViewer.
-                                handWrittenSignatureSettings.annotationSelectorSettings.resizerLocation : 3;
-                } else if (type === 'Ink' && this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings) {
+                                handWrittenSignatureSettings.annotationSelectorSettings.resizerLocation : 3 as AnnotationResizerLocation;
+                } else if (type as string === 'Ink' && this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings) {
                     resizerLocation = isNullOrUndefined(this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings.resizerLocation)
                         || this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings.resizerLocation ===
-                        3 ? 3 : (!isNullOrUndefined(this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings)
+                        (3 as AnnotationResizerLocation) ? 3 as AnnotationResizerLocation :
+                        (!isNullOrUndefined(this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings)
                             && !isNullOrUndefined(this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings.resizerLocation))
-                            ? this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings.resizerLocation : 3;
+                            ? this.pdfViewer.inkAnnotationSettings.annotationSelectorSettings.resizerLocation :
+                            3 as AnnotationResizerLocation;
                 }
             }
             return resizerLocation;
@@ -2908,7 +3052,10 @@ export class Drawing {
         let i: number;
         const checkBorder: boolean = this.shownBorder();
         if (checkBorder) {
-            for (i = 0; i < selector.vertexPoints.length; i++) {
+            const isCallout: boolean = selector.shapeAnnotationType === 'FreeText' &&
+                Array.isArray(selector.calloutLines) && selector.calloutLines.length > 0;
+            const count: number = isCallout && selector.vertexPoints.length >= 3 ? 2 : selector.vertexPoints.length;
+            for (i = 0; i < count; i++) {
                 const segment: PointModel = selector.vertexPoints[parseInt(i.toString(), 10)];
                 this.renderCircularHandle(
                     ('segementThumb_' + (i + 1)), wrapper, segment.x, segment.y, canvas, true,
@@ -2954,17 +3101,18 @@ export class Drawing {
     /**
      * @private
      * @param {string[]} objArray - Specified the annotation object array.
-     * @param {any} currentSelector - Specified the current selector value.
+     * @param {AnnotationSelectorSettingsModel} currentSelector - Specified the current selector value.
      * @param {boolean} multipleSelection - Specified the multiple selection or not.
      * @param {boolean} preventUpdate - Specified the prevent update or not.
      * @returns {void}
      */
-    public select(objArray: string[], currentSelector?: any, multipleSelection?: boolean, preventUpdate?: boolean): void {
+    public select(objArray: string[], currentSelector?: AnnotationSelectorSettingsModel,
+                  multipleSelection?: boolean, preventUpdate?: boolean): void {
         const selectorModel: SelectorModel = this.pdfViewer.selectedItems;
         for (let i: number = 0; i < objArray.length; i++) {
-            const obj: any = (this.pdfViewer.nameTable as any)[objArray[parseInt(i.toString(), 10)]];
-            if (obj.formFieldAnnotationType && this.pdfViewer.designerMode) {
-                if (this.pdfViewer.readOnlySettings.formFields) {
+            const obj: PdfFormFieldBaseModel | PdfAnnotationBaseModel = this.pdfViewer.nameTable[objArray[parseInt(i.toString(), 10)]];
+            if (obj && obj.formFieldAnnotationType && this.pdfViewer.designerMode) {
+                if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields) {
                     continue;
                 }
                 selectorModel.formFields.push(obj);
@@ -2973,27 +3121,34 @@ export class Drawing {
                 this.renderSelector(obj.pageIndex, currentSelector, obj, true);
             } else if (obj && !obj.formFieldAnnotationType) {
                 if (!(obj instanceof Selector) && obj.wrapper.visible && this.pdfViewer.annotationModule) {
-                    let annotationSettings: any;
-                    if (obj.annotationSettings) {
-                        annotationSettings = obj.annotationSettings;
+                    let annotationSettings: AnnotationSettingsModel;
+                    if ((obj as PdfAnnotationBaseModel).annotationSettings) {
+                        annotationSettings = (obj as PdfAnnotationBaseModel).annotationSettings;
                         if (!isNullOrUndefined(annotationSettings) && !isNullOrUndefined(annotationSettings.isLock)) {
-                            annotationSettings.isLock = JSON.parse(annotationSettings.isLock);
+                            // `isLock` arrives as a boolean or as the text 'true'/'false' from imported settings;
+                            // JSON.parse applies ToString to its argument, so String() keeps the same result.
+                            annotationSettings.isLock = JSON.parse(String(annotationSettings.isLock));
                         }
                     } else if (!obj.formFieldAnnotationType) {
                         annotationSettings = this.pdfViewer.annotationModule.findAnnotationSettings(obj, true);
-                        obj.annotationSettings = annotationSettings;
+                        (obj as PdfAnnotationBaseModel).annotationSettings = annotationSettings;
                     }
-                    let isLock: boolean = (this.pdfViewer.readOnlySettings.annotations &&
+                    let isLock: boolean = (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.annotations &&
                         !this.pdfViewer.viewerBase.checkSignatureFormField(obj.id)) ||
                         (!obj.formFieldAnnotationType ? (annotationSettings ? annotationSettings.isLock : false) : false);
                     if (annotationSettings && annotationSettings.isLock && this.pdfViewer.annotationModule.checkAllowedInteractions('Select', obj)) {
                         isLock = false;
                     }
-                    const isSign: boolean = obj.shapeAnnotationType === 'Path' || obj.shapeAnnotationType === 'SignatureText'
-                        || obj.shapeAnnotationType === 'SignatureImage';
+                    const isSign: boolean = (obj as PdfAnnotationBaseModel).shapeAnnotationType === 'Path' || (obj as PdfAnnotationBaseModel).shapeAnnotationType === 'SignatureText'
+                        || (obj as PdfAnnotationBaseModel).shapeAnnotationType === 'SignatureImage';
                     let isReadOnly: boolean = false;
-                    this.pdfViewer.formFieldCollection.filter((field: any) => field.id === obj.id.split('_')[0])
-                        .forEach((field: any) => isReadOnly = field.isReadonly);
+                    this.pdfViewer.formFieldCollection.filter((field: PdfFormFieldBaseModel) => field.id === obj.id.split('_')[0])
+                        .forEach((field: PdfFormFieldBaseModel) => isReadOnly = field.isReadonly);
+                    // A signature inside a signature field follows readOnlySettings.formFields, the same as a field set to isReadOnly: true.
+                    if (!isReadOnly && this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields &&
+                        this.pdfViewer.viewerBase.checkSignatureFormField(obj.id)) {
+                        isReadOnly = true;
+                    }
                     if (!(isReadOnly && isSign)) {
                         selectorModel.annotations.push(obj);
                         const checkBorder: boolean = this.shownBorder();
@@ -3016,17 +3171,18 @@ export class Drawing {
      * @param {number} tx - Specified the tx value.
      * @param {number} ty - Specified the ty value.
      * @param {number} pageIndex - Specified the page index value.
-     * @param {any} currentSelector - Specified the current selector value.
+     * @param {aAnnotationSelectorSettingsModelny} currentSelector - Specified the current selector value.
      * @param {PdfAnnotationBaseModel} helper - Specified the helper object.
      * @returns {boolean} - boolean value
      */
-    public dragSelectedObjects(tx: number, ty: number, pageIndex: number, currentSelector: any, helper: PdfAnnotationBaseModel): boolean {
-        if (this.pdfViewer.readOnlySettings.annotations && this.pdfViewer.selectedItems.annotations &&
+    public dragSelectedObjects(tx: number, ty: number, pageIndex: number,
+                               currentSelector: AnnotationSelectorSettingsModel, helper: PdfAnnotationBaseModel): boolean {
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.annotations && this.pdfViewer.selectedItems.annotations &&
             this.pdfViewer.selectedItems.annotations.length > 0 &&
             !this.pdfViewer.viewerBase.checkSignatureFormField(this.pdfViewer.selectedItems.annotations[0].id)) {
             return false;
         }
-        if (this.pdfViewer.readOnlySettings.formFields && this.pdfViewer.selectedItems.formFields &&
+        if (this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.formFields && this.pdfViewer.selectedItems.formFields &&
             this.pdfViewer.selectedItems.formFields.length > 0) {
             return false;
         }
@@ -3040,11 +3196,11 @@ export class Drawing {
      * @param {PdfAnnotationBaseModel} obj - Specified the annotaion object.
      * @param {number} tx - Specified the tx value.
      * @param {number} ty - Specified the ty value.
-     * @param {any} currentSelector - Specified the current selector value.
+     * @param {AnnotationSelectorSettingsModel} currentSelector - Specified the current selector value.
      * @param {PdfAnnotationBaseModel} helper - Specified the helper object.
      * @returns {void}
      */
-    public drag(obj: PdfAnnotationBaseModel | SelectorModel, tx: number, ty: number, currentSelector: any,
+    public drag(obj: PdfAnnotationBaseModel | SelectorModel, tx: number, ty: number, currentSelector: AnnotationSelectorSettingsModel,
                 helper: PdfAnnotationBaseModel): void {
         if (obj instanceof Selector) {
             if (obj.annotations.length) {
@@ -3072,7 +3228,10 @@ export class Drawing {
      */
     public dragAnnotation(obj: PdfAnnotationBaseModel, tx: number, ty: number): void {
         //bug (EJ2-62649) : fixed an issue with difficulty on moving/ resizing free text annotation that added in edge of viewer
-        const newDiff: any = this.moveInsideViewer(obj, tx, ty);
+        const newDiff: {
+            tx: number;
+            ty: number;
+        } = this.moveInsideViewer(obj, tx, ty);
         obj.wrapper.offsetX += newDiff.tx;
         obj.wrapper.offsetY += newDiff.ty;
         if (isLineShapes(obj) || obj.shapeAnnotationType === 'Polygon' || (obj.shapeAnnotationType === 'FreeText' && obj.calloutLinesWrapper)) {
@@ -3094,8 +3253,8 @@ export class Drawing {
         this.isDragAnnotation = true;
         this.nodePropertyChange(obj, { bounds: { x: obj.wrapper.offsetX, y: obj.wrapper.offsetY } } as PdfAnnotationBaseModel);
         obj.wrapper.measureChildren = false;
-        const canvas: HTMLElement = this.pdfViewer.viewerBase.getAnnotationCanvas('_annotationCanvas_', (obj as any).pageIndex);
-        this.pdfViewer.renderDrawing(canvas as HTMLCanvasElement, (obj as any).pageIndex);
+        const canvas: HTMLElement = this.pdfViewer.viewerBase.getAnnotationCanvas('_annotationCanvas_', obj.pageIndex);
+        this.pdfViewer.renderDrawing(canvas as HTMLCanvasElement, obj.pageIndex);
         this.isDragAnnotation = false;
     }
 
@@ -3109,10 +3268,22 @@ export class Drawing {
      * @returns {boolean} - Returns true or false.
      */
     public dragControlPoint(obj: PdfAnnotationBaseModel, tx: number, ty: number, preventUpdate?: boolean, segmentNumber?: number): boolean {
-        const connector: PdfAnnotationBaseModel = (this.pdfViewer.nameTable as any)[obj.id];
-        for (let i: number = 0; i < connector.vertexPoints.length; i++) {
-            (connector.vertexPoints[parseInt(i.toString(), 10)]).x += tx;
-            (connector.vertexPoints[parseInt(i.toString(), 10)]).y += ty;
+        const connector: PdfAnnotationBaseModel = this.pdfViewer.nameTable[obj.id];
+        // For polygon (closed path), all vertices should move together for drag operations
+        // For polyline (open path), only the specified vertex should move during vertex editing
+        // If segmentNumber is provided and this is a polyline, only update that specific vertex
+        if (!isNullOrUndefined(segmentNumber) && connector.shapeAnnotationType === 'Polyline') {
+            // Only update the specified vertex for polyline vertex editing
+            if (segmentNumber >= 0 && segmentNumber < connector.vertexPoints.length) {
+                (connector.vertexPoints[parseInt(segmentNumber.toString(), 10)]).x += tx;
+                (connector.vertexPoints[parseInt(segmentNumber.toString(), 10)]).y += ty;
+            }
+        } else {
+            // For polygon or when segmentNumber is not provided (annotation-level drag), update all vertices
+            for (let i: number = 0; i < connector.vertexPoints.length; i++) {
+                (connector.vertexPoints[parseInt(i.toString(), 10)]).x += tx;
+                (connector.vertexPoints[parseInt(i.toString(), 10)]).y += ty;
+            }
         }
         if (!preventUpdate) {
             this.updateEndPoint(connector);
@@ -3151,17 +3322,17 @@ export class Drawing {
                 );
                 node.vertexPoints[2] = newAnchor;
                 actualObject.vertexPoints[2] = newAnchor;
-                if (Array.isArray((actualObject as any).calloutLines) && (actualObject as any).calloutLines.length >= 3) {
-                    (actualObject as any).calloutLines[2] = { x: newAnchor.x, y: newAnchor.y };
+                if (Array.isArray(actualObject.calloutLines) && actualObject.calloutLines.length >= 3) {
+                    actualObject.calloutLines[2] = { x: newAnchor.x, y: newAnchor.y };
                 }
             } else if (node.bounds && actualObject.vertexPoints && actualObject.vertexPoints.length > 0 &&
                 isNullOrUndefined(node.vertexPoints)) {
                 if (!this.isDragAnnotation && this.pdfViewer && this.pdfViewer.viewerBase &&
                     this.pdfViewer.viewerBase.isCalloutResizeAnnotation) {
                     const vp: PointModel[] = actualObject.vertexPoints;
-                    const ob: any = actualObject.bounds;
-                    const oldBox: any = { x: ob.x, y: ob.y, width: ob.width, height: ob.height };
-                    const newBox: any = {
+                    const ob: PdfBoundsModel = actualObject.bounds;
+                    const oldBox: PdfBoundsModel = { x: ob.x, y: ob.y, width: ob.width, height: ob.height };
+                    const newBox: PdfBoundsModel = {
                         x: node.bounds.x !== undefined ? node.bounds.x : actualObject.wrapper.offsetX,
                         y: node.bounds.y !== undefined ? node.bounds.y : actualObject.wrapper.offsetY,
                         width: node.bounds.width || actualObject.bounds.width,
@@ -3173,11 +3344,11 @@ export class Drawing {
                             a = this.anchorForSide('Bottom', newBox);
                         }
                         else {
-                            const side: any = this.getAnchorSide(vp[2], oldBox);
+                            const side: 'Left' | 'Right' | 'Top' | 'Bottom' = this.getAnchorSide(vp[2], oldBox);
                             a = this.anchorForSide(side, newBox);
                         }
                         vp[2] = { x: a.x, y: a.y };
-                        const cl: any[] = (actualObject as any).calloutLines;
+                        const cl: PointModel[] = actualObject.calloutLines;
                         if (Array.isArray(cl) && cl.length >= 3) { cl[2] = { x: a.x, y: a.y }; }
                     }
                 }
@@ -3230,8 +3401,8 @@ export class Drawing {
                                 heightRatio = 2.9;
                             }
                             if (actualObject.isDynamicStamp) {
-                                const element: any = children[1] as TextElement;
-                                const iconElement: any = children[parseInt(i.toString(), 10)] as TextElement;
+                                const element: TextElement = children[1] as TextElement;
+                                const iconElement: TextElement = children[parseInt(i.toString(), 10)] as TextElement;
                                 let targetWidth: number;
                                 let targetHeight: number;
                                 if (actualObject.rotateAngle === 0 || (actualObject.rotateAngle > 0 && ratio !== 0)) {
@@ -3291,7 +3462,7 @@ export class Drawing {
                                     element.desiredSize.height = elementMetrics.height;
                                 }
                             } else {
-                                const element: any = children[parseInt(i.toString(), 10)] as TextElement;
+                                const element: TextElement = children[parseInt(i.toString(), 10)] as TextElement;
                                 if (isNullOrUndefined(element.content)) {
                                     children[parseInt(i.toString(), 10)].width = actualObject.bounds.width;
                                     children[parseInt(i.toString(), 10)].height = actualObject.bounds.height;
@@ -3355,24 +3526,29 @@ export class Drawing {
         }
         if (node.fillColor !== undefined) {
             actualObject.fillColor = node.fillColor;
-            actualObject.wrapper.children[0].style.fill = node.fillColor;
+            if (actualObject.shapeAnnotationType === 'Polyline') {
+                this.updateConnector(actualObject, actualObject.vertexPoints);
+            } else {
+                actualObject.wrapper.children[0].style.fill = node.fillColor;
+            }
             if ((actualObject.enableShapeLabel || actualObject.measureType) && actualObject.wrapper && actualObject.wrapper.children) {
-                const children: any[] = actualObject.wrapper.children;
+                const children: DrawingElement[] = actualObject.wrapper.children;
                 for (let i: number = 0; i < children.length; i++) {
-                    if (children[parseInt(i.toString(), 10)].textNodes) {
+                    const child: DrawingElement = children[parseInt(i.toString(), 10)];
+                    if (child instanceof TextElement) {
                         if (actualObject.enableShapeLabel) {
                             actualObject.labelFillColor = node.fillColor;
-                            children[parseInt(i.toString(), 10)].style.fill = node.fillColor;
+                            child.style.fill = node.fillColor;
                         }
                         if (actualObject.measureType) {
-                            children[parseInt(i.toString(), 10)].style.fill = node.fillColor;
+                            child.style.fill = node.fillColor;
                         }
                     }
                 }
             }
             if (actualObject.shapeAnnotationType === 'FreeText' && actualObject.calloutLinesWrapper && actualObject.calloutLinesWrapper.children) {
                 for (let i: number = 0; i < actualObject.calloutLinesWrapper.children.length; i++) {
-                    const child: any = actualObject.calloutLinesWrapper.children[parseInt(i.toString(), 10)];
+                    const child: DrawingElement = actualObject.calloutLinesWrapper.children[parseInt(i.toString(), 10)];
                     if (child.id && child.id.indexOf('_path') !== -1) {
                         continue;
                     }
@@ -3402,11 +3578,12 @@ export class Drawing {
         }
         if (actualObject.enableShapeLabel && node.labelFillColor !== undefined) {
             if (actualObject.enableShapeLabel && actualObject.wrapper && actualObject.wrapper.children) {
-                const children: any[] = actualObject.wrapper.children;
+                const children: DrawingElement[] = actualObject.wrapper.children;
                 for (let i: number = 0; i < children.length; i++) {
-                    if (children[parseInt(i.toString(), 10)].textNodes) {
+                    const child: DrawingElement = children[parseInt(i.toString(), 10)];
+                    if (child instanceof TextElement) {
                         actualObject.labelFillColor = node.labelFillColor;
-                        children[parseInt(i.toString(), 10)].style.fill = node.labelFillColor;
+                        child.style.fill = node.labelFillColor;
                     }
                 }
             }
@@ -3419,7 +3596,7 @@ export class Drawing {
                 }
             } else {
                 if (actualObject.shapeAnnotationType === 'StickyNotes') {
-                    (this.pdfViewer.nameTable as any)[actualObject.annotName].wrapper.children[0].style.opacity = node.opacity;
+                    this.pdfViewer.nameTable[actualObject.annotName].wrapper.children[0].style.opacity = node.opacity;
                 }
             }
             actualObject.opacity = node.opacity;
@@ -3430,10 +3607,11 @@ export class Drawing {
                 }
             }
             if (actualObject.enableShapeLabel && actualObject.wrapper && actualObject.wrapper.children) {
-                const children: any[] = actualObject.wrapper.children;
+                const children: DrawingElement[] = actualObject.wrapper.children;
                 for (let i: number = 0; i < children.length; i++) {
-                    if (children[parseInt(i.toString(), 10)].textNodes) {
-                        children[parseInt(i.toString(), 10)].style.opacity = node.labelOpacity;
+                    const child: DrawingElement = children[parseInt(i.toString(), 10)];
+                    if (child instanceof TextElement) {
+                        child.style.opacity = node.labelOpacity;
                     }
                 }
             }
@@ -3442,10 +3620,11 @@ export class Drawing {
         }
         if (actualObject.enableShapeLabel && node.labelOpacity !== undefined) {
             if (actualObject.enableShapeLabel && actualObject.wrapper && actualObject.wrapper.children) {
-                const children: any[] = actualObject.wrapper.children;
+                const children: DrawingElement[] = actualObject.wrapper.children;
                 for (let i: number = 0; i < children.length; i++) {
-                    if (children[parseInt(i.toString(), 10)].textNodes) {
-                        children[parseInt(i.toString(), 10)].style.opacity = node.labelOpacity;
+                    const child: DrawingElement = children[parseInt(i.toString(), 10)];
+                    if (child instanceof TextElement) {
+                        child.style.opacity = node.labelOpacity;
                     }
                 }
             }
@@ -3461,6 +3640,21 @@ export class Drawing {
             if (actualObject.shapeAnnotationType === 'Radius' && actualObject.wrapper.children[1]) {
                 actualObject.wrapper.children[1].style.strokeColor = node.strokeColor;
             }
+            const isMeasurementShape: boolean =
+                actualObject.shapeAnnotationType === 'Radius' ||
+                actualObject.shapeAnnotationType === 'Distance' ||
+                (actualObject.shapeAnnotationType === 'LineWidthArrowHead' && actualObject.measureType === 'Perimeter') ||
+                (actualObject.shapeAnnotationType === 'Line' && actualObject.measureType === 'Perimeter');
+            if (isMeasurementShape && !actualObject.enableShapeLabel &&
+                    actualObject.wrapper && actualObject.wrapper.children) {
+                for (let i: number = 0; i < actualObject.wrapper.children.length; i++) {
+                    const child: DrawingElement = actualObject.wrapper.children[parseInt(i.toString(), 10)];
+                    if (child && child instanceof TextElement && child.style) {
+                        child.style.color = node.strokeColor;
+                        child.style.strokeColor = node.strokeColor;
+                    }
+                }
+            }
             if (actualObject.shapeAnnotationType === 'FreeText' && actualObject.calloutLinesWrapper && actualObject.calloutLinesWrapper.children) {
                 for (let i: number = 0; i < actualObject.calloutLinesWrapper.children.length; i++) {
                     actualObject.calloutLinesWrapper.children[parseInt(i.toString(), 10)].style.strokeColor = node.strokeColor;
@@ -3473,8 +3667,8 @@ export class Drawing {
         if (node.fontColor !== undefined) {
             actualObject.fontColor = node.fontColor;
             if (actualObject.shapeAnnotationType === 'FreeText' && actualObject.wrapper && actualObject.wrapper.children && actualObject.wrapper.children.length) {
-                const children: any[] = actualObject.wrapper.children;
-                children[1].style.color = node.fontColor;
+                const children: DrawingElement[] = actualObject.wrapper.children;
+                (children[1] as TextElement).style.color = node.fontColor;
                 if (actualObject.textAlign === 'Justify') {
                     children[1].horizontalAlignment = 'Center';
                 } else {
@@ -3483,10 +3677,11 @@ export class Drawing {
             }
             if (actualObject.enableShapeLabel && actualObject.wrapper && actualObject.wrapper.children) {
 
-                const children: any[] = actualObject.wrapper.children;
+                const children: DrawingElement[] = actualObject.wrapper.children;
                 for (let i: number = 0; i < children.length; i++) {
-                    if (children[parseInt(i.toString(), 10)].textNodes) {
-                        children[parseInt(i.toString(), 10)].style.color = node.fontColor;
+                    const child: DrawingElement = children[parseInt(i.toString(), 10)];
+                    if (child instanceof TextElement) {
+                        child.style.color = node.fontColor;
                     }
                 }
             }
@@ -3496,14 +3691,15 @@ export class Drawing {
         if (node.fontFamily !== undefined) {
             actualObject.fontFamily = node.fontFamily;
             if (actualObject.shapeAnnotationType === 'FreeText' && actualObject.wrapper && actualObject.wrapper.children && actualObject.wrapper.children.length) {
-                const children: any[] = actualObject.wrapper.children;
-                children[1].style.fontFamily = node.fontFamily;
+                const children: DrawingElement[] = actualObject.wrapper.children;
+                (children[1] as TextElement).style.fontFamily = node.fontFamily;
             }
             if (actualObject.enableShapeLabel && actualObject.wrapper && actualObject.wrapper.children) {
-                const children: any[] = actualObject.wrapper.children;
+                const children: DrawingElement[] = actualObject.wrapper.children;
                 for (let i: number = 0; i < children.length; i++) {
-                    if (children[parseInt(i.toString(), 10)].textNodes) {
-                        children[parseInt(i.toString(), 10)].style.fontFamily = node.fontFamily;
+                    const child: DrawingElement = children[parseInt(i.toString(), 10)];
+                    if (child instanceof TextElement) {
+                        child.style.fontFamily = node.fontFamily;
                     }
                 }
             }
@@ -3512,8 +3708,8 @@ export class Drawing {
         }
         if (node.fontSize !== undefined) {
             if ((actualObject.shapeAnnotationType === 'FreeText' || actualObject.shapeAnnotationType === 'SignatureText') && actualObject.wrapper && actualObject.wrapper.children && actualObject.wrapper.children.length) {
-                const children: any[] = actualObject.wrapper.children;
-                children[1].style.fontSize = node.fontSize;
+                const children: DrawingElement[] = actualObject.wrapper.children;
+                (children[1] as TextElement).style.fontSize = node.fontSize;
                 if (actualObject.shapeAnnotationType === 'SignatureText') {
                     actualObject.wrapper.children[1].bounds.width = actualObject.bounds.width;
                     actualObject.wrapper.children[1].desiredSize.width = actualObject.bounds.width;
@@ -3524,10 +3720,11 @@ export class Drawing {
                 }
             }
             if (actualObject.enableShapeLabel && actualObject.wrapper && actualObject.wrapper.children) {
-                const children: any[] = actualObject.wrapper.children;
+                const children: DrawingElement[] = actualObject.wrapper.children;
                 for (let i: number = 0; i < children.length; i++) {
-                    if (children[parseInt(i.toString(), 10)].textNodes) {
-                        children[parseInt(i.toString(), 10)].style.fontSize = node.fontSize;
+                    const child: DrawingElement = children[parseInt(i.toString(), 10)];
+                    if (child instanceof TextElement) {
+                        child.style.fontSize = node.fontSize;
                     }
                 }
             }
@@ -3542,31 +3739,32 @@ export class Drawing {
         }
         if (node.font !== undefined) {
             if (actualObject.shapeAnnotationType === 'FreeText' && actualObject.wrapper && actualObject.wrapper.children && actualObject.wrapper.children.length) {
-                const children: any[] = actualObject.wrapper.children;
+                const children: DrawingElement[] = actualObject.wrapper.children;
+                const textChild: TextElement = children[1] as TextElement;
                 if (node.font.isBold !== undefined) {
-                    children[1].style.bold = node.font.isBold;
+                    textChild.style.bold = node.font.isBold;
                     actualObject.font.isBold = node.font.isBold;
                 }
                 if (node.font.isItalic !== undefined) {
-                    children[1].style.italic = node.font.isItalic;
+                    textChild.style.italic = node.font.isItalic;
                     actualObject.font.isItalic = node.font.isItalic;
                 }
                 if (node.font.isUnderline !== undefined) {
                     if (node.font.isUnderline === true) {
                         if (actualObject.font.isStrikeout) {
-                            children[1].style.textDecoration = 'Underline LineThrough';
+                            textChild.style.textDecoration = 'Underline LineThrough';
                         }
                         else {
-                            children[1].style.textDecoration = 'Underline';
+                            textChild.style.textDecoration = 'Underline';
                         }
                     }
                     else {
                         if (!node.font.isStrikeout) {
-                            if (children[1].style.textDecoration === 'Underline LineThrough') {
-                                children[1].style.textDecoration = 'LineThrough';
+                            if (textChild.style.textDecoration === 'Underline LineThrough') {
+                                textChild.style.textDecoration = 'LineThrough';
                             }
                             else {
-                                children[1].style.textDecoration = 'None';
+                                textChild.style.textDecoration = 'None';
                             }
                         }
                     }
@@ -3575,19 +3773,19 @@ export class Drawing {
                 if (node.font.isStrikeout !== undefined) {
                     if (node.font.isStrikeout === true) {
                         if (actualObject.font.isUnderline) {
-                            children[1].style.textDecoration = 'Underline LineThrough';
+                            textChild.style.textDecoration = 'Underline LineThrough';
                         }
                         else {
-                            children[1].style.textDecoration = 'LineThrough';
+                            textChild.style.textDecoration = 'LineThrough';
                         }
                     }
                     else {
                         if (!node.font.isUnderline) {
-                            if (children[1].style.textDecoration === 'Underline LineThrough') {
-                                children[1].style.textDecoration = 'Underline';
+                            if (textChild.style.textDecoration === 'Underline LineThrough') {
+                                textChild.style.textDecoration = 'Underline';
                             }
                             else {
-                                children[1].style.textDecoration = 'None';
+                                textChild.style.textDecoration = 'None';
                             }
                         }
                     }
@@ -3595,11 +3793,11 @@ export class Drawing {
                 }
                 if (!isNullOrUndefined(node.font.isStrikeout) && !isNullOrUndefined(node.font.isUnderline)) {
                     if (node.font.isStrikeout && node.font.isUnderline) {
-                        children[1].style.textDecoration = 'Underline LineThrough';
+                        textChild.style.textDecoration = 'Underline LineThrough';
                     } else if (node.font.isStrikeout) {
-                        children[1].style.textDecoration = 'LineThrough';
+                        textChild.style.textDecoration = 'LineThrough';
                     } else if (node.font.isUnderline) {
-                        children[1].style.textDecoration = 'Underline';
+                        textChild.style.textDecoration = 'Underline';
                     }
                 }
             }
@@ -3616,26 +3814,31 @@ export class Drawing {
                 actualObject.textAlign = node.textAlign;
                 redoClonedObject.textAlign = node.textAlign;
                 if (actualObject.shapeAnnotationType === 'FreeText' && actualObject.wrapper && actualObject.wrapper.children && actualObject.wrapper.children.length) {
-                    const children: any = actualObject.wrapper.children;
-                    children[1].style.textAlign = node.textAlign;
-                    if (children[1].childNodes.length >= 1) {
+                    const children: DrawingElement[] = actualObject.wrapper.children;
+                    const textChild: TextElement = children[1] as TextElement;
+                    textChild.style.textAlign = node.textAlign as TextAlign;
+                    if (textChild.childNodes.length >= 1) {
                         if (actualObject.textAlign === 'Justify') {
-                            children[1].horizontalAlignment = 'Left';
-                            children[1].setOffsetWithRespectToBounds(0, 0, null);
+                            textChild.horizontalAlignment = 'Left';
+                            textChild.setOffsetWithRespectToBounds(0, 0, null);
                         } else if (actualObject.textAlign === 'Right') {
-                            children[1].horizontalAlignment = 'Right';
-                            children[1].setOffsetWithRespectToBounds(1, 0, null);
+                            textChild.horizontalAlignment = 'Right';
+                            textChild.setOffsetWithRespectToBounds(1, 0, null);
                         } else if (actualObject.textAlign === 'Left') {
-                            children[1].horizontalAlignment = 'Left';
-                            children[1].setOffsetWithRespectToBounds(0, 0, null);
+                            textChild.horizontalAlignment = 'Left';
+                            textChild.setOffsetWithRespectToBounds(0, 0, null);
                         } else if (actualObject.textAlign === 'Center') {
-                            children[1].horizontalAlignment = 'Center';
-                            children[1].setOffsetWithRespectToBounds(0.51, 0, null);
+                            textChild.horizontalAlignment = 'Center';
+                            textChild.setOffsetWithRespectToBounds(0.51, 0, null);
                         }
                     } else {
-                        children[1].horizontalAlignment = 'Auto';
+                        textChild.horizontalAlignment = 'Auto';
                     }
                     if (!this.pdfViewer.annotation.isUndoRedoAction) {
+                        // addAction stamps the redo snapshot with the current stale state; the text align edit
+                        // invalidates the appearance image, so mark it stale first so that redo falls back to default geometry.
+                        this.pdfViewer.annotation.invalidateAppearanceImage(currentAnnotation);
+                        this.pdfViewer.annotation.invalidateAppearanceImage(actualObject);
                         this.pdfViewer.annotation.addAction(this.pdfViewer.viewerBase.getActivePage(false), null, currentAnnotation, 'textAlign', '', clonedObject, redoClonedObject);
                     }
                 }
@@ -3652,7 +3855,7 @@ export class Drawing {
             }
             if (actualObject.shapeAnnotationType === 'FreeText' && actualObject.calloutLinesWrapper && actualObject.calloutLinesWrapper.children) {
                 for (let i: number = 0; i < actualObject.calloutLinesWrapper.children.length; i++) {
-                    const child: any = actualObject.calloutLinesWrapper.children[parseInt(i.toString(), 10)];
+                    const child: DrawingElement = actualObject.calloutLinesWrapper.children[parseInt(i.toString(), 10)];
                     child.style.strokeWidth = node.thickness;
                     if (child.id && (child.id.includes('srcDec') || child.id.includes('tarDec'))) {
                         child.width = 12 * node.thickness;
@@ -3662,9 +3865,9 @@ export class Drawing {
                 actualObject.calloutLinesWrapper.measure(actualObject.calloutLinesWrapper.desiredSize);
                 actualObject.calloutLinesWrapper.arrange(actualObject.calloutLinesWrapper.desiredSize);
             }
-            if (actualObject.shapeAnnotationType === 'Line' || actualObject.shapeAnnotationType === 'LineWidthArrowHead') {
+            if (actualObject.shapeAnnotationType === 'Line' || actualObject.shapeAnnotationType === 'LineWidthArrowHead' || actualObject.shapeAnnotationType === 'Polyline') {
                 for (let i: number = 0; i < actualObject.wrapper.children.length; i++) {
-                    const child: any = actualObject.wrapper.children[parseInt(i.toString(), 10)];
+                    const child: DrawingElement = actualObject.wrapper.children[parseInt(i.toString(), 10)];
                     if (child.id.includes('srcDec') || child.id.includes('tarDec')) {
                         child.width = 12 * node.thickness;
                         child.height = 12 * node.thickness;
@@ -3691,7 +3894,7 @@ export class Drawing {
             actualObject.borderStyle = node.borderStyle;
             if (actualObject.wrapper) {
                 actualObject.wrapper.children[0].borderStyle = node.borderStyle;
-                (actualObject.wrapper as any).borderStyle = node.borderStyle;
+                actualObject.wrapper.borderStyle = node.borderStyle;
             }
         }
         if (node.cloudIntensity !== undefined) {
@@ -3712,7 +3915,7 @@ export class Drawing {
         }
         if (node.vertexPoints !== undefined) {
             actualObject.vertexPoints = node.vertexPoints;
-            (this.pdfViewer.nameTable as any)[actualObject.id].vertexPoints = node.vertexPoints;
+            (this.pdfViewer.nameTable[actualObject.id] as PdfAnnotationBaseModel).vertexPoints = node.vertexPoints;
             this.updateConnector(actualObject, node.vertexPoints);
         }
         if (node.leaderHeight !== undefined && actualObject.shapeAnnotationType !== 'Polygon') {
@@ -3744,7 +3947,7 @@ export class Drawing {
         }
         if (actualObject.shapeAnnotationType === 'Distance') {
             for (i = 0; i < actualObject.wrapper.children.length; i++) {
-                const segment: any = actualObject.wrapper.children[parseInt(i.toString(), 10)];
+                const segment: DrawingElement = actualObject.wrapper.children[parseInt(i.toString(), 10)];
                 const points: PointModel[] = getConnectorPoints(actualObject);
                 if (segment.id.indexOf('leader1') > -1) {
                     this.setLineDistance(actualObject, points, segment, false);
@@ -3757,14 +3960,20 @@ export class Drawing {
         }
         if (actualObject.shapeAnnotationType === 'Polygon' && node.vertexPoints) {
             actualObject.data = getPolygonPath(actualObject.vertexPoints);
-            const path: any = (actualObject.wrapper.children[0] as PathElement);
+            const path: PathElement = (actualObject.wrapper.children[0] as PathElement);
+            path.data = actualObject.data;
+            (path as PathElement).canMeasurePath = true;
+        }
+        if (actualObject.shapeAnnotationType === 'Polyline' && node.vertexPoints) {
+            actualObject.data = getPolylinePath(actualObject.vertexPoints);
+            const path: PathElement = (actualObject.wrapper.children[0] as PathElement);
             path.data = actualObject.data;
             (path as PathElement).canMeasurePath = true;
         }
         if (isLineShapes(actualObject)) {
             for (let i: number = 0; i < actualObject.wrapper.children.length; i++) {
-                const childElement: any = actualObject.wrapper.children[parseInt(i.toString(), 10)];
-                if (!childElement.textNodes) {
+                const childElement: DrawingElement = actualObject.wrapper.children[parseInt(i.toString(), 10)];
+                if (!(childElement instanceof TextElement)) {
                     setElementStype(actualObject, actualObject.wrapper.children[parseInt(i.toString(), 10)]);
                 }
                 if (actualObject.enableShapeLabel === true) {
@@ -3786,40 +3995,41 @@ export class Drawing {
         }
         if (actualObject && (actualObject.shapeAnnotationType === 'FreeText' || actualObject.enableShapeLabel === true)) {
             if (actualObject.wrapper && actualObject.wrapper.children && actualObject.wrapper.children.length) {
-                const children: any[] = actualObject.wrapper.children;
+                const children: DrawingElement[] = actualObject.wrapper.children;
                 for (let i: number = 0; i < children.length; i++) {
-                    if (children[parseInt(i.toString(), 10)].textNodes) {
+                    const child: DrawingElement = children[parseInt(i.toString(), 10)];
+                    if (child instanceof TextElement) {
                         if (actualObject.shapeAnnotationType === 'FreeText') {
                             if (node.dynamicText) {
-                                children[parseInt(i.toString(), 10)].content = node.dynamicText;
+                                child.content = node.dynamicText;
                                 actualObject.dynamicText = node.dynamicText;
                             } else {
-                                children[parseInt(i.toString(), 10)].content = actualObject.dynamicText;
+                                child.content = actualObject.dynamicText;
                             }
-                            children[parseInt(i.toString(), 10)].width = actualObject.bounds.width;
+                            child.width = actualObject.bounds.width;
                         } else if (actualObject.enableShapeLabel === true && actualObject.measureType) {
                             if (node.labelContent) {
-                                children[parseInt(i.toString(), 10)].content = node.labelContent;
+                                child.content = node.labelContent;
                                 actualObject.labelContent = node.labelContent;
                             } else {
-                                children[parseInt(i.toString(), 10)].content = actualObject.labelContent;
+                                child.content = actualObject.labelContent;
                             }
-                            actualObject.notes = children[parseInt(i.toString(), 10)].content;
+                            actualObject.notes = child.content;
                         } else if (actualObject.enableShapeLabel === true) {
                             if (node.labelContent) {
-                                children[parseInt(i.toString(), 10)].content = node.labelContent;
+                                child.content = node.labelContent;
                                 actualObject.labelContent = node.labelContent;
                             } else {
-                                children[parseInt(i.toString(), 10)].content = actualObject.labelContent;
+                                child.content = actualObject.labelContent;
                             }
-                            actualObject.notes = children[parseInt(i.toString(), 10)].content;
+                            actualObject.notes = child.content;
                         }
-                        children[parseInt(i.toString(), 10)].isDirt = true;
+                        child.isDirt = true;
                     } else if (actualObject.shapeAnnotationType === 'FreeText') {
                         if (actualObject.dynamicText === '' && !this.isDragAnnotation && !actualObject.calloutLinesWrapper) {
-                            children[parseInt(i.toString(), 10)].style.fill = 'transparent';
-                            children[parseInt(i.toString(), 10)].style.color = 'transparent';
-                            children[parseInt(i.toString(), 10)].style.strokeColor = 'transparent';
+                            child.style.fill = 'transparent';
+                            (child.style as TextStyleModel).color = 'transparent';
+                            child.style.strokeColor = 'transparent';
                         }
                     }
                     /** set text node width less than the parent */
@@ -3860,51 +4070,53 @@ export class Drawing {
         }
         if (actualObject && actualObject.formFieldAnnotationType) {
             if (actualObject.wrapper && actualObject.wrapper.children && actualObject.wrapper.children.length) {
-                const children: any = actualObject.wrapper.children[0];
+                const children: DrawingElement = actualObject.wrapper.children[0];
                 children.actualSize.width = actualObject.wrapper.desiredSize.width;
                 children.actualSize.height = actualObject.wrapper.desiredSize.height;
             }
         }
         if (actualObject && actualObject.shapeAnnotationType === 'FreeText') {
             if (actualObject.wrapper && actualObject.wrapper.children && actualObject.wrapper.children.length) {
-                const children: any = actualObject.wrapper.children;
-                if (children[1].childNodes.length >= 1) {
+                const children: DrawingElement[] = actualObject.wrapper.children;
+                const textChild: TextElement = children[1] as TextElement;
+                if (textChild.childNodes.length >= 1) {
                     if (actualObject.textAlign === 'Justify') {
-                        children[1].horizontalAlignment = 'Left';
-                        children[1].setOffsetWithRespectToBounds(0, 0, null);
+                        textChild.horizontalAlignment = 'Left';
+                        textChild.setOffsetWithRespectToBounds(0, 0, null);
                     } else if (actualObject.textAlign === 'Right') {
-                        children[1].horizontalAlignment = 'Right';
-                        children[1].setOffsetWithRespectToBounds(1, 0, null);
+                        textChild.horizontalAlignment = 'Right';
+                        textChild.setOffsetWithRespectToBounds(1, 0, null);
                     } else if (actualObject.textAlign === 'Left') {
-                        children[1].horizontalAlignment = 'Left';
-                        children[1].setOffsetWithRespectToBounds(0, 0, null);
+                        textChild.horizontalAlignment = 'Left';
+                        textChild.setOffsetWithRespectToBounds(0, 0, null);
                     } else if (actualObject.textAlign === 'Center') {
-                        children[1].horizontalAlignment = 'Center';
-                        children[1].setOffsetWithRespectToBounds(0.51, 0, null);
+                        textChild.horizontalAlignment = 'Center';
+                        textChild.setOffsetWithRespectToBounds(0.51, 0, null);
                     }
                 } else {
-                    children[1].horizontalAlignment = 'Auto';
+                    textChild.horizontalAlignment = 'Auto';
                 }
                 for (let i: number = 0; i < children.length; i++) {
-                    if (children[i as number].textNodes && children[i as number].textNodes.length > 0) {
-                        children[i as number].isDirt = true;
-                        let childNodeHeight: number = children[i as number].textNodes.length * children[i as number].textNodes[0].dy;
+                    const child: DrawingElement = children[parseInt(i.toString(), 10)];
+                    if (child instanceof TextElement && child.childNodes.length > 0) {
+                        child.isDirt = true;
+                        let childNodeHeight: number = child.childNodes.length * child.childNodes[0].dy;
                         const heightDiff: number = actualObject.bounds.height - childNodeHeight;
-                        if (heightDiff > 0 && heightDiff < children[i as number].textNodes[0].dy) {
-                            childNodeHeight = childNodeHeight + children[i as number].textNodes[0].dy;
+                        if (heightDiff > 0 && heightDiff < child.childNodes[0].dy) {
+                            childNodeHeight = childNodeHeight + child.childNodes[0].dy;
                         }
                         if (childNodeHeight > actualObject.bounds.height) {
                             let contString: string = '';
-                            for (let index: number = 0; index < children[i as number].textNodes.length; index++) {
-                                const childHeight: number = children[i as number].textNodes[0].dy * (index + 1);
-                                contString = contString + children[i as number].textNodes[index as number].text;
+                            for (let index: number = 0; index < child.childNodes.length; index++) {
+                                const childHeight: number = child.childNodes[0].dy * (index + 1);
+                                contString = contString + child.childNodes[index as number].text;
                             }
                             if (heightDiff < 0) {
-                                children[i as number].content = contString;
+                                child.content = contString;
                             }
                         }
                     } /** set text node width less than the parent */
-                    children[i as number].width = actualObject.bounds.width;
+                    child.width = actualObject.bounds.width;
                 }
             }
             actualObject.wrapper.measure(new Size(actualObject.bounds.width, actualObject.bounds.height));
@@ -3915,10 +4127,11 @@ export class Drawing {
         }
         if (actualObject && actualObject.shapeAnnotationType === 'FreeText') {
             if (actualObject.wrapper && actualObject.wrapper.children && actualObject.wrapper.children.length) {
-                const children: any[] = actualObject.wrapper.children;
-                if (children[1].childNodes.length >= 1 && actualObject.textAlign === 'Justify') {
-                    children[1].horizontalAlignment = 'Left';
-                    children[1].setOffsetWithRespectToBounds(0, 0, null);
+                const children: DrawingElement[] = actualObject.wrapper.children;
+                const textChild: TextElement = children[1] as TextElement;
+                if (textChild.childNodes.length >= 1 && actualObject.textAlign === 'Justify') {
+                    textChild.horizontalAlignment = 'Left';
+                    textChild.setOffsetWithRespectToBounds(0, 0, null);
                 }
             }
         }
@@ -3953,14 +4166,10 @@ export class Drawing {
      *
      * @private
      * @param {PointModel} anchor - The current anchor point (end of the callout line).
-     * @param {object} box - The textbox bounds, where `x` and `y` are the box centre.
-     * @param {number} b.x - The X coordinate of the box centre.
-     * @param {number} b.y - The Y coordinate of the box centre.
-     * @param {number} b.width - The width of the box.
-     * @param {number} b.height - The height of the box.
+     * @param {PdfBoundsModel} box - The textbox bounds, where `x` and `y` are the box centre.
      * @returns {'Left' | 'Right' | 'Top' | 'Bottom'} - The side of the box the anchor lies on.
      */
-    private getAnchorSide(anchor: PointModel, box: { x: number; y: number; width: number; height: number }):
+    private getAnchorSide(anchor: PointModel, box: PdfBoundsModel):
     'Left' | 'Right' | 'Top' | 'Bottom' {
         const cx: number = box.x + box.width / 2;
         const cy: number = box.y + box.height / 2;
@@ -3984,7 +4193,7 @@ export class Drawing {
      * @param {number} b.height - The height of the box.
      * @returns {PointModel} - The midpoint of the requested side of the box.
      */
-    private anchorForSide(side: string, b: { x: number; y: number; width: number; height: number }): PointModel {
+    private anchorForSide(side: string, b: PdfBoundsModel): PointModel {
         switch (side) {
         case 'Left': return { x: b.x - b.width / 2, y: b.y };
         case 'Right': return { x: b.x + b.width / 2, y: b.y };
@@ -3993,7 +4202,7 @@ export class Drawing {
         }
     }
 
-    private measureTextMetrics(actualObject: any, text: string, fontSize: number, fontFamily: string):
+    private measureTextMetrics(actualObject: PdfAnnotationBaseModel, text: string, fontSize: number, fontFamily: string):
     { width: number; height: number; ascent: number; descent: number } {
         let canvas: HTMLCanvasElement = <HTMLCanvasElement>this.pdfViewer.viewerBase.getAnnotationCanvas('_annotationCanvas_', actualObject.pageIndex);
         if (isNullOrUndefined(canvas)) {
@@ -4018,7 +4227,7 @@ export class Drawing {
         return { width, height, ascent, descent };
     }
 
-    private fontSizeCalculation(actualObject: any, element: any, boundsWidth: number, text: string): number {
+    private fontSizeCalculation(actualObject: PdfAnnotationBaseModel, element: TextElement, boundsWidth: number, text: string): number {
         let canvas: HTMLCanvasElement = <HTMLCanvasElement>this.pdfViewer.viewerBase.getAnnotationCanvas('_annotationCanvas_', actualObject.pageIndex);
         if (isNullOrUndefined(canvas)) {
             canvas = <HTMLCanvasElement>document.createElement('canvas');
@@ -4044,7 +4253,7 @@ export class Drawing {
         return newsize;
     }
 
-    private setLineDistance(actualObject: any, points: any, segment: any, leader: boolean): void {
+    private setLineDistance(actualObject: PdfAnnotationBaseModel, points: PointModel[], segment: DrawingElement, leader: boolean): void {
         let node1: PathElement;
         if (leader) {
             node1 = initLeader(actualObject, points[1], points[0], leader);
@@ -4157,7 +4366,7 @@ export class Drawing {
      * @returns {boolean} - Returns true or false.
      */
     public scaleAnnotation(obj: PdfAnnotationBaseModel, sw: number, sh: number, pivot: PointModel, refObject?: IElement): boolean {
-        const node: IElement = (this.pdfViewer.nameTable as any)[obj.id];
+        const node: IElement = this.pdfViewer.nameTable[obj.id] as IElement;
         const element: DrawingElement = node.wrapper;
         if (!refObject) { refObject = obj as IElement; }
         const refWrapper: Container = refObject.wrapper;
@@ -4174,8 +4383,11 @@ export class Drawing {
         if (!constraints) {
             this.scaleObject(1 / sw, 1 / sh, refPoint, node, element, refObject);
             //bug (EJ2-62649) : fixed an issue with difficulty on moving/ resizing free text annotation that added in edge of viewer
-            if ((obj as any).shapeAnnotationType === 'FreeText' && ((obj as any).id.slice(0, 9) === 'free_text' || (obj as any).id.slice(0, 8) === 'freetext')) {
-                const newDiff: any = this.moveInsideViewer(obj);
+            if (obj.shapeAnnotationType === 'FreeText' && (obj.id.slice(0, 9) === 'free_text' || obj.id.slice(0, 8) === 'freetext')) {
+                const newDiff: {
+                    tx: number,
+                    ty: number
+                } = this.moveInsideViewer(obj);
                 this.nodePropertyChange(obj, {
                     bounds: {
                         width: obj.wrapper.width, height: obj.wrapper.height, x: obj.wrapper.offsetX + newDiff.tx,
@@ -4188,16 +4400,19 @@ export class Drawing {
     }
 
     //bug (EJ2-62649) : Implemnted method for calculating optimal bound for free text annotation that outside viewer container
-    private moveInsideViewer(obj: PdfAnnotationBaseModel, tx?: number, ty?: number): any {
+    private moveInsideViewer(obj: PdfAnnotationBaseModel, tx?: number, ty?: number): {
+        tx: number,
+        ty: number
+    } {
         tx = tx || 0;
         ty = ty || 0;
-        if (!obj || (obj as any).shapeAnnotationType !== 'FreeText') {
+        if (!obj || (obj as any).shapeAnnotationType !== 'FreeText' || (obj as any).id === 'diagram_helper') {
             return {
                 tx: tx,
                 ty: ty
             };
         }
-        const canvas: HTMLElement = this.pdfViewer.viewerBase.getAnnotationCanvas('_annotationCanvas_', (obj as any).pageIndex);
+        const canvas: HTMLElement = this.pdfViewer.viewerBase.getAnnotationCanvas('_annotationCanvas_', obj.pageIndex);
         if (!canvas) {
             return {
                 tx: tx,
@@ -4207,15 +4422,15 @@ export class Drawing {
         const zoom: number = this.pdfViewer.viewerBase.getZoomFactor();
         const pageW: number = canvas.clientWidth / zoom;
         const pageH: number = canvas.clientHeight / zoom;
-        let b: any = obj.wrapper.bounds;
-        if ((obj as any).calloutLinesWrapper && (obj as any).calloutLinesWrapper.bounds) {
-            const cw: any = (obj as any).calloutLinesWrapper.bounds;
+        let b: Rect = obj.wrapper.bounds;
+        if (obj.calloutLinesWrapper && obj.calloutLinesWrapper.bounds) {
+            const cw: Rect = obj.calloutLinesWrapper.bounds;
             b = {
                 left: Math.min(b.left, cw.left),
                 right: Math.max(b.right, cw.right),
                 top: Math.min(b.top, cw.top),
                 bottom: Math.max(b.bottom, cw.bottom)
-            };
+            } as Rect;
         }
         const maxTxRight: number = (pageW - 3) - b.right;
         const maxTxLeft: number = 1 - b.left;
@@ -4246,18 +4461,18 @@ export class Drawing {
                                     isStamp?: boolean, isSkip?: boolean, obj?: IElement): boolean {
         const selectorBounds: Rect = !nodeBounds ? this.pdfViewer.selectedItems.wrapper.bounds : undefined;
         const bounds: Rect = nodeBounds;
-        const canvas: any = this.pdfViewer.viewerBase.getAnnotationCanvas('_annotationCanvas_', pageIndex);
+        const canvas: HTMLCanvasElement = this.pdfViewer.viewerBase.getAnnotationCanvas('_annotationCanvas_', pageIndex) as HTMLCanvasElement;
         let heightDifference: number = 1;
         if (canvas) {
             const width: number = canvas.clientWidth / this.pdfViewer.viewerBase.getZoomFactor();
             const height: number = canvas.clientHeight / this.pdfViewer.viewerBase.getZoomFactor();
-            const lineAnnotation: any = obj;
+            const lineAnnotation: PdfAnnotationBaseModel = obj;
             if (lineAnnotation && (lineAnnotation.shapeAnnotationType === 'Line' || lineAnnotation.shapeAnnotationType === 'Distance' ||
                 lineAnnotation.shapeAnnotationType === 'Polygon' || lineAnnotation.measureType === 'Perimeter' ||
                 lineAnnotation.shapeAnnotationType === 'LineWidthArrowHead')) {
                 if (lineAnnotation.vertexPoints) {
                     for (let i: number = 0; i < lineAnnotation.vertexPoints.length; i++) {
-                        const point: any = lineAnnotation.vertexPoints[i as number];
+                        const point: PointModel = lineAnnotation.vertexPoints[i as number];
                         const x: number = point.x + (tx || 0);
                         const y: number = point.y + (ty || 0);
                         if (x > width - 3 || x < 1 || y > height - 3 || y < 1) {
@@ -4312,7 +4527,7 @@ export class Drawing {
         return false;
     }
 
-    private RestrictStamp(source: any): boolean {
+    private RestrictStamp(source: PdfAnnotationBaseModel): boolean {
         if (source && source.pageIndex !== undefined && this.pdfViewer.viewerBase.activeElements &&
             source.pageIndex !== this.pdfViewer.viewerBase.activeElements.activePageID) {
             return true;
@@ -4433,11 +4648,11 @@ export class Drawing {
      * @param {PointModel} segment - Specified the annotaion segment.
      * @param {IElement} target - Specified the target element.
      * @param {string} targetPortId - Specified the target port id.
-     * @param {any} currentSelector - Specified the current selector value.
+     * @param {AnnotationSelectorSettingsModel} currentSelector - Specified the current selector value.
      * @returns {boolean} - Returns true or false.
      */
     public dragConnectorEnds(endPoint: string, obj: IElement, point: PointModel, segment: PointModel,
-                             target?: IElement, targetPortId?: string, currentSelector?: any): boolean {
+                             target?: IElement, targetPortId?: string, currentSelector?: AnnotationSelectorSettingsModel): boolean {
         let selectorModel: SelectorModel;
         let connector: PdfAnnotationBaseModel;
         let tx: number;
@@ -4505,7 +4720,10 @@ export class Drawing {
                 ty = point.y - connector.vertexPoints[parseInt(i.toString(), 10)].y;
                 connector.vertexPoints[parseInt(i.toString(), 10)].x += tx;
                 connector.vertexPoints[parseInt(i.toString(), 10)].y += ty;
-                if (connector.vertexPoints.length > 2 && (obj as PdfAnnotationBaseModel).measureType !== 'Perimeter' &&
+                // For Polygon (closed path), link first and last vertices when dragging either end
+                // For Polyline and other open paths, only update the dragged vertex
+                if (connector.shapeAnnotationType === 'Polygon' && connector.vertexPoints.length > 2 &&
+                    (obj as PdfAnnotationBaseModel).measureType !== 'Perimeter' &&
                     (!connector.calloutLines || connector.calloutLines.length === 0)) {
                     if (parseFloat(endPoint.split('_')[1]) === 0) {
                         connector.vertexPoints[connector.vertexPoints.length - 1].x += tx;
@@ -4533,7 +4751,7 @@ export class Drawing {
      * @returns {boolean} - Returns true or false.
      */
     public dragSourceEnd(obj: PdfAnnotationBaseModel, tx: number, ty: number, i: number): boolean {
-        const connector: PdfAnnotationBaseModel = (this.pdfViewer.nameTable as any)[obj.id];
+        const connector: PdfAnnotationBaseModel = this.pdfViewer.nameTable[obj.id];
         connector.vertexPoints[parseInt(i.toString(), 10)].x += tx;
         connector.vertexPoints[parseInt(i.toString(), 10)].y += ty;
         this.pdfViewer.renderDrawing();
@@ -4574,11 +4792,11 @@ export class Drawing {
      * @returns {object} - Returns the object.
      */
     public copy(): Object {
-        let annotationSettings: any;
+        let annotationSettings: AnnotationSettingsModel;
         if (!isNullOrUndefined(this.pdfViewer.annotationModule)) {
             annotationSettings = this.pdfViewer.annotationModule.findAnnotationSettings(this.pdfViewer.selectedItems.annotations[0]);
         }
-        const annotationCopyBlocked: boolean = this.pdfViewer.readOnlySettings.annotations &&
+        const annotationCopyBlocked: boolean = this.pdfViewer.readOnlySettings && this.pdfViewer.readOnlySettings.annotations &&
             this.pdfViewer.selectedItems.annotations.length !== 0;
         if (!annotationCopyBlocked && ((this.pdfViewer.formDesignerModule && !this.pdfViewer.formDesigner.isPropertyDialogOpen) ||
             this.pdfViewer.annotationModule) && (this.pdfViewer.designerMode || this.pdfViewer.enableAnnotation) &&
@@ -4586,7 +4804,7 @@ export class Drawing {
                 !isNullOrUndefined(annotationSettings) && !annotationSettings.isLock))) {
             this.pdfViewer.clipboardData.pasteIndex = 1;
             this.pdfViewer.clipboardData.clipObject = this.copyObjects();
-            this.copiedElementID = (this.pdfViewer.clipboardData.clipObject as any[])[0].id;
+            this.copiedElementID = (this.pdfViewer.clipboardData.clipObject as PdfAnnotationBaseModel[])[0].id;
         }
         let isSearchboxDialogOpen: boolean;
         const viewerElement: HTMLElement = document.getElementById(this.pdfViewer.element.id);
@@ -4624,7 +4842,7 @@ export class Drawing {
         }
         if (this.pdfViewer.clipboardData.pasteIndex === 0) {
             for (const item of selectedItems) {
-                if ((this.pdfViewer.nameTable as any)[item.id]) {
+                if (this.pdfViewer.nameTable[item.id]) {
                     if (!item.formFieldAnnotationType) {
                         if ((item as PdfAnnotationBaseModel).annotName) {
                             this.pdfViewer.annotationModule.deleteAnnotationById((item as PdfAnnotationBaseModel).annotName);
@@ -4653,7 +4871,7 @@ export class Drawing {
         return newobjs as PdfAnnotationBaseModel[];
     }
 
-    private isWithinBounds(pageCurrentRect: DOMRect, events: any): boolean {
+    private isWithinBounds(pageCurrentRect: DOMRect, events: MouseEvent): boolean {
         const { clientX, clientY } = events;
         const { left, right, top, bottom } = pageCurrentRect;
         return left < clientX && clientX < right && top < clientY && clientY < bottom;
@@ -4676,7 +4894,7 @@ export class Drawing {
             const copiedItems: PdfAnnotationBaseModel[] = obj ? this.getNewObject(obj) :
                 this.getNewObject(clippedData);
             if (copiedItems) {
-                const objectTable: {} = {};
+                const objectTable: Record<string, PdfAnnotationBaseModel> = {};
                 if (this.pdfViewer.clipboardData.pasteIndex !== 0) {
                     this.pdfViewer.clearSelection(index);
                 }
@@ -4685,22 +4903,25 @@ export class Drawing {
                         for (const copy of copiedItems) {
                             fieldId = copy.id;
                             copy.id += randomId();
-                            const fieldName: string = this.splitFormFieldName(copy);
+                            const fieldName: string = this.splitFormFieldName(copy as PdfFormFieldBaseModel);
                             let maxNumber: number = 0; // this.pdfViewer.formFieldCollection.length;
                             if (this.pdfViewer.formDesigner) {
                                 this.pdfViewer.formDesigner.setFormFieldIndex();
                                 maxNumber = this.pdfViewer.formDesigner.formFieldIndex;
-                                (copy as any).name = fieldName + maxNumber;
+                                (copy as PdfFormFieldBaseModel).name = fieldName + maxNumber;
                             }
-                            (objectTable as any)[copy.id] = copy;
+                            objectTable[copy.id] = copy;
                         }
                         for (let j: number = 0; j < copiedItems.length; j++) {
                             const copy: PdfAnnotationBaseModel = copiedItems[parseInt(j.toString(), 10)];
                             const pageDiv: HTMLElement = this.pdfViewer.viewerBase.getElement('_pageDiv_' + copy.pageIndex);
-                            let events: any = (window as any).event as MouseEvent;
+                            // The paste is raised from a pointer or keyboard event; a keyboard event has no
+                            // client coordinates and falls back to the last mouse position below.
+                            let events: MouseEvent = window.event as MouseEvent;
                             const pageCurrentRect: DOMRect = pageDiv.getBoundingClientRect() as DOMRect;
                             if (events && !events.clientX && !events.clientY) {
-                                events = { clientX: this.pdfViewer.viewerBase.mouseLeft, clientY: this.pdfViewer.viewerBase.mouseTop };
+                                events = { clientX: this.pdfViewer.viewerBase.mouseLeft,
+                                    clientY: this.pdfViewer.viewerBase.mouseTop } as MouseEvent;
                             }
                             if (isBlazor()) {
                                 events = this.pdfViewer.viewerBase.mouseDownEvent as MouseEvent;
@@ -4708,7 +4929,7 @@ export class Drawing {
                             if (isLineShapes(copy)) {
                                 this.calculateCopyPosition(copy, pageDiv, events);
                             } else if (copy.shapeAnnotationType === 'FreeText' && !isNullOrUndefined(copy.calloutLines) &&
-                                (copy.calloutLines as any).length >= 2) {
+                                (copy.calloutLines as PointModel[]).length >= 2) {
                                 const origBoundsX: number = copy.bounds.x;
                                 const origBoundsY: number = copy.bounds.y;
                                 let targetX: number = (events.clientX - pageCurrentRect.left) / zoomfactor;
@@ -4726,12 +4947,12 @@ export class Drawing {
                                 copy.bounds.x = targetX;
                                 copy.bounds.y = targetY;
                                 if (!isNullOrUndefined(copy.vertexPoints)) {
-                                    copy.vertexPoints = (copy.vertexPoints as any).map((p: any) => {
+                                    copy.vertexPoints = (copy.vertexPoints as PointModel[]).map((p: PointModel) => {
                                         return { x: p.x + dx, y: p.y + dy };
                                     });
                                 }
                                 if (!isNullOrUndefined(copy.calloutLines)) {
-                                    copy.calloutLines = (copy.calloutLines as any).map((p: any) => {
+                                    copy.calloutLines = (copy.calloutLines as PointModel[]).map((p: PointModel) => {
                                         return { x: p.x + dx, y: p.y + dy };
                                     });
                                 }
@@ -4770,10 +4991,12 @@ export class Drawing {
                                         this.pdfViewer.annotation.addAction(this.pdfViewer.viewerBase.getActivePage(false), null, newNode as PdfAnnotationBase, 'Addition', '', newNode as PdfAnnotationBase, newNode);
                                         if (newNode.measureType === 'Distance' || newNode.measureType === 'Perimeter' || newNode.measureType === 'Area' ||
                                             newNode.measureType === 'Radius' || newNode.measureType === 'Volume') {
-                                            const matchedRatioObject: any = this.pdfViewer.annotationModule.measureAnnotationModule.
-                                                scaleRatioCollection.find((item: any) => newNode.id.startsWith(item.id));
+                                            const matchedRatioObject: MeasurementScaleRatio =
+                                                this.pdfViewer.annotationModule.measureAnnotationModule.
+                                                    scaleRatioCollection.find(
+                                                        (item: MeasurementScaleRatio) => newNode.id.startsWith(item.id));
                                             if (matchedRatioObject) {
-                                                const clonedItem: any = JSON.parse(JSON.stringify(matchedRatioObject));
+                                                const clonedItem: MeasurementScaleRatio = JSON.parse(JSON.stringify(matchedRatioObject));
                                                 clonedItem.annotName = newNode.id;
                                                 this.pdfViewer.annotationModule.measureAnnotationModule.
                                                     scaleRatioCollection.push(clonedItem);
@@ -4795,22 +5018,24 @@ export class Drawing {
                                 }
                                 const addedAnnot: PdfAnnotationBaseModel | PdfFormFieldBaseModel = this.add(newNode);
                                 if (addedAnnot && (addedAnnot as PdfAnnotationBaseModel).shapeAnnotationType === 'Ink') {
-                                    const inkAnnot: any = addedAnnot as PdfAnnotationBaseModel;
-                                    const transformPath: any = (pathData: string, dx: number, dy: number): string => {
-                                        return pathData.replace(/(\d+\.?\d*),(\d+\.?\d*)/g, (_: string, x: string, y: string) => {
-                                            return (parseFloat(x) + dx) + ',' + (parseFloat(y) + dy);
-                                        });
-                                    };
-                                    const original: any = (this.pdfViewer.clipboardData.clipObject as any)[0] as PdfAnnotationBaseModel;
+                                    const inkAnnot: PdfAnnotationBaseModel = addedAnnot as PdfAnnotationBaseModel;
+                                    const transformPath: (pathData: string, dx: number, dy: number) => string =
+                                        (pathData: string, dx: number, dy: number): string => {
+                                            return pathData.replace(/(\d+\.?\d*),(\d+\.?\d*)/g, (_: string, x: string, y: string) => {
+                                                return (parseFloat(x) + dx) + ',' + (parseFloat(y) + dy);
+                                            });
+                                        };
+                                    const original: PdfAnnotationBaseModel =
+                                        (this.pdfViewer.clipboardData.clipObject as PdfAnnotationBaseModel[])[0];
                                     const dx: number = inkAnnot.bounds.x - original.bounds.x;
                                     const dy: number = inkAnnot.bounds.y - original.bounds.y;
                                     if (dx !== 0 || dy !== 0) {
                                         inkAnnot.data = transformPath(original.data as string, dx, dy);
-                                        const nameTableObj: any = (this.pdfViewer.nameTable as any)[inkAnnot.id];
+                                        const nameTableObj: PdfAnnotationBaseModel = this.pdfViewer.nameTable[inkAnnot.id];
                                         if (nameTableObj) {
                                             nameTableObj.data = inkAnnot.data;
                                         }
-                                        const storeObject: any = this.pdfViewer.annotationsCollection.get(
+                                        const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(
                                             this.pdfViewer.viewerBase.documentId + '_annotations_ink'
                                         );
                                         if (storeObject) {
@@ -4823,14 +5048,16 @@ export class Drawing {
                                                 storeObject[(pageCollection as number)] &&
                                                 storeObject[(pageCollection as number)].annotations
                                             ) {
-                                                const pageAnnotations: any[] = storeObject[(pageCollection as number)].annotations;
+                                                const pageAnnotations: IAnnotationItem[] =
+                                                storeObject[(pageCollection as number)].annotations;
                                                 for (let i: number = 0; i < pageAnnotations.length; i++) {
                                                     if (
                                                         pageAnnotations[(i as number)].id === inkAnnot.id ||
                                                         pageAnnotations[(i as number)].annotName === inkAnnot.annotName
                                                     ) {
-                                                        pageAnnotations[(i as number)].data = inkAnnot.data;
-                                                        pageAnnotations[(i as number)].vertexPoints = inkAnnot.vertexPoints;
+                                                        (pageAnnotations[(i as number)] as IInkAnnotation).data = inkAnnot.data;
+                                                        (pageAnnotations[(i as number)] as IShapeAnnotation).vertexPoints =
+                                                            inkAnnot.vertexPoints;
                                                         break;
                                                     }
                                                 }
@@ -4876,7 +5103,7 @@ export class Drawing {
                                         bounds: {
                                             width: newNode.wrapper.actualSize.width,
                                             height: newNode.wrapper.actualSize.height
-                                        } as any
+                                        }
                                     } as PdfAnnotationBaseModel);
                                 }
                                 if (addedAnnot.formFieldAnnotationType && addedAnnot.pageIndex === index) {
@@ -4911,7 +5138,7 @@ export class Drawing {
                                         options: (addedAnnot as PdfFormFieldBaseModel).options, pageIndex: addedAnnot.pageIndex,
                                         pageNumber: (addedAnnot as PdfFormFieldBaseModel).pageNumber,
                                         rotateAngle: (addedAnnot as PdfFormFieldBaseModel).rotateAngle,
-                                        signatureType: (addedAnnot as any).signatureType,
+                                        signatureType: (addedAnnot as PdfFormFieldBaseModel).signatureType as unknown as SignatureType[],
                                         zIndex: (addedAnnot as PdfFormFieldBaseModel).zIndex,
                                         selectedIndex: (addedAnnot as PdfFormFieldBaseModel).selectedIndex,
                                         symbology: (addedAnnot as PdfFormFieldBaseModel).symbology as BarcodeSymbology,
@@ -4930,29 +5157,40 @@ export class Drawing {
                                         (addedAnnot as PdfFormFieldBaseModel).options.length > 0) {
                                         formField.options = (addedAnnot as PdfFormFieldBaseModel).options;
                                     }
+                                    if (pasteAnnotType === 'DropdownList' &&
+                                        !isNullOrUndefined((addedAnnot as PdfFormFieldBaseModel).actions)) {
+                                        formField.actions = (addedAnnot as PdfFormFieldBaseModel).actions;
+                                    }
                                     if (pasteAnnotType === 'Button' &&
                                         !isNullOrUndefined((addedAnnot as PdfFormFieldBaseModel).actions)) {
                                         formField.actions = (addedAnnot as PdfFormFieldBaseModel).actions;
                                         const nameKey: string = addedAnnot.id ? addedAnnot.id.split('_')[0] : addedAnnot.id;
-                                        if (nameKey && (this.pdfViewer.nameTable as any)[`${nameKey}`]) {
-                                            (this.pdfViewer.nameTable as any)[`${nameKey}`].actions =
+                                        if (nameKey && this.pdfViewer.nameTable[`${nameKey}`]) {
+                                            (this.pdfViewer.nameTable [`${nameKey}`] as PdfFormFieldBaseModel).actions =
                                                 (addedAnnot as PdfFormFieldBaseModel).actions;
                                         }
-                                        if ((this.pdfViewer.nameTable as any)[addedAnnot.id]) {
-                                            (this.pdfViewer.nameTable as any)[addedAnnot.id].actions =
+                                        if (this.pdfViewer.nameTable[addedAnnot.id]) {
+                                            (this.pdfViewer.nameTable[addedAnnot.id] as PdfFormFieldBaseModel).actions =
                                                 (addedAnnot as PdfFormFieldBaseModel).actions;
                                         }
                                     }
                                     this.pdfViewer.formFieldCollections.push(formField);
+                                    this.pdfViewer.fireFormFieldChangedEvent(EditAction.Add, formField);
                                     this.pdfViewer.formDesigner.drawHTMLContent(addedAnnot.formFieldAnnotationType,
                                                                                 addedAnnot.wrapper.children[0] as DiagramHtmlElement,
                                                                                 addedAnnot,
                                                                                 (addedAnnot as PdfFormFieldBaseModel).pageIndex,
                                                                                 this.pdfViewer, fieldId);
                                 }
-                                const selectorSettings: any = cloneObject(newNode && newNode.annotationSelectorSettings);
+                                const selectorSettings: AnnotationSelectorSettingsModel =
+                                    cloneObject(newNode && newNode.annotationSelectorSettings);
                                 this.pdfViewer.viewerBase.updateSelector(selectorSettings, newNode.shapeAnnotationType);
                                 this.pdfViewer.select([newNode.id], selectorSettings);
+                                if (newNode.formFieldAnnotationType &&
+                                    !isNullOrUndefined(this.pdfViewer.toolbar.formDesignerToolbarModule) &&
+                                        this.pdfViewer.selectedItems.formFields.length > 0) {
+                                    this.pdfViewer.toolbar.formDesignerToolbarModule.showHideDeleteIcon(true);
+                                }
                                 if (newNode.shapeAnnotationType === 'Redaction') {
                                     this.pdfViewer.toolbarModule.redactionToolbarModule.showHideRedactIcon(true);
                                 }
@@ -4972,8 +5210,8 @@ export class Drawing {
         this.isPasted = false;
     }
 
-    private splitFormFieldName(obj: any): string {
-        let field: any = null;
+    private splitFormFieldName(obj: PdfFormFieldBaseModel): string {
+        let field: string = null;
         if (obj) {
             switch (obj.formFieldAnnotationType) {
             case 'Textbox':
@@ -5048,7 +5286,7 @@ export class Drawing {
             let maxRight: number = -Infinity;
             let maxBottom: number = -Infinity;
 
-            modifiedPoints.forEach((point: any) => {
+            modifiedPoints.forEach((point: PointModel) => {
                 minLeft = Math.min(minLeft, point.x);
                 minTop = Math.min(minTop, point.y);
                 maxRight = Math.max(maxRight, point.x);
@@ -5074,7 +5312,7 @@ export class Drawing {
 
             // Apply calculated shifts to all vertex points
             if (shiftX !== 0 || shiftY !== 0) {
-                copy.vertexPoints.forEach((point: any) => {
+                copy.vertexPoints.forEach((point: PointModel) => {
                     point.x = Math.floor(point.x + shiftX);
                     point.y = Math.floor(point.y + shiftY);
                 });
@@ -5113,7 +5351,7 @@ export class Drawing {
             this.pdfViewer.clipboardData.clipObject = this.copyObjects();
             this.pdfViewer.renderDrawing(undefined, index);
             this.pdfViewer.enableServerDataBinding(allowServerDataBind, true);
-            this.copiedElementID = (this.pdfViewer.clipboardData.clipObject as any[])[0].id;
+            this.copiedElementID = (this.pdfViewer.clipboardData.clipObject as PdfAnnotationBaseModel[])[0].id;
         }
         let isSearchboxDialogOpen: boolean;
         const viewerElement: HTMLElement = document.getElementById(this.pdfViewer.element.id);
@@ -5135,7 +5373,9 @@ export class Drawing {
     public sortByZIndex(nodeArray: Object[], sortID?: string): Object[] {
         const id: string = sortID ? sortID : 'zIndex';
         nodeArray = nodeArray.sort((a: Object, b: Object): number => {
-            return (a as any)[`${id}`] - (b as any)[`${id}`];
+            const sortValueA: number = (a as Record<string, number>)[`${id}`];
+            const sortValueB: number = (b as Record<string, number>)[`${id}`];
+            return sortValueA - sortValueB;
         });
         return nodeArray;
     }

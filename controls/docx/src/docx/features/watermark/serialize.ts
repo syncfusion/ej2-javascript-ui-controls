@@ -1,7 +1,7 @@
 /**
- * Dirty watermark header rewrite.
+ * Watermark serialization.
  *
- * Materializes logical watermark state into section headers on save.
+ * Generates the watermark VML of each header or footer from its `watermark` on save.
  * Picture media + header-local image relationships are staged as a
  * {@link FeaturePackageLevelPart} applied after header multi-part writes.
  *
@@ -13,26 +13,27 @@
 import { sha256Hex } from '../../core/compat/sha256';
 import { WordDocument, FeaturePartState } from '../document/document';
 import { FeaturePackageLevelPart } from '../document/feature-package-level-part';
-import { BlockContent, Paragraph } from '../document/paragraph';
-import { OpaqueParagraphItem, OpaqueRunItem, ParagraphItem } from '../document/text-range';
-import { elementChildren, isWml, wmlElement } from '../document/wml';
+import { serializeBodyBlocks } from '../document/body-blocks';
+import { elementChildren, wmlElement } from '../document/wml';
 import { DocxError } from '../../core/errors/docx-error';
 import { objectEntries } from '../../core/compat/object-compat';
-import { allocateRelationshipId, partByName, relationshipsForPart, relationshipsWith, resolveInternalTarget, withAddedPart, withContentTypeOverride, withPartRelationships, OpcPackage, OpcRelationship, PackagePart, PartName, RelationshipId } from '../../core/opc/index';
+import { allocateRelationshipId, relationshipsForPart, relationshipsWith, resolveInternalTarget, withAddedPart, withContentTypeOverride, withPartRelationships, OpcPackage, OpcRelationship, PackagePart, PartName, RelationshipId } from '../../core/opc/index';
 import { partName, partNameKey } from '../../core/opc/part-name';
 import { featureId, FeatureId } from '../../core/registry/feature-registry';
-import { usedMainDocumentRelationshipIds } from '../../core/registry/multi-part-handlers';
 import { parseXml, OpenXmlAttribute, OpenXmlChild, OpenXmlElement } from '../../core/xml/index';
 import { headersFootersFor, HeadersFootersCatalog } from '../headers-footers/index';
 import { IMAGE_RELATIONSHIP_TYPE, JPEG_CONTENT_TYPE, PNG_CONTENT_TYPE, STRICT_IMAGE_RELATIONSHIP_TYPE, ImageType as PackageImageContentType } from '../images/index';
 import { sniffImageContentType, sniffImagePixelDimensions } from '../images/image-sniff';
-import { finalSection, paragraphSectionBreak, HeaderFooterReferenceType, PageSetup } from '../sections/index';
-import { isPictureWatermarkShape, isTextWatermarkShape, isVml, PICTURE_WATERMARK_ID_PREFIX, PICTURE_WATERMARK_TYPE, TEXT_WATERMARK_ID_PREFIX, TEXT_WATERMARK_TYPE, VML_NS } from './detect';
-import { ImageType, WatermarkLayout, WatermarkType, PictureWatermark, TextWatermark, WatermarkShapeResidual, Watermark } from './model';
-import { logicalWatermarkOf } from './logical-store';
-import { ParagraphItemCollection } from '../document/paragraph-item-collection';
-import { ParagraphFormatSnapshot } from '../document/paragraph-format';
-import { CharacterFormatSnapshot } from '../document/character-format';
+import { isVml, PICTURE_WATERMARK_ID_PREFIX, PICTURE_WATERMARK_TYPE, TEXT_WATERMARK_ID_PREFIX, TEXT_WATERMARK_TYPE, VML_NS } from './detect';
+import { ImageType, WatermarkLayout, WatermarkType, PictureWatermark, PictureWatermarkEffects, TextWatermark, WatermarkShapeResidual, Watermark } from './model';
+import {
+    cropPercentToVml,
+    fontSizeToken,
+    horizontalOriginToken,
+    normalizeRotation,
+    verticalOriginToken,
+    WatermarkPlacement
+} from './placement';
 import { Relationships } from '../../core/opc/relationships';
 import { ContentTypeRecord } from '../../core/opc/content-types';
 const WATERMARK: FeatureId = featureId('watermark');
@@ -58,24 +59,19 @@ const PICTURE_Z_INDEX: string = '-1';
  */
 const WASHOUT_GAIN: string = '19661f';
 const WASHOUT_BLACKLEVEL: string = '22938f';
-/** Header reference types stamped for scratch watermark policy. */
-const HEADER_REF_TYPES: ReadonlyArray<HeaderFooterReferenceType> = ['default', 'even', 'first'];
-/** Documents whose logical watermark assignment requires header rewrite. */
-const dirtyDocuments: WeakSet<WordDocument> = new WeakSet<WordDocument>();
-/** Pending media ops keyed by document (also mirrored on feature part). */
+/** Pending media and relationship operations (mirrored on the feature part). */
 interface PendingHeaderImageRel {
     readonly headerPartName: PartName;
     readonly relationship: OpcRelationship;
+}
+interface PendingHeaderRelRemoval {
+    readonly headerPartName: PartName;
+    readonly relationshipId: string;
 }
 interface PendingMediaPart {
     readonly partName: PartName;
     readonly contentType: PackageImageContentType;
     readonly data: Uint8Array;
-}
-interface PendingHeaderImageRelFilter {
-    readonly headerPartName: PartName;
-    /** Relationship ids still referenced from header body markup after rewrite. */
-    readonly referencedIds: ReadonlySet<string>;
 }
 /**
  * Package-level pending state for watermark picture media + header image rels
@@ -87,7 +83,7 @@ export class WatermarkPackageParts implements FeaturePackageLevelPart {
     private dirtyValue: boolean = false;
     private mediaParts: PendingMediaPart[] = [];
     private headerRels: PendingHeaderImageRel[] = [];
-    private headerImageRelFilters: PendingHeaderImageRelFilter[] = [];
+    private headerRelRemovals: PendingHeaderRelRemoval[] = [];
     private mediaRemovals: PartName[] = [];
     /**
      * @returns {boolean} The result.
@@ -97,60 +93,58 @@ export class WatermarkPackageParts implements FeaturePackageLevelPart {
         return this.dirtyValue;
     }
     /**
+     * Stage a media part (dedupe by bytes+content type externally).
+     *
      * @param {PendingMediaPart} part - The part.
      * @returns {void} Nothing is returned.
      * @private
-     * Stage a media part (dedupe by bytes+content type externally).
      */
     stageMedia(part: PendingMediaPart): void {
         this.mediaParts.push(part);
         this.dirtyValue = true;
     }
     /**
+     * Stage a header-local image relationship.
+     *
      * @param {PartName} headerPartName - The header part name.
      * @param {OpcRelationship} relationship - The relationship.
      * @returns {void} Nothing is returned.
      * @private
-     * Stage a header-local image relationship.
      */
     stageHeaderRel(headerPartName: PartName, relationship: OpcRelationship): void {
         this.headerRels.push({ headerPartName, relationship });
         this.dirtyValue = true;
     }
     /**
+     * Header-local image relationships staged for a header part (not yet in the package).
+     *
      * @param {PartName} headerPartName - The header part name.
-     * @returns {ReadonlySet<string>} The result.
+     * @returns {OpcRelationship[]} The result.
      * @private
-     * Relationship ids staged for a header part (not yet in package).
-     * GC must treat these as still referenced so filters do not drop them.
      */
-    stagedHeaderRelIds(headerPartName: PartName): ReadonlySet<string> {
+    stagedHeaderRels(headerPartName: PartName): OpcRelationship[] {
         const key: string = partNameKey(headerPartName);
-        const ids: Set<string> = new Set<string>();
-        for (const item of this.headerRels) {
-            if (partNameKey(item.headerPartName) === key) {
-                ids.add(item.relationship.id);
-            }
-        }
-        return ids;
+        return this.headerRels.filter((item: PendingHeaderImageRel) => partNameKey(item.headerPartName) === key)
+            .map((item: PendingHeaderImageRel) => item.relationship);
     }
     /**
+     * Stage removal of a header-local image relationship that no longer has a watermark user.
+     *
      * @param {PartName} headerPartName - The header part name.
-     * @param {ReadonlySet<string>} referencedIds - The referenced ids.
+     * @param {string} relationshipId - The relationship id.
      * @returns {void} Nothing is returned.
      * @private
-     * After rewrite, drop header-local image relationships whose ids
-     * are no longer referenced in that header's body (Removal rule 7).
      */
-    stageHeaderImageRelFilter(headerPartName: PartName, referencedIds: ReadonlySet<string>): void {
-        this.headerImageRelFilters.push({ headerPartName, referencedIds });
+    stageHeaderRelRemoval(headerPartName: PartName, relationshipId: string): void {
+        this.headerRelRemovals.push({ headerPartName, relationshipId });
         this.dirtyValue = true;
     }
     /**
+     * Stage media part removal when package-wide unused (Removal rule 8).
+     *
      * @param {PartName} name - The name.
      * @returns {void} Nothing is returned.
      * @private
-     * Stage media part removal when package-wide unused (Removal rule 8).
      */
     stageMediaRemoval(name: PartName): void {
         const key: string = partNameKey(name);
@@ -161,14 +155,15 @@ export class WatermarkPackageParts implements FeaturePackageLevelPart {
         this.dirtyValue = true;
     }
     /**
+     * Clear after successful apply.
+     *
      * @returns {void} Nothing is returned.
      * @private
-     * Clear after successful apply.
      */
     clear(): void {
         this.mediaParts = [];
         this.headerRels = [];
-        this.headerImageRelFilters = [];
+        this.headerRelRemovals = [];
         this.mediaRemovals = [];
         this.dirtyValue = false;
     }
@@ -222,15 +217,14 @@ export class WatermarkPackageParts implements FeaturePackageLevelPart {
             }
             next = withPartRelationships(next, bucket.partName, relationshipsWith(merged, existing.opaque));
         }
-        // Drop unused header-local image relationships (rule 7).
-        for (const filter of this.headerImageRelFilters) {
+        for (const removal of this.headerRelRemovals) {
             next = withFilteredPartRelationshipsLocal(
                 next,
-                filter.headerPartName,
-                (rel: OpcRelationship) => !isImageRelationshipType(rel.type) || filter.referencedIds.has(rel.id)
+                removal.headerPartName,
+                (rel: OpcRelationship) => rel.id !== removal.relationshipId
             );
         }
-        // Drop media only when package-wide unreferenced (rule 8).
+        // Drop media only when no relationship in the package references it.
         for (const mediaName of this.mediaRemovals) {
             if (mediaPartIsReferenced(next, mediaName)) {
                 continue;
@@ -297,45 +291,6 @@ function mediaPartIsReferenced(pkg: OpcPackage, mediaName: PartName): boolean {
     }
     return false;
 }
-/**
- * Mark document dirty for watermark materialize.
- *
- * @param {WordDocument} document - The document.
- * @returns {void} Nothing is returned.
- * @private
- */
-export function markWatermarkDirty(document: WordDocument): void {
-    dirtyDocuments.add(document);
-}
-/**
- * True when watermark materialize must rewrite headers.
- *
- * @param {WordDocument} document - The document.
- * @returns {boolean} The result.
- * @private
- */
-export function isWatermarkDirty(document: WordDocument): boolean {
-    return dirtyDocuments.has(document);
-}
-/**
- * Clear dirty flag (after successful materialize or clean load).
- *
- * @param {WordDocument} document - The document.
- * @returns {void} Nothing is returned.
- * @private
- */
-export function clearWatermarkDirty(document: WordDocument): void {
-    dirtyDocuments.delete(document);
-}
-/**
- * Reset module dirty state for tests.
- *
- * @returns {void} Nothing is returned.
- * @private
- */
-export function resetWatermarkSerializeStateForTests(): void {
-    // WeakSet cannot be cleared globally; documents are GC'd. No-op holder for API symmetry.
-}
 function packagePartsFor(document: WordDocument): WatermarkPackageParts {
     const existing: FeaturePartState = document.featurePart(WATERMARK);
     if (existing instanceof WatermarkPackageParts) {
@@ -346,278 +301,17 @@ function packagePartsFor(document: WordDocument): WatermarkPackageParts {
     return created;
 }
 /**
- * Relationship ids already claimed on the main document part: persisted package
- * relationships plus every id already allocated (pending) in any feature
- * catalog (images, hyperlinks, …). Scratch header allocation must not reuse
- * these, otherwise `w:headerReference r:id` can resolve to a non-header
- * relationship and corrupt the package.
+ * Part-name keys of every part in the package.
  *
  * @param {WordDocument} document - The document.
- * @returns {Set<string>} The result.
+ * @returns {Set<string>} The keys.
  */
-function usedRelationshipIds(document: WordDocument): Set<string> {
-    return usedMainDocumentRelationshipIds(document);
-}
 function usedPartNameKeys(document: WordDocument): Set<string> {
     const used: Set<string> = new Set<string>();
     for (const part of document.opcPackage().parts) {
         used.add(partNameKey(part.name));
     }
     return used;
-}
-/**
- * Ordered dual-hold section properties: paragraph break bags, then body-final.
- * Internal walk only â€” the public surface is `lastSection` / `sectionBreak`.
- *
- * @param {WordDocument} document - The document.
- * @returns {PageSetup[]} The result.
- */
-function sectionPropertiesInDocumentOrder(document: WordDocument): PageSetup[] {
-    const out: PageSetup[] = [];
-    for (const block of document.listBlocks()) {
-        if (block.type !== 'paragraph') {
-            continue;
-        }
-        const breakProps: PageSetup = paragraphSectionBreak(block.paragraph);
-        if (breakProps !== undefined) {
-            out.push(breakProps);
-        }
-    }
-    const bodyFinal: PageSetup = finalSection(document);
-    if (bodyFinal !== undefined) {
-        out.push(bodyFinal);
-    }
-    return out;
-}
-/**
- * Dual-hold already keeps each `PageSetup` on its break paragraph or
- * body-final slot. Mutating header refs in place is enough for save; no
- * Section-view write-back is required.
- *
- * @param {WordDocument} document - The document.
- * @param {HeadersFootersCatalog} catalog - The catalog.
- * @returns {void} Nothing is returned.
- */
-function ensureScratchHeaders(document: WordDocument, catalog: HeadersFootersCatalog): void {
-    const usedRelIds: Set<string> = usedRelationshipIds(document);
-    const usedPartNames: Set<string> = usedPartNameKeys(document);
-    for (const props of sectionPropertiesInDocumentOrder(document)) {
-        for (const refType of HEADER_REF_TYPES) {
-            const { relationshipId } = catalog.ensurePart('header', props, refType, usedRelIds, usedPartNames);
-            props.setHeaderFooterReference('header', refType, relationshipId);
-            usedRelIds.add(relationshipId);
-        }
-    }
-}
-function shapesUnderPict(pict: OpenXmlElement): OpenXmlElement[] {
-    const shapes: OpenXmlElement[] = [];
-    for (const child of elementChildren(pict)) {
-        if (isVml(child, 'shape')) {
-            shapes.push(child);
-        }
-    }
-    return shapes;
-}
-function pictContainsRecognizedWatermark(pict: OpenXmlElement): boolean {
-    for (const shape of shapesUnderPict(pict)) {
-        if (isTextWatermarkShape(shape) || isPictureWatermarkShape(shape)) {
-            return true;
-        }
-    }
-    return false;
-}
-function openXmlContainsRecognizedWatermark(node: OpenXmlElement): boolean {
-    if (isWml(node, 'pict')) {
-        return pictContainsRecognizedWatermark(node);
-    }
-    for (const child of elementChildren(node)) {
-        if (openXmlContainsRecognizedWatermark(child)) {
-            return true;
-        }
-    }
-    return false;
-}
-function isWatermarkOpaqueInline(inline: ParagraphItem): boolean {
-    return (
-        inline instanceof OpaqueParagraphItem &&
-        openXmlContainsRecognizedWatermark(inline.xml)
-    );
-}
-/**
- * True when every remaining item is a watermark opaque (or the paragraph is empty) —
- * i.e. the paragraph is watermark-owned and safely empty after strip (Removal 4).
- *
- * @param {Paragraph} paragraph - The paragraph.
- * @returns {boolean} The result.
- */
-function isWatermarkOnlyParagraph(paragraph: Paragraph): boolean {
-    const content: ParagraphItemCollection = paragraph.items;
-    if (content.length === 0) {
-        return true;
-    }
-    return content.every((inline: ParagraphItem) => isWatermarkOpaqueInline(inline));
-}
-/** Minimal header entry surface used by strip/GC (avoids exporting HF LoadedPart). */
-interface HeaderBodyEntry {
-    readonly partName: PartName;
-    blocks: BlockContent[];
-    dirty: boolean;
-}
-/**
- * Strip recognized watermark `w:pict` items from a header entry (Removal 1–5).
- *
- * - Opaque watermark paragraph items: filter via paragraph snapshot + hydrate.
- * - Watermark-only empty paragraphs: omit from blocks (never delete header parts).
- * - Tables / non-wm opaque / feature blocks: preserved.
- *
- * @param {HeaderBodyEntry} entry - The entry.
- * @returns {boolean} The result.
- */
-function stripEntryWatermarkLeaves(entry: HeaderBodyEntry): boolean {
-    const nextBlocks: BlockContent[] = [];
-    let changed: boolean = false;
-    for (const block of entry.blocks) {
-        if (block.type === 'opaque') {
-            if (openXmlContainsRecognizedWatermark(block.xml)) {
-                changed = true;
-                continue;
-            }
-            nextBlocks.push(block);
-            continue;
-        }
-        if (block.type !== 'paragraph') {
-            nextBlocks.push(block);
-            continue;
-        }
-        const paragraph: Paragraph = block.paragraph;
-        let strippedWm: boolean = false;
-        if (paragraph.items.some(isWatermarkOpaqueInline)) {
-            strippedWm = true;
-            if (isWatermarkOnlyParagraph(paragraph)) {
-                // Removal 4: watermark-owned and safely empty → drop paragraph.
-                changed = true;
-                continue;
-            }
-            const snap: {
-                extraAttributes: ReadonlyArray<OpenXmlAttribute>;
-                styleIdValue: string;
-                numIdValue: number;
-                listLevelValue: number;
-                numPrExtra: OpenXmlElement[];
-                sectionBreakSectPr: OpenXmlElement;
-                items: ParagraphItem[];
-                paragraphFormat: ParagraphFormatSnapshot;
-                breakCharacterFormat: CharacterFormatSnapshot;
-            } = paragraph.snapshot();
-            const filteredItems: ParagraphItem[] = snap.items.filter(
-                (inline: ParagraphItem) => !isWatermarkOpaqueInline(inline)
-            );
-            if (filteredItems.length !== snap.items.length) {
-                paragraph.hydrate({ ...snap, items: filteredItems });
-                changed = true;
-            }
-        }
-        // After strip, drop paragraphs that only held watermark content.
-        if (strippedWm && isWatermarkOnlyParagraph(paragraph)) {
-            changed = true;
-            continue;
-        }
-        nextBlocks.push(block);
-    }
-    if (changed) {
-        entry.blocks = nextBlocks;
-        entry.dirty = true;
-    }
-    return changed;
-}
-/**
- * Collect relationship ids still referenced from header body markup
- * (`r:id` attributes, including `v:imagedata`).
- *
- * @param {HeaderBodyEntry} entry - The entry.
- * @returns {Set<string>} The result.
- */
-function collectReferencedRelationshipIds(entry: HeaderBodyEntry): Set<string> {
-    const ids: Set<string> = new Set<string>();
-    const scan: (node: OpenXmlElement) => void = (node: OpenXmlElement): void => {
-        for (const a of node.attributes) {
-            if (a.localName === 'id' && (a.namespaceUri === R_NS || a.prefix === 'r')) {
-                ids.add(a.value);
-            }
-            if (a.namespaceUri === R_NS && (a.localName === 'embed' || a.localName === 'link')) {
-                ids.add(a.value);
-            }
-        }
-        for (const child of elementChildren(node)) {
-            scan(child);
-        }
-    };
-    for (const block of entry.blocks) {
-        if (block.type === 'opaque') {
-            scan(block.xml);
-            continue;
-        }
-        if (block.type === 'paragraph') {
-            for (const inline of block.paragraph.items) {
-                if (inline instanceof OpaqueParagraphItem || inline instanceof OpaqueRunItem) {
-                    scan(inline.xml);
-                }
-            }
-            try {
-                scan(block.paragraph.toOpenXml());
-            }
-            catch {
-                // Detached / incomplete — live scan above is enough.
-            }
-        }
-    }
-    return ids;
-}
-/**
- * Stage header-local image rel GC (rule 7) and package-wide media GC (rule 8)
- * for one unique header after strip/rewrite.
- *
- * @param {WordDocument} document - The document.
- * @param {PartName} headerPartName - The header part name.
- * @param {HeaderBodyEntry} entry - The entry.
- * @param {ReadonlySet<string>} protectedMediaKeys - The protected media keys.
- * @returns {void} Nothing is returned.
- */
-function stageHeaderRelationshipGc(
-    document: WordDocument,
-    headerPartName: PartName,
-    entry: HeaderBodyEntry,
-    protectedMediaKeys: ReadonlySet<string>
-): void {
-    const packageParts: WatermarkPackageParts = packagePartsFor(document);
-    const referencedIds: Set<string> = collectReferencedRelationshipIds(entry);
-    for (const id of packageParts.stagedHeaderRelIds(headerPartName)) {
-        referencedIds.add(id);
-    }
-    packageParts.stageHeaderImageRelFilter(headerPartName, referencedIds);
-    const pkg: OpcPackage = document.opcPackage();
-    const headerRels: Relationships = relationshipsForPart(pkg, headerPartName);
-    for (const rel of headerRels.items) {
-        if (!isImageRelationshipType(rel.type)) {
-            continue;
-        }
-        if (referencedIds.has(rel.id)) {
-            continue;
-        }
-        try {
-            const target: PartName = resolveInternalTarget(rel.target, headerPartName);
-            if (protectedMediaKeys.has(partNameKey(target))) {
-                continue;
-            }
-            if (partByName(pkg, target) === undefined) {
-                continue;
-            }
-            packageParts.stageMediaRemoval(target);
-        }
-        catch {
-            // Invalid target â€” skip.
-        }
-    }
 }
 function vAttr(localName: string, value: string): OpenXmlAttribute {
     return { namespaceUri: '', localName, prefix: '', value };
@@ -656,31 +350,47 @@ function textWidthHeight(model: TextWatermark): {
     width: number;
     height: number;
 } {
-    return {
-        width: model.width != null ? model.width : TEXT_FALLBACK_WIDTH_PT,
-        height: model.height != null ? model.height : TEXT_FALLBACK_HEIGHT_PT
-    };
+    // DocIO: explicit size, else the measured size x 0.6934 / x 0.67 (2 dp). Empty text measures
+    // to nothing, so the legacy 250 x 100 box keeps the shape well-formed.
+    const measured: { width: number; height: number; } = model.getMeasuredBox();
+    const measuredWidth: number = measured.width > 0 ? Math.round(measured.width * 100) / 100 : TEXT_FALLBACK_WIDTH_PT;
+    const measuredHeight: number = measured.height > 0 ? Math.round(measured.height * 100) / 100 : TEXT_FALLBACK_HEIGHT_PT;
+    const width: number = model.width != null ? model.width : measuredWidth;
+    const height: number = model.height != null ? model.height : measuredHeight;
+    return { width, height };
 }
 function buildTextStyle(model: TextWatermark): string {
     const { width, height } = textWidthHeight(model);
     const rotation: number = textRotationDegrees(model);
-    return [
+    const placement: WatermarkPlacement = model.getPlacement();
+    // DocIO `SerializeTextStyleAttribute` order. `position` is always absolute (wrap Behind).
+    const parts: string[] = [
         'position:absolute',
-        'margin-left:0',
-        'margin-top:0',
+        `margin-left:${formatPt(placement.horizontalPosition)}pt`,
+        `margin-top:${formatPt(placement.verticalPosition)}pt`,
         `width:${formatPt(width)}pt`,
-        `height:${formatPt(height)}pt`,
-        `rotation:${formatPt(rotation)}`,
-        `z-index:${TEXT_Z_INDEX}`,
-        'mso-position-horizontal:center',
-        'mso-position-horizontal-relative:margin',
-        'mso-position-vertical:center',
-        'mso-position-vertical-relative:margin'
-    ].join(';');
+        `height:${formatPt(height)}pt`
+    ];
+    if (rotation !== 0) {
+        parts.push(`rotation:${formatPt(rotation)}`);
+    }
+    parts.push(`mso-position-horizontal-relative:${horizontalOriginToken(placement.horizontalOrigin)}`);
+    parts.push(`mso-position-vertical-relative:${verticalOriginToken(placement.verticalOrigin)}`);
+    if (placement.horizontalAlignment !== 'None') {
+        parts.push(`mso-position-horizontal:${placement.horizontalAlignment.toLowerCase()}`);
+    }
+    if (placement.verticalAlignment !== 'None') {
+        parts.push(`mso-position-vertical:${placement.verticalAlignment.toLowerCase()}`);
+    }
+    if (!placement.visible) {
+        parts.push('visibility:hidden');
+    }
+    parts.push(`z-index:${placement.zIndex === undefined ? TEXT_Z_INDEX : String(placement.zIndex)}`);
+    return parts.join(';');
 }
 function buildTextpathStyle(model: TextWatermark): string {
-    const font: string = model.fontName.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-    return `font-family:"${font}";font-size:${formatPt(model.size)}pt`;
+    const font: string = model.fontName.split(String.fromCharCode(0)).join('').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    return `font-family:"${font}";font-size:${fontSizeToken(model.size, formatPt)}`;
 }
 function mergeResidualShapeAttrs(
     base: OpenXmlAttribute[],
@@ -736,19 +446,18 @@ function buildTextPict(model: TextWatermark, shapeId: string): OpenXmlElement {
     const children: OpenXmlChild[] = [];
     // Dirty opacity: true â†’ exact .5; false â†’ verified full opacity="1" (overrides residual
     // transparency and round-trips through parse as Opaque, not Unknown/absent).
+    // DocIO: Semitransparent writes `v:fill opacity=".5"`; otherwise no `v:fill` (parse reads absent as opaque).
     if (model.semitransparent) {
         children.push(vElement('fill', { attributes: [vAttr('opacity', '.5')] }));
     }
-    else {
-        children.push(vElement('fill', { attributes: [vAttr('opacity', '1')] }));
+    // DocIO: `string` is omitted for blank text; NUL characters are stripped from text and font name.
+    const textpathAttributes: OpenXmlAttribute[] = [vAttr('on', 't')];
+    const cleanText: string = model.text.split(String.fromCharCode(0)).join('');
+    if (cleanText.replace(/ /g, '') !== '') {
+        textpathAttributes.push(vAttr('string', cleanText));
     }
-    children.push(vElement('textpath', {
-        attributes: [
-            vAttr('on', 't'),
-            vAttr('string', model.text),
-            vAttr('style', buildTextpathStyle(model))
-        ]
-    }));
+    textpathAttributes.push(vAttr('style', buildTextpathStyle(model)));
+    children.push(vElement('textpath', { attributes: textpathAttributes }));
     // Residual extra children that are not fill/textpath (already owned).
     for (const child of residualExtraChildren(residual)) {
         if (child.kind === 'element' && isVml(child, 'fill')) {
@@ -819,18 +528,34 @@ function pictureWidthHeight(model: PictureWatermark): {
 }
 function buildPictureStyle(model: PictureWatermark): string {
     const { width, height } = pictureWidthHeight(model);
-    return [
+    const placement: WatermarkPlacement = model.getPlacement();
+    // DocIO `SerializeShapePictStyle` order; origins equal to the WPicture defaults are omitted.
+    const parts: string[] = [
         'position:absolute',
-        'margin-left:0',
-        'margin-top:0',
+        `margin-left:${formatPt(placement.horizontalPosition)}pt`,
+        `margin-top:${formatPt(placement.verticalPosition)}pt`,
         `width:${formatPt(width)}pt`,
-        `height:${formatPt(height)}pt`,
-        `z-index:${PICTURE_Z_INDEX}`,
-        'mso-position-horizontal:center',
-        'mso-position-horizontal-relative:margin',
-        'mso-position-vertical:center',
-        'mso-position-vertical-relative:margin'
-    ].join(';');
+        `height:${formatPt(height)}pt`
+    ];
+    const rotation: number = model.getEffects().rotation;
+    if (rotation !== 0) {
+        parts.push(`rotation:${String(Math.trunc(normalizeRotation(rotation)))}`);
+    }
+    if (placement.horizontalOrigin !== 'Column') {
+        parts.push(`mso-position-horizontal-relative:${horizontalOriginToken(placement.horizontalOrigin)}`);
+    }
+    if (placement.verticalOrigin !== 'Paragraph') {
+        parts.push(`mso-position-vertical-relative:${verticalOriginToken(placement.verticalOrigin)}`);
+    }
+    if (placement.horizontalAlignment !== 'None') {
+        parts.push(`mso-position-horizontal:${placement.horizontalAlignment.toLowerCase()}`);
+    }
+    if (placement.verticalAlignment !== 'None') {
+        parts.push(`mso-position-vertical:${placement.verticalAlignment.toLowerCase()}`);
+    }
+    parts.push(`z-index:${placement.zIndex === undefined ? PICTURE_Z_INDEX : String(placement.zIndex)}`);
+    parts.push(placement.visible ? 'visibility:visible' : 'visibility:hidden');
+    return parts.join(';');
 }
 function resolvePictureContentType(model: PictureWatermark): PackageImageContentType {
     const bytes: Uint8Array = model.imageData;
@@ -874,13 +599,32 @@ function buildPicturePict(model: PictureWatermark, shapeId: string, imageRelId: 
         vAttr('filled', 'f'),
         vAttr('stroked', 'f')
     ], residual, skip);
+    const effects: PictureWatermarkEffects = model.getEffects();
     const imageAttrs: OpenXmlAttribute[] = [
         { namespaceUri: R_NS, localName: 'id', prefix: 'r', value: imageRelId },
-        { namespaceUri: OFFICE_NS, localName: 'title', prefix: 'o', value: '' }
+        { namespaceUri: OFFICE_NS, localName: 'title', prefix: 'o', value: effects.title }
     ];
+    const cropAttributes: ReadonlyArray<[string, number]> = [
+        ['croptop', effects.cropTop],
+        ['cropbottom', effects.cropBottom],
+        ['cropleft', effects.cropLeft],
+        ['cropright', effects.cropRight]
+    ];
+    for (const [name, percent] of cropAttributes) {
+        const cropValue: string | undefined = cropPercentToVml(percent);
+        if (cropValue !== undefined) {
+            imageAttrs.push(vAttr(name, cropValue));
+        }
+    }
     if (model.washout) {
         imageAttrs.push(vAttr('gain', WASHOUT_GAIN));
         imageAttrs.push(vAttr('blacklevel', WASHOUT_BLACKLEVEL));
+    }
+    if (effects.grayscale) {
+        imageAttrs.push(vAttr('grayscale', 't'));
+    }
+    if (effects.bilevel) {
+        imageAttrs.push(vAttr('bilevel', 't'));
     }
     const children: OpenXmlChild[] = [
         vElement('imagedata', { attributes: imageAttrs })
@@ -902,39 +646,6 @@ function buildPicturePict(model: PictureWatermark, shapeId: string, imageRelId: 
     });
     return wmlElement('pict', { children: [shape] });
 }
-function collectUsedShapeIds(catalog: HeadersFootersCatalog): Set<string> {
-    const used: Set<string> = new Set<string>();
-    for (const relId of catalog.relationshipIds('header')) {
-        const entry: HeaderBodyEntry = catalog.entryForRelationship(relId);
-        if (entry === undefined) {
-            continue;
-        }
-        const scan: (node: OpenXmlElement) => void = (node: OpenXmlElement): void => {
-            if (isVml(node, 'shape')) {
-                const idAttr: OpenXmlAttribute = node.attributes.find((a: OpenXmlAttribute) => a.localName === 'id');
-                if (idAttr !== undefined) {
-                    used.add(idAttr.value);
-                }
-            }
-            for (const child of elementChildren(node)) {
-                scan(child);
-            }
-        };
-        for (const block of entry.blocks) {
-            if (block.type === 'opaque') {
-                scan(block.xml);
-            }
-            else if (block.type === 'paragraph') {
-                for (const inline of block.paragraph.items) {
-                    if (inline instanceof OpaqueParagraphItem || inline instanceof OpaqueRunItem) {
-                        scan(inline.xml);
-                    }
-                }
-            }
-        }
-    }
-    return used;
-}
 function allocateShapeId(prefix: string, used: Set<string>): string {
     let n: number = 1;
     while (used.has(`${prefix}${String(n)}`)) {
@@ -944,212 +655,153 @@ function allocateShapeId(prefix: string, used: Set<string>): string {
     used.add(id);
     return id;
 }
-function appendWatermarkPict(catalog: HeadersFootersCatalog, relationshipId: string, pict: OpenXmlElement): void {
-    const paragraph: Paragraph = catalog.appendParagraphForRelationship(relationshipId);
-    paragraph.appendParagraphItem(new OpaqueParagraphItem(pict));
-}
-interface SharedPictureMedia {
-    readonly relIdByHeaderPartKey: Map<string, RelationshipId>;
-    readonly contentType: PackageImageContentType;
-    readonly data: Uint8Array;
-    readonly mediaPartName: PartName;
-}
-function preparePictureMedia(
-    document: WordDocument,
-    model: PictureWatermark,
-    headerPartNames: ReadonlyArray<PartName>
-): SharedPictureMedia {
-    const contentType: PackageImageContentType = resolvePictureContentType(model);
-    const data: Uint8Array = model.imageData;
-    if (data === undefined || data.byteLength === 0) {
-        throw new DocxError('content/invalid-image', 'Picture watermark has no image bytes to serialize');
-    }
-    const pkg: OpcPackage = document.opcPackage();
-    const usedPartNames: Set<string> = usedPartNameKeys(document);
-    // Dedupe: reuse existing media part with same hash+content type when present.
-    const hash: string = sha256(data);
-    let mediaPartName: PartName | undefined;
-    for (const part of pkg.parts) {
-        if (part.contentType !== contentType) {
-            continue;
-        }
-        if (!String(part.name).includes('/word/media/')) {
-            continue;
-        }
-        if (part.data.byteLength === data.byteLength && sha256(part.data) === hash) {
-            mediaPartName = part.name;
-            break;
-        }
-    }
-    const packageParts: WatermarkPackageParts = packagePartsFor(document);
-    if (mediaPartName === undefined) {
-        mediaPartName = allocateImagePartName(contentType, usedPartNames);
-        usedPartNames.add(partNameKey(mediaPartName));
-        packageParts.stageMedia({ partName: mediaPartName, contentType, data });
-    }
-    const relIdByHeaderPartKey: Map<string, RelationshipId> = new Map<string, RelationshipId>();
-    const target: string = relativeMediaTarget(mediaPartName);
-    for (const headerPartName of headerPartNames) {
-        const key: string = partNameKey(headerPartName);
-        if (relIdByHeaderPartKey.has(key)) {
-            continue;
-        }
-        const existingRels: Relationships = relationshipsForPart(pkg, headerPartName);
-        const match: OpcRelationship = existingRels.items.find(
-            (r: OpcRelationship) => r.type === IMAGE_RELATIONSHIP_TYPE && r.target === target
-        );
-        let relId: RelationshipId;
-        if (match !== undefined) {
-            relId = match.id;
-        }
-        else {
-            const used: Set<RelationshipId> = new Set<RelationshipId>(existingRels.items.map((r: OpcRelationship) => r.id));
-            // Also reserve ids already staged for this header.
-            for (const id of relIdByHeaderPartKey.values()) {
-                used.add(id);
-            }
-            relId = allocateRelationshipId(used);
-            const relationship: OpcRelationship = {
-                id: relId,
-                type: IMAGE_RELATIONSHIP_TYPE,
-                target,
-                extraAttributes: [],
-                children: []
-            };
-            packageParts.stageHeaderRel(headerPartName, relationship);
-        }
-        relIdByHeaderPartKey.set(key, relId);
-    }
-    return { relIdByHeaderPartKey, contentType, data, mediaPartName };
-}
-function uniqueHeaderEntries(document: WordDocument, catalog: HeadersFootersCatalog): {
-    relationshipId: string;
-    partName: PartName;
-}[] {
-    const seen: Set<string> = new Set<string>();
-    const out: {
-        relationshipId: string;
-        partName: PartName;
-    }[] = [];
-    for (const props of sectionPropertiesInDocumentOrder(document)) {
-        for (const refType of HEADER_REF_TYPES) {
-            const relId: string = props.headerFooterReferenceId('header', refType);
-            if (relId === undefined) {
-                continue;
-            }
-            const entry: HeaderBodyEntry = catalog.entryForRelationship(relId);
-            if (entry === undefined) {
-                continue;
-            }
-            const key: string = partNameKey(entry.partName);
-            if (seen.has(key)) {
-                continue;
-            }
-            seen.add(key);
-            out.push({ relationshipId: relId, partName: entry.partName });
-        }
-    }
-    return out;
+interface MediaState {
+    readonly usedPartNames: Set<string>;
+    readonly stagedByKey: Map<string, PartName>;
 }
 /**
- * Materialize dirty logical watermark into header parts.
+ * Resolves the header-local image relationship of a picture watermark, staging the media part and
+ * the relationship when the package does not have them yet.
  *
- * Called from the feature materialize handler before multi-part apply.
+ * @param {WordDocument} document - The document.
+ * @param {MediaState} media - The media staging state.
+ * @param {PictureWatermark} model - The picture watermark.
+ * @param {PartName} headerPartName - The header part name.
+ * @returns {RelationshipId} The relationship id.
+ */
+function pictureRelationshipId(
+    document: WordDocument,
+    media: MediaState,
+    model: PictureWatermark,
+    headerPartName: PartName
+): RelationshipId {
+    const contentType: PackageImageContentType = resolvePictureContentType(model);
+    const data: Uint8Array = model.imageData;
+    const pkg: OpcPackage = document.opcPackage();
+    const packageParts: WatermarkPackageParts = packagePartsFor(document);
+    const hash: string = sha256(data);
+    const mediaKey: string = `${contentType}:${hash}`;
+    let mediaPartName: PartName | undefined = media.stagedByKey.get(mediaKey);
+    if (mediaPartName === undefined) {
+        // Reuse an existing media part with the same bytes.
+        for (const part of pkg.parts) {
+            if (part.contentType === contentType && String(part.name).includes('/word/media/') &&
+                part.data.byteLength === data.byteLength && sha256(part.data) === hash) {
+                mediaPartName = part.name;
+                break;
+            }
+        }
+    }
+    if (mediaPartName === undefined) {
+        mediaPartName = allocateImagePartName(contentType, media.usedPartNames);
+        media.usedPartNames.add(partNameKey(mediaPartName));
+        packageParts.stageMedia({ partName: mediaPartName, contentType, data });
+    }
+    media.stagedByKey.set(mediaKey, mediaPartName);
+    const target: string = relativeMediaTarget(mediaPartName);
+    const existing: ReadonlyArray<OpcRelationship> = relationshipsForPart(pkg, headerPartName).items;
+    const staged: OpcRelationship[] = packageParts.stagedHeaderRels(headerPartName);
+    const match: OpcRelationship | undefined = [...existing, ...staged].find(
+        (r: OpcRelationship) => r.type === IMAGE_RELATIONSHIP_TYPE && r.target === target
+    );
+    if (match !== undefined) {
+        return match.id;
+    }
+    const used: Set<RelationshipId> = new Set<RelationshipId>([...existing, ...staged].map((r: OpcRelationship) => r.id));
+    const relId: RelationshipId = allocateRelationshipId(used);
+    packageParts.stageHeaderRel(headerPartName, {
+        id: relId,
+        type: IMAGE_RELATIONSHIP_TYPE,
+        target,
+        extraAttributes: [],
+        children: []
+    });
+    return relId;
+}
+function referencesRelationship(node: OpenXmlElement, relationshipId: string): boolean {
+    for (const a of node.attributes) {
+        if (a.namespaceUri === R_NS && a.value === relationshipId) {
+            return true;
+        }
+    }
+    return elementChildren(node).some((child: OpenXmlElement) => referencesRelationship(child, relationshipId));
+}
+/**
+ * Drops the image relationship (and, when nothing else uses it, the media part) of a watermark picture that
+ * the part no longer holds.
  *
- * - Assign/replace (`logical` defined): ensure scratch headers, strip recognized
- *   watermark leaves, append canonical text/picture markup, stage image-rel/media GC.
- * - Remove (`logical` undefined): strip recognized watermark leaves from existing
- *   unique headers only (no new scratch headers), stage GC (Removal 1â€“10).
+ * @param {WordDocument} document - The document.
+ * @param {WatermarkPart} part - The watermark part.
+ * @param {string} relationshipId - The relationship id.
+ * @returns {void} Nothing is returned.
+ */
+function stageRelationshipRemoval(
+    document: WordDocument,
+    part: WatermarkPart,
+    relationshipId: string
+): void {
+    if (serializeBodyBlocks(part.blocks).some((element: OpenXmlElement) => referencesRelationship(element, relationshipId))) {
+        return;
+    }
+    const pkg: OpcPackage = document.opcPackage();
+    const packageParts: WatermarkPackageParts = packagePartsFor(document);
+    const relationship: OpcRelationship | undefined = relationshipsForPart(pkg, part.partName).items.find(
+        (r: OpcRelationship) => r.id === relationshipId && isImageRelationshipType(r.type)
+    );
+    if (relationship === undefined) {
+        return;
+    }
+    packageParts.stageHeaderRelRemoval(part.partName, relationshipId);
+    try {
+        packageParts.stageMediaRemoval(resolveInternalTarget(relationship.target, part.partName));
+    }
+    catch {
+        // Unresolvable target: the relationship is dropped, there is no media part to remove.
+    }
+}
+type WatermarkPart = ReturnType<HeadersFootersCatalog['watermarkParts']>[number];
+/**
+ * Generates the watermark VML of every header and footer from its `watermark`.
+ *
+ * Called from the feature materialize handler before multi-part apply. A part without a
+ * watermark is written without watermark VML; the image relationship and media of a removed or
+ * replaced picture watermark are dropped when nothing else uses them.
  *
  * @param {WordDocument} document - The document.
  * @returns {void} Nothing is returned.
  * @private
  */
 export function materializeWatermarks(document: WordDocument): void {
-    let ts333: any;
-    if (!isWatermarkDirty(document)) {
-        return;
-    }
     let catalog: HeadersFootersCatalog;
     try {
         catalog = headersFootersFor(document);
     }
     catch {
-        // HF not registered â€” cannot materialize; leave dirty for honest failure on save paths that need it.
+        // Headers/footers are not registered: there is no header or footer to write.
         return;
     }
-    const logical: Watermark = logicalWatermarkOf(document);
-    // Assign/replace needs scratch headers; remove-only rewrites existing headers.
-    if (logical !== undefined) {
-        ensureScratchHeaders(document, catalog);
-    }
-    const headers: { relationshipId: string; partName: PartName; }[] = uniqueHeaderEntries(document, catalog);
-    const usedShapeIds: Set<string> = collectUsedShapeIds(catalog);
-    const protectedMediaKeys: Set<string> = new Set<string>();
-    // Strip recognized watermark leaves from each unique header once.
-    for (const header of headers) {
-        const entry: HeaderBodyEntry = catalog.entryForRelationship(header.relationshipId);
-        if (entry === undefined) {
-            continue;
+    const media: MediaState = { usedPartNames: usedPartNameKeys(document), stagedByKey: new Map<string, PartName>() };
+    const usedShapeIds: Set<string> = new Set<string>();
+    for (const part of catalog.watermarkParts()) {
+        const watermark: Watermark | undefined = part.watermark;
+        let relationshipId: RelationshipId | undefined;
+        if (watermark !== undefined && watermark.type === WatermarkType.TextWatermark) {
+            part.watermarkPict = buildTextPict(watermark as TextWatermark, allocateShapeId(TEXT_WATERMARK_ID_PREFIX, usedShapeIds));
         }
-        stripEntryWatermarkLeaves(entry);
-    }
-    if (logical === undefined) {
-        // Remove path: strip + GC only (rules 1â€“10); never delete header parts (rule 9).
-        for (const header of headers) {
-            const entry: HeaderBodyEntry = catalog.entryForRelationship(header.relationshipId);
-            if (entry === undefined) {
-                continue;
-            }
-            stageHeaderRelationshipGc(document, header.partName, entry, protectedMediaKeys);
+        else if (watermark !== undefined && watermark.type === WatermarkType.PictureWatermark) {
+            const picture: PictureWatermark = watermark as PictureWatermark;
+            relationshipId = pictureRelationshipId(document, media, picture, part.partName);
+            part.watermarkPict = buildPicturePict(picture, allocateShapeId(PICTURE_WATERMARK_ID_PREFIX, usedShapeIds), relationshipId);
         }
-        clearWatermarkDirty(document);
-        return;
-    }
-    if (logical.type === WatermarkType.TextWatermark) {
-        const text: TextWatermark = logical as TextWatermark;
-        for (const header of headers) {
-            const shapeId: string = allocateShapeId(TEXT_WATERMARK_ID_PREFIX, usedShapeIds);
-            const pict: OpenXmlElement = buildTextPict(text, shapeId);
-            appendWatermarkPict(catalog, header.relationshipId, pict);
+        else {
+            part.watermarkPict = undefined;
         }
-        for (const header of headers) {
-            const entry: HeaderBodyEntry = catalog.entryForRelationship(header.relationshipId);
-            if (entry === undefined) {
-                continue;
-            }
-            stageHeaderRelationshipGc(document, header.partName, entry, protectedMediaKeys);
+        const loaded: string | undefined = part.loadedWatermarkImageRelId;
+        if (loaded !== undefined && loaded !== relationshipId) {
+            stageRelationshipRemoval(document, part, loaded);
         }
-        clearWatermarkDirty(document);
-        return;
+        part.loadedWatermarkImageRelId = relationshipId;
     }
-    // Only remaining public watermark kind is picture (WatermarkType.PictureWatermark).
-    const picture: PictureWatermark = logical as PictureWatermark;
-    const media: SharedPictureMedia = preparePictureMedia(
-        document,
-        picture,
-        headers.map((h: { relationshipId: string; partName: PartName }) => h.partName)
-    );
-    protectedMediaKeys.add(partNameKey(media.mediaPartName));
-    for (const header of headers) {
-        const shapeId: string = allocateShapeId(PICTURE_WATERMARK_ID_PREFIX, usedShapeIds);
-        const relId: RelationshipId =
-            ((ts333 = media.relIdByHeaderPartKey.get(partNameKey(header.partName))),
-            ts333 != null ? ts333 : media.relIdByHeaderPartKey.values().next().value);
-        if (relId === undefined) {
-            throw new DocxError('content/invalid-image', 'Picture watermark failed to allocate a header image relationship');
-        }
-        const pict: OpenXmlElement = buildPicturePict(picture, shapeId, relId);
-        appendWatermarkPict(catalog, header.relationshipId, pict);
-    }
-    for (const header of headers) {
-        const entry: HeaderBodyEntry = catalog.entryForRelationship(header.relationshipId);
-        if (entry === undefined) {
-            continue;
-        }
-        stageHeaderRelationshipGc(document, header.partName, entry, protectedMediaKeys);
-    }
-    clearWatermarkDirty(document);
 }
 /**
  * Load empty/clean package parts for registration.

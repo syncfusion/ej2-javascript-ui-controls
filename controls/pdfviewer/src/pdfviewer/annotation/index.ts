@@ -2,6 +2,7 @@
  * export types
  */
 export * from './annotation';
+export * from './annotation-contracts';
 export * from './link-annotation';
 export * from './pdf-link-annotation';
 export * from './text-markup-annotation';

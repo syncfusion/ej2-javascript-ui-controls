@@ -3,7 +3,7 @@ import { MarkDefinition } from './types/mark-definition';
 import { AttributeDefinition, validateAttributeDefinition } from './types/attribute-definition';
 import { SchemaDefinition } from './types/schema-definition';
 import { validateNodeDefinition } from './validation/validate-node-definition';
-import { ExpressionTree } from './types';
+import { ExpressionTree } from './types/content-expression';
 import { ValidationResult } from '../errors/validation-error';
 
 /**

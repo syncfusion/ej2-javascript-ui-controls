@@ -1,9 +1,9 @@
 import { DocxError } from '../../core/errors/docx-error';
+import { EntityType } from '../document/entity-type';
 import { registerAlwaysOnBodyFeatureBootstrap } from '../document/body-always-on';
 import { ParagraphElementType, registerParagraphElementClassifier } from '../document/element-type';
 import { WordDocument } from '../document/document';
-import { FeatureInline } from '../document/feature-inline';
-import { ParagraphItem, ParagraphItemOwner } from '../document/paragraph-item';
+import { ParagraphItem } from '../document/paragraph-item';
 import { BlockContent, Paragraph } from '../document/paragraph';
 import { Body, setBodyMutationHook } from '../document/body';
 import { BodyItem } from '../document/body-item';
@@ -20,6 +20,7 @@ import {
 } from '../../core/registry/index';
 import { OpenXmlAttribute, OpenXmlElement } from '../../core/xml/index';
 import { FeatureId } from '../../core/registry/feature-registry';
+
 
 const BOOKMARKS: FeatureId = featureId('bookmarks');
 
@@ -137,6 +138,15 @@ function assertNonNegativeInteger(value: number, label: string): void {
  * @public
  */
 export class BookmarkStart extends ParagraphItem {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.BookmarkStart;
+    }
     private bookmarkIdValue: number;
     private readonly nameValue: string;
     private firstColumnValue: number;
@@ -169,7 +179,7 @@ export class BookmarkStart extends ParagraphItem {
      * ```
      *
      * @param name - Bookmark name (`w:name`); must be non-empty, not whitespace-only
-     * @throws {@link DocxError} with code `content/invalid-bookmark` if name is invalid
+     * @throws {DocxError} with code `content/invalid-bookmark` if name is invalid
      * @public
      */
     constructor(name: string);
@@ -388,9 +398,10 @@ export class BookmarkStart extends ParagraphItem {
     }
 
     /**
+     * Residual attributes preserved for lossless serialization.
+     *
      * @returns {ReadonlyArray<OpenXmlAttribute>} The result.
      * @private
-     * Residual attributes preserved for lossless serialization.
      */
     residualAttributes(): ReadonlyArray<OpenXmlAttribute> {
         return this.residual;
@@ -470,6 +481,15 @@ export class BookmarkStart extends ParagraphItem {
  * @public
  */
 export class BookmarkEnd extends ParagraphItem {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.BookmarkEnd;
+    }
     private bookmarkIdValue: number;
     private readonly nameValue: string;
     private isAfterParagraphMarkValue: boolean = false;
@@ -506,7 +526,7 @@ export class BookmarkEnd extends ParagraphItem {
      *
      * @param name - Bookmark name; empty string is accepted, but non-empty values
      *               must be non-whitespace-only. Read-only; set at construction.
-     * @throws {@link DocxError} with code `content/invalid-bookmark` if name is
+     * @throws {DocxError} with code `content/invalid-bookmark` if name is
      *         non-empty but invalid (whitespace-only)
      * @public
      */
@@ -1317,10 +1337,106 @@ export function lastParagraphOfTableLike(table: TableLike): Paragraph | undefine
     return cell === undefined ? undefined : lastParagraphOfBlocks(cell.listBlocks());
 }
 
-type Boundary = 'nextPara' | 'table' | 'row' | 'cell' | 'paragraph';
+/**
+ * Specifies where a bookmark that ends after a block boundary is closed.
+ *
+ * @private
+ */
+export type Boundary = 'nextPara' | 'table' | 'row' | 'cell' | 'paragraph';
 
-function chosenBoundary(end: BookmarkEnd): Boundary | undefined {
-    if (end.isToAddInNextPara) {
+/**
+ * Structural shape of an end marker that can be deferred to a structural boundary
+ * (`BookmarkEnd`, and `EditableRangeEnd` once registered).
+ *
+ * @private
+ */
+export interface BoundaryEnd {
+    isAfterParagraphMark: boolean;
+    isAfterCellMark: boolean;
+    isAfterRowMark: boolean;
+    isAfterTableMark: boolean;
+    isToAddInNextPara?: boolean;
+    /** Row-boundary end that was a direct child of `w:tbl` (after a `w:tr`) rather than of `w:tr`. */
+    isRowSibling?: boolean;
+    toOpenXml(): OpenXmlElement;
+}
+
+/**
+ * Registration of a non-bookmark marker pair (editable ranges) that is moved into paragraphs
+ * when it appears at paragraph, cell, row or table boundaries.
+ *
+ * @private
+ */
+export interface BoundaryMarkerDefinition {
+    startClass: new (...args: never[]) => ParagraphItem;
+    endClass: new (...args: never[]) => ParagraphItem;
+    parseStart(element: OpenXmlElement): ParagraphItem | undefined;
+    parseEnd(element: OpenXmlElement): (ParagraphItem & BoundaryEnd) | undefined;
+}
+
+let boundaryMarkers: BoundaryMarkerDefinition | undefined;
+
+/**
+ * Registers the extra boundary marker pair. Replaces any earlier registration.
+ *
+ * @param {BoundaryMarkerDefinition} definition - The marker classes and parsers.
+ * @returns {void} Nothing is returned.
+ * @private
+ */
+export function registerBoundaryMarkers(definition: BoundaryMarkerDefinition): void {
+    boundaryMarkers = definition;
+}
+
+/**
+ * Parses a registered boundary start marker (for example `w:permStart`).
+ *
+ * @param {OpenXmlElement} element - The element.
+ * @returns {ParagraphItem | undefined} The marker, when modeled.
+ * @private
+ */
+export function tryParseBoundaryStart(element: OpenXmlElement): ParagraphItem | undefined {
+    return boundaryMarkers === undefined ? undefined : boundaryMarkers.parseStart(element);
+}
+
+/**
+ * Parses a registered boundary end marker (for example `w:permEnd`).
+ *
+ * @param {OpenXmlElement} element - The element.
+ * @returns {ParagraphItem | undefined} The marker, when modeled.
+ * @private
+ */
+export function tryParseBoundaryEnd(element: OpenXmlElement): (ParagraphItem & BoundaryEnd) | undefined {
+    return boundaryMarkers === undefined ? undefined : boundaryMarkers.parseEnd(element);
+}
+
+/**
+ * Whether a value is a registered boundary start marker.
+ *
+ * @param {unknown} value - The value.
+ * @returns {boolean} The result.
+ * @private
+ */
+export function isBoundaryStart(value: unknown): value is ParagraphItem {
+    return boundaryMarkers !== undefined && value instanceof boundaryMarkers.startClass;
+}
+
+/**
+ * Whether a value is a registered boundary end marker.
+ *
+ * @param {unknown} value - The value.
+ * @returns {boolean} The result.
+ * @private
+ */
+export function isBoundaryEnd(value: unknown): value is ParagraphItem & BoundaryEnd {
+    return boundaryMarkers !== undefined && value instanceof boundaryMarkers.endClass;
+}
+
+function isAnyBoundaryEnd(item: unknown): item is BoundaryEnd {
+    return item instanceof BookmarkEnd || isBoundaryEnd(item);
+}
+
+function chosenBoundaryOf(end: BoundaryEnd): Boundary | undefined {
+    if (end.isToAddInNextPara === true) {
         return 'nextPara';
     }
     if (end.isAfterTableMark) {
@@ -1335,13 +1451,13 @@ function chosenBoundary(end: BookmarkEnd): Boundary | undefined {
     return end.isAfterParagraphMark ? 'paragraph' : undefined;
 }
 
-function trailingEnds(paragraph: Paragraph): BookmarkEnd[] {
+function trailingEnds(paragraph: Paragraph): BoundaryEnd[] {
     const items: ParagraphItem[] = paragraph.items.snapshot();
-    const out: BookmarkEnd[] = [];
+    const out: BoundaryEnd[] = [];
     for (let i: number = items.length - 1; i >= 0; i -= 1) {
         // eslint-disable-next-line security/detect-object-injection -- loop counter
         const item: ParagraphItem = items[i];
-        if (!(item instanceof BookmarkEnd)) {
+        if (!isAnyBoundaryEnd(item)) {
             break;
         }
         out.unshift(item);
@@ -1412,9 +1528,22 @@ function isValidDeferred(paragraph: Paragraph, boundary: Boundary): boolean {
  * @private
  */
 export function deferredBookmarkEnds(paragraph: Paragraph, boundary?: Boundary): BookmarkEnd[] {
-    const out: BookmarkEnd[] = [];
+    return deferredBoundaryEnds(paragraph, boundary).filter((end: BoundaryEnd): end is BookmarkEnd => end instanceof BookmarkEnd);
+}
+
+/**
+ * Trailing end markers of every kind (bookmark and editable-range ends) of `paragraph` that are
+ * validly deferred to `boundary` (or to any boundary when omitted).
+ *
+ * @param {Paragraph} paragraph - The storage paragraph.
+ * @param {Boundary} boundary - Boundary to match; any valid boundary when omitted.
+ * @returns {BoundaryEnd[]} The ends, in paragraph order.
+ * @private
+ */
+export function deferredBoundaryEnds(paragraph: Paragraph, boundary?: Boundary): BoundaryEnd[] {
+    const out: BoundaryEnd[] = [];
     for (const end of trailingEnds(paragraph)) {
-        const chosen: Boundary | undefined = chosenBoundary(end);
+        const chosen: Boundary | undefined = chosenBoundaryOf(end);
         if (chosen !== undefined && (boundary === undefined || chosen === boundary) && isValidDeferred(paragraph, chosen)) {
             out.push(end);
         }
@@ -2037,18 +2166,20 @@ Object.defineProperty(WordDocument.prototype, 'bookmarks', {
 let registered: boolean = false;
 
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetBookmarksFeatureForTests(): void {
     registered = false;
 }
 
 /**
+ * Register bookmark inline handlers. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register bookmark inline handlers. Idempotent.
  */
 export function registerBookmarksFeature(): void {
     if (registered) {

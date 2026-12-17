@@ -16,6 +16,7 @@
 import { DocumentRoot } from '../../model/editor-node';
 import { PMDOMParser, PMNode, PMSchema } from '../../../pm/pm-guard';
 import { DocumentMapper } from '../../../pm/adapters/document-mapper';
+import { normalizeBlockContainerDom } from '../../../pm/adapters/clipboard/html-normalizer';
 
 /**
  * Parses an HTML string into a `DocumentRoot` using the schema-driven pipeline.
@@ -27,9 +28,11 @@ import { DocumentMapper } from '../../../pm/adapters/document-mapper';
  * @hidden
  */
 export function parseHtmlToDocument(html: string, pmSchema: PMSchema): DocumentRoot {
-    const htmlDOM: Element = new window.DOMParser()
+    // Parse once and normalize the parsed DOM in place (no extra serialize/parse).
+    const htmlDOM: HTMLElement = new window.DOMParser()
         .parseFromString(html, 'text/html')
         .body;
+    normalizeBlockContainerDom(htmlDOM, pmSchema);
 
     const pmParser: PMDOMParser = PMDOMParser.fromSchema(pmSchema);
     const pmDoc: PMNode = pmParser.parse(htmlDOM);

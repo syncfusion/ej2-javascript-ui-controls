@@ -391,6 +391,17 @@ export class UndoRedo {
                 (undoRedoArgs.eventArgs as unknown as { isUndo: boolean }).isUndo = args.isUndo;
                 this.parent.notify(undoRedoForChartDesign, undoRedoArgs.eventArgs);
                 break;
+            case 'insertShape':
+            case 'deleteShape':
+            case 'shapeTextEdit':
+            case 'shapeRefresh':
+            case 'shapeTypeChange':
+            case 'shapeStyleChange':
+            case 'shapeFillColorChange':
+            case 'shapeOutlineStyleChange':
+            case 'shapeTextStyleChange':
+                updateAction(undoRedoArgs, this.parent, !args.isUndo);
+                break;
             case 'addDefinedName':
                 updateAction(undoRedoArgs, this.parent, !args.isUndo);
                 break;
@@ -398,11 +409,7 @@ export class UndoRedo {
             case 'deleteFormControl':
             case 'formControlRefresh':
             case 'cutPasteFormControl':
-                this.parent.notify(formControlUndoRedo, {
-                    action: undoRedoArgs.action,
-                    eventArgs: undoRedoArgs.eventArgs,
-                    isUndo: args.isUndo
-                });
+                updateAction(undoRedoArgs, this.parent, !args.isUndo);
                 break;
             }
             if (!args.isFromUpdateAction) {
@@ -501,7 +508,9 @@ export class UndoRedo {
             'chartRefresh', 'filter', 'cellDelete', 'autofill', 'autofillWithCF', 'addDefinedName', 'removeValidation', 'removeHighlight',
             'addHighlight', 'hyperlink', 'removeHyperlink', 'deleteImage', 'chartDesign', 'replaceAll', 'addNote', 'editNote',
             'deleteNote', 'addComment', 'editComment', 'deleteComment', 'resolveComment', 'reopenComment', 'addReply', 'editReply',
-            'deleteReply', 'insertFormControl', 'deleteFormControl', 'formControlRefresh', 'cutPasteFormControl'];
+            'deleteReply', 'insertShape', 'deleteShape', 'shapeTextEdit', 'shapeRefresh', 'shapeTypeChange', 'shapeStyleChange',
+            'shapeFillColorChange', 'shapeOutlineStyleChange', 'shapeTextStyleChange', 'insertFormControl', 'deleteFormControl',
+            'formControlRefresh', 'cutPasteFormControl'];
         if ((options.args.action === 'insert' || options.args.action === 'delete') && options.args.eventArgs.modelType !== 'Sheet') {
             actionList.push(options.args.action);
         }
@@ -518,7 +527,10 @@ export class UndoRedo {
             action === 'removeHyperlink' || action === 'deleteImage' || action === 'chartDesign' || action === 'addNote' ||
             action === 'editNote' || action === 'deleteNote' || action === 'addComment' || action === 'editComment' ||
             action === 'deleteComment' || action === 'resolveComment' || action === 'reopenComment' || action === 'addReply' ||
-            action === 'editReply' || action === 'deleteReply') {
+            action === 'editReply' || action === 'deleteReply' || action === 'insertShape' || action === 'deleteShape' ||
+            action === 'shapeTextEdit' || action === 'shapeRefresh' || action === 'shapeTypeChange' ||
+            action === 'shapeStyleChange' || action === 'shapeFillColorChange' || action === 'shapeOutlineStyleChange' ||
+            action === 'shapeTextStyleChange') {
             const beforeActionDetails: { beforeDetails: BeforeActionData } = { beforeDetails: { cellDetails: [] } };
             this.parent.notify(getBeforeActionData, beforeActionDetails);
             eventArgs.beforeActionData = beforeActionDetails.beforeDetails;
@@ -1080,6 +1092,7 @@ export class UndoRedo {
         cells: PreviousCellDetails[], sheet: SheetModel, range: number[], isRefresh: boolean, args?: CollaborativeEditArgs,
         preventEvt?: boolean, isColSelected?: boolean, isUndoRedo?: boolean, isFromAutoFillOption?: boolean ): void {
         let isBulkDependent: boolean;
+        const len: number = cells.length;
         const triggerEvt: boolean = args && !preventEvt && (args.action === 'cellSave' || args.action === 'cellDelete' ||
             args.action === 'autofill' || args.action === 'clipboard');
         let cellElem: HTMLElement; let prevCell: CellModel; let select: boolean;
@@ -1095,7 +1108,7 @@ export class UndoRedo {
                 (this.parent as any).workbookFormulaModule.calculateInstance;
             isBulkDependent = cells.length > 1000 || (calcInst && calcInst.getDependentCells().size > 100);
         }
-        for (let i: number = 0; i < cells.length; i++) {
+        for (let i: number = 0; i < len; i++) {
             if (isColSelected || isUndefined(cells[i as number].rowIndex)) {
                 setColumn(sheet, cells[i as number].colIndex, { validation: cells[i as number].validation });
                 continue;

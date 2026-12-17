@@ -69,6 +69,63 @@ export interface AfFormatConfig {
 }
 
 /**
+ * Font color of an AF formatted field as it reaches the viewer. The rendered-field
+ * rows carry the PDF color channels (`R`/`G`/`B`), while the designer and the
+ * annotation models carry a CSS color string.
+ *
+ * @hidden
+ */
+export interface AfFieldColor {
+    R?: number;
+    G?: number;
+    B?: number;
+}
+
+/**
+ * Field shape read by the form-field input handlers that drive the AF
+ * format/keystroke helpers.
+ *
+ * The same field reaches those handlers from different sources - the rendered-field
+ * rows of the viewer (`PdfRenderedFields`), the form designer name table
+ * (`PdfFormFieldBaseModel` / `PdfAnnotationBaseModel`) and the designer session rows.
+ * Every property is therefore optional, and the PDF-backed casing of the rendered
+ * rows (`Name`, `Text`, `Value`, `FieldName`, `FontColor`) is kept next to the
+ * camel-case model properties the same handlers read.
+ *
+ * @hidden
+ */
+export interface AfFormattedField {
+    id?: string;
+    uniqueID?: string;
+    name?: string;
+    Name?: string;
+    value?: string;
+    FieldName?: string;
+    Text?: string;
+    Value?: string;
+    color?: string;
+    fontColor?: string;
+    FontColor?: AfFieldColor | string;
+    isMultiline?: boolean;
+    isReadOnly?: boolean;
+    isReadonly?: boolean;
+    isPassword?: boolean;
+    formFieldAnnotationType?: string;
+    type?: string;
+}
+
+/**
+ * A rendered-field row as it is stored in the viewer form-field data. The row is
+ * either the field record itself or a wrapper that carries it under `FormField`
+ * (the shape used by the designer session collections).
+ *
+ * @hidden
+ */
+export interface AfFieldRow extends AfFormattedField {
+    FormField?: AfFormattedField;
+}
+
+/**
  * Catalog of separator styles for the Format tab. The order matches the
  * `separator` argument order used by AFNumber_Format / AFPercent_Format
  * (0..3) plus the apostrophe variant (4).
@@ -440,18 +497,53 @@ function specialNameForType(type: number): string {
 }
 
 /**
+ * One slot of the `actions` bag carried on a field model. Either a literal
+ * script string (already extracted) or a JavaScript action with a `script`
+ * member (the shape used when the field was assigned via `PdfJavaScriptAction`).
+ *
+ * @hidden
+ */
+export interface AfActionSlot {
+    action?: string;
+    script?: string;
+}
+
+/**
+ * The `actions` payload read by the AF format/keystroke helpers. Each slot is
+ * either the script string itself or the `{ script }` shape that the rendered
+ * field rows and the designer session rows both carry.
+ *
+ * @hidden
+ */
+export interface AfActions {
+    format?: string | AfActionSlot;
+    keyPressed?: string | AfActionSlot;
+}
+
+/**
+ * The `actions` bag slots the AF helpers read.
+ *
+ * @hidden
+ */
+export type AfActionSlotName = 'format' | 'keyPressed';
+
+/**
  * Reads a script string from an actions bag slot (`format` or `keyPressed`).
  *
- * @param {any} actions - viewer actions payload
- * @param {string} key - slot name
+ * @param {AfActions | null | undefined} actions - viewer actions payload
+ * @param {AfActionSlotName} key - slot name
  * @returns {string} script or ''
  * @private
  */
-export function readActionScript(actions: any, key: string): string {
-    if (!actions || !actions[`${key}`]) {
+export function readActionScript(actions: AfActions | null | undefined, key: AfActionSlotName): string {
+    if (!actions) {
         return '';
     }
-    const slot: any = actions[`${key}`];
+    // eslint-disable-next-line security/detect-object-injection
+    const slot: string | AfActionSlot | undefined = actions[key];
+    if (!slot) {
+        return '';
+    }
     if (typeof slot === 'string') {
         return slot;
     }
@@ -604,7 +696,7 @@ export function parseAfScripts(formatScript: string, keystrokeScript: string): A
         const decimals: number = intArg(args[0]);
         const separator: number = intArg(args[1]);
         const negative: number = intArg(args[2]);
-        if (decimals < 0 || separator < 0 || separator > 4 || negative < 0 || negative > 3 ||
+        if (decimals < 0 || decimals > 12 || separator < 0 || separator > 4 || negative < 0 || negative > 3 ||
             isNaN(decimals) || isNaN(separator) || isNaN(negative)) {
             return base;
         }
@@ -632,7 +724,7 @@ export function parseAfScripts(formatScript: string, keystrokeScript: string): A
         }
         const decimals: number = intArg(args[0]);
         const separator: number = intArg(args[1]);
-        if (decimals < 0 || separator < 0 || separator > 4 || isNaN(decimals) || isNaN(separator)) {
+        if (decimals < 0 || decimals > 12 || separator < 0 || separator > 4 || isNaN(decimals) || isNaN(separator)) {
             return base;
         }
         return { ...base, kind: 'percent', decimals: decimals, separator: separator };
@@ -752,6 +844,29 @@ function stripGrouping(text: string, group: string): string {
 }
 
 /**
+ * `String.prototype.padEnd` is not available in the ES5 target this library
+ * compiles against, so the decimal tail is padded here instead. Mirrors
+ * `padEnd`: the string is left untouched when it is already at least
+ * `targetLength` long.
+ *
+ * @param {string} text - The text to pad.
+ * @param {number} targetLength - The minimum length of the result.
+ * @param {string} padChar - The character appended until the length is reached.
+ * @returns {string} The padded text.
+ * @private
+ */
+function padDecimalTail(text: string, targetLength: number, padChar: string): string {
+    if (text.length >= targetLength) {
+        return text;
+    }
+    let padded: string = text;
+    while (padded.length < targetLength) {
+        padded += padChar;
+    }
+    return padded;
+}
+
+/**
  * Formats a committed logical value. Empty stays empty. Incomplete numbers are rejected.
  *
  * @param {AfFormatConfig} config - parsed config
@@ -781,7 +896,7 @@ export function formatValue(config: AfFormatConfig, logical: string): AfFormatRe
     const parts: string[] = abs.split('.');
     let body: string = groupDigits(parts[0], sep.group);
     if (config.decimals > 0) {
-        body += (sep.decimal + (parts[1] || '') as any).padEnd(config.decimals, '0');
+        body += padDecimalTail(sep.decimal + (parts[1] || ''), config.decimals, '0');
     }
     let text: string = body;
     let color: string;
@@ -830,7 +945,7 @@ function specialPattern(type: number, digits: string): string {
 
 function formatSpecial(config: AfFormatConfig, logical: string): AfFormatResult {
     if (config.mask) {
-        const applied: string = applyMask(config.mask, logical, true);
+        const applied: string = applyMask(config.mask, unmaskIfFormatted(config.mask, logical), true);
         return { text: applied, logical: extractMaskValue(config.mask, applied) };
     }
     const digits: string = (logical || '').replace(/\D/g, '');
@@ -951,7 +1066,7 @@ export function validateMaskOnCommit(
         };
     }
     const tokens: number = maskTokenCount(config.mask);
-    const display: string = applyMask(config.mask, safeLogical, true);
+    const display: string = applyMask(config.mask, unmaskIfFormatted(config.mask, safeLogical), true);
     const extracted: string = extractMaskValue(config.mask, display);
     const complete: boolean = extracted.length === tokens;
     const hasPrior: boolean = !!safePrior;
@@ -1245,6 +1360,29 @@ function hasPlaceholderBefore(mask: string, position: number): boolean {
     return false;
 }
 
+/**
+ * Returns only the placeholder characters when the value already is in the exact
+ * mask format (literals included); otherwise returns the value unchanged.
+ *
+ * @param {string} mask - mask string
+ * @param {string} value - logical or already formatted value
+ * @returns {string} the placeholder characters
+ * @private
+ */
+function unmaskIfFormatted(mask: string, value: string): string {
+    const text: string = value || '';
+    if (text.length !== mask.length) {
+        return text;
+    }
+    for (let i: number = 0; i < mask.length; i++) {
+        const token: string = mask[i as number];
+        if (isToken(token) ? !tokenOk(token, text[i as number]) : text[i as number] !== token) {
+            return text;
+        }
+    }
+    return extractMaskValue(mask, text);
+}
+
 function extractMaskValue(mask: string, display: string): string {
     let value: string = '';
     for (let i: number = 0; i < display.length && i < mask.length; i++) {
@@ -1378,14 +1516,40 @@ function maskTokenCount(mask: string): number {
 }
 
 /**
+ * The marker the viewer persists on a field model to remember the
+ * apostrophe-separator choice (separator index 4) when the AF script itself
+ * was never written. Lives only on the in-memory field model.
+ *
+ * @hidden
+ */
+export interface AfSeparatorMarker {
+    kind: 'number' | 'percent';
+    value: number;
+}
+
+/**
+ * Field shape read by `fieldConfig` and `shouldRunFormat`. Extends the public
+ * `AfFormattedField` with the viewer-side `actions`/`Actions` payloads and
+ * the in-memory markers those helpers consume.
+ *
+ * @hidden
+ */
+export interface AfFieldWithActions extends AfFormattedField {
+    actions?: AfActions;
+    Actions?: AfActions;
+    _afCurrencySpacing?: 'space' | 'none';
+    _afSeparator?: AfSeparatorMarker;
+}
+
+/**
  * Whether this field should run format actions in the page.
  *
- * @param {any} field - field model
+ * @param {AfFieldWithActions | null | undefined} field - field model
  * @param {boolean} isServer - serviceUrl is set
  * @returns {boolean} true when an input listener should run
  * @private
  */
-export function shouldRunFormat(field: any, isServer: boolean): boolean {
+export function shouldRunFormat(field: AfFieldWithActions | null | undefined, isServer: boolean): boolean {
     if (!field || isServer) {
         return false;
     }
@@ -1394,6 +1558,10 @@ export function shouldRunFormat(field: any, isServer: boolean): boolean {
     }
     const type: string = field.formFieldAnnotationType || field.type || '';
     if (type && type !== 'Textbox' && type !== 'Text') {
+        return false;
+    }
+    // A rendered field without the designer carries `Name` and no type. Only a text box may run the text format.
+    if (!type && field.Name && field.Name !== 'Textbox') {
         return false;
     }
     const config: AfFormatConfig = fieldConfig(field);
@@ -1408,19 +1576,19 @@ export function shouldRunFormat(field: any, isServer: boolean): boolean {
  * space between the currency symbol and the digits; the marker is therefore
  * preserved only across in-memory edits, not across PDF save/load.
  *
- * @param {any} field - field model with actions
+ * @param {AfFieldWithActions | null | undefined} field - field model with actions
  * @returns {AfFormatConfig} parsed config
  * @private
  */
-export function fieldConfig(field: any): AfFormatConfig {
+export function fieldConfig(field: AfFieldWithActions | null | undefined): AfFormatConfig {
     if (!field) {
         return NONE_CONFIG;
     }
-    const actions: any = field.actions || field.Actions;
+    const actions: AfActions | undefined = field.actions || field.Actions;
     const config: AfFormatConfig = parseAfScripts(
         readActionScript(actions, 'format'),
         readActionScript(actions, 'keyPressed'));
-    const marker: string = field._afCurrencySpacing;
+    const marker: 'space' | 'none' | undefined = field._afCurrencySpacing;
     if (marker === 'space' || marker === 'none') {
         config.currencySpacing = marker;
     }
@@ -1428,12 +1596,14 @@ export function fieldConfig(field: any): AfFormatConfig {
     // field parses back with the same grouping. The `_afSeparator` marker stays as the
     // fallback for a field whose script was never written (for example a field that
     // only carries the marker from an earlier session).
-    const sepMarker: { kind?: string, value?: number } | null = field._afSeparator || null;
+    const sepMarker: { kind?: string, value?: number, decimals?: number, negative?: number, currency?: string,
+        prepend?: boolean, spacing?: string } | null = field._afSeparator || null;
     if (sepMarker && sepMarker.value === 4 && (sepMarker.kind === 'number' || sepMarker.kind === 'percent')) {
         if (config.kind === 'none') {
             return {
-                ...config, kind: sepMarker.kind, decimals: DEFAULT_DECIMALS, separator: 4,
-                negative: 0, currency: '', prepend: false, currencySpacing: 'none'
+                ...config, kind: sepMarker.kind, decimals: typeof sepMarker.decimals === 'number' ? sepMarker.decimals : DEFAULT_DECIMALS,
+                separator: 4, negative: sepMarker.negative || 0, currency: sepMarker.currency || '',
+                prepend: !!sepMarker.prepend, currencySpacing: sepMarker.spacing === 'space' ? 'space' : 'none'
             };
         }
         config.separator = 4;
@@ -1502,4 +1672,128 @@ export function previewSampleValue(config: AfFormatConfig): string {
         }
     }
     return '';
+}
+
+/**
+ * Reads the date or time pattern from a recognized AFDate / AFTime format script.
+ *
+ * @param {AfFormatConfig} config - parsed config
+ * @returns {string} the pattern, or '' when the script carries none
+ * @private
+ */
+export function formatPatternOf(config: AfFormatConfig): string {
+    if (!config || (config.kind !== 'date' && config.kind !== 'time')) {
+        return '';
+    }
+    const source: string = config.formatScript || config.keystrokeScript || '';
+    const match: RegExpMatchArray = source.match(/AF(?:Date|Time)_(?:Format|Keystroke)(?:Ex)?\s*\(\s*["']([^"']+)["']\s*\)/i);
+    return match && match[1] ? match[1] : '';
+}
+
+/**
+ * @private
+ * Validates whether the given text matches the specified mask pattern.
+ *
+ * The method first checks the text against the complete mask, including
+ * literal characters. If that validation fails, it compares the text
+ * against the extracted mask tokens only.
+ *
+ * @param {string} mask - The mask pattern containing literals and placeholders.
+ * @param {string} text - The input text to validate against the mask.
+ * @returns {boolean} Returns `true` if the text matches the mask; otherwise, `false`.
+ */
+function matchesMask(mask: string, text: string): boolean {
+    if (text.length === mask.length) {
+        let full: boolean = true;
+        for (let i: number = 0; i < mask.length; i++) {
+            const placeholder: string = mask[i as number];
+            const ch: string = text[i as number];
+            if (isToken(placeholder) ? !tokenOk(placeholder, ch) : ch !== placeholder) {
+                full = false;
+                break;
+            }
+        }
+        if (full) {
+            return true;
+        }
+    }
+    const tokens: string[] = maskTokens(mask);
+    if (text.length !== tokens.length) {
+        return false;
+    }
+    for (let j: number = 0; j < tokens.length; j++) {
+        if (!tokenOk(tokens[j as number], text[j as number])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Checks a DropDown item text against a format with the same rules the TextBox keystroke
+ * and commit checks use. Format None accepts every text.
+ *
+ * @param {AfFormatConfig} config - parsed config
+ * @param {string} text - the item text
+ * @param {Function} isValidDateTime - date / time text check supplied by the date module
+ * @returns {boolean} true when the item text matches the format
+ * @private
+ */
+export function validateItemText(
+    config: AfFormatConfig, text: string, isValidDateTime: (value: string, pattern: string) => boolean
+): boolean {
+    if (!config || config.kind === 'none') {
+        return true;
+    }
+    const value: string = text == null ? '' : String(text);
+    if (config.kind === 'date' || config.kind === 'time') {
+        const pattern: string = formatPatternOf(config);
+        return !pattern || isValidDateTime(value.trim(), pattern);
+    }
+    if (value.trim() === '') {
+        return false;
+    }
+    if (config.kind === 'special') {
+        if (config.mask) {
+            return matchesMask(config.mask, value);
+        }
+        return /^[\d\s()-]+$/.test(value) && validateSpecialValue(config, value).valid;
+    }
+    if (config.kind === 'percent' && value.indexOf('%') !== -1) {
+        return false;
+    }
+    const result: AfKeystrokeResult = applyKeystroke(config, '', 0, 0, value, true);
+    return result.accepted && !formatValue(config, result.value).rejected;
+}
+
+/**
+ * Display category shown in the validation message. An Arbitrary Mask is a Special format.
+ *
+ * @param {AfFormatConfig} config - parsed config
+ * @returns {string} Number, Percentage, Date, Time or Special
+ * @private
+ */
+export function formatTypeNameOf(config: AfFormatConfig): string {
+    switch (config.kind) {
+    case 'number': return 'Number';
+    case 'percent': return 'Percentage';
+    case 'date': return 'Date';
+    case 'time': return 'Time';
+    default: return 'Special';
+    }
+}
+
+/**
+ * Sample display of an AFSpecial preset, for example `(123) 456-7890`.
+ *
+ * @param {AfFormatConfig} config - parsed config
+ * @returns {string} the sample display
+ * @private
+ */
+export function specialSampleOf(config: AfFormatConfig): string {
+    if (config.mask) {
+        return config.mask;
+    }
+    const samples: string[] = ['12345', '123456789', '1234567890', '123456789'];
+    return formatValue(config, samples[config.specialType] || '').text;
 }

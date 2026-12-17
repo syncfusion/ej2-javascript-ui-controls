@@ -112,7 +112,17 @@ export {
   ChartType,
   DataLabelPosition,
   LegendPosition,
+  CategoryAxisType,
+  ChartLayoutMode,
+  ChartLayoutTarget,
+  MarkerStyle,
+  TrendlineType,
+  ErrorBarInclude,
+  ErrorBarValueType,
+  ErrorBarEndStyle,
+  TickLabelPosition,
   TickMarkType,
+  ChartPattern,
 } from './worksheet/charts';
 export {
   Chart,
@@ -129,7 +139,27 @@ export {
   ChartView3D,
   DataLabelPositionValue,
   LegendPositionValue,
+  CategoryAxisTypeValue,
+  ChartLayoutModeValue,
+  ChartLayoutTargetValue,
+  ChartManualLayout,
+  ChartDataTable,
+  MarkerStyleValue,
+  ChartMarker,
+  TrendlineTypeValue,
+  ErrorBarIncludeValue,
+  ErrorBarValueTypeValue,
+  ErrorBarEndStyleValue,
+  ChartTrendline,
+  ChartTrendlines,
+  ChartDataPoint,
+  ChartDataPoints,
+  ChartLineDashStyle,
+  ChartLineDashStyleValue,
+  ChartErrorBars,
+  TickLabelPositionValue,
   TickMarkTypeValue,
+  ChartPatternValue,
 } from './worksheet/charts';
 export {
   CheckBox,
@@ -157,8 +187,10 @@ export { Comment, Comments } from './worksheet/comments';
 export { SheetProtectionOptions } from './worksheet/sheet-protection';
 export { WorkbookProtectionOptions } from './workbook/workbook-protection';
 export { PaperSize, PaperSizeId } from './core/paper-size';
+export { WorkbookSaveOptions, WorksheetSaveOptions } from './worksheet/csv-export';
 export {
   InvalidArgumentError,
+  InvalidCsvExportError,
   InvalidCommentError,
   InvalidPivotTableError,
   InvalidPasswordError,

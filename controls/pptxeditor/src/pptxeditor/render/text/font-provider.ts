@@ -1,32 +1,42 @@
-/** A single font substitute or an ordered list of substitutes.  @internal */
 /**
+ * A single font substitute or an ordered list of substitutes.
+ *
  * @internal
+ * @private
  */
 export type FontSubstitution = string | ReadonlyArray<string>;
 
-/** Application-supplied substitutions keyed by authored font family.  @internal */
 /**
+ * Application-supplied substitutions keyed by authored font family.
+ *
  * @internal
+ * @private
  */
 export interface FontSubstitutionMap {
     readonly [originalName: string]: FontSubstitution;
 }
 
-/** Why a render family was selected.  @internal */
 /**
+ * Why a render family was selected.
+ *
  * @internal
+ * @private
  */
 export type FontResolutionSource = 'user' | 'authored' | 'default' | 'generic';
 
-/** Ordering policy for authored and shipped substitute font families.  @internal */
 /**
+ * Ordering policy for authored and shipped substitute font families.
+ *
  * @internal
+ * @private
  */
 export type FontResolutionMode = 'authored-first' | 'substitute-first';
 
-/** One immutable font selection shared by measurement and DOM rendering.  @internal */
 /**
+ * One immutable font selection shared by measurement and DOM rendering.
+ *
  * @internal
+ * @private
  */
 export interface ApplicationFontResolution {
     readonly originalName: string;
@@ -39,17 +49,21 @@ export interface ApplicationFontResolution {
     readonly reason: string;
 }
 
-/** A missing/substituted font reported to the host application.  @internal */
 /**
+ * A missing/substituted font reported to the host application.
+ *
  * @internal
+ * @private
  */
 export interface FontResolutionNotice extends ApplicationFontResolution {
     readonly timedOut: boolean;
 }
 
-/** Options for the browser font provider.  @internal */
 /**
+ * Options for the browser font provider.
+ *
  * @internal
+ * @private
  */
 export interface FontProviderOptions {
     readonly substitutions?: FontSubstitutionMap;
@@ -60,9 +74,11 @@ export interface FontProviderOptions {
     readonly warn?: (message: string) => void;
 }
 
-/** Minimal `FontFaceSet` boundary, injectable for deterministic tests.  @internal */
 /**
+ * Minimal `FontFaceSet` boundary, injectable for deterministic tests.
+ *
  * @internal
+ * @private
  */
 export interface FontLoadHost {
     load(font: string, text?: string): Promise<ReadonlyArray<unknown>>;
@@ -70,9 +86,11 @@ export interface FontLoadHost {
     addEventListener?(name: 'loadingdone', listener: () => void): void;
 }
 
-/** Browser/system-font availability boundary, injectable for deterministic tests.  @internal */
 /**
+ * Browser/system-font availability boundary, injectable for deterministic tests.
+ *
  * @internal
+ * @private
  */
 export interface FontAvailabilityProbe {
     isAvailable(family: string, weight: string, style: string): boolean | undefined;
@@ -90,9 +108,11 @@ interface OffscreenCanvasConstructor {
 
 declare const OffscreenCanvas: OffscreenCanvasConstructor;
 
-/** Shared resolver used before both measurement and DOM text emission.  @internal */
 /**
+ * Shared resolver used before both measurement and DOM text emission.
+ *
  * @internal
+ * @private
  */
 export interface FontProvider {
     readonly revision: number;
@@ -110,6 +130,7 @@ export interface FontProvider {
  * Open, metric-compatible substitutions shipped as names only. The host owns
  * `@font-face` declarations and font files.
  * @internal
+ * @private
  */
 export const DEFAULT_FONT_SUBSTITUTIONS: FontSubstitutionMap = Object.freeze({
     Arial: 'Liberation Sans',
@@ -124,9 +145,11 @@ export const DEFAULT_FONT_SUBSTITUTIONS: FontSubstitutionMap = Object.freeze({
 
 const DEFAULT_LOAD_TIMEOUT_MS: number = 3000;
 
-/** Browser implementation of the S3b application font policy.  @internal */
 /**
+ * Browser implementation of the S3b application font policy.
+ *
  * @internal
+ * @private
  */
 export class BrowserFontProvider implements FontProvider {
     private userSubstitutions: FontSubstitutionMap;
@@ -331,6 +354,7 @@ export class BrowserFontProvider implements FontProvider {
  * @param {FontProviderOptions} options - options
  * @returns {FontProvider} result
  * @internal
+ * @private
  */
 export function createFontProvider(options: FontProviderOptions = {}): FontProvider {
     return new BrowserFontProvider(options);

@@ -56,6 +56,9 @@ export class Aggregate {
     public calculateSummaryValue(summaryQuery: QueryOptions[], filteredData: Object[], isSort: boolean): Object[] {
         this.summaryQuery = summaryQuery;
         let parentRecord: ITreeData;
+        const isGantt: string = 'isGantt';
+        const isGanttHost: boolean = this.parent[`${isGantt}`];
+        const isFlatDataSource: boolean = filteredData === this.parent.flatData;
         const parentData: Object[] = filteredData.filter((data: Object) => !getObject('isSummaryRow', data));
         const parentRecords: Object = findParentRecords(parentData);
         const flatRecords: Object[] = (<Object[]>parentData).slice();
@@ -63,9 +66,13 @@ export class Aggregate {
         const dataLength: number = Object.keys(parentRecords).length; let childRecordsLength: number;
         const columns: Column[] = this.parent.getColumns();
         if (this.parent.aggregates.filter((x: AggregateRowModel) => x.showChildSummary).length) {
+            // Group descendants once. Virtual scrolling re-runs this path for the full flat result,
+            // and scanning the result per parent made each refresh quadratic in the row count.
+            const descendantsByParent: { [key: string]: Object[] } = this.groupDescendantsByParent(flatRecords);
             for (let i: number = 0, len: number = dataLength; i < len; i++) {
                 parentRecord = parentRecords[parseInt(i.toString(), 10)];
-                childRecordsLength = this.getChildRecordsLength(parentRecord, flatRecords);
+                this.flatChildRecords = descendantsByParent[parentRecord.uniqueID] || [];
+                childRecordsLength = this.flatChildRecords.length;
                 if (childRecordsLength) {
                     const childRecords: Object[] = getObject('childRecords', parentRecord) || [];
                     const existingSummaryRows: Object[] = childRecords.filter((e: ITreeData) =>
@@ -125,26 +132,53 @@ export class Aggregate {
                 this.createSummaryItem(items,  this.parent.aggregates[summaryRowIndex - 1]);
             }
         }
+        if (isGanttHost && isFlatDataSource) {
+            this.parent.flatData = flatRecords;
+        }
         return flatRecords;
     }
 
-    private getChildRecordsLength(parentData: ITreeData, flatData: Object[]): number {
-        const recordLength: number = Object.keys(flatData).length; let record: ITreeData;
-        for (let i: number = 0, len: number = recordLength; i < len; i++) {
-            record = flatData[parseInt(i.toString(), 10)];
-            const parent: Object = isNullOrUndefined(record.parentItem) ? null :
-                flatData.filter((e: ITreeData) => {return e.uniqueID === record.parentItem.uniqueID; })[0];
-            if (parentData === parent) {
-                this.flatChildRecords.push(record);
-                const hasChild: boolean = getObject('hasChildRecords', record);
-                if (hasChild) {
-                    this.getChildRecordsLength(record, flatData);
-                } else {
-                    continue;
-                }
+    /**
+     * Groups every descendant under each ancestor present in the current result.
+     * Parent identity is resolved through one uniqueID index instead of filtering
+     * the full result for every child, which previously dominated virtual-scroll refreshes.
+     *
+     * @param {Object[]} flatData - Current flat result without previously inserted summary rows
+     * @returns {Object} Descendants keyed by ancestor uniqueID
+     */
+    private groupDescendantsByParent(flatData: Object[]): { [key: string]: Object[] } {
+        const recordById: { [key: string]: ITreeData } = {};
+        const descendantsByParent: { [key: string]: Object[] } = {};
+        for (let i: number = 0, len: number = flatData.length; i < len; i++) {
+            const record: ITreeData = flatData[parseInt(i.toString(), 10)] as ITreeData;
+            if (!isNullOrUndefined(record) && !isNullOrUndefined(record.uniqueID)) {
+                recordById[record.uniqueID] = record;
             }
         }
-        return this.flatChildRecords.length;
+        for (let i: number = 0, len: number = flatData.length; i < len; i++) {
+            const record: ITreeData = flatData[parseInt(i.toString(), 10)] as ITreeData;
+            let parent: ITreeData = this.resolveParentRecord(record, recordById);
+            while (!isNullOrUndefined(parent)) {
+                const parentId: string = parent.uniqueID;
+                if (isNullOrUndefined(descendantsByParent[`${parentId}`])) {
+                    descendantsByParent[`${parentId}`] = [];
+                }
+                descendantsByParent[`${parentId}`].push(record);
+                parent = this.resolveParentRecord(parent, recordById);
+            }
+        }
+        return descendantsByParent;
+    }
+
+    private resolveParentRecord(record: ITreeData, recordById: { [key: string]: ITreeData }): ITreeData {
+        if (isNullOrUndefined(record) || isNullOrUndefined(record.parentItem)) {
+            return null;
+        }
+        const parentId: string = record.parentItem.uniqueID;
+        if (!isNullOrUndefined(parentId) && !isNullOrUndefined(recordById[`${parentId}`])) {
+            return recordById[`${parentId}`];
+        }
+        return null;
     }
 
     private createSummaryItem(itemData: Object, summary: AggregateRowModel): Object {

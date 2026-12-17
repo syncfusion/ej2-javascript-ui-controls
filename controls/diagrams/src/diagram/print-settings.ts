@@ -954,7 +954,7 @@ export class PrintAndExport {
                 /* tslint:disable */
                 // eslint-disable-next-line quotes
                 return checkBrowserInfo() ? htmlData.replace("url(" + location.protocol + '//' + location.host + location.pathname + "#diagram_pattern ", "url(#diagram_pattern)") : htmlData;
-                /* tsdlint:enable */
+                /* tslint:enable */
             } finally {
                 this.diagram.scroller.bypassViewportRestriction = wasViewportRestrictionBypassed;
                 if (this.diagram.scrollSettings.restrictNegativeAxis && !wasViewportRestrictionBypassed) {
@@ -1043,4 +1043,3 @@ export class PrintAndExport {
 
     }
 }
-

@@ -390,7 +390,6 @@ export class DataManipulation {
                         this.parent.grid.detailRowModule.expand(expandingTd);
                     }
                 }
-                this.parent.grid.pageSettings.totalRecordsCount += rowDetails.rows.length;
             }
         } else {
             this.fetchRemoteChildData({ action: rowDetails[`${name}`], record: rowDetails.record, rows: rowDetails.rows, parentRow: rowDetails.parentRow });
@@ -411,8 +410,10 @@ export class DataManipulation {
         if (isNaN(idMappingValue)) {
             idMappingValue = rowDetails.record[this.parent.idMapping].toString();
         }
-        if (this.parent.enableVirtualization && rowDetails.action === 'remoteExpand') {
-            query.take(this.parent.grid.pageSettings.pageSize);
+        if (rowDetails.action === 'remoteExpand') {
+            if (this.parent.enableVirtualization) {
+                query.take(this.parent.grid.pageSettings.pageSize);
+            }
             const expandDetail: Object[] = [];
             expandDetail.push('ExpandingAction', idMappingValue.toString());
             query.expand(expandDetail);
@@ -494,8 +495,13 @@ export class DataManipulation {
             else {
                 rowDetails.record.childRecords = result;
             }
+            let insertionIndex: number = inx + 1;
             for (let r: number = 0; r < result.length; r++) {
                 const record: any = result[parseInt(r.toString(), 10)];
+                if (!this.parent.enableVirtualization && rowDetails.action === 'remoteExpand' &&
+                    record[`${idMapping}`] === rowDetails.record[`${idMapping}`]) {
+                    continue;
+                }
                 if (this.parent.enableVirtualization && record[`${idMapping}`] === rowDetails.record[`${idMapping}`] && rowDetails.action === 'remoteExpand') {
                     this.parent[`${remoteExpandedData}`].push(rowDetails.record);
                 }
@@ -606,7 +612,8 @@ export class DataManipulation {
                 }
                 const exists: boolean = datas.some((data: any) => data[`${idMapping}`] === record[`${idMapping}`]);
                 if (!exists) {
-                    datas.splice(inx + r + 1, 0, record);
+                    datas.splice(this.parent.enableVirtualization ? inx + r + 1 : insertionIndex, 0, record);
+                    insertionIndex++;
                 }
             }
             const localIdMapping: string = idMapping;
@@ -628,9 +635,6 @@ export class DataManipulation {
                     const summaryQuery: QueryOptions[] = gridQuery.queries.filter((q: QueryOptions) => q.fn === 'onAggregates');
                     e[`${result}`] = this.parent.summaryModule.calculateSummaryValue(summaryQuery, e[`${result}`], true);
                 }
-            }
-            if (rowDetails.action === 'remoteExpand' && this.parent.allowPaging && this.parent.pageSettings.pageSizeMode === 'All') {
-                this.parent.grid.pageSettings.totalRecordsCount = this.parent.grid.pageSettings.totalRecordsCount + result.length;
             }
             if (this.parent.enableVirtualization) {
                 this.parent.grid.pageSettings.totalRecordsCount = e.count;
@@ -853,13 +857,8 @@ export class DataManipulation {
             results = <ITreeData[]>this.dataResults.result; this.dataResults.result = null;
             if (this.parent.grid.aggregates.length > 0) {
                 const query: Query = getObject('query', args);
-                if (isNullOrUndefined(gridQuery)) {
-                    gridQuery = getValue('grid.renderModule.data', this.parent).aggregateQuery(new Query());
-                }
-                if (!isNullOrUndefined(query)) {
-                    const summaryQuery: QueryOptions[] = query.queries.filter((q: QueryOptions) => q.fn === 'onAggregates');
-                    results = this.parent.summaryModule.calculateSummaryValue(summaryQuery, results, true);
-                }
+                const summaryQuery: QueryOptions[] = this.getAggregateQuery(query);
+                results = this.parent.summaryModule.calculateSummaryValue(summaryQuery, results, true);
             }
         }
         if (this.parent.grid.aggregates.length && this.parent.grid.sortSettings.columns.length === 0
@@ -893,6 +892,25 @@ export class DataManipulation {
         args.result = results; args.count = count;
         this.parent.notify('updateResults', args);
     }
+
+    /**
+     * Returns the aggregate clauses for the filtered or searched result.
+     * A request that already carries a query keeps those clauses. Expand and collapse
+     * refreshes carry none, so the clauses are built locally and are not written
+     * back onto the refresh payload.
+     *
+     * @param {Query} requestQuery - Query supplied by the current data request, if any
+     * @returns {QueryOptions[]} Aggregate query options
+     * @hidden
+     */
+    private getAggregateQuery(requestQuery: Query): QueryOptions[] {
+        let query: Query = requestQuery;
+        if (isNullOrUndefined(query)) {
+            query = getValue('grid.renderModule.data', this.parent).aggregateQuery(new Query());
+        }
+        return query.queries.filter((q: QueryOptions) => q.fn === 'onAggregates');
+    }
+
     private paging(results: ITreeData[], count: number, isExport: boolean,
                    isPrinting: boolean, exportType: string, args: Object): BeforeDataBoundArgs {
         if (this.parent.allowPaging && (!isExport || exportType === 'CurrentPage')

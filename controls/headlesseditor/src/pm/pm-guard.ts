@@ -28,10 +28,10 @@ export { Selection as PMSelection } from 'prosemirror-state';
 export { TextSelection } from 'prosemirror-state';
 export { NodeSelection } from 'prosemirror-state';
 export { AllSelection } from 'prosemirror-state';
-export { Mapping } from 'prosemirror-transform';
+export { Mapping, StepMap, Transform } from 'prosemirror-transform';
 export { Step as PMStep } from 'prosemirror-transform';
 export { MapResult as PMMapResult } from 'prosemirror-transform';
-export { findWrapping, canJoin } from 'prosemirror-transform';
+export { findWrapping, canJoin, liftTarget } from 'prosemirror-transform';
 export { AddMarkStep, RemoveMarkStep, AddNodeMarkStep, RemoveNodeMarkStep, ReplaceStep, ReplaceAroundStep, AttrStep } from 'prosemirror-transform';
 export { InputRule as PMInputRule, inputRules } from 'prosemirror-inputrules';
 export { EditorView as PMEditorView } from 'prosemirror-view';
@@ -39,13 +39,14 @@ export type { DirectEditorProps, NodeView as PMNodeView } from 'prosemirror-view
 export { Decoration as PMDecoration, DecorationSet as PMDecorationSet } from 'prosemirror-view';
 export { PluginKey as PMPluginKey } from 'prosemirror-state';
 export { keymap } from 'prosemirror-keymap';
-export { history, undo as pmUndo, redo as pmRedo, undoDepth, redoDepth } from 'prosemirror-history';
+export { history, closeHistory, undo as pmUndo, redo as pmRedo, undoDepth, redoDepth, isHistoryTransaction } from 'prosemirror-history';
 export {
     toggleMark as pmToggleMark,
     setBlockType as pmSetBlockType,
     wrapIn as pmWrapIn,
     lift as pmLift,
     splitBlock as pmSplitBlock,
+    splitBlockAs as pmSplitBlockAs,
     splitBlockKeepMarks as pmSplitBlockKeepMarks,
     chainCommands as pmChainCommands,
     newlineInCode as pmNewlineInCode,
@@ -60,6 +61,10 @@ export { TableMap as PMTableMap } from 'prosemirror-tables';
 export {
     tableEditing,
     columnResizing,
+    columnResizingPluginKey,
+    TableView as PMTableView,
+    ResizeState as PMResizeState,
+    findTable as findTable,
     handlePaste as pmTableHandlePaste,
     addColumnBefore as pmAddColumnBefore,
     addColumnAfter as pmAddColumnAfter,
@@ -69,9 +74,26 @@ export {
     deleteRow as pmDeleteRow,
     deleteTable as pmDeleteTable,
     goToNextCell as pmGoToNextCell,
-    toggleHeaderRow as pmToggleHeaderRow,
-    toggleHeaderColumn as pmToggleHeaderColumn,
     setCellAttr as pmSetCellAttr,
-    tableNodeTypes as pmTableNodeTypes
+    tableNodeTypes as pmTableNodeTypes,
+    mergeCells as pmMergeCells,
+    splitCell as pmSplitCell,
+    addRow as pmAddRow,
+    addColumn as pmAddColumn,
+    addColSpan as pmAddColSpan
 } from 'prosemirror-tables';
+export type { FindNodeResult as PMFindTableResult, TableRect as PMTableRect } from 'prosemirror-tables';
 export { baseKeymap } from 'prosemirror-commands';
+
+export {
+    SearchQuery,
+    search,
+    getSearchState,
+    setSearchState,
+    findNext,
+    findPrev,
+    replaceNext,
+    replaceAll
+} from 'prosemirror-search';
+export { ChangeSet as PMChangeSet, Change as PMChange } from 'prosemirror-changeset';
+export type { TokenEncoder as PMTokenEncoder } from 'prosemirror-changeset';

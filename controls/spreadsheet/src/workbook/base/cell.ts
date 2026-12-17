@@ -294,6 +294,10 @@ export function wrap(address: string, wrap: boolean = true, context?: ExtendedWo
         let cancel: boolean = !preventEvt;
         for (let i: number = rng[0]; i <= rng[2]; i++) {
             for (let j: number = rng[1]; j <= rng[3]; j++) {
+                const cell: CellModel = getCell(i, j, sheet, false, true);
+                if (!wrap && cell && cell.style && cell.style.textAlign === 'justify') {
+                    continue;
+                }
                 cancel = updateCell(context, sheet, { cell: { wrap: wrap }, rowIdx: i, colIdx: j, preventEvt: preventEvt });
                 if (!cancel && uiRefresh && !context.paintSuspendCount) {
                     context.notify(wrapEvent, { range: [i, j, i, j], wrap: wrap, sheet: sheet, initial: true, isPublic: isPublic });

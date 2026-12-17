@@ -1,6 +1,6 @@
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { Command } from '../../core/commands/types';
-import type { ExtensionDefinition, ExtensionOptions } from '../types';
+import type { ExtensionDefinition } from '../../core/extensions/types';
 import { textStyleExtension } from '../text-style/text-style';
 import { setColorCommand } from './commands/set-color';
 import { unsetColorCommand } from './commands/unset-color';
@@ -24,7 +24,7 @@ import { unsetColorCommand } from './commands/unset-color';
  * - HSL values (`hsl(0, 100%, 50%)`)
  * - Named CSS colors (`red`)
  *
- * @type {ExtensionDefinition<ExtensionOptions>}
+ * @type {ExtensionDefinition}
  *
  * @example
  * ```typescript
@@ -43,24 +43,13 @@ import { unsetColorCommand } from './commands/unset-color';
  * @see setColorCommand for direct command usage
  * @see textStyleExtension for the shared mark storage
  */
-export const fontColorExtension: ExtensionDefinition<ExtensionOptions> = defineExtension({
+export const fontColorExtension: ExtensionDefinition = defineExtension({
     /**
      * Unique extension identifier used to register and reference this extension.
      *
      * @type {string}
      */
     name: 'fontColor',
-
-    /**
-     * Adds options to the fontColorExtension.
-     *
-     * @returns {ExtensionOptions} Options added to this extension.
-     */
-    defineOptions(): ExtensionOptions {
-        return {
-            htmlAttributes: {}
-        };
-    },
 
     /**
      * Registers the required dependencies for this extension.

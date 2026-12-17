@@ -16,8 +16,8 @@ export class ServiceLocator {
      * @param {string} name - specifies the name.
      * @param {T} type - specifies the type.
      * @returns {void}
-     * @hidden
      * @deprecated
+     * @hidden
      */
     /* eslint-enable */
     public register<T>(name: string, type: T): void {

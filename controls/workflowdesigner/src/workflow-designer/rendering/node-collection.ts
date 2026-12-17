@@ -7,7 +7,7 @@ import { WorkflowNodeCatalogEntry } from './node-catalog';
 import { InsertionController } from '../interactions/insertion-controller';
 import { ServiceLocator } from './service';
 import { CustomStepResolver } from './custom-step-resolver';
-import { WorkflowStepCollectionSettingsModel } from '../models/workflow-node-collection-settings-model';
+import { WorkflowStepPaletteSettingsModel } from '../models/workflow-node-collection-settings-model';
 
 /** One rendered catalog entry and the EJ2 Button that presents it. */
 interface NodeCollectionItemRecord {
@@ -38,7 +38,7 @@ export class NodeCollection {
     private readonly insertionController: InsertionController;
     private readonly serviceLocator: ServiceLocator;
     private l10n: L10n;
-    private settings?: WorkflowStepCollectionSettingsModel;
+    private settings?: WorkflowStepPaletteSettingsModel;
 
     private root: HTMLDivElement | null = null;
     private searchTextBox: TextBox | null = null;
@@ -63,7 +63,7 @@ export class NodeCollection {
      * @param {HTMLElement} host The host.
      * @param {InsertionController} insertionController The insertion controller.
      * @param {ServiceLocator} serviceLocator The service locator holding the localization instance.
-     * @param {WorkflowStepCollectionSettingsModel} settings The settings.
+     * @param {WorkflowStepPaletteSettingsModel} settings The settings.
      * @returns {void} Nothing.
      * @private
      */
@@ -71,7 +71,7 @@ export class NodeCollection {
         host: HTMLElement,
         insertionController: InsertionController,
         serviceLocator: ServiceLocator,
-        settings?: WorkflowStepCollectionSettingsModel
+        settings?: WorkflowStepPaletteSettingsModel
     ) {
         this.host = host;
         this.insertionController = insertionController;
@@ -302,11 +302,11 @@ export class NodeCollection {
      * Applies new step collection settings. The palette is refreshed in place when it is open; the
      * canvas is not touched.
      *
-     * @param {WorkflowStepCollectionSettingsModel} settings The new settings.
+     * @param {WorkflowStepPaletteSettingsModel} settings The new settings.
      * @returns {void}
      * @private
      */
-    public updateSettings(settings?: WorkflowStepCollectionSettingsModel): void {
+    public updateSettings(settings?: WorkflowStepPaletteSettingsModel): void {
         this.settings = settings;
         if (this.isOpen()) {
             this.entries = this.getPermittedEntries();

@@ -1,3 +1,11 @@
+export * from './bmp-image';
+export * from './gif-image';
+export * from './tiff-image';
+export * from './ico-image';
+export * from './exif-image';
+export * from './metafile-decoder';
+export * from './wmf-image';
+export * from './raster-image-decoder';
 export * from './image-decoder';
 export * from './jbig2-image';
 export * from './jpeg-decoder';
@@ -5,3 +13,4 @@ export * from './pdf-bitmap';
 export * from './pdf-fax-decoder';
 export * from './pdf-image';
 export * from './png-decoder';
+export * from './pdf-tiff-image';

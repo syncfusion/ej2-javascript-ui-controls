@@ -12,6 +12,7 @@ export interface ImageSettingsModel {
      *
      * API names use TypeScript camel casing.
      *
+     * @type {string[]}
      * @default ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp']
      */
     allowedTypes?: string[];
@@ -19,6 +20,7 @@ export interface ImageSettingsModel {
     /**
      * Specifies the maximum permitted image file size, in bytes.
      *
+     * @type {number}
      * @default 30000000
      */
     maxFileSize?: number;
@@ -29,6 +31,8 @@ export interface ImageSettingsModel {
      * When this property is not configured, the editor uses `saveFormat` to
      * create a local image source.
      *
+     * @aspType string
+     * @type {string | null}
      * @default null
      */
     uploadUrl?: string | null;
@@ -36,6 +40,8 @@ export interface ImageSettingsModel {
     /**
      * Specifies the server endpoint used to remove an uploaded image.
      *
+     * @aspType string
+     * @type {string | null}
      * @default null
      */
     removeUrl?: string | null;
@@ -48,6 +54,8 @@ export interface ImageSettingsModel {
      * returns `sample.png`, the resulting source is
      * `/uploads/images/sample.png`.
      *
+     * @aspType string
+     * @type {string | null}
      * @default null
      */
     imageUrl?: string | null;
@@ -60,6 +68,7 @@ export interface ImageSettingsModel {
      * - `Blob`: Creates a temporary object URL for the image.
      * - `Base64`: Embeds the image as a Base64 data URL.
      *
+     * @type {ImageSaveFormat}
      * @default 'Blob'
      */
     saveFormat?: ImageSaveFormat;
@@ -71,6 +80,7 @@ export interface ImageSettingsModel {
      * - `inline`: Places the image within the current text flow.
      * - `break`: Places the image on a separate line.
      *
+     * @type {ImageDisplayMode}
      * @default 'inline'
      */
     display?: ImageDisplayMode;
@@ -78,6 +88,7 @@ export interface ImageSettingsModel {
     /**
      * Specifies the default and permitted dimensions of an image.
      *
+     * @type {ImageDimensionOptions}
      * @default {
      *   width: 'auto',
      *   height: 'auto',
@@ -92,6 +103,7 @@ export interface ImageSettingsModel {
     /**
      * Specifies whether users can resize images in the editor.
      *
+     * @type {boolean}
      * @default true
      */
     resize?: boolean;

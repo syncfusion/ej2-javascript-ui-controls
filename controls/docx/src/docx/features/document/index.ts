@@ -9,6 +9,8 @@ export * from './body-item-collection';
 export * from './body-item';
 export * from './body';
 export * from './character-format';
+export * from './format-base';
+export * from './entity';
 export * from './color';
 export { WordDocument, SaveOptions } from './document';
 export { FileFormat, FileFormatType } from '../../core/opc/index';
@@ -24,14 +26,15 @@ export * from './headers-footers';
 export * from './import-options';
 export * from './length';
 export * from './load-options';
+export * from './image-node-visited';
 export * from './locale-ids';
 export * from './on-off';
 export * from './page-setup';
 export {
     TabJustification,
     TabLeader,
-    TabStopAlignment,
-    TabStopLeader
+    Tab,
+    TabCollection
 } from './paragraph-format';
 export * from './paragraph-item-collection';
 export * from './paragraph-item';

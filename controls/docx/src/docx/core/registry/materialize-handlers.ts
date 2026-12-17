@@ -4,8 +4,10 @@ import { BlockContent, Paragraph } from '../../features/document/paragraph';
 import { Body } from '../../features/document/body';
 import { ParagraphItem } from '../../features/document/paragraph-item';
 /**
+ * Minimal document surface required for save-time materialization.
+ *
  * @private
- * Minimal document surface required for save-time materialization. */
+ */
 export interface MaterializableDocument {
     listBlocks(): ReadonlyArray<BlockContent>;
     featurePart(id: FeatureId): unknown;

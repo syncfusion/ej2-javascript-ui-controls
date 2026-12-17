@@ -8,19 +8,28 @@ export class RenderedStyleUtil {
      * Captures allowlisted computed table styles before removing styling ancestors and active content.
      *
      * @param {HTMLElement} table - The live rendered table.
+     * @param {string} excludeSelector - Optional selector of nodes left out of the snapshot.
      * @returns {HTMLElement} A safe standalone styled table, preserving report spans.
      * @hidden
      */
-    public static table(table: HTMLElement): HTMLElement {
+    public static table(table: HTMLElement, excludeSelector?: string): HTMLElement {
         const clone: HTMLElement = table.cloneNode(true) as HTMLElement;
         const originals: Element[] = [table].concat(Array.from(table.querySelectorAll('*')));
         const copies: Element[] = [clone].concat(Array.from(clone.querySelectorAll('*')));
         const snapshots: string[] = originals.map((node: Element) => this.tableStyle(node));
         // Grid-only hidden sizing groups are not report rows. Preserve meaningful empty cells/rows.
         clone.querySelectorAll('tbody.e-hide, thead.e-hide').forEach((node: Element) => node.remove());
+        // Cells hidden through display:none (e.g. classic layout cells covered by a row span) occupy no
+        // grid slot in the browser; the style snapshot below would otherwise make them visible again.
+        originals.forEach((node: Element, index: number) => {
+            if (/^(TD|TH)$/.test(node.tagName) && window.getComputedStyle(node).display === 'none') {
+                copies[index as number].remove();
+            }
+        });
         originals.forEach((node: Element, index: number) => {
             if (node.tagName === 'CAPTION' && window.getComputedStyle(node).display === 'none') { copies[index as number].remove(); }
         });
+        if (excludeSelector) { clone.querySelectorAll(excludeSelector).forEach((node: Element) => node.remove()); }
         clone.querySelectorAll('script, iframe, object, embed, style, link, img, input, button, select, textarea, svg, math')
             .forEach((node: Element) => node.remove());
         [clone as Element].concat(Array.from(clone.querySelectorAll('*'))).forEach((node: Element) => {

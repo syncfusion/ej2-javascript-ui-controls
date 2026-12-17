@@ -411,7 +411,7 @@ export class TextDiffAnalyzer {
                 (item.annotation.customData as any).isSemanticTextComparison = true;
                 const annotationModule: any = (viewer as any).annotation;
                 annotationModule.addAnnotation('Highlight', item.annotation);
-                const annotationCollection: any[] = (viewer as any).annotationCollection;
+                const annotationCollection: any[] = viewer.annotations;
                 if (annotationCollection && annotationCollection.length > 0) {
                     const lastAnnotation: any = annotationCollection[annotationCollection.length - 1];
                     if (lastAnnotation) {
@@ -455,7 +455,7 @@ export class TextDiffAnalyzer {
             (result.annotation.customData as any).isSemanticTextComparison = true;
             const annotationModule: any = (viewer as any).annotation;
             annotationModule.addAnnotation('Highlight', result.annotation);
-            const annotationCollection: any[] = (viewer as any).annotationCollection;
+            const annotationCollection: any[] = (viewer as any).annotations;
             if (annotationCollection && annotationCollection.length > 0) {
                 const lastAnnotation: any = annotationCollection[annotationCollection.length - 1];
                 if (lastAnnotation) {

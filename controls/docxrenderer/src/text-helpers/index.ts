@@ -1,2 +1,2 @@
-export { Regular } from './regular';
-export { Optimized } from './optimized';
+export { ITextMeasurer } from './i-text-measurer';
+export { TextMeasurer } from './text-measurer';

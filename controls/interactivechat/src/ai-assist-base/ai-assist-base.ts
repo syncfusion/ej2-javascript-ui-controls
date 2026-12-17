@@ -7,6 +7,7 @@ import { StartListeningEventArgs, StopListeningEventArgs, TranscriptChangedEvent
 
 /**
  * Specifies the type of footer.
+ * Assign one of the members listed on this type.
  */
 export enum ToolbarPosition {
     /**
@@ -20,39 +21,45 @@ export enum ToolbarPosition {
 }
 
 /**
- * Configuration settings for rendering Syncfusion Speech-to-Text in the AssistView and InlineAIAssist footer.
- * This property holds the settings required to initialize and display the Speech-to-Text component.
- *
+ * Configuration settings for rendering Syncfusion Speech-to-Text in the AssistView and InlineAIAssist footer. This property holds the settings required to initialize and display the Speech-to-Text component.
  */
 export class SpeechToTextSettings extends ChildProperty<SpeechToTextSettings> {
 
     /**
-     * Specifies whether speech-to-text functionality is enabled.
+     * Specifies whether speech-to-text functionality is enabled in the AI AssistView component.
+     * When set to `true`, the behavior is enabled. When set to `false`, it is disabled.
      *
+     * @type {boolean}
      * @default false
      */
     @Property(false)
     public enable: boolean;
 
     /**
-     * Specifies whether interim results should be captured during speech recognition.
+     * Specifies whether interim results should be captured during speech recognition in the AI AssistView component.
+     * When set to `true`, the behavior is enabled. When set to `false`, it is disabled.
      *
+     * @type {boolean}
      * @default true
      */
     @Property(true)
     public allowInterimResults: boolean;
 
     /**
-     * Specifies the language for speech recognition using ISO language codes.
+     * Specifies the language for speech recognition using ISO language codes in the AI AssistView component.
+     * Accepts a string value.
      *
+     * @type {string}
      * @default 'en-US'
      */
     @Property('en-US')
     public lang: string;
 
     /**
-     * Specifies whether the speech-to-text control is disabled.
+     * Specifies whether the speech-to-text control is disabled in the AI AssistView component.
+     * When set to `true`, the behavior is enabled. When set to `false`, it is disabled.
      *
+     * @type {boolean}
      * @default false
      */
     @Property(false)
@@ -69,8 +76,10 @@ export class SpeechToTextSettings extends ChildProperty<SpeechToTextSettings> {
     public buttonSettings: ButtonSettingsModel;
 
     /**
-     * Specifies whether to show tooltip for the mic button.
+     * Specifies whether to show tooltip for the mic button in the AI AssistView component.
+     * When set to `true`, the behavior is enabled. When set to `false`, it is disabled.
      *
+     * @type {boolean}
      * @default true
      */
     @Property(true)
@@ -87,7 +96,8 @@ export class SpeechToTextSettings extends ChildProperty<SpeechToTextSettings> {
     public tooltipSettings: TooltipSettingsModel;
 
     /**
-     * Applies custom CSS classes to the speech-to-text component.
+     * Specifies applies custom CSS classes to the speech-to-text component.
+     * Accepts a string. An empty string clears the value.
      *
      * @type {string}
      * @default ''
@@ -96,8 +106,8 @@ export class SpeechToTextSettings extends ChildProperty<SpeechToTextSettings> {
     public cssClass: string;
 
     /**
-     * Stores the recognized speech transcript.
-     * This property is read-only and updated when speech recognition results are received.
+     * Specifies stores the recognized speech transcript. This property is read-only and updated when speech recognition results are received in the AI AssistView component.
+     * Accepts a string. An empty string clears the value.
      *
      * @type {string}
      * @default ''
@@ -106,16 +116,18 @@ export class SpeechToTextSettings extends ChildProperty<SpeechToTextSettings> {
     public transcript: string;
 
     /**
-     * Indicates whether the component is currently listening.
+     * Specifies indicates whether the component is currently listening.
+     * Accepts a `listeningState` value.
      *
+     * @type {SpeechToTextState}
      * @default 'Inactive'
      */
     @Property('Inactive')
     public listeningState: SpeechToTextState;
 
     /**
-     * Event raised when speech recognition starts.
-     * Triggered when the user clicks the mic button and begins speaking.
+     * Event raised when speech recognition starts. Triggered when the user clicks the mic button and begins speaking.
+     * The handler receives the event arguments for this action.
      *
      * @event onStart
      */
@@ -123,8 +135,8 @@ export class SpeechToTextSettings extends ChildProperty<SpeechToTextSettings> {
     public onStart: EmitType<StartListeningEventArgs>;
 
     /**
-     * Event raised when speech recognition stops.
-     * Triggered when the user stops speaking and clicks the mic button.
+     * Event raised when speech recognition stops. Triggered when the user stops speaking and clicks the mic button.
+     * The handler receives the event arguments for this action.
      *
      * @event onStop
      */
@@ -132,8 +144,8 @@ export class SpeechToTextSettings extends ChildProperty<SpeechToTextSettings> {
     public onStop: EmitType<StopListeningEventArgs>;
 
     /**
-     * Event raised when the transcript changes during speech recognition.
-     * Triggered for both interim results (if enabled) and final results.
+     * Event raised when the transcript changes during speech recognition. Triggered for both interim results (if enabled) and final results.
+     * The handler receives the event arguments for this action.
      *
      * @event transcriptChanged
      */
@@ -142,6 +154,7 @@ export class SpeechToTextSettings extends ChildProperty<SpeechToTextSettings> {
 
     /**
      * Event raised when an error occurs during speech recognition.
+     * The handler receives the event arguments for this action.
      *
      * @event onError
      */
@@ -156,8 +169,8 @@ export class SpeechToTextSettings extends ChildProperty<SpeechToTextSettings> {
 export class AIAssistBase extends InterActiveChatBase implements INotifyPropertyChanged {
 
     /**
-     * Specifies whether the prompt response need to be added through streaming in the component.
-     * By default the response is not streamed and default value is false
+     * Specifies whether the prompt response need to be added through streaming in the component. By default the response is not streamed and default value is false.
+     * When set to `true`, the behavior is enabled. When set to `false`, it is disabled.
      *
      * @type {boolean}
      * @default false
@@ -229,7 +242,7 @@ export class AIAssistBase extends InterActiveChatBase implements INotifyProperty
         if (!editable) { return; }
         let selectors: string = '';
         if (this.getModuleName() === 'aiassistview') {
-            selectors = '.e-tbar-btn, .e-assist-send, .e-assist-attachment-icon, .e-assist-clear-icon, button, [role="button"], input, [contenteditable="false"]';
+            selectors = '.e-tbar-btn, .e-assist-send, .e-assist-add-icon, .e-assist-attachment-icon, .e-assist-clear-icon, button, [role="button"], input, [contenteditable="false"]';
         } else {
             selectors = '.e-tbar-btn, .e-send, button, [role="button"], input';
         }
@@ -253,7 +266,7 @@ export class AIAssistBase extends InterActiveChatBase implements INotifyProperty
 
         let selectors: string = '';
         if (this.getModuleName() === 'aiassistview') {
-            selectors = '.e-tbar-btn, .e-assist-send, .e-assist-attachment-icon, .e-assist-clear-icon, button, [role="button"], input, [contenteditable="false"]';
+            selectors = '.e-tbar-btn, .e-assist-send, .e-assist-add-icon, .e-assist-attachment-icon, .e-assist-clear-icon, button, [role="button"], input, [contenteditable="false"]';
         } else {
             selectors = '.e-tbar-btn, .e-send, .e-stop-rectangle, button, [role="button"], input';
         }

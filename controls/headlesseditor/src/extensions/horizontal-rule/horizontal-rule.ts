@@ -5,11 +5,11 @@
  * Contributes the 'horizontalRule' node and 'setHorizontalRule' command.
  */
 
-import { defineExtension } from '../define-extension';
+import { defineExtension } from '../../core/extensions/define-extension';
 import type { NodeDefinition } from '../../core/schema/types/node-definition';
 import { NodeContent } from '../../core/schema/types/content-expression';
 import type { Command } from '../../core/commands/types';
-import { DOMOutputDescriptor, ExtensionDefinition, ExtensionDOMSpecs, ExtensionOptions, ExtensionScope, InputRuleDefinition } from '../types';
+import { DOMOutputDescriptor, ExtensionDefinition, ExtensionDOMSpecs, ExtensionOptions, ExtensionScope, InputRuleDefinition } from '../../core/extensions/types';
 import { setHorizontalRuleCommand } from './commands/set-horizontal-rule';
 import { createNodeRule } from '../inputrules/insert-input-rule';
 import { NodeSelection, PMEditorView, PMNode, PMPlugin } from '../../pm/pm-guard';

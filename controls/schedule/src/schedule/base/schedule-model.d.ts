@@ -1,4 +1,4 @@
-import { Component, ModuleDeclaration, Property, Event, Animation, Collection, append, initializeTelemetry } from '@syncfusion/ej2-base';import { EventHandler, EmitType, Browser, Internationalization, getDefaultDateObject, cldrData, L10n } from '@syncfusion/ej2-base';import { getValue, compile, extend, isNullOrUndefined, NotifyPropertyChanges, INotifyPropertyChanged, Complex } from '@syncfusion/ej2-base';import { getElement, removeClass, addClass, classList, remove, SanitizeHtmlHelper } from '@syncfusion/ej2-base';import { createSpinner, hideSpinner, showSpinner } from '@syncfusion/ej2-popups';import { HeaderRenderer } from '../renderer/header-renderer';import { Scroll } from '../actions/scroll';import { ScheduleTouch } from '../actions/touch';import { KeyboardInteraction } from '../actions/keyboard';import { Data } from '../actions/data';import { View, CurrentAction, ReturnType, WeekRule, NavigationDirection } from '../base/type';import { WebMcpToolExecuteEventArgs, WebMcpTool } from '../base/interface';import { WebMcpScheduler } from '../integrations/webmcp-adapter';import { getWebMcpTools, registerWebMcpTools } from '../base/constant';import { EventBase } from '../event-renderer/event-base';import { InlineEdit } from '../event-renderer/inline-edit';import { QuickPopups } from '../popups/quick-popups';import { EventTooltip } from '../popups/event-tooltip';import { EventWindow } from '../popups/event-window';import { Render } from '../renderer/renderer';import { Day } from '../renderer/day';import { Week } from '../renderer/week';import { WorkWeek } from '../renderer/work-week';import { Month } from '../renderer/month';import { Year } from '../renderer/year';import { Agenda } from '../renderer/agenda';import { MonthAgenda } from '../renderer/month-agenda';import { TimelineViews } from '../renderer/timeline-view';import { TimelineMonth } from '../renderer/timeline-month';import { TimelineYear } from '../renderer/timeline-year';import { WorkHours } from '../models/work-hours';import { CurrentTimeIndicatorSettings } from '../models/current-time-indicator-settings';import { EventSpacing } from '../models/event-spacing';import { TimeScale } from '../models/time-scale';import { QuickInfoTemplates } from '../models/quick-info-templates';import { HeaderRows } from '../models/header-rows';import { Crud } from '../actions/crud';import { Resize } from '../actions/resize';import { FixedRows } from '../actions/fixed-rows';import { DragAndDrop } from '../actions/drag';import { VirtualScroll } from '../actions/virtual-scroll';import { WorkCellInteraction } from '../actions/work-cells';import { TimelineZoom } from '../actions/timeline-zoom';import { WorkHoursModel, ViewsModel, EventSettingsModel, GroupModel, ResourcesModel, TimeScaleModel, ToolbarItemModel, CurrentTimeIndicatorSettingsModel, EventSpacingModel } from '../models/models';import { QuickInfoTemplatesModel, HeaderRowsModel, SchedulerWebMcpSettingsModel, SummaryRowModel, SummaryColumnModel, GroupSummaryModel } from '../models/models';import { SummaryRow } from '../models/summary-row';import { SummaryColumn } from '../models/summary-column';import { GroupSummary } from '../models/group-summary';import { GroupSummaryModule } from '../summary/group-summary';import { Summary } from '../summary/summary';import { EventSettings } from '../models/event-settings';import { Group } from '../models/group';import { Resources } from '../models/resources';import { SchedulerWebMcpSettings } from '../models/scheduler-webmcp-settings';import { ICalendarExport } from '../exports/calendar-export';import { ICalendarImport } from '../exports/calendar-import';import { ExcelExport } from '../exports/excel-export';import { Print } from '../exports/print';import { IRenderer, ActionEventArgs, NavigatingEventArgs, CellClickEventArgs, RenderCellEventArgs, RenderSummaryCellEventArgs, SummaryCellClickEventArgs, ScrollCss, TimezoneFields, ExcelExportEventArgs, BeforePasteEventArgs, TooltipOpenEventArgs, ZoomLevel } from '../base/interface';import { EventClickArgs, EventRenderedArgs, PopupOpenEventArgs, UIStateArgs, DragEventArgs, ResizeEventArgs, EventSpacingValues } from '../base/interface';import { EventFieldsMapping, TdData, ResourceDetails, ResizeEdges, StateArgs, ExportOptions, SelectEventArgs } from '../base/interface';import { ViewsData, PopupCloseEventArgs, HoverEventArgs, MoreEventsClickArgs, ScrollEventArgs, CallbackFunction, BeforePrintEventArgs } from '../base/interface';import { CalendarUtil, Gregorian, Islamic, CalendarType } from '../../common/calendar-util';import { ResourceBase } from '../base/resource';import { Timezone, timezoneData } from '../timezone/timezone';import { RecurrenceEditor } from '../../recurrence-editor/recurrence-editor';import * as events from '../base/constant';import * as cls from '../base/css-constant';import * as util from '../base/util';import { ToolbarItem } from '../models/toolbar';
+import { Component, ModuleDeclaration, Property, Event, Animation, Collection, append, initializeTelemetry } from '@syncfusion/ej2-base';import { EventHandler, EmitType, Browser, Internationalization, getDefaultDateObject, cldrData, L10n } from '@syncfusion/ej2-base';import { getValue, compile, extend, isNullOrUndefined, NotifyPropertyChanges, INotifyPropertyChanged, Complex } from '@syncfusion/ej2-base';import { getElement, removeClass, addClass, classList, remove, SanitizeHtmlHelper } from '@syncfusion/ej2-base';import { createSpinner, hideSpinner, showSpinner } from '@syncfusion/ej2-popups';import { HeaderRenderer } from '../renderer/header-renderer';import { Scroll } from '../actions/scroll';import { ScheduleTouch } from '../actions/touch';import { KeyboardInteraction } from '../actions/keyboard';import { Data } from '../actions/data';import { View, CurrentAction, ReturnType, WeekRule, NavigationDirection, ScrollRegion, EventDragRestriction } from '../base/type';import { EventBase } from '../event-renderer/event-base';import { InlineEdit } from '../event-renderer/inline-edit';import { QuickPopups } from '../popups/quick-popups';import { EventTooltip } from '../popups/event-tooltip';import { EventWindow } from '../popups/event-window';import { Render } from '../renderer/renderer';import { Day } from '../renderer/day';import { Week } from '../renderer/week';import { WorkWeek } from '../renderer/work-week';import { Month } from '../renderer/month';import { Year } from '../renderer/year';import { Agenda } from '../renderer/agenda';import { MonthAgenda } from '../renderer/month-agenda';import { TimelineViews } from '../renderer/timeline-view';import { TimelineMonth } from '../renderer/timeline-month';import { TimelineYear } from '../renderer/timeline-year';import { WorkHours } from '../models/work-hours';import { CurrentTimeIndicatorSettings } from '../models/current-time-indicator-settings';import { EventSpacing } from '../models/event-spacing';import { UndoRedoSettings } from '../models/undo-redo-settings';import { TimeScale } from '../models/time-scale';import { QuickInfoTemplates } from '../models/quick-info-templates';import { HeaderRows } from '../models/header-rows';import { Crud } from '../actions/crud';import { Resize } from '../actions/resize';import { FixedRows } from '../actions/fixed-rows';import { DragAndDrop } from '../actions/drag';import { VirtualScroll } from '../actions/virtual-scroll';import { ScrollTracker } from '../actions/scroll-tracker';import { UndoRedo } from '../actions/undo-redo';import { WorkCellInteraction } from '../actions/work-cells';import { TimelineZoom } from '../actions/timeline-zoom';import { WorkHoursModel, ViewsModel, EventSettingsModel, GroupModel, ResourcesModel, TimeScaleModel, ToolbarItemModel, CurrentTimeIndicatorSettingsModel, EventSpacingModel, UndoRedoSettingsModel } from '../models/models';import { QuickInfoTemplatesModel, HeaderRowsModel, SummaryRowModel, SummaryColumnModel, GroupSummaryModel } from '../models/models';import { SummaryRow } from '../models/summary-row';import { SummaryColumn } from '../models/summary-column';import { GroupSummary } from '../models/group-summary';import { GroupSummaryModule } from '../summary/group-summary';import { Summary } from '../summary/summary';import { EventSettings } from '../models/event-settings';import { Group } from '../models/group';import { Resources } from '../models/resources';import { ICalendarExport } from '../exports/calendar-export';import { ICalendarImport } from '../exports/calendar-import';import { ExcelExport } from '../exports/excel-export';import { Print } from '../exports/print';import { IRenderer, UndoRedoHistory, ActionEventArgs, NavigatingEventArgs, CellClickEventArgs, RenderCellEventArgs, RenderSummaryCellEventArgs, SummaryCellClickEventArgs, ScrollCss, TimezoneFields, ExcelExportEventArgs, BeforePasteEventArgs, TooltipOpenEventArgs, ZoomLevel } from '../base/interface';import { EventClickArgs, EventRenderedArgs, PopupOpenEventArgs, UIStateArgs, DragEventArgs, ResizeEventArgs, EventSpacingValues } from '../base/interface';import { EventFieldsMapping, TdData, ResourceDetails, ResizeEdges, StateArgs, ExportOptions, SelectEventArgs } from '../base/interface';import { ViewsData, PopupCloseEventArgs, HoverEventArgs, MoreEventsClickArgs, ScrollEventArgs, CallbackFunction, BeforePrintEventArgs } from '../base/interface';import { ScrollPosition, SetScrollPositionOptions, ScrollToTargetOptions, ScrollChangeEventArgs } from '../base/interface';import { CalendarUtil, Gregorian, Islamic, CalendarType } from '../../common/calendar-util';import { ResourceBase } from '../base/resource';import { Timezone, timezoneData } from '../timezone/timezone';import { RecurrenceEditor } from '../../recurrence-editor/recurrence-editor';import * as events from '../base/constant';import * as cls from '../base/css-constant';import * as util from '../base/util';import { ToolbarItem } from '../models/toolbar';
 import {ComponentModel} from '@syncfusion/ej2-base';
 
 /**
@@ -119,23 +119,6 @@ export interface ScheduleModel extends ComponentModel{
      * @default 3
      */
     overscanCount?: number;
-
-    /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     * When set to `true`, the component provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the component context.
-     *
-     * @default false
-     */
-    enableWebMcp?: boolean;
-
-    /**
-     * Defines the WebMCP settings for the Scheduler component.
-     * When `enableWebMcp` is set to true, these settings control how WebMCP tools are registered.
-     *
-     * @default {}
-     */
-    webMcpSettings?: SchedulerWebMcpSettingsModel;
 
     /**
      * To render the custom toolbar items, the `toolbarItems` property can be used. It contains built-in and custom toolbar items.
@@ -419,12 +402,32 @@ export interface ScheduleModel extends ComponentModel{
     allowKeyboardInteraction?: boolean;
 
     /**
+     * Configures the undo and redo support of the Scheduler. The `UndoRedo` module needs to be injected to use this feature.
+     * The `enable` option turns the support on and the `historyLimit` option defines the maximum number of actions maintained
+     * in the history.
+     *
+     * @default { enable: false, historyLimit: 100 }
+     */
+    undoRedoSettings?: UndoRedoSettingsModel;
+
+    /**
      * When set to `true`, allows the appointments to move over the time slots. When an appointment is dragged, both its start
      * and end time tends to change simultaneously allowing it to reschedule the appointment on some other time.
      *
      * @default true
      */
     allowDragAndDrop?: boolean;
+
+    /**
+     * Limits what a drag can change when the resources are grouped. It has no effect when the resources are not grouped.
+     * * `None` - The appointment can move in time and across resources.
+     * * `Resource` - The appointment can move across resources only; its start and end time stay.
+     * * `Time` - The appointment can move in time only; it stays in its own resource.
+     *
+     * @default 'None'
+     * @aspType EventDragRestriction
+     */
+    eventDragRestriction?: EventDragRestriction;
 
     /**
      * It accepts either the string or HTMLElement as template design content and parse it appropriately before displaying it onto
@@ -1101,11 +1104,12 @@ export interface ScheduleModel extends ComponentModel{
     tooltipOpen?: EmitType<TooltipOpenEventArgs>;
 
     /**
-     * Triggers before a WebMCP tool execution begins.
-     * Use this event to inspect, modify, or cancel the tool execution.
+     * Triggers when the scroll position of the content area changes.
+     * It is raised at most once per rendered frame while scrolling, and once more
+     * with `isSettled` set to `true` when scrolling stops.
      *
-     * @event 'beforeWebMcpToolExecute'
+     * @event 'scrollChange'
      */
-    beforeWebMcpToolExecute?: EmitType<WebMcpToolExecuteEventArgs>;
+    scrollChange?: EmitType<ScrollChangeEventArgs>;
 
 }

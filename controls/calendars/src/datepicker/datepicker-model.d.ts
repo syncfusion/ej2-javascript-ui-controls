@@ -1,5 +1,5 @@
-import { EventHandler, Property, Internationalization, NotifyPropertyChanges, DateFormatOptions } from '@syncfusion/ej2-base';import { KeyboardEvents, KeyboardEventArgs, Animation, EmitType, Event, extend, L10n, Browser, formatUnit } from '@syncfusion/ej2-base';import { detach, addClass, removeClass, closest, attributes, Touch, SwipeEventArgs } from '@syncfusion/ej2-base';import { isNullOrUndefined, setValue, getUniqueID, ModuleDeclaration } from '@syncfusion/ej2-base';import { Popup } from '@syncfusion/ej2-popups';import { Input, InputObject, IInput, FloatLabelType } from '@syncfusion/ej2-inputs';import { ChangedEventArgs, CalendarView, Calendar, BlurEventArgs, FocusEventArgs, ClearedEventArgs } from '../calendar/calendar';import { MaskPlaceholderModel } from '../common/maskplaceholder-model';
-import {FormatObject,PopupObjectArgs,PreventableEventArgs} from "./datepicker";
+import { EventHandler, Property, Internationalization, NotifyPropertyChanges, DateFormatOptions } from '@syncfusion/ej2-base';import { KeyboardEvents, KeyboardEventArgs, Animation, EmitType, Event, extend, L10n, Browser, formatUnit } from '@syncfusion/ej2-base';import { detach, addClass, removeClass, closest, attributes, Touch, SwipeEventArgs, setStyleAttribute } from '@syncfusion/ej2-base';import { isNullOrUndefined, setValue, getUniqueID, ModuleDeclaration, BaseEventArgs } from '@syncfusion/ej2-base';import { Popup } from '@syncfusion/ej2-popups';import { Input, InputObject, IInput, FloatLabelType } from '@syncfusion/ej2-inputs';import { ChangedEventArgs, CalendarView, Calendar, BlurEventArgs, FocusEventArgs, ClearedEventArgs } from '../calendar/calendar';import { MaskPlaceholderModel } from '../common/maskplaceholder-model';
+import {FormatObject,PopupObjectArgs,PreventableEventArgs,searchNavigatingEventArgs,searchNavigatedEventArgs} from "./datepicker";
 import {CalendarModel} from "../calendar/calendar-model";
 
 /**
@@ -313,11 +313,49 @@ export interface DatePickerModel extends CalendarModel{
     maskPlaceholder?: MaskPlaceholderModel;
 
     /**
+     * Specifies whether the calendar popup navigates to the date typed in the input.
+     * When enabled, typing in the input opens the popup. Once the typed text parses as a valid date
+     * (according to `format`, `min` and `max`), the calendar navigates to that date and highlights it.
+     * The `value` is not changed until the date is committed.
+     *
+     * This feature has no effect when the component is disabled, readonly, has `allowEdit` set to false,
+     * or uses the Islamic calendar mode.
+     *
+     * @default false
+     */
+    enableSearchNavigation?: boolean;
+
+    /**
+     * Specifies the delay, in milliseconds, between the last keystroke and the calendar navigation.
+     * This applies only when `enableSearchNavigation` is true.
+     * Values outside the range 0 to 5000 are clamped to that range.
+     *
+     * @default 200
+     * @aspType int
+     */
+    searchNavigationDelay?: number;
+
+    /**
      * Triggers when the popup is opened.
      *
      * @event open
      */
     open?: EmitType<PreventableEventArgs | PopupObjectArgs>;
+
+    /**
+     * Triggers before the calendar navigates to a date typed in the input, when `enableSearchNavigation` is enabled.
+     * Set `cancel` to true in the event arguments to prevent the navigation.
+     *
+     * @event searchNavigating
+     */
+    searchNavigating?: EmitType<searchNavigatingEventArgs>;
+
+    /**
+     * Triggers after the calendar navigates to a date typed in the input, when `enableSearchNavigation` is enabled.
+     *
+     * @event searchNavigated
+     */
+    searchNavigated?: EmitType<searchNavigatedEventArgs>;
 
     /**
      * Triggers when datepicker value is cleared using clear button.

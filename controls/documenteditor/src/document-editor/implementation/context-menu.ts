@@ -11,10 +11,6 @@ import {
 
 import { SpellChecker } from './spell-check/spell-checker';
 
-import { CheckBox } from '@syncfusion/ej2-buttons';
-import { DialogUtility } from '@syncfusion/ej2-popups';
-import { createElement } from '@syncfusion/ej2-base';
-
 const CONTEXTMENU_LOCK: string = '_contextmenu_lock';
 const CONTEXTMENU_UNLOCK: string = '_contextmenu_unlock';
 const CONTEXTMENU_COPY: string = '_contextmenu_copy';
@@ -102,7 +98,6 @@ export class ContextMenu {
     private noSuggestion: HTMLElement;
     private spellContextItems: MenuItemModel[] = [];
     private customItems: MenuItemModel[] = [];
-    private pasteCheckBoxDialog: HTMLInputElement;
     /**
      * @param {DocumentHelper} documentHelper - Specifies the document helper.
      * @private
@@ -430,51 +425,6 @@ export class ContextMenu {
         return false;
     }
     /**
-     * paste Dialog box.
-     */
-    private openPasteDialog(): void {
-        const isAngularModal: boolean = this.documentHelper.owner.isModalDialog;
-        const container = createElement('div') as HTMLElement;
-        const contentDiv: HTMLDivElement = createElement('div') as HTMLDivElement;
-        const contentValue: HTMLParagraphElement = createElement('p') as HTMLParagraphElement;
-        let contentDialog: string = this.locale.getConstant('Paste Content Dialog');
-        if (this.documentHelper.isIosDevice) {
-            contentValue.textContent = contentDialog + " Command + V.";
-        }
-        else {
-            contentValue.textContent = contentDialog + " Ctrl + V.";
-        }
-        contentDiv.appendChild(contentValue);
-        container.appendChild(contentDiv);
-        const contentWithBookMark: HTMLDivElement = createElement('div') as HTMLDivElement;
-        this.pasteCheckBoxDialog = createElement('input', { attrs: { type: 'checkbox' } }) as HTMLInputElement;
-        contentWithBookMark.appendChild(this.pasteCheckBoxDialog);
-        let bookmarkCheckbox = new CheckBox({ label: this.locale.getConstant('Paste Content CheckBox') });
-        bookmarkCheckbox.appendTo(this.pasteCheckBoxDialog);
-        container.appendChild(contentWithBookMark);
-        let getDialogBox: boolean = JSON.parse(localStorage.getItem("ej_de_hidePasteAlert"));
-        if (!getDialogBox) {
-            let dialogUtility = DialogUtility.alert({
-                title: this.locale.getConstant('Information'),
-                content: container,
-                okButton: { text: this.locale.getConstant('Ok') },
-                showCloseIcon: true,
-                open: (e: any) => {
-                    if (isAngularModal) {
-                        this.documentHelper.owner.moveAlertToCdkOverlay(e);
-                    }
-                },
-                closeOnEscape: true,
-                animationSettings: { effect: 'Zoom' },
-                close: (): void => {
-                    if (this.pasteCheckBoxDialog.checked) {
-                        localStorage.setItem("ej_de_hidePasteAlert", "true");
-                    }
-                }
-            });
-        }
-    }
-    /**
      * Handles context menu items.
      * @param  {string} item Specifies which item is selected.
      * @private
@@ -505,7 +455,7 @@ export class ContextMenu {
                         this.documentHelper.owner.editorModule.pasteInternal(undefined);
                     }
                     else {
-                        this.openPasteDialog();
+                        this.documentHelper.owner.editorModule.pasteFromSystemClipboard();
                     }
                 }
                 break;
@@ -1004,7 +954,7 @@ export class ContextMenu {
         classList(autoFitTable, ['e-blankicon'], []);
         if(!Browser.isIE){
             let getDialogBox: boolean = JSON.parse(localStorage.getItem("ej_de_hidePasteAlert"));
-            if (getDialogBox) {
+            if (getDialogBox && owner.enableLocalPaste) {
                 let enablePaste: boolean = (owner.enableLocalPaste && !isNullOrUndefined(owner.editorModule.copiedData));
                 classList(paste, enablePaste ? [] : ['e-disabled'], enablePaste ? ['e-disabled'] : []);
             }

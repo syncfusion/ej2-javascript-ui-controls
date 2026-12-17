@@ -151,6 +151,7 @@ export interface TextFrameBounds {
  * @param {SlideFrameThemeSnapshot} theme - theme
  * @param {TextFrameBounds} textFrame - textFrame
  * @returns {Promise} result
+ * @private
  */
 export async function layoutTextBody(
     body: ResolvedTextBody,

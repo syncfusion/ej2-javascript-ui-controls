@@ -2,21 +2,18 @@
 
 ## [Unreleased]
 
-## 35.2.12 (2026-11-18)
+## 36.1.28 (2026-12-17)
 
 ### Diagram
 
 #### New Features
 
+- Provided support to configure the mouse-wheel scroll step through the `scrollSettings.mouseWheelScrollStep` property.
 - Provided support for physical ruler measurement units through the `rulerSettings.measurementUnit` property, grid and snap alignment to the ruler through `snapSettings.alignToRulerUnit`, and unit conversion through the `convertUnit` method.
 
-## 35.1.39 (2026-10-07)
+#### Breaking Changes
 
-### Diagram
-
-#### Bug Fixes
-
-- `#875480` - Fixed the invalid array length exception and diagram freeze during loading caused by a circular parent chain loop in line routing.
+- The built-in `WebMCP` support is removed from the Diagram. The `enableWebMcp` and `webMcpSettings` properties, the `beforeWebMcpToolExecute` event, the `getWebMcpTools` and `registerWebMcpTools` methods, the `WebMcpDiagram` module, `WebMcpDiagramSettings` and the `WebMcpTool`, `WebMcpToolResponse` and `WebMcpToolExecuteEventArgs` interfaces no longer exist. Use the `@syncfusion/ej2-webmcp` package instead: `WebMcp.Inject(DiagramWebMcp); WebMcp.register(diagram, options);`.
 
 ## 32.1.19 (2025-12-16)
 

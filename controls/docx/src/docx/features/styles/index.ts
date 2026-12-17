@@ -1,3 +1,4 @@
+import { settingsFor } from '../settings/index';
 export * from './builtin-catalog';
 export * from './builtin-resolver';
 export * from './default-styles';
@@ -18,7 +19,8 @@ import { DocxError } from '../../core/errors/docx-error';
 import { WordDocument, FeaturePartState } from '../document/document';
 import { FeaturePackagePart } from '../document/feature-package-part';
 import { Paragraph } from '../document/paragraph';
-import { TextRange } from '../document/text-range';
+import { CharacterFontsRecord, hintStringToType } from '../document/character-format';
+import { TextRange, WireRunGroup } from '../document/text-range';
 import { Field } from '../fields/paragraph-field';
 import { elementChildren, isWml, wmlElement } from '../document/wml';
 import { partName, PartName } from '../../core/opc/part-name';
@@ -30,13 +32,13 @@ import { DocDefaults, parseDocDefaults } from './doc-defaults';
 import { resolveReferencedStyle, resolveStyleForTarget, StyleLookupSurface } from './builtin-resolver';
 import { StyleCollection, StyleCollectionHost } from './style-collection';
 import { characterSnapshotToModeledRunProperties } from './style-format-bridge';
-import { Style, ParagraphStyle, CharacterStyle, OpaqueStyle } from './style-base';
+import { Style, ParagraphStyle } from './style-base';
 import {
     BuiltInStyle,
-    BuiltinTableStyle,
     getBuiltinStyleTemplate,
     getBuiltinStyleTemplateByDisplayName,
-    normalizeStyleName, BuiltinStyleTemplate
+    normalizeStyleName,
+    BuiltinStyleTemplate
 } from './builtin-catalog';
 import { buildDefaultStylesArgs } from './default-styles';
 import { registerFontTableFeature, resetFontTableFeatureForTests } from '../font-table/index';
@@ -46,35 +48,34 @@ import { EMPTY_MODELED_PARAGRAPH_PROPERTIES, ModeledParagraphProperties } from '
 import { EMPTY_MODELED_RUN_PROPERTIES, ModeledRunProperties } from './run-properties';
 import { createMinimalDocxStyle, DocxStyle, DocxStyleType, parseDocxStyle } from './style';
 import { registerStylesWithEffectsFeature, resetStylesWithEffectsFeatureForTests } from './styles-with-effects';
-import {
-    ConditionalFormattingStyle,
-    ConditionalFormattingStyleCollection,
-    ConditionalFormattingType,
-    TableStyle,
-    TableStyleCellProperties,
-    TableStyleRowProperties,
-    TableStyleTableProperties
-} from './table-style';
-import { registerThemeFeature, resetThemeFeatureForTests, ThemePart, themeFor } from './theme';
+import { TableStyle } from './table-style';
+import { registerThemeFeature, resetThemeFeatureForTests, ThemeFontSlot, ThemePart, themeFor } from './theme';
 import { setStylesLookupFactory } from '../numbering/list-format';
 import { ParagraphSpacing, ParagraphIndentation } from '../document/paragraph-format';
 import { FeatureId } from '../../core/registry/feature-registry';
 import { HeaderFooterKind } from '../document/headers-footers';
 
+
 // Bridge stylesFor into ListFormat.applyStyle without extensionless CJS require (Vitest ESM).
 setStylesLookupFactory((document: WordDocument) => stylesFor(document));
 const STYLES: FeatureId = featureId('styles');
 /**
+ * Transitional styles relationship (ECMA-376-4 §9.2.12).
+ *
  * @private
- * Transitional styles relationship (ECMA-376-4 §9.2.12). */
+ */
 export const STYLES_RELATIONSHIP_TYPE: string = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles';
 /**
+ * Strict styles relationship (ECMA-376-1 §11.3.12).
+ *
  * @private
- * Strict styles relationship (ECMA-376-1 §11.3.12). */
+ */
 export const STRICT_STYLES_RELATIONSHIP_TYPE: string = 'http://purl.oclc.org/ooxml/officeDocument/relationships/styles';
 /**
+ * ECMA-376-1 §11.3.12 Style Definitions content type.
+ *
  * @private
- * ECMA-376-1 §11.3.12 Style Definitions content type. */
+ */
 export const STYLES_CONTENT_TYPE: string = 'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml';
 /**
  * @private
@@ -161,9 +162,10 @@ export class StylesPart implements FeaturePackagePart, StyleLookupSurface, Style
         this.dirty = dirty;
     }
     /**
+     * StyleCollectionHost: styles package dirty + invalidate DocxStyle projection cache.
+     *
      * @returns {void} Nothing is returned.
      * @private
-     * StyleCollectionHost: styles package dirty + invalidate DocxStyle projection cache.
      */
     markStylesDirty(): void {
         this.dirty = true;
@@ -454,10 +456,11 @@ export class StylesPart implements FeaturePackagePart, StyleLookupSurface, Style
         this.ensureStyle(styleId, 'table');
     }
     /**
+     * Record a paragraph style reference before save.
+     *
      * @param {string} styleId - The style id.
      * @returns {void} Nothing is returned.
      * @private
-     * Record a paragraph style reference before save.
      */
     registerPendingParagraphStyle(styleId: string): void {
         if (this.collection !== undefined) {
@@ -470,10 +473,11 @@ export class StylesPart implements FeaturePackagePart, StyleLookupSurface, Style
         this.pendingParagraphStyles.add(styleId);
     }
     /**
+     * Record a character style reference before save.
+     *
      * @param {string} styleId - The style id.
      * @returns {void} Nothing is returned.
      * @private
-     * Record a character style reference before save.
      */
     registerPendingCharacterStyle(styleId: string): void {
         if (this.collection !== undefined) {
@@ -486,10 +490,11 @@ export class StylesPart implements FeaturePackagePart, StyleLookupSurface, Style
         this.pendingCharacterStyles.add(styleId);
     }
     /**
+     * Record a table style reference before save.
+     *
      * @param {string} styleId - The style id.
      * @returns {void} Nothing is returned.
      * @private
-     * Record a table style reference before save.
      */
     registerPendingTableStyle(styleId: string): void {
         if (this.collection !== undefined) {
@@ -675,10 +680,11 @@ export class StylesPart implements FeaturePackagePart, StyleLookupSurface, Style
         }
     }
     /**
+     * Style-collection surface for the built-in resolver.
+     *
      * @param {string} name - The name.
      * @returns {DocxStyle | undefined} The result.
      * @private
-     * Style-collection surface for the built-in resolver.
      */
     findStyleByDisplayName(name: string): DocxStyle | undefined {
         if (this.collection !== undefined) {
@@ -706,10 +712,11 @@ export class StylesPart implements FeaturePackagePart, StyleLookupSurface, Style
         });
     }
     /**
+     * Style-collection surface for the built-in resolver.
+     *
      * @param {DocxStyle} style - The style.
      * @returns {void} Nothing is returned.
      * @private
-     * Style-collection surface for the built-in resolver.
      */
     addStyle(style: DocxStyle): void {
         if (this.collection !== undefined) {
@@ -902,9 +909,10 @@ function loadStylesPart(part: PackagePart | undefined): StylesPart {
 }
 let registered: boolean = false;
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetStylesFeatureForTests(): void {
     registered = false;
@@ -913,9 +921,10 @@ export function resetStylesFeatureForTests(): void {
     resetStylesWithEffectsFeatureForTests();
 }
 /**
+ * Register the styles, theme, and font table package-part handlers. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register the styles, theme, and font table package-part handlers. Idempotent.
  */
 export function registerStylesFeature(): void {
     if (registered) {
@@ -1021,6 +1030,13 @@ Paragraph.prototype.applyStyle = function applyStyle(this: Paragraph, style: str
     const requested: string = typeof style === 'string' ? style : style;
     const styles: StylesPart = stylesFor(this.owningDocument());
     const target: DocxStyleType = resolveApplyStyleTarget(styles, requested);
+    // "No List" is a numbering-typed style, yet DocIO (and Word) accept it as a
+    // paragraph style reference: keep the reference without a type error.
+    const noList: DocxStyle = styles.getStyle(requested);
+    if (target === 'paragraph' && noList !== undefined && noList.type === 'numbering' && noList.styleId === 'NoList') {
+        this.styleId = noList.styleId;
+        return;
+    }
     const resolved: DocxStyle = resolveStyleForTarget(styles, requested, target);
     if (target === 'character') {
         const styleId: string = resolved.styleId;
@@ -1071,9 +1087,13 @@ function resolveApplyStyleTarget(styles: StyleLookupSurface, nameOrId: string): 
  * @returns {unknown} The result.
  * @private
  */
-function directCharacterSlot(format: { [key: string]: unknown } | undefined, key: string): unknown {
+function directCharacterSlot(format: { [key: string]: unknown } | undefined, key: string, theme?: ThemePart): unknown {
     if (format === undefined) {
         return undefined;
+    }
+    if (isFontKey(key)) {
+        // The public font getters answer with the API default when unset; the chain needs the authored value only.
+        return authoredFont((format as any).snapshot().fontsValue, key, theme);
     }
     // Access private *Value fields via snapshot for reliable authored detection.
     // Prefer public getters: Style-hosted CF has no resolveEffective* so getters are direct.
@@ -1091,12 +1111,12 @@ function directCharacterSlot(format: { [key: string]: unknown } | undefined, key
     case 'shadow': return (format as any).shadow;
     case 'noProof': return (format as any).noProof;
     case 'webHidden': return (format as any).webHidden;
+    case 'ligatures': return (format as any).snapshot().ligaturesValue;
+    case 'numberForm': return (format as any).snapshot().numberFormValue;
+    case 'numberSpacing': return (format as any).snapshot().numberSpacingValue;
+    case 'stylisticSet': return (format as any).snapshot().stylisticSetValue;
+    case 'useContextualAlternates': return (format as any).snapshot().contextualAlternatesValue;
     case 'fontSize': return (format as any).fontSize;
-    case 'fontName': return (format as any).fontName;
-    case 'fontNameAscii': return (format as any).fontNameAscii;
-    case 'fontNameNonFarEast': return (format as any).fontNameNonFarEast;
-    case 'fontNameFarEast': return (format as any).fontNameFarEast;
-    case 'fontNameBidi': return (format as any).fontNameBidi;
     case 'underlineStyle': return (format as any).underlineStyle;
     case 'underlineColor': return (format as any).underlineColor;
     case 'textColor': return (format as any).textColor;
@@ -1113,6 +1133,11 @@ function directCharacterSlot(format: { [key: string]: unknown } | undefined, key
     case 'localeId': return (format as any).localeId;
     case 'localeIdBidi': return (format as any).localeIdBidi;
     case 'localeIdFarEast': return (format as any).localeIdFarEast;
+    case 'fontHintType': {
+        const fonts: { hint?: string } | undefined = typeof (format as any).fontsRecord === 'function'
+            ? (format as any).fontsRecord() : undefined;
+        return fonts === undefined ? undefined : hintStringToType(fonts.hint);
+    }
     default: return undefined;
     }
 }
@@ -1142,7 +1167,10 @@ function directParagraphSlot(format: { [key: string]: unknown } | undefined, key
     case 'lineSpacing': return (format as any).lineSpacing;
     case 'lineSpacingRule': return (format as any).lineSpacingRule;
     case 'lineSpacingCount': return (format as any).lineSpacingCount;
-    case 'tabStops': return (format as any).tabStops;
+    case 'tabs': {
+        const tf: { readTabsBag?: () => unknown; } = format as { readTabsBag?: () => unknown };
+        return typeof tf.readTabsBag === 'function' ? tf.readTabsBag() : undefined;
+    }
     case 'borders': {
         const pf: { readBordersBag?: () => unknown; borders?: unknown; } = format as { readBordersBag?: () => unknown; borders?: unknown };
         if (typeof pf.readBordersBag === 'function') {
@@ -1158,7 +1186,49 @@ function directParagraphSlot(format: { [key: string]: unknown } | undefined, key
     }
 }
 
-function modeledRunSlot(props: ModeledRunProperties, key: string): unknown {
+const FONT_KEYS: string[] = ['fontName', 'fontNameAscii', 'fontNameNonFarEast', 'fontNameFarEast', 'fontNameBidi'];
+function packageBackedTheme(document: WordDocument): ThemePart | undefined {
+    const theme: ThemePart = themeFor(document);
+    try {
+        const langs: any = settingsFor(document).themeFontLanguages;
+        const lang: any = langs === undefined ? undefined : langs.snapshot().languageValue;
+        theme.languageHints = lang === undefined ? {} : { eastAsia: lang.eastAsia, bidi: lang.bidi };
+    } catch {
+        theme.languageHints = {};
+    }
+    return theme.isDirty() ? undefined : theme;
+}
+function isFontKey(key: string): boolean {
+    return FONT_KEYS.indexOf(key) !== -1;
+}
+function themeTypeface(theme: ThemePart | undefined, slot: string | undefined): string | undefined {
+    return theme === undefined || slot === undefined ? undefined : theme.typefaceFor(slot as ThemeFontSlot);
+}
+function firstDefined(...values: (string | undefined)[]): string | undefined {
+    return values.find((value: string | undefined) => value !== undefined);
+}
+/** Authored font of one format layer (explicit name, else its theme slot), or undefined when the layer sets none. */
+function authoredFont(fonts: CharacterFontsRecord | undefined, key: string, theme: ThemePart | undefined): string | undefined {
+    if (fonts === undefined) {
+        return undefined;
+    }
+    const ascii: string = firstDefined(fonts.ascii, themeTypeface(theme, fonts.asciiTheme));
+    const hAnsi: string = firstDefined(fonts.hAnsi, themeTypeface(theme, fonts.hAnsiTheme));
+    switch (key) {
+    case 'fontName': return firstDefined(ascii, hAnsi);
+    case 'fontNameAscii': return ascii;
+    case 'fontNameNonFarEast': return hAnsi;
+    case 'fontNameFarEast': return firstDefined(fonts.eastAsia, themeTypeface(theme, fonts.eastAsiaTheme));
+    default: return firstDefined(fonts.cs, themeTypeface(theme, fonts.cTheme));
+    }
+}
+function modeledRunSlot(props: ModeledRunProperties, key: string, theme?: ThemePart): unknown {
+    if (isFontKey(key)) {
+        return authoredFont({
+            ascii: props.asciiFont, hAnsi: props.hAnsiFont, eastAsia: props.eastAsiaFont, cs: props.csFont,
+            asciiTheme: props.asciiTheme, hAnsiTheme: props.hAnsiTheme, eastAsiaTheme: props.eastAsiaTheme, cTheme: props.csTheme
+        }, key, theme);
+    }
     switch (key) {
     case 'bold': return props.bold;
     case 'boldBidi': return props.boldCs;
@@ -1167,11 +1237,7 @@ function modeledRunSlot(props: ModeledRunProperties, key: string): unknown {
     case 'fontSize': return props.fontSize;
     case 'fontSizeBidi': return props.fontSizeCs;
     case 'kerning': return props.kerning;
-    case 'fontName': return props.asciiFont !== undefined ? props.asciiFont : props.hAnsiFont;
-    case 'fontNameAscii': return props.asciiFont;
-    case 'fontNameNonFarEast': return props.hAnsiFont;
-    case 'fontNameFarEast': return props.eastAsiaFont;
-    case 'fontNameBidi': return props.csFont;
+    case 'fontHintType': return props.fontHint === undefined ? undefined : hintStringToType(props.fontHint);
     case 'textColor': return props.color; // wire hex; CF getter maps Color — leave for CF path only when Color
     default: return undefined;
     }
@@ -1222,13 +1288,14 @@ Paragraph.prototype.resolveEffectiveCharacterValue = function resolveEffectiveCh
         const document: WordDocument = this.owningDocument();
         const styles: StylesPart = stylesFor(document);
         const collection: StyleCollection = styleCollectionFor(document);
+        const theme: ThemePart | undefined = packageBackedTheme(document);
         const seen: Set<string> = new Set<string>();
         let styleId: string = this.styleId;
         while (styleId !== undefined && styleId !== '' && !seen.has(styleId)) {
             seen.add(styleId);
             const live: Style = collection.getStyle(styleId);
             if (live !== undefined) {
-                const slot: unknown = directCharacterSlot(live.characterFormat as unknown as { [key: string]: unknown }, key);
+                const slot: unknown = directCharacterSlot(live.characterFormat as unknown as { [key: string]: unknown }, key, theme);
                 if (slot !== undefined) {
                     return slot;
                 }
@@ -1240,7 +1307,7 @@ Paragraph.prototype.resolveEffectiveCharacterValue = function resolveEffectiveCh
             break;
         }
         const docRun: ModeledRunProperties = styles.docDefaultsRunProperties();
-        const fromDoc: unknown = modeledRunSlot(docRun, key);
+        const fromDoc: unknown = modeledRunSlot(docRun, key, theme);
         if (fromDoc !== undefined) {
             // textColor from modeled is wire hex string — CharacterFormat expects Color enum on public get.
             // Only return modeled colors for keys that CF effective path knows how to map; skip textColor wire here.
@@ -1259,6 +1326,52 @@ Paragraph.prototype.resolveEffectiveCharacterValue = function resolveEffectiveCh
         return undefined;
     }
     return undefined;
+};
+
+/**
+ * Effective value for a run format: the run character style chain, then the owning paragraph (paragraph style chain and
+ * document defaults). Mirrors the .NET run format, whose base format is the paragraph style character format.
+ *
+ * @param {WireRunGroup} this - The this.
+ * @param {string} key - The key.
+ * @returns {unknown} The result.
+ * @private
+ */
+WireRunGroup.prototype.resolveInheritedCharacterValue = function resolveInheritedCharacterValue(this: WireRunGroup, key: string): unknown {
+    const paragraph: Paragraph | undefined = this.ownerParagraph;
+    if (paragraph === undefined) {
+        return undefined;
+    }
+    try {
+        const collection: StyleCollection = styleCollectionFor(paragraph.owningDocument());
+        const theme: ThemePart | undefined = packageBackedTheme(paragraph.owningDocument());
+        if (isFontKey(key)) {
+            // A theme font authored on the run itself (w:asciiTheme, w:cstheme, ...) wins over every style
+            const own: unknown = this.characterFormat.snapshot().fontsValue;
+            const fromRun: unknown = own === undefined ? undefined : authoredFont(own as any, key, theme);
+            if (fromRun !== undefined) {
+                return fromRun;
+            }
+        }
+        const seen: Set<string> = new Set<string>();
+        let styleId: string = this.characterFormat.characterStyle;
+        while (styleId !== undefined && styleId !== '' && !seen.has(styleId)) {
+            seen.add(styleId);
+            const live: Style = collection.getStyle(styleId);
+            if (live === undefined) {
+                break;
+            }
+            const slot: unknown = directCharacterSlot(live.characterFormat as unknown as { [key: string]: unknown }, key, theme);
+            if (slot !== undefined) {
+                return slot;
+            }
+            const base: Style = live.baseStyle;
+            styleId = base === undefined ? undefined : base.styleId;
+        }
+    } catch {
+        // detached - fall through to the paragraph chain
+    }
+    return paragraph.resolveEffectiveCharacterValue(key);
 };
 
 /**

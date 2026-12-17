@@ -40,6 +40,7 @@ import {
 import { OpcPackage, OpcPart } from '../core/package/opc-package';
 import { normalizePartName, resolveRelationshipTarget } from '../core/package/part-names';
 import { OpcRelationship } from '../core/package/relationships';
+import { defaultThemeColorScheme, resolveColorToRgb } from '../styles/color-resolve';
 import { decodeUtf8, encodeUtf8, escapeXml, unescapeXml } from '../core/xml/minimal-xml';
 import {
     cloneChartEx,
@@ -438,6 +439,146 @@ export const TickMarkType: {
 
 export type TickMarkTypeValue = (typeof TickMarkType)[keyof typeof TickMarkType];
 
+/**
+ * Position of axis tick labels (`c:tickLblPos`); `none` hides the labels.
+ * Use with {@link ChartAxis.tickLabelPosition}.
+ */
+export const TickLabelPosition: {
+    readonly None: string;
+    readonly NextTo: string;
+    readonly High: string;
+    readonly Low: string;
+} = {
+    None: 'none',
+    NextTo: 'nextTo',
+    High: 'high',
+    Low: 'low'
+};
+
+export type TickLabelPositionValue = (typeof TickLabelPosition)[keyof typeof TickLabelPosition];
+
+/** Which part of a plot area a manual layout positions (`c:layoutTarget`). */
+export const ChartLayoutTarget: {
+    readonly Inner: string;
+    readonly Outer: string;
+} = {
+    Inner: 'inner',
+    Outer: 'outer'
+};
+
+export type ChartLayoutTargetValue = (typeof ChartLayoutTarget)[keyof typeof ChartLayoutTarget];
+
+/** How a manual layout coordinate is read (`c:xMode`, `c:yMode`, `c:wMode`, `c:hMode`). */
+export const ChartLayoutMode: {
+    readonly Edge: string;
+    readonly Factor: string;
+} = {
+    Edge: 'edge',
+    Factor: 'factor'
+};
+
+export type ChartLayoutModeValue = (typeof ChartLayoutMode)[keyof typeof ChartLayoutMode];
+
+/** Marker symbol of a series point (`c:symbol`). Use with {@link ChartMarker.style}. */
+export const MarkerStyle: {
+    readonly Automatic: string;
+    readonly Circle: string;
+    readonly Dash: string;
+    readonly Diamond: string;
+    readonly Dot: string;
+    readonly None: string;
+    readonly Plus: string;
+    readonly Square: string;
+    readonly Star: string;
+    readonly Triangle: string;
+    readonly X: string;
+} = {
+    Automatic: 'auto',
+    Circle: 'circle',
+    Dash: 'dash',
+    Diamond: 'diamond',
+    Dot: 'dot',
+    None: 'none',
+    Plus: 'plus',
+    Square: 'square',
+    Star: 'star',
+    Triangle: 'triangle',
+    X: 'x'
+};
+
+export type MarkerStyleValue = (typeof MarkerStyle)[keyof typeof MarkerStyle];
+
+/** Trend line type. Use with {@link ChartTrendline.type}. */
+export const TrendlineType: {
+    readonly Linear: string;
+    readonly Exponential: string;
+    readonly Logarithmic: string;
+    readonly Polynomial: string;
+    readonly Power: string;
+    readonly MovingAverage: string;
+} = {
+    Linear: 'linear',
+    Exponential: 'exponential',
+    Logarithmic: 'logarithmic',
+    Polynomial: 'polynomial',
+    Power: 'power',
+    MovingAverage: 'movingAvg'
+};
+
+export type TrendlineTypeValue = (typeof TrendlineType)[keyof typeof TrendlineType];
+
+/** Which sides of the value error bars reach (`c:errBarType`). Use with {@link ChartErrorBars.include}. */
+export const ErrorBarInclude: {
+    readonly Both: string;
+    readonly Plus: string;
+    readonly Minus: string;
+} = {
+    Both: 'both',
+    Plus: 'plus',
+    Minus: 'minus'
+};
+
+export type ErrorBarIncludeValue = (typeof ErrorBarInclude)[keyof typeof ErrorBarInclude];
+
+/** How the error amount is computed (`c:errValType`). Use with {@link ChartErrorBars.valueType}. */
+export const ErrorBarValueType: {
+    readonly Fixed: string;
+    readonly Percentage: string;
+    readonly StandardDeviation: string;
+    readonly StandardError: string;
+} = {
+    Fixed: 'fixedVal',
+    Percentage: 'percentage',
+    StandardDeviation: 'stdDev',
+    StandardError: 'stdErr'
+};
+
+export type ErrorBarValueTypeValue = (typeof ErrorBarValueType)[keyof typeof ErrorBarValueType];
+
+/** End style of error bars (`c:noEndCap`). Use with {@link ChartErrorBars.endStyle}. */
+export const ErrorBarEndStyle: {
+    readonly Cap: string;
+    readonly NoCap: string;
+} = {
+    Cap: 'cap',
+    NoCap: 'noCap'
+};
+
+export type ErrorBarEndStyleValue = (typeof ErrorBarEndStyle)[keyof typeof ErrorBarEndStyle];
+
+/** How a category axis reads its categories. Use with {@link ChartAxis.categoryType}. */
+export const CategoryAxisType: {
+    readonly Automatic: string;
+    readonly Text: string;
+    readonly Date: string;
+} = {
+    Automatic: 'automatic',
+    Text: 'text',
+    Date: 'date'
+};
+
+export type CategoryAxisTypeValue = (typeof CategoryAxisType)[keyof typeof CategoryAxisType];
+
 type OoxmlTickMark = 'none' | 'in' | 'out' | 'cross';
 
 const TICK_MARK_TO_OOXML: Record<TickMarkTypeValue, OoxmlTickMark> = {
@@ -479,13 +620,135 @@ function tickMarkFromOoxml(raw: string | undefined): TickMarkTypeValue | undefin
 }
 
 /**
- * Fill mode for chart areas and series: solid color or no fill.
- * Use as `ChartFillType.Solid` / `ChartFillType.None`.
+ * Fill mode for chart areas and series: solid color, pattern, or no fill.
+ * Use as `ChartFillType.Solid` / `ChartFillType.Pattern` / `ChartFillType.None`.
  */
-export const ChartFillType: { readonly Solid: string; readonly None: string } = {
+export const ChartFillType: { readonly Solid: string; readonly None: string; readonly Pattern: string } = {
     Solid: 'solid',
-    None: 'none'
+    None: 'none',
+    Pattern: 'pattern'
 };
+
+/**
+ * Preset patterns for a {@link ChartFillType.Pattern} fill (ECMA-376 `ST_PresetPatternVal`).
+ * Use as `ChartPattern.Pct25`, `ChartPattern.LtUpDiag`, and so on.
+ */
+export const ChartPattern: {
+    readonly Pct5: string;
+    readonly Pct10: string;
+    readonly Pct20: string;
+    readonly Pct25: string;
+    readonly Pct30: string;
+    readonly Pct40: string;
+    readonly Pct50: string;
+    readonly Pct60: string;
+    readonly Pct70: string;
+    readonly Pct75: string;
+    readonly Pct80: string;
+    readonly Pct90: string;
+    readonly Horz: string;
+    readonly Vert: string;
+    readonly LtHorz: string;
+    readonly LtVert: string;
+    readonly DkHorz: string;
+    readonly DkVert: string;
+    readonly NarHorz: string;
+    readonly NarVert: string;
+    readonly DashHorz: string;
+    readonly DashVert: string;
+    readonly Cross: string;
+    readonly DnDiag: string;
+    readonly UpDiag: string;
+    readonly LtDnDiag: string;
+    readonly LtUpDiag: string;
+    readonly DkDnDiag: string;
+    readonly DkUpDiag: string;
+    readonly WdDnDiag: string;
+    readonly WdUpDiag: string;
+    readonly DashDnDiag: string;
+    readonly DashUpDiag: string;
+    readonly DiagCross: string;
+    readonly SmCheck: string;
+    readonly LgCheck: string;
+    readonly SmGrid: string;
+    readonly LgGrid: string;
+    readonly DotGrid: string;
+    readonly SmConfetti: string;
+    readonly LgConfetti: string;
+    readonly HorzBrick: string;
+    readonly DiagBrick: string;
+    readonly SolidDmnd: string;
+    readonly OpenDmnd: string;
+    readonly DotDmnd: string;
+    readonly Plaid: string;
+    readonly Sphere: string;
+    readonly Weave: string;
+    readonly Divot: string;
+    readonly Shingle: string;
+    readonly Wave: string;
+    readonly Trellis: string;
+    readonly ZigZag: string;
+} = {
+    Pct5: 'pct5',
+    Pct10: 'pct10',
+    Pct20: 'pct20',
+    Pct25: 'pct25',
+    Pct30: 'pct30',
+    Pct40: 'pct40',
+    Pct50: 'pct50',
+    Pct60: 'pct60',
+    Pct70: 'pct70',
+    Pct75: 'pct75',
+    Pct80: 'pct80',
+    Pct90: 'pct90',
+    Horz: 'horz',
+    Vert: 'vert',
+    LtHorz: 'ltHorz',
+    LtVert: 'ltVert',
+    DkHorz: 'dkHorz',
+    DkVert: 'dkVert',
+    NarHorz: 'narHorz',
+    NarVert: 'narVert',
+    DashHorz: 'dashHorz',
+    DashVert: 'dashVert',
+    Cross: 'cross',
+    DnDiag: 'dnDiag',
+    UpDiag: 'upDiag',
+    LtDnDiag: 'ltDnDiag',
+    LtUpDiag: 'ltUpDiag',
+    DkDnDiag: 'dkDnDiag',
+    DkUpDiag: 'dkUpDiag',
+    WdDnDiag: 'wdDnDiag',
+    WdUpDiag: 'wdUpDiag',
+    DashDnDiag: 'dashDnDiag',
+    DashUpDiag: 'dashUpDiag',
+    DiagCross: 'diagCross',
+    SmCheck: 'smCheck',
+    LgCheck: 'lgCheck',
+    SmGrid: 'smGrid',
+    LgGrid: 'lgGrid',
+    DotGrid: 'dotGrid',
+    SmConfetti: 'smConfetti',
+    LgConfetti: 'lgConfetti',
+    HorzBrick: 'horzBrick',
+    DiagBrick: 'diagBrick',
+    SolidDmnd: 'solidDmnd',
+    OpenDmnd: 'openDmnd',
+    DotDmnd: 'dotDmnd',
+    Plaid: 'plaid',
+    Sphere: 'sphere',
+    Weave: 'weave',
+    Divot: 'divot',
+    Shingle: 'shingle',
+    Wave: 'wave',
+    Trellis: 'trellis',
+    ZigZag: 'zigZag'
+};
+
+/**
+ * String values of {@link ChartPattern}. Prefer `ChartPattern.*` at call sites.
+ */
+export type ChartPatternValue = (typeof ChartPattern)[keyof typeof ChartPattern];
 
 /**
  * String values of {@link ChartFillType}. Prefer `ChartFillType.*` at call sites.
@@ -494,14 +757,55 @@ export type ChartFillTypeValue = (typeof ChartFillType)[keyof typeof ChartFillTy
 
 /**
  * Fill for a chart area, plot area, legend box, or series.
- * Use {@link ChartFillType.Solid} with `foreColor`, or {@link ChartFillType.None}.
- * Colors are RRGGBB or #RRGGBB. Transparency is 0–100 (0 = fully opaque).
+ * Use {@link ChartFillType.Solid} with `foreColor`, {@link ChartFillType.Pattern} with
+ * `pattern` (`foreColor` is the pattern colour, `backColor` the background), or
+ * {@link ChartFillType.None}.
+ * Colors are RRGGBB or #RRGGBB. Transparency is 0–100 (0 = fully opaque) and applies to
+ * solid fills only.
  */
 export interface ChartFill {
     type: ChartFillTypeValue;
+    /** Solid colour, or the pattern colour of a pattern fill. */
     foreColor: string | undefined;
+    /** Background colour of a pattern fill (`a:bgClr`); ignored by solid fills. */
+    backColor: string | undefined;
+    /**
+     * Preset pattern of a pattern fill. Setting a pattern switches {@link type} to
+     * {@link ChartFillType.Pattern}; setting `undefined` switches a pattern fill back to solid.
+     */
+    pattern: ChartPatternValue | undefined;
     transparency: number | undefined;
+    /**
+     * Theme colour (`a:schemeClr val`), one of `bg1`, `tx1`, `bg2`, `tx2`, `accent1` to `accent6`,
+     * `hlink`, `folHlink`, `dk1`, `lt1`, `dk2`, `lt2` or `phClr`. Replaces {@link foreColor}: setting one clears the other.
+     */
+    schemeColor: string | undefined;
+    /** Luminance modulation in percent, 0 or more (`a:lumMod`, 60 = 60%). Applies to {@link schemeColor}. */
+    lumMod: number | undefined;
+    /** Luminance offset in percent, 0 or more (`a:lumOff`). Applies to {@link schemeColor}. */
+    lumOff: number | undefined;
+    /** Tint in percent, 0 to 100 (`a:tint`). Applies to {@link schemeColor}. */
+    tint: number | undefined;
+    /** Shade in percent, 0 to 100 (`a:shade`). Applies to {@link schemeColor}. */
+    shade: number | undefined;
 }
+
+/**
+ * Dash patterns of {@link ChartLineFormat.dashStyle} (`a:prstDash val`).
+ */
+export const ChartLineDashStyle: {
+    readonly Solid: 'solid'; readonly Dot: 'dot'; readonly Dash: 'dash'; readonly LongDash: 'lgDash';
+    readonly DashDot: 'dashDot'; readonly LongDashDot: 'lgDashDot'; readonly LongDashDotDot: 'lgDashDotDot';
+    readonly SystemDash: 'sysDash'; readonly SystemDot: 'sysDot'; readonly SystemDashDot: 'sysDashDot';
+    readonly SystemDashDotDot: 'sysDashDotDot';
+} = {
+    Solid: 'solid', Dot: 'dot', Dash: 'dash', LongDash: 'lgDash', DashDot: 'dashDot', LongDashDot: 'lgDashDot',
+    LongDashDotDot: 'lgDashDotDot', SystemDash: 'sysDash', SystemDot: 'sysDot', SystemDashDot: 'sysDashDot',
+    SystemDashDotDot: 'sysDashDotDot'
+};
+
+/** String values of {@link ChartLineDashStyle}. */
+export type ChartLineDashStyleValue = (typeof ChartLineDashStyle)[keyof typeof ChartLineDashStyle];
 
 /**
  * Line or border styling (axis line, series line, frame border).
@@ -510,6 +814,44 @@ export interface ChartFill {
 export interface ChartLineFormat {
     color: string | undefined;
     weightPt: number | undefined;
+    /** Dash pattern ({@link ChartLineDashStyle}); `undefined` leaves the pattern to the application. */
+    dashStyle: ChartLineDashStyleValue | undefined;
+    /** Theme colour (`a:schemeClr val`); see {@link ChartFill.schemeColor}. Replaces {@link color}. */
+    schemeColor: string | undefined;
+    /** Luminance modulation in percent, 0 or more. Applies to {@link schemeColor}. */
+    lumMod: number | undefined;
+    /** Luminance offset in percent, 0 or more. Applies to {@link schemeColor}. */
+    lumOff: number | undefined;
+    /** Tint in percent, 0 to 100. Applies to {@link schemeColor}. */
+    tint: number | undefined;
+    /** Shade in percent, 0 to 100. Applies to {@link schemeColor}. */
+    shade: number | undefined;
+}
+
+/**
+ * Manual position and size of a chart element (`c:layout/c:manualLayout`), like
+ * XlsIO `IChartManualLayout`. Every member is `undefined` until set; when all are
+ * `undefined` no manual layout is written.
+ */
+export interface ChartManualLayout {
+    /** Plot area only: whether the layout positions the inner plot or the outer area ({@link ChartLayoutTarget}). */
+    layoutTarget: ChartLayoutTargetValue | undefined;
+    /** How {@link xPosition} is read: `edge` (fraction of the chart) or `factor` (offset from the default position). */
+    xPositionMode: ChartLayoutModeValue | undefined;
+    /** How {@link yPosition} is read. */
+    yPositionMode: ChartLayoutModeValue | undefined;
+    /** How {@link width} is read. */
+    widthMode: ChartLayoutModeValue | undefined;
+    /** How {@link height} is read. */
+    heightMode: ChartLayoutModeValue | undefined;
+    /** Left position (fraction of the chart width). */
+    xPosition: number | undefined;
+    /** Top position (fraction of the chart height). */
+    yPosition: number | undefined;
+    /** Width (fraction of the chart width). */
+    width: number | undefined;
+    /** Height (fraction of the chart height). */
+    height: number | undefined;
 }
 
 /**
@@ -517,6 +859,11 @@ export interface ChartLineFormat {
  * `size` is font size in points.
  */
 export interface ChartTextArea {
+    /**
+     * Manual layout of the element. Written for the chart title and axis titles;
+     * ignored for legend text and data labels (use {@link ChartLegend.layout}).
+     */
+    readonly layout: ChartManualLayout;
     fontName: string | undefined;
     size: number | undefined;
     bold: boolean;
@@ -533,6 +880,34 @@ export interface ChartFrameFormat {
 }
 
 /**
+ * Per-point formatting on a series (`c:dPt`).
+ */
+export interface ChartDataPoint {
+    /** Zero-based point index (`c:idx`). */
+    readonly index: number;
+    /** Fill of this point (`c:spPr`). */
+    readonly fill: ChartFill;
+    /** Border/line of this point (`c:spPr/a:ln`). */
+    readonly line: ChartLineFormat;
+    /** Pie/doughnut slice explosion percent (`c:explosion`, integer 0 to 400). */
+    explosion: number | undefined;
+}
+
+/**
+ * Collection of {@link ChartDataPoint} items on a series.
+ */
+export interface ChartDataPoints {
+    /** Points that carry overrides, in index order. */
+    readonly items: ReadonlyArray<ChartDataPoint>;
+    /** Existing override at `index`, or `undefined`. */
+    get(index: number): ChartDataPoint | undefined;
+    /** Get or create an override at `index` (integer 0 or more). */
+    item(index: number): ChartDataPoint;
+    /** Remove any override at `index`. */
+    remove(index: number): void;
+}
+
+/**
  * What each data point shows as a label (value, category, series name, percent)
  * and where the label is placed.
  */
@@ -541,6 +916,15 @@ export interface ChartDataLabels {
     isCategoryName: boolean;
     isSeriesName: boolean;
     isPercentage: boolean;
+    /** Show the legend key beside each label (`c:showLegendKey`). Default `false`. */
+    showLegendKey: boolean;
+    /** Show the bubble size in each label (`c:showBubbleSize`). Default `false`. */
+    showBubbleSize: boolean;
+    /**
+     * Draw leader lines from labels to their slices (`c:showLeaderLines`). Default `false`;
+     * written for pie, 3-D pie and pie-of-pie labels only and ignored on save elsewhere.
+     */
+    showLeaderLines: boolean;
     position: DataLabelPositionValue | undefined;
     readonly textArea: ChartTextArea;
 }
@@ -762,7 +1146,7 @@ function normalizeCreateChartArgs(
         }
         return {
             ...base,
-            ...(trimmed.length > 0 ? { dataRange: trimmed } : {})
+            ...opt(trimmed.length > 0, () => ({ dataRange: trimmed }))
         };
     }
 
@@ -791,22 +1175,94 @@ function normalizeCreateChartArgs(
       data.dataRange === undefined ? undefined : String(data.dataRange).trim();
         return {
             ...base,
-            ...(dataRangeRaw !== undefined && dataRangeRaw.length > 0 ? { dataRange: dataRangeRaw } : {}),
-            ...(data.isSeriesInRows !== undefined ? { isSeriesInRows: data.isSeriesInRows } : {}),
-            ...(data.categoryLabels !== undefined ? { categoryLabels: data.categoryLabels } : {}),
-            ...(resolvedValues !== undefined ? { values: resolvedValues } : {}),
-            ...(data.categories !== undefined ? { categories: data.categories } : {}),
-            ...(data.categoryNames !== undefined ? { categoryNames: data.categoryNames } : {}),
-            ...(data.valuePoints !== undefined ? { valuePoints: data.valuePoints } : {}),
-            ...(data.formatCode !== undefined ? { formatCode: data.formatCode } : {}),
-            ...(data.binWidth !== undefined ? { binWidth: data.binWidth } : {}),
-            ...(data.binCount !== undefined ? { binCount: data.binCount } : {})
+            ...opt(dataRangeRaw !== undefined && dataRangeRaw.length > 0, () => ({ dataRange: dataRangeRaw })),
+            ...opt(data.isSeriesInRows !== undefined, () => ({ isSeriesInRows: data.isSeriesInRows })),
+            ...opt(data.categoryLabels !== undefined, () => ({ categoryLabels: data.categoryLabels })),
+            ...opt(resolvedValues !== undefined, () => ({ values: resolvedValues })),
+            ...opt(data.categories !== undefined, () => ({ categories: data.categories })),
+            ...opt(data.categoryNames !== undefined, () => ({ categoryNames: data.categoryNames })),
+            ...opt(data.valuePoints !== undefined, () => ({ valuePoints: data.valuePoints })),
+            ...opt(data.formatCode !== undefined, () => ({ formatCode: data.formatCode })),
+            ...opt(data.binWidth !== undefined, () => ({ binWidth: data.binWidth })),
+            ...opt(data.binCount !== undefined, () => ({ binCount: data.binCount }))
         };
     }
 
     throw new InvalidArgumentError(
         'addChart data must be a range string, category-label formula(s), or ChartData'
     );
+}
+
+/**
+ * Marker of a line, scatter or radar series (`c:marker`), like XlsIO `MarkerStyle`,
+ * `MarkerSize`, `MarkerBackgroundColor` and `MarkerForegroundColor`. Members that are
+ * not set report the default of the chart type; setting one writes the marker.
+ */
+export interface ChartMarker {
+    /** Marker symbol ({@link MarkerStyle}). */
+    style: MarkerStyleValue;
+    /** Marker size in points (integer 2 to 72). */
+    size: number;
+    /** Marker fill color as `RRGGBB`; `undefined` is automatic. */
+    backgroundColor: string | undefined;
+    /** Marker border color as `RRGGBB`; `undefined` is automatic. */
+    foregroundColor: string | undefined;
+}
+
+/**
+ * A trend line on a series (`c:trendline`), like XlsIO `IChartTrendLine`.
+ * Not available on pie, doughnut, radar, surface or stock series.
+ */
+export interface ChartTrendline {
+    /** Trend line type ({@link TrendlineType}). Changing it away from linear, exponential or polynomial drops {@link intercept}. */
+    type: TrendlineTypeValue;
+    /** Legend name; `undefined` lets Excel name the line. */
+    name: string | undefined;
+    /** Polynomial order (integer 2 to 6, default 2). */
+    order: number;
+    /** Moving average period (integer 2 or more, default 2). */
+    period: number;
+    /** Periods to extend forward (0 or more). */
+    forward: number | undefined;
+    /** Periods to extend backward (0 or more). */
+    backward: number | undefined;
+    /** Fixed y-intercept; only for linear, exponential and polynomial lines. */
+    intercept: number | undefined;
+    /** Line styling of the trend line (`c:spPr/a:ln`). */
+    readonly line: ChartLineFormat;
+    /** Show the equation on the chart (`c:dispEq`). */
+    displayEquation: boolean;
+    /** Show the R-squared value on the chart (`c:dispRSqr`). */
+    displayRSquared: boolean;
+}
+
+/** The trend lines of one series. */
+export interface ChartTrendlines {
+    /** Trend lines in order. */
+    readonly items: ReadonlyArray<ChartTrendline>;
+    /** Add a trend line of `type` (default linear). */
+    add(type?: TrendlineTypeValue): ChartTrendline;
+    /** Remove a trend line by handle or 0-based index. */
+    remove(target: ChartTrendline | number): void;
+}
+
+/**
+ * Error bars of a series (`c:errBars`), like XlsIO `IChartErrorBars`.
+ * Available on bar, column, line, area, scatter and bubble series.
+ */
+export interface ChartErrorBars {
+    /** `x` or `y`; `x` is only for scatter and bubble series. */
+    readonly direction: 'x' | 'y';
+    /** Sides the bars reach ({@link ErrorBarInclude}). Default `both`. */
+    include: ErrorBarIncludeValue;
+    /** How the amount is computed ({@link ErrorBarValueType}). Default `fixedVal`. */
+    valueType: ErrorBarValueTypeValue;
+    /** End style ({@link ErrorBarEndStyle}). Default `cap`. */
+    endStyle: ErrorBarEndStyleValue;
+    /** Amount for fixed, percentage and standard deviation (0 or more); ignored for standard error. Default 1. */
+    value: number;
+    /** Line styling of the error bars (`c:spPr/a:ln`). */
+    readonly line: ChartLineFormat;
 }
 
 /** One series on a chart after it has been created (title, values, format, labels). */
@@ -822,6 +1278,15 @@ export interface ChartSeries {
      * When omitted, Excel uses default sizes.
      */
     bubbleSizes: string | undefined;
+    /**
+     * Cached category / X labels written as `c:strCache` (or `c:numCache` for scatter and bubble X values)
+     * after the category formula. `undefined` by default; invalid input throws {@link InvalidChartError}.
+     */
+    cachedCategories: string[] | undefined;
+    /** Cached values / Y numbers written as `c:numCache` after the values formula. */
+    cachedValues: number[] | undefined;
+    /** Cached bubble sizes written as `c:numCache` after the bubble-size formula. */
+    cachedBubbleSizes: number[] | undefined;
     /**
      * Whether this bubble series uses a 3-D bubble look.
      * Defaults to `true` for {@link ChartType.Bubble3D}, otherwise `false`.
@@ -846,10 +1311,47 @@ export interface ChartSeries {
      * on the primary axis.
      */
     usePrimaryAxis: boolean;
+    /** Marker of this series; only line, scatter and radar series write it. */
+    readonly marker: ChartMarker;
+    /** Trend lines of this series. */
+    readonly trendlines: ChartTrendlines;
+    /** Per-point formatting overrides (`c:dPt`). */
+    readonly dataPoints: ChartDataPoints;
+    /** Y error bars of this series, or `undefined`. */
+    readonly errorBars: ChartErrorBars | undefined;
+    /** X error bars of this scatter or bubble series, or `undefined`. */
+    readonly xErrorBars: ChartErrorBars | undefined;
+    /** Add (or return the existing) error bars; `direction` `x` is for scatter and bubble series. */
+    addErrorBars(direction?: 'x' | 'y'): ChartErrorBars;
+    /** Remove the error bars of `direction` (default `y`). */
+    removeErrorBars(direction?: 'x' | 'y'): void;
     /** Fill and line styling for this series. */
     readonly serieFormat: ChartSerieFormat;
     /** Data labels for this series. */
     readonly dataLabels: ChartDataLabels;
+    /**
+     * Values typed into the chart instead of read from cells (`c:val/c:numLit`, or `c:yVal`
+     * for scatter and bubble series). Setting it clears {@link values}; setting
+     * {@link values} clears it. `undefined` when the series reads its values from cells.
+     *
+     * @throws {InvalidChartError} When an item is not a finite number.
+     */
+    valueLiterals: ReadonlyArray<number> | undefined;
+    /**
+     * Category labels (or scatter / bubble X values) typed into the chart instead of read from
+     * cells (`c:strLit`, or `c:numLit` when every item is a number). Setting it clears
+     * {@link categoryLabels}; setting {@link categoryLabels} clears it.
+     *
+     * @throws {InvalidChartError} When an item is neither a string nor a finite number.
+     */
+    categoryLiterals: ReadonlyArray<string | number> | undefined;
+    /**
+     * Bubble sizes typed into the chart (`c:bubbleSize/c:numLit`). Setting it clears
+     * {@link bubbleSizes}; setting {@link bubbleSizes} clears it.
+     *
+     * @throws {InvalidChartError} When an item is not a finite number.
+     */
+    bubbleSizeLiterals: ReadonlyArray<number> | undefined;
 }
 
 /** Category or value axis: title, scale, gridlines, ticks, and line style. */
@@ -874,28 +1376,89 @@ export interface ChartAxis {
     hasMinorGridLines: boolean;
     /** Number format for tick labels (for example `#,##0` or `0%`). */
     numberFormat: string | undefined;
+    /** Whether tick label formatting follows the source cells (`c:numFmt/@sourceLinked`). Default `false`. */
+    sourceLinked: boolean;
     /** Fixed axis minimum; omit to let Excel auto-scale. */
     minimumValue: number | undefined;
     /** Fixed axis maximum; omit to let Excel auto-scale. */
     maximumValue: number | undefined;
+    /**
+     * Distance between major tick marks (`c:majorUnit`); must be greater than 0.
+     * Setting it turns {@link isAutoMajor} off; `undefined` while the unit is automatic.
+     */
+    majorUnit: number | undefined;
+    /**
+     * Whether the major unit is chosen automatically. Defaults to `true`. Setting `true`
+     * discards {@link majorUnit}; a manual unit exists only once {@link majorUnit} is set.
+     */
+    isAutoMajor: boolean;
+    /**
+     * Distance between minor tick marks (`c:minorUnit`); must be greater than 0.
+     * Setting it turns {@link isAutoMinor} off; `undefined` while the unit is automatic.
+     */
+    minorUnit: number | undefined;
+    /**
+     * Whether the minor unit is chosen automatically. Defaults to `true`. Setting `true`
+     * discards {@link minorUnit}; a manual unit exists only once {@link minorUnit} is set.
+     */
+    isAutoMinor: boolean;
+    /**
+     * Category axis type ({@link CategoryAxisType}): `automatic` (default), `text`
+     * (`c:catAx`, `c:auto` 0) or `date` (`c:dateAx`). Applies to category axes.
+     */
+    categoryType: CategoryAxisTypeValue;
+    /**
+     * `true` while no fixed minimum is set (Excel scales the axis). Setting `true` clears
+     * {@link minimumValue}; setting `false` fixes the minimum at its current value, or `0`
+     * when none is set.
+     */
+    isAutoMinimum: boolean;
+    /** Same as {@link isAutoMinimum}, for {@link maximumValue}; `false` fixes it at `0` when unset. */
+    isAutoMaximum: boolean;
     /** Major tick mark style ({@link TickMarkType}). */
     majorTickMark: TickMarkTypeValue;
     /** Minor tick mark style ({@link TickMarkType}). */
     minorTickMark: TickMarkTypeValue;
+    /** Tick label position ({@link TickLabelPosition}); `none` hides the labels. Default `nextTo`. */
+    tickLabelPosition: TickLabelPositionValue;
     /** Axis line color and thickness. */
     readonly line: ChartLineFormat;
     /** Font styling for the axis title. */
     readonly titleArea: ChartTextArea;
+    /** Font styling for the axis tick labels (`c:txPr`). */
+    readonly tickLabelTextArea: ChartTextArea;
 }
 
 /** Legend: placement, text styling, and box fill/border. */
 export interface ChartLegend {
     /** Where the legend appears ({@link LegendPosition}). */
     position: LegendPositionValue;
+    /**
+     * Whether the plot area shrinks to make room for the legend (inverse of `c:overlay`).
+     * Defaults to `true` (`c:overlay val="0"`).
+     */
+    includeInLayout: boolean;
     /** Font styling for legend entries. */
     readonly textArea: ChartTextArea;
+    /** Manual layout of the legend (`c:legend/c:layout`). */
+    readonly layout: ChartManualLayout;
     /** Legend box fill and border. */
     readonly frameFormat: ChartFrameFormat;
+}
+
+/**
+ * Parts of the data table drawn under the plot (`c:dTable`), like XlsIO `IChartDataTable`.
+ * All flags default to `true`. Only written when {@link Chart.hasDataTable} is `true`.
+ */
+export interface ChartDataTable {
+    /** Horizontal cell borders (`c:showHorzBorder`). */
+    hasHorizontalBorder: boolean;
+    /** Vertical cell borders (`c:showVertBorder`). */
+    hasVerticalBorder: boolean;
+    /** Outline border around the table (`c:showOutline`). */
+    hasBorders: boolean;
+    /** Legend keys beside the series names (`c:showKeys`). */
+    showSeriesKeys: boolean;
 }
 
 /**
@@ -930,9 +1493,15 @@ export interface Chart {
     /** Font styling for the chart title. */
     readonly chartTitleArea: ChartTextArea;
     /** Outer chart border and background fill. */
+    /**
+     * Built-in chart style index (`c:style`, 1–48). Defaults to `2`.
+     */
+    style: number;
     readonly chartArea: ChartFrameFormat;
     /** Plot area (the region that holds series) fill and border. */
     readonly plotArea: ChartFrameFormat;
+    /** Manual layout of the plot area (`c:plotArea/c:layout`). */
+    readonly plotAreaLayout: ChartManualLayout;
     /**
      * Source data range (A1 style). Setting a non-empty range rebuilds series
      * from that range.
@@ -990,6 +1559,22 @@ export interface Chart {
      * Excel may ignore this on pure pie/doughnut charts.
      */
     hasDataTable: boolean;
+    /** Parts of the data table; written only while {@link hasDataTable} is `true`. */
+    readonly dataTable: ChartDataTable;
+    /**
+     * Gap between bar or column clusters, as a percent of the bar width (integer 0 to 500).
+     * Default 150. Written to `c:gapWidth` for bar and column charts.
+     */
+    gapWidth: number;
+    /**
+     * Overlap of bars within a cluster (integer -100 to 100). Default 0, or 100 for
+     * stacked and percent-stacked types. Written to `c:overlap` for bar and column charts.
+     */
+    overlap: number;
+    /** Angle of the first pie or doughnut slice in degrees (integer 0 to 360). Default 0 (`c:firstSliceAng`). */
+    firstSliceAngle: number;
+    /** Doughnut hole size as a percent of the chart (integer 10 to 90). Default 50 (`c:holeSize`). */
+    holeSize: number;
     /**
      * For stock charts (High-Low-Close, Open-High-Low-Close, Volume-High-Low-Close,
      * Volume-Open-High-Low-Close): controls whether High-Low vertical lines that connect
@@ -1040,6 +1625,8 @@ export interface ChartsHost {
     getRowHeightPt?(row: number): number;
     /** 1-based column width in OOXML character units; 0 = unset. */
     getColumnWidthChars?(column: number): number;
+    /** Workbook theme colour (`RRGGBB`) for a theme slot 0-11; undefined when unknown. */
+    getThemeColor?(index: number): string | undefined;
 }
 
 export interface ChartsMaterializeResult {
@@ -1048,18 +1635,81 @@ export interface ChartsMaterializeResult {
     readonly ownsDrawingElement: boolean;
 }
 
-interface FillModel {
+interface ColorTransformModel {
+    schemeColor?: string;
+    lumMod?: number;
+    lumOff?: number;
+    tint?: number;
+    shade?: number;
+}
+
+interface FillModel extends ColorTransformModel {
     type: ChartFillTypeValue;
     foreColor?: string;
+    backColor?: string;
+    pattern?: ChartPatternValue;
     transparency?: number;
 }
 
-interface LineModel {
+interface LineModel extends ColorTransformModel {
     color?: string;
     weightPt?: number;
+    dashStyle?: string;
+}
+
+const SCHEME_COLORS: ReadonlySet<string> = new Set<string>([
+    'bg1', 'tx1', 'bg2', 'tx2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6',
+    'hlink', 'folHlink', 'phClr', 'dk1', 'lt1', 'dk2', 'lt2'
+]);
+const LINE_DASH_STYLES: ReadonlySet<string> = new Set<string>([
+    ChartLineDashStyle.Solid, ChartLineDashStyle.Dot, ChartLineDashStyle.Dash, ChartLineDashStyle.LongDash,
+    ChartLineDashStyle.DashDot, ChartLineDashStyle.LongDashDot, ChartLineDashStyle.LongDashDotDot,
+    ChartLineDashStyle.SystemDash, ChartLineDashStyle.SystemDot, ChartLineDashStyle.SystemDashDot,
+    ChartLineDashStyle.SystemDashDotDot
+]);
+const COLOR_TRANSFORM_KEYS: ('lumMod' | 'lumOff' | 'tint' | 'shade')[] = ['tint', 'shade', 'lumMod', 'lumOff'];
+
+/**
+ * Colour transform members of a fill or line model, for spreading into a copy.
+ *
+ * @param {ColorTransformModel} src - The src parameter.
+ * @returns {ColorTransformModel} - Returns the result.
+ */
+function cloneColorTransforms(src: ColorTransformModel): ColorTransformModel {
+    return {
+        ...opt(src.schemeColor !== undefined, () => ({ schemeColor: src.schemeColor })),
+        ...opt(src.lumMod !== undefined, () => ({ lumMod: src.lumMod })),
+        ...opt(src.lumOff !== undefined, () => ({ lumOff: src.lumOff })),
+        ...opt(src.tint !== undefined, () => ({ tint: src.tint })),
+        ...opt(src.shade !== undefined, () => ({ shade: src.shade }))
+    };
+}
+
+/**
+ * Whether a line model carries any formatting.
+ *
+ * @param {LineModel | undefined} line - The line parameter.
+ * @returns {boolean} - Returns the result.
+ */
+function lineHasFormat(line: LineModel | undefined): boolean {
+    return line !== undefined && (line.color !== undefined || line.schemeColor !== undefined ||
+        line.weightPt !== undefined || line.dashStyle !== undefined);
+}
+
+interface ManualLayoutModel {
+    layoutTarget?: string;
+    xMode?: string;
+    yMode?: string;
+    wMode?: string;
+    hMode?: string;
+    x?: number;
+    y?: number;
+    w?: number;
+    h?: number;
 }
 
 interface TextAreaModel {
+    layout?: ManualLayoutModel;
     fontName?: string;
     size?: number;
     bold: boolean;
@@ -1077,6 +1727,9 @@ interface DataLabelsModel {
     isCategoryName: boolean;
     isSeriesName: boolean;
     isPercentage: boolean;
+    showLegendKey?: boolean;
+    showBubbleSize?: boolean;
+    showLeaderLines?: boolean;
     position?: DataLabelPositionValue;
     textArea: TextAreaModel;
 }
@@ -1103,8 +1756,18 @@ interface SeriesModel {
     values: string;
     /** Bubble-size formula (`c:bubbleSize/c:numRef/c:f`); bubble charts only. */
     bubbleSizes?: string;
+    /** Cached category strings (`c:cat`/`c:xVal` cache). */
+    cachedCategories?: string[];
+    /** Cached value numbers (`c:val`/`c:yVal` cache). */
+    cachedValues?: number[];
+    /** Cached bubble-size numbers (`c:bubbleSize` cache). */
+    cachedBubbleSizes?: number[];
+    /** Typed-in bubble sizes (`c:bubbleSize/c:numLit`). */
+    bubbleSizeLiterals?: number[];
     /** Per-series 3-D bubble effect (`c:bubble3D`). */
     bubbleSize3D?: boolean;
+    /** Parsed: the category reference was a `c:numRef` rather than a `c:strRef`. */
+    categoryIsNumRef?: boolean;
     explodePercent?: number;
     /** Per-series chart type override (combination charts). */
     serieType?: ChartType;
@@ -1112,6 +1775,56 @@ interface SeriesModel {
     usePrimaryAxis?: boolean;
     serieFormat?: FrameModel;
     dataLabels?: DataLabelsModel;
+    /** Marker members that were set or loaded; the rest follow the chart-type default. */
+    marker?: MarkerModel;
+    trendlines?: TrendlineModel[];
+    /** Typed-in values (`c:numLit`); when present `values` is the empty string. */
+    valueLiterals?: number[];
+    /** Typed-in category / X values (`c:strLit` or `c:numLit`). */
+    categoryLiterals?: Array<string | number>;
+    errorBars?: ErrorBarsModel;
+    xErrorBars?: ErrorBarsModel;
+    /** Loaded `c:errBars` using custom values, kept verbatim. */
+    preservedErrBars?: string[];
+    dataPoints?: DataPointModel[];
+}
+
+interface TrendlineModel {
+    type: string;
+    name?: string;
+    order?: number;
+    period?: number;
+    forward?: number;
+    backward?: number;
+    intercept?: number;
+    displayEquation: boolean;
+    displayRSquared: boolean;
+    /** Loaded `c:spPr` and `c:trendlineLbl`, kept verbatim. */
+    line?: LineModel;
+    spPrXml?: string;
+    labelXml?: string;
+}
+
+interface ErrorBarsModel {
+    include: string;
+    valueType: string;
+    endStyle: string;
+    value: number;
+    line?: LineModel;
+}
+
+interface DataPointModel {
+    index: number;
+    fill: FillModel;
+    line: LineModel;
+    explosion?: number;
+}
+
+interface MarkerModel {
+    style?: string;
+    size?: number;
+    backgroundColor?: string;
+    foregroundColor?: string;
 }
 
 interface AxisModel {
@@ -1120,15 +1833,72 @@ interface AxisModel {
     hasMajorGridLines: boolean;
     hasMinorGridLines: boolean;
     numberFormat?: string;
+    sourceLinked?: boolean;
     minimumValue?: number;
     maximumValue?: number;
+    majorUnit?: number;
+    minorUnit?: number;
+    categoryType?: CategoryAxisTypeValue;
     majorTickMark: TickMarkTypeValue;
     minorTickMark: TickMarkTypeValue;
+    tickLabelPosition: TickLabelPositionValue;
     line: LineModel;
     titleArea: TextAreaModel;
+    tickLabelTextArea?: TextAreaModel;
 }
 
-interface ChartEntry {
+interface DataTableModel {
+    horzBorder: boolean;
+    vertBorder: boolean;
+    outline: boolean;
+    keys: boolean;
+}
+
+/** Chart-level settings that are absent until set or loaded. */
+interface ChartExtrasModel {
+    style?: number;
+    dataTable?: DataTableModel;
+    gapWidth?: number;
+    overlap?: number;
+    firstSliceAngle?: number;
+    holeSize?: number;
+    hasHighLowLines?: boolean;
+    highLowLinesFormat?: LineModel;
+}
+
+/**
+ * Returns the object built by `build` when `condition` holds, otherwise an empty object.
+ * Used in place of `...(cond ? {...} : {})` spreads, which TypeScript 3.3 expands into
+ * a union per spread and exhausts memory on large object literals.
+ *
+ * @param {boolean} condition - Whether to build the object.
+ * @param {() => T} build - Lazily builds the object.
+ * @returns {Partial<T>} - The built object or an empty object.
+ */
+function opt<T>(condition: boolean, build: () => T): Partial<T> {
+    return condition ? build() : {};
+}
+
+/**
+ * Copy of the chart-level optional settings, for spreading into an entry.
+ *
+ * @param {ChartExtrasModel} src - The src parameter.
+ * @returns {ChartExtrasModel} - Returns the result.
+ */
+function cloneChartExtras(src: ChartExtrasModel): ChartExtrasModel {
+    return {
+        ...opt(src.style !== undefined, () => ({ style: src.style })),
+        ...opt(src.dataTable !== undefined, () => ({ dataTable: { ...src.dataTable } })),
+        ...opt(src.gapWidth !== undefined, () => ({ gapWidth: src.gapWidth })),
+        ...opt(src.overlap !== undefined, () => ({ overlap: src.overlap })),
+        ...opt(src.firstSliceAngle !== undefined, () => ({ firstSliceAngle: src.firstSliceAngle })),
+        ...opt(src.holeSize !== undefined, () => ({ holeSize: src.holeSize })),
+        ...opt(src.hasHighLowLines !== undefined, () => ({ hasHighLowLines: src.hasHighLowLines })),
+        ...opt(src.highLowLinesFormat !== undefined, () => ({ highLowLinesFormat: cloneLine(src.highLowLinesFormat) }))
+    };
+}
+
+interface ChartEntry extends ChartExtrasModel {
     id: number;
     /**
      * Classic DrawingML type or ChartEx layoutId. When {@link engine} is
@@ -1147,6 +1917,8 @@ interface ChartEntry {
     chartArea: FrameModel;
     plotArea: FrameModel;
     dataRange?: string;
+    /** True when {@link dataRange} was derived on load; the series are then left untouched. */
+    dataRangeDerived?: boolean;
     isSeriesInRows: boolean;
     grouping?: BarGrouping | AreaGrouping;
     scatterStyle?: ScatterStyle;
@@ -1165,6 +1937,9 @@ interface ChartEntry {
     legendPosition: LegendPositionValue;
     legendTextArea: TextAreaModel;
     legendFrame: FrameModel;
+    legendLayout?: ManualLayoutModel;
+    legendOverlay?: boolean;
+    plotAreaLayout?: ManualLayoutModel;
     hasDataTable: boolean;
     /**
      * For stock charts (HLC, OHLC, VHLC, VOHLC): whether to display styled High-Low lines.
@@ -1238,6 +2013,7 @@ const DEFAULT_AXIS: () => AxisModel = (): AxisModel => ({
     hasMinorGridLines: false,
     majorTickMark: TickMarkType.Outside,
     minorTickMark: TickMarkType.None,
+    tickLabelPosition: TickLabelPosition.NextTo,
     line: { color: '000000', weightPt: 0.75 },
     titleArea: DEFAULT_TEXT_AREA()
 });
@@ -1284,9 +2060,22 @@ const DEFAULT_SECONDARY_VALUE_AXIS: () => AxisModel = (): AxisModel => ({
 function cloneFill(src: FillModel): FillModel {
     return {
         type: src.type,
-        ...(src.foreColor !== undefined ? { foreColor: src.foreColor } : {}),
-        ...(src.transparency !== undefined ? { transparency: src.transparency } : {})
+        ...opt(src.foreColor !== undefined, () => ({ foreColor: src.foreColor })),
+        ...opt(src.backColor !== undefined, () => ({ backColor: src.backColor })),
+        ...opt(src.pattern !== undefined, () => ({ pattern: src.pattern })),
+        ...opt(src.transparency !== undefined, () => ({ transparency: src.transparency })),
+        ...cloneColorTransforms(src)
     };
+}
+
+/**
+ * True when a fill is set to something other than the untouched default.
+ *
+ * @param {FillModel} f - The fill model.
+ * @returns {boolean} - Whether the fill needs to be written.
+ */
+function fillIsSet(f: FillModel): boolean {
+    return f.type === ChartFillType.None || f.type === ChartFillType.Pattern || f.foreColor !== undefined;
 }
 
 /**
@@ -1297,9 +2086,35 @@ function cloneFill(src: FillModel): FillModel {
  */
 function cloneLine(src: LineModel): LineModel {
     return {
-        ...(src.color !== undefined ? { color: src.color } : {}),
-        ...(src.weightPt !== undefined ? { weightPt: src.weightPt } : {})
+        ...opt(src.color !== undefined, () => ({ color: src.color })),
+        ...opt(src.weightPt !== undefined, () => ({ weightPt: src.weightPt })),
+        ...opt(src.dashStyle !== undefined, () => ({ dashStyle: src.dashStyle })),
+        ...cloneColorTransforms(src)
     };
+}
+
+/**
+ * Whether a manual layout model carries at least one value.
+ *
+ * @param {ManualLayoutModel | undefined} layout - The layout parameter.
+ * @returns {boolean} - Returns the result.
+ */
+function hasManualLayout(layout: ManualLayoutModel | undefined): boolean {
+    return layout !== undefined && (
+        layout.layoutTarget !== undefined || layout.xMode !== undefined || layout.yMode !== undefined ||
+        layout.wMode !== undefined || layout.hMode !== undefined || layout.x !== undefined ||
+        layout.y !== undefined || layout.w !== undefined || layout.h !== undefined
+    );
+}
+
+/**
+ * cloneManualLayout.
+ *
+ * @param {ManualLayoutModel | undefined} layout - The layout parameter.
+ * @returns {Object} - A spreadable object holding the copy, or nothing.
+ */
+function cloneManualLayout(layout: ManualLayoutModel | undefined): { layout?: ManualLayoutModel } {
+    return hasManualLayout(layout) ? { layout: { ...layout } } : {};
 }
 
 /**
@@ -1310,11 +2125,12 @@ function cloneLine(src: LineModel): LineModel {
  */
 function cloneTextArea(src: TextAreaModel): TextAreaModel {
     return {
-        ...(src.fontName !== undefined ? { fontName: src.fontName } : {}),
-        ...(src.size !== undefined ? { size: src.size } : {}),
+        ...opt(src.fontName !== undefined, () => ({ fontName: src.fontName })),
+        ...opt(src.size !== undefined, () => ({ size: src.size })),
         bold: src.bold,
         italic: src.italic,
-        ...(src.color !== undefined ? { color: src.color } : {})
+        ...opt(src.color !== undefined, () => ({ color: src.color })),
+        ...opt(hasManualLayout(src.layout), () => ({ layout: { ...src.layout } }))
     };
 }
 
@@ -1340,7 +2156,10 @@ function cloneDataLabels(src: DataLabelsModel): DataLabelsModel {
         isCategoryName: src.isCategoryName,
         isSeriesName: src.isSeriesName,
         isPercentage: src.isPercentage,
-        ...(src.position !== undefined ? { position: src.position } : {}),
+        ...opt(src.showLegendKey !== undefined, () => ({ showLegendKey: src.showLegendKey })),
+        ...opt(src.showBubbleSize !== undefined, () => ({ showBubbleSize: src.showBubbleSize })),
+        ...opt(src.showLeaderLines !== undefined, () => ({ showLeaderLines: src.showLeaderLines })),
+        ...opt(src.position !== undefined, () => ({ position: src.position })),
         textArea: cloneTextArea(src.textArea)
     };
 }
@@ -1353,17 +2172,23 @@ function cloneDataLabels(src: DataLabelsModel): DataLabelsModel {
  */
 function cloneAxis(src: AxisModel): AxisModel {
     return {
-        ...(src.title !== undefined ? { title: src.title } : {}),
+        ...opt(src.title !== undefined, () => ({ title: src.title })),
         visible: src.visible,
         hasMajorGridLines: src.hasMajorGridLines,
         hasMinorGridLines: src.hasMinorGridLines,
-        ...(src.numberFormat !== undefined ? { numberFormat: src.numberFormat } : {}),
-        ...(src.minimumValue !== undefined ? { minimumValue: src.minimumValue } : {}),
-        ...(src.maximumValue !== undefined ? { maximumValue: src.maximumValue } : {}),
+        ...opt(src.numberFormat !== undefined, () => ({ numberFormat: src.numberFormat })),
+        ...opt(src.sourceLinked !== undefined, () => ({ sourceLinked: src.sourceLinked })),
+        ...opt(src.minimumValue !== undefined, () => ({ minimumValue: src.minimumValue })),
+        ...opt(src.maximumValue !== undefined, () => ({ maximumValue: src.maximumValue })),
+        ...opt(src.majorUnit !== undefined, () => ({ majorUnit: src.majorUnit })),
+        ...opt(src.minorUnit !== undefined, () => ({ minorUnit: src.minorUnit })),
+        ...opt(src.categoryType !== undefined, () => ({ categoryType: src.categoryType })),
         majorTickMark: src.majorTickMark,
         minorTickMark: src.minorTickMark,
+        tickLabelPosition: src.tickLabelPosition,
         line: cloneLine(src.line),
-        titleArea: cloneTextArea(src.titleArea)
+        titleArea: cloneTextArea(src.titleArea),
+        ...opt(src.tickLabelTextArea !== undefined, () => ({ tickLabelTextArea: cloneTextArea(src.tickLabelTextArea) }))
     };
 }
 
@@ -1373,10 +2198,33 @@ function cloneAxis(src: AxisModel): AxisModel {
  * @param {SeriesModel} src - The src parameter.
  * @returns {SeriesModel} - Returns the result.
  */
+function cloneTrendlineModel(t: TrendlineModel): TrendlineModel {
+    return {
+        ...t,
+        ...opt(t.line !== undefined, () => ({ line: cloneLine(t.line) }))
+    };
+}
+
+function cloneErrorBarsModel(e: ErrorBarsModel): ErrorBarsModel {
+    return {
+        ...e,
+        ...opt(e.line !== undefined, () => ({ line: cloneLine(e.line) }))
+    };
+}
+
+function cloneDataPointModel(p: DataPointModel): DataPointModel {
+    return {
+        index: p.index,
+        fill: cloneFill(p.fill),
+        line: cloneLine(p.line),
+        ...opt(p.explosion !== undefined, () => ({ explosion: p.explosion }))
+    };
+}
+
 function cloneSeriesModel(src: SeriesModel): SeriesModel {
     const normalized: SeriesModel & { serieFormat: FrameModel; dataLabels: DataLabelsModel; } = ensureSeriesFormat(src);
     return {
-        ...(normalized.title !== undefined ? { title: normalized.title } : {}),
+        ...opt(normalized.title !== undefined, () => ({ title: normalized.title })),
         ...(normalized.categoryLabels !== undefined
             ? { categoryLabels: normalized.categoryLabels }
             : {}),
@@ -1384,16 +2232,29 @@ function cloneSeriesModel(src: SeriesModel): SeriesModel {
         ...(normalized.bubbleSizes !== undefined
             ? { bubbleSizes: normalized.bubbleSizes }
             : {}),
+        ...opt(normalized.cachedCategories !== undefined, () => ({ cachedCategories: normalized.cachedCategories.slice() })),
+        ...opt(normalized.cachedValues !== undefined, () => ({ cachedValues: normalized.cachedValues.slice() })),
+        ...opt(normalized.cachedBubbleSizes !== undefined, () => ({ cachedBubbleSizes: normalized.cachedBubbleSizes.slice() })),
         ...(normalized.bubbleSize3D !== undefined
             ? { bubbleSize3D: normalized.bubbleSize3D }
             : {}),
         ...(normalized.explodePercent !== undefined
             ? { explodePercent: normalized.explodePercent }
             : {}),
-        ...(normalized.serieType !== undefined ? { serieType: normalized.serieType } : {}),
-        ...(normalized.usePrimaryAxis !== undefined ? { usePrimaryAxis: normalized.usePrimaryAxis } : {}),
+        ...opt(normalized.serieType !== undefined, () => ({ serieType: normalized.serieType })),
+        ...opt(normalized.usePrimaryAxis !== undefined, () => ({ usePrimaryAxis: normalized.usePrimaryAxis })),
         serieFormat: cloneFrame(normalized.serieFormat),
-        dataLabels: cloneDataLabels(normalized.dataLabels)
+        dataLabels: cloneDataLabels(normalized.dataLabels),
+        ...opt(normalized.marker !== undefined, () => ({ marker: { ...normalized.marker } })),
+        ...opt(normalized.trendlines !== undefined, () => ({ trendlines: normalized.trendlines.map(cloneTrendlineModel) })),
+        ...opt(normalized.errorBars !== undefined, () => ({ errorBars: cloneErrorBarsModel(normalized.errorBars) })),
+        ...opt(normalized.xErrorBars !== undefined, () => ({ xErrorBars: cloneErrorBarsModel(normalized.xErrorBars) })),
+        ...opt(normalized.preservedErrBars !== undefined, () => ({ preservedErrBars: [...normalized.preservedErrBars] })),
+        ...opt(normalized.dataPoints !== undefined, () => ({ dataPoints: normalized.dataPoints.map(cloneDataPointModel) })),
+        ...opt(normalized.valueLiterals !== undefined, () => ({ valueLiterals: normalized.valueLiterals.slice() })),
+        ...opt(normalized.categoryLiterals !== undefined, () => ({ categoryLiterals: normalized.categoryLiterals.slice() })),
+        ...opt(normalized.bubbleSizeLiterals !== undefined, () => ({ bubbleSizeLiterals: normalized.bubbleSizeLiterals.slice() })),
+        ...opt(normalized.categoryIsNumRef === true, () => ({ categoryIsNumRef: true }))
     };
 }
 
@@ -1420,8 +2281,10 @@ function ensureSeriesFormat(
 function ensureAxisFormat(ax: AxisModel): AxisModel {
     if (ax.majorTickMark === undefined) {ax.majorTickMark = TickMarkType.Outside; }
     if (ax.minorTickMark === undefined) {ax.minorTickMark = TickMarkType.None; }
+    if (ax.tickLabelPosition === undefined) {ax.tickLabelPosition = TickLabelPosition.NextTo; }
     if (ax.line === undefined) {ax.line = DEFAULT_LINE(); }
     if (ax.titleArea === undefined) {ax.titleArea = DEFAULT_TEXT_AREA(); }
+    if (ax.tickLabelTextArea === undefined) {ax.tickLabelTextArea = DEFAULT_TEXT_AREA(); }
     return ax;
 }
 
@@ -1490,6 +2353,567 @@ const LEGEND_POSITIONS: Set<string> = new Set<string>(Object.keys(LegendPosition
 const DATA_LABEL_POSITIONS: Set<string> = new Set<string>(Object.keys(DataLabelPosition).map((k: string) => (DataLabelPosition as any)[k]));
 // eslint-disable-next-line security/detect-object-injection -- library-owned record/map access with validated keys
 const TICK_MARK_TYPES: Set<string> = new Set<string>(Object.keys(TickMarkType).map((k: string) => (TickMarkType as any)[k]));
+
+const MARKER_STYLES: Set<string> = new Set<string>(
+    // eslint-disable-next-line security/detect-object-injection -- library-owned record/map access with validated keys
+    Object.keys(MarkerStyle).map((k: string) => (MarkerStyle as any)[k])
+);
+
+/** Marker the writer emits today for a series drawn as `type` (before any user setting). */
+function defaultMarker(type: ChartType | undefined): { style: string; size: number } {
+    if (type === undefined) {return { style: MarkerStyle.None, size: 5 }; }
+    const kind: PlotKind = plotKindFromType(type);
+    if (kind.family === 'line') {
+        return kind.showMarkers === true ? { style: MarkerStyle.Circle, size: 7 } : { style: MarkerStyle.None, size: 5 };
+    }
+    if (kind.family === 'radar') {
+        return kind.radarStyle === 'marker' ? { style: MarkerStyle.Circle, size: 5 } : { style: MarkerStyle.None, size: 5 };
+    }
+    if (kind.family === 'scatter') {return { style: MarkerStyle.Automatic, size: 5 }; }
+    return { style: MarkerStyle.None, size: 5 };
+}
+
+const TRENDLINE_TO_OOXML: { [type: string]: string } = {
+    linear: 'linear',
+    exponential: 'exp',
+    logarithmic: 'log',
+    polynomial: 'poly',
+    power: 'power',
+    movingAvg: 'movingAvg'
+};
+const OOXML_TO_TRENDLINE: { [type: string]: string } = {
+    linear: 'linear',
+    exp: 'exponential',
+    log: 'logarithmic',
+    poly: 'polynomial',
+    power: 'power',
+    movingAvg: 'movingAvg'
+};
+const ERR_VALUE_TO_OOXML: { [type: string]: string } = {
+    fixedVal: 'fixedVal',
+    percentage: 'percentage',
+    stdDev: 'stdDev',
+    stdErr: 'stdErr'
+};
+const ERR_INCLUDES: Set<string> = new Set<string>(['both', 'plus', 'minus']);
+const ERR_END_STYLES: Set<string> = new Set<string>(['cap', 'noCap']);
+
+/** Whether a trend line of `type` can carry a fixed intercept. */
+function trendlineAllowsIntercept(type: string): boolean {
+    return type === 'linear' || type === 'exponential' || type === 'polynomial';
+}
+
+class ChartDataPointHandle implements ChartDataPoint {
+    private readonly model: DataPointModel;
+    private readonly dirty: () => void;
+
+    private readonly owner: ChartSeries | undefined;
+
+    public constructor(model: DataPointModel, dirty: () => void, owner?: ChartSeries) {
+        this.model = model;
+        this.dirty = dirty;
+        this.owner = owner;
+    }
+    /** Host-only: series that owns this point. */
+    public get parentSeries(): ChartSeries | undefined {
+        return this.owner;
+    }
+    public get index(): number { return this.model.index; }
+    public get fill(): ChartFill { return new ChartFillHandle(this.model.fill, this.dirty); }
+    public get line(): ChartLineFormat { return new ChartLineFormatHandle(this.model.line, this.dirty); }
+    public get explosion(): number | undefined { return this.model.explosion; }
+    public set explosion(value: number | undefined) {
+        if (value === undefined) {delete this.model.explosion; }
+        else {this.model.explosion = requireInteger(value, 'explosion', 0, 400); }
+        this.dirty();
+    }
+}
+
+class ChartDataPointsHandle implements ChartDataPoints {
+    private readonly series: SeriesModel;
+    private readonly dirty: () => void;
+
+    private readonly owner: ChartSeries | undefined;
+
+    public constructor(series: SeriesModel, dirty: () => void, owner?: ChartSeries) {
+        this.series = series;
+        this.dirty = dirty;
+        this.owner = owner;
+    }
+    /** Host-only: series that owns these points. */
+    public get parentSeries(): ChartSeries | undefined {
+        return this.owner;
+    }
+    /**
+     * Host-only: the all-points format (.NET `DefaultDataPoint`): the series-wide fill, line and
+     * explosion. Its `index` is `-1`.
+     */
+    public get defaultDataPoint(): ChartDataPoint | undefined {
+        return this.owner === undefined ? undefined : new SeriesDefaultPointHandle(this.owner);
+    }
+    public get items(): ReadonlyArray<ChartDataPoint> {
+        const list: DataPointModel[] = this.series.dataPoints !== undefined ? this.series.dataPoints : [];
+        return list.slice().sort((a: DataPointModel, b: DataPointModel) => a.index - b.index)
+            .map((m: DataPointModel) => new ChartDataPointHandle(m, this.dirty, this.owner));
+    }
+    public get(index: number): ChartDataPoint | undefined {
+        const idx: number = requireInteger(index, 'index', 0, 1000000);
+        const list: DataPointModel[] = this.series.dataPoints;
+        if (list === undefined) {return undefined; }
+        for (const m of list) {if (m.index === idx) {return new ChartDataPointHandle(m, this.dirty, this.owner); } }
+        return undefined;
+    }
+    public item(index: number): ChartDataPoint {
+        const idx: number = requireInteger(index, 'index', 0, 1000000);
+        if (this.series.dataPoints === undefined) {this.series.dataPoints = []; }
+        for (const m of this.series.dataPoints) {if (m.index === idx) {return new ChartDataPointHandle(m, this.dirty, this.owner); } }
+        const created: DataPointModel = { index: idx, fill: { type: ChartFillType.None }, line: {} };
+        this.series.dataPoints.push(created);
+        this.dirty();
+        return new ChartDataPointHandle(created, this.dirty, this.owner);
+    }
+    public remove(index: number): void {
+        const idx: number = requireInteger(index, 'index', 0, 1000000);
+        if (this.series.dataPoints === undefined) {return; }
+        const before: number = this.series.dataPoints.length;
+        this.series.dataPoints = this.series.dataPoints.filter((m: DataPointModel) => m.index !== idx);
+        if (this.series.dataPoints.length === 0) {delete this.series.dataPoints; }
+        if ((this.series.dataPoints !== undefined ? this.series.dataPoints.length : 0) !== before) {this.dirty(); }
+    }
+}
+
+/** All-points format of a series, exposed through the {@link ChartDataPoint} shape (host-only). */
+class SeriesDefaultPointHandle implements ChartDataPoint {
+    private readonly series: ChartSeries;
+
+    public constructor(series: ChartSeries) {
+        this.series = series;
+    }
+    public get index(): number {
+        return -1;
+    }
+    public get fill(): ChartFill {
+        return this.series.serieFormat.fill;
+    }
+    public get line(): ChartLineFormat {
+        return this.series.serieFormat.line;
+    }
+    public get explosion(): number | undefined {
+        return this.series.explodePercent;
+    }
+    public set explosion(value: number | undefined) {
+        this.series.explodePercent = value === undefined ? 0 : value;
+    }
+}
+
+class ChartTrendlineHandle implements ChartTrendline {
+    private readonly model: TrendlineModel;
+    private readonly dirty: () => void;
+
+    private readonly owner: ChartSeries | undefined;
+
+    public constructor(model: TrendlineModel, dirty: () => void, owner?: ChartSeries) {
+        this.model = model;
+        this.dirty = dirty;
+        this.owner = owner;
+    }
+    /** Host-only: series that owns this trendline. */
+    public get parentSeries(): ChartSeries | undefined {
+        return this.owner;
+    }
+    public isModel(model: TrendlineModel): boolean {
+        return this.model === model;
+    }
+    public get line(): ChartLineFormat {
+        if (this.model.line === undefined) {this.model.line = {}; }
+        return new ChartLineFormatHandle(this.model.line, () => {
+            delete this.model.spPrXml;
+            this.dirty();
+        });
+    }
+    public get type(): TrendlineTypeValue {
+        return this.model.type;
+    }
+    public set type(value: TrendlineTypeValue) {
+        if (!Object.prototype.hasOwnProperty.call(TRENDLINE_TO_OOXML, value)) {
+            throw new InvalidChartError(`Invalid trend line type "${String(value)}"`);
+        }
+        this.model.type = value;
+        if (!trendlineAllowsIntercept(value)) {delete this.model.intercept; }
+        this.dirty();
+    }
+    public get name(): string | undefined {
+        return this.model.name;
+    }
+    public set name(value: string | undefined) {
+        if (value === undefined || String(value).length === 0) {delete this.model.name; }
+        else {this.model.name = String(value); }
+        this.dirty();
+    }
+    public get order(): number {
+        return this.model.order !== undefined ? this.model.order : 2;
+    }
+    public set order(value: number) {
+        this.model.order = requireInteger(value, 'trend line order', 2, 6);
+        this.dirty();
+    }
+    public get period(): number {
+        return this.model.period !== undefined ? this.model.period : 2;
+    }
+    public set period(value: number) {
+        this.model.period = requireInteger(value, 'trend line period', 2, 4294967295);
+        this.dirty();
+    }
+    public get forward(): number | undefined {
+        return this.model.forward;
+    }
+    public set forward(value: number | undefined) {
+        this.setExtent('forward', value);
+    }
+    public get backward(): number | undefined {
+        return this.model.backward;
+    }
+    public set backward(value: number | undefined) {
+        this.setExtent('backward', value);
+    }
+    private setExtent(key: 'forward' | 'backward', value: number | undefined): void {
+        if (value === undefined) {
+            delete this.model[key];
+        } else {
+            if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+                throw new InvalidChartError(`trend line ${key} must be a finite number of 0 or more`);
+            }
+            this.model[key] = value;
+        }
+        this.dirty();
+    }
+    public get intercept(): number | undefined {
+        return this.model.intercept;
+    }
+    public set intercept(value: number | undefined) {
+        if (value === undefined) {
+            delete this.model.intercept;
+        } else {
+            if (typeof value !== 'number' || !Number.isFinite(value)) {
+                throw new InvalidChartError('trend line intercept must be a finite number');
+            }
+            if (!trendlineAllowsIntercept(this.model.type)) {
+                throw new InvalidChartError(
+                    `A ${this.model.type} trend line cannot have an intercept; use linear, exponential or polynomial`
+                );
+            }
+            this.model.intercept = value;
+        }
+        this.dirty();
+    }
+    public get displayEquation(): boolean {
+        return this.model.displayEquation;
+    }
+    public set displayEquation(value: boolean) {
+        this.model.displayEquation = Boolean(value);
+        this.dirty();
+    }
+    public get displayRSquared(): boolean {
+        return this.model.displayRSquared;
+    }
+    public set displayRSquared(value: boolean) {
+        this.model.displayRSquared = Boolean(value);
+        this.dirty();
+    }
+}
+
+class ChartTrendlinesHandle implements ChartTrendlines {
+    private readonly series: SeriesModel;
+    private readonly dirty: () => void;
+
+    private readonly owner: ChartSeries | undefined;
+
+    public constructor(series: SeriesModel, dirty: () => void, owner?: ChartSeries) {
+        this.series = series;
+        this.dirty = dirty;
+        this.owner = owner;
+    }
+    public get items(): ReadonlyArray<ChartTrendline> {
+        return (this.series.trendlines !== undefined ? this.series.trendlines : []).map(
+            (t: TrendlineModel) => new ChartTrendlineHandle(t, this.dirty, this.owner)
+        );
+    }
+    public add(type: TrendlineTypeValue = TrendlineType.Linear): ChartTrendline {
+        if (!Object.prototype.hasOwnProperty.call(TRENDLINE_TO_OOXML, type)) {
+            throw new InvalidChartError(`Invalid trend line type "${String(type)}"`);
+        }
+        const model: TrendlineModel = { type, displayEquation: false, displayRSquared: false };
+        if (this.series.trendlines === undefined) {this.series.trendlines = []; }
+        this.series.trendlines.push(model);
+        this.dirty();
+        return new ChartTrendlineHandle(model, this.dirty, this.owner);
+    }
+    public remove(target: ChartTrendline | number): void {
+        const list: TrendlineModel[] = this.series.trendlines !== undefined ? this.series.trendlines : [];
+        const index: number = typeof target === 'number'
+            ? target
+            : list.findIndex((t: TrendlineModel) => target instanceof ChartTrendlineHandle && target.isModel(t));
+        if (!Number.isInteger(index) || index < 0 || index >= list.length) {
+            throw new InvalidChartError(`Trend line index out of range: ${String(index)}`);
+        }
+        list.splice(index, 1);
+        if (list.length === 0) {delete this.series.trendlines; }
+        this.dirty();
+    }
+}
+
+class ChartErrorBarsHandle implements ChartErrorBars {
+    public readonly direction: 'x' | 'y';
+    private readonly model: ErrorBarsModel;
+    private readonly dirty: () => void;
+
+    public constructor(direction: 'x' | 'y', model: ErrorBarsModel, dirty: () => void) {
+        this.direction = direction;
+        this.model = model;
+        this.dirty = dirty;
+    }
+    public get line(): ChartLineFormat {
+        if (this.model.line === undefined) {this.model.line = {}; }
+        return new ChartLineFormatHandle(this.model.line, this.dirty);
+    }
+    public get include(): ErrorBarIncludeValue {
+        return this.model.include;
+    }
+    public set include(value: ErrorBarIncludeValue) {
+        if (!ERR_INCLUDES.has(value)) {
+            throw new InvalidChartError(`Invalid error bar include "${String(value)}"; expected both|plus|minus`);
+        }
+        this.model.include = value;
+        this.dirty();
+    }
+    public get valueType(): ErrorBarValueTypeValue {
+        return this.model.valueType;
+    }
+    public set valueType(value: ErrorBarValueTypeValue) {
+        if (!Object.prototype.hasOwnProperty.call(ERR_VALUE_TO_OOXML, value)) {
+            throw new InvalidChartError(
+                `Invalid error bar value type "${String(value)}"; expected fixedVal|percentage|stdDev|stdErr`
+            );
+        }
+        this.model.valueType = value;
+        this.dirty();
+    }
+    public get endStyle(): ErrorBarEndStyleValue {
+        return this.model.endStyle;
+    }
+    public set endStyle(value: ErrorBarEndStyleValue) {
+        if (!ERR_END_STYLES.has(value)) {
+            throw new InvalidChartError(`Invalid error bar end style "${String(value)}"; expected cap|noCap`);
+        }
+        this.model.endStyle = value;
+        this.dirty();
+    }
+    public get value(): number {
+        return this.model.value;
+    }
+    public set value(value: number) {
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+            throw new InvalidChartError('error bar value must be a finite number of 0 or more');
+        }
+        this.model.value = value;
+        this.dirty();
+    }
+}
+
+/**
+ * `c:trendline` and `c:errBars` blocks of a series, in schema order (trendline → errBars).
+ *
+ * @param {SeriesModel} model - The model parameter.
+ * @param {boolean} allowTrend - Whether the series kind may carry trend lines.
+ * @param {boolean} allowErr - Whether the series kind may carry error bars.
+ * @param {boolean} allowX - Whether x error bars are allowed (scatter and bubble).
+ * @returns {string} - Returns the result.
+ */
+function serializeDataPoints(points: DataPointModel[] | undefined): string {
+    if (points === undefined || points.length === 0) {return ''; }
+    return points.slice().sort((a: DataPointModel, b: DataPointModel) => a.index - b.index).map((p: DataPointModel) => {
+        const exp: string = p.explosion !== undefined ? `<c:explosion val="${p.explosion}"/>` : '';
+        const spPr: string = serializeSpPr({ fill: p.fill, line: p.line });
+        return `<c:dPt><c:idx val="${p.index}"/>${exp}${spPr}</c:dPt>`;
+    }).join('');
+}
+
+function serializeSeriesAnalytics(model: SeriesModel, allowTrend: boolean, allowErr: boolean, allowX: boolean): string {
+    let out: string = '';
+    if (allowTrend && model.trendlines !== undefined) {
+        for (const t of model.trendlines) {
+            const parts: string[] = [];
+            if (t.name !== undefined) {parts.push(`<c:name>${escapeXml(t.name)}</c:name>`); }
+            const lnXml: string = lineHasFormat(t.line) ? `<c:spPr>${serializeLine(t.line)}</c:spPr>` : '';
+            if (lnXml.length > 0) {parts.push(lnXml); } else if (t.spPrXml !== undefined) {parts.push(t.spPrXml); }
+            parts.push(`<c:trendlineType val="${TRENDLINE_TO_OOXML[t.type]}"/>`);
+            if (t.type === TrendlineType.Polynomial) {parts.push(`<c:order val="${t.order !== undefined ? t.order : 2}"/>`); }
+            if (t.type === TrendlineType.MovingAverage) {parts.push(`<c:period val="${t.period !== undefined ? t.period : 2}"/>`); }
+            if (t.forward !== undefined) {parts.push(`<c:forward val="${t.forward}"/>`); }
+            if (t.backward !== undefined) {parts.push(`<c:backward val="${t.backward}"/>`); }
+            if (t.intercept !== undefined && trendlineAllowsIntercept(t.type)) {parts.push(`<c:intercept val="${t.intercept}"/>`); }
+            parts.push(`<c:dispRSqr val="${t.displayRSquared ? '1' : '0'}"/>`);
+            parts.push(`<c:dispEq val="${t.displayEquation ? '1' : '0'}"/>`);
+            if (t.labelXml !== undefined) {parts.push(t.labelXml); }
+            out += `<c:trendline>${parts.join('')}</c:trendline>`;
+        }
+    }
+    if (allowErr) {
+        const bars = (m: ErrorBarsModel | undefined, dir: string | undefined): string => {
+            if (m === undefined) {return ''; }
+            const val: string = m.valueType === ErrorBarValueType.StandardError ? '' : `<c:val val="${m.value}"/>`;
+            return (
+                '<c:errBars>' +
+                (dir !== undefined ? `<c:errDir val="${dir}"/>` : '') +
+                `<c:errBarType val="${m.include}"/><c:errValType val="${ERR_VALUE_TO_OOXML[m.valueType]}"/>` +
+                `<c:noEndCap val="${m.endStyle === ErrorBarEndStyle.NoCap ? '1' : '0'}"/>${val}` +
+                `${lineHasFormat(m.line) ? `<c:spPr>${serializeLine(m.line)}</c:spPr>` : ''}</c:errBars>`
+            );
+        };
+        if (allowX) {
+            out += bars(model.xErrorBars, 'x') + bars(model.errorBars, 'y');
+        } else {
+            out += bars(model.errorBars, undefined);
+        }
+        if (model.preservedErrBars !== undefined) {out += model.preservedErrBars.join(''); }
+    }
+    return out;
+}
+
+/**
+ * Trend lines in a series' XML.
+ *
+ * @param {string} ser - The `c:ser` XML.
+ * @returns {TrendlineModel[]} - Returns the result.
+ */
+function parseDataPoints(ser: string): DataPointModel[] {
+    const out: DataPointModel[] = [];
+    const re: RegExp = /<c:dPt\b[^>]*>([\s\S]*?)<\/c:dPt>/g;
+    let m: RegExpExecArray | null;
+    // eslint-disable-next-line no-cond-assign -- intentional assign-in-condition while parsing
+    while ((m = re.exec(ser)) !== null) {
+        const inner: string = m[1];
+        const idxRaw: string = parseAttrVal(inner, 'idx');
+        if (idxRaw === undefined) {continue; }
+        const index: number = Number(idxRaw);
+        if (!Number.isInteger(index) || index < 0) {continue; }
+        const frame: FrameModel = parseSpPrFrame(inner);
+        const exp: number | undefined = parseIntegerVal(inner, 'explosion', 0, 400);
+        out.push({
+            index,
+            fill: frame !== undefined ? frame.fill : { type: ChartFillType.None },
+            line: frame !== undefined ? frame.line : {},
+            ...opt(exp !== undefined, () => ({ explosion: exp }))
+        });
+    }
+    return out;
+}
+
+function parseTrendlines(ser: string): TrendlineModel[] {
+    const out: TrendlineModel[] = [];
+    const re: RegExp = /<c:trendline\b[^>]*>([\s\S]*?)<\/c:trendline>/g;
+    let m: RegExpExecArray | null;
+    // eslint-disable-next-line no-cond-assign -- intentional assign-in-condition while parsing
+    while ((m = re.exec(ser)) !== null) {
+        const inner: string = m[1];
+        const labelMatch: RegExpExecArray = /<c:trendlineLbl\b[\s\S]*?<\/c:trendlineLbl>/.exec(inner);
+        const body: string = labelMatch === null ? inner : inner.replace(labelMatch[0], '');
+        const spPrMatch: RegExpExecArray = /<c:spPr\b[\s\S]*?<\/c:spPr>/.exec(body);
+        const rest: string = spPrMatch === null ? body : body.replace(spPrMatch[0], '');
+        const rawType: string = parseAttrVal(rest, 'trendlineType');
+        const type: string = rawType === undefined ? 'linear' : OOXML_TO_TRENDLINE[rawType];
+        if (type === undefined) {throw new InvalidChartError(`Unsupported c:trendlineType "${rawType}"`); }
+        const model: TrendlineModel = {
+            type,
+            displayEquation: ((v: string) => v === '1' || v === 'true')(parseAttrVal(rest, 'dispEq')),
+            displayRSquared: ((v: string) => v === '1' || v === 'true')(parseAttrVal(rest, 'dispRSqr'))
+        };
+        const nameMatch: RegExpExecArray = /<c:name>([\s\S]*?)<\/c:name>/.exec(rest);
+        if (nameMatch !== null) {model.name = unescapeXml(nameMatch[1]); }
+        const order: number | undefined = parseIntegerVal(rest, 'order', 2, 6);
+        if (order !== undefined) {model.order = order; }
+        const period: number | undefined = parseIntegerVal(rest, 'period', 2, 4294967295);
+        if (period !== undefined) {model.period = period; }
+        for (const key of ['forward', 'backward', 'intercept']) {
+            const raw: string = parseAttrVal(rest, key);
+            if (raw === undefined) {continue; }
+            const n: number = Number(raw);
+            if (!Number.isFinite(n) || (key !== 'intercept' && n < 0)) {
+                throw new InvalidChartError(`Unsupported c:${key} "${raw}"`);
+            }
+            (model as unknown as { [k: string]: number })[key] = n;
+        }
+        if (spPrMatch !== null) {
+            const parsedLine: LineModel | undefined = parseLineFromSpPr(spPrMatch[0]);
+            if (lineHasFormat(parsedLine)) {model.line = parsedLine; }
+            else {model.spPrXml = spPrMatch[0]; }
+        }
+        if (labelMatch !== null) {model.labelXml = labelMatch[0]; }
+        out.push(model);
+    }
+    return out;
+}
+
+/**
+ * Error bars in a series' XML; `cust` blocks are returned raw so they are preserved.
+ *
+ * @param {string} ser - The `c:ser` XML.
+ * @returns {Object} - Parsed y/x bars and preserved blocks.
+ */
+function parseErrorBars(ser: string): { y?: ErrorBarsModel; x?: ErrorBarsModel; preserved: string[] } {
+    const out: { y?: ErrorBarsModel; x?: ErrorBarsModel; preserved: string[] } = { preserved: [] };
+    const re: RegExp = /<c:errBars\b[^>]*>([\s\S]*?)<\/c:errBars>/g;
+    let m: RegExpExecArray | null;
+    // eslint-disable-next-line no-cond-assign -- intentional assign-in-condition while parsing
+    while ((m = re.exec(ser)) !== null) {
+        const inner: string = m[1];
+        const rawVal: string = parseAttrVal(inner, 'errValType');
+        const valueType: string = rawVal === undefined ? 'fixedVal' : rawVal;
+        if (valueType === 'cust') {
+            out.preserved.push(m[0]);
+            continue;
+        }
+        if (!Object.prototype.hasOwnProperty.call(ERR_VALUE_TO_OOXML, valueType)) {
+            throw new InvalidChartError(`Unsupported c:errValType "${valueType}"`);
+        }
+        const include: string = ((v: string) => v === undefined ? 'both' : v)(parseAttrVal(inner, 'errBarType'));
+        if (!ERR_INCLUDES.has(include)) {throw new InvalidChartError(`Unsupported c:errBarType "${include}"`); }
+        const dir: string = parseAttrVal(inner, 'errDir');
+        if (dir !== undefined && dir !== 'x' && dir !== 'y') {throw new InvalidChartError(`Unsupported c:errDir "${dir}"`); }
+        const noCap: string = parseAttrVal(inner, 'noEndCap');
+        const valRaw: string = /<c:val\b[^>]*\bval="([^"]*)"/.exec(inner) === null ? undefined : /<c:val\b[^>]*\bval="([^"]*)"/.exec(inner)[1];
+        const value: number = valRaw === undefined ? 1 : Number(valRaw);
+        if (!Number.isFinite(value) || value < 0) {throw new InvalidChartError(`Unsupported c:val "${valRaw}"`); }
+        const spPrMatch: RegExpExecArray = /<c:spPr\b[\s\S]*?<\/c:spPr>/.exec(inner);
+        const parsedLine: LineModel | undefined = spPrMatch === null ? undefined : parseLineFromSpPr(spPrMatch[0]);
+        const model: ErrorBarsModel = {
+            include,
+            valueType,
+            endStyle: noCap === '1' || noCap === 'true' ? 'noCap' : 'cap',
+            value,
+            ...opt(lineHasFormat(parsedLine), () => ({ line: parsedLine }))
+        };
+        if (dir === 'x') {out.x = model; } else {out.y = model; }
+    }
+    return out;
+}
+
+const CATEGORY_AXIS_TYPES: Set<string> = new Set<string>([
+    CategoryAxisType.Automatic,
+    CategoryAxisType.Text,
+    CategoryAxisType.Date
+]);
+
+const TICK_LABEL_POSITIONS: Set<string> = new Set<string>(
+    // eslint-disable-next-line security/detect-object-injection -- library-owned record/map access with validated keys
+    Object.keys(TickLabelPosition).map((k: string) => (TickLabelPosition as any)[k])
+);
+
+/** Excel default `c:gapWidth` percent. */
+const DEFAULT_GAP_WIDTH: number = 150;
+
+/** Overlap Excel uses for stacked and percent-stacked bars. */
+const STACKED_OVERLAP: number = 100;
 
 /** Default doughnut hole size percent (`c:holeSize`); XlsIO/Excel common default. */
 // eslint-disable-next-line @typescript-eslint/prefer-as-const -- literal typedef required by tslint:typedef bridge
@@ -1613,16 +3037,16 @@ export class ChartsImpl {
                 chartPartName: chartRel.resolvedTarget,
                 type: parsed.type,
                 name,
-                ...(parsed.chartTitle !== undefined ? { chartTitle: parsed.chartTitle } : {}),
+                ...opt(parsed.chartTitle !== undefined, () => ({ chartTitle: parsed.chartTitle })),
                 hasTitle: parsed.hasTitle,
                 chartTitleArea: cloneTextArea(parsed.chartTitleArea),
                 chartArea: cloneFrame(parsed.chartArea),
                 plotArea: cloneFrame(parsed.plotArea),
-                ...(parsed.dataRange !== undefined ? { dataRange: parsed.dataRange } : {}),
+                ...opt(parsed.dataRange !== undefined, () => ({ dataRange: parsed.dataRange, dataRangeDerived: true })),
                 isSeriesInRows: parsed.isSeriesInRows === true,
-                ...(parsed.grouping !== undefined ? { grouping: parsed.grouping } : {}),
-                ...(parsed.scatterStyle !== undefined ? { scatterStyle: parsed.scatterStyle } : {}),
-                ...(parsed.view3D !== undefined ? { view3D: parsed.view3D } : {}),
+                ...opt(parsed.grouping !== undefined, () => ({ grouping: parsed.grouping })),
+                ...opt(parsed.scatterStyle !== undefined, () => ({ scatterStyle: parsed.scatterStyle })),
+                ...opt(parsed.view3D !== undefined, () => ({ view3D: parsed.view3D })),
                 dataSource: parsed.dataSource,
                 series: parsed.series.map((s: SeriesModel) => cloneSeriesModel(ensureSeriesFormat(s))),
                 row: geometry.row,
@@ -1635,7 +3059,11 @@ export class ChartsImpl {
                 legendPosition: parsed.legendPosition,
                 legendTextArea: cloneTextArea(parsed.legendTextArea),
                 legendFrame: cloneFrame(parsed.legendFrame),
+                ...opt(parsed.legendLayout !== undefined, () => ({ legendLayout: { ...parsed.legendLayout } })),
+                ...opt(parsed.legendOverlay !== undefined, () => ({ legendOverlay: parsed.legendOverlay })),
+                ...opt(parsed.plotAreaLayout !== undefined, () => ({ plotAreaLayout: { ...parsed.plotAreaLayout } })),
                 hasDataTable: parsed.hasDataTable,
+                ...cloneChartExtras(parsed),
                 categoryAxis: cloneAxis(ensureAxisFormat(parsed.categoryAxis)),
                 valueAxis: cloneAxis(ensureAxisFormat(parsed.valueAxis)),
                 ...(parsed.secondaryCategoryAxis !== undefined
@@ -1707,17 +3135,17 @@ export class ChartsImpl {
 
         const chartEx: ChartEx = createChartEx({
             type,
-            ...(categoryLabels !== undefined ? { categoryLabels } : {}),
-            ...(values !== undefined ? { values } : {}),
-            ...(dataRange !== undefined ? { dataRange } : {}),
+            ...opt(categoryLabels !== undefined, () => ({ categoryLabels })),
+            ...opt(values !== undefined, () => ({ values })),
+            ...opt(dataRange !== undefined, () => ({ dataRange })),
             isSeriesInRows,
             sheetName: this.sheetName(),
-            ...(options.formatCode !== undefined ? { formatCode: options.formatCode } : {}),
-            ...(options.categories !== undefined ? { categories: options.categories } : {}),
-            ...(options.categoryNames !== undefined ? { categoryNames: options.categoryNames } : {}),
-            ...(options.valuePoints !== undefined ? { valuePoints: options.valuePoints } : {}),
-            ...(options.binWidth !== undefined ? { binWidth: options.binWidth } : {}),
-            ...(options.binCount !== undefined ? { binCount: options.binCount } : {})
+            ...opt(options.formatCode !== undefined, () => ({ formatCode: options.formatCode })),
+            ...opt(options.categories !== undefined, () => ({ categories: options.categories })),
+            ...opt(options.categoryNames !== undefined, () => ({ categoryNames: options.categoryNames })),
+            ...opt(options.valuePoints !== undefined, () => ({ valuePoints: options.valuePoints })),
+            ...opt(options.binWidth !== undefined, () => ({ binWidth: options.binWidth })),
+            ...opt(options.binCount !== undefined, () => ({ binCount: options.binCount }))
         });
 
         // Mirror ChartEx formulas onto a placeholder classic series so handle.series
@@ -1749,7 +3177,7 @@ export class ChartsImpl {
             chartTitleArea: DEFAULT_TEXT_AREA(),
             chartArea: DEFAULT_FRAME(),
             plotArea: DEFAULT_FRAME(),
-            ...(dataRange !== undefined ? { dataRange } : {}),
+            ...opt(dataRange !== undefined, () => ({ dataRange })),
             isSeriesInRows,
             dataSource: { kind: 'none' },
             series,
@@ -1788,7 +3216,7 @@ export class ChartsImpl {
             const categoryLabels: string = firstCategoryLabelFormula(options.categoryLabels);
             series = [
                 {
-                    ...(categoryLabels !== undefined ? { categoryLabels } : {}),
+                    ...opt(categoryLabels !== undefined, () => ({ categoryLabels })),
                     values,
                     serieFormat: DEFAULT_FRAME(),
                     dataLabels: DEFAULT_DATA_LABELS()
@@ -1841,10 +3269,10 @@ export class ChartsImpl {
             chartTitleArea: DEFAULT_TEXT_AREA(),
             chartArea: DEFAULT_FRAME(),
             plotArea: DEFAULT_FRAME(),
-            ...(dataRange !== undefined && dataRange.length > 0 ? { dataRange } : {}),
+            ...opt(dataRange !== undefined && dataRange.length > 0, () => ({ dataRange })),
             isSeriesInRows,
-            ...(grouping !== undefined ? { grouping } : {}),
-            ...(scatterStyle !== undefined ? { scatterStyle } : {}),
+            ...opt(grouping !== undefined, () => ({ grouping })),
+            ...opt(scatterStyle !== undefined, () => ({ scatterStyle })),
             dataSource: { kind: 'none' },
             series,
             row: options.row,
@@ -2099,7 +3527,9 @@ export class ChartsImpl {
                 entry,
                 () => this.markDirty(),
                 () => this.sheetName(),
-                () => this.sheetMetrics()
+                () => this.sheetMetrics(),
+                (index: number) => (this.host === undefined || this.host.getThemeColor === undefined
+                    ? undefined : this.host.getThemeColor(index))
             );
             this.handles.set(entry, handle);
         }
@@ -2112,14 +3542,17 @@ class ChartHandle implements Chart {
     private readonly dirty: () => void;
     private readonly sheetName: () => string;
     private readonly metrics: () => SheetMetrics | undefined;
+    private readonly themeColor: ((index: number) => string | undefined) | undefined;
     private highLowLinesHandle: ChartLineFormatHandle | undefined;
 
     public constructor(
         entry: ChartEntry,
         dirty: () => void,
         sheetName: () => string,
-        metrics: () => SheetMetrics | undefined = () => undefined
+        metrics: () => SheetMetrics | undefined = () => undefined,
+        themeColor?: (index: number) => string | undefined
     ) {
+        this.themeColor = themeColor;
         this.entry = entry;
         this.dirty = dirty;
         this.sheetName = sheetName;
@@ -2142,27 +3575,27 @@ class ChartHandle implements Chart {
             this.entry.chartEx = cloneChartEx(
                 createChartEx({
                     type: value,
-                    ...(prev.title !== undefined ? { title: prev.title } : {}),
+                    ...opt(prev.title !== undefined, () => ({ title: prev.title })),
                     ...(prev.categoryLabels !== undefined
                         ? { categoryLabels: [...prev.categoryLabels] }
                         : {}),
-                    ...(prev.values !== undefined ? { values: prev.values } : {}),
+                    ...opt(prev.values !== undefined, () => ({ values: prev.values })),
                     ...(this.entry.dataRange !== undefined
                         ? { dataRange: this.entry.dataRange }
                         : prev.dataRange !== undefined
                             ? { dataRange: prev.dataRange }
                             : {}),
                     isSeriesInRows: this.entry.isSeriesInRows,
-                    ...(prev.formatCode !== undefined ? { formatCode: prev.formatCode } : {}),
+                    ...opt(prev.formatCode !== undefined, () => ({ formatCode: prev.formatCode })),
                     ...(prev.categories !== undefined
                         ? { categories: prev.categories.map((level: ReadonlyArray<string>) => [...level]) }
                         : {}),
                     ...(prev.categoryNames !== undefined
                         ? { categoryNames: [...prev.categoryNames] }
                         : {}),
-                    ...(prev.valuePoints !== undefined ? { valuePoints: [...prev.valuePoints] } : {}),
-                    ...(prev.binWidth !== undefined ? { binWidth: prev.binWidth } : {}),
-                    ...(prev.binCount !== undefined ? { binCount: prev.binCount } : {})
+                    ...opt(prev.valuePoints !== undefined, () => ({ valuePoints: [...prev.valuePoints] })),
+                    ...opt(prev.binWidth !== undefined, () => ({ binWidth: prev.binWidth })),
+                    ...opt(prev.binCount !== undefined, () => ({ binCount: prev.binCount }))
                 })
             );
             delete this.entry.grouping;
@@ -2216,6 +3649,7 @@ class ChartHandle implements Chart {
     public set chartTitle(value: string | undefined) {
         if (value === undefined) {
             delete this.entry.chartTitle;
+            this.entry.hasTitle = false;
         } else {
             this.entry.chartTitle = String(value);
             this.entry.hasTitle = true;
@@ -2223,7 +3657,7 @@ class ChartHandle implements Chart {
         this.dirty();
     }
     public get hasTitle(): boolean {
-        return this.entry.hasTitle && this.entry.chartTitle !== undefined;
+        return this.entry.hasTitle;
     }
     public set hasTitle(value: boolean) {
         this.entry.hasTitle = Boolean(value);
@@ -2249,6 +3683,7 @@ class ChartHandle implements Chart {
         }
         const range: string = String(value).trim();
         this.entry.dataRange = range;
+        delete this.entry.dataRangeDerived;
         this.entry.series = deriveSeriesFromDataRange(
             range,
             this.entry.isSeriesInRows,
@@ -2261,7 +3696,7 @@ class ChartHandle implements Chart {
     }
     public set isSeriesInRows(value: boolean) {
         this.entry.isSeriesInRows = Boolean(value);
-        if (this.entry.dataRange !== undefined) {
+        if (this.entry.dataRange !== undefined && this.entry.dataRangeDerived !== true) {
             this.entry.series = deriveSeriesFromDataRange(
                 this.entry.dataRange,
                 this.entry.isSeriesInRows,
@@ -2393,6 +3828,75 @@ class ChartHandle implements Chart {
     public get legend(): ChartLegend {
         return new ChartLegendHandle(this.entry, this.dirty);
     }
+    public get plotAreaLayout(): ChartManualLayout {
+        return new ChartManualLayoutHandle(
+            () => this.entry.plotAreaLayout,
+            (layout: ManualLayoutModel) => { this.entry.plotAreaLayout = layout; },
+            this.dirty
+        );
+    }
+    public get dataTable(): ChartDataTable {
+        const entry: ChartEntry = this.entry;
+        const dirty: () => void = this.dirty;
+        const flag = (key: keyof DataTableModel): boolean =>
+            // eslint-disable-next-line security/detect-object-injection -- key is a library-owned property name
+            entry.dataTable === undefined ? true : entry.dataTable[key];
+        const set = (key: keyof DataTableModel, value: boolean): void => {
+            if (entry.dataTable === undefined) {
+                entry.dataTable = { horzBorder: true, vertBorder: true, outline: true, keys: true };
+            }
+            // eslint-disable-next-line security/detect-object-injection -- key is a library-owned property name
+            entry.dataTable[key] = Boolean(value);
+            dirty();
+        };
+        return {
+            get hasHorizontalBorder(): boolean { return flag('horzBorder'); },
+            set hasHorizontalBorder(value: boolean) { set('horzBorder', value); },
+            get hasVerticalBorder(): boolean { return flag('vertBorder'); },
+            set hasVerticalBorder(value: boolean) { set('vertBorder', value); },
+            get hasBorders(): boolean { return flag('outline'); },
+            set hasBorders(value: boolean) { set('outline', value); },
+            get showSeriesKeys(): boolean { return flag('keys'); },
+            set showSeriesKeys(value: boolean) { set('keys', value); }
+        };
+    }
+    public get gapWidth(): number {
+        return this.entry.gapWidth !== undefined ? this.entry.gapWidth : DEFAULT_GAP_WIDTH;
+    }
+    public set gapWidth(value: number) {
+        this.entry.gapWidth = requireInteger(value, 'gapWidth', 0, 500);
+        this.dirty();
+    }
+    public get overlap(): number {
+        if (this.entry.overlap !== undefined) {return this.entry.overlap; }
+        const grouping: string = this.entry.grouping !== undefined ? this.entry.grouping : plotKindFromType(this.entry.type).barGrouping;
+        return grouping === 'stacked' || grouping === 'percentStacked' ? STACKED_OVERLAP : 0;
+    }
+    public set overlap(value: number) {
+        this.entry.overlap = requireInteger(value, 'overlap', -100, 100);
+        this.dirty();
+    }
+    public get firstSliceAngle(): number {
+        return this.entry.firstSliceAngle !== undefined ? this.entry.firstSliceAngle : 0;
+    }
+    public set firstSliceAngle(value: number) {
+        this.entry.firstSliceAngle = requireInteger(value, 'firstSliceAngle', 0, 360);
+        this.dirty();
+    }
+    public get style(): number {
+        return this.entry.style !== undefined ? this.entry.style : 2;
+    }
+    public set style(value: number) {
+        this.entry.style = requireInteger(value, 'style', 1, 48);
+        this.dirty();
+    }
+    public get holeSize(): number {
+        return this.entry.holeSize !== undefined ? this.entry.holeSize : DEFAULT_DOUGHNUT_HOLE_SIZE;
+    }
+    public set holeSize(value: number) {
+        this.entry.holeSize = requireInteger(value, 'holeSize', 10, 90);
+        this.dirty();
+    }
     public get hasDataTable(): boolean {
         return this.entry.hasDataTable;
     }
@@ -2406,6 +3910,7 @@ class ChartHandle implements Chart {
     }
     public set hasHighLowLines(value: boolean) {
         // Explicitly store false; undefined means true (default)
+        if (!isStockChartType(this.entry.type)) {return; }
         this.entry.hasHighLowLines = Boolean(value) ? undefined : false;
         this.dirty();
     }
@@ -2444,9 +3949,42 @@ class ChartHandle implements Chart {
         }
         return new ChartAxisHandle(this.entry.secondaryValueAxis, this.dirty);
     }
+    /**
+     * Host-only: true when the first series reads its categories through a `c:strRef`
+     * (parsed from the file; reference categories set through the API count as string refs).
+     */
+    public get isStringRef(): boolean {
+        const first: SeriesModel | undefined = this.entry.series[0];
+        return first !== undefined && first.categoryLabels !== undefined &&
+            first.categoryLiterals === undefined && first.categoryIsNumRef !== true;
+    }
+    /** Host-only: target of an external data source, when the chart has one. */
+    public get externalDataPath(): string | undefined {
+        const ds: ChartDataSource = this.entry.dataSource;
+        return ds.kind === 'external' ? ds.target : undefined;
+    }
+    /** Host-only: one entry per series: its category formula or literal categories. */
+    public get categories(): ReadonlyArray<string | ReadonlyArray<string | number> | undefined> {
+        return this.entry.series.map((s: SeriesModel) =>
+            s.categoryLiterals !== undefined ? s.categoryLiterals.slice() : s.categoryLabels);
+    }
+    /**
+     * Host-only: `RRGGBB` of a theme colour slot (0-11), as SpreadsheetML numbers them. Uses
+     * the workbook theme when the chart sits on a worksheet; detached charts get the Office
+     * default scheme.
+     */
+    public getThemeColor(index: number): string | undefined {
+        if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index > 11) {
+            throw new InvalidChartError('theme colour index must be an integer from 0 to 11');
+        }
+        const fromWorkbook: string | undefined = this.themeColor === undefined ? undefined : this.themeColor(index);
+        const raw: string | undefined = fromWorkbook !== undefined ? fromWorkbook
+            : resolveColorToRgb({ theme: index }, { theme: defaultThemeColorScheme() });
+        return raw === undefined ? undefined : raw.replace(/^#/, '');
+    }
     public get series(): ReadonlyArray<ChartSeries> {
         return this.entry.series.map(
-            (s: SeriesModel) => new ChartSeriesHandle(ensureSeriesFormat(s), this.dirty, () => this.placementOf(s))
+            (s: SeriesModel) => new ChartSeriesHandle(ensureSeriesFormat(s), this.dirty, () => this.placementOf(s), this)
         );
     }
     private placementOf(model: SeriesModel): SeriesPlacement {
@@ -2458,19 +3996,19 @@ class ChartHandle implements Chart {
         const typeDefaults: PlotKind = plotKindFromType(this.entry.type);
         const model: SeriesModel = ensureSeriesFormat({
             values: '',
-            ...(title !== undefined ? { title: String(title) } : {}),
+            ...opt(title !== undefined, () => ({ title: String(title) })),
             // Match create-time defaults so empty+addSeries charts reflect the same
             // public series flags serialize would emit for this chart type.
             ...(typeDefaults.explosion !== undefined && typeDefaults.explosion > 0
                 ? { explodePercent: typeDefaults.explosion }
                 : {}),
-            ...(this.entry.type === ChartType.Bubble3D ? { bubbleSize3D: true } : {}),
+            ...opt(this.entry.type === ChartType.Bubble3D, () => ({ bubbleSize3D: true })),
             serieFormat: DEFAULT_FRAME(),
             dataLabels: DEFAULT_DATA_LABELS()
         });
         this.entry.series.push(model);
         this.dirty();
-        return new ChartSeriesHandle(model, this.dirty, () => this.placementOf(model));
+        return new ChartSeriesHandle(model, this.dirty, () => this.placementOf(model), this);
     }
     public removeSeries(target: ChartSeries | number): void {
         let index: number;
@@ -2504,17 +4042,18 @@ class ChartHandle implements Chart {
             colOffEmu: this.entry.colOffEmu,
             rowOffEmu: this.entry.rowOffEmu,
             series: this.entry.series.map((s: SeriesModel) => cloneSeriesModel(ensureSeriesFormat(s))),
-            ...(this.entry.view3D !== undefined ? { view3D: { ...this.entry.view3D } } : {}),
+            ...opt(this.entry.view3D !== undefined, () => ({ view3D: { ...this.entry.view3D } })),
             dataSource: { ...this.entry.dataSource } as ChartDataSource,
             chartTitleArea: cloneTextArea(this.entry.chartTitleArea),
             chartArea: cloneFrame(this.entry.chartArea),
             plotArea: cloneFrame(this.entry.plotArea),
             legendTextArea: cloneTextArea(this.entry.legendTextArea),
             legendFrame: cloneFrame(this.entry.legendFrame),
+            ...opt(hasManualLayout(this.entry.legendLayout), () => ({ legendLayout: { ...this.entry.legendLayout } })),
+            ...opt(this.entry.legendOverlay !== undefined, () => ({ legendOverlay: this.entry.legendOverlay })),
+            ...opt(hasManualLayout(this.entry.plotAreaLayout), () => ({ plotAreaLayout: { ...this.entry.plotAreaLayout } })),
             hasDataTable: this.entry.hasDataTable,
-            ...(this.entry.highLowLinesFormat !== undefined
-                ? { highLowLinesFormat: cloneLine(this.entry.highLowLinesFormat) }
-                : {}),
+            ...cloneChartExtras(this.entry),
             categoryAxis: cloneAxis(ensureAxisFormat(this.entry.categoryAxis)),
             valueAxis: cloneAxis(ensureAxisFormat(this.entry.valueAxis)),
             ...(this.entry.secondaryCategoryAxis !== undefined
@@ -2527,18 +4066,55 @@ class ChartHandle implements Chart {
                 ? { engine: 'chartex', chartEx: cloneChartEx(this.entry.chartEx) }
                 : {})
         };
-        return new ChartHandle(copy, this.dirty, this.sheetName, this.metrics);
+        return new ChartHandle(copy, this.dirty, this.sheetName, this.metrics, this.themeColor);
     }
 }
 class ChartSeriesHandle implements ChartSeries {
     private readonly model: SeriesModel;
     private readonly dirty: () => void;
     private readonly placement: (() => SeriesPlacement) | undefined;
+    private readonly owner: ChartHandle | undefined;
 
-    public constructor(model: SeriesModel, dirty: () => void, placement?: () => SeriesPlacement) {
+    public constructor(model: SeriesModel, dirty: () => void, placement?: () => SeriesPlacement, owner?: ChartHandle) {
         this.model = model;
         this.dirty = dirty;
         this.placement = placement;
+        this.owner = owner;
+    }
+    /** Host-only: the chart that owns this series. */
+    public get parentChart(): Chart | undefined {
+        return this.owner;
+    }
+    /**
+     * Host-only: zero-based position of the series in its chart (the `c:order` it is written
+     * with). Setting it moves the series; values past the end clamp to the last position.
+     */
+    public get number(): number {
+        return this.owner === undefined ? -1 : this.owner.entry.series.indexOf(this.model);
+    }
+    public set number(value: number) {
+        if (this.owner === undefined) {return; }
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+            throw new InvalidChartError('series number must be a non-negative integer');
+        }
+        const list: SeriesModel[] = this.owner.entry.series;
+        const from: number = list.indexOf(this.model);
+        if (from < 0) {return; }
+        list.splice(from, 1);
+        list.splice(Math.min(value, list.length), 0, this.model);
+        this.dirty();
+    }
+    /** Host-only: typed-in values (alias of {@link valueLiterals}, read-only). */
+    public get enteredDirectlyValues(): ReadonlyArray<number> | undefined {
+        return this.valueLiterals;
+    }
+    /** Host-only: typed-in bubble sizes (alias of {@link bubbleSizeLiterals}, read-only). */
+    public get enteredDirectlyBubbles(): ReadonlyArray<number> | undefined {
+        return this.bubbleSizeLiterals;
+    }
+    /** Host-only: typed-in category labels (alias of {@link categoryLiterals}, read-only). */
+    public get enteredDirectlyCategoryLabels(): ReadonlyArray<string | number> | undefined {
+        return this.categoryLiterals;
     }
     public isModel(model: SeriesModel): boolean {
         return this.model === model;
@@ -2547,6 +4123,7 @@ class ChartSeriesHandle implements ChartSeries {
         return this.model.title;
     }
     public set title(value: string | undefined) {
+        delete this.model.titleFormula;
         if (value === undefined) {delete this.model.title; }
         else {this.model.title = String(value); }
         this.dirty();
@@ -2556,7 +4133,58 @@ class ChartSeriesHandle implements ChartSeries {
     }
     public set categoryLabels(value: string | undefined) {
         if (value === undefined || String(value).length === 0) {delete this.model.categoryLabels; }
-        else {this.model.categoryLabels = String(value); }
+        else {
+            this.model.categoryLabels = String(value);
+        delete this.model.categoryIsNumRef;
+            delete this.model.categoryLiterals;
+        }
+        this.dirty();
+    }
+    public get categoryLiterals(): ReadonlyArray<string | number> | undefined {
+        return this.model.categoryLiterals === undefined ? undefined : this.model.categoryLiterals.slice();
+    }
+    public set categoryLiterals(value: ReadonlyArray<string | number> | undefined) {
+        if (value === undefined || value.length === 0) {
+            delete this.model.categoryLiterals;
+        } else {
+            if (!Array.isArray(value) || !value.every(
+                (v: string | number) => typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))
+            )) {
+                throw new InvalidChartError('categoryLiterals must be an array of strings or finite numbers');
+            }
+            this.model.categoryLiterals = value.slice();
+            delete this.model.categoryLabels;
+        }
+        this.dirty();
+    }
+    public get valueLiterals(): ReadonlyArray<number> | undefined {
+        return this.model.valueLiterals === undefined ? undefined : this.model.valueLiterals.slice();
+    }
+    public set valueLiterals(value: ReadonlyArray<number> | undefined) {
+        if (value === undefined || value.length === 0) {
+            delete this.model.valueLiterals;
+        } else {
+            if (!Array.isArray(value) || !value.every((v: number) => typeof v === 'number' && Number.isFinite(v))) {
+                throw new InvalidChartError('valueLiterals must be an array of finite numbers');
+            }
+            this.model.valueLiterals = value.slice();
+            this.model.values = '';
+        }
+        this.dirty();
+    }
+    public get bubbleSizeLiterals(): ReadonlyArray<number> | undefined {
+        return this.model.bubbleSizeLiterals === undefined ? undefined : this.model.bubbleSizeLiterals.slice();
+    }
+    public set bubbleSizeLiterals(value: ReadonlyArray<number> | undefined) {
+        if (value === undefined || value.length === 0) {
+            delete this.model.bubbleSizeLiterals;
+        } else {
+            if (!Array.isArray(value) || !value.every((v: number) => typeof v === 'number' && Number.isFinite(v))) {
+                throw new InvalidChartError('bubbleSizeLiterals must be an array of finite numbers');
+            }
+            this.model.bubbleSizeLiterals = value.slice();
+            delete this.model.bubbleSizes;
+        }
         this.dirty();
     }
     public get values(): string {
@@ -2567,6 +4195,7 @@ class ChartSeriesHandle implements ChartSeries {
             throw new InvalidChartError('series values must be a non-empty formula reference');
         }
         this.model.values = value;
+        delete this.model.valueLiterals;
         this.dirty();
     }
     public get bubbleSizes(): string | undefined {
@@ -2582,6 +4211,49 @@ class ChartSeriesHandle implements ChartSeries {
                 );
             }
             this.model.bubbleSizes = value;
+        }
+        delete this.model.bubbleSizeLiterals;
+        this.dirty();
+    }
+    public get cachedCategories(): string[] | undefined {
+        return this.model.cachedCategories === undefined ? undefined : this.model.cachedCategories.slice();
+    }
+    public set cachedCategories(value: string[] | undefined) {
+        if (value === undefined) {
+            delete this.model.cachedCategories;
+        } else {
+            if (!Array.isArray(value) || value.some((v: string) => typeof v !== 'string')) {
+                throw new InvalidChartError('cachedCategories must be an array of strings when set');
+            }
+            this.model.cachedCategories = value.slice();
+        }
+        this.dirty();
+    }
+    public get cachedValues(): number[] | undefined {
+        return this.model.cachedValues === undefined ? undefined : this.model.cachedValues.slice();
+    }
+    public set cachedValues(value: number[] | undefined) {
+        if (value === undefined) {
+            delete this.model.cachedValues;
+        } else {
+            if (!Array.isArray(value) || value.some((v: number) => typeof v !== 'number' || !isFinite(v))) {
+                throw new InvalidChartError('cachedValues must be an array of finite numbers when set');
+            }
+            this.model.cachedValues = value.slice();
+        }
+        this.dirty();
+    }
+    public get cachedBubbleSizes(): number[] | undefined {
+        return this.model.cachedBubbleSizes === undefined ? undefined : this.model.cachedBubbleSizes.slice();
+    }
+    public set cachedBubbleSizes(value: number[] | undefined) {
+        if (value === undefined) {
+            delete this.model.cachedBubbleSizes;
+        } else {
+            if (!Array.isArray(value) || value.some((v: number) => typeof v !== 'number' || !isFinite(v))) {
+                throw new InvalidChartError('cachedBubbleSizes must be an array of finite numbers when set');
+            }
+            this.model.cachedBubbleSizes = value.slice();
         }
         this.dirty();
     }
@@ -2630,6 +4302,85 @@ class ChartSeriesHandle implements ChartSeries {
     }
     public set usePrimaryAxis(value: boolean) {
         this.model.usePrimaryAxis = Boolean(value);
+        this.dirty();
+    }
+    public get marker(): ChartMarker {
+        const model: SeriesModel = this.model;
+        const dirty: () => void = this.dirty;
+        const defaults = (): { style: string; size: number } =>
+            defaultMarker(this.placement === undefined ? undefined : this.placement().type);
+        const edit = (): MarkerModel => {
+            if (model.marker === undefined) {model.marker = {}; }
+            return model.marker;
+        };
+        return {
+            get style(): MarkerStyleValue {
+                return model.marker !== undefined && model.marker.style !== undefined ? model.marker.style : defaults().style;
+            },
+            set style(value: MarkerStyleValue) {
+                if (!MARKER_STYLES.has(value)) {
+                    throw new InvalidChartError(`Invalid marker style "${String(value)}"`);
+                }
+                edit().style = value;
+                dirty();
+            },
+            get size(): number {
+                return model.marker !== undefined && model.marker.size !== undefined ? model.marker.size : defaults().size;
+            },
+            set size(value: number) {
+                edit().size = requireInteger(value, 'marker size', 2, 72);
+                dirty();
+            },
+            get backgroundColor(): string | undefined {
+                return model.marker === undefined ? undefined : model.marker.backgroundColor;
+            },
+            set backgroundColor(value: string | undefined) {
+                setMarkerColor(edit(), 'backgroundColor', value);
+                dirty();
+            },
+            get foregroundColor(): string | undefined {
+                return model.marker === undefined ? undefined : model.marker.foregroundColor;
+            },
+            set foregroundColor(value: string | undefined) {
+                setMarkerColor(edit(), 'foregroundColor', value);
+                dirty();
+            }
+        };
+    }
+    public get dataPoints(): ChartDataPoints {
+        return new ChartDataPointsHandle(this.model, this.dirty, this);
+    }
+    public get trendlines(): ChartTrendlines {
+        return new ChartTrendlinesHandle(this.model, this.dirty, this);
+    }
+    public get errorBars(): ChartErrorBars | undefined {
+        return this.model.errorBars === undefined ? undefined : new ChartErrorBarsHandle('y', this.model.errorBars, this.dirty);
+    }
+    public get xErrorBars(): ChartErrorBars | undefined {
+        return this.model.xErrorBars === undefined ? undefined : new ChartErrorBarsHandle('x', this.model.xErrorBars, this.dirty);
+    }
+    public addErrorBars(direction: 'x' | 'y' = 'y'): ChartErrorBars {
+        if (direction !== 'x' && direction !== 'y') {
+            throw new InvalidChartError(`Invalid error bar direction "${String(direction)}"; expected x|y`);
+        }
+        const family: PlotKind['family'] = plotKindFromType(
+            this.placement === undefined ? ChartType.ColumnClustered : this.placement().type
+        ).family;
+        if (direction === 'x' && family !== 'scatter' && family !== 'bubble') {
+            throw new InvalidChartError('X error bars are only available on scatter and bubble series');
+        }
+        const key: 'errorBars' | 'xErrorBars' = direction === 'x' ? 'xErrorBars' : 'errorBars';
+        if (this.model[key] === undefined) {
+            this.model[key] = { include: 'both', valueType: 'fixedVal', endStyle: 'cap', value: 1 };
+            this.dirty();
+        }
+        return new ChartErrorBarsHandle(direction, this.model[key], this.dirty);
+    }
+    public removeErrorBars(direction: 'x' | 'y' = 'y'): void {
+        if (direction !== 'x' && direction !== 'y') {
+            throw new InvalidChartError(`Invalid error bar direction "${String(direction)}"; expected x|y`);
+        }
+        delete this.model[direction === 'x' ? 'xErrorBars' : 'errorBars'];
         this.dirty();
     }
     public get serieFormat(): ChartSerieFormat {
@@ -2683,6 +4434,13 @@ class ChartAxisHandle implements ChartAxis {
     public get numberFormat(): string | undefined {
         return this.model.numberFormat;
     }
+    public get sourceLinked(): boolean {
+        return this.model.sourceLinked === true;
+    }
+    public set sourceLinked(value: boolean) {
+        this.model.sourceLinked = Boolean(value);
+        this.dirty();
+    }
     public set numberFormat(value: string | undefined) {
         if (value === undefined || String(value).length === 0) {delete this.model.numberFormat; }
         else {this.model.numberFormat = String(value); }
@@ -2699,6 +4457,22 @@ class ChartAxisHandle implements ChartAxis {
             }
             this.model.minimumValue = value;
         }
+        this.dirty();
+    }
+    public get isAutoMinimum(): boolean {
+        return this.model.minimumValue === undefined;
+    }
+    public set isAutoMinimum(value: boolean) {
+        if (value) {delete this.model.minimumValue; }
+        else if (this.model.minimumValue === undefined) {this.model.minimumValue = 0; }
+        this.dirty();
+    }
+    public get isAutoMaximum(): boolean {
+        return this.model.maximumValue === undefined;
+    }
+    public set isAutoMaximum(value: boolean) {
+        if (value) {delete this.model.maximumValue; }
+        else if (this.model.maximumValue === undefined) {this.model.maximumValue = 0; }
         this.dirty();
     }
     public get maximumValue(): number | undefined {
@@ -2728,11 +4502,81 @@ class ChartAxisHandle implements ChartAxis {
         this.model.minorTickMark = resolveTickMark(value, TickMarkType.None);
         this.dirty();
     }
+    public get majorUnit(): number | undefined {
+        return this.model.majorUnit;
+    }
+    public set majorUnit(value: number | undefined) {
+        if (value === undefined) {
+            delete this.model.majorUnit;
+        } else {
+            if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+                throw new InvalidChartError('majorUnit must be a finite number greater than 0');
+            }
+            this.model.majorUnit = value;
+        }
+        this.dirty();
+    }
+    public get isAutoMajor(): boolean {
+        return this.model.majorUnit === undefined;
+    }
+    public set isAutoMajor(value: boolean) {
+        if (Boolean(value)) {delete this.model.majorUnit; }
+        this.dirty();
+    }
+    public get minorUnit(): number | undefined {
+        return this.model.minorUnit;
+    }
+    public set minorUnit(value: number | undefined) {
+        if (value === undefined) {
+            delete this.model.minorUnit;
+        } else {
+            if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+                throw new InvalidChartError('minorUnit must be a finite number greater than 0');
+            }
+            this.model.minorUnit = value;
+        }
+        this.dirty();
+    }
+    public get isAutoMinor(): boolean {
+        return this.model.minorUnit === undefined;
+    }
+    public set isAutoMinor(value: boolean) {
+        if (Boolean(value)) {delete this.model.minorUnit; }
+        this.dirty();
+    }
+    public get categoryType(): CategoryAxisTypeValue {
+        return this.model.categoryType !== undefined ? this.model.categoryType : CategoryAxisType.Automatic;
+    }
+    public set categoryType(value: CategoryAxisTypeValue) {
+        if (!CATEGORY_AXIS_TYPES.has(value)) {
+            throw new InvalidChartError(
+                `Invalid category axis type "${String(value)}"; expected automatic|text|date`
+            );
+        }
+        this.model.categoryType = value;
+        this.dirty();
+    }
+    public get tickLabelPosition(): TickLabelPositionValue {
+        return this.model.tickLabelPosition;
+    }
+    public set tickLabelPosition(value: TickLabelPositionValue) {
+        if (!TICK_LABEL_POSITIONS.has(value)) {
+            throw new InvalidChartError(
+                `Invalid tick label position "${String(value)}"; expected none|nextTo|high|low`
+            );
+        }
+        this.model.tickLabelPosition = value;
+        this.dirty();
+    }
     public get line(): ChartLineFormat {
         return new ChartLineFormatHandle(this.model.line, this.dirty);
     }
     public get titleArea(): ChartTextArea {
         return new ChartTextAreaHandle(this.model.titleArea, this.dirty);
+    }
+    public get tickLabelTextArea(): ChartTextArea {
+        if (this.model.tickLabelTextArea === undefined) {this.model.tickLabelTextArea = DEFAULT_TEXT_AREA(); }
+        return new ChartTextAreaHandle(this.model.tickLabelTextArea, this.dirty);
     }
 }
 
@@ -2752,12 +4596,42 @@ class ChartLegendHandle implements ChartLegend {
         this.entry.hasLegend = true;
         this.dirty();
     }
+    public get includeInLayout(): boolean {
+        return this.entry.legendOverlay !== true;
+    }
+    public set includeInLayout(value: boolean) {
+        this.entry.legendOverlay = !Boolean(value);
+        this.entry.hasLegend = true;
+        this.dirty();
+    }
     public get textArea(): ChartTextArea {
         return new ChartTextAreaHandle(this.entry.legendTextArea, this.dirty);
+    }
+    public get layout(): ChartManualLayout {
+        return new ChartManualLayoutHandle(
+            () => this.entry.legendLayout,
+            (layout: ManualLayoutModel) => { this.entry.legendLayout = layout; },
+            this.dirty
+        );
     }
     public get frameFormat(): ChartFrameFormat {
         return new ChartFrameFormatHandle(this.entry.legendFrame, this.dirty);
     }
+}
+
+function setColorMod(
+    model: ColorTransformModel, key: 'lumMod' | 'lumOff' | 'tint' | 'shade',
+    value: number | undefined, cap100: boolean, dirty: () => void
+): void {
+    if (value === undefined) {delete model[key]; }
+    else {
+        const n: number = Number(value);
+        if (!Number.isFinite(n) || n < 0 || (cap100 && n > 100)) {
+            throw new InvalidChartError(`${key} must be a number ${cap100 ? 'between 0 and 100' : '0 or more'}`);
+        }
+        model[key] = n;
+    }
+    dirty();
 }
 
 class ChartFillHandle implements ChartFill {
@@ -2772,10 +4646,43 @@ class ChartFillHandle implements ChartFill {
         return this.model.type;
     }
     public set type(value: ChartFillTypeValue) {
-        if (value !== ChartFillType.Solid && value !== ChartFillType.None) {
+        if (value !== ChartFillType.Solid && value !== ChartFillType.None && value !== ChartFillType.Pattern) {
             throw new InvalidChartError(`Unknown chart fill type "${String(value)}"`);
         }
         this.model.type = value;
+        this.dirty();
+    }
+    public get backColor(): string | undefined {
+        return this.model.backColor;
+    }
+    public set backColor(value: string | undefined) {
+        if (value === undefined) {delete this.model.backColor; }
+        else {
+            const color: string = normalizeChartColor(value);
+            if (color === undefined) {
+                throw new InvalidChartError('backColor must be RRGGBB or #RRGGBB');
+            }
+            this.model.backColor = color;
+        }
+        this.dirty();
+    }
+    public get pattern(): ChartPatternValue | undefined {
+        return this.model.pattern;
+    }
+    public set pattern(value: ChartPatternValue | undefined) {
+        if (value === undefined) {
+            delete this.model.pattern;
+            if (this.model.type === ChartFillType.Pattern) {this.model.type = ChartFillType.Solid; }
+        } else {
+            const known: boolean = Object.keys(ChartPattern).some(
+                (k: string) => (ChartPattern as { [key: string]: string })[k] === value
+            );
+            if (!known) {
+                throw new InvalidChartError(`Unknown chart pattern "${String(value)}"`);
+            }
+            this.model.pattern = value;
+            this.model.type = ChartFillType.Pattern;
+        }
         this.dirty();
     }
     public get foreColor(): string | undefined {
@@ -2789,10 +4696,30 @@ class ChartFillHandle implements ChartFill {
                 throw new InvalidChartError('foreColor must be RRGGBB or #RRGGBB');
             }
             this.model.foreColor = color;
+            delete this.model.schemeColor;
+            if (this.model.type !== ChartFillType.Pattern) {this.model.type = ChartFillType.Solid; }
+        }
+        this.dirty();
+    }
+    public get schemeColor(): string | undefined { return this.model.schemeColor; }
+    public set schemeColor(value: string | undefined) {
+        if (value === undefined) {delete this.model.schemeColor; }
+        else {
+            if (!SCHEME_COLORS.has(value)) {throw new InvalidChartError(`Unknown scheme color "${String(value)}"`); }
+            this.model.schemeColor = value;
+            delete this.model.foreColor;
             this.model.type = ChartFillType.Solid;
         }
         this.dirty();
     }
+    public get lumMod(): number | undefined { return this.model.lumMod; }
+    public set lumMod(value: number | undefined) { setColorMod(this.model, 'lumMod', value, false, this.dirty); }
+    public get lumOff(): number | undefined { return this.model.lumOff; }
+    public set lumOff(value: number | undefined) { setColorMod(this.model, 'lumOff', value, false, this.dirty); }
+    public get tint(): number | undefined { return this.model.tint; }
+    public set tint(value: number | undefined) { setColorMod(this.model, 'tint', value, true, this.dirty); }
+    public get shade(): number | undefined { return this.model.shade; }
+    public set shade(value: number | undefined) { setColorMod(this.model, 'shade', value, true, this.dirty); }
     public get transparency(): number | undefined {
         return this.model.transparency;
     }
@@ -2828,9 +4755,39 @@ class ChartLineFormatHandle implements ChartLineFormat {
                 throw new InvalidChartError('line color must be RRGGBB or #RRGGBB');
             }
             this.model.color = color;
+            delete this.model.schemeColor;
         }
         this.dirty();
     }
+    public get dashStyle(): ChartLineDashStyleValue | undefined {
+        return this.model.dashStyle as ChartLineDashStyleValue | undefined;
+    }
+    public set dashStyle(value: ChartLineDashStyleValue | undefined) {
+        if (value === undefined) {delete this.model.dashStyle; }
+        else {
+            if (!LINE_DASH_STYLES.has(value)) {throw new InvalidChartError(`Unknown line dash style "${String(value)}"`); }
+            this.model.dashStyle = value;
+        }
+        this.dirty();
+    }
+    public get schemeColor(): string | undefined { return this.model.schemeColor; }
+    public set schemeColor(value: string | undefined) {
+        if (value === undefined) {delete this.model.schemeColor; }
+        else {
+            if (!SCHEME_COLORS.has(value)) {throw new InvalidChartError(`Unknown scheme color "${String(value)}"`); }
+            this.model.schemeColor = value;
+            delete this.model.color;
+        }
+        this.dirty();
+    }
+    public get lumMod(): number | undefined { return this.model.lumMod; }
+    public set lumMod(value: number | undefined) { setColorMod(this.model, 'lumMod', value, false, this.dirty); }
+    public get lumOff(): number | undefined { return this.model.lumOff; }
+    public set lumOff(value: number | undefined) { setColorMod(this.model, 'lumOff', value, false, this.dirty); }
+    public get tint(): number | undefined { return this.model.tint; }
+    public set tint(value: number | undefined) { setColorMod(this.model, 'tint', value, true, this.dirty); }
+    public get shade(): number | undefined { return this.model.shade; }
+    public set shade(value: number | undefined) { setColorMod(this.model, 'shade', value, true, this.dirty); }
     public get weightPt(): number | undefined {
         return this.model.weightPt;
     }
@@ -2854,6 +4811,13 @@ class ChartTextAreaHandle implements ChartTextArea {
     public constructor(model: TextAreaModel, dirty: () => void) {
         this.model = model;
         this.dirty = dirty;
+    }
+    public get layout(): ChartManualLayout {
+        return new ChartManualLayoutHandle(
+            () => this.model.layout,
+            (layout: ManualLayoutModel) => { this.model.layout = layout; },
+            this.dirty
+        );
     }
     public get fontName(): string | undefined {
         return this.model.fontName;
@@ -2975,6 +4939,27 @@ class ChartDataLabelsHandle implements ChartDataLabels {
         this.model.isPercentage = Boolean(value);
         this.dirty();
     }
+    public get showLegendKey(): boolean {
+        return this.model.showLegendKey === true;
+    }
+    public set showLegendKey(value: boolean) {
+        this.model.showLegendKey = Boolean(value);
+        this.dirty();
+    }
+    public get showBubbleSize(): boolean {
+        return this.model.showBubbleSize === true;
+    }
+    public set showBubbleSize(value: boolean) {
+        this.model.showBubbleSize = Boolean(value);
+        this.dirty();
+    }
+    public get showLeaderLines(): boolean {
+        return this.model.showLeaderLines === true;
+    }
+    public set showLeaderLines(value: boolean) {
+        this.model.showLeaderLines = Boolean(value);
+        this.dirty();
+    }
     public get position(): DataLabelPositionValue | undefined {
         return this.model.position;
     }
@@ -2988,9 +4973,114 @@ class ChartDataLabelsHandle implements ChartDataLabels {
     }
 }
 
+const LAYOUT_TARGETS: Set<string> = new Set<string>([ChartLayoutTarget.Inner, ChartLayoutTarget.Outer]);
+const LAYOUT_MODES: Set<string> = new Set<string>([ChartLayoutMode.Edge, ChartLayoutMode.Factor]);
+
+class ChartManualLayoutHandle implements ChartManualLayout {
+    private readonly read: () => ManualLayoutModel | undefined;
+    private readonly write: (layout: ManualLayoutModel) => void;
+    private readonly dirty: () => void;
+
+    public constructor(
+        read: () => ManualLayoutModel | undefined,
+        write: (layout: ManualLayoutModel) => void,
+        dirty: () => void
+    ) {
+        this.read = read;
+        this.write = write;
+        this.dirty = dirty;
+    }
+    private get(key: keyof ManualLayoutModel): string | number | undefined {
+        const model: ManualLayoutModel | undefined = this.read();
+        // eslint-disable-next-line security/detect-object-injection -- key is a library-owned property name
+        return model === undefined ? undefined : model[key];
+    }
+    private set(key: keyof ManualLayoutModel, value: string | number | undefined): void {
+        const model: ManualLayoutModel = this.read() !== undefined ? this.read() : {};
+        if (value === undefined) {
+            // eslint-disable-next-line security/detect-object-injection -- key is a library-owned property name
+            delete model[key];
+        } else {
+            // eslint-disable-next-line security/detect-object-injection -- key is a library-owned property name
+            (model as { [k: string]: string | number })[key] = value;
+        }
+        this.write(model);
+        this.dirty();
+    }
+    private setNumber(key: keyof ManualLayoutModel, value: number | undefined): void {
+        if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value))) {
+            throw new InvalidChartError(`Layout ${key} must be a finite number`);
+        }
+        this.set(key, value);
+    }
+    private setMode(key: keyof ManualLayoutModel, value: string | undefined): void {
+        if (value !== undefined && !LAYOUT_MODES.has(value)) {
+            throw new InvalidChartError(`Invalid layout mode "${String(value)}"; expected edge|factor`);
+        }
+        this.set(key, value);
+    }
+    public get layoutTarget(): ChartLayoutTargetValue | undefined {
+        return this.get('layoutTarget') as string | undefined;
+    }
+    public set layoutTarget(value: ChartLayoutTargetValue | undefined) {
+        if (value !== undefined && !LAYOUT_TARGETS.has(value)) {
+            throw new InvalidChartError(`Invalid layout target "${String(value)}"; expected inner|outer`);
+        }
+        this.set('layoutTarget', value);
+    }
+    public get xPositionMode(): ChartLayoutModeValue | undefined {
+        return this.get('xMode') as string | undefined;
+    }
+    public set xPositionMode(value: ChartLayoutModeValue | undefined) {
+        this.setMode('xMode', value);
+    }
+    public get yPositionMode(): ChartLayoutModeValue | undefined {
+        return this.get('yMode') as string | undefined;
+    }
+    public set yPositionMode(value: ChartLayoutModeValue | undefined) {
+        this.setMode('yMode', value);
+    }
+    public get widthMode(): ChartLayoutModeValue | undefined {
+        return this.get('wMode') as string | undefined;
+    }
+    public set widthMode(value: ChartLayoutModeValue | undefined) {
+        this.setMode('wMode', value);
+    }
+    public get heightMode(): ChartLayoutModeValue | undefined {
+        return this.get('hMode') as string | undefined;
+    }
+    public set heightMode(value: ChartLayoutModeValue | undefined) {
+        this.setMode('hMode', value);
+    }
+    public get xPosition(): number | undefined {
+        return this.get('x') as number | undefined;
+    }
+    public set xPosition(value: number | undefined) {
+        this.setNumber('x', value);
+    }
+    public get yPosition(): number | undefined {
+        return this.get('y') as number | undefined;
+    }
+    public set yPosition(value: number | undefined) {
+        this.setNumber('y', value);
+    }
+    public get width(): number | undefined {
+        return this.get('w') as number | undefined;
+    }
+    public set width(value: number | undefined) {
+        this.setNumber('w', value);
+    }
+    public get height(): number | undefined {
+        return this.get('h') as number | undefined;
+    }
+    public set height(value: number | undefined) {
+        this.setNumber('h', value);
+    }
+}
+
 // --- chartSpace serialize / parse (host-agnostic) ---
 
-interface ParsedChartSpace {
+interface ParsedChartSpace extends ChartExtrasModel {
     type: ChartType;
     name?: string;
     chartTitle?: string;
@@ -3009,6 +5099,9 @@ interface ParsedChartSpace {
     legendPosition: LegendPositionValue;
     legendTextArea: TextAreaModel;
     legendFrame: FrameModel;
+    legendLayout?: ManualLayoutModel;
+    legendOverlay?: boolean;
+    plotAreaLayout?: ManualLayoutModel;
     hasDataTable: boolean;
     categoryAxis: AxisModel;
     valueAxis: AxisModel;
@@ -3217,7 +5310,7 @@ function buildClassicOfficeChartEntry(
         const categoryLabels: string = firstCategoryLabelFormula(options.categoryLabels);
         series = [
             {
-                ...(categoryLabels !== undefined ? { categoryLabels } : {}),
+                ...opt(categoryLabels !== undefined, () => ({ categoryLabels })),
                 values,
                 serieFormat: DEFAULT_FRAME(),
                 dataLabels: DEFAULT_DATA_LABELS()
@@ -3258,10 +5351,10 @@ function buildClassicOfficeChartEntry(
         chartTitleArea: DEFAULT_TEXT_AREA(),
         chartArea: DEFAULT_FRAME(),
         plotArea: DEFAULT_FRAME(),
-        ...(dataRange !== undefined && dataRange.length > 0 ? { dataRange } : {}),
+        ...opt(dataRange !== undefined && dataRange.length > 0, () => ({ dataRange })),
         isSeriesInRows,
-        ...(grouping !== undefined ? { grouping } : {}),
-        ...(scatterStyle !== undefined ? { scatterStyle } : {}),
+        ...opt(grouping !== undefined, () => ({ grouping })),
+        ...opt(scatterStyle !== undefined, () => ({ scatterStyle })),
         dataSource: { kind: 'none' },
         series,
         row: options.row,
@@ -3396,16 +5489,16 @@ export function parseOfficeChart(
         type: parsed.type,
         engine: 'classic',
         name,
-        ...(parsed.chartTitle !== undefined ? { chartTitle: parsed.chartTitle } : {}),
+        ...opt(parsed.chartTitle !== undefined, () => ({ chartTitle: parsed.chartTitle })),
         hasTitle: parsed.hasTitle,
         chartTitleArea: cloneTextArea(parsed.chartTitleArea),
         chartArea: cloneFrame(parsed.chartArea),
         plotArea: cloneFrame(parsed.plotArea),
-        ...(parsed.dataRange !== undefined ? { dataRange: parsed.dataRange } : {}),
+        ...opt(parsed.dataRange !== undefined, () => ({ dataRange: parsed.dataRange, dataRangeDerived: true })),
         isSeriesInRows: parsed.isSeriesInRows === true,
-        ...(parsed.grouping !== undefined ? { grouping: parsed.grouping } : {}),
-        ...(parsed.scatterStyle !== undefined ? { scatterStyle: parsed.scatterStyle } : {}),
-        ...(parsed.view3D !== undefined ? { view3D: parsed.view3D } : {}),
+        ...opt(parsed.grouping !== undefined, () => ({ grouping: parsed.grouping })),
+        ...opt(parsed.scatterStyle !== undefined, () => ({ scatterStyle: parsed.scatterStyle })),
+        ...opt(parsed.view3D !== undefined, () => ({ view3D: parsed.view3D })),
         dataSource: parsed.dataSource,
         series: parsed.series.map((s: SeriesModel) => cloneSeriesModel(ensureSeriesFormat(s))),
         row: OFFICE_CHART_DUMMY_ROW,
@@ -3418,7 +5511,11 @@ export function parseOfficeChart(
         legendPosition: parsed.legendPosition,
         legendTextArea: cloneTextArea(parsed.legendTextArea),
         legendFrame: cloneFrame(parsed.legendFrame),
+        ...opt(parsed.legendLayout !== undefined, () => ({ legendLayout: { ...parsed.legendLayout } })),
+        ...opt(parsed.legendOverlay !== undefined, () => ({ legendOverlay: parsed.legendOverlay })),
+        ...opt(parsed.plotAreaLayout !== undefined, () => ({ plotAreaLayout: { ...parsed.plotAreaLayout } })),
         hasDataTable: parsed.hasDataTable,
+        ...cloneChartExtras(parsed),
         categoryAxis: cloneAxis(ensureAxisFormat(parsed.categoryAxis)),
         valueAxis: cloneAxis(ensureAxisFormat(parsed.valueAxis)),
         ...(parsed.secondaryCategoryAxis !== undefined
@@ -3523,7 +5620,7 @@ function buildHostChartRelationships(
                 id: dataSource.relationshipId,
                 type: CHART_EXTERNAL_DATA_OLE_REL_TYPE,
                 targetMode: 'External',
-                ...(dataSource.target !== undefined ? { target: dataSource.target } : {})
+                ...opt(dataSource.target !== undefined, () => ({ target: dataSource.target }))
             }
         ];
     }
@@ -3532,7 +5629,7 @@ function buildHostChartRelationships(
         {
             id: dataSource.relationshipId,
             type: CHART_EXTERNAL_DATA_PACKAGE_REL_TYPE,
-            ...(embeddedTarget !== undefined ? { target: embeddedTarget } : {})
+            ...opt(embeddedTarget !== undefined, () => ({ target: embeddedTarget }))
         }
     ];
 }
@@ -3560,6 +5657,9 @@ export function serializeChartSpace(entry: {
     legendPosition?: LegendPositionValue;
     legendTextArea?: TextAreaModel;
     legendFrame?: FrameModel;
+    legendLayout?: ManualLayoutModel;
+    legendOverlay?: boolean;
+    plotAreaLayout?: ManualLayoutModel;
     hasDataTable?: boolean;
     categoryAxis?: AxisModel;
     valueAxis?: AxisModel;
@@ -3567,7 +5667,7 @@ export function serializeChartSpace(entry: {
     secondaryValueAxis?: AxisModel;
     isSeriesInRows?: boolean | undefined;
     hasHighLowLines?: boolean | undefined;
-}): string {
+} & ChartExtrasModel): string {
     const normalized: {
         series: (SeriesModel & { serieFormat: FrameModel; dataLabels: DataLabelsModel })[];
         type: string;
@@ -3588,7 +5688,7 @@ export function serializeChartSpace(entry: {
         categoryAxis?: AxisModel;
         valueAxis?: AxisModel;
         hasHighLowLines?: boolean;
-    } = {
+    } & ChartExtrasModel = {
         ...entry,
         series: entry.series.map((s: SeriesModel) => ensureSeriesFormat({ ...s }))
     };
@@ -3620,12 +5720,14 @@ export function serializeChartSpace(entry: {
         : serializeLegend(
             (entry.legendPosition != null ? entry.legendPosition : LegendPosition.Right),
             entry.legendTextArea,
-            entry.legendFrame
+            entry.legendFrame,
+            entry.legendLayout,
+            entry.legendOverlay
         );
     // CT_PlotArea: dTable is a child of plotArea (after axes), never of CT_Chart.
     const dataTableXml: string =
     entry.hasDataTable === true
-        ? '<c:dTable><c:showHorzBorder val="1"/><c:showVertBorder val="1"/><c:showOutline val="1"/><c:showKeys val="1"/></c:dTable>'
+        ? serializeDataTable(entry.dataTable)
         : '';
     const chartSpaceSpPr: string = serializeSpPr(entry.chartArea);
     const plotAreaSpPr: string = serializeSpPr(entry.plotArea);
@@ -3640,13 +5742,28 @@ export function serializeChartSpace(entry: {
     return (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     `<c:chartSpace xmlns:c="${C_NS}" xmlns:a="${A_NS}" xmlns:r="${R_NS}">` +
-    '<c:roundedCorners val="0"/><c:style val="2"/>' +
+    `<c:roundedCorners val="0"/><c:style val="${entry.style !== undefined ? entry.style : 2}"/>` +
     `<c:chart>${titleXml}${view3DXml}` +
-    `<c:plotArea><c:layout/>${plot}${dataTableXml}${plotAreaSpPr}</c:plotArea>` +
+    `<c:plotArea>${serializeLayout(entry.plotAreaLayout, true)}${plot}${dataTableXml}${plotAreaSpPr}</c:plotArea>` +
     `${legendXml}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>` +
     chartSpaceSpPr +
     external +
     '</c:chartSpace>'
+    );
+}
+
+/**
+ * `c:dTable`; every flag defaults to 1.
+ *
+ * @param {DataTableModel | undefined} table - The table parameter.
+ * @returns {string} - Returns the result.
+ */
+function serializeDataTable(table: DataTableModel | undefined): string {
+    const t: DataTableModel = table !== undefined ? table : { horzBorder: true, vertBorder: true, outline: true, keys: true };
+    const v = (b: boolean): string => (b ? '1' : '0');
+    return (
+        `<c:dTable><c:showHorzBorder val="${v(t.horzBorder)}"/><c:showVertBorder val="${v(t.vertBorder)}"/>` +
+        `<c:showOutline val="${v(t.outline)}"/><c:showKeys val="${v(t.keys)}"/></c:dTable>`
     );
 }
 
@@ -3662,6 +5779,7 @@ function serializeChartTitle(title: string, textArea: TextAreaModel | undefined)
     return (
         '<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr>' +
     `<a:r>${rPr}<a:t>${escapeXml(title)}</a:t></a:r></a:p></c:rich></c:tx>` +
+    `${serializeLayout(textArea === undefined ? undefined : textArea.layout, false)}` +
     '<c:overlay val="0"/></c:title>'
     );
 }
@@ -3677,7 +5795,9 @@ function serializeChartTitle(title: string, textArea: TextAreaModel | undefined)
 function serializeLegend(
     position: LegendPositionValue,
     textArea?: TextAreaModel,
-    frame?: FrameModel
+    frame?: FrameModel,
+    layout?: ManualLayoutModel,
+    overlay?: boolean
 ): string {
     // ST_LegendPos: b|t|l|r|tr — not the public API long names (right/bottom/…).
     // CT_Legend sequence (dml-chart.xsd): legendPos → legendEntry* → layout →
@@ -3688,7 +5808,64 @@ function serializeLegend(
     textArea !== undefined && textAreaHasFormatting(textArea)
         ? `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr>${serializeTextRPr(textArea, 'defRPr')}</a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>`
         : '';
-    return `<c:legend><c:legendPos val="${pos}"/><c:overlay val="0"/>${spPr}${txPr}</c:legend>`;
+    return `<c:legend><c:legendPos val="${pos}"/>${serializeLayout(layout, false)}<c:overlay val="${overlay === true ? '1' : '0'}"/>${spPr}${txPr}</c:legend>`;
+}
+
+/**
+ * `c:layout` with a `c:manualLayout` (CT_ManualLayout order: layoutTarget, xMode,
+ * yMode, wMode, hMode, x, y, w, h). Without a manual layout the plot area keeps its
+ * bare `<c:layout/>` and other elements get nothing.
+ *
+ * @param {ManualLayoutModel | undefined} layout - The layout parameter.
+ * @param {boolean} bareWhenEmpty - Whether to write an empty `c:layout`.
+ * @returns {string} - Returns the result.
+ */
+function serializeLayout(layout: ManualLayoutModel | undefined, bareWhenEmpty: boolean): string {
+    if (!hasManualLayout(layout)) {return bareWhenEmpty ? '<c:layout/>' : ''; }
+    const parts: string[] = [];
+    if (layout.layoutTarget !== undefined) {parts.push(`<c:layoutTarget val="${layout.layoutTarget}"/>`); }
+    if (layout.xMode !== undefined) {parts.push(`<c:xMode val="${layout.xMode}"/>`); }
+    if (layout.yMode !== undefined) {parts.push(`<c:yMode val="${layout.yMode}"/>`); }
+    if (layout.wMode !== undefined) {parts.push(`<c:wMode val="${layout.wMode}"/>`); }
+    if (layout.hMode !== undefined) {parts.push(`<c:hMode val="${layout.hMode}"/>`); }
+    if (layout.x !== undefined) {parts.push(`<c:x val="${layout.x}"/>`); }
+    if (layout.y !== undefined) {parts.push(`<c:y val="${layout.y}"/>`); }
+    if (layout.w !== undefined) {parts.push(`<c:w val="${layout.w}"/>`); }
+    if (layout.h !== undefined) {parts.push(`<c:h val="${layout.h}"/>`); }
+    return `<c:layout><c:manualLayout>${parts.join('')}</c:manualLayout></c:layout>`;
+}
+
+/**
+ * Manual layout read from the first `c:manualLayout` in `xml`.
+ *
+ * @param {string} xml - The element XML that holds the layout.
+ * @returns {ManualLayoutModel | undefined} - The layout, or undefined when there is none.
+ * @throws {InvalidChartError} when a mode, the target or a number is invalid.
+ */
+function parseManualLayout(xml: string): ManualLayoutModel | undefined {
+    const block: RegExpExecArray = /<c:manualLayout\b[^>]*>([\s\S]*?)<\/c:manualLayout>/.exec(xml);
+    if (block === null) {return undefined; }
+    const inner: string = block[1];
+    const model: ManualLayoutModel = {};
+    const target: string = parseAttrVal(inner, 'layoutTarget');
+    if (target !== undefined) {
+        if (!LAYOUT_TARGETS.has(target)) {throw new InvalidChartError(`Unsupported c:layoutTarget "${target}"`); }
+        model.layoutTarget = target;
+    }
+    for (const key of ['xMode', 'yMode', 'wMode', 'hMode']) {
+        const mode: string = parseAttrVal(inner, key);
+        if (mode === undefined) {continue; }
+        if (!LAYOUT_MODES.has(mode)) {throw new InvalidChartError(`Unsupported c:${key} "${mode}"`); }
+        (model as { [k: string]: string | number })[key] = mode;
+    }
+    for (const key of ['x', 'y', 'w', 'h']) {
+        const raw: string = parseAttrVal(inner, key);
+        if (raw === undefined) {continue; }
+        const n: number = Number(raw);
+        if (!Number.isFinite(n)) {throw new InvalidChartError(`Unsupported c:${key} "${raw}"`); }
+        (model as { [k: string]: string | number })[key] = n;
+    }
+    return hasManualLayout(model) ? model : undefined;
 }
 
 /**
@@ -3728,7 +5905,7 @@ function serializePlotArea(
         scatterStyle?: ScatterStyle | undefined;
         series: ReadonlyArray<SeriesModel>;
         hasHighLowLines?: boolean;
-    },
+    } & ChartExtrasModel,
     catAx: AxisModel,
     valAx: AxisModel,
     secondaryCatAx?: AxisModel,
@@ -3743,7 +5920,7 @@ function serializePlotArea(
     }
     const placements: SeriesPlacement[] = resolveSeriesPlacements(entry);
     if (needsComboLayout(entry.type, placements)) {
-        return serializeComboPlotArea(entry.series, placements, catAx, valAx, secCatAx, secValAx);
+        return serializeComboPlotArea(entry.series, placements, catAx, valAx, secCatAx, secValAx, entry);
     }
     // eslint-disable-next-line @typescript-eslint/prefer-as-const -- literal typedef required by tslint:typedef bridge
     const axCat: 1 = 1;
@@ -3768,11 +5945,15 @@ function serializePlotArea(
                 })
             )
             .join('');
-        return `<c:${tag}><c:varyColors val="1"/>${sers}</c:${tag}>`;
+        const firstSlice: string = entry.firstSliceAngle !== undefined ? `<c:firstSliceAng val="${entry.firstSliceAngle}"/>` : '';
+        return `<c:${tag}><c:varyColors val="1"/>${sers}${kind.family === 'pie' ? firstSlice : ''}</c:${tag}>`;
     }
 
     if (kind.family === 'doughnut') {
-        const hole: number = (kind.holeSize != null ? kind.holeSize : DEFAULT_DOUGHNUT_HOLE_SIZE);
+        const hole: number = entry.holeSize !== undefined
+            ? entry.holeSize
+            : (kind.holeSize != null ? kind.holeSize : DEFAULT_DOUGHNUT_HOLE_SIZE);
+        const firstSlice: string = entry.firstSliceAngle !== undefined ? `<c:firstSliceAng val="${entry.firstSliceAngle}"/>` : '';
         const explosion: number = kind.explosion;
         const sers: string = entry.series
             .map((s: SeriesModel, i: number) =>
@@ -3784,7 +5965,7 @@ function serializePlotArea(
             )
             .join('');
         return (
-            `<c:doughnutChart><c:varyColors val="1"/>${sers}` +
+            `<c:doughnutChart><c:varyColors val="1"/>${sers}${firstSlice}` +
       `<c:holeSize val="${hole}"/></c:doughnutChart>`
         );
     }
@@ -3833,7 +6014,7 @@ function serializePlotArea(
 
     if (kind.family === 'bar') {
         return (
-            serializeCatValGroup(kind, indexSeries(entry.series), axCat, axVal, barGrouping, areaGrouping) +
+            serializeCatValGroup(kind, indexSeries(entry.series), axCat, axVal, barGrouping, areaGrouping, entry) +
       serializeCatAx(axCat, axVal, catAx) +
       serializeValAx(axVal, axCat, 'l', valAx)
         );
@@ -3969,9 +6150,14 @@ function serializeCatValGroup(
     axCat: number,
     axVal: number,
     barGrouping: BarGrouping,
-    areaGrouping: AreaGrouping
+    areaGrouping: AreaGrouping,
+    barOptions?: ChartExtrasModel
 ): string {
     if (kind.family === 'bar') {
+        const gap: string = barOptions !== undefined && barOptions.gapWidth !== undefined
+            ? `<c:gapWidth val="${barOptions.gapWidth}"/>` : '';
+        const overlap: string = barOptions !== undefined && barOptions.overlap !== undefined
+            ? `<c:overlap val="${barOptions.overlap}"/>` : '';
         const barDir: string = (kind.barDir != null ? kind.barDir : 'col');
         const sers: string = items
             .map((it: IndexedSeries) =>
@@ -3980,7 +6166,7 @@ function serializeCatValGroup(
             .join('');
         return (
             `<c:barChart><c:barDir val="${barDir}"/><c:grouping val="${barGrouping}"/>` +
-      `<c:varyColors val="0"/>${sers}` +
+      `<c:varyColors val="0"/>${sers}${gap}${overlap}` +
       `<c:axId val="${axCat}"/><c:axId val="${axVal}"/></c:barChart>`
         );
     }
@@ -4108,7 +6294,8 @@ function serializeComboPlotArea(
     catAx: AxisModel,
     valAx: AxisModel,
     secCatAx: AxisModel,
-    secValAx: AxisModel
+    secValAx: AxisModel,
+    barOptions?: ChartExtrasModel
 ): string {
     const groups: ComboGroup[] = [];
     series.forEach((s: SeriesModel, i: number) => {
@@ -4147,7 +6334,8 @@ function serializeComboPlotArea(
                 g.secondary ? 3 : 1,
                 g.secondary ? 4 : 2,
                 (kind.barGrouping != null ? kind.barGrouping : 'clustered'),
-                (kind.areaGrouping != null ? kind.areaGrouping : 'standard')
+                (kind.areaGrouping != null ? kind.areaGrouping : 'standard'),
+                barOptions
             );
         })
         .join('');
@@ -4189,6 +6377,83 @@ function buildNumCacheElement(values: number[]): string {
 }
 
 /**
+ * buildStrCacheElement.
+ * Builds the <c:strCache> element for cached category labels.
+ *
+ * @param {string[]} values - Labels to cache.
+ * @returns {string} - Returns the strCache XML element, or '' when there is nothing to cache.
+ */
+function buildStrCacheElement(values: string[] | undefined): string {
+    if (!values || values.length === 0) {
+        return '';
+    }
+    const pointElements: string = values
+        .map((v: string, idx: number) => `<c:pt idx="${idx}"><c:v>${escapeXml(v)}</c:v></c:pt>`)
+        .join('');
+    return `<c:strCache><c:ptCount val="${values.length}"/>${pointElements}</c:strCache>`;
+}
+
+/**
+ * buildCatCacheElement.
+ * Cache for a category reference: `c:strCache`, or `c:numCache` when the reference is numeric (scatter / bubble X).
+ * Numeric references only cache labels that are all numbers.
+ *
+ * @param {string[]} values - Cached labels.
+ * @param {boolean} numeric - True when the enclosing reference is a `c:numRef`.
+ * @returns {string} - Returns the cache XML, or ''.
+ */
+function buildCatCacheElement(values: string[] | undefined, numeric: boolean): string {
+    if (!numeric) {
+        return buildStrCacheElement(values);
+    }
+    if (!values || values.some((v: string) => v.trim().length === 0 || !isFinite(Number(v)))) {
+        return '';
+    }
+    return buildNumCacheElement(values.map((v: string) => Number(v)));
+}
+
+/**
+ * parseCachePoints.
+ * Reads the points of the first `c:strCache` / `c:numCache` in a block.
+ *
+ * @param {string} block - Series child XML (e.g. the `c:cat` element).
+ * @returns {string[] | undefined} - Point texts by index, or undefined when no cache exists.
+ */
+function parseCachePoints(block: string | undefined): string[] | undefined {
+    if (block === undefined) { return undefined; }
+    const cache: RegExpExecArray | null = /<c:(strCache|numCache)\b[\s\S]*?<\/c:\1>/.exec(block);
+    if (cache === null) { return undefined; }
+    const countRaw: string = parseAttrVal(cache[0], 'ptCount');
+    const count: number = countRaw === undefined ? 0 : Number(countRaw);
+    const out: string[] = [];
+    const re: RegExp = /<c:pt\b[^>]*\bidx="(\d+)"[^>]*>\s*<c:v>([^<]*)<\/c:v>/g;
+    let m: RegExpExecArray | null;
+    // eslint-disable-next-line no-cond-assign
+    while ((m = re.exec(cache[0])) !== null) {
+        const idx: number = Number(m[1]);
+        if (idx < 100000) { out[idx] = unescapeXml(m[2]); }
+    }
+    const length: number = Math.max(out.length, isFinite(count) && count < 100000 ? count : 0);
+    const dense: string[] = [];
+    for (let i: number = 0; i < length; i++) { dense.push(out[i] === undefined ? '' : out[i]); }
+    return dense.length > 0 ? dense : undefined;
+}
+
+/**
+ * parseNumCachePoints.
+ * Numeric variant of {@link parseCachePoints}; returns undefined if any point is not a finite number.
+ *
+ * @param {string} block - Series child XML.
+ * @returns {number[] | undefined} - Parsed numbers.
+ */
+function parseNumCachePoints(block: string | undefined): number[] | undefined {
+    const pts: string[] | undefined = parseCachePoints(block);
+    if (pts === undefined) { return undefined; }
+    const nums: number[] = pts.map((v: string) => (v.trim().length === 0 ? NaN : Number(v)));
+    return nums.some((n: number) => !isFinite(n)) ? undefined : nums;
+}
+
+/**
  * Stock series: a `c:lineChart`-style series (CT_LineSer) with its line hidden —
  * the high-low lines and up-down bars carry the picture. The Close series of a
  * High-Low-Close chart gets a dash marker so the closing value is visible.
@@ -4215,16 +6480,20 @@ function serializeStockSer(s: SeriesModel, index: number, closeMarker: boolean, 
     custom.length > 0
         ? custom
         : '<c:spPr><a:ln w="19050" cap="rnd"><a:noFill/><a:round/></a:ln></c:spPr>';
-    const marker: string = closeMarker
-        ? '<c:marker><c:symbol val="dash"/><c:size val="5"/></c:marker>'
-        : '<c:marker><c:symbol val="none"/></c:marker>';
+    const marker: string = serializeMarker(
+        model.marker,
+        closeMarker
+            ? '<c:marker><c:symbol val="dash"/><c:size val="5"/></c:marker>'
+            : '<c:marker><c:symbol val="none"/></c:marker>',
+        ChartType.Line
+    );
     const dLbls: string = serializeDataLabels(model.dataLabels, resolveDLblPosPolicy('line'));
     const cat: string =
     model.categoryLabels === undefined
         ? ''
-        : `<c:cat><c:strRef><c:f>${escapeXml(model.categoryLabels)}</c:f></c:strRef></c:cat>`;
+        : `<c:cat><c:strRef><c:f>${escapeXml(model.categoryLabels)}</c:f>${buildStrCacheElement(model.cachedCategories)}</c:strRef></c:cat>`;
     // Include numCache (cached point data) to enable Excel stock chart rendering, including High-Low Lines
-    const numCache: string = buildNumCacheElement(cachedValues);
+    const numCache: string = buildNumCacheElement(model.cachedValues !== undefined ? model.cachedValues : cachedValues);
     const val: string = (
         `<c:val><c:numRef><c:f>${escapeXml(model.values)}</c:f>` +
         (numCache.length > 0 ? numCache : '') +
@@ -4356,7 +6625,7 @@ type SerKind = 'bar' | 'line' | 'area' | 'pie' | 'surface' | 'radar';
 function resolveDLblPosPolicy(
     plotFamily: PlotKind['family'] | undefined,
     barGrouping?: BarGrouping
-): { readonly emit: boolean; readonly allowed?: ReadonlySet<OoxmlDLblPos> } {
+): { readonly emit: boolean; readonly allowed?: ReadonlySet<OoxmlDLblPos>; readonly leaderLines?: boolean } {
     if (
         plotFamily === 'area' ||
     plotFamily === 'area3d' ||
@@ -4368,7 +6637,7 @@ function resolveDLblPosPolicy(
         return { emit: false };
     }
     if (plotFamily === 'pie' || plotFamily === 'pie3d' || plotFamily === 'ofPie') {
-        return { emit: true, allowed: new Set<OoxmlDLblPos>(['bestFit', 'outEnd', 'inEnd', 'ctr']) };
+        return { emit: true, allowed: new Set<OoxmlDLblPos>(['bestFit', 'outEnd', 'inEnd', 'ctr']), leaderLines: true };
     }
     if (plotFamily === 'line' || plotFamily === 'scatter' || plotFamily === 'bubble') {
         return { emit: true, allowed: new Set<OoxmlDLblPos>(['l', 'r', 'b', 't', 'ctr']) };
@@ -4415,10 +6684,15 @@ function serializeCatValSer(
             : `<c:tx><c:v>${escapeXml(titleToSerialize)}</c:v></c:tx>`;
     const spPr: string = serializeSpPr(model.serieFormat);
     const cat: string =
-    model.categoryLabels === undefined
-        ? ''
-        : `<c:cat><c:strRef><c:f>${escapeXml(model.categoryLabels)}</c:f></c:strRef></c:cat>`;
-    const val: string = `<c:val><c:numRef><c:f>${escapeXml(model.values)}</c:f></c:numRef></c:val>`;
+    model.categoryLiterals !== undefined
+        ? `<c:cat>${serializeCategoryLiteral(model.categoryLiterals)}</c:cat>`
+        : model.categoryLabels === undefined
+            ? ''
+            : `<c:cat><c:strRef><c:f>${escapeXml(model.categoryLabels)}</c:f>${buildStrCacheElement(model.cachedCategories)}</c:strRef></c:cat>`;
+    const val: string =
+    model.valueLiterals !== undefined
+        ? `<c:val>${serializeNumLit(model.valueLiterals)}</c:val>`
+        : `<c:val><c:numRef><c:f>${escapeXml(model.values)}</c:f>${buildNumCacheElement(model.cachedValues)}</c:numRef></c:val>`;
 
     // CT_SurfaceSer forbids dLbls / marker / explosion.
     if (serKind === 'surface') {
@@ -4444,7 +6718,13 @@ function serializeCatValSer(
     } else if (serKind === 'radar' && radarStyle === 'marker') {
         marker = '<c:marker><c:symbol val="circle"/><c:size val="5"/></c:marker>';
     }
-    const dLblPosPolicy: { readonly emit: boolean; readonly allowed?: ReadonlySet<OoxmlDLblPos> } =
+    if (serKind === 'line' || serKind === 'radar') {
+        const markerType: ChartType = serKind === 'radar'
+            ? (radarStyle === 'marker' ? ChartType.RadarMarkers : ChartType.Radar)
+            : ((opts == null ? undefined : opts.showMarkers) === true ? ChartType.LineMarkers : ChartType.Line);
+        marker = serializeMarker(model.marker, marker, markerType);
+    }
+    const dLblPosPolicy: { readonly emit: boolean; readonly allowed?: ReadonlySet<OoxmlDLblPos>; readonly leaderLines?: boolean } =
         resolveDLblPosPolicy(
             (opts == null ? undefined : opts.plotFamily),
             (opts == null ? undefined : opts.barGrouping)
@@ -4455,19 +6735,19 @@ function serializeCatValSer(
     if (serKind === 'line' || serKind === 'radar') {
         return (
             `<c:ser><c:idx val="${index}"/><c:order val="${index}"/>${tx}${spPr}` +
-      `${marker}${dLbls}${cat}${val}</c:ser>`
+      `${marker}${serializeDataPoints(model.dataPoints)}${dLbls}${serializeSeriesAnalytics(model, serKind === 'line', serKind === 'line', false)}${cat}${val}</c:ser>`
         );
     }
     if (serKind === 'pie') {
         return (
             `<c:ser><c:idx val="${index}"/><c:order val="${index}"/>${tx}${spPr}` +
-      `${explosion}${dLbls}${cat}${val}</c:ser>`
+      `${explosion}${serializeDataPoints(model.dataPoints)}${dLbls}${cat}${val}</c:ser>`
         );
     }
     // bar | area
     return (
         `<c:ser><c:idx val="${index}"/><c:order val="${index}"/>${tx}${spPr}` +
-    `${dLbls}${cat}${val}</c:ser>`
+    `${serializeDataPoints(model.dataPoints)}${dLbls}${serializeSeriesAnalytics(model, true, true, false)}${cat}${val}</c:ser>`
     );
 }
 
@@ -4495,17 +6775,23 @@ function serializeScatterSer(
             : `<c:tx><c:v>${escapeXml(titleToSerialize)}</c:v></c:tx>`;
     const spPr: string = serializeSpPr(model.serieFormat);
     const xVal: string =
-    model.categoryLabels === undefined
-        ? ''
-        : `<c:xVal><c:numRef><c:f>${escapeXml(model.categoryLabels)}</c:f></c:numRef></c:xVal>`;
-    const yVal: string = `<c:yVal><c:numRef><c:f>${escapeXml(model.values)}</c:f></c:numRef></c:yVal>`;
+    model.categoryLiterals !== undefined
+        ? `<c:xVal>${serializeCategoryLiteral(model.categoryLiterals)}</c:xVal>`
+        : model.categoryLabels === undefined
+            ? ''
+            : `<c:xVal><c:numRef><c:f>${escapeXml(model.categoryLabels)}</c:f>${buildCatCacheElement(model.cachedCategories, true)}</c:numRef></c:xVal>`;
+    const yVal: string =
+    model.valueLiterals !== undefined
+        ? `<c:yVal>${serializeNumLit(model.valueLiterals)}</c:yVal>`
+        : `<c:yVal><c:numRef><c:f>${escapeXml(model.values)}</c:f>${buildNumCacheElement(model.cachedValues)}</c:numRef></c:yVal>`;
     const dLbls: string = serializeDataLabels(
         model.dataLabels,
         resolveDLblPosPolicy(((__t: PlotKind['family']) => __t != null ? __t : 'scatter')(opts == null ? undefined : opts.plotFamily))
     );
     // CT_ScatterSer: marker/dLbls before xVal/yVal.
+    const scatterMarker: string = serializeMarker(model.marker, '', ChartType.ScatterMarkers);
     return (
-        `<c:ser><c:idx val="${index}"/><c:order val="${index}"/>${tx}${spPr}${dLbls}${xVal}${yVal}</c:ser>`
+        `<c:ser><c:idx val="${index}"/><c:order val="${index}"/>${tx}${spPr}${scatterMarker}${serializeDataPoints(model.dataPoints)}${dLbls}${serializeSeriesAnalytics(model, true, true, true)}${xVal}${yVal}</c:ser>`
     );
 }
 
@@ -4532,14 +6818,21 @@ function serializeBubbleSer(s: SeriesModel, index: number, chartType: ChartType)
     const spPr: string = serializeSpPr(model.serieFormat);
     const dLbls: string = serializeDataLabels(model.dataLabels, resolveDLblPosPolicy('bubble'));
     const xVal: string =
-    model.categoryLabels === undefined
-        ? ''
-        : `<c:xVal><c:numRef><c:f>${escapeXml(model.categoryLabels)}</c:f></c:numRef></c:xVal>`;
-    const yVal: string = `<c:yVal><c:numRef><c:f>${escapeXml(model.values)}</c:f></c:numRef></c:yVal>`;
+    model.categoryLiterals !== undefined
+        ? `<c:xVal>${serializeCategoryLiteral(model.categoryLiterals)}</c:xVal>`
+        : model.categoryLabels === undefined
+            ? ''
+            : `<c:xVal><c:numRef><c:f>${escapeXml(model.categoryLabels)}</c:f>${buildCatCacheElement(model.cachedCategories, true)}</c:numRef></c:xVal>`;
+    const yVal: string =
+    model.valueLiterals !== undefined
+        ? `<c:yVal>${serializeNumLit(model.valueLiterals)}</c:yVal>`
+        : `<c:yVal><c:numRef><c:f>${escapeXml(model.values)}</c:f>${buildNumCacheElement(model.cachedValues)}</c:numRef></c:yVal>`;
     const bubbleSize: string =
-    model.bubbleSizes === undefined
+    model.bubbleSizeLiterals !== undefined
+        ? `<c:bubbleSize>${serializeNumLit(model.bubbleSizeLiterals)}</c:bubbleSize>`
+        : model.bubbleSizes === undefined
         ? ''
-        : `<c:bubbleSize><c:numRef><c:f>${escapeXml(model.bubbleSizes)}</c:f></c:numRef></c:bubbleSize>`;
+        : `<c:bubbleSize><c:numRef><c:f>${escapeXml(model.bubbleSizes)}</c:f>${buildNumCacheElement(model.cachedBubbleSizes)}</c:numRef></c:bubbleSize>`;
     // Bubble3D charts flag every series; plain Bubble honors an explicit
     // per-series author override (default false).
     const bubble3DFlag: string =
@@ -4547,8 +6840,8 @@ function serializeBubbleSer(s: SeriesModel, index: number, chartType: ChartType)
         ? '<c:bubble3D val="1"/>'
         : '';
     return (
-        `<c:ser><c:idx val="${index}"/><c:order val="${index}"/>${tx}${spPr}${dLbls}` +
-    `${xVal}${yVal}${bubbleSize}${bubble3DFlag}</c:ser>`
+        `<c:ser><c:idx val="${index}"/><c:order val="${index}"/>${tx}${spPr}${serializeDataPoints(model.dataPoints)}${dLbls}` +
+    `${serializeSeriesAnalytics(model, true, true, true)}${xVal}${yVal}${bubbleSize}${bubble3DFlag}</c:ser>`
     );
 }
 
@@ -4567,26 +6860,28 @@ function serializeBubbleSer(s: SeriesModel, index: number, chartType: ChartType)
 function serializeAxisSharedTail(ax: AxisModel, crossAx: number, crosses: 'autoZero' | 'max' = 'autoZero'): string {
     const numFmt: string =
     ax.numberFormat !== undefined && ax.numberFormat.length > 0
-        ? `<c:numFmt formatCode="${escapeXml(ax.numberFormat)}" sourceLinked="0"/>`
+        ? `<c:numFmt formatCode="${escapeXml(ax.numberFormat)}" sourceLinked="${ax.sourceLinked === true ? '1' : '0'}"/>`
         : '';
     const majorTick: string = `<c:majorTickMark val="${tickMarkToOoxml(ax.majorTickMark)}"/>`;
     const minorTick: string = `<c:minorTickMark val="${tickMarkToOoxml(ax.minorTickMark)}"/>`;
     // Line-only spPr: fill on axes is not used for the axis line chrome.
     const lineXml: string =
-    ax.line !== undefined &&
-    (ax.line.color !== undefined || ax.line.weightPt !== undefined)
+    lineHasFormat(ax.line)
         ? serializeLine(ax.line)
         : '';
     const spPr: string = lineXml.length > 0 ? `<c:spPr>${lineXml}</c:spPr>` : '';
     // Tick-label text body (EG_AxShared txPr). Keep bodyPr neutral — no forced
     // rotation — so cat/val axes both keep default label orientation.
+    const defRPr: string = textAreaHasFormatting(ax.tickLabelTextArea)
+        ? serializeTextRPr(ax.tickLabelTextArea, 'defRPr')
+        : '<a:defRPr lang="en-US" sz="900"/>';
     const txPr: string =
     '<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr>' +
-    '<a:defRPr lang="en-US" sz="900"/></a:pPr>' +
+    `${defRPr}</a:pPr>` +
     '<a:endParaRPr lang="en-US"/></a:p></c:txPr>';
     return (
         `${numFmt}${majorTick}${minorTick}` +
-    `<c:tickLblPos val="nextTo"/>${spPr}${txPr}` +
+    `<c:tickLblPos val="${ax.tickLabelPosition}"/>${spPr}${txPr}` +
     `<c:crossAx val="${crossAx}"/><c:crosses val="${crosses}"/>`
     );
 }
@@ -4658,12 +6953,21 @@ function serializeCatAx(axId: number, crossAx: number, ax: AxisModel, isSurfaceC
         : '';
     // EG_AxShared: axId → scaling → delete → axPos → gridlines → title → shared tail.
     // CT_CatAx after shared: auto → lblAlgn → lblOffset → … → noMultiLvlLbl.
-    return (
-        `<c:catAx><c:axId val="${axId}"/>${serializeScaling(ax)}` +
+    const head: string =
+    `<c:axId val="${axId}"/>${serializeScaling(ax)}` +
     deleteXml +
     `<c:axPos val="b"/>${serializeGridlines(ax)}${serializeAxisTitle(ax.title, ax.titleArea)}` +
-    serializeAxisSharedTail(ax, crossAx) +
-    `${plotByXml}<c:auto val="1"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>`
+    serializeAxisSharedTail(ax, crossAx);
+    // CT_DateAx: shared → auto → lblOffset → baseTimeUnit → majorUnit → …
+    if (ax.categoryType === CategoryAxisType.Date) {
+        return (
+            `<c:dateAx>${head}<c:auto val="0"/><c:lblOffset val="100"/>${serializeMajorUnit(ax)}</c:dateAx>`
+        );
+    }
+    const auto: string = ax.categoryType === CategoryAxisType.Text ? '0' : '1';
+    return (
+        `<c:catAx>${head}` +
+    `${plotByXml}<c:auto val="${auto}"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>`
     );
 }
 
@@ -4691,8 +6995,46 @@ function serializeValAx(
     deleteXml +
     `<c:axPos val="${pos}"/>${serializeGridlines(ax)}${serializeAxisTitle(ax.title, ax.titleArea)}` +
     serializeAxisSharedTail(ax, crossAx, crosses) +
-    `${crossBetween}</c:valAx>`
+    `${crossBetween}${serializeMajorUnit(ax)}</c:valAx>`
     );
+}
+
+/**
+ * `c:majorUnit` and `c:minorUnit` when the axis has manual units.
+ *
+ * @param {AxisModel} ax - The ax parameter.
+ * @returns {string} - Returns the result.
+ */
+function serializeMajorUnit(ax: AxisModel): string {
+    return (ax.majorUnit !== undefined ? `<c:majorUnit val="${ax.majorUnit}"/>` : '') +
+        (ax.minorUnit !== undefined ? `<c:minorUnit val="${ax.minorUnit}"/>` : '');
+}
+
+/**
+ * Typed-in numbers (`CT_NumData`: formatCode, ptCount, pt*).
+ *
+ * @param {ReadonlyArray<number>} values - The values.
+ * @returns {string} - The `c:numLit` element.
+ */
+function serializeNumLit(values: ReadonlyArray<number>): string {
+    const pts: string = values.map((v: number, i: number) => `<c:pt idx="${i}"><c:v>${String(v)}</c:v></c:pt>`).join('');
+    return `<c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="${values.length}"/>${pts}</c:numLit>`;
+}
+
+/**
+ * Typed-in categories: `c:strLit` (`CT_StrData`: ptCount, pt*), or `c:numLit` when every item is a number.
+ *
+ * @param {ReadonlyArray<string | number>} items - The items.
+ * @returns {string} - The literal element.
+ */
+function serializeCategoryLiteral(items: ReadonlyArray<string | number>): string {
+    if (items.every((v: string | number) => typeof v === 'number')) {
+        return serializeNumLit(items as ReadonlyArray<number>);
+    }
+    const pts: string = items
+        .map((v: string | number, i: number) => `<c:pt idx="${i}"><c:v>${escapeXml(String(v))}</c:v></c:pt>`)
+        .join('');
+    return `<c:strLit><c:ptCount val="${items.length}"/>${pts}</c:strLit>`;
 }
 
 /**
@@ -4718,14 +7060,42 @@ function serializeSpPr(frame: FrameModel | undefined): string {
 function serializeFill(fill: FillModel | undefined): string {
     if (fill === undefined) {return ''; }
     if (fill.type === ChartFillType.None) {return '<a:noFill/>'; }
-    if (fill.type === ChartFillType.Solid && fill.foreColor !== undefined) {
+    if (fill.type === ChartFillType.Pattern) {
+        // CT_PatternFillProperties: fgClr, bgClr, attribute prst.
+        if (fill.pattern === undefined) {return ''; }
+        const fg: string = fill.foreColor !== undefined
+            ? `<a:fgClr><a:srgbClr val="${escapeXml(fill.foreColor)}"/></a:fgClr>` : '';
+        const bg: string = fill.backColor !== undefined
+            ? `<a:bgClr><a:srgbClr val="${escapeXml(fill.backColor)}"/></a:bgClr>` : '';
+        return `<a:pattFill prst="${fill.pattern}">${fg}${bg}</a:pattFill>`;
+    }
+    if (fill.type === ChartFillType.Solid && (fill.foreColor !== undefined || fill.schemeColor !== undefined)) {
         const alpha: string =
       fill.transparency !== undefined && fill.transparency > 0
           ? `<a:alpha val="${Math.round((100 - fill.transparency) * 1000)}"/>`
           : '';
-        return `<a:solidFill><a:srgbClr val="${escapeXml(fill.foreColor)}">${alpha}</a:srgbClr></a:solidFill>`;
+        return `<a:solidFill>${serializeColorChoice(fill.foreColor, fill, alpha)}</a:solidFill>`;
     }
     return '';
+}
+
+/**
+ * `a:schemeClr` (with its transforms) when a theme colour is set, otherwise `a:srgbClr`.
+ *
+ * @param {string | undefined} hex - The RRGGBB colour.
+ * @param {ColorTransformModel} transforms - The theme colour and transforms.
+ * @param {string} extra - Extra transform XML (alpha).
+ * @returns {string} - Returns the result.
+ */
+function serializeColorChoice(hex: string | undefined, transforms: ColorTransformModel, extra: string): string {
+    if (transforms.schemeColor !== undefined) {
+        const mods: string = COLOR_TRANSFORM_KEYS
+            .filter((k: 'lumMod' | 'lumOff' | 'tint' | 'shade') => transforms[k] !== undefined)
+            .map((k: 'lumMod' | 'lumOff' | 'tint' | 'shade') => `<a:${k} val="${Math.round(transforms[k] * 1000)}"/>`)
+            .join('');
+        return `<a:schemeClr val="${escapeXml(transforms.schemeColor)}">${extra}${mods}</a:schemeClr>`;
+    }
+    return `<a:srgbClr val="${escapeXml(hex)}">${extra}</a:srgbClr>`;
 }
 
 /**
@@ -4736,17 +7106,19 @@ function serializeFill(fill: FillModel | undefined): string {
  */
 function serializeLine(line: LineModel | undefined): string {
     if (line === undefined) {return ''; }
-    if (line.color === undefined && line.weightPt === undefined) {return ''; }
+    if (!lineHasFormat(line)) {return ''; }
     const wAttr: string =
     line.weightPt !== undefined
         ? ` w="${Math.round(line.weightPt * 12700)}"`
         : '';
-    if (line.color === undefined) {
+    const fill: string = line.color === undefined && line.schemeColor === undefined
+        ? ''
+        : `<a:solidFill>${serializeColorChoice(line.color, line, '')}</a:solidFill>`;
+    const dash: string = line.dashStyle === undefined ? '' : `<a:prstDash val="${escapeXml(line.dashStyle)}"/>`;
+    if (fill.length === 0 && dash.length === 0) {
         return `<a:ln${wAttr}/>`;
     }
-    return (
-        `<a:ln${wAttr}><a:solidFill><a:srgbClr val="${escapeXml(line.color)}"/></a:solidFill></a:ln>`
-    );
+    return `<a:ln${wAttr}>${fill}${dash}</a:ln>`;
 }
 
 /**
@@ -4765,7 +7137,7 @@ function buildHighLowLinesElement(show: boolean, format: LineModel | undefined):
         return '';
     }
     // Default: black, 0.75pt (9525 EMU) for backward compatibility
-    const lineModel: LineModel = format !== undefined && (format.color !== undefined || format.weightPt !== undefined)
+    const lineModel: LineModel = lineHasFormat(format)
         ? format
         : { color: '000000', weightPt: 0.75 };
     const lineXml: string = serializeLine(lineModel);
@@ -4831,6 +7203,7 @@ function serializeDataLabels(
     dLblPosPolicy: {
         readonly emit: boolean;
         readonly allowed?: ReadonlySet<OoxmlDLblPos>;
+        readonly leaderLines?: boolean;
     } = { emit: true }
 ): string {
     if (labels === undefined) {return ''; }
@@ -4844,7 +7217,10 @@ function serializeDataLabels(
     labels.isValue ||
     labels.isCategoryName ||
     labels.isSeriesName ||
-    labels.isPercentage;
+    labels.isPercentage ||
+    labels.showLegendKey === true ||
+    labels.showBubbleSize === true ||
+    labels.showLeaderLines === true;
     if (!anyShow && !emitDLblPos && !textAreaHasFormatting(labels.textArea)) {
         return '';
     }
@@ -4858,12 +7234,15 @@ function serializeDataLabels(
     if (emitDLblPos && ooxmlPos !== undefined) {
         parts.push(`<c:dLblPos val="${ooxmlPos}"/>`);
     }
-    parts.push('<c:showLegendKey val="0"/>');
+    parts.push(`<c:showLegendKey val="${labels.showLegendKey === true ? '1' : '0'}"/>`);
     parts.push(`<c:showVal val="${labels.isValue ? '1' : '0'}"/>`);
     parts.push(`<c:showCatName val="${labels.isCategoryName ? '1' : '0'}"/>`);
     parts.push(`<c:showSerName val="${labels.isSeriesName ? '1' : '0'}"/>`);
     parts.push(`<c:showPercent val="${labels.isPercentage ? '1' : '0'}"/>`);
-    parts.push('<c:showBubbleSize val="0"/>');
+    parts.push(`<c:showBubbleSize val="${labels.showBubbleSize === true ? '1' : '0'}"/>`);
+    if (dLblPosPolicy.leaderLines === true && labels.showLeaderLines !== undefined) {
+        parts.push(`<c:showLeaderLines val="${labels.showLeaderLines ? '1' : '0'}"/>`);
+    }
     return `<c:dLbls>${parts.join('')}</c:dLbls>`;
 }
 
@@ -4904,22 +7283,22 @@ function syncChartExFromEntry(entry: ChartEntry, sheetName?: string): ChartEx {
     return cloneChartEx(
         createChartEx({
             type: base.type,
-            ...(title !== undefined ? { title } : {}),
+            ...opt(title !== undefined, () => ({ title })),
             ...(rangeChanged
                 ? { dataRange: entry.dataRange, ...(sheetName !== undefined ? { sheetName } : {}) }
                 : {
-                    ...(base.categoryLabels !== undefined ? { categoryLabels: [...base.categoryLabels] } : {}),
-                    ...(base.values !== undefined ? { values: base.values } : {})
+                    ...opt(base.categoryLabels !== undefined, () => ({ categoryLabels: [...base.categoryLabels] })),
+                    ...opt(base.values !== undefined, () => ({ values: base.values }))
                 }),
             isSeriesInRows: entry.isSeriesInRows,
-            ...(base.formatCode !== undefined ? { formatCode: base.formatCode } : {}),
+            ...opt(base.formatCode !== undefined, () => ({ formatCode: base.formatCode })),
             ...(base.categories !== undefined
                 ? { categories: base.categories.map((level: ReadonlyArray<string>) => [...level]) }
                 : {}),
-            ...(base.categoryNames !== undefined ? { categoryNames: [...base.categoryNames] } : {}),
-            ...(base.valuePoints !== undefined ? { valuePoints: [...base.valuePoints] } : {}),
-            ...(base.binWidth !== undefined ? { binWidth: base.binWidth } : {}),
-            ...(base.binCount !== undefined ? { binCount: base.binCount } : {})
+            ...opt(base.categoryNames !== undefined, () => ({ categoryNames: [...base.categoryNames] })),
+            ...opt(base.valuePoints !== undefined, () => ({ valuePoints: [...base.valuePoints] })),
+            ...opt(base.binWidth !== undefined, () => ({ binWidth: base.binWidth })),
+            ...opt(base.binCount !== undefined, () => ({ binCount: base.binCount }))
         })
     );
 }
@@ -5026,24 +7405,40 @@ export function parseChartSpace(
         ? merged.series
         : parseSeries(plotXml, kind.family === 'scatter' || kind.family === 'bubble');
     const chartTitle: string = parseChartTitle(xml);
-    const hasTitle: boolean = chartTitle !== undefined;
+    const hasTitle: boolean = chartTitle !== undefined || chartHasTitleElement(xml);
     const chartTitleAreaParsed: TextAreaModel = parseChartTitleArea(xml);
     const chartTitleArea: TextAreaModel = chartTitleAreaParsed != null ? chartTitleAreaParsed : DEFAULT_TEXT_AREA();
+    const chartTitleLayout: ManualLayoutModel = parseManualLayout(chartTitleBlock(xml));
+    if (chartTitleLayout !== undefined) {chartTitleArea.layout = chartTitleLayout; }
     const chartAreaParsed: FrameModel = parseChartSpaceFrame(xml);
     const chartArea: FrameModel = chartAreaParsed != null ? chartAreaParsed : DEFAULT_FRAME();
     const plotAreaParsed: FrameModel = parsePlotAreaFrame(xml);
     const plotArea: FrameModel = plotAreaParsed != null ? plotAreaParsed : DEFAULT_FRAME();
     const view3D: ChartView3D = parseView3D(xml);
     const dataSource: ChartDataSource = parseDataSource(xml, pkg, chartPartName);
-    const legend: { hasLegend: boolean; position: string; textArea: TextAreaModel; frame: FrameModel } = parseLegend(xml);
+    const legend: { hasLegend: boolean; position: string; textArea: TextAreaModel; frame: FrameModel; layout?: ManualLayoutModel; overlay?: boolean } = parseLegend(xml);
+    const plotAreaHead: RegExpExecArray = /<c:plotArea\b[^>]*>([\s\S]*?)(?:<c:\w+Chart\b|<\/c:plotArea>)/.exec(xml);
+    const plotAreaLayout: ManualLayoutModel = plotAreaHead === null ? undefined : parseManualLayout(plotAreaHead[1]);
+    const chartStyle: number | undefined = parseIntegerVal(xml, 'style', 1, 48);
     const hasDataTable: boolean = /<c:dTable\b/.test(xml);
+    const dataTable: DataTableModel | undefined = hasDataTable ? parseDataTable(xml) : undefined;
+    const gapWidth: number | undefined = kind.family === 'bar' ? parseIntegerVal(plotXml, 'gapWidth', 0, 500) : undefined;
+    const overlap: number | undefined = kind.family === 'bar' ? parseIntegerVal(plotXml, 'overlap', -100, 100) : undefined;
+    const firstSliceAngle: number | undefined = kind.family === 'pie' || kind.family === 'doughnut'
+        ? parseIntegerVal(plotXml, 'firstSliceAng', 0, 360) : undefined;
+    const holeSize: number | undefined = kind.family === 'doughnut' ? parseIntegerVal(plotXml, 'holeSize', 10, 90) : undefined;
     // For stock charts, extract High-Low lines formatting.
     // Presence of <c:spPr> within hiLowLines indicates styled/enabled lines.
     // If hiLowLines element exists without spPr, treat as disabled (not visible).
+    // Volume charts keep the stock group second; the lines live on that group.
+    const stockGroup: PlotGroupXml | undefined = groups.filter((g: PlotGroupXml) => g.tag === 'stockChart')[0];
+    const stockXml: string = stockGroup !== undefined ? stockGroup.xml : plotXml;
     let hasHighLowLines: boolean | undefined;
     let highLowLinesFormat: LineModel | undefined;
-    if (kind.family === 'stock' && /<c:hiLowLines\b/.test(plotXml)) {
-        const hiLowMatch = plotXml.match(/<c:hiLowLines[^>]*>[\s\S]*?<\/c:hiLowLines>/);
+    if (kind.family === 'stock' && !/<c:hiLowLines\b/.test(stockXml)) {
+        hasHighLowLines = false;  // The writer omits the element when the lines are hidden
+    } else if (kind.family === 'stock') {
+        const hiLowMatch = stockXml.match(/<c:hiLowLines[^>]*>[\s\S]*?<\/c:hiLowLines>/);
         if (hiLowMatch) {
             const hiLowContent: string = hiLowMatch[0];
             if (!/<c:spPr>/.test(hiLowContent)) {
@@ -5053,7 +7448,7 @@ export function parseChartSpace(
                 const spPrContent: string = ((m: RegExpExecArray) => { const v: string = m == null ? undefined : m[1]; return v != null ? v : ''; })(/<c:spPr[^>]*>([\s\S]*?)<\/c:spPr>/.exec(hiLowContent));
                 if (spPrContent.length > 0) {
                     const parsedLine: LineModel | undefined = parseLineFromSpPr(spPrContent);
-                    if (parsedLine !== undefined && (parsedLine.color !== undefined || parsedLine.weightPt !== undefined)) {
+                    if (lineHasFormat(parsedLine)) {
                         highLowLinesFormat = parsedLine;
                     }
                 }
@@ -5094,31 +7489,41 @@ export function parseChartSpace(
 
     return {
         type,
-        ...(chartTitle !== undefined ? { chartTitle } : {}),
+        ...opt(chartTitle !== undefined, () => ({ chartTitle })),
         hasTitle,
         chartTitleArea,
         chartArea,
         plotArea,
+        ...opt(consolidatedDataRange(series) !== undefined, () => ({ dataRange: consolidatedDataRange(series) })),
         ...(grouping !== undefined &&
     (BAR_GROUPINGS.has(grouping) || AREA_GROUPINGS.has(grouping))
             ? { grouping }
             : {}),
-        ...(scatterStyle !== undefined ? { scatterStyle } : {}),
-        ...(view3D !== undefined ? { view3D } : {}),
-        ...(isSeriesInRows ? { isSeriesInRows } : {}),
+        ...opt(scatterStyle !== undefined, () => ({ scatterStyle })),
+        ...opt(view3D !== undefined, () => ({ view3D })),
+        ...opt(isSeriesInRows, () => ({ isSeriesInRows })),
         dataSource,
         series,
         hasLegend: legend.hasLegend,
         legendPosition: legend.position,
         legendTextArea: legend.textArea,
         legendFrame: legend.frame,
+        ...opt(chartStyle !== undefined, () => ({ style: chartStyle })),
+        ...opt(legend.layout !== undefined, () => ({ legendLayout: legend.layout })),
+        ...opt(legend.overlay !== undefined, () => ({ legendOverlay: legend.overlay })),
+        ...opt(plotAreaLayout !== undefined, () => ({ plotAreaLayout })),
         hasDataTable,
-        ...(hasHighLowLines !== undefined ? { hasHighLowLines } : {}),
-        ...(highLowLinesFormat !== undefined ? { highLowLinesFormat } : {}),
+        ...opt(dataTable !== undefined, () => ({ dataTable })),
+        ...opt(gapWidth !== undefined, () => ({ gapWidth })),
+        ...opt(overlap !== undefined, () => ({ overlap })),
+        ...opt(firstSliceAngle !== undefined, () => ({ firstSliceAngle })),
+        ...opt(holeSize !== undefined, () => ({ holeSize })),
+        ...opt(hasHighLowLines !== undefined, () => ({ hasHighLowLines })),
+        ...opt(highLowLinesFormat !== undefined, () => ({ highLowLinesFormat })),
         categoryAxis: primaryCatAxis,
         valueAxis: primaryValAxis,
-        ...(secondaryCatAxis != null ? { secondaryCategoryAxis: secondaryCatAxis } : {}),
-        ...(secondaryValAxis != null ? { secondaryValueAxis: secondaryValAxis } : {})
+        ...opt(secondaryCatAxis != null, () => ({ secondaryCategoryAxis: secondaryCatAxis })),
+        ...opt(secondaryValAxis != null, () => ({ secondaryValueAxis: secondaryValAxis }))
     };
 }
 
@@ -5237,14 +7642,14 @@ function mergePlotGroups(groups: PlotGroupXml[]): MergedPlotGroups | undefined {
             type: onSecondary ? ChartType.ColumnClusteredLineSecondaryAxis : ChartType.ColumnClusteredLine,
             series,
             primaryAxisIds,
-            ...(secondaryAxisIds !== undefined ? { secondaryAxisIds } : {})
+            ...opt(secondaryAxisIds !== undefined, () => ({ secondaryAxisIds }))
         };
     }
     return {
         type: types[0],
         series,
         primaryAxisIds,
-        ...(secondaryAxisIds !== undefined ? { secondaryAxisIds } : {})
+        ...opt(secondaryAxisIds !== undefined, () => ({ secondaryAxisIds }))
     };
 }
 
@@ -5385,30 +7790,41 @@ function plotTagToChartType(
 function parseSeries(plotXml: string, scatter: boolean): SeriesModel[] {
     const out: SeriesModel[] = [];
     const serRe: RegExp = /<c:ser\b[\s\S]*?<\/c:ser>/g;
+    // Chart-group `c:dLbls` (outside any `c:ser`) is the default for series without their own.
+    const groupLabels: DataLabelsModel | undefined = parseDataLabels(plotXml.replace(serRe, ''));
     let m: RegExpExecArray | null;
     // eslint-disable-next-line no-cond-assign -- intentional assign-in-condition while parsing
     while ((m = serRe.exec(plotXml)) !== null) {
-        const ser: string = m[0];
-        const titleV: string = ((__t: RegExpExecArray) => __t == null ? undefined : __t[1])(/<c:tx\b[\s\S]*?<c:v>([^<]*)<\/c:v>/.exec(ser));
-        const titleF: string = ((__t: RegExpExecArray) => __t == null ? undefined : __t[1])(/<c:tx\b[\s\S]*?<c:f>([^<]*)<\/c:f>/.exec(ser));
+        const serFull: string = m[0];
+        const ser: string = stripSeriesExtras(serFull);
+        // Search only inside the series `c:tx`; a formula-only title must not pick up a later cache `c:v`.
+        const txBlock: string = ((__t: RegExpExecArray) => __t == null ? '' : __t[0])(/<c:tx\b[\s\S]*?<\/c:tx>/.exec(ser));
+        const titleV: string = ((__t: RegExpExecArray) => __t == null ? undefined : __t[1])(/<c:v>([^<]*)<\/c:v>/.exec(txBlock));
+        const titleF: string = ((__t: RegExpExecArray) => __t == null ? undefined : __t[1])(/<c:f>([^<]*)<\/c:f>/.exec(txBlock));
         // Prefer formula reference (titleF) for preservation; use value (titleV) as fallback.
         // This ensures round-trip fidelity: if a formula is present, it takes priority.
         const title: string =
-      titleF !== undefined
-          ? unescapeXml(titleF)
-          : titleV !== undefined
-              ? unescapeXml(titleV)
+      titleV !== undefined
+          ? unescapeXml(titleV)
+          : titleF !== undefined
+              ? unescapeXml(titleF)
               : undefined;
         // Store both formula and evaluated value separately.
         // On serialization, titleFormula is preferred if present.
         const titleFormula: string | undefined = titleF !== undefined ? unescapeXml(titleF) : undefined;
-        const cat: string = scatter
-            ? ((__t: RegExpExecArray) => __t == null ? undefined : __t[1])(/<c:xVal\b[\s\S]*?<c:f>([^<]*)<\/c:f>/.exec(ser))
-            : ((__t: RegExpExecArray) => __t == null ? undefined : __t[1])(/<c:cat\b[\s\S]*?<c:f>([^<]*)<\/c:f>/.exec(ser));
-        const val: string = scatter
-            ? ((__t: RegExpExecArray) => __t == null ? undefined : __t[1])(/<c:yVal\b[\s\S]*?<c:f>([^<]*)<\/c:f>/.exec(ser))
-            : ((__t: RegExpExecArray) => __t == null ? undefined : __t[1])(/<c:val\b[\s\S]*?<c:f>([^<]*)<\/c:f>/.exec(ser));
-        if (val === undefined) {continue; }
+        // Read each data source from its own element: a literal `c:cat` has no `c:f`, and an
+        // unbounded search would otherwise pick up the formula of the element after it.
+        const catBlock: string = scatter ? seriesChildBlock(ser, 'xVal') : seriesChildBlock(ser, 'cat');
+        const valBlock: string = scatter ? seriesChildBlock(ser, 'yVal') : seriesChildBlock(ser, 'val');
+        const formulaOf: (block: string | undefined) => string | undefined = (block: string | undefined): string | undefined =>
+            block === undefined ? undefined : ((__t: RegExpExecArray) => __t == null ? undefined : __t[1])(/<c:f>([^<]*)<\/c:f>/.exec(block));
+        const cat: string = formulaOf(catBlock);
+        const val: string = formulaOf(valBlock);
+        const valueLiterals: Array<string | number> | undefined =
+            val === undefined && valBlock !== undefined ? parseLiteralPoints(valBlock, 'numLit') : undefined;
+        const categoryLiterals: Array<string | number> | undefined =
+            cat === undefined && catBlock !== undefined ? parseLiteralPoints(catBlock, 'any') : undefined;
+        if (val === undefined && valueLiterals === undefined) {continue; }
         const explosionRaw: string = parseAttrVal(ser, 'explosion');
         let explodePercent: number | undefined;
         if (explosionRaw !== undefined) {
@@ -5416,25 +7832,160 @@ function parseSeries(plotXml: string, scatter: boolean): SeriesModel[] {
             if (Number.isFinite(n) && n >= 0) {explodePercent = n; }
         }
         // CT_BubbleSer-only children; harmless no-op on non-bubble series (never present).
+        const bubbleBlock: string | undefined = seriesChildBlock(ser, 'bubbleSize');
+        const bubbleSizeLiterals: Array<string | number> | undefined =
+            bubbleBlock !== undefined && !/<c:f>/.test(bubbleBlock) ? parseLiteralPoints(bubbleBlock, 'numLit') : undefined;
         const bubbleSizeRaw: string = ((__t: RegExpExecArray) => __t == null ? undefined : __t[1])(/<c:bubbleSize\b[\s\S]*?<c:f>([^<]*)<\/c:f>/.exec(ser));
         const bubble3DRaw: string = parseAttrVal(ser, 'bubble3D');
+        const cachedCategories: string[] | undefined = parseCachePoints(catBlock);
+        const cachedValues: number[] | undefined = parseNumCachePoints(valBlock);
+        const cachedBubbleSizes: number[] | undefined = parseNumCachePoints(bubbleBlock);
         const serieFormatParsed: FrameModel = parseSpPrFrame(ser);
         const serieFormat: FrameModel = serieFormatParsed != null ? serieFormatParsed : DEFAULT_FRAME();
         const dataLabelsParsed: DataLabelsModel = parseDataLabels(ser);
-        const dataLabels: DataLabelsModel = dataLabelsParsed != null ? dataLabelsParsed : DEFAULT_DATA_LABELS();
+        const dataLabels: DataLabelsModel = dataLabelsParsed != null
+            ? dataLabelsParsed
+            : groupLabels !== undefined ? cloneDataLabels(groupLabels) : DEFAULT_DATA_LABELS();
+        const markerParsed: MarkerModel | undefined = parseSeriesMarker(serFull);
+        const dataPointsParsed: DataPointModel[] = parseDataPoints(serFull);
+        const trendlinesParsed: TrendlineModel[] = parseTrendlines(serFull);
+        const errParsed: { y?: ErrorBarsModel; x?: ErrorBarsModel; preserved: string[] } = parseErrorBars(serFull);
         out.push({
-            ...(title !== undefined ? { title } : {}),
-            ...(titleFormula !== undefined ? { titleFormula } : {}),
-            ...(cat !== undefined ? { categoryLabels: unescapeXml(cat) } : {}),
-            values: unescapeXml(val),
-            ...(bubbleSizeRaw !== undefined ? { bubbleSizes: unescapeXml(bubbleSizeRaw) } : {}),
-            ...(bubble3DRaw === '1' || bubble3DRaw === 'true' ? { bubbleSize3D: true } : {}),
-            ...(explodePercent !== undefined ? { explodePercent } : {}),
+            ...opt(markerParsed !== undefined, () => ({ marker: markerParsed })),
+            ...opt(dataPointsParsed.length > 0, () => ({ dataPoints: dataPointsParsed })),
+            ...opt(trendlinesParsed.length > 0, () => ({ trendlines: trendlinesParsed })),
+            ...opt(errParsed.y !== undefined, () => ({ errorBars: errParsed.y })),
+            ...opt(errParsed.x !== undefined, () => ({ xErrorBars: errParsed.x })),
+            ...opt(errParsed.preserved.length > 0, () => ({ preservedErrBars: errParsed.preserved })),
+            ...opt(title !== undefined, () => ({ title })),
+            ...opt(titleFormula !== undefined, () => ({ titleFormula })),
+            ...opt(cat !== undefined, () => ({ categoryLabels: unescapeXml(cat) })),
+            ...opt(categoryLiterals !== undefined, () => ({ categoryLiterals })),
+            ...opt(valueLiterals !== undefined, () => ({ valueLiterals: valueLiterals as number[] })),
+            values: val !== undefined ? unescapeXml(val) : '',
+            ...opt(bubbleSizeRaw !== undefined, () => ({ bubbleSizes: unescapeXml(bubbleSizeRaw) })),
+            ...opt(bubbleSizeLiterals !== undefined, () => ({ bubbleSizeLiterals: bubbleSizeLiterals as number[] })),
+            ...opt(catBlock !== undefined && /^<c:(cat|xVal)\b[^>]*>\s*<c:numRef\b/.test(catBlock), () => ({ categoryIsNumRef: true })),
+            ...opt(cachedCategories !== undefined, () => ({ cachedCategories })),
+            ...opt(cachedValues !== undefined, () => ({ cachedValues })),
+            ...opt(cachedBubbleSizes !== undefined, () => ({ cachedBubbleSizes })),
+            ...opt(bubble3DRaw === '1' || bubble3DRaw === 'true', () => ({ bubbleSize3D: true })),
+            ...opt(explodePercent !== undefined, () => ({ explodePercent })),
             serieFormat,
             dataLabels
         });
     }
     return out;
+}
+
+/**
+ * One direct data-source child of a `c:ser` (`c:cat`, `c:val`, `c:xVal`, `c:yVal`) as XML.
+ *
+ * @param {string} ser - The `c:ser` element XML.
+ * @param {string} tag - The child element local name.
+ * @returns {string | undefined} - The element, or undefined when absent.
+ */
+function seriesChildBlock(ser: string, tag: string): string | undefined {
+    // eslint-disable-next-line security/detect-non-literal-regexp -- tag is one of four fixed literals
+    const m: RegExpExecArray | null = new RegExp(`<c:${tag}\\b[^>]*>[\\s\\S]*?<\\/c:${tag}>`).exec(ser);
+    return m === null ? undefined : m[0];
+}
+
+/**
+ * Parse the points of a `c:numLit` / `c:strLit` inside a data-source element.
+ *
+ * @param {string} block - The `c:cat` / `c:val` / `c:xVal` / `c:yVal` element XML.
+ * @param {string} kind - `numLit` for numbers only, or `any` to accept `strLit` and `numLit`.
+ * @returns {Array<string | number> | undefined} - The items, or undefined for a gap, bad number or other source.
+ */
+function parseLiteralPoints(block: string, kind: 'numLit' | 'any'): Array<string | number> | undefined {
+    const m: RegExpExecArray | null = /<c:(numLit|strLit)\b[^>]*>([\s\S]*?)<\/c:\1>/.exec(block);
+    if (m === null || (kind === 'numLit' && m[1] !== 'numLit')) {return undefined; }
+    const inner: string = m[2];
+    const countRaw: string = parseAttrVal(inner, 'ptCount');
+    const out: Array<string | number> = [];
+    const re: RegExp = /<c:pt\b[^>]*\bidx="(\d+)"[^>]*>\s*<c:v>([^<]*)<\/c:v>\s*<\/c:pt>/g;
+    let p: RegExpExecArray | null;
+    // eslint-disable-next-line no-cond-assign -- intentional assign-in-condition while parsing
+    while ((p = re.exec(inner)) !== null) {
+        if (Number(p[1]) !== out.length) {return undefined; }
+        if (m[1] === 'numLit') {
+            const n: number = Number(unescapeXml(p[2]));
+            if (!Number.isFinite(n)) {return undefined; }
+            out.push(n);
+        } else {
+            out.push(unescapeXml(p[2]));
+        }
+    }
+    if (out.length === 0) {return undefined; }
+    if (countRaw !== undefined && Number(countRaw) !== out.length) {return undefined; }
+    return out;
+}
+
+/**
+ * Text of a `c:title` block: runs (`a:t`) joined within a paragraph, paragraphs joined by a newline.
+ *
+ * @param {string} titleBlock - The `c:title` element XML.
+ * @returns {string | undefined} - The text, or undefined when there are no runs.
+ */
+function joinTitleRuns(titleBlock: string): string | undefined {
+    const paragraphs: string[] = [];
+    const pRe: RegExp = /<a:p\b[\s\S]*?<\/a:p>/g;
+    let p: RegExpExecArray | null;
+    // eslint-disable-next-line no-cond-assign -- intentional assign-in-condition while parsing
+    while ((p = pRe.exec(titleBlock)) !== null) {
+        const runs: string[] = [];
+        const tRe: RegExp = /<a:t>([^<]*)<\/a:t>/g;
+        let t: RegExpExecArray | null;
+        // eslint-disable-next-line no-cond-assign -- intentional assign-in-condition while parsing
+        while ((t = tRe.exec(p[0])) !== null) {runs.push(unescapeXml(t[1])); }
+        if (runs.length > 0) {paragraphs.push(runs.join('')); }
+    }
+    return paragraphs.length > 0 ? paragraphs.join('\n') : undefined;
+}
+
+/**
+ * True when `c:chart` directly holds a `c:title` and `autoTitleDeleted` is not set.
+ *
+ * @param {string} xml - The chart space XML.
+ * @returns {boolean} - Whether the chart shows a title.
+ */
+function chartHasTitleElement(xml: string): boolean {
+    const chartOpen: RegExpExecArray = /<c:chart\b[^>]*>/.exec(xml);
+    if (chartOpen === null) {return false; }
+    const rest: string = xml.slice(chartOpen.index + chartOpen[0].length);
+    const plotArea: RegExpExecArray = /<c:plotArea\b/.exec(rest);
+    const head: string = plotArea === null ? rest : rest.slice(0, plotArea.index);
+    const deleted: string = parseAttrVal(head, 'autoTitleDeleted');
+    return /<c:title\b/.test(head) && !(deleted === '1' || deleted === 'true');
+}
+
+/**
+ * Bounding A1 range, on the first referenced sheet, of every series title, category and value reference.
+ *
+ * @param {SeriesModel[]} series - The parsed series.
+ * @returns {string | undefined} - The consolidated range, or undefined when none parse.
+ */
+function consolidatedDataRange(series: SeriesModel[]): string | undefined {
+    let sheet: string | undefined;
+    let r1: number = Infinity;
+    let c1: number = Infinity;
+    let r2: number = 0;
+    let c2: number = 0;
+    for (const s of series) {
+        const refs: string[] = [s.titleFormula, s.categoryLabels, s.values].filter((r: string) => r !== undefined && r.indexOf('!') >= 0);
+        for (const ref of refs) {
+            let parsed: { sheetName: string; range: CellRange };
+            try {parsed = splitSheetRange(ref, ''); } catch (e) {continue; }
+            if (sheet === undefined) {sheet = parsed.sheetName; }
+            if (parsed.sheetName !== sheet) {continue; }
+            r1 = Math.min(r1, parsed.range.startRow);
+            c1 = Math.min(c1, parsed.range.startCol);
+            r2 = Math.max(r2, parsed.range.endRow);
+            c2 = Math.max(c2, parsed.range.endCol);
+        }
+    }
+    return sheet === undefined ? undefined : absSheetRange(quoteSheetName(sheet), r1, c1, r2, c2);
 }
 
 /**
@@ -5451,8 +8002,9 @@ function parseChartTitle(xml: string): string | undefined {
     const plotArea: RegExpExecArray = /<c:plotArea\b/.exec(xml.slice(startIdx));
     const head: string =
     plotArea === null ? xml.slice(startIdx) : xml.slice(startIdx, startIdx + plotArea.index!);
-    const rich: string = ((__t: RegExpExecArray) => __t == null ? undefined : __t[1])(/<c:title\b[\s\S]*?<a:t>([^<]*)<\/a:t>/.exec(head));
-    if (rich !== undefined) {return unescapeXml(rich); }
+    const titleBlock: string = ((__t: RegExpExecArray) => __t == null ? undefined : __t[0])(/<c:title\b[\s\S]*?<\/c:title>/.exec(head));
+    const rich: string = titleBlock === undefined ? undefined : joinTitleRuns(titleBlock);
+    if (rich !== undefined) {return rich; }
     const plain: string = ((__t: RegExpExecArray) => __t == null ? undefined : __t[1])(/<c:title\b[\s\S]*?<c:v>([^<]*)<\/c:v>/.exec(head));
     if (plain !== undefined) {return unescapeXml(plain); }
     return undefined;
@@ -5469,6 +8021,7 @@ function parseLegend(xml: string): {
     position: LegendPositionValue;
     textArea: TextAreaModel;
     frame: FrameModel;
+    layout?: ManualLayoutModel;
 } {
     const full: RegExpExecArray = /<c:legend\b[^>]*>([\s\S]*?)<\/c:legend>/.exec(xml);
     if (full === null) {
@@ -5491,7 +8044,12 @@ function parseLegend(xml: string): {
     const block: string = (full[1] != null ? full[1] : '');
     // Accept both ST_LegendPos short tokens (r/b/…) and legacy long API tokens.
     const pos: string = parseAttrVal(block, 'legendPos');
+    const legendLayout: ManualLayoutModel = parseManualLayout(block);
+    const overlayRaw: string = parseAttrVal(block, 'overlay');
+    const overlay: boolean | undefined = overlayRaw === undefined ? undefined : (overlayRaw === '1' || overlayRaw === 'true');
     return {
+        ...opt(legendLayout !== undefined, () => ({ layout: legendLayout })),
+        ...opt(overlay !== undefined, () => ({ overlay })),
         hasLegend: true,
         position: legendPositionFromOoxml(pos),
         textArea: (() => { const __ta: TextAreaModel = parseTxPrTextArea(block); return __ta != null ? __ta : DEFAULT_TEXT_AREA(); })(),
@@ -5513,7 +8071,10 @@ function parseAxis(
     preferPos?: 'b' | 'l' | 'r' | 't'
 ): AxisModel | undefined {
     // eslint-disable-next-line security/detect-non-literal-regexp -- RegExp built from escapeRegExp(localName) only
-    const re: RegExp = new RegExp('<c:' + tag + '\\b[\\s\\S]*?<\\/c:' + tag + '>', 'g');
+    const re: RegExp = new RegExp(
+        tag === 'catAx' ? '<c:(catAx|dateAx)\\b[\\s\\S]*?<\\/c:\\1>' : '<c:' + tag + '\\b[\\s\\S]*?<\\/c:' + tag + '>',
+        'g'
+    );
     let match: RegExpExecArray | null;
     let chosen: string | undefined;
     // eslint-disable-next-line no-cond-assign -- intentional assign-in-condition while parsing
@@ -5562,17 +8123,22 @@ function parseAxisById(xml: string, id: string): AxisModel | undefined {
  */
 function axisModelFromBlock(chosen: string): AxisModel {
     const deleted: string = parseAttrVal(chosen, 'delete');
-    const titleRich: string = ((__t: RegExpExecArray) => __t == null ? undefined : __t[1])(/<c:title\b[\s\S]*?<a:t>([^<]*)<\/a:t>/.exec(chosen));
+    const axisTitleBlock: string = ((__t: RegExpExecArray) => __t == null ? undefined : __t[0])(/<c:title\b[\s\S]*?<\/c:title>/.exec(chosen));
+    const titleRich: string = axisTitleBlock === undefined ? undefined : joinTitleRuns(axisTitleBlock);
     const model: AxisModel = DEFAULT_AXIS();
     model.visible = !(deleted === '1' || deleted === 'true');
     model.hasMajorGridLines = /<c:majorGridlines\b/.test(chosen);
     model.hasMinorGridLines = /<c:minorGridlines\b/.test(chosen);
-    if (titleRich !== undefined) {model.title = unescapeXml(titleRich); }
+    if (titleRich !== undefined) {model.title = titleRich; }
 
     const numFmt: string =
     ((m: RegExpExecArray) => { const v: string = m == null ? undefined : m[1]; return v != null ? v : (parseAttrVal(chosen, 'numFmt')); })(/<c:numFmt\b[^>]*\bformatCode="([^"]*)"/.exec(chosen));
     if (numFmt !== undefined && numFmt.length > 0) {
         model.numberFormat = unescapeXml(numFmt);
+    }
+    const slMatch: RegExpExecArray = /<c:numFmt\b[^>]*\bsourceLinked="([01]|true|false)"/i.exec(chosen);
+    if (slMatch !== null) {
+        model.sourceLinked = slMatch[1] === '1' || slMatch[1] === 'true';
     }
 
     const scalingBlock: string = ((m: RegExpExecArray) => { const v: string = m == null ? undefined : m[0]; return v != null ? v : (''); })(/<c:scaling\b[\s\S]*?<\/c:scaling>/.exec(chosen));
@@ -5587,22 +8153,96 @@ function axisModelFromBlock(chosen: string): AxisModel {
         if (Number.isFinite(n)) {model.maximumValue = n; }
     }
 
+    const majorUnitRaw: string = parseAttrVal(chosen, 'majorUnit');
+    if (majorUnitRaw !== undefined) {
+        const n: number = Number(majorUnitRaw);
+        if (!Number.isFinite(n) || n <= 0) {
+            throw new InvalidChartError(`Unsupported c:majorUnit "${majorUnitRaw}"`);
+        }
+        model.majorUnit = n;
+    }
+    const minorUnitRaw: string = parseAttrVal(chosen, 'minorUnit');
+    if (minorUnitRaw !== undefined) {
+        const n: number = Number(minorUnitRaw);
+        if (!Number.isFinite(n) || n <= 0) {
+            throw new InvalidChartError(`Unsupported c:minorUnit "${minorUnitRaw}"`);
+        }
+        model.minorUnit = n;
+    }
+    if (/^<c:dateAx\b/.test(chosen)) {
+        model.categoryType = CategoryAxisType.Date;
+    } else if (/^<c:catAx\b/.test(chosen)) {
+        const auto: string = parseAttrVal(chosen, 'auto');
+        model.categoryType = auto === '0' || auto === 'false' ? CategoryAxisType.Text : CategoryAxisType.Automatic;
+    }
+
     const majorTick: string = tickMarkFromOoxml(parseAttrVal(chosen, 'majorTickMark'));
     if (majorTick !== undefined) {model.majorTickMark = majorTick; }
     const minorTick: string = tickMarkFromOoxml(parseAttrVal(chosen, 'minorTickMark'));
     if (minorTick !== undefined) {model.minorTickMark = minorTick; }
+    const tickLbl: string | undefined = parseAttrVal(chosen, 'tickLblPos');
+    if (tickLbl !== undefined) {
+        if (!TICK_LABEL_POSITIONS.has(tickLbl)) {
+            throw new InvalidChartError(
+                `Unsupported c:tickLblPos "${tickLbl}"; expected none|nextTo|high|low`
+            );
+        }
+        model.tickLabelPosition = tickLbl;
+    }
 
     const frame: FrameModel = parseSpPrFrame(chosen);
     if (frame !== undefined) {model.line = frame.line; }
+    const axNoTitle: string = chosen.replace(/<c:title\b[\s\S]*?<\/c:title>/g, '');
+    const tickTxPr: TextAreaModel | undefined = parseTxPrTextArea(axNoTitle);
+    if (tickTxPr !== undefined) {model.tickLabelTextArea = tickTxPr; }
 
     const titleBlock: string = ((__t: RegExpExecArray) => __t == null ? undefined : __t[0])(/<c:title\b[\s\S]*?<\/c:title>/.exec(chosen));
     if (titleBlock !== undefined) {
         const titleArea: TextAreaModel =
       (parseRPrTextArea(titleBlock) != null ? parseRPrTextArea(titleBlock) : parseTxPrTextArea(titleBlock));
         if (titleArea !== undefined) {model.titleArea = titleArea; }
+        const titleLayout: ManualLayoutModel = parseManualLayout(titleBlock);
+        if (titleLayout !== undefined) {model.titleArea.layout = titleLayout; }
     }
 
     return model;
+}
+
+/**
+ * The `c:title` element directly under `c:chart` (not an axis title), or an empty string.
+ *
+ * @param {string} xml - The xml parameter.
+ * @returns {string} - Returns the result.
+ */
+function chartTitleBlock(xml: string): string {
+    const chartOpen: RegExpExecArray = /<c:chart\b[^>]*>/.exec(xml);
+    if (chartOpen === null) {return ''; }
+    const startIdx: number = chartOpen.index + chartOpen[0].length;
+    const plotArea: RegExpExecArray = /<c:plotArea\b/.exec(xml.slice(startIdx));
+    const head: string = plotArea === null ? xml.slice(startIdx) : xml.slice(startIdx, startIdx + plotArea.index);
+    const block: RegExpExecArray = /<c:title\b[\s\S]*?<\/c:title>/.exec(head);
+    return block === null ? '' : block[0];
+}
+
+/**
+ * Data table flags from `c:dTable`; a flag child that is absent reads as false.
+ *
+ * @param {string} xml - The xml parameter.
+ * @returns {DataTableModel} - Returns the result.
+ */
+function parseDataTable(xml: string): DataTableModel {
+    const block: RegExpExecArray = /<c:dTable\b[^>]*>([\s\S]*?)<\/c:dTable>/.exec(xml);
+    const inner: string = block === null ? '' : block[1];
+    const flag = (name: string): boolean => {
+        const v: string = parseAttrVal(inner, name);
+        return v === '1' || v === 'true';
+    };
+    return {
+        horzBorder: flag('showHorzBorder'),
+        vertBorder: flag('showVertBorder'),
+        outline: flag('showOutline'),
+        keys: flag('showKeys')
+    };
 }
 
 /**
@@ -5690,6 +8330,13 @@ function parseDataLabels(parentXml: string): DataLabelsModel | undefined {
     if (showCat === '1' || showCat === 'true') {model.isCategoryName = true; }
     if (showSer === '1' || showSer === 'true') {model.isSeriesName = true; }
     if (showPct === '1' || showPct === 'true') {model.isPercentage = true; }
+    const isOn = (v: string): boolean => v === '1' || v === 'true';
+    const showKey: string = parseAttrVal(block, 'showLegendKey');
+    const showBubble: string = parseAttrVal(block, 'showBubbleSize');
+    const showLeader: string = parseAttrVal(block, 'showLeaderLines');
+    if (isOn(showKey)) {model.showLegendKey = true; }
+    if (isOn(showBubble)) {model.showBubbleSize = true; }
+    if (showLeader !== undefined) {model.showLeaderLines = isOn(showLeader); }
     const pos: string = dataLabelPositionFromOoxml(parseAttrVal(block, 'dLblPos'));
     if (pos !== undefined) {model.position = pos; }
     const textArea: TextAreaModel = parseTxPrTextArea(block);
@@ -5724,9 +8371,33 @@ function parseSpPrFrame(parentXml: string): FrameModel | undefined {
  * @param {string} spPrInner - The spPrInner parameter.
  * @returns {FillModel | undefined} - Returns the result.
  */
-function parseFillFromSpPr(spPrInner: string): FillModel | undefined {
+function parseFillFromSpPr(spPrWithLine: string): FillModel | undefined {
+    // The fill is the shape's own fill; `a:ln` carries its own noFill / solidFill for the outline.
+    const spPrInner: string = spPrWithLine.replace(/<a:ln\b[^>]*\/>|<a:ln\b[^>]*>[\s\S]*?<\/a:ln>/g, '');
     if (/<a:noFill\b/.test(spPrInner)) {
         return { type: ChartFillType.None };
+    }
+    const patt: RegExpExecArray = /<a:pattFill\b([^>]*?)(?:\/>|>([\s\S]*?)<\/a:pattFill>)/.exec(spPrInner);
+    if (patt !== null) {
+        const prst: string = ((__t: RegExpExecArray) => __t == null ? undefined : __t[1])(/\bprst="([^"]*)"/.exec(patt[1]));
+        const known: boolean = prst !== undefined && Object.keys(ChartPattern).some(
+            (k: string) => (ChartPattern as { [key: string]: string })[k] === prst
+        );
+        if (!known) {return undefined; }
+        const inner: string = patt[2] === undefined ? '' : patt[2];
+        const colorOf: (tag: string) => string | undefined = (tag: string): string | undefined => {
+            // eslint-disable-next-line security/detect-non-literal-regexp -- tag is one of two fixed literals
+            const clr: RegExpExecArray = new RegExp(`<a:${tag}\\b[^>]*>[\\s\\S]*?<a:srgbClr\\b[^>]*\\bval="([0-9A-Fa-f]{6})"`).exec(inner);
+            return clr === null ? undefined : normalizeChartColor(clr[1]);
+        };
+        const fg: string | undefined = colorOf('fgClr');
+        const bg: string | undefined = colorOf('bgClr');
+        return {
+            type: ChartFillType.Pattern,
+            pattern: prst,
+            ...(fg !== undefined ? { foreColor: fg } : {}),
+            ...(bg !== undefined ? { backColor: bg } : {})
+        };
     }
     const solid: string = ((__t: RegExpExecArray) => __t == null ? undefined : __t[0])(/<a:solidFill\b[\s\S]*?<\/a:solidFill>/.exec(spPrInner));
     if (solid === undefined) {return undefined; }
@@ -5751,8 +8422,9 @@ function parseFillFromSpPr(spPrInner: string): FillModel | undefined {
     }
     return {
         type: ChartFillType.Solid,
-        ...(foreColor !== undefined ? { foreColor } : {}),
-        ...(transparency !== undefined && transparency > 0 ? { transparency } : {})
+        ...opt(foreColor !== undefined, () => ({ foreColor })),
+        ...opt(transparency !== undefined && transparency > 0, () => ({ transparency })),
+        ...parseColorTransforms(solid)
     };
 }
 
@@ -5784,7 +8456,29 @@ function parseLineFromSpPr(spPrInner: string): LineModel | undefined {
             // ignore invalid
         }
     }
-    return line.color !== undefined || line.weightPt !== undefined ? line : {};
+    const dash: string = ((m: RegExpExecArray) => m === null ? undefined : m[1])(/<a:prstDash\b[^>]*\bval="([^"]*)"/.exec(inner));
+    if (dash !== undefined && LINE_DASH_STYLES.has(dash)) {line.dashStyle = dash; }
+    Object.assign(line, parseColorTransforms(inner));
+    return lineHasFormat(line) ? line : {};
+}
+
+/**
+ * Theme colour and transforms (`a:schemeClr` and its children) in a fill or line XML.
+ *
+ * @param {string} xml - The fill or line XML.
+ * @returns {ColorTransformModel} - Returns the result.
+ */
+function parseColorTransforms(xml: string): ColorTransformModel {
+    const m: RegExpExecArray = /<a:schemeClr\b[^>]*\bval="([A-Za-z0-9]+)"[^>]*?(?:\/>|>([\s\S]*?)<\/a:schemeClr>)/.exec(xml);
+    if (m === null || !SCHEME_COLORS.has(m[1])) {return {}; }
+    const out: ColorTransformModel = { schemeColor: m[1] };
+    const inner: string = m[2] === undefined ? '' : m[2];
+    for (const k of COLOR_TRANSFORM_KEYS) {
+        // eslint-disable-next-line security/detect-non-literal-regexp -- k comes from COLOR_TRANSFORM_KEYS
+        const v: RegExpExecArray = new RegExp('<a:' + k + '\\b[^>]*\\bval="(\\d+)"').exec(inner);
+        if (v !== null) {out[k] = Number(v[1]) / 1000; }
+    }
+    return out;
 }
 
 /**
@@ -6752,6 +9446,129 @@ function parseAttrVal(xml: string, element: string): string | undefined {
  */
 function parseChildVal(xml: string, element: string): string | undefined {
     return parseAttrVal(xml, element);
+}
+
+/**
+ * Set or clear one marker color, validating `RRGGBB`.
+ *
+ * @param {MarkerModel} model - The model parameter.
+ * @param {string} key - The key parameter.
+ * @param {string | undefined} value - The value parameter.
+ * @returns {void} - Returns nothing.
+ */
+function setMarkerColor(model: MarkerModel, key: 'backgroundColor' | 'foregroundColor', value: string | undefined): void {
+    if (value === undefined) {
+        delete model[key];
+        return;
+    }
+    const color: string = normalizeChartColor(value);
+    if (color === undefined) {
+        throw new InvalidChartError('marker color must be RRGGBB or #RRGGBB');
+    }
+    model[key] = color;
+}
+
+/**
+ * `c:marker` for a series: the type default merged with what was set or loaded.
+ *
+ * @param {MarkerModel | undefined} model - The model parameter.
+ * @param {string} defaultXml - The marker XML written when nothing was set.
+ * @param {ChartType | undefined} type - The type the series is drawn as.
+ * @returns {string} - Returns the result.
+ */
+function serializeMarker(model: MarkerModel | undefined, defaultXml: string, type: ChartType | undefined): string {
+    if (model === undefined) {return defaultXml; }
+    const base: { style: string; size: number } = defaultMarker(type);
+    const style: string = model.style !== undefined ? model.style : base.style;
+    const size: number = model.size !== undefined ? model.size : base.size;
+    const fill: string = model.backgroundColor !== undefined
+        ? serializeFill({ type: ChartFillType.Solid, foreColor: model.backgroundColor }) : '';
+    const line: string = model.foregroundColor !== undefined ? serializeLine({ color: model.foregroundColor }) : '';
+    const spPr: string = fill.length + line.length > 0 ? `<c:spPr>${fill}${line}</c:spPr>` : '';
+    const symbol: string = style === MarkerStyle.Automatic ? '' : `<c:symbol val="${style}"/>`;
+    const sizeXml: string = style === MarkerStyle.None ? '' : `<c:size val="${size}"/>`;
+    return `<c:marker>${symbol}${sizeXml}${spPr}</c:marker>`;
+}
+
+/**
+ * Series XML without its marker, trend line and error bar blocks, so frame, label and
+ * reference lookups never pick up their `c:spPr` or `c:val`.
+ *
+ * @param {string} ser - The `c:ser` XML.
+ * @returns {string} - Returns the result.
+ */
+function stripSeriesExtras(ser: string): string {
+    return ser
+        .replace(/<c:marker\b[^>]*\/>/g, '')
+        .replace(/<c:marker\b[^>]*>[\s\S]*?<\/c:marker>/g, '')
+        .replace(/<c:trendline\b[\s\S]*?<\/c:trendline>/g, '')
+        .replace(/<c:errBars\b[\s\S]*?<\/c:errBars>/g, '')
+        .replace(/<c:dPt\b[\s\S]*?<\/c:dPt>/g, '');
+}
+
+/**
+ * Marker members of the first `c:marker` in a series, or undefined.
+ *
+ * @param {string} ser - The `c:ser` XML.
+ * @returns {MarkerModel | undefined} - Returns the result.
+ */
+function parseSeriesMarker(ser: string): MarkerModel | undefined {
+    const block: RegExpExecArray = /<c:marker\b[^>]*>([\s\S]*?)<\/c:marker>/.exec(ser);
+    if (block === null) {return undefined; }
+    const inner: string = block[1];
+    const model: MarkerModel = {};
+    const symbol: string = parseAttrVal(inner, 'symbol');
+    if (symbol !== undefined) {
+        if (symbol !== 'picture' && !MARKER_STYLES.has(symbol)) {
+            throw new InvalidChartError(`Unsupported c:symbol "${symbol}"`);
+        }
+        model.style = symbol;
+    } else {
+        model.style = MarkerStyle.Automatic;
+    }
+    const sizeRaw: string = parseAttrVal(inner, 'size');
+    if (sizeRaw !== undefined) {model.size = parseIntegerVal(inner, 'size', 2, 72); }
+    const frame: FrameModel = parseSpPrFrame(inner);
+    if (frame !== undefined) {
+        if (frame.fill.foreColor !== undefined) {model.backgroundColor = frame.fill.foreColor; }
+        if (frame.line.color !== undefined) {model.foregroundColor = frame.line.color; }
+    }
+    return model;
+}
+
+/**
+ * An integer within `[min, max]`, or an {@link InvalidChartError}.
+ *
+ * @param {number} value - The value parameter.
+ * @param {string} label - The label parameter.
+ * @param {number} min - The min parameter.
+ * @param {number} max - The max parameter.
+ * @returns {number} - The value.
+ */
+function requireInteger(value: number, label: string, min: number, max: number): number {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+        throw new InvalidChartError(`${label} must be an integer in [${min}, ${max}]`);
+    }
+    return value;
+}
+
+/**
+ * Optional integer attribute `val` of a chart-group child, validated against `[min, max]`.
+ *
+ * @param {string} xml - The xml parameter.
+ * @param {string} element - The element parameter.
+ * @param {number} min - The min parameter.
+ * @param {number} max - The max parameter.
+ * @returns {number | undefined} - The value, or undefined when absent.
+ */
+function parseIntegerVal(xml: string, element: string, min: number, max: number): number | undefined {
+    const raw: string = parseAttrVal(xml, element);
+    if (raw === undefined) {return undefined; }
+    const n: number = Number(raw.replace(/%$/, ''));
+    if (!Number.isInteger(n) || n < min || n > max) {
+        throw new InvalidChartError(`Unsupported c:${element} "${raw}"; expected an integer in [${min}, ${max}]`);
+    }
+    return n;
 }
 
 /**

@@ -1,13 +1,13 @@
 import { WorkflowStep } from './workflow-step';
 
 /**
- * Defines the execution state of a workflow step, as passed to `workflowStepTemplate`:
- * `'idle'` before the step runs, `'running'` while it runs, then `'completed'` or `'failed'`.
+ * Defines the execution state of a workflow step, as passed to `stepTemplate`:
+ * `'Idle'` before the step runs, `'Running'` while it runs, then `'Completed'` or `'Failed'`.
  */
-export type WorkflowStepState = 'idle' | 'running' | 'completed' | 'failed';
+export type WorkflowStepState = 'Idle' | 'Running' | 'Completed' | 'Failed';
 
 /**
- * Defines the arguments passed to the `workflowStepTemplate` function.
+ * Defines the arguments passed to the `stepTemplate` function.
  */
 export interface WorkflowStepTemplateArgs {
     /**

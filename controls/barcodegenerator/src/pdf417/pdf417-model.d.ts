@@ -1,4 +1,4 @@
-import { Component, Property, L10n, ModuleDeclaration } from '@syncfusion/ej2-base';import { INotifyPropertyChanged, Complex, Event, EmitType } from '@syncfusion/ej2-base';import { RenderingMode, BarcodeEvent, BarcodeExportType, PDF417CompactionMode, PDF417ErrorCorrectionLevel } from '../barcode/enum/enum';import { DisplayTextModel } from '../barcode/primitives/displaytext-model';import { MarginModel } from '../barcode/primitives/margin-model';import { DisplayText } from '../barcode/primitives/displaytext';import { Margin } from '../barcode/primitives/margin';import { BarcodeRenderer } from '../barcode/rendering/renderer';import { exportAsImage } from '../barcode/utility/barcode-util';import { PDF417 } from './pdf417-util';import { PDF417EncodeResult } from './pdf417-encoder';import { WebMcpBarcode, WebMcpBarcodeSettings } from '../barcode/integrations/webmcp-adapter';import { WebMcpBarcodeSettingsModel } from '../barcode/integrations/webmcp-adapter-model';import { WebMcpToolExecuteEventArgs, WebMcpTool } from '../barcode/rendering/canvas-interface';
+import { Component, Property, L10n } from '@syncfusion/ej2-base';import { INotifyPropertyChanged, Complex, Event, EmitType } from '@syncfusion/ej2-base';import { RenderingMode, BarcodeEvent, BarcodeExportType, BarcodeSizeMode, PDF417CompactionMode, PDF417ErrorCorrectionLevel } from '../barcode/enum/enum';import { isExplicitSizing, isValidXDimensionValue } from '../barcode/utility/sizing-util';import { DisplayTextModel } from '../barcode/primitives/displaytext-model';import { MarginModel } from '../barcode/primitives/margin-model';import { DisplayText } from '../barcode/primitives/displaytext';import { Margin } from '../barcode/primitives/margin';import { BarcodeRenderer } from '../barcode/rendering/renderer';import { exportAsImage } from '../barcode/utility/barcode-util';import { PDF417 } from './pdf417-util';import { PDF417EncodeResult } from './pdf417-encoder';
 import {ComponentModel} from '@syncfusion/ej2-base';
 
 /**
@@ -89,6 +89,25 @@ export interface PDF417GeneratorModel extends ComponentModel{
     rowHeightRatio?: number;
 
     /**
+     * Defines the xDimension (module width) of the PDF417 barcode.
+     * Applies only together with an explicit `sizeMode`; otherwise the legacy rendering is used.
+     */
+    xDimension?: number;
+
+    /**
+     * Defines how the PDF417 barcode is sized to the component bounds.
+     * * Fit - keeps the symbol inside the available drawing area; the configured
+     *   `xDimension` is used when it fits, otherwise it is reduced to the largest
+     *   whole-pixel value that fits (never enlarged).
+     * * XDimension - always uses the configured `xDimension`; the symbol size
+     *   derives from the module count and may exceed the drawing area. Row height
+     *   stays at `xDimension * rowHeightRatio`.
+     *
+     * Applies only together with an explicit `xDimension`; otherwise the legacy rendering is used.
+     */
+    sizeMode?: BarcodeSizeMode;
+
+    /**
      * Defines the text properties for the PDF417 barcode. The text is drawn on a single line;
      * text wider than the available width is shortened with an ellipsis.
      *
@@ -123,31 +142,5 @@ export interface PDF417GeneratorModel extends ComponentModel{
      * @event
      */
     invalid?: EmitType<Object>;
-
-    /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     * When set to `true`, the component provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the component context.
-     *
-     * @default false
-     */
-    enableWebMcp?: boolean;
-
-    /**
-     * Configures WebMCP tool registration and exposure settings.
-     * When set, tools are automatically registered with the provided configuration.
-     *
-     * @default undefined
-     */
-    webMcpSettings?: WebMcpBarcodeSettingsModel;
-
-    /**
-     * Triggers before a WebMCP tool execution begins.
-     * Set `args.cancel` to `true` to prevent the tool from running, or `args.showConfirmationDialog`
-     * to ask the user for confirmation first.
-     *
-     * @event
-     */
-    beforeWebMcpToolExecute?: EmitType<WebMcpToolExecuteEventArgs>;
 
 }

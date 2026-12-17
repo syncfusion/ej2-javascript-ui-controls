@@ -1,10 +1,46 @@
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
-import { PdfViewer, PdfViewerBase } from '../index';
+import { PdfViewer, PdfViewerBase, IRectBounds } from '../index';
 import {AnnotationRenderer, ShapeAnnotationBase, PopupAnnotationBase, FreeTextAnnotationBase, MeasureShapeAnnotationBase, TextMarkupAnnotationBase, SignatureAnnotationBase, InkSignatureAnnotation, ImageStructureBase, RedactionAnnotationBase, LinkAnnotationBase  } from './index';
-import { PdfDocument, PdfPage, PdfRotationAngle, PdfSquareAnnotation, PdfAnnotationFlag, PdfPopupAnnotation, PdfFreeTextAnnotation, PdfRubberStampAnnotation, PdfTextMarkupAnnotation, PdfInkAnnotation, PdfLineAnnotation, PdfRectangleAnnotation, PdfCircleAnnotation, PdfEllipseAnnotation, PdfPolygonAnnotation, PdfPolyLineAnnotation , PdfAnnotation, PdfAnnotationCollection, PdfAngleMeasurementAnnotation, _PdfDictionary, PdfRubberStampAnnotationIcon, PdfAnnotationState, PdfAnnotationStateModel, _ContentParser, _stringToBytes, _PdfRecord, _encode, _PdfBaseStream, PdfPageSettings, PdfMargins, PdfTemplate, _annotationFlagsToString, PdfRedactionAnnotation, PdfDocumentLinkAnnotation, PdfUriAnnotation, PdfTextWebLinkAnnotation } from '@syncfusion/ej2-pdf';
+import { PdfDocument, PdfPage, PdfRotationAngle, PdfSquareAnnotation, PdfAnnotationFlag, PdfPopupAnnotation, PdfFreeTextAnnotation, PdfRubberStampAnnotation, PdfTextMarkupAnnotation, PdfInkAnnotation, PdfLineAnnotation, PdfRectangleAnnotation, PdfCircleAnnotation, PdfEllipseAnnotation, PdfPolygonAnnotation, PdfPolyLineAnnotation , PdfAnnotation, PdfAnnotationCollection, PdfAngleMeasurementAnnotation, _PdfDictionary, PdfRubberStampAnnotationIcon, PdfAnnotationState, PdfAnnotationStateModel, _ContentParser, _stringToBytes, _PdfRecord, _encode, _PdfBaseStream, PdfPageSettings, PdfMargins, PdfTemplate, _annotationFlagsToString, PdfRedactionAnnotation, PdfDocumentLinkAnnotation, PdfUriAnnotation, PdfTextWebLinkAnnotation, Rectangle } from '@syncfusion/ej2-pdf';
 import { Matrix, Rect, Size } from './../ej2-drawings/index';
 import { TaskPriorityLevel } from '../base/pdfviewer-utlis';
-import { IPageAnnotations } from '../annotation';
+import { IPageAnnotations, IStampAnnotation } from '../annotation';
+import { AnnotBounds } from './annotation-renderer';
+import { PdfRenderedFields } from './form-fields-base';
+import { AnnotationSelectorSettingsModel, AnnotationSettingsModel } from '../pdfviewer-model';
+
+/**
+ * A value of the JSON text that `PdfTemplate._appearance` holds (the serialized
+ * appearance stream of a rubber stamp). `JSON.parse` can only produce these
+ * shapes, so the appearance is walked with this structural type.
+ *
+ * @hidden
+ */
+type PdfJsonPrimitive = string | number | boolean | null;
+
+/**
+ * A JSON object of the serialized appearance stream.
+ *
+ * @hidden
+ */
+interface IPdfJsonObject {
+    [key: string]: PdfJsonValue;
+}
+
+/**
+ * @hidden
+ */
+interface PdfJsonValueArray extends Array<PdfJsonValue> {
+    readonly length: number;
+}
+
+/**
+ * Any JSON value of the serialized appearance stream.
+ *
+ * @hidden
+ */
+type PdfJsonValue = PdfJsonPrimitive | IPdfJsonObject | PdfJsonValueArray;
+
 
 /**
  * PageRenderer
@@ -49,7 +85,7 @@ export class PageRenderer{
     /**
      * @private
      */
-    public signatureAnnotationList: any[] = [];
+    public signatureAnnotationList: SignatureAnnotationBase[] = [];
     /**
      * @private
      */
@@ -57,11 +93,13 @@ export class PageRenderer{
     /**
      * @private
      */
-    public annotationOrder: any[] = [];
+    public annotationOrder: (ShapeAnnotationBase | MeasureShapeAnnotationBase | TextMarkupAnnotationBase |
+    FreeTextAnnotationBase | PopupAnnotationBase | LinkAnnotationBase | RedactionAnnotationBase |
+    SignatureAnnotationBase | InkSignatureAnnotation | StampAnnotationBase)[] = [];
     /**
      * @private
      */
-    public hyperlinks: any[] = [];
+    public hyperlinks: string[] = [];
     /**
      * @private
      */
@@ -73,27 +111,27 @@ export class PageRenderer{
     /**
      * @private
      */
-    public hyperlinkBounds: any[] = [];
+    public hyperlinkBounds: AnnotBounds[] = [];
     /**
      * @private
      */
-    public annotationDestPage: any[] = [];
+    public annotationDestPage: number[] = [];
     /**
      * @private
      */
-    public annotationList: any[] = [];
+    public annotationList: AnnotBounds[] = [];
     /**
      * @private
      */
-    public annotationYPosition: any[] = [];
+    public annotationYPosition: number[] = [];
     /**
      * @private
      */
-    public annotationXPosition: any[] = [];
+    public annotationXPosition: number[] = [];
     /**
      * @private
      */
-    public linkPageZoom: any[] = [];
+    public linkPageZoom: number[] = [];
     /**
      * @private
      */
@@ -107,7 +145,7 @@ export class PageRenderer{
      *
      * @private
      */
-    public htmldata: any[] = [];
+    public htmldata: Record<string, string | number | boolean>[] = [];
     /**
      *
      * @private
@@ -139,7 +177,21 @@ export class PageRenderer{
      * @private
      * @returns {void}
      */
-    public exportAnnotationComments(pageNumber: number, pageSize: Size, skipLinkAnnotations?: boolean): any{
+    public exportAnnotationComments(pageNumber: number, pageSize: Size, skipLinkAnnotations?: boolean): {
+        shapeAnnotation: ShapeAnnotationBase[];
+        textMarkupAnnotation: TextMarkupAnnotationBase[];
+        measureShapeAnnotation: MeasureShapeAnnotationBase[];
+        stampAnnotations: StampAnnotationBase[];
+        stickyNotesAnnotation: PopupAnnotationBase[];
+        freeTextAnnotation: FreeTextAnnotationBase[];
+        signatureAnnotation: SignatureAnnotationBase[];
+        signatureInkAnnotation: InkSignatureAnnotation[];
+        redactionAnnotation: RedactionAnnotationBase[];
+        linkAnnotation: LinkAnnotationBase[];
+        annotationOrder: (ShapeAnnotationBase | MeasureShapeAnnotationBase | TextMarkupAnnotationBase |
+        FreeTextAnnotationBase | PopupAnnotationBase | LinkAnnotationBase | RedactionAnnotationBase |
+        SignatureAnnotationBase | InkSignatureAnnotation | StampAnnotationBase)[];
+    }{
         const page: PdfPage = this.pdfViewer.pdfRendererModule.loadedDocument.getPage(parseInt(pageNumber.toString(), 10));
         const pageRotation: PdfRotationAngle = page.rotation;
         return this.getAnnotationFromPDF(pageSize.height, pageSize.width, pageNumber, pageRotation , skipLinkAnnotations);
@@ -174,7 +226,21 @@ export class PageRenderer{
     }
 
     private getAnnotationFromPDF(height: number, width: number, pageNumber: number, pageRotation: number,
-                                 skipLinkAnnotations?: boolean): any{
+                                 skipLinkAnnotations?: boolean): {
+            shapeAnnotation: ShapeAnnotationBase[];
+            textMarkupAnnotation: TextMarkupAnnotationBase[];
+            measureShapeAnnotation: MeasureShapeAnnotationBase[];
+            stampAnnotations: StampAnnotationBase[];
+            stickyNotesAnnotation: PopupAnnotationBase[];
+            freeTextAnnotation: FreeTextAnnotationBase[];
+            signatureAnnotation: SignatureAnnotationBase[];
+            signatureInkAnnotation: InkSignatureAnnotation[];
+            redactionAnnotation: RedactionAnnotationBase[];
+            linkAnnotation: LinkAnnotationBase[];
+            annotationOrder: (ShapeAnnotationBase | MeasureShapeAnnotationBase | TextMarkupAnnotationBase |
+            FreeTextAnnotationBase | PopupAnnotationBase | LinkAnnotationBase | RedactionAnnotationBase |
+            SignatureAnnotationBase | InkSignatureAnnotation | StampAnnotationBase)[];
+        }{
         const loadedPage: PdfPage = this.pdfViewer.pdfRendererModule.loadedDocument.getPage(parseInt(pageNumber.toString(), 10));
         const annotRenderer: AnnotationRenderer = new AnnotationRenderer(this.pdfViewer, this.pdfViewerBase);
         const textLabelCollection: string[] = [];
@@ -508,7 +574,7 @@ export class PageRenderer{
                         try {
                             this.htmldata = [];
                             const stampAnnotation: PdfRubberStampAnnotation = annotation as PdfRubberStampAnnotation;
-                            const pdfRenderedFormFields: any[] = [];
+                            const pdfRenderedFormFields: PdfRenderedFields[] = [];
                             for (const formfield of this.pdfViewer.pdfRendererModule.formFieldsBase.PdfRenderedFormFields) {
                                 if (formfield.ActualFieldName === stampAnnotation._dictionary._map.T) {
                                     pdfRenderedFormFields.push(formfield);
@@ -538,7 +604,7 @@ export class PageRenderer{
                                     rubberStampAnnotation.AnnotName = this.setAnnotationName(pageNumber);
                                 }
                                 if (annotation._dictionary.has('rotateAngle')) {
-                                    const rotateAngle: any = annotation._dictionary.get('rotateAngle');
+                                    const rotateAngle: string[] = annotation._dictionary.get('rotateAngle');
                                     if (rotateAngle !== undefined) {
                                         // The rotateAngle will get as 1, 2 and 3 To save in RotateAngle multiplying with 90.
                                         rubberStampAnnotation.RotateAngle = parseInt(rotateAngle[0], 10) * 90;
@@ -589,11 +655,11 @@ export class PageRenderer{
                                 annotRenderer.updateIsLockProperty(rubberStampAnnotation, stampAnnotation);
                                 if (stampAnnotation._dictionary.has('AllowedInteractions')) {
                                     const allowedInteractions: string[] = stampAnnotation.getValues('AllowedInteractions');
-                                    const text: any = allowedInteractions[0];
+                                    const text: string = allowedInteractions[0];
                                     rubberStampAnnotation.AllowedInteractions = JSON.parse(text);
                                 } else if (stampAnnotation._dictionary.has('allowedinteractions')) {
                                     const allowedInteractions: string[] = stampAnnotation.getValues('allowedinteractions');
-                                    const text: any = allowedInteractions[0];
+                                    const text: string = allowedInteractions[0];
                                     rubberStampAnnotation.AllowedInteractions = JSON.parse(text);
                                 }
                                 if (rubberStampAnnotation.IsLocked && this.pdfViewer.annotationSettings.allowedInteractions) {
@@ -604,6 +670,9 @@ export class PageRenderer{
                                         this.pdfViewer.annotationSettings.allowedInteractions) {
                                         rubberStampAnnotation.AllowedInteractions = this.pdfViewer.annotationSettings.allowedInteractions;
                                     }
+                                }
+                                if (stampAnnotation._dictionary.has('OC') && !isNullOrUndefined(stampAnnotation.layer)) {
+                                    rubberStampAnnotation.Layer = stampAnnotation.layer._layerId;
                                 }
                                 if (!isNullOrUndefined(stampAnnotation.reviewHistory)) {
                                     for (let i: number = 0; i < stampAnnotation.reviewHistory.count; i++) {
@@ -636,15 +705,16 @@ export class PageRenderer{
                                 if (stampAnnotation._dictionary.has('CustomData')) {
                                     const customData: string = stampAnnotation._dictionary.get('CustomData');
                                     if ((!isNullOrUndefined(customData) && customData.trim())) {
-                                        const ExistingCustomData: any = dictionary.get('CustomData') ? dictionary.get('CustomData') : customData;
+                                        const ExistingCustomData: string = dictionary.get('CustomData') ? dictionary.get('CustomData') : customData;
                                         if (ExistingCustomData) {
                                             rubberStampAnnotation.CustomData = ExistingCustomData;
                                         }
                                     }
                                 }
                                 if ((stampAnnotation._dictionary.has('AnnotationSelectorSettings') || stampAnnotation._dictionary.has('annotationselectorsettings')) && (!isNullOrUndefined(stampAnnotation._dictionary.get('AnnotationSelectorSettings') || !isNullOrUndefined(stampAnnotation._dictionary.get('annotationselectorsettings'))))) {
-                                    const AnnotationSelectorSettings: any = stampAnnotation._dictionary.get('AnnotationSelectorSettings') ? stampAnnotation._dictionary.get('AnnotationSelectorSettings') : stampAnnotation._dictionary.get('annotationselectorsettings');
-                                    rubberStampAnnotation.AnnotationSelectorSettings = AnnotationSelectorSettings;
+                                    const AnnotationSelectorSettings: string | AnnotationSelectorSettingsModel = stampAnnotation._dictionary.get('AnnotationSelectorSettings') ? stampAnnotation._dictionary.get('AnnotationSelectorSettings') : stampAnnotation._dictionary.get('annotationselectorsettings');
+                                    rubberStampAnnotation.AnnotationSelectorSettings =
+                                        AnnotationSelectorSettings as AnnotationSelectorSettingsModel;
                                 }
                                 if (stampAnnotation._dictionary.has('IsPrint')) {
                                     rubberStampAnnotation.IsPrint = stampAnnotation._dictionary.get('IsPrint');
@@ -652,9 +722,9 @@ export class PageRenderer{
                                 this.rubberStampAnnotationList.push(rubberStampAnnotation);
                                 this.annotationOrder.push(rubberStampAnnotation);
                                 if (isNullOrUndefined(dictionary)) {
-                                    const pdfReference: any = annotation._dictionary.get('AP');
+                                    const pdfReference: _PdfBaseStream = annotation._dictionary.get('AP');
                                     if (!isNullOrUndefined(pdfReference) && !isNullOrUndefined(pdfReference.dictionary) && (pdfReference.dictionary.has('N')) ) {
-                                        const apDictionary: any = pdfReference.dictionary;
+                                        const apDictionary: _PdfDictionary = pdfReference.dictionary;
                                         if (!isNullOrUndefined(apDictionary)) {
                                             const template: PdfTemplate = annotation.createTemplate();
                                             if (template.size.width === 0 || template.size.height === 0 ||
@@ -817,7 +887,7 @@ export class PageRenderer{
      * @returns {void}
      */
     public findStampImage(annotation: PdfAnnotation): void {
-        const stream: any = annotation._dictionary.get('AP').get('N');
+        const stream: _PdfBaseStream = annotation._dictionary.get('AP').get('N');
         if (!isNullOrUndefined(stream)) {
             const appearance: _PdfBaseStream = stream as _PdfBaseStream;
             if (!isNullOrUndefined(appearance) && typeof appearance.getString === 'function') {
@@ -834,33 +904,34 @@ export class PageRenderer{
     /**
      * @private
      * @param {PdfRubberStampAnnotation} annotation - annotation
-     * @param {any} rubberStampAnnotation - rubberStampAnnotation
+     * @param {StampAnnotationBase | PdfRenderedFields} rubberStampAnnotation - rubberStampAnnotation
      * @param {number} pageRotation - pageRotation
      * @param {number} collectionOrder - Gets the collection order
      * @param {PdfTemplate} template - Get the template from the appearance
      * @param {boolean} isFormField - Optional flag indicating whether the annotation is for a form field.
      * @param {string} formFieldName - Optional name of the form field, if applicable.
-     * @param {Array<any>} formFieldList - Optional list of form fields, if applicable.
+     * @param {PdfRenderedFields[]} formFieldList - Optional list of form fields, if applicable.
      * @param {number} PageIndex - Optional page index, if applicable.
      * @returns {void}
      */
-    public findStampTemplate(annotation: PdfRubberStampAnnotation, rubberStampAnnotation: any, pageRotation: number,
-                             collectionOrder: number, template: PdfTemplate, isFormField?: boolean, formFieldName?: any,
-                             formFieldList?: any, PageIndex?: number): void {
+    public findStampTemplate(annotation: PdfRubberStampAnnotation, rubberStampAnnotation: StampAnnotationBase | PdfRenderedFields,
+                             pageRotation: number,
+                             collectionOrder: number, template: PdfTemplate, isFormField?: boolean, formFieldName?: string,
+                             formFieldList?: PdfRenderedFields[], PageIndex?: number): void {
         // Create a template from the appearance of rubber stamp annotation
         if (isNullOrUndefined(template)) {
             template = annotation.createTemplate();
         }
         // Usage:
-        const appearance: any = JSON.parse(template._appearance);
+        const appearance: PdfJsonValue = JSON.parse(template._appearance);
         // Mutates the object to remove CA/ca everywhere
         this.removeOpacityEntriesInPlace(appearance);
 
         // If you need a string again:
         template._appearance = JSON.stringify(appearance);
         //Store custom stamp model calss
-        rubberStampAnnotation.template = template._appearance;
-        rubberStampAnnotation.templateSize = template.size;
+        (rubberStampAnnotation as StampAnnotationBase).template = template._appearance;
+        (rubberStampAnnotation as StampAnnotationBase).templateSize = template.size as Size;
         const stampDocument: PdfDocument = new PdfDocument(this.readFromResources());
         // Add a new page with template size and no margins
         const pageSettings: PdfPageSettings = new PdfPageSettings();
@@ -880,15 +951,16 @@ export class PageRenderer{
         // Save the PDF document which have appearance template
         let data: string = 'data:application/pdf;base64,' + _encode(stampDocument.save());
         data = this.pdfViewerBase.checkDocumentData(data, false);
-        const fileByteArray: any = this.pdfViewerBase.convertBase64(data);
-        const pageSize: any = {
+        const fileByteArray: Uint8Array = this.pdfViewerBase.convertBase64(data);
+        const pageSize: { width: number; height: number } = {
             width: Math.round(page.size.width),
             height: Math.round(page.size.height)
         };
+        const stamp: StampAnnotationBase = rubberStampAnnotation as StampAnnotationBase;
         if (isFormField) {
             this.pdfViewerBase.pdfViewerRunner.addTask({ uploadedFile: fileByteArray, message: 'LoadPageStampCollection', password: null,
                 pageIndex: 0, zoomFactor: this.pdfViewerBase.getZoomFactor(), isTextNeed: false, isZoomMode: false,
-                AnnotName: rubberStampAnnotation.AnnotName, rubberStampAnnotationPageNumber: rubberStampAnnotation.pageNumber,
+                AnnotName: stamp.AnnotName, rubberStampAnnotationPageNumber: stamp.pageNumber,
                 annotationOrder: JSON.stringify(this.annotationOrder), collectionOrder: collectionOrder, isFormField: isFormField,
                 formFieldName: formFieldName, formFieldList: JSON.stringify(formFieldList), rubberStampAnnotation: rubberStampAnnotation,
                 PageIndex: PageIndex,  pageSize: pageSize, rotation: page.rotation }, TaskPriorityLevel.High);
@@ -896,13 +968,13 @@ export class PageRenderer{
         else {
             this.pdfViewerBase.pdfViewerRunner.addTask({ uploadedFile: fileByteArray, message: 'LoadPageStampCollection', password: null,
                 pageIndex: 0, zoomFactor: this.pdfViewerBase.getZoomFactor(), isTextNeed: false, isZoomMode: false,
-                AnnotName: rubberStampAnnotation.AnnotName, rubberStampAnnotationPageNumber: rubberStampAnnotation.pageNumber,
+                AnnotName: stamp.AnnotName, rubberStampAnnotationPageNumber: stamp.pageNumber,
                 annotationOrder: JSON.stringify(this.annotationOrder), collectionOrder: collectionOrder,
                 pageSize: pageSize, rotation: page.rotation }, TaskPriorityLevel.High);
         }
     }
 
-    private removeOpacityEntriesInPlace(node: any): void {
+    private removeOpacityEntriesInPlace(node: PdfJsonValue): void {
         if (Array.isArray(node)) {
             for (const item of node) {
                 this.removeOpacityEntriesInPlace(item);
@@ -910,7 +982,7 @@ export class PageRenderer{
             return;
         }
         if (node && typeof node === 'object') {
-            const obj: Record<string, any> = node as Record<string, any>;
+            const obj: IPdfJsonObject = node;
             // Remove the keys if present (works whether values are numbers, objects with {fixed: ...}, etc.)
             if ('CA' in obj) {
                 delete obj.CA;
@@ -920,17 +992,20 @@ export class PageRenderer{
             }
             // Recurse into children
             for (const key of Object.keys(obj)) {
-                this.removeOpacityEntriesInPlace(obj[key as string]);
+                this.removeOpacityEntriesInPlace(obj[`${key}`]);
             }
         }
     }
 
     /**
      * @private
-     * @param {any} data - data
+     * @param {object} data - data
      * @returns {void}
      */
-    public initialPagesRendered(data: any): void {
+    public initialPagesRendered(data: {
+        value: Uint8ClampedArray; width: number; height: number; annotName: string;
+        annotationOrder: string; rubberStampAnnotationPageNumber: number; collectionOrder: number;
+    }): void {
         const canvas: HTMLCanvasElement = document.createElement('canvas');
         const { value, width, height } = data;
         canvas.width = width;
@@ -941,21 +1016,23 @@ export class PageRenderer{
         canvasContext.putImageData(imageData, 0, 0);
         const imageUrl: string = canvas.toDataURL();
         this.pdfViewerBase.releaseCanvas(canvas);
-        const Json: any = { imagedata: imageUrl };
-        const id: any = data.annotName;
-        let annotOrder: any = [];
+        const Json: Record<string, string | number | boolean> = { imagedata: imageUrl };
+        const id: string = data.annotName;
+        let annotOrder: StampAnnotationBase[] = [];
         if (JSON.parse(data.annotationOrder).length > 0) {
-            annotOrder = JSON.parse(data.annotationOrder);
+            annotOrder = JSON.parse(data.annotationOrder) as StampAnnotationBase[];
         }
         else {
             if (this.pdfViewer.viewerBase.importedAnnotation &&
                 this.pdfViewer.viewerBase.importedAnnotation[data.rubberStampAnnotationPageNumber]) {
-                annotOrder = this.pdfViewer.viewerBase.importedAnnotation[data.rubberStampAnnotationPageNumber].annotationOrder;
+                annotOrder = this.pdfViewer.viewerBase.importedAnnotation[data.rubberStampAnnotationPageNumber].annotationOrder as
+                    StampAnnotationBase[];
             }
         }
-        let storeObject: any;
+        let storeObject: IPageAnnotations[];
         let annotObject: IPageAnnotations[];
-        const currentAnnot: any = annotOrder.find((currentAnnotation: { AnnotName: any; }) => id === currentAnnotation.AnnotName);
+        const currentAnnot: StampAnnotationBase = annotOrder.find((currentAnnotation: StampAnnotationBase) =>
+            id === currentAnnotation.AnnotName);
         if (currentAnnot) {
             if (!isNullOrUndefined(currentAnnot.Apperarance)) {
                 currentAnnot.Apperarance = [];
@@ -969,8 +1046,8 @@ export class PageRenderer{
                     for (let i: number = 0; i < annotObject.length; i++) {
                         for (let j: number = 0; j < annotObject[parseInt(i.toString(), 10)].annotations.length; j++) {
                             if (annotObject[parseInt(i.toString(), 10)].annotations[parseInt(j.toString(), 10)].
-                                annotName === currentAnnot.AnnotName && annotObject[parseInt(i.toString(), 10)].
-                                annotations[parseInt(j.toString(), 10)].pageNumber === currentAnnot.pageNumber) {
+                                annotName === currentAnnot.AnnotName && (annotObject[parseInt(i.toString(), 10)].
+                                annotations[parseInt(j.toString(), 10)] as IStampAnnotation).pageNumber === currentAnnot.pageNumber) {
                                 shouldRender = false;
                             }
                         }
@@ -1014,18 +1091,18 @@ export class PageRenderer{
     }
 
 
-    private stampAnnoattionRender(recordCollection: _PdfRecord[], dictionary: any): void {
+    private stampAnnoattionRender(recordCollection: _PdfRecord[], dictionary: _PdfBaseStream): void {
         if (!isNullOrUndefined(recordCollection)) {
             for (let i: number = 0; i < recordCollection.length; i++) {
                 const element: string[] = recordCollection[parseInt(i.toString(), 10)]._operands;
                 switch (recordCollection[parseInt(i.toString(), 10)]._operator) {
                 case 'q': {
-                    const Json: any = { restorecanvas: false };
+                    const Json: Record<string, string | number | boolean> = { restorecanvas: false };
                     this.htmldata.push(Json);
                     break;
                 }
                 case 'Q': {
-                    const Json: any = { restorecanvas: true };
+                    const Json: Record<string, string | number | boolean> = { restorecanvas: true };
                     this.htmldata.push(Json);
                     break;
                 }
@@ -1036,13 +1113,13 @@ export class PageRenderer{
                 case 'TJ':
                 case 'Tj': {
                     this.textString = recordCollection[parseInt(i.toString(), 10)]._operands[0];
-                    const Json: any = { type: 'string', text: this.textString, currentFontname: this.currentFont, baseFontName: this.baseFont, fontSize: this.fontSize };
+                    const Json: Record<string, string | number | boolean> = { type: 'string', text: this.textString, currentFontname: this.currentFont, baseFontName: this.baseFont, fontSize: this.fontSize };
                     this.htmldata.push(Json);
                     break;
                 }
                 case '\'': {
                     this.textString = recordCollection[parseInt(i.toString(), 10)]._operands[0];
-                    const Json: any = { type: 'string', text: this.textString, currentFontname: this.currentFont, baseFontName: this.baseFont, fontSize: this.fontSize };
+                    const Json: Record<string, string | number | boolean> = { type: 'string', text: this.textString, currentFontname: this.currentFont, baseFontName: this.baseFont, fontSize: this.fontSize };
                     this.htmldata.push(Json);
                     break;
                 }
@@ -1056,14 +1133,14 @@ export class PageRenderer{
                     }
                     this.fontSize = parseInt(element[j + 1], 10);
                     if (dictionary.dictionary.has('Resources')) {
-                        const stdic: any = dictionary.dictionary.get('Resources');
+                        const stdic: _PdfDictionary = dictionary.dictionary.get('Resources');
                         if (!isNullOrUndefined(stdic)) {
-                            const fontObject: any = stdic.get('Font');
+                            const fontObject: _PdfDictionary = stdic.get('Font');
                             if (!isNullOrUndefined(fontObject) && recordCollection[parseInt(i.toString(), 10)]._operator === 'Tf') {
                                 const name: string = element[0].replace('/', '');
-                                const refernceholder: any = fontObject.get(name);
+                                const refernceholder: _PdfBaseStream = fontObject.get(name);
                                 if (!isNullOrUndefined(refernceholder) && !isNullOrUndefined(refernceholder.dictionary)) {
-                                    const sub: any = refernceholder.dictionary;
+                                    const sub: _PdfDictionary = refernceholder.dictionary;
                                     this.baseFont = sub.get('BaseFont');
                                 }
 
@@ -1075,9 +1152,9 @@ export class PageRenderer{
                 }
                 case 'Do': {
                     if (dictionary.dictionary.has('Resources')) {
-                        const stdic: any = dictionary.dictionary.get('Resources');
+                        const stdic: _PdfDictionary = dictionary.dictionary.get('Resources');
                         if (!isNullOrUndefined(stdic)) {
-                            const xObject: any = stdic.get('XObject');
+                            const xObject: _PdfDictionary = stdic.get('XObject');
                             if (!isNullOrUndefined(xObject) && recordCollection[parseInt(i.toString(), 10)]._operator === 'Do') {
                                 const name: string = element[0].replace('/', '');
                                 if (xObject.has(name)) {
@@ -1089,7 +1166,7 @@ export class PageRenderer{
                                             if (!isNullOrUndefined(imageStucture)) {
                                                 const imageStream: Uint8Array = imageStucture.getImageStream();
                                                 const imageString: string = 'data:image/png;base64,' + _encode(imageStream);
-                                                const Json: any = { imagedata: imageString };
+                                                const Json: Record<string, string | number | boolean> = { imagedata: imageString };
                                                 this.htmldata.push(Json);
                                                 this.Imagedata = imageString;
                                             }
@@ -1155,7 +1232,7 @@ export class PageRenderer{
         }
     }
 
-    private getBounds(bounds: any, pageHeight: number, pageWidth: number, pageRotation: number): Rect {
+    private getBounds(bounds: Rectangle, pageHeight: number, pageWidth: number, pageRotation: number): Rect {
         let bound: Rect;
         if (pageRotation === 0) {
             bound = new Rect(bounds.x, bounds.y, bounds.width, bounds.height);
@@ -1213,7 +1290,8 @@ export class PageRenderer{
         this.IsMaskedImage =  null;
     }
 
-    private getRubberStampBounds(innerTemplateBounds: any, bounds: any, pageHeight: number, pageWidth: number, pageRotation: number): Rect {
+    private getRubberStampBounds(innerTemplateBounds: Rectangle, bounds: Rectangle & IRectBounds, pageHeight: number,
+                                 pageWidth: number, pageRotation: number): Rect {
         let bound: Rect = new Rect();
         let centerPointX: number = 0;
         let centerPointY: number = 0;
@@ -1315,8 +1393,10 @@ export class PageRenderer{
         do {
             annotationName = pageNumber + this.annotationCount.toString();
             this.annotationCount++;
-        } while (this.annotationOrder.some((annotation: any) =>
-            annotation && annotation.AnnotName === annotationName));
+        } while (this.annotationOrder.some((annotation: StampAnnotationBase | ShapeAnnotationBase |
+        MeasureShapeAnnotationBase | TextMarkupAnnotationBase | FreeTextAnnotationBase |
+        PopupAnnotationBase | LinkAnnotationBase | RedactionAnnotationBase | SignatureAnnotationBase |
+        InkSignatureAnnotation) => annotation && (annotation as StampAnnotationBase).AnnotName === annotationName));
         return annotationName;
     }
 
@@ -1341,7 +1421,7 @@ export class StampAnnotationBase{
     public Author: string;
     public AnnotationIndex: number;
     public pageNumber: number;
-    public AnnotationSelectorSettings: any;
+    public AnnotationSelectorSettings: AnnotationSelectorSettingsModel;
     public Matrix: Matrix;
     public ModifiedDate: string;
     public CreationDate: string;
@@ -1353,21 +1433,24 @@ export class StampAnnotationBase{
     public StrokeColor: string;
     public FillColor: string;
     public Opacity: number;
-    public Apperarance: any[];
+    public Apperarance: Record<string, string | number | boolean>[];
     public Rect: Rect;
     public RotateAngle: number;
     public Name: string;
     public IsDynamic: boolean;
     public AnnotName: string;
-    public AnnotationSettings: any;
+    public AnnotationSettings: AnnotationSettingsModel;
     public AllowedInteractions: string[];
-    public CustomData: { [key: string]: any };
+    public CustomData: string | object;
     public IsPrint: boolean;
     public IsMaskedImage: boolean;
     public AnnotType: string;
     public Icon: PdfRubberStampAnnotationIcon;
     public IconName: string;
     public State: string;
-    public StateModel: any;
+    public StateModel: string;
     public Comments: PopupAnnotationBase[];
+    public Layer: string = '';
+    public template: string;
+    public templateSize: Size;
 }

@@ -1,6 +1,6 @@
 {
 	"name": "@syncfusion/ej2-xlsx-renderer",
-	"version": "35.1.37",
+	"version": "36.1.1",
 	"description": "Feature-rich JavaScript library to convert Excel workbooks to PDF documents while preserving workbook structure, worksheet layout, formatting, charts, images, shapes, tables, and other workbook elements",
 	"author": "Syncfusion Inc.",
 	"license": "SEE LICENSE IN license",
@@ -26,8 +26,7 @@
 	"dependencies": {
 		"@syncfusion/ej2-base": "*",
 		"@syncfusion/ej2-pdf": "*",
-		"@syncfusion/ej2-xlsx": "*",
-		"markdown-spellcheck": "^1.3.1"
+		"@syncfusion/ej2-xlsx": "*"
 	},
 	"scripts": {
 		"build": "gulp build"

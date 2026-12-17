@@ -1,6 +1,6 @@
 import { L10n, EventHandler, getValue, KeyboardEventArgs, closest, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { addClass, removeClass, extend, Browser } from '@syncfusion/ej2-base';
-import { IGrid, IFocus, FocusInfo, FocusedContainer, IIndex, CellFocusArgs, SwapInfo, GroupEventArgs, VirtualSelectionInfo, CellFocusEventArgs } from '../base/interface';
+import { IGrid, IFocus, FocusInfo, FocusedContainer, IIndex, CellFocusArgs, CellFocusEventArgs, SwapInfo, GroupEventArgs, VirtualSelectionInfo } from '../base/interface';
 import { CellType, FocusType } from '../base/enum';
 import * as event from '../base/constant';
 import { Row } from '../models/row';
@@ -9,11 +9,17 @@ import { Column } from '../models/column';
 import { NotifyArgs, EJ2Intance } from '../base/interface';
 import { RowModelGenerator } from './row-model-generator';
 import { ServiceLocator } from '../services/service-locator';
-import { parentsUntil, addRemoveEventListener, findCellIndex, getParsedFieldID } from '../base/util';
+import { parentsUntil, addRemoveEventListener, findCellIndex, getParsedFieldID  } from '../base/util';
 import * as literals from '../base/string-literals';
 import { Grid } from '../base/grid';
 import { Group } from '../actions/group';
 import { VirtualContentRenderer } from '../renderer/virtual-content-renderer';
+
+/** Absolute position of a content cell, which stays valid while DOM virtualization changes the rendered window. */
+interface DomVirtualCellRef {
+    rowIndex: string;
+    columnUid: string;
+}
 
 /**
  * FocusStrategy class
@@ -30,8 +36,7 @@ export class FocusStrategy {
     public isInfiniteScroll: boolean = false;
     /** @hidden */
     public virtualSelectionInfo: VirtualSelectionInfo = {};
-    /** @hidden */
-    public domVirtualFocusCell: HTMLElement | null = null;
+    private domVirtualFocusTarget: DomVirtualCellRef = null;
     private forget: boolean = false;
     private skipFocus: boolean = true;
     private focusByClick: boolean = false;
@@ -463,6 +468,7 @@ export class FocusStrategy {
         const beforeArgs: CellFocusArgs = { cancel: false, byKey: true, byClick: false, keyArgs: e };
         this.parent.notify(event.beforeCellFocused, beforeArgs);
         if (beforeArgs.cancel) { return; }
+        if (this.scrollToDomVirtualCell(e)) { return; }
         const bValue: number[] = this.getContent().matrix.current;
         const prevBatchValue: number[] = this.active && this.active.matrix.current ?
             [this.active.matrix.current[0], this.active.matrix.current[1]] : undefined;
@@ -477,7 +483,6 @@ export class FocusStrategy {
         }
         this.setActiveByKey(e.action, this.getContent());
         let returnVal: boolean = this.content && this.content.lastIdxCell ? false : this.getContent().onKeyPress(e);
-        if (returnVal === false && this.focusNextDomVirtualRow(e)) { return; }
         if (e.target && !this.parent.enableHeaderFocus) {
             if (e.action === 'tab' && ((e.target as Element).classList.contains('e-grid') ||
                 closest((e.target as Element), '.e-groupdroparea') || closest((e.target as Element), '.e-toolbar-item') ||
@@ -824,30 +829,6 @@ export class FocusStrategy {
         }
     }
 
-    private focusDomVirtualCell(): void {
-        const cell: HTMLTableCellElement = this.domVirtualFocusCell as HTMLTableCellElement;
-        this.domVirtualFocusCell = null;
-        if (!cell.parentElement) { return; }
-        this.setActive(true);
-        this.getContent().matrix.current = [(cell.parentElement as HTMLTableRowElement).rowIndex, cell.cellIndex];
-        this.isVirtualScroll = true;
-        this.focus();
-        if (!(this.parent.enableVirtualization || this.parent.enableInfiniteScrolling)) {
-            this.isVirtualScroll = false;
-        }
-    }
-
-    private focusNextDomVirtualRow(e: KeyboardEventArgs): boolean {
-        if (!this.parent.isRowDomVirtualization() || (e.action !== 'tab' && e.action !== 'shiftTab') || !e.target
-            || !parentsUntil(e.target as Element, literals.gridContent)) { return false; }
-        const args: { action: string, isHandled: boolean } = { action: e.action, isHandled: false };
-        this.parent.notify(event.domVirtualTabFocus, args);
-        if (args.isHandled) {
-            e.preventDefault();
-        }
-        return args.isHandled;
-    }
-
     private allowToPaging(e: KeyboardEventArgs): boolean {
         if (this.parent.editSettings.mode === 'Batch' && this.parent.editSettings.allowAdding && e.keyCode !== 40) {
             return false;
@@ -1008,6 +989,83 @@ export class FocusStrategy {
         this.addFocus(this.getContent().getFocusInfo(), e);
     }
 
+    private getRowDataCells(row: Element): HTMLElement[] {
+        return [].slice.call((row as HTMLTableRowElement).cells).filter((td: HTMLElement) => td.classList.contains(literals.rowCell));
+    }
+
+    /**
+     * Remembers the focused cell by its absolute row and column, because the rendered window changes while scrolling.
+     *
+     * @param {HTMLElement} cell - Specifies the focused cell.
+     * @returns {void}
+     */
+    private trackDomVirtualFocusTarget(cell: HTMLElement): void {
+        if (!this.parent.enableDomVirtualization || !cell.classList.contains(literals.rowCell) || !cell.parentElement) { return; }
+        const column: Column = this.parent.getColumns()[this.getRowDataCells(cell.parentElement).indexOf(cell)];
+        this.domVirtualFocusTarget = column ?
+            { rowIndex: cell.parentElement.getAttribute(literals.ariaRowIndex), columnUid: column.uid } : null;
+    }
+
+    /**
+     * Left, Right, Tab and Shift+Tab on the edge of the rendered columns target a cell that is not rendered. Scrolls the content
+     * towards that cell (next column, or the other end of the adjacent row for Tab) and records it, so it is focused after the render.
+     *
+     * @param {KeyboardEventArgs} e - Specifies the keyboard event args.
+     * @returns {boolean} Returns true when the key is handled by scrolling.
+     */
+    private scrollToDomVirtualCell(e: KeyboardEventArgs): boolean {
+        const forward: boolean = e.action === 'tab' || e.action === 'rightArrow';
+        const current: DomVirtualCellRef = this.domVirtualFocusTarget;
+        if (['tab', 'shiftTab', 'leftArrow', 'rightArrow'].indexOf(e.action) === -1 || !current || this.active !== this.content
+            || !this.parent.isColumnDomVirtualization() || this.parent.isEdit || this.parent.isFrozenGrid()) { return false; }
+        const columns: Column[] = this.parent.getVisibleColumns();
+        const rendered: Column[] = (this.parent.getColumns() as Column[]).filter((col: Column) => col.visible);
+        if (rendered[forward ? rendered.length - 1 : 0].uid !== current.columnUid) { return false; }
+        const step: number = forward ? 1 : -1;
+        const content: HTMLElement = this.parent.getContent().firstElementChild as HTMLElement;
+        const nextColumn: Column = columns[columns.map((col: Column) => col.uid).indexOf(current.columnUid) + step];
+        let target: DomVirtualCellRef = nextColumn && { rowIndex: current.rowIndex, columnUid: nextColumn.uid };
+        let scrollLeft: number = content.scrollLeft + step * (nextColumn ? parseFloat(String(nextColumn.width)) || 0 : 0);
+        if (!nextColumn && (e.action === 'tab' || e.action === 'shiftTab')) {
+            const rowIndex: string = (parseInt(current.rowIndex, 10) + step).toString();
+            const row: Element = this.parent.getContentTable().querySelector('tr.e-row[aria-rowindex="' + rowIndex + '"]');
+            target = row && { rowIndex: rowIndex, columnUid: columns[forward ? 0 : columns.length - 1].uid };
+            scrollLeft = forward ? 0 : content.scrollWidth - content.clientWidth;
+        }
+        if (!target || Math.abs(content.scrollLeft - scrollLeft) < 1) { return false; }
+        this.domVirtualFocusTarget = target;
+        e.preventDefault();
+        content.scrollLeft = scrollLeft;
+        return true;
+    }
+
+    private isCurrentCellFocused(): boolean {
+        const isTreeGrid: string = 'isTreeGrid';
+        return !this.parent[`${isTreeGrid}`] && !!this.currentInfo.element && this.currentInfo.element.classList.contains('e-focus');
+    }
+
+    private restoreDomVirtualFocus(): void {
+        if (this.parent.isEdit || !this.content) { return; }
+        const table: HTMLTableElement = this.parent.getContentTable() as HTMLTableElement;
+        const rows: HTMLTableRowElement[] = [].slice.call(table.rows);
+        const active: Element = document.activeElement;
+        // Up/Down already focused a cell while rendering; for other keys the focused cell was removed and focus is on the body.
+        let cell: Element = table.contains(active) ? closest(active, '.' + literals.rowCell) : null;
+        if (!cell && active === document.body && this.domVirtualFocusTarget && this.isCurrentCellFocused()) {
+            const target: DomVirtualCellRef = this.domVirtualFocusTarget;
+            const row: HTMLTableRowElement = rows.filter((tr: HTMLTableRowElement) =>
+                tr.getAttribute(literals.ariaRowIndex) === target.rowIndex)[0];
+            cell = row && this.getRowDataCells(row)[this.parent.getColumnIndexByUid(target.columnUid)];
+        }
+        if (!cell) { return; }
+        const row: HTMLTableRowElement = cell.parentElement as HTMLTableRowElement;
+        this.content.matrix.current = [rows.indexOf(row), [].slice.call(row.cells).indexOf(cell)];
+        this.setActive(true);
+        this.isVirtualScroll = true;
+        this.suppressCellFocusEvent = true;
+        this.focus();
+    }
+
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     protected removeFocus(e?: FocusEvent): void {
         if (!this.currentInfo.element) { return; }
@@ -1105,6 +1163,7 @@ export class FocusStrategy {
         const [rowIndex, cellIndex]: number[] = this.getContent().matrix.current;
         this.prevIndexes = { rowIndex, cellIndex };
         this.focusedColumnUid = this.parent.getColumnByIndex(cellIndex).uid;
+        this.trackDomVirtualFocusTarget(info.element);
         this.focusByClick = false;
         this.triggerCellFocusEvent(info.elementToFocus, e as KeyboardEventArgs | FocusEvent);
     }
@@ -1279,8 +1338,8 @@ export class FocusStrategy {
                 }
                 this.virtualSelectionInfo = {};
             }
-            if (content && e && e.args && e.args.requestType === 'dom-virtualscroll' && this.domVirtualFocusCell) {
-                this.focusDomVirtualCell();
+            if (content && e && e.args && e.args.requestType === 'dom-virtualscroll') {
+                this.restoreDomVirtualFocus();
             }
             if (e && e.args && e.args.requestType === 'infiniteScroll') {
                 this.isInfiniteScroll = true;

@@ -62,7 +62,8 @@ export class WorkbookAutoFill {
     }
 
     private autoFill(options: { dataRange: string, fillRange: string, direction: AutoFillDirection, fillType: AutoFillType,
-        isFillOptClick?: boolean, isLockedCell?: boolean, cells?: BeforeActionData, modelUpdateOnly?: boolean }): void {
+        isFillOptClick?: boolean, isLockedCell?: boolean, cells?: BeforeActionData, modelUpdateOnly?: boolean,
+        cellUpdateInfo?: { hasUpdatedCell: boolean } }): void {
         if (!options.dataRange || !options.fillRange || !options.direction || !this.parent.allowEditing ||
             (this.parent.getActiveSheet().isProtected && options.isLockedCell)) {
             return;
@@ -71,11 +72,12 @@ export class WorkbookAutoFill {
         const fillRangeIndices: number[] = getSwapRange(getRangeIndexes(options.fillRange));
         const autoFillOptions: {
             dataRange: number[], fillRange: number[], fillType: AutoFillType, direction: AutoFillDirection,
-            dataSheetIndex: number, fillSheetIndex: number, cells: BeforeActionData
+            dataSheetIndex: number, fillSheetIndex: number, cells: BeforeActionData, cellUpdateInfo: { hasUpdatedCell: boolean }
         } = {
             dataRange: dataRangeIndices, fillRange: fillRangeIndices, direction: options.direction, fillType:
                 options.fillType || this.fillInfo.fillType, dataSheetIndex: getSheetIndexFromAddress(this.parent, options.dataRange)
-            , fillSheetIndex: getSheetIndexFromAddress(this.parent, options.fillRange), cells: options.cells
+            , fillSheetIndex: getSheetIndexFromAddress(this.parent, options.fillRange), cells: options.cells,
+            cellUpdateInfo: options.cellUpdateInfo
         };
         this.fillInfo = this.getFillInfo({ dataRange: dataRangeIndices, fillRange: fillRangeIndices, fillType: options.fillType,
             direction: options.direction });
@@ -94,7 +96,8 @@ export class WorkbookAutoFill {
 
     private fillSeries(
         options: { dataRange: number[], fillRange: number[], fillType: AutoFillType, direction: AutoFillDirection,
-            dataSheetIndex: number, fillSheetIndex: number, cells: BeforeActionData, modelUpdateOnly?: boolean }): void {
+            dataSheetIndex: number, fillSheetIndex: number, cells: BeforeActionData, modelUpdateOnly?: boolean
+            cellUpdateInfo?: { hasUpdatedCell: boolean } }): void {
         let val: string | string; let plen: number;
         let patterns: PatternInfo[] | number[]; let patrn: PatternInfo | number;
         let pRanges: { patternRange: number[], fillRange: number[] }; let patrnRange: number[];
@@ -383,6 +386,9 @@ export class WorkbookAutoFill {
                 }
                 cancel = updateCell(this.parent, fillSheet, prop, options.cells);
                 if (!cancel) {
+                    if (options.cellUpdateInfo) {
+                        options.cellUpdateInfo.hasUpdatedCell = true;
+                    }
                     if (activeSheet && !modelUpdateOnly && applyWrapToOuterCells) {
                         applyWrapToOuterCells(prop);
                     }
@@ -413,7 +419,8 @@ export class WorkbookAutoFill {
 
     private copyCells(
         options: { dataRange: number[], fillRange: number[], fillType: AutoFillType, direction: AutoFillDirection,
-            dataSheetIndex: number, fillSheetIndex: number, cells: BeforeActionData, modelUpdateOnly?: boolean }): void {
+            dataSheetIndex: number, fillSheetIndex: number, cells: BeforeActionData, modelUpdateOnly?: boolean,
+            cellUpdateInfo?: { hasUpdatedCell: boolean } }): void {
         let i: number = 0; let j: number;
         let k: number; let patrnRange: number[];
         let fillRange: number[];
@@ -486,8 +493,8 @@ export class WorkbookAutoFill {
                 }
                 Object.assign(cellProperty, data[k as number], null, true);
                 if (formatOnly) {
-                    cellProperty.value = prevCellData.value;
-                    cellProperty.formula = prevCellData.formula;
+                    cellProperty.value = prevCellData ? prevCellData.value : undefined;
+                    cellProperty.formula = prevCellData ? prevCellData.formula : undefined;
                     if (!isNullOrUndefined(cellProperty.notes)) {
                         delete cellProperty.notes;
                     }
@@ -518,6 +525,9 @@ export class WorkbookAutoFill {
                 }
                 cancel = updateCell(this.parent, fillSheet, prop, options.cells);
                 if (!cancel) {
+                    if (options.cellUpdateInfo) {
+                        options.cellUpdateInfo.hasUpdatedCell = true;
+                    }
                     if (activeSheet && !modelUpdateOnly && applyWrapToOuterCells) {
                         applyWrapToOuterCells(prop);
                     }

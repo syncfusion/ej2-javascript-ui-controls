@@ -38,6 +38,8 @@ import {
 import { parseInlineStyles } from './style-parser';
 import { _CSSProcessor } from './css-processor';
 import { sniffImageContentType } from '../images/image-sniff';
+import { _ImageMapper } from '../html-to-docio/image-mapper';
+import { closeImpliedTableTags, removeTrailingLineBreaks, resolveInheritedPageBreaks, trimLineEdgeWhitespace } from './dom-cleanup';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type _CSSRule = any;
 
@@ -47,6 +49,7 @@ type _CSSRule = any;
 export class _HTMLParser {
     private _html: string;
     private _position: number = 0;
+    private _rootBody: _HTMLBodyElement | undefined;
 
     constructor(html: string) {
         this._html = html || '';
@@ -131,8 +134,9 @@ export class _HTMLParser {
         const bodyEnd: number = this._html.lastIndexOf('</body>');
         const contentToparse: string = bodyEnd > bodyStart ? this._html.substring(bodyStart, bodyEnd) : this._html;
 
-        // Parse body content
-        this.parseChildren(rootElement, contentToparse);
+        // Parse body content (the end tags that HTML lets a table leave out are written out first)
+        this._rootBody = rootElement as _HTMLBodyElement;
+        this.parseChildren(rootElement, closeImpliedTableTags(contentToparse));
 
         // Parse and apply CSS rules from stylesheets
         this._parseAndApplyCSS(rootElement);
@@ -145,6 +149,10 @@ export class _HTMLParser {
                 this._inheritBodyStyles(rootElement);
             }
         }
+
+        resolveInheritedPageBreaks(rootElement);
+        removeTrailingLineBreaks(rootElement);
+        trimLineEdgeWhitespace(rootElement);
 
         return rootElement;
     }
@@ -202,6 +210,10 @@ export class _HTMLParser {
             return; // No src, skip
         }
 
+        // The image node visited handler supplies the image itself; nothing is downloaded for it.
+        if (_ImageMapper.isImageNodeVisitedSubscribed()) {
+            return;
+        }
         // 1. Check if caller supplied this image
         // eslint-disable-next-line security/detect-object-injection
         if (supplied && supplied[src]) {
@@ -230,6 +242,7 @@ export class _HTMLParser {
 
         // 4. All resolution strategies failed (e.g. HTTP 521, network error).
         // No bytes: the converter will preserve the <img> as alt text.
+        imgElement._downloadFailed = true;
     }
 
     /**
@@ -431,9 +444,10 @@ export class _HTMLParser {
                 }
 
                 // Special handling for <style> elements
-                if (tagName === 'style' && parent instanceof _HTMLBodyElement) {
-                    // Store stylesheet in body element
-                    parent.addStyleSheet(childContent);
+                if (tagName === 'style' && this._rootBody !== undefined && !this.isInsidePre(parent)) {
+                    // Store the stylesheet in the body element, wherever the <style> element is; the text of a <style>
+                    // that is literal content of a <pre> stays in the tree
+                    this._rootBody.addStyleSheet(childContent);
                 } else {
                     // Regular parsing for other elements
                     this.parseChildren(element, childContent);
@@ -465,6 +479,15 @@ export class _HTMLParser {
      * @returns {void}
      * @private
      */
+    private isInsidePre(element: _HTMLElement | null): boolean {
+        for (let node: _HTMLElement | null = element; node !== null && node !== undefined; node = node._parentNode) {
+            if (node.tagName && node.tagName.toLowerCase() === 'pre') {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private parseAttributes(element: _HTMLElement, attrString: string): void {
         if (!attrString) {
             return;

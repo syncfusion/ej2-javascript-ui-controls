@@ -1,7 +1,9 @@
-import { RowPosition } from '../base/enum';
 import { Gantt } from '../base/gantt';
-import { IGanttData, IPredecessor } from '../base/interface';
-import { extend, isNullOrUndefined, initializeTelemetryFeature } from '@syncfusion/ej2-base';
+import { IGanttData } from '../base/interface';
+import { extend, initializeTelemetryFeature, isNullOrUndefined } from '@syncfusion/ej2-base';
+import { isAggregateRow } from '../base/utils';
+import { UndoRedoEntry, UndoRedoDirection, IUndoRedoHandler } from './undo-redo-entries';
+import { actionHandlers, genericFallbackHandler } from './undo-redo-handlers';
 
 export class UndoRedo {
     private parent: Gantt;
@@ -11,7 +13,6 @@ export class UndoRedo {
     }
 
     private isUndoRedoPerformed: boolean = false;
-    private changedRecords: IGanttData[] = [];
     public previousZoomingLevel: Object;
     private getRedoCollection: Object[] = [];
     private getUndoCollection: Object[] = [];
@@ -19,6 +20,7 @@ export class UndoRedo {
     private redoEnabled: boolean = false;
     private previousSortedColumns: Object[] = [];
     private searchString: string = '';
+    private isUndoReplay: boolean = false;
     private isFromUndoRedo: boolean = false;
     private undoActionDetails: Object = {};
     private sortedColumnsLength: number = 0;
@@ -56,305 +58,103 @@ export class UndoRedo {
     }
 
     /**
+     * Steps the history: pops the top entry off `sourceStack`, builds the entry
+     * needed to reverse it (pushed onto `destinationStack`), then applies the
+     * popped entry's described change to the live Gantt. Shared by `undoAction()`
+     * (direction `'undo'`, source = undo stack) and `redoAction()` (direction
+     * `'redo'`, source = redo stack) — replacing what used to be two
+     * independently hand-written ~300-line branches with one handler lookup.
+     *
+     * @param {Object[]} sourceStack The stack containing the action to process.
+     * @param {Object[]} destinationStack The stack for the inverse action.
+     * @param {UndoRedoDirection} direction Whether the action is being undone or redone.
+     * @returns {boolean} true if a step was actually performed (source stack
+     * was non-empty); false if it no-opped.
+     */
+    private stepHistory(sourceStack: Object[], destinationStack: Object[], direction: UndoRedoDirection): boolean {
+        if (sourceStack.length === 0) {
+            this.refreshToolbarButtons();
+            return false;
+        }
+        const entry: Object = sourceStack[sourceStack.length - 1];
+        const actionName: string = entry['action'];
+        const handler: IUndoRedoHandler<UndoRedoEntry> = actionHandlers[actionName as string] || genericFallbackHandler;
+        const inverseEntry: UndoRedoEntry = handler.invert(entry as UndoRedoEntry, this, direction);
+        destinationStack.push(inverseEntry);
+        this.isUndoRedoPerformed = true;
+        this.currentAction = entry;
+        handler.apply(entry as UndoRedoEntry, this, direction);
+        sourceStack.splice(sourceStack.length - 1, 1);
+        if (direction === 'undo' &&
+            (actionName === 'RowDragAndDrop' || actionName === 'TaskbarDragAndDrop' || actionName === 'Indent' || actionName === 'Outdent')) {
+            this.undoActionDetails = entry;
+        }
+        this.refreshToolbarButtons();
+        return true;
+    }
+
+    /**
+     * Enables/disables the Undo and Redo toolbar buttons to match the current
+     * stack lengths — the single place this happens, replacing ~15 scattered
+     * `toolbarModule.enableItems()` calls that each only ever updated one
+     * button in one direction.
+     *
+     * @returns {void} Updates the Undo and Redo toolbar buttons.
+     */
+    private refreshToolbarButtons(): void {
+        if (!this.parent.toolbarModule) {
+            return;
+        }
+        this.parent.toolbarModule.enableItems([this.parent.controlId + '_undo'], this.getUndoCollection.length > 0);
+        this.parent.toolbarModule.enableItems([this.parent.controlId + '_redo'], this.getRedoCollection.length > 0);
+    }
+
+    /** Empties only the redo stack — never the undo stack (`AC-6`). Thin wrapper
+     * over the pre-existing `disableRedo()` so both the new call-site-facing
+     * `captureAction()` and every not-yet-migrated legacy call site share one
+     * implementation.
+     *
+     * @returns {void} Clears any stale redo history.
+     */
+    private clearStaleRedoStack(): void {
+        this.disableRedo();
+    }
+
+    /**
+     * Records a new undo entry for `entry`'s action type, clearing a stale
+     * redo stack first if one is pending (`AC-5`) — the single call every
+     * action-type capture site should use instead of the old two-step
+     * `createUndoCollection()` + manual slot-overwrite protocol. Not yet wired
+     * into any call site in this change (that migration is tracked separately
+     * in `tasks.md`); `createUndoCollection()`/`disableRedo()` remain
+     * available, unchanged, for every site still using the old protocol.
+     *
+     * @param {UndoRedoEntry} entry The action to add to the undo history.
+     * @returns {void} Records the action and clears stale redo history.
+     * @public
+     */
+    public captureAction<T extends UndoRedoEntry>(entry: T): void {
+        if (this.redoEnabled || this.getRedoCollection.length > 0) {
+            this.clearStaleRedoStack();
+        }
+        this.createUndoCollection();
+        this.getUndoCollection[this.getUndoCollection.length - 1] = entry;
+    }
+
+    /**
      *Initiates an undo action to revert the most recent change performed.
      *
      * @returns {void}
      * @public
      */
     private undoAction(): void {
-        if (this.getUndoCollection.length > 0) {
-            const updateAction: Object = this.getUndoCollection[this.getUndoCollection.length - 1];
-            const previousActions: Object = {};
-            if (updateAction['action'] === 'ZoomIn' || updateAction['action'] === 'ZoomOut' || updateAction['action'] === 'ZoomToFit') {
-                previousActions['action'] = updateAction['action'];
-                previousActions['previousZoomingLevel'] = extend({}, {}, this.parent.currentZoomingLevel, true);
-            }
-            else if (updateAction['action'] === 'NextTimeSpan' || updateAction['action'] === 'PreviousTimeSpan') {
-                previousActions['action'] = updateAction['action'];
-                previousActions['previousTimelineStartDate'] = extend([], [this.parent.timelineModule.timelineStartDate], [], true)[0];
-                previousActions['previousTimelineEndDate'] = extend([], [this.parent.timelineModule.timelineEndDate], [], true)[0];
-            }
-            else if (updateAction['action'] === 'Sorting') {
-                previousActions['action'] = 'Sorting';
-                previousActions['sortColumns'] = this.previousSortedColumns;
-            }
-            else if (updateAction['action'] === 'Filtering') {
-                previousActions['action'] = 'Filtering';
-                previousActions['filteredColumns'] = updateAction['filteredColumns'];
-            }
-            else if (updateAction['action'] === 'ColumnReorder') {
-                previousActions['action'] = updateAction['action'];
-                previousActions['toColumn'] = updateAction['fromColumn'];
-                previousActions['fromColumn'] = updateAction['toColumn'];
-                previousActions['fromIndex'] = updateAction['toIndex'];
-                previousActions['toIndex'] = updateAction['fromIndex'];
-            }
-            else if (updateAction['action'] === 'Search') {
-                previousActions['action'] = updateAction['action'];
-                previousActions['searchString'] = this.searchString;
-            }
-            else if (updateAction['action'] === 'ColumnState') {
-                previousActions['action'] = updateAction['action'];
-                previousActions['showhideColumns'] = updateAction['showhideColumns'];
-            }
-            else if (updateAction['action'] === 'ColumnResize') {
-                previousActions['action'] = updateAction['action'];
-                previousActions['resizedColumn'] = { ...this.parent.treeGrid.columns[updateAction['resizedColumn'].index] as Object };
-            }
-            else if (updateAction['action'] === 'RowDragAndDrop' || updateAction['action'] === 'TaskbarDragAndDrop') {
-                const rowItems: IGanttData[] = [];
-                for (let i: number = 0; i < updateAction['beforeDrop'].length; i++) {
-                    if (this.parent.viewType === 'ProjectView') {
-                        rowItems.push(this.parent.getRecordByID(updateAction['beforeDrop'][i as number]['data'].ganttProperties.taskId));
-                    }
-                    else {
-                        rowItems.push(this.parent.flatData[this.getResourceViewRowIndex(updateAction['beforeDrop'][i as number]['data'])]);
-                    }
-                }
-                previousActions['action'] = updateAction['action'];
-                previousActions['beforeDrop'] = [];
-                const previousDetails: Object = {};
-                const dropRecord: IGanttData = extend([], [], [this.parent.getRecordByID(updateAction['afterDrop'].dropRecord.ganttProperties.taskId)], true)[0];
-                previousDetails['data'] = [];
-                for (let i: number = 0; i < updateAction['afterDrop'].data.length; i++) {
-                    if (this.parent.viewType === 'ProjectView') {
-                        previousDetails['data'].push(extend([], [], [this.parent.getRecordByID(updateAction['afterDrop'].data[i as number].ganttProperties.taskId)], true)[0]);
-                    }
-                    else {
-                        previousDetails['data'].push(extend([], [], [this.parent.flatData[this.getResourceViewRowIndex(updateAction['afterDrop'].data[i as number])]], true)[0]);
-                    }
-                }
-                previousDetails['dropRecord'] = extend([], [], [dropRecord], true)[0];
-                previousDetails['dropPosition'] = updateAction['afterDrop'].dropPosition;
-                previousActions['afterDrop'] = previousDetails;
-                this['findPosition'](rowItems, previousActions, 'beforeDrop');
-            }
-            else if (updateAction['action'] === 'Indent' || updateAction['action'] === 'Outdent') {
-                previousActions['selectedRowIndexes'] = updateAction['selectedRowIndexes'];
-                previousActions['droppedRecord'] = extend([], [], [this.parent.flatData[this.parent.ids.indexOf(updateAction['droppedRecord'].ganttProperties.taskId.toString())]], true)[0];
-                previousActions['modifiedRecord'] = [];
-                this.findPosition(extend([], [], [this.parent.flatData[this.parent.ids.indexOf(updateAction['modifiedRecord'][0].data.ganttProperties.taskId.toString())]], true) as IGanttData[], previousActions, 'modifiedRecord');
-                previousActions['action'] = updateAction['action'];
-            }
-            else if (updateAction['action'] === 'Delete') {
-                previousActions['action'] = 'Delete';
-                previousActions['deleteRecords'] = [];
-                for (let i: number = 0; i < updateAction['deletedRecordsDetails'].length; i++) {
-                    const currentDeletedItem: Object = updateAction['deletedRecordsDetails'][i as number];
-                    // Check if the current record is already part of an existing hierarchy in the uniqueRecords array
-                    const isRecordAlreadyPresent: boolean = this.isPartOfExistingHierarchy(currentDeletedItem);
-                    // Add the record to the uniqueRecords array only if it hasn't already been added or doesn't belong to the same hierarchy
-                    if (!isRecordAlreadyPresent) {
-                        this.uniqueDeletedRecords.push(currentDeletedItem);
-                    }
-                }
-                // Update the deletedRecordsDetails with the cleaned-up unique records list
-                updateAction['deletedRecordsDetails'] = this.uniqueDeletedRecords;
-                // Map the records data and store it in previousActions for future reference
-                previousActions['deleteRecords'] = this.uniqueDeletedRecords.map((record: any) => record.data);
-                // Clear the uniqueRecords array for future iterations
-                this.uniqueDeletedRecords = [];
-            }
-            else if (updateAction['action'] === 'Add') {
-                previousActions['action'] = 'Add';
-                previousActions['deletedRecordsDetails'] = [];
-                const rowItems: IGanttData[] = updateAction['addedRecords'];
-                this.findPosition(rowItems, previousActions, 'deletedRecordsDetails');
-            }
-            else {
-                previousActions['action'] = updateAction['action'];
-                previousActions['modifiedRecords'] = [];
-                for (let i: number = 0; i < updateAction['modifiedRecords'].length; i++) {
-                    let index: number;
-                    if (this.parent.viewType === 'ProjectView') {
-                        index = this.findTaskRowIndex(updateAction['modifiedRecords'][i as number].ganttProperties.taskId.toString());
-                    }
-                    else {
-                        index = this.parent.undoRedoModule['getResourceViewRowIndex'](updateAction['modifiedRecords'][i as number]);
-                    }
-                    if (this.parent.sortSettings.columns.length > 0) {
-                        previousActions['modifiedRecords'].push(extend([], [this.parent.updatedRecords[index as number]], [], true)[0]);
-                    }
-                    else {
-                        previousActions['modifiedRecords'].push(extend([], [this.parent.flatData[index as number]], [], true)[0]);
-                    }
-                }
-            }
-            this.getRedoCollection.push(previousActions);
-            this.isUndoRedoPerformed = true;
-            this.changedRecords = [];
-            this.currentAction = updateAction;
-            if (updateAction['action'] === 'ZoomIn' || updateAction['action'] === 'ZoomOut' || updateAction['action'] === 'ZoomToFit') {
-                this.parent.timelineSettings.timelineViewMode = updateAction['previousZoomingLevel'].timelineViewMode;
-                this.parent.timelineSettings.timelineUnitSize = updateAction['previousZoomingLevel'].timelineUnitSize;
-                this.parent.timelineSettings.updateTimescaleView = updateAction['previousZoomingLevel'].updateTimescaleView;
-                this.parent.timelineSettings.topTier.unit = updateAction['previousZoomingLevel'].topTier.unit;
-                this.parent.timelineSettings.topTier.count = updateAction['previousZoomingLevel'].topTier.count;
-                this.parent.timelineSettings.topTier.format = updateAction['previousZoomingLevel'].topTier.format;
-                this.parent.timelineSettings.bottomTier.unit = updateAction['previousZoomingLevel'].bottomTier.unit;
-                this.parent.timelineSettings.bottomTier.count = updateAction['previousZoomingLevel'].bottomTier.count;
-                this.parent.timelineSettings.bottomTier.format = updateAction['previousZoomingLevel'].bottomTier.format;
-                this.parent.timelineSettings.weekStartDay = updateAction['previousZoomingLevel'].weekStartDay;
-                this.parent.timelineSettings.weekendBackground = updateAction['previousZoomingLevel'].weekendBackground;
-                this.isZoomingUndoRedoProgress = true;
-                this.isUndoRedoPerformed = false;
-            }
-            else if (updateAction['action'] === 'NextTimeSpan' || updateAction['action'] === 'PreviousTimeSpan') {
-                this.parent.updateTimelineDates(updateAction['previousTimelineStartDate'], updateAction['previousTimelineEndDate'], false);
-                this.isUndoRedoPerformed = false;
-            }
-            else if (updateAction['action'] === 'Sorting') {
-                this.isFromUndoRedo = true;
-                this.sortedColumnsLength = 0;
-                if (updateAction['sortColumns'].length > 0) {
-                    for (let i: number = 0; i < updateAction['sortColumns'].length; i++) {
-                        this.parent.treeGrid.sortByColumn(updateAction['sortColumns'][i as number]['field'], updateAction['sortColumns'][i as number]['direction'], i > 0 ? true : false);
-                    }
-                }
-                else {
-                    this.parent.clearSorting();
-                }
-            }
-            else if (updateAction['action'] === 'Filtering') {
-                this.isFromUndoRedo = true;
-                for (let i: number = this.getUndoCollection.length - 1; i >= 0; i--) {
-                    if (this.getUndoCollection[i as number]['filteredColumns']) {
-                        const columnsArray: string[] = [];
-                        for (let j: number = 0; j < this.getUndoCollection[i as number]['filteredColumns'].length; j++) {
-                            columnsArray.push(this.getUndoCollection[i as number]['filteredColumns'][j as number].field);
-                        }
-                        this.parent.clearFiltering(columnsArray);
-                    }
-                }
-            }
-            else if (updateAction['action'] === 'ColumnReorder') {
-                this.isFromUndoRedo = true;
-                const fromColumn: string | string[] = this.parent.treeGrid.columns[updateAction['fromIndex']]['field'];
-                const toColumn: string = this.parent.treeGrid.columns[updateAction['toIndex']]['field'];
-                this.parent.reorderColumns(fromColumn, toColumn);
-            }
-            else if (updateAction['action'] === 'Search') {
-                this.isFromUndoRedo = true;
-                this.parent.search(updateAction['searchString']);
-            }
-            else if (updateAction['action'] === 'ColumnState') {
-                this.isFromUndoRedo = true;
-                for (let i: number = 0; i < updateAction['showhideColumns'].length; i++) {
-                    if (updateAction['showhideColumns'][i as number].visible) {
-                        this.parent.hideColumn(updateAction['showhideColumns'][i as number].field, 'field');
-                    }
-                    else {
-                        this.parent.showColumn(updateAction['showhideColumns'][i as number].field, 'field');
-                    }
-                }
-                this.isUndoRedoPerformed = false;
-            }
-            else if (updateAction['action'] === 'ColumnResize') {
-                this.parent.treeGrid.columns[updateAction['resizedColumn'].index]['width'] = updateAction['resizedColumn'].width;
-                this.parent.treeGrid.refreshColumns();
-            }
-            else if (updateAction['action'] === 'RowDragAndDrop' || updateAction['action'] === 'TaskbarDragAndDrop') {
-                for (let i: number = 0; i < updateAction['beforeDrop'].length; i++) {
-                    const fromIndex: number = this.findTaskRowIndex(updateAction['beforeDrop'][i as number].data.ganttProperties.taskId.toString());
-                    const toIndex: number = this.findTaskRowIndex(updateAction['beforeDrop'][i as number]['id'].toString());
-                    this.parent.reorderRows([fromIndex], toIndex, updateAction['beforeDrop'][i as number].position);
-                }
-            }
-            else if (updateAction['action'] === 'Indent' || updateAction['action'] === 'Outdent') {
-                this.parent.selectRow(this.findTaskRowIndex(updateAction['modifiedRecord'][0].data.ganttProperties.taskId.toString()));
-                if (updateAction['action'] === 'Indent') {
-                    this.parent.outdent();
-                }
-                else {
-                    this.parent.indent();
-                }
-            }
-            else if (updateAction['action'] === 'Delete') {
-                for (let i: number = 0; i < updateAction['deletedRecordsDetails'].length; i++) {
-                    const rowIndex: number = this.findTaskRowIndex(updateAction['deletedRecordsDetails'][i as number].id.toString());
-                    let position: string;
-                    if (updateAction['deletedRecordsDetails'][i as number].position === 'above') {
-                        position = 'Above';
-                    }
-                    if (updateAction['deletedRecordsDetails'][i as number].position === 'below') {
-                        position = 'Below';
-                    }
-                    if (updateAction['deletedRecordsDetails'][i as number].position === 'child') {
-                        position = 'Child';
-                    }
-                    if (isNullOrUndefined(position)) {
-                        const deletePosition: string = updateAction['deletedRecordsDetails'][i as number].position;
-                        position = deletePosition.charAt(0).toUpperCase() + deletePosition.slice(1);
-                    }
-                    if (updateAction['deletedRecordsDetails'][i as number].data.ganttProperties.predecessor &&
-                        updateAction['deletedRecordsDetails'][i as number].data.ganttProperties.predecessor.length > 0) {
-                        updateAction['deletedRecordsDetails'][i as number].data.ganttProperties.predecessor.forEach((predecessor: IPredecessor) => {
-                            const restoredToRecord: IGanttData =
-                                this.parent.connectorLineModule.getRecordByID(predecessor.to);
-                            if (restoredToRecord) {
-                                restoredToRecord.ganttProperties.predecessor.push(predecessor);
-                                const predecessorStringValue: string =
-                                this.parent.predecessorModule.getPredecessorStringValue(restoredToRecord);
-                                restoredToRecord.ganttProperties.predecessorsName = predecessorStringValue;
-                            }
-                        });
-                    }
-                    this.parent.addRecord(updateAction['deletedRecordsDetails'][i as number].data, position as RowPosition, rowIndex);
-                }
-            }
-            else if (updateAction['action'] === 'Add') {
-                const isShowDeleteConfirmDialog: boolean = extend([], [this.parent.editSettings.showDeleteConfirmDialog], [], true)[0];
-                this.parent.editSettings.showDeleteConfirmDialog = false;
-                let deleteRec: IGanttData = updateAction['addedRecords'];
-                if (this.parent.viewType === 'ResourceView' && updateAction['addedRecords'].length === 1 && (updateAction['addedRecords'][0] as IGanttData).parentItem) {
-                    const parentRec: IGanttData = this.parent.getTaskByUniqueID((updateAction['addedRecords'][0] as IGanttData).parentItem.uniqueID);
-                    if (parentRec.childRecords.length === 1 && parentRec.ganttProperties.taskName === 'Unassigned Task') {
-                        deleteRec = parentRec;
-                    }
-                }
-                this.parent.deleteRecord(deleteRec);
-                if (this.parent.enableVirtualization && this.parent.treeGrid['virtualScrollModule'] &&
-                    !isNullOrUndefined(this.parent.treeGrid['virtualScrollModule'].ganttEndIndex)) {
-                    this.parent.treeGrid['virtualScrollModule'].ganttEndIndex = this.parent.flatData.length;
-                }
-                this.parent.editSettings.showDeleteConfirmDialog = isShowDeleteConfirmDialog;
-            }
-            else {
-                this.parent.updateRecordByID(this.getUndoCollection[this.getUndoCollection.length - 1]['modifiedRecords'][0]);
-                if (updateAction['connectedRecords'] && this.parent.viewType === 'ProjectView') {
-                    for (let i: number = 0; i < updateAction['connectedRecords'].length; i++) {
-                        this.parent.updateRecordByID(updateAction['connectedRecords'][i as number]);
-                    }
-                }
-                this.isUndoRedoPerformed = false;
-            }
-            let args: Object = {};
-            args = extend([], [], [this.getUndoCollection[this.getUndoCollection.length - 1]], true)[0];
+        if (this.stepHistory(this.getUndoCollection, this.getRedoCollection, 'undo')) {
+            const args: Object = extend([], [], [this.currentAction], true)[0];
             args['requestType'] = 'afterUndoAction';
             if (this.parent.sCurveModule) {
                 this.parent.sCurveModule.refreshSCurve();
             }
             this.parent.trigger('onAfterUndo', args);
-            if ((updateAction['action'] === 'RowDragAndDrop' || updateAction['action'] === 'TaskbarDragAndDrop') ||
-                (updateAction['action'] === 'Indent' || updateAction['action'] === 'Outdent')) {
-                this.undoActionDetails = this.getUndoCollection[this.getUndoCollection.length - 1];
-            }
-            if (this.getRedoCollection.length > 0) {
-                if (this.parent.toolbarModule) {
-                    this.parent.toolbarModule.enableItems([this.parent.controlId + '_redo'], true);
-                }
-                this.redoEnabled = true;
-            }
-            this.getUndoCollection.splice(this.getUndoCollection.length - 1, 1);
-            if (this.getUndoCollection.length === 0 && this.parent.toolbarModule) {
-                this.parent.toolbarModule.enableItems([this.parent.controlId + '_undo'], false);
-            }
-        }
-        else {
-            this.getUndoCollection.splice(this.getUndoCollection.length - 1, 1);
-            if (this.getUndoCollection.length === 0 && this.parent.toolbarModule) {
-                this.parent.toolbarModule.enableItems([this.parent.controlId + '_undo'], false);
-            }
         }
         this.parent.timelineModule.isZoomedToFit = false;
     }
@@ -366,242 +166,21 @@ export class UndoRedo {
      * @public
      */
     private redoAction(): void {
-        if (this.getRedoCollection.length > 0) {
-            const updateAction: Object = this.getRedoCollection[this.getRedoCollection.length - 1];
-            const previousActions: Object = {};
-            if (updateAction['action'] === 'ZoomIn' || updateAction['action'] === 'ZoomOut' || updateAction['action'] === 'ZoomToFit') {
-                previousActions['action'] = updateAction['action'];
-                previousActions['previousZoomingLevel'] = extend({}, {}, this.parent.currentZoomingLevel, true);
-                previousActions['previousZoomingLevel'].bottomTier.format = this.parent.timelineModule.customTimelineSettings.bottomTier.format;
-                previousActions['previousZoomingLevel'].topTier.format = this.parent.timelineModule.customTimelineSettings.topTier.format;
+        if (this.stepHistory(this.getRedoCollection, this.getUndoCollection, 'redo')) {
+            const args: Object = extend([], [], [this.currentAction], true)[0];
+            args['requestType'] = 'afterRedoAction';
+            if (this.parent.sCurveModule) {
+                this.parent.sCurveModule.refreshSCurve();
             }
-            else if (updateAction['action'] === 'NextTimeSpan' || updateAction['action'] === 'PreviousTimeSpan') {
-                previousActions['action'] = updateAction['action'];
-                previousActions['previousTimelineStartDate'] = extend([], [this.parent.timelineModule.timelineStartDate], [], true)[0];
-                previousActions['previousTimelineEndDate'] = extend([], [this.parent.timelineModule.timelineEndDate], [], true)[0];
-            }
-            else if (updateAction['action'] === 'Sorting') {
-                previousActions['action'] = 'Sorting';
-                previousActions['sortColumns'] = extend([], this.parent.sortSettings.columns, [], true);
-            }
-            else if (updateAction['action'] === 'Filtering') {
-                previousActions['action'] = 'Filtering';
-                previousActions['filteredColumns'] = updateAction['filteredColumns'];
-            }
-            else if (updateAction['action'] === 'ColumnReorder') {
-                previousActions['action'] = updateAction['action'];
-                previousActions['toColumn'] = updateAction['fromColumn'];
-                previousActions['fromColumn'] = updateAction['toColumn'];
-                previousActions['fromIndex'] = updateAction['toIndex'];
-                previousActions['toIndex'] = updateAction['fromIndex'];
-            }
-            else if (updateAction['action'] === 'Search') {
-                previousActions['action'] = updateAction['action'];
-                previousActions['searchString'] = extend([], [this.parent.searchSettings.key], [], true)[0];
-            }
-            else if (updateAction['action'] === 'ColumnState') {
-                previousActions['action'] = updateAction['action'];
-                previousActions['showhideColumns'] = updateAction['showhideColumns'];
-            }
-            else if (updateAction['action'] === 'ColumnResize') {
-                previousActions['action'] = updateAction['action'];
-                previousActions['resizedColumn'] = { ...this.parent.treeGrid.columns[updateAction['resizedColumn'].index] as Object };
-            }
-            else if (updateAction['action'] === 'RowDragAndDrop' || updateAction['action'] === 'TaskbarDragAndDrop') {
-                const rowItems: IGanttData[] = [];
-                for (let i: number = 0; i < updateAction['beforeDrop'].length; i++) {
-                    if (this.parent.viewType === 'ProjectView') {
-                        rowItems.push(this.parent.getRecordByID(updateAction['beforeDrop'][i as number]['data'].ganttProperties.taskId));
-                    }
-                    else {
-                        rowItems.push(this.parent.flatData[this.getResourceViewRowIndex(updateAction['beforeDrop'][i as number]['data'])]);
-                    }
-                }
-                previousActions['action'] = updateAction['action'];
-                previousActions['beforeDrop'] = [];
-                const previousDetails: Object = {};
-                let dropRecord: IGanttData;
-                if (updateAction['afterDrop'].dropRecord) {
-                    dropRecord = extend([], [], [this.parent.getRecordByID(updateAction['afterDrop'].dropRecord.ganttProperties.taskId)], true)[0];
-                }
-                previousDetails['data'] = [];
-                for (let i: number = 0; i < updateAction['afterDrop'].data.length; i++) {
-                    if (this.parent.viewType === 'ProjectView') {
-                        previousDetails['data'].push(extend([], [], [this.parent.getRecordByID(updateAction['afterDrop'].data[i as number].ganttProperties.taskId)], true)[0]);
-                    }
-                    else {
-                        if (updateAction['afterDrop'].data[i as number] !== undefined) {
-                            previousDetails['data'].push(extend([], [], [this.parent.flatData[this.getResourceViewRowIndex(updateAction['afterDrop'].data[i as number])]], true)[0]);
-                        }
-                    }
-                }
-                previousDetails['dropRecord'] = extend([], [], [dropRecord], true)[0];
-                previousDetails['dropPosition'] = updateAction['afterDrop'].dropPosition;
-                previousActions['afterDrop'] = previousDetails;
-                this['findPosition'](rowItems, previousActions, 'beforeDrop');
-            }
-            else if (updateAction['action'] === 'Indent' || updateAction['action'] === 'Outdent') {
-                previousActions['selectedRowIndexes'] = updateAction['selectedRowIndexes'];
-                previousActions['droppedRecord'] = extend([], [], [this.parent.flatData[this.parent.ids.indexOf(updateAction['droppedRecord'].ganttProperties.taskId.toString())]], true)[0];
-                previousActions['modifiedRecord'] = [];
-                this.findPosition(extend([], [], [this.parent.flatData[this.parent.ids.indexOf(updateAction['modifiedRecord'][0].data.ganttProperties.taskId.toString())]], true) as IGanttData[], previousActions, 'modifiedRecord');
-                previousActions['action'] = updateAction['action'];
-            }
-            else if (updateAction['action'] === 'Delete') {
-                previousActions['action'] = 'Delete';
-                previousActions['deletedRecordsDetails'] = [];
-                this['findPosition'](extend([], [], updateAction['deleteRecords'], true) as IGanttData[], previousActions, 'deletedRecordsDetails');
-            }
-            else if (updateAction['action'] === 'Add') {
-                previousActions['action'] = 'Add';
-                previousActions['addedRecords'] = [updateAction['deletedRecordsDetails'][0].data];
-            }
-            else {
-                previousActions['action'] = updateAction['action'];
-                previousActions['modifiedRecords'] = [];
-                for (let i: number = 0; i < updateAction['modifiedRecords'].length; i++) {
-                    const index: number = this.findTaskRowIndex(updateAction['modifiedRecords'][i as number].ganttProperties.taskId.toString());
-                    if (this.parent.sortSettings.columns.length > 0) {
-                        previousActions['modifiedRecords'].push(extend([], [this.parent.updatedRecords[index as number]], [], true)[0]);
-                    }
-                    else {
-                        previousActions['modifiedRecords'].push(extend([], [this.parent.flatData[index as number]], [], true)[0]);
-                    }
-                }
-            }
-            this.getUndoCollection.push(previousActions);
-            this.isUndoRedoPerformed = true;
-            this.currentAction = updateAction;
-            if (updateAction['action'] === 'ZoomIn' || updateAction['action'] === 'ZoomOut' || updateAction['action'] === 'ZoomToFit') {
-                if (updateAction['action'] === 'ZoomToFit') {
-                    this.parent.fitToProject();
-                }
-                else {
-                    this.parent.timelineSettings.timelineViewMode = updateAction['previousZoomingLevel'].timelineViewMode;
-                    this.parent.timelineSettings.timelineUnitSize = updateAction['previousZoomingLevel'].timelineUnitSize;
-                    this.parent.timelineSettings.updateTimescaleView = updateAction['previousZoomingLevel'].updateTimescaleView;
-                    this.parent.timelineSettings.topTier.unit = updateAction['previousZoomingLevel'].topTier.unit;
-                    this.parent.timelineSettings.topTier.count = updateAction['previousZoomingLevel'].topTier.count;
-                    this.parent.timelineSettings.topTier.format = updateAction['previousZoomingLevel'].topTier.format;
-                    this.parent.timelineSettings.bottomTier.unit = updateAction['previousZoomingLevel'].bottomTier.unit;
-                    this.parent.timelineSettings.bottomTier.count = updateAction['previousZoomingLevel'].bottomTier.count;
-                    this.parent.timelineSettings.bottomTier.format = updateAction['previousZoomingLevel'].bottomTier.format;
-                    this.parent.timelineSettings.weekStartDay = updateAction['previousZoomingLevel'].weekStartDay;
-                    this.parent.timelineSettings.weekendBackground = updateAction['previousZoomingLevel'].weekendBackground;
-                    this.isZoomingUndoRedoProgress = true;
-                }
-                this.isUndoRedoPerformed = false;
-            }
-            else if (updateAction['action'] === 'NextTimeSpan' || updateAction['action'] === 'PreviousTimeSpan') {
-                this.parent.updateTimelineDates(updateAction['previousTimelineStartDate'], updateAction['previousTimelineEndDate'], false);
-                this.isUndoRedoPerformed = false;
-            }
-            else if (updateAction['action'] === 'Sorting') {
-                this.isFromUndoRedo = true;
-                this.sortedColumnsLength = 0;
-                if (updateAction['sortColumns'].length === 0) {
-                    this.parent.clearSorting();
-                }
-                else {
-                    for (let i: number = 0; i < updateAction['sortColumns'].length; i++) {
-                        this.parent.treeGrid.sortByColumn(updateAction['sortColumns'][i as number]['field'], updateAction['sortColumns'][i as number]['direction'], (updateAction['sortColumns'].length > 1 ? true : false));
-                    }
-                }
-            }
-            else if (updateAction['action'] === 'ColumnState') {
-                this.isFromUndoRedo = true;
-                for (let i: number = 0; i < updateAction['showhideColumns'].length; i++) {
-                    if (updateAction['showhideColumns'][i as number].visible) {
-                        this.parent.hideColumn(updateAction['showhideColumns'][i as number].field, 'field');
-                    }
-                    else {
-                        this.parent.showColumn(updateAction['showhideColumns'][i as number].field, 'field');
-                    }
-                }
-                this.isUndoRedoPerformed = false;
-            }
-            else if (updateAction['action'] === 'Filtering') {
-                for (let j: number = 0; j < updateAction['filteredColumns'].length; j++) {
-                    this.isFromUndoRedo = true;
-                    this.parent.filterByColumn(updateAction['filteredColumns'][j as number].field, updateAction['filteredColumns'][j as number].operator, updateAction['filteredColumns'][j as number].value, updateAction['filteredColumns'][j as number].predicate, updateAction['filteredColumns'][j as number].matchCase, updateAction['filteredColumns'][j as number].ignoreAccent);
-                }
-            }
-            else if (updateAction['action'] === 'ColumnReorder') {
-                this.isFromUndoRedo = true;
-                const fromColumn: string | string[] = this.parent.treeGrid.columns[updateAction['fromIndex']]['field'];
-                const toColumn: string = this.parent.treeGrid.columns[updateAction['toIndex']]['field'];
-                this.parent.reorderColumns(fromColumn, toColumn);
-            }
-            else if (updateAction['action'] === 'Search') {
-                this.isFromUndoRedo = true;
-                this.parent.search(updateAction['searchString']);
-            }
-            else if (updateAction['action'] === 'ColumnResize') {
-                this.parent.treeGrid.columns[updateAction['resizedColumn'].index]['width'] = updateAction['resizedColumn'].width;
-                this.parent.treeGrid.refreshColumns();
-            }
-            else if (updateAction['action'] === 'RowDragAndDrop' || updateAction['action'] === 'TaskbarDragAndDrop') {
-                for (let i: number = 0; i < updateAction['beforeDrop'].length; i++) {
-                    const fromIndex: number = this.findTaskRowIndex(updateAction['beforeDrop'][i as number].data.ganttProperties.taskId.toString());
-                    const toIndex: number = this.findTaskRowIndex(updateAction['beforeDrop'][i as number]['id'].toString());
-                    this.parent.reorderRows([fromIndex], toIndex, updateAction['beforeDrop'][i as number].position);
-                }
-            }
-            else if (updateAction['action'] === 'Indent' || updateAction['action'] === 'Outdent') {
-                this.parent.selectRow(updateAction['selectedRowIndexes'][0]);
-                if (updateAction['action'] === 'Indent') {
-                    this.parent.indent();
-                }
-                if (updateAction['action'] === 'Outdent') {
-                    this.parent.outdent();
-                }
-            }
-            else if (updateAction['action'] === 'Delete') {
-                const isShowDeleteConfirmDialog: boolean = extend([], [this.parent.editSettings.showDeleteConfirmDialog], [], true)[0];
-                this.parent.editSettings.showDeleteConfirmDialog = false;
-                this.parent.deleteRecord(updateAction['deleteRecords']);
-                this.parent.editSettings.showDeleteConfirmDialog = isShowDeleteConfirmDialog;
-            }
-            else if (updateAction['action'] === 'Add') {
-                if (this.parent.viewType === 'ResourceView' && updateAction['deletedRecordsDetails'].length > 1) {
-                    this.parent.editModule.addRecord(extend([], [], updateAction['deletedRecordsDetails'], true));
-                }
-                else {
-                    for (let i: number = 0; i < updateAction['deletedRecordsDetails'].length; i++) {
-                        const rowIndex: number = this.findTaskRowIndex(updateAction['deletedRecordsDetails'][i as number].id.toString());
-                        let position: string;
-                        if (updateAction['deletedRecordsDetails'][i as number].position === 'above') {
-                            position = 'Above';
-                        }
-                        if (updateAction['deletedRecordsDetails'][i as number].position === 'below') {
-                            position = 'Below';
-                        }
-                        if (updateAction['deletedRecordsDetails'][i as number].position === 'child') {
-                            position = 'Child';
-                        }
-                        if (updateAction['deletedRecordsDetails'][i as number].position === 'bottom') {
-                            position = 'Bottom';
-                        }
-                        this.parent.editModule.addRecord(updateAction['deletedRecordsDetails'][i as number].data, position as RowPosition, rowIndex);
-                    }
-                }
-            }
-            else {
-                this.parent.updateRecordByID(updateAction['modifiedRecords'][0]);
-                this.isUndoRedoPerformed = false;
-            }
-            if (this.getUndoCollection.length > 0 && this.parent.toolbarModule) {
-                this.parent.toolbarModule.enableItems([this.parent.controlId + '_undo'], true);
-            }
-            this.getRedoCollection.splice(this.getRedoCollection.length - 1, 1);
-            if (this.getRedoCollection.length === 0 && this.parent.toolbarModule) {
-                this.redoEnabled = false;
-                this.parent.toolbarModule.enableItems([this.parent.controlId + '_redo'], false);
-            }
+            this.parent.trigger('onAfterRedo', args);
         }
+        this.parent.timelineModule.isZoomedToFit = false;
     }
     private findTaskRowIndex (taskId: string): number {
         return this.parent.updatedRecords.findIndex((data: IGanttData) => {
+            if (isAggregateRow(data) || isNullOrUndefined(data.ganttProperties)) {
+                return false;
+            }
             const dataTaskId: string = data.ganttProperties.taskId.toString();
             if (this.parent.viewType === 'ProjectView') {
                 return dataTaskId === taskId;

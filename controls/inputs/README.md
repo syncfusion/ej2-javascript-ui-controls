@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-inputs/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-inputs)
-
 # JavaScript Inputs Controls
 
 > **Using this package with an AI coding agent**

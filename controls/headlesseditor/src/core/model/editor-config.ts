@@ -1,12 +1,12 @@
 import { DocumentRoot } from './editor-node';
-import type { ExtensionDefinition } from '../../extensions/types';
+import type { ExtensionDefinition } from '../extensions/types';
 import type { ContentChangedEventArgs, DocumentChangedEventArgs, SelectionChangedEventArgs } from '../events/public-events/document-events';
 import type { BeforePasteEventArgs, AfterPasteEventArgs } from '../events/public-events/clipboard-events';
 import type { ResizeStartEventArgs, ResizingEventArgs, ResizeStopEventArgs } from '../events/public-events/user-events';
 import type { FileUploadHandler } from './file-upload-handler';
 import type { HeadlessEditor } from '../../headless-editor/headless-editor';
 import type { PMSlice } from '../../pm/pm-guard';
-import { BeforeFileUploadEventArgs, FileReceivedEventArgs } from '../events/public-events';
+import { BeforeCommandExecuteEventArgs, BeforeFileUploadEventArgs, BeforeKeyActionEventArgs, CommandExecutedEventArgs, FileReceivedEventArgs } from '../events/public-events';
 
 /**
  * The public configuration object for creating a Headless Editor instance.
@@ -18,6 +18,7 @@ import { BeforeFileUploadEventArgs, FileReceivedEventArgs } from '../events/publ
  * ```ts
  * const editor = new HeadlessEditor({
  *   content: '<h1>Welcome</h1>',
+ *   contentFormat: 'html',
  *   extensions: [boldExtension, italicExtension],
  *   enableInputRules: true,
  *   autoSaveSelectionOnBlur: true,
@@ -61,9 +62,30 @@ export interface EditorConfig {
      *
      * @default undefined
      * @example
-     * content: '<h1>Welcome</h1><p>Start typing...</p>'
+     * content: '<h1>Welcome</h1><p>Start typing...</p>',
+     * contentFormat: 'html'
      */
     content?: string;
+
+    /**
+     * Format of the `content` string.
+     *
+     * `'json'` (the default) parses `content` as a serialized `DocumentRoot`
+     * JSON string. `'html'` parses `content` as HTML through the schema
+     * DOM parser. `'markdown'` parses `content` as Markdown through the
+     * Markdown extension's parser — the Markdown extension must be
+     * registered, otherwise creation falls back to an empty document with
+     * a diagnostic warning.
+     *
+     * Has no effect when `document` is set (it takes precedence) or when
+     * `content` is omitted.
+     *
+     * @default 'json'
+     * @example
+     * content: '# Welcome\n\nThis is **Markdown**.',
+     * contentFormat: 'markdown'
+     */
+    contentFormat?: 'html' | 'markdown' | 'json';
 
     /**
      * Array of extensions that provide formatting, blocks, and behaviors.
@@ -148,6 +170,77 @@ export interface EditorConfig {
      * @default true
      */
     enableTabKey?: boolean;
+
+    /**
+     * Editor-level text direction.
+     *
+     * Controls the right-to-left styling of the editor by toggling the `e-rtl`
+     * CSS class on the closest `.e-headless-editor` ancestor of the ProseMirror
+     * view's DOM element.
+     *
+     * - `'ltr'`: Removes the `e-rtl` class.
+     * - `'rtl'`: Adds the `e-rtl` class.
+     *
+     * Can be changed at runtime through `editor.setOptions({ textDirection: ... })`
+     * without recreating the editor. Direction changes only update the editor's
+     * CSS class and do not dispatch a ProseMirror transaction or modify the
+     * document content, selection, or undo history.
+     *
+     * @default 'ltr'
+     * @example
+     * ```ts
+     * // RTL editor
+     * const editor = HeadlessEditor.create({
+     *     extensions: [basicExtensions],
+     *     textDirection: 'rtl'
+     * });
+     * ```
+     */
+    textDirection?: 'ltr' | 'rtl';
+
+    /**
+     * File upload handler for processing files (images, documents, etc.).
+     *
+     * Must be provided to enable file upload functionality. The handler is called
+     * asynchronously when files are pasted, dropped, or submitted via the API.
+     * It should upload the file to a server and return the hosted URL.
+     *
+     * @example
+     * ```ts
+     * fileUploadHandler: {
+     *   upload: async ({ file, onProgress }) => {
+     *     const formData = new FormData();
+     *     formData.append('file', file);
+     *     const response = await fetch('/api/upload', { method: 'POST', body: formData });
+     *     const data = await response.json();
+     *     return { url: data.url };
+     *   }
+     * }
+     * ```
+     */
+    fileUploadHandler?: FileUploadHandler;
+
+    /**
+     * Clipboard transformation hooks for product-level paste policy.
+     *
+     * `transformHTML` runs after Headless's non-overridable security
+     * sanitiser, on the raw HTML string before ProseMirror parsing.
+     * `transformContent` runs on the parsed ProseMirror slice before
+     * insertion. Use these to implement `deniedTags`, `deniedAttrs`,
+     * `allowedStyles`, `allowedTags`, and Word/Office-specific
+     * normalisation that does not belong in generic Headless.
+     *
+     * @example
+     * ```ts
+     * clipboard: {
+     *   transformHTML: (html, { editor, source }) => {
+     *     // strip a denied tag before parsing
+     *     return html.replace(/<table[^>]*>[\s\S]*?<\/table>/gi, '');
+     *   }
+     * }
+     * ```
+     */
+    clipboard?: ClipboardOptions;
 
     /**
      * Invoked once after the editor is fully initialized and ready for use.
@@ -276,48 +369,31 @@ export interface EditorConfig {
     fileReceived?: (args: FileReceivedEventArgs) => void;
 
     /**
-     * File upload handler for processing files (images, documents, etc.).
+     * Invoked before a command is executed.
      *
-     * Must be provided to enable file upload functionality. The handler is called
-     * asynchronously when files are pasted, dropped, or submitted via the API.
-     * It should upload the file to a server and return the hosted URL.
+     * Use this to validate commands, prevent specific operations, or customize command execution.
      *
-     * @example
-     * ```ts
-     * fileUploadHandler: {
-     *   upload: async ({ file, onProgress }) => {
-     *     const formData = new FormData();
-     *     formData.append('file', file);
-     *     const response = await fetch('/api/upload', { method: 'POST', body: formData });
-     *     const data = await response.json();
-     *     return { url: data.url };
-     *   }
-     * }
-     * ```
+     * @param {BeforeCommandExecuteEventArgs} args - Event arguments with command details. Set `cancel` to true to prevent command execution.
      */
-    fileUploadHandler?: FileUploadHandler;
+    beforeCommandExecute?: (args: BeforeCommandExecuteEventArgs) => void;
 
     /**
-     * Clipboard transformation hooks for product-level paste policy.
+     * Invoked after a command is executed.
      *
-     * `transformHTML` runs after Headless's non-overridable security
-     * sanitiser, on the raw HTML string before ProseMirror parsing.
-     * `transformContent` runs on the parsed ProseMirror slice before
-     * insertion. Use these to implement `deniedTags`, `deniedAttrs`,
-     * `allowedStyles`, `allowedTags`, and Word/Office-specific
-     * normalisation that does not belong in generic Headless.
+     * Use this to track command execution, update UI, or log command events.
      *
-     * @example
-     * ```ts
-     * clipboard: {
-     *   transformHTML: (html, { editor, source }) => {
-     *     // strip a denied tag before parsing
-     *     return html.replace(/<table[^>]*>[\s\S]*?<\/table>/gi, '');
-     *   }
-     * }
-     * ```
+     * @param {CommandExecutedEventArgs} args - Event arguments with command details and execution result.
      */
-    clipboard?: ClipboardOptions;
+    commandExecuted?: (args: CommandExecutedEventArgs) => void;
+
+    /**
+     * Invoked before a keyboard action is processed.
+     *
+     * Use this to validate keyboard actions, prevent specific key actions, or customize keyboard interaction.
+     *
+     * @param {BeforeKeyActionEventArgs} args - Event arguments with keyboard action details. Set `cancel` to true to prevent the keyboard action.
+     */
+    beforeKeyAction?: (args: BeforeKeyActionEventArgs) => void;
 }
 
 /**
@@ -359,6 +435,35 @@ export interface ClipboardContent {
      * Transform hooks may modify and return a new slice to alter the inserted content.
      */
     slice: PMSlice;
+}
+
+/**
+ * Options for `HeadlessEditor.getHtml()`.
+ *
+ * Both filters apply to the exported copy only. The live document is not changed.
+ * Calling `getHtml()` with no argument keeps the previous output.
+ *
+ * @public
+ */
+export interface GetHtmlOptions {
+    /** Mark names removed from the output, for example `commentThread`. The text stays. */
+    excludeMarks?: readonly string[];
+    /** Node attribute names reset to their schema default in the output. */
+    excludeAttributes?: readonly string[];
+    /**
+     * Serializes this document instead of the live one, for example a stored
+     * version-history snapshot.
+     *
+     * The live editor is not touched: no transaction, no selection or undo change,
+     * no event. Uses the live schema and DOM specs, so the output matches what the
+     * editor would render for that content.
+     *
+     * Unlike the live-document path, an invalid `document` throws instead of returning
+     * an empty string: `DeserializationError` for a malformed root, a missing or different
+     * `schemaVersion`, an unknown node or mark type, or content that breaks the
+     * schema. Nothing is partially rendered.
+     */
+    document?: DocumentRoot;
 }
 
 /**

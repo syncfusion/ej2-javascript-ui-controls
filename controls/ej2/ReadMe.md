@@ -1,18 +1,18 @@
 <h1>
  <a href="https://www.syncfusion.com/javascript-ui-controls">
   <img src="https://ej2.syncfusion.com/github/images/syncfusion.svg" alt="Syncfusion Inc." title="Syncfusion Inc." align="top" height="40px" />
-  <span>Syncfusion<sup>®</sup> Essential<sup>®</sup> JS 2 - JavaScript UI Controls Library</span>
+  <span>UI Component Suite - JavaScript UI Controls Library</span>
  </a>
 </h1>
 
 <a href="https://www.npmjs.com/package/@syncfusion/ej2">
 <img src="https://ej2.syncfusion.com/github/images/npm-logo.png" alt="npm" style="height:20px;"></a>&nbsp;&nbsp;<a href="https://www.syncfusion.com/eula/es/"><img src="https://ej2.syncfusion.com/github/images/license.svg" alt="license"></a>
 
-The Syncfusion<sup>®</sup> JavaScript UI controls library is the only suite that you will ever need to build an application since it contains over 70+ high-performance, lightweight, modular, and responsive UI components in a single package.
+The Syncfusion<sup>®</sup> JavaScript UI controls library is the only suite that you will ever need to build an application since it contains 140+ JavaScript UI controls in a single package.
 
  [![Screens of showcase applications](https://ej2.syncfusion.com/products/ej2-banner.gif)](https://syncfusion.com/javascript-ui-controls/)
  
- *Screens of [showcase applications](#showcase-applications) created using Syncfusion<sup>®</sup> Essential<sup>®</sup> JS 2 UI controls*
+ *Screens of [showcase applications](#showcase-applications) created using Syncfusion<sup>®</sup> JavaScript UI Controls*
 
 ## Table of Contents
 * [Framework highlights](#framework-highlights)
@@ -1304,18 +1304,6 @@ The entire Essential<sup>®</sup> JS 2 framework is built from scratch to be lig
 </p>
 <br /><br />
 
-<p align="center">
-    <a href="https://aspdotnetcore.syncfusion.com/showcase/aspnetcore/task-planner/">
-        <kbd>
-            <img src="https://ej2.syncfusion.com/github/images/task-planner.png" alt="Task Planner" title="Task Planner"
-                align="middle" />
-        </kbd>
-        <br /><br />
-        <span><b>Task Planner</b></span>
-    </a>
-</p>
-<br /><br />
-
 ## Resources
 * [Documentation](https://ej2.syncfusion.com/documentation/)
 * [Theme Studio](https://ej2.syncfusion.com/themestudio/)
@@ -1331,6 +1319,6 @@ The entire Essential<sup>®</sup> JS 2 framework is built from scratch to be lig
 
 ## License
  This is a commercial product and requires a paid license for possession or use. Syncfusion<sup>®</sup> licensed software, including this component, is subject to the terms and conditions of [Syncfusion's EULA](https://www.syncfusion.com/eula/es/). To acquire a license, you can purchase [here](https://www.syncfusion.com/sales/products) or start a free 30-day trial [here](https://www.syncfusion.com/account/manage-trials/start-trials).
- A free [community license](https://www.syncfusion.com/products/communitylicense) is also available for companies and individuals whose organizations have less than $1 million USD in annual gross revenue and five or fewer developers.
-     © Copyright 2024 Syncfusion<sup>®</sup> Inc. All Rights Reserved. 
-    The Syncfusion<sup>®</sup> Essential<sup>®</sup> Studio license and copyright applies to this distribution.
+ A free [community license](https://www.syncfusion.com/products/communitylicense) is also available for companies and individuals whose organizations have less than $1M revenue, 5 or fewer developers, 10 or fewer employees, never greater than $3M outside capital.
+     © Copyright 2026 Syncfusion<sup>®</sup> Inc. All Rights Reserved. 
+    The JavaScript UI Controls license and copyright applies to this distribution.

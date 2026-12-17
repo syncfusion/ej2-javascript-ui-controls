@@ -78,6 +78,17 @@ export interface ListBoxModel extends DropDownBaseModel{
     cssClass?: string;
 
     /**
+     * Defines whether to render only the items visible in the list viewport and update them while scrolling.
+     * When `true` and a `height` is set, the list delegates windowing, scrolling and DOM recycling to the virtual scroll engine.
+     *
+     * @default false
+     *
+     * @remarks
+     * - If `true` but no `height` is set, the list renders all items (no virtualization applied).
+     */
+    enableVirtualization?: boolean;
+
+    /**
      * Sets the specified item to the selected state or gets the selected item in the ListBox.
      *
      * @default []

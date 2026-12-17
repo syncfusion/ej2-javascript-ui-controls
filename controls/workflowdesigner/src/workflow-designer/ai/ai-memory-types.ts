@@ -7,6 +7,8 @@
 
 /**
  * Represents a single message in the conversation history.
+ *
+ * @private
  */
 export interface ChatMessage {
     /** Unique identifier for the message */
@@ -22,6 +24,8 @@ export interface ChatMessage {
 /**
  * Storage adapter abstraction for managing conversation history.
  * Allows switching between localStorage, server-side storage, Redis, etc.
+ *
+ * @private
  */
 export interface MemoryStorageAdapter {
     /**
@@ -29,6 +33,7 @@ export interface MemoryStorageAdapter {
      *
      * @param sessionKey - The session identifier
      * @returns Array of chat messages for the session
+     * @private
      */
     getMessages(sessionKey: string): ChatMessage[];
 
@@ -38,6 +43,7 @@ export interface MemoryStorageAdapter {
      *
      * @param sessionKey - The session identifier
      * @param messages - Array of chat messages to store
+     * @private
      */
     saveMessages(sessionKey: string, messages: ChatMessage[]): void;
 
@@ -45,18 +51,23 @@ export interface MemoryStorageAdapter {
      * Clears all messages for a given session.
      *
      * @param sessionKey - The session identifier
+     * @private
      */
     clearMessages(sessionKey: string): void;
 
     /**
      * Clears all memory data (across all sessions).
      * Used for development/testing or when user explicitly clears all memory.
+     *
+     * @private
      */
     clearAll(): void;
 }
 
 /**
  * Memory configuration for an AI Agent node
+ *
+ * @private
  */
 export interface AIMemoryConfig {
     /** Whether memory is enabled for this AI Agent */
@@ -69,6 +80,8 @@ export interface AIMemoryConfig {
 
 /**
  * Memory statistics (for debugging/UI display)
+ *
+ * @private
  */
 export interface AIMemoryStats {
     /** Total number of messages stored for this session */

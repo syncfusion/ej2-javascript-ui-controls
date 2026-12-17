@@ -8,7 +8,7 @@
  * This is the single source of truth for built-in toolbar item properties.
  */
 
-import { BuiltInToolbarItem, LinkQuickToolbarItem, TableQuickToolbarItem, ImageQuickToolbarItem, CustomToolbarItem, BaseToolbarItem } from '../../richtexteditor-ui/model';
+import { BuiltInToolbarItem, LinkQuickToolbarItem, TableQuickToolbarItem, ImageQuickToolbarItem, VideoQuickToolbarItem, AudioQuickToolbarItem, CustomToolbarItem, BaseToolbarItem } from '../../richtexteditor-ui/model';
 import { ItemModel } from '@syncfusion/ej2-navigations';
 
 /**
@@ -33,6 +33,8 @@ export interface ToolbarSubItem extends ItemModel {
     value?: unknown;
     /** class name to render icons. */
     iconCss?: string;
+    /** Renders the entry as a separator line. */
+    separator?: boolean;
 }
 
 /**
@@ -67,6 +69,20 @@ export interface ToolbarItemConfig {
  * Registry of all built-in toolbar item configurations.
  */
 export const TOOLBAR_ITEM_CONFIGS: Readonly<Record<BuiltInToolbarItem, ToolbarItemConfig>> = {
+    'EmojiPicker': {
+        id: 'EmojiPicker',
+        command: 'emojiPicker',
+        controlType: 'button',
+        iconCss: 'e-icons e-emoji',
+        tooltipKey: 'emojiPickerTooltip'
+    },
+    'Print': {
+        id: 'Print',
+        command: 'print',
+        controlType: 'button',
+        iconCss: 'e-icons e-print',
+        tooltipKey: 'print'
+    },
     'Undo': {
         id: 'Undo',
         command: 'undo',
@@ -177,6 +193,21 @@ export const TOOLBAR_ITEM_CONFIGS: Readonly<Record<BuiltInToolbarItem, ToolbarIt
             { cssClass: 'e-h4', id: 'Heading 4', text: 'Heading 4', command: 'heading4' }
         ]
     },
+    'Collapsible': {
+        id: 'Collapsible',
+        command: 'collapsible',
+        controlType: 'dropdown',
+        iconCss: 'e-icons e-left-indent',
+        tooltipKey: 'Collapsible',
+        renderMode: 'iconContent',
+        items: [
+            { iconCss: 'e-icons e-collapsible-paragraph', id: 'Collapsible Paragraph', text: 'Collapsible Paragraph', command: 'collapsible', value: { triggerType: 'paragraph' } },
+            { iconCss: 'e-icons e-collapsible-heading-1', id: 'Collapsible Heading 1', text: 'Collapsible Heading 1', command: 'collapsible', value: { triggerType: 'heading', level: 1 } },
+            { iconCss: 'e-icons e-collapsible-heading-2', id: 'Collapsible Heading 2', text: 'Collapsible Heading 2', command: 'collapsible', value: { triggerType: 'heading', level: 2 } },
+            { iconCss: 'e-icons e-collapsible-heading-3', id: 'Collapsible Heading 3', text: 'Collapsible Heading 3', command: 'collapsible', value: { triggerType: 'heading', level: 3 } },
+            { iconCss: 'e-icons e-collapsible-heading-4', id: 'Collapsible Heading 4', text: 'Collapsible Heading 4', command: 'collapsible', value: { triggerType: 'heading', level: 4 } }
+        ]
+    },
     'FontSize': {
         id: 'FontSize',
         command: 'fontSize',
@@ -193,6 +224,23 @@ export const TOOLBAR_ITEM_CONFIGS: Readonly<Record<BuiltInToolbarItem, ToolbarIt
             { id: '16', text: '16', command: 'setFontSize', value: { size: '16px' } },
             { id: '18', text: '18', command: 'setFontSize', value: { size: '18px' } },
             { id: '24', text: '24', command: 'setFontSize', value: { size: '24px' } }
+        ]
+    },
+    'LineHeight': {
+        id: 'LineHeight',
+        command: 'lineHeight',
+        controlType: 'dropdown',
+        iconCss: 'e-icons e-lineHeight',
+        tooltipKey: 'LineHeight',
+        renderMode: 'iconContent',
+        items: [
+            { id: 'Default', text: 'Default', command: 'setLineHeight', value: { lineHeight: 'Default' } },
+            { id: '1', text: '1', command: 'setLineHeight', value: { lineHeight: '1' } },
+            { id: '1.15', text: '1.15', command: 'setLineHeight', value: { lineHeight: '1.15' } },
+            { id: '1.5', text: '1.5', command: 'setLineHeight', value: { lineHeight: '1.5' } },
+            { id: '2', text: '2', command: 'setLineHeight', value: { lineHeight: '2' } },
+            { id: '2.5', text: '2.5', command: 'setLineHeight', value: { lineHeight: '2.5' } },
+            { id: '3', text: '3', command: 'setLineHeight', value: { lineHeight: '3' } }
         ]
     },
     'FontColor': {
@@ -339,6 +387,22 @@ export const TOOLBAR_ITEM_CONFIGS: Readonly<Record<BuiltInToolbarItem, ToolbarIt
         tooltipKey: 'Image',
         shortcuts: { windows: ['Ctrl+Shift+I'], mac: ['⌘ ⇧ I'] }
     },
+    'Video': {
+        id: 'Video',
+        command: 'video',
+        controlType: 'button',
+        iconCss: 'e-icons e-video',
+        tooltipKey: 'video',
+        shortcuts: { windows: ['Ctrl+Alt+V'], mac: ['⌘ ⌥ V'] }
+    },
+    'Audio': {
+        id: 'Audio',
+        command: 'audio',
+        controlType: 'button',
+        iconCss: 'e-icons e-audio',
+        tooltipKey: 'audio',
+        shortcuts: { windows: ['Ctrl+Shift+A'], mac: ['⌘ ⇧ A'] }
+    },
     'Table': {
         id: 'Table',
         command: 'table',
@@ -354,6 +418,14 @@ export const TOOLBAR_ITEM_CONFIGS: Readonly<Record<BuiltInToolbarItem, ToolbarIt
         iconCss: 'e-icons e-clear-format',
         tooltipKey: 'ClearFormat',
         shortcuts: { windows: ['Ctrl+Shift+R'], mac: ['⌘ ⇧ R'] }
+    },
+    'FormatPainter': {
+        id: 'FormatPainter',
+        command: 'formatPainter',
+        controlType: 'button',
+        iconCss: 'e-icons e-format-painter',
+        tooltipKey: 'FormatPainter',
+        shortcuts: { windows: ['Alt+Shift+C', 'Alt+Shift+V'], mac: ['⌥ ⇧ C', '⌥ ⇧ V'] }
     },
     'Heading 1': {
         id: 'Heading 1',
@@ -471,6 +543,176 @@ export const TOOLBAR_ITEM_CONFIGS: Readonly<Record<BuiltInToolbarItem, ToolbarIt
         iconCss: 'e-icons e-notes',
         tooltipKey: 'calloutNote',
         value: 'note'
+    },
+    'SourceCode': {
+        id: 'SourceCode',
+        command: 'sourceCode',
+        controlType: 'button',
+        iconCss: 'e-icons e-source-code',
+        tooltipKey: 'sourceCode',
+        shortcuts: { windows: ['Ctrl+Shift+H'], mac: ['⌘ ⇧ H'] }
+    },
+    'AddComment': {
+        id: 'AddComment',
+        command: 'openCommentComposer',
+        controlType: 'button',
+        iconCss: 'e-icons e-comment-add',
+        tooltipKey: 'addComment',
+        value: 'openCommentComposer'
+    },
+    'ViewComments': {
+        id: 'ViewComments',
+        command: 'viewComments',
+        controlType: 'button',
+        iconCss: 'e-icons e-comment-show',
+        tooltipKey: 'viewComments',
+        value: 'viewComments'
+    },
+    'TrackChanges': {
+        id: 'TrackChanges',
+        command: 'trackChangesMenu',
+        controlType: 'dropdown',
+        iconCss: 'e-icons e-changes-track',
+        tooltipKey: 'trackChanges',
+        renderMode: 'iconContent',
+        items: [
+            { id: 'TrackChangesToggle', text: 'Track Changes', command: 'trackChanges', value: 'trackChanges' },
+            { separator: true },
+            { id: 'AcceptAllChanges', text: 'Accept All Changes', command: 'acceptAllTrackedChanges', value: 'acceptAllTrackedChanges', iconCss: 'e-icons e-changes-accept' },
+            { id: 'DiscardAllChanges', text: 'Discard All Changes', command: 'rejectAllTrackedChanges', value: 'rejectAllTrackedChanges', iconCss: 'e-icons e-changes-reject' },
+            { id: 'AcceptSelectedChanges', text: 'Accept All Selected Suggestions', command: 'acceptSelectedTrackedChanges', value: 'acceptSelectedTrackedChanges', iconCss: 'e-icons e-changes-accept' },
+            { id: 'DiscardSelectedChanges', text: 'Discard All Selected Suggestions', command: 'rejectSelectedTrackedChanges', value: 'rejectSelectedTrackedChanges', iconCss: 'e-icons e-changes-reject' },
+            { separator: true },
+            { id: 'ViewChanges', text: 'View Changes', command: 'viewTrackedChanges', value: 'viewTrackedChanges', iconCss: 'e-icons e-changes-track' }
+        ]
+    },
+    'VersionHistory': {
+        id: 'VersionHistory',
+        command: 'versionHistory',
+        controlType: 'splitButton',
+        iconCss: 'e-icons e-history',
+        tooltipKey: 'versionHistory',
+        renderMode: 'iconContent',
+        items: [
+            { id: 'VersionSaveRevision', text: 'Save current revision', command: 'saveVersion', value: 'saveVersion' },
+            { id: 'VersionOpenHistory', text: 'Open version history', command: 'openVersionHistory', value: 'openVersionHistory' }
+        ]
+    },
+    'Import': {
+        id: 'Import',
+        command: 'import',
+        controlType: 'dropdown',
+        iconCss: 'e-icons e-import',
+        tooltipKey: 'import',
+        renderMode: 'iconContent',
+        items: [
+            { id: 'ImportWord', text: 'Import Word', command: 'importWord', value: 'importWord', iconCss: 'e-icons e-import-word' },
+            { id: 'ImportHTML', text: 'Import HTML', command: 'importHTML', value: 'importHTML', iconCss: 'e-icons e-import-html' },
+            { id: 'ImportMarkdown', text: 'Import Markdown', command: 'importMarkdown', value: 'importMarkdown', iconCss: 'e-icons e-import-md' }
+        ]
+    },
+    'Export': {
+        id: 'Export',
+        command: 'export',
+        controlType: 'dropdown',
+        iconCss: 'e-icons e-export',
+        tooltipKey: 'export',
+        renderMode: 'iconContent',
+        items: [
+            { id: 'ExportWord', text: 'Export Word', command: 'exportWord', value: 'exportWord', iconCss: 'e-icons e-export-word-1' },
+            { id: 'ExportPDF', text: 'Export PDF', command: 'exportPdf', value: 'exportPdf', iconCss: 'e-icons e-export-pdf-1' },
+            { id: 'ExportHTML', text: 'Export HTML', command: 'exportHTML', value: 'exportHTML', iconCss: 'e-icons e-export-html' },
+            { id: 'ExportMarkdown', text: 'Export Markdown', command: 'exportMarkdown', value: 'exportMarkdown', iconCss: 'e-icons e-export-md' }
+        ]
+    },
+    'ImportWord': {
+        id: 'ImportWord',
+        command: 'importWord',
+        controlType: 'button',
+        iconCss: 'e-icons e-import-word',
+        tooltipKey: 'importWord',
+        value: 'importWord'
+    },
+    'ImportHTML': {
+        id: 'ImportHTML',
+        command: 'importHTML',
+        controlType: 'button',
+        iconCss: 'e-icons e-import-html',
+        tooltipKey: 'importHTML',
+        value: 'importHTML'
+    },
+    'ImportMarkdown': {
+        id: 'ImportMarkdown',
+        command: 'importMarkdown',
+        controlType: 'button',
+        iconCss: 'e-icons e-import-md',
+        tooltipKey: 'importMarkdown',
+        value: 'importMarkdown'
+    },
+    'ExportWord': {
+        id: 'ExportWord',
+        command: 'exportWord',
+        controlType: 'button',
+        iconCss: 'e-icons e-export-word-1',
+        tooltipKey: 'exportWord',
+        value: 'exportWord'
+    },
+    'ExportPDF': {
+        id: 'ExportPDF',
+        command: 'exportPdf',
+        controlType: 'button',
+        iconCss: 'e-icons e-export-pdf-1',
+        tooltipKey: 'exportPdf',
+        value: 'exportPdf'
+    },
+    'ExportHTML': {
+        id: 'ExportHTML',
+        command: 'exportHTML',
+        controlType: 'button',
+        iconCss: 'e-icons e-export-html',
+        tooltipKey: 'exportHTML',
+        value: 'exportHTML'
+    },
+    'ExportMarkdown': {
+        id: 'ExportMarkdown',
+        command: 'exportMarkdown',
+        controlType: 'button',
+        iconCss: 'e-icons e-export-md',
+        tooltipKey: 'exportMarkdown',
+        value: 'exportMarkdown'
+    },
+    'FindReplace': {
+        id: 'FindReplace',
+        command: 'findReplace',
+        controlType: 'button',
+        iconCss: 'e-icons e-search',
+        tooltipKey: 'findReplace',
+        shortcuts: { windows: ['Ctrl+F'], mac: ['⌘ F'] }
+    },
+    'FullScreen': {
+        id: 'FullScreen',
+        command: 'fullScreen',
+        controlType: 'button',
+        iconCss: 'e-icons e-maximize',
+        tooltipKey: 'fullScreen',
+        shortcuts: { windows: ['Ctrl+Shift+F'], mac: ['⌘ ⇧ F'] }
+    },
+    'AIAssist': {
+        id: 'AIAssist',
+        command: 'aiAssist',
+        controlType: 'button',
+        iconCss: 'e-icons e-magic-wand',
+        tooltipKey: 'aiAssist',
+        value: 'aiAssist'
+    },
+    'AIQuickActions': {
+        id: 'AIQuickActions',
+        command: 'aiQuickActions',
+        controlType: 'dropdown',
+        iconCss: 'e-icons e-ai-chat',
+        tooltipKey: 'aiQuickActions',
+        renderMode: 'iconContent',
+        items: []
     }
 };
 
@@ -608,6 +850,14 @@ Record<TableToolbarItem, TableToolbarItemConfig>
         tooltipKey: 'header'
     },
 
+    ColumnHeader: {
+        id: 'ColumnHeader',
+        command: 'toggleHeaderColumn',
+        controlType: 'button',
+        iconCss: 'e-icons e-table-column-header',
+        tooltipKey: 'tableColumnHeader'
+    },
+
     CellBackgroundColor: {
         id: 'CellBackgroundColor',
         command: 'tableCellBackground',
@@ -688,6 +938,76 @@ Record<TableToolbarItem, TableToolbarItemConfig>
         ]
     },
 
+    Styles: {
+        id: 'Styles',
+        command: 'tableStyles',
+        controlType: 'dropdown',
+        iconCss: 'e-icons e-style',
+        tooltipKey: 'tableStyles',
+        renderMode: 'iconContent',
+        items: [
+            {
+                id: 'DashedBorders',
+                text: 'Dashed Borders',
+                command: 'toggleTableStyle',
+                value: { style: 'dashedBorders' }
+            },
+            {
+                id: 'AlternateRows',
+                text: 'Alternate Rows',
+                command: 'toggleTableStyle',
+                value: { style: 'alternateRows' }
+            }
+        ]
+    },
+
+    MergeCells: {
+        id: 'MergeCells',
+        command: 'mergeCells',
+        controlType: 'splitButton',
+        iconCss: 'e-icons e-table-cell',
+        tooltipKey: 'tableMergeCells',
+        renderMode: 'iconContent',
+        items: [
+            { id: 'MergeSelectedCells', text: 'Merge Cells', command: 'mergeCells', iconCss: 'e-icons e-cell-merge' },
+            { id: 'MergeCellRight', text: 'Merge Right', command: 'mergeCells', value: { direction: 'right' }, iconCss: 'e-icons e-merge-cell-right' },
+            { id: 'MergeCellLeft', text: 'Merge Left', command: 'mergeCells', value: { direction: 'left' }, iconCss: 'e-icons e-merge-cell-left' },
+            { id: 'MergeCellUp', text: 'Merge Above', command: 'mergeCells', value: { direction: 'top' }, iconCss: 'e-icons e-merge-cell-up' },
+            { id: 'MergeCellDown', text: 'Merge Below', command: 'mergeCells', value: { direction: 'bottom' }, iconCss: 'e-icons e-merge-cell-down' },
+            { separator: true },
+            {
+                id: 'HorizontalSplit',
+                text: 'Horizontal Split',
+                command: 'splitCell',
+                value: { direction: 'horizontal' },
+                iconCss: 'e-icons e-cell-horizontal-split'
+            },
+            {
+                id: 'VerticalSplit',
+                text: 'Vertical Split',
+                command: 'splitCell',
+                value: { direction: 'vertical' },
+                iconCss: 'e-icons e-cell-vertical-split'
+            }
+        ]
+    },
+
+    CellProperties: {
+        id: 'CellProperties',
+        command: 'tableCellProperties',
+        controlType: 'button',
+        iconCss: 'e-icons e-table-editCell-properties',
+        tooltipKey: 'tableCellProperties'
+    },
+
+    TableProperties: {
+        id: 'TableProperties',
+        command: 'tableProperties',
+        controlType: 'button',
+        iconCss: 'e-icons e-table-edit-properties',
+        tooltipKey: 'tableProperties'
+    },
+
     Remove: {
         id: 'Remove',
         command: 'deleteTable',
@@ -733,7 +1053,7 @@ Record<ImageToolbarItem, ImageToolbarItemConfig>
         id: 'Align',
         command: 'alignImage',
         controlType: 'dropdown',
-        iconCss: 'e-icons e-align',
+        iconCss: 'e-icons e-align-left',
         tooltipKey: 'align',
         renderMode: 'iconContent',
         items: [
@@ -839,4 +1159,295 @@ export function getImageToolbarItemConfig(
     id: ImageToolbarItem
 ): ImageToolbarItemConfig {
     return IMAGE_TOOLBAR_ITEM_CONFIGS[id];
+}
+
+/**
+ * Built-in video quick toolbar item names.
+ *
+ * @hidden
+ */
+export type VideoToolbarItem = Exclude<VideoQuickToolbarItem, '|' | CustomToolbarItem>;
+
+/**
+ * Configuration of a video quick toolbar item.
+ *
+ * @hidden
+ */
+export interface VideoToolbarItemConfig extends Omit<ToolbarItemConfig, 'id'> {
+    id: VideoToolbarItem;
+}
+
+/**
+ * Registry of the video quick toolbar item configurations.
+ *
+ * @hidden
+ */
+export const VIDEO_TOOLBAR_ITEM_CONFIGS: Readonly<
+Record<VideoToolbarItem, VideoToolbarItemConfig>
+> = {
+    Caption: {
+        id: 'Caption',
+        command: 'captionVideo',
+        controlType: 'button',
+        iconCss: 'e-icons e-video-caption',
+        tooltipKey: 'videoCaption'
+    },
+    Align: {
+        id: 'Align',
+        command: 'alignVideo',
+        controlType: 'dropdown',
+        iconCss: 'e-icons e-align-left',
+        tooltipKey: 'align',
+        renderMode: 'iconContent',
+        items: [
+            {
+                id: 'JustifyLeft',
+                text: 'Align Left',
+                command: 'setAlignVideo',
+                value: { attribute: 'alignVideo', value: 'left' },
+                iconCss: 'e-icons e-justify-left'
+            },
+            {
+                id: 'JustifyCenter',
+                text: 'Align Center',
+                command: 'setAlignVideo',
+                value: { attribute: 'alignVideo', value: 'center' },
+                iconCss: 'e-icons e-justify-center'
+            },
+            {
+                id: 'JustifyRight',
+                text: 'Align Right',
+                command: 'setAlignVideo',
+                value: { attribute: 'alignVideo', value: 'right' },
+                iconCss: 'e-icons e-justify-right'
+            }
+        ]
+    },
+    Display: {
+        id: 'Display',
+        command: 'displayVideo',
+        controlType: 'dropdown',
+        iconCss: 'e-icons e-display',
+        tooltipKey: 'display',
+        renderMode: 'iconContent',
+        items: [
+            {
+                id: 'Inline',
+                text: 'Inline',
+                command: 'inlineVideo'
+            },
+            {
+                id: 'Break',
+                text: 'Break',
+                command: 'breakVideo'
+            }
+        ]
+    },
+    WrapText: {
+        id: 'WrapText',
+        command: 'wrapTextVideo',
+        controlType: 'dropdown',
+        iconCss: 'e-icons e-left-wrap',
+        tooltipKey: 'wrapText',
+        renderMode: 'iconContent',
+        items: [
+            {
+                id: 'Leftwrap',
+                text: 'Wrap Left',
+                command: 'setWrapTextVideo',
+                value: { attribute: 'wrapTextVideo', value: 'left' },
+                iconCss: 'e-icons e-left-wrap'
+            },
+            {
+                id: 'Rightwrap',
+                text: 'Wrap Right',
+                command: 'setWrapTextVideo',
+                value: { attribute: 'wrapTextVideo', value: 'right' },
+                iconCss: 'e-icons e-right-wrap'
+            }
+        ]
+    },
+    Dimension: {
+        id: 'Dimension',
+        command: 'dimensionVideo',
+        controlType: 'button',
+        iconCss: 'e-icons e-img-dimension',
+        tooltipKey: 'videoChangeSize'
+    },
+    Replace: {
+        id: 'Replace',
+        command: 'replaceVideo',
+        controlType: 'button',
+        iconCss: 'e-icons e-video-replace',
+        tooltipKey: 'replace'
+    },
+    PlaybackSettings: {
+        id: 'PlaybackSettings',
+        command: 'playbackVideo',
+        controlType: 'button',
+        iconCss: 'e-icons e-settings',
+        tooltipKey: 'videoPlaybackSettings'
+    },
+    Remove: {
+        id: 'Remove',
+        command: 'removeVideo',
+        controlType: 'button',
+        iconCss: 'e-icons e-remove',
+        tooltipKey: 'remove'
+    }
+};
+
+/**
+ * Returns the configuration of a video quick toolbar item.
+ *
+ * @param {VideoToolbarItem} id - Item name.
+ * @returns {VideoToolbarItemConfig} The item configuration.
+ * @hidden
+ */
+export function getVideoToolbarItemConfig(
+    id: VideoToolbarItem
+): VideoToolbarItemConfig {
+    return VIDEO_TOOLBAR_ITEM_CONFIGS[id];
+}
+
+/**
+ * Built-in audio quick toolbar item names.
+ *
+ * @hidden
+ */
+export type AudioToolbarItem = Exclude<AudioQuickToolbarItem, '|' | CustomToolbarItem>;
+
+/**
+ * Configuration of an audio quick toolbar item.
+ *
+ * @hidden
+ */
+export interface AudioToolbarItemConfig extends Omit<ToolbarItemConfig, 'id'> {
+    id: AudioToolbarItem;
+}
+
+/**
+ * Registry of the audio quick toolbar item configurations.
+ *
+ * @hidden
+ */
+export const AUDIO_TOOLBAR_ITEM_CONFIGS: Readonly<
+Record<AudioToolbarItem, AudioToolbarItemConfig>
+> = {
+    Caption: {
+        id: 'Caption',
+        command: 'captionAudio',
+        controlType: 'button',
+        iconCss: 'e-icons e-audio-caption',
+        tooltipKey: 'audioCaption'
+    },
+    Align: {
+        id: 'Align',
+        command: 'alignAudio',
+        controlType: 'dropdown',
+        iconCss: 'e-icons e-align-left',
+        tooltipKey: 'align',
+        renderMode: 'iconContent',
+        items: [
+            {
+                id: 'JustifyLeft',
+                text: 'Align Left',
+                command: 'setAlignAudio',
+                value: { attribute: 'alignAudio', value: 'left' },
+                iconCss: 'e-icons e-justify-left'
+            },
+            {
+                id: 'JustifyCenter',
+                text: 'Align Center',
+                command: 'setAlignAudio',
+                value: { attribute: 'alignAudio', value: 'center' },
+                iconCss: 'e-icons e-justify-center'
+            },
+            {
+                id: 'JustifyRight',
+                text: 'Align Right',
+                command: 'setAlignAudio',
+                value: { attribute: 'alignAudio', value: 'right' },
+                iconCss: 'e-icons e-justify-right'
+            }
+        ]
+    },
+    Display: {
+        id: 'Display',
+        command: 'displayAudio',
+        controlType: 'dropdown',
+        iconCss: 'e-icons e-display',
+        tooltipKey: 'display',
+        renderMode: 'iconContent',
+        items: [
+            {
+                id: 'Inline',
+                text: 'Inline',
+                command: 'inlineAudio'
+            },
+            {
+                id: 'Break',
+                text: 'Break',
+                command: 'breakAudio'
+            }
+        ]
+    },
+    WrapText: {
+        id: 'WrapText',
+        command: 'wrapTextAudio',
+        controlType: 'dropdown',
+        iconCss: 'e-icons e-left-wrap',
+        tooltipKey: 'wrapText',
+        renderMode: 'iconContent',
+        items: [
+            {
+                id: 'Leftwrap',
+                text: 'Wrap Left',
+                command: 'setWrapTextAudio',
+                value: { attribute: 'wrapTextAudio', value: 'left' },
+                iconCss: 'e-icons e-left-wrap'
+            },
+            {
+                id: 'Rightwrap',
+                text: 'Wrap Right',
+                command: 'setWrapTextAudio',
+                value: { attribute: 'wrapTextAudio', value: 'right' },
+                iconCss: 'e-icons e-right-wrap'
+            }
+        ]
+    },
+    Replace: {
+        id: 'Replace',
+        command: 'replaceAudio',
+        controlType: 'button',
+        iconCss: 'e-icons e-audio-replace',
+        tooltipKey: 'replace'
+    },
+    PlaybackSettings: {
+        id: 'PlaybackSettings',
+        command: 'playbackAudio',
+        controlType: 'button',
+        iconCss: 'e-icons e-settings',
+        tooltipKey: 'audioPlaybackSettings'
+    },
+    Remove: {
+        id: 'Remove',
+        command: 'removeAudio',
+        controlType: 'button',
+        iconCss: 'e-icons e-remove',
+        tooltipKey: 'remove'
+    }
+};
+
+/**
+ * Returns the configuration of an audio quick toolbar item.
+ *
+ * @param {AudioToolbarItem} id - Item name.
+ * @returns {AudioToolbarItemConfig} The item configuration.
+ * @hidden
+ */
+export function getAudioToolbarItemConfig(
+    id: AudioToolbarItem
+): AudioToolbarItemConfig {
+    return AUDIO_TOOLBAR_ITEM_CONFIGS[id];
 }

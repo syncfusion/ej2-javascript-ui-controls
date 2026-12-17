@@ -857,7 +857,6 @@ export class ConnectorLineEdit {
             }
             topContentText = formatString(topContentText, recordArgs);
         }
-        const topContent: string = '<div id="' + ganttId + '_ValidationText">' + topContentText + '</div>';
         const cancelText: string = this.parent.localeObj.getConstant('cancelLink');
         const removeLinkTextTemplate: string = this.parent.localeObj.getConstant('removeLink');
         const removeLinkText: string = formatString(removeLinkTextTemplate, [recordName, recordNewStartDate]);
@@ -866,6 +865,10 @@ export class ConnectorLineEdit {
         const removeConstraintText: string = formatString(removeConstraintTextTemplate, [violationType, recordName]);
         const preserveLinkTextTemplate: string = this.parent.localeObj.getConstant('preserveLink');
         const preserveLinkText: string = formatString(preserveLinkTextTemplate, [recordName, recordNewStartDate]);
+        const validationTextDiv: HTMLElement = createElement('div', {
+            id: ganttId + '_ValidationText'
+        });
+        validationTextDiv.textContent = topContentText;
         const innerTable: string = `
         <table>
             <tr><td><input type="radio" id="${ganttId}_ValidationCancel" name="ValidationRule" checked/></td></tr>
@@ -873,7 +876,8 @@ export class ConnectorLineEdit {
             <tr><td><input type="radio" id="${ganttId}_RemoveConstraint" name="ValidationRule"/></td></tr>
             <tr><td><input type="radio" id="${ganttId}_ValidationAddlineOffset" name="ValidationRule"/></td></tr>
         </table>`;
-        contentdiv.innerHTML = topContent + innerTable;
+        contentdiv.appendChild(validationTextDiv);
+        contentdiv.insertAdjacentHTML('beforeend', innerTable);
         const cancelInput: HTMLInputElement = contentdiv.querySelector(`#${ganttId}_ValidationCancel`) as HTMLInputElement;
         const removeLinkInput: HTMLInputElement = contentdiv.querySelector(`#${ganttId}_ValidationRemoveline`) as HTMLInputElement;
         const removeConstraintInput: HTMLInputElement = contentdiv.querySelector(`#${ganttId}_RemoveConstraint`) as HTMLInputElement;

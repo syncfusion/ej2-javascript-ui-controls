@@ -90,6 +90,7 @@ export class LastValueLabel {
         const lastLabeltext: string = hasCustomFormat
             ? labelFormat.replace('{value}', valueFormat(parseFloat(formattedRawValue)))
             : valueFormat(parseFloat(formattedRawValue));
+
         const style: FontModel = lastValueLabel.font;
         const size: Size = measureText(lastLabeltext, style, this.chart.themeStyle.crosshairLabelFont);
 

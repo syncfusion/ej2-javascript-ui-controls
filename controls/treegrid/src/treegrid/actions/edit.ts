@@ -41,6 +41,7 @@ export class Edit {
     public isAddedMultipleRowsByMethod : boolean = false;
     private multipleRowIndex: number;
     private updatedRecords : BatchChanges;
+    private isRestoringDomVirtualAdd: boolean = false;
     /**
      * Constructor for Edit module
      *
@@ -194,6 +195,13 @@ export class Edit {
         }
         if (eventName === 'actionComplete' && eventArgs.requestType === 'save') {
             this.addRowRecord = null;
+        }
+        if (this.parent.enableDomVirtualization && eventName === 'actionComplete' &&
+            (eventArgs.requestType === 'save' || eventArgs.requestType === 'cancel')) {
+            this.isAddedRowByContextMenu = false;
+            if (eventArgs.requestType === 'cancel') {
+                this.addRowRecord = null;
+            }
         }
         if (this.parent.enableInfiniteScrolling && eventName === 'actionComplete') {
             this.infiniteAddAction(eventArgs);
@@ -654,11 +662,17 @@ export class Edit {
             }
         }
         if (args.requestType === 'add' || (this.isAddedRowByMethod && (this.parent.enableVirtualization || this.parent.enableInfiniteScrolling))) {
-            if (!(this.parent.grid.selectedRowIndex === -1 && this.isAddedRowByMethod)
-            && args.index === this.parent.grid.selectedRowIndex || args.index === 0 ) {
+            const virtualData: ITreeData[] = this.parent.virtualDomScrollData;
+            const selectedRecordIndex: number = this.parent.enableDomVirtualization && this.isAddedRowByContextMenu &&
+                !isNullOrUndefined(this.addRowRecord) && !isNullOrUndefined(virtualData) ?
+                virtualData.indexOf(this.addRowRecord) : -1;
+            if (selectedRecordIndex > -1) {
+                this.selectedIndex = selectedRecordIndex;
+            } else if ((!(this.parent.grid.selectedRowIndex === -1 && this.isAddedRowByMethod)
+            && args.index === this.parent.grid.selectedRowIndex) || args.index === 0) {
                 this.selectedIndex = this.parent.grid.selectedRowIndex;
             }
-            if (this.parent.enableVirtualization) {
+            if (this.parent.enableVirtualization || this.parent.enableDomVirtualization) {
                 let selector: string = '.e-row[aria-rowindex="' + (this.selectedIndex + 1) + '"]';
                 let row: HTMLTableRowElement;
                 if (this.selectedIndex > -1 && this.parent.editSettings.newRowPosition !== 'Top' &&
@@ -676,7 +690,8 @@ export class Edit {
                     }
                 }
             } else {
-                if (this.isAddedRowByMethod && (this.parent.enableVirtualization || this.parent.enableInfiniteScrolling)) {
+                if (this.isAddedRowByMethod &&
+                        (this.parent.enableVirtualization || this.parent.enableInfiniteScrolling || this.parent.enableDomVirtualization)) {
                     if (args.index !== 0) {
                         this.addRowIndex = args.index;
                     } else {
@@ -688,8 +703,9 @@ export class Edit {
             }
             const selectedRecords: any = this.parent.getSelectedRecords()[0];
             if ((this.isAddedRowByMethod || (this.isAddedRowByContextMenu && this.parent.grid.selectedRowIndex !== -1)) &&
-                (this.parent.enableVirtualization || this.parent.enableInfiniteScrolling)) {
-                this.addRowRecord = this.parent.flatData[this.parent.grid.selectedRowIndex];
+                (this.parent.enableVirtualization || this.parent.enableInfiniteScrolling || this.parent.enableDomVirtualization)) {
+                this.addRowRecord = this.parent.enableDomVirtualization && !isNullOrUndefined(virtualData) ?
+                    virtualData[this.parent.grid.selectedRowIndex] : this.parent.flatData[this.parent.grid.selectedRowIndex];
                 if (this.parent.enableVirtualization && this.isAddedRowByContextMenu) {
                     this.addRowRecord = this.parent.getCurrentViewRecords()[this.addRowIndex];
                 }
@@ -737,7 +753,8 @@ export class Edit {
             value.taskData = isNullOrUndefined(value.taskData) ? extend({}, args.data) : value.taskData;
             let currentData: ITreeData[];
 
-            if (this.parent.enableVirtualization && args.index !== 0) {
+            if ((this.parent.enableVirtualization && args.index !== 0) ||
+                (this.parent.enableDomVirtualization && !isNullOrUndefined(this.addRowRecord))) {
                 currentData = this.parent.flatData;
             }
             else if (this.parent.editSettings.mode === 'Batch' && this['isAddedRowByMethod'] && !isNullOrUndefined(this.addRowIndex)) {
@@ -750,7 +767,13 @@ export class Edit {
                 this.addRowIndex = this.parent.flatData.indexOf( this.addRowRecord);
                 this.selectedIndex = this.addRowIndex;
             }
-            let index: number =  this.addRowIndex;
+            let dataRowIndex: number = this.addRowIndex;
+            if (this.parent.enableDomVirtualization && !isNullOrUndefined(this.addRowRecord)) {
+                dataRowIndex = currentData.indexOf(this.addRowRecord);
+            }
+            const currentRecord: ITreeData = !isNullOrUndefined(dataRowIndex) && dataRowIndex >= 0 ?
+                getValue(dataRowIndex.toString(), currentData) as ITreeData : null;
+            let index: number = dataRowIndex;
             value.uniqueID = getUid(this.parent.element.id + '_data_');
             setValue('uniqueIDCollection.' +  value.uniqueID , value, this.parent);
             let level: number = 0; let idMapping: Object;
@@ -761,32 +784,33 @@ export class Edit {
             const lastAriaIndex: number = rows.length ? +rows[rows.length - 1].getAttribute('aria-rowindex') - 1 : 0;
             const withinRange: boolean = this.parent.enableVirtualization && args.index !== 0 ? true :
                 this.selectedIndex >= firstAriaIndex && this.selectedIndex <= lastAriaIndex;
-            if (currentData.length && !isNullOrUndefined(index)) {
-                idMapping = currentData[this.addRowIndex][this.parent.idMapping];
-                parentIdMapping = currentData[this.addRowIndex][this.parent.parentIdMapping];
-                if (currentData[this.addRowIndex].parentItem) {
-                    parentUniqueID = currentData[this.addRowIndex].parentItem.uniqueID;
+            if (currentData.length && !isNullOrUndefined(dataRowIndex) && dataRowIndex > -1 && currentRecord) {
+                idMapping = getValue(String(this.parent.idMapping), currentRecord);
+                parentIdMapping = getValue(String(this.parent.parentIdMapping), currentRecord);
+                if (currentRecord.parentItem) {
+                    parentUniqueID = currentRecord.parentItem.uniqueID;
                 }
-                parentItem = currentData[this.addRowIndex].parentItem;
+                parentItem = currentRecord.parentItem;
             }
-            if (this.parent.editSettings.newRowPosition !== 'Top' && currentData.length && !isNullOrUndefined(index)) {
-                level = currentData[this.addRowIndex].level;
+            if (this.parent.editSettings.newRowPosition !== 'Top' && currentData.length &&
+                !isNullOrUndefined(dataRowIndex) && dataRowIndex > -1 && currentRecord) {
+                level = currentRecord.level;
                 if (this.parent.editSettings.newRowPosition === 'Above') {
-                    position = 'before'; index = currentData[this.addRowIndex].index;
+                    position = 'before'; index = currentRecord.index;
                 } else if (this.parent.editSettings.newRowPosition === 'Below') {
                     position = 'after';
-                    const childRecordCount: number = findChildrenRecords(currentData[this.addRowIndex]).length;
-                    const currentDataIndex: number = currentData[this.addRowIndex].index;
+                    const childRecordCount: number = findChildrenRecords(currentRecord).length;
+                    const currentDataIndex: number = currentRecord.index;
                     index = (childRecordCount > 0) ? ( currentDataIndex + childRecordCount) : (currentDataIndex);
                 } else if (this.parent.editSettings.newRowPosition === 'Child') {
                     position = 'after';
                     if ((this.selectedIndex > -1 || isVirtualization) && withinRange) {
-                        value.parentItem = extend({}, currentData[this.addRowIndex]);
+                        value.parentItem = extend({}, currentRecord);
                         value.parentUniqueID = value.parentItem.uniqueID;
                         delete value.parentItem.childRecords; delete value.parentItem[this.parent.childMapping];
                     }
-                    const childRecordCount1: number = findChildrenRecords(currentData[this.addRowIndex]).length;
-                    const currentDataIndex1: number = currentData[this.addRowIndex].index;
+                    const childRecordCount1: number = findChildrenRecords(currentRecord).length;
+                    const currentDataIndex1: number = currentRecord.index;
                     if (this.selectedIndex >= 0) {
                         value.level = level + 1;
                     }
@@ -811,9 +835,6 @@ export class Edit {
                     value.level = level;
                     if (this.isSelfReference) {
                         value.taskData[this.parent.parentIdMapping] = value[this.parent.parentIdMapping] = parentIdMapping;
-                        if (!isNullOrUndefined(value.parentItem)) {
-                            updateParentRow(key, value.parentItem, 'add', this.parent, this.isSelfReference, value);
-                        }
                     }
                 }
                 if (position != null && (this.selectedIndex > -1 || isVirtualization) && withinRange) {
@@ -957,6 +978,38 @@ export class Edit {
                     this.updateIndex(this.parent.grid.dataSource, this.parent.getDataRows(), this.parent.getCurrentViewRecords());
                 }
             }
+        }
+        this.restoreDomVirtualAdd(e);
+    }
+
+    private restoreDomVirtualAdd(e: { args?: NotifyArgs }): void {
+        if (!this.parent.enableDomVirtualization || this.parent.editSettings.mode !== 'Row' ||
+            !this.isAddedRowByContextMenu || !this.parent.grid.isEdit || this.isRestoringDomVirtualAdd ||
+            isNullOrUndefined(this.addRowRecord) || isNullOrUndefined(e.args) ||
+            e.args.requestType !== 'dom-virtualscroll' ||
+            this.parent.editSettings.newRowPosition === 'Top' || this.parent.editSettings.newRowPosition === 'Bottom' ||
+            this.parent.element.querySelector('.e-addedrow')) {
+            return;
+        }
+        const selectedRecordIndex: number = this.parent.virtualDomScrollData.indexOf(this.addRowRecord);
+        if (selectedRecordIndex < 0) {
+            return;
+        }
+        const row: HTMLTableRowElement = this.parent.getContent().querySelector(
+            '.e-row[aria-rowindex="' + (selectedRecordIndex + 1) + '"]'
+        ) as HTMLTableRowElement;
+        if (!row) {
+            return;
+        }
+        this.selectedIndex = selectedRecordIndex;
+        this.addRowIndex = row.rowIndex;
+        this.prevAriaRowIndex = selectedRecordIndex.toString();
+        this.isRestoringDomVirtualAdd = true;
+        this.parent.grid.isEdit = false;
+        try {
+            this.parent.grid.editModule.addRecord();
+        } finally {
+            this.isRestoringDomVirtualAdd = false;
         }
     }
 

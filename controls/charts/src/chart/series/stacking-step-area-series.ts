@@ -81,23 +81,24 @@ export class StackingStepAreaSeries extends LineBase {
                 for (let j: number = i; j >= startPoint; j--) {
                     pointIndex = visiblePoint[j as number].index;
                     previousPointIndex = j === 0 ? 0 : visiblePoint[j - 1].index;
+                    const previousPosition: number = j === 0 ? 0 : j - 1;
                     currentPointLocation = getPoint(
-                        visiblePoint[pointIndex as number].xValue, stackedvalue.startValues[pointIndex as number],
+                        visiblePoint[j as number].xValue, stackedvalue.startValues[pointIndex as number],
                         xAxis, yAxis, isInverted);
                     if (j !== 0 && (stackedvalue.startValues[pointIndex as number] <
                         stackedvalue.startValues[previousPointIndex as number] ||
                         stackedvalue.startValues[pointIndex as number] > stackedvalue.startValues[previousPointIndex as number])) {
                         direction = direction.concat('L' + ' ' + (currentPointLocation.x) + ' ' + (currentPointLocation.y) + ' ');
                         secondPoint = getPoint(
-                            visiblePoint[previousPointIndex as number].xValue, stackedvalue.startValues[previousPointIndex as number],
+                            visiblePoint[previousPosition as number].xValue, stackedvalue.startValues[previousPointIndex as number],
                             xAxis, yAxis, isInverted
                         );
                     } else {
                         secondPoint = getPoint(
-                            visiblePoint[pointIndex as number].xValue, stackedvalue.startValues[pointIndex as number],
+                            visiblePoint[j as number].xValue, stackedvalue.startValues[pointIndex as number],
                             xAxis, yAxis, isInverted);
                     }
-                    if (visiblePoint[previousPointIndex as number].visible) {
+                    if (visiblePoint[previousPosition as number].visible) {
                         direction = direction.concat(this.GetStepLineDirection(secondPoint, currentPointLocation, this.prevStep, 'L', stackSeries));
                     }
                 }
@@ -136,7 +137,7 @@ export class StackingStepAreaSeries extends LineBase {
                     point3 = getPoint(
                         visiblePoint[validIndex as number].xValue, stackedvalue.startValues[pointIndex as number],
                         xAxis, yAxis, isInverted);
-                    if (!(j !== 0 && !visiblePoint[j - 1].visible)) {
+                    if (point2 && !(j !== 0 && !visiblePoint[j - 1].visible)) {
                         direction = direction.concat(this.GetStepLineDirection(point3, point2, this.prevStep, 'L', stackSeries));
                     }
                 }

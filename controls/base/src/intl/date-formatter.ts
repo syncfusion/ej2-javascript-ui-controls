@@ -121,7 +121,7 @@ export class DateFormat {
                     formatOptions.designator = isBlazor() ?
                         getValue('dayPeriods', dateObject) : getValue('dayPeriods.format.wide', dateObject);
                     break;
-                case 'B': 
+                case 'B':
                     formatOptions.designator = isBlazor() ?
                         getValue('dayPeriods', dateObject) : getValue('dayPeriods.format.wide', dateObject);
                     break;

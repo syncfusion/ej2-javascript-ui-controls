@@ -1,8 +1,9 @@
-import { ChartLocation, getPoint, withInRange, TransformToVisible, animateAddPoints } from '../../common/utils/helper';
+import { isNullXShown, ChartLocation, ControlPoints, getPoint, withInRange, TransformToVisible, animateAddPoints } from '../../common/utils/helper';
 import { PathOption } from '@syncfusion/ej2-svg-base';
 import { Series, Points } from './chart-series';
 import { SplineBase } from './spline-base';
 import { Axis } from '../../chart/axis/axis';
+import { isNullOrUndefined } from '@syncfusion/ej2-base';
 
 
 /**
@@ -41,13 +42,11 @@ export class SplineAreaSeries extends SplineBase {
         let emptyPointDirection:  string = '';
         for (let i: number = 0; i < realPoints.length; i++) {
             point = realPoints[i as number];
-            if (point.x === null || point.x === '') {
+            if ((isNullOrUndefined(point.x) && !isNullXShown(series)) || point.x === '') {
                 continue;
-            } else {
-                point.index = pointIndex;
-                pointIndex++;
-                points.push(point);
             }
+            point.index = pointIndex++;
+            points.push(point);
         }
         const pointsLength: number = points.length;
         let previous: number;

@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-office-chart/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-office-chart)
-
 # JavaScript Office Chart Library
 
 > **Using this package with an AI coding agent**

@@ -28,7 +28,7 @@ export * from './models/workflow-execution-log-settings';
 export * from './models/workflow-execution-settings';
 export {
     WorkflowAIAssistSettings, WorkflowAIAssistServerSettings, WorkflowAIAssistDirectSettings,
-    WorkflowAIAssistProvider, WorkflowAIAssistTransportMode
+    WorkflowAIAssistProvider
 } from './models/workflow-ai-assist-settings';
 
 // Generated workflow model declarations (where applicable)
@@ -42,14 +42,14 @@ export * from './models/workflow-execution-settings-model';
 export * from './models/workflow-ai-assist-settings-model';
 
 // Public workflow contracts and types
-export { WorkflowDefinitionModel } from './models/workflow-definition';
+export { WorkflowDefinition } from './models/workflow-definition';
 export * from './models/workflow-runtime-context';
 export * from './models/workflow-enums';
 export * from './models/workflow-events';
 export * from './models/workflow-validation';
 export * from './models/workflow-shared-types';
 export * from './models/workflow-ai-server';
-export { WorkflowWebhookTriggerMessage, WorkflowWebhookRequestContext } from './runtime/workflow-webhook-trigger-api';
+export { WorkflowWebhookTriggerMessage } from './runtime/workflow-webhook-trigger-api';
 
 // Public persistence errors
 export { WorkflowError, WorkflowImportError } from './persistence/errors';

@@ -441,6 +441,7 @@ export class Accordion extends Component<HTMLElement> implements INotifyProperty
         super.destroy();
         this.unWireEvents();
         this.isDestroy = true;
+        this.destroyItems();
         this.restoreContent(null);
         [].slice.call(ele.children).forEach((el: HTEle) => {
             ele.removeChild(el);
@@ -452,6 +453,7 @@ export class Accordion extends Component<HTMLElement> implements INotifyProperty
             }
             this.ctrlTem = null;
         }
+        this.templateEle = [];
         ele.classList.remove(CLS_ACRDN_ROOT);
         ele.classList.remove(CLS_ACRDN_CTRL);
         ele.removeAttribute('style');
@@ -537,6 +539,8 @@ export class Accordion extends Component<HTMLElement> implements INotifyProperty
         }
         const headerEles: Element[] = <Element[]>[].slice.call(this.element.querySelectorAll('.' + CLS_HEADER));
         for (const hdr of headerEles) {
+            EventHandler.remove(hdr, 'focus', this.focusIn);
+            EventHandler.remove(hdr, 'blur', this.focusOut);
             EventHandler.clearEvents(hdr);
         }
     }
@@ -1446,6 +1450,8 @@ export class Accordion extends Component<HTMLElement> implements INotifyProperty
         [].slice.call(this.element.querySelectorAll('.' + CLS_ITEM)).forEach((el: HTEle) => {
             const hdr: Element = <Element>select('.' + CLS_HEADER, el);
             if (hdr) {
+                EventHandler.remove(hdr, 'focus', this.focusIn);
+                EventHandler.remove(hdr, 'blur', this.focusOut);
                 EventHandler.clearEvents(hdr);
             }
             detach(el);
@@ -1459,8 +1465,10 @@ export class Accordion extends Component<HTMLElement> implements INotifyProperty
             ctnElePos = <HTMLElement>this.element.querySelectorAll('.' + CLS_ITEM)[parseInt(index.toString(), 10)];
         }
         this.templateEle.forEach((eleStr: Str): void => {
-            if (!isNOU(ctnElePos.querySelector(eleStr))) {
-                (<HTEle>document.body.appendChild(ctnElePos.querySelector(eleStr))).style.display = 'none';
+            const templateElement: HTMLElement | null = ctnElePos.querySelector(eleStr);
+            if (!isNOU(templateElement)) {
+                (<HTEle>document.body.appendChild(templateElement)).style.display = 'none';
+                EventHandler.clearEvents(templateElement);
             }
         });
     }

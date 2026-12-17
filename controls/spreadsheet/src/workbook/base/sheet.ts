@@ -5,8 +5,7 @@ import { RowModel } from './row-model';
 import { ColumnModel } from './column-model';
 import { processIdx } from './data';
 import { SheetState, ProtectSettingsModel, ConditionalFormat, ConditionalFormatModel, ExtendedRange, getCellIndexes, moveOrDuplicateSheet, workbookFormulaOperation, duplicateSheetFilterHandler, ExtendedSheet, moveSheetHandler, updateSortCollection, ImageModel, ChartModel, ExtendedThreadedCommentModel, ExtendedNoteModel, generateHashSaltValue } from '../common/index';
-import { ProtectSettings, getCellAddress, getISOTime, FormControl } from '../common/index';
-import { FormControlModel } from './../common/class-model';
+import { ProtectSettings, getCellAddress, getISOTime, ShapeModel, Shape, FormControl, FormControlModel } from '../common/index';
 import { isUndefined, ChildProperty, Property, Complex, Collection, extend, getUniqueID } from '@syncfusion/ej2-base';
 import { WorkbookModel } from './workbook-model';
 import { CellModel } from './cell-model';
@@ -196,6 +195,14 @@ export class Sheet extends ChildProperty<WorkbookModel> {
     public protectSettings: ProtectSettingsModel;
 
     /**
+     * Specifies the collection of shapes for the sheet.
+     *
+     * @default []
+     */
+    @Collection([], Shape)
+    public shapes: ShapeModel[];
+
+    /**
      * Specifies the collection of range for the sheet.
      *
      * @default []
@@ -218,7 +225,6 @@ export class Sheet extends ChildProperty<WorkbookModel> {
      */
     @Collection([], FormControl)
     public formControls: FormControlModel[];
-
 
     /**
      * Specifies index of the sheet. Based on the index, sheet properties are applied.
@@ -582,6 +588,7 @@ export function initSheet(context: Workbook, sheet?: SheetModel[], isImport?: bo
         context.setSheetPropertyOnMute(sheet, 'ranges', sheet.ranges ? sheet.ranges : []);
         context.setSheetPropertyOnMute(sheet, 'rows', (sheet.rows && extend([], sheet.rows, null, true)) || []);
         context.setSheetPropertyOnMute(sheet, 'columns', sheet.columns || []);
+        context.setSheetPropertyOnMute(sheet, 'shapes', sheet.shapes || []);
         context.setSheetPropertyOnMute(sheet, 'showHeaders', isUndefined(sheet.showHeaders) ? true : sheet.showHeaders);
         context.setSheetPropertyOnMute(sheet, 'showGridLines', isUndefined(sheet.showGridLines) ? true : sheet.showGridLines);
         context.setSheetPropertyOnMute(sheet, 'state', sheet.state || 'Visible');

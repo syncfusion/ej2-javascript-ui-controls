@@ -46,7 +46,7 @@ export class WorkflowCustomFieldValidation extends ChildProperty<WorkflowCustomF
      * @default ''
      */
     @Property('')
-    public pattern: string;
+    public regex: string;
 }
 
 /**
@@ -124,14 +124,6 @@ export class WorkflowCustomFieldDefinition extends ChildProperty<WorkflowCustomF
     public disabled: boolean;
 
     /**
-     * Defines whether the field can be read but not changed.
-     *
-     * @default false
-     */
-    @Property(false)
-    public readOnly: boolean;
-
-    /**
      * Defines the hint displayed in an empty field.
      *
      * @default ''
@@ -148,7 +140,7 @@ export class WorkflowCustomFieldDefinition extends ChildProperty<WorkflowCustomF
     public description: string;
 
     /**
-     * Defines the choices of a `DropDownList`, `MultiSelect` or `RadioButton` field.
+     * Defines the choices of a `DropDownList` or `RadioButton` field.
      *
      * @default []
      */
@@ -169,7 +161,7 @@ export class WorkflowCustomFieldDefinition extends ChildProperty<WorkflowCustomF
  */
 export class WorkflowCustomStepDefinition extends ChildProperty<WorkflowCustomStepDefinition> {
     /**
-     * Defines the stable identifier of the custom step. It must be unique within `custom` and is
+     * Defines the stable identifier of the custom step. It must be unique within `customSteps` and is
      * stored in the `customStepId` of every step created from it.
      *
      * @default ''
@@ -178,12 +170,12 @@ export class WorkflowCustomStepDefinition extends ChildProperty<WorkflowCustomSt
     public id: string;
 
     /**
-     * Defines the name displayed in the step collection and used as the name of new steps.
+     * Defines the label displayed in the step collection and used as the label of new steps.
      *
      * @default ''
      */
     @Property('')
-    public name: string;
+    public label: string;
 
     /**
      * Defines the description displayed as the tooltip of the step in the step collection.
@@ -192,14 +184,6 @@ export class WorkflowCustomStepDefinition extends ChildProperty<WorkflowCustomSt
      */
     @Property('')
     public description: string;
-
-    /**
-     * Defines the icon CSS class displayed for the step.
-     *
-     * @default ''
-     */
-    @Property('')
-    public iconCss: string;
 
     /**
      * Defines the fields displayed in the property panel of the step.
@@ -218,7 +202,7 @@ export class WorkflowCustomStepDefinition extends ChildProperty<WorkflowCustomSt
     public size: WorkflowSize;
 
     /**
-     * Defines the appearance of new steps.
+     * Defines the appearance of new steps. `appearance.iconCss` sets the icon displayed in the step collection and on new steps.
      *
      * @default {}
      */

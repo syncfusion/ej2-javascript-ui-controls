@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## 35.1.40 (2026-10-13)
+## 36.1.28 (2026-12-17)
 
 ### Barcode
 
@@ -15,12 +15,6 @@
     - Rows (3-90) and columns (1-30) are calculated automatically to give the largest module size that fits the component, or can be set through `rows` and `columns`.
     - SVG and Canvas rendering, `foreColor`, `backgroundColor`, `margin`, `displayText`, image export, localization and `role`/`aria-label` attributes.
     - The `invalid` event reports invalid values, rows, columns, error correction levels, sizes and values that exceed the symbol capacity.
-
-### Barcode
-
-#### Bug Fixes
-
-- `#I877780` - Fixed QR code scanning failures caused by incorrect error correction codeword generation.
 
 ## 32.1.19 (2025-12-16)
 

@@ -22,10 +22,11 @@ import { OpenXmlAttribute, OpenXmlElement } from '../../core/xml/index';
 import { ParagraphItem, ParagraphItemOwner } from '../document/paragraph-item';
 import { TextRange, WireRunGroup, WireRunMember } from '../document/text-range';
 import { CharacterFormat } from '../document/character-format';
-import { wmlAttr, wmlElement, xmlSpacePreserve, isWml } from '../document/wml';
+import { wmlAttr, wmlElement } from '../document/wml';
 import { EntityType } from '../document/entity-type';
 import { objectEntries } from '../../core/compat/object-compat';
 import { CaptionNumberingFormat, CAPTION_FORMAT_SWITCH } from '../images/caption-enums';
+
 
 // ============================================================================
 // FieldMarkType and FieldMark
@@ -96,6 +97,15 @@ function resolveDocumentPropertyValue(document: any, name: string): string | num
  * @private
  */
 export class FieldMark extends ParagraphItem implements WireRunMember {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.FieldMark;
+    }
     private readonly typeValue: FieldMarkType;
     private readonly fldLockValue: boolean | undefined;
     private readonly dirtyValue: boolean | undefined;
@@ -155,6 +165,16 @@ export class FieldMark extends ParagraphItem implements WireRunMember {
      */
     get fieldMarkType(): FieldMarkType {
         return this.typeValue;
+    }
+
+    /**
+     * Gets the character formatting of the mark (`w:rPr` of the run that holds it), shared with the other items of that run.
+     *
+     * @returns {CharacterFormat} The character format of the mark.
+     * @public
+     */
+    get characterFormat(): CharacterFormat {
+        return this.wireGroupValue.characterFormat;
     }
 
     /**
@@ -265,6 +285,8 @@ export enum FieldType {
     FieldBarCode = 'BARCODE',
     /** `DOCPROPERTY` — document property field (built-in or custom property by name). */
     FieldDocProperty = 'DOCPROPERTY',
+    /** `EMBED` — embedded OLE object field. */
+    FieldEmbed = 'EMBED',
     /** `COMMENTS` — comments field. */
     FieldComments = 'COMMENTS',
     /** `COMPARE` — compare field. */
@@ -419,6 +441,15 @@ export enum FieldType {
  * @private
  */
 export class Field extends TextRange {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.Field;
+    }
     private readonly typeValue: FieldType;
     private readonly fldLockValue: boolean | undefined;
     private readonly dirtyValue: boolean | undefined;
@@ -708,7 +739,74 @@ export class Field extends TextRange {
         }
         const group: WireRunGroup = new WireRunGroup(this.wireGroup.extraAttributes);
         group.hydrateCharacterFormat(this.wireGroup.snapshotCharacterFormat());
-        return new Field(this.typeValue, this.fldLockValue, this.dirtyValue, clonedExtras, group, this.initialInstrText);
+        const cloned: Field = new Field(this.typeValue, this.fldLockValue, this.dirtyValue, clonedExtras, group, this.initialInstrText);
+        cloned.recordCloneSource(this);
+        return cloned;
+    }
+
+    /**
+     * Gets the field mark that ends this field: the first end mark after the field that is not the end of a nested field.
+     * The end mark is looked up in the paragraph of the field and, when the field spans paragraphs, in the paragraphs that follow it.
+     * It is `undefined` when the field has no end mark, or is not attached to a paragraph.
+     *
+     * ```typescript
+     * let field: Field = paragraph.items[0] as Field;
+     * let end: FieldMark | undefined = field.fieldEnd;
+     * ```
+     *
+     * @returns {FieldMark | undefined} The end mark of the field.
+     * @private
+     */
+    get fieldEnd(): FieldMark | undefined {
+        type ParagraphWalk = { readonly items: { snapshot(): ReadonlyArray<ParagraphItem> }; readonly nextSibling?: ParagraphWalk };
+        let paragraph: ParagraphWalk | undefined = this.findParagraph();
+        let depth: number = 0;
+        let seen: boolean = false;
+        while (paragraph !== undefined) {
+            const items: ReadonlyArray<ParagraphItem> = paragraph.items.snapshot();
+            for (const item of items) {
+                if (!seen) {
+                    seen = item === this;
+                    continue;
+                }
+                if (item instanceof Field) {
+                    depth += 1;
+                }
+                else if (item instanceof FieldMark && item.fieldMarkType === FieldMarkType.End) {
+                    if (depth === 0) {
+                        return item;
+                    }
+                    depth -= 1;
+                }
+            }
+            if (!seen) {
+                return undefined;
+            }
+            const next: ParagraphWalk | undefined = paragraph.nextSibling;
+            paragraph = next !== undefined && next.items !== undefined && typeof next.items.snapshot === 'function' ? next : undefined;
+        }
+        return undefined;
+    }
+
+    /**
+     * Gets a value indicating whether the field has an end mark.
+     *
+     * @returns {boolean} True when {@link Field.fieldEnd} is found.
+     * @private
+     */
+    get hasFieldEnd(): boolean {
+        return this.fieldEnd !== undefined;
+    }
+
+    /**
+     * Determines whether the field is a form field (a check box, a drop-down or a text input).
+     *
+     * @returns {boolean} True for a form field.
+     * @private
+     */
+    isFormField(): boolean {
+        const type: FieldType = this.fieldType;
+        return type === FieldType.CheckBox || type === FieldType.DropDown || type === FieldType.TextInput;
     }
 
     // Private helpers
@@ -1684,6 +1782,15 @@ export class IfField extends Field {
  */
 export class MergeField extends Field {
     /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.MergeField;
+    }
+    /**
      * Field name (first operand of MERGEFIELD instruction).
      */
     get fieldName(): string {
@@ -1879,7 +1986,6 @@ function extractSeqSwitchValue(instruction: string, switchChar: string): string 
  * @returns {string} The updated instruction.
  * @private
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- internal parsing result type
 function updateSeqSwitch(instruction: string, switchChar: string, value: string | boolean): string {
     const parsed: any = parseSeqInstruction(instruction);
     const switchKey: string = switchChar.toUpperCase();
@@ -1902,7 +2008,6 @@ function updateSeqSwitch(instruction: string, switchChar: string, value: string 
  * @returns {string} The updated instruction.
  * @private
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- internal parsing result type
 function updateSeqOperands(instruction: string, captionName: string, bookmarkName: string): string {
     const parsed: any = parseSeqInstruction(instruction);
     parsed.captionName = captionName;
@@ -2096,9 +2201,17 @@ function quoteFieldOperand(value: string): string {
  *
  * @public
  */
-// eslint-disable-next-line max-lines-per-function -- Complex field type with many properties
 // @see https://github.com/EslintJS/eslint/issues/14326 -- array access with bounded indices
 export class SeqField extends Field {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.SeqField;
+    }
     /**
      * @private
      */
@@ -2279,12 +2392,13 @@ interface FieldRegionState {
 }
 
 /**
+ * Determine if a TextRange is in field instruction region.
+ * FormFields are excluded since they don't have instruction text regions.
+ *
  * @param {any} paragraph - The paragraph.
  * @param {TextRange} target - The target.
  * @returns {boolean} The result.
  * @private
- * Determine if a TextRange is in field instruction region.
- * FormFields are excluded since they don't have instruction text regions.
  */
 export function isFieldInstructionTextRange(
     paragraph: any,
@@ -2339,13 +2453,14 @@ export function isFieldInstructionTextRange(
 }
 
 /**
+ * Depth-aware: collect instruction TextRanges owned directly by `field`
+ * (nested fields' instruction/result ranges are excluded).
+ * FormFields do not have instruction text regions.
+ *
  * @param {Object} paragraph - The paragraph.
  * @param {Field} field - The field.
  * @returns {ReadonlyArray<TextRange>} The result.
  * @private
- * Depth-aware: collect instruction TextRanges owned directly by `field`
- * (nested fields' instruction/result ranges are excluded).
- * FormFields do not have instruction text regions.
  */
 export function collectFieldInstructionRanges(
     paragraph: { items: { snapshot(): ReadonlyArray<ParagraphItem> } },
@@ -3354,6 +3469,15 @@ export abstract class FormField extends Field {
  */
 export class CheckBoxFormField extends FormField {
     /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.CheckBox;
+    }
+    /**
      * Gets or sets a value indicating whether the check box is currently checked.
      */
     public checkedValue: boolean = false;
@@ -3510,7 +3634,7 @@ export class CheckBoxFormField extends FormField {
         // 1. Add size element (REQUIRED - either w:size or w:sizeAuto)
         if (this.sizeTypeValue === CheckBoxSizeType.Exactly) {
             checkBoxChildren.push(wmlElement('size', {
-                attributes: [wmlAttr('val', String(this.checkBoxSizeValue))]
+                attributes: [wmlAttr('val', String(this.checkBoxSizeValue * 2))]
             }));
         } else {
             // CheckBoxSizeType.Auto
@@ -3674,6 +3798,15 @@ export class DropDownCollection implements Iterable<DropDownItem> {
  */
 export class DropDownFormField extends FormField {
     /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.DropDownFormField;
+    }
+    /**
      * Gets or sets the collection of items displayed in the drop-down form field.
      */
     public dropDownItemsCollection: DropDownCollection = new DropDownCollection();
@@ -3822,6 +3955,15 @@ export class DropDownFormField extends FormField {
  * @public
  */
 export class TextFormField extends FormField {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.TextFormField;
+    }
     protected textTypeValue: TextFormFieldType = TextFormFieldType.RegularText;
     protected defaultTextValue: string = '';
     protected maximumLengthValue: number = 0;

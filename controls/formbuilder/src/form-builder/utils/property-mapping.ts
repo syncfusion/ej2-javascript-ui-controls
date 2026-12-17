@@ -1,6 +1,8 @@
 import { FormNode, FormSchema } from '@syncfusion/ej2-form-renderer';
 import { WidgetConfig } from '../types/component-properties';
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 /** @private */
 export interface PendingDropContext {
     isNested: boolean;
@@ -18,12 +20,18 @@ export interface PendingWidgetSwitch {
     newWidgetType: string;
 }
 
-/** @private */
+// eslint-disable-next-line valid-jsdoc, jsdoc/require-param, jsdoc/require-returns
+/**
+ * @private
+ */
 function has(props: Record<string, any>, key: string): boolean {
     return props[key as string] !== undefined;
 }
 
-/** @private */
+// eslint-disable-next-line valid-jsdoc, jsdoc/require-param, jsdoc/require-returns
+/**
+ * @private
+ */
 function lower(value: any): any {
     return (typeof value === 'string') ? value.toLowerCase() : value;
 }
@@ -33,7 +41,10 @@ type FormSettingsLike = {
     [key: string]: any;
 };
 
-/** @private */
+// eslint-disable-next-line valid-jsdoc, jsdoc/require-param, jsdoc/require-returns
+/**
+ * @private
+ */
 export function mapPropertiesToWidget(
     baseComponent: FormNode,
     props: Record<string, any>,
@@ -68,6 +79,15 @@ export function mapPropertiesToWidget(
             ? settings.size
             : (has(props, 'size') ? props.size : base.size),
         allowPaging: has(props, 'allowPaging') ? props.allowPaging : base.allowPaging,
+        tabTitle: has(props, 'tabTitle') ? props.tabTitle : base.tabTitle,
+        viewType: has(props, 'viewType') ? lower(props.viewType) : (base.viewType || 'list'),
+        minPanels: has(props, 'minPanels') ? props.minPanels : base.minPanels,
+        maxPanels: has(props, 'maxPanels') ? props.maxPanels : base.maxPanels,
+        panelCount: has(props, 'panelCount') ? props.panelCount : base.panelCount,
+        showAddButton: has(props, 'showAddButton') ? props.showAddButton : base.showAddButton,
+        showRemoveButton: has(props, 'showRemoveButton') ? props.showRemoveButton : base.showRemoveButton,
+        addPanelText: has(props, 'addPanelText') ? props.addPanelText : base.addPanelText,
+        removePanelText: has(props, 'removePanelText') ? props.removePanelText : base.removePanelText,
         allowAdding: has(props, 'allowAdding') ? props.allowAdding : base.allowAdding,
         allowFiltering: has(props, 'allowFiltering') ? props.allowFiltering : base.allowFiltering,
         allowEditing: has(props, 'allowEditing') ? props.allowEditing : base.allowEditing,
@@ -75,10 +95,22 @@ export function mapPropertiesToWidget(
         dataSource: has(props, 'dataSource') ? props.dataSource : (base.dataSource || []),
         cardTitle: has(props, 'cardTitle') ? props.cardTitle : base.cardTitle,
         cardSubtitle: has(props, 'cardSubtitle') ? props.cardSubtitle : base.cardSubtitle,
+        pageTitle: has(props, 'pageTitle') ? props.pageTitle : base.pageTitle,
+        pageSubtitle: has(props, 'pageSubtitle') ? props.pageSubtitle : base.pageSubtitle,
+        hidePageHeader: has(props, 'hidePageHeader') ? props.hidePageHeader : (base.hidePageHeader || false),
+        previousButtonText: has(props, 'previousButtonText') ? props.previousButtonText : base.previousButtonText,
+        nextButtonText: has(props, 'nextButtonText') ? props.nextButtonText : base.nextButtonText,
+        previousButtonStyle: has(props, 'previousButtonStyle') ? props.previousButtonStyle : base.previousButtonStyle,
+        nextButtonStyle: has(props, 'nextButtonStyle') ? props.nextButtonStyle : base.nextButtonStyle,
         textboxType: has(props, 'textboxType')
             ? lower(props.textboxType)
             : (base.textboxType ? base.textboxType.toLowerCase() : base.textboxType),
-        hideBorders: has(props, 'hideBorders') ? props.hideBorders : base.hideBorders,
+        inputType: has(props, 'inputType')
+            ? lower(props.inputType)
+            : (base.inputType ? base.inputType.toLowerCase() : base.inputType),
+        hideBorders: has(props, 'hideBorders')
+            ? props.hideBorders
+            : (base.type === 'matrix' ? true : base.hideBorders),
         placeholder: has(props, 'placeholder') ? props.placeholder : base.placeholder,
         defaultValue: has(props, 'defaultValue') ? props.defaultValue : base.defaultValue,
         expressionValue: has(props, 'expressionValue') ? props.expressionValue : base.expressionValue,
@@ -92,7 +124,7 @@ export function mapPropertiesToWidget(
             : (has(props, 'hideLabel') ? props.hideLabel : (base.hideLabel || false)),
         labelPosition: has(props, 'labelPosition')
             ? props.labelPosition
-            : (base.labelPosition || 'top'),
+            : (base.labelPosition || 'Top'),
         checkboxLabelPosition: has(props, 'checkboxLabelPosition')
             ? props.checkboxLabelPosition
             : (base.checkboxLabelPosition || 'After'),
@@ -109,7 +141,7 @@ export function mapPropertiesToWidget(
         iconCss: has(props, 'iconCss') ? props.iconCss : base.iconCss,
         iconPosition: has(props, 'iconPosition') ? props.iconPosition : base.iconPosition,
         startIndex: has(props, 'startIndex') ? props.startIndex : base.startIndex,
-        style: has(props, 'style') ? lower(props.style) : (base.style ? base.style.toLowerCase() : base.style),
+        style: has(props, 'style') ? props.style : base.style,
         buttonType: has(props, 'buttonType')
             ? lower(props.buttonType)
             : (base.buttonType ? base.buttonType.toLowerCase() : base.buttonType),
@@ -141,6 +173,10 @@ export function mapPropertiesToWidget(
         indeterminate: has(props, 'indeterminate') ? props.indeterminate : (base.indeterminate || false),
         options: has(props, 'options') ? props.options : (base.options || ['Option 1']),
         tabOptions: has(props, 'tabOptions') ? props.tabOptions : (base.tabOptions || ['Tab 1']),
+        matrixRows: has(props, 'matrixRows') ? props.matrixRows : base.matrixRows,
+        matrixOptions: has(props, 'matrixOptions') ? props.matrixOptions : base.matrixOptions,
+        matrixChoiceOptions: has(props, 'matrixChoiceOptions') ? props.matrixChoiceOptions : base.matrixChoiceOptions,
+        columnWidth: has(props, 'columnWidth') ? props.columnWidth : (base.columnWidth || '140px'),
         decimals: has(props, 'decimals') ? props.decimals : base.decimals,
         currency: has(props, 'currency') ? props.currency : base.currency,
         format: has(props, 'format') ? props.format : base.format,
@@ -240,7 +276,7 @@ export function mapPropertiesToWidget(
 
     if (config) {
         const componentType: string = (baseComponent as any).type;
-        const componentConfig: any = (config as any)[componentType];
+        const componentConfig: any = (config as any)[componentType as string];
         if (componentConfig && Array.isArray(componentConfig.groups)) {
             const validKeys: { [k: string]: boolean } = {};
             for (const group of componentConfig.groups) {
@@ -254,8 +290,8 @@ export function mapPropertiesToWidget(
             }
             const propKeys: string[] = Object.keys(props);
             for (const key of propKeys) {
-                if (updated[key] === undefined && validKeys[key] && props[key] !== undefined) {
-                    updated[key] = props[key];
+                if (updated[key as string] === undefined && validKeys[key as string] && props[key as string] !== undefined) {
+                    updated[key as string] = props[key as string];
                 }
             }
         }
@@ -264,7 +300,10 @@ export function mapPropertiesToWidget(
     return updated as FormNode;
 }
 
-/** @private */
+// eslint-disable-next-line valid-jsdoc, jsdoc/require-param, jsdoc/require-returns
+/**
+ * @private
+ */
 function safeJsonParse(raw: any): any {
     if (typeof raw !== 'string') {
         return raw;
@@ -276,7 +315,10 @@ function safeJsonParse(raw: any): any {
     }
 }
 
-/** @private */
+// eslint-disable-next-line valid-jsdoc, jsdoc/require-param, jsdoc/require-returns
+/**
+ * @private
+ */
 function rebuildTableCells(base: any, props: Record<string, any>): FormNode[][][] | undefined {
     if (base.type !== 'table') {
         return undefined;
@@ -297,16 +339,19 @@ function rebuildTableCells(base: any, props: Record<string, any>): FormNode[][][
     return out;
 }
 
-/** @private */
+// eslint-disable-next-line valid-jsdoc, jsdoc/require-param, jsdoc/require-returns
+/**
+ * @private
+ */
 function rebuildTabItems(base: any, props: Record<string, any>): Array<{ header: string; content?: FormNode[] }> | undefined {
     if (base.type !== 'tabs') {
         return undefined;
     }
     const tabHeaders: string[] = has(props, 'tabOptions')
         ? props.tabOptions
-        : ((base.tabItems && base.tabItems.map(function (t: any) { return t.header; })) || ['Tab 1']);
+        : ((base.tabItems && base.tabItems.map(function (t: any): string { return t.header; })) || ['Tab 1']);
     const existingTabs: Array<{ header: string; content?: FormNode[] }> = base.tabItems || [];
-    return tabHeaders.map(function (header: string, index: number) {
+    return tabHeaders.map(function (header: string, index: number): { header: string; content?: FormNode[] } {
         const existingTab: { header: string; content?: FormNode[] } | undefined = existingTabs[index as number];
         return {
             header: header,
@@ -315,7 +360,10 @@ function rebuildTabItems(base: any, props: Record<string, any>): Array<{ header:
     });
 }
 
-/** @private */
+// eslint-disable-next-line valid-jsdoc, jsdoc/require-param, jsdoc/require-returns
+/**
+ * @private
+ */
 function resolveColumnWidths(payload: any, baseValue: any): any {
     const candidate: any = (payload && payload.widths !== undefined)
         ? payload
@@ -323,11 +371,14 @@ function resolveColumnWidths(payload: any, baseValue: any): any {
     if (!candidate || !Array.isArray(candidate.widths)) {
         return payload !== undefined ? payload : baseValue;
     }
-    const allNull: boolean = candidate.widths.every(function (w: any) { return w === null; });
+    const allNull: boolean = candidate.widths.every(function (w: any): boolean { return w === null; });
     return allNull ? undefined : (payload !== undefined ? payload : baseValue);
 }
 
-/** @private */
+// eslint-disable-next-line valid-jsdoc, jsdoc/require-param, jsdoc/require-returns
+/**
+ * @private
+ */
 export function filterWidgetProperties(
     component: FormNode,
     config: WidgetConfig,
@@ -340,8 +391,8 @@ export function filterWidgetProperties(
     }
     const validProps: { [k: string]: 1 } = {};
     const defaults: { [k: string]: any } = {};
-    (configData.groups || []).forEach(function (group: any) {
-        (group.properties || []).forEach(function (prop: any) {
+    (configData.groups || []).forEach(function (group: any): void {
+        (group.properties || []).forEach(function (prop: any): void {
             if (prop.key) {
                 validProps[prop.key] = 1;
             }
@@ -391,6 +442,9 @@ export function filterWidgetProperties(
     if (componentType === 'panel' && filtered.children === undefined) {
         filtered.children = [];
     }
+    if (componentType === 'dynamicPanel' && filtered.children === undefined) {
+        filtered.children = [];
+    }
     if (componentType === 'card' && filtered.children === undefined) {
         filtered.children = [];
     }
@@ -405,7 +459,7 @@ export function filterWidgetProperties(
         if (!btnGroups || btnGroups.length === 0) {
             filtered.buttonType = 'button';
         } else {
-            const hasSubmit: boolean = btnGroups.some(function (g: any) { return g && g.type === 'submit'; });
+            const hasSubmit: boolean = btnGroups.some(function (g: any): boolean { return g && g.type === 'submit'; });
             if (hasSubmit) {
                 filtered.buttonType = 'submit';
             }
@@ -414,13 +468,16 @@ export function filterWidgetProperties(
     return filtered as FormNode;
 }
 
-/** @private */
+// eslint-disable-next-line valid-jsdoc, jsdoc/require-param, jsdoc/require-returns
+/**
+ * @private
+ */
 export function updateWidgetById(
     components: FormNode[],
     targetId: string,
     replacement: FormNode
 ): FormNode[] {
-    return components.map(function (comp: FormNode) {
+    return components.map(function (comp: FormNode): FormNode {
         if (comp.id === targetId) {
             return replacement;
         }
@@ -429,7 +486,7 @@ export function updateWidgetById(
             out.children = updateWidgetById(comp.children, targetId, replacement);
         }
         if (comp.tabItems) {
-            out.tabItems = comp.tabItems.map(function (tab: any) {
+            out.tabItems = comp.tabItems.map(function (tab: any): any {
                 return {
                     ...tab,
                     content: tab.content ? updateWidgetById(tab.content, targetId, replacement) : tab.content
@@ -437,8 +494,8 @@ export function updateWidgetById(
             });
         }
         if (comp.tableCells) {
-            out.tableCells = comp.tableCells.map(function (row: FormNode[][]) {
-                return row.map(function (cell: FormNode[]) {
+            out.tableCells = comp.tableCells.map(function (row: FormNode[][]): FormNode[][] {
+                return row.map(function (cell: FormNode[]): FormNode[] {
                     return updateWidgetById(cell, targetId, replacement);
                 });
             });
@@ -446,103 +503,3 @@ export function updateWidgetById(
         return out as FormNode;
     });
 }
-
-/** @private */
-export function mapComponentsForWidgetSwitch(
-    components: FormNode[],
-    fieldId: string,
-    replacement: FormNode
-): FormNode[] {
-    return updateWidgetById(components, fieldId, replacement);
-}
-
-/** @private */
-export const ACTIVE_FIELD_WRAPPER_CLASS: string = 'form-field-wrapper';
-/** @private */
-export const ACTIVE_FIELD_CHILD_CLASS: string = 'form-field';
-/** @private */
-export const ACTIVE_FIELD_CLASS: string = 'is-active';
-
-/** @private */
-export function findFieldWrapperByFieldId(
-    fieldId: string | null | undefined,
-    scope?: HTMLElement | null
-): HTMLElement | null {
-    if (!fieldId) {
-        return null;
-    }
-    const root: Document | HTMLElement = scope || document;
-    let needle: HTMLElement | null = null;
-    try {
-        needle = root.querySelector(
-            '[' + ACTIVE_FIELD_CHILD_CLASS + '][data-component-id="' + fieldId + '"]'
-        ) as HTMLElement;
-        if (!needle && (root as any).querySelectorAll) {
-            const byAttr: HTMLElement | null = root.querySelector(
-                '[data-component-id="' + fieldId + '"]'
-            ) as HTMLElement;
-            if (byAttr) {
-                needle = byAttr;
-            }
-        }
-    } catch (e) {
-        needle = null;
-    }
-    if (!needle) {
-        return null;
-    }
-    let wrapper: HTMLElement | null = needle.closest('.' + ACTIVE_FIELD_WRAPPER_CLASS) as HTMLElement;
-    if (!wrapper) {
-        wrapper = needle;
-    }
-    return wrapper;
-}
-
-/** @private */
-export function clearAllActiveFieldWrappers(
-    previousWrapper?: HTMLElement | null,
-    scope?: HTMLElement | null
-): void {
-    const root: Document | HTMLElement = scope || document;
-    let builderRoot: HTMLElement | null = null;
-    if (previousWrapper && previousWrapper.closest) {
-        builderRoot = previousWrapper.closest('.builder-container') as HTMLElement;
-    }
-    if (!builderRoot && root && (root as any).querySelector) {
-        builderRoot = (root as HTMLElement).closest
-            ? ((root as HTMLElement).closest('.builder-container') as HTMLElement)
-            : null;
-    }
-    const searchRoot: HTMLElement = builderRoot || (root as HTMLElement);
-    if (!searchRoot || !(searchRoot as any).querySelectorAll) {
-        return;
-    }
-    const nodes: NodeListOf<Element> = searchRoot.querySelectorAll(
-        '.' + ACTIVE_FIELD_WRAPPER_CLASS + '.' + ACTIVE_FIELD_CLASS
-    );
-    for (let i: number = 0; i < nodes.length; i++) {
-        nodes[i as number].classList.remove(ACTIVE_FIELD_CLASS);
-    }
-}
-
-/** @private */
-export function setActiveFieldWrapper(
-    fieldId: string | null | undefined,
-    previousWrapper?: HTMLElement | null,
-    scope?: HTMLElement | null
-): HTMLElement | null {
-    clearAllActiveFieldWrappers(previousWrapper ? previousWrapper : null, scope);
-    if (!fieldId) {
-        return null;
-    }
-    const wrapper: HTMLElement | null = findFieldWrapperByFieldId(fieldId, scope);
-    if (!wrapper) {
-        return null;
-    }
-    if (previousWrapper && previousWrapper === wrapper) {
-        return wrapper;
-    }
-    wrapper.classList.add(ACTIVE_FIELD_CLASS);
-    return wrapper;
-}
-

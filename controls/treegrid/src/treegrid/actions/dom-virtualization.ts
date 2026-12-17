@@ -78,11 +78,16 @@ export class DomVirtualization {
     private virtualPageAction(pageingDetails: { result: ITreeData[], count: number, actionArgs: ActionEventArgs }): void {
         const actionArgs: ActionEventArgs = getValue('actionArgs', pageingDetails.actionArgs);
         const action: string = getValue('action', pageingDetails.actionArgs);
+        const isRemote: boolean = isRemoteData(this.parent) && !isOffline(this.parent);
+        const isRemoteDomVirtualScroll: boolean = isRemote &&
+            (actionArgs.requestType === 'dom-virtualscroll' || pageingDetails.actionArgs.requestType === 'dom-virtualscroll');
         const isFiltering: boolean = (pageingDetails.actionArgs.requestType === 'filtering' && (pageingDetails.actionArgs.action !== 'clear-filter' && pageingDetails.actionArgs.action !== 'clearFilter')) ||
             (!isNullOrUndefined(this.parent['filterModule']) && (this.parent['filterModule'].filteredResult && (this.parent['filterModule'].filteredResult as object[]).length > 0));
         const isFlatHierarchy: boolean = this.parent.filterSettings.hierarchyMode === 'Child' ||
             this.parent.filterSettings.hierarchyMode === 'None';
-        let parents: ITreeData[] = pageingDetails.result;
+        const sourceData: ITreeData[] = this.parent.allowPaging && this.parent.virtualDomScrollData &&
+            this.parent.virtualDomScrollData.length ? this.parent.virtualDomScrollData : pageingDetails.result;
+        let parents: ITreeData[] = sourceData;
         parents = isFiltering && isFlatHierarchy ? parents.filter((e: ITreeData) => {
             if (isNullOrUndefined(e.parentItem)) {
                 return true;
@@ -94,14 +99,58 @@ export class DomVirtualization {
         const dm: DataManager = new DataManager(parents);
         this.visualData = parents;
         let query: Query = new Query();
-        if (this.parent.allowPaging || this.parent.enableVirtualization) {
+        if (this.parent.allowPaging) {
+            // Apply Tree Grid paging mode logic for determining the actual page count
+            if (this.parent.pageSettings.pageSizeMode === 'Root') {
+                const propname: string =
+                    (this.parent.grid.filterSettings.columns.length > 0) &&
+                    (this.parent.filterSettings.hierarchyMode === 'Child' || this.parent.filterSettings.hierarchyMode === 'None') ?
+                        'filterLevel' : 'level';
+                const rootQuery: Query = new Query().where(propname, 'equal', 0);
+                const rootRecords: ITreeData[] = dm.executeLocal(rootQuery);
+                pageingDetails.count = rootRecords.length;
+                this.parent.grid.pageSettings.totalRecordsCount = rootRecords.length;
+                const size: number = this.parent.grid.pageSettings.pageSize;
+                const current: number = this.parent.grid.pageSettings.currentPage;
+                const skip: number = size * (current - 1);
+                const pageRootQuery: Query = rootQuery.skip(skip).take(size);
+                const pageRootRecords: ITreeData[] = dm.executeLocal(pageRootQuery);
+                // Build complete tree with children for displayed root records
+                const result: ITreeData[] = [];
+                for (let i: number = 0; i < pageRootRecords.length; i++) {
+                    result.push(pageRootRecords[parseInt(i.toString(), 10)]);
+                    if (pageRootRecords[parseInt(i.toString(), 10)].hasChildRecords) {
+                        const childRecords: ITreeData[] = this.visualData.filter((e: ITreeData) => {
+                            return pageRootRecords[parseInt(i.toString(), 10)].uniqueID === e.parentUniqueID;
+                        });
+                        result.push(...childRecords);
+                    }
+                }
+                pageingDetails.result = result;
+            } else {
+                const size: number = this.parent.grid.pageSettings.pageSize;
+                this.parent.grid.pageSettings.totalRecordsCount = this.visualData.length;
+                pageingDetails.count = this.visualData.length;
+                let current: number = this.parent.grid.pageSettings.currentPage;
+                if (this.visualData.length < (current * size)) {
+                    current = (Math.floor(this.visualData.length / size)) + ((this.visualData.length % size) ? 1 : 0);
+                    current = current ? current : 1;
+                    this.parent.grid.setProperties({pageSettings: {currentPage: current}}, true);
+                }
+                const skip: number = size * (current - 1);
+                query = query.skip(skip).take(size);
+                dm.dataSource.json = this.visualData;
+                pageingDetails.result = dm.executeLocal(query);
+            }
+        } else if (this.parent.enableVirtualization) {
             let take: number = isNullOrUndefined(actionArgs.requestType) || actionArgs.requestType === 'dom-virtualscroll' ?
                 (pageingDetails.actionArgs as any).result.length : pageingDetails.result.length;
             if (action === 'collapse') {
                 take = this.parent.grid.currentViewData.length;
             }
-            let skip: number = this.parent.grid.pageSettings.currentPage <= 1 ? 0 :
-                (this.parent.grid.pageSettings.currentPage - 1) * this.parent.grid.pageSettings.pageSize;
+            let skip: number = isRemoteDomVirtualScroll ? 0 :
+                this.parent.grid.pageSettings.currentPage <= 1 ? 0 :
+                    (this.parent.grid.pageSettings.currentPage - 1) * this.parent.grid.pageSettings.pageSize;
             if (actionArgs.requestType === 'dom-virtualscroll') {
                 const pagingQueries: QueryOptions[] = (pageingDetails.actionArgs && (pageingDetails.actionArgs as any).query
                     && ((pageingDetails.actionArgs as any).query as Query).queries) || [];
@@ -117,10 +166,10 @@ export class DomVirtualization {
                 this.parent.grid.setProperties({ pageSettings: { currentPage: 1 } }, true);
             }
             query = query.skip(skip).take(take);
+            dm.dataSource.json = this.visualData;
+            pageingDetails.result = dm.executeLocal(query);
+            pageingDetails.count = isRemote ? pageingDetails.count : this.visualData.length;
         }
-        dm.dataSource.json = this.visualData;
-        pageingDetails.result = dm.executeLocal(query);
-        pageingDetails.count = this.visualData.length;
         this.parent.notify('updateAction', pageingDetails);
     }
 
@@ -135,6 +184,17 @@ export class DomVirtualization {
         return count;
     }
 
+    private getRemoteExpandedRecords(records: ITreeData[], collapsedRecords: { [key: string]: ITreeData[] }): ITreeData[] {
+        const result: ITreeData[] = [];
+        const addRecord: (record: ITreeData) => void = (record: ITreeData): void => {
+            result.push(record);
+            const children: ITreeData[] = collapsedRecords[record.uniqueID] && collapsedRecords[record.uniqueID].length ?
+                collapsedRecords[record.uniqueID] : record.childRecords || [];
+            children.forEach(addRecord);
+        };
+        records.filter((e: ITreeData) => !e.level).forEach(addRecord);
+        return result;
+    }
 
     /**
      * Handles the virtual child collapse or expand action in a tree grid.
@@ -155,8 +215,9 @@ export class DomVirtualization {
         const isRemote: boolean = isRemoteData(this.parent) && !isOffline(this.parent);
         const flatData: ITreeData[] = isRemote ? this.parent.getCurrentViewRecords() : this.parent.enableVirtualization ?
             this.parent.virtualDomScrollData.slice() : this.parent.grid.currentViewData.slice();
-        const totalflatData: ITreeData[] = this.parent['isGantt'] ? this.parent.flatData : this.parent.infiniteScrollData;
         const uniqueIDCollpaseCollection: { [key: string]: ITreeData[] } = this.parent.uniqueIDCollpaseCollection;
+        const totalflatData: ITreeData[] = isRemote ? this.getRemoteExpandedRecords(flatData, uniqueIDCollpaseCollection) :
+            this.parent['isGantt'] ? this.parent.flatData : this.parent.infiniteScrollData;
         const startIndex: number = contentModule.currentStartIndex;
         if (getValue('isCollapseAll', this.parent) || getValue('isExpandAll', this.parent)) {
             if (row.action === 'collapse') {
@@ -165,8 +226,12 @@ export class DomVirtualization {
                         e.expanded = row.action === 'collapse' ? false : true;
                     }
                 });
-                flatData.splice(0, flatData.length, ...this.parent.parentData);
-                // this.parent.pageSettings.totalRecordsCount = this.parent.parentData.length;
+                // Remote data never fills parentData, so keep the loaded root rows instead.
+                const rootRecords: ITreeData[] = isRemote ? flatData.filter((e: ITreeData) => !e.level) : this.parent.parentData;
+                flatData.splice(0, flatData.length, ...rootRecords);
+                if (this.parent.allowPaging) {
+                    this.parent.grid.pageSettings.totalRecordsCount = this.parent.parentData.length;
+                }
             } else {
                 totalflatData.filter((e: ITreeData) => {
                     if (e.hasChildRecords) {
@@ -174,7 +239,9 @@ export class DomVirtualization {
                     }
                 });
                 flatData.splice(0, flatData.length, ...totalflatData);
-                // this.parent.pageSettings.totalRecordsCount = totalflatData.length;
+                if (this.parent.allowPaging) {
+                    this.parent.grid.pageSettings.totalRecordsCount = totalflatData.length;
+                }
             }
         } else {
             row.record.expanded = row.action === 'collapse' ? false : true;
@@ -184,16 +251,22 @@ export class DomVirtualization {
                     if (row.action === 'collapse') {
                         const level: number = flatData[parseInt(i.toString(), 10)].level as number;
                         const count: number = this.calculateChildCount(i, level, flatData);
-                        // this.parent.pageSettings.totalRecordsCount -= count;
+                        if (this.parent.allowPaging) {
+                            this.parent.grid.pageSettings.totalRecordsCount -= count;
+                        }
                         uniqueIDCollpaseCollection[row.record.uniqueID] = flatData.splice(i + 1, count);
                     } else {
                         if (uniqueIDCollpaseCollection[row.record.uniqueID] && uniqueIDCollpaseCollection[row.record.uniqueID].length) {
                             flatData.splice(i + 1, 0, ...uniqueIDCollpaseCollection[row.record.uniqueID]);
-                            // this.parent.pageSettings.totalRecordsCount += uniqueIDCollpaseCollection[row.record.uniqueID].length;
+                            if (this.parent.allowPaging) {
+                                this.parent.grid.pageSettings.totalRecordsCount += uniqueIDCollpaseCollection[row.record.uniqueID].length;
+                            }
                         } else {
                             uniqueIDCollpaseCollection[row.record.uniqueID] = row.record.childRecords;
                             flatData.splice(i + 1, 0, ...uniqueIDCollpaseCollection[row.record.uniqueID]);
-                            // this.parent.pageSettings.totalRecordsCount += uniqueIDCollpaseCollection[row.record.uniqueID].length;
+                            if (this.parent.allowPaging) {
+                                this.parent.grid.pageSettings.totalRecordsCount += uniqueIDCollpaseCollection[row.record.uniqueID].length;
+                            }
                         }
                     }
                     break;
@@ -213,7 +286,9 @@ export class DomVirtualization {
     private updateCurrentDomVirtualRecords(args: { startIndex: number, endIndex: number }): void {
         this.startIndex = args.startIndex;
         this.endIndex = args.endIndex;
-        this.parent.currentDomVirtualRecords = this.parent.virtualDomScrollData.slice(this.startIndex, this.endIndex);
+        const records: ITreeData[] = isRemoteData(this.parent) && !isOffline(this.parent) ?
+            this.parent.getCurrentViewRecords() : this.parent.virtualDomScrollData;
+        this.parent.currentDomVirtualRecords = records.slice(this.startIndex, this.endIndex);
     }
 
     public destroy(): void {

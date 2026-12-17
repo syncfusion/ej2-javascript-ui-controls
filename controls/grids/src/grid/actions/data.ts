@@ -1,5 +1,5 @@
 import { isNullOrUndefined, NumberFormatOptions, DateFormatOptions, extend } from '@syncfusion/ej2-base';
-import { Query, DataManager, Predicate, Deferred, UrlAdaptor, RemoteSaveAdaptor, AdaptorOptions } from '@syncfusion/ej2-data';
+import { Query, DataManager, Predicate, Deferred, UrlAdaptor, RemoteSaveAdaptor, AdaptorOptions, DataUtil } from '@syncfusion/ej2-data';
 import { IDataProcessor, IGrid, DataStateChangeEventArgs, DataSourceChangedEventArgs, PendingState } from '../base/interface';
 import { ReturnType } from '../base/type';
 import { SearchSettingsModel, PredicateModel, SortDescriptorModel } from '../base/grid-model';
@@ -307,12 +307,47 @@ export class Data implements IDataProcessor {
             let filterComparer: Function | undefined;
             for (const field of fields) {
                 const column: Column = this.parent.getColumnByField(field);
-                if (column && column.allowFormula) {
+                if (column.allowFormula) {
                     filterComparer = (column.filterComparer as Function).bind(column);
                     break;
                 }
             }
             needForeignKeySearch = this.parent.getForeignKeyColumns().some((col: Column) => fields.indexOf(col.field) > -1);
+            const isLocalData: boolean = !this.parent.isRemote();
+            if (isLocalData) {
+                const existingFilterComparer: Function | undefined = filterComparer;
+                const dateColumnFormatters: Map<string, Function | undefined> = new Map();
+                const columns: Column[] = this.parent.getColumns();
+                for (const column of columns) {
+                    const columnType: string = column.type ? column.type.toLowerCase() : '';
+                    if (column.field && !column.allowFormula &&
+                        (columnType === 'date' || columnType === 'datetime' || columnType === 'dateonly')) {
+                        dateColumnFormatters.set(column.field, column.getFormatter());
+                    }
+                }
+                filterComparer = (field: string, record: Object): unknown => {
+                    if (dateColumnFormatters.has(field)) {
+                        const fieldValue: unknown = DataUtil.getObject(field, record);
+                        if (isNullOrUndefined(fieldValue)) {
+                            return '';
+                        }
+                        let dateValue: Date | undefined;
+                        if (fieldValue instanceof Date) {
+                            dateValue = fieldValue;
+                        } else if (typeof fieldValue === 'string' || typeof fieldValue === 'number') {
+                            const parsedDate: Date = new Date(fieldValue);
+                            if (!isNaN(parsedDate.getTime())) {
+                                dateValue = parsedDate;
+                            }
+                        }
+                        const formatFn: Function | undefined = dateColumnFormatters.get(field);
+                        return dateValue && formatFn ? formatFn(dateValue) : fieldValue;
+                    }
+                    return existingFilterComparer
+                        ? existingFilterComparer(field, record)
+                        : DataUtil.getObject(field, record);
+                };
+            }
             const adaptor: AdaptorOptions = !isForeignKey ? this.dataManager.adaptor : (fcolumn.dataSource as DataManager).adaptor;
             if (needForeignKeySearch || ((<{ getModuleName?: Function }>adaptor).getModuleName &&
                 (<{ getModuleName?: Function }>adaptor).getModuleName() === 'ODataV4Adaptor')) {
@@ -321,6 +356,34 @@ export class Data implements IDataProcessor {
                     const column: Column = isForeignKey ? fcolumn : this.getColumnByField(fields[parseInt(i.toString(), 10)]);
                     if (column.isForeignColumn() && !isForeignKey) {
                         predicateList = this.fGeneratePredicate(column, predicateList);
+                    } else if (column.allowFormula) {
+                        // Preserve the resolved filterComparer for formula columns.
+                        predicateList.push(new Predicate(
+                            fields[parseInt(i.toString(), 10)], sSettings.operator, sSettings.key,
+                            sSettings.ignoreCase, sSettings.ignoreAccent, false, filterComparer
+                        ));
+                    } else if (this.isODataV4DateColumn(column)) {
+                        const parsed: Date = this.parseSearchKeyAsDate(column, sSettings.key);
+                        if (parsed) {
+                            const start: Date = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+                            const end: Date = new Date(start);
+                            end.setDate(end.getDate() + 1);
+                            predicateList.push(Predicate.and([
+                                new Predicate(
+                                    fields[parseInt(i.toString(), 10)], 'greaterthanorequal', start,
+                                    sSettings.ignoreCase, sSettings.ignoreAccent, false, filterComparer
+                                ),
+                                new Predicate(
+                                    fields[parseInt(i.toString(), 10)], 'lessthan', end,
+                                    sSettings.ignoreCase, sSettings.ignoreAccent, false, filterComparer
+                                )
+                            ]));
+                        } else {
+                            predicateList.push(new Predicate(
+                                fields[parseInt(i.toString(), 10)], sSettings.operator, sSettings.key,
+                                sSettings.ignoreCase, sSettings.ignoreAccent, false, filterComparer
+                            ));
+                        }
                     } else {
                         predicateList.push(new Predicate(
                             fields[parseInt(i.toString(), 10)], sSettings.operator, sSettings.key,
@@ -338,6 +401,23 @@ export class Data implements IDataProcessor {
         return query;
     }
 
+    private isODataV4DateColumn(column: Column): boolean {
+        const colType: string = column && column.type ? column.type.toLowerCase() : '';
+        return colType === 'date' || colType === 'datetime' || colType === 'dateonly';
+    }
+
+    private parseSearchKeyAsDate(column: Column, key: string): Date {
+        const parserFn: Function | undefined = column.getParser() as Function | undefined;
+        let raw: unknown = parserFn ? parserFn(key) : new Date(key);
+        // The column date parser returns null for input it cannot parse.
+        if (isNullOrUndefined(raw)) {
+            return null;
+        }
+        if (!(raw instanceof Date)) {
+            raw = new Date(raw as any);
+        }
+        return raw instanceof Date && !isNaN(raw.getTime()) ? raw : null;
+    }
 
     protected filterQuery(query: Query, column?: PredicateModel[], skipFoerign?: boolean): Query {
         const gObj: IGrid = this.parent;
@@ -602,8 +682,8 @@ export class Data implements IDataProcessor {
         this.customBindingCache = {};
         this.customBindingMeta = {};
         this.customBindingBlocks = {};
-        this.pendingCachePage = null;
         this.customBindingOrder = [];
+        this.pendingCachePage = null;
         this.pendingCacheKey = null;
     }
 
@@ -824,6 +904,33 @@ export class Data implements IDataProcessor {
         }
     }
 
+    private registerCacheEntry(id: string): void {
+        const existing: number = this.customBindingOrder.indexOf(id);
+        if (existing > -1) {
+            this.customBindingOrder.splice(existing, 1);
+        }
+        this.customBindingOrder.push(id);
+        this.trimCache();
+    }
+
+    /**
+     * Removes the oldest cache objects until the count is within `cacheLimit`.
+     *
+     * @returns {void}
+     * @hidden
+     */
+    public trimCache(): void {
+        const limit: number = Math.max(1, this.parent.cacheLimit);
+        while (this.customBindingOrder.length > limit) {
+            const oldest: string = this.customBindingOrder.shift();
+            if (oldest.indexOf('p:') === 0) {
+                delete this.customBindingCache[oldest.substring(2)];
+            } else {
+                delete this.customBindingBlocks[oldest.substring(2)];
+            }
+        }
+    }
+
     private getCustomBindingCache(state: DataStateChangeEventArgs): Object {
         const page: number = this.getCustomBindingPage(state);
         if (page) {
@@ -869,32 +976,4 @@ export class Data implements IDataProcessor {
             || requestType === 'save' || requestType === 'delete' || requestType === 'batchsave'
             || requestType === 'refresh' || requestType === 'cancel';
     }
-
-    private registerCacheEntry(id: string): void {
-        const existing: number = this.customBindingOrder.indexOf(id);
-        if (existing > -1) {
-            this.customBindingOrder.splice(existing, 1);
-        }
-        this.customBindingOrder.push(id);
-        this.trimCache();
-    }
-
-    /**
-     * Removes the oldest cache objects until the count is within `cacheLimit`.
-     *
-     * @returns {void}
-     * @hidden
-     */
-    public trimCache(): void {
-        const limit: number = Math.max(1, this.parent.cacheLimit);
-        while (this.customBindingOrder.length > limit) {
-            const oldest: string = this.customBindingOrder.shift();
-            if (oldest.indexOf('p:') === 0) {
-                delete this.customBindingCache[oldest.substring(2)];
-            } else {
-                delete this.customBindingBlocks[oldest.substring(2)];
-            }
-        }
-    }
-
 }

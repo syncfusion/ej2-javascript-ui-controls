@@ -1,4 +1,4 @@
-import { ChildProperty, Property, Complex, Collection } from '@syncfusion/ej2-base';import { FontFamily, TextAlign, VerticalAlign, FontWeight, FontStyle, TextDecoration, HighlightCell, ChartType, ChartTheme, AutoFillType, FormControlType } from './enum';import { ValidationType, ValidationOperator, TopBottom, DataBar, ColorScale, IconSet, CFColor } from './enum';import { CellModel } from '../base';import { LabelPosition, LegendPosition, ChartShape, FormControlState } from './enum';import { WebMcpTool } from './interface';
+import { ChildProperty, Property, Complex, Collection } from '@syncfusion/ej2-base';import { FontFamily, TextAlign, VerticalAlign, FontWeight, FontStyle, TextDecoration, HighlightCell, ChartType, ChartTheme, AutoFillType, FormControlType, FormControlState } from './enum';import { ValidationType, ValidationOperator, TopBottom, DataBar, ColorScale, IconSet, CFColor } from './enum';import { CellModel } from '../base';import { LabelPosition, LegendPosition, ChartShape, ShapeType } from './enum';
 
 /**
  * Interface for a class CellStyle
@@ -9,7 +9,6 @@ export interface CellStyleModel {
      * Specifies font family to the cell.
      *
      * @default 'Calibri'
-     * @hidden
      */
     fontFamily?: FontFamily;
 
@@ -911,6 +910,181 @@ export interface ThreadedCommentModel {
 }
 
 /**
+ * Interface for a class ShapeStyle
+ */
+export interface ShapeStyleModel {
+
+    /**
+     * Specifies the fill color of the shape.
+     * Accepts any valid CSS color value.
+     *
+     * @default '#ffffff'
+     */
+    backgroundColor?: string;
+
+    /**
+     * Specifies the outline settings of the shape.
+     *
+     * The value must be specified in the format:
+     * '<width>px <style> <color>'.
+     *
+     * Examples:
+     * '1px solid red'
+     * '2px dashed #000000'
+     * '3px dotted blue'
+     *
+     * @default ''
+     */
+    outline?: string;
+
+    /**
+     * Specifies the font color of the shape text.
+     *
+     * @default '#000000'
+     */
+    color?: string;
+
+    /**
+     * Specifies the font family of the shape text.
+     *
+     * @default 'Calibri'
+     * @hidden
+     */
+    fontFamily?: FontFamily;
+
+    /**
+     * Specifies the font weight of the shape text.
+     *
+     * @default 'normal'
+     */
+    fontWeight?: FontWeight;
+
+    /**
+     * Specifies the font style of the shape text.
+     *
+     * @default 'normal'
+     */
+    fontStyle?: FontStyle;
+
+    /**
+     * Specifies the font size of the shape text.
+     *
+     * @default '11pt'
+     */
+    fontSize?: string;
+
+    /**
+     * Specifies the text decoration applied to the shape text.
+     *
+     * Supported values include:
+     * 'none',
+     * 'underline',
+     * 'line-through',
+     * and 'underline line-through'.
+     *
+     * @default 'none'
+     */
+    textDecoration?: TextDecoration;
+
+}
+
+/**
+ * Interface for a class Shape
+ */
+export interface ShapeModel {
+
+    /**
+     * Specifies the unique shape identifier.
+     *
+     * @default ''
+     */
+    id?: string;
+
+    /**
+     * Specifies the workbook shape type.
+     *
+     * @default 'Rect'
+     */
+    type?: ShapeType;
+
+    /**
+     * Specifies the worksheet location where the shape is anchored.
+     * The value can be provided as:
+     * - A cell reference string (for example, 'C5')
+     * - A zero-based row and column index array (for example, [0, 0])
+     * If the `left` and `top` properties are not specified,
+     * the shape position is automatically calculated from the referenced cell.
+     *
+     * @default null
+     */
+    address?: string | number[];
+
+    /**
+     * Specifies the left position of the shape, in pixels.
+     *
+     * @default 0
+     */
+    left?: number;
+
+    /**
+     * Specifies the top position of the shape, in pixels.
+     *
+     * @default 0
+     */
+    top?: number;
+
+    /**
+     * Specifies the width of the shape, in pixels.
+     *
+     * @default 0
+     */
+    width?: number;
+
+    /**
+     * Specifies the height of the shape, in pixels.
+     *
+     * @default 0
+     */
+    height?: number;
+
+    /**
+     * Specifies the text content of the shape.
+     *
+     * @default ''
+     */
+    text?: string;
+
+    /**
+     * Specifies whether the shape is a Text Box type.
+     *
+     * @default false
+     */
+    isTextBox?: boolean;
+
+    /**
+     * Specifies the visual style of the shape.
+     *
+     * @default {}
+     */
+    style?: ShapeStyleModel;
+
+    /**
+     * Specifies the rich text segments for shape text.
+     *
+     * @default []
+     */
+    richText?: RichTextModel[];
+
+    /**
+     * Specifies the shape rotation angle.
+     *
+     * @default 0
+     */
+    rotation?: number;
+
+}
+
+/**
  * Interface for a class AutoFillSettings
  */
 export interface AutoFillSettingsModel {
@@ -933,34 +1107,6 @@ export interface AutoFillSettingsModel {
      * @default true
      */
     showFillOptions?: boolean;
-
-}
-
-/**
- * Interface for a class SpreadsheetWebMcpSettings
- */
-export interface SpreadsheetWebMcpSettingsModel {
-
-    /**
-     * Specifies the prefix name for WebMCP tool registration.
-     *
-     * @default null
-     */
-    name?: string;
-
-    /**
-     * Specifies the list of tool names or WebMcpTool objects to register.
-     *
-     * @default null
-     */
-    tools?: string[] | WebMcpTool[];
-
-    /**
-     * Specifies the list of origins to expose the tools to.
-     *
-     * @default null
-     */
-    exposedTo?: string[];
 
 }
 

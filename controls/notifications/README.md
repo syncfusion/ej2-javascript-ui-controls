@@ -1,5 +1,3 @@
-[![coverage](http://ej2.syncfusion.com/badges/ej2-notifications/coverage.svg)](http://ej2.syncfusion.com/badges/ej2-notifications)
-
 # JavaScript Notification Controls
 
 > **Using this package with an AI coding agent**

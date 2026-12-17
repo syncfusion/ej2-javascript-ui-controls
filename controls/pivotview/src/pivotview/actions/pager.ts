@@ -1,4 +1,6 @@
 import { PivotView } from '../base/pivotview';
+import { PivotEngine } from '../../base/engine';
+import { OlapEngine } from '../../base/olap/engine';
 import * as cls from '../../common/base/css-constant';
 import * as events from '../../common/base/constant';
 import { PivotUtil } from '../../base/util';
@@ -17,6 +19,8 @@ export class Pager {
     public pager: GridPager;
     /** @hidden */
     public parent: PivotView;
+    private initialRowPageSize: number;
+    private initialColumnPageSize: number;
     private uiComponents: { type: string, instance: DropDownList | NumericTextBox }[] = [];
 
     constructor(parent: PivotView) {
@@ -40,6 +44,15 @@ export class Pager {
      * @hidden
      *
      */
+
+    /**
+     * Resolves the engine instance that matches the current data source type (relational or OLAP).
+     *
+     * @returns {PivotEngine | OlapEngine} The active paging engine.
+     */
+    private getEngine(): PivotEngine | OlapEngine {
+        return this.parent.dataType === 'olap' ? this.parent.olapEngineModule : this.parent.engineModule;
+    }
 
     public addEventListener(): void {
         if (this.parent.isDestroyed) {
@@ -92,20 +105,22 @@ export class Pager {
           + ' ' + ((pagerOptions.enableCompactView || tableWidth < 400) ? cls.COMPACT_VIEW : '')),
                 styles: 'width:' + (this.parent.grid ? this.parent.getGridWidthAsNumber() : this.parent.getWidthAsNumber()) + 'px'
             });
-            if (this.parent.showFieldList && select('#' + this.parent.element.id + '_PivotFieldList', this.parent.element) && pagerOptions.position === 'Top') {
-                this.parent.element.insertBefore(pagerElement, select('#' + this.parent.element.id + '_PivotFieldList', this.parent.element));
-            } else if (this.parent.showGroupingBar && select('#' + this.parent.element.id + ' .' + cls.GRID_GROUPING_BAR_CLASS, this.parent.element) && pagerOptions.position === 'Top') {
-                this.parent.element.insertBefore(pagerElement, select('#' + this.parent.element.id + ' .' + cls.GRID_GROUPING_BAR_CLASS, this.parent.element));
-            } else {
-                if (this.parent.pagerSettings.position === 'Top') {
-                    if (this.parent.displayOption.view === 'Chart' || (this.parent.displayOption.view === 'Both' && this.parent.displayOption.primary === 'Chart')) {
-                        this.parent.element.insertBefore(pagerElement, select('#' + this.parent.element.id + '_chart', this.parent.element));
-                    } else {
-                        this.parent.element.insertBefore(pagerElement, select('#' + this.parent.element.id + '_grid', this.parent.element));
-                    }
+            if (this.parent.pagerSettings.position === 'Top') {
+                const fieldList: HTMLElement = this.parent.showFieldList ?
+                    select('#' + this.parent.element.id + '_PivotFieldList', this.parent.element) : null;
+                const groupingBar: HTMLElement = this.parent.showGroupingBar ?
+                    select('#' + this.parent.element.id + ' .' + cls.GRID_GROUPING_BAR_CLASS, this.parent.element) : null;
+                if (fieldList && !this.parent.showToolbar) {
+                    this.parent.element.insertBefore(pagerElement, fieldList);
+                } else if (groupingBar) {
+                    this.parent.element.insertBefore(pagerElement, groupingBar);
+                } else if (this.parent.displayOption.view === 'Chart' || (this.parent.displayOption.view === 'Both' && this.parent.displayOption.primary === 'Chart')) {
+                    this.parent.element.insertBefore(pagerElement, select('#' + this.parent.element.id + '_chart', this.parent.element));
                 } else {
-                    this.parent.element.append(pagerElement);
+                    this.parent.element.insertBefore(pagerElement, select('#' + this.parent.element.id + '_grid', this.parent.element));
                 }
+            } else {
+                this.parent.element.append(pagerElement);
             }
             const _this: Pager = this as Pager;
             const tempFunc: Function = function (): string {
@@ -124,7 +139,7 @@ export class Pager {
                     if (!pagerOptions.enableCompactView && tableWidth > 400) {
                         const rowPagerTextBox: NumericTextBox = new NumericTextBox({
                             min: 1,
-                            max: this.parent.engineModule.rowPageCount,
+                            max: this.getEngine().rowPageCount,
                             showSpinButton: false,
                             format: '#',
                             validateDecimalOnType: true,
@@ -145,10 +160,13 @@ export class Pager {
                     }
                     if (pagerOptions.showRowPageSize) {
                         const rowPages: number[] = this.parent.pagerSettings.rowPageSizes.slice(0);
-                        if (this.parent.pagerSettings.rowPageSizes.indexOf(this.parent.pageSettings.rowPageSize) === -1) {
-                            rowPages.push(this.parent.pageSettings.rowPageSize);
-                            rowPages.sort(function (a: number, b: number): number { return a - b; });
-                        }
+                        this.initialRowPageSize = this.initialRowPageSize || this.parent.pageSettings.rowPageSize;
+                        [this.initialRowPageSize, this.parent.pageSettings.rowPageSize].forEach((size: number) => {
+                            if (rowPages.indexOf(size) === -1) {
+                                rowPages.push(size);
+                            }
+                        });
+                        rowPages.sort(function (a: number, b: number): number { return a - b; });
                         const rowPageSizeDropDown: DropDownList = new DropDownList({
                             dataSource: rowPages,
                             value: this.parent.pageSettings.rowPageSize,
@@ -168,7 +186,7 @@ export class Pager {
                     if (!pagerOptions.enableCompactView && tableWidth > 400) {
                         const columnPagerTextBox: NumericTextBox = new NumericTextBox({
                             min: 1,
-                            max: this.parent.engineModule.columnPageCount,
+                            max: this.getEngine().columnPageCount,
                             showSpinButton: false,
                             format: '#',
                             validateDecimalOnType: true,
@@ -189,10 +207,13 @@ export class Pager {
                     }
                     if (pagerOptions.showColumnPageSize) {
                         const columnPages: number[] = this.parent.pagerSettings.columnPageSizes.slice(0);
-                        if (this.parent.pagerSettings.columnPageSizes.indexOf(this.parent.pageSettings.columnPageSize) === -1) {
-                            columnPages.push(this.parent.pageSettings.columnPageSize);
-                            columnPages.sort(function (a: number, b: number): number { return a - b; });
-                        }
+                        this.initialColumnPageSize = this.initialColumnPageSize || this.parent.pageSettings.columnPageSize;
+                        [this.initialColumnPageSize, this.parent.pageSettings.columnPageSize].forEach((size: number) => {
+                            if (columnPages.indexOf(size) === -1) {
+                                columnPages.push(size);
+                            }
+                        });
+                        columnPages.sort(function (a: number, b: number): number { return a - b; });
                         const columnPageSizeDropDown: DropDownList = new DropDownList({
                             dataSource: columnPages,
                             value: this.parent.pageSettings.columnPageSize,
@@ -310,13 +331,13 @@ export class Pager {
             break;
         case this.parent.element.id + '_row_nextIcon':
             actionType = events.rowPageNavigation;
-            currentPage = this.parent.pageSettings.currentRowPage < this.parent.engineModule.rowPageCount
+            currentPage = this.parent.pageSettings.currentRowPage < this.getEngine().rowPageCount
                 ? this.parent.pageSettings.currentRowPage + 1 : this.parent.pageSettings.currentRowPage;
             pageAxis = 'row';
             break;
         case this.parent.element.id + '_row_lastIcon':
             actionType = events.rowPageNavigation;
-            currentPage = this.parent.engineModule.rowPageCount;
+            currentPage = this.getEngine().rowPageCount;
             pageAxis = 'row';
             break;
         case this.parent.element.id + '_column_firstIcon':
@@ -333,13 +354,13 @@ export class Pager {
         case this.parent.element.id + '_column_nextIcon':
             actionType = events.columnPageNavigation;
             currentPage = this.parent.pageSettings.currentColumnPage
-                < this.parent.engineModule.columnPageCount ? this.parent.pageSettings.currentColumnPage + 1
+                < this.getEngine().columnPageCount ? this.parent.pageSettings.currentColumnPage + 1
                 : this.parent.pageSettings.currentColumnPage;
             pageAxis = 'column';
             break;
         case this.parent.element.id + '_column_lastIcon':
             actionType = events.columnPageNavigation;
-            currentPage = this.parent.engineModule.columnPageCount;
+            currentPage = this.getEngine().columnPageCount;
             pageAxis = 'column';
             break;
         }
@@ -409,7 +430,7 @@ export class Pager {
             pagerIconContainer.classList.add(cls.PIVOT_BOTH_PAGER_SETTINGS);
         }
         const isFirstDisable: boolean = (axis === 'column' && this.parent.pageSettings.currentColumnPage === 1) || (axis === 'row' && this.parent.pageSettings.currentRowPage === 1);
-        const isLastDisable: boolean = (axis === 'column' && this.parent.pageSettings.currentColumnPage === this.parent.engineModule.columnPageCount) || (axis === 'row' && this.parent.pageSettings.currentRowPage === this.parent.engineModule.rowPageCount);
+        const isLastDisable: boolean = (axis === 'column' && this.parent.pageSettings.currentColumnPage === this.getEngine().columnPageCount) || (axis === 'row' && this.parent.pageSettings.currentRowPage === this.getEngine().rowPageCount);
         const navIconContainer: HTMLElement = createElement('div', {
             id: this.parent.element.id + '_' + axis + '_NavContainer',
             attrs: {
@@ -469,7 +490,7 @@ export class Pager {
             id: this.parent.element.id + '_' + axis + '_pagerNumber',
             className: axis === 'row' ? cls.PIVOT_ROW_PAGER_NUMBER : cls.PIVOT_COLUMN_PAGER_NUMBER
         });
-        pagerNumber.innerText = (axis === 'row' ? this.parent.engineModule.rowPageCount : this.parent.engineModule.columnPageCount).toString();
+        pagerNumber.innerText = (axis === 'row' ? this.getEngine().rowPageCount : this.getEngine().columnPageCount).toString();
         const nextIcon: HTMLElement = createElement('div', {
             id: this.parent.element.id + '_' + axis + '_nextIcon',
             attrs: {

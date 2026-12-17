@@ -43,6 +43,7 @@ export const outdentListItemCommand: PMCommandInternal<void> = {
         if (!itemType) { return false; }
         return pmLiftListItem(itemType)(pmState);
     },
+
     execute(ctx: PMCommandContext): void {
         const pmState: PMEditorState = ctx.pmState;
         const itemType: PMNodeType | null = getListItemType(pmState);

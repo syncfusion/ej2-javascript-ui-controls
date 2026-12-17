@@ -393,17 +393,19 @@ function loadMailMerge(pkg: OpcPackage, mainPartName: PartName): MailMergeCatalo
 }
 let registered: boolean = false;
 /**
+ * Test hook
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Test hook
  */
 export function resetMailMergeFeatureForTests(): void {
     registered = false;
 }
 /**
+ * Register the mail-merge multi-part handler. Idempotent.
+ *
  * @returns {void} Nothing is returned.
  * @private
- * Register the mail-merge multi-part handler. Idempotent.
  */
 export function registerMailMergeFeature(): void {
     if (registered) {

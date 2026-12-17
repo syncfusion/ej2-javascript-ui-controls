@@ -31,8 +31,9 @@ export class RangeColumnSeries extends ColumnBase {
         rangePoint.symbolLocations = []; rangePoint.regions = [];
         if (rangePoint.visible && withInRange(series.points[rangePoint.index - 1], rangePoint, series.points[rangePoint.index + 1],
                                               series)) {
-            rect = this.getRectangle(rangePoint.xValue + sideBySideInfo.start, <number>rangePoint.high,
-                                     rangePoint.xValue + sideBySideInfo.end, <number>rangePoint.low, series);
+            const pointInfo: DoubleRange = this.getPointSideBySideInfo(series, rangePoint, sideBySideInfo);
+            rect = this.getRectangle(rangePoint.xValue + pointInfo.start, <number>rangePoint.high,
+                                     rangePoint.xValue + pointInfo.end, <number>rangePoint.low, series);
             rect.width = series.columnWidthInPixel ? series.columnWidthInPixel : rect.width;
             if (series.columnWidthInPixel) {
                 if (series.chart.columns.length === 1) {
@@ -40,7 +41,8 @@ export class RangeColumnSeries extends ColumnBase {
                     rect.x =
                         rect.x - (((series.columnWidthInPixel / 2) * rectCount) -
                         (series.columnWidthInPixel * (rectCount - (isNullOrUndefined(series.position) ? 0 : series.position) - 1))) +
-                        (series.chart.enableSideBySidePlacement ? 0 : (series.columnWidthInPixel / 2));
+                        (series.chart.enableSideBySidePlacement ? 0 : (series.columnWidthInPixel / 2)) -
+                        this.getPointSlotOffset(series, rangePoint);
                 } else {
                     rect.x = rect.x + rect.width / 2 - series.columnWidthInPixel;
                 }

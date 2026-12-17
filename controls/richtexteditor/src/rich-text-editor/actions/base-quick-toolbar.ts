@@ -729,7 +729,7 @@ export class BaseQuickToolbar implements IBaseQuickToolbar {
                         if (parentRect.top < 0) { // WHen the Parent is hidden we need to calculate against the viewport.
                             args.positionY = -blockRect.top;
                         } else {
-                            args.positionY = -(blockRect.top - scrollParentRect.top);
+                            args.positionY = withOutToolbarHeight;
                         }
                     }
                 }

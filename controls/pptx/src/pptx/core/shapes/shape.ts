@@ -9,12 +9,16 @@ import { ColorValue } from '../theme/color-value';
  */
 import { Picture } from '../pictures/picture';
 import { PictureMediaAccess } from '../pictures/media-access';
+
 import { readPlaceholderInfo } from '../placeholders/parse-ph';
 import { PlaceholderInfo } from '../placeholders/placeholder-info';
 import { PML_NS } from '../presentation/constants';
 import { DRAWINGML_TABLE_URI, ShapeType } from '../presentation/shapetype';
 import { detectGraphicKind } from '../registry/feature-registry';
 import { readGroupChildSpaceFromElement, readShapeXfrm, DirectTransform, GroupChildSpace } from '../resolve/read-xfrm';
+import { writeShapeXfrmPoints, XfrmPointChange } from './write-xfrm';
+import { ShapeTransformError } from './errors';
+import { EMU_PER_POINT } from '../util/length-units';
 import { SecurityLimits } from '../security/limits';
 import { OoxmlElement } from '../xml/index';
 import { findTxBody, TextBody } from '../text/text-body';
@@ -36,6 +40,9 @@ import { listDirectShapeChildren, ShapeWalkContext } from './walk';
 import { ParagraphCollection } from '../text/paragraph-collection';
 import { OoxmlAttribute, OoxmlText } from '../xml/dom';
 import { Font } from '../text/font';
+import { isPlaceholderEmpty } from './placeholder-ops';
+import { LinePoint, readLineEndpoints, writeLineEndpoints } from './add-line';
+import { exportShapeFragment, ShapeFragment, ShapeFragmentOptions } from './shape-fragment';
 /**
  * Kind of shape-tree child recognised by the walk.
  *
@@ -584,6 +591,89 @@ export class Shape {
         return readShapeXfrm(this.element);
     }
     /**
+     * Left edge of the shape in points, from its own `a:xfrm`; `undefined` when the shape inherits its position.
+     *
+     * @remarks Direct value only: a placeholder without its own transform reports `undefined`, never a resolved value.
+     * Setting writes `a:off/@x` (rounded to a whole EMU) and leaves rotation, flips, size and all other markup unchanged.
+     * @throws {Error} On assignment: a non-finite value, or a shape with no transform of its own.
+     * @returns {number | undefined} Points.
+     */
+    get x(): number | undefined {
+        return this.pointsOf('x');
+    }
+    set x(value: number | undefined) {
+        this.writePoints({ x: this.requirePoints(value, 'x') });
+    }
+    /**
+     * Top edge of the shape in points, from its own `a:xfrm`; `undefined` when the shape inherits its position.
+     *
+     * @remarks See {@link Shape.x}. Setting writes `a:off/@y`.
+     * @returns {number | undefined} Points.
+     */
+    get y(): number | undefined {
+        return this.pointsOf('y');
+    }
+    set y(value: number | undefined) {
+        this.writePoints({ y: this.requirePoints(value, 'y') });
+    }
+    /**
+     * Width of the shape in points, from its own `a:xfrm`; `undefined` when the shape inherits its size.
+     *
+     * @remarks See {@link Shape.x}. Setting writes `a:ext/@cx`; a negative value is rejected. A group's child space is
+     * not changed, so its children scale with the group, as in PowerPoint.
+     * @returns {number | undefined} Points.
+     */
+    get width(): number | undefined {
+        return this.pointsOf('cx');
+    }
+    set width(value: number | undefined) {
+        this.writePoints({ width: this.requirePoints(value, 'width') });
+    }
+    /**
+     * Height of the shape in points, from its own `a:xfrm`; `undefined` when the shape inherits its size.
+     *
+     * @remarks See {@link Shape.width}. Setting writes `a:ext/@cy`.
+     * @returns {number | undefined} Points.
+     */
+    get height(): number | undefined {
+        return this.pointsOf('cy');
+    }
+    set height(value: number | undefined) {
+        this.writePoints({ height: this.requirePoints(value, 'height') });
+    }
+    /**
+     * @internal
+     * @param {string} member - Transform member.
+     * @returns {number | undefined} Direct value in points.
+     */
+    private pointsOf(member: 'x' | 'y' | 'cx' | 'cy'): number | undefined {
+        const direct: DirectTransform | undefined = readShapeXfrm(this.element);
+        const value: number | undefined = direct === undefined ? undefined : direct[member];
+        return value === undefined ? undefined : value / EMU_PER_POINT;
+    }
+    /**
+     * @internal
+     * @param {number | undefined} value - Assigned value.
+     * @param {string} label - Member name.
+     * @returns {number} The value when it is a number.
+     */
+    private requirePoints(value: number | undefined, label: string): number {
+        if (value === undefined) {
+            throw new ShapeTransformError(`${label} cannot be cleared; a shape keeps its own transform`, { partName: this._partName });
+        }
+        return value;
+    }
+    /**
+     * @internal
+     * @param {XfrmPointChange} change - Members to write.
+     * @returns {void} Nothing.
+     */
+    private writePoints(change: XfrmPointChange): void {
+        if (writeShapeXfrmPoints(this.element, change, this._partName) && this.onMutate) {
+            this.onMutate();
+        }
+    }
+    /**
      * Optional `p:style` / `CT_ShapeStyle` matrix references (`lnRef`, `fillRef`, …).
      *
      * @remarks Returns `undefined` when the shape has no `style` element. References keep matrix `idx` + optional colour choice; they must
@@ -805,6 +895,91 @@ export class Shape {
         return this._partName;
     }
     /**
+     * True when this is a placeholder text shape that holds no text (no run or field has characters).
+     *
+     * @remarks PowerPoint's Delete rule: a placeholder with content is cleared first
+     * ({@link ShapeCollection.clearPlaceholder}); an empty one is removed. A picture, table or chart in a placeholder is content,
+     * so this is `false` for them. Non-placeholders are `false`.
+     * @returns {boolean} The result.
+     */
+    get isEmptyPlaceholder(): boolean {
+        return isPlaceholderEmpty(this);
+    }
+    /**
+     * Start point of a straight line (connector or auto shape with preset `line`) in points, from its own transform;
+     * `undefined` for any other shape or when the transform is inherited.
+     *
+     * @remarks Flips and rotation are applied, so this is where the line really starts. Direct value only. Assigning
+     * moves the start while the end stays put; the segment is rewritten as offset, extent and flips and any rotation is
+     * normalised to zero. Connector attachments (`a:stCxn`) are left as they are.
+     * @throws {Error} On assignment: a non-finite coordinate or a shape that is not a straight line with its own transform.
+     * @returns {LinePoint | undefined} Points.
+     */
+    get lineStart(): LinePoint | undefined {
+        const ends: { readonly start: LinePoint; readonly end: LinePoint } | undefined = readLineEndpoints(this.element);
+        return ends === undefined ? undefined : ends.start;
+    }
+    set lineStart(value: LinePoint | undefined) {
+        this.writeLine({ start: this.requireLinePoint(value, 'lineStart') });
+    }
+    /**
+     * End point of a straight line in points (the arrowhead side of an arrow line); see {@link Shape.lineStart}.
+     *
+     * @returns {LinePoint | undefined} Points.
+     */
+    get lineEnd(): LinePoint | undefined {
+        const ends: { readonly start: LinePoint; readonly end: LinePoint } | undefined = readLineEndpoints(this.element);
+        return ends === undefined ? undefined : ends.end;
+    }
+    set lineEnd(value: LinePoint | undefined) {
+        this.writeLine({ end: this.requireLinePoint(value, 'lineEnd') });
+    }
+    /**
+     * @internal
+     * @param {LinePoint | undefined} value - Assigned point.
+     * @param {string} label - Member name.
+     * @returns {LinePoint} The point.
+     */
+    private requireLinePoint(value: LinePoint | undefined, label: string): LinePoint {
+        if (value === undefined || value === null) {
+            throw new ShapeTransformError(`${label} cannot be cleared`, { partName: this._partName });
+        }
+        return value;
+    }
+    /**
+     * @internal
+     * @param {object} change - Points to write.
+     * @returns {void} Nothing.
+     */
+    private writeLine(change: { readonly start?: LinePoint; readonly end?: LinePoint }): void {
+        if (writeLineEndpoints(this.element, change, this._partName) && this.onMutate) {
+            this.onMutate();
+        }
+    }
+    /**
+     * Package media access bound when this shape was walked.
+     *
+     * @internal
+     * @returns {PictureMediaAccess | undefined} The result.
+     */
+    getMediaAccess(): PictureMediaAccess | undefined {
+        return this.media;
+    }
+    /**
+     * Copies this shape into an opaque, JSON-serializable {@link ShapeFragment} (clipboard payload).
+     *
+     * @remarks Works for text boxes, auto shapes, connectors and lines, pictures, tables and groups of those. Placeholders,
+     * charts, SmartArt, OLE objects and shapes targeted by animation are refused (animated shapes can be copied with
+     * `allowAnimated`, without the animation). Picture bytes travel inside the fragment (base64); no external resource
+     * is read. Add the fragment with {@link ShapeCollection.addFragment}. See ADR 2026-11-27-shape-fragment-import.
+     * @param {ShapeFragmentOptions} options - Optional export options.
+     * @returns {ShapeFragment} Plain-data fragment.
+     * @throws {Error} When the shape kind is not supported.
+     */
+    toFragment(options?: ShapeFragmentOptions): ShapeFragment {
+        return exportShapeFragment(this, options);
+    }
+    /**
      * Slide root bound when this shape was walked.
      *
      * @internal
@@ -909,3 +1084,5 @@ function applyAddTextOptions(run: TextPart, options: AddTextOptions): void {
     }
 
 }
+
+   

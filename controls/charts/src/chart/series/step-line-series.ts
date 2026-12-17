@@ -39,9 +39,6 @@ export class StepLineSeries extends LineBase {
         for (const point of visiblePoints) {
             point.symbolLocations = []; point.regions = [];
             if (point.visible && withInRange(visiblePoints[point.index - 1], point, visiblePoints[point.index + 1], series)) {
-                if (startPoint === 'M' && (!visiblePoints[point.index + 1] || !visiblePoints[point.index + 1].visible)) {
-                    direction = '';
-                }
                 if (prevPoint != null) {
                     point2 = getPoint(point.xValue, point.yValue, xAxis, yAxis, isInverted);
                     point1 = getPoint(prevPoint.xValue, prevPoint.yValue, xAxis, yAxis, isInverted);
@@ -62,11 +59,22 @@ export class StepLineSeries extends LineBase {
                 startPoint = series.emptyPointSettings.mode === 'Drop' ? startPoint : 'M';
             }
         }
-        if (visiblePoints.length > 0) {
-            point1 = getPoint(
-                visiblePoints[visiblePoints.length - 1].xValue + lineLength,
-                visiblePoints[visiblePoints.length - 1].yValue, xAxis, yAxis, isInverted
-            );
+        // The closing segment must end at a valid point: a trailing empty point never extends the path toward its X value.
+        let lastPoint: Points = visiblePoints.length > 0 ? visiblePoints[visiblePoints.length - 1] : null;
+        // Zero and Average empty points are visible and rendered, so only invisible (Gap / Drop) empty points are skipped.
+        if (lastPoint && lastPoint.isEmpty && !lastPoint.visible) {
+            if (series.emptyPointSettings.mode === 'Drop') {
+                let lastIndex: number = visiblePoints.length - 1;
+                while (lastIndex >= 0 && visiblePoints[lastIndex as number].isEmpty && !visiblePoints[lastIndex as number].visible) {
+                    lastIndex--;
+                }
+                lastPoint = lastIndex >= 0 ? visiblePoints[lastIndex as number] : null;
+            } else {
+                lastPoint = null;
+            }
+        }
+        if (lastPoint) {
+            point1 = getPoint(lastPoint.xValue + lineLength, lastPoint.yValue, xAxis, yAxis, isInverted);
             direction = direction.concat(startPoint + ' ' + (point1.x) + ' ' + (point1.y) + ' ');
         }
         const pathOptions: PathOption = new PathOption(

@@ -749,7 +749,7 @@ export class ColumnMenu implements IAction {
         }
         if (!popElement && this.parent.element.classList.contains('e-treelistgrid')) {
             const ganttElement: HTMLElement = closest(this.parent.element, '.e-gantt') as HTMLElement;
-            popElement = ganttElement ? ganttElement.querySelector('.' + this.POP) : null;
+            popElement = ganttElement ? this.findFilterPop(ganttElement) : null;
         }
         return popElement;
     }

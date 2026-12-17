@@ -45,7 +45,7 @@ export type WorkflowConnectionDecorator =
 /**
  * Defines the active canvas tool: single selection, multiple selection, or zooming and panning.
  */
-export type WorkflowTool = 'SingleSelection' | 'MultiSelection' | 'ZoomPan';
+export type WorkflowTool = 'SingleSelect' | 'MultipleSelect' | 'ZoomPan';
 
 /**
  * Flowchart orientation for automatic workflow layout.
@@ -61,8 +61,8 @@ export type WorkflowToolbarItem =
     | 'Undo'
     | 'Redo'
     | 'Layout'
-    | 'Execute'
-    | 'Lock'
+    | 'Run'
+    | 'ReadOnly'
     | 'Export'
     | 'Import';
 
@@ -70,13 +70,13 @@ export type WorkflowToolbarItem =
  * Defines the commands that can be shown in the floating canvas toolbar.
  */
 export type WorkflowCanvasToolbarItem =
-    | 'Add'
+    | 'AddStep'
     | 'Select'
     | 'Pan'
-    | 'StickyNote'
+    | 'AddStickyNote'
     | 'ZoomOut'
     | 'ZoomIn'
-    | 'Fit'
+    | 'FitToPage'
     | 'ResetZoom'
     | 'Clear';
 
@@ -146,7 +146,7 @@ export type WorkflowExecutionErrorType =
 /**
  * Defines the severity of a validation message. Only errors make the workflow invalid.
  */
-export type WorkflowValidationMessageType = 'Error' | 'Warning' | 'Info';
+export type WorkflowValidationSeverity = 'Error' | 'Warning' | 'Info';
 
 /**
  * AI Assist mode.
@@ -157,10 +157,8 @@ export type WorkflowAIAssistMode = 'CreateNew' | 'UpdateCurrent';
 
 /**
  * AI Assist response output format.
- *
- * @private
  */
-export type WorkflowAIAssistOutputFormat = 'Text' | 'JSON' | 'Markdown';
+export type WorkflowAIOutputFormat = 'Text' | 'Json' | 'Markdown';
 
 /**
  * Formatter output format.
@@ -306,12 +304,10 @@ export type WorkflowReviewerType = 'User' | 'Role' | 'Group' | 'Email' | 'Expres
 
 /**
  * Notify channel.
- *
- * @private
  */
 export type WorkflowNotifyChannel =
     | 'Email'
-    | 'SMS'
+    | 'Sms'
     | 'Push'
     | 'Teams'
     | 'Slack'
@@ -354,8 +350,6 @@ export type WorkflowIntervalUnit = 'Minutes' | 'Hours' | 'Days' | 'Weeks';
 
 /**
  * Webhook HTTP method.
- *
- * @private
  */
 export type WorkflowHttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -385,29 +379,20 @@ export type WorkflowResponseMode = 'Immediate' | 'LastNode';
 
 /**
  * API request body type.
- *
- * @private
  */
 export type WorkflowBodyType = 'Json' | 'Text' | 'Expression';
 
 /**
- * Notification web hook HTTP method.
- *
- * @private
- */
-export type WorkflowNotifyWebhookMethod = 'POST' | 'PUT';
-
-/**
  * Defines the schema versions of the workflow JSON.
  */
-export type WorkflowSchemaVersion = '1.0' | '1.1';
+export type WorkflowSchemaVersion = '1.0';
 
 /**
- * Defines how AI steps get their API key.
- * - `Reference`: `credentialRef` holds a name the host resolves through `credentialRequested`; it is exported with the workflow.
- * - `Inline`: `apiKey` holds the raw key, used directly from the browser and never exported. Development only.
+ * Defines how AI steps and AI Assist reach the AI provider.
+ * - `Server`: requests go to your own backend (the AI step's server URL or `aiAssistSettings.server.url`), which holds the provider key. Recommended for production.
+ * - `Direct`: the browser calls the provider with an API key entered in the designer. The key is never exported. Development only.
  */
-export type WorkflowCredentialMode = 'Reference' | 'Inline';
+export type WorkflowAIConnectionMode = 'Server' | 'Direct';
 
 /**
  * Where AI step conversation memory is kept: in page memory only, or in sessionStorage.
@@ -453,7 +438,6 @@ export type WorkflowCustomFieldType =
     | 'TextBox'
     | 'TextArea'
     | 'DropDownList'
-    | 'MultiSelect'
     | 'NumericTextBox'
     | 'DatePicker'
     | 'DateTimePicker'

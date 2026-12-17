@@ -2,47 +2,12 @@
 
 ## [Unreleased]
 
-## 35.2.17 (2026-12-08)
-
-### PowerPoint
-
-#### Features
-
-- Added support for slide transitions, including transition effects, options, duration, and advance settings.
-
-##35.2.15 (2026-12-03)
-
-### PowerPoint
-
-#### Features
-
-- Added support for importing and exporting PPTM (PowerPoint Macro-Enabled Presentation), POTX (PowerPoint Template), and POTM (PowerPoint Macro-Enabled Template) file formats in the EJ2 PowerPoint library.
-- Added Decryption API support to open and work with password-protected PowerPoint presentations.
-- Added Write Protection API support to secure presentations from unauthorized modifications.
-- Implemented complete AutoShapeType support with all 171 PowerPoint AutoShape types.
-- Added support for Header and Footer elements in PowerPoint presentations.
-
-##35.2.13 (2026-11-26)
+## 36.1.28 (2026-12-17)
 
 ### PowerPoint
 
 #### Bug Fixes
 
-- Enhanced Table, Notes, and Chart APIs for add, edit and remove functions.
-
-#### Features
-
-- Added Sections support in the JavaScript PowerPoint library, enabling developers to create, retrieve, rename, reorder, and remove presentation sections, as well as assign slides to sections.
-- Added support to Find and FindAll operations, enabling precise text segment identification and providing the foundation for advanced text editing features such as Replace and Highlight.
-- Provided support for Highlight color font property.
-
-## 35.2.12 (2026-11-18)
-
-### PowerPoint
-
-#### Bug Fixes
-
-- Resolved chart series data formula corruption issue that occurred while adding a series in existing chart element.
 - Added synchronous support for chart feature integration, enabling chart processing without asynchronous workflow.
 - Introduced collection APIs for Table, Image, and Chart elements, allowing users to retrieve and process these presentation objects from loaded PowerPoint documents.
 - Improved chart handling by enabling chart creation from Excel-based data sources, ensuring accurate chart generation from workbook content.

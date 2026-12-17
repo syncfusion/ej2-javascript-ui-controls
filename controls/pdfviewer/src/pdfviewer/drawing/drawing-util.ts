@@ -10,7 +10,7 @@ import { getValue } from '@syncfusion/ej2-base';
  */
 export function isLineShapes(obj: PdfAnnotationBaseModel): boolean {
     if (obj.shapeAnnotationType === 'Line' || obj.shapeAnnotationType === 'LineWidthArrowHead'
-        || obj.shapeAnnotationType === 'Distance' || obj.shapeAnnotationType === 'Polygon') {
+        || obj.shapeAnnotationType === 'Distance' || obj.shapeAnnotationType === 'Polygon' || obj.shapeAnnotationType === 'Polyline') {
         return true;
     }
     return false;
@@ -40,7 +40,9 @@ export function setElementStype(obj: PdfAnnotationBaseModel | PdfFormFieldBaseMo
                 (obj as PdfAnnotationBaseModel).calloutLines.length > 0 && element.id &&
                 element.id.indexOf('_path') !== -1;
             let fillColor: string = ((obj as PdfAnnotationBaseModel).fillColor === '#ffffff00' ? 'transparent' : (obj as PdfAnnotationBaseModel).fillColor);
-            const isSrcTarDec: boolean = (obj as PdfAnnotationBaseModel).measureType !== 'Perimeter' ? true : element.id &&
+            const isLineHeadFill: boolean = (obj as PdfAnnotationBaseModel).measureType === 'Perimeter' ||
+                (obj as PdfAnnotationBaseModel).shapeAnnotationType === 'Polyline';
+            const isSrcTarDec: boolean = !isLineHeadFill ? true : element.id &&
             (element.id.toLowerCase().includes('srcdec') || element.id.toLowerCase().includes('tardec')) ? true : false;
             element.style.fill = (fillColor && isSrcTarDec && !isCalloutLineElement) ? fillColor : 'transparent';
             if ((obj as PdfAnnotationBaseModel).shapeAnnotationType === 'Redaction') {
@@ -261,7 +263,7 @@ export function isLeader(obj: PdfAnnotationBaseModel, position: string): Leader 
         let newPoint1: PointModel;
         for (let i: number = 0; i < obj.wrapper.children.length; i++) {
             const angle: number = Point.findAngle(obj.sourcePoint, obj.targetPoint);
-            const segment: any = obj.wrapper.children[parseInt(i.toString(), 10)];
+            const segment: DrawingElement = obj.wrapper.children[parseInt(i.toString(), 10)];
             if (segment.id.indexOf('leader') > -1) {
                 let center: PointModel = obj.wrapper.children[0].bounds.center;
                 if (leaderCount === 0) {

@@ -27,8 +27,9 @@ export enum ZoomType {
     TextFit = 'textFit',
 }
 /**
- * @private
  * Wire string form of {@link ZoomType} (same tokens as the public enum).
+ *
+ * @private
  */
 export type ZoomTypeWire = 'none' | 'fullPage' | 'bestFit' | 'textFit';
 function isZoomTypeWire(value: string): value is ZoomTypeWire {
@@ -39,7 +40,7 @@ function isZoomTypeWire(value: string): value is ZoomTypeWire {
  *
  * ECMA-376-1 §17.15.1.93 — `w:zoom`
  *
- * Kept public because {@link SettingsPart.zoom} / {@link SettingsPart.setZoom} use it (R7.3).
+ * Kept public because {@link SettingsPart.zoom} use it (R7.3).
  *
  * @private
  */

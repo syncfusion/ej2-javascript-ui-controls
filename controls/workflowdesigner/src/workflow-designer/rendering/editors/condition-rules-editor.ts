@@ -24,6 +24,13 @@ import { ServiceLocator } from '../service';
 import { resolveEditorL10n } from './editor-l10n';
 import { localeDefaults } from '../../localization/locale-defaults';
 
+const LENGTH_OPERATORS: WorkflowConditionOperator[] = [
+    'LengthEqual',
+    'LengthNotEqual',
+    'LengthGreaterThan',
+    'LengthLessThan'
+];
+
 
 /**
  * Format a `key` carrying `{0}` / `{1}` placeholders.
@@ -454,8 +461,7 @@ export class ConditionRulesEditor {
             let valueStr: string;
             if (rule.value === undefined || rule.value === null) {
                 valueStr = '';
-            } else if (Array.isArray(rule.value)) {
-                // Serialize arrays as JSON for proper display
+            } else if (rule.valueType === 'Array' && typeof rule.value === 'object') {
                 valueStr = JSON.stringify(rule.value);
             } else {
                 valueStr = String(rule.value);
@@ -469,7 +475,7 @@ export class ConditionRulesEditor {
                     const isExpression: boolean = value.indexOf('{{') !== -1 || value.indexOf('$.') === 0;
 
                     if (!isExpression) {
-                        if (rule.valueType === 'Number' && value !== '') {
+                        if ((rule.valueType === 'Number' || LENGTH_OPERATORS.indexOf(rule.operator) !== -1) && value !== '') {
                             // Parse number more robustly
                             const num: number = Number(value);
                             rule.value = isNaN(num) ? value : num;
@@ -483,21 +489,11 @@ export class ConditionRulesEditor {
                                 rule.value = value;
                             }
                         } else if (rule.valueType === 'Array' && value !== '') {
-                            // Try to parse array literals like [1,2,3] or ["a","b","c"]
+                            // Parse JSON operands while retaining plain text as string members.
                             const trimmedValue: string = value.trim();
-                            if (trimmedValue.startsWith('[') && trimmedValue.endsWith(']')) {
-                                try {
-                                    const parsed: unknown = JSON.parse(trimmedValue);
-                                    if (Array.isArray(parsed)) {
-                                        rule.value = parsed;
-                                    } else {
-                                        rule.value = value;
-                                    }
-                                } catch (e) {
-                                    // If JSON parsing fails, keep the original string
-                                    rule.value = value;
-                                }
-                            } else {
+                            try {
+                                rule.value = JSON.parse(trimmedValue);
+                            } catch (error) {
                                 rule.value = value;
                             }
                         } else {

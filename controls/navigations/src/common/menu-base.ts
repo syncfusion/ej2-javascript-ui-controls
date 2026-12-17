@@ -1366,9 +1366,9 @@ export abstract class MenuBase extends Component<HTMLUListElement> implements IN
         this.trigger('beforeOpen', eventArgs, (observedOpenArgs: BeforeOpenCloseMenuEventArgs) => {
             const wrapper: Element = this.getWrapper();
             if (this.isAngular && wrapper && this.element.classList.contains('e-contextmenu')) {
-                const cdkPane: HTMLElement = document.querySelector('.cdk-overlay-pane');
-                const popoverEl: HTMLElement = document.querySelector('[popover]');
-                if (cdkPane && popoverEl) {
+                const origin: Element = e && e.target instanceof Element ? e.target : this.currentTarget;
+                const cdkPane: Element = origin ? origin.closest('.cdk-overlay-pane') : null;
+                if (cdkPane && cdkPane.closest('[popover]')) {
                     cdkPane.appendChild(wrapper);
                 }
             }

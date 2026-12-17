@@ -12,7 +12,8 @@
  * Policy: **new media part per insert** (no hash dedupe). Never writes `r:link`.
  * Never fetches network targets.
  */
-import { IMAGE_REL_TYPE } from '../package/constants';
+import { _decode } from '../errors';
+import { IMAGE_GIF_CONTENT_TYPE, IMAGE_JPEG_CONTENT_TYPE, IMAGE_PNG_CONTENT_TYPE, IMAGE_REL_TYPE } from '../package/constants';
 import { allocateNextRelationshipId } from '../package/allocate-relationship-id';
 import { PackagePart } from '../package/package-model';
 import { PackageRelationship } from '../package/relationships';

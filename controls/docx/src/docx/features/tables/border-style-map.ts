@@ -7,7 +7,7 @@ import { ownGet } from '../../core/compat/object-compat';
 import { BorderStyle } from '../document/page-setup';
 
 const KNOWN_WIRE: { [wire: string]: BorderStyle } = {
-    nil: BorderStyle.Nil,
+    nil: BorderStyle.Cleared,
     none: BorderStyle.None,
     single: BorderStyle.Single,
     thick: BorderStyle.Thick,

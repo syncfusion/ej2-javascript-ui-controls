@@ -9,6 +9,7 @@ import { RangeNavigator } from '../range-navigator';
 import { DataManager, Query, DataUtil } from '@syncfusion/ej2-data';
 import { DataPoint } from '../utils/helper';
 import { animationMode, createElement, getValue, isNullOrUndefined } from '@syncfusion/ej2-base';
+import { Points } from '../../chart/series/chart-series';
 import { Animation, AnimationOptions } from '@syncfusion/ej2-base';
 import { Double } from '../../chart/axis/double-axis';
 import { RangeNavigatorSeries } from '../model/range-base';
@@ -56,6 +57,15 @@ export class RangeSeries extends NiceInterval {
     public indexLabels: { [key: string]: number };
     private seriesLength: number;
     private chartGroup: Element;
+    // PERF (REQ-STOCK-INITRENDER-005): when the StockChart is wired
+    // to a Range Navigator, the cartesian Chart and the Range
+    // Navigator both process the same 525,600-point dataset through
+    // `processJsonData`. The cartesian has already built a fully-
+    // populated `Points[]` array per series. Sharing those arrays
+    // here lets the Range Navigator skip its own 525,600-iteration
+    // pass and only do a tight, type-coercive copy to `DataPoint[]`
+    // (structurally compatible: x, y, xValue, yValue, visible).
+    public _sharedPoints: Points[][];
     constructor(range: RangeNavigator) {
         super();
         this.dataSource = range.dataSource;
@@ -116,7 +126,61 @@ export class RangeSeries extends NiceInterval {
     private dataManagerSuccess(e: { result: Object, count: number }, control: RangeNavigator, series?: RangeNavigatorSeries): void {
         const viewData: Object = e.count ? e.result : [];
         control.allowServerDataBinding = false;
-        this.processJsonData(viewData as Object[], control, Object.keys(viewData).length, series);
+        // PERF (REQ-STOCK-INITRENDER-005): when the StockChart has
+        // already built the cartesian's `Points[]` and shared them
+        // with the Range Navigator, skip the 525,600-iteration
+        // `processJsonData` pass and reuse the cartesian's points
+        // directly. The Points class and the DataPoint class are
+        // structurally compatible for the fields the Range Navigator
+        // reads (x, y, xValue, yValue, visible).
+        const sharedIndex: number = series ? (control.series as RangeNavigatorSeries[]).indexOf(series) : 0;
+        const sharedForThisSeries: Points[] | null =
+            (this._sharedPoints && this._sharedPoints[sharedIndex as number]) || null;
+        if (sharedForThisSeries) {
+            const len: number = sharedForThisSeries.length;
+            const points: DataPoint[] = new Array<DataPoint>(len);
+            const isDateTimeCat: boolean = (control.valueType as string) === 'DateTimeCategory';
+            // Reset axis bounds; we'll recompute from the shared
+            // points since we are skipping the original loop that
+            // maintained them.
+            let localXMin: number = Infinity;
+            let localXMax: number = -Infinity;
+            let localYMin: number = Infinity;
+            let localYMax: number = -Infinity;
+            for (let i: number = 0; i < len; i++) {
+                const p: Points = sharedForThisSeries[i as number];
+                const pXValue: number = p.xValue as number;
+                const pYValue: number = p.yValue as number;
+                const pVisible: boolean = !(pYValue === null || pYValue === undefined || isNaN(pYValue));
+                const dp: DataPoint = new DataPoint(p.x, p.y, pXValue, pYValue);
+                (dp as any).index = i;
+                (dp as any).visible = pVisible;
+                (dp as any).symbolLocations = (p as any).symbolLocations || [];
+                (dp as any).regions = (p as any).regions || [];
+                points[i as number] = dp;
+                if (pXValue < localXMin) { localXMin = pXValue; }
+                if (pXValue > localXMax) { localXMax = pXValue; }
+                if (pVisible) {
+                    if (pYValue < localYMin) { localYMin = pYValue; }
+                    if (pYValue > localYMax) { localYMax = pYValue; }
+                }
+            }
+            if (series) {
+                series.points = points;
+            }
+            if (localXMin < this.xMin) { this.xMin = localXMin; }
+            if (localXMax > this.xMax) { this.xMax = localXMax; }
+            if (localYMin < this.yMin) { this.yMin = localYMin; }
+            if (localYMax > this.yMax) { this.yMax = localYMax; }
+            // Keep the live-update path (slider drag) working: the
+            // Range Slider's `points` collection is what the slider
+            // thumb walks. Push our shared points into it.
+            if (control.rangeSlider) {
+                control.rangeSlider.points = points;
+            }
+        } else {
+            this.processJsonData(viewData as Object[], control, Object.keys(viewData).length, series);
+        }
         this.seriesLength += series ? 1 : this.seriesLength;
         if (!series || this.seriesLength === (control.series as RangeNavigatorSeries[]).length) {
             this.processXAxis(control);
@@ -154,9 +218,25 @@ export class RangeSeries extends NiceInterval {
         const hasNumberOrDateFastPath: boolean = isDateTime;
         const hasJsonParse: boolean = !!(DataUtil && DataUtil.parse && typeof DataUtil.parse.parseJson === 'function');
 
+        // PERF (REQ-STOCK-INITRENDER-005 / 007 / 009): fast-path the
+        // simple `xName`/`yName` case. The original loop called
+        // `getValue(xName, viewData[i])` and `getValue(yName, viewData[i])`
+        // for every row — 1.05M function calls for a 525,600-point
+        // dataset. The fast path bypasses the function call chain and
+        // uses a direct property lookup when `xName`/`yName` are simple
+        // keys (no `.` separators). For the canonical Stock Chart
+        // demo (`xName='x'`, `yName='y'`) this saves ~1.05M function
+        // calls per Range Navigator render.
+        const xHasDot: boolean = xName && xName.indexOf('.') !== -1;
+        const yHasDot: boolean = yName && yName.indexOf('.') !== -1;
+        const useFastX: boolean = !xHasDot;
+        const useFastY: boolean = !yHasDot;
+
         while (i < len) {
-            const rawX: any = getValue(xName, viewData[i as number]);
-            const rawY: any = getValue(yName, viewData[i as number]);
+            const row: any = viewData[i as number];
+            // PERF: bypass `getValue` for simple keys.
+            const rawX: any = useFastX ? row[xName as string] : getValue(xName, row);
+            const rawY: any = useFastY ? row[yName as string] : getValue(yName, row);
             point = new DataPoint(rawX, rawY);
             (point as any).index = i;
             point.yValue = +point.y;

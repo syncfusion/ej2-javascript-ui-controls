@@ -1524,6 +1524,11 @@ export class CanvasRenderer {
                                 const textlength: number = ctx.measureText(child.text).width;
                                 const endPointX: number = offsetX + textlength;
                                 let endPointY: number;
+                                const metrics: TextMetrics = ctx.measureText(child.text);
+                                const ascent: number = metrics.actualBoundingBoxAscent ? metrics.actualBoundingBoxAscent
+                                    : options.fontSize * 0.8;
+                                const descent: number = metrics.actualBoundingBoxDescent ? metrics.actualBoundingBoxDescent
+                                    : options.fontSize * 0.2;
                                 switch (textDecoration) {
                                 case 'Underline':
                                     startPointY = offsetY + 2;
@@ -1534,8 +1539,8 @@ export class CanvasRenderer {
                                     endPointY = (position.y + child.dy * i);
                                     break;
                                 case 'LineThrough':
-                                    startPointY = ((offsetY + position.y + child.dy * i) / 2) + 2;
-                                    endPointY = ((offsetY + position.y + child.dy * i) / 2) + 2;
+                                    startPointY = offsetY - ((ascent - descent) / 2);
+                                    endPointY = startPointY;
                                 }
                                 ctx.beginPath();
                                 ctx.moveTo(startPointX, startPointY);
@@ -2520,8 +2525,8 @@ export class CanvasRenderer {
         let image: HTMLImageElement;
         if ((<any>window).customStampCollection && (<any>window).customStampCollection.get(obj.printID)) {
             image = (<any>window).customStampCollection.get(obj.printID);
-        } else if ((<any>window).signatureCollection && (<any>window).signatureCollection.get(obj.printID)) {
-            image = (<any>window).signatureCollection.get(obj.printID);
+        } else if ((<any>window).signatures && (<any>window).signatures.get(obj.printID)) {
+            image = (<any>window).signatures.get(obj.printID);
         } else {
             // Check if it is a sticky note type annotation
             if (window && (<any>window).stickyNote && (<any>window).stickyNote.src && annotationType && annotationType === 'StickyNotes') {

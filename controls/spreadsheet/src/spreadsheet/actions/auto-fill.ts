@@ -122,16 +122,18 @@ export class AutoFill {
             preventEvt: args.type === 'FillWithoutFormatting',
             setCollection: args.type === 'FillFormattingOnly' || args.type === 'FillWithoutFormatting', isFromAutoFillOption: true };
         this.parent.notify(performUndoRedo, evtArgs);
+        const cellUpdateInfo: { hasUpdatedCell: boolean } = { hasUpdatedCell: false };
         const eventArgs: { dataRange: string, fillRange: string, direction: AutoFillDirection, fillType: AutoFillType,
-            isFillOptClick: boolean } = { dataRange: sheet.name + '!' + getRangeAddress(dataRange), fillRange:
-            sheet.name + '!' + getRangeAddress(fillRange), direction: dir, fillType: args.type, isFillOptClick: true };
+            isFillOptClick: boolean, cellUpdateInfo?: { hasUpdatedCell: boolean } } = { dataRange: sheet.name + '!' + getRangeAddress(dataRange), fillRange:
+            sheet.name + '!' + getRangeAddress(fillRange), direction: dir, fillType: args.type, isFillOptClick: true, cellUpdateInfo: cellUpdateInfo };
         this.isVerticalFill = eventArgs.direction === 'Down' || eventArgs.direction === 'Up';
         this.parent.notify(setAutoFill, eventArgs);
         this.positionAutoFillElement({ isautofill: true });
         const autoFillArgs: { dataRange: string, fillRange: string, direction: AutoFillDirection, fillType: AutoFillType,
-            selectedRange: string, undoArgs: object } = { dataRange: eventArgs.dataRange, fillRange: eventArgs.fillRange,
-            fillType: eventArgs.fillType, direction: eventArgs.direction, selectedRange: sheet.name + '!' + getRangeAddress(currcell),
-            undoArgs: <object>evtArgs.undoArgs };
+            selectedRange: string, undoArgs: object, cellUpdateInfo?: { hasUpdatedCell: boolean } } = { dataRange: eventArgs.dataRange,
+            fillRange: eventArgs.fillRange, fillType: eventArgs.fillType, direction: eventArgs.direction,
+            selectedRange: sheet.name + '!' + getRangeAddress(currcell), undoArgs: <object>evtArgs.undoArgs };
+        if (!cellUpdateInfo.hasUpdatedCell) { return; }
         this.parent.notify(completeAction, { eventArgs: autoFillArgs, action: 'autofill' });
         if (this.parent.showAggregate) {
             this.parent.notify(showAggregate, {});
@@ -547,9 +549,10 @@ export class AutoFill {
             return;
         }
         this.isVerticalFill = args.direction === 'Down' || args.direction === 'Up';
+        const cellUpdateInfo: { hasUpdatedCell: boolean } = { hasUpdatedCell: false };
         this.parent.notify(setAutoFill, {
-            dataRange: args.dataRange,
-            fillRange: args.fillRange, direction: args.direction, fillType: args.fillType, isLockedCell: isLockedCell
+            dataRange: args.dataRange, fillRange: args.fillRange,
+            direction: args.direction, fillType: args.fillType, isLockedCell: isLockedCell, cellUpdateInfo: cellUpdateInfo
         });
         const selRange: string = autoFillRange ? getRangeAddress([autoFillRange.startCell.rowIndex, autoFillRange.startCell.colIndex,
             autoFillRange.endCell.rowIndex, autoFillRange.endCell.colIndex]) : sheet.selectedRange;
@@ -562,6 +565,9 @@ export class AutoFill {
             selectedRange: string
         } = { dataRange: args.dataRange, fillRange: args.fillRange, fillType: args.fillType, direction: args.direction,
             selectedRange: selRange };
+        if (!cellUpdateInfo.hasUpdatedCell) {
+            return;
+        }
         this.parent.notify(completeAction, {
             eventArgs: autoFillArgs, action: sheet.conditionalFormats && sheet.conditionalFormats.length > 0 &&
                 sheet.conditionalFormats[sheet.conditionalFormats.length - 1].action === 'autofillWithCF' ? 'autofillWithCF' :

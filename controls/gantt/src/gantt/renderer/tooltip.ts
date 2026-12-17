@@ -35,7 +35,7 @@ export class Tooltip {
             '.e-event-markers, .e-baseline-bar, .e-event-markers,' +
             '.e-connector-line-container, .e-indicator-span, .e-notes-info, .e-gantt-manualparent-milestone,' +
             '.e-taskbar-left-resizer, .e-taskbar-right-resizer, .e-baseline-gantt-milestone-container, .e-gantt-manualparenttaskbar,' +
-            '.e-gantt-scurve-svg-point, .e-gantt-split-gap';
+            '.e-gantt-split-gap, .e-gantt-child-rollup-wrap-taskbar-inner-div, .e-gantt-rollup-wrap-milestone, .e-gantt-scurve-svg-point';
         this.toolTipObj.position = 'BottomCenter';
         this.toolTipObj.openDelay = 700;
         this.toolTipObj.enableRtl = this.parent.enableRtl;
@@ -48,6 +48,39 @@ export class Tooltip {
         this.toolTipObj.afterClose = this.tooltipCloseHandler.bind(this);
         this.toolTipObj.isStringTemplate = true;
         this.toolTipObj.appendTo(this.parent.element);
+    }
+
+    /**
+     * Collects the source child records of every rollup element that visually
+     * intersects the hovered rollup, in currentViewData order.
+     * Used to build the combined tooltip required when rollups overlap.
+     *
+     * @param {Element} target The hovered rollup element
+     * @returns {IGanttData[]} The intersecting child records
+     * @private
+     */
+    private getIntersectingRollupRecords(target: Element): IGanttData[] {
+        const records: IGanttData[] = [];
+        const container: Element = target.closest('.' + cls.rollupWrapContainer);
+        if (isNullOrUndefined(container)) {
+            return records;
+        }
+        const hovered: ClientRect = target.getBoundingClientRect();
+        const rollupElements: Element[] = [].slice.call(
+            container.querySelectorAll('[data-rollup-index]'));
+        for (let i: number = 0; i < rollupElements.length; i++) {
+            const rollupElement: Element = rollupElements[i as number];
+            const bounds: ClientRect = rollupElement.getBoundingClientRect();
+            const intersects: boolean = bounds.left <= hovered.right && bounds.right >= hovered.left;
+            if (!intersects) {
+                continue;
+            }
+            const record: IGanttData = this.parent.ganttChartModule.getRecordByTaskBar(rollupElement);
+            if (!isNullOrUndefined(record) && records.indexOf(record) === -1) {
+                records.push(record);
+            }
+        }
+        return records;
     }
 
     private tooltipBeforeRender(args: TooltipEventArgs): void | Deferred {
@@ -119,14 +152,44 @@ export class Tooltip {
                         }
                     }
                 }
-                if (args.target.classList.contains('e-gantt-child-taskbar') ||
+                let isCombinedRollupTooltip: boolean = false;
+                // Rollup elements: resolve the source child task(s). When two or more
+                // rollups of the same parent intersect visually, the combined tooltip
+                // surfaces every intersecting child, in currentViewData order.
+                // The content is set here and the shared beforeTooltipRender flow
+                // below still runs so cancel handling stays consistent.
+                if (args.target.hasAttribute('data-rollup-index')) {
+                    const rollupRecords: IGanttData[] = this.getIntersectingRollupRecords(args.target as Element);
+                    if (rollupRecords.length > 1) {
+                        isCombinedRollupTooltip = true;
+                        argsData.data = rollupRecords[0];
+                        const combinedContent: HTMLElement = document.createElement('div');
+                        for (let r: number = 0; r < rollupRecords.length; r++) {
+                            const rollupContent: string | HTMLElement | Function = parent.tooltipModule.getTooltipContent(
+                                'taskbar', rollupRecords[r as number], parent, args) as string | HTMLElement | Function;
+                            const block: HTMLElement = document.createElement('div');
+                            if (typeof rollupContent === 'function') {
+                                block.innerHTML = (rollupContent as Function)();
+                            } else if (rollupContent instanceof HTMLElement) {
+                                block.appendChild(rollupContent);
+                            } else {
+                                block.innerHTML = rollupContent as string;
+                            }
+                            combinedContent.appendChild(block);
+                        }
+                        argsData.content = this.toolTipObj.content = combinedContent;
+                    }
+                }
+                if (!isCombinedRollupTooltip && (args.target.classList.contains('e-gantt-child-taskbar') ||
                     args.target.classList.contains('e-gantt-parent-taskbar') ||
                     args.target.classList.contains('e-gantt-milestone') ||
                     args.target.classList.contains('e-gantt-unscheduled-taskbar') ||
                     args.target.classList.contains('e-taskbar-left-resizer') ||
                     args.target.classList.contains('e-taskbar-right-resizer') ||
                     args.target.classList.contains('e-gantt-split-gap') ||
-                    (args.target.classList.contains('e-gantt-manualparenttaskbar') && parent.tooltipSettings.taskbar)) {
+                    args.target.classList.contains('e-gantt-child-rollup-wrap-taskbar-inner-div') ||
+                    args.target.classList.contains('e-gantt-rollup-wrap-milestone') ||
+                    (args.target.classList.contains('e-gantt-manualparenttaskbar') && parent.tooltipSettings.taskbar))) {
                     let taskbarTemplateNode: NodeList;
                     if (parent.tooltipSettings.taskbar) {
                         taskbarTemplateNode = parent.tooltipModule.templateCompiler(
@@ -161,7 +224,7 @@ export class Tooltip {
                     }
                     argsData.content = this.toolTipObj.content = baseLineTemplateNode ? (baselineTemplate as HTMLElement) : data ?
                         parent.tooltipModule.getTooltipContent(
-                            (data.ganttProperties.isMilestone ? 'milestone' : 'baseline'), data, parent, args) as string | HTMLElement : '';
+                            (args.target.classList.contains('e-baseline-gantt-milestone-container') ? 'milestone' : 'baseline'), data, parent, args) as string | HTMLElement : '';
                 } else if (args.target.classList.contains(cls.scurvePoint)) {
                     if (parent.sCurveModule) {
                         const pointData: Object = parent.sCurveModule.getTooltipData(args.target);
@@ -377,7 +440,7 @@ export class Tooltip {
         let data: ITaskData;
         let taskName: string;
         if (ganttData) {
-            data = ganttData.ganttProperties;
+            data = ganttData.ganttProperties as ITaskData;
             let taskNameValue: string = data.taskName;
             if (this.parent.enableHtmlSanitizer && typeof (taskNameValue) === 'string') {
                 taskNameValue = SanitizeHtmlHelper.sanitize(taskNameValue);
@@ -394,12 +457,20 @@ export class Tooltip {
         case 'milestone':
         {
             let milestoneStartDate: Date;
-            if (args.target.className.includes('e-baseline-gantt-milestone-container') && !isNullOrUndefined(data.baselineStartDate)) {
-                milestoneStartDate = data.baselineStartDate;
-            } else if (!isNullOrUndefined(data.startDate)) {
-                milestoneStartDate = data.startDate;
-            } else {
-                void milestoneStartDate;
+            let milestoneBaselineIndex: string = '';
+            if (this.parent.renderedMultiBaseline) {
+                for (let slot: number = 1; slot <= 5; slot++) {
+                    if (args.target.classList.contains('baseline-' + slot)) {
+                        milestoneBaselineIndex = slot.toString();
+                        break;
+                    }
+                }
+            }
+            if (args.target.className.includes('e-baseline-gantt-milestone-container') &&
+                !isNullOrUndefined(data['baselineStartDate' + milestoneBaselineIndex])) {
+                milestoneStartDate = data['baselineStartDate' + milestoneBaselineIndex] as Date;
+            } else if (!isNullOrUndefined((data as ITaskData).startDate)) {
+                milestoneStartDate = (data as ITaskData).startDate as Date;
             }
             let sDateValue: string = this.parent.getFormatedDate(milestoneStartDate, this.parent.getDateFormat());
             if (this.parent.enableHtmlSanitizer && typeof (sDateValue) === 'string') {
@@ -439,8 +510,10 @@ export class Tooltip {
             let durationValue: string = this.parent.getDurationString(
                 hoveredSegment ? hoveredSegment.duration
                     : (scheduledTask ? data.duration : data.autoDuration), data.durationUnit);
-            // Hovering a segment: derive per-segment progress from progressWidth/width ratio.
-            // Hovering the split-line gap or a non-split taskbar: use the overall task progress.
+            // Compute progress value to display in the tooltip:
+            // - Hovering a segment: derive per-segment progress from progressWidth/width ratio.
+            //   progressWidth === -1 means unstarted (0%). progressWidth >= width means 100%.
+            // - Hovering the split-line gap or a non-split taskbar: use the overall task progress.
             let progressValue: number | string;
             if (!isNullOrUndefined(hoveredSegment)) {
                 const pw: number = hoveredSegment.progressWidth;
@@ -489,30 +562,85 @@ export class Tooltip {
         }
         case 'baseline':
         {
-            let baselineStartDateValue: string = this.parent.getFormatedDate(data.baselineStartDate, this.parent.getDateFormat());
-            let baselineEndDateValue: string = this.parent.getFormatedDate(data.baselineEndDate, this.parent.getDateFormat());
-            let durationValue: string = this.parent.getDurationString((data.baselineDuration), data.durationUnit);
+            let baselineStartDateValue: string;
+            let baselineEndDateValue: string;
+            let durationValue: string;
+
+            const tasks: TaskFieldsModel = this.parent.taskFields;
+            const dateFormat: string = this.parent.getDateFormat();
+
+            let baselineIndex: string = '';
+
+            if (this.parent.renderedMultiBaseline) {
+                baselineIndex =
+                    args.target.classList.contains('baseline-1') ? '1' :
+                        args.target.classList.contains('baseline-2') ? '2' :
+                            args.target.classList.contains('baseline-3') ? '3' :
+                                args.target.classList.contains('baseline-4') ? '4' :
+                                    args.target.classList.contains('baseline-5') ? '5' : '';
+            }
+
+            const baselineStartDateProp: string = `baselineStartDate${baselineIndex}`;
+            const baselineEndDateProp: string = `baselineEndDate${baselineIndex}`;
+            const baselineDurationProp: string = `baselineDuration${baselineIndex}`;
+
+            const baselineStartDateField: string = tasks[baselineStartDateProp as string];
+            const baselineEndDateField: string = tasks[baselineEndDateProp as string];
+            const baselineDurationField: string = tasks[baselineDurationProp as string];
+
+            baselineStartDateValue = this.parent.getFormatedDate(
+                data[baselineStartDateProp as string],
+                dateFormat
+            );
+
+            baselineEndDateValue = this.parent.getFormatedDate(
+                data[baselineEndDateProp as string],
+                dateFormat
+            );
+
+            durationValue = this.parent.getDurationString(
+                data[baselineDurationProp as string],
+                data.durationUnit
+            );
+
             if (this.parent.enableHtmlSanitizer) {
                 baselineStartDateValue = SanitizeHtmlHelper.sanitize(baselineStartDateValue);
                 baselineEndDateValue = SanitizeHtmlHelper.sanitize(baselineEndDateValue);
-                durationValue =  SanitizeHtmlHelper.sanitize(durationValue);
-            } else {
-                void baselineStartDateValue;
+                durationValue = SanitizeHtmlHelper.sanitize(durationValue);
             }
             const contentTemp: Function = function (): string {
-                const tasks: TaskFieldsModel = this.parent.taskFields;
-                const baselineStartDates: string = data.baselineStartDate && !isNullOrUndefined(tasks.baselineStartDate) ? '<tr><td class = "e-gantt-tooltip-label">' +
-                    this.parent.localeObj.getConstant('baselineStartDate') +
-                    '</td><td class=' + cls.templatePadding + '>:</td>' + '<td class = "e-gantt-tooltip-value"> ' + baselineStartDateValue + '</td></tr>' : '';
-                const baselineEndDateValues: string = data.baselineEndDate && !isNullOrUndefined(tasks.baselineEndDate) ? '<tr><td class = "e-gantt-tooltip-label">' +
-                        this.parent.localeObj.getConstant('baselineEndDate') +
-                        '</td><td class=' + cls.templatePadding + '>:</td>' + '<td class = "e-gantt-tooltip-value">' + baselineEndDateValue + '</td></tr>' : '';
-                const duration: string = !isNullOrUndefined(data.baselineDuration) && !isNullOrUndefined(tasks.baselineDuration) ? '<tr><td class = "e-gantt-tooltip-label">' +
-                        this.parent.localeObj.getConstant('baselineDuration') + '</td><td class=' + cls.templatePadding + '>:</td>' +
-                        '<td class = "e-gantt-tooltip-value"> ' + durationValue +
-                        '</td></tr>' : '';
+                const getRow: (field: string, value: string) => string =
+                    (field: string, value: string): string =>
+                        field
+                            ? '<tr><td class = "e-gantt-tooltip-label">' +
+                            this.parent.localeObj.getConstant(field) +
+                            '</td><td class=' + cls.templatePadding +
+                            '>:</td><td class = "e-gantt-tooltip-value"> ' +
+                            value +
+                            '</td></tr>'
+                            : '';
+
+                const baselineStartDates: string =
+                    data[baselineStartDateProp as string] && !isNullOrUndefined(baselineStartDateField)
+                        ? getRow.call(this, baselineStartDateProp, baselineStartDateValue)
+                        : '';
+
+                const baselineEndDates: string =
+                    data[baselineEndDateProp as string] && !isNullOrUndefined(baselineEndDateField)
+                        ? getRow.call(this, baselineEndDateProp, baselineEndDateValue)
+                        : '';
+
+                const duration: string =
+                    !isNullOrUndefined(data[baselineDurationProp as string]) && !isNullOrUndefined(baselineDurationField)
+                        ? getRow.call(this, baselineDurationProp, durationValue)
+                        : '';
+
                 return '<table class = "e-gantt-tooltiptable"><tbody>' +
-                    taskName + baselineStartDates + baselineEndDateValues + duration + '</tbody></table>';
+                    taskName +
+                    baselineStartDates +
+                    baselineEndDates +
+                    duration +
+                    '</tbody></table>';
             };
             content = initializeCSPTemplate(contentTemp, this);
             break;
@@ -697,7 +825,11 @@ export class Tooltip {
         } else {
             void predeceesorParent;
         }
-        const taskIds: string[] = predeceesorParent.match(/ConnectorLineparent(.*)child(.*)/);
+        const matchResult: RegExpMatchArray | null = predeceesorParent.match(/ConnectorLineparent(.*)child(.*)/);
+        if (!matchResult) {
+            return {};
+        }
+        const taskIds: string[] = matchResult;
         taskIds.shift();
         let fromTask: IGanttData;
         let toTask: IGanttData;
@@ -708,8 +840,15 @@ export class Tooltip {
             fromTask = this.parent.flatData[this.parent.ids.indexOf(taskIds[0])];
             toTask = this.parent.flatData[this.parent.ids.indexOf(taskIds[1])];
         }
-        const predecessor: IPredecessor[] = (fromTask.ganttProperties.predecessor).filter(
-            (pdc: IPredecessor) => { return pdc.to === taskIds[1]; });
+        if (!fromTask || !fromTask.ganttProperties || !toTask || !toTask.ganttProperties) {
+            return {};
+        }
+        const predecessor: IPredecessor[] = !isNullOrUndefined(fromTask.ganttProperties.predecessor) ?
+            (fromTask.ganttProperties.predecessor).filter(
+                (pdc: IPredecessor) => { return pdc.to === taskIds[1]; }) : [];
+        if (predecessor.length === 0) {
+            return {};
+        }
         const predecessorTooltipData: PredecessorTooltip = {
             fromId: this.parent.viewType === 'ResourceView' ? fromTask.ganttProperties.taskId : fromTask.ganttProperties.rowUniqueID,
             toId: this.parent.viewType === 'ResourceView' ? toTask.ganttProperties.taskId : toTask.ganttProperties.rowUniqueID,

@@ -5,10 +5,10 @@ import { _PdfStringLayouter, _PdfStringLayoutResult } from './string-layouter';
 import { _UnicodeTrueTypeFont } from './unicode-true-type-font';
 import { _fromRectangle } from './../utils';
 import { PdfSubSuperScript, PdfTextDirection } from './../../core/enumerator';
-import { _TrueTypeReader, _TrueTypeGlyph, _TrueTypeMetrics } from './ttf-reader';
 import { _RtlRenderer } from './../graphics/rightToLeft/text-renderer';
 import { Size } from './../pdf-document-helper';
 import { PdfDocument } from '../pdf-document';
+import { _TrueTypeGlyph, _TrueTypeMetrics, _TrueTypeReader } from '@syncfusion/ej2-file-utils';
 /**
  * Represents the base class for font objects.`
  * ```typescript
@@ -1645,7 +1645,26 @@ export class PdfTrueTypeFont extends PdfFont {
      * @param {_PdfFontPrimitive} primitive The Font primitive.
      */
     public constructor(data: Uint8Array, size: number, style: PdfFontStyle, primitive: _PdfFontPrimitive)
-    public constructor(data: string | Uint8Array, size: number, style?: PdfFontStyle, primitive?: _PdfFontPrimitive) {
+    /**
+     * Initializes a new instance of the `PdfTrueTypeFont` class from a pre-built TrueType font reader.
+     *
+     * @private
+     * @param {_TrueTypeReader} reader Pre-parsed TrueType font reader.
+     * @param {number} size Font size.
+     * @param {PdfFontStyle} [style] Font style.
+     */
+    constructor(reader: _TrueTypeReader, size: number, style?: PdfFontStyle)
+    /**
+     * Initializes a new instance of the `PdfTrueTypeFont` class from a pre-built TrueType font reader.
+     *
+     * @private
+     * @param {_TrueTypeReader} reader Pre-parsed TrueType font reader.
+     * @param {number} size The Font size.
+     * @param {PdfFontStyle} style The Font style.
+     * @param {_PdfFontPrimitive} primitive The Font primitive.
+     */
+    constructor(reader: _TrueTypeReader, size: number, style: PdfFontStyle, primitive: _PdfFontPrimitive)
+    public constructor(data: string | Uint8Array | _TrueTypeReader, size: number, style?: PdfFontStyle, primitive?: _PdfFontPrimitive) {
         super(size, (typeof style === 'undefined') ? PdfFontStyle.regular : style);
         if (style !== undefined) {
             this._createFontInternal(data, style, primitive);
@@ -1731,9 +1750,9 @@ export class PdfTrueTypeFont extends PdfFont {
                     underline = true;
                 }
             }
-            return this._document.embedFont(this._fontInternal._fontData, size, {shouldStrikeout: strikeout, shouldUnderline: underline});
+            return this._document.embedFont(this._fontInternal._ttfReader, size, {shouldStrikeout: strikeout, shouldUnderline: underline});
         } else {
-            return new PdfTrueTypeFont(this._fontInternal._fontData, size, style);
+            return new PdfTrueTypeFont(this._fontInternal._ttfReader, size, style);
         }
     }
     /**
@@ -1745,7 +1764,7 @@ export class PdfTrueTypeFont extends PdfFont {
      * @param {_PdfFontPrimitive} [primitive] Font primitive.
      * @returns {void} nothing.
      */
-    _createFontInternal(data: string | Uint8Array, style: PdfFontStyle, primitive?: _PdfFontPrimitive): void {
+    _createFontInternal(data: string | Uint8Array | _TrueTypeReader, style: PdfFontStyle, primitive?: _PdfFontPrimitive): void {
         this.style = style;
         if (primitive !== null && typeof primitive !== 'undefined') {
             this._fontInternal = primitive.fontInternal;
@@ -3140,7 +3159,7 @@ export class _UnicodeLine {
 export type _FontData =
   | { type: 'standard'; family: PdfFontFamily; style: PdfFontStyle }
   | { type: 'cjk'; family: PdfCjkFontFamily; style: PdfFontStyle }
-  | { type: 'ttf'; data: Uint8Array };
+  | { type: 'ttf'; data: Uint8Array | _TrueTypeReader };
 /**
  * Bundles the internal font dictionary metrics and optional truetype engine for reuse.
  *

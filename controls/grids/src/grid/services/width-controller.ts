@@ -127,7 +127,8 @@ export class ColumnWidthService {
         if (this.parent.getColumns().length < 1) {
             return;
         }
-        const columnIndex: number = isNullOrUndefined(index) ? this.parent.getNormalizedColumnIndex(column.uid) : index;
+        let columnIndex: number = isNullOrUndefined(index) ? this.parent.getNormalizedColumnIndex(column.uid) : index;
+        columnIndex = isNullOrUndefined(index) && this.parent.isRowDragable() && this.parent.getFrozenMode() === 'Right' ? columnIndex - 1 : columnIndex;
         const cWidth: string | number = this.getWidth(column);
         const tgridWidth: number | string = this.getTableWidth(this.parent.getColumns());
         if (cWidth !== null) {

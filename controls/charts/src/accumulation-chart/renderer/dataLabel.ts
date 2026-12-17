@@ -62,13 +62,31 @@ export class AccumulationDataLabel extends AccumulationBase {
 
         //let radius: number = this.isCircular() ? this.labelRadius : this.getLabelDistance(point, dataLabel);
         if (this.accumulation.title) {
-            const titleSize: Size = measureText(this.accumulation.title, this.accumulation.titleStyle,
-                                                this.accumulation.themeStyle.datalabelFont);
-            this.titleRect = new Rect(
-                this.accumulation.availableSize.width / 2 - titleSize.width / 2,
-                this.accumulation.margin.top,
-                titleSize.width, titleSize.height
-            );
+            const chart: AccumulationChart = this.accumulation;
+            const lines: string[] = chart.titleCollection && chart.titleCollection.length ? chart.titleCollection : [chart.title];
+            let titleWidth: number = 0;
+            let titleHeight: number = 0;
+            let firstLineHeight: number = 0;
+            for (const line of lines) {
+                const size: Size = measureText(line, chart.titleStyle, chart.themeStyle.chartTitleFont);
+                firstLineHeight = firstLineHeight || size.height;
+                titleWidth = Math.max(titleWidth, size.width);
+                titleHeight += size.height;
+            }
+            if (chart.subTitle) {
+                const subLines: string[] = chart.subTitleCollection && chart.subTitleCollection.length ?
+                    chart.subTitleCollection : [chart.subTitle];
+                for (const line of subLines) {
+                    const size: Size = measureText(line, chart.subTitleStyle, chart.themeStyle.chartSubTitleFont);
+                    titleWidth = Math.max(titleWidth, size.width);
+                    titleHeight += size.height;
+                }
+            }
+            const alignment: string = chart.titleStyle.textAlignment;
+            const titleX: number = alignment === 'Near' ? chart.margin.left :
+                alignment === 'Far' ? chart.availableSize.width - chart.margin.right - titleWidth :
+                    chart.availableSize.width / 2 - titleWidth / 2;
+            this.titleRect = new Rect(titleX, this.getTitleBaseline(firstLineHeight) - firstLineHeight * 3 / 4, titleWidth, titleHeight);
         }
         this.getLabelRegion(point, dataLabel.position, textSize, radius, this.getPointMargin(point));
         point.labelAngle = point.midAngle;
@@ -184,8 +202,11 @@ export class AccumulationDataLabel extends AccumulationBase {
             width = Math.max(textSize.width, width);
             height += textSize.height;
         }
-        if (dataLabel.textOverflow === 'Clip' && dataLabel.textWrap !== 'Normal' && dataLabel.maxWidth) {
-            width = dataLabel.maxWidth;
+        // Clip with wrapping reserves the full maxWidth so the inside-fit check (and the label's
+        // visibility) stays unchanged. Otherwise maxWidth is only an upper bound on the measured width.
+        if (dataLabel.textOverflow === 'Clip' && dataLabel.textWrap !== 'Normal' &&
+            dataLabel.maxWidth) {
+            width = Math.min(width, dataLabel.maxWidth);
         }
         return new Size(width, height);
     }
@@ -881,9 +902,12 @@ export class AccumulationDataLabel extends AccumulationBase {
      * @returns {void}
      */
     public findAreaRect(): void {
-        this.areaRect = new Rect(0, 0, this.accumulation.availableSize.width, this.accumulation.availableSize.height);
-        const margin: MarginModel = this.accumulation.margin;
-        subtractThickness(this.areaRect, new Thickness(margin.left, margin.right, margin.top, margin.bottom));
+        // initialClipRect is recalculated after title/subtitle and legend layout. Use it as the only
+        // legal smart-label/connector viewport so redraws caused by legend toggles cannot place labels
+        // back into the title or legend reservation. Copy the values because label arrangement mutates
+        // its own bounds and must never mutate the chart layout rectangle.
+        const clip: Rect = this.accumulation.initialClipRect;
+        this.areaRect = new Rect(clip.x, clip.y, clip.width, clip.height);
     }
     /**
      * To render the data labels from series points.
@@ -1004,9 +1028,22 @@ export class AccumulationDataLabel extends AccumulationBase {
         if (series.type === 'Pie' && this.accumulation.enableSmartLabels) {
             this.extendedLabelsCalculation(series.index);
         }
+        // Finalize the complete label set before retrying hidden labels on the opposite side.
         for (const point of modifiedPoints) {
             if (!isNullOrUndefined(point.argsData) && !isNullOrUndefined(point.y)) {
                 this.finalizeDatalabels(point, modifiedPoints, dataLabel, series.index);
+            }
+        }
+        if (series.type === 'Pie' && this.accumulation.enableSmartLabels && this.isCircular() && !this.isVariousRadius()) {
+            const leftAccepted: AccPoints[] = series.leftSidePoints.filter((point: AccPoints) =>
+                point.visible && point.labelVisible && point.labelRegion && point.labelPosition === 'Outside');
+            const rightAccepted: AccPoints[] = series.rightSidePoints.filter((point: AccPoints) =>
+                point.visible && point.labelVisible && point.labelRegion && point.labelPosition === 'Outside');
+            this.placeOnOppositeSide(series.leftSidePoints, dataLabel, true, leftAccepted, rightAccepted);
+            this.placeOnOppositeSide(series.rightSidePoints, dataLabel, false, rightAccepted, leftAccepted);
+        }
+        for (const point of modifiedPoints) {
+            if (!isNullOrUndefined(point.argsData) && !isNullOrUndefined(point.y)) {
                 const pointElement: Element = document.getElementById(this.accumulation.element.id + '_Series_' + series.index + '_Point_' + point.index);
                 const id: string = this.accumulation.element.id + '_datalabel_Series_' + series.index + '_';
                 const datalabelGroup: Element = this.accumulation.renderer.createGroup({ id: id + 'g_' + point.index });
@@ -1286,7 +1323,7 @@ export class AccumulationDataLabel extends AccumulationBase {
         const others: AccPoints[] = points.filter((other: AccPoints) => other !== point && other.labelVisible && other.labelRegion);
         const sameSide: AccPoints[] = others.filter((other: AccPoints) =>
             other.labelPosition === 'Outside' && (other.labelRegion.x < this.center.x) === isLeftSide);
-        const areaTop: number = this.titleRect ? Math.max(this.areaRect.y, this.titleRect.y + this.titleRect.height + 2) : this.areaRect.y;
+        const areaTop: number = this.getAreaTop();
         const areaBottom: number = this.areaRect.y + this.areaRect.height;
         const height: number = point.labelRegion.height;
         const startCenter: number = point.labelRegion.y + height / 2;
@@ -1296,7 +1333,9 @@ export class AccumulationDataLabel extends AccumulationBase {
         const minSpace: number = Math.min(fullWidth, measureText(isClip ? point.label.charAt(0) : point.label.charAt(0) + '...',
                                                                  point.argsData.font, this.accumulation.themeStyle.datalabelFont).width +
             (this.getPointMargin(point) * 2));
-        for (let offset: number = 2; offset <= this.areaRect.height; offset += 2) {
+        const step: number = this.accumulation.visibleSeries[0].points.length > 30 ?
+            Math.max(2, point.labelRegion.height / 2) : 2;
+        for (let offset: number = 2; offset <= this.areaRect.height; offset += step) {
             for (let direction: number = -1; direction <= 1; direction += 2) {
                 const centerY: number = startCenter + (direction * offset);
                 const limit: number[] = getLimit(centerY - height / 2, centerY + height / 2);
@@ -1314,6 +1353,7 @@ export class AccumulationDataLabel extends AccumulationBase {
                     const region: Rect = new Rect(isLeftSide ? edge - gap - width : edge + gap, centerY - height / 2, width, height);
                     if ((e && this.isRegionInsidePie(region, point)) ||
                         region.y < areaTop || region.y + height > areaBottom || region.x < this.areaRect.x ||
+                        (this.titleRect && isOverlap(region, this.titleRect)) ||
                         region.x + width > this.areaRect.x + this.areaRect.width ||
                         this.isOutsideLabelOverlapping(region, others) ||
                         this.isOutsideConnectorOverlapping(point, region, isLeftSide, sameSide) ||
@@ -1509,11 +1549,12 @@ export class AccumulationDataLabel extends AccumulationBase {
             this.skipPoints(point, halfSidePoints, pointIndex);
         });
         const dataLabel: AccumulationDataLabelSettingsModel = series.dataLabel;
+        this.flippedApexPoints = [];
         if (this.isCircular() && !this.isVariousRadius()) {
-            const leftAccepted: AccPoints[] = this.arrangeSequentialOutsideLabels(series.leftSidePoints, dataLabel, true);
-            const rightAccepted: AccPoints[] = this.arrangeSequentialOutsideLabels(series.rightSidePoints, dataLabel, false, leftAccepted);
-            this.placeOnOppositeSide(series.leftSidePoints, dataLabel, true, leftAccepted, rightAccepted);
-            this.placeOnOppositeSide(series.rightSidePoints, dataLabel, false, rightAccepted, leftAccepted);
+            const leftAccepted: AccPoints[] = this.arrangeSequentialOutsideLabels(
+                series.leftSidePoints, dataLabel, true, undefined, series.rightSidePoints);
+            this.arrangeSequentialOutsideLabels(
+                series.rightSidePoints, dataLabel, false, leftAccepted, series.leftSidePoints);
             return;
         }
         this.arrangeLeftSidePoints(series);
@@ -1523,7 +1564,8 @@ export class AccumulationDataLabel extends AccumulationBase {
 
     // otherSidePoints: already arranged labels of the opposite side, checked for label and connector collisions.
     private arrangeSequentialOutsideLabels(
-        points: AccPoints[], dataLabel: AccumulationDataLabelSettingsModel, isLeftSide: boolean, otherSidePoints?: AccPoints[]
+        points: AccPoints[], dataLabel: AccumulationDataLabelSettingsModel, isLeftSide: boolean,
+        otherSidePoints?: AccPoints[], oppositeSidePoints?: AccPoints[]
     ): AccPoints[] {
         const renderPoints: AccPoints[] = points.filter(
             (point: AccPoints) => point.labelVisible && point.labelPosition === 'Outside' && point.labelRegion
@@ -1540,22 +1582,52 @@ export class AccumulationDataLabel extends AccumulationBase {
             const isClear: boolean = !this.isOutsideLabelOverlapping(point.labelRegion, acceptedPoints) &&
                 !this.isOutsideConnectorOverlapping(point, point.labelRegion, isLeftSide, acceptedPoints) &&
                 !this.isOutsideLabelOverlapping(point.labelRegion, otherPoints) &&
-                !this.isOutsideConnectorOverlapping(point, point.labelRegion, isLeftSide, otherPoints);
-            if (isClear && this.isOutsideRegionInBounds(point.labelRegion)) {
+                !this.isOutsideConnectorOverlapping(point, point.labelRegion, isLeftSide, otherPoints) &&
+                this.isOutsideConnectorInBounds(point, point.labelRegion, isLeftSide, dataLabel) &&
+                !this.isConnectorPassingThroughSeries(point, point.labelRegion, isLeftSide);
+            const hasDisplayText: boolean = !!point.argsData.template || point.labelCollection.some(
+                (text: string) => !!text && text !== '...'
+            );
+            const requiresCandidateLayout: boolean = dataLabel.textWrap === 'Wrap' ||
+                dataLabel.textWrap === 'AnyWhere' || !!dataLabel.maxWidth;
+            if (!requiresCandidateLayout && isClear && this.isOutsideRegionInBounds(point.labelRegion) && hasDisplayText) {
                 // Neither label nor connector overlaps: keep original position and original connector.
                 acceptedPoints.push(point);
                 continue;
             }
-            if (this.placeNearestOutsideLabel(point, acceptedPoints, dataLabel, isLeftSide, otherPoints)) {
-                acceptedPoints.push(point);
-            } else if (isClear) {
-                // No better position exists: keep the original so it can still be trimmed to the available width.
+            if (this.placeNearestOutsideLabel(point, acceptedPoints, dataLabel, isLeftSide, otherPoints) ||
+                (oppositeSidePoints && this.flipApexLabel(acceptedPoints, oppositeSidePoints) &&
+                    this.placeNearestOutsideLabel(point, acceptedPoints, dataLabel, isLeftSide, otherPoints))) {
                 acceptedPoints.push(point);
             } else {
                 this.setPointVisibileFalse(point);
             }
         }
         return acceptedPoints;
+    }
+
+    // A label that finds no room beside an apex label (near the top or bottom of the pie) frees space by sending that
+    // apex label to the opposite side when its mirrored position is free there. It runs only after a placement failed
+    // and only inspects the labels already accepted on this side.
+    private flipApexLabel(acceptedPoints: AccPoints[], oppositePoints: AccPoints[]): boolean {
+        for (let index: number = 0; index < acceptedPoints.length; index++) {
+            const apex: AccPoints = acceptedPoints[index as number];
+            const region: Rect = apex.initialLabelRegion;
+            const anchorX: number = degreeToLocation(apex.midAngle, this.radius, this.center).x;
+            if (Math.abs(anchorX - this.center.x) > this.radius * 0.3 || this.flippedApexPoints.indexOf(apex) > -1) {
+                continue;
+            }
+            const mirrored: Rect = new Rect(2 * this.center.x - region.x - region.width, region.y, region.width, region.height);
+            if (oppositePoints.some((other: AccPoints) => other.visible && other.labelVisible && other.labelRegion &&
+                other.labelPosition === 'Outside' && isOverlap(mirrored, other.labelRegion))) {
+                continue;
+            }
+            acceptedPoints.splice(index, 1);
+            this.flippedApexPoints.push(apex);
+            this.setPointVisibileFalse(apex);
+            return true;
+        }
+        return false;
     }
 
     // Second pass: a label that found no room on its own side moves to the opposite side (for example above or below
@@ -1566,6 +1638,8 @@ export class AccumulationDataLabel extends AccumulationBase {
     ): void {
         const hidden: AccPoints[] = points.filter((point: AccPoints) =>
             !point.labelVisible && point.labelPosition === 'Outside' && point.initialLabelRegion && point.visible);
+        // Top-most first, so labels flipped together from the apex keep their vertical order.
+        hidden.sort((a: AccPoints, b: AccPoints) => a.initialLabelRegion.y - b.initialLabelRegion.y);
         for (let i: number = 0; i < hidden.length; i++) {
             const point: AccPoints = hidden[i as number];
             const preferredCenter: number = this.getPreferredLabelCenter(point);
@@ -1575,7 +1649,23 @@ export class AccumulationDataLabel extends AccumulationBase {
             this.skipOrderCheck = true;
             let placed: boolean = false;
             try {
-                for (let offset: number = 0; offset <= this.areaRect.height && !placed; offset += 2) {
+                const searchStep: number = this.accumulation.visibleSeries[0].points.length > 30 ?
+                    Math.max(2, point.initialLabelRegion.height / 2) : 2;
+                const labelHalfHeight: number = point.initialLabelRegion.height / 2;
+                const areaTop: number = this.getAreaTop();
+                const areaBottom: number = this.areaRect.y + this.areaRect.height;
+                const searchLimit: number = Math.min(
+                    this.areaRect.height, Math.max(point.initialLabelRegion.height * 2, this.getPointRadius(point))
+                );
+                if (oppositeAccepted.length) {
+                    const previous: AccPoints = oppositeAccepted[oppositeAccepted.length - 1];
+                    const nearestCenter: number = previous.labelRegion.y + previous.labelRegion.height + 2 + labelHalfHeight;
+                    if (nearestCenter >= areaTop + labelHalfHeight && nearestCenter <= areaBottom - labelHalfHeight) {
+                        placed = this.setNearestOutsideCandidate(
+                            point, oppositeAccepted, dataLabel, !isLeftSide, nearestCenter, ownAccepted);
+                    }
+                }
+                for (let offset: number = 0; offset <= searchLimit && !placed; offset += searchStep) {
                     placed = this.setNearestOutsideCandidate(
                         point, oppositeAccepted, dataLabel, !isLeftSide, preferredCenter - offset, ownAccepted) ||
                         (offset > 0 && this.setNearestOutsideCandidate(
@@ -1586,6 +1676,10 @@ export class AccumulationDataLabel extends AccumulationBase {
             }
             if (placed) {
                 oppositeAccepted.push(point);
+            } else if (this.flippedApexPoints.indexOf(point) > -1 && this.placeOnOwnSide(
+                point, ownAccepted, dataLabel, isLeftSide, oppositeAccepted)) {
+                // The flip found no room: keep the label on its own side.
+                ownAccepted.push(point);
             } else {
                 point.labelRegion = savedRegion;
                 point.labelVisible = false;
@@ -1595,9 +1689,60 @@ export class AccumulationDataLabel extends AccumulationBase {
 
     private skipOrderCheck: boolean = false;
 
-    // True when the whole label lies inside the chart area and does not run into the legend.
+    private placeOnOwnSide(
+        point: AccPoints, ownAccepted: AccPoints[], dataLabel: AccumulationDataLabelSettingsModel, isLeftSide: boolean,
+        oppositeAccepted: AccPoints[]
+    ): boolean {
+        this.skipOrderCheck = true;
+        try {
+            return this.placeNearestOutsideLabel(point, ownAccepted, dataLabel, isLeftSide, oppositeAccepted);
+        } finally {
+            this.skipOrderCheck = false;
+        }
+    }
+    private flippedApexPoints: AccPoints[] = [];
+
+    // Labels stay below a title that sits in the top margin. A title moved down next to the pie (radius below 80%)
+    // only blocks the labels it overlaps, which is checked separately.
+    private getAreaTop(): number {
+        return this.titleRect && this.titleRect.y - this.areaRect.y < this.titleRect.height ?
+            Math.max(this.areaRect.y, this.titleRect.y + this.titleRect.height + 2) : this.areaRect.y;
+    }
+
+    // Mirrors the vertical placement of the title in AccumulationChart.renderTitle, which moves the title down
+    // next to the pie when the pie radius is below 80%.
+    private getTitleBaseline(lineHeight: number): number {
+        const chart: AccumulationChart = this.accumulation;
+        const base: number = chart.margin.top + lineHeight * 3 / 4;
+        const series: AccumulationSeries = chart.visibleSeries[0];
+        if (chart.subTitle || chart.titleStyle.position !== 'Top' || chart.series[0].type === 'Funnel' ||
+            chart.series[0].type === 'Pyramid' || !chart.accBaseModule) {
+            return base;
+        }
+        const radiusPercent: number = parseInt(chart.series[0].radius, 10);
+        if (radiusPercent >= 80) {
+            return base;
+        }
+        const legendHeight: number = chart.accumulationLegendModule && chart.legendSettings.position === 'Top' ?
+            chart.accumulationLegendModule.legendBounds.height : 0;
+        const explodeValue: number = legendHeight !== 0 ? 0 : chart.explodeDistance / 2;
+        const space: number = chart.series[0].type === 'Pie' && series.dataLabel.position === 'Outside' &&
+            series.dataLabel.connectorStyle.length ?
+            stringToNumber(series.dataLabel.connectorStyle.length, chart.accBaseModule.radius) : 0;
+        const baseline: number = chart.accBaseModule.center.y - chart.accBaseModule.radius - 20 - base - legendHeight -
+            explodeValue - space;
+        return chart.series[0].type === 'Pie' ? Math.max(baseline, chart.initialClipRect.y - legendHeight) : baseline;
+    }
+
+    // True when the whole label lies inside the chart area and does not run into the title or legend.
     private isOutsideRegionInBounds(region: Rect): boolean {
-        if (region.x < this.areaRect.x || region.x + region.width > this.areaRect.x + this.areaRect.width) {
+        const areaTop: number = this.getAreaTop();
+        const areaBottom: number = this.areaRect.y + this.areaRect.height;
+        if (region.x < this.areaRect.x || region.x + region.width > this.areaRect.x + this.areaRect.width ||
+            region.y < areaTop || region.y + region.height > areaBottom) {
+            return false;
+        }
+        if (this.titleRect && isOverlap(region, this.titleRect)) {
             return false;
         }
         const legendModule: AccumulationLegend = this.accumulation.accumulationLegendModule;
@@ -1613,12 +1758,42 @@ export class AccumulationDataLabel extends AccumulationBase {
         isLeftSide: boolean, otherPoints: AccPoints[]
     ): boolean {
         const preferredCenter: number = this.getPreferredLabelCenter(point);
-        const movementLimit: number = Math.max(point.labelRegion.height * 1.25, this.areaRect.height * 0.08);
-        for (let offset: number = 0; offset <= movementLimit; offset += 2) {
-            if (this.setNearestOutsideCandidate(point, acceptedPoints, dataLabel, isLeftSide, preferredCenter - offset, otherPoints)) {
+        const areaTop: number = this.getAreaTop();
+        const areaBottom: number = this.areaRect.y + this.areaRect.height;
+        const labelHalfHeight: number = point.labelRegion.height / 2;
+        const maximumUpwardOffset: number = Math.max(preferredCenter - areaTop - labelHalfHeight, 0);
+        const maximumDownwardOffset: number = Math.max(areaBottom - preferredCenter - labelHalfHeight, 0);
+        // Do not search the complete chart height. At the top/bottom apex that can move a label
+        // several radii away from its slice and create the long vertical connector seen after a
+        // legend toggle or a narrow resize. One pie radius is enough room for collision recovery;
+        // when no position exists in that neighbourhood the label is hidden.
+        const connectorMovementLimit: number = Math.max(point.labelRegion.height * 2, this.getPointRadius(point));
+        const movementLimit: number = Math.min(
+            Math.max(maximumUpwardOffset, maximumDownwardOffset), connectorMovementLimit
+        );
+        const moveStep: number = this.accumulation.visibleSeries[0].points.length > 30 ?
+            Math.max(2, point.labelRegion.height / 2) : 2;
+
+        // First try the nearest vertical slot immediately after the previously accepted label.
+        // Sequential labels are sorted top-to-bottom, so this is normally the first available gap.
+        // The old symmetric scan repeatedly tested positions that were already blocked, eventually
+        // accepting a distant bottom candidate even when a nearby right-side slot was available.
+        if (!this.skipOrderCheck && acceptedPoints.length) {
+            const previous: AccPoints = acceptedPoints[acceptedPoints.length - 1];
+            const nearestCenter: number = previous.labelRegion.y + previous.labelRegion.height + 2 + labelHalfHeight;
+            if (nearestCenter >= areaTop + labelHalfHeight && nearestCenter <= areaBottom - labelHalfHeight &&
+                this.setNearestOutsideCandidate(
+                    point, acceptedPoints, dataLabel, isLeftSide, nearestCenter, otherPoints)) {
                 return true;
             }
-            if (offset > 0 &&
+        }
+
+        for (let offset: number = 0; offset <= movementLimit; offset += moveStep) {
+            if (offset <= maximumUpwardOffset &&
+                this.setNearestOutsideCandidate(point, acceptedPoints, dataLabel, isLeftSide, preferredCenter - offset, otherPoints)) {
+                return true;
+            }
+            if (offset > 0 && offset <= maximumDownwardOffset &&
                 this.setNearestOutsideCandidate(point, acceptedPoints, dataLabel, isLeftSide, preferredCenter + offset, otherPoints)) {
                 return true;
             }
@@ -1631,8 +1806,7 @@ export class AccumulationDataLabel extends AccumulationBase {
         isLeftSide: boolean, centerY: number, otherPoints: AccPoints[]
     ): boolean {
         const connectorGap: number = 10;
-        const areaTop: number = this.titleRect ?
-            Math.max(this.areaRect.y, this.titleRect.y + this.titleRect.height + 2) : this.areaRect.y;
+        const areaTop: number = this.getAreaTop();
         const areaBottom: number = this.areaRect.y + this.areaRect.height;
         const seriesEdge: number = this.getOutsideSeriesEdge(centerY, point, isLeftSide);
         const regionWidth: number = isLeftSide ? seriesEdge - this.areaRect.x :
@@ -1643,24 +1817,48 @@ export class AccumulationDataLabel extends AccumulationBase {
             return false;
         }
         const isWrap: boolean = dataLabel.textWrap === 'Wrap' || dataLabel.textWrap === 'AnyWhere';
-        const labelCollection: string[] = isWrap ? textWrap(
-            point.label, availableWidth, point.argsData.font, this.accumulation.enableRtl,
-            dataLabel.textWrap === 'AnyWhere', dataLabel.textOverflow === 'Clip',
-            this.accumulation.themeStyle.datalabelFont
-        ) : point.labelCollection;
+        let labelCollection: string[];
+        if (isWrap) {
+            labelCollection = textWrap(
+                point.label, availableWidth, point.argsData.font, this.accumulation.enableRtl,
+                dataLabel.textWrap === 'AnyWhere', dataLabel.textOverflow === 'Clip',
+                this.accumulation.themeStyle.datalabelFont
+            );
+        } else if (dataLabel.textOverflow === 'Ellipsis') {
+            labelCollection = [textTrim(
+                availableWidth, point.label, point.argsData.font, this.accumulation.enableRtl,
+                this.accumulation.themeStyle.datalabelFont
+            )];
+        } else if (dataLabel.textOverflow === 'Clip') {
+            labelCollection = [this.clipText(availableWidth, point.label, point.argsData.font)];
+        } else {
+            labelCollection = point.labelCollection;
+        }
+        const hasDisplayText: boolean = labelCollection.some(
+            (text: string) => !!text && text !== '...'
+        );
+        if (!hasDisplayText) {
+            return false;
+        }
+        const margin: number = this.getPointMargin(point);
         const textSize: Size = this.getTextSize(labelCollection, dataLabel, point.argsData.font);
+        const candidateTextWidth: number = Math.min(availableWidth, Math.max(textSize.width, 1));
+        const candidateWidth: number = candidateTextWidth + (margin * 2);
         const labelRegion: Rect = new Rect(
-            isLeftSide ? seriesEdge - connectorGap - textSize.width - (this.getPointMargin(point) * 2) : seriesEdge + connectorGap,
-            centerY - (textSize.height + (this.getPointMargin(point) * 2)) / 2,
-            textSize.width + (this.getPointMargin(point) * 2), textSize.height + (this.getPointMargin(point) * 2)
+            isLeftSide ? seriesEdge - connectorGap - candidateWidth : seriesEdge + connectorGap,
+            centerY - (textSize.height + (margin * 2)) / 2,
+            candidateWidth, textSize.height + (margin * 2)
         );
         if (labelRegion.y < areaTop || labelRegion.y + labelRegion.height > areaBottom ||
+            (this.titleRect && isOverlap(labelRegion, this.titleRect)) ||
             labelRegion.x < this.areaRect.x || labelRegion.x + labelRegion.width > this.areaRect.x + this.areaRect.width ||
+            this.isRegionInsidePie(labelRegion, point) ||
             this.isOutsideLabelOverlapping(labelRegion, acceptedPoints) ||
             this.isOutsideConnectorOverlapping(point, labelRegion, isLeftSide, acceptedPoints) ||
             this.isOutsideLabelOverlapping(labelRegion, otherPoints) ||
             this.isOutsideConnectorOverlapping(point, labelRegion, isLeftSide, otherPoints) ||
             !this.isOutsideLabelOrderValid(labelRegion, acceptedPoints) ||
+            !this.isOutsideConnectorInBounds(point, labelRegion, isLeftSide, dataLabel) ||
             this.isConnectorPassingThroughSeries(point, labelRegion, isLeftSide)) {
             return false;
         }
@@ -1711,6 +1909,75 @@ export class AccumulationDataLabel extends AccumulationBase {
         ];
     }
 
+    // Reject a connector when any endpoint leaves the post-layout plot area, when a segment crosses
+    // the title/legend reservation, or when collision shifting would make the connector abnormally long.
+    private isOutsideConnectorInBounds(
+        point: AccPoints, labelRegion: Rect, isLeftSide: boolean,
+        dataLabel: AccumulationDataLabelSettingsModel
+    ): boolean {
+        const line: ChartLocation[] = this.getOutsideConnectorLine(point, labelRegion, isLeftSide);
+        const areaTop: number = this.getAreaTop();
+        const areaRight: number = this.areaRect.x + this.areaRect.width;
+        const areaBottom: number = this.areaRect.y + this.areaRect.height;
+        const connectorLength: number = stringToNumber(
+            dataLabel.connectorStyle.length || '4%', Math.min(this.areaRect.width, this.areaRect.height) / 2
+        );
+        const maximumLength: number = this.getPointRadius(point) + Math.max(connectorLength, 0) + labelRegion.height;
+        let actualLength: number = 0;
+        for (let i: number = 0; i < line.length; i++) {
+            if (line[i as number].x < this.areaRect.x || line[i as number].x > areaRight ||
+                line[i as number].y < areaTop || line[i as number].y > areaBottom) {
+                return false;
+            }
+            if (i > 0) {
+                actualLength += Math.sqrt(
+                    Math.pow(line[i as number].x - line[i - 1].x, 2) +
+                    Math.pow(line[i as number].y - line[i - 1].y, 2)
+                );
+            }
+        }
+        if (actualLength > maximumLength) {
+            return false;
+        }
+        const reservedBounds: Rect[] = [];
+        if (this.titleRect) {
+            reservedBounds.push(this.titleRect);
+        }
+        const legendModule: AccumulationLegend = this.accumulation.accumulationLegendModule;
+        if (legendModule && this.accumulation.legendSettings.visible && legendModule.legendBounds &&
+            legendModule.legendBounds.width > 0 && legendModule.legendBounds.height > 0) {
+            reservedBounds.push(legendModule.legendBounds);
+        }
+        for (let i: number = 0; i < reservedBounds.length; i++) {
+            const bounds: Rect = reservedBounds[i as number];
+            for (let j: number = 0; j < line.length - 1; j++) {
+                const start: ChartLocation = line[j as number];
+                const end: ChartLocation = line[j + 1];
+                const startsInside: boolean = start.x >= bounds.x && start.x <= bounds.x + bounds.width &&
+                    start.y >= bounds.y && start.y <= bounds.y + bounds.height;
+                const endsInside: boolean = end.x >= bounds.x && end.x <= bounds.x + bounds.width &&
+                    end.y >= bounds.y && end.y <= bounds.y + bounds.height;
+                if (startsInside || endsInside || this.isLineRectangleIntersect(start, end, bounds)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    // Reserve the short visual gap between a connector endpoint and its label. Without this corridor,
+    // another connector can pass through that gap without technically intersecting the label rectangle
+    // or connector segment, which makes the connector appear attached to the wrong label.
+    private getOutsideLabelConnectorCorridor(labelRegion: Rect, isLeftSide: boolean): Rect {
+        const corridorWidth: number = 12;
+        return new Rect(
+            isLeftSide ? labelRegion.x + labelRegion.width : labelRegion.x - corridorWidth,
+            labelRegion.y,
+            corridorWidth,
+            labelRegion.height
+        );
+    }
+
     // The connector must reach its own label before touching, crossing or passing the start segment of another connector.
     private isOutsideConnectorOverlapping(
         point: AccPoints, labelRegion: Rect, isLeftSide: boolean, acceptedPoints: AccPoints[]
@@ -1719,10 +1986,19 @@ export class AccumulationDataLabel extends AccumulationBase {
         const current: ChartLocation[] = this.getOutsideConnectorLine(point, labelRegion, isLeftSide);
         for (let i: number = 0; i < acceptedPoints.length; i++) {
             const accepted: AccPoints = acceptedPoints[i as number];
+            const acceptedIsLeftSide: boolean =
+                accepted.labelRegion.x + (accepted.labelRegion.width / 2) < this.center.x;
             const other: ChartLocation[] = this.getOutsideConnectorLine(
-                accepted, accepted.labelRegion, accepted.labelRegion.x + (accepted.labelRegion.width / 2) < this.center.x);
+                accepted, accepted.labelRegion, acceptedIsLeftSide);
+            const acceptedCorridor: Rect = this.getOutsideLabelConnectorCorridor(
+                accepted.labelRegion, acceptedIsLeftSide);
+            const currentCorridor: Rect = this.getOutsideLabelConnectorCorridor(labelRegion, isLeftSide);
             if (this.isLineRectangleIntersect(current[0], current[1], accepted.labelRegion) ||
-                this.isLineRectangleIntersect(other[0], other[1], labelRegion)) {
+                this.isLineRectangleIntersect(current[0], current[1], acceptedCorridor) ||
+                this.isLineRectangleIntersect(current[1], current[2], acceptedCorridor) ||
+                this.isLineRectangleIntersect(other[0], other[1], labelRegion) ||
+                this.isLineRectangleIntersect(other[0], other[1], currentCorridor) ||
+                this.isLineRectangleIntersect(other[1], other[2], currentCorridor)) {
                 return true;
             }
             for (let a: number = 0; a < 2; a++) {
@@ -2097,3 +2373,4 @@ export class AccumulationDataLabel extends AccumulationBase {
         return increasedLocation;
     }
 }
+

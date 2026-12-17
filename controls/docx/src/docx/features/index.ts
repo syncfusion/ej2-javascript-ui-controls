@@ -22,7 +22,7 @@ export * from './html-to-docio/index';
 export * from './html-parser/index';
 export * from './images/index';
 export * from './mail-merge/index';
-export * from './notes/index';
+export { Footnote, Footnotes, Endnotes, FootnoteType, FootEndnoteNumberFormat, FootnoteRestartIndex, EndnoteRestartIndex, FootnotePosition, EndnotePosition, NoteMarkOptions } from './notes/index';
 export * from './numbering/index';
 export * from './math/index';
 export * from './ole-object/index';

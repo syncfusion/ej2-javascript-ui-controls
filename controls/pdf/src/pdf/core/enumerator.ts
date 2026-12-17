@@ -2385,74 +2385,6 @@ export enum _FontDescriptorFlag {
     forceBold = 0x40000
 }
 /**
- * Enum for TrueType 'cmap' table format types.
- *
- * @private
- */
-export enum _TrueTypeCmapFormat {
-    apple = 0,
-    microsoft = 4,
-    trimmed = 6
-}
-/**
- * Enum for TrueType 'cmap' encoding types.
- *
- * @private
- */
-export enum _TrueTypeCmapEncoding {
-    unknown = 0,
-    symbol = 1,
-    unicode = 2,
-    macintosh = 3
-}
-/**
- * Enum for TrueType platform identifiers.
- *
- * @private
- */
-export enum _TrueTypePlatformID {
-    appleUnicode = 0,
-    macintosh = 1,
-    iSO = 2,
-    microsoft = 3
-}
-/**
- * Enum for TrueType Microsoft encoding identifiers.
- *
- * @private
- */
-export enum _TrueTypeMicrosoftEncodingID {
-    undefined = 0,
-    unicode = 1
-}
-/**
- * Enum for TrueType Macintosh encoding identifiers.
- *
- * @private
- */
-export enum _TrueTypeMacintoshEncodingID {
-    roman = 0,
-    japanese = 1,
-    chinese = 2
-}
-/**
- * Enum for TrueType composite glyph flags.
- *
- * @private
- */
-export enum _TrueTypeCompositeGlyphFlag {
-    Arg1And2AreWords = 0x0001,
-    ArgsAreXyValues = 0x0002,
-    RoundXyToGrid = 0x0004,
-    WeHaveScale = 0x0008,
-    Reserved = 0x0010,
-    MoreComponents = 0x0020,
-    WeHaveAnXyScale = 0x0040,
-    WeHaveTwoByTwo = 0x0080,
-    WeHaveInstructions = 0x0100,
-    UseMyMetrics = 0x0200,
-}
-/**
  * Enum for supported raster/vector image formats.
  *
  * @private
@@ -2466,10 +2398,6 @@ export enum _ImageFormat {
      * Specifies the type of `bmp`.
      */
     bmp,
-    /**
-     * Specifies the type of `emf`.
-     */
-    emf,
     /**
      * Specifies the type of `gif`.
      */
@@ -2489,7 +2417,15 @@ export enum _ImageFormat {
     /**
      * Specifies the type of `icon`.
      */
-    icon
+    icon,
+    /**
+     * Specifies the type of `tiff`.
+     */
+    tiff,
+    /**
+     * Specifies the type of `exif`.
+     */
+    exif
 }
 /**
  * Enum for supported raster/vector image formats.
@@ -2756,6 +2692,41 @@ export enum PdfEncryptionType {
      * Specifies AES-256 encryption with Revision 6 (PDF 2.0)
      */
     aesBit256Rev6,
+}
+/**
+ * Public enum to define the PDF encryption options.
+ *
+ * ```typescript
+ * // Create a new PDF document
+ * let document: PdfDocument = new PdfDocument();
+ * // Apply security settings
+ * document.setSecurity({
+ *     encryptionType: PdfEncryptionType.aesBit128,
+ *     encryptionOptions: PdfEncryptionOptions.EncryptAllExceptMetadata,
+ *     userPassword: 'user123'
+ * });
+ * // Save the document
+ * document.save('output.pdf');
+ * // Destroy the document
+ * document.destroy();
+ * ```
+ */
+export enum PdfEncryptionOptions {
+    /**
+     * Encrypts all content in the PDF document except the document metadata.
+     * @remarks Supported only for AES encryption algorithms.
+     */
+    EncryptAll,
+    /**
+     * Encrypts all content in the PDF document except metadata.
+     */
+    EncryptAllExceptMetadata,
+    /**
+     * Encrypts only the attachment files in the PDF document.
+     *
+     * @remarks User password is required when using this option. Supported only for AES encryption algorithms.
+     */
+    EncryptAttachmentsOnly
 }
 /**
  * Public enum to define revocation validation mode for Long-Term Validation.
@@ -4986,7 +4957,9 @@ export enum _OtfScriptTag {
     /** Thai script tag. */
     thai = 'thai',
     /** Khmer script tag. */
-    khmer = 'khmr'
+    khmer = 'khmr',
+    /** Sinhala script tag. */
+    sinhala = 'sinh'
 }
 /**
  * Extended script classification used by detection; maps to `_OtfScriptTag`.
@@ -5021,5 +4994,7 @@ export enum _OtfScript {
     /** Thai script. */
     thai = 12,
     /** Khmer script. */
-    khmer = 13
+    khmer = 13,
+    /** Sinhala script. */
+    sinhala = 14
 }

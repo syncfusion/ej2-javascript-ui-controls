@@ -14,10 +14,11 @@
  *
  * @packageDocumentation
  */
-import { emuToPoint, pointToEmus, pointToCoordinateEmus, emus, Emus } from '../document/length';
+import { emuToPoint, pointToCoordinateEmus, emus, Emus, pointToEmus } from '../document/length';
 import { isWml, wmlElement } from '../document/wml';
+import { SVG_BLIP_EXTENSION_URI, SVG_NAMESPACE } from './image-sniff';
 import { OpenXmlAttribute, OpenXmlChild, OpenXmlElement } from '../../core/xml/index';
-import { HorizontalAlignment, HorizontalOrigin, PicturePlacement, TextWrappingStyle, VerticalAlignment, VerticalOrigin, isHorizontalAlignment, isHorizontalOrigin, isTextWrappingStyle, isVerticalAlignment, isVerticalOrigin, HorizontalAlignment as HorizontalAlignmentType, HorizontalOrigin as HorizontalOriginType, PicturePlacement as PicturePlacementType, TextWrappingStyle as TextWrappingStyleType, VerticalAlignment as VerticalAlignmentType, VerticalOrigin as VerticalOriginType } from './layout-types';
+import { HorizontalAlignment, HorizontalOrigin, PicturePlacement, TextWrappingStyle, TextWrappingType, isTextWrappingTypeWire, VerticalAlignment, VerticalOrigin, isHorizontalAlignment, isHorizontalOrigin, isTextWrappingStyle, isVerticalAlignment, isVerticalOrigin, HorizontalAlignment as HorizontalAlignmentType, HorizontalOrigin as HorizontalOriginType, PicturePlacement as PicturePlacementType, TextWrappingStyle as TextWrappingStyleType, VerticalAlignment as VerticalAlignmentType, VerticalOrigin as VerticalOriginType } from './layout-types';
 const WP_NS: string = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
 const A_NS: string = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const PIC_NS: string = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
@@ -26,9 +27,82 @@ const R_NS: string = 'http://schemas.openxmlformats.org/officeDocument/2006/rela
 const ROTATION_UNITS_PER_DEGREE: number = 60000;
 const PICTURE_GRAPHIC_DATA_URI: string = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
 /**
+ * Picture crop in percent of the source image (`a:srcRect`, wire unit is thousandths of a percent).
+ *
+ * @private
+ */
+export interface PictureCrop {
+    /** Percent cropped from the top edge. */
+    top: number;
+    /** Percent cropped from the bottom edge. */
+    bottom: number;
+    /** Percent cropped from the left edge. */
+    left: number;
+    /** Percent cropped from the right edge. */
+    right: number;
+}
+/**
+ * Anchor wrapping/placement properties that live on `wp:anchor` attributes,
+ * `wrapSquare|wrapTight|wrapThrough/@wrapText` and `a:srcRect`.
+ *
+ * Defaults mirror the .NET WPicture field defaults (distance 0/0/9/9 pt, wrap both sides,
+ * layoutInCell and allowOverlap true, behind-text false).
+ *
+ * @private
+ */
+export interface PictureLayoutProps {
+    wrapText: TextWrappingType;
+    distanceFromTop: number;
+    distanceFromBottom: number;
+    distanceFromLeft: number;
+    distanceFromRight: number;
+    behindDocument: boolean;
+    allowOverlap: boolean;
+    layoutInCell: boolean;
+    zOrder: number;
+    crop: PictureCrop;
+}
+/** Largest wrap distance (points) accepted by .NET `WPicture.DistanceFrom*`; larger or negative reads as 0. */
+export const MAX_PICTURE_DISTANCE_PT: number = 1584;
+/** Largest `wp:anchor/@relativeHeight` (xsd:unsignedInt). */
+export const MAX_PICTURE_Z_ORDER: number = 4294967295;
+/** Default `relativeHeight` written for new anchors. */
+export const DEFAULT_PICTURE_Z_ORDER: number = 251658240;
+/**
+ * @returns {PictureLayoutProps} Fresh defaults.
+ * @private
+ */
+export function defaultPictureLayoutProps(): PictureLayoutProps {
+    return {
+        wrapText: TextWrappingType.Both,
+        distanceFromTop: 0,
+        distanceFromBottom: 0,
+        distanceFromLeft: 9,
+        distanceFromRight: 9,
+        behindDocument: false,
+        allowOverlap: true,
+        layoutInCell: true,
+        zOrder: DEFAULT_PICTURE_Z_ORDER,
+        crop: { top: 0, bottom: 0, left: 0, right: 0 }
+    };
+}
+/**
+ * @param {PictureLayoutProps} source - Source.
+ * @returns {PictureLayoutProps} Deep copy.
+ * @private
+ */
+export function clonePictureLayoutProps(source: PictureLayoutProps): PictureLayoutProps {
+    return { ...source, crop: { ...source.crop } };
+}
+/**
  * @private
  * Decoded picture host state. */
 export interface PictureHostState {
+    readonly layoutProps: PictureLayoutProps;
+    /** Relationship id of the linked image (`a:blip/@r:link`), when present. */
+    readonly linkRelationshipId?: string | undefined;
+    /** `wp:docPr/@hidden` is set (the picture is not visible). */
+    readonly hidden?: boolean | undefined;
     readonly placement: PicturePlacementType;
     readonly wrapping: TextWrappingStyleType;
     readonly widthEmu: Emus;
@@ -53,13 +127,22 @@ export interface PictureHostState {
      * `wp:docPr` / `pic:cNvPr`), when present.
      */
     readonly hyperlinkRelationshipId: string | undefined;
+    /** Relationship id of the SVG part (`asvg:svgBlip/@r:embed`), when present. */
+    readonly svgRelationshipId?: string | undefined;
     /** Original drawing element for residual preservation on dirty rebuild. */
-    readonly preservedHost: OpenXmlElement;
+    readonly preservedHost: OpenXmlElement | undefined;
 }
 /**
+ * Encode input for picture host serialization.
+ *
  * @private
- * Encode input for picture host serialization. */
+ */
 export interface EncodePictureHostInput {
+    readonly layoutProps: PictureLayoutProps;
+    /** Relationship id of the linked image (`a:blip/@r:link`), when present. */
+    readonly linkRelationshipId?: string | undefined;
+    /** `wp:docPr/@hidden` is set (the picture is not visible). */
+    readonly hidden?: boolean | undefined;
     readonly placement: PicturePlacementType;
     readonly wrapping: TextWrappingStyleType;
     readonly widthEmu: Emus;
@@ -90,6 +173,8 @@ export interface EncodePictureHostInput {
      * `a:hlinkClick/@r:id` under `wp:docPr` and `pic:cNvPr`.
      */
     readonly hyperlinkRelationshipId: string | undefined;
+    /** Relationship id emitted as `asvg:svgBlip/@r:embed` inside the blip extension list. */
+    readonly svgRelationshipId?: string | undefined;
 }
 function elementChildren(el: OpenXmlElement): ReadonlyArray<OpenXmlElement> {
     return el.children.filter((c: OpenXmlChild): c is OpenXmlElement => c.kind === 'element');
@@ -191,13 +276,15 @@ function parseDocPr(host: OpenXmlElement): {
     title: string | undefined;
     description: string | undefined;
     id: number;
+    hidden: boolean;
     hyperlinkRelationshipId: string | undefined;
 } {
     let ts334: any;
     const docPr: OpenXmlElement = findFirstElement(host, WP_NS, 'docPr');
     if (docPr === undefined) {
-        return { name: 'Picture', title: undefined, description: undefined, id: 1, hyperlinkRelationshipId: undefined };
+        return { name: 'Picture', title: undefined, description: undefined, id: 1, hidden: false, hyperlinkRelationshipId: undefined };
     }
+    const hiddenRaw: string = attributeValue(docPr, '', 'hidden');
     const idRaw: string = attributeValue(docPr, '', 'id');
     const id: number = idRaw !== undefined && /^\d+$/.test(idRaw) ? Number.parseInt(idRaw, 10) : 1;
     return {
@@ -205,6 +292,7 @@ function parseDocPr(host: OpenXmlElement): {
         title: attributeValue(docPr, '', 'title'),
         description: attributeValue(docPr, '', 'descr'),
         id,
+        hidden: hiddenRaw === '1' || hiddenRaw === 'true' || hiddenRaw === 'on',
         hyperlinkRelationshipId: parseHlinkClickRelId(docPr)
     };
 }
@@ -243,6 +331,69 @@ function parseAlignChild(parent: OpenXmlElement | undefined, axis: 'h' | 'v'): H
     }
     return isVerticalAlignment(raw) ? raw : undefined;
 }
+// .NET DocxParser.GetPointValue for EMU text: emu / 12700 rounded to 2 decimals.
+function parseDistancePoints(raw: string | undefined): number | undefined {
+    if (raw === undefined || !/^-?\d+$/.test(raw.trim())) {
+        return undefined;
+    }
+    const pt: number = Math.round(emuToPoint(Number.parseInt(raw.trim(), 10)) * 100) / 100;
+    // WPicture.DistanceFrom* getters read 0 for <0 or >1584.
+    return pt < 0 || pt > MAX_PICTURE_DISTANCE_PT ? 0 : pt;
+}
+function parseAnchorLayout(anchor: OpenXmlElement | undefined, host: OpenXmlElement): PictureLayoutProps {
+    const props: PictureLayoutProps = defaultPictureLayoutProps();
+    if (anchor !== undefined && anchor.attributes.length > 0) {
+        props.behindDocument = parseOnOff(attributeValue(anchor, '', 'behindDoc'));
+        props.layoutInCell = parseOnOff(attributeValue(anchor, '', 'layoutInCell'));
+        const zRaw: string | undefined = attributeValue(anchor, '', 'relativeHeight');
+        props.zOrder = zRaw !== undefined && /^\d+$/.test(zRaw.trim()) && Number(zRaw) <= MAX_PICTURE_Z_ORDER
+            ? Number.parseInt(zRaw.trim(), 10)
+            : 0;
+        const t: number | undefined = parseDistancePoints(attributeValue(anchor, '', 'distT'));
+        const b: number | undefined = parseDistancePoints(attributeValue(anchor, '', 'distB'));
+        const l: number | undefined = parseDistancePoints(attributeValue(anchor, '', 'distL'));
+        const r: number | undefined = parseDistancePoints(attributeValue(anchor, '', 'distR'));
+        if (t !== undefined) { props.distanceFromTop = t; }
+        if (b !== undefined) { props.distanceFromBottom = b; }
+        if (l !== undefined) { props.distanceFromLeft = l; }
+        if (r !== undefined) { props.distanceFromRight = r; }
+        const overlap: string | undefined = attributeValue(anchor, '', 'allowOverlap');
+        if (overlap !== undefined && overlap.length > 0) {
+            props.allowOverlap = parseOnOff(overlap);
+        }
+    }
+    if (anchor !== undefined) {
+        const wrapEl: OpenXmlElement | undefined = ['wrapSquare', 'wrapTight', 'wrapThrough']
+            .map((n: string) => findFirstElement(host, WP_NS, n))
+            .find((e: OpenXmlElement | undefined) => e !== undefined);
+        const wt: string | undefined = wrapEl !== undefined ? attributeValue(wrapEl, '', 'wrapText') : undefined;
+        // Unrecognized wrapText values keep the default (.NET switch default: break).
+        if (wt !== undefined && isTextWrappingTypeWire(wt)) {
+            props.wrapText = wt as TextWrappingType;
+        }
+    }
+    return props;
+}
+function parseCrop(pic: OpenXmlElement): PictureCrop {
+    const crop: PictureCrop = { top: 0, bottom: 0, left: 0, right: 0 };
+    const blipFill: OpenXmlElement | undefined = elementChildren(pic).find((c: OpenXmlElement) => isElement(c, PIC_NS, 'blipFill'));
+    const src: OpenXmlElement | undefined = blipFill !== undefined
+        ? elementChildren(blipFill).find((c: OpenXmlElement) => isElement(c, A_NS, 'srcRect'))
+        : undefined;
+    if (src === undefined) {
+        return crop;
+    }
+    const read: (name: string) => number = (name: string): number => {
+        const raw: string | undefined = attributeValue(src, '', name);
+        // .NET float.TryParse(NumberStyles.Number): invalid values are skipped.
+        return raw !== undefined && /^-?\d*\.?\d+$/.test(raw.trim()) ? Number(raw.trim()) / 1000 : 0;
+    };
+    crop.top = read('t');
+    crop.bottom = read('b');
+    crop.left = read('l');
+    crop.right = read('r');
+    return crop;
+}
 function parseWrapping(host: OpenXmlElement, placement: PicturePlacementType): TextWrappingStyleType {
     if (placement === PicturePlacement.Inline) {
         return TextWrappingStyle.Inline;
@@ -276,12 +427,23 @@ export function decodePictureHost(drawing: OpenXmlElement): PictureHostState | u
     if (!isWml(drawing, 'drawing')) {
         return undefined;
     }
+    // The outermost graphic decides: a group or shape that merely contains a picture (or a picture fill) is not
+    // a picture itself.
+    const outerGraphicData: OpenXmlElement = findFirstElement(drawing, A_NS, 'graphicData');
+    const outerUri: string = outerGraphicData === undefined ? undefined : attributeValue(outerGraphicData, '', 'uri');
+    if (outerUri !== undefined && outerUri !== PIC_NS) {
+        return undefined;
+    }
     const blip: OpenXmlElement = findFirstElement(drawing, A_NS, 'blip');
     if (blip === undefined) {
         return undefined;
     }
-    const embed: string = attributeValue(blip, R_NS, 'embed');
-    if (embed === undefined || embed.length === 0) {
+    const embedRaw: string = attributeValue(blip, R_NS, 'embed');
+    const linkRaw: string = attributeValue(blip, R_NS, 'link');
+    const linkRelationshipId: string | undefined = linkRaw !== undefined && linkRaw.length > 0 ? linkRaw : undefined;
+    // A link-only picture (external image, no embedded media) decodes with an empty embed id.
+    const embed: string = embedRaw !== undefined && embedRaw.length > 0 ? embedRaw : '';
+    if (embed.length === 0 && linkRelationshipId === undefined) {
         return undefined;
     }
     const inline: OpenXmlElement = findFirstElement(drawing, WP_NS, 'inline');
@@ -314,17 +476,19 @@ export function decodePictureHost(drawing: OpenXmlElement): PictureHostState | u
     const vOriginRaw: string = positionV !== undefined ? attributeValue(positionV, '', 'relativeFrom') : undefined;
     const pic: OpenXmlElement = ((ts335 = findFirstElement(drawing, PIC_NS, 'pic')), ts335 != null ? ts335 : drawing);
     const xfrm: { rotation: number; flipHorizontal: boolean; flipVertical: boolean; } = parseXfrm(pic);
-    const docPr: { name: string; title: string; description: string; id: number; hyperlinkRelationshipId: string; } = parseDocPr(host);
+    const docPr: ReturnType<typeof parseDocPr> = parseDocPr(host);
     const cNvPr: OpenXmlElement = findFirstElement(pic, PIC_NS, 'cNvPr');
     const hyperlinkRelationshipId: string = docPr.hyperlinkRelationshipId != null
         ? docPr.hyperlinkRelationshipId
         : parseHlinkClickRelId(cNvPr);
     return {
+        layoutProps: { ...parseAnchorLayout(anchor, host), crop: parseCrop(pic) },
         placement,
         wrapping: parseWrapping(host, placement),
         widthEmu: emus(Number.parseInt(cxRaw, 10)),
         heightEmu: emus(Number.parseInt(cyRaw, 10)),
         relationshipId: embed,
+        linkRelationshipId,
         name: docPr.name,
         title: docPr.title,
         description: docPr.description,
@@ -339,9 +503,42 @@ export function decodePictureHost(drawing: OpenXmlElement): PictureHostState | u
         horizontalAlignment: parseAlignChild(positionH, 'h') as HorizontalAlignmentType | undefined,
         verticalAlignment: parseAlignChild(positionV, 'v') as VerticalAlignmentType | undefined,
         docPrId: docPr.id,
+        hidden: docPr.hidden,
         hyperlinkRelationshipId,
+        svgRelationshipId: parseSvgBlipEmbed(blip),
         preservedHost: drawing
     };
+}
+function parseSvgBlipEmbed(blip: OpenXmlElement): string | undefined {
+    const svgBlip: OpenXmlElement = findFirstElement(blip, SVG_NAMESPACE, 'svgBlip');
+    if (svgBlip === undefined) {
+        return undefined;
+    }
+    const embed: string = attributeValue(svgBlip, R_NS, 'embed');
+    return embed !== undefined && embed.length > 0 ? embed : undefined;
+}
+function buildBlip(input: EncodePictureHostInput): OpenXmlElement {
+    const children: OpenXmlElement[] = [];
+    if (input.svgRelationshipId !== undefined && input.svgRelationshipId.length > 0) {
+        children.push(xmlElement(A_NS, 'a', 'extLst', {
+            children: [xmlElement(A_NS, 'a', 'ext', {
+                attributes: [attr('uri', SVG_BLIP_EXTENSION_URI)],
+                children: [xmlElement(SVG_NAMESPACE, 'asvg', 'svgBlip', {
+                    attributes: [blipEmbedAttribute(input.svgRelationshipId)],
+                    namespaceDeclarations: [{ prefix: 'asvg', namespaceUri: SVG_NAMESPACE }]
+                })]
+            })]
+        }));
+    }
+    const blipAttributes: OpenXmlAttribute[] = [];
+    // .NET writes r:embed when the picture has an image record reference or no external link.
+    if (input.relationshipId.length > 0) {
+        blipAttributes.push(blipEmbedAttribute(input.relationshipId));
+    }
+    if (input.linkRelationshipId !== undefined && input.linkRelationshipId.length > 0) {
+        blipAttributes.push(attr('link', input.linkRelationshipId, R_NS, 'r'));
+    }
+    return xmlElement(A_NS, 'a', 'blip', { attributes: blipAttributes, children });
 }
 function buildHlinkClick(relationshipId: string): OpenXmlElement {
     return xmlElement(A_NS, 'a', 'hlinkClick', {
@@ -360,6 +557,9 @@ function buildDocPr(input: EncodePictureHostInput): OpenXmlElement {
     }
     if (input.title !== undefined && input.title.length > 0) {
         attributes.push(attr('title', input.title));
+    }
+    if (input.hidden === true) {
+        attributes.push(attr('hidden', '1'));
     }
     const children: OpenXmlChild[] = [];
     if (input.hyperlinkRelationshipId !== undefined && input.hyperlinkRelationshipId.length > 0) {
@@ -395,14 +595,29 @@ function buildPic(input: EncodePictureHostInput): OpenXmlElement {
     if (input.flipVertical) {
         xfrmAttrs.push(attr('flipV', '1'));
     }
+    const crop: PictureCrop = input.layoutProps.crop;
+    const cropAttrs: OpenXmlAttribute[] = [];
+    for (const [name, value] of [['l', crop.left], ['t', crop.top], ['r', crop.right], ['b', crop.bottom]] as ReadonlyArray<[string, number]>) {
+        // .NET writes an offset only when non-zero: Math.Round(percent * 1000).
+        if (value !== 0) {
+            cropAttrs.push(attr(name, String(Math.round(value * 1000))));
+        }
+    }
     const blipFill: OpenXmlElement = xmlElement(PIC_NS, 'pic', 'blipFill', {
         children: [
-            xmlElement(A_NS, 'a', 'blip', { attributes: [blipEmbedAttribute(input.relationshipId)] }),
+            buildBlip(input),
+            ...(cropAttrs.length > 0 ? [xmlElement(A_NS, 'a', 'srcRect', { attributes: cropAttrs })] : []),
             xmlElement(A_NS, 'a', 'stretch', {
                 children: [xmlElement(A_NS, 'a', 'fillRect')]
             })
         ]
     });
+    // Everything in the loaded `pic:spPr` after the geometry (fill, `a:ln`, effects, `extLst`) is the picture's own outline and
+    // formatting; only the transform and preset geometry are regenerated from the modeled state.
+    const preservedPic: OpenXmlElement = input.preservedHost !== undefined ? findFirstElement(input.preservedHost, PIC_NS, 'pic') : undefined;
+    const preservedSpPr: OpenXmlElement = preservedPic === undefined ? undefined : elementChildren(preservedPic).find((c: OpenXmlElement) => isElement(c, PIC_NS, 'spPr'));
+    const keptShapeProperties: OpenXmlElement[] = preservedSpPr === undefined ? [] : elementChildren(preservedSpPr).filter(
+        (c: OpenXmlElement) => !isElement(c, A_NS, 'xfrm') && !isElement(c, A_NS, 'prstGeom') && !isElement(c, A_NS, 'custGeom'));
     const spPr: OpenXmlElement = xmlElement(PIC_NS, 'pic', 'spPr', {
         children: [
             xmlElement(A_NS, 'a', 'xfrm', {
@@ -419,7 +634,8 @@ function buildPic(input: EncodePictureHostInput): OpenXmlElement {
             xmlElement(A_NS, 'a', 'prstGeom', {
                 attributes: [attr('prst', 'rect')],
                 children: [xmlElement(A_NS, 'a', 'avLst')]
-            })
+            }),
+            ...keptShapeProperties
         ]
     });
     return xmlElement(PIC_NS, 'pic', 'pic', {
@@ -543,6 +759,15 @@ function buildWrapElement(wrapping: TextWrappingStyleType, residualWrap: OpenXml
         return xmlElement(WP_NS, 'wp', 'wrapNone');
     }
 }
+function applyWrapText(wrap: OpenXmlElement, wrapText: TextWrappingType): OpenXmlElement {
+    if (wrap.localName !== 'wrapSquare' && wrap.localName !== 'wrapTight' && wrap.localName !== 'wrapThrough') {
+        return wrap;
+    }
+    // Unknown is model-only and never written; fall back to the .NET default.
+    const token: string = isTextWrappingTypeWire(wrapText) ? wrapText : TextWrappingType.Both;
+    const others: OpenXmlAttribute[] = wrap.attributes.filter((a: OpenXmlAttribute) => !(a.namespaceUri === '' && a.localName === 'wrapText'));
+    return { ...wrap, attributes: [attr('wrapText', token), ...others] };
+}
 function findResidualWrap(anchor: OpenXmlElement | undefined): OpenXmlElement | undefined {
     if (anchor === undefined) {
         return undefined;
@@ -615,32 +840,26 @@ function buildAnchoredHost(input: EncodePictureHostInput): OpenXmlElement {
     const preservedAnchor: OpenXmlElement = input.preservedHost !== undefined
         ? findFirstElement(input.preservedHost, WP_NS, 'anchor')
         : undefined;
-    const defaultAttrs: OpenXmlAttribute[] = [
-        attr('distT', '0'),
-        attr('distB', '0'),
-        attr('distL', '114300'),
-        attr('distR', '114300'),
-        attr('simplePos', '0'),
-        attr('relativeHeight', '251658240'),
-        attr('behindDoc', '0'),
-        attr('locked', '0'),
-        attr('layoutInCell', '1'),
-        attr('allowOverlap', '1')
+    const lp: PictureLayoutProps = input.layoutProps;
+    const preservedPassThrough: OpenXmlAttribute[] = copyElementAttrs(preservedAnchor, ['simplePos', 'locked', 'hidden']);
+    const passThrough: (name: string, fallback: string) => OpenXmlAttribute = (name: string, fallback: string): OpenXmlAttribute =>
+        preservedPassThrough.find((a: OpenXmlAttribute) => a.localName === name) || attr(name, fallback);
+    const attrs: OpenXmlAttribute[] = [
+        attr('distT', String(pointToCoordinateEmus(lp.distanceFromTop))),
+        attr('distB', String(pointToCoordinateEmus(lp.distanceFromBottom))),
+        attr('distL', String(pointToCoordinateEmus(lp.distanceFromLeft))),
+        attr('distR', String(pointToCoordinateEmus(lp.distanceFromRight))),
+        passThrough('simplePos', '0'),
+        attr('relativeHeight', String(lp.zOrder)),
+        attr('behindDoc', lp.behindDocument ? '1' : '0'),
+        passThrough('locked', '0'),
+        attr('layoutInCell', lp.layoutInCell ? '1' : '0'),
+        attr('allowOverlap', lp.allowOverlap ? '1' : '0')
     ];
-    const preservedAttrs: OpenXmlAttribute[] = copyElementAttrs(preservedAnchor, [
-        'distT',
-        'distB',
-        'distL',
-        'distR',
-        'simplePos',
-        'relativeHeight',
-        'behindDoc',
-        'locked',
-        'layoutInCell',
-        'allowOverlap',
-        'hidden'
-    ]);
-    const attrs: OpenXmlAttribute[] = preservedAttrs.length > 0 ? preservedAttrs : defaultAttrs;
+    const hiddenAttr: OpenXmlAttribute | undefined = preservedPassThrough.find((a: OpenXmlAttribute) => a.localName === 'hidden');
+    if (hiddenAttr !== undefined) {
+        attrs.push(hiddenAttr);
+    }
     const residualWrap: OpenXmlElement = findResidualWrap(preservedAnchor);
     const residualEffect: OpenXmlElement =
         ((ts337 = findResidualEffectExtent(preservedAnchor)), ts337 != null ? ts337 : buildEffectExtent());
@@ -658,7 +877,9 @@ function buildAnchoredHost(input: EncodePictureHostInput): OpenXmlElement {
         });
         positionH = buildPositionH(input);
         positionV = buildPositionV(input);
-        wrap = buildWrapElement(input.wrapping === TextWrappingStyle.Inline ? TextWrappingStyle.None : input.wrapping, residualWrap);
+        const modeledWrapping: TextWrappingStyleType =
+            input.wrapping === TextWrappingStyle.Inline ? TextWrappingStyle.None : input.wrapping;
+        wrap = applyWrapText(buildWrapElement(modeledWrapping, residualWrap), lp.wrapText);
     }
     else {
         const ph: OpenXmlElement = elementChildren(preservedAnchor).find((c: OpenXmlElement) => isElement(c, WP_NS, 'positionH'));
@@ -678,7 +899,7 @@ function buildAnchoredHost(input: EncodePictureHostInput): OpenXmlElement {
                 xmlElement(WP_NS, 'wp', 'posOffset', { children: [{ kind: 'text', value: '0' }] })
             ]
         });
-        wrap = residualWrap != null ? residualWrap : xmlElement(WP_NS, 'wp', 'wrapNone');
+        wrap = applyWrapText(residualWrap != null ? residualWrap : xmlElement(WP_NS, 'wp', 'wrapNone'), lp.wrapText);
     }
     return xmlElement(WP_NS, 'wp', 'anchor', {
         namespaceDeclarations: [
@@ -711,7 +932,8 @@ function buildAnchoredHost(input: EncodePictureHostInput): OpenXmlElement {
  * @private
  */
 export function encodePictureHost(input: EncodePictureHostInput): OpenXmlElement {
-    if (input.relationshipId.length === 0) {
+    const hasLink: boolean = input.linkRelationshipId !== undefined && input.linkRelationshipId.length > 0;
+    if (input.relationshipId.length === 0 && !hasLink) {
         throw new Error('encodePictureHost: relationship id is not materialized');
     }
     const host: OpenXmlElement = input.placement === PicturePlacement.Anchored ||
@@ -735,4 +957,158 @@ export function encodePictureHost(input: EncodePictureHostInput): OpenXmlElement
  */
 export function wrappingRequiresAnchor(wrapping: TextWrappingStyleType): boolean {
     return wrapping !== TextWrappingStyle.Inline;
+}
+
+const VML_NS: string = 'urn:schemas-microsoft-com:vml';
+const OFFICE_NS: string = 'urn:schemas-microsoft-com:office:office';
+const W10_NS: string = 'urn:schemas-microsoft-com:office:word';
+const POINTS_PER_UNIT: { [unit: string]: number } = { pt: 1, in: 72, cm: 72 / 2.54, mm: 72 / 25.4, px: 0.75 };
+const VML_HORIZONTAL_ORIGINS: { [key: string]: HorizontalOriginType } = {
+    margin: HorizontalOrigin.Margin,
+    page: HorizontalOrigin.Page,
+    text: HorizontalOrigin.Column,
+    char: HorizontalOrigin.Character
+};
+const VML_VERTICAL_ORIGINS: { [key: string]: VerticalOriginType } = {
+    margin: VerticalOrigin.Margin,
+    page: VerticalOrigin.Page,
+    text: VerticalOrigin.Paragraph,
+    line: VerticalOrigin.Line
+};
+const VML_WRAPPING: { [key: string]: TextWrappingStyleType } = {
+    topAndBottom: TextWrappingStyle.TopAndBottom,
+    square: TextWrappingStyle.Square,
+    tight: TextWrappingStyle.Tight,
+    through: TextWrappingStyle.Through,
+    none: TextWrappingStyle.None
+};
+function hasKey(table: object, key: string): boolean {
+    return Object.prototype.hasOwnProperty.call(table, key);
+}
+function orElse<T>(value: T | undefined, fallback: T): T {
+    return value === undefined ? fallback : value;
+}
+function parseVmlStyle(style: string): Map<string, string> {
+    const map: Map<string, string> = new Map<string, string>();
+    for (const entry of style.split(';')) {
+        const at: number = entry.indexOf(':');
+        if (at > 0) {
+            map.set(entry.slice(0, at).trim().toLowerCase(), entry.slice(at + 1).trim());
+        }
+    }
+    return map;
+}
+function vmlLengthToPoints(raw: string | undefined): number | undefined {
+    if (raw === undefined) {
+        return undefined;
+    }
+    const match: RegExpExecArray | null = /^(-?[0-9.]+)([a-z]*)$/.exec(raw);
+    if (match === null) {
+        return undefined;
+    }
+    const unit: string = match[2] === '' ? 'px' : match[2];
+    const value: number = Number.parseFloat(match[1]);
+    // eslint-disable-next-line security/detect-object-injection -- unit is looked up in a constant table
+    return Number.isNaN(value) || !hasKey(POINTS_PER_UNIT, unit) ? undefined : value * POINTS_PER_UNIT[unit];
+}
+/**
+ * Decode a simple VML picture (`w:pict` holding one `v:shape` with a `v:imagedata`) into picture host state.
+ *
+ * Returns `undefined` for anything else (shapes with text, fills, watermarks), so those stay with the drawing feature.
+ *
+ * @param {OpenXmlElement} pict - The `w:pict` element.
+ * @returns {PictureHostState | undefined} The result.
+ * @private
+ */
+export function decodeVmlPictureHost(pict: OpenXmlElement): PictureHostState | undefined {
+    if (!isWml(pict, 'pict')) {
+        return undefined;
+    }
+    // Word writes the shared `v:shapetype` for picture shapes (`_x0000_t75`) next to the shape; it carries no picture data.
+    const children: ReadonlyArray<OpenXmlElement> = elementChildren(pict).filter((c: OpenXmlElement) =>
+        !(isElement(c, VML_NS, 'shapetype') && attributeValue(c, '', 'id') === '_x0000_t75'));
+    if (children.length !== 1 || !isElement(children[0], VML_NS, 'shape') || pict.children.some((c: OpenXmlChild) => c.kind === 'text' && c.value.trim().length > 0)) {
+        return undefined;
+    }
+    const shape: OpenXmlElement = children[0];
+    const type: string | undefined = attributeValue(shape, '', 'type');
+    const id: string = orElse(attributeValue(shape, '', 'id'), '');
+    const parts: ReadonlyArray<OpenXmlElement> = elementChildren(shape);
+    const imageData: OpenXmlElement | undefined = parts.find((c: OpenXmlElement) => isElement(c, VML_NS, 'imagedata'));
+    const wrap: OpenXmlElement | undefined = parts.find((c: OpenXmlElement) => isElement(c, W10_NS, 'wrap'));
+    const lock: OpenXmlElement | undefined = parts.find((c: OpenXmlElement) => isElement(c, OFFICE_NS, 'lock'));
+    if (type !== '#_x0000_t75' || imageData === undefined || /watermark/i.test(id) ||
+        parts.some((c: OpenXmlElement) => c !== imageData && c !== wrap && c !== lock)) {
+        return undefined;
+    }
+    const embed: string | undefined = attributeValue(imageData, R_NS, 'id');
+    const style: Map<string, string> = parseVmlStyle(orElse(attributeValue(shape, '', 'style'), ''));
+    const width: number | undefined = vmlLengthToPoints(style.get('width'));
+    const height: number | undefined = vmlLengthToPoints(style.get('height'));
+    if (embed === undefined || embed.length === 0 || width === undefined || height === undefined || width <= 0 || height <= 0 ||
+        style.has('rotation') || style.has('flip')) {
+        return undefined;
+    }
+    const anchored: boolean = style.get('position') === 'absolute';
+    const wrapType: string | undefined = wrap === undefined ? undefined : attributeValue(wrap, '', 'type');
+    const wrapping: TextWrappingStyleType = !anchored
+        ? TextWrappingStyle.Inline
+        // eslint-disable-next-line security/detect-object-injection -- wrapType is only used as a lookup key into a constant table
+        : (wrapType !== undefined && hasKey(VML_WRAPPING, wrapType) ? VML_WRAPPING[wrapType] : TextWrappingStyle.None);
+    const hRelative: string = orElse(style.get('mso-position-horizontal-relative'), 'text');
+    const vRelative: string = orElse(style.get('mso-position-vertical-relative'), 'text');
+    const alt: string | undefined = attributeValue(shape, '', 'alt');
+    return {
+        placement: anchored ? PicturePlacement.Anchored : PicturePlacement.Inline,
+        wrapping,
+        widthEmu: pointToEmus(width),
+        heightEmu: pointToEmus(height),
+        relationshipId: embed,
+        name: 'Picture',
+        title: undefined,
+        description: alt,
+        lockAspectRatio: lock === undefined || attributeValue(lock, '', 'aspectratio') !== 'f',
+        rotation: 0,
+        flipHorizontal: false,
+        flipVertical: false,
+        // eslint-disable-next-line security/detect-object-injection -- lookup key into a constant table
+        horizontalOrigin: anchored && hasKey(VML_HORIZONTAL_ORIGINS, hRelative) ? VML_HORIZONTAL_ORIGINS[hRelative] : undefined,
+        // eslint-disable-next-line security/detect-object-injection -- lookup key into a constant table
+        verticalOrigin: anchored && hasKey(VML_VERTICAL_ORIGINS, vRelative) ? VML_VERTICAL_ORIGINS[vRelative] : undefined,
+        horizontalPosition: anchored ? orElse(vmlLengthToPoints(style.get('margin-left')), 0) : undefined,
+        verticalPosition: anchored ? orElse(vmlLengthToPoints(style.get('margin-top')), 0) : undefined,
+        horizontalAlignment: undefined,
+        verticalAlignment: undefined,
+        docPrId: 1,
+        hyperlinkRelationshipId: undefined,
+        preservedHost: undefined,
+        layoutProps: defaultPictureLayoutProps()
+    };
+}
+
+const MARKUP_COMPATIBILITY_NS: string = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
+
+/**
+ * Decodes a picture that is wrapped in `mc:AlternateContent`: the picture is the `w:drawing` of the `mc:Choice`, and the
+ * `mc:Fallback` (the VML copy of the same picture) is not kept, as the picture is written as a plain `w:drawing`.
+ *
+ * @param {OpenXmlElement} element - The `mc:AlternateContent` run child.
+ * @returns {PictureHostState | undefined} The picture state, or undefined when the choice does not hold a picture.
+ * @private
+ */
+export function decodeAlternateContentPictureHost(element: OpenXmlElement): PictureHostState | undefined {
+    if (element.namespaceUri !== MARKUP_COMPATIBILITY_NS || element.localName !== 'AlternateContent') {
+        return undefined;
+    }
+    for (const choice of element.children) {
+        if (choice.kind !== 'element' || choice.namespaceUri !== MARKUP_COMPATIBILITY_NS || choice.localName !== 'Choice') {
+            continue;
+        }
+        for (const drawing of choice.children) {
+            if (drawing.kind === 'element' && isWml(drawing, 'drawing')) {
+                return decodePictureHost(drawing);
+            }
+        }
+    }
+    return undefined;
 }

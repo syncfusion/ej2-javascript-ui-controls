@@ -52,6 +52,8 @@ export class DateTime extends NiceInterval {
 
         this.applyRangePadding(axis, size);
 
+        axis.resolveBreaks(this.chart);
+
         this.calculateVisibleLabels(axis, this.chart);
 
     }
@@ -319,28 +321,38 @@ export class DateTime extends NiceInterval {
         else {
             this.startValue = tempInterval;
         }
+        // PERF: the format, start label and end label are overwritten by every pass, and only the labels inside the
+        // visible range are read inside the loop. A pass outside the range is therefore only evaluated when it is the last one.
+        let pendingValue: number = null;
+        let pendingPrevious: number = null;
+        let isFirstPass: boolean = true;
         while (tempInterval <= axis.visibleRange.max) {
-            labelStyle = <Font>(extend({}, getValue('properties', axis.labelStyle), null, true));
             previousValue = axisLabels.length ? axis.visibleLabels[axisLabels.length - 1].value : tempInterval;
-            axis.format = chart.intl.getDateFormat({
-                format: this.findCustomFormats(axis),
-                type: firstToLowerCase(axis.skeletonType),
-                skeleton: this.getSkeleton(axis, tempInterval, previousValue)
-            });
-            axis.startLabel = axis.format(new Date(axis.visibleRange.min));
-            axis.endLabel = axis.format(new Date(axis.visibleRange.max));
-            if (withIn(tempInterval, axis.visibleRange)) {
+            const inRange: boolean = withIn(tempInterval, axis.visibleRange);
+            if (inRange) {
+                pendingValue = null;
+                labelStyle = <Font>(extend({}, getValue('properties', axis.labelStyle), null, true));
+                this.updateLabelFormat(axis, chart, tempInterval, previousValue);
                 const interval: number = this.increaseDateTimeInterval(axis, tempInterval, axis.visibleRange.interval).getTime();
                 if (interval > axis.visibleRange.max) {
                     axis.endLabel = axis.format(new Date(tempInterval));
                 }
                 triggerLabelRender(chart, tempInterval, axis.format(new Date(tempInterval)), labelStyle, axis);
+            } else if (isFirstPass) {
+                this.updateLabelFormat(axis, chart, tempInterval, previousValue);
+            } else {
+                pendingValue = tempInterval;
+                pendingPrevious = previousValue;
             }
+            isFirstPass = false;
             const actualInterval: number = tempInterval;
             tempInterval = this.increaseDateTimeInterval(axis, tempInterval, axis.visibleRange.interval).getTime();
             if (actualInterval === tempInterval) {
                 break;
             }
+        }
+        if (pendingValue !== null) {
+            this.updateLabelFormat(axis, chart, pendingValue, pendingPrevious);
         }
         //tooltip and crosshair formats for 'Months' and 'Days' interval types
         if ((axis.actualIntervalType === 'Months' || axis.actualIntervalType === 'Days') && axis.isChart) {
@@ -357,6 +369,16 @@ export class DateTime extends NiceInterval {
             axis.visibleLabels = [];
         }
 
+    }
+
+    private updateLabelFormat(axis: Axis, chart: Chart | RangeNavigator, value: number, previousValue: number): void {
+        axis.format = chart.intl.getDateFormat({
+            format: this.findCustomFormats(axis),
+            type: firstToLowerCase(axis.skeletonType),
+            skeleton: this.getSkeleton(axis, value, previousValue)
+        });
+        axis.startLabel = axis.format(new Date(axis.visibleRange.min));
+        axis.endLabel = axis.format(new Date(axis.visibleRange.max));
     }
 
     /**

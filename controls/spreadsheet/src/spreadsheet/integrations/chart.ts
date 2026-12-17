@@ -6,22 +6,15 @@ import { getSheetIndex, SheetModel, isHiddenRow, CellModel, getCell, setCell, Wo
 import { initiateChart, ChartModel, getRangeIndexes, isNumber, LegendPosition, getSheetIndexFromAddress } from '../../workbook/index';
 import { refreshChartCellOnInit } from '../../workbook/index';
 import { Overlay, Dialog } from '../services/index';
-import { overlay, locale, refreshChartCellObj, getRowIdxFromClientY, getColIdxFromClientX, deleteChart, dialog, overlayEleSize, undoRedoForChartDesign, BeforeActionData, refreshChartCellModel } from '../common/index';
+import { overlay, locale, refreshChartCellObj, deleteChart, dialog, overlayEleSize, undoRedoForChartDesign, BeforeActionData, refreshChartCellModel, getRowIdxFromClientY, getColIdxFromClientX } from '../common/index';
 import { BeforeImageRefreshData, BeforeChartEventArgs, completeAction, clearChartBorder, focusBorder } from '../common/index';
-import { Chart, ColumnSeries, Category, ILoadedEventArgs, StackingColumnSeries, BarSeries, ChartSeriesType, AccumulationLabelPosition, IAxisLabelRenderEventArgs, ITooltipRenderEventArgs, DateTime, ISeriesRenderEventArgs } from '@syncfusion/ej2-charts';
-import { AreaSeries, StackingAreaSeries, AccumulationChart, IAccLoadedEventArgs, Tooltip } from '@syncfusion/ej2-charts';
-import { Legend, StackingBarSeries, SeriesModel, LineSeries, StackingLineSeries, AxisModel, ScatterSeries } from '@syncfusion/ej2-charts';
-import { AccumulationLegend, PieSeries, AccumulationTooltip, AccumulationDataLabel, AccumulationSeriesModel } from '@syncfusion/ej2-charts';
-import { L10n, isNullOrUndefined, getComponent, closest, detach, isUndefined, getUniqueID } from '@syncfusion/ej2-base';
+import { L10n, isNullOrUndefined, closest, detach, isUndefined, getUniqueID, extend, getComponent } from '@syncfusion/ej2-base';
 import { isCustomDateTime, getAutoDetectFormatParser, calculateFormula, checkRange, inRange } from '../../workbook/index';
-import { refreshChart, deleteChartColl, getFormattedCellObject, setChart, getCellAddress, ChartTheme, skipHiddenIdx, addDPRValue, ExtendedChartModel, ExtendedAxisModel, dateToInt, getRangeFromAddress, getRangeAddress, isCellReference, MarkerSettingsModel } from '../../workbook/common/index';
+import { refreshChart, deleteChartColl, getFormattedCellObject, setChart, getCellAddress, ChartTheme, skipHiddenIdx, addDPRValue, ExtendedChartModel, ExtendedAxisModel, dateToInt, getRangeFromAddress, getRangeAddress, isCellReference } from '../../workbook/common/index';
 import { insertChart, chartRangeSelection, chartDesignTab, removeDesignChart, insertDesignChart, getUpdateUsingRaf, focus } from '../common/index';
-import { DataLabel, DataLabelSettingsModel, IBeforeResizeEventArgs } from '@syncfusion/ej2-charts';
 import { LegendSettingsModel, LabelPosition, ChartType, isHiddenCol, beginAction, NumberFormatArgs } from '../../workbook/index';
+import { ChartManager, AxisModel, DataLabelSettingsModel, SeriesModel, Chart, AccumulationChart, AccumulationSeriesModel, IChartLifecycleItem, RibbonAction, IAxisLabelRenderEventArgs, ITooltipRenderEventArgs, ISeriesRenderEventArgs } from '@syncfusion/ej2-office-chart';
 
-Chart.Inject(ColumnSeries, LineSeries, BarSeries, AreaSeries, StackingColumnSeries, StackingLineSeries, StackingBarSeries, ScatterSeries);
-Chart.Inject(StackingAreaSeries, Category, Legend, Tooltip, DataLabel, DateTime);
-AccumulationChart.Inject(PieSeries, AccumulationTooltip, AccumulationDataLabel, AccumulationLegend);
 
 /**
  * Represents Chart support for Spreadsheet.
@@ -34,6 +27,7 @@ export class SpreadsheetChart {
     private maxDate: Date;
     private primaryYAxisFormat: string;
     private primaryXAxisFormat: string;
+    private chartManager: ChartManager;
 
     /**
      * Constructor for the Spreadsheet Chart module.
@@ -42,6 +36,18 @@ export class SpreadsheetChart {
      */
     constructor(parent: Spreadsheet) {
         this.parent = parent;
+        this.chartManager = new ChartManager();
+        this.parent.serviceLocator.register('chartManager', this.chartManager);
+        const overlayService: Overlay = this.parent.serviceLocator.getService(overlay) as Overlay;
+        if (overlayService) {
+            this.chartManager.setOverlayHost(overlayService);
+            if (overlayService.getOverlayService) {
+                this.chartManager.setOverlayService(overlayService.getOverlayService());
+            }
+            if (overlayService.setChartManager) {
+                overlayService.setChartManager(this.chartManager);
+            }
+        }
         this.addEventListener();
     }
 
@@ -65,79 +71,15 @@ export class SpreadsheetChart {
     }
 
     private insertChartHandler(args: { action: string, id: string, isChart?: boolean }): void {
-        let chartType: ChartType = 'Column';
-        let markerVisible: boolean = false;
-        switch (args.id) {
-        case 'clusteredColumn':
-            chartType = 'Column';
-            break;
-        case 'stackedColumn':
-            chartType = 'StackingColumn';
-            break;
-        case 'stackedColumn100':
-            chartType = 'StackingColumn100';
-            break;
-        case 'clusteredBar':
-            chartType = 'Bar';
-            break;
-        case 'stackedBar':
-            chartType = 'StackingBar';
-            break;
-        case 'stackedBar100':
-            chartType = 'StackingBar100';
-            break;
-        case 'area':
-            chartType = 'Area';
-            break;
-        case 'stackedArea':
-            chartType = 'StackingArea';
-            break;
-        case 'stackedArea100':
-            chartType = 'StackingArea100';
-            break;
-        case 'line':
-            chartType = 'Line';
-            break;
-        case 'lineMarker':
-            chartType = 'Line';
-            markerVisible = true;
-            break;
-        case 'stackedLine':
-            chartType = 'StackingLine';
-            break;
-        case 'stackedLineMarker':
-            chartType = 'StackingLine';
-            markerVisible = true;
-            break;
-        case 'stackedLine100':
-            chartType = 'StackingLine100';
-            break;
-        case 'stackedLine100Marker':
-            chartType = 'StackingLine100';
-            markerVisible = true;
-            break;
-        case 'pie':
-            chartType = 'Pie';
-            break;
-        case 'doughnut':
-            chartType = 'Doughnut';
-            break;
-            //  case 'radar':
-            //     chartType = ;
-            //     break;
-            //  case 'radar_markers':
-            //     chartType = 'Column';
-            //     break;
-        case 'scatter':
-            chartType = 'Scatter';
-            break;
-        }
-        const chart: ChartModel[] = [{ type: chartType, markerSettings : { visible : markerVisible, isFilled: true } }];
+        const resolved: { chartType: string, markerVisible: boolean } = ChartManager.getChartTypeFromId(args.id);
+        const chartType: ChartType = resolved.chartType as ChartType;
+        const markerVisible: boolean = resolved.markerVisible;
+        const chart: ChartModel[] = [{ type: chartType, markerSettings: { visible: markerVisible, isFilled: true } }];
         if (args.isChart) {
             this.parent.notify(setChart, { chart: chart });
             getUpdateUsingRaf((): void => focus(this.parent.element));
         } else {
-            this.parent.notify(chartDesignTab, { chartType: chartType, triggerEvent: true, markerVisible: markerVisible  });
+            this.parent.notify(chartDesignTab, { chartType: chartType, triggerEvent: true, markerVisible: markerVisible });
         }
     }
 
@@ -165,9 +107,9 @@ export class SpreadsheetChart {
             return;
         }
         let chart: ChartModel; let sheetName: string; let range: string; let insideRange: boolean;
-        let chartEle: HTMLElement; let chartObj: Chart;
         for (let i: number = 0, len: number = this.parent.chartColl.length; i < len; i++) {
             chart = this.parent.chartColl[i as number];
+            insideRange = false;
             if (!chart.range) {
                 continue;
             }
@@ -216,13 +158,10 @@ export class SpreadsheetChart {
                 }
             }
             if (insideRange || (args.isSelectAll && !args.isRefreshChart)) {
-                chartEle = this.parent.element.querySelector('.' + chart.id);
-                if (chartEle) {
-                    chartObj = getComponent(chartEle, 'chart') || getComponent(chartEle, 'accumulationchart');
-                    if (chartObj) {
-                        chartObj.series = this.initiateChartHandler({ option: chart, isRefresh: true }) as SeriesModel[];
-                        chartObj.refresh();
-                    }
+                const item: IChartLifecycleItem = this.chartManager.getChart(chart.id);
+                if (item && item.component) {
+                    item.model.series = this.initiateChartHandler({ option: chart, isRefresh: true }) as SeriesModel[];
+                    this.chartManager.refreshChart(chart.id);
                 }
             }
         }
@@ -255,59 +194,66 @@ export class SpreadsheetChart {
     private refreshChartCellObj(args: BeforeImageRefreshData): void {
         const sheetIndex: number = isUndefined(args.sheetIdx) ? this.parent.activeSheetIndex : args.sheetIdx;
         const sheet: SheetModel = getSheet(this.parent, sheetIndex);
-        const prevCellObj: CellModel = getCell(args.prevRowIdx, args.prevColIdx, sheet);
-        const currCellObj: CellModel = getCell(args.currentRowIdx, args.currentColIdx, sheet);
-        const prevCellChart: object[] = prevCellObj ? prevCellObj.chart : [];
-        let prevChartObj: ExtendedChartModel;
-        let currChartObj: ExtendedChartModel[];
-        let prevCellChartLen: number = (prevCellChart && prevCellChart.length) ? prevCellChart.length : 0;
-        if (prevCellChartLen) {
-            for (let i: number = 0; i < prevCellChartLen; i++) {
-                if ((prevCellChart[i as number] as ChartModel).id === args.id.split('_overlay')[0]) {
-                    prevChartObj = prevCellChart[i as number];
-                    prevChartObj.height = args.currentHeight;
-                    prevChartObj.width = args.currentWidth;
-                    prevChartObj.top = args.currentTop;
-                    prevChartObj.left = args.currentLeft;
-                    prevChartObj.address = [args.currentRowIdx, args.currentColIdx];
-                    prevCellChart.splice(i, 1);
-                    i--; prevCellChartLen--;
-                    for (let idx: number = 0, chartCollLen: number = this.parent.chartColl.length; idx < chartCollLen; idx++) {
-                        if (prevChartObj.id === this.parent.chartColl[idx as number].id) {
-                            prevChartObj.height = args.currentHeight;
-                            this.parent.chartColl[idx as number].width = args.currentWidth;
-                            this.parent.chartColl[idx as number].height = args.currentHeight;
-                            this.parent.chartColl[idx as number].top = args.currentTop;
-                            this.parent.chartColl[idx as number].left = args.currentLeft;
-                            this.parent.chartColl[idx as number].address = prevChartObj.address;
-                        }
+        const chartId: string = args.id.split('_overlay')[0];
+        const address: number[] = [args.currentRowIdx, args.currentColIdx];
+        const applyValues: Function = (chart: ExtendedChartModel): void => {
+            chart.height = args.currentHeight;
+            chart.width = args.currentWidth;
+            chart.top = args.currentTop;
+            chart.left = args.currentLeft;
+            chart.address = address;
+        };
+        let chartObj: ExtendedChartModel;
+        const prevCell: CellModel = getCell(args.prevRowIdx, args.prevColIdx, sheet);
+        if (prevCell && prevCell.chart) {
+            for (let i: number = 0; i < prevCell.chart.length; i++) {
+                if ((prevCell.chart[i as number] as ChartModel).id === chartId) {
+                    chartObj = chartObj || (prevCell.chart[i as number] as ExtendedChartModel);
+                    prevCell.chart.splice(i, 1);
+                    break;
+                }
+            }
+        }
+        for (let i: number = 0; i < this.parent.chartColl.length; i++) {
+            if (this.parent.chartColl[i as number].id === chartId) {
+                chartObj = chartObj || (this.parent.chartColl[i as number] as ExtendedChartModel);
+                applyValues(this.parent.chartColl[i as number]);
+            }
+        }
+        if (chartObj) {
+            applyValues(chartObj);
+            const currCell: CellModel = getCell(address[0], address[1], sheet);
+            const list: ChartModel[] = [];
+            if (currCell && currCell.chart) {
+                for (let i: number = 0; i < currCell.chart.length; i++) {
+                    if ((currCell.chart[i as number] as ChartModel).id !== chartId) {
+                        list.push(currCell.chart[i as number]);
                     }
                 }
             }
-            if (currCellObj && currCellObj.chart) {
-                currChartObj = currCellObj.chart;
-                if (prevChartObj) {
-                    currChartObj.push(prevChartObj);
-                }
+            list.push(chartObj);
+            const chartItem: IChartLifecycleItem = this.chartManager ? this.chartManager.getChart(chartId) : null;
+            if (chartItem && chartItem.model) {
+                chartItem.model.top = chartObj.top;
+                chartItem.model.left = chartObj.left;
+                chartItem.model.width = chartObj.width;
+                chartItem.model.height = chartObj.height;
             }
-            if (currChartObj) {
-                setCell(args.currentRowIdx, args.currentColIdx, sheet, { chart: currChartObj }, true);
-            } else {
-                setCell(args.currentRowIdx, args.currentColIdx, sheet, { chart: [prevChartObj] }, true);
-            }
-            if (args.requestType === 'chartRefresh' && !args.isUndoRedo) {
-                const eventArgs: BeforeImageRefreshData = {
-                    requestType: 'chartRefresh', currentRowIdx: args.currentRowIdx, currentColIdx: args.currentColIdx,
-                    currentWidth: args.currentWidth, prevHeight: args.prevHeight, prevWidth: args.prevWidth,
-                    prevRowIdx: args.prevRowIdx, prevColIdx: args.prevColIdx, prevTop: args.prevTop, prevLeft: args.prevLeft,
-                    currentTop: args.currentTop, currentLeft: args.currentLeft, currentHeight: args.currentHeight,
-                    id: args.id, sheetIdx: sheetIndex
-                };
-                this.parent.notify('actionComplete', { eventArgs: eventArgs, action: 'chartRefresh' });
-            }
+            setCell(address[0], address[1], sheet, { chart: list }, true);
         }
-        if (args.isUndoRedo && sheetIndex === this.parent.activeSheetIndex) {
-            const overlayEle: HTMLElement = document.getElementById(args.id);
+        if (args.requestType === 'chartRefresh' && !args.isUndoRedo) {
+            const eventArgs: BeforeImageRefreshData = {
+                requestType: 'chartRefresh', currentRowIdx: args.currentRowIdx, currentColIdx: args.currentColIdx,
+                currentWidth: args.currentWidth, prevHeight: args.prevHeight, prevWidth: args.prevWidth,
+                prevRowIdx: args.prevRowIdx, prevColIdx: args.prevColIdx, prevTop: args.prevTop, prevLeft: args.prevLeft,
+                currentTop: args.currentTop, currentLeft: args.currentLeft, currentHeight: args.currentHeight,
+                id: args.id, sheetIdx: sheetIndex
+            };
+            this.parent.notify('actionComplete', { eventArgs: eventArgs, action: 'chartRefresh' });
+        }
+        if ((args.isUndoRedo || args.requestType === 'chartRefreshOnInit') && sheetIndex === this.parent.activeSheetIndex) {
+            const overlayId: string = args.id.indexOf('_overlay') > -1 ? args.id : args.id + '_overlay';
+            const overlayEle: HTMLElement = document.getElementById(overlayId) || document.getElementById(args.id);
             if (overlayEle) {
                 overlayEle.style.height = `${args.currentHeight}px`;
                 overlayEle.style.width = `${args.currentWidth}px`;
@@ -335,9 +281,11 @@ export class SpreadsheetChart {
     }
 
     private processChartRange(
-        range: number[], dataSheetIdx: number, opt: ChartModel, isDiscontinuousRange?: boolean, hasLabel?: boolean): { xRange: number[],
+        range: number[], dataSheetIdx: number, opt: ChartModel, isDiscontinuousRange?: boolean, hasLabel?: boolean): {
+            xRange: number[],
             yRange: number[], lRange: number[], isStringSeries: boolean, isDateTime: boolean, isSingleRow: boolean, isSingleCol: boolean,
-            isCellFormat: boolean } {
+            isCellFormat: boolean
+        } {
         let xRange: number[]; let yRange: number[]; let lRange: number[]; let isDateTimeFormat: boolean; let isDateTime: boolean;
         const minr: number = range[0]; const minc: number = range[1]; const maxr: number = range[2]; const maxc: number = range[3];
         const isSingleRow: boolean = minr === maxr; const isSingleCol: boolean = minc === maxc;
@@ -351,8 +299,10 @@ export class SpreadsheetChart {
                 }
                 let value: string | number;
                 if (cell.format) {
-                    const formatObj: NumberFormatArgs = { value: cell.value, format: cell.format, formattedText: cell.value, cell: cell,
-                        rowIndex: rIdx, colIndex: cIdx };
+                    const formatObj: NumberFormatArgs = {
+                        value: cell.value, format: cell.format, formattedText: cell.value, cell: cell,
+                        rowIndex: rIdx, colIndex: cIdx
+                    };
                     this.parent.notify(getFormattedCellObject, formatObj);
                     const isNum: boolean = isNumber(cell.value);
                     if (isNum && !isCustomDateTime(cell.format, true, null, true)) {
@@ -429,7 +379,7 @@ export class SpreadsheetChart {
             const startMinCol: number = skipHiddenIdx(sheet, minc + 1, true, 'columns');
             if (!isNullOrUndefined(trVal) && (!isNumber(trVal) || !tlVal)) {
                 const startMinRow: number = skipHiddenIdx(sheet, minr + 1, true);
-                if ((opt.type === 'Pie' || opt.type === 'Doughnut') && !isDiscontinuousRange) {
+                if (this.isAccumulationType(opt.type) && !isDiscontinuousRange) {
                     updatePieChartRange(startMinCol, startMinRow);
                 } else {
                     xRange = [startMinRow, minc, maxr, minc];
@@ -437,7 +387,7 @@ export class SpreadsheetChart {
                     lRange = [minr, startMinCol, minr, maxc];
                 }
             } else {
-                if ((opt.type === 'Pie' || opt.type === 'Doughnut') && !isDiscontinuousRange) {
+                if (this.isAccumulationType(opt.type) && !isDiscontinuousRange) {
                     updatePieChartRange(startMinCol);
                 } else {
                     xRange = [minr, minc, maxr, minc];
@@ -447,7 +397,7 @@ export class SpreadsheetChart {
         } else {
             yRange = [minr, minc, maxr, maxc];
             if ((!isNullOrUndefined(trVal) && !isNumber(trVal) && !isDateTimeFormat)) {
-                if (!isSingleRow && (hasLabel || !isDiscontinuousRange)){
+                if (!isSingleRow && (hasLabel || !isDiscontinuousRange)) {
                     lRange = [minr, minc, minr, maxc];
                     yRange[0] = skipHiddenIdx(sheet, yRange[0] + 1, true);
                 }
@@ -461,9 +411,12 @@ export class SpreadsheetChart {
                 }
             }
         }
-        return { xRange: xRange, yRange: yRange, lRange: lRange, isStringSeries: isStringSeries, isDateTime: isDateTime,
-            isSingleRow: isSingleRow, isSingleCol: isSingleCol, isCellFormat: isCellFormat };
+        return {
+            xRange: xRange, yRange: yRange, lRange: lRange, isStringSeries: isStringSeries, isDateTime: isDateTime,
+            isSingleRow: isSingleRow, isSingleCol: isSingleCol, isCellFormat: isCellFormat
+        };
     }
+
 
     private getRangeData(options: {
         range: number[], sheet: SheetModel, isYvalue?: boolean, sheetIdx?: number,
@@ -536,6 +489,7 @@ export class SpreadsheetChart {
         return rangeData;
     }
 
+
     private toArrayData(args: { value: string, addr?: string }[], addrColl?: string[]): string[] {
         const prop: string = 'value'; let obj: { value: string, addr?: string };
         let i: number = 0; const temp: string[] = [];
@@ -556,6 +510,7 @@ export class SpreadsheetChart {
         return temp;
     }
 
+
     private getVirtualXValues(limit: number): string[] {
         let i: number = 1; const arr: string[] = [];
         while (i < limit) {
@@ -564,6 +519,7 @@ export class SpreadsheetChart {
         }
         return arr;
     }
+
 
     private isDateFormattedRange(range: number[], sheet: SheetModel): boolean {
         for (let col: number = range[1]; col <= range[3]; col++) {
@@ -579,6 +535,7 @@ export class SpreadsheetChart {
         return true;
     }
 
+
     private processChartSeries(
         options: ExtendedChartModel, sheetIndex: number, xRange: number[], yRange: number[], lRange: number[],
         isDateTime: boolean, isDiscontinuousRange: boolean, seriesNumber?: number, skipDateSeries?: boolean): {
@@ -592,7 +549,7 @@ export class SpreadsheetChart {
         sheetIndex = isNullOrUndefined(sheetIndex) ? this.parent.activeSheetIndex : sheetIndex;
         const sheet: SheetModel = getSheet(this.parent, sheetIndex);
         const isScatter: boolean = options && options.type === 'Scatter';
-        const isAccChart: boolean = options && (options.type === 'Pie' || options.type === 'Doughnut');
+        const isAccChart: boolean = options && (options.type === 'Pie' || options.type === 'Doughnut' || options.type === 'Funnel');
         const dataLabel: DataLabelSettingsModel = { name: 'displayText' };
         const rDiff: number = ((yRange[2] - yRange[0]) + 1) - this.parent.hiddenCount(yRange[0], yRange[2], 'rows', sheet);
         const cDiff: number = ((yRange[3] - yRange[1]) + 1) - this.parent.hiddenCount(yRange[1], yRange[3], 'columns', sheet);
@@ -600,8 +557,10 @@ export class SpreadsheetChart {
             { range: yRange, sheet: sheet, isYvalue: true, sheetIdx: sheetIndex });
         let seriesRange: number[];
         if (options.isSeriesInRows) {
-            xValue = lRange ? this.toArrayData(this.getRangeData({ range: lRange, sheet: sheet, isScatter: isScatter,
-                isDateTime: isDateTime })) : this.getVirtualXValues(cDiff + 1);
+            xValue = lRange ? this.toArrayData(this.getRangeData({
+                range: lRange, sheet: sheet, isScatter: isScatter,
+                isDateTime: isDateTime
+            })) : this.getVirtualXValues(cDiff + 1);
             if (isAccChart && lRange && !isDiscontinuousRange) {
                 xValue = xValue.filter((value: string) => value !== null);
             }
@@ -611,8 +570,10 @@ export class SpreadsheetChart {
             if (xRange) {
                 isDateFormat = !options.skipDateInterpolation && !skipDateSeries &&
                     !isAccChart && this.isDateFormattedRange(xRange, sheet);
-                xValue = this.toArrayData(this.getRangeData({ range: xRange, sheet: sheet, isScatter: isScatter,
-                    isDateTime: isDateTime, isDateFormat: isDateFormat }));
+                xValue = this.toArrayData(this.getRangeData({
+                    range: xRange, sheet: sheet, isScatter: isScatter,
+                    isDateTime: isDateTime, isDateFormat: isDateFormat
+                }));
                 if (isAccChart && !isDiscontinuousRange) {
                     this.generteXValueForPieChart(xRange, xValue);
                 }
@@ -633,11 +594,12 @@ export class SpreadsheetChart {
         }
         const len: number = xValue.length; const sArr: SeriesModel[] = [];
         const inc: number = options.isSeriesInRows ? 1 : diff;
+        const seriesCount: number = isAccChart && !isDiscontinuousRange ? Math.min(diff, 1) : diff;
         if (!isNullOrUndefined(options.dataLabelSettings)) {
             dataLabel.visible = options.dataLabelSettings.visible;
             dataLabel.position = options.dataLabelSettings.position;
         }
-        while (i < diff) {
+        while (i < seriesCount) {
             j = 0;
             pArr = [];
             yInc = options.isSeriesInRows ? yInc : i;
@@ -660,7 +622,27 @@ export class SpreadsheetChart {
                 if (isNullOrUndefined(xValue[j as number])) {
                     xValue[j as number] = getUniqueID('spread-chart-empty-label-');
                 }
-                pArr.push({ x: xValue[j as number], y: yValue[yInc as number].value, displayText: yValue[yInc as number].displayText });
+                if (yValue[yInc as number]) {
+                    if (options.type === 'Waterfall') {
+                        const rawVal: string = yValue[yInc as number].value;
+                        const dispText: string = yValue[yInc as number].displayText;
+                        const isBlank: boolean = isNullOrUndefined(dispText) || dispText === '';
+                        const numVal: number = !isBlank && rawVal !== '' && !isNullOrUndefined(rawVal) ? Number(rawVal) : NaN;
+                        pArr.push({
+                            x: xValue[j as number],
+                            y: !isNaN(numVal) ? numVal : null,
+                            displayText: dispText,
+                            tooltip: dispText || rawVal
+                        });
+                    } else {
+                        pArr.push({
+                            x: xValue[j as number],
+                            y: yValue[yInc as number].value,
+                            displayText: yValue[yInc as number].displayText,
+                            tooltip: yValue[yInc as number].displayText || yValue[yInc as number].value
+                        });
+                    }
+                }
                 yInc += inc;
                 j++;
             }
@@ -674,8 +656,8 @@ export class SpreadsheetChart {
             i++;
         }
         if (minDate && maxDate && minDate === maxDate) {
-            return this.processChartSeries(options, sheetIndex, xRange, yRange, lRange, isDateTime,
-                                           isDiscontinuousRange, seriesNumber, true);
+            return this.processChartSeries(
+                options, sheetIndex, xRange, yRange, lRange, isDateTime, isDiscontinuousRange, seriesNumber, true);
         }
         let result: {
             series: SeriesModel[], xRange: number[], yRange: number[], lRange: number[],
@@ -691,6 +673,7 @@ export class SpreadsheetChart {
         return result;
     }
 
+
     private generteXValueForPieChart(xRange: number[], xValue: (string | Date)[]): void {
         if (xRange[1] !== xRange[3]) {
             let i: number = 0;
@@ -703,6 +686,7 @@ export class SpreadsheetChart {
         }
     }
 
+
     private getDataLabelSettings(options: ChartModel): DataLabelSettingsModel {
         const dataLabel: DataLabelSettingsModel = { name: 'displayText' };
         if (!isNullOrUndefined(options.dataLabelSettings)) {
@@ -711,6 +695,7 @@ export class SpreadsheetChart {
         }
         return dataLabel;
     }
+
 
     private pushSeries(
         sArr: SeriesModel[], options: ChartModel, data: object[], dataLabel: DataLabelSettingsModel, name: string, address?: string): void {
@@ -734,20 +719,39 @@ export class SpreadsheetChart {
                     tooltipMappingName: 'displayText', animation: { enable: !this.parent.isPrintingProcessing },
                     marker: { visible: false, width: 12, height: 12, shape: 'Circle', dataLabel: dataLabel }
                 };
-            } else if (type === 'Pie' || type === 'Doughnut') {
+            } else if (type === 'Pie' || type === 'Doughnut' || type === 'Funnel') {
                 pObj = {
-                    dataSource: data, radius: '100%', xName: 'x', yName: 'y', innerRadius: type === 'Pie' ? '0%' : '40%',
+                    dataSource: data, type: type, xName: 'x', yName: 'y',
                     dataLabel: {
                         visible: !!dataLabel.visible, position: dataLabel.position === 'Outer' ? 'Outside' : 'Inside',
                         name: 'displayText', font: { fontWeight: '600' }
                     },
                     animation: { enable: !this.parent.isPrintingProcessing }, tooltipMappingName: 'displayText'
                 };
+                if (type !== 'Funnel') {
+                    (pObj as { radius?: string; innerRadius?: string }).radius = '100%';
+                    (pObj as { radius?: string; innerRadius?: string }).innerRadius = type === 'Pie' ? '0%' : '40%';
+                }
             } else {
                 pObj = {
                     dataSource: data, type: type, xName: 'x', yName: 'y', animation: { enable: !this.parent.isPrintingProcessing },
                     name: name, nameAddress: address, marker: { dataLabel: dataLabel }, tooltipMappingName: 'displayText'
                 };
+                if (type.includes('Column') || type.includes('Bar')) {
+                    const optAny: { columnSpacing?: number; columnWidth?: number; gapWidth?: number; overlap?: number } = options as {
+                        columnSpacing?: number; columnWidth?: number; gapWidth?: number; overlap?: number
+                    };
+                    if (!isNullOrUndefined(optAny.columnSpacing)) {
+                        (pObj as { columnSpacing?: number }).columnSpacing = optAny.columnSpacing;
+                    } else if (!isNullOrUndefined(optAny.overlap) && optAny.overlap < 0) {
+                        (pObj as { columnSpacing?: number }).columnSpacing = Math.min(1, Math.max(0, Math.abs(optAny.overlap) / 100));
+                    }
+                    if (!isNullOrUndefined(optAny.columnWidth)) {
+                        (pObj as { columnWidth?: number }).columnWidth = optAny.columnWidth;
+                    } else if (!isNullOrUndefined(optAny.gapWidth) && optAny.gapWidth >= 0) {
+                        (pObj as { columnWidth?: number }).columnWidth = Math.min(1, Math.max(0.1, 1 / (1 + (optAny.gapWidth / 100))));
+                    }
+                }
             }
         }
         sArr.push(pObj);
@@ -763,6 +767,7 @@ export class SpreadsheetChart {
         }
         return format;
     }
+
 
     private focusChartRange(xRange: number[], yRange: number[], lRange: number[], isDiscontinuous?: boolean): void {
         const border: string[] =
@@ -814,10 +819,8 @@ export class SpreadsheetChart {
         if (isFreezePane && range) {
             this.parent.notify(focusBorder, {
                 startcell: { rowIndex: Math.min(range[0], yRange[0]), colIndex: Math.min(range[1], yRange[1]) },
-                endcell: {
-                    rowIndex: Math.max(range[2], yRange[2]), colIndex: Math.max(range[3],
-                                                                                yRange[3])
-                }, classes: [border[4], border[5]]
+                endcell: { rowIndex: Math.max(range[2], yRange[2]), colIndex: Math.max(range[3], yRange[3]) },
+                classes: [border[4], border[5]]
             });
         } else {
             this.parent.notify(focusBorder, {
@@ -826,6 +829,7 @@ export class SpreadsheetChart {
             });
         }
     }
+
 
     private clearBorder(): void {
         const sheet: SheetModel = this.parent.getActiveSheet();
@@ -845,6 +849,7 @@ export class SpreadsheetChart {
             }
         }
     }
+
 
     private initiateChartHandler(
         argsOpt: {
@@ -900,22 +905,32 @@ export class SpreadsheetChart {
         }
         options.isSeriesInRows = isRowLesser ? true : options.isSeriesInRows ? options.isSeriesInRows : false;
         argsOpt.dataSheetIdx = isNullOrUndefined(argsOpt.dataSheetIdx) ? sheetIdx : argsOpt.dataSheetIdx;
-        type ChartRange = { xRange: number[]; yRange: number[]; lRange: number[]; isStringSeries: boolean; isDateTime: boolean;
-            isSingleRow: boolean; isSingleCol: boolean; isCellFormat: boolean; };
-        let chartRange: { xRange: number[], yRange: number[], lRange: number[], isStringSeries: boolean, isDateTime: boolean,
-            isSingleRow: boolean, isSingleCol: boolean, isCellFormat: boolean };
-        let chartOptions: { series: SeriesModel[] | AccumulationSeriesModel[], xRange: number[], yRange: number[], lRange: number[],
-            isDateFormat: boolean, isDiscontinuousRange: boolean, seriesNumber?: number, minDate?: Date, maxDate?: Date };
-        const overallChartRanges: { xRange: number[], yRange: number[], lRange: number[], isStringSeries: boolean, isDateTime: boolean,
-            isSingleRow: boolean, isSingleCol: boolean, isCellFormat: boolean }[] = [];
+        type ChartRange = {
+            xRange: number[]; yRange: number[]; lRange: number[]; isStringSeries: boolean; isDateTime: boolean;
+            isSingleRow: boolean; isSingleCol: boolean; isCellFormat: boolean;
+        };
+        let chartRange: {
+            xRange: number[], yRange: number[], lRange: number[], isStringSeries: boolean, isDateTime: boolean,
+            isSingleRow: boolean, isSingleCol: boolean, isCellFormat: boolean
+        };
+        let chartOptions: {
+            series: SeriesModel[] | AccumulationSeriesModel[], xRange: number[], yRange: number[], lRange: number[],
+            isDateFormat: boolean, isDiscontinuousRange: boolean, seriesNumber?: number, minDate?: Date, maxDate?: Date
+        };
+        const overallChartRanges: {
+            xRange: number[], yRange: number[], lRange: number[], isStringSeries: boolean, isDateTime: boolean,
+            isSingleRow: boolean, isSingleCol: boolean, isCellFormat: boolean
+        }[] = [];
         let combinedSeries: SeriesModel[] | AccumulationSeriesModel[] = [];
         let xAxisCaptured: boolean = false;
         let isDateFormat: boolean = false; let stringXRange: number[] = null;
         let minDate: Date; let maxDate: Date;
         //Function to call eventArgs for both continuous and discontinuous
-        const eventTriggerArgs: Function = (argsOpt: { option: ChartModel, isRefresh?: boolean, isInitCell?: boolean,
+        const eventTriggerArgs: Function = (argsOpt: {
+            option: ChartModel, isRefresh?: boolean, isInitCell?: boolean,
             triggerEvent?: boolean, dataSheetIdx?: number, range?: string, isPaste?: boolean, isSwitchRowColumn?: boolean,
-            isChangeChartType?: boolean }): void | [] => {
+            isChangeChartType?: boolean
+        }): void | [] => {
             if (argsOpt.triggerEvent && !argsOpt.isRefresh) {
                 eventArgs = {
                     type: chart.type, theme: chart.theme, isSeriesInRows: chart.isSeriesInRows, range: chart.range,
@@ -948,14 +963,15 @@ export class SpreadsheetChart {
             const xValues: (string | Date)[] = [];
             let xAxisFormat: string;
             const isScatter: boolean = chart.type === 'Scatter';
-            if (chart.series[0].category) {
-                const categoryArr: string[] = chart.series[0].category.split(' ');
-                const isAccChart: boolean = chart.type === 'Pie' || chart.type === 'Doughnut';
+            if ((chart.series[0] as { category?: string }).category) {
+                const categoryArr: string[] = (chart.series[0] as { category?: string }).category.split(' ');
+                const isAccChart: boolean = this.isAccumulationType(chart.type);
                 let xRange: number[];
                 categoryArr.forEach((category: string): void => {
                     xRange = getRangeIndexes(category);
                     if (!isDateFormat) {
-                        isDateFormat = !options.skipDateInterpolation && !isAccChart && this.isDateFormattedRange(xRange, sheet);
+                        isDateFormat = !options.skipDateInterpolation && !isAccChart &&
+                            this.isDateFormattedRange(xRange, sheet);
                         const cell: CellModel = getCell(xRange[2], xRange[3], sheet);
                         if (cell && cell.format) {
                             isDateTime = isNumber(cell.value) && isCustomDateTime(cell.format, true, null, true);
@@ -1073,8 +1089,9 @@ export class SpreadsheetChart {
                     }
                 }
                 if (chartRange.isSingleCol || chartRange.isSingleRow) {
-                    chartOptions = this.processChartSeries(options, argsOpt.dataSheetIdx, stringXRange, chartRange.yRange,
-                                                           chartRange.lRange, chartRange.isDateTime, true, seriesNumber);
+                    chartOptions = this.processChartSeries(
+                        options, argsOpt.dataSheetIdx, stringXRange, chartRange.yRange, chartRange.lRange,
+                        chartRange.isDateTime, true, seriesNumber);
                     if (xAxisCaptured && ((chartRange.isStringSeries || chartRange.isDateTime) && !chartRange.isSingleRow)) {
                         if (chartOptions.series && chartRange.yRange) {
                             const rangeAddress: string = getRangeAddress(chartRange.yRange);
@@ -1084,9 +1101,9 @@ export class SpreadsheetChart {
                         xAxisCaptured = false;
                     }
                 } else {
-                    chartOptions =
-                    this.processChartSeries(options, argsOpt.dataSheetIdx, chartRange.xRange ? chartRange.xRange : stringXRange,
-                                            chartRange.yRange, chartRange.lRange, chartRange.isDateTime, true, seriesNumber);
+                    chartOptions = this.processChartSeries(
+                        options, argsOpt.dataSheetIdx, chartRange.xRange ? chartRange.xRange : stringXRange,
+                        chartRange.yRange, chartRange.lRange, chartRange.isDateTime, true, seriesNumber);
                     if (chartRange.xRange) {
                         stringXRange = chartRange.xRange;
                         const rangeAddress: string = getRangeAddress(chartRange.xRange);
@@ -1100,7 +1117,7 @@ export class SpreadsheetChart {
                 if (chartOptions.series) {
                     const generatedSeries: SeriesModel[] = chartOptions.series as SeriesModel[];
                     const startIdx: number = options.isSeriesInRows ? chartRange.yRange[0] : chartRange.yRange[1];
-                    type dataSource = { x: string | number , y: string | number , displayText: string };
+                    type dataSource = { x: string | number, y: string | number, displayText: string };
                     generatedSeries.forEach((series: SeriesModel, idx: number) => {
                         const key: number = startIdx + idx;
                         if (colSeriesMap[key as number]) {
@@ -1164,8 +1181,8 @@ export class SpreadsheetChart {
                 this.focusChartRange(chartRange.xRange, chartRange.yRange, chartRange.lRange);
             }
             eventTriggerArgs(argsOpt);
-            chartOptions = this.processChartSeries( options, argsOpt.dataSheetIdx, chartRange.xRange, chartRange.yRange, chartRange.lRange,
-                                                    isDateTime, false);
+            chartOptions = this.processChartSeries(
+                options, argsOpt.dataSheetIdx, chartRange.xRange, chartRange.yRange, chartRange.lRange, isDateTime, false);
             combinedSeries = chartOptions.series;
             isDateFormat = chartOptions.isDateFormat;
             minDate = chartOptions.minDate;
@@ -1199,7 +1216,7 @@ export class SpreadsheetChart {
             primaryXAxis.valueType = 'DateTime';
             primaryXAxis.minimum = this.minDate;
             primaryXAxis.maximum = this.maxDate;
-        }else {
+        } else {
             primaryXAxis.valueType = chart.type === 'Scatter' &&
                 !isStringSeries && !chart.isSeriesInRows ? 'Double' : 'Category';
         }
@@ -1236,7 +1253,7 @@ export class SpreadsheetChart {
             (chart.primaryYAxis as ExtendedAxisModel).labelStyle = { size: '0px' };
             primaryYAxis.labelStyle = { size: '0px' };
         }
-        const isNonAccChart: boolean = chart.type !== 'Pie' && chart.type !== 'Doughnut';
+        const isNonAccChart: boolean = !this.isAccumulationType(chart.type);
         if (argsOpt.isRefresh) {
             const chartObj: HTMLElement = this.parent.element.querySelector('.' + chart.id);
             let chartComp: Chart;
@@ -1244,7 +1261,7 @@ export class SpreadsheetChart {
                 chartComp = getComponent(chartObj, 'chart');
                 const isScatterSwitch: boolean = argsOpt.isSwitchRowColumn && chart.type === 'Scatter';
                 if (isScatterSwitch || isNonAccChart) {
-                    if (this.isDateFormatRange) {
+                    if (this.isDateFormatRange && !chart.isSeriesInRows) {
                         chartComp.primaryXAxis.valueType = 'DateTime';
                         chartComp.primaryXAxis.minimum = this.minDate;
                         chartComp.primaryXAxis.maximum = this.maxDate;
@@ -1285,111 +1302,95 @@ export class SpreadsheetChart {
         }
         this.parent.notify(overlayEleSize, { height: chart.height, width: chart.width });
         const legendSettings: LegendSettingsModel =
-            (chart.type === 'Pie' || chart.type === 'Doughnut') ? { position: 'Bottom', visible: true } : {};
+            this.isAccumulationType(chart.type) ? { position: 'Bottom', visible: true } : {};
         if (!isNullOrUndefined(chart.legendSettings)) {
             legendSettings.visible = chart.legendSettings.visible;
             legendSettings.position = chart.legendSettings.position;
         }
-        const theme: ChartTheme = chart.theme || 'Material';
         const borderWidth: number = Math.round(parseFloat(getComputedStyle(overlayProps.element).borderWidth)) * 2;
         const height: string = (parseFloat(overlayProps.element.style.height) - (isNaN(borderWidth) ? 0 : borderWidth)) + 'px';
-        const chartContent: HTMLElement =  this.parent.createElement('div', { id: chart.id, className: chart.id });
-        if (chart.type !== 'Pie' && chart.type !== 'Doughnut') {
-            this.chart = new Chart({
-                primaryXAxis: primaryXAxis,
-                primaryYAxis: primaryYAxis,
-                background: this.getThemeBgColor(theme),
-                chartArea: { border: { width: 0 } },
-                title: chart.title,
-                legendSettings: legendSettings,
-                theme: theme,
-                series: combinedSeries as SeriesModel[],
-                tooltip: { enable: true, format: '${point.x} : <b>${point.tooltip}</b>' },
-                width: overlayProps.element.style.width,
-                height: height,
-                enableRtl: this.parent.enableRtl,
-                enableCanvas: chart.enableCanvas ? true : false,
-                load: (args: ILoadedEventArgs) => {
-                    args.chart.theme = chart.theme || 'Material';
-                },
-                beforeResize: (args: IBeforeResizeEventArgs) => {
-                    args.cancelResizedEvent = true; // This is for cancel the resized event.
-                },
-                tooltipRender: (args: ITooltipRenderEventArgs) => {
-                    if (this.isDateFormatRange) {
-                        if (this.primaryXAxisFormat) {
-                            const point: { xValue?: number; yValue?: number } = args.point as { xValue?: number; yValue?: number };
-                            const val: number = dateToInt(new Date(point.xValue));
-                            const xValue: string = this.parent.getDisplayText({ format: this.primaryXAxisFormat, value: val.toString() });
-                            args.text = `${xValue} : <b>${point.yValue}</b>`;
-                        }
-                    } else if (isDateTime) {
-                        const isXNegative: boolean = args.point.x && this.isDateTimeNegativeValue(args.point.x.toString());
-                        const isTooltipNegative: boolean = args.point.tooltip &&
-                            this.isDateTimeNegativeValue(args.point.tooltip.toString());
-                        if (isXNegative || isTooltipNegative) {
-                            const point: { xValue?: number; yValue?: number } = args.point as { xValue?: number; yValue?: number };
-                            const xValue: number | Object = isXNegative ? point.xValue : args.point.x;
-                            const yValue: number | Object = isTooltipNegative ? point.yValue : args.point.tooltip;
-                            args.text = `${xValue} : <b>${yValue}</b>`;
-                        }
-                    }
-                },
-                axisLabelRender: (args: IAxisLabelRenderEventArgs) => {
-                    if (args.axis.name === 'primaryYAxis' && this.primaryYAxisFormat && !chart.type.includes('100') &&
-                        !isNullOrUndefined(args.value) && this.parent) {
-                        args.text = this.parent.getDisplayText({ format: this.primaryYAxisFormat, value: args.value.toString() });
-                    } else if (args.axis.name === 'primaryXAxis' && args.text.startsWith('spread-chart-empty-label-')) {
-                        args.text = '';
-                    }
-                    if (args.axis.name === 'primaryXAxis') {
-                        if (chart.type === 'Scatter' && !isDateTime) {
-                            if (args.axis.labels.length > 0 && !isNumber(args.text)) {
-                                args.text = (args.axis.labels.indexOf(args.text) + 1).toString();
-                            } else if (this.primaryXAxisFormat && !isNullOrUndefined(args.value)) {
-                                args.text = this.parent.getDisplayText({ format: this.primaryXAxisFormat, value: args.value.toString() });
-                            }
-                        } else if (this.isDateFormatRange && this.primaryXAxisFormat) {
-                            const val: number = dateToInt(new Date(args.value));
-                            args.text = this.parent.getDisplayText({ format: this.primaryXAxisFormat, value: val.toString() });
-                        }
-                    }
-                    if (isDateTime && args.text && this.isDateTimeNegativeValue(args.text)) {
-                        args.cancel = true;
-                    }
-                },
-                seriesRender: (args: ISeriesRenderEventArgs) => {
-                    if (this.isDateFormatRange && (chart.type.includes('Area') || chart.type.includes('Line'))) {
-                        (args.data as { x: Date }[]).sort((fVal: { x: Date }, sVal: { x: Date }) => fVal.x.getTime() - sVal.x.getTime());
-                    }
-                }
-            });
-            this.chart.appendTo(chartContent);
-        } else {
-            this.chart = new AccumulationChart({
-                title: chart.title,
-                legendSettings: legendSettings,
-                theme: theme,
-                background: this.getThemeBgColor(theme),
-                series: (combinedSeries.length ? [combinedSeries[0]] : combinedSeries) as AccumulationSeriesModel[],
-                width: overlayProps.element.style.width,
-                height: height,
-                center: { x: '50%', y: '50%' },
-                tooltip: { enable: true, format: '${point.x} : <b>${point.tooltip}</b>' },
-                enableSmartLabels: true,
-                enableAnimation: true,
-                enableRtl: this.parent.enableRtl,
-                load: (args: IAccLoadedEventArgs) => {
-                    args.chart.theme = chart.theme || 'Material';
-                },
-                beforeResize: (args: IBeforeResizeEventArgs) => {
-                    args.cancelResizedEvent = true; // This is for cancel the resized event.
-                }
-            });
-            this.chart.appendTo(chartContent);
-        }
+        const chartContent: HTMLElement = this.parent.createElement('div', { id: chart.id, className: chart.id });
         overlayProps.element.appendChild(chartContent);
+        if (this.chartManager) {
+            const managerModel: ExtendedChartModel = extend({}, chart, {}, true) as ExtendedChartModel;
+            managerModel.primaryXAxis = primaryXAxis;
+            managerModel.primaryYAxis = primaryYAxis;
+            managerModel.legendSettings = legendSettings;
+            managerModel.series = (!this.isAccumulationType(chart.type) ? combinedSeries :
+                (combinedSeries.length ? [combinedSeries[0]] : combinedSeries)) as any[];
+            if (chart.type === 'Doughnut' && managerModel.series.length) {
+                (managerModel.series[0] as AccumulationSeriesModel).type = 'Pie';
+                if (!(managerModel.series[0] as AccumulationSeriesModel).innerRadius) {
+                    (managerModel.series[0] as AccumulationSeriesModel).innerRadius = '40%';
+                }
+            }
+            this.chart = this.chartManager.createChart(managerModel, chartContent, {
+                id: chart.id,
+                width: parseFloat(overlayProps.element.style.width),
+                height: parseFloat(height),
+                enableOverlay: false,
+                isSpreadsheet: true,
+                renderOptions: {
+                    enableRtl: this.parent.enableRtl,
+                    tooltip: { enable: true, format: '${point.x} : <b>${point.tooltip}</b>' },
+                    tooltipRender: (args: ITooltipRenderEventArgs) => {
+                        if (this.isDateFormatRange) {
+                            if (this.primaryXAxisFormat) {
+                                const point: { xValue?: number; yValue?: number } = args.point as { xValue?: number; yValue?: number };
+                                const val: number = dateToInt(new Date(point.xValue));
+                                const xValue: string = this.parent.getDisplayText(
+                                    { format: this.primaryXAxisFormat, value: val.toString() });
+                                args.text = `${xValue} : <b>${point.yValue}</b>`;
+                            }
+                        } else if (isDateTime) {
+                            const isXNegative: boolean = args.point.x && this.isDateTimeNegativeValue(args.point.x.toString());
+                            const isTooltipNegative: boolean = args.point.tooltip &&
+                                this.isDateTimeNegativeValue(args.point.tooltip.toString());
+                            if (isXNegative || isTooltipNegative) {
+                                const point: { xValue?: number; yValue?: number } = args.point as { xValue?: number; yValue?: number };
+                                const xValue: number | Object = isXNegative ? point.xValue : args.point.x;
+                                const yValue: number | Object = isTooltipNegative ? point.yValue : args.point.tooltip;
+                                args.text = `${xValue} : <b>${yValue}</b>`;
+                            }
+                        }
+                    },
+                    axisLabelRender: (args: IAxisLabelRenderEventArgs) => {
+                        if (args.axis.name === 'primaryYAxis' && this.primaryYAxisFormat && !chart.type.includes('100') &&
+                            !isNullOrUndefined(args.value) && this.parent) {
+                            args.text = this.parent.getDisplayText({ format: this.primaryYAxisFormat, value: args.value.toString() });
+                        } else if (args.axis.name === 'primaryXAxis' && args.text.startsWith('spread-chart-empty-label-')) {
+                            args.text = '';
+                        }
+                        if (args.axis.name === 'primaryXAxis') {
+                            if (chart.type === 'Scatter' && !isDateTime) {
+                                if (args.axis.labels.length > 0 && !isNumber(args.text)) {
+                                    args.text = (args.axis.labels.indexOf(args.text) + 1).toString();
+                                } else if (this.primaryXAxisFormat && !isNullOrUndefined(args.value)) {
+                                    args.text = this.parent.getDisplayText(
+                                        { format: this.primaryXAxisFormat, value: args.value.toString() });
+                                }
+                            } else if (this.isDateFormatRange && this.primaryXAxisFormat) {
+                                const val: number = dateToInt(new Date(args.value));
+                                args.text = this.parent.getDisplayText({ format: this.primaryXAxisFormat, value: val.toString() });
+                            }
+                        }
+                        if (isDateTime && args.text && this.isDateTimeNegativeValue(args.text)) {
+                            args.cancel = true;
+                        }
+                    },
+                    seriesRender: (args: ISeriesRenderEventArgs) => {
+                        if (this.isDateFormatRange && (chart.type.includes('Area') || chart.type.includes('Line'))) {
+                            (args.data as { x: Date }[]).sort(
+                                (fVal: { x: Date }, sVal: { x: Date }) => fVal.x.getTime() - sVal.x.getTime());
+                        }
+                    }
+                }
+            });
+        }
         if (overlayProps.element.classList.contains('e-ss-overlay-active') && !isPrint) {
+            if (this.chartManager) {
+                this.chartManager.onOverlayAction('select', overlayProps.element.id);
+            }
             this.parent.notify(insertDesignChart, { id: overlayProps.element.id });
         }
         if (argsOpt.triggerEvent && !argsOpt.isFromUpdateAction && eventArgs) {
@@ -1521,14 +1522,9 @@ export class SpreadsheetChart {
     }
 
     private destroyChartElement(chartOverlayEle: HTMLElement, chartId: string, overlayId: string): void {
-        const chartEle: HTMLElement = chartOverlayEle.querySelector(`#${chartId}`);
-        if (chartEle) {
-            const chartObject: Chart = getComponent(chartEle, 'chart') || getComponent(chartEle, 'accumulationchart');
-            if (chartObject) {
-                chartObject.destroy();
-            }
+        if (this.chartManager) {
+            this.chartManager.destroyChartElement(chartOverlayEle, chartId, overlayId);
         }
-        document.getElementById(overlayId).remove();
         this.parent.notify(removeDesignChart, {});
     }
 
@@ -1538,9 +1534,7 @@ export class SpreadsheetChart {
         const accumulationChartComp: AccumulationChart = chartComp as AccumulationChart;
         chartComp = chartComp as Chart;
         const chartId: string = this.parent.chartColl[chartCollId as number].id;
-        if (isAccumulationChart &&
-            ['PHAxes', 'PVAxes', 'PHAxisTitle', 'PVAxisTitle', 'GLMajorHorizontal',
-                'GLMajorVertical', 'GLMinorHorizontal', 'GLMinorVertical'].indexOf(eleId) > -1) { return; }
+        if (isAccumulationChart && this.isCartesianOnlyElement(eleId)) { return; }
         if (!currCellObj || isNullOrUndefined(currCellObj.chart)) {
             return;
         }
@@ -1549,10 +1543,12 @@ export class SpreadsheetChart {
                 switch (eleId) {
                 case 'PHAxes': case 'PHAxisTitle':
                     if (isNullOrUndefined(currCellObj.chart[idx as number].primaryXAxis)) {
-                        currCellObj.chart[idx as number].primaryXAxis = {}; this.parent.chartColl[chartCollId as number].primaryXAxis = {};
+                        currCellObj.chart[idx as number].primaryXAxis = {};
+                        this.parent.chartColl[chartCollId as number].primaryXAxis = {};
                     }
                     if (eleId === 'PHAxes') {
-                        if (isNullOrUndefined((currCellObj.chart[idx as number].primaryXAxis as ExtendedAxisModel).majorTickLines)) {
+                        if (isNullOrUndefined(
+                            (currCellObj.chart[idx as number].primaryXAxis as ExtendedAxisModel).majorTickLines)) {
                             (currCellObj.chart[idx as number].primaryXAxis as ExtendedAxisModel).majorTickLines = {};
                             (this.parent.chartColl[chartCollId as number].primaryXAxis as ExtendedAxisModel).majorTickLines = {};
                         }
@@ -1569,15 +1565,21 @@ export class SpreadsheetChart {
                         (this.parent.chartColl[chartCollId as number].primaryXAxis as ExtendedAxisModel).labelStyle.size =
                             chartComp.primaryXAxis.labelStyle.size;
                     } else if (eleId === 'PHAxisTitle') {
-                        currCellObj.chart[idx as number].primaryXAxis.title = chartComp.primaryXAxis.title;
-                        this.parent.chartColl[chartCollId as number].primaryXAxis.title = chartComp.primaryXAxis.title;
-                    } break;
+                        currCellObj.chart[idx as number].primaryXAxis.title =
+                            (isNullOrUndefined(chartComp.primaryXAxis.title) || chartComp.primaryXAxis.title === '') ?
+                                undefined : chartComp.primaryXAxis.title;
+                        this.parent.chartColl[chartCollId as number].primaryXAxis.title =
+                            currCellObj.chart[idx as number].primaryXAxis.title;
+                    }
+                    break;
                 case 'PVAxes': case 'PVAxisTitle':
                     if (isNullOrUndefined(currCellObj.chart[idx as number].primaryYAxis)) {
-                        currCellObj.chart[idx as number].primaryYAxis = {}; this.parent.chartColl[chartCollId as number].primaryYAxis = {};
+                        currCellObj.chart[idx as number].primaryYAxis = {};
+                        this.parent.chartColl[chartCollId as number].primaryYAxis = {};
                     }
                     if (eleId === 'PVAxes') {
-                        if (isNullOrUndefined((currCellObj.chart[idx as number].primaryYAxis as ExtendedAxisModel).majorTickLines)) {
+                        if (isNullOrUndefined(
+                            (currCellObj.chart[idx as number].primaryYAxis as ExtendedAxisModel).majorTickLines)) {
                             (currCellObj.chart[idx as number].primaryYAxis as ExtendedAxisModel).majorTickLines = {};
                             (this.parent.chartColl[chartCollId as number].primaryYAxis as ExtendedAxisModel).majorTickLines = {};
                         }
@@ -1594,9 +1596,13 @@ export class SpreadsheetChart {
                         (this.parent.chartColl[chartCollId as number].primaryYAxis as ExtendedAxisModel).labelStyle.size =
                             chartComp.primaryYAxis.labelStyle.size;
                     } else if (eleId === 'PVAxisTitle') {
-                        currCellObj.chart[idx as number].primaryYAxis.title = chartComp.primaryYAxis.title;
-                        this.parent.chartColl[chartCollId as number].primaryYAxis.title = chartComp.primaryYAxis.title;
-                    } break;
+                        currCellObj.chart[idx as number].primaryYAxis.title =
+                            (isNullOrUndefined(chartComp.primaryYAxis.title) || chartComp.primaryYAxis.title === '') ?
+                                undefined : chartComp.primaryYAxis.title;
+                        this.parent.chartColl[chartCollId as number].primaryYAxis.title =
+                            currCellObj.chart[idx as number].primaryYAxis.title;
+                    }
+                    break;
                 case 'ChartTitleNone': case 'ChartTitleAbove':
                     currCellObj.chart[idx as number].title = chartComp.title;
                     this.parent.chartColl[chartCollId as number].title = chartComp.title;
@@ -1620,52 +1626,61 @@ export class SpreadsheetChart {
                         }
                         currCellObj.chart[idx as number].dataLabelSettings.position = position;
                         this.parent.chartColl[chartCollId as number].dataLabelSettings.position = position;
-                    } break;
+                    }
+                    break;
                 case 'GLMajorHorizontal':
                     if (isNullOrUndefined(currCellObj.chart[idx as number].primaryYAxis)) {
-                        currCellObj.chart[idx as number].primaryYAxis = {}; this.parent.chartColl[chartCollId as number].primaryYAxis = {};
+                        currCellObj.chart[idx as number].primaryYAxis = {};
+                        this.parent.chartColl[chartCollId as number].primaryYAxis = {};
                     }
                     if (isNullOrUndefined(currCellObj.chart[idx as number].primaryYAxis.majorGridLines)) {
                         currCellObj.chart[idx as number].primaryYAxis.majorGridLines = {};
                         this.parent.chartColl[chartCollId as number].primaryYAxis.majorGridLines = {};
                     }
-                    currCellObj.chart[idx as number].primaryYAxis.majorGridLines.width = chartComp.primaryYAxis.majorGridLines.width;
+                    currCellObj.chart[idx as number].primaryYAxis.majorGridLines.width =
+                        chartComp.primaryYAxis.majorGridLines.width;
                     this.parent.chartColl[chartCollId as number].primaryYAxis.majorGridLines.width =
                         chartComp.primaryYAxis.majorGridLines.width;
                     break;
                 case 'GLMajorVertical':
                     if (isNullOrUndefined(currCellObj.chart[idx as number].primaryXAxis)) {
-                        currCellObj.chart[idx as number].primaryXAxis = {}; this.parent.chartColl[chartCollId as number].primaryXAxis = {};
+                        currCellObj.chart[idx as number].primaryXAxis = {};
+                        this.parent.chartColl[chartCollId as number].primaryXAxis = {};
                     }
                     if (isNullOrUndefined(currCellObj.chart[idx as number].primaryXAxis.majorGridLines)) {
                         currCellObj.chart[idx as number].primaryXAxis.majorGridLines = {};
                         this.parent.chartColl[chartCollId as number].primaryXAxis.majorGridLines = {};
                     }
-                    currCellObj.chart[idx as number].primaryXAxis.majorGridLines.width = chartComp.primaryXAxis.majorGridLines.width;
+                    currCellObj.chart[idx as number].primaryXAxis.majorGridLines.width =
+                        chartComp.primaryXAxis.majorGridLines.width;
                     this.parent.chartColl[chartCollId as number].primaryXAxis.majorGridLines.width =
                         chartComp.primaryXAxis.majorGridLines.width;
                     break;
                 case 'GLMinorHorizontal':
                     if (isNullOrUndefined(currCellObj.chart[idx as number].primaryYAxis)) {
-                        currCellObj.chart[idx as number].primaryYAxis = {}; this.parent.chartColl[chartCollId as number].primaryYAxis = {};
+                        currCellObj.chart[idx as number].primaryYAxis = {};
+                        this.parent.chartColl[chartCollId as number].primaryYAxis = {};
                     }
                     if (isNullOrUndefined(currCellObj.chart[idx as number].primaryYAxis.minorGridLines)) {
                         currCellObj.chart[idx as number].primaryYAxis.minorGridLines = {};
                         this.parent.chartColl[chartCollId as number].primaryYAxis.minorGridLines = {};
                     }
-                    currCellObj.chart[idx as number].primaryYAxis.minorGridLines.width = chartComp.primaryYAxis.minorGridLines.width;
+                    currCellObj.chart[idx as number].primaryYAxis.minorGridLines.width =
+                        chartComp.primaryYAxis.minorGridLines.width;
                     this.parent.chartColl[chartCollId as number].primaryYAxis.minorGridLines.width =
                         chartComp.primaryYAxis.minorGridLines.width;
                     break;
                 case 'GLMinorVertical':
                     if (isNullOrUndefined(currCellObj.chart[idx as number].primaryXAxis)) {
-                        currCellObj.chart[idx as number].primaryXAxis = {}; this.parent.chartColl[chartCollId as number].primaryXAxis = {};
+                        currCellObj.chart[idx as number].primaryXAxis = {};
+                        this.parent.chartColl[chartCollId as number].primaryXAxis = {};
                     }
                     if (isNullOrUndefined(currCellObj.chart[idx as number].primaryXAxis.minorGridLines)) {
                         currCellObj.chart[idx as number].primaryXAxis.minorGridLines = {};
                         this.parent.chartColl[chartCollId as number].primaryXAxis.minorGridLines = {};
                     }
-                    currCellObj.chart[idx as number].primaryXAxis.minorGridLines.width = chartComp.primaryXAxis.minorGridLines.width;
+                    currCellObj.chart[idx as number].primaryXAxis.minorGridLines.width =
+                        chartComp.primaryXAxis.minorGridLines.width;
                     this.parent.chartColl[chartCollId as number].primaryXAxis.minorGridLines.width =
                         chartComp.primaryXAxis.minorGridLines.width;
                     break;
@@ -1677,140 +1692,14 @@ export class SpreadsheetChart {
                     currCellObj.chart[idx as number].legendSettings.visible = chartComp.legendSettings.visible;
                     this.parent.chartColl[chartCollId as number].legendSettings.visible = chartComp.legendSettings.visible;
                     if (eleId !== 'LegendNone') {
-                        currCellObj.chart[idx as number].legendSettings.position = chartComp.legendSettings.position as LegendPosition;
+                        currCellObj.chart[idx as number].legendSettings.position =
+                            chartComp.legendSettings.position as LegendPosition;
                         this.parent.chartColl[chartCollId as number].legendSettings.position =
-                            chartComp.legendSettings.position as LegendPosition; break;
+                            chartComp.legendSettings.position as LegendPosition;
                     }
+                    break;
                 }
             }
-        }
-    }
-
-    private updateChartElement(
-        value: string, chartComp: Chart | AccumulationChart, currCellObj: CellModel, chartCollId: number,
-        title: string, pXAxisLabelSize?: string, pYAxisLabelSize?: string, isAccumulationChart?: boolean,
-        isBarChart?: boolean, address?: string, triggerEvent?: boolean): void {
-        let chartSeries: SeriesModel[] | AccumulationSeriesModel[];
-        if (isBarChart) {
-            const axisMapping: Map<string, string> = new Map<string, string>([
-                ['PHAxes', 'PVAxes'],
-                ['PVAxes', 'PHAxes'],
-                ['PHAxisTitle', 'PVAxisTitle'],
-                ['PVAxisTitle', 'PHAxisTitle'],
-                ['GLMajorHorizontal', 'GLMajorVertical'],
-                ['GLMajorVertical', 'GLMajorHorizontal'],
-                ['GLMinorHorizontal', 'GLMinorVertical'],
-                ['GLMinorVertical', 'GLMinorHorizontal']
-            ]);
-            const mappedValue: string = axisMapping.get(value);
-            if (mappedValue) { value = mappedValue; }
-        }
-        switch (value) {
-        case 'PHAxes':
-            chartComp = chartComp as Chart;
-            if (chartComp.primaryXAxis.labelStyle.size === '0px') {
-                chartComp.primaryXAxis.labelStyle.size = pXAxisLabelSize;
-                chartComp.primaryXAxis.majorTickLines.width = 1;
-            } else {
-                chartComp.primaryXAxis.labelStyle.size = '0px';
-                chartComp.primaryXAxis.majorTickLines.width = 0;
-            }
-            break;
-        case 'PVAxes':
-            chartComp = chartComp as Chart;
-            if (chartComp.primaryYAxis.labelStyle.size === '0px') {
-                chartComp.primaryYAxis.labelStyle.size = pYAxisLabelSize;
-                chartComp.primaryYAxis.majorTickLines.width = 1;
-            } else {
-                chartComp.primaryYAxis.labelStyle.size = '0px';
-                chartComp.primaryYAxis.majorTickLines.width = 0;
-            }
-            break;
-        case 'PHAxisTitle':
-            chartComp = chartComp as Chart;
-            chartComp.primaryXAxis.title = title;
-            break;
-        case 'PVAxisTitle':
-            chartComp = chartComp as Chart;
-            chartComp.primaryYAxis.title = title;
-            break;
-        case 'ChartTitleNone':
-            chartComp.title = '';
-            break;
-        case 'ChartTitleAbove':
-            chartComp.title = title;
-            break;
-        case 'DLNone':
-        case 'DLCenter':
-        case 'DLInsideend':
-        case 'DLInsidebase':
-        case 'DLOutsideend':
-            chartComp = isAccumulationChart ? chartComp as AccumulationChart : chartComp as Chart;
-            chartSeries = chartComp.series;
-            if (value === 'DLNone') {
-                for (let idx: number = 0, len: number = chartSeries.length; idx < len; idx++) {
-                    if (isAccumulationChart) {
-                        (chartSeries as AccumulationSeriesModel)[idx as number].dataLabel.visible = false;
-                    } else {
-                        (chartSeries[idx as number] as SeriesModel).marker.dataLabel.visible = false;
-                    }
-                }
-            } else {
-                for (let idx: number = 0, len: number = chartSeries.length; idx < len; idx++) {
-                    if (isAccumulationChart) {
-                        const position: AccumulationLabelPosition = value === 'DLOutsideend' ? 'Outside' : 'Inside';
-                        (chartSeries as AccumulationSeriesModel)[idx as number].dataLabel.visible = true;
-                        (chartSeries as AccumulationSeriesModel)[idx as number].dataLabel.position = position;
-                    } else {
-                        const position: LabelPosition =
-                                value === 'DLCenter' ? 'Middle' : value === 'DLInsideend' ? 'Top' : value === 'DLInsidebase' ?
-                                    'Bottom' : value === 'DLOutsideend' ? 'Outer' : (chartSeries[0] as SeriesModel).marker.dataLabel.position;
-                        (chartSeries[idx as number] as SeriesModel).marker.dataLabel.visible = true;
-                        (chartSeries[idx as number] as SeriesModel).marker.dataLabel.position = position;
-                    }
-                }
-            }
-            chartComp.series = chartSeries;
-            if (isAccumulationChart) {
-                chartComp.refresh();
-            }
-            break;
-        case 'GLMajorHorizontal':
-            chartComp = chartComp as Chart;
-            chartComp.primaryYAxis.majorGridLines.width = chartComp.primaryYAxis.majorGridLines.width === 0 ? 1 : 0;
-            break;
-        case 'GLMajorVertical':
-            chartComp = chartComp as Chart;
-            chartComp.primaryXAxis.majorGridLines.width = chartComp.primaryXAxis.majorGridLines.width === 0 ? 1 : 0;
-            break;
-        case 'GLMinorHorizontal':
-            chartComp = chartComp as Chart;
-            chartComp.primaryYAxis.minorTicksPerInterval = chartComp.primaryYAxis.minorGridLines.width === 0 ? 5 : 0;
-            chartComp.primaryYAxis.minorGridLines.width = chartComp.primaryYAxis.minorGridLines.width === 0 ? 1 : 0;
-            break;
-        case 'GLMinorVertical':
-            chartComp = chartComp as Chart;
-            chartComp.primaryXAxis.minorTicksPerInterval = chartComp.primaryXAxis.minorGridLines.width === 0 ? 5 : 0;
-            chartComp.primaryXAxis.minorGridLines.width = chartComp.primaryXAxis.minorGridLines.width === 0 ? 1 : 0;
-            break;
-        case 'LegendNone':
-            chartComp.legendSettings.visible = false;
-            break;
-        case 'LegendsRight':
-        case 'LegendsLeft':
-        case 'LegendsBottom':
-        case 'LegendsTop':
-            chartComp.legendSettings.visible = true;
-            chartComp.legendSettings.position = value === 'LegendsRight' ? 'Right' : value === 'LegendsLeft' ? 'Left' : value ===
-                    'LegendsBottom' ? 'Bottom' : value === 'LegendsTop' ? 'Top' : chartComp.legendSettings.position;
-            break;
-        }
-        this.updateChartModel(value, chartComp, currCellObj, chartCollId, isAccumulationChart);
-        if (triggerEvent) {
-            const eventArgs: {
-                addChartEle: string, id: string, title: string, address: string;
-            } = { addChartEle: value, id: chartComp.element.id + '_overlay', title: title, address: address };
-            this.parent.notify(completeAction, { action: 'chartDesign', eventArgs: eventArgs });
         }
     }
 
@@ -1823,35 +1712,35 @@ export class SpreadsheetChart {
         if (!overlayElem) {
             return;
         }
-        let isAccumulationChart: boolean = false;
-        const chartElem: HTMLElement = this.getChartElement(overlayElem);
-        let chartComp: Chart = getComponent(chartElem, 'chart');
-        if (isNullOrUndefined(chartComp)) {
-            chartComp = getComponent(chartElem, 'accumulationchart');
-            isAccumulationChart = true;
-        }
+        const chartId: string = args.id.replace('_overlay', '');
+        const { comp, isAcc } = this.getChartComp(chartId);
+        const chartComp: Chart | AccumulationChart = comp;
+        const isAccumulationChart: boolean = isAcc;
         const addressInfo: { indices: number[], sheetIndex: number } = this.parent.getAddressInfo(args.address);
         const cell: CellModel = getCell(addressInfo.indices[0], addressInfo.indices[1], getSheet(this.parent, addressInfo.sheetIndex));
         if (!cell || isNullOrUndefined(cell.chart)) {
             return;
         }
-        const chartCollectionId: number = this.getChartCollectionId(chartElem.id);
+        const chartCollectionId: number = this.getChartCollectionId(chartId);
         let chart: ChartModel;
         let property: string = args.addChartEle;
         let title: string = args.title;
         for (let i: number = 0; i < args.beforeActionData.cellDetails[0].chart.length; i++) {
-            if (chartElem.id === args.beforeActionData.cellDetails[0].chart[i as number].id) {
+            if (chartId === args.beforeActionData.cellDetails[0].chart[i as number].id) {
                 chart = args.beforeActionData.cellDetails[0].chart[i as number];
                 break;
             }
         }
         const isMarkerEnabled: boolean = isNullOrUndefined(chart.markerSettings) ? false : chart.markerSettings.visible;
         if (args.switchRowColumn) {
-            this.switchRowColumn(chartCollectionId, chartElem.id, chartComp, cell);
+            this.switchRowColumn(chartCollectionId, chartId, chartComp, cell);
         } else if (args.chartTheme) {
-            this.switchChartTheme(chartCollectionId, chartElem.id, args.isUndo ? chart.theme : args.chartTheme, chartComp, cell);
+            const themeToApply: ChartTheme = args.isUndo ? chart.theme : args.chartTheme;
+            this.chartManager.updateChartOptions({ action: 'theme', theme: themeToApply }, chartId);
+            this.switchChartTheme(chartCollectionId, chartId, themeToApply, chartComp, cell);
         } else if (args.chartType) {
-            this.switchChartType(chartCollectionId, chartElem.id, args.isUndo ? chart.type : args.chartType, chartComp, cell,  false, args.isUndo ? isMarkerEnabled : args.chartMarker, 'undoRedo');
+            const typeToApply: ChartType = args.isUndo ? chart.type : args.chartType;
+            this.switchChartType(chartCollectionId, chartId, typeToApply, chartComp, cell, false, args.isUndo ? isMarkerEnabled : args.chartMarker, 'undoRedo');
         } else if (args.addChartEle) {
             if (args.isUndo) {
                 let position: string;
@@ -1890,11 +1779,27 @@ export class SpreadsheetChart {
                     break;
                 }
             }
-            const isBarChart: boolean = chart.type.includes('Bar') && property !== 'PHAxisTitle' && property !== 'PVAxisTitle';
-            this.updateChartElement(property, chartComp, cell, chartCollectionId, title, args.pXAxisLSize, args.pYAxisLSize,
-                                    isAccumulationChart, isBarChart, args.address);
+            this.chartManager.setActiveChart(chartId);
+            if (property === 'PHAxisTitle' || property === 'PVAxisTitle') {
+                this.chartManager.updateChartOptions({
+                    action: 'axisTitle',
+                    axisTitleType: property === 'PHAxisTitle' ? 'PrimaryHorizontal' : 'PrimaryVertical',
+                    title: title
+                }, chartId);
+            } else if (property === 'ChartTitleAbove' || property === 'ChartTitleNone') {
+                this.chartManager.updateChartOptions({
+                    action: 'title',
+                    title: title || ''
+                }, chartId);
+            } else {
+                this.chartManager.onRibbonAction(property as RibbonAction, title);
+            }
+            const isBarChart: boolean = chart && chart.type && chart.type.includes('Bar');
+            const persistId: string = isBarChart ? this.chartManager.mapBarChartElement(property) : property;
+            this.updateChartModel(persistId, chartComp, cell, chartCollectionId, isAccumulationChart);
         }
     }
+
 
     private chartDesignTabHandler(
         args: {
@@ -1913,6 +1818,7 @@ export class SpreadsheetChart {
         if (!overlayElem) {
             return;
         }
+        const chartId: string = overlayElem.id.replace('_overlay', '');
         const opensTitleDialog: boolean = addChartEle === 'ChartTitleAbove' || addChartEle === 'PHAxisTitle' || addChartEle === 'PVAxisTitle';
         let chartTop: { clientY: number, isImage?: boolean, target?: Element };
         let chartleft: { clientX: number, isImage?: boolean, target?: Element };
@@ -1931,11 +1837,16 @@ export class SpreadsheetChart {
         }
         this.parent.notify(getRowIdxFromClientY, chartTop);
         this.parent.notify(getColIdxFromClientX, chartleft);
-        const currCellObj: CellModel = getCell(chartTop.clientY, chartleft.clientX, sheet);
+        const rowIdx: number = chartTop.clientY;
+        const colIdx: number = chartleft.clientX;
+        const currCellObj: CellModel = getCell(rowIdx, colIdx, sheet);
         if (!currCellObj || isNullOrUndefined(currCellObj.chart)) {
             return;
         }
-        const address: string = sheet.name + '!' + getCellAddress(chartTop.clientY, chartleft.clientX);
+        const address: string = sheet.name + '!' + getCellAddress(rowIdx, colIdx);
+        if (addChartEle && this.isCartesianOnlyElement(addChartEle) && this.getChartComp(chartId).isAcc) {
+            return;
+        }
         if (args.triggerEvent) {
             const eventArgs: {
                 switchRowColumn: boolean, chartType: ChartType, chartTheme: ChartTheme,
@@ -1949,16 +1860,13 @@ export class SpreadsheetChart {
                 return;
             }
         }
-        const chartObj: HTMLElement = this.getChartElement(overlayElem);
-        const chartId: string = chartObj.getAttribute('id');
         const chartCollId: number = this.getChartCollectionId(chartId);
-        if (chartObj) {
-            chartComp = getComponent(chartObj, 'chart');
-            if (isNullOrUndefined(chartComp)) {
-                chartComp = getComponent(chartObj, 'accumulationchart');
-                isAccumulationChart = true;
-            }
+        if (this.chartManager) {
+            this.chartManager.onOverlayAction('select', overlayElem.id);
         }
+        const { comp, isAcc } = this.getChartComp(chartId);
+        chartComp = comp;
+        isAccumulationChart = isAcc;
         if (!isAccumulationChart && (addChartEle === 'PVAxes' || addChartEle === 'PHAxes')) {
             chartComp = chartComp as Chart;
             if (chartComp.primaryXAxis.labelStyle.size !== '0px') {
@@ -1975,38 +1883,45 @@ export class SpreadsheetChart {
             this.switchChartType(chartCollId, chartId, chartType, chartComp, currCellObj, args.markerVisible);
         }
         if (chartTheme) {
+            this.chartManager.updateChartOptions({ action: 'theme', theme: chartTheme }, chartId);
             this.switchChartTheme(chartCollId, chartId, chartTheme, chartComp, currCellObj);
         }
         if (addChartEle) {
-            const chartModel: ChartModel = currCellObj.chart[chartCollId as number];
+            let chartModel: ChartModel;
+            for (let idx: number = 0, chartCount: number = currCellObj.chart.length; idx < chartCount; idx++) {
+                if (currCellObj.chart[idx as number].id === chartId) {
+                    chartModel = currCellObj.chart[idx as number];
+                    break;
+                }
+            }
+            if (!chartModel) {
+                chartModel = this.parent.chartColl[chartCollId as number];
+            }
             const isBarChart: boolean = chartModel && chartModel.type.includes('Bar');
-            if (opensTitleDialog && !args.title) {
-                if (this.parent.element.getElementsByClassName('e-title-dlg').length > 0) {
-                    return;
-                }
-                else {
-                    this.titleDlgHandler(
-                        addChartEle, chartComp as Chart, currCellObj, chartCollId,
-                        isAccumulationChart, address, args.triggerEvent, isBarChart
-                    );
-                }
+            const hasTitle: boolean = !isNullOrUndefined(args.title);
+            if (opensTitleDialog && !hasTitle) {
+                return;
             } else {
-                this.updateChartElement(addChartEle, chartComp, currCellObj, chartCollId, args.title, pXAxisLSize, pYAxisLSize,
-                                        isAccumulationChart, isBarChart);
+                this.chartManager.setActiveChart(chartId);
+                this.chartManager.onRibbonAction(addChartEle as RibbonAction, args.title);
+                const persistId: string = isBarChart ? this.chartManager.mapBarChartElement(addChartEle) : addChartEle;
+                this.updateChartModel(persistId, chartComp, currCellObj, chartCollId, isAccumulationChart);
             }
         }
-        if (args.triggerEvent && !opensTitleDialog) {
+        const hasTitle: boolean = !isNullOrUndefined(args.title);
+        if (args.triggerEvent && (!opensTitleDialog || hasTitle)) {
             const eventArgs: {
                 switchRowColumn: boolean, chartType: ChartType, chartMarker: boolean, chartTheme: ChartTheme,
-                addChartEle: string, id: string, address: string, pXAxisLSize: string, pYAxisLSize: string
+                addChartEle: string, id: string, address: string, pXAxisLSize: string, pYAxisLSize: string, title?: string
             } = {
                 switchRowColumn: args.switchRowColumn, chartType: args.chartType, chartMarker: args.markerVisible,
                 chartTheme: args.chartTheme, addChartEle: args.addChartEle, id: overlayElem.id, address: address,
-                pXAxisLSize: pXAxisLSize, pYAxisLSize: pYAxisLSize
+                pXAxisLSize: pXAxisLSize, pYAxisLSize: pYAxisLSize, title: args.title
             };
             this.parent.notify(completeAction, { action: 'chartDesign', eventArgs: eventArgs });
         }
     }
+
 
     private switchRowColumn(chartCollId: number, chartId: string, chartComp: Chart | AccumulationChart, cell: CellModel): void {
         const chart: ExtendedChartModel = this.parent.chartColl[chartCollId as number];
@@ -2020,8 +1935,23 @@ export class SpreadsheetChart {
         delete chart.series;
         const chartSeries: SeriesModel[] | AccumulationSeriesModel[] = this.initiateChartHandler(
             { option: chart, isRefresh: true, isSwitchRowColumn: true });
-        chartComp.series = chartSeries;
+        const finalSeries: SeriesModel[] | AccumulationSeriesModel[] = (!this.isAccumulationType(chart.type) ? chartSeries :
+            (chartSeries.length ? [chartSeries[0]] : chartSeries)) as SeriesModel[] | AccumulationSeriesModel[];
+        if (chart.type === 'Doughnut' && finalSeries.length) {
+            (finalSeries[0] as AccumulationSeriesModel).type = 'Pie';
+            if (!(finalSeries[0] as AccumulationSeriesModel).innerRadius) {
+                (finalSeries[0] as AccumulationSeriesModel).innerRadius = '40%';
+            }
+        }
+        chartComp.series = finalSeries;
         chartComp.refresh();
+        if (this.chartManager) {
+            const item: IChartLifecycleItem = this.chartManager.getChart(chartId);
+            if (item && item.model) {
+                item.model.isSeriesInRows = chart.isSeriesInRows;
+                item.model.series = chartSeries as SeriesModel[];
+            }
+        }
     }
 
     private switchChartTheme(
@@ -2032,136 +1962,50 @@ export class SpreadsheetChart {
                 cell.chart[idx as number].theme = theme;
             }
         }
-        chartComp.setProperties({ theme: theme, background: this.getThemeBgColor(theme) }, true);
-        chartComp.refresh();
-    }
-
-    private getThemeBgColor(theme: ChartTheme): string {
-        let bg: string;
-        if (theme.includes('Dark')) {
-            switch (theme) {
-            case 'MaterialDark':
-                bg = '#383838';
-                break;
-            case 'FabricDark':
-                bg = '#242424';
-                break;
-            case 'BootstrapDark':
-                bg = '#1b1b1b';
-                break;
-            case 'Bootstrap5Dark':
-                bg = '#212529';
-                break;
-            case 'TailwindDark':
-                bg = '#1f2937';
-                break;
-            case 'Tailwind3Dark':
-                bg = '#111827';
-                break;
-            case 'FluentDark':
-                bg = '#1b1a19';
-                break;
-            case 'Fluent2Dark':
-                bg = '#292929';
-                break;
-            case 'Material3Dark':
-                bg = '#1C1B1F';
-                break;
-            }
-        } else if (theme.includes('HighContrast')) {
-            bg = '#000000';
-        } else {
-            bg = '#FFFFFF';
-        }
-        return bg;
+        this.chartManager.switchChartTheme(this.parent.chartColl[chartCollId as number], theme, chartComp);
     }
 
     private switchChartType(
         chartCollId: number, chartId: string, chartType: ChartType, chartComp: Chart | AccumulationChart, cell: CellModel,
         markerVisible?: boolean, enableMarker?: boolean, action?: string): void {
-        const type: ChartType = this.parent.chartColl[chartCollId as number].type;
+        const isLineChart: boolean = chartType === 'Line' || chartType === 'StackingLine' || chartType === 'StackingLine100';
+        for (let idx: number = 0, chartCount: number = cell.chart.length; idx < chartCount; idx++) {
+            if (cell.chart[idx as number].id === chartId) {
+                if (!isNullOrUndefined(cell.chart[idx as number].markerSettings)) {
+                    cell.chart[idx as number].markerSettings.visible = markerVisible;
+                } else if (markerVisible && isLineChart) {
+                    cell.chart[idx as number].markerSettings = { shape: 'Circle', visible: true, isFilled: false };
+                }
+            }
+        }
+        if (!isNullOrUndefined(this.parent.chartColl[chartCollId as number].markerSettings)) {
+            this.parent.chartColl[chartCollId as number].markerSettings.visible = markerVisible;
+        } else if (markerVisible && isLineChart) {
+            this.parent.chartColl[chartCollId as number].markerSettings = { shape: 'Circle', visible: true, isFilled: false };
+        }
+        const result: { needRecreate: boolean } = this.chartManager.switchChartType(
+            this.parent.chartColl[chartCollId as number], chartType, chartComp, markerVisible, enableMarker, action
+        );
         this.parent.chartColl[chartCollId as number].type = chartType;
         for (let idx: number = 0, chartCount: number = cell.chart.length; idx < chartCount; idx++) {
             if (cell.chart[idx as number].id === chartId) {
                 cell.chart[idx as number].type = chartType;
-                if (!isNullOrUndefined(cell.chart[idx as number].markerSettings)) {
-                    cell.chart[idx as number].markerSettings.visible = markerVisible;
-                }
             }
         }
-        const isLineChart: boolean = chartType === 'Line' || chartType === 'StackingLine' || chartType === 'StackingLine100';
-        if (type === 'Scatter' && isLineChart) {
-            const existingMarkerSettings: MarkerSettingsModel = this.parent.chartColl[chartCollId as number].markerSettings || {};
-            this.parent.chartColl[chartCollId as number].markerSettings = {
-                shape: existingMarkerSettings.shape || 'Circle',
-                visible: markerVisible !== undefined ? markerVisible :
-                    (existingMarkerSettings.visible !== undefined ? existingMarkerSettings.visible : true),
-                isFilled: existingMarkerSettings.isFilled !== undefined ? existingMarkerSettings.isFilled : false
-            };
+        if (result.needRecreate) {
             this.changeChartType(chartCollId);
-            return;
-        }
-        if (chartType !== 'Pie' && chartType !== 'Doughnut') {
-            if (type === 'Pie' || type === 'Doughnut') {
-                if (!isNullOrUndefined(this.parent.chartColl[chartCollId as number].markerSettings)) {
-                    if (markerVisible) {
-                        this.parent.chartColl[chartCollId as number].markerSettings.visible = markerVisible;
-                    } else if (action === 'undoRedo') {
-                        this.parent.chartColl[chartCollId as number].markerSettings.visible = enableMarker;
-                    } else {
-                        this.parent.chartColl[chartCollId as number].markerSettings.visible = false;
-                    }
-                } else if (markerVisible && (chartType === 'Line' || chartType === 'StackingLine' || chartType === 'StackingLine100')) {
-                    this.parent.chartColl[chartCollId as number].markerSettings = { shape: 'Circle', visible: true, isFilled: false };
-                }
-                this.changeChartType(chartCollId);
-            } else {
-                if (type !== chartType) {
-                    if (chartType === 'Scatter') {
-                        const labels: string[] = (chartComp as Chart).primaryXAxis['labels'];
-                        if (labels && labels.length > 0 && isNumber(labels[labels.length - 1])) {
-                            (chartComp as Chart).primaryXAxis.valueType = 'Double';
-                        }
-                    } else if ((chartComp as Chart).primaryXAxis.valueType === 'Double') {
-                        (chartComp as Chart).primaryXAxis.valueType = 'Category';
-                    }
-                }
-                const chartSeries: SeriesModel[] = chartComp.series as SeriesModel[];
-                for (let idx: number = 0, len: number = chartSeries.length; idx < len; idx++) {
-                    chartSeries[idx as number].type = chartType as ChartSeriesType;
-                    if (isLineChart) {
-                        chartSeries[idx as number].marker.visible = markerVisible;
-                        chartSeries[idx as number].marker.shape = isNullOrUndefined(chartSeries[idx as number].marker.shape) ? 'Circle' : chartSeries[idx as number].marker.shape;
-                        if (action === 'undoRedo') {
-                            chartSeries[idx as number].marker.visible = enableMarker;
-                        }
-                    } else {
-                        chartSeries[idx as number].marker.visible = false;
-                    }
-                }
-                chartComp.series = chartSeries;
-                chartComp.refresh();
-            }
-        } else {
-            if (type === 'Pie' || type === 'Doughnut') {
-                const chartSeries: AccumulationSeriesModel[] = chartComp.series as AccumulationSeriesModel[];
-                for (let idx: number = 0, len: number = chartSeries.length; idx < len; idx++) {
-                    chartSeries[idx as number].innerRadius = chartType === 'Pie' ? '0%' : '40%';
-                }
-                chartComp.series = chartSeries;
-                chartComp.refresh();
-            } else {
-                this.changeChartType(chartCollId);
+        } else if (this.chartManager) {
+            const chartItem: IChartLifecycleItem = this.chartManager.getChart(chartId);
+            if (chartItem && chartItem.model) {
+                chartItem.model.type = chartType;
             }
         }
     }
 
-    private getChartElement(overlayElem: Element): HTMLElement {
-        let chartObj: HTMLElement = overlayElem.querySelector('.e-chart');
-        if (isNullOrUndefined(chartObj)) {
-            chartObj = overlayElem.querySelector('.e-accumulationchart');
-        }
-        return chartObj;
+    private getChartComp(chartId: string): { comp: Chart | AccumulationChart, isAcc: boolean } {
+        const item: IChartLifecycleItem = this.chartManager.getChart(chartId);
+        const type: string = item && item.model ? item.model.type : null;
+        return { comp: item ? item.component : null, isAcc: this.isAccumulationType(type) };
     }
 
     private getChartCollectionId(id: string): number {
@@ -2175,91 +2019,41 @@ export class SpreadsheetChart {
     }
 
     private changeChartType(chartCollId: number): void {
-        let chartEle: HTMLElement = document.getElementById(this.parent.chartColl[chartCollId as number].id);
+        const targetChartId: string = this.parent.chartColl[chartCollId as number].id;
+        let chartEle: HTMLElement = document.getElementById(targetChartId);
         const chartObj: Chart = getComponent(chartEle, 'chart') || getComponent(chartEle, 'accumulationchart');
+        let chartOverlay: Element = closest(chartEle, '.e-datavisualization-chart');
         if (chartObj) {
             chartObj.destroy();
         }
-        let chartOverlay: Element = closest(chartEle, '.e-datavisualization-chart');
-        chartOverlay.remove();
+        if (chartOverlay) {
+            chartOverlay.remove();
+        }
+        if (this.chartManager) {
+            this.chartManager.unregisterChart(targetChartId);
+        }
         this.initiateChartHandler(
             {
                 option: this.parent.chartColl[chartCollId as number], isInitCell: false, triggerEvent: false, isPaste: false,
                 isChangeChartType: true
             });
-        chartEle = document.getElementById(this.parent.chartColl[chartCollId as number].id);
-        chartOverlay = closest(chartEle, '.e-datavisualization-chart');
-        if (!chartOverlay.classList.contains('e-ss-overlay-active')) {
+        chartEle = document.getElementById(targetChartId);
+        chartOverlay = chartEle ? closest(chartEle, '.e-datavisualization-chart') : null;
+        if (chartOverlay && !chartOverlay.classList.contains('e-ss-overlay-active')) {
             chartOverlay.classList.add('e-ss-overlay-active');
         }
+        if (this.chartManager) {
+            this.chartManager.setActiveChart(targetChartId);
+        }
     }
 
-    private titleDlgHandler(
-        addChartEle: string, chartComp: Chart, currCellObj: CellModel, chartCollId: number, isAccumulationChart?: boolean,
-        address?: string, triggerEvent?: boolean, isBarChart?: boolean): void {
-        let title: string = '';
-        if (isAccumulationChart && (addChartEle === 'PHAxisTitle' || addChartEle === 'PVAxisTitle')) {
-            return;
-        }
-        const l10n: L10n = this.parent.serviceLocator.getService(locale);
-        const dialogInst: Dialog = (this.parent.serviceLocator.getService(dialog) as Dialog);
-        dialogInst.show({
-            width: 375, showCloseIcon: true, isModal: true, cssClass: 'e-title-dlg',
-            header: addChartEle === 'chart_abovechart' ? l10n.getConstant('ChartTitle') : addChartEle ===
-                'PHAxisTitle' ? l10n.getConstant('HorizontalAxisTitle') : l10n.getConstant('VerticalAxisTitle'),
-            beforeOpen: (): void => {
-                dialogInst.dialogInstance.content = this.titleDlgContent(addChartEle, chartComp, isBarChart);
-                dialogInst.dialogInstance.dataBind();
-                this.parent.element.focus();
-            },
-            buttons: [{
-                buttonModel: {
-                    content: l10n.getConstant('Ok'),
-                    isPrimary: true,
-                    cssClass: 'e-btn e-clearall-btn e-flat'
-                },
-                click: (): void => {
-                    const dlgCont: HTMLElement = this.parent.element.querySelector('.e-title-dlg').
-                        getElementsByClassName('e-title-dlg-content')[0] as HTMLElement;
-                    title = dlgCont.getElementsByTagName('input')[0].value;
-                    dialogInst.hide();
-                    this.updateChartElement(
-                        addChartEle, chartComp, currCellObj, chartCollId, title,
-                        null, null, null, isBarChart, address, triggerEvent
-                    );
-                }
-            }]
-        });
-        dialogInst.dialogInstance.refresh();
+    private isAccumulationType(type: string): boolean {
+        return type === 'Pie' || type === 'Doughnut' || type === 'Funnel';
     }
 
-    private titleDlgContent(addChartEle: string, chartComp: Chart, isBarChart: boolean): HTMLElement {
-        const l10n: L10n = this.parent.serviceLocator.getService(locale);
-        const dlgContent: HTMLElement = this.parent.createElement('div', { className: 'e-title-dlg-content' });
-        const value1Text: HTMLElement = this.parent.createElement('span', { className: 'e-header e-top-header' });
-        value1Text.innerText = l10n.getConstant('EnterTitle');
-        const value1Inp: HTMLInputElement =
-            this.parent.createElement('input', { className: 'e-input', id: 'titleInput', attrs: { type: 'text' } });
-        dlgContent.appendChild(value1Text);
-        dlgContent.appendChild(value1Inp);
-        if (chartComp) {
-            if (addChartEle === 'PHAxisTitle') {
-                if (isBarChart) {
-                    value1Inp.value = chartComp.primaryYAxis.title ? chartComp.primaryYAxis.title : value1Inp.value;
-                } else {
-                    value1Inp.value = chartComp.primaryXAxis.title ? chartComp.primaryXAxis.title : value1Inp.value;
-                }
-            } else if (addChartEle === 'PVAxisTitle') {
-                if (isBarChart) {
-                    value1Inp.value = chartComp.primaryXAxis.title ? chartComp.primaryXAxis.title : value1Inp.value;
-                } else {
-                    value1Inp.value = chartComp.primaryYAxis.title ? chartComp.primaryYAxis.title : value1Inp.value;
-                }
-            } else {
-                value1Inp.value = chartComp.title ? chartComp.title : value1Inp.value;
-            }
-        }
-        return dlgContent;
+    private isCartesianOnlyElement(id: string): boolean {
+        return ['PHAxes', 'PVAxes', 'PHAxisTitle', 'PVAxisTitle', 'GLMajorHorizontal',
+            'GLMajorVertical', 'GLMinorHorizontal', 'GLMinorVertical'].indexOf(id) > -1;
     }
 
     private isNumberOrNot(minr: number, minc: number, maxr: number, maxc: number, sheet: SheetModel): boolean {
@@ -2314,6 +2108,10 @@ export class SpreadsheetChart {
             this.chart.destroy();
         }
         if (chartEle) { detach(chartEle); } this.chart = null;
+        if (this.chartManager) {
+            this.chartManager.destroy();
+            this.chartManager = null;
+        }
     }
 
     /**
@@ -2325,3 +2123,4 @@ export class SpreadsheetChart {
         return 'spreadsheetChart';
     }
 }
+

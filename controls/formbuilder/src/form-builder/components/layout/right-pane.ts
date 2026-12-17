@@ -1,3 +1,5 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
 import { L10n, createElement } from '@syncfusion/ej2-base';
 import { Tab, TabItem } from '@syncfusion/ej2-navigations';
 import {
@@ -12,7 +14,7 @@ import {
 } from '../../utils/property-group-renderer';
 import { ConditionsEditor } from '../../utils/conditions-editor';
 import { MobileConditionsEditor } from '../../utils/mobile-conditions-editor';
-import { FormSettingsPanel, FormSettingsModel, FormSettingsPanelOptions } from '../../utils/form-settings-panel';
+import { FormSettingsPanel, FormSettingsModel } from '../../utils/form-settings-panel';
 import { extractAllDescendantIds } from '@syncfusion/ej2-form-renderer';
 
 /** @private */
@@ -24,6 +26,7 @@ interface VisibilityState {
     savedButtonsGroups: any[] | null;
     columnsValue: number | null;
     displayFormat: string;
+    matrixInputType: string;
 }
 
 /** @private */
@@ -34,6 +37,12 @@ interface TabEntry {
     tabItem: TabItem | null;
     contentHost: HTMLElement;
     isConditions: boolean;
+}
+
+/** @private */
+interface RightPaneViewState {
+    groupName: string;
+    scrollTop: number;
 }
 
 /** @private */
@@ -70,11 +79,12 @@ export class RightPane {
     private currentFieldId: string | null;
     private paneMode: RightPaneMode;
     private propertyValues: PropertyValues;
+    private formSettingsValues: FormSettingsModel;
     private visibility: VisibilityState;
     private ej2Instances: Map<string, any>;
     private docListeners: { target: EventTarget; event: string; handler: EventListener; opts?: any }[];
     private pendingTimers: number[];
-    
+
     private headerEl: HTMLElement | null;
     private bodyEl: HTMLElement | null;
     private closeClickHandler: ((e: Event) => void) | null;
@@ -98,15 +108,17 @@ export class RightPane {
 
         this.host = opts.host || createElement('aside', { className: 'right-pane' });
         this.paneMode = 'component';
-        this.parentNode = opts.parent;
+        this.parentNode = opts.parent as HTMLElement;
         this.currentField = null;
         this.currentFieldId = null;
         this.propertyValues = {};
+        this.formSettingsValues = {};
         this.visibility = {
             allowMultiple: false,
             savedButtonsGroups: null,
             columnsValue: null,
-            displayFormat: 'Dropdown'
+            displayFormat: 'Dropdown',
+            matrixInputType: 'radio'
         };
         this.ej2Instances = new Map<string, any>();
         this.docListeners = [];
@@ -120,12 +132,24 @@ export class RightPane {
         this.formSettingsPanel = null;
         this.destroyed = false;
     }
-
+    // eslint-disable-next-line jsdoc/require-returns
     /** @private */
     public get element(): HTMLElement {
         return this.host;
     }
-
+    // eslint-disable-next-line valid-jsdoc, jsdoc/require-returns
+    /** @private */
+    public isFormSettingsMode(): boolean {
+        return this.paneMode === 'formSettings';
+    }
+    // eslint-disable-next-line valid-jsdoc
+    /** @private */
+    public refreshTabOverflow(): void {
+        if (this.tab) {
+            this.tab.refreshOverflow();
+        }
+    }
+    // eslint-disable-next-line jsdoc/require-param, valid-jsdoc
     /** @private */
     public render(options?: { empty?: boolean }): void {
         if (this.destroyed) { return; }
@@ -137,7 +161,7 @@ export class RightPane {
         const settings: FormSettingsModel = ((this.formSchema && (this.formSchema as any).settings) || {}) as FormSettingsModel;
         this.openFormSettings(settings);
     }
-
+    // eslint-disable-next-line valid-jsdoc
     /** @private */
     public showEmptyState(): void {
         if (this.destroyed) { return; }
@@ -148,27 +172,43 @@ export class RightPane {
         this.propertyValues = {};
         this.renderEmptyState();
     }
-
+    // eslint-disable-next-line jsdoc/require-param, valid-jsdoc
     /** @private */
     public openComponentEditor(component: FormNode, fieldId: string, forceRefresh: boolean = false): void {
         if (this.destroyed) { return; }
+        if (!component || !this.configData[component.type]) {
+            this.openFormSettings((this.formSchema.settings || {}) as FormSettingsModel);
+            return;
+        }
+        if (!forceRefresh && this.paneMode === 'component' && this.currentFieldId === fieldId) { return; }
+        const viewState: RightPaneViewState | null =
+            forceRefresh && this.paneMode === 'component' && this.currentFieldId === fieldId
+                ? this.captureViewState()
+                : null;
         if (!forceRefresh && this.paneMode === 'component' && this.currentFieldId === fieldId && component.type !== 'button' && component.type !== 'table') { return; }
         this.disposeAll();
         this.paneMode = 'component';
         this.currentField = component;
         this.currentFieldId = fieldId;
         this.propertyValues = this.buildPropertyValues(component);
-        if(component.type === 'button') {
+        if (component.type === 'matrix') {
+            this.visibility.matrixInputType = String((component as any).inputType || 'radio').toLowerCase();
+            this.propertyValues.inputType = String((component as any).inputType || 'Radio').replace(/^[a-z]/, (letter: string) => letter.toUpperCase());
+        }
+        if (component.type === 'button') {
             component.allowMultiple = this.visibility.allowMultiple;
             this.propertyValues.allowMultiple = this.visibility.allowMultiple;
         }
-        if(component.type === 'table') {
+        if (component.type === 'table') {
             this.currentField.columns = this.visibility.columnsValue || 2;
             this.propertyValues.columns = this.visibility.columnsValue || 2;
         }
         this.renderComponentEditor();
+        if (viewState) {
+            this.restoreViewState(viewState, fieldId);
+        }
     }
-
+    // eslint-disable-next-line jsdoc/require-param, valid-jsdoc
     /** @private */
     public openFormSettings(settings: FormSettingsModel): void {
         if (this.destroyed) { return; }
@@ -177,15 +217,86 @@ export class RightPane {
         this.currentField = null;
         this.currentFieldId = null;
         this.propertyValues = {};
+        this.formSettingsValues = { ...settings };
         this.renderFormSettings(settings);
     }
-
+    // eslint-disable-next-line jsdoc/require-param, valid-jsdoc
     /** @private */
-    public updateFormSchema(schema: FormSchema): void {
+    public updateFormSchema(schema: FormSchema, fromJsonEditor: boolean = false): void {
         if (this.destroyed || !schema) { return; }
         this.formSchema = schema;
+        if (this.paneMode === 'formSettings') {
+            const settings: FormSettingsModel = (schema.settings || {}) as FormSettingsModel;
+            const settingsChanged: boolean = Object.keys(settings).some(
+                (key: string) => !Object.is(settings[key as string], this.formSettingsValues[key as string])
+            ) || Object.keys(this.formSettingsValues).some(
+                (key: string) => !Object.is(settings[key as string], this.formSettingsValues[key as string])
+            );
+            if (settingsChanged && fromJsonEditor) {
+                this.openFormSettings(settings);
+            }
+            return;
+        }
+        if (this.paneMode !== 'component' || !this.currentFieldId) { return; }
+
+        const field: FormNode | null = this.findComponentById(
+            schema.components || [],
+            this.currentFieldId
+        );
+        if (!field) { return; }
+
+        const nextValues: PropertyValues = this.buildPropertyValues(field);
+        const hasChanged: boolean = Object.keys(nextValues).some(
+            (key: string) => !Object.is(nextValues[key as string], this.propertyValues[key as string])
+        ) || Object.keys(this.propertyValues).some(
+            (key: string) => !Object.is(nextValues[key as string], this.propertyValues[key as string])
+        );
+
+        this.currentField = field;
+        if (hasChanged && fromJsonEditor) {
+            this.openComponentEditor(field, field.id, true);
+        }
     }
 
+    // eslint-disable-next-line valid-jsdoc, jsdoc/require-param
+    /** @private */
+    public syncFieldValue(fieldId: string, key: string, value: any): void {
+        if (this.destroyed) { return; }
+        if (!this.currentFieldId || this.currentFieldId !== fieldId) { return; }
+        if (!Array.isArray(this.tabEntries)) { return; }
+        for (let i: number = 0; i < this.tabEntries.length; i++) {
+            const entry: any = this.tabEntries[i as number];
+            if (!entry || !entry.instances) { continue; }
+            const tracked: any = entry.instances.get(key);
+            if (!tracked) { continue; }
+            // The instance map stores { id, instance }.
+            const instance: any = tracked.instance || tracked;
+            if (!instance) { continue; }
+            if ((key === 'options' || key === 'tabOptions') && typeof instance.setOptions === 'function') {
+                instance.setOptions(Array.isArray(value) ? value : []);
+                continue;
+            }
+            try {
+                if (instance.value !== value) {
+                    instance.value = value;
+                }
+            } catch (e) {
+                // Some EJ2 instances may not support direct .value mutation;
+                // fall back to the underlying input element.
+                const input: HTMLInputElement | HTMLTextAreaElement | null = (instance.element &&
+                    instance.element.querySelector && instance.element.querySelector('input, textarea')) as any;
+                if (input && 'value' in input) {
+                    input.value = value == null ? '' : String(value);
+                }
+            }
+        }
+        // Keep the right-pane's internal propertyValues mirror consistent so
+        // any subsequent programmatic save serialises the new value rather
+        // than the stale one.
+        this.propertyValues = { ...this.propertyValues, [key]: value };
+    }
+
+    // eslint-disable-next-line valid-jsdoc
     /** @private */
     public close(): void {
         if (this.destroyed) { return; }
@@ -203,7 +314,7 @@ export class RightPane {
             this.props.onClose();
         }
     }
-
+    // eslint-disable-next-line valid-jsdoc
     /** @private */
     public destroy(): void {
         if (this.destroyed) { return; }
@@ -266,26 +377,42 @@ export class RightPane {
                 styles: 'color: var(--sf-error-color, red); padding: 1rem;'
             });
             error.textContent = `Component definition not found for: ${componentType}`;
-            this.bodyEl.appendChild(error);
+            if (this.bodyEl) {
+                this.bodyEl.appendChild(error);
+            }
             return;
         }
 
-        this.renderHeader('fieldSettings', 'field-settings');
+        const isPage: boolean = componentType === 'page';
+        this.renderHeader(isPage ? 'pageSettings' : 'fieldSettings', isPage ? 'page-settings' : 'field-settings');
 
         let groupsToRender: PropertyGroup[] = componentDefinition.groups.slice();
         if (componentType === 'button') {
             groupsToRender = this.getFilteredGroups(groupsToRender, this.visibility.allowMultiple);
         } else if (componentType === 'lookup') {
             groupsToRender = this.getFilteredLookupGroups(groupsToRender, this.visibility.displayFormat);
+        } else if (componentType === 'matrix') {
+            groupsToRender = this.getFilteredMatrixGroups(groupsToRender, this.visibility.matrixInputType);
+        } else if (componentType === 'dynamicPanel') {
+            groupsToRender = this.getFilteredDynamicPanelGroups(
+                groupsToRender,
+                String(this.propertyValues.viewType || 'list').toLowerCase()
+            );
         }
         groupsToRender = this.applyModeFiltering(groupsToRender);
         groupsToRender = this.applyVisibilityFiltering(groupsToRender);
 
         const propertiesSection: HTMLElement = createElement('div', {
             className: 'properties-section',
-            attrs: { 'aria-label': this.l10n.getConstant('fieldSettings') || 'Field Settings' }
+            attrs: {
+                'aria-label': isPage
+                    ? (this.l10n.getConstant('pageSettings') || 'Page Settings')
+                    : (this.l10n.getConstant('fieldSettings') || 'Field Settings')
+            }
         });
-        this.bodyEl.appendChild(propertiesSection);
+        if (this.bodyEl) {
+            this.bodyEl.appendChild(propertiesSection);
+        }
         const tabsWrapper: HTMLElement = createElement('div', { className: 'property-tabs-wrapper' });
         propertiesSection.appendChild(tabsWrapper);
         const tabsHost: HTMLElement = createElement('div', { className: 'property-tabs' });
@@ -320,7 +447,9 @@ export class RightPane {
             if (pane) {
                 pane.appendChild(contentHost);
             } else {
-                this.bodyEl.appendChild(contentHost);
+                if (this.bodyEl) {
+                    this.bodyEl.appendChild(contentHost);
+                }
             }
 
             const isConditions: boolean = group.name === 'Conditions';
@@ -329,7 +458,21 @@ export class RightPane {
                 const conditionsProp: PropertyDefinition | undefined = group.properties.find((p: PropertyDefinition) => p.key === 'conditions');
                 const supportedConditions: string[] = conditionsProp && (conditionsProp as any).supportedConditions ||
                     ['visibleWhen', 'hideWhen', 'readOnlyWhen', 'disabledWhen', 'requiredWhen', 'setValueWhen'];
-                const conditionsEditorOptions = {
+                const conditionsEditorOptions: {
+                    host: HTMLElement;
+                    enableRtl: boolean | undefined;
+                    parentHost: HTMLElement;
+                    getComponentFields: () => FormNode[];
+                    componentForEdit: FormNode | undefined;
+                    excludeFieldId: string | undefined;
+                    excludeChildIds: string[];
+                    existingConditions: any;
+                    onChange: (conditions: any) => void;
+                    supportedConditions: any;
+                    builderMode: 'Simple' | 'Developer' | undefined;
+                    l10n: L10n;
+                    formSchema: FormSchema;
+                } = {
                     host: contentHost,
                     enableRtl: this.props.enableRtl,
                     parentHost: this.parentNode,
@@ -362,7 +505,7 @@ export class RightPane {
                 const allFields: FormNode[] = this.extractAllFormFieldNames(this.formSchema.components);
                 const initialValues: PropertyValues = { ...this.propertyValues, availableFields: allFields };
                 const rendererOpts: PropertyGroupRendererOptions = {
-                    groupName: group.name,
+                    groupName: group.name as string,
                     properties: group.properties,
                     enableRtl: this.props.enableRtl,
                     host: contentHost,
@@ -370,14 +513,14 @@ export class RightPane {
                     initialValues: initialValues,
                     onChange: (key: string, value: any) => this.handlePropertyChange(key, value),
                     l10n: this.l10n,
-                    locale: this.props.locale,
+                    locale: this.props.locale as string,
                     mode: this.mode,
                     formSchema: this.formSchema,
                     availableFields: allFields
                 };
                 const instances: Map<string, any> = PropertyGroupRenderer.render(rendererOpts);
                 this.tabEntries.push({
-                    groupName: group.name,
+                    groupName: group.name as string,
                     properties: group.properties,
                     instances: instances,
                     tabItem: null,
@@ -388,7 +531,7 @@ export class RightPane {
         });
         this.applyPendingDefaultsFromConfig();
     }
-
+    // eslint-disable-next-line valid-jsdoc
     /**
      * After the component editor renders, if the field's `defaultValue` is
      * empty/undefined and the config's `default` for it is set, fire a single
@@ -397,6 +540,7 @@ export class RightPane {
      * synced — other properties keep their original (un-dirty) state so the
      * filter in property-mapping continues to drop them when they equal the
      * config default.
+     *
      * @private
      */
     private applyPendingDefaultsFromConfig(): void {
@@ -406,12 +550,12 @@ export class RightPane {
         for (const group of componentDefinition.groups) {
             if (!group || !Array.isArray(group.properties)) { continue; }
             for (const property of group.properties) {
-                if (!property || property.key == 'defaultValue') { continue; }
-                const currentVal: any = (this.currentField as any)[property.key];
+                if (!property || property.key === 'defaultValue') { continue; }
+                const currentVal: any = (this.currentField as any)[property.key as string];
                 const isEmpty: boolean = (currentVal === undefined || currentVal === null || currentVal === '');
                 const hasDefault: boolean = (property.default !== undefined && property.default !== null && property.default !== '');
                 if (isEmpty && hasDefault) {
-                    this.handlePropertyChange(property.key, property.default);
+                    this.handlePropertyChange(property.key as string, property.default);
                 }
             }
         }
@@ -419,15 +563,43 @@ export class RightPane {
 
     private renderFormSettings(settings: FormSettingsModel): void {
         this.host.innerHTML = '';
+        const components: FormNode[] = (this.formSchema && this.formSchema.components)
+            ? this.formSchema.components
+            : [];
+        const pageComponents: FormNode[] = components.filter((component: FormNode): boolean =>
+            String(component.type) === 'page'
+        );
+        const hasPages: boolean = pageComponents.length > 0;
+        const pageSettings: FormSettingsModel = Object.assign({
+            showProgressbar: false,
+            progressbarPosition: 'Top',
+            showThankYouPage: false,
+            showRestartButton: false
+        }, settings);
+        const pageSettingKeys: string[] = [
+            'showProgressbar', 'progressbarPosition', 'thankYouPageContent',
+            'showThankYouPage', 'showRestartButton', 'restartButton'
+        ];
+        const formSettingsConfig: { groups: PropertyGroup[] } = {
+            groups: this.formSettingsConfig.groups
+                .map((group: PropertyGroup): PropertyGroup => ({
+                    ...group,
+                    properties: group.properties.filter((property: any): boolean =>
+                        hasPages || pageSettingKeys.indexOf(property.key) < 0
+                    )
+                }))
+                .filter((group: PropertyGroup): boolean => group.properties.length > 0)
+        };
         this.formSettingsPanel = new FormSettingsPanel({
             host: this.host,
-            settings: settings,
-            formSettingsConfig: this.formSettingsConfig,
+            settings: pageSettings,
+            formSettingsConfig: formSettingsConfig,
             l10n: this.l10n,
             locale: this.props.l10n && (this.l10n as any).locale ? (this.l10n as any).locale : 'en-US',
             mode: this.mode,
             formSchema: this.formSchema,
             onSave: (values: FormSettingsModel, key?: string) => {
+                this.formSettingsValues = { ...values };
                 if (this.props.onSave) {
                     this.props.onSave(values as any, key);
                 }
@@ -437,13 +609,19 @@ export class RightPane {
     }
 
     private handlePropertyChange(key: string, value: any): void {
-        if(key === 'expressionValue' && value === '') {
+        if (key === 'expressionValue' && value === '') {
             return;
         }
-        if(this.propertyValues[key] === value) {
+        if (this.propertyValues[key as string] === value) {
             return;
         }
+        const previousValue: any = this.propertyValues[key as string];
         this.propertyValues = { ...this.propertyValues, [key]: value };
+
+        if (key === 'viewType' && this.currentField && this.currentField.type === 'dynamicPanel' &&
+            String(previousValue || 'list').toLowerCase() !== String(value || 'list').toLowerCase()) {
+            this.refreshTabs();
+        }
 
         if (key === 'allowMultiple' && this.currentField && this.currentField.type === 'button') {
             const prev: boolean = this.visibility.allowMultiple;
@@ -463,6 +641,15 @@ export class RightPane {
             this.visibility.savedButtonsGroups = value;
         }
 
+        if (key === 'inputType' && this.currentField && this.currentField.type === 'matrix') {
+            const nextInputType: string = String(value || 'radio').toLowerCase();
+            if (this.visibility.matrixInputType !== nextInputType) {
+                this.visibility.matrixInputType = nextInputType;
+                (this.currentField as any).inputType = nextInputType;
+                this.refreshTabs();
+            }
+        }
+
         if (key === 'columns' && this.currentField && this.currentField.type === 'table') {
             const prev: number | null = this.visibility.columnsValue;
             this.visibility.columnsValue = value;
@@ -470,15 +657,18 @@ export class RightPane {
                 this.refreshTabs();
             }
         }
-        const componentDefinition = this.configData[this.currentField.type];
+        if (!this.currentField) {
+            return;
+        }
+        const componentDefinition: ComponentDefinition = this.configData[this.currentField.type];
 
         let propertyDef: any = null;
 
         if (componentDefinition && componentDefinition.groups) {
-            for (let i = 0; i < componentDefinition.groups.length; i++) {
-                const properties = componentDefinition.groups[i as number].properties || [];
+            for (let i: number = 0; i < componentDefinition.groups.length; i++) {
+                const properties: PropertyDefinition[] = componentDefinition.groups[i as number].properties || [];
 
-                propertyDef = properties.find(function (p: any) {
+                propertyDef = properties.find(function (p: PropertyDefinition): boolean {
                     return p.key === key;
                 });
 
@@ -488,8 +678,8 @@ export class RightPane {
             }
         }
 
-        const fieldLabel = propertyDef ? propertyDef.label : key;
-        const label = this.propertyValues && this.propertyValues.label
+        const fieldLabel: any = propertyDef ? propertyDef.label : key;
+        const label: any = this.propertyValues && this.propertyValues.label
             ? this.propertyValues.label
             : '';
 
@@ -524,7 +714,7 @@ export class RightPane {
         return groups
             .map((g: PropertyGroup) => ({
                 ...g,
-                properties: g.properties.filter((p: PropertyDefinition) => visibleKeys.indexOf(p.key) >= 0)
+                properties: g.properties.filter((p: PropertyDefinition) => visibleKeys.indexOf(p.key as string) >= 0)
             }))
             .filter((g: PropertyGroup) => g.properties.length > 0);
     }
@@ -540,9 +730,9 @@ export class RightPane {
             .map((group: PropertyGroup) => {
                 let filteredProps: PropertyDefinition[] = group.properties;
                 if (group.name === 'Display') {
-                    filteredProps = filteredProps.filter((p: PropertyDefinition) => removeFromDisplay.indexOf(p.key) < 0);
+                    filteredProps = filteredProps.filter((p: PropertyDefinition) => removeFromDisplay.indexOf(p.key as string) < 0);
                 } else if (group.name === 'Validation') {
-                    filteredProps = filteredProps.filter((p: PropertyDefinition) => removeFromValidation.indexOf(p.key) < 0);
+                    filteredProps = filteredProps.filter((p: PropertyDefinition) => removeFromValidation.indexOf(p.key as string) < 0);
                 } else if (group.name === 'Conditions') {
                     filteredProps = filteredProps.map((p: PropertyDefinition) => {
                         if (p.key === 'conditions') {
@@ -554,6 +744,30 @@ export class RightPane {
                 return { ...group, properties: filteredProps };
             })
             .filter((g: PropertyGroup) => g.properties.length > 0);
+    }
+
+    private getFilteredMatrixGroups(groups: PropertyGroup[], inputType: string): PropertyGroup[] {
+        const showChoiceOptions: boolean = inputType === 'dropdown' || inputType === 'multiselect';
+        return groups
+            .map((group: PropertyGroup) => ({
+                ...group,
+                properties: group.properties.filter((property: PropertyDefinition) =>
+                    property.key !== 'matrixChoiceOptions' || showChoiceOptions
+                )
+            }))
+            .filter((group: PropertyGroup) => group.properties.length > 0);
+    }
+
+    private getFilteredDynamicPanelGroups(groups: PropertyGroup[], viewType: string): PropertyGroup[] {
+        return groups
+            .map((group: PropertyGroup) => ({
+                ...group,
+                properties: group.properties.filter((property: PropertyDefinition) =>
+                    (property.key !== 'pageSize' || viewType === 'page') &&
+                    (property.key !== 'tabTitle' || viewType === 'tab')
+                )
+            }))
+            .filter((group: PropertyGroup) => group.properties.length > 0);
     }
 
     private applyModeFiltering(groups: PropertyGroup[]): PropertyGroup[] {
@@ -588,10 +802,13 @@ export class RightPane {
                     value = (component as any)[property.key] !== undefined ? (component as any)[property.key] : property.default;
                 } else if (group.name === 'Layout') {
                     const layoutVal: any = (component as any).layout ? ((component as any).layout)[property.key] : undefined;
-                    value = layoutVal !== undefined ? layoutVal : ((component as any)[property.key] !== undefined ? (component as any)[property.key] : property.default);
+                    value = layoutVal !== undefined ? layoutVal : ((component as any)[property.key] !== undefined
+                        ? (component as any)[property.key] : property.default);
                 } else {
                     if ((component as any)[property.key] !== undefined) {
                         value = (component as any)[property.key];
+                    } else if (property.key === 'viewType' && (component as any).allowPaging === true) {
+                        value = 'page';
                     } else if (property.key === 'value' && (component as any).defaultValue !== undefined) {
                         value = (component as any).defaultValue;
                     } else if (property.key === 'rows' && (component as any).textareaRows !== undefined) {
@@ -611,9 +828,38 @@ export class RightPane {
         return values;
     }
 
+    private findComponentById(components: FormNode[], id: string): FormNode | null {
+        for (const component of components) {
+            if (component.id === id) { return component; }
+            if (component.children) {
+                const found: FormNode | null = this.findComponentById(component.children, id);
+                if (found) { return found; }
+            }
+            if (component.tableCells) {
+                for (const row of component.tableCells) {
+                    for (const cell of row) {
+                        const found: FormNode | null = this.findComponentById(cell, id);
+                        if (found) { return found; }
+                    }
+                }
+            }
+            if (component.tabItems) {
+                for (const tabItem of component.tabItems) {
+                    if (tabItem.content) {
+                        const found: FormNode | null = this.findComponentById(tabItem.content, id);
+                        if (found) { return found; }
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
     private extractAllFormFieldNames(components: FormNode[]): FormNode[] {
         const fields: FormNode[] = [];
         const layoutTypes: string[] = ['panel', 'table', 'tabs', 'button', 'message'];
+        // 'dynamicPanel' is intentionally absent — it carries a value and can be
+        // referenced by conditions, so it is collected as a field name.
         const traverse: (comps: FormNode[]) => void = (comps: FormNode[]) => {
             for (const comp of comps) {
                 if (layoutTypes.indexOf(comp.type) < 0) {
@@ -649,8 +895,46 @@ export class RightPane {
         if (this.currentField && this.currentFieldId) {
             const field: FormNode = this.currentField;
             const fieldId: string = this.currentFieldId;
-            this.openComponentEditor(field, fieldId);
+            Object.keys(this.propertyValues).forEach((key: string) => {
+                if (key !== 'availableFields') {
+                    (field as any)[key as string] = this.propertyValues[key as string];
+                }
+            });
+            this.openComponentEditor(field, fieldId, true);
         }
+    }
+
+    private captureViewState(): RightPaneViewState | null {
+        if (!this.tab) { return null; }
+        const selectedIndex: number = this.tab.selectedItem;
+        const selectedEntry: TabEntry | undefined = this.tabEntries[selectedIndex as number];
+        const activePanel: HTMLElement | null =
+            this.host.querySelector('.e-content .e-item.e-active');
+        if (!selectedEntry || !activePanel) { return null; }
+        return {
+            groupName: selectedEntry.groupName,
+            scrollTop: activePanel.scrollTop
+        };
+    }
+
+    private restoreViewState(state: RightPaneViewState, fieldId: string): void {
+        const selectedIndex: number = this.tabEntries.findIndex(
+            (entry: TabEntry) => entry.groupName === state.groupName
+        );
+        if (selectedIndex < 0 || !this.tab) { return; }
+
+        this.tab.select(selectedIndex);
+        requestAnimationFrame(() => {
+            if (this.destroyed || this.currentFieldId !== fieldId ||
+                !this.tab || this.tab.selectedItem !== selectedIndex) {
+                return;
+            }
+            const activePanel: HTMLElement | null =
+                this.host.querySelector('.e-content .e-item.e-active');
+            if (activePanel) {
+                activePanel.scrollTop = state.scrollTop;
+            }
+        });
     }
 
     private clonePropertyValues(): PropertyValues {
@@ -677,7 +961,7 @@ export class RightPane {
             this.formSettingsPanel = null;
         }
 
-        this.docListeners.forEach(({ target, event, handler, opts }) => {
+        this.docListeners.forEach(({ target, event, handler, opts }: any) => {
             target.removeEventListener(event, handler, opts);
         });
         this.docListeners = [];

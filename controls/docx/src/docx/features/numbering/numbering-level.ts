@@ -1,16 +1,30 @@
 import { elementChildren, isWml, wmlAttr, wmlElement, wValAttribute } from '../document/wml';
 import { OpenXmlAttribute, OpenXmlChild, OpenXmlElement } from '../../core/xml/index';
 import { WML_TRANSITIONAL_NAMESPACE } from '../../core/xml/index';
+import {
+    CharacterFormat,
+    CharacterFormatHost,
+    CharacterFormatSnapshot,
+    parseCharacterFormat
+} from '../document/character-format';
+import {
+    ParagraphFormat,
+    ParagraphFormatHost,
+    ParagraphFormatSnapshot,
+    parseParagraphFormat
+} from '../document/paragraph-format';
+import { FollowCharacterType } from './list-style';
+
 /**
  * One numbering level definition (`w:lvl` / `CT_Lvl`).
  *
- * MVP models `ilvl`, `start`, `numFmt`, `lvlText`, `isLgl`, `lvlJc`, and
- * `lvlPicBulletId`. Remaining `CT_Lvl` children and unknown attributes are
- * preserved opaquely for round-trip.
+ * Models `ilvl`, `start`, `numFmt`, `lvlRestart`, `pStyle`, `isLgl`, `suff`, `lvlText`,
+ * `lvlPicBulletId`, `lvlJc`, `pPr` and `rPr` as typed state. Remaining `CT_Lvl` children
+ * (for example `legacy`) and unknown attributes are preserved opaquely for round-trip.
  *
  * @private
  */
-export class NumberingLevel {
+export class NumberingLevel implements CharacterFormatHost, ParagraphFormatHost {
     private readonly _ilvl: number;
     private _start: number | undefined;
     private _numFmt: string | undefined;
@@ -18,8 +32,15 @@ export class NumberingLevel {
     private _isLgl: boolean | undefined;
     private _lvlJc: string | undefined;
     private _lvlPicBulletId: number | undefined;
+    private _suffix: FollowCharacterType | undefined;
+    private _restart: number | undefined;
+    private _paragraphStyle: string | undefined;
+    private readonly _paragraphFormat: ParagraphFormat;
+    private readonly _characterFormat: CharacterFormat;
+    private suppressNotify: boolean;
+    private changeListener: (() => void) | undefined;
     private readonly extraAttributes: ReadonlyArray<OpenXmlAttribute>;
-    /** Unmodeled children in document order (`lvlRestart`, `pStyle`, `suff`, `legacy`, `pPr`, `rPr`, …). */
+    /** Unmodeled children in document order (`legacy`, unknown elements). */
     private extras: OpenXmlElement[];
     /**
      * @param {Object} init - The init.
@@ -33,6 +54,11 @@ export class NumberingLevel {
         readonly isLgl?: boolean;
         readonly lvlJc?: string;
         readonly lvlPicBulletId?: number;
+        readonly suffix?: FollowCharacterType;
+        readonly restart?: number;
+        readonly paragraphStyle?: string;
+        readonly paragraphFormat?: ParagraphFormatSnapshot;
+        readonly characterFormat?: CharacterFormatSnapshot;
         readonly extraAttributes?: ReadonlyArray<OpenXmlAttribute>;
         readonly extras?: ReadonlyArray<OpenXmlElement>;
     }) {
@@ -43,6 +69,20 @@ export class NumberingLevel {
         this._isLgl = init.isLgl;
         this._lvlJc = init.lvlJc;
         this._lvlPicBulletId = init.lvlPicBulletId;
+        this._suffix = init.suffix;
+        this._restart = init.restart;
+        this._paragraphStyle = init.paragraphStyle;
+        this.suppressNotify = true;
+        this._paragraphFormat = new ParagraphFormat(this);
+        this._characterFormat = new CharacterFormat(this);
+        if (init.paragraphFormat !== undefined) {
+            this._paragraphFormat.hydrate(init.paragraphFormat);
+        }
+        if (init.characterFormat !== undefined) {
+            this._characterFormat.hydrate(init.characterFormat);
+        }
+        this.suppressNotify = false;
+        this.changeListener = undefined;
         this.extraAttributes = init.extraAttributes != null ? init.extraAttributes : [];
         this.extras = init.extras != null ? init.extras.slice() : [];
     }
@@ -118,70 +158,154 @@ export class NumberingLevel {
         return this._lvlPicBulletId;
     }
     /**
-     * @returns {ReadonlyArray<OpenXmlElement>} The result.
-     *  Unmodeled CT_Lvl children including `suff`, `lvlRestart`, `pStyle`, `pPr`, `rPr`.
+     * Gets or sets the character that follows the number or bullet (`w:suff`).
+     * `undefined` means the element is absent (consumers treat it as a tab).
+     * .NET: `WListLevel.FollowCharacter` (always serialized there; omitted here when unset).
+     */
+    get suffix(): FollowCharacterType | undefined {
+        return this._suffix;
+    }
+    set suffix(value: FollowCharacterType | undefined) {
+        this._suffix = value;
+        this.notifyChanged();
+    }
+    /**
+     * Gets or sets the 1-based level number after which this level restarts (`w:lvlRestart`).
+     * `0` means the level never restarts; `undefined` means the element is absent (restarts after any
+     * higher level). .NET: `WListLevel.NoRestartByHigher` (`0`) / `restartLevel`.
+     */
+    get restart(): number | undefined {
+        return this._restart;
+    }
+    set restart(value: number | undefined) {
+        this._restart = value;
+        this.notifyChanged();
+    }
+    /**
+     * Gets or sets the identifier of the paragraph style linked to this level (`w:pStyle`).
+     * .NET: `WListLevel.ParaStyleName`.
+     */
+    get paragraphStyle(): string | undefined {
+        return this._paragraphStyle;
+    }
+    set paragraphStyle(value: string | undefined) {
+        this._paragraphStyle = value;
+        this.notifyChanged();
+    }
+    /**
+     * Gets the paragraph format applied to paragraphs of this level (`w:pPr`).
+     * .NET: `WListLevel.ParagraphFormat`.
+     */
+    get paragraphFormat(): ParagraphFormat {
+        return this._paragraphFormat;
+    }
+    /**
+     * Gets the character format of the number or bullet of this level (`w:rPr`).
+     * .NET: `WListLevel.CharacterFormat`.
+     */
+    get characterFormat(): CharacterFormat {
+        return this._characterFormat;
+    }
+    /**
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    notifyCharacterFormatMutation(): void {
+        this.notifyChanged();
+    }
+    /**
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    notifyParagraphFormatMutation(): void {
+        this.notifyChanged();
+    }
+    /**
+     * @param {Function | undefined} listener - Called after any typed mutation.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    setChangeListener(listener: (() => void) | undefined): void {
+        this.changeListener = listener;
+    }
+    /**
+     * @returns {OpenXmlElement | undefined} The `w:pPr` built from the typed paragraph format, or
+     *  `undefined` when the format carries no values.
+     * @private
+     */
+    buildPPr(): OpenXmlElement | undefined {
+        const children: OpenXmlElement[] = this._paragraphFormat.buildPPrChildren();
+        return children.length === 0 ? undefined : wmlElement('pPr', { children: children as any });
+    }
+    /**
+     * @returns {OpenXmlElement | undefined} The `w:rPr` built from the typed character format, or
+     *  `undefined` when the format carries no values.
+     * @private
+     */
+    buildRPr(): OpenXmlElement | undefined {
+        const children: OpenXmlElement[] = this._characterFormat.buildRPrChildren();
+        return children.length === 0 ? undefined : wmlElement('rPr', { children: children as any });
+    }
+    /**
+     * Replaces the typed paragraph format from a `w:pPr` element.
      *
+     * @param {OpenXmlElement | undefined} pPr - The paragraph properties, or `undefined` to clear.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    setParagraphFormatFromPPr(pPr: OpenXmlElement | undefined): void {
+        this.suppressNotify = true;
+        try {
+            this._paragraphFormat.hydrate(parseParagraphFormat(pPr !== undefined ? pPr : wmlElement('pPr')));
+        } finally {
+            this.suppressNotify = false;
+        }
+        this.notifyChanged();
+    }
+    /**
+     * Deep copy (formats are cloned, never shared). .NET: `WListLevel.Clone`.
+     *
+     * @returns {NumberingLevel} The copy.
+     * @private
+     */
+    clone(): NumberingLevel {
+        return new NumberingLevel({
+            ilvl: this._ilvl,
+            ...(this._start !== undefined ? { start: this._start } : {}),
+            ...(this._numFmt !== undefined ? { numFmt: this._numFmt } : {}),
+            ...(this._lvlText !== undefined ? { lvlText: this._lvlText } : {}),
+            ...(this._isLgl !== undefined ? { isLgl: this._isLgl } : {}),
+            ...(this._lvlJc !== undefined ? { lvlJc: this._lvlJc } : {}),
+            ...(this._lvlPicBulletId !== undefined ? { lvlPicBulletId: this._lvlPicBulletId } : {}),
+            ...(this._suffix !== undefined ? { suffix: this._suffix } : {}),
+            ...(this._restart !== undefined ? { restart: this._restart } : {}),
+            ...(this._paragraphStyle !== undefined ? { paragraphStyle: this._paragraphStyle } : {}),
+            paragraphFormat: this._paragraphFormat.clone().snapshot(),
+            characterFormat: this._characterFormat.clone().snapshot(),
+            extraAttributes: this.extraAttributes,
+            extras: this.extras
+        });
+    }
+    /**
+     * @returns {ReadonlyArray<OpenXmlElement>} The result. Unmodeled `CT_Lvl` children (for example `legacy`).
      * @private
      */
     getExtras(): ReadonlyArray<OpenXmlElement> {
         return this.extras;
     }
-    /**
-     * @param {string} localName - The local name.
-     * @param {OpenXmlElement | undefined} element - The element.
-     * @returns {void} Nothing is returned.
-     *  Replace or insert a single WML child in extras by local name.
-     *
-     * @private
-     */
-    setExtraElement(localName: string, element: OpenXmlElement | undefined): void {
-        const next: OpenXmlElement[] = [];
-        let replaced: boolean = false;
-        for (const elementItem of this.extras) {
-            if (elementItem !== undefined && isWml(elementItem, localName)) {
-                if (!replaced && element !== undefined) {
-                    next.push(element);
-                    replaced = true;
-                }
-                continue;
-            }
-            if (elementItem !== undefined) {
-                next.push(elementItem);
-            }
+    // Fires the owner's change listener unless a bulk hydrate is in progress.
+    private notifyChanged(): void {
+        if (this.suppressNotify) {
+            return;
         }
-        if (!replaced && element !== undefined) {
-            // Insert pPr/rPr near the end; other mid children before pPr.
-            if (localName === 'pPr' || localName === 'rPr' || localName === 'legacy') {
-                next.push(element);
-            } else {
-                let insertAt: number = next.length;
-                for (const [i, element] of next.entries()) {
-                    if (element !== undefined && (isWml(element, 'pPr') || isWml(element, 'rPr') || isWml(element, 'legacy'))) {
-                        insertAt = i;
-                        break;
-                    }
-                }
-                next.splice(insertAt, 0, element);
-            }
+        if (this.changeListener !== undefined) {
+            this.changeListener();
         }
-        this.extras = next;
     }
     /**
-     * @param {string} localName - The local name.
-     * @returns {OpenXmlElement | undefined} The result.
-     *  Find first extras child by local name.
+     * Element order follows the .NET serializer: start, numFmt, lvlRestart, pStyle, isLgl, suff,
+     * lvlText, legacy, lvlPicBulletId, lvlJc, pPr, rPr.
      *
-     * @private
-     */
-    findExtra(localName: string): OpenXmlElement | undefined {
-        for (const extra of this.extras) {
-            if (extra !== undefined && isWml(extra, localName)) {
-                return extra;
-            }
-        }
-        return undefined;
-    }
-    /**
      * @returns {OpenXmlElement} The result.
      * @private
      */
@@ -193,36 +317,25 @@ export class NumberingLevel {
         if (this._numFmt !== undefined) {
             children.push(wmlElement('numFmt', { attributes: [wmlAttr('val', this._numFmt)] }));
         }
-        // Unmodeled extras keep original relative order among themselves; modeled
-        // fields above emit in CT_Lvl head order first, then remaining extras, then
-        // remaining modeled tail (isLgl / lvlText / lvlPicBulletId / lvlJc).
-        const headModeled: Set<string> = new Set(['start', 'numFmt']);
-        const tailModeled: Set<string> = new Set(['isLgl', 'lvlText', 'lvlPicBulletId', 'lvlJc']);
-        const midExtras: OpenXmlElement[] = [];
-        const tailExtras: OpenXmlElement[] = [];
-        let pastMid: boolean = false;
-        for (const extra of this.extras) {
-            if (isWml(extra, 'pPr') || isWml(extra, 'rPr') || isWml(extra, 'legacy')) {
-                pastMid = true;
-            }
-            if (pastMid ||
-                isWml(extra, 'pPr') ||
-                isWml(extra, 'rPr') ||
-                isWml(extra, 'legacy') ||
-                isWml(extra, 'lvlJc')) {
-                // lvlJc may appear in extras only if modeling failed; treat as tail region.
-                tailExtras.push(extra);
-            }
-            else if (!headModeled.has(extra.localName) && !tailModeled.has(extra.localName)) {
-                midExtras.push(extra);
-            }
+        if (this._restart !== undefined) {
+            children.push(wmlElement('lvlRestart', { attributes: [wmlAttr('val', String(this._restart))] }));
         }
-        children.push(...midExtras);
+        if (this._paragraphStyle !== undefined) {
+            children.push(wmlElement('pStyle', { attributes: [wmlAttr('val', this._paragraphStyle)] }));
+        }
         if (this._isLgl !== undefined) {
             children.push(serializeOnOffChild('isLgl', this._isLgl));
         }
+        if (this._suffix !== undefined) {
+            children.push(wmlElement('suff', { attributes: [wmlAttr('val', this._suffix)] }));
+        }
         if (this._lvlText !== undefined) {
             children.push(wmlElement('lvlText', { attributes: [wmlAttr('val', this._lvlText)] }));
+        }
+        for (const extra of this.extras) {
+            if (isWml(extra, 'legacy')) {
+                children.push(extra);
+            }
         }
         if (this._lvlPicBulletId !== undefined) {
             children.push(wmlElement('lvlPicBulletId', {
@@ -232,7 +345,19 @@ export class NumberingLevel {
         if (this._lvlJc !== undefined) {
             children.push(wmlElement('lvlJc', { attributes: [wmlAttr('val', this._lvlJc)] }));
         }
-        children.push(...tailExtras);
+        const pPr: OpenXmlElement | undefined = this.buildPPr();
+        if (pPr !== undefined) {
+            children.push(pPr);
+        }
+        const rPr: OpenXmlElement | undefined = this.buildRPr();
+        if (rPr !== undefined) {
+            children.push(rPr);
+        }
+        for (const extra of this.extras) {
+            if (!isWml(extra, 'legacy')) {
+                children.push(extra);
+            }
+        }
         return wmlElement('lvl', {
             attributes: [wmlAttr('ilvl', String(this._ilvl)), ...this.extraAttributes],
             children
@@ -260,6 +385,11 @@ export function parseNumberingLevel(element: OpenXmlElement): NumberingLevel | u
     let isLgl: boolean | undefined;
     let lvlJc: string | undefined;
     let lvlPicBulletId: number | undefined;
+    let suffix: FollowCharacterType | undefined;
+    let restart: number | undefined;
+    let paragraphStyle: string | undefined;
+    let paragraphFormat: ParagraphFormatSnapshot | undefined;
+    let characterFormat: CharacterFormatSnapshot | undefined;
     const extras: OpenXmlElement[] = [];
     for (const child of elementChildren(element)) {
         if (isWml(child, 'start') && start === undefined) {
@@ -301,6 +431,34 @@ export function parseNumberingLevel(element: OpenXmlElement): NumberingLevel | u
                 continue;
             }
         }
+        if (isWml(child, 'lvlRestart') && restart === undefined) {
+            const raw: string = wValAttribute(child);
+            if (raw !== undefined && /^\d+$/.test(raw)) {
+                restart = Number.parseInt(raw, 10);
+                continue;
+            }
+        }
+        if (isWml(child, 'pStyle') && paragraphStyle === undefined) {
+            const raw: string = wValAttribute(child);
+            if (raw !== undefined && raw.length > 0) {
+                paragraphStyle = raw;
+                continue;
+            }
+        }
+        if (isWml(child, 'suff') && suffix === undefined) {
+            // .NET GetFollowChar: tab / space, anything else (including a missing value) is Nothing.
+            const raw: string = wValAttribute(child);
+            suffix = (raw === 'tab' || raw === 'space' ? raw : 'nothing') as FollowCharacterType;
+            continue;
+        }
+        if (isWml(child, 'pPr') && paragraphFormat === undefined) {
+            paragraphFormat = parseParagraphFormat(child);
+            continue;
+        }
+        if (isWml(child, 'rPr') && characterFormat === undefined) {
+            characterFormat = parseCharacterFormat(child);
+            continue;
+        }
         extras.push(child);
     }
     const extraAttributes: OpenXmlAttribute[] = element.attributes.filter((a: OpenXmlAttribute) => !(a.localName === 'ilvl' && a.namespaceUri === WML_TRANSITIONAL_NAMESPACE));
@@ -312,6 +470,11 @@ export function parseNumberingLevel(element: OpenXmlElement): NumberingLevel | u
         ...(isLgl !== undefined ? { isLgl } : {}),
         ...(lvlJc !== undefined ? { lvlJc } : {}),
         ...(lvlPicBulletId !== undefined ? { lvlPicBulletId } : {}),
+        ...(suffix !== undefined ? { suffix } : {}),
+        ...(restart !== undefined ? { restart } : {}),
+        ...(paragraphStyle !== undefined ? { paragraphStyle } : {}),
+        ...(paragraphFormat !== undefined ? { paragraphFormat } : {}),
+        ...(characterFormat !== undefined ? { characterFormat } : {}),
         extraAttributes,
         extras
     });
@@ -333,13 +496,7 @@ export function createMinimalNumberingLevel(ilvl: number, format: 'bullet' | 'de
         numFmt,
         lvlText,
         lvlJc: 'left',
-        extras: [
-            wmlElement('pPr', {
-                children: [
-                    wmlElement('ind', { attributes: [wmlAttr('left', '720'), wmlAttr('hanging', '360')] })
-                ]
-            })
-        ]
+        paragraphFormat: indentFormat('720', '360')
     });
 }
 /**
@@ -390,28 +547,8 @@ export function createDefaultBulletLevel(ilvl: number): NumberingLevel {
         numFmt: 'bullet',
         lvlText: pattern.lvlText,
         lvlJc: 'left',
-        extras: [
-            wmlElement('pPr', {
-                children: [
-                    wmlElement('ind', {
-                        attributes: [
-                            wmlAttr('left', String(leftTwips)),
-                            wmlAttr('hanging', '360')
-                        ]
-                    })
-                ]
-            }),
-            wmlElement('rPr', {
-                children: [
-                    wmlElement('rFonts', {
-                        attributes: [
-                            wmlAttr('ascii', pattern.font),
-                            wmlAttr('hAnsi', pattern.font)
-                        ]
-                    })
-                ]
-            })
-        ]
+        paragraphFormat: indentFormat(String(leftTwips), '360'),
+        characterFormat: fontFormat(pattern.font)
     });
 }
 /**
@@ -436,18 +573,7 @@ export function createDefaultNumberedLevel(ilvl: number): NumberingLevel {
         numFmt: pattern.numFmt,
         lvlText: `%${String(ilvl + 1)}.`,
         lvlJc: pattern.lvlJc,
-        extras: [
-            wmlElement('pPr', {
-                children: [
-                    wmlElement('ind', {
-                        attributes: [
-                            wmlAttr('left', String(leftTwips)),
-                            wmlAttr('hanging', '360')
-                        ]
-                    })
-                ]
-            })
-        ]
+        paragraphFormat: indentFormat(String(leftTwips), '360')
     });
 }
 /**
@@ -467,18 +593,7 @@ export function createHtmlDecimalLevel(ilvl: number, numFmt: string = 'decimal')
         numFmt: numFmt,
         lvlText: `%${String(ilvl + 1)}.`,
         lvlJc: 'left',
-        extras: [
-            wmlElement('pPr', {
-                children: [
-                    wmlElement('ind', {
-                        attributes: [
-                            wmlAttr('left', String(leftTwips)),
-                            wmlAttr('hanging', '360')
-                        ]
-                    })
-                ]
-            })
-        ]
+        paragraphFormat: indentFormat(String(leftTwips), '360')
     });
 }
 
@@ -506,4 +621,17 @@ function serializeOnOffChild(localName: string, value: boolean): OpenXmlElement 
         return wmlElement(localName);
     }
     return wmlElement(localName, { attributes: [wmlAttr('val', '0')] });
+}
+
+// Typed paragraph format holding only a w:ind (left/hanging in twips).
+function indentFormat(left: string, hanging: string): ParagraphFormatSnapshot {
+    return parseParagraphFormat(wmlElement('pPr', {
+        children: [wmlElement('ind', { attributes: [wmlAttr('left', left), wmlAttr('hanging', hanging)] })]
+    }));
+}
+// Typed character format holding only w:rFonts ascii/hAnsi.
+function fontFormat(font: string): CharacterFormatSnapshot {
+    return parseCharacterFormat(wmlElement('rPr', {
+        children: [wmlElement('rFonts', { attributes: [wmlAttr('ascii', font), wmlAttr('hAnsi', font)] })]
+    }));
 }

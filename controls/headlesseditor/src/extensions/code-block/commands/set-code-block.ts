@@ -4,7 +4,7 @@
 import { PMCommandInternal, PMCommandContext } from '../../../core/commands/internal/pm-command-context';
 import { wrapTransaction } from '../../../pm/adapters/editor-state-adapter';
 import { PMEditorState, PMTransaction, PMNodeType, PMNode, pmSetBlockType } from '../../../pm/pm-guard';
-import { appendTrailingParagraphIfFinal, focusAfterBlock } from '../../common';
+import { appendTrailingParagraphIfFinal, focusAfterBlock } from '../../common/insert-trailing-paragraph';
 
 export interface SetCodeBlockPayload {
     language?: string;

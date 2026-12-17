@@ -1,8 +1,9 @@
 import { ListFormat } from '../numbering/list-format';
+import { EntityType } from './entity-type';
 import { WordDocument } from './document';
 import { Math as DocMath } from '../math/math';
 import { Chart } from '../charts/chart';
-import { BookmarkStart, BookmarkEnd, tryParseBookmarkStart, tryParseBookmarkEnd, deferredBookmarkEnds, pendingNextParagraphEnds } from '../bookmarks/index';
+import { BookmarkStart, BookmarkEnd, tryParseBookmarkStart, tryParseBookmarkEnd, deferredBoundaryEnds, isBoundaryEnd, BoundaryEnd, pendingNextParagraphEnds } from '../bookmarks/index';
 import { CheckBoxFormField, DropDownFormField, TextFormField, FieldMark as ParagraphFieldMark, FieldMarkType as ParagraphFieldMarkType } from '../fields/paragraph-field';
 import { DetachedObjectError, DocxError } from '../../core/errors/docx-error';
 import { FeatureId } from '../../core/registry/feature-registry';
@@ -32,28 +33,34 @@ import {
     NormalizedCnfStyle
 } from '../tables/tbl-pr';
 import { ItemContentRevision, ParagraphItem } from './paragraph-item';
+import { Revision } from '../revisions/collection';
 import {
     ParagraphItemCollection,
-    ParagraphItemCollectionHost
+    ParagraphItemCollectionHost,
+    OwnedItemsLeaf,
+    ownedItemsLeafOf
 } from './paragraph-item-collection';
 import {
     Break,
-    CarriageReturn,
     BreakClearType,
     BreakType,
     createStandaloneBreakItem,
     createStandaloneSymbolItem,
     createTextAndTabItems,
     FeatureRunParagraphItem,
+    isWireRunMember,
+    isSkippedParagraphItem,
     OpaqueParagraphItem,
     parseTextRangeGroup,
     serializeParagraphItems,
     Symbol,
-    Tab,
+    TabCharacter,
     TextRange,
     WireRunGroup
 } from './text-range';
+import { BiDirectionalOverride } from './character-format';
 import { elementChildren, isWml, wValAttribute, wmlAttr, wmlElement } from './wml';
+
 
 /**
  * Generate a unique form field identifier.
@@ -201,7 +208,7 @@ function isParagraphBlockHost(owner: unknown): owner is ParagraphBlockHost {
 /**
  * Optional clear for {@link Paragraph.appendBreak} on line / text-wrapping breaks.
  *
- * @public
+ * @private
  */
 export interface AppendBreakOptions {
     /**
@@ -217,7 +224,17 @@ export interface AppendBreakOptions {
  *
  * @public
  */
+const PARAGRAPH_W14_NAMESPACE: string = 'http://schemas.microsoft.com/office/word/2010/wordml';
 export class Paragraph extends BodyItem implements ParagraphFormatHost, CharacterFormatHost, ParagraphItemCollectionHost {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return EntityType.Paragraph;
+    }
     private legacyOwner: BodyBlockParseContext | undefined;
     private extraAttributes: ReadonlyArray<OpenXmlAttribute>;
     private styleIdValue: string | undefined;
@@ -287,6 +304,63 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
         }
         return this.paragraphFormatField;
     }
+    /**
+     * Mirrors `WParagraph.CheckInsertRev`: the paragraph mark carries an insertion revision.
+     *
+     * @returns {boolean} True when inserted.
+     * @private
+     */
+    protected checkInsertRev(): boolean {
+        return this.breakCharacterFormatField !== undefined && this.breakCharacterFormatField.listRevisionsInternal()
+            .some((revision: Revision) => revision.RevisionType === 'insertion');
+    }
+
+    /**
+     * Mirrors `WParagraph.CheckDeleteRev`: the paragraph mark carries a deletion revision.
+     *
+     * @returns {boolean} True when deleted.
+     * @private
+     */
+    protected checkDeleteRev(): boolean {
+        return this.breakCharacterFormatField !== undefined && this.breakCharacterFormatField.listRevisionsInternal()
+            .some((revision: Revision) => revision.RevisionType === 'deletion');
+    }
+
+    /**
+     * Mirrors `WParagraph.CheckChangedCFormat`: the paragraph mark carries a formatting revision.
+     *
+     * @returns {boolean} True when the mark format changed.
+     * @private
+     */
+    protected checkChangedCFormat(): boolean {
+        return this.breakCharacterFormatField !== undefined && this.breakCharacterFormatField.listRevisionsInternal()
+            .some((revision: Revision) => revision.RevisionType === 'formatting');
+    }
+
+    /**
+     * Mirrors `WParagraph.CheckChangedPFormat`: the paragraph format carries a formatting revision.
+     *
+     * @returns {boolean} True when the paragraph format changed.
+     * @private
+     */
+    protected checkChangedPFormat(): boolean {
+        return this.paragraphFormatField !== undefined && this.paragraphFormatField.listRevisionsInternal()
+            .some((revision: Revision) => revision.RevisionType === 'formatting' || revision.RevisionType === 'styleDefinitionChange');
+    }
+
+    /**
+     * Determines whether the paragraph or any of its items has tracked changes. Mirrors `WParagraph.HasTrackedChanges`.
+     *
+     * @returns {boolean} True when a tracked change exists.
+     * @private
+     */
+    hasTrackedChanges(): boolean {
+        if (super.hasTrackedChanges()) {
+            return true;
+        }
+        return this.items.snapshot().some((item: ParagraphItem) => item.isInsertRevision || item.isDeleteRevision);
+    }
+
     /**
      * Gets the character formatting of the paragraph mark.
      *
@@ -381,6 +455,25 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
     detach(): void {
         this.legacyOwner = undefined;
         this.paragraphItems.detachAll();
+    }
+    /**
+     * Gets the body that contains this paragraph; `undefined` when detached.
+     *
+     * @returns {Body | undefined} The containing body.
+     * @public
+     */
+    get owner(): Body | undefined {
+        return this.ownerTextBody;
+    }
+    /**
+     * Gets the paragraph itself; it lets a paragraph be used wherever a paragraph item
+     * resolves its containing paragraph.
+     *
+     * @returns {Paragraph} This paragraph.
+     * @public
+     */
+    get ownerParagraph(): Paragraph {
+        return this;
     }
     /**
      *  @private
@@ -564,16 +657,19 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
         return undefined;
     }
     /**
+     * Direct `w:numPr/w:numId/@w:val`. `undefined` means absent (not in a list).
+     *
      * @private
-     * Direct `w:numPr/w:numId/@w:val`. `undefined` means absent (not in a list). */
+     */
     get numId(): number | undefined {
         return this.numIdValue;
     }
     /**
+     * Direct `w:numPr/w:numId/@w:val`. `undefined` means absent (not in a list).
+     *
      * @param {number | undefined} value - The value.
      * @returns {void} Nothing is returned.
      * @private
-     * Direct `w:numPr/w:numId/@w:val`. `undefined` means absent (not in a list).
      */
     set numId(value: number | undefined) {
         this.mutate();
@@ -598,26 +694,50 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
     }
 
     /**
+     * Conditional table-style membership on `w:pPr/w:cnfStyle`.
+     *
      * @returns {CnfStyle | undefined} The result.
      * @private
-     * Conditional table-style membership on `w:pPr/w:cnfStyle`.
      */
     getConditionalFormatting(): CnfStyle | undefined {
         return this.paragraphFormat.readCnfStyle();
     }
 
     /**
-     * @param {NormalizedCnfStyle | CnfStyle | undefined} state - The state.
-     * @returns {void} Nothing is returned.
-     * @private
      * Set or clear conditional table-style membership on this paragraph.
      * Does not call {@link mutate} beyond ParagraphFormat's write path so
      * detached table rebuilds during calculation can still write masks.
+     *
+     * @param {NormalizedCnfStyle | CnfStyle | undefined} state - The state.
+     * @returns {void} Nothing is returned.
+     * @private
      */
     setConditionalFormatting(state: NormalizedCnfStyle | CnfStyle | undefined): void {
         this.paragraphFormat.writeCnfStyle(state);
     }
 
+    /**
+     * Gets or sets the id of the paragraph (`w14:paraId`). The default value is an empty string.
+     *
+     * Internal in .NET (`WParagraph.ParaId`); the comments implementation uses it to join a comment to its
+     * `commentsExtended` row.
+     *
+     * @returns {string} The paragraph id.
+     * @public
+     */
+    get paraId(): string {
+        const found: OpenXmlAttribute | undefined = this.extraAttributes.find((attribute: OpenXmlAttribute) =>
+            attribute.localName === 'paraId' && (attribute.namespaceUri === PARAGRAPH_W14_NAMESPACE || attribute.prefix === 'w14'));
+        return found !== undefined ? found.value : '';
+    }
+    set paraId(value: string) {
+        const kept: OpenXmlAttribute[] = this.extraAttributes.filter((attribute: OpenXmlAttribute) =>
+            !(attribute.localName === 'paraId' && (attribute.namespaceUri === PARAGRAPH_W14_NAMESPACE || attribute.prefix === 'w14')));
+        this.extraAttributes = value === undefined || value === null || value.length === 0
+            ? kept
+            : [...kept, { namespaceUri: PARAGRAPH_W14_NAMESPACE, localName: 'paraId', prefix: 'w14', value: value }];
+        this.mutate();
+    }
     /**
      * Gets a value indicating whether this paragraph’s nearest body owner is a table cell (including nested table cells). False for body, header/footer, text box, footnote, endnote, or detached paragraphs.
      *
@@ -642,14 +762,15 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
         return this.sectionBreakSectPrElement;
     }
     /**
+     * Replace paragraph section-break `w:sectPr`.
+     *
      * @param {OpenXmlElement | undefined} value - The value.
      * @returns {void} Nothing is returned.
-     * @private
-     * Replace paragraph section-break `w:sectPr`.
      *
      * Load/partition/flatten may dual-hold before the paragraph is attached to a
      * body (parse uses a detached context; save may append an empty terminator).
      * When already attached, still assert ownership via {@link mutate}.
+     * @private
      */
     replaceSectionBreakSectPr(value: OpenXmlElement | undefined): void {
         if (this.legacyOwner !== undefined) {
@@ -661,9 +782,10 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
         }
     }
     /**
+     * Live paragraph section-break properties model (sections feature), if any.
+     *
      * @returns {Object} The result.
      * @private
-     * Live paragraph section-break properties model (sections feature), if any.
      */
     sectionBreakPropertiesModel(): {
         toOpenXml(): OpenXmlElement;
@@ -671,14 +793,15 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
         return this.sectionBreakPropertiesModelValue;
     }
     /**
-     * @param {Object} value - The value.
-     * @returns {void} Nothing is returned.
-     * @private
      * Attach or clear the live paragraph section-break properties model.
      * When set, clears preserved `w:sectPr` XML so the model is the sole source of truth.
      *
+     * @param {Object} value - The value.
+     * @returns {void} Nothing is returned.
+     *
      * Same attach rules as {@link replaceSectionBreakSectPr}: dual-hold is allowed
      * before body ownership is established.
+     * @private
      */
     replaceSectionBreakPropertiesModel(value: {
         toOpenXml(): OpenXmlElement;
@@ -713,6 +836,10 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
 
         for (const item of items) {
 
+            // Companion items of an OLE object are written by the object itself.
+            if (isSkippedParagraphItem(item)) {
+                continue;
+            }
             // Check if this is a Field (begin marker)
             if (item !== undefined && typeof item === 'object' && 'fieldType' in item && !('fieldMarkType' in item)) {
                 fieldStack.push({ phase: 'instruction' });
@@ -744,12 +871,37 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
                 continue;
             }
             if (item instanceof TextRange) {
-                parts.push(item.text);
-            } else if (item instanceof Tab) {
+                if (item.specialCharacter === undefined) {
+                    parts.push(item.text);
+                }
+            } else if (item instanceof TabCharacter) {
                 parts.push('\t');
             }
         }
         return parts.join('');
+    }
+    /**
+     * Sets the plain text of the paragraph. All existing items are removed and replaced by a single text range.
+     *
+     * ```typescript
+     * let document: WordDocument = WordDocument.open(inputBytes);
+     *
+     * let paragraph: Paragraph = document.lastSection.paragraphs[0];
+     * paragraph.text = 'Replaced paragraph text';
+     *
+     * document.save('Result.docx');
+     * ```
+     *
+     * @param {string} value - The new paragraph text.
+     * @public
+     */
+    set text(value: string) {
+        this.mutate();
+        this.paragraphItems.clear();
+        const range: TextRange = this.appendText(value);
+        if (this.breakCharacterFormatField !== undefined) {
+            range.characterFormat.hydrate(this.breakCharacterFormatField.snapshot());
+        }
     }
     /**
      * Appends an empty text range to the end of this paragraph and returns it.
@@ -853,12 +1005,13 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
     }
 
     /**
+     * Internal helper: split text by newline characters and create multiple paragraphs.
+     * Handles \n, \r, and \r\n as paragraph separators.
+     *
      * @param {string} text - The text.
      * @param {Object} options - The options.
      * @returns {TextRange} The result.
      * @private
-     * Internal helper: split text by newline characters and create multiple paragraphs.
-     * Handles \n, \r, and \r\n as paragraph separators.
      */
     private appendTextWithNewlines(text: string, options?: {
         readonly bold?: boolean;
@@ -983,12 +1136,13 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
     }
 
     /**
+     * Append one newline segment. Empty segments stay empty paragraphs.
+     *
      * @param {Paragraph} target - The target.
      * @param {string} segment - The segment.
      * @param {Object} options - The options.
      * @returns {void} Nothing is returned.
      * @private
-     * Append one newline segment. Empty segments stay empty paragraphs.
      */
     private appendSegmentText(target: Paragraph, segment: string, options?: {
         readonly bold?: boolean;
@@ -1023,10 +1177,11 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
     }
 
     /**
+     * Copy formatting from this paragraph to an already-attached target.
+     *
      * @param {Paragraph} target - The target.
      * @returns {void} Nothing is returned.
      * @private
-     * Copy formatting from this paragraph to an already-attached target.
      */
     private copyParagraphFormatTo(target: Paragraph): void {
         // Copy authored snapshot only. Getters resolve defaults (empty backColor,
@@ -1385,6 +1540,21 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
         throw new DetachedObjectError('This inline is no longer in its paragraph');
     }
     /**
+     * Inserts a feature-owned run-level item at a raw content index (`0…items.count` inclusive).
+     *
+     * @param {number} index - The index.
+     * @param {FeatureId} featureId - The feature id.
+     * @param {FeatureRunLeaf} value - The value.
+     * @returns {FeatureRunParagraphItem} The result.
+     * @private
+     */
+    insertFeatureRunItemAt(index: number, featureId: FeatureId, value: FeatureRunLeaf): FeatureRunParagraphItem {
+        this.mutate();
+        const item: FeatureRunParagraphItem = new FeatureRunParagraphItem(featureId, value, new WireRunGroup());
+        this.paragraphItems.insert(index, item);
+        return item;
+    }
+    /**
      * @param {FeatureRunLeaf} value - The value.
      * @returns {void} Nothing is returned.
      *  Remove a feature run-level item (image, drawing residual, …).
@@ -1397,6 +1567,31 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
         for (const [i, item] of items.entries()) {
             if (item instanceof FeatureRunParagraphItem && item.value === value) {
                 this.paragraphItems.removeAt(i);
+                return;
+            }
+        }
+        throw new DetachedObjectError('This item is no longer in its paragraph');
+    }
+    /**
+     * Replaces a feature-owned run-level item by other items at the same index.
+     *
+     * @param {FeatureRunLeaf} value - The item to replace.
+     * @param {FeatureId} featureId - The feature id of the replacements.
+     * @param {ReadonlyArray<FeatureRunLeaf>} replacements - The items inserted in its place, in order.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    replaceFeatureRunItem(value: FeatureRunLeaf, featureId: FeatureId, replacements: ReadonlyArray<FeatureRunLeaf>): void {
+        this.mutate();
+        const items: ParagraphItem[] = this.paragraphItems.snapshot();
+        for (const [i, item] of items.entries()) {
+            if (item instanceof FeatureRunParagraphItem && item.value === value) {
+                this.paragraphItems.removeAt(i);
+                let at: number = i;
+                for (const replacement of replacements) {
+                    this.paragraphItems.insert(at, new FeatureRunParagraphItem(featureId, replacement, new WireRunGroup()));
+                    at += 1;
+                }
                 return;
             }
         }
@@ -1545,11 +1740,23 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
      */
     clone(): Paragraph {
         const cloned: Paragraph = new Paragraph(undefined);
+        cloned.recordCloneSource(this);
         const snap: ReturnType<Paragraph['snapshot']> = this.snapshot();
         const clonedRevisions: Map<ItemContentRevision, ItemContentRevision> = new Map<ItemContentRevision, ItemContentRevision>();
+        const clonedGroups: Map<WireRunGroup, WireRunGroup> = new Map<WireRunGroup, WireRunGroup>();
         const clonedItems: ParagraphItem[] = snap.items.map(
             (item: ParagraphItem): ParagraphItem => {
                 const copy: ParagraphItem = cloneParagraphItem(item);
+                // Items that shared one w:r in the source keep sharing one in the copy.
+                const sourceGroup: WireRunGroup | undefined = (item as unknown as { wireGroup?: WireRunGroup }).wireGroup;
+                if (sourceGroup !== undefined && copy !== item && typeof (copy as unknown as { adoptWireGroup?: unknown }).adoptWireGroup === 'function') {
+                    const shared: WireRunGroup | undefined = clonedGroups.get(sourceGroup);
+                    if (shared === undefined) {
+                        clonedGroups.set(sourceGroup, (copy as unknown as { wireGroup: WireRunGroup }).wireGroup);
+                    } else {
+                        (copy as unknown as { adoptWireGroup(group: WireRunGroup): void }).adoptWireGroup(shared);
+                    }
+                }
                 if (copy !== item) {
                     // Items covered by the same revision share one copy of it.
                     for (const revision of item.listRevisionsInternal()) {
@@ -1559,12 +1766,20 @@ export class Paragraph extends BodyItem implements ParagraphFormatHost, Characte
                             clonedRevisions.set(revision, mapped);
                         }
                         mapped.addMember(copy);
-                        copy.addRevisionInternal(mapped);
+                        copy.addContentRevision(mapped);
                     }
                 }
                 return copy;
             }
         );
+
+        // A cloned OLE object points at the field structure that was cloned with it, not at the source's.
+        for (const copy of clonedItems) {
+            const leaf: (ParagraphItem & OwnedItemsLeaf) | undefined = ownedItemsLeafOf(copy);
+            if (leaf !== undefined) {
+                leaf.relinkClonedOwnedItems(snap.items, clonedItems);
+            }
+        }
 
         // hydrate copies the style id, list ids, and the paragraph/break formats into
         // formats that the cloned paragraph owns; items attach to the cloned paragraph.
@@ -1620,6 +1835,71 @@ function parseParagraph(el: OpenXmlElement, owner: BodyBlockParseContext): Parag
     const items: ParagraphItem[] = [];
     let formatSnap: ParagraphFormatSnapshot | undefined;
     let breakCfSnap: CharacterFormatSnapshot | undefined;
+    // Port of DocxParagraphItemParser: w:bdo is not a paragraph item. Its val is kept as parser state and
+    // applied to the character format of every run-level item parsed inside it; the end tag resets it.
+    let bdoState: BiDirectionalOverride = BiDirectionalOverride.None;
+    const pushInlineChildRaw: (child: OpenXmlElement) => void = (child: OpenXmlElement): void => {
+        if (isWml(child, 'r')) {
+            // Owner is applied by paragraph.hydrate → collection.hydrate.
+            const groupItems: ParagraphItem[] = parseTextRangeGroup(child, undefined, false);
+            for (const item of groupItems) {
+                items.push(item);
+            }
+            return;
+        }
+        const mathItem: DocMath = DocMath.tryFromOpenXml(child);
+        if (mathItem !== undefined) {
+            items.push(mathItem);
+            return;
+        }
+        const bookmarkStartItem: BookmarkStart = tryParseBookmarkStart(child);
+        if (bookmarkStartItem !== undefined) {
+            items.push(bookmarkStartItem);
+            return;
+        }
+        const bookmarkEndItem: BookmarkEnd = tryParseBookmarkEnd(child);
+        if (bookmarkEndItem !== undefined) {
+            items.push(bookmarkEndItem);
+            return;
+        }
+        const feature: FeatureInlineContent = tryParseFeatureInline(child);
+        if (feature !== undefined) {
+            items.push(feature.value);
+            return;
+        }
+        items.push(new OpaqueParagraphItem(child));
+    };
+    const pushInlineChild: (child: OpenXmlElement) => void = (child: OpenXmlElement): void => {
+        const before: number = items.length;
+        pushInlineChildRaw(child);
+        if (bdoState === BiDirectionalOverride.None) {
+            return;
+        }
+        for (let k: number = before; k < items.length; k++) {
+            const created: ParagraphItem = items[k as number];
+            if (isWireRunMember(created)) {
+                created.wireGroup.characterFormat.biDirectionalOverride = bdoState;
+            }
+        }
+    };
+    const walkBdo: (container: OpenXmlElement) => void = (container: OpenXmlElement): void => {
+        const direction: string = wValAttribute(container);
+        if (direction === 'rtl') {
+            bdoState = BiDirectionalOverride.RTL;
+        }
+        else if (direction === 'ltr') {
+            bdoState = BiDirectionalOverride.LTR;
+        }
+        for (const inner of elementChildren(container)) {
+            if (isWml(inner, 'bdo')) {
+                walkBdo(inner);
+            }
+            else {
+                pushInlineChild(inner);
+            }
+        }
+        bdoState = BiDirectionalOverride.None;
+    };
     for (const child of elementChildren(el)) {
         if (isWml(child, 'pPr')) {
             // Paragraph-owned children first, then format codec for the rest.
@@ -1672,50 +1952,31 @@ function parseParagraph(el: OpenXmlElement, owner: BodyBlockParseContext): Parag
             formatSnap = parseParagraphFormat(child);
             continue;
         }
-        if (isWml(child, 'r')) {
-            // Owner is applied by paragraph.hydrate → collection.hydrate.
-            const groupItems: ParagraphItem[] = parseTextRangeGroup(child, undefined);
-            for (const item of groupItems) {
-                items.push(item);
-            }
+        if (isWml(child, 'bdo')) {
+            walkBdo(child);
             continue;
         }
-        const mathItem: DocMath = DocMath.tryFromOpenXml(child);
-        if (mathItem !== undefined) {
-            items.push(mathItem);
-            continue;
-        }
-        const bookmarkStartItem: BookmarkStart = tryParseBookmarkStart(child);
-        if (bookmarkStartItem !== undefined) {
-            items.push(bookmarkStartItem);
-            continue;
-        }
-        const bookmarkEndItem: BookmarkEnd = tryParseBookmarkEnd(child);
-        if (bookmarkEndItem !== undefined) {
-            items.push(bookmarkEndItem);
-            continue;
-        }
-        const feature: FeatureInlineContent = tryParseFeatureInline(child);
-        if (feature !== undefined) {
-            items.push(feature.value);
-            continue;
-        }
-        items.push(new OpaqueParagraphItem(child));
+        pushInlineChild(child);
     }
     // Post-process items (e.g., field structure reconstruction)
     if (paragraphItemsPostProcessor !== undefined) {
         paragraphItemsPostProcessor(items);
     }
-    // Insertions and deletions are stored on the items they cover instead of a wrapper item.
+    // Insertions, deletions and moves are stored on the items they cover instead of a wrapper item.
     for (let i: number = items.length - 1; i >= 0; i -= 1) {
         // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter or range-checked argument); not a user-controlled property name
         const candidate: ParagraphItem = items[i]!;
         type Expandable = { kind?: unknown; expandToItems?: () => ParagraphItem[] };
         const wrapped: Expandable = candidate as Expandable;
-        if (typeof wrapped.expandToItems === 'function' && (wrapped.kind === 'ins' || wrapped.kind === 'del')) {
+        if (typeof wrapped.expandToItems === 'function' && (wrapped.kind === 'ins' || wrapped.kind === 'del' || wrapped.kind === 'moveFrom' || wrapped.kind === 'moveTo')) {
             items.splice(i, 1, ...wrapped.expandToItems());
         }
     }
+    // Field marks that sat inside a tracked change only became items now: convert them too.
+    if (paragraphItemsPostProcessor !== undefined) {
+        paragraphItemsPostProcessor(items);
+    }
+    absorbMoveRangeMarkers(items);
     paragraph.hydrate({
         extraAttributes: el.attributes,
         styleIdValue: styleIdValue,
@@ -1731,6 +1992,54 @@ function parseParagraph(el: OpenXmlElement, owner: BodyBlockParseContext): Parag
         breakCharacterFormat: breakCfSnap
     });
     return paragraph;
+}
+type MoveMarkerLike = ParagraphItem & { moveKind?: string; markerId?: number; toOpenXml(): { localName: string; }; };
+type MoveChangeLike = ParagraphItem & {
+    kind?: string;
+    absorbMoveRange?(start: ParagraphItem | undefined, end: ParagraphItem | undefined): void;
+};
+function moveMarkerSide(item: ParagraphItem | undefined, kind: string): 'start' | 'end' | undefined {
+    const marker: MoveMarkerLike | undefined = item as MoveMarkerLike | undefined;
+    if (marker === undefined || marker.moveKind !== kind || marker.markerId === undefined) {
+        return undefined;
+    }
+    const name: string = marker.toOpenXml().localName;
+    return name === kind + 'RangeStart' ? 'start' : name === kind + 'RangeEnd' ? 'end' : undefined;
+}
+// A move range that directly surrounds a move revision belongs to it: the paragraph holds no marker items for it.
+function absorbMoveRangeMarkers(items: ParagraphItem[]): void {
+    const handled: Set<unknown> = new Set<unknown>();
+    for (let i: number = 0; i < items.length; i += 1) {
+        // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length; not a user-controlled property name
+        const first: ParagraphItem = items[i]!;
+        const change: MoveChangeLike | undefined = first.listRevisionsInternal()[0] as unknown as MoveChangeLike | undefined;
+        if (change === undefined || handled.has(change) || (change.kind !== 'moveFrom' && change.kind !== 'moveTo')
+            || typeof change.absorbMoveRange !== 'function') {
+            continue;
+        }
+        handled.add(change);
+        let last: number = i;
+        while (last + 1 < items.length && items[last + 1]!.listRevisionsInternal()[0] === (change as unknown)) {
+            last += 1;
+        }
+        const kind: string = change.kind;
+        const before: ParagraphItem | undefined = items[i - 1];
+        const after: ParagraphItem | undefined = items[last + 1];
+        const start: ParagraphItem | undefined = moveMarkerSide(before, kind) === 'start' ? before : undefined;
+        const end: ParagraphItem | undefined = moveMarkerSide(after, kind) === 'end'
+            && (start === undefined || (start as MoveMarkerLike).markerId === (after as MoveMarkerLike).markerId) ? after : undefined;
+        if (start === undefined && end === undefined) {
+            continue;
+        }
+        change.absorbMoveRange(start, end);
+        if (end !== undefined) {
+            items.splice(last + 1, 1);
+        }
+        if (start !== undefined) {
+            items.splice(i - 1, 1);
+            i -= 1;
+        }
+    }
 }
 /**
  * Serialize a paragraph. `w:pPr` children after `pStyle` come from
@@ -1797,12 +2106,12 @@ export function serializeParagraph(paragraph: Paragraph): OpenXmlElement {
     }
     // Ends deferred to a structural boundary are emitted by the enclosing serializer;
     // ends stored in the previous row for this paragraph are emitted after its leading starts.
-    const deferred: BookmarkEnd[] = deferredBookmarkEnds(paragraph);
+    const deferred: BoundaryEnd[] = deferredBoundaryEnds(paragraph);
     const fromPreviousRow: BookmarkEnd[] = pendingNextParagraphEnds(paragraph);
     const paragraphItems: ParagraphItem[] = [];
     let injected: boolean = fromPreviousRow.length === 0;
     for (const item of snap.items) {
-        if (item instanceof BookmarkEnd && deferred.indexOf(item) !== -1) {
+        if ((item instanceof BookmarkEnd || isBoundaryEnd(item)) && deferred.indexOf(item) !== -1) {
             continue;
         }
         if (!injected && !(item instanceof BookmarkStart)) {

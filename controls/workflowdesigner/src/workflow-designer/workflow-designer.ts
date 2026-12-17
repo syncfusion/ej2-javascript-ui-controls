@@ -5,17 +5,17 @@ import { WorkflowDesignerModel } from './workflow-designer-model';
 import { WorkflowAIAssistSettings } from './models/workflow-ai-assist-settings';
 import { WorkflowAIAssistSettingsModel } from './models/workflow-ai-assist-settings-model';
 import { WorkflowConnection } from './models/workflow-connection';
-import { WorkflowDefinitionModel } from './models/workflow-definition';
+import { WorkflowDefinition } from './models/workflow-definition';
 import { WorkflowErrorSettings } from './models/workflow-error-settings';
-import { WorkflowAIRequest, WorkflowChangedEventArgs, WorkflowChangeType, WorkflowPropertyChange, WorkflowAIAssistCompletedEventArgs, WorkflowAIAssistFailedEventArgs, WorkflowCustomExecutionRequestedEventArgs, WorkflowSelectionChangedEventArgs, WorkflowNotifyRequestedEventArgs, WorkflowExecutionCompletedEventArgs, WorkflowExecutionStartedEventArgs, WorkflowExecutionStepCompletedEventArgs, WorkflowExecutionStepFailedEventArgs, WorkflowExecutionStepStartedEventArgs, WorkflowApprovalRequestedEventArgs, WorkflowCredentialRequestedEventArgs, WorkflowBeforeStepExecuteEventArgs, WorkflowBeforeItemRemoveEventArgs, WorkflowBeforeConnectEventArgs, WorkflowBeforeRequestSendEventArgs, WorkflowCreatedEventArgs } from './models/workflow-events';
+import { WorkflowAIRequest, WorkflowChangedEventArgs, WorkflowChangeType, WorkflowPropertyChange, WorkflowAIAssistCompletedEventArgs, WorkflowAIAssistFailedEventArgs, WorkflowCustomStepRequestedEventArgs, WorkflowSelectionChangedEventArgs, WorkflowNotificationRequestedEventArgs, WorkflowExecutionCompletedEventArgs, WorkflowExecutionStartedEventArgs, WorkflowExecutionStepCompletedEventArgs, WorkflowExecutionStepFailedEventArgs, WorkflowExecutionStepStartedEventArgs, WorkflowCredentialRequestedEventArgs, WorkflowBeforeStepExecuteEventArgs, WorkflowBeforeItemRemoveEventArgs, WorkflowBeforeConnectEventArgs, WorkflowBeforeRequestSendEventArgs, WorkflowCreatedEventArgs } from './models/workflow-events';
 
-import { WorkflowStepCollectionSettings } from './models/workflow-node-collection-settings';
-import { WorkflowStepCollectionSettingsModel } from './models/workflow-node-collection-settings-model';
+import { WorkflowStepPaletteSettings } from './models/workflow-node-collection-settings';
+import { WorkflowStepPaletteSettingsModel } from './models/workflow-node-collection-settings-model';
 import { WorkflowPosition } from './models/workflow-position';
 import { WorkflowPropertyPanelSettings } from './models/workflow-property-panel-settings';
 import { WorkflowPropertyPanelSettingsModel } from './models/workflow-property-panel-settings-model';
-import { WorkflowSettings } from './models/workflow-settings';
-import { WorkflowSettingsModel } from './models/workflow-settings-model';
+import { WorkflowCanvasSettings } from './models/workflow-settings';
+import { WorkflowCanvasSettingsModel } from './models/workflow-settings-model';
 import { WorkflowExecutionLogSettings } from './models/workflow-execution-log-settings';
 import { WorkflowExecutionLogSettingsModel } from './models/workflow-execution-log-settings-model';
 import { WorkflowExecutionState, WorkflowExecutionStatus } from './models/workflow-enums';
@@ -31,6 +31,7 @@ import { WorkflowError, WorkflowImportError } from './persistence/errors';
 import { WorkflowJsonSerializer } from './persistence/workflow-json-serializer';
 import { AriaLive } from './rendering/aria-live';
 import { CanvasRenderer } from './rendering/canvas-renderer';
+import { StickyNoteRenderer } from './rendering/sticky-note-renderer';
 import { CanvasToolbar } from './rendering/canvas-toolbar';
 import { ServiceLocator } from './rendering/service';
 import { WorkspaceShell } from './rendering/workspace-shell';
@@ -42,6 +43,7 @@ import { PositionSynchronizer } from './interactions/position-synchronizer';
 import { HandleActions } from './interactions/handle-actions';
 import { KeyboardHandler, KeyboardHandlerCallbacks } from './interactions/keyboard-handler';
 import { PropertyPanel } from './rendering/property-panel';
+import { CustomStepResolver } from './rendering/custom-step-resolver';
 import { FormInputDialog } from './rendering/editors/form-input-dialog';
 import { ApprovalDialog } from './rendering/editors/approval-dialog';
 import { SimulationLog } from './rendering/simulation-log';
@@ -60,7 +62,6 @@ import { Diagram, DiagramTools, ISelectionChangeEventArgs, NodeModel, ConnectorM
 import { WorkflowExecutionSettingsModel } from './models/workflow-execution-settings-model';
 import { WorkflowExecutionSettings } from './models/workflow-execution-settings';
 import { WorkflowWebhookTriggerMessage } from './runtime/workflow-webhook-trigger-api';
-import { normalizeWebhookPath } from './runtime/webhook-utils';
 import { isPromiseLike, resolveCancel } from './simulation/cancel';
 import { localeDefaults } from './localization/locale-defaults';
 
@@ -149,8 +150,8 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      *
      * @default {}
      */
-    @Complex<WorkflowSettingsModel>({}, WorkflowSettings)
-    public workflowSettings: WorkflowSettingsModel;
+    @Complex<WorkflowCanvasSettingsModel>({}, WorkflowCanvasSettings)
+    public canvasSettings: WorkflowCanvasSettingsModel;
 
     /**
      * Defines the top toolbar: whether it is shown and which commands it contains,
@@ -176,8 +177,8 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      *
      * @default {}
      */
-    @Complex<WorkflowStepCollectionSettingsModel>({}, WorkflowStepCollectionSettings)
-    public stepCollectionSettings: WorkflowStepCollectionSettingsModel;
+    @Complex<WorkflowStepPaletteSettingsModel>({}, WorkflowStepPaletteSettings)
+    public stepPaletteSettings: WorkflowStepPaletteSettingsModel;
 
     /**
      * Defines the property panel, which is used to configure the selected workflow step.
@@ -212,9 +213,9 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * resizing.
      *
      * Accepts an HTML string, or a function that receives `{ step, state }` and returns an HTML string
-     * or an `HTMLElement`. A string can also use `${step.name}` and `${state}` expressions. The content is
+     * or an `HTMLElement`. A string can also use `${step.label}` and `${state}` expressions. The content is
      * refreshed when the step, its size or appearance, or its execution state changes. To refresh it on
-     * demand, for example from `selectionChanged`, call `refreshWorkflowStepTemplate`.
+     * demand, for example from `selectionChanged`, call `refreshStepTemplate`.
      *
      * The template is not saved with the workflow.
      *
@@ -222,7 +223,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * @aspType string
      */
     @Property()
-    public workflowStepTemplate: string | Function;
+    public stepTemplate: string | Function;
 
     /**
      * Assigns common default `size` and `appearance` values to workflow steps. The callback receives a
@@ -236,7 +237,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * @aspType Func<WorkflowStep, WorkflowStep>
      */
     @Property()
-    public stepDefaults: Function;
+    public getStepDefaults: Function;
 
     /**
      * Assigns common default `type`, `style`, `sourceDecorator` and `targetDecorator` values to workflow
@@ -249,7 +250,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * @aspType Func<WorkflowConnection, WorkflowConnection>
      */
     @Property()
-    public connectionDefaults: Function;
+    public getConnectionDefaults: Function;
 
     /**
      * Workflow-level error defaults. Step-level `errorHandling` overrides them. Not configurable
@@ -284,7 +285,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
 
     /**
      * Triggers after the workflow changes, whether the change is made in the UI (including a step
-     * setting committed in the property panel) or by calling `importWorkflow` or
+     * setting committed in the property panel) or by calling `loadWorkflow` or
      * `clearWorkflow`. The `workflow` argument holds a snapshot of the updated workflow definition.
      *
      * @event workflowChanged
@@ -339,7 +340,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
 
     /**
      * Triggers once when a run ends, whatever the outcome. `result.status` is `'Completed'`,
-     * `'Failed'`, `'Stopped'` (the Stop command or `stopExecution`) or `'Cancelled'` (a host handler
+     * `'Failed'`, `'Stopped'` (the Stop command or `stopWorkflow`) or `'Cancelled'` (a host handler
      * cancelled the run). For a failed or cancelled run, `result.error`
      * describes the failure; when the workflow didn't pass validation, `result.error.type` is
      * `'Validation'` and `result.error.details` lists the validation messages. `result` also holds
@@ -363,40 +364,29 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * Values from earlier steps are inserted into `args.notification` as-is. Escape them before
      * using them in HTML channels such as email bodies.
      *
-     * @event notifyRequested
+     * @event notificationRequested
      */
     @Event()
-    public notifyRequested: EmitType<WorkflowNotifyRequestedEventArgs>;
+    public notificationRequested: EmitType<WorkflowNotificationRequestedEventArgs>;
 
 
 
     /**
      * Triggers when a Custom step runs, so the host application can perform the step's work. The
-     * `actionType` and `input` arguments come from the step's configuration.
+     * step's configured values, with expressions resolved, are available in `args.step.props`.
      *
      * Call `args.complete(result)` with the step's result or `args.fail(error)` when it fails. The run
      * waits until one of them is called, the step times out, or the run is stopped, which aborts
      * `args.signal`. If no handler is bound to this event, the Custom step fails.
      *
-     * @event customExecutionRequested
+     * @event customStepRequested
      */
     @Event()
-    public customExecutionRequested: EmitType<WorkflowCustomExecutionRequestedEventArgs>;
-
-    /**
-     * Triggers when an Approve step runs and the host should route the request to its reviewers.
-     * Call `args.complete({ decision: 'approved' | 'declined' })` when a reviewer decides. When no
-     * handler is bound, a built-in approval dialog is shown so the run can be tested in the browser.
-     *
-     * @event approvalRequested
-     * @private
-     */
-    @Event()
-    public approvalRequested: EmitType<WorkflowApprovalRequestedEventArgs>;
+    public customStepRequested: EmitType<WorkflowCustomStepRequestedEventArgs>;
 
     /**
      * Triggers when an AI or API Request step needs a secret. Look up `args.credentialRef` in your
-     * secret store and call `args.complete(secret)`. Required in the default `Reference` credential mode.
+     * secret store and call `args.complete(secret)`. Required in the default `Server` credential mode.
      *
      * @event credentialRequested
      * @private
@@ -537,16 +527,16 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * @param {string | HTMLElement} [element] - The host element, or a CSS selector that identifies it.
      */
     public constructor(options?: WorkflowDesignerModel, element?: string | HTMLElement) {
-        if (options && options.workflowSettings) {
+        if (options && options.canvasSettings) {
             // Legacy `tools` is accepted as `tool`; `tool` wins when both are present.
-            const legacy: { tools?: WorkflowSettingsModel['tool'] } & WorkflowSettingsModel = options.workflowSettings;
+            const legacy: { tools?: WorkflowCanvasSettingsModel['tool'] } & WorkflowCanvasSettingsModel = options.canvasSettings;
             if (legacy.tools !== undefined) {
-                const normalized: WorkflowSettingsModel = { ...legacy };
+                const normalized: WorkflowCanvasSettingsModel = { ...legacy };
                 if (normalized.tool === undefined) {
                     normalized.tool = legacy.tools;
                 }
                 delete (normalized as { tools?: unknown }).tools;
-                options = { ...options, workflowSettings: normalized };
+                options = { ...options, canvasSettings: normalized };
             }
         }
         super(options, element);
@@ -618,6 +608,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * Initializes component-owned state before rendering.
      *
      * @returns {void} Nothing.
+     * @private
      */
     protected preRender(): void {
         this.initializeFields();
@@ -629,13 +620,14 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
             this.locale
         ));
         this.serviceLocator.register('workflowScope', () => this.workflowScope());
-        this.serviceLocator.register('credentialMode', () => this.credentialMode());
+        this.serviceLocator.register('aiConnectionMode', () => this.aiConnectionMode());
     }
 
     /**
      * Creates the workspace shell, canvas and renders the initial public workflow collections.
      *
      * @returns {void} Nothing.
+     * @private
      */
     protected render(): void {
         // Child elements derive their ids from the host id, and the Diagram finds
@@ -776,14 +768,14 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
         this.createTopToolbar();
         this.canvasRenderer = new CanvasRenderer(
             canvasRegion,
-            this.workflowSettings || {},
+            this.canvasSettings || {},
             this.enableRtl,
             this.serviceLocator,
             this.handleActions(),
             () => this.onDiagramCollectionChange(),
             (args: ISelectionChangeEventArgs) => this.onDiagramSelectionChange(args),
             (id: string, text: string): void => {
-                this.updateWorkflowItem(id, { text });
+                this.updateWorkflowItem(id, { content: text });
             },
             (id: string, width: number, height: number, completed: boolean): void => {
                 if (completed) {
@@ -812,7 +804,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
                 }
             },
             () => this.confirmClearWorkflow(),
-            this.stepCollectionSettings
+            this.stepPaletteSettings
         );
         this.canvasToolbar.create();
         this.canvasToolbar.updateAddButtonState();
@@ -826,7 +818,8 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
         this.rebindWorkflowSettingsShowGridLines();
         this.applyAllDefaults();
         this.canvasRenderer.renderAll(this.workflowSteps || [], this.workflowConnections || [], this.stickyNotes || []);
-        this.canvasRenderer.runLayout(this.workflowSteps, undefined);
+        // Skip auto-layout on refresh() so manually positioned steps keep their coordinates.
+        this.canvasRenderer.runLayout(this.workflowSteps, undefined, !this.refreshing);
         // On initial render show the empty-canvas Add control when
         // the canvas has no workflow steps; hide it when steps exist.
         this.updateEmptyCanvasAdd();
@@ -864,6 +857,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * Returns the component persistence payload required by the EJ2 base.
      *
      * @returns {string} The persistence payload.
+     * @private
      */
     protected getPersistData(): string {
         return '';
@@ -926,14 +920,14 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
         if (changed('width') || changed('height')) {
             this.applyDimensions();
         }
-        if (changed('workflowStepTemplate')) {
-            this.clearTemplate(['workflowStepTemplate']);
-            this.refreshWorkflowStepTemplate();
+        if (changed('stepTemplate')) {
+            this.clearTemplate(['stepTemplate']);
+            this.refreshStepTemplate();
         }
-        if (changed('stepDefaults') || changed('connectionDefaults')) {
-            this.reapplyDefaults(changed('stepDefaults'), changed('connectionDefaults'));
+        if (changed('getStepDefaults') || changed('getConnectionDefaults')) {
+            this.reapplyDefaults(changed('getStepDefaults'), changed('getConnectionDefaults'));
         }
-        if (changed('workflowSettings')) {
+        if (changed('canvasSettings')) {
             this.rebindWorkflowSettingsShowGridLines();
             this.applyWorkflowSettings();
         }
@@ -950,14 +944,14 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
         if (changed('canvasToolbarSettings') && this.canvasToolbar) {
             this.canvasToolbar.applySettings(this.canvasToolbarSettings);
         }
-        if (changed('stepCollectionSettings')) {
+        if (changed('stepPaletteSettings')) {
             if (this.nodeCollection) {
-                this.nodeCollection.updateSettings(this.stepCollectionSettings);
+                this.nodeCollection.updateSettings(this.stepPaletteSettings);
             } else {
                 this.createNodeCollection();
             }
             if (this.propertyPanel) {
-                this.propertyPanel.setCustomStepSettings(this.stepCollectionSettings);
+                this.propertyPanel.setCustomStepSettings(this.stepPaletteSettings);
                 this.bindPropertyPanelForSelection(this.selectedItem, false);
             }
             if (this.canvasToolbar) {
@@ -981,11 +975,11 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
             }
             this.createSimulationLog();
         }
-        // Only `enabled` and `position` need a rebuild. The other AI Assist settings are read
+        // Only `enabled` needs a rebuild. The other AI Assist settings are read
         // live, and the AI Assist settings dialog writes them itself while a conversation is open.
-        const aiChanges: { enabled?: unknown; position?: unknown } =
-            ((newProperties as { aiAssistSettings?: { enabled?: unknown; position?: unknown } }).aiAssistSettings) || {};
-        if (changed('aiAssistSettings') && ('enabled' in aiChanges || 'position' in aiChanges)) {
+        const aiChanges: { enabled?: unknown } =
+            ((newProperties as { aiAssistSettings?: { enabled?: unknown } }).aiAssistSettings) || {};
+        if (changed('aiAssistSettings') && 'enabled' in aiChanges) {
             if (this.aiAssistController) {
                 this.aiAssistController.destroy();
                 this.aiAssistController = null;
@@ -995,13 +989,13 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
     }
 
     /**
-     * Renders `workflowStepTemplate` again. Use it when the template output depends on something the
+     * Renders `stepTemplate` again. Use it when the template output depends on something the
      * Workflow Designer does not track, for example the selected step inside `selectionChanged`.
      *
      * @param {string} [stepId] - The step to refresh. When omitted, every step is refreshed.
      * @returns {void}
      */
-    public refreshWorkflowStepTemplate(stepId?: string): void {
+    public refreshStepTemplate(stepId?: string): void {
         this.assertActive();
         const mapper: DiagramMapper | null = this.canvasRenderer ? this.canvasRenderer.getMapper() : null;
         if (mapper) {
@@ -1010,7 +1004,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
     }
 
     /**
-     * Renders `workflowStepTemplate` for one step. Returns `null` when no template is set. A failing
+     * Renders `stepTemplate` for one step. Returns `null` when no template is set. A failing
      * template leaves the step empty instead of partly rendered; the workflow model is not touched.
      *
      * @param {WorkflowStep} step - The step to render.
@@ -1018,7 +1012,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * @returns {Node[] | null} The rendered nodes.
      */
     private renderStepTemplate(step: WorkflowStep, state: WorkflowStepState): Node[] | null {
-        const template: string | Function = this.workflowStepTemplate;
+        const template: string | Function = this.stepTemplate;
         if (!template) {
             return null;
         }
@@ -1035,18 +1029,18 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
                 return Array.prototype.slice.call(host.childNodes);
             }
             const nodes: NodeList = compile(SanitizeHtmlHelper.sanitize(template))(
-                args, this, 'workflowStepTemplate');
+                args, this, 'stepTemplate');
             return Array.prototype.slice.call(nodes);
         } catch (error) {
             // eslint-disable-next-line no-console
-            console.error('workflowStepTemplate failed for step "' + step.id + '":', error);
+            console.error('stepTemplate failed for step "' + step.id + '":', error);
             return [];
         }
     }
 
     private applyAllDefaults(): void {
-        this.defaultsResolver.stepDefaults = this.stepDefaults as never;
-        this.defaultsResolver.connectionDefaults = this.connectionDefaults as never;
+        this.defaultsResolver.getStepDefaults = this.getStepDefaults as never;
+        this.defaultsResolver.getConnectionDefaults = this.getConnectionDefaults as never;
         (this.workflowSteps || []).forEach((step: WorkflowStep) => this.defaultsResolver.applyStep(step));
         (this.workflowConnections || []).forEach((c: WorkflowConnection) => this.defaultsResolver.applyConnection(c));
     }
@@ -1083,10 +1077,10 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
     }
 
     /**
-     * Re-evaluates `stepDefaults` / `connectionDefaults` for existing items and repaints them.
+     * Re-evaluates `getStepDefaults` / `getConnectionDefaults` for existing items and repaints them.
      *
-     * @param {boolean} steps - Whether `stepDefaults` changed.
-     * @param {boolean} connections - Whether `connectionDefaults` changed.
+     * @param {boolean} steps - Whether `getStepDefaults` changed.
+     * @param {boolean} connections - Whether `getConnectionDefaults` changed.
      * @returns {void} Nothing.
      */
     private reapplyDefaults(steps: boolean, connections: boolean): void {
@@ -1095,14 +1089,14 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
             return;
         }
         if (steps) {
-            this.defaultsResolver.stepDefaults = this.stepDefaults as never;
+            this.defaultsResolver.getStepDefaults = this.getStepDefaults as never;
             for (const step of this.workflowSteps) {
                 this.defaultsResolver.applyStep(step);
                 mapper.updateNode(step.id, { size: step.size, appearance: step.appearance, stateAppearance: step.stateAppearance });
             }
         }
         if (connections) {
-            this.defaultsResolver.connectionDefaults = this.connectionDefaults as never;
+            this.defaultsResolver.getConnectionDefaults = this.getConnectionDefaults as never;
             for (const connection of this.workflowConnections) {
                 this.defaultsResolver.applyConnection(connection);
                 const changes: Partial<WorkflowConnection> = {
@@ -1139,7 +1133,6 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      *
      * @param {WorkflowStep | WorkflowConnection | WorkflowStickyNote} item - The step, connection or sticky note to add.
      * @returns {boolean} `true` when the item was added; `false` when it was ignored.
-     * @private
      */
     public addWorkflowItem(item: WorkflowStep | WorkflowConnection | WorkflowStickyNote): boolean {
         this.assertActive();
@@ -1162,13 +1155,13 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
             return false;
         }
         if (this.isStep(item)) {
-            this.defaultsResolver.stepDefaults = this.stepDefaults as never;
+            this.defaultsResolver.getStepDefaults = this.getStepDefaults as never;
             this.defaultsResolver.applyStep(item);
             this.workflowSteps.push(item);
             this.getMapper().addNode(item);
             this.emitChanged({ changeType: 'StepAdded', affectedItem: item });
         } else if (this.isConnection(item)) {
-            this.defaultsResolver.connectionDefaults = this.connectionDefaults as never;
+            this.defaultsResolver.getConnectionDefaults = this.getConnectionDefaults as never;
             this.defaultsResolver.applyConnection(item);
             if (!this.getMapper().addConnector(item)) {
                 this.registry.unregister(id);
@@ -1193,7 +1186,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
         const id: string = this.generateUniqueStepId('sticky-note');
         this.addWorkflowItem({
             id,
-            text: this.formatText('stickyNoteDefaultText'),
+            content: this.formatText('stickyNoteDefaultText'),
             size: { width: 200, height: 170 },
             style: { fill: '#fff4b8', strokeWidth: 1, cornerRadius: 4 }
         });
@@ -1339,7 +1332,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
         silent?: boolean
     ): boolean {
         this.assertActive();
-        if (this.workflowSettings && this.workflowSettings.readOnly) {
+        if (this.canvasSettings && this.canvasSettings.readOnly) {
             return false;
         }
         const running: boolean = this.isExecutionActive();
@@ -1364,7 +1357,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
                 const nextValue: any = next[`${key}`];
                 changedProperties.push({
                     propertyName: key,
-                    previousValue: stepValue,
+                    oldValue: stepValue,
                     newValue: nextValue
                 });
             }
@@ -1422,7 +1415,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
                 const nextValue: any = next[`${key}`];
                 changedProperties.push({
                     propertyName: key,
-                    previousValue: connValue,
+                    oldValue: connValue,
                     newValue: nextValue
                 });
             }
@@ -1445,7 +1438,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
                 const nextValue: any = next[`${key}`];
                 changedProperties.push({
                     propertyName: key,
-                    previousValue: noteValue,
+                    oldValue: noteValue,
                     newValue: nextValue
                 });
             }
@@ -1524,7 +1517,6 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      *
      * @param {string} id - The identifier of the item to remove.
      * @returns {boolean} `true` when the item was removed; `false` when the call was ignored.
-     * @private
      */
     public removeWorkflowItem(id: string): boolean {
         return this.removeItem(id, false);
@@ -1620,15 +1612,15 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
 
     /**
      * Serializes the public workflow collections. The host-facing surface
-     * for raw JSON is `exportWorkflow()`; this private helper is the
+     * for raw JSON is `saveWorkflow()`; this private helper is the
      * canonical round-trip path used by the `workflowChanged`
      * event payload, the simulation controller's `getDefinition` hook,
      * etc.
      *
      * @private
-     * @returns {WorkflowDefinitionModel} The workflow definition.
+     * @returns {WorkflowDefinition} The workflow definition.
      */
-    private _toWorkflowJson(): WorkflowDefinitionModel {
+    private _toWorkflowJson(): WorkflowDefinition {
         this.assertActive();
         if (this.canvasRenderer && this.canvasRenderer.getMapper()) {
             this.getMapper().syncGeometryFromDiagram(
@@ -1640,9 +1632,10 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
             workflowSteps: this.workflowSteps,
             workflowConnections: this.workflowConnections,
             stickyNotes: this.stickyNotes,
+            customDefinitions: CustomStepResolver.getDefinitions(this.stepPaletteSettings),
             id: this.ensureWorkflowId(),
             name: this.projectName,
-            credentialMode: this.executionSettings && this.executionSettings.credentialMode === 'Inline' ? 'Inline' : 'Reference'
+            aiConnectionMode: this.executionSettings && this.executionSettings.aiConnectionMode === 'Direct' ? 'Direct' : 'Server'
         });
     }
 
@@ -1651,10 +1644,10 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * early build is never kept. `credentialRef` (a reference name) and `apiKey` (an Inline-mode
      * key) are kept.
      *
-     * @param {WorkflowDefinitionModel} definition - The partially-validated definition.
+     * @param {WorkflowDefinition} definition - The partially-validated definition.
      * @returns {void}
      */
-    private static dropLegacyCredentialProps(definition: WorkflowDefinitionModel): void {
+    private static dropLegacyCredentialProps(definition: WorkflowDefinition): void {
         if (!definition || !Array.isArray(definition.workflowSteps)) {
             return;
         }
@@ -1673,7 +1666,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
     /**
      * Validates and replaces the public workflow collections and routes
      * the JSON through the serializer. The host-facing surface for raw
-     * JSON is `importWorkflow()`; this private helper is the canonical
+     * JSON is `loadWorkflow()`; this private helper is the canonical
      * round-trip path used by every import-site in the component.
      *
      * Important: a workflow that an author has just authored and is now
@@ -1685,25 +1678,25 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * subset of `WorkflowValidator` checks (schema, IDs, triggers, connection
      * endpoints, cycles, secret-paths) — the same checks that would reject
      * an actually-broken file. Per-field required/missing-value and
-     * configured-but-invalid rules are deferred to `runExecution()` so the
+     * configured-but-invalid rules are deferred to `runWorkflow()` so the
      * author still sees them as soon as they attempt to execute, but can
      * load and edit the file without a hard error.
      *
      * @private
-     * @param {WorkflowDefinitionModel | string} definition - The workflow definition or JSON string.
+     * @param {WorkflowDefinition | string} definition - The workflow definition or JSON string.
      * @returns {void} Nothing.
      */
-    private _fromWorkflowJson(definition: WorkflowDefinitionModel | string): void {
+    private _fromWorkflowJson(definition: WorkflowDefinition | string): void {
         this.assertActive();
-        const normalized: WorkflowDefinitionModel = this.serializer.deserialize(definition);
+        const normalized: WorkflowDefinition = this.serializer.deserialize(definition);
         WorkflowDesigner.dropLegacyCredentialProps(normalized);
         // Only problems that make the graph impossible to build block an import.
         // Content problems (expressions, required fields, types, URLs) are loaded
         // and reported by validation, so a workflow saved mid-edit can always be
         // reopened.
-        const report: WorkflowValidationResult = new WorkflowValidator(this.l10n, this.credentialMode()).validateStructure(normalized);
+        const report: WorkflowValidationResult = new WorkflowValidator(this.l10n, this.aiConnectionMode()).validateStructure(normalized);
         const blocking: WorkflowValidationMessage[] = report.messages.filter(
-            (message: WorkflowValidationMessage) => message.type === 'Error' && WorkflowDesigner.isStructuralCode(message.code));
+            (message: WorkflowValidationMessage) => message.severity === 'Error' && WorkflowDesigner.isStructuralCode(message.code));
         if (blocking.length) {
             throw new WorkflowImportError(WorkflowDesigner.describeMessages(blocking), blocking, 'IMPORT_INVALID_STRUCTURE');
         }
@@ -1737,21 +1730,21 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      *
      * @returns {string} The workflow JSON.
      */
-    public exportWorkflow(): string {
+    public saveWorkflow(): string {
         this.assertActive();
         return JSON.stringify(this._toWorkflowJson());
     }
 
     /**
      * Returns a copy of the current workflow. Changing the copy does not change the designer; use
-     * `importWorkflow` or the item methods for that. Secrets are left out, as in `exportWorkflow`.
+     * `loadWorkflow` or the item methods for that. Secrets are left out, as in `saveWorkflow`.
      *
-     * @returns {WorkflowDefinitionModel} The workflow definition.
+     * @returns {WorkflowDefinition} The workflow definition.
      * @private
      */
-    public getWorkflow(): WorkflowDefinitionModel {
+    public getWorkflow(): WorkflowDefinition {
         this.assertActive();
-        return JSON.parse(JSON.stringify(this._toWorkflowJson())) as WorkflowDefinitionModel;
+        return JSON.parse(JSON.stringify(this._toWorkflowJson())) as WorkflowDefinition;
     }
 
     /**
@@ -1833,9 +1826,9 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * @returns {void}
      * @private
      */
-    public saveWorkflow(fileName: string): void {
+    public downloadWorkflow(fileName: string): void {
         this.assertActive();
-        this.downloadJson(this.exportWorkflow(), fileName || this.getExportFileName());
+        this.downloadJson(this.saveWorkflow(), fileName || this.getExportFileName());
     }
 
     /** Stable codes for host-facing errors; messages are localized, codes never change. */
@@ -1847,8 +1840,6 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
         errorWebhookIdsRequired: 'WEBHOOK_IDS_REQUIRED',
         errorWebhookWorkflowMismatch: 'WEBHOOK_WORKFLOW_MISMATCH',
         errorWebhookTriggerNotFound: 'WEBHOOK_TRIGGER_NOT_FOUND',
-        errorWebhookMethod: 'WEBHOOK_METHOD_MISMATCH',
-        errorWebhookPath: 'WEBHOOK_PATH_MISMATCH',
         errorWebhookAuth: 'WEBHOOK_AUTH_REQUIRED',
         errorAIAssistDisabled: 'AI_ASSIST_DISABLED',
         errorAIAssistCredential: 'CREDENTIAL_UNRESOLVED'
@@ -1934,22 +1925,22 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * `WorkflowImportError` (code `'IMPORT_UNSUPPORTED_VERSION'` for unsupported schema versions) when the input
      * is malformed, larger than 5 MB or structurally invalid. On rejection the current workflow is left unchanged.
      *
-     * @param {File | string | WorkflowDefinitionModel} fileOrJson - The workflow to load.
+     * @param {File | string | WorkflowDefinition} fileOrJson - The workflow to load.
      * @returns {Promise<void>} Resolves when the workflow is loaded.
      */
-    public importWorkflow(fileOrJson: File | string | WorkflowDefinitionModel): Promise<void> {
+    public loadWorkflow(fileOrJson: File | string | WorkflowDefinition): Promise<void> {
         try {
             this.assertActive();
             this.bindLocale();
         } catch (error) {
             return Promise.reject(error);
         }
-        const load: (input: string | WorkflowDefinitionModel) => void = (input: string | WorkflowDefinitionModel): void => {
+        const load: (input: string | WorkflowDefinition) => void = (input: string | WorkflowDefinition): void => {
             this._fromWorkflowJson(input);
         };
         if (typeof fileOrJson !== 'object' || !(fileOrJson instanceof File)) {
             try {
-                load(fileOrJson as string | WorkflowDefinitionModel);
+                load(fileOrJson as string | WorkflowDefinition);
                 return Promise.resolve();
             } catch (error) {
                 return Promise.reject(error);
@@ -2069,7 +2060,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
             return Promise.reject(this.hostError('errorRunInProgress'));
         }
         if (!this.simulationController) {
-            return Promise.resolve({ status: 'Failed' as WorkflowExecutionStatus, stepResults: [], visitedConnections: [] as string[] });
+            return Promise.resolve({ status: 'Failed' as WorkflowExecutionStatus, stepResults: [], visitedConnectionIds: [] as string[] });
         }
         return this.simulationController.runFromStep(stepId, context);
     }
@@ -2152,7 +2143,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      */
     public clearWorkflow(): void {
         this.assertActive();
-        if (this.workflowSettings && this.workflowSettings.readOnly) {
+        if (this.canvasSettings && this.canvasSettings.readOnly) {
             return;
         }
         this.stopActiveRun();
@@ -2200,12 +2191,12 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
         }
 
         const keyboardHandlerCallbacks: KeyboardHandlerCallbacks = {
-            executeRun: () => this.runExecution(),
-            stopExecution: () => this.stopExecution(),
+            executeRun: () => this.runWorkflow(),
+            stopWorkflow: () => this.stopWorkflow(),
             undo: () => this.undo(),
             redo: () => this.redo(),
-            exportWorkflow: () => this.saveWorkflow(this.getExportFileName()),
-            importWorkflow: () => this.triggerImportFile(),
+            saveWorkflow: () => this.downloadWorkflow(this.getExportFileName()),
+            loadWorkflow: () => this.triggerImportFile(),
             addStickyNote: () => this.addStickyNoteAtViewportCenter(),
             autoArrange: () => this.layoutWorkflow(),
             navigate: (direction: 'Left' | 'Right' | 'Up' | 'Down') => this.navigateSelection(direction),
@@ -2251,8 +2242,8 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
         return this.simulationState;
     }
 
-    private credentialMode(): 'Reference' | 'Inline' {
-        return this.executionSettings && this.executionSettings.credentialMode === 'Inline' ? 'Inline' : 'Reference';
+    private aiConnectionMode(): 'Server' | 'Direct' {
+        return this.executionSettings && this.executionSettings.aiConnectionMode === 'Direct' ? 'Direct' : 'Server';
     }
 
     /**
@@ -2312,14 +2303,14 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * @param {string} [selectedTriggerId] - The identifier of the trigger step to start from. When omitted and a trigger step is selected on the canvas, the run starts from the selected trigger.
      * @returns {Promise<WorkflowExecutionResult>} A promise that resolves with the result when the run ends.
      */
-    public runExecution(context?: WorkflowRuntimeContext, selectedTriggerId?: string): Promise<WorkflowExecutionResult> {
+    public runWorkflow(context?: WorkflowRuntimeContext, selectedTriggerId?: string): Promise<WorkflowExecutionResult> {
         this.assertActive();
         this.bindLocale();
         if (this.isExecutionActive()) {
             return Promise.reject(this.hostError('errorRunInProgress'));
         }
         if (!this.simulationController) {
-            return Promise.resolve({ status: 'Failed' as WorkflowExecutionStatus, stepResults: [], visitedConnections: [] as string[] });
+            return Promise.resolve({ status: 'Failed' as WorkflowExecutionStatus, stepResults: [], visitedConnectionIds: [] as string[] });
         }
 
         // Clear simulation logs and reset state before running
@@ -2391,7 +2382,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * @returns {boolean} `true` when the canvas and panels must not change the workflow.
      */
     private isEditLocked(): boolean {
-        return Boolean(this.workflowSettings && this.workflowSettings.readOnly) || this.isExecutionActive();
+        return Boolean(this.canvasSettings && this.canvasSettings.readOnly) || this.isExecutionActive();
     }
 
     /**
@@ -2425,7 +2416,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      */
     private stopActiveRun(): void {
         if (this.isExecutionActive()) {
-            this.stopExecution();
+            this.stopWorkflow();
         }
     }
 
@@ -2434,7 +2425,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      *
      * @returns {void}
      */
-    public stopExecution(): void {
+    public stopWorkflow(): void {
         this.assertActive();
         if (this.simulationController) {
             this.simulationController.stopSimulation();
@@ -2482,8 +2473,8 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * The returned promise rejects with a `WorkflowError` whose `code` is one of:
      * `WEBHOOK_INVALID_MESSAGE` (missing message, `workflowId` or `triggerId`),
      * `WEBHOOK_IDS_REQUIRED` (empty `workflowId` or `triggerId`), `WEBHOOK_WORKFLOW_MISMATCH`
-     * (`workflowId` differs from the loaded workflow's `id`), `RUN_IN_PROGRESS`, `WEBHOOK_TRIGGER_NOT_FOUND`,
-     * `WEBHOOK_METHOD_MISMATCH`, `WEBHOOK_PATH_MISMATCH` or `WEBHOOK_AUTH_REQUIRED` (the trigger
+     * (`workflowId` differs from the loaded workflow's `id`), `RUN_IN_PROGRESS`, `WEBHOOK_TRIGGER_NOT_FOUND`
+     * or `WEBHOOK_AUTH_REQUIRED` (the trigger
      * requires authentication and `message.authenticated` is not true).
      *
      * @param {WorkflowWebhookTriggerMessage} message - The webhook trigger message.
@@ -2533,33 +2524,18 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
             throw this.hostError('errorWebhookTriggerNotFound', [triggerId]);
         }
         const webhookProps: Partial<WebhookTriggerStepProps> = (webhookStep.props || {}) as Partial<WebhookTriggerStepProps>;
-        const receivedMethod: string | undefined = (message.context && message.context.method) || message.method;
-        if (receivedMethod && webhookProps.method && receivedMethod.toUpperCase() !== String(webhookProps.method).toUpperCase()) {
-            throw this.hostError('errorWebhookMethod', [triggerId, String(webhookProps.method), receivedMethod]);
-        }
-        const receivedPath: string | undefined = (message.context && message.context.path) || message.path;
-        if (receivedPath && webhookProps.path && normalizeWebhookPath(receivedPath) !== normalizeWebhookPath(String(webhookProps.path))) {
-            throw this.hostError('errorWebhookPath', [triggerId, receivedPath]);
-        }
         if (webhookProps.authMode && webhookProps.authMode !== 'None' && message.authenticated !== true) {
             throw this.hostError('errorWebhookAuth', [triggerId, String(webhookProps.authMode)]);
         }
 
         // Build the execution input with webhook payload and context
-        return this.runExecution(
+        return this.runWorkflow(
             {
                 input: {
                     response: message.payload as Object,
                     webhook: {
-                        eventId: message.eventId,
-                        executionId: message.executionId,
                         workflowId: workflowId,
-                        triggerId: triggerId,
-                        method: message.context && message.context.method ? message.context.method : message.method,
-                        path: message.context && message.context.path ? message.context.path : message.path,
-                        receivedAt: message.context && message.context.receivedAt ? message.context.receivedAt : message.receivedAt,
-                        headers: message.context ? message.context.headers : undefined,
-                        sourceIp: message.context ? message.context.sourceIp : undefined
+                        triggerId: triggerId
                     }
                 }
             },
@@ -2599,10 +2575,10 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * Rejects when `aiAssistSettings.enabled` is false or the AI request fails.
      *
      * @param {string} prompt - What the workflow should do.
-     * @returns {Promise<WorkflowDefinitionModel>} The generated workflow.
+     * @returns {Promise<WorkflowDefinition>} The generated workflow.
      * @private
      */
-    public generateWorkflow(prompt: string): Promise<WorkflowDefinitionModel> {
+    public generateWorkflow(prompt: string): Promise<WorkflowDefinition> {
         this.assertActive();
         if (!this.aiAssistController) {
             return Promise.reject(this.hostError('errorAIAssistDisabled'));
@@ -2615,10 +2591,10 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * Rejects when `aiAssistSettings.enabled` is false or the AI request fails.
      *
      * @param {string} prompt - The change to make.
-     * @returns {Promise<WorkflowDefinitionModel>} The updated workflow.
+     * @returns {Promise<WorkflowDefinition>} The updated workflow.
      * @private
      */
-    public updateWorkflowFromPrompt(prompt: string): Promise<WorkflowDefinitionModel> {
+    public updateWorkflowFromPrompt(prompt: string): Promise<WorkflowDefinition> {
         this.assertActive();
         if (!this.aiAssistController) {
             return Promise.reject(this.hostError('errorAIAssistDisabled'));
@@ -2638,7 +2614,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
             return;
         }
         this.disposed = true;
-        this.clearTemplate(['workflowStepTemplate']);
+        this.clearTemplate(['stepTemplate']);
         this.bindLocaleEvents(false);
         if (this.clearConfirmDialog) {
             this.clearConfirmDialog.hide();
@@ -2790,6 +2766,9 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
             {
                 getDefinition: () => this._toWorkflowJson(),
                 getSteps: () => this.workflowSteps || [],
+                getCustomStepDefinitions: () => this.stepPaletteSettings
+                    ? this.stepPaletteSettings.customSteps
+                    : [],
                 getConnections: () => this.workflowConnections || [],
                 getStickyNotes: () => this.stickyNotes || [],
                 trigger: (name: string, args: Record<string, unknown>) => this.emitNamed(name, args),
@@ -2835,7 +2814,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
         this.createAIAssist();
     }
     /**
-     * Creates the step collection (node palette) from `stepCollectionSettings`.
+     * Creates the step collection (node palette) from `stepPaletteSettings`.
      *
      * @returns {void} Nothing.
      */
@@ -2846,7 +2825,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
                 nodeCollectionRegion,
                 this.insertionController,
                 this.serviceLocator,
-                this.stepCollectionSettings
+                this.stepPaletteSettings
             );
             this.nodeCollection.create();
         }
@@ -2868,22 +2847,22 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
                     undo: () => this.undo(),
                     redo: () => this.redo(),
                     layout: () => this.layoutWorkflow(),
-                    executeRun: (selectedTriggerId?: string) => this.runExecution(undefined, selectedTriggerId),
-                    stop: () => this.stopExecution(),
+                    executeRun: (selectedTriggerId?: string) => this.runWorkflow(undefined, selectedTriggerId),
+                    stop: () => this.stopWorkflow(),
                     reset: () => this.resetSimulation(),
                     lock: () => this.toggleReadOnly(),
-                    exportWorkflow: () => this.saveWorkflow(this.getExportFileName()),
-                    importWorkflow: () => this.triggerImportFile(),
+                    saveWorkflow: () => this.downloadWorkflow(this.getExportFileName()),
+                    loadWorkflow: () => this.triggerImportFile(),
                     projectNameChanged: (name: string) => this.setProjectName(name),
                     getTriggerOptions: () => (this.workflowSteps || [])
                         .filter((step: WorkflowStep) => this.isTriggerStepType(step.stepType))
                         .map((step: WorkflowStep) => ({
                             id: step.id,
-                            name: step.name,
+                            name: step.label,
                             stepType: step.stepType
                         }))
                 },
-                () => Boolean(this.workflowSettings && this.workflowSettings.readOnly),
+                () => Boolean(this.canvasSettings && this.canvasSettings.readOnly),
                 this.serviceLocator
             );
             const toolbarSettings: WorkflowToolbarSettingsModel = this.toolbarSettings || {};
@@ -2959,8 +2938,8 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
                             if (originalState) {
                                 Object.keys(originalState).forEach((key: string) => {
                                     const newValue: any = (step as any)[`${key}`];
-                                    const previousValue: any = originalState[`${key}`];
-                                    changedProperties.push({ propertyName: key, previousValue, newValue });
+                                    const oldValue: any = originalState[`${key}`];
+                                    changedProperties.push({ propertyName: key, oldValue, newValue });
                                 });
                                 this.pendingPropertyPanelChanges.delete(id);
                             }
@@ -2976,8 +2955,8 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
                                 if (originalState) {
                                     Object.keys(originalState).forEach((key: string) => {
                                         const newValue: any = (connection as any)[`${key}`];
-                                        const previousValue: any = originalState[`${key}`];
-                                        changedProperties.push({ propertyName: key, previousValue, newValue });
+                                        const oldValue: any = originalState[`${key}`];
+                                        changedProperties.push({ propertyName: key, oldValue, newValue });
                                     });
                                     this.pendingPropertyPanelChanges.delete(id);
                                 }
@@ -2993,8 +2972,8 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
                                     if (originalState) {
                                         Object.keys(originalState).forEach((key: string) => {
                                             const newValue: any = (note as any)[`${key}`];
-                                            const previousValue: any = originalState[`${key}`];
-                                            changedProperties.push({ propertyName: key, previousValue, newValue });
+                                            const oldValue: any = originalState[`${key}`];
+                                            changedProperties.push({ propertyName: key, oldValue, newValue });
                                         });
                                         this.pendingPropertyPanelChanges.delete(id);
                                     }
@@ -3015,7 +2994,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
                 // changes without per-editor rewiring.
                 this.serviceLocator
             );
-            this.propertyPanel.setCustomStepSettings(this.stepCollectionSettings);
+            this.propertyPanel.setCustomStepSettings(this.stepPaletteSettings);
             this.propertyPanel.create(this.element);
         }
         if (this.propertyPanel) {
@@ -3053,10 +3032,10 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
     private createAIAssist(): void {
         if (this.aiAssistSettings && this.aiAssistSettings.enabled && this.workspaceShell) {
             this.aiAssistController = new AIAssistController(this.aiAssistSettings, {
-                apply: (definition: WorkflowDefinitionModel) => this._fromWorkflowJson(definition),
+                apply: (definition: WorkflowDefinition) => this._fromWorkflowJson(definition),
                 currentJson: () => this._toWorkflowJson(),
                 trigger: (name: string, args: Record<string, unknown>) => this.emitNamed(name, args),
-                credentialMode: () => this.credentialMode(),
+                aiConnectionMode: () => this.aiConnectionMode(),
                 resolveCredential: (reference: string, signal: AbortSignal): Promise<string> => {
                     if (!this.hasHostEventHandler('credentialRequested')) {
                         return Promise.reject(this.hostError('errorAIAssistCredential'));
@@ -3070,6 +3049,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
                         });
                 },
                 interceptRequest: (request: Record<string, unknown>) => this.interceptAIAssistRequest(request),
+                customDefinitions: () => CustomStepResolver.getDefinitions(this.stepPaletteSettings),
                 updateSettings: (changes: Record<string, unknown>) => {
                     this.setProperties({ aiAssistSettings: changes as WorkflowAIAssistSettingsModel }, false);
                 }
@@ -3271,15 +3251,15 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
     ): WorkflowStepState {
         switch (state) {
         case 'processing':
-            return 'running';
+            return 'Running';
         case 'completed':
-            return 'completed';
+            return 'Completed';
         case 'error':
         case 'failed':
-            return 'failed';
+            return 'Failed';
         case 'idle':
         default:
-            return 'idle';
+            return 'Idle';
         }
     }
 
@@ -3331,7 +3311,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
             payload.workflow = this._toWorkflowJson();
             const runtime: WorkflowRuntimeContext = this.getWorkflowContext();
             payload.stepResults = this.simulationController ? this.simulationController.contextStore.stepResults() : [];
-            payload.previousStep = runtime.previousStep;
+            payload.previousStepResult = runtime.previousStep;
             // Fail fast when no handler is bound instead of waiting for the timeout.
             if (!this.hasHostEventHandler(eventName)) {
                 fail(Object.assign(new Error(this.formatText('errorNoHandler', [eventName])),
@@ -3372,7 +3352,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
         // replace each decorated Event() property with a framework emitter
         // object (e.g. an RxJS-style EventEmitter exposing `next`, `subscribe`
         // and an `observers` array). Template bindings like
-        // `(customExecutionRequested)="..."` subscribe directly to that
+        // `(customStepRequested)="..."` subscribe directly to that
         // emitter, never through the EJ2 event bus, so the two checks above
         // cannot see them. Treat an emitter with at least one subscriber as a
         // bound host handler so `requestHost` does not fail fast with
@@ -3441,9 +3421,8 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
             executionStepCompleted: this.executionStepCompleted,
             executionStepFailed: this.executionStepFailed,
             executionCompleted: this.executionCompleted,
-            notifyRequested: this.notifyRequested,
-            customExecutionRequested: this.customExecutionRequested,
-            approvalRequested: this.approvalRequested,
+            notificationRequested: this.notificationRequested,
+            customStepRequested: this.customStepRequested,
             credentialRequested: this.credentialRequested,
             aiAssistCompleted: this.aiAssistCompleted,
             aiAssistFailed: this.aiAssistFailed,
@@ -3531,7 +3510,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
             }
         };
         const result: Record<string, unknown> = { ...args };
-        ['step', 'previousStep', 'incomingConnection', 'outgoingConnections', 'followedConnections', 'stepResults', 'result'].forEach((key: string) => {
+        ['step', 'previousStep', 'incomingConnection', 'outgoingConnections', 'followedConnection', 'stepResults', 'result'].forEach((key: string) => {
             if (key in result) {
                 result[`${key}`] = copy(result[`${key}`]);
             }
@@ -3574,6 +3553,9 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
             changedProperties?: WorkflowPropertyChange[];
         }
     ): void {
+        if (this.disposed) {
+            return;
+        }
         // Keep the empty-canvas Add control in sync for every mutation path.
         this.updateEmptyCanvasAdd();
         this.dirty = true;
@@ -3594,11 +3576,11 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
     /**
      * Applies a normalized workflow definition to the component.
      *
-     * @param {WorkflowDefinitionModel} normalized - The normalized definition.
+     * @param {WorkflowDefinition} normalized - The normalized definition.
      * @param {boolean} emit - Whether to emit the change event.
      * @returns {void} Nothing.
      */
-    private applyDefinition(normalized: WorkflowDefinitionModel, emit: boolean): void {
+    private applyDefinition(normalized: WorkflowDefinition, emit: boolean): void {
         this.workflowSteps = normalized.workflowSteps;
         this.workflowConnections = normalized.workflowConnections;
         this.stickyNotes = normalized.stickyNotes || [];
@@ -3736,15 +3718,15 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
             },
             updateStickyNoteColor: (note: WorkflowStickyNote, fill: string): void => {
                 this.updateWorkflowItem(note.id || '', {
-                    style: Object.assign({}, note.style, { fill })
+                    style: Object.assign({}, note.style, { fill, textColor: StickyNoteRenderer.contrastTextColor(fill) })
                 });
             }
         };
     }
 
     /**
-     * Shows or hides the step collection palette. Shared by the canvas toolbar Add button and
-     * `showStepCollectionPalette`, so both follow the same path. Does nothing when the palette is
+     * Shows or hides the step palette. Shared by the canvas toolbar AddStep button and
+     * `toggleStepPalette`, so both follow the same path. Does nothing when the palette is
      * already in the requested state.
      *
      * @param {boolean} show - Whether the palette should be displayed.
@@ -3767,20 +3749,21 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
     }
 
     /**
-     * Shows or hides the step collection palette. Only the visibility of the palette changes; the
-     * workflow, selection, zoom and pan are kept. Calling it with the current state has no effect.
-     * Showing the palette has no effect while the Workflow Designer is read-only or running, or when
-     * `stepCollectionSettings.visible` is `false`.
+     * Opens or closes the step palette. Without an argument it switches the palette between open and
+     * closed; pass `true` to open it or `false` to close it. Only the visibility of the palette changes;
+     * the workflow, selection, zoom and pan are kept. Opening the palette has no effect while the
+     * Workflow Designer is read-only or running, or when `stepPaletteSettings.visible` is `false`.
      *
-     * @param {boolean} show - Specifies whether the step collection palette should be displayed: `true` shows it and `false` hides it.
+     * @param {boolean} show - Optional. `true` opens the step palette and `false` closes it. When omitted, the palette is toggled.
      * @returns {void}
      */
-    public showStepCollectionPalette(show: boolean): void {
+    public toggleStepPalette(show?: boolean): void {
         this.assertActive();
-        if (show && (this.isEditLocked() || (this.stepCollectionSettings && this.stepCollectionSettings.visible === false))) {
+        const open: boolean = show === undefined ? !(this.nodeCollection && this.nodeCollection.isOpen()) : Boolean(show);
+        if (open && (this.isEditLocked() || (this.stepPaletteSettings && this.stepPaletteSettings.visible === false))) {
             return;
         }
-        this.setStepCollectionVisibility(Boolean(show), false, false);
+        this.setStepCollectionVisibility(open, false, false);
     }
 
     /**
@@ -3794,7 +3777,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
         if (this.isEditLocked()) {
             return;
         }
-        if (this.stepCollectionSettings && this.stepCollectionSettings.visible === false) {
+        if (this.stepPaletteSettings && this.stepPaletteSettings.visible === false) {
             return;
         }
         if (!this.insertionController || !this.nodeCollection) {
@@ -3849,7 +3832,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
             return;
         }
         // Hide if step collection is disabled
-        if (this.stepCollectionSettings && this.stepCollectionSettings.visible === false) {
+        if (this.stepPaletteSettings && this.stepPaletteSettings.visible === false) {
             this.emptyCanvasAdd.hide();
             return;
         }
@@ -4099,16 +4082,16 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
     private describeItem(item: WorkflowStep | WorkflowConnection | WorkflowStickyNote): string {
         const stepName: (id?: string) => string = (id?: string): string => {
             const step: WorkflowStep | undefined = (this.workflowSteps || []).filter((s: WorkflowStep) => s.id === id)[0];
-            return step ? (step.name || step.id || '') : (id || '');
+            return step ? (step.label || step.id || '') : (id || '');
         };
         if (this.isStep(item)) {
-            return this.formatText('stepAccessibleName', [item.name || item.id || '', String(item.stepType || '')]);
+            return this.formatText('stepAccessibleName', [item.label || item.id || '', String(item.stepType || '')]);
         }
         if (this.isConnection(item)) {
             const name: string = this.formatText('connectionAccessibleName', [stepName(item.sourceStepId), stepName(item.targetStepId)]);
             return item.label ? item.label + ', ' + name : name;
         }
-        return this.formatText('stickyNoteAccessibleName', [(item as WorkflowStickyNote).text || item.id || '']);
+        return this.formatText('stickyNoteAccessibleName', [(item as WorkflowStickyNote).content || item.id || '']);
     }
 
     /**
@@ -4346,22 +4329,22 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
      * @returns {void} Nothing.
      */
     private toggleReadOnly(): void {
-        const readOnly: boolean = !(this.workflowSettings && this.workflowSettings.readOnly);
-        this.setProperties({ workflowSettings: { ...(this.workflowSettings || {}), readOnly: readOnly } }, true);
+        const readOnly: boolean = !(this.canvasSettings && this.canvasSettings.readOnly);
+        this.setProperties({ canvasSettings: { ...(this.canvasSettings || {}), readOnly: readOnly } }, true);
         this.applyWorkflowSettings();
     }
 
     /**
-     * Applies `workflowSettings` and `enableRtl` to the canvas and every panel. Used on first
+     * Applies `canvasSettings` and `enableRtl` to the canvas and every panel. Used on first
      * change after render, by the Lock command and by `onPropertyChanged`.
      *
      * @returns {void} Nothing.
      */
     private rebindWorkflowSettingsShowGridLines(): void {
-        if (!this.workflowSettings) {
+        if (!this.canvasSettings) {
             return;
         }
-        const settings: WorkflowSettingsModel & { showGridLines?: boolean } = this.workflowSettings as WorkflowSettingsModel & {
+        const settings: WorkflowCanvasSettingsModel & { showGridLines?: boolean } = this.canvasSettings as WorkflowCanvasSettingsModel & {
             showGridLines?: boolean;
         };
         let current: boolean = settings.showGridLines === false ? false : true;
@@ -4383,7 +4366,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
     }
 
     private applyWorkflowSettings(): void {
-        const settingReadOnly: boolean = Boolean(this.workflowSettings && this.workflowSettings.readOnly);
+        const settingReadOnly: boolean = Boolean(this.canvasSettings && this.canvasSettings.readOnly);
         // A run in progress locks editing the same way read-only does, without changing the setting.
         const readOnly: boolean = this.isEditLocked();
         if (this.element) {
@@ -4391,7 +4374,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
             this.element.classList.toggle('e-wf-run-locked', readOnly && !settingReadOnly);
         }
         if (this.canvasRenderer) {
-            this.canvasRenderer.applySettings({ ...(this.workflowSettings || {}), readOnly: readOnly }, !!this.enableRtl);
+            this.canvasRenderer.applySettings({ ...(this.canvasSettings || {}), readOnly: readOnly }, !!this.enableRtl);
         }
         if (this.positionSynchronizer) {
             this.positionSynchronizer.setReadOnly(readOnly);
@@ -4430,7 +4413,7 @@ export class WorkflowDesigner extends Component<HTMLElement> implements INotifyP
         input.addEventListener('change', () => {
             const file: File | null = input.files && input.files.length ? input.files[0] : null;
             if (file) {
-                this.importWorkflow(file).catch((error: Error) => {
+                this.loadWorkflow(file).catch((error: Error) => {
                     // Keep the current workflow and tell the user why the file was rejected.
                     const message: string = this.l10n.getConstant('importFailed') + ' ' + (error && error.message ? error.message : '');
                     if (this.ariaLive) {

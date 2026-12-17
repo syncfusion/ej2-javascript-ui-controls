@@ -252,6 +252,11 @@ export class TextExtraFormulas extends FormulaModuleBase {
      * @returns {string | number} - Computed text result or an Excel error token such as `#VALUE!`.
      */
     public ComputeSUBSTITUTE(...args: string[]): string {
+        let nestedFormula: boolean;
+        if (args.length && args[args.length - 1] === 'nestedFormulaTrue') {
+            nestedFormula = true;
+            args.pop();
+        }
         const errCollection: string[] = this.parent.getErrorStrings();
         if (isNullOrUndefined(args) || args.length < 3 || args.length > 4) {
             return this.parent.formulaErrorStrings[FormulasErrorsStrings.WrongNumberArguments];
@@ -259,6 +264,9 @@ export class TextExtraFormulas extends FormulaModuleBase {
         const text: string = this.resolveTextArg(args[0]);
         const oldText: string = this.resolveTextArg(args[1]);
         const newText: string = this.resolveTextArg(args[2]);
+        const getResult: Function = (result: string): string => {
+            return nestedFormula ? this.parent.tic + result + this.parent.tic : result;
+        };
         if (errCollection.indexOf(text) > -1) {
             return text;
         }
@@ -269,10 +277,10 @@ export class TextExtraFormulas extends FormulaModuleBase {
             return newText;
         }
         if (oldText === '') {
-            return text;
+            return getResult(text);
         }
         if (args.length === 3) {
-            return text.split(oldText).join(newText);
+            return getResult(text.split(oldText).join(newText));
         }
         const instance: number | string = this.resolveNumberArg(args[3]);
         if (typeof instance === 'string') {
@@ -287,11 +295,11 @@ export class TextExtraFormulas extends FormulaModuleBase {
         while (index > -1) {
             found++;
             if (found === nth) {
-                return text.substring(0, index) + newText + text.substring(index + oldText.length);
+                return getResult(text.substring(0, index) + newText + text.substring(index + oldText.length));
             }
             index = text.indexOf(oldText, index + oldText.length);
         }
-        return text;
+        return getResult(text);
     }
 
     /**

@@ -57,8 +57,9 @@ export interface DataGridRef {
 }
 
 /**
- * @private
  * Constructor options for `DataGridComponent`.
+ *
+ * @private
  */
 export interface DataGridComponentOptions extends GridComponentSchema {
     isPreviewMode?: boolean;
@@ -70,25 +71,6 @@ export interface DataGridComponentOptions extends GridComponentSchema {
 
 /**
  * @private
- *
- * `DataGridComponent` is the Category C native reimplementation of
- * `Common/DataGridComponent.tsx` using the EJ2 `Grid` (with `Edit`,
- * `Toolbar`, `Page`, `Resize`, `Sort`, `Filter` inject modules).
- *
- * Reproduces:
- *  - internal current-data state seeded from `dataSource`;
- *  - calculated/expression columns (disable `allowEditing`, recompute on
- *    sibling field change via edit `change` params, update UI value by
- *    column type);
- *  - per-column custom validation merged into `validationRules`
- *    (required + custom validator via `CustomValidationEngine`);
- *  - dynamic toolbar (`Add`/`Edit`/`Delete` conditional + always
- *    `Update`/`Cancel`);
- *  - `actionComplete` → sync state + `onDataChange` callback;
- *  - `getGridData()` equivalent;
- *  - column mapping (`field, headerText, type, isPrimaryKey, width,
- *    format (date default 'MM/dd/yyyy'), editType, allowEditing`);
- *  - `filterSettings.mode='Immediate'`.
  */
 export class DataGridComponent {
     private id?: string;
@@ -150,6 +132,9 @@ export class DataGridComponent {
     /**
      * Map React custom validation to a Syncfusion-style custom validator
      * closure. Mirrors `mapCustomValidationToSyncfusion`.
+     *
+     * @param {GridColumn} col - Column definition
+     * @returns {Function | undefined} Custom validator closure or undefined
      */
     private mapCustomValidationToSyncfusion = (col: GridColumn): ((value: any) => boolean) | undefined => {
         if (!col.customValidation || col.customValidation.length === 0) {
@@ -181,6 +166,9 @@ export class DataGridComponent {
     /**
      * Create edit params attaching a `change` callback for non-calculated
      * columns that have calc dependents. Mirrors `createEditParams`.
+     *
+     * @param {GridColumn} col - Column definition
+     * @returns {any} Edit params object or undefined
      */
     private createEditParams = (col: GridColumn): any => {
         if (!this.hasExpressions) { return undefined; }
@@ -229,7 +217,9 @@ export class DataGridComponent {
                                     input.value = calculatedValue;
                                 }
                             }
-                        } catch {
+                        } catch (e) {
+                            /* swallow expression-eval errors so the change handler never throws */
+                            void e;
                         }
                     });
                 }
@@ -239,30 +229,35 @@ export class DataGridComponent {
 
     /**
      * Sync the working data on `actionComplete`. Mirrors `handleActionComplete`.
+     *
+     * @param {ActionEventArgs} args - Grid action event args
+     * @returns {void}
      */
     private handleActionComplete = (args: ActionEventArgs): void => {
         if (!this.grid) { return; }
         const eventType: any = args.requestType;
         switch (eventType) {
-            case 'save':
-            case 'delete':
-            case 'add': {
-                if (this.grid.dataSource) {
-                    const updatedData: Record<string, any>[] = Array.isArray(this.grid.dataSource as any)
-                        ? (this.grid.dataSource as any)
-                        : [];
-                    this.currentData = updatedData;
-                    if (this.onDataChange) { this.onDataChange(updatedData); }
-                }
-                break;
+        case 'save':
+        case 'delete':
+        case 'add': {
+            if (this.grid.dataSource) {
+                const updatedData: Record<string, any>[] = Array.isArray(this.grid.dataSource as any)
+                    ? (this.grid.dataSource as any)
+                    : [];
+                this.currentData = updatedData;
+                if (this.onDataChange) { this.onDataChange(updatedData); }
             }
-            default:
-                break;
+            break;
+        }
+        default:
+            break;
         }
     };
 
     /**
      * Build the dynamic toolbar array. Mirrors `buildToolbar`.
+     *
+     * @returns {Array<string>} Toolbar item list
      */
     private buildToolbar(): any[] {
         const items: any[] = [];
@@ -276,6 +271,9 @@ export class DataGridComponent {
     /**
      * Map a GridColumn to the EJ2 Grid column model, merging standard + custom
      * validation rules and disabling editing on expression / no-edit columns.
+     *
+     * @param {GridColumn} col - Column definition
+     * @returns {GridColumnModel} EJ2 Grid column model
      */
     private mapColumn(col: GridColumn): GridColumnModel {
         const validationRules: any = col.validationRules ? { ...col.validationRules } : {};
@@ -306,6 +304,9 @@ export class DataGridComponent {
     /**
      * Build the grid element, instantiate `Grid`, inject services and append
      * to the target/created container. Returns the wrapper element.
+     *
+     * @param {HTMLElement} [targetOrHost] - Optional element to append the wrapper to
+     * @returns {HTMLElement} The created wrapper element
      */
     public render(targetOrHost?: HTMLElement): HTMLElement {
         // Normalize initial currentData with expression evaluation
@@ -366,6 +367,7 @@ export class DataGridComponent {
         return wrapper;
     }
 
+    // eslint-disable-next-line jsdoc/require-returns, valid-jsdoc
     /**
      * @private
      */
@@ -378,6 +380,8 @@ export class DataGridComponent {
 
     /**
      * Equivalent of `getGridData()`.
+     *
+     * @returns {Array<Record<string, any>>} Current grid data
      */
     public getGridData(): Record<string, any>[] {
         return this.currentData;
@@ -386,6 +390,9 @@ export class DataGridComponent {
     /**
      * Recompute expression-bearing rows from fresh `dataSource` (mirrors the
      * useEffect on `[dataSource, hasExpressions, columns, ...]`).
+     *
+     * @param {Array<Record<string, any>>} dataSource - New data source
+     * @returns {void}
      */
     public setDataSource(dataSource: Record<string, any>[]): void {
         if (!this.grid) { return; }
@@ -409,6 +416,9 @@ export class DataGridComponent {
 
     /**
      * Re-detect columns; refresh the grid (mirrors the useEffect on columns).
+     *
+     * @param {Array<GridColumn>} columns - New column definitions
+     * @returns {void}
      */
     public setColumns(columns: GridColumn[]): void {
         if (!this.grid) { return; }
@@ -427,6 +437,9 @@ export class DataGridComponent {
     }
 
     /**
+     * Tear down the underlying Grid instance and release DOM resources.
+     *
+     * @returns {void}
      * @private
      */
     public destroy(): void {

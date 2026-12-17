@@ -2,45 +2,25 @@
 
 ## [Unreleased]
 
-## 35.2.17 (2026-12-08)
+## 36.1.28 (2026-12-17)
 
 ### Pivot Table
 
 #### Features
 
-- Support has been added for exporting the Pivot Table as HTML and PNG, JPEG, and SVG images, allowing users to share the rendered table, chart, or both views.
-- Support has been introduced for directional running totals, allowing values to accumulate from left to right across columns or from top to bottom down rows. Users can configure the direction through the value field settings popup for running totals and percentage of running totals with relational data.
-- Full screen view support has been added to the Pivot Table, allowing users to expand the table, chart, or both views to fill the viewport and restore the original layout using the toolbar or the `setFullScreen` method.
+- Nested Field List folders: a `/` delimited `fieldMapping.groupName` (for example `Sales/Regional`) now groups fields into nested folders in the relational Field List. Existing one-level `groupName` values behave as before.
+- Adjacent-member differences: a `DifferenceFrom` or `PercentageOfDifferenceFrom` value field can now compare each member with the one before or after it on the `baseField` axis. Set `baseItem` to `(previous)` or `(next)`; the neighbour follows the displayed sort and filter, the first or last member is empty, a real zero difference shows `0`, and a percentage over a zero neighbour shows `N/A`. The new `allowCrossGroupCalculation` property (default `false`) lets the neighbour belong to another parent member. The Value field settings popup lists `(previous)` and `(next)` and has a "Compare across groups" option. A misconfiguration raises `actionFailure` with the action name `Adjacent difference error`. Relational data only; OLAP reports ignore the tokens. Existing reports and fixed-member `baseItem` values are unchanged.
 
-## 35.2.14 (2026-11-26)
+  Migration notes: a member literally named `(previous)` or `(next)` is shadowed by the token. A report that uses the tokens and is opened in an older package is not understood there: the older engine treats the token as a missing member name and falls back to its default base item.
+- Added pagination support for OLAP data sources, enabling efficient handling and navigation of large datasets by loading data in pages and improving overall performance and user experience.
 
-### Pivot Table
+#### Breaking Changes
 
-#### Features
+- The built-in `WebMCP` support moved to `@syncfusion/ej2-webmcp`. The Pivot Table no longer registers `WebMCP` tools itself. Use `PivotViewWebMcp` from `@syncfusion/ej2-webmcp`, which provides the same tools with access control, field policy and approval: `WebMcp.Inject(PivotViewWebMcp)`, then `WebMcp.register(pivot, options)`.
 
-- Support has been added for a flat analytical table view that displays individual source records while preserving duplicate records. It supports configurable columns, sorting, filtering, searching, and summaries.
-- Support has been added for placing multiple instances of the same field in the Values axis with independent aggregation types and captions, allowing measures such as Sum and Average to be displayed side by side.
-- Support has been added for organizing fields into nested folders in the field list using slash-separated `groupName` paths, allowing related fields to be arranged in expandable levels.
-- Support has been added for applying `Min` and `Max` aggregations to date value fields to display the earliest and latest dates, while retaining date values and applying the configured date formatting.
-- Support has been added for calculating differences and percentage differences relative to the previous or next member of a base field, with comparisons restricted to the same parent group by default and optional support for comparisons across groups.
-- Support has been added for Top Percentage and Bottom Percentage value filters to retain a specified percentage of the highest- or lowest-valued members based on a selected measure.
-- Support has been added for CSV parsing with configurable delimiters, quoted fields, and escaped double quotes, allowing delimiter characters within quoted values to be handled correctly.
+  Removed from the Pivot Table: `enableWebMcp`, `webMcpSettings` (`PivotViewWebMcpSettings`), `beforeWebMcpToolExecute`, `getWebMcpTools()`, the `WebMcpPivotView` module and the `WebMcp*` interfaces. Remove these from your code and use `PivotViewWebMcp` instead.
 
-## 35.1.43 (2026-11-03)
-
-### Pivot Table
-
-#### Bug Fixes
-
-- `#I831103` - Resolved a Content Security Policy (CSP) violation that occurred during Calculated Field evaluation when using strict CSP settings.
-
-## 35.1.39 (2026-10-07)
-
-### Pivot Table
-
-#### Bug Fixes
-
-- `#I871098` - Fixed an issue where row header values did not retain the correct date formatting in the server-side Pivot Table when using the Tabular layout after expanding and collapsing members.
+- Changed the default `valueSortSettings.headerDelimiter` from `.` to `##` to prevent conflicts when member captions contain periods, improving value-sort behavior. Applications that use a custom `headerDelimiter` are unaffected.
 
 ## 31.1.17 (2025-09-05)
 

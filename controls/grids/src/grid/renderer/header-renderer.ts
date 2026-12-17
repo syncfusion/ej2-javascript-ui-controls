@@ -471,7 +471,7 @@ export class HeaderRender implements IRenderer {
 
     private getHeaderCells(rows: Row<Column>[], tableName?: freezeTable): Row<Column>[] {
         const thead: Element = this.parent.getHeaderTable() && this.parent.getHeaderTable().querySelector('thead');
-        const cols: Column[] = this.parent.enableColumnVirtualization ?
+        const cols: Column[] = this.parent.enableColumnVirtualization || this.parent.isColumnDomVirtualization() ?
             this.parent.getColumns(this.parent.enablePersistence) : this.parent.columns as Column[];
         this.frzIdx = 0;
         this.notfrzIdx = 0;

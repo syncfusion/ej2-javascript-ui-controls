@@ -1,29 +1,38 @@
-import { FormFieldModel, IFormField, PdfViewer } from '../index';
+import { setSerializedMember } from '../annotation/annotation-contracts';
+import { optionRawText } from './dropdown-format';
+import { FormFieldModel, FormFields, IFormField, IFormFieldCollection, IFormFieldBound, PdfRenderedFields, PdfViewer, TextItem, IAnnotationItem, RGBA, SignatureAnnotationBase } from '../index';
 import { PdfViewerBase, IPageAnnotations } from '../index';
-import { createElement, isNullOrUndefined, isBlazor, SanitizeHtmlHelper, Browser, enableRipple } from '@syncfusion/ej2-base';
+import { createElement, isNullOrUndefined, isBlazor, SanitizeHtmlHelper, Browser, enableRipple, DomElements } from '@syncfusion/ej2-base';
 import { Dialog } from '@syncfusion/ej2-popups';
-import { PdfAnnotationBaseModel } from '../drawing/pdf-annotation-model';
+import { PdfAnnotationBaseModel, PdfBoundsModel, PdfFormFieldBaseModel } from '../drawing/pdf-annotation-model';
 import { PdfAnnotationBase } from '../drawing/pdf-annotation';
-import { splitArrayCollection, processPathData, getPathString, Rect, cornersPointsBeforeRotation, PointModel } from './../ej2-drawings/index';
+import { splitArrayCollection, processPathData, getPathString, cornersPointsBeforeRotation, PointModel } from './../ej2-drawings/index';
+import { Container } from '../ej2-drawings/core/containers/container';
+import { PathSegment } from '../ej2-drawings/rendering/canvas-interface';
 import { TextBox } from '@syncfusion/ej2-inputs';
 import { cloneObject } from '../drawing/drawing-util';
 import { CheckBox } from '@syncfusion/ej2-buttons';
-import { Tab, SelectEventArgs } from '@syncfusion/ej2-navigations';
+import { Tab, SelectEventArgs, TabItemModel, HeaderModel } from '@syncfusion/ej2-navigations';
 import { Button } from '@syncfusion/ej2-buttons';
 import { PdfAnnotationType } from '../drawing';
-import { DisplayMode, FormFieldType } from './types';
+import { SignatureIndicatorSettingsModel, AnnotationSettingsModel } from '../pdfviewer-model';
+import { DisplayMode, FormFieldType, SignatureType } from './types';
 import { AnnotationSettings, HandWrittenSignatureSettings, IPoint, AnnotationSelectorSettingsModel } from '../index';
 import { DiagramHtmlElement } from '../drawing/html-element';
 import { AnnotationStatus } from './pdfviewer-utlis';
+import { ISignatureAnnotationPayload } from '../annotation/annotation-contracts';
 enableRipple(true);
 
 /**
- * @hidden
+ * Represents the details of a signature annotation in the PDF document.
  */
-export interface ISignAnnotation {
+export interface PdfSignAnnotation {
     strokeColor: string
     opacity: number
-    bounds: IRectCollection
+    bounds: PdfRect
+    /**
+     * The 0-based index of the page that holds the signature.
+     */
     pageIndex: number
     shapeAnnotationType: string
     thickness: number
@@ -31,24 +40,92 @@ export interface ISignAnnotation {
     data: string
     signatureName: string
     fontFamily?: string
-    fontSize?: string
-    status: AnnotationStatus
+    fontSize?: string | number
+    status?: string
     annotationIndex: number
+    uniqueKey?: string
+    /**
+     * The 1-based number of the page that holds the signature (`pageIndex` + 1).
+     */
+    pageNumber?: number
+    annotationId?: string
+    width?: number;
+    height?: number;
 }
+
 /**
- * @hidden
+ * Represents the bounds information of a signature annotation.
  */
-interface IRectCollection {
+export interface PdfRect {
     left: number
     top: number
     width: number
     height: number
+    x?: number
+    y?: number
+}
+
+/**
+ * Defines the bounds of a saved signature image.
+ *
+ * @hidden
+ */
+export interface ISignatureImageBounds {
+    height: number
+    width: number
+}
+/**
+ * Defines a single saved signature image entry.
+ *
+ * @hidden
+ */
+export interface ISignatureImage {
+    id: string
+    imageData: string
+    signatureType: string
+    fontFamily?: string
+    bounds: ISignatureImageBounds
+}
+/**
+ * Defines a saved signature collection entry, holding the rendered signature
+ * images along with the flag that marks whether it is an initial.
+ *
+ * @hidden
+ */
+export interface ISignatureCollection {
+    image: ISignatureImage[]
+    isInitial: boolean
+}
+/**
+ * Defines the saved signature output entry, keyed by the signature identifier.
+ *
+ * @hidden
+ */
+export interface ISignatureOutput {
+    [key: string]: string
+}
+/**
+ * Defines the font style applied to a type signature.
+ *
+ * @hidden
+ */
+export interface ISignatureFontStyle {
+    FontName: string
 }
 /* eslint-disable valid-jsdoc */
 /**
+ * The client side members a rendered form field (`PdfRenderedFields`) carries once it has been
+ * edited in the viewer. `uniqueID` is shared with `PdfRenderedFields`.
+ *
+ * @hidden
+ */
+type IRenderedFieldClientMembers = Pick<FormFieldModel, 'isMultiline' | 'insertSpaces' | 'isTransparent' | 'rotateAngle' |
+'options' | 'signatureType' | 'tooltip' | 'signatureIndicatorSettings'> & { uniqueID?: string };
+
+/**
  *
  * @param {Event} e - The event object.
- * @param {any} args - Additional arguments passed to the event handler.
+ * @param {object} args - Additional arguments passed to the event handler.
  * @hidden
  * @returns {void}
  */
@@ -64,9 +141,9 @@ export class Signature {
     private mouseX: number;
     private oldY: number;
     private mouseY: number;
-    private imageSignatureDataUrl: any = '' ;
-    private drawSignatureDataUrl : any = '';
-    private newObject: any = [];
+    private imageSignatureDataUrl: string = '' ;
+    private drawSignatureDataUrl : string = '';
+    private newObject: number[] = [];
     /**
      * @private
      */
@@ -86,21 +163,21 @@ export class Signature {
     /**
      * @private
      */
-    public signaturecollection: any = [];
+    public signaturecollection: ISignatureCollection[] = [];
     /**
      * @private
      */
-    public outputcollection: any = [];
+    public outputcollection: ISignatureOutput[] = [];
     /**
      * @private
      */
-    public signAnnotationIndex: any = [];
+    public signAnnotationIndex: number[] = [];
     /**
      * @private
      */
     public fontName: string;
-    private fontsign: any = [];
-    private signfontStyle: any = [];
+    private fontsign: HTMLElement[] = [];
+    private signfontStyle: ISignatureFontStyle[] = [];
     private signtypevalue: string;
     private signfont: string;
     private signHeight: string;
@@ -146,8 +223,57 @@ export class Signature {
      * @private
      */
     public saveImageString: string = '';
-    public currentTarget: any;
-    public signatureFieldCollection: any = [];
+    private _currentTargetElement: HTMLElement | null = null;
+
+    /**
+     * @deprecated - This API is obsolete. Use `currentTargetElement` instead.
+     */
+    public get currentTarget(): any {
+        return this._currentTargetElement;
+    }
+
+    public set currentTarget(value: any) {
+        this._currentTargetElement = value as HTMLElement | null;
+    }
+
+    /**
+     * Gets or sets the signature field element that opened the signature dialog.
+     */
+    public get currentTargetElement(): HTMLElement | null {
+        return this._currentTargetElement;
+    }
+
+    public set currentTargetElement(value: HTMLElement | null) {
+        this._currentTargetElement = value;
+    }
+    private _signatureFields:  FormFieldModel[] = [];
+
+    /**
+     * @deprecated - This API is obsolete. Use `signatureFields` instead.
+     */
+    public get signatureFieldCollection(): any {
+        return this._signatureFields;
+    }
+
+    public set signatureFieldCollection(value: any) {
+        this._signatureFields = value as  FormFieldModel[];
+    }
+
+    /**
+     * Gets or sets the signature and initial fields retrieved by
+     * `getSignatureFields()` and `getSignatureFieldCollection()`.
+     * Use this property to access the previously retrieved fields without
+     * fetching them again.
+     */
+    public get signatureFields():  FormFieldModel[] {
+        return this._signatureFields;
+    }
+
+    public set signatureFields(
+        value:  FormFieldModel[]
+    ) {
+        this._signatureFields = value;
+    }
     private signatureImageString: string = '';
     private initialImageString: string = '';
     /**
@@ -166,7 +292,7 @@ export class Signature {
      * @private
      */
     public  paddingDifferenceValue : number = 10;
-    private rotateAngle: number;
+    private rotateAngle: number
     /**
      * Initialize the constructor of blazorUIadapater.
      *
@@ -247,7 +373,9 @@ export class Signature {
             if (this.pdfViewer.enableRtl){
                 this.signatureDialog.enableRtl = this.pdfViewer.enableRtl;
             }
-            const checkboxItem: any = (this.signatureDialog.content as any).ej2_instances[0].items[0];
+            const checkboxItem: (TabItemModel & { header: HeaderModel & { label: string } }) =
+                ((this.signatureDialog.content as DomElements).ej2_instances[0] as Tab).
+                    items[0] as TabItemModel & { header: HeaderModel & { label: string } };
             if (checkboxItem.header.label === 'DRAW') {
                 const drawCheckbox: HTMLElement = document.getElementById('checkbox');
                 this.hideSignatureCheckbox(drawCheckbox);
@@ -283,20 +411,20 @@ export class Signature {
     }
 
     private setSignatureCanvasWidth(): void {
-        const appearanceElement: any = document.getElementById(this.pdfViewer.element.id + 'Signature_appearance');
+        const appearanceElement: HTMLElement = document.getElementById(this.pdfViewer.element.id + 'Signature_appearance');
         if (appearanceElement) {
             const apperanceTabWidth: number = appearanceElement.clientWidth;
-            const pathcanvas: any = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_');
+            const pathcanvas: HTMLCanvasElement = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_') as HTMLCanvasElement;
             if (pathcanvas) {
                 pathcanvas.width = apperanceTabWidth;
                 pathcanvas.style.width = apperanceTabWidth + 'px';
             }
-            const uploadCanvas: any = document.getElementById(this.pdfViewer.element.id + '_signatureuploadCanvas_');
+            const uploadCanvas: HTMLCanvasElement = document.getElementById(this.pdfViewer.element.id + '_signatureuploadCanvas_') as HTMLCanvasElement;
             if (uploadCanvas) {
                 uploadCanvas.width = apperanceTabWidth;
                 uploadCanvas.style.width = apperanceTabWidth + 'px';
             }
-            const textDiv: any = document.getElementById(this.pdfViewer.element.id + '_font_appearance');
+            const textDiv: HTMLElement & { width?: number } = document.getElementById(this.pdfViewer.element.id + '_font_appearance');
             if (textDiv) {
                 textDiv.width = apperanceTabWidth;
                 textDiv.style.width = apperanceTabWidth + 'px';
@@ -311,24 +439,29 @@ export class Signature {
             else if (this.pdfViewerBase.isInitialField && this.isSaveInitial){
                 this.outputString = this.saveInitialString;
             }
-            const canvas: any = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_');
-            const context: any = canvas.getContext('2d');
-            const image: HTMLImageElement = new Image();
-            image.onload = (): void => {
-                context.drawImage(image, 0, 0);
-            };
-            if (!this.pdfViewerBase.isInitialField && this.isSaveSignature){
-                image.src = this.signatureDrawString;
+            const canvas: HTMLCanvasElement = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_') as HTMLCanvasElement;
+            if (canvas) {
+                const context: CanvasRenderingContext2D = canvas.getContext('2d');
+                const image: HTMLImageElement = new Image();
+                image.onload = (): void => {
+                    context.drawImage(image, 0, 0);
+                };
+                if (!this.pdfViewerBase.isInitialField && this.isSaveSignature){
+                    image.src = this.signatureDrawString;
+                }
+                else if (this.pdfViewerBase.isInitialField && this.isSaveInitial){
+                    image.src = this.initialDrawString;
+                }
             }
-            else if (this.pdfViewerBase.isInitialField && this.isSaveInitial){
-                image.src = this.initialDrawString;
-            }
-            const checkbox: any = document.getElementById(this.pdfViewer.element.id + '_signatureCheckBox');
+            const checkbox: HTMLInputElement = document.getElementById(this.pdfViewer.element.id + '_signatureCheckBox') as HTMLInputElement;
             if (checkbox) {
                 checkbox.checked = true;
             }
-            this.enableCreateButton(false);
-            this.enableClearbutton(false);
+            const hasSavedForDialog: boolean = this.pdfViewerBase.isInitialField ? this.isSaveInitial : this.isSaveSignature;
+            if (hasSavedForDialog) {
+                this.enableCreateButton(false);
+                this.enableClearbutton(false);
+            }
         }
     }
 
@@ -357,7 +490,7 @@ export class Signature {
         return output;
     }
 
-    private hideSignatureCheckbox(checkbox: any): void {
+    private hideSignatureCheckbox(checkbox: HTMLElement): void {
         if (this.pdfViewerBase.isToolbarSignClicked) {
             if (this.pdfViewerBase.isInitialField) {
                 if (this.pdfViewer.handWrittenSignatureSettings.initialDialogSettings &&
@@ -405,14 +538,14 @@ export class Signature {
         }
     }
 
-    private hideCheckboxParent(checkbox: any): void {
+    private hideCheckboxParent(checkbox: HTMLElement): void {
         if (checkbox) {
             checkbox.parentElement.style.display = 'none';
         }
     }
 
     private saveSignatureImage(): void {
-        const checkbox: any = document.getElementById(this.pdfViewer.element.id + '_signatureCheckBox');
+        const checkbox: HTMLInputElement = document.getElementById(this.pdfViewer.element.id + '_signatureCheckBox') as HTMLInputElement;
         if (checkbox && checkbox.checked) {
             if (this.outputString !== '') {
                 if (!this.pdfViewerBase.isInitialField){
@@ -423,7 +556,7 @@ export class Signature {
                     this.isSaveInitial = true;
                     this.saveInitialString = this.outputString;
                 }
-                const canvas: any = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_');
+                const canvas: HTMLCanvasElement = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_') as HTMLCanvasElement;
                 this.saveImageString = canvas.toDataURL();
                 if (!this.pdfViewerBase.isInitialField){
                     this.signatureImageString = this.saveImageString;
@@ -450,768 +583,11 @@ export class Signature {
     }
 
     /**
-     * @param {string} signatureType - It describes about the signature type
-     * @param {string} value - It describes about the value
-     * @param {any} target - It describes about the target
-     * @param {string} fontname - It describes about the font name
-     * @param {any} signBounds - It contains a signatureBounds
+     * @param {string} type - It describes about the type
      * @private
      * @returns {void}
      */
-    public drawSignature(signatureType?: string, value?: string, target?: any, fontname?: string, signBounds?: any): void {
-        let annot: PdfAnnotationBaseModel;
-        // eslint-disable-next-line
-        const proxy: any = this;
-        let bounds: any;
-        let targetBounds: Rect;
-        let parentElementBounds: Rect;
-        let data: any;
-        if (this.pdfViewer.formDesigner) {
-            data = this.pdfViewerBase.getItemFromSessionStorage('_formDesigner');
-        } else {
-            data = this.pdfViewerBase.getItemFromSessionStorage('_formfields');
-        }
-        const formFieldsData: any = JSON.parse(data);
-        let targetName: any;
-        if (this.pdfViewer.formDesignerModule) {
-            targetName = this.currentTarget && this.currentTarget.offsetParent ? this.currentTarget.offsetParent.name :
-                this.currentTarget ? this.currentTarget.name : target.name ? target.name : target.offsetParent.name;
-        }
-        else {
-            if (this.pdfViewer.formFieldsModule) {
-                targetName = this.pdfViewer.formFieldsModule.currentTarget ?
-                    this.pdfViewer.formFieldsModule.currentTarget.name : target.name ? target.name : target.offsetParent.name;
-            }
-        }
-        for (let i: number = 0; i < formFieldsData.length; i++) {
-            const fieldName: string = this.pdfViewer.formDesigner ? formFieldsData[parseInt(i.toString(), 10)].
-                FormField.name : formFieldsData[parseInt(i.toString(), 10)].FieldName;
-            if (this.pdfViewer.formDesigner ? fieldName === targetName : fieldName === targetName &&
-                (!isNullOrUndefined(formFieldsData[parseInt(i.toString(), 10)].ActualFieldName))) {
-                target = this.pdfViewer.formDesigner ? document.getElementById(formFieldsData[parseInt(i.toString(), 10)].Key.split('_')[0]) : document.getElementById(formFieldsData[parseInt(i.toString(), 10)].uniqueID);
-                const currentField: any = target;
-                let signatureAdd: boolean = true;
-                this.pdfViewer.annotations.filter(function (item: PdfAnnotationBase): void {
-                    if (!isNullOrUndefined(currentField) && item.id === target.id + '_content') {
-                        signatureAdd = false;
-                    }
-                });
-                if (!isNullOrUndefined(currentField)) {
-                    const elementId: string = currentField.offsetParent.offsetParent.id.split('_')[0];
-                    const signatureField: PdfAnnotationBase = (this.pdfViewer.nameTable as any)[`${elementId}`];
-                    if (target && target.offsetParent && signatureField) {
-                        targetBounds = target.getBoundingClientRect();
-                        parentElementBounds = target.offsetParent.offsetParent.offsetParent.getBoundingClientRect();
-                        this.pdfViewerBase.drawSignatureWithTool = true;
-                        if (target.nextSibling && target.nextSibling.id.indexOf('initial') !== -1) {
-                            this.pdfViewer.isInitialFieldToolbarSelection = true;
-                        }
-                    }
-                    let currentValue: string = value ? value : this.pdfViewerBase.signatureModule.outputString;
-                    if (signatureType === 'Path' && !this.pdfViewer.drawing.isPasted && !this.pdfViewer.annotation.isUndoAction) {
-                        if (value && this.pdfViewerBase.signatureModule.outputString === '' && (typeof value === 'string' && value.trim().startsWith('['))) {
-                            const parsenew: Object[] = JSON.parse(currentValue);
-                            const newArray: Object[] = splitArrayCollection(parsenew);
-                            currentValue = getPathString(newArray);
-                        }
-                    }
-                    let currentFont: string = fontname ? fontname : this.pdfViewerBase.signatureModule.fontName;
-                    const zoomvalue: number = this.pdfViewerBase.getZoomFactor();
-                    const currentWidth: number = this.pdfViewerBase.drawSignatureWithTool ?
-                        targetBounds.width / zoomvalue : parseFloat(currentField.style.width) / zoomvalue;
-                    const currentHeight: number = this.pdfViewerBase.drawSignatureWithTool ?
-                        targetBounds.height / zoomvalue : parseFloat(currentField.style.height) / zoomvalue;
-                    const currentLeft: number = this.pdfViewerBase.drawSignatureWithTool ?
-                        ((targetBounds.left - parentElementBounds.left)) / zoomvalue : parseFloat(currentField.style.left) / zoomvalue;
-                    const currentTop: number = this.pdfViewerBase.drawSignatureWithTool ?
-                        ((targetBounds.top - parentElementBounds.top)) / zoomvalue : parseFloat(currentField.style.top) / zoomvalue;
-                    const currentPage: number = this.pdfViewerBase.drawSignatureWithTool ? target.nextElementSibling ? parseFloat(target.nextElementSibling.id.split('_')[1]) : parseFloat(currentField.id.split('_')[1]) : parseFloat(currentField.id.split('_')[1]);
-                    const currentIndex: number = this.pdfViewerBase.drawSignatureWithTool ? target.nextElementSibling ? parseFloat(target.nextElementSibling.id.split('_')[2]) : parseFloat(currentField.id.split('_')[2]) : parseFloat(currentField.id.split('_')[2]);
-                    let signString: string = this.pdfViewerBase.signatureModule.saveImageString;
-                    let signatureFontFamily: string;
-                    let signatureFontSize: number;
-                    let rotateAngleString: string = currentField.offsetParent.offsetParent.style.transform ?
-                        currentField.offsetParent.offsetParent.style.transform : currentField.style.transform;
-                    rotateAngleString = rotateAngleString.substring(rotateAngleString.indexOf('(') + 1, rotateAngleString.indexOf('d'));
-                    const rotateAngle: number = rotateAngleString ? parseInt(rotateAngleString, 10) : 0;
-                    if (signatureType === 'Type' || signatureType === 'Text') {
-                        if (!currentFont) {
-                            currentFont = 'Helvetica';
-                        }
-                        bounds = this.getSignBounds(currentIndex, rotateAngle, currentPage, zoomvalue, currentLeft,
-                                                    currentTop, currentWidth, currentHeight);
-                        if (this.pdfViewer.signatureFitMode === 'Default') {
-                            bounds = this.getDefaultBoundsforSign(bounds);
-                        }
-                        annot = {
-                            id: currentField.id, bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, pageIndex: currentPage, data: currentValue, modifiedDate: '',
-                            shapeAnnotationType: 'SignatureText', opacity: 1, rotateAngle: rotateAngle, annotName: 'SignatureText', comments: [], review: { state: '', stateModel: '', modifiedDate: '', author: '' }, fontFamily: currentFont, fontSize: bounds.height / this.signatureFontSizeConstent
-                        };
-                        if (annot.shapeAnnotationType === 'SignatureText') {
-                            const textWidth: number = this.pdfViewerBase.getTextWidth(annot.data, annot.fontSize, annot.fontFamily);
-                            let widthRatio: number = 1;
-                            if (textWidth > bounds.width)
-                            {widthRatio = bounds.width / textWidth; }
-                            annot.fontSize = this.pdfViewerBase.getFontSize(Math.floor((annot.fontSize * widthRatio)));
-                        }
-                        signString = annot.data;
-                        signatureFontFamily = annot.fontFamily;
-                        signatureFontSize = annot.fontSize;
-                    } else if (signatureType === 'Image') {
-                        bounds = this.getSignBounds(currentIndex, rotateAngle, currentPage, zoomvalue,
-                                                    currentLeft, currentTop, currentWidth, currentHeight);
-                        const newBounds: any = Object.freeze(bounds);
-                        const image: HTMLImageElement = new Image();
-                        const currentTarget: any = target;
-                        image.src = currentValue;
-                        const isCollaborativeImport: boolean = proxy.pdfViewer.formFieldsModule &&
-                            proxy.pdfViewer.formFieldsModule.isCollaborativeImport;
-                        image.onload = function (): void {
-                            const editableBounds: any = Object.isFrozen(newBounds) ? { ...newBounds } : newBounds;
-                            // The image loads asynchronously, after the collaborative import flag is reset.
-                            if (isCollaborativeImport && proxy.pdfViewer.formFieldsModule) {
-                                proxy.pdfViewer.formFieldsModule.isCollaborativeImport = true;
-                            }
-                            try {
-                                proxy.imageOnLoad(editableBounds, image, currentValue, currentPage, rotateAngle,
-                                                  currentField, signatureField, signString, signatureFontFamily,
-                                                  signatureFontSize, currentTarget, fieldName);
-                            } finally {
-                                if (isCollaborativeImport && proxy.pdfViewer.formFieldsModule) {
-                                    proxy.pdfViewer.formFieldsModule.isCollaborativeImport = false;
-                                }
-                            }
-                        };
-                    }
-                    else {
-                        if ((currentValue.indexOf('base64')) !== -1) {
-                            bounds = this.getSignBounds(currentIndex, rotateAngle, currentPage, zoomvalue,
-                                                        currentLeft, currentTop, currentWidth, currentHeight);
-                            if (this.pdfViewer.signatureFitMode === 'Default') {
-                                bounds = this.getDefaultBoundsforSign(bounds);
-                            }
-                            annot = {
-                                id: currentField.id, bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, pageIndex: currentPage, data: currentValue, modifiedDate: '',
-                                shapeAnnotationType: 'SignatureImage', opacity: 1, rotateAngle: rotateAngle, annotName: 'SignatureField', comments: [], review: { state: '', stateModel: '', modifiedDate: '', author: '' }
-                            };
-                            signString = annot.data;
-                        } else {
-                            if (!isNullOrUndefined(signBounds)) {
-                                bounds = signBounds;
-                            }
-                            else if (this.pdfViewer.signatureFitMode === 'Default') {
-                                const signatureBounds: any = this.pdfViewerBase.signatureModule.
-                                    updateSignatureAspectRatio(currentValue, false, currentField);
-                                bounds = this.getSignBounds(currentIndex, rotateAngle, currentPage, zoomvalue,
-                                                            currentLeft, currentTop, signatureBounds.width, signatureBounds.height, true);
-                                bounds.x = bounds.x + signatureBounds.left;
-                                bounds.y = bounds.y + signatureBounds.top;
-                            } else {
-                                bounds = this.getSignBounds(currentIndex, rotateAngle, currentPage, zoomvalue,
-                                                            currentLeft, currentTop, currentWidth, currentHeight);
-                            }
-                            annot = {
-                                id: currentField.id, bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, pageIndex: currentPage, data: currentValue, modifiedDate: '',
-                                shapeAnnotationType: 'Path', opacity: 1, rotateAngle: rotateAngle, annotName: 'SignatureField', comments: [], review: { state: '', stateModel: '', modifiedDate: '', author: '' }
-                            };
-                        }
-                    }
-                    if (this.pdfViewerBase.drawSignatureWithTool && signatureField && signatureType !== 'Image') {
-                        annot.id = signatureField.id + '_content';
-                        const obj: PdfAnnotationBaseModel = this.pdfViewer.add(annot as PdfAnnotationBase);
-                        if (signatureField.wrapper.children[1] && obj.wrapper.id === signatureField.wrapper.children[1].id) {
-                            if (!isNullOrUndefined(signatureField.wrapper.children[1]) && signatureField.wrapper.children[1].relativeMode === 'Point') {
-                                signatureField.wrapper.children.splice(1, 1);
-                            }
-                        }
-                        signatureField.wrapper.children.push(obj.wrapper);
-                    } else if (signatureType !== 'Image') {
-                        this.pdfViewer.add(annot as PdfAnnotationBase);
-                    }
-                    if (annot && annot.shapeAnnotationType === 'Path' && currentValue !== '') {
-                        this.pdfViewerBase.currentSignatureAnnot = annot;
-                        const position: any = { currentHeight: currentHeight, currentWidth: currentWidth,
-                            currentLeft: currentLeft, currentTop: currentTop };
-                        this.pdfViewerBase.signatureModule.addSignatureCollection(bounds, position);
-                        signString = this.pdfViewerBase.signatureModule.saveImageString;
-                        this.pdfViewerBase.currentSignatureAnnot = null;
-                    }
-                    if (signatureType !== 'Image') {
-                        const canvass: HTMLElement = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', currentPage);
-                        this.pdfViewer.renderDrawing(canvass as any, currentPage);
-                        this.pdfViewerBase.signatureModule.showSignatureDialog(false);
-                        if (currentField.className === 'e-pdfviewer-signatureformfields e-pv-signature-focus') {
-                            currentField.className = 'e-pdfviewer-signatureformfields-signature e-pv-signature-focus';
-                        } else {
-                            currentField.className = 'e-pdfviewer-signatureformfields-signature';
-                        }
-                        this.updateSignatureIndicator(currentField, true);
-                        if (this.pdfViewerBase.drawSignatureWithTool && signatureField) {
-                            const key: string = target.offsetParent.offsetParent.id.split('_')[0] + '_content';
-                            annot.bounds = { x: bounds.x * zoomvalue, y: bounds.y * zoomvalue,
-                                width: bounds.width * zoomvalue, height: bounds.height * zoomvalue };
-                            this.updateSignatureDataInSession(annot, key);
-                        } else {
-                            this.updateDataInSession(currentField, annot.data, annot.bounds, signatureFontFamily, signatureFontSize);
-                        }
-                        currentField.style.pointerEvents = 'none';
-                        if (this.pdfViewer.annotation && !this.pdfViewer.annotation.isUndoActionImageLoad) {
-                            this.pdfViewer.annotation.addAction(annot.pageIndex, null, annot, 'FormField Value Change', '', annot, annot);
-                        }
-                        if (annot.shapeAnnotationType === 'Path' || annot.shapeAnnotationType === 'SignatureText') {
-                            this.pdfViewer.fireSignatureAdd(annot.pageIndex, annot.id, annot.shapeAnnotationType,
-                                                            annot.bounds, annot.opacity, null, null, signString);
-                        }
-                        this.pdfViewer.fireFocusOutFormField(!isNullOrUndefined(currentField.name) ? currentField.name : fieldName,
-                                                             currentValue);
-                        if (this.pdfViewer.annotation) {
-                            this.pdfViewer.annotation.isUndoActionImageLoad = false;
-                        }
-                    }
-                }
-            }
-        }
-        if (signatureType !== 'Image'){
-            this.pdfViewerBase.signatureModule.hideSignaturePanel();
-            this.pdfViewerBase.drawSignatureWithTool = false;
-            this.pdfViewer.isInitialFieldToolbarSelection = false;
-        }
-    }
-
-    //  EJ2-62918- Image signature width is wrong while adding programmatically and it is fixed by adding an onload event.
-    //  A function was added and it was called
-    private imageOnLoad(bounds: any, image: HTMLImageElement, currentValue: string, currentPage: number,
-                        rotateAngle: number, currentField: any, signatureField: PdfAnnotationBase,
-                        signString: string, signatureFontFamily: string,
-                        signatureFontSize: number, target: any, fieldName: string): void {
-        if (target && target.offsetParent && signatureField) {
-            this.pdfViewerBase.drawSignatureWithTool = true;
-            if (target.nextSibling && target.nextSibling.id.indexOf('initial') !== -1) {
-                this.pdfViewer.isInitialFieldToolbarSelection = true;
-            }
-        }
-        if (this.pdfViewer.signatureFitMode === 'Default'){
-            const padding: number = Math.min(bounds.height / this. paddingDifferenceValue, bounds.width / this.paddingDifferenceValue);
-            const maxHeight: number = bounds.height - padding;
-            const maxWidth: number = bounds.width - padding;
-            const imageWidth: number = image.width;
-            const imageHeight: number = image.height;
-            const beforeWidth: any = bounds.width;
-            const beforeHeight: any = bounds.height;
-            const ratio: number = Math.min(maxWidth / imageWidth, maxHeight / imageHeight);
-            bounds.width = imageWidth * ratio;
-            bounds.height = imageHeight * ratio;
-            bounds.x = bounds.x + (beforeWidth - bounds.width) / 2;
-            bounds.y = bounds.y + (beforeHeight - bounds.height) / 2;
-        }
-        const annot: PdfAnnotationBaseModel = {
-            id: currentField.id, bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, pageIndex: currentPage, data: currentValue, modifiedDate: '',
-            shapeAnnotationType: 'SignatureImage', opacity: 1, rotateAngle: rotateAngle, annotName: 'SignatureField', comments: [], review: { state: '', stateModel: '', modifiedDate: '', author: '' }
-        };
-        signString = annot.data;
-        if (this.pdfViewerBase.drawSignatureWithTool && signatureField) {
-            annot.id = signatureField.id + '_content';
-            const obj: PdfAnnotationBaseModel = this.pdfViewer.add(annot as PdfAnnotationBase);
-            if (signatureField.wrapper.children[1] && obj.wrapper.id === signatureField.wrapper.children[1].id) {
-                if (!isNullOrUndefined(signatureField.wrapper.children[1]) && signatureField.wrapper.children[1].relativeMode === 'Point') {
-                    signatureField.wrapper.children.splice(1, 1);
-                }
-            }
-            signatureField.wrapper.children.push(obj.wrapper);
-        } else {
-            this.pdfViewer.add(annot as PdfAnnotationBase);
-        }
-        const canvass: any = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', currentPage);
-        this.pdfViewer.renderDrawing(canvass as any, currentPage);
-        this.pdfViewerBase.signatureModule.showSignatureDialog(false);
-        if (currentField.className === 'e-pdfviewer-signatureformfields e-pv-signature-focus') {
-            currentField.className = 'e-pdfviewer-signatureformfields-signature e-pv-signature-focus';
-        } else {
-            currentField.className = 'e-pdfviewer-signatureformfields-signature';
-        }
-        this.updateSignatureIndicator(currentField, true);
-        if (this.pdfViewerBase.drawSignatureWithTool && signatureField) {
-            const zoomvalue: number = this.pdfViewerBase.getZoomFactor();
-            const key: string = target.offsetParent.offsetParent.id.split('_')[0] + '_content';
-            annot.bounds = {x: bounds.x * zoomvalue, y: bounds.y * zoomvalue, width: bounds.width * zoomvalue,
-                height : bounds.height * zoomvalue };
-            this.updateSignatureDataInSession(annot, key);
-        } else {
-            this.updateDataInSession(currentField, annot.data, annot.bounds, signatureFontFamily, signatureFontSize);
-        }
-        currentField.style.pointerEvents = 'none';
-        if (this.pdfViewer.annotation && !this.pdfViewer.annotation.isUndoActionImageLoad) {
-            this.pdfViewer.annotation.addAction(annot.pageIndex, null, annot, 'FormField Value Change', '', annot, annot);
-        }
-        if ( annot.shapeAnnotationType === 'SignatureImage'){
-            this.pdfViewer.fireSignatureAdd(annot.pageIndex, annot.id, annot.shapeAnnotationType, annot.bounds,
-                                            annot.opacity, null, null, signString);
-        }
-        this.pdfViewer.fireFocusOutFormField(!isNullOrUndefined(currentField.name) ? currentField.name : fieldName,
-                                             currentValue);
-        this.pdfViewerBase.signatureModule.hideSignaturePanel();
-        this.pdfViewerBase.drawSignatureWithTool = false;
-        this.pdfViewer.isInitialFieldToolbarSelection = false;
-        this.pdfViewer.annotation.isUndoActionImageLoad = false;
-    }
-
-    /**
-     * @param {any} annot - It describes the signature annotation details.
-     * @param {string} key - It describes the signature form field key.
-     * @param {boolean} isExistingFieldRender - It describes whether the signature is being rendered from an existing field value during document load.
-     * @private
-     * @returns {void}
-     */
-    public updateSignatureDataInSession(annot: any, key: string, isExistingFieldRender?: boolean): void {
-        const data: string = this.pdfViewerBase.getItemFromSessionStorage('_formDesigner');
-        const formFieldsData: any = JSON.parse(data);
-        if (!isNullOrUndefined(formFieldsData)){
-            for (let i: number = 0; i < formFieldsData.length; i++) {
-                if (formFieldsData[parseInt(i.toString(), 10)].Key === key) {
-                    const formFieldIndex: number = this.pdfViewer.formFieldCollection.findIndex((el: any) => el.id === formFieldsData[parseInt(i.toString(), 10)].FormField.id.split('_')[0]);
-                    if (annot.shapeAnnotationType === 'SignatureText') {
-                        formFieldsData[parseInt(i.toString(), 10)].FormField.signatureType = 'Text';
-                        (this.pdfViewer.nameTable as any)[`${key}`.split('_')[0]].signatureType = 'Text';
-                        this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.signatureType = 'Text';
-                        (this.pdfViewer.nameTable as any)[`${key}`].signatureType = 'Text';
-                        formFieldsData[parseInt(i.toString(), 10)].FormField.fontFamily = annot.fontFamily === 'TimesRoman' ? 'Times New Roman' : annot.fontFamily;
-                        this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.fontFamily = annot.fontFamily;
-                        (this.pdfViewer.nameTable as any)[`${key}`].fontFamily = annot.fontFamily;
-                        (this.pdfViewer.nameTable as any)[`${key}`.split('_')[0]].fontFamily = annot.fontFamily;
-                        formFieldsData[parseInt(i.toString(), 10)].FormField.fontSize = annot.fontSize;
-                        this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.fontSize = annot.fontSize;
-                        (this.pdfViewer.nameTable as any)[`${key}`].fontSize = annot.fontSize;
-                        (this.pdfViewer.nameTable as any)[`${key}`.split('_')[0]].fontSize = annot.fontSize;
-                        if (formFieldIndex > -1) {
-                            this.pdfViewer.formFieldCollection[parseInt(formFieldIndex.toString(), 10)].signatureType = 'Text';
-                        }
-                    } else if (annot.shapeAnnotationType === 'SignatureImage') {
-                        formFieldsData[parseInt(i.toString(), 10)].FormField.signatureType = 'Image';
-                        formFieldsData[parseInt(i.toString(), 10)].FormField.fontFamily = 'Helvetica';
-                        this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.signatureType = 'Image';
-                        this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.fontFamily = 'Helvetica';
-                        (this.pdfViewer.nameTable as any)[`${key}`].signatureType = 'Image';
-                        if (formFieldIndex > -1) {
-                            this.pdfViewer.formFieldCollection[parseInt(formFieldIndex.toString(), 10)].signatureType = 'Image';
-                        }
-                    } else {
-                        formFieldsData[parseInt(i.toString(), 10)].FormField.signatureType = 'Path';
-                        this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.signatureType = 'Path';
-                        (this.pdfViewer.nameTable as any)[`${key}`].signatureType = 'Path';
-                        if (formFieldIndex > -1) {
-                            this.pdfViewer.formFieldCollection[parseInt(formFieldIndex.toString(), 10)].signatureType = 'Path';
-                        }
-                    }
-                    formFieldsData[parseInt(i.toString(), 10)].FormField.signatureBound = annot.bounds;
-                    (this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField as IFormField).signatureBound =
-                    annot.bounds;
-                    (this.pdfViewer.nameTable as any)[`${key}`].signatureBound = annot.bounds;
-                    if (formFieldIndex > -1) {
-                        (this.pdfViewer.formFieldCollection[parseInt(formFieldIndex.toString(), 10)] as IFormField).signatureBound =
-                        annot.bounds;
-                    }
-                    if (annot.shapeAnnotationType === 'Path') {
-                        const collectionData: any = processPathData(annot.data);
-                        const csData: any = splitArrayCollection(collectionData);
-                        formFieldsData[parseInt(i.toString(), 10)].FormField.value = JSON.stringify(csData);
-                        (this.pdfViewer.nameTable as any)[`${key}`].value = annot.data;
-                        (this.pdfViewer.nameTable as any)[key.split('_')[0]].value = annot.data;
-                        this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.value = JSON.stringify(csData);
-                        if (formFieldIndex > -1) {
-                            this.pdfViewer.formFieldCollection[parseInt(formFieldIndex.toString(), 10)].value = JSON.stringify(csData);
-                        }
-                    } else {
-                        formFieldsData[parseInt(i.toString(), 10)].FormField.value = annot.data;
-                        this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField.value = annot.data;
-                        (this.pdfViewer.nameTable as any)[key.split('_')[0]].value = annot.data;
-                        (this.pdfViewer.nameTable as any)[`${key}`].value = annot.data;
-                        if (formFieldIndex > -1) {
-                            this.pdfViewer.formFieldCollection[parseInt(formFieldIndex.toString(), 10)].value = annot.data;
-                        }
-                    }
-                    this.pdfViewer.formDesigner.updateFormFieldCollections(formFieldsData[parseInt(i.toString(), 10)].FormField);
-                    if (!isExistingFieldRender) {
-                        this.pdfViewer.formDesigner.updateFormFieldPropertiesChanges('formFieldPropertiesChange', formFieldsData[parseInt(i.toString(), 10)].FormField, true, false, false,
-                                                                                     false, false, false, false, false, false, false, false, false, false, false, false, false,  '', formFieldsData[parseInt(i.toString(), 10)].FormField.value);
-                    }
-                }
-                if (formFieldsData[parseInt(i.toString(), 10)].Key === annot.id) {
-                    formFieldsData[parseInt(i.toString(), 10)].FormField.signatureBound = annot.bounds;
-                }
-            }
-        }
-        this.pdfViewerBase.setItemInSessionStorage(formFieldsData, '_formDesigner');
-    }
-
-    /**
-     * @param {any} bounds - It describes about the bounds
-     * @private
-     * @returns {any} - any
-     */
-    public getDefaultBoundsforSign(bounds: any): any{
-        return { x: bounds.x + 4, y: bounds.y + 4, width: bounds.width - 8, height: bounds.height - 8 };
-    }
-
-    /**
-     * @param {number} currentIndex - It describes about the current index
-     * @param {number} rotateAngle - It describes about the rorate angle
-     * @param {number} currentPage - It describes about the current page
-     * @param {number} zoomvalue - It describes about the zoom value
-     * @param {number} currentLeft - It describes about the current left
-     * @param {number} currentTop - It describes about the current top
-     * @param {number} currentWidth - It describes about the current width
-     * @param {number} currentHeight - It describes about the current height
-     * @param {boolean} isDraw - It describes about the isDraw
-     * @private
-     * @returns {any} - any
-     */
-    public getSignBounds(currentIndex: number, rotateAngle: number, currentPage: number, zoomvalue: number,
-                         currentLeft: number, currentTop: number, currentWidth: number, currentHeight: number, isDraw?: boolean): any {
-        let bounds: any;
-        const signatureId: string = this.pdfViewer.isInitialFieldToolbarSelection ? 'initialIcon' : 'signIcon';
-        const signIcon: HTMLElement = document.getElementById(signatureId + '_' + currentPage + '_' + currentIndex);
-        const signLeft: number = signIcon ? parseFloat(signIcon.style.left) * zoomvalue : 0;
-        let difference: number = (currentLeft * zoomvalue) - (signLeft / zoomvalue);
-        if (rotateAngle === 90 || rotateAngle === 270) {
-            this.rotateAngle = 0;
-            if (signIcon.style.left !== '') {
-                if (isDraw) {
-                    return bounds = { x: currentLeft - (difference / zoomvalue) - zoomvalue,
-                        y: currentTop + (difference / zoomvalue) + zoomvalue, width: currentWidth, height: currentHeight };
-                }
-                else {
-                    return bounds = { x: currentLeft - (difference / zoomvalue) - zoomvalue,
-                        y: currentTop + (difference / zoomvalue) + zoomvalue, width: currentHeight, height: currentWidth };
-                }
-            }
-            else {
-                difference = 10;
-                if (isDraw) {
-                    return bounds = { x: currentLeft - currentWidth, y: currentTop + currentWidth,
-                        width: currentHeight, height: currentWidth };
-                } else {
-                    return bounds = { x: currentLeft - currentWidth - difference / 2, y: currentTop + currentWidth + difference,
-                        width: currentHeight, height: currentWidth };
-                }
-            }
-        } else {
-            this.rotateAngle = 0;
-            return bounds = { x: currentLeft, y: currentTop, width: currentWidth, height: currentHeight };
-        }
-    }
-
-    /**
-     * @param {any} target - It describes about the target
-     * @param {any} signaturePath - It describes about the signature path
-     * @param {any} signatureBounds - It describes about the signature bounds
-     * @param {string} signatureFontFamily - It describes about the signature font family
-     * @param {number} signatureFontSize   - It describes about the signature font size
-     * @param {boolean} isUpdateSameField - It describes about the isUpdateSameField
-     * @private
-     * @returns {void}
-     */
-    public updateDataInSession(target: any, signaturePath?: any, signatureBounds?: any, signatureFontFamily?: string,
-                               signatureFontSize?: number, isUpdateSameField: boolean = false): void {
-        this.pdfViewerBase.updateDocumentEditedProperty(true);
-        let filterFields: any[] = [];
-        let fieldsByName: string = ' ';
-        let filterFieldName: any[] = [];
-        let filterArrayLength: number = 0;
-        const data: any = this.pdfViewerBase.getItemFromSessionStorage('_formfields');
-        if (data && !this.pdfViewer.formDesignerModule){
-            const FormFieldsData: any = JSON.parse(data);
-            filterFields = FormFieldsData.filter((item: any) => item.uniqueID === target.id);
-            if (filterFields.length > 0){
-                fieldsByName = filterFields[0].FieldName;
-                filterFieldName = FormFieldsData.filter((item: any) => item.FieldName === fieldsByName);
-                filterArrayLength = filterFieldName.length;
-            }
-            for (let m: number = 0; m < FormFieldsData.length; m++) {
-                const currentData: any = FormFieldsData[parseInt(m.toString(), 10)];
-                if (currentData.uniqueID === target.id || fieldsByName === currentData.FieldName ) {
-                    if (target && target.type === 'text' || target.type === 'password' || target.type === 'textarea') {
-                        const signField: HTMLElement = target as HTMLElement;
-                        if (signField.classList.contains('e-pdfviewer-signatureformfields') || signField.classList.contains('e-pdfviewer-signatureformfields-signature')) {
-                            if (signaturePath) {
-                                currentData.Value = signaturePath;
-                            }
-                            if (signatureBounds) {
-                                if (!isNullOrUndefined(currentData.uniqueID) && fieldsByName === currentData.FieldName
-                                    && target.id === currentData.uniqueID) {
-                                    currentData.Bounds = signatureBounds;
-                                }
-                                else {
-                                    const boundWidth: number = this.ConvertPointToPixel(currentData.LineBounds.Width);
-                                    const boundHeight: number = this.ConvertPointToPixel(currentData.LineBounds.Height);
-                                    const boundX: number = this.ConvertPointToPixel(currentData.LineBounds.X);
-                                    const boundY: number = this.ConvertPointToPixel(currentData.LineBounds.Y);
-                                    const currentHeight: number = signatureBounds.height;
-                                    const currenWidth: number = signatureBounds.width;
-                                    const newX: number = boundX + ((boundWidth - currenWidth) / 2);
-                                    const newY: number = boundY + ((boundHeight - currentHeight) / 2);
-                                    currentData.Bounds = { x: newX, y: newY, height: currentHeight, width: currenWidth};
-                                }
-                            }
-                            if (signatureFontFamily) {
-                                currentData.FontFamily = signatureFontFamily;
-                                currentData.FontSize = signatureFontSize;
-                            }
-                        } else {
-                            currentData.Text = target.value;
-                            currentData.Value = target.value;
-                            if (!isNullOrUndefined(target.multiline)) {
-                                currentData.Multiline = target.multiline;
-                            }
-                        }
-                    } else if (target.type === 'radio') {
-                        if (currentData.uniqueID === target.id) {
-                            const targetRadioButton: any = target.id;
-                            const filterRadioButtonSameName: any = FormFieldsData.filter(
-                                (sameNameRadioButtonField: any) => (sameNameRadioButtonField.GroupName === target.name) && sameNameRadioButtonField.Name === 'RadioButton');
-                            for (let l: number = 0; l < filterRadioButtonSameName.length; l++) {
-                                const currentType: any = filterRadioButtonSameName[parseInt(l.toString(), 10)];
-                                if (currentType.uniqueID !== targetRadioButton) {
-                                    currentType.Selected = false;
-                                }
-                                const currentTarget: any = document.getElementById(currentType.uniqueID);
-                                if (currentTarget) {
-                                    if (targetRadioButton !== currentTarget.id) {
-                                        currentTarget.Selected = false;
-                                    }
-                                }
-                            }
-                            if (currentData.Value === '' || currentData.Value !== target.value) {
-                                currentData.Value = target.value;
-                            }
-                            if (target.value === currentData.Value || target.id === currentData.uniqueID) {
-                                currentData.Selected = true;
-                                if (!isNullOrUndefined(target.selected)) {
-                                    currentData.Selected = target.selected;
-                                }
-                                break;
-                            }
-                            else {
-                                currentData.Selected = false;
-                            }
-                        }
-                    } else if (target.type === 'checkbox') {
-                        const targetCheckBox : any = target.id;
-                        const filterCheckBoxSameName : any = FormFieldsData.filter((sameNameCheckboxField: any) => (sameNameCheckboxField.GroupName === target.name) && sameNameCheckboxField.Name === 'CheckBox');
-                        for (let l: number = 0; l < filterCheckBoxSameName.length; l++) {
-                            const currentType: any = filterCheckBoxSameName[parseInt(l.toString(), 10)];
-                            const currentTarget: any = document.getElementById(currentType.uniqueID);
-                            if (currentTarget && currentTarget.id === currentData.uniqueID) {
-                                currentData.Selected = currentTarget.checked ? true : false;
-                            } else if (!currentTarget) {
-                                if (target.value === currentData.Value && target.name === currentData.GroupName) {
-                                    currentData.Selected = target.checked ? true : false;
-                                } else {
-                                    currentData.Selected = false;
-                                }
-                            }
-                        }
-                        if (target.id === currentData.uniqueID) {
-                            currentData.Selected = target.checked ? true : false;
-                        }
-                        if (currentData.Value === ''){
-                            currentData.Value = target.value;
-                        }
-                    } else if (target.type === 'select-one' && target.size === 0) {
-                        if (target.selectedIndex < 0) {
-                            target.selectedIndex = currentData.selectedIndex;
-                        }
-                        const currentValue: any = target.options[target.selectedIndex].text;
-                        const childrens: any = target.children;
-                        for (let k: number = 0; k < childrens.length; k++) {
-                            if (childrens[parseInt(k.toString(), 10)].text === currentValue) {
-                                currentData.SelectedValue = currentValue;
-                                currentData.selectedIndex = target.selectedIndex;
-                            }
-                        }
-                        const ddIndex: number = currentData.ComboBoxList ? currentData.ComboBoxList.findIndex((item: any) =>
-                            (item.itemValue) === target.value
-                        ) : 0;
-                        currentData.selectedIndex = ddIndex > -1 ? ddIndex : target.selectedIndex;
-                        currentData.SelectedList = [currentData.selectedIndex];
-                    } else if (target.type === 'select-multiple' || target.size > 0) {
-                        const currentValue: any = target.selectedOptions;
-                        currentData.SelectedList = [];
-                        for (let z: number = 0; z < currentValue.length; z++) {
-                            const childrens: any = target.children;
-                            for (let k: number = 0; k < childrens.length; k++) {
-                                if (childrens[parseInt(k.toString(), 10)] === currentValue[parseInt(z.toString(), 10)]) {
-                                    currentData.SelectedList.push(k);
-                                }
-                            }
-                        }
-                        currentData.SelectedValue = target.value;
-                        const index: number = currentData.TextList ? currentData.TextList.findIndex((item: any) =>
-                            (item.itemValue) === target.value
-                        ) : 0;
-                        currentData.selectedIndex = index > -1 ? index : 0;
-                        currentData.SelectedList = [currentData.selectedIndex];
-                    }
-                    if (target.disabled) {
-                        currentData.IsReadonly = true;
-                    }
-                    currentData.IsRequired = target.Required ? target.Required : (target.required ? target.required : false);
-                    currentData.ToolTip = target.tooltip ? target.tooltip : '';
-                    this.updateFormFieldsCollection(currentData);
-                    filterArrayLength--;
-                    if (filterArrayLength === 0)
-                    {break; }
-                } else if (!isUpdateSameField) {
-                    if (target && target.getAttribute('list') != null && target.type === 'text' && currentData.uniqueID === target.list.id) {
-                        currentData.SelectedValue = target.value;
-                    }
-                } else if (isUpdateSameField) {
-                    currentData.SelectedValue = target.Text;
-                }
-                this.updateFormFieldsCollection(currentData);
-            }
-            this.pdfViewerBase.sessionStorageManager.removeItem(this.pdfViewerBase.documentId + '_formfields');
-            this.pdfViewerBase.setItemInSessionStorage(FormFieldsData, '_formfields');
-        }
-        if (this.pdfViewer.formDesignerModule && target && target.id) {
-            const selectedItem: any = (this.pdfViewer.nameTable as any)[target.id.split('_')[0]];
-            if (selectedItem && selectedItem.wrapper && selectedItem.wrapper.children[0]) {
-                selectedItem.value = target.value;
-                const point: PointModel = cornersPointsBeforeRotation(selectedItem.wrapper.children[0]).topLeft;
-                this.pdfViewer.formDesignerModule.
-                    updateFormDesignerFieldInSessionStorage(point, selectedItem.wrapper.children[0] as DiagramHtmlElement,
-                                                            selectedItem.formFieldAnnotationType, selectedItem);
-            }
-        }
-    }
-
-    /**
-     * Shows or hides the signature/initial indicator label of a field.
-     * The label is shown only while the field holds no value and is hidden as soon as
-     * a signature/initial is captured, so that it never overlaps the drawn content.
-     *
-     * @param {HTMLElement} fieldElement - The signature/initial field element
-     * @param {boolean} isHidden - Whether the indicator label has to be hidden
-     * @public
-     * @returns {void}
-     */
-    public updateSignatureIndicator(fieldElement: HTMLElement, isHidden: boolean): void {
-        if (!fieldElement) {
-            return;
-        }
-        const indicatorElement: HTMLElement = this.getSignatureIndicatorElement(fieldElement);
-        if (indicatorElement) {
-            indicatorElement.style.visibility = isHidden ? 'hidden' : 'visible';
-        }
-    }
-
-    /**
-     * Resolves the signature/initial indicator label element of the given field.
-     * In the viewer the field id ends with "input_pageIndex_index" and the indicator is the
-     * "signIcon_pageIndex_index" element rendered on the text layer. In the designer the
-     * indicator is the next sibling of the field element.
-     *
-     * @param {HTMLElement} fieldElement - The signature/initial field element
-     * @private
-     * @returns {HTMLElement} - The indicator label element, if it is present
-     */
-    private getSignatureIndicatorElement(fieldElement: HTMLElement): HTMLElement {
-        if (!fieldElement) {
-            return null;
-        }
-        const fieldId: string = fieldElement.id;
-        if (fieldId) {
-            const idParts: string[] = fieldId.split('_');
-            const pageIndex: string = idParts[idParts.length - 2];
-            const fieldIndex: string = idParts[idParts.length - 1];
-            const indicator: HTMLElement = document.getElementById('signIcon_' + pageIndex + '_' + fieldIndex) ||
-                document.getElementById('initialIcon_' + pageIndex + '_' + fieldIndex);
-            if (indicator) {
-                return indicator;
-            }
-        }
-        const nextSibling: HTMLElement = fieldElement.nextElementSibling as HTMLElement;
-        if (nextSibling && (nextSibling.id.indexOf('signIcon_') === 0 || nextSibling.id.indexOf('initialIcon_') === 0)) {
-            return nextSibling;
-        }
-        const parentIndicator: HTMLElement = fieldElement.parentElement ?
-            fieldElement.parentElement.querySelector('[id^="signIcon_"], [id^="initialIcon_"]') as HTMLElement : null;
-        return parentIndicator;
-    }
-
-    /**
-     * @param {any} formField - It describes about the form field
-     * @private
-     * @returns {void}
-     */
-    public updateFormFieldsCollection(formField: any): void {
-        const type: FormFieldType = formField['Name'];
-        let bounds: any;
-        if (formField.LineBounds) {
-            if (isNullOrUndefined(formField.Bounds)) {
-                bounds = this.updateBoundsValue(formField.LineBounds);
-            }
-            else {
-                bounds = formField.Bounds;
-            }
-        }
-        const textList: any = (formField.Name === 'DropDown') ? formField.ComboBoxList : formField.TextList;
-        const formFieldCollection: FormFieldModel = {
-            name: this.retriveFieldName(formField), id: formField.uniqueID, isReadOnly: formField.IsReadonly,
-            isRequired: formField.IsRequired, isPrint: formField.IsPrint !== false, isSelected: formField.Selected,
-            isChecked: type === 'RadioButton' ? false : formField.Selected, type: type, value: type === 'ListBox' || type === 'DropDown' ?
-                formField.SelectedValue : (type === 'Textbox' || type === 'Password' ) ? formField.Text : formField.Value, fontName: formField.FontFamily ? formField.FontFamily : '',
-            pageIndex: formField.PageIndex, pageNumber: formField.PageIndex + 1, isMultiline: formField.isMultiline ?
-                formField.isMultiline : formField.Multiline, insertSpaces: formField.insertSpaces ?
-                formField.insertSpaces : formField.InsertSpaces, isTransparent: formField.isTransparent ? formField.isTransparent :
-                formField.IsTransparent, rotateAngle: formField.rotateAngle ? formField.rotateAngle : formField.RotationAngle,
-            selectedIndex: formField.selectedIndex ? [formField.selectedIndex] : formField.SelectedList,
-            options: formField.options ? formField.options : textList ? textList : [], bounds: bounds,
-            signatureType: formField.signatureType ? formField.signatureType : '', zIndex: formField.zIndex, tooltip: formField.tooltip ?
-                formField.tooltip : formField.ToolTip ? formField.ToolTip : '', signatureIndicatorSettings: formField.signatureIndicatorSettings ?
-                formField.signatureIndicatorSettings : ''
-        };
-        this.pdfViewer.formFieldCollections[this.pdfViewer.formFieldCollections.
-            findIndex((el: FormFieldModel) => el.id === formFieldCollection.id)] = formFieldCollection;
-    }
-
-    private updateBoundsValue(lineBounds: any): any {
-        const bounds: any = {
-            x: this.ConvertPointToPixel(lineBounds.X), y: this.ConvertPointToPixel(lineBounds.Y),
-            width: this.ConvertPointToPixel(lineBounds.Width), height: this.ConvertPointToPixel(lineBounds.Height)
-        };
-        return bounds;
-    }
-
-    /**
-     * @param {any} currentData - It describes about the current data
-     * @private
-     * @returns {string} - string
-     */
-    public retriveFieldName(currentData: any): string {
-        let currentField: any;
-        switch (currentData['Name']) {
-        case 'Textbox':
-        case 'Password':
-        case 'SignatureField':
-        case 'InitialField':
-            currentField = currentData.FieldName;
-            break;
-        case 'RadioButton':
-        case 'CheckBox':
-        case 'DropDown':
-        case 'ListBox':
-        case 'Button':
-            currentField = currentData.ActualFieldName;
-            break;
-        }
-        return currentField;
-    }
-    /**
-     * @param {any} type - It describes about the type
-     * @private
-     * @returns {void}
-     */
-    public addSignature(type?: any): void {
+    public addSignature(type?: string): void {
         let annot: PdfAnnotationBaseModel;
         if (this.pdfViewerBase.isToolbarSignClicked) {
             const annotationName: string = this.pdfViewer.annotation.createGUID();
@@ -1225,8 +601,8 @@ export class Signature {
             const strokeColor: string = this.pdfViewer.handWrittenSignatureSettings.strokeColor ? this.pdfViewer.handWrittenSignatureSettings.strokeColor : '#000000';
             const fontSize:  number =  16;
             const fontFamily: string = 'Helvetica';
-            const signatureBounds: any = this.updateSignatureAspectRatio(this.outputString, true);
-            const canvas: any = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_');
+            const signatureBounds: PdfBoundsModel = this.updateSignatureAspectRatio(this.outputString, true);
+            const canvas: HTMLCanvasElement = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_') as HTMLCanvasElement;
             this.saveImageString = canvas.toDataURL();
             if (!this.pdfViewerBase.isInitialField){
                 this.signatureImageString = this.saveImageString;
@@ -1239,11 +615,11 @@ export class Signature {
                 shapeAnnotationType: 'HandWrittenSignature', opacity: opacity, strokeColor: strokeColor, thickness: thickness, signatureName: annotationName
             };
             this.pdfViewerBase.currentSignatureAnnot = annot;
-            let checkbox: any;
+            let checkbox: HTMLInputElement;
             if (isBlazor()) {
-                checkbox = document.getElementById(this.pdfViewer.element.id + '_signatureCheckBox');
+                checkbox = document.getElementById(this.pdfViewer.element.id + '_signatureCheckBox') as HTMLInputElement;
             } else {
-                checkbox = document.getElementById('checkbox');
+                checkbox = document.getElementById('checkbox') as HTMLInputElement;
             }
             if (checkbox && checkbox.checked) {
                 this.addSignatureCollection();
@@ -1251,12 +627,12 @@ export class Signature {
             this.hideSignaturePanel();
             this.pdfViewerBase.isToolbarSignClicked = false;
         } else {
-            const checkbox: any = document.getElementById('checkbox');
-            const typeCheckbox: any = document.getElementById('checkbox1');
-            const imageCheckbox: any = document.getElementById('checkbox2');
+            const checkbox: HTMLInputElement = document.getElementById('checkbox') as HTMLInputElement;
+            const typeCheckbox: HTMLInputElement = document.getElementById('checkbox1') as HTMLInputElement;
+            const imageCheckbox: HTMLInputElement = document.getElementById('checkbox2') as HTMLInputElement;
             let isSignatureAdded: boolean = false;
             if (!isSignatureAdded) {
-                const canvas: any = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_');
+                const canvas: HTMLCanvasElement = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_') as HTMLCanvasElement;
                 this.saveImageString = canvas.toDataURL();
                 if (checkbox) {
                     if (checkbox.checked) {
@@ -1298,14 +674,16 @@ export class Signature {
     }
 
     /**
-     * @param {any} data - It describes about the data
+     * @param {string} data - It describes about the data
      * @param {boolean} isSignature - It describes about the whether the isSignature is true or not
-     * @param {any} currentField - It describes about the current field
-     * @param {any} currentData - It describes about the current data
+     * @param {HTMLElement} currentField - It describes about the current field
+     * @param {ISignatureFieldData} currentData - It describes about the current data
      * @private
-     * @returns {any} - any
+     * @returns {PdfBoundsModel} - bounds of the signature
      */
-    public updateSignatureAspectRatio(data: any, isSignature?: boolean, currentField?: any, currentData?: any): any {
+    public updateSignatureAspectRatio(data: string, isSignature?: boolean, currentField?: HTMLElement,
+                                      currentData?: { LineBounds?: IFormFieldBound, RotationAngle?: string | number }):
+        PdfBoundsModel {
         const collectionData: Object[] = processPathData(data);
         const csData: Object[] = splitArrayCollection(collectionData);
         let minimumX: number = -1;
@@ -1316,15 +694,15 @@ export class Signature {
         let signatureCavasWidth: number = 0;
         let signatureCavasHeight: number = 0;
         for (let m: number = 0; m < csData.length; m++) {
-            const val: any = csData[parseInt(m.toString(), 10)];
+            const val: PathSegment = csData[parseInt(m.toString(), 10)] as PathSegment;
             if (minimumX === -1) {
-                minimumX = parseFloat(val['x'].toString());
-                maximumX = parseFloat(val['x'].toString());
-                minimumY = parseFloat(val['y'].toString());
-                maximumY = parseFloat(val['y'].toString());
+                minimumX = parseFloat(val.x.toString());
+                maximumX = parseFloat(val.x.toString());
+                minimumY = parseFloat(val.y.toString());
+                maximumY = parseFloat(val.y.toString());
             } else {
-                const point1: number = parseFloat(val['x'].toString());
-                const point2: number = parseFloat(val['y'].toString());
+                const point1: number = parseFloat(val.x.toString());
+                const point2: number = parseFloat(val.y.toString());
                 if (minimumX >= point1) {
                     minimumX = point1;
                 }
@@ -1343,8 +721,9 @@ export class Signature {
         signatureCavasHeight = signatureCanvas ? signatureCanvas.clientHeight : 300;
         const newdifferenceX: number = maximumX - minimumX;
         const newdifferenceY: number = maximumY - minimumY;
-        const signBounds: any = this.calculateSignatureBounds(signatureCavasWidth, signatureCavasHeight, newdifferenceX,
-                                                              newdifferenceY, isSignature, currentField, currentData);
+        const signBounds: { currentLeftDiff: number, currentTopDiff: number, currentWidth: number, currentHeight: number } =
+            this.calculateSignatureBounds(signatureCavasWidth, signatureCavasHeight, newdifferenceX,
+                                          newdifferenceY, isSignature, currentField, currentData);
         if (isSignature) {
             const zoomvalue: number = this.pdfViewerBase.getZoomFactor();
             const pageIndex: number = this.pdfViewerBase.currentPageNumber - 1;
@@ -1359,7 +738,9 @@ export class Signature {
     }
 
     private calculateSignatureBounds(signatureCavasWidth: number, signatureCavasHeight: number, newdifferenceX: number,
-                                     newdifferenceY: number, isSignature: boolean, currentField: any, currentData?: any): any {
+                                     newdifferenceY: number, isSignature: boolean, currentField?: HTMLElement,
+                                     currentData?: { LineBounds?: IFormFieldBound, RotationAngle?: string | number }):
+        { currentLeftDiff: number, currentTopDiff: number, currentWidth: number, currentHeight: number } {
         const ratioX: number = newdifferenceX / signatureCavasWidth;
         const ratioY: number = newdifferenceY / signatureCavasHeight;
         const zoomvalue: number = this.pdfViewerBase.getZoomFactor();
@@ -1379,8 +760,11 @@ export class Signature {
             const fieldHeightRatio: number = fieldHeight / fieldWidth;
             const canvasWidthRatio: number = signatureCavasWidth / signatureCavasHeight;
             const canvasHeightRatio: number = signatureCavasHeight / signatureCavasWidth;
-            const fieldRotation: string = currentField ? currentField.offsetParent.offsetParent.style.transform ?
-                currentField.offsetParent.offsetParent.style.transform : currentField.style.transform : currentData.RotationAngle;
+            const fieldOffsetParent: HTMLElement = currentField ? currentField.offsetParent as HTMLElement : null;
+            const fieldRotation: string | number = currentField ?
+                (fieldOffsetParent.offsetParent as HTMLElement).style.transform ?
+                    (fieldOffsetParent.offsetParent as HTMLElement).style.transform : currentField.style.transform :
+                currentData.RotationAngle;
             if ((fieldWidthRatio > canvasWidthRatio) || (fieldHeightRatio > canvasWidthRatio) ||
              ((Math.abs(fieldWidthRatio - fieldHeightRatio)) <= 1)) {
                 let ratioDifference: number = 0;
@@ -1449,8 +833,8 @@ export class Signature {
      */
     public setFocus(id?: string): void {
         if (!id) {
-            if (this.currentTarget) {
-                document.getElementById(this.currentTarget.id).focus();
+            if (this.currentTargetElement) {
+                document.getElementById(this.currentTargetElement.id).focus();
             }
         } else {
             this.removeFocus();
@@ -1464,15 +848,16 @@ export class Signature {
      * @returns {void}
      */
     public removeFocus(): void {
-        if (this.signatureFieldCollection) {
-            let signatureFields: any[] = this.signatureFieldCollection;
+        if (this.signatureFields) {
+            let signatureFields: (IFormFieldCollection | FormFieldModel | PdfRenderedFields)[] = this.signatureFields;
             if (signatureFields.length === 0) {
-                signatureFields = this.getSignField();
+                signatureFields = this.getSignatureFields();
             }
-            for (let i: number = 0; i < this.signatureFieldCollection.length; i++) {
+            for (let i: number = 0; i < this.signatureFields.length; i++) {
                 const signatureFieldId: string = this.pdfViewer.formDesignerModule ?
-                    this.signatureFieldCollection[parseInt(i.toString(), 10)].FormField.uniqueID :
-                    this.signatureFieldCollection[parseInt(i.toString(), 10)].uniqueID;
+                    ((this.signatureFields[parseInt(i.toString(), 10)] as IFormFieldCollection).FormField as
+                        { uniqueID?: string }).uniqueID :
+                    (this.signatureFields[parseInt(i.toString(), 10)] as unknown as PdfRenderedFields).uniqueID;
                 const signatureElement: HTMLElement = document.getElementById(signatureFieldId);
                 if (signatureElement) {
                     signatureElement.classList.remove('e-pv-signature-focus');
@@ -1484,30 +869,76 @@ export class Signature {
         }
     }
 
+    /**
+     * @deprecated - This API is obsolete. Use `getSignatureFields` instead.
+     * @returns {any[]} - any[]
+     */
     public getSignField(): any[] {
         if (this.pdfViewer.formDesignerModule) {
-            this.signatureFieldCollection =
-            this.pdfViewer.formDesignerModule.getFormDesignerSignField(this.signatureFieldCollection);
+            this.signatureFields = this.pdfViewer.formDesignerModule.
+                getFormDesignerSignField(this.signatureFields as FormFieldModel[]);
         } else {
-            this.signatureFieldCollection = this.getFormFieldSignField();
+            this.signatureFields = this.getSignatureFieldCollection() as  FormFieldModel[];
         }
-        return this.signatureFieldCollection;
+        return this.signatureFields;
     }
 
+    /**
+     * Gets all signature and initial fields, including fields loaded from the document
+     * and fields added using the form designer. This method refreshes `signatureFields`
+     * with the complete set of signature fields.
+     *
+     * @returns {FormFieldModel[]} - All signature and initial fields.
+     */
+    public getSignatureFields():  FormFieldModel[] {
+        if (this.pdfViewer.formDesignerModule) {
+            this.signatureFields = this.pdfViewer.formDesignerModule.
+                getFormDesignerSignField(this.signatureFields as FormFieldModel[]);
+        } else {
+            this.signatureFields = this.getSignatureFieldCollection() as  FormFieldModel[];
+        }
+        return this.signatureFields;
+    }
+
+    /**
+     * @deprecated - This API is obsolete. Use `getSignatureFieldCollection` instead.
+     * @returns {any[]} - any[]
+     */
     public getFormFieldSignField(): any[] {
-        const data: any = this.pdfViewerBase.getItemFromSessionStorage('_formfields');
-        let currentData: any;
+        const data: string = this.pdfViewerBase.getItemFromSessionStorage('_formfields');
         if (data) {
-            const formFieldsData: any = JSON.parse(data);
+            const formFieldsData: PdfRenderedFields[] = JSON.parse(data);
             for (let i: number = 0; i < formFieldsData.length; i++) {
-                currentData = formFieldsData[parseInt(i.toString(), 10)];
+                const currentData: PdfRenderedFields = formFieldsData[parseInt(i.toString(), 10)];
                 if (currentData.Name === 'SignatureField' || currentData.Name === 'InitialField') {
-                    currentData['uniqueID'] = this.pdfViewer.element.id + 'input_' + currentData.PageIndex + '_' + i;
-                    this.signatureFieldCollection.push(formFieldsData[parseInt(i.toString(), 10)]);
+                    currentData.uniqueID = this.pdfViewer.element.id + 'input_' + currentData.PageIndex + '_' + i;
+                    this.signatureFields.push(currentData as unknown as FormFieldModel);
                 }
             }
         }
-        return this.signatureFieldCollection;
+        return this.signatureFields;
+    }
+
+    /**
+     * Gets only the signature and initial fields loaded from the document.
+     * Fields added using the form designer are not included. This method refreshes
+     * `signatureFields` with the fields retrieved from the document.
+     *
+     * @returns {FormFieldModel[]} - Signature and initial fields loaded from the document.
+     */
+    public getSignatureFieldCollection():  FormFieldModel[] {
+        const data: string = this.pdfViewerBase.getItemFromSessionStorage('_formfields');
+        if (data) {
+            const formFieldsData: PdfRenderedFields[] = JSON.parse(data);
+            for (let i: number = 0; i < formFieldsData.length; i++) {
+                const currentData: PdfRenderedFields = formFieldsData[parseInt(i.toString(), 10)];
+                if (currentData.Name === 'SignatureField' || currentData.Name === 'InitialField') {
+                    currentData.uniqueID = this.pdfViewer.element.id + 'input_' + currentData.PageIndex + '_' + i;
+                    this.signatureFields.push(currentData as unknown as  FormFieldModel);
+                }
+            }
+        }
+        return this.signatureFields;
     }
 
     private checkSaveFiledSign(initialField: boolean, saveSign: boolean): void {
@@ -1516,6 +947,795 @@ export class Signature {
         } else {
             this.isSignatureFieldsSaveSignature = saveSign;
         }
+    }
+
+    /**
+     * @param {string} signatureType - It describes about the signature type
+     * @param {string} value - It describes about the value
+     * @param {HTMLInputElement} target - It describes about the target
+     * @param {string} fontname - It describes about the font name
+     * @param {PdfBoundsModel} signBounds - It contains a signatureBounds
+     * @private
+     * @returns {void}
+     */
+    public drawSignature(signatureType?: string | SignatureType[], value?: string, target?: HTMLInputElement | HTMLElement | IFormField,
+                         fontname?: string, signBounds?: PdfBoundsModel): void {
+        let annot: PdfAnnotationBaseModel;
+        // eslint-disable-next-line
+        const proxy: Signature = this;
+        let bounds: PdfBoundsModel;
+        let targetBounds: DOMRect;
+        let parentElementBounds: DOMRect;
+        let data: string;
+        if (this.pdfViewer.formDesigner) {
+            data = this.pdfViewerBase.getItemFromSessionStorage('_formDesigner');
+        } else {
+            data = this.pdfViewerBase.getItemFromSessionStorage('_formfields');
+        }
+        const formFieldsData: (IFormFieldCollection | PdfRenderedFields)[] = JSON.parse(data);
+        let targetName: string;
+        if (this.pdfViewer.formDesignerModule) {
+            targetName = this.currentTargetElement && this.currentTargetElement.offsetParent ?
+                (this.currentTargetElement.offsetParent as HTMLInputElement).name :
+                this.currentTargetElement ? (this.currentTargetElement as HTMLInputElement).name :
+                    (target as HTMLInputElement).name ? (target as HTMLInputElement).name :
+                        ((target as HTMLInputElement).offsetParent as HTMLInputElement).name;
+        }
+        else {
+            if (this.pdfViewer.formFieldsModule) {
+                targetName = this.pdfViewer.formFieldsModule.currentTarget ?
+                    this.pdfViewer.formFieldsModule.currentTarget.name : (target as HTMLInputElement).name ? (
+                        target as HTMLInputElement).name : ((target as HTMLInputElement).offsetParent as HTMLInputElement).name;
+            }
+        }
+        for (let i: number = 0; i < formFieldsData.length; i++) {
+            const fieldName: string = this.pdfViewer.formDesigner ? (formFieldsData[parseInt(i.toString(), 10)] as IFormFieldCollection).
+                FormField.name : (formFieldsData[parseInt(i.toString(), 10)] as PdfRenderedFields).FieldName;
+            if (this.pdfViewer.formDesigner ? fieldName === targetName : fieldName === targetName &&
+                (!isNullOrUndefined((formFieldsData[parseInt(i.toString(), 10)] as PdfRenderedFields).ActualFieldName))) {
+                target = this.pdfViewer.formDesigner ? document.getElementById((formFieldsData[parseInt(i.toString(), 10)] as IFormFieldCollection).Key.split('_')[0]) as HTMLInputElement : document.getElementById((formFieldsData[parseInt(i.toString(), 10)] as PdfRenderedFields).uniqueID) as HTMLInputElement;
+                const currentField: HTMLElement = target as HTMLElement;
+                let signatureAdd: boolean = true;
+                this.pdfViewer.annotationObjects.filter(function (item: PdfAnnotationBase): void {
+                    if (!isNullOrUndefined(currentField) && item.id === target.id + '_content') {
+                        signatureAdd = false;
+                    }
+                });
+                if (!isNullOrUndefined(currentField)) {
+                    const elementId: string = (currentField.offsetParent as HTMLElement).offsetParent.id.split('_')[0];
+                    const signatureField: PdfAnnotationBase = (this.pdfViewer.nameTable[`${elementId}`] as PdfAnnotationBase);
+                    if (target && target.offsetParent && signatureField) {
+                        targetBounds = target.getBoundingClientRect() as DOMRect;
+                        parentElementBounds = ((target.offsetParent as HTMLElement).offsetParent as HTMLElement).offsetParent.
+                            getBoundingClientRect() as DOMRect;
+                        this.pdfViewerBase.drawSignatureWithTool = true;
+                        if (target.nextSibling && (target.nextSibling as HTMLElement).id.indexOf('initial') !== -1) {
+                            this.pdfViewer.isInitialFieldToolbarSelection = true;
+                        }
+                    }
+                    let currentValue: string = value ? value : this.pdfViewerBase.signatureModule.outputString;
+                    if (signatureType === 'Path' && !this.pdfViewer.drawing.isPasted && !this.pdfViewer.annotation.isUndoAction) {
+                        if (value && this.pdfViewerBase.signatureModule.outputString === '' && (typeof value === 'string' && value.trim().startsWith('['))) {
+                            const parsenew: Object[] = JSON.parse(currentValue);
+                            const newArray: Object[] = splitArrayCollection(parsenew);
+                            currentValue = getPathString(newArray);
+                        }
+                    }
+                    let currentFont: string = fontname ? fontname : this.pdfViewerBase.signatureModule.fontName;
+                    const zoomvalue: number = this.pdfViewerBase.getZoomFactor();
+                    const currentWidth: number = this.pdfViewerBase.drawSignatureWithTool ?
+                        targetBounds.width / zoomvalue : parseFloat(currentField.style.width) / zoomvalue;
+                    const currentHeight: number = this.pdfViewerBase.drawSignatureWithTool ?
+                        targetBounds.height / zoomvalue : parseFloat(currentField.style.height) / zoomvalue;
+                    const currentLeft: number = this.pdfViewerBase.drawSignatureWithTool ?
+                        ((targetBounds.left - parentElementBounds.left)) / zoomvalue : parseFloat(currentField.style.left) / zoomvalue;
+                    const currentTop: number = this.pdfViewerBase.drawSignatureWithTool ?
+                        ((targetBounds.top - parentElementBounds.top)) / zoomvalue : parseFloat(currentField.style.top) / zoomvalue;
+                    const currentPage: number = this.pdfViewerBase.drawSignatureWithTool ? target.nextElementSibling ? parseFloat(target.nextElementSibling.id.split('_')[1]) : parseFloat(currentField.id.split('_')[1]) : parseFloat(currentField.id.split('_')[1]);
+                    const currentIndex: number = this.pdfViewerBase.drawSignatureWithTool ? target.nextElementSibling ? parseFloat(target.nextElementSibling.id.split('_')[2]) : parseFloat(currentField.id.split('_')[2]) : parseFloat(currentField.id.split('_')[2]);
+                    let signString: string = this.pdfViewerBase.signatureModule.saveImageString;
+                    let signatureFontFamily: string;
+                    let signatureFontSize: number;
+                    let rotateAngleString: string = ((currentField.offsetParent as HTMLElement).offsetParent as HTMLElement).style.
+                        transform ?
+                        ((currentField.offsetParent as HTMLElement).offsetParent as HTMLElement).style.transform : currentField.style.
+                            transform;
+                    rotateAngleString = rotateAngleString.substring(rotateAngleString.indexOf('(') + 1, rotateAngleString.indexOf('d'));
+                    const rotateAngle: number = rotateAngleString ? parseInt(rotateAngleString, 10) : 0;
+                    if (signatureType === 'Type' || signatureType === 'Text') {
+                        if (!currentFont) {
+                            currentFont = 'Helvetica';
+                        }
+                        bounds = this.getSignBounds(currentIndex, rotateAngle, currentPage, zoomvalue, currentLeft,
+                                                    currentTop, currentWidth, currentHeight);
+                        if (this.pdfViewer.signatureFitMode === 'Default') {
+                            bounds = this.getDefaultBoundsforSign(bounds);
+                        }
+                        annot = {
+                            id: currentField.id, bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, pageIndex: currentPage, data: currentValue, modifiedDate: '',
+                            shapeAnnotationType: 'SignatureText', opacity: 1, rotateAngle: rotateAngle, annotName: 'SignatureText', comments: [], review: { state: '', stateModel: '', modifiedDate: '', author: '' }, fontFamily: currentFont, fontSize: bounds.height / this.signatureFontSizeConstent
+                        };
+                        if (annot.shapeAnnotationType === 'SignatureText') {
+                            const textWidth: number = this.pdfViewerBase.getTextWidth(annot.data, annot.fontSize, annot.fontFamily);
+                            let widthRatio: number = 1;
+                            if (textWidth > bounds.width)
+                            {widthRatio = bounds.width / textWidth; }
+                            annot.fontSize = this.pdfViewerBase.getFontSize(Math.floor((annot.fontSize * widthRatio)));
+                        }
+                        signString = annot.data;
+                        signatureFontFamily = annot.fontFamily;
+                        signatureFontSize = annot.fontSize;
+                    } else if (signatureType === 'Image') {
+                        bounds = this.getSignBounds(currentIndex, rotateAngle, currentPage, zoomvalue,
+                                                    currentLeft, currentTop, currentWidth, currentHeight);
+                        const newBounds: PdfBoundsModel = Object.freeze(bounds);
+                        const image: HTMLImageElement = new Image();
+                        const currentTarget: HTMLElement = target;
+                        image.src = currentValue;
+                        const isCollaborativeImport: boolean = proxy.pdfViewer.formFieldsModule &&
+                            proxy.pdfViewer.formFieldsModule.isCollaborativeImport;
+                        image.onload = function (): void {
+                            const editableBounds: PdfBoundsModel = Object.isFrozen(newBounds) ? { ...newBounds } : newBounds;
+                            // The image loads asynchronously, after the collaborative import flag is reset.
+                            if (isCollaborativeImport && proxy.pdfViewer.formFieldsModule) {
+                                proxy.pdfViewer.formFieldsModule.isCollaborativeImport = true;
+                            }
+                            try {
+                                proxy.imageOnLoad(editableBounds, image, currentValue, currentPage, rotateAngle,
+                                                  currentField, signatureField, signString, signatureFontFamily,
+                                                  signatureFontSize, currentTarget, fieldName);
+                            } finally {
+                                if (isCollaborativeImport && proxy.pdfViewer.formFieldsModule) {
+                                    proxy.pdfViewer.formFieldsModule.isCollaborativeImport = false;
+                                }
+                            }
+                        };
+                    }
+                    else {
+                        if ((currentValue.indexOf('base64')) !== -1) {
+                            bounds = this.getSignBounds(currentIndex, rotateAngle, currentPage, zoomvalue,
+                                                        currentLeft, currentTop, currentWidth, currentHeight);
+                            if (this.pdfViewer.signatureFitMode === 'Default') {
+                                bounds = this.getDefaultBoundsforSign(bounds);
+                            }
+                            annot = {
+                                id: currentField.id, bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, pageIndex: currentPage, data: currentValue, modifiedDate: '',
+                                shapeAnnotationType: 'SignatureImage', opacity: 1, rotateAngle: rotateAngle, annotName: 'SignatureField', comments: [], review: { state: '', stateModel: '', modifiedDate: '', author: '' }
+                            };
+                            signString = annot.data;
+                        } else {
+                            if (!isNullOrUndefined(signBounds)) {
+                                bounds = signBounds;
+                            }
+                            else if (this.pdfViewer.signatureFitMode === 'Default') {
+                                const signatureBounds: PdfBoundsModel = this.pdfViewerBase.signatureModule.
+                                    updateSignatureAspectRatio(currentValue, false, currentField);
+                                bounds = this.getSignBounds(currentIndex, rotateAngle, currentPage, zoomvalue,
+                                                            currentLeft, currentTop, signatureBounds.width, signatureBounds.height, true);
+                                bounds.x = bounds.x + signatureBounds.left;
+                                bounds.y = bounds.y + signatureBounds.top;
+                            } else {
+                                bounds = this.getSignBounds(currentIndex, rotateAngle, currentPage, zoomvalue,
+                                                            currentLeft, currentTop, currentWidth, currentHeight);
+                            }
+                            annot = {
+                                id: currentField.id, bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, pageIndex: currentPage, data: currentValue, modifiedDate: '',
+                                shapeAnnotationType: 'Path', opacity: 1, rotateAngle: rotateAngle, annotName: 'SignatureField', comments: [], review: { state: '', stateModel: '', modifiedDate: '', author: '' }
+                            };
+                        }
+                    }
+                    if (this.pdfViewerBase.drawSignatureWithTool && signatureField && signatureType !== 'Image') {
+                        annot.id = signatureField.id + '_content';
+                        const obj: PdfAnnotationBaseModel = this.pdfViewer.add(annot as PdfAnnotationBase);
+                        if (signatureField.wrapper.children[1] && obj.wrapper.id === signatureField.wrapper.children[1].id) {
+                            if (!isNullOrUndefined(signatureField.wrapper.children[1]) && signatureField.wrapper.children[1].relativeMode === 'Point') {
+                                signatureField.wrapper.children.splice(1, 1);
+                            }
+                        }
+                        signatureField.wrapper.children.push(obj.wrapper);
+                    } else if (signatureType !== 'Image') {
+                        this.pdfViewer.add(annot as PdfAnnotationBase);
+                    }
+                    if (annot && annot.shapeAnnotationType === 'Path' && currentValue !== '') {
+                        this.pdfViewerBase.currentSignatureAnnot = annot;
+                        const position: { currentHeight: number, currentWidth: number,
+                            currentLeft: number, currentTop: number } = { currentHeight: currentHeight, currentWidth: currentWidth,
+                            currentLeft: currentLeft, currentTop: currentTop };
+                        this.pdfViewerBase.signatureModule.addSignatureCollection(bounds, position);
+                        signString = this.pdfViewerBase.signatureModule.saveImageString;
+                        this.pdfViewerBase.currentSignatureAnnot = null;
+                    }
+                    if (signatureType !== 'Image') {
+                        const canvass: HTMLElement = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', currentPage);
+                        this.pdfViewer.renderDrawing(canvass as HTMLCanvasElement, currentPage);
+                        this.pdfViewerBase.signatureModule.showSignatureDialog(false);
+                        if (currentField.className === 'e-pdfviewer-signatureformfields e-pv-signature-focus') {
+                            currentField.className = 'e-pdfviewer-signatureformfields-signature e-pv-signature-focus';
+                        } else {
+                            currentField.className = 'e-pdfviewer-signatureformfields-signature';
+                        }
+                        this.updateSignatureIndicator(currentField, true);
+                        if (this.pdfViewerBase.drawSignatureWithTool && signatureField) {
+                            const key: string = (target.offsetParent as HTMLElement).offsetParent.id.split('_')[0] + '_content';
+                            annot.bounds = { x: bounds.x * zoomvalue, y: bounds.y * zoomvalue,
+                                width: bounds.width * zoomvalue, height: bounds.height * zoomvalue };
+                            this.updateSignatureDataInSession(annot, key);
+                        } else {
+                            this.updateDataInSession(currentField, annot.data, annot.bounds, signatureFontFamily, signatureFontSize);
+                        }
+                        currentField.style.pointerEvents = 'none';
+                        if (this.pdfViewer.annotation && !this.pdfViewer.annotation.isUndoActionImageLoad) {
+                            this.pdfViewer.annotation.addAction(annot.pageIndex, null, annot, 'FormField Value Change', '', annot, annot);
+                        }
+                        if (annot.shapeAnnotationType === 'Path' || annot.shapeAnnotationType === 'SignatureText') {
+                            this.pdfViewer.fireSignatureAdd(annot.pageIndex, annot.id, annot.shapeAnnotationType,
+                                                            annot.bounds, annot.opacity, null, null, signString);
+                        }
+                        this.pdfViewer.fireFocusOutFormField(!isNullOrUndefined((currentField as HTMLInputElement).name) ? (
+                            currentField as HTMLInputElement).name : fieldName,
+                                                             currentValue);
+                        if (this.pdfViewer.annotation) {
+                            this.pdfViewer.annotation.isUndoActionImageLoad = false;
+                        }
+                    }
+                }
+            }
+        }
+        if (signatureType !== 'Image'){
+            this.pdfViewerBase.signatureModule.hideSignaturePanel();
+            this.pdfViewerBase.drawSignatureWithTool = false;
+            this.pdfViewer.isInitialFieldToolbarSelection = false;
+        }
+    }
+
+    //  EJ2-62918- Image signature width is wrong while adding programmatically and it is fixed by adding an onload event.
+    //  A function was added and it was called
+    private imageOnLoad(bounds: PdfBoundsModel, image: HTMLImageElement, currentValue: string, currentPage: number,
+                        rotateAngle: number, currentField: HTMLElement, signatureField: PdfAnnotationBase,
+                        signString: string, signatureFontFamily: string,
+                        signatureFontSize: number, target: HTMLElement, fieldName: string): void {
+        if (target && target.offsetParent && signatureField) {
+            this.pdfViewerBase.drawSignatureWithTool = true;
+            if (target.nextSibling && (target.nextSibling as HTMLElement).id.indexOf('initial') !== -1) {
+                this.pdfViewer.isInitialFieldToolbarSelection = true;
+            }
+        }
+        if (this.pdfViewer.signatureFitMode === 'Default'){
+            const padding: number = Math.min(bounds.height / this.paddingDifferenceValue, bounds.width / this.paddingDifferenceValue);
+            const maxHeight: number = bounds.height - padding;
+            const maxWidth: number = bounds.width - padding;
+            const imageWidth: number = image.width;
+            const imageHeight: number = image.height;
+            const beforeWidth: number = bounds.width;
+            const beforeHeight: number = bounds.height;
+            const ratio: number = Math.min(maxWidth / imageWidth, maxHeight / imageHeight);
+            bounds.width = imageWidth * ratio;
+            bounds.height = imageHeight * ratio;
+            bounds.x = bounds.x + (beforeWidth - bounds.width) / 2;
+            bounds.y = bounds.y + (beforeHeight - bounds.height) / 2;
+        }
+        const annot: PdfAnnotationBaseModel = {
+            id: currentField.id, bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, pageIndex: currentPage, data: currentValue, modifiedDate: '',
+            shapeAnnotationType: 'SignatureImage', opacity: 1, rotateAngle: rotateAngle, annotName: 'SignatureField', comments: [], review: { state: '', stateModel: '', modifiedDate: '', author: '' }
+        };
+        signString = annot.data;
+        if (this.pdfViewerBase.drawSignatureWithTool && signatureField) {
+            annot.id = signatureField.id + '_content';
+            const obj: PdfAnnotationBaseModel = this.pdfViewer.add(annot as PdfAnnotationBase);
+            if (signatureField.wrapper.children[1] && obj.wrapper.id === signatureField.wrapper.children[1].id) {
+                if (!isNullOrUndefined(signatureField.wrapper.children[1]) && signatureField.wrapper.children[1].relativeMode === 'Point') {
+                    signatureField.wrapper.children.splice(1, 1);
+                }
+            }
+            signatureField.wrapper.children.push(obj.wrapper);
+        } else {
+            this.pdfViewer.add(annot as PdfAnnotationBase);
+        }
+        const canvass: HTMLElement = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', currentPage);
+        this.pdfViewer.renderDrawing(canvass as HTMLCanvasElement, currentPage);
+        this.pdfViewerBase.signatureModule.showSignatureDialog(false);
+        if (currentField.className === 'e-pdfviewer-signatureformfields e-pv-signature-focus') {
+            currentField.className = 'e-pdfviewer-signatureformfields-signature e-pv-signature-focus';
+        } else {
+            currentField.className = 'e-pdfviewer-signatureformfields-signature';
+        }
+        this.updateSignatureIndicator(currentField, true);
+        if (this.pdfViewerBase.drawSignatureWithTool && signatureField) {
+            const zoomvalue: number = this.pdfViewerBase.getZoomFactor();
+            const key: string = (target.offsetParent as HTMLElement).offsetParent.id.split('_')[0] + '_content';
+            annot.bounds = {x: bounds.x * zoomvalue, y: bounds.y * zoomvalue, width: bounds.width * zoomvalue,
+                height : bounds.height * zoomvalue };
+            this.updateSignatureDataInSession(annot, key);
+        } else {
+            this.updateDataInSession(currentField, annot.data, annot.bounds, signatureFontFamily, signatureFontSize);
+        }
+        currentField.style.pointerEvents = 'none';
+        if (this.pdfViewer.annotation && !this.pdfViewer.annotation.isUndoActionImageLoad) {
+            this.pdfViewer.annotation.addAction(annot.pageIndex, null, annot, 'FormField Value Change', '', annot, annot);
+        }
+        if ( annot.shapeAnnotationType === 'SignatureImage'){
+            this.pdfViewer.fireSignatureAdd(annot.pageIndex, annot.id, annot.shapeAnnotationType, annot.bounds,
+                                            annot.opacity, null, null, signString);
+        }
+        this.pdfViewer.fireFocusOutFormField(!isNullOrUndefined((currentField as HTMLInputElement).name) ? (
+            currentField as HTMLInputElement).name : fieldName,
+                                             currentValue);
+        this.pdfViewerBase.signatureModule.hideSignaturePanel();
+        this.pdfViewerBase.drawSignatureWithTool = false;
+        this.pdfViewer.isInitialFieldToolbarSelection = false;
+        this.pdfViewer.annotation.isUndoActionImageLoad = false;
+    }
+
+    /**
+     * @param {PdfAnnotationBaseModel} annot - It describes the signature annotation to be updated
+     * @param {string} key - It describes the session storage key
+     * @param {boolean} isExistingFieldRender - It describes whether the signature is being rendered from an existing field value during document load.
+     * @returns {void}
+     */
+    public updateSignatureDataInSession(annot: PdfAnnotationBaseModel, key: string, isExistingFieldRender?: boolean): void {
+        const data: string = this.pdfViewerBase.getItemFromSessionStorage('_formDesigner');
+        const formFieldsData: IFormFieldCollection[] = JSON.parse(data);
+        if (!isNullOrUndefined(formFieldsData)){
+            for (let i: number = 0; i < formFieldsData.length; i++) {
+                if (formFieldsData[parseInt(i.toString(), 10)].Key === key) {
+                    const formFieldIndex: number = this.pdfViewer.formFieldCollection.findIndex((el: PdfFormFieldBaseModel) => el.id ===
+                        (formFieldsData[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel).id.split('_')[0]);
+                    if (annot.shapeAnnotationType === 'SignatureText') {
+                        (formFieldsData[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel).signatureType = 'Text';
+                        (this.pdfViewer.nameTable[`${key}`.split('_')[0]] as PdfFormFieldBaseModel).signatureType = 'Text';
+                        (this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel).signatureType = 'Text';
+                        (this.pdfViewer.nameTable[`${key}`] as PdfFormFieldBaseModel).signatureType = 'Text';
+                        (formFieldsData[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel).fontFamily = annot.fontFamily === 'TimesRoman' ? 'Times New Roman' : annot.fontFamily;
+                        (this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel)
+                            .fontFamily = annot.fontFamily;
+                        (this.pdfViewer.nameTable[`${key}`] as PdfFormFieldBaseModel).fontFamily = annot.fontFamily;
+                        (this.pdfViewer.nameTable[`${key}`.split('_')[0]] as PdfFormFieldBaseModel).fontFamily = annot.fontFamily;
+                        (formFieldsData[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel).fontSize = annot.fontSize;
+                        (this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel)
+                            .fontSize = annot.fontSize;
+                        (this.pdfViewer.nameTable[`${key}`] as PdfFormFieldBaseModel).fontSize = annot.fontSize;
+                        (this.pdfViewer.nameTable[`${key}`.split('_')[0]] as PdfFormFieldBaseModel).fontSize = annot.fontSize;
+                        if (formFieldIndex > -1) {
+                            this.pdfViewer.formFieldCollection[parseInt(formFieldIndex.toString(), 10)].signatureType = 'Text';
+                        }
+                    } else if (annot.shapeAnnotationType === 'SignatureImage') {
+                        (formFieldsData[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel).signatureType = 'Image';
+                        (formFieldsData[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel).fontFamily = 'Helvetica';
+                        (this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel).signatureType = 'Image';
+                        (this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel).fontFamily = 'Helvetica';
+                        (this.pdfViewer.nameTable[`${key}`] as PdfFormFieldBaseModel).signatureType = 'Image';
+                        if (formFieldIndex > -1) {
+                            this.pdfViewer.formFieldCollection[parseInt(formFieldIndex.toString(), 10)].signatureType = 'Image';
+                        }
+                    } else {
+                        (formFieldsData[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel).signatureType = 'Path';
+                        (this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel).signatureType = 'Path';
+                        (this.pdfViewer.nameTable[`${key}`] as PdfFormFieldBaseModel).signatureType = 'Path';
+                        if (formFieldIndex > -1) {
+                            this.pdfViewer.formFieldCollection[parseInt(formFieldIndex.toString(), 10)].signatureType = 'Path';
+                        }
+                    }
+                    (formFieldsData[parseInt(i.toString(), 10)].FormField as IFormField).signatureBound = annot.bounds;
+                    (this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField as
+                                                                     IFormField).signatureBound = annot.bounds;
+                    ((this.pdfViewer.nameTable)[`${key}`]  as IFormField).signatureBound = annot.bounds;
+                    if (formFieldIndex > -1) {
+                        (this.pdfViewer.formFieldCollection[parseInt(formFieldIndex.toString(), 10)] as
+                                                                     IFormField).signatureBound = annot.bounds;
+                    }
+                    if (annot.shapeAnnotationType === 'Path') {
+                        const collectionData: object[] = processPathData(annot.data);
+                        const csData: object[] = splitArrayCollection(collectionData);
+                        (formFieldsData[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel).value = JSON.stringify(csData);
+                        (this.pdfViewer.nameTable[`${key}`] as PdfFormFieldBaseModel).value = annot.data;
+                        (this.pdfViewer.nameTable[key.split('_')[0]] as PdfFormFieldBaseModel).value = annot.data;
+                        (this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel)
+                            .value = JSON.stringify(csData);
+                        if (formFieldIndex > -1) {
+                            this.pdfViewer.formFieldCollection[parseInt(formFieldIndex.toString(), 10)].value = JSON.stringify(csData);
+                        }
+                    } else {
+                        (formFieldsData[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel).value = annot.data;
+                        (this.pdfViewerBase.formFieldCollection[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel)
+                            .value = annot.data;
+                        (this.pdfViewer.nameTable[key.split('_')[0]] as PdfFormFieldBaseModel).value = annot.data;
+                        (this.pdfViewer.nameTable[`${key}`] as PdfFormFieldBaseModel).value = annot.data;
+                        if (formFieldIndex > -1) {
+                            this.pdfViewer.formFieldCollection[parseInt(formFieldIndex.toString(), 10)].value = annot.data;
+                        }
+                    }
+                    this.pdfViewer.formDesigner.updateFormFieldCollections(
+                        formFieldsData[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel);
+                    if (!isExistingFieldRender) {
+                        this.pdfViewer.formDesigner.updateFormFieldPropertiesChanges('formFieldPropertiesChange', formFieldsData[parseInt(i.toString(), 10)].FormField as PdfFormFieldBaseModel, true, false, false,
+                                                                                     false, false, false, false, false, false, false, false, false, false, false, false, false,  '', formFieldsData[parseInt(i.toString(), 10)].FormField.value);
+                    }
+                }
+                if (formFieldsData[parseInt(i.toString(), 10)].Key === annot.id) {
+                    (formFieldsData[parseInt(i.toString(), 10)].FormField as IFormField).signatureBound = annot.bounds;
+                }
+            }
+        }
+        this.pdfViewerBase.setItemInSessionStorage(formFieldsData, '_formDesigner');
+    }
+
+    /**
+     * @param {PdfBoundsModel} bounds - It describes about the bounds
+     * @private
+     * @returns {PdfBoundsModel} - PdfBoundsModel
+     */
+    public getDefaultBoundsforSign(bounds: PdfBoundsModel): PdfBoundsModel{
+        return { x: bounds.x + 4, y: bounds.y + 4, width: bounds.width - 8, height: bounds.height - 8 };
+    }
+
+    /**
+     * @param {number} currentIndex - It describes about the current index
+     * @param {number} rotateAngle - It describes about the rorate angle
+     * @param {number} currentPage - It describes about the current page
+     * @param {number} zoomvalue - It describes about the zoom value
+     * @param {number} currentLeft - It describes about the current left
+     * @param {number} currentTop - It describes about the current top
+     * @param {number} currentWidth - It describes about the current width
+     * @param {number} currentHeight - It describes about the current height
+     * @param {boolean} isDraw - It describes about the isDraw
+     * @private
+     * @returns {PdfBoundsModel} - PdfBoundsModel
+     */
+    public getSignBounds(currentIndex: number, rotateAngle: number, currentPage: number, zoomvalue: number,
+                         currentLeft: number, currentTop: number, currentWidth: number, currentHeight: number,
+                         isDraw?: boolean): PdfBoundsModel {
+        let bounds: PdfBoundsModel;
+        const signatureId: string = this.pdfViewer.isInitialFieldToolbarSelection ? 'initialIcon' : 'signIcon';
+        const signIcon: HTMLElement = document.getElementById(signatureId + '_' + currentPage + '_' + currentIndex);
+        const signLeft: number = signIcon ? parseFloat(signIcon.style.left) * zoomvalue : 0;
+        let difference: number = (currentLeft * zoomvalue) - (signLeft / zoomvalue);
+        if (rotateAngle === 90 || rotateAngle === 270) {
+            this.rotateAngle = 0;
+            if (signIcon.style.left !== '') {
+                if (isDraw) {
+                    return bounds = { x: currentLeft - (difference / zoomvalue) - zoomvalue,
+                        y: currentTop + (difference / zoomvalue) + zoomvalue, width: currentWidth, height: currentHeight };
+                }
+                else {
+                    return bounds = { x: currentLeft - (difference / zoomvalue) - zoomvalue,
+                        y: currentTop + (difference / zoomvalue) + zoomvalue, width: currentHeight, height: currentWidth };
+                }
+            }
+            else {
+                difference = 10;
+                if (isDraw) {
+                    return bounds = { x: currentLeft - currentWidth, y: currentTop + currentWidth,
+                        width: currentHeight, height: currentWidth };
+                } else {
+                    return bounds = { x: currentLeft - currentWidth - difference / 2, y: currentTop + currentWidth + difference,
+                        width: currentHeight, height: currentWidth };
+                }
+            }
+        } else {
+            this.rotateAngle = 0;
+            return bounds = { x: currentLeft, y: currentTop, width: currentWidth, height: currentHeight };
+        }
+    }
+
+    /**
+     * @param {Element} target - It describes about the target
+     * @param {string} signaturePath - It describes about the signature path
+     * @param {PdfBoundsModel} signatureBounds - It describes about the signature bounds
+     * @param {string} signatureFontFamily - It describes about the signature font family
+     * @param {number} signatureFontSize   - It describes about the signature font size
+     * @param {boolean} isUpdateSameField - It describes about the isUpdateSameField
+     * @private
+     * @returns {void}
+     */
+    public updateDataInSession(target: Element | HTMLElement | HTMLInputElement | PdfRenderedFields, signaturePath?: string,
+                               signatureBounds?: PdfBoundsModel, signatureFontFamily?: string,
+                               signatureFontSize?: number, isUpdateSameField: boolean = false): void {
+        this.pdfViewerBase.updateDocumentEditedProperty(true);
+        let filterFields: PdfRenderedFields[] = [];
+        let fieldsByName: string = ' ';
+        let filterFieldName: string[] = [];
+        let filterArrayLength: number = 0;
+        const data: string = this.pdfViewerBase.getItemFromSessionStorage('_formfields');
+        if (data && !this.pdfViewer.formDesignerModule){
+            const FormFieldsData: PdfRenderedFields[] = JSON.parse(data);
+            filterFields = FormFieldsData.filter((item: PdfRenderedFields) => item.uniqueID === (target as HTMLElement).id);
+            if (filterFields.length > 0){
+                fieldsByName = filterFields[0].FieldName;
+                filterFieldName = FormFieldsData.filter((item: PdfRenderedFields) => item.FieldName === fieldsByName).
+                    map((item: PdfRenderedFields) => item.FieldName);
+                filterArrayLength = filterFieldName.length;
+            }
+            for (let m: number = 0; m < FormFieldsData.length; m++) {
+                const currentData: PdfRenderedFields = FormFieldsData[parseInt(m.toString(), 10)];
+                if (currentData.uniqueID === (target as HTMLInputElement).id || fieldsByName === currentData.FieldName ) {
+                    if (target && (target as HTMLInputElement).type === 'text' || (target as HTMLInputElement).type === 'password' || (target as HTMLInputElement).type === 'textarea') {
+                        const signField: HTMLElement = target as HTMLElement;
+                        if (signField.classList.contains('e-pdfviewer-signatureformfields') || signField.classList.contains('e-pdfviewer-signatureformfields-signature')) {
+                            if (signaturePath) {
+                                currentData.Value = signaturePath;
+                            }
+                            if (signatureBounds) {
+                                if (!isNullOrUndefined(currentData.uniqueID) && fieldsByName === currentData.FieldName
+                                    && (target as HTMLInputElement).id === currentData.uniqueID) {
+                                    currentData.Bounds = signatureBounds as IFormFieldBound;
+                                }
+                                else {
+                                    const boundWidth: number = this.ConvertPointToPixel(currentData.LineBounds.Width);
+                                    const boundHeight: number = this.ConvertPointToPixel(currentData.LineBounds.Height);
+                                    const boundX: number = this.ConvertPointToPixel(currentData.LineBounds.X);
+                                    const boundY: number = this.ConvertPointToPixel(currentData.LineBounds.Y);
+                                    const currentHeight: number = signatureBounds.height;
+                                    const currenWidth: number = signatureBounds.width;
+                                    const newX: number = boundX + ((boundWidth - currenWidth) / 2);
+                                    const newY: number = boundY + ((boundHeight - currentHeight) / 2);
+                                    (currentData.Bounds as PdfBoundsModel) = { x : newX, y: newY, height: currentHeight,
+                                        width: currenWidth};
+                                }
+                            }
+                            if (signatureFontFamily) {
+                                currentData.FontFamily = signatureFontFamily;
+                                currentData.FontSize = signatureFontSize;
+                            }
+                        } else {
+                            currentData.Text = (target as HTMLInputElement).value;
+                            currentData.Value = (target as HTMLInputElement).value;
+                            if (!isNullOrUndefined((target as {multiline?: boolean}).multiline)) {
+                                currentData.Multiline = (target as {multiline?: boolean}).multiline;
+                            }
+                        }
+                    } else if ((target as HTMLInputElement).type === 'radio') {
+                        if (currentData.uniqueID === (target as HTMLInputElement).id) {
+                            const targetRadioButton: string = (target as HTMLInputElement).id;
+                            const filterRadioButtonSameName: PdfRenderedFields[] = FormFieldsData.filter(
+                                (sameNameRadioButtonField: PdfRenderedFields) => (sameNameRadioButtonField.GroupName === (target as HTMLInputElement).name) && sameNameRadioButtonField.Name === 'RadioButton');
+                            for (let l: number = 0; l < filterRadioButtonSameName.length; l++) {
+                                const currentType: PdfRenderedFields = filterRadioButtonSameName[parseInt(l.toString(), 10)];
+                                if (currentType.uniqueID !== targetRadioButton) {
+                                    currentType.Selected = false;
+                                }
+                                const currentTarget: HTMLElement = document.getElementById(currentType.uniqueID);
+                                if (currentTarget) {
+                                    if (targetRadioButton !== currentTarget.id) {
+                                        // Clears the `Selected` flag that the field data keeps as an expando on the element.
+                                        const radioElement: HTMLElement & { Selected?: boolean } = currentTarget;
+                                        radioElement.Selected = false;
+                                    }
+                                }
+                            }
+                            if (currentData.Value === '' || currentData.Value !== (target as HTMLInputElement).value) {
+                                currentData.Value = (target as HTMLInputElement).value;
+                            }
+                            if ((target as HTMLInputElement).value === currentData.Value
+                                || (target as HTMLInputElement).id === currentData.uniqueID) {
+                                currentData.Selected = true;
+                                if (!isNullOrUndefined((target as {selected?: boolean}).selected)) {
+                                    currentData.Selected = (target as {selected?: boolean}).selected;
+                                }
+                                break;
+                            }
+                            else {
+                                currentData.Selected = false;
+                            }
+                        }
+                    } else if ((target as HTMLInputElement).type === 'checkbox') {
+                        const targetCheckBox : string = (target as HTMLInputElement).id;
+                        const filterCheckBoxSameName : PdfRenderedFields[] = FormFieldsData.filter((sameNameCheckboxField: PdfRenderedFields) => (sameNameCheckboxField.GroupName === (target as HTMLInputElement).name) && sameNameCheckboxField.Name === 'CheckBox');
+                        for (let l: number = 0; l < filterCheckBoxSameName.length; l++) {
+                            const currentType: PdfRenderedFields = filterCheckBoxSameName[parseInt(l.toString(), 10)];
+                            const currentTarget: HTMLInputElement = document.getElementById(currentType.uniqueID) as HTMLInputElement;
+                            if (currentTarget && currentTarget.id === currentData.uniqueID) {
+                                currentData.Selected = currentTarget.checked ? true : false;
+                            } else if (!currentTarget) {
+                                if ((target as HTMLInputElement).value === currentData.Value
+                                    && (target as HTMLInputElement).name === currentData.GroupName) {
+                                    currentData.Selected = (target as HTMLInputElement).checked ? true : false;
+                                } else {
+                                    currentData.Selected = false;
+                                }
+                            }
+                        }
+                        if ((target as HTMLInputElement).id === currentData.uniqueID) {
+                            currentData.Selected = (target as HTMLInputElement).checked ? true : false;
+                        }
+                        if (currentData.Value === ''){
+                            currentData.Value = (target as HTMLInputElement).value;
+                        }
+                    } else if ((target as HTMLInputElement).type === 'select-one' && (target as HTMLInputElement).size === 0) {
+                        if ((target as HTMLSelectElement).selectedIndex < 0) {
+                            (target as HTMLSelectElement).selectedIndex = currentData.selectedIndex;
+                        }
+                        const currentValue: string = optionRawText((target as HTMLSelectElement).options[(
+                            target as HTMLSelectElement).selectedIndex]);
+                        const childrens: HTMLCollection = (target as HTMLInputElement).children;
+                        for (let k: number = 0; k < childrens.length; k++) {
+                            if (optionRawText(childrens[parseInt(k.toString(), 10)] as HTMLOptionElement) === currentValue) {
+                                currentData.SelectedValue = currentValue;
+                                currentData.selectedIndex = (target as HTMLSelectElement).selectedIndex;
+                            }
+                        }
+                        const ddIndex: number = currentData.ComboBoxList ? currentData.ComboBoxList.findIndex((item: TextItem) =>
+                            (item.itemValue) === (target as HTMLInputElement).value
+                        ) : 0;
+                        currentData.selectedIndex = ddIndex > -1 ? ddIndex : (target as HTMLSelectElement).selectedIndex;
+                        currentData.SelectedList = [currentData.selectedIndex];
+                    } else if ((target as HTMLInputElement).type === 'select-multiple' || (target as HTMLInputElement).size > 0) {
+                        const currentValue: HTMLCollectionOf<HTMLOptionElement> = (target as HTMLSelectElement).selectedOptions;
+                        currentData.SelectedList = [];
+                        for (let z: number = 0; z < currentValue.length; z++) {
+                            const childrens: HTMLCollection = (target as HTMLInputElement).children;
+                            for (let k: number = 0; k < childrens.length; k++) {
+                                if (childrens[parseInt(k.toString(), 10)] === currentValue[parseInt(z.toString(), 10)]) {
+                                    currentData.SelectedList.push(k);
+                                }
+                            }
+                        }
+                        currentData.SelectedValue = (target as HTMLInputElement).value;
+                        const index: number = currentData.TextList ? currentData.TextList.findIndex((item: TextItem) =>
+                            (item.itemValue) === (target as HTMLInputElement).value
+                        ) : 0;
+                        currentData.selectedIndex = index > -1 ? index : 0;
+                        currentData.SelectedList = [currentData.selectedIndex];
+                    }
+                    if ((target as HTMLInputElement).disabled) {
+                        currentData.IsReadonly = true;
+                    }
+                    currentData.IsRequired = (target as {Required?: boolean}).Required ? (target as {Required?: boolean}).Required : ((
+                        target as {required?: boolean}).required ? (target as {required?: boolean}).required : false);
+                    currentData.ToolTip = (target as {tooltip?: string}).tooltip ? (target as {tooltip?: string}).tooltip : '';
+                    this.pdfViewerBase.signatureModule.updateFormFieldsCollection(currentData);
+                    filterArrayLength--;
+                    if (filterArrayLength === 0)
+                    {break; }
+                } else if (!isUpdateSameField) {
+                    if (target && (target as HTMLInputElement).getAttribute('list') != null && (target as HTMLInputElement).type === 'text' && currentData.uniqueID === (target as HTMLInputElement).list.id) {
+                        currentData.SelectedValue = (target as HTMLInputElement).value;
+                    }
+                } else if (isUpdateSameField) {
+                    currentData.SelectedValue = (target as PdfRenderedFields).Text;
+                }
+                this.pdfViewerBase.signatureModule.updateFormFieldsCollection(currentData);
+            }
+            this.pdfViewerBase.sessionStorageManager.removeItem(this.pdfViewerBase.documentId + '_formfields');
+            this.pdfViewerBase.setItemInSessionStorage(FormFieldsData, '_formfields');
+        }
+        if (this.pdfViewer.formDesignerModule && target && (target as HTMLInputElement).id) {
+            const selectedItem: PdfFormFieldBaseModel = this.pdfViewer.nameTable[(target as HTMLInputElement).id.split('_')[0]];
+            if (selectedItem && selectedItem.wrapper && selectedItem.wrapper.children[0]) {
+                selectedItem.value = (target as HTMLInputElement).value;
+                const point: PointModel = cornersPointsBeforeRotation(selectedItem.wrapper.children[0]).topLeft;
+                this.pdfViewer.formDesignerModule.
+                    updateFormDesignerFieldInSessionStorage(point, selectedItem.wrapper.children[0] as DiagramHtmlElement,
+                                                            selectedItem.formFieldAnnotationType, selectedItem);
+            }
+        }
+    }
+
+    /**
+     * Shows or hides the signature/initial indicator label of a field.
+     * The label is shown only while the field holds no value and is hidden as soon as
+     * a signature/initial is captured, so that it never overlaps the drawn content.
+     *
+     * @param {HTMLElement} fieldElement - The signature/initial field element
+     * @param {boolean} isHidden - Whether the indicator label has to be hidden
+     * @public
+     * @returns {void}
+     */
+    public updateSignatureIndicator(fieldElement: HTMLElement, isHidden: boolean): void {
+        if (!fieldElement) {
+            return;
+        }
+        const indicatorElement: HTMLElement = this.getSignatureIndicatorElement(fieldElement);
+        if (indicatorElement) {
+            indicatorElement.style.visibility = isHidden ? 'hidden' : 'visible';
+        }
+    }
+
+    /**
+     * Resolves the signature/initial indicator label element of the given field.
+     * In the viewer the field id ends with "input_pageIndex_index" and the indicator is the
+     * "signIcon_pageIndex_index" element rendered on the text layer. In the designer the
+     * indicator is the next sibling of the field element.
+     *
+     * @param {HTMLElement} fieldElement - The signature/initial field element
+     * @private
+     * @returns {HTMLElement} - The indicator label element, if it is present
+     */
+    private getSignatureIndicatorElement(fieldElement: HTMLElement): HTMLElement {
+        if (!fieldElement) {
+            return null;
+        }
+        const fieldId: string = fieldElement.id;
+        if (fieldId) {
+            const idParts: string[] = fieldId.split('_');
+            const pageIndex: string = idParts[idParts.length - 2];
+            const fieldIndex: string = idParts[idParts.length - 1];
+            const indicator: HTMLElement = document.getElementById('signIcon_' + pageIndex + '_' + fieldIndex) ||
+                document.getElementById('initialIcon_' + pageIndex + '_' + fieldIndex);
+            if (indicator) {
+                return indicator;
+            }
+        }
+        const nextSibling: HTMLElement = fieldElement.nextElementSibling as HTMLElement;
+        if (nextSibling && (nextSibling.id.indexOf('signIcon_') === 0 || nextSibling.id.indexOf('initialIcon_') === 0)) {
+            return nextSibling;
+        }
+        const parentIndicator: HTMLElement = fieldElement.parentElement ?
+            fieldElement.parentElement.querySelector('[id^="signIcon_"], [id^="initialIcon_"]') as HTMLElement : null;
+        return parentIndicator;
+    }
+
+    /**
+     * @param {PdfRenderedFields} formField - It describes about the form field
+     * @private
+     * @returns {void}
+     */
+    public updateFormFieldsCollection(formField: PdfRenderedFields): void {
+        const type: FormFieldType = formField['Name'] as FormFieldType;
+        let bounds: IFormFieldBound;
+        if (formField.LineBounds) {
+            if (isNullOrUndefined(formField.Bounds)) {
+                bounds = this.updateBoundsValue(formField.LineBounds) as IFormFieldBound;
+            }
+            else {
+                bounds = formField.Bounds;
+            }
+        }
+        // A field that was edited on the client carries the client side members next to the server ones.
+        const clientField: IRenderedFieldClientMembers = formField;
+        const textList: TextItem[] = (formField.Name === 'DropDown') ? formField.ComboBoxList as TextItem[] : formField.TextList;
+        const formFieldCollection: FormFieldModel = {
+            name: this.retriveFieldName(formField), id: formField.uniqueID, isReadOnly: formField.IsReadonly,
+            isRequired: formField.IsRequired, isPrint: formField.IsPrint !== false, isSelected: formField.Selected,
+            isChecked: type === 'RadioButton' ? false : formField.Selected, type: type, value: type === 'ListBox' || type === 'DropDown' ?
+                formField.SelectedValue : (type === 'Textbox' || type === 'Password' ) ? formField.Text : formField.Value, fontName: formField.FontFamily ? formField.FontFamily : '',
+            pageIndex: formField.PageIndex, pageNumber: formField.PageIndex + 1, isMultiline: clientField.isMultiline ?
+                clientField.isMultiline : formField.Multiline,
+            insertSpaces: clientField.insertSpaces ?
+                clientField.insertSpaces : formField.InsertSpaces,
+            isTransparent: clientField.isTransparent ? clientField.isTransparent :
+                formField.IsTransparent, rotateAngle: clientField.rotateAngle ? clientField.rotateAngle : formField.RotationAngle,
+            selectedIndex: formField.selectedIndex ? [formField.selectedIndex] : formField.SelectedList,
+            options: clientField.options ? clientField.options : textList ? textList : [],
+            bounds: bounds,
+            signatureType: clientField.signatureType ? clientField.signatureType : '' as unknown as SignatureType[], zIndex: formField.zIndex, tooltip: clientField.tooltip ?
+                clientField.tooltip : formField.ToolTip ? formField.ToolTip : '', signatureIndicatorSettings: clientField.signatureIndicatorSettings ?
+                clientField.signatureIndicatorSettings : '' as SignatureIndicatorSettingsModel
+        };
+        this.pdfViewer.formFieldCollections[this.pdfViewer.formFieldCollections.
+            findIndex((el: FormFieldModel) => el.id === formFieldCollection.id)] = formFieldCollection;
+    }
+
+    private updateBoundsValue(lineBounds: IFormFieldBound): PdfBoundsModel | IFormFieldBound {
+        const bounds: PdfBoundsModel = {
+            x: this.ConvertPointToPixel(lineBounds.X), y: this.ConvertPointToPixel(lineBounds.Y),
+            width: this.ConvertPointToPixel(lineBounds.Width), height: this.ConvertPointToPixel(lineBounds.Height)
+        };
+        return bounds;
+    }
+
+    /**
+     * @param {PdfRenderedFields} currentData - It describes about the current data
+     * @private
+     * @returns {string} - string
+     */
+    public retriveFieldName(currentData: PdfRenderedFields): string {
+        let currentField: string;
+        switch (currentData['Name']) {
+        case 'Textbox':
+        case 'Password':
+        case 'SignatureField':
+        case 'InitialField':
+            currentField = currentData.FieldName;
+            break;
+        case 'RadioButton':
+        case 'CheckBox':
+        case 'DropDown':
+        case 'ListBox':
+        case 'Button':
+            currentField = currentData.ActualFieldName;
+            break;
+        }
+        return currentField;
     }
 
     private addSignatureInPage(): void {
@@ -1529,10 +1749,10 @@ export class Signature {
         this.drawOutputString = '';
         this.imageOutputString = '';
     }
-    private typeAddSignature(type? : any): void {
+    private typeAddSignature(type? : string): void {
         if (this.pdfViewerBase.isToolbarSignClicked) {
             const zoomvalue: number = this.pdfViewerBase.getZoomFactor();
-            let annot: any = null;
+            let annot: PdfAnnotationBaseModel = null;
             const annotationName: string = this.pdfViewer.annotation.createGUID();
             this.pdfViewerBase.currentSignatureAnnot = null;
             this.pdfViewerBase.isSignatureAdded = true;
@@ -1575,11 +1795,11 @@ export class Signature {
                 signatureName: annotationName
             };
             this.pdfViewerBase.currentSignatureAnnot = annot;
-            let checkbox: any;
+            let checkbox: HTMLInputElement;
             if (isBlazor()) {
-                checkbox = document.getElementById(this.pdfViewer.element.id + '_signatureCheckBox');
+                checkbox = document.getElementById(this.pdfViewer.element.id + '_signatureCheckBox') as HTMLInputElement;
             } else {
-                checkbox = document.getElementById('checkbox1');
+                checkbox = document.getElementById('checkbox1') as HTMLInputElement;
             }
             if (checkbox && checkbox.checked) {
                 this.addSignatureCollection();
@@ -1588,14 +1808,14 @@ export class Signature {
             this.hideSignaturePanel();
             this.pdfViewerBase.isToolbarSignClicked = false;
         } else {
-            const checkbox: any = document.getElementById('checkbox');
-            const typeCheckbox: any = document.getElementById('checkbox1');
-            const imageCheckbox: any = document.getElementById('checkbox2');
-            let isSignatureAdded: any = false;
+            const checkbox: HTMLInputElement = document.getElementById('checkbox') as HTMLInputElement;
+            const typeCheckbox: HTMLInputElement = document.getElementById('checkbox1') as HTMLInputElement;
+            const imageCheckbox: HTMLInputElement = document.getElementById('checkbox2') as HTMLInputElement;
+            let isSignatureAdded: boolean = false;
             if (!isSignatureAdded) {
                 this.saveDrawSignature(checkbox);
                 this.saveUploadSignature(imageCheckbox);
-                const canvas: any = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_');
+                const canvas: HTMLCanvasElement = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_') as HTMLCanvasElement;
                 if (canvas) {
                     this.saveTypeString = canvas.toDataURL();
                 }
@@ -1642,10 +1862,10 @@ export class Signature {
         }
     }
 
-    private imageAddSignature(type? : any): void {
+    private imageAddSignature(type? : string): void {
         if (this.pdfViewerBase.isToolbarSignClicked) {
             const zoomvalue: number = this.pdfViewerBase.getZoomFactor();
-            let annot: any = null;
+            let annot: PdfAnnotationBaseModel = null;
             const annotationName: string = this.pdfViewer.annotation.createGUID();
             this.pdfViewerBase.currentSignatureAnnot = null;
             this.pdfViewerBase.isSignatureAdded = true;
@@ -1702,11 +1922,11 @@ export class Signature {
                 signatureName: annotationName
             };
             this.pdfViewerBase.currentSignatureAnnot = annot;
-            let checkbox: any;
+            let checkbox: HTMLInputElement;
             if (isBlazor()) {
-                checkbox = document.getElementById(this.pdfViewer.element.id + '_signatureCheckBox');
+                checkbox = document.getElementById(this.pdfViewer.element.id + '_signatureCheckBox') as HTMLInputElement;
             } else {
-                checkbox = document.getElementById('checkbox2');
+                checkbox = document.getElementById('checkbox2') as HTMLInputElement;
             }
             if (checkbox && checkbox.checked) {
                 this.addSignatureCollection();
@@ -1714,14 +1934,14 @@ export class Signature {
             this.hideSignaturePanel();
             this.pdfViewerBase.isToolbarSignClicked = false;
         } else {
-            const checkbox: any = document.getElementById('checkbox');
-            const typeCheckbox: any = document.getElementById('checkbox1');
-            const imageCheckbox: any = document.getElementById('checkbox2');
+            const checkbox: HTMLInputElement = document.getElementById('checkbox') as HTMLInputElement;
+            const typeCheckbox: HTMLInputElement = document.getElementById('checkbox1') as HTMLInputElement;
+            const imageCheckbox: HTMLInputElement = document.getElementById('checkbox2') as HTMLInputElement;
             let isSignatureAdded: boolean = false;
             if (!isSignatureAdded) {
                 this.saveDrawSignature(checkbox);
                 this.saveTypeSignature(typeCheckbox);
-                const canvas: any = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_');
+                const canvas: HTMLCanvasElement = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_') as HTMLCanvasElement;
                 if (canvas) {
                     this.saveUploadString = canvas.toDataURL();
                 }
@@ -1767,11 +1987,11 @@ export class Signature {
         }
     }
 
-    private saveDrawSignature(checkbox: any): void {
+    private saveDrawSignature(checkbox: HTMLInputElement): void {
         if (checkbox) {
             if (checkbox.checked) {
                 if (this.drawOutputString !== '') {
-                    const canvas: any = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_');
+                    const canvas: HTMLCanvasElement = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_') as HTMLCanvasElement;
                     this.saveImageString = canvas.toDataURL();
                     if (!this.pdfViewerBase.isInitialField) {
                         this.saveSignatureString = this.drawOutputString;
@@ -1795,7 +2015,7 @@ export class Signature {
         }
     }
 
-    private saveTypeSignature(typeCheckbox: any): void {
+    private saveTypeSignature(typeCheckbox: HTMLInputElement): void {
         if (typeCheckbox) {
             if (typeCheckbox.checked) {
                 this.updateSignatureTypeValue();
@@ -1822,12 +2042,12 @@ export class Signature {
         }
     }
 
-    private saveUploadSignature(imageCheckbox: any): void {
+    private saveUploadSignature(imageCheckbox: HTMLInputElement): void {
         if (imageCheckbox) {
             if (imageCheckbox.checked) {
-                const imageCanvas: any = document.getElementById(this.pdfViewer.element.id + '_signatureuploadCanvas_');
-                const uploadString: any = imageCanvas.toDataURL();
-                const imageString: any = document.getElementById(this.pdfViewer.element.id + '_e-pv-upload-button').style.visibility === 'hidden' ? uploadString : '';
+                const imageCanvas: HTMLCanvasElement = document.getElementById(this.pdfViewer.element.id + '_signatureuploadCanvas_') as HTMLCanvasElement;
+                const uploadString: string = imageCanvas.toDataURL();
+                const imageString: string = document.getElementById(this.pdfViewer.element.id + '_e-pv-upload-button').style.visibility === 'hidden' ? uploadString : '';
                 if (imageString !== '') {
                     if (!this.pdfViewerBase.isInitialField) {
                         this.issaveImageSignature = true;
@@ -1852,7 +2072,7 @@ export class Signature {
     }
 
     private updateSignatureTypeValue(isType?: boolean): void {
-        const fontElements: any = document.querySelectorAll('.e-pv-font-sign');
+        const fontElements: NodeListOf<HTMLElement> = document.querySelectorAll<HTMLElement>('.e-pv-font-sign');
         if (fontElements) {
             for (let j: number = 0; j < fontElements.length; j++) {
                 if (fontElements[parseInt(j.toString(), 10)] && fontElements[parseInt(j.toString(), 10)].style.borderColor === 'red') {
@@ -1895,7 +2115,7 @@ export class Signature {
     private bindTypeSignatureClickEvent(): void {
         if (isBlazor()) {
             for (let i: number = 0; i < 4; i++) {
-                const fontElement: any = document.querySelector('#' + this.pdfViewer.element.id + '_font_signature' + i);
+                const fontElement: HTMLElement = document.querySelector('#' + this.pdfViewer.element.id + '_font_signature' + i);
                 if (fontElement) {
                     fontElement.addEventListener('click', this.typeSignatureclicked.bind(this));
                 }
@@ -1916,11 +2136,11 @@ export class Signature {
         }
     }
 
-    private typeSignatureclicked(event: any): void {
+    private typeSignatureclicked(event: MouseEvent): void {
         const eventTarget: HTMLElement = event.target as HTMLElement;
         if (eventTarget) {
             for (let i: number = 0; i < 4; i++) {
-                const fontElement: any = document.querySelector('#' + this.pdfViewer.element.id + '_font_signature' + i);
+                const fontElement: HTMLElement = document.querySelector('#' + this.pdfViewer.element.id + '_font_signature' + i);
                 if (fontElement) {
                     fontElement.style.borderColor = '';
                 }
@@ -1935,7 +2155,6 @@ export class Signature {
             this.enableCreateButton(false);
         }
     }
-
 
     private createSignatureCanvas(): HTMLElement {
         const previousField: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_');
@@ -1970,8 +2189,8 @@ export class Signature {
         canvas.addEventListener('touchmove', this.signaturePanelMouseMove.bind(this));
         canvas.addEventListener('touchend', this.signaturePanelMouseUp.bind(this));
         appearanceDiv.appendChild(canvas);
-        let checkBoxObj: any;
-        let input: any;
+        let checkBoxObj: CheckBox;
+        let input: HTMLInputElement;
         let saveCheckBoxContent: string;
         if (this.pdfViewerBase.isToolbarSignClicked && !this.pdfViewerBase.isInitialField) {
             saveCheckBoxContent = this.pdfViewer.localeObj.getConstant('Save Signature');
@@ -2100,7 +2319,7 @@ export class Signature {
         }
         button.addEventListener('click', this.uploadSignatureImage.bind(this));
         this.signfontStyle = [{ FontName: 'Helvetica' }, { FontName: 'Times New Roman' }, { FontName: 'Courier' }, { FontName: 'Symbol' }];
-        const fontSignature: any = [];
+        const fontSignature: HTMLElement[] = [];
         if (this.pdfViewerBase.isToolbarSignClicked && !isNullOrUndefined(this.pdfViewer.handWrittenSignatureSettings.typeSignatureFonts)) {
             for (let j: number = 0; j < 4; j++) {
                 if (!isNullOrUndefined(this.pdfViewer.handWrittenSignatureSettings.typeSignatureFonts[parseInt(j.toString(), 10)])) {
@@ -2116,7 +2335,7 @@ export class Signature {
             fontSignature[parseInt(i.toString(), 10)].classList.add('e-pv-font-sign');
             fontSignature[parseInt(i.toString(), 10)].classList.add('e-pv-signature-text');
             fontSignature[parseInt(i.toString(), 10)].style.lineHeight = '1.5';
-            fontSignature[parseInt(i.toString(), 10)].tabIndex = '-1';
+            fontSignature[parseInt(i.toString(), 10)].tabIndex = -1;
             if (canvasHeight === 275) {
                 fontSignature[parseInt(i.toString(), 10)].style.fontSize = '13px';
                 fontSignature[parseInt(i.toString(), 10)].style.height = '78px';
@@ -2130,8 +2349,8 @@ export class Signature {
         }
         this.fontsign = fontSignature;
         // eslint-disable-next-line
-        const proxy: any = this;
-        let items: any = [];
+        const proxy: Signature = this;
+        let items: TabItemModel[] = [];
         if (this.pdfViewerBase.isToolbarSignClicked) {
             if (this.pdfViewerBase.isInitialField) {
                 items = this.showHideSignatureTab((this.pdfViewer.handWrittenSignatureSettings.initialDialogSettings  ?
@@ -2165,9 +2384,9 @@ export class Signature {
             items: items
         });
         this.tabObj.appendTo(tab);
-        if (items[0].header.label === 'DRAW') {
+        if ((items[0].header as HeaderModel & { label: string }).label === 'DRAW') {
             this.signaturetype = 'Draw';
-        } else if (items[0].header.label === 'TYPE') {
+        } else if ((items[0].header as HeaderModel & { label: string }).label === 'TYPE') {
             this.signaturetype = 'Type';
         } else {
             this.signaturetype = 'Image';
@@ -2202,7 +2421,7 @@ export class Signature {
         }
     }
 
-    private select: any = function (e: SelectEventArgs): void {
+    private select: (e: SelectEventArgs) => void = function (e: SelectEventArgs): void {
         if (this.canvasTouched) {
             this.mouseMoving = true;
             this.canvasTouched = false;
@@ -2216,13 +2435,13 @@ export class Signature {
     private handleSelectEvent(e: SelectEventArgs): void {
         let headerText: string = '';
         const maximumWidth: number = 750;
-        const tabInstance: any = (document.getElementById(this.pdfViewer.element.id + 'Signature_tab') as any).ej2_instances[0];
+        const tabInstance: Tab = (document.getElementById(this.pdfViewer.element.id + 'Signature_tab') as DomElements).ej2_instances[0] as Tab;
         if (tabInstance) {
             if (tabInstance.items.length > 0) {
                 for (let i: number = 0; i < tabInstance.items.length; i++) {
-                    const headerValue: any = tabInstance.items[parseInt(i.toString(), 10)].header.text;
+                    const headerValue: string = tabInstance.items[parseInt(i.toString(), 10)].header.text as string;
                     if (headerValue === e.selectedItem.textContent) {
-                        headerText = tabInstance.items[parseInt(i.toString(), 10)].header.label;
+                        headerText = (tabInstance.items[parseInt(i.toString(), 10)].header as HeaderModel & { label: string }).label;
                     }
                 }
             }
@@ -2234,7 +2453,7 @@ export class Signature {
             const drawCheckbox: HTMLElement = document.getElementById('checkbox');
             this.hideSignatureCheckbox(drawCheckbox);
         } else if (headerText.toLocaleLowerCase() === 'type') {
-            const canvas : any = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_');
+            const canvas : HTMLCanvasElement = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_') as HTMLCanvasElement;
             if (canvas) {
                 this.drawSignatureDataUrl = canvas.toDataURL();
             }
@@ -2243,14 +2462,14 @@ export class Signature {
             this.enableCreateSignatureButton();
             const typeCheckbox: HTMLElement = document.getElementById('checkbox1');
             this.hideSignatureCheckbox(typeCheckbox);
-            const textbox: any = document.getElementById(this.pdfViewer.element.id + '_e-pv-Signtext-box');
+            const textbox: HTMLInputElement = document.getElementById(this.pdfViewer.element.id + '_e-pv-Signtext-box') as HTMLInputElement;
             if (!this.pdfViewerBase.isInitialField && this.saveSignatureTypeString !== '' && textbox.value !== '' && !this.pdfViewerBase.isToolbarSignClicked) {
                 this.renderSignatureText();
             } else if (this.pdfViewerBase.isInitialField && this.saveInitialTypeString !== '' && textbox.value !== '' && !this.pdfViewerBase.isToolbarSignClicked) {
                 this.renderSignatureText();
             }
         } else if (headerText.toLocaleLowerCase() === 'upload') {
-            const canvas : any = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_');
+            const canvas : HTMLCanvasElement = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_') as HTMLCanvasElement;
             if (canvas) {
                 this.drawSignatureDataUrl = canvas.toDataURL();
             }
@@ -2297,23 +2516,24 @@ export class Signature {
         }
     }
 
-    private showHideSignatureTab(displayMode: DisplayMode, appearanceDiv: HTMLElement, typeDiv: HTMLElement, uploadDiv: HTMLElement): any {
-        const items: any = [];
+    private showHideSignatureTab(displayMode: DisplayMode, appearanceDiv: HTMLElement,
+                                 typeDiv: HTMLElement, uploadDiv: HTMLElement): TabItemModel[] {
+        const items: TabItemModel[] = [];
         if (displayMode & DisplayMode.Draw) {
             items.push({
-                header: { 'text': this.pdfViewer.localeObj.getConstant('Draw-hand Signature'), 'label': 'DRAW' },
+                header: { 'text': this.pdfViewer.localeObj.getConstant('Draw-hand Signature'), 'label': 'DRAW' } as HeaderModel & { label: string },
                 content: appearanceDiv
             });
         }
         if (displayMode & DisplayMode.Text) {
             items.push({
-                header: { 'text': this.pdfViewer.localeObj.getConstant('Type Signature'), 'label': 'TYPE' },
+                header: { 'text': this.pdfViewer.localeObj.getConstant('Type Signature'), 'label': 'TYPE' } as HeaderModel & { label: string },
                 content: typeDiv
             });
         }
         if (displayMode & DisplayMode.Upload) {
             items.push({
-                header: { 'text': this.pdfViewer.localeObj.getConstant('Upload Signature'), 'label': 'UPLOAD' },
+                header: { 'text': this.pdfViewer.localeObj.getConstant('Upload Signature'), 'label': 'UPLOAD' } as HeaderModel & { label: string },
                 content: uploadDiv
             });
         }
@@ -2325,11 +2545,8 @@ export class Signature {
      * @returns {void}
      */
     public createSignatureFileElement(): void {
-        const signImage: any = createElement('input', { id: this.pdfViewer.element.id + '_signElement', attrs: { 'type': 'file' } });
+        const signImage: HTMLInputElement = createElement('input', { id: this.pdfViewer.element.id + '_signElement', styles: 'position:fixed; left:-100em', attrs: { 'type': 'file' } }) as HTMLInputElement;
         signImage.setAttribute('accept', '.jpg,.jpeg,.png');
-        signImage.style.position = 'absolute';
-        signImage.style.left = '0px';
-        signImage.style.top = '0px';
         signImage.style.visibility = 'hidden';
         signImage.setAttribute('aria-label', 'Upload signature image');
         document.body.appendChild(signImage);
@@ -2347,22 +2564,23 @@ export class Signature {
         }
     }
 
-    private addStampImage = (args: any): void => {
+    private addStampImage = (args: Event): void => {
         // eslint-disable-next-line
-        const proxy: any = this;
-        const upoadedFiles: any = args.target.files;
-        if (args.target.files[0] !== null) {
+        const proxy: Signature = this;
+        const upoadedFiles: FileList = (args.target as HTMLInputElement).files;
+        if (upoadedFiles[0] !== null) {
             const uploadedFile: File = upoadedFiles[0];
             if (uploadedFile.type.split('/')[0] === 'image') {
                 const reader: FileReader = new FileReader();
-                reader.onload = (e: any): void => {
-                    const canvas: any = document.getElementById(this.pdfViewer.element.id + '_signatureuploadCanvas_');
-                    const context: any = canvas.getContext('2d');
-                    const image: any = new Image();
+                reader.onload = (e: ProgressEvent): void => {
+                    const readerResult: string = (e.currentTarget as FileReader).result as string;
+                    const canvas: HTMLCanvasElement = document.getElementById(this.pdfViewer.element.id + '_signatureuploadCanvas_') as HTMLCanvasElement;
+                    const context: CanvasRenderingContext2D = canvas.getContext('2d');
+                    const image: HTMLImageElement = new Image();
                     // eslint-disable-next-line
-                    const proxy: any = this;
+                    const proxy: Signature = this;
                     image.onload = (): void => {
-                        const signbutton: any = document.getElementById(this.pdfViewer.element.id + '_e-pv-upload-button');
+                        const signbutton: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_e-pv-upload-button');
                         signbutton.style.visibility = 'hidden';
                         context.drawImage(image, 0, 0, canvas.width, canvas.height);
                         proxy.enableCreateButton(false);
@@ -2370,22 +2588,23 @@ export class Signature {
                         proxy.signatureImageHeight = image.naturalHeight;
                         proxy.signatureImageWidth = image.naturalWidth;
                     };
-                    image.src = e.currentTarget.result;
-                    proxy.outputString =  e.currentTarget.result;
-                    proxy.switchTabImageSignature =  e.currentTarget.result;
+                    image.src = readerResult;
+                    proxy.outputString = readerResult;
+                    // Legacy property kept for backward compatibility; it is not part of the class shape.
+                    (proxy as Signature & { switchTabImageSignature?: string }).switchTabImageSignature = readerResult;
                 };
                 reader.readAsDataURL(uploadedFile);
             }
         }
-        args.target.value = '';
-        args.currentTarget.value = '';
+        (args.target as HTMLInputElement).value = '';
+        (args.currentTarget as HTMLInputElement).value = '';
     };
 
     private renderSignatureText(): void {
         const maximumWidth: number = 750;
         let enableButtons: boolean;
-        const fontDiv: any = document.getElementById(this.pdfViewer.element.id + '_font_appearance');
-        const textBox: any = document.getElementById(this.pdfViewer.element.id + '_e-pv-Signtext-box');
+        const fontDiv: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_font_appearance');
+        const textBox: HTMLInputElement = document.getElementById(this.pdfViewer.element.id + '_e-pv-Signtext-box') as HTMLInputElement;
         for (let i: number = 0; i < this.signfontStyle.length; i++) {
             this.fontsign[parseInt(i.toString(), 10)].innerHTML = textBox.value;
             this.fontsign[parseInt(i.toString(), 10)].style.fontFamily = this.signfontStyle[parseInt(i.toString(), 10)].FontName;
@@ -2401,7 +2620,7 @@ export class Signature {
             fontDiv.appendChild(this.fontsign[parseInt(i.toString(), 10)]);
         }
         for (let i: number = 0; i < this.signfontStyle.length; i++) {
-            const clickSign: any = document.getElementById('_font_signature' + i + '');
+            const clickSign: HTMLElement = document.getElementById('_font_signature' + i + '');
             clickSign.addEventListener('click', this.typeSignatureclick.bind(this));
         }
         if (textBox.value.trim() === '') {
@@ -2420,12 +2639,12 @@ export class Signature {
     private typeSignatureclick(event: MouseEvent): void {
         const eventTarget: HTMLElement = event.target as HTMLElement;
         if (eventTarget.textContent.trim() !== '') {
-            const createButton: any = document.getElementsByClassName('e-pv-createbtn')[0];
+            const createButton: DomElements = document.getElementsByClassName('e-pv-createbtn')[0] as DomElements;
             if (createButton && createButton.ej2_instances && createButton.ej2_instances.length && createButton.ej2_instances[0]) {
-                createButton.ej2_instances[0].disabled = false;
+                (createButton.ej2_instances[0] as { disabled: boolean }).disabled = false;
             }
             for (let i: number = 0; i < 4; i++) {
-                const fontElement: any = document.getElementById('_font_signature' + i + '');
+                const fontElement: HTMLElement = document.getElementById('_font_signature' + i + '');
                 if (fontElement) {
                     fontElement.style.borderColor = '';
                     fontElement.classList.remove('e-pv-selected-fontdiv');
@@ -2443,33 +2662,34 @@ export class Signature {
     }
 
     /**
-     * @param {any} bounds - It describes about the bounds value
-     * @param {any} position - It describes about the position
+     * @param {PdfBoundsModel} bounds - It describes about the bounds value
+     * @param {ISignaturePosition} position - It describes about the position
      * @private
      * @returns {void}
      */
-    public addSignatureCollection(bounds?: any, position?: any): void {
+    public addSignatureCollection(bounds?: PdfBoundsModel, position?: { currentHeight: number, currentWidth: number,
+        currentLeft: number, currentTop: number }): void {
         let minimumX: number = -1;
         let minimumY: number = -1;
         let maximumX: number = -1;
         let maximumY: number = -1;
-        const collectionData: any = processPathData(this.outputString);
+        const collectionData: Object[] = processPathData(this.outputString);
         const newCanvas: HTMLCanvasElement = document.createElement('canvas');
-        const context: any = newCanvas.getContext('2d');
-        let imageString: any;
+        const context: CanvasRenderingContext2D = newCanvas.getContext('2d');
+        let imageString: string;
         const signatureType: string = this.pdfViewerBase.currentSignatureAnnot.shapeAnnotationType;
         if (signatureType === 'HandWrittenSignature') {
             if (collectionData.length !== 0) {
                 for (let k: number = 0; k < collectionData.length; k++) {
-                    const val: any = collectionData[parseInt(k.toString(), 10)];
+                    const val: PathSegment = collectionData[parseInt(k.toString(), 10)] as PathSegment;
                     if (minimumX === -1) {
-                        minimumX = (val['x']);
-                        maximumX = (val['x']);
-                        minimumY = (val['y']);
-                        maximumY = (val['y']);
+                        minimumX = (val.x);
+                        maximumX = (val.x);
+                        minimumY = (val.y);
+                        maximumY = (val.y);
                     } else {
-                        const point1: any = (val['x']);
-                        const point2: any = (val['y']);
+                        const point1: number = (val.x);
+                        const point2: number = (val.y);
                         if (minimumX >= point1) {
                             minimumX = point1;
                         }
@@ -2503,12 +2723,12 @@ export class Signature {
                 }
                 context.beginPath();
                 for (let n: number = 0; n < collectionData.length; n++) {
-                    const val: any = collectionData[parseInt(n.toString(), 10)];
-                    const point1: number = ((val['x'] - minimumX) / differenceX) + left;
-                    const point2: number = ((val['y'] - minimumY) / differenceY) + top;
-                    if (val['command'] === 'M') {
+                    const val: PathSegment = collectionData[parseInt(n.toString(), 10)] as PathSegment;
+                    const point1: number = ((val.x - minimumX) / differenceX) + left;
+                    const point2: number = ((val.y - minimumY) / differenceY) + top;
+                    if (val.command === 'M') {
                         context.moveTo(point1, point2);
-                    } else if (val['command'] === 'L') {
+                    } else if (val.command === 'L') {
                         context.lineTo(point1, point2);
                     }
                 }
@@ -2525,13 +2745,14 @@ export class Signature {
         if (bounds) {
             this.saveImageString = imageString;
         } else {
-            const signCollection: any = {};
+            const signCollection: ISignatureOutput = {};
             signCollection['sign_' + this.pdfViewerBase.imageCount] = this.outputString;
             this.outputcollection.push(signCollection);
-            const signBounds: any = {};
-            signBounds['height'] = this.pdfViewerBase.currentSignatureAnnot.bounds.height;
-            signBounds['width'] = this.pdfViewerBase.currentSignatureAnnot.bounds.width;
-            const signature: any = [];
+            const signBounds: ISignatureImageBounds = {
+                height: this.pdfViewerBase.currentSignatureAnnot.bounds.height,
+                width: this.pdfViewerBase.currentSignatureAnnot.bounds.width
+            };
+            const signature: ISignatureImage[] = [];
             signature.push({ id: 'sign_' + this.pdfViewerBase.imageCount, imageData: imageString, signatureType: signatureType, fontFamily: this.pdfViewerBase.currentSignatureAnnot.fontFamily, bounds: signBounds });
             this.signaturecollection.push({ image: signature, isInitial: this.pdfViewerBase.isInitialField });
             this.pdfViewerBase.imageCount++;
@@ -2582,9 +2803,9 @@ export class Signature {
             let keyString: string = '';
             let signatureType: PdfAnnotationType;
             let signatureFontFamily: string;
-            let bounds: any;
+            let bounds: ISignatureImageBounds;
             for (let collection: number = 0; collection < this.outputcollection.length; collection++) {
-                const collectionAddedsign: any = this.outputcollection[parseInt(collection.toString(), 10)];
+                const collectionAddedsign: ISignatureOutput = this.outputcollection[parseInt(collection.toString(), 10)];
                 const eventTarget: HTMLElement = event.target as HTMLElement;
                 if (eventTarget && eventTarget.id === 'sign_' + collection || eventTarget && eventTarget.id === 'sign_border' + collection) {
                     keyString = collectionAddedsign['sign_' + collection];
@@ -2595,14 +2816,15 @@ export class Signature {
                 const eventTarget: HTMLElement = event.target as HTMLElement;
                 const signatureId: string = this.signaturecollection[parseInt(signatureIndex.toString(), 10)].image[0].id.split('_')[1];
                 if (eventTarget && eventTarget.id === 'sign_' + signatureId || eventTarget && eventTarget.id === 'sign_border' + signatureId) {
-                    signatureType = this.signaturecollection[parseInt(signatureIndex.toString(), 10)].image[0].signatureType;
-                    signatureFontFamily = this.signaturecollection[parseInt(signatureIndex.toString(), 10)].image[0].fontFamily;
-                    bounds = this.signaturecollection[parseInt(signatureIndex.toString(), 10)].image[0].bounds;
+                    const signatureImage: ISignatureImage = this.signaturecollection[parseInt(signatureIndex.toString(), 10)].image[0];
+                    signatureType = signatureImage.signatureType as PdfAnnotationType;
+                    signatureFontFamily = signatureImage.fontFamily;
+                    bounds = signatureImage.bounds;
                     break;
                 }
             }
             if (signatureType === 'HandWrittenSignature') {
-                const signatureBounds: any = this.updateSignatureAspectRatio(keyString, true);
+                const signatureBounds: PdfBoundsModel = this.updateSignatureAspectRatio(keyString, true);
                 if (bounds.width !== signatureBounds.width && bounds.height !== signatureBounds.height) {
                     currentWidth =  bounds.width;
                     currentHeight =  bounds.height;
@@ -2640,24 +2862,25 @@ export class Signature {
         this.setTabItemWidth(fontAppearance);
     }
 
-    private setTabItemWidth(canvas: any): void {
+    private setTabItemWidth(canvas: HTMLElement & { width?: number }): void {
         let padding: number = 2;
         const maximumWidth: number = 750;
         const canvasWidth: number = 714;
         const margin: number = 50;
-        const elem: any = document.querySelector('.e-dlg-content');
+        const elem: Element = document.querySelector('.e-dlg-content');
         if (elem) {
-            const style: any = getComputedStyle(elem);
+            const style: CSSStyleDeclaration = getComputedStyle(elem);
             padding = padding + parseInt(style.paddingLeft, 10) + parseInt(style.paddingRight, 10);
         }
         if (canvas && this.signatureDialog && this.signatureDialog.visible) {
             if (canvas.tagName !== 'DIV') {
-                const context: CanvasRenderingContext2D = (canvas as HTMLCanvasElement).getContext('2d');
-                const canvasContent: string = canvas.toDataURL();
+                const canvasEl: HTMLCanvasElement = canvas as HTMLCanvasElement;
+                const context: CanvasRenderingContext2D = canvasEl.getContext('2d');
+                const canvasContent: string = canvasEl.toDataURL();
                 const image: HTMLImageElement = new Image();
                 image.src = canvasContent;
                 image.onload = (): void => {
-                    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+                    context.drawImage(image, 0, 0, canvasEl.width, canvasEl.height);
                 };
             }
             if (this.pdfViewer.element.parentElement.clientWidth > maximumWidth) {
@@ -2671,7 +2894,7 @@ export class Signature {
         const fontInnerDiv: HTMLCollectionOf<Element> = document.getElementsByClassName('e-pv-font-sign');
         if (canvas && fontInnerDiv && fontInnerDiv.length > 0) {
             for (let i: number = 0; i < fontInnerDiv.length; i++) {
-                const fontDiv: any = fontInnerDiv[parseInt(i.toString(), 10)];
+                const fontDiv: HTMLElement = fontInnerDiv[parseInt(i.toString(), 10)] as HTMLElement;
                 fontDiv.style.width = ((canvas.width / 2) - margin) + 'px';
             }
         }
@@ -2679,12 +2902,12 @@ export class Signature {
 
     private drawSignOnTabSwitch(): void {
         // eslint-disable-next-line
-        const proxy: any = this;
+        const proxy: Signature = this;
         const image: HTMLImageElement = new Image();
         image.onload = (): void => {
-            const canvas: any = document.getElementById(proxy.pdfViewer.element.id + '_signatureCanvas_');
+            const canvas: HTMLCanvasElement = document.getElementById(proxy.pdfViewer.element.id + '_signatureCanvas_') as HTMLCanvasElement;
             if (canvas) {
-                const context: any = canvas.getContext('2d');
+                const context: CanvasRenderingContext2D = canvas.getContext('2d');
                 context.drawImage(image, 0, 0);
             }
         };
@@ -2693,12 +2916,12 @@ export class Signature {
 
     private imageSignOnTabSwitch(): void {
         // eslint-disable-next-line
-        const proxy: any = this;
+        const proxy: Signature = this;
         const image: HTMLImageElement = new Image();
         image.onload = function (): void {
-            const canvas: any = document.getElementById(proxy.pdfViewer.element.id + '_signatureuploadCanvas_');
+            const canvas: HTMLCanvasElement = document.getElementById(proxy.pdfViewer.element.id + '_signatureuploadCanvas_') as HTMLCanvasElement;
             if (canvas) {
-                const context: any = canvas.getContext('2d');
+                const context: CanvasRenderingContext2D = canvas.getContext('2d');
                 const signbutton: HTMLElement = document.getElementById(proxy.pdfViewer.element.id + '_e-pv-upload-button');
                 signbutton.style.visibility = 'hidden';
                 context.drawImage(image, 0, 0, canvas.width, canvas.height);
@@ -2724,17 +2947,17 @@ export class Signature {
     }
 
     private enableCreateButton(isEnable: boolean): void {
-        const createbtn: any = document.getElementsByClassName('e-pv-createbtn')[0];
+        const createbtn: DomElements = document.getElementsByClassName('e-pv-createbtn')[0] as DomElements;
         if (createbtn && createbtn.ej2_instances && createbtn.ej2_instances.length && createbtn.ej2_instances[0]) {
-            createbtn.ej2_instances[0].disabled = isEnable;
+            (createbtn.ej2_instances[0] as { disabled: boolean }).disabled = isEnable;
         }
         this.enableClearbutton(isEnable);
     }
 
     private enableClearbutton(isEnable: boolean): void {
-        const clearbtn: any = document.getElementsByClassName('e-pv-clearbtn')[0];
+        const clearbtn: DomElements = document.getElementsByClassName('e-pv-clearbtn')[0] as DomElements;
         if (clearbtn && clearbtn.ej2_instances && clearbtn.ej2_instances.length && clearbtn.ej2_instances[0]) {
-            clearbtn.ej2_instances[0].disabled = isEnable;
+            (clearbtn.ej2_instances[0] as { disabled: boolean }).disabled = isEnable;
         }
     }
 
@@ -2753,7 +2976,7 @@ export class Signature {
         {
             event = event as TouchEvent;
             const element: HTMLElement = event.target as HTMLElement;
-            const currentRect: any = element.getBoundingClientRect();
+            const currentRect: ClientRect | DOMRect = element.getBoundingClientRect();
             this.mouseX = event.changedTouches[0].clientX - currentRect.left;
             this.mouseY = event.changedTouches[0].clientY - currentRect.top;
         }
@@ -2773,8 +2996,8 @@ export class Signature {
     }
 
     private drawSignatureInCanvas(): void {
-        const canvas: any = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_');
-        const context: any = canvas.getContext('2d');
+        const canvas: HTMLCanvasElement = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_') as HTMLCanvasElement;
+        const context: CanvasRenderingContext2D = canvas.getContext('2d');
         context.beginPath();
         context.moveTo(this.oldX, this.oldY);
         context.lineTo(this.mouseX, this.mouseY);
@@ -2803,7 +3026,7 @@ export class Signature {
         this.mouseMoving = false;
     }
 
-    private convertToPath(newObject: any): void {
+    private convertToPath(newObject: number[]): void {
         this.movePath(newObject[0], newObject[1]);
         this.linePath(newObject[0], newObject[1]);
         for (let n: number = 2; n < newObject.length; n = n + 2) {
@@ -2820,29 +3043,30 @@ export class Signature {
     }
 
     /**
-     * @param {any} type - It describes about the type
+     * @param {SelectEventArgs | MouseEvent} type - It describes about the type
      * @private
      * @returns {void}
      */
-    public clearSignatureCanvas(type?: any): void {
+    public clearSignatureCanvas(type?: SelectEventArgs | MouseEvent): void {
         let isCanvasClear: boolean = true;
-        let drawObject: any = [];
-        if (type && !isNullOrUndefined(type.previousIndex) && !isNullOrUndefined(type.selectedIndex)) {
+        let drawObject: number[] = [];
+        if (type && !isNullOrUndefined((type as SelectEventArgs).previousIndex) &&
+            !isNullOrUndefined((type as SelectEventArgs).selectedIndex)) {
             isCanvasClear = false;
-            if (type.previousIndex === 0) {
+            if ((type as SelectEventArgs).previousIndex === 0) {
                 this.drawOutputString = this.outputString;
                 drawObject = this.newObject;
             }
-            else if (type.previousIndex === 2) {
+            else if ((type as SelectEventArgs).previousIndex === 2) {
                 this.imageOutputString = this.outputString;
             }
             this.outputString = '';
             this.newObject = [];
-            if (type.selectedIndex === 0) {
+            if ((type as SelectEventArgs).selectedIndex === 0) {
                 this.outputString = this.drawOutputString;
                 this.newObject = drawObject;
             }
-            else if (type.selectedIndex === 2) {
+            else if ((type as SelectEventArgs).selectedIndex === 2) {
                 this.outputString = this.imageOutputString;
             }
         }  else {
@@ -2852,7 +3076,8 @@ export class Signature {
         let isClearDrawTab: boolean = false;
         let isClearTypeTab: boolean = false;
         let isClearImageTab: boolean = false;
-        if (type && type.currentTarget && type.currentTarget.classList.contains('e-pv-clearbtn')) {
+        if (type && (type as MouseEvent).currentTarget &&
+            ((type as MouseEvent).currentTarget as HTMLElement).classList.contains('e-pv-clearbtn')) {
             isCanvasClear = false;
             if (this.signaturetype === 'Draw') {
                 isClearDrawTab = true;
@@ -2864,22 +3089,22 @@ export class Signature {
                 this.clearUploadString = true;
             }
         }
-        const canvas: any = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_');
+        const canvas: HTMLCanvasElement = document.getElementById(this.pdfViewer.element.id + '_signatureCanvas_') as HTMLCanvasElement;
         if ((canvas && isCanvasClear) || (isClearDrawTab)) {
-            const context: any = canvas.getContext('2d');
+            const context: CanvasRenderingContext2D = canvas.getContext('2d');
             context.clearRect(0, 0, canvas.width, canvas.height);
         }
-        const imageCanvas: any = document.getElementById(this.pdfViewer.element.id + '_signatureuploadCanvas_');
+        const imageCanvas: HTMLCanvasElement = document.getElementById(this.pdfViewer.element.id + '_signatureuploadCanvas_') as HTMLCanvasElement;
         if (imageCanvas && isCanvasClear || (isClearImageTab)) {
-            const context: any = imageCanvas.getContext('2d');
+            const context: CanvasRenderingContext2D = imageCanvas.getContext('2d');
             context.clearRect(0, 0, imageCanvas.width, imageCanvas.height);
-            const signbutton: any = document.getElementById(this.pdfViewer.element.id + '_e-pv-upload-button');
+            const signbutton: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_e-pv-upload-button');
             if (signbutton) {
                 signbutton.style.visibility = '';
             }
         }
-        const fontdiv: any = document.getElementById(this.pdfViewer.element.id + '_font_appearance');
-        const textbox: any = document.getElementById(this.pdfViewer.element.id + '_e-pv-Signtext-box');
+        const fontdiv: HTMLElement = document.getElementById(this.pdfViewer.element.id + '_font_appearance');
+        const textbox: HTMLInputElement = document.getElementById(this.pdfViewer.element.id + '_e-pv-Signtext-box') as HTMLInputElement;
         if ((fontdiv && textbox && isCanvasClear) || (isClearTypeTab)) {
             textbox.value = '';
             if (!isBlazor()) {
@@ -2913,66 +3138,67 @@ export class Signature {
      */
     public saveSignature(): string {
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_sign');
-        const annotations: Array<any> = [];
+        const annotations: PdfSignAnnotation[][] = [];
         for (let j: number = 0; j < this.pdfViewerBase.pageCount; j++) {
             annotations[parseInt(j.toString(), 10)] = [];
         }
         if (storeObject) {
             let annotationCollection: IPageAnnotations[] = JSON.parse(JSON.stringify(storeObject)) as IPageAnnotations[];
             for (let i: number = 0; i < annotationCollection.length; i++) {
-                let newArray: ISignAnnotation[] = [];
+                let newArray: PdfSignAnnotation[] = [];
                 const pageAnnotationObject: IPageAnnotations = annotationCollection[parseInt(i.toString(), 10)];
                 if (pageAnnotationObject) {
                     for (let z: number = 0; pageAnnotationObject.annotations.length > z; z++) {
                         if (this.pdfViewer.isSignatureEditable){
                             const signatureSettings: AnnotationSettings = this.pdfViewer.handWrittenSignatureSettings as AnnotationSettings;
-                            const annotationSettings: any = this.pdfViewer.annotationSettings;
-                            const annotationAuthor : string = (signatureSettings.author !== 'Guest') ? signatureSettings.author : annotationSettings.author ? annotationSettings.author : 'Guest';
+                            const annotationSettings: AnnotationSettingsModel = this.pdfViewer.annotationSettings;
+                            const annotationAuthor : string = ((signatureSettings).author !== 'Guest') ? (signatureSettings).author : annotationSettings.author ? annotationSettings.author : 'Guest';
                             pageAnnotationObject.annotations[parseInt(z.toString(), 10)].author = annotationAuthor;
                         }
                         const strokeColorString: string = pageAnnotationObject.annotations[parseInt(z.toString(), 10)].strokeColor ? pageAnnotationObject.annotations[parseInt(z.toString(), 10)].strokeColor : 'black';
                         pageAnnotationObject.annotations[parseInt(z.toString(), 10)].strokeColor =
                          JSON.stringify(this.getRgbCode(strokeColorString));
-                        pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds =
-                         JSON.stringify(this.pdfViewer.annotation.
-                             getBounds(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds,
-                                       pageAnnotationObject.pageIndex));
-                        if (pageAnnotationObject.annotations[parseInt(z.toString(), 10)].shapeAnnotationType === 'HandWrittenSignature' || pageAnnotationObject.annotations[parseInt(z.toString(), 10)].signatureName === 'ink') {
+                        const signAnnotation: PdfSignAnnotation =
+                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)] as unknown as PdfSignAnnotation;
+                        setSerializedMember(signAnnotation, 'bounds', JSON.stringify(this.pdfViewer.annotation.
+                            getBounds(signAnnotation.bounds, pageAnnotationObject.pageIndex)));
+                        if (pageAnnotationObject.annotations[parseInt(z.toString(), 10)].shapeAnnotationType === 'HandWrittenSignature' || (pageAnnotationObject.annotations[parseInt(z.toString(), 10)] as unknown as PdfSignAnnotation).signatureName === 'ink') {
                             const collectionData: Object[] =
-                            processPathData(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].data);
+                            processPathData(signAnnotation.data);
                             const csData: Object[] = splitArrayCollection(collectionData);
-                            pageAnnotationObject.annotations[parseInt(z.toString(), 10)].data = JSON.stringify(csData);
+                            (signAnnotation.data = JSON.stringify(csData));
                         } else {
-                            if (pageAnnotationObject.annotations[parseInt(z.toString(), 10)].shapeAnnotationType === 'SignatureText' && !this.checkDefaultFont(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].fontFamily)) {
-                                const signTypeCanvas: HTMLCanvasElement = createElement('canvas') as HTMLCanvasElement;
-                                const bounds: any = JSON.parse(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].bounds);
+                            if (pageAnnotationObject.annotations[parseInt(z.toString(), 10)].shapeAnnotationType === 'SignatureText' &&
+                                !this.checkDefaultFont(signAnnotation.fontFamily)) {
+                                const bounds: PdfBoundsModel = JSON.parse(String(signAnnotation.bounds));
                                 const scaleFactor: number = 3;
-                                const fontSize: number = pageAnnotationObject.annotations[parseInt(z.toString(), 10)].fontSize;
+                                const fontSize: number = signAnnotation.fontSize as number;
                                 const width: number = (bounds && bounds.width) || 150;
                                 const height: number = (bounds && bounds.height) || (fontSize * 2.5);
+                                const signTypeCanvas: HTMLCanvasElement = createElement('canvas') as HTMLCanvasElement;
                                 signTypeCanvas.width = width * scaleFactor;
                                 signTypeCanvas.height = height * scaleFactor;
                                 const canvasContext: CanvasRenderingContext2D = signTypeCanvas.getContext('2d');
                                 canvasContext.scale(scaleFactor, scaleFactor);
-                                (canvasContext as any).textRendering = 'optimizeLegibility';
+                                (canvasContext as CanvasRenderingContext2D & { textRendering: string }).textRendering = 'optimizeLegibility';
                                 canvasContext.imageSmoothingEnabled = true;
                                 canvasContext.imageSmoothingQuality = 'high';
                                 canvasContext.textAlign = 'center';
-                                canvasContext.font = fontSize + 'px ' + pageAnnotationObject.annotations[parseInt(z.toString(), 10)].fontFamily;
+                                canvasContext.font = fontSize + 'px ' + (pageAnnotationObject.annotations[parseInt(z.toString(), 10)] as unknown as PdfSignAnnotation).fontFamily;
                                 const x: number = width / 2;
                                 const y: number = (height / 2) + (fontSize * 0.4);
-                                canvasContext.fillText(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].data, x, y);
-                                pageAnnotationObject.annotations[parseInt(z.toString(), 10)].data = JSON.stringify(
+                                canvasContext.fillText(signAnnotation.data, x, y);
+                                signAnnotation.data = JSON.stringify(
                                     signTypeCanvas.toDataURL('image/png', 1.0)
                                 );
                                 pageAnnotationObject.annotations[parseInt(z.toString(), 10)].shapeAnnotationType = 'SignatureImage';
                             } else {
-                                pageAnnotationObject.annotations[parseInt(z.toString(), 10)].data =
-                                 JSON.stringify(pageAnnotationObject.annotations[parseInt(z.toString(), 10)].data);
+                                signAnnotation.data =
+                                    JSON.stringify(signAnnotation.data);
                             }
                         }
                     }
-                    newArray = pageAnnotationObject.annotations;
+                    newArray = pageAnnotationObject.annotations as unknown as PdfSignAnnotation[];
                 }
                 annotations[pageAnnotationObject.pageIndex] = newArray;
             }
@@ -2996,9 +3222,9 @@ export class Signature {
     /**
      * @param {string} colorString - It describes about the color string value
      * @private
-     * @returns {any} - any
+     * @returns {RGBA} - RGBA
      */
-    public getRgbCode(colorString: string): any {
+    public getRgbCode(colorString: string): RGBA {
         /* eslint-disable-next-line security/detect-unsafe-regex */
         if (!colorString.match(/#([a-z0-9]+)/gi) && !colorString.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*(\d+(?:\.\d+)?))?\)$/)) {
             colorString = this.pdfViewer.annotationModule.nameToHash(colorString);
@@ -3024,7 +3250,7 @@ export class Signature {
     public renderSignature(left: number, top: number): void {
         let annot: PdfAnnotationBaseModel;
         let signatureData: string = '';
-        const currentAnnotation: any = this.pdfViewerBase.currentSignatureAnnot;
+        const currentAnnotation: PdfAnnotationBaseModel = this.pdfViewerBase.currentSignatureAnnot;
         let annotationName: string = currentAnnotation.signatureName;
         if (annotationName === '' || isNullOrUndefined(annotationName)) {
             annotationName = this.pdfViewer.annotation.createGUID();
@@ -3052,8 +3278,8 @@ export class Signature {
                 };
             }
             const obj: PdfAnnotationBaseModel = this.pdfViewer.add(annot as PdfAnnotationBase);
-            const canvass: any = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', currentAnnotation.pageIndex);
-            this.pdfViewer.renderDrawing(canvass as any, currentAnnotation.pageIndex);
+            const canvass: HTMLCanvasElement = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', currentAnnotation.pageIndex) as HTMLCanvasElement;
+            this.pdfViewer.renderDrawing(canvass, currentAnnotation.pageIndex);
             if (Browser.isDevice && !this.pdfViewer.enableDesktopMode) {
                 this.pdfViewer.select([obj.id]);
             }
@@ -3078,14 +3304,15 @@ export class Signature {
     }
 
     /**
-     * @param {any} annotationCollection - It describes about the annotation collection
+     * @param {SignatureAnnotationBase[]} annotationCollection - It describes about the annotation collection
      * @param {number} pageIndex - It describes about the page index
      * @param {boolean} isImport - It describes about the whether the isImport is true or not
      * @param {boolean} isLastAnnot - It describes about the whether the isLastAnnot is true or not
      * @private
      * @returns {void}
      */
-    public renderExistingSignature(annotationCollection: any, pageIndex: number, isImport: boolean, isLastAnnot?: boolean): void {
+    public renderExistingSignature(annotationCollection: (SignatureAnnotationBase & { pageIndex?: number, IsSignature?: boolean })[],
+                                   pageIndex: number, isImport: boolean, isLastAnnot?: boolean): void {
         let annot: PdfAnnotationBaseModel;
         let isAnnotationAdded: boolean = false;
         if (!isImport){
@@ -3101,9 +3328,10 @@ export class Signature {
                 this.signAnnotationIndex.push(pageIndex);
             }
             for (let n: number = 0; n < annotationCollection.length; n++) {
-                const currentAnnotation: any = annotationCollection[parseInt(n.toString(), 10)];
+                const currentAnnotation: SignatureAnnotationBase & { pageIndex?: number, IsSignature?: boolean } =
+                    annotationCollection[parseInt(n.toString(), 10)];
                 if (currentAnnotation) {
-                    let data: any = currentAnnotation.PathData;
+                    let data: string = currentAnnotation.PathData;
                     if (isImport) {
                         if (currentAnnotation.IsSignature) {
                             data = currentAnnotation.PathData;
@@ -3121,12 +3349,12 @@ export class Signature {
                         }
                     }
                     this.outputString = data;
-                    const calculateInkPosition: any = this.pdfViewer.annotationModule.inkAnnotationModule.
+                    const calculateInkPosition: PdfBoundsModel = this.pdfViewer.annotationModule.inkAnnotationModule.
                         calculateInkSize(this.outputString);
                     this.outputString = '';
                     let rectDiff: number = 0;
                     let rectDifference: number = 1;
-                    const bounds: any = currentAnnotation.Bounds;
+                    const bounds: IFormFieldBound & PdfBoundsModel = currentAnnotation.Bounds as IFormFieldBound & PdfBoundsModel;
                     if (calculateInkPosition && (currentAnnotation.AnnotationType === 'Ink' ||
                         currentAnnotation.AnnotationType === 'signature' || currentAnnotation.AnnotationType === 'Signature')) {
                         if (calculateInkPosition.height < 1) {
@@ -3137,8 +3365,8 @@ export class Signature {
                             rectDifference = bounds.Width ? bounds.Width : bounds.width;
                         }
                     }
-                    const currentLeft: any = !isNullOrUndefined(bounds.X) ? bounds.X + (rectDiff / 2) : bounds.x + (rectDiff / 2);
-                    const currentTop: any = !isNullOrUndefined(bounds.Y) ? bounds.Y + (rectDiff / 2) : bounds.y + (rectDiff / 2);
+                    const currentLeft: number = !isNullOrUndefined(bounds.X) ? bounds.X + (rectDiff / 2) : bounds.x + (rectDiff / 2);
+                    const currentTop: number = !isNullOrUndefined(bounds.Y) ? bounds.Y + (rectDiff / 2) : bounds.y + (rectDiff / 2);
                     const currentWidth: number = bounds.Width ? bounds.Width - (rectDifference - 1) : bounds.width - (rectDifference - 1);
                     const currentHeight: number = bounds.Height ? bounds.Height - (rectDifference - 1) :
                         bounds.height - (rectDifference - 1);
@@ -3182,8 +3410,8 @@ export class Signature {
                 const isNeedToRender: boolean = ((isImport && isLastAnnot) || isNullOrUndefined(isImport) ||
                         !isImport) ? true : false;
                 if (isNeedToRender) {
-                    const canvass: any = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', canvasPageIndex);
-                    this.pdfViewer.renderDrawing(canvass as any, annot.pageIndex);
+                    const canvass: HTMLCanvasElement = this.pdfViewerBase.getAnnotationCanvas('_annotationCanvas_', canvasPageIndex) as HTMLCanvasElement;
+                    this.pdfViewer.renderDrawing(canvass, annot.pageIndex);
                 }
                 this.storeSignatureData(annot.pageIndex, annot);
                 this.pdfViewerBase.currentSignatureAnnot = null;
@@ -3194,47 +3422,57 @@ export class Signature {
 
     /**
      * @param {number} pageNumber -It describes about the page number value
-     * @param {any} annotations - It describes about the annotations
+     * @param {PdfAnnotationBaseModel | PdfRenderedFields} annotations - It describes about the annotations
      * @private
      * @returns {void}
      */
-    public storeSignatureData(pageNumber: number, annotations: any): void {
-        this.pdfViewer.annotation.addAction(!isNullOrUndefined(annotations.pageIndex) ? annotations.pageIndex : annotations.PageIndex,
-                                            null, annotations as PdfAnnotationBase, 'Addition', '',
+    public storeSignatureData(pageNumber: number, annotations: PdfAnnotationBaseModel | PdfRenderedFields): void {
+        const isRendered: boolean = !!(annotations as PdfAnnotationBaseModel).bounds;
+        const pageIndexInput: number = !isNullOrUndefined((annotations as PdfAnnotationBaseModel).pageIndex) ?
+            (annotations as PdfAnnotationBaseModel).pageIndex : (annotations as PdfRenderedFields).PageIndex;
+        this.pdfViewer.annotation.addAction(pageIndexInput, null, annotations as PdfAnnotationBase, 'Addition', '',
                                             annotations as PdfAnnotationBase, annotations);
-        let annotation: ISignAnnotation = null;
+        let annotation: PdfSignAnnotation = null;
         let left: number;
         let top: number;
         let width: number;
         let height: number;
         let pageIndex: number;
         const zoomvalue: number = this.pdfViewerBase.getZoomFactor();
-        if (annotations.bounds){
-            left = annotations.bounds.left ? annotations.bounds.left : annotations.bounds.x;
-            top = annotations.bounds.top ? annotations.bounds.top : annotations.bounds.y;
-            width = annotations.bounds.width;
-            height = annotations.bounds.height;
-            pageIndex = annotations.pageIndex;
+        if (isRendered){
+            const bounds: PdfBoundsModel = (annotations as PdfAnnotationBaseModel).bounds;
+            left = bounds.left ? bounds.left : bounds.x;
+            top = bounds.top ? bounds.top : bounds.y;
+            width = bounds.width;
+            height = bounds.height;
+            pageIndex = (annotations as PdfAnnotationBaseModel).pageIndex;
         }
         else{
-            left = annotations.Bounds.left ? annotations.Bounds.left : annotations.Bounds.x;
-            top = annotations.Bounds.top ? annotations.Bounds.top : annotations.Bounds.y;
-            width = annotations.LineBounds.Width;
-            height = annotations.LineBounds.Height;
-            pageIndex = annotations.PageIndex;
+            const renderedBounds: IFormFieldBound & { left?: number, top?: number, x?: number, y?: number } =
+                (annotations as PdfRenderedFields).Bounds;
+            const renderedLine: IFormFieldBound = (annotations as PdfRenderedFields).LineBounds;
+            left = renderedBounds.left ? renderedBounds.left : renderedBounds.x;
+            top = renderedBounds.top ? renderedBounds.top : renderedBounds.y;
+            width = renderedLine.Width;
+            height = renderedLine.Height;
+            pageIndex = (annotations as PdfRenderedFields).PageIndex;
         }
-        if (annotations.wrapper && annotations.wrapper.bounds) {
-            left = annotations.wrapper.bounds.left;
-            top = annotations.wrapper.bounds.top;
+        const annotWrapper: Container = (annotations as PdfAnnotationBaseModel).wrapper;
+        if (annotWrapper && annotWrapper.bounds) {
+            left = annotWrapper.bounds.left;
+            top = annotWrapper.bounds.top;
         }
-        if (annotations.shapeAnnotationType === 'SignatureText' && annotations.wrapper && annotations.wrapper.children && annotations.wrapper.children.length > 1 && annotations.wrapper.children[1]) {
-            left = left + annotations.wrapper.pivot.x + (this.signatureTextContentLeft - (this.signatureTextContentTop *
+        if ((annotations as PdfAnnotationBaseModel).shapeAnnotationType === 'SignatureText' && annotWrapper && annotWrapper.children &&
+            annotWrapper.children.length > 1 && annotWrapper.children[1]) {
+            left = left + annotWrapper.pivot.x + (this.signatureTextContentLeft - (this.signatureTextContentTop *
                  (zoomvalue - (zoomvalue / this.signatureTextContentLeft))));
-            top = top + ((annotations.wrapper.children[1].bounds.y - top) - (annotations.wrapper.children[1].bounds.y - top) / 3) +
-             annotations.wrapper.pivot.y + (this.signatureTextContentTop * zoomvalue);
+            top = top + ((annotWrapper.children[1].bounds.y - top) - (annotWrapper.children[1].bounds.y - top) / 3) +
+             annotWrapper.pivot.y + (this.signatureTextContentTop * zoomvalue);
         }
+        const annotModel: PdfAnnotationBaseModel = annotations as PdfAnnotationBaseModel;
+        const renderedAnnot: PdfRenderedFields = annotations as PdfRenderedFields;
         annotation = {
-            id: annotations.id ? annotations.id : null, bounds: { left: left, top: top, width: width, height: height }, shapeAnnotationType: annotations.shapeAnnotationType ? annotations.shapeAnnotationType : 'ink', opacity: annotations.opacity ? annotations.opacity : 1, thickness: annotations.thickness ? annotations.thickness : 1, strokeColor: annotations.strokeColor ? annotations.strokeColor : null, pageIndex: pageIndex, data: annotations.data ? annotations.data : annotations.Value, fontSize: annotations.fontSize ? annotations.fontSize : null, fontFamily: annotations.fontFamily ? annotations.fontFamily : null, signatureName: annotations.signatureName ? annotations.signatureName : annotations.Name, annotationIndex: annotations.annotationIndex ? annotations.annotationIndex : null, status: annotations.status ? annotations.status : null
+            id: annotModel.id ? annotModel.id : null, bounds: { left: left, top: top, width: width, height: height }, shapeAnnotationType: annotModel.shapeAnnotationType ? annotModel.shapeAnnotationType : 'ink', opacity: annotModel.opacity ? annotModel.opacity : 1, thickness: annotModel.thickness ? annotModel.thickness : 1, strokeColor: annotModel.strokeColor ? annotModel.strokeColor : null, pageIndex: pageIndex, data: annotModel.data ? annotModel.data : renderedAnnot.Value, fontSize: annotModel.fontSize ? annotModel.fontSize : null, fontFamily: annotModel.fontFamily ? annotModel.fontFamily : null, signatureName: annotModel.signatureName ? annotModel.signatureName : renderedAnnot.Name, annotationIndex: annotModel.annotationIndex ? annotModel.annotationIndex : null, status: annotModel.status ? annotModel.status : null
         };
         const sessionSize: number = this.pdfViewerBase.sessionStorageManager.getWindowSessionStorageSize();
         const currentAnnotation: number = Math.round(JSON.stringify(annotation).length / 1024);
@@ -3249,8 +3487,8 @@ export class Signature {
         if (!storeObject) {
             this.storeSignatureCollections(annotation, pageNumber);
             const shapeAnnotation: IPageAnnotations = { pageIndex: pageNumber, annotations: [] };
-            shapeAnnotation.annotations.push(annotation);
-            index = shapeAnnotation.annotations.indexOf(annotation);
+            shapeAnnotation.annotations.push(annotation as unknown as IAnnotationItem);
+            index = shapeAnnotation.annotations.indexOf(annotation as unknown as IAnnotationItem);
             const annotationCollection: IPageAnnotations[] = [];
             annotationCollection.push(shapeAnnotation);
             this.pdfViewer.annotationsCollection.set(this.pdfViewerBase.documentId + '_annotations_sign', annotationCollection);
@@ -3259,12 +3497,13 @@ export class Signature {
             this.pdfViewer.annotationsCollection.delete(this.pdfViewerBase.documentId + '_annotations_sign');
             const pageIndex: number = this.pdfViewer.annotationModule.getPageCollection(storeObject, pageNumber);
             if (!isNullOrUndefined(pageIndex) && storeObject[parseInt(pageIndex.toString(), 10)]) {
-                (storeObject[parseInt(pageIndex.toString(), 10)] as IPageAnnotations).annotations.push(annotation);
-                index = (storeObject[parseInt(pageIndex.toString(), 10)] as IPageAnnotations).annotations.indexOf(annotation);
+                const pageAnnotations: IPageAnnotations = storeObject[parseInt(pageIndex.toString(), 10)] as IPageAnnotations;
+                pageAnnotations.annotations.push(annotation as unknown as IAnnotationItem);
+                index = pageAnnotations.annotations.indexOf(annotation as unknown as IAnnotationItem);
             } else {
                 const markupAnnotation: IPageAnnotations = { pageIndex: pageNumber, annotations: [] };
-                markupAnnotation.annotations.push(annotation);
-                index = markupAnnotation.annotations.indexOf(annotation);
+                markupAnnotation.annotations.push(annotation as unknown as IAnnotationItem);
+                index = markupAnnotation.annotations.indexOf(annotation as unknown as IAnnotationItem);
                 storeObject.push(markupAnnotation);
             }
             this.pdfViewer.annotationsCollection.set(this.pdfViewerBase.documentId + '_annotations_sign', storeObject);
@@ -3274,16 +3513,17 @@ export class Signature {
     /**
      * @param {string} property - It describes about the property value
      * @param {number} pageNumber - It describes about the page number
-     * @param {any} annotationBase - It describes about the annotation base
+     * @param {PdfAnnotationBase | PdfAnnotationBaseModel} annotationBase - It describes about the annotation base
      * @param {boolean} isSignatureEdited - It describes about the whether the isSignatureEdited is true or not
      * @private
-     * @returns {ISignAnnotation} - Isignannotation
+     * @returns {PdfSignAnnotation} - Isignannotation
      */
-    public modifySignatureCollection(property: string, pageNumber: number, annotationBase: any,
-                                     isSignatureEdited?: boolean): ISignAnnotation {
+    public modifySignatureCollection(property: string, pageNumber: number,
+                                     annotationBase: PdfAnnotationBase | PdfAnnotationBaseModel,
+                                     isSignatureEdited?: boolean): PdfSignAnnotation {
         this.pdfViewerBase.updateDocumentEditedProperty(true);
-        let currentAnnotObject: ISignAnnotation = null;
-        const pageAnnotations: ISignAnnotation[] = this.getAnnotations(pageNumber, null);
+        let currentAnnotObject: PdfSignAnnotation = null;
+        const pageAnnotations: PdfSignAnnotation[] = this.getAnnotations(pageNumber, null);
         const zoomvalue: number = this.pdfViewerBase.getZoomFactor();
         if (pageAnnotations != null && annotationBase) {
             for (let i: number = 0; i < pageAnnotations.length; i++) {
@@ -3343,14 +3583,16 @@ export class Signature {
     }
 
     /**
-     * @param {any} annotation - It describes about the annotation
+     * @param {PdfSignAnnotation} annotation - It describes about the annotation
      * @param {number} pageNumber - It describes about the page number
      * @private
      * @returns {void}
      */
-    public storeSignatureCollections(annotation: any, pageNumber: number): void {
-        const collectionDetails: any = this.checkSignatureCollection(annotation);
-        const selectAnnotation: any = cloneObject(annotation);
+    public storeSignatureCollections(annotation: PdfSignAnnotation, pageNumber: number): void {
+        const collectionDetails: { isExisting: boolean, position: number } =
+            this.checkSignatureCollection(annotation);
+        const selectAnnotation: PdfSignAnnotation & { annotName?: string } = cloneObject(annotation) as
+            PdfSignAnnotation & { annotName?: string };
         selectAnnotation.annotationId = annotation.signatureName;
         selectAnnotation.pageNumber = pageNumber;
         delete selectAnnotation.annotName;
@@ -3359,8 +3601,8 @@ export class Signature {
             delete selectAnnotation.id;
         }
         let alreadyExists: boolean = false;
-        for (let i: number = 0; i < this.pdfViewer.signatureCollection.length; i++) {
-            const item: any = this.pdfViewer.signatureCollection[parseInt(i.toString(), 10)];
+        for (let i: number = 0; i < this.pdfViewer.signatures.length; i++) {
+            const item: PdfSignAnnotation = this.pdfViewer.signatures[parseInt(i.toString(), 10)];
             if (item.pageIndex === selectAnnotation.pageIndex &&
                 item.bounds.x === selectAnnotation.bounds.left &&
                 item.bounds.y === selectAnnotation.bounds.top &&
@@ -3372,15 +3614,15 @@ export class Signature {
         }
         if (!alreadyExists) {
             if (collectionDetails.isExisting) {
-                this.pdfViewer.signatureCollection.splice(collectionDetails.position, 0, selectAnnotation);
+                this.pdfViewer.signatures.splice(collectionDetails.position, 0, selectAnnotation);
             } else {
-                this.pdfViewer.signatureCollection.push(selectAnnotation);
+                this.pdfViewer.signatures.push(selectAnnotation);
             }
         }
     }
 
-    private checkSignatureCollection(signature: any): any {
-        const collections: any = this.pdfViewer.signatureCollection;
+    private checkSignatureCollection(signature: PdfSignAnnotation): { isExisting: boolean, position: number } {
+        const collections: PdfSignAnnotation[] = this.pdfViewer.signatures;
         if (collections && signature) {
             for (let i: number = 0; i < collections.length; i++) {
                 const signatureName: string = collections[parseInt(i.toString(), 10)].annotationId ?
@@ -3388,7 +3630,7 @@ export class Signature {
                 if (signatureName === signature.signatureName &&
                     (collections[parseInt(i.toString(), 10)].pageNumber === signature.pageNumber ||
                     collections[parseInt(i.toString(), 10)].pageNumber === signature.pageIndex)) {
-                    this.pdfViewer.signatureCollection.splice(i, 1);
+                    this.pdfViewer.signatures.splice(i, 1);
                     return { isExisting: true, position: i };
                 }
             }
@@ -3397,18 +3639,18 @@ export class Signature {
     }
 
     /**
-     * @param {any} signature - It describes about the signature
+     * @param {PdfSignAnnotation} signature - It describes about the signature
      * @private
      * @returns {void}
      */
-    public updateSignatureCollection(signature: any): void {
-        const collections: any = this.pdfViewer.signatureCollection;
+    public updateSignatureCollection(signature: PdfSignAnnotation): void {
+        const collections: PdfSignAnnotation[] = this.pdfViewer.signatures;
         if (collections && signature) {
             for (let i: number = 0; i < collections.length; i++) {
                 if (collections[parseInt(i.toString(), 10)].annotationId === signature.signatureName &&
                     (collections[parseInt(i.toString(), 10)].pageNumber === signature.pageNumber ||
                     collections[parseInt(i.toString(), 10)].pageNumber === signature.pageIndex)) {
-                    this.pdfViewer.signatureCollection.splice(i, 1);
+                    this.pdfViewer.signatures.splice(i, 1);
                     break;
                 }
             }
@@ -3417,16 +3659,16 @@ export class Signature {
 
     /**
      * @param {number} pageNumber - It describes about the page number
-     * @param {any} signature - It describes about the signature
+     * @param {PdfSignAnnotation} signature - It describes about the signature
      * @private
      * @returns {void}
      */
-    public addInCollection(pageNumber: number, signature: any): void {
+    public addInCollection(pageNumber: number, signature: PdfSignAnnotation | PdfAnnotationBaseModel | IAnnotationItem): void {
         if (signature) {
-            this.storeSignatureCollections(signature, pageNumber);
-            const pageSignatures: any[] = this.getAnnotations(pageNumber, null);
+            this.storeSignatureCollections(signature as PdfSignAnnotation, pageNumber);
+            const pageSignatures: PdfSignAnnotation[] = this.getAnnotations(pageNumber, null);
             if (pageSignatures) {
-                pageSignatures.push(signature);
+                pageSignatures.push(signature as PdfSignAnnotation);
             }
             this.manageAnnotations(pageSignatures, pageNumber);
         }
@@ -3434,17 +3676,17 @@ export class Signature {
 
     /**
      * @param {number} pageIndex - This is current page number
-     * @param {any[]}  shapeAnnotations - This is annotations
+     * @param {PdfSignAnnotation[]}  shapeAnnotations - This is annotations
      * @private
-     * @returns {any[]}
+     * @returns {PdfSignAnnotation[]}
      */
-    public getAnnotations(pageIndex: number, shapeAnnotations: any[]): any[] {
-        let annotationCollection: any[];
+    public getAnnotations(pageIndex: number, shapeAnnotations: PdfSignAnnotation[]): PdfSignAnnotation[] {
+        let annotationCollection: PdfSignAnnotation[];
         const storeObject: IPageAnnotations[] =  this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_sign');
         if (storeObject) {
             const index: number = this.pdfViewer.annotationModule.getPageCollection(storeObject, pageIndex);
             if (!isNullOrUndefined(index) && storeObject[parseInt(index.toString(), 10)]) {
-                annotationCollection = storeObject[parseInt(index.toString(), 10)].annotations;
+                annotationCollection = storeObject[parseInt(index.toString(), 10)].annotations as unknown as PdfSignAnnotation[];
             } else {
                 annotationCollection = shapeAnnotations;
             }
@@ -3455,18 +3697,18 @@ export class Signature {
     }
 
     /**
-     * @param {ISignAnnotation[]} pageAnnotations - This is annotation
+     * @param {PdfSignAnnotation[]} pageAnnotations - This is annotation
      * @param {number}  pageNumber - This is current page number
      * @private
      * @returns {void}
      */
-    public manageAnnotations(pageAnnotations: ISignAnnotation[], pageNumber: number): void {
+    public manageAnnotations(pageAnnotations: PdfSignAnnotation[], pageNumber: number): void {
         const storeObject: IPageAnnotations[] = this.pdfViewer.annotationsCollection.get(this.pdfViewerBase.documentId + '_annotations_sign');
         if (storeObject) {
             this.pdfViewer.annotationsCollection.delete(this.pdfViewerBase.documentId + '_annotations_sign');
             const index: number = this.pdfViewer.annotationModule.getPageCollection(storeObject, pageNumber);
             if (index != null && storeObject[parseInt(index.toString(), 10)]) {
-                storeObject[parseInt(index.toString(), 10)].annotations = pageAnnotations;
+                storeObject[parseInt(index.toString(), 10)].annotations = pageAnnotations as unknown as IAnnotationItem[];
             }
             this.pdfViewer.annotationsCollection.set(this.pdfViewerBase.documentId + '_annotations_sign', storeObject);
         }
@@ -3504,30 +3746,31 @@ export class Signature {
     }
 
     /**
-     * @param {any} number - Number value
+     * @param {number} number - Number value
      * @private
      * @returns {number} - number
      */
-    public ConvertPointToPixel(number: any): number {
+    public ConvertPointToPixel(number: number): number {
         return (number * (96 / 72));
     }
 
     /**
-     * @param {any} signature - It describes about the signature
+     * @param {SignatureAnnotationBase} signature - It describes about the signature
      * @param {number} pageIndex - It describes about the page index
      * @param {boolean} isImport - It describes about the whether the isImport is true or not
      * @private
      * @returns {PdfAnnotationBaseModel} - PdfAnnotationBaseModel
      */
-    public updateSignatureCollections(signature: any, pageIndex: number, isImport?: boolean): any {
+    public updateSignatureCollections(signature: SignatureAnnotationBase | ISignatureAnnotationPayload,
+                                      pageIndex: number, isImport?: boolean): PdfAnnotationBaseModel {
         let annot: PdfAnnotationBaseModel;
         if (signature) {
-            const bounds: any = signature.Bounds;
+            const bounds: IFormFieldBound = signature.Bounds as IFormFieldBound;
             const currentLeft: number = bounds.X;
             const currentTop: number = bounds.Y;
             const currentWidth: number = bounds.Width;
             const currentHeight: number = bounds.Height;
-            let data: any = signature.PathData;
+            let data: string = signature.PathData;
             if (isImport) {
                 data = getPathString(JSON.parse(signature.PathData));
             }
@@ -3538,6 +3781,7 @@ export class Signature {
             };
             return annot;
         }
+        return undefined;
     }
 
     /**
@@ -3610,8 +3854,8 @@ export class Signature {
             this.saveSignatureString = '';
             this.saveInitialString = '';
             this.saveImageString = '';
-            this.currentTarget = null;
-            this.signatureFieldCollection = [];
+            this.currentTargetElement = null;
+            this.signatureFields = [];
             this.signatureImageString = '';
             this.initialImageString = '';
             this.maxSaveLimit = 5;
@@ -3632,7 +3876,7 @@ export class Signature {
         //Creating new object if annotationObject is null
         if (!annotationObject) {
             annotationObject = { offset: { x: 10, y: 10 }, pageNumber: 0,
-                width: undefined, height: undefined } as unknown as HandWrittenSignatureSettings;
+                width: undefined, height: undefined } as HandWrittenSignatureSettings;
             offset = annotationObject.offset;
         }
         else if (!annotationObject.offset) {
@@ -3642,7 +3886,8 @@ export class Signature {
             offset = annotationObject.offset;
         }
         const signatureId: string = this.pdfViewer.annotation.createGUID();
-        const annotationSettings: any = this.pdfViewer.annotation.updateSettings(this.pdfViewer.handWrittenSignatureSettings);
+        const annotationSettings: AnnotationSettingsModel = this.pdfViewer.annotation.
+            updateSettings(this.pdfViewer.handWrittenSignatureSettings);
         const annotationSelectorSettings: AnnotationSelectorSettingsModel =
         this.pdfViewer.handWrittenSignatureSettings.annotationSelectorSettings;
         this.pdfViewerBase.updateSelectorSettings(annotationSelectorSettings);
@@ -3681,7 +3926,8 @@ export class Signature {
             this.pdfViewer.handWrittenSignatureSettings.saveSignatureLimit < signatureLimit ? signatureLimit :
                 this.pdfViewer.handWrittenSignatureSettings.saveSignatureLimit;
         }
-        const signatureAnnotation: any = [];
+        const signatureAnnotation: (Partial<SignatureAnnotationBase> & { AnnotationSettings: AnnotationSettingsModel,
+            AnnotationSelectorSettings: AnnotationSelectorSettingsModel, Status: AnnotationStatus })[] = [];
         let annotType: string;
         if (displayMode === 1) {
             annotType = 'signature';
@@ -3708,7 +3954,8 @@ export class Signature {
         }
 
         //Adding the annotation object to an array and return it
-        const signature: any = {
+        const signature: Partial<SignatureAnnotationBase> & { AnnotationSettings: AnnotationSettingsModel,
+            AnnotationSelectorSettings: AnnotationSelectorSettingsModel, Status: AnnotationStatus } = {
             SignatureName: signatureId,
             AnnotationSettings: annotationSettings,
             AnnotationType: annotType,
@@ -3728,7 +3975,7 @@ export class Signature {
 
         //To save the programmatically added signature
         if (annotationObject.canSave) {
-            const bounds: any = { x: offset.x, y: offset.y, width: annotationObject.width, height: annotationObject.height };
+            const bounds: PdfBoundsModel = { x: offset.x, y: offset.y, width: annotationObject.width, height: annotationObject.height };
             this.pdfViewerBase.currentSignatureAnnot = null;
             this.outputString = annotationObject.path;
             this.pdfViewerBase.isInitialField = annotationObject.signatureItem[0] === 'Initial' ? true : false;

@@ -27,6 +27,17 @@ export enum ResponseMode {
     Popup = 'Popup'
 }
 
+type MentionOptionData = CommandItemModel | ResponseItemModel;
+
+interface MentionPopupAccessor {
+    popupObj: Popup;
+}
+
+interface ResponseTemplateContext {
+    response: string;
+    responseItems: ResponseItemModel[];
+}
+
 /**
  * Represents the event arguments for a toolbar item click event in the component.
  */
@@ -520,9 +531,9 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
      *  Specifies helper text to guide the user on what to ask or generate.
      *
      * @type {string}
-     * @default 'Ask or generate AI content..'
+     * @default 'Ask or generate AI content...'
      */
-    @Property('Ask or generate AI content..')
+    @Property('Ask or generate AI content...')
     public placeholder: string;
 
     /**
@@ -697,8 +708,8 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
     private relateToEl: HTMLElement;
     private isStopRequested: boolean = false;
     private mentionPopupObj: Mention;
-    private commandOptionsData: any[] = [];
-    private responseOptionsData: any[] = [];
+    private commandOptionsData: CommandItemModel[] = [];
+    private responseOptionsData: ResponseItemModel[] = [];
     private skeletonContainer: HTMLElement;
     private hasResponse: boolean;
     private typingIndicatorEl: HTMLElement = null;
@@ -810,8 +821,8 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
         this.popupObj.hide();
     }
 
-    private showPopupWithData(dataSource: any[], width: string = '200px', height: string = '400px'): void {
-        this.mentionPopupObj.dataSource = dataSource;
+    private showPopupWithData(dataSource: MentionOptionData[], width: string = '200px', height: string = '400px'): void {
+        this.mentionPopupObj.dataSource = dataSource as unknown as { [key: string]: Object }[];
         this.mentionPopupObj.popupWidth = width;
         this.mentionPopupObj.popupHeight = height;
         this.mentionPopupObj.fields = this.getMentionFields(dataSource);
@@ -820,7 +831,7 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
     }
 
     private showResponsePopup(): void {
-        if (this.popupObj.element.classList.contains('e-popup-open')) {
+        if (!this.isDestroyed && this.popupObj.element.classList.contains('e-popup-open')) {
             this.showPopupWithData(this.responseOptionsData, 'auto', '400px');
         }
     }
@@ -849,9 +860,9 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
             label: 'Discard',
             iconCss: 'e-icons e-inline-discard'
         };
-        let mentionDataSource: any[] = [acceptItem, rejectItem];
+        let mentionDataSource: ResponseItemModel[] = [acceptItem, rejectItem];
         if (this.responseSettings.items && this.responseSettings.items.length > 0) {
-            const customItems: any[] = this.responseSettings.items.map((item: CommandItemModel) => ({
+            const customItems: ResponseItemModel[] = this.responseSettings.items.map((item: ResponseItemModel) => ({
                 label: item.label,
                 iconCss: item.iconCss,
                 id: item.id,
@@ -868,8 +879,9 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
         this.responseOptionsData = mentionDataSource;
     }
 
-    private getMentionFields(dataSource: any[]): FieldSettingsModel {
-        const hasGroupBy: boolean = dataSource && dataSource.length > 0 && dataSource.some((item: any) => item.groupBy);
+    private getMentionFields(dataSource: MentionOptionData[]): FieldSettingsModel {
+        const hasGroupBy: boolean = dataSource && dataSource.length > 0 &&
+            dataSource.some((item: MentionOptionData) => Boolean(item.groupBy));
         const fields: FieldSettingsModel = { text: 'label', iconCss: 'iconCss', disabled: 'disabled' };
         if (hasGroupBy) {
             fields.groupBy = 'groupBy';
@@ -884,7 +896,7 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
             this.setCommandPopupData();
         }
         this.setResponsePopupData();
-        let mentionDataSource: any[] = this.responseOptionsData;
+        let mentionDataSource: MentionOptionData[] = this.responseOptionsData;
         if (this.commandSettings.commands.length > 0) {
             mentionDataSource = this.commandOptionsData;
         }
@@ -892,7 +904,7 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
         this.mentionPopupObj = new Mention({
             mentionChar: '',
             target: this.editableTextarea,
-            dataSource: mentionDataSource,
+            dataSource: mentionDataSource as unknown as { [key: string]: Object }[],
             fields: mentionFields,
             popupWidth: this.commandSettings.commands.length > 0 ? this.commandSettings.popupWidth : '200px',
             popupHeight: this.commandSettings.commands.length > 0 ? this.commandSettings.popupHeight : '400px',
@@ -911,7 +923,7 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
         if (this.mentionPopupObj) {
             const mainPopupElement: HTMLElement = this.popupObj.element;
             const mainRect: DOMRect = mainPopupElement.getBoundingClientRect() as DOMRect;
-            const popupObj: Popup = (this.mentionPopupObj as any).popupObj as Popup;
+            const popupObj: Popup = (this.mentionPopupObj as unknown as MentionPopupAccessor).popupObj;
             if (popupObj && this.element) {
                 popupObj.actionOnScroll = 'reposition';
                 popupObj.offsetX = 0;
@@ -928,7 +940,7 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
     }
 
     private onMentionCommandSelect(args: SelectEventArgs): void {
-        const selectedItem: any = args.itemData;
+        const selectedItem: CommandItemModel = args.itemData as unknown as CommandItemModel;
         const matchedCommand: CommandItemModel = this.commandSettings.commands.find(
             (cmd: CommandItemModel) => cmd.label === selectedItem.label
         );
@@ -977,7 +989,7 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
 
     private onPopupClose(): void {
         if (!isNOU(this.speechToTextObj)) {
-            (this.speechToTextObj as any).stopListening();
+            this.speechToTextObj.stopListening();
         }
         this.clearResponses();
         this.isResponseRequested = false;
@@ -986,8 +998,8 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
             this.editableTextarea.setAttribute('contenteditable', 'true');
         }
         this.detachPopupEventHandlers();
-        if (this.mentionPopupObj && (this.mentionPopupObj as any).element) {
-            (this.mentionPopupObj as any).hidePopup();
+        if (this.mentionPopupObj && this.mentionPopupObj.element) {
+            this.mentionPopupObj.hidePopup();
         }
     }
 
@@ -1283,8 +1295,8 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
         }
         const target: HTMLElement = e.target as HTMLElement;
         const popupElement: HTMLElement = this.popupObj.element;
-        if (this.mentionPopupObj && (this.mentionPopupObj as any).element) {
-            const mentionPopupElement: HTMLElement = (this.mentionPopupObj as any).element as HTMLElement;
+        if (this.mentionPopupObj && this.mentionPopupObj.element) {
+            const mentionPopupElement: HTMLElement = this.mentionPopupObj.element;
             if (mentionPopupElement.contains(target)) {
                 return;
             }
@@ -1360,7 +1372,7 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
             return;
         }
         if (!isNOU(this.speechToTextObj)) {
-            (this.speechToTextObj as any).stopListening();
+            this.speechToTextObj.stopListening();
         }
         this.isResponseRequested = true;
         this.isStopRequested = false;
@@ -1449,6 +1461,8 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
     }
 
     private applyPromptChange(newState: TextState, oldState: TextState, event: KeyboardEvent): void {
+        void oldState;
+        void event;
         const prevOnChange: boolean = this.isProtectedOnChange;
         this.isProtectedOnChange = true;
         this.prompt = this.editableTextarea.innerHTML = newState.content;
@@ -1631,7 +1645,8 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
         const responseItem: HTMLElement = this.element.querySelector('.e-response-text') as HTMLElement;
 
         const streamingResponse: () => void = (): void => {
-            if (this.isStopRequested) {
+            // A destroyed component stops streaming, so a pending timer does not reopen its popups.
+            if (this.isStopRequested || this.isDestroyed) {
                 return;
             }
             lastResponse += (i === 0 ? '' : ' ') + words[parseInt(i.toString(), 10)];
@@ -1688,7 +1703,7 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
         if (this.popupObj) {
             // Determine positioning element: use target if provided, otherwise use selected text
             const positioningElement: string | HTMLElement  = this.relateToEl || document.body;
-            (this.popupObj as any).setProperties({ relateTo: positioningElement, targetType: 'relative', offsetX: x ? x : 0, offsetY: y ? y : 0 }, true);
+            this.popupObj.setProperties({ relateTo: positioningElement, targetType: 'relative', offsetX: x ? x : 0, offsetY: y ? y : 0 }, true);
             this.popupObj.refreshPosition();
             this.popupObj.show();
             if (this.editableTextarea) {
@@ -1712,7 +1727,7 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
         const prevOnChange: boolean = this.isProtectedOnChange;
         this.isProtectedOnChange = true;
         if (this.mentionPopupObj) {
-            this.mentionPopupObj.dataSource = this.commandOptionsData;
+            this.mentionPopupObj.dataSource = this.commandOptionsData as unknown as { [key: string]: Object }[];
             this.mentionPopupObj.dataBind();
         }
         if (this.popupObj) {
@@ -1746,7 +1761,9 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
      * @returns {void}
      */
     public hideCommandPopup(): void {
-        if (this.mentionPopupObj && this.mentionPopupObj.element.classList.contains('e-popup-open')) {
+        const mentionPopup: Popup = this.mentionPopupObj ?
+            (this.mentionPopupObj as unknown as MentionPopupAccessor).popupObj : null;
+        if (mentionPopup && mentionPopup.element.classList.contains('e-popup-open')) {
             this.mentionPopupObj.hidePopup();
         }
     }
@@ -1757,7 +1774,7 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
             return;
         }
         outputContainer.innerHTML = '';
-        const context: any = {
+        const context: ResponseTemplateContext = {
             response: response,
             responseItems: this.responseSettings.items
         };
@@ -1849,7 +1866,7 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
             case 'relateTo':
                 this.resolveRelateToElement();
                 if (this.popupObj) {
-                    (this.popupObj as any).setProperties({ relateTo: this.relateToEl }, true);
+                    this.popupObj.setProperties({ relateTo: this.relateToEl }, true);
                     this.popupObj.refreshPosition();
                 }
                 break;
@@ -1877,8 +1894,13 @@ export class InlineAIAssist extends AIAssistBase implements INotifyPropertyChang
             case 'commandSettings':
                 if (newProp.commandSettings) {
                     this.setCommandPopupData();
-                    if (this.mentionPopupObj && this.mentionPopupObj.element.classList.contains('e-popup-open')) {
-                        this.showCommandMenuPopup();
+                    if (this.mentionPopupObj) {
+                        this.mentionPopupObj.dataSource = this.commandOptionsData as unknown as { [key: string]: Object }[];
+                        this.mentionPopupObj.fields = this.getMentionFields(this.commandOptionsData);
+                        this.mentionPopupObj.dataBind();
+                        if (this.popupObj && this.popupObj.element.classList.contains('e-popup-open')) {
+                            this.showCommandMenuPopup();
+                        }
                     }
                 }
                 break;

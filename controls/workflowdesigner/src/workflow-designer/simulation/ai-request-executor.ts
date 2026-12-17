@@ -10,14 +10,14 @@
  * Security note: production hosts should use Server mode or `beforeRequestSend`
  * so provider keys stay on the server. By the time the executor runs,
  * `credentialRef` holds the resolved key (from `credentialRequested`, or the
- * step's `apiKey` in Inline mode); it is never persisted.
+ * step's `apiKey` in Direct mode); it is never persisted.
  */
 import { L10n } from '@syncfusion/ej2-base';
 import { LocaleContext } from '../localization/locale-context';
 import { localeDefaults } from '../localization/locale-defaults';
 
 /**
- * Declared structured field from AIStepProps.responseFields.
+ * Declared structured field from the AI step `responseFields` prop.
  *
  * @private
  */
@@ -89,6 +89,10 @@ export class AiRequestExecutor {
             ? ''
             : String(props.prompt);
         let outputFormat: string = String(props.outputFormat || 'Text').trim() || 'Text';
+        // The step stores 'Json' (earlier workflows used 'JSON'); servers keep receiving 'JSON'.
+        if (AiRequestExecutor.wantsJson(outputFormat)) {
+            outputFormat = 'JSON';
+        }
         const responseFields: AiResponseFieldSpec[] = AiRequestExecutor.normalizeResponseFields(props.responseFields);
         // Extract memory messages if provided by the memory integration layer
         const memoryMessages: Array<{ role: string; content: string }> | undefined =
@@ -985,10 +989,19 @@ export class AiRequestExecutor {
         return String(content);
     }
 
+    private static isAbort(error: unknown, signal?: AbortSignal | null): boolean {
+        const name: unknown = error && typeof error === 'object' ? (error as { name?: unknown }).name : undefined;
+        return name === 'AbortError' || name === 'TimeoutError' || !!(signal && signal.aborted);
+    }
+
     private static async fetchJson(url: string, init: RequestInit): Promise<Response> {
         try {
             return await fetch(url, init);
         } catch (error) {
+            // A cancelled or timed-out request is not a network failure; keep it distinguishable.
+            if (AiRequestExecutor.isAbort(error, init.signal)) {
+                throw AiRequestExecutor.aiError('AI_ABORTED', error instanceof Error ? error.message : 'The request was aborted.');
+            }
             throw AiRequestExecutor.aiError(
                 'AI_NETWORK',
                 error instanceof Error ? error.message : 'Network request to AI provider failed.'
@@ -1018,6 +1031,9 @@ export class AiRequestExecutor {
         try {
             text = await working.text();
         } catch (error) {
+            if (AiRequestExecutor.isAbort(error)) {
+                throw AiRequestExecutor.aiError('AI_ABORTED', error instanceof Error ? error.message : 'The request was aborted.');
+            }
             throw AiRequestExecutor.aiError(
                 'AI_RESPONSE_READ',
                 'Could not read the AI provider response (body stream unavailable). ' +

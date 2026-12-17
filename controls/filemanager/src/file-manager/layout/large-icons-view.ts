@@ -3,7 +3,7 @@ import { ListBase, ListBaseOptions, ItemCreatedArgs } from '@syncfusion/ej2-list
 import { createElement, select, selectAll, EventHandler, KeyboardEvents, closest, DragEventArgs, Draggable, Fetch} from '@syncfusion/ej2-base';
 import { isNullOrUndefined as isNOU, addClass, removeClass, Touch, TapEventArgs, isVisible } from '@syncfusion/ej2-base';
 import { TouchEventArgs, MouseEventArgs, KeyboardEventArgs, getValue, setValue, remove } from '@syncfusion/ej2-base';
-import { IFileManager, FileOpenEventArgs, FileLoadEventArgs, FileOpenAction } from '../base/interface';
+import { IFileManager, FileOpenEventArgs, FileOpenAction } from '../base/interface';
 import { FileSelectEventArgs, NotifyArgs, FileSelectionEventArgs } from '../base/interface';
 import { DataManager, Query, DataUtil } from '@syncfusion/ej2-data';
 import { hideSpinner, showSpinner } from '@syncfusion/ej2-popups';
@@ -16,7 +16,7 @@ import { doRename, getAccessClass, getPathObject, getFullPath, getDirectoryPath,
 import { removeBlur, cutFiles, copyFiles, addBlur, openSearchFolder, removeActive, pasteHandler } from '../common/index';
 import { createVirtualDragElement, dragStopHandler, dragStartHandler, draggingHandler, getModule } from '../common/index';
 import { updateRenamingData, doDeleteFiles, doDownloadFiles } from '../common/index';
-import { openAction, fileType, refresh, getImageUrl, getSortedData, createDeniedDialog, updateLayout, getLocaleText } from '../common/utility';
+import { openAction, fileType, refresh, getImageUrl, getSortedData, createDeniedDialog, updateLayout, getLocaleText, notifyFileLoad } from '../common/utility';
 import { createEmptyElement, hasReadAccess, hasEditAccess } from '../common/utility';
 import { createDialog, createImageDialog } from '../pop-up/dialog';
 
@@ -26,32 +26,57 @@ import { createDialog, createImageDialog } from '../pop-up/dialog';
 export class LargeIconsView {
 
     /* Internal variables */
+    /** The FileManager instance that owns this view. */
     private parent: IFileManager;
+    /** The DOM element containing the large-icon view. */
     public element: HTMLElement;
+    /** The ListBase configuration used to create tile markup. */
     public listObj: ListBaseOptions;
+    /** Handles keyboard actions on keyup. */
     private keyboardModule: KeyboardEvents;
+    /** Handles keyboard default prevention on keydown. */
     private keyboardDownModule: KeyboardEvents;
+    /** Maps logical keyboard actions to their keyboard combinations. */
     private keyConfigs: { [key: string]: string };
+    /** Indicates whether selection changes are caused by user interaction. */
     private isInteraction: boolean = true;
+    /** The currently rendered tile elements. */
     public itemList: HTMLElement[];
-    // specifies the current view items in large icon
+    /** The data records corresponding to the currently rendered tiles. */
     public items: Object[];
+    /** All sorted records in the current folder, including virtualized items. */
     public allItems: Object[];
+    /** Handles touch and pointer gestures on the view. */
     private clickObj: Touch;
+    /** Number of visible tiles in a row, used for vertical keyboard navigation. */
     private perRow: number;
+    /** Anchor tile used for range selection. */
     private startItem: Element;
+    /** Indicates touch multi-selection mode. */
     private multiSelect: boolean;
+    /** The ListBase list element containing rendered tiles. */
     public listElements: HTMLElement;
+    /** Indicates that upload completion should select uploaded items. */
     public uploadOperation: boolean = false;
+    /** Number of uploaded items selected during the current upload operation. */
     private count: number = 0;
+    /** Indicates whether rendering is complete and keyboard actions are available. */
     private isRendered: boolean = true;
+    /** Number of taps recorded for the current device gesture. */
     private tapCount: number = 0;
+    /** Indicates that the current selection event represents selecting all items. */
     private isSelectAllCalled: boolean = false;
+    /** The latest touch event retained until the delayed device tap is processed. */
     private tapEvent: TapEventArgs;
+    /** Indicates that pasted items should be selected after rendering. */
     private isPasteOperation: boolean = false;
+    /** The drag-and-drop controller for the rendered list. */
     private dragObj: Draggable;
+    /** Indicates whether fileSelect events are caused by user interaction. */
     private isInteracted: boolean = true;
+    /** Image-load request data indexed by the keys placed on thumbnail elements. */
     private imageEventArgsMap: Map<string, BeforeImageLoadEventArgs> = new Map<string, BeforeImageLoadEventArgs>();
+    /** Blob URLs cached for thumbnails loaded through Fetch. */
     private imageUrlCache: Map<string, string> = new Map<string, string>();
 
     /**
@@ -110,6 +135,13 @@ export class LargeIconsView {
         };
     }
 
+    /**
+     * Builds and displays the tile list when Large Icons is the active view.
+     *
+     * @param {ReadArgs} args - The file-read result to render.
+     * @returns {void}
+     * @private
+     */
     private render(args: ReadArgs): void {
         this.parent.visitedItem = null;
         this.startItem = null;
@@ -127,54 +159,15 @@ export class LargeIconsView {
             if (ul) {
                 remove(ul);
             }
-            this.listObj = {
-                ariaAttributes: {
-                    itemRole: 'option', listRole: 'listbox', itemText: '',
-                    groupItemRole: 'group', wrapperRole: ''
-                },
-                showIcon: true,
-                fields: { text: 'name', iconCss: '_fm_icon', imageUrl: '_fm_imageUrl', imageAttributes: '_fm_imageAttr', htmlAttributes: '_fm_htmlAttr' },
-                sortOrder: this.parent.sortOrder,
-                itemCreated: this.onItemCreated.bind(this),
-                enableHtmlSanitizer: this.parent.enableHtmlSanitizer
-            };
-            if (this.parent.largeIconsTemplate) {
-                this.listObj.template = this.parent.largeIconsTemplate;
-                this.listObj.templateID = this.parent.element.id + '_largeIconsTemplate';
-            }
+            this.listObj = this.createListOptions();
             this.items = [];
             this.items = this.renderList(args);
-            if (this.parent.sortComparer && this.parent.sortBy !== 'None'){
-                this.items = this.allItems = DataUtil.sort(this.items, this.parent.sortBy, this.comparer.bind(this) as Function);
-            } else { this.items = this.allItems = getSortedData(this.parent, this.items); }
+            this.items = this.allItems = this.sortItems(this.items);
             iconsView.classList.remove(CLS.DISPLAY_NONE);
             if (this.parent.enableVirtualization && this.allItems.length > 0 && !isNOU(this.parent.virtualizationModule)) {
                 this.parent.virtualizationModule.setUIVirtualization();
             }
-            this.listElements = ListBase.createListFromJson(
-                createElement,
-                <{ [key: string]: Object; }[]>this.items,
-                this.listObj,
-                null,
-                null,
-                this.parent
-            );
-            this.itemList = Array.prototype.slice.call(selectAll('.' + CLS.LIST_ITEM, this.listElements));
-            this.element.appendChild(this.listElements);
-            (this.parent as any).renderReactTemplates();
-            if (this.imageEventArgsMap.size > 0) {
-                this.loadImages();
-            }
-            this.listElements.setAttribute('aria-label', 'listbox');
-            this.preventImgDrag();
-            this.createDragObj();
-            if (this.itemList.length === 0) {
-                const emptyList: Element = this.element.querySelector('.' + CLS.LIST_PARENT);
-                this.element.removeChild(emptyList);
-                createEmptyElement(this.parent, this.element, args);
-            } else if (this.itemList.length !== 0 && this.element.querySelector('.' + CLS.EMPTY)) {
-                this.element.removeChild(this.element.querySelector('.' + CLS.EMPTY));
-            }
+            this.renderListElements(args);
             if (this.isPasteOperation === true) {
                 this.selectItems(this.parent.pasteNodes);
                 this.isPasteOperation = false;
@@ -209,6 +202,86 @@ export class LargeIconsView {
             if (this.parent.selectedItems.length) { this.checkItem(); }
         }
     }
+
+    /**
+     * Creates the ListBase configuration used to render large-icon items.
+     *
+     * @returns {ListBaseOptions} The list configuration, including the optional template.
+     * @private
+     */
+    private createListOptions(): ListBaseOptions {
+        const options: ListBaseOptions = {
+            ariaAttributes: {
+                itemRole: 'option', listRole: 'listbox', itemText: '',
+                groupItemRole: 'group', wrapperRole: ''
+            },
+            showIcon: true,
+            fields: { text: 'name', iconCss: '_fm_icon', imageUrl: '_fm_imageUrl', imageAttributes: '_fm_imageAttr', htmlAttributes: '_fm_htmlAttr' },
+            sortOrder: this.parent.sortOrder,
+            itemCreated: this.onItemCreated.bind(this),
+            enableHtmlSanitizer: this.parent.enableHtmlSanitizer
+        };
+        if (this.parent.largeIconsTemplate) {
+            options.template = this.parent.largeIconsTemplate;
+            options.templateID = this.parent.element.id + '_largeIconsTemplate';
+        }
+        return options;
+    }
+
+    /**
+     * Sorts the prepared item data using the configured comparer or standard FileManager sorting.
+     *
+     * @param {Object[]} items - The prepared file and folder data.
+     * @returns {Object[]} The sorted item data.
+     * @private
+     */
+    private sortItems(items: Object[]): Object[] {
+        if (this.parent.sortComparer && this.parent.sortBy !== 'None') {
+            return DataUtil.sort(items, this.parent.sortBy, this.comparer.bind(this) as Function);
+        }
+        return getSortedData(this.parent, items);
+    }
+
+    /**
+     * Creates the tile list, attaches it to the view, and handles empty-list rendering.
+     *
+     * @param {ReadArgs} args - The file-read result used to render the empty state.
+     * @returns {void}
+     * @private
+     */
+    private renderListElements(args: ReadArgs): void {
+        this.listElements = ListBase.createListFromJson(
+            createElement,
+            <{ [key: string]: Object; }[]>this.items,
+            this.listObj,
+            null,
+            null,
+            this.parent
+        );
+        this.itemList = Array.prototype.slice.call(selectAll('.' + CLS.LIST_ITEM, this.listElements));
+        this.element.appendChild(this.listElements);
+        (this.parent as any).renderReactTemplates();
+        if (this.imageEventArgsMap.size > 0) {
+            this.loadImages();
+        }
+        this.listElements.setAttribute('aria-label', 'listbox');
+        this.preventImgDrag();
+        this.createDragObj();
+        if (this.itemList.length === 0) {
+            const emptyList: Element = this.element.querySelector('.' + CLS.LIST_PARENT);
+            this.element.removeChild(emptyList);
+            createEmptyElement(this.parent, this.element, args);
+        } else if (this.element.querySelector('.' + CLS.EMPTY)) {
+            this.element.removeChild(this.element.querySelector('.' + CLS.EMPTY));
+        }
+    }
+
+    /**
+     * Loads remote thumbnail blobs or applies cached URLs to rendered image tiles.
+     *
+     * @returns {void}
+     * @private
+     */
     private loadImages(): void {
         const imageEle: NodeListOf<Element> = this.parent.element.querySelectorAll('.e-list-img');
         imageEle.forEach((imgElement: HTMLElement) => {
@@ -249,6 +322,14 @@ export class LargeIconsView {
             fetch.send(getValue('data', imageDetails.ajaxSettings));
         });
     }
+    /**
+     * Compares two sort values using the configured comparer and sort direction.
+     *
+     * @param {number | string} x - The first value to compare.
+     * @param {number | string} y - The second value to compare.
+     * @returns {number | string} The configured comparison result.
+     * @private
+     */
     private comparer (x: number | string, y: number | string): number | string {
         if (this.parent.sortOrder === 'Descending') {
             const z: number | string = x;
@@ -258,6 +339,12 @@ export class LargeIconsView {
         return (this.parent.sortComparer as Function)(x, y);
     }
 
+    /**
+     * Prevents native browser dragging of images inside tiles.
+     *
+     * @returns {void}
+     * @private
+     */
     private preventImgDrag(): void {
         let i: number = 0;
         while (i < this.itemList.length) {
@@ -269,6 +356,12 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Creates or destroys the tile-list drag controller based on the setting.
+     *
+     * @returns {void}
+     * @private
+     */
     private createDragObj(): void {
         if (this.listObj) {
             if (this.parent.allowDragAndDrop) {
@@ -294,6 +387,15 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Prepares the selected tiles and returns the FileManager drag helper element.
+     *
+     * @param {Object} args - The drag start arguments.
+     * @param {HTMLElement} args.element - The drag source element.
+     * @param {Object} args.sender - The originating input event.
+     * @returns {HTMLElement} The virtual drag element, or null when the target is not a tile.
+     * @hidden
+     */
     public dragHelper(args: { element: HTMLElement, sender: MouseEvent & TouchEvent }): HTMLElement {
         const dragTarget: Element = <Element>args.sender.target;
         const dragLi: Element = closest(dragTarget, '.e-list-item');
@@ -314,6 +416,13 @@ export class LargeIconsView {
         return this.parent.virtualDragElement;
     }
 
+    /**
+     * Resolves the destination path and data when a drop targets this view.
+     *
+     * @param {DragEventArgs} args - The drop event arguments.
+     * @returns {void}
+     * @private
+     */
     private onDropInit(args: DragEventArgs): void {
         if (this.parent.targetModule === this.getModuleName()) {
             const dropLi: Element = closest(args.target, '.e-list-item');
@@ -339,6 +448,13 @@ export class LargeIconsView {
         return 'largeiconsview';
     }
 
+    /**
+     * Applies tile-specific text and checkbox rendering and raises fileLoad.
+     *
+     * @param {ItemCreatedArgs} args - The item created by ListBase.
+     * @returns {void}
+     * @private
+     */
     private onItemCreated(args: ItemCreatedArgs): void {
         args.item.removeAttribute('aria-level');
         if (!this.parent.largeIconsTemplate) {
@@ -352,14 +468,16 @@ export class LargeIconsView {
             }
             this.renderCheckbox(args);
         }
-        const eventArgs: FileLoadEventArgs = {
-            element: args.item,
-            fileDetails: args.curData,
-            module: 'LargeIconsView'
-        };
-        this.parent.trigger('fileLoad', eventArgs);
+        notifyFileLoad(this.parent, args.item as HTMLElement, args.curData, 'LargeIconsView');
     }
 
+    /**
+     * Adds the optional accessible selection checkbox to a tile.
+     *
+     * @param {ItemCreatedArgs} args - The item created by ListBase.
+     * @returns {void}
+     * @private
+     */
     private renderCheckbox(args: ItemCreatedArgs): void {
         if (!this.parent.showItemCheckBoxes) { return; }
         const checkElement: Element = createCheckBox(createElement, false, {
@@ -372,6 +490,13 @@ export class LargeIconsView {
         args.item.firstElementChild.insertBefore(checkElement, args.item.firstElementChild.childNodes[0]);
     }
 
+    /**
+     * Renders the Large Icons view after a layout change and restores selection state.
+     *
+     * @param {ReadArgs} args - The file-read result used by the layout.
+     * @returns {void}
+     * @private
+     */
     private onLayoutChange(args: ReadArgs): void {
         if (this.parent.view === 'LargeIcons') {
             this.destroy();
@@ -398,6 +523,12 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Synchronizes checkbox state with currently active tiles.
+     *
+     * @returns {void}
+     * @private
+     */
     private checkItem(): void {
         const checkEle: NodeListOf<Element> = this.element.querySelectorAll('.' + CLS.ACTIVE);
         if (checkEle) {
@@ -409,6 +540,13 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Prepares cloned file data with icon, thumbnail, and tile attributes.
+     *
+     * @param {ReadArgs} args - The file-read result to prepare.
+     * @returns {Object[]} The prepared tile data.
+     * @private
+     */
     private renderList(args?: ReadArgs): Object[] {
         let i: number = 0;
         const items: Object[] = JSON.parse(JSON.stringify(args.files));
@@ -444,10 +582,24 @@ export class LargeIconsView {
         return items;
     }
 
+    /**
+     * Renders the view after the initial data request is finalized.
+     *
+     * @param {ReadArgs} args - The file-read result to render.
+     * @returns {void}
+     * @private
+     */
     private onFinalizeEnd(args: ReadArgs): void {
         this.render(args);
     }
 
+    /**
+     * Refreshes the view and selects the newly created item.
+     *
+     * @param {ReadArgs} args - The file-read result after creation.
+     * @returns {void}
+     * @private
+     */
     private onCreateEnd(args: ReadArgs): void {
         if (this.parent.view !== 'LargeIcons') { return; }
         this.onLayoutChange(args);
@@ -458,13 +610,27 @@ export class LargeIconsView {
         this.parent.activeModule = 'largeiconsview';
     }
 
+    /**
+     * Updates the parent item data when this view owns the active selection.
+     *
+     * @returns {void}
+     * @private
+     */
     private onSelectedData(): void {
         if (this.parent.activeModule === 'largeiconsview') {
             this.updateSelectedData();
         }
     }
 
+    /** Tile index to focus after deletion, when a focused or active tile was removed. */
     private nextFocusIndex: number | null = null;
+
+    /**
+     * Captures a focus index and starts deletion for the selected items.
+     *
+     * @returns {void}
+     * @private
+     */
     private onDeleteInit(): void {
         if (this.parent.activeModule === 'largeiconsview') {
             const activeItem: Element = this.getFocusedItem() || this.getActiveItem();
@@ -479,6 +645,13 @@ export class LargeIconsView {
     }
 
     /* istanbul ignore next */
+    /**
+     * Refreshes after deletion, clears selection, and restores a nearby focus target.
+     *
+     * @param {ReadArgs} args - The file-read result after deletion.
+     * @returns {void}
+     * @private
+     */
     private onDeleteEnd(args: ReadArgs): void {
         if (this.parent.view !== 'LargeIcons') { return; }
         this.onLayoutChange(args);
@@ -496,17 +669,37 @@ export class LargeIconsView {
         this.clearSelect();
     }
 
+    /**
+     * Refreshes the tile list when a read or refresh operation completes.
+     *
+     * @param {ReadArgs} args - The refreshed file data.
+     * @returns {void}
+     * @private
+     */
     private onRefreshEnd(args: ReadArgs): void {
         if (this.parent.view !== 'LargeIcons') { return; }
         this.onLayoutChange(args);
     }
 
+    /**
+     * Prepares rename data when one tile in this view is selected.
+     *
+     * @returns {void}
+     * @private
+     */
     private onRenameInit(): void {
         if (this.parent.activeModule === 'largeiconsview' && this.parent.selectedItems.length === 1) {
             this.updateRenameData();
         }
     }
 
+    /**
+     * Refreshes for the new path and restores focus or rename selection.
+     *
+     * @param {ReadArgs} args - The file-read result for the new path.
+     * @returns {void}
+     * @private
+     */
     private onPathChanged(args: ReadArgs): void {
         this.parent.isCut = false;
         /* istanbul ignore next */
@@ -546,18 +739,37 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Opens the context-menu target when the Large Icons view owns the action.
+     *
+     * @param {NotifyArgs} args - The open notification arguments.
+     * @returns {void}
+     * @private
+     */
     private onOpenInit(args: NotifyArgs): void {
         if (this.parent.activeModule === 'largeiconsview') {
             this.doOpenAction(args.target, FileOpenAction.ContextMenu);
         }
     }
 
+    /**
+     * Hides the tile container when another view becomes active.
+     *
+     * @returns {void}
+     * @private
+     */
     private onHideLayout(): void {
         if (this.parent.view !== 'LargeIcons' && this.element) {
             this.element.classList.add(CLS.DISPLAY_NONE);
         }
     }
 
+    /**
+     * Selects all tiles in response to the FileManager select-all notification.
+     *
+     * @returns {void}
+     * @private
+     */
     private onSelectAllInit(): void {
         if (this.parent.view === 'LargeIcons') {
             this.startItem = this.getFirstItem();
@@ -569,6 +781,12 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Clears tile selection in response to the FileManager clear-selection notification.
+     *
+     * @returns {void}
+     * @private
+     */
     private onClearAllInit(): void {
         if (this.parent.view === 'LargeIcons') {
             this.clearSelection();
@@ -577,15 +795,34 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Prevents keyboard actions while a data request is in progress.
+     *
+     * @returns {void}
+     * @private
+     */
     private onBeforeRequest(): void {
         this.isRendered = false;
     }
 
+    /**
+     * Enables keyboard actions after a data request completes.
+     *
+     * @returns {void}
+     * @private
+     */
     private onAfterRequest(): void {
         this.isRendered = true;
     }
 
     /* istanbul ignore next */
+    /**
+     * Clears selection and renders the search results in the tile view.
+     *
+     * @param {ReadArgs} args - The search result data.
+     * @returns {void}
+     * @private
+     */
     private onSearch(args: ReadArgs): void {
         if (this.parent.view === 'LargeIcons') {
             this.parent.setProperties({ selectedItems: [] }, true);
@@ -595,15 +832,33 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Handles the layout-refresh notification; no additional work is required here.
+     *
+     * @returns {void}
+     * @private
+     */
     private onLayoutRefresh(): void {
         if (this.parent.view !== 'LargeIcons') { return; }
     }
 
+    /**
+     * Synchronizes selected tile records with the parent FileManager.
+     *
+     * @returns {void}
+     * @private
+     */
     private onUpdateSelectionData(): void {
         if (this.parent.view !== 'LargeIcons') { return; }
         this.updateSelectedData();
     }
 
+    /**
+     * Restores name sorting when path sorting is no longer applicable.
+     *
+     * @returns {void}
+     * @private
+     */
     private onPathColumn(): void {
         if (this.parent.view === 'LargeIcons' && !isNOU(this.listObj) &&
             this.parent.breadcrumbbarModule.searchObj.element.value === '' && !this.parent.isFiltered
@@ -614,6 +869,12 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Removes the internal event subscriptions registered by this view.
+     *
+     * @returns {void}
+     * @private
+     */
     private removeEventListener(): void {
         if (this.parent.isDestroyed) { return; }
         this.parent.off(events.pathColumn, this.onPathColumn);
@@ -652,6 +913,12 @@ export class LargeIconsView {
         this.parent.off(events.filterEnd, this.onPathChanged);
     }
 
+    /**
+     * Registers the internal events handled by the Large Icons view.
+     *
+     * @returns {void}
+     * @private
+     */
     private addEventListener(): void {
         this.parent.on(events.pathColumn, this.onPathColumn, this);
         this.parent.on(events.finalizeEnd, this.onFinalizeEnd, this);
@@ -689,8 +956,22 @@ export class LargeIconsView {
         this.parent.on(events.filterEnd, this.onPathChanged, this);
     }
 
+    /**
+     * Restores user-interaction flags after a failed action.
+     *
+     * @returns {void}
+     * @private
+     */
     private onActionFailure(): void { this.isInteraction = true; this.isInteracted = true; }
 
+    /**
+     * Supplies the active tile's data for a context-menu action.
+     *
+     * @param {Object} args - The menu notification arguments.
+     * @param {Object} args.target - The target of the menu action.
+     * @returns {void}
+     * @private
+     */
     private onMenuItemData(args: { [key: string]: Object; }): void {
         if (this.parent.activeModule === this.getModuleName()) {
             const ele: Element = closest(<Element>args.target, 'li');
@@ -698,6 +979,12 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Supplies selected tile data or the current folder data to the details dialog.
+     *
+     * @returns {void}
+     * @private
+     */
     private onDetailsInit(): void {
         if (this.parent.activeModule === this.getModuleName()) {
             if (this.parent.selectedItems.length !== 0) {
@@ -708,6 +995,12 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Supplies the destination folder or active tile for a paste operation.
+     *
+     * @returns {void}
+     * @private
+     */
     private onpasteInit(): void {
         if (this.parent.activeModule === this.getModuleName()) {
             this.parent.itemData = (this.parent.folderPath === '') ? [getPathObject(this.parent)] :
@@ -715,6 +1008,12 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Copies the active tile records and elements to the parent operation state.
+     *
+     * @returns {void}
+     * @private
+     */
     private oncutCopyInit(): void {
         if (this.parent.activeModule === this.getModuleName()) {
             const activeEle: NodeListOf<Element> = this.element.querySelectorAll('.' + CLS.ACTIVE);
@@ -727,6 +1026,13 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Marks pasted items for selection and refreshes when the current path is affected.
+     *
+     * @param {ReadArgs} args - The paste completion data.
+     * @returns {void}
+     * @private
+     */
     private onpasteEnd(args: ReadArgs): void {
         if (this.parent.view === 'LargeIcons') {
             this.isPasteOperation = true;
@@ -737,6 +1043,13 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Marks dropped items for selection and refreshes when navigation is not prevented.
+     *
+     * @param {ReadArgs} args - The drop completion data.
+     * @returns {void}
+     * @private
+     */
     private onDropPath(args: ReadArgs): void {
         if (this.parent.view === 'LargeIcons') {
             this.isPasteOperation = true;
@@ -746,6 +1059,13 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Applies property changes that affect rendering, selection, or drag behavior.
+     *
+     * @param {NotifyArgs} e - The changed property notification.
+     * @returns {void}
+     * @private
+     */
     private onPropertyChanged(e: NotifyArgs): void {
         let currentSelected: string[];
         if (e.module !== this.getModuleName() && e.module !== 'common') {
@@ -792,6 +1112,12 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Releases event handlers and DOM state owned by the Large Icons view.
+     *
+     * @returns {void}
+     * @hidden
+     */
     public destroy(): void {
         this.removeEventListener();
         if (this.listObj) {
@@ -806,6 +1132,12 @@ export class LargeIconsView {
         this.listElements = null;
     }
 
+    /**
+     * Attaches touch, keyboard, and pointer event handlers to the view.
+     *
+     * @returns {void}
+     * @private
+     */
     private wireEvents(): void {
         this.wireClickEvent(true);
         this.keyboardModule = new KeyboardEvents(
@@ -827,6 +1159,12 @@ export class LargeIconsView {
         EventHandler.add(this.element, 'mouseover', this.onMouseOver, this);
     }
 
+    /**
+     * Detaches touch, keyboard, and pointer event handlers from the view.
+     *
+     * @returns {void}
+     * @private
+     */
     private unWireEvents(): void {
         this.wireClickEvent(false);
         EventHandler.remove(this.element, 'mouseover', this.onMouseOver);
@@ -835,6 +1173,13 @@ export class LargeIconsView {
     }
 
     /* istanbul ignore next */
+    /**
+     * Updates hover styling for the tile under the pointer.
+     *
+     * @param {MouseArgs} e - The mouse event arguments.
+     * @returns {void}
+     * @private
+     */
     private onMouseOver(e: MouseArgs): void {
         const targetEle: Element = closest(e.target, '.e-list-item');
         removeBlur(this.parent, 'hover');
@@ -843,6 +1188,13 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Creates or destroys the touch handler used for click and tap gestures.
+     *
+     * @param {boolean} toBind - Whether the touch handler should be attached.
+     * @returns {void}
+     * @private
+     */
     private wireClickEvent(toBind: boolean): void {
         if (toBind) {
             this.clickObj = new Touch(this.element, {
@@ -883,6 +1235,13 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Applies device-specific single- and double-tap behavior to a tile.
+     *
+     * @param {TapEventArgs} eve - The touch event arguments.
+     * @returns {void}
+     * @private
+     */
     private doTapAction(eve: TapEventArgs): void {
         const target: Element = <Element>eve.originalEvent.target;
         const item: Element = closest(target, '.' + CLS.LIST_ITEM);
@@ -902,6 +1261,13 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Handles a tile click by updating selection and active-module state.
+     *
+     * @param {TapEventArgs} e - The click or tap event arguments.
+     * @returns {void}
+     * @private
+     */
     private clickHandler(e: TapEventArgs): void {
         const target: Element = <Element>e.originalEvent.target;
         removeBlur(this.parent, 'hover');
@@ -909,9 +1275,10 @@ export class LargeIconsView {
         this.parent.activeModule = 'largeiconsview';
     }
     /**
+     * Applies selection rules for pointer, touch, and keyboard interactions.
      *
-     * @param {Element} target - specifies the target element.
-     * @param {TouchEventArgs | MouseEventArgs | KeyboardEventArgs} e - specifies event arguements.
+     * @param {Element} target - The event target or tile being selected.
+     * @param {TouchEventArgs | MouseEventArgs | KeyboardEventArgs} e - The interaction event.
      * @returns {void}
      * @hidden
      */
@@ -942,22 +1309,7 @@ export class LargeIconsView {
                     this.clearSelect();
                 }
                 if (this.parent.allowMultiSelection && e.shiftKey && !isMacRightClick) {
-                    if (!(e && ctrlKey)) { this.clearSelect(); }
-                    if (!this.startItem) {
-                        this.startItem = item;
-                    }
-                    const startIndex: number = this.itemList.indexOf(<HTMLElement>this.startItem);
-                    const endIndex: number = this.itemList.indexOf(<HTMLElement>item);
-                    if (startIndex > endIndex) {
-                        for (let i: number = startIndex; i >= endIndex; i--) {
-                            this.addActive(this.itemList[i as number]);
-                        }
-                    } else {
-                        for (let i: number = startIndex; i <= endIndex; i++) {
-                            this.addActive(this.itemList[i as number]);
-                        }
-                    }
-                    this.addFocus(this.itemList[endIndex as number]);
+                    this.selectRange(item, ctrlKey);
                 } else {
                     this.startItem = item;
                     if (this.parent.allowMultiSelection && item.classList.contains(CLS.ACTIVE)) {
@@ -985,23 +1337,72 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Selects every tile between the range anchor and the supplied item.
+     *
+     * @param {Element} item - The tile at the end of the range.
+     * @param {boolean} ctrlKey - Whether the current gesture preserves the existing selection.
+     * @returns {void}
+     * @private
+     */
+    private selectRange(item: Element, ctrlKey: boolean): void {
+        if (!ctrlKey) { this.clearSelect(); }
+        if (!this.startItem) {
+            this.startItem = item;
+        }
+        const startIndex: number = this.itemList.indexOf(<HTMLElement>this.startItem);
+        const endIndex: number = this.itemList.indexOf(<HTMLElement>item);
+        const step: number = startIndex <= endIndex ? 1 : -1;
+        for (let index: number = startIndex; index !== endIndex + step; index += step) {
+            this.addActive(this.itemList[index as number]);
+        }
+        this.addFocus(this.itemList[endIndex as number]);
+    }
+
+    /**
+     * Opens the tile targeted by a double-click or double-tap.
+     *
+     * @param {TapEventArgs} e - The double-click or double-tap event arguments.
+     * @returns {void}
+     * @private
+     */
     private dblClickHandler(e: TapEventArgs): void {
         this.parent.activeModule = 'largeiconsview';
         const target: Element = <Element>e.originalEvent.target;
         this.doOpenAction(target, FileOpenAction.DoubleClick);
     }
 
+    /**
+     * Clears selected tiles and resets touch multi-selection mode.
+     *
+     * @returns {void}
+     * @private
+     */
     private clearSelection(): void {
         this.clearSelect();
         this.resetMultiSelect();
         this.parent.notify(events.selectionChanged, {});
     }
 
+    /**
+     * Leaves touch multi-selection mode and removes its root styling.
+     *
+     * @returns {void}
+     * @private
+     */
     private resetMultiSelect(): void {
         this.multiSelect = false;
         removeClass([this.parent.element], CLS.MULTI_SELECT);
     }
 
+    /**
+     * Raises fileOpen and performs the permitted folder or image action.
+     *
+     * @param {Element} target - The event target or tile to open.
+     * @param {FileOpenAction} action - The interaction that initiated the open.
+     * @returns {void}
+     * @private
+     */
     private doOpenAction(target: Element, action?: FileOpenAction): void {
         if (isNOU(target)) { return; }
         const item: Element = closest(target, '.' + CLS.LIST_ITEM);
@@ -1048,11 +1449,25 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Updates the parent file/folder state from the supplied tile's data.
+     *
+     * @param {Element} item - The tile whose type should be applied.
+     * @returns {void}
+     * @private
+     */
     private updateType(item: Element): void {
         this.parent.isFile = getValue('isFile', this.getItemObject(item));
     }
 
     /* istanbul ignore next */
+    /**
+     * Prevents browser defaults for keyboard actions handled by this view.
+     *
+     * @param {KeyboardEventArgs} e - The keyboard action arguments.
+     * @returns {void}
+     * @private
+     */
     private keydownActionHandler(e: KeyboardEventArgs): void {
         if (!this.isRendered) { return; }
         switch (e.action) {
@@ -1100,6 +1515,13 @@ export class LargeIconsView {
     }
 
     /* istanbul ignore next */
+    /**
+     * Dispatches keyboard navigation, selection, and file operations.
+     *
+     * @param {KeyboardEventArgs} e - The keyboard action arguments.
+     * @returns {void}
+     * @private
+     */
     private keyActionHandler(e: KeyboardEventArgs): void {
         if (!this.isRendered) { return; }
         const fItem: Element = this.getFocusedItem();
@@ -1224,11 +1646,23 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Updates the selected records and starts the download operation.
+     *
+     * @returns {void}
+     * @private
+     */
     private doDownload(): void {
         this.updateSelectedData();
         doDownload(this.parent);
     }
 
+    /**
+     * Checks edit permissions and opens the delete confirmation dialog.
+     *
+     * @returns {void}
+     * @private
+     */
     private performDelete(): void {
         if (this.parent.selectedItems && this.parent.selectedItems.length > 0) {
             this.updateSelectedData();
@@ -1243,6 +1677,12 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Starts rename when exactly one tile is selected.
+     *
+     * @returns {void}
+     * @private
+     */
     private performRename(): void {
         if (this.parent.selectedItems.length === 1) {
             this.updateRenameData();
@@ -1250,12 +1690,24 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Copies the active tile's data into the parent rename state.
+     *
+     * @returns {void}
+     * @private
+     */
     private updateRenameData(): void {
         const item: Element = select('.' + CLS.LIST_ITEM + '.' + CLS.ACTIVE, this.element);
         const data: Object = this.getItemObject(item);
         updateRenamingData(this.parent, data);
     }
 
+    /**
+     * Gets the last selected tile used as the current open target.
+     *
+     * @returns {Element} The selected tile element.
+     * @private
+     */
     private getVisitedItem(): Element {
         const item: string = this.parent.selectedItems[this.parent.selectedItems.length - 1];
         const indexes: number[] = this.getIndexes([item], this.parent.hasId);
@@ -1263,7 +1715,6 @@ export class LargeIconsView {
     }
 
     /**
-     *
      * Gets the currently focused item element in the large icon view.
      *
      * @returns {Element} - The DOM element of the focused item, or null if none is focused.
@@ -1273,6 +1724,12 @@ export class LargeIconsView {
         return select('.' + CLS.LIST_ITEM + '.' + CLS.FOCUS, this.element);
     }
 
+    /**
+     * Gets the first currently active tile.
+     *
+     * @returns {Element} The active tile element, or null when none is active.
+     * @private
+     */
     private getActiveItem(): Element {
         return select('.' + CLS.LIST_ITEM + '.' + CLS.ACTIVE, this.element);
     }
@@ -1288,24 +1745,62 @@ export class LargeIconsView {
         return !isNOU(this.itemList) && this.itemList.length > 0 ? this.itemList[0] : null;
     }
 
+    /**
+     * Gets the final tile in the currently rendered list.
+     *
+     * @returns {Element} The last rendered tile.
+     * @private
+     */
     private getLastItem(): Element {
         return this.itemList[this.itemList.length - 1];
     }
 
+    /**
+     * Moves focus and selection to the supplied tile.
+     *
+     * @param {Element} item - The destination tile.
+     * @returns {void}
+     * @private
+     */
     private navigateItem(item: Element): void {
         this.setFocus(item);
     }
 
+    /**
+     * Moves vertically by the number of tiles in a row.
+     *
+     * @param {Element} fItem - The currently focused tile.
+     * @param {boolean} isTowards - Whether to move toward the next row.
+     * @returns {void}
+     * @private
+     */
     private navigateDown(fItem: Element, isTowards: boolean): void {
         const nItem: Element = this.getNextItem(fItem, isTowards, this.perRow);
         this.setFocus(nItem);
     }
 
+    /**
+     * Moves horizontally to the adjacent visible tile.
+     *
+     * @param {Element} fItem - The currently focused tile.
+     * @param {boolean} isTowards - Whether to move toward the next tile.
+     * @returns {void}
+     * @private
+     */
     private navigateRight(fItem: Element, isTowards: boolean): void {
         const nItem: Element = this.getNextItem(fItem, isTowards);
         this.setFocus(nItem);
     }
 
+    /**
+     * Finds the adjacent visible tile, scrolling the virtual list when required.
+     *
+     * @param {Element} li - The current tile.
+     * @param {boolean} isTowards - Whether to search toward increasing indexes.
+     * @param {number} perRow - Optional row stride for vertical movement.
+     * @returns {Element} The next visible tile or the current tile at a boundary.
+     * @private
+     */
     private getNextItem(li: Element, isTowards: boolean, perRow?: number): Element {
         if (isNOU(li)) { return this.getFocusedItem() || this.getActiveItem() || this.getFirstItem(); }
         let index: number = this.itemList.indexOf(<HTMLElement>li);
@@ -1332,6 +1827,13 @@ export class LargeIconsView {
         return nextItem;
     }
 
+    /**
+     * Selects and focuses a tile unless the selection event is cancelled.
+     *
+     * @param {Element} nextItem - The tile to focus.
+     * @returns {void}
+     * @private
+     */
     private setFocus(nextItem: Element): void {
         if (!isNOU(nextItem)) {
             const fileSelectionArgs: FileSelectionEventArgs = this.triggerSelection('select', nextItem);
@@ -1346,6 +1848,13 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Toggles selection of the focused tile for Space.
+     *
+     * @param {Element} fItem - The focused tile.
+     * @returns {void}
+     * @private
+     */
     private spaceKey(fItem: Element): void {
         if (!isNOU(fItem)) {
             if (!fItem.classList.contains(CLS.ACTIVE)) {
@@ -1366,6 +1875,14 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Selects all tiles while preserving the previous scroll and focus state.
+     *
+     * @param {Element} firstItem - The first rendered tile.
+     * @param {Element} lastItem - The last rendered tile.
+     * @returns {void}
+     * @private
+     */
     private ctrlAKey(firstItem: Element, lastItem: Element): void {
         if (this.parent.allowMultiSelection && !isNOU(firstItem)) {
             this.startItem = firstItem;
@@ -1381,6 +1898,14 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Handles Ctrl/Shift/Control+Shift+End selection and focus behavior.
+     *
+     * @param {Element} lastItem - The last rendered tile.
+     * @param {KeyboardEventArgs} e - The keyboard action arguments.
+     * @returns {void}
+     * @private
+     */
     private csEndKey(lastItem: Element, e: KeyboardEventArgs): void {
         if (!this.parent.allowMultiSelection) {
             this.navigateItem(lastItem);
@@ -1389,6 +1914,14 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Handles Ctrl/Shift/Control+Shift+Home selection and focus behavior.
+     *
+     * @param {Element} firstItem - The first rendered tile.
+     * @param {KeyboardEventArgs} e - The keyboard action arguments.
+     * @returns {void}
+     * @private
+     */
     private csHomeKey(firstItem: Element, e: KeyboardEventArgs): void {
         if (!this.parent.allowMultiSelection) {
             this.navigateItem(firstItem);
@@ -1401,6 +1934,14 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Handles modified Down Arrow navigation and selection.
+     *
+     * @param {Element} fItem - The currently focused tile.
+     * @param {KeyboardEventArgs} e - The keyboard action arguments.
+     * @returns {void}
+     * @private
+     */
     private csDownKey(fItem: Element, e: KeyboardEventArgs): void {
         if (!this.parent.allowMultiSelection) {
             this.navigateDown(fItem, true);
@@ -1416,6 +1957,14 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Handles modified Left Arrow navigation and selection.
+     *
+     * @param {Element} fItem - The currently focused tile.
+     * @param {KeyboardEventArgs} e - The keyboard action arguments.
+     * @returns {void}
+     * @private
+     */
     private csLeftKey(fItem: Element, e: KeyboardEventArgs): void {
         if (!this.parent.allowMultiSelection) {
             this.navigateRight(fItem, false);
@@ -1431,6 +1980,14 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Handles modified Right Arrow navigation and selection.
+     *
+     * @param {Element} fItem - The currently focused tile.
+     * @param {KeyboardEventArgs} e - The keyboard action arguments.
+     * @returns {void}
+     * @private
+     */
     private csRightKey(fItem: Element, e: KeyboardEventArgs): void {
         if (!this.parent.allowMultiSelection) {
             this.navigateRight(fItem, true);
@@ -1446,6 +2003,14 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Handles modified Up Arrow navigation and selection.
+     *
+     * @param {Element} fItem - The currently focused tile.
+     * @param {KeyboardEventArgs} e - The keyboard action arguments.
+     * @returns {void}
+     * @private
+     */
     private csUpKey(fItem: Element, e: KeyboardEventArgs): void {
         if (!this.parent.allowMultiSelection) {
             this.navigateDown(fItem, false);
@@ -1461,6 +2026,13 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Adds the tile to the selected set and synchronizes its accessibility state.
+     *
+     * @param {Element} nextItem - The tile to activate.
+     * @returns {void}
+     * @private
+     */
     private addActive(nextItem: Element): void {
         if (!isNOU(nextItem)) {
             if (!nextItem.classList.contains(CLS.ACTIVE)) {
@@ -1474,6 +2046,13 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Removes the tile from selection and synchronizes its accessibility state.
+     *
+     * @param {Element} preItem - The tile to deactivate.
+     * @returns {void}
+     * @private
+     */
     private removeActive(preItem: Element): void {
         if (!isNOU(preItem)) {
             removeClass([preItem], [CLS.ACTIVE]);
@@ -1492,6 +2071,13 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Gets the selected-items key for a tile's data record.
+     *
+     * @param {Element} item - The tile whose key is required.
+     * @returns {string} The item's name or identifier according to FileManager settings.
+     * @private
+     */
     private getDataName(item: Element): string {
         const data: Object = this.getItemObject(item);
         return getItemName(this.parent, data);
@@ -1517,6 +2103,14 @@ export class LargeIconsView {
         (item as HTMLElement).focus();
     }
 
+    /**
+     * Synchronizes a tile checkbox's checked styling and ARIA state.
+     *
+     * @param {Element} item - The tile whose checkbox should be updated.
+     * @param {boolean} toCheck - Whether the checkbox should be checked.
+     * @returns {void}
+     * @private
+     */
     private checkState(item: Element, toCheck: boolean): void {
         if (!this.parent.showItemCheckBoxes) { return; }
         const checkEle: Element = select('.' + CLS.FRAME, item);
@@ -1534,6 +2128,12 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Clears all active tiles and raises the corresponding selection events.
+     *
+     * @returns {void}
+     * @private
+     */
     private clearSelect(): void {
         const eles: Element[] = Array.prototype.slice.call(selectAll('.' + CLS.ACTIVE, this.listElements));
         let fileSelectionArgs: FileSelectionEventArgs;
@@ -1548,14 +2148,32 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Recalculates the number of tiles per row after a window resize.
+     *
+     * @returns {void}
+     * @private
+     */
     private resizeHandler(): void {
         this.getItemCount();
     }
 
+    /**
+     * Recalculates the number of tiles per row after the splitter resizes.
+     *
+     * @returns {void}
+     * @private
+     */
     private splitterResizeHandler(): void {
         this.getItemCount();
     }
 
+    /**
+     * Calculates the visible row width used by vertical keyboard navigation.
+     *
+     * @returns {void}
+     * @private
+     */
     private getItemCount(): void {
         let perRow: number = 1;
         if (this.itemList) {
@@ -1569,15 +2187,16 @@ export class LargeIconsView {
         }
         this.perRow = perRow;
     }
+    /**
+     * Raises the cancellable fileSelection event for the provided selection action.
+     *
+     * @param {string} action - The selection action, either select or unselect.
+     * @param {Element} item - The tile associated with the selection action.
+     * @returns {FileSelectionEventArgs} The event arguments after the handler returns.
+     * @private
+     */
     private triggerSelection(action: string, item: Element): FileSelectionEventArgs {
-        const data: object[] = [];
-        if (this.isSelectAllCalled){
-            for (let i: number = 0, len: number = this.itemList.length; i < len; i++ ) {
-                data[i as number] = this.getItemObject(this.itemList[i as number]);
-            }
-        }else{
-            data[0] = this.getItemObject(item);
-        }
+        const data: object[] = this.getSelectionData(item);
         const eventArgs: FileSelectionEventArgs = { action: action, fileDetails: data.length > 1
             ? data : data[0], isInteracted: this.isInteraction, cancel: false, target: this.isSelectAllCalled ? null
             : item
@@ -1587,16 +2206,17 @@ export class LargeIconsView {
         return eventArgs;
     }
 
+    /**
+     * Raises fileSelect and updates the visited data after selection is applied.
+     *
+     * @param {string} action - The selection action, either select or unselect.
+     * @param {Element} item - The tile associated with the selection action.
+     * @returns {void}
+     * @private
+     */
     private triggerSelect(action: string, item: Element): void {
-        const data: object[] = [];
-        if (this.isSelectAllCalled){
-            for (let i: number = 0, len: number = this.itemList.length; i < len; i++ ) {
-                data[i as number] = this.getItemObject(this.itemList[i as number]);
-            }
-            this.isSelectAllCalled = false;
-        }else{
-            data[0] = this.getItemObject(item);
-        }
+        const data: object[] = this.getSelectionData(item);
+        this.isSelectAllCalled = false;
         this.parent.visitedData = data.length > 1 ? data[data.length - 1] : data[0];
         const eventArgs: FileSelectEventArgs = { action: action, fileDetails: data.length > 1
             ? data
@@ -1605,6 +2225,31 @@ export class LargeIconsView {
         this.isInteracted = true;
     }
 
+    /**
+     * Gets the file details included in selection events.
+     *
+     * @param {Element} item - The selected tile when the event is not a select-all action.
+     * @returns {object[]} The selected item's data, or all rendered item data for select-all.
+     * @private
+     */
+    private getSelectionData(item: Element): object[] {
+        if (!this.isSelectAllCalled) {
+            return [this.getItemObject(item)];
+        }
+        const data: object[] = [];
+        for (let i: number = 0, len: number = this.itemList.length; i < len; i++) {
+            data[i as number] = this.getItemObject(this.itemList[i as number]);
+        }
+        return data;
+    }
+
+    /**
+     * Selects rendered tiles that match the supplied names or identifiers.
+     *
+     * @param {string[]} items - Item keys to select.
+     * @returns {void}
+     * @private
+     */
     private selectItems(items: string[]): void {
         const indexes: number[] = this.getIndexes(items, this.parent.hasId);
         for (let j: number = 0, len: number = indexes.length; j < len; j++) {
@@ -1613,6 +2258,14 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Finds rendered item indexes matching names or identifiers.
+     *
+     * @param {string[]} items - Item keys to find.
+     * @param {boolean} byId - Whether to compare against item identifiers.
+     * @returns {number[]} The matching rendered item indexes.
+     * @private
+     */
     private getIndexes(items: string[], byId?: boolean): number[] {
         const indexes: number[] = [];
         const filter: string = byId ? 'id' : 'name';
@@ -1624,11 +2277,25 @@ export class LargeIconsView {
         return indexes;
     }
 
+    /**
+     * Gets the data record associated with a rendered tile.
+     *
+     * @param {Element} item - The rendered tile.
+     * @returns {Object} The corresponding file or folder record.
+     * @private
+     */
     private getItemObject(item: Element): Object {
         const index: number = this.itemList.indexOf(<HTMLElement>item);
         return this.items[index as number];
     }
 
+    /**
+     * Selects the renamed item by its configured key and current filter path.
+     *
+     * @param {Object} data - The renamed file or folder record.
+     * @returns {void}
+     * @private
+     */
     private addSelection(data: Object): void {
         let resultData: Object[] = [];
         if (this.parent.hasId) {
@@ -1649,6 +2316,12 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Copies the active tile records into the parent FileManager selection data.
+     *
+     * @returns {void}
+     * @private
+     */
     private updateSelectedData(): void {
         const data: object[] = [];
         const items: Element[] = selectAll('.' + CLS.LIST_ITEM + '.' + CLS.ACTIVE, this.element);
@@ -1658,6 +2331,13 @@ export class LargeIconsView {
         this.parent.itemData = data;
     }
 
+    /**
+     * Routes public FileManager method calls to the corresponding tile operation.
+     *
+     * @param {Object} args - The method-call notification arguments.
+     * @returns {void}
+     * @private
+     */
     private onMethodCall(args: Object): void {
         if (this.parent.view !== 'LargeIcons') { return; }
         const action: string = getValue('action', args);
@@ -1693,6 +2373,13 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Finds item indexes using identifiers, names, or filtered full paths.
+     *
+     * @param {string[]} items - Item identifiers, names, or filtered paths to find.
+     * @returns {number[]} The matching item indexes.
+     * @private
+     */
     private getItemsIndex(items: string[]): number[] {
         const indexes: number[] = [];
         const isFilter: boolean = (this.parent.breadcrumbbarModule.searchObj.element.value !== '' || this.parent.isFiltered) ? true : false;
@@ -1714,6 +2401,13 @@ export class LargeIconsView {
         return indexes;
     }
 
+    /**
+     * Deletes items selected by API identifiers or the current view selection.
+     *
+     * @param {string[]} ids - Optional identifiers of the items to delete.
+     * @returns {void}
+     * @private
+     */
     private deleteFiles(ids: string[]): void {
         this.parent.activeModule = 'largeiconsview';
         if (isNOU(ids)) {
@@ -1731,6 +2425,13 @@ export class LargeIconsView {
         doDeleteFiles(this.parent, data, newIds);
     }
 
+    /**
+     * Downloads items selected by API identifiers or the current view selection.
+     *
+     * @param {string[]} ids - Optional identifiers of the items to download.
+     * @returns {void}
+     * @private
+     */
     private downloadFiles(ids: string[]): void {
         if (isNOU(ids)) {
             this.doDownload();
@@ -1747,6 +2448,13 @@ export class LargeIconsView {
         doDownloadFiles(this.parent, data, newIds);
     }
 
+    /**
+     * Opens the tile matching the requested API identifier.
+     *
+     * @param {string} id - The item identifier or name to open.
+     * @returns {void}
+     * @private
+     */
     private openFile(id: string): void {
         if (isNOU(id)) { return; }
         const indexes: number[] = this.getItemsIndex([id]);
@@ -1755,6 +2463,14 @@ export class LargeIconsView {
         }
     }
 
+    /**
+     * Renames the requested item or the currently selected tile.
+     *
+     * @param {string} id - The item identifier or name to rename.
+     * @param {string} name - The requested new name, when supplied.
+     * @returns {void}
+     * @private
+     */
     private renameFile(id: string, name: string): void {
         this.parent.activeModule = 'largeiconsview';
         if (isNOU(id)) {

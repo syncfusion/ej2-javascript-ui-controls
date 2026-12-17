@@ -9,34 +9,47 @@
  *
  * @packageDocumentation
  */
+import { ParagraphItem } from '../document/paragraph-item';
+import { EntityType } from '../document/entity-type';
 import { enumValues } from '../../core/compat/object-compat';
-export { setLogicalWatermark } from './logical-store';
+import {
+    authoredPlacement,
+    clonePlacement,
+    WatermarkPlacement
+} from './placement';
+import { defaultWatermarkBox, measureWatermarkText } from './text-measure';
 /**
- * Discriminator for logical watermark kinds.
- *
- * Values match the normative public API in `docs/requirements/watermark-basic.md`.
- * Implemented as a const object + union type; not a TypeScript `enum`.
+ * Specifies the watermark type.
  *
  * @public
  */
 export enum WatermarkType {
-    /** Specifies the text watermark type. */
+    /**
+     * No watermark.
+     */
+    NoWatermark = 'NoWatermark',
+    /**
+     * Text watermark.
+     */
     TextWatermark = 'TextWatermark',
-    /** Specifies the picture watermark type. */
+    /**
+     * Picture watermark.
+     */
     PictureWatermark = 'PictureWatermark'
 }
 /**
- * Text watermark layout / rotation preset.
- *
- * - `Horizontal` — rotation 0°
- * - `Diagonal` — rotation 315° (Word default diagonal watermark)
+ * Specifies the watermark layout.
  *
  * @public
  */
 export enum WatermarkLayout {
-    /** Specifies the horizontal layout. */
+    /**
+     * Horizontal watermark layout.
+     */
     Horizontal = 'Horizontal',
-    /** Specifies the diagonal layout. */
+    /**
+     * Diagonal watermark layout.
+     */
     Diagonal = 'Diagonal'
 }
 /**
@@ -101,25 +114,29 @@ export interface WatermarkShapeResidual {
     readonly extensions?: Readonly<Record<string, string>>;
 }
 /**
- * Optional constructor bag for {@link TextWatermark}.
+ * Picture image effects carried on `v:imagedata` (DocIO `FillFormat.BlipFormat` / `FillRectangle`).
+ *
+ * Crop values are percentages of the source image (0-100).
  *
  * @private
  */
-export interface TextWatermarkOptions {
-    /** Typeface name written to `v:textpath` style `font-family`. */
-    fontName?: string;
-    /** Font size in points. */
-    size?: number;
-    /** Fill color (e.g. `#808080`). */
-    color?: string;
-    /** When true, dirty serialize emits canonical semitransparent fill. */
-    semitransparent?: boolean;
-    /** Layout preset (Horizontal / Diagonal). */
-    layout?: WatermarkLayout;
-    /** Optional explicit width in points. */
-    width?: number;
-    /** Optional explicit height in points. */
-    height?: number;
+export interface PictureWatermarkEffects {
+    /** `grayscale="t"`. */
+    grayscale: boolean;
+    /** `bilevel="t"`. */
+    bilevel: boolean;
+    /** `o:title`; empty for authored pictures. */
+    title: string;
+    /** `croptop` as percent. */
+    cropTop: number;
+    /** `cropbottom` as percent. */
+    cropBottom: number;
+    /** `cropleft` as percent. */
+    cropLeft: number;
+    /** `cropright` as percent. */
+    cropRight: number;
+    /** Picture rotation in degrees (style `rotation`). */
+    rotation: number;
 }
 /**
  * Optional constructor bag for {@link PictureWatermark}.
@@ -220,44 +237,82 @@ function cloneResidual(residual: WatermarkShapeResidual | undefined): WatermarkS
     return next;
 }
 /**
- * Abstract logical watermark base.
+ * Represents the text or picture that appears behind the document.
  *
- * @private
+ * @public
  */
-export abstract class Watermark {
+export abstract class Watermark extends ParagraphItem {
+    /**
+     * Gets the entity type of the item.
+     *
+     * @returns {EntityType} The entity type.
+     * @public
+     */
+    get entityType(): EntityType {
+        return this.typeValue === WatermarkType.PictureWatermark ? EntityType.Picture : EntityType.Shape;
+    }
     private readonly typeValue: WatermarkType;
-    private ownerValue: object | undefined;
+    private placementValue: WatermarkPlacement = authoredPlacement();
     protected constructor(type: WatermarkType) {
+        super();
         this.typeValue = type;
     }
-    /** Header or footer that holds this watermark, when any. */
-    get owner(): object | undefined {
-        return this.ownerValue;
+    /**
+     * @returns {WatermarkPlacement} A copy of the modeled placement state.
+     * @private
+     * Visible, position, margins, origins, alignments, and z-index (.NET `Visible`,
+     * `Position`, `HorizontalPosition`, `VerticalPosition`, `HorizontalOrigin`,
+     * `VerticalOrigin`, `HorizontalAlignment`, `VerticalAlignment`, `OrderIndex`).
+     */
+    getPlacement(): WatermarkPlacement {
+        return clonePlacement(this.placementValue);
     }
     /**
-     * Assigns the owning header or footer.
-     *
-     * @param {object | undefined} owner - The owning header or footer.
+     * @param {WatermarkPlacement} placement - The placement to store (copied).
      * @returns {void} Nothing is returned.
      * @private
      */
-    setOwner(owner: object | undefined): void {
-        this.ownerValue = owner;
+    setPlacement(placement: WatermarkPlacement): void {
+        this.placementValue = clonePlacement(placement);
     }
-    /** Discriminator matching {@link WatermarkType}. */
+    /**
+     * Gets the watermark type.
+     *
+     * @public
+     */
     get type(): WatermarkType {
         return this.typeValue;
     }
     /** Deep copy suitable for independent mutation. */
     public abstract clone(): Watermark;
+    /**
+     * @param {Watermark} target - The clone receiving this watermark's placement.
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    protected copyPlacementTo(target: Watermark): void {
+        target.placementValue = clonePlacement(this.placementValue);
+    }
 }
 /**
- * Text watermark authored as VML `v:shape` + `v:textpath`.
- *
- * Defaults (requirement table): empty text, Times New Roman, 36pt, `#808080`,
- * semitransparent `true`, Diagonal layout.
+ * The "no watermark" value returned by `WordDocument.watermark` when none is set
+ * (DocIO `Watermark` with `WatermarkType.NoWatermark`).
  *
  * @private
+ */
+export class EmptyWatermark extends Watermark {
+    public constructor() {
+        super(WatermarkType.NoWatermark);
+    }
+    /** @inheritdoc */
+    public clone(): EmptyWatermark {
+        return new EmptyWatermark();
+    }
+}
+/**
+ * Represents the text that appears behind the document.
+ *
+ * @public
  */
 export class TextWatermark extends Watermark {
     private textValue: string = '';
@@ -277,58 +332,101 @@ export class TextWatermark extends Watermark {
     private customRotationDegreesValue: number | undefined;
     private parseResidualValue: WatermarkShapeResidual | undefined;
     /**
-     * @param {string} text - Specifies the watermark display text.
-     * @param {TextWatermarkOptions} options - Specifies the optional text styling / layout overrides.
+     * Initializes a new instance of the TextWatermark class.
      */
-    public constructor(text?: string, options?: TextWatermarkOptions) {
+    public constructor();
+    /**
+     * Initializes a new instance of the TextWatermark class with watermark text.
+     *
+     * @param text A string that appears behind the document.
+     */
+    public constructor(text: string);
+    /**
+     * Initializes a new instance of the TextWatermark class with the specified
+     * watermark text, font name, font size and layout options.
+     *
+     * @param text A string that appears behind the document.
+     * @param fontName A string that represents the font name.
+     * @param fontSize A number that represents the visual appearance size.
+     * @param layout Represents the appearance position of the watermark text.
+     */
+    public constructor(text: string, fontName: string, fontSize: number, layout: WatermarkLayout);
+    /**
+     * Initializes a new instance of the TextWatermark class with the specified
+     * watermark text, font name, width and height options.
+     *
+     * @param text A string that appears behind the document.
+     * @param fontName A string that represents the font name.
+     * @param width Specifies the width of the watermark.
+     * @param height Specifies the height of the watermark.
+     */
+    public constructor(text: string, fontName: string, width: number, height: number);
+    /**
+     * Initializes a new instance of the TextWatermark class.
+     *
+     * Also covers the `(document: WordDocument)` form: the owner document creates a watermark with default values.
+     *
+     * @param {string | WordDocument} textOrDocument The watermark text, or the owner document.
+     * @param {string | TextWatermarkOptions} fontName The font name.
+     * @param {number | WatermarkLayout} third The font size, or the width.
+     * @param {number | WatermarkLayout} fourth The layout, or the height.
+     * @private
+     */
+    public constructor(textOrDocument?: string | object, fontName?: string, third?: number, fourth?: WatermarkLayout | number) {
         super(WatermarkType.TextWatermark);
-        if (text !== undefined) {
-            this.textValue = text;
+        if (typeof textOrDocument === 'string') {
+            this.textValue = textOrDocument;
         }
-        if (options === undefined) {
+        if (fontName === undefined) {
             return;
         }
-        if (options.fontName !== undefined) {
-            this.fontNameValue = options.fontName;
+        if (fontName.length > 0) {
+            this.fontNameValue = fontName;
         }
-        if (options.size !== undefined) {
-            assertFiniteNumber('size', options.size);
-            if (options.size <= 0) {
-                throw new RangeError('size must be greater than zero');
-            }
-            this.sizeValue = options.size;
+        if (third === undefined || fourth === undefined) {
+            throw new RangeError('fontSize and layout, or width and height, are required');
         }
-        if (options.color !== undefined) {
-            this.colorValue = options.color;
+        assertFiniteNumber('argument 3', third);
+        if (third <= 0) {
+            throw new RangeError('argument 3 must be greater than zero');
         }
-        if (options.semitransparent !== undefined) {
-            this.semitransparentState = options.semitransparent ? 'transparent' : 'opaque';
+        if (typeof fourth === 'number') {
+            // (text, fontName, width, height): the font size stays at 1 pt.
+            this.sizeValue = 1;
+            this.widthValue = third;
+            this.heightValue = assertOptionalPositive('height', fourth);
+            return;
         }
-        if (options.layout !== undefined) {
-            this.layoutValue = assertLayout(options.layout);
-        }
-        if (options.width !== undefined) {
-            this.widthValue = assertOptionalPositive('width', options.width);
-        }
-        if (options.height !== undefined) {
-            this.heightValue = assertOptionalPositive('height', options.height);
-        }
+        this.sizeValue = third;
+        this.layoutValue = assertLayout(fourth);
     }
-    /** Watermark display string (`v:textpath/@string`). */
+    /**
+     * Gets or sets watermark text.
+     *
+     * @public
+     */
     get text(): string {
         return this.textValue;
     }
     set text(value: string) {
         this.textValue = value;
     }
-    /** Typeface name (`font-family` on `v:textpath` style). */
+    /**
+     * Gets or sets watermark text's font name.
+     *
+     * @public
+     */
     get fontName(): string {
         return this.fontNameValue;
     }
     set fontName(value: string) {
         this.fontNameValue = value;
     }
-    /** Font size in points. */
+    /**
+     * Gets or sets watermark text's size.
+     *
+     * @public
+     */
     get size(): number {
         return this.sizeValue;
     }
@@ -339,7 +437,11 @@ export class TextWatermark extends Watermark {
         }
         this.sizeValue = value;
     }
-    /** Fill color string (e.g. `#808080`). */
+    /**
+     * Gets or sets watermark text display color.
+     *
+     * @public
+     */
     get color(): string {
         return this.colorValue;
     }
@@ -347,11 +449,10 @@ export class TextWatermark extends Watermark {
         this.colorValue = value;
     }
     /**
-     * Whether the watermark is treated as semitransparent.
+     * Gets or sets semitransparent property for text watermark.
+     * The default value is true.
      *
-     * When the internal state is Unknown (clean parse with no opacity signal),
-     * the getter returns the public default `true` without dirtying residual
-     * state. Assigning always records Transparent or Opaque.
+     * @public
      */
     get semitransparent(): boolean {
         if (this.semitransparentState === 'opaque') {
@@ -364,11 +465,9 @@ export class TextWatermark extends Watermark {
         this.semitransparentState = value ? 'transparent' : 'opaque';
     }
     /**
-     * Layout preset (Horizontal / Diagonal).
+     * Gets or sets layout for watermark text.
      *
-     * When a custom rotation was parsed, the getter returns `Diagonal` as a
-     * non-authoritative fallback without clearing residual rotation (no dirty).
-     * Assigning a layout clears custom rotation.
+     * @public
      */
     get layout(): WatermarkLayout {
         if (this.customRotationDegreesValue !== undefined) {
@@ -380,14 +479,22 @@ export class TextWatermark extends Watermark {
         this.layoutValue = assertLayout(value);
         this.customRotationDegreesValue = undefined;
     }
-    /** Optional explicit width in points. */
+    /**
+     * Gets or sets watermark text's width.
+     *
+     * @public
+     */
     get width(): number | undefined {
         return this.widthValue;
     }
     set width(value: number | undefined) {
         this.widthValue = assertOptionalPositive('width', value);
     }
-    /** Optional explicit height in points. */
+    /**
+     * Gets or sets watermark text's height.
+     *
+     * @public
+     */
     get height(): number | undefined {
         return this.heightValue;
     }
@@ -395,26 +502,53 @@ export class TextWatermark extends Watermark {
         this.heightValue = assertOptionalPositive('height', value);
     }
     /**
+     * DocIO `ShapeSize` scaled by 0.6934 / 0.67: text measured with the current font.
+     *
+     * @returns {object} The measured, unrounded box in points (`width` and `height`).
+     * @private
+     */
+    getMeasuredBox(): { width: number; height: number; } {
+        const measured: { width: number; height: number; } = measureWatermarkText(this.textValue, this.fontNameValue, this.sizeValue);
+        return { width: measured.width * 0.6934, height: measured.height * 0.67 };
+    }
+    /**
+     * @returns {void} Nothing is returned.
+     * @private
+     * DocIO `SetDefaultSize`: fills an unset width and/or height with the rounded measured size.
+     */
+    applyDefaultSize(): void {
+        const box: { width: number; height: number; } = defaultWatermarkBox(
+            measureWatermarkText(this.textValue, this.fontNameValue, this.sizeValue)
+        );
+        if (this.widthValue === undefined && box.width > 0) {
+            this.widthValue = box.width;
+        }
+        if (this.heightValue === undefined && box.height > 0) {
+            this.heightValue = box.height;
+        }
+    }
+    /**
      * @returns {SemitransparentState} The result.
      * @private
-     * Expose tri-state for parse/serialize tasks without public API churn.
      */
     getSemitransparentState(): SemitransparentState {
         return this.semitransparentState;
     }
     /**
+     * Apply parse-observed opacity without forcing author defaults.
+     *
      * @param {SemitransparentState} state - The state.
      * @returns {void} Nothing is returned.
      * @private
-     * Apply parse-observed opacity without forcing author defaults.
      */
     setSemitransparentState(state: SemitransparentState): void {
         this.semitransparentState = state;
     }
     /**
+     * Custom rotation degrees from style `rotation` when not 0/315.
+     *
      * @returns {number | undefined} The result.
      * @private
-     * Custom rotation degrees from style `rotation` when not 0/315.
      */
     getCustomRotationDegrees(): number | undefined {
         return this.customRotationDegreesValue;
@@ -433,9 +567,10 @@ export class TextWatermark extends Watermark {
         this.customRotationDegreesValue = degrees;
     }
     /**
+     * Parse residual bag for clean preserve / dirty merge.
+     *
      * @returns {WatermarkShapeResidual | undefined} The result.
      * @private
-     * Parse residual bag for clean preserve / dirty merge.
      */
     getParseResidual(): WatermarkShapeResidual | undefined {
         return this.parseResidualValue;
@@ -450,35 +585,24 @@ export class TextWatermark extends Watermark {
     }
     /** @inheritdoc */
     public clone(): TextWatermark {
-        // exactOptionalPropertyTypes: omit optional keys when unset (do not pass undefined).
-        const options: TextWatermarkOptions = {
-            fontName: this.fontNameValue,
-            size: this.sizeValue,
-            color: this.colorValue,
-            layout: this.layoutValue,
-            // Pass through public boolean; then restore exact tri-state.
-            semitransparent: this.semitransparentState !== 'opaque'
-        };
-        if (this.widthValue !== undefined) {
-            options.width = this.widthValue;
-        }
-        if (this.heightValue !== undefined) {
-            options.height = this.heightValue;
-        }
-        const copy: TextWatermark = new TextWatermark(this.textValue, options);
+        const copy: TextWatermark = new TextWatermark(this.textValue);
+        copy.fontNameValue = this.fontNameValue;
+        copy.sizeValue = this.sizeValue;
+        copy.colorValue = this.colorValue;
+        copy.layoutValue = this.layoutValue;
+        copy.widthValue = this.widthValue;
+        copy.heightValue = this.heightValue;
         copy.semitransparentState = this.semitransparentState;
         copy.customRotationDegreesValue = this.customRotationDegreesValue;
         copy.parseResidualValue = cloneResidual(this.parseResidualValue);
+        this.copyPlacementTo(copy);
         return copy;
     }
 }
 /**
- * Picture watermark backed by image bytes and optional washout/scaling.
+ * Represents the picture that appears behind the document.
  *
- * Defaults: scaling 100, washout `true`. Bytes are defensively copied on
- * construct and {@link loadPicture}.
- *
- * @private
+ * @public
  */
 export class PictureWatermark extends Watermark {
     private imageDataValue: Uint8Array | undefined;
@@ -488,15 +612,36 @@ export class PictureWatermark extends Watermark {
     private widthValue: number | undefined;
     private heightValue: number | undefined;
     private parseResidualValue: WatermarkShapeResidual | undefined;
+    private effectsValue: PictureWatermarkEffects = {
+        grayscale: false,
+        bilevel: false,
+        title: '',
+        cropTop: 0,
+        cropBottom: 0,
+        cropLeft: 0,
+        cropRight: 0,
+        rotation: 0
+    };
     /**
+     * Creates a picture watermark.
+     *
+     * `(imageData, washout)` mirrors the Syncfusion DocIO `PictureWatermark(Image, bool)` constructor.
+     *
      * @param {Uint8Array} imageData - Specifies the optional image bytes (defensively copied).
-     * @param {PictureWatermarkOptions} options - Specifies the optional picture styling overrides.
+     * @param {PictureWatermarkOptions | boolean} second - Specifies the optional styling overrides, or the washout flag.
      */
-    public constructor(imageData?: Uint8Array, options?: PictureWatermarkOptions) {
+    public constructor(imageData?: Uint8Array, options?: PictureWatermarkOptions);
+    public constructor(imageData: Uint8Array, washout: boolean);
+    public constructor(imageData?: Uint8Array, second?: PictureWatermarkOptions | boolean) {
         super(WatermarkType.PictureWatermark);
         if (imageData !== undefined) {
             this.imageDataValue = copyBytes(imageData);
         }
+        if (typeof second === 'boolean') {
+            this.washoutValue = second;
+            return;
+        }
+        const options: PictureWatermarkOptions | undefined = second;
         if (options === undefined) {
             return;
         }
@@ -521,7 +666,9 @@ export class PictureWatermark extends Watermark {
         }
     }
     /**
-     * Image payload bytes. Getter returns a defensive copy; setter stores a copy.
+     * Gets or sets the picture for picture watermark.
+     *
+     * @public
      */
     get imageData(): Uint8Array | undefined {
         if (this.imageDataValue === undefined) {
@@ -539,7 +686,11 @@ export class PictureWatermark extends Watermark {
     set imageType(value: ImageType | undefined) {
         this.imageTypeValue = value === undefined ? undefined : assertImageType(value);
     }
-    /** Scale percentage (100 = natural size). */
+    /**
+     * Gets or sets the picture scaling value in percents.
+     *
+     * @public
+     */
     get scaling(): number {
         return this.scalingValue;
     }
@@ -550,21 +701,33 @@ export class PictureWatermark extends Watermark {
         }
         this.scalingValue = value;
     }
-    /** Washout (Word washed-out picture watermark). */
+    /**
+     * Gets or sets a value indicating whether the washout property is enabled for the picture watermark.
+     *
+     * @public
+     */
     get washout(): boolean {
         return this.washoutValue;
     }
     set washout(value: boolean) {
         this.washoutValue = value;
     }
-    /** Optional explicit width in points. */
+    /**
+     * Gets or sets the width of the watermark in points.
+     *
+     * @public
+     */
     get width(): number | undefined {
         return this.widthValue;
     }
     set width(value: number | undefined) {
         this.widthValue = assertOptionalPositive('width', value);
     }
-    /** Optional explicit height in points. */
+    /**
+     * Gets or sets the height of the watermark in points.
+     *
+     * @public
+     */
     get height(): number | undefined {
         return this.heightValue;
     }
@@ -585,9 +748,41 @@ export class PictureWatermark extends Watermark {
         }
     }
     /**
+     * @returns {PictureWatermarkEffects} A copy of the image effects (grayscale, bilevel, title, crop).
+     * @private
+     */
+    getEffects(): PictureWatermarkEffects {
+        return {
+            grayscale: this.effectsValue.grayscale,
+            bilevel: this.effectsValue.bilevel,
+            title: this.effectsValue.title,
+            cropTop: this.effectsValue.cropTop,
+            cropBottom: this.effectsValue.cropBottom,
+            cropLeft: this.effectsValue.cropLeft,
+            cropRight: this.effectsValue.cropRight,
+            rotation: this.effectsValue.rotation
+        };
+    }
+    /**
+     * @param {PictureWatermarkEffects} effects - The effects to store (copied).
+     * @returns {void} Nothing is returned.
+     * @private
+     */
+    setEffects(effects: PictureWatermarkEffects): void {
+        this.effectsValue = {
+            grayscale: effects.grayscale,
+            bilevel: effects.bilevel,
+            title: effects.title,
+            cropTop: effects.cropTop,
+            cropBottom: effects.cropBottom,
+            cropLeft: effects.cropLeft,
+            cropRight: effects.cropRight,
+            rotation: effects.rotation
+        };
+    }
+    /**
      * @returns {WatermarkShapeResidual | undefined} The result.
      * @private
-     * Parse residual bag for clean preserve / dirty merge.
      */
     getParseResidual(): WatermarkShapeResidual | undefined {
         return this.parseResidualValue;
@@ -620,6 +815,8 @@ export class PictureWatermark extends Watermark {
             ? new PictureWatermark(undefined, options)
             : new PictureWatermark(this.imageDataValue, options);
         copy.parseResidualValue = cloneResidual(this.parseResidualValue);
+        copy.setEffects(this.effectsValue);
+        this.copyPlacementTo(copy);
         return copy;
     }
 }

@@ -1797,15 +1797,21 @@ export class DiagramEventHandler {
             } else {
                 const horizontalOffset: number = this.diagram.scroller.horizontalOffset;
                 const verticalOffset: number = this.diagram.scroller.verticalOffset;
-                let change: number = up ? 10 : -10;
+                // DIAGRAM-NAV-011 (SCROLL-010): configurable mouse-wheel scroll step, resolved
+                // once per qualifying wheel event. A finite value greater than zero is effective;
+                // any other value falls back to the default of 10 for this event. The stored
+                // property value is never rewritten and no warning or exception is raised.
+                const configuredStep: number = this.diagram.scrollSettings.mouseWheelScrollStep;
+                const scrollStep: number = Number.isFinite(configuredStep) && configuredStep > 0 ? configuredStep : 10;
+                let change: number = up ? scrollStep : -scrollStep;
                 //1010829: Different scroll speed between Chrome and Firefox in Diagram
                 //Normalize Firefox wheel delta (DOMMouseWheel / detail) so scroll speed matches other browsers. Map Firefox "detail" to a uniform step
                 if (Browser && Browser.info && Browser.info.name === 'mozilla') {
                     // prefer legacy detail
                     const detail: number = (evt as any).detail || 0;
                     if (detail) {
-                        // Treat any non-zero detail as one wheel "click" and map to ±10
-                        change = detail > 0 ? -10 : 10;
+                        // Treat any non-zero detail as one wheel "click" and map to ±scrollStep
+                        change = detail > 0 ? -scrollStep : scrollStep;
                     }
                 }
                 if (this.tool && (this.tool instanceof PolygonDrawingTool || this.tool instanceof PolyLineDrawingTool)) {

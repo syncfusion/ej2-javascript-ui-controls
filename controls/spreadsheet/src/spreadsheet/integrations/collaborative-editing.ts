@@ -1,4 +1,4 @@
-import { CellStyleModel, ChartModel, ConditionalFormatModel } from '../../workbook/common/class-model';
+import { CellStyleModel, ChartModel, ConditionalFormatModel, ShapeModel } from '../../workbook/common/class-model';
 import { cellValidation, clearCFRule, deleteModel, hideShow, initiateSort, insertModel, protectsheetHandler, refreshChartSize, refreshRibbonIcons, replace, replaceAll, setAutoFill, setCellFormat, setCFRule, setChart, setLinkModel, setMerge, updateSortCollection, workbookFormulaOperation } from '../../workbook/common/event';
 import { EventHandler, isNullOrUndefined } from '@syncfusion/ej2-base';
 import { BeforeSortEventArgs, CFArgs, CollaboratorSelection, ExtendedChartModel, MergeArgs, SortEventArgs } from '../../workbook/common/interface';
@@ -11,6 +11,7 @@ import { Tooltip } from '@syncfusion/ej2-popups';
 import { ImageModel } from './../../workbook/common/index';
 import { PredicateModel } from '@syncfusion/ej2-grids';
 import { Predicate } from '@syncfusion/ej2-data';
+import { deleteShape, formControlUndoRedo, refreshShapeObj, setShape, shapeTextEdit } from '../common/event';
 
 /**
  * Spreadsheet CollaborativeEditing orchestration.
@@ -29,6 +30,7 @@ export class CollaborativeEditingHandler {
     // Selection presence state
     private selectionTimer: number | null = null;
     private userName: string = '';
+    private userId: string = '';
     private isEditing: boolean = false;
     private lastPresenceKey: string = '';
     private refreshTimer: number | null = null;
@@ -76,6 +78,7 @@ export class CollaborativeEditingHandler {
             this.clientVersion = preserved.clientVersion;
             this.connectionId  = preserved.connectionId;
             this.userName      = preserved.userName;
+            this.userId        = preserved.userId || '';
             this.localColor    = preserved.localColor;
             this.hasConnected  = preserved.hasConnected;
             this.remoteUsers   = preserved.remoteUsers;
@@ -98,7 +101,7 @@ export class CollaborativeEditingHandler {
         this.serviceUrl = serviceUrl;
         this.version = version;
         this.clientVersion = version;
-        this.updateConnectionInfo(roomName, serviceUrl, this.connectionId, this.userName);
+        this.updateConnectionInfo(roomName, serviceUrl, this.connectionId, this.userName, this.userId);
     }
 
     private activeSheetChangedHandler(): void {
@@ -145,6 +148,7 @@ export class CollaborativeEditingHandler {
     }
 
     private repositionRemoteSelections(): void {
+        if (!this.parent) { return; }
         const sheet: SheetModel = this.parent.getActiveSheet();
         const needsRebuild: boolean = !!(sheet && (sheet.frozenRows || sheet.frozenColumns));
         const connectionIds: string[] = Object.keys(this.remoteSelectionElements);
@@ -163,22 +167,26 @@ export class CollaborativeEditingHandler {
         this.bringLocalActiveCellToFront();
     }
 
-    public updateConnectionInfo(roomName: string, serviceUrl: string, connectionId: string, userName?: string): void {
+    public updateConnectionInfo(roomName: string, serviceUrl: string, connectionId: string, userName?: string, userId?: string): void {
         this.presenceRevision++;
         this.roomName = roomName;
         this.serviceUrl = serviceUrl;
         this.connectionId = connectionId;
         if (userName !== undefined) { this.userName = userName; }
-        this.localColor = this.getSelectionColor(this.userName || connectionId);
+        if (userId !== undefined) { this.userId = userId; }
+        this.localColor = this.getSelectionColor(this.userId || this.userName || connectionId);
         this.refreshRemoteSelections();
         this.renderCollaboratorRibbon();
     }
 
-    public setLocalUser(userName: string): void {
-        if (!userName || this.userName === userName) { return; }
+    public setLocalUser(userName: string, userId?: string): void {
+        if ((!userName || this.userName === userName) && userId === undefined) { return; }
         this.presenceRevision++;
         this.userName = userName;
-        this.localColor = this.getSelectionColor(this.userName || this.connectionId);
+        if (userId !== undefined) {
+            this.userId = userId;
+        }
+        this.localColor = this.getSelectionColor(this.userId || this.userName || this.connectionId);
         this.lastPresenceKey = '';
         this.refreshRemoteSelections();
         this.renderCollaboratorRibbon();
@@ -192,7 +200,7 @@ export class CollaborativeEditingHandler {
         const sheet: SheetModel = this.parent.getActiveSheet();
         selectedRange = selectedRange || sheet.selectedRange;
         sheetIndex = sheetIndex === null || sheetIndex === undefined ? this.parent.activeSheetIndex : sheetIndex;
-        const presenceKey: string = [sheetIndex, selectedRange, this.isEditing, this.userName].join(':');
+        const presenceKey: string = [sheetIndex, selectedRange, this.isEditing, this.userName, this.userId].join(':');
         if (!forceSend && presenceKey === this.lastPresenceKey) { return; }
         this.lastPresenceKey = presenceKey;
         if (this.selectionTimer) { window.clearTimeout(this.selectionTimer); }
@@ -200,19 +208,23 @@ export class CollaborativeEditingHandler {
         const currentSheetIndex: number = sheetIndex;
         this.selectionTimer = window.setTimeout((): void => {
             const requestUrl: string = this.serviceUrl.replace(/\/?$/, '/') + 'UpdateSelection';
+            const payload: any = {
+                roomName: this.roomName,
+                connectionId: this.connectionId,
+                userName: this.userName,
+                sheetIndex: currentSheetIndex,
+                selectedRange: currentSelectedRange,
+                isEditing: this.isEditing,
+                color: this.localColor,
+                action: 'selection'
+            };
+            if (this.userId) {
+                payload.userId = this.userId;
+            }
             fetch(requestUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    roomName: this.roomName,
-                    connectionId: this.connectionId,
-                    userName: this.userName,
-                    sheetIndex: currentSheetIndex,
-                    selectedRange: currentSelectedRange,
-                    isEditing: this.isEditing,
-                    color: this.localColor,
-                    action: 'selection'
-                })
+                body: JSON.stringify(payload)
             })
                 .then((response: Response) => {
                     if (!response.ok) { throw new Error('Presence request failed: ' + response.status); }
@@ -225,12 +237,23 @@ export class CollaborativeEditingHandler {
     public updateRemoteSelection(selection: CollaboratorSelection): void {
         if (!selection || !selection.connectionId || selection.connectionId === this.connectionId || !this.parent) { return; }
         this.removeRemoteSelectionElement(selection.connectionId);
-        if ((selection.userName && (selection.userName === this.userName ||
-            (this.latestUserSelections.has(selection.userName) &&
-             this.latestUserSelections.get(selection.userName) !== selection.connectionId))) ||
+
+        // Check if this is the local user (same userId) to avoid rendering local user as remote
+        const isLocalUser: boolean = selection.connectionId === this.connectionId ||
+            (selection.userId && this.userId
+                ? selection.userId === this.userId
+                : !!(selection.userName && selection.userName === this.userName));
+
+        // Use userId as primary key for filtering if available, otherwise fall back to userName
+        const userKey: string = selection.userId || selection.userName;
+        if (isLocalUser ||
+            (userKey && this.latestUserSelections.has(userKey) &&
+             this.latestUserSelections.get(userKey) !== selection.connectionId) ||
             selection.sheetIndex !== this.parent.activeSheetIndex) { return; }
+
         const ranges: string[] = selection.selectedRange.trim().split(' ');
-        const color: string = selection.userName ? this.getSelectionColor(selection.userName) : selection.color || '';
+        const color: string = selection.userId ? this.getSelectionColor(selection.userId) :
+            (selection.userName ? this.getSelectionColor(selection.userName) : selection.color || '');
         const indicators: HTMLElement[] = [];
         ranges.forEach((range: string, rangeIdx: number): void => {
             const rangeIndexes: number[] = getRangeIndexes(range);
@@ -368,11 +391,11 @@ export class CollaborativeEditingHandler {
         this.renderCollaboratorRibbon();
     }
 
-    public getSelectionColor(connectionId: string): string {
-        const key: string = (connectionId || 'guest').trim().toLowerCase();
+    public getSelectionColor(key: string): string {
+        const normalizedKey: string = (key || 'guest').trim().toLowerCase();
         let hash: number = 5381;
-        for (let i: number = 0; i < key.length; i++) {
-            hash = (hash * 33 + key.charCodeAt(i)) % 4294967296;
+        for (let i: number = 0; i < normalizedKey.length; i++) {
+            hash = (hash * 33 + normalizedKey.charCodeAt(i)) % 4294967296;
         }
         const toHex: Function = (n: number): string => { const h: string = n.toString(16); return h.length < 2 ? '0' + h : h; };
         const r: number = 60 + (Math.abs(hash)        & 0xFF) % 140;
@@ -396,15 +419,19 @@ export class CollaborativeEditingHandler {
         }
         this.pendingUserNames.delete(record.connectionId);
         this.disconnectedSelectionIds.delete(record.connectionId);
-        if (record.userName && updateSelection) {
-            const previousId: string = this.latestUserSelections.get(record.userName);
+        if ((record.userName || record.userId) && updateSelection) {
+            // Use userId as primary key for mapping if available, otherwise fall back to userName
+            const userKey: string = record.userId || record.userName;
+            const previousId: string = this.latestUserSelections.get(userKey);
             const previousRecord: CollaboratorSelection = this.remoteUsers.get(previousId);
             // A renamed connection retains an old-name tombstone, but its new cursor is unrelated.
             if (previousId && previousId !== record.connectionId && previousRecord &&
-                previousRecord.userName === record.userName) {
+                (record.userId && previousRecord.userId
+                    ? previousRecord.userId === record.userId
+                    : previousRecord.userName === record.userName)) {
                 this.removeRemoteSelectionElement(previousId);
             }
-            this.latestUserSelections.set(record.userName, record.connectionId);
+            this.latestUserSelections.set(userKey, record.connectionId);
         }
         this.remoteUsers.set(record.connectionId, record);
     }
@@ -449,8 +476,9 @@ export class CollaborativeEditingHandler {
             avatar.setAttribute('role', 'img');
             this.ribbonAvatarElements.set(user.connectionId, avatar);
         }
-        const bgColor: string = user.userName ? this.getSelectionColor(user.userName) :
-            user.color || this.getSelectionColor(user.connectionId);
+        const bgColor: string = user.userId ? this.getSelectionColor(user.userId) :
+            (user.userName ? this.getSelectionColor(user.userName) :
+                (user.color || this.getSelectionColor(user.connectionId)));
         const initials: string = this.getInitials(user.userName);
         const userName: string = user.userName;
         let selectedRange: string = user.selectedRange;
@@ -517,8 +545,9 @@ export class CollaborativeEditingHandler {
                 const collaboratorRow: HTMLElement = document.createElement('div');
                 collaboratorRow.className = 'e-group-collaborator-row';
                 collaboratorRow.setAttribute('role', 'listitem');
-                const bgColor: string = user.userName ? this.getSelectionColor(user.userName) :
-                    user.color || this.getSelectionColor(user.connectionId);
+                const bgColor: string = user.userId ? this.getSelectionColor(user.userId) :
+                    (user.userName ? this.getSelectionColor(user.userName) :
+                        (user.color || this.getSelectionColor(user.connectionId)));
                 const initials: string = this.getInitials(user.userName);
                 const userName: string = user.userName;
                 let selectedRange: string = user.selectedRange;
@@ -576,6 +605,7 @@ export class CollaborativeEditingHandler {
     }
 
     public renderCollaboratorRibbon(): void {
+        if (!this.parent) { return; }
         const ribbonEle: HTMLElement = this.parent.element.querySelector('.e-ribbon') as HTMLElement;
         if (!ribbonEle) {
             return;
@@ -584,14 +614,21 @@ export class CollaborativeEditingHandler {
         if (!ribbonHeader) {
             return;
         }
-        const userNames: Set<string> = new Set<string>();
+        const userKeys: Set<string> = new Set<string>();
         const users: CollaboratorSelection[] = Array.from(this.remoteUsers.values())
             .filter((user: CollaboratorSelection): boolean => {
-                if (user.connectionId === this.connectionId ||
-                    (user.userName && (user.userName === this.userName || userNames.has(user.userName)))) {
+                // Exclude the local user based on connectionId, userId, or userName
+                const isLocalUser: boolean = user.connectionId === this.connectionId ||
+                    (user.userId && this.userId
+                        ? user.userId === this.userId
+                        : !!(user.userName && user.userName === this.userName));
+
+                // Use userId as primary key for filtering if available, otherwise fall back to userName
+                const userKey: string = user.userId || user.userName;
+                if (isLocalUser || (userKey && userKeys.has(userKey))) {
                     return false;
                 }
-                if (user.userName) { userNames.add(user.userName); }
+                if (userKey) { userKeys.add(userKey); }
                 return true;
             });
         const visibleUsers: CollaboratorSelection[] = users.length > 3 ? users.slice(0, 3) : users;
@@ -662,7 +699,7 @@ export class CollaborativeEditingHandler {
         }
         const requestUrl: string = this.serviceUrl.replace(/\/?$/, '/') + 'GetRoomSelections/' + encodeURIComponent(this.roomName);
         const revision: number = this.presenceRevision;
-        const knownNames: Set<string> = new Set<string>(Array.from(this.latestUserSelections.keys()));
+        const knownKeys: Set<string> = new Set<string>(Array.from(this.latestUserSelections.keys()));
         fetch(requestUrl)
             .then((response: Response): Promise<any[]> => {
                 if (!response.ok) {
@@ -681,10 +718,11 @@ export class CollaborativeEditingHandler {
                 if (!this.parent || revision !== this.presenceRevision || !Array.isArray(selections)) {
                     return;
                 }
-                const latestNames: Set<string> = new Set<string>(Array.from(this.latestUserSelections.keys()));
+                const latestKeys: Set<string> = new Set<string>(Array.from(this.latestUserSelections.keys()));
                 selections.forEach((item: any): void => {
                     const selection: CollaboratorSelection = {
                         connectionId: item.connectionId,
+                        userId: item.userId,
                         userName: item.userName,
                         sheetIndex: item.sheetIndex,
                         selectedRange: item.selectedRange,
@@ -696,13 +734,14 @@ export class CollaborativeEditingHandler {
                     }
                     if (this.remoteUsers.has(selection.connectionId) ||
                         this.disconnectedSelectionIds.has(selection.connectionId)) { return; }
-                    const userName: string = selection.userName || this.pendingUserNames.get(selection.connectionId);
-                    // Names learned while fetching belong to live presence, not this unordered snapshot.
-                    if (userName && latestNames.has(userName) && !knownNames.has(userName)) { return; }
-                    if (userName && knownNames.has(userName) &&
-                        this.latestUserSelections.get(userName) === selection.connectionId) { return; }
+                    // Use userId as primary key for mapping if available, otherwise fall back to userName
+                    const userKey: string = selection.userId || selection.userName || this.pendingUserNames.get(selection.connectionId);
+                    // Keys learned while fetching belong to live presence, not this unordered snapshot.
+                    if (userKey && latestKeys.has(userKey) && !knownKeys.has(userKey)) { return; }
+                    if (userKey && knownKeys.has(userKey) &&
+                        this.latestUserSelections.get(userKey) === selection.connectionId) { return; }
                     // Initial snapshots use array order (last entry wins); known users keep their live cursor.
-                    this.updateCollaboratorPresence(selection, !userName || !knownNames.has(userName));
+                    this.updateCollaboratorPresence(selection, !userKey || !knownKeys.has(userKey));
                     this.updateRemoteSelection(selection);
                 });
                 this.renderCollaboratorRibbon();
@@ -814,7 +853,7 @@ export class CollaborativeEditingHandler {
                     this.sendNextPendingAction();
                 }
             })
-            .catch((error: Error): void => {
+            .catch((): void => {
                 this.isSyncServerChanges = false;
             });
     }
@@ -906,7 +945,13 @@ export class CollaborativeEditingHandler {
             const isReconnection: boolean = this.hasConnected;
             this.connectionId = data;
             this.hasConnected = true;
-            this.updateConnectionInfo(this.roomName, this.serviceUrl, this.connectionId, this.userName);
+            this.updateConnectionInfo(
+                this.roomName,
+                this.serviceUrl,
+                this.connectionId,
+                this.userName,
+                this.userId
+            );
             if (isReconnection) {
                 this.fetchAndApplyPendingActions();
             }
@@ -955,6 +1000,7 @@ export class CollaborativeEditingHandler {
             }
             const selection: CollaboratorSelection = {
                 connectionId: dataConnectionId,
+                userId: data.userId,
                 userName: data.userName,
                 sheetIndex: data.sheetIndex,
                 selectedRange: data.selectedRange,
@@ -1306,6 +1352,7 @@ export class CollaborativeEditingHandler {
     }
 
     private selectedRangeHandler(): void {
+        if (!this.parent || this.parent.isDestroyed) { return; }
         const sheet: SheetModel = this.parent.getActiveSheet();
         this.sendSelectionToServer(sheet.selectedRange, this.parent.activeSheetIndex);
     }
@@ -1322,6 +1369,7 @@ export class CollaborativeEditingHandler {
     }
 
     private updateActions(operation: any): void {
+        if (!this.parent) { return; }
         switch (operation.action) {
         case 'cellSave': {
             const cellSaveArgs: any = {
@@ -2201,6 +2249,156 @@ export class CollaborativeEditingHandler {
             this.parent.notify(chartDesignTab, normalizedArgs);
             break;
         }
+        case 'insertShape': {
+            const shapeArgs: any = operation.shapeArgs;
+            if (!shapeArgs || !shapeArgs.id) {
+                break;
+            }
+            const shapeModel: ShapeModel[] = [{
+                id: shapeArgs.id,
+                type: shapeArgs.type,
+                address: shapeArgs.address,
+                width: shapeArgs.width,
+                height: shapeArgs.height,
+                top: shapeArgs.top,
+                left: shapeArgs.left,
+                text: shapeArgs.text,
+                isTextBox: shapeArgs.isTextBox,
+                richText: shapeArgs.richText,
+                style: shapeArgs.style,
+                rotation: shapeArgs.rotation
+            }];
+            this.parent.notify(setShape, {
+                options: shapeModel,
+                sheet: operation.sheetIndex,
+                isUndoRedo: true,
+                isPublic: true
+            });
+            break;
+        }
+        case 'deleteShape': {
+            const shapeArgs: any = operation.shapeArgs;
+            if (!shapeArgs || !shapeArgs.id) {
+                break;
+            }
+            const shapeLocation: {
+                shape: ShapeModel;
+                sheetIndex: number;
+            } | null = this.getShapeLocationForDelete(operation);
+            if (!shapeLocation) {
+                break;
+            }
+            const runtimeShapeId: string = shapeLocation.shape.id;
+            this.parent.notify(deleteShape, {
+                id: runtimeShapeId,
+                sheet: shapeLocation.sheetIndex,
+                isUndoRedo: true
+            });
+            break;
+        }
+        case 'shapeRefresh': {
+            const shapeArgs: any = operation.shapeRefreshArgs;
+            if (!shapeArgs) {
+                break;
+            }
+            const sheetIndex: number = operation.sheetIndex !== undefined && operation.sheetIndex !== null
+                ? operation.sheetIndex
+                : this.parent.activeSheetIndex;
+            const shapeLocation: {
+                shape: ShapeModel;
+                sheetIndex: number;
+            } | null = this.getShapeLocation(
+                shapeArgs.id,
+                sheetIndex
+            );
+            if (!shapeLocation) {
+                break;
+            }
+            const runtimeShapeId: string = shapeArgs.id;
+            const refreshArgs: any = {
+                id: runtimeShapeId,
+                requestType: 'shapeRefreshArgs',
+                sheetIdx: shapeLocation.sheetIndex,
+                currentTop: shapeArgs.currentTop,
+                currentLeft: shapeArgs.currentLeft,
+                currentHeight: shapeArgs.currentHeight,
+                currentWidth: shapeArgs.currentWidth,
+                currentRowIdx: shapeArgs.currentRowIdx,
+                currentColIdx: shapeArgs.currentColIdx,
+                prevRowIdx: shapeArgs.prevRowIdx,
+                prevColIdx: shapeArgs.prevColIdx,
+                prevTop: shapeArgs.prevTop,
+                prevLeft: shapeArgs.prevLeft,
+                prevHeight: shapeArgs.prevHeight,
+                prevWidth: shapeArgs.prevWidth,
+                isUndoRedo: true
+            };
+            const isUndo: boolean = operation.isRedo === false;
+            if (isUndo) {
+                const undoArgs: any = {
+                    id: runtimeShapeId,
+                    requestType: refreshArgs.requestType,
+                    sheetIdx: refreshArgs.sheetIdx,
+                    currentTop: refreshArgs.prevTop,
+                    currentLeft: refreshArgs.prevLeft,
+                    currentHeight: refreshArgs.prevHeight,
+                    currentWidth: refreshArgs.prevWidth,
+                    currentRowIdx: refreshArgs.currentRowIdx,
+                    currentColIdx: refreshArgs.currentColIdx,
+                    prevRowIdx: shapeArgs.prevRowIdx,
+                    prevColIdx: shapeArgs.prevColIdx,
+                    prevTop: refreshArgs.currentTop,
+                    prevLeft: refreshArgs.currentLeft,
+                    prevHeight: refreshArgs.currentHeight,
+                    prevWidth: refreshArgs.currentWidth,
+                    isUndoRedo: true
+                };
+                this.parent.notify(refreshShapeObj, undoArgs);
+            } else {
+                this.parent.notify(refreshShapeObj, refreshArgs);
+            }
+            break;
+        }
+        case 'shapeStyleRefresh': {
+            const shapeArgs: any = operation.shapeArgs;
+            if (!shapeArgs) { break; }
+            const sheetIndex: number = operation.sheetIndex !== undefined && operation.sheetIndex !== null
+                ? operation.sheetIndex
+                : this.parent.activeSheetIndex;
+            const shapeLocation: { shape: ShapeModel; sheetIndex: number; } | null = this.getShapeLocation(shapeArgs.id, sheetIndex);
+            if (!shapeLocation) { break; }
+            const runtimeShapeId: string = shapeArgs.id;
+            const sheet: SheetModel = getSheet(this.parent, shapeLocation.sheetIndex);
+            const shapes: ShapeModel[] = sheet.shapes || [];
+            const shapeIndex: number = shapes.findIndex((shape: ShapeModel) => shape.id === runtimeShapeId);
+            if (shapeIndex > -1) {
+                const shapeModel: ShapeModel = shapes[shapeIndex as number];
+                const previousType: string = shapeModel.type;
+                if (previousType !== shapeArgs.type) {
+                    this.parent.notify('changeSelectedShapeType', {
+                        shapeType: shapeArgs.type,
+                        shapeId: runtimeShapeId,
+                        sheetIndex: shapeLocation.sheetIndex,
+                        isFromUpdateAction: true
+                    });
+                }
+                this.parent.notify('shapeStyleChange', {
+                    id: runtimeShapeId,
+                    sheetIndex: sheetIndex,
+                    style: shapeArgs.style,
+                    isFromUpdateAction: true
+                });
+                if (shapeArgs.text !== undefined || shapeArgs.richText !== undefined) {
+                    this.parent.notify(shapeTextEdit, {
+                        id: runtimeShapeId,
+                        text: shapeArgs.text,
+                        richText: shapeArgs.richText,
+                        sheetIndex: shapeLocation.sheetIndex
+                    });
+                }
+            }
+            break;
+        }
         case 'autofill': {
             if (operation.undoArgs) {
                 const undoArgs: any = JSON.parse(operation.undoArgs);
@@ -2248,6 +2446,13 @@ export class CollaborativeEditingHandler {
             }
             break;
         }
+        case 'insertFormControl':
+        case 'deleteFormControl':
+        case 'formControlRefresh':
+        case 'cutPasteFormControl':
+            this.parent.notify(formControlUndoRedo, { action: operation.action, eventArgs: operation.formControlArgs,
+                isUndo: operation.isRedo === false, isFromUpdateAction: true });
+            break;
         }
     }
 
@@ -3395,6 +3600,160 @@ export class CollaborativeEditingHandler {
                     : null,
                 sheetIndex: data.eventArgs.sheetIndex
             };
+        case 'insertShape': {
+            const eventArgs: any = data.eventArgs;
+            if (!eventArgs.options) {
+                return null;
+            }
+            const shape: ShapeModel = eventArgs.options; // Direct shape model, not array
+            return {
+                action: 'insertShape',
+                sheetIndex: eventArgs.sheetIndex,
+                shapeArgs: {
+                    id: shape.id,
+                    type: shape.type,
+                    width: shape.width,
+                    height: shape.height,
+                    top: shape.top,
+                    left: shape.left,
+                    text: shape.text,
+                    isTextBox: shape.isTextBox,
+                    richText: shape.richText,
+                    style: shape.style
+                }
+            };
+        }
+        case 'deleteShape': {
+            const eventArgs: any = data.eventArgs;
+            if (!eventArgs.id) { return null; }
+            const shapeLocation: { shape: ShapeModel; sheetIndex: number; } | null = this.getShapeLocation(eventArgs.id);
+            const sheetIndex: number = shapeLocation ? shapeLocation.sheetIndex : this.parent.activeSheetIndex;
+            return {
+                action: 'deleteShape',
+                sheetIndex: sheetIndex,
+                shapeArgs: {
+                    id: eventArgs.id
+                }
+            };
+        }
+        case 'shapeRefresh': {
+            const eventArgs: any = data.eventArgs;
+            const sheetIndex: number = eventArgs.sheetIdx !== undefined
+                && eventArgs.sheetIdx !== null ? eventArgs.sheetIdx : this.parent.activeSheetIndex;
+            return {
+                action: 'shapeRefresh',
+                sheetIndex: sheetIndex,
+                isRedo: eventArgs.isRedo,
+                shapeRefreshArgs: {
+                    id: eventArgs.id,
+                    prevTop: eventArgs.prevTop,
+                    prevLeft: eventArgs.prevLeft,
+                    prevHeight: eventArgs.prevHeight,
+                    prevWidth: eventArgs.prevWidth,
+                    currentTop: eventArgs.currentTop,
+                    currentLeft: eventArgs.currentLeft,
+                    currentHeight: eventArgs.currentHeight,
+                    currentWidth: eventArgs.currentWidth,
+                    isRedo: eventArgs.isRedo,
+                    isUndoRedo: eventArgs.isUndoRedo
+                }
+            };
+        }
+        case 'shapeStyleRefresh':
+        case 'shapeTextEdit':
+        case 'shapeTypeChange':
+        case 'shapeStyleChange':
+        case 'shapeTextStyleChange':
+        case 'shapeFillColorChange':
+        case 'shapeOutlineStyleChange': {
+            const eventArgs: any = data.eventArgs;
+            const sheetIndex: number = eventArgs.sheetIndex !== undefined
+                && eventArgs.sheetIndex !== null ? eventArgs.sheetIndex : this.parent.activeSheetIndex;
+            let shapeId: string = eventArgs.id ? eventArgs.id : null;
+            if (!shapeId && eventArgs.options) {
+                shapeId = eventArgs.options.id;
+            }
+            if (!shapeId) { return null; }
+            const shapeLocation: { shape: ShapeModel; sheetIndex: number; } | null = this.getShapeLocation(shapeId);
+            if (!shapeLocation) { return null; }
+            const sheet: SheetModel = getSheet(this.parent, shapeLocation.sheetIndex);
+            const shapes: ShapeModel[] = sheet.shapes || [];
+            const shapeIndex: number = shapes.findIndex((shape: ShapeModel) => shape.id === shapeId);
+            if (shapeIndex === -1) { return null; }
+            const shapeModel: ShapeModel = shapes[shapeIndex as number];
+            return {
+                action: 'shapeStyleRefresh',
+                sheetIndex: sheetIndex,
+                shapeArgs: {
+                    id: shapeModel.id,
+                    type: shapeModel.type,
+                    style: shapeModel.style,
+                    text: shapeModel.text,
+                    isTextBox: shapeModel.isTextBox,
+                    richText: shapeModel.richText
+                }
+            };
+        }
+        case 'insertFormControl': {
+            const eventArgs: any = data.eventArgs;
+            if (!eventArgs || !eventArgs.fcId || !eventArgs.fcModel) {
+                return null;
+            }
+            return {
+                action: 'insertFormControl', sheetIndex: eventArgs.sheetIdx !== undefined && eventArgs.sheetIdx !== null ?
+                    eventArgs.sheetIdx : eventArgs.fcModel.sheetIndex, formControlArgs: { fcId: eventArgs.fcId,
+                    fcModel: eventArgs.fcModel, sheetIdx: eventArgs.sheetIdx !== undefined &&
+                             eventArgs.sheetIdx !== null ? eventArgs.sheetIdx : eventArgs.fcModel.sheetIndex }
+            };
+        }
+        case 'deleteFormControl': {
+            const eventArgs: any = data.eventArgs;
+            if ( !eventArgs || !eventArgs.fcId || !eventArgs.fcModel) {
+                return null;
+            }
+            return {
+                action: 'deleteFormControl',
+                sheetIndex: eventArgs.sheetIdx !== undefined && eventArgs.sheetIdx !== null ? eventArgs.sheetIdx :
+                    eventArgs.fcModel.sheetIndex,
+                formControlArgs: {
+                    fcId: eventArgs.fcId, fcModel: eventArgs.fcModel, sheetIdx: eventArgs.sheetIdx !== undefined &&
+                    eventArgs.sheetIdx !== null ? eventArgs.sheetIdx : eventArgs.fcModel.sheetIndex
+                }
+            };
+        }
+        case 'formControlRefresh': {
+            const eventArgs: any = data.eventArgs;
+            if (!eventArgs || !eventArgs.fcId) {
+                return null;
+            }
+            const sheetIndex: number = eventArgs.sheetIdx !== undefined && eventArgs.sheetIdx !== null ?
+                eventArgs.sheetIdx : this.parent.activeSheetIndex;
+            return {
+                action: 'formControlRefresh', sheetIndex: sheetIndex, isRedo: eventArgs.isRedo,
+                formControlArgs: { fcId: eventArgs.fcId, sheetIdx: sheetIndex, prevLeft: eventArgs.prevLeft,
+                    prevTop: eventArgs.prevTop, prevWidth: eventArgs.prevWidth, prevHeight: eventArgs.prevHeight,
+                    prevRowIndex: eventArgs.prevRowIndex, prevColIndex: eventArgs.prevColIndex, newLeft: eventArgs.newLeft,
+                    newTop: eventArgs.newTop, newWidth: eventArgs.newWidth, newHeight: eventArgs.newHeight,
+                    newRowIndex: eventArgs.newRowIndex, newColIndex: eventArgs.newColIndex, prevModel: eventArgs.prevModel,
+                    newModel: eventArgs.newModel, isResize: eventArgs.isResize, isFormat: eventArgs.isFormat, isRedo: eventArgs.isRedo,
+                    isUndoRedo: eventArgs.isUndoRedo
+                }
+            };
+        }
+        case 'cutPasteFormControl': {
+            const eventArgs: any = data.eventArgs;
+            if (!eventArgs || !eventArgs.sourceId || !eventArgs.targetId || !eventArgs.sourceModel || !eventArgs.targetModel) {
+                return null;
+            }
+            return {
+                action: 'cutPasteFormControl',
+                sheetIndex: eventArgs.targetModel.sheetIndex !== undefined && eventArgs.targetModel.sheetIndex !== null
+                    ? eventArgs.targetModel.sheetIndex : this.parent.activeSheetIndex,
+                formControlArgs: { sourceId: eventArgs.sourceId, targetId: eventArgs.targetId,
+                    sourceModel: eventArgs.sourceModel, targetModel: eventArgs.targetModel
+                }
+            };
+        }
         default:
             return null;
         }
@@ -3745,16 +4104,67 @@ export class CollaborativeEditingHandler {
         return null;
     }
 
+    private getShapeLocation(shapeId: string, sheetIndex?: number): { shape: ShapeModel; sheetIndex: number } | null {
+        if (!shapeId) {
+            return null;
+        }
+        // If sheetIndex is provided, search only that sheet for optimization
+        if (sheetIndex !== undefined && sheetIndex !== null) {
+            const sheet: SheetModel = this.parent.sheets[sheetIndex as number];
+            if (sheet && sheet.shapes) {
+                const shapes: ShapeModel[] = sheet.shapes;
+                for (let shapeIndex: number = 0; shapeIndex < shapes.length; shapeIndex++) {
+                    const shape: ShapeModel = shapes[shapeIndex as number];
+                    if (shape && shape.id === shapeId) {
+                        return {
+                            shape: shape,
+                            sheetIndex: sheetIndex
+                        };
+                    }
+                }
+            }
+            // If not found in the specified sheet, fall back to searching all sheets
+        }
+        // Search through all sheets if sheetIndex not provided or shape not found in specified sheet
+        for (let currentSheetIndex: number = 0; currentSheetIndex < this.parent.sheets.length; currentSheetIndex++) {
+            const sheet: SheetModel = this.parent.sheets[currentSheetIndex as number];
+            if (!sheet.shapes) { continue; }
+            const shapes: ShapeModel[] = sheet.shapes;
+            for (let shapeIndex: number = 0; shapeIndex < shapes.length; shapeIndex++) {
+                const shape: ShapeModel = shapes[shapeIndex as number];
+                if (shape && shape.id === shapeId) {
+                    return {
+                        shape: shape,
+                        sheetIndex: currentSheetIndex
+                    };
+                }
+            }
+        }
+        return null;
+    }
+
+    private getShapeLocationForDelete(operation: any): { shape: ShapeModel; sheetIndex: number; } | null {
+        const senderShapeId: string = operation.shapeArgs ? operation.shapeArgs.id : null;
+        if (!senderShapeId) {
+            return null;
+        }
+        return this.getShapeLocation(senderShapeId, operation.sheetIndex);
+    }
+
     public getUserName(): string {
-        return this.parent.collaborativeEditingModule && this.parent.collaborativeEditingModule.userName;
+        return this.parent && this.parent.collaborativeEditingModule && this.parent.collaborativeEditingModule.userName || '';
     }
 
     public getConnectionId(): string {
-        return this.parent.collaborativeEditingModule.connectionId;
+        return this.parent && this.parent.collaborativeEditingModule && this.parent.collaborativeEditingModule.connectionId || '';
+    }
+
+    public getUserId(): string {
+        return this.parent && this.parent.collaborativeEditingModule && this.parent.collaborativeEditingModule.userId || '';
     }
 
     public destroy(): void {
-        if (!this.parent.isDestroyed) {
+        if (this.parent && !this.parent.isDestroyed) {
             if (this.parent && this.roomName && this.serviceUrl) {
                 (this.parent as any).__collabPreservedState = {
                     roomName: this.roomName,
@@ -3763,6 +4173,7 @@ export class CollaborativeEditingHandler {
                     clientVersion: this.clientVersion,
                     connectionId: this.connectionId,
                     userName: this.userName,
+                    userId: this.userId,
                     localColor: this.localColor,
                     hasConnected: this.hasConnected,
                     remoteUsers: new Map(this.remoteUsers),
@@ -3826,6 +4237,7 @@ export class CollaborativeEditingHandler {
         this.lastPresenceKey = '';
         this.localColor = '';
         this.userName = '';
+        this.userId = '';
         this.isEditing = false;
         this.parent = null;
     }

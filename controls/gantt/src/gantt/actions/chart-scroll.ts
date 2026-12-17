@@ -1,7 +1,8 @@
 import { formatUnit, EventHandler, getValue, isNullOrUndefined, createElement} from '@syncfusion/ej2-base';
 import { Gantt } from '../base/gantt';
-import { ScrollArgs, IGanttData  } from '../base/interface';
+import { ScrollArgs, IGanttData } from '../base/interface';
 import { NonWorkingDay } from '../renderer/nonworking-day';
+import { isAggregateRow } from '../base/utils';
 
 /**
  * To handle scroll event on chart and from TreeGrid
@@ -149,6 +150,7 @@ export class ChartScroll {
             this.parent.timelineModule.isZoomingAction = false;
             this.deleteTableElements();
             this.parent.timelineModule.createTimelineSeries();
+            this.parent.timelineModule.syncTimelineHeaderHeight();
             if (!this.parent.isLoad && this.parent.isReact && !isNullOrUndefined(this.parent.timelineTemplate)) {
                 this.parent.renderTemplates();
             }
@@ -165,6 +167,7 @@ export class ChartScroll {
             if (this.parent.dayMarkersModule) {
                 this.parent.dayMarkersModule.nonworkingDayRender.renderWeekends();
                 this.parent.dayMarkersModule.nonworkingDayRender.renderHolidays();
+                this.parent.dayMarkersModule.nonworkingDayRender.renderTaskNonWorkingTime();
             }
             this.updateChartElementStyles();
             this.previousCount = currentCount;
@@ -451,9 +454,6 @@ export class ChartScroll {
             if (weekendContainer) { weekendContainer.style.top = formatUnit(scrollTop); }
             if (eventMarkersContainer) { eventMarkersContainer.style.top = formatUnit(scrollTop); }
         }
-        if (this.parent.sCurveModule) {
-            this.parent.sCurveModule.updateTop(scrollTop);
-        }
         if (this.parent.chartVerticalLineContainer) {
             this.parent.chartVerticalLineContainer.style.top = formatUnit(scrollTop);
         }
@@ -498,13 +498,13 @@ export class ChartScroll {
             parent.hideMaskRow();
             if (!parent.allowTaskbarOverlap && parent.showOverAllocation && !(parent as any).enableDomVirtualization) {
                 for (let i: number = 0; i < parent.currentViewData.length; i++) {
-                    // T-12: null-guard both the chart body node and the tree-grid row.
                     const tr: ChildNode = parent.chartRowsModule.ganttChartTableBody.childNodes[i as number];
-                    if (!tr) { continue; }
-                    if (tr['style'].display !== 'none' && parent.currentViewData[i as number].hasChildRecords && !parent.currentViewData[i as number].expanded) {
+                    if (isAggregateRow(parent.currentViewData[i as number])) {
+                        continue;
+                    }
+                    if (tr && tr['style'].display !== 'none' && parent.currentViewData[i as number].hasChildRecords && !parent.currentViewData[i as number].expanded) {
                         if (parent.ganttChartModule.isExpandAll || parent.ganttChartModule.isCollapseAll) {
-                            const treeRow: Element | null = parent.treeGrid.getRowByIndex(i as number);
-                            if (treeRow) { treeRow['style'].height = tr['style'].height; }
+                            parent.treeGrid.getRowByIndex(i as number)['style'].height = tr['style'].height;
                         }
                         else {
                             parent.treeGrid.getRows()[i as number]['style'].height = tr['style'].height;
@@ -578,6 +578,10 @@ export class ChartScroll {
                 this.isSetScrollLeft = true;
                 if (this.parent.timelineModule.totalTimelineWidth > this.parent.element.offsetWidth * 3) {
                     this.updateContent();
+                }
+                if (this.parent.enableTimelineVirtualization && this.parent.dayMarkersModule &&
+                    this.previousScroll.top === this.element.scrollTop) {
+                    (this.parent.dayMarkersModule.nonworkingDayRender as any).skipTaskNonWorkingRefresh = true;
                 }
                 this.parent.ganttChartModule.updateWidthAndHeight();
                 if (this.parent.element.getElementsByClassName('e-weekend-container')[0]) {
@@ -815,6 +819,14 @@ export class ChartScroll {
      * @private
      */
     public destroy(): void {
+        if (this.scrollArrowInterval) {
+            clearInterval(this.scrollArrowInterval);
+            this.scrollArrowInterval = 0;
+        }
+        if (this.isScrolling) {
+            clearTimeout(this.isScrolling);
+            this.isScrolling = 0;
+        }
         this.removeEventListeners();
     }
 }

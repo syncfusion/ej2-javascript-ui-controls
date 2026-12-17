@@ -2,31 +2,7 @@
 
 ## [Unreleased]
 
-## 35.2.17 (2026-12-08)
-
-### Tree Grid
-
-#### Bug Fixes
-
-- `#FB76684` - Resolved a script error that occurred during TreeGrid destruction.
-
-## 35.2.15 (2026-12-01)
-
-### Tree Grid
-
-#### Features
-
-- Added support for multiple row drag and drop targets in TreeGrid, enabling hierarchical records to be dragged and dropped between configured TreeGrid instances.
-
-## 35.1.46 (2026-11-11)
-
-### Tree Grid
-
-#### Bug Fixes
-
-- `#I886859` - Resolved an issue in the load-on-demand remote data TreeGrid where expanding one parent record incorrectly changed the expand icon state of other parent records.
-
-## 35.1.37 (2026-09-29)
+## 36.1.28 (2026-12-17)
 
 ### Tree Grid
 
@@ -35,9 +11,14 @@
 - Introduced `DOM virtualization` support to improve rendering performance by minimizing the number of DOM elements created during scrolling, making the Tree Grid more efficient when handling large datasets.
 - Improved the `Checkbox Column` feature by introducing `Self`, `Hierarchy`, and `FilteredHierarchy` selection modes, enabling flexible selection behavior for hierarchical data and preserving selection states across filtering operations.
 
+#### Breaking changes
+
+- `OPSX-20261203-remove-treegrid-webmcp` — The built-in `WebMCP` adapter is removed. The `enableWebMcp` and `webMcpSettings` properties, the `beforeWebMcpToolExecute` event and the `WebMcpTreegrid` module are no longer part of the Tree Grid. To let AI agents work with a Tree Grid, use `@syncfusion/ej2-webmcp`: call `WebMcp.Inject(TreeGridWebMcp)`, then `WebMcp.register(treeGrid, options)`. Its tools run through the shared `WebMCP` pipeline, with permissions, approval for data changes and exports, and field masking. Several tools have new names (for example `getViewRecords` is now `getCurrentViewRecords`, and `updateRow` is now `setRowData`); the `@syncfusion/ej2-webmcp` changelog lists every old and new name.
+
 #### Bug Fixes
 
-- `OPSX-20261103-fix-remote-unique-id` — Fixed remote data binding so every record receives a distinct `uniqueID`. Previously, `getUid` was called once per remote response and the resulting id was shared by every record, so all rows in a single response (or in one page, when paging is enabled) had the same `uniqueID` and only the last record was reachable via `uniqueIDCollection`.
+- `OPSX-20261102-fix-remote-unique-id` — Fixed remote data binding so every record receives a distinct `uniqueID`. Previously, `getUid` was called once per remote response and the resulting id was shared by every record, so all rows in a single response (or in one page, when paging is enabled) had the same `uniqueID` and only the last record was reachable via `uniqueIDCollection`.
+- `OPSX-20261102-fix-dom-virtual-remote-collapse` — Fixed DOM virtualization under remote data so a single-parent collapse removes child rows from the DOM and `expandAll()` projects the full hierarchy. Two cooperating defects: the `beforeDataBound` hook was doing a no-op `args.result.slice()` on remote collapse, and `collapseExpandVirtualchilds` was reading `infiniteScrollData` (empty when `enableVirtualization` is false) for `expandAll()`. Both now mirror the working remote path used elsewhere.
 
 ### Tree Grid
 

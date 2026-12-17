@@ -4,7 +4,31 @@
  * @packageDocumentation
  */
 import { Color, colorFromWire, colorToHexWire } from '../document/color';
-import { alphaToTransparency, ShapeFill, transparencyToAlpha } from './sp-pr';
+import { alphaToTransparency, applySchemeColorMods, GradientFillInfo, ShapeFill, transparencyToAlpha } from './sp-pr';
+
+/**
+ * Specifies the type of the fill of a shape. Values match the .NET `FillType` enumeration.
+ *
+ * @public
+ */
+export enum FillType {
+    /** The fill is the same as the background. */
+    FillBackground = 5,
+    /** Gradient fill. */
+    FillGradient = 3,
+    /** Mixed fill. */
+    FillMixed = -2,
+    /** Patterned fill. */
+    FillPatterned = 2,
+    /** Picture fill. */
+    FillPicture = 6,
+    /** Solid fill. */
+    FillSolid = 1,
+    /** Textured fill. */
+    FillTextured = 4,
+    /** No fill. */
+    None = 0
+}
 
 /**
  * Default fill enabled for newly authored shapes.
@@ -54,12 +78,18 @@ export interface FillFormatOwner {
      * @private
      */
     writeShapeFillState(value: ShapeFill | undefined): void;
+    /**
+     * Resolves a theme scheme color name to hex through the owning document theme.
+     *
+     * @private
+     */
+    resolveThemeColor?(scheme: string): string | undefined;
 }
 
 /**
  * Shape fill formatting surface.
  *
- * @public
+ * @private
  */
 export class FillFormat {
     private readonly owner: FillFormatOwner;
@@ -95,11 +125,83 @@ export class FillFormat {
             return;
         }
         const current: ShapeFill = this.owner.readShapeFillState();
-        if (current !== undefined && current.kind === 'solid') {
+        if (current !== undefined && (current.kind === 'solid')) {
             this.owner.writeShapeFillState(current);
             return;
         }
+        if (current !== undefined && (current.kind === 'gradient' || current.kind === 'pattern' || current.kind === 'theme')) {
+            // Already filled with a fill that cannot be re-authored: keep it as is.
+            return;
+        }
         this.owner.writeShapeFillState(defaultAuthoredShapeFill());
+    }
+
+    /**
+     * Gets the type of the fill: {@link FillType.None} for no fill or an unmodeled fill,
+     * {@link FillType.FillSolid}, {@link FillType.FillGradient} or {@link FillType.FillPatterned}.
+     *
+     * @public
+     */
+    get fillType(): FillType {
+        const state: ShapeFill = this.owner.readShapeFillState();
+        if (state === undefined) {
+            return FillType.None;
+        }
+        switch (state.kind) {
+        case 'solid':
+        case 'theme':
+            return FillType.FillSolid;
+        case 'gradient':
+            return FillType.FillGradient;
+        case 'pattern':
+            return FillType.FillPatterned;
+        default:
+            return FillType.None;
+        }
+    }
+
+    /**
+     * Gets the gradient description (stops, positions, colors, direction) when the fill is a gradient fill
+     * (`a:gradFill`); `undefined` otherwise. The gradient is preserved on save and in clones.
+     *
+     * @public
+     */
+    get gradientFill(): GradientFillInfo | undefined {
+        const state: ShapeFill = this.owner.readShapeFillState();
+        return state !== undefined && state.kind === 'gradient' ? state.gradient : undefined;
+    }
+
+    /**
+     * Gets the preset pattern token of a patterned fill (`a:pattFill/@prst`); `undefined` for any other fill.
+     * .NET `FillFormat.Pattern`. The pattern is preserved on save and in clones.
+     *
+     * @public
+     */
+    get pattern(): string | undefined {
+        const state: ShapeFill = this.owner.readShapeFillState();
+        return state !== undefined && state.kind === 'pattern' ? state.preset : undefined;
+    }
+
+    /**
+     * Gets the foreground colour (`a:fgClr`) of a patterned fill as 6 lowercase hex digits; `undefined` when absent or not sRGB.
+     * .NET `FillFormat.ForeColor` for a patterned fill.
+     *
+     * @private
+     */
+    get patternForeColorHex(): string | undefined {
+        const state: ShapeFill = this.owner.readShapeFillState();
+        return state !== undefined && state.kind === 'pattern' ? state.foreground : undefined;
+    }
+
+    /**
+     * Gets the background colour (`a:bgClr`) of a patterned fill as 6 lowercase hex digits; `undefined` when absent or not sRGB.
+     * .NET `FillFormat.Color` for a patterned fill.
+     *
+     * @private
+     */
+    get patternBackColorHex(): string | undefined {
+        const state: ShapeFill = this.owner.readShapeFillState();
+        return state !== undefined && state.kind === 'pattern' ? state.background : undefined;
     }
 
     /**
@@ -107,8 +209,37 @@ export class FillFormat {
      *
      * @public
      */
+    /**
+     * Gets the fill colour as 6 lowercase hex digits (`rrggbb`), resolved through the theme for a scheme colour
+     * (explicit `a:schemeClr`, or `wps:style/a:fillRef`) with its shade, tint and luminance transforms;
+     * `undefined` when the fill has no colour. Unlike {@link FillFormat.color}, it is not limited to the named
+     * {@link Color} members.
+     *
+     * @private
+     */
+    get colorHex(): string | undefined {
+        const state: ShapeFill = this.owner.readShapeFillState();
+        if (state === undefined) {
+            return undefined;
+        }
+        if (state.kind === 'solid') {
+            return state.srgb.toLowerCase();
+        }
+        if (state.kind !== 'theme' || state.schemeColor === undefined || this.owner.resolveThemeColor === undefined) {
+            return undefined;
+        }
+        const resolved: string = this.owner.resolveThemeColor(state.schemeColor);
+        return resolved === undefined ? undefined : applySchemeColorMods(resolved, state.colorMods).toLowerCase();
+    }
+
     get color(): Color {
         const state: ShapeFill = this.owner.readShapeFillState();
+        if (state !== undefined && state.kind === 'theme' && state.schemeColor !== undefined
+            && this.owner.resolveThemeColor !== undefined) {
+            const resolved: string = this.owner.resolveThemeColor(state.schemeColor);
+            const fromTheme: Color = resolved === undefined ? undefined : colorFromWire(applySchemeColorMods(resolved, state.colorMods));
+            return fromTheme !== undefined ? fromTheme : Color.Transparent;
+        }
         if (state === undefined || state.kind !== 'solid') {
             return Color.Transparent;
         }

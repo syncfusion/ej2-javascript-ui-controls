@@ -127,6 +127,9 @@ export class InterSectionObserver {
             if (check) {
                 let fn: Function = debounced100;
                 if (current.axis === 'X') { fn = debounced50; }
+                if (current.axis === 'X' && this.element.classList.contains('e-dom-virtualtable')) {
+                    fn = callback;
+                }
                 fn({ direction: direction, sentinel: current, offset: { top: top, left: left },
                     focusElement: document.activeElement});
             }

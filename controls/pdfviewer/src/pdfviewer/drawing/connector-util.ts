@@ -114,11 +114,11 @@ export function updateDecoratorElement(
     const getPath: string = getDecoratorShape(isSource ? obj.sourceDecoraterShapes : obj.taregetDecoraterShapes);
     let thickness: number = 0;
     let size: Size;
-    if (obj.shapeAnnotationType === 'LineWidthArrowHead' || obj.shapeAnnotationType === 'Line') {
+    if (obj.shapeAnnotationType === 'LineWidthArrowHead' || obj.shapeAnnotationType === 'Line' || obj.shapeAnnotationType === 'Polyline') {
         thickness = obj.thickness;
         size = new Size(thickness * 12, thickness * 12);
-    } else if (obj.shapeAnnotationType === 'FreeText' && (obj as any).calloutLinesWrapper &&
-        (obj as any).calloutLinesWrapper.children && (obj as any).calloutLinesWrapper.children.length > 0) {
+    } else if (obj.shapeAnnotationType === 'FreeText' && obj.calloutLinesWrapper &&
+        obj.calloutLinesWrapper.children && obj.calloutLinesWrapper.children.length > 0) {
         thickness = obj.thickness;
         size = new Size(thickness * 12, thickness * 12);
     } else {
@@ -185,8 +185,10 @@ export function clipDecorator(connector: PdfAnnotationBaseModel, points: PointMo
     start = !isSource ? points[length - 1] : points[0];
     end = !isSource ? points[length - 2] : points[1];
     // Avoid creating a visual gap at the end when the decorator is of type 'Butt'
-    const decoratorShape: any = isSource ? (connector as any).sourceDecoraterShapes : (connector as any).taregetDecoraterShapes;
-    if (decoratorShape === 'Butt') {
+    const decoratorShape: DecoratorShapes = isSource ? connector.sourceDecoraterShapes : connector.taregetDecoraterShapes;
+    const isCalloutTarget: boolean = !isSource && connector.shapeAnnotationType === 'FreeText' && connector.calloutLines
+        && connector.calloutLines.length > 0;
+    if (decoratorShape === 'Butt' || isCalloutTarget) {
         return start;
     }
     let len: number = Point.distancePoints(start, end);
@@ -381,6 +383,24 @@ export function getPolygonPath(collection: PointModel[]): string {
     return path;
 }
 /**
+ * Generates an open SVG path string for a polyline annotation (no closing Z command).
+ * @param {PointModel[]} collection - Array of vertex points defining the polyline.
+ * @hidden
+ * @returns {string} - SVG path data string (open polyline path).
+ */
+export function getPolylinePath(collection: PointModel[]): string {
+    let path: string = '';
+    let seg: PointModel;
+    path = 'M' + collection[0].x + ' ' + collection[0].y;
+    let i: number;
+    for (i = 1; i < collection.length; i++) {
+        seg = collection[parseInt(i.toString(), 10)];
+        path += 'L' + seg.x + ' ' + seg.y;
+    }
+    // Note: No 'Z' command - polyline remains open (not closed)
+    return path;
+}
+/**
  * @param {PdfAnnotationBaseModel} obj - Specified the annotation object.
  * @param {number} angle - Specified the annotaion rotation angle.
  * @hidden
@@ -529,9 +549,9 @@ export function findNearestPoint(reference: PointModel, start: PointModel, end: 
  * @returns {string} - Returns the annotation decorator shape value.
  */
 export function getDecoratorShape(shape: DecoratorShapes ): string {
-    return (decoratorShapes as any)[`${shape}`];
+    return (decoratorShapes)[`${shape}`];
 }
-const decoratorShapes: {} = {
+const decoratorShapes: Record<string, string> = {
     'OpenArrow': 'M15.9,23 L5,16 L15.9,9 L17,10.7 L8.7,16 L17,21.3Z',
     'Square': 'M0,0 L10,0 L10,10 L0,10 z',
     'Fletch': 'M14.8,10c0,0-3.5,6,0.2,12c0,0-2.5-6-10.9-6C4.1,16,11.3,16,14.8,10z',

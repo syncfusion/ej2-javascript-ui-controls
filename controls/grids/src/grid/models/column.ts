@@ -140,7 +140,7 @@ export class Column {
 
     /**
      * Defines the column template that renders customized element in each cell of the column.
-     * It accepts either [template string](../../common/template/) or HTML element ID.
+     * It accepts either [template string](../../common/template) or HTML element ID.
      *
      * @default null
      * @aspType string
@@ -243,7 +243,6 @@ export class Column {
      */
     public enableHighlightOnDataChange: boolean | null;
 
-
     /**
      * The CSS styles and attributes of the content cells of a particular column can be customized.
      *
@@ -315,7 +314,7 @@ export class Column {
      * It has `enablePresets`, `presetMode` (`Default`, `Custom` or `Both`) and `customPresetRanges` options.
      * {% codeBlock src="grid/filter-menu-api/index.ts" %}{% endcodeBlock %}
      *
-     * > Check the [`Filter UI`](../../grid/filtering/filter-menu/#custom-component-in-filter-menu) for its customization.
+     * > Check the [`Filter UI`](../../grid/filteringfilter-menu#custom-component-in-filter-menu) for its customization.
      *
      *  @default {}
      */
@@ -644,7 +643,7 @@ export class Column {
         if (!this.filterComparer && this.isFormulaColumn()) {
             this.filterComparer = (field: string, record: Object) => {
                 const column: Column = this.parent.getColumnByField(field);
-                if (column && column.allowFormula) {
+                if (column.allowFormula) {
                     const primaryKeyField: string = this.parent.getPrimaryKeyFieldNames()[0];
                     if (primaryKeyField) {
                         const xPrimaryKey: string | number = record[`${primaryKeyField}`];
@@ -952,7 +951,7 @@ export interface ColumnModel {
     /**
      * It is used to change display value with the given format and does not affect the original data.
      * Gets the format from the user which can be standard or custom
-     * [`number`](../../common/internationalization/#manipulating-numbers)
+     * [`number`](../../common/internationalization#manipulating-numbers)
      * and [`date`](../../common/internationalization/#manipulating-datetime) formats.
      *
      * @default null
@@ -983,7 +982,7 @@ export interface ColumnModel {
 
     /**
      * Defines the column template that renders customized element in each cell of the column.
-     * It accepts either [template string](../../common/template/) or HTML element ID.
+     * It accepts either [template string](../../common/template) or HTML element ID.
      *
      * @default null
      * @aspType string

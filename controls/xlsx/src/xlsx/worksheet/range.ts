@@ -58,6 +58,18 @@ export class Range {
     }
 
     /**
+     * Calculates the formula cells inside this range with the ej2-calculate
+     * engine and stores each result as the cell's cached value (XlsIO
+     * `IRange.Calculate`). Formulas are kept; cells outside the range are not
+     * changed.
+     *
+     * @returns {void}
+     */
+    public calculate(): void {
+        this.sheet.calculateCells(this.range);
+    }
+
+    /**
      * Normalized compact A1 address for this range (`A1` or `A1:B2`).
      *
      * @returns {string} - Returns the result.

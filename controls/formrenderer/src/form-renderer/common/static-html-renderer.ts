@@ -1,7 +1,6 @@
 import { isNullOrUndefined, SanitizeHtmlHelper } from '@syncfusion/ej2-base';
 
 /**
- * @private
  * `StaticHtmlRenderer` is the Category C native reimplementation of
  * `Common/StaticHtmlRenderer.tsx`.
  *
@@ -12,6 +11,8 @@ import { isNullOrUndefined, SanitizeHtmlHelper } from '@syncfusion/ej2-base';
  * Mirrors the React component's `useMemo([content])` memoization by
  * recomputing the rendered string only when `content` changes — the host
  * replaces the inner HTML directly via `update()`.
+ *
+ * @private
  */
 export class StaticHtmlRenderer {
     private el: HTMLElement | null;
@@ -45,6 +46,8 @@ export class StaticHtmlRenderer {
     /**
      * Create and return the container element with the rendered HTML
      * already injected. The caller appends the returned element to the DOM.
+     *
+     * @returns {HTMLElement} The container div with rendered HTML injected.
      */
     public render(): HTMLElement {
         const div: HTMLElement = document.createElement('div');
@@ -59,6 +62,9 @@ export class StaticHtmlRenderer {
     /**
      * Update the rendered content in-place (re-runs the sanitization /
      * raw-pass-through). Used by the host when `content` changes.
+     *
+     * @param {string} content The new HTML content to render.
+     * @returns {void}
      */
     public update(content: string): void {
         this.content = content;
@@ -69,13 +75,18 @@ export class StaticHtmlRenderer {
 
     /**
      * Return the live host element (or null before `render()`).
+     *
+     * @returns {HTMLElement | null} The live host element, or null before `render()`.
      */
     public getElement(): HTMLElement | null {
         return this.el;
     }
 
     /**
+     * Clean up the host element and reset internal state.
+     *
      * @private
+     * @returns {void}
      */
     public destroy(): void {
         if (this.el && this.el.parentNode) {

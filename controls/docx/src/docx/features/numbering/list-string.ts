@@ -10,7 +10,6 @@ import { NumberingLevel } from './numbering-level';
 import { NumberingInstance, NumberingLevelOverride } from './numbering-instance';
 import { AbstractNumbering } from './abstract-numbering';
 import { numberingFor } from './index';
-import { OpenXmlElement, OpenXmlAttribute } from '../../core/xml/model';
 
 /** Minimal numbering catalog for label computation. */
 interface NumberingCatalog {
@@ -87,8 +86,7 @@ export function computeListString(paragraph: Paragraph): string {
 
         // Restart deeper levels when a shallower level advances
         for (let i: number = ilvl + 1; i < 9; i += 1) {
-            const restart: number = resolveRestartLevel(abs.levels, i);
-            if (restart <= ilvl) {
+            if (restartsAfter(abs.levels, i, ilvl)) {
                 // eslint-disable-next-line security/detect-object-injection -- integer index bounded by the collection length (loop counter or range-checked argument); not a user-controlled property name
                 state[i] = resolveStart(inst, abs.levels, i) - 1;
             }
@@ -128,22 +126,12 @@ function resolveStart(
     return 1;
 }
 
-function resolveRestartLevel(levels: ReadonlyArray<NumberingLevel>, ilvl: number): number {
+// True when the level restarts after a shallower level advances: lvlRestart absent restarts after any
+// higher level, 0 never restarts, N (1-based) restarts only after levels 1..N.
+function restartsAfter(levels: ReadonlyArray<NumberingLevel>, ilvl: number, advancedLevel: number): boolean {
     const level: NumberingLevel = levels.find((entry: NumberingLevel) => entry.ilvl === ilvl);
-    if (level === undefined) {
-        return ilvl;
-    }
-    const extras: ReadonlyArray<OpenXmlElement> = level.getExtras();
-    for (const extra of extras) {
-        if (extra.localName === 'lvlRestart') {
-            for (const attr of extra.attributes) {
-                if (attr.localName === 'val' && /^\d+$/.test(attr.value)) {
-                    return parseInt(attr.value, 10);
-                }
-            }
-        }
-    }
-    return ilvl;
+    const restart: number | undefined = level === undefined ? undefined : level.restart;
+    return restart === undefined || (restart !== 0 && advancedLevel < restart);
 }
 
 function resolveLevel(
@@ -286,10 +274,15 @@ function formatNumber(n: number, numFmt: string): string {
     case 'ganada':
     case 'chosung':
         return toLetters(n).toLowerCase();
+    case 'russianLower':
+        // NumberGeneration LowercaseRussian: 15 letters, then the plain number.
+        return n >= 1 && n <= RUSSIAN_LOWER.length ? RUSSIAN_LOWER.charAt(n - 1) : String(n);
     default:
         return String(n);
     }
 }
+
+const RUSSIAN_LOWER: string = '\u0430\u0431\u0432\u0433\u0434\u0435\u0436\u0437\u0438\u043A\u043B\u043C\u043D\u043E\u043F';
 
 function toRoman(num: number): string {
     if (num <= 0) {

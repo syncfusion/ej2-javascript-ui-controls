@@ -9,8 +9,10 @@ import {
     HeaderFooterWidget,
     FieldTextElementBox
 } from './page';
+import { PDFCanvasElement, PDFCanvasRenderingContext2D } from './pdf-canvas';
 import { BorderInfo, BorderRenderInfo, CollaborativeEditingSettingsModel, LayoutHelperMethods, Point, RevisionSettingsModel, SearchWidgetInfo, SelectionWidgetInfo } from './index';
 import { Dictionary, DocxRenderer, FootNoteWidget, LayoutHelper, Rect, TabLeader,  TextWrappingStyle, Underline, WColumnFormat, Widget, WSectionFormat, WBorder, Strikethrough, HighlightColor, WBorders, Layout, WCellFormat, TextureStyle, WColor, WCharacterFormat, FontScriptType, CharacterRangeType, WParagraphFormat, Margin, IWidget, TextSizeInfo, CommentElementBox, ContentControl } from './index';
+import { isRtfSpaceScalingApplicable, RTF_SPACE_SCALING_FACTOR, getConsecutiveSpaceCount } from './text-helper';
 import { WebLayoutHelper, PageLayoutHelper } from './layout-helper';
 import { ShapeBase, TextFrame, FootnoteElementBox } from './page';
 import { BaselineAlignment } from './base/types';
@@ -34,6 +36,13 @@ export class Renderer {
     public skipRenderWavyLine: boolean = false;
     public isExporting: boolean =  false;
     /**
+     * When true, pageCanvas returns PDFCanvasElement for client-side PDF export.
+     * Independent of isExporting so exportAsPath remains unchanged.
+     *
+     * @private
+     */
+    public isPdfExporting: boolean = false;
+    /**
      * @private
      */
     public pageLeft: number = 0;
@@ -51,14 +60,21 @@ export class Renderer {
     private isRenderHeader: boolean = false;
     private height: number = 0;
     private exportPageCanvas: DocumentCanvasElement;
+    private pdfExportPageCanvas: PDFCanvasElement;
     private fieldStacks: FieldElementBox[] = [];
-    public get pageCanvas(): HTMLCanvasElement | DocumentCanvasElement {
+    public get pageCanvas(): HTMLCanvasElement | DocumentCanvasElement | PDFCanvasElement {
         if (this.isPrinting) {
             if (isNullOrUndefined(this.pageCanvasIn)) {
                 this.pageCanvasIn = document.createElement('canvas');
                 this.pageCanvasIn.getContext('2d').save();
             }
             return this.pageCanvasIn;
+        }
+        if (this.isPdfExporting) {
+            if (isNullOrUndefined(this.pdfExportPageCanvas)) {
+                this.pdfExportPageCanvas = new PDFCanvasElement();
+            }
+            return this.pdfExportPageCanvas;
         }
         if (this.isExporting) {
             if (isNullOrUndefined(this.exportPageCanvas)) {
@@ -72,7 +88,7 @@ export class Renderer {
     private get selectionCanvas(): HTMLCanvasElement {
         return isNullOrUndefined(this.viewer) ? undefined : this.documentHelper.selectionCanvas;
     }
-    private get pageContext(): CanvasRenderingContext2D | DocumentCanvasRenderingContext2D {
+    private get pageContext(): CanvasRenderingContext2D | DocumentCanvasRenderingContext2D | PDFCanvasRenderingContext2D {
         return this.pageCanvas.getContext('2d');
     }
     private get selectionContext(): CanvasRenderingContext2D | DocumentCanvasRenderingContext2D {
@@ -114,7 +130,9 @@ export class Renderer {
         this.pageIndex = page.index;
         if (this.isPrinting) {
             this.setPageSize(page);
-        } else {
+        } else if (this.isPdfExporting) {
+            // PDF page already sized; skip HTML-canvas DPR setPageSize and clip-to-viewport.
+        }  else {
             this.pageContext.beginPath();
             this.pageContext.save();
             this.pageContext.rect(left, top, width, height);
@@ -144,7 +162,7 @@ export class Renderer {
         if (page.endnoteWidget && this.documentHelper.layoutType === 'Pages') {
             this.renderfootNoteWidget(page, page.endnoteWidget, width);
         }
-        if (this.documentHelper.editorProperties.enableHeaderAndFooter && !this.isPrinting) {
+        if (this.documentHelper.editorProperties.enableHeaderAndFooter && !this.isPrinting && !this.isPdfExporting) {
             this.renderHeaderSeparator(page, this.pageLeft, this.pageTop, page.headerWidgetIn);
         }
         this.pageLeft = 0;
@@ -241,7 +259,7 @@ export class Renderer {
         const topMargin: number = LayoutHelperMethods.convertPointToPixel(page.bodyWidgets[0].sectionFormat.topMargin);
         let y: number = this.getScaledValue(Math.max((widget.y + widget.height), Math.abs(topMargin)));
         const pageWidth: number = this.getScaledValue(page.boundingRectangle.width);
-        const ctx: CanvasRenderingContext2D | DocumentCanvasRenderingContext2D = this.pageContext;
+        const ctx: CanvasRenderingContext2D | DocumentCanvasRenderingContext2D | PDFCanvasRenderingContext2D = this.pageContext;
         ctx.save();
         ctx.globalAlpha = 0.85;
         // calculating header/footer height based on Word 2013 mode.
@@ -347,7 +365,7 @@ export class Renderer {
     }
 
     /* eslint-disable-next-line max-len */
-    public renderDashLine(context: CanvasRenderingContext2D | DocumentCanvasRenderingContext2D, x: number, y: number, width: number, fillStyle: string, isSmallDash: boolean): void {
+    public renderDashLine(context: CanvasRenderingContext2D | DocumentCanvasRenderingContext2D | PDFCanvasRenderingContext2D, x: number, y: number, width: number, fillStyle: string, isSmallDash: boolean): void {
         context.beginPath();
         context.strokeStyle = fillStyle;
         context.lineWidth = 1;
@@ -363,7 +381,7 @@ export class Renderer {
         context.closePath();
     }
 
-    public renderSolidLine(context: CanvasRenderingContext2D | DocumentCanvasRenderingContext2D,
+    public renderSolidLine(context: CanvasRenderingContext2D | DocumentCanvasRenderingContext2D | PDFCanvasRenderingContext2D,
                            x: number, y: number, width: number, fillStyle: string): void {
         context.beginPath();
         context.strokeStyle = fillStyle;
@@ -374,7 +392,7 @@ export class Renderer {
         context.closePath();
     }
 
-    private renderHeaderFooterMark(ctx: CanvasRenderingContext2D | DocumentCanvasRenderingContext2D,
+    private renderHeaderFooterMark(ctx: CanvasRenderingContext2D | DocumentCanvasRenderingContext2D | PDFCanvasRenderingContext2D,
                                    x: number, y: number, w: number, h: number): void {
         ctx.beginPath();
         ctx.fillStyle = 'lightgray';
@@ -383,7 +401,7 @@ export class Renderer {
         ctx.strokeRect(x, y, w, h);
         ctx.closePath();
     }
-    private renderHeaderFooterMarkText(ctx: CanvasRenderingContext2D | DocumentCanvasRenderingContext2D,
+    private renderHeaderFooterMarkText(ctx: CanvasRenderingContext2D | DocumentCanvasRenderingContext2D | PDFCanvasRenderingContext2D,
                                        content: string, x: number, y: number): void {
         ctx.beginPath();
         ctx.fillStyle = '#000000';
@@ -761,7 +779,7 @@ export class Renderer {
         collection = processPathData(data);
         collection = pathSegmentCollection(collection);
         this.setStyle(shape);
-        const ctx: CanvasRenderingContext2D | DocumentCanvasRenderingContext2D = this.pageContext;
+        const ctx: CanvasRenderingContext2D | DocumentCanvasRenderingContext2D | PDFCanvasRenderingContext2D = this.pageContext;
         if ((ctx as CanvasRenderingContext2D).translate) {
             ctx.save();
             ctx.beginPath();
@@ -927,7 +945,7 @@ private calculatePathBounds(data: string): Rect {
 }
 
     private setStyle(shape: ShapeElementBox): void {
-        const ctx: CanvasRenderingContext2D | DocumentCanvasRenderingContext2D = this.pageContext;
+        const ctx: CanvasRenderingContext2D | DocumentCanvasRenderingContext2D | PDFCanvasRenderingContext2D = this.pageContext;
         if (shape.lineFormat.color === 'none') { 
             shape.lineFormat.color = 'transparent'; 
         }
@@ -1137,6 +1155,7 @@ private calculatePathBounds(data: string): Rect {
         if (!(paraWidget.containerWidget instanceof HeaderFooterWidget && paraWidget.containerWidget.isEmpty && !this.documentHelper.isSelectionInHeaderFooter)) {
             this.renderParagraphBorder(page, paraWidget);
         }
+        this.documentHelper.isSelectionInHeaderFooter = false;
         if (isClipped) {
             this.pageContext.restore();
         }
@@ -1391,7 +1410,7 @@ private calculatePathBounds(data: string): Rect {
             for (let j: number = 0; j < bodyWidget.childWidgets.length; j++) {
                 let widget: BlockWidget = bodyWidget.childWidgets[j] as BlockWidget;
                 if (i === 0 && j === 0) {
-                    let ctx: CanvasRenderingContext2D | DocumentCanvasRenderingContext2D = this.pageContext;
+                    let ctx: CanvasRenderingContext2D | DocumentCanvasRenderingContext2D | PDFCanvasRenderingContext2D = this.pageContext;
                     let xPos: number = page.bodyWidgets[0].x;
                     if (page.bodyWidgets.length > 1 && !isNullOrUndefined(bodyWidget.nextWidget) && !((bodyWidget.nextWidget as BodyWidget).sectionFormat.breakCode === 'NoBreak')) {
                         let footWidth = page.bodyWidgets[0].width;
@@ -1461,7 +1480,7 @@ private calculatePathBounds(data: string): Rect {
         }
     }
     private renderTableCellWidget(page: Page, cellWidget: TableCellWidget): void {
-        if (!this.isPrinting && !this.isExporting) {
+        if (!this.isPrinting && !this.isExporting && !this.isPdfExporting) {
             let cellTopMargin = 0;
             let cellBottomMargin = 0;
             cellTopMargin = cellWidget.margin.top - (cellWidget.containerWidget as TableRowWidget).topBorderWidth;
@@ -1480,12 +1499,16 @@ private calculatePathBounds(data: string): Rect {
             // MS word render the content in right margin also.
             // So, we need to add right margin value while cliping the content
             let width: number = (cellWidget.width + cellWidget.margin.left + cellWidget.margin.right) - cellWidget.leftBorderWidth;
-            if (!this.isPrinting && !(widget instanceof TableWidget && width === widget.width && this.documentHelper.compatibilityMode === 'Word2007')) {
+            // PDF export has no viewport to cull against. Per-cell save/clip/restore is visually
+            // redundant (content is already laid out inside the cell) and dominates export time
+            // on table-heavy documents because each pair pushes a PDF graphics state.
+            if (!this.isPrinting && !this.isPdfExporting && !(widget instanceof TableWidget && width === widget.width && this.documentHelper.compatibilityMode === 'Word2007')) {
                 this.clipRect(cellWidget.x - cellWidget.margin.left, cellWidget.y, this.getScaledValue(width), this.height);
             }
             this.renderWidget(page, widget);
-            this.pageContext.restore();
-
+            if (!this.isPdfExporting) {
+                this.pageContext.restore();
+            }
         }       
         if (cellWidget.isRenderEditRangeStart) {
             let firstPara: ParagraphWidget = this.documentHelper.editorProperties.getFirstParagraph(cellWidget) as ParagraphWidget;
@@ -1714,7 +1737,7 @@ private calculatePathBounds(data: string): Rect {
         }
     }
     private renderEditRegionHighlight(page: Page, lineWidget: LineWidget, top: number): void {
-        if (!this.isPrinting && !isNullOrUndefined(page.documentHelper.editorProperties.editRegionHighlighters)) {
+        if (!this.isPrinting && !this.isPdfExporting && !isNullOrUndefined(page.documentHelper.editorProperties.editRegionHighlighters)) {
             let renderHighlight: boolean = this.documentHelper.editorProperties.editRegionHighlighters.containsKey(lineWidget);
             if (!renderHighlight && lineWidget.paragraph.isInHeaderFooter) {
                 let keys: LineWidget[] = this.documentHelper.editorProperties.editRegionHighlighters.keys;
@@ -1766,7 +1789,7 @@ private calculatePathBounds(data: string): Rect {
         }
     }
     private renderSelectionHighlight(page: Page, lineWidget: LineWidget, top: number): void {
-        if (!this.isPrinting && page.documentHelper && !this.documentHelper.editorProperties.isScrollToSpellCheck
+        if (!this.isPrinting && !this.isPdfExporting && page.documentHelper && !this.documentHelper.editorProperties.isScrollToSpellCheck
             && page.documentHelper.editorProperties && page.documentHelper.editorProperties.selectedWidgets
             && page.documentHelper.editorProperties.selectedWidgets.length > 0) {
             let renderHighlight: boolean = page.documentHelper.editorProperties.selectedWidgets.containsKey(lineWidget);
@@ -1784,7 +1807,7 @@ private calculatePathBounds(data: string): Rect {
         }
     }
     private renderSelectionHighlightOnTable(page: Page, cellWidget: TableCellWidget): void {
-        if (!this.isPrinting && page.documentHelper && page.documentHelper.editorProperties.selectedWidgets.length > 0) {
+        if (!this.isPrinting && !this.isPdfExporting && page.documentHelper && page.documentHelper.editorProperties.selectedWidgets.length > 0) {
             let renderHighlight: boolean = page.documentHelper.editorProperties.selectedWidgets.containsKey(cellWidget);
             if (!renderHighlight && cellWidget.ownerTable.isInHeaderFooter) {
                 let keys: IWidget[] = page.documentHelper.editorProperties.selectedWidgets.keys;
@@ -1808,7 +1831,8 @@ private calculatePathBounds(data: string): Rect {
         if (lineWidget.isFirstLine() && !paraFormat.bidi) {
             left += LayoutHelperMethods.convertPointToPixel(paraFormat.firstLineIndent);
         }
-        if (this.documentHelper && this.documentHelper && !isNullOrUndefined(this.documentHelper.editorProperties.formFieldHighlighters)
+        // Form field shading is an editing aid, so it is not drawn in the exported PDF.
+        if (!this.isPdfExporting && this.documentHelper && !isNullOrUndefined(this.documentHelper.editorProperties.formFieldHighlighters)
             && this.documentHelper.editorProperties.formFieldHighlighters.containsKey(lineWidget)) {
             if (this.documentHelper.documentEditorSettings
                 && this.documentHelper.documentEditorSettings.formFieldSettings.applyShading) {
@@ -2043,7 +2067,9 @@ private calculatePathBounds(data: string): Rect {
             if (!this.isPrinting) {
                 if (this.getScaledValue(top + elementBox.margin.top, 2) + elementBox.height * this.documentHelper.zoomFactor < 0 ||
                     this.getScaledValue(top + elementBox.margin.top, 2) > this.documentHelper.visibleBounds.height) {
+                    if (!this.isPdfExporting) {
                         left += elementBox.width + elementBox.margin.left;
+                    }
                         if (elementBox instanceof TextElementBox) {
                             if(this.documentHelper.isSpellCheck){
                                 elementBox.canTrigger = true;
@@ -2051,12 +2077,12 @@ private calculatePathBounds(data: string): Rect {
                             elementBox.isVisible = false;
                             if ((!elementBox.isSpellChecked && !elementBox.isSpellCheckTriggered) || elementBox.line.paragraph.isChangeDetected) {
                                 elementBox.isChangeDetected = true;
-                            }
-                        }
-                        if (!this.isExporting) {
-                            continue;
                         }
                     }
+                    if (!this.isExporting && !this.isPdfExporting) {
+                        continue;
+                    }
+                }
             }
             if (elementBox instanceof ListTextElementBox) {
                 left += elementBox.padding.left;
@@ -2096,7 +2122,7 @@ private calculatePathBounds(data: string): Rect {
         let format: WParagraphFormat = lineWidget.paragraph.paragraphFormat;
         const isEmptyHFWidget: boolean = lineWidget.paragraph.isInHeaderFooter && lineWidget.paragraph.isEmpty() && isNullOrUndefined(lineWidget.paragraph.nextWidget) && isNullOrUndefined(lineWidget.paragraph.previousWidget);
         isEnableParaMark = this.documentHelper.editorProperties.enableHeaderAndFooter || !isEmptyHFWidget || (isEmptyHFWidget && !isNullOrUndefined(format.uniqueParagraphFormat));
-        if (this.documentHelper.documentEditorSettings.showHiddenMarks && !this.isPrinting) {
+        if (this.documentHelper.documentEditorSettings.showHiddenMarks && !this.isPrinting && !this.isPdfExporting) {
             let text: string = '';
             let currentCharFormat: WCharacterFormat = lineWidget.paragraph.characterFormat;
             let y: number = 0;
@@ -2316,7 +2342,7 @@ private calculatePathBounds(data: string): Rect {
         return mixedColor;      
     }
     private renderBookmark(x: number, y: number, height: number, type: number,restrictColor?:string): void {
-        if(this.isPrinting) {
+        if(this.isPrinting || this.isPdfExporting) {
             return;    
         }
         this.pageContext.beginPath();
@@ -2356,7 +2382,7 @@ private calculatePathBounds(data: string): Rect {
         bold = character.bold ? 'bold' : '';
         italic = character.italic ? 'italic' : '';
         fontSize = character.fontSize === 0 ? 0.5 : character.fontSize / (character.baselineAlignment === 'Normal' ? 1 : 1.5);
-        fontSize = this.isPrinting ? fontSize * fontSizeFactor: fontSize * this.documentHelper.zoomFactor * fontSizeFactor;
+        fontSize = (this.isPrinting || this.isPdfExporting) ? fontSize * fontSizeFactor : fontSize * this.documentHelper.zoomFactor * fontSizeFactor;
         fontFamily = character.fontFamily;
         font = bold + ' ' + italic + ' ' + fontSize + 'pt' + ' ' + '"' + fontFamily + '"';
         return font;
@@ -2443,7 +2469,7 @@ private calculatePathBounds(data: string): Rect {
             italic = '';
         }
         fontSize = fontSize === 0 ? 0.5 : fontSize / (baselineAlignment === 'Normal' ? 1 : 1.5);
-        fontSize = (this.isPrinting) ? fontSize : fontSize * this.documentHelper.zoomFactor;
+        fontSize = (this.isPrinting || this.isPdfExporting) ? fontSize : fontSize * this.documentHelper.zoomFactor;
         let strikethrough: Strikethrough = format.hasValue('strikethrough') ? format.strikethrough : breakCharacterFormat.strikethrough;
         let highlightColor: HighlightColor = format.hasValue('highlightColor') ? format.highlightColor : breakCharacterFormat.highlightColor;
         if (highlightColor !== 'NoColor') {
@@ -2517,14 +2543,14 @@ private calculatePathBounds(data: string): Rect {
             return;
         }
 
-        if (this.documentHelper.documentEditorSettings.showHiddenMarks && !this.isPrinting) {
+        if (this.documentHelper.documentEditorSettings.showHiddenMarks && !this.isPrinting && !this.isPdfExporting) {
             if (elementBox instanceof ListTextElementBox && elementBox.text === "\t") {
                 this.tabMark(elementBox, format, left, top, leftMargin, topMargin);
             }
             (this.pageContext as any).letterSpacing = format.characterSpacing * this.documentHelper.zoomFactor + 'pt';
             this.pageContext.save();
             this.pageContext.scale(scaleFactor, 1);
-            this.pageContext.fillText(this.replaceSpace(text), this.getScaledValue(left + leftMargin, 1) / scaleFactor, this.getScaledValue(top + topMargin, 2), this.getScaledValue(elementBox.width));
+            this.fillHiddenMarkText(text, this.getScaledValue(left + leftMargin, 1) / scaleFactor, this.getScaledValue(top + topMargin, 2), this.getScaledValue(elementBox.width), format);
             this.pageContext.restore();
         } 
         else {
@@ -2661,7 +2687,7 @@ private calculatePathBounds(data: string): Rect {
                 doHighLight = false;
             }
         }
-        let isInEditableRegion = !this.isPrinting && this.documentHelper &&
+        let isInEditableRegion = !this.isPrinting && !this.isPdfExporting && this.documentHelper &&
             !isNullOrUndefined(this.documentHelper.editorProperties.editRegionHighlighters) &&
             this.documentHelper.editorProperties.editRegionHighlighters.containsKey(elementBox.line);
         if (format.highlightColor !== 'NoColor' && doHighLight && !isInEditableRegion) {
@@ -2685,7 +2711,7 @@ private calculatePathBounds(data: string): Rect {
         bold = isBidi ? (format.boldBidi ? 'bold' : '') : (format.bold ? 'bold' : '');
         italic = isBidi ? (format.italicBidi ? 'italic' : '') : (format.italic ? 'italic' : '');
         fontSize = format.fontSize === 0 ? 0.5 : (isBidi ? format.fontSizeBidi : format.fontSize) / (format.baselineAlignment === 'Normal' ? 1 : 1.5);
-        fontSize = this.isPrinting? fontSize : fontSize * this.documentHelper.zoomFactor;
+        fontSize = (this.isPrinting || this.isPdfExporting) ? fontSize : fontSize * this.documentHelper.zoomFactor;
         let renderFontFamily: string = this.documentHelper.textHelper.getFontNameToRender(elementBox.scriptType, format);
         this.pageContext.font = bold + ' ' + italic + ' ' + fontSize + 'pt' + ' ' + '"' + renderFontFamily + '"';
         const kernPairs: any = /(?:AV|VA|AW|WA|To|Ta|Te|Ty|Yo)/;
@@ -2753,7 +2779,7 @@ private calculatePathBounds(data: string): Rect {
             this.pageContext.direction = 'rtl';
             left += elementBox.width;
         }
-        if (this.documentHelper.documentEditorSettings.showHiddenMarks && !this.isPrinting) {
+        if (this.documentHelper.documentEditorSettings.showHiddenMarks && !this.isPrinting && !this.isPdfExporting) {
             if ((elementBox instanceof TabElementBox || elementBox instanceof TextElementBox) && elementBox.text === "\t") {
                 this.tabMark(elementBox, format, left, top, leftMargin, topMargin);
             }
@@ -2763,7 +2789,7 @@ private calculatePathBounds(data: string): Rect {
             (this.pageContext as any).letterSpacing = format.characterSpacing * this.documentHelper.zoomFactor + 'pt';
             this.pageContext.save();
             this.pageContext.scale(scaleFactor, 1);
-            this.pageContext.fillText(this.replaceSpace(text), this.getScaledValue(left + leftMargin, 1)/(scaleFactor), this.getScaledValue(top + topMargin, 2), scaledWidth);            
+            this.fillHiddenMarkText(text, this.getScaledValue(left + leftMargin, 1) / scaleFactor, this.getScaledValue(top + topMargin, 2), scaledWidth, format);
             this.pageContext.restore();
         } 
         else {
@@ -2841,6 +2867,31 @@ private calculatePathBounds(data: string): Rect {
             this.pageContext.fillText(tabMarkString, this.getScaledValue(left + leftMargin, 1)/scaleFactor, this.getScaledValue(top + topMargin, 2), this.getScaledValue(elementBox.width));
         }
         this.pageContext.restore();
+    }
+    private fillHiddenMarkText(text: string, x: number, y: number, maxWidth: number, format: WCharacterFormat): void {
+        if (!this.documentHelper.hasRtfDefaultCharacterProperties || !isRtfSpaceScalingApplicable(format) || getConsecutiveSpaceCount(text) === 0) {
+            this.pageContext.fillText(this.replaceSpace(text), x, y, maxWidth);
+            return;
+        }
+        const spaceMark: string = String.fromCharCode(183);
+        const spaceSlot: number = this.pageContext.measureText(' ').width * RTF_SPACE_SCALING_FACTOR;
+        const markWidth: number = this.pageContext.measureText(spaceMark).width;
+        let currentX: number = x;
+        const parts: string[] = text.split(/( {2,})/);
+        for (let i: number = 0; i < parts.length; i++) {
+            if (parts[i].length === 0) {
+                continue;
+            }
+            if (/^ {2,}$/.test(parts[i])) {
+                for (let j: number = 0; j < parts[i].length; j++) {
+                    this.pageContext.fillText(spaceMark, currentX + (spaceSlot - markWidth) / 2, y);
+                    currentX += spaceSlot;
+                }
+            } else {
+                this.pageContext.fillText(this.replaceSpace(parts[i]), currentX, y);
+                currentX += this.pageContext.measureText(parts[i]).width;
+            }
+        }
     }
     private replaceSpace(text: string) {
         text = text.replace(new RegExp(String.fromCharCode(32), 'g'), String.fromCharCode(183));
@@ -3601,7 +3652,7 @@ private calculatePathBounds(data: string): Rect {
             const offset: number = hasLine(edge, line) ? 2 * line * lineWidth[edge] : 0;
             return edge < 2 ? bandStart[edge] + offset : bandStart[edge] + bandWidth[edge] - offset;
         };
-        const context: CanvasRenderingContext2D | DocumentCanvasRenderingContext2D = this.pageContext;
+        const context: CanvasRenderingContext2D | DocumentCanvasRenderingContext2D | PDFCanvasRenderingContext2D = this.pageContext;
         context.setLineDash([]);
         for (let edge: number = 0; edge < 4; edge++) {
             for (let line: number = 0; line < lineCount[edge]; line++) {
@@ -3790,7 +3841,7 @@ private calculatePathBounds(data: string): Rect {
     }
     public getScaledValue(value: number, type?: number): number {
         // PDF export mirrors printing: 1:1 layout pixels, no zoom / viewport offset.
-        if (this.isPrinting) {
+        if (this.isPrinting || this.isPdfExporting) {
             return value;
         }
         if (isNullOrUndefined(type)) {

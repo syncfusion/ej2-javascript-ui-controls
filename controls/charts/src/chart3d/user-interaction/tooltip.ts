@@ -277,16 +277,20 @@ export class Tooltip3D extends BaseTooltip {
         return false;
     }
 
+    private styleAdded: boolean;
     /**
      * To create Tooltip styles for series
      *
      * @returns {void}
      */
     public seriesStyles(): void {
-        // CSP-safe: opacity for deselected series points is now applied
-        // directly via element.style.opacity instead of an injected <style> block/class.
-        // This method is intentionally a no-op; it is kept because it is part of the public
-        // contract invoked by Chart, Chart3D, Selection, and Highlight base classes.
+        if (!this.styleAdded) {
+            const style: HTMLStyleElement = document.createElement('style');
+            style.setAttribute('id', this.element.id + '_ej2_chart_tooltip');
+            (<HTMLElement>style).innerText += ' .' + this.element.id + '_ej2_tooltipDeselected { opacity:' + (0.2) + ';} ';
+            document.body.appendChild(style);
+            this.styleAdded = true;
+        }
     }
 
     /**
@@ -448,7 +452,6 @@ export class Tooltip3D extends BaseTooltip {
     private blurEffect(visibleSeries: Chart3DSeries[], tooltipSeries: Chart3DSeries): void {
         if (!this.chart3D.highlight3DModule || (this.chart3D.legendSettings.enableHighlight && this.chart3D.highlightMode === 'None')) {
             const pointElements: HTMLElement[] = [];
-            const tooltipDeselectedClass: string = this.element.id + '_ej2_tooltipDeselected';
             for (const series of visibleSeries) {
                 if (series.visible && series.index !== tooltipSeries.index) {
                     const elements: NodeListOf<HTMLElement> = document.getElementById(this.element.id).querySelectorAll(`[id*="region-series-${series.index}"]`);
@@ -461,9 +464,8 @@ export class Tooltip3D extends BaseTooltip {
                     for (let i: number = 0; i < tooltipElements.length; i++) {
                         const element: HTMLElement = tooltipElements[i as number];
                         const elementClassName: string = element.getAttribute('class') || '';
-                        if (elementClassName.indexOf(tooltipDeselectedClass) > -1) {
-                            element.setAttribute('class', elementClassName.replace(tooltipDeselectedClass, ''));
-                            element.style.opacity = '';
+                        if (elementClassName.indexOf(this.element.id + '_ej2_tooltipDeselected') > -1) {
+                            element.setAttribute('class', elementClassName.replace(this.element.id + '_ej2_tooltipDeselected', ''));
                         }
                         this.chart3D.stopElementAnimation(element as HTMLElement, series.index);
                     }
@@ -473,10 +475,8 @@ export class Tooltip3D extends BaseTooltip {
                 if (pointElements[i as number]) {
                     let elementClassName: string = pointElements[i as number].getAttribute('class') || '';
                     elementClassName += ((elementClassName !== '') ? ' ' : '');
-                    if (elementClassName.indexOf('_selection_') === -1 && elementClassName.indexOf(tooltipDeselectedClass) === -1) {
-                        pointElements[i as number].setAttribute('class', elementClassName + tooltipDeselectedClass);
-                        // CSP-safe: apply fade-out opacity directly instead of via an injected stylesheet rule.
-                        pointElements[i as number].style.opacity = '0.2';
+                    if (elementClassName.indexOf('_selection_') === -1 && elementClassName.indexOf(this.element.id + '_ej2_tooltipDeselected') === -1) {
+                        pointElements[i as number].setAttribute('class', elementClassName + this.element.id + '_ej2_tooltipDeselected');
                     }
                 }
             }
@@ -484,23 +484,14 @@ export class Tooltip3D extends BaseTooltip {
     }
     private removeBlurEffect(): void {
         if (!this.chart3D.highlight3DModule || (this.chart3D.legendSettings.enableHighlight && this.chart3D.highlightMode === 'None')) {
-            const tooltipDeselectedClass: string = this.element.id + '_ej2_tooltipDeselected';
-            const elements: HTMLCollectionOf<Element> = document.getElementsByClassName(tooltipDeselectedClass);
+            const elements: HTMLCollectionOf<Element> = document.getElementsByClassName(this.element.id + '_ej2_tooltipDeselected');
             while (elements.length > 0) {
                 const element: Element = elements[0];
                 const elementClassName: string = element.getAttribute('class') || '';
-                if (elementClassName.indexOf(tooltipDeselectedClass) > -1) {
-                    element.setAttribute('class', elementClassName.replace(tooltipDeselectedClass, ''));
+                if (elementClassName.indexOf(this.element.id + '_ej2_tooltipDeselected') > -1) {
+                    element.setAttribute('class', elementClassName.replace(this.element.id + '_ej2_tooltipDeselected', ''));
                     const index: number = parseFloat(element.id.split('-series-')[1].split('-point-')[0]);
-                    // Order matters: highlightAnimation drives the fade-in by writing the
-                    // SVG `opacity` *attribute* (see chart3d.chart3d.highlightAnimation),
-                    // which is independent of the inline `style.opacity`. We start the
-                    // animation first and then clear our inline opacity so it does not
-                    // override the animated SVG attribute during the fade-in. Do NOT
-                    // reorder or remove the `style.opacity = ''` line without re-reading
-                    // `blurEffect` — it sets `style.opacity = '0.2'` on the same element.
                     this.chart3D.highlightAnimation(element as HTMLElement, index, 700, 0.2);
-                    (element as HTMLElement).style.opacity = '';
                 }
             }
         }

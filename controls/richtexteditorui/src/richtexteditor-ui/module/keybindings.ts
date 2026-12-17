@@ -1,6 +1,6 @@
 import { DEFAULT_EDITOR_KEY_BINDINGS, EditorKeyBindingAction, EditorKeyBindingMap } from '../model/key-bindings';
-import { RichTextEditorUI } from '..';
-import { ActionBeginEventArgs, EditorCommandName } from '../../controller/interface';
+import { RichTextEditorUI } from '../index';
+import { EditorCommandName } from '../../controller/interface';
 import { Browser, extend } from '@syncfusion/ej2-base';
 import { CustomUserAgentData } from '../../common/user-agent';
 /**
@@ -107,30 +107,27 @@ export class KeyBindingRegistry {
             }
             const headlessShortcut: string = KeyBindingRegistry.toHeadlessShortcut(normalized);
             const handler: (event?: KeyboardEvent | undefined) => boolean = (event?: KeyboardEvent): boolean => {
-                if (!editor.enable || editor.readonly) {
+                if (!editor.enabled || editor.readOnly) {
                     return false;
                 }
-                if (!editor.isSelectionInRTE()) {
+                if (!editor.isSelectionInEditor()) {
                     return false;
                 }
                 switch (action) {
                 case 'link':
                 case 'image':
+                case 'audio':
+                case 'video':
                 case 'table':
+                case 'comment':
+                case 'track-changes':
+                case 'source-code':
                     editor.keyboardShortcutAction = action;
                     return true;
                 default:
                     const commandName: string | undefined = commandNameMap[action as EditorKeyBindingAction];
                     if (commandName) {
-                        const actionArgs: ActionBeginEventArgs = {
-                            name: 'actionBegin',
-                            action: commandName as EditorCommandName,
-                            cancel: false,
-                            actionId: '',
-                            source: { source: 'keyboard' },
-                            isInteracted: true
-                        };
-                        editor.editorController.process(editor, actionArgs, event);
+                        editor.editorController.process(editor, commandName as EditorCommandName, event, undefined, { source: 'keyboard' });
                     }
                     return true;
                 }

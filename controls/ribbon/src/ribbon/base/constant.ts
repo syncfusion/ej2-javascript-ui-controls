@@ -1,5 +1,3 @@
-import { Ribbon } from './ribbon';
-
 /**
  * Specifies the File Manager internal ID's
  */
@@ -26,6 +24,10 @@ export const RIBBON_POPUP_CONTROL: string = 'e-ribbon-popup-control';
 /** @hidden */
 export const RIBBON_POPUP_OPEN: string = 'e-ribbon-open';
 /** @hidden */
+export const POPUP_OPEN: string = 'e-popup-open';
+/** @hidden */
+export const GALLERY_DROPDOWN: string = 'e-ribbon-gallery-dropdown';
+/** @hidden */
 export const RIBBON_KEYTIP: string = 'e-ribbon-keytip';
 /** @hidden */
 export const SPACE: string = ' ';
@@ -51,6 +53,8 @@ export const RIBBON_COLLAPSIBLE: string = 'e-ribbon-collapsible';
 export const RIBBON_OVERALL_OF_BUTTON: string = 'e-ribbon-overall-of-btn';
 /** @hidden */
 export const RIBBON_GROUP_OF_BUTTON: string = 'e-ribbon-group-of-btn';
+/** @hidden */
+export const RIBBON_GROUP_ICON_OF_BUTTON: string = 'e-ribbon-group-icon-of-btn';
 /** @hidden */
 export const RIBBON_OVERFLOW_TARGET: string = 'e-ribbon-overflow-target';
 /** @hidden */
@@ -154,7 +158,6 @@ export const RIBBON_BACKSTAGE_ITEMS_WRAPPER: string = 'e-ribbon-backstage-items-
 /** @hidden */
 export const RIBBON_BACKSTAGE_TEXT_MENU: string = 'e-blankicon';
 
-
 /** @hidden */
 export const TAB_ID: string = '_tab';
 /** @hidden */
@@ -204,16 +207,3 @@ export const RIBBON_KEYTIP_ID: string = '_keytip';
 export const RIBBON_FILE_MENU_WIDTH: string = '--fileMenuWidth';
 /** @hidden */
 export const RIBBON_HELP_PANE_TEMPLATE_WIDTH: string = '--helpTemplateWidth';
-
-// Dialog related constants
-export const DIALOG_ID: string = '_webmcp_dialog';
-export const WEBMCP_CONFIRM_DIALOG: string = 'WebMcpConfirm';
-
-// =============================================================================
-// WEBMCP INTEGRATION
-// =============================================================================
-
-/** @hidden */
-export const getWebMcpTools: string = 'getWebMcpTools';
-/** @hidden */
-export const registerWebMcpTools: string = 'registerWebMcpTools';

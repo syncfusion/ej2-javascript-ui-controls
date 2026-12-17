@@ -9,11 +9,12 @@ import { QRCodeGenerator } from '../../qrcode/qrcode';
 import { DataMatrixGenerator } from '../../datamatrix/datamatrix';
 import { PDF417Generator } from '../../pdf417/pdf417';
 import { DotCodeGenerator } from '../../dotcode/dotcode';
+import { AztecGenerator } from '../../aztec/aztec';
 import { BarcodeCanvasRenderer } from './../../barcode/rendering/canvas-renderer';
 import { RenderingMode } from '../enum/enum';
 import { BaseAttributes } from './../../barcode/rendering/canvas-interface';
 import { BarcodeGenerator } from '../barcode';
-
+import { BarcodeSizeMode } from '../enum/enum';
 
 /**
  * Draw the root element for the barcode.\
@@ -58,6 +59,67 @@ export function getBaseAttributes(
         width: width, height: height, x: offSetX, y: offsetY, color: color, strokeColor: strokeColor
     };
     return options;
+}
+
+/**
+ * Selects the actual xDimension used for rendering.\
+ *
+ * @returns {number} The actual xDimension in pixels.
+ * @param {BarcodeSizeMode} mode - The sizing mode ('Fit' or 'XDimension').
+ * @param {number} configuredXDimension - The configured xDimension; must be a finite number > 0.
+ * @param {number} availableWidth - The drawable width after margins (and display-text area).
+ * @param {number} moduleCount - The total encoded units across the symbol.
+ * @throws {Error} In Fit mode when the largest fitting whole-pixel value is below 1 px.
+ * @private
+ */
+export function getActualXDimension(
+    mode: BarcodeSizeMode, configuredXDimension: number,
+    availableWidth: number, moduleCount: number): number {
+    if (mode === 'XDimension') {
+        return configuredXDimension;
+    }
+    const maximumFittingXDimension: number =
+        Math.floor(availableWidth / moduleCount);
+    if (maximumFittingXDimension < 1) {
+        throw new Error('The barcode cannot fit within the available width.');
+    }
+    return Math.min(configuredXDimension, maximumFittingXDimension);
+}
+
+/**
+ * Selects the actual square-module size for a 2D symbol (QR Code, Data Matrix).\
+ * Fit considers both available width and height so modules stay square.
+ *
+ * @returns {number} The actual module size in pixels.
+ * @param {BarcodeSizeMode} mode - The sizing mode ('Fit' or 'XDimension').
+ * @param {number} configuredXDimension - The configured xDimension; undefined if omitted, must be > 0 if supplied.
+ * @param {number} availableWidth - The drawable width after margins (and display-text area).
+ * @param {number} availableHeight - The drawable height after margins (and display-text area).
+ * @param {number} columnCount - The symbol column count including quiet-zone units.
+ * @param {number} rowCount - The symbol row count including quiet-zone units.
+ * @throws {Error} In Fit mode when the largest fitting whole-pixel value is below 1 px.
+ * @private
+ */
+export function getActualXDimension2D(
+    mode: BarcodeSizeMode, configuredXDimension: number | undefined,
+    availableWidth: number, availableHeight: number,
+    columnCount: number, rowCount: number): number {
+    if (mode === 'XDimension') {
+        return configuredXDimension || 1;
+    }
+    const fitByWidth: number = Math.floor(availableWidth / columnCount);
+    const fitByHeight: number = Math.floor(availableHeight / rowCount);
+    const maximumFittingXDimension: number = Math.min(fitByWidth, fitByHeight);
+    if (maximumFittingXDimension < 1) {
+        throw new Error('The barcode cannot fit within the available width.');
+    }
+    // If xDimension was explicitly supplied, use min of configured and maximum fitting
+    // If omitted, use the maximum fitting value
+    if (configuredXDimension !== undefined) {
+        return Math.min(configuredXDimension, maximumFittingXDimension);
+    } else {
+        return maximumFittingXDimension;
+    }
 }
 
 /**
@@ -118,7 +180,8 @@ export function triggerDownload(type: string, fileName: string, url: string): vo
  * A generator component with a render mode, for the shared export path.
  * @private
  */
-type BarcodeComponent = BarcodeGenerator | QRCodeGenerator | DataMatrixGenerator | PDF417Generator | DotCodeGenerator;
+type BarcodeComponent = BarcodeGenerator | QRCodeGenerator | DataMatrixGenerator | PDF417Generator | DotCodeGenerator |
+AztecGenerator;
 
 export function exportAsImage(exportType: string, fileName: string, element: Element, isReturnBase64: boolean,
                               code: BarcodeComponent): Promise<string> {

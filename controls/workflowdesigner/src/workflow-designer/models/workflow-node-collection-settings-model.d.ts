@@ -1,72 +1,84 @@
 import { ChildProperty, Collection, Property } from '@syncfusion/ej2-base';import { WorkflowTriggerStepType, WorkflowActionStepType, WorkflowFlowStepType } from './workflow-enums';import { WorkflowHumanStepType, WorkflowAIStepType, WorkflowOutputStepType } from './workflow-enums';import { WorkflowCustomStepDefinition } from './workflow-custom-step';import { WorkflowCustomStepDefinitionModel } from './workflow-custom-step-model';
 
 /**
- * Interface for a class WorkflowStepCollectionSettings
+ * Interface for a class WorkflowStepPaletteSettings
  */
-export interface WorkflowStepCollectionSettingsModel {
+export interface WorkflowStepPaletteSettingsModel {
 
     /**
-     * Defines whether the node collection is displayed. When `false`, users can't add steps from the
-     * canvas and the Add commands are disabled.
+     * Defines whether the step palette is available. When `false`, users can't add steps from the
+     * canvas and the AddStep commands are disabled.
      *
      * @default true
      */
     visible?: boolean;
 
     /**
-     * Defines the Trigger steps shown in the step collection. When not set, all Trigger steps are
-     * shown. An empty array hides the category.
+     * Defines which steps the Triggers category of the step palette shows (ManualTrigger, ScheduledTrigger, WebhookTrigger and FormInputTrigger).
+     * When not set, every step of the category is shown, including steps added in later versions.
+     * When set to an array, only the listed steps are shown, and steps added later stay hidden until
+     * they are listed. An empty array hides the Triggers category. Steps already in a workflow are not affected.
      *
      * @default undefined
      */
-    triggers?: WorkflowTriggerStepType[];
+    triggerSteps?: WorkflowTriggerStepType[];
 
     /**
-     * Defines the Action steps shown in the step collection. When not set, all Action steps are
-     * shown. An empty array hides the category.
+     * Defines which steps the Actions category of the step palette shows (SetVariable, Filter, Sort and ApiRequest).
+     * When not set, every step of the category is shown, including steps added in later versions.
+     * When set to an array, only the listed steps are shown, and steps added later stay hidden until
+     * they are listed. An empty array hides the Actions category. Steps already in a workflow are not affected.
      *
      * @default undefined
      */
-    actions?: WorkflowActionStepType[];
+    actionSteps?: WorkflowActionStepType[];
 
     /**
-     * Defines the Flow steps shown in the step collection. When not set, all Flow steps are
-     * shown. An empty array hides the category.
+     * Defines which steps the Flow category of the step palette shows (Delay, Condition, Switch and Loop).
+     * When not set, every step of the category is shown, including steps added in later versions.
+     * When set to an array, only the listed steps are shown, and steps added later stay hidden until
+     * they are listed. An empty array hides the Flow category. Steps already in a workflow are not affected.
      *
      * @default undefined
      */
-    flow?: WorkflowFlowStepType[];
+    flowSteps?: WorkflowFlowStepType[];
 
     /**
-     * Defines the Human steps shown in the step collection. When not set, all Human steps are
-     * shown. An empty array hides the category.
+     * Defines which steps the Human category of the step palette shows (Approve and Notify).
+     * When not set, every step of the category is shown, including steps added in later versions.
+     * When set to an array, only the listed steps are shown, and steps added later stay hidden until
+     * they are listed. An empty array hides the Human category. Steps already in a workflow are not affected.
      *
      * @default undefined
      */
-    human?: WorkflowHumanStepType[];
+    humanSteps?: WorkflowHumanStepType[];
 
     /**
-     * Defines the AI steps shown in the step collection. When not set, all AI steps are
-     * shown. An empty array hides the category.
+     * Defines which steps the AI category of the step palette shows (AI).
+     * When not set, every step of the category is shown, including steps added in later versions.
+     * When set to an array, only the listed steps are shown, and steps added later stay hidden until
+     * they are listed. An empty array hides the AI category. Steps already in a workflow are not affected.
      *
      * @default undefined
      */
-    ai?: WorkflowAIStepType[];
+    aiSteps?: WorkflowAIStepType[];
 
     /**
-     * Defines the Output steps shown in the step collection. When not set, all Output steps are
-     * shown. An empty array hides the category.
+     * Defines which steps the Output category of the step palette shows (Formatter and End).
+     * When not set, every step of the category is shown, including steps added in later versions.
+     * When set to an array, only the listed steps are shown, and steps added later stay hidden until
+     * they are listed. An empty array hides the Output category. Steps already in a workflow are not affected.
      *
      * @default undefined
      */
-    output?: WorkflowOutputStepType[];
+    outputSteps?: WorkflowOutputStepType[];
 
     /**
-     * Defines the custom steps shown in the Custom category of the step collection. The category is
+     * Defines the custom steps shown in the Custom category of the step palette. The category is
      * hidden when no custom step is defined.
      *
      * @default []
      */
-    custom?: WorkflowCustomStepDefinition[];
+    customSteps?: WorkflowCustomStepDefinition[];
 
 }

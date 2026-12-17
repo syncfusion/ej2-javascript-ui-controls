@@ -10,7 +10,7 @@ import { createSpinner, showSpinner, hideSpinner } from '@syncfusion/ej2-popups'
 import { Fab } from '@syncfusion/ej2-buttons';
 import { DropDownButton, MenuEventArgs } from '@syncfusion/ej2-splitbuttons';
 import { FieldSettingsModel, Mention, SelectEventArgs } from '@syncfusion/ej2-dropdowns';
-import { BeforeUploadEventArgs, FailureEventArgs, FileInfo, RemovingEventArgs, SuccessEventArgs, Uploader, UploadingEventArgs } from '@syncfusion/ej2-inputs';
+import { BeforeUploadEventArgs, FailureEventArgs, FileInfo, ProgressEventArgs, RemovingEventArgs, SelectedEventArgs, SuccessEventArgs, Uploader, UploadingEventArgs } from '@syncfusion/ej2-inputs';
 import { SanitizeHtmlHelper } from '@syncfusion/ej2-base';
 
 /**
@@ -22,6 +22,15 @@ import { SanitizeHtmlHelper } from '@syncfusion/ej2-base';
  *
  */
 export type SaveFormat = 'Base64' | 'Blob';
+
+interface UploadProgressArgs extends ProgressEventArgs {
+    e: ProgressEvent;
+    file: FileInfo;
+}
+
+interface UploadResultArgs extends SuccessEventArgs, FailureEventArgs {
+    file: FileInfo;
+}
 
 export class MessageStatus extends ChildProperty<MessageStatus> {
     /**
@@ -382,7 +391,7 @@ export class FileAttachmentSettings extends ChildProperty<FileAttachmentSettings
     public saveFormat: SaveFormat
 
     /**
-     * Specifies the allowed file types for attachments.
+     * Specifies the allowed file types for attachedFiles.
      * Accepts a comma-separated string (e.g., ".jpg,.png").
      *
      * @type {string}
@@ -392,7 +401,7 @@ export class FileAttachmentSettings extends ChildProperty<FileAttachmentSettings
     public allowedFileTypes: string;
 
     /**
-     * Specifies the maximum file size (in bytes) for attachments.
+     * Specifies the maximum file size (in bytes) for attachedFiles.
      * Prevents uploading files larger than this size.
      *
      * @type {number}
@@ -402,7 +411,7 @@ export class FileAttachmentSettings extends ChildProperty<FileAttachmentSettings
     public maxFileSize: number;
 
     /**
-     * Specifies whether drag and drop is enabled for attachments.
+     * Specifies whether drag and drop is enabled for attachedFiles.
      * Allows users to drag files into the upload area.
      *
      * @type {boolean}
@@ -412,7 +421,7 @@ export class FileAttachmentSettings extends ChildProperty<FileAttachmentSettings
     public enableDragAndDrop: boolean;
 
     /**
-     * Specifies the maximum number of attachments allowed per message.
+     * Specifies the maximum number of attachedFiles allowed per message.
      * Limits the number of files that can be uploaded and attached to a single message.
      * Must be a positive integer.
      *
@@ -437,9 +446,9 @@ export class FileAttachmentSettings extends ChildProperty<FileAttachmentSettings
     public previewTemplate : string | Function;
 
     /**
-     * Specifies a custom template for rendering attachments in footer.
-     * Accepts a string or function to define the HTML structure or rendering logic for attachments (e.g., thumbnails, icons, file metadata).
-     * If not provided, the default attachments will be rendered.
+     * Specifies a custom template for rendering attachedFiles in footer.
+     * Accepts a string or function to define the HTML structure or rendering logic for attachedFiles (e.g., thumbnails, icons, file metadata).
+     * If not provided, the default attachedFiles will be rendered.
      *
      * @default ''
      * @angularType string | object | HTMLElement
@@ -638,7 +647,6 @@ export interface MessageToolbarItemClickedEventArgs extends BaseEventArgs {
 
 @NotifyPropertyChanges
 export class ChatUI extends InterActiveChatBase implements INotifyPropertyChanged {
-
     /**
      * Specifies the width of the Chat UI component.
      *
@@ -990,7 +998,7 @@ export class ChatUI extends InterActiveChatBase implements INotifyPropertyChange
     public mentionSelect: EmitType<MentionSelectEventArgs>;
 
     /**
-     * Specifies whether the attachments is enabled in the Chat UI component.
+     * Specifies whether the attachedFiles is enabled in the Chat UI component.
      *
      * @type {boolean}
      * @default false
@@ -1192,8 +1200,7 @@ export class ChatUI extends InterActiveChatBase implements INotifyPropertyChange
     private renderChatHeaderToolbar(headerContainer: HTMLElement): void {
         if (!isNOU(this.headerToolbar) && this.headerToolbar.items.length > 0) {
             const toolbarEle: HTMLElement = this.createElement('div', { className: 'e-chat-toolbar' });
-            /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
-            const pushToolbar: ItemModel[] = this.headerToolbar.items.map((item: any) => ({
+            const pushToolbar: ItemModel[] = this.headerToolbar.items.map((item: ToolbarItemModel) => ({
                 type: item.type,
                 template: item.template,
                 disabled: item.disabled,
@@ -1250,7 +1257,7 @@ export class ChatUI extends InterActiveChatBase implements INotifyPropertyChange
     private updateHeaderToolbar(): void {
         const headerContainer: HTMLDivElement = this.chatHeader.querySelector('.e-header');
         if (!isNOU(this.toolbar)) {
-            const pushToolbar: ItemModel[] = this.headerToolbar.items.map((item: any) => ({
+            const pushToolbar: ItemModel[] = this.headerToolbar.items.map((item: ToolbarItemModel) => ({
                 type: item.type,
                 template: item.template,
                 disabled: item.disabled,
@@ -1452,7 +1459,7 @@ export class ChatUI extends InterActiveChatBase implements INotifyPropertyChange
             this.getClipBoardContent(this.getMessageText(msg));
         }
         if (this.hasAttachment(msg)) {
-            const file: File = msg.attachedFile.rawFile as any;
+            const file: File = msg.attachedFile.rawFile as File;
             this.writeFileToClipboard(file);
         }
         // Provide feedback to user
@@ -2202,7 +2209,7 @@ export class ChatUI extends InterActiveChatBase implements INotifyPropertyChange
         const source: HTMLElement = this.createElement('source', {
             attrs: {
                 src: file.fileSource,
-                type: (file.rawFile as any).type
+                type: typeof file.rawFile !== 'string' ? file.rawFile.type : ''
             }
         });
         videoElement.appendChild(source);
@@ -2400,18 +2407,12 @@ export class ChatUI extends InterActiveChatBase implements INotifyPropertyChange
         return message.attachedFile !== undefined && message.attachedFile !== null;
     }
 
-    private isImageFile(file: Blob | any): boolean {
-        if (!file) {
-            return false;
-        }
-        return file.type && typeof file.type === 'string' && file.type.startsWith('image/');
+    private isImageFile(file: Blob | string): boolean {
+        return Boolean(file) && typeof file !== 'string' && typeof file.type === 'string' && file.type.startsWith('image/');
     }
 
-    private isVideoFile(file: Blob | any): boolean {
-        if (!file) {
-            return false;
-        }
-        return file.type && typeof file.type === 'string' && file.type.startsWith('video/');
+    private isVideoFile(file: Blob | string): boolean {
+        return Boolean(file) && typeof file !== 'string' && typeof file.type === 'string' && file.type.startsWith('video/');
     }
 
     private updateAttachmentElement(footerIconsWrapper: HTMLElement): void {
@@ -2435,7 +2436,7 @@ export class ChatUI extends InterActiveChatBase implements INotifyPropertyChange
         this.dropArea = this.createElement('div', { attrs: { class: 'e-chat-drop-area' } });
         this.footer.prepend(this.dropArea);
         this.attachmentIcon = this.createElement('span', { attrs: { class: 'e-chat-attachment-icon e-icons', role: 'button', 'aria-label': 'Attach files', tabindex: '0', title: this.l10n.getConstant('attachments') } }) as HTMLElement;
-        const uploaderElement: HTMLElement = this.createElement('input', { attrs: { class: 'e-chat-file-upload', type: 'file', name: 'UploadFiles', id: 'fileUpload'} });
+        const uploaderElement: HTMLInputElement = this.createElement('input', { attrs: { class: 'e-chat-file-upload', type: 'file', name: 'UploadFiles', id: 'fileUpload'} }) as HTMLInputElement;
         let dropAreaTarget: HTMLElement;
         if (this.attachmentSettings.enableDragAndDrop) {
             dropAreaTarget = this.footer;
@@ -2453,8 +2454,9 @@ export class ChatUI extends InterActiveChatBase implements INotifyPropertyChange
             progress: this.onUploadProgress.bind(this),
             multiple: true,
             dropArea: dropAreaTarget,
-            selected: (args: any) => {
-                if (args.filesData.some((file: FileInfo) => file.status === (this.uploaderObj as any).l10n.getConstant('invalidFileType'))) {
+            selected: (args: SelectedEventArgs) => {
+                const uploaderL10n: L10n = (this.uploaderObj as unknown as { l10n: L10n }).l10n;
+                if (args.filesData.some((file: FileInfo) => file.status === uploaderL10n.getConstant('invalidFileType'))) {
                     args.cancel = true;
                     return;
                 }
@@ -2462,14 +2464,14 @@ export class ChatUI extends InterActiveChatBase implements INotifyPropertyChange
                 if (totalSelected > this.attachmentSettings.maximumCount) {
                     args.cancel = true;
                     this.showFailureAlert('fileCountFailure', this.attachmentSettings.maximumCount, 'e-count-failure');
-                    (uploaderElement as any).value = '';
+                    uploaderElement.value = '';
                     return;
                 }
                 const oversized: FileInfo[] = args.filesData.filter((file: FileInfo) =>
-                    file.status === (this.uploaderObj as any).l10n.getConstant('invalidMaxFileSize') && file.statusCode === '0');
+                    file.status === uploaderL10n.getConstant('invalidMaxFileSize') && file.statusCode === '0');
                 if (oversized.length) {
                     this.showFailureAlert('fileSizeFailure', oversized.length, 'e-size-failure');
-                    (uploaderElement as any).value = '';
+                    uploaderElement.value = '';
                 }
                 this.handleFileSelection(args);
             }
@@ -2510,9 +2512,9 @@ export class ChatUI extends InterActiveChatBase implements INotifyPropertyChange
         }, 3000);
     }
 
-    private async handleFileSelection(args: any): Promise<void> {
+    private async handleFileSelection(args: SelectedEventArgs): Promise<void> {
         for (const fileData of args.filesData) {
-            const file: any = fileData.rawFile;
+            const file: Blob = fileData.rawFile as Blob;
 
             if (this.attachmentSettings.path) {
                 fileData.fileSource = `${this.attachmentSettings.path}/${fileData.name}`;
@@ -2522,11 +2524,11 @@ export class ChatUI extends InterActiveChatBase implements INotifyPropertyChange
                 fileData.fileSource = URL.createObjectURL(file);
             }
         }
-        (this.element.querySelector('#fileUpload') as any).value = '';
+        (this.element.querySelector('#fileUpload') as HTMLInputElement).value = '';
     }
 
-    private readFileAsBase64(file: File): Promise<string> {
-        return new Promise((resolve: any, reject: any) => {
+    private readFileAsBase64(file: Blob): Promise<string> {
+        return new Promise<string>((resolve: (value: string) => void, reject: (reason?: unknown) => void) => {
             const reader: FileReader = new FileReader();
             reader.onload = () => resolve(reader.result as string);
             reader.onerror = reject;
@@ -2541,7 +2543,7 @@ export class ChatUI extends InterActiveChatBase implements INotifyPropertyChange
         this.dropArea.appendChild(fileItem);
     }
 
-    private onUploadProgress(args: any): void {
+    private onUploadProgress(args: UploadProgressArgs): void {
         const uploadProgress: number = args.e.loaded / args.e.total * 100;
         const progressFill: HTMLElement = this.element.querySelector(`#e-chat-progress-${CSS.escape(args.file.name)}`) as HTMLElement;
         if (progressFill) {
@@ -2549,7 +2551,7 @@ export class ChatUI extends InterActiveChatBase implements INotifyPropertyChange
         }
     }
 
-    private onUploadSuccess(args: any): void {
+    private onUploadSuccess(args: UploadResultArgs): void {
         if (args.operation === 'upload') {
             this.trigger('attachmentUploadSuccess', args);
             const progressFill: HTMLElement = this.element.querySelector(`#e-chat-progress-${CSS.escape(args.file.name)}`) as HTMLElement;
@@ -2574,7 +2576,7 @@ export class ChatUI extends InterActiveChatBase implements INotifyPropertyChange
         }
     }
 
-    private onUploadFailure(args: any): void {
+    private onUploadFailure(args: UploadResultArgs): void {
         if (args.operation === 'remove') {
             this.trigger('attachmentRemoved', args);
         }
@@ -2749,7 +2751,7 @@ export class ChatUI extends InterActiveChatBase implements INotifyPropertyChange
                 const source: HTMLSourceElement = this.createElement('source', {
                     attrs: {
                         src: file.fileSource,
-                        type: (file.rawFile as any).type
+                        type: typeof file.rawFile !== 'string' ? file.rawFile.type : ''
                     }
                 });
                 previewContent.appendChild(source);
@@ -2762,20 +2764,20 @@ export class ChatUI extends InterActiveChatBase implements INotifyPropertyChange
         this.messageWrapper.appendChild(previewOverlay);
         previewOverlay.focus();
 
-        const escKeyHandler: any = (event: KeyboardEvent): void => {
+        const escKeyHandler: (event: KeyboardEvent) => void = (event: KeyboardEvent): void => {
             if (event.key === 'Escape') {
                 closePreview();
             }
         };
-        const overlayClickHandler: any = (event: MouseEvent): void => {
+        const overlayClickHandler: (event: MouseEvent) => void = (event: MouseEvent): void => {
             if (event.currentTarget === event.target) {
                 closePreview();
             }
         };
-        const closeClickHandler: any = (): void => {
+        const closeClickHandler: () => void = (): void => {
             closePreview();
         };
-        const closePreview: any = (): void => {
+        const closePreview: () => void = (): void => {
             EventHandler.remove(previewOverlay, 'keydown', escKeyHandler);
             EventHandler.remove(previewOverlay, 'click', overlayClickHandler);
             EventHandler.remove(closeButton, 'click', closeClickHandler);
@@ -3146,6 +3148,16 @@ export class ChatUI extends InterActiveChatBase implements INotifyPropertyChange
         }
         this.updateContent(template, contentElement, context, templateName);
     }
+    private isMessageLargerThanContainer(): boolean {
+        const lastMessageGroup: HTMLElement | null = this.messageWrapper.querySelector('.e-message-group:last-of-type');
+        if (!lastMessageGroup) {
+            return false;
+        }
+        const messageHeight: number = lastMessageGroup.offsetHeight;
+        const containerHeight: number = this.messageWrapper.clientHeight;
+        const isLargeMessage: boolean = messageHeight >= containerHeight;
+        return isLargeMessage;
+    }
     private handleAutoScroll(): void {
         if (this.isScrollAtBottom) {
             this.updateScroll(this.messageWrapper);
@@ -3475,8 +3487,17 @@ export class ChatUI extends InterActiveChatBase implements INotifyPropertyChange
             this.messages = [...this.messages, newMessageObj];
             this.renderNewMessage(newMessageObj, (this.messages.length - 1));
         }
-        // To prevent the issue where scrolling does not move to the bottom in the `messageTemplate` case on Angular and React platforms.
-        this.updateScrollPosition(true, 5);
+        const checkAndScroll: () => void = () => {
+            const isLargeMessage: boolean = this.isMessageLargerThanContainer();
+            if (!isLargeMessage) {
+                this.updateScrollPosition(true, 5);
+            }
+        };
+        if (this.isReact || this.isAngular) {
+            setTimeout(checkAndScroll, 5);
+        } else {
+            checkAndScroll();
+        }
         this.isProtectedOnChange = prevOnChange;
     }
 

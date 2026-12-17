@@ -13,6 +13,22 @@ import { MultiColoredSeries } from './multi-colored-base';
 export class AreaSeries extends MultiColoredSeries {
 
     /**
+     * Gets the last point that has an x position, since filtered null-X points (Drop mode) have none.
+     *
+     * @param {Series} series - The series.
+     * @param {Points[]} visiblePoints - The points used for rendering.
+     * @returns {Points} - The last point with an x value.
+     */
+    private getLastRenderedPoint(series: Series, visiblePoints: Points[]): Points {
+        for (let i: number = series.points.length - 1; i >= 0; i--) {
+            if (series.points[i as number].xValue !== undefined) {
+                return series.points[i as number];
+            }
+        }
+        return visiblePoints[visiblePoints.length - 1] || series.points[series.points.length - 1];
+    }
+
+    /**
      * Renders the area series on the chart.
      *
      * @param {Series} series - The series to be rendered.
@@ -85,7 +101,7 @@ export class AreaSeries extends MultiColoredSeries {
                 series.chart.element.id + '_Series_' + series.index, series.interior,
                 0, 'transparent', series.opacity, series.dashArray,
                 ((direction !== '') ? (direction + this.getAreaPathDirection(
-                    series.points[series.points.length - 1].xValue,
+                    this.getLastRenderedPoint(series, visiblePoints).xValue,
                     series.chart.chartAreaType === 'PolarRadar' ?
                         series.points[series.points.length - 1].yValue : origin,
                     series, isInverted, getCoordinate, null, 'L'

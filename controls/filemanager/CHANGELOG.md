@@ -2,17 +2,13 @@
 
 ## [Unreleased]
 
-## 35.1.41 (2026-10-20)
+## 36.1.28 (2026-12-17)
 
 ### FileManager
 
-#### Bug Fixes
+#### Breaking Changes
 
-- `#I873847` - Now, the navigation pane expand state is maintained correctly after drag-and-drop operations from the root folder in the File Manager.
-
-## 35.1.37 (2026-09-29)
-
-### FileManager
+- The File Manager's `WebMCP` tools moved to `@syncfusion/ej2-webmcp`: use `WebMcp.Inject(FileManagerWebMcp)` and `WebMcp.register(fileManager, options)`. The File Manager no longer registers `WebMCP` tools. `enableWebMcp`, `webMcpSettings`, `beforeWebMcpToolExecute`, `getWebMcpTools`, `WebMcpFileManager`, `FileManagerWebMcpSettings` and the `WebMcpTool`, `WebMcpToolResponse` and `WebMcpToolExecuteEventArgs` types are removed: remove them from your app code. The tool names change; the `ej2-webmcp` migration guide (`docs/migration/file-manager.md`) maps the old names to the new ones.
 
 #### Bug Fixes
 

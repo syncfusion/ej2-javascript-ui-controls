@@ -39,8 +39,8 @@ export interface EditorField {
      */
     hideFieldLabel?: boolean;
     /** Hide field unless the current props satisfy this predicate. */
-    /** Shown only when `executionSettings.credentialMode` equals this value. */
-    credentialMode?: 'Inline' | 'Reference';
+    /** Shown only when `executionSettings.aiConnectionMode` equals this value. */
+    aiConnectionMode?: 'Direct' | 'Server';
     visibleWhen?: (props: Record<string, unknown>) => boolean;
 }
 
@@ -549,7 +549,7 @@ export class StepEditorRegistry {
             ];
         case 'Notify':
             return [
-                { key: 'channel', label: 'Channel', type: 'select', options: ['Email', 'SMS', 'Push', 'Teams', 'Slack', 'Webhook', 'Custom'] },
+                { key: 'channel', label: 'Channel', type: 'select', options: ['Email', 'Sms', 'Push', 'Teams', 'Slack', 'Webhook', 'Custom'] },
                 { key: 'message', label: 'Message', type: 'textarea', expression: true },
                 {
                     key: 'to',
@@ -577,7 +577,7 @@ export class StepEditorRegistry {
                     label: 'Phone Number',
                     type: 'text',
                     expression: true,
-                    visibleWhen: (props: Record<string, unknown>) => props.channel === 'SMS'
+                    visibleWhen: (props: Record<string, unknown>) => props.channel === 'Sms' || props.channel === 'SMS'
                 },
                 {
                     key: 'channelId',
@@ -646,17 +646,17 @@ export class StepEditorRegistry {
         case 'AI':
             return [
                 { key: 'serverUrl', label: 'Server URL', type: 'text', expression: true,
-                    helpIcon: true, credentialMode: 'Reference',
+                    helpIcon: true, aiConnectionMode: 'Server',
                     helpText: 'helpAIServerUrl'
                 },
                 { key: 'provider', label: 'Provider', type: 'select', options: ['Gemini', 'OpenAI', 'Claude'],
-                    credentialMode: 'Inline' },
-                { key: 'model', label: 'Model', type: 'text', credentialMode: 'Inline' },
+                    aiConnectionMode: 'Direct' },
+                { key: 'model', label: 'Model', type: 'text', aiConnectionMode: 'Direct' },
                 {
                     key: 'apiKey',
                     label: 'API Key',
                     type: 'credentialLink',
-                    credentialMode: 'Inline',
+                    aiConnectionMode: 'Direct',
                     helpText: 'helpAIApiKey'
                 },
                 {
@@ -675,7 +675,7 @@ export class StepEditorRegistry {
                 },
                 { key: 'systemPrompt', label: 'System Prompt', type: 'textarea', expression: true },
                 { key: 'prompt', label: 'Prompt', type: 'textarea', expression: true },
-                { key: 'outputFormat', label: 'Output Format', type: 'select', options: ['Text', 'JSON', 'Markdown'] },
+                { key: 'outputFormat', label: 'Output Format', type: 'select', options: ['Text', 'Json', 'Markdown'] },
                 { key: 'timeoutSeconds', label: 'Timeout (seconds)', type: 'number' },
                 {
                     key: 'responseFields',

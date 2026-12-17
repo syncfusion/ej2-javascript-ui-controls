@@ -37,6 +37,8 @@ export interface PMCommandContext extends CommandContext {
      * Use this — do NOT reach for IntegrationManager.
      */
     readonly pmState: PMEditorState;
+    /** True for `editor.can()` checks: nothing may be published or persisted. */
+    readonly dryRun?: boolean;
 }
 
 // ── PMCommandInternal ─────────────────────────────────────────────────────────────────

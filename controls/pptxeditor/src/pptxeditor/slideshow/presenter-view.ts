@@ -11,6 +11,9 @@ import { NotesRenderer } from '../notes/notes-renderer';
 import { localize, escapeLocaleHtml } from '../localization/localization';
 
 /** Callbacks the presenter view needs from the slideshow. */
+/**
+ * @private
+ */
 export interface PresenterViewHost {
     /** Whether the shell is rendered right-to-left. */
     readonly enableRtl?: boolean;
@@ -27,13 +30,14 @@ export interface PresenterViewHost {
     isEndScreen?(): boolean;
     /** Closes presenter view (back to the full-screen show). */
     close(): void;
-    /** Presentation title shown in the header (falls back to "Presentation"). */
-    getTitle?(): string;
     /** Current EJ2 locale used for presenter text. */
     getLocale?(): string;
 }
 
 /** Formats elapsed seconds as zero-padded `HH:MM:SS`. */
+/**
+ * @private
+ */
 export function formatElapsed(totalSeconds: number): string {
     const s: number = Math.max(0, Math.floor(totalSeconds));
     const pad: (n: number) => string = (n: number): string => (n < 10 ? '0' : '') + String(n);
@@ -53,6 +57,9 @@ const ICON_RESET: string = '<svg viewBox="0 0 16 16" width="16" height="16" aria
     'stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 /** Presenter view panel rendered inside the slideshow overlay. */
+/**
+ * @private
+ */
 export class PresenterView {
     private readonly host: PresenterViewHost;
     private readonly renderer: SlideShowRenderer;
@@ -63,7 +70,6 @@ export class PresenterView {
     private readonly notesRenderer: NotesRenderer = new NotesRenderer();
     private counterEl: HTMLElement | null = null;
     private timerEl: HTMLElement | null = null;
-    private titleEl: HTMLElement | null = null;
     private pauseBtn: HTMLElement | null = null;
     private notesSize: number = NOTES_DEFAULT_PX;
     private paused: boolean = false;
@@ -111,8 +117,7 @@ export class PresenterView {
         root.innerHTML =
             '<div class="ej2-pptx-presenter__header">' +
             '<div class="ej2-pptx-presenter__heading-block">' +
-            '<div class="ej2-pptx-presenter__label">' + this.html('PresenterViewLabel') + '</div>' +
-            '<div class="ej2-pptx-presenter__title"></div></div>' +
+            '<div class="ej2-pptx-presenter__label">' + this.html('PresenterViewLabel') + '</div></div>' +
             '<div class="ej2-pptx-presenter__header-actions">' +
             '<div class="ej2-pptx-presenter__elapsed-block">' +
             '<div class="ej2-pptx-presenter__label ej2-pptx-presenter__label--end">' + this.html('Elapsed') + '</div>' +
@@ -155,11 +160,7 @@ export class PresenterView {
         this.notesEl = root.querySelector('.ej2-pptx-presenter__notes');
         this.counterEl = root.querySelector('.ej2-pptx-presenter__counter');
         this.timerEl = root.querySelector('.ej2-pptx-presenter__timer');
-        this.titleEl = root.querySelector('.ej2-pptx-presenter__title');
         this.pauseBtn = root.querySelector('[data-action="pause"]');
-        if (this.titleEl) {
-            this.titleEl.textContent = (this.host.getTitle && this.host.getTitle()) || this.text('Presentation');
-        }
         this.notesSize = NOTES_DEFAULT_PX;
         this.paused = false;
         this.accumulatedMs = 0;
@@ -246,7 +247,7 @@ export class PresenterView {
         }
         this.root = null;
         this.currentBox = this.nextBox = this.notesEl = this.counterEl = this.timerEl = null;
-        this.titleEl = this.pauseBtn = null;
+        this.pauseBtn = null;
     }
 
     private fit(): void {

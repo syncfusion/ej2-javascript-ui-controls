@@ -1,8 +1,8 @@
 import { Chart } from '../chart';
 import { extend, Browser, remove, getValue } from '@syncfusion/ej2-base';
-import { PointData, ChartLocation } from '../../common/utils/helper';
+import { PointData, ChartLocation, isNullXShown } from '../../common/utils/helper';
 import { getElement, measureText, Rect } from '@syncfusion/ej2-svg-base';
-import { valueToCoefficient, removeElement, valueToPolarCoefficient, withInBounds } from '../../common/utils/helper';
+import { valueToCoefficient, removeElement, valueToPolarCoefficient, withInBounds, getValueXByPoint, getValueYByPoint } from '../../common/utils/helper';
 import { Axis } from '../axis/axis';
 import { Series, Points } from '../series/chart-series';
 import { BaseTooltip } from '../../common/user-interaction/tooltip';
@@ -12,6 +12,7 @@ import { ITooltipRenderEventArgs, ISharedTooltipRenderEventArgs, IPointData } fr
 import { tooltipRender, sharedTooltipRender } from '../../common/model/constants';
 import { isNullOrUndefined, initializeTelemetryFeature } from '@syncfusion/ej2-base';
 import { TooltipSettingsModel } from '../../common/model/base-model';
+import { getColumnDataLength, getColumnRow } from '../utils/column-data';
 /**
  * The `Tooltip` module is used to render tooltips for chart series.
  */
@@ -135,15 +136,81 @@ export class Tooltip extends BaseTooltip {
         }
     }
 
+    private getHoveredXValue(chart: Chart, xValues: number[]): number {
+        for (const series of chart.visibleSeries) {
+            if (series.visible && series.enableTooltip && series.clipRect && xValues && xValues.length) {
+                const rect: Rect = series.clipRect;
+                if (chart.mouseX > rect.x + rect.width || chart.mouseX < rect.x) {
+                    return null;
+                }
+                const value: number = !chart.requireInvertedAxis ?
+                    getValueXByPoint(chart.mouseX - rect.x, rect.width, series.xAxis) :
+                    getValueYByPoint(chart.mouseY - rect.y, rect.height, series.xAxis);
+                // Search every series' x-values; a single series' own range may not cover the hovered category.
+                let closest: number = null;
+                let distance: number = Infinity;
+                for (const xValue of xValues) {
+                    if (Math.abs(xValue - value) < distance) {
+                        distance = Math.abs(xValue - value);
+                        closest = xValue;
+                    }
+                }
+                return closest;
+            }
+        }
+        return null;
+    }
+
+    private getHeaderData(dataCollection: PointData[], hoveredX: number): PointData {
+        let result: PointData = null;
+        let distance: number = Infinity;
+        for (const item of dataCollection) {
+            if (Math.abs(item.point.xValue - hoveredX) < distance) {
+                distance = Math.abs(item.point.xValue - hoveredX);
+                result = item;
+            }
+        }
+        return result;
+    }
+
     private findHeader(data: PointData): string {
         if (this.header === '') {
             return '';
         }
-        this.header = this.parseTemplate(data.point, data.series, this.header, data.series.xAxis, data.series.yAxis);
-        if (this.header.replace(/<b>/g, '').replace(/<\/b>/g, '').trim() !== '') {
-            return this.header;
+        const groupHeader: string = (data.point && data.point.rawdata && data.point.rawdata['__dataGroup']) ?
+            this.findGroupHeader(data) : null;
+        if (groupHeader !== null) {
+            return groupHeader.trim() !== '' ? groupHeader : '';
+        }
+        const header: string = this.parseTemplate(data.point, data.series, this.header, data.series.xAxis, data.series.yAxis);
+        if (header.replace(/<b>/g, '').replace(/<\/b>/g, '').trim() !== '') {
+            return header;
         }
         return '';
+    }
+
+    /**
+     * Builds the '<groupStart>–<groupEnd>' header of a grouped stock chart point (inclusive end).
+     *
+     * @param {PointData} data - point data.
+     * @returns {string} header or null for ungrouped points.
+     */
+    private findGroupHeader(data: PointData): string {
+        const bounds: { start: number, end: number } = data.point && data.point.rawdata ?
+            data.point.rawdata['__dataGroup'] as { start: number, end: number } : null;
+        if (!bounds || !this.chart.stockChart) {
+            return null;
+        }
+        const axis: Axis = data.series.xAxis;
+        const span: number = bounds.end - bounds.start;
+        const unit: number = span >= 86400000 ? 86400000 : span >= 60000 ? 60000 : span >= 1000 ? 1000 : 1;
+        const end: Date = new Date(bounds.end);
+        const lastInclusive: number = span >= 86400000 ? new Date(end.getFullYear(), end.getMonth(), end.getDate() - 1).getTime() :
+            bounds.end - unit;
+        const options: { type?: string, skeleton: string } = span >= 86400000 ? { skeleton: 'yMd' } :
+            { type: 'dateTime', skeleton: span >= 60000 ? 'short' : 'medium' };
+        const format: Function = axis.labelFormat ? axis.format : this.chart.intl.getDateFormat(options);
+        return format(new Date(bounds.start)) + '\u2013' + format(new Date(lastInclusive));
     }
 
     private findShapes(): ChartShape[] {
@@ -316,6 +383,10 @@ export class Tooltip extends BaseTooltip {
             return dataSource[pointIndex as number];
         }
 
+        if ((series as Series).columnSource && pointIndex >= 0 && pointIndex < getColumnDataLength((series as Series).columnSource)) {
+            return getColumnRow((series as Series).columnSource, pointIndex);
+        }
+
         return null;
     }
 
@@ -437,12 +508,13 @@ export class Tooltip extends BaseTooltip {
             text: [], cancel: false, name: sharedTooltipRender, data: [], point: [], series: [], headerText: '', textStyle: this.textStyle, template: []
         };
         let i: number = 0;
+        const commonXValues: number[] = chart.chartAreaType === 'Cartesian' ? this.commonXValue(this.chart.visibleSeries) : null;
         for (const series of chart.visibleSeries) {
             if (!series.enableTooltip || !series.visible) {
                 continue;
             }
             if (chart.chartAreaType === 'Cartesian' && series.visible) {
-                data = this.getClosestX(chart, series, this.commonXValue(this.chart.visibleSeries));
+                data = this.getClosestX(chart, series, commonXValues);
             } else if (chart.chartAreaType === 'PolarRadar' && series.visible && pointData.point !== null) {
                 data = new PointData(series.points[pointData.point.index], series);
             }
@@ -452,12 +524,13 @@ export class Tooltip extends BaseTooltip {
             if (chart.tooltip.showNearestPoint && !data && !this.chart.tooltip.split) {
                 data = this.getClosestX(chart, series, this.commonXValue([series]));
             }
-            if (data) {
+            for (const item of this.expandNullXData(data)) {
+                data = item;
                 argument.data.push({ pointX: data.point.x , pointY: data.point.y, seriesIndex: data.series.index,
                     seriesName: data.series.name, pointIndex: data.point.index, pointText: data.point.text,
                     rawData: this.getRawData(data) });
-                argument.series[i as number] = data.series;
-                argument.point[i as number] = data.point;
+                argument.series.push(data.series);
+                argument.point.push(data.point);
                 argument.headerText = this.findHeader(data);
                 (<PointData[]>this.currentPoints).push(data);
                 if (this.template != null) {
@@ -487,6 +560,16 @@ export class Tooltip extends BaseTooltip {
         }
         if (!chart.tooltip.showNearestPoint) {
             const collection: PointData[] = [];
+            if (lastData && dataCollection.length > 1) {
+                // Use the x-value under the pointer as the reference, not a point that a series with no
+                // valid point there has fallen back to.
+                const hoveredX: number = this.getHoveredXValue(chart, commonXValues);
+                if (hoveredX !== null && hoveredX !== lastData.point.xValue) {
+                    const reference: PointData = dataCollection.filter((item: PointData): boolean => item.point.xValue === hoveredX
+                        && item.point.symbolLocations && item.point.symbolLocations.length > 0)[0];
+                    lastData = reference || lastData;
+                }
+            }
             this.currentPoints = []; argument.point = [];
             argument.series = []; argument.data = [];
             argument.text = [];
@@ -509,8 +592,18 @@ export class Tooltip extends BaseTooltip {
                     });
                 }
             }
+            if (collection.length) {
+                argument.headerText = this.findHeader(lastData);
+            }
             dataCollection = collection;
             this.currentPoints = collection;
+        } else if (dataCollection.length > 1) {
+            // All nearest points stay listed; the header follows the x-value under the pointer, not the last series.
+            const hoveredX: number = this.getHoveredXValue(chart, commonXValues);
+            const headerData: PointData = hoveredX === null ? null : this.getHeaderData(dataCollection, hoveredX);
+            if (headerData) {
+                argument.headerText = this.findHeader(headerData);
+            }
         }
         if (dataCollection.length > 0 && this.currentPoints.length > 0) { // To avoid console error when we have empty chart with shared tooltip.
             this.triggerSharedTooltip(argument, lastData, extraPoints, chart, isFirst, dataCollection);
@@ -551,6 +644,30 @@ export class Tooltip extends BaseTooltip {
             const direction: number = chart.enableRtl ? -1 : 1;
             location.x += isNegative ? -distance * direction : distance * direction;
         }
+    }
+
+    /**
+     * In shared mode, null-X points rendered in a single category are expanded so every one of them is listed.
+     *
+     * @param {PointData} data - The closest point data of a series.
+     * @returns {PointData[]} - The point data to be listed in the tooltip.
+     */
+    private expandNullXData(data: PointData): PointData[] {
+        if (!data || !data.point) {
+            return [];
+        }
+        const series: Series = data.series;
+        if (!isNullOrUndefined(data.point.x) || !isNullXShown(series)) {
+            return [data];
+        }
+        const result: PointData[] = [];
+        for (const point of series.points) {
+            if (isNullOrUndefined(point.x) && point.xValue === data.point.xValue && point.visible &&
+                point.symbolLocations && point.symbolLocations.length) {
+                result.push(new PointData(point, series));
+            }
+        }
+        return result.length ? result : [data];
     }
 
     private triggerSharedTooltip(
@@ -623,7 +740,10 @@ export class Tooltip extends BaseTooltip {
                 location.x = tooltip.location.x !== null ? tooltip.location.x : location.x;
                 location.y = tooltip.location.y !== null ? tooltip.location.y : location.y;
                 location = (location.x === null && location.y === null) ? null : location;
-                if (point.series.type.indexOf('Range') === -1 || withInBounds(location.x, location.y, chart.chartAxisLayoutPanel.seriesClipRect)) {
+                // The location is relative to the series clip rect, so convert it to chart coordinates before checking the bounds.
+                const seriesClipRect: Rect = chart.chartAxisLayoutPanel.seriesClipRect;
+                if (point.series.type.indexOf('Range') === -1 ||
+                    withInBounds(location.x + seriesClipRect.x, location.y + seriesClipRect.y, seriesClipRect)) {
                     this.createTooltip(
                         chart, isFirst, location,
                         this.currentPoints.length === 1 ? this.currentPoints[0].series.clipRect : null,
@@ -867,6 +987,11 @@ export class Tooltip extends BaseTooltip {
                 rawValue = (point[key as string] as Object[])[this.lierIndex - 4] as Object;
             }
 
+            if (key === 'x' && isNullOrUndefined(rawValue) && xAxis.valueType === 'Category' && series.category !== 'TrendLine'
+                && !isNullOrUndefined(xAxis.labels[point.xValue as number])) {
+                return this.getNullXLabel(point, xAxis);
+            }
+
             if (isNullOrUndefined(rawValue)) {
                 return key === 'size' ? this.getPointTooltipText(point, series, key, xAxis, yAxis) : String(rawValue);
             }
@@ -944,6 +1069,10 @@ export class Tooltip extends BaseTooltip {
         );
     }
 
+    private getNullXLabel(point: Points, axis: Axis): string {
+        return axis.labels[point.xValue as number];
+    }
+
     private formatPointValue(point: Points, axis: Axis, dataValue: string, isXPoint: boolean, isYPoint: boolean): string {
         let textValue: string;
         let customLabelFormat: boolean;
@@ -972,6 +1101,9 @@ export class Tooltip extends BaseTooltip {
             const format: Function = this.chart.intl.getNumberFormat({ format: '', useGrouping: this.chart.useGroupingSeparator });
             textValue = typeof point[dataValue as string] === 'number' ? format(point[dataValue as string]) : point[dataValue as string];
             textValue = textValue ? textValue : '';
+        } else if (isXPoint && isNullOrUndefined(point[dataValue as string]) && axis.valueType === 'Category' &&
+            !isNullOrUndefined(axis.labels[point.xValue as number])) {
+            textValue = this.getNullXLabel(point, axis);
         } else {
             textValue = point[dataValue as string];
         }

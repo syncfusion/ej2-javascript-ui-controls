@@ -7,4 +7,3 @@ export * from './renderer';
 export * from './base';
 export * from './services';
 export * from './models';
-export * from './integrations';

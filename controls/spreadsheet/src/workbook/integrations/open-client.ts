@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { isNullOrUndefined } from '@syncfusion/ej2-base';
 import { Workbook, SheetModel, CellModel, RowModel, ColumnModel, getCell, initSheet, getRowsHeight, getColumnsWidth } from '../base/index';
 import { Workbook as XlsxWorkbook, Worksheet as XlsxWorksheet, Cell as XlsxCell, BorderEdge, Alignment, Font, Border, Fill } from '@syncfusion/ej2-xlsx';
@@ -6,14 +7,14 @@ import {
     getRangeIndexes, ConditionalFormatModel, ColorScale, DataBar, IconSet, DefineNameModel, FilterCollectionModel,
     SortCollectionModel, importModelUpdate, getCellAddress, FontFamily, beginAction,
     ExtendedSheet, RichTextModel,
-    ExtendedThreadedCommentModel,
-    ExtendedNoteModel
+    ExtendedThreadedCommentModel, ExtendedNoteModel
 } from '../common/index';
 import { clearUndoRedoCollection, removeWorkbookProtection, updateToggleItem } from '../../spreadsheet/common/event';
 import { OpenArgs, BeforeOpenEventArgs } from '../../spreadsheet';
 
 export class WorkbookOpenClient {
     private parent: Workbook;
+    private styles: any;
 
     constructor(parent: Workbook) {
         this.parent = parent;
@@ -107,6 +108,37 @@ export class WorkbookOpenClient {
                 'activeSheetIndex': activeSheetIndex,
                 'listSeparator': (xlsxWorkbook as any).listSeparator || this.parent.listSeparator
             };
+            const stylesObj: any = (xlsxWorkbook as any).styles;
+            const defaultFont: Font = stylesObj && stylesObj.fonts ? stylesObj.fonts[0] : null;
+            const defaultXfAlign: Alignment = stylesObj && stylesObj.cellXfs && stylesObj.cellXfs[0]
+                ? stylesObj.cellXfs[0].alignment : null;
+            if (defaultFont || defaultXfAlign) {
+                const defaultCellStyle: CellStyleModel = {};
+                let hasDefaultStyle: boolean = false;
+                if (defaultFont && defaultFont.name && defaultFont.name !== 'Calibri') {
+                    defaultCellStyle.fontFamily = defaultFont.name as FontFamily;
+                    hasDefaultStyle = true;
+                }
+                if (defaultFont && defaultFont.size && defaultFont.size !== 11) {
+                    defaultCellStyle.fontSize = `${defaultFont.size}pt`;
+                    hasDefaultStyle = true;
+                }
+                if (defaultXfAlign) {
+                    const hAlign: string = defaultXfAlign.horizontal ? defaultXfAlign.horizontal.toLowerCase() : '';
+                    if (hAlign === 'left' || hAlign === 'center' || hAlign === 'right') {
+                        defaultCellStyle.textAlign = hAlign as 'left' | 'center' | 'right';
+                        hasDefaultStyle = true;
+                    }
+                    const vAlign: string = defaultXfAlign.vertical ? defaultXfAlign.vertical.toLowerCase() : '';
+                    if (vAlign && vAlign !== 'bottom') {
+                        defaultCellStyle.verticalAlign = vAlign === 'center' ? 'middle' : vAlign as 'top' | 'middle';
+                        hasDefaultStyle = true;
+                    }
+                }
+                if (hasDefaultStyle) {
+                    wbProps.cellStyle = defaultCellStyle;
+                }
+            }
             if (definedNames.length > 0) {
                 wbProps.definedNames = definedNames;
             }
@@ -158,6 +190,7 @@ export class WorkbookOpenClient {
     }
 
     private processSheets(xlsxWorkbook: XlsxWorkbook): SheetModel[] {
+        this.styles = (xlsxWorkbook as any).stylesTable;
         const sheets: SheetModel[] = [];
         const worksheets: XlsxWorksheet[] = (xlsxWorkbook.worksheets as any) || [];
         for (let sIdx: number = 0; sIdx < worksheets.length; sIdx++) {
@@ -170,7 +203,7 @@ export class WorkbookOpenClient {
     }
 
     private processSheet(xlsxSheet: XlsxWorksheet, sheetIndex: number, xlsxWorkbook?: XlsxWorkbook): SheetModel {
-        if (!xlsxSheet) {
+        if (!xlsxSheet || ((xlsxSheet as any).kind && (xlsxSheet as any).kind !== 'worksheet')) {
             return null;
         }
         const internalSheet: any = (xlsxSheet as any).sheet || xlsxSheet;
@@ -187,13 +220,6 @@ export class WorkbookOpenClient {
             }
         }
         let lastColumn: number = (usedRange && usedRange.lastColumn) || 0;
-        if (colEntries && colEntries.length > 0) {
-            for (let i: number = 0; i < colEntries.length; i++) {
-                if (colEntries[i as number] && colEntries[i as number].max > lastColumn) {
-                    lastColumn = colEntries[i as number].max;
-                }
-            }
-        }
         if (rowEntries && rowEntries.length > 0) {
             for (let i: number = 0; i < rowEntries.length; i++) {
                 const rEntry: any = rowEntries[i as number];
@@ -272,7 +298,8 @@ export class WorkbookOpenClient {
         this.processMergedCells(sheetModel, xlsxSheet);
         this.processValidations(sheetModel, xlsxSheet);
         this.processConditionalFormats(sheetModel, xlsxSheet, xlsxWorkbook);
-        this.processChartsAndImages(sheetModel, xlsxSheet, sheetIndex);
+        this.processChartsAndImages(sheetModel, xlsxSheet);
+        this.processShapes(sheetModel, xlsxSheet);
         this.processHyperlinks(sheetModel, xlsxSheet);
         this.processThreadedComments(sheetModel, xlsxSheet);
         this.processNotes(sheetModel, xlsxSheet);
@@ -402,8 +429,10 @@ export class WorkbookOpenClient {
                         formatCode = '_(* #,##0_);_(* \\(#,##0\\);_(* "-"_);_(@_)';
                     }
                 }
-            } else if (stripped === '$#,##0.00' || stripped === '$#,##0') {
+            } else if (stripped === '$#,##0.00') {
                 formatCode = '$#,##0.00';
+            } else if (stripped === '$#,##0') {
+                formatCode = '$#,##0';
             } else if (stripped === 'mm-dd-yy' || stripped === 'm-d-yy' || stripped === 'm/d/yy' ||
                 stripped === 'mm/dd/yy' || stripped === 'yyyy-mm-dd') {
                 formatCode = 'm/d/yyyy';
@@ -422,19 +451,22 @@ export class WorkbookOpenClient {
                 cellModel.format = formatCode;
             }
         }
+        const toCellString: (val: any) => string = (val: any): string =>
+            (val && typeof val === 'object' && (val.code || val.error)) ? String(val.code || val.error) : String(val);
         if (formulaStr) {
             const displayText: any = (cellWrapper as any).displayText || rawValue;
             if (formulaStr.indexOf('=[') !== 0) {
-                const formula: string = formulaStr.replace(/_xlfn\./g, '').replace(/_xlws\./g, '').replace(/_xlpm\./g, '');
-                cellModel.formula = formula.startsWith('=') ? formula : '=' + formula;
+                let normalizedFormula: string = formulaStr.startsWith('=') ? formulaStr : '=' + formulaStr;
+                normalizedFormula = normalizedFormula.replace(/_xlfn\.|_xlws\.|_xlpm\./gi, '');
+                cellModel.formula = normalizedFormula;
                 if (displayText) {
-                    cellModel.value = String(displayText);
+                    cellModel.value = toCellString(displayText);
                 }
             } else if (displayText) {
-                cellModel.value = String(displayText);
+                cellModel.value = toCellString(displayText);
             }
         } else if (!isNullOrUndefined(rawValue)) {
-            const stringValue: string = String(rawValue);
+            const stringValue: string = toCellString(rawValue);
             cellModel.value = stringValue;
             if (cellStyleObj && cellStyleObj.alignment && !cellStyleObj.alignment.wrapText && stringValue.indexOf('\n') !== -1) {
                 cellModel.wrap = false;
@@ -562,14 +594,15 @@ export class WorkbookOpenClient {
             }
             if (fontObj.color) {
                 const colorHex: string = this.resolveColor(fontObj.color);
-                if (colorHex && colorHex !== '#000000' && colorHex !== '#FFFFFF') {
+                if (colorHex && colorHex !== '#000000') {
                     styleModel.color = colorHex;
                     hasStyle = true;
                 }
             }
         }
         const fillObj: Fill = cellFormat.fill;
-        if (fillObj && fillObj.type === 'pattern' && fillObj.patternType && fillObj.patternType !== 'none') {
+        if (fillObj && fillObj.type === 'pattern' && fillObj.patternType &&
+            fillObj.patternType !== 'none' && fillObj.patternType !== 'gray125') {
             const colorSource: any = fillObj.fgColor || fillObj.bgColor;
             if (colorSource) {
                 let backgroundHex: string = '';
@@ -707,16 +740,20 @@ export class WorkbookOpenClient {
                     if (validationType === 'List') {
                         cellVal.inCellDropDown = dv.suppressDropDownArrow !== true;
                     }
-                    const maxRowLimit: number = eRow >= 1048575 ? Math.min(sheetModel.rows.length, 100) : (eRow + 1);
+                    const maxRowLimit: number = eRow >= 1048575 ? sheetModel.rows.length : (eRow + 1);
                     for (let rowIdx: number = sRow; rowIdx < maxRowLimit; rowIdx++) {
+                        if (!sheetModel.rows[rowIdx as number]) {
+                            sheetModel.rows[rowIdx as number] = { cells: [] };
+                        }
                         const row: RowModel = sheetModel.rows[rowIdx as number];
-                        if (row && row.cells) {
-                            for (let colIdx: number = sCol; colIdx <= eCol; colIdx++) {
-                                const cell: CellModel = row.cells[colIdx as number];
-                                if (cell) {
-                                    cell.validation = cellVal;
-                                }
+                        if (!row.cells) {
+                            row.cells = [];
+                        }
+                        for (let colIdx: number = sCol; colIdx <= eCol; colIdx++) {
+                            if (!row.cells[colIdx as number]) {
+                                row.cells[colIdx as number] = {};
                             }
+                            row.cells[colIdx as number].validation = cellVal;
                         }
                     }
                 }
@@ -821,6 +858,10 @@ export class WorkbookOpenClient {
                         if (cf.rank !== undefined) { ruleValue = String(cf.rank); }
                     } else if (cf.type === 'aboveAverage') {
                         type = (cf.bottom === true || (cf as any).aboveAverage === false) ? 'BelowAverage' : 'AboveAverage';
+                    } else if (cf.type === 'expression' && cf.formulas && cf.formulas.length > 0) {
+                        type = 'Formula';
+                        const rawFormula: string = String(cf.formulas[0]);
+                        ruleValue = rawFormula.startsWith('=') ? rawFormula : '=' + rawFormula;
                     }
                     if (type) {
                         const model: ConditionalFormatModel = { type: type, range: rangeStr };
@@ -1031,7 +1072,7 @@ export class WorkbookOpenClient {
         return { filters: filters, sorts: sorts };
     }
 
-    private processChartsAndImages(sheetModel: SheetModel, xlsxSheet: XlsxWorksheet, sheetIndex: number): void {
+    private processChartsAndImages(sheetModel: SheetModel, xlsxSheet: XlsxWorksheet): void {
         const charts: any[] = (xlsxSheet as any).charts ? (xlsxSheet as any).charts : [];
         if (charts.length > 0) {
             const chartColl: any[] = [];
@@ -1041,19 +1082,14 @@ export class WorkbookOpenClient {
                 if (!chart.preservedPivotSource) {
                     const rIdx: number = chart.row - 1;
                     const cIdx: number = chart.column - 1;
-                    let computedRange: string = chart.dataRange ? chart.dataRange : '';
-                    if (computedRange) {
-                        const cleanRange: string = computedRange.replace(/'/g, '');
-                        const rangeParts: string[] = cleanRange.split(' ').map((p: string) => {
-                            const tokenIdx: number = p.lastIndexOf('!');
-                            return (tokenIdx > -1 ? p.substring(tokenIdx + 1) : p).replace(/\$/g, '');
-                        });
-                        computedRange = '\'' + sheetName + '\'!' + rangeParts.join(' ');
-                    } else if (chart.series && Array.isArray(chart.series) && chart.series.length > 0) {
+                    let computedRange: string = '';
+                    if (chart.series && Array.isArray(chart.series) && chart.series.length > 0) {
                         const seriesRanges: string[] = [];
                         const catAxis: any = chart.primaryCategoryAxis;
-                        if (catAxis && catAxis.categoryLabels) {
-                            let catRange: string = String(catAxis.categoryLabels).replace(/\$/g, '').replace(/'/g, '');
+                        const rawCatLabels: any = (catAxis && catAxis.categoryLabels)
+                            || (chart.series[0] && chart.series[0].categoryLabels);
+                        if (rawCatLabels) {
+                            let catRange: string = String(rawCatLabels).replace(/\$/g, '').replace(/'/g, '');
                             if (catRange.indexOf('!') > -1) {
                                 catRange = catRange.substring(catRange.lastIndexOf('!') + 1);
                             }
@@ -1074,32 +1110,97 @@ export class WorkbookOpenClient {
                         if (seriesRanges.length > 0) {
                             computedRange = '\'' + sheetName + '\'!' + seriesRanges.join(' ');
                         }
+                    } else if (chart.dataRange) {
+                        const cleanRange: string = chart.dataRange.replace(/'/g, '');
+                        const rangeParts: string[] = cleanRange.split(' ').map((p: string) => {
+                            const tokenIdx: number = p.lastIndexOf('!');
+                            return (tokenIdx > -1 ? p.substring(tokenIdx + 1) : p).replace(/\$/g, '');
+                        });
+                        computedRange = '\'' + sheetName + '\'!' + rangeParts.join(' ');
                     }
                     const chartTypeStr: string = chart.type ? String(chart.type) : 'columnClustered';
                     const mappedType: string = this.mapOpenChartType(chartTypeStr);
-                    const chartTop: number = rIdx > 0 ? getRowsHeight(sheetModel, 0, rIdx - 1, true) : 0;
-                    const chartLeft: number = cIdx > 0 ? getColumnsWidth(sheetModel, 0, cIdx - 1, true) : 0;
+                    const chartTop: number = (rIdx > 0 ? getRowsHeight(sheetModel, 0, rIdx - 1, true) : 0) +
+                        (chart.rowOffset ? Math.round(chart.rowOffset / 9525) : 0);
+                    const chartLeft: number = (cIdx > 0 ? getColumnsWidth(sheetModel, 0, cIdx - 1, true) : 0) +
+                        (chart.columnOffset ? Math.round(chart.columnOffset / 9525) : 0);
                     const chartModel: any = {
                         type: mappedType,
                         title: chart.chartTitle ? chart.chartTitle : '',
                         range: computedRange,
                         width: chart.width ? Math.round(chart.width * 96 / 72) : 480,
                         height: chart.height ? Math.round(chart.height * 96 / 72) : 290,
-                        top: chartTop,
-                        left: chartLeft,
+                        top: chartTop + (chart.entry && chart.entry.rowOffEmu ? Math.round(chart.entry.rowOffEmu / 9525) : 0),
+                        left: chartLeft + (chart.entry && chart.entry.colOffEmu ? Math.round(chart.entry.colOffEmu / 9525) : 0),
                         address: [rIdx, cIdx]
                     };
                     if (chart.isSeriesInRows) {
                         chartModel.isSeriesInRows = true;
+                    } else if (chart.series && chart.series[0] && chart.series[0].values) {
+                        const valMatch: RegExpMatchArray | null = String(chart.series[0].values).replace(/\$/g, '')
+                            .match(/([A-Z]+)(\d+):([A-Z]+)(\d+)/i);
+                        if (valMatch && valMatch[2] === valMatch[4] && valMatch[1] !== valMatch[3]) {
+                            chartModel.isSeriesInRows = true;
+                        }
+                    }
+                    if (chart.series && Array.isArray(chart.series) && chart.series.length > 0) {
+                        const mappedSeries: any[] = [];
+                        for (let sIdx: number = 0; sIdx < chart.series.length; sIdx++) {
+                            const sItem: any = chart.series[sIdx as number];
+                            if (sItem && sItem.values) {
+                                let valRange: string = String(sItem.values).replace(/\$/g, '').replace(/'/g, '');
+                                if (valRange.indexOf('!') > -1) {
+                                    valRange = valRange.substring(valRange.lastIndexOf('!') + 1);
+                                }
+                                const seriesEntry: any = { range: valRange.replace(/,/g, ' ') };
+                                if (sItem.title || sItem.name) { seriesEntry.name = sItem.title || sItem.name; }
+                                if (sItem.categoryLabels) {
+                                    let catStr: string = String(sItem.categoryLabels).replace(/\$/g, '').replace(/'/g, '');
+                                    if (catStr.indexOf('!') > -1) { catStr = catStr.substring(catStr.lastIndexOf('!') + 1); }
+                                    seriesEntry.category = catStr.replace(/,/g, ' ');
+                                }
+                                mappedSeries.push(seriesEntry);
+                            }
+                        }
+                        if (mappedSeries.length > 0) { chartModel.series = mappedSeries; }
                     }
                     if (chart.hasLegend === false) {
                         chartModel.legendSettings = { visible: false };
                     } else if (chart.hasLegend === true || chart.legend) {
-                        const legendPos: string = chart.legend && chart.legend.position ? chart.legend.position : 'Right';
+                        const rawLegendPos: string = chart.legend && chart.legend.position ? String(chart.legend.position) : 'Right';
+                        const legendPos: string = rawLegendPos.charAt(0).toUpperCase() + rawLegendPos.slice(1);
                         chartModel.legendSettings = { position: legendPos, visible: true };
                     }
-                    if (chartTypeStr.indexOf('Markers') >= 0) {
-                        chartModel.markerSettings = { visible: true, isFilled: true };
+                    const firstSeries: any = chart.series && chart.series[0];
+                    if (chartTypeStr.indexOf('Markers') >= 0 || (firstSeries && firstSeries.marker && firstSeries.marker.visible)) {
+                        const markerObj: any = (firstSeries && firstSeries.marker) || {};
+                        const markerSettings: any = { visible: true, isFilled: markerObj.isFilled !== false };
+                        if (markerObj.size) { markerSettings.size = markerObj.size; }
+                        if (markerObj.shape) { markerSettings.shape = markerObj.shape; }
+                        if (markerObj.fill) { markerSettings.fill = this.resolveColor(markerObj.fill); }
+                        if (markerObj.border && markerObj.border.color) {
+                            markerSettings.border = { color: this.resolveColor(markerObj.border.color) };
+                        }
+                        chartModel.markerSettings = markerSettings;
+                    }
+                    const dataLabelsObj: any = chart.dataLabels || (firstSeries && firstSeries.dataLabels);
+                    const dlModel: any = dataLabelsObj && (dataLabelsObj.model || dataLabelsObj);
+                    if (dlModel && (dlModel.visible || dlModel.position)) {
+                        const dataLabelSettings: any = { visible: true };
+                        if (dlModel.position) {
+                            const posMap: { [key: string]: string } = {
+                                center: 'Middle',
+                                insideBase: 'Bottom',
+                                outsideEnd: 'Outer',
+                                outside: 'Outer',
+                                insideEnd: 'Top',
+                                inside: 'Top',
+                                bestFit: 'Auto'
+                            };
+                            const pos: string = String(dlModel.position);
+                            dataLabelSettings.position = posMap[pos as string] || (pos.charAt(0).toUpperCase() + pos.slice(1));
+                        }
+                        chartModel.dataLabelSettings = dataLabelSettings;
                     }
                     if (chart.primaryCategoryAxis && mappedType !== 'Pie' && mappedType !== 'Doughnut') {
                         const xAxisObj: any = chart.primaryCategoryAxis;
@@ -1108,6 +1209,8 @@ export class WorkbookOpenClient {
                         if (xAxisObj.visible === false) { primaryXAxis.visible = false; }
                         if (xAxisObj.hasMajorGridLines) { primaryXAxis.majorGridLines = { width: 1 }; }
                         if (xAxisObj.hasMinorGridLines) { primaryXAxis.minorGridLines = { width: 1 }; }
+                        if (xAxisObj.tickLabelPosition === 'none') { primaryXAxis.labelStyle = { size: '0px' }; }
+                        if (xAxisObj.majorTickMark === 'none') { primaryXAxis.majorTickLines = { width: 0 }; }
                         chartModel.primaryXAxis = primaryXAxis;
                     }
                     if (chart.primaryValueAxis && mappedType !== 'Pie' && mappedType !== 'Doughnut') {
@@ -1117,16 +1220,11 @@ export class WorkbookOpenClient {
                         if (yAxisObj.visible === false) { primaryYAxis.visible = false; }
                         if (yAxisObj.hasMajorGridLines) { primaryYAxis.majorGridLines = { width: 1 }; }
                         if (yAxisObj.hasMinorGridLines) { primaryYAxis.minorGridLines = { width: 1 }; }
+                        if (yAxisObj.tickLabelPosition === 'none') { primaryYAxis.labelStyle = { size: '0px' }; }
+                        if (yAxisObj.majorTickMark === 'none') { primaryYAxis.majorTickLines = { width: 0 }; }
                         chartModel.primaryYAxis = primaryYAxis;
                     }
                     chartColl.push(chartModel);
-                    const targetCell: CellModel = getCell(rIdx, cIdx, sheetModel, true, true);
-                    if (targetCell) {
-                        if (!targetCell.chart) {
-                            targetCell.chart = [];
-                        }
-                        targetCell.chart.push(chartModel);
-                    }
                 }
             }
             if (chartColl.length > 0) {
@@ -1165,18 +1263,128 @@ export class WorkbookOpenClient {
                     address: [rIdx, cIdx]
                 };
                 imageColl.push(imageModel);
-                const targetCell: CellModel = getCell(rIdx, cIdx, sheetModel, true, true);
-                if (targetCell) {
-                    if (!targetCell.image) {
-                        targetCell.image = [];
-                    }
-                    targetCell.image.push(imageModel);
-                }
             }
             if (imageColl.length > 0) {
                 (sheetModel as any).imageColl = imageColl;
             }
         }
+    }
+    private processShapes(sheetModel: SheetModel, xlsxSheet: XlsxWorksheet): void {
+        const shapesObj: any = (xlsxSheet as any).shapes;
+        const shapes: any[] = shapesObj && shapesObj.entries ? shapesObj.entries : [];
+        if (shapes.length > 0) {
+            const shapeColl: any[] = [];
+            for (let i: number = 0; i < shapes.length; i++) {
+                const shapeEntry: any = shapes[i as number];
+                const left: number =
+                    (shapeEntry.fromCol0 > 0 ? getColumnsWidth(sheetModel, 0, shapeEntry.fromCol0 - 1) : 0) +
+                    Math.round((shapeEntry.colOffEmu || 0) * 96 / 914400);
+                const top: number =
+                    (shapeEntry.fromRow0 > 0 ? getRowsHeight(sheetModel, 0, shapeEntry.fromRow0 - 1) : 0) +
+                    Math.round((shapeEntry.rowOffEmu || 0) * 96 / 914400);
+                const mappedShapeType: string = this.mapShapeType(shapeEntry.type);
+                if (!mappedShapeType) { continue; }
+                const shapeModel: any = {
+                    type: mappedShapeType,
+                    left: left,
+                    top: top,
+                    width: shapeEntry.widthEmu !== undefined ?
+                        Math.round(shapeEntry.widthEmu * 96 / 914400) : 100,
+                    height: shapeEntry.heightEmu !== undefined ?
+                        Math.round(shapeEntry.heightEmu * 96 / 914400) : 100,
+                    text: shapeEntry.text || '',
+                    name: shapeEntry.name,
+                    rotation: shapeEntry.rotation || 0,
+                    textHorizontalAlignment: shapeEntry.textHorizontalAlignment,
+                    textVerticalAlignment: shapeEntry.textVerticalAlignment,
+                    richText: []
+                };
+
+                // RichText
+                if (shapeEntry.runs && shapeEntry.runs.length) {
+                    shapeModel.richText = shapeEntry.runs.map((run: any) => {
+                        let textDecoration: string = 'none';
+                        if (run.font.underline && run.font.strike) {
+                            textDecoration = 'underline line-through';
+                        } else if (run.font.underline) {
+                            textDecoration = 'underline';
+                        } else if (run.font.strike) {
+                            textDecoration = 'line-through';
+                        }
+                        return {
+                            text: run.text,
+                            style: {
+                                color: run.font.color ? '#' + run.font.color : undefined,
+                                fontSize: run.font.size ? run.font.size + 'pt' : undefined,
+                                fontFamily: run.font.name,
+                                fontWeight: run.font.bold ? 'bold' : 'normal',
+                                fontStyle: run.font.italic ? 'italic' : 'normal',
+                                textDecoration: textDecoration
+                            }
+                        };
+                    }) || [];
+                }
+
+                if (shapeEntry.fill || shapeEntry.line || shapeEntry.fontColor !== undefined) {
+                    shapeModel.style = {};
+
+                    if (shapeEntry.fill.foreColor) {
+                        shapeModel.style.backgroundColor = '#' + shapeEntry.fill.foreColor;
+                    }
+
+                    if (shapeEntry.line) {
+                        const strokeWidth: number = shapeEntry.line.weight || 1;
+                        const strokeStyle: string = this.mapStrokeDashType(shapeEntry.line.dashStyle);
+                        const strokeColor: string = '#' + (shapeEntry.line.color || '000000');
+
+                        shapeModel.style.outline =
+                            strokeWidth + 'px ' + strokeStyle + ' ' + strokeColor;
+                    }
+
+                    if (shapeEntry.fontColor) {
+                        shapeModel.style.color = '#' + shapeEntry.fontColor;
+                    }
+
+                    if (shapeEntry.fontName) {
+                        shapeModel.style.fontFamily = shapeEntry.fontName;
+                    }
+
+                    if (shapeEntry.fontSizePt !== undefined) {
+                        shapeModel.style.fontSize = shapeEntry.fontSizePt + 'pt';
+                    }
+
+                    if (shapeEntry.fontBold !== undefined) {
+                        shapeModel.style.fontWeight =
+                            shapeEntry.fontBold ? 'bold' : 'normal';
+                    }
+
+                    if (shapeEntry.fontItalic !== undefined) {
+                        shapeModel.style.fontStyle =
+                            shapeEntry.fontItalic ? 'italic' : 'normal';
+                    }
+                }
+
+                shapeColl.push(shapeModel);
+            }
+
+            if (shapeColl.length > 0) {
+                sheetModel.shapes = shapeColl;
+            }
+        }
+    }
+    private mapStrokeDashType(dashStyle: string): string {
+        switch (dashStyle) {
+        case 'solid': return 'Solid';
+        case 'dash': return 'Dashed';
+        case 'dot': return 'Dotted';
+        case 'dashDot':
+        case 'dashDotDot':
+            return 'Dashed';
+        default: return 'Solid';
+        }
+    }
+    private mapShapeType(xlsxShapeType: string): string {
+        return xlsxShapeType ? xlsxShapeType.charAt(0).toUpperCase() + xlsxShapeType.slice(1) : '';
     }
 
     private processThreadedComments(sheetModel: SheetModel, xlsxSheet: XlsxWorksheet): void {
@@ -1287,16 +1495,34 @@ export class WorkbookOpenClient {
             return this.formatHexColor(colorObj.rgb || colorObj.argb);
         }
         if (colorObj.theme !== undefined) {
-            const themeColors: string[] = [
+            const defaultThemeColors: string[] = [
                 '#FFFFFF', '#000000', '#E7E6E6', '#44546A', '#4472C4',
                 '#ED7D31', '#A5A5A5', '#FFC000', '#5B9BD5', '#70AD47',
                 '#0563C1', '#954F72'
             ];
-            const baseHex: string = themeColors[colorObj.theme] || '#000000';
+            const themeColors: string[] | undefined = this.styles && this.styles.colorContext
+                && this.styles.colorContext.theme && this.styles.colorContext.theme.colors;
+            const themeIdx: number = colorObj.theme < 4 ? [1, 0, 3, 2][colorObj.theme] : colorObj.theme;
+            const rawTheme: string | undefined = themeColors && themeColors[themeIdx as number];
+            const baseHex: string = rawTheme
+                ? this.formatHexColor(String(rawTheme)) : (defaultThemeColors[colorObj.theme] || '#000000');
             if (colorObj.tint !== undefined && colorObj.tint !== null) {
                 return this.applyColorTint(baseHex, Number(colorObj.tint));
             }
             return baseHex;
+        }
+        if (colorObj.indexed !== undefined) {
+            const indexedColors: string[] = [
+                '#000000', '#FFFFFF', '#FF0000', '#00FF00', '#0000FF', '#FFFF00', '#FF00FF', '#00FFFF',
+                '#000000', '#FFFFFF', '#FF0000', '#00FF00', '#0000FF', '#FFFF00', '#FF00FF', '#00FFFF',
+                '#800000', '#008000', '#000080', '#808000', '#800080', '#008080', '#C0C0C0', '#808080',
+                '#9999FF', '#993366', '#FFFFCC', '#CCFFFF', '#660066', '#FF8080', '#0066CC', '#CCCCFF',
+                '#000080', '#FF00FF', '#FFFF00', '#00FFFF', '#800080', '#800000', '#008080', '#0000FF',
+                '#00CCFF', '#CCFFFF', '#CCFFCC', '#FFFF99', '#99CCFF', '#FF99CC', '#CC99FF', '#FFCC99',
+                '#3366FF', '#33CCCC', '#99CC00', '#FFCC00', '#FF9900', '#FF6600', '#666699', '#969696',
+                '#003366', '#339966', '#003300', '#333300', '#993300', '#993366', '#333399', '#333333'
+            ];
+            return indexedColors[colorObj.indexed] || '';
         }
         return '';
     }
@@ -1434,7 +1660,7 @@ export class WorkbookOpenClient {
         let colorString: string = '#000000';
         if (edge.color) {
             const resolvedColor: string = this.resolveColor(edge.color);
-            if (resolvedColor && resolvedColor !== '#FFFFFF') {
+            if (resolvedColor) {
                 colorString = resolvedColor;
             }
         }

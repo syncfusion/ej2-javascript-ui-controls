@@ -826,6 +826,7 @@ export class PivotFieldList extends Component<HTMLElement> implements INotifyPro
                 enableValueSorting: enableValueSorting,
                 isDrillThrough: isDrillThrough,
                 localeObj: localeObj,
+                enablePaging: isPaging,
                 enableVirtualization: isVirtualization,
                 allowDataCompression: allowDataCompression
             };

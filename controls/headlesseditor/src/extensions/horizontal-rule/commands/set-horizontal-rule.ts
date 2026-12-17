@@ -7,7 +7,7 @@
 import { PMCommandInternal, PMCommandContext } from '../../../core/commands/internal/pm-command-context';
 import { wrapTransaction } from '../../../pm/adapters/editor-state-adapter';
 import { PMEditorState, PMNode, PMNodeType, PMTransaction } from '../../../pm/pm-guard';
-import { appendTrailingParagraphIfFinal, focusAfterBlock } from '../../common';
+import { appendTrailingParagraphIfFinal, focusAfterBlock } from '../../common/insert-trailing-paragraph';
 
 /**
  * Returns true when the document is the canonical empty state: a single

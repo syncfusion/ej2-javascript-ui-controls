@@ -7,33 +7,19 @@ import { objectValues, ownGet } from '../../core/compat/object-compat';
 import { DocxError, InvalidArgumentError } from '../../core/errors/docx-error';
 import { OpenXmlElement } from '../../core/xml/index';
 import { WordDocument } from '../document/document';
-import {
-    CharacterFormat,
-    CharacterFormatHost,
-    CharacterFormatSnapshot,
-    parseCharacterFormat
-} from '../document/character-format';
-import {
-    emptyParagraphFormatSnapshot,
-    ParagraphFormat,
-    ParagraphFormatHost,
-    ParagraphFormatSnapshot,
-    parseParagraphFormat
-} from '../document/paragraph-format';
+import { CharacterFormat } from '../document/character-format';
+import { ParagraphFormat } from '../document/paragraph-format';
 import { pointToTwips, twipsToPoint } from '../document/length';
-import { elementChildren, isWml, wmlAttr, wmlElement, wValAttribute } from '../document/wml';
+import { elementChildren, isWml, wmlAttr, wmlElement } from '../document/wml';
 import { createDefaultAbstractNumbering, AbstractNumbering } from './abstract-numbering';
 import { NumberingLevel } from './numbering-level';
 import { numberingFor, ListFormatType } from './index';
-import {
-    characterSnapshotFromRPr,
-    paragraphSnapshotFromPPr
-} from '../styles/style-format-bridge';
 import { DocxStyle } from '../styles/style';
 import { styleCollectionFor } from '../styles/index';
 import { StyleCollection } from '../styles/style-collection';
 import { Style } from '../styles/style-base';
 import { OpenXmlAttribute } from '../../core/xml/model';
+
 
 /** Minimal numbering catalog surface used by list-style. */
 interface NumberingCatalog {
@@ -66,6 +52,8 @@ export enum ListType {
     Bulleted = 'bulleted',
     /** Specifies the numbered type. */
     Numbered = 'numbered',
+    /** Specifies no list (the paragraph is not in a list). */
+    NoList = 'noList',
 }
 
 /**
@@ -92,6 +80,8 @@ export enum ListPatternType {
     OrdinalText = 'ordinalText',
     /** Specifies the cardinal text type. */
     CardinalText = 'cardinalText',
+    /** Specifies the number type; written as `cardinalText` like .NET `ListPatternType.Number`. */
+    Number = 'number',
     /** Specifies the bullet type. */
     Bullet = 'bullet',
     /** Specifies the no number type. */
@@ -170,6 +160,8 @@ export enum ListPatternType {
     TaiwaneseCountingThousand = 'taiwaneseCountingThousand',
     /** Specifies the taiwanese digital type. */
     TaiwaneseDigital = 'taiwaneseDigital',
+    /** Specifies the lowercase Russian alphabet type (`russianLower`). */
+    LowercaseRussian = 'lowercaseRussian',
     /** Specifies the none type. */
     None = 'none',
     /** Specifies the custom type. */
@@ -218,6 +210,7 @@ const PATTERN_TO_NUMFMT: { [key: string]: string } = {
     ordinal: 'ordinal',
     ordinalText: 'ordinalText',
     cardinalText: 'cardinalText',
+    number: 'cardinalText',
     bullet: 'bullet',
     noNumber: 'none',
     none: 'none',
@@ -256,6 +249,7 @@ const PATTERN_TO_NUMFMT: { [key: string]: string } = {
     taiwaneseCounting: 'taiwaneseCounting',
     taiwaneseCountingThousand: 'taiwaneseCountingThousand',
     taiwaneseDigital: 'taiwaneseDigital',
+    lowercaseRussian: 'russianLower',
     farEast: 'ideographTraditional',
     special: 'bullet',
     custom: 'decimal'
@@ -307,7 +301,8 @@ const NUMFMT_TO_PATTERN: { [key: string]: ListPatternType } = {
     ideographZodiacTraditional: ListPatternType.IdeographZodiacTraditional,
     taiwaneseCounting: ListPatternType.TaiwaneseCounting,
     taiwaneseCountingThousand: ListPatternType.TaiwaneseCountingThousand,
-    taiwaneseDigital: ListPatternType.TaiwaneseDigital
+    taiwaneseDigital: ListPatternType.TaiwaneseDigital,
+    russianLower: ListPatternType.LowercaseRussian
 };
 
 function patternToNumFmt(pattern: ListPatternType): string {
@@ -554,12 +549,64 @@ function ooxmlLevelPlaceholdersToDocio(value: string): string {
  *
  * @public
  */
-export class ListLevel implements CharacterFormatHost, ParagraphFormatHost {
+export class ListLevel {
+    /**
+     * Placeholder of the number of list level 1 in {@link ListLevel.numberPrefix} and {@link ListLevel.numberSuffix}
+     * (`%1` in the stored level text).
+     *
+     * @private
+     */
+    static readonly level1Str: string = '\u0000';
+    /**
+     * Placeholder of the number of list level 2 (`%2` in the stored level text).
+     *
+     * @private
+     */
+    static readonly level2Str: string = '\u0001';
+    /**
+     * Placeholder of the number of list level 3 (`%3` in the stored level text).
+     *
+     * @private
+     */
+    static readonly level3Str: string = '\u0002';
+    /**
+     * Placeholder of the number of list level 4 (`%4` in the stored level text).
+     *
+     * @private
+     */
+    static readonly level4Str: string = '\u0003';
+    /**
+     * Placeholder of the number of list level 5 (`%5` in the stored level text).
+     *
+     * @private
+     */
+    static readonly level5Str: string = '\u0004';
+    /**
+     * Placeholder of the number of list level 6 (`%6` in the stored level text).
+     *
+     * @private
+     */
+    static readonly level6Str: string = '\u0005';
+    /**
+     * Placeholder of the number of list level 7 (`%7` in the stored level text).
+     *
+     * @private
+     */
+    static readonly level7Str: string = '\u0006';
+    /**
+     * Placeholder of the number of list level 8 (`%8` in the stored level text).
+     *
+     * @private
+     */
+    static readonly level8Str: string = '\u0007';
+    /**
+     * Placeholder of the number of list level 9 (`%9` in the stored level text).
+     *
+     * @private
+     */
+    static readonly level9Str: string = '\u0008';
     private readonly owner: ListStyle;
     private readonly level: NumberingLevel;
-    private readonly characterFormatValue: CharacterFormat;
-    private readonly paragraphFormatValue: ParagraphFormat;
-    private suppressDirty: boolean;
 
     /**
      * @param {ListStyle} owner - The owner.
@@ -569,10 +616,8 @@ export class ListLevel implements CharacterFormatHost, ParagraphFormatHost {
     constructor(owner: ListStyle, level: NumberingLevel) {
         this.owner = owner;
         this.level = level;
-        this.suppressDirty = false;
-        this.characterFormatValue = new CharacterFormat(this);
-        this.paragraphFormatValue = new ParagraphFormat(this);
-        this.hydrateFormatsFromLevel();
+        // Typed paragraph/character format mutations on the level dirty the numbering part.
+        level.setChangeListener(() => this.markDirty());
     }
 
     /**
@@ -708,28 +753,14 @@ export class ListLevel implements CharacterFormatHost, ParagraphFormatHost {
      * Gets or sets the character that follows the number or bullet of the list level.
      */
     get followCharacter(): FollowCharacterType {
-        const suff: OpenXmlElement = this.level.findExtra('suff');
-        const val: string = suff !== undefined ? wValAttribute(suff) : undefined;
-        if (val === 'space') {
-            return FollowCharacterType.Space;
-        }
-        if (val === 'nothing') {
-            return FollowCharacterType.Nothing;
-        }
-        return FollowCharacterType.Tab;
+        const suffix: FollowCharacterType | undefined = this.level.suffix;
+        return suffix !== undefined ? suffix : FollowCharacterType.Tab;
     }
     set followCharacter(value: FollowCharacterType) {
         if (typeof value !== 'string' || !isFollowCharacterType(value)) {
             throw new InvalidArgumentError('followCharacter must be a FollowCharacterType value');
         }
-        let wire: string = 'tab';
-        if (value === FollowCharacterType.Space) {
-            wire = 'space';
-        } else if (value === FollowCharacterType.Nothing) {
-            wire = 'nothing';
-        }
-        this.level.setExtraElement('suff', wmlElement('suff', { attributes: [wmlAttr('val', wire)] }));
-        this.markDirty();
+        this.level.suffix = value;
     }
 
     /**
@@ -757,7 +788,7 @@ export class ListLevel implements CharacterFormatHost, ParagraphFormatHost {
      * Gets or sets the tab space, in points, between the number and the text.
      */
     get tabSpaceAfter(): number {
-        const pPr: OpenXmlElement = this.level.findExtra('pPr');
+        const pPr: OpenXmlElement = this.level.buildPPr();
         if (pPr === undefined) {
             return 0;
         }
@@ -782,7 +813,7 @@ export class ListLevel implements CharacterFormatHost, ParagraphFormatHost {
     set tabSpaceAfter(value: number) {
         assertNonNegativePoints('tabSpaceAfter', value);
         const twips: number = pointToTwips(value);
-        let pPr: OpenXmlElement = this.level.findExtra('pPr');
+        let pPr: OpenXmlElement = this.level.buildPPr();
         if (pPr === undefined) {
             pPr = wmlElement('pPr', { children: [] });
         }
@@ -796,24 +827,16 @@ export class ListLevel implements CharacterFormatHost, ParagraphFormatHost {
                 ]
             })
         );
-        this.level.setExtraElement(
-            'pPr',
+        this.level.setParagraphFormatFromPPr(
             wmlElement('pPr', { attributes: pPr.attributes.slice(), children: kids as any })
         );
-        this.suppressDirty = true;
-        try {
-            this.paragraphFormatValue.hydrate(paragraphSnapshotFromPPr(this.level.findExtra('pPr')));
-        } finally {
-            this.suppressDirty = false;
-        }
-        this.markDirty();
     }
 
     /**
      * Gets or sets the position, in points, of the number or bullet relative to the left margin.
      */
     get numberPosition(): number {
-        const ind: OpenXmlElement = findInd(this.level.findExtra('pPr'));
+        const ind: OpenXmlElement = findInd(this.level.buildPPr());
         const left: number = twipAttr(ind, 'left');
         const hanging: number = twipAttr(ind, 'hanging');
         if (left === undefined) {
@@ -825,34 +848,27 @@ export class ListLevel implements CharacterFormatHost, ParagraphFormatHost {
     set numberPosition(value: number) {
         assertFiniteNumber('numberPosition', value);
         const numberTwips: number = pointToTwips(value);
-        let pPr: OpenXmlElement = ensureIndInPPr(this.level.findExtra('pPr'));
+        let pPr: OpenXmlElement = ensureIndInPPr(this.level.buildPPr());
         let ind: OpenXmlElement = findInd(pPr)!;
         const hanging: number = twipAttr(ind, 'hanging');
         const hang: number = hanging !== undefined ? hanging : 0;
         ind = setTwipAttr(ind, 'left', numberTwips + hang);
         pPr = replaceInd(pPr, ind);
-        this.level.setExtraElement('pPr', pPr);
-        this.suppressDirty = true;
-        try {
-            this.paragraphFormatValue.hydrate(paragraphSnapshotFromPPr(pPr));
-        } finally {
-            this.suppressDirty = false;
-        }
-        this.markDirty();
+        this.level.setParagraphFormatFromPPr(pPr);
     }
 
     /**
      * Gets or sets the position, in points, of the text relative to the left margin.
      */
     get textPosition(): number {
-        const ind: OpenXmlElement = findInd(this.level.findExtra('pPr'));
+        const ind: OpenXmlElement = findInd(this.level.buildPPr());
         const left: number = twipAttr(ind, 'left');
         return left !== undefined ? twipsToPoint(left) : 0;
     }
     set textPosition(value: number) {
         assertFiniteNumber('textPosition', value);
         const leftTwips: number = pointToTwips(value);
-        let pPr: OpenXmlElement = ensureIndInPPr(this.level.findExtra('pPr'));
+        let pPr: OpenXmlElement = ensureIndInPPr(this.level.buildPPr());
         let ind: OpenXmlElement = findInd(pPr)!;
         const numberPosTwips: number = pointToTwips(this.numberPosition);
         let hanging: number = leftTwips - numberPosTwips;
@@ -862,36 +878,21 @@ export class ListLevel implements CharacterFormatHost, ParagraphFormatHost {
         ind = setTwipAttr(ind, 'left', leftTwips);
         ind = setTwipAttr(ind, 'hanging', hanging);
         pPr = replaceInd(pPr, ind);
-        this.level.setExtraElement('pPr', pPr);
-        this.suppressDirty = true;
-        try {
-            this.paragraphFormatValue.hydrate(paragraphSnapshotFromPPr(pPr));
-        } finally {
-            this.suppressDirty = false;
-        }
-        this.markDirty();
+        this.level.setParagraphFormatFromPPr(pPr);
     }
 
     /**
      * Gets or sets the zero-based index of the list level after which the numbering of this level restarts.
      */
     get restartLevel(): number {
-        const el: OpenXmlElement = this.level.findExtra('lvlRestart');
-        const val: string = el !== undefined ? wValAttribute(el) : undefined;
-        if (val === undefined || !/^\d+$/.test(val)) {
-            return this.level.ilvl;
-        }
-        return parseInt(val, 10);
+        const restart: number | undefined = this.level.restart;
+        return restart !== undefined ? restart : this.level.ilvl;
     }
     set restartLevel(value: number) {
         if (typeof value !== 'number' || !Number.isFinite(value) || Math.floor(value) !== value || value < 0 || value > 8) {
             throw new InvalidArgumentError('restartLevel must be an integer from 0 through 8');
         }
-        this.level.setExtraElement(
-            'lvlRestart',
-            wmlElement('lvlRestart', { attributes: [wmlAttr('val', String(value))] })
-        );
-        this.markDirty();
+        this.level.restart = value;
     }
 
     /**
@@ -912,8 +913,7 @@ export class ListLevel implements CharacterFormatHost, ParagraphFormatHost {
      * Gets or sets the name of the paragraph style that is linked to the list level.
      */
     get linkedParagraphStyleName(): string {
-        const el: OpenXmlElement = this.level.findExtra('pStyle');
-        const val: string = el !== undefined ? wValAttribute(el) : undefined;
+        const val: string | undefined = this.level.paragraphStyle;
         return val !== undefined ? val : '';
     }
     set linkedParagraphStyleName(value: string) {
@@ -921,113 +921,26 @@ export class ListLevel implements CharacterFormatHost, ParagraphFormatHost {
             throw new InvalidArgumentError('linkedParagraphStyleName must be a string');
         }
         const trimmed: string = value.trim();
-        if (trimmed.length === 0) {
-            this.level.setExtraElement('pStyle', undefined);
-        } else {
-            this.level.setExtraElement(
-                'pStyle',
-                wmlElement('pStyle', { attributes: [wmlAttr('val', trimmed)] })
-            );
-        }
-        this.markDirty();
+        this.level.paragraphStyle = trimmed.length === 0 ? undefined : trimmed;
     }
 
     /**
      * Gets the character formatting of the number or bullet of the list level.
      */
     get characterFormat(): CharacterFormat {
-        return this.characterFormatValue;
+        return this.level.characterFormat;
     }
 
     /**
      * Gets the paragraph formatting of the paragraphs that use the list level.
      */
     get paragraphFormat(): ParagraphFormat {
-        return this.paragraphFormatValue;
-    }
-
-    /**
-     *  @private
-     *
-     * @returns {void} Nothing is returned.
-     */
-    notifyCharacterFormatMutation(): void {
-        if (this.suppressDirty) {
-            return;
-        }
-        const children: any = (this.characterFormatValue as any).buildRPrChildren
-            ? (this.characterFormatValue as any).buildRPrChildren()
-            : undefined;
-        let rPrChildren: any[] = [];
-        if (children !== undefined) {
-            rPrChildren = children;
-        } else {
-            const snap: any = (this.characterFormatValue as any).snapshot
-                ? (this.characterFormatValue as any).snapshot()
-                : undefined;
-            if (snap !== undefined) {
-                // Fall back: serialize via temporary rPr using existing parse path reverse
-                rPrChildren = buildRPrChildrenSafe(this.characterFormatValue);
-            }
-        }
-        if (rPrChildren.length === 0) {
-            this.level.setExtraElement('rPr', undefined);
-        } else {
-            this.level.setExtraElement('rPr', wmlElement('rPr', { children: rPrChildren }));
-        }
-        this.markDirty();
-    }
-
-    /**
-     *  @private
-     *
-     * @returns {void} Nothing is returned.
-     */
-    notifyParagraphFormatMutation(): void {
-        if (this.suppressDirty) {
-            return;
-        }
-        const children: OpenXmlElement[] = this.paragraphFormatValue.buildPPrChildren();
-        if (children.length === 0) {
-            this.level.setExtraElement('pPr', undefined);
-        } else {
-            this.level.setExtraElement('pPr', wmlElement('pPr', { children: children as any }));
-        }
-        this.markDirty();
-    }
-
-    private hydrateFormatsFromLevel(): void {
-        this.suppressDirty = true;
-        try {
-            const rPr: OpenXmlElement = this.level.findExtra('rPr');
-            this.characterFormatValue.hydrate(
-                rPr !== undefined ? characterSnapshotFromRPr(rPr) : parseCharacterFormat(wmlElement('rPr'))
-            );
-            const pPr: OpenXmlElement = this.level.findExtra('pPr');
-            this.paragraphFormatValue.hydrate(
-                pPr !== undefined ? paragraphSnapshotFromPPr(pPr) : emptyParagraphFormatSnapshot()
-            );
-        } finally {
-            this.suppressDirty = false;
-        }
+        return this.level.paragraphFormat;
     }
 
     private markDirty(): void {
         this.owner.markNumberingDirty();
     }
-}
-
-function buildRPrChildrenSafe(cf: CharacterFormat): OpenXmlElement[] {
-    // CharacterFormat exposes buildRPrChildrenFromSnapshot on the class in this codebase.
-    const anyCf: any = cf as any;
-    if (typeof anyCf.buildRPrChildren === 'function') {
-        return anyCf.buildRPrChildren();
-    }
-    if (typeof anyCf.snapshot === 'function' && typeof anyCf.constructor.buildRPrChildrenFromSnapshot === 'function') {
-        return anyCf.constructor.buildRPrChildrenFromSnapshot(anyCf.snapshot());
-    }
-    // Try module-level pattern used elsewhere: serialize by re-reading after hydrate path
-    return [];
 }
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Component, ModuleDeclaration, NotifyPropertyChanges, Property, Complex, Collection, detach } from '@syncfusion/ej2-base';
-import { addClass, classList, removeClass, compile, formatUnit, L10n, Browser, Event, EmitType } from '@syncfusion/ej2-base';
+import { addClass, classList, removeClass, compile, formatUnit, L10n, Browser, Event, EmitType, initializeTelemetry } from '@syncfusion/ej2-base';
 import { DataManager, Query } from '@syncfusion/ej2-data';
 import { createSpinner, hideSpinner, showSpinner } from '@syncfusion/ej2-popups';
 import { Data } from './data';
@@ -11,13 +11,11 @@ import { DialogSettings } from '../models/dialog-settings';
 import { Columns } from '../models/columns';
 import { StackedHeaders } from '../models/stacked-headers';
 import { SortSettings } from '../models/sort-settings';
-import { CardSettingsModel, ColumnsModel, SwimlaneSettingsModel, StackedHeadersModel, DialogSettingsModel, KanbanWebMcpSettingsModel } from '../models/index';
+import { CardSettingsModel, ColumnsModel, SwimlaneSettingsModel, StackedHeadersModel, DialogSettingsModel } from '../models/index';
 import { SortSettingsModel } from '../models/index';
 import { ActionEventArgs, CardClickEventArgs, CardRenderedEventArgs, DragEventArgs, ScrollPosition, ColumnDragEventArgs } from './interface';
-import { KanbanWebMcpSettings } from '../models/kanban-web-mcp-settings';
-import { QueryCellInfoEventArgs, DialogEventArgs, DataStateChangeEventArgs, DataSourceChangedEventArgs, WebMcpToolExecuteEventArgs, WebMcpTool } from './interface';
+import { QueryCellInfoEventArgs, DialogEventArgs, DataStateChangeEventArgs, DataSourceChangedEventArgs } from './interface';
 import { ReturnType, ConstraintType, CurrentAction } from './type';
-import { pushBasicModules } from '../common/module';
 import { Action } from '../actions/action';
 import { Crud } from '../actions/crud';
 import { DragAndDrop } from '../actions/drag';
@@ -154,24 +152,6 @@ export class Kanban extends Component<HTMLElement> {
      */
     @Property()
     public keyField: string;
-
-    /**
-     * Specifies whether the WebMCP integration is enabled in the component.
-     * When set to `true`, the component provides a set of tools with schemas and execute functions
-     * that allow AI models to perform actions within the component context.
-     *
-     * @default false
-     */
-    @Property(false)
-    public enableWebMcp: boolean;
-
-    /**
-     * Defines the WebMCP settings for the Kanban component.
-     *
-     * @default {}
-     */
-    @Complex<KanbanWebMcpSettingsModel>({}, KanbanWebMcpSettings)
-    public webMcpSettings: KanbanWebMcpSettingsModel;
 
     /**
      * Defines the constraint type used to apply validation based on column or swimlane. The possible values are:
@@ -436,29 +416,6 @@ export class Kanban extends Component<HTMLElement> {
     public columnDrop: EmitType<ColumnDragEventArgs>;
 
     /**
-     * Triggers before a WebMCP tool execution begins.
-     * Use this event to inspect, modify, or cancel the tool execution before it takes effect.
-     * ```html
-     * <div id='MyKanban'></div>
-     * ```
-     * ```typescript
-     * new Kanban({
-     *     beforeWebMcpToolExecute: (args: WebMcpToolExecuteEventArgs) => {
-     *         // Cancel execution for restricted tools
-     *         if (args.toolName === 'deleteCard' && args.cancel !== true) {
-     *             args.showConfirmationDialog = true;
-     *         }
-     *     }
-     *     ...
-     * }, '#MyKanban');
-     * ```
-     *
-     * @event beforeWebMcpToolExecute
-     */
-    @Event()
-    public beforeWebMcpToolExecute: EmitType<WebMcpToolExecuteEventArgs>;
-
-    /**
      * Triggers when the grid actions such as Sorting, Paging, Grouping etc., are done.
      * In this event,the current view data and total record count should be assigned to the `dataSource` based on the action performed.
      *
@@ -534,7 +491,6 @@ export class Kanban extends Component<HTMLElement> {
      */
     public requiredModules(): ModuleDeclaration[] {
         const modules: ModuleDeclaration[] = [];
-        pushBasicModules(this, modules);
         return modules;
     }
 
@@ -569,6 +525,7 @@ export class Kanban extends Component<HTMLElement> {
      * @private
      */
     public render(): void {
+        initializeTelemetry('Kanban');
         const addClasses: string[] = [cls.ROOT_CLASS];
         const removeClasses: string[] = [];
         if (this.enableRtl) {
@@ -1121,19 +1078,6 @@ export class Kanban extends Component<HTMLElement> {
             this.layoutModule.refreshHeaders();
         }
         this.renderTemplates();
-    }
-
-    /**
-     * Returns the WebMCP tool schemas for the given tool names.
-     * When `toolNames` is omitted, schemas for all available tools are returned.
-     *
-     * @param {string[]} toolNames - Optional: filter tool names. Omit to get all tools.
-     * @returns {WebMcpTool[]} - Array of tool schema objects matching the specified names
-     */
-    private getWebMcpTools(toolNames?: string[]): WebMcpTool[] {
-        const args: { toolNames?: string[], tools?: WebMcpTool[] } = { toolNames };
-        this.notify('getWebMcpTools', args);
-        return args.tools || [];
     }
 
     /**

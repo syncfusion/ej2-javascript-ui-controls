@@ -3,8 +3,9 @@ import { CharacterFormat, CharacterFormatHost, parseCharacterFormat } from '../d
 import { isWml, wmlElement } from '../document/wml';
 
 /**
- * @private
  * Host for a math-owned native {@link CharacterFormat}.
+ *
+ * @private
  */
 export class MathFormatHost implements CharacterFormatHost {
     notifyCharacterFormatMutation(): void {
@@ -13,8 +14,9 @@ export class MathFormatHost implements CharacterFormatHost {
 }
 
 /**
- * @private
  * Native {@link CharacterFormat} carried by a math function's control properties (`m:ctrlPr/w:rPr`).
+ *
+ * @private
  */
 export class MathCharacterFormat implements OfficeRunFormat {
     readonly format: CharacterFormat;

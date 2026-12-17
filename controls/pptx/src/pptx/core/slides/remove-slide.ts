@@ -30,6 +30,90 @@ import { Slide } from '../slideimplementation/slide';
 import { PresentationError, PresentationErrorCode } from '../errors';
 import { arrayAt } from '../util/es5-compat';
 import { PackageRelationship } from '../package/relationships';
+import { relationshipsPartName } from '../package/paths';
+
+/** Relationship type tails that point at shared structure, never at slide-owned content. */
+const SHARED_RELATIONSHIP_TAILS: ReadonlyArray<string> = ['slideLayout', 'slideMaster', 'theme', 'notesMaster', 'handoutMaster', 'slide'];
+/** Content-type fragments of parts that are never deleted with a slide. */
+const SHARED_CONTENT_TYPE_FRAGMENTS: ReadonlyArray<string> = ['slideLayout+xml', 'slideMaster+xml', 'theme+xml', 'notesMaster+xml',
+    'handoutMaster+xml', 'presentationml.slide+xml', 'presentationml.presentation.main+xml'];
+
+/**
+ * Parts reachable from a slide through Internal relationships that no other part needs.
+ *
+ * @remarks Walks the relationship graph from the slide, skipping shared structure (slide layout, slide master, theme, notes
+ * master, handout master and slide to slide references). With `onlyUnshared` the result is reduced to a fixpoint: a part that is also
+ * targeted by a part outside the set (another slide, a layout, ...) stays, and so does everything reachable only through it. The result
+ * is sorted, so the outcome is deterministic. Without `onlyUnshared` the full owned closure is returned (what a slide snapshot needs).
+ * @internal
+ * @param {OpcPackage} pkg - Package.
+ * @param {string} slidePartName - Slide part URI.
+ * @param {boolean} onlyUnshared - Drop parts that other parts still reference.
+ * @returns {string[]} Sorted part URIs, excluding the slide itself.
+ */
+export function collectOwnedParts(pkg: OpcPackage, slidePartName: string, onlyUnshared: boolean): string[] {
+    const owned: Set<string> = new Set<string>();
+    const queue: string[] = [slidePartName];
+    while (queue.length > 0) {
+        const source: string = queue.shift() as string;
+        const rels: Array<PackageRelationship> | undefined = pkg.partRelationships.get(source);
+        if (rels === undefined) {
+            continue;
+        }
+        for (let i: number = 0; i < rels.length; i++) {
+            const rel: PackageRelationship = arrayAt(rels, i);
+            const target: string | undefined = rel.targetPartName;
+            if (rel.targetMode !== 'Internal' || target === undefined || target === slidePartName || owned.has(target)) {
+                continue;
+            }
+            const part: { contentType: string } | undefined = pkg.parts.get(target);
+            if (part === undefined || isSharedStructure(rel.type, part.contentType)) {
+                continue;
+            }
+            owned.add(target);
+            queue.push(target);
+        }
+    }
+    if (onlyUnshared) {
+        let changed: boolean = true;
+        while (changed) {
+            changed = false;
+            pkg.partRelationships.forEach((rels: PackageRelationship[], source: string): void => {
+                if (source === slidePartName || owned.has(source)) {
+                    return;
+                }
+                for (let i: number = 0; i < rels.length; i++) {
+                    const target: string | undefined = arrayAt(rels, i).targetPartName;
+                    if (target !== undefined && owned.has(target)) {
+                        owned.delete(target);
+                        changed = true;
+                    }
+                }
+            });
+        }
+    }
+    return Array.from(owned).sort();
+}
+
+/**
+ * @param {string} relType - Relationship type URI.
+ * @param {string} contentType - Target part content type.
+ * @returns {boolean} `true` for layouts, masters, themes and slide references.
+ */
+function isSharedStructure(relType: string, contentType: string): boolean {
+    const tail: string = relType.slice(relType.lastIndexOf('/') + 1);
+    for (let i: number = 0; i < SHARED_RELATIONSHIP_TAILS.length; i++) {
+        if (arrayAt(SHARED_RELATIONSHIP_TAILS, i) === tail) {
+            return true;
+        }
+    }
+    for (let i: number = 0; i < SHARED_CONTENT_TYPE_FRAGMENTS.length; i++) {
+        if (contentType.indexOf(arrayAt(SHARED_CONTENT_TYPE_FRAGMENTS, i)) >= 0) {
+            return true;
+        }
+    }
+    return false;
+}
 /**
  * Removes `slide` from `model.slides` and tears down its package part,
  * presentation→slide relationship, and `[Content_Types].xml` override.
@@ -37,9 +121,9 @@ import { PackageRelationship } from '../package/relationships';
  * @throws {Error} When `slide` is not present in `model.slides` (instance identity).
  * @remarks Idempotent-safe by instance check: passing a slide already removed does nothing destructive at the package map level because the
  * relationship id lookup in the presentation relationships is filtered to a no-op. Callers are expected to guard against double removal by
- * checking the collection first; this helper throws to make the caller's mistake visible. Side-effect teardown of parts only reachable from
- * the removed slide (notes slides, embedded media, comments parts) is **out of scope** for TASK-1077 — such cleanup, if required, is a
- * follow-up task so deferred-link cleanup stays isolated from this entry point (TASK-1077 scope §out-of-scope).
+ * checking the collection first; this helper throws to make the caller's mistake visible. Parts only reachable from the removed
+ * slide (notes slide, pictures, charts and their embedded workbooks, other slide-owned parts) are deleted with it; a part that any other
+ * part still references stays, and layouts, masters, themes and notes/handout masters are never deleted ({@link collectOwnedParts}).
  * @internal
  * @param {OpcPackage} pkg - Mutable package owned by the document.
  * @param {PresentationModel} model - Live presentation model (slides array is mutated).
@@ -53,8 +137,18 @@ export function removeSlideFromPresentation(pkg: OpcPackage, model: Presentation
     }
     const partName: string = slide.partName;
     const relationshipId: string = slide.relationshipId;
+    // 0. Parts only this slide owns (notes slide, pictures, charts, embeddings, ...) go with it.
+    const orphaned: string[] = collectOwnedParts(pkg, partName, true);
+    for (let i: number = 0; i < orphaned.length; i++) {
+        const owned: string = arrayAt(orphaned, i);
+        pkg.parts.delete(owned);
+        pkg.parts.delete(relationshipsPartName(owned));
+        pkg.partRelationships.delete(owned);
+        pkg.contentTypes.overrides.delete(owned);
+    }
     // 1. Drop the slide package part (no ZIP entry will be written on save).
     pkg.parts.delete(partName);
+    pkg.parts.delete(relationshipsPartName(partName));
     // 2. Drop the slide part's relationships map entry (and thus its .rels).
     pkg.partRelationships.delete(partName);
     // 3. Drop the slide's [Content_Types].xml Override; the save path also

@@ -34,6 +34,23 @@ function at(local: string, value: string, ns: string = '', prefix: string = ''):
  * @private
  */
 export function buildChartRun(relationshipId: string, widthPt: number, heightPt: number, docPrId: number, name: string): OpenXmlElement {
+    return wmlElement('r', { children: [buildChartDrawing(relationshipId, widthPt, heightPt, docPrId, name)] });
+}
+
+/**
+ * Build the inline `w:drawing` that hosts a chart.
+ *
+ * @param {string} relationshipId - The relationship id.
+ * @param {number} widthPt - The width pt.
+ * @param {number} heightPt - The height pt.
+ * @param {number} docPrId - The doc pr id.
+ * @param {string} name - The name.
+ * @returns {OpenXmlElement} The `w:drawing` element.
+ * @private
+ */
+export function buildChartDrawing(
+    relationshipId: string, widthPt: number, heightPt: number, docPrId: number, name: string
+): OpenXmlElement {
     const chartRef: OpenXmlElement = el(C_NS, 'c', 'chart', [at('id', relationshipId, R_NS, 'r')], [], [
         { prefix: 'c', namespaceUri: C_NS },
         { prefix: 'r', namespaceUri: R_NS }
@@ -47,5 +64,5 @@ export function buildChartRun(relationshipId: string, widthPt: number, heightPt:
         el(WP_NS, 'wp', 'cNvGraphicFramePr'),
         graphic
     ], [{ prefix: 'wp', namespaceUri: WP_NS }]);
-    return wmlElement('r', { children: [wmlElement('drawing', { children: [inline] })] });
+    return wmlElement('drawing', { children: [inline] });
 }
